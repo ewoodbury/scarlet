@@ -6,11 +6,11 @@ import com.ewoodbury.scarlet.core.TextRule
  * Global sort and limit of wide batches.
  *
  * Sort concatenates batches in order, then orders one int, long, double, or string column and an
- * optional second int, long, or string. A null number compares as zero and stays null. A null
- * double compares as zero and stays null. A null string compares as empty and stays null. The last
- * key keeps the input index, and a descending first key does not reverse that index. The result is
- * one batch. String dictionaries are rebuilt, because codes belong to one batch. String order is
- * [[TextRule.compare]], not dictionary code order.
+ * optional second int, long, or string. The second key may descend. A null number compares as zero
+ * and stays null. A null double compares as zero and stays null. A null string compares as empty
+ * and stays null. The last key keeps the input index, and a descending key does not reverse that
+ * index. The result is one batch. String dictionaries are rebuilt, because codes belong to one
+ * batch. String order is [[TextRule.compare]], not dictionary code order.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 object WideOrder:
@@ -20,6 +20,7 @@ object WideOrder:
       ordinal: Int,
       descending: Boolean,
       second: Option[Int] = None,
+      secondDescending: Boolean = false,
   ): ColumnBatch =
     require(batches.nonEmpty, "sort needs a batch")
     val indexed = batches.toIndexedSeq
@@ -30,7 +31,7 @@ object WideOrder:
     key.logicalType match
       case LogicalType.Int32 | LogicalType.Int64 | LogicalType.Float64 | LogicalType.Utf8Dict =>
         if total == 0 then atBatch(indexed, 0)
-        else gather(indexed, order(indexed, ordinal, descending, second, total))
+        else gather(indexed, order(indexed, ordinal, descending, second, secondDescending, total))
       case other =>
         throw new IllegalArgumentException(s"sort column $ordinal is $other")
 
@@ -113,13 +114,14 @@ object WideOrder:
       ordinal: Int,
       descending: Boolean,
       second: Option[Int],
+      secondDescending: Boolean,
       total: Int,
   ): Array[Int] =
     val first = sortKey(batches, ordinal, descending, total)
     second match
       case None => orderOfKey(first)
       case Some(next) =>
-        orderOfPair(first, sortKey(batches, next, descending = false, total))
+        orderOfPair(first, sortKey(batches, next, secondDescending, total))
 
   private def orderOfKey(key: SortKey): Array[Int] = key match
     case SortKey.Number(values, descending) => orderOf(values, descending)

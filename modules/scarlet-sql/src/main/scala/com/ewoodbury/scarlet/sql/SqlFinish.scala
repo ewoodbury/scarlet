@@ -10,8 +10,8 @@ import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Order, then project, then limit. Sort still sees columns the select list drops. A scalar names
- * the node that asked for a tail.
+ * Order, then project, then limit. Sort still sees columns the select list drops. A second key may
+ * descend, and a tie keeps input order. A scalar names the node that asked for a tail.
  */
 private[sql] object SqlFinish:
 
@@ -38,8 +38,6 @@ private[sql] object SqlFinish:
     val elements = plain.getOrderByElements
     if elements == null || elements.isEmpty then rows
     else if elements.size > 2 then SqlConvert.unsupported(elements.get(2))
-    else if elements.size == 2 && !elements.get(1).isAsc then
-      SqlConvert.unsupported(elements.get(1))
     else
       val keys = elements.asScala.toVector.map(element => sortKey(plain, element, rows, spec))
       applySort(rows, keys)
@@ -129,6 +127,7 @@ private[sql] object SqlFinish:
         case Vector((ordinal, descending)) => rows.sortColumn(ordinal, descending)
         case Vector((ordinal, descending), (second, false)) =>
           rows.sortColumn(ordinal, descending, Some(second))
+        case Vector(_, (_, true)) => rows.copy(plan = Plan.WideSortOp(rows.plan, keys))
         case _ => throw new IllegalArgumentException("sort needs a key")
 
   private def project(

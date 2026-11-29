@@ -752,8 +752,18 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     shape shouldBe "WideSort(Scan)"
   }
 
-  "a descending second key" should "name the element" in {
-    named("select id from tiny order by id, id desc", "OrderByElement")
+  "a descending second key" should "keep the first key's order" in {
+    val sql = "select id from tiny order by id, id desc"
+    val (cells, shape) = listed(sql, columnar = true, Map("tiny" -> tiny()))
+    val (rows, _) = listed(sql, columnar = false, Map("tiny" -> tiny()))
+    cells shouldBe rows
+    cells.map(_.cells) shouldBe List(
+      Vector(Cell.Int32(1)),
+      Vector(Cell.Int32(2)),
+      Vector(Cell.Int32(3)),
+      Vector(Cell.Int32(4)),
+    )
+    shape shouldBe "WideSort(Scan)"
   }
 
   "a limit all" should "name the node" in {

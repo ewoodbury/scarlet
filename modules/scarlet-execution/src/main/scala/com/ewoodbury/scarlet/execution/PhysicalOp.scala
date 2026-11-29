@@ -687,7 +687,7 @@ enum PhysicalOp:
     case WideFilter(child, _, _) => child.kind
     case WideProject(child, _) => child.kind
     case WideCompute(child, _, _) => child.kind
-    case WideSort(child, _, _, _) => child.kind
+    case WideSort(child, _, _, _, _) => child.kind
     case WideLimit(child, _, _) => child.kind
     case WideHashJoin(_, _, _, _) | WideBroadcastJoin(_, _, _, _) | WideHashLeftJoin(_, _, _, _) |
         WideBroadcastLeftJoin(_, _, _, _) | WideGroup(_, _, _, _, _, _, _) |
@@ -862,7 +862,7 @@ enum PhysicalOp:
       s"WideBroadcastLeftJoin(${left.shape},${right.shape})"
     case WideGroup(child, _, _, _, _, _, _) => s"WideGroup(${child.shape})"
     case WideGroupList(child, _, _) => s"WideGroupList(${child.shape})"
-    case WideSort(child, _, _, _) => s"WideSort(${child.shape})"
+    case WideSort(child, _, _, _, _) => s"WideSort(${child.shape})"
     case WideLimit(child, _, skip) =>
       if skip == 0 then s"WideLimit(${child.shape})" else s"WideLimit($skip,${child.shape})"
 
@@ -1067,15 +1067,17 @@ enum PhysicalOp:
   )
 
   /**
-   * Global sort of an int, long, or string, then an optional second of those kinds. A null number
-   * orders as zero. A null string orders as empty. The row stays. The last key keeps input order.
-   * Output kind is the child's kind. The result is one partition. There is no spill.
+   * Global sort of an int, long, double, or string, then an optional second of those kinds. A null
+   * number orders as zero. A null string orders as empty. The row stays. The second key may
+   * descend. The last key keeps input order. Output kind is the child's kind. The result is one
+   * partition. There is no spill.
    */
   case WideSort(
       child: PhysicalOp,
       columnOrdinal: Int,
       descending: Boolean,
       second: Option[Int] = None,
+      secondDescending: Boolean = false,
   )
 
   /**
