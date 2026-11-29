@@ -3,10 +3,11 @@ package com.ewoodbury.scarlet.columnar
 import com.ewoodbury.scarlet.core.{CompareOp, HostText, TextRule}
 
 /**
- * UTF-16 length of a string column.
+ * UTF-16 length and a 1-based slice of a string column.
  *
  * A null cell stays null. An empty string has length zero. `"é"` has length 1 and `"e\u0301"` has
- * length 2.
+ * length 2. `slice` uses those same units. A start past the end is empty. The end is exclusive and
+ * clamped to the string length.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 object WideText:
@@ -24,6 +25,20 @@ object WideText:
       Int32Column.of(values, Validity.pack(count, at => present(at)), count)
     case other =>
       throw new IllegalArgumentException(s"length of ${other.logicalType} is not supported")
+
+  def slice(column: Column, start: Int, units: Int, count: Int): DictUtf8Column = column match
+    case texts: DictUtf8Column =>
+      val values = new Array[Option[String]](count)
+      var row = 0
+      while row < count do
+        values(row) =
+          if texts.isValid(row) then
+            Some(TextRule.slice(texts.dictionary(texts.codes(row)), start, units))
+          else None
+        row += 1
+      DictUtf8Column.fromNullable(values.toSeq)
+    case other =>
+      throw new IllegalArgumentException(s"substring of ${other.logicalType} is not supported")
 
   def host(column: Column, count: Int): DictUtf8Column = column match
     case texts: DictUtf8Column =>

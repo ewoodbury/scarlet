@@ -318,7 +318,7 @@ private[sql] object SqlSubquery:
     case _: ParenthesedSelect => true
     case _: ExistsExpression => true
     case in: InExpression => nested(in.getLeftExpression) || nested(in.getRightExpression)
-    case function: Function => SqlConvert.arguments(function).exists(nested)
+    case function: Function => SqlSubstring.expressions(function).exists(nested)
     case casted: CastExpression => nested(casted.getLeftExpression)
     case extract: ExtractExpression => nested(extract.getExpression)
     case signed: SignedExpression => nested(signed.getExpression)

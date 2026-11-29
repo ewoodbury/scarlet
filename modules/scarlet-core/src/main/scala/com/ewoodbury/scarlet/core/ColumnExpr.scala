@@ -6,13 +6,15 @@ package com.ewoodbury.scarlet.core
  * Arithmetic uses the wider input: double, then float, then long, then int. A compare yields bool.
  * Null in an input yields null, including `true OR null`. Divide uses that same widening and
  * refuses a present zero divisor. A decimal add, subtract, or multiply stays exact. Decimal divide
- * is not in this set. `length` of a string is that string's UTF-16 length. The one host replace
- * keeps the captured host, and any other pattern stays out. `minute` and a truncation to a minute
- * read an int64 epoch in seconds. `year` of an int32 day uses [[DateRule.yearOfDay]], and `year`
- * of an int64 epoch uses [[DateRule.yearOfEpoch]]. A date literal compared with an int is the day
- * count, and compared with a long is midnight seconds. A searched case has one condition and two
- * arms of one kind: a null condition yields null, and a null chosen arm yields null. The unchosen
- * arm is not read. An int arm is not widened to long. A string compare uses [[CompareOp.text]].
+ * is not in this set. `length` of a string is that string's UTF-16 length. `substring` from a
+ * 1-based start for a length uses those same units. A start past the end is empty. The end is
+ * exclusive and clamped to the string length. The one host replace keeps the captured host, and
+ * any other pattern stays out. `minute` and a truncation to a minute read an int64 epoch in
+ * seconds. `year` of an int32 day uses [[DateRule.yearOfDay]], and `year` of an int64 epoch uses
+ * [[DateRule.yearOfEpoch]]. A date literal compared with an int is the day count, and compared
+ * with a long is midnight seconds. A searched case has one condition and two arms of one kind: a
+ * null condition yields null, and a null chosen arm yields null. The unchosen arm is not read. An
+ * int arm is not widened to long. A string compare uses [[CompareOp.text]].
  */
 enum ColumnExpr:
   case Add(left: Int, right: Int)
@@ -26,6 +28,7 @@ enum ColumnExpr:
   case Not(input: Int)
   case Cast(input: Int, to: ColumnKind)
   case Len(input: Int)
+  case Substr(input: Int, start: Int, length: Int)
   case Host(input: Int)
   case Minute(input: Int)
   case TruncMinute(input: Int)
@@ -54,6 +57,10 @@ object ColumnExpr:
       field(fields, input)
         .filter(column => column.kind == ColumnKind.Utf8)
         .map(_ => ColumnKind.Int32)
+    case ColumnExpr.Substr(input, start, units) =>
+      field(fields, input)
+        .filter(column => column.kind == ColumnKind.Utf8 && start >= 1 && units >= 0)
+        .map(_ => ColumnKind.Utf8)
     case ColumnExpr.Host(input) =>
       field(fields, input)
         .filter(column => column.kind == ColumnKind.Utf8)

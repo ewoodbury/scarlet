@@ -14,9 +14,9 @@ import com.ewoodbury.scarlet.core.*
 /**
  * One expression lowered to an ordinal.
  *
- * A column stays put. A literal, arithmetic, minute, year, length, the host replace, or a searched
- * case appends a compute. A date literal and a month or day interval fold to one literal. The new
- * ordinal is the one just appended.
+ * A column stays put. A literal, arithmetic, minute, year, length, substring, the host replace, or
+ * a searched case appends a compute. A date literal and a month or day interval fold to one
+ * literal. The new ordinal is the one just appended.
  */
 private object SqlExpr:
 
@@ -44,6 +44,7 @@ private object SqlExpr:
       case function: Function =>
         if dateTrunc(function) then truncMinute(function, frame)
         else if exactHost(function) then replaceHost(function, frame)
+        else if SqlSubstring.mentioned(function) then SqlSubstring.bind(function, frame)
         else lengthOf(function, frame)
       case searched: CaseExpression => SqlCase.bind(searched, frame)
       case other => SqlConvert.unsupported(other)

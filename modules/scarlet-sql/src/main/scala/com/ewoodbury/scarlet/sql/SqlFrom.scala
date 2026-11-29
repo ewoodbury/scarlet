@@ -274,7 +274,7 @@ private object SqlFrom:
     else
       SqlConvert.unwrap(expr) match
         case column: Column => List(column)
-        case function: Function => SqlConvert.arguments(function).flatMap(columnsIn)
+        case function: Function => SqlSubstring.expressions(function).flatMap(columnsIn)
         case casted: CastExpression => columnsIn(casted.getLeftExpression)
         case extract: ExtractExpression => columnsIn(extract.getExpression)
         case signed: SignedExpression => columnsIn(signed.getExpression)
