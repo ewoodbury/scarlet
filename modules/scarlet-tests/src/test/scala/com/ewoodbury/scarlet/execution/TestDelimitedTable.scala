@@ -130,6 +130,32 @@ class TestDelimitedTable extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     thrown.getMessage.contains("2") shouldBe true
   }
 
+  "a file" should "load the same rows as the text" in {
+    val fields = Vector(
+      LoadField("id", LoadKind.Int32),
+      LoadField("name", LoadKind.Utf8),
+    )
+    val path = java.nio.file.Files.createTempFile("scarlet-load", ".tsv")
+    try
+      java.nio.file.Files.writeString(path, "7\thello\n")
+      val table = DelimitedTable.readFile(path.toString, fields, '\t', keepAll, partitions)
+      table.collect().toList.map(_.cells) shouldBe List(
+        Vector(Cell.Int32(7), Cell.Utf8("hello")),
+      )
+    finally
+      java.nio.file.Files.deleteIfExists(path)
+      ()
+  }
+
+  "a missing file" should "name the path" in {
+    val fields = Vector(LoadField("id", LoadKind.Int32))
+    val missing = "/tmp/scarlet-no-such-load-file.tsv"
+    val thrown = intercept[java.io.FileNotFoundException] {
+      DelimitedTable.readFile(missing, fields, '\t', keepAll, partitions)
+    }
+    thrown.getMessage.contains("scarlet-no-such-load-file") shouldBe true
+  }
+
   "count" should "equal the row count" in {
     val fields = Vector(LoadField("id", LoadKind.Int32))
     val table = load("1\n2\n3\n", fields, '\t', keepAll)
