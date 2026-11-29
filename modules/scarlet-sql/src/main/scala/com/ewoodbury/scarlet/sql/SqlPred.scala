@@ -1,7 +1,5 @@
 package com.ewoodbury.scarlet.sql
 
-import scala.jdk.CollectionConverters.*
-
 import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.expression.operators.conditional.{AndExpression, OrExpression}
 import net.sf.jsqlparser.expression.operators.relational.*
