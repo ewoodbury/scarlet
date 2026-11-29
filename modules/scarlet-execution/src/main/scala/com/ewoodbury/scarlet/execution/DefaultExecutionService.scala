@@ -317,7 +317,7 @@ class DefaultExecutionService extends ExecutionService {
       ._1
 
   private def foldLong(plan: Plan[WideRow], ordinal: Int, least: Boolean): Long =
-    rowPartitions(plan)
+    longPartitions(plan)
       .foldLeft((0L, false)) { (state, partition) =>
         partition.data.foldLeft(state) { (acc, row) =>
           row.cells(ordinal) match
@@ -453,6 +453,19 @@ class DefaultExecutionService extends ExecutionService {
       case other => reject("key", other)
 
     rows.foldLeft(total)((acc, row) => acc + one(row))
+
+  /**
+   * A group, join, sort, or limit under this fold is not a stage. The row scheduler names the
+   * kernel that runs it, and that path returns the partitions.
+   */
+  private def longPartitions(plan: Plan[WideRow]): Seq[Partition[WideRow]] =
+    try rowPartitions(plan)
+    catch
+      case error: UnsupportedOperationException if rowKernel(error) =>
+        executePartitions(plan)
+
+  private def rowKernel(error: UnsupportedOperationException): Boolean =
+    Option(error.getMessage).exists(text => text.contains("executed by"))
 
   private def rowPartitions[A](plan: Plan[A]): Seq[Partition[A]] = plan match {
     case source: Plan.Source[A] => source.partitions
