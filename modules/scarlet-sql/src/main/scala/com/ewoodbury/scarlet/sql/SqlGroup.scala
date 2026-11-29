@@ -9,10 +9,12 @@ import net.sf.jsqlparser.statement.select.*
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Group keys, then the measures the select asked for. A bundle the existing kernels already run
- * stays on those kernels. No keys is the one global group. `count` of a column counts non-null
- * values and stays zero when the group saw only nulls. `count(*)` still counts rows. `avg` is a
- * float sum divided by the float count, appended after the group. HAVING filters that output.
+ * Group keys, then the measures the select asked for. A key may follow a measure. The output
+ * follows the select list, and the kernel still emits the keys first. A bundle the existing
+ * kernels already run stays on those kernels. No keys is the one global group. `count` of a column
+ * counts non-null values and stays zero when the group saw only nulls. `count(*)` still counts
+ * rows. `avg` is a float sum divided by the float count, appended after the group. HAVING filters
+ * that output.
  */
 private[sql] object SqlGroup:
 
@@ -23,9 +25,9 @@ private[sql] object SqlGroup:
       frame: SqlConvert.Frame,
   ): SqlConvert.Prepared =
     val items = SqlConvert.itemsOf(plain)
-    if items.size <= keyOrdinals.size then refused()
-    checkKeys(items, keyOrdinals, keyExprs, frame)
-    val asked = items.drop(keyOrdinals.size).map(parseAsked)
+    val slots = classify(items, keyOrdinals, keyExprs, frame)
+    val asked = slots.collect { case Slot.Agg(item) => item }
+    if asked.isEmpty then refused()
     if asked.count(isDistinctAsked) > 1 then
       throw new IllegalArgumentException("a group has one distinct count")
     val (boundFrame, bounds) = bindAll(asked, frame)
@@ -39,26 +41,41 @@ private[sql] object SqlGroup:
     countColumn(fields, keyOrdinals.size)
     val aligned = align(fields, keyOrdinals.size, measures)
     val at = placed(aligned, keyOrdinals.size)
-    val pieces = outputPieces(items, keyOrdinals.size, bounds, aligned, at, fields)
+    val pieces = outputPieces(slots, bounds, aligned, at, fields)
     val (averaged, spec) = attachAvgs(grouped, pieces, at)
     val filtered = applyHaving(plain, averaged, boundFrame, at)
     SqlConvert.Prepared.Rows(filtered.rows, spec)
 
-  private def checkKeys(
+  /**
+   * Each group key matches one select item, in any position. A select item that is neither a key
+   * nor an aggregate is refused. A key that is not selected is refused.
+   */
+  private def classify(
       items: List[SelectItem[?]],
-      keys: List[Int],
-      exprs: List[Expression],
+      keyOrdinals: List[Int],
+      keyExprs: List[Expression],
       frame: SqlConvert.Frame,
-  ): Unit =
-    keys.zip(exprs).zipWithIndex.foreach { case ((ordinal, expr), index) =>
-      val item = items.lift(index).getOrElse(refused())
-      if !SqlConvert.selectsKey(SqlConvert.expressionOf(item), ordinal, expr, frame) then refused()
+  ): List[Slot] =
+    val paired = keyOrdinals.zip(keyExprs).zipWithIndex
+    val (slots, taken) = items.foldLeft((List.empty[Slot], Set.empty[Int])) {
+      case ((acc, used), item) =>
+        SqlConvert.aggregate(item) match
+          case Some(kind) => (acc :+ Slot.Agg(Asked(kind, aliasOf(item))), used)
+          case None =>
+            val expr = SqlConvert.expressionOf(item)
+            val found = paired.find { case ((ordinal, keyExpr), index) =>
+              !used.contains(index) && SqlConvert.selectsKey(expr, ordinal, keyExpr, frame)
+            }
+            found match
+              case Some((_, index)) => (acc :+ Slot.Key(index, item), used + index)
+              case None => refused()
     }
+    if taken.size != keyOrdinals.size then refused()
+    slots
 
-  private def parseAsked(item: SelectItem[?]): Asked =
-    SqlConvert.aggregate(item) match
-      case Some(kind) => Asked(kind, aliasOf(item))
-      case None => refused()
+  private enum Slot:
+    case Key(index: Int, item: SelectItem[?])
+    case Agg(asked: Asked)
 
   private def aliasOf(item: SelectItem[?]): Option[String] =
     val alias = item.getAlias
@@ -261,42 +278,52 @@ private[sql] object SqlGroup:
     if columns.contains(key) then columns else columns.updated(key, ordinal)
 
   private def outputPieces(
-      items: List[SelectItem[?]],
-      keyCount: Int,
+      slots: List[Slot],
       bounds: List[Bound],
       aligned: List[(Measure, Int)],
       at: AggAt,
       fields: Vector[ColumnField],
   ): List[Piece] =
-    val keys = (0 until keyCount).toList.map { index =>
-      val item = items.lift(index).getOrElse(refused())
-      val name = aliasOf(item).getOrElse {
-        fields.lift(index).map(_.name).getOrElse(refused())
-      }
-      Piece.Col(index, name)
+    val (pieces, left, _, _) = slots.foldLeft((List.empty[Piece], bounds, aligned, 0)) {
+      case ((acc, pending, rest, avgs), Slot.Key(index, item)) =>
+        (acc :+ Piece.Col(index, keyName(item, index, fields)), pending, rest, avgs)
+      case ((acc, bound :: pending, rest, avgs), Slot.Agg(_)) =>
+        val (piece, leftMeasures, nextAvgs) = aggregatePiece(bound, rest, avgs, at, fields)
+        (acc :+ piece, pending, leftMeasures, nextAvgs)
+      case ((_, Nil, _, _), Slot.Agg(_)) => refused()
     }
-    val (aggregates, _, _) = bounds.foldLeft((List.empty[Piece], aligned, 0)) {
-      case ((acc, rest, avgs), bound) =>
-        bound.kind match
-          case SqlConvert.Aggregate.Count =>
-            (acc :+ Piece.Col(at.countAt, bound.alias.getOrElse("count")), rest, avgs)
-          case SqlConvert.Aggregate.Present(_) =>
-            val (ordinal, left) = take(rest, "present")
-            (acc :+ Piece.Col(ordinal, bound.alias.getOrElse("count")), left, avgs)
-          case SqlConvert.Aggregate.Of(name, _) =>
-            val (ordinal, left) = take(rest, name)
-            val column = fields.lift(ordinal).map(_.name).getOrElse(name)
-            (acc :+ Piece.Col(ordinal, bound.alias.getOrElse(column)), left, avgs)
-          case SqlConvert.Aggregate.Distinct(_) =>
-            val (ordinal, left) = take(rest, "distinct")
-            val column = fields.lift(ordinal).map(_.name).getOrElse("distinct")
-            (acc :+ Piece.Col(ordinal, bound.alias.getOrElse(column)), left, avgs)
-          case SqlConvert.Aggregate.Avg(_) =>
-            val source = bound.source.getOrElse(refused())
-            val label = bound.alias.getOrElse(if avgs == 0 then "avg" else s"avg${avgs + 1}")
-            (acc :+ Piece.Avg(source, label), rest, avgs + 1)
+    if left.nonEmpty then refused()
+    pieces
+
+  private def keyName(item: SelectItem[?], index: Int, fields: Vector[ColumnField]): String =
+    aliasOf(item).getOrElse {
+      fields.lift(index).map(_.name).getOrElse(refused())
     }
-    keys ++ aggregates
+
+  private def aggregatePiece(
+      bound: Bound,
+      rest: List[(Measure, Int)],
+      avgs: Int,
+      at: AggAt,
+      fields: Vector[ColumnField],
+  ): (Piece, List[(Measure, Int)], Int) = bound.kind match
+    case SqlConvert.Aggregate.Count =>
+      (Piece.Col(at.countAt, bound.alias.getOrElse("count")), rest, avgs)
+    case SqlConvert.Aggregate.Present(_) =>
+      val (ordinal, left) = take(rest, "present")
+      (Piece.Col(ordinal, bound.alias.getOrElse("count")), left, avgs)
+    case SqlConvert.Aggregate.Of(name, _) =>
+      val (ordinal, left) = take(rest, name)
+      val column = fields.lift(ordinal).map(_.name).getOrElse(name)
+      (Piece.Col(ordinal, bound.alias.getOrElse(column)), left, avgs)
+    case SqlConvert.Aggregate.Distinct(_) =>
+      val (ordinal, left) = take(rest, "distinct")
+      val column = fields.lift(ordinal).map(_.name).getOrElse("distinct")
+      (Piece.Col(ordinal, bound.alias.getOrElse(column)), left, avgs)
+    case SqlConvert.Aggregate.Avg(_) =>
+      val source = bound.source.getOrElse(refused())
+      val label = bound.alias.getOrElse(if avgs == 0 then "avg" else s"avg${avgs + 1}")
+      (Piece.Avg(source, label), rest, avgs + 1)
 
   private def take(rest: List[(Measure, Int)], stem: String): (Int, List[(Measure, Int)]) =
     val index = rest.indexWhere((measure, _) => baseOf(measure) == stem)
