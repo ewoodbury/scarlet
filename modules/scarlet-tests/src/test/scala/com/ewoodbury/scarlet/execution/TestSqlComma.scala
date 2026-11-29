@@ -52,6 +52,20 @@ class TestSqlComma extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     )
   }
 
+  "a later comma table" should "join before an unconnected neighbor" in {
+    run(
+      """select part.partkey, partsupp.cost
+        |from part, region, partsupp
+        |where part.partkey = partsupp.partkey
+        |and region.name = 'EU'
+        |and partsupp.regionkey = region.regionkey
+        |order by part.partkey, partsupp.cost""".stripMargin,
+    ) shouldBe List(
+      Vector(Cell.Int32(1), Cell.Int32(4)),
+      Vector(Cell.Int32(2), Cell.Int32(7)),
+    )
+  }
+
   "an explicit join" should "keep its on clause" in {
     run(
       """select part.partkey from part
