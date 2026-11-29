@@ -6,9 +6,10 @@ import com.ewoodbury.scarlet.core.{ColumnKind, CompareOp, DecimalRules}
  * Exact decimal arithmetic on a wide batch.
  *
  * Add and subtract use the larger scale and one extra digit for the carry. Multiply stores at most
- * 18 digits at the sum of the scales. A scale sum past 18 refuses the kind. A null input stays
- * null. Divide is not in this set. The ungrouped sum skips nulls, refuses a total that needs a
- * 19th digit, and returns zero for empty input.
+ * 18 digits at the sum of the scales. A scale sum past 18 refuses the kind. Divide stores 18
+ * digits at a scale from 4 through 8 and rounds half away from zero. A null input stays null. A
+ * present zero divisor throws. The ungrouped sum skips nulls, refuses a total that needs a 19th
+ * digit, and returns zero for empty input.
  */
 object WideDecimal:
 
@@ -18,8 +19,7 @@ object WideDecimal:
       right: Column,
       kind: ColumnKind,
       length: Int,
-      add: Boolean,
-      sub: Boolean,
+      op: (Long, Int, Int, Long, Int, Int) => (Long, ColumnKind),
   ): Column =
     val (precision, scale) = decimals(kind)
     val leftColumn = decimal(left)
@@ -29,34 +29,14 @@ object WideDecimal:
     var row = 0
     while (row < length) {
       if (leftColumn.isValid(row) && rightColumn.isValid(row)) then
-        val (value, produced) =
-          if (add) then
-            DecimalRules.add(
-              leftColumn.values(row),
-              leftColumn.precision,
-              leftColumn.scale,
-              rightColumn.values(row),
-              rightColumn.precision,
-              rightColumn.scale,
-            )
-          else if (sub) then
-            DecimalRules.subtract(
-              leftColumn.values(row),
-              leftColumn.precision,
-              leftColumn.scale,
-              rightColumn.values(row),
-              rightColumn.precision,
-              rightColumn.scale,
-            )
-          else
-            DecimalRules.multiply(
-              leftColumn.values(row),
-              leftColumn.precision,
-              leftColumn.scale,
-              rightColumn.values(row),
-              rightColumn.precision,
-              rightColumn.scale,
-            )
+        val (value, produced) = op(
+          leftColumn.values(row),
+          leftColumn.precision,
+          leftColumn.scale,
+          rightColumn.values(row),
+          rightColumn.precision,
+          rightColumn.scale,
+        )
         if (produced != kind) then throw new IllegalArgumentException(s"decimal result $produced")
         present(row) = true
         out(row) = value

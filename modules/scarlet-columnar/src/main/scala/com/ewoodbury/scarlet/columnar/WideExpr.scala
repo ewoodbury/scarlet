@@ -8,12 +8,13 @@ import com.ewoodbury.scarlet.core.*
  * Arithmetic uses the wider input: double, then float, then long, then int. A compare yields bool.
  * A null input leaves the result null and the value slot unread. Divide uses that same widening
  * and refuses a present zero divisor. A decimal add, subtract, or multiply stays exact. An int or
- * a long beside a decimal is promoted, and a decimal beside a float becomes a double. Decimal
- * divide is not in this set. `length` of a string is that string's UTF-16 length. `substring` uses
- * those same units, and a start past the end is empty. A string compare uses
- * [[com.ewoodbury.scarlet.core.CompareOp.text]], including `LIKE`. A searched case reads the
- * chosen arm: a null condition yields null, and the unchosen arm is not read. Casts are the same
- * Java conversions the row path uses. A literal fills every row and is never null.
+ * a long beside a decimal is promoted, and a decimal beside a float becomes a double. A decimal
+ * divide stores 18 digits at a scale from 4 through 8 and rounds half away from zero. `length` of
+ * a string is that string's UTF-16 length. `substring` uses those same units, and a start past the
+ * end is empty. A string compare uses [[com.ewoodbury.scarlet.core.CompareOp.text]], including
+ * `LIKE`. A searched case reads the chosen arm: a null condition yields null, and the unchosen arm
+ * is not read. Casts are the same Java conversions the row path uses. A literal fills every row
+ * and is never null.
  */
 object WideExpr:
 
@@ -86,16 +87,18 @@ object WideExpr:
     case ColumnKind.Float64 =>
       float64(at(batch, left), at(batch, right), length, add, sub, div)
     case ColumnKind.Decimal(_, _) =>
-      if (div) then throw new IllegalArgumentException("decimal divide is not supported")
-      else
-        WideDecimal.arithmetic(
-          asDecimal(at(batch, left), length),
-          asDecimal(at(batch, right), length),
-          kind,
-          length,
-          add,
-          sub,
-        )
+      val op: (Long, Int, Int, Long, Int, Int) => (Long, ColumnKind) =
+        if (add) then DecimalRules.add
+        else if (sub) then DecimalRules.subtract
+        else if (div) then DecimalRules.divide
+        else DecimalRules.multiply
+      WideDecimal.arithmetic(
+        asDecimal(at(batch, left), length),
+        asDecimal(at(batch, right), length),
+        kind,
+        length,
+        op,
+      )
     case _ =>
       throw new IllegalArgumentException(s"arithmetic result $kind")
 

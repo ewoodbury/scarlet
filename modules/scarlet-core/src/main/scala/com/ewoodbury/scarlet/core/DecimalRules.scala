@@ -5,8 +5,8 @@ package com.ewoodbury.scarlet.core
  *
  * Precision is 1 through 18. Scale is 0 through that precision. The long is the unscaled value,
  * multiplied by `10^scale`. The stored value is not a double. A result whose type or value needs a
- * 19th digit refuses. Multiply uses a 128-bit product and stores at most 18 digits. Divide is not
- * in this set.
+ * 19th digit refuses. Multiply uses a 128-bit product and stores at most 18 digits. Divide stores
+ * 18 digits, keeps a scale from 4 through 8, and rounds half away from zero.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 object DecimalRules:
@@ -72,6 +72,20 @@ object DecimalRules:
       else kindOf(math.min(MaxPrecision, leftPrecision + rightPrecision), scale)
     }
 
+  /**
+   * Result kind of a divide. Precision is 18. Scale is the dividend's scale, raised to 4 and
+   * capped at 8.
+   */
+  def divKind(
+      leftPrecision: Int,
+      leftScale: Int,
+      rightPrecision: Int,
+      rightScale: Int,
+  ): Option[ColumnKind] =
+    checked(leftPrecision, leftScale, rightPrecision, rightScale) {
+      kindOf(MaxPrecision, math.min(8, math.max(leftScale, 4)))
+    }
+
   def add(
       left: Long,
       leftPrecision: Int,
@@ -106,6 +120,30 @@ object DecimalRules:
   ): (Long, ColumnKind) =
     apply(mulKind(leftPrecision, leftScale, rightPrecision, rightScale)) { kind =>
       store(product(left, right), kind)
+    }
+
+  /** Quotient rounded half away from zero. A zero divisor throws. A 19th digit throws. */
+  def divide(
+      left: Long,
+      leftPrecision: Int,
+      leftScale: Int,
+      right: Long,
+      rightPrecision: Int,
+      rightScale: Int,
+  ): (Long, ColumnKind) =
+    apply(divKind(leftPrecision, leftScale, rightPrecision, rightScale)) { kind =>
+      if (right == 0L) then throw new IllegalArgumentException("divide by zero")
+      val quotient = java.math.BigDecimal
+        .valueOf(left, leftScale)
+        .divide(
+          java.math.BigDecimal.valueOf(right, rightScale),
+          scaleOf(kind),
+          java.math.RoundingMode.HALF_UP,
+        )
+      val unscaled =
+        try quotient.unscaledValue().longValueExact()
+        catch case _: ArithmeticException => refuse(MaxPrecision)
+      store(unscaled, kind)
     }
 
   /** Negative when `left` is below `right` after the scales are aligned. */

@@ -10,7 +10,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
  * A fractional token is a scaled long. An integer literal stays an integer. An exponent and a 19th
- * digit are refused. The two paths agree.
+ * digit are refused. A decimal quotient rounds half away from zero. The two paths agree.
  */
 class TestSqlDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -141,6 +141,56 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     columnar.map(_.cells) shouldBe List(Vector(Cell.Float64(2.0)))
   }
 
+  "a decimal quotient" should "round half away from zero" in {
+    val sql = "select price / cut as q from t"
+    val (columnar, plain, shape) = both(sql, priced())
+    shape should not be "none"
+    columnar.map(_.cells) shouldBe plain.map(_.cells)
+    columnar.map(_.cells) shouldBe List(Vector(Cell.Decimal(18, 4, 166667L)))
+  }
+
+  it should "keep a null dividend and refuse a present zero" in {
+    val mixed = Map(
+      "t" -> DistCollection.ofColumns(
+        Vector(
+          WideInput.nullableDecimals("price", 15, 2, Array(100L, 0L), Array(true, false)),
+          WideInput.decimals("cut", 12, 2, Array(400L, 400L)),
+        ),
+        2,
+      ),
+    )
+    val (columnar, plain, shape) = both("select price / cut as q from t", mixed)
+    shape should not be "none"
+    columnar.map(_.cells) shouldBe plain.map(_.cells)
+    columnar.map(_.cells) shouldBe List(
+      Vector(Cell.Decimal(18, 4, 2500L)),
+      Vector(Cell.Null),
+    )
+    val zero = Map(
+      "t" -> DistCollection.ofColumns(
+        Vector(
+          WideInput.decimals("price", 15, 2, Array(100L)),
+          WideInput.decimals("cut", 12, 2, Array(0L)),
+        ),
+        2,
+      ),
+    )
+    val rowThrown = the[IllegalArgumentException] thrownBy runQuotient(zero, columnar = false)
+    val batchThrown = the[IllegalArgumentException] thrownBy runQuotient(zero, columnar = true)
+    rowThrown.getMessage shouldBe "divide by zero"
+    batchThrown.getMessage shouldBe "divide by zero"
+  }
+
+  it should "leave a sum divided by a sum as a float" in {
+    val sql = "select qty, sum(price) / sum(cut) as share from t group by qty"
+    val (columnar, plain, shape) = both(sql, priced())
+    shape should not be "none"
+    columnar.map(_.cells) shouldBe plain.map(_.cells)
+    val share = java.math.BigDecimal.valueOf(100L, 2).doubleValue() /
+      java.math.BigDecimal.valueOf(6L, 2).doubleValue()
+    columnar.map(_.cells) shouldBe List(Vector(Cell.Int32(4), Cell.Float64(share)))
+  }
+
   private def both(
       sql: String,
       tables: Map[String, DistCollection[WideRow]],
@@ -171,6 +221,16 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   ): Unit =
     ScarletConf.set(base.copy(columnarExecution = columnar))
     Sql.run("select sum(price) from t", tables) match
+      case SqlResult.Rows(rows) =>
+        val _ = rows.collect()
+      case SqlResult.Value(_, _) => fail("expected rows")
+
+  private def runQuotient(
+      tables: Map[String, DistCollection[WideRow]],
+      columnar: Boolean,
+  ): Unit =
+    ScarletConf.set(base.copy(columnarExecution = columnar))
+    Sql.run("select price / cut from t", tables) match
       case SqlResult.Rows(rows) =>
         val _ = rows.collect()
       case SqlResult.Value(_, _) => fail("expected rows")
