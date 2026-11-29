@@ -10,9 +10,9 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
  * Prints one line for each published statement.
  *
  * A blocked statement names its operator and is not timed. Any other statement runs once, on the
- * columnar path, through [[Sql.run]]. A value line prints the long. A row line prints
- * `collect().size`. Elapsed microseconds do not fail the process. [[PublishedWalk.failures]] is
- * the correctness check.
+ * columnar path. A value's elapsed time is [[Sql.run]], which already computed the long. A row's
+ * elapsed time includes `collect().size`, because [[Sql.run]] only builds that plan. Elapsed
+ * microseconds do not fail the process. [[PublishedWalk.failures]] is the correctness check.
  */
 object PublishedRun:
 
@@ -61,10 +61,12 @@ object PublishedRun:
   ): Unit =
     val started = System.nanoTime()
     val result = Sql.run(sql, tables)
-    val elapsed = (System.nanoTime() - started) / 1000L
-    println(formatLine(id, elapsed, result))
-
-  private def formatLine(id: String, elapsed: Long, result: SqlResult): String =
-    result match
-      case SqlResult.Value(value, _) => s"id $id us $elapsed value $value"
-      case SqlResult.Rows(rows) => s"id $id us $elapsed rows ${rows.collect().size}"
+    val line = result match
+      case SqlResult.Value(value, _) =>
+        val elapsed = (System.nanoTime() - started) / 1000L
+        s"id $id us $elapsed value $value"
+      case SqlResult.Rows(rows) =>
+        val count = rows.collect().size
+        val elapsed = (System.nanoTime() - started) / 1000L
+        s"id $id us $elapsed rows $count"
+    println(line)
