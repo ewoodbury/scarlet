@@ -25,12 +25,15 @@ import com.ewoodbury.scarlet.core.*
  * Comparisons combine with AND, OR, and NOT. Arithmetic, count, sum, min, max, avg, and an exact
  * count of distinct values. A string compares with JVM order. `LIKE` uses `%` and `_`, and it
  * combines with AND and NOT. OR of `LIKE` names the node. `length` is the UTF-16 length. A group
- * is one or two keys. A key is an int, a long, a string, or arithmetic on an int or a long. A
- * measure may be one arithmetic expression, `length`, or the host replace. `avg` divides the float
- * sum by the float count. `extract(minute from` an int64 epoch`)` and `date_trunc('minute',` that
- * epoch`)` are computes. HAVING filters the group output. Order is one or two output columns,
- * before the project, then a limit and an offset. Anything else names its node. Joins live in
- * SqlFrom, filters in SqlPred, groups in SqlGroup, and the tail in SqlFinish.
+ * is one or two keys. A key is an int, a long, a string, arithmetic on an int or a long, or one
+ * date literal. A measure may be one arithmetic expression, `length`, or the host replace. `avg`
+ * divides the float sum by the float count. `extract(minute from` an int64 epoch`)`,
+ * `extract(year from` an int32 day or an int64 epoch`)`, and `date_trunc('minute',` an int64
+ * epoch`)` are computes. A date literal folds to a day count, and a long compare uses midnight
+ * seconds. A month or year interval steps the first of a month. A day interval subtracts. HAVING
+ * filters the group output. Order is one or two output columns, before the project, then a limit
+ * and an offset. A selected date_trunc orders by that column. Anything else names its node. Joins
+ * live in SqlFrom, filters in SqlPred, groups in SqlGroup, and the tail in SqlFinish.
  */
 private object SqlConvert:
 
@@ -221,7 +224,7 @@ private object SqlConvert:
         }
       (bound, reversedOrdinals.reverse, reversedExprs.reverse)
 
-  /** A column key stays put. Arithmetic on an int or a long appends the compute, then groups. */
+  /** A column key stays put. A date literal is one compute. Arithmetic appends, then groups. */
   private def keyOrdinal(expression: Expression, frame: Frame): (Frame, Int) =
     plainColumn(expression, frame) match
       case Some(ordinal) =>
@@ -231,12 +234,13 @@ private object SqlConvert:
       case None =>
         val bare = unwrap(expression)
         val (bound, ordinal) = bare match
-          case extract: ExtractExpression => SqlExpr.minuteOf(extract, frame)
+          case extract: ExtractExpression => SqlExpr.extractOf(extract, frame)
           case function: Function if SqlExpr.dateTrunc(function) =>
             SqlExpr.truncMinute(function, frame)
           case _ =>
-            if !referencesColumn(bare) then unsupported(bare)
-            arithmeticKey(bare, frame)
+            if SqlDate.binds(bare) then keyLeaf(bare, frame)
+            else if !referencesColumn(bare) then unsupported(bare)
+            else arithmeticKey(bare, frame)
         kindAt(bound, ordinal) match
           case ColumnKind.Int32 | ColumnKind.Int64 => (bound, ordinal)
           case other => throw new IllegalArgumentException(s"group key $other is not supported")
@@ -268,7 +272,7 @@ private object SqlConvert:
       value.getExpression match
         case inner: LongValue => frame.bind(ColumnExpr.Lit(SqlExpr.intLiteral(-inner.getValue)))
         case other => unsupported(other)
-    case other => arithmeticKey(other, frame)
+    case other => SqlDate.bindLiteral(other, frame).getOrElse(arithmeticKey(other, frame))
 
   private def referencesColumn(expr: Expression): Boolean = unwrap(expr) match
     case _: Column => true
@@ -303,6 +307,23 @@ private object SqlConvert:
       case (leftSub: Subtraction, rightSub: Subtraction) => sameBinary(leftSub, rightSub)
       case (leftMul: Multiplication, rightMul: Multiplication) => sameBinary(leftMul, rightMul)
       case (leftDiv: Division, rightDiv: Division) => sameBinary(leftDiv, rightDiv)
+      case (leftText: StringValue, rightText: StringValue) =>
+        val leftValue = leftText.getValue
+        val rightValue = rightText.getValue
+        leftValue != null && rightValue != null && leftValue.equals(rightValue)
+      case (leftCast: CastExpression, rightCast: CastExpression)
+          if (leftCast.isDate && rightCast.isDate) ||
+            (leftCast.isTimeStamp && rightCast.isTimeStamp) =>
+        val leftInner = leftCast.getLeftExpression
+        val rightInner = rightCast.getLeftExpression
+        leftInner != null && rightInner != null && sameExpression(leftInner, rightInner)
+      case (leftInterval: IntervalExpression, rightInterval: IntervalExpression) =>
+        val leftType = leftInterval.getIntervalType
+        val rightType = rightInterval.getIntervalType
+        val leftParameter = leftInterval.getParameter
+        val rightParameter = rightInterval.getParameter
+        leftType != null && rightType != null && leftType.equalsIgnoreCase(rightType) &&
+        leftParameter != null && rightParameter != null && leftParameter.equals(rightParameter)
       case (leftExtract: ExtractExpression, rightExtract: ExtractExpression) =>
         val leftName = leftExtract.getName
         val rightName = rightExtract.getName
@@ -356,6 +377,16 @@ private object SqlConvert:
   private[sql] def expressionOf(item: SelectItem[?]): Expression =
     val expression = item.getExpression
     if expression == null then unsupported(item) else expression
+
+  /** Ordinal of a select item that is the same expression, before the project. */
+  private[sql] def selectOrdinal(
+      expr: Expression,
+      items: List[SelectItem[?]],
+      spec: Vector[(Int, String)],
+  ): Option[Int] =
+    items.zip(spec).collectFirst {
+      case (item, (ordinal, _)) if sameExpression(expressionOf(item), expr) => ordinal
+    }
 
   private def outputName(item: SelectItem[?], frame: Frame, ordinal: Int): String =
     val alias = item.getAlias

@@ -191,6 +191,155 @@ class TestSqlPins extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     rowPath.map(row => intAt(row, 0)).toSet shouldBe Set(0, 1, 2, 3)
   }
 
+  "extract year" should "read a day and an epoch" in {
+    val july = dayOf("2013-07-01")
+    val table = DistCollection.ofColumns(
+      Vector(
+        WideInput.nullableInts("EventDate", Array(0, -1, july, 0), Array(true, true, true, false)),
+        WideInput.nullableLongs(
+          "EventTime",
+          Array(0L, -1L, 0L, -1L),
+          Array(true, true, true, false),
+        ),
+      ),
+      1,
+    )
+    val (rows, rowPath, shape) = both(
+      "select extract(year from EventDate), extract(year from EventTime) from hits",
+      Map("hits" -> table),
+    )
+    val expected = List(
+      Vector(Cell.Int32(1970), Cell.Int32(1970)),
+      Vector(Cell.Int32(1969), Cell.Int32(1969)),
+      Vector(Cell.Int32(2013), Cell.Int32(1970)),
+      Vector(Cell.Null, Cell.Null),
+    )
+    shape shouldBe "WideProject(WideCompute(WideCompute(Scan)))"
+    rows.map(_.cells) shouldBe expected
+    rowPath.map(_.cells) shouldBe expected
+  }
+
+  "extract year" should "group an int32 day" in {
+    val july = dayOf("2013-07-01")
+    val table = DistCollection.ofColumns(
+      Vector(WideInput.ints("EventDate", Array(0, 0, -1, july))),
+      1,
+    )
+    val (rows, rowPath, shape) = both(
+      """select extract(year from EventDate), count(*)
+        |from hits group by extract(year from EventDate)""".stripMargin,
+      Map("hits" -> table),
+    )
+    val expected = Set(
+      Vector(Cell.Int32(1970), Cell.Int64(2L)),
+      Vector(Cell.Int32(1969), Cell.Int64(1L)),
+      Vector(Cell.Int32(2013), Cell.Int64(1L)),
+    )
+    shape shouldBe "WideProject(WideGroup(WideCompute(Scan)))"
+    rows.map(_.cells).toSet shouldBe expected
+    rowPath.map(_.cells).toSet shouldBe expected
+  }
+
+  "ninety days" should "subtract from the first" in {
+    val start = dayOf("1998-12-01")
+    val earlier = DateRule.minusDays(start, 90)
+    val table = DistCollection.ofColumns(
+      Vector(WideInput.ints("shipdate", Array(earlier - 1, earlier, start))),
+      1,
+    )
+    counted(
+      """select count(*) from lineitem
+        |where shipdate >= date '1998-12-01' - interval '90' day
+        |and shipdate < date '1998-12-01'""".stripMargin,
+      Map("lineitem" -> table),
+    ) shouldBe 1L
+  }
+
+  "a month from the second" should "stay out" in {
+    val thrown = the[IllegalArgumentException] thrownBy {
+      val _ = Sql.run(
+        "select count(*) from tiny where id < date '1995-09-02' + interval '1' month",
+        Map("tiny" -> tiny()),
+      )
+    }
+    thrown.getMessage should include("a month interval needs the first of the month")
+  }
+
+  "a subtracted month" should "stay out" in {
+    val thrown = the[IllegalArgumentException] thrownBy {
+      val _ = Sql.run(
+        "select count(*) from tiny where id >= date '1995-07-01' - interval '1' month",
+        Map("tiny" -> tiny()),
+      )
+    }
+    thrown.getMessage should include("that interval is not supported")
+  }
+
+  "a column plus a month" should "stay out" in {
+    val thrown = the[IllegalArgumentException] thrownBy {
+      val _ = Sql.run("select id + interval '1' month from tiny", Map("tiny" -> tiny()))
+    }
+    thrown.getMessage should include("IntervalExpression")
+  }
+
+  "dated hits" should "place 1984 EventDate values in July 2013" in {
+    val start = dayOf("2013-07-01")
+    val end = dayOf("2013-07-31")
+    val inside = ClickBenchSlice.datedHits().collect().count { row =>
+      row.cells.lift(5) match
+        case Some(Cell.Int32(day)) if day >= start && day <= end => true
+        case _ => false
+    }
+    inside shouldBe 1984
+  }
+
+  /* CounterID is not in this slice, so AdvEngineID stands in; 62 does not occur, so the pin uses
+   * 1. */
+  /* DontCountHits is not in this slice, so RegionID stands in; every generated region is at least
+   * 0. */
+  // IsRefresh is not in this slice, so ResolutionWidth stands in; every width is at least 800.
+  "query 36" should "limit URLs inside July 2013" in {
+    val (rows, rowPath, shape) = both(pageSql("URL"), Map("hits" -> ClickBenchSlice.datedHits()))
+    shape shouldBe
+      "WideLimit(WideProject(WideSort(WideGroup(WideFilter3(WideFilter1(WideFilter2(WideFilter5(WideFilter5(WideFilter0(Scan))))))))))"
+    val expected = textCountsInJuly(ClickBenchSlice.datedHits().collect(), 3)
+    pinnedTop(rows, expected)
+    pinnedTop(rowPath, expected)
+  }
+
+  // Title uses the same AdvEngineID, RegionID, and ResolutionWidth stand-ins as query 36.
+  "query 37" should "limit titles inside July 2013" in {
+    val (rows, rowPath, shape) = both(pageSql("Title"), Map("hits" -> ClickBenchSlice.datedHits()))
+    shape shouldBe
+      "WideLimit(WideProject(WideSort(WideGroup(WideFilter4(WideFilter1(WideFilter2(WideFilter5(WideFilter5(WideFilter0(Scan))))))))))"
+    val expected = textCountsInJuly(ClickBenchSlice.datedHits().collect(), 4)
+    pinnedTop(rows, expected)
+    pinnedTop(rowPath, expected)
+  }
+
+  // The published offset is 1000. This generator has fewer minute groups, so the pin skips 5.
+  "query 42" should "offset truncated minutes" in {
+    val tables = Map("hits" -> ClickBenchSlice.datedHits())
+    val (page, rowPage, shape) = both(minuteSql(skip = true), tables)
+    val (full, rowFull, _) = both(minuteSql(skip = false), tables)
+    shape shouldBe "WideLimit(5,WideProject(WideSort(WideGroup(WideCompute(WideFilter2(WideFilter1(WideFilter5(WideFilter5(WideFilter0(Scan))))))))))"
+    sameOrder(page, rowPage)
+    sameOrder(full, rowFull)
+    page.map(_.cells) shouldBe full.slice(5, 15).map(_.cells)
+    rowPage.map(_.cells) shouldBe rowFull.slice(5, 15).map(_.cells)
+    val start = dayOf("2013-07-14")
+    val end = dayOf("2013-07-15")
+    val expected = minuteCounts(ClickBenchSlice.datedHits().collect(), start, end)
+    full.length shouldBe 16
+    page.length shouldBe 10
+    ascending(full.map(row => longAt(row, 0))) shouldBe true
+    full.foreach { row =>
+      val key = longAt(row, 0)
+      longAt(row, 1) shouldBe expected.getOrElse(key, fail(s"missing minute $key"))
+    }
+    expected.values.foldLeft(0L)(_ + _) should be < ClickBenchSlice.countAll
+  }
+
   // count(column) counts non-null values, and there is no kernel for that yet.
   "a column count" should "stay out" in {
     val thrown = the[IllegalArgumentException] thrownBy {
@@ -198,6 +347,17 @@ class TestSqlPins extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     }
     thrown.getMessage should include("count of a column is not supported")
   }
+
+  private def counted(sql: String, tables: Map[String, DistCollection[WideRow]]): Long =
+    def read(columnar: Boolean): Long =
+      ScarletConf.set(base.copy(columnarExecution = columnar))
+      Sql.run(sql, tables) match
+        case SqlResult.Value(result, _) => result
+        case SqlResult.Rows(_) => fail(s"expected a value: $sql")
+    val columnar = read(true)
+    val rows = read(false)
+    columnar shouldBe rows
+    columnar
 
   private def both(
       sql: String,
@@ -294,3 +454,96 @@ class TestSqlPins extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   private def tiny(): DistCollection[WideRow] =
     DistCollection.ofColumns(Vector(WideInput.ints("id", Array(1, 2, 3, 4))), 2)
+
+  private def dayOf(text: String): Int =
+    DateRule.parseDay(text) match
+      case Some(day) => day
+      case None => fail(s"$text is not a date")
+
+  private def pageSql(column: String): String =
+    s"""select $column, count(*) as PageViews from hits
+       |where AdvEngineID = 1 and EventDate >= '2013-07-01' and EventDate <= '2013-07-31'
+       |and RegionID >= 0 and ResolutionWidth >= 800 and $column <> ''
+       |group by $column order by PageViews desc limit 10""".stripMargin
+
+  private def minuteSql(skip: Boolean): String =
+    val tail = if skip then "limit 10 offset 5" else "limit 100"
+    s"""select date_trunc('minute', EventTime) as M, count(*) as PageViews from hits
+       |where AdvEngineID = 1 and EventDate >= '2013-07-14' and EventDate <= '2013-07-15'
+       |and ResolutionWidth >= 800 and RegionID >= 0
+       |group by date_trunc('minute', EventTime)
+       |order by date_trunc('minute', EventTime) $tail""".stripMargin
+
+  private def pinnedTop(rows: List[WideRow], expected: Map[String, Long]): Unit =
+    expected.size should be > 1
+    val shown = rows.map(row => textAt(row, 0) -> longAt(row, 1))
+    shown.foreach { case (key, count) =>
+      count shouldBe expected.getOrElse(key, fail(s"missing $key"))
+    }
+    descending(shown.map { case (_, count) => count }) shouldBe true
+    val least = shown.foldLeft(Long.MaxValue) { case (low, (_, count)) =>
+      if count < low then count else low
+    }
+    val keys = shown.map { case (key, _) => key }.toSet
+    expected.foreachEntry { (key, count) =>
+      if !keys.contains(key) then count should be <= least
+    }
+    if expected.size > 10 then rows.length shouldBe 10 else rows.length shouldBe expected.size
+
+  private def textCountsInJuly(rows: Iterable[WideRow], keyAt: Int): Map[String, Long] =
+    val start = dayOf("2013-07-01")
+    val end = dayOf("2013-07-31")
+    rows.foldLeft(Map.empty[String, Long]) { (acc, row) =>
+      keptText(row, keyAt, start, end) match
+        case Some(text) => acc.updated(text, acc.getOrElse(text, 0L) + 1L)
+        case None => acc
+    }
+
+  private def keptText(row: WideRow, keyAt: Int, start: Int, end: Int): Option[String] =
+    (
+      row.cells.lift(0),
+      row.cells.lift(1),
+      row.cells.lift(2),
+      row.cells.lift(5),
+      row.cells.lift(keyAt),
+    ) match
+      case (
+            Some(Cell.Int32(engine)),
+            Some(Cell.Int32(width)),
+            Some(Cell.Int32(region)),
+            Some(Cell.Int32(day)),
+            Some(Cell.Utf8(text)),
+          )
+          if engine == 1 && width >= 800 && region >= 0 && day >= start && day <= end &&
+            text.nonEmpty =>
+        Some(text)
+      case _ => None
+
+  private def minuteCounts(rows: Iterable[WideRow], start: Int, end: Int): Map[Long, Long] =
+    rows.foldLeft(Map.empty[Long, Long]) { (acc, row) =>
+      (
+        row.cells.lift(0),
+        row.cells.lift(1),
+        row.cells.lift(2),
+        row.cells.lift(5),
+        row.cells.lift(6),
+      ) match
+        case (
+              Some(Cell.Int32(engine)),
+              Some(Cell.Int32(width)),
+              Some(Cell.Int32(region)),
+              Some(Cell.Int32(day)),
+              Some(Cell.Int64(epoch)),
+            ) if engine == 1 && width >= 800 && region >= 0 && day >= start && day <= end =>
+          acc.updated(epoch, acc.getOrElse(epoch, 0L) + 1L)
+        case _ => acc
+    }
+
+  private def ascending(values: List[Long]): Boolean =
+    values
+      .foldLeft(Option(Long.MinValue)) { (previous, value) =>
+        previous match
+          case Some(prior) if value > prior => Some(value)
+          case _ => None
+      }
+      .isDefined

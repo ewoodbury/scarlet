@@ -13,25 +13,30 @@ import com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler
  * Times the plans [[ClickBenchSlice]] and [[TpchSlice]] already run.
  *
  * Not part of `make test`. `perf.yml` stays the five-minute checksum smoke. This main warms each
- * plan twice, measures it five times, and prints the median in milliseconds and rows per second.
- * Rows are the slice input size. ClickBench uses [[ClickBenchSlice.rowCount]]. TPC-H lineitem
- * plans use [[TpchSlice.lineitemRows]]. The orders join uses [[TpchSlice.orderRows]]. The small
- * fixtures use their largest scan.
+ * plan five times, measures it fifteen times, and prints the median in milliseconds and rows per
+ * second. Rows are the slice input size. ClickBench uses [[ClickBenchSlice.rowCount]]. TPC-H
+ * lineitem plans use [[TpchSlice.lineitemRows]]. The orders join uses [[TpchSlice.orderRows]]. The
+ * small fixtures use their largest scan.
  *
  * A missing `bench-slice-budget.txt` records the table and does not fail on time. A present file
- * fails when a median is above twice its budget. The pinned checksums stay. A mismatch fails. This
- * bench does not replace a checksum.
+ * fails when a median is above both three times its budget and its budget plus one millisecond.
+ * Same-tree CI runs drift up to 2.7x on a median of five, so the relative bound is a coarse
+ * disaster canary sized to survive that drift; the absolute floor keeps sub-millisecond plans off
+ * the timer-noise path. The pinned checksums stay. A mismatch fails. This bench does not replace a
+ * checksum.
  *
  * `runMain` executes in the sbt JVM. `Test / fork` is left false, so absolute times carry sbt and
  * JIT noise.
  */
 object BenchSlice:
 
-  private val warmup: Int = 2
-  private val rounds: Int = 5
+  private val warmup: Int = 5
+  private val rounds: Int = 15
   private val threads: Int = 2
   private val batchSize: Int = 8192
   private val budgetName: String = "bench-slice-budget.txt"
+  private val budgetFactor: Double = 3.0
+  private val floorMs: Double = 1.0
 
   /**
    * Largest scan in that plan: local orders 4, open orders 6, late lines 6, suppliers 3, offers 7.
@@ -145,7 +150,11 @@ object BenchSlice:
     val sign = if negative then "-" else ""
     sign + whole + "." + padded
 
-  private def overBudget(
+  /**
+   * Truth table for the time gate, tested by [[TestBenchSliceGate]]. Fail only above both the
+   * relative bound and the absolute floor.
+   */
+  private[execution] def overBudget(
       name: String,
       medianMs: Double,
       budget: Option[Map[String, Double]],
@@ -155,9 +164,11 @@ object BenchSlice:
       case Some(table) =>
         table.get(name) match
           case None => Some(s"$name has no budget")
-          case Some(limit) if medianMs > limit * 2.0 =>
+          case Some(limit) if medianMs > limit * budgetFactor && medianMs > limit + floorMs =>
             Some(
-              name + " median " + fixed(medianMs) + " ms is above twice " + fixed(limit) + " ms",
+              name + " median " + fixed(medianMs) + " ms is above both " +
+                fixed(limit * budgetFactor) + " ms and " + fixed(limit + floorMs) +
+                " ms, the three-times and floor bounds on " + fixed(limit) + " ms",
             )
           case Some(_) => None
 
