@@ -35,6 +35,21 @@ object DelimitedTable:
   private val MaxScale = 9
 
   /**
+   * Reads a UTF-8 file into one string, then [[read]]. The projected columns are still held in
+   * memory.
+   */
+  def readFile(
+      path: String,
+      fields: Vector[LoadField],
+      delimiter: Char,
+      keep: Vector[String],
+      partitions: Int,
+  ): DistCollection[WideRow] =
+    val source = scala.io.Source.fromFile(path, "UTF-8")
+    try read(source.mkString, fields, delimiter, keep, partitions)
+    finally source.close()
+
+  /**
    * Materializes the projected columns. `fields` is the file schema. `partitions` must be positive
    * and is passed to [[DistCollection.ofColumns]].
    */
