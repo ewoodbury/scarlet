@@ -20,8 +20,9 @@ import com.ewoodbury.scarlet.core.*
  * right row does not remove the left row. A left-side conjunct on an outer join names the join.
  * Not exists keeps that unmatched row. One extra inequality still emits each outer row once. A
  * qualifier that names the inner from stays inner when that same name is also outside. A comma
- * join takes one equality from the where clause and does not filter on it again. A table alias is
- * that input's name. When one alias is present, each input keeps its own columns.
+ * join takes one equality from the where clause and does not filter on it again. A comma table
+ * with no equality yet waits, and a later comma table that does connect joins first. A table alias
+ * is that input's name. When one alias is present, each input keeps its own columns.
  */
 private object SqlFrom:
 
@@ -56,17 +57,70 @@ private object SqlFrom:
     )
     val list = if joins == null then Nil else joins.asScala.toList
     val pending = if where == null then Nil else conjuncts(where)
-    val (chain, rest) =
-      list.foldLeft((start, pending)) { (state, join) =>
-        val (current, left) = state
-        step(current, join, tables, left)
-      }
+    val (chain, rest) = foldJoins(start, list, tables, pending)
     val kept = if rest.size == pending.size then where else combine(rest)
     val frame =
       if chain.sides.exists(_.aliased) then
         chain.frame.copy(scopes = chain.sides.map(side => (side.name, side.ordinals)))
       else chain.frame
     Read(frame, kept)
+
+  /**
+   * Written order when the next table connects. A comma table with no equality yet stays put, and
+   * the earliest later comma table that does connect joins first. An explicit join is not skipped.
+   */
+  private def foldJoins(
+      chain: Chain,
+      joins: List[Join],
+      tables: Map[String, DistCollection[WideRow]],
+      rest: List[Expression],
+  ): (Chain, List[Expression]) = joins match
+    case Nil => (chain, rest)
+    case head :: tail =>
+      val later =
+        if defer(chain, head, tables, rest) then pull(chain, tail, tables, rest) else None
+      val (chosen, pending) = later match
+        case Some((join, left)) => (join, head :: left)
+        case None => (head, tail)
+      val (next, kept) = step(chain, chosen, tables, rest)
+      foldJoins(next, pending, tables, kept)
+
+  /** True when this comma table has no equality into the rows already joined. */
+  private def defer(
+      chain: Chain,
+      join: Join,
+      tables: Map[String, DistCollection[WideRow]],
+      rest: List[Expression],
+  ): Boolean = commaJoin(join) && !attached(chain, join, tables, rest)
+
+  private def pull(
+      chain: Chain,
+      tail: List[Join],
+      tables: Map[String, DistCollection[WideRow]],
+      rest: List[Expression],
+  ): Option[(Join, List[Join])] =
+    val prefix = tail.takeWhile(commaJoin)
+    val found = prefix.indexWhere(join => attached(chain, join, tables, rest))
+    prefix.lift(found).map { chosen =>
+      (chosen, prefix.patch(found, Nil, 1) ::: tail.drop(prefix.size))
+    }
+
+  private def commaJoin(join: Join): Boolean =
+    missingOn(join) && join.isSimple && join.getRightItem != null &&
+      !join.isRight && !join.isFull && !join.isCross && !join.isSemi &&
+      !join.isNatural && !join.isApply
+
+  private def attached(
+      chain: Chain,
+      join: Join,
+      tables: Map[String, DistCollection[WideRow]],
+      rest: List[Expression],
+  ): Boolean =
+    val rightItem = join.getRightItem
+    if rightItem == null then false
+    else
+      val (rightName, right, _) = opened(rightItem, tables)
+      rest.exists(part => linksTables(part, chain, rightName, fieldsOf(right)))
 
   private def step(
       chain: Chain,
@@ -521,15 +575,18 @@ private object SqlFrom:
   private[sql] def mentionsOuter(expr: Expression, outer: SqlConvert.Frame): Boolean =
     columnsIn(expr).exists(column => owned(outer, column).isDefined)
 
+  /**
+   * An extra outer reference. A column the inner from can resolve stays inner, including an
+   * unqualified name that the outer query also has.
+   */
   private[sql] def mentionsOuter(
       expr: Expression,
       outer: SqlConvert.Frame,
       inner: SqlConvert.Frame,
   ): Boolean =
-    columnsIn(expr).exists(column => !inFrame(inner, column) && owned(outer, column).isDefined)
-
-  private def inFrame(frame: SqlConvert.Frame, column: Column): Boolean =
-    qualifierOf(column).exists(name => inFrame(frame, name))
+    columnsIn(expr).exists { column =>
+      owned(inner, column).isEmpty && owned(outer, column).isDefined
+    }
 
   private[sql] def columnsIn(expr: Expression): List[Column] =
     if expr == null then Nil
