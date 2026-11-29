@@ -7,9 +7,10 @@ import scala.collection.mutable
  *
  * A null key drops the row. Empty keys are one group, and an empty input still emits it: the count
  * is zero and a sum or extremum that saw nothing is null. A null measure increments count and is
- * skipped by sum, min, and max. A sum that never sees a value is null. Distinct skips nulls,
- * counts an empty string, and is zero when every value was null. Int sums widen to long. Long sums
- * wrap. This is the fold for shapes the one-key and two-key kernels do not run.
+ * skipped by sum, min, and max. A sum that never sees a value is null. Present counts non-null
+ * values and is zero when none were present. Distinct skips nulls, counts an empty string, and is
+ * zero when every value was null. Int sums widen to long. Long sums wrap. This is the fold for
+ * shapes the one-key and two-key kernels do not run.
  */
 private[scarlet] object GroupList:
 
@@ -73,6 +74,7 @@ private[scarlet] object GroupList:
       case Measure.Min(_) => addMin(acc, index, cell)
       case Measure.Max(_) => addMax(acc, index, cell)
       case Measure.Distinct(_) => addDistinct(acc, index, cell, fields, measure)
+      case Measure.Present(_) => addPresent(acc, index, cell, fields, measure)
 
   private def addSum(acc: Acc, index: Int, cell: Cell): Unit = cell match
     case Cell.Null => ()
@@ -113,6 +115,20 @@ private[scarlet] object GroupList:
       val kind = fields(ordinalOf(measure)).kind
       throw new IllegalArgumentException(s"distinct of $kind is not supported")
 
+  private def addPresent(
+      acc: Acc,
+      index: Int,
+      cell: Cell,
+      fields: Vector[ColumnField],
+      measure: Measure,
+  ): Unit = cell match
+    case Cell.Null => ()
+    case Cell.Int32(_) | Cell.Int64(_) | Cell.Float64(_) | Cell.Float32(_) | Cell.Utf8(_) =>
+      acc.addPresent(index)
+    case _ =>
+      val kind = fields(ordinalOf(measure)).kind
+      throw new IllegalArgumentException(s"count of $kind is not supported")
+
   private def value(acc: Acc, index: Int, measure: Measure, fields: Vector[ColumnField]): Cell =
     val kind = fields(ordinalOf(measure)).kind
     measure match
@@ -120,12 +136,14 @@ private[scarlet] object GroupList:
       case Measure.Min(_) => acc.min(index, kind)
       case Measure.Max(_) => acc.max(index, kind)
       case Measure.Distinct(_) => Cell.Int64(acc.distinctCount(index))
+      case Measure.Present(_) => Cell.Int64(acc.present(index))
 
   private def ordinalOf(measure: Measure): Int = measure match
     case Measure.Sum(ordinal) => ordinal
     case Measure.Min(ordinal) => ordinal
     case Measure.Max(ordinal) => ordinal
     case Measure.Distinct(ordinal) => ordinal
+    case Measure.Present(ordinal) => ordinal
 
   private def cellAt(row: Vector[Cell], ordinal: Int): Cell =
     if ordinal >= 0 && ordinal < row.size then row(ordinal)
@@ -224,6 +242,11 @@ private[scarlet] object GroupList:
 
     def noteDistinct(index: Int, cell: Cell): Unit =
       val _ = distinct(index).add(cell)
+
+    def addPresent(index: Int): Unit =
+      longSum(index) += 1L
+
+    def present(index: Int): Long = longSum(index)
 
     def distinctCount(index: Int): Long = distinct(index).size.toLong
 
