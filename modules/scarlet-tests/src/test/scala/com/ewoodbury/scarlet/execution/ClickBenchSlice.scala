@@ -162,13 +162,13 @@ object ClickBenchSlice:
     "33 This file. One string group. The published query also sorts by the count and limits.",
     "34 group by a constant and a string. Missing: string group key.",
     "35 group by one int expression. This file. The checker applies the order.",
-    "36 date range and a string group. Missing: a date literal.",
-    "37 string group on a date range. Missing: a date literal.",
+    "36 date range and a string group. This file. AdvEngineID stands in for CounterID.",
+    "37 string group on a date range. This file. AdvEngineID stands in for CounterID.",
     "38 string group and a flag filter. Missing: a date literal.",
     "39 several group columns and a case. Missing: multi-column group.",
     "40 two-column group on a date range. Missing: a date literal.",
     "41 two-column group on a date range. Missing: a date literal.",
-    "42 truncate an int64 epoch to a minute. This file. The checker applies the order.",
+    "42 truncate an int64 epoch to a minute. This file. The pin skips 5; the published offset is 1000.",
   )
 
   def main(args: Array[String]): Unit =
@@ -397,6 +397,30 @@ object ClickBenchSlice:
       scanInputs() :+ WideInput.longs(
         "EventTime",
         Array.tabulate(rowCount)(index => index.toLong),
+      ),
+      partitions,
+    )
+
+  /**
+   * Queries 36, 37, and 42. EventDate is 15870 plus index / 64, so index / 64 is 0 through 63 and
+   * each value covers 64 rows. 2013-07-01 is offset 17 and 2013-07-31 is offset 47, so 31 days
+   * times 64 rows is 1984 EventDate values inside that month. EventTime is that day's midnight
+   * plus index % 64 minutes.
+   */
+  def datedHits(): DistCollection[WideRow] =
+    val days = Array.tabulate(rowCount)(index => 15870 + (index / 64))
+    val times = Array.tabulate(rowCount) { index =>
+      days(index).toLong * 86400L + (index % 64).toLong * 60L
+    }
+    DistCollection.ofColumns(
+      Vector(
+        WideInput.ints("AdvEngineID", Array.tabulate(rowCount)(index => index % 8)),
+        WideInput.ints("ResolutionWidth", Array.tabulate(rowCount)(index => 800 + (index % 200))),
+        WideInput.ints("RegionID", Array.tabulate(rowCount)(index => index % 5)),
+        urlColumn(),
+        searchTitle(),
+        WideInput.ints("EventDate", days),
+        WideInput.longs("EventTime", times),
       ),
       partitions,
     )

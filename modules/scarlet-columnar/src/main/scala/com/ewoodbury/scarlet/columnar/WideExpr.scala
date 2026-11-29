@@ -57,6 +57,8 @@ object WideExpr:
         WideEpoch.minute(at(batch, input), length)
       case ColumnExpr.TruncMinute(input) =>
         WideEpoch.truncate(at(batch, input), length)
+      case ColumnExpr.Year(input) =>
+        WideDate.year(at(batch, input), length)
 
   private def arithmetic(
       batch: ColumnBatch,

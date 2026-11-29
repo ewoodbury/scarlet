@@ -1,0 +1,176 @@
+package com.ewoodbury.scarlet.core
+
+/**
+ * Civil dates and timestamps on the proleptic Gregorian calendar.
+ *
+ * A date is days since 1970-01-01. A timestamp is seconds since 1970-01-01T00:00:00. There is no
+ * time zone. Division of a negative timestamp floors, so the second before the epoch is the
+ * previous day.
+ */
+object DateRule:
+
+  /**
+   * Days since 1970-01-01 for `YYYY-MM-DD`.
+   *
+   * The year is 1 through 9999. None when the text has any other shape, including a time, or the
+   * calendar date does not exist.
+   */
+  def parseDay(text: String): Option[Int] =
+    dateParts(text).map { (year, month, day) =>
+      daysFromCivil(year, month, day)
+    }
+
+  /**
+   * Seconds since 1970-01-01T00:00:00.
+   *
+   * A `YYYY-MM-DD` date is midnight. A timestamp is `YYYY-MM-DD HH:MM:SS` or
+   * `YYYY-MM-DDTHH:MM:SS`, with hours 0 through 23 and minutes and seconds 0 through 59. None for
+   * a fraction, a zone, or any other shape. The date part uses the same rules as [[parseDay]].
+   */
+  def parseEpoch(text: String): Option[Long] =
+    dateAndClock(text) match
+      case Some((date, hour, minute, second)) =>
+        parseDay(date).map { day =>
+          day.toLong * SecondsPerDay + hour.toLong * 3600L + minute.toLong * 60L + second.toLong
+        }
+      case None => None
+
+  /** Calendar year of a day count. A negative day is a date before 1970. */
+  def yearOfDay(day: Int): Int =
+    civilFromDays(day.toLong) match
+      case (year, _, _) => year
+
+  /** Calendar month of a day count, from 1 to 12. */
+  def monthOfDay(day: Int): Int =
+    civilFromDays(day.toLong) match
+      case (_, month, _) => month
+
+  /** Day of the month for a day count, from 1 to 31. */
+  def dayOfMonth(day: Int): Int =
+    civilFromDays(day.toLong) match
+      case (_, _, dateDay) => dateDay
+
+  /** Calendar year of an epoch second. A negative epoch is a time before 1970. */
+  def yearOfEpoch(epoch: Long): Int =
+    civilFromDays(floorDiv(epoch, SecondsPerDay)) match
+      case (year, _, _) => year
+
+  /** `day` minus `count` days. A negative count adds days. */
+  def minusDays(day: Int, count: Int): Int =
+    day - count
+
+  /**
+   * The first of the next month when `day` is the first of a month.
+   *
+   * December wraps to January of the next year. None when the day of the month is not 1.
+   */
+  def plusMonth(day: Int): Option[Int] =
+    civilFromDays(day.toLong) match
+      case (_, _, dateDay) if dateDay != 1 => None
+      case (year, 12, _) => Some(daysFromCivil(year + 1, 1, 1))
+      case (year, month, _) => Some(daysFromCivil(year, month + 1, 1))
+
+  private val DateLength = 10
+
+  private val TimestampLength = 19
+
+  private val SecondsPerDay = 86400L
+
+  private def dateParts(text: String): Option[(Int, Int, Int)] =
+    if text.length == DateLength then readDate(text) else None
+
+  private def readDate(text: String): Option[(Int, Int, Int)] =
+    (
+      digitQuad(text, 0),
+      isChar(text, 4, '-'),
+      digitPair(text, 5),
+      isChar(text, 7, '-'),
+      digitPair(text, 8),
+    ) match
+      case (Some(year), true, Some(month), true, Some(day)) if calendarDate(year, month, day) =>
+        Some((year, month, day))
+      case _ => None
+
+  private def dateAndClock(text: String): Option[(String, Int, Int, Int)] =
+    if text.length == DateLength then Some((text, 0, 0, 0))
+    else if text.length == TimestampLength && clockSeparator(text) then readClock(text)
+    else None
+
+  private def clockSeparator(text: String): Boolean =
+    isChar(text, DateLength, ' ') || isChar(text, DateLength, 'T')
+
+  private def readClock(text: String): Option[(String, Int, Int, Int)] =
+    (
+      digitPair(text, 11),
+      isChar(text, 13, ':'),
+      digitPair(text, 14),
+      isChar(text, 16, ':'),
+      digitPair(text, 17),
+    ) match
+      case (Some(hour), true, Some(minute), true, Some(second))
+          if validClock(hour, minute, second) =>
+        Some((text.substring(0, DateLength), hour, minute, second))
+      case _ => None
+
+  private def validClock(hour: Int, minute: Int, second: Int): Boolean =
+    hour <= 23 && minute <= 59 && second <= 59
+
+  private def digitQuad(text: String, at: Int): Option[Int] =
+    (digitPair(text, at), digitPair(text, at + 2)) match
+      case (Some(high), Some(low)) => Some(high * 100 + low)
+      case _ => None
+
+  private def digitPair(text: String, at: Int): Option[Int] =
+    (digit(text, at), digit(text, at + 1)) match
+      case (Some(tens), Some(ones)) => Some(tens * 10 + ones)
+      case _ => None
+
+  private def digit(text: String, at: Int): Option[Int] =
+    val character = text.charAt(at)
+    if character >= '0' && character <= '9' then Some(character - '0') else None
+
+  private def isChar(text: String, at: Int, expected: Char): Boolean =
+    text.charAt(at) == expected
+
+  private def calendarDate(year: Int, month: Int, day: Int): Boolean =
+    year >= 1 && year <= 9999 && month >= 1 && month <= 12 && day >= 1 &&
+      day <= daysInMonth(year, month)
+
+  private def daysInMonth(year: Int, month: Int): Int =
+    month match
+      case 1 | 3 | 5 | 7 | 8 | 10 | 12 => 31
+      case 4 | 6 | 9 | 11 => 30
+      case 2 => if leapYear(year) then 29 else 28
+      case _ => 0
+
+  private def leapYear(year: Int): Boolean =
+    year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+
+  // Howard Hinnant's public-domain days-from-civil. Negative eras use the toward-zero bias.
+  private def daysFromCivil(year: Int, month: Int, day: Int): Int =
+    val shifted = if month <= 2 then year - 1 else year
+    val era = if shifted >= 0 then shifted / 400 else (shifted - 399) / 400
+    val yearOfEra = shifted - era * 400
+    val monthIndex = if month > 2 then month - 3 else month + 9
+    val dayOfYear = (153 * monthIndex + 2) / 5 + day - 1
+    val dayOfEra = yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear
+    (era.toLong * 146097L + dayOfEra.toLong - 719468L).toInt
+
+  private def civilFromDays(dayCount: Long): (Int, Int, Int) =
+    val shifted = dayCount + 719468L
+    val era =
+      if shifted >= 0L then shifted / 146097L else (shifted - 146096L) / 146097L
+    val dayOfEra = (shifted - era * 146097L).toInt
+    val yearOfEra =
+      (dayOfEra - dayOfEra / 1460 + dayOfEra / 36524 - dayOfEra / 146096) / 365
+    val year = yearOfEra.toLong + era * 400L
+    val dayOfYear = dayOfEra - (365 * yearOfEra + yearOfEra / 4 - yearOfEra / 100)
+    val monthPart = (5 * dayOfYear + 2) / 153
+    val day = dayOfYear - (153 * monthPart + 2) / 5 + 1
+    val month = if monthPart < 10 then monthPart + 3 else monthPart - 9
+    val fullYear = if month <= 2 then year + 1L else year
+    (fullYear.toInt, month, day)
+
+  private def floorDiv(value: Long, divisor: Long): Long =
+    val quotient = value / divisor
+    if value % divisor < 0L then quotient - 1L else quotient

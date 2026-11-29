@@ -240,6 +240,11 @@ private[scarlet] object WideCompute:
           Cell.Int32(EpochMinute.minute(longAt(columns(input), row)))
         case ColumnExpr.TruncMinute(input) =>
           Cell.Int64(EpochMinute.truncate(longAt(columns(input), row)))
+        case ColumnExpr.Year(input) =>
+          columns(input).field.kind match
+            case ColumnKind.Int32 => Cell.Int32(DateRule.yearOfDay(intAt(columns(input), row)))
+            case ColumnKind.Int64 => Cell.Int32(DateRule.yearOfEpoch(longAt(columns(input), row)))
+            case other => throw new IllegalArgumentException(s"year of $other is not supported")
 
   private def binary(
       kind: ColumnKind,
@@ -343,6 +348,7 @@ private[scarlet] object WideCompute:
       case ColumnExpr.Host(input) => on(columns, input, row)
       case ColumnExpr.Minute(input) => on(columns, input, row)
       case ColumnExpr.TruncMinute(input) => on(columns, input, row)
+      case ColumnExpr.Year(input) => on(columns, input, row)
 
   private def divInt(left: Int, right: Int): Int =
     if (right == 0) then refuseZero() else left / right
