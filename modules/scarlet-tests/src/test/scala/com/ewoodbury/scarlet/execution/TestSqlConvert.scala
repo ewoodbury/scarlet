@@ -805,20 +805,6 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     matched shouldBe 1L
   }
 
-  "or of like" should "name the node" in {
-    val table = DistCollection.ofColumns(
-      Vector(WideInput.strings("URL", Array("agoogle", "bing"))),
-      2,
-    )
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(
-        "select count(*) from hits where URL like '%google%' or URL like '%bing%'",
-        Map("hits" -> table),
-      )
-    }
-    thrown.getMessage should include("LikeExpression")
-  }
-
   "like" should "match query 20" in {
     val (result, shape) = value(
       "select count(*) from hits where URL like '%google%'",

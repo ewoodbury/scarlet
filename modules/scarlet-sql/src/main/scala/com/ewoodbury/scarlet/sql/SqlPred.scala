@@ -8,10 +8,11 @@ import net.sf.jsqlparser.statement.select.*
 import com.ewoodbury.scarlet.core.*
 
 /**
- * A WHERE clause. Comparisons combine with AND, OR, and NOT.
+ * A WHERE clause. Comparisons and `LIKE` combine with AND, OR, and NOT.
  *
  * A scalar subquery becomes the one value it returns. A correlated sum, min, max, or average is
- * the grouped inner side joined back. Anything else names its node.
+ * the grouped inner side joined back. Anything else names its node. A lone `LIKE` stays a column
+ * filter.
  */
 private object SqlPred:
 
@@ -77,7 +78,7 @@ private object SqlPred:
     refuseLike(like)
     wideOrBool(op, like.getLeftExpression, like.getRightExpression, frame)
 
-  /** A boolean `LIKE`. OR of `LIKE` stays out; a searched case may test one pattern. */
+  /** A boolean `LIKE`. AND, OR, NOT, and a searched case share this compare. */
   private def likeBool(
       like: LikeExpression,
       frame: SqlConvert.Frame,
@@ -193,7 +194,7 @@ private object SqlPred:
     case CompareOp.Like | CompareOp.Unlike =>
       throw new IllegalArgumentException("a pattern is not ordered")
 
-  /** A boolean column. Comparisons, AND, OR, and NOT. A case may also test `LIKE`. */
+  /** A boolean column. Comparisons, `LIKE`, AND, OR, and NOT. */
   private[sql] def condition(expr: Expression, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     SqlConvert.unwrap(expr) match
       case like: LikeExpression => likeBool(like, frame)
@@ -212,6 +213,7 @@ private object SqlPred:
       case not: NotExpression =>
         val (inner, ordinal) = boolExpr(not.getExpression, frame)
         inner.bind(ColumnExpr.Not(ordinal))
+      case like: LikeExpression => likeBool(like, frame)
       case eq: EqualsTo =>
         compareBool(CompareOp.Eq, eq.getLeftExpression, eq.getRightExpression, frame)
       case ne: NotEqualsTo =>
