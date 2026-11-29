@@ -1,0 +1,296 @@
+package com.ewoodbury.scarlet.execution
+
+import scala.annotation.tailrec
+
+import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.core.{DateRule, WideInput, WideRow}
+
+/**
+ * Loads delimiter-separated text into wide columns.
+ *
+ * There is no header and no quoting. A final newline does not add a row. One trailing carriage
+ * return on a line is removed. `\N` is null. An empty field is null except text, which is `""`. A
+ * day is an int, days since 1970-01-01. An epoch is a long, seconds since that midnight. A scaled
+ * value is an unscaled long: the fraction is padded with zeros up to the scale and is not rounded.
+ * Scale is 0 through 9. The result is the `keep` columns in that order, or every field when `keep`
+ * is empty.
+ */
+enum LoadKind:
+  case Int32
+  case Int64
+  case Float64
+  case Bool
+  case Utf8
+  case Day
+  case Epoch
+  case Scaled(scale: Int)
+
+/** One file column, in file order. */
+final case class LoadField(name: String, kind: LoadKind)
+
+object DelimitedTable:
+
+  private val NullToken = "\\N"
+
+  private val MaxScale = 9
+
+  /**
+   * Materializes the projected columns. `fields` is the file schema. `partitions` must be positive
+   * and is passed to [[DistCollection.ofColumns]].
+   */
+  def read(
+      text: String,
+      fields: Vector[LoadField],
+      delimiter: Char,
+      keep: Vector[String],
+      partitions: Int,
+  ): DistCollection[WideRow] =
+    val chosen = checked(fields, keep, partitions)
+    val table = parsed(text, fields, delimiter)
+    val columns = chosen.map { (field, index) =>
+      val column = table.map(row => at(row, index))
+      toInput(field.name, field.kind, column)
+    }
+    DistCollection.ofColumns(columns, partitions)
+
+  private def checked(
+      fields: Vector[LoadField],
+      keep: Vector[String],
+      partitions: Int,
+  ): Vector[(LoadField, Int)] =
+    require(partitions > 0, "Number of partitions must be positive.")
+    require(fields.nonEmpty, "a delimited table needs a column")
+    require(fields.forall(_.name.nonEmpty), "column name must not be empty")
+    require(fields.map(_.name).distinct.size == fields.size, "column names must be unique")
+    fields.foreach(checkScale)
+    project(fields, keep)
+
+  private def checkScale(field: LoadField): Unit =
+    field.kind match
+      case LoadKind.Scaled(scale) =>
+        require(scale >= 0 && scale <= MaxScale, s"scale $scale is outside 0 through 9")
+      case _ => ()
+
+  private def project(fields: Vector[LoadField], keep: Vector[String]): Vector[(LoadField, Int)] =
+    if (keep.isEmpty) then fields.zipWithIndex
+    else
+      require(keep.distinct.size == keep.size, "output names must be unique")
+      keep.map { name =>
+        val index = fields.indexWhere(_.name == name)
+        if (index < 0) then throw new IllegalArgumentException(s"unknown column $name")
+        else (fields(index), index)
+      }
+
+  private def parsed(
+      text: String,
+      fields: Vector[LoadField],
+      delimiter: Char,
+  ): Vector[Vector[Value]] =
+    linesOf(text).zipWithIndex.map { (line, index) =>
+      parseLine(line, index + 1, fields, delimiter)
+    }
+
+  /** Lines split on `\n` only. A final newline ends the last row and is not itself a row. */
+  private def linesOf(text: String): Vector[String] =
+    if (text.isEmpty) then Vector.empty
+    else
+      val parts = splitFrom(text, '\n', 0, Nil).toVector
+      val body = if (text.charAt(text.length - 1) == '\n') then parts.dropRight(1) else parts
+      body.map(stripCarriage)
+
+  private def stripCarriage(line: String): String =
+    if (line.nonEmpty && line.charAt(line.length - 1) == '\r') then
+      line.substring(0, line.length - 1)
+    else line
+
+  @tailrec
+  private def splitFrom(
+      text: String,
+      delimiter: Char,
+      start: Int,
+      acc: List[String],
+  ): List[String] =
+    val cut = text.indexOf(String.valueOf(delimiter), start)
+    if (cut < 0) then (text.substring(start) :: acc).reverse
+    else splitFrom(text, delimiter, cut + 1, text.substring(start, cut) :: acc)
+
+  private def parseLine(
+      line: String,
+      lineNumber: Int,
+      fields: Vector[LoadField],
+      delimiter: Char,
+  ): Vector[Value] =
+    if (line.isEmpty) then throw new IllegalArgumentException(s"blank line $lineNumber")
+    else
+      val tokens = splitFrom(line, delimiter, 0, Nil).toVector
+      if (tokens.size != fields.size) then
+        throw new IllegalArgumentException(
+          s"line $lineNumber has ${tokens.size} fields, expected ${fields.size}",
+        )
+      else fields.zip(tokens).map((field, token) => parseToken(token, field.kind, lineNumber))
+
+  private def parseToken(token: String, kind: LoadKind, line: Int): Value =
+    if (token == NullToken || (token.isEmpty && kind != LoadKind.Utf8)) then Value.Absent
+    else
+      kind match
+        case LoadKind.Int32 => Value.I32(int32(token, line))
+        case LoadKind.Int64 => Value.I64(int64(token, line))
+        case LoadKind.Float64 => Value.F64(float64(token, line))
+        case LoadKind.Bool => Value.Bit(bool(token, line))
+        case LoadKind.Utf8 => Value.Text(token)
+        case LoadKind.Day => Value.I32(day(token, line))
+        case LoadKind.Epoch => Value.I64(epoch(token, line))
+        case LoadKind.Scaled(scale) => Value.I64(scaled(token, scale, line))
+
+  private def int32(token: String, line: Int): Int =
+    val value = int64(token, line)
+    if (value < Int.MinValue.toLong || value > Int.MaxValue.toLong) then
+      bad(line, token, "out of range")
+    else value.toInt
+
+  private def int64(token: String, line: Int): Long =
+    val negative = token.startsWith("-")
+    val digits = if (negative) then token.substring(1) else token
+    if (digits.isEmpty || !allDigits(digits)) then bad(line, token, "not an integer")
+    else longValue(negative, digits, line, token)
+
+  private def float64(token: String, line: Int): Double =
+    val value =
+      try java.lang.Double.parseDouble(token)
+      catch case _: NumberFormatException => bad(line, token, "not a finite float")
+    if (java.lang.Double.isFinite(value)) then value else bad(line, token, "not a finite float")
+
+  private def bool(token: String, line: Int): Boolean =
+    token match
+      case "0" => false
+      case "1" => true
+      case _ => bad(line, token, "not a bool")
+
+  private def day(token: String, line: Int): Int =
+    DateRule.parseDay(token).getOrElse(bad(line, token, "not a date"))
+
+  private def epoch(token: String, line: Int): Long =
+    DateRule.parseEpoch(token).getOrElse(bad(line, token, "not a timestamp"))
+
+  private def scaled(token: String, scale: Int, line: Int): Long =
+    val negative = token.startsWith("-")
+    val body = if (negative) then token.substring(1) else token
+    val dot = body.indexOf('.')
+    val whole = if (dot < 0) then body else body.substring(0, dot)
+    val fraction = if (dot < 0) then "" else body.substring(dot + 1)
+    if (
+        whole.isEmpty || !allDigits(whole) || !allDigits(fraction) ||
+        (dot >= 0 && fraction.isEmpty) || fraction.length > scale
+      )
+    then bad(line, token, "not a scaled integer")
+    else longValue(negative, whole + fraction + ("0" * (scale - fraction.length)), line, token)
+
+  private def longValue(negative: Boolean, digitsText: String, line: Int, token: String): Long =
+    val significant = digitsText.dropWhile(_ == '0')
+    val body = if (significant.isEmpty) then "0" else significant
+    if (body.length > 19) then bad(line, token, "out of range")
+    else body.foldLeft(0L)((acc, ch) => appendDigit(acc, ch - '0', negative, line, token))
+
+  private def appendDigit(
+      acc: Long,
+      digit: Int,
+      negative: Boolean,
+      line: Int,
+      token: String,
+  ): Long =
+    if (negative) then appendNegative(acc, digit.toLong, line, token)
+    else appendPositive(acc, digit.toLong, line, token)
+
+  private def appendPositive(acc: Long, digit: Long, line: Int, token: String): Long =
+    if (acc > Long.MaxValue / 10L || (acc == Long.MaxValue / 10L && digit > 7L)) then
+      bad(line, token, "out of range")
+    else acc * 10L + digit
+
+  private def appendNegative(acc: Long, digit: Long, line: Int, token: String): Long =
+    if (acc < Long.MinValue / 10L || (acc == Long.MinValue / 10L && digit > 8L)) then
+      bad(line, token, "out of range")
+    else acc * 10L - digit
+
+  private def allDigits(text: String): Boolean =
+    text.forall(ch => ch >= '0' && ch <= '9')
+
+  private def toInput(name: String, kind: LoadKind, values: Vector[Value]): WideInput =
+    kind match
+      case LoadKind.Int32 | LoadKind.Day =>
+        val (stored, present) = intColumns(values, name)
+        WideInput.nullableInts(name, stored, present)
+      case LoadKind.Int64 | LoadKind.Epoch | LoadKind.Scaled(_) =>
+        val (stored, present) = longColumns(values, name)
+        WideInput.nullableLongs(name, stored, present)
+      case LoadKind.Float64 =>
+        val (stored, present) = doubleColumns(values, name)
+        WideInput.nullableDoubles(name, stored, present)
+      case LoadKind.Bool =>
+        val (stored, present) = boolColumns(values, name)
+        WideInput.nullableBools(name, stored, present)
+      case LoadKind.Utf8 =>
+        val (stored, present) = textColumns(values, name)
+        WideInput.nullableStrings(name, stored, present)
+
+  private def intColumns(values: Vector[Value], name: String): (Array[Int], Array[Boolean]) =
+    val paired = values.map {
+      case Value.I32(number) => (number, true)
+      case Value.Absent => (0, false)
+      case other => mismatch(name, other)
+    }
+    (paired.map(_._1).toArray, paired.map(_._2).toArray)
+
+  private def longColumns(values: Vector[Value], name: String): (Array[Long], Array[Boolean]) =
+    val paired = values.map {
+      case Value.I64(number) => (number, true)
+      case Value.Absent => (0L, false)
+      case other => mismatch(name, other)
+    }
+    (paired.map(_._1).toArray, paired.map(_._2).toArray)
+
+  private def doubleColumns(
+      values: Vector[Value],
+      name: String,
+  ): (Array[Double], Array[Boolean]) =
+    val paired = values.map {
+      case Value.F64(number) => (number, true)
+      case Value.Absent => (0.0, false)
+      case other => mismatch(name, other)
+    }
+    (paired.map(_._1).toArray, paired.map(_._2).toArray)
+
+  private def boolColumns(
+      values: Vector[Value],
+      name: String,
+  ): (Array[Boolean], Array[Boolean]) =
+    val paired = values.map {
+      case Value.Bit(bit) => (bit, true)
+      case Value.Absent => (false, false)
+      case other => mismatch(name, other)
+    }
+    (paired.map(_._1).toArray, paired.map(_._2).toArray)
+
+  private def textColumns(values: Vector[Value], name: String): (Array[String], Array[Boolean]) =
+    val paired = values.map {
+      case Value.Text(text) => (text, true)
+      case Value.Absent => ("", false)
+      case other => mismatch(name, other)
+    }
+    (paired.map(_._1).toArray, paired.map(_._2).toArray)
+
+  private def at(row: Vector[Value], index: Int): Value =
+    row.lift(index).getOrElse(throw new IllegalArgumentException(s"missing field $index"))
+
+  private def bad(line: Int, token: String, reason: String): Nothing =
+    throw new IllegalArgumentException(s"line $line: '$token' is $reason")
+
+  private def mismatch(name: String, value: Value): Nothing =
+    throw new IllegalArgumentException(s"column $name found $value")
+
+  private enum Value:
+    case Absent
+    case I32(value: Int)
+    case I64(value: Long)
+    case F64(value: Double)
+    case Bit(value: Boolean)
+    case Text(value: String)
