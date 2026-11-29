@@ -156,6 +156,30 @@ class TestDelimitedTable extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     thrown.getMessage.contains("scarlet-no-such-load-file") shouldBe true
   }
 
+  "a trailing delimiter" should "drop one empty field" in {
+    val fields = Vector(
+      LoadField("id", LoadKind.Int32),
+      LoadField("name", LoadKind.Utf8),
+    )
+    cells("7|hello|", fields, '|', keepAll) shouldBe List(
+      Vector(Cell.Int32(7), Cell.Utf8("hello")),
+    )
+    cells("7||", fields, '|', keepAll) shouldBe List(
+      Vector(Cell.Int32(7), Cell.Utf8("")),
+    )
+  }
+
+  "an extra field" should "name the width" in {
+    val fields = Vector(
+      LoadField("id", LoadKind.Int32),
+      LoadField("name", LoadKind.Utf8),
+    )
+    val thrown = intercept[IllegalArgumentException] {
+      load("7|hello|x", fields, '|', keepAll)
+    }
+    thrown.getMessage.contains("3") shouldBe true
+  }
+
   "count" should "equal the row count" in {
     val fields = Vector(LoadField("id", LoadKind.Int32))
     val table = load("1\n2\n3\n", fields, '\t', keepAll)
