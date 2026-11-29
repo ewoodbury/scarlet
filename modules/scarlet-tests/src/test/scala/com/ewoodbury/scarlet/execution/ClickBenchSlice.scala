@@ -153,7 +153,7 @@ object ClickBenchSlice:
     "24 string filter, then sort and limit. This file.",
     "25 sort by a string. This file.",
     "26 This file. The engine applies the order. The published query also limits.",
-    "27 length of a string. This file.",
+    "27 length of a string. This file. The pin groups CounterID. The published having count is 100000.",
     "28 This file. The published query also averages, filters by count, orders, and limits.",
     "29 add a literal to a column. This file.",
     "30 two-column group and a string filter. Missing: multi-column group.",
@@ -162,13 +162,13 @@ object ClickBenchSlice:
     "33 This file. One string group. The published query also sorts by the count and limits.",
     "34 group by a constant and a string. Missing: string group key.",
     "35 group by one int expression. This file. The checker applies the order.",
-    "36 date range and a string group. This file. AdvEngineID stands in for CounterID.",
-    "37 string group on a date range. This file. AdvEngineID stands in for CounterID.",
+    "36 date range and a string group. The pin filters CounterID 62, DontCountHits 0, and IsRefresh 0. 233 July URLs.",
+    "37 string group on a date range. Same three filters as query 36. 235 July titles.",
     "38 string group and a flag filter. Missing: a date literal.",
     "39 CASE arm on a tiny table. The full five-key query stays out.",
     "40 two-column group on a date range. Missing: a date literal.",
     "41 two-column group on a date range. Missing: a date literal.",
-    "42 truncate an int64 epoch to a minute. This file. The pin skips 5; the published offset is 1000.",
+    "42 truncate an int64 epoch to a minute. The pin skips 5; the published offset is 1000. 16 rows match.",
   )
 
   def main(args: Array[String]): Unit =
@@ -322,6 +322,13 @@ object ClickBenchSlice:
   def urls(): DistCollection[WideRow] =
     DistCollection.ofColumns(scanInputs() :+ urlColumn(), partitions)
 
+  /**
+   * Query 27 pin. CounterID is 62 when `index % 8` is 1, which is 512 rows, and `index % 8`
+   * otherwise. 482 of those 62s have a non-empty URL.
+   */
+  def countedUrls(): DistCollection[WideRow] =
+    DistCollection.ofColumns(scanInputs() :+ urlColumn() :+ counterColumn(), partitions)
+
   def phrasesAndUrls(): DistCollection[WideRow] =
     DistCollection.ofColumns(scanInputs() :+ phraseColumn("p", 4) :+ urlColumn(), partitions)
 
@@ -405,7 +412,10 @@ object ClickBenchSlice:
    * Queries 36, 37, and 42. EventDate is 15870 plus index / 64, so index / 64 is 0 through 63 and
    * each value covers 64 rows. 2013-07-01 is offset 17 and 2013-07-31 is offset 47, so 31 days
    * times 64 rows is 1984 EventDate values inside that month. EventTime is that day's midnight
-   * plus index % 64 minutes.
+   * plus index % 64 minutes. CounterID is 62 when index % 8 is 1, which is 512 rows. DontCountHits
+   * is 0 on an odd index. IsRefresh is 0 unless index % 4 is 0. Every CounterID 62 row has both
+   * flags at 0. July keeps 233 non-empty URLs and 235 non-empty titles. July 14 and 15 keep 16
+   * rows, one per minute.
    */
   def datedHits(): DistCollection[WideRow] =
     val days = Array.tabulate(rowCount)(index => 15870 + (index / 64))
@@ -421,9 +431,27 @@ object ClickBenchSlice:
         searchTitle(),
         WideInput.ints("EventDate", days),
         WideInput.longs("EventTime", times),
+        counterColumn(),
+        WideInput.ints("DontCountHits", Array.tabulate(rowCount)(dontCountHits)),
+        WideInput.ints("IsRefresh", Array.tabulate(rowCount)(isRefresh)),
       ),
       partitions,
     )
+
+  /** 62 when `index % 8` is 1, otherwise `index % 8`. 512 rows are 62. */
+  private def counterId(index: Int): Int =
+    if index % 8 == 1 then 62 else index % 8
+
+  /** 0 on an odd index, so every CounterID 62 row counts. Even indexes are 1. */
+  private def dontCountHits(index: Int): Int =
+    if index % 2 == 1 then 0 else 1
+
+  /** 0 unless `index % 4` is 0. CounterID 62 is `index % 4 == 1`, so it is not a refresh. */
+  private def isRefresh(index: Int): Int =
+    if index % 4 == 0 then 1 else 0
+
+  private def counterColumn(): WideInput =
+    WideInput.ints("CounterID", Array.tabulate(rowCount)(counterId))
 
   def longGroupChecksum(rows: Iterable[WideRow]): Long =
     rows.toVector.sortWith(longGroupBefore).foldLeft(0L)(mixLong)

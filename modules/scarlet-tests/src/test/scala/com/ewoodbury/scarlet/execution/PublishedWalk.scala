@@ -404,14 +404,14 @@ object PublishedWalk:
     ),
     ordered(
       "c27",
-      "TestSqlPins query 27. AdvEngineID stands in for CounterID. The having threshold is 1.",
-      """select AdvEngineID, avg(length(URL)) as l, count(*) as c from hits
-        |where URL <> '' group by AdvEngineID
+      "TestSqlPins query 27. Group CounterID. The having threshold is 1. The published threshold is count(*) > 100000.",
+      """select CounterID, avg(length(URL)) as l, count(*) as c from hits
+        |where URL <> '' group by CounterID
         |having count(*) > 1 order by l desc""".stripMargin,
     )(
       one(
         "hits",
-        ints("AdvEngineID", 1, 1, 2, 1),
+        ints("CounterID", 1, 1, 2, 1),
         strings("URL", "ab", "abcd", "x", ""),
       ),
       Vector(line(Cell.Int32(1), Cell.Float64(3.0), Cell.Int64(2L))),
@@ -516,10 +516,10 @@ object PublishedWalk:
     ),
     ordered(
       "c36",
-      "TestSqlPins query 36. AdvEngineID, RegionID, and ResolutionWidth stand in. July URLs.",
+      "TestSqlPins query 36. CounterID 62, DontCountHits 0, and IsRefresh 0. July URLs.",
       """select URL, count(*) as PageViews from hits
-        |where AdvEngineID = 1 and EventDate >= '2013-07-01' and EventDate <= '2013-07-31'
-        |and RegionID >= 0 and ResolutionWidth >= 800 and URL <> ''
+        |where CounterID = 62 and EventDate >= '2013-07-01' and EventDate <= '2013-07-31'
+        |and DontCountHits = 0 and IsRefresh = 0 and URL <> ''
         |group by URL order by PageViews desc limit 10""".stripMargin,
     )(
       {
@@ -527,21 +527,21 @@ object PublishedWalk:
         val june = day("2013-06-01")
         one(
           "hits",
-          strings("URL", "a", "a", "b", "b", "a", "c", ""),
-          ints("AdvEngineID", 1, 1, 1, 2, 1, 1, 1),
-          ints("EventDate", july, july, july, july, june, july, july),
-          ints("RegionID", 0, 0, 0, 0, 0, 0, 0),
-          ints("ResolutionWidth", 800, 800, 800, 800, 800, 1, 800),
+          strings("URL", "a", "a", "b", "b", "a", "c", "", "d"),
+          ints("CounterID", 62, 62, 62, 1, 62, 62, 62, 62),
+          ints("EventDate", july, july, july, july, june, july, july, july),
+          ints("DontCountHits", 0, 0, 0, 0, 0, 0, 0, 1),
+          ints("IsRefresh", 0, 0, 0, 0, 0, 1, 0, 0),
         )
       },
       Vector(line(Cell.Utf8("a"), Cell.Int64(2L)), line(Cell.Utf8("b"), Cell.Int64(1L))),
     ),
     ordered(
       "c37",
-      "TestSqlPins query 37. Same AdvEngineID, RegionID, and ResolutionWidth stand-ins, on Title.",
+      "TestSqlPins query 37. CounterID 62, DontCountHits 0, and IsRefresh 0, on Title.",
       """select Title, count(*) as PageViews from hits
-        |where AdvEngineID = 1 and EventDate >= '2013-07-01' and EventDate <= '2013-07-31'
-        |and RegionID >= 0 and ResolutionWidth >= 800 and Title <> ''
+        |where CounterID = 62 and EventDate >= '2013-07-01' and EventDate <= '2013-07-31'
+        |and DontCountHits = 0 and IsRefresh = 0 and Title <> ''
         |group by Title order by PageViews desc limit 10""".stripMargin,
     )(
       {
@@ -549,11 +549,11 @@ object PublishedWalk:
         val june = day("2013-06-01")
         one(
           "hits",
-          strings("Title", "a", "a", "b", "b", "a", "c", ""),
-          ints("AdvEngineID", 1, 1, 1, 2, 1, 1, 1),
-          ints("EventDate", july, july, july, july, june, july, july),
-          ints("RegionID", 0, 0, 0, 0, 0, 0, 0),
-          ints("ResolutionWidth", 800, 800, 800, 800, 800, 1, 800),
+          strings("Title", "a", "a", "b", "b", "a", "c", "", "d"),
+          ints("CounterID", 62, 62, 62, 1, 62, 62, 62, 62),
+          ints("EventDate", july, july, july, july, june, july, july, july),
+          ints("DontCountHits", 0, 0, 0, 0, 0, 0, 0, 1),
+          ints("IsRefresh", 0, 0, 0, 0, 0, 1, 0, 0),
         )
       },
       Vector(line(Cell.Utf8("a"), Cell.Int64(2L)), line(Cell.Utf8("b"), Cell.Int64(1L))),
@@ -648,10 +648,10 @@ object PublishedWalk:
     ),
     ordered(
       "c42",
-      "TestSqlPins query 42. date_trunc minute. Offset is 1; the pin skips 5 and the published offset is 1000. AdvEngineID, RegionID, and ResolutionWidth stand in.",
+      "TestSqlPins query 42. date_trunc minute. Offset is 1. The pin skips 5. The published offset is 1000. CounterID 62, IsRefresh 0, and DontCountHits 0.",
       """select date_trunc('minute', EventTime) as M, count(*) as PageViews from hits
-        |where AdvEngineID = 1 and EventDate >= '2013-07-14' and EventDate <= '2013-07-15'
-        |and ResolutionWidth >= 800 and RegionID >= 0
+        |where CounterID = 62 and EventDate >= '2013-07-14' and EventDate <= '2013-07-15'
+        |and IsRefresh = 0 and DontCountHits = 0
         |group by date_trunc('minute', EventTime)
         |order by date_trunc('minute', EventTime) limit 10 offset 1""".stripMargin,
     )(
@@ -660,11 +660,11 @@ object PublishedWalk:
         val outside = day("2013-07-01")
         one(
           "hits",
-          longs("EventTime", 100L, 130L, 200L, 100L),
-          ints("AdvEngineID", 1, 1, 1, 0),
-          ints("EventDate", inside, inside, inside, outside),
-          ints("ResolutionWidth", 800, 800, 800, 800),
-          ints("RegionID", 0, 0, 0, 0),
+          longs("EventTime", 100L, 130L, 200L, 100L, 160L, 190L),
+          ints("CounterID", 62, 62, 62, 0, 62, 62),
+          ints("EventDate", inside, inside, inside, outside, inside, inside),
+          ints("IsRefresh", 0, 0, 0, 0, 1, 0),
+          ints("DontCountHits", 0, 0, 0, 0, 0, 1),
         )
       }, {
         val kept = Vector(100L, 130L, 200L)
@@ -872,20 +872,33 @@ object PublishedWalk:
     ),
     ordered(
       "t12",
-      "TestSqlCase query 12. Shipmode case sums and an IN list. The join and the date window stay out.",
+      "Join of orders and lineitem, shipmode IN list, and a year from 1994-01-01. Commit before receipt and ship before commit stay out.",
       """select shipmode,
         |sum(case when priority = '1-URGENT' or priority = '2-HIGH' then 1 else 0 end)
         |as high_line_count,
         |sum(case when priority <> '1-URGENT' and priority <> '2-HIGH' then 1 else 0 end)
         |as low_line_count
-        |from lineitem where shipmode in ('MAIL', 'SHIP')
+        |from orders join lineitem on orders.orderkey = lineitem.orderkey
+        |where shipmode in ('MAIL', 'SHIP')
+        |and receiptdate >= date '1994-01-01'
+        |and receiptdate < date '1994-01-01' + interval '1' year
         |group by shipmode order by shipmode""".stripMargin,
     )(
-      one(
-        "lineitem",
-        strings("shipmode", "MAIL", "SHIP", "AIR"),
-        strings("priority", "1-URGENT", "3-MEDIUM", "1-URGENT"),
-      ),
+      {
+        val inside = day("1994-06-01")
+        val outside = day("1995-01-01")
+        Map(
+          "orders" -> scan(
+            ints("orderkey", 1, 2, 3, 4),
+            strings("priority", "1-URGENT", "3-MEDIUM", "1-URGENT", "1-URGENT"),
+          ),
+          "lineitem" -> scan(
+            ints("orderkey", 1, 2, 3, 4),
+            strings("shipmode", "MAIL", "SHIP", "AIR", "MAIL"),
+            ints("receiptdate", inside, inside, inside, outside),
+          ),
+        )
+      },
       Vector(
         line(Cell.Utf8("MAIL"), Cell.Int64(1L), Cell.Int64(0L)),
         line(Cell.Utf8("SHIP"), Cell.Int64(0L), Cell.Int64(1L)),
@@ -904,8 +917,9 @@ object PublishedWalk:
     ),
     value(
       "t14",
-      "Equality case and a month from the first. The promo test is LIKE.",
-      """select sum(case when kind like 'PROMO%' then price else 0 end) from lineitem
+      "Part join, promo LIKE, and a month from 1995-09-01. The 100.00 ratio stays out. The old price sum was 10.",
+      """select sum(case when kind like 'PROMO%' then price * (1 - discount) else 0 end)
+        |from lineitem join part on lineitem.partkey = part.partkey
         |where ship >= date '1995-09-01'
         |and ship < date '1995-09-01' + interval '1' month""".stripMargin,
     )(
@@ -913,11 +927,14 @@ object PublishedWalk:
         val first = day("1995-09-01")
         val middle = day("1995-09-15")
         val next = day("1995-10-01")
-        one(
-          "lineitem",
-          strings("kind", "PROMO", "BRASS", "PROMO STEEL"),
-          ints("price", 10, 20, 30),
-          ints("ship", first, middle, next),
+        Map(
+          "lineitem" -> scan(
+            ints("partkey", 1, 2, 1, 9),
+            ints("price", 10, 20, 30, 40),
+            ints("discount", 0, 0, 0, 0),
+            ints("ship", first, middle, next, middle),
+          ),
+          "part" -> scan(ints("partkey", 1, 2), strings("kind", "PROMO", "BRASS")),
         )
       },
       10L,
@@ -934,14 +951,18 @@ object PublishedWalk:
     ),
     ordered(
       "t16",
-      "SubquerySlice query 16. NOT IN of one supplier key. Part, brand, NOT LIKE, size IN, and comment LIKE stay out.",
+      "NOT IN of one supplier key and comment NOT LIKE. Part join, brand, size IN, and grouped count(distinct) stay out.",
       """select suppkey from supplier
-        |where suppkey not in (select suppkey from partsupp)
+        |where comment not like '%Customer%Complaints%'
+        |and suppkey not in (select suppkey from partsupp)
         |order by suppkey""".stripMargin,
     )(
       Map(
-        "supplier" -> scan(ints("suppkey", 1, 2, 3)),
-        "partsupp" -> scan(ints("suppkey", 2, 3)),
+        "supplier" -> scan(
+          ints("suppkey", 1, 2, 3),
+          strings("comment", "ready", "ready", "Customer Complaints"),
+        ),
+        "partsupp" -> scan(ints("suppkey", 2)),
       ),
       Vector(line(Cell.Int32(1))),
     ),
@@ -975,32 +996,46 @@ object PublishedWalk:
     ),
     value(
       "t19",
-      "TestSqlCase query 19. One IN-list branch. The part join and the other two OR branches stay out.",
+      "Three OR branches of one IN and compare shape. The part join stays out. The one-branch sum was 40.",
       """select sum(price * (1 - discount)) from lineitem
-        |where brand = 'Brand#12'
-        |and container in ('SM CASE', 'SM BOX')
+        |where (brand = 'Brand#12'
+        |and container in ('SM CASE', 'SM BOX', 'SM PACK', 'SM PKG')
         |and quantity >= 1 and quantity <= 11
         |and psize >= 1 and psize <= 5
         |and shipmode in ('AIR', 'AIR REG')
-        |and shipinstruct = 'DELIVER IN PERSON'""".stripMargin,
+        |and shipinstruct = 'DELIVER IN PERSON')
+        |or (brand = 'Brand#23'
+        |and container in ('MED BAG', 'MED BOX', 'MED PKG', 'MED PACK')
+        |and quantity >= 10 and quantity <= 20
+        |and psize >= 1 and psize <= 10
+        |and shipmode in ('AIR', 'AIR REG')
+        |and shipinstruct = 'DELIVER IN PERSON')
+        |or (brand = 'Brand#34'
+        |and container in ('LG CASE', 'LG BOX', 'LG PACK', 'LG PKG')
+        |and quantity >= 20 and quantity <= 30
+        |and psize >= 1 and psize <= 15
+        |and shipmode in ('AIR', 'AIR REG')
+        |and shipinstruct = 'DELIVER IN PERSON')""".stripMargin,
     )(
       one(
         "lineitem",
-        longs("price", 10L, 20L, 30L),
-        longs("discount", 0L, 0L, 0L),
-        strings("brand", "Brand#12", "Brand#12", "Brand#12"),
-        strings("container", "SM CASE", "MED BOX", "SM BOX"),
-        longs("quantity", 1L, 1L, 5L),
-        longs("psize", 1L, 1L, 4L),
-        strings("shipmode", "AIR", "AIR", "AIR REG"),
+        longs("price", 10L, 20L, 30L, 7L, 9L),
+        longs("discount", 0L, 0L, 0L, 0L, 0L),
+        strings("brand", "Brand#12", "Brand#12", "Brand#12", "Brand#23", "Brand#34"),
+        strings("container", "SM CASE", "MED BOX", "SM BOX", "MED BAG", "LG CASE"),
+        longs("quantity", 1L, 1L, 5L, 10L, 20L),
+        longs("psize", 1L, 1L, 4L, 1L, 15L),
+        strings("shipmode", "AIR", "AIR", "AIR REG", "AIR", "AIR REG"),
         strings(
           "shipinstruct",
           "DELIVER IN PERSON",
           "DELIVER IN PERSON",
           "DELIVER IN PERSON",
+          "DELIVER IN PERSON",
+          "DELIVER IN PERSON",
         ),
       ),
-      40L,
+      56L,
     ),
     ordered(
       "t20",

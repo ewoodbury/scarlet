@@ -36,10 +36,10 @@ import com.ewoodbury.scarlet.core.*
  * epoch`)` are computes. A date literal folds to a day count, and a long compare uses midnight
  * seconds. A month or year interval steps the first of a month. A day interval subtracts. A
  * searched case is one WHEN, a THEN, and an ELSE, and the two arms are one kind. IN is a filter of
- * literals of one kind, or one subquery key. HAVING filters the group output. Order is one or two
- * output columns, before the project, then a limit and an offset. A selected date_trunc orders by
- * that column. Anything else names its node. Joins live in SqlFrom, filters in SqlPred, groups in
- * SqlGroup, and the tail in SqlFinish.
+ * literals of one kind, or one subquery key. Inside OR, each IN literal is its own equality.
+ * HAVING filters the group output. Order is one or two output columns, before the project, then a
+ * limit and an offset. A selected date_trunc orders by that column. Anything else names its node.
+ * Joins live in SqlFrom, filters in SqlPred, groups in SqlGroup, and the tail in SqlFinish.
  */
 private object SqlConvert:
 

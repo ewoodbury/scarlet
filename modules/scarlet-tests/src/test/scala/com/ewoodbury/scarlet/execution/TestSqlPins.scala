@@ -129,20 +129,21 @@ class TestSqlPins extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   /**
-   * CounterID is not in this slice, so AdvEngineID stands in. The published threshold of 100000
-   * does not fit 4096 rows; 400 keeps every AdvEngineID group.
+   * CounterID is 62 when the row index modulo 8 is 1, which is 512 rows, and 482 of those have a
+   * non-empty URL. The published threshold is `count(*) > 100000`. That cannot fire on 4096 rows,
+   * so the pin uses 400. Every CounterID group of a non-empty URL is above 400.
    */
-  "query 27" should "average URL length with AdvEngineID standing in for CounterID" in {
+  "query 27" should "average URL length by CounterID" in {
     val (rows, rowPath, shape) = both(
-      """select AdvEngineID, avg(length(URL)) as l, count(*) as c from hits
-        |where URL <> '' group by AdvEngineID
+      """select CounterID, avg(length(URL)) as l, count(*) as c from hits
+        |where URL <> '' group by CounterID
         |having count(*) > 400 order by l desc limit 25""".stripMargin,
-      Map("hits" -> ClickBenchSlice.urls()),
+      Map("hits" -> ClickBenchSlice.countedUrls()),
     )
     shape shouldBe "WideLimit(WideProject(WideSort(WideFilter1(WideCompute(WideCompute(WideCompute(WideGroupList(WideCompute(WideFilter3(Scan))))))))))"
     sameOrder(rows, rowPath)
     rows.length shouldBe 8
-    val expected = urlAverages(ClickBenchSlice.urls().collect())
+    val expected = urlAverages(ClickBenchSlice.countedUrls().collect())
     rows.foreach { row =>
       val key = intAt(row, 0)
       val (average, count) = expected.getOrElse(key, fail(s"missing group $key"))
@@ -150,6 +151,8 @@ class TestSqlPins extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       longAt(row, 2) shouldBe count
       count should be > 400L
     }
+    rows.exists(row => intAt(row, 0) == 62) shouldBe true
+    expected.getOrElse(62, fail("missing CounterID 62"))._2 shouldBe 482L
     descendingDoubles(rows.map(row => doubleAt(row, 1))) shouldBe true
   }
 
@@ -293,36 +296,47 @@ class TestSqlPins extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     inside shouldBe 1984
   }
 
-  /* CounterID is not in this slice, so AdvEngineID stands in; 62 does not occur, so the pin uses
-   * 1. */
-  /* DontCountHits is not in this slice, so RegionID stands in; every generated region is at least
-   * 0. */
-  // IsRefresh is not in this slice, so ResolutionWidth stands in; every width is at least 800.
+  /**
+   * CounterID is 62 on 512 rows (`index % 8 == 1`). DontCountHits is 0 on an odd index and
+   * IsRefresh is 0 unless `index % 4 == 0`, so all 512 also pass both flags. July keeps 233
+   * non-empty URLs.
+   */
   "query 36" should "limit URLs inside July 2013" in {
+    val hits = ClickBenchSlice.datedHits().collect()
+    hits.count(row => intAt(row, 7) == 62) shouldBe 512
+    hits.count(row => intAt(row, 8) == 0) should be > 0
+    hits.count(row => intAt(row, 8) != 0) should be > 0
+    hits.count(row => intAt(row, 9) == 0) should be > 0
+    hits.count(row => intAt(row, 9) != 0) should be > 0
     val (rows, rowPath, shape) = both(pageSql("URL"), Map("hits" -> ClickBenchSlice.datedHits()))
     shape shouldBe
-      "WideLimit(WideProject(WideSort(WideGroup(WideFilter3(WideFilter1(WideFilter2(WideFilter5(WideFilter5(WideFilter0(Scan))))))))))"
-    val expected = textCountsInJuly(ClickBenchSlice.datedHits().collect(), 3)
+      "WideLimit(WideProject(WideSort(WideGroup(WideFilter3(WideFilter9(WideFilter8(WideFilter5(WideFilter5(WideFilter7(Scan))))))))))"
+    val expected = textCountsInJuly(hits, 3)
+    expected.values.foldLeft(0L)(_ + _) shouldBe 233L
     pinnedTop(rows, expected)
     pinnedTop(rowPath, expected)
   }
 
-  // Title uses the same AdvEngineID, RegionID, and ResolutionWidth stand-ins as query 36.
+  // Title uses the same CounterID, DontCountHits, and IsRefresh filters. July keeps 235 titles.
   "query 37" should "limit titles inside July 2013" in {
     val (rows, rowPath, shape) = both(pageSql("Title"), Map("hits" -> ClickBenchSlice.datedHits()))
     shape shouldBe
-      "WideLimit(WideProject(WideSort(WideGroup(WideFilter4(WideFilter1(WideFilter2(WideFilter5(WideFilter5(WideFilter0(Scan))))))))))"
+      "WideLimit(WideProject(WideSort(WideGroup(WideFilter4(WideFilter9(WideFilter8(WideFilter5(WideFilter5(WideFilter7(Scan))))))))))"
     val expected = textCountsInJuly(ClickBenchSlice.datedHits().collect(), 4)
+    expected.values.foldLeft(0L)(_ + _) shouldBe 235L
     pinnedTop(rows, expected)
     pinnedTop(rowPath, expected)
   }
 
-  // The published offset is 1000. This generator has fewer minute groups, so the pin skips 5.
+  /**
+   * The published offset is 1000. July 14 and 15 keep 16 CounterID 62 rows, one per minute, so the
+   * pin skips 5.
+   */
   "query 42" should "offset truncated minutes" in {
     val tables = Map("hits" -> ClickBenchSlice.datedHits())
     val (page, rowPage, shape) = both(minuteSql(skip = true), tables)
     val (full, rowFull, _) = both(minuteSql(skip = false), tables)
-    shape shouldBe "WideLimit(5,WideProject(WideSort(WideGroup(WideCompute(WideFilter2(WideFilter1(WideFilter5(WideFilter5(WideFilter0(Scan))))))))))"
+    shape shouldBe "WideLimit(5,WideProject(WideSort(WideGroup(WideCompute(WideFilter8(WideFilter9(WideFilter5(WideFilter5(WideFilter7(Scan))))))))))"
     sameOrder(page, rowPage)
     sameOrder(full, rowFull)
     page.map(_.cells) shouldBe full.slice(5, 15).map(_.cells)
@@ -480,7 +494,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   private def urlAverages(rows: Iterable[WideRow]): Map[Int, (Double, Long)] =
     rows
       .foldLeft(Map.empty[Int, (Long, Long)]) { (acc, row) =>
-        (row.cells.lift(0), row.cells.lift(3)) match
+        (row.cells.lift(4), row.cells.lift(3)) match
           case (Some(Cell.Int32(key)), Some(Cell.Utf8(url))) if url.nonEmpty =>
             val (sum, count) = acc.getOrElse(key, (0L, 0L))
             acc.updated(key, (sum + url.length.toLong, count + 1L))
@@ -534,15 +548,15 @@ class TestSqlPins extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   private def pageSql(column: String): String =
     s"""select $column, count(*) as PageViews from hits
-       |where AdvEngineID = 1 and EventDate >= '2013-07-01' and EventDate <= '2013-07-31'
-       |and RegionID >= 0 and ResolutionWidth >= 800 and $column <> ''
+       |where CounterID = 62 and EventDate >= '2013-07-01' and EventDate <= '2013-07-31'
+       |and DontCountHits = 0 and IsRefresh = 0 and $column <> ''
        |group by $column order by PageViews desc limit 10""".stripMargin
 
   private def minuteSql(skip: Boolean): String =
     val tail = if skip then "limit 10 offset 5" else "limit 100"
     s"""select date_trunc('minute', EventTime) as M, count(*) as PageViews from hits
-       |where AdvEngineID = 1 and EventDate >= '2013-07-14' and EventDate <= '2013-07-15'
-       |and ResolutionWidth >= 800 and RegionID >= 0
+       |where CounterID = 62 and EventDate >= '2013-07-14' and EventDate <= '2013-07-15'
+       |and IsRefresh = 0 and DontCountHits = 0
        |group by date_trunc('minute', EventTime)
        |order by date_trunc('minute', EventTime) $tail""".stripMargin
 
@@ -573,20 +587,20 @@ class TestSqlPins extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   private def keptText(row: WideRow, keyAt: Int, start: Int, end: Int): Option[String] =
     (
-      row.cells.lift(0),
-      row.cells.lift(1),
-      row.cells.lift(2),
+      row.cells.lift(7),
+      row.cells.lift(8),
+      row.cells.lift(9),
       row.cells.lift(5),
       row.cells.lift(keyAt),
     ) match
       case (
-            Some(Cell.Int32(engine)),
-            Some(Cell.Int32(width)),
-            Some(Cell.Int32(region)),
+            Some(Cell.Int32(counter)),
+            Some(Cell.Int32(dont)),
+            Some(Cell.Int32(refresh)),
             Some(Cell.Int32(day)),
             Some(Cell.Utf8(text)),
           )
-          if engine == 1 && width >= 800 && region >= 0 && day >= start && day <= end &&
+          if counter == 62 && dont == 0 && refresh == 0 && day >= start && day <= end &&
             text.nonEmpty =>
         Some(text)
       case _ => None
@@ -594,19 +608,19 @@ class TestSqlPins extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   private def minuteCounts(rows: Iterable[WideRow], start: Int, end: Int): Map[Long, Long] =
     rows.foldLeft(Map.empty[Long, Long]) { (acc, row) =>
       (
-        row.cells.lift(0),
-        row.cells.lift(1),
-        row.cells.lift(2),
+        row.cells.lift(7),
+        row.cells.lift(8),
+        row.cells.lift(9),
         row.cells.lift(5),
         row.cells.lift(6),
       ) match
         case (
-              Some(Cell.Int32(engine)),
-              Some(Cell.Int32(width)),
-              Some(Cell.Int32(region)),
+              Some(Cell.Int32(counter)),
+              Some(Cell.Int32(dont)),
+              Some(Cell.Int32(refresh)),
               Some(Cell.Int32(day)),
               Some(Cell.Int64(epoch)),
-            ) if engine == 1 && width >= 800 && region >= 0 && day >= start && day <= end =>
+            ) if counter == 62 && dont == 0 && refresh == 0 && day >= start && day <= end =>
           acc.updated(epoch, acc.getOrElse(epoch, 0L) + 1L)
         case _ => acc
     }

@@ -59,21 +59,23 @@ class TestSqlCase extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     armOf(rows, 2) shouldBe Cell.Utf8("")
   }
 
-  "query 12" should "sum the two case arms by shipmode" in {
-    val counts = shipCounts(ships)
+  "query 12" should "sum shipmode cases after joining orders" in {
+    val counts = shipCounts(lines, orders)
     pair(counts, "MAIL") shouldBe ((1L, 1L))
-    pair(counts, "SHIP") shouldBe ((1L, 1L))
+    pair(counts, "SHIP") shouldBe ((1L, 0L))
     val rows = rowsOf(
       """select shipmode,
         |sum(case when priority = '1-URGENT' or priority = '2-HIGH' then 1 else 0 end)
         |as high_line_count,
         |sum(case when priority <> '1-URGENT' and priority <> '2-HIGH' then 1 else 0 end)
         |as low_line_count
-        |from lineitem
+        |from orders join lineitem on orders.orderkey = lineitem.orderkey
         |where shipmode in ('MAIL', 'SHIP')
+        |and receiptdate >= date '1994-01-01'
+        |and receiptdate < date '1994-01-01' + interval '1' year
         |group by shipmode
         |order by shipmode""".stripMargin,
-      Map("lineitem" -> shipsOf(ships)),
+      Map("orders" -> ordersOf(orders), "lineitem" -> linesOf(lines)),
     )
     rows.map(_.cells) shouldBe Vector("MAIL", "SHIP").map { mode =>
       val (high, low) = pair(counts, mode)
@@ -81,17 +83,30 @@ class TestSqlCase extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     }
   }
 
-  "query 19" should "keep one in-list branch" in {
+  // The one-branch sum was 40. Brand#23 and Brand#34 add 70 and 15.
+  "query 19" should "keep three in-list branches" in {
     val fold = partRevenue(parts)
-    fold shouldBe 40L
+    fold shouldBe 125L
     val summed = value(
       """select sum(price * (1 - discount)) from lineitem
-        |where brand = 'Brand#12'
+        |where (brand = 'Brand#12'
         |and container in ('SM CASE', 'SM BOX', 'SM PACK', 'SM PKG')
         |and quantity >= 1 and quantity <= 11
         |and psize >= 1 and psize <= 5
         |and shipmode in ('AIR', 'AIR REG')
-        |and shipinstruct = 'DELIVER IN PERSON'""".stripMargin,
+        |and shipinstruct = 'DELIVER IN PERSON')
+        |or (brand = 'Brand#23'
+        |and container in ('MED BAG', 'MED BOX', 'MED PKG', 'MED PACK')
+        |and quantity >= 10 and quantity <= 20
+        |and psize >= 1 and psize <= 10
+        |and shipmode in ('AIR', 'AIR REG')
+        |and shipinstruct = 'DELIVER IN PERSON')
+        |or (brand = 'Brand#34'
+        |and container in ('LG CASE', 'LG BOX', 'LG PACK', 'LG PKG')
+        |and quantity >= 20 and quantity <= 30
+        |and psize >= 1 and psize <= 15
+        |and shipmode in ('AIR', 'AIR REG')
+        |and shipinstruct = 'DELIVER IN PERSON')""".stripMargin,
       Map("lineitem" -> partsOf(parts)),
     )
     summed shouldBe fold
@@ -142,16 +157,31 @@ class TestSqlCase extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     Hit(5, Some(0), 0, None),
   )
 
-  private final case class Ship(mode: Option[String], priority: Option[String])
+  private final case class Order(key: Int, priority: Option[String])
 
-  private val ships: Vector[Ship] = Vector(
-    Ship(Some("MAIL"), Some("1-URGENT")),
-    Ship(Some("MAIL"), Some("5-LOW")),
-    Ship(Some("MAIL"), None),
-    Ship(Some("SHIP"), Some("2-HIGH")),
-    Ship(Some("SHIP"), Some("3-MEDIUM")),
-    Ship(Some("AIR"), Some("1-URGENT")),
-    Ship(None, Some("1-URGENT")),
+  private final case class Line(key: Int, mode: Option[String], receipt: Int)
+
+  private val orders: Vector[Order] = Vector(
+    Order(1, Some("1-URGENT")),
+    Order(2, Some("5-LOW")),
+    Order(3, None),
+    Order(4, Some("2-HIGH")),
+    Order(5, Some("3-MEDIUM")),
+    Order(6, Some("1-URGENT")),
+    Order(7, Some("1-URGENT")),
+    Order(8, Some("3-MEDIUM")),
+  )
+
+  private val lines: Vector[Line] = Vector(
+    Line(1, Some("MAIL"), dayOf("1994-06-01")),
+    Line(2, Some("MAIL"), dayOf("1994-06-01")),
+    Line(3, Some("MAIL"), dayOf("1994-06-01")),
+    Line(4, Some("SHIP"), dayOf("1994-06-01")),
+    Line(5, Some("SHIP"), dayOf("1995-01-01")),
+    Line(6, Some("AIR"), dayOf("1994-06-01")),
+    Line(7, None, dayOf("1994-06-01")),
+    Line(8, Some("SHIP"), dayOf("1993-12-31")),
+    Line(9, Some("MAIL"), dayOf("1994-06-01")),
   )
 
   private final case class Part(
@@ -173,9 +203,13 @@ class TestSqlCase extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     Part(70L, 0L, "Brand#23", Some("MED BAG"), 10L, 1L, "AIR", "DELIVER IN PERSON"),
     Part(7L, 0L, "Brand#12", None, 1L, 1L, "AIR", "DELIVER IN PERSON"),
     Part(20L, 1L, "Brand#12", Some("SM PKG"), 5L, 4L, "AIR", "DELIVER IN PERSON"),
+    Part(15L, 0L, "Brand#34", Some("LG CASE"), 20L, 15L, "AIR", "DELIVER IN PERSON"),
+    Part(50L, 0L, "Brand#34", Some("LG BOX"), 31L, 1L, "AIR", "DELIVER IN PERSON"),
   )
 
   private val smallContainers: Vector[String] = Vector("SM CASE", "SM BOX", "SM PACK", "SM PKG")
+  private val medContainers: Vector[String] = Vector("MED BAG", "MED BOX", "MED PKG", "MED PACK")
+  private val largeContainers: Vector[String] = Vector("LG CASE", "LG BOX", "LG PACK", "LG PKG")
   private val airModes: Vector[String] = Vector("AIR", "AIR REG")
 
   private def clickArm(hit: Hit): Cell = (hit.engine, hit.adv, hit.referer) match
@@ -184,14 +218,22 @@ class TestSqlCase extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     case (None, _, _) => Cell.Null
     case _ => Cell.Utf8("")
 
-  private def shipCounts(rows: Vector[Ship]): Map[String, (Long, Long)] =
-    rows.foldLeft(Map.empty[String, (Long, Long)]) { (acc, ship) =>
-      ship.mode match
-        case Some(mode) if keptMode(mode) =>
+  private def shipCounts(rows: Vector[Line], placed: Vector[Order]): Map[String, (Long, Long)] =
+    val byKey = placed.map(order => order.key -> order.priority).toMap
+    rows.foldLeft(Map.empty[String, (Long, Long)]) { (acc, line) =>
+      (line.mode, byKey.get(line.key)) match
+        case (Some(mode), Some(priority)) if keptMode(mode) && inYear(line.receipt) =>
           val (high, low) = acc.getOrElse(mode, (0L, 0L))
-          acc.updated(mode, (high + arm(urgent(ship.priority)), low + arm(plain(ship.priority))))
+          acc.updated(mode, (high + arm(urgent(priority)), low + arm(plain(priority))))
         case _ => acc
     }
+
+  private def inYear(day: Int): Boolean =
+    day >= dayOf("1994-01-01") && day < dayOf("1995-01-01")
+
+  private def dayOf(text: String): Int = DateRule.parseDay(text) match
+    case Some(day) => day
+    case None => fail(s"$text is not a date")
 
   private def keptMode(mode: String): Boolean =
     Check.same(mode, "MAIL") || Check.same(mode, "SHIP")
@@ -214,10 +256,23 @@ class TestSqlCase extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     }
 
   private def keptPart(part: Part): Boolean =
-    Check.same(part.brand, "Brand#12") &&
-      part.container.exists(name => smallContainers.exists(item => Check.same(item, name))) &&
-      part.quantity >= 1L && part.quantity <= 11L &&
-      part.psize >= 1L && part.psize <= 5L &&
+    keptBranch(part, "Brand#12", smallContainers, 1L, 11L, 1L, 5L) ||
+      keptBranch(part, "Brand#23", medContainers, 10L, 20L, 1L, 10L) ||
+      keptBranch(part, "Brand#34", largeContainers, 20L, 30L, 1L, 15L)
+
+  private def keptBranch(
+      part: Part,
+      brand: String,
+      containers: Vector[String],
+      lowQty: Long,
+      highQty: Long,
+      lowSize: Long,
+      highSize: Long,
+  ): Boolean =
+    Check.same(part.brand, brand) &&
+      part.container.exists(name => containers.exists(item => Check.same(item, name))) &&
+      part.quantity >= lowQty && part.quantity <= highQty &&
+      part.psize >= lowSize && part.psize <= highSize &&
       airModes.exists(item => Check.same(item, part.shipmode)) &&
       Check.same(part.instruct, "DELIVER IN PERSON")
 
@@ -263,21 +318,32 @@ class TestSqlCase extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       2,
     )
 
-  private def shipsOf(rows: Vector[Ship]): DistCollection[WideRow] =
+  // One partition. A wide join cannot concatenate string columns with different dictionaries.
+  private def ordersOf(rows: Vector[Order]): DistCollection[WideRow] =
     DistCollection.ofColumns(
       Vector(
-        WideInput.nullableStrings(
-          "shipmode",
-          rows.map(_.mode.getOrElse("")).toArray,
-          rows.map(_.mode.isDefined).toArray,
-        ),
+        WideInput.ints("orderkey", rows.map(_.key).toArray),
         WideInput.nullableStrings(
           "priority",
           rows.map(_.priority.getOrElse("")).toArray,
           rows.map(_.priority.isDefined).toArray,
         ),
       ),
-      2,
+      1,
+    )
+
+  private def linesOf(rows: Vector[Line]): DistCollection[WideRow] =
+    DistCollection.ofColumns(
+      Vector(
+        WideInput.ints("orderkey", rows.map(_.key).toArray),
+        WideInput.nullableStrings(
+          "shipmode",
+          rows.map(_.mode.getOrElse("")).toArray,
+          rows.map(_.mode.isDefined).toArray,
+        ),
+        WideInput.ints("receiptdate", rows.map(_.receipt).toArray),
+      ),
+      1,
     )
 
   private def partsOf(rows: Vector[Part]): DistCollection[WideRow] =

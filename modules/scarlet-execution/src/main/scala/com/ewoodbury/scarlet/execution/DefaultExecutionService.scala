@@ -212,7 +212,8 @@ class DefaultExecutionService extends ExecutionService {
 
   def sumWideLong(plan: Plan[WideRow], ordinal: Int): Long =
     WideSum.longColumn(plan, ordinal).getOrElse {
-      rowPartitions(plan).foldLeft(0L) { (total, partition) =>
+      // A join under this sum is not a stage. The partition path runs that join on rows.
+      executePartitions(plan).foldLeft(0L) { (total, partition) =>
         partition.data.foldLeft(total)((acc, row) => addLongCell(acc, row, ordinal))
       }
     }
