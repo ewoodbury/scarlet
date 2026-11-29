@@ -709,10 +709,10 @@ object Plan {
 
   /**
    * Global sort. Each key is an ordinal and a descending flag. Empty keys are refused. A one-key
-   * list, and a two-key list whose second flag is false, lower to the existing sort. A null number
-   * orders as zero and the row stays. A null string orders as empty and the row stays. A null
-   * double orders as zero. The last key keeps input order, including when the first key is
-   * descending. The result is one partition.
+   * list, and a two-key list whose second flag is false, lower to the existing sort. A null orders
+   * after every present value and stays null. Descending flips the present values and still puts
+   * nulls last. The last key keeps input order, including when the first key is descending. The
+   * result is one partition.
    */
   case class WideSortOp(source: Plan[WideRow], keys: Vector[(Int, Boolean)]) extends Plan[WideRow]:
     if keys.isEmpty then throw new IllegalArgumentException("sort needs a key")

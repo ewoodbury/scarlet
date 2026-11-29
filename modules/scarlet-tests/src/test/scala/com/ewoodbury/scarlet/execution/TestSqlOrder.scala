@@ -10,7 +10,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
  * A second sort key may descend. A tie keeps the input order. Three or more keys stay on the row
- * sort.
+ * sort. A null orders after every present value, and a descending key still puts nulls last.
  */
 class TestSqlOrder extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -49,6 +49,43 @@ class TestSqlOrder extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       Vector(Cell.Int32(10), Cell.Utf8("a"), Cell.Int32(1)),
       Vector(Cell.Int32(11), Cell.Utf8("a"), Cell.Int32(1)),
       Vector(Cell.Int32(12), Cell.Utf8("a"), Cell.Int32(3)),
+    )
+  }
+
+  "a null order key" should "follow the present values" in {
+    val source = Map(
+      "t" -> DistCollection.ofColumns(
+        Vector(
+          WideInput.ints("id", Array(0, 1, 2, 3)),
+          WideInput.nullableInts("n", Array(1, 1, 1, 0), Array(true, true, true, true)),
+          WideInput.nullableStrings("s", Array("a", "", "b", "a"), Array(false, true, true, true)),
+        ),
+        1,
+      ),
+    )
+    run("select id from t order by s", source) shouldBe List(
+      Vector(Cell.Int32(1)),
+      Vector(Cell.Int32(3)),
+      Vector(Cell.Int32(2)),
+      Vector(Cell.Int32(0)),
+    )
+    run("select id from t order by s desc", source) shouldBe List(
+      Vector(Cell.Int32(2)),
+      Vector(Cell.Int32(3)),
+      Vector(Cell.Int32(1)),
+      Vector(Cell.Int32(0)),
+    )
+    run("select id from t order by n, s desc", source) shouldBe List(
+      Vector(Cell.Int32(3)),
+      Vector(Cell.Int32(2)),
+      Vector(Cell.Int32(1)),
+      Vector(Cell.Int32(0)),
+    )
+    rowsOf("select id from t order by n, s, id", source) shouldBe List(
+      Vector(Cell.Int32(3)),
+      Vector(Cell.Int32(1)),
+      Vector(Cell.Int32(2)),
+      Vector(Cell.Int32(0)),
     )
   }
 
@@ -98,9 +135,12 @@ class TestSqlOrder extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   /** Columnar and row. The statement's order is the assertion. One and two keys still lower. */
-  private def run(sql: String): List[Vector[Cell]] =
-    val columnar = cells(sql, tables, columnar = true, requireShape = true)
-    val plain = cells(sql, tables, columnar = false, requireShape = false)
+  private def run(
+      sql: String,
+      source: Map[String, DistCollection[WideRow]] = tables,
+  ): List[Vector[Cell]] =
+    val columnar = cells(sql, source, columnar = true, requireShape = true)
+    val plain = cells(sql, source, columnar = false, requireShape = false)
     columnar shouldBe plain
     columnar
 

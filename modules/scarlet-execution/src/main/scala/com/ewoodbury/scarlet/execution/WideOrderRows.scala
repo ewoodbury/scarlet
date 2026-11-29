@@ -6,11 +6,11 @@ import com.ewoodbury.scarlet.core.*
  * In-memory sort and limit of wide rows. This is the row fold for
  * [[com.ewoodbury.scarlet.columnar.WideOrder]].
  *
- * A null number orders as zero and the row stays. A null double orders as zero and the row stays.
- * A null decimal orders as zero and the row stays. A null string orders as empty and the row
- * stays. The last key keeps input order, and a descending key does not reverse that order. A
- * second key may descend. Three or more keys compare in order and keep that same tie. String order
- * is [[TextRule.compare]]. Each result is one partition.
+ * A null orders after every present value, in both directions, and stays null. A descending key
+ * flips present values and still puts nulls last. A null does not order as zero or as empty. The
+ * last key keeps input order, and a descending key does not reverse that order. A second key may
+ * descend. Three or more keys compare in order and keep that same tie. String order is
+ * [[TextRule.compare]]. Each result is one partition.
  */
 private[execution] object WideOrderRows:
 
@@ -59,11 +59,10 @@ private[execution] object WideOrderRows:
       ordinal: Int,
       descending: Boolean,
   ): Vector[WideRow] =
-    val ordering =
-      if descending then Ordering.Tuple2(Ordering.Long.reverse, Ordering.Int)
-      else Ordering.Tuple2(Ordering.Long, Ordering.Int)
+    val values = if descending then Ordering.Long.reverse else Ordering.Long
+    val ordering = Ordering.Tuple3(Ordering.Boolean, values, Ordering.Int)
     rows.zipWithIndex
-      .sortBy((row, index) => (keyOf(row, ordinal), index))(ordering)
+      .sortBy((row, index) => (absent(row, ordinal), keyOf(row, ordinal), index))(ordering)
       .map((row, _) => row)
 
   private val doubleAscending: Ordering[Double] =
@@ -77,11 +76,10 @@ private[execution] object WideOrderRows:
       ordinal: Int,
       descending: Boolean,
   ): Vector[WideRow] =
-    val ordering =
-      if descending then Ordering.Tuple2(doubleDescending, Ordering.Int)
-      else Ordering.Tuple2(doubleAscending, Ordering.Int)
+    val values = if descending then doubleDescending else doubleAscending
+    val ordering = Ordering.Tuple3(Ordering.Boolean, values, Ordering.Int)
     rows.zipWithIndex
-      .sortBy((row, index) => (doubleKey(row, ordinal), index))(ordering)
+      .sortBy((row, index) => (absent(row, ordinal), doubleKey(row, ordinal), index))(ordering)
       .map((row, _) => row)
 
   private val textAscending: Ordering[String] =
@@ -95,11 +93,10 @@ private[execution] object WideOrderRows:
       ordinal: Int,
       descending: Boolean,
   ): Vector[WideRow] =
-    val ordering =
-      if descending then Ordering.Tuple2(textDescending, Ordering.Int)
-      else Ordering.Tuple2(textAscending, Ordering.Int)
+    val values = if descending then textDescending else textAscending
+    val ordering = Ordering.Tuple3(Ordering.Boolean, values, Ordering.Int)
     rows.zipWithIndex
-      .sortBy((row, index) => (textKey(row, ordinal), index))(ordering)
+      .sortBy((row, index) => (absent(row, ordinal), textKey(row, ordinal), index))(ordering)
       .map((row, _) => row)
 
   private def orderedPair(
@@ -145,11 +142,16 @@ private[execution] object WideOrderRows:
       ordinal: Int,
       descending: Boolean,
       kind: ColumnKind,
-  ): Int = kind match
-    case ColumnKind.Float64 =>
-      val compared = java.lang.Double.compare(doubleKey(left, ordinal), doubleKey(right, ordinal))
-      if descending then -compared else compared
-    case _ => cellOrder(left, right, ordinal, descending, kind)
+  ): Int =
+    val rank = absentRank(left, right, ordinal)
+    if rank != 0 then rank
+    else
+      kind match
+        case ColumnKind.Float64 =>
+          val compared =
+            java.lang.Double.compare(doubleKey(left, ordinal), doubleKey(right, ordinal))
+          if descending then -compared else compared
+        case _ => cellOrder(left, right, ordinal, descending, kind)
 
   private def cellOrder(
       left: WideRow,
@@ -158,18 +160,21 @@ private[execution] object WideOrderRows:
       descending: Boolean,
       kind: ColumnKind,
   ): Int =
-    val compared = kind match
-      case ColumnKind.Int32 | ColumnKind.Int64 =>
-        java.lang.Long.compare(keyOf(left, ordinal), keyOf(right, ordinal))
-      case ColumnKind.Utf8 =>
-        TextRule.compare(textKey(left, ordinal), textKey(right, ordinal))
-      case ColumnKind.Decimal(_, _) =>
-        val leftKey = decimalKey(left, ordinal)
-        val rightKey = decimalKey(right, ordinal)
-        DecimalRules.compare(leftKey._1, leftKey._2, rightKey._1, rightKey._2)
-      case other =>
-        throw new IllegalArgumentException(s"sort column $ordinal is $other")
-    if descending then -compared else compared
+    val rank = absentRank(left, right, ordinal)
+    if rank != 0 then rank
+    else
+      val compared = kind match
+        case ColumnKind.Int32 | ColumnKind.Int64 =>
+          java.lang.Long.compare(keyOf(left, ordinal), keyOf(right, ordinal))
+        case ColumnKind.Utf8 =>
+          TextRule.compare(textKey(left, ordinal), textKey(right, ordinal))
+        case ColumnKind.Decimal(_, _) =>
+          val leftKey = decimalKey(left, ordinal)
+          val rightKey = decimalKey(right, ordinal)
+          DecimalRules.compare(leftKey._1, leftKey._2, rightKey._1, rightKey._2)
+        case other =>
+          throw new IllegalArgumentException(s"sort column $ordinal is $other")
+      if descending then -compared else compared
 
   private def kindAt(fields: Vector[ColumnField], ordinal: Int): ColumnKind =
     fields.lift(ordinal).map(_.kind).getOrElse {
@@ -191,12 +196,26 @@ private[execution] object WideOrderRows:
       ordinal: Int,
       descending: Boolean,
   ): Vector[WideRow] =
-    val ordering =
-      if descending then Ordering.Tuple2(decimalDescending, Ordering.Int)
-      else Ordering.Tuple2(decimalAscending, Ordering.Int)
+    val values = if descending then decimalDescending else decimalAscending
+    val ordering = Ordering.Tuple3(Ordering.Boolean, values, Ordering.Int)
     rows.zipWithIndex
-      .sortBy((row, index) => (decimalKey(row, ordinal), index))(ordering)
+      .sortBy((row, index) => (absent(row, ordinal), decimalKey(row, ordinal), index))(ordering)
       .map((row, _) => row)
+
+  /** True when this cell is null. A missing ordinal is not a null key. */
+  private def absent(row: WideRow, ordinal: Int): Boolean = row.cells.lift(ordinal) match
+    case Some(Cell.Null) => true
+    case Some(_) => false
+    case None =>
+      throw new IllegalArgumentException(s"column $ordinal outside width ${row.cells.size}")
+
+  /** A null sorts after a present value in both directions. Two nulls tie. */
+  private def absentRank(left: WideRow, right: WideRow, ordinal: Int): Int =
+    val leftAbsent = absent(left, ordinal)
+    val rightAbsent = absent(right, ordinal)
+    if leftAbsent == rightAbsent then 0
+    else if leftAbsent then 1
+    else -1
 
   private def decimalKey(row: WideRow, ordinal: Int): (Long, Int) = row.cells.lift(ordinal) match
     case Some(Cell.Decimal(_, scale, value)) => (value, scale)
