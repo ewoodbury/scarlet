@@ -507,8 +507,13 @@ private object SqlConvert:
         )
     else
       val found = schema(frame).indexWhere(field => field.name.equalsIgnoreCase(name))
-      if found < 0 then throw new IllegalArgumentException(s"column $name is not in the table")
-      else found
+      if found >= 0 then found
+      else
+        SqlFrom
+          .keptHit(frame, column, name)
+          .getOrElse(
+            throw new IllegalArgumentException(s"column $name is not in the table"),
+          )
 
   private[sql] def kindAt(frame: Frame, ordinal: Int): ColumnKind =
     schema(frame)
@@ -580,6 +585,7 @@ private object SqlConvert:
       names: Set[String],
       tables: Map[String, DistCollection[WideRow]],
       scopes: Vector[(String, Vector[Int])] = Vector.empty,
+      keptKeys: Vector[(String, String, Int)] = Vector.empty,
   ):
     def bind(expr: ColumnExpr): (Frame, Int) =
       val updated = rows.compute(expr, s"e$next")
