@@ -10,7 +10,6 @@ import net.sf.jsqlparser.expression.operators.arithmetic.{
   Subtraction,
 }
 import net.sf.jsqlparser.expression.operators.relational.*
-import net.sf.jsqlparser.parser.CCJSqlParserUtil
 import net.sf.jsqlparser.schema.{Column, Table}
 import net.sf.jsqlparser.statement.select.*
 
@@ -26,27 +25,23 @@ import com.ewoodbury.scarlet.core.*
  * null. Any other correlated scalar names that pattern. Comparisons combine with AND, OR, and NOT.
  * Arithmetic, count, sum, min, max, avg, and an exact count of distinct values. A string compares
  * with JVM order. `LIKE` uses `%` and `_`, and it combines with AND and NOT. OR of `LIKE` names
- * the node. `length` is the UTF-16 length. A group is one or two keys. A key is an int, a long, a
- * string, arithmetic on an int or a long, or one date literal. A measure may be one arithmetic
- * expression, `length`, or the host replace. `avg` divides the float sum by the float count.
- * `extract(minute from` an int64 epoch`)`, `extract(year from` an int32 day or an int64 epoch`)`,
- * and `date_trunc('minute',` an int64 epoch`)` are computes. A date literal folds to a day count,
- * and a long compare uses midnight seconds. A month or year interval steps the first of a month. A
- * day interval subtracts. A searched case is one WHEN, a THEN, and an ELSE, and the two arms are
- * one kind. IN is a filter of literals of one kind, or one subquery key. HAVING filters the group
- * output. Order is one or two output columns, before the project, then a limit and an offset. A
- * selected date_trunc orders by that column. Anything else names its node. Joins live in SqlFrom,
- * filters in SqlPred, groups in SqlGroup, and the tail in SqlFinish.
+ * the node. `length` is the UTF-16 length. `substring(column from start for length)` is that
+ * slice, and any other substring form names its node. A group is one or two keys. A key is an int,
+ * a long, a string, arithmetic on an int or a long, or one date literal. A measure may be one
+ * arithmetic expression, `length`, or the host replace. `avg` divides the float sum by the float
+ * count. `extract(minute from` an int64 epoch`)`, `extract(year from` an int32 day or an int64
+ * epoch`)`, and `date_trunc('minute',` an int64 epoch`)` are computes. A date literal folds to a
+ * day count, and a long compare uses midnight seconds. A month or year interval steps the first of
+ * a month. A day interval subtracts. A searched case is one WHEN, a THEN, and an ELSE, and the two
+ * arms are one kind. IN is a filter of literals of one kind, or one subquery key. HAVING filters
+ * the group output. Order is one or two output columns, before the project, then a limit and an
+ * offset. A selected date_trunc orders by that column. Anything else names its node. Joins live in
+ * SqlFrom, filters in SqlPred, groups in SqlGroup, and the tail in SqlFinish.
  */
 private object SqlConvert:
 
   def run(statement: String, tables: Map[String, DistCollection[WideRow]]): SqlResult =
-    val parsed =
-      try CCJSqlParserUtil.parse(statement)
-      catch
-        case failed: net.sf.jsqlparser.JSQLParserException =>
-          throw new IllegalArgumentException(failed.getMessage, failed)
-    parsed match
+    SqlSubstring.parse(statement) match
       case plain: PlainSelect => convert(plain, tables)
       case other => unsupported(other)
 
@@ -159,7 +154,10 @@ private object SqlConvert:
 
   private[sql] def aggregate(item: SelectItem[?]): Option[Aggregate] =
     unwrap(expressionOf(item)) match
-      case function: Function if SqlExpr.dateTrunc(function) || SqlExpr.exactHost(function) => None
+      case function: Function
+          if SqlExpr.dateTrunc(function) || SqlExpr.exactHost(function) ||
+            SqlSubstring.mentioned(function) =>
+        None
       case function: Function =>
         if function.isDistinct then Some(distinctAggregate(function))
         else if function.isUnique then unsupported(function)

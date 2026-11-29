@@ -5,8 +5,9 @@ package com.ewoodbury.scarlet.core
  *
  * A null input yields a null result. Arithmetic uses [[ColumnExpr.wider]]. A decimal add,
  * subtract, or multiply stays exact. A searched case reads the chosen arm: a null condition yields
- * null, and the unchosen arm is not read. The caller has already rejected an expression the closed
- * set does not name.
+ * null, and the unchosen arm is not read. `substring` uses the UTF-16 units of
+ * [[TextRule.length]]. A start past the end is empty, and the end is clamped. The caller has
+ * already rejected an expression the closed set does not name.
  */
 private[scarlet] object WideCompute:
 
@@ -239,6 +240,11 @@ private[scarlet] object WideCompute:
             case Cell.Utf8(value) => Cell.Int32(TextRule.length(value))
             case other =>
               throw new IllegalArgumentException(s"length of $other is not supported")
+        case ColumnExpr.Substr(input, start, units) =>
+          columns(input).cell(row) match
+            case Cell.Utf8(value) => Cell.Utf8(TextRule.slice(value, start, units))
+            case other =>
+              throw new IllegalArgumentException(s"substring of $other is not supported")
         case ColumnExpr.Host(input) =>
           columns(input).cell(row) match
             case Cell.Utf8(value) => Cell.Utf8(HostText.extract(value))
@@ -359,6 +365,7 @@ private[scarlet] object WideCompute:
       case ColumnExpr.Not(input) => on(columns, input, row)
       case ColumnExpr.Cast(input, _) => on(columns, input, row)
       case ColumnExpr.Len(input) => on(columns, input, row)
+      case ColumnExpr.Substr(input, _, _) => on(columns, input, row)
       case ColumnExpr.Host(input) => on(columns, input, row)
       case ColumnExpr.Minute(input) => on(columns, input, row)
       case ColumnExpr.TruncMinute(input) => on(columns, input, row)

@@ -8,11 +8,11 @@ import com.ewoodbury.scarlet.core.*
  * Arithmetic uses the wider input: double, then float, then long, then int. A compare yields bool.
  * A null input leaves the result null and the value slot unread. Divide uses that same widening
  * and refuses a present zero divisor. A decimal add, subtract, or multiply stays exact, and
- * decimal divide is not in this set. `length` of a string is that string's UTF-16 length. A string
- * compare uses [[com.ewoodbury.scarlet.core.CompareOp.text]], and a pattern stays a filter. A
- * searched case reads the chosen arm: a null condition yields null, and the unchosen arm is not
- * read. Casts are the same Java conversions the row path uses. A literal fills every row and is
- * never null.
+ * decimal divide is not in this set. `length` of a string is that string's UTF-16 length.
+ * `substring` uses those same units, and a start past the end is empty. A string compare uses
+ * [[com.ewoodbury.scarlet.core.CompareOp.text]], and a pattern stays a filter. A searched case
+ * reads the chosen arm: a null condition yields null, and the unchosen arm is not read. Casts are
+ * the same Java conversions the row path uses. A literal fills every row and is never null.
  */
 object WideExpr:
 
@@ -53,6 +53,8 @@ object WideExpr:
         cast(at(batch, input), to, length)
       case ColumnExpr.Len(input) =>
         WideText.length(at(batch, input), length)
+      case ColumnExpr.Substr(input, start, units) =>
+        WideText.slice(at(batch, input), start, units, length)
       case ColumnExpr.Host(input) =>
         WideText.host(at(batch, input), length)
       case ColumnExpr.Minute(input) =>
