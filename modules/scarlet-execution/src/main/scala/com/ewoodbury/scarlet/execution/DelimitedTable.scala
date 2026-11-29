@@ -13,7 +13,8 @@ import com.ewoodbury.scarlet.core.{DateRule, WideInput, WideRow}
  * day is an int, days since 1970-01-01. An epoch is a long, seconds since that midnight. A scaled
  * value is an unscaled long: the fraction is padded with zeros up to the scale and is not rounded.
  * Scale is 0 through 9. The result is the `keep` columns in that order, or every field when `keep`
- * is empty.
+ * is empty. One empty field after the last column is dropped, which is the trailing delimiter
+ * dbgen writes.
  */
 enum LoadKind:
   case Int32
@@ -137,12 +138,17 @@ object DelimitedTable:
   ): Vector[Value] =
     if (line.isEmpty) then throw new IllegalArgumentException(s"blank line $lineNumber")
     else
-      val tokens = splitFrom(line, delimiter, 0, Nil).toVector
+      val tokens = withoutTrailing(splitFrom(line, delimiter, 0, Nil).toVector, fields.size)
       if (tokens.size != fields.size) then
         throw new IllegalArgumentException(
           s"line $lineNumber has ${tokens.size} fields, expected ${fields.size}",
         )
       else fields.zip(tokens).map((field, token) => parseToken(token, field.kind, lineNumber))
+
+  /** dbgen ends a line with the delimiter, so the split has one empty field past the schema. */
+  private def withoutTrailing(tokens: Vector[String], width: Int): Vector[String] =
+    if tokens.size == width + 1 && tokens.lastOption.contains("") then tokens.dropRight(1)
+    else tokens
 
   private def parseToken(token: String, kind: LoadKind, line: Int): Value =
     if (token == NullToken || (token.isEmpty && kind != LoadKind.Utf8)) then Value.Absent
