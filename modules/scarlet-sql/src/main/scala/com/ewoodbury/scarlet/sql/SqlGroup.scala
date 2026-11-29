@@ -10,8 +10,8 @@ import com.ewoodbury.scarlet.core.*
 
 /**
  * Group keys, then the measures the select asked for. A bundle the existing kernels already run
- * stays on those kernels. `avg` is a float sum divided by the float count, appended after the
- * group. HAVING filters that output.
+ * stays on those kernels. No keys is the one global group. `avg` is a float sum divided by the
+ * float count, appended after the group. HAVING filters that output.
  */
 private[sql] object SqlGroup:
 
@@ -30,7 +30,8 @@ private[sql] object SqlGroup:
     val (boundFrame, bounds) = bindAll(asked, frame)
     checkKinds(bounds, boundFrame)
     val measures =
-      if isClassic(bounds) then classicMeasures(bounds, keyOrdinals) else exactMeasures(bounds)
+      if isClassic(bounds, keyOrdinals) then classicMeasures(bounds, keyOrdinals)
+      else exactMeasures(bounds)
     val grouped =
       boundFrame.copy(rows = boundFrame.rows.groupColumns(keyOrdinals.toVector, measures))
     val fields = SqlConvert.schema(grouped)
@@ -126,9 +127,9 @@ private[sql] object SqlGroup:
 
   private val aggregateOrder: Vector[String] = Vector("count", "sum", "min", "max", "distinct")
 
-  private def isClassic(bounds: List[Bound]): Boolean =
-    forward(bounds.map(kernelName)) && shared(bounds).size <= 1 && !bounds.exists(isAvg) &&
-      !sumDistinctGap(bounds)
+  private def isClassic(bounds: List[Bound], keys: List[Int]): Boolean =
+    (keys.size == 1 || keys.size == 2) && forward(bounds.map(kernelName)) &&
+      shared(bounds).size <= 1 && !bounds.exists(isAvg) && !sumDistinctGap(bounds)
 
   private def forward(names: List[String]): Boolean =
     names

@@ -696,7 +696,8 @@ object Plan {
    * @param source
    *   The preceding wide-row plan.
    * @param keys
-   *   Group columns. Empty is one group of every row.
+   *   Group columns. Empty is one group of every row. An empty input still emits that group, with
+   *   a zero count and null measures.
    * @param measures
    *   Aggregates after count, in this order.
    */

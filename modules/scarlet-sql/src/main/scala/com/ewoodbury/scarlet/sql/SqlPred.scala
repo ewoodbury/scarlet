@@ -74,10 +74,24 @@ private object SqlPred:
       like: LikeExpression,
       frame: SqlConvert.Frame,
   ): SqlConvert.Frame =
+    refuseLike(like)
+    wideOrBool(op, like.getLeftExpression, like.getRightExpression, frame)
+
+  /** A boolean `LIKE`. OR of `LIKE` stays out; a searched case may test one pattern. */
+  private def likeBool(
+      like: LikeExpression,
+      frame: SqlConvert.Frame,
+  ): (SqlConvert.Frame, Int) =
+    compareBool(likeOp(like), like.getLeftExpression, like.getRightExpression, frame)
+
+  private def likeOp(like: LikeExpression): CompareOp =
+    refuseLike(like)
+    if like.isNot then CompareOp.Unlike else CompareOp.Like
+
+  private def refuseLike(like: LikeExpression): Unit =
     if like.getEscape != null || like.isCaseInsensitive || like.isUseBinary then
       SqlConvert.unsupported(like)
     if like.getLikeKeyWord != LikeExpression.KeyWord.LIKE then SqlConvert.unsupported(like)
-    wideOrBool(op, like.getLeftExpression, like.getRightExpression, frame)
 
   private def wideOrBool(
       op: CompareOp,
@@ -179,9 +193,11 @@ private object SqlPred:
     case CompareOp.Like | CompareOp.Unlike =>
       throw new IllegalArgumentException("a pattern is not ordered")
 
-  /** A boolean column. Comparisons, AND, OR, and NOT. */
+  /** A boolean column. Comparisons, AND, OR, and NOT. A case may also test `LIKE`. */
   private[sql] def condition(expr: Expression, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
-    boolExpr(expr, frame)
+    SqlConvert.unwrap(expr) match
+      case like: LikeExpression => likeBool(like, frame)
+      case other => boolExpr(other, frame)
 
   private def boolExpr(expr: Expression, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     SqlConvert.unwrap(expr) match

@@ -424,20 +424,65 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     countOnly(rows) shouldBe ClickBenchSlice.countAll
   }
 
-  "a constant group" should "name the node" in {
-    named("select 1, count(*) from tiny group by 1", "LongValue")
+  "a constant group" should "keep the literal" in {
+    val sql = "select 1, count(*) from tiny group by 1"
+    val tables = Map("tiny" -> tiny())
+    val (columnar, shape) = listed(sql, columnar = true, tables)
+    val (rows, _) = listed(sql, columnar = false, tables)
+    shape shouldBe "WideProject(WideGroup(WideCompute(Scan)))"
+    columnar.map(_.cells) shouldBe rows.map(_.cells)
+    columnar.lift(0).map(_.cells) shouldBe Some(Vector(Cell.Int32(1), Cell.Int64(4L)))
   }
 
-  "four group keys" should "stay out" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(
-        """select AdvEngineID, ResolutionWidth, UserID, AdvEngineID, count(*)
-          |from hits
-          |group by AdvEngineID, ResolutionWidth, UserID, AdvEngineID""".stripMargin,
-        Map("hits" -> ClickBenchSlice.scan()),
-      )
+  "a group by ordinal" should "stay on the two-key kernel" in {
+    val sql = "select 1, URL, count(*) as c from hits group by 1, URL"
+    val tables = Map(
+      "hits" -> DistCollection.ofColumns(
+        Vector(WideInput.strings("URL", Array("b", "a", "a"))),
+        1,
+      ),
+    )
+    val (columnar, shape) = listed(sql, columnar = true, tables)
+    val (rows, _) = listed(sql, columnar = false, tables)
+    shape shouldBe "WideProject(WideGroup(WideCompute(Scan)))"
+    columnar.map(_.cells) shouldBe rows.map(_.cells)
+    columnar.map(_.cells) shouldBe List(
+      Vector(Cell.Int32(1), Cell.Utf8("b"), Cell.Int64(1L)),
+      Vector(Cell.Int32(1), Cell.Utf8("a"), Cell.Int64(2L)),
+    )
+  }
+
+  "a group ordinal" should "stay inside the select list" in {
+    val low = the[IllegalArgumentException] thrownBy {
+      val _ = Sql.run("select id, count(*) from tiny group by 0", Map("tiny" -> tiny()))
     }
-    thrown.getMessage should include("a group needs one or two columns")
+    low.getMessage should include("group ordinal 0 is outside the select list")
+    val high = the[IllegalArgumentException] thrownBy {
+      val _ = Sql.run("select id, count(*) from tiny group by 3", Map("tiny" -> tiny()))
+    }
+    high.getMessage should include("group ordinal 3 is outside the select list")
+  }
+
+  "three group keys" should "count each triple" in {
+    val tables = Map(
+      "t" -> DistCollection.ofColumns(
+        Vector(
+          WideInput.strings("a", Array("x", "x", "y")),
+          WideInput.ints("b", Array(1, 1, 2)),
+          WideInput.longs("c", Array(7L, 7L, 8L)),
+        ),
+        1,
+      ),
+    )
+    val sql = "select a, b, c, count(*) from t group by a, b, c"
+    val (columnar, shape) = listed(sql, columnar = true, tables)
+    val (rows, _) = listed(sql, columnar = false, tables)
+    shape shouldBe "WideGroupList(Scan)"
+    columnar.map(_.cells) shouldBe rows.map(_.cells)
+    columnar.map(_.cells) shouldBe List(
+      Vector(Cell.Utf8("x"), Cell.Int32(1), Cell.Int64(7L), Cell.Int64(2L)),
+      Vector(Cell.Utf8("y"), Cell.Int32(2), Cell.Int64(8L), Cell.Int64(1L)),
+    )
   }
 
   "a string expression group" should "name the node" in {
