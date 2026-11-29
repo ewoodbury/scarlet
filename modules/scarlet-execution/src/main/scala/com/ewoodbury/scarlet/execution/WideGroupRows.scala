@@ -19,7 +19,7 @@ private[execution] object WideGroupRows:
 
   def partitions(group: Plan.WideGroupOp): Seq[Partition[WideRow]] =
     val (fields, rows) = materialize(group.source)
-    GroupShape.classic(group.keys, group.measures) match
+    GroupShape.kernel(fields, group.keys, group.measures) match
       case Some(shape) =>
         WideAggregate.checkSum(fields, shape.key, shape.measure, shape.key2, shape.sum2)
         val out =
@@ -64,13 +64,17 @@ private[execution] object WideGroupRows:
             )
         Seq(Partition(folded))
       case None =>
-        val out = GroupShape.output(fields, group.keys, group.measures).getOrElse {
-          throw new IllegalArgumentException(
-            s"columns ${group.keys} of ${fields.map(_.kind)} do not group",
-          )
-        }
-        val folded = GroupList.fold(fields, group.keys, group.measures, rows.map(_.cells))
-        Seq(Partition(folded.map(cells => WideRow(out, cells))))
+        GroupShape.output(fields, group.keys, group.measures) match
+          case Some(out) =>
+            val folded = GroupList.fold(fields, group.keys, group.measures, rows.map(_.cells))
+            Seq(Partition(folded.map(cells => WideRow(out, cells))))
+          case None =>
+            GroupShape.classic(group.keys, group.measures).foreach { shape =>
+              WideAggregate.checkSum(fields, shape.key, shape.measure, shape.key2, shape.sum2)
+            }
+            throw new IllegalArgumentException(
+              s"columns ${group.keys} of ${fields.map(_.kind)} do not group",
+            )
 
   private def materialize(plan: Plan[WideRow]): (Vector[ColumnField], Vector[WideRow]) =
     val parts = ExecutionService.get.executePartitions(plan)

@@ -102,8 +102,8 @@ private[execution] object WideLowering:
   ): Option[PhysicalOp] =
     lowerChild(source).flatMap { child =>
       fieldsOf(child) match
-        case Some(fields) if GroupShape.output(fields, keys, measures).isDefined =>
-          GroupShape.classic(keys, measures) match
+        case Some(fields) =>
+          GroupShape.kernel(fields, keys, measures) match
             case Some(shape) =>
               Some(
                 PhysicalOp.WideGroup(
@@ -116,10 +116,11 @@ private[execution] object WideLowering:
                   shape.sum2,
                 ),
               )
-            case None => Some(PhysicalOp.WideGroupList(child, keys, measures))
-        case Some(_) =>
-          LoweringTrace.note("WideGroupOp", child.kind, "WideLowering")
-          None
+            case None if GroupShape.output(fields, keys, measures).isDefined =>
+              Some(PhysicalOp.WideGroupList(child, keys, measures))
+            case None =>
+              LoweringTrace.note("WideGroupOp", child.kind, "WideLowering")
+              None
         case None =>
           None
     }

@@ -21,14 +21,34 @@ object WideGroupList:
         s"columns $keys of ${fields.map(_.kind)} do not group",
       )
     }
-    val folded =
-      GroupList.fold(fields, keys, measures, batches.flatMap(batch => read(batch, fields)))
+    val folded = GroupList.fold(
+      fields,
+      keys,
+      measures,
+      batches.flatMap(batch => read(batch, fields, keys, measures)),
+    )
     (out, write(out, folded))
 
-  private def read(batch: ColumnBatch, fields: Vector[ColumnField]): Vector[Vector[Cell]] =
+  /** Cells the fold does not read stay null, so a bool or decimal beside the group is ignored. */
+  private def read(
+      batch: ColumnBatch,
+      fields: Vector[ColumnField],
+      keys: Vector[Int],
+      measures: Vector[Measure],
+  ): Vector[Vector[Cell]] =
+    val used = keys.toSet ++ measures.map(ordinalOf)
     Vector.tabulate(batch.length) { row =>
-      fields.indices.map(ordinal => cell(batch, ordinal, fields(ordinal).kind, row)).toVector
+      fields.indices.map { ordinal =>
+        if used.contains(ordinal) then cell(batch, ordinal, fields(ordinal).kind, row)
+        else Cell.Null
+      }.toVector
     }
+
+  private def ordinalOf(measure: Measure): Int = measure match
+    case Measure.Sum(column) => column
+    case Measure.Min(column) => column
+    case Measure.Max(column) => column
+    case Measure.Distinct(column) => column
 
   private def cell(batch: ColumnBatch, ordinal: Int, kind: ColumnKind, row: Int): Cell =
     val column = batch.columns.lift(ordinal).getOrElse {

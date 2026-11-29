@@ -3,8 +3,10 @@ package com.ewoodbury.scarlet.core
 /**
  * Which group kernel a key list and a measure list lower to.
  *
- * A one-key or two-key plan that already has a kernel stays on that kernel. Anything else is the
- * list fold: count, then one column per measure, in first-seen key order.
+ * A one-key or two-key plan stays on its kernel when that kernel emits the same columns the list
+ * would, or when the list cannot type the bundle. A string sum is the second case: the kernel
+ * drops the sum. Anything else is the list fold: count, then one column per measure, in first-seen
+ * key order.
  */
 private[scarlet] object GroupShape:
 
@@ -26,18 +28,26 @@ private[scarlet] object GroupShape:
       keys: Vector[Int],
       measures: Vector[Measure],
   ): Option[Vector[ColumnField]] =
-    classic(keys, measures) match
-      case Some(shape) =>
-        WideAggregate.output(
-          fields,
-          shape.key,
-          shape.measure,
-          shape.key2,
-          shape.distinct,
-          shape.textMin,
-          shape.sum2,
-        )
-      case None => listed(fields, keys, measures)
+    kernel(fields, keys, measures)
+      .flatMap(shape => aggregate(fields, shape))
+      .orElse(listed(fields, keys, measures))
+
+  /**
+   * The existing kernel when its columns match the list, or the list cannot type the bundle.
+   *
+   * Min and max of an int are not a kernel: that kernel would insert a sum the list does not ask
+   * for. A string sum stays a kernel, because the list refuses the sum and the kernel omits it.
+   */
+  def kernel(
+      fields: Vector[ColumnField],
+      keys: Vector[Int],
+      measures: Vector[Measure],
+  ): Option[Classic] =
+    classic(keys, measures).filter { shape =>
+      aggregate(fields, shape).exists { fromKernel =>
+        listed(fields, keys, measures).forall(fromList => fromList == fromKernel)
+      }
+    }
 
   /** None when this list is not one of the kernels that already exist. */
   def classic(keys: Vector[Int], measures: Vector[Measure]): Option[Classic] =
@@ -57,6 +67,20 @@ private[scarlet] object GroupShape:
             if measure == max && extra != measure && keys.size == 1 =>
           Some(Classic(keys(0), measure, None, distinct, Some(extra), None))
         case _ => None
+
+  private def aggregate(
+      fields: Vector[ColumnField],
+      shape: Classic,
+  ): Option[Vector[ColumnField]] =
+    WideAggregate.output(
+      fields,
+      shape.key,
+      shape.measure,
+      shape.key2,
+      shape.distinct,
+      shape.textMin,
+      shape.sum2,
+    )
 
   private def peel(measures: Vector[Measure]): (Vector[Measure], Option[Int]) =
     measures.lastOption match

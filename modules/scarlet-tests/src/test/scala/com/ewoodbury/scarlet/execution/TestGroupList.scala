@@ -62,6 +62,85 @@ class TestGroupList extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     )
   }
 
+  "min and max of an int" should "omit the sum the pair kernel would emit" in {
+    val grouped = DistCollection
+      .ofColumns(
+        Vector(
+          WideInput.ints("k", Array(2, 1, 2)),
+          WideInput.ints("v", Array(5, 9, 3)),
+        ),
+        1,
+      )
+      .groupColumns(Vector(0), Vector(Measure.Min(1), Measure.Max(1)))
+    ColumnarPlanner.lower(grouped.plan).map(_.shape) shouldBe Some("WideGroupList(Scan)")
+    both(grouped).map(_.cells) shouldBe List(
+      Vector(Cell.Int32(2), Cell.Int64(2L), Cell.Int32(3), Cell.Int32(5)),
+      Vector(Cell.Int32(1), Cell.Int64(1L), Cell.Int32(9), Cell.Int32(9)),
+    )
+  }
+
+  "min, max, and a second min" should "group two int measures" in {
+    val grouped = DistCollection
+      .ofColumns(
+        Vector(
+          WideInput.ints("k", Array(1, 1)),
+          WideInput.ints("a", Array(4, 2)),
+          WideInput.ints("b", Array(9, 3)),
+        ),
+        1,
+      )
+      .groupColumns(Vector(0), Vector(Measure.Min(1), Measure.Max(1), Measure.Min(2)))
+    ColumnarPlanner.lower(grouped.plan).map(_.shape) shouldBe Some("WideGroupList(Scan)")
+    both(grouped).map(_.cells) shouldBe List(
+      Vector(Cell.Int32(1), Cell.Int64(2L), Cell.Int32(2), Cell.Int32(4), Cell.Int32(3)),
+    )
+  }
+
+  "two float sums" should "keep min and max of the first measure" in {
+    val grouped = DistCollection
+      .ofColumns(
+        Vector(
+          WideInput.ints("k", Array(1, 1)),
+          WideInput.doubles("a", Array(1.5, 2.5)),
+          WideInput.doubles("b", Array(10.0, 0.5)),
+        ),
+        1,
+      )
+      .groupColumns(
+        Vector(0),
+        Vector(Measure.Sum(1), Measure.Min(1), Measure.Max(1), Measure.Sum(2)),
+      )
+    ColumnarPlanner.lower(grouped.plan).map(_.shape) shouldBe Some("WideGroupList(Scan)")
+    both(grouped).map(_.cells) shouldBe List(
+      Vector(
+        Cell.Int32(1),
+        Cell.Int64(2L),
+        Cell.Float64(4.0),
+        Cell.Float64(1.5),
+        Cell.Float64(2.5),
+        Cell.Float64(10.5),
+      ),
+    )
+  }
+
+  "a sum beside a bool" should "ignore the column the group does not read" in {
+    val grouped = DistCollection
+      .ofColumns(
+        Vector(
+          WideInput.ints("k", Array(1, 1, 2)),
+          WideInput.bools("flag", Array(true, false, true)),
+          WideInput.ints("v", Array(3, 4, 5)),
+        ),
+        1,
+      )
+      .groupColumns(Vector(0), Vector(Measure.Sum(2)))
+    ColumnarPlanner.lower(grouped.plan).map(_.shape) shouldBe Some("WideGroupList(Scan)")
+    both(grouped).map(_.cells) shouldBe List(
+      Vector(Cell.Int32(1), Cell.Int64(2L), Cell.Int64(7L)),
+      Vector(Cell.Int32(2), Cell.Int64(1L), Cell.Int64(5L)),
+    )
+  }
+
   "ninety sums" should "add the literal on one group" in {
     val grouped = ninety()
     ColumnarPlanner.lower(grouped.plan).map(_.shape).get should startWith("WideGroupList(")
