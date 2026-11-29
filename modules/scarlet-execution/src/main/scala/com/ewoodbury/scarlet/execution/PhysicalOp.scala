@@ -690,7 +690,8 @@ enum PhysicalOp:
     case WideSort(child, _, _, _) => child.kind
     case WideLimit(child, _) => child.kind
     case WideHashJoin(_, _, _, _) | WideBroadcastJoin(_, _, _, _) | WideHashLeftJoin(_, _, _, _) |
-        WideBroadcastLeftJoin(_, _, _, _) | WideGroup(_, _, _, _, _, _, _) =>
+        WideBroadcastLeftJoin(_, _, _, _) | WideGroup(_, _, _, _, _, _, _) |
+        WideGroupList(_, _, _) =>
       PhysicalOp.Kind.Columns
 
   /**
@@ -860,6 +861,7 @@ enum PhysicalOp:
     case WideBroadcastLeftJoin(left, right, _, _) =>
       s"WideBroadcastLeftJoin(${left.shape},${right.shape})"
     case WideGroup(child, _, _, _, _, _, _) => s"WideGroup(${child.shape})"
+    case WideGroupList(child, _, _) => s"WideGroupList(${child.shape})"
     case WideSort(child, _, _, _) => s"WideSort(${child.shape})"
     case WideLimit(child, _) => s"WideLimit(${child.shape})"
 
@@ -1051,6 +1053,16 @@ enum PhysicalOp:
       distinct: Option[Int] = None,
       textMin: Option[Int] = None,
       sum2: Option[Int] = None,
+  )
+
+  /**
+   * Group whose key list or measure list is not one of the existing kernels. Output kind is
+   * [[PhysicalOp.Kind.Columns]]. There is no spill. Order is first-seen.
+   */
+  case WideGroupList(
+      child: PhysicalOp,
+      keys: Vector[Int],
+      measures: Vector[com.ewoodbury.scarlet.core.Measure],
   )
 
   /**

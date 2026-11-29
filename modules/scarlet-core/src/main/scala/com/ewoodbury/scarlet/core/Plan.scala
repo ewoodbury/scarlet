@@ -687,37 +687,23 @@ object Plan {
   ) extends Plan[WideRow]
 
   /**
-   * Groups by one int or long column, or by two, and aggregates one numeric column: count, sum,
-   * min, and max. A null in either key is dropped. A null measure is counted and skipped by sum,
-   * min, and max. A key whose measures are all null still emits a row. `key2` empty is the one-key
-   * group. `distinct` appends an exact distinct count and leaves the four aggregates in place.
-   * `textMin` appends the min of one other string column when the measure is a string. `sum2`
-   * appends the sum of one other int or long. An average is that sum divided by the count. This
-   * does not build value lists and it does not call `groupByKey`.
+   * Groups by the key columns and emits count, then the measures. A null key is dropped. A null
+   * measure is counted and skipped by sum, min, and max. A one-key or two-key bundle that already
+   * has a kernel lowers to that kernel, including a second sum and a second string min. Any other
+   * list keeps first-seen key order. This does not build value lists and it does not call
+   * `groupByKey`.
    *
    * @param source
    *   The preceding wide-row plan.
-   * @param key
-   *   First group column.
-   * @param measure
-   *   Numeric column to aggregate.
-   * @param key2
-   *   Second group column, when the group has two keys.
-   * @param distinct
-   *   Column whose exact distinct count is appended, when the group asks for one.
-   * @param textMin
-   *   Other string column whose min is appended after max, when the group asks for one.
-   * @param sum2
-   *   Other int or long column whose sum is appended after max, when the group asks for one.
+   * @param keys
+   *   Group columns. Empty is one group of every row.
+   * @param measures
+   *   Aggregates after count, in this order.
    */
   case class WideGroupOp(
       source: Plan[WideRow],
-      key: Int,
-      measure: Int,
-      key2: Option[Int] = None,
-      distinct: Option[Int] = None,
-      textMin: Option[Int] = None,
-      sum2: Option[Int] = None,
+      keys: Vector[Int],
+      measures: Vector[Measure],
   ) extends Plan[WideRow]
 
   /**

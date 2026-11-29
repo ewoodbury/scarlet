@@ -1,0 +1,252 @@
+package com.ewoodbury.scarlet.core
+
+import scala.collection.mutable
+
+/**
+ * Group a key list and a measure list in first-seen order.
+ *
+ * A null key drops the row. A null measure increments count and is skipped by sum, min, and max. A
+ * sum that never sees a value is null. Distinct skips nulls, counts an empty string, and is zero
+ * when every value was null. Int sums widen to long. Long sums wrap. This is the fold for shapes
+ * the one-key and two-key kernels do not run.
+ */
+private[scarlet] object GroupList:
+
+  @SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
+  def fold(
+      fields: Vector[ColumnField],
+      keys: Vector[Int],
+      measures: Vector[Measure],
+      rows: Iterable[Vector[Cell]],
+  ): Vector[Vector[Cell]] =
+    val groups = mutable.LinkedHashMap.empty[Vector[Cell], Acc]
+    rows.foreach { row =>
+      keyOf(row, keys, fields) match
+        case None => ()
+        case Some(key) =>
+          val acc = groups.getOrElseUpdate(key, new Acc(measures.size))
+          acc.count += 1L
+          measures.zipWithIndex.foreach { (measure, index) =>
+            note(acc, index, measure, cellAt(row, ordinalOf(measure)), fields)
+          }
+    }
+    groups.iterator.map { (key, acc) =>
+      key ++ Vector(Cell.Int64(acc.count)) ++ measures.zipWithIndex.map { (measure, index) =>
+        value(acc, index, measure, fields)
+      }
+    }.toVector
+
+  private def keyOf(
+      row: Vector[Cell],
+      keys: Vector[Int],
+      fields: Vector[ColumnField],
+  ): Option[Vector[Cell]] =
+    val cells = keys.map { ordinal =>
+      if !groupKey(fields, ordinal) then
+        throw new IllegalArgumentException(s"columns $keys of ${fields.map(_.kind)} do not group")
+      cellAt(row, ordinal) match
+        case Cell.Null => None
+        case cell @ (Cell.Int32(_) | Cell.Int64(_) | Cell.Utf8(_)) => Some(cell)
+        case other =>
+          throw new IllegalArgumentException(s"group key $other is not int, long, or string")
+    }
+    if cells.exists(_.isEmpty) then None else Some(cells.flatten)
+
+  private def groupKey(fields: Vector[ColumnField], ordinal: Int): Boolean =
+    fields.lift(ordinal).exists { field =>
+      field.kind match
+        case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 => true
+        case _ => false
+    }
+
+  private def note(
+      acc: Acc,
+      index: Int,
+      measure: Measure,
+      cell: Cell,
+      fields: Vector[ColumnField],
+  ): Unit =
+    measure match
+      case Measure.Sum(_) => addSum(acc, index, cell)
+      case Measure.Min(_) => addMin(acc, index, cell)
+      case Measure.Max(_) => addMax(acc, index, cell)
+      case Measure.Distinct(_) => addDistinct(acc, index, cell, fields, measure)
+
+  private def addSum(acc: Acc, index: Int, cell: Cell): Unit = cell match
+    case Cell.Null => ()
+    case Cell.Int32(value) => acc.addLong(index, value.toLong)
+    case Cell.Int64(value) => acc.addLong(index, value)
+    case Cell.Float64(value) => acc.addDouble(index, value)
+    case Cell.Float32(value) => acc.addDouble(index, value.toDouble)
+    case other => throw new IllegalArgumentException(s"measure $other does not aggregate")
+
+  private def addMin(acc: Acc, index: Int, cell: Cell): Unit = cell match
+    case Cell.Null => ()
+    case Cell.Int32(value) => acc.minInt(index, value)
+    case Cell.Int64(value) => acc.minLong(index, value)
+    case Cell.Float64(value) => acc.minDouble(index, value)
+    case Cell.Float32(value) => acc.minFloat(index, value)
+    case Cell.Utf8(value) => acc.minText(index, value)
+    case other => throw new IllegalArgumentException(s"measure $other does not aggregate")
+
+  private def addMax(acc: Acc, index: Int, cell: Cell): Unit = cell match
+    case Cell.Null => ()
+    case Cell.Int32(value) => acc.maxInt(index, value)
+    case Cell.Int64(value) => acc.maxLong(index, value)
+    case Cell.Float64(value) => acc.maxDouble(index, value)
+    case Cell.Float32(value) => acc.maxFloat(index, value)
+    case Cell.Utf8(value) => acc.maxText(index, value)
+    case other => throw new IllegalArgumentException(s"measure $other does not aggregate")
+
+  private def addDistinct(
+      acc: Acc,
+      index: Int,
+      cell: Cell,
+      fields: Vector[ColumnField],
+      measure: Measure,
+  ): Unit = cell match
+    case Cell.Null => ()
+    case Cell.Int32(_) | Cell.Int64(_) | Cell.Utf8(_) => acc.noteDistinct(index, cell)
+    case other =>
+      val kind = fields(ordinalOf(measure)).kind
+      throw new IllegalArgumentException(s"distinct of $kind is not supported")
+
+  private def value(acc: Acc, index: Int, measure: Measure, fields: Vector[ColumnField]): Cell =
+    val kind = fields(ordinalOf(measure)).kind
+    measure match
+      case Measure.Sum(_) => acc.sum(index, kind)
+      case Measure.Min(_) => acc.min(index, kind)
+      case Measure.Max(_) => acc.max(index, kind)
+      case Measure.Distinct(_) => Cell.Int64(acc.distinctCount(index))
+
+  private def ordinalOf(measure: Measure): Int = measure match
+    case Measure.Sum(ordinal) => ordinal
+    case Measure.Min(ordinal) => ordinal
+    case Measure.Max(ordinal) => ordinal
+    case Measure.Distinct(ordinal) => ordinal
+
+  private def cellAt(row: Vector[Cell], ordinal: Int): Cell =
+    if ordinal >= 0 && ordinal < row.size then row(ordinal)
+    else throw new IllegalArgumentException(s"column $ordinal outside width ${row.size}")
+
+  @SuppressWarnings(
+    Array(
+      "org.wartremover.warts.Var",
+      "org.wartremover.warts.MutableDataStructures",
+    ),
+  )
+  private final class Acc(width: Int):
+    var count: Long = 0L
+    private val seen = Array.fill(width)(false)
+    private val longSum = Array.fill(width)(0L)
+    private val doubleSum = Array.fill(width)(0.0)
+    private val intMin = Array.fill(width)(0)
+    private val intMax = Array.fill(width)(0)
+    private val longMin = Array.fill(width)(0L)
+    private val longMax = Array.fill(width)(0L)
+    private val doubleMin = Array.fill(width)(0.0)
+    private val doubleMax = Array.fill(width)(0.0)
+    private val floatMin = Array.fill(width)(0.0f)
+    private val floatMax = Array.fill(width)(0.0f)
+    private val textMin = Array.fill(width)("")
+    private val textMax = Array.fill(width)("")
+    private val distinct = Array.fill(width)(mutable.HashSet.empty[Cell])
+
+    def addLong(index: Int, value: Long): Unit =
+      if !seen(index) then seen(index) = true
+      longSum(index) += value
+
+    def addDouble(index: Int, value: Double): Unit =
+      if !seen(index) then seen(index) = true
+      doubleSum(index) += value
+
+    def minInt(index: Int, value: Int): Unit =
+      if !seen(index) then
+        seen(index) = true
+        intMin(index) = value
+      else if value < intMin(index) then intMin(index) = value
+
+    def maxInt(index: Int, value: Int): Unit =
+      if !seen(index) then
+        seen(index) = true
+        intMax(index) = value
+      else if value > intMax(index) then intMax(index) = value
+
+    def minLong(index: Int, value: Long): Unit =
+      if !seen(index) then
+        seen(index) = true
+        longMin(index) = value
+      else if value < longMin(index) then longMin(index) = value
+
+    def maxLong(index: Int, value: Long): Unit =
+      if !seen(index) then
+        seen(index) = true
+        longMax(index) = value
+      else if value > longMax(index) then longMax(index) = value
+
+    def minDouble(index: Int, value: Double): Unit =
+      if !seen(index) then
+        seen(index) = true
+        doubleMin(index) = value
+      else if value < doubleMin(index) then doubleMin(index) = value
+
+    def maxDouble(index: Int, value: Double): Unit =
+      if !seen(index) then
+        seen(index) = true
+        doubleMax(index) = value
+      else if value > doubleMax(index) then doubleMax(index) = value
+
+    def minFloat(index: Int, value: Float): Unit =
+      if !seen(index) then
+        seen(index) = true
+        floatMin(index) = value
+      else if value < floatMin(index) then floatMin(index) = value
+
+    def maxFloat(index: Int, value: Float): Unit =
+      if !seen(index) then
+        seen(index) = true
+        floatMax(index) = value
+      else if value > floatMax(index) then floatMax(index) = value
+
+    def minText(index: Int, value: String): Unit =
+      if !seen(index) then
+        seen(index) = true
+        textMin(index) = value
+      else if TextRule.compare(value, textMin(index)) < 0 then textMin(index) = value
+
+    def maxText(index: Int, value: String): Unit =
+      if !seen(index) then
+        seen(index) = true
+        textMax(index) = value
+      else if TextRule.compare(value, textMax(index)) > 0 then textMax(index) = value
+
+    def noteDistinct(index: Int, cell: Cell): Unit =
+      val _ = distinct(index).add(cell)
+
+    def distinctCount(index: Int): Long = distinct(index).size.toLong
+
+    def sum(index: Int, kind: ColumnKind): Cell =
+      if !seen(index) then Cell.Null
+      else
+        kind match
+          case ColumnKind.Int32 | ColumnKind.Int64 => Cell.Int64(longSum(index))
+          case ColumnKind.Float64 | ColumnKind.Float32 => Cell.Float64(doubleSum(index))
+          case other => throw new IllegalArgumentException(s"sum of $other is not supported")
+
+    def min(index: Int, kind: ColumnKind): Cell =
+      if !seen(index) then Cell.Null
+      else extreme(index, kind, least = true)
+
+    def max(index: Int, kind: ColumnKind): Cell =
+      if !seen(index) then Cell.Null
+      else extreme(index, kind, least = false)
+
+    private def extreme(index: Int, kind: ColumnKind, least: Boolean): Cell = kind match
+      case ColumnKind.Int32 => Cell.Int32(if least then intMin(index) else intMax(index))
+      case ColumnKind.Int64 => Cell.Int64(if least then longMin(index) else longMax(index))
+      case ColumnKind.Float64 =>
+        Cell.Float64(if least then doubleMin(index) else doubleMax(index))
+      case ColumnKind.Float32 =>
+        Cell.Float32(if least then floatMin(index) else floatMax(index))
+      case ColumnKind.Utf8 => Cell.Utf8(if least then textMin(index) else textMax(index))
+      case other => throw new IllegalArgumentException(s"measure $other does not aggregate")

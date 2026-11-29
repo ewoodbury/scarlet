@@ -126,6 +126,7 @@ private[execution] object Describe:
     case _: PhysicalOp.WideHashJoin | _: PhysicalOp.WideHashLeftJoin => KernelChoice.HashJoin
     case _: PhysicalOp.WideBroadcastJoin | _: PhysicalOp.WideBroadcastLeftJoin =>
       KernelChoice.BroadcastJoin
-    case _: PhysicalOp.WideGroup => KernelChoice.IntHashAggregate
+    case _: PhysicalOp.WideGroup | _: PhysicalOp.WideGroupList =>
+      KernelChoice.IntHashAggregate
     case _: PhysicalOp.WideSort => KernelChoice.SortByLongKey
     case _: PhysicalOp.WideLimit => KernelChoice.Project

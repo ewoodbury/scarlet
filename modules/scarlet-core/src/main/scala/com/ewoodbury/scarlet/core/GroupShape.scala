@@ -1,0 +1,184 @@
+package com.ewoodbury.scarlet.core
+
+/**
+ * Which group kernel a key list and a measure list lower to.
+ *
+ * A one-key or two-key plan stays on its kernel when that kernel emits the same columns the list
+ * would, or when the list cannot type the bundle. A string sum is the second case: the kernel
+ * drops the sum. Anything else is the list fold: count, then one column per measure, in first-seen
+ * key order.
+ */
+private[scarlet] object GroupShape:
+
+  /**
+   * The arguments the existing kernels already take. `measure` is the column whose bundle is
+   * count, sum, min, and max, or count, min, and max when that column is a string.
+   */
+  final case class Classic(
+      key: Int,
+      measure: Int,
+      key2: Option[Int],
+      distinct: Option[Int],
+      textMin: Option[Int],
+      sum2: Option[Int],
+  )
+
+  def output(
+      fields: Vector[ColumnField],
+      keys: Vector[Int],
+      measures: Vector[Measure],
+  ): Option[Vector[ColumnField]] =
+    kernel(fields, keys, measures)
+      .flatMap(shape => aggregate(fields, shape))
+      .orElse(listed(fields, keys, measures))
+
+  /**
+   * The existing kernel when its columns match the list, or the list cannot type the bundle.
+   *
+   * Min and max of an int are not a kernel: that kernel would insert a sum the list does not ask
+   * for. A string sum stays a kernel, because the list refuses the sum and the kernel omits it.
+   */
+  def kernel(
+      fields: Vector[ColumnField],
+      keys: Vector[Int],
+      measures: Vector[Measure],
+  ): Option[Classic] =
+    classic(keys, measures).filter { shape =>
+      aggregate(fields, shape).exists { fromKernel =>
+        listed(fields, keys, measures).forall(fromList => fromList == fromKernel)
+      }
+    }
+
+  /** None when this list is not one of the kernels that already exist. */
+  def classic(keys: Vector[Int], measures: Vector[Measure]): Option[Classic] =
+    if keys.isEmpty || keys.size > 2 || keys.distinct.size != keys.size then None
+    else
+      val (body, distinct) = peel(measures)
+      body match
+        case Vector(Measure.Sum(measure), Measure.Min(min), Measure.Max(max))
+            if measure == min && measure == max =>
+          Some(Classic(keys(0), measure, keys.lift(1), distinct, None, None))
+        case Vector(Measure.Sum(measure), Measure.Min(min), Measure.Max(max), Measure.Sum(extra))
+            if measure == min && measure == max && extra != measure && keys.size == 1 =>
+          Some(Classic(keys(0), measure, None, distinct, None, Some(extra)))
+        case Vector(Measure.Min(measure), Measure.Max(max)) if measure == max =>
+          Some(Classic(keys(0), measure, keys.lift(1), distinct, None, None))
+        case Vector(Measure.Min(measure), Measure.Max(max), Measure.Min(extra))
+            if measure == max && extra != measure && keys.size == 1 =>
+          Some(Classic(keys(0), measure, None, distinct, Some(extra), None))
+        case _ => None
+
+  private def aggregate(
+      fields: Vector[ColumnField],
+      shape: Classic,
+  ): Option[Vector[ColumnField]] =
+    WideAggregate.output(
+      fields,
+      shape.key,
+      shape.measure,
+      shape.key2,
+      shape.distinct,
+      shape.textMin,
+      shape.sum2,
+    )
+
+  private def peel(measures: Vector[Measure]): (Vector[Measure], Option[Int]) =
+    measures.lastOption match
+      case Some(Measure.Distinct(ordinal)) if !earlierDistinct(measures) =>
+        (measures.dropRight(1), Some(ordinal))
+      case _ => (measures, None)
+
+  private def earlierDistinct(measures: Vector[Measure]): Boolean =
+    measures.dropRight(1).exists {
+      case Measure.Distinct(_) => true
+      case Measure.Sum(_) | Measure.Min(_) | Measure.Max(_) => false
+    }
+
+  private def listed(
+      fields: Vector[ColumnField],
+      keys: Vector[Int],
+      measures: Vector[Measure],
+  ): Option[Vector[ColumnField]] =
+    if keys.distinct.size != keys.size then None
+    else
+      keys
+        .foldLeft(Option(Vector.empty[ColumnField])) { (acc, ordinal) =>
+          acc.flatMap(found => keyField(fields, ordinal).map(field => found :+ field))
+        }
+        .flatMap { keyFields =>
+          measureFields(fields, measures).map(rest => (keyFields :+ countColumn) ++ rest)
+        }
+
+  private val countColumn: ColumnField = ColumnField("count", ColumnKind.Int64)
+
+  private def keyField(fields: Vector[ColumnField], ordinal: Int): Option[ColumnField] =
+    fieldAt(fields, ordinal).filter(field => groupKey(field.kind))
+
+  private def measureFields(
+      fields: Vector[ColumnField],
+      measures: Vector[Measure],
+  ): Option[Vector[ColumnField]] =
+    val named = measures.zipWithIndex.foldLeft(Option(Vector.empty[ColumnField])) {
+      case (acc, (measure, index)) =>
+        acc.flatMap { found =>
+          measureKind(fields, measure).map { kind =>
+            found :+ ColumnField(columnName(measures, index), kind)
+          }
+        }
+    }
+    named
+
+  private def columnName(measures: Vector[Measure], index: Int): String =
+    val base = measures(index) match
+      case Measure.Sum(_) => "sum"
+      case Measure.Min(_) => "min"
+      case Measure.Max(_) => "max"
+      case Measure.Distinct(_) => "distinct"
+    val earlier = measures.take(index).count(other => stem(other) == base)
+    if earlier == 0 then base else s"$base${earlier + 1}"
+
+  private def stem(measure: Measure): String = measure match
+    case Measure.Sum(_) => "sum"
+    case Measure.Min(_) => "min"
+    case Measure.Max(_) => "max"
+    case Measure.Distinct(_) => "distinct"
+
+  private def measureKind(fields: Vector[ColumnField], measure: Measure): Option[ColumnKind] =
+    fieldAt(fields, ordinalOf(measure)).flatMap { field =>
+      measure match
+        case Measure.Sum(_) => summed(field.kind)
+        case Measure.Min(_) | Measure.Max(_) =>
+          if comparable(field.kind) then Some(field.kind) else None
+        case Measure.Distinct(_) =>
+          if distinctKind(field.kind) then Some(ColumnKind.Int64) else None
+    }
+
+  private def ordinalOf(measure: Measure): Int = measure match
+    case Measure.Sum(ordinal) => ordinal
+    case Measure.Min(ordinal) => ordinal
+    case Measure.Max(ordinal) => ordinal
+    case Measure.Distinct(ordinal) => ordinal
+
+  private def fieldAt(fields: Vector[ColumnField], ordinal: Int): Option[ColumnField] =
+    if ordinal >= 0 && ordinal < fields.size then Some(fields(ordinal)) else None
+
+  private def groupKey(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 => true
+    case ColumnKind.Float64 | ColumnKind.Bool | ColumnKind.Float32 | ColumnKind.Decimal(_, _) =>
+      false
+
+  private def summed(kind: ColumnKind): Option[ColumnKind] = kind match
+    case ColumnKind.Int32 | ColumnKind.Int64 => Some(ColumnKind.Int64)
+    case ColumnKind.Float64 | ColumnKind.Float32 => Some(ColumnKind.Float64)
+    case ColumnKind.Bool | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) => None
+
+  private def comparable(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
+        ColumnKind.Utf8 =>
+      true
+    case ColumnKind.Bool | ColumnKind.Decimal(_, _) => false
+
+  private def distinctKind(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 => true
+    case ColumnKind.Float64 | ColumnKind.Bool | ColumnKind.Float32 | ColumnKind.Decimal(_, _) =>
+      false

@@ -19,48 +19,62 @@ private[execution] object WideGroupRows:
 
   def partitions(group: Plan.WideGroupOp): Seq[Partition[WideRow]] =
     val (fields, rows) = materialize(group.source)
-    WideAggregate.checkSum(fields, group.key, group.measure, group.key2, group.sum2)
-    val out =
-      WideAggregate
-        .output(
-          fields,
-          group.key,
-          group.measure,
-          group.key2,
-          group.distinct,
-          group.textMin,
-          group.sum2,
-        )
-        .getOrElse {
-          throw new IllegalArgumentException(
-            s"columns ${group.key}, ${group.key2}, and ${group.measure} of ${fields.map(_.kind)} do not group",
-          )
-        }
-    val folded = group.key2 match
+    GroupShape.kernel(fields, group.keys, group.measures) match
+      case Some(shape) =>
+        WideAggregate.checkSum(fields, shape.key, shape.measure, shape.key2, shape.sum2)
+        val out =
+          WideAggregate
+            .output(
+              fields,
+              shape.key,
+              shape.measure,
+              shape.key2,
+              shape.distinct,
+              shape.textMin,
+              shape.sum2,
+            )
+            .getOrElse {
+              throw new IllegalArgumentException(
+                s"columns ${shape.key}, ${shape.key2}, and ${shape.measure} of ${fields.map(_.kind)} do not group",
+              )
+            }
+        val folded = shape.key2 match
+          case None =>
+            fold(
+              rows,
+              shape.key,
+              shape.measure,
+              fields(shape.measure).kind,
+              out,
+              shape.distinct,
+              shape.textMin,
+              shape.sum2,
+            )
+          case Some(second) =>
+            foldTwo(
+              rows,
+              shape.key,
+              second,
+              shape.measure,
+              fields(shape.measure).kind,
+              out,
+              shape.distinct,
+              shape.textMin,
+              shape.sum2,
+            )
+        Seq(Partition(folded))
       case None =>
-        fold(
-          rows,
-          group.key,
-          group.measure,
-          fields(group.measure).kind,
-          out,
-          group.distinct,
-          group.textMin,
-          group.sum2,
-        )
-      case Some(second) =>
-        foldTwo(
-          rows,
-          group.key,
-          second,
-          group.measure,
-          fields(group.measure).kind,
-          out,
-          group.distinct,
-          group.textMin,
-          group.sum2,
-        )
-    Seq(Partition(folded))
+        GroupShape.output(fields, group.keys, group.measures) match
+          case Some(out) =>
+            val folded = GroupList.fold(fields, group.keys, group.measures, rows.map(_.cells))
+            Seq(Partition(folded.map(cells => WideRow(out, cells))))
+          case None =>
+            GroupShape.classic(group.keys, group.measures).foreach { shape =>
+              WideAggregate.checkSum(fields, shape.key, shape.measure, shape.key2, shape.sum2)
+            }
+            throw new IllegalArgumentException(
+              s"columns ${group.keys} of ${fields.map(_.kind)} do not group",
+            )
 
   private def materialize(plan: Plan[WideRow]): (Vector[ColumnField], Vector[WideRow]) =
     val parts = ExecutionService.get.executePartitions(plan)
