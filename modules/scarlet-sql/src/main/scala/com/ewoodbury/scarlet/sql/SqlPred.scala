@@ -8,11 +8,11 @@ import net.sf.jsqlparser.statement.select.*
 import com.ewoodbury.scarlet.core.*
 
 /**
- * A WHERE clause. Comparisons and `LIKE` combine with AND, OR, and NOT.
+ * A WHERE clause. Comparisons, `BETWEEN`, and `LIKE` combine with AND, OR, and NOT.
  *
  * A scalar subquery becomes the one value it returns. A correlated sum, min, max, or average is
  * the grouped inner side joined back. Anything else names its node. A lone `LIKE` stays a column
- * filter.
+ * filter. `BETWEEN` is the two inclusive compares.
  */
 private object SqlPred:
 
@@ -44,6 +44,7 @@ private object SqlPred:
       case like: LikeExpression =>
         val flipped = if like.isNot then CompareOp.Like else CompareOp.Unlike
         likeFrame(flipped, like, frame)
+      case between: Between => SqlBetween.predicate(between, frame, outerNot = true)
       case exists: ExistsExpression => SqlFrom.existsFrame(exists, frame, negated = true)
       case other =>
         val (built, ordinal) = boolExpr(other, frame)
@@ -68,6 +69,7 @@ private object SqlPred:
         val op = if like.isNot then CompareOp.Unlike else CompareOp.Like
         likeFrame(op, like, frame)
       case in: InExpression => SqlIn.predicate(in, frame)
+      case between: Between => SqlBetween.predicate(between, frame, outerNot = false)
       case other => SqlConvert.unsupported(other)
 
   private def likeFrame(
@@ -194,7 +196,7 @@ private object SqlPred:
     case CompareOp.Like | CompareOp.Unlike =>
       throw new IllegalArgumentException("a pattern is not ordered")
 
-  /** A boolean column. Comparisons, `LIKE`, AND, OR, and NOT. */
+  /** A boolean column. Comparisons, `BETWEEN`, `LIKE`, AND, OR, and NOT. */
   private[sql] def condition(expr: Expression, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     SqlConvert.unwrap(expr) match
       case like: LikeExpression => likeBool(like, frame)
@@ -211,8 +213,11 @@ private object SqlPred:
         val (rightFrame, right) = boolExpr(or.getRightExpression, leftFrame)
         rightFrame.bind(ColumnExpr.Or(left, right))
       case not: NotExpression =>
-        val (inner, ordinal) = boolExpr(not.getExpression, frame)
-        inner.bind(ColumnExpr.Not(ordinal))
+        SqlConvert.unwrap(not.getExpression) match
+          case between: Between => SqlBetween.asBool(between, frame, outerNot = true)
+          case _ =>
+            val (inner, ordinal) = boolExpr(not.getExpression, frame)
+            inner.bind(ColumnExpr.Not(ordinal))
       case like: LikeExpression => likeBool(like, frame)
       case eq: EqualsTo =>
         compareBool(CompareOp.Eq, eq.getLeftExpression, eq.getRightExpression, frame)
@@ -227,6 +232,7 @@ private object SqlPred:
       case le: MinorThanEquals =>
         compareBool(CompareOp.Le, le.getLeftExpression, le.getRightExpression, frame)
       case in: InExpression => SqlIn.asBool(in, frame)
+      case between: Between => SqlBetween.asBool(between, frame, outerNot = false)
       case other => SqlConvert.unsupported(other)
 
   private def compareBool(
