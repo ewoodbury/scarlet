@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.sql
 
 import net.sf.jsqlparser.expression.*
+import net.sf.jsqlparser.expression.operators.arithmetic.Division
 import net.sf.jsqlparser.expression.operators.conditional.AndExpression
 import net.sf.jsqlparser.expression.operators.relational.*
 import net.sf.jsqlparser.schema.Column
@@ -9,12 +10,12 @@ import net.sf.jsqlparser.statement.select.*
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Group keys, then the measures the select asked for. A key may follow a measure. The output
- * follows the select list, and the kernel still emits the keys first. A bundle the existing
- * kernels already run stays on those kernels. No keys is the one global group. `count` of a column
- * counts non-null values and stays zero when the group saw only nulls. `count(*)` still counts
- * rows. `avg` is a float sum divided by the float count, appended after the group. HAVING filters
- * that output.
+ * Group keys, then the measures the select asked for. A key may follow a measure. A ratio of two
+ * sums is one float column. The output follows the select list, and the kernel still emits the
+ * keys first. A bundle the existing kernels already run stays on those kernels. No keys is the one
+ * global group. `count` of a column counts non-null values and stays zero when the group saw only
+ * nulls. `count(*)` still counts rows. `avg` is a float sum divided by the float count, appended
+ * after the group. HAVING filters that output.
  */
 private[sql] object SqlGroup:
 
@@ -26,7 +27,11 @@ private[sql] object SqlGroup:
   ): SqlConvert.Prepared =
     val items = SqlConvert.itemsOf(plain)
     val slots = classify(items, keyOrdinals, keyExprs, frame)
-    val asked = slots.collect { case Slot.Agg(item) => item }
+    val asked = slots.flatMap {
+      case Slot.Agg(item) => List(item)
+      case Slot.Quotient(_, left, right) => List(left, right)
+      case Slot.Key(_, _) => Nil
+    }
     if asked.isEmpty then refused()
     if asked.count(isDistinctAsked) > 1 then
       throw new IllegalArgumentException("a group has one distinct count")
@@ -47,8 +52,9 @@ private[sql] object SqlGroup:
     SqlConvert.Prepared.Rows(filtered.rows, spec)
 
   /**
-   * Each group key matches one select item, in any position. A select item that is neither a key
-   * nor an aggregate is refused. A key that is not selected is refused.
+   * Each group key matches one select item, in any position. A division of two sums is one float
+   * column. A select item that is neither a key, an aggregate, nor that ratio is refused. A key
+   * that is not selected is refused.
    */
   private def classify(
       items: List[SelectItem[?]],
@@ -68,14 +74,39 @@ private[sql] object SqlGroup:
             }
             found match
               case Some((_, index)) => (acc :+ Slot.Key(index, item), used + index)
-              case None => refused()
+              case None =>
+                quotient(expr) match
+                  case Some((left, right)) =>
+                    (acc :+ Slot.Quotient(aliasOf(item), left, right), used)
+                  case None => refused()
     }
     if taken.size != keyOrdinals.size then refused()
     slots
 
+  /** `sum(left) / sum(right)`. Other arithmetic of aggregates stays refused. */
+  private def quotient(expr: Expression): Option[(Asked, Asked)] = SqlConvert.unwrap(expr) match
+    case div: Division =>
+      sumCall(div.getLeftExpression).flatMap { left =>
+        sumCall(div.getRightExpression).map(right => (left, right))
+      }
+    case _ => None
+
+  private def sumCall(expr: Expression): Option[Asked] = SqlConvert.unwrap(expr) match
+    case function: Function if sumFunction(function) =>
+      SqlConvert.arguments(function) match
+        case List(arg) => Some(Asked(SqlConvert.Aggregate.Of("sum", arg), None))
+        case _ => None
+    case _ => None
+
+  private def sumFunction(function: Function): Boolean =
+    val name = function.getName
+    name != null && name.equalsIgnoreCase("sum") && !function.isDistinct &&
+    !function.isUnique
+
   private enum Slot:
     case Key(index: Int, item: SelectItem[?])
     case Agg(asked: Asked)
+    case Quotient(alias: Option[String], left: Asked, right: Asked)
 
   private def aliasOf(item: SelectItem[?]): Option[String] =
     val alias = item.getAlias
@@ -291,9 +322,24 @@ private[sql] object SqlGroup:
         val (piece, leftMeasures, nextAvgs) = aggregatePiece(bound, rest, avgs, at, fields)
         (acc :+ piece, pending, leftMeasures, nextAvgs)
       case ((_, Nil, _, _), Slot.Agg(_)) => refused()
+      case (
+            (acc, leftBound :: rightBound :: pending, rest, avgs),
+            Slot.Quotient(alias, _, _),
+          ) =>
+        val piece = quotientPiece(leftBound, rightBound, alias)
+        (acc :+ piece, pending, rest, avgs)
+      case ((_, _, _, _), Slot.Quotient(_, _, _)) => refused()
     }
     if left.nonEmpty then refused()
     pieces
+
+  private def quotientPiece(left: Bound, right: Bound, alias: Option[String]): Piece =
+    (left.kind, right.kind) match
+      case (SqlConvert.Aggregate.Of("sum", _), SqlConvert.Aggregate.Of("sum", _)) =>
+        val leftSource = left.source.getOrElse(refused())
+        val rightSource = right.source.getOrElse(refused())
+        Piece.Quotient(leftSource, rightSource, alias.getOrElse("share"))
+      case _ => refused()
 
   private def keyName(item: SelectItem[?], index: Int, fields: Vector[ColumnField]): String =
     aliasOf(item).getOrElse {
@@ -350,16 +396,51 @@ private[sql] object SqlGroup:
         (divided, found.updated(source, divOrdinal))
       case ((current, found), _) => (current, found)
     }
-    val spec = pieces.map {
-      case Piece.Col(ordinal, name) => (ordinal, name)
-      case Piece.Avg(source, name) =>
-        val ordinal = divs.getOrElse(
-          source,
-          throw new IllegalArgumentException("a group did not emit sum"),
-        )
-        (ordinal, name)
-    }.toVector
-    (updated, spec)
+    val (withRatios, ratioAt) =
+      pieces.foldLeft((updated, List.empty[Int])) {
+        case ((current, acc), Piece.Quotient(left, right, _)) =>
+          val (next, ordinal) = ratioColumn(current, left, right, at)
+          (next, acc :+ ordinal)
+        case ((current, acc), _) => (current, acc)
+      }
+    val spec = pieces
+      .foldLeft((Vector.empty[(Int, String)], ratioAt)) { (state, piece) =>
+        val (built, pending) = state
+        piece match
+          case Piece.Col(ordinal, name) => (built :+ (ordinal, name), pending)
+          case Piece.Avg(source, name) =>
+            val ordinal = divs.getOrElse(
+              source,
+              throw new IllegalArgumentException("a group did not emit sum"),
+            )
+            (built :+ (ordinal, name), pending)
+          case Piece.Quotient(_, _, name) =>
+            pending match
+              case ordinal :: tail => (built :+ (ordinal, name), tail)
+              case Nil =>
+                throw new IllegalArgumentException("a group did not emit sum")
+      }
+      ._1
+    (withRatios, spec)
+
+  private def ratioColumn(
+      frame: SqlConvert.Frame,
+      left: Int,
+      right: Int,
+      at: AggAt,
+  ): (SqlConvert.Frame, Int) =
+    val leftSum = at.sum.getOrElse(
+      left,
+      throw new IllegalArgumentException("a group did not emit sum"),
+    )
+    val rightSum = at.sum.getOrElse(
+      right,
+      throw new IllegalArgumentException("a group did not emit sum"),
+    )
+    val (castLeft, leftOrdinal) = frame.bind(ColumnExpr.Cast(leftSum, ColumnKind.Float64))
+    val (castRight, rightOrdinal) =
+      castLeft.bind(ColumnExpr.Cast(rightSum, ColumnKind.Float64))
+    castRight.bind(ColumnExpr.Div(leftOrdinal, rightOrdinal))
 
   private def applyHaving(
       plain: PlainSelect,
@@ -600,3 +681,4 @@ private[sql] object SqlGroup:
   private enum Piece:
     case Col(at: Int, label: String)
     case Avg(from: Int, label: String)
+    case Quotient(left: Int, right: Int, label: String)
