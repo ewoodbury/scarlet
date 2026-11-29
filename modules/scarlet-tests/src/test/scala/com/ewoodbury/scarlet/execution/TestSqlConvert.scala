@@ -182,7 +182,7 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val (rows, _) = listed(sql, columnar = false)
     columnar.length shouldBe 10
     rows.length shouldBe 10
-    columnarShape shouldBe "WideLimit(WideSort(WideProject(WideGroup(Scan))))"
+    columnarShape shouldBe "WideLimit(WideProject(WideSort(WideGroup(Scan))))"
     countsOf(columnar) shouldBe List.fill(10)(1L)
     countsOf(rows) shouldBe List.fill(10)(1L)
   }
@@ -200,7 +200,7 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     )
     cells shouldBe rows
     cells.map(_.cells) shouldBe List(Vector(Cell.Int32(4)), Vector(Cell.Int32(3)))
-    shape shouldBe "WideLimit(WideSort(WideProject(Scan)))"
+    shape shouldBe "WideLimit(WideSort(Scan))"
   }
 
   "a url group" should "match query 33" in {
@@ -436,8 +436,16 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     thrown.getMessage should include("SetOperationList")
   }
 
-  "an offset" should "name the node" in {
-    named("select count(*) from tiny offset 1", "Offset")
+  "an offset" should "skip the first row" in {
+    val sql = "select id from tiny order by id offset 1"
+    val (cells, _) = listed(sql, columnar = true, Map("tiny" -> tiny()))
+    val (rows, _) = listed(sql, columnar = false, Map("tiny" -> tiny()))
+    cells shouldBe rows
+    cells.map(_.cells) shouldBe List(
+      Vector(Cell.Int32(2)),
+      Vector(Cell.Int32(3)),
+      Vector(Cell.Int32(4)),
+    )
   }
 
   "a fetch" should "name the node" in {
@@ -593,7 +601,7 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val tables = Map("hits" -> phraseHits())
     val (columnar, columnarShape) = listed(sql, columnar = true, tables)
     val (rows, _) = listed(sql, columnar = false, tables)
-    columnarShape shouldBe "WideLimit(WideSort(WideProject(WideFilter3(Scan))))"
+    columnarShape shouldBe "WideLimit(WideProject(WideSort(WideFilter3(Scan))))"
     columnar.map(_.cells) shouldBe rows.map(_.cells)
     columnar.headOption.map(_.cells) shouldBe Some(Vector(Cell.Utf8("p0")))
   }
@@ -602,16 +610,35 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     named("select id from tiny order by id + 1", "OrderByElement")
   }
 
-  "two sort keys" should "name the second" in {
-    named("select id from tiny order by id, id", "OrderByElement")
+  "two sort keys" should "keep both columns ascending" in {
+    val sql = "select id from tiny order by id, id"
+    val (cells, shape) = listed(sql, columnar = true, Map("tiny" -> tiny()))
+    val (rows, _) = listed(sql, columnar = false, Map("tiny" -> tiny()))
+    cells shouldBe rows
+    cells.map(_.cells) shouldBe List(
+      Vector(Cell.Int32(1)),
+      Vector(Cell.Int32(2)),
+      Vector(Cell.Int32(3)),
+      Vector(Cell.Int32(4)),
+    )
+    shape shouldBe "WideSort(Scan)"
+  }
+
+  "a descending second key" should "name the element" in {
+    named("select id from tiny order by id, id desc", "OrderByElement")
   }
 
   "a limit all" should "name the node" in {
     named("select id from tiny limit all", "Limit")
   }
 
-  "a limit offset" should "name the node" in {
-    named("select id from tiny limit 1, 2", "Limit")
+  "a limit offset" should "skip then keep" in {
+    val sql = "select id from tiny order by id limit 1, 2"
+    val (cells, shape) = listed(sql, columnar = true, Map("tiny" -> tiny()))
+    val (rows, _) = listed(sql, columnar = false, Map("tiny" -> tiny()))
+    cells shouldBe rows
+    cells.map(_.cells) shouldBe List(Vector(Cell.Int32(2)), Vector(Cell.Int32(3)))
+    shape shouldBe "WideLimit(1,WideSort(Scan))"
   }
 
   "an ordered value" should "name the node" in {
@@ -783,7 +810,7 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         |from hits group by SearchPhrase""".stripMargin
     val (columnar, shape) = listed(sql, columnar = true, Map("hits" -> ClickBenchSlice.phrases()))
     val (rows, _) = listed(sql, columnar = false, Map("hits" -> ClickBenchSlice.phrases()))
-    shape shouldBe "WideProject(WideGroup(Scan))"
+    shape shouldBe "WideProject(WideGroupList(Scan))"
     phraseDistinct(columnar, "p0") shouldBe ((2048L, 2L))
     phraseDistinct(rows, "p0") shouldBe ((2048L, 2L))
   }

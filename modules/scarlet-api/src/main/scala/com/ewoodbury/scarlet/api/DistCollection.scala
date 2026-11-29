@@ -231,7 +231,10 @@ final case class DistCollection[A](plan: Plan[A]):
     }
     acceptSort(fields, ordinal)
     second.foreach(next => acceptSort(fields, next))
-    DistCollection(Plan.WideSortOp(widePlan, ordinal, descending, second))
+    val keys = second match
+      case Some(next) => Vector((ordinal, descending), (next, false))
+      case None => Vector((ordinal, descending))
+    DistCollection(Plan.WideSortOp(widePlan, keys))
 
   private def acceptSort(fields: Vector[ColumnField], ordinal: Int): Unit =
     val field = fields.lift(ordinal).getOrElse {
@@ -247,8 +250,13 @@ final case class DistCollection[A](plan: Plan[A]):
    * [[take]].
    */
   def limitColumns(count: Int)(using ev: A =:= WideRow): DistCollection[WideRow] =
+    limitColumns(count, 0)
+
+  /** Drops `skip` rows, then keeps `count`. A negative count or skip is refused. */
+  def limitColumns(count: Int, skip: Int)(using ev: A =:= WideRow): DistCollection[WideRow] =
     require(count >= 0, "limit must not be negative")
-    DistCollection(Plan.WideLimitOp(widePlan, count))
+    require(skip >= 0, "offset must not be negative")
+    DistCollection(Plan.WideLimitOp(widePlan, count, skip))
 
   /**
    * Sums one long column. A null slot contributes nothing. The total wraps. A columnar plan adds

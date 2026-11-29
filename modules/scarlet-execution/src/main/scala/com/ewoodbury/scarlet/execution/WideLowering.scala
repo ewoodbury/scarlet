@@ -127,18 +127,21 @@ private[execution] object WideLowering:
 
   def sort(
       source: com.ewoodbury.scarlet.core.Plan[WideRow],
-      ordinal: Int,
-      descending: Boolean,
-      second: Option[Int],
+      keys: Vector[(Int, Boolean)],
       lowerChild: com.ewoodbury.scarlet.core.Plan[_] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
     lowerChild(source).flatMap { child =>
       fieldsOf(child) match
-        case Some(fields) if sortable(fields, ordinal) && second.forall(sortable(fields, _)) =>
-          Some(PhysicalOp.WideSort(child, ordinal, descending, second))
-        case Some(_) =>
-          LoweringTrace.note("WideSortOp", child.kind, "WideLowering")
-          None
+        case Some(fields) =>
+          keys match
+            case Vector((ordinal, descending)) if sortable(fields, ordinal) =>
+              Some(PhysicalOp.WideSort(child, ordinal, descending, None))
+            case Vector((ordinal, descending), (second, false))
+                if sortable(fields, ordinal) && sortable(fields, second) =>
+              Some(PhysicalOp.WideSort(child, ordinal, descending, Some(second)))
+            case _ =>
+              LoweringTrace.note("WideSortOp", child.kind, "WideLowering")
+              None
         case None =>
           None
     }
@@ -146,10 +149,11 @@ private[execution] object WideLowering:
   def limit(
       source: com.ewoodbury.scarlet.core.Plan[WideRow],
       count: Int,
+      skip: Int,
       lowerChild: com.ewoodbury.scarlet.core.Plan[_] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
-    if count < 0 then None
-    else lowerChild(source).map(child => PhysicalOp.WideLimit(child, count))
+    if count < 0 || skip < 0 then None
+    else lowerChild(source).map(child => PhysicalOp.WideLimit(child, count, skip))
 
   def project(
       source: com.ewoodbury.scarlet.core.Plan[WideRow],
@@ -170,6 +174,7 @@ private[execution] object WideLowering:
       field.kind match
         case com.ewoodbury.scarlet.core.ColumnKind.Int32 |
             com.ewoodbury.scarlet.core.ColumnKind.Int64 |
+            com.ewoodbury.scarlet.core.ColumnKind.Float64 |
             com.ewoodbury.scarlet.core.ColumnKind.Utf8 =>
           true
         case _ => false
@@ -215,7 +220,7 @@ private[execution] object WideLowering:
     case PhysicalOp.WideGroupList(child, keys, measures) =>
       fieldsOf(child).flatMap(fields => GroupShape.output(fields, keys, measures))
     case PhysicalOp.WideSort(child, _, _, _) => fieldsOf(child)
-    case PhysicalOp.WideLimit(child, _) => fieldsOf(child)
+    case PhysicalOp.WideLimit(child, _, _) => fieldsOf(child)
     case _ =>
       None
 

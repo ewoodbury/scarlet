@@ -5,11 +5,12 @@ import com.ewoodbury.scarlet.core.TextRule
 /**
  * Global sort and limit of wide batches.
  *
- * Sort concatenates batches in order, then orders one int, long, or string column and an optional
- * second of those kinds. A null number compares as zero and stays null. A null string compares as
- * empty and stays null. The last key keeps the input index, and a descending first key does not
- * reverse that index. The result is one batch. String dictionaries are rebuilt, because codes
- * belong to one batch. String order is [[TextRule.compare]], not dictionary code order.
+ * Sort concatenates batches in order, then orders one int, long, double, or string column and an
+ * optional second int, long, or string. A null number compares as zero and stays null. A null
+ * double compares as zero and stays null. A null string compares as empty and stays null. The last
+ * key keeps the input index, and a descending first key does not reverse that index. The result is
+ * one batch. String dictionaries are rebuilt, because codes belong to one batch. String order is
+ * [[TextRule.compare]], not dictionary code order.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 object WideOrder:
@@ -27,25 +28,28 @@ object WideOrder:
     val total = indexed.foldLeft(0)((sum, batch) => sum + batch.length)
     second.foreach(next => requireSortable(indexed, next))
     key.logicalType match
-      case LogicalType.Int32 | LogicalType.Int64 | LogicalType.Utf8Dict =>
+      case LogicalType.Int32 | LogicalType.Int64 | LogicalType.Float64 | LogicalType.Utf8Dict =>
         if total == 0 then atBatch(indexed, 0)
         else gather(indexed, order(indexed, ordinal, descending, second, total))
       case other =>
         throw new IllegalArgumentException(s"sort column $ordinal is $other")
 
-  def limit(batches: Seq[ColumnBatch], count: Int): ColumnBatch =
+  def limit(batches: Seq[ColumnBatch], count: Int, skip: Int = 0): ColumnBatch =
     require(count >= 0, "limit must not be negative")
+    require(skip >= 0, "offset must not be negative")
     require(batches.nonEmpty, "limit needs a batch")
     val indexed = batches.toIndexedSeq
     val total = indexed.foldLeft(0)((sum, batch) => sum + batch.length)
-    val kept = if count < total then count else total
+    val start = if skip < total then skip else total
+    val rest = total - start
+    val kept = if count < rest then count else rest
     val head = atBatch(indexed, 0)
-    if kept == head.length && indexed.size == 1 then head
+    if skip == 0 && kept == head.length && indexed.size == 1 then head
     else
       val order = new Array[Int](kept)
       var slot = 0
       while slot < kept do
-        order(slot) = slot
+        order(slot) = start + slot
         slot += 1
       gather(indexed, order)
 
@@ -120,6 +124,7 @@ object WideOrder:
   private def orderOfKey(key: SortKey): Array[Int] = key match
     case SortKey.Number(values, descending) => orderOf(values, descending)
     case SortKey.Text(values, descending) => orderOfText(values, descending)
+    case SortKey.Real(values, descending) => orderOfDouble(values, descending)
 
   private def orderOfPair(first: SortKey, second: SortKey): Array[Int] =
     sortIndices(
@@ -144,8 +149,33 @@ object WideOrder:
         SortKey.Number(keysOf(batches, ordinal, total), descending)
       case LogicalType.Utf8Dict =>
         SortKey.Text(textsOf(batches, ordinal, total), descending)
+      case LogicalType.Float64 =>
+        SortKey.Real(doublesOf(batches, ordinal, total), descending)
       case other =>
         throw new IllegalArgumentException(s"sort column $ordinal is $other")
+
+  private def doublesOf(
+      batches: IndexedSeq[ColumnBatch],
+      ordinal: Int,
+      total: Int,
+  ): Array[Double] =
+    val keys = new Array[Double](total)
+    var batch = 0
+    var at = 0
+    while batch < batches.size do
+      val column = columnAt(atBatch(batches, batch), ordinal)
+      val length = atBatch(batches, batch).length
+      column match
+        case doubles: Float64Column =>
+          var row = 0
+          while row < length do
+            keys(at) = if doubles.isValid(row) then doubles.values(row) else 0.0
+            at += 1
+            row += 1
+        case other =>
+          throw new IllegalArgumentException(s"sort column $ordinal is ${other.logicalType}")
+      batch += 1
+    keys
 
   private def keyCompare(key: SortKey, left: Int, right: Int): Int = key match
     case SortKey.Number(values, descending) =>
@@ -154,10 +184,14 @@ object WideOrder:
     case SortKey.Text(values, descending) =>
       if descending then TextRule.compare(values(right), values(left))
       else TextRule.compare(values(left), values(right))
+    case SortKey.Real(values, descending) =>
+      if descending then java.lang.Double.compare(values(right), values(left))
+      else java.lang.Double.compare(values(left), values(right))
 
   private def keyLength(key: SortKey): Int = key match
     case SortKey.Number(values, _) => values.length
     case SortKey.Text(values, _) => values.length
+    case SortKey.Real(values, _) => values.length
 
   private def requireSortable(batches: IndexedSeq[ColumnBatch], ordinal: Int): Unit =
     columnAt(atBatch(batches, 0), ordinal).logicalType match
@@ -168,6 +202,18 @@ object WideOrder:
   private enum SortKey:
     case Number(values: Array[Long], descending: Boolean)
     case Text(values: Array[String], descending: Boolean)
+    case Real(values: Array[scala.Double], descending: Boolean)
+
+  private def orderOfDouble(keys: Array[Double], descending: Boolean): Array[Int] =
+    sortIndices(
+      keys.length,
+      new IndexOrder:
+        def before(left: Int, right: Int): Boolean =
+          val cmp =
+            if descending then java.lang.Double.compare(keys(right), keys(left))
+            else java.lang.Double.compare(keys(left), keys(right))
+          if cmp != 0 then cmp < 0 else left < right,
+    )
 
   private def orderOfText(keys: Array[String], descending: Boolean): Array[Int] =
     sortIndices(

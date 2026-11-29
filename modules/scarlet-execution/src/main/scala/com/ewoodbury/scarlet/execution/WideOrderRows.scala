@@ -6,9 +6,10 @@ import com.ewoodbury.scarlet.core.*
  * In-memory sort and limit of wide rows. This is the row fold for
  * [[com.ewoodbury.scarlet.columnar.WideOrder]].
  *
- * A null number orders as zero and the row stays. A null string orders as empty and the row stays.
- * The last key keeps input order, and a descending first key does not reverse that order. String
- * order is [[TextRule.compare]]. Each result is one partition.
+ * A null number orders as zero and the row stays. A null double orders as zero and the row stays.
+ * A null string orders as empty and the row stays. The last key keeps input order, and a
+ * descending first key does not reverse that order. String order is [[TextRule.compare]]. Each
+ * result is one partition.
  */
 private[execution] object WideOrderRows:
 
@@ -16,25 +17,35 @@ private[execution] object WideOrderRows:
     val parts = ExecutionService.get.executePartitions(op.source)
     val rows = parts.flatMap(_.data).toVector
     val fields = schema(op.source, rows)
-    val kind = kindAt(fields, op.ordinal)
-    op.second match
-      case None =>
-        kind match
-          case ColumnKind.Int32 | ColumnKind.Int64 =>
-            Seq(Partition(ordered(rows, op.ordinal, op.descending)))
-          case ColumnKind.Utf8 =>
-            Seq(Partition(orderedText(rows, op.ordinal, op.descending)))
-          case other =>
-            throw new IllegalArgumentException(s"sort column ${op.ordinal} is $other")
-      case Some(next) =>
-        val secondKind = kindAt(fields, next)
-        Seq(Partition(orderedPair(rows, op.ordinal, op.descending, kind, next, secondKind)))
+    op.keys match
+      case Vector((ordinal, descending)) =>
+        Seq(Partition(orderedKind(rows, ordinal, descending, kindAt(fields, ordinal))))
+      case Vector((ordinal, descending), (second, false)) =>
+        val kind = kindAt(fields, ordinal)
+        val secondKind = kindAt(fields, second)
+        Seq(Partition(orderedPair(rows, ordinal, descending, kind, second, secondKind)))
+      case Vector(_, (_, true)) =>
+        throw new IllegalArgumentException("a descending second sort key is not supported")
+      case other =>
+        throw new IllegalArgumentException(s"sort of ${other.size} keys is not supported")
 
   def limit(op: Plan.WideLimitOp): Seq[Partition[WideRow]] =
     require(op.count >= 0, "limit must not be negative")
+    require(op.skip >= 0, "offset must not be negative")
     val parts = ExecutionService.get.executePartitions(op.source)
-    val kept = parts.iterator.flatMap(_.data.iterator).take(op.count).toVector
+    val kept = parts.iterator.flatMap(_.data.iterator).drop(op.skip).take(op.count).toVector
     Seq(Partition(kept))
+
+  private def orderedKind(
+      rows: Vector[WideRow],
+      ordinal: Int,
+      descending: Boolean,
+      kind: ColumnKind,
+  ): Vector[WideRow] = kind match
+    case ColumnKind.Int32 | ColumnKind.Int64 => ordered(rows, ordinal, descending)
+    case ColumnKind.Utf8 => orderedText(rows, ordinal, descending)
+    case ColumnKind.Float64 => orderedDouble(rows, ordinal, descending)
+    case other => throw new IllegalArgumentException(s"sort column $ordinal is $other")
 
   private def ordered(
       rows: Vector[WideRow],
@@ -46,6 +57,24 @@ private[execution] object WideOrderRows:
       else Ordering.Tuple2(Ordering.Long, Ordering.Int)
     rows.zipWithIndex
       .sortBy((row, index) => (keyOf(row, ordinal), index))(ordering)
+      .map((row, _) => row)
+
+  private val doubleAscending: Ordering[Double] =
+    Ordering.fromLessThan((left, right) => java.lang.Double.compare(left, right) < 0)
+
+  private val doubleDescending: Ordering[Double] =
+    Ordering.fromLessThan((left, right) => java.lang.Double.compare(right, left) < 0)
+
+  private def orderedDouble(
+      rows: Vector[WideRow],
+      ordinal: Int,
+      descending: Boolean,
+  ): Vector[WideRow] =
+    val ordering =
+      if descending then Ordering.Tuple2(doubleDescending, Ordering.Int)
+      else Ordering.Tuple2(doubleAscending, Ordering.Int)
+    rows.zipWithIndex
+      .sortBy((row, index) => (doubleKey(row, ordinal), index))(ordering)
       .map((row, _) => row)
 
   private val textAscending: Ordering[String] =
@@ -104,6 +133,14 @@ private[execution] object WideOrderRows:
     fields.lift(ordinal).map(_.kind).getOrElse {
       throw new IllegalArgumentException(s"column $ordinal outside width ${fields.size}")
     }
+
+  private def doubleKey(row: WideRow, ordinal: Int): Double = row.cells.lift(ordinal) match
+    case Some(Cell.Float64(value)) => value
+    case Some(Cell.Null) => 0.0
+    case Some(other) =>
+      throw new IllegalArgumentException(s"sort cell is $other")
+    case None =>
+      throw new IllegalArgumentException(s"column $ordinal outside width ${row.cells.size}")
 
   private def textKey(row: WideRow, ordinal: Int): String = row.cells.lift(ordinal) match
     case Some(Cell.Utf8(value)) => value

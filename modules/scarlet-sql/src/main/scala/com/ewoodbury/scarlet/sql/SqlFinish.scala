@@ -1,0 +1,184 @@
+package com.ewoodbury.scarlet.sql
+
+import scala.jdk.CollectionConverters.*
+
+import net.sf.jsqlparser.expression.{Expression, Function, LongValue, SignedExpression}
+import net.sf.jsqlparser.schema.Column
+import net.sf.jsqlparser.statement.select.{Limit, OrderByElement, PlainSelect}
+
+import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.core.*
+
+/**
+ * Order, then project, then limit. Sort still sees columns the select list drops. A scalar names
+ * the node that asked for a tail.
+ */
+private[sql] object SqlFinish:
+
+  def finish(plain: PlainSelect, prepared: SqlConvert.Prepared): SqlResult =
+    prepared match
+      case SqlConvert.Prepared.Value(result) =>
+        refuseTail(plain)
+        result
+      case SqlConvert.Prepared.Rows(rows, spec) =>
+        val ordered = order(plain, rows, spec)
+        SqlResult.Rows(limit(plain, project(ordered, spec)))
+
+  private def refuseTail(plain: PlainSelect): Unit =
+    val elements = plain.getOrderByElements
+    if elements != null && !elements.isEmpty then SqlConvert.unsupported(elements.get(0))
+    if plain.getLimit != null then SqlConvert.unsupported(plain.getLimit)
+    if plain.getOffset != null then SqlConvert.unsupported(plain.getOffset)
+
+  private def order(
+      plain: PlainSelect,
+      rows: DistCollection[WideRow],
+      spec: Vector[(Int, String)],
+  ): DistCollection[WideRow] =
+    val elements = plain.getOrderByElements
+    if elements == null || elements.isEmpty then rows
+    else if elements.size > 2 then SqlConvert.unsupported(elements.get(2))
+    else if elements.size == 2 && !elements.get(1).isAsc then
+      SqlConvert.unsupported(elements.get(1))
+    else
+      val keys = elements.asScala.toVector.map(element => sortKey(element, rows, spec))
+      applySort(rows, keys)
+
+  private def sortKey(
+      element: OrderByElement,
+      rows: DistCollection[WideRow],
+      spec: Vector[(Int, String)],
+  ): (Int, Boolean) =
+    if element.getNullOrdering != null || element.isMysqlWithRollup then
+      SqlConvert.unsupported(element)
+    (sortOrdinal(element, rows, spec), !element.isAsc)
+
+  private def sortOrdinal(
+      element: OrderByElement,
+      rows: DistCollection[WideRow],
+      spec: Vector[(Int, String)],
+  ): Int =
+    val expr = element.getExpression
+    if expr == null then SqlConvert.unsupported(element)
+    val fields = fieldsOf(rows, element)
+    val ordinal = SqlConvert.unwrap(expr) match
+      case column: Column =>
+        aliasOrdinal(column, spec)
+          .orElse(columnOrdinal(column, fields))
+          .getOrElse(SqlConvert.unsupported(element))
+      case function: Function =>
+        aggregateName(function) match
+          case Some(name) =>
+            val found = fields.indexWhere(field => field.name.equalsIgnoreCase(name))
+            if found < 0 then SqlConvert.unsupported(element) else found
+          case None => SqlConvert.unsupported(element)
+      case _ => SqlConvert.unsupported(element)
+    fields.lift(ordinal).map(_.kind) match
+      case Some(ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Utf8) =>
+        ordinal
+      case _ => SqlConvert.unsupported(element)
+
+  private def aliasOrdinal(column: Column, spec: Vector[(Int, String)]): Option[Int] =
+    val name = column.getColumnName
+    if name == null then None
+    else spec.collectFirst { case (ordinal, alias) if alias.equalsIgnoreCase(name) => ordinal }
+
+  private def columnOrdinal(column: Column, fields: Vector[ColumnField]): Option[Int] =
+    val name = column.getColumnName
+    if name == null then None
+    else
+      val found = fields.indexWhere(field => field.name.equalsIgnoreCase(name))
+      if found < 0 then None else Some(found)
+
+  private def aggregateName(function: Function): Option[String] =
+    val name = function.getName
+    if name == null || (function.isUnique && !function.isDistinct) then None
+    else if function.isDistinct then
+      if name.equalsIgnoreCase("count") && !SqlConvert.countStar(function) &&
+        SqlConvert.arguments(function).size == 1
+      then Some("distinct")
+      else None
+    else if name.equalsIgnoreCase("count") && SqlConvert.countStar(function) then Some("count")
+    else if SqlConvert.arguments(function).size != 1 then None
+    else if name.equalsIgnoreCase("sum") then Some("sum")
+    else if name.equalsIgnoreCase("min") then Some("min")
+    else if name.equalsIgnoreCase("max") then Some("max")
+    else if name.equalsIgnoreCase("avg") then Some("avg")
+    else None
+
+  private def applySort(
+      rows: DistCollection[WideRow],
+      keys: Vector[(Int, Boolean)],
+  ): DistCollection[WideRow] =
+    val fields = fieldsOf(rows, keys)
+    val floatKey = keys.exists { (ordinal, _) =>
+      fields.lift(ordinal).exists { field =>
+        field.kind match
+          case ColumnKind.Float64 => true
+          case _ => false
+      }
+    }
+    if floatKey then rows.copy(plan = Plan.WideSortOp(rows.plan, keys))
+    else
+      keys match
+        case Vector((ordinal, descending)) => rows.sortColumn(ordinal, descending)
+        case Vector((ordinal, descending), (second, false)) =>
+          rows.sortColumn(ordinal, descending, Some(second))
+        case _ => throw new IllegalArgumentException("sort needs a key")
+
+  private def project(
+      rows: DistCollection[WideRow],
+      spec: Vector[(Int, String)],
+  ): DistCollection[WideRow] =
+    if spec.isEmpty then rows
+    else
+      val fields = fieldsOf(rows, spec)
+      val identity =
+        spec.size == fields.size && spec.zipWithIndex.forall { case ((ordinal, name), index) =>
+          ordinal == index && fields(index).name == name
+        }
+      if identity then rows else rows.projectColumns(spec)
+
+  private def limit(plain: PlainSelect, rows: DistCollection[WideRow]): DistCollection[WideRow] =
+    val skip = skipOf(plain)
+    val node = plain.getLimit
+    if node == null && skip == 0 then rows
+    else
+      val count = if node == null then Int.MaxValue else limitCount(node)
+      if skip == 0 then rows.limitColumns(count) else rows.limitColumns(count, skip)
+
+  private def skipOf(plain: PlainSelect): Int =
+    val fromPlain =
+      Option(plain.getOffset).map(offset => readCount(offset.getOffset, offset, negativeOffset))
+    val fromLimit = Option(plain.getLimit).flatMap { limit =>
+      Option(limit.getOffset).map(expr => readCount(expr, limit, negativeOffset))
+    }
+    (fromPlain, fromLimit) match
+      case (Some(_), Some(_)) => SqlConvert.unsupported(plain.getLimit)
+      case (Some(value), None) => value
+      case (None, Some(value)) => value
+      case (None, None) => 0
+
+  private def limitCount(node: Limit): Int =
+    if node.isLimitAll || node.isLimitNull then SqlConvert.unsupported(node)
+    val by = node.getByExpressions
+    if by != null && by.size > 0 then SqlConvert.unsupported(node)
+    readCount(node.getRowCount, node, "limit must not be negative")
+
+  private def readCount(expr: Expression, node: AnyRef, negative: String): Int =
+    if expr == null then SqlConvert.unsupported(node)
+    val value = SqlConvert.unwrap(expr) match
+      case long: LongValue => long.getValue
+      case signed: SignedExpression if signed.getSign == '-' =>
+        signed.getExpression match
+          case long: LongValue => -long.getValue
+          case other => SqlConvert.unsupported(other)
+      case other => SqlConvert.unsupported(other)
+    if value < 0L then throw new IllegalArgumentException(negative)
+    if value > Int.MaxValue.toLong then SqlConvert.unsupported(node)
+    value.toInt
+
+  private val negativeOffset: String = "offset must not be negative"
+
+  private def fieldsOf(rows: DistCollection[WideRow], node: AnyRef): Vector[ColumnField] =
+    WideFields.known(rows.plan).getOrElse(SqlConvert.unsupported(node))

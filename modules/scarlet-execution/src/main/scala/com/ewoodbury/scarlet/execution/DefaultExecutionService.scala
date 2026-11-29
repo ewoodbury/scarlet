@@ -152,7 +152,8 @@ class DefaultExecutionService extends ExecutionService {
 
   /**
    * Columnar project when it lowers. A project whose child is a wide group runs that group on rows
-   * and keeps the named columns. Any other project is a stage.
+   * and keeps the named columns. A project above any other wide plan runs that plan, then keeps
+   * the named columns. A project of a scan stays a stage.
    */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def wideProjectPartitions[A](
@@ -163,6 +164,8 @@ class DefaultExecutionService extends ExecutionService {
       project.source match
         case group: Plan.WideGroupOp =>
           WideProjectRows.partitions(group, project.spec).asInstanceOf[Seq[Partition[A]]]
+        case source if PlanWide.isWide(source) =>
+          WideProjectRows.over(source, project.spec).asInstanceOf[Seq[Partition[A]]]
         case _ =>
           runRow(plan)
     }

@@ -97,10 +97,10 @@ private[execution] trait ColumnarPlannerNodes:
       WideLowering.leftJoin(left, right, leftKey, rightKey, broadcast, lowerChild)
     case Plan.WideGroupOp(source, keys, measures) =>
       WideLowering.group(source, keys, measures, lowerChild)
-    case Plan.WideSortOp(source, ordinal, descending, second) =>
-      WideLowering.sort(source, ordinal, descending, second, lowerChild)
-    case Plan.WideLimitOp(source, count) =>
-      WideLowering.limit(source, count, lowerChild)
+    case Plan.WideSortOp(source, keys) =>
+      WideLowering.sort(source, keys, lowerChild)
+    case Plan.WideLimitOp(source, count, skip) =>
+      WideLowering.limit(source, count, skip, lowerChild)
     case plan if JoinLowering.isJoin(plan) => JoinLowering.lower(plan, lowerChild)
     case Plan.SortByIntKeyOp(source) =>
       SortLowering.lowerInt(source, lowerPlan)

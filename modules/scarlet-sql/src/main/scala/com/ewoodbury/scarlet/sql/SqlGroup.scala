@@ -1,0 +1,551 @@
+package com.ewoodbury.scarlet.sql
+
+import net.sf.jsqlparser.expression.*
+import net.sf.jsqlparser.expression.operators.conditional.AndExpression
+import net.sf.jsqlparser.expression.operators.relational.*
+import net.sf.jsqlparser.schema.Column
+import net.sf.jsqlparser.statement.select.*
+
+import com.ewoodbury.scarlet.core.*
+
+/**
+ * Group keys, then the measures the select asked for. A bundle the existing kernels already run
+ * stays on those kernels. `avg` is a float sum divided by the float count, appended after the
+ * group. HAVING filters that output.
+ */
+private[sql] object SqlGroup:
+
+  def prepare(
+      plain: PlainSelect,
+      keyOrdinals: List[Int],
+      keyExprs: List[Expression],
+      frame: SqlConvert.Frame,
+  ): SqlConvert.Prepared =
+    val items = SqlConvert.itemsOf(plain)
+    if items.size <= keyOrdinals.size then refused()
+    checkKeys(items, keyOrdinals, keyExprs, frame)
+    val asked = items.drop(keyOrdinals.size).map(parseAsked)
+    if asked.count(isDistinctAsked) > 1 then
+      throw new IllegalArgumentException("a group has one distinct count")
+    val (boundFrame, bounds) = bindAll(asked, frame)
+    checkKinds(bounds, boundFrame)
+    val measures =
+      if isClassic(bounds) then classicMeasures(bounds, keyOrdinals) else exactMeasures(bounds)
+    val grouped =
+      boundFrame.copy(rows = boundFrame.rows.groupColumns(keyOrdinals.toVector, measures))
+    val fields = SqlConvert.schema(grouped)
+    countColumn(fields, keyOrdinals.size)
+    val aligned = align(fields, keyOrdinals.size, measures)
+    val at = placed(aligned, keyOrdinals.size)
+    val pieces = outputPieces(items, keyOrdinals.size, bounds, aligned, at, fields)
+    val (averaged, spec) = attachAvgs(grouped, pieces, at)
+    val filtered = applyHaving(plain, averaged, boundFrame, at)
+    SqlConvert.Prepared.Rows(filtered.rows, spec)
+
+  private def checkKeys(
+      items: List[SelectItem[?]],
+      keys: List[Int],
+      exprs: List[Expression],
+      frame: SqlConvert.Frame,
+  ): Unit =
+    keys.zip(exprs).zipWithIndex.foreach { case ((ordinal, expr), index) =>
+      val item = items.lift(index).getOrElse(refused())
+      if !SqlConvert.selectsKey(SqlConvert.expressionOf(item), ordinal, expr, frame) then refused()
+    }
+
+  private def parseAsked(item: SelectItem[?]): Asked =
+    SqlConvert.aggregate(item) match
+      case Some(kind) => Asked(kind, aliasOf(item))
+      case None => refused()
+
+  private def aliasOf(item: SelectItem[?]): Option[String] =
+    val alias = item.getAlias
+    if alias != null && alias.getName != null && alias.getName.nonEmpty then Some(alias.getName)
+    else None
+
+  private def bindAll(
+      asked: List[Asked],
+      frame: SqlConvert.Frame,
+  ): (SqlConvert.Frame, List[Bound]) =
+    asked.foldLeft((frame, List.empty[Bound])) { case ((current, acc), item) =>
+      val (next, source) = sourceOf(item.kind, current)
+      (next, acc :+ Bound(item.kind, item.alias, source))
+    }
+
+  private def sourceOf(
+      kind: SqlConvert.Aggregate,
+      frame: SqlConvert.Frame,
+  ): (SqlConvert.Frame, Option[Int]) = kind match
+    case SqlConvert.Aggregate.Count => (frame, None)
+    case SqlConvert.Aggregate.Of(_, expr) =>
+      val (next, ordinal) = place(expr, frame)
+      (next, Some(ordinal))
+    case SqlConvert.Aggregate.Avg(expr) =>
+      val (next, ordinal) = place(expr, frame)
+      (next, Some(ordinal))
+    case SqlConvert.Aggregate.Distinct(expr) =>
+      SqlConvert.plainColumn(expr, frame) match
+        case Some(ordinal) => (frame, Some(ordinal))
+        case None => SqlConvert.unsupported(SqlConvert.unwrap(expr))
+
+  /** A column stays put. Arithmetic, length, and the host replace append a compute. */
+  private def place(expr: Expression, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+    SqlConvert.plainColumn(expr, frame) match
+      case Some(ordinal) => (frame, ordinal)
+      case None => SqlExpr.side(expr, frame)
+
+  private def checkKinds(bounds: List[Bound], frame: SqlConvert.Frame): Unit =
+    bounds.foreach { bound =>
+      bound.kind match
+        case SqlConvert.Aggregate.Of("sum", _) => sumKind(frame, bound.source)
+        case SqlConvert.Aggregate.Avg(_) => sumKind(frame, bound.source)
+        case SqlConvert.Aggregate.Of("min", _) => extremeKind(frame, bound.source, "min")
+        case SqlConvert.Aggregate.Of("max", _) => extremeKind(frame, bound.source, "max")
+        case SqlConvert.Aggregate.Distinct(_) => distinctKind(frame, bound.source)
+        case SqlConvert.Aggregate.Count | SqlConvert.Aggregate.Of(_, _) => ()
+    }
+
+  private def sumKind(frame: SqlConvert.Frame, source: Option[Int]): Unit =
+    SqlConvert.kindAt(frame, source.getOrElse(refused())) match
+      case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 => ()
+      case ColumnKind.Utf8 =>
+        throw new IllegalArgumentException("sum of a string is not supported")
+      case other => throw new IllegalArgumentException(s"sum of $other is not supported")
+
+  private def extremeKind(frame: SqlConvert.Frame, source: Option[Int], which: String): Unit =
+    SqlConvert.kindAt(frame, source.getOrElse(refused())) match
+      case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 |
+          ColumnKind.Utf8 =>
+        ()
+      case other => throw new IllegalArgumentException(s"$which of $other is not supported")
+
+  private def distinctKind(frame: SqlConvert.Frame, source: Option[Int]): Unit =
+    SqlConvert.kindAt(frame, source.getOrElse(refused())) match
+      case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 => ()
+      case other => throw new IllegalArgumentException(s"distinct of $other is not supported")
+
+  private val aggregateOrder: Vector[String] = Vector("count", "sum", "min", "max", "distinct")
+
+  private def isClassic(bounds: List[Bound]): Boolean =
+    forward(bounds.map(kernelName)) && shared(bounds).size <= 1 && !bounds.exists(isAvg) &&
+      !sumDistinctGap(bounds)
+
+  private def forward(names: List[String]): Boolean =
+    names
+      .foldLeft(Option(0)) { (cursor, name) =>
+        cursor.flatMap { at =>
+          val found = aggregateOrder.indexWhere(candidate => candidate == name, at)
+          if found < 0 then None else Some(found + 1)
+        }
+      }
+      .isDefined
+
+  private def shared(bounds: List[Bound]): List[Int] =
+    bounds.flatMap { bound =>
+      bound.kind match
+        case SqlConvert.Aggregate.Of(name, _) if name == "sum" || name == "min" || name == "max" =>
+          bound.source.toList
+        case _ => Nil
+    }
+
+  private def sumDistinctGap(bounds: List[Bound]): Boolean =
+    val hasSum = bounds.exists(named("sum"))
+    val hasMin = bounds.exists(named("min"))
+    val hasMax = bounds.exists(named("max"))
+    hasSum && bounds.exists(isDistinct) && !(hasMin && hasMax)
+
+  private def classicMeasures(bounds: List[Bound], keys: List[Int]): Vector[Measure] =
+    val column = shared(bounds).headOption.orElse(keys.headOption).getOrElse(refused())
+    val bundle = Vector(Measure.Sum(column), Measure.Min(column), Measure.Max(column))
+    distinctOrdinal(bounds) match
+      case Some(ordinal) => bundle :+ Measure.Distinct(ordinal)
+      case None => bundle
+
+  private def exactMeasures(bounds: List[Bound]): Vector[Measure] =
+    bounds.foldLeft(Vector.empty[Measure]) { (acc, bound) =>
+      bound.kind match
+        case SqlConvert.Aggregate.Count => acc
+        case SqlConvert.Aggregate.Of("sum", _) =>
+          acc :+ Measure.Sum(bound.source.getOrElse(refused()))
+        case SqlConvert.Aggregate.Of("min", _) =>
+          acc :+ Measure.Min(bound.source.getOrElse(refused()))
+        case SqlConvert.Aggregate.Of("max", _) =>
+          acc :+ Measure.Max(bound.source.getOrElse(refused()))
+        case SqlConvert.Aggregate.Distinct(_) =>
+          acc :+ Measure.Distinct(bound.source.getOrElse(refused()))
+        case SqlConvert.Aggregate.Avg(_) =>
+          val ordinal = bound.source.getOrElse(refused())
+          if hasSum(acc, ordinal) then acc else acc :+ Measure.Sum(ordinal)
+        case SqlConvert.Aggregate.Of(_, _) => acc
+    }
+
+  private def hasSum(measures: Vector[Measure], ordinal: Int): Boolean =
+    measures.exists {
+      case Measure.Sum(column) => column == ordinal
+      case Measure.Min(_) | Measure.Max(_) | Measure.Distinct(_) => false
+    }
+
+  private def distinctOrdinal(bounds: List[Bound]): Option[Int] =
+    bounds.collectFirst { case Bound(SqlConvert.Aggregate.Distinct(_), _, Some(ordinal)) =>
+      ordinal
+    }
+
+  private def countColumn(fields: Vector[ColumnField], keyCount: Int): Unit =
+    fields.lift(keyCount) match
+      case Some(field) if field.name == "count" => ()
+      case _ => throw new IllegalArgumentException("a group did not emit count")
+
+  /**
+   * Pairs each emitted measure with its output ordinal. A string bundle omits the sum column the
+   * measure vector still carries.
+   */
+  private def align(
+      fields: Vector[ColumnField],
+      keyCount: Int,
+      measures: Vector[Measure],
+  ): List[(Measure, Int)] =
+    val tail = fields.drop(keyCount + 1)
+    val (paired, _) = measures.zipWithIndex.foldLeft((List.empty[(Measure, Int)], 0)) {
+      case ((acc, cursor), (measure, index)) =>
+        val expected = measureName(measures, index)
+        if cursor < tail.size && tail(cursor).name == expected then
+          (acc :+ (measure, keyCount + 1 + cursor), cursor + 1)
+        else if isSum(measure) then (acc, cursor)
+        else throw new IllegalArgumentException(s"a group did not emit $expected")
+    }
+    paired
+
+  private def measureName(measures: Vector[Measure], index: Int): String =
+    val base = baseOf(measures(index))
+    val earlier = measures.take(index).count(other => baseOf(other) == base)
+    if earlier == 0 then base else s"$base${earlier + 1}"
+
+  private def baseOf(measure: Measure): String = measure match
+    case Measure.Sum(_) => "sum"
+    case Measure.Min(_) => "min"
+    case Measure.Max(_) => "max"
+    case Measure.Distinct(_) => "distinct"
+
+  private def isSum(measure: Measure): Boolean = measure match
+    case Measure.Sum(_) => true
+    case Measure.Min(_) | Measure.Max(_) | Measure.Distinct(_) => false
+
+  private def placed(aligned: List[(Measure, Int)], keyCount: Int): AggAt =
+    aligned.foldLeft(AggAt(keyCount, Map.empty, Map.empty, Map.empty)) {
+      case (at, (measure, ordinal)) =>
+        measure match
+          case Measure.Sum(column) => at.copy(sum = put(at.sum, column, ordinal))
+          case Measure.Min(column) => at.copy(min = put(at.min, column, ordinal))
+          case Measure.Max(column) => at.copy(max = put(at.max, column, ordinal))
+          case Measure.Distinct(_) => at
+    }
+
+  private def put(columns: Map[Int, Int], key: Int, ordinal: Int): Map[Int, Int] =
+    if columns.contains(key) then columns else columns.updated(key, ordinal)
+
+  private def outputPieces(
+      items: List[SelectItem[?]],
+      keyCount: Int,
+      bounds: List[Bound],
+      aligned: List[(Measure, Int)],
+      at: AggAt,
+      fields: Vector[ColumnField],
+  ): List[Piece] =
+    val keys = (0 until keyCount).toList.map { index =>
+      val item = items.lift(index).getOrElse(refused())
+      val name = aliasOf(item).getOrElse {
+        fields.lift(index).map(_.name).getOrElse(refused())
+      }
+      Piece.Col(index, name)
+    }
+    val (aggregates, _, _) = bounds.foldLeft((List.empty[Piece], aligned, 0)) {
+      case ((acc, rest, avgs), bound) =>
+        bound.kind match
+          case SqlConvert.Aggregate.Count =>
+            (acc :+ Piece.Col(at.countAt, bound.alias.getOrElse("count")), rest, avgs)
+          case SqlConvert.Aggregate.Of(name, _) =>
+            val (ordinal, left) = take(rest, name)
+            val column = fields.lift(ordinal).map(_.name).getOrElse(name)
+            (acc :+ Piece.Col(ordinal, bound.alias.getOrElse(column)), left, avgs)
+          case SqlConvert.Aggregate.Distinct(_) =>
+            val (ordinal, left) = take(rest, "distinct")
+            val column = fields.lift(ordinal).map(_.name).getOrElse("distinct")
+            (acc :+ Piece.Col(ordinal, bound.alias.getOrElse(column)), left, avgs)
+          case SqlConvert.Aggregate.Avg(_) =>
+            val source = bound.source.getOrElse(refused())
+            val label = bound.alias.getOrElse(if avgs == 0 then "avg" else s"avg${avgs + 1}")
+            (acc :+ Piece.Avg(source, label), rest, avgs + 1)
+    }
+    keys ++ aggregates
+
+  private def take(rest: List[(Measure, Int)], stem: String): (Int, List[(Measure, Int)]) =
+    val index = rest.indexWhere((measure, _) => baseOf(measure) == stem)
+    if index < 0 then throw new IllegalArgumentException(s"a group did not emit $stem")
+    rest.splitAt(index) match
+      case (prefix, (_, ordinal) :: tail) => (ordinal, prefix ++ tail)
+      case _ => throw new IllegalArgumentException(s"a group did not emit $stem")
+
+  private def attachAvgs(
+      frame: SqlConvert.Frame,
+      pieces: List[Piece],
+      at: AggAt,
+  ): (SqlConvert.Frame, Vector[(Int, String)]) =
+    val (updated, divs) = pieces.foldLeft((frame, Map.empty[Int, Int])) {
+      case ((current, found), Piece.Avg(source, _)) if !found.contains(source) =>
+        val sumAt = at.sum.getOrElse(
+          source,
+          throw new IllegalArgumentException("a group did not emit sum"),
+        )
+        val (castSum, sumOrdinal) = current.bind(ColumnExpr.Cast(sumAt, ColumnKind.Float64))
+        val (castCount, countOrdinal) =
+          castSum.bind(ColumnExpr.Cast(at.countAt, ColumnKind.Float64))
+        val (divided, divOrdinal) = castCount.bind(ColumnExpr.Div(sumOrdinal, countOrdinal))
+        (divided, found.updated(source, divOrdinal))
+      case ((current, found), _) => (current, found)
+    }
+    val spec = pieces.map {
+      case Piece.Col(ordinal, name) => (ordinal, name)
+      case Piece.Avg(source, name) =>
+        val ordinal = divs.getOrElse(
+          source,
+          throw new IllegalArgumentException("a group did not emit sum"),
+        )
+        (ordinal, name)
+    }.toVector
+    (updated, spec)
+
+  private def applyHaving(
+      plain: PlainSelect,
+      frame: SqlConvert.Frame,
+      pre: SqlConvert.Frame,
+      at: AggAt,
+  ): SqlConvert.Frame =
+    val expr = plain.getHaving
+    if expr == null then frame else havingExpr(expr, frame, pre, at)
+
+  private def havingExpr(
+      expr: Expression,
+      frame: SqlConvert.Frame,
+      pre: SqlConvert.Frame,
+      at: AggAt,
+  ): SqlConvert.Frame = SqlConvert.unwrap(expr) match
+    case and: AndExpression =>
+      havingExpr(
+        and.getRightExpression,
+        havingExpr(and.getLeftExpression, frame, pre, at),
+        pre,
+        at,
+      )
+    case other => compare(other, frame, pre, at)
+
+  private def compare(
+      expr: Expression,
+      frame: SqlConvert.Frame,
+      pre: SqlConvert.Frame,
+      at: AggAt,
+  ): SqlConvert.Frame = SqlConvert.unwrap(expr) match
+    case node: GreaterThan =>
+      oneCompare(
+        CompareOp.Gt,
+        node.getLeftExpression,
+        node.getRightExpression,
+        frame,
+        pre,
+        at,
+        node,
+      )
+    case node: GreaterThanEquals =>
+      oneCompare(
+        CompareOp.Ge,
+        node.getLeftExpression,
+        node.getRightExpression,
+        frame,
+        pre,
+        at,
+        node,
+      )
+    case node: MinorThan =>
+      oneCompare(
+        CompareOp.Lt,
+        node.getLeftExpression,
+        node.getRightExpression,
+        frame,
+        pre,
+        at,
+        node,
+      )
+    case node: MinorThanEquals =>
+      oneCompare(
+        CompareOp.Le,
+        node.getLeftExpression,
+        node.getRightExpression,
+        frame,
+        pre,
+        at,
+        node,
+      )
+    case node: EqualsTo =>
+      oneCompare(
+        CompareOp.Eq,
+        node.getLeftExpression,
+        node.getRightExpression,
+        frame,
+        pre,
+        at,
+        node,
+      )
+    case node: NotEqualsTo =>
+      oneCompare(
+        CompareOp.Ne,
+        node.getLeftExpression,
+        node.getRightExpression,
+        frame,
+        pre,
+        at,
+        node,
+      )
+    case other => SqlConvert.unsupported(other)
+
+  private def oneCompare(
+      op: CompareOp,
+      left: Expression,
+      right: Expression,
+      frame: SqlConvert.Frame,
+      pre: SqlConvert.Frame,
+      at: AggAt,
+      node: Expression,
+  ): SqlConvert.Frame =
+    resolveAgg(left, pre, frame, at) match
+      case Some(ordinal) =>
+        frame.filter(ordinal, ColumnCompare(op, literal(right, frame, ordinal)))
+      case None =>
+        resolveAgg(right, pre, frame, at) match
+          case Some(ordinal) =>
+            frame.filter(ordinal, ColumnCompare(reflect(op), literal(left, frame, ordinal)))
+          case None => SqlConvert.unsupported(node)
+
+  private def literal(expr: Expression, frame: SqlConvert.Frame, ordinal: Int): ColumnLiteral =
+    SqlExpr
+      .typedLiteral(expr, SqlConvert.kindAt(frame, ordinal))
+      .getOrElse(
+        SqlConvert.unsupported(SqlConvert.unwrap(expr)),
+      )
+
+  private def resolveAgg(
+      expr: Expression,
+      pre: SqlConvert.Frame,
+      post: SqlConvert.Frame,
+      at: AggAt,
+  ): Option[Int] = SqlConvert.unwrap(expr) match
+    case function: Function =>
+      functionOrdinal(function, pre, at).orElse {
+        if knownAggregate(function) then SqlConvert.unsupported(function) else None
+      }
+    case column: Column => columnAggregate(column, post, at)
+    case _ => None
+
+  private def functionOrdinal(
+      function: Function,
+      pre: SqlConvert.Frame,
+      at: AggAt,
+  ): Option[Int] =
+    val name = function.getName
+    if name == null || function.isDistinct || function.isUnique then None
+    else if name.equalsIgnoreCase("count") && SqlConvert.countStar(function) then Some(at.countAt)
+    else if name.equalsIgnoreCase("sum") then mapped(function, pre, at.sum)
+    else if name.equalsIgnoreCase("min") then mapped(function, pre, at.min)
+    else if name.equalsIgnoreCase("max") then mapped(function, pre, at.max)
+    else None
+
+  private def mapped(
+      function: Function,
+      pre: SqlConvert.Frame,
+      columns: Map[Int, Int],
+  ): Option[Int] =
+    val args = SqlConvert.arguments(function)
+    if args.size == 1 then
+      args.headOption.flatMap(expr => SqlConvert.plainColumn(expr, pre).flatMap(columns.get))
+    else None
+
+  private def knownAggregate(function: Function): Boolean =
+    val name = function.getName
+    name != null && (name.equalsIgnoreCase("count") || name.equalsIgnoreCase("sum") ||
+      name.equalsIgnoreCase("min") || name.equalsIgnoreCase("max") ||
+      name.equalsIgnoreCase("avg"))
+
+  private def columnAggregate(column: Column, post: SqlConvert.Frame, at: AggAt): Option[Int] =
+    val name = column.getColumnName
+    if name == null then None
+    else
+      val fields = SqlConvert.schema(post)
+      val found = fields.indexWhere(field => field.name.equalsIgnoreCase(name))
+      if found < 0 then None
+      else if found == at.countAt || at.sum.values.exists(ordinal => ordinal == found) ||
+        at.min.values.exists(ordinal => ordinal == found) ||
+        at.max.values.exists(ordinal => ordinal == found)
+      then Some(found)
+      else None
+
+  private def reflect(op: CompareOp): CompareOp = op match
+    case CompareOp.Gt => CompareOp.Lt
+    case CompareOp.Ge => CompareOp.Le
+    case CompareOp.Lt => CompareOp.Gt
+    case CompareOp.Le => CompareOp.Ge
+    case CompareOp.Eq => CompareOp.Eq
+    case CompareOp.Ne => CompareOp.Ne
+    case CompareOp.Like | CompareOp.Unlike =>
+      throw new IllegalArgumentException("a pattern is not ordered")
+
+  private def kernelName(bound: Bound): String = bound.kind match
+    case SqlConvert.Aggregate.Count => "count"
+    case SqlConvert.Aggregate.Of(name, _) => name
+    case SqlConvert.Aggregate.Distinct(_) => "distinct"
+    case SqlConvert.Aggregate.Avg(_) => "avg"
+
+  private def named(name: String)(bound: Bound): Boolean = bound.kind match
+    case SqlConvert.Aggregate.Of(found, _) => found == name
+    case SqlConvert.Aggregate.Count | SqlConvert.Aggregate.Distinct(_) |
+        SqlConvert.Aggregate.Avg(_) =>
+      false
+
+  private def isAvg(bound: Bound): Boolean = bound.kind match
+    case SqlConvert.Aggregate.Avg(_) => true
+    case SqlConvert.Aggregate.Count | SqlConvert.Aggregate.Of(_, _) |
+        SqlConvert.Aggregate.Distinct(_) =>
+      false
+
+  private def isDistinct(bound: Bound): Boolean = bound.kind match
+    case SqlConvert.Aggregate.Distinct(_) => true
+    case SqlConvert.Aggregate.Count | SqlConvert.Aggregate.Of(_, _) |
+        SqlConvert.Aggregate.Avg(_) =>
+      false
+
+  private def isDistinctAsked(asked: Asked): Boolean = asked.kind match
+    case SqlConvert.Aggregate.Distinct(_) => true
+    case SqlConvert.Aggregate.Count | SqlConvert.Aggregate.Of(_, _) |
+        SqlConvert.Aggregate.Avg(_) =>
+      false
+
+  private def refused(): Nothing =
+    throw new IllegalArgumentException(
+      "a grouped select lists the keys, then count, sum, min, max, and count(distinct)",
+    )
+
+  private final case class Asked(kind: SqlConvert.Aggregate, alias: Option[String])
+
+  private final case class Bound(
+      kind: SqlConvert.Aggregate,
+      alias: Option[String],
+      source: Option[Int],
+  )
+
+  private final case class AggAt(
+      countAt: Int,
+      sum: Map[Int, Int],
+      min: Map[Int, Int],
+      max: Map[Int, Int],
+  )
+
+  private enum Piece:
+    case Col(at: Int, label: String)
+    case Avg(from: Int, label: String)
