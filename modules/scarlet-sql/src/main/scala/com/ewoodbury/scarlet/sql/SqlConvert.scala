@@ -20,31 +20,33 @@ import com.ewoodbury.scarlet.core.*
  * One SELECT: registered tables, a left-deep chain of int or long equi-joins in the written order.
  * A left outer join keeps an unmatched left row. A right or full join names the node. An exists
  * joins the distinct inner key. Not exists keeps the unmatched left row. A scalar subquery becomes
- * the value it returns. A correlated sum, min, max, or average joins that group and compares. IN
- * of one subquery key joins the distinct key. NOT IN matches nothing when that key contains a
- * null. Any other correlated scalar names that pattern. Comparisons combine with AND, OR, and NOT.
- * Arithmetic, count, sum, min, max, avg, and an exact count of distinct values. A string compares
- * with JVM order. `LIKE` uses `%` and `_`, and it combines with AND and NOT. OR of `LIKE` names
- * the node. A searched case may test `LIKE`. `length` is the UTF-16 length. `substring(column from
- * start for length)` is that slice, and any other substring form names its node. A group has any
- * number of keys. An integer in GROUP BY is the 1-based select ordinal. A column that is not in
- * the frame and matches one select alias groups by that expression. A real column keeps that name.
- * Two select items with that alias are refused. Aggregates with no GROUP BY are one global group.
- * A key is an int, a long, a string, arithmetic on an int or a long, a constant the select lists,
- * one date literal, one searched case, or the host regexp_replace. A case or that replace may be
- * text. A measure may be one arithmetic expression, `length`, or the host replace. `count` of a
- * column counts non-null values. Ungrouped, that count is one long. Grouped, it is a column, and
- * `count(*)` still counts every row. `avg` divides the float sum by the float count and is one
- * row, not a long. An ungrouped decimal sum is one decimal cell, null when no value was present.
- * `extract(minute from` an int64 epoch`)`, `extract(year from` an int32 day or an int64 epoch`)`,
- * int64 epoch`)`, and `date_trunc('minute',` an int64 epoch`)` are computes. A date literal folds
- * to a day count, and a long compare uses midnight seconds. A month or year interval steps the
- * first of a month. A day interval subtracts. A searched case is one WHEN, a THEN, and an ELSE,
- * and the two arms are one kind. IN is a filter of literals of one kind, or one subquery key.
- * Inside OR, each IN literal is its own equality. HAVING filters the group output. Order is one or
- * two output columns, before the project, then a limit and an offset. A selected date_trunc orders
- * by that column. Anything else names its node. Joins live in SqlFrom, filters in SqlPred, groups
- * in SqlGroup, a group alias in SqlGroupAlias, and the tail in SqlFinish.
+ * the value it returns. A min or max over a join reads that global group. A correlated sum, min,
+ * max, or average joins that group and compares. IN of one subquery key joins the distinct key.
+ * NOT IN matches nothing when that key contains a null. Any other correlated scalar names that
+ * pattern. Comparisons combine with AND, OR, and NOT. Arithmetic, count, sum, min, max, avg, and
+ * an exact count of distinct values. A string compares with JVM order. `LIKE` uses `%` and `_`,
+ * and it combines with AND and NOT. OR of `LIKE` names the node. A searched case may test `LIKE`.
+ * `length` is the UTF-16 length. `substring(column from start for length)` is that slice, and any
+ * other substring form names its node. A group has any number of keys. An integer in GROUP BY is
+ * the 1-based select ordinal. A column that is not in the frame and matches one select alias
+ * groups by that expression. A real column keeps that name. Two select items with that alias are
+ * refused. Aggregates with no GROUP BY are one global group. A key is an int, a long, a string,
+ * arithmetic on an int or a long, a constant the select lists, one date literal, one searched
+ * case, or the host regexp_replace. A case or that replace may be text. A measure may be one
+ * arithmetic expression, `length`, or the host replace. `count` of a column counts non-null
+ * values. Ungrouped, that count is one long. Grouped, it is a column, and `count(*)` still counts
+ * every row. `avg` divides the float sum by the float count and is one row, not a long. An
+ * ungrouped decimal sum is one decimal cell, null when no value was present. A fractional literal
+ * times or divides a sum stays decimal. `sum / sum` stays float. `extract(minute from` an int64
+ * epoch`)`, `extract(year from` an int32 day or an int64 epoch`)`, int64 epoch`)`, and
+ * `date_trunc('minute',` an int64 epoch`)` are computes. A date literal folds to a day count, and
+ * a long compare uses midnight seconds. A month or year interval steps the first of a month. A day
+ * interval subtracts. A searched case is one WHEN, a THEN, and an ELSE, and the two arms are one
+ * kind. IN is a filter of literals of one kind, or one subquery key. Inside OR, each IN literal is
+ * its own equality. HAVING filters the group output. Order is one or two output columns, before
+ * the project, then a limit and an offset. A selected date_trunc orders by that column. Anything
+ * else names its node. Joins live in SqlFrom, filters in SqlPred, groups in SqlGroup, a group
+ * alias in SqlGroupAlias, and the tail in SqlFinish.
  */
 private object SqlConvert:
 
@@ -102,6 +104,10 @@ private object SqlConvert:
     else if items.forall(item => aggregate(item).isDefined) then global(plain, frame)
     else if items.exists(item => aggregate(item).isDefined) then
       throw new IllegalArgumentException("several aggregates need a group")
+    else if items.size == 1 && items.headOption.exists { item =>
+        SqlFormula.matches(expressionOf(item))
+      }
+    then global(plain, frame)
     else
       val (built, spec) = project(items, frame)
       Prepared.Rows(built.rows, spec)
@@ -198,14 +204,40 @@ private object SqlConvert:
     case other => throw new IllegalArgumentException(s"sum of $other is not supported")
 
   private def extremum(frame: Frame, ordinal: Int, kind: ColumnKind, least: Boolean): Long =
-    kind match
-      case ColumnKind.Int32 =>
-        val value =
-          if least then frame.rows.minIntColumn(ordinal) else frame.rows.maxIntColumn(ordinal)
-        value.toLong
-      case ColumnKind.Int64 =>
-        if least then frame.rows.minLongColumn(ordinal) else frame.rows.maxLongColumn(ordinal)
-      case other => throw new IllegalArgumentException(s"min of $other is not supported")
+    if joinPlan(frame.rows.plan) then groupedExtremum(frame, ordinal, least)
+    else
+      kind match
+        case ColumnKind.Int32 =>
+          val value =
+            if least then frame.rows.minIntColumn(ordinal) else frame.rows.maxIntColumn(ordinal)
+          value.toLong
+        case ColumnKind.Int64 =>
+          if least then frame.rows.minLongColumn(ordinal) else frame.rows.maxLongColumn(ordinal)
+        case other => throw new IllegalArgumentException(s"min of $other is not supported")
+
+  private def joinPlan(plan: Plan[?]): Boolean = plan match
+    case _: Plan.WideJoinOp | _: Plan.WideLeftJoinOp => true
+    case _ => false
+
+  /** The classic min kernel cannot run a wide join. The global group can. */
+  private def groupedExtremum(frame: Frame, ordinal: Int, least: Boolean): Long =
+    val measure = if least then Measure.Min(ordinal) else Measure.Max(ordinal)
+    val stem = if least then "min" else "max"
+    val grouped = frame.rows.groupColumns(Vector.empty, Vector(measure))
+    val fields = WideFields.known(grouped.plan).getOrElse {
+      throw new IllegalArgumentException("the table has no wide schema")
+    }
+    val at = fields.indexWhere(field => field.name == stem)
+    if at < 0 then throw new IllegalArgumentException(s"a group did not emit $stem")
+    grouped.collect().toList match
+      case List(row) =>
+        row.cells.lift(at) match
+          case Some(Cell.Int32(value)) => value.toLong
+          case Some(Cell.Int64(value)) => value
+          case _ =>
+            throw new IllegalArgumentException(s"$stem of an empty column is not supported")
+      case _ =>
+        throw new IllegalArgumentException(s"$stem of an empty column is not supported")
 
   private def project(
       items: List[SelectItem[?]],

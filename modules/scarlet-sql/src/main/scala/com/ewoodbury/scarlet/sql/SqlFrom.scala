@@ -20,12 +20,13 @@ import com.ewoodbury.scarlet.core.*
  * right row does not remove the left row. A left-side conjunct on an outer join names the join.
  * Not exists keeps that unmatched row. One extra inequality still emits each outer row once. A
  * qualifier that names the inner from stays inner when that same name is also outside. A comma
- * join takes one equality from the where clause and does not filter on it again. A comma table
- * with no equality yet waits, and a later comma table that does connect joins first. A table alias
- * is that input's name. When one alias is present, each input keeps its own columns. An inner join
- * still drops the right key column. A later reference to that column reads the surviving left key.
- * A left join does not. An OR whose every arm has the same comma equality joins on it. The other
- * predicates stay a filter.
+ * join takes one equality from the where clause and does not filter on it again. A conjunct
+ * written after IN is still that where clause. The membership keeps only its list or its subquery.
+ * A comma table with no equality yet waits, and a later comma table that does connect joins first.
+ * A table alias is that input's name. When one alias is present, each input keeps its own columns.
+ * An inner join still drops the right key column. A later reference to that column reads the
+ * surviving left key. A left join does not. An OR whose every arm has the same comma equality
+ * joins on it. The other predicates stay a filter.
  */
 private object SqlFrom:
 
@@ -452,7 +453,30 @@ private object SqlFrom:
   private[sql] def conjuncts(expr: Expression): List[Expression] = SqlConvert.unwrap(expr) match
     case and: AndExpression =>
       conjuncts(and.getLeftExpression) ++ conjuncts(and.getRightExpression)
+    case in: InExpression =>
+      val right = in.getRightExpression
+      if right == null then List(in)
+      else
+        val (head, tail) = peel(right)
+        if tail.isEmpty then List(in) else copied(in, head) :: tail.flatMap(conjuncts)
     case other => List(other)
+
+  /** AND beside a membership is the next conjunct. The list or the subquery stays inside. */
+  private def peel(expr: Expression): (Expression, List[Expression]) =
+    SqlConvert.unwrap(expr) match
+      case and: AndExpression =>
+        val (head, earlier) = peel(and.getLeftExpression)
+        val right = and.getRightExpression
+        val more = if right == null then Nil else List(right)
+        (head, earlier ++ more)
+      case other => (other, Nil)
+
+  private def copied(in: InExpression, right: Expression): InExpression =
+    val kept = new InExpression(in.getLeftExpression, right)
+    kept.setNot(in.isNot)
+    kept.setGlobal(in.isGlobal)
+    kept.setOldOracleJoinSyntax(in.getOldOracleJoinSyntax)
+    kept
 
   private def sameList(left: List[Expression], right: List[Expression]): Boolean =
     left.corresponds(right)((one, other) => one eq other)
@@ -650,8 +674,8 @@ private object SqlFrom:
 
   /**
    * A qualifier that names the inner from stays inner, even when the outer query uses that name.
-   * An unqualified name that the inner schema still has stays inner when the outer copy is only a
-   * dropped join key.
+   * An unqualified name that the inner schema has stays inner. The outer query's column of that
+   * name is a different row.
    */
   private def scope(
       column: Column,
@@ -666,7 +690,7 @@ private object SqlFrom:
       case _ =>
         val name = column.getColumnName
         (inSchema(outer, name), inSchema(inner, name)) match
-          case (false, true) => (None, innerHit)
+          case (_, true) => (None, innerHit)
           case (true, false) => (outerHit, None)
           case _ => (outerHit, innerHit)
 

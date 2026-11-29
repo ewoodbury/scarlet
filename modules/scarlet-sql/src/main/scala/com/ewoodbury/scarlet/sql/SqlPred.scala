@@ -3,16 +3,15 @@ package com.ewoodbury.scarlet.sql
 import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.expression.operators.conditional.{AndExpression, OrExpression}
 import net.sf.jsqlparser.expression.operators.relational.*
-import net.sf.jsqlparser.statement.select.*
 
 import com.ewoodbury.scarlet.core.*
 
 /**
  * A WHERE clause. Comparisons, `BETWEEN`, and `LIKE` combine with AND, OR, and NOT.
  *
- * A scalar subquery becomes the one value it returns. A correlated sum, min, max, or average is
- * the grouped inner side joined back. Anything else names its node. A lone `LIKE` stays a column
- * filter. `BETWEEN` is the two inclusive compares.
+ * A scalar subquery becomes the one value it returns. A decimal or float cell keeps its kind. A
+ * correlated sum, min, max, or average is the grouped inner side joined back. Anything else names
+ * its node. A lone `LIKE` stays a column filter. `BETWEEN` is the two inclusive compares.
  */
 private object SqlPred:
 
@@ -116,18 +115,27 @@ private object SqlPred:
     SqlConvert.plainColumn(left, frame) match
       case Some(ordinal) =>
         minOn(op, right, frame, ordinal).orElse {
-          comparedLiteral(right, SqlConvert.kindAt(frame, ordinal), frame).map { literal =>
-            frame.filter(ordinal, ColumnCompare(op, literal))
-          }
+          literalFrame(op, right, frame, ordinal)
         }
       case None =>
         SqlConvert.plainColumn(right, frame).flatMap { ordinal =>
           minOn(reflect(op), left, frame, ordinal).orElse {
-            comparedLiteral(left, SqlConvert.kindAt(frame, ordinal), frame).map { literal =>
-              frame.filter(ordinal, ColumnCompare(reflect(op), literal))
-            }
+            literalFrame(reflect(op), left, frame, ordinal)
           }
         }
+
+  /** A typed literal, or the one cell of an uncorrelated scalar. */
+  private def literalFrame(
+      op: CompareOp,
+      expr: Expression,
+      frame: SqlConvert.Frame,
+      ordinal: Int,
+  ): Option[SqlConvert.Frame] =
+    val kind = SqlConvert.kindAt(frame, ordinal)
+    SqlExpr.typedLiteral(expr, kind) match
+      case Some(literal) => Some(frame.filter(ordinal, ColumnCompare(op, literal)))
+      case None =>
+        SqlScalar.found(expr, frame, kind).map(found => SqlScalar.apply(frame, ordinal, op, found))
 
   /** A correlated sum, min, max, or average. Every other shape stays a literal. */
   private def minOn(
@@ -137,59 +145,6 @@ private object SqlPred:
       ordinal: Int,
   ): Option[SqlConvert.Frame] =
     MinMatch(expr, frame, ordinal, op)
-
-  /** A literal, or the one value of an uncorrelated scalar subquery. */
-  private def comparedLiteral(
-      expr: Expression,
-      kind: ColumnKind,
-      frame: SqlConvert.Frame,
-  ): Option[ColumnLiteral] =
-    SqlExpr.typedLiteral(expr, kind).orElse(scalarLiteral(expr, kind, frame))
-
-  private def scalarLiteral(
-      expr: Expression,
-      kind: ColumnKind,
-      frame: SqlConvert.Frame,
-  ): Option[ColumnLiteral] = SqlConvert.unwrap(expr) match
-    case select: ParenthesedSelect => Some(SqlExpr.literalFor(scalarValue(select, frame), kind))
-    case _ => None
-
-  private def scalarValue(select: ParenthesedSelect, outer: SqlConvert.Frame): Long =
-    val plain = select.getPlainSelect
-    if plain == null then SqlConvert.unsupported(select)
-    else if correlated(plain, outer) then
-      throw new IllegalArgumentException("a correlated subquery is not supported")
-    else
-      SqlConvert.convert(plain, outer.tables) match
-        case SqlResult.Value(result, _) => result
-        case SqlResult.Rows(_) =>
-          throw new IllegalArgumentException("a scalar subquery must be one aggregate")
-
-  /**
-   * An outer column that the inner query does not own. A join is that pattern too. A derived from
-   * cannot see the outer row, so it is not correlated.
-   */
-  private def correlated(plain: PlainSelect, outer: SqlConvert.Frame): Boolean =
-    val from = plain.getFromItem
-    val joins = plain.getJoins
-    if from == null then false
-    else if joins != null && !joins.isEmpty then true
-    else if derivedFrom(from) then false
-    else
-      val inner = SqlConvert.bind(outer.tables, from)
-      val selected = SqlConvert.itemsOf(plain).flatMap { item =>
-        val expression = item.getExpression
-        if expression == null then Nil else SqlFrom.columnsIn(expression)
-      }
-      val columns =
-        SqlFrom.columnsIn(plain.getWhere) ++ SqlFrom.columnsIn(plain.getHaving) ++ selected
-      columns.exists(column =>
-        SqlFrom.owned(outer, column).isDefined && SqlFrom.owned(inner, column).isEmpty,
-      )
-
-  private def derivedFrom(from: FromItem): Boolean = from match
-    case _: ParenthesedSelect => true
-    case _ => false
 
   /** A constant on the left is the same compare with the column on the left. */
   private def reflect(op: CompareOp): CompareOp = op match

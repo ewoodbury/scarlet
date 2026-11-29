@@ -10,7 +10,7 @@ import net.sf.jsqlparser.statement.select.ParenthesedSelect
 import com.ewoodbury.scarlet.core.*
 
 /**
- * A column compared with literals of one kind.
+ * A column, or one expression, compared with literals of one kind.
  *
  * A null literal matches nothing and is dropped, so it does not change the other literals. A null
  * column value matches nothing. One remaining literal is equality. Several are one equality
@@ -61,20 +61,19 @@ private[sql] object SqlIn:
     if in.isGlobal || in.getOldOracleJoinSyntax != 0 then SqlConvert.unsupported(in)
     val left = in.getLeftExpression
     if left == null then SqlConvert.unsupported(in)
-    val ordinal =
-      SqlConvert
-        .plainColumn(left, frame)
-        .getOrElse(SqlConvert.unsupported(SqlConvert.unwrap(left)))
+    val (based, ordinal) = SqlConvert.plainColumn(left, frame) match
+      case Some(column) => (frame, column)
+      case None => SqlExpr.side(left, frame)
     val right = in.getRightExpression
     if right == null then SqlConvert.unsupported(in)
     val (head, rest) = split(right)
     val filtered = opened(head) match
       case select: ParenthesedSelect =>
-        SqlSubquery.membership(select, frame, ordinal, in.isNot)
+        SqlSubquery.membership(select, based, ordinal, in.isNot)
       case list: ExpressionList[?] =>
         if in.isNot then SqlConvert.unsupported(in)
-        val kind = SqlConvert.kindAt(frame, ordinal)
-        frame.filter(ordinal, ColumnCompare(CompareOp.Eq, pack(members(list, kind), kind)))
+        val kind = SqlConvert.kindAt(based, ordinal)
+        based.filter(ordinal, ColumnCompare(CompareOp.Eq, pack(members(list, kind), kind)))
       case _ => SqlConvert.unsupported(in)
     rest match
       case Some(more) => SqlPred.predicate(more, filtered)

@@ -19,11 +19,12 @@ import com.ewoodbury.scarlet.core.*
 /**
  * A correlated sum, min, max, or average joined back and compared.
  *
- * The inner rows share one outer key. The inner from may join, and a qualifier that names one of
- * those tables stays inner. A comma join keeps every where conjunct that is not its equality.
- * Local filters run first. Average divides the grouped sum by the non-null count. A null sum does
- * not match. A coefficient is a numeric literal multiplied by that aggregate. Any other correlated
- * shape stays out.
+ * The inner rows share one or two outer keys. The inner from may join, and a qualifier that names
+ * one of those tables stays inner. A comma join keeps every where conjunct that is not its
+ * equality. Local filters run first. Average divides the grouped sum by the non-null count. A
+ * decimal sum uses that scale, and a coefficient widens it to float. A null sum does not match. A
+ * coefficient is a numeric literal multiplied by that aggregate. Any other correlated shape stays
+ * out.
  */
 private object MinMatch:
 
@@ -39,25 +40,15 @@ private object MinMatch:
           measureOf(function).flatMap { measure =>
             opened(plain, frame).flatMap { read =>
               val inner = read.frame
-              linked(read.where, frame, inner).flatMap { (outerKey, innerKey, local) =>
+              linked(read.where, frame, inner).flatMap { (pairs, local) =>
                 ordinal(measure, inner).flatMap { measureOrdinal =>
-                  if ready(
-                      frame,
-                      inner,
-                      outerKey,
-                      innerKey,
-                      outerValue,
-                      measureOrdinal,
-                      name,
-                      coefficient,
-                    )
+                  if ready(frame, inner, pairs, outerValue, measureOrdinal, name, coefficient)
                   then
                     Some(
                       joined(
                         frame,
                         inner,
-                        outerKey,
-                        innerKey,
+                        pairs,
                         outerValue,
                         measureOrdinal,
                         local,
@@ -141,7 +132,7 @@ private object MinMatch:
       where: Expression,
       frame: SqlConvert.Frame,
       inner: SqlConvert.Frame,
-  ): Option[(Int, Int, Vector[Expression])] =
+  ): Option[(Vector[(Int, Int)], Vector[Expression])] =
     if where == null then None
     else
       val (links, local) =
@@ -158,7 +149,11 @@ private object MinMatch:
                 case None => (found, rest :+ part)
           }
       links match
-        case Vector((outerKey, innerKey)) if outerKey >= 0 => Some((outerKey, innerKey, local))
+        case Vector((outerKey, innerKey)) if outerKey >= 0 =>
+          Some((Vector((outerKey, innerKey)), local))
+        case Vector((firstOuter, firstInner), (secondOuter, secondInner))
+            if firstOuter >= 0 && secondOuter >= 0 =>
+          Some((Vector((firstOuter, firstInner), (secondOuter, secondInner)), local))
         case _ => None
 
   private def ordinal(measure: Expression, inner: SqlConvert.Frame): Option[Int] =
@@ -169,8 +164,7 @@ private object MinMatch:
   private def ready(
       frame: SqlConvert.Frame,
       inner: SqlConvert.Frame,
-      outerKey: Int,
-      innerKey: Int,
+      pairs: Vector[(Int, Int)],
       outerValue: Int,
       measureOrdinal: Int,
       aggregate: String,
@@ -178,9 +172,11 @@ private object MinMatch:
   ): Boolean =
     val produced =
       resultKind(SqlConvert.kindAt(inner, measureOrdinal), aggregate, coefficient.isDefined)
-    SqlFrom.joinKey(SqlConvert.kindAt(frame, outerKey)) &&
-    SqlFrom.joinKey(SqlConvert.kindAt(inner, innerKey)) &&
-    produced.exists(kind => comparable(SqlConvert.kindAt(frame, outerValue), kind))
+    val keys = pairs.forall { (outerKey, innerKey) =>
+      SqlFrom.joinKey(SqlConvert.kindAt(frame, outerKey)) &&
+      SqlFrom.joinKey(SqlConvert.kindAt(inner, innerKey))
+    }
+    keys && produced.exists(kind => comparable(SqlConvert.kindAt(frame, outerValue), kind))
 
   private def resultKind(
       measureKind: ColumnKind,
@@ -193,14 +189,13 @@ private object MinMatch:
       case "avg" => summed(measureKind).map(_ => ColumnKind.Float64)
       case _ => None
     base
-      .filter(kind => numeric(kind) || !scaled)
+      .filter(kind => numeric(kind) || decimalKind(kind) || !scaled)
       .map(kind => if scaled then ColumnKind.Float64 else kind)
 
   private def joined(
       frame: SqlConvert.Frame,
       inner: SqlConvert.Frame,
-      outerKey: Int,
-      innerKey: Int,
+      pairs: Vector[(Int, Int)],
       outerValue: Int,
       measureOrdinal: Int,
       local: Vector[Expression],
@@ -209,45 +204,80 @@ private object MinMatch:
       op: CompareOp,
   ): SqlConvert.Frame =
     val filtered = local.foldLeft(inner)((current, part) => SqlPred.predicate(part, current))
-    val mins = projected(filtered, innerKey, measureOrdinal, aggregate, coefficient)
+    val outerKeys = pairs.map(_._1)
+    val innerKeys = pairs.map(_._2)
+    val mins = projected(filtered, innerKeys, measureOrdinal, aggregate, coefficient)
     val width = SqlConvert.schema(frame).size
-    val compared = frame.rows
-      .joinColumns(mins, outerKey, 0)
-      .compute(ColumnExpr.Compare(op, outerValue, width), "m")
+    val first = outerKeys.lift(0).getOrElse(refuse())
+    val joinedRows = frame.rows.joinColumns(mins, first, 0)
+    val keyed = secondKey(frame, joinedRows, outerKeys, width)
+    val valueAt = width + outerKeys.size - 1
+    val compared = keyed.compute(ColumnExpr.Compare(op, outerValue, valueAt), "m")
+    val flag = WideFields
+      .known(compared.plan)
+      .map(_.size - 1)
+      .getOrElse(refuse())
     frame.copy(
-      rows = compared.filterColumn(
-        width + 1,
-        ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)),
-      ),
+      rows = compared.filterColumn(flag, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true))),
     )
+
+  /** The join drops the first key. A second key is the first column that remains. */
+  private def secondKey(
+      frame: SqlConvert.Frame,
+      rows: DistCollection[WideRow],
+      outerKeys: Vector[Int],
+      width: Int,
+  ): DistCollection[WideRow] =
+    outerKeys.lift(1) match
+      case None => rows
+      case Some(outerKey) =>
+        val base = frame.copy(rows = rows)
+        val (marked, flag) = base.bind(ColumnExpr.Compare(CompareOp.Eq, outerKey, width))
+        marked.filter(flag, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true))).rows
+
+  private def refuse(): Nothing =
+    throw new IllegalArgumentException("a correlated subquery is not supported")
 
   private def projected(
       filtered: SqlConvert.Frame,
-      innerKey: Int,
+      keys: Vector[Int],
       measureOrdinal: Int,
       aggregate: String,
       coefficient: Option[Double],
   ): DistCollection[WideRow] =
-    val grouped =
-      if aggregate == "avg" then averageGroup(filtered, innerKey, measureOrdinal)
-      else filtered.rows.groupColumns(innerKey, measureOrdinal)
+    val grouped = groupedRows(filtered, keys, measureOrdinal, aggregate)
     val (computed, ordinal) =
       if aggregate == "avg" then averaged(grouped)
       else (grouped, ordinalNamed(grouped, aggregate))
     val (scaledRows, valueAt) = coefficient match
       case None => (computed, ordinal)
       case Some(factor) => multiply(computed, ordinal, factor)
-    scaledRows.projectColumns(Vector((0, "k"), (valueAt, "least")))
+    val spec =
+      if keys.size == 1 then Vector((0, "k"), (valueAt, "least"))
+      else Vector((0, "k"), (1, "k2"), (valueAt, "least"))
+    scaledRows.projectColumns(spec)
 
-  private def averageGroup(
+  /**
+   * A decimal sum, and every average, use the measure list. One int key keeps the classic group.
+   */
+  private def groupedRows(
       filtered: SqlConvert.Frame,
-      innerKey: Int,
+      keys: Vector[Int],
       measureOrdinal: Int,
+      aggregate: String,
   ): DistCollection[WideRow] =
-    filtered.rows.groupColumns(
-      Vector(innerKey),
-      Vector(Measure.Sum(measureOrdinal), Measure.Present(measureOrdinal)),
-    )
+    val kind = SqlConvert.kindAt(filtered, measureOrdinal)
+    if aggregate == "avg" || decimalKind(kind) then
+      val measures =
+        if aggregate == "avg" then
+          Vector(Measure.Sum(measureOrdinal), Measure.Present(measureOrdinal))
+        else Vector(Measure.Sum(measureOrdinal))
+      filtered.rows.groupColumns(keys, measures)
+    else
+      keys match
+        case Vector(key) => filtered.rows.groupColumns(key, measureOrdinal)
+        case Vector(key, second) => filtered.rows.groupColumns(key, second, measureOrdinal)
+        case _ => refuse()
 
   private def averaged(grouped: DistCollection[WideRow]): (DistCollection[WideRow], Int) =
     val sumAt = ordinalNamed(grouped, "sum")
@@ -287,7 +317,9 @@ private object MinMatch:
   private def summed(kind: ColumnKind): Option[ColumnKind] = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 => Some(ColumnKind.Int64)
     case ColumnKind.Float32 | ColumnKind.Float64 => Some(ColumnKind.Float64)
-    case ColumnKind.Bool | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) => None
+    case ColumnKind.Decimal(_, scale) =>
+      Some(ColumnKind.Decimal(DecimalRules.MaxPrecision, scale))
+    case ColumnKind.Bool | ColumnKind.Utf8 => None
 
   private def extremum(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 |
@@ -299,5 +331,14 @@ private object MinMatch:
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 => true
     case ColumnKind.Bool | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) => false
 
+  private def decimalKind(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Decimal(_, _) => true
+    case _ => false
+
+  private def floatKind(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Float32 | ColumnKind.Float64 => true
+    case _ => false
+
   private def comparable(left: ColumnKind, right: ColumnKind): Boolean =
-    left == right || (numeric(left) && numeric(right))
+    left == right || (numeric(left) && numeric(right)) ||
+      (decimalKind(left) && floatKind(right)) || (decimalKind(right) && floatKind(left))
