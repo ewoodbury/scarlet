@@ -14,8 +14,9 @@ import com.ewoodbury.scarlet.core.*
 /**
  * One expression lowered to an ordinal.
  *
- * A column stays put. A literal, arithmetic, minute, length, or the host replace appends a
- * compute. The new ordinal is the one just appended.
+ * A column stays put. A literal, arithmetic, minute, year, length, or the host replace appends a
+ * compute. A date literal and a month or day interval fold to one literal. The new ordinal is the
+ * one just appended.
  */
 private object SqlExpr:
 
@@ -29,17 +30,41 @@ private object SqlExpr:
         value.getExpression match
           case inner: LongValue => frame.bind(ColumnExpr.Lit(intLiteral(-inner.getValue)))
           case other => SqlConvert.unsupported(other)
-      case value: StringValue => SqlConvert.unsupported(value)
-      case add: Addition => binary(add, frame, ColumnExpr.Add.apply)
-      case sub: Subtraction => binary(sub, frame, ColumnExpr.Sub.apply)
+      case value: StringValue =>
+        SqlDate.bindLiteral(value, frame).getOrElse(SqlConvert.unsupported(value))
+      case cast: CastExpression =>
+        SqlDate.bindLiteral(cast, frame).getOrElse(SqlConvert.unsupported(cast))
+      case add: Addition =>
+        SqlDate.bindLiteral(add, frame).getOrElse(binary(add, frame, ColumnExpr.Add.apply))
+      case sub: Subtraction =>
+        SqlDate.bindLiteral(sub, frame).getOrElse(binary(sub, frame, ColumnExpr.Sub.apply))
       case mul: Multiplication => binary(mul, frame, ColumnExpr.Mul.apply)
       case div: Division => binary(div, frame, ColumnExpr.Div.apply)
-      case extract: ExtractExpression => minuteOf(extract, frame)
+      case extract: ExtractExpression => extractOf(extract, frame)
       case function: Function =>
         if dateTrunc(function) then truncMinute(function, frame)
         else if exactHost(function) then replaceHost(function, frame)
         else lengthOf(function, frame)
       case other => SqlConvert.unsupported(other)
+
+  private[sql] def extractOf(
+      extract: ExtractExpression,
+      frame: SqlConvert.Frame,
+  ): (SqlConvert.Frame, Int) =
+    val name = extract.getName
+    if name != null && name.equalsIgnoreCase("year") then yearOf(extract, frame)
+    else minuteOf(extract, frame)
+
+  private def yearOf(
+      extract: ExtractExpression,
+      frame: SqlConvert.Frame,
+  ): (SqlConvert.Frame, Int) =
+    val inner = extract.getExpression
+    if inner == null then SqlConvert.unsupported(extract)
+    val (placed, ordinal) = side(inner, frame)
+    SqlConvert.kindAt(placed, ordinal) match
+      case ColumnKind.Int32 | ColumnKind.Int64 => placed.bind(ColumnExpr.Year(ordinal))
+      case other => throw new IllegalArgumentException(s"year of $other is not supported")
 
   private[sql] def minuteOf(
       extract: ExtractExpression,
@@ -129,8 +154,8 @@ private object SqlExpr:
       case value: StringValue =>
         kind match
           case ColumnKind.Utf8 => Some(ColumnLiteral.Utf8(value.getValue))
-          case _ => None
-      case _ => None
+          case _ => SqlDate.literal(value, kind)
+      case other => SqlDate.literal(other, kind)
 
   private[sql] def literalFor(value: Long, kind: ColumnKind): ColumnLiteral = kind match
     case ColumnKind.Int32 =>

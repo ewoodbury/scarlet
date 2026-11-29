@@ -41,19 +41,21 @@ private[sql] object SqlFinish:
     else if elements.size == 2 && !elements.get(1).isAsc then
       SqlConvert.unsupported(elements.get(1))
     else
-      val keys = elements.asScala.toVector.map(element => sortKey(element, rows, spec))
+      val keys = elements.asScala.toVector.map(element => sortKey(plain, element, rows, spec))
       applySort(rows, keys)
 
   private def sortKey(
+      plain: PlainSelect,
       element: OrderByElement,
       rows: DistCollection[WideRow],
       spec: Vector[(Int, String)],
   ): (Int, Boolean) =
     if element.getNullOrdering != null || element.isMysqlWithRollup then
       SqlConvert.unsupported(element)
-    (sortOrdinal(element, rows, spec), !element.isAsc)
+    (sortOrdinal(plain, element, rows, spec), !element.isAsc)
 
   private def sortOrdinal(
+      plain: PlainSelect,
       element: OrderByElement,
       rows: DistCollection[WideRow],
       spec: Vector[(Int, String)],
@@ -71,7 +73,10 @@ private[sql] object SqlFinish:
           case Some(name) =>
             val found = fields.indexWhere(field => field.name.equalsIgnoreCase(name))
             if found < 0 then SqlConvert.unsupported(element) else found
-          case None => SqlConvert.unsupported(element)
+          case None =>
+            SqlConvert
+              .selectOrdinal(function, SqlConvert.itemsOf(plain), spec)
+              .getOrElse(SqlConvert.unsupported(element))
       case _ => SqlConvert.unsupported(element)
     fields.lift(ordinal).map(_.kind) match
       case Some(ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Utf8) =>
