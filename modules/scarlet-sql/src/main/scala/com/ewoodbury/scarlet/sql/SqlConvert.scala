@@ -62,9 +62,9 @@ private object SqlConvert:
     if plain.getTop != null then unsupported(plain.getTop)
     val from = plain.getFromItem
     if from == null then unsupported(plain)
-    val opened = SqlFrom.openFrom(from, joins, tables)
+    val read = SqlFrom.read(from, joins, tables, plain.getWhere)
     val filtered =
-      if plain.getWhere == null then opened else SqlPred.predicate(plain.getWhere, opened)
+      if read.where == null then read.frame else SqlPred.predicate(read.where, read.frame)
     val grouped = plain.getGroupBy
     val prepared =
       if grouped == null then
