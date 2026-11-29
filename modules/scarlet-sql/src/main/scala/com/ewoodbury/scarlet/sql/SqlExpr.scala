@@ -1,0 +1,153 @@
+package com.ewoodbury.scarlet.sql
+
+import net.sf.jsqlparser.expression.*
+import net.sf.jsqlparser.expression.operators.arithmetic.{
+  Addition,
+  Division,
+  Multiplication,
+  Subtraction,
+}
+import net.sf.jsqlparser.schema.Column
+
+import com.ewoodbury.scarlet.core.*
+
+/**
+ * One expression lowered to an ordinal.
+ *
+ * A column stays put. A literal, arithmetic, minute, length, or the host replace appends a
+ * compute. The new ordinal is the one just appended.
+ */
+private object SqlExpr:
+
+  private[sql] def side(expr: Expression, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+    SqlConvert.unwrap(expr) match
+      case column: Column => (frame, SqlConvert.columnOrdinal(frame, column))
+      case value: LongValue => frame.bind(ColumnExpr.Lit(intLiteral(value.getValue)))
+      case value: DoubleValue =>
+        frame.bind(ColumnExpr.Lit(ColumnLiteral.Float64(value.getValue)))
+      case value: SignedExpression if value.getSign == '-' =>
+        value.getExpression match
+          case inner: LongValue => frame.bind(ColumnExpr.Lit(intLiteral(-inner.getValue)))
+          case other => SqlConvert.unsupported(other)
+      case value: StringValue => SqlConvert.unsupported(value)
+      case add: Addition => binary(add, frame, ColumnExpr.Add.apply)
+      case sub: Subtraction => binary(sub, frame, ColumnExpr.Sub.apply)
+      case mul: Multiplication => binary(mul, frame, ColumnExpr.Mul.apply)
+      case div: Division => binary(div, frame, ColumnExpr.Div.apply)
+      case extract: ExtractExpression => minuteOf(extract, frame)
+      case function: Function =>
+        if dateTrunc(function) then truncMinute(function, frame)
+        else if exactHost(function) then replaceHost(function, frame)
+        else lengthOf(function, frame)
+      case other => SqlConvert.unsupported(other)
+
+  private[sql] def minuteOf(
+      extract: ExtractExpression,
+      frame: SqlConvert.Frame,
+  ): (SqlConvert.Frame, Int) =
+    val name = extract.getName
+    if name == null || !name.equalsIgnoreCase("minute") then SqlConvert.unsupported(extract)
+    val inner = extract.getExpression
+    if inner == null then SqlConvert.unsupported(extract)
+    val (placed, ordinal) = side(inner, frame)
+    SqlConvert.kindAt(placed, ordinal) match
+      case ColumnKind.Int64 => placed.bind(ColumnExpr.Minute(ordinal))
+      case other => throw new IllegalArgumentException(s"minute of $other is not supported")
+
+  private[sql] def dateTrunc(function: Function): Boolean =
+    val name = function.getName
+    name != null && name.equalsIgnoreCase("date_trunc")
+
+  private[sql] def truncMinute(
+      function: Function,
+      frame: SqlConvert.Frame,
+  ): (SqlConvert.Frame, Int) =
+    if function.isDistinct || function.isUnique then SqlConvert.unsupported(function)
+    val args = SqlConvert.arguments(function)
+    if args.size != 2 then SqlConvert.unsupported(function)
+    args.headOption match
+      case Some(text: StringValue) if text.getValue.equalsIgnoreCase("minute") => ()
+      case Some(other) => SqlConvert.unsupported(other)
+      case None => SqlConvert.unsupported(function)
+    val column = args.drop(1).headOption.getOrElse(SqlConvert.unsupported(function))
+    val (placed, ordinal) = side(column, frame)
+    SqlConvert.kindAt(placed, ordinal) match
+      case ColumnKind.Int64 => placed.bind(ColumnExpr.TruncMinute(ordinal))
+      case other => throw new IllegalArgumentException(s"minute of $other is not supported")
+
+  private[sql] def exactHost(function: Function): Boolean =
+    val name = function.getName
+    if name == null || !name.equalsIgnoreCase("regexp_replace") then false
+    else if function.isDistinct || function.isUnique then false
+    else
+      val args = SqlConvert.arguments(function)
+      args.size == 3 &&
+      textIs(args.lift(1), HostText.pattern) &&
+      textIs(args.lift(2), HostText.replacement)
+
+  private def textIs(expr: Option[Expression], text: String): Boolean = expr match
+    case Some(value: StringValue) => value.getValue.equals(text)
+    case _ => false
+
+  private def replaceHost(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+    val column =
+      SqlConvert.arguments(function).headOption.getOrElse(SqlConvert.unsupported(function))
+    val (placed, ordinal) = side(column, frame)
+    SqlConvert.kindAt(placed, ordinal) match
+      case ColumnKind.Utf8 => placed.bind(ColumnExpr.Host(ordinal))
+      case other => throw new IllegalArgumentException(s"replace of $other is not supported")
+
+  private def lengthOf(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+    val name = function.getName
+    if function.isDistinct || function.isUnique || name == null || !name.equalsIgnoreCase("length")
+    then SqlConvert.unsupported(function)
+    val args = SqlConvert.arguments(function)
+    if args.size != 1 then SqlConvert.unsupported(function)
+    val (placed, ordinal) = side(args.head, frame)
+    placed.bind(ColumnExpr.Len(ordinal))
+
+  private def binary(
+      expr: BinaryExpression,
+      frame: SqlConvert.Frame,
+      op: (Int, Int) => ColumnExpr,
+  ): (SqlConvert.Frame, Int) =
+    val (leftFrame, left) = side(expr.getLeftExpression, frame)
+    val (rightFrame, right) = side(expr.getRightExpression, leftFrame)
+    rightFrame.bind(op(left, right))
+
+  private[sql] def typedLiteral(expr: Expression, kind: ColumnKind): Option[ColumnLiteral] =
+    SqlConvert.unwrap(expr) match
+      case value: LongValue => Some(literalFor(value.getValue, kind))
+      case value: SignedExpression if value.getSign == '-' =>
+        value.getExpression match
+          case inner: LongValue => Some(literalFor(-inner.getValue, kind))
+          case _ => None
+      case value: DoubleValue =>
+        kind match
+          case ColumnKind.Float64 => Some(ColumnLiteral.Float64(value.getValue))
+          case _ => None
+      case value: StringValue =>
+        kind match
+          case ColumnKind.Utf8 => Some(ColumnLiteral.Utf8(value.getValue))
+          case _ => None
+      case _ => None
+
+  private[sql] def literalFor(value: Long, kind: ColumnKind): ColumnLiteral = kind match
+    case ColumnKind.Int32 =>
+      if value < Int.MinValue || value > Int.MaxValue then
+        throw new IllegalArgumentException(s"$value does not fit an int column")
+      ColumnLiteral.Int32(value.toInt)
+    case ColumnKind.Int64 => ColumnLiteral.Int64(value)
+    case ColumnKind.Float64 => ColumnLiteral.Float64(value.toDouble)
+    case ColumnKind.Decimal(precision, scale) =>
+      if scale != 0 then
+        throw new IllegalArgumentException("a decimal literal with a scale is not supported")
+      DecimalRules.check(precision, scale)
+      if !DecimalRules.fits(value, precision) then
+        throw new IllegalArgumentException(s"$value does not fit decimal($precision, $scale)")
+      ColumnLiteral.Decimal(precision, scale, value)
+    case other => throw new IllegalArgumentException(s"$other is not supported")
+
+  private[sql] def intLiteral(value: Long): ColumnLiteral =
+    if value >= Int.MinValue && value <= Int.MaxValue then ColumnLiteral.Int32(value.toInt)
+    else ColumnLiteral.Int64(value)

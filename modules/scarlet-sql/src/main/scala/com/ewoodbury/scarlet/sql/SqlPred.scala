@@ -1,0 +1,219 @@
+package com.ewoodbury.scarlet.sql
+
+import scala.jdk.CollectionConverters.*
+
+import net.sf.jsqlparser.expression.*
+import net.sf.jsqlparser.expression.operators.conditional.{AndExpression, OrExpression}
+import net.sf.jsqlparser.expression.operators.relational.*
+import net.sf.jsqlparser.statement.select.*
+
+import com.ewoodbury.scarlet.core.*
+
+/**
+ * A WHERE clause. Comparisons combine with AND, OR, and NOT.
+ *
+ * A scalar subquery becomes the one value it returns. A correlated minimum is the one shape that
+ * compares against another row. Anything else names its node.
+ */
+private object SqlPred:
+
+  private[sql] def predicate(expr: Expression, frame: SqlConvert.Frame): SqlConvert.Frame =
+    SqlConvert.unwrap(expr) match
+      case and: AndExpression =>
+        predicate(and.getRightExpression, predicate(and.getLeftExpression, frame))
+      case or: OrExpression =>
+        val (built, ordinal) = boolExpr(or, frame)
+        built.filter(ordinal, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
+      case not: NotExpression => negate(not.getExpression, frame)
+      case exists: ExistsExpression => SqlFrom.existsFrame(exists, frame)
+      case other => compare(other, frame)
+
+  private def negate(expr: Expression, frame: SqlConvert.Frame): SqlConvert.Frame =
+    SqlConvert.unwrap(expr) match
+      case eq: EqualsTo =>
+        wideOrBool(CompareOp.Ne, eq.getLeftExpression, eq.getRightExpression, frame)
+      case ne: NotEqualsTo =>
+        wideOrBool(CompareOp.Eq, ne.getLeftExpression, ne.getRightExpression, frame)
+      case gt: GreaterThan =>
+        wideOrBool(CompareOp.Le, gt.getLeftExpression, gt.getRightExpression, frame)
+      case ge: GreaterThanEquals =>
+        wideOrBool(CompareOp.Lt, ge.getLeftExpression, ge.getRightExpression, frame)
+      case lt: MinorThan =>
+        wideOrBool(CompareOp.Ge, lt.getLeftExpression, lt.getRightExpression, frame)
+      case le: MinorThanEquals =>
+        wideOrBool(CompareOp.Gt, le.getLeftExpression, le.getRightExpression, frame)
+      case like: LikeExpression =>
+        val flipped = if like.isNot then CompareOp.Like else CompareOp.Unlike
+        likeFrame(flipped, like, frame)
+      case _: ExistsExpression =>
+        throw new IllegalArgumentException("not exists is not supported")
+      case other =>
+        val (built, ordinal) = boolExpr(other, frame)
+        val (negated, column) = built.bind(ColumnExpr.Not(ordinal))
+        negated.filter(column, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
+
+  private def compare(expr: Expression, frame: SqlConvert.Frame): SqlConvert.Frame =
+    SqlConvert.unwrap(expr) match
+      case eq: EqualsTo =>
+        wideOrBool(CompareOp.Eq, eq.getLeftExpression, eq.getRightExpression, frame)
+      case ne: NotEqualsTo =>
+        wideOrBool(CompareOp.Ne, ne.getLeftExpression, ne.getRightExpression, frame)
+      case gt: GreaterThan =>
+        wideOrBool(CompareOp.Gt, gt.getLeftExpression, gt.getRightExpression, frame)
+      case ge: GreaterThanEquals =>
+        wideOrBool(CompareOp.Ge, ge.getLeftExpression, ge.getRightExpression, frame)
+      case lt: MinorThan =>
+        wideOrBool(CompareOp.Lt, lt.getLeftExpression, lt.getRightExpression, frame)
+      case le: MinorThanEquals =>
+        wideOrBool(CompareOp.Le, le.getLeftExpression, le.getRightExpression, frame)
+      case like: LikeExpression =>
+        val op = if like.isNot then CompareOp.Unlike else CompareOp.Like
+        likeFrame(op, like, frame)
+      case other => SqlConvert.unsupported(other)
+
+  private def likeFrame(
+      op: CompareOp,
+      like: LikeExpression,
+      frame: SqlConvert.Frame,
+  ): SqlConvert.Frame =
+    if like.getEscape != null || like.isCaseInsensitive || like.isUseBinary then
+      SqlConvert.unsupported(like)
+    if like.getLikeKeyWord != LikeExpression.KeyWord.LIKE then SqlConvert.unsupported(like)
+    wideOrBool(op, like.getLeftExpression, like.getRightExpression, frame)
+
+  private def wideOrBool(
+      op: CompareOp,
+      left: Expression,
+      right: Expression,
+      frame: SqlConvert.Frame,
+  ): SqlConvert.Frame =
+    wideCompare(op, left, right, frame).getOrElse {
+      val (built, ordinal) = compareBool(op, left, right, frame)
+      built.filter(ordinal, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
+    }
+
+  private def wideCompare(
+      op: CompareOp,
+      left: Expression,
+      right: Expression,
+      frame: SqlConvert.Frame,
+  ): Option[SqlConvert.Frame] =
+    SqlConvert.plainColumn(left, frame) match
+      case Some(ordinal) =>
+        minOn(op, right, frame, ordinal).orElse {
+          comparedLiteral(right, SqlConvert.kindAt(frame, ordinal), frame).map { literal =>
+            frame.filter(ordinal, ColumnCompare(op, literal))
+          }
+        }
+      case None =>
+        SqlConvert.plainColumn(right, frame).flatMap { ordinal =>
+          minOn(reflect(op), left, frame, ordinal).orElse {
+            comparedLiteral(left, SqlConvert.kindAt(frame, ordinal), frame).map { literal =>
+              frame.filter(ordinal, ColumnCompare(reflect(op), literal))
+            }
+          }
+        }
+
+  /** Equality with one correlated minimum. Every other comparison stays a literal. */
+  private def minOn(
+      op: CompareOp,
+      expr: Expression,
+      frame: SqlConvert.Frame,
+      ordinal: Int,
+  ): Option[SqlConvert.Frame] =
+    if op == CompareOp.Eq then MinMatch(expr, frame, ordinal) else None
+
+  /** A literal, or the one value of an uncorrelated scalar subquery. */
+  private def comparedLiteral(
+      expr: Expression,
+      kind: ColumnKind,
+      frame: SqlConvert.Frame,
+  ): Option[ColumnLiteral] =
+    SqlExpr.typedLiteral(expr, kind).orElse(scalarLiteral(expr, kind, frame))
+
+  private def scalarLiteral(
+      expr: Expression,
+      kind: ColumnKind,
+      frame: SqlConvert.Frame,
+  ): Option[ColumnLiteral] = SqlConvert.unwrap(expr) match
+    case select: ParenthesedSelect => Some(SqlExpr.literalFor(scalarValue(select, frame), kind))
+    case _ => None
+
+  private def scalarValue(select: ParenthesedSelect, outer: SqlConvert.Frame): Long =
+    val plain = select.getPlainSelect
+    if plain == null then SqlConvert.unsupported(select)
+    else if correlated(plain, outer) then
+      throw new IllegalArgumentException("a correlated subquery is not supported")
+    else
+      SqlConvert.convert(plain, outer.tables) match
+        case SqlResult.Value(result, _) => result
+        case SqlResult.Rows(_) =>
+          throw new IllegalArgumentException("a scalar subquery must be one aggregate")
+
+  /** An outer column that the inner query does not own. A join is that pattern too. */
+  private def correlated(plain: PlainSelect, outer: SqlConvert.Frame): Boolean =
+    val from = plain.getFromItem
+    val joins = plain.getJoins
+    if from == null then false
+    else if joins != null && !joins.isEmpty then true
+    else
+      val name = SqlConvert.tableName(from)
+      val inner =
+        SqlConvert.Frame(SqlConvert.resolve(outer.tables, name), 0, Set(name), outer.tables)
+      val selected = SqlConvert.itemsOf(plain).flatMap { item =>
+        val expression = item.getExpression
+        if expression == null then Nil else SqlFrom.columnsIn(expression)
+      }
+      val columns =
+        SqlFrom.columnsIn(plain.getWhere) ++ SqlFrom.columnsIn(plain.getHaving) ++ selected
+      columns.exists(column =>
+        SqlFrom.owned(outer, column).isDefined && SqlFrom.owned(inner, column).isEmpty,
+      )
+
+  /** A constant on the left is the same compare with the column on the left. */
+  private def reflect(op: CompareOp): CompareOp = op match
+    case CompareOp.Gt => CompareOp.Lt
+    case CompareOp.Ge => CompareOp.Le
+    case CompareOp.Lt => CompareOp.Gt
+    case CompareOp.Le => CompareOp.Ge
+    case CompareOp.Eq => CompareOp.Eq
+    case CompareOp.Ne => CompareOp.Ne
+    case CompareOp.Like | CompareOp.Unlike =>
+      throw new IllegalArgumentException("a pattern is not ordered")
+
+  private def boolExpr(expr: Expression, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+    SqlConvert.unwrap(expr) match
+      case and: AndExpression =>
+        val (leftFrame, left) = boolExpr(and.getLeftExpression, frame)
+        val (rightFrame, right) = boolExpr(and.getRightExpression, leftFrame)
+        rightFrame.bind(ColumnExpr.And(left, right))
+      case or: OrExpression =>
+        val (leftFrame, left) = boolExpr(or.getLeftExpression, frame)
+        val (rightFrame, right) = boolExpr(or.getRightExpression, leftFrame)
+        rightFrame.bind(ColumnExpr.Or(left, right))
+      case not: NotExpression =>
+        val (inner, ordinal) = boolExpr(not.getExpression, frame)
+        inner.bind(ColumnExpr.Not(ordinal))
+      case eq: EqualsTo =>
+        compareBool(CompareOp.Eq, eq.getLeftExpression, eq.getRightExpression, frame)
+      case ne: NotEqualsTo =>
+        compareBool(CompareOp.Ne, ne.getLeftExpression, ne.getRightExpression, frame)
+      case gt: GreaterThan =>
+        compareBool(CompareOp.Gt, gt.getLeftExpression, gt.getRightExpression, frame)
+      case ge: GreaterThanEquals =>
+        compareBool(CompareOp.Ge, ge.getLeftExpression, ge.getRightExpression, frame)
+      case lt: MinorThan =>
+        compareBool(CompareOp.Lt, lt.getLeftExpression, lt.getRightExpression, frame)
+      case le: MinorThanEquals =>
+        compareBool(CompareOp.Le, le.getLeftExpression, le.getRightExpression, frame)
+      case other => SqlConvert.unsupported(other)
+
+  private def compareBool(
+      op: CompareOp,
+      left: Expression,
+      right: Expression,
+      frame: SqlConvert.Frame,
+  ): (SqlConvert.Frame, Int) =
+    val (leftFrame, leftOrdinal) = SqlExpr.side(left, frame)
+    val (rightFrame, rightOrdinal) = SqlExpr.side(right, leftFrame)
+    rightFrame.bind(ColumnExpr.Compare(op, leftOrdinal, rightOrdinal))

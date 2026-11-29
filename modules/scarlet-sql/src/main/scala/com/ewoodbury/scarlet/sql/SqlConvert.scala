@@ -9,7 +9,6 @@ import net.sf.jsqlparser.expression.operators.arithmetic.{
   Multiplication,
   Subtraction,
 }
-import net.sf.jsqlparser.expression.operators.conditional.{AndExpression, OrExpression}
 import net.sf.jsqlparser.expression.operators.relational.*
 import net.sf.jsqlparser.parser.CCJSqlParserUtil
 import net.sf.jsqlparser.schema.{Column, Table}
@@ -29,7 +28,8 @@ import com.ewoodbury.scarlet.core.*
  * two keys. A key is an int, a long, a string, or arithmetic on an int or a long.
  * `extract(minute from` an int64 epoch`)` and `date_trunc('minute',` that epoch`)` are computes. A
  * string measure emits count, min, and max. Order is one int, long, or string column, then a
- * limit. Anything else names its node.
+ * limit. Anything else names its node. Joins live in SqlFrom, filters in SqlPred, and computes in
+ * SqlExpr.
  */
 private object SqlConvert:
 
@@ -43,7 +43,7 @@ private object SqlConvert:
       case plain: PlainSelect => convert(plain, tables)
       case other => unsupported(other)
 
-  private def convert(
+  private[sql] def convert(
       plain: PlainSelect,
       tables: Map[String, DistCollection[WideRow]],
   ): SqlResult =
@@ -55,8 +55,9 @@ private object SqlConvert:
     if plain.getHaving != null then unsupported(plain.getHaving)
     val from = plain.getFromItem
     if from == null then unsupported(plain)
-    val opened = openFrom(from, joins, tables)
-    val filtered = if plain.getWhere == null then opened else predicate(plain.getWhere, opened)
+    val opened = SqlFrom.openFrom(from, joins, tables)
+    val filtered =
+      if plain.getWhere == null then opened else SqlPred.predicate(plain.getWhere, opened)
     val grouped = plain.getGroupBy
     val selected =
       if grouped == null then select(plain, filtered)
@@ -267,7 +268,7 @@ private object SqlConvert:
               throw new IllegalArgumentException(s"distinct of $other is not supported")
         case None => unsupported(unwrap(expr))
     case Aggregate.Of(name, expr) =>
-      val (placed, ordinal) = side(expr, frame)
+      val (placed, ordinal) = SqlExpr.side(expr, frame)
       val kindOf = kindAt(placed, ordinal)
       val (built, column, resultKind) = name match
         case "sum" => summed(placed, ordinal, kindOf)
@@ -308,557 +309,15 @@ private object SqlConvert:
   private def project(items: List[SelectItem[?]], frame: Frame): Frame =
     val (built, spec) = items.foldLeft((frame, Vector.empty[(Int, String)])) {
       case ((current, spec), item) =>
-        val (next, ordinal) = side(expressionOf(item), current)
+        val (next, ordinal) = SqlExpr.side(expressionOf(item), current)
         val name = outputName(item, next, ordinal)
         (next, spec :+ (ordinal, name))
     }
     built.copy(rows = built.rows.projectColumns(spec))
 
-  private[sql] def predicate(expr: Expression, frame: Frame): Frame = unwrap(expr) match
-    case and: AndExpression =>
-      predicate(and.getRightExpression, predicate(and.getLeftExpression, frame))
-    case or: OrExpression =>
-      val (built, ordinal) = boolExpr(or, frame)
-      built.filter(ordinal, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
-    case not: NotExpression => negate(not.getExpression, frame)
-    case exists: ExistsExpression => existsFrame(exists, frame)
-    case other => compare(other, frame)
-
-  private def negate(expr: Expression, frame: Frame): Frame = unwrap(expr) match
-    case eq: EqualsTo =>
-      wideOrBool(CompareOp.Ne, eq.getLeftExpression, eq.getRightExpression, frame)
-    case ne: NotEqualsTo =>
-      wideOrBool(CompareOp.Eq, ne.getLeftExpression, ne.getRightExpression, frame)
-    case gt: GreaterThan =>
-      wideOrBool(CompareOp.Le, gt.getLeftExpression, gt.getRightExpression, frame)
-    case ge: GreaterThanEquals =>
-      wideOrBool(CompareOp.Lt, ge.getLeftExpression, ge.getRightExpression, frame)
-    case lt: MinorThan =>
-      wideOrBool(CompareOp.Ge, lt.getLeftExpression, lt.getRightExpression, frame)
-    case le: MinorThanEquals =>
-      wideOrBool(CompareOp.Gt, le.getLeftExpression, le.getRightExpression, frame)
-    case like: LikeExpression =>
-      val flipped = if like.isNot then CompareOp.Like else CompareOp.Unlike
-      likeFrame(flipped, like, frame)
-    case _: ExistsExpression =>
-      throw new IllegalArgumentException("not exists is not supported")
-    case other =>
-      val (built, ordinal) = boolExpr(other, frame)
-      val (negated, column) = built.bind(ColumnExpr.Not(ordinal))
-      negated.filter(column, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
-
-  private final case class Side(name: String, ordinals: Vector[Int])
-
-  private final case class Chain(frame: Frame, sides: Vector[Side])
-
-  /** Left-deep equi-joins. Each right key is dropped. Earlier columns keep their ordinals. */
-  private def openFrom(
-      from: FromItem,
-      joins: java.util.List[Join],
-      tables: Map[String, DistCollection[WideRow]],
-  ): Frame =
-    val leftName = tableName(from)
-    val left = resolve(tables, leftName)
-    val start = Chain(
-      Frame(left, 0, Set(leftName), tables),
-      Vector(Side(leftName, fieldsOf(left).indices.toVector)),
-    )
-    val list = if joins == null then Nil else joins.asScala.toList
-    list.foldLeft(start)((chain, join) => link(chain, join, tables)).frame
-
-  private def link(
-      chain: Chain,
-      join: Join,
-      tables: Map[String, DistCollection[WideRow]],
-  ): Chain =
-    if join.isRight || join.isFull || join.isCross || join.isSemi || join.isNatural ||
-      join.isApply
-    then unsupported(join)
-    val rightItem = join.getRightItem
-    if rightItem == null || join.getOnExpression == null then unsupported(join)
-    val rightName = tableName(rightItem)
-    if chain.sides.exists(side => side.name.equalsIgnoreCase(rightName)) then
-      throw new IllegalArgumentException(s"table $rightName is already joined")
-    val right = resolve(tables, rightName)
-    val rightFields = fieldsOf(right)
-    val (leftKey, rightKey) = unwrap(join.getOnExpression) match
-      case eq: EqualsTo => equiKeys(eq, chain, rightName, rightFields)
-      case other => unsupported(other)
-    val leftFields = fieldsOf(chain.frame.rows)
-    val leftKind = leftFields(leftKey).kind
-    val rightKind = rightFields(rightKey).kind
-    if !joinKey(leftKind) || !joinKey(rightKind) then
-      throw new IllegalArgumentException("a join key must be an int or a long")
-    val outer = join.isLeft || join.isOuter
-    val joined =
-      if (outer) then chain.frame.rows.leftJoinColumns(right, leftKey, rightKey)
-      else chain.frame.rows.joinColumns(right, leftKey, rightKey)
-    val width = leftFields.size
-    val rightOrdinals = rightFields.indices
-      .foldLeft((width, Vector.empty[Int])) { (state, index) =>
-        val (cursor, found) = state
-        if index == rightKey then state else (cursor + 1, found :+ cursor)
-      }
-      ._2
-    Chain(
-      Frame(joined, chain.frame.next, chain.frame.names + rightName, chain.frame.tables),
-      chain.sides :+ Side(rightName, rightOrdinals),
-    )
-
-  private def equiKeys(
-      eq: EqualsTo,
-      chain: Chain,
-      rightName: String,
-      rightFields: Vector[ColumnField],
-  ): (Int, Int) =
-    val leftExpr = unwrap(eq.getLeftExpression)
-    val rightExpr = unwrap(eq.getRightExpression)
-    (leftExpr, rightExpr) match
-      case (leftColumn: Column, rightColumn: Column) =>
-        val leftPlace = locate(leftColumn, chain, rightName, rightFields)
-        val rightPlace = locate(rightColumn, chain, rightName, rightFields)
-        (leftPlace, rightPlace) match
-          case (Some((true, leftKey)), Some((false, rightKey))) => (leftKey, rightKey)
-          case (Some((false, rightKey)), Some((true, leftKey))) => (leftKey, rightKey)
-          case _ => unsupported(eq)
-      case _ => unsupported(eq)
-
-  /** True means the column is on the accumulated left input. */
-  private def locate(
-      column: Column,
-      chain: Chain,
-      rightName: String,
-      rightFields: Vector[ColumnField],
-  ): Option[(Boolean, Int)] =
-    val table = column.getTable
-    val qualified = table != null && table.getName != null && table.getName.nonEmpty
-    if qualified && table.getName.equalsIgnoreCase(rightName) then
-      Some((false, ordinalIn(rightFields, column)))
-    else if qualified then
-      chain.sides.find(side => side.name.equalsIgnoreCase(table.getName)) match
-        case Some(side) => Some((true, ordinalOn(chain, side, column)))
-        case None => unsupported(column)
-    else
-      val name = column.getColumnName
-      if name == null then unsupported(column)
-      else
-        val leftHits = chain.sides.flatMap { side =>
-          ordinalNamed(chain, side, name).map(ordinal => (true, ordinal))
-        }
-        val rightHit = rightFields.zipWithIndex.collectFirst {
-          case (field, ordinal) if field.name.equalsIgnoreCase(name) => (false, ordinal)
-        }
-        val hits = leftHits ++ rightHit.toList
-        hits match
-          case Vector((onLeft, ordinal)) => Some((onLeft, ordinal))
-          case more if more.size > 1 =>
-            throw new IllegalArgumentException(s"column $name is on both sides of the join")
-          case _ => throw new IllegalArgumentException(s"column $name is not in the table")
-
-  private def ordinalOn(chain: Chain, side: Side, column: Column): Int =
-    val name = column.getColumnName
-    if name == null then unsupported(column)
-    else
-      ordinalNamed(chain, side, name).getOrElse(
-        throw new IllegalArgumentException(s"column $name is not in the table"),
-      )
-
-  private def ordinalNamed(chain: Chain, side: Side, name: String): Option[Int] =
-    val fields = fieldsOf(chain.frame.rows)
-    side.ordinals.find { ordinal =>
-      fields.lift(ordinal).exists(field => field.name.equalsIgnoreCase(name))
-    }
-
-  private def ordinalIn(fields: Vector[ColumnField], column: Column): Int =
-    val name = column.getColumnName
-    val found = fields.indexWhere(field => field.name.equalsIgnoreCase(name))
-    if found < 0 then throw new IllegalArgumentException(s"column $name is not in the table")
-    else found
-
-  private def fieldsOf(rows: DistCollection[WideRow]): Vector[ColumnField] =
-    WideFields
-      .known(rows.plan)
-      .getOrElse(
-        throw new IllegalArgumentException("the table has no wide schema"),
-      )
-
-  private[sql] def joinKey(kind: ColumnKind): Boolean = kind match
-    case ColumnKind.Int32 | ColumnKind.Int64 => true
-    case _ => false
-
-  private def compare(expr: Expression, frame: Frame): Frame = unwrap(expr) match
-    case eq: EqualsTo =>
-      wideOrBool(CompareOp.Eq, eq.getLeftExpression, eq.getRightExpression, frame)
-    case ne: NotEqualsTo =>
-      wideOrBool(CompareOp.Ne, ne.getLeftExpression, ne.getRightExpression, frame)
-    case gt: GreaterThan =>
-      wideOrBool(CompareOp.Gt, gt.getLeftExpression, gt.getRightExpression, frame)
-    case ge: GreaterThanEquals =>
-      wideOrBool(CompareOp.Ge, ge.getLeftExpression, ge.getRightExpression, frame)
-    case lt: MinorThan =>
-      wideOrBool(CompareOp.Lt, lt.getLeftExpression, lt.getRightExpression, frame)
-    case le: MinorThanEquals =>
-      wideOrBool(CompareOp.Le, le.getLeftExpression, le.getRightExpression, frame)
-    case like: LikeExpression =>
-      val op = if like.isNot then CompareOp.Unlike else CompareOp.Like
-      likeFrame(op, like, frame)
-    case other => unsupported(other)
-
-  private def likeFrame(op: CompareOp, like: LikeExpression, frame: Frame): Frame =
-    if like.getEscape != null || like.isCaseInsensitive || like.isUseBinary then unsupported(like)
-    if like.getLikeKeyWord != LikeExpression.KeyWord.LIKE then unsupported(like)
-    wideOrBool(op, like.getLeftExpression, like.getRightExpression, frame)
-
-  private def wideOrBool(
-      op: CompareOp,
-      left: Expression,
-      right: Expression,
-      frame: Frame,
-  ): Frame =
-    wideCompare(op, left, right, frame).getOrElse {
-      val (built, ordinal) = compareBool(op, left, right, frame)
-      built.filter(ordinal, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
-    }
-
-  private def wideCompare(
-      op: CompareOp,
-      left: Expression,
-      right: Expression,
-      frame: Frame,
-  ): Option[Frame] =
-    plainColumn(left, frame) match
-      case Some(ordinal) =>
-        minOn(op, right, frame, ordinal).orElse {
-          comparedLiteral(right, kindAt(frame, ordinal), frame).map { literal =>
-            frame.filter(ordinal, ColumnCompare(op, literal))
-          }
-        }
-      case None =>
-        plainColumn(right, frame).flatMap { ordinal =>
-          minOn(reflect(op), left, frame, ordinal).orElse {
-            comparedLiteral(left, kindAt(frame, ordinal), frame).map { literal =>
-              frame.filter(ordinal, ColumnCompare(reflect(op), literal))
-            }
-          }
-        }
-
-  /** Equality with one correlated minimum. Every other comparison stays a literal. */
-  private def minOn(
-      op: CompareOp,
-      expr: Expression,
-      frame: Frame,
-      ordinal: Int,
-  ): Option[Frame] =
-    if op == CompareOp.Eq then MinMatch(expr, frame, ordinal) else None
-
-  /** A literal, or the one value of an uncorrelated scalar subquery. */
-  private def comparedLiteral(
-      expr: Expression,
-      kind: ColumnKind,
-      frame: Frame,
-  ): Option[ColumnLiteral] =
-    typedLiteral(expr, kind).orElse(scalarLiteral(expr, kind, frame))
-
-  private def scalarLiteral(
-      expr: Expression,
-      kind: ColumnKind,
-      frame: Frame,
-  ): Option[ColumnLiteral] = unwrap(expr) match
-    case select: ParenthesedSelect => Some(literalFor(scalarValue(select, frame), kind))
-    case _ => None
-
-  private def scalarValue(select: ParenthesedSelect, outer: Frame): Long =
-    val plain = select.getPlainSelect
-    if plain == null then unsupported(select)
-    else if correlated(plain, outer) then
-      throw new IllegalArgumentException("a correlated subquery is not supported")
-    else
-      convert(plain, outer.tables) match
-        case SqlResult.Value(result, _) => result
-        case SqlResult.Rows(_) =>
-          throw new IllegalArgumentException("a scalar subquery must be one aggregate")
-
-  /** An outer column that the inner query does not own. A join is that pattern too. */
-  private def correlated(plain: PlainSelect, outer: Frame): Boolean =
-    val from = plain.getFromItem
-    val joins = plain.getJoins
-    if from == null then false
-    else if joins != null && !joins.isEmpty then true
-    else
-      val name = tableName(from)
-      val inner = Frame(resolve(outer.tables, name), 0, Set(name), outer.tables)
-      val selected = itemsOf(plain).flatMap { item =>
-        val expression = item.getExpression
-        if expression == null then Nil else columnsIn(expression)
-      }
-      val columns = columnsIn(plain.getWhere) ++ columnsIn(plain.getHaving) ++ selected
-      columns.exists(column => owned(outer, column).isDefined && owned(inner, column).isEmpty)
-
-  /**
-   * Exists keeps each outer row whose key is in the inner rows. The inner key is one group, so a
-   * repeated match does not multiply the outer row.
-   */
-  private def existsFrame(exists: ExistsExpression, frame: Frame): Frame =
-    if exists.isNot then throw new IllegalArgumentException("not exists is not supported")
-    val right = exists.getRightExpression
-    if right == null then unsupported(exists)
-    val plain = unwrap(right) match
-      case select: ParenthesedSelect =>
-        val body = select.getPlainSelect
-        if body == null then unsupported(select) else body
-      case other => unsupported(other)
-    if plain.getDistinct != null then unsupported(plain.getDistinct)
-    val joins = plain.getJoins
-    if joins != null && !joins.isEmpty then unsupported(joins.get(0))
-    if plain.getGroupBy != null then unsupported(plain.getGroupBy)
-    if plain.getHaving != null then unsupported(plain.getHaving)
-    val ordering = plain.getOrderByElements
-    if ordering != null && !ordering.isEmpty then unsupported(ordering.get(0))
-    if plain.getLimit != null then unsupported(plain.getLimit)
-    val from = plain.getFromItem
-    if from == null then unsupported(plain)
-    val innerName = tableName(from)
-    val inner = Frame(resolve(frame.tables, innerName), 0, Set(innerName), frame.tables)
-    if itemsOf(plain).exists(item => aggregate(item).isDefined) then
-      throw new IllegalArgumentException("exists does not aggregate")
-    val where = plain.getWhere
-    if where == null then throw new IllegalArgumentException("exists needs one outer column")
-    val (links, local) =
-      conjuncts(where).foldLeft((Vector.empty[(Int, Int)], Vector.empty[Expression])) {
-        case ((found, rest), part) =>
-          equiLink(part, frame, inner) match
-            case Some(pair) => (found :+ pair, rest)
-            case None =>
-              if mentionsOuter(part, frame) then
-                throw new IllegalArgumentException("exists needs one outer column")
-              else (found, rest :+ part)
-      }
-    val (outerKey, innerKey) = links match
-      case Vector((outerOrdinal, innerOrdinal)) => (outerOrdinal, innerOrdinal)
-      case _ => throw new IllegalArgumentException("exists needs one outer column")
-    if !joinKey(kindAt(frame, outerKey)) || !joinKey(kindAt(inner, innerKey)) then
-      throw new IllegalArgumentException("a join key must be an int or a long")
-    val filtered = local.foldLeft(inner)((current, part) => predicate(part, current))
-    val keyName = schema(inner).lift(innerKey).map(_.name).getOrElse("k")
-    val built = filtered.rows
-      .groupColumns(innerKey, innerKey)
-      .projectColumns(Vector((0, keyName)))
-    frame.copy(rows = frame.rows.joinColumns(built, outerKey, 0))
-
-  private[sql] def conjuncts(expr: Expression): List[Expression] = unwrap(expr) match
-    case and: AndExpression =>
-      conjuncts(and.getLeftExpression) ++ conjuncts(and.getRightExpression)
-    case other => List(other)
-
-  /** Outer ordinal, then inner ordinal, when the equality is the exists key. */
-  private[sql] def equiLink(expr: Expression, outer: Frame, inner: Frame): Option[(Int, Int)] =
-    unwrap(expr) match
-      case eq: EqualsTo =>
-        (unwrap(eq.getLeftExpression), unwrap(eq.getRightExpression)) match
-          case (left: Column, right: Column) => linkColumns(left, right, outer, inner)
-          case _ => None
-      case _ => None
-
-  private def linkColumns(
-      left: Column,
-      right: Column,
-      outer: Frame,
-      inner: Frame,
-  ): Option[(Int, Int)] =
-    val leftOuter = owned(outer, left)
-    val rightOuter = owned(outer, right)
-    val leftInner = owned(inner, left)
-    val rightInner = owned(inner, right)
-    (leftOuter, rightInner, rightOuter, leftInner) match
-      case (Some(outerKey), Some(innerKey), None, None) => Some((outerKey, innerKey))
-      case (None, None, Some(outerKey), Some(innerKey)) => Some((outerKey, innerKey))
-      case _ =>
-        val shared = (leftOuter.isDefined && leftInner.isDefined) ||
-          (rightOuter.isDefined && rightInner.isDefined)
-        if shared then
-          val name = Option(left.getColumnName).getOrElse(right.getColumnName)
-          throw new IllegalArgumentException(s"column $name is on both sides of the exists")
-        else None
-
-  private[sql] def mentionsOuter(expr: Expression, outer: Frame): Boolean =
-    columnsIn(expr).exists(column => owned(outer, column).isDefined)
-
-  private def columnsIn(expr: Expression): List[Column] =
-    if expr == null then Nil
-    else
-      unwrap(expr) match
-        case column: Column => List(column)
-        case function: Function => arguments(function).flatMap(columnsIn)
-        case casted: CastExpression => columnsIn(casted.getLeftExpression)
-        case extract: ExtractExpression => columnsIn(extract.getExpression)
-        case signed: SignedExpression => columnsIn(signed.getExpression)
-        case choice: CaseExpression =>
-          val clauses = choice.getWhenClauses
-          columnsIn(choice.getSwitchExpression) ++ columnsIn(choice.getElseExpression) ++
-            (if clauses == null then Nil else clauses.asScala.toList.flatMap(columnsIn))
-        case when: WhenClause =>
-          columnsIn(when.getWhenExpression) ++ columnsIn(when.getThenExpression)
-        case between: Between =>
-          columnsIn(between.getLeftExpression) ++
-            columnsIn(between.getBetweenExpressionStart) ++
-            columnsIn(between.getBetweenExpressionEnd)
-        case included: InExpression =>
-          columnsIn(included.getLeftExpression) ++ columnsIn(included.getRightExpression)
-        case binary: BinaryExpression =>
-          columnsIn(binary.getLeftExpression) ++ columnsIn(binary.getRightExpression)
-        case not: NotExpression => columnsIn(not.getExpression)
-        case _ => Nil
-
-  private def owned(frame: Frame, column: Column): Option[Int] =
-    val name = column.getColumnName
-    if name == null then None
-    else
-      val table = column.getTable
-      val qualifier = if table == null then null else table.getName
-      if qualifier != null && !frame.names.exists(known => known.equalsIgnoreCase(qualifier)) then
-        None
-      else
-        val found = schema(frame).indexWhere(field => field.name.equalsIgnoreCase(name))
-        if found < 0 then None else Some(found)
-
-  /** A constant on the left is the same compare with the column on the left. */
-  private def reflect(op: CompareOp): CompareOp = op match
-    case CompareOp.Gt => CompareOp.Lt
-    case CompareOp.Ge => CompareOp.Le
-    case CompareOp.Lt => CompareOp.Gt
-    case CompareOp.Le => CompareOp.Ge
-    case CompareOp.Eq => CompareOp.Eq
-    case CompareOp.Ne => CompareOp.Ne
-    case CompareOp.Like | CompareOp.Unlike =>
-      throw new IllegalArgumentException("a pattern is not ordered")
-
-  private def boolExpr(expr: Expression, frame: Frame): (Frame, Int) = unwrap(expr) match
-    case and: AndExpression =>
-      val (leftFrame, left) = boolExpr(and.getLeftExpression, frame)
-      val (rightFrame, right) = boolExpr(and.getRightExpression, leftFrame)
-      rightFrame.bind(ColumnExpr.And(left, right))
-    case or: OrExpression =>
-      val (leftFrame, left) = boolExpr(or.getLeftExpression, frame)
-      val (rightFrame, right) = boolExpr(or.getRightExpression, leftFrame)
-      rightFrame.bind(ColumnExpr.Or(left, right))
-    case not: NotExpression =>
-      val (inner, ordinal) = boolExpr(not.getExpression, frame)
-      inner.bind(ColumnExpr.Not(ordinal))
-    case eq: EqualsTo =>
-      compareBool(CompareOp.Eq, eq.getLeftExpression, eq.getRightExpression, frame)
-    case ne: NotEqualsTo =>
-      compareBool(CompareOp.Ne, ne.getLeftExpression, ne.getRightExpression, frame)
-    case gt: GreaterThan =>
-      compareBool(CompareOp.Gt, gt.getLeftExpression, gt.getRightExpression, frame)
-    case ge: GreaterThanEquals =>
-      compareBool(CompareOp.Ge, ge.getLeftExpression, ge.getRightExpression, frame)
-    case lt: MinorThan =>
-      compareBool(CompareOp.Lt, lt.getLeftExpression, lt.getRightExpression, frame)
-    case le: MinorThanEquals =>
-      compareBool(CompareOp.Le, le.getLeftExpression, le.getRightExpression, frame)
-    case other => unsupported(other)
-
-  private def compareBool(
-      op: CompareOp,
-      left: Expression,
-      right: Expression,
-      frame: Frame,
-  ): (Frame, Int) =
-    val (leftFrame, leftOrdinal) = side(left, frame)
-    val (rightFrame, rightOrdinal) = side(right, leftFrame)
-    rightFrame.bind(ColumnExpr.Compare(op, leftOrdinal, rightOrdinal))
-
-  private def side(expr: Expression, frame: Frame): (Frame, Int) = unwrap(expr) match
-    case column: Column => (frame, columnOrdinal(frame, column))
-    case value: LongValue => frame.bind(ColumnExpr.Lit(intLiteral(value.getValue)))
-    case value: DoubleValue =>
-      frame.bind(ColumnExpr.Lit(ColumnLiteral.Float64(value.getValue)))
-    case value: SignedExpression if value.getSign == '-' =>
-      value.getExpression match
-        case inner: LongValue => frame.bind(ColumnExpr.Lit(intLiteral(-inner.getValue)))
-        case other => unsupported(other)
-    case value: StringValue => unsupported(value)
-    case add: Addition => binary(add, frame, ColumnExpr.Add.apply)
-    case sub: Subtraction => binary(sub, frame, ColumnExpr.Sub.apply)
-    case mul: Multiplication => binary(mul, frame, ColumnExpr.Mul.apply)
-    case div: Division => binary(div, frame, ColumnExpr.Div.apply)
-    case extract: ExtractExpression => minuteOf(extract, frame)
-    case function: Function =>
-      if dateTrunc(function) then truncMinute(function, frame)
-      else if exactHost(function) then replaceHost(function, frame)
-      else lengthOf(function, frame)
-    case other => unsupported(other)
-
-  private def minuteOf(extract: ExtractExpression, frame: Frame): (Frame, Int) =
-    val name = extract.getName
-    if name == null || !name.equalsIgnoreCase("minute") then unsupported(extract)
-    val inner = extract.getExpression
-    if inner == null then unsupported(extract)
-    val (placed, ordinal) = side(inner, frame)
-    kindAt(placed, ordinal) match
-      case ColumnKind.Int64 => placed.bind(ColumnExpr.Minute(ordinal))
-      case other => throw new IllegalArgumentException(s"minute of $other is not supported")
-
-  private def dateTrunc(function: Function): Boolean =
-    val name = function.getName
-    name != null && name.equalsIgnoreCase("date_trunc")
-
-  private def truncMinute(function: Function, frame: Frame): (Frame, Int) =
-    if function.isDistinct || function.isUnique then unsupported(function)
-    val args = arguments(function)
-    if args.size != 2 then unsupported(function)
-    args.headOption match
-      case Some(text: StringValue) if text.getValue.equalsIgnoreCase("minute") => ()
-      case Some(other) => unsupported(other)
-      case None => unsupported(function)
-    val column = args.drop(1).headOption.getOrElse(unsupported(function))
-    val (placed, ordinal) = side(column, frame)
-    kindAt(placed, ordinal) match
-      case ColumnKind.Int64 => placed.bind(ColumnExpr.TruncMinute(ordinal))
-      case other => throw new IllegalArgumentException(s"minute of $other is not supported")
-
-  private def exactHost(function: Function): Boolean =
-    val name = function.getName
-    if name == null || !name.equalsIgnoreCase("regexp_replace") then false
-    else if function.isDistinct || function.isUnique then false
-    else
-      val args = arguments(function)
-      args.size == 3 &&
-      textIs(args.lift(1), HostText.pattern) &&
-      textIs(args.lift(2), HostText.replacement)
-
-  private def textIs(expr: Option[Expression], text: String): Boolean = expr match
-    case Some(value: StringValue) => value.getValue.equals(text)
-    case _ => false
-
-  private def replaceHost(function: Function, frame: Frame): (Frame, Int) =
-    val column = arguments(function).headOption.getOrElse(unsupported(function))
-    val (placed, ordinal) = side(column, frame)
-    kindAt(placed, ordinal) match
-      case ColumnKind.Utf8 => placed.bind(ColumnExpr.Host(ordinal))
-      case other => throw new IllegalArgumentException(s"replace of $other is not supported")
-
-  private def lengthOf(function: Function, frame: Frame): (Frame, Int) =
-    val name = function.getName
-    if function.isDistinct || function.isUnique || name == null || !name.equalsIgnoreCase("length")
-    then unsupported(function)
-    val args = arguments(function)
-    if args.size != 1 then unsupported(function)
-    val (placed, ordinal) = side(args.head, frame)
-    placed.bind(ColumnExpr.Len(ordinal))
-
-  private def binary(
-      expr: BinaryExpression,
-      frame: Frame,
-      op: (Int, Int) => ColumnExpr,
-  ): (Frame, Int) =
-    val (leftFrame, left) = side(expr.getLeftExpression, frame)
-    val (rightFrame, right) = side(expr.getRightExpression, leftFrame)
-    rightFrame.bind(op(left, right))
-
-  private def aggregate(item: SelectItem[?]): Option[Aggregate] =
+  private[sql] def aggregate(item: SelectItem[?]): Option[Aggregate] =
     unwrap(expressionOf(item)) match
-      case function: Function if dateTrunc(function) || exactHost(function) => None
+      case function: Function if SqlExpr.dateTrunc(function) || SqlExpr.exactHost(function) => None
       case function: Function =>
         if function.isDistinct then Some(distinctAggregate(function))
         else if function.isUnique then unsupported(function)
@@ -886,7 +345,7 @@ private object SqlConvert:
       else Aggregate.Of(name.toLowerCase, args.head)
     else unsupported(function)
 
-  private enum Aggregate:
+  private[sql] enum Aggregate:
     case Count
     case Of(name: String, expr: Expression)
     case Distinct(expr: Expression)
@@ -930,8 +389,9 @@ private object SqlConvert:
       case None =>
         val bare = unwrap(expression)
         val (bound, ordinal) = bare match
-          case extract: ExtractExpression => minuteOf(extract, frame)
-          case function: Function if dateTrunc(function) => truncMinute(function, frame)
+          case extract: ExtractExpression => SqlExpr.minuteOf(extract, frame)
+          case function: Function if SqlExpr.dateTrunc(function) =>
+            SqlExpr.truncMinute(function, frame)
           case _ =>
             if !referencesColumn(bare) then unsupported(bare)
             arithmeticKey(bare, frame)
@@ -961,10 +421,10 @@ private object SqlConvert:
       kindAt(frame, ordinal) match
         case ColumnKind.Int32 | ColumnKind.Int64 => (frame, ordinal)
         case other => throw new IllegalArgumentException(s"group key $other is not supported")
-    case value: LongValue => frame.bind(ColumnExpr.Lit(intLiteral(value.getValue)))
+    case value: LongValue => frame.bind(ColumnExpr.Lit(SqlExpr.intLiteral(value.getValue)))
     case value: SignedExpression if value.getSign == '-' =>
       value.getExpression match
-        case inner: LongValue => frame.bind(ColumnExpr.Lit(intLiteral(-inner.getValue)))
+        case inner: LongValue => frame.bind(ColumnExpr.Lit(SqlExpr.intLiteral(-inner.getValue)))
         case other => unsupported(other)
     case other => arithmeticKey(other, frame)
 
@@ -1009,7 +469,7 @@ private object SqlConvert:
         leftName != null && rightName != null && leftName.equalsIgnoreCase(rightName) &&
         leftInner != null && rightInner != null && sameExpression(leftInner, rightInner)
       case (leftFunction: Function, rightFunction: Function)
-          if dateTrunc(leftFunction) && dateTrunc(rightFunction) =>
+          if SqlExpr.dateTrunc(leftFunction) && SqlExpr.dateTrunc(rightFunction) =>
         sameTrunc(leftFunction, rightFunction)
       case _ => false
 
@@ -1033,46 +493,9 @@ private object SqlConvert:
     sameExpression(left.getLeftExpression, right.getLeftExpression) &&
       sameExpression(left.getRightExpression, right.getRightExpression)
 
-  private def plainColumn(expr: Expression, frame: Frame): Option[Int] = unwrap(expr) match
+  private[sql] def plainColumn(expr: Expression, frame: Frame): Option[Int] = unwrap(expr) match
     case column: Column => Some(columnOrdinal(frame, column))
     case _ => None
-
-  private def typedLiteral(expr: Expression, kind: ColumnKind): Option[ColumnLiteral] =
-    unwrap(expr) match
-      case value: LongValue => Some(literalFor(value.getValue, kind))
-      case value: SignedExpression if value.getSign == '-' =>
-        value.getExpression match
-          case inner: LongValue => Some(literalFor(-inner.getValue, kind))
-          case _ => None
-      case value: DoubleValue =>
-        kind match
-          case ColumnKind.Float64 => Some(ColumnLiteral.Float64(value.getValue))
-          case _ => None
-      case value: StringValue =>
-        kind match
-          case ColumnKind.Utf8 => Some(ColumnLiteral.Utf8(value.getValue))
-          case _ => None
-      case _ => None
-
-  private def literalFor(value: Long, kind: ColumnKind): ColumnLiteral = kind match
-    case ColumnKind.Int32 =>
-      if value < Int.MinValue || value > Int.MaxValue then
-        throw new IllegalArgumentException(s"$value does not fit an int column")
-      ColumnLiteral.Int32(value.toInt)
-    case ColumnKind.Int64 => ColumnLiteral.Int64(value)
-    case ColumnKind.Float64 => ColumnLiteral.Float64(value.toDouble)
-    case ColumnKind.Decimal(precision, scale) =>
-      if scale != 0 then
-        throw new IllegalArgumentException("a decimal literal with a scale is not supported")
-      DecimalRules.check(precision, scale)
-      if !DecimalRules.fits(value, precision) then
-        throw new IllegalArgumentException(s"$value does not fit decimal($precision, $scale)")
-      ColumnLiteral.Decimal(precision, scale, value)
-    case other => throw new IllegalArgumentException(s"$other is not supported")
-
-  private def intLiteral(value: Long): ColumnLiteral =
-    if value >= Int.MinValue && value <= Int.MaxValue then ColumnLiteral.Int32(value.toInt)
-    else ColumnLiteral.Int64(value)
 
   private[sql] def unwrap(expr: Expression): Expression = expr match
     case wrapped: Parenthesis =>
@@ -1139,7 +562,7 @@ private object SqlConvert:
       }
       .getOrElse(throw new IllegalArgumentException(s"table $name is not registered"))
 
-  private def unsupported(node: AnyRef): Nothing =
+  private[sql] def unsupported(node: AnyRef): Nothing =
     throw new IllegalArgumentException(s"${node.getClass.getSimpleName} is not supported")
 
   private[sql] final case class Frame(

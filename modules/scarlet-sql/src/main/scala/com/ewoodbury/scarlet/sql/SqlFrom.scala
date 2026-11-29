@@ -1,0 +1,299 @@
+package com.ewoodbury.scarlet.sql
+
+import scala.jdk.CollectionConverters.*
+
+import net.sf.jsqlparser.expression.*
+import net.sf.jsqlparser.expression.operators.conditional.AndExpression
+import net.sf.jsqlparser.expression.operators.relational.*
+import net.sf.jsqlparser.schema.Column
+import net.sf.jsqlparser.statement.select.*
+
+import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.core.*
+
+/**
+ * Left-deep equi-joins in the written order, plus exists.
+ *
+ * Each right key is dropped, so earlier columns keep their ordinals. A left outer join keeps an
+ * unmatched left row. Not exists names the node.
+ */
+private object SqlFrom:
+
+  private final case class Side(name: String, ordinals: Vector[Int])
+
+  private final case class Chain(frame: SqlConvert.Frame, sides: Vector[Side])
+
+  /** Left-deep equi-joins. Each right key is dropped. Earlier columns keep their ordinals. */
+  private[sql] def openFrom(
+      from: FromItem,
+      joins: java.util.List[Join],
+      tables: Map[String, DistCollection[WideRow]],
+  ): SqlConvert.Frame =
+    val leftName = SqlConvert.tableName(from)
+    val left = SqlConvert.resolve(tables, leftName)
+    val start = Chain(
+      SqlConvert.Frame(left, 0, Set(leftName), tables),
+      Vector(Side(leftName, fieldsOf(left).indices.toVector)),
+    )
+    val list = if joins == null then Nil else joins.asScala.toList
+    list.foldLeft(start)((chain, join) => link(chain, join, tables)).frame
+
+  private def link(
+      chain: Chain,
+      join: Join,
+      tables: Map[String, DistCollection[WideRow]],
+  ): Chain =
+    if join.isRight || join.isFull || join.isCross || join.isSemi || join.isNatural ||
+      join.isApply
+    then SqlConvert.unsupported(join)
+    val rightItem = join.getRightItem
+    if rightItem == null || join.getOnExpression == null then SqlConvert.unsupported(join)
+    val rightName = SqlConvert.tableName(rightItem)
+    if chain.sides.exists(side => side.name.equalsIgnoreCase(rightName)) then
+      throw new IllegalArgumentException(s"table $rightName is already joined")
+    val right = SqlConvert.resolve(tables, rightName)
+    val rightFields = fieldsOf(right)
+    val (leftKey, rightKey) = SqlConvert.unwrap(join.getOnExpression) match
+      case eq: EqualsTo => equiKeys(eq, chain, rightName, rightFields)
+      case other => SqlConvert.unsupported(other)
+    val leftFields = fieldsOf(chain.frame.rows)
+    val leftKind = leftFields(leftKey).kind
+    val rightKind = rightFields(rightKey).kind
+    if !joinKey(leftKind) || !joinKey(rightKind) then
+      throw new IllegalArgumentException("a join key must be an int or a long")
+    val outer = join.isLeft || join.isOuter
+    val joined =
+      if (outer) then chain.frame.rows.leftJoinColumns(right, leftKey, rightKey)
+      else chain.frame.rows.joinColumns(right, leftKey, rightKey)
+    val width = leftFields.size
+    val rightOrdinals = rightFields.indices
+      .foldLeft((width, Vector.empty[Int])) { (state, index) =>
+        val (cursor, found) = state
+        if index == rightKey then state else (cursor + 1, found :+ cursor)
+      }
+      ._2
+    Chain(
+      SqlConvert
+        .Frame(joined, chain.frame.next, chain.frame.names + rightName, chain.frame.tables),
+      chain.sides :+ Side(rightName, rightOrdinals),
+    )
+
+  private def equiKeys(
+      eq: EqualsTo,
+      chain: Chain,
+      rightName: String,
+      rightFields: Vector[ColumnField],
+  ): (Int, Int) =
+    val leftExpr = SqlConvert.unwrap(eq.getLeftExpression)
+    val rightExpr = SqlConvert.unwrap(eq.getRightExpression)
+    (leftExpr, rightExpr) match
+      case (leftColumn: Column, rightColumn: Column) =>
+        val leftPlace = locate(leftColumn, chain, rightName, rightFields)
+        val rightPlace = locate(rightColumn, chain, rightName, rightFields)
+        (leftPlace, rightPlace) match
+          case (Some((true, leftKey)), Some((false, rightKey))) => (leftKey, rightKey)
+          case (Some((false, rightKey)), Some((true, leftKey))) => (leftKey, rightKey)
+          case _ => SqlConvert.unsupported(eq)
+      case _ => SqlConvert.unsupported(eq)
+
+  /** True means the column is on the accumulated left input. */
+  private def locate(
+      column: Column,
+      chain: Chain,
+      rightName: String,
+      rightFields: Vector[ColumnField],
+  ): Option[(Boolean, Int)] =
+    val table = column.getTable
+    val qualified = table != null && table.getName != null && table.getName.nonEmpty
+    if qualified && table.getName.equalsIgnoreCase(rightName) then
+      Some((false, ordinalIn(rightFields, column)))
+    else if qualified then
+      chain.sides.find(side => side.name.equalsIgnoreCase(table.getName)) match
+        case Some(side) => Some((true, ordinalOn(chain, side, column)))
+        case None => SqlConvert.unsupported(column)
+    else
+      val name = column.getColumnName
+      if name == null then SqlConvert.unsupported(column)
+      else
+        val leftHits = chain.sides.flatMap { side =>
+          ordinalNamed(chain, side, name).map(ordinal => (true, ordinal))
+        }
+        val rightHit = rightFields.zipWithIndex.collectFirst {
+          case (field, ordinal) if field.name.equalsIgnoreCase(name) => (false, ordinal)
+        }
+        val hits = leftHits ++ rightHit.toList
+        hits match
+          case Vector((onLeft, ordinal)) => Some((onLeft, ordinal))
+          case more if more.size > 1 =>
+            throw new IllegalArgumentException(s"column $name is on both sides of the join")
+          case _ => throw new IllegalArgumentException(s"column $name is not in the table")
+
+  private def ordinalOn(chain: Chain, side: Side, column: Column): Int =
+    val name = column.getColumnName
+    if name == null then SqlConvert.unsupported(column)
+    else
+      ordinalNamed(chain, side, name).getOrElse(
+        throw new IllegalArgumentException(s"column $name is not in the table"),
+      )
+
+  private def ordinalNamed(chain: Chain, side: Side, name: String): Option[Int] =
+    val fields = fieldsOf(chain.frame.rows)
+    side.ordinals.find { ordinal =>
+      fields.lift(ordinal).exists(field => field.name.equalsIgnoreCase(name))
+    }
+
+  private def ordinalIn(fields: Vector[ColumnField], column: Column): Int =
+    val name = column.getColumnName
+    val found = fields.indexWhere(field => field.name.equalsIgnoreCase(name))
+    if found < 0 then throw new IllegalArgumentException(s"column $name is not in the table")
+    else found
+
+  private def fieldsOf(rows: DistCollection[WideRow]): Vector[ColumnField] =
+    WideFields
+      .known(rows.plan)
+      .getOrElse(
+        throw new IllegalArgumentException("the table has no wide schema"),
+      )
+
+  private[sql] def joinKey(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Int32 | ColumnKind.Int64 => true
+    case _ => false
+
+  /**
+   * Exists keeps each outer row whose key is in the inner rows. The inner key is one group, so a
+   * repeated match does not multiply the outer row.
+   */
+  private[sql] def existsFrame(
+      exists: ExistsExpression,
+      frame: SqlConvert.Frame,
+  ): SqlConvert.Frame =
+    if exists.isNot then throw new IllegalArgumentException("not exists is not supported")
+    val right = exists.getRightExpression
+    if right == null then SqlConvert.unsupported(exists)
+    val plain = SqlConvert.unwrap(right) match
+      case select: ParenthesedSelect =>
+        val body = select.getPlainSelect
+        if body == null then SqlConvert.unsupported(select) else body
+      case other => SqlConvert.unsupported(other)
+    if plain.getDistinct != null then SqlConvert.unsupported(plain.getDistinct)
+    val joins = plain.getJoins
+    if joins != null && !joins.isEmpty then SqlConvert.unsupported(joins.get(0))
+    if plain.getGroupBy != null then SqlConvert.unsupported(plain.getGroupBy)
+    if plain.getHaving != null then SqlConvert.unsupported(plain.getHaving)
+    val ordering = plain.getOrderByElements
+    if ordering != null && !ordering.isEmpty then SqlConvert.unsupported(ordering.get(0))
+    if plain.getLimit != null then SqlConvert.unsupported(plain.getLimit)
+    val from = plain.getFromItem
+    if from == null then SqlConvert.unsupported(plain)
+    val innerName = SqlConvert.tableName(from)
+    val inner = SqlConvert.Frame(
+      SqlConvert.resolve(frame.tables, innerName),
+      0,
+      Set(innerName),
+      frame.tables,
+    )
+    if SqlConvert.itemsOf(plain).exists(item => SqlConvert.aggregate(item).isDefined) then
+      throw new IllegalArgumentException("exists does not aggregate")
+    val where = plain.getWhere
+    if where == null then throw new IllegalArgumentException("exists needs one outer column")
+    val (links, local) =
+      conjuncts(where).foldLeft((Vector.empty[(Int, Int)], Vector.empty[Expression])) {
+        case ((found, rest), part) =>
+          equiLink(part, frame, inner) match
+            case Some(pair) => (found :+ pair, rest)
+            case None =>
+              if mentionsOuter(part, frame) then
+                throw new IllegalArgumentException("exists needs one outer column")
+              else (found, rest :+ part)
+      }
+    val (outerKey, innerKey) = links match
+      case Vector((outerOrdinal, innerOrdinal)) => (outerOrdinal, innerOrdinal)
+      case _ => throw new IllegalArgumentException("exists needs one outer column")
+    if !joinKey(SqlConvert.kindAt(frame, outerKey)) || !joinKey(SqlConvert.kindAt(inner, innerKey))
+    then throw new IllegalArgumentException("a join key must be an int or a long")
+    val filtered = local.foldLeft(inner)((current, part) => SqlPred.predicate(part, current))
+    val keyName = SqlConvert.schema(inner).lift(innerKey).map(_.name).getOrElse("k")
+    val built = filtered.rows
+      .groupColumns(innerKey, innerKey)
+      .projectColumns(Vector((0, keyName)))
+    frame.copy(rows = frame.rows.joinColumns(built, outerKey, 0))
+
+  private[sql] def conjuncts(expr: Expression): List[Expression] = SqlConvert.unwrap(expr) match
+    case and: AndExpression =>
+      conjuncts(and.getLeftExpression) ++ conjuncts(and.getRightExpression)
+    case other => List(other)
+
+  /** Outer ordinal, then inner ordinal, when the equality is the exists key. */
+  private[sql] def equiLink(
+      expr: Expression,
+      outer: SqlConvert.Frame,
+      inner: SqlConvert.Frame,
+  ): Option[(Int, Int)] =
+    SqlConvert.unwrap(expr) match
+      case eq: EqualsTo =>
+        (SqlConvert.unwrap(eq.getLeftExpression), SqlConvert.unwrap(eq.getRightExpression)) match
+          case (left: Column, right: Column) => linkColumns(left, right, outer, inner)
+          case _ => None
+      case _ => None
+
+  private def linkColumns(
+      left: Column,
+      right: Column,
+      outer: SqlConvert.Frame,
+      inner: SqlConvert.Frame,
+  ): Option[(Int, Int)] =
+    val leftOuter = owned(outer, left)
+    val rightOuter = owned(outer, right)
+    val leftInner = owned(inner, left)
+    val rightInner = owned(inner, right)
+    (leftOuter, rightInner, rightOuter, leftInner) match
+      case (Some(outerKey), Some(innerKey), None, None) => Some((outerKey, innerKey))
+      case (None, None, Some(outerKey), Some(innerKey)) => Some((outerKey, innerKey))
+      case _ =>
+        val shared = (leftOuter.isDefined && leftInner.isDefined) ||
+          (rightOuter.isDefined && rightInner.isDefined)
+        if shared then
+          val name = Option(left.getColumnName).getOrElse(right.getColumnName)
+          throw new IllegalArgumentException(s"column $name is on both sides of the exists")
+        else None
+
+  private[sql] def mentionsOuter(expr: Expression, outer: SqlConvert.Frame): Boolean =
+    columnsIn(expr).exists(column => owned(outer, column).isDefined)
+
+  private[sql] def columnsIn(expr: Expression): List[Column] =
+    if expr == null then Nil
+    else
+      SqlConvert.unwrap(expr) match
+        case column: Column => List(column)
+        case function: Function => SqlConvert.arguments(function).flatMap(columnsIn)
+        case casted: CastExpression => columnsIn(casted.getLeftExpression)
+        case extract: ExtractExpression => columnsIn(extract.getExpression)
+        case signed: SignedExpression => columnsIn(signed.getExpression)
+        case choice: CaseExpression =>
+          val clauses = choice.getWhenClauses
+          columnsIn(choice.getSwitchExpression) ++ columnsIn(choice.getElseExpression) ++
+            (if clauses == null then Nil else clauses.asScala.toList.flatMap(columnsIn))
+        case when: WhenClause =>
+          columnsIn(when.getWhenExpression) ++ columnsIn(when.getThenExpression)
+        case between: Between =>
+          columnsIn(between.getLeftExpression) ++
+            columnsIn(between.getBetweenExpressionStart) ++
+            columnsIn(between.getBetweenExpressionEnd)
+        case included: InExpression =>
+          columnsIn(included.getLeftExpression) ++ columnsIn(included.getRightExpression)
+        case binary: BinaryExpression =>
+          columnsIn(binary.getLeftExpression) ++ columnsIn(binary.getRightExpression)
+        case not: NotExpression => columnsIn(not.getExpression)
+        case _ => Nil
+
+  private[sql] def owned(frame: SqlConvert.Frame, column: Column): Option[Int] =
+    val name = column.getColumnName
+    if name == null then None
+    else
+      val table = column.getTable
+      val qualifier = if table == null then null else table.getName
+      if qualifier != null && !frame.names.exists(known => known.equalsIgnoreCase(qualifier)) then
+        None
+      else
+        val found = SqlConvert.schema(frame).indexWhere(field => field.name.equalsIgnoreCase(name))
+        if found < 0 then None else Some(found)
