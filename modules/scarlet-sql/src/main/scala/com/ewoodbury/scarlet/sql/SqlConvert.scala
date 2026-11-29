@@ -499,6 +499,12 @@ private object SqlConvert:
   private[sql] def columnOrdinal(frame: Frame, column: Column): Int =
     val name = column.getColumnName
     if name == null then unsupported(column)
+    else if frame.scopes.nonEmpty then
+      SqlFrom
+        .owned(frame, column)
+        .getOrElse(
+          throw new IllegalArgumentException(s"column $name is not in the table"),
+        )
     else
       val found = schema(frame).indexWhere(field => field.name.equalsIgnoreCase(name))
       if found < 0 then throw new IllegalArgumentException(s"column $name is not in the table")
@@ -519,11 +525,36 @@ private object SqlConvert:
         throw new IllegalArgumentException("the table has no wide schema"),
       )
 
-  private[sql] def tableName(from: FromItem): String = from match
+  /** The qualifier written in the query, and the registered table it reads. */
+  private[sql] final case class Relation(name: String, stored: String, aliased: Boolean)
+
+  private[sql] def relation(from: FromItem): Relation = from match
     case table: Table =>
-      val name = table.getName
-      if name == null || name.isEmpty then unsupported(table) else name
+      val stored = table.getName
+      if stored == null || stored.isEmpty then unsupported(table)
+      val alias = table.getAlias
+      val listed = if alias == null then null else alias.getAliasColumns
+      if listed != null && !listed.isEmpty then unsupported(alias)
+      val label = if alias == null then null else alias.getName
+      if label != null && label.nonEmpty && !label.equalsIgnoreCase(stored) then
+        Relation(label, stored, true)
+      else Relation(stored, stored, false)
     case other => unsupported(other)
+
+  /** One registered table. An alias becomes the only qualifier for that input. */
+  private[sql] def bind(
+      tables: Map[String, DistCollection[WideRow]],
+      from: FromItem,
+  ): Frame =
+    val found = relation(from)
+    val rows = resolve(tables, found.stored)
+    val ordinals =
+      WideFields
+        .known(rows.plan)
+        .map(_.indices.toVector)
+        .getOrElse(throw new IllegalArgumentException("the table has no wide schema"))
+    val scopes = if found.aliased then Vector((found.name, ordinals)) else Vector.empty
+    Frame(rows, 0, Set(found.name), tables, scopes)
 
   private[sql] def resolve(
       tables: Map[String, DistCollection[WideRow]],
@@ -548,6 +579,7 @@ private object SqlConvert:
       next: Int,
       names: Set[String],
       tables: Map[String, DistCollection[WideRow]],
+      scopes: Vector[(String, Vector[Int])] = Vector.empty,
   ):
     def bind(expr: ColumnExpr): (Frame, Int) =
       val updated = rows.compute(expr, s"e$next")

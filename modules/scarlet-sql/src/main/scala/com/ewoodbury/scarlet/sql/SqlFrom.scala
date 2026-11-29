@@ -20,11 +20,12 @@ import com.ewoodbury.scarlet.core.*
  * right row does not remove the left row. A left-side conjunct on an outer join names the join.
  * Not exists keeps that unmatched row. One extra inequality still emits each outer row once. A
  * qualifier that names the inner from stays inner when that same name is also outside. A comma
- * join takes one equality from the where clause and does not filter on it again.
+ * join takes one equality from the where clause and does not filter on it again. A table alias is
+ * that input's name. When one alias is present, each input keeps its own columns.
  */
 private object SqlFrom:
 
-  private final case class Side(name: String, ordinals: Vector[Int])
+  private final case class Side(name: String, ordinals: Vector[Int], aliased: Boolean)
 
   private final case class Chain(frame: SqlConvert.Frame, sides: Vector[Side])
 
@@ -40,7 +41,7 @@ private object SqlFrom:
 
   /**
    * The same joins. A comma join consumes one where-clause equality, and that equality is not
-   * applied again after its right key is dropped.
+   * applied again after its right key is dropped. An alias publishes each input's columns.
    */
   private[sql] def read(
       from: FromItem,
@@ -48,10 +49,10 @@ private object SqlFrom:
       tables: Map[String, DistCollection[WideRow]],
       where: Expression,
   ): Read =
-    val (leftName, left) = opened(from, tables)
+    val (leftName, left, leftAliased) = opened(from, tables)
     val start = Chain(
       SqlConvert.Frame(left, 0, Set(leftName), tables),
-      Vector(Side(leftName, fieldsOf(left).indices.toVector)),
+      Vector(Side(leftName, fieldsOf(left).indices.toVector, leftAliased)),
     )
     val list = if joins == null then Nil else joins.asScala.toList
     val pending = if where == null then Nil else conjuncts(where)
@@ -61,7 +62,11 @@ private object SqlFrom:
         step(current, join, tables, left)
       }
     val kept = if rest.size == pending.size then where else combine(rest)
-    Read(chain.frame, kept)
+    val frame =
+      if chain.sides.exists(_.aliased) then
+        chain.frame.copy(scopes = chain.sides.map(side => (side.name, side.ordinals)))
+      else chain.frame
+    Read(frame, kept)
 
   private def step(
       chain: Chain,
@@ -90,12 +95,12 @@ private object SqlFrom:
       tables: Map[String, DistCollection[WideRow]],
   ): Chain =
     val rightItem = join.getRightItem
-    val (rightName, right) = opened(rightItem, tables)
+    val (rightName, right, rightAliased) = opened(rightItem, tables)
     if chain.sides.exists(side => side.name.equalsIgnoreCase(rightName)) then
       throw new IllegalArgumentException(s"table $rightName is already joined")
     val rightFields = fieldsOf(right)
     val (equation, filters) = splitOn(join)
-    linkOn(chain, join, rightName, right, rightFields, equation, filters)
+    linkOn(chain, join, rightName, right, rightAliased, rightFields, equation, filters)
 
   /** One where-clause equality becomes the inner join. The right key is still dropped. */
   private def comma(
@@ -105,7 +110,7 @@ private object SqlFrom:
       rightItem: FromItem,
       rest: List[Expression],
   ): (Chain, List[Expression]) =
-    val (rightName, right) = opened(rightItem, tables)
+    val (rightName, right, rightAliased) = opened(rightItem, tables)
     if chain.sides.exists(side => side.name.equalsIgnoreCase(rightName)) then
       throw new IllegalArgumentException(s"table $rightName is already joined")
     val rightFields = fieldsOf(right)
@@ -113,13 +118,17 @@ private object SqlFrom:
     if found < 0 then SqlConvert.unsupported(join)
     val equation = rest.lift(found).flatMap(equationOf).getOrElse(SqlConvert.unsupported(join))
     val kept = rest.patch(found, Nil, 1)
-    (linkOn(chain, join, rightName, right, rightFields, equation, Nil), kept)
+    (
+      linkOn(chain, join, rightName, right, rightAliased, rightFields, equation, Nil),
+      kept,
+    )
 
   private def linkOn(
       chain: Chain,
       join: Join,
       rightName: String,
       right: DistCollection[WideRow],
+      rightAliased: Boolean,
       rightFields: Vector[ColumnField],
       equation: EqualsTo,
       filters: List[Expression],
@@ -149,18 +158,20 @@ private object SqlFrom:
         leftFrame.names + rightName,
         leftFrame.tables,
       ),
-      chain.sides :+ Side(rightName, rightOrdinals),
+      chain.sides :+ Side(rightName, rightOrdinals, rightAliased),
     )
 
-  /** A table name, or a parenthesized select under its alias. */
+  /** A table name, a table alias, or a parenthesized select under its alias. */
   private def opened(
       item: FromItem,
       tables: Map[String, DistCollection[WideRow]],
-  ): (String, DistCollection[WideRow]) = item match
-    case derived: ParenthesedSelect => SqlDerived.open(derived, tables)
+  ): (String, DistCollection[WideRow], Boolean) = item match
+    case derived: ParenthesedSelect =>
+      val (name, rows) = SqlDerived.open(derived, tables)
+      (name, rows, false)
     case _ =>
-      val name = SqlConvert.tableName(item)
-      (name, SqlConvert.resolve(tables, name))
+      val found = SqlConvert.relation(item)
+      (found.name, SqlConvert.resolve(tables, found.stored), found.aliased)
 
   /** One equality is the join key. Every other conjunct has to name one side. */
   private def splitOn(join: Join): (EqualsTo, List[Expression]) =
@@ -342,13 +353,7 @@ private object SqlFrom:
     if plain.getLimit != null then SqlConvert.unsupported(plain.getLimit)
     val from = plain.getFromItem
     if from == null then SqlConvert.unsupported(plain)
-    val innerName = SqlConvert.tableName(from)
-    val inner = SqlConvert.Frame(
-      SqlConvert.resolve(frame.tables, innerName),
-      0,
-      Set(innerName),
-      frame.tables,
-    )
+    val inner = SqlConvert.bind(frame.tables, from)
     if SqlConvert.itemsOf(plain).exists(item => SqlConvert.aggregate(item).isDefined) then
       throw new IllegalArgumentException("exists does not aggregate")
     val where = plain.getWhere
@@ -555,6 +560,7 @@ private object SqlFrom:
   private[sql] def owned(frame: SqlConvert.Frame, column: Column): Option[Int] =
     val name = column.getColumnName
     if name == null then None
+    else if frame.scopes.nonEmpty then scoped(frame, column, name)
     else
       val table = column.getTable
       val qualifier = if table == null then null else table.getName
@@ -563,3 +569,27 @@ private object SqlFrom:
       else
         val found = SqlConvert.schema(frame).indexWhere(field => field.name.equalsIgnoreCase(name))
         if found < 0 then None else Some(found)
+
+  /** One alias makes each input's columns distinct. An unqualified tie names the join. */
+  private def scoped(
+      frame: SqlConvert.Frame,
+      column: Column,
+      name: String,
+  ): Option[Int] =
+    val fields = SqlConvert.schema(frame)
+    def at(ordinals: Vector[Int]): Option[Int] =
+      ordinals.find { ordinal =>
+        fields.lift(ordinal).exists(field => field.name.equalsIgnoreCase(name))
+      }
+    qualifierOf(column) match
+      case Some(qualifier) =>
+        frame.scopes.find((side, _) => side.equalsIgnoreCase(qualifier)) match
+          case Some((_, ordinals)) => at(ordinals)
+          case None => None
+      case None =>
+        val hits = frame.scopes.flatMap((_, ordinals) => at(ordinals))
+        hits match
+          case Vector(one) => Some(one)
+          case more if more.size > 1 =>
+            throw new IllegalArgumentException(s"column $name is on both sides of the join")
+          case _ => None

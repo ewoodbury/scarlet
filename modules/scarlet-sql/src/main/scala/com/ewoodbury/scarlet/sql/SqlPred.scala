@@ -172,9 +172,7 @@ private object SqlPred:
     if from == null then false
     else if joins != null && !joins.isEmpty then true
     else
-      val name = SqlConvert.tableName(from)
-      val inner =
-        SqlConvert.Frame(SqlConvert.resolve(outer.tables, name), 0, Set(name), outer.tables)
+      val inner = SqlConvert.bind(outer.tables, from)
       val selected = SqlConvert.itemsOf(plain).flatMap { item =>
         val expression = item.getExpression
         if expression == null then Nil else SqlFrom.columnsIn(expression)
