@@ -9,7 +9,7 @@ import com.ewoodbury.scarlet.core.*
 
 /**
  * Global sort of one int, long, or string column, then an optional second of those kinds. A null
- * number orders as zero and stays. A null string orders as empty and stays.
+ * orders after every present value, in both directions, and stays null.
  */
 class TestWideSort extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -32,23 +32,45 @@ class TestWideSort extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     ScarletConf.set(originalConf)
     ()
 
-  "a null key" should "order as zero and stay null" in {
+  "a null key" should "order after every present value and stay null" in {
     val planned = numbers.sortColumn(0, descending = false)
     ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideSort(Scan)")
     both(planned) shouldBe List(
       Vector(Cell.Int32(-1), Cell.Int32(2)),
-      Vector(Cell.Null, Cell.Int32(0)),
       Vector(Cell.Int32(0), Cell.Int32(3)),
       Vector(Cell.Int32(2), Cell.Int32(1)),
+      Vector(Cell.Null, Cell.Int32(0)),
     )
   }
 
-  "a descending null key" should "keep the earlier tie" in {
+  "a descending null key" should "keep nulls last" in {
     both(numbers.sortColumn(0, descending = true)) shouldBe List(
       Vector(Cell.Int32(2), Cell.Int32(1)),
-      Vector(Cell.Null, Cell.Int32(0)),
       Vector(Cell.Int32(0), Cell.Int32(3)),
       Vector(Cell.Int32(-1), Cell.Int32(2)),
+      Vector(Cell.Null, Cell.Int32(0)),
+    )
+  }
+
+  "two null keys" should "keep input order after the present values" in {
+    val rows = DistCollection.ofColumns(
+      Vector(
+        WideInput.nullableInts("n", Array(1, -1, 2, 2), Array(false, true, false, true)),
+        WideInput.ints("id", Array(0, 1, 2, 3)),
+      ),
+      1,
+    )
+    both(rows.sortColumn(0, descending = false)) shouldBe List(
+      Vector(Cell.Int32(-1), Cell.Int32(1)),
+      Vector(Cell.Int32(2), Cell.Int32(3)),
+      Vector(Cell.Null, Cell.Int32(0)),
+      Vector(Cell.Null, Cell.Int32(2)),
+    )
+    both(rows.sortColumn(0, descending = true)) shouldBe List(
+      Vector(Cell.Int32(2), Cell.Int32(3)),
+      Vector(Cell.Int32(-1), Cell.Int32(1)),
+      Vector(Cell.Null, Cell.Int32(0)),
+      Vector(Cell.Null, Cell.Int32(2)),
     )
   }
 
@@ -106,23 +128,26 @@ class TestWideSort extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     )
   }
 
-  "a null string beside an empty string" should "tie on empty and keep the cell" in {
-    val planned = DistCollection
-      .ofColumns(
-        Vector(
-          WideInput.nullableStrings("s", Array("", "a", "b"), Array(true, false, true)),
-        ),
-        1,
-      )
-      .sortColumn(0, descending = false)
-    both(planned) shouldBe List(
+  "a null string beside an empty string" should "follow the empty string" in {
+    val rows = DistCollection.ofColumns(
+      Vector(
+        WideInput.nullableStrings("s", Array("", "a", "b"), Array(true, false, true)),
+      ),
+      1,
+    )
+    both(rows.sortColumn(0, descending = false)) shouldBe List(
+      Vector(Cell.Utf8("")),
+      Vector(Cell.Utf8("b")),
+      Vector(Cell.Null),
+    )
+    both(rows.sortColumn(0, descending = true)) shouldBe List(
+      Vector(Cell.Utf8("b")),
       Vector(Cell.Utf8("")),
       Vector(Cell.Null),
-      Vector(Cell.Utf8("b")),
     )
   }
 
-  "a null string" should "order as empty and stay null" in {
+  "a null string" should "order after the present strings and stay null" in {
     val planned = DistCollection
       .ofColumns(
         Vector(
@@ -132,9 +157,9 @@ class TestWideSort extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       )
       .sortColumn(0, descending = false)
     both(planned) shouldBe List(
-      Vector(Cell.Null),
       Vector(Cell.Utf8("b")),
       Vector(Cell.Utf8("c")),
+      Vector(Cell.Null),
     )
   }
 
@@ -193,7 +218,7 @@ class TestWideSort extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     )
   }
 
-  "a null time and a null phrase" should "order as zero and empty and stay" in {
+  "a null time and a null phrase" should "order after the present keys and stay" in {
     val planned = DistCollection
       .ofColumns(
         Vector(
@@ -205,8 +230,70 @@ class TestWideSort extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       .sortColumn(0, descending = false, Some(1))
     both(planned) shouldBe List(
       Vector(Cell.Int64(0L), Cell.Null),
-      Vector(Cell.Null, Cell.Utf8("b")),
       Vector(Cell.Int64(1L), Cell.Utf8("a")),
+      Vector(Cell.Null, Cell.Utf8("b")),
+    )
+  }
+
+  "a descending second key" should "keep a null last" in {
+    val source = DistCollection.ofColumns(
+      Vector(
+        WideInput.ints("n", Array(1, 1, 1, 0)),
+        WideInput.nullableStrings("s", Array("a", "", "b", "a"), Array(false, true, true, true)),
+      ),
+      1,
+    )
+    val planned = DistCollection(Plan.WideSortOp(source.plan, Vector((0, false), (1, true))))
+    ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideSort(Scan)")
+    both(planned) shouldBe List(
+      Vector(Cell.Int32(0), Cell.Utf8("a")),
+      Vector(Cell.Int32(1), Cell.Utf8("b")),
+      Vector(Cell.Int32(1), Cell.Utf8("")),
+      Vector(Cell.Int32(1), Cell.Null),
+    )
+  }
+
+  "a null double" should "follow every present value" in {
+    val source = DistCollection.ofColumns(
+      Vector(
+        WideInput.nullableDoubles("x", Array(0.0, -1.0, 0.0), Array(false, true, true)),
+      ),
+      1,
+    )
+    val ascending = DistCollection(Plan.WideSortOp(source.plan, Vector((0, false))))
+    ColumnarPlanner.lower(ascending.plan).map(_.shape) shouldBe Some("WideSort(Scan)")
+    both(ascending) shouldBe List(
+      Vector(Cell.Float64(-1.0)),
+      Vector(Cell.Float64(0.0)),
+      Vector(Cell.Null),
+    )
+    val descending = DistCollection(Plan.WideSortOp(source.plan, Vector((0, true))))
+    both(descending) shouldBe List(
+      Vector(Cell.Float64(0.0)),
+      Vector(Cell.Float64(-1.0)),
+      Vector(Cell.Null),
+    )
+  }
+
+  "a null decimal" should "follow every present value on the row sort" in {
+    val source = DistCollection.ofColumns(
+      Vector(
+        WideInput.nullableDecimals("v", 4, 2, Array(0L, -100L, 0L), Array(false, true, true)),
+      ),
+      1,
+    )
+    val ascending = DistCollection(Plan.WideSortOp(source.plan, Vector((0, false))))
+    ColumnarPlanner.lower(ascending.plan).map(_.shape).getOrElse("none") shouldBe "none"
+    both(ascending) shouldBe List(
+      Vector(Cell.Decimal(4, 2, -100L)),
+      Vector(Cell.Decimal(4, 2, 0L)),
+      Vector(Cell.Null),
+    )
+    val descending = DistCollection(Plan.WideSortOp(source.plan, Vector((0, true))))
+    both(descending) shouldBe List(
+      Vector(Cell.Decimal(4, 2, 0L)),
+      Vector(Cell.Decimal(4, 2, -100L)),
+      Vector(Cell.Null),
     )
   }
 

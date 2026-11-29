@@ -1068,9 +1068,9 @@ enum PhysicalOp:
 
   /**
    * Global sort of an int, long, double, or string, then an optional second of those kinds. A null
-   * number orders as zero. A null string orders as empty. The row stays. The second key may
-   * descend. The last key keeps input order. Output kind is the child's kind. The result is one
-   * partition. There is no spill.
+   * orders after every present value. Descending flips the present values and still puts nulls
+   * last. The row stays. The second key may descend. The last key keeps input order. Output kind
+   * is the child's kind. The result is one partition. There is no spill.
    */
   case WideSort(
       child: PhysicalOp,
