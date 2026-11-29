@@ -650,8 +650,10 @@ object PublishedWalk:
   private def tpch: Vector[Entry] = Vector(
     ordered(
       "t1",
-      "TpchSlice query 1. returnflag and linestatus, and avg(quantity). The extended price, discount, and tax sums stay out. The old rows were A count 2 sum 8, and R count 1 sum 1.",
-      """select returnflag, linestatus, count(*), sum(quantity), avg(quantity) from lineitem
+      "TpchSlice query 1. returnflag and linestatus. count, sum(quantity), avg(quantity), sum(price), sum(price * (1 - discount)), sum(price * (1 - discount) * (1 + tax)), and avg(price). Price, discount, and tax are longs. Discount is 0 on the kept rows, so the price sums match. The row past the 90-day cutoff stays out. The old rows were A/F count 2 sum 8 avg 4.0, and R/O count 1 sum 1 avg 1.0. The new cells are A/F sum price 40, sum disc 40, sum charge 50, avg price 20.0, and R/O sum price 4, sum disc 4, sum charge 8, avg price 4.0.",
+      """select returnflag, linestatus, count(*), sum(quantity), avg(quantity),
+        |sum(price), sum(price * (1 - discount)),
+        |sum(price * (1 - discount) * (1 + tax)), avg(price) from lineitem
         |where shipdate <= date '1998-12-01' - interval '90' day
         |group by returnflag, linestatus order by returnflag, linestatus""".stripMargin,
     )(
@@ -662,12 +664,35 @@ object PublishedWalk:
           strings("returnflag", "A", "A", "R", "A"),
           strings("linestatus", "F", "F", "O", "F"),
           ints("quantity", 3, 5, 1, 9),
+          longs("price", 10L, 30L, 4L, 100L),
+          longs("discount", 0L, 0L, 0L, 5L),
+          longs("tax", 1L, 0L, 1L, 9L),
           ints("shipdate", cutoff, cutoff - 1, cutoff, cutoff + 1),
         )
       },
       Vector(
-        line(Cell.Utf8("A"), Cell.Utf8("F"), Cell.Int64(2L), Cell.Int64(8L), Cell.Float64(4.0)),
-        line(Cell.Utf8("R"), Cell.Utf8("O"), Cell.Int64(1L), Cell.Int64(1L), Cell.Float64(1.0)),
+        line(
+          Cell.Utf8("A"),
+          Cell.Utf8("F"),
+          Cell.Int64(2L),
+          Cell.Int64(8L),
+          Cell.Float64(4.0),
+          Cell.Int64(40L),
+          Cell.Int64(40L),
+          Cell.Int64(50L),
+          Cell.Float64(20.0),
+        ),
+        line(
+          Cell.Utf8("R"),
+          Cell.Utf8("O"),
+          Cell.Int64(1L),
+          Cell.Int64(1L),
+          Cell.Float64(1.0),
+          Cell.Int64(4L),
+          Cell.Int64(4L),
+          Cell.Int64(8L),
+          Cell.Float64(4.0),
+        ),
       ),
     ),
     value(
@@ -684,7 +709,7 @@ object PublishedWalk:
     ),
     ordered(
       "t3",
-      "TpchSlice query 3. orderkey, orderdate, and shippriority. shipdate is after 1995-03-15. sum of price * (1 - discount), ordered by that sum. Limit 10 stays out. The old row was orderkey 10, count 1, sum 5.",
+      "TpchSlice query 3. orderkey, orderdate, and shippriority. shipdate is after 1995-03-15. sum of price * (1 - discount), ordered by that sum descending, then orders.orderdate, limit 10. The sums differ, so the date does not change the order. The old rows were order 13 count 2 sum 6, then order 10 count 1 sum 5.",
       """select orders.orderkey, orders.orderdate, orders.shippriority, count(*),
         |sum(lineitem.price * (1 - lineitem.discount)) from customer
         |join orders on customer.custkey = orders.custkey
@@ -692,7 +717,8 @@ object PublishedWalk:
         |where customer.segment = 'BUILDING' and orders.orderdate < date '1995-03-15'
         |and lineitem.shipdate > date '1995-03-15'
         |group by orders.orderkey, orders.orderdate, orders.shippriority
-        |order by sum(lineitem.price * (1 - lineitem.discount)) desc""".stripMargin,
+        |order by sum(lineitem.price * (1 - lineitem.discount)) desc, orders.orderdate
+        |limit 10""".stripMargin,
     )(
       {
         val before = day("1995-03-14")
