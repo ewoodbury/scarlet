@@ -74,8 +74,7 @@ private[sql] object SqlSubquery:
     plain
 
   private def open(plain: PlainSelect, frame: SqlConvert.Frame): SqlConvert.Frame =
-    val name = SqlConvert.tableName(plain.getFromItem)
-    SqlConvert.Frame(SqlConvert.resolve(frame.tables, name), 0, Set(name), frame.tables)
+    SqlConvert.bind(frame.tables, plain.getFromItem)
 
   private def itemsNested(plain: PlainSelect): Boolean =
     SqlConvert.itemsOf(plain).exists { item =>
