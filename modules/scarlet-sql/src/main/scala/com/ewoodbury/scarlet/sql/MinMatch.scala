@@ -20,9 +20,10 @@ import com.ewoodbury.scarlet.core.*
  * A correlated sum, min, max, or average joined back and compared.
  *
  * The inner rows share one outer key. The inner from may join, and a qualifier that names one of
- * those tables stays inner. Local filters run first. Average divides the grouped sum by the
- * grouped count, so a null measure is counted and a null sum does not match. A coefficient is a
- * numeric literal multiplied by that aggregate. Any other correlated shape stays out.
+ * those tables stays inner. A comma join keeps every where conjunct that is not its equality.
+ * Local filters run first. Average divides the grouped sum by the grouped count, so a null measure
+ * is counted and a null sum does not match. A coefficient is a numeric literal multiplied by that
+ * aggregate. Any other correlated shape stays out.
  */
 private object MinMatch:
 
@@ -36,8 +37,9 @@ private object MinMatch:
       argument(plain).flatMap { (function, coefficient) =>
         aggregateName(function).flatMap { name =>
           measureOf(function).flatMap { measure =>
-            opened(plain, frame).flatMap { inner =>
-              linked(plain.getWhere, frame, inner).flatMap { (outerKey, innerKey, local) =>
+            opened(plain, frame).flatMap { read =>
+              val inner = read.frame
+              linked(read.where, frame, inner).flatMap { (outerKey, innerKey, local) =>
                 ordinal(measure, inner).flatMap { measureOrdinal =>
                   if ready(
                       frame,
@@ -130,10 +132,10 @@ private object MinMatch:
       case List(arg) => Some(arg)
       case _ => None
 
-  private def opened(plain: PlainSelect, frame: SqlConvert.Frame): Option[SqlConvert.Frame] =
+  private def opened(plain: PlainSelect, frame: SqlConvert.Frame): Option[SqlFrom.Read] =
     val from = plain.getFromItem
     if from == null then None
-    else Some(SqlFrom.openFrom(from, plain.getJoins, frame.tables))
+    else Some(SqlFrom.read(from, plain.getJoins, frame.tables, plain.getWhere))
 
   private def linked(
       where: Expression,

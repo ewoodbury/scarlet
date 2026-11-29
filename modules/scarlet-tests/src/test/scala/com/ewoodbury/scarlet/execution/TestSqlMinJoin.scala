@@ -37,6 +37,14 @@ class TestSqlMinJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     )
   }
 
+  "a comma join inside the min" should "keep the same european costs" in {
+    run(commaSql) shouldBe List(
+      Vector(Cell.Int32(1), Cell.Int32(4)),
+      Vector(Cell.Int32(1), Cell.Int32(4)),
+      Vector(Cell.Int32(2), Cell.Int32(7)),
+    )
+  }
+
   "a second outer column" should "stay unsupported" in {
     val failed = the[IllegalArgumentException] thrownBy {
       val _ = Sql.run(extraSql, tables)
@@ -55,6 +63,21 @@ class TestSqlMinJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       |  from partsupp
       |  join region on partsupp.regionkey = region.regionkey
       |  where partsupp.partkey = part.partkey
+      |  and region.name = 'EU'
+      |)
+      |order by part.partkey, partsupp.cost""".stripMargin
+
+  private def commaSql: String =
+    """select part.partkey, partsupp.cost
+      |from part
+      |join partsupp on part.partkey = partsupp.partkey
+      |join region on partsupp.regionkey = region.regionkey
+      |where region.name = 'EU'
+      |and partsupp.cost = (
+      |  select min(partsupp.cost)
+      |  from partsupp, region
+      |  where partsupp.partkey = part.partkey
+      |  and partsupp.regionkey = region.regionkey
       |  and region.name = 'EU'
       |)
       |order by part.partkey, partsupp.cost""".stripMargin
