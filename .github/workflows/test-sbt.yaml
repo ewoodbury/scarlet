@@ -16,10 +16,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up JDK
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           java-version: '21'
           distribution: 'temurin'
@@ -30,7 +30,7 @@ jobs:
       # Dependencies only. These keys are stable across source changes, so the restore always hits
       # and a run never downloads the world.
       - name: Cache coursier and sbt
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cache/coursier
@@ -42,7 +42,7 @@ jobs:
       # Compilation output, so a run recompiles only what changed. The key follows the build
       # definition rather than every source edit, so the base layer is reused and zinc does the rest.
       - name: Cache compiled classes
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             **/target
