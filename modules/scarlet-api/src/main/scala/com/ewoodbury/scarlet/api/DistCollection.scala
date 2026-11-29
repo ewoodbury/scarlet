@@ -27,7 +27,7 @@ final case class DistCollection[A](plan: Plan[A]):
    * safe because every caller provides that evidence.
    */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-  private def kvPlan[K, V](using ev: A =:= (K, V)): Plan[(K, V)] =
+  private def kvPlan[K, V](using A =:= (K, V)): Plan[(K, V)] =
     this.plan.asInstanceOf[Plan[(K, V)]]
 
   /**
@@ -35,7 +35,7 @@ final case class DistCollection[A](plan: Plan[A]):
    * applied substitutionally. The cast is safe because every caller provides that evidence.
    */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-  private def widePlan(using ev: A =:= WideRow): Plan[WideRow] =
+  private def widePlan(using A =:= WideRow): Plan[WideRow] =
     this.plan.asInstanceOf[Plan[WideRow]]
 
   // --- Basic Transformations ---
