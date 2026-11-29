@@ -19,9 +19,10 @@ import com.ewoodbury.scarlet.core.*
 /**
  * A correlated sum, min, max, or average joined back and compared.
  *
- * The inner rows share one outer key. Local filters run first. Average divides the grouped sum by
- * the grouped count, so a null measure is counted and a null sum does not match. A coefficient is
- * a numeric literal multiplied by that aggregate. Any other correlated shape stays out.
+ * The inner rows share one outer key. The inner from may join, and a qualifier that names one of
+ * those tables stays inner. Local filters run first. Average divides the grouped sum by the
+ * grouped count, so a null measure is counted and a null sum does not match. A coefficient is a
+ * numeric literal multiplied by that aggregate. Any other correlated shape stays out.
  */
 private object MinMatch:
 
@@ -79,11 +80,9 @@ private object MinMatch:
     case _ => None
 
   private def blocked(plain: PlainSelect): Boolean =
-    val joins = plain.getJoins
     val ordering = plain.getOrderByElements
     plain.getDistinct != null || plain.getGroupBy != null || plain.getHaving != null ||
-    plain.getLimit != null || (joins != null && !joins.isEmpty) ||
-    (ordering != null && !ordering.isEmpty)
+    plain.getLimit != null || (ordering != null && !ordering.isEmpty)
 
   private def argument(plain: PlainSelect): Option[(Function, Option[Double])] =
     SqlConvert.itemsOf(plain) match
@@ -134,9 +133,7 @@ private object MinMatch:
   private def opened(plain: PlainSelect, frame: SqlConvert.Frame): Option[SqlConvert.Frame] =
     val from = plain.getFromItem
     if from == null then None
-    else
-      val name = SqlConvert.tableName(from)
-      Some(SqlConvert.Frame(SqlConvert.resolve(frame.tables, name), 0, Set(name), frame.tables))
+    else Some(SqlFrom.openFrom(from, plain.getJoins, frame.tables))
 
   private def linked(
       where: Expression,
@@ -154,7 +151,8 @@ private object MinMatch:
                 throw new IllegalArgumentException("a nested subquery is not supported")
               SqlFrom.equiLink(part, frame, inner) match
                 case Some(pair) => (found :+ pair, rest)
-                case None if SqlFrom.mentionsOuter(part, frame) => (found :+ ((-1, -1)), rest)
+                case None if SqlFrom.mentionsOuter(part, frame, inner) =>
+                  (found :+ ((-1, -1)), rest)
                 case None => (found, rest :+ part)
           }
       links match
