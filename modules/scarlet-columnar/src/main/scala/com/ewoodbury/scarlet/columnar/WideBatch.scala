@@ -40,6 +40,8 @@ object WideBatch:
             ColumnKernel.filterUtf8Compare(batch, ordinal, constant, compare.op == CompareOp.Eq)
           case _ =>
             ColumnKernel.filterUtf8(batch, ordinal, textPredicate(compare.op, constant))
+      case _ if WideMembers.accepts(compare.literal) =>
+        WideMembers.filter(batch, ordinal, compare.literal)
       case _ =>
         throw new IllegalArgumentException(s"no columnar compare for $kind column $ordinal")
 

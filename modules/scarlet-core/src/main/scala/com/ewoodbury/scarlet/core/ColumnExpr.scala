@@ -10,7 +10,9 @@ package com.ewoodbury.scarlet.core
  * keeps the captured host, and any other pattern stays out. `minute` and a truncation to a minute
  * read an int64 epoch in seconds. `year` of an int32 day uses [[DateRule.yearOfDay]], and `year`
  * of an int64 epoch uses [[DateRule.yearOfEpoch]]. A date literal compared with an int is the day
- * count, and compared with a long is midnight seconds.
+ * count, and compared with a long is midnight seconds. A searched case has one condition and two
+ * arms of one kind: a null condition yields null, and a null chosen arm yields null. The unchosen
+ * arm is not read. An int arm is not widened to long. A string compare uses [[CompareOp.text]].
  */
 enum ColumnExpr:
   case Add(left: Int, right: Int)
@@ -28,6 +30,7 @@ enum ColumnExpr:
   case Minute(input: Int)
   case TruncMinute(input: Int)
   case Year(input: Int)
+  case Case(condition: Int, thenArm: Option[Int], elseArm: Option[Int])
 
 object ColumnExpr:
 
@@ -37,8 +40,8 @@ object ColumnExpr:
     case ColumnExpr.Sub(left, right) => arithmetic(fields, left, right, DecimalRules.addKind)
     case ColumnExpr.Mul(left, right) => arithmetic(fields, left, right, DecimalRules.mulKind)
     case ColumnExpr.Div(left, right) => numeric(fields, left, right)
-    case ColumnExpr.Lit(_: ColumnLiteral.Utf8) => None
-    case ColumnExpr.Lit(value) => Some(value.kind)
+    case ColumnExpr.Lit(value) =>
+      if listed(value) then None else Some(value.kind)
     case ColumnExpr.Compare(_, left, right) =>
       compared(fields, left, right)
     case ColumnExpr.And(left, right) => bools(fields, left, right)
@@ -69,6 +72,12 @@ object ColumnExpr:
           column.kind == ColumnKind.Int32 || column.kind == ColumnKind.Int64
         }
         .map(_ => ColumnKind.Int32)
+    case ColumnExpr.Case(condition, thenArm, elseArm) =>
+      for
+        cond <- field(fields, condition)
+        if cond.kind == ColumnKind.Bool
+        kind <- armKind(fields, thenArm, elseArm)
+      yield kind
 
   /**
    * Kind `expr` appends. Throws when the name is empty, already used, or `expr` does not apply.
@@ -116,10 +125,9 @@ object ColumnExpr:
     for
       leftField <- field(fields, left)
       rightField <- field(fields, right)
-      if decimalPair(leftField.kind, rightField.kind) || wider(
-        leftField.kind,
-        rightField.kind,
-      ).nonEmpty
+      if decimalPair(leftField.kind, rightField.kind) ||
+        textPair(leftField.kind, rightField.kind) ||
+        wider(leftField.kind, rightField.kind).nonEmpty
     yield ColumnKind.Bool
 
   private def castKind(from: ColumnKind, to: ColumnKind): Option[ColumnKind] = (from, to) match
@@ -133,6 +141,43 @@ object ColumnExpr:
   private def decimalPair(left: ColumnKind, right: ColumnKind): Boolean = (left, right) match
     case (ColumnKind.Decimal(_, _), ColumnKind.Decimal(_, _)) => true
     case _ => false
+
+  private def textPair(left: ColumnKind, right: ColumnKind): Boolean = (left, right) match
+    case (ColumnKind.Utf8, ColumnKind.Utf8) => true
+    case _ => false
+
+  /** A membership list is a filter, not a column this compute can append. */
+  private def listed(value: ColumnLiteral): Boolean = value match
+    case ColumnLiteral.Int32s(_) | ColumnLiteral.Int64s(_) | ColumnLiteral.Float64s(_) |
+        ColumnLiteral.Bools(_) | ColumnLiteral.Utf8s(_) | ColumnLiteral.Decimals(_, _, _) =>
+      true
+    case ColumnLiteral.Int32(_) | ColumnLiteral.Int64(_) | ColumnLiteral.Float64(_) |
+        ColumnLiteral.Bool(_) | ColumnLiteral.Utf8(_) | ColumnLiteral.Decimal(_, _, _) =>
+      false
+
+  /** One kind from the two arms. A missing arm is null of the other arm's kind. */
+  private def armKind(
+      fields: Vector[ColumnField],
+      thenArm: Option[Int],
+      elseArm: Option[Int],
+  ): Option[ColumnKind] =
+    (armOf(fields, thenArm), armOf(fields, elseArm)) match
+      case (Arm.Value(left), Arm.Value(right)) if left == right => Some(left)
+      case (Arm.Value(kind), Arm.Null) => Some(kind)
+      case (Arm.Null, Arm.Value(kind)) => Some(kind)
+      case _ => None
+
+  private enum Arm:
+    case Value(kind: ColumnKind)
+    case Null
+    case Missing
+
+  private def armOf(fields: Vector[ColumnField], arm: Option[Int]): Arm = arm match
+    case None => Arm.Null
+    case Some(ordinal) =>
+      field(fields, ordinal) match
+        case Some(column) => Arm.Value(column.kind)
+        case None => Arm.Missing
 
   private def numeric(
       fields: Vector[ColumnField],

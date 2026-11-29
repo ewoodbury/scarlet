@@ -11,7 +11,8 @@ package com.ewoodbury.scarlet.core
  * bool, a decimal against a decimal constant, or a string column against a string literal. String
  * order is JVM `compareTo`. `LIKE` uses `%` and `_` and is case sensitive. Scales align by an
  * exact power of ten. A null does not pass. Float32 compares are not in this set. A null string
- * literal is refused.
+ * literal is refused. Equality against a list of the same kind keeps a present value that the list
+ * contains. A null literal is omitted, and it does not change the other literals.
  */
 enum ColumnKind:
   case Int32, Int64, Float64, Bool, Utf8, Float32
@@ -57,25 +58,45 @@ enum ColumnLiteral:
   case Bool(value: Boolean)
   case Decimal(precision: Int, scale: Int, value: Long)
   case Utf8(value: String)
+  case Int32s(values: Vector[Int])
+  case Int64s(values: Vector[Long])
+  case Float64s(values: Vector[Double])
+  case Bools(values: Vector[Boolean])
+  case Utf8s(values: Vector[String])
+  case Decimals(precision: Int, scale: Int, values: Vector[Long])
 
   def kind: ColumnKind = this match
-    case _: Int32 => ColumnKind.Int32
-    case _: Int64 => ColumnKind.Int64
-    case _: Float64 => ColumnKind.Float64
-    case _: Bool => ColumnKind.Bool
+    case _: Int32 | _: Int32s => ColumnKind.Int32
+    case _: Int64 | _: Int64s => ColumnKind.Int64
+    case _: Float64 | _: Float64s => ColumnKind.Float64
+    case _: Bool | _: Bools => ColumnKind.Bool
     case Utf8(value) =>
       require(value != null, "a string literal must not be null")
       ColumnKind.Utf8
+    case Utf8s(values) =>
+      require(values.forall(value => value != null), "a string literal must not be null")
+      ColumnKind.Utf8
     case Decimal(precision, scale, value) =>
-      DecimalRules.check(precision, scale)
-      if (!DecimalRules.fits(value, precision)) then
-        throw new IllegalArgumentException(s"decimal value does not fit precision $precision")
-      ColumnKind.Decimal(precision, scale)
+      decimalKind(precision, scale, Vector(value))
+    case Decimals(precision, scale, values) =>
+      decimalKind(precision, scale, values)
+
+  private def decimalKind(precision: Int, scale: Int, values: Vector[Long]): ColumnKind =
+    DecimalRules.check(precision, scale)
+    if (values.exists(value => !DecimalRules.fits(value, precision))) then
+      throw new IllegalArgumentException(s"decimal value does not fit precision $precision")
+    ColumnKind.Decimal(precision, scale)
 
 final case class ColumnCompare(op: CompareOp, literal: ColumnLiteral):
   literal match
     case ColumnLiteral.Utf8(value) =>
       require(value != null, "a string literal must not be null")
+    case ColumnLiteral.Utf8s(values) =>
+      require(values.forall(value => value != null), "a string literal must not be null")
+    case ColumnLiteral.Decimals(precision, scale, values) =>
+      DecimalRules.check(precision, scale)
+      if (values.exists(value => !DecimalRules.fits(value, precision))) then
+        throw new IllegalArgumentException(s"decimal value does not fit precision $precision")
     case _ => ()
 
   /** True when this compare is legal for a column of `kind`. */
@@ -87,6 +108,12 @@ final case class ColumnCompare(op: CompareOp, literal: ColumnLiteral):
     case (ColumnKind.Decimal(_, _), _: ColumnLiteral.Decimal, operator) if numeric(operator) =>
       true
     case (ColumnKind.Utf8, _: ColumnLiteral.Utf8, _) => true
+    case (ColumnKind.Int32, _: ColumnLiteral.Int32s, CompareOp.Eq) => true
+    case (ColumnKind.Int64, _: ColumnLiteral.Int64s, CompareOp.Eq) => true
+    case (ColumnKind.Float64, _: ColumnLiteral.Float64s, CompareOp.Eq) => true
+    case (ColumnKind.Bool, _: ColumnLiteral.Bools, CompareOp.Eq) => true
+    case (ColumnKind.Utf8, _: ColumnLiteral.Utf8s, CompareOp.Eq) => true
+    case (ColumnKind.Decimal(_, _), _: ColumnLiteral.Decimals, CompareOp.Eq) => true
     case _ => false
 
   /**
@@ -139,6 +166,24 @@ final case class ColumnCompare(op: CompareOp, literal: ColumnLiteral):
     case (_, ColumnLiteral.Decimal(_, scale, constant), Cell.Decimal(_, valueScale, value)) =>
       val order = DecimalRules.compare(value, valueScale, constant, scale)
       CompareOp.signed(op, order)
+    case (CompareOp.Eq, ColumnLiteral.Int32s(constants), Cell.Int32(value)) =>
+      constants.contains(value)
+    case (CompareOp.Eq, ColumnLiteral.Int64s(constants), Cell.Int64(value)) =>
+      constants.contains(value)
+    case (CompareOp.Eq, ColumnLiteral.Float64s(constants), Cell.Float64(value)) =>
+      constants.contains(value)
+    case (CompareOp.Eq, ColumnLiteral.Bools(constants), Cell.Bool(value)) =>
+      constants.contains(value)
+    case (CompareOp.Eq, ColumnLiteral.Utf8s(constants), Cell.Utf8(value)) =>
+      constants.contains(value)
+    case (
+          CompareOp.Eq,
+          ColumnLiteral.Decimals(_, scale, constants),
+          Cell.Decimal(_, valueScale, value),
+        ) =>
+      constants.exists { constant =>
+        DecimalRules.compare(value, valueScale, constant, scale) == 0
+      }
     case _ =>
       throw new IllegalArgumentException(s"$this does not apply to $cell")
 

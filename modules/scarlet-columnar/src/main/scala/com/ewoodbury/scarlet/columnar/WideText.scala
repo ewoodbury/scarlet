@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.columnar
 
-import com.ewoodbury.scarlet.core.{HostText, TextRule}
+import com.ewoodbury.scarlet.core.{CompareOp, HostText, TextRule}
 
 /**
  * UTF-16 length of a string column.
@@ -37,3 +37,29 @@ object WideText:
       DictUtf8Column.fromNullable(values.toSeq)
     case other =>
       throw new IllegalArgumentException(s"replace of ${other.logicalType} is not supported")
+
+  /** Both columns are strings. A null on either side stays null. A pattern is not ordered. */
+  def compare(
+      left: DictUtf8Column,
+      right: DictUtf8Column,
+      op: CompareOp,
+      count: Int,
+  ): BoolColumn =
+    op match
+      case CompareOp.Like | CompareOp.Unlike =>
+        throw new IllegalArgumentException(s"a pattern is not ordered: $op")
+      case _ =>
+        val values = new Array[Byte](count)
+        val present = new Array[Boolean](count)
+        var row = 0
+        while row < count do
+          if left.isValid(row) && right.isValid(row) then
+            present(row) = true
+            val hit = CompareOp.text(
+              op,
+              left.dictionary(left.codes(row)),
+              right.dictionary(right.codes(row)),
+            )
+            if hit then values(row) = 1.toByte
+          row += 1
+        BoolColumn.of(values, Validity.pack(count, at => present(at)), count)

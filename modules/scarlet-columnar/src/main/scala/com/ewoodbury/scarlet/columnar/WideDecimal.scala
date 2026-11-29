@@ -157,6 +157,45 @@ object WideDecimal:
     val columns = batch.columns.map(source => take(source, rows, count))
     new ColumnBatch(columns.map(_.logicalType), columns, count)
 
+  /**
+   * Keeps rows whose decimal column equals one constant. A null does not pass. An empty list keeps
+   * nothing.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  def oneOf(
+      batch: ColumnBatch,
+      ordinal: Int,
+      precision: Int,
+      scale: Int,
+      constants: Vector[Long],
+  ): ColumnBatch =
+    DecimalRules.check(precision, scale)
+    if (constants.exists(constant => !DecimalRules.fits(constant, precision))) then
+      throw new IllegalArgumentException(s"decimal value does not fit precision $precision")
+    val column = decimal(columnAt(batch, ordinal))
+    val kept = new Array[Int](batch.length)
+    var count = 0
+    var row = 0
+    while (row < column.length) {
+      if (column.isValid(row) && member(column.values(row), column.scale, constants, scale)) then
+        kept(count) = row
+        count += 1
+      row += 1
+    }
+    val rows = java.util.Arrays.copyOf(kept, count)
+    val columns = batch.columns.map(source => take(source, rows, count))
+    new ColumnBatch(columns.map(_.logicalType), columns, count)
+
+  private def member(
+      value: Long,
+      valueScale: Int,
+      constants: Vector[Long],
+      scale: Int,
+  ): Boolean =
+    constants.exists { constant =>
+      DecimalRules.compare(value, valueScale, constant, scale) == 0
+    }
+
   private def add(total: Long, value: Long): Long =
     val sum =
       try Math.addExact(total, value)

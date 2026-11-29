@@ -165,7 +165,7 @@ object ClickBenchSlice:
     "36 date range and a string group. This file. AdvEngineID stands in for CounterID.",
     "37 string group on a date range. This file. AdvEngineID stands in for CounterID.",
     "38 string group and a flag filter. Missing: a date literal.",
-    "39 several group columns and a case. Missing: multi-column group.",
+    "39 CASE arm on a tiny table. The full five-key query stays out.",
     "40 two-column group on a date range. Missing: a date literal.",
     "41 two-column group on a date range. Missing: a date literal.",
     "42 truncate an int64 epoch to a minute. This file. The pin skips 5; the published offset is 1000.",

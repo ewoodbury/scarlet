@@ -231,6 +231,58 @@ class TestWideExpr extends AnyFlatSpec with Matchers:
     floatThrown.getMessage shouldBe "divide by zero"
   }
 
+  it should "keep a null condition null and ignore the other arm" in {
+    val rows = agree(
+      WideColumns(
+        Vector(
+          WideInput.nullableBools(
+            "c",
+            Array(true, false, false, true, false),
+            Array(true, true, false, true, true),
+          ),
+          WideInput.nullableInts(
+            "t",
+            Array(1, 1, 1, 0, 0),
+            Array(true, true, true, false, false),
+          ),
+          WideInput.nullableInts(
+            "e",
+            Array(0, 0, 4, 4, 4),
+            Array(false, false, true, true, true),
+          ),
+        ),
+      ),
+      ColumnExpr.Case(0, Some(1), Some(2)),
+      "arm",
+    )
+    rows.map(row => Check.last(row.cells)) shouldBe Vector(
+      Cell.Int32(1),
+      Cell.Null,
+      Cell.Null,
+      Cell.Null,
+      Cell.Int32(4),
+    )
+  }
+
+  it should "refuse an int arm beside a long arm" in {
+    val table = WideColumns(
+      Vector(
+        WideInput.bools("c", Array(true)),
+        WideInput.ints("a", Array(1)),
+        WideInput.longs("b", Array(1L)),
+      ),
+    )
+    val expr = ColumnExpr.Case(0, Some(1), Some(2))
+    val rowThrown = the[IllegalArgumentException] thrownBy {
+      table.compute(expr, "x")
+    }
+    rowThrown.getMessage should include("Case")
+    val batchThrown = the[IllegalArgumentException] thrownBy {
+      WideExpr.append(WideBatch.encode(table), table.fields, expr, "x")
+    }
+    batchThrown.getMessage should include("Case")
+  }
+
   it should "reject a string factor" in {
     val table = WideColumns(
       Vector(

@@ -4,8 +4,9 @@ package com.ewoodbury.scarlet.core
  * Row-path evaluation of one [[ColumnExpr]].
  *
  * A null input yields a null result. Arithmetic uses [[ColumnExpr.wider]]. A decimal add,
- * subtract, or multiply stays exact. The caller has already rejected an expression the closed set
- * does not name.
+ * subtract, or multiply stays exact. A searched case reads the chosen arm: a null condition yields
+ * null, and the unchosen arm is not read. The caller has already rejected an expression the closed
+ * set does not name.
  */
 private[scarlet] object WideCompute:
 
@@ -213,6 +214,13 @@ private[scarlet] object WideCompute:
               val (rightValue, _, _) = decimalAt(columns(right), row)
               val order = DecimalRules.compare(leftValue, leftScale, rightValue, rightScale)
               Cell.Bool(decimalOrder(op, order))
+            case (ColumnKind.Utf8, ColumnKind.Utf8) =>
+              op match
+                case CompareOp.Like | CompareOp.Unlike => pattern(op)
+                case _ =>
+                  Cell.Bool(
+                    CompareOp.text(op, textAt(columns(left), row), textAt(columns(right), row)),
+                  )
             case _ =>
               val wider = ColumnExpr
                 .wider(columns(left).field.kind, columns(right).field.kind)
@@ -245,6 +253,12 @@ private[scarlet] object WideCompute:
             case ColumnKind.Int32 => Cell.Int32(DateRule.yearOfDay(intAt(columns(input), row)))
             case ColumnKind.Int64 => Cell.Int32(DateRule.yearOfEpoch(longAt(columns(input), row)))
             case other => throw new IllegalArgumentException(s"year of $other is not supported")
+        case ColumnExpr.Case(condition, thenArm, elseArm) =>
+          columns(condition).cell(row) match
+            case Cell.Null => Cell.Null
+            case Cell.Bool(true) => chosen(columns, thenArm, row)
+            case Cell.Bool(false) => chosen(columns, elseArm, row)
+            case other => throw new IllegalArgumentException(s"expected a bool, found $other")
 
   private def binary(
       kind: ColumnKind,
@@ -349,6 +363,7 @@ private[scarlet] object WideCompute:
       case ColumnExpr.Minute(input) => on(columns, input, row)
       case ColumnExpr.TruncMinute(input) => on(columns, input, row)
       case ColumnExpr.Year(input) => on(columns, input, row)
+      case ColumnExpr.Case(_, _, _) => true
 
   private def divInt(left: Int, right: Int): Int =
     if (right == 0) then refuseZero() else left / right
@@ -372,8 +387,12 @@ private[scarlet] object WideCompute:
     case ColumnLiteral.Bool(number) => Cell.Bool(number)
     case ColumnLiteral.Decimal(precision, scale, number) =>
       Cell.Decimal(precision, scale, number)
-    case ColumnLiteral.Utf8(_) =>
-      throw new IllegalArgumentException("a string literal is not a computed column")
+    case ColumnLiteral.Utf8(text) =>
+      require(text != null, "a string literal must not be null")
+      Cell.Utf8(text)
+    case ColumnLiteral.Int32s(_) | ColumnLiteral.Int64s(_) | ColumnLiteral.Float64s(_) |
+        ColumnLiteral.Bools(_) | ColumnLiteral.Utf8s(_) | ColumnLiteral.Decimals(_, _, _) =>
+      throw new IllegalArgumentException("a list is not a computed column")
 
   private def decimalCell(
       columns: Vector[WideColumn],
@@ -433,6 +452,15 @@ private[scarlet] object WideCompute:
   private def boolAt(column: WideColumn, row: Int): Boolean = column.cell(row) match
     case Cell.Bool(value) => value
     case other => throw new IllegalArgumentException(s"expected a bool, found $other")
+
+  private def textAt(column: WideColumn, row: Int): String = column.cell(row) match
+    case Cell.Utf8(value) => value
+    case other => throw new IllegalArgumentException(s"expected a string, found $other")
+
+  /** The chosen arm. A missing arm, or a null cell in that arm, yields null. */
+  private def chosen(columns: Vector[WideColumn], arm: Option[Int], row: Int): Cell = arm match
+    case None => Cell.Null
+    case Some(ordinal) => columns(ordinal).cell(row)
 
   private def reject(field: ColumnField, cell: Cell): Nothing =
     throw new IllegalArgumentException(s"${field.name} produced $cell, expected ${field.kind}")
