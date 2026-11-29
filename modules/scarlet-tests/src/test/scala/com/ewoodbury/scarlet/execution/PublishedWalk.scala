@@ -265,9 +265,9 @@ object PublishedWalk:
     ),
     ordered(
       "c18",
-      "UserID, minute of EventTime, and SearchPhrase, then count. Order by the count, limit 10. The group list repeats the extract. The old minute groups were 0 count 1 and 1 count 2.",
+      "UserID, minute of EventTime, and SearchPhrase, then count. Order by the count, limit 10. The group list names the alias m. The old minute groups were 0 count 1 and 1 count 2.",
       """select UserID, extract(minute from EventTime) as m, SearchPhrase, count(*) from hits
-        |group by UserID, extract(minute from EventTime), SearchPhrase
+        |group by UserID, m, SearchPhrase
         |order by count(*) desc limit 10""".stripMargin,
     )(PublishedWalkFold.minuteTables(), PublishedWalkFold.minuteFold()),
     ordered(
