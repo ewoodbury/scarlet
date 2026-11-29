@@ -67,6 +67,7 @@ private object SqlPred:
       case like: LikeExpression =>
         val op = if like.isNot then CompareOp.Unlike else CompareOp.Like
         likeFrame(op, like, frame)
+      case in: InExpression => SqlIn.predicate(in, frame)
       case other => SqlConvert.unsupported(other)
 
   private def likeFrame(
@@ -179,6 +180,10 @@ private object SqlPred:
     case CompareOp.Like | CompareOp.Unlike =>
       throw new IllegalArgumentException("a pattern is not ordered")
 
+  /** A boolean column. Comparisons, AND, OR, and NOT. */
+  private[sql] def condition(expr: Expression, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+    boolExpr(expr, frame)
+
   private def boolExpr(expr: Expression, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     SqlConvert.unwrap(expr) match
       case and: AndExpression =>
@@ -212,6 +217,27 @@ private object SqlPred:
       right: Expression,
       frame: SqlConvert.Frame,
   ): (SqlConvert.Frame, Int) =
-    val (leftFrame, leftOrdinal) = SqlExpr.side(left, frame)
-    val (rightFrame, rightOrdinal) = SqlExpr.side(right, leftFrame)
+    val (leftFrame, leftOrdinal) = compareSide(left, right, frame)
+    val (rightFrame, rightOrdinal) = compareSide(right, left, leftFrame)
     rightFrame.bind(ColumnExpr.Compare(op, leftOrdinal, rightOrdinal))
+
+  /**
+   * A string beside a string column stays text, including a date-shaped literal. Any other string
+   * keeps the date literal path, so a non-date still names its node.
+   */
+  private def compareSide(
+      expr: Expression,
+      peer: Expression,
+      frame: SqlConvert.Frame,
+  ): (SqlConvert.Frame, Int) =
+    SqlConvert.unwrap(expr) match
+      case value: StringValue if textPeer(peer, frame) =>
+        val text = value.getValue
+        if text == null then SqlConvert.unsupported(value)
+        frame.bind(ColumnExpr.Lit(ColumnLiteral.Utf8(text)))
+      case _ => SqlExpr.side(expr, frame)
+
+  private def textPeer(peer: Expression, frame: SqlConvert.Frame): Boolean =
+    SqlConvert.plainColumn(peer, frame).exists { ordinal =>
+      SqlConvert.kindAt(frame, ordinal) == ColumnKind.Utf8
+    }

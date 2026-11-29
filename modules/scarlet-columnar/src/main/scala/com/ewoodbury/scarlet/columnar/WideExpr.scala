@@ -8,9 +8,11 @@ import com.ewoodbury.scarlet.core.*
  * Arithmetic uses the wider input: double, then float, then long, then int. A compare yields bool.
  * A null input leaves the result null and the value slot unread. Divide uses that same widening
  * and refuses a present zero divisor. A decimal add, subtract, or multiply stays exact, and
- * decimal divide is not in this set. `length` of a string is that string's UTF-16 length. Other
- * string expressions are not in this set. Casts are the same Java conversions the row path uses. A
- * literal fills every row and is never null.
+ * decimal divide is not in this set. `length` of a string is that string's UTF-16 length. A string
+ * compare uses [[com.ewoodbury.scarlet.core.CompareOp.text]], and a pattern stays a filter. A
+ * searched case reads the chosen arm: a null condition yields null, and the unchosen arm is not
+ * read. Casts are the same Java conversions the row path uses. A literal fills every row and is
+ * never null.
  */
 object WideExpr:
 
@@ -59,6 +61,8 @@ object WideExpr:
         WideEpoch.truncate(at(batch, input), length)
       case ColumnExpr.Year(input) =>
         WideDate.year(at(batch, input), length)
+      case ColumnExpr.Case(condition, thenArm, elseArm) =>
+        WideCase.column(batch, condition, thenArm, elseArm, kind, length)
 
   private def arithmetic(
       batch: ColumnBatch,
@@ -225,8 +229,12 @@ object WideExpr:
         BoolColumn.of(Array.tabulate(length)(_ => byte), present, length)
       case ColumnLiteral.Decimal(precision, scale, number) =>
         DecimalColumn.of(precision, scale, Array.tabulate(length)(_ => number), present, length)
-      case ColumnLiteral.Utf8(_) =>
-        throw new IllegalArgumentException("a string literal is not a computed column")
+      case ColumnLiteral.Utf8(text) =>
+        require(text != null, "a string literal must not be null")
+        DictUtf8Column.allValid(Array.fill(length)(text))
+      case ColumnLiteral.Int32s(_) | ColumnLiteral.Int64s(_) | ColumnLiteral.Float64s(_) |
+          ColumnLiteral.Bools(_) | ColumnLiteral.Utf8s(_) | ColumnLiteral.Decimals(_, _, _) =>
+        throw new IllegalArgumentException("a list is not a computed column")
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def compare(
@@ -241,6 +249,8 @@ object WideExpr:
     (leftColumn, rightColumn) match
       case (_: DecimalColumn, _: DecimalColumn) =>
         return WideDecimal.compare(leftColumn, rightColumn, op, length)
+      case (leftText: DictUtf8Column, rightText: DictUtf8Column) =>
+        return WideText.compare(leftText, rightText, op, length)
       case _ => ()
     val kind = ColumnExpr
       .wider(kindOf(leftColumn), kindOf(rightColumn))

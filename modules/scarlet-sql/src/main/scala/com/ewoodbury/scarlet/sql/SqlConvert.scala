@@ -30,10 +30,12 @@ import com.ewoodbury.scarlet.core.*
  * divides the float sum by the float count. `extract(minute from` an int64 epoch`)`,
  * `extract(year from` an int32 day or an int64 epoch`)`, and `date_trunc('minute',` an int64
  * epoch`)` are computes. A date literal folds to a day count, and a long compare uses midnight
- * seconds. A month or year interval steps the first of a month. A day interval subtracts. HAVING
- * filters the group output. Order is one or two output columns, before the project, then a limit
- * and an offset. A selected date_trunc orders by that column. Anything else names its node. Joins
- * live in SqlFrom, filters in SqlPred, groups in SqlGroup, and the tail in SqlFinish.
+ * seconds. A month or year interval steps the first of a month. A day interval subtracts. A
+ * searched case is one WHEN, a THEN, and an ELSE, and the two arms are one kind. IN is a filter of
+ * literals of one kind. HAVING filters the group output. Order is one or two output columns,
+ * before the project, then a limit and an offset. A selected date_trunc orders by that column.
+ * Anything else names its node. Joins live in SqlFrom, filters in SqlPred, groups in SqlGroup, and
+ * the tail in SqlFinish.
  */
 private object SqlConvert:
 

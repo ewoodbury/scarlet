@@ -1,0 +1,129 @@
+package com.ewoodbury.scarlet.sql
+
+import scala.jdk.CollectionConverters.*
+
+import net.sf.jsqlparser.expression.*
+import net.sf.jsqlparser.expression.operators.conditional.AndExpression
+import net.sf.jsqlparser.expression.operators.relational.{ExpressionList, InExpression}
+
+import com.ewoodbury.scarlet.core.*
+
+/**
+ * A column compared with literals of one kind.
+ *
+ * A null literal matches nothing and is dropped, so it does not change the other literals. A null
+ * column value matches nothing. One remaining literal is equality. Several are one equality
+ * against the list. AND binds tighter than IN, so a following conjunct arrives on this node and is
+ * applied after the list. A subquery names the node.
+ */
+private[sql] object SqlIn:
+
+  private[sql] def predicate(in: InExpression, frame: SqlConvert.Frame): SqlConvert.Frame =
+    if in.isNot || in.isGlobal || in.getOldOracleJoinSyntax != 0 then SqlConvert.unsupported(in)
+    val left = in.getLeftExpression
+    if left == null then SqlConvert.unsupported(in)
+    val ordinal =
+      SqlConvert
+        .plainColumn(left, frame)
+        .getOrElse(SqlConvert.unsupported(SqlConvert.unwrap(left)))
+    val kind = SqlConvert.kindAt(frame, ordinal)
+    val (list, rest) = listAndRest(in.getRightExpression, in)
+    val filtered =
+      frame.filter(ordinal, ColumnCompare(CompareOp.Eq, pack(members(list, kind), kind)))
+    rest match
+      case Some(more) => SqlPred.predicate(more, filtered)
+      case None => filtered
+
+  /** The list is the left spine. Each AND the parser attached here stays a filter. */
+  private def listAndRest(
+      right: Expression,
+      in: InExpression,
+  ): (ExpressionList[?], Option[Expression]) =
+    if right == null then SqlConvert.unsupported(in)
+    else
+      split(right) match
+        case (list: ExpressionList[?], rest) => (list, rest)
+        case _ => SqlConvert.unsupported(in)
+
+  private def split(expr: Expression): (Expression, Option[Expression]) = expr match
+    case and: AndExpression =>
+      val (head, nested) = split(and.getLeftExpression)
+      val tail = and.getRightExpression
+      val rest = nested match
+        case Some(earlier) => new AndExpression(earlier, tail)
+        case None => tail
+      (head, Some(rest))
+    case other => (other, None)
+
+  private def members(list: ExpressionList[?], kind: ColumnKind): Vector[ColumnLiteral] =
+    list.asScala.foldLeft(Vector.empty[ColumnLiteral]) { (acc, item) =>
+      item match
+        case expr: Expression =>
+          one(expr, kind) match
+            case Some(literal) if !acc.contains(literal) => acc :+ literal
+            case _ => acc
+        case _ => acc
+    }
+
+  private def one(expr: Expression, kind: ColumnKind): Option[ColumnLiteral] =
+    val item = SqlConvert.unwrap(expr)
+    item match
+      case _: NullValue => None
+      case number: LongValue if refusedNumber(kind) => SqlConvert.unsupported(number)
+      case number: SignedExpression if refusedNumber(kind) => SqlConvert.unsupported(number)
+      case number: DoubleValue if kind != ColumnKind.Float64 => SqlConvert.unsupported(number)
+      case text: StringValue if kind != ColumnKind.Utf8 && !dateLike(text) =>
+        SqlConvert.unsupported(text)
+      case _ =>
+        SqlExpr.typedLiteral(item, kind) match
+          case Some(value) if value.kind == kind => Some(value)
+          case _ => SqlConvert.unsupported(item)
+
+  private def refusedNumber(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Decimal(_, _) =>
+      false
+    case ColumnKind.Bool | ColumnKind.Utf8 | ColumnKind.Float32 => true
+
+  private def dateLike(text: StringValue): Boolean =
+    val value = text.getValue
+    value != null && (value.length == 10 || DateRule.parseEpoch(value).isDefined)
+
+  private def pack(values: Vector[ColumnLiteral], kind: ColumnKind): ColumnLiteral = values match
+    case Vector(single) => single
+    case many => membership(many, kind)
+
+  private def membership(values: Vector[ColumnLiteral], kind: ColumnKind): ColumnLiteral =
+    kind match
+      case ColumnKind.Int32 => ColumnLiteral.Int32s(values.map(int32Of))
+      case ColumnKind.Int64 => ColumnLiteral.Int64s(values.map(int64Of))
+      case ColumnKind.Float64 => ColumnLiteral.Float64s(values.map(doubleOf))
+      case ColumnKind.Bool => ColumnLiteral.Bools(values.map(boolOf))
+      case ColumnKind.Utf8 => ColumnLiteral.Utf8s(values.map(textOf))
+      case ColumnKind.Decimal(precision, scale) =>
+        ColumnLiteral.Decimals(precision, scale, values.map(decimalOf))
+      case ColumnKind.Float32 =>
+        throw new IllegalArgumentException("Eq on Float32 is not supported")
+
+  private def int32Of(literal: ColumnLiteral): Int = literal match
+    case ColumnLiteral.Int32(value) => value
+    case other => throw new IllegalArgumentException(s"$other is not an int")
+
+  private def int64Of(literal: ColumnLiteral): Long = literal match
+    case ColumnLiteral.Int64(value) => value
+    case other => throw new IllegalArgumentException(s"$other is not a long")
+
+  private def doubleOf(literal: ColumnLiteral): Double = literal match
+    case ColumnLiteral.Float64(value) => value
+    case other => throw new IllegalArgumentException(s"$other is not a double")
+
+  private def boolOf(literal: ColumnLiteral): Boolean = literal match
+    case ColumnLiteral.Bool(value) => value
+    case other => throw new IllegalArgumentException(s"$other is not a bool")
+
+  private def textOf(literal: ColumnLiteral): String = literal match
+    case ColumnLiteral.Utf8(value) => value
+    case other => throw new IllegalArgumentException(s"$other is not a string")
+
+  private def decimalOf(literal: ColumnLiteral): Long = literal match
+    case ColumnLiteral.Decimal(_, _, value) => value
+    case other => throw new IllegalArgumentException(s"$other is not a decimal")
