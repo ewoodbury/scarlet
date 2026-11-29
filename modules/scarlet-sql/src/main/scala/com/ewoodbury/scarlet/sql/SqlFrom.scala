@@ -15,7 +15,9 @@ import com.ewoodbury.scarlet.core.*
  * Left-deep equi-joins in the written order, plus exists.
  *
  * Each right key is dropped, so earlier columns keep their ordinals. A left outer join keeps an
- * unmatched left row. Not exists keeps that unmatched row.
+ * unmatched left row. A conjunct that names the right side filters that side before the join, so a
+ * rejected right row does not remove the left row. A left-side conjunct on an outer join names the
+ * join. Not exists keeps that unmatched row.
  */
 private object SqlFrom:
 
@@ -53,18 +55,18 @@ private object SqlFrom:
       throw new IllegalArgumentException(s"table $rightName is already joined")
     val right = SqlConvert.resolve(tables, rightName)
     val rightFields = fieldsOf(right)
-    val (leftKey, rightKey) = SqlConvert.unwrap(join.getOnExpression) match
-      case eq: EqualsTo => equiKeys(eq, chain, rightName, rightFields)
-      case other => SqlConvert.unsupported(other)
+    val (equation, filters) = splitOn(join)
+    val (leftKey, rightKey) = equiKeys(equation, chain, rightName, rightFields)
     val leftFields = fieldsOf(chain.frame.rows)
     val leftKind = leftFields(leftKey).kind
     val rightKind = rightFields(rightKey).kind
     if !joinKey(leftKind) || !joinKey(rightKind) then
       throw new IllegalArgumentException("a join key must be an int or a long")
     val outer = join.isLeft || join.isOuter
+    val (leftFrame, rightRows) = narrow(chain, right, rightName, rightFields, filters, outer)
     val joined =
-      if (outer) then chain.frame.rows.leftJoinColumns(right, leftKey, rightKey)
-      else chain.frame.rows.joinColumns(right, leftKey, rightKey)
+      if (outer) then leftFrame.rows.leftJoinColumns(rightRows, leftKey, rightKey)
+      else leftFrame.rows.joinColumns(rightRows, leftKey, rightKey)
     val width = leftFields.size
     val rightOrdinals = rightFields.indices
       .foldLeft((width, Vector.empty[Int])) { (state, index) =>
@@ -73,10 +75,85 @@ private object SqlFrom:
       }
       ._2
     Chain(
-      SqlConvert
-        .Frame(joined, chain.frame.next, chain.frame.names + rightName, chain.frame.tables),
+      SqlConvert.Frame(
+        joined,
+        leftFrame.next,
+        leftFrame.names + rightName,
+        leftFrame.tables,
+      ),
       chain.sides :+ Side(rightName, rightOrdinals),
     )
+
+  /** One equality is the join key. Every other conjunct has to name one side. */
+  private def splitOn(join: Join): (EqualsTo, List[Expression]) =
+    val parts = conjuncts(join.getOnExpression)
+    val equations = parts.collect { case eq: EqualsTo => eq }
+    val filters = parts.flatMap {
+      case _: EqualsTo => Nil
+      case other => List(other)
+    }
+    equations match
+      case one :: Nil => (one, filters)
+      case _ => SqlConvert.unsupported(join)
+
+  /**
+   * Filter each one-sided conjunct before the join. The schema stays the same width, so the key
+   * ordinals still address the same columns.
+   */
+  private def narrow(
+      chain: Chain,
+      right: DistCollection[WideRow],
+      rightName: String,
+      rightFields: Vector[ColumnField],
+      filters: List[Expression],
+      outer: Boolean,
+  ): (SqlConvert.Frame, DistCollection[WideRow]) =
+    val (leftFilters, rightFilters) =
+      filters.foldLeft((List.empty[Expression], List.empty[Expression])) { (state, part) =>
+        val (lefts, rights) = state
+        sideOf(part, chain, rightName, rightFields) match
+          case Some(true) if outer =>
+            throw new IllegalArgumentException("a left join filter must name the right side")
+          case Some(true) => (lefts :+ part, rights)
+          case Some(false) => (lefts, rights :+ part)
+          case None =>
+            throw new IllegalArgumentException("Join is not supported")
+      }
+    val leftFrame = applyFilters(chain.frame, leftFilters)
+    val rightFrame = applyFilters(
+      SqlConvert.Frame(right, 0, Set(rightName), chain.frame.tables),
+      rightFilters,
+    )
+    (leftFrame, rightFrame.rows)
+
+  private def applyFilters(
+      frame: SqlConvert.Frame,
+      filters: List[Expression],
+  ): SqlConvert.Frame =
+    filters.foldLeft(frame) { (current, part) =>
+      val next = SqlPred.predicate(part, current)
+      if fieldsOf(next.rows).size != fieldsOf(current.rows).size then SqlConvert.unsupported(part)
+      else next
+    }
+
+  /** Some(true) is the left input. Some(false) is the right input. */
+  private def sideOf(
+      expr: Expression,
+      chain: Chain,
+      rightName: String,
+      rightFields: Vector[ColumnField],
+  ): Option[Boolean] =
+    val columns = columnsIn(expr)
+    if columns.isEmpty then None
+    else
+      val onLeft = columns.map { column =>
+        locate(column, chain, rightName, rightFields) match
+          case Some((left, _)) => left
+          case None => false
+      }
+      if onLeft.forall(identity) then Some(true)
+      else if onLeft.forall(flag => !flag) then Some(false)
+      else None
 
   private def equiKeys(
       eq: EqualsTo,
