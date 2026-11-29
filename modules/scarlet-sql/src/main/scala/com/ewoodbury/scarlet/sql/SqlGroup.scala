@@ -10,8 +10,9 @@ import com.ewoodbury.scarlet.core.*
 
 /**
  * Group keys, then the measures the select asked for. A bundle the existing kernels already run
- * stays on those kernels. No keys is the one global group. `avg` is a float sum divided by the
- * float count, appended after the group. HAVING filters that output.
+ * stays on those kernels. No keys is the one global group. `count` of a column counts non-null
+ * values and stays zero when the group saw only nulls. `count(*)` still counts rows. `avg` is a
+ * float sum divided by the float count, appended after the group. HAVING filters that output.
  */
 private[sql] object SqlGroup:
 
@@ -78,6 +79,9 @@ private[sql] object SqlGroup:
       frame: SqlConvert.Frame,
   ): (SqlConvert.Frame, Option[Int]) = kind match
     case SqlConvert.Aggregate.Count => (frame, None)
+    case SqlConvert.Aggregate.Present(expr) =>
+      val (next, ordinal) = place(expr, frame)
+      (next, Some(ordinal))
     case SqlConvert.Aggregate.Of(_, expr) =>
       val (next, ordinal) = place(expr, frame)
       (next, Some(ordinal))
@@ -103,6 +107,7 @@ private[sql] object SqlGroup:
         case SqlConvert.Aggregate.Of("min", _) => extremeKind(frame, bound.source, "min")
         case SqlConvert.Aggregate.Of("max", _) => extremeKind(frame, bound.source, "max")
         case SqlConvert.Aggregate.Distinct(_) => distinctKind(frame, bound.source)
+        case SqlConvert.Aggregate.Present(_) => presentKind(frame, bound.source)
         case SqlConvert.Aggregate.Count | SqlConvert.Aggregate.Of(_, _) => ()
     }
 
@@ -124,6 +129,13 @@ private[sql] object SqlGroup:
     SqlConvert.kindAt(frame, source.getOrElse(refused())) match
       case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 => ()
       case other => throw new IllegalArgumentException(s"distinct of $other is not supported")
+
+  private def presentKind(frame: SqlConvert.Frame, source: Option[Int]): Unit =
+    SqlConvert.kindAt(frame, source.getOrElse(refused())) match
+      case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 |
+          ColumnKind.Utf8 =>
+        ()
+      case other => throw new IllegalArgumentException(s"count of $other is not supported")
 
   private val aggregateOrder: Vector[String] = Vector("count", "sum", "min", "max", "distinct")
 
@@ -174,6 +186,8 @@ private[sql] object SqlGroup:
           acc :+ Measure.Max(bound.source.getOrElse(refused()))
         case SqlConvert.Aggregate.Distinct(_) =>
           acc :+ Measure.Distinct(bound.source.getOrElse(refused()))
+        case SqlConvert.Aggregate.Present(_) =>
+          acc :+ Measure.Present(bound.source.getOrElse(refused()))
         case SqlConvert.Aggregate.Avg(_) =>
           val ordinal = bound.source.getOrElse(refused())
           if hasSum(acc, ordinal) then acc else acc :+ Measure.Sum(ordinal)
@@ -183,7 +197,7 @@ private[sql] object SqlGroup:
   private def hasSum(measures: Vector[Measure], ordinal: Int): Boolean =
     measures.exists {
       case Measure.Sum(column) => column == ordinal
-      case Measure.Min(_) | Measure.Max(_) | Measure.Distinct(_) => false
+      case Measure.Min(_) | Measure.Max(_) | Measure.Distinct(_) | Measure.Present(_) => false
     }
 
   private def distinctOrdinal(bounds: List[Bound]): Option[Int] =
@@ -226,18 +240,20 @@ private[sql] object SqlGroup:
     case Measure.Min(_) => "min"
     case Measure.Max(_) => "max"
     case Measure.Distinct(_) => "distinct"
+    case Measure.Present(_) => "present"
 
   private def isSum(measure: Measure): Boolean = measure match
     case Measure.Sum(_) => true
-    case Measure.Min(_) | Measure.Max(_) | Measure.Distinct(_) => false
+    case Measure.Min(_) | Measure.Max(_) | Measure.Distinct(_) | Measure.Present(_) => false
 
   private def placed(aligned: List[(Measure, Int)], keyCount: Int): AggAt =
-    aligned.foldLeft(AggAt(keyCount, Map.empty, Map.empty, Map.empty)) {
+    aligned.foldLeft(AggAt(keyCount, Map.empty, Map.empty, Map.empty, Map.empty)) {
       case (at, (measure, ordinal)) =>
         measure match
           case Measure.Sum(column) => at.copy(sum = put(at.sum, column, ordinal))
           case Measure.Min(column) => at.copy(min = put(at.min, column, ordinal))
           case Measure.Max(column) => at.copy(max = put(at.max, column, ordinal))
+          case Measure.Present(column) => at.copy(present = put(at.present, column, ordinal))
           case Measure.Distinct(_) => at
     }
 
@@ -264,6 +280,9 @@ private[sql] object SqlGroup:
         bound.kind match
           case SqlConvert.Aggregate.Count =>
             (acc :+ Piece.Col(at.countAt, bound.alias.getOrElse("count")), rest, avgs)
+          case SqlConvert.Aggregate.Present(_) =>
+            val (ordinal, left) = take(rest, "present")
+            (acc :+ Piece.Col(ordinal, bound.alias.getOrElse("count")), left, avgs)
           case SqlConvert.Aggregate.Of(name, _) =>
             val (ordinal, left) = take(rest, name)
             val column = fields.lift(ordinal).map(_.name).getOrElse(name)
@@ -453,6 +472,7 @@ private[sql] object SqlGroup:
     val name = function.getName
     if name == null || function.isDistinct || function.isUnique then None
     else if name.equalsIgnoreCase("count") && SqlConvert.countStar(function) then Some(at.countAt)
+    else if name.equalsIgnoreCase("count") then mapped(function, pre, at.present)
     else if name.equalsIgnoreCase("sum") then mapped(function, pre, at.sum)
     else if name.equalsIgnoreCase("min") then mapped(function, pre, at.min)
     else if name.equalsIgnoreCase("max") then mapped(function, pre, at.max)
@@ -483,7 +503,8 @@ private[sql] object SqlGroup:
       if found < 0 then None
       else if found == at.countAt || at.sum.values.exists(ordinal => ordinal == found) ||
         at.min.values.exists(ordinal => ordinal == found) ||
-        at.max.values.exists(ordinal => ordinal == found)
+        at.max.values.exists(ordinal => ordinal == found) ||
+        at.present.values.exists(ordinal => ordinal == found)
       then Some(found)
       else None
 
@@ -499,32 +520,33 @@ private[sql] object SqlGroup:
 
   private def kernelName(bound: Bound): String = bound.kind match
     case SqlConvert.Aggregate.Count => "count"
+    case SqlConvert.Aggregate.Present(_) => "present"
     case SqlConvert.Aggregate.Of(name, _) => name
     case SqlConvert.Aggregate.Distinct(_) => "distinct"
     case SqlConvert.Aggregate.Avg(_) => "avg"
 
   private def named(name: String)(bound: Bound): Boolean = bound.kind match
     case SqlConvert.Aggregate.Of(found, _) => found == name
-    case SqlConvert.Aggregate.Count | SqlConvert.Aggregate.Distinct(_) |
-        SqlConvert.Aggregate.Avg(_) =>
+    case SqlConvert.Aggregate.Count | SqlConvert.Aggregate.Present(_) |
+        SqlConvert.Aggregate.Distinct(_) | SqlConvert.Aggregate.Avg(_) =>
       false
 
   private def isAvg(bound: Bound): Boolean = bound.kind match
     case SqlConvert.Aggregate.Avg(_) => true
-    case SqlConvert.Aggregate.Count | SqlConvert.Aggregate.Of(_, _) |
-        SqlConvert.Aggregate.Distinct(_) =>
+    case SqlConvert.Aggregate.Count | SqlConvert.Aggregate.Present(_) |
+        SqlConvert.Aggregate.Of(_, _) | SqlConvert.Aggregate.Distinct(_) =>
       false
 
   private def isDistinct(bound: Bound): Boolean = bound.kind match
     case SqlConvert.Aggregate.Distinct(_) => true
-    case SqlConvert.Aggregate.Count | SqlConvert.Aggregate.Of(_, _) |
-        SqlConvert.Aggregate.Avg(_) =>
+    case SqlConvert.Aggregate.Count | SqlConvert.Aggregate.Present(_) |
+        SqlConvert.Aggregate.Of(_, _) | SqlConvert.Aggregate.Avg(_) =>
       false
 
   private def isDistinctAsked(asked: Asked): Boolean = asked.kind match
     case SqlConvert.Aggregate.Distinct(_) => true
-    case SqlConvert.Aggregate.Count | SqlConvert.Aggregate.Of(_, _) |
-        SqlConvert.Aggregate.Avg(_) =>
+    case SqlConvert.Aggregate.Count | SqlConvert.Aggregate.Present(_) |
+        SqlConvert.Aggregate.Of(_, _) | SqlConvert.Aggregate.Avg(_) =>
       false
 
   private def refused(): Nothing =
@@ -545,6 +567,7 @@ private[sql] object SqlGroup:
       sum: Map[Int, Int],
       min: Map[Int, Int],
       max: Map[Int, Int],
+      present: Map[Int, Int],
   )
 
   private enum Piece:

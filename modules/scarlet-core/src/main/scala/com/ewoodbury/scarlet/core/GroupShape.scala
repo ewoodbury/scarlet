@@ -91,7 +91,7 @@ private[scarlet] object GroupShape:
   private def earlierDistinct(measures: Vector[Measure]): Boolean =
     measures.dropRight(1).exists {
       case Measure.Distinct(_) => true
-      case Measure.Sum(_) | Measure.Min(_) | Measure.Max(_) => false
+      case Measure.Sum(_) | Measure.Min(_) | Measure.Max(_) | Measure.Present(_) => false
     }
 
   private def listed(
@@ -134,6 +134,7 @@ private[scarlet] object GroupShape:
       case Measure.Min(_) => "min"
       case Measure.Max(_) => "max"
       case Measure.Distinct(_) => "distinct"
+      case Measure.Present(_) => "present"
     val earlier = measures.take(index).count(other => stem(other) == base)
     if earlier == 0 then base else s"$base${earlier + 1}"
 
@@ -142,6 +143,7 @@ private[scarlet] object GroupShape:
     case Measure.Min(_) => "min"
     case Measure.Max(_) => "max"
     case Measure.Distinct(_) => "distinct"
+    case Measure.Present(_) => "present"
 
   private def measureKind(fields: Vector[ColumnField], measure: Measure): Option[ColumnKind] =
     fieldAt(fields, ordinalOf(measure)).flatMap { field =>
@@ -151,6 +153,8 @@ private[scarlet] object GroupShape:
           if comparable(field.kind) then Some(field.kind) else None
         case Measure.Distinct(_) =>
           if distinctKind(field.kind) then Some(ColumnKind.Int64) else None
+        case Measure.Present(_) =>
+          if presentKind(field.kind) then Some(ColumnKind.Int64) else None
     }
 
   private def ordinalOf(measure: Measure): Int = measure match
@@ -158,6 +162,7 @@ private[scarlet] object GroupShape:
     case Measure.Min(ordinal) => ordinal
     case Measure.Max(ordinal) => ordinal
     case Measure.Distinct(ordinal) => ordinal
+    case Measure.Present(ordinal) => ordinal
 
   private def fieldAt(fields: Vector[ColumnField], ordinal: Int): Option[ColumnField] =
     if ordinal >= 0 && ordinal < fields.size then Some(fields(ordinal)) else None
@@ -173,6 +178,12 @@ private[scarlet] object GroupShape:
     case ColumnKind.Bool | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) => None
 
   private def comparable(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
+        ColumnKind.Utf8 =>
+      true
+    case ColumnKind.Bool | ColumnKind.Decimal(_, _) => false
+
+  private def presentKind(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
         ColumnKind.Utf8 =>
       true

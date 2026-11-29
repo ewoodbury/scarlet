@@ -33,16 +33,17 @@ import com.ewoodbury.scarlet.core.*
  * A key is an int, a long, a string, arithmetic on an int or a long, a constant the select lists,
  * one date literal, one searched case, or the host regexp_replace. A case or that replace may be
  * text. A measure may be one arithmetic expression, `length`, or the host replace. `count` of a
- * column skips nulls. `avg` divides the float sum by the float count and is one row, not a long.
- * `extract(minute from` an int64 epoch`)`, `extract(year from` an int32 day or an int64 epoch`)`,
- * and `date_trunc('minute',` an int64 epoch`)` are computes. A date literal folds to a day count,
- * and a long compare uses midnight seconds. A month or year interval steps the first of a month. A
- * day interval subtracts. A searched case is one WHEN, a THEN, and an ELSE, and the two arms are
- * one kind. IN is a filter of literals of one kind, or one subquery key. Inside OR, each IN
- * literal is its own equality. HAVING filters the group output. Order is one or two output
- * columns, before the project, then a limit and an offset. A selected date_trunc orders by that
- * column. Anything else names its node. Joins live in SqlFrom, filters in SqlPred, groups in
- * SqlGroup, a group alias in SqlGroupAlias, and the tail in SqlFinish.
+ * column counts non-null values. Ungrouped, that count is one long. Grouped, it is a column, and
+ * `count(*)` still counts every row. `avg` divides the float sum by the float count and is one
+ * row, not a long. `extract(minute from` an int64 epoch`)`, `extract(year from` an int32 day or an
+ * int64 epoch`)`, and `date_trunc('minute',` an int64 epoch`)` are computes. A date literal folds
+ * to a day count, and a long compare uses midnight seconds. A month or year interval steps the
+ * first of a month. A day interval subtracts. A searched case is one WHEN, a THEN, and an ELSE,
+ * and the two arms are one kind. IN is a filter of literals of one kind, or one subquery key.
+ * Inside OR, each IN literal is its own equality. HAVING filters the group output. Order is one or
+ * two output columns, before the project, then a limit and an offset. A selected date_trunc orders
+ * by that column. Anything else names its node. Joins live in SqlFrom, filters in SqlPred, groups
+ * in SqlGroup, a group alias in SqlGroupAlias, and the tail in SqlFinish.
  */
 private object SqlConvert:
 
@@ -150,6 +151,7 @@ private object SqlConvert:
       throw new IllegalArgumentException("avg needs a group")
     case Aggregate.Count =>
       SqlResult.Value(frame.rows.count(), frame.rows.plan)
+    case Aggregate.Present(expr) => countPresent(expr, frame)
     case Aggregate.Distinct(expr) =>
       plainColumn(expr, frame) match
         case Some(ordinal) =>
@@ -236,7 +238,9 @@ private object SqlConvert:
     if name == null then unsupported(function)
     else if name.equalsIgnoreCase("count") && countStar(function) then Aggregate.Count
     else if name.equalsIgnoreCase("count") then
-      throw new IllegalArgumentException("count of a column is not supported")
+      val args = arguments(function)
+      if args.size != 1 then unsupported(function)
+      else Aggregate.Present(args.head)
     else if name.equalsIgnoreCase("avg") then
       val args = arguments(function)
       if args.size != 1 then unsupported(function)
@@ -249,6 +253,7 @@ private object SqlConvert:
 
   private[sql] enum Aggregate:
     case Count
+    case Present(expr: Expression)
     case Of(name: String, expr: Expression)
     case Distinct(expr: Expression)
     case Avg(expr: Expression)

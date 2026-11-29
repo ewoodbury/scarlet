@@ -369,10 +369,23 @@ class TestSqlPins extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       case SqlResult.Value(_, plan) =>
         ColumnarPlanner.lower(plan) should not be Option.empty[String]
       case SqlResult.Rows(_) => fail("expected a value")
-    val grouped = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run("select id, count(id) from tiny group by id", Map("tiny" -> tiny()))
-    }
-    grouped.getMessage should include("count of a column is not supported")
+    val measured = DistCollection.ofColumns(
+      Vector(
+        WideInput.ints("id", Array(1, 1, 2)),
+        WideInput.nullableInts("v", Array(4, 0, 0), Array(true, false, false)),
+      ),
+      2,
+    )
+    val (found, plain, shape) = both(
+      "select id, count(*) as rows, count(v) as present from measured group by id order by id",
+      Map("measured" -> measured),
+    )
+    shape should include("WideGroupList")
+    found.map(_.cells) shouldBe plain.map(_.cells)
+    found.map(_.cells) shouldBe List(
+      Vector(Cell.Int32(1), Cell.Int64(2L), Cell.Int64(1L)),
+      Vector(Cell.Int32(2), Cell.Int64(1L), Cell.Int64(0L)),
+    )
   }
 
   "an empty global group" should "emit one null row" in {
