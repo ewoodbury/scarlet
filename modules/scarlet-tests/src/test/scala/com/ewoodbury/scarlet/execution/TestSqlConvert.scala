@@ -606,16 +606,13 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       "WideFilter3(WideCompute(WideHashJoin(Scan,WideProject(WideGroup(WideFilter1(Scan))))))"
   }
 
-  "a greater correlated min" should "name the pattern" in {
+  "a greater correlated min" should "keep a cost above the minimum" in {
     val tables = Map("supply" -> TpchSlice.supply(), "offer" -> TpchSlice.offers())
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(
-        """select count(*) from supply where cost > (
-          |select min(cost) from offer where offer.part = supply.part)""".stripMargin,
-        tables,
-      )
-    }
-    thrown.getMessage should include("correlated")
+    val sql =
+      """select count(*) from supply where cost > (
+        |select min(cost) from offer where offer.part = supply.part)""".stripMargin
+    val (result, _) = value(sql, tables)
+    result shouldBe 3L
   }
 
   "a scalar subquery" should "keep the greatest total" in {
@@ -627,27 +624,26 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     shape shouldBe "WideFilter1(Scan)"
   }
 
-  "not exists" should "name the pattern" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(
-        "select count(*) from tiny where not exists (select * from tiny where id = id)",
-        Map("tiny" -> tiny()),
-      )
-    }
-    thrown.getMessage should include("not exists")
+  "not exists" should "keep an order with no late line" in {
+    val tables = Map("orders" -> TpchSlice.existsOrders(), "lineitem" -> TpchSlice.existsLines())
+    val sql =
+      """select count(*) from orders
+        |where orderdate >= date '1995-07-01'
+        |and orderdate < date '1995-07-01' + interval '3' month and not exists (
+        |select * from lineitem
+        |where lineitem.orderkey = orders.orderkey and commit < receipt)""".stripMargin
+    val (result, _) = value(sql, tables)
+    result shouldBe 1L
   }
 
-  "a correlated scalar" should "name the pattern" in {
+  "a correlated max" should "keep each order key" in {
     val tables = Map("orders" -> TpchSlice.existsOrders(), "lineitem" -> TpchSlice.existsLines())
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(
-        """select count(*) from orders where orderkey = (
-          |select max(orderkey) from lineitem where lineitem.orderkey = orders.orderkey
-          |)""".stripMargin,
-        tables,
-      )
-    }
-    thrown.getMessage should include("correlated")
+    val sql =
+      """select count(*) from orders where orderkey = (
+        |select max(orderkey) from lineitem where lineitem.orderkey = orders.orderkey
+        |)""".stripMargin
+    val (result, _) = value(sql, tables)
+    result shouldBe 4L
   }
 
   "an outer column inside a scalar" should "name the pattern" in {
@@ -674,8 +670,12 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     thrown.getMessage should include("correlated")
   }
 
-  "an in subquery" should "name the node" in {
-    named("select count(*) from tiny where id in (select id from tiny)", "InExpression")
+  "an in subquery" should "keep each id" in {
+    val (result, _) = value(
+      "select count(*) from tiny where id in (select id from tiny)",
+      Map("tiny" -> tiny()),
+    )
+    result shouldBe 4L
   }
 
   "an ordered string" should "sort one string column" in {

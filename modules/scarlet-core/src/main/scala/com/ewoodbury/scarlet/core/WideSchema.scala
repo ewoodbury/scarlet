@@ -10,9 +10,10 @@ package com.ewoodbury.scarlet.core
  * A compare is a closed set: a numeric column against a constant of the same kind, equality on a
  * bool, a decimal against a decimal constant, or a string column against a string literal. String
  * order is JVM `compareTo`. `LIKE` uses `%` and `_` and is case sensitive. Scales align by an
- * exact power of ten. A null does not pass. Float32 compares are not in this set. A null string
- * literal is refused. Equality against a list of the same kind keeps a present value that the list
- * contains. A null literal is omitted, and it does not change the other literals.
+ * exact power of ten. A null does not pass, except inequality with false on a non-bool column,
+ * which keeps the null. Float32 compares are not in this set. A null string literal is refused.
+ * Equality against a list of the same kind keeps a present value that the list contains. A null
+ * literal is omitted, and it does not change the other literals.
  */
 enum ColumnKind:
   case Int32, Int64, Float64, Bool, Utf8, Float32
@@ -114,7 +115,17 @@ final case class ColumnCompare(op: CompareOp, literal: ColumnLiteral):
     case (ColumnKind.Bool, _: ColumnLiteral.Bools, CompareOp.Eq) => true
     case (ColumnKind.Utf8, _: ColumnLiteral.Utf8s, CompareOp.Eq) => true
     case (ColumnKind.Decimal(_, _), _: ColumnLiteral.Decimals, CompareOp.Eq) => true
+    case (column, ColumnLiteral.Bool(false), CompareOp.Ne) if column != ColumnKind.Bool => true
     case _ => false
+
+  /**
+   * Inequality with false on a non-bool column is the absence compare: a null passes and a present
+   * value does not.
+   */
+  def keepsAbsent(kind: ColumnKind): Boolean =
+    kind != ColumnKind.Bool && (literal match
+      case ColumnLiteral.Bool(false) => op == CompareOp.Ne
+      case _ => false)
 
   /**
    * True when a present `cell` passes. A null does not pass, and the comparison is not applied.

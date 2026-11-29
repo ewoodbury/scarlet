@@ -74,17 +74,17 @@ object TpchSlice:
     "8 Missing: case.",
     "9 Missing: extract year.",
     "10 Missing: more than two group columns.",
-    "11 Missing: having.",
+    "11 Having of a grouped sum against a literal. The fraction of one uncorrelated scalar sum stays out.",
     "12 Sums of 0/1 cases by shipmode, with shipmode in a list. The published join and date window stay out.",
     "13 This file. Left outer join. The published query also filters a comment and groups by count.",
     "14 Missing: case. The published query also adds a date interval.",
     "15 This file. An uncorrelated max. The published query builds that total in a view.",
-    "16 Missing: not in.",
-    "17 Missing: correlated average.",
-    "18 Missing: in subquery.",
+    "16 Not in one supplier key. Part join, brand filter, type NOT LIKE, size IN list, and comment LIKE stay out.",
+    "17 quantity < 0.2 * avg(quantity) correlated by one key. Part join, brand, container, and divide-by-7 stay out.",
+    "18 IN of one grouped order key with HAVING sum. Customer join, lineitem join, multi-column group, and order by stay out.",
     "19 One IN branch. The part join and the other two OR branches stay out.",
-    "20 Missing: correlated in.",
-    "21 Missing: not exists.",
+    "20 Correlated IN of one supplier key. Nation join, nested part IN, quantity sum, date window, and LIKE stay out.",
+    "21 NOT EXISTS of one supplier key. Nation join, order status, the other EXISTS, and extra joins stay out.",
     "22 Missing: substring.",
   )
 
@@ -118,7 +118,7 @@ object TpchSlice:
     val saved = ScarletConf.get
     try
       ScarletConf.set(saved.copy(columnarExecution = true, spillEnabled = false))
-      prove() ++ bothPaths()
+      prove() ++ bothPaths() ++ SubquerySlice.failures()
     finally ScarletConf.set(saved)
 
   def revenuePlan(): DistCollection[WideRow] =

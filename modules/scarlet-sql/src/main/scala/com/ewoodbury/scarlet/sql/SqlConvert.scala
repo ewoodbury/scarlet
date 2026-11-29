@@ -20,22 +20,23 @@ import com.ewoodbury.scarlet.core.*
 /**
  * One SELECT: registered tables, a left-deep chain of int or long equi-joins in the written order.
  * A left outer join keeps an unmatched left row. A right or full join names the node. An exists
- * joins the distinct inner key. A scalar subquery becomes the value it returns. A correlated min
- * joins that grouped min. Not exists and any other correlated scalar name that pattern.
- * Comparisons combine with AND, OR, and NOT. Arithmetic, count, sum, min, max, avg, and an exact
- * count of distinct values. A string compares with JVM order. `LIKE` uses `%` and `_`, and it
- * combines with AND and NOT. OR of `LIKE` names the node. `length` is the UTF-16 length. A group
- * is one or two keys. A key is an int, a long, a string, arithmetic on an int or a long, or one
- * date literal. A measure may be one arithmetic expression, `length`, or the host replace. `avg`
- * divides the float sum by the float count. `extract(minute from` an int64 epoch`)`,
- * `extract(year from` an int32 day or an int64 epoch`)`, and `date_trunc('minute',` an int64
- * epoch`)` are computes. A date literal folds to a day count, and a long compare uses midnight
- * seconds. A month or year interval steps the first of a month. A day interval subtracts. A
- * searched case is one WHEN, a THEN, and an ELSE, and the two arms are one kind. IN is a filter of
- * literals of one kind. HAVING filters the group output. Order is one or two output columns,
- * before the project, then a limit and an offset. A selected date_trunc orders by that column.
- * Anything else names its node. Joins live in SqlFrom, filters in SqlPred, groups in SqlGroup, and
- * the tail in SqlFinish.
+ * joins the distinct inner key. Not exists keeps the unmatched left row. A scalar subquery becomes
+ * the value it returns. A correlated sum, min, max, or average joins that group and compares. IN
+ * of one subquery key joins the distinct key. NOT IN matches nothing when that key contains a
+ * null. Any other correlated scalar names that pattern. Comparisons combine with AND, OR, and NOT.
+ * Arithmetic, count, sum, min, max, avg, and an exact count of distinct values. A string compares
+ * with JVM order. `LIKE` uses `%` and `_`, and it combines with AND and NOT. OR of `LIKE` names
+ * the node. `length` is the UTF-16 length. A group is one or two keys. A key is an int, a long, a
+ * string, arithmetic on an int or a long, or one date literal. A measure may be one arithmetic
+ * expression, `length`, or the host replace. `avg` divides the float sum by the float count.
+ * `extract(minute from` an int64 epoch`)`, `extract(year from` an int32 day or an int64 epoch`)`,
+ * and `date_trunc('minute',` an int64 epoch`)` are computes. A date literal folds to a day count,
+ * and a long compare uses midnight seconds. A month or year interval steps the first of a month. A
+ * day interval subtracts. A searched case is one WHEN, a THEN, and an ELSE, and the two arms are
+ * one kind. IN is a filter of literals of one kind, or one subquery key. HAVING filters the group
+ * output. Order is one or two output columns, before the project, then a limit and an offset. A
+ * selected date_trunc orders by that column. Anything else names its node. Joins live in SqlFrom,
+ * filters in SqlPred, groups in SqlGroup, and the tail in SqlFinish.
  */
 private object SqlConvert:
 

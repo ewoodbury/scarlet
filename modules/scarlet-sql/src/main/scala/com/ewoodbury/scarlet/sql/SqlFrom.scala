@@ -15,7 +15,7 @@ import com.ewoodbury.scarlet.core.*
  * Left-deep equi-joins in the written order, plus exists.
  *
  * Each right key is dropped, so earlier columns keep their ordinals. A left outer join keeps an
- * unmatched left row. Not exists names the node.
+ * unmatched left row. Not exists keeps that unmatched row.
  */
 private object SqlFrom:
 
@@ -166,8 +166,9 @@ private object SqlFrom:
   private[sql] def existsFrame(
       exists: ExistsExpression,
       frame: SqlConvert.Frame,
+      negated: Boolean,
   ): SqlConvert.Frame =
-    if exists.isNot then throw new IllegalArgumentException("not exists is not supported")
+    val reject = exists.isNot != negated
     val right = exists.getRightExpression
     if right == null then SqlConvert.unsupported(exists)
     val plain = SqlConvert.unwrap(right) match
@@ -211,12 +212,20 @@ private object SqlFrom:
       case _ => throw new IllegalArgumentException("exists needs one outer column")
     if !joinKey(SqlConvert.kindAt(frame, outerKey)) || !joinKey(SqlConvert.kindAt(inner, innerKey))
     then throw new IllegalArgumentException("a join key must be an int or a long")
-    val filtered = local.foldLeft(inner)((current, part) => SqlPred.predicate(part, current))
+    val filtered = local.foldLeft(inner) { (current, part) =>
+      if SqlSubquery.nested(part) then
+        throw new IllegalArgumentException("a nested subquery is not supported")
+      SqlPred.predicate(part, current)
+    }
     val keyName = SqlConvert.schema(inner).lift(innerKey).map(_.name).getOrElse("k")
-    val built = filtered.rows
-      .groupColumns(innerKey, innerKey)
-      .projectColumns(Vector((0, keyName)))
-    frame.copy(rows = frame.rows.joinColumns(built, outerKey, 0))
+    val grouped = filtered.rows.groupColumns(innerKey, innerKey)
+    if reject then
+      val countName = if keyName.equalsIgnoreCase("partner") then "matched" else "partner"
+      val built = grouped.projectColumns(Vector((0, keyName), (1, countName)))
+      SqlSubquery.unmatched(frame, built, outerKey)
+    else
+      val built = grouped.projectColumns(Vector((0, keyName)))
+      frame.copy(rows = frame.rows.joinColumns(built, outerKey, 0))
 
   private[sql] def conjuncts(expr: Expression): List[Expression] = SqlConvert.unwrap(expr) match
     case and: AndExpression =>
