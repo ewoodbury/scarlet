@@ -165,12 +165,16 @@ private object SqlPred:
         case SqlResult.Rows(_) =>
           throw new IllegalArgumentException("a scalar subquery must be one aggregate")
 
-  /** An outer column that the inner query does not own. A join is that pattern too. */
+  /**
+   * An outer column that the inner query does not own. A join is that pattern too. A derived from
+   * cannot see the outer row, so it is not correlated.
+   */
   private def correlated(plain: PlainSelect, outer: SqlConvert.Frame): Boolean =
     val from = plain.getFromItem
     val joins = plain.getJoins
     if from == null then false
     else if joins != null && !joins.isEmpty then true
+    else if derivedFrom(from) then false
     else
       val inner = SqlConvert.bind(outer.tables, from)
       val selected = SqlConvert.itemsOf(plain).flatMap { item =>
@@ -182,6 +186,10 @@ private object SqlPred:
       columns.exists(column =>
         SqlFrom.owned(outer, column).isDefined && SqlFrom.owned(inner, column).isEmpty,
       )
+
+  private def derivedFrom(from: FromItem): Boolean = from match
+    case _: ParenthesedSelect => true
+    case _ => false
 
   /** A constant on the left is the same compare with the column on the left. */
   private def reflect(op: CompareOp): CompareOp = op match
