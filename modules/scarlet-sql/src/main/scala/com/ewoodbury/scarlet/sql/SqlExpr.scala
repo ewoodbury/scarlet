@@ -16,7 +16,8 @@ import com.ewoodbury.scarlet.core.*
  *
  * A column stays put. A literal, arithmetic, minute, year, length, substring, the host replace, or
  * a searched case appends a compute. A date literal and a month or day interval fold to one
- * literal. The new ordinal is the one just appended.
+ * literal. A fractional token is a scaled decimal. An exponent is refused. An integer literal
+ * stays an integer. The new ordinal is the one just appended.
  */
 private object SqlExpr:
 
@@ -24,12 +25,8 @@ private object SqlExpr:
     SqlConvert.unwrap(expr) match
       case column: Column => (frame, SqlConvert.columnOrdinal(frame, column))
       case value: LongValue => frame.bind(ColumnExpr.Lit(intLiteral(value.getValue)))
-      case value: DoubleValue =>
-        frame.bind(ColumnExpr.Lit(ColumnLiteral.Float64(value.getValue)))
-      case value: SignedExpression if value.getSign == '-' =>
-        value.getExpression match
-          case inner: LongValue => frame.bind(ColumnExpr.Lit(intLiteral(-inner.getValue)))
-          case other => SqlConvert.unsupported(other)
+      case value: DoubleValue => frame.bind(ColumnExpr.Lit(fractional(value, negative = false)))
+      case value: SignedExpression => signedSide(value, frame)
       case value: StringValue =>
         SqlDate.bindLiteral(value, frame).getOrElse(SqlConvert.unsupported(value))
       case cast: CastExpression =>
@@ -148,10 +145,16 @@ private object SqlExpr:
       case value: SignedExpression if value.getSign == '-' =>
         value.getExpression match
           case inner: LongValue => Some(literalFor(-inner.getValue, kind))
+          case inner: DoubleValue => signedFraction(inner, kind, negative = true)
+          case _ => None
+      case value: SignedExpression if value.getSign == '+' =>
+        value.getExpression match
+          case inner: DoubleValue => signedFraction(inner, kind, negative = false)
           case _ => None
       case value: DoubleValue =>
         kind match
           case ColumnKind.Float64 => Some(ColumnLiteral.Float64(value.getValue))
+          case ColumnKind.Decimal(_, _) => Some(fractional(value, negative = false))
           case _ => None
       case value: StringValue =>
         kind match
@@ -178,3 +181,28 @@ private object SqlExpr:
   private[sql] def intLiteral(value: Long): ColumnLiteral =
     if value >= Int.MinValue && value <= Int.MaxValue then ColumnLiteral.Int32(value.toInt)
     else ColumnLiteral.Int64(value)
+
+  private def signedSide(
+      value: SignedExpression,
+      frame: SqlConvert.Frame,
+  ): (SqlConvert.Frame, Int) =
+    val sign = value.getSign
+    value.getExpression match
+      case inner: LongValue if sign == '-' =>
+        frame.bind(ColumnExpr.Lit(intLiteral(-inner.getValue)))
+      case inner: DoubleValue if sign == '-' || sign == '+' =>
+        frame.bind(ColumnExpr.Lit(fractional(inner, sign == '-')))
+      case other => SqlConvert.unsupported(other)
+
+  /** A signed fractional token beside a decimal column. Any other kind stays unmatched. */
+  private def signedFraction(
+      value: DoubleValue,
+      kind: ColumnKind,
+      negative: Boolean,
+  ): Option[ColumnLiteral] = kind match
+    case ColumnKind.Decimal(_, _) => Some(fractional(value, negative))
+    case _ => None
+
+  private def fractional(value: DoubleValue, negative: Boolean): ColumnLiteral =
+    val parsed = DecimalLiteral.parse(value.toString)
+    if negative then DecimalLiteral.negate(parsed) else parsed

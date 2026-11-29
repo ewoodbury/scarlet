@@ -1,0 +1,58 @@
+package com.ewoodbury.scarlet.sql
+
+import com.ewoodbury.scarlet.core.*
+
+/**
+ * A fractional SQL token as a scaled long.
+ *
+ * Scale is the number of digits after the dot. The unscaled value is those digits with the dot
+ * removed. Precision is the larger of that scale and the number of significant digits, and a zero
+ * uses its scale, so `0.00` is `decimal(2, 2)`. An exponent is refused. More than 18 digits is
+ * refused. The sign stays with the caller. `+0.06` arrives as a signed expression around `0.06`.
+ */
+private[sql] object DecimalLiteral:
+
+  def parse(token: String): ColumnLiteral =
+    if token == null || token.isEmpty then
+      throw new IllegalArgumentException("a decimal literal is empty")
+    if token.indexOf('e') >= 0 || token.indexOf('E') >= 0 then
+      throw new IllegalArgumentException("a decimal exponent is not supported")
+    val dot = token.indexOf('.')
+    if dot < 1 || token.indexOf('.', dot + 1) >= 0 then refused(token)
+    val whole = token.substring(0, dot)
+    val fraction = token.substring(dot + 1)
+    if fraction.isEmpty || !digits(whole) || !digits(fraction) then refused(token)
+    val scale = fraction.length
+    val significant = (whole + fraction).dropWhile(ch => ch == '0')
+    if significant.length > DecimalRules.MaxPrecision || scale > DecimalRules.MaxPrecision then
+      overflow(DecimalRules.MaxPrecision)
+    val precision = if significant.isEmpty then scale else math.max(scale, significant.length)
+    if precision < 1 then overflow(DecimalRules.MaxPrecision)
+    val unscaled = if significant.isEmpty then 0L else unscaledOf(significant)
+    DecimalRules.check(precision, scale)
+    if !DecimalRules.fits(unscaled, precision) then overflow(precision)
+    ColumnLiteral.Decimal(precision, scale, unscaled)
+
+  def negate(literal: ColumnLiteral): ColumnLiteral = literal match
+    case ColumnLiteral.Decimal(precision, scale, value) =>
+      val negated =
+        try Math.negateExact(value)
+        catch case _: ArithmeticException => overflow(precision)
+      ColumnLiteral.Decimal(precision, scale, negated)
+    case other => throw new IllegalArgumentException(s"decimal literal $other")
+
+  private def unscaledOf(digits: String): Long =
+    try
+      digits.foldLeft(0L) { (acc, ch) =>
+        Math.addExact(Math.multiplyExact(acc, 10L), (ch - '0').toLong)
+      }
+    catch case _: ArithmeticException => overflow(DecimalRules.MaxPrecision)
+
+  private def digits(text: String): Boolean =
+    text.nonEmpty && text.forall(ch => ch >= '0' && ch <= '9')
+
+  private def refused(token: String): Nothing =
+    throw new IllegalArgumentException(s"decimal literal $token")
+
+  private def overflow(precision: Int): Nothing =
+    throw new IllegalArgumentException(s"decimal value does not fit precision $precision")

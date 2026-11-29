@@ -312,6 +312,11 @@ private[execution] object WideLowering:
             com.ewoodbury.scarlet.core.ColumnKind.Float32,
           ) =>
         true
+      case (
+            com.ewoodbury.scarlet.core.ColumnKind.Decimal(leftPrecision, leftScale),
+            com.ewoodbury.scarlet.core.ColumnKind.Decimal(rightPrecision, rightScale),
+          ) =>
+        leftPrecision == rightPrecision && leftScale == rightScale
       case _ =>
         false
 
