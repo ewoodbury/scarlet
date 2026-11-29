@@ -14,8 +14,8 @@ import com.ewoodbury.scarlet.core.*
  * sums is one float column. The output follows the select list, and the kernel still emits the
  * keys first. A bundle the existing kernels already run stays on those kernels. No keys is the one
  * global group. `count` of a column counts non-null values and stays zero when the group saw only
- * nulls. `count(*)` still counts rows. `avg` is a float sum divided by the float count, appended
- * after the group. HAVING filters that output.
+ * nulls. `count(*)` still counts rows. `avg` divides the float sum by that non-null count. An
+ * average of no present value is null. HAVING filters that output.
  */
 private[sql] object SqlGroup:
 
@@ -238,7 +238,9 @@ private[sql] object SqlGroup:
           acc :+ Measure.Present(bound.source.getOrElse(refused()))
         case SqlConvert.Aggregate.Avg(_) =>
           val ordinal = bound.source.getOrElse(refused())
-          if hasSum(acc, ordinal) then acc else acc :+ Measure.Sum(ordinal)
+          val summed = if hasSum(acc, ordinal) then acc else acc :+ Measure.Sum(ordinal)
+          if hasPresent(summed, ordinal) then summed
+          else summed :+ Measure.Present(ordinal)
         case SqlConvert.Aggregate.Of(_, _) => acc
     }
 
@@ -246,6 +248,12 @@ private[sql] object SqlGroup:
     measures.exists {
       case Measure.Sum(column) => column == ordinal
       case Measure.Min(_) | Measure.Max(_) | Measure.Distinct(_) | Measure.Present(_) => false
+    }
+
+  private def hasPresent(measures: Vector[Measure], ordinal: Int): Boolean =
+    measures.exists {
+      case Measure.Present(column) => column == ordinal
+      case Measure.Sum(_) | Measure.Min(_) | Measure.Max(_) | Measure.Distinct(_) => false
     }
 
   private def distinctOrdinal(bounds: List[Bound]): Option[Int] =
@@ -389,10 +397,15 @@ private[sql] object SqlGroup:
           source,
           throw new IllegalArgumentException("a group did not emit sum"),
         )
+        val presentAt = at.present.getOrElse(
+          source,
+          throw new IllegalArgumentException("a group did not emit present"),
+        )
         val (castSum, sumOrdinal) = current.bind(ColumnExpr.Cast(sumAt, ColumnKind.Float64))
-        val (castCount, countOrdinal) =
-          castSum.bind(ColumnExpr.Cast(at.countAt, ColumnKind.Float64))
-        val (divided, divOrdinal) = castCount.bind(ColumnExpr.Div(sumOrdinal, countOrdinal))
+        val (castPresent, presentOrdinal) =
+          castSum.bind(ColumnExpr.Cast(presentAt, ColumnKind.Float64))
+        val (divided, divOrdinal) =
+          castPresent.bind(ColumnExpr.Div(sumOrdinal, presentOrdinal))
         (divided, found.updated(source, divOrdinal))
       case ((current, found), _) => (current, found)
     }

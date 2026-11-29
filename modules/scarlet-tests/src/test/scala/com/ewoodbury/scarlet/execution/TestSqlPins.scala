@@ -400,18 +400,70 @@ class TestSqlPins extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     averages.lift(0).map(_.cells) shouldBe Some(Vector(Cell.Null))
   }
 
-  "a null measure" should "stay in the average count" in {
-    val tables = Map(
-      "t" -> DistCollection.ofColumns(
-        Vector(
-          WideInput.nullableInts("n", Array(2, 0, 4), Array(true, false, true)),
-        ),
-        2,
+  "a null measure" should "leave the average" in {
+    val mixed = DistCollection.ofColumns(
+      Vector(
+        WideInput.ints("id", Array(1, 1, 1, 2, 2)),
+        WideInput.nullableInts("n", Array(2, 0, 4, 2, 4), Array(true, false, true, true, true)),
       ),
+      2,
     )
+    val tables = Map("t" -> mixed)
     val (rows, rowPath, _) = both("select avg(n) from t", tables)
     rows.map(_.cells) shouldBe rowPath.map(_.cells)
-    rows.lift(0).map(_.cells) shouldBe Some(Vector(Cell.Float64(2.0)))
+    rows.lift(0).map(_.cells) shouldBe Some(Vector(Cell.Float64(3.0)))
+    val (beside, rowBeside, _) = both(
+      "select avg(n) as average, count(n) as present, count(*) as rows from t",
+      tables,
+    )
+    beside.map(_.cells) shouldBe rowBeside.map(_.cells)
+    beside.lift(0).map(_.cells) shouldBe Some(
+      Vector(Cell.Float64(3.0), Cell.Int64(4L), Cell.Int64(5L)),
+    )
+    val (grouped, rowGrouped, _) = both(
+      "select id, avg(n) from t group by id order by id",
+      tables,
+    )
+    grouped.map(_.cells) shouldBe rowGrouped.map(_.cells)
+    grouped.map(_.cells) shouldBe List(
+      Vector(Cell.Int32(1), Cell.Float64(3.0)),
+      Vector(Cell.Int32(2), Cell.Float64(3.0)),
+    )
+    val empty = DistCollection.ofColumns(
+      Vector(WideInput.nullableInts("n", Array(0, 0), Array(false, false))),
+      2,
+    )
+    val (missing, rowMissing, _) = both("select avg(n) from t", Map("t" -> empty))
+    missing.map(_.cells) shouldBe rowMissing.map(_.cells)
+    missing.lift(0).map(_.cells) shouldBe Some(Vector(Cell.Null))
+  }
+
+  "a correlated average" should "skip a null measure" in {
+    val buyer = DistCollection.ofColumns(
+      Vector(
+        WideInput.ints("part", Array(1, 2)),
+        WideInput.ints("qty", Array(2, 9)),
+      ),
+      2,
+    )
+    val sale = DistCollection.ofColumns(
+      Vector(
+        WideInput.ints("part", Array(1, 1, 1, 2, 2)),
+        WideInput.nullableInts(
+          "qty",
+          Array(2, 0, 4, 0, 0),
+          Array(true, false, true, false, false),
+        ),
+      ),
+      2,
+    )
+    val sql =
+      """select part from buyer where qty < (
+        |select avg(qty) from sale where sale.part = buyer.part)
+        |order by part""".stripMargin
+    val (rows, rowPath, _) = both(sql, Map("buyer" -> buyer, "sale" -> sale))
+    rows.map(_.cells) shouldBe rowPath.map(_.cells)
+    rows.map(_.cells) shouldBe List(Vector(Cell.Int32(1)))
   }
 
   "select star" should "keep column order" in {

@@ -21,9 +21,9 @@ import com.ewoodbury.scarlet.core.*
  *
  * The inner rows share one outer key. The inner from may join, and a qualifier that names one of
  * those tables stays inner. A comma join keeps every where conjunct that is not its equality.
- * Local filters run first. Average divides the grouped sum by the grouped count, so a null measure
- * is counted and a null sum does not match. A coefficient is a numeric literal multiplied by that
- * aggregate. Any other correlated shape stays out.
+ * Local filters run first. Average divides the grouped sum by the non-null count. A null sum does
+ * not match. A coefficient is a numeric literal multiplied by that aggregate. Any other correlated
+ * shape stays out.
  */
 private object MinMatch:
 
@@ -228,7 +228,9 @@ private object MinMatch:
       aggregate: String,
       coefficient: Option[Double],
   ): DistCollection[WideRow] =
-    val grouped = filtered.rows.groupColumns(innerKey, measureOrdinal)
+    val grouped =
+      if aggregate == "avg" then averageGroup(filtered, innerKey, measureOrdinal)
+      else filtered.rows.groupColumns(innerKey, measureOrdinal)
     val (computed, ordinal) =
       if aggregate == "avg" then averaged(grouped)
       else (grouped, ordinalNamed(grouped, aggregate))
@@ -237,14 +239,25 @@ private object MinMatch:
       case Some(factor) => multiply(computed, ordinal, factor)
     scaledRows.projectColumns(Vector((0, "k"), (valueAt, "least")))
 
+  private def averageGroup(
+      filtered: SqlConvert.Frame,
+      innerKey: Int,
+      measureOrdinal: Int,
+  ): DistCollection[WideRow] =
+    filtered.rows.groupColumns(
+      Vector(innerKey),
+      Vector(Measure.Sum(measureOrdinal), Measure.Present(measureOrdinal)),
+    )
+
   private def averaged(grouped: DistCollection[WideRow]): (DistCollection[WideRow], Int) =
     val sumAt = ordinalNamed(grouped, "sum")
-    val countAt = ordinalNamed(grouped, "count")
+    val presentAt = ordinalNamed(grouped, "present")
     val castSum = grouped.compute(ColumnExpr.Cast(sumAt, ColumnKind.Float64), "castSum")
     val sumOrdinal = widthOf(castSum) - 1
-    val castCount = castSum.compute(ColumnExpr.Cast(countAt, ColumnKind.Float64), "castCount")
-    val countOrdinal = widthOf(castCount) - 1
-    val divided = castCount.compute(ColumnExpr.Div(sumOrdinal, countOrdinal), "quot")
+    val castPresent =
+      castSum.compute(ColumnExpr.Cast(presentAt, ColumnKind.Float64), "castPresent")
+    val presentOrdinal = widthOf(castPresent) - 1
+    val divided = castPresent.compute(ColumnExpr.Div(sumOrdinal, presentOrdinal), "quot")
     (divided, widthOf(divided) - 1)
 
   private def multiply(
