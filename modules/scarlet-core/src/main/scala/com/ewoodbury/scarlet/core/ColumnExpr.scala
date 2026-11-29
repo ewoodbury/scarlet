@@ -5,16 +5,17 @@ package com.ewoodbury.scarlet.core
  *
  * Arithmetic uses the wider input: double, then float, then long, then int. A compare yields bool.
  * Null in an input yields null, including `true OR null`. Divide uses that same widening and
- * refuses a present zero divisor. A decimal add, subtract, or multiply stays exact. Decimal divide
- * is not in this set. `length` of a string is that string's UTF-16 length. `substring` from a
- * 1-based start for a length uses those same units. A start past the end is empty. The end is
- * exclusive and clamped to the string length. The one host replace keeps the captured host, and
- * any other pattern stays out. `minute` and a truncation to a minute read an int64 epoch in
- * seconds. `year` of an int32 day uses [[DateRule.yearOfDay]], and `year` of an int64 epoch uses
- * [[DateRule.yearOfEpoch]]. A date literal compared with an int is the day count, and compared
- * with a long is midnight seconds. A searched case has one condition and two arms of one kind: a
- * null condition yields null, and a null chosen arm yields null. The unchosen arm is not read. An
- * int arm is not widened to long. A string compare uses [[CompareOp.text]].
+ * refuses a present zero divisor. A decimal add, subtract, or multiply stays exact. An int beside
+ * a decimal is `decimal(10, 0)`, and a long is `decimal(18, 0)`. A decimal beside a float widens
+ * to double. Decimal divide is not in this set. `length` of a string is that string's UTF-16
+ * length. `substring` from a 1-based start for a length uses those same units. A start past the
+ * end is empty. The end is exclusive and clamped to the string length. The one host replace keeps
+ * the captured host, and any other pattern stays out. `minute` and a truncation to a minute read
+ * an int64 epoch in seconds. `year` of an int32 day uses [[DateRule.yearOfDay]], and `year` of an
+ * int64 epoch uses [[DateRule.yearOfEpoch]]. A date literal compared with an int is the day count,
+ * and compared with a long is midnight seconds. A searched case has one condition and two arms of
+ * one kind: a null condition yields null, and a null chosen arm yields null. The unchosen arm is
+ * not read. An int arm is not widened to long. A string compare uses [[CompareOp.text]].
  */
 enum ColumnExpr:
   case Add(left: Int, right: Int)
@@ -115,14 +116,29 @@ object ColumnExpr:
     for
       leftField <- field(fields, left)
       rightField <- field(fields, right)
-      kind <- (leftField.kind, rightField.kind) match
-        case (
-              ColumnKind.Decimal(leftPrecision, leftScale),
-              ColumnKind.Decimal(rightPrecision, rightScale),
-            ) =>
-          decimals(leftPrecision, leftScale, rightPrecision, rightScale)
-        case _ => wider(leftField.kind, rightField.kind)
+      kind <- combined(leftField.kind, rightField.kind, decimals)
     yield kind
+
+  private def combined(
+      left: ColumnKind,
+      right: ColumnKind,
+      decimals: (Int, Int, Int, Int) => Option[ColumnKind],
+  ): Option[ColumnKind] =
+    if (decimalFloat(left, right)) then Some(ColumnKind.Float64)
+    else scaled(left, right, decimals).orElse(wider(left, right))
+
+  /** Decimal arithmetic after an int or a long is promoted. [[None]] when neither side is one. */
+  private def scaled(
+      left: ColumnKind,
+      right: ColumnKind,
+      decimals: (Int, Int, Int, Int) => Option[ColumnKind],
+  ): Option[ColumnKind] =
+    if (!isDecimal(left) && !isDecimal(right)) then None
+    else
+      (decimalParts(left), decimalParts(right)) match
+        case (Some((leftPrecision, leftScale)), Some((rightPrecision, rightScale))) =>
+          decimals(leftPrecision, leftScale, rightPrecision, rightScale)
+        case _ => None
 
   private def compared(
       fields: Vector[ColumnField],
@@ -132,21 +148,45 @@ object ColumnExpr:
     for
       leftField <- field(fields, left)
       rightField <- field(fields, right)
-      if decimalPair(leftField.kind, rightField.kind) ||
-        textPair(leftField.kind, rightField.kind) ||
-        wider(leftField.kind, rightField.kind).nonEmpty
+      if accepts(leftField.kind, rightField.kind)
     yield ColumnKind.Bool
+
+  private def accepts(left: ColumnKind, right: ColumnKind): Boolean =
+    textPair(left, right) || decimalComparable(left, right) || wider(left, right).nonEmpty
+
+  private def decimalComparable(left: ColumnKind, right: ColumnKind): Boolean =
+    (isDecimal(left) && decimalPartner(right)) || (isDecimal(right) && decimalPartner(left))
+
+  private def decimalPartner(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Decimal(_, _) | ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 |
+        ColumnKind.Float64 =>
+      true
+    case ColumnKind.Bool | ColumnKind.Utf8 => false
 
   private def castKind(from: ColumnKind, to: ColumnKind): Option[ColumnKind] = (from, to) match
     case (ColumnKind.Int32 | ColumnKind.Int64, ColumnKind.Decimal(precision, scale)) =>
       DecimalRules.check(precision, scale)
       Some(to)
     case (ColumnKind.Decimal(_, _), ColumnKind.Int64) => Some(ColumnKind.Int64)
+    case (ColumnKind.Decimal(_, _), ColumnKind.Float64) => Some(ColumnKind.Float64)
     case _ if numericKind(from) && numericKind(to) => Some(to)
     case _ => None
 
-  private def decimalPair(left: ColumnKind, right: ColumnKind): Boolean = (left, right) match
-    case (ColumnKind.Decimal(_, _), ColumnKind.Decimal(_, _)) => true
+  private def isDecimal(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Decimal(_, _) => true
+    case _ => false
+
+  private def decimalParts(kind: ColumnKind): Option[(Int, Int)] = kind match
+    case ColumnKind.Decimal(precision, scale) => Some((precision, scale))
+    case ColumnKind.Int32 => Some((DecimalRules.Int32Precision, 0))
+    case ColumnKind.Int64 => Some((DecimalRules.MaxPrecision, 0))
+    case _ => None
+
+  private def decimalFloat(left: ColumnKind, right: ColumnKind): Boolean =
+    (isDecimal(left) && isFloat(right)) || (isDecimal(right) && isFloat(left))
+
+  private def isFloat(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Float32 | ColumnKind.Float64 => true
     case _ => false
 
   private def textPair(left: ColumnKind, right: ColumnKind): Boolean = (left, right) match

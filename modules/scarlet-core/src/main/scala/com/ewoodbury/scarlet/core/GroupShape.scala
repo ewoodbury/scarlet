@@ -175,7 +175,9 @@ private[scarlet] object GroupShape:
   private def summed(kind: ColumnKind): Option[ColumnKind] = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 => Some(ColumnKind.Int64)
     case ColumnKind.Float64 | ColumnKind.Float32 => Some(ColumnKind.Float64)
-    case ColumnKind.Bool | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) => None
+    case ColumnKind.Decimal(_, scale) =>
+      Some(ColumnKind.Decimal(DecimalRules.MaxPrecision, scale))
+    case ColumnKind.Bool | ColumnKind.Utf8 => None
 
   private def comparable(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
@@ -185,9 +187,9 @@ private[scarlet] object GroupShape:
 
   private def presentKind(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
-        ColumnKind.Utf8 =>
+        ColumnKind.Utf8 | ColumnKind.Decimal(_, _) =>
       true
-    case ColumnKind.Bool | ColumnKind.Decimal(_, _) => false
+    case ColumnKind.Bool => false
 
   private def distinctKind(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 => true

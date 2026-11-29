@@ -9,8 +9,10 @@ import scala.collection.mutable
  * is zero and a sum or extremum that saw nothing is null. A null measure increments count and is
  * skipped by sum, min, and max. A sum that never sees a value is null. Present counts non-null
  * values and is zero when none were present. Distinct skips nulls, counts an empty string, and is
- * zero when every value was null. Int sums widen to long. Long sums wrap. This is the fold for
- * shapes the one-key and two-key kernels do not run.
+ * zero when every value was null. Int sums widen to long. Long sums wrap. A decimal sum keeps the
+ * source scale, skips nulls, is null when nothing was present, and refuses a 19th digit. Present
+ * counts a non-null decimal. This is the fold for shapes the one-key and two-key kernels do not
+ * run.
  */
 private[scarlet] object GroupList:
 
@@ -82,6 +84,7 @@ private[scarlet] object GroupList:
     case Cell.Int64(value) => acc.addLong(index, value)
     case Cell.Float64(value) => acc.addDouble(index, value)
     case Cell.Float32(value) => acc.addDouble(index, value.toDouble)
+    case Cell.Decimal(_, _, value) => acc.addDecimal(index, value)
     case other => throw new IllegalArgumentException(s"measure $other does not aggregate")
 
   private def addMin(acc: Acc, index: Int, cell: Cell): Unit = cell match
@@ -123,7 +126,8 @@ private[scarlet] object GroupList:
       measure: Measure,
   ): Unit = cell match
     case Cell.Null => ()
-    case Cell.Int32(_) | Cell.Int64(_) | Cell.Float64(_) | Cell.Float32(_) | Cell.Utf8(_) =>
+    case Cell.Int32(_) | Cell.Int64(_) | Cell.Float64(_) | Cell.Float32(_) | Cell.Utf8(_) |
+        Cell.Decimal(_, _, _) =>
       acc.addPresent(index)
     case _ =>
       val kind = fields(ordinalOf(measure)).kind
@@ -160,6 +164,7 @@ private[scarlet] object GroupList:
     private val seen = Array.fill(width)(false)
     private val longSum = Array.fill(width)(0L)
     private val doubleSum = Array.fill(width)(0.0)
+    private val decimalSum = Array.fill(width)(0L)
     private val intMin = Array.fill(width)(0)
     private val intMax = Array.fill(width)(0)
     private val longMin = Array.fill(width)(0L)
@@ -179,6 +184,16 @@ private[scarlet] object GroupList:
     def addDouble(index: Int, value: Double): Unit =
       if !seen(index) then seen(index) = true
       doubleSum(index) += value
+
+    def addDecimal(index: Int, value: Long): Unit =
+      val total =
+        if !seen(index) then value
+        else
+          try Math.addExact(decimalSum(index), value)
+          catch case _: ArithmeticException => refuseDecimal()
+      if !DecimalRules.fits(total, DecimalRules.MaxPrecision) then refuseDecimal()
+      seen(index) = true
+      decimalSum(index) = total
 
     def minInt(index: Int, value: Int): Unit =
       if !seen(index) then
@@ -256,7 +271,14 @@ private[scarlet] object GroupList:
         kind match
           case ColumnKind.Int32 | ColumnKind.Int64 => Cell.Int64(longSum(index))
           case ColumnKind.Float64 | ColumnKind.Float32 => Cell.Float64(doubleSum(index))
+          case ColumnKind.Decimal(_, scale) =>
+            Cell.Decimal(DecimalRules.MaxPrecision, scale, decimalSum(index))
           case other => throw new IllegalArgumentException(s"sum of $other is not supported")
+
+    private def refuseDecimal(): Nothing =
+      throw new IllegalArgumentException(
+        s"decimal value does not fit precision ${DecimalRules.MaxPrecision}",
+      )
 
     def min(index: Int, kind: ColumnKind): Cell =
       if !seen(index) then Cell.Null

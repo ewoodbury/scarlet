@@ -95,6 +95,14 @@ object WideGroupList:
               throw new IllegalStateException(
                 s"column $ordinal is ${other.logicalType}, expected Utf8",
               )
+        case ColumnKind.Decimal(precision, scale) =>
+          column match
+            case values: DecimalColumn if values.precision == precision && values.scale == scale =>
+              Cell.Decimal(precision, scale, values.values(row))
+            case other =>
+              throw new IllegalStateException(
+                s"column $ordinal is ${other.logicalType}, expected decimal($precision, $scale)",
+              )
         case other => throw new IllegalArgumentException(s"group column $other is not supported")
 
   private def write(fields: Vector[ColumnField], rows: Vector[Vector[Cell]]): ColumnBatch =
@@ -134,4 +142,25 @@ object WideGroupList:
         case Cell.Null => None
         case other => throw new IllegalArgumentException(s"group value $other is not a string")
       })
+    case ColumnKind.Decimal(precision, scale) =>
+      val length = cells.size
+      val values = new Array[Long](length)
+      val present = new Array[Boolean](length)
+      cells.zipWithIndex.foreach { (cell, row) =>
+        cell match
+          case Cell.Decimal(cellPrecision, cellScale, value)
+              if cellPrecision == precision && cellScale == scale =>
+            present(row) = true
+            values(row) = value
+          case Cell.Null => ()
+          case other =>
+            throw new IllegalArgumentException(s"group value $other is not a decimal")
+      }
+      DecimalColumn.of(
+        precision,
+        scale,
+        values,
+        Validity.pack(length, row => present(row)),
+        length,
+      )
     case other => throw new IllegalArgumentException(s"group column $other is not supported")

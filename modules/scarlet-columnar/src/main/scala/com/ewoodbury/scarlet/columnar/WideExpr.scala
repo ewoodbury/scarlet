@@ -7,9 +7,10 @@ import com.ewoodbury.scarlet.core.*
  *
  * Arithmetic uses the wider input: double, then float, then long, then int. A compare yields bool.
  * A null input leaves the result null and the value slot unread. Divide uses that same widening
- * and refuses a present zero divisor. A decimal add, subtract, or multiply stays exact, and
- * decimal divide is not in this set. `length` of a string is that string's UTF-16 length.
- * `substring` uses those same units, and a start past the end is empty. A string compare uses
+ * and refuses a present zero divisor. A decimal add, subtract, or multiply stays exact. An int or
+ * a long beside a decimal is promoted, and a decimal beside a float becomes a double. Decimal
+ * divide is not in this set. `length` of a string is that string's UTF-16 length. `substring` uses
+ * those same units, and a start past the end is empty. A string compare uses
  * [[com.ewoodbury.scarlet.core.CompareOp.text]], including `LIKE`. A searched case reads the
  * chosen arm: a null condition yields null, and the unchosen arm is not read. Casts are the same
  * Java conversions the row path uses. A literal fills every row and is never null.
@@ -86,7 +87,15 @@ object WideExpr:
       float64(at(batch, left), at(batch, right), length, add, sub, div)
     case ColumnKind.Decimal(_, _) =>
       if (div) then throw new IllegalArgumentException("decimal divide is not supported")
-      else WideDecimal.arithmetic(at(batch, left), at(batch, right), kind, length, add, sub)
+      else
+        WideDecimal.arithmetic(
+          asDecimal(at(batch, left), length),
+          asDecimal(at(batch, right), length),
+          kind,
+          length,
+          add,
+          sub,
+        )
     case _ =>
       throw new IllegalArgumentException(s"arithmetic result $kind")
 
@@ -248,15 +257,23 @@ object WideExpr:
   ): Column =
     val leftColumn = at(batch, left)
     val rightColumn = at(batch, right)
+    if (exactDecimal(leftColumn, rightColumn)) then
+      return WideDecimal.compare(
+        asDecimal(leftColumn, length),
+        asDecimal(rightColumn, length),
+        op,
+        length,
+      )
     (leftColumn, rightColumn) match
-      case (_: DecimalColumn, _: DecimalColumn) =>
-        return WideDecimal.compare(leftColumn, rightColumn, op, length)
       case (leftText: DictUtf8Column, rightText: DictUtf8Column) =>
         return WideText.compare(leftText, rightText, op, length)
       case _ => ()
-    val kind = ColumnExpr
-      .wider(kindOf(leftColumn), kindOf(rightColumn))
-      .getOrElse(throw new IllegalArgumentException(s"$op is not numeric"))
+    val kind =
+      if (decimalFloat(leftColumn, rightColumn)) then ColumnKind.Float64
+      else
+        ColumnExpr
+          .wider(kindOf(leftColumn), kindOf(rightColumn))
+          .getOrElse(throw new IllegalArgumentException(s"$op is not numeric"))
     val out = new Array[Byte](length)
     val present = new Array[Boolean](length)
     val lp = presence(leftColumn, length)
@@ -439,6 +456,36 @@ object WideExpr:
     case values: DecimalColumn => DecimalRules.toLong(values.values(row), values.scale)
     case _ => throw new IllegalArgumentException(s"cannot cast ${column.logicalType} to long")
 
+  private def asDecimal(column: Column, length: Int): Column = column match
+    case values: DecimalColumn => values
+    case _: Int32Column =>
+      WideDecimal.castFrom(column, DecimalRules.Int32Precision, 0, length)
+    case _: Int64Column =>
+      WideDecimal.castFrom(column, DecimalRules.MaxPrecision, 0, length)
+    case other =>
+      throw new IllegalArgumentException(s"expected a decimal, found ${other.logicalType}")
+
+  private def exactDecimal(left: Column, right: Column): Boolean =
+    decimalFamily(left) && decimalFamily(right) && (isDecimalColumn(left) || isDecimalColumn(
+      right,
+    ))
+
+  private def decimalFamily(column: Column): Boolean = column match
+    case _: DecimalColumn | _: Int32Column | _: Int64Column => true
+    case _ => false
+
+  private def isDecimalColumn(column: Column): Boolean = column match
+    case _: DecimalColumn => true
+    case _ => false
+
+  private def decimalFloat(left: Column, right: Column): Boolean =
+    (isDecimalColumn(left) && isFloatColumn(right)) ||
+      (isDecimalColumn(right) && isFloatColumn(left))
+
+  private def isFloatColumn(column: Column): Boolean = column match
+    case _: Float64Column | _: Float32Column => true
+    case _ => false
+
   private def castFloat(column: Column, row: Int): Float = column match
     case values: Int32Column => values.values(row).toFloat
     case values: Int64Column => values.values(row).toFloat
@@ -451,6 +498,7 @@ object WideExpr:
     case values: Int64Column => values.values(row).toDouble
     case values: Float32Column => values.values(row).toDouble
     case values: Float64Column => values.values(row)
+    case values: DecimalColumn => DecimalRules.toDouble(values.values(row), values.scale)
     case _ => throw new IllegalArgumentException(s"cannot cast ${column.logicalType} to double")
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
@@ -547,6 +595,14 @@ object WideExpr:
       var row = 0
       while (row < length) {
         out(row) = values.values(row).toDouble
+        row += 1
+      }
+      out
+    case values: DecimalColumn =>
+      val out = new Array[Double](length)
+      var row = 0
+      while (row < length) {
+        out(row) = DecimalRules.toDouble(values.values(row), values.scale)
         row += 1
       }
       out

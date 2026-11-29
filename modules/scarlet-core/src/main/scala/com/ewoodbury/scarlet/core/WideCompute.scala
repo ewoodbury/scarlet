@@ -4,7 +4,8 @@ package com.ewoodbury.scarlet.core
  * Row-path evaluation of one [[ColumnExpr]].
  *
  * A null input yields a null result. Arithmetic uses [[ColumnExpr.wider]]. A decimal add,
- * subtract, or multiply stays exact. A searched case reads the chosen arm: a null condition yields
+ * subtract, or multiply stays exact. An int or a long beside a decimal is promoted, and a decimal
+ * beside a float becomes a double. A searched case reads the chosen arm: a null condition yields
  * null, and the unchosen arm is not read. `substring` uses the UTF-16 units of
  * [[TextRule.length]]. A start past the end is empty, and the end is clamped. The caller has
  * already rejected an expression the closed set does not name.
@@ -209,21 +210,21 @@ private[scarlet] object WideCompute:
         case ColumnExpr.Lit(value) =>
           literal(value)
         case ColumnExpr.Compare(op, left, right) =>
-          (columns(left).field.kind, columns(right).field.kind) match
-            case (ColumnKind.Decimal(_, leftScale), ColumnKind.Decimal(_, rightScale)) =>
-              val (leftValue, _, _) = decimalAt(columns(left), row)
-              val (rightValue, _, _) = decimalAt(columns(right), row)
-              val order = DecimalRules.compare(leftValue, leftScale, rightValue, rightScale)
-              Cell.Bool(decimalOrder(op, order))
-            case (ColumnKind.Utf8, ColumnKind.Utf8) =>
-              Cell.Bool(
-                CompareOp.text(op, textAt(columns(left), row), textAt(columns(right), row)),
-              )
-            case _ =>
-              val wider = ColumnExpr
-                .wider(columns(left).field.kind, columns(right).field.kind)
-                .getOrElse(throw new IllegalArgumentException(s"$op is not numeric"))
-              Cell.Bool(compare(op, wider, columns(left), columns(right), row))
+          val leftKind = columns(left).field.kind
+          val rightKind = columns(right).field.kind
+          if (isDecimal(leftKind) || isDecimal(rightKind)) then
+            comparedDecimal(columns, op, left, right, row)
+          else
+            (leftKind, rightKind) match
+              case (ColumnKind.Utf8, ColumnKind.Utf8) =>
+                Cell.Bool(
+                  CompareOp.text(op, textAt(columns(left), row), textAt(columns(right), row)),
+                )
+              case _ =>
+                val wider = ColumnExpr
+                  .wider(columns(left).field.kind, columns(right).field.kind)
+                  .getOrElse(throw new IllegalArgumentException(s"$op is not numeric"))
+                Cell.Bool(compare(op, wider, columns(left), columns(right), row))
         case ColumnExpr.And(left, right) =>
           Cell.Bool(boolAt(columns(left), row) && boolAt(columns(right), row))
         case ColumnExpr.Or(left, right) =>
@@ -341,6 +342,8 @@ private[scarlet] object WideCompute:
     case (ColumnKind.Float64, Cell.Int64(value)) => Cell.Float64(value.toDouble)
     case (ColumnKind.Float64, Cell.Float32(value)) => Cell.Float64(value.toDouble)
     case (ColumnKind.Float64, Cell.Float64(value)) => Cell.Float64(value)
+    case (ColumnKind.Float64, Cell.Decimal(_, scale, value)) =>
+      Cell.Float64(DecimalRules.toDouble(value, scale))
     case (ColumnKind.Decimal(precision, scale), Cell.Int32(value)) =>
       Cell.Decimal(precision, scale, DecimalRules.fromLong(value.toLong, precision, scale))
     case (ColumnKind.Decimal(precision, scale), Cell.Int64(value)) =>
@@ -421,7 +424,38 @@ private[scarlet] object WideCompute:
 
   private def decimalAt(column: WideColumn, row: Int): (Long, Int, Int) = column.cell(row) match
     case Cell.Decimal(precision, scale, value) => (value, precision, scale)
+    case Cell.Int32(value) =>
+      val unscaled = DecimalRules.fromLong(value.toLong, DecimalRules.Int32Precision, 0)
+      (unscaled, DecimalRules.Int32Precision, 0)
+    case Cell.Int64(value) =>
+      val unscaled = DecimalRules.fromLong(value, DecimalRules.MaxPrecision, 0)
+      (unscaled, DecimalRules.MaxPrecision, 0)
     case other => throw new IllegalArgumentException(s"expected a decimal, found $other")
+
+  private def comparedDecimal(
+      columns: Vector[WideColumn],
+      op: CompareOp,
+      left: Int,
+      right: Int,
+      row: Int,
+  ): Cell =
+    val leftKind = columns(left).field.kind
+    val rightKind = columns(right).field.kind
+    if (isFloat(leftKind) || isFloat(rightKind)) then
+      Cell.Bool(compare(op, ColumnKind.Float64, columns(left), columns(right), row))
+    else
+      val (leftValue, _, leftScale) = decimalAt(columns(left), row)
+      val (rightValue, _, rightScale) = decimalAt(columns(right), row)
+      val order = DecimalRules.compare(leftValue, leftScale, rightValue, rightScale)
+      Cell.Bool(decimalOrder(op, order))
+
+  private def isDecimal(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Decimal(_, _) => true
+    case _ => false
+
+  private def isFloat(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Float32 | ColumnKind.Float64 => true
+    case _ => false
 
   private def decimalOrder(op: CompareOp, order: Int): Boolean = CompareOp.signed(op, order)
 
@@ -451,6 +485,7 @@ private[scarlet] object WideCompute:
     case Cell.Int64(value) => value.toDouble
     case Cell.Float32(value) => value.toDouble
     case Cell.Float64(value) => value
+    case Cell.Decimal(_, scale, value) => DecimalRules.toDouble(value, scale)
     case other => throw new IllegalArgumentException(s"expected a numeric input, found $other")
 
   private def boolAt(column: WideColumn, row: Int): Boolean = column.cell(row) match

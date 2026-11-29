@@ -5,9 +5,10 @@ import com.ewoodbury.scarlet.core.{ColumnKind, CompareOp, DecimalRules}
 /**
  * Exact decimal arithmetic on a wide batch.
  *
- * Add and subtract use the larger scale and one extra digit for the carry. Multiply adds the
- * precisions and the scales. A result past 18 digits refuses. A null input stays null. Divide is
- * not in this set. The ungrouped sum skips nulls and refuses a total that needs a 19th digit.
+ * Add and subtract use the larger scale and one extra digit for the carry. Multiply stores at most
+ * 18 digits at the sum of the scales. A scale sum past 18 refuses the kind. A null input stays
+ * null. Divide is not in this set. The ungrouped sum skips nulls, refuses a total that needs a
+ * 19th digit, and returns zero for empty input.
  */
 object WideDecimal:
 

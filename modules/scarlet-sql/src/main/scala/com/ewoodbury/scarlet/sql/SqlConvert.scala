@@ -35,7 +35,8 @@ import com.ewoodbury.scarlet.core.*
  * text. A measure may be one arithmetic expression, `length`, or the host replace. `count` of a
  * column counts non-null values. Ungrouped, that count is one long. Grouped, it is a column, and
  * `count(*)` still counts every row. `avg` divides the float sum by the float count and is one
- * row, not a long. `extract(minute from` an int64 epoch`)`, `extract(year from` an int32 day or an
+ * row, not a long. An ungrouped decimal sum is one decimal cell, null when no value was present.
+ * `extract(minute from` an int64 epoch`)`, `extract(year from` an int32 day or an int64 epoch`)`,
  * int64 epoch`)`, and `date_trunc('minute',` an int64 epoch`)` are computes. A date literal folds
  * to a day count, and a long compare uses midnight seconds. A month or year interval steps the
  * first of a month. A day interval subtracts. A searched case is one WHEN, a THEN, and an ELSE,
@@ -93,6 +94,7 @@ private object SqlConvert:
     if items.size == 1 && aggregate(items.head).isDefined then
       aggregate(items.head).get match
         case Aggregate.Avg(_) => global(plain, frame)
+        case Aggregate.Of("sum", expr) if decimalArgument(expr, frame) => global(plain, frame)
         case kind =>
           scalar(kind, frame) match
             case value: SqlResult.Value => Prepared.Value(value)
@@ -107,6 +109,13 @@ private object SqlConvert:
   /** One global group. `avg` stays a float column on that row. */
   private def global(plain: PlainSelect, frame: Frame): Prepared =
     SqlGroup.prepare(plain, Nil, Nil, frame)
+
+  /** A decimal sum is a cell. The long returned by [[scalar]] cannot be null. */
+  private def decimalArgument(expr: Expression, frame: Frame): Boolean =
+    val (placed, ordinal) = SqlExpr.side(expr, frame)
+    kindAt(placed, ordinal) match
+      case ColumnKind.Decimal(_, _) => true
+      case _ => false
 
   private def bareStar(items: List[SelectItem[?]]): Boolean = items match
     case List(item) =>
@@ -182,12 +191,10 @@ private object SqlConvert:
         val (cast, column) = frame.bind(ColumnExpr.Cast(ordinal, ColumnKind.Int64))
         (cast, column, ColumnKind.Int64)
       case ColumnKind.Int64 => (frame, ordinal, kind)
-      case ColumnKind.Decimal(_, _) => (frame, ordinal, kind)
       case other => throw new IllegalArgumentException(s"sum of $other is not supported")
 
   private def sumValue(frame: Frame, ordinal: Int, kind: ColumnKind): Long = kind match
     case ColumnKind.Int64 => frame.rows.sumLongColumn(ordinal)
-    case ColumnKind.Decimal(_, _) => frame.rows.sumDecimalColumn(ordinal)
     case other => throw new IllegalArgumentException(s"sum of $other is not supported")
 
   private def extremum(frame: Frame, ordinal: Int, kind: ColumnKind, least: Boolean): Long =
