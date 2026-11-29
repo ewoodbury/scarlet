@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.sql
 import scala.jdk.CollectionConverters.*
 
 import net.sf.jsqlparser.expression.*
-import net.sf.jsqlparser.expression.operators.conditional.AndExpression
+import net.sf.jsqlparser.expression.operators.conditional.{AndExpression, OrExpression}
 import net.sf.jsqlparser.expression.operators.relational.*
 import net.sf.jsqlparser.schema.Column
 import net.sf.jsqlparser.statement.select.*
@@ -24,7 +24,8 @@ import com.ewoodbury.scarlet.core.*
  * with no equality yet waits, and a later comma table that does connect joins first. A table alias
  * is that input's name. When one alias is present, each input keeps its own columns. An inner join
  * still drops the right key column. A later reference to that column reads the surviving left key.
- * A left join does not.
+ * A left join does not. An OR whose every arm has the same comma equality joins on it. The other
+ * predicates stay a filter.
  */
 private object SqlFrom:
 
@@ -60,7 +61,7 @@ private object SqlFrom:
     val list = if joins == null then Nil else joins.asScala.toList
     val pending = if where == null then Nil else conjuncts(where)
     val (chain, rest) = foldJoins(start, list, tables, pending)
-    val kept = if rest.size == pending.size then where else combine(rest)
+    val kept = if sameList(rest, pending) then where else combine(rest)
     val frame =
       if chain.sides.exists(_.aliased) then
         chain.frame.copy(scopes = chain.sides.map(side => (side.name, side.ordinals)))
@@ -171,9 +172,14 @@ private object SqlFrom:
       throw new IllegalArgumentException(s"table $rightName is already joined")
     val rightFields = fieldsOf(right)
     val found = rest.indexWhere(part => linksTables(part, chain, rightName, rightFields))
-    if found < 0 then SqlConvert.unsupported(join)
-    val equation = rest.lift(found).flatMap(equationOf).getOrElse(SqlConvert.unsupported(join))
-    val kept = rest.patch(found, Nil, 1)
+    val shared =
+      if found >= 0 then None else sharedEquality(rest, chain, rightName, rightFields)
+    if found < 0 && shared.isEmpty then SqlConvert.unsupported(join)
+    val (equation, kept) = shared match
+      case Some(split) => split
+      case None =>
+        val equation = rest.lift(found).flatMap(equationOf).getOrElse(SqlConvert.unsupported(join))
+        (equation, rest.patch(found, Nil, 1))
     (
       linkOn(chain, join, rightName, right, rightAliased, rightFields, equation, Nil),
       kept,
@@ -448,11 +454,98 @@ private object SqlFrom:
       conjuncts(and.getLeftExpression) ++ conjuncts(and.getRightExpression)
     case other => List(other)
 
+  private def sameList(left: List[Expression], right: List[Expression]): Boolean =
+    left.corresponds(right)((one, other) => one eq other)
+
   private def combine(parts: List[Expression]): Expression = parts match
     case Nil => null
     case one :: Nil => one
     case head :: tail =>
       tail.foldLeft(head: Expression)((left, right) => new AndExpression(left, right))
+
+  private def combineOr(parts: List[Expression]): Expression = parts match
+    case Nil => null
+    case one :: Nil => one
+    case head :: tail =>
+      tail.foldLeft(head: Expression)((left, right) => new OrExpression(left, right))
+
+  /**
+   * One OR, and only one, whose every arm contains the same equality into this table. That
+   * equality is the join key. Each arm keeps its other predicates.
+   */
+  private def sharedEquality(
+      rest: List[Expression],
+      chain: Chain,
+      rightName: String,
+      rightFields: Vector[ColumnField],
+  ): Option[(EqualsTo, List[Expression])] =
+    val hits = rest.zipWithIndex.flatMap { (part, index) =>
+      factorOr(part, chain, rightName, rightFields).map(found => (index, found))
+    }
+    hits match
+      case (index, (equation, reduced)) :: Nil =>
+        Some((equation, rest.patch(index, List(reduced), 1)))
+      case _ => None
+
+  private def factorOr(
+      expr: Expression,
+      chain: Chain,
+      rightName: String,
+      rightFields: Vector[ColumnField],
+  ): Option[(EqualsTo, Expression)] = SqlConvert.unwrap(expr) match
+    case _: OrExpression =>
+      val peeled = orArms(expr).map(arm => peelEquality(arm, chain, rightName, rightFields))
+      if peeled.exists(_.isEmpty) then None else agree(peeled.flatten)
+    case _ => None
+
+  private def agree(pairs: List[(EqualsTo, Expression)]): Option[(EqualsTo, Expression)] =
+    pairs match
+      case (equation, _) :: tail if tail.forall((other, _) => sameEquation(equation, other)) =>
+        Some((equation, combineOr(pairs.map { case (_, arm) => arm })))
+      case _ => None
+
+  private def peelEquality(
+      arm: Expression,
+      chain: Chain,
+      rightName: String,
+      rightFields: Vector[ColumnField],
+  ): Option[(EqualsTo, Expression)] =
+    val parts = conjuncts(arm)
+    val found = parts.indexWhere(part => linksTables(part, chain, rightName, rightFields))
+    parts.lift(found).flatMap(equationOf) match
+      case Some(equation) =>
+        parts.patch(found, Nil, 1) match
+          case Nil => None
+          case kept => Some((equation, combine(kept)))
+      case None => None
+
+  private def orArms(expr: Expression): List[Expression] = SqlConvert.unwrap(expr) match
+    case or: OrExpression =>
+      orArms(or.getLeftExpression) ++ orArms(or.getRightExpression)
+    case other => List(other)
+
+  private def sameEquation(left: EqualsTo, right: EqualsTo): Boolean =
+    (equationLabel(left), equationLabel(right)) match
+      case (Some(first), Some(second)) => first.equalsIgnoreCase(second)
+      case _ => false
+
+  private def equationLabel(eq: EqualsTo): Option[String] =
+    (SqlConvert.unwrap(eq.getLeftExpression), SqlConvert.unwrap(eq.getRightExpression)) match
+      case (left: Column, right: Column) =>
+        val first = columnLabel(left)
+        val second = columnLabel(right)
+        if first.compareToIgnoreCase(second) <= 0 then Some(s"$first=$second")
+        else Some(s"$second=$first")
+      case _ => None
+
+  private def columnLabel(column: Column): String =
+    val name = column.getColumnName
+    val table = column.getTable
+    val qualifier =
+      if table == null || table.getName == null || table.getName.isEmpty then ""
+      else table.getName
+    val columnName = if name == null then "" else name
+    s"${qualifier.toLowerCase}.${columnName.toLowerCase}"
 
   private def equationOf(part: Expression): Option[EqualsTo] = SqlConvert.unwrap(part) match
     case eq: EqualsTo => Some(eq)
