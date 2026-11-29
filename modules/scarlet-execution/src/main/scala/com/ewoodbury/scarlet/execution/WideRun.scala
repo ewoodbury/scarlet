@@ -69,8 +69,8 @@ private[execution] object WideRun:
       Seq(group(child, key, measure, key2, distinct, textMin, sum2))
     case PhysicalOp.WideGroupList(child, keys, measures) =>
       Seq(groupList(child, keys, measures))
-    case PhysicalOp.WideSort(child, ordinal, descending, second) =>
-      Seq(sorted(child, ordinal, descending, second))
+    case PhysicalOp.WideSort(child, ordinal, descending, second, secondDescending) =>
+      Seq(sorted(child, ordinal, descending, second, secondDescending))
     case PhysicalOp.WideLimit(child, count, skip) =>
       Seq(limited(child, count, skip))
     case other =>
@@ -154,10 +154,14 @@ private[execution] object WideRun:
       ordinal: Int,
       descending: Boolean,
       second: Option[Int],
+      secondDescending: Boolean,
   ): Table =
     val tables = run(child)
     val fields = schema(tables, child, "wide sort")
-    Table(fields, WideOrder.sort(tables.map(_.batch), ordinal, descending, second))
+    Table(
+      fields,
+      WideOrder.sort(tables.map(_.batch), ordinal, descending, second, secondDescending),
+    )
 
   private def limited(child: PhysicalOp, count: Int, skip: Int): Table =
     val tables = run(child)

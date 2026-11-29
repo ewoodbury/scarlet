@@ -8,8 +8,8 @@ import com.ewoodbury.scarlet.core.*
  *
  * A null number orders as zero and the row stays. A null double orders as zero and the row stays.
  * A null string orders as empty and the row stays. The last key keeps input order, and a
- * descending first key does not reverse that order. String order is [[TextRule.compare]]. Each
- * result is one partition.
+ * descending key does not reverse that order. A second key may descend. String order is
+ * [[TextRule.compare]]. Each result is one partition.
  */
 private[execution] object WideOrderRows:
 
@@ -20,12 +20,14 @@ private[execution] object WideOrderRows:
     op.keys match
       case Vector((ordinal, descending)) =>
         Seq(Partition(orderedKind(rows, ordinal, descending, kindAt(fields, ordinal))))
-      case Vector((ordinal, descending), (second, false)) =>
+      case Vector((ordinal, descending), (second, secondDescending)) =>
         val kind = kindAt(fields, ordinal)
         val secondKind = kindAt(fields, second)
-        Seq(Partition(orderedPair(rows, ordinal, descending, kind, second, secondKind)))
-      case Vector(_, (_, true)) =>
-        throw new IllegalArgumentException("a descending second sort key is not supported")
+        Seq(
+          Partition(
+            orderedPair(rows, ordinal, descending, kind, second, secondDescending, secondKind),
+          ),
+        )
       case other =>
         throw new IllegalArgumentException(s"sort of ${other.size} keys is not supported")
 
@@ -101,6 +103,7 @@ private[execution] object WideOrderRows:
       descending: Boolean,
       kind: ColumnKind,
       second: Int,
+      secondDescending: Boolean,
       secondKind: ColumnKind,
   ): Vector[WideRow] =
     rows.zipWithIndex
@@ -108,7 +111,7 @@ private[execution] object WideOrderRows:
         val primary = cellOrder(left, right, ordinal, descending, kind)
         if primary != 0 then primary < 0
         else
-          val next = cellOrder(left, right, second, descending = false, secondKind)
+          val next = cellOrder(left, right, second, secondDescending, secondKind)
           if next != 0 then next < 0 else leftAt < rightAt
       }
       .map((row, _) => row)

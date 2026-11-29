@@ -136,9 +136,17 @@ private[execution] object WideLowering:
           keys match
             case Vector((ordinal, descending)) if sortable(fields, ordinal) =>
               Some(PhysicalOp.WideSort(child, ordinal, descending, None))
-            case Vector((ordinal, descending), (second, false))
+            case Vector((ordinal, descending), (second, secondDescending))
                 if sortable(fields, ordinal) && sortable(fields, second) =>
-              Some(PhysicalOp.WideSort(child, ordinal, descending, Some(second)))
+              Some(
+                PhysicalOp.WideSort(
+                  child,
+                  ordinal,
+                  descending,
+                  Some(second),
+                  secondDescending,
+                ),
+              )
             case _ =>
               LoweringTrace.note("WideSortOp", child.kind, "WideLowering")
               None
@@ -219,7 +227,7 @@ private[execution] object WideLowering:
       }
     case PhysicalOp.WideGroupList(child, keys, measures) =>
       fieldsOf(child).flatMap(fields => GroupShape.output(fields, keys, measures))
-    case PhysicalOp.WideSort(child, _, _, _) => fieldsOf(child)
+    case PhysicalOp.WideSort(child, _, _, _, _) => fieldsOf(child)
     case PhysicalOp.WideLimit(child, _, _) => fieldsOf(child)
     case _ =>
       None
