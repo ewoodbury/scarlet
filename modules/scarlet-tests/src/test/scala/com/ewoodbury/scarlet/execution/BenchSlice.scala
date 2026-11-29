@@ -13,22 +13,25 @@ import com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler
  * Times the plans [[ClickBenchSlice]] and [[TpchSlice]] already run.
  *
  * Not part of `make test`. `perf.yml` stays the five-minute checksum smoke. This main warms each
- * plan twice, measures it five times, and prints the median in milliseconds and rows per second.
+ * plan five times, measures it fifteen times, and prints the median in milliseconds and rows per
+ * second.
  * Rows are the slice input size. ClickBench uses [[ClickBenchSlice.rowCount]]. TPC-H lineitem
  * plans use [[TpchSlice.lineitemRows]]. The orders join uses [[TpchSlice.orderRows]]. The small
  * fixtures use their largest scan.
  *
  * A missing `bench-slice-budget.txt` records the table and does not fail on time. A present file
- * fails when a median is above twice its budget. The pinned checksums stay. A mismatch fails. This
- * bench does not replace a checksum.
+ * fails when a median is above both twice its budget and its budget plus one millisecond: the
+ * relative bound catches slow regressions, the absolute floor keeps sub-millisecond plans off the
+ * runner-noise path. The pinned checksums stay. A mismatch fails. This bench does not replace a
+ * checksum.
  *
  * `runMain` executes in the sbt JVM. `Test / fork` is left false, so absolute times carry sbt and
  * JIT noise.
  */
 object BenchSlice:
 
-  private val warmup: Int = 2
-  private val rounds: Int = 5
+  private val warmup: Int = 5
+  private val rounds: Int = 15
   private val threads: Int = 2
   private val batchSize: Int = 8192
   private val budgetName: String = "bench-slice-budget.txt"
@@ -155,9 +158,10 @@ object BenchSlice:
       case Some(table) =>
         table.get(name) match
           case None => Some(s"$name has no budget")
-          case Some(limit) if medianMs > limit * 2.0 =>
+          case Some(limit) if medianMs > limit * 2.0 && medianMs > limit + 1.0 =>
             Some(
-              name + " median " + fixed(medianMs) + " ms is above twice " + fixed(limit) + " ms",
+              name + " median " + fixed(medianMs) + " ms is above both twice and one ms over " +
+                fixed(limit) + " ms",
             )
           case Some(_) => None
 
