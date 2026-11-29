@@ -15,9 +15,10 @@ import com.ewoodbury.scarlet.core.*
  * Left-deep equi-joins in the written order, plus exists.
  *
  * Each right key is dropped, so earlier columns keep their ordinals. A left outer join keeps an
- * unmatched left row. A conjunct that names the right side filters that side before the join, so a
- * rejected right row does not remove the left row. A left-side conjunct on an outer join names the
- * join. Not exists keeps that unmatched row.
+ * unmatched left row. A parenthesized FROM item runs as its own select, and its alias is the table
+ * name. A conjunct that names the right side filters that side before the join, so a rejected
+ * right row does not remove the left row. A left-side conjunct on an outer join names the join.
+ * Not exists keeps that unmatched row.
  */
 private object SqlFrom:
 
@@ -31,8 +32,7 @@ private object SqlFrom:
       joins: java.util.List[Join],
       tables: Map[String, DistCollection[WideRow]],
   ): SqlConvert.Frame =
-    val leftName = SqlConvert.tableName(from)
-    val left = SqlConvert.resolve(tables, leftName)
+    val (leftName, left) = opened(from, tables)
     val start = Chain(
       SqlConvert.Frame(left, 0, Set(leftName), tables),
       Vector(Side(leftName, fieldsOf(left).indices.toVector)),
@@ -50,10 +50,9 @@ private object SqlFrom:
     then SqlConvert.unsupported(join)
     val rightItem = join.getRightItem
     if rightItem == null || join.getOnExpression == null then SqlConvert.unsupported(join)
-    val rightName = SqlConvert.tableName(rightItem)
+    val (rightName, right) = opened(rightItem, tables)
     if chain.sides.exists(side => side.name.equalsIgnoreCase(rightName)) then
       throw new IllegalArgumentException(s"table $rightName is already joined")
-    val right = SqlConvert.resolve(tables, rightName)
     val rightFields = fieldsOf(right)
     val (equation, filters) = splitOn(join)
     val (leftKey, rightKey) = equiKeys(equation, chain, rightName, rightFields)
@@ -83,6 +82,16 @@ private object SqlFrom:
       ),
       chain.sides :+ Side(rightName, rightOrdinals),
     )
+
+  /** A table name, or a parenthesized select under its alias. */
+  private def opened(
+      item: FromItem,
+      tables: Map[String, DistCollection[WideRow]],
+  ): (String, DistCollection[WideRow]) = item match
+    case derived: ParenthesedSelect => SqlDerived.open(derived, tables)
+    case _ =>
+      val name = SqlConvert.tableName(item)
+      (name, SqlConvert.resolve(tables, name))
 
   /** One equality is the join key. Every other conjunct has to name one side. */
   private def splitOn(join: Join): (EqualsTo, List[Expression]) =
