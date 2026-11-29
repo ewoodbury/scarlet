@@ -17,7 +17,8 @@ import com.ewoodbury.scarlet.core.*
  *
  * IN distincts that key and inner-joins it. A grouped subquery groups first, applies one aggregate
  * HAVING, and the group key is the IN key. NOT IN matches nothing when the key contains a null.
- * Otherwise it keeps the left join's unmatched partner. A nested subquery stays out.
+ * Otherwise it keeps the left join's unmatched partner. A where conjunct that contains a subquery
+ * filters this input. A column of the outer query inside that conjunct still names the node.
  */
 private[sql] object SqlSubquery:
 
@@ -155,13 +156,47 @@ private[sql] object SqlSubquery:
     else
       SqlFrom.conjuncts(where).foldLeft((Vector.empty[(Int, Int)], Vector.empty[Expression])) {
         case ((found, rest), part) =>
-          if nested(part) then throw new IllegalArgumentException(nestedMessage)
-          SqlFrom.equiLink(part, outer, inner) match
-            case Some(pair) => (found :+ pair, rest)
-            case None if SqlFrom.mentionsOuter(part, outer) =>
-              throw new IllegalArgumentException(oneKey)
-            case None => (found, rest :+ part)
+          if nested(part) then
+            if reachesOuter(part, outer, inner) then
+              throw new IllegalArgumentException(nestedMessage)
+            else (found, rest :+ part)
+          else
+            SqlFrom.equiLink(part, outer, inner) match
+              case Some(pair) => (found :+ pair, rest)
+              case None if SqlFrom.mentionsOuter(part, outer) =>
+                throw new IllegalArgumentException(oneKey)
+              case None => (found, rest :+ part)
       }
+
+  /** A column inside a nested select that this input does not own and the outer query does. */
+  private def reachesOuter(
+      expr: Expression,
+      outer: SqlConvert.Frame,
+      inner: SqlConvert.Frame,
+  ): Boolean =
+    if expr == null then false
+    else if SqlFrom.mentionsOuter(expr, outer, inner) then true
+    else bodies(expr).exists(body => reachesOuter(body, outer, inner))
+
+  private def bodies(expr: Expression): List[Expression] = SqlConvert.unwrap(expr) match
+    case select: ParenthesedSelect =>
+      val plain = select.getPlainSelect
+      if plain == null then Nil
+      else
+        val selected = SqlConvert.itemsOf(plain).flatMap { item =>
+          val expression = item.getExpression
+          if expression == null then Nil else List(expression)
+        }
+        List(plain.getWhere, plain.getHaving).filter(item => item != null) ++ selected
+    case in: InExpression =>
+      List(in.getLeftExpression, in.getRightExpression).filter(item => item != null)
+    case exists: ExistsExpression =>
+      List(exists.getRightExpression).filter(item => item != null)
+    case binary: BinaryExpression =>
+      List(binary.getLeftExpression, binary.getRightExpression).filter(item => item != null)
+    case not: NotExpression =>
+      List(not.getExpression).filter(item => item != null)
+    case _ => Nil
 
   private def localOnly(where: Expression, outer: SqlConvert.Frame): Vector[Expression] =
     if where == null then Vector.empty

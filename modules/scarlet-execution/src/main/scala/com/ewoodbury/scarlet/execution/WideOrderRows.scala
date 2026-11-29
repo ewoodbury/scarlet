@@ -7,10 +7,10 @@ import com.ewoodbury.scarlet.core.*
  * [[com.ewoodbury.scarlet.columnar.WideOrder]].
  *
  * A null number orders as zero and the row stays. A null double orders as zero and the row stays.
- * A null string orders as empty and the row stays. The last key keeps input order, and a
- * descending key does not reverse that order. A second key may descend. Three or more keys compare
- * in order and keep that same tie. String order is [[TextRule.compare]]. Each result is one
- * partition.
+ * A null decimal orders as zero and the row stays. A null string orders as empty and the row
+ * stays. The last key keeps input order, and a descending key does not reverse that order. A
+ * second key may descend. Three or more keys compare in order and keep that same tie. String order
+ * is [[TextRule.compare]]. Each result is one partition.
  */
 private[execution] object WideOrderRows:
 
@@ -51,6 +51,7 @@ private[execution] object WideOrderRows:
     case ColumnKind.Int32 | ColumnKind.Int64 => ordered(rows, ordinal, descending)
     case ColumnKind.Utf8 => orderedText(rows, ordinal, descending)
     case ColumnKind.Float64 => orderedDouble(rows, ordinal, descending)
+    case ColumnKind.Decimal(_, _) => orderedDecimal(rows, ordinal, descending)
     case other => throw new IllegalArgumentException(s"sort column $ordinal is $other")
 
   private def ordered(
@@ -162,6 +163,10 @@ private[execution] object WideOrderRows:
         java.lang.Long.compare(keyOf(left, ordinal), keyOf(right, ordinal))
       case ColumnKind.Utf8 =>
         TextRule.compare(textKey(left, ordinal), textKey(right, ordinal))
+      case ColumnKind.Decimal(_, _) =>
+        val leftKey = decimalKey(left, ordinal)
+        val rightKey = decimalKey(right, ordinal)
+        DecimalRules.compare(leftKey._1, leftKey._2, rightKey._1, rightKey._2)
       case other =>
         throw new IllegalArgumentException(s"sort column $ordinal is $other")
     if descending then -compared else compared
@@ -170,6 +175,36 @@ private[execution] object WideOrderRows:
     fields.lift(ordinal).map(_.kind).getOrElse {
       throw new IllegalArgumentException(s"column $ordinal outside width ${fields.size}")
     }
+
+  private val decimalAscending: Ordering[(Long, Int)] =
+    Ordering.fromLessThan { (left, right) =>
+      DecimalRules.compare(left._1, left._2, right._1, right._2) < 0
+    }
+
+  private val decimalDescending: Ordering[(Long, Int)] =
+    Ordering.fromLessThan { (left, right) =>
+      DecimalRules.compare(right._1, right._2, left._1, left._2) < 0
+    }
+
+  private def orderedDecimal(
+      rows: Vector[WideRow],
+      ordinal: Int,
+      descending: Boolean,
+  ): Vector[WideRow] =
+    val ordering =
+      if descending then Ordering.Tuple2(decimalDescending, Ordering.Int)
+      else Ordering.Tuple2(decimalAscending, Ordering.Int)
+    rows.zipWithIndex
+      .sortBy((row, index) => (decimalKey(row, ordinal), index))(ordering)
+      .map((row, _) => row)
+
+  private def decimalKey(row: WideRow, ordinal: Int): (Long, Int) = row.cells.lift(ordinal) match
+    case Some(Cell.Decimal(_, scale, value)) => (value, scale)
+    case Some(Cell.Null) => (0L, 0)
+    case Some(other) =>
+      throw new IllegalArgumentException(s"sort cell is $other")
+    case None =>
+      throw new IllegalArgumentException(s"column $ordinal outside width ${row.cells.size}")
 
   private def doubleKey(row: WideRow, ordinal: Int): Double = row.cells.lift(ordinal) match
     case Some(Cell.Float64(value)) => value

@@ -1,6 +1,12 @@
 package com.ewoodbury.scarlet.sql
 
 import net.sf.jsqlparser.expression.*
+import net.sf.jsqlparser.expression.operators.arithmetic.{
+  Addition,
+  Division,
+  Multiplication,
+  Subtraction,
+}
 import net.sf.jsqlparser.expression.operators.relational.Between
 
 import com.ewoodbury.scarlet.core.*
@@ -9,7 +15,8 @@ import com.ewoodbury.scarlet.core.*
  * `column BETWEEN low AND high`, both ends inclusive.
  *
  * `NOT BETWEEN` is `column < low OR column > high`. The column stays on the left. Both bounds are
- * one kind the compare already accepts: an int, a long, a string, or a date. A column on the
+ * one kind the compare already accepts: an int, a long, a string, or a date. Arithmetic of number
+ * literals is computed and then compared, so `0.06 - 0.01` is a decimal bound. A column on the
  * right, a subquery bound, or two different kinds names this node. A null column matches neither
  * side.
  */
@@ -21,14 +28,21 @@ private[sql] object SqlBetween:
       frame: SqlConvert.Frame,
       outerNot: Boolean,
   ): SqlConvert.Frame =
-    if negated(between, outerNot) then
-      val (built, ordinal) = outside(between, frame)
-      built.filter(ordinal, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
-    else
-      val found = bounds(between, frame)
-      frame
-        .filter(found.ordinal, ColumnCompare(CompareOp.Ge, found.low))
-        .filter(found.ordinal, ColumnCompare(CompareOp.Le, found.high))
+    ends(between, frame) match
+      case Ends.Literals(found) =>
+        if negated(between, outerNot) then
+          val (built, ordinal) = outside(found, frame)
+          built.filter(ordinal, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
+        else
+          frame
+            .filter(found.ordinal, ColumnCompare(CompareOp.Ge, found.low))
+            .filter(found.ordinal, ColumnCompare(CompareOp.Le, found.high))
+      case Ends.Computed(ordinal, low, high) =>
+        val (built, flag) =
+          if negated(between, outerNot) then
+            span(CompareOp.Lt, CompareOp.Gt, ordinal, low, high, frame, or = true)
+          else span(CompareOp.Ge, CompareOp.Le, ordinal, low, high, frame, or = false)
+        built.filter(flag, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
 
   /** A boolean column, for AND, OR, NOT, and a searched case. */
   private[sql] def asBool(
@@ -36,22 +50,42 @@ private[sql] object SqlBetween:
       frame: SqlConvert.Frame,
       outerNot: Boolean,
   ): (SqlConvert.Frame, Int) =
-    if negated(between, outerNot) then outside(between, frame) else inside(between, frame)
+    ends(between, frame) match
+      case Ends.Literals(found) =>
+        if negated(between, outerNot) then outside(found, frame) else inside(found, frame)
+      case Ends.Computed(ordinal, low, high) =>
+        if negated(between, outerNot) then
+          span(CompareOp.Lt, CompareOp.Gt, ordinal, low, high, frame, or = true)
+        else span(CompareOp.Ge, CompareOp.Le, ordinal, low, high, frame, or = false)
 
   private def negated(between: Between, outerNot: Boolean): Boolean =
     between.isNot != outerNot
 
-  private def inside(between: Between, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
-    val found = bounds(between, frame)
+  private def inside(found: Bounds, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     val (lowFrame, lowFlag) = compared(CompareOp.Ge, found.ordinal, found.low, frame)
     val (highFrame, highFlag) = compared(CompareOp.Le, found.ordinal, found.high, lowFrame)
     highFrame.bind(ColumnExpr.And(lowFlag, highFlag))
 
-  private def outside(between: Between, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
-    val found = bounds(between, frame)
+  private def outside(found: Bounds, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     val (lowFrame, lowFlag) = compared(CompareOp.Lt, found.ordinal, found.low, frame)
     val (highFrame, highFlag) = compared(CompareOp.Gt, found.ordinal, found.high, lowFrame)
     highFrame.bind(ColumnExpr.Or(lowFlag, highFlag))
+
+  private def span(
+      lowOp: CompareOp,
+      highOp: CompareOp,
+      ordinal: Int,
+      low: Expression,
+      high: Expression,
+      frame: SqlConvert.Frame,
+      or: Boolean,
+  ): (SqlConvert.Frame, Int) =
+    val (lowFrame, lowAt) = SqlExpr.side(low, frame)
+    val (highFrame, highAt) = SqlExpr.side(high, lowFrame)
+    val (lowCompared, lowFlag) = highFrame.bind(ColumnExpr.Compare(lowOp, ordinal, lowAt))
+    val (highCompared, highFlag) = lowCompared.bind(ColumnExpr.Compare(highOp, ordinal, highAt))
+    val join = if or then ColumnExpr.Or(lowFlag, highFlag) else ColumnExpr.And(lowFlag, highFlag)
+    highCompared.bind(join)
 
   private def compared(
       op: CompareOp,
@@ -62,7 +96,7 @@ private[sql] object SqlBetween:
     val (withValue, value) = frame.bind(ColumnExpr.Lit(literal))
     withValue.bind(ColumnExpr.Compare(op, ordinal, value))
 
-  private def bounds(between: Between, frame: SqlConvert.Frame): Bounds =
+  private def ends(between: Between, frame: SqlConvert.Frame): Ends =
     val left = between.getLeftExpression
     if left == null then SqlConvert.unsupported(between)
     val ordinal =
@@ -71,10 +105,32 @@ private[sql] object SqlBetween:
     val lowExpr = between.getBetweenExpressionStart
     val highExpr = between.getBetweenExpressionEnd
     if lowExpr == null || highExpr == null then SqlConvert.unsupported(between)
-    val lowKind = kindOf(lowExpr, column).getOrElse(SqlConvert.unsupported(between))
-    val highKind = kindOf(highExpr, column).getOrElse(SqlConvert.unsupported(between))
-    if lowKind != highKind || !accepted(lowKind, column) then SqlConvert.unsupported(between)
-    Bounds(ordinal, valueOf(lowExpr, column, between), valueOf(highExpr, column, between))
+    (kindOf(lowExpr, column), kindOf(highExpr, column)) match
+      case (Some(lowKind), Some(highKind)) =>
+        if lowKind != highKind || !accepted(lowKind, column) then SqlConvert.unsupported(between)
+        Ends.Literals(
+          Bounds(ordinal, valueOf(lowExpr, column, between), valueOf(highExpr, column, between)),
+        )
+      case _ =>
+        if !arithmetic(lowExpr) || !arithmetic(highExpr) then SqlConvert.unsupported(between)
+        Ends.Computed(ordinal, lowExpr, highExpr)
+
+  /** Number literals and arithmetic of those literals. A column or a subquery is not one. */
+  private def arithmetic(expr: Expression): Boolean =
+    SqlConvert.unwrap(expr) match
+      case _: LongValue | _: DoubleValue => true
+      case signed: SignedExpression =>
+        val inner = signed.getExpression
+        inner != null && arithmetic(inner)
+      case add: Addition =>
+        arithmetic(add.getLeftExpression) && arithmetic(add.getRightExpression)
+      case sub: Subtraction =>
+        arithmetic(sub.getLeftExpression) && arithmetic(sub.getRightExpression)
+      case mul: Multiplication =>
+        arithmetic(mul.getLeftExpression) && arithmetic(mul.getRightExpression)
+      case div: Division =>
+        arithmetic(div.getLeftExpression) && arithmetic(div.getRightExpression)
+      case _ => false
 
   private def valueOf(
       expr: Expression,
@@ -116,6 +172,10 @@ private[sql] object SqlBetween:
     case (Kind.Text, ColumnKind.Utf8) => true
     case (Kind.Date, ColumnKind.Int32 | ColumnKind.Int64) => true
     case _ => false
+
+  private enum Ends:
+    case Literals(bounds: Bounds)
+    case Computed(column: Int, low: Expression, high: Expression)
 
   private final case class Bounds(ordinal: Int, low: ColumnLiteral, high: ColumnLiteral)
 

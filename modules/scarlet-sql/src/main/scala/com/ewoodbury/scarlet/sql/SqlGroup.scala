@@ -17,7 +17,8 @@ import com.ewoodbury.scarlet.core.*
  * nulls. `count(*)` still counts rows. `avg` divides the float sum by that non-null count. An
  * average of no present value is null. A decimal sum keeps the source scale, is null when no value
  * was present, and refuses a 19th digit. That sum is not a classic bundle. HAVING filters that
- * output.
+ * output. A fractional literal times a sum, or dividing that product by another sum, stays
+ * decimal. `sum / sum` stays the float ratio.
  */
 private[sql] object SqlGroup:
 
@@ -32,6 +33,8 @@ private[sql] object SqlGroup:
     val asked = slots.flatMap {
       case Slot.Agg(item) => List(item)
       case Slot.Quotient(_, left, right) => List(left, right)
+      case Slot.Formula(formula, _) =>
+        SqlFormula.sums(formula).map(expr => Asked(SqlConvert.Aggregate.Of("sum", expr), None))
       case Slot.Key(_, _) => Nil
     }
     if asked.isEmpty then refused()
@@ -47,7 +50,8 @@ private[sql] object SqlGroup:
     val fields = SqlConvert.schema(grouped)
     countColumn(fields, keyOrdinals.size)
     val aligned = align(fields, keyOrdinals.size, measures)
-    val at = placed(aligned, keyOrdinals.size)
+    val placedAt = placed(aligned, keyOrdinals.size)
+    val at = placedAt.copy(sumArgs = sumArguments(bounds, placedAt))
     val pieces = outputPieces(slots, bounds, aligned, at, fields)
     val (averaged, spec) = attachAvgs(grouped, pieces, at)
     val filtered = applyHaving(plain, averaged, boundFrame, at)
@@ -55,8 +59,9 @@ private[sql] object SqlGroup:
 
   /**
    * Each group key matches one select item, in any position. A division of two sums is one float
-   * column. A select item that is neither a key, an aggregate, nor that ratio is refused. A key
-   * that is not selected is refused.
+   * column. A fractional literal may scale one sum, or scale one sum and divide by another. A
+   * select item that is neither a key, an aggregate, that ratio, nor that scaled sum is refused. A
+   * key that is not selected is refused.
    */
   private def classify(
       items: List[SelectItem[?]],
@@ -80,12 +85,16 @@ private[sql] object SqlGroup:
                 quotient(expr) match
                   case Some((left, right)) =>
                     (acc :+ Slot.Quotient(aliasOf(item), left, right), used)
-                  case None => refused()
+                  case None =>
+                    SqlFormula.read(expr) match
+                      case Some(formula) =>
+                        (acc :+ Slot.Formula(formula, aliasOf(item)), used)
+                      case None => refused()
     }
     if taken.size != keyOrdinals.size then refused()
     slots
 
-  /** `sum(left) / sum(right)`. Other arithmetic of aggregates stays refused. */
+  /** `sum(left) / sum(right)`. A fractional scale of a sum is [[SqlFormula]]. */
   private def quotient(expr: Expression): Option[(Asked, Asked)] = SqlConvert.unwrap(expr) match
     case div: Division =>
       sumCall(div.getLeftExpression).flatMap { left =>
@@ -109,6 +118,7 @@ private[sql] object SqlGroup:
     case Key(index: Int, item: SelectItem[?])
     case Agg(asked: Asked)
     case Quotient(alias: Option[String], left: Asked, right: Asked)
+    case Formula(formula: SqlFormula.Formula, alias: Option[String])
 
   private def aliasOf(item: SelectItem[?]): Option[String] =
     val alias = item.getAlias
@@ -353,9 +363,37 @@ private[sql] object SqlGroup:
         val piece = quotientPiece(leftBound, rightBound, alias)
         (acc :+ piece, pending, rest, avgs)
       case ((_, _, _, _), Slot.Quotient(_, _, _)) => refused()
+      case ((acc, pending, rest, avgs), Slot.Formula(formula, alias)) =>
+        val (piece, leftBounds) = formulaPiece(formula, alias, pending)
+        (acc :+ piece, leftBounds, rest, avgs)
     }
     if left.nonEmpty then refused()
     pieces
+
+  private def formulaPiece(
+      formula: SqlFormula.Formula,
+      alias: Option[String],
+      pending: List[Bound],
+  ): (Piece, List[Bound]) =
+    val label = alias.getOrElse("value")
+    formula match
+      case SqlFormula.Formula.Over(_, divisor) =>
+        pending match
+          case bound :: rest => (Piece.Scaled(sourceOf(bound), divisor, true, label), rest)
+          case Nil => refused()
+      case SqlFormula.Formula.Times(_, factor) =>
+        pending match
+          case bound :: rest => (Piece.Scaled(sourceOf(bound), factor, false, label), rest)
+          case Nil => refused()
+      case SqlFormula.Formula.Share(_, _, factor) =>
+        pending match
+          case numer :: denom :: rest =>
+            (Piece.Share(sourceOf(numer), sourceOf(denom), factor, label), rest)
+          case _ => refused()
+
+  private def sourceOf(bound: Bound): Int = bound.kind match
+    case SqlConvert.Aggregate.Of("sum", _) => bound.source.getOrElse(refused())
+    case _ => refused()
 
   private def quotientPiece(left: Bound, right: Bound, alias: Option[String]): Piece =
     (left.kind, right.kind) match
@@ -430,6 +468,12 @@ private[sql] object SqlGroup:
         case ((current, acc), Piece.Quotient(left, right, _)) =>
           val (next, ordinal) = ratioColumn(current, left, right, at)
           (next, acc :+ ordinal)
+        case ((current, acc), Piece.Scaled(source, literal, divide, _)) =>
+          val (next, ordinal) = scaleColumn(current, source, literal, divide, at)
+          (next, acc :+ ordinal)
+        case ((current, acc), Piece.Share(numer, denom, factor, _)) =>
+          val (next, ordinal) = shareColumn(current, numer, denom, factor, at)
+          (next, acc :+ ordinal)
         case ((current, acc), _) => (current, acc)
       }
     val spec = pieces
@@ -444,6 +488,16 @@ private[sql] object SqlGroup:
             )
             (built :+ (ordinal, name), pending)
           case Piece.Quotient(_, _, name) =>
+            pending match
+              case ordinal :: tail => (built :+ (ordinal, name), tail)
+              case Nil =>
+                throw new IllegalArgumentException("a group did not emit sum")
+          case Piece.Scaled(_, _, _, name) =>
+            pending match
+              case ordinal :: tail => (built :+ (ordinal, name), tail)
+              case Nil =>
+                throw new IllegalArgumentException("a group did not emit sum")
+          case Piece.Share(_, _, _, name) =>
             pending match
               case ordinal :: tail => (built :+ (ordinal, name), tail)
               case Nil =>
@@ -470,6 +524,44 @@ private[sql] object SqlGroup:
     val (castRight, rightOrdinal) =
       castLeft.bind(ColumnExpr.Cast(rightSum, ColumnKind.Float64))
     castRight.bind(ColumnExpr.Div(leftOrdinal, rightOrdinal))
+
+  /**
+   * `sum * literal`, or `sum / literal`. The literal is fractional, so the result stays decimal.
+   */
+  private def scaleColumn(
+      frame: SqlConvert.Frame,
+      source: Int,
+      literal: Expression,
+      divide: Boolean,
+      at: AggAt,
+  ): (SqlConvert.Frame, Int) =
+    val sumAt = at.sum.getOrElse(
+      source,
+      throw new IllegalArgumentException("a group did not emit sum"),
+    )
+    val (withLit, litAt) = SqlExpr.side(literal, frame)
+    if divide then withLit.bind(ColumnExpr.Div(sumAt, litAt))
+    else withLit.bind(ColumnExpr.Mul(sumAt, litAt))
+
+  /** `(literal * left sum) / right sum`. Both sums stay decimal until the divide. */
+  private def shareColumn(
+      frame: SqlConvert.Frame,
+      numer: Int,
+      denom: Int,
+      factor: Expression,
+      at: AggAt,
+  ): (SqlConvert.Frame, Int) =
+    val left = at.sum.getOrElse(
+      numer,
+      throw new IllegalArgumentException("a group did not emit sum"),
+    )
+    val right = at.sum.getOrElse(
+      denom,
+      throw new IllegalArgumentException("a group did not emit sum"),
+    )
+    val (withLit, litAt) = SqlExpr.side(factor, frame)
+    val (product, prodAt) = withLit.bind(ColumnExpr.Mul(left, litAt))
+    product.bind(ColumnExpr.Div(prodAt, right))
 
   private def applyHaving(
       plain: PlainSelect,
@@ -574,19 +666,32 @@ private[sql] object SqlGroup:
   ): SqlConvert.Frame =
     resolveAgg(left, pre, frame, at) match
       case Some(ordinal) =>
-        frame.filter(ordinal, ColumnCompare(op, literal(right, frame, ordinal)))
+        compared(op, ordinal, right, frame, pre)
       case None =>
         resolveAgg(right, pre, frame, at) match
           case Some(ordinal) =>
-            frame.filter(ordinal, ColumnCompare(reflect(op), literal(left, frame, ordinal)))
+            compared(reflect(op), ordinal, left, frame, pre)
           case None => SqlConvert.unsupported(node)
 
-  private def literal(expr: Expression, frame: SqlConvert.Frame, ordinal: Int): ColumnLiteral =
-    SqlExpr
-      .typedLiteral(expr, SqlConvert.kindAt(frame, ordinal))
-      .getOrElse(
-        SqlConvert.unsupported(SqlConvert.unwrap(expr)),
-      )
+  /**
+   * A literal uses the aggregate's kind. An uncorrelated scalar keeps the cell it returned. A
+   * decimal cell compared with a float cell is a compute, because the column filter does not
+   * widen.
+   */
+  private def compared(
+      op: CompareOp,
+      ordinal: Int,
+      expr: Expression,
+      frame: SqlConvert.Frame,
+      pre: SqlConvert.Frame,
+  ): SqlConvert.Frame =
+    val kind = SqlConvert.kindAt(frame, ordinal)
+    SqlExpr.typedLiteral(expr, kind) match
+      case Some(value) => frame.filter(ordinal, ColumnCompare(op, value))
+      case None =>
+        SqlScalar.found(expr, pre, kind) match
+          case Some(found) => SqlScalar.apply(frame, ordinal, op, found)
+          case None => SqlConvert.unsupported(SqlConvert.unwrap(expr))
 
   private def resolveAgg(
       expr: Expression,
@@ -610,7 +715,8 @@ private[sql] object SqlGroup:
     if name == null || function.isDistinct || function.isUnique then None
     else if name.equalsIgnoreCase("count") && SqlConvert.countStar(function) then Some(at.countAt)
     else if name.equalsIgnoreCase("count") then mapped(function, pre, at.present)
-    else if name.equalsIgnoreCase("sum") then mapped(function, pre, at.sum)
+    else if name.equalsIgnoreCase("sum") then
+      mapped(function, pre, at.sum).orElse(matchedArg(function, at))
     else if name.equalsIgnoreCase("min") then mapped(function, pre, at.min)
     else if name.equalsIgnoreCase("max") then mapped(function, pre, at.max)
     else None
@@ -624,6 +730,16 @@ private[sql] object SqlGroup:
     if args.size == 1 then
       args.headOption.flatMap(expr => SqlConvert.plainColumn(expr, pre).flatMap(columns.get))
     else None
+
+  /** `sum(price * qty)` matches the select's sum of that same product. */
+  private def matchedArg(function: Function, at: AggAt): Option[Int] =
+    SqlConvert.arguments(function) match
+      case List(arg) =>
+        at.sumArgs.collectFirst {
+          case (expr, ordinal) if SqlFormula.same(expr, arg) =>
+            ordinal
+        }
+      case _ => None
 
   private def knownAggregate(function: Function): Boolean =
     val name = function.getName
@@ -705,9 +821,20 @@ private[sql] object SqlGroup:
       min: Map[Int, Int],
       max: Map[Int, Int],
       present: Map[Int, Int],
+      sumArgs: List[(Expression, Int)] = Nil,
   )
 
   private enum Piece:
     case Col(at: Int, label: String)
     case Avg(from: Int, label: String)
     case Quotient(left: Int, right: Int, label: String)
+    case Scaled(source: Int, literal: Expression, divide: Boolean, label: String)
+    case Share(numer: Int, denom: Int, factor: Expression, label: String)
+
+  private def sumArguments(bounds: List[Bound], at: AggAt): List[(Expression, Int)] =
+    bounds.flatMap { bound =>
+      bound.kind match
+        case SqlConvert.Aggregate.Of("sum", expr) =>
+          bound.source.flatMap(source => at.sum.get(source)).toList.map(ordinal => (expr, ordinal))
+        case _ => Nil
+    }

@@ -702,17 +702,14 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     thrown.getMessage should include("correlated")
   }
 
-  "a joined scalar" should "name the pattern" in {
+  "a joined scalar" should "count the inner maximum" in {
     val tables = Map("orders" -> TpchSlice.existsOrders(), "lineitem" -> TpchSlice.existsLines())
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(
-        """select count(*) from orders where orderkey = (
-          |select max(lineitem.orderkey) from lineitem
-          |join orders on lineitem.orderkey = orders.orderkey)""".stripMargin,
-        tables,
-      )
-    }
-    thrown.getMessage should include("correlated")
+    val sql =
+      """select count(*) from orders where orderkey = (
+        |select max(lineitem.orderkey) from lineitem
+        |join orders on lineitem.orderkey = orders.orderkey)""".stripMargin
+    val (result, _) = value(sql, tables)
+    result shouldBe 1L
   }
 
   "an in subquery" should "keep each id" in {

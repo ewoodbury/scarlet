@@ -10,7 +10,7 @@ import com.ewoodbury.scarlet.core.*
  * A searched case: one WHEN, a THEN, and an ELSE.
  *
  * The arms are one kind. A null condition yields null. A null arm yields null when that arm is
- * chosen. An int arm is not widened to long.
+ * chosen. An int arm beside a decimal arm takes that scale. An int arm is not widened to long.
  */
 private[sql] object SqlCase:
 
@@ -34,8 +34,9 @@ private[sql] object SqlCase:
       SqlConvert.unsupported(searched)
     val (thenFrame, thenArm) = arm(thenExpr, conditioned)
     val (elseFrame, elseArm) = arm(otherwise, thenFrame)
-    if !sameKind(thenFrame, thenArm, elseFrame, elseArm) then SqlConvert.unsupported(searched)
-    elseFrame.bind(ColumnExpr.Case(condition, thenArm, elseArm))
+    val (aligned, thenAt, elseAt) = align(elseFrame, thenArm, elseArm)
+    if !sameKind(aligned, thenAt, aligned, elseAt) then SqlConvert.unsupported(searched)
+    aligned.bind(ColumnExpr.Case(condition, thenAt, elseAt))
 
   private def arm(expr: Expression, frame: SqlConvert.Frame): (SqlConvert.Frame, Option[Int]) =
     SqlConvert.unwrap(expr) match
@@ -57,6 +58,24 @@ private[sql] object SqlCase:
       else ColumnLiteral.Utf8(text)
     val (next, ordinal) = frame.bind(ColumnExpr.Lit(literal))
     (next, Some(ordinal))
+
+  /** An int beside a decimal becomes that decimal. Int beside int stays int. */
+  private def align(
+      frame: SqlConvert.Frame,
+      thenArm: Option[Int],
+      elseArm: Option[Int],
+  ): (SqlConvert.Frame, Option[Int], Option[Int]) =
+    (thenArm, elseArm) match
+      case (Some(left), Some(right)) =>
+        (SqlConvert.kindAt(frame, left), SqlConvert.kindAt(frame, right)) match
+          case (ColumnKind.Int32, decimal: ColumnKind.Decimal) =>
+            val (next, cast) = frame.bind(ColumnExpr.Cast(left, decimal))
+            (next, Some(cast), Some(right))
+          case (decimal: ColumnKind.Decimal, ColumnKind.Int32) =>
+            val (next, cast) = frame.bind(ColumnExpr.Cast(right, decimal))
+            (next, Some(left), Some(cast))
+          case _ => (frame, thenArm, elseArm)
+      case _ => (frame, thenArm, elseArm)
 
   private def sameKind(
       thenFrame: SqlConvert.Frame,

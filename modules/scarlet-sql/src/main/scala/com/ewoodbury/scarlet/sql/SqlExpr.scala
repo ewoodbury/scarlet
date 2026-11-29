@@ -17,7 +17,8 @@ import com.ewoodbury.scarlet.core.*
  * A column stays put. A literal, arithmetic, minute, year, length, substring, the host replace, or
  * a searched case appends a compute. A date literal and a month or day interval fold to one
  * literal. A fractional token is a scaled decimal. An exponent is refused. An integer literal
- * stays an integer. The new ordinal is the one just appended.
+ * stays an integer. An integer compared with a scaled decimal gains that scale. The new ordinal is
+ * the one just appended.
  */
 private object SqlExpr:
 
@@ -170,12 +171,7 @@ private object SqlExpr:
     case ColumnKind.Int64 => ColumnLiteral.Int64(value)
     case ColumnKind.Float64 => ColumnLiteral.Float64(value.toDouble)
     case ColumnKind.Decimal(precision, scale) =>
-      if scale != 0 then
-        throw new IllegalArgumentException("a decimal literal with a scale is not supported")
-      DecimalRules.check(precision, scale)
-      if !DecimalRules.fits(value, precision) then
-        throw new IllegalArgumentException(s"$value does not fit decimal($precision, $scale)")
-      ColumnLiteral.Decimal(precision, scale, value)
+      ColumnLiteral.Decimal(precision, scale, DecimalRules.fromLong(value, precision, scale))
     case other => throw new IllegalArgumentException(s"$other is not supported")
 
   private[sql] def intLiteral(value: Long): ColumnLiteral =

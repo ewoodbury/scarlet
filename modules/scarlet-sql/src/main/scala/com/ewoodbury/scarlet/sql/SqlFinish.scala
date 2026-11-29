@@ -11,8 +11,8 @@ import com.ewoodbury.scarlet.core.*
 
 /**
  * Order, then project, then limit. Sort still sees columns the select list drops. A second key may
- * descend, and a tie keeps input order. Three or more keys use the wide sort list. A scalar names
- * the node that asked for a tail.
+ * descend, and a tie keeps input order. Three or more keys use the wide sort list. A float or a
+ * decimal key uses that list too. A scalar names the node that asked for a tail.
  */
 private[sql] object SqlFinish:
 
@@ -77,9 +77,14 @@ private[sql] object SqlFinish:
               .getOrElse(SqlConvert.unsupported(element))
       case _ => SqlConvert.unsupported(element)
     fields.lift(ordinal).map(_.kind) match
-      case Some(ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Utf8) =>
-        ordinal
+      case Some(kind) if sortable(kind) => ordinal
       case _ => SqlConvert.unsupported(element)
+
+  private def sortable(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Utf8 |
+        ColumnKind.Decimal(_, _) =>
+      true
+    case _ => false
 
   private def aliasOrdinal(column: Column, spec: Vector[(Int, String)]): Option[Int] =
     val name = column.getColumnName
@@ -114,14 +119,14 @@ private[sql] object SqlFinish:
       keys: Vector[(Int, Boolean)],
   ): DistCollection[WideRow] =
     val fields = fieldsOf(rows, keys)
-    val floatKey = keys.exists { (ordinal, _) =>
+    val wideKey = keys.exists { (ordinal, _) =>
       fields.lift(ordinal).exists { field =>
         field.kind match
-          case ColumnKind.Float64 => true
+          case ColumnKind.Float64 | ColumnKind.Decimal(_, _) => true
           case _ => false
       }
     }
-    if keys.size > 2 || floatKey then rows.copy(plan = Plan.WideSortOp(rows.plan, keys))
+    if keys.size > 2 || wideKey then rows.copy(plan = Plan.WideSortOp(rows.plan, keys))
     else
       keys match
         case Vector((ordinal, descending)) => rows.sortColumn(ordinal, descending)
