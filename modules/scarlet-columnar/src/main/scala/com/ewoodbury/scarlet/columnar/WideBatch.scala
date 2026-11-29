@@ -6,10 +6,11 @@ import com.ewoodbury.scarlet.core.*
  * Scan, filter, and project of a wide row.
  *
  * Filter uses the existing per-column kernels. A null in the predicate column is dropped and the
- * predicate is not called. A null in another column stays null. Project drops or reorders columns
- * and does not compute. Float32 compares are not in the closed set: [[ColumnCompare.allows]] is
- * false for them, and this object refuses the call. String equality compares dictionary codes.
- * String order and `LIKE` read the dictionary string.
+ * predicate is not called, except the absence compare, which keeps that null. A null in another
+ * column stays null. Project drops or reorders columns and does not compute. Float32 compares are
+ * not in the closed set: [[ColumnCompare.allows]] is false for them, and this object refuses the
+ * call. String equality compares dictionary codes. String order and `LIKE` read the dictionary
+ * string.
  */
 object WideBatch:
 
@@ -23,6 +24,15 @@ object WideBatch:
       compare.allows(kind),
       s"$compare does not apply to $kind column $ordinal",
     )
+    if compare.keepsAbsent(kind) then AbsentFilter.keep(batch, ordinal)
+    else predicate(batch, ordinal, kind, compare)
+
+  private def predicate(
+      batch: ColumnBatch,
+      ordinal: Int,
+      kind: ColumnKind,
+      compare: ColumnCompare,
+  ): ColumnBatch =
     (kind, compare.literal) match
       case (ColumnKind.Int32, ColumnLiteral.Int32(constant)) =>
         ColumnKernel.filterInt32(batch, ordinal, intPredicate(compare.op, constant))

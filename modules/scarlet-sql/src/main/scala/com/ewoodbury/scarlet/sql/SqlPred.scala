@@ -10,8 +10,8 @@ import com.ewoodbury.scarlet.core.*
 /**
  * A WHERE clause. Comparisons combine with AND, OR, and NOT.
  *
- * A scalar subquery becomes the one value it returns. A correlated minimum is the one shape that
- * compares against another row. Anything else names its node.
+ * A scalar subquery becomes the one value it returns. A correlated sum, min, max, or average is
+ * the grouped inner side joined back. Anything else names its node.
  */
 private object SqlPred:
 
@@ -23,7 +23,7 @@ private object SqlPred:
         val (built, ordinal) = boolExpr(or, frame)
         built.filter(ordinal, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
       case not: NotExpression => negate(not.getExpression, frame)
-      case exists: ExistsExpression => SqlFrom.existsFrame(exists, frame)
+      case exists: ExistsExpression => SqlFrom.existsFrame(exists, frame, negated = false)
       case other => compare(other, frame)
 
   private def negate(expr: Expression, frame: SqlConvert.Frame): SqlConvert.Frame =
@@ -43,8 +43,7 @@ private object SqlPred:
       case like: LikeExpression =>
         val flipped = if like.isNot then CompareOp.Like else CompareOp.Unlike
         likeFrame(flipped, like, frame)
-      case _: ExistsExpression =>
-        throw new IllegalArgumentException("not exists is not supported")
+      case exists: ExistsExpression => SqlFrom.existsFrame(exists, frame, negated = true)
       case other =>
         val (built, ordinal) = boolExpr(other, frame)
         val (negated, column) = built.bind(ColumnExpr.Not(ordinal))
@@ -113,14 +112,14 @@ private object SqlPred:
           }
         }
 
-  /** Equality with one correlated minimum. Every other comparison stays a literal. */
+  /** A correlated sum, min, max, or average. Every other shape stays a literal. */
   private def minOn(
       op: CompareOp,
       expr: Expression,
       frame: SqlConvert.Frame,
       ordinal: Int,
   ): Option[SqlConvert.Frame] =
-    if op == CompareOp.Eq then MinMatch(expr, frame, ordinal) else None
+    MinMatch(expr, frame, ordinal, op)
 
   /** A literal, or the one value of an uncorrelated scalar subquery. */
   private def comparedLiteral(

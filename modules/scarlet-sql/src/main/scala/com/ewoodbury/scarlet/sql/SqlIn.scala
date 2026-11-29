@@ -5,6 +5,7 @@ import scala.jdk.CollectionConverters.*
 import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.expression.operators.conditional.AndExpression
 import net.sf.jsqlparser.expression.operators.relational.{ExpressionList, InExpression}
+import net.sf.jsqlparser.statement.select.ParenthesedSelect
 
 import com.ewoodbury.scarlet.core.*
 
@@ -14,36 +15,39 @@ import com.ewoodbury.scarlet.core.*
  * A null literal matches nothing and is dropped, so it does not change the other literals. A null
  * column value matches nothing. One remaining literal is equality. Several are one equality
  * against the list. AND binds tighter than IN, so a following conjunct arrives on this node and is
- * applied after the list. A subquery names the node.
+ * applied after the list. A subquery is one key. NOT IN of a literal list names the node.
  */
 private[sql] object SqlIn:
 
   private[sql] def predicate(in: InExpression, frame: SqlConvert.Frame): SqlConvert.Frame =
-    if in.isNot || in.isGlobal || in.getOldOracleJoinSyntax != 0 then SqlConvert.unsupported(in)
+    if in.isGlobal || in.getOldOracleJoinSyntax != 0 then SqlConvert.unsupported(in)
     val left = in.getLeftExpression
     if left == null then SqlConvert.unsupported(in)
     val ordinal =
       SqlConvert
         .plainColumn(left, frame)
         .getOrElse(SqlConvert.unsupported(SqlConvert.unwrap(left)))
-    val kind = SqlConvert.kindAt(frame, ordinal)
-    val (list, rest) = listAndRest(in.getRightExpression, in)
-    val filtered =
-      frame.filter(ordinal, ColumnCompare(CompareOp.Eq, pack(members(list, kind), kind)))
+    val right = in.getRightExpression
+    if right == null then SqlConvert.unsupported(in)
+    val (head, rest) = split(right)
+    val filtered = opened(head) match
+      case select: ParenthesedSelect =>
+        SqlSubquery.membership(select, frame, ordinal, in.isNot)
+      case list: ExpressionList[?] =>
+        if in.isNot then SqlConvert.unsupported(in)
+        val kind = SqlConvert.kindAt(frame, ordinal)
+        frame.filter(ordinal, ColumnCompare(CompareOp.Eq, pack(members(list, kind), kind)))
+      case _ => SqlConvert.unsupported(in)
     rest match
       case Some(more) => SqlPred.predicate(more, filtered)
       case None => filtered
 
-  /** The list is the left spine. Each AND the parser attached here stays a filter. */
-  private def listAndRest(
-      right: Expression,
-      in: InExpression,
-  ): (ExpressionList[?], Option[Expression]) =
-    if right == null then SqlConvert.unsupported(in)
-    else
-      split(right) match
-        case (list: ExpressionList[?], rest) => (list, rest)
-        case _ => SqlConvert.unsupported(in)
+  /** Parentheses around a select. A one-element list stays a list. */
+  private def opened(expr: Expression): Expression = expr match
+    case wrapped: Parenthesis =>
+      val inner = wrapped.getExpression
+      if inner == null then expr else opened(inner)
+    case other => other
 
   private def split(expr: Expression): (Expression, Option[Expression]) = expr match
     case and: AndExpression =>

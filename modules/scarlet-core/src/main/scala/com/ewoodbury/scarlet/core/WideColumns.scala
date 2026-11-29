@@ -7,8 +7,9 @@ import java.util.Arrays
  *
  * Each column is a private copy of the arrays it was built from. A clear presence bit is a null:
  * the value slot is zero, false, or `""`, and readers must not treat it as a value. Filter drops a
- * null in the predicate column and does not compare it. A null in another column stays null.
- * Project drops, reorders, or renames columns and does not compute. It shares the column buffers.
+ * null in the predicate column, except the absence compare, which keeps it. A null in another
+ * column stays null. Project drops, reorders, or renames columns and does not compute. It shares
+ * the column buffers.
  */
 final class WideColumns private (private val buffers: Vector[WideColumn])
     extends Iterable[WideRow]:
@@ -37,7 +38,10 @@ final class WideColumns private (private val buffers: Vector[WideColumn])
     val indexes = Array.tabulate(count)(offset => from + offset)
     new WideColumns(buffers.map(_.copyRows(indexes, count)))
 
-  /** Drops rows whose column `ordinal` is null or fails `compare`. Other nulls stay. */
+  /**
+   * Drops rows whose column `ordinal` is null or fails `compare`. The absence compare keeps the
+   * null and drops a present value. Other nulls stay.
+   */
   def filter(ordinal: Int, compare: ColumnCompare): WideColumns =
     val column = at(ordinal)
     require(
@@ -74,11 +78,15 @@ final class WideColumns private (private val buffers: Vector[WideColumn])
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def select(column: WideColumn, compare: ColumnCompare): Array[Int] =
+    val absent = compare.keepsAbsent(column.field.kind)
     val keep = new Array[Int](column.length)
     var written = 0
     var row = 0
     while (row < column.length) {
-      if (column.isPresent(row) && compare.keep(column.cell(row))) then
+      val passes =
+        if absent then !column.isPresent(row)
+        else column.isPresent(row) && compare.keep(column.cell(row))
+      if passes then
         keep(written) = row
         written += 1
       row += 1

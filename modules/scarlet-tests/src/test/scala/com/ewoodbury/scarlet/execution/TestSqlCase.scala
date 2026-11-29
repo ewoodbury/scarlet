@@ -128,7 +128,6 @@ class TestSqlCase extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   "an in-list" should "name the node it refuses" in {
     val table = Map("tiny" -> tiny())
-    named("select count(*) from tiny where id in (select id from tiny)", table, "InExpression")
     named("select count(*) from tiny where id not in (1)", table, "InExpression")
     named("select count(*) from tiny where id in (1, 'a')", table, "StringValue")
   }
