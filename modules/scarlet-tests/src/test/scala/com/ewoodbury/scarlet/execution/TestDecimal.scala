@@ -220,6 +220,137 @@ class TestDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     batchThrown.getMessage should include("does not apply")
   }
 
+  it should "store a product whose precisions sum past 18" in {
+    val table = WideColumns(
+      Vector(
+        WideInput.decimals("a", 15, 2, Array(100L)),
+        WideInput.decimals("b", 12, 2, Array(100L)),
+      ),
+    )
+    val product = agree(table, ColumnExpr.Mul(0, 1), "product")
+    Check.last(Check.first(product).fields).kind shouldBe ColumnKind.Decimal(18, 4)
+    product.map(row => Check.last(row.cells)) shouldBe Vector(Cell.Decimal(18, 4, 10000L))
+    val negative = WideColumns(
+      Vector(
+        WideInput.decimals("a", 2, 1, Array(-15L)),
+        WideInput.decimals("b", 2, 1, Array(25L)),
+      ),
+    )
+    val signed = agree(negative, ColumnExpr.Mul(0, 1), "product")
+    signed.map(row => Check.last(row.cells)) shouldBe Vector(Cell.Decimal(4, 2, -375L))
+  }
+
+  it should "refuse a product that needs a 19th digit" in {
+    val table = WideColumns(
+      Vector(
+        WideInput.decimals("a", 15, 2, Array(1000000000000L)),
+        WideInput.decimals("b", 12, 2, Array(100000000L)),
+      ),
+    )
+    val rowThrown = the[IllegalArgumentException] thrownBy {
+      table.compute(ColumnExpr.Mul(0, 1), "product")
+    }
+    val batchThrown = the[IllegalArgumentException] thrownBy {
+      WideExpr.append(WideBatch.encode(table), table.fields, ColumnExpr.Mul(0, 1), "product")
+    }
+    rowThrown.getMessage shouldBe "decimal value does not fit precision 18"
+    batchThrown.getMessage shouldBe "decimal value does not fit precision 18"
+  }
+
+  it should "refuse a scale sum past 18" in {
+    val overflow = the[IllegalArgumentException] thrownBy {
+      DecimalRules.multiply(1L, 18, 10, 1L, 18, 10)
+    }
+    overflow.getMessage shouldBe "decimal precision exceeds 18"
+    val table = WideColumns(
+      Vector(
+        WideInput.decimals("a", 18, 10, Array(1L)),
+        WideInput.decimals("b", 18, 10, Array(1L)),
+      ),
+    )
+    val rowThrown = the[IllegalArgumentException] thrownBy {
+      table.compute(ColumnExpr.Mul(0, 1), "product")
+    }
+    rowThrown.getMessage should include("does not apply")
+  }
+
+  it should "promote an int beside a decimal and keep the value exact" in {
+    val table = WideColumns(
+      Vector(
+        WideInput.decimals("a", 4, 2, Array(150L)),
+        WideInput.ints("n", Array(2)),
+      ),
+    )
+    val summed = agree(table, ColumnExpr.Add(0, 1), "sum")
+    Check.last(Check.first(summed).fields).kind shouldBe ColumnKind.Decimal(13, 2)
+    summed.map(row => Check.last(row.cells)) shouldBe Vector(Cell.Decimal(13, 2, 350L))
+    val widened = WideColumns(
+      Vector(
+        WideInput.decimals("a", 4, 2, Array(150L)),
+        WideInput.longs("n", Array(3L)),
+      ),
+    )
+    val product = agree(widened, ColumnExpr.Mul(0, 1), "product")
+    Check.last(Check.first(product).fields).kind shouldBe ColumnKind.Decimal(18, 2)
+    product.map(row => Check.last(row.cells)) shouldBe Vector(Cell.Decimal(18, 2, 450L))
+  }
+
+  it should "refuse a long that does not fit beside a decimal" in {
+    val table = WideColumns(
+      Vector(
+        WideInput.decimals("a", 4, 2, Array(150L)),
+        WideInput.longs("n", Array(Long.MaxValue)),
+      ),
+    )
+    val rowThrown = the[IllegalArgumentException] thrownBy {
+      table.compute(ColumnExpr.Mul(0, 1), "product")
+    }
+    val batchThrown = the[IllegalArgumentException] thrownBy {
+      WideExpr.append(WideBatch.encode(table), table.fields, ColumnExpr.Mul(0, 1), "product")
+    }
+    rowThrown.getMessage shouldBe "decimal value does not fit precision 18"
+    batchThrown.getMessage shouldBe "decimal value does not fit precision 18"
+  }
+
+  it should "compare a decimal with an int exactly" in {
+    val table = WideColumns(
+      Vector(
+        WideInput.decimals("a", 4, 2, Array(150L, 50L)),
+        WideInput.ints("n", Array(1, 1)),
+      ),
+    )
+    val compared = agree(table, ColumnExpr.Compare(CompareOp.Gt, 0, 1), "gt")
+    compared.map(row => Check.last(row.cells)) shouldBe Vector(Cell.Bool(true), Cell.Bool(false))
+  }
+
+  it should "widen a decimal beside a float to the closest double" in {
+    val tenth = java.math.BigDecimal.valueOf(1L, 1).doubleValue()
+    val casted = agree(
+      WideColumns(Vector(WideInput.decimals("a", 1, 1, Array(1L)))),
+      ColumnExpr.Cast(0, ColumnKind.Float64),
+      "as_double",
+    )
+    casted.map(row => Check.last(row.cells)) shouldBe Vector(Cell.Float64(tenth))
+    val table = WideColumns(
+      Vector(
+        WideInput.decimals("a", 1, 1, Array(1L)),
+        WideInput.doubles("b", Array(3.0)),
+      ),
+    )
+    val product = agree(table, ColumnExpr.Mul(0, 1), "product")
+    Check.last(Check.first(product).fields).kind shouldBe ColumnKind.Float64
+    product.map(row => Check.last(row.cells)) shouldBe Vector(Cell.Float64(tenth * 3.0))
+    val narrow = WideColumns(
+      Vector(
+        WideInput.decimals("a", 1, 1, Array(1L)),
+        WideInput.floats("b", Array(3.0f)),
+      ),
+    )
+    val widened = agree(narrow, ColumnExpr.Mul(0, 1), "product")
+    Check.last(Check.first(widened).fields).kind shouldBe ColumnKind.Float64
+    widened.map(row => Check.last(row.cells)) shouldBe Vector(Cell.Float64(tenth * 3.0))
+  }
+
   private def agree(table: WideColumns, expr: ColumnExpr, name: String): Vector[WideRow] =
     val computed = table.compute(expr, name).rows
     val (fields, batch) = WideExpr.append(WideBatch.encode(table), table.fields, expr, name)

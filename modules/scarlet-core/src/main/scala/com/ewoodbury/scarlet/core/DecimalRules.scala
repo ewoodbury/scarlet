@@ -4,13 +4,19 @@ package com.ewoodbury.scarlet.core
  * Exact arithmetic on a decimal stored as a scaled long.
  *
  * Precision is 1 through 18. Scale is 0 through that precision. The long is the unscaled value,
- * multiplied by `10^scale`. There is no binary fraction and no double. A result whose type or
- * value needs a 19th digit refuses. Divide is not in this set.
+ * multiplied by `10^scale`. The stored value is not a double. A result whose type or value needs a
+ * 19th digit refuses. Multiply uses a 128-bit product and stores at most 18 digits. Divide is not
+ * in this set.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 object DecimalRules:
 
   val MaxPrecision: Int = 18
+
+  /**
+   * Digits of an int promoted beside a decimal. Every int fits, including the most negative int.
+   */
+  val Int32Precision: Int = 10
 
   def check(precision: Int, scale: Int): Unit =
     require(
@@ -50,7 +56,10 @@ object DecimalRules:
       kindOf(precision, scale)
     }
 
-  /** Result kind of a multiply. Precision and scale are the sums. [[None]] past 18 digits. */
+  /**
+   * Result kind of a multiply. Scale is the sum of the scales. Precision is the sum of the
+   * precisions, capped at 18. [[None]] when that scale is past 18.
+   */
   def mulKind(
       leftPrecision: Int,
       leftScale: Int,
@@ -58,7 +67,9 @@ object DecimalRules:
       rightScale: Int,
   ): Option[ColumnKind] =
     checked(leftPrecision, leftScale, rightPrecision, rightScale) {
-      kindOf(leftPrecision + rightPrecision, leftScale + rightScale)
+      val scale = leftScale + rightScale
+      if (scale > MaxPrecision) then None
+      else kindOf(math.min(MaxPrecision, leftPrecision + rightPrecision), scale)
     }
 
   def add(
@@ -94,7 +105,7 @@ object DecimalRules:
       rightScale: Int,
   ): (Long, ColumnKind) =
     apply(mulKind(leftPrecision, leftScale, rightPrecision, rightScale)) { kind =>
-      store(multiplyExact(left, right), kind)
+      store(product(left, right), kind)
     }
 
   /** Negative when `left` is below `right` after the scales are aligned. */
@@ -108,6 +119,11 @@ object DecimalRules:
     val unscaled = align(value, scale)
     if (!fits(unscaled, precision)) then refuse(precision)
     unscaled
+
+  /** Closest double to the exact decimal. The stored value stays a scaled long. */
+  def toDouble(unscaled: Long, scale: Int): Double =
+    require(scale >= 0 && scale <= MaxPrecision, s"decimal power $scale")
+    java.math.BigDecimal.valueOf(unscaled, scale).doubleValue()
 
   /** Drops the fractional digits toward zero. */
   def toLong(unscaled: Long, scale: Int): Long =
@@ -160,6 +176,17 @@ object DecimalRules:
   private def multiplyExact(left: Long, right: Long): Long =
     try Math.multiplyExact(left, right)
     catch case _: ArithmeticException => refuse(MaxPrecision)
+
+  /**
+   * Low half of the signed 128-bit product. A value past [[Long.MaxValue]] cannot fit precision
+   * 18, so it refuses instead of wrapping.
+   */
+  private def product(left: Long, right: Long): Long =
+    val high = Math.multiplyHigh(left, right)
+    val low = left * right
+    val inLong = (low >= 0L && high == 0L) || (low < 0L && high == -1L)
+    if (!inLong) then refuse(MaxPrecision)
+    low
 
   private def refuse(precision: Int): Nothing =
     throw new IllegalArgumentException(s"decimal value does not fit precision $precision")

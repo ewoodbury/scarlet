@@ -15,7 +15,9 @@ import com.ewoodbury.scarlet.core.*
  * keys first. A bundle the existing kernels already run stays on those kernels. No keys is the one
  * global group. `count` of a column counts non-null values and stays zero when the group saw only
  * nulls. `count(*)` still counts rows. `avg` divides the float sum by that non-null count. An
- * average of no present value is null. HAVING filters that output.
+ * average of no present value is null. A decimal sum keeps the source scale, is null when no value
+ * was present, and refuses a 19th digit. That sum is not a classic bundle. HAVING filters that
+ * output.
  */
 private[sql] object SqlGroup:
 
@@ -38,7 +40,7 @@ private[sql] object SqlGroup:
     val (boundFrame, bounds) = bindAll(asked, frame)
     checkKinds(bounds, boundFrame)
     val measures =
-      if isClassic(bounds, keyOrdinals) then classicMeasures(bounds, keyOrdinals)
+      if isClassic(bounds, keyOrdinals, boundFrame) then classicMeasures(bounds, keyOrdinals)
       else exactMeasures(bounds)
     val grouped =
       boundFrame.copy(rows = boundFrame.rows.groupColumns(keyOrdinals.toVector, measures))
@@ -161,7 +163,9 @@ private[sql] object SqlGroup:
 
   private def sumKind(frame: SqlConvert.Frame, source: Option[Int]): Unit =
     SqlConvert.kindAt(frame, source.getOrElse(refused())) match
-      case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 => ()
+      case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 |
+          ColumnKind.Decimal(_, _) =>
+        ()
       case ColumnKind.Utf8 =>
         throw new IllegalArgumentException("sum of a string is not supported")
       case other => throw new IllegalArgumentException(s"sum of $other is not supported")
@@ -181,15 +185,27 @@ private[sql] object SqlGroup:
   private def presentKind(frame: SqlConvert.Frame, source: Option[Int]): Unit =
     SqlConvert.kindAt(frame, source.getOrElse(refused())) match
       case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 |
-          ColumnKind.Utf8 =>
+          ColumnKind.Utf8 | ColumnKind.Decimal(_, _) =>
         ()
       case other => throw new IllegalArgumentException(s"count of $other is not supported")
 
   private val aggregateOrder: Vector[String] = Vector("count", "sum", "min", "max", "distinct")
 
-  private def isClassic(bounds: List[Bound], keys: List[Int]): Boolean =
+  private def isClassic(
+      bounds: List[Bound],
+      keys: List[Int],
+      frame: SqlConvert.Frame,
+  ): Boolean =
     (keys.size == 1 || keys.size == 2) && forward(bounds.map(kernelName)) &&
-      shared(bounds).size <= 1 && !bounds.exists(isAvg) && !sumDistinctGap(bounds)
+      shared(bounds).size <= 1 && !bounds.exists(isAvg) && !sumDistinctGap(bounds) &&
+      !bounds.exists(bound => decimalSource(frame, bound))
+
+  private def decimalSource(frame: SqlConvert.Frame, bound: Bound): Boolean =
+    bound.source.exists { ordinal =>
+      SqlConvert.kindAt(frame, ordinal) match
+        case ColumnKind.Decimal(_, _) => true
+        case _ => false
+    }
 
   private def forward(names: List[String]): Boolean =
     names

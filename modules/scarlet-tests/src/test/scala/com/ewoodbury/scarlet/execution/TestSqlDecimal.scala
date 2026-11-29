@@ -78,6 +78,69 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     failed.getMessage should include("precision")
   }
 
+  "a decimal product" should "store eighteen digits when the precisions sum past 18" in {
+    val sql = "select price * cut as product from t"
+    val (columnar, plain, shape) = both(sql, priced())
+    shape should not be "none"
+    columnar.map(_.cells) shouldBe plain.map(_.cells)
+    columnar.map(_.cells) shouldBe List(Vector(Cell.Decimal(18, 4, 600L)))
+  }
+
+  it should "promote an int factor" in {
+    val sql = "select price * qty as product from t"
+    val (columnar, plain, shape) = both(sql, priced())
+    shape should not be "none"
+    columnar.map(_.cells) shouldBe plain.map(_.cells)
+    columnar.map(_.cells) shouldBe List(Vector(Cell.Decimal(18, 2, 400L)))
+  }
+
+  "a decimal sum" should "skip nulls and stay null when nothing was present" in {
+    val sql = "select sum(price) as total from t"
+    val (columnar, plain, shape) = both(sql, nullablePrices())
+    shape should not be "none"
+    columnar.map(_.cells) shouldBe plain.map(_.cells)
+    columnar.map(_.cells) shouldBe List(Vector(Cell.Decimal(18, 2, 400L)))
+    val empty = both(sql, emptyPrices())
+    empty._1.map(_.cells) shouldBe empty._2.map(_.cells)
+    empty._1.map(_.cells) shouldBe List(Vector(Cell.Null))
+    val absent = both(sql, absentPrices())
+    absent._1.map(_.cells) shouldBe List(Vector(Cell.Null))
+  }
+
+  it should "sum each group at the source scale" in {
+    val sql = "select id, sum(price) as total from t group by id order by id"
+    val (columnar, plain, shape) = both(sql, groupedPrices())
+    shape should not be "none"
+    columnar.map(_.cells) shouldBe plain.map(_.cells)
+    columnar.map(_.cells) shouldBe List(
+      Vector(Cell.Int32(1), Cell.Decimal(18, 2, 200L)),
+      Vector(Cell.Int32(2), Cell.Null),
+    )
+  }
+
+  it should "refuse a total that needs a 19th digit" in {
+    val tables = Map(
+      "t" -> DistCollection.ofColumns(
+        Vector(
+          WideInput.decimals("price", 18, 0, Array(600000000000000000L, 600000000000000000L)),
+        ),
+        2,
+      ),
+    )
+    val columnar = the[IllegalArgumentException] thrownBy runSum(tables, columnar = true)
+    val plain = the[IllegalArgumentException] thrownBy runSum(tables, columnar = false)
+    columnar.getMessage shouldBe "decimal value does not fit precision 18"
+    plain.getMessage shouldBe "decimal value does not fit precision 18"
+  }
+
+  "a decimal average" should "divide the float sum by the present count" in {
+    val sql = "select avg(price) as average from t"
+    val (columnar, plain, shape) = both(sql, nullablePrices())
+    shape should not be "none"
+    columnar.map(_.cells) shouldBe plain.map(_.cells)
+    columnar.map(_.cells) shouldBe List(Vector(Cell.Float64(2.0)))
+  }
+
   private def both(
       sql: String,
       tables: Map[String, DistCollection[WideRow]],
@@ -98,6 +161,79 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     Map(
       "t" -> DistCollection.ofColumns(
         Vector(WideInput.ints("id", Array(1))),
+        2,
+      ),
+    )
+
+  private def runSum(
+      tables: Map[String, DistCollection[WideRow]],
+      columnar: Boolean,
+  ): Unit =
+    ScarletConf.set(base.copy(columnarExecution = columnar))
+    Sql.run("select sum(price) from t", tables) match
+      case SqlResult.Rows(rows) =>
+        val _ = rows.collect()
+      case SqlResult.Value(_, _) => fail("expected rows")
+
+  private def priced(): Map[String, DistCollection[WideRow]] =
+    Map(
+      "t" -> DistCollection.ofColumns(
+        Vector(
+          WideInput.decimals("price", 15, 2, Array(100L)),
+          WideInput.decimals("cut", 12, 2, Array(6L)),
+          WideInput.ints("qty", Array(4)),
+        ),
+        2,
+      ),
+    )
+
+  private def nullablePrices(): Map[String, DistCollection[WideRow]] =
+    Map(
+      "t" -> DistCollection.ofColumns(
+        Vector(
+          WideInput.nullableDecimals(
+            "price",
+            15,
+            2,
+            Array(150L, 0L, 250L),
+            Array(true, false, true),
+          ),
+        ),
+        2,
+      ),
+    )
+
+  private def emptyPrices(): Map[String, DistCollection[WideRow]] =
+    Map(
+      "t" -> DistCollection.ofColumns(
+        Vector(WideInput.decimals("price", 15, 2, Array.emptyLongArray)),
+        2,
+      ),
+    )
+
+  private def absentPrices(): Map[String, DistCollection[WideRow]] =
+    Map(
+      "t" -> DistCollection.ofColumns(
+        Vector(
+          WideInput.nullableDecimals("price", 15, 2, Array(0L), Array(false)),
+        ),
+        2,
+      ),
+    )
+
+  private def groupedPrices(): Map[String, DistCollection[WideRow]] =
+    Map(
+      "t" -> DistCollection.ofColumns(
+        Vector(
+          WideInput.ints("id", Array(1, 1, 2)),
+          WideInput.nullableDecimals(
+            "price",
+            15,
+            2,
+            Array(150L, 50L, 0L),
+            Array(true, true, false),
+          ),
+        ),
         2,
       ),
     )
