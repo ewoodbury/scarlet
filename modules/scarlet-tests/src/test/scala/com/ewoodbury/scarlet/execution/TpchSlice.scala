@@ -8,12 +8,12 @@ import com.ewoodbury.scarlet.support.Check
 /**
  * TPC-H queries 6, 1, and 3 on generated rows. This is not a downloaded scale factor.
  *
- * Money is a long. A date is a long. An average is a sum divided by a count. Query 1 groups by the
- * return flag only. Query 3 multiplies the lineitem price by the discount, joins customer and
- * orders, and groups by the order key. Query 5 joins the local supplier and groups by the nation
- * name. Query 4 keeps an order whose line commits before it is received. Query 13 keeps a customer
- * that matches no order. Query 15 keeps the greatest total. Query 2 keeps a cost equal to the
- * minimum for its part. [[note]] names every TPC-H query.
+ * Money is a long. Query 4 stores midnight seconds and query 5 stores a day count. An average is a
+ * sum divided by a count. Query 1 groups by the return flag only. Query 3 multiplies the lineitem
+ * price by the discount, joins customer and orders, and groups by the order key. Query 5 joins the
+ * local supplier and groups by the nation name. Query 4 keeps an order whose line commits before
+ * it is received. Query 13 keeps a customer that matches no order. Query 15 keeps the greatest
+ * total. Query 2 keeps a cost equal to the minimum for its part. [[note]] names every TPC-H query.
  */
 object TpchSlice:
 
@@ -67,8 +67,8 @@ object TpchSlice:
     "1 This file. One group column. The published query also groups by line status.",
     "2 This file. A correlated min. The published query also joins region and limits.",
     "3 This file. Joins customer and orders. One group column. The published query groups three columns.",
-    "4 This file. Exists keeps an order with a late line. The published query also filters a date literal.",
-    "5 This file. Joins supplier and nation. The published query also filters a date literal.",
+    "4 This file. Exists keeps an order with a late line. The window is 1995-07-01 inclusive to 1995-10-01.",
+    "5 This file. Joins supplier and nation. The window is 1994-01-01 inclusive to 1995-01-01.",
     "6 This file.",
     "7 Missing: extract year.",
     "8 Missing: case.",
@@ -162,9 +162,9 @@ object TpchSlice:
     openCustomers().hashLeftJoinColumns(openOrders(), 0, 1)
 
   /**
-   * Query 4 reduced to a long date range and one exists. A line counts when commit is before
-   * receipt. Order 0 has two late lines, and the group keeps one key. The group key is the
-   * priority.
+   * Query 4 reduced to the published order window and one exists. A line counts when commit is
+   * before receipt. Orders 0, 1, and 3 are 1995-07-01. Order 2 is 1995-10-01 and stays outside.
+   * The group key is the priority.
    */
   def priorityPlan(): DistCollection[WideRow] =
     val keys = existsLines()
@@ -173,8 +173,8 @@ object TpchSlice:
       .groupColumns(0, 0)
       .projectColumns(Vector((0, "orderkey")))
     existsOrders()
-      .filterColumn(1, ColumnCompare(CompareOp.Ge, ColumnLiteral.Int64(10L)))
-      .filterColumn(1, ColumnCompare(CompareOp.Lt, ColumnLiteral.Int64(20L)))
+      .filterColumn(1, ColumnCompare(CompareOp.Ge, ColumnLiteral.Int64(midnightOf("1995-07-01"))))
+      .filterColumn(1, ColumnCompare(CompareOp.Lt, ColumnLiteral.Int64(midnightOf("1995-10-01"))))
       .hashJoinColumns(keys, 0, 0)
       .groupColumns(2, 2)
 
@@ -216,12 +216,20 @@ object TpchSlice:
       partitions,
     )
 
-  /** Orders for query 4. The date is a long. */
+  /** Orders for query 4. Orders 0, 1, and 3 are 1995-07-01. Order 2 is 1995-10-01, outside. */
   def existsOrders(): DistCollection[WideRow] =
     DistCollection.ofColumns(
       Vector(
         WideInput.ints("orderkey", Array(0, 1, 2, 3)),
-        WideInput.longs("orderdate", Array(10L, 10L, 40L, 10L)),
+        WideInput.longs(
+          "orderdate",
+          Array(
+            midnightOf("1995-07-01"),
+            midnightOf("1995-07-01"),
+            midnightOf("1995-10-01"),
+            midnightOf("1995-07-01"),
+          ),
+        ),
         WideInput.ints("priority", Array(1, 2, 1, 1)),
       ),
       partitions,
@@ -286,7 +294,7 @@ object TpchSlice:
       shaped(
         "query 5",
         localPlan().plan,
-        "WideGroup(WideFilter12(WideCompute(WideHashJoin(WideHashJoin(WideHashJoin(WideHashJoin(WideHashJoin(WideFilter1(Scan),Scan),Scan),WideFilter2(Scan)),WideCompute(Scan)),Scan))))",
+        "WideGroup(WideFilter12(WideCompute(WideHashJoin(WideHashJoin(WideHashJoin(WideHashJoin(WideHashJoin(WideFilter1(Scan),Scan),Scan),WideFilter2(WideFilter2(Scan))),WideCompute(Scan)),Scan))))",
       ),
       counted("query 5", localPlan().plan, localGroups),
       shaped("query 13", custOrderPlan().plan, "WideHashLeftJoin(Scan,Scan)"),
@@ -416,17 +424,35 @@ object TpchSlice:
       partitions,
     )
 
-  private def localOrders(): DistCollection[WideRow] =
-    DistCollection
-      .ofColumns(
-        Vector(
-          WideInput.ints("orderkey", Array(0, 1, 2, 3)),
-          WideInput.ints("custkey", Array(0, 1, 2, 0)),
-          WideInput.ints("orderdate", Array(10, 10, 10, 50)),
+  /**
+   * Orders for query 5. Orders 0, 1, and 2 are 1994-01-01. Order 3 is 1995-01-01, outside the year
+   * window.
+   */
+  def localOrderRows(): DistCollection[WideRow] =
+    DistCollection.ofColumns(
+      Vector(
+        WideInput.ints("orderkey", Array(0, 1, 2, 3)),
+        WideInput.ints("custkey", Array(0, 1, 2, 0)),
+        WideInput.ints(
+          "orderdate",
+          Array(dayOf("1994-01-01"), dayOf("1994-01-01"), dayOf("1994-01-01"), dayOf("1995-01-01")),
         ),
-        partitions,
-      )
-      .filterColumn(2, ColumnCompare(CompareOp.Lt, ColumnLiteral.Int32(20)))
+      ),
+      partitions,
+    )
+
+  private def localOrders(): DistCollection[WideRow] =
+    localOrderRows()
+      .filterColumn(2, ColumnCompare(CompareOp.Ge, ColumnLiteral.Int32(dayOf("1994-01-01"))))
+      .filterColumn(2, ColumnCompare(CompareOp.Lt, ColumnLiteral.Int32(dayOf("1995-01-01"))))
+
+  private def dayOf(text: String): Int =
+    DateRule.parseDay(text) match
+      case Some(day) => day
+      case None => throw new IllegalArgumentException(s"$text is not a date")
+
+  private def midnightOf(text: String): Long =
+    dayOf(text).toLong * 86400L
 
   private def localLines(): DistCollection[WideRow] =
     DistCollection

@@ -8,7 +8,9 @@ package com.ewoodbury.scarlet.core
  * refuses a present zero divisor. A decimal add, subtract, or multiply stays exact. Decimal divide
  * is not in this set. `length` of a string is that string's UTF-16 length. The one host replace
  * keeps the captured host, and any other pattern stays out. `minute` and a truncation to a minute
- * read an int64 epoch in seconds. A date compare is a long compare.
+ * read an int64 epoch in seconds. `year` of an int32 day uses [[DateRule.yearOfDay]], and `year`
+ * of an int64 epoch uses [[DateRule.yearOfEpoch]]. A date literal compared with an int is the day
+ * count, and compared with a long is midnight seconds.
  */
 enum ColumnExpr:
   case Add(left: Int, right: Int)
@@ -25,6 +27,7 @@ enum ColumnExpr:
   case Host(input: Int)
   case Minute(input: Int)
   case TruncMinute(input: Int)
+  case Year(input: Int)
 
 object ColumnExpr:
 
@@ -60,6 +63,12 @@ object ColumnExpr:
       field(fields, input)
         .filter(column => column.kind == ColumnKind.Int64)
         .map(_ => ColumnKind.Int64)
+    case ColumnExpr.Year(input) =>
+      field(fields, input)
+        .filter { column =>
+          column.kind == ColumnKind.Int32 || column.kind == ColumnKind.Int64
+        }
+        .map(_ => ColumnKind.Int32)
 
   /**
    * Kind `expr` appends. Throws when the name is empty, already used, or `expr` does not apply.

@@ -315,14 +315,85 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     named("select extract(minute from id) from tiny", "minute of Int32 is not supported")
   }
 
-  "a date literal" should "name the node" in {
+  "a date literal" should "compare an int64 epoch to midnight" in {
+    val midnight = dayOf("2013-07-01").toLong * 86400L
+    val table = DistCollection.ofColumns(
+      Vector(WideInput.longs("EventTime", Array(midnight - 1L, midnight, midnight + 1L))),
+      1,
+    )
+    val sql = "select count(*) from hits where EventTime >= '2013-07-01'"
+    val (result, shape) = value(sql, Map("hits" -> table))
+    result shouldBe 2L
+    shape shouldBe "WideFilter0(Scan)"
+    val (stamped, stampedShape) = value(
+      "select count(*) from hits where EventTime >= timestamp '2013-07-01 00:00:00'",
+      Map("hits" -> table),
+    )
+    stamped shouldBe 2L
+    stampedShape shouldBe shape
+  }
+
+  "a date literal" should "compare an int32 column to the day count" in {
+    val start = dayOf("2013-07-01")
+    val end = dayOf("2013-07-31")
+    val table = DistCollection.ofColumns(
+      Vector(WideInput.ints("EventDate", Array(start - 1, start, end, end + 1))),
+      1,
+    )
+    val (result, shape) = value(
+      "select count(*) from hits where EventDate >= '2013-07-01' and EventDate <= '2013-07-31'",
+      Map("hits" -> table),
+    )
+    result shouldBe 2L
+    shape shouldBe "WideFilter0(WideFilter0(Scan))"
+  }
+
+  "a malformed date" should "name the text" in {
     val thrown = the[IllegalArgumentException] thrownBy {
       val _ = Sql.run(
-        "select count(*) from hits where EventTime >= '2013-07-01'",
+        "select count(*) from hits where EventTime >= '2013-07-32'",
         Map("hits" -> ClickBenchSlice.events()),
       )
     }
-    thrown.getMessage should include("StringValue")
+    thrown.getMessage should include("2013-07-32 is not a date")
+  }
+
+  "a plain string" should "name the node" in {
+    named("select count(*) from tiny where id >= 'noon'", "StringValue")
+  }
+
+  "a date group key" should "compute one constant" in {
+    val day = dayOf("2013-07-01")
+    val tables = Map("tiny" -> tiny())
+    val sql = "select '2013-07-01', count(*) from tiny group by '2013-07-01'"
+    val (columnar, shape) = listed(sql, columnar = true, tables)
+    val (rows, _) = listed(sql, columnar = false, tables)
+    shape shouldBe "WideProject(WideGroup(WideCompute(Scan)))"
+    columnar.map(_.cells) shouldBe rows.map(_.cells)
+    columnar.lift(0).map(_.cells) shouldBe Some(Vector(Cell.Int32(day), Cell.Int64(4L)))
+  }
+
+  "a folded month" should "group by one constant" in {
+    val end = dayOf("1995-10-01")
+    val tables = Map("tiny" -> tiny())
+    val sql =
+      """select date '1995-07-01' + interval '3' month, count(*)
+        |from tiny group by date '1995-07-01' + interval '3' month""".stripMargin
+    val (columnar, shape) = listed(sql, columnar = true, tables)
+    val (rows, _) = listed(sql, columnar = false, tables)
+    shape shouldBe "WideProject(WideGroup(WideCompute(Scan)))"
+    columnar.map(_.cells) shouldBe rows.map(_.cells)
+    columnar.lift(0).map(_.cells) shouldBe Some(Vector(Cell.Int32(end), Cell.Int64(4L)))
+  }
+
+  "a malformed date group" should "name the text" in {
+    val thrown = the[IllegalArgumentException] thrownBy {
+      val _ = Sql.run(
+        "select '2013-07-32', count(*) from tiny group by '2013-07-32'",
+        Map("tiny" -> tiny()),
+      )
+    }
+    thrown.getMessage should include("2013-07-32 is not a date")
   }
 
   "an expression group" should "match query 35" in {
@@ -503,12 +574,24 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val tables = Map("orders" -> TpchSlice.existsOrders(), "lineitem" -> TpchSlice.existsLines())
     val sql =
       """select count(*) from orders
-        |where orderdate >= 10 and orderdate < 20 and exists (
+        |where orderdate >= date '1995-07-01'
+        |and orderdate < date '1995-07-01' + interval '3' month and exists (
         |select * from lineitem
         |where lineitem.orderkey = orders.orderkey and commit < receipt)""".stripMargin
     val (result, shape) = value(sql, tables)
     result shouldBe 2L
     shape shouldBe "WideHashJoin(WideFilter1(WideFilter1(Scan)),WideProject(WideGroup(WideFilter3(WideCompute(Scan)))))"
+  }
+
+  "query 5" should "keep orders inside the published year" in {
+    val (result, shape) = value(
+      """select count(*) from orders
+        |where orderdate >= date '1994-01-01'
+        |and orderdate < date '1994-01-01' + interval '1' year""".stripMargin,
+      Map("orders" -> TpchSlice.localOrderRows()),
+    )
+    result shouldBe 3L
+    shape shouldBe "WideFilter2(WideFilter2(Scan))"
   }
 
   "a correlated min" should "keep the matching cost" in {
@@ -1023,3 +1106,8 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   private def tiny(): DistCollection[WideRow] =
     DistCollection.ofColumns(Vector(WideInput.ints("id", Array(1, 2, 3, 4))), 2)
+
+  private def dayOf(text: String): Int =
+    DateRule.parseDay(text) match
+      case Some(day) => day
+      case None => fail(s"$text is not a date")
