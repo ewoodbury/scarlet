@@ -31,17 +31,18 @@ import com.ewoodbury.scarlet.core.*
  * the frame and matches one select alias groups by that expression. A real column keeps that name.
  * Two select items with that alias are refused. Aggregates with no GROUP BY are one global group.
  * A key is an int, a long, a string, arithmetic on an int or a long, a constant the select lists,
- * or one date literal. A measure may be one arithmetic expression, `length`, or the host replace.
- * `count` of a column skips nulls. `avg` divides the float sum by the float count and is one row,
- * not a long. `extract(minute from` an int64 epoch`)`, `extract(year from` an int32 day or an
- * int64 epoch`)`, and `date_trunc('minute',` an int64 epoch`)` are computes. A date literal folds
- * to a day count, and a long compare uses midnight seconds. A month or year interval steps the
- * first of a month. A day interval subtracts. A searched case is one WHEN, a THEN, and an ELSE,
- * and the two arms are one kind. IN is a filter of literals of one kind, or one subquery key.
- * Inside OR, each IN literal is its own equality. HAVING filters the group output. Order is one or
- * two output columns, before the project, then a limit and an offset. A selected date_trunc orders
- * by that column. Anything else names its node. Joins live in SqlFrom, filters in SqlPred, groups
- * in SqlGroup, a group alias in SqlGroupAlias, and the tail in SqlFinish.
+ * one date literal, one searched case, or the host regexp_replace. A case or that replace may be
+ * text. A measure may be one arithmetic expression, `length`, or the host replace. `count` of a
+ * column skips nulls. `avg` divides the float sum by the float count and is one row, not a long.
+ * `extract(minute from` an int64 epoch`)`, `extract(year from` an int32 day or an int64 epoch`)`,
+ * and `date_trunc('minute',` an int64 epoch`)` are computes. A date literal folds to a day count,
+ * and a long compare uses midnight seconds. A month or year interval steps the first of a month. A
+ * day interval subtracts. A searched case is one WHEN, a THEN, and an ELSE, and the two arms are
+ * one kind. IN is a filter of literals of one kind, or one subquery key. Inside OR, each IN
+ * literal is its own equality. HAVING filters the group output. Order is one or two output
+ * columns, before the project, then a limit and an offset. A selected date_trunc orders by that
+ * column. Anything else names its node. Joins live in SqlFrom, filters in SqlPred, groups in
+ * SqlGroup, a group alias in SqlGroupAlias, and the tail in SqlFinish.
  */
 private object SqlConvert:
 
@@ -317,12 +318,14 @@ private object SqlConvert:
           case extract: ExtractExpression => SqlExpr.extractOf(extract, frame)
           case function: Function if SqlExpr.dateTrunc(function) =>
             SqlExpr.truncMinute(function, frame)
+          case searched: CaseExpression => SqlCase.bind(searched, frame)
+          case function: Function if SqlExpr.exactHost(function) => SqlExpr.side(function, frame)
           case _ =>
             if SqlDate.binds(bare) || constantKey(bare) then keyLeaf(bare, frame)
             else if !referencesColumn(bare) then unsupported(bare)
             else arithmeticKey(bare, frame)
         kindAt(bound, ordinal) match
-          case ColumnKind.Int32 | ColumnKind.Int64 => (bound, ordinal)
+          case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 => (bound, ordinal)
           case other => throw new IllegalArgumentException(s"group key $other is not supported")
 
   private def arithmeticKey(expr: Expression, frame: Frame): (Frame, Int) = expr match
@@ -379,50 +382,54 @@ private object SqlConvert:
       case None => sameExpression(expr, keyExpr)
 
   private def sameExpression(left: Expression, right: Expression): Boolean =
-    (unwrap(left), unwrap(right)) match
-      case (leftColumn: Column, rightColumn: Column) =>
-        val leftName = leftColumn.getColumnName
-        val rightName = rightColumn.getColumnName
-        leftName != null && rightName != null && leftName.equalsIgnoreCase(rightName)
-      case (leftValue: LongValue, rightValue: LongValue) =>
-        leftValue.getValue == rightValue.getValue
-      case (leftSigned: SignedExpression, rightSigned: SignedExpression) =>
-        leftSigned.getSign == rightSigned.getSign && sameExpression(
-          leftSigned.getExpression,
-          rightSigned.getExpression,
-        )
-      case (leftAdd: Addition, rightAdd: Addition) => sameBinary(leftAdd, rightAdd)
-      case (leftSub: Subtraction, rightSub: Subtraction) => sameBinary(leftSub, rightSub)
-      case (leftMul: Multiplication, rightMul: Multiplication) => sameBinary(leftMul, rightMul)
-      case (leftDiv: Division, rightDiv: Division) => sameBinary(leftDiv, rightDiv)
-      case (leftText: StringValue, rightText: StringValue) =>
-        val leftValue = leftText.getValue
-        val rightValue = rightText.getValue
-        leftValue != null && rightValue != null && leftValue.equals(rightValue)
-      case (leftCast: CastExpression, rightCast: CastExpression)
-          if (leftCast.isDate && rightCast.isDate) ||
-            (leftCast.isTimeStamp && rightCast.isTimeStamp) =>
-        val leftInner = leftCast.getLeftExpression
-        val rightInner = rightCast.getLeftExpression
-        leftInner != null && rightInner != null && sameExpression(leftInner, rightInner)
-      case (leftInterval: IntervalExpression, rightInterval: IntervalExpression) =>
-        val leftType = leftInterval.getIntervalType
-        val rightType = rightInterval.getIntervalType
-        val leftParameter = leftInterval.getParameter
-        val rightParameter = rightInterval.getParameter
-        leftType != null && rightType != null && leftType.equalsIgnoreCase(rightType) &&
-        leftParameter != null && rightParameter != null && leftParameter.equals(rightParameter)
-      case (leftExtract: ExtractExpression, rightExtract: ExtractExpression) =>
-        val leftName = leftExtract.getName
-        val rightName = rightExtract.getName
-        val leftInner = leftExtract.getExpression
-        val rightInner = rightExtract.getExpression
-        leftName != null && rightName != null && leftName.equalsIgnoreCase(rightName) &&
-        leftInner != null && rightInner != null && sameExpression(leftInner, rightInner)
-      case (leftFunction: Function, rightFunction: Function)
-          if SqlExpr.dateTrunc(leftFunction) && SqlExpr.dateTrunc(rightFunction) =>
-        sameTrunc(leftFunction, rightFunction)
-      case _ => false
+    val leftBare = unwrap(left)
+    val rightBare = unwrap(right)
+    if leftBare.equals(rightBare) then true
+    else
+      (leftBare, rightBare) match
+        case (leftColumn: Column, rightColumn: Column) =>
+          val leftName = leftColumn.getColumnName
+          val rightName = rightColumn.getColumnName
+          leftName != null && rightName != null && leftName.equalsIgnoreCase(rightName)
+        case (leftValue: LongValue, rightValue: LongValue) =>
+          leftValue.getValue == rightValue.getValue
+        case (leftSigned: SignedExpression, rightSigned: SignedExpression) =>
+          leftSigned.getSign == rightSigned.getSign && sameExpression(
+            leftSigned.getExpression,
+            rightSigned.getExpression,
+          )
+        case (leftAdd: Addition, rightAdd: Addition) => sameBinary(leftAdd, rightAdd)
+        case (leftSub: Subtraction, rightSub: Subtraction) => sameBinary(leftSub, rightSub)
+        case (leftMul: Multiplication, rightMul: Multiplication) => sameBinary(leftMul, rightMul)
+        case (leftDiv: Division, rightDiv: Division) => sameBinary(leftDiv, rightDiv)
+        case (leftText: StringValue, rightText: StringValue) =>
+          val leftValue = leftText.getValue
+          val rightValue = rightText.getValue
+          leftValue != null && rightValue != null && leftValue.equals(rightValue)
+        case (leftCast: CastExpression, rightCast: CastExpression)
+            if (leftCast.isDate && rightCast.isDate) ||
+              (leftCast.isTimeStamp && rightCast.isTimeStamp) =>
+          val leftInner = leftCast.getLeftExpression
+          val rightInner = rightCast.getLeftExpression
+          leftInner != null && rightInner != null && sameExpression(leftInner, rightInner)
+        case (leftInterval: IntervalExpression, rightInterval: IntervalExpression) =>
+          val leftType = leftInterval.getIntervalType
+          val rightType = rightInterval.getIntervalType
+          val leftParameter = leftInterval.getParameter
+          val rightParameter = rightInterval.getParameter
+          leftType != null && rightType != null && leftType.equalsIgnoreCase(rightType) &&
+          leftParameter != null && rightParameter != null && leftParameter.equals(rightParameter)
+        case (leftExtract: ExtractExpression, rightExtract: ExtractExpression) =>
+          val leftName = leftExtract.getName
+          val rightName = rightExtract.getName
+          val leftInner = leftExtract.getExpression
+          val rightInner = rightExtract.getExpression
+          leftName != null && rightName != null && leftName.equalsIgnoreCase(rightName) &&
+          leftInner != null && rightInner != null && sameExpression(leftInner, rightInner)
+        case (leftFunction: Function, rightFunction: Function)
+            if SqlExpr.dateTrunc(leftFunction) && SqlExpr.dateTrunc(rightFunction) =>
+          sameTrunc(leftFunction, rightFunction)
+        case _ => false
 
   private def sameTrunc(left: Function, right: Function): Boolean =
     val leftArgs = arguments(left)
