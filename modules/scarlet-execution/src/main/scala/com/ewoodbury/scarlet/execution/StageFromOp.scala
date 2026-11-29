@@ -4,7 +4,9 @@ package com.ewoodbury.scarlet.execution
  * Turns one narrow [[Operation]] into a [[Stage]].
  *
  * This is the erasure boundary for stage materialization. Element types are erased when operations
- * are accumulated, and the cast returns the closure type the executor runs.
+ * are accumulated, and the cast returns the closure type the executor runs. The parameter is
+ * widened to `Operation[?, ?]` because the operations arrive across a type-erased cast, so the
+ * pair-typed arms below are live even though no `Operation[Any, Any]` can statically inhabit them.
  */
 @SuppressWarnings(
   Array(
@@ -14,12 +16,13 @@ package com.ewoodbury.scarlet.execution
 )
 private[execution] object StageFromOp:
 
-  def apply(op: Operation[Any, Any]): Stage[Any, Any] = op match
-    case MapOp(f) => Stage.map(f)
-    case FilterOp(p) => Stage.filter(p)
-    case FlatMapOp(f) => Stage.flatMap(f)
+  def apply(op: Operation[?, ?]): Stage[Any, Any] = op match
+    case MapOp(f) => Stage.map(f.asInstanceOf[Any => Any])
+    case FilterOp(p) => Stage.filter(p.asInstanceOf[Any => Boolean])
+    case FlatMapOp(f) => Stage.flatMap(f.asInstanceOf[Any => IterableOnce[Any]])
     case DistinctOp() => Stage.distinct[Any]
-    case MapPartitionsOp(f) => Stage.mapPartitions(f)
+    case MapPartitionsOp(f) =>
+      Stage.mapPartitions(f.asInstanceOf[Iterator[Any] => Iterator[Any]])
     case PartitionByLocalOp(_) => Stage.identity[Any]
     case _: RepartitionOp[_] => Stage.identity[Any]
     case _: CoalesceOp[_] => Stage.identity[Any]
@@ -69,5 +72,3 @@ private[execution] object StageFromOp:
       Stage.wideProject(spec).asInstanceOf[Stage[Any, Any]]
     case WideComputeOp(expr, name) =>
       Stage.wideCompute(expr, name).asInstanceOf[Stage[Any, Any]]
-    case _ =>
-      throw new UnsupportedOperationException(s"Cannot create stage from operation: $op")

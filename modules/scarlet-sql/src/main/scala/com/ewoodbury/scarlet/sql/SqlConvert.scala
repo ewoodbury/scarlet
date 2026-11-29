@@ -221,7 +221,8 @@ private object SqlConvert:
               case expression: Expression =>
                 val (next, ordinal) = keyOrdinal(expression, current)
                 (next, ordinal :: ordinals, expression :: exprs)
-              case other => unsupported(other)
+              case null =>
+                throw new IllegalArgumentException("group key list contains a null entry")
         }
       (bound, reversedOrdinals.reverse, reversedExprs.reverse)
 
@@ -368,7 +369,7 @@ private object SqlConvert:
     case wrapped: ParenthesedExpressionList[?] if wrapped.size == 1 =>
       wrapped.get(0) match
         case inner: Expression => unwrap(inner)
-        case _ => expr
+        case null => expr
     case _ => expr
 
   private[sql] def itemsOf(plain: PlainSelect): List[SelectItem[?]] =

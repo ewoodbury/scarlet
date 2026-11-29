@@ -198,12 +198,10 @@ object StageBuilder:
    *   Non-empty vector of operations to materialize
    * @return
    *   A concrete Stage that can be executed
-   * @throws UnsupportedOperationException
-   *   if the operation vector contains wide operations (shuffle operations) that cannot be
-   *   materialized as narrow stages
    * @note
-   *   This function only handles narrow operations. Wide operations should be processed through
-   *   separate shuffle stages before materialization.
+   *   This function only handles narrow operations, and the match in `StageFromOp` is exhaustive,
+   *   so an unhandled [[Operation]] subtype is a compile error. Wide operations should be
+   *   processed through separate shuffle stages before materialization.
    */
   // Vector is immutable, and require(ops.nonEmpty) already ran, so head and tail are total.
   @SuppressWarnings(Array("org.wartremover.warts.IterableOps"))
@@ -257,11 +255,10 @@ object StageBuilder:
    *   The Operation to convert into a Stage
    * @return
    *   A concrete Stage[Any, Any] that can be executed
-   * @throws UnsupportedOperationException
-   *   if the operation is a wide operation that requires shuffle boundaries
    * @note
-   *   This method only supports narrow operations. Wide operations should be handled through
-   *   shuffle stages created by createShuffleStageUnified().
+   *   This method only supports narrow operations, and the match in `StageFromOp` is exhaustive,
+   *   so an unhandled [[Operation]] subtype is a compile error. Wide operations should be handled
+   *   through shuffle stages created by createShuffleStageUnified().
    */
   private def createStageFromOp(op: Operation[Any, Any]): Stage[Any, Any] =
     StageFromOp(op)
@@ -1110,9 +1107,11 @@ object StageBuilder:
    * upstream description. True shuffle stages set theirs in `createShuffleStageUnified`. A new
    * [[Operation]] subtype has to be handled here.
    */
+  // The operation arrives across a type-erased cast (see [[StageFromOp]]), so the pair-typed arms
+  // are live even though no `Operation[Any, Any]` can statically inhabit them.
   private def updatePartitioning(
       prev: Option[PartitioningInfo],
-      op: Operation[Any, Any],
+      op: Operation[?, ?],
   ): Option[PartitioningInfo] = {
     val result = op match {
       case _: KeysOp[_, _] | _: ValuesOp[_, _] | _: MapIntKeyOp =>
