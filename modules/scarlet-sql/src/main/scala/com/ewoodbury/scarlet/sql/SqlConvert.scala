@@ -27,19 +27,21 @@ import com.ewoodbury.scarlet.core.*
  * with JVM order. `LIKE` uses `%` and `_`, and it combines with AND and NOT. OR of `LIKE` names
  * the node. A searched case may test `LIKE`. `length` is the UTF-16 length. `substring(column from
  * start for length)` is that slice, and any other substring form names its node. A group has any
- * number of keys. An integer in GROUP BY is the 1-based select ordinal. Aggregates with no GROUP
- * BY are one global group. A key is an int, a long, a string, arithmetic on an int or a long, a
- * constant the select lists, or one date literal. A measure may be one arithmetic expression,
- * `length`, or the host replace. `count` of a column skips nulls. `avg` divides the float sum by
- * the float count and is one row, not a long. `extract(minute from` an int64 epoch`)`,
- * `extract(year from` an int32 day or an int64 epoch`)`, and `date_trunc('minute',` an int64
- * epoch`)` are computes. A date literal folds to a day count, and a long compare uses midnight
- * seconds. A month or year interval steps the first of a month. A day interval subtracts. A
- * searched case is one WHEN, a THEN, and an ELSE, and the two arms are one kind. IN is a filter of
- * literals of one kind, or one subquery key. Inside OR, each IN literal is its own equality.
- * HAVING filters the group output. Order is one or two output columns, before the project, then a
- * limit and an offset. A selected date_trunc orders by that column. Anything else names its node.
- * Joins live in SqlFrom, filters in SqlPred, groups in SqlGroup, and the tail in SqlFinish.
+ * number of keys. An integer in GROUP BY is the 1-based select ordinal. A column that is not in
+ * the frame and matches one select alias groups by that expression. A real column keeps that name.
+ * Two select items with that alias are refused. Aggregates with no GROUP BY are one global group.
+ * A key is an int, a long, a string, arithmetic on an int or a long, a constant the select lists,
+ * or one date literal. A measure may be one arithmetic expression, `length`, or the host replace.
+ * `count` of a column skips nulls. `avg` divides the float sum by the float count and is one row,
+ * not a long. `extract(minute from` an int64 epoch`)`, `extract(year from` an int32 day or an
+ * int64 epoch`)`, and `date_trunc('minute',` an int64 epoch`)` are computes. A date literal folds
+ * to a day count, and a long compare uses midnight seconds. A month or year interval steps the
+ * first of a month. A day interval subtracts. A searched case is one WHEN, a THEN, and an ELSE,
+ * and the two arms are one kind. IN is a filter of literals of one kind, or one subquery key.
+ * Inside OR, each IN literal is its own equality. HAVING filters the group output. Order is one or
+ * two output columns, before the project, then a limit and an offset. A selected date_trunc orders
+ * by that column. Anything else names its node. Joins live in SqlFrom, filters in SqlPred, groups
+ * in SqlGroup, a group alias in SqlGroupAlias, and the tail in SqlFinish.
  */
 private object SqlConvert:
 
@@ -274,7 +276,7 @@ private object SqlConvert:
           case ((current, ordinals, exprs), item) =>
             item match
               case expression: Expression =>
-                val resolved = groupKey(expression, plain)
+                val resolved = groupKey(expression, plain, current)
                 val (next, ordinal) = keyOrdinal(resolved, current)
                 (next, ordinal :: ordinals, resolved :: exprs)
               case null =>
@@ -282,8 +284,8 @@ private object SqlConvert:
         }
       (bound, reversedOrdinals.reverse, reversedExprs.reverse)
 
-  /** An integer literal is the 1-based select-item ordinal. Any other key stays itself. */
-  private def groupKey(expr: Expression, plain: PlainSelect): Expression =
+  /** An integer literal is the 1-based select item. A missing column may be one select alias. */
+  private def groupKey(expr: Expression, plain: PlainSelect, frame: Frame): Expression =
     ordinalLiteral(unwrap(expr)) match
       case Some(number) =>
         val items = itemsOf(plain)
@@ -292,7 +294,7 @@ private object SqlConvert:
             s"group ordinal $number is outside the select list",
           )
         expressionOf(items((number - 1).toInt))
-      case None => expr
+      case None => SqlGroupAlias.resolve(expr, plain, frame)
 
   private def ordinalLiteral(expr: Expression): Option[Long] = expr match
     case value: LongValue => Some(value.getValue)

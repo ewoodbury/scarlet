@@ -1,0 +1,44 @@
+package com.ewoodbury.scarlet.sql
+
+import net.sf.jsqlparser.expression.Expression
+import net.sf.jsqlparser.schema.Column
+import net.sf.jsqlparser.statement.select.{PlainSelect, SelectItem}
+
+/**
+ * A GROUP BY name that is not a column of the frame.
+ *
+ * One select alias becomes that item's expression. A real column is left as written, so the column
+ * wins over an alias of the same name. Two items with the name are refused. Any other name is left
+ * for the missing-column check. Matching ignores case, as column lookup does.
+ */
+private[sql] object SqlGroupAlias:
+
+  def resolve(expr: Expression, plain: PlainSelect, frame: SqlConvert.Frame): Expression =
+    SqlConvert.unwrap(expr) match
+      case column: Column =>
+        nameOf(column) match
+          case Some(name) if absent(name, frame) => byAlias(name, plain).getOrElse(expr)
+          case _ => expr
+      case _ => expr
+
+  private def nameOf(column: Column): Option[String] =
+    val name = column.getColumnName
+    if name == null || name.isEmpty then None else Some(name)
+
+  private def absent(name: String, frame: SqlConvert.Frame): Boolean =
+    !SqlConvert.schema(frame).exists(field => field.name.equalsIgnoreCase(name))
+
+  private def byAlias(name: String, plain: PlainSelect): Option[Expression] =
+    val matched = SqlConvert.itemsOf(plain).filter(item => sameAlias(item, name))
+    matched match
+      case Nil => None
+      case List(item) => Some(SqlConvert.expressionOf(item))
+      case _ =>
+        throw new IllegalArgumentException(s"alias $name names more than one select item")
+
+  private def sameAlias(item: SelectItem[?], name: String): Boolean =
+    val alias = item.getAlias
+    if alias == null then false
+    else
+      val found = alias.getName
+      found != null && found.nonEmpty && found.equalsIgnoreCase(name)
