@@ -18,7 +18,8 @@ import com.ewoodbury.scarlet.core.*
  * unmatched left row. A parenthesized FROM item runs as its own select, and its alias is the table
  * name. A conjunct that names the right side filters that side before the join, so a rejected
  * right row does not remove the left row. A left-side conjunct on an outer join names the join.
- * Not exists keeps that unmatched row. One extra inequality still emits each outer row once.
+ * Not exists keeps that unmatched row. One extra inequality still emits each outer row once. A
+ * qualifier that names the inner from stays inner when that same name is also outside.
  */
 private object SqlFrom:
 
@@ -333,10 +334,8 @@ private object SqlFrom:
       outer: SqlConvert.Frame,
       inner: SqlConvert.Frame,
   ): Option[(Int, Int)] =
-    val leftOuter = owned(outer, left)
-    val rightOuter = owned(outer, right)
-    val leftInner = owned(inner, left)
-    val rightInner = owned(inner, right)
+    val (leftOuter, leftInner) = scope(left, outer, inner)
+    val (rightOuter, rightInner) = scope(right, outer, inner)
     (leftOuter, rightInner, rightOuter, leftInner) match
       case (Some(outerKey), Some(innerKey), None, None) => Some((outerKey, innerKey))
       case (None, None, Some(outerKey), Some(innerKey)) => Some((outerKey, innerKey))
@@ -348,8 +347,41 @@ private object SqlFrom:
           throw new IllegalArgumentException(s"column $name is on both sides of the exists")
         else None
 
+  /**
+   * A qualifier that names the inner from stays inner, even when the outer query uses that name.
+   */
+  private def scope(
+      column: Column,
+      outer: SqlConvert.Frame,
+      inner: SqlConvert.Frame,
+  ): (Option[Int], Option[Int]) =
+    val outerHit = owned(outer, column)
+    val innerHit = owned(inner, column)
+    qualifierOf(column) match
+      case Some(name) if inFrame(inner, name) => (None, innerHit)
+      case Some(name) if inFrame(outer, name) => (outerHit, None)
+      case _ => (outerHit, innerHit)
+
+  private def qualifierOf(column: Column): Option[String] =
+    val table = column.getTable
+    val name = if table == null then null else table.getName
+    if name == null || name.isEmpty then None else Some(name)
+
+  private def inFrame(frame: SqlConvert.Frame, name: String): Boolean =
+    frame.names.exists(known => known.equalsIgnoreCase(name))
+
   private[sql] def mentionsOuter(expr: Expression, outer: SqlConvert.Frame): Boolean =
     columnsIn(expr).exists(column => owned(outer, column).isDefined)
+
+  private[sql] def mentionsOuter(
+      expr: Expression,
+      outer: SqlConvert.Frame,
+      inner: SqlConvert.Frame,
+  ): Boolean =
+    columnsIn(expr).exists(column => !inFrame(inner, column) && owned(outer, column).isDefined)
+
+  private def inFrame(frame: SqlConvert.Frame, column: Column): Boolean =
+    qualifierOf(column).exists(name => inFrame(frame, name))
 
   private[sql] def columnsIn(expr: Expression): List[Column] =
     if expr == null then Nil
