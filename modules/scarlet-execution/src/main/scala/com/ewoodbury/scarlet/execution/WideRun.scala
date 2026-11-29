@@ -71,8 +71,8 @@ private[execution] object WideRun:
       Seq(groupList(child, keys, measures))
     case PhysicalOp.WideSort(child, ordinal, descending, second) =>
       Seq(sorted(child, ordinal, descending, second))
-    case PhysicalOp.WideLimit(child, count) =>
-      Seq(limited(child, count))
+    case PhysicalOp.WideLimit(child, count, skip) =>
+      Seq(limited(child, count, skip))
     case other =>
       throw new IllegalStateException(s"wide run does not accept ${other.shape}")
 
@@ -159,10 +159,10 @@ private[execution] object WideRun:
     val fields = schema(tables, child, "wide sort")
     Table(fields, WideOrder.sort(tables.map(_.batch), ordinal, descending, second))
 
-  private def limited(child: PhysicalOp, count: Int): Table =
+  private def limited(child: PhysicalOp, count: Int, skip: Int): Table =
     val tables = run(child)
     val fields = schema(tables, child, "wide limit")
-    Table(fields, WideOrder.limit(tables.map(_.batch), count))
+    Table(fields, WideOrder.limit(tables.map(_.batch), count, skip))
 
   private def schema(tables: Seq[Table], child: PhysicalOp, what: String): Vector[ColumnField] =
     tables.headOption

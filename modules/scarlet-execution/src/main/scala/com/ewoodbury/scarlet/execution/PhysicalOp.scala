@@ -688,7 +688,7 @@ enum PhysicalOp:
     case WideProject(child, _) => child.kind
     case WideCompute(child, _, _) => child.kind
     case WideSort(child, _, _, _) => child.kind
-    case WideLimit(child, _) => child.kind
+    case WideLimit(child, _, _) => child.kind
     case WideHashJoin(_, _, _, _) | WideBroadcastJoin(_, _, _, _) | WideHashLeftJoin(_, _, _, _) |
         WideBroadcastLeftJoin(_, _, _, _) | WideGroup(_, _, _, _, _, _, _) |
         WideGroupList(_, _, _) =>
@@ -863,7 +863,8 @@ enum PhysicalOp:
     case WideGroup(child, _, _, _, _, _, _) => s"WideGroup(${child.shape})"
     case WideGroupList(child, _, _) => s"WideGroupList(${child.shape})"
     case WideSort(child, _, _, _) => s"WideSort(${child.shape})"
-    case WideLimit(child, _) => s"WideLimit(${child.shape})"
+    case WideLimit(child, _, skip) =>
+      if skip == 0 then s"WideLimit(${child.shape})" else s"WideLimit($skip,${child.shape})"
 
   /**
    * Non-adding `reduceByKey` of an int key and a long value. The child is an [[Exchange]]. The
@@ -1078,10 +1079,10 @@ enum PhysicalOp:
   )
 
   /**
-   * First `count` rows of the child, in the child's order. Output kind is the child's kind. The
-   * result is one partition. There is no spill.
+   * Drops `skip` rows, then keeps `count` rows, in the child's order. Zero skip is omitted from
+   * the shape. Output kind is the child's kind. The result is one partition. There is no spill.
    */
-  case WideLimit(child: PhysicalOp, count: Int)
+  case WideLimit(child: PhysicalOp, count: Int, skip: Int = 0)
 
   /**
    * Left outer hash join of two wide rows on one int or long key. The right side is the build.

@@ -707,21 +707,20 @@ object Plan {
   ) extends Plan[WideRow]
 
   /**
-   * Global sort of one int, long, or string, then an optional second of those kinds. A null number
-   * orders as zero and the row stays. A null string orders as empty and the row stays. The last
-   * key keeps input order, including when the first key is descending. The result is one
-   * partition.
+   * Global sort. Each key is an ordinal and a descending flag. Empty keys are refused. A one-key
+   * list, and a two-key list whose second flag is false, lower to the existing sort. A null number
+   * orders as zero and the row stays. A null string orders as empty and the row stays. A null
+   * double orders as zero. The last key keeps input order, including when the first key is
+   * descending. The result is one partition.
    */
-  case class WideSortOp(
-      source: Plan[WideRow],
-      ordinal: Int,
-      descending: Boolean,
-      second: Option[Int] = None,
-  ) extends Plan[WideRow]
+  case class WideSortOp(source: Plan[WideRow], keys: Vector[(Int, Boolean)]) extends Plan[WideRow]:
+    if keys.isEmpty then throw new IllegalArgumentException("sort needs a key")
 
   /**
-   * First `count` rows of the child, in the child's order. A negative count is refused. This is
-   * not an action and it is not `take`.
+   * Drops `skip` rows, then keeps `count` rows, in the child's order. Zero skip is the first
+   * `count` rows. A negative count or skip is refused. This is not an action and it is not `take`.
    */
-  case class WideLimitOp(source: Plan[WideRow], count: Int) extends Plan[WideRow]
+  case class WideLimitOp(source: Plan[WideRow], count: Int, skip: Int = 0) extends Plan[WideRow]:
+    if count < 0 then throw new IllegalArgumentException("limit must not be negative")
+    if skip < 0 then throw new IllegalArgumentException("offset must not be negative")
 }

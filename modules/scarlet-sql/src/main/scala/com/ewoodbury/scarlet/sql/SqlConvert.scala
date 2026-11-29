@@ -22,14 +22,15 @@ import com.ewoodbury.scarlet.core.*
  * A left outer join keeps an unmatched left row. A right or full join names the node. An exists
  * joins the distinct inner key. A scalar subquery becomes the value it returns. A correlated min
  * joins that grouped min. Not exists and any other correlated scalar name that pattern.
- * Comparisons combine with AND, OR, and NOT. Arithmetic, count, sum, min, max, and an exact count
- * of distinct values. A string compares with JVM order. `LIKE` uses `%` and `_`, and it combines
- * with AND and NOT. OR of `LIKE` names the node. `length` is the UTF-16 length. A group is one or
- * two keys. A key is an int, a long, a string, or arithmetic on an int or a long.
- * `extract(minute from` an int64 epoch`)` and `date_trunc('minute',` that epoch`)` are computes. A
- * string measure emits count, min, and max. Order is one int, long, or string column, then a
- * limit. Anything else names its node. Joins live in SqlFrom, filters in SqlPred, and computes in
- * SqlExpr.
+ * Comparisons combine with AND, OR, and NOT. Arithmetic, count, sum, min, max, avg, and an exact
+ * count of distinct values. A string compares with JVM order. `LIKE` uses `%` and `_`, and it
+ * combines with AND and NOT. OR of `LIKE` names the node. `length` is the UTF-16 length. A group
+ * is one or two keys. A key is an int, a long, a string, or arithmetic on an int or a long. A
+ * measure may be one arithmetic expression, `length`, or the host replace. `avg` divides the float
+ * sum by the float count. `extract(minute from` an int64 epoch`)` and `date_trunc('minute',` that
+ * epoch`)` are computes. HAVING filters the group output. Order is one or two output columns,
+ * before the project, then a limit and an offset. Anything else names its node. Joins live in
+ * SqlFrom, filters in SqlPred, groups in SqlGroup, and the tail in SqlFinish.
  */
 private object SqlConvert:
 
@@ -49,213 +50,45 @@ private object SqlConvert:
   ): SqlResult =
     if plain.getDistinct != null then unsupported(plain.getDistinct)
     val joins = plain.getJoins
-    if plain.getOffset != null then unsupported(plain.getOffset)
     if plain.getFetch != null then unsupported(plain.getFetch)
     if plain.getTop != null then unsupported(plain.getTop)
-    if plain.getHaving != null then unsupported(plain.getHaving)
     val from = plain.getFromItem
     if from == null then unsupported(plain)
     val opened = SqlFrom.openFrom(from, joins, tables)
     val filtered =
       if plain.getWhere == null then opened else SqlPred.predicate(plain.getWhere, opened)
     val grouped = plain.getGroupBy
-    val selected =
-      if grouped == null then select(plain, filtered)
+    val prepared =
+      if grouped == null then
+        if plain.getHaving != null then unsupported(plain.getHaving)
+        select(plain, filtered)
       else
         val (keyed, ordinals, exprs) = keys(grouped.getGroupByExpressionList, filtered)
-        group(plain, ordinals, exprs, keyed)
-    finish(plain, selected)
+        if ordinals.isEmpty || ordinals.size > 2 then
+          throw new IllegalArgumentException("a group needs one or two columns")
+        SqlGroup.prepare(plain, ordinals, exprs, keyed)
+    SqlFinish.finish(plain, prepared)
 
-  /** One int, long, or string order, then a row count. A scalar names the node that asked. */
-  private def finish(plain: PlainSelect, result: SqlResult): SqlResult =
-    limit(plain, orderBy(plain, result))
-
-  private def orderBy(plain: PlainSelect, result: SqlResult): SqlResult =
-    val elements = plain.getOrderByElements
-    if elements == null || elements.isEmpty then result
-    else if elements.size > 1 then unsupported(elements.get(1))
-    else
-      val element = elements.get(0)
-      if element.getNullOrdering != null || element.isMysqlWithRollup then unsupported(element)
-      result match
-        case SqlResult.Value(_, _) => unsupported(element)
-        case SqlResult.Rows(rows) =>
-          val ordinal = sortOrdinal(element, rows)
-          SqlResult.Rows(rows.sortColumn(ordinal, descending = !element.isAsc))
-
-  private def limit(plain: PlainSelect, result: SqlResult): SqlResult =
-    val node = plain.getLimit
-    if node == null then result
-    else
-      result match
-        case SqlResult.Value(_, _) => unsupported(node)
-        case SqlResult.Rows(rows) =>
-          SqlResult.Rows(rows.limitColumns(limitCount(node)))
-
-  private def sortOrdinal(element: OrderByElement, rows: DistCollection[WideRow]): Int =
-    val expr = element.getExpression
-    if expr == null then unsupported(element)
-    val fields = WideFields.known(rows.plan).getOrElse(unsupported(element))
-    val ordinal = unwrap(expr) match
-      case column: Column =>
-        val name = column.getColumnName
-        if name == null then unsupported(element)
-        else fields.indexWhere(field => field.name.equalsIgnoreCase(name))
-      case function: Function =>
-        aggregateColumn(function) match
-          case Some(name) => fields.indexWhere(field => field.name.equalsIgnoreCase(name))
-          case None => unsupported(element)
-      case _ => unsupported(element)
-    if ordinal < 0 then unsupported(element)
-    val field = fields.lift(ordinal).getOrElse(unsupported(element))
-    field.kind match
-      case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 => ordinal
-      case _ => unsupported(element)
-
-  /** `count`, `sum`, `min`, `max`, or `distinct` when that name is an output column. */
-  private def aggregateColumn(function: Function): Option[String] =
-    if function.isUnique && !function.isDistinct then None
-    else if function.isDistinct then
-      val name = function.getName
-      if name != null && name.equalsIgnoreCase("count") && !countStar(function) &&
-        arguments(function).size == 1
-      then Some("distinct")
-      else None
-    else
-      val name = function.getName
-      if name == null then None
-      else if name.equalsIgnoreCase("count") && countStar(function) then Some("count")
-      else if name.equalsIgnoreCase("count") then None
-      else if Set("sum", "min", "max").contains(name.toLowerCase) then
-        val args = arguments(function)
-        if args.size == 1 then Some(name.toLowerCase) else None
-      else None
-
-  private def limitCount(node: Limit): Int =
-    if node.getOffset != null || node.isLimitAll || node.isLimitNull then unsupported(node)
-    val by = node.getByExpressions
-    if by != null && by.size > 0 then unsupported(node)
-    node.getRowCount match
-      case value: LongValue =>
-        val count = value.getValue
-        if count < 0L || count > Int.MaxValue.toLong then unsupported(node)
-        else count.toInt
-      case _ => unsupported(node)
-
-  private def select(plain: PlainSelect, frame: Frame): SqlResult =
+  private def select(plain: PlainSelect, frame: Frame): Prepared =
     val items = itemsOf(plain)
     if items.isEmpty then unsupported(plain)
     else if items.size == 1 && aggregate(items.head).isDefined then
-      scalar(aggregate(items.head).get, frame)
+      aggregate(items.head).get match
+        case Aggregate.Avg(_) =>
+          throw new IllegalArgumentException("avg needs a group")
+        case kind =>
+          scalar(kind, frame) match
+            case value: SqlResult.Value => Prepared.Value(value)
+            case SqlResult.Rows(_) => unsupported(plain)
     else if items.exists(item => aggregate(item).isDefined) then
       throw new IllegalArgumentException("several aggregates need a group")
-    else SqlResult.Rows(project(items, frame).rows)
-
-  private def group(
-      plain: PlainSelect,
-      keyOrdinals: List[Int],
-      keyExprs: List[Expression],
-      frame: Frame,
-  ): SqlResult =
-    if keyOrdinals.isEmpty || keyOrdinals.size > 2 then
-      throw new IllegalArgumentException("a group needs one or two columns")
-    val items = itemsOf(plain)
-    val (measure, names, distinctOrdinal) = groupedSelect(items, keyOrdinals, keyExprs, frame)
-    val grouped = (keyOrdinals.size, distinctOrdinal) match
-      case (1, None) => frame.rows.groupColumns(keyOrdinals.head, measure)
-      case (1, Some(column)) => frame.rows.groupDistinct(keyOrdinals.head, measure, column)
-      case (_, None) => frame.rows.groupColumns(keyOrdinals.head, keyOrdinals(1), measure)
-      case (_, Some(column)) =>
-        frame.rows.groupDistinct(keyOrdinals.head, keyOrdinals(1), measure, column)
-    SqlResult.Rows(projectGroup(grouped, keyOrdinals.size, names))
-
-  /** Keys, then count, sum, min, max, and count(distinct), in that order, any suffix omitted. */
-  private val aggregateOrder: Vector[String] = Vector("count", "sum", "min", "max", "distinct")
-
-  private def groupedSelect(
-      items: List[SelectItem[?]],
-      keys: List[Int],
-      keyExprs: List[Expression],
-      frame: Frame,
-  ): (Int, Vector[String], Option[Int]) =
-    if items.size <= keys.size then groupList()
-    keys.zip(keyExprs).zipWithIndex.foreach { (pair, index) =>
-      val (ordinal, keyExpr) = pair
-      if !selectsKey(expressionOf(items(index)), ordinal, keyExpr, frame) then groupList()
-    }
-    var cursor = 0
-    val chosen = items.drop(keys.size).map { item =>
-      val kind = aggregate(item).getOrElse(groupList())
-      val name = kind match
-        case Aggregate.Count => "count"
-        case Aggregate.Of(function, _) => function
-        case Aggregate.Distinct(_) =>
-          if cursor > aggregateOrder.indexOf("distinct") then
-            throw new IllegalArgumentException("a group has one distinct count")
-          "distinct"
-      val at = aggregateOrder.indexWhere(candidate => candidate == name, cursor)
-      if at < 0 then groupList()
-      cursor = at + 1
-      (name, kind)
-    }
-    val measures = chosen.flatMap {
-      case (_, Aggregate.Of(_, expr)) =>
-        Some(
-          plainColumn(expr, frame).getOrElse(
-            throw new IllegalArgumentException("a grouped measure must be a column"),
-          ),
-        )
-      case _ => None
-    }
-    val distincts = chosen.flatMap {
-      case (_, Aggregate.Distinct(expr)) =>
-        plainColumn(expr, frame) match
-          case Some(ordinal) => Some(ordinal)
-          case None => unsupported(unwrap(expr))
-      case _ => None
-    }
-    if distincts.size > 1 then throw new IllegalArgumentException("a group has one distinct count")
-    distincts.foreach { ordinal =>
-      kindAt(frame, ordinal) match
-        case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 => ()
-        case other => throw new IllegalArgumentException(s"distinct of $other is not supported")
-    }
-    val measure =
-      if measures.isEmpty then keys.head
-      else if measures.distinct.size == 1 then measures.head
-      else throw new IllegalArgumentException("sum, min, and max must use one column")
-    if chosen.exists(item => item._1 == "sum") && kindAt(frame, measure) == ColumnKind.Utf8 then
-      throw new IllegalArgumentException("sum of a string is not supported")
-    (measure, chosen.map(_._1).toVector, distincts.headOption)
-
-  private def groupList(): Nothing =
-    throw new IllegalArgumentException(
-      "a grouped select lists the keys, then count, sum, min, max, and count(distinct)",
-    )
-
-  /**
-   * The kernel emits its aggregate columns, including distinct when the select asks for it. A
-   * string measure has no sum. A shorter list drops the rest. Columns are found by name, so min
-   * stays min when sum is absent.
-   */
-  private def projectGroup(
-      rows: DistCollection[WideRow],
-      keyCount: Int,
-      names: Vector[String],
-  ): DistCollection[WideRow] =
-    val fields = WideFields.known(rows.plan).getOrElse(groupList())
-    val emitted = fields.drop(keyCount).map(_.name)
-    if names == emitted then rows
     else
-      val keys = (0 until keyCount).toVector.map(ordinal => (ordinal, fields(ordinal).name))
-      val kept = names.map { name =>
-        val ordinal = fields.indexWhere(field => field.name == name, keyCount)
-        if ordinal < 0 then groupList()
-        (ordinal, fields(ordinal).name)
-      }
-      rows.projectColumns(keys ++ kept)
+      val (built, spec) = project(items, frame)
+      Prepared.Rows(built.rows, spec)
 
   private def scalar(kind: Aggregate, frame: Frame): SqlResult = kind match
+    case Aggregate.Avg(_) =>
+      throw new IllegalArgumentException("avg needs a group")
     case Aggregate.Count =>
       SqlResult.Value(frame.rows.count(), frame.rows.plan)
     case Aggregate.Distinct(expr) =>
@@ -306,14 +139,17 @@ private object SqlConvert:
         if least then frame.rows.minLongColumn(ordinal) else frame.rows.maxLongColumn(ordinal)
       case other => throw new IllegalArgumentException(s"min of $other is not supported")
 
-  private def project(items: List[SelectItem[?]], frame: Frame): Frame =
+  private def project(
+      items: List[SelectItem[?]],
+      frame: Frame,
+  ): (Frame, Vector[(Int, String)]) =
     val (built, spec) = items.foldLeft((frame, Vector.empty[(Int, String)])) {
       case ((current, spec), item) =>
         val (next, ordinal) = SqlExpr.side(expressionOf(item), current)
         val name = outputName(item, next, ordinal)
         (next, spec :+ (ordinal, name))
     }
-    built.copy(rows = built.rows.projectColumns(spec))
+    (built, spec)
 
   private[sql] def aggregate(item: SelectItem[?]): Option[Aggregate] =
     unwrap(expressionOf(item)) match
@@ -339,6 +175,10 @@ private object SqlConvert:
     else if name.equalsIgnoreCase("count") && countStar(function) then Aggregate.Count
     else if name.equalsIgnoreCase("count") then
       throw new IllegalArgumentException("count of a column is not supported")
+    else if name.equalsIgnoreCase("avg") then
+      val args = arguments(function)
+      if args.size != 1 then unsupported(function)
+      else Aggregate.Avg(args.head)
     else if Set("sum", "min", "max").contains(name.toLowerCase) then
       val args = arguments(function)
       if args.size != 1 then unsupported(function)
@@ -349,8 +189,9 @@ private object SqlConvert:
     case Count
     case Of(name: String, expr: Expression)
     case Distinct(expr: Expression)
+    case Avg(expr: Expression)
 
-  private def countStar(function: Function): Boolean =
+  private[sql] def countStar(function: Function): Boolean =
     val args = arguments(function)
     function.isAllColumns || args.isEmpty || args.forall {
       case _: AllColumns => true
@@ -434,7 +275,7 @@ private object SqlConvert:
       referencesColumn(binary.getLeftExpression) || referencesColumn(binary.getRightExpression)
     case _ => false
 
-  private def selectsKey(
+  private[sql] def selectsKey(
       expr: Expression,
       ordinal: Int,
       keyExpr: Expression,
@@ -564,6 +405,11 @@ private object SqlConvert:
 
   private[sql] def unsupported(node: AnyRef): Nothing =
     throw new IllegalArgumentException(s"${node.getClass.getSimpleName} is not supported")
+
+  /** A select before order, project, and limit. `spec` names the output columns. */
+  private[sql] enum Prepared:
+    case Value(result: SqlResult.Value)
+    case Rows(rows: DistCollection[WideRow], spec: Vector[(Int, String)])
 
   private[sql] final case class Frame(
       rows: DistCollection[WideRow],
