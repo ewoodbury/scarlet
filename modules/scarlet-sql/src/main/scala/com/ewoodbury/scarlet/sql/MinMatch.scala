@@ -70,13 +70,13 @@ private object MinMatch:
     if where == null then None
     else
       val (links, local) =
-        SqlConvert
+        SqlFrom
           .conjuncts(where)
           .foldLeft((Vector.empty[(Int, Int)], Vector.empty[Expression])) {
             case ((found, rest), part) =>
-              SqlConvert.equiLink(part, frame, inner) match
+              SqlFrom.equiLink(part, frame, inner) match
                 case Some(pair) => (found :+ pair, rest)
-                case None if SqlConvert.mentionsOuter(part, frame) => (found :+ ((-1, -1)), rest)
+                case None if SqlFrom.mentionsOuter(part, frame) => (found :+ ((-1, -1)), rest)
                 case None => (found, rest :+ part)
           }
       links match
@@ -102,8 +102,8 @@ private object MinMatch:
   ): Boolean =
     val outerKind = SqlConvert.kindAt(frame, outerValue)
     val measureKind = SqlConvert.kindAt(inner, measureOrdinal)
-    SqlConvert.joinKey(SqlConvert.kindAt(frame, outerKey)) &&
-    SqlConvert.joinKey(SqlConvert.kindAt(inner, innerKey)) && outerKind == measureKind &&
+    SqlFrom.joinKey(SqlConvert.kindAt(frame, outerKey)) &&
+    SqlFrom.joinKey(SqlConvert.kindAt(inner, innerKey)) && outerKind == measureKind &&
     (outerKind == ColumnKind.Int32 || outerKind == ColumnKind.Int64)
 
   private def joined(
@@ -115,7 +115,7 @@ private object MinMatch:
       measureOrdinal: Int,
       local: Vector[Expression],
   ): SqlConvert.Frame =
-    val filtered = local.foldLeft(inner)((current, part) => SqlConvert.predicate(part, current))
+    val filtered = local.foldLeft(inner)((current, part) => SqlPred.predicate(part, current))
     val mins = filtered.rows
       .groupColumns(innerKey, measureOrdinal)
       .projectColumns(Vector((0, "k"), (3, "least")))
