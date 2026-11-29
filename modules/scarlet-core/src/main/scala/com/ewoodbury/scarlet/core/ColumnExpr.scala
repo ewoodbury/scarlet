@@ -7,15 +7,16 @@ package com.ewoodbury.scarlet.core
  * Null in an input yields null, including `true OR null`. Divide uses that same widening and
  * refuses a present zero divisor. A decimal add, subtract, or multiply stays exact. An int beside
  * a decimal is `decimal(10, 0)`, and a long is `decimal(18, 0)`. A decimal beside a float widens
- * to double. Decimal divide is not in this set. `length` of a string is that string's UTF-16
- * length. `substring` from a 1-based start for a length uses those same units. A start past the
- * end is empty. The end is exclusive and clamped to the string length. The one host replace keeps
- * the captured host, and any other pattern stays out. `minute` and a truncation to a minute read
- * an int64 epoch in seconds. `year` of an int32 day uses [[DateRule.yearOfDay]], and `year` of an
- * int64 epoch uses [[DateRule.yearOfEpoch]]. A date literal compared with an int is the day count,
- * and compared with a long is midnight seconds. A searched case has one condition and two arms of
- * one kind: a null condition yields null, and a null chosen arm yields null. The unchosen arm is
- * not read. An int arm is not widened to long. A string compare uses [[CompareOp.text]].
+ * to double. A decimal divide stores 18 digits at a scale from 4 through 8 and rounds half away
+ * from zero. `length` of a string is that string's UTF-16 length. `substring` from a 1-based start
+ * for a length uses those same units. A start past the end is empty. The end is exclusive and
+ * clamped to the string length. The one host replace keeps the captured host, and any other
+ * pattern stays out. `minute` and a truncation to a minute read an int64 epoch in seconds. `year`
+ * of an int32 day uses [[DateRule.yearOfDay]], and `year` of an int64 epoch uses
+ * [[DateRule.yearOfEpoch]]. A date literal compared with an int is the day count, and compared
+ * with a long is midnight seconds. A searched case has one condition and two arms of one kind: a
+ * null condition yields null, and a null chosen arm yields null. The unchosen arm is not read. An
+ * int arm is not widened to long. A string compare uses [[CompareOp.text]].
  */
 enum ColumnExpr:
   case Add(left: Int, right: Int)
@@ -43,7 +44,7 @@ object ColumnExpr:
     case ColumnExpr.Add(left, right) => arithmetic(fields, left, right, DecimalRules.addKind)
     case ColumnExpr.Sub(left, right) => arithmetic(fields, left, right, DecimalRules.addKind)
     case ColumnExpr.Mul(left, right) => arithmetic(fields, left, right, DecimalRules.mulKind)
-    case ColumnExpr.Div(left, right) => numeric(fields, left, right)
+    case ColumnExpr.Div(left, right) => arithmetic(fields, left, right, DecimalRules.divKind)
     case ColumnExpr.Lit(value) =>
       if listed(value) then None else Some(value.kind)
     case ColumnExpr.Compare(_, left, right) =>
@@ -225,17 +226,6 @@ object ColumnExpr:
       field(fields, ordinal) match
         case Some(column) => Arm.Value(column.kind)
         case None => Arm.Missing
-
-  private def numeric(
-      fields: Vector[ColumnField],
-      left: Int,
-      right: Int,
-  ): Option[ColumnKind] =
-    for
-      leftField <- field(fields, left)
-      rightField <- field(fields, right)
-      kind <- wider(leftField.kind, rightField.kind)
-    yield kind
 
   private def bools(fields: Vector[ColumnField], left: Int, right: Int): Option[ColumnKind] =
     for

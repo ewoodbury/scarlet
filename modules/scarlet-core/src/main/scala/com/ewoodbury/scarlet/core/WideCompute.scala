@@ -4,7 +4,8 @@ package com.ewoodbury.scarlet.core
  * Row-path evaluation of one [[ColumnExpr]].
  *
  * A null input yields a null result. Arithmetic uses [[ColumnExpr.wider]]. A decimal add,
- * subtract, or multiply stays exact. An int or a long beside a decimal is promoted, and a decimal
+ * subtract, or multiply stays exact. A decimal divide stores 18 digits at a scale from 4 through 8
+ * and rounds half away from zero. An int or a long beside a decimal is promoted, and a decimal
  * beside a float becomes a double. A searched case reads the chosen arm: a null condition yields
  * null, and the unchosen arm is not read. `substring` uses the UTF-16 units of
  * [[TextRule.length]]. A start past the end is empty, and the end is clamped. The caller has
@@ -206,7 +207,20 @@ private[scarlet] object WideCompute:
             case _ =>
               binary(kind, columns(left), columns(right), row, _ * _, _ * _, _ * _, _ * _)
         case ColumnExpr.Div(left, right) =>
-          binary(kind, columns(left), columns(right), row, divInt, divLong, divFloat, divDouble)
+          kind match
+            case ColumnKind.Decimal(_, _) =>
+              decimalCell(columns, left, right, row, DecimalRules.divide)
+            case _ =>
+              binary(
+                kind,
+                columns(left),
+                columns(right),
+                row,
+                divInt,
+                divLong,
+                divFloat,
+                divDouble,
+              )
         case ColumnExpr.Lit(value) =>
           literal(value)
         case ColumnExpr.Compare(op, left, right) =>
