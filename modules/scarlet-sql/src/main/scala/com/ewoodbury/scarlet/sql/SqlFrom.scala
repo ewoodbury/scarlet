@@ -557,6 +557,8 @@ private object SqlFrom:
 
   /**
    * A qualifier that names the inner from stays inner, even when the outer query uses that name.
+   * An unqualified name that the inner schema still has stays inner when the outer copy is only a
+   * dropped join key.
    */
   private def scope(
       column: Column,
@@ -568,7 +570,16 @@ private object SqlFrom:
     qualifierOf(column) match
       case Some(name) if inFrame(inner, name) => (None, innerHit)
       case Some(name) if inFrame(outer, name) => (outerHit, None)
-      case _ => (outerHit, innerHit)
+      case _ =>
+        val name = column.getColumnName
+        (inSchema(outer, name), inSchema(inner, name)) match
+          case (false, true) => (None, innerHit)
+          case (true, false) => (outerHit, None)
+          case _ => (outerHit, innerHit)
+
+  private def inSchema(frame: SqlConvert.Frame, name: String): Boolean =
+    name != null &&
+      SqlConvert.schema(frame).exists(field => field.name.equalsIgnoreCase(name))
 
   private def qualifierOf(column: Column): Option[String] =
     val table = column.getTable
