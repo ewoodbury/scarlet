@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.{ColumnCompare, ColumnField, WideColumns, WideRow}
+import com.ewoodbury.scarlet.core.*
 
 /**
  * Lowers a wide-row filter or project when the child is already a wide scan, filter, or project
@@ -96,21 +96,27 @@ private[execution] object WideLowering:
 
   def group(
       source: com.ewoodbury.scarlet.core.Plan[WideRow],
-      key: Int,
-      measure: Int,
-      key2: Option[Int],
-      distinct: Option[Int],
-      textMin: Option[Int],
-      sum2: Option[Int],
+      keys: Vector[Int],
+      measures: Vector[Measure],
       lowerChild: com.ewoodbury.scarlet.core.Plan[_] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
     lowerChild(source).flatMap { child =>
       fieldsOf(child) match
-        case Some(fields)
-            if com.ewoodbury.scarlet.core.WideAggregate
-              .output(fields, key, measure, key2, distinct, textMin, sum2)
-              .isDefined =>
-          Some(PhysicalOp.WideGroup(child, key, measure, key2, distinct, textMin, sum2))
+        case Some(fields) if GroupShape.output(fields, keys, measures).isDefined =>
+          GroupShape.classic(keys, measures) match
+            case Some(shape) =>
+              Some(
+                PhysicalOp.WideGroup(
+                  child,
+                  shape.key,
+                  shape.measure,
+                  shape.key2,
+                  shape.distinct,
+                  shape.textMin,
+                  shape.sum2,
+                ),
+              )
+            case None => Some(PhysicalOp.WideGroupList(child, keys, measures))
         case Some(_) =>
           LoweringTrace.note("WideGroupOp", child.kind, "WideLowering")
           None
@@ -205,6 +211,8 @@ private[execution] object WideLowering:
         com.ewoodbury.scarlet.core.WideAggregate
           .output(fields, key, measure, key2, distinct, textMin, sum2)
       }
+    case PhysicalOp.WideGroupList(child, keys, measures) =>
+      fieldsOf(child).flatMap(fields => GroupShape.output(fields, keys, measures))
     case PhysicalOp.WideSort(child, _, _, _) => fieldsOf(child)
     case PhysicalOp.WideLimit(child, _) => fieldsOf(child)
     case _ =>

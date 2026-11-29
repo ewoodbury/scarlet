@@ -95,8 +95,8 @@ private[execution] trait ColumnarPlannerNodes:
       WideLowering.join(left, right, leftKey, rightKey, broadcast, lowerChild)
     case Plan.WideLeftJoinOp(left, right, leftKey, rightKey, broadcast) =>
       WideLowering.leftJoin(left, right, leftKey, rightKey, broadcast, lowerChild)
-    case Plan.WideGroupOp(source, key, measure, key2, distinct, textMin, sum2) =>
-      WideLowering.group(source, key, measure, key2, distinct, textMin, sum2, lowerChild)
+    case Plan.WideGroupOp(source, keys, measures) =>
+      WideLowering.group(source, keys, measures, lowerChild)
     case Plan.WideSortOp(source, ordinal, descending, second) =>
       WideLowering.sort(source, ordinal, descending, second, lowerChild)
     case Plan.WideLimitOp(source, count) =>
@@ -353,7 +353,7 @@ private[execution] trait ColumnarPlannerNodes:
     case PhysicalOp.WideCompute(child, _, _) => infoOf(child)
     case _: PhysicalOp.WideHashJoin | _: PhysicalOp.WideBroadcastJoin |
         _: PhysicalOp.WideHashLeftJoin | _: PhysicalOp.WideBroadcastLeftJoin |
-        _: PhysicalOp.WideGroup =>
+        _: PhysicalOp.WideGroup | _: PhysicalOp.WideGroupList =>
       hashed(PhysicalOp.Kind.Columns)
     case _: PhysicalOp.WideSort | _: PhysicalOp.WideLimit =>
       narrow(Distribution.Unknown(1), layoutOf(PhysicalOp.Kind.Columns))

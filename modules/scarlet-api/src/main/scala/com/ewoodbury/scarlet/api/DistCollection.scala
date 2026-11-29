@@ -147,7 +147,17 @@ final case class DistCollection[A](plan: Plan[A]):
    * lists.
    */
   def groupColumns(key: Int, measure: Int)(using ev: A =:= WideRow): DistCollection[WideRow] =
-    DistCollection(Plan.WideGroupOp(widePlan, key, measure, None))
+    DistCollection(GroupPlan.one(widePlan, key, measure))
+
+  /**
+   * Groups by each key and emits count, then one column per measure, in list order. A shape the
+   * existing kernels already run stays on those kernels. A null key is dropped. First-seen key
+   * order is the order of a shape those kernels do not run.
+   */
+  def groupColumns(keys: Vector[Int], measures: Vector[Measure])(using
+      ev: A =:= WideRow,
+  ): DistCollection[WideRow] =
+    DistCollection(GroupPlan.listed(widePlan, keys, measures))
 
   /**
    * Groups by two columns, each an int, a long, or a string. A numeric measure emits count, sum,
@@ -158,8 +168,7 @@ final case class DistCollection[A](plan: Plan[A]):
   def groupColumns(key: Int, key2: Int, measure: Int)(using
       ev: A =:= WideRow,
   ): DistCollection[WideRow] =
-    require(key != key2, "group keys must be different columns")
-    DistCollection(Plan.WideGroupOp(widePlan, key, measure, Some(key2)))
+    DistCollection(GroupPlan.two(widePlan, key, key2, measure))
 
   /**
    * Exact distinct count of one int, long, or string column. Nulls are skipped. An empty string
@@ -184,8 +193,7 @@ final case class DistCollection[A](plan: Plan[A]):
   def groupDistinct(key: Int, measure: Int, distinct: Int)(using
       ev: A =:= WideRow,
   ): DistCollection[WideRow] =
-    acceptDistinct(key, measure, None, distinct)
-    DistCollection(Plan.WideGroupOp(widePlan, key, measure, None, Some(distinct)))
+    DistCollection(GroupPlan.distinct(widePlan, key, None, measure, distinct))
 
   /**
    * Groups by two columns and appends one exact distinct count. The measure and the null rules
@@ -194,81 +202,25 @@ final case class DistCollection[A](plan: Plan[A]):
   def groupDistinct(key: Int, key2: Int, measure: Int, distinct: Int)(using
       ev: A =:= WideRow,
   ): DistCollection[WideRow] =
-    require(key != key2, "group keys must be different columns")
-    acceptDistinct(key, measure, Some(key2), distinct)
-    DistCollection(Plan.WideGroupOp(widePlan, key, measure, Some(key2), Some(distinct)))
+    DistCollection(GroupPlan.distinct(widePlan, key, Some(key2), measure, distinct))
 
   /** Appends the min of one other string. Count, min, and max stay. A null string is skipped. */
   def groupStringMin(key: Int, measure: Int, textMin: Int)(using
       ev: A =:= WideRow,
   ): DistCollection[WideRow] =
-    acceptStringMin(key, measure, textMin, None)
-    DistCollection(Plan.WideGroupOp(widePlan, key, measure, None, None, Some(textMin)))
+    DistCollection(GroupPlan.stringMin(widePlan, key, measure, textMin, None))
 
   /** [[groupStringMin]] with an exact distinct count appended after the second min. */
   def groupStringMin(key: Int, measure: Int, textMin: Int, distinct: Int)(using
       ev: A =:= WideRow,
   ): DistCollection[WideRow] =
-    acceptDistinct(key, measure, None, distinct)
-    acceptStringMin(key, measure, textMin, Some(distinct))
-    DistCollection(
-      Plan.WideGroupOp(widePlan, key, measure, None, Some(distinct), Some(textMin)),
-    )
+    DistCollection(GroupPlan.stringMin(widePlan, key, measure, textMin, Some(distinct)))
 
   /** Appends the sum of one other int or long. An average is that sum divided by the count. */
   def groupSum(key: Int, measure: Int, sum2: Int, distinct: Int)(using
       ev: A =:= WideRow,
   ): DistCollection[WideRow] =
-    require(sum2 != measure, "a second sum needs another column")
-    acceptDistinct(key, measure, None, distinct)
-    DistCollection(
-      Plan.WideGroupOp(widePlan, key, measure, None, Some(distinct), None, Some(sum2)),
-    )
-
-  private def acceptStringMin(key: Int, measure: Int, textMin: Int, distinct: Option[Int])(using
-      ev: A =:= WideRow,
-  ): Unit =
-    require(textMin != measure, "a second string min needs another column")
-    WideFields.known(widePlan).foreach { fields =>
-      if (WideAggregate.output(fields, key, measure, None, distinct, Some(textMin)).isEmpty) then
-        refuseStringMin(fields, key, measure, textMin)
-    }
-
-  private def refuseStringMin(
-      fields: Vector[ColumnField],
-      key: Int,
-      measure: Int,
-      textMin: Int,
-  ): Unit =
-    if (!stringColumn(fields, measure)) then
-      throw new IllegalArgumentException("a second string min needs a string measure")
-    else if (!stringColumn(fields, textMin)) then
-      throw new IllegalArgumentException("a second string min needs a string column")
-    else
-      throw new IllegalArgumentException(
-        s"columns $key and $textMin of ${fields.map(_.kind)} do not group",
-      )
-
-  private def stringColumn(fields: Vector[ColumnField], ordinal: Int): Boolean =
-    fields.lift(ordinal).exists(field => field.kind == ColumnKind.Utf8)
-
-  private def acceptDistinct(key: Int, measure: Int, key2: Option[Int], distinct: Int)(using
-      ev: A =:= WideRow,
-  ): Unit =
-    WideFields.known(widePlan).foreach { fields =>
-      if (WideAggregate.output(fields, key, measure, key2, Some(distinct)).isEmpty) then
-        fields.lift(distinct).map(_.kind) match
-          case Some(other) if !distinctKind(other) =>
-            throw new IllegalArgumentException(s"distinct of $other is not supported")
-          case _ =>
-            throw new IllegalArgumentException(
-              s"column $distinct of ${fields.map(_.kind)} is not a distinct count",
-            )
-    }
-
-  private def distinctKind(kind: ColumnKind): Boolean = kind match
-    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 => true
-    case _ => false
+    DistCollection(GroupPlan.sum(widePlan, key, measure, sum2, distinct))
 
   /** Sorts by one int, long, or string, then an optional second of those kinds. */
   def sortColumn(ordinal: Int, descending: Boolean, second: Option[Int] = None)(using

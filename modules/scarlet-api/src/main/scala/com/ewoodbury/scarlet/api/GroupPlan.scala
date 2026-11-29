@@ -1,0 +1,128 @@
+package com.ewoodbury.scarlet.api
+
+import com.ewoodbury.scarlet.core.*
+
+/**
+ * Builds a [[Plan.WideGroupOp]] from the key list and the measure list.
+ *
+ * The one-column and two-column helpers encode the bundle those kernels already emit, so existing
+ * plans keep their columns. The list form is what a new shape uses.
+ */
+private[api] object GroupPlan:
+
+  def one(plan: Plan[WideRow], key: Int, measure: Int): Plan[WideRow] =
+    Plan.WideGroupOp(plan, Vector(key), bundle(measure))
+
+  def two(plan: Plan[WideRow], key: Int, key2: Int, measure: Int): Plan[WideRow] =
+    require(key != key2, "group keys must be different columns")
+    Plan.WideGroupOp(plan, Vector(key, key2), bundle(measure))
+
+  def distinct(
+      plan: Plan[WideRow],
+      key: Int,
+      key2: Option[Int],
+      measure: Int,
+      column: Int,
+  ): Plan[WideRow] =
+    key2.foreach { second =>
+      require(key != second, "group keys must be different columns")
+    }
+    acceptDistinct(plan, key, measure, key2, column)
+    val keys = key2.fold(Vector(key))(second => Vector(key, second))
+    Plan.WideGroupOp(plan, keys, bundle(measure) :+ Measure.Distinct(column))
+
+  def stringMin(
+      plan: Plan[WideRow],
+      key: Int,
+      measure: Int,
+      textMin: Int,
+      distinct: Option[Int],
+  ): Plan[WideRow] =
+    distinct.foreach(column => acceptDistinct(plan, key, measure, None, column))
+    acceptStringMin(plan, key, measure, textMin, distinct)
+    val measures = Vector(Measure.Min(measure), Measure.Max(measure), Measure.Min(textMin))
+    Plan.WideGroupOp(
+      plan,
+      Vector(key),
+      distinct.fold(measures)(column => measures :+ Measure.Distinct(column)),
+    )
+
+  def sum(plan: Plan[WideRow], key: Int, measure: Int, sum2: Int, distinct: Int): Plan[WideRow] =
+    require(sum2 != measure, "a second sum needs another column")
+    acceptDistinct(plan, key, measure, None, distinct)
+    Plan.WideGroupOp(
+      plan,
+      Vector(key),
+      Vector(
+        Measure.Sum(measure),
+        Measure.Min(measure),
+        Measure.Max(measure),
+        Measure.Sum(sum2),
+        Measure.Distinct(distinct),
+      ),
+    )
+
+  def listed(plan: Plan[WideRow], keys: Vector[Int], measures: Vector[Measure]): Plan[WideRow] =
+    if keys.distinct.size != keys.size then
+      throw new IllegalArgumentException("group keys must be different columns")
+    WideFields.known(plan).foreach { fields =>
+      if GroupShape.output(fields, keys, measures).isEmpty then
+        throw new IllegalArgumentException(s"columns $keys of ${fields.map(_.kind)} do not group")
+    }
+    Plan.WideGroupOp(plan, keys, measures)
+
+  private def bundle(measure: Int): Vector[Measure] =
+    Vector(Measure.Sum(measure), Measure.Min(measure), Measure.Max(measure))
+
+  private def acceptStringMin(
+      plan: Plan[WideRow],
+      key: Int,
+      measure: Int,
+      textMin: Int,
+      distinct: Option[Int],
+  ): Unit =
+    require(textMin != measure, "a second string min needs another column")
+    WideFields.known(plan).foreach { fields =>
+      if WideAggregate.output(fields, key, measure, None, distinct, Some(textMin)).isEmpty then
+        refuseStringMin(fields, key, measure, textMin)
+    }
+
+  private def refuseStringMin(
+      fields: Vector[ColumnField],
+      key: Int,
+      measure: Int,
+      textMin: Int,
+  ): Unit =
+    if !stringColumn(fields, measure) then
+      throw new IllegalArgumentException("a second string min needs a string measure")
+    else if !stringColumn(fields, textMin) then
+      throw new IllegalArgumentException("a second string min needs a string column")
+    else
+      throw new IllegalArgumentException(
+        s"columns $key and $textMin of ${fields.map(_.kind)} do not group",
+      )
+
+  private def stringColumn(fields: Vector[ColumnField], ordinal: Int): Boolean =
+    fields.lift(ordinal).exists(field => field.kind == ColumnKind.Utf8)
+
+  private def acceptDistinct(
+      plan: Plan[WideRow],
+      key: Int,
+      measure: Int,
+      key2: Option[Int],
+      distinct: Int,
+  ): Unit =
+    WideFields.known(plan).foreach { fields =>
+      if WideAggregate.output(fields, key, measure, key2, Some(distinct)).isEmpty then
+        fields.lift(distinct).map(_.kind) match
+          case Some(other) if !distinctKind(other) =>
+            throw new IllegalArgumentException(s"distinct of $other is not supported")
+          case _ =>
+            throw new IllegalArgumentException(
+              s"column $distinct of ${fields.map(_.kind)} is not a distinct count",
+            )
+    }
+
+  private def distinctKind(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 => true
+    case _ => false

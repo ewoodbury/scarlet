@@ -67,6 +67,8 @@ private[execution] object WideRun:
       Seq(joinLeft(left, right, leftKey, rightKey, broadcast = true))
     case PhysicalOp.WideGroup(child, key, measure, key2, distinct, textMin, sum2) =>
       Seq(group(child, key, measure, key2, distinct, textMin, sum2))
+    case PhysicalOp.WideGroupList(child, keys, measures) =>
+      Seq(groupList(child, keys, measures))
     case PhysicalOp.WideSort(child, ordinal, descending, second) =>
       Seq(sorted(child, ordinal, descending, second))
     case PhysicalOp.WideLimit(child, count) =>
@@ -129,6 +131,22 @@ private[execution] object WideRun:
       )
     val (outFields, batch) =
       WideGroup.aggregate(tables.map(_.batch), fields, key, measure, key2, distinct, textMin, sum2)
+    Table(outFields, batch)
+
+  private def groupList(
+      child: PhysicalOp,
+      keys: Vector[Int],
+      measures: Vector[com.ewoodbury.scarlet.core.Measure],
+  ): Table =
+    val tables = run(child)
+    val fields = tables.headOption
+      .map(_.fields)
+      .orElse(WideLowering.fieldsOf(child))
+      .getOrElse(
+        throw new IllegalStateException(s"wide group child ${child.shape} has no schema"),
+      )
+    val (outFields, batch) =
+      WideGroupList.aggregate(tables.map(_.batch), fields, keys, measures)
     Table(outFields, batch)
 
   private def sorted(
