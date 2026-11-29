@@ -982,7 +982,7 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   "between" should "name the node" in {
     val thrown = the[IllegalArgumentException] thrownBy {
       val _ = Sql.run(
-        "select count(*) from hits where AdvEngineID between 1 and 3",
+        "select count(*) from hits where 1 between AdvEngineID and 3",
         Map("hits" -> ClickBenchSlice.scan()),
       )
     }
