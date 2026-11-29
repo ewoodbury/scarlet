@@ -8,8 +8,9 @@ import com.ewoodbury.scarlet.core.*
  *
  * A null number orders as zero and the row stays. A null double orders as zero and the row stays.
  * A null string orders as empty and the row stays. The last key keeps input order, and a
- * descending key does not reverse that order. A second key may descend. String order is
- * [[TextRule.compare]]. Each result is one partition.
+ * descending key does not reverse that order. A second key may descend. Three or more keys compare
+ * in order and keep that same tie. String order is [[TextRule.compare]]. Each result is one
+ * partition.
  */
 private[execution] object WideOrderRows:
 
@@ -28,6 +29,9 @@ private[execution] object WideOrderRows:
             orderedPair(rows, ordinal, descending, kind, second, secondDescending, secondKind),
           ),
         )
+      case other if other.size > 2 =>
+        val kinds = other.map((ordinal, _) => kindAt(fields, ordinal))
+        Seq(Partition(orderedKeys(rows, other, kinds)))
       case other =>
         throw new IllegalArgumentException(s"sort of ${other.size} keys is not supported")
 
@@ -115,6 +119,36 @@ private[execution] object WideOrderRows:
           if next != 0 then next < 0 else leftAt < rightAt
       }
       .map((row, _) => row)
+
+  /** Later keys apply while earlier keys tie. Input order is the last key. */
+  private def orderedKeys(
+      rows: Vector[WideRow],
+      keys: Vector[(Int, Boolean)],
+      kinds: Vector[ColumnKind],
+  ): Vector[WideRow] =
+    rows.zipWithIndex
+      .sortWith { case ((left, leftAt), (right, rightAt)) =>
+        val compared = keys.zip(kinds).foldLeft(0) { (state, key) =>
+          if state != 0 then state
+          else
+            val ((ordinal, descending), kind) = key
+            keyOrder(left, right, ordinal, descending, kind)
+        }
+        if compared != 0 then compared < 0 else leftAt < rightAt
+      }
+      .map((row, _) => row)
+
+  private def keyOrder(
+      left: WideRow,
+      right: WideRow,
+      ordinal: Int,
+      descending: Boolean,
+      kind: ColumnKind,
+  ): Int = kind match
+    case ColumnKind.Float64 =>
+      val compared = java.lang.Double.compare(doubleKey(left, ordinal), doubleKey(right, ordinal))
+      if descending then -compared else compared
+    case _ => cellOrder(left, right, ordinal, descending, kind)
 
   private def cellOrder(
       left: WideRow,
