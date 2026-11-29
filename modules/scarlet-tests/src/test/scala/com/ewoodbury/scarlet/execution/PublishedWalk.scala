@@ -265,13 +265,11 @@ object PublishedWalk:
     ),
     ordered(
       "c18",
-      "TestSqlConvert minute. One key. The published three keys stay out.",
-      """select extract(minute from EventTime) as m, count(*) from hits
-        |group by extract(minute from EventTime) order by m""".stripMargin,
-    )(
-      one("hits", longs("EventTime", 0L, 60L, 60L)),
-      Vector(line(Cell.Int32(0), Cell.Int64(1L)), line(Cell.Int32(1), Cell.Int64(2L))),
-    ),
+      "UserID, minute of EventTime, and SearchPhrase, then count. Order by the count, limit 10. The group list repeats the extract. The old minute groups were 0 count 1 and 1 count 2.",
+      """select UserID, extract(minute from EventTime) as m, SearchPhrase, count(*) from hits
+        |group by UserID, extract(minute from EventTime), SearchPhrase
+        |order by count(*) desc limit 10""".stripMargin,
+    )(PublishedWalkFold.minuteTables(), PublishedWalkFold.minuteFold()),
     ordered(
       "c19",
       "TestSqlConvert query 19. UserID 7 stands in for the published literal.",
@@ -560,26 +558,12 @@ object PublishedWalk:
     ),
     ordered(
       "c38",
-      "Title counts in July, limit 10 offset 1. The published offset is larger. Same three stand-ins.",
+      "Title counts in July, limit 10 offset 1. The published offset is 1000. CounterID is 62 when index % 8 is 1, DontCountHits is 0 on an odd index, and IsRefresh is 0 unless index % 4 is 0.",
       """select Title, count(*) as c from hits
         |where EventDate >= '2013-07-01' and EventDate <= '2013-07-31'
-        |and AdvEngineID = 1 and RegionID >= 0 and ResolutionWidth >= 800
+        |and CounterID = 62 and DontCountHits = 0 and IsRefresh = 0
         |group by Title order by c desc limit 10 offset 1""".stripMargin,
-    )(
-      {
-        val july = day("2013-07-01")
-        val june = day("2013-06-01")
-        one(
-          "hits",
-          strings("Title", "a", "a", "b", "c"),
-          ints("EventDate", july, july, july, june),
-          ints("AdvEngineID", 1, 1, 1, 1),
-          ints("RegionID", 0, 0, 0, 0),
-          ints("ResolutionWidth", 800, 800, 800, 800),
-        )
-      },
-      Vector(line(Cell.Utf8("b"), Cell.Int64(1L))),
-    ),
+    )(PublishedWalkFold.titleTables(), PublishedWalkFold.titleFold()),
     ordered(
       "c39",
       "TestSqlCase query 39. One case arm, including a null condition. Five keys stay out.",
@@ -624,28 +608,13 @@ object PublishedWalk:
     ),
     ordered(
       "c41",
-      "WindowClientWidth and WindowClientHeight. AdvEngineID, RegionID, and ResolutionWidth stand in. Offset is 1.",
+      "WindowClientWidth and WindowClientHeight. Offset is 1. The published offset is 10000. Same CounterID, DontCountHits, and IsRefresh rules as c38.",
       """select WindowClientWidth, WindowClientHeight, count(*) as c from hits
         |where EventDate >= '2013-07-01' and EventDate <= '2013-07-31'
-        |and AdvEngineID = 1 and RegionID >= 0 and ResolutionWidth >= 800
+        |and CounterID = 62 and DontCountHits = 0 and IsRefresh = 0
         |group by WindowClientWidth, WindowClientHeight
         |order by c desc limit 10 offset 1""".stripMargin,
-    )(
-      {
-        val july = day("2013-07-01")
-        val june = day("2013-06-01")
-        one(
-          "hits",
-          ints("WindowClientWidth", 1, 1, 2, 9),
-          ints("WindowClientHeight", 3, 3, 4, 9),
-          ints("EventDate", july, july, july, june),
-          ints("AdvEngineID", 1, 1, 1, 1),
-          ints("RegionID", 0, 0, 0, 0),
-          ints("ResolutionWidth", 800, 800, 800, 800),
-        )
-      },
-      Vector(line(Cell.Int32(2), Cell.Int32(4), Cell.Int64(1L))),
-    ),
+    )(PublishedWalkFold.windowTables(), PublishedWalkFold.windowFold()),
     ordered(
       "c42",
       "TestSqlPins query 42. date_trunc minute. Offset is 1. The pin skips 5. The published offset is 1000. CounterID 62, IsRefresh 0, and DontCountHits 0.",
@@ -681,23 +650,24 @@ object PublishedWalk:
   private def tpch: Vector[Entry] = Vector(
     ordered(
       "t1",
-      "TpchSlice query 1. One group column, returnflag. The published query also groups by linestatus.",
-      """select returnflag, count(*), sum(quantity) from lineitem
+      "TpchSlice query 1. returnflag and linestatus, and avg(quantity). The extended price, discount, and tax sums stay out. The old rows were A count 2 sum 8, and R count 1 sum 1.",
+      """select returnflag, linestatus, count(*), sum(quantity), avg(quantity) from lineitem
         |where shipdate <= date '1998-12-01' - interval '90' day
-        |group by returnflag order by returnflag""".stripMargin,
+        |group by returnflag, linestatus order by returnflag, linestatus""".stripMargin,
     )(
       {
         val cutoff = DateRule.minusDays(day("1998-12-01"), 90)
         one(
           "lineitem",
           strings("returnflag", "A", "A", "R", "A"),
+          strings("linestatus", "F", "F", "O", "F"),
           ints("quantity", 3, 5, 1, 9),
           ints("shipdate", cutoff, cutoff - 1, cutoff, cutoff + 1),
         )
       },
       Vector(
-        line(Cell.Utf8("A"), Cell.Int64(2L), Cell.Int64(8L)),
-        line(Cell.Utf8("R"), Cell.Int64(1L), Cell.Int64(1L)),
+        line(Cell.Utf8("A"), Cell.Utf8("F"), Cell.Int64(2L), Cell.Int64(8L), Cell.Float64(4.0)),
+        line(Cell.Utf8("R"), Cell.Utf8("O"), Cell.Int64(1L), Cell.Int64(1L), Cell.Float64(1.0)),
       ),
     ),
     value(
@@ -714,27 +684,52 @@ object PublishedWalk:
     ),
     ordered(
       "t3",
-      "TpchSlice query 3. Customer, orders, and lineitem. One group column. Three published keys stay out.",
-      """select orders.orderkey, count(*), sum(lineitem.price) from customer
+      "TpchSlice query 3. orderkey, orderdate, and shippriority. shipdate is after 1995-03-15. sum of price * (1 - discount), ordered by that sum. Limit 10 stays out. The old row was orderkey 10, count 1, sum 5.",
+      """select orders.orderkey, orders.orderdate, orders.shippriority, count(*),
+        |sum(lineitem.price * (1 - lineitem.discount)) from customer
         |join orders on customer.custkey = orders.custkey
         |join lineitem on orders.orderkey = lineitem.orderkey
         |where customer.segment = 'BUILDING' and orders.orderdate < date '1995-03-15'
-        |group by orders.orderkey order by orders.orderkey""".stripMargin,
+        |and lineitem.shipdate > date '1995-03-15'
+        |group by orders.orderkey, orders.orderdate, orders.shippriority
+        |order by sum(lineitem.price * (1 - lineitem.discount)) desc""".stripMargin,
     )(
       {
         val before = day("1995-03-14")
         val boundary = day("1995-03-15")
+        val after = day("1995-03-16")
         Map(
           "customer" -> scan(ints("custkey", 1, 2), strings("segment", "BUILDING", "AUTO")),
           "orders" -> scan(
-            ints("orderkey", 10, 11, 12),
-            ints("custkey", 1, 1, 2),
-            ints("orderdate", before, boundary, before),
+            ints("orderkey", 10, 11, 12, 13),
+            ints("custkey", 1, 1, 2, 1),
+            ints("orderdate", before, boundary, before, before),
+            ints("shippriority", 0, 0, 1, 1),
           ),
-          "lineitem" -> scan(ints("orderkey", 10, 11, 12), ints("price", 5, 9, 7)),
+          "lineitem" -> scan(
+            ints("orderkey", 10, 10, 11, 12, 13, 13),
+            ints("price", 5, 7, 9, 8, 4, 6),
+            longs("discount", 0L, 0L, 0L, 0L, 1L, 0L),
+            ints("shipdate", after, boundary, after, after, after, after),
+          ),
         )
       },
-      Vector(line(Cell.Int32(10), Cell.Int64(1L), Cell.Int64(5L))),
+      Vector(
+        line(
+          Cell.Int32(13),
+          Cell.Int32(day("1995-03-14")),
+          Cell.Int32(1),
+          Cell.Int64(2L),
+          Cell.Int64(6L),
+        ),
+        line(
+          Cell.Int32(10),
+          Cell.Int32(day("1995-03-14")),
+          Cell.Int32(0),
+          Cell.Int64(1L),
+          Cell.Int64(5L),
+        ),
+      ),
     ),
     ordered(
       "t4",
@@ -1095,26 +1090,29 @@ object PublishedWalk:
     case _: Attempt.Block => true
     case _ => false
 
-  private def one(name: String, columns: WideInput*): Map[String, DistCollection[WideRow]] =
+  private[execution] def one(
+      name: String,
+      columns: WideInput*,
+  ): Map[String, DistCollection[WideRow]] =
     Map(name -> scan(columns*))
 
   private def scan(columns: WideInput*): DistCollection[WideRow] =
     DistCollection.ofColumns(columns.toVector, parts)
 
-  private def ints(name: String, values: Int*): WideInput =
+  private[execution] def ints(name: String, values: Int*): WideInput =
     WideInput.ints(name, values.toArray)
 
-  private def longs(name: String, values: Long*): WideInput =
+  private[execution] def longs(name: String, values: Long*): WideInput =
     WideInput.longs(name, values.toArray)
 
-  private def strings(name: String, values: String*): WideInput =
+  private[execution] def strings(name: String, values: String*): WideInput =
     WideInput.strings(name, values.toArray)
 
   private def optionalInts(name: String, values: Array[Int], present: Array[Boolean]): WideInput =
     WideInput.nullableInts(name, values, present)
 
-  private def line(cells: Cell*): Vector[Cell] = cells.toVector
+  private[execution] def line(cells: Cell*): Vector[Cell] = cells.toVector
 
-  private def day(text: String): Int = DateRule.parseDay(text) match
+  private[execution] def day(text: String): Int = DateRule.parseDay(text) match
     case Some(value) => value
     case None => throw new IllegalArgumentException(text)
