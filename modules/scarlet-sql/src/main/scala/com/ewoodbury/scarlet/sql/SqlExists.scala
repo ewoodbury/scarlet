@@ -1,0 +1,169 @@
+package com.ewoodbury.scarlet.sql
+
+import net.sf.jsqlparser.expression.Expression
+import net.sf.jsqlparser.expression.operators.relational.NotEqualsTo
+import net.sf.jsqlparser.schema.Column
+
+import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.core.*
+
+/**
+ * Exists with one equi-join key and one outer inequality.
+ *
+ * Nulls are skipped by distinct and min, so a null inner value does not satisfy `<>`. More than
+ * one distinct value matches every present outer value. One distinct value matches only when it
+ * differs. The group has one row per key, so a repeated inner match does not multiply the outer
+ * row. Not exists keeps every other outer row, including a null outer value.
+ */
+private object SqlExists:
+
+  private val oneName: String = "scarletExistsOne"
+  private val manyName: String = "scarletExistsMany"
+  private val singleName: String = "scarletExistsSingle"
+  private val diffName: String = "scarletExistsDiff"
+  private val otherName: String = "scarletExistsOther"
+  private val hitName: String = "scarletExistsHit"
+  private val markName: String = "scarletExistsMark"
+
+  def split(
+      where: Expression,
+      frame: SqlConvert.Frame,
+      inner: SqlConvert.Frame,
+  ): (Vector[(Int, Int)], Vector[Expression], Option[(Int, Int)]) =
+    SqlFrom
+      .conjuncts(where)
+      .foldLeft(
+        (Vector.empty[(Int, Int)], Vector.empty[Expression], Option.empty[(Int, Int)]),
+      ) { case ((found, rest, extra), part) =>
+        SqlFrom.equiLink(part, frame, inner) match
+          case Some(pair) => (found :+ pair, rest, extra)
+          case None =>
+            sides(part, frame, inner) match
+              case Some(pair) =>
+                extra match
+                  case Some(_) =>
+                    throw new IllegalArgumentException("exists needs one outer column")
+                  case None => (found, rest, Some(pair))
+              case None =>
+                if SqlFrom.mentionsOuter(part, frame) then
+                  throw new IllegalArgumentException("exists needs one outer column")
+                else (found, rest :+ part, extra)
+      }
+
+  def keep(
+      frame: SqlConvert.Frame,
+      filtered: SqlConvert.Frame,
+      outerKey: Int,
+      innerKey: Int,
+      outerValue: Int,
+      innerValue: Int,
+      reject: Boolean,
+  ): SqlConvert.Frame =
+    val outerKind = SqlConvert.kindAt(frame, outerValue)
+    val innerKind = SqlConvert.kindAt(filtered, innerValue)
+    if !sameKind(outerKind, innerKind) then
+      throw new IllegalArgumentException(
+        "exists inequality needs the same int, long, or string kind",
+      )
+    val grouped = filtered.rows.groupColumns(
+      Vector(innerKey),
+      Vector(Measure.Distinct(innerValue), Measure.Min(innerValue)),
+    )
+    val joined =
+      if reject then frame.rows.leftJoinColumns(grouped, outerKey, 0)
+      else frame.rows.joinColumns(grouped, outerKey, 0)
+    val width = SqlConvert.schema(frame).size
+    val decided = decide(joined, width, outerValue)
+    val hitAt = width + 8
+    val kept =
+      if reject then absent(decided, hitAt, width + 3)
+      else decided.filterColumn(hitAt, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
+    frame.copy(rows = restore(kept, frame))
+
+  /** Outer ordinal, then inner ordinal, for one `<>` across the exists boundary. */
+  private def sides(
+      expr: Expression,
+      outer: SqlConvert.Frame,
+      inner: SqlConvert.Frame,
+  ): Option[(Int, Int)] =
+    SqlConvert.unwrap(expr) match
+      case ne: NotEqualsTo =>
+        (SqlConvert.unwrap(ne.getLeftExpression), SqlConvert.unwrap(ne.getRightExpression)) match
+          case (left: Column, right: Column) => pair(left, right, outer, inner)
+          case _ => None
+      case _ => None
+
+  private def pair(
+      left: Column,
+      right: Column,
+      outer: SqlConvert.Frame,
+      inner: SqlConvert.Frame,
+  ): Option[(Int, Int)] =
+    val leftOuter = SqlFrom.owned(outer, left)
+    val rightOuter = SqlFrom.owned(outer, right)
+    val leftInner = SqlFrom.owned(inner, left)
+    val rightInner = SqlFrom.owned(inner, right)
+    (leftOuter, rightInner, rightOuter, leftInner) match
+      case (Some(outerCol), Some(innerCol), None, None) => Some((outerCol, innerCol))
+      case (None, None, Some(outerCol), Some(innerCol)) => Some((outerCol, innerCol))
+      case _ =>
+        val shared = (leftOuter.isDefined && leftInner.isDefined) ||
+          (rightOuter.isDefined && rightInner.isDefined)
+        if shared then
+          val name = Option(left.getColumnName).getOrElse(right.getColumnName)
+          throw new IllegalArgumentException(s"column $name is on both sides of the exists")
+        else None
+
+  private def sameKind(left: ColumnKind, right: ColumnKind): Boolean = (left, right) match
+    case (ColumnKind.Int32, ColumnKind.Int32) => true
+    case (ColumnKind.Int64, ColumnKind.Int64) => true
+    case (ColumnKind.Utf8, ColumnKind.Utf8) => true
+    case _ => false
+
+  /**
+   * Appends a bool that is true when another inner value exists. Ordinals are the outer width plus
+   * the grouped count, distinct, and min, in that order.
+   */
+  private def decide(
+      joined: DistCollection[WideRow],
+      width: Int,
+      outerValue: Int,
+  ): DistCollection[WideRow] =
+    val distinctAt = width + 1
+    val minAt = width + 2
+    val oneAt = width + 3
+    val manyAt = width + 4
+    val singleAt = width + 5
+    val diffAt = width + 6
+    val otherAt = width + 7
+    val withOne = joined.compute(ColumnExpr.Lit(ColumnLiteral.Int64(1L)), oneName)
+    val withMany = withOne.compute(ColumnExpr.Compare(CompareOp.Gt, distinctAt, oneAt), manyName)
+    val withSingle =
+      withMany.compute(ColumnExpr.Compare(CompareOp.Eq, distinctAt, oneAt), singleName)
+    val withDiff =
+      withSingle.compute(ColumnExpr.Compare(CompareOp.Ne, outerValue, minAt), diffName)
+    val withOther = withDiff.compute(ColumnExpr.And(singleAt, diffAt), otherName)
+    withOther.compute(ColumnExpr.Or(manyAt, otherAt), hitName)
+
+  /**
+   * A true hit becomes a present mark. False and null stay null, and the absence compare keeps
+   * those rows.
+   */
+  private def absent(
+      decided: DistCollection[WideRow],
+      hitAt: Int,
+      oneAt: Int,
+  ): DistCollection[WideRow] =
+    val marked = decided.compute(ColumnExpr.Case(hitAt, Some(oneAt), None), markName)
+    marked.filterColumn(hitAt + 1, ColumnCompare(CompareOp.Ne, ColumnLiteral.Bool(false)))
+
+  private def restore(
+      rows: DistCollection[WideRow],
+      frame: SqlConvert.Frame,
+  ): DistCollection[WideRow] =
+    val fields = SqlConvert.schema(frame)
+    val names = fields.map(_.name)
+    if names.distinct.size != names.size then
+      throw new IllegalArgumentException("exists inequality needs unique column names")
+    val spec = fields.zipWithIndex.map { (field, ordinal) => (ordinal, field.name) }
+    rows.projectColumns(spec)

@@ -18,7 +18,7 @@ import com.ewoodbury.scarlet.core.*
  * unmatched left row. A parenthesized FROM item runs as its own select, and its alias is the table
  * name. A conjunct that names the right side filters that side before the join, so a rejected
  * right row does not remove the left row. A left-side conjunct on an outer join names the join.
- * Not exists keeps that unmatched row.
+ * Not exists keeps that unmatched row. One extra inequality still emits each outer row once.
  */
 private object SqlFrom:
 
@@ -247,7 +247,8 @@ private object SqlFrom:
 
   /**
    * Exists keeps each outer row whose key is in the inner rows. The inner key is one group, so a
-   * repeated match does not multiply the outer row.
+   * repeated match does not multiply the outer row. One `<>` of another outer column uses the
+   * distinct inner values and still emits each outer row once.
    */
   private[sql] def existsFrame(
       exists: ExistsExpression,
@@ -283,16 +284,7 @@ private object SqlFrom:
       throw new IllegalArgumentException("exists does not aggregate")
     val where = plain.getWhere
     if where == null then throw new IllegalArgumentException("exists needs one outer column")
-    val (links, local) =
-      conjuncts(where).foldLeft((Vector.empty[(Int, Int)], Vector.empty[Expression])) {
-        case ((found, rest), part) =>
-          equiLink(part, frame, inner) match
-            case Some(pair) => (found :+ pair, rest)
-            case None =>
-              if mentionsOuter(part, frame) then
-                throw new IllegalArgumentException("exists needs one outer column")
-              else (found, rest :+ part)
-      }
+    val (links, local, extra) = SqlExists.split(where, frame, inner)
     val (outerKey, innerKey) = links match
       case Vector((outerOrdinal, innerOrdinal)) => (outerOrdinal, innerOrdinal)
       case _ => throw new IllegalArgumentException("exists needs one outer column")
@@ -303,15 +295,19 @@ private object SqlFrom:
         throw new IllegalArgumentException("a nested subquery is not supported")
       SqlPred.predicate(part, current)
     }
-    val keyName = SqlConvert.schema(inner).lift(innerKey).map(_.name).getOrElse("k")
-    val grouped = filtered.rows.groupColumns(innerKey, innerKey)
-    if reject then
-      val countName = if keyName.equalsIgnoreCase("partner") then "matched" else "partner"
-      val built = grouped.projectColumns(Vector((0, keyName), (1, countName)))
-      SqlSubquery.unmatched(frame, built, outerKey)
-    else
-      val built = grouped.projectColumns(Vector((0, keyName)))
-      frame.copy(rows = frame.rows.joinColumns(built, outerKey, 0))
+    extra match
+      case Some((outerValue, innerValue)) =>
+        SqlExists.keep(frame, filtered, outerKey, innerKey, outerValue, innerValue, reject)
+      case None =>
+        val keyName = SqlConvert.schema(inner).lift(innerKey).map(_.name).getOrElse("k")
+        val grouped = filtered.rows.groupColumns(innerKey, innerKey)
+        if reject then
+          val countName = if keyName.equalsIgnoreCase("partner") then "matched" else "partner"
+          val built = grouped.projectColumns(Vector((0, keyName), (1, countName)))
+          SqlSubquery.unmatched(frame, built, outerKey)
+        else
+          val built = grouped.projectColumns(Vector((0, keyName)))
+          frame.copy(rows = frame.rows.joinColumns(built, outerKey, 0))
 
   private[sql] def conjuncts(expr: Expression): List[Expression] = SqlConvert.unwrap(expr) match
     case and: AndExpression =>
