@@ -1,0 +1,130 @@
+package com.ewoodbury.scarlet.execution
+
+import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.support.Check
+
+/** Runs one [[PublishedWalk]] entry on both paths. The checker does not sort an ordered row. */
+private[execution] object PublishedWalkCheck:
+
+  def check(entry: PublishedWalk.Entry, saved: ScarletConf): Option[String] =
+    try
+      entry.attempt match
+        case PublishedWalk.Attempt.Block(sql, tables, operator) =>
+          refused(entry.id, sql, tables(), operator)
+        case PublishedWalk.Attempt.Value(sql, tables, expected) =>
+          sameValue(entry.id, sql, tables(), expected(), saved)
+        case PublishedWalk.Attempt.Ordered(sql, tables, expected) =>
+          sameRows(entry.id, sql, tables(), expected(), saved, bag = false)
+        case PublishedWalk.Attempt.Bag(sql, tables, expected) =>
+          sameRows(entry.id, sql, tables(), expected(), saved, bag = true)
+    catch
+      case failed: IllegalArgumentException => Some(s"${entry.id} ${failed.getMessage}")
+      case failed: RuntimeException =>
+        Some(s"${entry.id} ${failed.getClass.getSimpleName}: ${failed.getMessage}")
+
+  private def sameValue(
+      id: String,
+      sql: String,
+      tables: Map[String, DistCollection[WideRow]],
+      expected: Long,
+      saved: ScarletConf,
+  ): Option[String] =
+    val columnar = readValue(id, sql, tables, saved, columnar = true)
+    val rows = readValue(id, sql, tables, saved, columnar = false)
+    if columnar != expected then Some(s"$id columnar $columnar expected $expected")
+    else if rows != expected then Some(s"$id rows $rows expected $expected")
+    else None
+
+  private def sameRows(
+      id: String,
+      sql: String,
+      tables: Map[String, DistCollection[WideRow]],
+      expected: Vector[Vector[Cell]],
+      saved: ScarletConf,
+      bag: Boolean,
+  ): Option[String] =
+    val columnar = readRows(id, sql, tables, saved, columnar = true)
+    val rows = readRows(id, sql, tables, saved, columnar = false)
+    val columnarGap = differ(id, "columnar", columnar, expected, bag)
+    val rowGap = differ(id, "rows", rows, expected, bag)
+    (columnarGap, rowGap) match
+      case (None, None) => None
+      case _ => Some(List(columnarGap, rowGap).flatten.mkString("; "))
+
+  private def differ(
+      id: String,
+      which: String,
+      found: Vector[Vector[Cell]],
+      expected: Vector[Vector[Cell]],
+      bag: Boolean,
+  ): Option[String] =
+    val matched =
+      if bag then Check.same(counted(found), counted(expected)) else Check.same(found, expected)
+    if matched then None else Some(s"$id $which ${show(found)} expected ${show(expected)}")
+
+  private def counted(rows: Vector[Vector[Cell]]): Map[String, Int] =
+    rows.foldLeft(Map.empty[String, Int]) { (acc, row) =>
+      val key = row.map(showCell).mkString("|")
+      acc.updated(key, acc.getOrElse(key, 0) + 1)
+    }
+
+  private def readValue(
+      id: String,
+      sql: String,
+      tables: Map[String, DistCollection[WideRow]],
+      saved: ScarletConf,
+      columnar: Boolean,
+  ): Long =
+    ScarletConf.set(saved.copy(columnarExecution = columnar))
+    Sql.run(sql, tables) match
+      case SqlResult.Value(result, plan) =>
+        if columnar && ColumnarPlanner.lower(plan).isEmpty then
+          throw new IllegalArgumentException(s"$id did not lower")
+        result
+      case SqlResult.Rows(_) => throw new IllegalArgumentException(s"$id expected a value")
+
+  private def readRows(
+      id: String,
+      sql: String,
+      tables: Map[String, DistCollection[WideRow]],
+      saved: ScarletConf,
+      columnar: Boolean,
+  ): Vector[Vector[Cell]] =
+    ScarletConf.set(saved.copy(columnarExecution = columnar))
+    Sql.run(sql, tables) match
+      case SqlResult.Rows(found) =>
+        if columnar && ColumnarPlanner.lower(found.plan).isEmpty then
+          throw new IllegalArgumentException(s"$id did not lower")
+        found.collect().toVector.map(_.cells)
+      case SqlResult.Value(_, _) => throw new IllegalArgumentException(s"$id expected rows")
+
+  private def refused(
+      id: String,
+      sql: String,
+      tables: Map[String, DistCollection[WideRow]],
+      operator: String,
+  ): Option[String] =
+    val thrown =
+      try
+        val _ = Sql.run(sql, tables)
+        None
+      catch case failed: IllegalArgumentException => Some(failed.getMessage)
+    thrown match
+      case None => Some(s"$id ran: $sql")
+      case Some(message) if message.contains(operator) => None
+      case Some(message) => Some(s"$id expected $operator but $message")
+
+  private def show(rows: Vector[Vector[Cell]]): String =
+    rows.map(row => row.map(showCell).mkString(",")).mkString(";")
+
+  private def showCell(cell: Cell): String = cell match
+    case Cell.Int32(value) => s"i32:$value"
+    case Cell.Int64(value) => s"i64:$value"
+    case Cell.Float64(value) => s"f64:$value"
+    case Cell.Bool(value) => s"bool:$value"
+    case Cell.Utf8(value) => s"s:$value"
+    case Cell.Float32(value) => s"f32:$value"
+    case Cell.Decimal(precision, scale, value) => s"dec:$precision:$scale:$value"
+    case Cell.Null => "null"

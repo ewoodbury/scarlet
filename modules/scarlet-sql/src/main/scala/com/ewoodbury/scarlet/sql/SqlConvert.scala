@@ -25,18 +25,21 @@ import com.ewoodbury.scarlet.core.*
  * null. Any other correlated scalar names that pattern. Comparisons combine with AND, OR, and NOT.
  * Arithmetic, count, sum, min, max, avg, and an exact count of distinct values. A string compares
  * with JVM order. `LIKE` uses `%` and `_`, and it combines with AND and NOT. OR of `LIKE` names
- * the node. `length` is the UTF-16 length. `substring(column from start for length)` is that
- * slice, and any other substring form names its node. A group is one or two keys. A key is an int,
- * a long, a string, arithmetic on an int or a long, or one date literal. A measure may be one
- * arithmetic expression, `length`, or the host replace. `avg` divides the float sum by the float
- * count. `extract(minute from` an int64 epoch`)`, `extract(year from` an int32 day or an int64
- * epoch`)`, and `date_trunc('minute',` an int64 epoch`)` are computes. A date literal folds to a
- * day count, and a long compare uses midnight seconds. A month or year interval steps the first of
- * a month. A day interval subtracts. A searched case is one WHEN, a THEN, and an ELSE, and the two
- * arms are one kind. IN is a filter of literals of one kind, or one subquery key. HAVING filters
- * the group output. Order is one or two output columns, before the project, then a limit and an
- * offset. A selected date_trunc orders by that column. Anything else names its node. Joins live in
- * SqlFrom, filters in SqlPred, groups in SqlGroup, and the tail in SqlFinish.
+ * the node. A searched case may test `LIKE`. `length` is the UTF-16 length. `substring(column from
+ * start for length)` is that slice, and any other substring form names its node. A group has any
+ * number of keys. An integer in GROUP BY is the 1-based select ordinal. Aggregates with no GROUP
+ * BY are one global group. A key is an int, a long, a string, arithmetic on an int or a long, a
+ * constant the select lists, or one date literal. A measure may be one arithmetic expression,
+ * `length`, or the host replace. `count` of a column skips nulls. `avg` divides the float sum by
+ * the float count and is one row, not a long. `extract(minute from` an int64 epoch`)`,
+ * `extract(year from` an int32 day or an int64 epoch`)`, and `date_trunc('minute',` an int64
+ * epoch`)` are computes. A date literal folds to a day count, and a long compare uses midnight
+ * seconds. A month or year interval steps the first of a month. A day interval subtracts. A
+ * searched case is one WHEN, a THEN, and an ELSE, and the two arms are one kind. IN is a filter of
+ * literals of one kind, or one subquery key. HAVING filters the group output. Order is one or two
+ * output columns, before the project, then a limit and an offset. A selected date_trunc orders by
+ * that column. Anything else names its node. Joins live in SqlFrom, filters in SqlPred, groups in
+ * SqlGroup, and the tail in SqlFinish.
  */
 private object SqlConvert:
 
@@ -64,28 +67,80 @@ private object SqlConvert:
         if plain.getHaving != null then unsupported(plain.getHaving)
         select(plain, filtered)
       else
-        val (keyed, ordinals, exprs) = keys(grouped.getGroupByExpressionList, filtered)
-        if ordinals.isEmpty || ordinals.size > 2 then
-          throw new IllegalArgumentException("a group needs one or two columns")
+        val (keyed, ordinals, exprs) = keys(plain, grouped.getGroupByExpressionList, filtered)
+        if ordinals.isEmpty then throw new IllegalArgumentException("a group needs a column")
         SqlGroup.prepare(plain, ordinals, exprs, keyed)
     SqlFinish.finish(plain, prepared)
 
   private def select(plain: PlainSelect, frame: Frame): Prepared =
     val items = itemsOf(plain)
     if items.isEmpty then unsupported(plain)
-    else if items.size == 1 && aggregate(items.head).isDefined then
+    else if bareStar(items) then Prepared.Rows(frame.rows, starSpec(frame))
+    else
+      columnCount(items) match
+        case Some(expr) => Prepared.Value(countPresent(expr, frame))
+        case None => aggregates(plain, items, frame)
+
+  private def aggregates(
+      plain: PlainSelect,
+      items: List[SelectItem[?]],
+      frame: Frame,
+  ): Prepared =
+    if items.size == 1 && aggregate(items.head).isDefined then
       aggregate(items.head).get match
-        case Aggregate.Avg(_) =>
-          throw new IllegalArgumentException("avg needs a group")
+        case Aggregate.Avg(_) => global(plain, frame)
         case kind =>
           scalar(kind, frame) match
             case value: SqlResult.Value => Prepared.Value(value)
             case SqlResult.Rows(_) => unsupported(plain)
+    else if items.forall(item => aggregate(item).isDefined) then global(plain, frame)
     else if items.exists(item => aggregate(item).isDefined) then
       throw new IllegalArgumentException("several aggregates need a group")
     else
       val (built, spec) = project(items, frame)
       Prepared.Rows(built.rows, spec)
+
+  /** One global group. `avg` stays a float column on that row. */
+  private def global(plain: PlainSelect, frame: Frame): Prepared =
+    SqlGroup.prepare(plain, Nil, Nil, frame)
+
+  private def bareStar(items: List[SelectItem[?]]): Boolean = items match
+    case List(item) =>
+      unwrap(expressionOf(item)) match
+        case _: AllTableColumns => false
+        case star: AllColumns => plainStar(star)
+        case _ => false
+    case _ => false
+
+  private def plainStar(star: AllColumns): Boolean =
+    val excepted = star.getExceptColumns
+    val replaced = star.getReplaceExpressions
+    (excepted == null || excepted.isEmpty) && (replaced == null || replaced.isEmpty)
+
+  private def starSpec(frame: Frame): Vector[(Int, String)] =
+    schema(frame).zipWithIndex.map { (field, ordinal) => (ordinal, field.name) }
+
+  /** `count(column)` skips nulls. `count(*)` does not reach here. */
+  private def columnCount(items: List[SelectItem[?]]): Option[Expression] = items match
+    case List(item) =>
+      unwrap(expressionOf(item)) match
+        case function: Function if columnCountFunction(function) =>
+          arguments(function) match
+            case List(expr) => Some(expr)
+            case _ => None
+        case _ => None
+    case _ => None
+
+  private def columnCountFunction(function: Function): Boolean =
+    val name = function.getName
+    name != null && name.equalsIgnoreCase("count") && !function.isDistinct &&
+    !function.isUnique && !countStar(function)
+
+  private def countPresent(expr: Expression, frame: Frame): SqlResult.Value =
+    val (placed, ordinal) = SqlExpr.side(expr, frame)
+    val (marked, column) = placed.bind(ColumnExpr.Compare(CompareOp.Eq, ordinal, ordinal))
+    val filtered = marked.filter(column, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
+    SqlResult.Value(filtered.rows.count(), filtered.rows.plan)
 
   private def scalar(kind: Aggregate, frame: Frame): SqlResult = kind match
     case Aggregate.Avg(_) =>
@@ -208,6 +263,7 @@ private object SqlConvert:
     else parameters.asScala.toList.collect { case expression: Expression => expression }
 
   private def keys(
+      plain: PlainSelect,
       list: net.sf.jsqlparser.expression.operators.relational.ExpressionList[?],
       frame: Frame,
   ): (Frame, List[Int], List[Expression]) =
@@ -218,12 +274,33 @@ private object SqlConvert:
           case ((current, ordinals, exprs), item) =>
             item match
               case expression: Expression =>
-                val (next, ordinal) = keyOrdinal(expression, current)
-                (next, ordinal :: ordinals, expression :: exprs)
+                val resolved = groupKey(expression, plain)
+                val (next, ordinal) = keyOrdinal(resolved, current)
+                (next, ordinal :: ordinals, resolved :: exprs)
               case null =>
                 throw new IllegalArgumentException("group key list contains a null entry")
         }
       (bound, reversedOrdinals.reverse, reversedExprs.reverse)
+
+  /** An integer literal is the 1-based select-item ordinal. Any other key stays itself. */
+  private def groupKey(expr: Expression, plain: PlainSelect): Expression =
+    ordinalLiteral(unwrap(expr)) match
+      case Some(number) =>
+        val items = itemsOf(plain)
+        if number < 1 || number > items.length.toLong then
+          throw new IllegalArgumentException(
+            s"group ordinal $number is outside the select list",
+          )
+        expressionOf(items((number - 1).toInt))
+      case None => expr
+
+  private def ordinalLiteral(expr: Expression): Option[Long] = expr match
+    case value: LongValue => Some(value.getValue)
+    case signed: SignedExpression if signed.getSign == '-' =>
+      signed.getExpression match
+        case value: LongValue => Some(-value.getValue)
+        case _ => None
+    case _ => None
 
   /** A column key stays put. A date literal is one compute. Arithmetic appends, then groups. */
   private def keyOrdinal(expression: Expression, frame: Frame): (Frame, Int) =
@@ -239,7 +316,7 @@ private object SqlConvert:
           case function: Function if SqlExpr.dateTrunc(function) =>
             SqlExpr.truncMinute(function, frame)
           case _ =>
-            if SqlDate.binds(bare) then keyLeaf(bare, frame)
+            if SqlDate.binds(bare) || constantKey(bare) then keyLeaf(bare, frame)
             else if !referencesColumn(bare) then unsupported(bare)
             else arithmeticKey(bare, frame)
         kindAt(bound, ordinal) match
@@ -274,6 +351,14 @@ private object SqlConvert:
         case inner: LongValue => frame.bind(ColumnExpr.Lit(SqlExpr.intLiteral(-inner.getValue)))
         case other => unsupported(other)
     case other => SqlDate.bindLiteral(other, frame).getOrElse(arithmeticKey(other, frame))
+
+  private def constantKey(expr: Expression): Boolean = unwrap(expr) match
+    case _: LongValue => true
+    case signed: SignedExpression if signed.getSign == '-' =>
+      signed.getExpression match
+        case _: LongValue => true
+        case _ => false
+    case _ => false
 
   private def referencesColumn(expr: Expression): Boolean = unwrap(expr) match
     case _: Column => true

@@ -10,9 +10,9 @@ import com.ewoodbury.scarlet.core.*
  * and refuses a present zero divisor. A decimal add, subtract, or multiply stays exact, and
  * decimal divide is not in this set. `length` of a string is that string's UTF-16 length.
  * `substring` uses those same units, and a start past the end is empty. A string compare uses
- * [[com.ewoodbury.scarlet.core.CompareOp.text]], and a pattern stays a filter. A searched case
- * reads the chosen arm: a null condition yields null, and the unchosen arm is not read. Casts are
- * the same Java conversions the row path uses. A literal fills every row and is never null.
+ * [[com.ewoodbury.scarlet.core.CompareOp.text]], including `LIKE`. A searched case reads the
+ * chosen arm: a null condition yields null, and the unchosen arm is not read. Casts are the same
+ * Java conversions the row path uses. A literal fills every row and is never null.
  */
 object WideExpr:
 

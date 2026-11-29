@@ -6,7 +6,8 @@ import com.ewoodbury.scarlet.core.*
  * Groups a key list and a measure list the one-key and two-key kernels do not run.
  *
  * Output order is first-seen. A null key is dropped. A null measure increments count and is
- * skipped by sum, min, and max. Empty input emits no rows. This does not replace [[WideGroup]].
+ * skipped by sum, min, and max. Empty keys are one group. Empty input of that group has a zero
+ * count and null measures. This does not replace [[WideGroup]].
  */
 object WideGroupList:
 

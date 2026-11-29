@@ -340,12 +340,84 @@ class TestSqlPins extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     expected.values.foldLeft(0L)(_ + _) should be < ClickBenchSlice.countAll
   }
 
-  // count(column) counts non-null values, and there is no kernel for that yet.
-  "a column count" should "stay out" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run("select count(id) from tiny", Map("tiny" -> tiny()))
+  "a column count" should "skip nulls" in {
+    val present = DistCollection.ofColumns(
+      Vector(
+        WideInput.nullableInts("id", Array(1, 2, 3, 0), Array(true, false, true, true)),
+      ),
+      2,
+    )
+    val tables = Map("tiny" -> present)
+    counted("select count(id) from tiny", tables) shouldBe 3L
+    counted("select count(*) from tiny", tables) shouldBe 4L
+    ScarletConf.set(base.copy(columnarExecution = true))
+    Sql.run("select count(id) from tiny", tables) match
+      case SqlResult.Value(_, plan) =>
+        ColumnarPlanner.lower(plan) should not be Option.empty[String]
+      case SqlResult.Rows(_) => fail("expected a value")
+    val grouped = the[IllegalArgumentException] thrownBy {
+      val _ = Sql.run("select id, count(id) from tiny group by id", Map("tiny" -> tiny()))
     }
-    thrown.getMessage should include("count of a column is not supported")
+    grouped.getMessage should include("count of a column is not supported")
+  }
+
+  "an empty global group" should "emit one null row" in {
+    val tables = Map(
+      "t" -> DistCollection.ofColumns(Vector(WideInput.ints("id", Array.empty[Int])), 2),
+    )
+    val (sums, rowSums, _) = both("select sum(id), count(*), min(id) from t", tables)
+    sums.map(_.cells) shouldBe rowSums.map(_.cells)
+    sums.lift(0).map(_.cells) shouldBe Some(Vector(Cell.Null, Cell.Int64(0L), Cell.Null))
+    val (averages, rowAverages, _) = both("select avg(id) from t", tables)
+    averages.map(_.cells) shouldBe rowAverages.map(_.cells)
+    averages.lift(0).map(_.cells) shouldBe Some(Vector(Cell.Null))
+  }
+
+  "a null measure" should "stay in the average count" in {
+    val tables = Map(
+      "t" -> DistCollection.ofColumns(
+        Vector(
+          WideInput.nullableInts("n", Array(2, 0, 4), Array(true, false, true)),
+        ),
+        2,
+      ),
+    )
+    val (rows, rowPath, _) = both("select avg(n) from t", tables)
+    rows.map(_.cells) shouldBe rowPath.map(_.cells)
+    rows.lift(0).map(_.cells) shouldBe Some(Vector(Cell.Float64(2.0)))
+  }
+
+  "select star" should "keep column order" in {
+    val tables = Map(
+      "t" -> DistCollection.ofColumns(
+        Vector(
+          WideInput.ints("a", Array(1, 2)),
+          WideInput.strings("b", Array("x", "y")),
+        ),
+        1,
+      ),
+    )
+    val (rows, rowPath, shape) = both("select * from t", tables)
+    shape shouldBe "Scan"
+    rows.map(_.cells) shouldBe rowPath.map(_.cells)
+    rows.map(_.cells) shouldBe List(
+      Vector(Cell.Int32(1), Cell.Utf8("x")),
+      Vector(Cell.Int32(2), Cell.Utf8("y")),
+    )
+  }
+
+  "a star beside a column" should "name the node" in {
+    val thrown = the[IllegalArgumentException] thrownBy {
+      val _ = Sql.run("select *, id from tiny", Map("tiny" -> tiny()))
+    }
+    thrown.getMessage should include("AllColumns")
+  }
+
+  "a qualified star" should "name the node" in {
+    val thrown = the[IllegalArgumentException] thrownBy {
+      val _ = Sql.run("select nope.* from tiny", Map("tiny" -> tiny()))
+    }
+    thrown.getMessage should include("AllTableColumns")
   }
 
   private def counted(sql: String, tables: Map[String, DistCollection[WideRow]]): Long =

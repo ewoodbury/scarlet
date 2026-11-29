@@ -5,10 +5,11 @@ import scala.collection.mutable
 /**
  * Group a key list and a measure list in first-seen order.
  *
- * A null key drops the row. A null measure increments count and is skipped by sum, min, and max. A
- * sum that never sees a value is null. Distinct skips nulls, counts an empty string, and is zero
- * when every value was null. Int sums widen to long. Long sums wrap. This is the fold for shapes
- * the one-key and two-key kernels do not run.
+ * A null key drops the row. Empty keys are one group, and an empty input still emits it: the count
+ * is zero and a sum or extremum that saw nothing is null. A null measure increments count and is
+ * skipped by sum, min, and max. A sum that never sees a value is null. Distinct skips nulls,
+ * counts an empty string, and is zero when every value was null. Int sums widen to long. Long sums
+ * wrap. This is the fold for shapes the one-key and two-key kernels do not run.
  */
 private[scarlet] object GroupList:
 
@@ -20,6 +21,7 @@ private[scarlet] object GroupList:
       rows: Iterable[Vector[Cell]],
   ): Vector[Vector[Cell]] =
     val groups = mutable.LinkedHashMap.empty[Vector[Cell], Acc]
+    if keys.isEmpty then groups.update(Vector.empty, new Acc(measures.size))
     rows.foreach { row =>
       keyOf(row, keys, fields) match
         case None => ()

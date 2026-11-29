@@ -2,8 +2,6 @@ package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
-import com.ewoodbury.scarlet.support.Check
 
 /**
  * One row for ClickBench 0-42 and TPC-H 1-22.
@@ -50,7 +48,7 @@ object PublishedWalk:
 
   def failures(): List[String] =
     val saved = ScarletConf.get
-    try entries.flatMap(entry => check(entry, saved)).toList
+    try entries.flatMap(entry => PublishedWalkCheck.check(entry, saved)).toList
     finally ScarletConf.set(saved)
 
   private val parts: Int = 1
@@ -70,10 +68,6 @@ object PublishedWalk:
       expected: => Vector[Vector[Cell]],
   ): Entry = Entry(id, note, Attempt.Bag(sql, () => tables, () => expected))
 
-  private def block(id: String, note: String, sql: String, operator: String)(
-      tables: => Map[String, DistCollection[WideRow]],
-  ): Entry = Entry(id, note, Attempt.Block(sql, () => tables, operator))
-
   private def click: Vector[Entry] = Vector(
     value(
       "c0",
@@ -85,18 +79,19 @@ object PublishedWalk:
       "Count where AdvEngineID is not 0. TestSqlConvert query 1.",
       "select count(*) from hits where AdvEngineID <> 0",
     )(one("hits", ints("AdvEngineID", 0, 1, 0)), 1L),
-    block(
+    ordered(
       "c2",
-      "Ungrouped sum, count, and avg. The published statement stays one scan.",
+      "Ungrouped sum, count, and avg. One global group.",
       "select sum(AdvEngineID), count(*), avg(ResolutionWidth) from hits",
-      "several aggregates need a group",
-    )(one("hits", ints("AdvEngineID", 1), ints("ResolutionWidth", 2))),
-    block(
+    )(
+      one("hits", ints("AdvEngineID", 1, 3), ints("ResolutionWidth", 2, 4)),
+      Vector(line(Cell.Int64(4L), Cell.Int64(2L), Cell.Float64(3.0))),
+    ),
+    ordered(
       "c3",
-      "Ungrouped avg. The slice divides a sum by a count instead.",
+      "Ungrouped avg. One Float64.",
       "select avg(UserID) from hits",
-      "avg needs a group",
-    )(one("hits", longs("UserID", 1L))),
+    )(one("hits", longs("UserID", 1L, 3L)), Vector(line(Cell.Float64(2.0)))),
     value(
       "c4",
       "Distinct UserID. ClickBenchSlice query 4.",
@@ -107,12 +102,14 @@ object PublishedWalk:
       "Distinct SearchPhrase. ClickBenchSlice query 5.",
       "select count(distinct SearchPhrase) from hits",
     )(one("hits", strings("SearchPhrase", "a", "b", "a")), 2L),
-    block(
+    ordered(
       "c6",
-      "Ungrouped min and max of EventDate. Two aggregates stay refused.",
+      "Ungrouped min and max of EventDate.",
       "select min(EventDate), max(EventDate) from hits",
-      "several aggregates need a group",
-    )(one("hits", ints("EventDate", 1, 2))),
+    )(
+      one("hits", ints("EventDate", 1, 4, 2)),
+      Vector(line(Cell.Int32(1), Cell.Int32(4))),
+    ),
     ordered(
       "c7",
       "TestSqlPins query 7. Group AdvEngineID and order by the count.",
@@ -355,16 +352,19 @@ object PublishedWalk:
         ),
       ),
     ),
-    block(
+    ordered(
       "c23",
-      "Select star, then order by EventTime. Star stays refused.",
+      "Select star, then order by EventTime. One star projects every column.",
       "select * from hits where URL like '%google%' order by EventTime limit 10",
-      "AllColumns",
     )(
       one(
         "hits",
-        strings("URL", "xgoogle"),
-        longs("EventTime", 1L),
+        strings("URL", "zgoogle", "other", "xgoogle"),
+        longs("EventTime", 2L, 3L, 1L),
+      ),
+      Vector(
+        line(Cell.Utf8("xgoogle"), Cell.Int64(1L)),
+        line(Cell.Utf8("zgoogle"), Cell.Int64(2L)),
       ),
     ),
     ordered(
@@ -494,12 +494,17 @@ object PublishedWalk:
       one("hits", strings("URL", "b", "b", "a")),
       Vector(line(Cell.Utf8("b"), Cell.Int64(2L)), line(Cell.Utf8("a"), Cell.Int64(1L))),
     ),
-    block(
+    bag(
       "c34",
-      "Group by a constant and URL. The constant is a literal, not a column.",
-      "select URL, count(*) from hits group by 1, URL",
-      "LongValue",
-    )(one("hits", strings("URL", "a"))),
+      "Group by select ordinal 1, the constant, and URL.",
+      "select 1, URL, count(*) as c from hits group by 1, URL",
+    )(
+      one("hits", strings("URL", "b", "a", "a")),
+      Vector(
+        line(Cell.Int32(1), Cell.Utf8("a"), Cell.Int64(2L)),
+        line(Cell.Int32(1), Cell.Utf8("b"), Cell.Int64(1L)),
+      ),
+    ),
     ordered(
       "c35",
       "ClickBenchSlice query 35. One key, ResolutionWidth minus 1. Four keys stay out.",
@@ -840,12 +845,22 @@ object PublishedWalk:
         line(Cell.Int32(2013), Cell.Int64(1L), Cell.Int64(5L)),
       ),
     ),
-    block(
+    bag(
       "t10",
-      "Three group columns. A group stays one or two columns.",
+      "Three group columns.",
       "select a, b, c, count(*) from lineitem group by a, b, c",
-      "a group needs one or two columns",
-    )(one("lineitem", ints("a", 1), ints("b", 2), strings("c", "x"))),
+    )(
+      one(
+        "lineitem",
+        ints("a", 1, 1, 2),
+        ints("b", 2, 2, 3),
+        strings("c", "x", "x", "y"),
+      ),
+      Vector(
+        line(Cell.Int32(1), Cell.Int32(2), Cell.Utf8("x"), Cell.Int64(2L)),
+        line(Cell.Int32(2), Cell.Int32(3), Cell.Utf8("y"), Cell.Int64(1L)),
+      ),
+    ),
     ordered(
       "t11",
       "TpchSlice query 11. Having sum against a literal. The fraction of a scalar sum stays out.",
@@ -889,8 +904,8 @@ object PublishedWalk:
     ),
     value(
       "t14",
-      "Equality case and a month from the first. The published promo test is LIKE, which stays LikeExpression.",
-      """select sum(case when kind = 1 then price else 0 end) from lineitem
+      "Equality case and a month from the first. The promo test is LIKE.",
+      """select sum(case when kind like 'PROMO%' then price else 0 end) from lineitem
         |where ship >= date '1995-09-01'
         |and ship < date '1995-09-01' + interval '1' month""".stripMargin,
     )(
@@ -900,7 +915,7 @@ object PublishedWalk:
         val next = day("1995-10-01")
         one(
           "lineitem",
-          ints("kind", 1, 0, 1),
+          strings("kind", "PROMO", "BRASS", "PROMO STEEL"),
           ints("price", 10, 20, 30),
           ints("ship", first, middle, next),
         )
@@ -1045,114 +1060,6 @@ object PublishedWalk:
     case _: Attempt.Block => true
     case _ => false
 
-  private def check(entry: Entry, saved: ScarletConf): Option[String] =
-    try
-      entry.attempt match
-        case Attempt.Block(sql, tables, operator) =>
-          refused(entry.id, sql, tables(), operator)
-        case Attempt.Value(sql, tables, expected) =>
-          sameValue(entry.id, sql, tables(), expected(), saved)
-        case Attempt.Ordered(sql, tables, expected) =>
-          sameRows(entry.id, sql, tables(), expected(), saved, bag = false)
-        case Attempt.Bag(sql, tables, expected) =>
-          sameRows(entry.id, sql, tables(), expected(), saved, bag = true)
-    catch
-      case failed: IllegalArgumentException => Some(s"${entry.id} ${failed.getMessage}")
-      case failed: RuntimeException =>
-        Some(s"${entry.id} ${failed.getClass.getSimpleName}: ${failed.getMessage}")
-
-  private def sameValue(
-      id: String,
-      sql: String,
-      tables: Map[String, DistCollection[WideRow]],
-      expected: Long,
-      saved: ScarletConf,
-  ): Option[String] =
-    val columnar = readValue(id, sql, tables, saved, columnar = true)
-    val rows = readValue(id, sql, tables, saved, columnar = false)
-    if columnar != expected then Some(s"$id columnar $columnar expected $expected")
-    else if rows != expected then Some(s"$id rows $rows expected $expected")
-    else None
-
-  private def sameRows(
-      id: String,
-      sql: String,
-      tables: Map[String, DistCollection[WideRow]],
-      expected: Vector[Vector[Cell]],
-      saved: ScarletConf,
-      bag: Boolean,
-  ): Option[String] =
-    val columnar = readRows(id, sql, tables, saved, columnar = true)
-    val rows = readRows(id, sql, tables, saved, columnar = false)
-    val columnarGap = differ(id, "columnar", columnar, expected, bag)
-    val rowGap = differ(id, "rows", rows, expected, bag)
-    (columnarGap, rowGap) match
-      case (None, None) => None
-      case _ => Some(List(columnarGap, rowGap).flatten.mkString("; "))
-
-  private def differ(
-      id: String,
-      which: String,
-      found: Vector[Vector[Cell]],
-      expected: Vector[Vector[Cell]],
-      bag: Boolean,
-  ): Option[String] =
-    val matched =
-      if bag then Check.same(counted(found), counted(expected)) else Check.same(found, expected)
-    if matched then None else Some(s"$id $which ${show(found)} expected ${show(expected)}")
-
-  private def counted(rows: Vector[Vector[Cell]]): Map[String, Int] =
-    rows.foldLeft(Map.empty[String, Int]) { (acc, row) =>
-      val key = row.map(showCell).mkString("|")
-      acc.updated(key, acc.getOrElse(key, 0) + 1)
-    }
-
-  private def readValue(
-      id: String,
-      sql: String,
-      tables: Map[String, DistCollection[WideRow]],
-      saved: ScarletConf,
-      columnar: Boolean,
-  ): Long =
-    ScarletConf.set(saved.copy(columnarExecution = columnar))
-    Sql.run(sql, tables) match
-      case SqlResult.Value(result, plan) =>
-        if columnar && ColumnarPlanner.lower(plan).isEmpty then
-          throw new IllegalArgumentException(s"$id did not lower")
-        result
-      case SqlResult.Rows(_) => throw new IllegalArgumentException(s"$id expected a value")
-
-  private def readRows(
-      id: String,
-      sql: String,
-      tables: Map[String, DistCollection[WideRow]],
-      saved: ScarletConf,
-      columnar: Boolean,
-  ): Vector[Vector[Cell]] =
-    ScarletConf.set(saved.copy(columnarExecution = columnar))
-    Sql.run(sql, tables) match
-      case SqlResult.Rows(found) =>
-        if columnar && ColumnarPlanner.lower(found.plan).isEmpty then
-          throw new IllegalArgumentException(s"$id did not lower")
-        found.collect().toVector.map(_.cells)
-      case SqlResult.Value(_, _) => throw new IllegalArgumentException(s"$id expected rows")
-
-  private def refused(
-      id: String,
-      sql: String,
-      tables: Map[String, DistCollection[WideRow]],
-      operator: String,
-  ): Option[String] =
-    val thrown =
-      try
-        val _ = Sql.run(sql, tables)
-        None
-      catch case failed: IllegalArgumentException => Some(failed.getMessage)
-    thrown match
-      case None => Some(s"$id ran: $sql")
-      case Some(message) if message.contains(operator) => None
-      case Some(message) => Some(s"$id expected $operator but $message")
-
   private def one(name: String, columns: WideInput*): Map[String, DistCollection[WideRow]] =
     Map(name -> scan(columns*))
 
@@ -1176,16 +1083,3 @@ object PublishedWalk:
   private def day(text: String): Int = DateRule.parseDay(text) match
     case Some(value) => value
     case None => throw new IllegalArgumentException(text)
-
-  private def show(rows: Vector[Vector[Cell]]): String =
-    rows.map(row => row.map(showCell).mkString(",")).mkString(";")
-
-  private def showCell(cell: Cell): String = cell match
-    case Cell.Int32(value) => s"i32:$value"
-    case Cell.Int64(value) => s"i64:$value"
-    case Cell.Float64(value) => s"f64:$value"
-    case Cell.Bool(value) => s"bool:$value"
-    case Cell.Utf8(value) => s"s:$value"
-    case Cell.Float32(value) => s"f32:$value"
-    case Cell.Decimal(precision, scale, value) => s"dec:$precision:$scale:$value"
-    case Cell.Null => "null"

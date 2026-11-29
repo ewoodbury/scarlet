@@ -216,12 +216,9 @@ private[scarlet] object WideCompute:
               val order = DecimalRules.compare(leftValue, leftScale, rightValue, rightScale)
               Cell.Bool(decimalOrder(op, order))
             case (ColumnKind.Utf8, ColumnKind.Utf8) =>
-              op match
-                case CompareOp.Like | CompareOp.Unlike => pattern(op)
-                case _ =>
-                  Cell.Bool(
-                    CompareOp.text(op, textAt(columns(left), row), textAt(columns(right), row)),
-                  )
+              Cell.Bool(
+                CompareOp.text(op, textAt(columns(left), row), textAt(columns(right), row)),
+              )
             case _ =>
               val wider = ColumnExpr
                 .wider(columns(left).field.kind, columns(right).field.kind)
