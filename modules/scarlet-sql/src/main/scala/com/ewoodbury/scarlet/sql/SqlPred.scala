@@ -224,6 +224,7 @@ private object SqlPred:
         compareBool(CompareOp.Lt, lt.getLeftExpression, lt.getRightExpression, frame)
       case le: MinorThanEquals =>
         compareBool(CompareOp.Le, le.getLeftExpression, le.getRightExpression, frame)
+      case in: InExpression => SqlIn.asBool(in, frame)
       case other => SqlConvert.unsupported(other)
 
   private def compareBool(

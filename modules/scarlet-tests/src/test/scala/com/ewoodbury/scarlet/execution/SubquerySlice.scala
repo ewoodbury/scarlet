@@ -26,7 +26,8 @@ object SubquerySlice:
 
   private val q16Sql: String =
     """select suppkey from supplier
-      |where suppkey not in (select suppkey from partsupp)""".stripMargin
+      |where comment not like '%Customer%Complaints%'
+      |and suppkey not in (select suppkey from partsupp)""".stripMargin
 
   private val q17Sql: String =
     """select id from line
@@ -55,7 +56,13 @@ object SubquerySlice:
 
   private def q16Tables(): Map[String, DistCollection[WideRow]] =
     Map(
-      "supplier" -> ints("suppkey", Array(1, 2, 3)),
+      "supplier" -> DistCollection.ofColumns(
+        Vector(
+          WideInput.ints("suppkey", Array(1, 2, 4)),
+          WideInput.strings("comment", Array("ready", "ready", "Customer Complaints")),
+        ),
+        partitions,
+      ),
       "partsupp" -> ints("suppkey", Array(2, 2, 3)),
     )
 
@@ -124,7 +131,12 @@ object SubquerySlice:
     )
 
   private def q16Fold(): Vector[Int] =
-    Vector(1, 2, 3).filterNot(key => Set(2, 3).contains(key))
+    val blocked = Set(2, 3)
+    Vector((1, "ready"), (2, "ready"), (4, "Customer Complaints")).flatMap { case (key, comment) =>
+      if !blocked.contains(key) && !LikeMatch.matches(comment, "%Customer%Complaints%") then
+        Some(key)
+      else None
+    }
 
   private def q17Fold(): Vector[Int] =
     val parts = Vector(1, 1, 1, 2, 2, 2, 3, 4)

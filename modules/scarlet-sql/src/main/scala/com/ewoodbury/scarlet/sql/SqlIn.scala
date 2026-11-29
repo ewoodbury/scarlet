@@ -15,9 +15,47 @@ import com.ewoodbury.scarlet.core.*
  * A null literal matches nothing and is dropped, so it does not change the other literals. A null
  * column value matches nothing. One remaining literal is equality. Several are one equality
  * against the list. AND binds tighter than IN, so a following conjunct arrives on this node and is
- * applied after the list. A subquery is one key. NOT IN of a literal list names the node.
+ * applied after the list. Inside a boolean, the list is one equality per literal. A subquery is
+ * one key. NOT IN of a literal list names the node.
  */
 private[sql] object SqlIn:
+
+  /**
+   * One equality per literal, for a boolean that a filter cannot hold. A null literal is dropped.
+   */
+  private[sql] def asBool(
+      in: InExpression,
+      frame: SqlConvert.Frame,
+  ): (SqlConvert.Frame, Int) =
+    if in.isNot || in.isGlobal || in.getOldOracleJoinSyntax != 0 then SqlConvert.unsupported(in)
+    val left = in.getLeftExpression
+    if left == null then SqlConvert.unsupported(in)
+    val ordinal =
+      SqlConvert.plainColumn(left, frame).getOrElse(SqlConvert.unsupported(in))
+    val right = in.getRightExpression
+    if right == null then SqlConvert.unsupported(in)
+    val (head, rest) = split(right)
+    val kind = SqlConvert.kindAt(frame, ordinal)
+    val (built, flag) = opened(head) match
+      case list: ExpressionList[?] => orEqual(frame, ordinal, members(list, kind))
+      case other => SqlConvert.unsupported(other)
+    rest match
+      case Some(more) =>
+        val (tailFrame, tail) = SqlPred.condition(more, built)
+        tailFrame.bind(ColumnExpr.And(flag, tail))
+      case None => (built, flag)
+
+  private def orEqual(
+      frame: SqlConvert.Frame,
+      ordinal: Int,
+      values: Vector[ColumnLiteral],
+  ): (SqlConvert.Frame, Int) =
+    val (seeded, seed) = frame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(false)))
+    values.foldLeft((seeded, seed)) { case ((current, acc), literal) =>
+      val (withValue, value) = current.bind(ColumnExpr.Lit(literal))
+      val (compared, flag) = withValue.bind(ColumnExpr.Compare(CompareOp.Eq, ordinal, value))
+      compared.bind(ColumnExpr.Or(acc, flag))
+    }
 
   private[sql] def predicate(in: InExpression, frame: SqlConvert.Frame): SqlConvert.Frame =
     if in.isGlobal || in.getOldOracleJoinSyntax != 0 then SqlConvert.unsupported(in)
