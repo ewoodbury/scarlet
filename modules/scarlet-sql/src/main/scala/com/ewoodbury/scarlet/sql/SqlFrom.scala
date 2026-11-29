@@ -19,7 +19,8 @@ import com.ewoodbury.scarlet.core.*
  * name. A conjunct that names the right side filters that side before the join, so a rejected
  * right row does not remove the left row. A left-side conjunct on an outer join names the join.
  * Not exists keeps that unmatched row. One extra inequality still emits each outer row once. A
- * qualifier that names the inner from stays inner when that same name is also outside.
+ * qualifier that names the inner from stays inner when that same name is also outside. A comma
+ * join takes one equality from the where clause and does not filter on it again.
  */
 private object SqlFrom:
 
@@ -27,35 +28,102 @@ private object SqlFrom:
 
   private final case class Chain(frame: SqlConvert.Frame, sides: Vector[Side])
 
+  /** The joined rows, and the where clause after a comma join took its equality. */
+  private[sql] final case class Read(frame: SqlConvert.Frame, where: Expression)
+
   /** Left-deep equi-joins. Each right key is dropped. Earlier columns keep their ordinals. */
   private[sql] def openFrom(
       from: FromItem,
       joins: java.util.List[Join],
       tables: Map[String, DistCollection[WideRow]],
-  ): SqlConvert.Frame =
+  ): SqlConvert.Frame = read(from, joins, tables, null).frame
+
+  /**
+   * The same joins. A comma join consumes one where-clause equality, and that equality is not
+   * applied again after its right key is dropped.
+   */
+  private[sql] def read(
+      from: FromItem,
+      joins: java.util.List[Join],
+      tables: Map[String, DistCollection[WideRow]],
+      where: Expression,
+  ): Read =
     val (leftName, left) = opened(from, tables)
     val start = Chain(
       SqlConvert.Frame(left, 0, Set(leftName), tables),
       Vector(Side(leftName, fieldsOf(left).indices.toVector)),
     )
     val list = if joins == null then Nil else joins.asScala.toList
-    list.foldLeft(start)((chain, join) => link(chain, join, tables)).frame
+    val pending = if where == null then Nil else conjuncts(where)
+    val (chain, rest) =
+      list.foldLeft((start, pending)) { (state, join) =>
+        val (current, left) = state
+        step(current, join, tables, left)
+      }
+    val kept = if rest.size == pending.size then where else combine(rest)
+    Read(chain.frame, kept)
+
+  private def step(
+      chain: Chain,
+      join: Join,
+      tables: Map[String, DistCollection[WideRow]],
+      rest: List[Expression],
+  ): (Chain, List[Expression]) =
+    if join.isRight || join.isFull || join.isCross || join.isSemi || join.isNatural ||
+      join.isApply
+    then SqlConvert.unsupported(join)
+    val rightItem = join.getRightItem
+    if rightItem == null then SqlConvert.unsupported(join)
+    else if missingOn(join) then
+      if join.isSimple then comma(chain, join, tables, rightItem, rest)
+      else SqlConvert.unsupported(join)
+    else (link(chain, join, tables), rest)
+
+  /** `getOnExpression` indexes the first element and throws when a comma join stored none. */
+  private def missingOn(join: Join): Boolean =
+    val expressions = join.getOnExpressions
+    expressions == null || expressions.isEmpty
 
   private def link(
       chain: Chain,
       join: Join,
       tables: Map[String, DistCollection[WideRow]],
   ): Chain =
-    if join.isRight || join.isFull || join.isCross || join.isSemi || join.isNatural ||
-      join.isApply
-    then SqlConvert.unsupported(join)
     val rightItem = join.getRightItem
-    if rightItem == null || join.getOnExpression == null then SqlConvert.unsupported(join)
     val (rightName, right) = opened(rightItem, tables)
     if chain.sides.exists(side => side.name.equalsIgnoreCase(rightName)) then
       throw new IllegalArgumentException(s"table $rightName is already joined")
     val rightFields = fieldsOf(right)
     val (equation, filters) = splitOn(join)
+    linkOn(chain, join, rightName, right, rightFields, equation, filters)
+
+  /** One where-clause equality becomes the inner join. The right key is still dropped. */
+  private def comma(
+      chain: Chain,
+      join: Join,
+      tables: Map[String, DistCollection[WideRow]],
+      rightItem: FromItem,
+      rest: List[Expression],
+  ): (Chain, List[Expression]) =
+    val (rightName, right) = opened(rightItem, tables)
+    if chain.sides.exists(side => side.name.equalsIgnoreCase(rightName)) then
+      throw new IllegalArgumentException(s"table $rightName is already joined")
+    val rightFields = fieldsOf(right)
+    val found = rest.indexWhere(part => linksTables(part, chain, rightName, rightFields))
+    if found < 0 then SqlConvert.unsupported(join)
+    val equation = rest.lift(found).flatMap(equationOf).getOrElse(SqlConvert.unsupported(join))
+    val kept = rest.patch(found, Nil, 1)
+    (linkOn(chain, join, rightName, right, rightFields, equation, Nil), kept)
+
+  private def linkOn(
+      chain: Chain,
+      join: Join,
+      rightName: String,
+      right: DistCollection[WideRow],
+      rightFields: Vector[ColumnField],
+      equation: EqualsTo,
+      filters: List[Expression],
+  ): Chain =
     val (leftKey, rightKey) = equiKeys(equation, chain, rightName, rightFields)
     val leftFields = fieldsOf(chain.frame.rows)
     val leftKind = leftFields(leftKey).kind
@@ -314,6 +382,81 @@ private object SqlFrom:
     case and: AndExpression =>
       conjuncts(and.getLeftExpression) ++ conjuncts(and.getRightExpression)
     case other => List(other)
+
+  private def combine(parts: List[Expression]): Expression = parts match
+    case Nil => null
+    case one :: Nil => one
+    case head :: tail =>
+      tail.foldLeft(head: Expression)((left, right) => new AndExpression(left, right))
+
+  private def equationOf(part: Expression): Option[EqualsTo] = SqlConvert.unwrap(part) match
+    case eq: EqualsTo => Some(eq)
+    case _ => None
+
+  /** True when the conjunct equates one accumulated column to one column of the new table. */
+  private def linksTables(
+      part: Expression,
+      chain: Chain,
+      rightName: String,
+      rightFields: Vector[ColumnField],
+  ): Boolean =
+    equationOf(part) match
+      case Some(eq) =>
+        (SqlConvert.unwrap(eq.getLeftExpression), SqlConvert.unwrap(eq.getRightExpression)) match
+          case (left: Column, right: Column) =>
+            spans(left, right, chain, rightName, rightFields)
+          case _ => false
+      case None => false
+
+  private def spans(
+      left: Column,
+      right: Column,
+      chain: Chain,
+      rightName: String,
+      rightFields: Vector[ColumnField],
+  ): Boolean =
+    (
+      placed(left, chain, rightName, rightFields),
+      placed(right, chain, rightName, rightFields),
+    ) match
+      case (Some((true, _)), Some((false, _))) => true
+      case (Some((false, _)), Some((true, _))) => true
+      case _ => false
+
+  /** Some(true, ordinal) is the accumulated left input. None is a later table or an ambiguity. */
+  private def placed(
+      column: Column,
+      chain: Chain,
+      rightName: String,
+      rightFields: Vector[ColumnField],
+  ): Option[(Boolean, Int)] =
+    val table = column.getTable
+    val qualified = table != null && table.getName != null && table.getName.nonEmpty
+    if qualified && table.getName.equalsIgnoreCase(rightName) then
+      fieldOrdinal(rightFields, column.getColumnName).map(ordinal => (false, ordinal))
+    else if qualified then
+      chain.sides.find(side => side.name.equalsIgnoreCase(table.getName)).flatMap { side =>
+        val name = column.getColumnName
+        if name == null then None
+        else ordinalNamed(chain, side, name).map(ordinal => (true, ordinal))
+      }
+    else
+      val name = column.getColumnName
+      if name == null then None
+      else
+        val leftHits = chain.sides.flatMap { side =>
+          ordinalNamed(chain, side, name).map(ordinal => (true, ordinal))
+        }
+        val rightHit = fieldOrdinal(rightFields, name).map(ordinal => (false, ordinal))
+        (leftHits ++ rightHit.toList) match
+          case Vector(one) => Some(one)
+          case _ => None
+
+  private def fieldOrdinal(fields: Vector[ColumnField], name: String): Option[Int] =
+    if name == null then None
+    else
+      val found = fields.indexWhere(field => field.name.equalsIgnoreCase(name))
+      if found < 0 then None else Some(found)
 
   /** Outer ordinal, then inner ordinal, when the equality is the exists key. */
   private[sql] def equiLink(
