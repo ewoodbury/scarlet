@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.sql
 import scala.jdk.CollectionConverters.*
 
 import net.sf.jsqlparser.expression.Alias
-import net.sf.jsqlparser.statement.select.ParenthesedSelect
+import net.sf.jsqlparser.statement.select.{ParenthesedSelect, PlainSelect}
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
@@ -12,7 +12,7 @@ import com.ewoodbury.scarlet.core.*
  * A parenthesized select in FROM.
  *
  * The alias is the table name. A column list renames the output. The inner select cannot see the
- * outer row. A missing alias, a pivot, or a scalar names the node.
+ * outer row. A missing alias, a pivot, a set operation, or a scalar names the node.
  */
 private object SqlDerived:
 
@@ -25,12 +25,13 @@ private object SqlDerived:
     if alias == null then SqlConvert.unsupported(select)
     val name = alias.getName
     if name == null || name.isEmpty then SqlConvert.unsupported(select)
-    val plain = select.getPlainSelect
-    if plain == null then SqlConvert.unsupported(select)
-    val rows = SqlConvert.convert(plain, tables) match
-      case SqlResult.Rows(built) => built
-      case SqlResult.Value(_, _) => SqlConvert.unsupported(select)
-    (name, rename(rows, alias))
+    select.getSelect match
+      case plain: PlainSelect =>
+        val rows = SqlConvert.convert(plain, tables) match
+          case SqlResult.Rows(built) => built
+          case SqlResult.Value(_, _) => SqlConvert.unsupported(select)
+        (name, rename(rows, alias))
+      case _ => SqlConvert.unsupported(select)
 
   /** A column list must match the inner width. The same names stay as they are. */
   private def rename(rows: DistCollection[WideRow], alias: Alias): DistCollection[WideRow] =

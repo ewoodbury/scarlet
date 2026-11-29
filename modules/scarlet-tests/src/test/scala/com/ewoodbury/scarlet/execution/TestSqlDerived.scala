@@ -57,6 +57,19 @@ class TestSqlDerived extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     failed.getMessage should include("ParenthesedSelect")
   }
 
+  "a set operation" should "name the node" in {
+    val failed = the[IllegalArgumentException] thrownBy {
+      val _ = Sql.run(
+        """select c_custkey from (
+          |select c_custkey from customer
+          |union
+          |select c_custkey from customer) u""".stripMargin,
+        tables,
+      )
+    }
+    failed.getMessage should include("ParenthesedSelect")
+  }
+
   "a different width" should "name the width" in {
     val failed = the[IllegalArgumentException] thrownBy {
       val _ = Sql.run(
