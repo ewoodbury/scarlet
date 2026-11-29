@@ -22,7 +22,9 @@ import com.ewoodbury.scarlet.core.*
  * qualifier that names the inner from stays inner when that same name is also outside. A comma
  * join takes one equality from the where clause and does not filter on it again. A comma table
  * with no equality yet waits, and a later comma table that does connect joins first. A table alias
- * is that input's name. When one alias is present, each input keeps its own columns.
+ * is that input's name. When one alias is present, each input keeps its own columns. An inner join
+ * still drops the right key column. A later reference to that column reads the surviving left key.
+ * A left join does not.
  */
 private object SqlFrom:
 
@@ -205,12 +207,16 @@ private object SqlFrom:
         if index == rightKey then state else (cursor + 1, found :+ cursor)
       }
       ._2
+    val survived =
+      if outer then leftFrame.keptKeys
+      else leftFrame.keptKeys :+ (rightName, rightFields(rightKey).name, leftKey)
     Chain(
       SqlConvert.Frame(
         joined,
         leftFrame.next,
         leftFrame.names + rightName,
         leftFrame.tables,
+        keptKeys = survived,
       ),
       chain.sides :+ Side(rightName, rightOrdinals, rightAliased),
     )
@@ -625,7 +631,7 @@ private object SqlFrom:
         None
       else
         val found = SqlConvert.schema(frame).indexWhere(field => field.name.equalsIgnoreCase(name))
-        if found < 0 then None else Some(found)
+        if found >= 0 then Some(found) else keptHit(frame, column, name)
 
   /** One alias makes each input's columns distinct. An unqualified tie names the join. */
   private def scoped(
@@ -641,12 +647,36 @@ private object SqlFrom:
     qualifierOf(column) match
       case Some(qualifier) =>
         frame.scopes.find((side, _) => side.equalsIgnoreCase(qualifier)) match
-          case Some((_, ordinals)) => at(ordinals)
+          case Some((_, ordinals)) => at(ordinals).orElse(keptHit(frame, column, name))
           case None => None
       case None =>
-        val hits = frame.scopes.flatMap((_, ordinals) => at(ordinals))
+        val hits =
+          (frame.scopes.flatMap((_, ordinals) => at(ordinals)) ++ keptNames(frame, name)).distinct
         hits match
           case Vector(one) => Some(one)
           case more if more.size > 1 =>
             throw new IllegalArgumentException(s"column $name is on both sides of the join")
           case _ => None
+
+  /** The surviving left key for an inner join's dropped right key. */
+  private[sql] def keptHit(
+      frame: SqlConvert.Frame,
+      column: Column,
+      name: String,
+  ): Option[Int] =
+    val wanted = qualifierOf(column)
+    val hits = frame.keptKeys.flatMap { (side, columnName, ordinal) =>
+      val named = columnName.equalsIgnoreCase(name)
+      val sided = wanted.forall(label => side.equalsIgnoreCase(label))
+      if named && sided then Some(ordinal) else None
+    }
+    hits match
+      case Vector(ordinal) => Some(ordinal)
+      case many if many.size > 1 =>
+        throw new IllegalArgumentException(s"column $name is on both sides of the join")
+      case _ => None
+
+  private def keptNames(frame: SqlConvert.Frame, name: String): Vector[Int] =
+    frame.keptKeys.flatMap { (_, columnName, ordinal) =>
+      if columnName.equalsIgnoreCase(name) then Some(ordinal) else None
+    }
