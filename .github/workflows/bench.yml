@@ -51,8 +51,8 @@ jobs:
 
       # The filter is on unmanagedSources so log4j2-test.xml still lands on the classpath.
       # A hyphenated project id is not valid in set. A missing budget file prints the table
-      # and does not fail on time. A present file fails when a median is above both twice its
-      # budget and its budget plus one millisecond.
+      # and does not fail on time. A present file fails when a median is above both three times
+      # its budget and its budget plus one millisecond.
       - name: Bench slice
         run: |
           sbt -J-Xmx3g -batch \

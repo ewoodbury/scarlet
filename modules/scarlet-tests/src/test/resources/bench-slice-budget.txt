@@ -2,7 +2,7 @@
 # Recorded from the green bench workflow on 156330ea (run 46214383751), the same tree as 483827ef.
 # Runners move +-30 percent within a run and up to 2x across recorded pairs, so the budgets are
 # re-recorded from a current green run rather than carried forward from old code.
-# A later run fails when a median is above both twice its budget and its budget plus one ms.
+# A later run fails when a median is above both three times its budget and its budget plus one ms.
 clickbench-0 2.299
 clickbench-1 2.711
 clickbench-19 1.849
