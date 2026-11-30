@@ -10,7 +10,8 @@ import com.ewoodbury.scarlet.core.*
  * The stage builder runs a filter of a scan on [[WideColumns]]. A join's row oracle emits
  * [[WideRow]] values, and a later filter cannot stage that join. This packs those rows, runs the
  * same column kernel, and puts the original names back. Duplicate names are legal on a joined row,
- * so the packed columns use a fresh name per ordinal.
+ * so the packed columns use a fresh name per ordinal. [[toColumns]] keeps unique names and
+ * suffixes a repeat so a later group or compute can pack the join without being refused.
  */
 private[execution] object WideStepRows:
 
@@ -68,7 +69,22 @@ private[execution] object WideStepRows:
       rows: Vector[WideRow],
       fields: Vector[ColumnField],
   ): WideColumns =
-    pack(rows, fields, rename = false)
+    pack(rows, uniqueFields(fields), rename = false)
+
+  /** Keep the first occurrence of a name; suffix later copies so packing does not refuse them. */
+  private def uniqueFields(fields: Vector[ColumnField]): Vector[ColumnField] =
+    val names = fields.map(_.name)
+    if names.distinct.size == names.size then fields
+    else
+      fields
+        .foldLeft((Vector.empty[ColumnField], Map.empty[String, Int])) {
+          case ((out, counts), field) =>
+            val earlier = counts.getOrElse(field.name, 0)
+            val named =
+              if earlier == 0 then field else field.copy(name = s"${field.name}_${earlier + 1}")
+            (out :+ named, counts.updated(field.name, earlier + 1))
+        }
+        ._1
 
   private def pack(rows: Vector[WideRow], fields: Vector[ColumnField]): WideColumns =
     pack(rows, fields, rename = true)

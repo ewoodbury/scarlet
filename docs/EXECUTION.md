@@ -102,7 +102,7 @@ in parallel with `submitWithRetry` using today's `WideJoin.probe` kernel when th
 keys are int or long (the same gate as the kernel). A broadcast hint, or the
 existing `JoinCost` rule when the hint is empty, hashes the build once and probes
 every left slice; otherwise each slice probes only its build bucket. The driver
-merges output rows by the probe's first-seen index into one partition. A type the
+merges output rows by the probe's first-seen index into one `WideColumns` partition. A repeated output name is uniquified so a SQL join that keeps both copies of a column can still feed a later compute or project. A type the
 kernels do not accept is refused with the `WideJoinRows` message, not a crash
 inside `WideJoin`. Right, full, semi, and anti wide joins are not planned.
 

@@ -8,7 +8,8 @@ import com.ewoodbury.scarlet.runtime.api.RunnableTask
  * Runs a wide join on already-produced child partitions, or on hash-shuffled `(key, row)` slices.
  * Uses [[WideJoin.probe]] only when the keys are int or long, matching the kernel gate; every
  * other shape is refused with the [[WideJoinRows]] message, not a crash inside the kernel. The
- * result is one [[WideColumns]] partition.
+ * result is one [[WideColumns]] partition. A repeated output name is uniquified so a SQL join that
+ * keeps both copies of a column can still feed a later compute or project.
  */
 @SuppressWarnings(
   Array(
@@ -233,9 +234,7 @@ private[execution] object WideJoinStages:
         WideRow(indexedFields, Cell.Int64(at) +: row.cells)
       })
       val leftBatch = WideBatch.encode(WideStepRows.toColumns(indexedRows, indexedFields))
-      val rightBatch = WideBatch.encode(
-        WideStepRows.toColumns(rightRows, rightFields),
-      )
+      val rightBatch = WideBatch.encode(WideStepRows.toColumns(rightRows, rightFields))
       val (out, batch) =
         if op.outer then
           WideJoin.probeLeft(

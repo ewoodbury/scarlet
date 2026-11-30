@@ -112,6 +112,15 @@ class TestWideJoinStages extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     bothPaths(left.hashJoinColumns(right, 0, 0), innerOracle(left.hashJoinColumns(right, 0, 0)))
   }
 
+  "a shared non-key name" should "keep both columns and match the oracle" in {
+    val planned = sharedLeft.hashJoinColumns(sharedRight, 0, 0)
+    bothPaths(planned, innerOracle(planned))
+    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    val parts = ExecutionService.get.executePartitions(planned.plan)
+    parts.headOption.map(_.data).exists(_.isInstanceOf[WideColumns]) shouldBe true
+    fieldNames(parts) shouldBe Vector("k", "v", "v_2")
+  }
+
   "an empty left" should "return one empty partition on the stage path" in {
     emptySide(emptyLeft.hashJoinColumns(right, 0, 0))
     emptySide(emptyLeft.hashLeftJoinColumns(right, 0, 0))
@@ -243,6 +252,16 @@ class TestWideJoinStages extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     val parts = ExecutionService.get.executePartitions(planned.plan)
     Staged(cellsOf(parts), parts.size)
 
+  private def fieldNames(parts: Seq[Partition[WideRow]]): Vector[String] =
+    parts.headOption.flatMap { part =>
+      part.data match
+        case columns: WideColumns => Some(columns.fields.map(_.name))
+        case rows =>
+          rows.iterator.collectFirst { case row: WideRow =>
+            row.fields.map(_.name)
+          }
+    }.getOrElse(Vector.empty[String])
+
   private def cellsOf(parts: Seq[Partition[WideRow]]): List[Vector[Cell]] =
     parts.iterator.flatMap(_.data.iterator).map(_.cells).toList.sortBy(_.toString)
 
@@ -319,5 +338,17 @@ class TestWideJoinStages extends AnyFlatSpec with Matchers with BeforeAndAfterEa
   private def strings: DistCollection[WideRow] =
     DistCollection.ofColumns(
       Vector(WideInput.strings("k", Array("a", "b")), WideInput.ints("q", Array(1, 2))),
+      2,
+    )
+
+  private def sharedLeft: DistCollection[WideRow] =
+    DistCollection.ofColumns(
+      Vector(WideInput.ints("k", Array(0, 1)), WideInput.ints("v", Array(10, 11))),
+      2,
+    )
+
+  private def sharedRight: DistCollection[WideRow] =
+    DistCollection.ofColumns(
+      Vector(WideInput.ints("k", Array(0, 1)), WideInput.ints("v", Array(20, 21))),
       2,
     )
