@@ -7,9 +7,9 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink}
 import com.ewoodbury.scarlet.core.{Partition, PartitionId, Plan, ScarletConf}
+import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.api.ShuffleService
 import com.ewoodbury.scarlet.runtime.local.LocalBroadcastService
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
  * Guards QueryContext plumbing. These assertions fail if an explicit context is ignored and the

@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.PairStep
-import com.ewoodbury.scarlet.core.{Plan}
+import com.ewoodbury.scarlet.core.Plan
 
 /**
  * Structural peel label for the pair steps a grouped sum walks.
