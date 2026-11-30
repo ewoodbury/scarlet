@@ -148,6 +148,48 @@ class TestWideGroupStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
     storedCount shouldBe 0
   }
 
+  "a miss across shuffle partitions" should "match the oracle in first-seen order" in {
+    ScarletConf.set(ScarletConf.get.copy(defaultShufflePartitions = 4))
+    val planned = spreadKeys.groupColumns(0, 1)
+    val used = spreadKeyValues.map(key => Math.floorMod(key, 4)).toSet
+    used.size should be > 1
+    val oracle = cellsInOrder(WideGroupRows.partitions(groupOp(planned)))
+    oracle.map(_.headOption) shouldBe List(
+      Some(Cell.Int32(0)),
+      Some(Cell.Int32(1)),
+      Some(Cell.Int32(2)),
+      Some(Cell.Int32(3)),
+    )
+    bothPathsInOrder(planned) shouldBe oracle
+  }
+
+  it should "keep first-seen order when some slices are empty" in {
+    ScarletConf.set(ScarletConf.get.copy(defaultShufflePartitions = 4))
+    val planned = sparseKeys.groupColumns(0, 1)
+    val used = sparseKeyValues.map(key => Math.floorMod(key, 4)).toSet
+    used.size should be > 1
+    used.size should be < 4
+    val oracle = cellsInOrder(WideGroupRows.partitions(groupOp(planned)))
+    oracle.map(_.headOption) shouldBe List(Some(Cell.Int32(0)), Some(Cell.Int32(2)))
+    bothPathsInOrder(planned) shouldBe oracle
+  }
+
+  "an empty global group miss" should "emit one row once across shuffle partitions" in {
+    ScarletConf.set(ScarletConf.get.copy(defaultShufflePartitions = 4))
+    val planned = emptyNumbers.groupColumns(Vector.empty, Vector(Measure.Sum(1)))
+    val oracle = cellsInOrder(WideGroupRows.partitions(groupOp(planned)))
+    oracle.size shouldBe 1
+    bothPathsInOrder(planned) shouldBe oracle
+  }
+
+  "a global group miss" should "emit exactly one row" in {
+    ScarletConf.set(ScarletConf.get.copy(defaultShufflePartitions = 4))
+    val planned = numbers.groupColumns(Vector.empty, Vector(Measure.Sum(1)))
+    val oracle = cellsInOrder(WideGroupRows.partitions(groupOp(planned)))
+    oracle.size shouldBe 1
+    bothPathsInOrder(planned) shouldBe oracle
+  }
+
   private def groupOp(planned: DistCollection[WideRow]): Plan.WideGroupOp =
     planned.plan match
       case op: Plan.WideGroupOp => op
@@ -170,6 +212,21 @@ class TestWideGroupStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
     staged.cells shouldBe oracle
     staged.partitions shouldBe 1
     columnar
+
+  /** Hit-path group order is not a contract; the miss path must match the oracle's first-seen order. */
+  private def bothPathsInOrder(planned: DistCollection[WideRow]): List[Vector[Cell]] =
+    val oracle = cellsInOrder(WideGroupRows.partitions(groupOp(planned)))
+    ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
+    val columnar = cellsInOrder(ExecutionService.get.executePartitions(planned.plan))
+    columnar.sortBy(_.toString) shouldBe oracle.sortBy(_.toString)
+    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    val staged = ExecutionService.get.executePartitions(planned.plan)
+    cellsInOrder(staged) shouldBe oracle
+    staged.size shouldBe 1
+    oracle
+
+  private def cellsInOrder(parts: Seq[Partition[WideRow]]): List[Vector[Cell]] =
+    parts.iterator.flatMap(_.data.iterator).map(_.cells).toList
 
   private def cellsOf(parts: Seq[Partition[WideRow]]): List[Vector[Cell]] =
     parts.iterator.flatMap(_.data.iterator).map(_.cells).toList.sortBy(_.toString)
@@ -221,6 +278,28 @@ class TestWideGroupStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
         WideInput.ints("a", Array(1, 1, 0, 1)),
         WideInput.ints("b", Array(2, 1, 9, 2)),
         WideInput.ints("q", Array(4, 3, 1, 2)),
+      ),
+      2,
+    )
+
+  private val spreadKeyValues: Array[Int] = Array(0, 1, 2, 3, 0, 1, 2, 3)
+
+  private def spreadKeys: DistCollection[WideRow] =
+    DistCollection.ofColumns(
+      Vector(
+        WideInput.ints("n", spreadKeyValues),
+        WideInput.ints("q", Array(1, 2, 3, 4, 10, 20, 30, 40)),
+      ),
+      2,
+    )
+
+  private val sparseKeyValues: Array[Int] = Array(0, 2, 0, 2)
+
+  private def sparseKeys: DistCollection[WideRow] =
+    DistCollection.ofColumns(
+      Vector(
+        WideInput.ints("n", sparseKeyValues),
+        WideInput.ints("q", Array(1, 2, 10, 20)),
       ),
       2,
     )

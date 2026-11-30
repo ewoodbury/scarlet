@@ -87,11 +87,12 @@ on the driver.
 
 `StageBuilder` compiles wide group as an Option B hash-shuffle stage: the child is
 written through the existing job-scoped `ShuffleService` keyed by the group columns
-(`createShuffleStageUnified`), each slice is aggregated with today's `WideGroup`
-kernel (or the `WideGroupRows` / `GroupList` fold for shapes the kernel does not
-cover, including a decimal measure), and the result is gathered to one partition.
-A type the kernels do not accept is refused up front or routed to the oracle; it
-does not crash inside `WideGroup`.
+(`createShuffleStageUnified`). Each shuffle slice is aggregated in parallel with
+`submitWithRetry` using today's `WideGroup` kernel (or the `WideGroupRows` /
+`GroupList` fold for shapes the kernel does not cover, including a decimal measure).
+The driver concatenates those groups and sorts by first-seen index into one
+partition. A type the kernels do not accept is refused up front or routed to the
+oracle; it does not crash inside `WideGroup`.
 
 When `ColumnarPlanner.tryRun` misses and the child also misses,
 `DefaultExecutionService` and `MixedAction` send a stageable sort, limit, or group
