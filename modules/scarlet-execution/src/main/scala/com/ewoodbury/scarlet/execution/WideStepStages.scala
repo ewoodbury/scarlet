@@ -141,20 +141,6 @@ private[execution] object WideStepStages:
       known: Option[Vector[ColumnField]],
       what: String,
   ): Vector[ColumnField] =
-    known.filter(_.nonEmpty).orElse(fieldsOf(parts)).getOrElse {
+    known.filter(_.nonEmpty).orElse(WidePack.fieldsFromParts(parts)).getOrElse {
       throw new IllegalArgumentException(s"$what has no schema")
     }
-
-  private def fieldsOf(parts: Seq[Partition[WideRow]]): Option[Vector[ColumnField]] =
-    parts.iterator
-      .map(_.data)
-      .collectFirst {
-        case columns: WideColumns if columns.fields.nonEmpty => columns.fields
-      }
-      .orElse {
-        parts.iterator
-          .flatMap(_.data.iterator)
-          .collectFirst {
-            case row: WideRow if row.fields.nonEmpty => row.fields
-          }
-      }

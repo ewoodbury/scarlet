@@ -43,7 +43,7 @@ private[execution] object WideOrderSpill:
       conf: ScarletConf,
       metrics: MetricsSink,
   ): Option[Seq[Partition[WideRow]]] =
-    val fields = fieldsOf(inputs, schema)
+    val fields = WidePack.fieldsFromParts(inputs).getOrElse(schema)
     val rows = inputs.iterator.map(rowCount).foldLeft(0)(_ + _)
     if !exceeds(rows, fields.size, conf) then None
     else if rows == 0 then Some(WideOrderStages.packed(Iterator.empty[WideRow], fields))
@@ -278,22 +278,6 @@ private[execution] object WideOrderSpill:
       case Some(Cell.Int64(value)) => value
       case other =>
         throw new IllegalStateException(s"expected gather index, found $other")
-
-  private def fieldsOf(
-      inputs: Seq[Partition[_]],
-      schema: Vector[ColumnField],
-  ): Vector[ColumnField] =
-    val fromColumns = inputs.iterator
-      .map(_.data)
-      .collectFirst {
-        case columns: WideColumns if columns.fields.nonEmpty => columns.fields
-      }
-    val fromRows = inputs.iterator
-      .flatMap(part => part.data.iterator)
-      .collectFirst {
-        case row: WideRow if row.fields.nonEmpty => row.fields
-      }
-    fromColumns.orElse(fromRows).getOrElse(schema)
 
   private def rowCount(part: Partition[_]): Int = part.data match
     case columns: WideColumns => columns.length

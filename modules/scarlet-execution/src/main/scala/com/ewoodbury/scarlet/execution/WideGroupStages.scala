@@ -23,7 +23,7 @@ private[execution] object WideGroupStages:
       inputs: Seq[Partition[_]],
       schema: Vector[ColumnField] = Vector.empty,
   ): Seq[Partition[WideRow]] =
-    val gathered = gather(inputs, schema)
+    val gathered = WidePack.gather(inputs, schema)
     emit(gathered.rows, gathered.fields, op.keys, op.measures)
 
   /**
@@ -46,7 +46,7 @@ private[execution] object WideGroupStages:
       inputs: Seq[Partition[_]],
       schema: Vector[ColumnField] = Vector.empty,
   ): Seq[Partition[WideRow]] =
-    val groups = inputs.iterator.flatMap(part => numberedGroups(part)).toArray
+    val groups = inputs.iterator.flatMap(part => WidePack.numberedGroups(part)).toArray
     groups.sortInPlaceBy(_._1)
     // Folded group rows already carry the output schema. Do not treat those fields as the
     // input schema when planning-time fields were empty.
@@ -56,7 +56,7 @@ private[execution] object WideGroupStages:
         GroupShape.output(inputFields, op.keys, op.measures).getOrElse(Vector.empty[ColumnField])
       else groups.headOption.map(_._2.fields).getOrElse(Vector.empty[ColumnField])
     if groups.isEmpty then emit(Vector.empty, inputFields, op.keys, op.measures)
-    else columnsOf(Vector.from(groups.iterator.map(_._2)), out)
+    else WidePack.columnsOf(Vector.from(groups.iterator.map(_._2)), out)
 
   /**
    * When `tryRun` of the group misses, reuse a lowered child in the same job. Stage the whole tree
@@ -77,31 +77,12 @@ private[execution] object WideGroupStages:
       staged,
     )
 
-  private final case class Gathered(rows: Vector[WideRow], fields: Vector[ColumnField])
-
-  private def gather(inputs: Seq[Partition[_]], schema: Vector[ColumnField]): Gathered =
-    val acc = inputs.foldLeft(Gathered(Vector.empty[WideRow], Vector.empty[ColumnField])) {
-      (state, part) =>
-        val (partRows, partFields) = part.data match
-          case columns: WideColumns =>
-            (columns.iterator.toVector, columns.fields)
-          case other =>
-            val taken = rowsOf(other).toVector
-            (taken, taken.headOption.map(_.fields).getOrElse(Vector.empty[ColumnField]))
-        val fields =
-          if state.fields.nonEmpty then state.fields
-          else if partFields.nonEmpty then partFields
-          else state.fields
-        Gathered(state.rows ++ partRows, fields)
-    }
-    Gathered(acc.rows, if acc.fields.nonEmpty then acc.fields else schema)
-
   private def foldSlice(
       op: WideColumnGroupOp,
       part: Partition[Any],
       query: QueryContext,
   ): Partition[(Long, WideRow)] =
-    var numbered = numberedRows(part, op.fields).toArray
+    var numbered = WideColumnExchange.numberedRows(part, op.fields).toArray
     numbered.sortInPlaceBy(_._1)
     if numbered.isEmpty then Partition(Vector.empty[(Long, WideRow)])
     else
@@ -148,8 +129,8 @@ private[execution] object WideGroupStages:
     val out = GroupShape.output(fields, keys, measures).getOrElse(Vector.empty[ColumnField])
     // Empty keyed input, or an empty global group with no schema, yields an empty partition.
     // An empty global group with a typed schema still emits one row.
-    if rows.isEmpty && (keys.nonEmpty || out.isEmpty) then empty(out)
-    else columnsOf(foldGroups(rows, fields, keys, measures), out)
+    if rows.isEmpty && (keys.nonEmpty || out.isEmpty) then WidePack.empty(out)
+    else WidePack.columnsOf(foldGroups(rows, fields, keys, measures), out)
 
   private def foldGroups(
       rows: Vector[WideRow],
@@ -200,22 +181,6 @@ private[execution] object WideGroupStages:
         WideBatch.decode(batch, out)
       }
 
-  private def columnsOf(
-      rows: Vector[WideRow],
-      fields: Vector[ColumnField],
-  ): Seq[Partition[WideRow]] =
-    if rows.isEmpty then empty(fields)
-    else
-      val schema =
-        if fields.nonEmpty then fields
-        else rows.headOption.map(_.fields).getOrElse(Vector.empty[ColumnField])
-      if WidePack.unique(schema) then Seq(Partition(WidePack.toColumns(rows, schema)))
-      else Seq(Partition(rows))
-
-  private def empty(fields: Vector[ColumnField]): Seq[Partition[WideRow]] =
-    if fields.isEmpty || !WidePack.unique(fields) then Seq(Partition(Vector.empty[WideRow]))
-    else Seq(Partition(WidePack.toColumns(Vector.empty, fields)))
-
   private def firstIndices(rows: Array[(Long, WideRow)], keys: Vector[Int]): Map[Any, Long] =
     rows.foldLeft(Map.empty[Any, Long]) { (seen, numbered) =>
       keyOf(numbered._2, keys) match
@@ -243,24 +208,3 @@ private[execution] object WideGroupStages:
     case Cell.Int64(value) => value
     case Cell.Utf8(value) => value
     case other => other
-
-  private def numberedRows(
-      part: Partition[_],
-      fields: Vector[ColumnField],
-  ): Iterator[(Long, WideRow)] =
-    WideColumnExchange.numberedRows(part, fields)
-
-  private def numberedGroups(part: Partition[_]): Iterator[(Long, WideRow)] =
-    part.data.iterator.map {
-      case (index: Long, row: WideRow) => (index, row)
-      case other =>
-        throw new IllegalStateException(
-          s"expected (Long, WideRow), found ${other.getClass.getName}",
-        )
-    }
-
-  private def rowsOf(data: Iterable[?]): Iterator[WideRow] =
-    data.iterator.flatMap {
-      case row: WideRow => Some(row)
-      case _ => None
-    }

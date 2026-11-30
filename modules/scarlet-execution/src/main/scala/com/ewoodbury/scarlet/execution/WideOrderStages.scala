@@ -20,11 +20,13 @@ private[execution] object WideOrderStages:
       query: QueryContext,
   ): Seq[Partition[WideRow]] =
     WideOrderSpill.sort(op, inputs, schema, query.conf, query.metrics).getOrElse {
-      val gathered = gather(inputs, schema)
-      if gathered.rows.isEmpty then empty(gathered.fields)
+      val gathered = WidePack.gather(inputs, schema)
+      if gathered.rows.isEmpty then WidePack.empty(gathered.fields)
       else
         kernelSort(gathered.rows, gathered.fields, op.keys)
-          .getOrElse(columnsOf(sortRows(gathered.rows, op.keys, gathered.fields), gathered.fields))
+          .getOrElse(
+            WidePack.columnsOf(sortRows(gathered.rows, op.keys, gathered.fields), gathered.fields),
+          )
     }
 
   def limit(
@@ -34,10 +36,10 @@ private[execution] object WideOrderStages:
   ): Seq[Partition[WideRow]] =
     require(op.count >= 0, "limit must not be negative")
     require(op.skip >= 0, "offset must not be negative")
-    val gathered = gather(inputs, schema)
+    val gathered = WidePack.gather(inputs, schema)
     val sliced = gathered.rows.iterator.drop(op.skip).take(op.count).toVector
-    if sliced.isEmpty then empty(gathered.fields)
-    else columnsOf(sliced, gathered.fields)
+    if sliced.isEmpty then WidePack.empty(gathered.fields)
+    else WidePack.columnsOf(sliced, gathered.fields)
 
   /**
    * When `tryRun` of the sort misses, reuse a lowered child in the same job. Stage the whole tree
@@ -72,25 +74,6 @@ private[execution] object WideOrderStages:
       staged,
     )
 
-  private final case class Gathered(rows: Vector[WideRow], fields: Vector[ColumnField])
-
-  private def gather(inputs: Seq[Partition[_]], schema: Vector[ColumnField]): Gathered =
-    val acc = inputs.foldLeft(Gathered(Vector.empty[WideRow], Vector.empty[ColumnField])) {
-      (state, part) =>
-        val (partRows, partFields) = part.data match
-          case columns: WideColumns =>
-            (columns.iterator.toVector, columns.fields)
-          case other =>
-            val taken = rowsOf(other).toVector
-            (taken, taken.headOption.map(_.fields).getOrElse(Vector.empty[ColumnField]))
-        val fields =
-          if state.fields.nonEmpty then state.fields
-          else if partFields.nonEmpty then partFields
-          else state.fields
-        Gathered(state.rows ++ partRows, fields)
-    }
-    Gathered(acc.rows, if acc.fields.nonEmpty then acc.fields else schema)
-
   private[execution] def compareRows(
       left: WideRow,
       right: WideRow,
@@ -108,7 +91,7 @@ private[execution] object WideOrderStages:
       rows: Vector[WideRow],
       fields: Vector[ColumnField],
   ): Seq[Partition[WideRow]] =
-    columnsOf(rows, fields)
+    WidePack.columnsOf(rows, fields)
 
   private[execution] def packed(
       rows: Iterator[WideRow],
@@ -116,24 +99,8 @@ private[execution] object WideOrderStages:
   ): Seq[Partition[WideRow]] =
     if fields.nonEmpty && WidePack.unique(fields) then
       val columns = WidePack.toColumns(rows, fields)
-      if columns.length == 0 then empty(fields) else Seq(Partition(columns))
+      if columns.length == 0 then WidePack.empty(fields) else Seq(Partition(columns))
     else packed(rows.toVector, fields)
-
-  private def empty(fields: Vector[ColumnField]): Seq[Partition[WideRow]] =
-    if fields.isEmpty || !WidePack.unique(fields) then Seq(Partition(Vector.empty[WideRow]))
-    else Seq(Partition(WidePack.toColumns(Vector.empty, fields)))
-
-  private def columnsOf(
-      rows: Vector[WideRow],
-      fields: Vector[ColumnField],
-  ): Seq[Partition[WideRow]] =
-    if rows.isEmpty then empty(fields)
-    else
-      val schema =
-        if fields.nonEmpty then fields
-        else rows.headOption.map(_.fields).getOrElse(Vector.empty[ColumnField])
-      if WidePack.unique(schema) then Seq(Partition(WidePack.toColumns(rows, schema)))
-      else Seq(Partition(rows))
 
   private def kernelSort(
       rows: Vector[WideRow],
@@ -411,9 +378,3 @@ private[execution] object WideOrderStages:
         throw new IllegalArgumentException(s"sort cell is $other")
       case None =>
         throw new IllegalArgumentException(s"column $ordinal outside width ${row.cells.size}")
-
-  private def rowsOf(data: Iterable[?]): Iterator[WideRow] =
-    data.iterator.flatMap {
-      case row: WideRow => Some(row)
-      case _ => None
-    }
