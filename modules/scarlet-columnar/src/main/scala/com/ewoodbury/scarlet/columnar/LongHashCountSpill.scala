@@ -1,7 +1,5 @@
 package com.ewoodbury.scarlet.columnar
 
-import java.util.concurrent.atomic.{AtomicLong, AtomicReference}
-
 import com.ewoodbury.scarlet.core.ScarletConf
 
 /**
@@ -33,91 +31,31 @@ import com.ewoodbury.scarlet.core.ScarletConf
  */
 private[scarlet] object LongHashCountSpill:
 
-  private val filesWritten = new AtomicLong
-  private val lastDirectory = new AtomicReference("")
+  private val core = HashCountSpillCore(
+    LongHashCount.inputRowBytes,
+    LongHashCount.addCounts,
+    (bucket, parts, parallelism) =>
+      HashExchange.partitionAllInt64(
+        Vector(bucket),
+        keyOrdinal = 0,
+        numPartitions = parts,
+        parallelism = parallelism,
+      ),
+  )
 
-  /**
-   * True when spill is on and this bucket's [[LongHashCount.inputRowBytes]] estimate is strictly
-   * above the budget. An empty bucket is false: the in-memory count allocates nothing.
-   */
   private[scarlet] def exceeds(bucket: ColumnBatch, conf: ScarletConf): Boolean =
-    conf.spillEnabled && LongHashCount.inputRowBytes(bucket.length.toLong) > conf.spillBudgetBytes
+    core.exceeds(bucket, conf)
 
-  /**
-   * Counts one exchanged bucket. Over budget, spills it and returns the merged partial. The caller
-   * counts buckets one at a time, so this store is closed before the next bucket starts.
-   */
   private[scarlet] def finish(
       bucket: ColumnBatch,
       parallelism: Int,
       batchSize: Int,
       conf: ScarletConf,
   ): ColumnBatch =
-    if (exceeds(bucket, conf)) then spill(bucket, parallelism, batchSize, conf)
-    else LongHashCount.addCounts(bucket)
+    core.finish(bucket, parallelism, batchSize, conf)
 
-  /** Spill files published since the last [[resetForTest]]. */
-  private[scarlet] def filesWrittenForTest: Long = filesWritten.get
+  private[scarlet] def filesWrittenForTest: Long = core.filesWrittenForTest
 
-  /** Directory of the store most recently opened, or empty when none has been. */
-  private[scarlet] def lastDirectoryForTest: String = lastDirectory.get
+  private[scarlet] def lastDirectoryForTest: String = core.lastDirectoryForTest
 
-  /** Clears the file counter and the recorded directory. */
-  private[scarlet] def resetForTest(): Unit =
-    filesWritten.set(0L)
-    lastDirectory.set("")
-
-  private def spill(
-      bucket: ColumnBatch,
-      parallelism: Int,
-      batchSize: Int,
-      conf: ScarletConf,
-  ): ColumnBatch =
-    val estimate = LongHashCount.inputRowBytes(bucket.length.toLong)
-    val parts = SpillStore.splitCount(bucket.length, estimate, conf)
-    val directory = SpillStore.directory(conf)
-    lastDirectory.set(directory.toString)
-    SpillStore.withSpill(directory, conf.spillMaxFiles, conf.spillMaxBytes) { store =>
-      val split = HashExchange.partitionAllInt64(
-        Vector(bucket),
-        keyOrdinal = 0,
-        numPartitions = parts,
-        parallelism = parallelism,
-      )
-      // One morsel at a time: publish, read back, count, delete. The store holds at most one
-      // file, so `spillMaxFiles` is not a function of the row count. The sub-partitioned pieces
-      // are materialised before this loop, and one piece's morsels are materialised as the fold
-      // reaches that piece, so live memory is the input bucket, that copy, those morsels, one
-      // read-back copy, the running partial, the fold table, and one open file.
-      val morsels = split.iterator
-        .filter(part => part.length > 0)
-        .flatMap(part => ColumnBatches.slice(part, batchSize).iterator)
-      val merged = morsels.foldLeft(Option.empty[ColumnBatch]) { (accumulator, morsel) =>
-        val file = publish(store, morsel)
-        val partial = countFile(file)
-        file.delete()
-        Some(accumulator.fold(partial)(running => fold(running, partial)))
-      }
-      merged.getOrElse {
-        throw new IllegalStateException("spill produced no morsels for a non-empty bucket")
-      }
-    }
-
-  private def publish(store: SpillStore, morsel: ColumnBatch): SpillFile =
-    val file = store.write(Vector(morsel))
-    val _ = filesWritten.incrementAndGet()
-    file
-
-  private def countFile(file: SpillFile): ColumnBatch =
-    file.read() match
-      case Vector(morsel) => LongHashCount.addCounts(morsel)
-      case other =>
-        throw new IllegalStateException(s"spill file holds ${other.length} batches")
-
-  /**
-   * Sums the running `(key, count)` partial with the morsel just counted.
-   * [[LongHashCount.addCounts]] refuses when the rows about to be inserted do not fit, before it
-   * allocates the table. The store deletes its files on the way out.
-   */
-  private def fold(running: ColumnBatch, partial: ColumnBatch): ColumnBatch =
-    LongHashCount.addCounts(ColumnBatches.concat(Vector(running, partial)))
+  private[scarlet] def resetForTest(): Unit = core.resetForTest()
