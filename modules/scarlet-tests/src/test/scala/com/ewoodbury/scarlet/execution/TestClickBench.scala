@@ -60,8 +60,12 @@ class TestClickBench extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val adv = ClickBenchSlice.advAsLong()
     val width = ClickBenchSlice.widthAsLong()
     ColumnarPlanner.lower(adv.plan).map(_.shape) shouldBe Some("WideCompute(Scan)")
-    WideSum.longColumn(adv.plan, 3) shouldBe Some(ClickBenchSlice.sumAdv)
-    WideSum.longColumn(width.plan, 3) shouldBe Some(ClickBenchSlice.sumWidth)
+    WideSum.longColumn(adv.plan, 3, QueryContext.compatibility) shouldBe Some(
+      ClickBenchSlice.sumAdv,
+    )
+    WideSum.longColumn(width.plan, 3, QueryContext.compatibility) shouldBe Some(
+      ClickBenchSlice.sumWidth,
+    )
     sameSum(adv, 3, ClickBenchSlice.sumAdv)
     sameSum(width, 3, ClickBenchSlice.sumWidth)
     sameCount(ClickBenchSlice.scan(), ClickBenchSlice.countAll)
@@ -69,8 +73,12 @@ class TestClickBench extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   "query 6" should "min and max ResolutionWidth" in {
     val planned = ClickBenchSlice.scan()
-    WideExtremum.minInt(planned.plan, 1) shouldBe Some(ClickBenchSlice.minWidth)
-    WideExtremum.maxInt(planned.plan, 1) shouldBe Some(ClickBenchSlice.maxWidth)
+    WideExtremum.minInt(planned.plan, 1, QueryContext.compatibility) shouldBe Some(
+      ClickBenchSlice.minWidth,
+    )
+    WideExtremum.maxInt(planned.plan, 1, QueryContext.compatibility) shouldBe Some(
+      ClickBenchSlice.maxWidth,
+    )
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
     planned.minIntColumn(1) shouldBe ClickBenchSlice.minWidth
     planned.maxIntColumn(1) shouldBe ClickBenchSlice.maxWidth
@@ -81,19 +89,25 @@ class TestClickBench extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   "query 3" should "sum UserID" in {
     val planned = ClickBenchSlice.scan()
-    WideSum.longColumn(planned.plan, 2) shouldBe Some(ClickBenchSlice.sumUser)
+    WideSum.longColumn(planned.plan, 2, QueryContext.compatibility) shouldBe Some(
+      ClickBenchSlice.sumUser,
+    )
     sameSum(planned, 2, ClickBenchSlice.sumUser)
   }
 
   "query 4" should "count distinct UserID" in {
     val planned = ClickBenchSlice.scan()
-    WideDistinctCount.count(planned.plan, 2) shouldBe Some(ClickBenchSlice.distinctUsers)
+    WideDistinctCount.count(planned.plan, 2, QueryContext.compatibility) shouldBe Some(
+      ClickBenchSlice.distinctUsers,
+    )
     sameDistinct(planned, 2, ClickBenchSlice.distinctUsers)
   }
 
   "query 5" should "count a repeating phrase" in {
     val planned = ClickBenchSlice.phrases()
-    WideDistinctCount.count(planned.plan, 3) shouldBe Some(ClickBenchSlice.distinctPhrases)
+    WideDistinctCount.count(planned.plan, 3, QueryContext.compatibility) shouldBe Some(
+      ClickBenchSlice.distinctPhrases,
+    )
     sameDistinct(planned, 3, ClickBenchSlice.distinctPhrases)
   }
 

@@ -54,7 +54,9 @@ class TestTpch extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       "WideCompute(WideFilter2(WideFilter1(WideFilter1(WideFilter0(WideFilter0(Scan))))))"
     ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some(shape)
     ColumnarPlanner.tryCount(planned.plan) shouldBe Some(TpchSlice.revenueRows)
-    WideSum.longColumn(planned.plan, 4) shouldBe Some(TpchSlice.revenue)
+    WideSum.longColumn(planned.plan, 4, QueryContext.compatibility) shouldBe Some(
+      TpchSlice.revenue,
+    )
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
     planned.sumLongColumn(4) shouldBe TpchSlice.revenue
   }

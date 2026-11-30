@@ -34,7 +34,8 @@ class TestMixedTail extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   "countByKey under mapPartitions" should "publish the count batch and match rows" in {
     val counted = pairs.countByKey
     val tailed = bump(counted)
-    Describe.describe(tailed.plan) shouldBe Option.empty[Describe.Described]
+    Describe.describe(tailed.plan, QueryContext.compatibility) shouldBe Option
+      .empty[Describe.Described]
     ColumnarPlanner.lower(tailed.plan) shouldBe Option.empty[PhysicalOp]
     ColumnarPlanner.lower(counted.plan).isDefined shouldBe true
 
@@ -62,7 +63,8 @@ class TestMixedTail extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   "countByKey of Int => Long under mapPartitions" should "publish the count batch and match rows" in {
     val counted = pairs.mapValues[Int, Int, Long]((value: Int) => value.toLong).countByKey
     val tailed = bump(counted)
-    Describe.describe(tailed.plan) shouldBe Option.empty[Describe.Described]
+    Describe.describe(tailed.plan, QueryContext.compatibility) shouldBe Option
+      .empty[Describe.Described]
     ColumnarPlanner.lower(counted.plan).map(_.shape) shouldBe Some(
       "CountByKey(Exchange(IntLongMapValue(Scan)))",
     )

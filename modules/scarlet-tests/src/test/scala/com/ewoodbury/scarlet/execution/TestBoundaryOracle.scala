@@ -85,7 +85,9 @@ class TestBoundaryOracle extends AnyFlatSpec with Matchers with BeforeAndAfterEa
       .ofIntPairs(Array(1, 2), Array(10, 20), 1)
       .mapValues[Int, Int, Long]((value: Int) => value.toLong)
     ColumnarPlanner.lower(mapped.plan).isDefined shouldBe true
-    Describe.describe(mapped.plan).map(_.choice) shouldBe Some(KernelChoice.IntLongMapValue)
+    Describe.describe(mapped.plan, QueryContext.compatibility).map(_.choice) shouldBe Some(
+      KernelChoice.IntLongMapValue,
+    )
     val found = mapped.collect().toSeq
     RowBoundary.childOracleRunsForTest shouldBe 0L
     matchesRow(mapped, found)
@@ -99,7 +101,7 @@ class TestBoundaryOracle extends AnyFlatSpec with Matchers with BeforeAndAfterEa
         .mapValues[Int, Int, String](value => value.toString)
     mapped.plan match
       case Plan.MapValuesOp(source, f) =>
-        RowBoundary.mapValues(source, f).shouldBeEmpty
+        RowBoundary.mapValues(source, f, QueryContext.compatibility).shouldBeEmpty
       case other => fail(s"expected mapValues, got $other")
     RowBoundary.childOracleRunsForTest should be > 0L
     val found = collectShown(mapped)

@@ -539,7 +539,7 @@ class TestSelectionBoundary extends AnyFlatSpec with Matchers with BeforeAndAfte
     )
     val (collected, batches, visits, _) = footprint {
       ColumnarPlanner
-        .runLowered(logical, op)
+        .runLowered(logical, op, QueryContext.compatibility)
         .getOrElse(fail("hand-built stack did not run"))
         .flatMap(_.data)
     }
@@ -570,7 +570,7 @@ class TestSelectionBoundary extends AnyFlatSpec with Matchers with BeforeAndAfte
       PhysicalOp.Filter(scan, PhysicalOp.Slot.Element),
       PhysicalOp.Slot.Element,
     )
-    ColumnarPlanner.runLowered(logical, op).shouldBeEmpty
+    ColumnarPlanner.runLowered(logical, op, QueryContext.compatibility).shouldBeEmpty
     calls.get() shouldBe 0
   }
 
@@ -607,7 +607,7 @@ class TestSelectionBoundary extends AnyFlatSpec with Matchers with BeforeAndAfte
     arm()
     val (collected, batches, visits, _) = footprint {
       ColumnarPlanner
-        .runLowered(logical, op)
+        .runLowered(logical, op, QueryContext.compatibility)
         .getOrElse(fail("hand-built stack did not run"))
         .flatMap(_.data)
     }
@@ -694,7 +694,7 @@ class TestSelectionBoundary extends AnyFlatSpec with Matchers with BeforeAndAfte
     val filtered = DistCollection(Plan.FilterOp(joined.plan, predicate))
     val lowered = ColumnarPlanner.lower(filtered.plan).getOrElse(fail("expected a lowered filter"))
     val thrown = intercept[IllegalStateException] {
-      ColumnarPlanner.runLowered(filtered.plan, lowered)
+      ColumnarPlanner.runLowered(filtered.plan, lowered, QueryContext.compatibility)
     }
     thrown.getClass shouldBe classOf[IllegalStateException]
     intercept[IllegalStateException] {

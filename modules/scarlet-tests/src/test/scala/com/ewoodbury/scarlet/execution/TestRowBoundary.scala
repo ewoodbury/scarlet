@@ -41,11 +41,12 @@ class TestRowBoundary extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   "an int scan under flatMap" should "publish the scan and match the row flatMap" in {
     val scanned = DistCollection.ofInts(Array(1, 2, 3, 4), 2)
     val mapped = scanned.flatMap((n: Int) => Seq(n, n + 10))
-    Describe.describe(mapped.plan) shouldBe Option.empty[Describe.Described]
+    Describe.describe(mapped.plan, QueryContext.compatibility) shouldBe Option
+      .empty[Describe.Described]
     ColumnarPlanner.lower(scanned.plan).isDefined shouldBe true
     mapped.plan match
       case Plan.FlatMapOp(source, f) =>
-        RowBoundary.flatMap(source, f).isDefined shouldBe true
+        RowBoundary.flatMap(source, f, QueryContext.compatibility).isDefined shouldBe true
       case other => fail(s"expected flatMap, got $other")
 
     val sink = new CountingSink
@@ -78,11 +79,12 @@ class TestRowBoundary extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   "an int-pair scan under flatMapValues" should "publish the scan and match the row function" in {
     val scanned = DistCollection.ofIntPairs(Array(1, 2, 3, 4), Array(10, 20, 30, 40), 2)
     val mapped = scanned.flatMapValues((value: Int) => Seq(value, value + 1))
-    Describe.describe(mapped.plan) shouldBe Option.empty[Describe.Described]
+    Describe.describe(mapped.plan, QueryContext.compatibility) shouldBe Option
+      .empty[Describe.Described]
     ColumnarPlanner.lower(scanned.plan).isDefined shouldBe true
     mapped.plan match
       case Plan.FlatMapValuesOp(source, f) =>
-        RowBoundary.flatMapValues(source, f).isDefined shouldBe true
+        RowBoundary.flatMapValues(source, f, QueryContext.compatibility).isDefined shouldBe true
       case other => fail(s"expected flatMapValues, got $other")
 
     val sink = new CountingSink
@@ -98,10 +100,11 @@ class TestRowBoundary extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val scanned = DistCollection(Seq((1, 10), erased(Some(2), None), (3, 30)), 1)
     val mapped =
       scanned.filterValues((value: Int) => value >= 0).flatMapValues((value: Int) => Seq(value))
-    Describe.describe(mapped.plan) shouldBe Option.empty[Describe.Described]
+    Describe.describe(mapped.plan, QueryContext.compatibility) shouldBe Option
+      .empty[Describe.Described]
     mapped.plan match
       case Plan.FlatMapValuesOp(source, f) =>
-        RowBoundary.flatMapValues(source, f).shouldBeEmpty
+        RowBoundary.flatMapValues(source, f, QueryContext.compatibility).shouldBeEmpty
       case other => fail(s"expected flatMapValues, got $other")
     collect(mapped) shouldBe row(collect(mapped))
   }
@@ -109,11 +112,14 @@ class TestRowBoundary extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   "an int scan under sortBy" should "publish the scan and match the row order" in {
     val scanned = DistCollection.ofInts(Array(3, 1, 4, 2), 2)
     val sorted = scanned.sortBy((n: Int) => n)
-    Describe.describe(sorted.plan) shouldBe Option.empty[Describe.Described]
+    Describe.describe(sorted.plan, QueryContext.compatibility) shouldBe Option
+      .empty[Describe.Described]
     ColumnarPlanner.lower(scanned.plan).isDefined shouldBe true
     sorted.plan match
       case Plan.SortByOp(source, keyFunc, ordering) =>
-        RowBoundary.sortBy(source, keyFunc, ordering).isDefined shouldBe true
+        RowBoundary
+          .sortBy(source, keyFunc, ordering, QueryContext.compatibility)
+          .isDefined shouldBe true
       case other => fail(s"expected sortBy, got $other")
 
     val sink = new CountingSink
@@ -130,10 +136,11 @@ class TestRowBoundary extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val scanned = DistCollection(Seq((1, 10), erased(None, Some(20)), (2, 30)), 1)
     val sorted =
       scanned.filterKeys((key: Int) => key >= 0).sortBy((pair: (Int, Int)) => pair._1)
-    Describe.describe(sorted.plan) shouldBe Option.empty[Describe.Described]
+    Describe.describe(sorted.plan, QueryContext.compatibility) shouldBe Option
+      .empty[Describe.Described]
     sorted.plan match
       case Plan.SortByOp(source, keyFunc, ordering) =>
-        RowBoundary.sortBy(source, keyFunc, ordering).shouldBeEmpty
+        RowBoundary.sortBy(source, keyFunc, ordering, QueryContext.compatibility).shouldBeEmpty
       case other => fail(s"expected sortBy, got $other")
     val found = show(collect(sorted))
     found shouldBe row(show(collect(sorted)))
@@ -144,12 +151,15 @@ class TestRowBoundary extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val left = DistCollection.ofIntPairs(Array(1, 2), Array(10, 20), 1)
     val right = DistCollection.ofIntPairs(Array(2, 3), Array(30, 40), 1)
     val grouped = left.cogroup(right)
-    Describe.describe(grouped.plan) shouldBe Option.empty[Describe.Described]
+    Describe.describe(grouped.plan, QueryContext.compatibility) shouldBe Option
+      .empty[Describe.Described]
     ColumnarPlanner.lower(left.plan).isDefined shouldBe true
     ColumnarPlanner.lower(right.plan).isDefined shouldBe true
     grouped.plan match
       case Plan.CoGroupOp(leftPlan, rightPlan) =>
-        RowBoundary.cogroup(leftPlan, rightPlan).isDefined shouldBe true
+        RowBoundary
+          .cogroup(leftPlan, rightPlan, QueryContext.compatibility)
+          .isDefined shouldBe true
       case other => fail(s"expected cogroup, got $other")
 
     val sink = new CountingSink
@@ -171,10 +181,11 @@ class TestRowBoundary extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       .filterKeys((key: Int) => key >= 0)
     val right = DistCollection.ofIntPairs(Array(1), Array(40), 1)
     val grouped = left.cogroup(right)
-    Describe.describe(grouped.plan) shouldBe Option.empty[Describe.Described]
+    Describe.describe(grouped.plan, QueryContext.compatibility) shouldBe Option
+      .empty[Describe.Described]
     grouped.plan match
       case Plan.CoGroupOp(leftPlan, rightPlan) =>
-        RowBoundary.cogroup(leftPlan, rightPlan).shouldBeEmpty
+        RowBoundary.cogroup(leftPlan, rightPlan, QueryContext.compatibility).shouldBeEmpty
       case other => fail(s"expected cogroup, got $other")
     grouped.collect().toSeq shouldBe row(grouped.collect().toSeq)
   }
@@ -188,7 +199,9 @@ class TestRowBoundary extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     ColumnarPlanner.lower(right.plan).isDefined shouldBe false
     grouped.plan match
       case Plan.CoGroupOp(leftPlan, rightPlan) =>
-        RowBoundary.cogroup(leftPlan, rightPlan).isDefined shouldBe true
+        RowBoundary
+          .cogroup(leftPlan, rightPlan, QueryContext.compatibility)
+          .isDefined shouldBe true
       case other => fail(s"expected cogroup, got $other")
 
     val sink = new CountingSink
@@ -207,12 +220,13 @@ class TestRowBoundary extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   "an int-pair scan under mapValues to string" should "publish the scan and match the row map" in {
     val scanned = DistCollection.ofIntPairs(Array(1, 2, 3, 4), Array(10, 20, 30, 40), 2)
     val mapped = scanned.mapValues((value: Int) => value.toString)
-    Describe.describe(mapped.plan) shouldBe Option.empty[Describe.Described]
+    Describe.describe(mapped.plan, QueryContext.compatibility) shouldBe Option
+      .empty[Describe.Described]
     ColumnarPlanner.lower(mapped.plan).isDefined shouldBe false
     ColumnarPlanner.lower(scanned.plan).isDefined shouldBe true
     mapped.plan match
       case Plan.MapValuesOp(source, f) =>
-        RowBoundary.mapValues(source, f).isDefined shouldBe true
+        RowBoundary.mapValues(source, f, QueryContext.compatibility).isDefined shouldBe true
       case other => fail(s"expected mapValues, got $other")
 
     val sink = new CountingSink
@@ -228,12 +242,13 @@ class TestRowBoundary extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   "an int scan under map to string" should "publish the scan and match the row map" in {
     val scanned = DistCollection.ofInts(Array(1, 2, 3, 4), 2)
     val mapped = scanned.map((n: Int) => n.toString)
-    Describe.describe(mapped.plan) shouldBe Option.empty[Describe.Described]
+    Describe.describe(mapped.plan, QueryContext.compatibility) shouldBe Option
+      .empty[Describe.Described]
     ColumnarPlanner.lower(mapped.plan).isDefined shouldBe false
     ColumnarPlanner.lower(scanned.plan).isDefined shouldBe true
     mapped.plan match
       case Plan.MapOp(source, f) =>
-        RowBoundary.map(source, f).isDefined shouldBe true
+        RowBoundary.map(source, f, QueryContext.compatibility).isDefined shouldBe true
       case other => fail(s"expected map, got $other")
 
     val sink = new CountingSink
@@ -250,17 +265,20 @@ class TestRowBoundary extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val scanned = DistCollection.ofIntPairs(Array(1, 2), Array(10, 20), 1)
     val mapped = scanned.mapValues((value: Int) => value + 1)
     ColumnarPlanner.lower(mapped.plan).isDefined shouldBe true
-    Describe.describe(mapped.plan).map(_.choice) shouldBe Some(KernelChoice.MapValue)
+    Describe.describe(mapped.plan, QueryContext.compatibility).map(_.choice) shouldBe Some(
+      KernelChoice.MapValue,
+    )
   }
 
   "a null key on filterKeys under mapValues to string" should "stay on the row plan" in {
     val scanned = DistCollection(Seq((1, 10), erased(None, Some(20)), (2, 30)), 1)
     val mapped =
       scanned.filterKeys((key: Int) => key >= 0).mapValues((value: Int) => value.toString)
-    Describe.describe(mapped.plan) shouldBe Option.empty[Describe.Described]
+    Describe.describe(mapped.plan, QueryContext.compatibility) shouldBe Option
+      .empty[Describe.Described]
     mapped.plan match
       case Plan.MapValuesOp(source, f) =>
-        RowBoundary.mapValues(source, f).shouldBeEmpty
+        RowBoundary.mapValues(source, f, QueryContext.compatibility).shouldBeEmpty
       case other => fail(s"expected mapValues, got $other")
     val found = collect(mapped).map(showCell)
     found shouldBe row(collect(mapped).map(showCell))
@@ -282,10 +300,11 @@ class TestRowBoundary extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     }.toMap
 
   private def refuse(mapped: DistCollection[(Int, Int)]): Unit =
-    Describe.describe(mapped.plan) shouldBe Option.empty[Describe.Described]
+    Describe.describe(mapped.plan, QueryContext.compatibility) shouldBe Option
+      .empty[Describe.Described]
     mapped.plan match
       case Plan.FlatMapOp(source, f) =>
-        RowBoundary.flatMap(source, f).shouldBeEmpty
+        RowBoundary.flatMap(source, f, QueryContext.compatibility).shouldBeEmpty
       case other => fail(s"expected flatMap, got $other")
 
   private def keep(row: (Int, Int)): Seq[(Int, Int)] = Seq(row)

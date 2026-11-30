@@ -109,7 +109,7 @@ class TestFoundationLock extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     ColumnarPlanner.lower(mapped.plan).shouldBeEmpty
     mapped.plan match
       case Plan.MapValuesOp(source, f) =>
-        RowBoundary.mapValues(source, f).isDefined shouldBe true
+        RowBoundary.mapValues(source, f, QueryContext.compatibility).isDefined shouldBe true
       case other => fail(s"expected mapValues, got $other")
     val rows = columnar {
       ColumnMetrics.withSink(new CountingSink) {
@@ -157,7 +157,7 @@ class TestFoundationLock extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     val mapped = scanned.flatMap((n: Int) => Seq(n, n + 10))
     mapped.plan match
       case Plan.FlatMapOp(source, f) =>
-        RowBoundary.flatMap(source, f).isDefined shouldBe true
+        RowBoundary.flatMap(source, f, QueryContext.compatibility).isDefined shouldBe true
       case other => fail(s"expected flatMap, got $other")
     val rows = columnar {
       ColumnMetrics.withSink(new CountingSink) {
@@ -187,7 +187,7 @@ class TestFoundationLock extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     intPairs.mapValues[Int, Int, Long]((value: Int) => value.toLong)
 
   private def describe(plan: Plan[_]): Describe.Described =
-    Describe.describe(plan).getOrElse(fail("plan did not lower"))
+    Describe.describe(plan, QueryContext.compatibility).getOrElse(fail("plan did not lower"))
 
   /** Columnar execution on for one collect, then the previous conf. */
   private def columnar[A](body: => A): A =

@@ -39,15 +39,15 @@ class TestUngroupedExtremum extends AnyFlatSpec with Matchers with BeforeAndAfte
     val values = Array(4, -8, 9, 1)
     val present = Array(true, true, false, true)
     val table = ints(values, present)
-    WideExtremum.minInt(table.plan, 0) shouldBe Some(-8)
-    WideExtremum.maxInt(table.plan, 0) shouldBe Some(4)
+    WideExtremum.minInt(table.plan, 0, QueryContext.compatibility) shouldBe Some(-8)
+    WideExtremum.maxInt(table.plan, 0, QueryContext.compatibility) shouldBe Some(4)
     agreeInt(table, -8, 4)
   }
 
   it should "keep one present neighbor of a null" in {
     val table = ints(Array(4, 9), Array(false, true))
-    WideExtremum.minInt(table.plan, 0) shouldBe Some(9)
-    WideExtremum.maxInt(table.plan, 0) shouldBe Some(9)
+    WideExtremum.minInt(table.plan, 0, QueryContext.compatibility) shouldBe Some(9)
+    WideExtremum.maxInt(table.plan, 0, QueryContext.compatibility) shouldBe Some(9)
     agreeInt(table, 9, 9)
   }
 
@@ -58,18 +58,18 @@ class TestUngroupedExtremum extends AnyFlatSpec with Matchers with BeforeAndAfte
     val table = ints(values, present)
     val least = foldInt(values, present, least = true)
     val greatest = foldInt(values, present, least = false)
-    WideExtremum.minInt(table.plan, 0) shouldBe Some(least)
-    WideExtremum.maxInt(table.plan, 0) shouldBe Some(greatest)
+    WideExtremum.minInt(table.plan, 0, QueryContext.compatibility) shouldBe Some(least)
+    WideExtremum.maxInt(table.plan, 0, QueryContext.compatibility) shouldBe Some(greatest)
     agreeInt(table, least, greatest)
   }
 
   it should "be zero when every slot is null or the column is empty" in {
     val empty = ints(Array.emptyIntArray, Array.emptyBooleanArray)
     val absent = ints(Array(1, 2, 3), Array(false, false, false))
-    WideExtremum.minInt(empty.plan, 0) shouldBe Some(0)
-    WideExtremum.maxInt(empty.plan, 0) shouldBe Some(0)
-    WideExtremum.minInt(absent.plan, 0) shouldBe Some(0)
-    WideExtremum.maxInt(absent.plan, 0) shouldBe Some(0)
+    WideExtremum.minInt(empty.plan, 0, QueryContext.compatibility) shouldBe Some(0)
+    WideExtremum.maxInt(empty.plan, 0, QueryContext.compatibility) shouldBe Some(0)
+    WideExtremum.minInt(absent.plan, 0, QueryContext.compatibility) shouldBe Some(0)
+    WideExtremum.maxInt(absent.plan, 0, QueryContext.compatibility) shouldBe Some(0)
     agreeInt(empty, 0, 0)
     agreeInt(absent, 0, 0)
   }
@@ -78,8 +78,8 @@ class TestUngroupedExtremum extends AnyFlatSpec with Matchers with BeforeAndAfte
     val table = DistCollection
       .ofColumns(Vector(WideInput.ints("n", Array(1, 2, 3, 4))), 2)
       .filterColumn(0, ColumnCompare(CompareOp.Gt, ColumnLiteral.Int32(2)))
-    WideExtremum.minInt(table.plan, 0) shouldBe Some(3)
-    WideExtremum.maxInt(table.plan, 0) shouldBe Some(4)
+    WideExtremum.minInt(table.plan, 0, QueryContext.compatibility) shouldBe Some(3)
+    WideExtremum.maxInt(table.plan, 0, QueryContext.compatibility) shouldBe Some(4)
     agreeInt(table, 3, 4)
   }
 
@@ -90,8 +90,8 @@ class TestUngroupedExtremum extends AnyFlatSpec with Matchers with BeforeAndAfte
     values(1) = Long.MaxValue
     val present = Array.tabulate(count)(index => index != 7)
     val table = longs(values, present)
-    WideExtremum.minLong(table.plan, 0) shouldBe Some(Long.MinValue)
-    WideExtremum.maxLong(table.plan, 0) shouldBe Some(Long.MaxValue)
+    WideExtremum.minLong(table.plan, 0, QueryContext.compatibility) shouldBe Some(Long.MinValue)
+    WideExtremum.maxLong(table.plan, 0, QueryContext.compatibility) shouldBe Some(Long.MaxValue)
     agreeLong(table, Long.MinValue, Long.MaxValue)
   }
 
@@ -102,8 +102,8 @@ class TestUngroupedExtremum extends AnyFlatSpec with Matchers with BeforeAndAfte
     val table = floats(values, present)
     val least = foldFloat(values, present, least = true)
     val greatest = foldFloat(values, present, least = false)
-    WideExtremum.minFloat(table.plan, 0) shouldBe Some(least)
-    WideExtremum.maxFloat(table.plan, 0) shouldBe Some(greatest)
+    WideExtremum.minFloat(table.plan, 0, QueryContext.compatibility) shouldBe Some(least)
+    WideExtremum.maxFloat(table.plan, 0, QueryContext.compatibility) shouldBe Some(greatest)
     agreeFloat(table, least, greatest)
   }
 
@@ -114,14 +114,14 @@ class TestUngroupedExtremum extends AnyFlatSpec with Matchers with BeforeAndAfte
     val table = doubles(values, present)
     val least = foldDouble(values, present, least = true)
     val greatest = foldDouble(values, present, least = false)
-    WideExtremum.minDouble(table.plan, 0) shouldBe Some(least)
-    WideExtremum.maxDouble(table.plan, 0) shouldBe Some(greatest)
+    WideExtremum.minDouble(table.plan, 0, QueryContext.compatibility) shouldBe Some(least)
+    WideExtremum.maxDouble(table.plan, 0, QueryContext.compatibility) shouldBe Some(greatest)
     agreeDouble(table, least, greatest)
   }
 
   "the wrong kind" should "stay off the int kernel" in {
     val table = DistCollection.ofColumns(Vector(WideInput.longs("n", Array(1L, -2L))), 1)
-    WideExtremum.minInt(table.plan, 0).shouldBeEmpty
+    WideExtremum.minInt(table.plan, 0, QueryContext.compatibility).shouldBeEmpty
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
     an[IllegalArgumentException] should be thrownBy table.minIntColumn(0)
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))

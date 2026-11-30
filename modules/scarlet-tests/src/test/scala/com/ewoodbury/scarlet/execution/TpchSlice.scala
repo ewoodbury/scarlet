@@ -498,7 +498,7 @@ object TpchSlice:
       ordinal: Int,
       expected: Long,
   ): Option[String] =
-    WideSum.longColumn(plan, ordinal) match
+    WideSum.longColumn(plan, ordinal, QueryContext.compatibility) match
       case Some(value) if value == expected => None
       case Some(value) => Some(s"$name columnar sum $value expected $expected")
       case None => Some(s"$name sum did not lower")

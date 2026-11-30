@@ -857,7 +857,9 @@ class TestColumnarActions extends AnyFlatSpec with Matchers with BeforeAndAfterE
     ColumnarPlanner.partitioning(strings.plan).shouldBeEmpty
     ColumnarPlanner.partitioning(widened.plan).isDefined shouldBe true
     val described =
-      Describe.describe(widened.plan).getOrElse(fail("mapValues to long did not lower"))
+      Describe
+        .describe(widened.plan, QueryContext.compatibility)
+        .getOrElse(fail("mapValues to long did not lower"))
     described.choice shouldBe KernelChoice.IntLongMapValue
     described.root.shape shouldBe "IntLongMapValue(Scan)"
     ColumnarPlanner.tryRun(widened.plan).isDefined shouldBe true

@@ -55,12 +55,13 @@ budget, metrics, and job id. The type now lives in `scarlet-execution`. Entry po
 (`DefaultExecutionService`, `ColumnarPlanner` try-paths, `DAGScheduler` / `StageBuilder`,
 `WideRun`, and `QueryContext.mapMorsels`) accept a context. DistCollection, `Sql.run`, and
 the public `ExecutionService` methods are unchanged: they use
-`QueryContext.compatibility`, which reads process-global `ScarletConf` and `ScarletRuntime`
-live. Kernels, layout helpers such as `ColumnarPlannerNodes.batchSize`, and most join-budget
-sites still read `ScarletConf.get` or `ScarletRuntime.get`. The two pools are not unified,
-job-scoped cleanup is not implemented, and retry classification is unchanged. Those follow
-in P1.3–P1.5. A later pass should stop kernels from reading the globals once the context is
-threaded all the way through.
+`QueryContext.compatibility`, which reads process-global `ScarletConf` live and resolves
+`ScarletRuntime` once at creation. During `lower` / `try*`, `batchSize`, `parallelism`, and
+`shuffleWidth` (and `layoutOf`) read that context. Broadcast build budgets, `JoinCost`,
+`LoweringTrace`'s own flag, and sort rank-split helpers still read `ScarletConf.get`. The
+two pools are not unified, job-scoped cleanup is not implemented, and retry classification
+is unchanged. Those follow in P1.3–P1.5. A later pass should stop the remaining kernels
+from reading the globals once the context is threaded all the way through.
 
 **Decline.** Lowering returns `Accepted` or `Declined(reason)`. A user
 `ClassCastException` is not a fallback signal. `ClosedKernelRefusal` stays a fatal action
