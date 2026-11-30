@@ -8,24 +8,11 @@ import com.ewoodbury.scarlet.core.ScarletConf
  * Spills one post-exchange `reduceByKey` bucket of `(Int, Int)` pairs that does not fit in its
  * budget.
  *
- * [[retainedBytes]] estimates the table [[HashReduce.int32]] would keep. It is an estimate, not a
- * measurement of the live set, and it ignores object headers. A bucket at or under the budget, and
- * every bucket while spill is disabled, is reduced in memory. A bucket over the budget is
- * sub-partitioned with [[HashExchange.partitionAll]], which uses `Math.floorMod` and drops a null
- * key. Each piece is cut into morsels, and each morsel is written to its own spill file. The
- * morsels are not kept. Each file is read back and reduced alone, then [[HashReduce.int32]] on
- * [[ColumnBatches.concat]] of the running partial and the new partial folds them. Null rules stay
- * in the kernel: a null key is dropped. A lone null value stays null. Two nulls, or a null that
- * meets a present value, call the operator with that null unboxed to `0`. The merged batch is the
- * only result, so a failure during the fold publishes nothing.
- *
- * Only the post-exchange bucket of [[HashReduce.byKey]], [[HashReduce.byKeySelected]], and a
- * projected pair reduce calls this. The partial combine before the exchange stays in memory. The
- * spill path never holds more than the input bucket, its sub-partitioned copy, the current piece's
- * morsels, one read-back copy, the running partial, the fold table, and one open file.
- * [[HashExchange.partitionAll]] materialises the sub-partitioned copy and [[ColumnBatches.slice]]
- * materialises the current piece's morsels before the fold.
+ * Estimate: [[retainedBytes]] for [[HashReduce.int32]] (not a live-set measurement). Split:
+ * [[HashExchange.partitionAll]]. Shared spill, null-key, and refusal policy:
+ * `docs/SPILL-AND-NULLS.md`.
  */
+
 private[scarlet] object HashReduceSpill:
 
   /** Thrown when a test asks the next spill merge to fail before it publishes. */

@@ -91,7 +91,7 @@ and are not reachable from `DefaultExecutionService`.
 normal stage graph and the order stage reads that output, runs today's `WideOrder`
 kernel (or the in-memory comparators for keys the kernel does not cover), and
 emits one partition. It is not a shuffle write. The gather stage itself runs inline
-on the driver. When `spillEnabled` is on and the gathered estimate exceeds
+on the driver. Shared spill, null-key, and refusal policy is in `docs/SPILL-AND-NULLS.md`. When `spillEnabled` is on and the gathered estimate exceeds
 `spillBudgetBytes`, each child partition is sorted as one or more chunked runs,
 written through `SpillStore`, and merged with a `spillFanIn` external merge. The
 final merge streams into a column builder. Ties break by the original gather index

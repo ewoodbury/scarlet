@@ -5,31 +5,13 @@ import com.ewoodbury.scarlet.core.ScarletConf
 /**
  * Spills one long shuffle-hash build bucket that does not fit in its budget.
  *
- * The trigger is [[LongHashJoin.retainedBuildBytes]] for the bucket's row count, the estimate of
- * the table [[LongHashJoin.innerInt64]] allocates. Spill is off unless
- * [[ScarletConf.spillEnabled]] is set. A bucket at or under [[ScarletConf.spillBudgetBytes]], and
- * every bucket while spill is off, is joined with [[LongHashJoin.innerInt64]].
- * [[ColumnPipeline.longInnerJoin]] keeps the in-memory [[MorselScheduler]] path when no bucket
- * exceeds.
- *
- * An empty probe bucket publishes [[ColumnBatches.emptyLongJoin]] and writes nothing, even when
- * the build bucket is over budget. An over-budget bucket opens one [[SpillStore]] and closes it
- * before the next bucket. Under-budget buckets open no store. The file count of a store is that
- * bucket's split, so `spillMaxFiles` is not summed across buckets.
- *
- * The split is [[HashExchange.partitionAllInt64Within]]. The piece is
- * `floorMod(floorDiv(Long.hashCode(key), parentWidth), parts)`, with `parentWidth` the shuffle
- * width. Null keys are dropped. Each non-empty build piece is one spill file of long pairs.
- * Morsels of a large piece share that file. The probe is not spilled. Each piece is read back,
- * refused when its estimate is still over the budget, and probed with [[LongHashJoin.innerInt64]].
- * One build table is open at a time. The piece outputs are concatenated into that bucket's batch.
- * The result is one batch per shuffle bucket, in bucket order.
- *
- * [[JoinSpill]] is the broadcast path. It publishes `(key, probe, build)` from one store. This
- * path publishes `(key, build, probe)` and does not call [[JoinSpill.finish]]. Broadcast,
- * sort-merge, and outer long joins do not spill. The bucket and its sub-partitioned copy stay
- * resident. The store is deleted before the call returns, on success and on throw.
+ * Trigger: [[LongHashJoin.retainedBuildBytes]] / [[LongHashJoin.innerInt64]]. In-memory path:
+ * [[ColumnPipeline.longInnerJoin]]. Split: [[HashExchange.partitionAllInt64Within]]. An empty
+ * probe publishes [[ColumnBatches.emptyLongJoin]] and writes nothing. Broadcast, sort-merge, and
+ * outer long joins do not spill. Shared spill, null-key, and refusal policy:
+ * `docs/SPILL-AND-NULLS.md`.
  */
+
 private[scarlet] object LongHashJoinSpill:
 
   /** Thrown when a test asks the second over-budget bucket to fail before it probes. */

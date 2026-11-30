@@ -7,17 +7,11 @@ import com.ewoodbury.scarlet.core.ScarletConf
 /**
  * Spills one post-exchange grouped-sum bucket that does not fit in its budget.
  *
- * [[retainedBytes]] estimates the table [[HashAggregate.sumInt64]] would keep. It is an estimate,
- * not a measurement of the live set, and it ignores object headers. A bucket at or under the
- * budget, and every bucket while spill is disabled, is summed in memory. A bucket over the budget
- * is sub-partitioned with [[HashExchange.partitionAll]], which uses `Math.floorMod` and drops a
- * null key. Each piece is cut into morsels, and each morsel is written to its own spill file. The
- * morsels are not kept. Each file is read back and summed alone, then
- * [[HashAggregate.mergeSumPartials]] folds those partials. A null sum stays null. The merged batch
- * is the only result, so a failure during the fold publishes nothing.
- *
- * Only [[ColumnPipeline]]'s grouped sum calls this. `reduceByKey` and min/max do not.
+ * Estimate: [[retainedBytes]] for [[HashAggregate.sumInt64]]. Split:
+ * [[HashExchange.partitionAll]]. Shared spill, null-key, and refusal policy:
+ * `docs/SPILL-AND-NULLS.md`.
  */
+
 private[scarlet] object SumSpill:
 
   /** Thrown when a test asks the next spill merge to fail before it publishes. */

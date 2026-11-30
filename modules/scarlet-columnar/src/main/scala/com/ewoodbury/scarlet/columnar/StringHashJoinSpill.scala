@@ -8,35 +8,11 @@ import com.ewoodbury.scarlet.core.ScarletConf
 /**
  * Spills one string shuffle-hash build bucket that does not fit in its budget.
  *
- * The trigger is [[retainedBytes]] for that bucket. It includes the dictionary, not only the code
- * arrays. Spill is off unless [[ScarletConf.spillEnabled]] is set. A bucket at or under
- * [[ScarletConf.spillBudgetBytes]], and every bucket while spill is off, is joined with
- * [[StringHashJoin.joinBucket]], the kernel [[StringHashJoin.inner]] runs after the exchange.
- * [[StringHashJoin.inner]] keeps that in-memory path when no bucket exceeds, and writes nothing.
- *
- * An empty probe bucket publishes [[ColumnBatches.emptyStringJoin]] and writes nothing, even when
- * the build bucket is over budget. An over-budget bucket opens one [[SpillStore]] and closes it
- * before the next bucket. Under-budget buckets open no store. The file count of a store is that
- * bucket's split, so `spillMaxFiles` is not summed across buckets.
- *
- * The split is [[HashExchange.partitionAllUtf8Within]]. The parent exchange already assigned
- * `floorMod(StringHash.hash(text), parentWidth)`. The piece is
- * `floorMod(floorDiv(StringHash.hash(text), parentWidth), parts)`, so keys that share a bucket
- * still separate when their hash quotients differ. A second `floorMod(hash, parts)` does not, when
- * `parts` divides `parentWidth`. Null keys are dropped. `""` is a present key. Each non-empty
- * build piece is one spill file. Morsels of a large piece share that file. The probe is
- * sub-partitioned in memory and is not spilled. Each build piece is read back, refused when its
- * estimate is still over the budget, and probed with [[StringHashJoin.joinBucket]]. One build
- * table is open at a time. The piece outputs are concatenated into that bucket's batch. The result
- * is one batch per shuffle bucket, in bucket order.
- *
- * The two sides keep independent dictionaries. Matching is string equality, which is what the
- * in-memory join already does. The store writes each build piece with the string-pair codec:
- * validity, then the dictionary, then the codes. A selected input is scattered by
- * [[StringHashJoin]] before this runs, so a spill file holds survivor rows only. Broadcast,
- * sort-merge, and outer string joins do not reach this path. The bucket and its sub-partitioned
- * copy stay resident. The store is deleted before the call returns, on success and on throw.
+ * Trigger: [[retainedBytes]], which includes the dictionary, not only the code arrays. In-memory
+ * path: [[StringHashJoin.joinBucket]] via [[StringHashJoin.inner]]. Shared spill, null-key, and
+ * refusal policy: `docs/SPILL-AND-NULLS.md`.
  */
+
 private[scarlet] object StringHashJoinSpill:
 
   /** Thrown when a test asks the second over-budget bucket to fail before it probes. */

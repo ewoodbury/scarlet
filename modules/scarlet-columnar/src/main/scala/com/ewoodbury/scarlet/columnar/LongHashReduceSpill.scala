@@ -8,28 +8,11 @@ import com.ewoodbury.scarlet.core.ScarletConf
  * Spills one post-exchange `reduceByKey` bucket of `(Long, Long)` pairs that does not fit in its
  * budget.
  *
- * [[retainedBytes]] estimates the table [[LongHashReduce.int64]] would keep. It is an estimate,
- * not a measurement of the live set, and it ignores object headers. A bucket at or under the
- * budget, and every bucket while spill is disabled, is reduced in memory. A bucket over the budget
- * is sub-partitioned with [[HashExchange.partitionAllInt64]], which uses `Long.hashCode` and
- * `Math.floorMod` and drops a null key. Each piece is cut into morsels, and each morsel is written
- * to its own spill file. The morsels are not kept. Each file is read back and reduced alone, then
- * [[LongHashReduce.int64]] on [[ColumnBatches.concat]] of the running partial and the new partial
- * folds them. Concatenation keeps validity bits, so a null group stays null until a later value
- * arrives, and a present group stays present. Null rules stay in the kernel: a null key is
- * dropped, one null value stays a null group, and a second value, present or null, unboxes each
- * null as `0` and applies the operator. The merged batch is the only result, so a failure during
- * the fold publishes nothing.
- *
- * Only [[LongHashReduce.byKey]] and [[LongHashReduce.byKeySelected]] call this, and only for the
- * post-exchange bucket. The partial combine before the exchange stays in memory. The spill path
- * never holds more than the input bucket, its sub-partitioned copy, the current piece's morsels,
- * one read-back copy, the running partial, the fold table, and one open file. The running partial
- * is the result so far, so it is `O(distinct keys)` and cannot be bounded by the budget.
- * [[HashExchange.partitionAllInt64]] materialises the sub-partitioned copy, and
- * [[ColumnBatches.slice]] materialises one piece's morsels at a time as the fold reaches that
- * piece.
+ * Estimate: [[retainedBytes]] for [[LongHashReduce.int64]]. Split:
+ * [[HashExchange.partitionAllInt64]]. Shared spill, null-key, and refusal policy:
+ * `docs/SPILL-AND-NULLS.md`.
  */
+
 private[scarlet] object LongHashReduceSpill:
 
   /** Message of the exception thrown when a test asks the next spill merge to fail. */

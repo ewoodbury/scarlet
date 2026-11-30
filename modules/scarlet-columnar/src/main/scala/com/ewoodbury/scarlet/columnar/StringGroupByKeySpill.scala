@@ -10,22 +10,11 @@ import com.ewoodbury.scarlet.core.ScarletConf
 /**
  * Spills one post-exchange string `groupByKey` bucket that does not fit in its budget.
  *
- * The estimate is the int group table for the dictionary codes, plus `dictionaryEntries * 8` and
- * the UTF-8 payload. An entry no row uses is charged. A null key is an empty slot, not a
- * dictionary entry. Zero rows allocate nothing, and the dictionary is not added. A bucket at or
- * under the budget, and every bucket while spill is off, is grouped in memory and opens no store.
- * Spill off does not throw [[ClosedKernelRefusal]].
- *
- * A bucket over the budget is cut with [[ColumnBatches.slice]] in input order. The bucket is not
- * rehashed. A slice shares the parent dictionary, so each morsel is compacted before it is charged
- * or written. Otherwise one row would be charged for strings that belong to other pieces. Each
- * compacted morsel is written, read back, and grouped with [[GroupByKey.groupStrings]]. Groups are
- * merged by string equality, so codes from two dictionaries are not compared. `""` is a present
- * key. `"é"` and `"e\u0301"` stay distinct. The appended groups are not bounded by the budget.
- *
- * A compacted morsel whose estimate does not fit throws [[ClosedKernelRefusal]] before
- * [[GroupByKey.groupStrings]] allocates that table. The store deletes its files on that throw.
+ * Estimate: the int code table plus `dictionaryEntries * 8` and the UTF-8 payload, including
+ * unused entries. A null key is an empty slot, not a dictionary entry. Spill off does not throw
+ * [[ClosedKernelRefusal]]. Shared spill, null-key, and refusal policy: `docs/SPILL-AND-NULLS.md`.
  */
+
 @SuppressWarnings(
   Array(
     "org.wartremover.warts.Var",

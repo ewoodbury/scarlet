@@ -9,27 +9,11 @@ import com.ewoodbury.scarlet.core.ScarletConf
  * Spills one post-exchange `reduceByKey` bucket of `(String, Int)` pairs that does not fit in its
  * budget.
  *
- * [[retainedBytes]] estimates the table [[StringHashReduce.reduce]] would keep. It is an estimate,
- * not a measurement of the live set, and it ignores object headers. A bucket at or under the
- * budget, and every bucket while spill is disabled, is reduced in memory. A bucket over the budget
- * is sub-partitioned with [[HashExchange.partitionAllUtf8]], which uses `StringHash.hash` and
- * `Math.floorMod` and drops a null key. Each piece is cut into morsels, and each morsel is written
- * to its own spill file. The morsels are not kept. Each file is read back and reduced alone, then
- * [[StringHashReduce.reduce]] on [[ColumnBatches.concat]] of the running partial and the new
- * partial folds them. Concatenation remaps unlike dictionaries, so a code compared in the fold is
- * the same string. Null rules stay in the kernel: a null key is dropped, and `""` is kept. A null
- * value never reaches the kernel. The merged batch is the only result, so a failure during the
- * fold publishes nothing.
- *
- * Only [[StringHashReduce.byKey]], [[StringHashReduce.byKeySelected]], and
- * [[StringHashReduce.exchangeReduced]] call this, and only for the post-exchange bucket. The
- * partial combine before the exchange stays in memory. The spill path never holds more than the
- * input bucket, its sub-partitioned copy, the current piece's morsels, one read-back copy, the
- * running partial, the fold table and its dictionary, and one open file. The running partial is
- * the result so far, so it is `O(distinct keys)` and cannot be bounded by the budget.
- * [[HashExchange.partitionAllUtf8]] materialises the sub-partitioned copy, and
- * [[ColumnBatches.slice]] materialises one piece's morsels as the fold reaches that piece.
+ * Estimate: [[retainedBytes]] for [[StringHashReduce.reduce]]. Split:
+ * [[HashExchange.partitionAllUtf8]]. Shared spill, null-key, and refusal policy:
+ * `docs/SPILL-AND-NULLS.md`.
  */
+
 private[scarlet] object StringHashReduceSpill:
 
   /** Message of the exception thrown when a test asks the next spill merge to fail. */

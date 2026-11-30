@@ -5,32 +5,12 @@ import com.ewoodbury.scarlet.core.ScarletConf
 /**
  * Spills one int shuffle-hash build bucket that does not fit in its budget.
  *
- * The trigger is [[HashJoin.retainedBuildBytes]] for the bucket's row count, the estimate
- * [[HashJoin.openInt32]] uses before it allocates. Spill is off unless
- * [[ScarletConf.spillEnabled]] is set. A bucket at or under [[ScarletConf.spillBudgetBytes]], and
- * every bucket while spill is off, is joined with [[HashJoin.innerInt32]].
- * [[ColumnPipeline.innerJoin]] keeps the in-memory [[MorselScheduler]] path when no bucket
- * exceeds.
- *
- * An empty probe bucket publishes [[ColumnBatches.emptyIntJoin]] and writes nothing, even when the
- * build bucket is over budget. An over-budget bucket opens one [[SpillStore]] and closes it before
- * the next bucket. Under-budget buckets open no store. The file count of a store is that bucket's
- * split, so `spillMaxFiles` is not summed across buckets.
- *
- * The split is [[HashExchange.partitionAllWithin]]. The piece is
- * `floorMod(floorDiv(key, parentWidth), parts)`, with `parentWidth` the shuffle width. Null keys
- * are dropped. Each non-empty build piece is one spill file. Morsels of a large piece share that
- * file. The probe is not spilled. Each piece is read back, refused when its estimate is still over
- * the budget, and probed with [[HashJoin.innerInt32]]. One build table is open at a time. The
- * piece outputs are concatenated into that bucket's batch. The result is one batch per shuffle
- * bucket, in bucket order.
- *
- * [[JoinSpill]] is the broadcast path. It publishes `(key, probe, build)` from one store. This
- * path publishes `(key, build, probe)` and does not call [[JoinSpill.finish]]. The long path is
- * [[LongHashJoinSpill]]. A string shuffle-hash build bucket spills through
- * [[StringHashJoinSpill]], not this object. The bucket and its sub-partitioned copy stay resident.
- * The store is deleted before the call returns, on success and on throw.
+ * Trigger: [[HashJoin.retainedBuildBytes]] / [[HashJoin.openInt32]]. In-memory path:
+ * [[HashJoin.innerInt32]] via [[ColumnPipeline.innerJoin]]. Split:
+ * [[HashExchange.partitionAllWithin]]. An empty probe publishes [[ColumnBatches.emptyIntJoin]] and
+ * writes nothing. Shared spill, null-key, and refusal policy: `docs/SPILL-AND-NULLS.md`.
  */
+
 private[scarlet] object HashJoinSpill:
 
   /** Thrown when a test asks the second over-budget bucket to fail before it probes. */
