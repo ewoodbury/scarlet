@@ -10,8 +10,8 @@ final class WorkerSnapshot private[core] (
  * Lets a scheduler copy caller-scoped state onto a pool worker. The runtime module registers a
  * hook that captures the thread-local [[com.ewoodbury.scarlet.runtime.ScarletRuntime]] override;
  * schedulers snapshot on the submitting thread and restore around the worker body. The snapshot
- * also carries [[JobScope]] so shuffle, broadcast, and spill writes on a worker stay tagged
- * with the submitting job.
+ * also carries [[JobScope]] so shuffle, broadcast, and spill writes on a worker stay tagged with
+ * the submitting job.
  */
 @SuppressWarnings(
   Array(

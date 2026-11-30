@@ -1,9 +1,8 @@
 package com.ewoodbury.scarlet.execution
 
 import java.nio.file.{Files, Path}
-import java.util.concurrent.{CountDownLatch, TimeUnit}
 import java.util.concurrent.atomic.AtomicReference
-
+import java.util.concurrent.{CountDownLatch, TimeUnit}
 
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec

@@ -39,8 +39,8 @@ import com.ewoodbury.scarlet.core.{DecimalRules, ScarletConf}
  *
  * [[SpillStore.withSpill]] and [[close]] delete the files this store published. Both run on
  * success, on failure, and when the body is cancelled. [[releaseJob]] closes leftover stores
- * opened while [[com.ewoodbury.scarlet.core.JobScope]] was bound to that job, so a job that
- * skips `withSpill` still drops its files.
+ * opened while [[com.ewoodbury.scarlet.core.JobScope]] was bound to that job, so a job that skips
+ * `withSpill` still drops its files.
  *
  * [[SpillFile.read]] returns every batch after the footer CRC and each batch CRC have been
  * checked. [[SpillFile.batches]] checks the footer CRC before the first batch and checks each

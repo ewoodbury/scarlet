@@ -1,9 +1,9 @@
 package com.ewoodbury.scarlet.core
 
 /**
- * Thread-local job id used to tag shuffle, broadcast, and spill writes so a job can release
- * only its own data. [[using]] nests: the previous id is restored when the body returns, throws,
- * or is cancelled. Pool workers inherit the submitter's id through [[WorkerLocals]].
+ * Thread-local job id used to tag shuffle, broadcast, and spill writes so a job can release only
+ * its own data. [[using]] nests: the previous id is restored when the body returns, throws, or is
+ * cancelled. Pool workers inherit the submitter's id through [[WorkerLocals]].
  */
 @SuppressWarnings(
   Array(

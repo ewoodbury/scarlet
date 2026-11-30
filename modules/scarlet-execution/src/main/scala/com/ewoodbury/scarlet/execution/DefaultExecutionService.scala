@@ -28,7 +28,9 @@ import com.ewoodbury.scarlet.core.*
  */
 class DefaultExecutionService extends ExecutionService {
 
-  /** One job scope per public action; shuffle, broadcast, and leftover spill are released after. */
+  /**
+   * One job scope per public action; shuffle, broadcast, and leftover spill are released after.
+   */
   private def runPublic[A](body: QueryContext => A): A =
     QueryContext.run(QueryContext.compatibility)(body)
 
@@ -234,39 +236,39 @@ class DefaultExecutionService extends ExecutionService {
 
   def sumInt(plan: Plan[Int]): Long =
     runPublic { query =>
-    ColumnarPlanner.trySumInt(plan, query).getOrElse {
-      rowPartitions(plan, query).foldLeft(0L) { (total, partition) =>
-        partition.data.foldLeft(total)((acc, value) => acc + value.toLong)
+      ColumnarPlanner.trySumInt(plan, query).getOrElse {
+        rowPartitions(plan, query).foldLeft(0L) { (total, partition) =>
+          partition.data.foldLeft(total)((acc, value) => acc + value.toLong)
+        }
       }
-    }
     }
 
   def sumLong(plan: Plan[Long]): Long =
     runPublic { query =>
-    ColumnarPlanner.trySumLong(plan, query).getOrElse {
-      rowPartitions(plan, query).foldLeft(0L) { (total, partition) =>
-        partition.data.foldLeft(total)((acc, value) => acc + value)
+      ColumnarPlanner.trySumLong(plan, query).getOrElse {
+        rowPartitions(plan, query).foldLeft(0L) { (total, partition) =>
+          partition.data.foldLeft(total)((acc, value) => acc + value)
+        }
       }
-    }
     }
 
   def sumWideLong(plan: Plan[WideRow], ordinal: Int): Long =
     runPublic { query =>
-    WideSum.longColumn(plan, ordinal, query).getOrElse {
-      // A join under this sum is not a stage. The partition path runs that join on rows.
-      executePartitions(plan, query).foldLeft(0L) { (total, partition) =>
-        partition.data.foldLeft(total)((acc, row) => addLongCell(acc, row, ordinal))
+      WideSum.longColumn(plan, ordinal, query).getOrElse {
+        // A join under this sum is not a stage. The partition path runs that join on rows.
+        executePartitions(plan, query).foldLeft(0L) { (total, partition) =>
+          partition.data.foldLeft(total)((acc, row) => addLongCell(acc, row, ordinal))
+        }
       }
-    }
     }
 
   def sumWideDecimal(plan: Plan[WideRow], ordinal: Int): Long =
     runPublic { query =>
-    WideSum.decimalColumn(plan, ordinal, query).getOrElse {
-      rowPartitions(plan, query).foldLeft(0L) { (total, partition) =>
-        partition.data.foldLeft(total)((acc, row) => addDecimalCell(acc, row, ordinal))
+      WideSum.decimalColumn(plan, ordinal, query).getOrElse {
+        rowPartitions(plan, query).foldLeft(0L) { (total, partition) =>
+          partition.data.foldLeft(total)((acc, row) => addDecimalCell(acc, row, ordinal))
+        }
       }
-    }
     }
 
   private def addLongCell(total: Long, row: WideRow, ordinal: Int): Long =
@@ -297,63 +299,63 @@ class DefaultExecutionService extends ExecutionService {
 
   def minWideInt(plan: Plan[WideRow], ordinal: Int): Int =
     runPublic { query =>
-    WideExtremum
-      .minInt(plan, ordinal, query)
-      .getOrElse(foldInt(plan, ordinal, least = true, query))
+      WideExtremum
+        .minInt(plan, ordinal, query)
+        .getOrElse(foldInt(plan, ordinal, least = true, query))
     }
 
   def maxWideInt(plan: Plan[WideRow], ordinal: Int): Int =
     runPublic { query =>
-    WideExtremum
-      .maxInt(plan, ordinal, query)
-      .getOrElse(foldInt(plan, ordinal, least = false, query))
+      WideExtremum
+        .maxInt(plan, ordinal, query)
+        .getOrElse(foldInt(plan, ordinal, least = false, query))
     }
 
   def minWideLong(plan: Plan[WideRow], ordinal: Int): Long =
     runPublic { query =>
-    WideExtremum
-      .minLong(plan, ordinal, query)
-      .getOrElse(foldLong(plan, ordinal, least = true, query))
+      WideExtremum
+        .minLong(plan, ordinal, query)
+        .getOrElse(foldLong(plan, ordinal, least = true, query))
     }
 
   def maxWideLong(plan: Plan[WideRow], ordinal: Int): Long =
     runPublic { query =>
-    WideExtremum
-      .maxLong(plan, ordinal, query)
-      .getOrElse(foldLong(plan, ordinal, least = false, query))
+      WideExtremum
+        .maxLong(plan, ordinal, query)
+        .getOrElse(foldLong(plan, ordinal, least = false, query))
     }
 
   def minWideFloat(plan: Plan[WideRow], ordinal: Int): Float =
     runPublic { query =>
-    WideExtremum
-      .minFloat(plan, ordinal, query)
-      .getOrElse(foldFloat(plan, ordinal, least = true, query))
+      WideExtremum
+        .minFloat(plan, ordinal, query)
+        .getOrElse(foldFloat(plan, ordinal, least = true, query))
     }
 
   def maxWideFloat(plan: Plan[WideRow], ordinal: Int): Float =
     runPublic { query =>
-    WideExtremum
-      .maxFloat(plan, ordinal, query)
-      .getOrElse(foldFloat(plan, ordinal, least = false, query))
+      WideExtremum
+        .maxFloat(plan, ordinal, query)
+        .getOrElse(foldFloat(plan, ordinal, least = false, query))
     }
 
   def minWideDouble(plan: Plan[WideRow], ordinal: Int): Double =
     runPublic { query =>
-    WideExtremum
-      .minDouble(plan, ordinal, query)
-      .getOrElse(foldDouble(plan, ordinal, least = true, query))
+      WideExtremum
+        .minDouble(plan, ordinal, query)
+        .getOrElse(foldDouble(plan, ordinal, least = true, query))
     }
 
   def maxWideDouble(plan: Plan[WideRow], ordinal: Int): Double =
     runPublic { query =>
-    WideExtremum
-      .maxDouble(plan, ordinal, query)
-      .getOrElse(foldDouble(plan, ordinal, least = false, query))
+      WideExtremum
+        .maxDouble(plan, ordinal, query)
+        .getOrElse(foldDouble(plan, ordinal, least = false, query))
     }
 
   def countWideDistinct(plan: Plan[WideRow], ordinal: Int): Long =
     runPublic { query =>
-    WideDistinctCount.count(plan, ordinal, query).getOrElse(foldDistinct(plan, ordinal, query))
+      WideDistinctCount.count(plan, ordinal, query).getOrElse(foldDistinct(plan, ordinal, query))
     }
 
   @SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
@@ -479,25 +481,25 @@ class DefaultExecutionService extends ExecutionService {
 
   def sumDouble(plan: Plan[Double]): Double =
     runPublic { query =>
-    ColumnarPlanner.trySumDouble(plan, query).getOrElse {
-      rowPartitions(plan, query).foldLeft(0.0) { (total, partition) =>
-        partition.data.foldLeft(total)((acc, value) => acc + value)
+      ColumnarPlanner.trySumDouble(plan, query).getOrElse {
+        rowPartitions(plan, query).foldLeft(0.0) { (total, partition) =>
+          partition.data.foldLeft(total)((acc, value) => acc + value)
+        }
       }
-    }
     }
 
   def sumFloat(plan: Plan[Float]): Float =
     runPublic { query =>
-    ColumnarPlanner.trySumFloat(plan, query).getOrElse {
-      rowPartitions(plan, query).foldLeft(0.0f) { (total, partition) =>
-        partition.data.foldLeft(total)((acc, value) => acc + value)
+      ColumnarPlanner.trySumFloat(plan, query).getOrElse {
+        rowPartitions(plan, query).foldLeft(0.0f) { (total, partition) =>
+          partition.data.foldLeft(total)((acc, value) => acc + value)
+        }
       }
-    }
     }
 
   def groupedSum(plan: Plan[(Int, Int)]): Long =
     runPublic { query =>
-    ColumnarPlanner.tryGroupedSum(plan, query).getOrElse(groupedSumOnRows(plan, query))
+      ColumnarPlanner.tryGroupedSum(plan, query).getOrElse(groupedSumOnRows(plan, query))
     }
 
   /**
@@ -584,11 +586,11 @@ class DefaultExecutionService extends ExecutionService {
     if (n <= 0) Seq.empty
     else
       runPublic { query =>
-      ColumnarPlanner.tryTake(plan, n, query).getOrElse {
-        // First `n` rows of the split plan. Wrapping `it.take(n)` around `plan` first makes the
-        // root opaque, and the row scheduler then publishes no child batch.
-        MixedAction.partitions(plan, query).iterator.flatMap(_.data.iterator).take(n).toSeq
-      }
+        ColumnarPlanner.tryTake(plan, n, query).getOrElse {
+          // First `n` rows of the split plan. Wrapping `it.take(n)` around `plan` first makes the
+          // root opaque, and the row scheduler then publishes no child batch.
+          MixedAction.partitions(plan, query).iterator.flatMap(_.data.iterator).take(n).toSeq
+        }
       }
 }
 

@@ -37,7 +37,10 @@ object SpillSettings:
       fanIn = conf.spillFanIn,
     )
 
-/** Identifier allocated for one [[QueryContext]]. Used to release that job's shuffle, broadcast, and spill. */
+/**
+ * Identifier allocated for one [[QueryContext]]. Used to release that job's shuffle, broadcast,
+ * and spill.
+ */
 opaque type JobId = Long
 
 object JobId:
