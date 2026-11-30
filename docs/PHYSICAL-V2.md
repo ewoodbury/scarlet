@@ -87,26 +87,27 @@ are not inspected into `Expr`.
 The first executable step toward this layout is Option B: put today's wide join, group,
 sort, and limit on the stage DAG as a per-partition column payload, wrapping the existing
 kernels or `WideRun`. Wide sort and limit already land as gather stages that wrap
-`WideOrder` (and the `WideOrderRows` comparators for keys the kernel does not cover).
+`WideOrder` (and the in-memory comparators for keys the kernel does not cover).
 Wide group lands as a hash-shuffle stage through the existing job-scoped
-`ShuffleService`, then aggregates with `WideGroup` or the `WideGroupRows` oracle.
-Wide hash join and left hash join land as hash-shuffle stages through the same
-job-scoped service, then probe with `WideJoin` or the `WideJoinRows` oracle. A
-broadcast join is a gather-style stage: the left child is kept in place and the
-right child is broadcast once. Wide filter, compute, and project above a staged join, group, or sort land as a
-new narrow stage after that shuffle or gather. `WideStepRows` and `WideProjectRows`
-remain as oracles when the tree is not stageable. A later step replaces the
-row-keyed group and join writes with a real `ShuffleService` column exchange
-and spill, and moves the remaining `Wide*Rows` oracles under test sources.
+`ShuffleService`, then aggregates with `WideGroup` or `GroupList`. Wide hash join
+and left hash join land as hash-shuffle stages through the same job-scoped service,
+then probe with `WideJoin`. A broadcast join is a gather-style stage: the left
+child is kept in place and the right child is broadcast once. Wide filter, compute,
+and project above a staged join, group, or sort land as a new narrow stage after
+that shuffle or gather. A join whose output names are not unique is still staged,
+packing later steps as `c$ordinal` and restoring the original schema at output.
+`Wide*Rows` live under test sources as oracles and are not reachable from
+`DefaultExecutionService`. A later step replaces the row-keyed group and join
+writes with a real `ShuffleService` column exchange and spill.
 
 `executionV2` (or a planner mode on `QueryContext`) stays off until a parity harness
 compares checksums, partition counts, and evidence that the columnar path actually ran.
 The default flips per frontend, not the whole engine. The legacy path stays for one green
 CI cycle, then is deleted.
 
-`Wide*Rows` and `WideRun` leave the production route once the stage path covers them. They
-may remain under test sources as oracles. They must not be reachable from
-`DefaultExecutionService`.
+`Wide*Rows` already live under test sources as oracles and are not reachable from
+`DefaultExecutionService`. `WideRun` still serves the columnar hit path until a later
+phase removes it.
 
 ## What this target does not do
 

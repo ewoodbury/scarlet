@@ -3,21 +3,21 @@ package com.ewoodbury.scarlet.execution
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Drops columns on the row path. A project of a wide group runs in [[WideGroupRows]]. A project
- * above any other wide plan runs that plan first. A project over a scan stays a stage.
+ * Test oracle for a wide project. Selects fields and cells by ordinal on plain rows. A project of
+ * a wide group runs the group oracle first.
  */
 private[execution] object WideProjectRows:
 
   def partitions(group: Plan.WideGroupOp, spec: Vector[(Int, String)]): Seq[Partition[WideRow]] =
-    checked(spec)
-    kept(WideGroupRows.partitions(group), spec)
+    check(spec)
+    WideGroupRows.partitions(group).map(part => project(part, spec))
 
   /** Named columns of a plan that already ran, such as a sort or a filter above a group. */
   def over(source: Plan[WideRow], spec: Vector[(Int, String)]): Seq[Partition[WideRow]] =
-    checked(spec)
-    kept(ExecutionService.get.executePartitions(source), spec)
+    check(spec)
+    ExecutionService.get.executePartitions(source).map(part => project(part, spec))
 
-  private[execution] def checked(spec: Vector[(Int, String)]): Unit =
+  private def check(spec: Vector[(Int, String)]): Unit =
     require(spec.nonEmpty, "project needs a column")
     val names = spec.map(_._2)
     require(names.forall(_.nonEmpty), "column name must not be empty")
@@ -25,22 +25,8 @@ private[execution] object WideProjectRows:
     val ordinals = spec.map(_._1)
     require(ordinals.distinct.size == ordinals.size, "project ordinals must be unique")
 
-  private def kept(
-      parts: Seq[Partition[WideRow]],
-      spec: Vector[(Int, String)],
-  ): Seq[Partition[WideRow]] =
-    parts.map { part =>
-      Partition(part.data.map(row => project(row, spec)))
-    }
-
-  /** Drop, reorder, or rename columns of one already-produced partition. */
-  private[execution] def keep(
-      part: Partition[WideRow],
-      spec: Vector[(Int, String)],
-  ): Partition[WideRow] =
-    part.data match
-      case columns: WideColumns => Partition(columns.project(spec))
-      case other => Partition(other.iterator.toVector.map(row => project(row, spec)))
+  private def project(part: Partition[WideRow], spec: Vector[(Int, String)]): Partition[WideRow] =
+    Partition(part.data.iterator.toVector.map(row => project(row, spec)))
 
   private def project(row: WideRow, spec: Vector[(Int, String)]): WideRow =
     WideRow(

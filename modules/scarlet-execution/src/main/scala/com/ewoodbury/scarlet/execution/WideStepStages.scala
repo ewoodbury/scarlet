@@ -5,9 +5,9 @@ import com.ewoodbury.scarlet.core.*
 /**
  * Miss path for a wide filter, compute, or project above a join, group, sort, or limit. Reuses a
  * lowered child in the same job; otherwise a stageable tree goes through [[DAGScheduler]] as a new
- * narrow stage after the child's shuffle or gather. Unstageable trees (a colliding output name,
- * for example) still use the [[WideStepRows]] / [[WideProjectRows]] oracles. Each partition step
- * is a [[Task.StageTask]] submitted with `submitWithRetry`.
+ * narrow stage after the child's shuffle or gather. A colliding output name is stageable: the step
+ * packs columns as `c$ordinal` and restores the original schema at output. Each partition step is
+ * a [[Task.StageTask]] submitted with `submitWithRetry`.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.AsInstanceOf"))
 private[execution] object WideStepStages:
@@ -26,10 +26,9 @@ private[execution] object WideStepStages:
           query,
           (parts, _) => applyFilter(query, filter, parts),
           staged,
-          WideStepRows.filter(filter).asInstanceOf[Seq[Partition[A]]],
         )
       case None =>
-        WideStepRows.filter(filter).asInstanceOf[Seq[Partition[A]]]
+        throw new IllegalArgumentException("wide filter has no schema")
 
   def computeAfterMiss[A](
       plan: Plan[A],
@@ -42,7 +41,6 @@ private[execution] object WideStepStages:
       query,
       (parts, _) => applyCompute(query, compute, parts),
       staged,
-      WideStepRows.compute(compute).asInstanceOf[Seq[Partition[A]]],
     )
 
   def projectAfterMiss[A](
@@ -56,10 +54,9 @@ private[execution] object WideStepStages:
       query,
       (parts, _) => applyProject(query, project.spec, parts),
       staged,
-      WideProjectRows.over(project.source, project.spec).asInstanceOf[Seq[Partition[A]]],
     )
 
-  /** Same IAE as [[WideStepRows.filter]]. Unknown schema is the caller's oracle path. */
+  /** Same IAE as the historical row-oracle filter. Unknown schema is refused above. */
   private def refuseDisallowed(filter: Plan.WideFilterOp, fields: Vector[ColumnField]): Unit =
     val kind = fields.lift(filter.ordinal).map(_.kind).getOrElse {
       throw new IllegalArgumentException(
@@ -115,8 +112,8 @@ private[execution] object WideStepStages:
       spec: Vector[(Int, String)],
       parts: Seq[Partition[WideRow]],
   ): Seq[Partition[WideRow]] =
-    WideProjectRows.checked(spec)
-    val stage = Stage.SingleOpStage[WideRow, WideRow](part => WideProjectRows.keep(part, spec))
+    WidePack.checked(spec)
+    val stage = Stage.SingleOpStage[WideRow, WideRow](part => WidePack.keep(part, spec))
     runTasks(query, parts, stage)
 
   private def runStep(
@@ -127,7 +124,7 @@ private[execution] object WideStepStages:
       step: WideColumns => WideColumns,
   ): Seq[Partition[WideRow]] =
     val stage = Stage.SingleOpStage[WideRow, WideRow] { part =>
-      WideStepRows.stepPartition(part, sourceFields, outFields, step)
+      WidePack.stepPartition(part, sourceFields, outFields, step)
     }
     runTasks(query, parts, stage)
 

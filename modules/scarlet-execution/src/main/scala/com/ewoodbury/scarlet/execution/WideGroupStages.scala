@@ -6,8 +6,8 @@ import com.ewoodbury.scarlet.core.*
 /**
  * Runs a wide group on already-produced child partitions, or on hash-shuffled `(key, row)` slices.
  * Uses [[WideGroup]] only when [[GroupShape.kernel]] says the types match that kernel; every other
- * legal shape, including a decimal measure, uses the [[WideGroupRows]] oracle without re-executing
- * the child. The result is one [[WideColumns]] partition.
+ * legal shape, including a decimal measure, uses [[GroupList]] without re-executing the child. The
+ * result is one [[WideColumns]] partition.
  */
 @SuppressWarnings(
   Array(
@@ -97,7 +97,6 @@ private[execution] object WideGroupStages:
         WideGroupStages
           .group(WideColumnGroupOp(group.keys, group.measures, fields), parts, fields),
       staged,
-      WideGroupRows.partitions(group).asInstanceOf[Seq[Partition[A]]],
     )
 
   private final case class Gathered(rows: Vector[WideRow], fields: Vector[ColumnField])
@@ -161,13 +160,24 @@ private[execution] object WideGroupStages:
       keys: Vector[Int],
       measures: Vector[Measure],
   ): Vector[WideRow] =
-    kernelGroups(rows, fields, keys, measures).getOrElse(
-      WideGroupRows
-        .foldRows(rows, fields, keys, measures)
-        .iterator
-        .flatMap(part => rowsOf(part.data))
-        .toVector,
-    )
+    kernelGroups(rows, fields, keys, measures).getOrElse(listGroups(rows, fields, keys, measures))
+
+  private def listGroups(
+      rows: Vector[WideRow],
+      fields: Vector[ColumnField],
+      keys: Vector[Int],
+      measures: Vector[Measure],
+  ): Vector[WideRow] =
+    GroupShape.output(fields, keys, measures) match
+      case Some(out) =>
+        GroupList.fold(fields, keys, measures, rows.map(_.cells)).map(cells => WideRow(out, cells))
+      case None =>
+        GroupShape.classic(keys, measures).foreach { shape =>
+          WideAggregate.checkSum(fields, shape.key, shape.measure, shape.key2, shape.sum2)
+        }
+        throw new IllegalArgumentException(
+          s"columns $keys of ${fields.map(_.kind)} do not group",
+        )
 
   private def kernelGroups(
       rows: Vector[WideRow],
@@ -175,21 +185,23 @@ private[execution] object WideGroupStages:
       keys: Vector[Int],
       measures: Vector[Measure],
   ): Option[Vector[WideRow]] =
-    GroupShape.kernel(fields, keys, measures).map { shape =>
-      com.ewoodbury.scarlet.core.WideAggregate
-        .checkSum(fields, shape.key, shape.measure, shape.key2, shape.sum2)
-      val (out, batch) = WideGroup.aggregate(
-        Seq(WideBatch.encode(WideStepRows.toColumns(rows, fields))),
-        fields,
-        shape.key,
-        shape.measure,
-        shape.key2,
-        shape.distinct,
-        shape.textMin,
-        shape.sum2,
-      )
-      WideBatch.decode(batch, out)
-    }
+    if !WidePack.unique(fields) then None
+    else
+      GroupShape.kernel(fields, keys, measures).map { shape =>
+        com.ewoodbury.scarlet.core.WideAggregate
+          .checkSum(fields, shape.key, shape.measure, shape.key2, shape.sum2)
+        val (out, batch) = WideGroup.aggregate(
+          Seq(WideBatch.encode(WidePack.toColumns(rows, fields))),
+          fields,
+          shape.key,
+          shape.measure,
+          shape.key2,
+          shape.distinct,
+          shape.textMin,
+          shape.sum2,
+        )
+        WideBatch.decode(batch, out)
+      }
 
   private def columnsOf(
       rows: Vector[WideRow],
@@ -200,11 +212,12 @@ private[execution] object WideGroupStages:
       val schema =
         if fields.nonEmpty then fields
         else rows.headOption.map(_.fields).getOrElse(Vector.empty[ColumnField])
-      Seq(Partition(WideStepRows.toColumns(rows, schema)))
+      if WidePack.unique(schema) then Seq(Partition(WidePack.toColumns(rows, schema)))
+      else Seq(Partition(rows))
 
   private def empty(fields: Vector[ColumnField]): Seq[Partition[WideRow]] =
-    if fields.isEmpty then Seq(Partition(Vector.empty[WideRow]))
-    else Seq(Partition(WideStepRows.toColumns(Vector.empty, fields)))
+    if fields.isEmpty || !WidePack.unique(fields) then Seq(Partition(Vector.empty[WideRow]))
+    else Seq(Partition(WidePack.toColumns(Vector.empty, fields)))
 
   private def firstIndices(rows: Array[(Long, WideRow)], keys: Vector[Int]): Map[Any, Long] =
     rows.foldLeft(Map.empty[Any, Long]) { (seen, numbered) =>

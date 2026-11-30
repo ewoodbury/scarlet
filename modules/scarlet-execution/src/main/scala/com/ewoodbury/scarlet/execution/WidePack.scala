@@ -5,50 +5,14 @@ import scala.reflect.ClassTag
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Row-path filter and compute above a join.
- *
- * The stage builder runs a filter of a scan on [[WideColumns]]. A join's row oracle emits
- * [[WideRow]] values, and a later filter cannot stage that join. This packs those rows, runs the
- * same column kernel, and puts the original names back. Duplicate names are legal on a joined row,
- * so the packed columns use a fresh name per ordinal.
+ * Packs wide rows into [[WideColumns]] for a stage task, then restores the caller's names.
+ * Duplicate names are legal on a joined row, so packed columns use `c$ordinal` and the original
+ * schema is written back on the way out.
  */
-private[execution] object WideStepRows:
+private[execution] object WidePack:
 
-  def filter(plan: Plan.WideFilterOp): Seq[Partition[WideRow]] =
-    val fields = schema(plan.source, "wide filter")
-    val kind = fields.lift(plan.ordinal).map(_.kind).getOrElse {
-      throw new IllegalArgumentException(
-        s"column ${plan.ordinal} outside width ${fields.size}",
-      )
-    }
-    if (!plan.compare.allows(kind)) then
-      throw new IllegalArgumentException(
-        s"${plan.compare} does not apply to $kind column ${fields(plan.ordinal).name}",
-      )
-    mapParts(plan.source, fields, fields, columns => columns.filter(plan.ordinal, plan.compare))
-
-  def compute(plan: Plan.WideComputeOp): Seq[Partition[WideRow]] =
-    val fields = schema(plan.source, "wide compute")
-    val kind = ColumnExpr.checked(plan.expr, fields, plan.name)
-    mapParts(
-      plan.source,
-      fields,
-      fields :+ ColumnField(plan.name, kind),
-      columns => columns.compute(plan.expr, plan.name),
-    )
-
-  private def mapParts(
-      source: Plan[WideRow],
-      sourceFields: Vector[ColumnField],
-      outFields: Vector[ColumnField],
-      step: WideColumns => WideColumns,
-  ): Seq[Partition[WideRow]] =
-    ExecutionService.get.executePartitions(source).map { part =>
-      stepPartition(part, sourceFields, outFields, step)
-    }
-
-  /** One partition of a filter or compute: pack rows if needed, run the kernel, restore names. */
-  private[execution] def stepPartition(
+  /** Pack rows if needed, run the kernel, restore names. */
+  def stepPartition(
       part: Partition[WideRow],
       sourceFields: Vector[ColumnField],
       outFields: Vector[ColumnField],
@@ -56,15 +20,25 @@ private[execution] object WideStepRows:
   ): Partition[WideRow] =
     val columns = part.data match
       case existing: WideColumns => existing
-      case other => pack(other.iterator.toVector, sourceFields)
+      case other => packed(other.iterator.toVector, sourceFields)
     Partition(relabel(step(columns).rows, outFields))
 
-  private def schema(plan: Plan[WideRow], what: String): Vector[ColumnField] =
-    WideFields.known(plan).getOrElse {
-      throw new IllegalArgumentException(s"$what has no schema")
-    }
+  def toColumns(rows: Vector[WideRow], fields: Vector[ColumnField]): WideColumns =
+    pack(rows, fields, rename = false)
 
-  private def relabel(rows: Vector[WideRow], fields: Vector[ColumnField]): Vector[WideRow] =
+  /** Unique-name columns for a kernel: original names when they are unique, else `c$ordinal`. */
+  def columns(rows: Vector[WideRow], fields: Vector[ColumnField]): WideColumns =
+    if unique(fields) then toColumns(rows, fields) else packed(rows, fields)
+
+  def unique(fields: Vector[ColumnField]): Boolean =
+    val names = fields.map(_.name)
+    names.size == names.distinct.size
+
+  /** Pack with a unique `c$ordinal` name so colliding output names can use a kernel. */
+  def packed(rows: Vector[WideRow], fields: Vector[ColumnField]): WideColumns =
+    pack(rows, fields, rename = true)
+
+  def relabel(rows: Vector[WideRow], fields: Vector[ColumnField]): Vector[WideRow] =
     rows.map { row =>
       if (row.cells.size != fields.size) then
         throw new IllegalArgumentException(
@@ -73,14 +47,35 @@ private[execution] object WideStepRows:
       WideRow(fields, row.cells)
     }
 
-  private[execution] def toColumns(
-      rows: Vector[WideRow],
-      fields: Vector[ColumnField],
-  ): WideColumns =
-    pack(rows, fields, rename = false)
+  def checked(spec: Vector[(Int, String)]): Unit =
+    require(spec.nonEmpty, "project needs a column")
+    val names = spec.map(_._2)
+    require(names.forall(_.nonEmpty), "column name must not be empty")
+    require(names.distinct.size == names.size, "column names must be unique")
+    val ordinals = spec.map(_._1)
+    require(ordinals.distinct.size == ordinals.size, "project ordinals must be unique")
 
-  private def pack(rows: Vector[WideRow], fields: Vector[ColumnField]): WideColumns =
-    pack(rows, fields, rename = true)
+  /** Drop, reorder, or rename columns of one already-produced partition. */
+  def keep(part: Partition[WideRow], spec: Vector[(Int, String)]): Partition[WideRow] =
+    part.data match
+      case columns: WideColumns => Partition(columns.project(spec))
+      case other => Partition(other.iterator.toVector.map(row => project(row, spec)))
+
+  private def project(row: WideRow, spec: Vector[(Int, String)]): WideRow =
+    WideRow(
+      spec.map { (ordinal, name) => fieldAt(row, ordinal).copy(name = name) },
+      spec.map { (ordinal, _) => cellAt(row, ordinal) },
+    )
+
+  private def fieldAt(row: WideRow, ordinal: Int): ColumnField =
+    row.fields.lift(ordinal).getOrElse {
+      throw new IllegalArgumentException(s"column $ordinal outside width ${row.fields.size}")
+    }
+
+  private def cellAt(row: WideRow, ordinal: Int): Cell =
+    row.cells.lift(ordinal).getOrElse {
+      throw new IllegalArgumentException(s"column $ordinal outside width ${row.cells.size}")
+    }
 
   private def pack(
       rows: Vector[WideRow],
