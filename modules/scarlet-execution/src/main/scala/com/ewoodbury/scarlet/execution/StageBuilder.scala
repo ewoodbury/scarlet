@@ -379,11 +379,11 @@ object StageBuilder:
       case _: Plan.WideGroupOp =>
         throw new UnsupportedOperationException("wide group is executed by WideGroupRows")
 
-      case _: Plan.WideSortOp =>
-        throw new UnsupportedOperationException("wide sort is executed by WideOrderRows")
+      case wide: Plan.WideSortOp =>
+        StageBuilderWide.attachSort(ctx, wide, builderMap, dependencies)
 
-      case _: Plan.WideLimitOp =>
-        throw new UnsupportedOperationException("wide limit is executed by WideOrderRows")
+      case wide: Plan.WideLimitOp =>
+        StageBuilderWide.attachLimit(ctx, wide, builderMap, dependencies)
 
       case Plan.FlatMapOp(sourcePlan, f) =>
         val (sourceStageId, _) = buildStagesFromPlan(ctx, sourcePlan, builderMap, dependencies)

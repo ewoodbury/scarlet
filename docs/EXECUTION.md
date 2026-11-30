@@ -69,21 +69,28 @@ and then concatenates the matches into one batch (`WideJoin.scala`). `WideRun` w
 join, a `WideGroup` / `WideGroupList`, a `WideOrder.sort`, and a `WideOrder.limit` as a
 single `Table`, so the action typically sees one partition.
 
-When `tryRun` misses, the service falls back to in-memory oracles: `WideJoinRows`,
-`WideGroupRows`, `WideOrderRows`, and `WideStepRows`. Those materialize rows. They are
-production fallbacks today, not only test oracles.
+When `tryRun` misses, wide sort and limit go through `DAGScheduler` (Option B gather
+stages). Other misses still use in-memory oracles: `WideJoinRows`, `WideGroupRows`, and
+`WideStepRows`. Those materialize rows. They are production fallbacks today, not only
+test oracles. `WideOrderRows` remains as a test oracle for the order family.
 
 ## StageBuilder throws
 
-`StageBuilder` does not compile wide join, left join, group, sort, or limit into stages.
-Each of those cases throws `UnsupportedOperationException` and names the row oracle that
-is supposed to have run instead (`StageBuilder.scala`, the `WideJoinOp`,
-`WideLeftJoinOp`, `WideGroupOp`, `WideSortOp`, and `WideLimitOp` arms). A wide plan that
-reaches `DAGScheduler` for one of those operators fails rather than executing on the
-stage DAG.
+`StageBuilder` compiles wide sort and limit as Option B gather stages: the child is a
+normal stage graph and the order stage reads that output, runs today's `WideOrder`
+kernel (or the `WideOrderRows` comparators for keys the kernel does not cover), and
+emits one partition. It is not a shuffle write. When `ColumnarPlanner.tryRun` misses,
+`DefaultExecutionService` and `MixedAction` send a stageable sort or limit (a scan,
+filter, project, compute, or another sort or limit) through `DAGScheduler`. A sort or
+limit of a join or group still uses the `WideOrderRows` oracle until those operators
+are staged.
 
-The fold's first executable step is to accept those operators as stage payloads (see
-Option B in `docs/PHYSICAL-V2.md`).
+`StageBuilder` still throws for wide join, left join, and group
+(`UnsupportedOperationException`, naming `WideJoinRows` / `WideGroupRows`). A wide plan
+that reaches `DAGScheduler` for one of those operators still fails rather than executing
+on the stage DAG.
+
+Join and group follow the same Option B pattern in a later PR (see `docs/PHYSICAL-V2.md`).
 
 ## Decline vs ClassCastException
 

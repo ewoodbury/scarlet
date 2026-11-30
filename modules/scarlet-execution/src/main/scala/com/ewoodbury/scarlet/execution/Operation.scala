@@ -114,6 +114,18 @@ final case class RightOuterJoinWideOp(meta: SimpleWideOpMeta) extends WideOp
 final case class FullOuterJoinWideOp(meta: SimpleWideOpMeta) extends WideOp
 final case class CoGroupWideOp(meta: SimpleWideOpMeta) extends WideOp
 
+/**
+ * Gathered wide-column sort. Not a shuffle write: the stage reads the child's
+ * [[StageBuilder.StageOutput]] and emits one partition.
+ */
+final case class WideColumnSortOp(keys: Vector[(Int, Boolean)]) extends WideOp
+
+/**
+ * Gathered wide-column limit. Not a shuffle write: the stage reads the child's
+ * [[StageBuilder.StageOutput]] and emits one partition.
+ */
+final case class WideColumnLimitOp(count: Int, skip: Int) extends WideOp
+
 // Narrow transformations
 final case class MapOp[A, B](f: A => B) extends Operation[A, B]
 final case class FilterOp[A](p: A => Boolean) extends Operation[A, A]

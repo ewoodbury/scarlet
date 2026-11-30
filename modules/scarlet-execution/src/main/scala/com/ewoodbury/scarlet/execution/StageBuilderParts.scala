@@ -188,6 +188,10 @@ private[execution] object StageBuilderParts:
       case RightOuterJoinWideOp(m) => m
       case FullOuterJoinWideOp(m) => m
       case CoGroupWideOp(m) => m
+      case _: WideColumnSortOp | _: WideColumnLimitOp =>
+        throw new IllegalStateException(
+          "wide column sort and limit are gather stages, not shuffle writes",
+        )
     }
 
     // Create shuffle input sources based on operation type

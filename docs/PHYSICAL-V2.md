@@ -86,9 +86,10 @@ are not inspected into `Expr`.
 
 The first executable step toward this layout is Option B: put today's wide join, group,
 sort, and limit on the stage DAG as a per-partition column payload, wrapping the existing
-kernels or `WideRun`. That yields parallelism and a single scheduler without waiting for
-`Rel`. A later step replaces the hash-then-concat gather with a real `ShuffleService`
-column exchange and spill.
+kernels or `WideRun`. Wide sort and limit already land as gather stages that wrap
+`WideOrder` (and the `WideOrderRows` comparators for keys the kernel does not cover).
+Join and group still run through `WideRun` or the row oracles. A later step replaces the
+hash-then-concat gather with a real `ShuffleService` column exchange and spill.
 
 `executionV2` (or a planner mode on `QueryContext`) stays off until a parity harness
 compares checksums, partition counts, and evidence that the columnar path actually ran.

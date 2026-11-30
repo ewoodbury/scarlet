@@ -64,6 +64,12 @@ private[execution] object WideStepRows:
       WideRow(fields, row.cells)
     }
 
+  private[execution] def toColumns(
+      rows: Vector[WideRow],
+      fields: Vector[ColumnField],
+  ): WideColumns =
+    pack(rows, fields)
+
   private def pack(rows: Vector[WideRow], fields: Vector[ColumnField]): WideColumns =
     val inputs = fields.zipWithIndex.map { (field, ordinal) =>
       val cells = rows.map { row =>
