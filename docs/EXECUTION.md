@@ -109,5 +109,9 @@ the v2 contract.
 `TestColumnarContract` is the executable inventory of typed `Plan` shapes. It asserts 251
 accepted fixtures, 32 excluded fixtures, and 283 covered in total. Adding a logical node
 requires classifying it. That contract does not inventory SQL statements or every wide
-operator shape. Wide and SQL coverage lives in `TestSql*`, `TestTpch*`, `TestWide*`, and
-related suites, and will be unified by the later parity harness.
+operator shape. `TestPlanParity` pins twin typed, wide, and SQL queries: checksum, output
+partition count, physical shape, and a batch or fused metric so a silent row rerun fails.
+Wide join, group, sort, and limit are pinned at one partition. `make test-parity-scale`
+runs the 1e5 and 1e6 wide variants; they are not in the default suite. An external DuckDB
+or Postgres conformance oracle is deferred. Other wide and SQL coverage lives in
+`TestSql*`, `TestTpch*`, `TestWide*`, and related suites.

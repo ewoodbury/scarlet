@@ -53,6 +53,10 @@ test-spill: ## Run the spill suites and bench in a forked JVM with a 128 MB heap
 		echo "test-spill: $$suites suites ran, wanted at least $(SPILL_SUITE_FLOOR)" >&2; exit 1; \
 	fi
 
+.PHONY: test-parity-scale
+test-parity-scale: ## Run 1e5/1e6 wide parity pins (not in the default suite)
+	sbt "scarlet-tests/Test/runMain com.ewoodbury.scarlet.execution.PlanParityScale"
+
 .PHONY: help
 help: ## Display this help
 	@awk 'BEGIN {FS = ":.*##"; printf "\nUsage:\n  make \033[36m<target>\033[0m\n"} /^[a-zA-Z_-]+:.*?##/ { printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2 } /^##@/ { printf "\n\033[1m%s\033[0m\n", substr($$0, 5) } ' $(MAKEFILE_LIST)
