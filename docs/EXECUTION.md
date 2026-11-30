@@ -124,8 +124,8 @@ When `ColumnarPlanner.tryRun` misses and the children also miss,
 `DefaultExecutionService` and `MixedAction` send a stageable sort, limit, group,
 join, or a filter, compute, or project above one of those (a scan, filter, project,
 compute, sort, limit, group, or join) through `DAGScheduler`. A filter, compute, or
-project is a new narrow stage after a shuffle or gather; it does not chain onto that
-stage.
+project is a new narrow stage after a shuffle or gather, including a broadcast
+join; it does not chain onto that stage.
 
 ## Decline vs ClassCastException
 

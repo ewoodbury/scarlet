@@ -43,6 +43,26 @@ class TestWideStepStages extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     }
   }
 
+  it should "not chain a filter onto a broadcast join stage" in {
+    val planned = left
+      .broadcastJoinColumns(right, 0, 0)
+      .filterColumn(1, ColumnCompare(CompareOp.Ne, ColumnLiteral.Int32(0)))
+    StageBuilderWide.stageable(planned.plan) shouldBe true
+    assertNarrowAfter(planned, "expected a broadcast join under the filter") { info =>
+      info.isShuffleStage shouldBe false
+      info.wideOp match
+        case Some(op: WideColumnJoinOp) => op.broadcast shouldBe true
+        case other => fail(s"expected a broadcast WideColumnJoinOp, found $other")
+    }
+  }
+
+  "a filter after a broadcast join miss" should "match the oracle on both paths" in {
+    val planned = left
+      .broadcastJoinColumns(right, 0, 0)
+      .filterColumn(1, ColumnCompare(CompareOp.Ne, ColumnLiteral.Int32(0)))
+    bothPaths(planned, WideStepRows.filter(filterOp(planned)))
+  }
+
   it should "put a compute after a hash join on a new narrow stage" in {
     val planned = left.hashJoinColumns(right, 0, 0).compute(ColumnExpr.Add(0, 1), "s")
     StageBuilderWide.stageable(planned.plan) shouldBe true

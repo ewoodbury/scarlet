@@ -4,10 +4,10 @@ import com.ewoodbury.scarlet.core.*
 
 /**
  * Miss path for a wide filter, compute, or project above a join, group, sort, or limit. Reuses a
- * lowered child in the same job; otherwise a stageable tree goes through [[DAGScheduler]] as a
- * new narrow stage after the child's shuffle or gather. Unstageable trees (a colliding output
- * name, for example) still use the [[WideStepRows]] / [[WideProjectRows]] oracles. Each partition
- * step is a [[Task.StageTask]] submitted with `submitWithRetry`.
+ * lowered child in the same job; otherwise a stageable tree goes through [[DAGScheduler]] as a new
+ * narrow stage after the child's shuffle or gather. Unstageable trees (a colliding output name,
+ * for example) still use the [[WideStepRows]] / [[WideProjectRows]] oracles. Each partition step
+ * is a [[Task.StageTask]] submitted with `submitWithRetry`.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.AsInstanceOf"))
 private[execution] object WideStepStages:
@@ -90,7 +90,13 @@ private[execution] object WideStepStages:
       throw new IllegalArgumentException(
         s"${filter.compare} does not apply to $kind column ${fields.lift(filter.ordinal).map(_.name).getOrElse(String.valueOf(filter.ordinal))}",
       )
-    runStep(query, parts, fields, fields, columns => columns.filter(filter.ordinal, filter.compare))
+    runStep(
+      query,
+      parts,
+      fields,
+      fields,
+      columns => columns.filter(filter.ordinal, filter.compare),
+    )
 
   private def applyCompute(
       query: QueryContext,

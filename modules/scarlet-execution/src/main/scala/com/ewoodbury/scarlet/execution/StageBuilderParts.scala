@@ -320,5 +320,6 @@ private[execution] object StageBuilderParts:
   private def isGather(wideOp: Option[WideOp]): Boolean =
     wideOp.exists {
       case _: WideColumnSortOp | _: WideColumnLimitOp => true
+      case join: WideColumnJoinOp => join.broadcast
       case _ => false
     }
