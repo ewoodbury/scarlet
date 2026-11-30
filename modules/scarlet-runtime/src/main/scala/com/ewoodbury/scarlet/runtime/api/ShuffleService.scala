@@ -29,6 +29,26 @@ trait ShuffleService:
   def write[K, V](shuffleData: ShuffleData[K, V]): ShuffleId
 
   /**
+   * Persist already-partitioned values, such as column batches, without a second key-hash. The
+   * default stores each value under a unit key so [[write]] still job-tags the dataset. One record
+   * is one value, not one row.
+   */
+  def writePartitioned[V](partitionedData: Map[PartitionId, Seq[V]]): ShuffleId =
+    write(
+      ShuffleData(
+        partitionedData.map { (id, values) =>
+          id -> values.map(value => ((), value))
+        },
+      ),
+    )
+
+  /**
+   * Values previously written by [[writePartitioned]] for one partition, in write order.
+   */
+  def readValues[V](id: ShuffleId, partitionId: PartitionId): Seq[V] =
+    readPartition[Unit, V](id, partitionId).data.iterator.map(_._2).toVector
+
+  /**
    * Read one partition from a stored shuffle dataset.
    */
   def readPartition[K, V](id: ShuffleId, partitionId: PartitionId): Partition[(K, V)]

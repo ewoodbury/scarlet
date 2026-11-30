@@ -68,7 +68,7 @@ final class ShuffleHandler(query: QueryContext) extends StrictLogging:
   }
 
   /**
-   * Writes wide rows hash-partitioned by the group key columns, dropping a null key. Uses the
+   * Writes column batches hash-partitioned by the group key columns, dropping a null key. Uses the
    * job-scoped [[ShuffleService]] already owned by this query.
    */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
@@ -77,10 +77,16 @@ final class ShuffleHandler(query: QueryContext) extends StrictLogging:
       results: Seq[Partition[_]],
       op: WideColumnGroupOp,
   ): ShuffleId =
-    writeKeyed(stageInfo, WideGroupStages.toKeyed(results, op.keys), op.meta.numPartitions)
+    WideColumnExchange.write(
+      shuffle,
+      results,
+      op.keys,
+      op.fields,
+      op.meta.numPartitions,
+    )
 
   /**
-   * Writes wide rows hash-partitioned by this side's join key, dropping a null key. Uses the
+   * Writes column batches hash-partitioned by this side's join key, dropping a null key. Uses the
    * job-scoped [[ShuffleService]] already owned by this query.
    */
   def handleWideJoinOutput(
@@ -89,17 +95,20 @@ final class ShuffleHandler(query: QueryContext) extends StrictLogging:
       op: WideColumnJoinOp,
       stageGraph: StageBuilder.StageGraph,
   ): ShuffleId =
-    writeKeyed(
-      stageInfo,
-      WideJoinStages.toKeyed(results, joinKey(stageInfo, op, stageGraph)),
+    val (key, fields) = joinSide(stageInfo, op, stageGraph)
+    WideColumnExchange.write(
+      shuffle,
+      results,
+      Vector(key),
+      fields,
       op.meta.numPartitions,
     )
 
-  private def joinKey(
+  private def joinSide(
       writer: StageBuilder.StageInfo,
       op: WideColumnJoinOp,
       stageGraph: StageBuilder.StageGraph,
-  ): Int =
+  ): (Int, Vector[com.ewoodbury.scarlet.core.ColumnField]) =
     val side = stageGraph.stages.values.iterator
       .flatMap(_.inputSources)
       .collectFirst {
@@ -107,8 +116,8 @@ final class ShuffleHandler(query: QueryContext) extends StrictLogging:
           tagged
       }
     side match
-      case Some(StageBuilder.Side.Left) => op.leftKey
-      case Some(StageBuilder.Side.Right) => op.rightKey
+      case Some(StageBuilder.Side.Left) => (op.leftKey, op.leftFields)
+      case Some(StageBuilder.Side.Right) => (op.rightKey, op.rightFields)
       case other =>
         throw new IllegalStateException(
           s"wide join write for stage ${writer.id.toInt} has no left/right side (found: $other)",

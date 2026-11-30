@@ -5,11 +5,11 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.api.RunnableTask
 
 /**
- * Runs a wide join on already-produced child partitions, or on hash-shuffled `(key, row)` slices.
- * Uses [[WideJoin.probe]] only when the keys are int or long, matching the kernel gate; every
- * other shape is refused with the same message as the historical row oracle, not a crash inside
- * the kernel. The result is one partition: [[WideColumns]] when the output names are unique,
- * otherwise [[WideRow]] values with the original (possibly repeated) names.
+ * Runs a wide join on already-produced child partitions, or on hash-shuffled column batches. Uses
+ * [[WideJoin.probe]] only when the keys are int or long, matching the kernel gate; every other
+ * shape is refused with the same message as the historical row oracle, not a crash inside the
+ * kernel. The result is one partition: [[WideColumns]] when the output names are unique, otherwise
+ * [[WideRow]] values with the original (possibly repeated) names.
  */
 @SuppressWarnings(
   Array(
@@ -19,29 +19,6 @@ import com.ewoodbury.scarlet.runtime.api.RunnableTask
   ),
 )
 private[execution] object WideJoinStages:
-
-  /**
-   * Map child partitions to `(key, (index, row))` pairs for a job-scoped keyed shuffle write. A
-   * null key is dropped, matching [[WideJoin]]. Indices are `Long` encounter positions in
-   * input-partition order. The write is a row-keyed tuple, not a column exchange. Partitioning
-   * follows the key's runtime hash, so `Int(-1)` and `Long(-1L)` land in different buckets and
-   * must not be mixed in one join; the type gate already refuses a mixed kind.
-   */
-  def toKeyed(
-      inputs: Seq[Partition[_]],
-      key: Int,
-  ): Seq[Partition[(Any, Any)]] =
-    var at = 0L
-    inputs.map { part =>
-      val pairs = rowsOf(part.data).flatMap { row =>
-        keyOf(row, key).map { hashed =>
-          val pair: (Any, Any) = (hashed, (at, row))
-          at += 1L
-          pair
-        }
-      }.toVector
-      Partition(pairs)
-    }
 
   /**
    * When `tryRun` of the join misses, reuse lowered children in the same job. Stage the whole tree
@@ -115,8 +92,8 @@ private[execution] object WideJoinStages:
   ): RunnableTask[Any, (Long, WideRow)] =
     ProbeTask(op, left, right.toVector, rightFields)
 
-  def rightRows(part: Partition[_]): Iterator[(Long, WideRow)] =
-    numberedRows(part)
+  def rightRows(part: Partition[_], fields: Vector[ColumnField]): Iterator[(Long, WideRow)] =
+    numberedRows(part, fields)
 
   /** Schema of the whole right input, not of one (possibly empty) slice. */
   def schemaOf(parts: Seq[Partition[_]], known: Vector[ColumnField]): Vector[ColumnField] =
@@ -201,7 +178,7 @@ private[execution] object WideJoinStages:
       rightFields: Vector[ColumnField],
   ) extends RunnableTask[Any, (Long, WideRow)]:
     def run(): Partition[(Long, WideRow)] =
-      val numbered = numberedRows(left).toArray
+      val numbered = numberedRows(left, op.leftFields).toArray
       numbered.sortInPlaceBy(_._1)
       if numbered.isEmpty then Partition(Vector.empty[(Long, WideRow)])
       else Partition(probeSlice(op, numbered, right, rightFields))
@@ -465,24 +442,11 @@ private[execution] object WideJoinStages:
       Partition(numbered)
     }
 
-  private def keyOf(row: WideRow, key: Int): Option[Any] =
-    row.cells.lift(key) match
-      case Some(Cell.Null) | None => None
-      case Some(cell) => Some(cellValue(cell))
-
-  private def cellValue(cell: Cell): Any = cell match
-    case Cell.Int32(value) => value
-    case Cell.Int64(value) => value
-    case other => other
-
-  private def numberedRows(part: Partition[_]): Iterator[(Long, WideRow)] =
-    part.data.iterator.map {
-      case (_, (index: Long, row: WideRow)) => (index, row)
-      case other =>
-        throw new IllegalStateException(
-          s"expected (key, (Long, WideRow)), found ${other.getClass.getName}",
-        )
-    }
+  private def numberedRows(
+      part: Partition[_],
+      fields: Vector[ColumnField],
+  ): Iterator[(Long, WideRow)] =
+    WideColumnExchange.numberedRows(part, fields)
 
   private def numberedGroups(part: Partition[_]): Iterator[(Long, WideRow)] =
     part.data.iterator.map {

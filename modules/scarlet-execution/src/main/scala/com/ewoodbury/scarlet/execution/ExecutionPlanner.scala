@@ -50,8 +50,8 @@ object ShuffleWriteReason:
    * the other dependent does not read `(element, ())` pairs.
    */
   /**
-   * Keyed write of wide rows hashed by the group columns. A mixed diamond throws: the other
-   * dependent does not read those `(key, WideRow)` pairs.
+   * Column-batch write hashed by the group columns. A mixed diamond throws: the other dependent
+   * does not read those batches.
    */
   private def wideGroupWrite(
       shuffleDependents: Seq[StageBuilder.StageInfo],
@@ -70,8 +70,8 @@ object ShuffleWriteReason:
   }
 
   /**
-   * Keyed write of wide rows hashed by the join key column on this side. A mixed diamond throws:
-   * the other dependent does not read those `(key, WideRow)` pairs.
+   * Column-batch write hashed by the join key column on this side. A mixed diamond throws: the
+   * other dependent does not read those batches.
    */
   private def wideJoinWrite(
       shuffleDependents: Seq[StageBuilder.StageInfo],

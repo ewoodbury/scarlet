@@ -94,7 +94,7 @@ emits one partition. It is not a shuffle write. The gather stage itself runs inl
 on the driver.
 
 `StageBuilder` compiles wide group as an Option B hash-shuffle stage: the child is
-written through the existing job-scoped `ShuffleService` keyed by the group columns
+written through the existing job-scoped `ShuffleService` as column batches hashed by the group columns
 (`createShuffleStageUnified`). Each shuffle slice is aggregated in parallel with
 `submitWithRetry` using today's `WideGroup` kernel (or the `GroupList` fold for
 shapes the kernel does not cover, including a decimal measure). The driver
@@ -103,9 +103,11 @@ the kernels do not accept is refused up front; it does not crash inside `WideGro
 
 `StageBuilder` compiles a wide hash join and a wide left hash join as Option B
 hash-shuffle stages: both children are written through the existing job-scoped
-`ShuffleService` keyed by the join column (`createShuffleStageUnified`). The write
-is a row-keyed `(key, (index, row))` tuple, not a column exchange. Partitioning
-follows the key's runtime hash, so `Int(-1)` and `Long(-1L)` land in different
+`ShuffleService` as column batches hashed by the join column
+(`createShuffleStageUnified`). A first-seen index column travels with each batch
+so the driver can restore encounter order after the per-partition probe. Partitioning
+follows the key's runtime hash (`HashExchange` for a single int, long, or string
+key), so `Int(-1)` and `Long(-1L)` land in different
 buckets and must not be mixed in one join; the type gate already refuses a mixed
 kind. Each co-partition is probed in parallel with `submitWithRetry` using today's
 `WideJoin.probe` kernel when the keys are int or long (the same gate as the

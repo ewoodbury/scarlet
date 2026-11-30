@@ -97,8 +97,9 @@ and project above a staged join, group, or sort land as a new narrow stage after
 that shuffle or gather. A join whose output names are not unique is still staged,
 packing later steps as `c$ordinal` and restoring the original schema at output.
 `Wide*Rows` live under test sources as oracles and are not reachable from
-`DefaultExecutionService`. A later step replaces the row-keyed group and join
-writes with a real `ShuffleService` column exchange and spill.
+`DefaultExecutionService`. Wide group and hash-join shuffles write and read
+column batches per partition through the job-scoped `ShuffleService` (released
+by job cleanup). Group and sort spill is a later step.
 
 `executionV2` (or a planner mode on `QueryContext`) stays off until a parity harness
 compares checksums, partition counts, and evidence that the columnar path actually ran.

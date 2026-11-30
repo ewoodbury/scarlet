@@ -288,7 +288,12 @@ final class StageExecutor(
     }
     val rightFields = WideJoinStages.schemaOf(rightParts, op.rightFields)
     val tasks = leftParts.zip(rightParts).map { (left, right) =>
-      WideJoinStages.probeTask(op, left, WideJoinStages.rightRows(right).toVector, rightFields)
+      WideJoinStages.probeTask(
+        op,
+        left,
+        WideJoinStages.rightRows(right, rightFields).toVector,
+        rightFields,
+      )
     }
     val folded = scheduler.submitWithRetry(tasks, query.retryPolicy)
     WideJoinStages.mergeSlices(op, folded)
