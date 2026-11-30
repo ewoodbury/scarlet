@@ -69,14 +69,17 @@ and then concatenates the matches into one batch (`WideJoin.scala`). `WideRun` w
 join, a `WideGroup` / `WideGroupList`, a `WideOrder.sort`, and a `WideOrder.limit` as a
 single `Table`, so the action typically sees one partition.
 
-When `tryRun` of a sort, limit, group, or join misses, `DefaultExecutionService` and
-`MixedAction` first try each lowerable child in the same job. A hit applies
-`WideOrderStages`, `WideGroupStages`, or `WideJoinStages` to those partitions, so a
-lowerable scan or filter stays columnar. Only when a child also misses does a
-stageable tree go through `DAGScheduler`. Other misses still use in-memory oracles:
-`WideStepRows`. Those materialize rows. They are production fallbacks today, not only
-test oracles. `WideOrderRows`, `WideGroupRows`, and `WideJoinRows` remain as test
-oracles for those families.
+When `tryRun` of a sort, limit, group, join, or a filter, compute, or project above one
+of those misses, `DefaultExecutionService` and `MixedAction` first try each lowerable
+child in the same job. A hit applies `WideOrderStages`, `WideGroupStages`,
+`WideJoinStages`, or `WideStepStages` to those partitions, so a lowerable scan or
+filter stays columnar. Each filter, compute, or project partition runs as a scheduled
+task (`submitWithRetry`). Only when a child also misses does a stageable tree go
+through `DAGScheduler`. Unstageable trees (for example a filter above a join whose
+output names are not unique) still use the in-memory oracles `WideStepRows` and
+`WideProjectRows`. `WideOrderRows`, `WideGroupRows`, and `WideJoinRows` remain as
+test oracles for those families. A later slice moves the oracles under test sources
+and drops the production fallback.
 
 ## StageBuilder throws
 
@@ -118,9 +121,11 @@ not accept is refused with the `WideJoinRows` message, not a crash inside
 `WideJoin`. Right, full, semi, and anti wide joins are not planned.
 
 When `ColumnarPlanner.tryRun` misses and the children also miss,
-`DefaultExecutionService` and `MixedAction` send a stageable sort, limit, group, or
-join (a scan, filter, project, compute, sort, limit, group, or join) through
-`DAGScheduler`.
+`DefaultExecutionService` and `MixedAction` send a stageable sort, limit, group,
+join, or a filter, compute, or project above one of those (a scan, filter, project,
+compute, sort, limit, group, or join) through `DAGScheduler`. A filter, compute, or
+project is a new narrow stage after a shuffle or gather; it does not chain onto that
+stage.
 
 ## Decline vs ClassCastException
 

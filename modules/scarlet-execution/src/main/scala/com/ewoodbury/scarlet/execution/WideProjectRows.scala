@@ -17,7 +17,7 @@ private[execution] object WideProjectRows:
     checked(spec)
     kept(ExecutionService.get.executePartitions(source), spec)
 
-  private def checked(spec: Vector[(Int, String)]): Unit =
+  private[execution] def checked(spec: Vector[(Int, String)]): Unit =
     require(spec.nonEmpty, "project needs a column")
     val names = spec.map(_._2)
     require(names.forall(_.nonEmpty), "column name must not be empty")
@@ -32,6 +32,15 @@ private[execution] object WideProjectRows:
     parts.map { part =>
       Partition(part.data.map(row => project(row, spec)))
     }
+
+  /** Drop, reorder, or rename columns of one already-produced partition. */
+  private[execution] def keep(
+      part: Partition[WideRow],
+      spec: Vector[(Int, String)],
+  ): Partition[WideRow] =
+    part.data match
+      case columns: WideColumns => Partition(columns.project(spec))
+      case other => Partition(other.iterator.toVector.map(row => project(row, spec)))
 
   private def project(row: WideRow, spec: Vector[(Int, String)]): WideRow =
     WideRow(

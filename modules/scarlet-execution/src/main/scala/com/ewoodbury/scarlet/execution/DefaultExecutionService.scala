@@ -94,10 +94,10 @@ class DefaultExecutionService extends ExecutionService {
       wideLimitPartitions(plan, limit, query)
 
     case filter: Plan.WideFilterOp =>
-      aboveJoin(plan, filter.source, WideStepRows.filter(filter), query)
+      wideFilterPartitions(plan, filter, query)
 
     case compute: Plan.WideComputeOp =>
-      aboveJoin(plan, compute.source, WideStepRows.compute(compute), query)
+      wideComputePartitions(plan, compute, query)
 
     case _ =>
       ColumnarPlanner
@@ -107,18 +107,31 @@ class DefaultExecutionService extends ExecutionService {
   }
 
   /**
-   * Columnar filter or compute when it lowers. Above a join, the row oracle packs the joined rows
-   * and runs the same column kernel. A filter or compute of a scan stays a stage.
+   * Columnar filter when it lowers. Above a join, group, sort, or limit, the Option B miss path
+   * reuses a lowered child or stages a new narrow filter. A filter of a scan stays a stage.
    */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-  private def aboveJoin[A](
+  private def wideFilterPartitions[A](
       plan: Plan[A],
-      source: Plan[WideRow],
-      rows: => Seq[Partition[WideRow]],
+      filter: Plan.WideFilterOp,
       query: QueryContext,
   ): Seq[Partition[A]] =
     ColumnarPlanner.tryRun(plan, query).getOrElse {
-      if (PlanWide.isWide(source)) then rows.asInstanceOf[Seq[Partition[A]]]
+      if (PlanWide.isWide(filter.source)) then
+        WideStepStages.filterAfterMiss(plan, filter, query)(runRow(plan, query))
+      else MixedJoin.partitions(plan, query).getOrElse(runRow(plan, query))
+    }
+
+  /** Columnar compute when it lowers. Otherwise the Option B miss path above a wide child. */
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
+  private def wideComputePartitions[A](
+      plan: Plan[A],
+      compute: Plan.WideComputeOp,
+      query: QueryContext,
+  ): Seq[Partition[A]] =
+    ColumnarPlanner.tryRun(plan, query).getOrElse {
+      if (PlanWide.isWide(compute.source)) then
+        WideStepStages.computeAfterMiss(plan, compute, query)(runRow(plan, query))
       else MixedJoin.partitions(plan, query).getOrElse(runRow(plan, query))
     }
 
@@ -187,9 +200,8 @@ class DefaultExecutionService extends ExecutionService {
     }
 
   /**
-   * Columnar project when it lowers. A project whose child is a wide group runs that group on rows
-   * and keeps the named columns. A project above any other wide plan runs that plan, then keeps
-   * the named columns. A project of a scan stays a stage.
+   * Columnar project when it lowers. Above a join, group, sort, or limit, the Option B miss path
+   * reuses a lowered child or stages a new narrow project. A project of a scan stays a stage.
    */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def wideProjectPartitions[A](
@@ -198,13 +210,9 @@ class DefaultExecutionService extends ExecutionService {
       query: QueryContext,
   ): Seq[Partition[A]] =
     ColumnarPlanner.tryRun(plan, query).getOrElse {
-      project.source match
-        case group: Plan.WideGroupOp =>
-          WideProjectRows.partitions(group, project.spec).asInstanceOf[Seq[Partition[A]]]
-        case source if PlanWide.isWide(source) =>
-          WideProjectRows.over(source, project.spec).asInstanceOf[Seq[Partition[A]]]
-        case _ =>
-          runRow(plan, query)
+      if (PlanWide.isWide(project.source)) then
+        WideStepStages.projectAfterMiss(plan, project, query)(runRow(plan, query))
+      else runRow(plan, query)
     }
 
   def count[A](plan: Plan[A]): Long =

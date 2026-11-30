@@ -44,11 +44,20 @@ private[execution] object WideStepRows:
       step: WideColumns => WideColumns,
   ): Seq[Partition[WideRow]] =
     ExecutionService.get.executePartitions(source).map { part =>
-      val columns = part.data match
-        case existing: WideColumns => existing
-        case other => pack(other.iterator.toVector, sourceFields)
-      Partition(relabel(step(columns).rows, outFields))
+      stepPartition(part, sourceFields, outFields, step)
     }
+
+  /** One partition of a filter or compute: pack rows if needed, run the kernel, restore names. */
+  private[execution] def stepPartition(
+      part: Partition[WideRow],
+      sourceFields: Vector[ColumnField],
+      outFields: Vector[ColumnField],
+      step: WideColumns => WideColumns,
+  ): Partition[WideRow] =
+    val columns = part.data match
+      case existing: WideColumns => existing
+      case other => pack(other.iterator.toVector, sourceFields)
+    Partition(relabel(step(columns).rows, outFields))
 
   private def schema(plan: Plan[WideRow], what: String): Vector[ColumnField] =
     WideFields.known(plan).getOrElse {

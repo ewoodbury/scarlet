@@ -93,9 +93,11 @@ Wide group lands as a hash-shuffle stage through the existing job-scoped
 Wide hash join and left hash join land as hash-shuffle stages through the same
 job-scoped service, then probe with `WideJoin` or the `WideJoinRows` oracle. A
 broadcast join is a gather-style stage: the left child is kept in place and the
-right child is broadcast once. A later step replaces the
+right child is broadcast once. Wide filter, compute, and project above a staged join, group, or sort land as a
+new narrow stage after that shuffle or gather. `WideStepRows` and `WideProjectRows`
+remain as oracles when the tree is not stageable. A later step replaces the
 row-keyed group and join writes with a real `ShuffleService` column exchange
-and spill.
+and spill, and moves the remaining `Wide*Rows` oracles under test sources.
 
 `executionV2` (or a planner mode on `QueryContext`) stays off until a parity harness
 compares checksums, partition counts, and evidence that the columnar path actually ran.
