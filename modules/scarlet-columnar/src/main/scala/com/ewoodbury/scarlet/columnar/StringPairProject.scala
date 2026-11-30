@@ -91,14 +91,7 @@ object StringPairProject:
       length: Int,
       mapper: StringPairMap,
   ): ColumnBatch =
-    require(
-      batch.columns.length == 2,
-      s"pair project expected 2 columns, got ${batch.columns.length}",
-    )
-    val keys = utf8At(batch, 0)
-    val values = int32At(batch, 1)
-    require(keys.length == values.length, "key and value columns differ in length")
-    Ranges.check(start, length, keys.length)
+    val (keys, values) = pairColumns(batch, start, length)
     if (length == 0) then
       publish(batch.schema, DictUtf8Column.Words.empty, emptyCodes, emptyValues, null, null, 0)
     else if (
@@ -203,14 +196,7 @@ object StringPairProject:
       mapper: StringPairMap,
       add: PresentKey,
   ): Unit =
-    require(
-      batch.columns.length == 2,
-      s"pair project expected 2 columns, got ${batch.columns.length}",
-    )
-    val keys = utf8At(batch, 0)
-    val values = int32At(batch, 1)
-    require(keys.length == values.length, "key and value columns differ in length")
-    Ranges.check(start, length, keys.length)
+    val (keys, values) = pairColumns(batch, start, length)
     if (length == 0) then ()
     else if (
         Validity.rangePresent(keys.validity, start, length) &&
@@ -288,14 +274,7 @@ object StringPairProject:
       above: Slot,
       add: PresentKey,
   ): Unit =
-    require(
-      batch.columns.length == 2,
-      s"pair project expected 2 columns, got ${batch.columns.length}",
-    )
-    val keys = utf8At(batch, 0)
-    val values = int32At(batch, 1)
-    require(keys.length == values.length, "key and value columns differ in length")
-    Ranges.check(start, length, keys.length)
+    val (keys, values) = pairColumns(batch, start, length)
     if (length == 0) then ()
     else if (
         Validity.rangePresent(keys.validity, start, length) &&
@@ -449,14 +428,7 @@ object StringPairProject:
       above: Slot,
       sink: StringPairSink,
   ): Unit =
-    require(
-      batch.columns.length == 2,
-      s"pair project expected 2 columns, got ${batch.columns.length}",
-    )
-    val keys = utf8At(batch, 0)
-    val values = int32At(batch, 1)
-    require(keys.length == values.length, "key and value columns differ in length")
-    Ranges.check(start, length, keys.length)
+    val (keys, values) = pairColumns(batch, start, length)
     if (length == 0) then ()
     else if (
         Validity.rangePresent(keys.validity, start, length) &&
@@ -699,3 +671,18 @@ object StringPairProject:
   private val KeyBit = 1
   private val ValueBit = 2
   private val BothPresent = KeyBit | ValueBit
+
+  private def pairColumns(
+      batch: ColumnBatch,
+      start: Int,
+      length: Int,
+  ): (DictUtf8Column, Int32Column) =
+    require(
+      batch.columns.length == 2,
+      s"pair project expected 2 columns, got ${batch.columns.length}",
+    )
+    val keys = utf8At(batch, 0)
+    val values = int32At(batch, 1)
+    require(keys.length == values.length, "key and value columns differ in length")
+    Ranges.check(start, length, keys.length)
+    (keys, values)

@@ -46,7 +46,7 @@ object HashExchange:
     val rows = batch.length
     // One partition already holds every row. Sharing the batch is safe when null keys are kept,
     // and when there is no null key to drop.
-    if (numPartitions == 1 && (carryNullKeys || ColumnHash.fullyPresent(keys))) then Vector(batch)
+    if (shareWhole(keys, numPartitions, carryNullKeys)) then Vector(batch)
     else
       val dest = new Array[Int](rows)
       val counts = new Array[Int](numPartitions)
@@ -64,11 +64,7 @@ object HashExchange:
         else dest(row) = -1
         row += 1
       }
-      val scattered = batch.columns.map(column => scatter(column, dest, counts)).toVector
-      Vector.tabulate(numPartitions) { part =>
-        val columns = scattered.map(column => bucketAt(column, part))
-        new ColumnBatch(batch.schema, columns, counts(part))
-      }
+      scatterToBuckets(batch, dest, counts)
 
   /**
    * Split one parent bucket into `parts` pieces.
@@ -94,7 +90,7 @@ object HashExchange:
     val rows = batch.length
     // One piece already holds every row. Sharing the batch is safe when null keys are kept,
     // and when there is no null key to drop. The quotient is irrelevant at one piece.
-    if (parts == 1 && (carryNullKeys || ColumnHash.fullyPresent(keys))) then Vector(batch)
+    if (shareWhole(keys, parts, carryNullKeys)) then Vector(batch)
     else
       val dest = new Array[Int](rows)
       val counts = new Array[Int](parts)
@@ -112,11 +108,7 @@ object HashExchange:
         else dest(row) = -1
         row += 1
       }
-      val scattered = batch.columns.map(column => scatter(column, dest, counts)).toVector
-      Vector.tabulate(parts) { part =>
-        val columns = scattered.map(column => bucketAt(column, part))
-        new ColumnBatch(batch.schema, columns, counts(part))
-      }
+      scatterToBuckets(batch, dest, counts)
 
   /**
    * Partition on an `Int64` key. The bucket is `floorMod(Long.hashCode(key), numPartitions)`,
@@ -133,7 +125,7 @@ object HashExchange:
     val rows = batch.length
     // One partition already holds every row. Sharing the batch is safe when null keys are kept,
     // and when there is no null key to drop.
-    if (numPartitions == 1 && (carryNullKeys || ColumnHash.fullyPresent(keys))) then Vector(batch)
+    if (shareWhole(keys, numPartitions, carryNullKeys)) then Vector(batch)
     else
       val dest = new Array[Int](rows)
       val counts = new Array[Int](numPartitions)
@@ -151,11 +143,7 @@ object HashExchange:
         else dest(row) = -1
         row += 1
       }
-      val scattered = batch.columns.map(column => scatter(column, dest, counts)).toVector
-      Vector.tabulate(numPartitions) { part =>
-        val columns = scattered.map(column => bucketAt(column, part))
-        new ColumnBatch(batch.schema, columns, counts(part))
-      }
+      scatterToBuckets(batch, dest, counts)
 
   /**
    * Split one parent long bucket into `parts` pieces.
@@ -181,7 +169,7 @@ object HashExchange:
     val rows = batch.length
     // One piece already holds every row. Sharing the batch is safe when null keys are kept,
     // and when there is no null key to drop. The quotient is irrelevant at one piece.
-    if (parts == 1 && (carryNullKeys || ColumnHash.fullyPresent(keys))) then Vector(batch)
+    if (shareWhole(keys, parts, carryNullKeys)) then Vector(batch)
     else
       val dest = new Array[Int](rows)
       val counts = new Array[Int](parts)
@@ -200,11 +188,7 @@ object HashExchange:
         else dest(row) = -1
         row += 1
       }
-      val scattered = batch.columns.map(column => scatter(column, dest, counts)).toVector
-      Vector.tabulate(parts) { part =>
-        val columns = scattered.map(column => bucketAt(column, part))
-        new ColumnBatch(batch.schema, columns, counts(part))
-      }
+      scatterToBuckets(batch, dest, counts)
 
   /**
    * Partition every batch, then concatenate bucket `i` across batches. Bucket order follows
@@ -221,9 +205,7 @@ object HashExchange:
     val scattered = MorselScheduler.map(batches, parallelism) { (_, batch) =>
       partitionInt32(batch, keyOrdinal, numPartitions, carryNullKeys)
     }
-    Vector.tabulate(numPartitions) { part =>
-      ColumnBatches.concat(scattered.map(buckets => bucketAt(buckets, part)))
-    }
+    concatParts(scattered, numPartitions)
 
   /**
    * [[partitionAll]] for a second split inside a parent bucket. Piece assignment is
@@ -242,9 +224,7 @@ object HashExchange:
     val scattered = MorselScheduler.map(batches, parallelism) { (_, batch) =>
       partitionInt32Within(batch, keyOrdinal, parentWidth, parts, carryNullKeys)
     }
-    Vector.tabulate(parts) { part =>
-      ColumnBatches.concat(scattered.map(buckets => bucketAt(buckets, part)))
-    }
+    concatParts(scattered, parts)
 
   /**
    * [[partitionAll]] for int pairs addressed by a [[Selected]]. Only `rows(0 until count)` are
@@ -262,9 +242,7 @@ object HashExchange:
     val scattered = MorselScheduler.map(selected, parallelism) { (_, one) =>
       partitionSelected(one, keyOrdinal, numPartitions)
     }
-    Vector.tabulate(numPartitions) { part =>
-      ColumnBatches.concat(scattered.map(buckets => bucketAt(buckets, part)))
-    }
+    concatParts(scattered, numPartitions)
 
   /**
    * [[partitionAllUtf8]] for a dictionary string key addressed by a [[Selected]]. Only
@@ -283,9 +261,7 @@ object HashExchange:
     val scattered = MorselScheduler.map(selected, parallelism) { (_, one) =>
       partitionSelectedUtf8(one, keyOrdinal, numPartitions)
     }
-    Vector.tabulate(numPartitions) { part =>
-      ColumnBatches.concat(scattered.map(buckets => bucketAt(buckets, part)))
-    }
+    concatParts(scattered, numPartitions)
 
   /**
    * [[partitionAll]] for an `Int64` key. Bucket assignment is [[partitionInt64]]. `partitionAll`
@@ -302,9 +278,7 @@ object HashExchange:
     val scattered = MorselScheduler.map(batches, parallelism) { (_, batch) =>
       partitionInt64(batch, keyOrdinal, numPartitions, carryNullKeys)
     }
-    Vector.tabulate(numPartitions) { part =>
-      ColumnBatches.concat(scattered.map(buckets => bucketAt(buckets, part)))
-    }
+    concatParts(scattered, numPartitions)
 
   /**
    * [[partitionAllInt64]] for a second split inside a parent bucket. Piece assignment is
@@ -323,9 +297,7 @@ object HashExchange:
     val scattered = MorselScheduler.map(batches, parallelism) { (_, batch) =>
       partitionInt64Within(batch, keyOrdinal, parentWidth, parts, carryNullKeys)
     }
-    Vector.tabulate(parts) { part =>
-      ColumnBatches.concat(scattered.map(buckets => bucketAt(buckets, part)))
-    }
+    concatParts(scattered, parts)
 
   /**
    * Partition on a dictionary string key. The bucket is
@@ -344,7 +316,7 @@ object HashExchange:
     val rows = batch.length
     // One partition already holds every row. Sharing the batch is safe when null keys are kept,
     // and when there is no null key to drop.
-    if (numPartitions == 1 && (carryNullKeys || ColumnHash.fullyPresent(keys))) then Vector(batch)
+    if (shareWhole(keys, numPartitions, carryNullKeys)) then Vector(batch)
     else
       val hashes = StringHash.hashDictionary(keys.dictionary)
       val dest = new Array[Int](rows)
@@ -363,11 +335,7 @@ object HashExchange:
         else dest(row) = -1
         row += 1
       }
-      val scattered = batch.columns.map(column => scatter(column, dest, counts)).toVector
-      Vector.tabulate(numPartitions) { part =>
-        val columns = scattered.map(column => bucketAt(column, part))
-        new ColumnBatch(batch.schema, columns, counts(part))
-      }
+      scatterToBuckets(batch, dest, counts)
 
   /**
    * [[partitionAll]] for a dictionary string key. Bucket assignment is [[partitionUtf8]].
@@ -385,9 +353,7 @@ object HashExchange:
     val scattered = MorselScheduler.map(batches, parallelism) { (_, batch) =>
       partitionUtf8(batch, keyOrdinal, numPartitions, carryNullKeys)
     }
-    Vector.tabulate(numPartitions) { part =>
-      ColumnBatches.concat(scattered.map(buckets => bucketAt(buckets, part)))
-    }
+    concatParts(scattered, numPartitions)
 
   /**
    * Split one parent string bucket into `parts` pieces.
@@ -413,7 +379,7 @@ object HashExchange:
     val rows = batch.length
     // One piece already holds every row. Sharing the batch is safe when null keys are kept,
     // and when there is no null key to drop. The quotient is irrelevant at one piece.
-    if (parts == 1 && (carryNullKeys || ColumnHash.fullyPresent(keys))) then Vector(batch)
+    if (shareWhole(keys, parts, carryNullKeys)) then Vector(batch)
     else
       val hashes = StringHash.hashDictionary(keys.dictionary)
       val dest = new Array[Int](rows)
@@ -433,11 +399,7 @@ object HashExchange:
         else dest(row) = -1
         row += 1
       }
-      val scattered = batch.columns.map(column => scatter(column, dest, counts)).toVector
-      Vector.tabulate(parts) { part =>
-        val columns = scattered.map(column => bucketAt(column, part))
-        new ColumnBatch(batch.schema, columns, counts(part))
-      }
+      scatterToBuckets(batch, dest, counts)
 
   /**
    * [[partitionAllUtf8]] for a second split inside a parent bucket. Piece assignment is
@@ -456,9 +418,7 @@ object HashExchange:
     val scattered = MorselScheduler.map(batches, parallelism) { (_, batch) =>
       partitionUtf8Within(batch, keyOrdinal, parentWidth, parts, carryNullKeys)
     }
-    Vector.tabulate(parts) { part =>
-      ColumnBatches.concat(scattered.map(buckets => bucketAt(buckets, part)))
-    }
+    concatParts(scattered, parts)
 
   private def partitionSelected(
       selected: Selected,
@@ -484,13 +444,11 @@ object HashExchange:
       else dest(slot) = -1
       slot += 1
     }
-    val scattered = batch.columns.map { column =>
-      scatterSelected(column, rows, live, dest, counts)
-    }.toVector
-    Vector.tabulate(numPartitions) { part =>
-      val columns = scattered.map(column => bucketAt(column, part))
-      new ColumnBatch(batch.schema, columns, counts(part))
-    }
+    bucketsFromScattered(
+      batch,
+      batch.columns.map(column => scatterSelected(column, rows, live, dest, counts)).toVector,
+      counts,
+    )
 
   private def partitionSelectedUtf8(
       selected: Selected,
@@ -517,12 +475,42 @@ object HashExchange:
       else dest(slot) = -1
       slot += 1
     }
-    val scattered = batch.columns.map { column =>
-      scatterSelectedUtf8(column, rows, live, dest, counts)
-    }.toVector
-    Vector.tabulate(numPartitions) { part =>
+    bucketsFromScattered(
+      batch,
+      batch.columns.map(column => scatterSelectedUtf8(column, rows, live, dest, counts)).toVector,
+      counts,
+    )
+
+  private def shareWhole(keys: Column, parts: Int, carryNullKeys: Boolean): Boolean =
+    parts == 1 && (carryNullKeys || ColumnHash.fullyPresent(keys))
+
+  private def scatterToBuckets(
+      batch: ColumnBatch,
+      dest: Array[Int],
+      counts: Array[Int],
+  ): Vector[ColumnBatch] =
+    bucketsFromScattered(
+      batch,
+      batch.columns.map(column => scatter(column, dest, counts)).toVector,
+      counts,
+    )
+
+  private def bucketsFromScattered(
+      batch: ColumnBatch,
+      scattered: Vector[Vector[Column]],
+      counts: Array[Int],
+  ): Vector[ColumnBatch] =
+    Vector.tabulate(counts.length) { part =>
       val columns = scattered.map(column => bucketAt(column, part))
       new ColumnBatch(batch.schema, columns, counts(part))
+    }
+
+  private def concatParts(
+      scattered: Vector[Vector[ColumnBatch]],
+      parts: Int,
+  ): Vector[ColumnBatch] =
+    Vector.tabulate(parts) { part =>
+      ColumnBatches.concat(scattered.map(buckets => bucketAt(buckets, part)))
     }
 
   private def utf8At(batch: ColumnBatch, ordinal: Int): DictUtf8Column =

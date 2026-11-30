@@ -20,21 +20,7 @@ final case class GroupedIntBatch(
     values: Array[Int],
     valueBits: Validity,
 ):
-  require(
-    offsets.length == keys.length + 1,
-    s"offsets length ${offsets.length} is not groups + 1 (${keys.length + 1})",
-  )
-  require(offsets(0) == 0, s"offsets must start at 0, found ${offsets(0)}")
-  require(
-    offsets(keys.length) == values.length,
-    s"offsets end ${offsets(keys.length)} does not match ${values.length} values",
-  )
-  require(
-    valueBits.capacity == values.length,
-    s"value bits ${valueBits.capacity} do not match ${values.length} values",
-  )
-  require(monotonicOffsets, "offsets must be monotone")
-  require(ColumnHash.fullyPresent(keys), "grouped keys must be fully present")
+  GroupedOffsets.requireValid(keys, offsets, values.length, valueBits)
 
   def length: Int = keys.length
 
@@ -50,9 +36,6 @@ final case class GroupedIntBatch(
     Seq.tabulate(groups)(group =>
       (keys.values(group), intGroupValues(values, valueBits, offsets, group)),
     )
-
-  private def monotonicOffsets: Boolean =
-    offsets.indices.drop(1).forall(index => offsets(index) >= offsets(index - 1))
 
 object GroupedIntBatch:
 
@@ -97,21 +80,7 @@ final case class GroupedStringBatch(
     values: Array[Int],
     valueBits: Validity,
 ):
-  require(
-    offsets.length == keys.length + 1,
-    s"offsets length ${offsets.length} is not groups + 1 (${keys.length + 1})",
-  )
-  require(offsets(0) == 0, s"offsets must start at 0, found ${offsets(0)}")
-  require(
-    offsets(keys.length) == values.length,
-    s"offsets end ${offsets(keys.length)} does not match ${values.length} values",
-  )
-  require(
-    valueBits.capacity == values.length,
-    s"value bits ${valueBits.capacity} do not match ${values.length} values",
-  )
-  require(monotonicOffsets, "offsets must be monotone")
-  require(ColumnHash.fullyPresent(keys), "grouped keys must be fully present")
+  GroupedOffsets.requireValid(keys, offsets, values.length, valueBits)
 
   def length: Int = keys.length
 
@@ -127,9 +96,6 @@ final case class GroupedStringBatch(
     Seq.tabulate(groups) { group =>
       (keys.dictionary(keys.codes(group)), intGroupValues(values, valueBits, offsets, group))
     }
-
-  private def monotonicOffsets: Boolean =
-    offsets.indices.drop(1).forall(index => offsets(index) >= offsets(index - 1))
 
 object GroupedStringBatch:
 
@@ -164,21 +130,7 @@ final case class GroupedLongBatch(
     values: Array[Long],
     valueBits: Validity,
 ):
-  require(
-    offsets.length == keys.length + 1,
-    s"offsets length ${offsets.length} is not groups + 1 (${keys.length + 1})",
-  )
-  require(offsets(0) == 0, s"offsets must start at 0, found ${offsets(0)}")
-  require(
-    offsets(keys.length) == values.length,
-    s"offsets end ${offsets(keys.length)} does not match ${values.length} values",
-  )
-  require(
-    valueBits.capacity == values.length,
-    s"value bits ${valueBits.capacity} do not match ${values.length} values",
-  )
-  require(monotonicOffsets, "offsets must be monotone")
-  require(ColumnHash.fullyPresent(keys), "grouped keys must be fully present")
+  GroupedOffsets.requireValid(keys, offsets, values.length, valueBits)
 
   def length: Int = keys.length
 
@@ -199,9 +151,6 @@ final case class GroupedLongBatch(
         else new NullableLongValues(values, valueBits, from, until)
       (keys.values(group), grouped)
     }
-
-  private def monotonicOffsets: Boolean =
-    offsets.indices.drop(1).forall(index => offsets(index) >= offsets(index - 1))
 
 object GroupedLongBatch:
 
@@ -329,16 +278,7 @@ final case class GroupedIntLongBatch(
     offsets: Array[Int],
     values: Int64Column,
 ):
-  require(
-    offsets.length == keys.length + 1,
-    s"offsets length ${offsets.length} is not groups + 1 (${keys.length + 1})",
-  )
-  require(offsets(0) == 0, s"offsets must start at 0, found ${offsets(0)}")
-  require(
-    offsets(keys.length) == values.length,
-    s"offsets end ${offsets(keys.length)} does not match ${values.length} values",
-  )
-  require(monotonicOffsets, "offsets must be monotone")
+  GroupedOffsets.requireOffsets(keys, offsets, values.length)
   require(ColumnHash.fullyPresent(keys), "grouped keys must be fully present")
 
   def length: Int = keys.length
@@ -353,9 +293,6 @@ final case class GroupedIntLongBatch(
   /** One `(key, values)` row per group, in key order. Each value side is [[valuesFor]]. */
   def rows: Seq[(Int, Iterable[Long])] =
     Seq.tabulate(groups)(group => (keys.values(group), valuesFor(group)))
-
-  private def monotonicOffsets: Boolean =
-    offsets.indices.drop(1).forall(index => offsets(index) >= offsets(index - 1))
 
 object GroupedIntLongBatch:
 
@@ -403,3 +340,32 @@ private final class NullableLongGroupView(values: Int64Column, start: Int, end: 
           index += 1
           if (values.isValid(row)) then Long.box(values.values(row)) else null
     refs.asInstanceOf[Iterator[Long]]
+
+private object GroupedOffsets:
+  def requireOffsets(keys: Column, offsets: Array[Int], valuesLength: Int): Unit =
+    require(
+      offsets.length == keys.length + 1,
+      s"offsets length ${offsets.length} is not groups + 1 (${keys.length + 1})",
+    )
+    require(offsets(0) == 0, s"offsets must start at 0, found ${offsets(0)}")
+    require(
+      offsets(keys.length) == valuesLength,
+      s"offsets end ${offsets(keys.length)} does not match ${valuesLength} values",
+    )
+    require(
+      offsets.indices.drop(1).forall(index => offsets(index) >= offsets(index - 1)),
+      "offsets must be monotone",
+    )
+
+  def requireValid(
+      keys: Column,
+      offsets: Array[Int],
+      valuesLength: Int,
+      valueBits: Validity,
+  ): Unit =
+    requireOffsets(keys, offsets, valuesLength)
+    require(
+      valueBits.capacity == valuesLength,
+      s"value bits ${valueBits.capacity} do not match ${valuesLength} values",
+    )
+    require(ColumnHash.fullyPresent(keys), "grouped keys must be fully present")

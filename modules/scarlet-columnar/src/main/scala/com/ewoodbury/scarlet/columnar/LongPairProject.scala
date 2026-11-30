@@ -74,14 +74,7 @@ object LongPairProject:
       length: Int,
       mapper: LongPairMap,
   ): ColumnBatch =
-    require(
-      batch.columns.length == 2,
-      s"pair project expected 2 columns, got ${batch.columns.length}",
-    )
-    val keys = int64At(batch, 0)
-    val values = int64At(batch, 1)
-    require(keys.length == values.length, "key and value columns differ in length")
-    Ranges.check(start, length, keys.length)
+    val (keys, values) = pairColumns(batch, start, length)
     if (length == 0) then
       publish(batch.schema, new Array[Long](0), new Array[Long](0), null, null, 0)
     else if (
@@ -173,14 +166,7 @@ object LongPairProject:
       mapper: LongPairMap,
       add: Long => Unit,
   ): Unit =
-    require(
-      batch.columns.length == 2,
-      s"pair project expected 2 columns, got ${batch.columns.length}",
-    )
-    val keys = int64At(batch, 0)
-    val values = int64At(batch, 1)
-    require(keys.length == values.length, "key and value columns differ in length")
-    Ranges.check(start, length, keys.length)
+    val (keys, values) = pairColumns(batch, start, length)
     if (length == 0) then ()
     else if (
         Validity.rangePresent(keys.validity, start, length) &&
@@ -248,14 +234,7 @@ object LongPairProject:
       mapper: LongPairMap,
       sink: LongPairSink,
   ): Unit =
-    require(
-      batch.columns.length == 2,
-      s"pair project expected 2 columns, got ${batch.columns.length}",
-    )
-    val keys = int64At(batch, 0)
-    val values = int64At(batch, 1)
-    require(keys.length == values.length, "key and value columns differ in length")
-    Ranges.check(start, length, keys.length)
+    val (keys, values) = pairColumns(batch, start, length)
     if (length == 0) then ()
     else if (
         Validity.rangePresent(keys.validity, start, length) &&
@@ -327,14 +306,7 @@ object LongPairProject:
       sink: LongPairSink,
   ): Unit =
     require(column == 0 || column == 1, s"pair slot must be a key or a value, got $column")
-    require(
-      batch.columns.length == 2,
-      s"pair project expected 2 columns, got ${batch.columns.length}",
-    )
-    val keys = int64At(batch, 0)
-    val values = int64At(batch, 1)
-    require(keys.length == values.length, "key and value columns differ in length")
-    Ranges.check(start, length, keys.length)
+    val (keys, values) = pairColumns(batch, start, length)
     if (length == 0) then ()
     else if (
         Validity.rangePresent(keys.validity, start, length) &&
@@ -639,3 +611,18 @@ object LongPairProject:
   private val KeyBit = 1
   private val ValueBit = 2
   private val BothPresent = KeyBit | ValueBit
+
+  private def pairColumns(
+      batch: ColumnBatch,
+      start: Int,
+      length: Int,
+  ): (Int64Column, Int64Column) =
+    require(
+      batch.columns.length == 2,
+      s"pair project expected 2 columns, got ${batch.columns.length}",
+    )
+    val keys = int64At(batch, 0)
+    val values = int64At(batch, 1)
+    require(keys.length == values.length, "key and value columns differ in length")
+    Ranges.check(start, length, keys.length)
+    (keys, values)
