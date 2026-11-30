@@ -137,7 +137,7 @@ private[execution] object WideLowering:
             case Vector((ordinal, descending)) if sortable(fields, ordinal) =>
               Some(PhysicalOp.WideSort(child, ordinal, descending, None))
             case Vector((ordinal, descending), (second, secondDescending))
-                if sortable(fields, ordinal) && sortable(fields, second) =>
+                if sortable(fields, ordinal) && secondSortable(fields, second) =>
               Some(
                 PhysicalOp.WideSort(
                   child,
@@ -183,6 +183,17 @@ private[execution] object WideLowering:
         case com.ewoodbury.scarlet.core.ColumnKind.Int32 |
             com.ewoodbury.scarlet.core.ColumnKind.Int64 |
             com.ewoodbury.scarlet.core.ColumnKind.Float64 |
+            com.ewoodbury.scarlet.core.ColumnKind.Utf8 =>
+          true
+        case _ => false
+    }
+
+  /** The WideOrder 2-key kernel does not accept a Float64 second key. */
+  private def secondSortable(fields: Vector[ColumnField], ordinal: Int): Boolean =
+    fields.lift(ordinal).exists { field =>
+      field.kind match
+        case com.ewoodbury.scarlet.core.ColumnKind.Int32 |
+            com.ewoodbury.scarlet.core.ColumnKind.Int64 |
             com.ewoodbury.scarlet.core.ColumnKind.Utf8 =>
           true
         case _ => false

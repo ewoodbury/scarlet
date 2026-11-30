@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.{ColumnCompare, ColumnExpr, Plan, WideRow}
+import com.ewoodbury.scarlet.core.{ColumnCompare, ColumnExpr, ColumnField, Plan, WideRow}
 
 /**
  * Planner IR for the steps applied inside a stage. [[Stage]] is what runs. [[StageBuilder]] builds
@@ -113,6 +113,25 @@ final case class LeftOuterJoinWideOp(meta: SimpleWideOpMeta) extends WideOp
 final case class RightOuterJoinWideOp(meta: SimpleWideOpMeta) extends WideOp
 final case class FullOuterJoinWideOp(meta: SimpleWideOpMeta) extends WideOp
 final case class CoGroupWideOp(meta: SimpleWideOpMeta) extends WideOp
+
+/**
+ * Gathered wide-column sort. Not a shuffle write: the stage reads the child's
+ * [[StageBuilder.StageOutput]] and emits one partition.
+ */
+final case class WideColumnSortOp(
+    keys: Vector[(Int, Boolean)],
+    fields: Vector[ColumnField] = Vector.empty,
+) extends WideOp
+
+/**
+ * Gathered wide-column limit. Not a shuffle write: the stage reads the child's
+ * [[StageBuilder.StageOutput]] and emits one partition.
+ */
+final case class WideColumnLimitOp(
+    count: Int,
+    skip: Int,
+    fields: Vector[ColumnField] = Vector.empty,
+) extends WideOp
 
 // Narrow transformations
 final case class MapOp[A, B](f: A => B) extends Operation[A, B]

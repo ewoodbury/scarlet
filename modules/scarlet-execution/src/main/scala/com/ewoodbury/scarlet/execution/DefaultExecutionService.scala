@@ -163,7 +163,7 @@ class DefaultExecutionService extends ExecutionService {
       WideGroupRows.partitions(group).asInstanceOf[Seq[Partition[A]]]
     }
 
-  /** Columnar wide sort when it lowers. Otherwise [[WideOrderRows]]. */
+  /** Columnar wide sort when it lowers. Otherwise the Option B gather stage. */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def wideSortPartitions[A](
       plan: Plan[A],
@@ -171,10 +171,10 @@ class DefaultExecutionService extends ExecutionService {
       query: QueryContext,
   ): Seq[Partition[A]] =
     ColumnarPlanner.tryRun(plan, query).getOrElse {
-      WideOrderRows.sort(sort).asInstanceOf[Seq[Partition[A]]]
+      WideOrderStages.sortAfterMiss(plan, sort, query)(runRow(plan, query))
     }
 
-  /** Columnar wide limit when it lowers. Otherwise [[WideOrderRows]]. */
+  /** Columnar wide limit when it lowers. Otherwise the Option B gather stage. */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def wideLimitPartitions[A](
       plan: Plan[A],
@@ -182,7 +182,7 @@ class DefaultExecutionService extends ExecutionService {
       query: QueryContext,
   ): Seq[Partition[A]] =
     ColumnarPlanner.tryRun(plan, query).getOrElse {
-      WideOrderRows.limit(limit).asInstanceOf[Seq[Partition[A]]]
+      WideOrderStages.limitAfterMiss(plan, limit, query)(runRow(plan, query))
     }
 
   /**

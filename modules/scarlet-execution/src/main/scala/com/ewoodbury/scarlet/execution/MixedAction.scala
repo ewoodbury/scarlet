@@ -63,15 +63,17 @@ private[execution] object MixedAction:
       freeze(
         ColumnarPlanner
           .tryRun(sort, query)
-          .getOrElse(WideOrderRows.sort(sort))
-          .asInstanceOf[Seq[Partition[A]]],
+          .getOrElse(
+            WideOrderStages.sortAfterMiss(sort, sort, query)(runRow(sort, query)),
+          ),
       )
     case limit: Plan.WideLimitOp =>
       freeze(
         ColumnarPlanner
           .tryRun(limit, query)
-          .getOrElse(WideOrderRows.limit(limit))
-          .asInstanceOf[Seq[Partition[A]]],
+          .getOrElse(
+            WideOrderStages.limitAfterMiss(limit, limit, query)(runRow(limit, query)),
+          ),
       )
     case filter: Plan.WideFilterOp =>
       aboveWide(filter, filter.source, WideStepRows.filter(filter), query)

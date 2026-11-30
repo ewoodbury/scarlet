@@ -66,16 +66,18 @@ final class StageExecutor(
       inputPartitions: Seq[Partition[_]],
       stageToShuffleId: Map[StageId, ShuffleId],
   ): Seq[Partition[_]] = {
-    if (inputPartitions.isEmpty) then {
-      logger.warn(s"Stage ${stageInfo.id.toInt} has no input partitions")
-      Seq.empty[Partition[_]]
-    } else {
-      stageInfo match {
-        case info if info.isShuffleStage =>
-          executeShuffleStageTyped(info, inputPartitions, stageToShuffleId)
-        case info =>
-          executeNarrowStageTyped(info, inputPartitions)
-      }
+    stageInfo.wideOp match {
+      case Some(op: WideColumnSortOp) =>
+        WideOrderStages.sort(op, inputPartitions, op.fields)
+      case Some(op: WideColumnLimitOp) =>
+        WideOrderStages.limit(op, inputPartitions, op.fields)
+      case _ if inputPartitions.isEmpty =>
+        logger.warn(s"Stage ${stageInfo.id.toInt} has no input partitions")
+        Seq.empty[Partition[_]]
+      case _ if stageInfo.isShuffleStage =>
+        executeShuffleStageTyped(stageInfo, inputPartitions, stageToShuffleId)
+      case _ =>
+        executeNarrowStageTyped(stageInfo, inputPartitions)
     }
   }
 

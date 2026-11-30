@@ -18,7 +18,14 @@ private[execution] object WideOrderRows:
     val parts = ExecutionService.get.executePartitions(op.source)
     val rows = parts.flatMap(_.data).toVector
     val fields = schema(op.source, rows)
-    op.keys match
+    sortRows(rows, op.keys, fields)
+
+  private[execution] def sortRows(
+      rows: Vector[WideRow],
+      keys: Vector[(Int, Boolean)],
+      fields: Vector[ColumnField],
+  ): Seq[Partition[WideRow]] =
+    keys match
       case Vector((ordinal, descending)) =>
         Seq(Partition(orderedKind(rows, ordinal, descending, kindAt(fields, ordinal))))
       case Vector((ordinal, descending), (second, secondDescending)) =>
@@ -36,11 +43,18 @@ private[execution] object WideOrderRows:
         throw new IllegalArgumentException(s"sort of ${other.size} keys is not supported")
 
   def limit(op: Plan.WideLimitOp): Seq[Partition[WideRow]] =
-    require(op.count >= 0, "limit must not be negative")
-    require(op.skip >= 0, "offset must not be negative")
     val parts = ExecutionService.get.executePartitions(op.source)
-    val kept = parts.iterator.flatMap(_.data.iterator).drop(op.skip).take(op.count).toVector
-    Seq(Partition(kept))
+    val rows = parts.iterator.flatMap(_.data.iterator).toVector
+    limitRows(rows, op.count, op.skip)
+
+  private[execution] def limitRows(
+      rows: Vector[WideRow],
+      count: Int,
+      skip: Int,
+  ): Seq[Partition[WideRow]] =
+    require(count >= 0, "limit must not be negative")
+    require(skip >= 0, "offset must not be negative")
+    Seq(Partition(rows.iterator.drop(skip).take(count).toVector))
 
   private def orderedKind(
       rows: Vector[WideRow],
@@ -168,6 +182,8 @@ private[execution] object WideOrderRows:
           java.lang.Long.compare(keyOf(left, ordinal), keyOf(right, ordinal))
         case ColumnKind.Utf8 =>
           TextRule.compare(textKey(left, ordinal), textKey(right, ordinal))
+        case ColumnKind.Float64 =>
+          java.lang.Double.compare(doubleKey(left, ordinal), doubleKey(right, ordinal))
         case ColumnKind.Decimal(_, _) =>
           val leftKey = decimalKey(left, ordinal)
           val rightKey = decimalKey(right, ordinal)
