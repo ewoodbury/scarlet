@@ -99,7 +99,7 @@ packing later steps as `c$ordinal` and restoring the original schema at output.
 `Wide*Rows` live under test sources as oracles and are not reachable from
 `DefaultExecutionService`. Wide group and hash-join shuffles write and read
 column batches per partition through the job-scoped `ShuffleService` (released
-by job cleanup). Group and sort spill is a later step.
+by job cleanup). When `spillEnabled` is on and a post-exchange group bucket or a gathered sort exceeds `spillBudgetBytes`, that work spills through the existing `SpillStore` (job-tagged and released by the same cleanup). The default stays off.
 
 `executionV2` (or a planner mode on `QueryContext`) stays off until a parity harness
 compares checksums, partition counts, and evidence that the columnar path actually ran.
