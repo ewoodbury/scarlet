@@ -48,16 +48,15 @@ private[execution] object WideGroupStages:
   ): Seq[Partition[WideRow]] =
     val groups = inputs.iterator.flatMap(part => numberedGroups(part)).toArray
     groups.sortInPlaceBy(_._1)
-    val fields =
-      if op.fields.nonEmpty then op.fields
-      else if schema.nonEmpty then schema
+    // Folded group rows already carry the output schema. Do not treat those fields as the
+    // input schema when planning-time fields were empty.
+    val inputFields = if op.fields.nonEmpty then op.fields else schema
+    val out =
+      if inputFields.nonEmpty then
+        GroupShape.output(inputFields, op.keys, op.measures).getOrElse(Vector.empty[ColumnField])
       else groups.headOption.map(_._2.fields).getOrElse(Vector.empty[ColumnField])
-    if groups.isEmpty then emit(Vector.empty, fields, op.keys, op.measures)
-    else
-      columnsOf(
-        Vector.from(groups.iterator.map(_._2)),
-        GroupShape.output(fields, op.keys, op.measures).getOrElse(Vector.empty[ColumnField]),
-      )
+    if groups.isEmpty then emit(Vector.empty, inputFields, op.keys, op.measures)
+    else columnsOf(Vector.from(groups.iterator.map(_._2)), out)
 
   /**
    * When `tryRun` of the group misses, reuse a lowered child in the same job. Stage the whole tree
@@ -130,7 +129,9 @@ private[execution] object WideGroupStages:
       measures: Vector[Measure],
   ): Seq[Partition[WideRow]] =
     val out = GroupShape.output(fields, keys, measures).getOrElse(Vector.empty[ColumnField])
-    if rows.isEmpty && keys.nonEmpty then empty(out)
+    // Empty keyed input, or an empty global group with no schema, yields an empty partition.
+    // An empty global group with a typed schema still emits one row.
+    if rows.isEmpty && (keys.nonEmpty || out.isEmpty) then empty(out)
     else columnsOf(foldGroups(rows, fields, keys, measures), out)
 
   private def foldGroups(

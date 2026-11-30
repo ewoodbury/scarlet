@@ -21,6 +21,9 @@ import com.ewoodbury.scarlet.runtime.local.HashPartitioner
 )
 private[execution] object WideColumnExchange:
 
+  /** One exchanged batch plus the schema resolved at write time. */
+  final case class ColumnSlice(fields: Vector[ColumnField], batch: ColumnBatch)
+
   val SeenField: ColumnField = ColumnField("$__seen", ColumnKind.Int64)
 
   def write(
@@ -31,33 +34,54 @@ private[execution] object WideColumnExchange:
       numPartitions: Int,
   ): ShuffleId =
     val n = math.max(numPartitions, 1)
-    val schema = resolveFields(inputs, fields)
-    val buckets = Array.fill(n)(Vector.newBuilder[ColumnBatch])
-    var start = 0L
-    inputs.foreach { part =>
-      val (batch, next) = encodePartition(part, schema, start)
-      start = next
-      partitionOne(batch, keys, schema, n).foreach { (index, bucket) =>
-        val _ = buckets(index) += bucket
-      }
-    }
-    val data = (0 until n).map { index =>
-      PartitionId(index) -> buckets(index).result()
-    }.toMap
-    shuffle.writePartitioned(data)
+    resolveFields(inputs, fields) match
+      case None =>
+        // No rows and no planning-time schema: store n empty partitions, like the old
+        // row-keyed write of an empty child.
+        val empty = (0 until n).map(index => PartitionId(index) -> Vector.empty[ColumnSlice]).toMap
+        shuffle.writePartitioned(empty)
+      case Some(schema) =>
+        val buckets = Array.fill(n)(Vector.newBuilder[ColumnSlice])
+        var start = 0L
+        inputs.foreach { part =>
+          val (batch, next) = encodePartition(part, schema, start)
+          start = next
+          partitionOne(batch, keys, schema, n).foreach { (index, bucket) =>
+            val _ = buckets(index) += ColumnSlice(schema, bucket)
+          }
+        }
+        val data = (0 until n).map { index =>
+          PartitionId(index) -> buckets(index).result()
+        }.toMap
+        shuffle.writePartitioned(data)
 
   def numberedRows(
       part: Partition[_],
       fields: Vector[ColumnField],
   ): Iterator[(Long, WideRow)] =
     part.data.iterator.flatMap {
-      case (_, batch: ColumnBatch) => decodeNumbered(batch, fields)
-      case batch: ColumnBatch => decodeNumbered(batch, fields)
+      case (_, slice: ColumnSlice) => decodeNumbered(slice.batch, prefer(fields, slice.fields))
+      case slice: ColumnSlice => decodeNumbered(slice.batch, prefer(fields, slice.fields))
       case other =>
         throw new IllegalStateException(
           s"expected a column-batch shuffle record, found ${other.getClass.getName}",
         )
     }
+
+  /** Planning-time fields when they are known, otherwise the schema carried with the batch. */
+  def prefer(
+      known: Vector[ColumnField],
+      carried: Vector[ColumnField],
+  ): Vector[ColumnField] =
+    if known.nonEmpty then known else carried
+
+  def fieldsOf(parts: Seq[Partition[_]]): Option[Vector[ColumnField]] =
+    parts.iterator
+      .flatMap(part => part.data.iterator)
+      .collectFirst {
+        case (_, slice: ColumnSlice) if slice.fields.nonEmpty => slice.fields
+        case slice: ColumnSlice if slice.fields.nonEmpty => slice.fields
+      }
 
   def decodeNumbered(
       batch: ColumnBatch,
@@ -105,7 +129,8 @@ private[execution] object WideColumnExchange:
   ): Vector[(Int, ColumnBatch)] =
     keys match
       case Vector() =>
-        Vector((Math.floorMod(().hashCode(), numPartitions), batch))
+        // A global group is one key; every row lands in bucket 0, same as hashCode of ().
+        Vector((0, batch))
       case Vector(ordinal) if scatterable(batch) =>
         val parts = fields.lift(ordinal).map(_.kind) match
           case Some(ColumnKind.Int32) =>
@@ -175,8 +200,8 @@ private[execution] object WideColumnExchange:
   private def resolveFields(
       inputs: Seq[Partition[_]],
       known: Vector[ColumnField],
-  ): Vector[ColumnField] =
-    if known.nonEmpty then known
+  ): Option[Vector[ColumnField]] =
+    if known.nonEmpty then Some(known)
     else
       val fromColumns = inputs.iterator
         .map(_.data)
@@ -187,9 +212,7 @@ private[execution] object WideColumnExchange:
         .flatMap(part => rowsOf(part.data))
         .map(_.fields)
         .find(_.nonEmpty)
-      fromColumns.orElse(fromRows).getOrElse {
-        throw new IllegalArgumentException("column exchange has no schema")
-      }
+      fromColumns.orElse(fromRows)
 
   private def rowsOf(data: Iterable[?]): Iterator[WideRow] =
     data.iterator.flatMap {

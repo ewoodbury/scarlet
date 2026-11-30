@@ -99,6 +99,7 @@ private[execution] object WideJoinStages:
   def schemaOf(parts: Seq[Partition[_]], known: Vector[ColumnField]): Vector[ColumnField] =
     if known.nonEmpty then known
     else
+      val fromSlices = WideColumnExchange.fieldsOf(parts)
       val fromColumns = parts.iterator
         .map(_.data)
         .collectFirst {
@@ -108,7 +109,7 @@ private[execution] object WideJoinStages:
         .flatMap(part => rowsOf(part.data))
         .map(_.fields)
         .find(_.nonEmpty)
-      fromColumns.orElse(fromRows).getOrElse(Vector.empty[ColumnField])
+      fromSlices.orElse(fromColumns).orElse(fromRows).getOrElse(Vector.empty[ColumnField])
 
   def broadcastInputs(
       stage: StageBuilder.StageInfo,
