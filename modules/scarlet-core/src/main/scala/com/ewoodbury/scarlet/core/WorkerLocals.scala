@@ -1,12 +1,17 @@
 package com.ewoodbury.scarlet.core
 
 /** Opaque bag for a snapshot of caller-scoped worker state. */
-final class WorkerSnapshot private[core] (private[core] val raw: Any)
+final class WorkerSnapshot private[core] (
+    private[core] val raw: Any,
+    private[core] val job: Option[Long],
+)
 
 /**
  * Lets a scheduler copy caller-scoped state onto a pool worker. The runtime module registers a
  * hook that captures the thread-local [[com.ewoodbury.scarlet.runtime.ScarletRuntime]] override;
- * schedulers snapshot on the submitting thread and restore around the worker body.
+ * schedulers snapshot on the submitting thread and restore around the worker body. The snapshot
+ * also carries [[JobScope]] so shuffle, broadcast, and spill writes on a worker stay tagged
+ * with the submitting job.
  */
 @SuppressWarnings(
   Array(
@@ -24,7 +29,9 @@ object WorkerLocals:
     take = snapshot
     use = using
 
-  def snapshot(): WorkerSnapshot = new WorkerSnapshot(take())
+  def snapshot(): WorkerSnapshot = new WorkerSnapshot(take(), JobScope.current)
 
   def using[A](captured: WorkerSnapshot)(body: => A): A =
-    use(captured.raw, () => body).asInstanceOf[A]
+    JobScope.restore(captured.job) {
+      use(captured.raw, () => body).asInstanceOf[A]
+    }

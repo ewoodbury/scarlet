@@ -38,7 +38,9 @@ import com.ewoodbury.scarlet.core.{DecimalRules, ScarletConf}
  * files left by a dead process.
  *
  * [[SpillStore.withSpill]] and [[close]] delete the files this store published. Both run on
- * success, on failure, and when the body is cancelled.
+ * success, on failure, and when the body is cancelled. [[releaseJob]] closes leftover stores
+ * opened while [[com.ewoodbury.scarlet.core.JobScope]] was bound to that job, so a job that
+ * skips `withSpill` still drops its files.
  *
  * [[SpillFile.read]] returns every batch after the footer CRC and each batch CRC have been
  * checked. [[SpillFile.batches]] checks the footer CRC before the first batch and checks each
@@ -59,6 +61,7 @@ final class SpillStore private (
     require(maxBytes > 0L, s"maxBytes must be > 0, got $maxBytes")
     val _ = Files.createDirectories(directory)
     sweep(SpillStore.processAlive)
+    SpillJobs.register(this)
   }
 
   def write(batches: Vector[ColumnBatch]): SpillFile =
@@ -162,6 +165,7 @@ final class SpillStore private (
 
   /** Deletes every file this store has published. A second call is a no-op. */
   def close(): Unit =
+    SpillJobs.unregister(this)
     val records = synchronized {
       if (closed.getAndSet(true)) then Vector.empty else published.getAndSet(Vector.empty)
     }
@@ -216,6 +220,9 @@ object SpillStore:
     open(directory, DefaultMaxFiles, DefaultMaxBytes)
 
   def open(): SpillStore = open(defaultDirectory)
+
+  /** Closes leftover stores (and their files) tagged with `jobId`. */
+  def releaseJob(jobId: Long): Unit = SpillJobs.releaseJob(jobId)
 
   /**
    * Opens a store on `dir` and deletes its files when `body` returns, throws, or is cancelled.

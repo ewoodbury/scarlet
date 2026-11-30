@@ -124,9 +124,10 @@ and putting that wait on the same fixed pool can deadlock when every row worker 
 blocked. The runtime reached through `QueryContext` owns both pools and can shut them down
 explicitly. Public APIs still use a process-wide compatibility pair (daemon workers, no
 required close). `ScarletConf` and `ScarletRuntime` are process-global.
-`LocalShuffleService` retains shuffle data until an explicit `clear()`. `RetryPolicy`
-retries every exception when `retryableExceptions` is empty. These are current facts, not
-the v2 contract.
+`LocalShuffleService` and `LocalBroadcastService` tag writes with the active `JobScope` id
+and drop that job's data when the public action finishes, including when it fails. Untagged
+writes (no active job) still live until an explicit `clear()`. `RetryPolicy` retries every
+exception when `retryableExceptions` is empty. These are current facts, not the v2 contract.
 
 ## QueryContext
 
@@ -162,11 +163,15 @@ partitioner, broadcast) are resolved once when the context is created; a later
 thread-local `ScarletRuntime` set on the submitting thread is visible on both row and
 morsel workers.
 
+A public action binds `JobScope` to the context's job id. Shuffle and broadcast writes made
+under that id, including from row or morsel workers, are released when the action returns
+or fails. Leftover `SpillStore` files opened under that id are closed the same way.
+`QueryContext.release` is safe to call more than once. After N jobs, including failures,
+`LocalShuffleService.storedCount` is zero for those jobs' writes.
+
 What this does not change:
 
-- P1.4: the job id is allocated and unused for cleanup. Shuffle, broadcast, and spill data
-  still live until an explicit `clear()`. After N jobs, retained shuffle entries can still
-  be non-zero. `StageExecutor` does not take a context yet.
+- `StageExecutor` does not take a context yet.
 - P1.5: `retryPolicy` is exposed from conf and is not consulted here. Every exception is
   still retried when `retryableExceptions` is empty.
 

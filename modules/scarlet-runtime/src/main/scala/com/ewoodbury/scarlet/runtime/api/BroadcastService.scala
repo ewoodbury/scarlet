@@ -21,3 +21,9 @@ trait BroadcastService:
    * Clean up broadcast data (primarily for testing).
    */
   def clear(): Unit
+
+  /**
+   * Drops broadcasts written while [[com.ewoodbury.scarlet.core.JobScope]] was bound to `jobId`.
+   * Default is a no-op so a custom service can ignore job lifetime.
+   */
+  def releaseJob(jobId: Long): Unit = ()

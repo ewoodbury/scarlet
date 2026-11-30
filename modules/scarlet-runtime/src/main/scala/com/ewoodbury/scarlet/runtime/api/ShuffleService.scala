@@ -42,3 +42,9 @@ trait ShuffleService:
    * Clear all stored shuffle state (primarily for tests).
    */
   def clear(): Unit
+
+  /**
+   * Drops shuffle datasets written while [[com.ewoodbury.scarlet.core.JobScope]] was bound to
+   * `jobId`. Default is a no-op so a custom service can ignore job lifetime.
+   */
+  def releaseJob(jobId: Long): Unit = ()

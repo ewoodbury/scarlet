@@ -28,11 +28,15 @@ import com.ewoodbury.scarlet.core.*
  */
 class DefaultExecutionService extends ExecutionService {
 
+  /** One job scope per public action; shuffle, broadcast, and leftover spill are released after. */
+  private def runPublic[A](body: QueryContext => A): A =
+    QueryContext.run(QueryContext.compatibility)(body)
+
   def execute[A](plan: Plan[A]): Seq[A] =
     executePartitions(plan).flatMap(_.data)
 
   def executePartitions[A](plan: Plan[A]): Seq[Partition[A]] =
-    executePartitions(plan, QueryContext.compatibility)
+    runPublic(query => executePartitions(plan, query))
 
   private[execution] def executePartitions[A](
       plan: Plan[A],
@@ -201,7 +205,7 @@ class DefaultExecutionService extends ExecutionService {
     }
 
   def count[A](plan: Plan[A]): Long =
-    count(plan, QueryContext.compatibility)
+    runPublic(query => count(plan, query))
 
   private def count[A](plan: Plan[A], query: QueryContext): Long =
     ColumnarPlanner.tryCount(plan, query).getOrElse(countAfterMiss(plan, query))
@@ -229,36 +233,40 @@ class DefaultExecutionService extends ExecutionService {
       case _ => None
 
   def sumInt(plan: Plan[Int]): Long =
-    val query = QueryContext.compatibility
+    runPublic { query =>
     ColumnarPlanner.trySumInt(plan, query).getOrElse {
       rowPartitions(plan, query).foldLeft(0L) { (total, partition) =>
         partition.data.foldLeft(total)((acc, value) => acc + value.toLong)
       }
     }
+    }
 
   def sumLong(plan: Plan[Long]): Long =
-    val query = QueryContext.compatibility
+    runPublic { query =>
     ColumnarPlanner.trySumLong(plan, query).getOrElse {
       rowPartitions(plan, query).foldLeft(0L) { (total, partition) =>
         partition.data.foldLeft(total)((acc, value) => acc + value)
       }
     }
+    }
 
   def sumWideLong(plan: Plan[WideRow], ordinal: Int): Long =
-    val query = QueryContext.compatibility
+    runPublic { query =>
     WideSum.longColumn(plan, ordinal, query).getOrElse {
       // A join under this sum is not a stage. The partition path runs that join on rows.
       executePartitions(plan, query).foldLeft(0L) { (total, partition) =>
         partition.data.foldLeft(total)((acc, row) => addLongCell(acc, row, ordinal))
       }
     }
+    }
 
   def sumWideDecimal(plan: Plan[WideRow], ordinal: Int): Long =
-    val query = QueryContext.compatibility
+    runPublic { query =>
     WideSum.decimalColumn(plan, ordinal, query).getOrElse {
       rowPartitions(plan, query).foldLeft(0L) { (total, partition) =>
         partition.data.foldLeft(total)((acc, row) => addDecimalCell(acc, row, ordinal))
       }
+    }
     }
 
   private def addLongCell(total: Long, row: WideRow, ordinal: Int): Long =
@@ -288,56 +296,65 @@ class DefaultExecutionService extends ExecutionService {
         throw new IllegalArgumentException(s"column $ordinal is $other, expected a decimal")
 
   def minWideInt(plan: Plan[WideRow], ordinal: Int): Int =
-    val query = QueryContext.compatibility
+    runPublic { query =>
     WideExtremum
       .minInt(plan, ordinal, query)
       .getOrElse(foldInt(plan, ordinal, least = true, query))
+    }
 
   def maxWideInt(plan: Plan[WideRow], ordinal: Int): Int =
-    val query = QueryContext.compatibility
+    runPublic { query =>
     WideExtremum
       .maxInt(plan, ordinal, query)
       .getOrElse(foldInt(plan, ordinal, least = false, query))
+    }
 
   def minWideLong(plan: Plan[WideRow], ordinal: Int): Long =
-    val query = QueryContext.compatibility
+    runPublic { query =>
     WideExtremum
       .minLong(plan, ordinal, query)
       .getOrElse(foldLong(plan, ordinal, least = true, query))
+    }
 
   def maxWideLong(plan: Plan[WideRow], ordinal: Int): Long =
-    val query = QueryContext.compatibility
+    runPublic { query =>
     WideExtremum
       .maxLong(plan, ordinal, query)
       .getOrElse(foldLong(plan, ordinal, least = false, query))
+    }
 
   def minWideFloat(plan: Plan[WideRow], ordinal: Int): Float =
-    val query = QueryContext.compatibility
+    runPublic { query =>
     WideExtremum
       .minFloat(plan, ordinal, query)
       .getOrElse(foldFloat(plan, ordinal, least = true, query))
+    }
 
   def maxWideFloat(plan: Plan[WideRow], ordinal: Int): Float =
-    val query = QueryContext.compatibility
+    runPublic { query =>
     WideExtremum
       .maxFloat(plan, ordinal, query)
       .getOrElse(foldFloat(plan, ordinal, least = false, query))
+    }
 
   def minWideDouble(plan: Plan[WideRow], ordinal: Int): Double =
-    val query = QueryContext.compatibility
+    runPublic { query =>
     WideExtremum
       .minDouble(plan, ordinal, query)
       .getOrElse(foldDouble(plan, ordinal, least = true, query))
+    }
 
   def maxWideDouble(plan: Plan[WideRow], ordinal: Int): Double =
-    val query = QueryContext.compatibility
+    runPublic { query =>
     WideExtremum
       .maxDouble(plan, ordinal, query)
       .getOrElse(foldDouble(plan, ordinal, least = false, query))
+    }
 
   def countWideDistinct(plan: Plan[WideRow], ordinal: Int): Long =
-    val query = QueryContext.compatibility
+    runPublic { query =>
     WideDistinctCount.count(plan, ordinal, query).getOrElse(foldDistinct(plan, ordinal, query))
+    }
 
   @SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
   private def foldDistinct(plan: Plan[WideRow], ordinal: Int, query: QueryContext): Long =
@@ -461,24 +478,27 @@ class DefaultExecutionService extends ExecutionService {
     else (best, true)
 
   def sumDouble(plan: Plan[Double]): Double =
-    val query = QueryContext.compatibility
+    runPublic { query =>
     ColumnarPlanner.trySumDouble(plan, query).getOrElse {
       rowPartitions(plan, query).foldLeft(0.0) { (total, partition) =>
         partition.data.foldLeft(total)((acc, value) => acc + value)
       }
     }
+    }
 
   def sumFloat(plan: Plan[Float]): Float =
-    val query = QueryContext.compatibility
+    runPublic { query =>
     ColumnarPlanner.trySumFloat(plan, query).getOrElse {
       rowPartitions(plan, query).foldLeft(0.0f) { (total, partition) =>
         partition.data.foldLeft(total)((acc, value) => acc + value)
       }
     }
+    }
 
   def groupedSum(plan: Plan[(Int, Int)]): Long =
-    val query = QueryContext.compatibility
+    runPublic { query =>
     ColumnarPlanner.tryGroupedSum(plan, query).getOrElse(groupedSumOnRows(plan, query))
+    }
 
   /**
    * Row fallback. Pair filters and pair maps are peeled like the wide path and run on present
@@ -563,11 +583,12 @@ class DefaultExecutionService extends ExecutionService {
   def take[A](plan: Plan[A], n: Int): Seq[A] =
     if (n <= 0) Seq.empty
     else
-      val query = QueryContext.compatibility
+      runPublic { query =>
       ColumnarPlanner.tryTake(plan, n, query).getOrElse {
         // First `n` rows of the split plan. Wrapping `it.take(n)` around `plan` first makes the
         // root opaque, and the row scheduler then publishes no child batch.
         MixedAction.partitions(plan, query).iterator.flatMap(_.data.iterator).take(n).toSeq
+      }
       }
 }
 
