@@ -56,8 +56,9 @@ private[execution] object MixedAction:
       freeze(
         ColumnarPlanner
           .tryRun(group, query)
-          .getOrElse(WideGroupRows.partitions(group))
-          .asInstanceOf[Seq[Partition[A]]],
+          .getOrElse(
+            WideGroupStages.groupAfterMiss(group, group, query)(runRow(group, query)),
+          ),
       )
     case sort: Plan.WideSortOp =>
       freeze(

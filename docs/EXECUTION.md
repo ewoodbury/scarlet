@@ -69,14 +69,13 @@ and then concatenates the matches into one batch (`WideJoin.scala`). `WideRun` w
 join, a `WideGroup` / `WideGroupList`, a `WideOrder.sort`, and a `WideOrder.limit` as a
 single `Table`, so the action typically sees one partition.
 
-When `tryRun` of a sort or limit misses, `DefaultExecutionService` and `MixedAction`
-first try the child in the same job. A hit applies the gather (`WideOrderStages`) to
-those partitions, so a lowerable scan or filter stays columnar when only the keys
-do not lower (decimal, Bool, Float32, three or more keys, or a Float64 second key).
+When `tryRun` of a sort, limit, or group misses, `DefaultExecutionService` and
+`MixedAction` first try the child in the same job. A hit applies `WideOrderStages` or
+`WideGroupStages` to those partitions, so a lowerable scan or filter stays columnar.
 Only when the child also misses does a stageable tree go through `DAGScheduler`.
-Other misses still use in-memory oracles: `WideJoinRows`, `WideGroupRows`, and
-`WideStepRows`. Those materialize rows. They are production fallbacks today, not only
-test oracles. `WideOrderRows` remains as a test oracle for the order family.
+Other misses still use in-memory oracles: `WideJoinRows` and `WideStepRows`. Those
+materialize rows. They are production fallbacks today, not only test oracles.
+`WideOrderRows` and `WideGroupRows` remain as test oracles for those families.
 
 ## StageBuilder throws
 
@@ -84,18 +83,29 @@ test oracles. `WideOrderRows` remains as a test oracle for the order family.
 normal stage graph and the order stage reads that output, runs today's `WideOrder`
 kernel (or the `WideOrderRows` comparators for keys the kernel does not cover), and
 emits one partition. It is not a shuffle write. The gather stage itself runs inline
-on the driver. When `ColumnarPlanner.tryRun` misses and the child also misses,
-`DefaultExecutionService` and `MixedAction` send a stageable sort or limit (a scan,
-filter, project, compute, or another sort or limit) through `DAGScheduler`. A sort or
-limit of a join or group still uses the `WideOrderRows` oracle until those operators
-are staged, unless the child itself lowers.
+on the driver.
 
-`StageBuilder` still throws for wide join, left join, and group
-(`UnsupportedOperationException`, naming `WideJoinRows` / `WideGroupRows`). A wide plan
-that reaches `DAGScheduler` for one of those operators still fails rather than executing
-on the stage DAG.
+`StageBuilder` compiles wide group as an Option B hash-shuffle stage: the child is
+written through the existing job-scoped `ShuffleService` keyed by the group columns
+(`createShuffleStageUnified`). Each shuffle slice is aggregated in parallel with
+`submitWithRetry` using today's `WideGroup` kernel (or the `WideGroupRows` /
+`GroupList` fold for shapes the kernel does not cover, including a decimal measure).
+The driver concatenates those groups and sorts by first-seen index into one
+partition. A type the kernels do not accept is refused up front or routed to the
+oracle; it does not crash inside `WideGroup`.
 
-Join and group follow the same Option B pattern in a later PR (see `docs/PHYSICAL-V2.md`).
+When `ColumnarPlanner.tryRun` misses and the child also misses,
+`DefaultExecutionService` and `MixedAction` send a stageable sort, limit, or group
+(a scan, filter, project, compute, sort, limit, or group) through `DAGScheduler`.
+A sort or limit of a join still uses the `WideOrderRows` oracle until join is staged,
+unless the child itself lowers.
+
+`StageBuilder` still throws for wide join and left join
+(`UnsupportedOperationException`, naming `WideJoinRows`). A wide plan that reaches
+`DAGScheduler` for one of those operators still fails rather than executing on the
+stage DAG.
+
+Join follows the same Option B pattern in a later PR (see `docs/PHYSICAL-V2.md`).
 
 ## Decline vs ClassCastException
 

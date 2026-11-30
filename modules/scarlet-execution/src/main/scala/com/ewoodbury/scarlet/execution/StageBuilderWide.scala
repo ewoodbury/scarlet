@@ -32,6 +32,33 @@ private[execution] object StageBuilderWide:
       dependencies,
     )
 
+  def attachGroup(
+      ctx: StageBuilder.BuildContext,
+      plan: Plan.WideGroupOp,
+      builderMap: mutable.Map[StageId, StageBuilder.StageDraft],
+      dependencies: mutable.Map[StageId, mutable.Set[StageId]],
+  ): (StageId, Option[Plan[_]]) =
+    val (sourceStageId, _) =
+      StageBuilder.buildStagesFromPlan(ctx, plan.source, builderMap, dependencies)
+    val n = ctx.query.conf.defaultShufflePartitions
+    val fields = WideFields
+      .known(plan.source)
+      .getOrElse(Vector.empty[com.ewoodbury.scarlet.core.ColumnField])
+    val wideOp = WideColumnGroupOp(
+      plan.keys,
+      plan.measures,
+      fields,
+      SimpleWideOpMeta(kind = WideOpKind.GroupByKey, numPartitions = n),
+    )
+    val shuffleId = StageBuilder.createShuffleStageUnified(
+      ctx,
+      Seq(sourceStageId),
+      wideOp,
+      builderMap,
+      dependencies,
+    )
+    (shuffleId, Some(plan))
+
   def attachLimit(
       ctx: StageBuilder.BuildContext,
       plan: Plan.WideLimitOp,
@@ -80,7 +107,7 @@ private[execution] object StageBuilderWide:
 
   /**
    * True when every operator under `plan` already has a StageBuilder arm. A sort or limit of a
-   * join or group still uses [[WideOrderRows]] on the miss path until those operators are staged.
+   * join still uses [[WideOrderRows]] on the miss path until join is staged.
    */
   def stageable(plan: Plan[_]): Boolean =
     plan match
@@ -90,4 +117,5 @@ private[execution] object StageBuilderWide:
       case Plan.WideComputeOp(source, _, _) => stageable(source)
       case Plan.WideSortOp(source, _) => stageable(source)
       case Plan.WideLimitOp(source, _, _) => stageable(source)
+      case Plan.WideGroupOp(source, _, _) => stageable(source)
       case _ => false

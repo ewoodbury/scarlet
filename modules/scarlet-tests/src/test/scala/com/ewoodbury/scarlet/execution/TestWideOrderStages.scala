@@ -61,17 +61,11 @@ class TestWideOrderStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
       case other => fail(s"expected WideColumnLimitOp, found $other")
   }
 
-  it should "still refuse wide join and group" in {
-    val left = numbers
-    val right = numbers
-    val join = left.joinColumns(right, 0, 0)
+  it should "still refuse wide join" in {
+    val join = numbers.joinColumns(numbers, 0, 0)
     intercept[UnsupportedOperationException] {
       StageBuilder.buildStageGraph(join.plan)
     }.getMessage shouldBe "wide join is executed by WideJoinRows"
-    val grouped = numbers.groupColumns(0, 1)
-    intercept[UnsupportedOperationException] {
-      StageBuilder.buildStageGraph(grouped.plan)
-    }.getMessage shouldBe "wide group is executed by WideGroupRows"
   }
 
   "a wide sort miss" should "gather to one partition, stay on the kernel, and match the oracle" in {
@@ -148,9 +142,9 @@ class TestWideOrderStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
     )
   }
 
-  "a sort of a group" should "still use the row oracle on the miss path" in {
+  "a sort of a group" should "be stageable and still gather to one partition" in {
     val planned = numbers.groupColumns(0, 1).sortColumn(1, descending = true)
-    StageBuilderWide.stageable(planned.plan) shouldBe false
+    StageBuilderWide.stageable(planned.plan) shouldBe true
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
     ExecutionService.get.executePartitions(planned.plan).size shouldBe 1
   }

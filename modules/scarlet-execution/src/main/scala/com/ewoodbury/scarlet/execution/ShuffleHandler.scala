@@ -67,6 +67,18 @@ final class ShuffleHandler(query: QueryContext) extends StrictLogging:
     writeKeyed(stageInfo, combined, numPartitions)
   }
 
+  /**
+   * Writes wide rows hash-partitioned by the group key columns, dropping a null key. Uses the
+   * job-scoped [[ShuffleService]] already owned by this query.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
+  def handleWideGroupOutput(
+      stageInfo: StageBuilder.StageInfo,
+      results: Seq[Partition[_]],
+      op: WideColumnGroupOp,
+  ): ShuffleId =
+    writeKeyed(stageInfo, WideGroupStages.toKeyed(results, op.keys), op.meta.numPartitions)
+
   @SuppressWarnings(
     Array(
       "org.wartremover.warts.MutableDataStructures",

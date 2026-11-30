@@ -129,6 +129,8 @@ final class StageExecutor(
         )
       case Some(op: SortByWideOp[_, _]) =>
         executeSortByOperation(op, inputPartitions)
+      case Some(op: WideColumnGroupOp) =>
+        executeWideGroupOperation(op, inputPartitions)
       case Some(_: GroupByKeyWideOp) =>
         executeGroupByKeyOperation(inputPartitions)
       case Some(_: CountByKeyWideOp) =>
@@ -260,6 +262,21 @@ final class StageExecutor(
   ): Seq[Partition[_]] = {
     val typedPartitions = inputPartitions.asInstanceOf[Seq[Partition[(S, A)]]]
     executePerPartition(typedPartitions, Stage.sortLocal[S, A](sortBy.meta.ordering))
+  }
+
+  /**
+   * Per-partition wide group of already hash-shuffled slices, then a driver merge in first-seen
+   * order. Empty keyed slices emit nothing; an empty global group is emitted once on the driver.
+   */
+  private def executeWideGroupOperation(
+      op: WideColumnGroupOp,
+      inputPartitions: Seq[Partition[_]],
+  ): Seq[Partition[_]] = {
+    val folded = executePerPartition(
+      inputPartitions.asInstanceOf[Seq[Partition[Any]]],
+      WideGroupStages.sliceStage(op),
+    )
+    WideGroupStages.mergeSlices(op, folded, op.fields)
   }
 
   /**
