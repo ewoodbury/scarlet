@@ -37,14 +37,24 @@ object SpillSettings:
       fanIn = conf.spillFanIn,
     )
 
+/** Identifier allocated for one [[QueryContext]]. Not used for cleanup in this PR. */
+opaque type JobId = Long
+
+object JobId:
+  private[execution] def apply(value: Long): JobId = value
+
+  extension (self: JobId) def toLong: Long = self
+
 /**
  * Per-query execution wiring: conf, task scheduler, shuffle, partitioner, broadcast, spill,
  * metrics, and a job id.
  *
- * [[QueryContext.compatibility]] reads the process-global [[ScarletConf]] and [[ScarletRuntime]]
- * live, so DistCollection, Sql.run, and the public [[DefaultExecutionService]] methods keep their
- * signatures and the same mid-action `ScarletConf.set` or thread-local runtime behavior.
- * [[QueryContext.of]] holds the conf and runtime it was given.
+ * [[QueryContext.compatibility]] reads process-global [[ScarletConf]] live, so DistCollection,
+ * Sql.run, and the public [[DefaultExecutionService]] methods keep their signatures and the same
+ * mid-action `ScarletConf.set` behavior. The runtime components (scheduler, shuffle, partitioner,
+ * broadcast) are resolved once when the context is created, so a later `ScarletRuntime.set` or
+ * thread-local override is not visible to that action. [[QueryContext.of]] holds the conf and
+ * runtime it was given.
  *
  * This type is plumbing. It does not unify the two pools, does not scope shuffle, broadcast, or
  * spill cleanup to the job, and does not classify retries. Seams for later PRs:
@@ -57,20 +67,16 @@ object SpillSettings:
  *   - P1.5: [[retryPolicy]] is the policy built from [[conf]] and is not consulted here.
  *     [[RetryPolicy]] still retries every exception when `retryableExceptions` is empty.
  *
- * Layout helpers such as `ColumnarPlannerNodes.batchSize` and most kernel join-budget sites still
- * read `ScarletConf.get` in this PR. A later PR should take those from this context. Memory budget
- * fields already live on [[ScarletConf]] (`broadcastBuildBudgetBytes`, `spillBudgetBytes`); there
- * is no separate budget object.
+ * Memory budget fields already live on [[ScarletConf]] (`broadcastBuildBudgetBytes`,
+ * `spillBudgetBytes`); there is no separate budget object.
  */
 final class QueryContext private (
     confOf: () => ScarletConf,
-    runtimeOf: () => ScarletRuntime.RuntimeComponents,
-    val jobId: Long,
+    runtime: ScarletRuntime.RuntimeComponents,
+    val jobId: JobId,
 ):
 
   def conf: ScarletConf = confOf()
-
-  private def runtime: ScarletRuntime.RuntimeComponents = runtimeOf()
 
   def scheduler: TaskScheduler = runtime.scheduler
 
@@ -111,22 +117,53 @@ object QueryContext:
 
   private val liveConf: () => ScarletConf = () => ScarletConf.get
 
-  private val liveRuntime: () => ScarletRuntime.RuntimeComponents = () => ScarletRuntime.get
-
   /**
-   * A new job id, reading process-global conf and runtime live rather than snapshotting them.
+   * A new job id. Conf is read live from the process global. Runtime components are the
+   * [[ScarletRuntime]] in effect at this call, held for the life of the context.
    */
   def compatibility: QueryContext =
-    new QueryContext(liveConf, liveRuntime, jobs.incrementAndGet())
+    of(liveConf, ScarletRuntime.get, JobId(jobs.incrementAndGet()))
 
   /** An explicit context that holds `conf` and `runtime`. Allocates a job id. */
   def of(conf: ScarletConf, runtime: ScarletRuntime.RuntimeComponents): QueryContext =
-    of(conf, runtime, jobs.incrementAndGet())
+    of(conf, runtime, JobId(jobs.incrementAndGet()))
 
-  /** An explicit context with a chosen job id. */
-  def of(
+  /**
+   * An explicit context with a chosen job id. Test and internal helpers only; public callers
+   * should use [[of]] and let the job id be allocated.
+   */
+  private[execution] def of(
       conf: ScarletConf,
       runtime: ScarletRuntime.RuntimeComponents,
-      jobId: Long,
+      jobId: JobId,
   ): QueryContext =
-    new QueryContext(() => conf, () => runtime, jobId)
+    of(() => conf, runtime, jobId)
+
+  private def of(
+      confOf: () => ScarletConf,
+      runtime: ScarletRuntime.RuntimeComponents,
+      jobId: JobId,
+  ): QueryContext =
+    new QueryContext(confOf, runtime, jobId)
+
+  /**
+   * A context whose scheduler, shuffle, and partitioner are the instances given here. Broadcast is
+   * taken from the current [[ScarletRuntime]]. Conf stays live. Used by the three-argument
+   * [[DAGScheduler]], [[JoinExecutor]], and [[ShuffleHandler]] helpers so those components and the
+   * context cannot disagree.
+   */
+  private[execution] def fromComponents(
+      shuffle: ShuffleService,
+      scheduler: TaskScheduler,
+      partitioner: Partitioner,
+  ): QueryContext =
+    of(
+      liveConf,
+      ScarletRuntime.RuntimeComponents(
+        scheduler = scheduler,
+        shuffle = shuffle,
+        partitioner = partitioner,
+        broadcast = ScarletRuntime.get.broadcast,
+      ),
+      JobId(jobs.incrementAndGet()),
+    )
