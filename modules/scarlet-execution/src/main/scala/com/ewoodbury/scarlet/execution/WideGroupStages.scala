@@ -4,8 +4,8 @@ import com.ewoodbury.scarlet.columnar.{WideBatch, WideGroup}
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Runs a wide group on already-produced child partitions, or on hash-shuffled `(key, row)` slices.
- * Uses [[WideGroup]] only when [[GroupShape.kernel]] says the types match that kernel; every other
+ * Runs a wide group on already-produced child partitions, or on hash-shuffled column batches. Uses
+ * [[WideGroup]] only when [[GroupShape.kernel]] says the types match that kernel; every other
  * legal shape, including a decimal measure, uses [[GroupList]] without re-executing the child. The
  * result is one [[WideColumns]] partition.
  */
@@ -27,10 +27,10 @@ private[execution] object WideGroupStages:
     emit(gathered.rows, gathered.fields, op.keys, op.measures)
 
   /**
-   * Per-shuffle-partition fold of `(key, (index, row))` slices. Each task sorts that slice by
-   * first-seen index, folds, and records each group's first index. An empty keyed slice emits
-   * nothing; an empty global slice also emits nothing, so the driver can emit one empty-global row
-   * if every slice was empty.
+   * Per-shuffle-partition fold of column-batch slices. Each task sorts that slice by first-seen
+   * index, folds, and records each group's first index. An empty keyed slice emits nothing; an
+   * empty global slice also emits nothing, so the driver can emit one empty-global row if every
+   * slice was empty.
    */
   def sliceStage(op: WideColumnGroupOp): Stage[Any, (Long, WideRow)] =
     Stage.SingleOpStage { part =>
@@ -48,37 +48,15 @@ private[execution] object WideGroupStages:
   ): Seq[Partition[WideRow]] =
     val groups = inputs.iterator.flatMap(part => numberedGroups(part)).toArray
     groups.sortInPlaceBy(_._1)
-    val fields =
-      if op.fields.nonEmpty then op.fields
-      else if schema.nonEmpty then schema
+    // Folded group rows already carry the output schema. Do not treat those fields as the
+    // input schema when planning-time fields were empty.
+    val inputFields = if op.fields.nonEmpty then op.fields else schema
+    val out =
+      if inputFields.nonEmpty then
+        GroupShape.output(inputFields, op.keys, op.measures).getOrElse(Vector.empty[ColumnField])
       else groups.headOption.map(_._2.fields).getOrElse(Vector.empty[ColumnField])
-    if groups.isEmpty then emit(Vector.empty, fields, op.keys, op.measures)
-    else
-      columnsOf(
-        Vector.from(groups.iterator.map(_._2)),
-        GroupShape.output(fields, op.keys, op.measures).getOrElse(Vector.empty[ColumnField]),
-      )
-
-  /**
-   * Map child partitions to `(key, (index, row))` pairs for a job-scoped keyed shuffle write. A
-   * null in any group key is dropped, matching [[WideGroup]]. An empty key list is one group.
-   * Indices are `Long` encounter positions in input-partition order.
-   */
-  def toKeyed(
-      inputs: Seq[Partition[_]],
-      keys: Vector[Int],
-  ): Seq[Partition[(Any, Any)]] =
-    var at = 0L
-    inputs.map { part =>
-      val pairs = rowsOf(part.data).flatMap { row =>
-        keyOf(row, keys).map { key =>
-          val pair: (Any, Any) = (key, (at, row))
-          at += 1L
-          pair
-        }
-      }.toVector
-      Partition(pairs)
-    }
+    if groups.isEmpty then emit(Vector.empty, inputFields, op.keys, op.measures)
+    else columnsOf(Vector.from(groups.iterator.map(_._2)), out)
 
   /**
    * When `tryRun` of the group misses, reuse a lowered child in the same job. Stage the whole tree
@@ -122,7 +100,7 @@ private[execution] object WideGroupStages:
       op: WideColumnGroupOp,
       part: Partition[Any],
   ): Partition[(Long, WideRow)] =
-    val numbered = numberedRows(part).toArray
+    val numbered = numberedRows(part, op.fields).toArray
     numbered.sortInPlaceBy(_._1)
     if numbered.isEmpty then Partition(Vector.empty[(Long, WideRow)])
     else
@@ -151,7 +129,9 @@ private[execution] object WideGroupStages:
       measures: Vector[Measure],
   ): Seq[Partition[WideRow]] =
     val out = GroupShape.output(fields, keys, measures).getOrElse(Vector.empty[ColumnField])
-    if rows.isEmpty && keys.nonEmpty then empty(out)
+    // Empty keyed input, or an empty global group with no schema, yields an empty partition.
+    // An empty global group with a typed schema still emits one row.
+    if rows.isEmpty && (keys.nonEmpty || out.isEmpty) then empty(out)
     else columnsOf(foldGroups(rows, fields, keys, measures), out)
 
   private def foldGroups(
@@ -247,14 +227,11 @@ private[execution] object WideGroupStages:
     case Cell.Utf8(value) => value
     case other => other
 
-  private def numberedRows(part: Partition[_]): Iterator[(Long, WideRow)] =
-    part.data.iterator.map {
-      case (_, (index: Long, row: WideRow)) => (index, row)
-      case other =>
-        throw new IllegalStateException(
-          s"expected (key, (Long, WideRow)), found ${other.getClass.getName}",
-        )
-    }
+  private def numberedRows(
+      part: Partition[_],
+      fields: Vector[ColumnField],
+  ): Iterator[(Long, WideRow)] =
+    WideColumnExchange.numberedRows(part, fields)
 
   private def numberedGroups(part: Partition[_]): Iterator[(Long, WideRow)] =
     part.data.iterator.map {
