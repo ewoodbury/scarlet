@@ -116,7 +116,7 @@ class TestWideGroupStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
 
   "a decimal-key group" should "be refused without crashing the kernel" in {
     val planned = DistCollection(Plan.WideGroupOp(decimals.plan, Vector(1), Vector(Measure.Sum(0))))
-    ColumnarPlanner.lower(planned.plan) shouldBe None
+    ColumnarPlanner.lower(planned.plan).isDefined shouldBe false
     val thrown = the[IllegalArgumentException] thrownBy {
       ExecutionService.get.executePartitions(planned.plan)
     }

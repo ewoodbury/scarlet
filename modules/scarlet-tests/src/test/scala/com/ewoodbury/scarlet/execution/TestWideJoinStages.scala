@@ -177,7 +177,7 @@ class TestWideJoinStages extends AnyFlatSpec with Matchers with BeforeAndAfterEa
 
   "a string-key join" should "be refused without crashing the kernel" in {
     val planned = strings.joinColumns(strings, 0, 0)
-    ColumnarPlanner.lower(planned.plan) shouldBe None
+    ColumnarPlanner.lower(planned.plan).isDefined shouldBe false
     val thrown = the[IllegalArgumentException] thrownBy {
       ExecutionService.get.executePartitions(planned.plan)
     }
@@ -190,7 +190,7 @@ class TestWideJoinStages extends AnyFlatSpec with Matchers with BeforeAndAfterEa
 
   "a mismatched-kind join" should "be refused without crashing the kernel" in {
     val planned = left.joinColumns(longRight, 0, 0)
-    ColumnarPlanner.lower(planned.plan) shouldBe None
+    ColumnarPlanner.lower(planned.plan).isDefined shouldBe false
     val thrown = the[IllegalArgumentException] thrownBy {
       ExecutionService.get.executePartitions(planned.plan)
     }

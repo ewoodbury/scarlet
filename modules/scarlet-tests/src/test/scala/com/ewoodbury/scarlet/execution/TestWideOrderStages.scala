@@ -132,7 +132,7 @@ class TestWideOrderStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
     val planned = numbers.sortColumn(0, descending = false).projectColumns(Vector((1, "id")))
     val graph = StageBuilder.buildStageGraph(planned.plan)
     val info = graph.stages(graph.finalStageId)
-    info.wideOp shouldBe None
+    info.wideOp.isDefined shouldBe false
     info.isShuffleStage shouldBe false
     val staged = onStages(planned)
     staged.partitions shouldBe 1
@@ -158,7 +158,7 @@ class TestWideOrderStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
         Vector((0, false), (1, false)),
       ),
     )
-    ColumnarPlanner.lower(planned.plan) shouldBe None
+    ColumnarPlanner.lower(planned.plan).isDefined shouldBe false
     bothPaths(planned)
   }
 
@@ -169,7 +169,7 @@ class TestWideOrderStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
         Vector((0, false), (1, false)),
       ),
     )
-    ColumnarPlanner.lower(planned.plan) shouldBe None
+    ColumnarPlanner.lower(planned.plan).isDefined shouldBe false
     bothPaths(planned)
   }
 
@@ -177,7 +177,7 @@ class TestWideOrderStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
     val filtered =
       decimals.filterColumn(0, ColumnCompare(CompareOp.Ne, ColumnLiteral.Int32(0)))
     val planned = DistCollection(Plan.WideSortOp(filtered.plan, Vector((1, false))))
-    ColumnarPlanner.lower(planned.plan) shouldBe None
+    ColumnarPlanner.lower(planned.plan).isDefined shouldBe false
     ColumnarPlanner.lower(filtered.plan).isDefined shouldBe true
     val oracle = cellsOf(WideOrderRows.sort(sortOp(planned)))
     val sink = new CountingSink
