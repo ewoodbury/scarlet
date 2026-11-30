@@ -67,8 +67,8 @@ private[execution] object StageBuilderParts:
   ): StageId = {
     val sourceBuilder = builderMap(sourceStageId)
 
-    if (sourceBuilder.isShuffle) {
-      // Can't extend a shuffle stage, create a new narrow stage
+    if (sourceBuilder.isShuffle || isGather(sourceBuilder.shuffleMeta)) {
+      // Can't extend a shuffle or Option B gather stage, create a new narrow stage
       val newStageId = ctx.freshId()
       val newBuilder = StageDraft(
         id = newStageId,
@@ -313,3 +313,10 @@ private[execution] object StageBuilderParts:
 
     result
   }
+
+  /** Wide column sort and limit gather in one partition; narrow ops must start a new stage. */
+  private def isGather(wideOp: Option[WideOp]): Boolean =
+    wideOp.exists {
+      case _: WideColumnSortOp | _: WideColumnLimitOp => true
+      case _ => false
+    }

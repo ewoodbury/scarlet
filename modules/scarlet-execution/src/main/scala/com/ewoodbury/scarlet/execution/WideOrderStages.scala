@@ -1,36 +1,64 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.{WideBatch, WideOrder}
-import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, Partition, WideRow}
+import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, Partition, WideColumns, WideRow}
 
 /**
  * Runs a gathered wide sort or limit on already-produced child partitions. Uses [[WideOrder]] for
  * the 1- and 2-key kernels the columnar path already has; more keys or a decimal key fall back to
- * the [[WideOrderRows]] comparators without re-executing the child.
+ * the [[WideOrderRows]] comparators without re-executing the child. The result stays a
+ * [[WideColumns]] partition so a later wide filter or project can chain.
  */
+@SuppressWarnings(Array("org.wartremover.warts.Any"))
 private[execution] object WideOrderStages:
 
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   def sort(op: WideColumnSortOp, inputs: Seq[Partition[_]]): Seq[Partition[WideRow]] =
-    val parts = inputs.asInstanceOf[Seq[Partition[WideRow]]]
-    val rows = parts.iterator.flatMap(_.data.iterator).toVector
-    rows.headOption match
-      case None => Seq(Partition(Vector.empty))
-      case Some(first) =>
-        val fields = first.fields
-        kernelSort(rows, fields, op.keys).getOrElse(WideOrderRows.sortRows(rows, op.keys, fields))
+    val gathered = gather(inputs)
+    if gathered.rows.isEmpty then empty(gathered.fields)
+    else
+      kernelSort(gathered.rows, gathered.fields, op.keys)
+        .getOrElse(columnsOf(WideOrderRows.sortRows(gathered.rows, op.keys, gathered.fields)))
 
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   def limit(op: WideColumnLimitOp, inputs: Seq[Partition[_]]): Seq[Partition[WideRow]] =
     require(op.count >= 0, "limit must not be negative")
     require(op.skip >= 0, "offset must not be negative")
-    val parts = inputs.asInstanceOf[Seq[Partition[WideRow]]]
-    val rows = parts.iterator.flatMap(_.data.iterator).toVector
-    if rows.isEmpty then Seq(Partition(Vector.empty))
+    val gathered = gather(inputs)
+    if gathered.rows.isEmpty then empty(gathered.fields)
     else
-      kernelLimit(rows, op.count, op.skip).getOrElse(
-        WideOrderRows.limitRows(rows, op.count, op.skip),
+      kernelLimit(gathered.rows, gathered.fields, op.count, op.skip).getOrElse(
+        columnsOf(WideOrderRows.limitRows(gathered.rows, op.count, op.skip)),
       )
+
+  private final case class Gathered(rows: Vector[WideRow], fields: Vector[ColumnField])
+
+  private def gather(inputs: Seq[Partition[_]]): Gathered =
+    val fields = inputs.iterator
+      .map(_.data)
+      .collectFirst {
+        case columns: WideColumns => columns.fields
+        case other =>
+          fieldsOf(other)
+      }
+      .getOrElse(Vector.empty[ColumnField])
+    val rows = inputs.iterator.flatMap { part =>
+      part.data match
+        case columns: WideColumns => columns.iterator
+        case other => rowsOf(other)
+    }.toVector
+    val schema =
+      if fields.nonEmpty then fields
+      else rows.headOption.map(_.fields).getOrElse(Vector.empty[ColumnField])
+    Gathered(rows, schema)
+
+  private def empty(fields: Vector[ColumnField]): Seq[Partition[WideRow]] =
+    if fields.isEmpty then Seq(Partition(Vector.empty[WideRow]))
+    else Seq(Partition(WideStepRows.toColumns(Vector.empty, fields)))
+
+  private def columnsOf(parts: Seq[Partition[WideRow]]): Seq[Partition[WideRow]] =
+    val rows = parts.iterator.flatMap(_.data.iterator).toVector
+    rows.headOption match
+      case None => Seq(Partition(Vector.empty[WideRow]))
+      case Some(first) => Seq(Partition(WideStepRows.toColumns(rows, first.fields)))
 
   private def kernelSort(
       rows: Vector[WideRow],
@@ -48,14 +76,13 @@ private[execution] object WideOrderStages:
 
   private def kernelLimit(
       rows: Vector[WideRow],
+      fields: Vector[ColumnField],
       count: Int,
       skip: Int,
   ): Option[Seq[Partition[WideRow]]] =
-    rows.headOption.map(_.fields).map { fields =>
-      val batch =
-        WideOrder.limit(Seq(WideBatch.encode(WideStepRows.toColumns(rows, fields))), count, skip)
-      Seq(Partition(WideBatch.decode(batch, fields)))
-    }
+    val batch =
+      WideOrder.limit(Seq(WideBatch.encode(WideStepRows.toColumns(rows, fields))), count, skip)
+    Some(Seq(Partition(WideStepRows.toColumns(WideBatch.decode(batch, fields), fields))))
 
   private def runSort(
       rows: Vector[WideRow],
@@ -72,11 +99,20 @@ private[execution] object WideOrderStages:
       second,
       secondDescending,
     )
-    Seq(Partition(WideBatch.decode(batch, fields)))
+    Seq(Partition(WideStepRows.toColumns(WideBatch.decode(batch, fields), fields)))
 
   private def kernelSortable(fields: Vector[ColumnField], ordinal: Int): Boolean =
     fields.lift(ordinal).exists { field =>
       field.kind match
         case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Utf8 => true
         case _ => false
+    }
+
+  private def fieldsOf(data: Iterable[?]): Vector[ColumnField] =
+    rowsOf(data).nextOption.map(_.fields).getOrElse(Vector.empty[ColumnField])
+
+  private def rowsOf(data: Iterable[?]): Iterator[WideRow] =
+    data.iterator.flatMap {
+      case row: WideRow => Some(row)
+      case _ => None
     }

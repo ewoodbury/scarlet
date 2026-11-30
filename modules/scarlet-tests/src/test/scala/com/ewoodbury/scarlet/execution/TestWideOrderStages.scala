@@ -112,6 +112,22 @@ class TestWideOrderStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
     staged.partitions shouldBe 1
   }
 
+  "a project after a sort" should "not chain onto the gather stage" in {
+    val planned = numbers.sortColumn(0, descending = false).projectColumns(Vector((1, "id")))
+    val graph = StageBuilder.buildStageGraph(planned.plan)
+    val info = graph.stages(graph.finalStageId)
+    info.wideOp shouldBe None
+    info.isShuffleStage shouldBe false
+    val staged = onStages(planned)
+    staged.partitions shouldBe 1
+    staged.cells shouldBe List(
+      Vector(Cell.Int32(2)),
+      Vector(Cell.Int32(3)),
+      Vector(Cell.Int32(1)),
+      Vector(Cell.Int32(0)),
+    )
+  }
+
   "a sort of a group" should "still use the row oracle on the miss path" in {
     val planned = numbers.groupColumns(0, 1).sortColumn(1, descending = true)
     StageBuilderWide.stageable(planned.plan) shouldBe false

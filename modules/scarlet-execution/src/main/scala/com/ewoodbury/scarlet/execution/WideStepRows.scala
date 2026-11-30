@@ -68,9 +68,16 @@ private[execution] object WideStepRows:
       rows: Vector[WideRow],
       fields: Vector[ColumnField],
   ): WideColumns =
-    pack(rows, fields)
+    pack(rows, fields, rename = false)
 
   private def pack(rows: Vector[WideRow], fields: Vector[ColumnField]): WideColumns =
+    pack(rows, fields, rename = true)
+
+  private def pack(
+      rows: Vector[WideRow],
+      fields: Vector[ColumnField],
+      rename: Boolean,
+  ): WideColumns =
     val inputs = fields.zipWithIndex.map { (field, ordinal) =>
       val cells = rows.map { row =>
         row.cells.lift(ordinal).getOrElse {
@@ -79,7 +86,8 @@ private[execution] object WideStepRows:
           )
         }
       }
-      input(field.copy(name = s"c$ordinal"), cells)
+      val named = if rename then field.copy(name = s"c$ordinal") else field
+      input(named, cells)
     }
     WideColumns(inputs)
 
