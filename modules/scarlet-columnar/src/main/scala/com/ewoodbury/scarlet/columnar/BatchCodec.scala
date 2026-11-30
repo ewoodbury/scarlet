@@ -35,6 +35,13 @@ object BatchCodec extends BatchCodecParts:
   private def fromOwnedLongs(values: Array[Long]): ColumnBatch =
     int64Batch(values)
 
+  /**
+   * Adopts a newly filled buffer. Same as the iterable path in [[longs]]. A boxed source must not
+   * increment `primitiveEncode`.
+   */
+  private[scarlet] def fromFilledLongs(values: Array[Long]): ColumnBatch =
+    fromOwnedLongs(values)
+
   def nullableLongs(values: Seq[Option[Long]]): ColumnBatch =
     batch(Int64Column.fromNullable(values))
 
@@ -47,6 +54,13 @@ object BatchCodec extends BatchCodecParts:
     int32Batch(Arrays.copyOf(values, values.length))
 
   /**
+   * Adopts a newly filled buffer. Same as the iterable path in [[ints]]. A boxed source must not
+   * increment `primitiveEncode`.
+   */
+  private[scarlet] def fromFilledInts(values: Array[Int]): ColumnBatch =
+    int32Batch(values)
+
+  /**
    * Copies an `ArraySeq.ofDouble`. Any other iterable fills. An owned array is [[copiedFloat64s]].
    */
   def float64s(values: Iterable[Double]): ColumnBatch = values match
@@ -57,6 +71,13 @@ object BatchCodec extends BatchCodecParts:
   private[scarlet] def copiedFloat64s(values: Array[Double]): ColumnBatch =
     ColumnMetrics.primitiveEncode()
     float64Batch(Arrays.copyOf(values, values.length))
+
+  /**
+   * Adopts a newly filled buffer. Same as the iterable path in [[float64s]]. A boxed source must
+   * not increment `primitiveEncode`.
+   */
+  private[scarlet] def fromFilledFloat64s(values: Array[Double]): ColumnBatch =
+    float64Batch(values)
 
   def nullableFloat64s(values: Seq[Option[Double]]): ColumnBatch =
     batch(Float64Column.fromNullable(values))
@@ -77,6 +98,13 @@ object BatchCodec extends BatchCodecParts:
   /** Copies `values`. The column does not retain the array. See [[copiedInts]]. */
   private[scarlet] def copiedBools(values: Array[Boolean]): ColumnBatch =
     ColumnMetrics.primitiveEncode()
+    boolBatch(boolBytes(values))
+
+  /**
+   * Adopts a newly filled buffer. Same as the iterable path in [[bools]]. A boxed source must not
+   * increment `primitiveEncode`.
+   */
+  private[scarlet] def fromFilledBools(values: Array[Boolean]): ColumnBatch =
     boolBatch(boolBytes(values))
 
   private def boolBatch(bytes: Array[Byte]): ColumnBatch =

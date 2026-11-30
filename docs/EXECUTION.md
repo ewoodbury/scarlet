@@ -111,10 +111,10 @@ with a row-executor rerun (`RowBoundary.scala` around the `noteChildOracle` path
 compare agrees. This is a known P1 item, not fixed here.
 
 `AggregateBinding.witness` and `IntLongReduce.addsLongs` invoke a user reducer on synthetic
-inputs and swallow `ClassCastException` from that probe. A two-row `reduceByKey` can
-therefore call the reducer four times, and a reducer that throws `ClassCastException` on a
-real value can be treated as "not a long reducer" instead of failing the action. This is
-deferred to v2 (`Decline` value plus a `KernelCompiler` table). No code change in this step.
+inputs and swallow `ClassCastException` thrown on those probe values. A two-row
+`reduceByKey` can therefore call the reducer four times. A `ClassCastException` thrown on a
+real data value during the action propagates. This is deferred to v2 (`Decline` value plus a
+`KernelCompiler` table). No code change in this step.
 
 ## Two pools and process-global state
 

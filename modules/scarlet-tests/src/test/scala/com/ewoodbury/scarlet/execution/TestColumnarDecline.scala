@@ -22,7 +22,13 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * path. Wide column operators have no user lambdas; a `filter` on a wide collection is a typed row
  * function and is covered here too.
  */
-@SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.AsInstanceOf"))
+@SuppressWarnings(
+  Array(
+    "org.wartremover.warts.Any",
+    "org.wartremover.warts.AsInstanceOf",
+    "org.wartremover.warts.Null",
+  ),
+)
 class TestColumnarDecline extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   private val original = ScarletConf.get
@@ -187,6 +193,36 @@ class TestColumnarDecline extends AnyFlatSpec with Matchers with BeforeAndAfterE
     filtered.collect() shouldBe rows
     val stringKey = Seq[Any]((1, 2), ("x", 4))
     DistCollection(stringKey, 1).filter((_: Any) => true).collect() shouldBe stringKey
+  }
+
+  it should "fall back when a later pair row is not a Tuple2" in {
+    def check(rows: Seq[Any]): Unit =
+      val filtered = DistCollection(rows, 1).filter((_: Any) => true)
+      ColumnarPlanner.lower(filtered.plan).isDefined shouldBe true
+      ColumnarPlanner.tryRun(filtered.plan).shouldBeEmpty
+      ColumnarPlanner.tryCount(filtered.plan).shouldBeEmpty
+      ColumnarPlanner.tryTake(filtered.plan, rows.size).shouldBeEmpty
+      filtered.collect() shouldBe rows
+      filtered.count() shouldBe rows.size.toLong
+      filtered.take(rows.size) shouldBe rows.toList
+
+    check(Seq[Any]((1, 2), "x"))
+    check(Seq[Any]((1, 2), (3, 4, 5)))
+    check(Seq[Any]((1L, 2L), "x"))
+  }
+
+  it should "decline a later null in an int or long source and keep the null" in {
+    val ints = Seq[Any](1, null, 3)
+    val intFiltered = DistCollection(ints, 1).filter((_: Any) => true)
+    ColumnarPlanner.lower(intFiltered.plan).isDefined shouldBe true
+    ColumnarPlanner.tryRun(intFiltered.plan).shouldBeEmpty
+    intFiltered.collect() shouldBe ints
+
+    val longs = Seq[Any](1L, null)
+    val longFiltered = DistCollection(longs, 1).filter((_: Any) => true)
+    ColumnarPlanner.lower(longFiltered.plan).isDefined shouldBe true
+    ColumnarPlanner.tryRun(longFiltered.plan).shouldBeEmpty
+    longFiltered.collect() shouldBe longs
   }
 
   "a user IllegalArgumentException in a typed filter" should "propagate and not rerun on rows" in {

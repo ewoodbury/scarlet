@@ -78,10 +78,8 @@ private[execution] object FusedPairFold:
           }
         case other =>
           // Named erasure boundary. Classification already selected `(Int, Int)` elements.
-          // `Product` keeps the read on `productElement`, so a null stays absent.
-          @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-          val rows = other.asInstanceOf[Iterable[Product]]
-          Vector(Piece.Boxed(rows))
+          // [[PairRows]] requires a `Tuple2`. `productElement` keeps a null component absent.
+          Vector(Piece.Boxed(PairRows.products(other)))
     }
 
   /**

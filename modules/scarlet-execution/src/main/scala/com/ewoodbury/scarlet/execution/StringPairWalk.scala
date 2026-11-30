@@ -177,10 +177,9 @@ private[execution] object StringPairWalk:
     // declines later if that bit is still live.
     BatchCodec.stringIntValues(rows)
 
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def rowsOf(partition: Partition[_]): Iterable[(String, Int)] =
     // The encoder reads the value with productElement, so a null int is not unboxed here.
-    partition.data.asInstanceOf[Iterable[(String, Int)]]
+    PairRows.stringInts(partition.data)
 
   /**
    * The value column of a filter batch. A narrowed batch carries only the value, so it is the
