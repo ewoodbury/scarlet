@@ -124,6 +124,35 @@ They do not share a pool. `ScarletConf` and `ScarletRuntime` are process-global.
 retries every exception when `retryableExceptions` is empty. These are current facts, not
 the v2 contract.
 
+## QueryContext
+
+`QueryContext` carries conf, the runtime task scheduler, shuffle, partitioner, broadcast, a
+live view of the conf spill fields, the installed metrics sink, a job id, and the conf-built
+retry policy. `DefaultExecutionService` allocates one context per public action and passes
+it into the columnar try-paths and the row `DAGScheduler`. An explicit context is honored
+for `columnarExecution` on `ColumnarPlanner.lower` / `try*` and for
+`defaultShufflePartitions` (and the other conf fields those graphs already read) on
+`StageBuilder`, its stage helpers, `ShuffleHandler`, and `JoinExecutor`.
+
+A compatibility default remains so DistCollection, `Sql.run`, and the public
+`ExecutionService` methods do not take a context. That default reads the process globals
+live: a mid-action `ScarletConf.set` or a thread-local `ScarletRuntime` is still visible,
+the same as before this plumbing.
+
+What this does not change:
+
+- P1.3: columnar morsels still run on the process-wide `MorselScheduler` `ForkJoinPool`.
+  Row tasks still run on `LocalTaskScheduler`. `QueryContext.mapMorsels` forwards to that
+  morsel pool; it is not the row scheduler. Kernel call sites are not rewritten in this
+  step. Layout helpers such as `ColumnarPlannerNodes.batchSize` still read `ScarletConf.get`.
+- P1.4: the job id is allocated and unused for cleanup. Shuffle, broadcast, and spill data
+  still live until an explicit `clear()`. After N jobs, retained shuffle entries can still
+  be non-zero. `StageExecutor` does not take a context yet.
+- P1.5: `retryPolicy` is exposed from conf and is not consulted here. Every exception is
+  still retried when `retryableExceptions` is empty.
+
+`WideRun` accepts a context and does not read it yet.
+
 ## Inventory
 
 `TestColumnarContract` is the executable inventory of typed `Plan` shapes. It asserts 251

@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import scala.collection.mutable
 
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf, StageId}
+import com.ewoodbury.scarlet.core.{Plan, StageId}
 
 /**
  * Stage graph for count-sum. Same bypass rule as `countByKey`: an upstream hash at the default
@@ -94,8 +94,8 @@ private[execution] object CountSumStages:
     val (sourceStageId, _) =
       StageBuilder.buildStagesFromPlan(ctx, source, builderMap, dependencies)
     val src = builderMap(sourceStageId)
-    val defaultN = ScarletConf.get.defaultShufflePartitions
-    if (Operation.canBypassShuffle(plan, src.outputPartitioning, ScarletConf.get)) then
+    val defaultN = ctx.query.conf.defaultShufflePartitions
+    if (Operation.canBypassShuffle(plan, src.outputPartitioning, ctx.query.conf)) then
       val resultId = StageBuilder.appendOperation(
         ctx,
         sourceStageId,

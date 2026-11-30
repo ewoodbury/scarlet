@@ -1,7 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.core.{Partition, Plan, PlanWide, WideRow}
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
  * Partitions for a `mapPartitions` child, and for `take` and `count` after the columnar actions
@@ -33,50 +32,53 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
 private[execution] object MixedAction:
 
   /** Output partitions of `plan` when `tryTake` or `tryCount` has already missed. */
-  def partitions[A](plan: Plan[A]): Seq[Partition[A]] = plan match
+  def partitions[A](
+      plan: Plan[A],
+      query: QueryContext = QueryContext.compatibility,
+  ): Seq[Partition[A]] = plan match
     case source: Plan.Source[A] => source.partitions
-    case Plan.MapPartitionsOp(inner, f) => tail(inner, f)
+    case Plan.MapPartitionsOp(inner, f) => tail(inner, f, query)
     case join: Plan.WideJoinOp =>
       freeze(
         ColumnarPlanner
-          .tryRun(join)
+          .tryRun(join, query)
           .getOrElse(WideJoinRows.partitions(join))
           .asInstanceOf[Seq[Partition[A]]],
       )
     case join: Plan.WideLeftJoinOp =>
       freeze(
         ColumnarPlanner
-          .tryRun(join)
+          .tryRun(join, query)
           .getOrElse(WideJoinRows.leftPartitions(join))
           .asInstanceOf[Seq[Partition[A]]],
       )
     case group: Plan.WideGroupOp =>
       freeze(
         ColumnarPlanner
-          .tryRun(group)
+          .tryRun(group, query)
           .getOrElse(WideGroupRows.partitions(group))
           .asInstanceOf[Seq[Partition[A]]],
       )
     case sort: Plan.WideSortOp =>
       freeze(
         ColumnarPlanner
-          .tryRun(sort)
+          .tryRun(sort, query)
           .getOrElse(WideOrderRows.sort(sort))
           .asInstanceOf[Seq[Partition[A]]],
       )
     case limit: Plan.WideLimitOp =>
       freeze(
         ColumnarPlanner
-          .tryRun(limit)
+          .tryRun(limit, query)
           .getOrElse(WideOrderRows.limit(limit))
           .asInstanceOf[Seq[Partition[A]]],
       )
     case filter: Plan.WideFilterOp =>
-      aboveWide(filter, filter.source, WideStepRows.filter(filter))
+      aboveWide(filter, filter.source, WideStepRows.filter(filter), query)
     case compute: Plan.WideComputeOp =>
-      aboveWide(compute, compute.source, WideStepRows.compute(compute))
+      aboveWide(compute, compute.source, WideStepRows.compute(compute), query)
     case other =>
-      freeze(MixedJoin.partitions(other).getOrElse(runRow(other)))
+      freeze(MixedJoin.partitions(other, query).getOrElse(runRow(other, query)))
 
   /**
    * Columnar filter or compute when it lowers. Above a join, the row step packs the joined rows. A
@@ -86,43 +88,48 @@ private[execution] object MixedAction:
       plan: Plan[A],
       source: Plan[WideRow],
       rows: => Seq[Partition[WideRow]],
+      query: QueryContext,
   ): Seq[Partition[A]] =
     if (PlanWide.isWide(source)) then
       freeze(
         ColumnarPlanner
-          .tryRun(plan)
+          .tryRun(plan, query)
           .getOrElse(rows.asInstanceOf[Seq[Partition[A]]]),
       )
-    else freeze(MixedJoin.partitions(plan).getOrElse(runRow(plan)))
+    else freeze(MixedJoin.partitions(plan, query).getOrElse(runRow(plan, query)))
 
   /**
    * Child partitions under one `mapPartitions`. A nested tail is split again. A source is not
    * passed to [[ColumnarPlanner.tryRun]].
    */
-  def tail[A, B](source: Plan[A], f: Iterator[A] => Iterator[B]): Seq[Partition[B]] =
-    MixedTail.partitions(child(source), f)
+  def tail[A, B](
+      source: Plan[A],
+      f: Iterator[A] => Iterator[B],
+      query: QueryContext = QueryContext.compatibility,
+  ): Seq[Partition[B]] =
+    MixedTail.partitions(child(source, query), f)
 
-  private def child[A](plan: Plan[A]): Seq[Partition[A]] = plan match
+  private def child[A](plan: Plan[A], query: QueryContext): Seq[Partition[A]] = plan match
     case source: Plan.Source[A] => source.partitions
-    case Plan.MapPartitionsOp(inner, f) => tail(inner, f)
-    case other => prefer(other)
+    case Plan.MapPartitionsOp(inner, f) => tail(inner, f, query)
+    case other => prefer(other, query)
 
   /**
    * Columnar rows when they are the row executor's rows in partition order. A refused decode, a
    * null pair the decoder rejects, or a different prefix runs on rows instead.
    */
-  private def prefer[A](plan: Plan[A]): Seq[Partition[A]] =
-    decode(plan) match
+  private def prefer[A](plan: Plan[A], query: QueryContext): Seq[Partition[A]] =
+    decode(plan, query) match
       case None =>
-        freeze(MixedJoin.partitions(plan).getOrElse(runRow(plan)))
+        freeze(MixedJoin.partitions(plan, query).getOrElse(runRow(plan, query)))
       case Some(decoded) =>
         val columns = freeze(decoded)
-        val rows = freeze(runRow(plan))
+        val rows = freeze(runRow(plan, query))
         if sameOrder(columns, rows) then columns else rows
 
   /** `None` when [[ColumnarPlanner.tryRun]] refuses the plan or rejects a null `Int32` pair. */
-  private def decode[A](plan: Plan[A]): Option[Seq[Partition[A]]] =
-    ColumnarPlanner.tryRun(plan)
+  private def decode[A](plan: Plan[A], query: QueryContext): Option[Seq[Partition[A]]] =
+    ColumnarPlanner.tryRun(plan, query)
 
   private def sameOrder(decoded: Seq[Partition[_]], rows: Seq[Partition[_]]): Boolean =
     decoded.lengthCompare(rows.length) == 0 && decoded.zip(rows).forall { (left, right) =>
@@ -161,7 +168,5 @@ private[execution] object MixedAction:
       val boxed = other.asInstanceOf[AnyRef]
       Cell.Leaf(boxed.getClass.getName, String.valueOf(other))
 
-  private def runRow[A](plan: Plan[A]): Seq[Partition[A]] =
-    val runtime = ScarletRuntime.get
-    val scheduler = new DAGScheduler(runtime.shuffle, runtime.scheduler, runtime.partitioner)
-    scheduler.executePartitions(plan)
+  private def runRow[A](plan: Plan[A], query: QueryContext): Seq[Partition[A]] =
+    new DAGScheduler(query).executePartitions(plan)

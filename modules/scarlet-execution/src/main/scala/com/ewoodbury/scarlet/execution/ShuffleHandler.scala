@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import com.typesafe.scalalogging.StrictLogging
 
-import com.ewoodbury.scarlet.core.{Partition, ScarletConf, ShuffleId, StageId}
+import com.ewoodbury.scarlet.core.{Partition, ShuffleId, StageId}
 import com.ewoodbury.scarlet.runtime.api.{Partitioner, ShuffleService}
 
 /**
@@ -11,6 +11,7 @@ import com.ewoodbury.scarlet.runtime.api.{Partitioner, ShuffleService}
 final class ShuffleHandler(
     shuffle: ShuffleService,
     partitioner: Partitioner,
+    query: QueryContext = QueryContext.compatibility,
 ) extends StrictLogging:
 
   /**
@@ -24,7 +25,7 @@ final class ShuffleHandler(
       stageInfo: StageBuilder.StageInfo,
       results: Seq[Partition[_]],
   ): ShuffleId =
-    handleKeyedOutput(stageInfo, results, ScarletConf.get.defaultShufflePartitions)
+    handleKeyedOutput(stageInfo, results, query.conf.defaultShufflePartitions)
 
   /**
    * Writes key-value results to the shuffle service, hash-partitioned by key into `numPartitions`
@@ -185,11 +186,11 @@ final class ShuffleHandler(
 
   // --- Sampling utilities for sortBy ---
   private def takeKeySample[S](keys: Seq[S]): Seq[S] = {
-    val perPart = ScarletConf.get.sortSamplePerPartition
-    val maxSample = ScarletConf.get.sortMaxSample
+    val perPart = query.conf.sortSamplePerPartition
+    val maxSample = query.conf.sortMaxSample
     if (keys.isEmpty) Seq.empty
     else {
-      val step = math.max(1, keys.size / math.max(1, ScarletConf.get.defaultShufflePartitions))
+      val step = math.max(1, keys.size / math.max(1, query.conf.defaultShufflePartitions))
       val raw = keys.grouped(step).flatMap(_.take(perPart)).toSeq
       if (raw.size <= maxSample) raw else raw.take(maxSample)
     }

@@ -51,9 +51,16 @@ three-valued logic for `AND`, `OR`, `NOT`, and `CASE` is an explicit semantic ch
 silent refactor.
 
 **QueryContext.** A query owns its `ScarletConf`, scheduler, shuffle, broadcast, memory
-budget, metrics, and job id. Kernels do not read process-global `ScarletConf.get` or
-`ScarletRuntime.get` once the context is threaded. A compatibility default context remains
-until callers pass one.
+budget, metrics, and job id. The type now lives in `scarlet-execution`. Entry points
+(`DefaultExecutionService`, `ColumnarPlanner` try-paths, `DAGScheduler` / `StageBuilder`,
+`WideRun`, and `QueryContext.mapMorsels`) accept a context. DistCollection, `Sql.run`, and
+the public `ExecutionService` methods are unchanged: they use
+`QueryContext.compatibility`, which reads process-global `ScarletConf` and `ScarletRuntime`
+live. Kernels, layout helpers such as `ColumnarPlannerNodes.batchSize`, and most join-budget
+sites still read `ScarletConf.get` or `ScarletRuntime.get`. The two pools are not unified,
+job-scoped cleanup is not implemented, and retry classification is unchanged. Those follow
+in P1.3–P1.5. A later pass should stop kernels from reading the globals once the context is
+threaded all the way through.
 
 **Decline.** Lowering returns `Accepted` or `Declined(reason)`. A user
 `ClassCastException` is not a fallback signal. `ClosedKernelRefusal` stays a fatal action

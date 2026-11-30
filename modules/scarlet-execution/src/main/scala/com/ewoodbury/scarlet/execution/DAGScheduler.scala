@@ -13,10 +13,14 @@ final class DAGScheduler(
     shuffle: ShuffleService,
     scheduler: TaskScheduler,
     partitioner: Partitioner,
+    query: QueryContext = QueryContext.compatibility,
 ) extends StrictLogging {
 
-  private val joinExecutor = new JoinExecutor(shuffle, scheduler)
-  private val shuffleHandler = new ShuffleHandler(shuffle, partitioner)
+  def this(query: QueryContext) =
+    this(query.shuffle, query.scheduler, query.partitioner, query)
+
+  private val joinExecutor = new JoinExecutor(shuffle, scheduler, query)
+  private val shuffleHandler = new ShuffleHandler(shuffle, partitioner, query)
   private val stageExecutor = new StageExecutor(shuffle, scheduler, joinExecutor)
   private val executionPlanner = new ExecutionPlanner(stageExecutor, shuffleHandler)
 
@@ -48,7 +52,7 @@ final class DAGScheduler(
       plan: Plan[A],
   ): (StageBuilder.StageGraph, Map[StageId, Seq[Partition[_]]]) = {
     logger.info("DAGScheduler: starting multi-stage execution")
-    val stageGraph = StageBuilder.buildStageGraph(plan)
+    val stageGraph = StageBuilder.buildStageGraph(plan, query)
     logger.debug(s"DAGScheduler: built stage graph with ${stageGraph.stages.size} stages")
     val executionOrder = TopologicalSort.sort(stageGraph.stages.keySet, stageGraph.dependencies)
     logger.debug(

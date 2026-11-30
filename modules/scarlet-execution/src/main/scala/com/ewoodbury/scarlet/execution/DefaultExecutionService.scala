@@ -4,7 +4,6 @@ import scala.collection.mutable
 
 import com.ewoodbury.scarlet.columnar.PairStep
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
  * Bridges the API to the execution engine. A bare source returns its partitions. Plans that
@@ -32,62 +31,73 @@ class DefaultExecutionService extends ExecutionService {
   def execute[A](plan: Plan[A]): Seq[A] =
     executePartitions(plan).flatMap(_.data)
 
-  def executePartitions[A](plan: Plan[A]): Seq[Partition[A]] = plan match {
+  def executePartitions[A](plan: Plan[A]): Seq[Partition[A]] =
+    executePartitions(plan, QueryContext.compatibility)
+
+  private[execution] def executePartitions[A](
+      plan: Plan[A],
+      query: QueryContext,
+  ): Seq[Partition[A]] = plan match {
     case s: Plan.Source[A] =>
       // A bare source needs no tasks; its partitions are the result
       s.partitions
 
     case Plan.MapPartitionsOp(source, f) =>
-      MixedAction.tail(source, f)
+      MixedAction.tail(source, f, query)
 
     case Plan.FlatMapOp(source, f) =>
-      RowBoundary.flatMap(source, f).getOrElse(runRow(plan))
+      RowBoundary.flatMap(source, f, query).getOrElse(runRow(plan, query))
 
     case Plan.FlatMapValuesOp(source, f) =>
-      RowBoundary.flatMapValues(source, f).getOrElse(runRow(plan))
+      RowBoundary.flatMapValues(source, f, query).getOrElse(runRow(plan, query))
 
     case Plan.SortByOp(source, keyFunc, ordering) =>
-      RowBoundary.sortBy(source, keyFunc, ordering).getOrElse(runRow(plan))
+      RowBoundary.sortBy(source, keyFunc, ordering, query).getOrElse(runRow(plan, query))
 
     case Plan.CoGroupOp(left, right) =>
-      RowBoundary.cogroup(left, right).getOrElse(runRow(plan))
+      RowBoundary.cogroup(left, right, query).getOrElse(runRow(plan, query))
 
     case Plan.MapOp(source, f) =>
       ColumnarPlanner
-        .tryRun(plan)
-        .getOrElse(RowBoundary.map(source, f).getOrElse(runRow(plan)))
+        .tryRun(plan, query)
+        .getOrElse(RowBoundary.map(source, f, query).getOrElse(runRow(plan, query)))
 
     case Plan.MapValuesOp(source, mapFunction) =>
       ColumnarPlanner
-        .tryRun(plan)
-        .getOrElse(RowBoundary.mapValues(source, mapFunction).getOrElse(runRow(plan)))
+        .tryRun(plan, query)
+        .getOrElse(
+          RowBoundary.mapValues(source, mapFunction, query).getOrElse(runRow(plan, query)),
+        )
 
     case join: Plan.WideJoinOp =>
-      wideJoinPartitions(plan, join)
+      wideJoinPartitions(plan, join, query)
 
     case join: Plan.WideLeftJoinOp =>
-      wideLeftJoinPartitions(plan, join)
+      wideLeftJoinPartitions(plan, join, query)
 
     case group: Plan.WideGroupOp =>
-      wideGroupPartitions(plan, group)
+      wideGroupPartitions(plan, group, query)
 
     case project: Plan.WideProjectOp =>
-      wideProjectPartitions(plan, project)
+      wideProjectPartitions(plan, project, query)
 
     case sort: Plan.WideSortOp =>
-      wideSortPartitions(plan, sort)
+      wideSortPartitions(plan, sort, query)
 
     case limit: Plan.WideLimitOp =>
-      wideLimitPartitions(plan, limit)
+      wideLimitPartitions(plan, limit, query)
 
     case filter: Plan.WideFilterOp =>
-      aboveJoin(plan, filter.source, WideStepRows.filter(filter))
+      aboveJoin(plan, filter.source, WideStepRows.filter(filter), query)
 
     case compute: Plan.WideComputeOp =>
-      aboveJoin(plan, compute.source, WideStepRows.compute(compute))
+      aboveJoin(plan, compute.source, WideStepRows.compute(compute), query)
 
     case _ =>
-      ColumnarPlanner.tryRun(plan).orElse(MixedJoin.partitions(plan)).getOrElse(runRow(plan))
+      ColumnarPlanner
+        .tryRun(plan, query)
+        .orElse(MixedJoin.partitions(plan, query))
+        .getOrElse(runRow(plan, query))
   }
 
   /**
@@ -99,10 +109,11 @@ class DefaultExecutionService extends ExecutionService {
       plan: Plan[A],
       source: Plan[WideRow],
       rows: => Seq[Partition[WideRow]],
+      query: QueryContext,
   ): Seq[Partition[A]] =
-    ColumnarPlanner.tryRun(plan).getOrElse {
+    ColumnarPlanner.tryRun(plan, query).getOrElse {
       if (PlanWide.isWide(source)) then rows.asInstanceOf[Seq[Partition[A]]]
-      else MixedJoin.partitions(plan).getOrElse(runRow(plan))
+      else MixedJoin.partitions(plan, query).getOrElse(runRow(plan, query))
     }
 
   /**
@@ -111,8 +122,12 @@ class DefaultExecutionService extends ExecutionService {
    * `Plan[WideRow]`.
    */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-  private def wideJoinPartitions[A](plan: Plan[A], join: Plan.WideJoinOp): Seq[Partition[A]] =
-    ColumnarPlanner.tryRun(plan).getOrElse {
+  private def wideJoinPartitions[A](
+      plan: Plan[A],
+      join: Plan.WideJoinOp,
+      query: QueryContext,
+  ): Seq[Partition[A]] =
+    ColumnarPlanner.tryRun(plan, query).getOrElse {
       WideJoinRows.partitions(join).asInstanceOf[Seq[Partition[A]]]
     }
 
@@ -121,8 +136,9 @@ class DefaultExecutionService extends ExecutionService {
   private def wideLeftJoinPartitions[A](
       plan: Plan[A],
       join: Plan.WideLeftJoinOp,
+      query: QueryContext,
   ): Seq[Partition[A]] =
-    ColumnarPlanner.tryRun(plan).getOrElse {
+    ColumnarPlanner.tryRun(plan, query).getOrElse {
       WideJoinRows.leftPartitions(join).asInstanceOf[Seq[Partition[A]]]
     }
 
@@ -132,22 +148,34 @@ class DefaultExecutionService extends ExecutionService {
    * always `Plan[WideRow]`.
    */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-  private def wideGroupPartitions[A](plan: Plan[A], group: Plan.WideGroupOp): Seq[Partition[A]] =
-    ColumnarPlanner.tryRun(plan).getOrElse {
+  private def wideGroupPartitions[A](
+      plan: Plan[A],
+      group: Plan.WideGroupOp,
+      query: QueryContext,
+  ): Seq[Partition[A]] =
+    ColumnarPlanner.tryRun(plan, query).getOrElse {
       WideGroupRows.partitions(group).asInstanceOf[Seq[Partition[A]]]
     }
 
   /** Columnar wide sort when it lowers. Otherwise [[WideOrderRows]]. */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-  private def wideSortPartitions[A](plan: Plan[A], sort: Plan.WideSortOp): Seq[Partition[A]] =
-    ColumnarPlanner.tryRun(plan).getOrElse {
+  private def wideSortPartitions[A](
+      plan: Plan[A],
+      sort: Plan.WideSortOp,
+      query: QueryContext,
+  ): Seq[Partition[A]] =
+    ColumnarPlanner.tryRun(plan, query).getOrElse {
       WideOrderRows.sort(sort).asInstanceOf[Seq[Partition[A]]]
     }
 
   /** Columnar wide limit when it lowers. Otherwise [[WideOrderRows]]. */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-  private def wideLimitPartitions[A](plan: Plan[A], limit: Plan.WideLimitOp): Seq[Partition[A]] =
-    ColumnarPlanner.tryRun(plan).getOrElse {
+  private def wideLimitPartitions[A](
+      plan: Plan[A],
+      limit: Plan.WideLimitOp,
+      query: QueryContext,
+  ): Seq[Partition[A]] =
+    ColumnarPlanner.tryRun(plan, query).getOrElse {
       WideOrderRows.limit(limit).asInstanceOf[Seq[Partition[A]]]
     }
 
@@ -160,19 +188,23 @@ class DefaultExecutionService extends ExecutionService {
   private def wideProjectPartitions[A](
       plan: Plan[A],
       project: Plan.WideProjectOp,
+      query: QueryContext,
   ): Seq[Partition[A]] =
-    ColumnarPlanner.tryRun(plan).getOrElse {
+    ColumnarPlanner.tryRun(plan, query).getOrElse {
       project.source match
         case group: Plan.WideGroupOp =>
           WideProjectRows.partitions(group, project.spec).asInstanceOf[Seq[Partition[A]]]
         case source if PlanWide.isWide(source) =>
           WideProjectRows.over(source, project.spec).asInstanceOf[Seq[Partition[A]]]
         case _ =>
-          runRow(plan)
+          runRow(plan, query)
     }
 
   def count[A](plan: Plan[A]): Long =
-    ColumnarPlanner.tryCount(plan).getOrElse(countAfterMiss(plan))
+    count(plan, QueryContext.compatibility)
+
+  private def count[A](plan: Plan[A], query: QueryContext): Long =
+    ColumnarPlanner.tryCount(plan, query).getOrElse(countAfterMiss(plan, query))
 
   /**
    * Count when no columnar count exists. `repartition`, `coalesce`, and `partitionBy` keep every
@@ -180,12 +212,12 @@ class DefaultExecutionService extends ExecutionService {
    * project keeps every row and only drops columns, so the count is the child's count. A `map` is
    * not peeled: a refused map runs once per row.
    */
-  private def countAfterMiss[A](plan: Plan[A]): Long =
+  private def countAfterMiss[A](plan: Plan[A], query: QueryContext): Long =
     widthChild(plan) match
-      case Some(child) => count(child)
+      case Some(child) => count(child, query)
       case None =>
         MixedAction
-          .partitions(plan)
+          .partitions(plan, query)
           .foldLeft(0L)((total, partition) => total + partition.data.size)
 
   private def widthChild(plan: Plan[_]): Option[Plan[_]] =
@@ -197,30 +229,34 @@ class DefaultExecutionService extends ExecutionService {
       case _ => None
 
   def sumInt(plan: Plan[Int]): Long =
-    ColumnarPlanner.trySumInt(plan).getOrElse {
-      rowPartitions(plan).foldLeft(0L) { (total, partition) =>
+    val query = QueryContext.compatibility
+    ColumnarPlanner.trySumInt(plan, query).getOrElse {
+      rowPartitions(plan, query).foldLeft(0L) { (total, partition) =>
         partition.data.foldLeft(total)((acc, value) => acc + value.toLong)
       }
     }
 
   def sumLong(plan: Plan[Long]): Long =
-    ColumnarPlanner.trySumLong(plan).getOrElse {
-      rowPartitions(plan).foldLeft(0L) { (total, partition) =>
+    val query = QueryContext.compatibility
+    ColumnarPlanner.trySumLong(plan, query).getOrElse {
+      rowPartitions(plan, query).foldLeft(0L) { (total, partition) =>
         partition.data.foldLeft(total)((acc, value) => acc + value)
       }
     }
 
   def sumWideLong(plan: Plan[WideRow], ordinal: Int): Long =
+    val query = QueryContext.compatibility
     WideSum.longColumn(plan, ordinal).getOrElse {
       // A join under this sum is not a stage. The partition path runs that join on rows.
-      executePartitions(plan).foldLeft(0L) { (total, partition) =>
+      executePartitions(plan, query).foldLeft(0L) { (total, partition) =>
         partition.data.foldLeft(total)((acc, row) => addLongCell(acc, row, ordinal))
       }
     }
 
   def sumWideDecimal(plan: Plan[WideRow], ordinal: Int): Long =
+    val query = QueryContext.compatibility
     WideSum.decimalColumn(plan, ordinal).getOrElse {
-      rowPartitions(plan).foldLeft(0L) { (total, partition) =>
+      rowPartitions(plan, query).foldLeft(0L) { (total, partition) =>
         partition.data.foldLeft(total)((acc, row) => addDecimalCell(acc, row, ordinal))
       }
     }
@@ -252,36 +288,47 @@ class DefaultExecutionService extends ExecutionService {
         throw new IllegalArgumentException(s"column $ordinal is $other, expected a decimal")
 
   def minWideInt(plan: Plan[WideRow], ordinal: Int): Int =
-    WideExtremum.minInt(plan, ordinal).getOrElse(foldInt(plan, ordinal, least = true))
+    val query = QueryContext.compatibility
+    WideExtremum.minInt(plan, ordinal).getOrElse(foldInt(plan, ordinal, least = true, query))
 
   def maxWideInt(plan: Plan[WideRow], ordinal: Int): Int =
-    WideExtremum.maxInt(plan, ordinal).getOrElse(foldInt(plan, ordinal, least = false))
+    val query = QueryContext.compatibility
+    WideExtremum.maxInt(plan, ordinal).getOrElse(foldInt(plan, ordinal, least = false, query))
 
   def minWideLong(plan: Plan[WideRow], ordinal: Int): Long =
-    WideExtremum.minLong(plan, ordinal).getOrElse(foldLong(plan, ordinal, least = true))
+    val query = QueryContext.compatibility
+    WideExtremum.minLong(plan, ordinal).getOrElse(foldLong(plan, ordinal, least = true, query))
 
   def maxWideLong(plan: Plan[WideRow], ordinal: Int): Long =
-    WideExtremum.maxLong(plan, ordinal).getOrElse(foldLong(plan, ordinal, least = false))
+    val query = QueryContext.compatibility
+    WideExtremum.maxLong(plan, ordinal).getOrElse(foldLong(plan, ordinal, least = false, query))
 
   def minWideFloat(plan: Plan[WideRow], ordinal: Int): Float =
-    WideExtremum.minFloat(plan, ordinal).getOrElse(foldFloat(plan, ordinal, least = true))
+    val query = QueryContext.compatibility
+    WideExtremum.minFloat(plan, ordinal).getOrElse(foldFloat(plan, ordinal, least = true, query))
 
   def maxWideFloat(plan: Plan[WideRow], ordinal: Int): Float =
-    WideExtremum.maxFloat(plan, ordinal).getOrElse(foldFloat(plan, ordinal, least = false))
+    val query = QueryContext.compatibility
+    WideExtremum.maxFloat(plan, ordinal).getOrElse(foldFloat(plan, ordinal, least = false, query))
 
   def minWideDouble(plan: Plan[WideRow], ordinal: Int): Double =
-    WideExtremum.minDouble(plan, ordinal).getOrElse(foldDouble(plan, ordinal, least = true))
+    val query = QueryContext.compatibility
+    WideExtremum.minDouble(plan, ordinal).getOrElse(foldDouble(plan, ordinal, least = true, query))
 
   def maxWideDouble(plan: Plan[WideRow], ordinal: Int): Double =
-    WideExtremum.maxDouble(plan, ordinal).getOrElse(foldDouble(plan, ordinal, least = false))
+    val query = QueryContext.compatibility
+    WideExtremum
+      .maxDouble(plan, ordinal)
+      .getOrElse(foldDouble(plan, ordinal, least = false, query))
 
   def countWideDistinct(plan: Plan[WideRow], ordinal: Int): Long =
-    WideDistinctCount.count(plan, ordinal).getOrElse(foldDistinct(plan, ordinal))
+    val query = QueryContext.compatibility
+    WideDistinctCount.count(plan, ordinal).getOrElse(foldDistinct(plan, ordinal, query))
 
   @SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
-  private def foldDistinct(plan: Plan[WideRow], ordinal: Int): Long =
+  private def foldDistinct(plan: Plan[WideRow], ordinal: Int, query: QueryContext): Long =
     val seen = mutable.HashSet.empty[Cell]
-    rowPartitions(plan).foreach { partition =>
+    rowPartitions(plan, query).foreach { partition =>
       partition.data.foreach { row =>
         if (ordinal < 0 || ordinal >= row.cells.size) then
           throw new IllegalArgumentException(s"column $ordinal outside width ${row.cells.size}")
@@ -303,8 +350,13 @@ class DefaultExecutionService extends ExecutionService {
       case other =>
         throw new IllegalArgumentException(s"distinct of $other is not supported")
 
-  private def foldInt(plan: Plan[WideRow], ordinal: Int, least: Boolean): Int =
-    rowPartitions(plan)
+  private def foldInt(
+      plan: Plan[WideRow],
+      ordinal: Int,
+      least: Boolean,
+      query: QueryContext,
+  ): Int =
+    rowPartitions(plan, query)
       .foldLeft((0, false)) { (state, partition) =>
         partition.data.foldLeft(state) { (acc, row) =>
           row.cells(ordinal) match
@@ -316,8 +368,13 @@ class DefaultExecutionService extends ExecutionService {
       }
       ._1
 
-  private def foldLong(plan: Plan[WideRow], ordinal: Int, least: Boolean): Long =
-    longPartitions(plan)
+  private def foldLong(
+      plan: Plan[WideRow],
+      ordinal: Int,
+      least: Boolean,
+      query: QueryContext,
+  ): Long =
+    longPartitions(plan, query)
       .foldLeft((0L, false)) { (state, partition) =>
         partition.data.foldLeft(state) { (acc, row) =>
           row.cells(ordinal) match
@@ -329,8 +386,13 @@ class DefaultExecutionService extends ExecutionService {
       }
       ._1
 
-  private def foldFloat(plan: Plan[WideRow], ordinal: Int, least: Boolean): Float =
-    rowPartitions(plan)
+  private def foldFloat(
+      plan: Plan[WideRow],
+      ordinal: Int,
+      least: Boolean,
+      query: QueryContext,
+  ): Float =
+    rowPartitions(plan, query)
       .foldLeft((0.0f, false)) { (state, partition) =>
         partition.data.foldLeft(state) { (acc, row) =>
           row.cells(ordinal) match
@@ -342,8 +404,13 @@ class DefaultExecutionService extends ExecutionService {
       }
       ._1
 
-  private def foldDouble(plan: Plan[WideRow], ordinal: Int, least: Boolean): Double =
-    rowPartitions(plan)
+  private def foldDouble(
+      plan: Plan[WideRow],
+      ordinal: Int,
+      least: Boolean,
+      query: QueryContext,
+  ): Double =
+    rowPartitions(plan, query)
       .foldLeft((0.0, false)) { (state, partition) =>
         partition.data.foldLeft(state) { (acc, row) =>
           row.cells(ordinal) match
@@ -380,34 +447,37 @@ class DefaultExecutionService extends ExecutionService {
     else (best, true)
 
   def sumDouble(plan: Plan[Double]): Double =
-    ColumnarPlanner.trySumDouble(plan).getOrElse {
-      rowPartitions(plan).foldLeft(0.0) { (total, partition) =>
+    val query = QueryContext.compatibility
+    ColumnarPlanner.trySumDouble(plan, query).getOrElse {
+      rowPartitions(plan, query).foldLeft(0.0) { (total, partition) =>
         partition.data.foldLeft(total)((acc, value) => acc + value)
       }
     }
 
   def sumFloat(plan: Plan[Float]): Float =
-    ColumnarPlanner.trySumFloat(plan).getOrElse {
-      rowPartitions(plan).foldLeft(0.0f) { (total, partition) =>
+    val query = QueryContext.compatibility
+    ColumnarPlanner.trySumFloat(plan, query).getOrElse {
+      rowPartitions(plan, query).foldLeft(0.0f) { (total, partition) =>
         partition.data.foldLeft(total)((acc, value) => acc + value)
       }
     }
 
   def groupedSum(plan: Plan[(Int, Int)]): Long =
-    ColumnarPlanner.tryGroupedSum(plan).getOrElse(groupedSumOnRows(plan))
+    val query = QueryContext.compatibility
+    ColumnarPlanner.tryGroupedSum(plan, query).getOrElse(groupedSumOnRows(plan, query))
 
   /**
    * Row fallback. Pair filters and pair maps are peeled like the wide path and run on present
    * cells, so a typed `(Int, Int)` pattern never unboxes a null to 0. Any other plan is executed
    * first, and its pairs are folded the same way.
    */
-  private def groupedSumOnRows(plan: Plan[(Int, Int)]): Long =
+  private def groupedSumOnRows(plan: Plan[(Int, Int)], query: QueryContext): Long =
     val (base, steps) = ColumnarPlanner.peelPairOps(plan)
     base match
       case source: Plan.Source[_] if ColumnarPlanner.groupedPairSource(source) =>
         foldPartitions(source.partitions, steps)
       case _ =>
-        foldPartitions(rowPartitions(plan), Nil)
+        foldPartitions(rowPartitions(plan, query), Nil)
 
   private def foldPartitions(partitions: Seq[Partition[_]], steps: List[PairStep]): Long =
     partitions.foldLeft(0L)((total, partition) => addRows(partition.data, steps, total))
@@ -458,33 +528,32 @@ class DefaultExecutionService extends ExecutionService {
    * A group, join, sort, or limit under this fold is not a stage. The row scheduler names the
    * kernel that runs it, and that path returns the partitions.
    */
-  private def longPartitions(plan: Plan[WideRow]): Seq[Partition[WideRow]] =
-    try rowPartitions(plan)
+  private def longPartitions(plan: Plan[WideRow], query: QueryContext): Seq[Partition[WideRow]] =
+    try rowPartitions(plan, query)
     catch
       case error: UnsupportedOperationException if rowKernel(error) =>
-        executePartitions(plan)
+        executePartitions(plan, query)
 
   private def rowKernel(error: UnsupportedOperationException): Boolean =
     Option(error.getMessage).exists(text => text.contains("executed by"))
 
-  private def rowPartitions[A](plan: Plan[A]): Seq[Partition[A]] = plan match {
-    case source: Plan.Source[A] => source.partitions
-    case _ => runRow(plan)
-  }
+  private def rowPartitions[A](plan: Plan[A], query: QueryContext): Seq[Partition[A]] =
+    plan match {
+      case source: Plan.Source[A] => source.partitions
+      case _ => runRow(plan, query)
+    }
 
-  private def runRow[A](plan: Plan[A]): Seq[Partition[A]] = {
-    val runtime = ScarletRuntime.get
-    val scheduler = new DAGScheduler(runtime.shuffle, runtime.scheduler, runtime.partitioner)
-    scheduler.executePartitions(plan)
-  }
+  private def runRow[A](plan: Plan[A], query: QueryContext): Seq[Partition[A]] =
+    new DAGScheduler(query).executePartitions(plan)
 
   def take[A](plan: Plan[A], n: Int): Seq[A] =
     if (n <= 0) Seq.empty
     else
-      ColumnarPlanner.tryTake(plan, n).getOrElse {
+      val query = QueryContext.compatibility
+      ColumnarPlanner.tryTake(plan, n, query).getOrElse {
         // First `n` rows of the split plan. Wrapping `it.take(n)` around `plan` first makes the
         // root opaque, and the row scheduler then publishes no child batch.
-        MixedAction.partitions(plan).iterator.flatMap(_.data.iterator).take(n).toSeq
+        MixedAction.partitions(plan, query).iterator.flatMap(_.data.iterator).take(n).toSeq
       }
 }
 

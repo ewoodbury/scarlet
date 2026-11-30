@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import scala.collection.mutable
 
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf, StageId}
+import com.ewoodbury.scarlet.core.{Plan, StageId}
 
 /**
  * Stage graph for [[Plan.DistinctOp]]. The row path hash-shuffles by the element, then keeps one
@@ -20,7 +20,7 @@ private[execution] object DistinctStages:
   ): (StageId, Option[Plan[_]]) =
     val (sourceStageId, _) =
       StageBuilder.buildStagesFromPlan(ctx, plan.source, builderMap, dependencies)
-    val numPartitions = ScarletConf.get.defaultShufflePartitions
+    val numPartitions = ctx.query.conf.defaultShufflePartitions
     val shuffleId = StageBuilder.createShuffleStageUnified(
       ctx,
       Seq(sourceStageId),

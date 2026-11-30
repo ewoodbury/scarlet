@@ -2,8 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import com.typesafe.scalalogging.StrictLogging
 
-import com.ewoodbury.scarlet.core.{Partition, PartitionId, Plan, ScarletConf, ShuffleId}
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
+import com.ewoodbury.scarlet.core.{Partition, PartitionId, Plan, ShuffleId}
 import com.ewoodbury.scarlet.runtime.api.{RunnableTask, ShuffleService, TaskScheduler}
 
 /**
@@ -17,6 +16,7 @@ import com.ewoodbury.scarlet.runtime.api.{RunnableTask, ShuffleService, TaskSche
 final class JoinExecutor(
     shuffle: ShuffleService,
     scheduler: TaskScheduler,
+    query: QueryContext = QueryContext.compatibility,
 ) extends StrictLogging:
 
   /**
@@ -28,11 +28,11 @@ final class JoinExecutor(
   ): Plan.JoinStrategy = {
     val leftSize = estimateShuffleSize(leftShuffleId)
     val rightSize = estimateShuffleSize(rightShuffleId)
-    val broadcastThreshold = ScarletConf.get.broadcastJoinThreshold
+    val broadcastThreshold = query.conf.broadcastJoinThreshold
 
     val selectedStrategy = if (leftSize <= broadcastThreshold || rightSize <= broadcastThreshold) {
       Plan.JoinStrategy.Broadcast
-    } else if (ScarletConf.get.enableSortMergeJoin) {
+    } else if (query.conf.enableSortMergeJoin) {
       Plan.JoinStrategy.SortMerge
     } else {
       Plan.JoinStrategy.ShuffleHash
@@ -74,8 +74,8 @@ final class JoinExecutor(
       val leftData = (0 until numPartitions).flatMap { partitionId =>
         shuffle.readPartition[Any, Any](leftShuffleId, PartitionId(partitionId)).data
       }
-      val broadcastId = ScarletRuntime.get.broadcast.broadcast(leftData)
-      val broadcastData = ScarletRuntime.get.broadcast.getBroadcast[(Any, Any)](broadcastId)
+      val broadcastId = query.broadcast.broadcast(leftData)
+      val broadcastData = query.broadcast.getBroadcast[(Any, Any)](broadcastId)
       val broadcastMap = indexByKey(broadcastData)
       val tasks = (0 until numPartitions).map { partitionId =>
         val rightLocalData: Seq[(Any, Any)] =
@@ -93,8 +93,8 @@ final class JoinExecutor(
       val rightData = (0 until numPartitions).flatMap { partitionId =>
         shuffle.readPartition[Any, Any](rightShuffleId, PartitionId(partitionId)).data
       }
-      val broadcastId = ScarletRuntime.get.broadcast.broadcast(rightData)
-      val broadcastData = ScarletRuntime.get.broadcast.getBroadcast[(Any, Any)](broadcastId)
+      val broadcastId = query.broadcast.broadcast(rightData)
+      val broadcastData = query.broadcast.getBroadcast[(Any, Any)](broadcastId)
       val broadcastMap = indexByKey(broadcastData)
       val tasks = (0 until numPartitions).map { partitionId =>
         val leftLocalData: Seq[(Any, Any)] =
