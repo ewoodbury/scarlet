@@ -40,8 +40,9 @@ excluded plan is asserted to have no layout. No `ignore` or `pending` suite was 
   join-build benches use it. Join-build keeps a 20 µs watch interval; the others use 50 µs.
 - `AGENTS.md` matches the machine: local and CI JDK 21, sbt launcher 1.10.11, JDK 17-safe
   APIs. `.github/copilot-instructions.md` points at `AGENTS.md`.
-- `docs/CROSS-ENGINE.md` lead table is the 2026-11-17 pinned run at `50591f6`. The `#233`
-  table stops at `2b7b01e`. Reproduce uses warmup 80, rounds 30.
+- `docs/CROSS-ENGINE.md` lead table is the 2026-11-17 pinned run at `50591f6`. The 2026-11-16
+  scoreboard at `b704c3c` is kept. Earlier #233 / warmup-5 / 11-14 / 11-13 tables are in git
+  history at `733c7c29`. Reproduce uses warmup 80, rounds 30.
 - `ColumnarInterpreter.decodePrefix` is deleted. Prefix decode goes through `decodePrefixFor`.
   The outer batch test calls it with `BroadcastLeftOuter`. A clear key bit on an int-pair sort
   stays null there and matches `tryTake` and the row path. `decodeIntPairs` still rejects that bit.
