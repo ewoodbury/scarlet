@@ -18,26 +18,50 @@ private[execution] object WideJoinRows:
   def partitions(join: Plan.WideJoinOp): Seq[Partition[WideRow]] =
     val (leftFields, leftRows) = materialize(join.left)
     val (rightFields, rightRows) = materialize(join.right)
-    val leftKind = keyKind(leftFields, join.leftKey, "left")
-    val rightKind = keyKind(rightFields, join.rightKey, "right")
-    if (!joinable(leftKind, rightKind)) then
-      throw new IllegalArgumentException(s"join keys are $leftKind and $rightKind")
-    val fields = leftFields ++ rightFields.zipWithIndex.collect {
-      case (field, ordinal) if ordinal != join.rightKey => field
-    }
-    Seq(Partition(matchRows(leftRows, rightRows, join.leftKey, join.rightKey, fields)))
+    joinRows(leftRows, leftFields, rightRows, rightFields, join.leftKey, join.rightKey)
 
   def leftPartitions(join: Plan.WideLeftJoinOp): Seq[Partition[WideRow]] =
     val (leftFields, leftRows) = materialize(join.left)
     val (rightFields, rightRows) = materialize(join.right)
-    val leftKind = keyKind(leftFields, join.leftKey, "left")
-    val rightKind = keyKind(rightFields, join.rightKey, "right")
+    leftJoinRows(leftRows, leftFields, rightRows, rightFields, join.leftKey, join.rightKey)
+
+  /** Inner join of already-produced rows. Used as the oracle and as the miss-path fallback. */
+  private[execution] def joinRows(
+      leftRows: Vector[WideRow],
+      leftFields: Vector[ColumnField],
+      rightRows: Vector[WideRow],
+      rightFields: Vector[ColumnField],
+      leftKey: Int,
+      rightKey: Int,
+  ): Seq[Partition[WideRow]] =
+    val fields = outputFields(leftFields, rightFields, leftKey, rightKey)
+    Seq(Partition(matchRows(leftRows, rightRows, leftKey, rightKey, fields)))
+
+  /** Left outer join of already-produced rows. */
+  private[execution] def leftJoinRows(
+      leftRows: Vector[WideRow],
+      leftFields: Vector[ColumnField],
+      rightRows: Vector[WideRow],
+      rightFields: Vector[ColumnField],
+      leftKey: Int,
+      rightKey: Int,
+  ): Seq[Partition[WideRow]] =
+    val fields = outputFields(leftFields, rightFields, leftKey, rightKey)
+    Seq(Partition(keepLeft(leftRows, rightRows, leftKey, rightKey, fields)))
+
+  private[execution] def outputFields(
+      leftFields: Vector[ColumnField],
+      rightFields: Vector[ColumnField],
+      leftKey: Int,
+      rightKey: Int,
+  ): Vector[ColumnField] =
+    val leftKind = keyKind(leftFields, leftKey, "left")
+    val rightKind = keyKind(rightFields, rightKey, "right")
     if (!joinable(leftKind, rightKind)) then
       throw new IllegalArgumentException(s"join keys are $leftKind and $rightKind")
-    val fields = leftFields ++ rightFields.zipWithIndex.collect {
-      case (field, ordinal) if ordinal != join.rightKey => field
+    leftFields ++ rightFields.zipWithIndex.collect {
+      case (field, ordinal) if ordinal != rightKey => field
     }
-    Seq(Partition(keepLeft(leftRows, rightRows, join.leftKey, join.rightKey, fields)))
 
   private def materialize(plan: Plan[WideRow]): (Vector[ColumnField], Vector[WideRow]) =
     val parts = ExecutionService.get.executePartitions(plan)

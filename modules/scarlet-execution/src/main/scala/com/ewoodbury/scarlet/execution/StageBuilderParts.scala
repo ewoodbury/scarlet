@@ -172,6 +172,7 @@ private[execution] object StageBuilderParts:
     val meta = wideOp match {
       case GroupByKeyWideOp(m) => m
       case WideColumnGroupOp(_, _, _, m) => m
+      case WideColumnJoinOp(_, _, _, _, _, _, m) => m
       case CountByKeyWideOp(m) => m
       case CountSumByKeyWideOp(m) => m
       case ExtremumByKeyWideOp(m, _) => m

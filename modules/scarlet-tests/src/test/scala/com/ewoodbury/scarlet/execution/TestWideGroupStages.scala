@@ -53,10 +53,10 @@ class TestWideGroupStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
     info.outputPartitioning.map(_.numPartitions) shouldBe Some(2)
   }
 
-  it should "still refuse wide join" in {
-    intercept[UnsupportedOperationException] {
-      StageBuilder.buildStageGraph(numbers.joinColumns(numbers, 0, 0).plan)
-    }.getMessage shouldBe "wide join is executed by WideJoinRows"
+  it should "accept a wide join as a stageable child of a group" in {
+    val planned = numbers.joinColumns(numbers, 0, 0).groupColumns(0, 1)
+    StageBuilderWide.stageable(planned.plan) shouldBe true
+    noException should be thrownBy StageBuilder.buildStageGraph(planned.plan)
   }
 
   "a wide group miss" should "gather to one partition, stay on the kernel, and match the oracle" in {

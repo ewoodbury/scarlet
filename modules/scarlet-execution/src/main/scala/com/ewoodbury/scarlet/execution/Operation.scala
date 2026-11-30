@@ -144,6 +144,22 @@ final case class WideColumnGroupOp(
     meta: SimpleWideOpMeta = SimpleWideOpMeta(WideOpKind.GroupByKey, 1),
 ) extends WideOp
 
+/**
+ * Hash-shuffled wide-column join. Both children are written through [[ShuffleService]] keyed by
+ * the join column. Each co-partition is probed as a scheduled task. `broadcast` hashes the build
+ * once and probes every left slice; otherwise each slice probes only its build bucket. `outer` is
+ * a left outer join. Right, full, semi, and anti are not planned.
+ */
+final case class WideColumnJoinOp(
+    leftKey: Int,
+    rightKey: Int,
+    leftFields: Vector[ColumnField] = Vector.empty,
+    rightFields: Vector[ColumnField] = Vector.empty,
+    outer: Boolean = false,
+    broadcast: Boolean = false,
+    meta: SimpleWideOpMeta = SimpleWideOpMeta(WideOpKind.Join, 1),
+) extends WideOp
+
 // Narrow transformations
 final case class MapOp[A, B](f: A => B) extends Operation[A, B]
 final case class FilterOp[A](p: A => Boolean) extends Operation[A, A]

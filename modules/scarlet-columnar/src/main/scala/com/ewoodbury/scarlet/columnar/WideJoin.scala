@@ -109,6 +109,44 @@ object WideJoin:
       concat(matched, leftFields, rightFields, rightKey),
     )
 
+  /**
+   * Inner join of already-co-partitioned (or already-gathered) batches. Does not exchange or
+   * re-hash the sides.
+   */
+  def probe(
+      left: Seq[ColumnBatch],
+      right: Seq[ColumnBatch],
+      leftFields: Vector[ColumnField],
+      rightFields: Vector[ColumnField],
+      leftKey: Int,
+      rightKey: Int,
+  ): (Vector[ColumnField], ColumnBatch) =
+    val kind = keyKind(leftFields, rightFields, leftKey, rightKey)
+    val matched = local(left, right, leftKey, rightKey, kind)
+    (
+      outputFields(leftFields, rightFields, rightKey),
+      concat(matched, leftFields, rightFields, rightKey),
+    )
+
+  /**
+   * Left outer join of already-co-partitioned (or already-gathered) batches. Does not exchange.
+   */
+  def probeLeft(
+      left: Seq[ColumnBatch],
+      right: Seq[ColumnBatch],
+      leftFields: Vector[ColumnField],
+      rightFields: Vector[ColumnField],
+      leftKey: Int,
+      rightKey: Int,
+  ): (Vector[ColumnField], ColumnBatch) =
+    val kind = keyKind(leftFields, rightFields, leftKey, rightKey)
+    val prototype = concat(right, rightFields, Vector.empty, -1)
+    val matched = localLeft(left, right, prototype, leftKey, rightKey, kind)
+    (
+      outputFields(leftFields, rightFields, rightKey),
+      concat(matched, leftFields, rightFields, rightKey),
+    )
+
   /** Left columns, then right columns except the key. */
   def outputFields(
       left: Vector[ColumnField],

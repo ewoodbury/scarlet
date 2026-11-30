@@ -5,9 +5,9 @@ import scala.collection.mutable
 import com.ewoodbury.scarlet.core.{Plan, StageId, WideFields}
 
 /**
- * Option B gather stages for wide sort and limit. The child stays a normal stage graph; the order
- * stage reads that [[StageBuilder.StageOutput]] and emits one partition. It is not a shuffle
- * write.
+ * Option B stages for wide sort, limit, group, and join. Sort and limit are gather stages. Group
+ * and join are hash-shuffle stages through the existing job-scoped
+ * [[com.ewoodbury.scarlet.runtime.api.ShuffleService]].
  */
 @SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
 private[execution] object StageBuilderWide:
@@ -59,6 +59,44 @@ private[execution] object StageBuilderWide:
     )
     (shuffleId, Some(plan))
 
+  def attachJoin(
+      ctx: StageBuilder.BuildContext,
+      plan: Plan.WideJoinOp,
+      builderMap: mutable.Map[StageId, StageBuilder.StageDraft],
+      dependencies: mutable.Map[StageId, mutable.Set[StageId]],
+  ): (StageId, Option[Plan[_]]) =
+    attachJoinOp(
+      ctx,
+      plan.left,
+      plan.right,
+      plan.leftKey,
+      plan.rightKey,
+      plan.broadcast,
+      outer = false,
+      plan,
+      builderMap,
+      dependencies,
+    )
+
+  def attachLeftJoin(
+      ctx: StageBuilder.BuildContext,
+      plan: Plan.WideLeftJoinOp,
+      builderMap: mutable.Map[StageId, StageBuilder.StageDraft],
+      dependencies: mutable.Map[StageId, mutable.Set[StageId]],
+  ): (StageId, Option[Plan[_]]) =
+    attachJoinOp(
+      ctx,
+      plan.left,
+      plan.right,
+      plan.leftKey,
+      plan.rightKey,
+      plan.broadcast,
+      outer = true,
+      plan,
+      builderMap,
+      dependencies,
+    )
+
   def attachLimit(
       ctx: StageBuilder.BuildContext,
       plan: Plan.WideLimitOp,
@@ -79,6 +117,53 @@ private[execution] object StageBuilderWide:
       builderMap,
       dependencies,
     )
+
+  private def attachJoinOp(
+      ctx: StageBuilder.BuildContext,
+      left: Plan[com.ewoodbury.scarlet.core.WideRow],
+      right: Plan[com.ewoodbury.scarlet.core.WideRow],
+      leftKey: Int,
+      rightKey: Int,
+      hint: Option[Boolean],
+      outer: Boolean,
+      plan: Plan[_],
+      builderMap: mutable.Map[StageId, StageBuilder.StageDraft],
+      dependencies: mutable.Map[StageId, mutable.Set[StageId]],
+  ): (StageId, Option[Plan[_]]) =
+    val (leftStageId, _) =
+      StageBuilder.buildStagesFromPlan(ctx, left, builderMap, dependencies)
+    val (rightStageId, _) =
+      StageBuilder.buildStagesFromPlan(ctx, right, builderMap, dependencies)
+    val n = ctx.query.conf.defaultShufflePartitions
+    val useBroadcast = hint.getOrElse(
+      ColumnarPlanner.lower(right, ctx.query).exists(JoinCost.preferBroadcast),
+    )
+    val kind = if outer then WideOpKind.LeftOuterJoin else WideOpKind.Join
+    val strategy =
+      if useBroadcast then Some(Plan.JoinStrategy.Broadcast)
+      else Some(Plan.JoinStrategy.ShuffleHash)
+    val wideOp = WideColumnJoinOp(
+      leftKey,
+      rightKey,
+      WideFields.known(left).getOrElse(Vector.empty[com.ewoodbury.scarlet.core.ColumnField]),
+      WideFields.known(right).getOrElse(Vector.empty[com.ewoodbury.scarlet.core.ColumnField]),
+      outer,
+      useBroadcast,
+      SimpleWideOpMeta(
+        kind = kind,
+        numPartitions = n,
+        joinStrategy = strategy,
+        sides = Seq(StageBuilder.Side.Left, StageBuilder.Side.Right),
+      ),
+    )
+    val shuffleId = StageBuilder.createShuffleStageUnified(
+      ctx,
+      Seq(leftStageId, rightStageId),
+      wideOp,
+      builderMap,
+      dependencies,
+    )
+    (shuffleId, Some(plan))
 
   private def attachGather(
       ctx: StageBuilder.BuildContext,
@@ -118,4 +203,6 @@ private[execution] object StageBuilderWide:
       case Plan.WideSortOp(source, _) => stageable(source)
       case Plan.WideLimitOp(source, _, _) => stageable(source)
       case Plan.WideGroupOp(source, _, _) => stageable(source)
+      case Plan.WideJoinOp(left, right, _, _, _) => stageable(left) && stageable(right)
+      case Plan.WideLeftJoinOp(left, right, _, _, _) => stageable(left) && stageable(right)
       case _ => false

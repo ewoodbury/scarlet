@@ -22,25 +22,28 @@ object ShuffleWriteReason:
   private[execution] def forDependents(
       shuffleDependents: Seq[StageBuilder.StageInfo],
   ): ShuffleWriteReason =
-    wideGroupWrite(shuffleDependents).orElse(distinctWrite(shuffleDependents)).getOrElse {
-      val wideOps = shuffleDependents.flatMap(_.wideOp)
-      if (wideOps.exists(_.isInstanceOf[SortByWideOp[_, _]])) DownstreamSortBy
-      else {
-        // Filter by type first: collectFirst across case alternatives would pick whichever
-        // dependent comes first in iteration order, not the highest-priority type
-        val partitionBy = wideOps.collectFirst { case op: PartitionByWideOp =>
-          DownstreamPartitionBy(op.meta.numPartitions)
+    wideGroupWrite(shuffleDependents)
+      .orElse(wideJoinWrite(shuffleDependents))
+      .orElse(distinctWrite(shuffleDependents))
+      .getOrElse {
+        val wideOps = shuffleDependents.flatMap(_.wideOp)
+        if (wideOps.exists(_.isInstanceOf[SortByWideOp[_, _]])) DownstreamSortBy
+        else {
+          // Filter by type first: collectFirst across case alternatives would pick whichever
+          // dependent comes first in iteration order, not the highest-priority type
+          val partitionBy = wideOps.collectFirst { case op: PartitionByWideOp =>
+            DownstreamPartitionBy(op.meta.numPartitions)
+          }
+          val repartition = wideOps.collectFirst {
+            case op: RepartitionWideOp => DownstreamRepartition(op.meta.numPartitions)
+            case op: CoalesceWideOp => DownstreamRepartition(op.meta.numPartitions)
+          }
+          partitionBy
+            .orElse(repartition)
+            .orElse(reduceByKeyCombine(shuffleDependents))
+            .getOrElse(DownstreamShuffle)
         }
-        val repartition = wideOps.collectFirst {
-          case op: RepartitionWideOp => DownstreamRepartition(op.meta.numPartitions)
-          case op: CoalesceWideOp => DownstreamRepartition(op.meta.numPartitions)
-        }
-        partitionBy
-          .orElse(repartition)
-          .orElse(reduceByKeyCombine(shuffleDependents))
-          .getOrElse(DownstreamShuffle)
       }
-    }
 
   /**
    * Element-hash write when every dependent is `distinct` at one width. A mixed diamond throws:
@@ -63,6 +66,26 @@ object ShuffleWriteReason:
     else
       throw new IllegalStateException(
         "a wide group shuffle cannot share its write with another shuffle dependent",
+      )
+  }
+
+  /**
+   * Keyed write of wide rows hashed by the join key column on this side. A mixed diamond throws:
+   * the other dependent does not read those `(key, WideRow)` pairs.
+   */
+  private def wideJoinWrite(
+      shuffleDependents: Seq[StageBuilder.StageInfo],
+  ): Option[ShuffleWriteReason] = {
+    val joinOps = shuffleDependents.flatMap(_.wideOp).collect { case op: WideColumnJoinOp =>
+      op
+    }
+    if joinOps.isEmpty then None
+    else if shuffleDependents.forall(_.wideOp.exists(_.isInstanceOf[WideColumnJoinOp])) &&
+      joinOps.map(_.meta.numPartitions).distinct.length == 1
+    then Some(DownstreamWideJoin(joinOps.iterator.next()))
+    else
+      throw new IllegalStateException(
+        "a wide join shuffle cannot share its write with another shuffle dependent",
       )
   }
 
@@ -134,6 +157,9 @@ object ShuffleWriteReason:
 
   /** A downstream wide group reads this output, hashed by the group key columns. */
   final case class DownstreamWideGroup(op: WideColumnGroupOp) extends ShuffleWriteReason
+
+  /** A downstream wide join reads this output, hashed by that side's join key. */
+  final case class DownstreamWideJoin(op: WideColumnJoinOp) extends ShuffleWriteReason
 
   /** A downstream sortBy range-partitions this output to preserve global order. */
   case object DownstreamSortBy extends ShuffleWriteReason
@@ -249,6 +275,8 @@ final class ExecutionPlanner(
           shuffleHandler.handleShuffleOutput(stageInfo, results)
         case ShuffleWriteReason.DownstreamWideGroup(op) =>
           shuffleHandler.handleWideGroupOutput(stageInfo, results, op)
+        case ShuffleWriteReason.DownstreamWideJoin(op) =>
+          shuffleHandler.handleWideJoinOutput(stageInfo, results, op, stageGraph)
       }
       Some((shuffleId, reason))
     }

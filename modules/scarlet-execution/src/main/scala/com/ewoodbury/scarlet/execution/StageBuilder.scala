@@ -370,11 +370,11 @@ object StageBuilder:
       case wide: Plan.WideComputeOp =>
         WidePlanStages.attachCompute(ctx, wide, builderMap, dependencies)
 
-      case _: Plan.WideJoinOp =>
-        throw new UnsupportedOperationException("wide join is executed by WideJoinRows")
+      case wide: Plan.WideJoinOp =>
+        StageBuilderWide.attachJoin(ctx, wide, builderMap, dependencies)
 
-      case _: Plan.WideLeftJoinOp =>
-        throw new UnsupportedOperationException("wide left join is executed by WideJoinRows")
+      case wide: Plan.WideLeftJoinOp =>
+        StageBuilderWide.attachLeftJoin(ctx, wide, builderMap, dependencies)
 
       case wide: Plan.WideGroupOp =>
         StageBuilderWide.attachGroup(ctx, wide, builderMap, dependencies)

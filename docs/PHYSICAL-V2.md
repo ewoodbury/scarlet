@@ -90,9 +90,11 @@ kernels or `WideRun`. Wide sort and limit already land as gather stages that wra
 `WideOrder` (and the `WideOrderRows` comparators for keys the kernel does not cover).
 Wide group lands as a hash-shuffle stage through the existing job-scoped
 `ShuffleService`, then aggregates with `WideGroup` or the `WideGroupRows` oracle.
-Join still runs through `WideRun` or the row oracle. A later step replaces the
-row-keyed group write, and the join hash-then-concat, with a real `ShuffleService`
-column exchange and spill.
+Wide join and left outer join land as hash-shuffle stages through the same
+job-scoped service, then probe with `WideJoin` or the `WideJoinRows` oracle,
+honoring the existing broadcast-vs-hash choice. A later step replaces the
+row-keyed group and join writes with a real `ShuffleService` column exchange
+and spill.
 
 `executionV2` (or a planner mode on `QueryContext`) stays off until a parity harness
 compares checksums, partition counts, and evidence that the columnar path actually ran.

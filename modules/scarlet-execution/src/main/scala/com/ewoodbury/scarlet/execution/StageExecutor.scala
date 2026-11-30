@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import com.typesafe.scalalogging.StrictLogging
 
-import com.ewoodbury.scarlet.core.{Partition, PartitionId, Plan, ShuffleId, StageId}
+import com.ewoodbury.scarlet.core.*
 
 /**
  * Executor for handling stage execution.
@@ -131,6 +131,8 @@ final class StageExecutor(
         executeSortByOperation(op, inputPartitions)
       case Some(op: WideColumnGroupOp) =>
         executeWideGroupOperation(op, inputPartitions)
+      case Some(op: WideColumnJoinOp) =>
+        executeWideJoinOperation(op, stageInfo, stageToShuffleId)
       case Some(_: GroupByKeyWideOp) =>
         executeGroupByKeyOperation(inputPartitions)
       case Some(_: CountByKeyWideOp) =>
@@ -262,6 +264,38 @@ final class StageExecutor(
   ): Seq[Partition[_]] = {
     val typedPartitions = inputPartitions.asInstanceOf[Seq[Partition[(S, A)]]]
     executePerPartition(typedPartitions, Stage.sortLocal[S, A](sortBy.meta.ordering))
+  }
+
+  /**
+   * Per-partition wide join of already hash-shuffled slices. A broadcast join hashes the build
+   * once and probes every left slice; otherwise each co-partition is probed on its own. The driver
+   * merges output rows by the probe's first-seen index.
+   */
+  private def executeWideJoinOperation(
+      op: WideColumnJoinOp,
+      stageInfo: StageBuilder.StageInfo,
+      stageToShuffleId: Map[StageId, ShuffleId],
+  ): Seq[Partition[_]] = {
+    val (leftShuffleId, rightShuffleId, numPartitions) =
+      resolveBinaryShuffleInputs(stageInfo, stageToShuffleId, "WideJoin")
+    val leftParts = (0 until numPartitions).map { index =>
+      shuffle.readPartition[Any, Any](leftShuffleId, PartitionId(index))
+    }
+    val rightParts = (0 until numPartitions).map { index =>
+      shuffle.readPartition[Any, Any](rightShuffleId, PartitionId(index))
+    }
+    val tasks =
+      if op.broadcast then
+        val build = rightParts.iterator.flatMap(part => WideJoinStages.rightRows(part)).toVector
+        val broadcastId = query.broadcast.broadcast(build)
+        val shared = query.broadcast.getBroadcast[(Long, WideRow)](broadcastId)
+        leftParts.map(part => WideJoinStages.probeTask(op, part, shared))
+      else
+        leftParts.zip(rightParts).map { (left, right) =>
+          WideJoinStages.probeTask(op, left, WideJoinStages.rightRows(right).toVector)
+        }
+    val folded = scheduler.submitWithRetry(tasks, query.retryPolicy)
+    WideJoinStages.mergeSlices(op, folded)
   }
 
   /**

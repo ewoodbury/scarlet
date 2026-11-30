@@ -61,11 +61,13 @@ class TestWideOrderStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
       case other => fail(s"expected WideColumnLimitOp, found $other")
   }
 
-  it should "still refuse wide join" in {
-    val join = numbers.joinColumns(numbers, 0, 0)
-    intercept[UnsupportedOperationException] {
-      StageBuilder.buildStageGraph(join.plan)
-    }.getMessage shouldBe "wide join is executed by WideJoinRows"
+  it should "accept a sort of a wide join as a gather after a hash-shuffle" in {
+    val planned = numbers.joinColumns(numbers, 0, 0).sortColumn(0, descending = false)
+    StageBuilderWide.stageable(planned.plan) shouldBe true
+    val graph = StageBuilder.buildStageGraph(planned.plan)
+    val info = graph.stages(graph.finalStageId)
+    info.isShuffleStage shouldBe false
+    info.outputPartitioning.map(_.numPartitions) shouldBe Some(1)
   }
 
   "a wide sort miss" should "gather to one partition, stay on the kernel, and match the oracle" in {
