@@ -21,7 +21,7 @@ DefaultExecutionService
         |                      often gather to one partition)
         |
         +-- wide special cases when tryRun misses
-        |     WideJoinRows / WideGroupRows / WideOrderRows / WideStepRows
+        |     Option B stages (Wide*Stages / DAGScheduler)
         |
         +-- MixedJoin / RowBoundary for some typed mixed plans
         |
@@ -75,28 +75,28 @@ child in the same job. A hit applies `WideOrderStages`, `WideGroupStages`,
 `WideJoinStages`, or `WideStepStages` to those partitions, so a lowerable scan or
 filter stays columnar. Each filter, compute, or project partition runs as a scheduled
 task (`submitWithRetry`). Only when a child also misses does a stageable tree go
-through `DAGScheduler`. Unstageable trees (for example a filter above a join whose
-output names are not unique) still use the in-memory oracles `WideStepRows` and
-`WideProjectRows`. `WideOrderRows`, `WideGroupRows`, and `WideJoinRows` remain as
-test oracles for those families. A later slice moves the oracles under test sources
-and drops the production fallback.
+through `DAGScheduler`. A join whose output names are not unique is still staged:
+the join emits rows with the original schema, and a later filter or compute packs
+columns as `c$ordinal` and restores those names at output. `Wide*Rows` live under
+test sources only and are not reachable from `DefaultExecutionService`. A tree
+that `StageBuilderWide.stageable` rejects throws `IllegalStateException` rather
+than falling back to an oracle.
 
 ## StageBuilder throws
 
 `StageBuilder` compiles wide sort and limit as Option B gather stages: the child is a
 normal stage graph and the order stage reads that output, runs today's `WideOrder`
-kernel (or the `WideOrderRows` comparators for keys the kernel does not cover), and
+kernel (or the in-memory comparators for keys the kernel does not cover), and
 emits one partition. It is not a shuffle write. The gather stage itself runs inline
 on the driver.
 
 `StageBuilder` compiles wide group as an Option B hash-shuffle stage: the child is
 written through the existing job-scoped `ShuffleService` keyed by the group columns
 (`createShuffleStageUnified`). Each shuffle slice is aggregated in parallel with
-`submitWithRetry` using today's `WideGroup` kernel (or the `WideGroupRows` /
-`GroupList` fold for shapes the kernel does not cover, including a decimal measure).
-The driver concatenates those groups and sorts by first-seen index into one
-partition. A type the kernels do not accept is refused up front or routed to the
-oracle; it does not crash inside `WideGroup`.
+`submitWithRetry` using today's `WideGroup` kernel (or the `GroupList` fold for
+shapes the kernel does not cover, including a decimal measure). The driver
+concatenates those groups and sorts by first-seen index into one partition. A type
+the kernels do not accept is refused up front; it does not crash inside `WideGroup`.
 
 `StageBuilder` compiles a wide hash join and a wide left hash join as Option B
 hash-shuffle stages: both children are written through the existing job-scoped
@@ -117,8 +117,8 @@ name when a SQL join keeps both copies of a column. Duplicate right matches for 
 left row follow the kernel `HashJoin` order (newest-first in the build chain), which
 is the same as the hit path. The old `WideJoinRows` oracle prepends matches and is
 not the order contract; that walk is a kernel detail. A type the kernels do
-not accept is refused with the `WideJoinRows` message, not a crash inside
-`WideJoin`. Right, full, semi, and anti wide joins are not planned.
+not accept is refused with the historical `join keys are …` message, not a crash
+inside `WideJoin`. Right, full, semi, and anti wide joins are not planned.
 
 When `ColumnarPlanner.tryRun` misses and the children also miss,
 `DefaultExecutionService` and `MixedAction` send a stageable sort, limit, group,

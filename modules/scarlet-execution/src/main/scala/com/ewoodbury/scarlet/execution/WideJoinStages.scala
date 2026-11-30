@@ -7,9 +7,9 @@ import com.ewoodbury.scarlet.runtime.api.RunnableTask
 /**
  * Runs a wide join on already-produced child partitions, or on hash-shuffled `(key, row)` slices.
  * Uses [[WideJoin.probe]] only when the keys are int or long, matching the kernel gate; every
- * other shape is refused with the [[WideJoinRows]] message, not a crash inside the kernel. The
- * result is one partition: [[WideColumns]] when the output names are unique, otherwise [[WideRow]]
- * values with the original (possibly repeated) names, matching the miss path on main.
+ * other shape is refused with the same message as the historical row oracle, not a crash inside
+ * the kernel. The result is one partition: [[WideColumns]] when the output names are unique,
+ * otherwise [[WideRow]] values with the original (possibly repeated) names.
  */
 @SuppressWarnings(
   Array(
@@ -73,7 +73,6 @@ private[execution] object WideJoinStages:
           right,
         ),
       staged,
-      WideJoinRows.partitions(join).asInstanceOf[Seq[Partition[A]]],
     )
 
   def leftJoinAfterMiss[A](
@@ -102,7 +101,6 @@ private[execution] object WideJoinStages:
           right,
         ),
       staged,
-      WideJoinRows.leftPartitions(join).asInstanceOf[Seq[Partition[A]]],
     )
 
   /**
@@ -160,14 +158,14 @@ private[execution] object WideJoinStages:
       rightFields: Vector[ColumnField],
   ): SharedBuild =
     if !joinable(op.leftFields, rightFields, op.leftKey, op.rightKey) then
-      val _ = WideJoinRows.outputFields(op.leftFields, rightFields, op.leftKey, op.rightKey)
+      val _ = outputFields(op.leftFields, rightFields, op.leftKey, op.rightKey)
       throw new IllegalStateException("unjoinable broadcast build")
     val gathered = gather(rightParts, rightFields)
     val fields = if gathered.fields.nonEmpty then gathered.fields else rightFields
     val kind = fields.lift(op.rightKey).map(_.kind).getOrElse {
       throw new IllegalArgumentException(s"right key ${op.rightKey} is outside the row")
     }
-    val batch = WideBatch.encode(WideStepRows.toColumns(gathered.rows, fields))
+    val batch = WideBatch.encode(WidePack.toColumns(gathered.rows, fields))
     SharedBuild(WideJoin.prepare(Seq(batch), fields, op.rightKey, kind), fields)
 
   def broadcastTasks(
@@ -238,7 +236,7 @@ private[execution] object WideJoinStages:
       if rightFields.nonEmpty then rightFields
       else right.headOption.map(_._2.fields).getOrElse(Vector.empty[ColumnField])
     if !joinable(leftFields, fields, op.leftKey, op.rightKey) then
-      val _ = WideJoinRows.outputFields(leftFields, fields, op.leftKey, op.rightKey)
+      val _ = outputFields(leftFields, fields, op.leftKey, op.rightKey)
       throw new IllegalStateException("unjoinable probe")
     kernelProbe(op, left, leftFields, right.map(_._2), fields)
 
@@ -251,7 +249,7 @@ private[execution] object WideJoinStages:
       if op.leftFields.nonEmpty then op.leftFields
       else left.headOption.map(_._2.fields).getOrElse(Vector.empty[ColumnField])
     if !joinable(leftFields, shared.rightFields, op.leftKey, op.rightKey) then
-      val _ = WideJoinRows.outputFields(
+      val _ = outputFields(
         leftFields,
         shared.rightFields,
         op.leftKey,
@@ -263,7 +261,7 @@ private[execution] object WideJoinStages:
     val indexedRows = Vector.from(left.iterator.map { case (at, row) =>
       WideRow(indexedFields, Cell.Int64(at) +: row.cells)
     })
-    val leftBatch = WideBatch.encode(WideStepRows.toColumns(indexedRows, indexedFields))
+    val leftBatch = WideBatch.encode(WidePack.toColumns(indexedRows, indexedFields))
     val (out, batch) =
       shared.prepared.probe(Seq(leftBatch), indexedFields, op.leftKey + 1, op.outer)
     decodeIndexed(out, batch)
@@ -280,8 +278,8 @@ private[execution] object WideJoinStages:
     val indexedRows = Vector.from(left.iterator.map { case (at, row) =>
       WideRow(indexedFields, Cell.Int64(at) +: row.cells)
     })
-    val leftBatch = WideBatch.encode(WideStepRows.toColumns(indexedRows, indexedFields))
-    val rightBatch = WideBatch.encode(WideStepRows.toColumns(rightRows, rightFields))
+    val leftBatch = WideBatch.encode(WidePack.toColumns(indexedRows, indexedFields))
+    val rightBatch = WideBatch.encode(WidePack.toColumns(rightRows, rightFields))
     val (out, batch) =
       if op.outer then
         WideJoin.probeLeft(
@@ -326,8 +324,8 @@ private[execution] object WideJoinStages:
       rightFields: Vector[ColumnField],
   ): Seq[Partition[WideRow]] =
     if joinable(leftFields, rightFields, op.leftKey, op.rightKey) then
-      val leftBatch = WideBatch.encode(WideStepRows.toColumns(leftRows, leftFields))
-      val rightBatch = WideBatch.encode(WideStepRows.toColumns(rightRows, rightFields))
+      val leftBatch = WideBatch.encode(WidePack.toColumns(leftRows, leftFields))
+      val rightBatch = WideBatch.encode(WidePack.toColumns(rightRows, rightFields))
       val (out, batch) =
         if op.outer && op.broadcast then
           WideJoin.broadcastLeft(
@@ -366,24 +364,28 @@ private[execution] object WideJoinStages:
             op.rightKey,
           )
       columnsOf(WideBatch.decode(batch, out), out)
-    else if op.outer then
-      WideJoinRows.leftJoinRows(
-        leftRows,
-        leftFields,
-        rightRows,
-        rightFields,
-        op.leftKey,
-        op.rightKey,
-      )
     else
-      WideJoinRows.joinRows(
-        leftRows,
-        leftFields,
-        rightRows,
-        rightFields,
-        op.leftKey,
-        op.rightKey,
-      )
+      val _ = outputFields(leftFields, rightFields, op.leftKey, op.rightKey)
+      empty(leftFields ++ rightFields)
+
+  private[execution] def outputFields(
+      leftFields: Vector[ColumnField],
+      rightFields: Vector[ColumnField],
+      leftKey: Int,
+      rightKey: Int,
+  ): Vector[ColumnField] =
+    val leftKind = keyKind(leftFields, leftKey, "left")
+    val rightKind = keyKind(rightFields, rightKey, "right")
+    if (!joinable(leftFields, rightFields, leftKey, rightKey)) then
+      throw new IllegalArgumentException(s"join keys are $leftKind and $rightKind")
+    leftFields ++ rightFields.zipWithIndex.collect {
+      case (field, ordinal) if ordinal != rightKey => field
+    }
+
+  private def keyKind(fields: Vector[ColumnField], ordinal: Int, side: String): ColumnKind =
+    fields.lift(ordinal).map(_.kind).getOrElse {
+      throw new IllegalArgumentException(s"$side key $ordinal is outside the row")
+    }
 
   private def joinable(
       leftFields: Vector[ColumnField],
@@ -392,7 +394,7 @@ private[execution] object WideJoinStages:
       rightKey: Int,
   ): Boolean =
     def kind(fields: Vector[ColumnField], ordinal: Int): Option[ColumnKind] =
-      if ordinal >= 0 && ordinal < fields.size then Some(fields(ordinal).kind) else None
+      fields.lift(ordinal).map(_.kind)
     (kind(leftFields, leftKey), kind(rightFields, rightKey)) match
       case (Some(ColumnKind.Int32), Some(ColumnKind.Int32)) => true
       case (Some(ColumnKind.Int64), Some(ColumnKind.Int64)) => true
@@ -401,7 +403,7 @@ private[execution] object WideJoinStages:
   private def outputSchema(op: WideColumnJoinOp): Vector[ColumnField] =
     if op.leftFields.isEmpty || op.rightFields.isEmpty then Vector.empty
     else
-      try WideJoinRows.outputFields(op.leftFields, op.rightFields, op.leftKey, op.rightKey)
+      try outputFields(op.leftFields, op.rightFields, op.leftKey, op.rightKey)
       catch case _: IllegalArgumentException => Vector.empty
 
   private final case class Gathered(rows: Vector[WideRow], fields: Vector[ColumnField])
@@ -432,12 +434,12 @@ private[execution] object WideJoinStages:
       val schema =
         if fields.nonEmpty then fields
         else rows.headOption.map(_.fields).getOrElse(Vector.empty[ColumnField])
-      if uniqueNames(schema) then Seq(Partition(WideStepRows.toColumns(rows, schema)))
+      if uniqueNames(schema) then Seq(Partition(WidePack.toColumns(rows, schema)))
       else Seq(Partition(rows))
 
   private def empty(fields: Vector[ColumnField]): Seq[Partition[WideRow]] =
     if fields.isEmpty || !uniqueNames(fields) then Seq(Partition(Vector.empty[WideRow]))
-    else Seq(Partition(WideStepRows.toColumns(Vector.empty, fields)))
+    else Seq(Partition(WidePack.toColumns(Vector.empty, fields)))
 
   private def uniqueNames(fields: Vector[ColumnField]): Boolean =
     val names = fields.map(_.name)

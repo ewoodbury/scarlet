@@ -248,14 +248,16 @@ object Stage {
   def wideFilter(ordinal: Int, compare: ColumnCompare): Stage[WideRow, WideRow] =
     SingleOpStage { partition =>
       packed(partition) match
-        case Some(columns) =>
+        case Some((columns, fields)) =>
           require(
             ordinal >= 0 && ordinal < columns.fields.size,
             s"column $ordinal outside width ${columns.fields.size}",
           )
           val kind = columns.fields.lift(ordinal).map(_.kind)
-          if (kind.exists(compare.allows)) then Partition(columns.filter(ordinal, compare))
-          else Partition(refusedCompare(columns, ordinal, compare))
+          val rows =
+            if (kind.exists(compare.allows)) then columns.filter(ordinal, compare).rows
+            else refusedCompare(columns, ordinal, compare)
+          Partition(WidePack.relabel(rows, fields))
         case None => Partition(Vector.empty[WideRow])
     }
 
@@ -263,35 +265,44 @@ object Stage {
   def wideCompute(expr: ColumnExpr, name: String): Stage[WideRow, WideRow] =
     SingleOpStage { partition =>
       packed(partition) match
-        case Some(columns) => Partition(columns.compute(expr, name))
+        case Some((columns, fields)) =>
+          val kind = ColumnExpr.checked(expr, fields, name)
+          WidePack.stepPartition(
+            Partition(columns),
+            fields,
+            fields :+ ColumnField(name, kind),
+            cols => cols.compute(expr, name),
+          )
         case None => Partition(Vector.empty[WideRow])
     }
 
   /** Drop, reorder, or rename wide-row columns. */
   def wideProject(spec: Vector[(Int, String)]): Stage[WideRow, WideRow] =
     SingleOpStage { partition =>
-      packed(partition) match
-        case Some(columns) => Partition(columns.project(spec))
-        case None => Partition(Vector.empty[WideRow])
+      WidePack.checked(spec)
+      WidePack.keep(partition, spec)
     }
 
   /**
-   * Packs a plain row partition the way [[WideStepRows.stepPartition]] does. An empty or
-   * unknown-schema input stays empty instead of throwing.
+   * Packs a plain row partition with `c$ordinal` names when the schema is not unique, then returns
+   * the original fields so the caller can restore them. An empty or unknown-schema input stays
+   * empty instead of throwing.
    */
-  private def packed(partition: Partition[WideRow]): Option[WideColumns] =
+  private def packed(
+      partition: Partition[WideRow],
+  ): Option[(WideColumns, Vector[ColumnField])] =
     partition.data match
-      case columns: WideColumns => Some(columns)
+      case columns: WideColumns => Some((columns, columns.fields))
       case other =>
         val rows = other.iterator.toVector
         val fields = rows.headOption.map(_.fields).getOrElse(Vector.empty[ColumnField])
         if fields.isEmpty then None
-        else Some(WideStepRows.toColumns(rows, fields))
+        else Some((WidePack.packed(rows, fields), fields))
 
   private def refusedCompare(
       columns: WideColumns,
       ordinal: Int,
       compare: ColumnCompare,
   ): Vector[WideRow] =
-    columns.iterator.filter(row => compare.matches(row.cells(ordinal))).toVector
+    columns.iterator.filter(row => row.cells.lift(ordinal).exists(compare.matches)).toVector
 }

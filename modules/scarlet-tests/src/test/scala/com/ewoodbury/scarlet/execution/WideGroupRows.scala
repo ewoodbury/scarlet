@@ -5,8 +5,8 @@ import scala.collection.mutable
 import com.ewoodbury.scarlet.core.*
 
 /**
- * In-memory group of wide rows. This is the row fold for
- * [[com.ewoodbury.scarlet.columnar.WideGroup]].
+ * Test oracle for a wide group. Kernel shapes use this independent row fold; other legal shapes
+ * use [[GroupList]], matching production.
  *
  * A null key is dropped. A null measure increments count and is skipped by sum, min, and max. A
  * key whose measures are all null still emits a row. A string measure emits count, min, and max,
@@ -15,13 +15,20 @@ import com.ewoodbury.scarlet.core.*
  * size of that key's set after those values. Int sums widen to long. Long sums wrap. The plan is
  * not `GroupByKey`, and this fold does not build a list of values.
  */
+@SuppressWarnings(
+  Array(
+    "org.wartremover.warts.MutableDataStructures",
+    "org.wartremover.warts.SeqApply",
+    "org.wartremover.warts.Var",
+  ),
+)
 private[execution] object WideGroupRows:
 
   def partitions(group: Plan.WideGroupOp): Seq[Partition[WideRow]] =
     val (fields, rows) = materialize(group.source)
     foldRows(rows, fields, group.keys, group.measures)
 
-  /** Fold already-produced rows. Used as the oracle and as the miss-path fallback. */
+  /** Fold already-produced rows. Used as the test oracle. */
   private[execution] def foldRows(
       rows: Vector[WideRow],
       fields: Vector[ColumnField],
@@ -340,11 +347,11 @@ private[execution] object WideGroupRows:
       case other =>
         throw new IllegalArgumentException(s"measure $other does not aggregate")
     val extra = second match
-      case None => Vector.empty
+      case None => Vector.empty[Cell]
       case Some(_) if !acc.secondSeen => Vector(Cell.Null)
       case Some(_) => Vector(Cell.Utf8(acc.secondText))
     val added = sum2 match
-      case None => Vector.empty
+      case None => Vector.empty[Cell]
       case Some(_) => Vector(Cell.Int64(acc.extraSum))
     primary ++ extra ++ added
 

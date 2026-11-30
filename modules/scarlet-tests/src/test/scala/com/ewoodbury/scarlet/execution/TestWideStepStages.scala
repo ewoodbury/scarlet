@@ -105,7 +105,7 @@ class TestWideStepStages extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     val planned = sharedLeft
       .hashJoinColumns(sharedRight, 0, 0)
       .filterColumn(0, ColumnCompare(CompareOp.Ge, ColumnLiteral.Int32(0)))
-    StageBuilderWide.stageable(planned.plan) shouldBe false
+    StageBuilderWide.stageable(planned.plan) shouldBe true
     val oracle = WideStepRows.filter(filterOp(planned))
     bothPaths(planned, oracle)
     fieldNames(onStages(planned).parts) shouldBe Vector("k", "v", "v")
@@ -114,10 +114,37 @@ class TestWideStepStages extends AnyFlatSpec with Matchers with BeforeAndAfterEa
   "a left (id, v, v_2) joined to (id, v)" should "keep the original names under a project" in {
     val planned =
       collidingLeft.hashJoinColumns(collidingRight, 0, 0).projectColumns(Vector((0, "id"), (1, "v")))
-    StageBuilderWide.stageable(planned.plan) shouldBe false
+    StageBuilderWide.stageable(planned.plan) shouldBe true
     val oracle = WideProjectRows.over(projectOp(planned).source, projectOp(planned).spec)
     bothPaths(planned, oracle)
     fieldNames(onStages(planned).parts) shouldBe Vector("id", "v")
+  }
+
+  it should "keep the original names under a filter and match the oracle checksum when columnar is off" in {
+    val planned = collidingLeft
+      .hashJoinColumns(collidingRight, 0, 0)
+      .filterColumn(1, ColumnCompare(CompareOp.Ge, ColumnLiteral.Int32(0)))
+    StageBuilderWide.stageable(planned.plan) shouldBe true
+    checksumOff(planned, WideStepRows.filter(filterOp(planned)))
+    fieldNames(onStages(planned).parts) shouldBe Vector("id", "v", "v_2", "v")
+  }
+
+  it should "keep the original names under a compute and match the oracle checksum when columnar is off" in {
+    val planned =
+      collidingLeft.hashJoinColumns(collidingRight, 0, 0).compute(ColumnExpr.Add(0, 1), "s")
+    checksumOff(planned, WideStepRows.compute(computeOp(planned)))
+    fieldNames(onStages(planned).parts) shouldBe Vector("id", "v", "v_2", "v", "s")
+  }
+
+  "a group of a colliding-name join" should "match the oracle checksum when columnar is off" in {
+    val planned = collidingLeft.hashJoinColumns(collidingRight, 0, 0).groupColumns(0, 1)
+    checksumOff(planned, WideGroupRows.partitions(groupOp(planned)))
+  }
+
+  "a sort of a colliding-name join" should "match the oracle checksum when columnar is off" in {
+    val planned =
+      collidingLeft.hashJoinColumns(collidingRight, 0, 0).sortColumn(0, descending = false)
+    checksumOff(planned, WideOrderRows.sort(sortOp(planned)), ordered = true)
   }
 
   "a group of a filter above a broadcast join" should "match the oracle checksum when columnar is off" in {

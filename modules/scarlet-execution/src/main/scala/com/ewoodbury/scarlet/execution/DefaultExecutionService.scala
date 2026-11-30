@@ -136,9 +136,9 @@ class DefaultExecutionService extends ExecutionService {
     }
 
   /**
-   * Columnar wide join when it lowers. Otherwise the Option B hash-shuffle stage, or the in-memory
-   * oracle when the tree is not yet stageable. `Plan` is invariant, so the row partitions are cast
-   * back to the caller's element type. [[Plan.WideJoinOp]] is always `Plan[WideRow]`.
+   * Columnar wide join when it lowers. Otherwise the Option B hash-shuffle stage. `Plan` is
+   * invariant, so the row partitions are cast back to the caller's element type.
+   * [[Plan.WideJoinOp]] is always `Plan[WideRow]`.
    */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def wideJoinPartitions[A](
@@ -162,10 +162,9 @@ class DefaultExecutionService extends ExecutionService {
     }
 
   /**
-   * Columnar wide group when it lowers. Otherwise the Option B hash-shuffle stage, or the
-   * in-memory oracle when the tree is not yet stageable. `Plan` is invariant, so the row
-   * partitions are cast back to the caller's element type. [[Plan.WideGroupOp]] is always
-   * `Plan[WideRow]`.
+   * Columnar wide group when it lowers. Otherwise the Option B hash-shuffle stage. `Plan` is
+   * invariant, so the row partitions are cast back to the caller's element type.
+   * [[Plan.WideGroupOp]] is always `Plan[WideRow]`.
    */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def wideGroupPartitions[A](

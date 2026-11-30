@@ -211,11 +211,7 @@ private[execution] object StageBuilderWide:
     StageBuilder.addDependency(dependencies, stageId, sourceStageId)
     (stageId, Some(plan))
 
-  /**
-   * True when every operator under `plan` already has a StageBuilder arm. A join whose output
-   * names are not unique stays off the DAG so the miss path can keep the row schema, matching
-   * main, instead of packing [[com.ewoodbury.scarlet.core.WideColumns]].
-   */
+  /** True when every operator under `plan` already has a StageBuilder arm. */
   def stageable(plan: Plan[_]): Boolean =
     plan match
       case _: Plan.Source[_] => true
@@ -225,21 +221,6 @@ private[execution] object StageBuilderWide:
       case Plan.WideSortOp(source, _) => stageable(source)
       case Plan.WideLimitOp(source, _, _) => stageable(source)
       case Plan.WideGroupOp(source, _, _) => stageable(source)
-      case Plan.WideJoinOp(left, right, _, rightKey, _) =>
-        stageable(left) && stageable(right) && uniqueJoinNames(left, right, rightKey)
-      case Plan.WideLeftJoinOp(left, right, _, rightKey, _) =>
-        stageable(left) && stageable(right) && uniqueJoinNames(left, right, rightKey)
+      case Plan.WideJoinOp(left, right, _, _, _) => stageable(left) && stageable(right)
+      case Plan.WideLeftJoinOp(left, right, _, _, _) => stageable(left) && stageable(right)
       case _ => false
-
-  private def uniqueJoinNames(
-      left: Plan[com.ewoodbury.scarlet.core.WideRow],
-      right: Plan[com.ewoodbury.scarlet.core.WideRow],
-      rightKey: Int,
-  ): Boolean =
-    (WideFields.known(left), WideFields.known(right)) match
-      case (Some(leftFields), Some(rightFields)) =>
-        val names = leftFields.map(_.name) ++ rightFields.zipWithIndex.collect {
-          case (field, ordinal) if ordinal != rightKey => field.name
-        }
-        names.size == names.distinct.size
-      case _ => true
