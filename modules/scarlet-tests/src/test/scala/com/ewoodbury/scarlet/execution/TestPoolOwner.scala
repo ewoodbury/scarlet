@@ -13,7 +13,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.MorselScheduler
-import com.ewoodbury.scarlet.core.{Partition, RetryPolicy, ScarletConf}
+import com.ewoodbury.scarlet.core.{MorselPoolClosed, Partition, RetryPolicy, ScarletConf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.api.RunnableTask
 import com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler
@@ -227,7 +227,7 @@ class TestPoolOwner extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     failed.isDefined shouldBe true
     val thrown = failed.get
     thrown.getMessage shouldBe "morsel pool closed"
-    thrown.getClass shouldBe classOf[java.util.concurrent.RejectedExecutionException]
+    thrown.getClass shouldBe classOf[MorselPoolClosed]
   }
 
   it should "leave the process-default row scheduler running after close of a copy" in {

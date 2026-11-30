@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.columnar
 
+import com.ewoodbury.scarlet.core.NonRetryable
+
 /**
  * A shape the columnar path declines on purpose, so the caller can use the row path.
  *
@@ -10,7 +12,9 @@ package com.ewoodbury.scarlet.columnar
  * this decline, and the action fails.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Null"))
-final class ColumnarFallback(message: String) extends RuntimeException(message, null, false, false)
+final class ColumnarFallback(message: String)
+    extends RuntimeException(message, null, false, false)
+    with NonRetryable
 
 /**
  * A closed-kernel operator will not run this input in memory.
@@ -25,3 +29,4 @@ final class ClosedKernelRefusal(val rows: Long, val bytes: Long, val budget: Lon
     extends RuntimeException(
       s"$rows input rows ($bytes bytes) exceed the $budget byte budget",
     )
+    with NonRetryable

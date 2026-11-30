@@ -68,10 +68,9 @@ object JobId:
  * [[JobScope]] to [[jobId]] and then releases that job's shuffle, broadcast, and leftover spill,
  * including when the action fails. Writes on row or morsel workers inherit the same job id through
  * [[com.ewoodbury.scarlet.core.WorkerLocals]]. An untagged write (no active job) still lives until
- * an explicit `clear()`. This type does not classify retries. Seams for later PRs:
- *
- *   - P1.5: [[retryPolicy]] is the policy built from [[conf]] and is not consulted here.
- *     [[RetryPolicy]] still retries every exception when `retryableExceptions` is empty.
+ * an explicit `clear()`. Row-scheduler submissions made through this context use [[retryPolicy]],
+ * which retries only transient failures. Permanent failures (cancellation, a closed morsel pool, a
+ * columnar decline or closed-kernel refusal, and a user [[ClassCastException]]) are never retried.
  *
  * Memory budget fields already live on [[ScarletConf]] (`broadcastBuildBudgetBytes`,
  * `spillBudgetBytes`); there is no separate budget object.
@@ -104,7 +103,7 @@ final class QueryContext private (
    */
   def metrics: MetricsSink = ColumnMetrics.sink
 
-  /** Policy from the current [[conf]]. Not used to classify retries in this PR. */
+  /** Policy from the current [[conf]]. Used for row-scheduler submissions from this context. */
   def retryPolicy: RetryPolicy = conf.retryPolicy
 
   /**

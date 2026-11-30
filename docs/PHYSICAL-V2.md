@@ -62,9 +62,9 @@ morsel executor. The runtime owns both the row pool and the morsel pool but keep
 separate, because a row task waiting on morsel work in the same fixed pool can deadlock.
 Broadcast build budgets, `JoinCost`, `LoweringTrace`'s own flag, and sort rank-split
 helpers still read `ScarletConf.get`. Job-scoped shuffle, broadcast, and spill cleanup
-runs at the end of each public action. Retry classification is unchanged and follows in
-P1.5. A later pass should stop the remaining kernels from reading the globals once the
-context is threaded all the way through.
+runs at the end of each public action. Row-scheduler retries use the context's retry
+policy and retry only transient failures. A later pass should stop the remaining kernels
+from reading the globals once the context is threaded all the way through.
 
 **Decline.** Lowering returns `Accepted` or `Declined(reason)`. A user
 `ClassCastException` is not a fallback signal. `ClosedKernelRefusal` stays a fatal action

@@ -1,5 +1,8 @@
 package com.ewoodbury.scarlet.execution
 
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
+
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -8,7 +11,7 @@ import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink}
 import com.ewoodbury.scarlet.core.{Partition, PartitionId, Plan, ScarletConf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
-import com.ewoodbury.scarlet.runtime.api.ShuffleService
+import com.ewoodbury.scarlet.runtime.api.{RunnableTask, ShuffleService}
 import com.ewoodbury.scarlet.runtime.local.LocalBroadcastService
 
 /**
@@ -197,3 +200,48 @@ class TestQueryContext extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     }.toSet
     widths should have size 1
     widths.headOption.getOrElse(fail("expected a distinct shuffle width"))
+
+  it should "submit row tasks with the context retry policy" in {
+    val attempts = new AtomicInteger(0)
+    def failingTask: RunnableTask[Int, Int] =
+      new RunnableTask[Int, Int]:
+        def run(): Partition[Int] =
+          val _ = attempts.incrementAndGet()
+          throw new IOException("row-retry")
+
+    val runtime = ScarletRuntime.get
+    val zero = QueryContext.of(
+      ScarletConf.get.copy(maxTaskRetries = 0, baseRetryDelayMs = 1L, maxRetryDelayMs = 2L),
+      runtime,
+    )
+    intercept[IOException] {
+      zero.scheduler.submitWithRetry(Seq(failingTask), zero.retryPolicy)
+    }
+    attempts.get() shouldBe 1
+
+    attempts.set(0)
+    val two = QueryContext.of(
+      ScarletConf.get.copy(maxTaskRetries = 2, baseRetryDelayMs = 1L, maxRetryDelayMs = 2L),
+      runtime,
+    )
+    intercept[IOException] {
+      two.scheduler.submitWithRetry(Seq(failingTask), two.retryPolicy)
+    }
+    attempts.get() shouldBe 3
+  }
+
+  it should "not retry a ClassCastException from a row task" in {
+    val attempts = new AtomicInteger(0)
+    val query = QueryContext.of(
+      ScarletConf.get.copy(maxTaskRetries = 3, baseRetryDelayMs = 1L, maxRetryDelayMs = 2L),
+      ScarletRuntime.get,
+    )
+    val task = new RunnableTask[Int, Int]:
+      def run(): Partition[Int] =
+        val _ = attempts.incrementAndGet()
+        throw new ClassCastException("user")
+    intercept[ClassCastException] {
+      query.scheduler.submitWithRetry(Seq(task), query.retryPolicy)
+    }
+    attempts.get() shouldBe 1
+  }

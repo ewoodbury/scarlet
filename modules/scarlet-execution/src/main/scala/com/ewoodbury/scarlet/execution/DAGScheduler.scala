@@ -18,11 +18,9 @@ final class DAGScheduler(query: QueryContext) extends StrictLogging {
   ) =
     this(QueryContext.fromComponents(shuffle, scheduler, partitioner))
 
-  private val shuffle = query.shuffle
-  private val scheduler = query.scheduler
   private val joinExecutor = new JoinExecutor(query)
   private val shuffleHandler = new ShuffleHandler(query)
-  private val stageExecutor = new StageExecutor(shuffle, scheduler, joinExecutor)
+  private val stageExecutor = new StageExecutor(query, joinExecutor)
   private val executionPlanner = new ExecutionPlanner(stageExecutor, shuffleHandler)
 
   /**

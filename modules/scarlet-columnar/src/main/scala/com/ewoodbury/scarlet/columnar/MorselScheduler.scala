@@ -5,7 +5,7 @@ import java.util.concurrent.atomic.{AtomicInteger, AtomicReference}
 
 import scala.annotation.tailrec
 
-import com.ewoodbury.scarlet.core.{MorselExecutor, MorselExecutors, WorkerLocals}
+import com.ewoodbury.scarlet.core.{MorselExecutor, MorselExecutors, MorselPoolClosed, WorkerLocals}
 
 /**
  * Runs morsels on an owned [[ForkJoinPool]]. Each parallel dispatch queues one index per morsel,
@@ -118,9 +118,9 @@ final class MorselScheduler(
 
   /**
    * Stops the pool and waits up to `timeout`. After that, live dispatches are failed with
-   * [[RejectedExecutionException]] and their latches are counted down so a blocked [[map]] returns
-   * instead of hanging. A call from a worker of this pool shuts the pool down and returns without
-   * waiting for itself.
+   * [[com.ewoodbury.scarlet.core.MorselPoolClosed]] and their latches are counted down so a
+   * blocked [[map]] returns instead of hanging. A call from a worker of this pool shuts the pool
+   * down and returns without waiting for itself.
    */
   private[scarlet] def shutdown(timeout: Long, unit: TimeUnit): Unit =
     if MorselScheduler.onInstance.get() eq this then pool.shutdown()
@@ -215,7 +215,7 @@ final class MorselScheduler(
         }.toVector
 
   private def abortLive(): Unit =
-    val closed = new RejectedExecutionException("morsel pool closed")
+    val closed = new MorselPoolClosed
     live.forEach { dispatch =>
       dispatch.failure.set(Some(closed))
       (0 until dispatch.slots).foreach(_ => dispatch.done.countDown())
