@@ -9,7 +9,13 @@ import com.ewoodbury.scarlet.core.*
  * every other legal shape, including a decimal measure, uses the [[WideGroupRows]] oracle without
  * re-executing the child. The result is one [[WideColumns]] partition.
  */
-@SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.AsInstanceOf"))
+@SuppressWarnings(
+  Array(
+    "org.wartremover.warts.Any",
+    "org.wartremover.warts.AsInstanceOf",
+    "org.wartremover.warts.Var",
+  ),
+)
 private[execution] object WideGroupStages:
 
   def group(
@@ -20,37 +26,39 @@ private[execution] object WideGroupStages:
     val gathered = gather(inputs, schema)
     emit(gathered.rows, gathered.fields, op.keys, op.measures)
 
-  /** Per-partition fold of already-hashed `(key, WideRow)` slices, then one partition. */
+  /**
+   * Fold hash-shuffled `(key, (index, row))` slices. Rows are put back in first-seen order so a
+   * later sort's input-index tie matches the hit path.
+   */
   def groupShuffled(
       op: WideColumnGroupOp,
       inputs: Seq[Partition[_]],
       schema: Vector[ColumnField] = Vector.empty,
   ): Seq[Partition[WideRow]] =
+    val numbered = inputs.iterator.flatMap(part => numberedRows(part)).toVector.sortBy(_._1)
+    val rows = numbered.map(_._2)
     val fields =
       if op.fields.nonEmpty then op.fields
       else if schema.nonEmpty then schema
-      else
-        inputs.iterator
-          .flatMap(part => rowsOfKeyed(part))
-          .nextOption
-          .map(_.fields)
-          .getOrElse(Vector.empty[ColumnField])
-    val parts = inputs.iterator
-      .map(part => emit(rowsOfKeyed(part).toVector, fields, op.keys, op.measures))
-      .toVector
-    concat(parts, fields, op.keys, op.measures)
+      else rows.headOption.map(_.fields).getOrElse(Vector.empty[ColumnField])
+    emit(rows, fields, op.keys, op.measures)
 
   /**
-   * Map child partitions to `(key, row)` pairs for a job-scoped keyed shuffle write. A null in any
-   * group key is dropped, matching [[WideGroup]].
+   * Map child partitions to `(key, (index, row))` pairs for a job-scoped keyed shuffle write. A
+   * null in any group key is dropped, matching [[WideGroup]]. An empty key list is one group.
    */
   def toKeyed(
       inputs: Seq[Partition[_]],
       keys: Vector[Int],
-  ): Seq[Partition[(Any, WideRow)]] =
+  ): Seq[Partition[(Any, Any)]] =
+    var at = 0
     inputs.map { part =>
       val pairs = rowsOf(part.data).flatMap { row =>
-        keyOf(row, keys).map(key => (key, row))
+        keyOf(row, keys).map { key =>
+          val pair: (Any, Any) = (key, (at, row))
+          at += 1
+          pair
+        }
       }.toVector
       Partition(pairs)
     }
@@ -100,7 +108,7 @@ private[execution] object WideGroupStages:
       measures: Vector[Measure],
   ): Seq[Partition[WideRow]] =
     val out = GroupShape.output(fields, keys, measures).getOrElse(Vector.empty[ColumnField])
-    if rows.isEmpty then empty(out)
+    if rows.isEmpty && keys.nonEmpty then empty(out)
     else
       kernelGroup(rows, fields, keys, measures)
         .getOrElse(columnsOf(WideGroupRows.foldRows(rows, fields, keys, measures), out))
@@ -112,7 +120,8 @@ private[execution] object WideGroupStages:
       measures: Vector[Measure],
   ): Option[Seq[Partition[WideRow]]] =
     GroupShape.kernel(fields, keys, measures).map { shape =>
-      WideAggregateGate(fields, shape)
+      com.ewoodbury.scarlet.core.WideAggregate
+        .checkSum(fields, shape.key, shape.measure, shape.key2, shape.sum2)
       val (out, batch) = WideGroup.aggregate(
         Seq(WideBatch.encode(WideStepRows.toColumns(rows, fields))),
         fields,
@@ -125,25 +134,6 @@ private[execution] object WideGroupStages:
       )
       Seq(Partition(WideStepRows.toColumns(WideBatch.decode(batch, out), out)))
     }
-
-  private def concat(
-      parts: Vector[Seq[Partition[WideRow]]],
-      fields: Vector[ColumnField],
-      keys: Vector[Int],
-      measures: Vector[Measure],
-  ): Seq[Partition[WideRow]] =
-    val out = GroupShape.output(fields, keys, measures).getOrElse(Vector.empty[ColumnField])
-    val rows = parts.iterator.flatMap(_.iterator).flatMap(part => rowsOf(part.data)).toVector
-    if rows.isEmpty then empty(out)
-    else
-      Seq(
-        Partition(
-          WideStepRows.toColumns(
-            rows,
-            if out.nonEmpty then out else rows.headOption.map(_.fields).getOrElse(fields),
-          ),
-        ),
-      )
 
   private def columnsOf(
       parts: Seq[Partition[WideRow]],
@@ -162,17 +152,19 @@ private[execution] object WideGroupStages:
     else Seq(Partition(WideStepRows.toColumns(Vector.empty, fields)))
 
   private def keyOf(row: WideRow, keys: Vector[Int]): Option[Any] =
-    val cells = keys.map { ordinal =>
-      row.cells.lift(ordinal) match
-        case Some(Cell.Null) | None => None
-        case Some(cell) => Some(cellValue(cell))
-    }
-    if cells.exists(_.isEmpty) then None
+    if keys.isEmpty then Some(())
     else
-      val values = cells.collect { case Some(value) => value }
-      values match
-        case Vector(single) => Some(single)
-        case many => Some(many)
+      val cells = keys.map { ordinal =>
+        row.cells.lift(ordinal) match
+          case Some(Cell.Null) | None => None
+          case Some(cell) => Some(cellValue(cell))
+      }
+      if cells.exists(_.isEmpty) then None
+      else
+        val values = cells.collect { case Some(value) => value }
+        values match
+          case Vector(single) => Some(single)
+          case many => Some(many)
 
   private def cellValue(cell: Cell): Any = cell match
     case Cell.Int32(value) => value
@@ -180,13 +172,15 @@ private[execution] object WideGroupStages:
     case Cell.Utf8(value) => value
     case other => other
 
-  private def rowsOfKeyed(part: Partition[_]): Iterator[WideRow] =
+  private def numberedRows(part: Partition[_]): Iterator[(Int, WideRow)] =
     part.data match
-      case columns: WideColumns => columns.iterator
+      case columns: WideColumns => columns.iterator.zipWithIndex.map(_.swap)
       case other =>
         other.iterator.flatMap {
-          case (_, row: WideRow) => Some(row)
-          case row: WideRow => Some(row)
+          case (_, (index: Int, row: WideRow)) => Some((index, row))
+          case (index: Int, row: WideRow) => Some((index, row))
+          case (_, row: WideRow) => Some((0, row))
+          case row: WideRow => Some((0, row))
           case _ => None
         }
 
@@ -195,11 +189,3 @@ private[execution] object WideGroupStages:
       case row: WideRow => Some(row)
       case _ => None
     }
-
-  /** checkSum only when the kernel shape already matched; it refuses illegal second sums. */
-  private def WideAggregateGate(
-      fields: Vector[ColumnField],
-      shape: GroupShape.Classic,
-  ): Unit =
-    com.ewoodbury.scarlet.core.WideAggregate
-      .checkSum(fields, shape.key, shape.measure, shape.key2, shape.sum2)

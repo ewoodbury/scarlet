@@ -77,8 +77,7 @@ final class ShuffleHandler(query: QueryContext) extends StrictLogging:
       results: Seq[Partition[_]],
       op: WideColumnGroupOp,
   ): ShuffleId =
-    val keyed = WideGroupStages.toKeyed(results, op.keys)
-    writeKeyed(stageInfo, keyed.asInstanceOf[Seq[Partition[(Any, Any)]]], op.meta.numPartitions)
+    writeKeyed(stageInfo, WideGroupStages.toKeyed(results, op.keys), op.meta.numPartitions)
 
   @SuppressWarnings(
     Array(

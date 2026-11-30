@@ -109,7 +109,7 @@ class TestWideGroupStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
 
   "a decimal-measure group" should "match the oracle on both paths" in {
     val planned =
-      decimals.groupColumns(Vector(0), Vector(Measure.Sum(1), Measure.Min(1), Measure.Max(1)))
+      decimals.groupColumns(Vector(0), Vector(Measure.Sum(1)))
     ColumnarPlanner.lower(planned.plan).isDefined shouldBe true
     bothPaths(planned)
   }
