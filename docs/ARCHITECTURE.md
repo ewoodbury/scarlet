@@ -415,8 +415,9 @@ with `set`. `get` still prefers a thread-local override that nothing currently i
 
 ## Failure handling
 
-Tasks retry per `ScarletConf` (`maxTaskRetries`, exponential backoff) inside
-`TaskExecutionWrapper`; permanent failure propagates to the caller. Lineage-based recovery was
+Tasks retry transient failures only (see `RetryPolicy`) per `ScarletConf`
+(`maxTaskRetries`, exponential backoff) inside `TaskExecutionWrapper`;
+permanent failure propagates to the caller. Lineage-based recovery was
 removed: it could not safely reconstruct arbitrary user functions. Retry is honest and tested
 (`TestLocalTaskSchedulerRetry`).
 

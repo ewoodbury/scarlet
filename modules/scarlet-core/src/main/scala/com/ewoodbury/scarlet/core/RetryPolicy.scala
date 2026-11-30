@@ -1,16 +1,19 @@
 package com.ewoodbury.scarlet.core
 
 import java.io.{IOException, UncheckedIOException}
-import java.util.concurrent.{CancellationException, RejectedExecutionException, TimeoutException}
+import java.nio.channels.ClosedChannelException
+import java.nio.file.FileSystemException
+import java.util.concurrent.{CancellationException, TimeoutException}
+import java.util.{Collections, IdentityHashMap}
 
-import scala.annotation.tailrec
 import scala.concurrent.duration.{Duration, FiniteDuration}
 
 /**
  * Defines policies for retrying failed operations with exponential backoff and configurable
  * retryable exceptions. Only transient failures are retried. Permanent failures (cancellation, a
- * closed morsel pool, a columnar decline or closed-kernel refusal, a user [[ClassCastException]],
- * and interrupts) are never retried, even when listed in `retryableExceptions`.
+ * closed morsel pool, a [[NonRetryable]] failure such as a columnar decline or closed-kernel
+ * refusal, a user [[ClassCastException]], a closed or inaccessible file or channel, and
+ * interrupts) are never retried, even when listed in `retryableExceptions`.
  */
 sealed trait RetryPolicy {
 
@@ -27,17 +30,6 @@ sealed trait RetryPolicy {
 }
 
 object RetryPolicy {
-
-  /**
-   * Class names of control exceptions defined outside this module. Named here so core does not
-   * depend on the columnar types.
-   */
-  private val PermanentClassNames: Set[String] = Set(
-    "com.ewoodbury.scarlet.columnar.ColumnarFallback",
-    "com.ewoodbury.scarlet.columnar.ClosedKernelRefusal",
-  )
-
-  private val ClosedPoolMessage: String = "morsel pool closed"
 
   /**
    * Implements exponential backoff retry policy with configurable retryable exceptions.
@@ -118,12 +110,15 @@ object RetryPolicy {
 
   private def permanentRoot(exception: Throwable): Boolean =
     exception match
+      case _: NonRetryable => true
       case _: InterruptedException => true
       case _: CancellationException => true
       case _: ClassCastException => true
-      case rejected: RejectedExecutionException =>
-        Option(rejected.getMessage).exists(_.contains(ClosedPoolMessage))
-      case other => PermanentClassNames.contains(other.getClass.getName)
+      // ClosedChannelException covers AsynchronousCloseException; FileSystemException
+      // covers NoSuchFileException, AccessDeniedException, and disk-full failures.
+      case _: ClosedChannelException => true
+      case _: FileSystemException => true
+      case _ => false
 
   private def transientRoot(exception: Throwable): Boolean =
     exception match
@@ -132,6 +127,8 @@ object RetryPolicy {
       case _: IOException => true
       case _ => false
 
+  private val MaxChainDepth: Int = 64
+
   @SuppressWarnings(
     Array(
       "org.wartremover.warts.Null",
@@ -139,13 +136,12 @@ object RetryPolicy {
     ),
   )
   private def existsInChain(exception: Throwable)(pred: Throwable => Boolean): Boolean =
-    @tailrec
-    def loop(current: Throwable, seen: Set[Int]): Boolean =
-      if current == null then false
+    val seen = Collections.newSetFromMap(new IdentityHashMap[Throwable, java.lang.Boolean]())
+    def loop(current: Throwable, depth: Int): Boolean =
+      if current == null || depth > MaxChainDepth || !seen.add(current) then false
+      else if pred(current) then true
       else
-        val id = System.identityHashCode(current)
-        if seen.contains(id) then false
-        else if pred(current) then true
-        else loop(current.getCause, seen + id)
-    loop(exception, Set.empty)
+        current.getSuppressed.exists(suppressed => loop(suppressed, depth + 1)) ||
+        loop(current.getCause, depth + 1)
+    loop(exception, 0)
 }

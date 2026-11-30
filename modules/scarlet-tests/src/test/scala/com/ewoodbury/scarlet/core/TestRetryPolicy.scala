@@ -1,6 +1,8 @@
 package com.ewoodbury.scarlet.core
 
 import java.io.{IOException, UncheckedIOException}
+import java.nio.channels.{AsynchronousCloseException, ClosedChannelException}
+import java.nio.file.{AccessDeniedException, FileSystemException, NoSuchFileException}
 import java.util.concurrent.{CancellationException, RejectedExecutionException, TimeoutException}
 
 import scala.concurrent.duration.*
@@ -106,11 +108,35 @@ class TestRetryPolicy extends AnyFlatSpec with Matchers {
     policy.shouldRetry(1, new CancellationException("cancelled")) shouldBe false
     policy.shouldRetry(1, new InterruptedException("interrupted")) shouldBe false
     policy.shouldRetry(1, new ClassCastException("user")) shouldBe false
-    policy.shouldRetry(1, new RejectedExecutionException("morsel pool closed")) shouldBe false
+    policy.shouldRetry(1, new MorselPoolClosed) shouldBe false
     policy.shouldRetry(1, new ColumnarFallback("decline")) shouldBe false
     policy.shouldRetry(1, new ClosedKernelRefusal(1L, 2L, 1L)) shouldBe false
     policy.shouldRetry(1, new RuntimeException(new ColumnarFallback("wrapped"))) shouldBe false
     policy.shouldRetry(1, new RejectedExecutionException("queue full")) shouldBe true
+  }
+
+  it should "treat closed and inaccessible files and channels as permanent" in {
+    val policy = RetryPolicy.ExponentialBackoff(
+      maxRetries = 3,
+      baseDelay = 1.second,
+      maxDelay = 10.seconds,
+      retryableExceptions = Set(classOf[IOException]),
+    )
+
+    policy.shouldRetry(1, new ClosedChannelException) shouldBe false
+    policy.shouldRetry(1, new AsynchronousCloseException) shouldBe false
+    policy.shouldRetry(1, new NoSuchFileException("missing")) shouldBe false
+    policy.shouldRetry(1, new AccessDeniedException("denied")) shouldBe false
+    policy.shouldRetry(1, new FileSystemException("no space left on device")) shouldBe false
+    policy.shouldRetry(1, new IOException("connection reset")) shouldBe true
+  }
+
+  it should "treat a NonRetryable in a cause or suppressed chain as permanent" in {
+    val policy = RetryPolicy.ExponentialBackoff(3, 1.second, 10.seconds)
+    val wrapped = new IOException("wrapper")
+    wrapped.addSuppressed(new MorselPoolClosed)
+    policy.shouldRetry(1, wrapped) shouldBe false
+    policy.shouldRetry(1, new IOException(new ColumnarFallback("decline"))) shouldBe false
   }
 
   it should "handle inheritance correctly for exception filtering" in {

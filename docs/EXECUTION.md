@@ -128,9 +128,11 @@ required close). `ScarletConf` and `ScarletRuntime` are process-global.
 and drop that job's data when the public action finishes, including when it fails. Untagged
 writes (no active job) still live until an explicit `clear()`. `RetryPolicy` retries only
 transient failures (`IOException`, `UncheckedIOException`, `TimeoutException`, or types
-listed in `retryableExceptions`). Permanent failures are never retried: cancellation, a
-`RejectedExecutionException` whose message is `morsel pool closed`, `ColumnarFallback`,
-`ClosedKernelRefusal`, a user `ClassCastException`, and interrupts. These are current
+listed in `retryableExceptions`). Permanent failures are never retried: cancellation, a `MorselPoolClosed` (or any
+`NonRetryable`, including `ColumnarFallback` and `ClosedKernelRefusal`), a user
+`ClassCastException`, a closed or inaccessible file or channel
+(`ClosedChannelException`, `AsynchronousCloseException`, `NoSuchFileException`,
+`AccessDeniedException`, `FileSystemException`), and interrupts. These are current
 facts, not the v2 contract.
 
 ## QueryContext
