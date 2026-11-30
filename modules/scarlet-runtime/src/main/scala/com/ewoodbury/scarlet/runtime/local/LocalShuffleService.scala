@@ -5,7 +5,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 import scala.collection.mutable
 
-import com.ewoodbury.scarlet.core.{Partition, PartitionId, ShuffleId}
+import com.ewoodbury.scarlet.core.{JobScope, Partition, PartitionId, ShuffleId}
 import com.ewoodbury.scarlet.runtime.api.{Partitioner, ShuffleService}
 
 /**
@@ -17,6 +17,7 @@ import com.ewoodbury.scarlet.runtime.api.{Partitioner, ShuffleService}
   Array(
     "org.wartremover.warts.MutableDataStructures",
     "org.wartremover.warts.AsInstanceOf",
+    "org.wartremover.warts.Equals",
   ),
 )
 final class LocalShuffleService extends ShuffleService:
@@ -24,6 +25,7 @@ final class LocalShuffleService extends ShuffleService:
 
   // Global storage shared across all threads to ensure writers/readers see the same data
   private val storage = new ConcurrentHashMap[ShuffleId, ShuffleData[_, _]]()
+  private val owners = new ConcurrentHashMap[ShuffleId, java.lang.Long]()
   private val nextShuffleId = new AtomicInteger(0)
 
   /** Partitions keyed data; a null key is routed by the partitioner rather than rejected here. */
@@ -48,6 +50,9 @@ final class LocalShuffleService extends ShuffleService:
   def write[K, V](shuffleData: ShuffleData[K, V]): ShuffleId =
     val id = ShuffleId(nextShuffleId.getAndIncrement())
     storage.put(id, shuffleData)
+    JobScope.current.foreach { job =>
+      val _ = owners.put(id, java.lang.Long.valueOf(job))
+    }
     id
 
   def readPartition[K, V](id: ShuffleId, partitionId: PartitionId): Partition[(K, V)] =
@@ -63,7 +68,19 @@ final class LocalShuffleService extends ShuffleService:
       case Some(sd) => sd.partitionedData.size
       case None => throw new IllegalArgumentException(s"Shuffle ID ${id.toInt} not found")
 
-  def clear(): Unit = storage.clear()
+  def clear(): Unit =
+    storage.clear()
+    owners.clear()
+
+  override def releaseJob(jobId: Long): Unit =
+    val stale = new java.util.ArrayList[ShuffleId]()
+    owners.forEach { (id, job) =>
+      if job.longValue == jobId then stale.add(id)
+    }
+    stale.forEach { id =>
+      val _ = storage.remove(id)
+      val _ = owners.remove(id)
+    }
 
   /** Shuffle datasets currently stored. A count of a width change leaves this at zero. */
   def storedCount: Int = storage.size()

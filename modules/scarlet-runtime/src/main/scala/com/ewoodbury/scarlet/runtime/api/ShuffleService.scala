@@ -42,3 +42,11 @@ trait ShuffleService:
    * Clear all stored shuffle state (primarily for tests).
    */
   def clear(): Unit
+
+  /**
+   * Drops shuffle datasets written while [[com.ewoodbury.scarlet.core.JobScope]] was bound to
+   * `jobId`. The default is a no-op. Third-party services must override this to drop their
+   * job-scoped data; otherwise the "nothing stored after N jobs" guarantee does not hold for that
+   * implementation. [[com.ewoodbury.scarlet.runtime.local.LocalShuffleService]] overrides it.
+   */
+  def releaseJob(jobId: Long): Unit = ()

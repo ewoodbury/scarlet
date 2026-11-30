@@ -2,8 +2,8 @@ package com.ewoodbury.scarlet.execution
 
 import java.util.concurrent.atomic.AtomicLong
 
-import com.ewoodbury.scarlet.columnar.{ColumnMetrics, MetricsSink}
-import com.ewoodbury.scarlet.core.{MorselExecutor, RetryPolicy, ScarletConf}
+import com.ewoodbury.scarlet.columnar.{ColumnMetrics, MetricsSink, SpillStore}
+import com.ewoodbury.scarlet.core.{JobScope, MorselExecutor, RetryPolicy, ScarletConf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.api.{
   BroadcastService,
@@ -13,8 +13,8 @@ import com.ewoodbury.scarlet.runtime.api.{
 }
 
 /**
- * Live view of the spill fields on a [[ScarletConf]]. Spill routing is unchanged in this PR; later
- * P1.4 work can key cleanup off the owning [[QueryContext]].
+ * Live view of the spill fields on a [[ScarletConf]]. Spill routing is unchanged; leftover files
+ * from stores opened under this context are released with the job.
  */
 final case class SpillSettings(
     enabled: Boolean,
@@ -37,7 +37,10 @@ object SpillSettings:
       fanIn = conf.spillFanIn,
     )
 
-/** Identifier allocated for one [[QueryContext]]. Not used for cleanup in this PR. */
+/**
+ * Identifier allocated for one [[QueryContext]]. Used to release that job's shuffle, broadcast,
+ * and spill.
+ */
 opaque type JobId = Long
 
 object JobId:
@@ -61,11 +64,12 @@ object JobId:
  * pool can deadlock. [[mapMorsels]] and [[mapMorselsByThread]] dispatch on [[morsels]], not a
  * hidden process-wide pool. During `lower` / `try*`, kernel sites that still call
  * [[com.ewoodbury.scarlet.columnar.MorselScheduler]] object methods are bound to the same
- * executor. This type does not scope shuffle, broadcast, or spill cleanup to the job, and does not
- * classify retries. Seams for later PRs:
+ * executor. Public [[DefaultExecutionService]] methods run under [[QueryContext.run]], which binds
+ * [[JobScope]] to [[jobId]] and then releases that job's shuffle, broadcast, and leftover spill,
+ * including when the action fails. Writes on row or morsel workers inherit the same job id through
+ * [[com.ewoodbury.scarlet.core.WorkerLocals]]. An untagged write (no active job) still lives until
+ * an explicit `clear()`. This type does not classify retries. Seams for later PRs:
  *
- *   - P1.4: [[jobId]] is allocated per context and is not used for cleanup. Shuffle, broadcast,
- *     and spill data still live until an explicit `clear()`.
  *   - P1.5: [[retryPolicy]] is the policy built from [[conf]] and is not consulted here.
  *     [[RetryPolicy]] still retries every exception when `retryableExceptions` is empty.
  *
@@ -116,6 +120,21 @@ final class QueryContext private (
       worker: (Int, M) => A,
   ): Vector[A] =
     runtime.morsels.mapByThread(morsels, parallelism)(worker)
+
+  /**
+   * Drops shuffle, broadcast, and leftover spill tagged with [[jobId]]. Each backplane is released
+   * independently: a failure in one does not skip the others. The first error is rethrown and
+   * later errors are added as suppressed. Safe to call more than once. Does not shut down the
+   * runtime pools.
+   */
+  def release(): Unit =
+    QueryContext.firstFailure(
+      () => shuffle.releaseJob(jobId.toLong),
+      () => broadcast.releaseJob(jobId.toLong),
+      () => SpillStore.releaseJob(jobId.toLong),
+    ) match
+      case Some(failure) => throw failure
+      case None => ()
 
 object QueryContext:
 
@@ -174,3 +193,42 @@ object QueryContext:
       ),
       JobId(jobs.incrementAndGet()),
     )
+
+  /**
+   * Binds [[JobScope]] to `query.jobId` for `body`, then [[QueryContext.release]]s that job.
+   * Release runs on success, on failure, and when the body is cancelled. A release error is added
+   * as a suppressed exception when `body` already failed, and is rethrown only when `body`
+   * succeeded.
+   */
+  def run[A](query: QueryContext)(body: QueryContext => A): A =
+    JobScope.using(query.jobId.toLong) {
+      val outcome: Either[Exception, A] =
+        try Right[Exception, A](body(query))
+        catch case failed: Exception => Left[Exception, A](failed)
+      try query.release()
+      catch
+        case released: Exception =>
+          outcome match
+            case Left(failed) =>
+              failed.addSuppressed(released)
+            case Right(_) =>
+              throw released
+      outcome match
+        case Right(value) => value
+        case Left(failed) => throw failed
+    }
+
+  /** Runs each action; later exceptions are suppressed on the first failure. */
+  private def firstFailure(actions: (() => Unit)*): Option[Exception] =
+    actions.foldLeft(Option.empty[Exception]) { (seen, action) =>
+      try
+        action()
+        seen
+      catch
+        case thrown: Exception =>
+          seen match
+            case Some(first) =>
+              first.addSuppressed(thrown)
+              seen
+            case None => Some(thrown)
+    }
