@@ -204,18 +204,25 @@ private[execution] object StageBuilderParts:
 
     // Keyed shuffles are hash. sortBy is range-ordered.
     // repartition and coalesce only promise a width: the writer hashes the element.
-    val outputPartitioning = meta.kind match {
-      case WideOpKind.GroupByKey | WideOpKind.ReduceByKey | WideOpKind.PartitionBy |
-          WideOpKind.Join | WideOpKind.LeftOuterJoin | WideOpKind.RightOuterJoin |
-          WideOpKind.FullOuterJoin | WideOpKind.CoGroup =>
-        Some(PartitioningInfo.hash(meta.numPartitions))
-      case WideOpKind.SortBy =>
-        Some(PartitioningInfo.rangeSorted(meta.numPartitions))
-      case WideOpKind.Repartition | WideOpKind.Distinct =>
-        // The writer hashes the element. That is not pair-key hash and not round-robin.
-        Some(PartitioningInfo.unknown(meta.numPartitions))
-      case WideOpKind.Coalesce =>
-        Some(PartitioningInfo.unknown(meta.numPartitions))
+    // Wide group and hash-join stages still shuffle into meta.numPartitions (see ShuffleInput),
+    // then gather the reduced output to one partition. Broadcast join already uses unknown(1).
+    val outputPartitioning = wideOp match {
+      case _: WideColumnGroupOp | _: WideColumnJoinOp =>
+        Some(PartitioningInfo.unknown(1))
+      case _ =>
+        meta.kind match {
+          case WideOpKind.GroupByKey | WideOpKind.ReduceByKey | WideOpKind.PartitionBy |
+              WideOpKind.Join | WideOpKind.LeftOuterJoin | WideOpKind.RightOuterJoin |
+              WideOpKind.FullOuterJoin | WideOpKind.CoGroup =>
+            Some(PartitioningInfo.hash(meta.numPartitions))
+          case WideOpKind.SortBy =>
+            Some(PartitioningInfo.rangeSorted(meta.numPartitions))
+          case WideOpKind.Repartition | WideOpKind.Distinct =>
+            // The writer hashes the element. That is not pair-key hash and not round-robin.
+            Some(PartitioningInfo.unknown(meta.numPartitions))
+          case WideOpKind.Coalesce =>
+            Some(PartitioningInfo.unknown(meta.numPartitions))
+        }
     }
 
     putNewBuilder(

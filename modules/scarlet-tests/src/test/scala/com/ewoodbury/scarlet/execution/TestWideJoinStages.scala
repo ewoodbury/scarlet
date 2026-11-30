@@ -52,6 +52,7 @@ class TestWideJoinStages extends AnyFlatSpec with Matchers with WideStageSupport
         meta.joinStrategy shouldBe Some(Plan.JoinStrategy.ShuffleHash)
       case other =>
         fail(s"expected WideColumnJoinOp, found $other")
+    info.outputPartitioning shouldBe Some(PartitioningInfo.unknown(1))
   }
 
   it should "honor a broadcast hint on a wide join" in {
@@ -75,6 +76,7 @@ class TestWideJoinStages extends AnyFlatSpec with Matchers with WideStageSupport
         op.meta.joinStrategy shouldBe Some(Plan.JoinStrategy.Broadcast)
       case other =>
         fail(s"expected WideColumnJoinOp, found $other")
+    info.outputPartitioning shouldBe Some(PartitioningInfo.unknown(1))
   }
 
   it should "accept a wide left join" in {
@@ -88,6 +90,7 @@ class TestWideJoinStages extends AnyFlatSpec with Matchers with WideStageSupport
         op.meta.kind shouldBe WideOpKind.LeftOuterJoin
       case other =>
         fail(s"expected WideColumnJoinOp, found $other")
+    info.outputPartitioning shouldBe Some(PartitioningInfo.unknown(1))
   }
 
   "a wide join miss" should "gather to one partition and match the oracle" in {
