@@ -48,7 +48,7 @@ class TestWideGroupStages extends AnyFlatSpec with Matchers with WideStageSuppor
         meta.numPartitions shouldBe 2
       case other =>
         fail(s"expected WideColumnGroupOp, found $other")
-    info.outputPartitioning.map(_.numPartitions) shouldBe Some(2)
+    info.outputPartitioning shouldBe Some(PartitioningInfo.unknown(1))
   }
 
   it should "accept a wide join as a stageable child of a group" in {
@@ -66,6 +66,24 @@ class TestWideGroupStages extends AnyFlatSpec with Matchers with WideStageSuppor
     }
     staged.cells shouldBe oracle
     staged.partitions shouldBe 1
+  }
+
+  it should "keep unknown(1) on a follow-on operator and repartition by actually shuffling" in {
+    val grouped = numbers.groupColumns(0, 1)
+    val filtered = grouped.filterColumn(0, ColumnCompare(CompareOp.Eq, ColumnLiteral.Int32(1)))
+    val graph = StageBuilder.buildStageGraph(filtered.plan)
+    graph.stages(graph.finalStageId).outputPartitioning shouldBe Some(PartitioningInfo.unknown(1))
+    onStages(filtered).partitions shouldBe 1
+
+    val widened = grouped.repartition(2)
+    val widenedGraph = StageBuilder.buildStageGraph(widened.plan)
+    widenedGraph.stages(widenedGraph.finalStageId).outputPartitioning shouldBe Some(
+      PartitioningInfo.unknown(2),
+    )
+    widenedGraph.stages(widenedGraph.finalStageId).outputPartitioning
+      .map(_.isHashPartitioned(2)) shouldBe Some(false)
+    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    ExecutionService.get.executePartitions(widened.plan).size shouldBe 2
   }
 
   "a string-key wide group miss" should "match the oracle on both paths" in {
