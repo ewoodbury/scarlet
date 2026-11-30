@@ -118,8 +118,12 @@ real data value during the action propagates. This is deferred to v2 (`Decline` 
 
 ## Two pools and process-global state
 
-Columnar morsels run on `MorselScheduler`. Row stage tasks run on `LocalTaskScheduler`.
-They do not share a pool. `ScarletConf` and `ScarletRuntime` are process-global.
+Columnar morsels run on a `MorselExecutor` (the `MorselScheduler` pool). Row stage tasks
+run on `LocalTaskScheduler`. They do not share a pool: a row task may wait on morsel work,
+and putting that wait on the same fixed pool can deadlock when every row worker is already
+blocked. The runtime reached through `QueryContext` owns both pools and can shut them down
+explicitly. Public APIs still use a process-wide compatibility pair (daemon workers, no
+required close). `ScarletConf` and `ScarletRuntime` are process-global.
 `LocalShuffleService` retains shuffle data until an explicit `clear()`. `RetryPolicy`
 retries every exception when `retryableExceptions` is empty. These are current facts, not
 the v2 contract.
@@ -153,12 +157,13 @@ mid-action `ScarletConf.set` is still visible. Runtime components (scheduler, sh
 partitioner, broadcast) are resolved once when the context is created; a later
 `ScarletRuntime.set` or thread-local override is not visible to that action.
 
+`QueryContext.mapMorsels` (and kernel sites that still call `MorselScheduler` during
+`lower` / `try*`) dispatch on the context's morsel executor, not the row scheduler. A
+thread-local `ScarletRuntime` set on the submitting thread is visible on both row and
+morsel workers.
+
 What this does not change:
 
-- P1.3: columnar morsels still run on the process-wide `MorselScheduler` `ForkJoinPool`.
-  Row tasks still run on `LocalTaskScheduler`. `QueryContext.mapMorsels` forwards to that
-  morsel pool; it is not the row scheduler. Kernel call sites are not rewritten in this
-  step.
 - P1.4: the job id is allocated and unused for cleanup. Shuffle, broadcast, and spill data
   still live until an explicit `clear()`. After N jobs, retained shuffle entries can still
   be non-zero. `StageExecutor` does not take a context yet.

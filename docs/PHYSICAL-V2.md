@@ -57,11 +57,14 @@ budget, metrics, and job id. The type now lives in `scarlet-execution`. Entry po
 the public `ExecutionService` methods are unchanged: they use
 `QueryContext.compatibility`, which reads process-global `ScarletConf` live and resolves
 `ScarletRuntime` once at creation. During `lower` / `try*`, `batchSize`, `parallelism`, and
-`shuffleWidth` (and `layoutOf`) read that context. Broadcast build budgets, `JoinCost`,
-`LoweringTrace`'s own flag, and sort rank-split helpers still read `ScarletConf.get`. The
-two pools are not unified, job-scoped cleanup is not implemented, and retry classification
-is unchanged. Those follow in P1.3–P1.5. A later pass should stop the remaining kernels
-from reading the globals once the context is threaded all the way through.
+`shuffleWidth` (and `layoutOf`) read that context, and morsel work runs on the context's
+morsel executor. The runtime owns both the row pool and the morsel pool but keeps them
+separate, because a row task waiting on morsel work in the same fixed pool can deadlock.
+Broadcast build budgets, `JoinCost`, `LoweringTrace`'s own flag, and sort rank-split
+helpers still read `ScarletConf.get`. Job-scoped cleanup is not implemented, and retry
+classification is unchanged. Those follow in P1.4–P1.5. A later pass should stop the
+remaining kernels from reading the globals once the context is threaded all the way
+through.
 
 **Decline.** Lowering returns `Accepted` or `Declined(reason)`. A user
 `ClassCastException` is not a fallback signal. `ClosedKernelRefusal` stays a fatal action

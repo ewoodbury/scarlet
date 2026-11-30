@@ -1,37 +1,40 @@
 package com.ewoodbury.scarlet.columnar
 
+import java.util.concurrent.*
 import java.util.concurrent.atomic.{AtomicInteger, AtomicReference}
-import java.util.concurrent.{
-  ConcurrentHashMap,
-  ConcurrentLinkedDeque,
-  CountDownLatch,
-  ForkJoinPool,
-}
 
 import scala.annotation.tailrec
 
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.{MorselExecutor, MorselExecutors, WorkerLocals}
 
 /**
- * Runs morsels on a process-wide [[ForkJoinPool]]. Each parallel dispatch queues one index per
- * morsel, striped across `min(parallelism, morsels.length)` deques, and submits one pool task per
- * deque. A task takes indexes from its own deque and steals from the tails of the others, so one
- * long morsel does not keep the rest of that deque behind it. The dispatch waits on its own latch.
+ * Runs morsels on an owned [[ForkJoinPool]]. Each parallel dispatch queues one index per morsel,
+ * striped across `min(parallelism, morsels.length)` deques, and submits one pool task per deque. A
+ * task takes indexes from its own deque and steals from the tails of the others, so one long
+ * morsel does not keep the rest of that deque behind it. The dispatch waits on its own latch.
  *
- * The pool is created on the first parallel dispatch, sized to `threadPoolSize`, and then reused.
- * A later change to that setting does not resize it. Production callers pass the same value as
- * `parallelism`. Workers are daemon threads named `scarlet-morsel-$id`. There is no shutdown hook
- * and no `close`. A hook would have nothing to release, and shutting the pool down would reject a
- * dispatch that runs after an action returns. Daemon threads do not keep the JVM alive.
+ * The process-wide [[MorselScheduler]] object methods use a compatibility instance sized once from
+ * `threadPoolSize` at first parallel dispatch, or the executor bound by [[MorselScheduler.using]]
+ * (the query's pool, during `lower` / `try*`). A later change to that setting does not resize an
+ * already created pool. Production callers pass the same value as `parallelism`.
  *
- * Two dispatches may run at once. They share the workers and nothing else: each has its own
- * deques, result slots, failure, and thread ids. A dispatch does not take a process-wide lock.
+ * Owned instances are created with an explicit size and can be shut down. Compatibility workers
+ * are daemon threads named `scarlet-morsel-$id`. An owned instance may use non-daemon workers and
+ * a chosen name prefix so a test can see a leak after [[close]].
  *
- * Re-entrancy: a dispatch whose caller is already a worker of this pool runs inline on that
- * worker, in morsel order. It does not submit, and it does not wait for a free worker. The pool
- * would compensate if that worker blocked inside the pool, but the nested call must not need the
- * pool to be free. [[mapByThread]] reports id 0 for every morsel of that nested dispatch. Those
- * morsels share the outer morsel's thread locals.
+ * Two dispatches may run at once on the same pool. They share the workers and nothing else: each
+ * has its own deques, result slots, failure, and thread ids. A dispatch does not take a
+ * process-wide lock.
+ *
+ * Re-entrancy: a dispatch whose caller is already a worker of *this* pool runs inline on that
+ * worker, in morsel order. It does not submit, and it does not wait for a free worker. Work sent
+ * to a different pool is submitted there and may block the caller; that is why the row
+ * [[com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler]] pool stays separate from this one.
+ * [[mapByThread]] reports id 0 for every morsel of a nested inline dispatch. Those morsels share
+ * the outer morsel's thread locals.
+ *
+ * A thread-local runtime set on the submitting thread is installed on each worker for the body of
+ * that task, then restored.
  *
  * Results line up with `morsels`. A worker failure, including an `Error`, fails the call with that
  * throwable. The first one wins, and the other workers stop taking morsels once it is recorded.
@@ -56,7 +59,41 @@ import com.ewoodbury.scarlet.core.ScarletConf
  * execute a task, so it does not add. The add is one plain store per submitted task, on the
  * caller, and the morsel body does not read it.
  */
-object MorselScheduler:
+@SuppressWarnings(Array("org.wartremover.warts.Equals"))
+final class MorselScheduler(
+    size: Int,
+    daemon: Boolean = true,
+    namePrefix: String = "scarlet-morsel-",
+) extends MorselExecutor:
+
+  require(size > 0, s"thread pool size must be positive, got $size")
+
+  private val nextWorkerId = new AtomicInteger(0)
+
+  private val factory: ForkJoinPool.ForkJoinWorkerThreadFactory =
+    (target: ForkJoinPool) =>
+      Option(ForkJoinPool.defaultForkJoinWorkerThreadFactory.newThread(target)) match
+        case Some(created) =>
+          val workerId = nextWorkerId.getAndIncrement()
+          created.setDaemon(daemon)
+          created.setName(s"$namePrefix$workerId")
+          created
+        case None =>
+          throw new IllegalStateException("fork join pool did not create a worker")
+
+  private val uncaught: Thread.UncaughtExceptionHandler =
+    (thread: Thread, thrown: Throwable) =>
+      Option(thread.getThreadGroup).foreach(_.uncaughtException(thread, thrown))
+
+  private val pool: ForkJoinPool = new ForkJoinPool(size, factory, uncaught, true)
+
+  private final class LiveDispatch(
+      val failure: AtomicReference[Option[Throwable]],
+      val done: CountDownLatch,
+      val slots: Int,
+  )
+
+  private val live = ConcurrentHashMap.newKeySet[LiveDispatch]()
 
   def map[M, A](morsels: Vector[M], parallelism: Int)(
       worker: (Int, M) => A,
@@ -77,51 +114,27 @@ object MorselScheduler:
   ): Vector[A] =
     dispatch(morsels, parallelism, byThread = true, (id, _, morsel) => worker(id, morsel))
 
-  private val nextWorkerId = new AtomicInteger(0)
-
-  private val factory: ForkJoinPool.ForkJoinWorkerThreadFactory =
-    (target: ForkJoinPool) =>
-      Option(ForkJoinPool.defaultForkJoinWorkerThreadFactory.newThread(target)) match
-        case Some(created) =>
-          val workerId = nextWorkerId.getAndIncrement()
-          created.setDaemon(true)
-          created.setName(s"scarlet-morsel-$workerId")
-          created
-        case None =>
-          throw new IllegalStateException("fork join pool did not create a worker")
-
-  /** Backstop for a throwable that escapes a task. Tasks record their own failures first. */
-  private val uncaught: Thread.UncaughtExceptionHandler =
-    (thread: Thread, thrown: Throwable) =>
-      Option(thread.getThreadGroup).foreach(_.uncaughtException(thread, thrown))
+  def shutdown(): Unit = shutdown(30, TimeUnit.SECONDS)
 
   /**
-   * Sized once, from `threadPoolSize` at the first parallel dispatch. `asyncMode` is the FIFO mode
-   * for tasks that are never joined: this pool waits on a latch, and a later dispatch should not
-   * bury an earlier one under a stack.
+   * Stops the pool and waits up to `timeout`. After that, live dispatches are failed with
+   * [[RejectedExecutionException]] and their latches are counted down so a blocked [[map]] returns
+   * instead of hanging. A call from a worker of this pool shuts the pool down and returns without
+   * waiting for itself.
    */
-  private lazy val pool: ForkJoinPool =
-    val size = ScarletConf.get.threadPoolSize
-    require(size > 0, s"thread pool size must be positive, got $size")
-    new ForkJoinPool(size, factory, uncaught, true)
-
-  /** True on a thread that is inside a pool task. Nested dispatch reads this and stays inline. */
-  private val onPool: ThreadLocal[Boolean] = new ThreadLocal[Boolean]:
-    override def initialValue(): Boolean = false
-
-  /**
-   * Submits observed by this thread. Workers do not touch it: `pool.execute` runs on the caller.
-   * One cell, so a note does not allocate.
-   */
-  private val submitNotes = new ThreadLocal[Array[Long]]:
-    override def initialValue(): Array[Long] = new Array[Long](1)
-
-  /** Tasks this thread has passed to [[pool.execute]] since the thread started. */
-  private[scarlet] def submittedOnCaller: Long = submitNotes.get()(0)
-
-  private def noteSubmit(): Unit =
-    val slot = submitNotes.get()
-    slot(0) = slot(0) + 1L
+  private[scarlet] def shutdown(timeout: Long, unit: TimeUnit): Unit =
+    if MorselScheduler.onInstance.get() eq this then pool.shutdown()
+    else
+      pool.shutdown()
+      val finished =
+        try pool.awaitTermination(timeout, unit)
+        catch
+          case _: InterruptedException =>
+            Thread.currentThread.interrupt()
+            false
+      if !finished then
+        val _ = pool.shutdownNow()
+        abortLive()
 
   private def dispatch[M, A](
       morsels: Vector[M],
@@ -131,8 +144,8 @@ object MorselScheduler:
   ): Vector[A] =
     require(parallelism > 0, s"parallelism must be positive, got $parallelism")
     if (morsels.isEmpty) then Vector.empty
-    else if (parallelism <= 1 || morsels.length == 1 || onPool.get()) then
-      onCaller(morsels, byThread, worker)
+    else if (parallelism <= 1 || morsels.length == 1 || (MorselScheduler.onInstance.get() eq this))
+    then onCaller(morsels, byThread, worker)
     else
       val width = math.min(parallelism, morsels.length)
       run(width, morsels, worker)
@@ -159,28 +172,39 @@ object MorselScheduler:
     val failure = new AtomicReference[Option[Throwable]](None)
     val ids = new ConcurrentHashMap[Thread, Integer]
     val done = new CountDownLatch(width)
-    (0 until width).foreach { slot =>
-      val task: Runnable = () =>
-        onPool.set(true)
-        try
-          val id = claim(ids, slot)
-          try drain(slot, id, deques, slots, failure, morsels, worker)
-          catch
-            case thrown: Throwable =>
-              val _ = failure.compareAndSet(None, Some(thrown))
-          finally
-            HashAggregate.releaseSumWorkers()
-            LongHashReduce.releaseOversized()
-            HashCount.releaseWorkers()
-            LongHashCount.releaseWorkers()
-            FoldedCount.releaseWorkers()
-        finally
-          onPool.set(false)
-          done.countDown()
-      noteSubmit()
-      pool.execute(task)
-    }
-    await(done)
+    val captured = WorkerLocals.snapshot()
+    val dispatch = new LiveDispatch(failure, done, width)
+    val _ = live.add(dispatch)
+    try
+      (0 until width).foreach { slot =>
+        val task: Runnable = () =>
+          WorkerLocals.using(captured) {
+            MorselScheduler.bindWorker(this) {
+              try
+                val id = claim(ids, slot)
+                try drain(slot, id, deques, slots, failure, morsels, worker)
+                catch
+                  case thrown: Throwable =>
+                    val _ = failure.compareAndSet(None, Some(thrown))
+                finally
+                  HashAggregate.releaseSumWorkers()
+                  LongHashReduce.releaseOversized()
+                  HashCount.releaseWorkers()
+                  LongHashCount.releaseWorkers()
+                  FoldedCount.releaseWorkers()
+              finally done.countDown()
+            }
+          }
+        MorselScheduler.noteSubmit()
+        try pool.execute(task)
+        catch
+          case rejected: RejectedExecutionException =>
+            val _ = failure.compareAndSet(None, Some(rejected))
+            done.countDown()
+      }
+      await(done)
+    finally
+      val _ = live.remove(dispatch)
     failure.get() match
       case Some(thrown) => throw thrown
       case None =>
@@ -189,6 +213,13 @@ object MorselScheduler:
             case Some(value) => value
             case None => throw new IllegalStateException("morsel finished without a result")
         }.toVector
+
+  private def abortLive(): Unit =
+    val closed = new RejectedExecutionException("morsel pool closed")
+    live.forEach { dispatch =>
+      dispatch.failure.set(Some(closed))
+      (0 until dispatch.slots).foreach(_ => dispatch.done.countDown())
+    }
 
   /** First slot this thread takes in the dispatch. A later slot on the same thread keeps it. */
   private def claim(ids: ConcurrentHashMap[Thread, Integer], slot: Int): Int =
@@ -239,3 +270,73 @@ object MorselScheduler:
       .filter(_ != slot)
       .map(other => Option(deques(other).pollLast()))
       .collectFirst { case Some(index) => index }
+
+object MorselScheduler:
+
+  MorselExecutors.register(size => new MorselScheduler(size))
+
+  /** Forces factory registration so the compatibility executor is not the Inline fallback. */
+  private[scarlet] def bindFactory(): Unit =
+    MorselExecutors.register(size => new MorselScheduler(size))
+
+  @SuppressWarnings(Array("org.wartremover.warts.Null"))
+  private[columnar] val onInstance: ThreadLocal[MorselScheduler] = new ThreadLocal
+
+  @SuppressWarnings(Array("org.wartremover.warts.Null"))
+  private val active: ThreadLocal[MorselExecutor] = new ThreadLocal
+
+  /**
+   * Marks this thread as a worker of `scheduler` and binds object [[map]] / [[mapByThread]] to
+   * that instance so a nested dispatch on the same pool runs inline.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Null", "org.wartremover.warts.Equals"))
+  private[columnar] def bindWorker[A](scheduler: MorselScheduler)(body: => A): A =
+    val previousInstance = onInstance.get()
+    val previousActive = active.get()
+    onInstance.set(scheduler)
+    active.set(scheduler)
+    try body
+    finally
+      if previousInstance == null then onInstance.remove() else onInstance.set(previousInstance)
+      if previousActive == null then active.remove() else active.set(previousActive)
+
+  /**
+   * Runs `body` with `executor` as the target of [[map]] / [[mapByThread]]. Nested calls restore
+   * the previous executor. Used by [[com.ewoodbury.scarlet.execution.ColumnarPlanner]] so kernel
+   * call sites that still name this object use the query's pool.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Null", "org.wartremover.warts.Equals"))
+  private[scarlet] def using[A](executor: MorselExecutor)(body: => A): A =
+    val previous = active.get()
+    active.set(executor)
+    try body
+    finally if previous == null then active.remove() else active.set(previous)
+
+  @SuppressWarnings(Array("org.wartremover.warts.Null", "org.wartremover.warts.Equals"))
+  private def current: MorselExecutor =
+    val scoped = active.get()
+    if scoped != null then scoped else MorselExecutors.compatibility
+
+  def map[M, A](morsels: Vector[M], parallelism: Int)(
+      worker: (Int, M) => A,
+  ): Vector[A] =
+    current.map(morsels, parallelism)(worker)
+
+  def mapByThread[M, A](morsels: Vector[M], parallelism: Int)(
+      worker: (Int, M) => A,
+  ): Vector[A] =
+    current.mapByThread(morsels, parallelism)(worker)
+
+  /**
+   * Submits observed by this thread. Workers do not touch it: `pool.execute` runs on the caller.
+   * One cell, so a note does not allocate.
+   */
+  private val submitNotes = new ThreadLocal[Array[Long]]:
+    override def initialValue(): Array[Long] = new Array[Long](1)
+
+  /** Tasks this thread has passed to [[ForkJoinPool.execute]] since the thread started. */
+  private[scarlet] def submittedOnCaller: Long = submitNotes.get()(0)
+
+  private[columnar] def noteSubmit(): Unit =
+    val slot = submitNotes.get()
+    slot(0) = slot(0) + 1L
