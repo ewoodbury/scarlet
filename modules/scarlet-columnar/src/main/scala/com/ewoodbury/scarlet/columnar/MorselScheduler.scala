@@ -1,13 +1,7 @@
 package com.ewoodbury.scarlet.columnar
 
+import java.util.concurrent.*
 import java.util.concurrent.atomic.{AtomicInteger, AtomicReference}
-import java.util.concurrent.{
-  ConcurrentHashMap,
-  ConcurrentLinkedDeque,
-  CountDownLatch,
-  ForkJoinPool,
-  TimeUnit,
-}
 
 import scala.annotation.tailrec
 
@@ -93,6 +87,14 @@ final class MorselScheduler(
 
   private val pool: ForkJoinPool = new ForkJoinPool(size, factory, uncaught, true)
 
+  private final class LiveDispatch(
+      val failure: AtomicReference[Option[Throwable]],
+      val done: CountDownLatch,
+      val slots: Int,
+  )
+
+  private val live = ConcurrentHashMap.newKeySet[LiveDispatch]()
+
   def map[M, A](morsels: Vector[M], parallelism: Int)(
       worker: (Int, M) => A,
   ): Vector[A] =
@@ -112,21 +114,27 @@ final class MorselScheduler(
   ): Vector[A] =
     dispatch(morsels, parallelism, byThread = true, (id, _, morsel) => worker(id, morsel))
 
-  def shutdown(): Unit =
-    pool.shutdown()
-    val finished =
-      try pool.awaitTermination(30, TimeUnit.SECONDS)
-      catch
-        case _: InterruptedException =>
-          Thread.currentThread.interrupt()
-          false
-    if !finished then
-      val _ = pool.shutdownNow()
-      try
-        val _ = pool.awaitTermination(10, TimeUnit.SECONDS)
-      catch
-        case _: InterruptedException =>
-          Thread.currentThread.interrupt()
+  def shutdown(): Unit = shutdown(30, TimeUnit.SECONDS)
+
+  /**
+   * Stops the pool and waits up to `timeout`. After that, live dispatches are failed with
+   * [[RejectedExecutionException]] and their latches are counted down so a blocked [[map]] returns
+   * instead of hanging. A call from a worker of this pool shuts the pool down and returns without
+   * waiting for itself.
+   */
+  private[scarlet] def shutdown(timeout: Long, unit: TimeUnit): Unit =
+    if MorselScheduler.onInstance.get() eq this then pool.shutdown()
+    else
+      pool.shutdown()
+      val finished =
+        try pool.awaitTermination(timeout, unit)
+        catch
+          case _: InterruptedException =>
+            Thread.currentThread.interrupt()
+            false
+      if !finished then
+        val _ = pool.shutdownNow()
+        abortLive()
 
   private def dispatch[M, A](
       morsels: Vector[M],
@@ -165,30 +173,38 @@ final class MorselScheduler(
     val ids = new ConcurrentHashMap[Thread, Integer]
     val done = new CountDownLatch(width)
     val captured = WorkerLocals.snapshot()
-    (0 until width).foreach { slot =>
-      val task: Runnable = () =>
-        WorkerLocals.using(captured) {
-          MorselScheduler.onInstance.set(this)
-          try
-            val id = claim(ids, slot)
-            try drain(slot, id, deques, slots, failure, morsels, worker)
-            catch
-              case thrown: Throwable =>
-                val _ = failure.compareAndSet(None, Some(thrown))
-            finally
-              HashAggregate.releaseSumWorkers()
-              LongHashReduce.releaseOversized()
-              HashCount.releaseWorkers()
-              LongHashCount.releaseWorkers()
-              FoldedCount.releaseWorkers()
-          finally
-            MorselScheduler.onInstance.remove()
+    val dispatch = new LiveDispatch(failure, done, width)
+    val _ = live.add(dispatch)
+    try
+      (0 until width).foreach { slot =>
+        val task: Runnable = () =>
+          WorkerLocals.using(captured) {
+            MorselScheduler.bindWorker(this) {
+              try
+                val id = claim(ids, slot)
+                try drain(slot, id, deques, slots, failure, morsels, worker)
+                catch
+                  case thrown: Throwable =>
+                    val _ = failure.compareAndSet(None, Some(thrown))
+                finally
+                  HashAggregate.releaseSumWorkers()
+                  LongHashReduce.releaseOversized()
+                  HashCount.releaseWorkers()
+                  LongHashCount.releaseWorkers()
+                  FoldedCount.releaseWorkers()
+              finally done.countDown()
+            }
+          }
+        MorselScheduler.noteSubmit()
+        try pool.execute(task)
+        catch
+          case rejected: RejectedExecutionException =>
+            val _ = failure.compareAndSet(None, Some(rejected))
             done.countDown()
-        }
-      MorselScheduler.noteSubmit()
-      pool.execute(task)
-    }
-    await(done)
+      }
+      await(done)
+    finally
+      val _ = live.remove(dispatch)
     failure.get() match
       case Some(thrown) => throw thrown
       case None =>
@@ -197,6 +213,13 @@ final class MorselScheduler(
             case Some(value) => value
             case None => throw new IllegalStateException("morsel finished without a result")
         }.toVector
+
+  private def abortLive(): Unit =
+    val closed = new RejectedExecutionException("morsel pool closed")
+    live.forEach { dispatch =>
+      dispatch.failure.set(Some(closed))
+      (0 until dispatch.slots).foreach(_ => dispatch.done.countDown())
+    }
 
   /** First slot this thread takes in the dispatch. A later slot on the same thread keeps it. */
   private def claim(ids: ConcurrentHashMap[Thread, Integer], slot: Int): Int =
@@ -252,11 +275,30 @@ object MorselScheduler:
 
   MorselExecutors.register(size => new MorselScheduler(size))
 
+  /** Forces factory registration so the compatibility executor is not the Inline fallback. */
+  private[scarlet] def bindFactory(): Unit =
+    MorselExecutors.register(size => new MorselScheduler(size))
+
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   private[columnar] val onInstance: ThreadLocal[MorselScheduler] = new ThreadLocal
 
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   private val active: ThreadLocal[MorselExecutor] = new ThreadLocal
+
+  /**
+   * Marks this thread as a worker of `scheduler` and binds object [[map]] / [[mapByThread]] to
+   * that instance so a nested dispatch on the same pool runs inline.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Null", "org.wartremover.warts.Equals"))
+  private[columnar] def bindWorker[A](scheduler: MorselScheduler)(body: => A): A =
+    val previousInstance = onInstance.get()
+    val previousActive = active.get()
+    onInstance.set(scheduler)
+    active.set(scheduler)
+    try body
+    finally
+      if previousInstance == null then onInstance.remove() else onInstance.set(previousInstance)
+      if previousActive == null then active.remove() else active.set(previousActive)
 
   /**
    * Runs `body` with `executor` as the target of [[map]] / [[mapByThread]]. Nested calls restore

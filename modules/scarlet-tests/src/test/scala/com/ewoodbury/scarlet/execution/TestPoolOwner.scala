@@ -1,9 +1,11 @@
 package com.ewoodbury.scarlet.execution
 
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.LockSupport
-import java.util.concurrent.{ConcurrentLinkedQueue, TimeUnit}
+import java.util.concurrent.{ConcurrentLinkedQueue, CountDownLatch, TimeUnit}
 
 import scala.jdk.CollectionConverters.*
+import scala.util.Try
 
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
@@ -11,7 +13,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.MorselScheduler
-import com.ewoodbury.scarlet.core.{Partition, ScarletConf}
+import com.ewoodbury.scarlet.core.{Partition, RetryPolicy, ScarletConf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.api.RunnableTask
 import com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler
@@ -131,6 +133,109 @@ class TestPoolOwner extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     finally
       ScarletRuntime.clearThreadLocal()
       isolated.close()
+  }
+
+  it should "run a nested object map inline on the explicit pool" in {
+    val prefix = "scarlet-morsel-reenter-"
+    val morsels = new MorselScheduler(2, daemon = false, namePrefix = prefix)
+    try
+      val observed = morsels.map(Vector(1, 2, 3, 4), 2) { (_, value) =>
+        val before = MorselScheduler.submittedOnCaller
+        val names = MorselScheduler.map(Vector(value, value + 10), 2) { (_, inner) =>
+          Thread.currentThread.getName
+        }
+        (MorselScheduler.submittedOnCaller - before, names, value)
+      }
+      observed.foreach { (delta, names, _) =>
+        delta shouldBe 0L
+        names.isEmpty shouldBe false
+        names.foreach { name =>
+          name.startsWith(prefix) shouldBe true
+        }
+      }
+    finally morsels.close()
+  }
+
+  it should "fail a blocked submit instead of hanging after a short shutdown" in {
+    val scheduler = new LocalTaskScheduler(1, daemon = false, namePrefix = "scarlet-task-hang-")
+    val started = new CountDownLatch(1)
+    val hold = new CountDownLatch(1)
+    val outcome = new AtomicReference[Try[Seq[Partition[Int]]]]()
+    val caller = new Thread(
+      () =>
+        outcome.set(
+          try
+            scala.util.Success(
+              scheduler.submitWithRetry(
+                Seq(
+                  new RunnableTask[Int, Int] {
+                    def run(): Partition[Int] =
+                      started.countDown()
+                      val _ = hold.await()
+                      Partition(Seq(1))
+                  },
+                  constTask(2),
+                ),
+                RetryPolicy.NoRetry,
+              ),
+            )
+          catch case thrown: Throwable => scala.util.Failure[Seq[Partition[Int]]](thrown),
+        ),
+      "scarlet-test-task-hang-caller",
+    )
+    caller.setDaemon(true)
+    caller.start()
+    started.await(1, TimeUnit.SECONDS) shouldBe true
+    val began = System.nanoTime()
+    scheduler.shutdown(50, TimeUnit.MILLISECONDS)
+    TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - began) should be < 2000L
+    caller.join(2000)
+    caller.isAlive shouldBe false
+    Option(outcome.get()).exists(_.isFailure) shouldBe true
+  }
+
+  it should "fail a blocked morsel map instead of hanging after a short shutdown" in {
+    val morsels = new MorselScheduler(1, daemon = false, namePrefix = "scarlet-morsel-hang-")
+    val started = new CountDownLatch(1)
+    val hold = new CountDownLatch(1)
+    val outcome = new AtomicReference[Try[Vector[Int]]]()
+    val caller = new Thread(
+      () =>
+        outcome.set(
+          try
+            scala.util.Success(
+              morsels.map(Vector(1, 2), 2) { (_, value) =>
+                if Ordering[Int].equiv(value, 1) then
+                  started.countDown()
+                  val _ = hold.await()
+                value
+              },
+            )
+          catch case thrown: Throwable => scala.util.Failure[Vector[Int]](thrown),
+        ),
+      "scarlet-test-morsel-hang-caller",
+    )
+    caller.setDaemon(true)
+    caller.start()
+    started.await(1, TimeUnit.SECONDS) shouldBe true
+    val began = System.nanoTime()
+    morsels.shutdown(50, TimeUnit.MILLISECONDS)
+    TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - began) should be < 2000L
+    caller.join(2000)
+    caller.isAlive shouldBe false
+    val failed = Option(outcome.get()).flatMap(_.failed.toOption)
+    failed.isDefined shouldBe true
+    val thrown = failed.get
+    thrown.getMessage shouldBe "morsel pool closed"
+    thrown.getClass shouldBe classOf[java.util.concurrent.RejectedExecutionException]
+  }
+
+  it should "leave the process-default row scheduler running after close of a copy" in {
+    val owned = new MorselScheduler(1, daemon = false, namePrefix = "scarlet-morsel-copy-")
+    val copy = originalRuntime.copy(morsels = owned)
+    copy.close()
+    val result = ScarletRuntime.get.scheduler.submit(Seq(constTask(9)))
+    result.flatMap(_.data) shouldBe Seq(9)
   }
 
   private def constTask(value: Int): RunnableTask[Int, Int] =

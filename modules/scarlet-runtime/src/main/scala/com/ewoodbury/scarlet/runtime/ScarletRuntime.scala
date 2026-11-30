@@ -9,9 +9,9 @@ import com.ewoodbury.scarlet.runtime.local.*
  *
  * The runtime owns both the row [[TaskScheduler]] pool and the [[MorselExecutor]] pool. They stay
  * two pools: a row task may wait on morsel work, and putting that wait on the same fixed pool can
- * deadlock when every row worker is blocked. [[RuntimeComponents.close]] shuts both down when this
- * component owns a distinct morsel executor. The process-wide compatibility morsel executor is
- * left running so later public actions can still dispatch.
+ * deadlock when every row worker is blocked. [[RuntimeComponents.close]] shuts down only pools
+ * this component owns. The process-wide default row scheduler and compatibility morsel executor
+ * are left running, including when a [[RuntimeComponents.copy]] still shares them.
  */
 @SuppressWarnings(
   Array(
@@ -21,9 +21,12 @@ import com.ewoodbury.scarlet.runtime.local.*
   ),
 )
 object ScarletRuntime:
+  private val processScheduler: TaskScheduler =
+    new LocalTaskScheduler(ScarletConf.get.threadPoolSize)
+
   @volatile private var current: RuntimeComponents =
     RuntimeComponents(
-      scheduler = new LocalTaskScheduler(ScarletConf.get.threadPoolSize),
+      scheduler = processScheduler,
       shuffle = new LocalShuffleService,
       partitioner = new HashPartitioner,
       broadcast = new LocalBroadcastService,
@@ -56,12 +59,12 @@ object ScarletRuntime:
   ) extends AutoCloseable:
 
     /**
-     * Shuts down the row scheduler. The morsel executor is closed only when it is not the
-     * process-wide compatibility instance, so a bench that swaps only the row scheduler does not
-     * kill morsel dispatch for later work.
+     * Shuts down pools this component owns. The process-default row scheduler and the
+     * compatibility morsel executor are left running, so `copy` of [[ScarletRuntime.get]] cannot
+     * take them down.
      */
     def close(): Unit =
-      scheduler.shutdown()
+      if !(scheduler eq processScheduler) then scheduler.shutdown()
       if !(morsels eq MorselExecutors.compatibility) then morsels.close()
 
     def shutdown(): Unit = close()

@@ -3,6 +3,8 @@ package com.ewoodbury.scarlet.runtime.local
 import java.util.concurrent.*
 import java.util.concurrent.atomic.AtomicInteger
 
+import scala.jdk.CollectionConverters.*
+
 import com.typesafe.scalalogging.StrictLogging
 
 import com.ewoodbury.scarlet.core.{Partition, RetryPolicy, ScarletConf, WorkerLocals}
@@ -19,6 +21,8 @@ import com.ewoodbury.scarlet.runtime.api.{RunnableTask, TaskScheduler}
  *
  * A thread-local runtime set on the submitting thread is installed on each worker for the body of
  * that task, then restored. [[shutdown]] stops accepting work and waits for the workers to exit.
+ * After the wait times out, leftover queued tasks are cancelled so a blocked [[submit]] fails
+ * instead of hanging. A worker that shuts the same pool down does not wait for itself.
  */
 final class LocalTaskScheduler(
     parallelism: Int,
@@ -39,6 +43,9 @@ final class LocalTaskScheduler(
         thread
       },
     )
+
+  private val onPool = new ThreadLocal[java.lang.Boolean]:
+    override def initialValue(): java.lang.Boolean = java.lang.Boolean.FALSE
 
   /**
    * Submits tasks and evaluates them in parallel, respecting the configured parallelism. Failed
@@ -79,30 +86,42 @@ final class LocalTaskScheduler(
     val captured = WorkerLocals.snapshot()
     val futures: Seq[Future[Partition[B]]] = tasks.toVector.map { task =>
       pool.submit(new Callable[Partition[B]] {
-        def call(): Partition[B] = WorkerLocals.using(captured) {
-          wrapper.executeWithRetry(task)
-        }
+        def call(): Partition[B] =
+          onPool.set(java.lang.Boolean.TRUE)
+          try
+            WorkerLocals.using(captured) {
+              wrapper.executeWithRetry(task)
+            }
+          finally onPool.set(java.lang.Boolean.FALSE)
       })
     }
     futures.map(future => LocalTaskScheduler.await(future))
   }
 
   /** Stops accepting tasks and waits for workers to exit. */
-  def shutdown(): Unit = {
-    pool.shutdown()
-    val finished =
-      try pool.awaitTermination(30, TimeUnit.SECONDS)
-      catch
-        case _: InterruptedException =>
-          Thread.currentThread().interrupt()
-          false
-    if !finished then
-      val _ = pool.shutdownNow()
-      try
-        val _ = pool.awaitTermination(10, TimeUnit.SECONDS)
-      catch
-        case _: InterruptedException =>
-          Thread.currentThread().interrupt()
+  def shutdown(): Unit = shutdown(30, TimeUnit.SECONDS)
+
+  /**
+   * Stops accepting tasks and waits up to `timeout` for workers to exit. After that, queued work
+   * is cancelled so a blocked [[submit]] fails rather than hanging. A call from a worker of this
+   * pool shuts the pool down and returns without waiting for itself.
+   */
+  private[scarlet] def shutdown(timeout: Long, unit: TimeUnit): Unit = {
+    if onPool.get().booleanValue then pool.shutdown()
+    else
+      pool.shutdown()
+      val finished =
+        try pool.awaitTermination(timeout, unit)
+        catch
+          case _: InterruptedException =>
+            Thread.currentThread().interrupt()
+            false
+      if !finished then
+        pool.shutdownNow().asScala.foreach {
+          case future: RunnableFuture[?] =>
+            val _ = future.cancel(false)
+          case _ => ()
+        }
   }
 
 object LocalTaskScheduler:
