@@ -149,9 +149,10 @@ class DefaultExecutionService extends ExecutionService {
     }
 
   /**
-   * Columnar wide group when it lowers. Otherwise the in-memory wide group. `Plan` is invariant,
-   * so the row partitions are cast back to the caller's element type. [[Plan.WideGroupOp]] is
-   * always `Plan[WideRow]`.
+   * Columnar wide group when it lowers. Otherwise the Option B hash-shuffle stage, or the
+   * in-memory oracle when the tree is not yet stageable. `Plan` is invariant, so the row
+   * partitions are cast back to the caller's element type. [[Plan.WideGroupOp]] is always
+   * `Plan[WideRow]`.
    */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def wideGroupPartitions[A](
@@ -160,7 +161,7 @@ class DefaultExecutionService extends ExecutionService {
       query: QueryContext,
   ): Seq[Partition[A]] =
     ColumnarPlanner.tryRun(plan, query).getOrElse {
-      WideGroupRows.partitions(group).asInstanceOf[Seq[Partition[A]]]
+      WideGroupStages.groupAfterMiss(plan, group, query)(runRow(plan, query))
     }
 
   /** Columnar wide sort when it lowers. Otherwise the Option B gather stage. */

@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.{ColumnCompare, ColumnExpr, ColumnField, Plan, WideRow}
+import com.ewoodbury.scarlet.core.*
 
 /**
  * Planner IR for the steps applied inside a stage. [[Stage]] is what runs. [[StageBuilder]] builds
@@ -131,6 +131,17 @@ final case class WideColumnLimitOp(
     count: Int,
     skip: Int,
     fields: Vector[ColumnField] = Vector.empty,
+) extends WideOp
+
+/**
+ * Hash-shuffled wide-column group. The child is written through [[ShuffleService]] keyed by the
+ * group columns; the stage aggregates each slice and emits one partition.
+ */
+final case class WideColumnGroupOp(
+    keys: Vector[Int],
+    measures: Vector[Measure],
+    fields: Vector[ColumnField] = Vector.empty,
+    meta: SimpleWideOpMeta = SimpleWideOpMeta(WideOpKind.GroupByKey, 1),
 ) extends WideOp
 
 // Narrow transformations

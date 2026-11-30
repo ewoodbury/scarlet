@@ -376,8 +376,8 @@ object StageBuilder:
       case _: Plan.WideLeftJoinOp =>
         throw new UnsupportedOperationException("wide left join is executed by WideJoinRows")
 
-      case _: Plan.WideGroupOp =>
-        throw new UnsupportedOperationException("wide group is executed by WideGroupRows")
+      case wide: Plan.WideGroupOp =>
+        StageBuilderWide.attachGroup(ctx, wide, builderMap, dependencies)
 
       case wide: Plan.WideSortOp =>
         StageBuilderWide.attachSort(ctx, wide, builderMap, dependencies)

@@ -19,7 +19,16 @@ private[execution] object WideGroupRows:
 
   def partitions(group: Plan.WideGroupOp): Seq[Partition[WideRow]] =
     val (fields, rows) = materialize(group.source)
-    GroupShape.kernel(fields, group.keys, group.measures) match
+    foldRows(rows, fields, group.keys, group.measures)
+
+  /** Fold already-produced rows. Used as the oracle and as the miss-path fallback. */
+  private[execution] def foldRows(
+      rows: Vector[WideRow],
+      fields: Vector[ColumnField],
+      keys: Vector[Int],
+      measures: Vector[Measure],
+  ): Seq[Partition[WideRow]] =
+    GroupShape.kernel(fields, keys, measures) match
       case Some(shape) =>
         WideAggregate.checkSum(fields, shape.key, shape.measure, shape.key2, shape.sum2)
         val out =
@@ -64,16 +73,16 @@ private[execution] object WideGroupRows:
             )
         Seq(Partition(folded))
       case None =>
-        GroupShape.output(fields, group.keys, group.measures) match
+        GroupShape.output(fields, keys, measures) match
           case Some(out) =>
-            val folded = GroupList.fold(fields, group.keys, group.measures, rows.map(_.cells))
+            val folded = GroupList.fold(fields, keys, measures, rows.map(_.cells))
             Seq(Partition(folded.map(cells => WideRow(out, cells))))
           case None =>
-            GroupShape.classic(group.keys, group.measures).foreach { shape =>
+            GroupShape.classic(keys, measures).foreach { shape =>
               WideAggregate.checkSum(fields, shape.key, shape.measure, shape.key2, shape.sum2)
             }
             throw new IllegalArgumentException(
-              s"columns ${group.keys} of ${fields.map(_.kind)} do not group",
+              s"columns $keys of ${fields.map(_.kind)} do not group",
             )
 
   private def materialize(plan: Plan[WideRow]): (Vector[ColumnField], Vector[WideRow]) =
