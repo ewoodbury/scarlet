@@ -3,32 +3,10 @@ package com.ewoodbury.scarlet.columnar
 /**
  * Hash-partitions batches on an `Int32`, `Int64`, or dictionary string key.
  *
- * The int bucket is `floorMod(key, numPartitions)`, the same rule `HashPartitioner` uses for an
- * `Int` key, because `hashCode` is the value. The long bucket is
- * `floorMod(Long.hashCode(key), numPartitions)`, the same rule for a `Long` key. The string bucket
- * is `floorMod(StringHash.hash(text), numPartitions)`. Each dictionary string is hashed once. A
- * different mix would send one key to different partitions on the two paths. Null keys are dropped
- * unless `carryNullKeys` is set. A carried null key goes to partition 0, the bucket
- * `HashPartitioner` uses for a null key. The default is off, so an inner join, the build side of
- * an outer join, and [[StringHashReduce]] still drop a null key. `""` hashes to 0 and is kept
- * either way. Null values stay null and move with the row. Order inside a bucket is input order.
- * An empty bucket is an empty batch of the same schema. An int bucket can be split again by
- * [[partitionInt32Within]] with `floorMod(floorDiv(key, parentWidth), parts)`, so keys that share
- * a bucket can still separate. A long bucket can be split again by [[partitionInt64Within]] with
- * `floorMod(floorDiv(Long.hashCode(key), parentWidth), parts)`. A string bucket can be split again
- * by [[partitionUtf8Within]] with `floorMod(floorDiv(StringHash.hash(text), parentWidth), parts)`.
- * A second `floorMod(hash, parts)` does not: when `parts` divides `parentWidth`, every key in the
- * bucket has the same residue. String buckets keep the source dictionary; [[ColumnBatches.concat]]
- * remaps unlike dictionaries when those buckets are combined, so code equality in the combined
- * bucket is string equality.
- *
- * [[partitionAllSelected]] scatters an int-pair [[Selected]]. It reads `values(rows(i))` for
- * `i < count` and does not share the source, including when `numPartitions` is 1. A null key is
- * dropped. A null value stays null and moves with the row. [[partitionAllSelectedUtf8]] is that
- * scatter for a dictionary string key. It reads `rows(0 until count)`, drops a null key, keeps
- * `""`, and shares the source dictionary. `numPartitions == 1` still scatters when the selection
- * is not the whole batch. The dense loops are unchanged.
+ * Bucket assignment, null-key handling, within-parent splits, and selected scatter are
+ * specified in `docs/SPILL-AND-NULLS.md`.
  */
+
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 object HashExchange:
 
@@ -67,15 +45,8 @@ object HashExchange:
       scatterToBuckets(batch, dest, counts)
 
   /**
-   * Split one parent bucket into `parts` pieces.
-   *
-   * The parent exchange already assigned `floorMod(key, parentWidth)`. The piece is
-   * `floorMod(floorDiv(key, parentWidth), parts)`, so two keys in that bucket separate when their
-   * quotients differ. `floorDiv` rounds toward negative infinity, which keeps a negative key with
-   * the same quotient on both sides. A second `floorMod(key, parts)` does not: when `parts`
-   * divides `parentWidth`, every key in the bucket has the same residue. Null keys are dropped
-   * unless `carryNullKeys` is set. A carried null key goes to partition 0. [[partitionInt32]] is
-   * unchanged.
+   * Split one parent int bucket into `parts` pieces. The formula and null-key rule are in
+   * `docs/SPILL-AND-NULLS.md`. [[partitionInt32]] is unchanged.
    */
   private[scarlet] def partitionInt32Within(
       batch: ColumnBatch,
@@ -146,15 +117,8 @@ object HashExchange:
       scatterToBuckets(batch, dest, counts)
 
   /**
-   * Split one parent long bucket into `parts` pieces.
-   *
-   * The parent exchange already assigned `floorMod(Long.hashCode(key), parentWidth)`. The piece is
-   * `floorMod(floorDiv(Long.hashCode(key), parentWidth), parts)`, so two keys in that bucket
-   * separate when their hash quotients differ. `floorDiv` rounds toward negative infinity, which
-   * keeps a negative hash with the same quotient on both sides. A second
-   * `floorMod(Long.hashCode(key), parts)` does not: when `parts` divides `parentWidth`, every key
-   * in the bucket has the same residue. Null keys are dropped unless `carryNullKeys` is set. A
-   * carried null key goes to partition 0. [[partitionInt64]] is unchanged.
+   * Split one parent long bucket into `parts` pieces. The formula and null-key rule are in
+   * `docs/SPILL-AND-NULLS.md`. [[partitionInt64]] is unchanged.
    */
   private[scarlet] def partitionInt64Within(
       batch: ColumnBatch,
@@ -356,15 +320,8 @@ object HashExchange:
     concatParts(scattered, numPartitions)
 
   /**
-   * Split one parent string bucket into `parts` pieces.
-   *
-   * The parent exchange already assigned `floorMod(StringHash.hash(text), parentWidth)`. The piece
-   * is `floorMod(floorDiv(StringHash.hash(text), parentWidth), parts)`, so two keys in that bucket
-   * separate when their hash quotients differ. `floorDiv` rounds toward negative infinity, which
-   * keeps a negative hash with the same quotient on both sides. A second
-   * `floorMod(StringHash.hash(text), parts)` does not: when `parts` divides `parentWidth`, every
-   * key in the bucket has the same residue. Null keys are dropped unless `carryNullKeys` is set. A
-   * carried null key goes to partition 0. `""` is a present key. [[partitionUtf8]] is unchanged.
+   * Split one parent string bucket into `parts` pieces. The formula, null-key rule, and `""`
+   * handling are in `docs/SPILL-AND-NULLS.md`. [[partitionUtf8]] is unchanged.
    */
   private[scarlet] def partitionUtf8Within(
       batch: ColumnBatch,

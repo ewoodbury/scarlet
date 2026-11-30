@@ -7,31 +7,11 @@ import com.ewoodbury.scarlet.core.ScarletConf
 /**
  * Spills an inner broadcast join whose build table does not fit in its budget.
  *
- * The trigger is the same estimate [[HashJoin.openInt32]] uses before it allocates. Spill is off
- * unless [[ScarletConf.spillEnabled]] is set, and a build at or under
- * [[ScarletConf.spillBudgetBytes]] stays one in-memory table. A build over that budget is
- * partitioned with [[HashExchange.partitionAll]] on both sides, using one partition count. The
- * bucket is `Math.floorMod`, so a key, including a negative key, lands in the same partition on
- * both sides. Null keys are dropped. A null key is not routed to partition 0 and cannot match key
- * 0.
- *
- * Each non-empty build partition is one spill file. A large partition is sliced into morsels, and
- * those morsels share that file, so the file count follows the partition count. The count is
- * capped by the row count and by `spillMaxFiles - 1`. One store serves the whole join and is
- * deleted before the call returns, on success and on throw.
- *
- * Each partition is read back and opened as one table under the same budget. The probe is that
- * partition's probe rows. The per-partition batches are concatenated after every partition has
- * been probed, and that batch is the only result. A partition that is still over the budget, a hot
- * key or a bad split, throws. The join does not degrade past that.
- *
- * Only [[ColumnPipeline.broadcastJoin]] calls this. The int shuffle-hash path has its own spill,
- * [[HashJoinSpill]], and does not call this. Outer joins and sort-merge do not.
- *
- * Both sides are partitioned before any file is written, so peak heap is the two inputs plus one
- * partition's table, not the inputs plus the whole build table. The inputs are already resident
- * when a join is planned; this path bounds the table, not the data.
+ * Trigger: the same estimate [[HashJoin.openInt32]] uses. Split: [[HashExchange.partitionAll]]
+ * on both sides, one partition count. This publishes `(key, probe, build)` and is not the
+ * shuffle-hash path in [[HashJoinSpill]]. Outer joins and sort-merge do not spill. Shared spill, null-key, and refusal policy: `docs/SPILL-AND-NULLS.md`.
  */
+
 private[scarlet] object JoinSpill:
 
   /** Thrown when a test asks the spill probe to fail after the first partition. */

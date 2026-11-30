@@ -9,20 +9,10 @@ import com.ewoodbury.scarlet.core.ScarletConf
 /**
  * Spills one post-exchange long `groupByKey` bucket that does not fit in its budget.
  *
- * The estimate is the [[GroupByKey]] long group table. Each slot is an 8-byte key, an occupancy
- * byte, a slot index, a group index, and a count. This is not [[GroupByKeySpill.inputRowBytes]],
- * which charges 4-byte keys. Zero rows allocate nothing. A bucket at or under the budget, and
- * every bucket while spill is off, is grouped in memory and opens no store. Spill off does not
- * throw [[ClosedKernelRefusal]].
- *
- * A bucket over the budget is cut with [[ColumnBatches.slice]] in input order. The bucket is not
- * rehashed. Each morsel is written, read back, and grouped with [[GroupByKey.groupLongs]]. A known
- * key appends its values. A new key goes at the end. `1L` and `1L << 32` stay distinct. The
- * appended groups are not bounded by the budget.
- *
- * A morsel whose table does not fit throws [[ClosedKernelRefusal]] before that table is allocated.
- * The store deletes its files on that throw.
+ * Estimate: the long group table (8-byte keys, not [[GroupByKeySpill.inputRowBytes]]).
+ * Spill off does not throw [[ClosedKernelRefusal]]. Shared spill, null-key, and refusal policy: `docs/SPILL-AND-NULLS.md`.
  */
+
 @SuppressWarnings(
   Array(
     "org.wartremover.warts.Var",

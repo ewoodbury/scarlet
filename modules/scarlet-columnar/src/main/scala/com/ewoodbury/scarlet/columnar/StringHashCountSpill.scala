@@ -7,32 +7,10 @@ import com.ewoodbury.scarlet.core.ScarletConf
 /**
  * Spills one post-exchange string `countByKey` bucket that does not fit in its budget.
  *
- * [[StringHashCount.inputRowBytes]] estimates the table [[StringHashCount.addCounts]] would keep.
- * It charges every row about to be inserted as its own key, plus that bucket's dictionary, so the
- * bound overestimates when partials share a key. That overestimate is intentional. The charge is a
- * 4-byte dictionary code and the dictionary's UTF-8 bytes, not the source value column. A bucket
- * at or under the budget, and every bucket while spill is disabled, is counted in memory. A bucket
- * over the budget is sub-partitioned with [[HashExchange.partitionAllUtf8]], which uses
- * `StringHash.hash` and drops a null key. This is not [[HashExchange.partitionAll]], and it is not
- * the within-parent quotient a spilled join uses. Each non-empty piece is cut into morsels, and
- * each morsel is written to its own spill file. The morsels are not kept. Each file is read back
- * and counted alone, then [[StringHashCount.addCounts]] on [[ColumnBatches.concat]] of the running
- * partial and the new partial sums counts for the same key. Concatenation remaps unlike
- * dictionaries, so a code compared in the fold is the same string. The value column is never read:
- * the bucket is already `(key, count)` partials. A clear validity bit is not an absence bitmap,
- * and this store does not write one. The merged batch is the only result, so a failure during the
- * fold publishes nothing.
- *
- * [[StringHashCount.byKey]], [[StringHashCount.byKeySelected]], and [[ProjectedStringPairCount]]
- * call this, and only for the post-exchange bucket. The partial combine before the exchange stays
- * in memory. One store is open per over-budget bucket and is closed before the next bucket.
- * Under-budget buckets open no store. There is no probe side. The running partial is the result so
- * far, so it is `O(distinct keys)` and cannot be bounded by the budget. A morsel or a fold whose
- * [[StringHashCount.inputRowBytes]] estimate is over the budget throws [[ClosedKernelRefusal]]
- * before its table is allocated. The store deletes its files on that throw.
- * [[HashExchange.partitionAllUtf8]] materialises the sub-partitioned copy, and
- * [[ColumnBatches.slice]] materialises one piece's morsels as the fold reaches that piece.
+ * Estimate: [[StringHashCount.inputRowBytes]] (dictionary code plus UTF-8 bytes, not the
+ * source value column). Shared spill, null-key, and refusal policy: `docs/SPILL-AND-NULLS.md`.
  */
+
 private[scarlet] object StringHashCountSpill:
 
   private val filesWritten = new AtomicLong

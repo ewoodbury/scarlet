@@ -9,22 +9,11 @@ import com.ewoodbury.scarlet.core.ScarletConf
 /**
  * Spills one post-exchange int `groupByKey` bucket that does not fit in its budget.
  *
- * The estimate is the [[GroupTable]] [[GroupByKey]] allocates for every row of the bucket, not the
- * published values. Each slot is a 4-byte key, an occupancy byte, a slot index, a group index, and
- * a count. Zero rows allocate nothing, so the estimate is zero. A bucket at or under the budget,
- * and every bucket while spill is off, is grouped in memory and opens no store. Spill off does not
- * throw [[ClosedKernelRefusal]]: `groupByKey` is outside the closed kernel.
- *
- * A bucket over the budget is cut with [[ColumnBatches.slice]] in input order. This is not a
- * rehash. [[HashExchange.partitionAll]] would change first-seen key order, and
- * [[SpillStore.splitCount]] is a hash-partition count, so neither is used. Each morsel is written,
- * read back, and grouped with [[GroupByKey.group]]. A known key appends its values. A new key goes
- * at the end. The appended groups are not bounded by the budget.
- *
- * A morsel whose table does not fit throws [[ClosedKernelRefusal]] before [[GroupByKey.group]]
- * allocates that table. The store deletes its files on that throw. One store is open per
- * over-budget bucket and is closed before the next bucket starts.
+ * Estimate: the [[GroupTable]] [[GroupByKey]] allocates (4-byte key plus occupancy, slot,
+ * group, and count). Zero rows allocate nothing. Spill off does not throw
+ * [[ClosedKernelRefusal]]: `groupByKey` is outside the closed kernel. Shared spill, null-key, and refusal policy: `docs/SPILL-AND-NULLS.md`.
  */
+
 @SuppressWarnings(
   Array(
     "org.wartremover.warts.Var",
