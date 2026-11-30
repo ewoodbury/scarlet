@@ -15,7 +15,7 @@ import com.ewoodbury.scarlet.runtime.local.{LocalBroadcastService, LocalShuffleS
  * are not planned. The miss path must match the [[WideJoinRows]] oracle. Hits still go through
  * [[WideRun]].
  */
-class TestWideJoinStages extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestWideJoinStages extends AnyFlatSpec with Matchers with WideStageSupport with BeforeAndAfterEach:
 
   private val originalConf = ScarletConf.get
 
@@ -248,18 +248,6 @@ class TestWideJoinStages extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     (broadcastWrites - beforeBroadcast) shouldBe 1
   }
 
-  private def joinOp(planned: DistCollection[WideRow]): Plan.WideJoinOp =
-    planned.plan match
-      case op: Plan.WideJoinOp => op
-      case other =>
-        fail(s"expected WideJoinOp, found ${other.getClass.getName}")
-
-  private def leftOp(planned: DistCollection[WideRow]): Plan.WideLeftJoinOp =
-    planned.plan match
-      case op: Plan.WideLeftJoinOp => op
-      case other =>
-        fail(s"expected WideLeftJoinOp, found ${other.getClass.getName}")
-
   private def innerOracle(planned: DistCollection[WideRow]): Seq[Partition[WideRow]] =
     WideJoinRows.partitions(joinOp(planned))
 
@@ -314,16 +302,6 @@ class TestWideJoinStages extends AnyFlatSpec with Matchers with BeforeAndAfterEa
           }
     }.getOrElse(Vector.empty[String])
 
-  private def cellsOf(parts: Seq[Partition[WideRow]]): List[Vector[Cell]] =
-    parts.iterator.flatMap(_.data.iterator).map(_.cells).toList.sortBy(_.toString)
-
-  private def cellsInOrder(parts: Seq[Partition[WideRow]]): List[Vector[Cell]] =
-    parts.iterator.flatMap(_.data.iterator).map(_.cells).toList
-
-  private def storedCount: Int =
-    ScarletRuntime.get.shuffle match
-      case local: LocalShuffleService => local.storedCount
-      case _ => 0
 
   private def shuffleWrites: Int =
     ScarletRuntime.get.shuffle match

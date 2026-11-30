@@ -7,15 +7,13 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink}
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
-import com.ewoodbury.scarlet.runtime.local.LocalShuffleService
 
 /**
  * Option B hash-shuffle stages for wide group. The miss path (columnar execution off, or a
  * shape the kernel does not cover) goes through [[DAGScheduler]] or a lowered child and must
  * match the [[WideGroupRows]] oracle. Hits still go through [[WideRun]].
  */
-class TestWideGroupStages extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestWideGroupStages extends AnyFlatSpec with Matchers with WideStageSupport with BeforeAndAfterEach:
 
   private val originalConf = ScarletConf.get
 
@@ -190,12 +188,6 @@ class TestWideGroupStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
     bothPathsInOrder(planned) shouldBe oracle
   }
 
-  private def groupOp(planned: DistCollection[WideRow]): Plan.WideGroupOp =
-    planned.plan match
-      case op: Plan.WideGroupOp => op
-      case other =>
-        fail(s"expected WideGroupOp, found ${other.getClass.getName}")
-
   private final case class Staged(cells: List[Vector[Cell]], partitions: Int)
 
   private def onStages(planned: DistCollection[WideRow]): Staged =
@@ -225,16 +217,6 @@ class TestWideGroupStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
     staged.size shouldBe 1
     oracle
 
-  private def cellsInOrder(parts: Seq[Partition[WideRow]]): List[Vector[Cell]] =
-    parts.iterator.flatMap(_.data.iterator).map(_.cells).toList
-
-  private def cellsOf(parts: Seq[Partition[WideRow]]): List[Vector[Cell]] =
-    parts.iterator.flatMap(_.data.iterator).map(_.cells).toList.sortBy(_.toString)
-
-  private def storedCount: Int =
-    ScarletRuntime.get.shuffle match
-      case local: LocalShuffleService => local.storedCount
-      case _ => 0
 
   private def numbers: DistCollection[WideRow] =
     DistCollection.ofColumns(

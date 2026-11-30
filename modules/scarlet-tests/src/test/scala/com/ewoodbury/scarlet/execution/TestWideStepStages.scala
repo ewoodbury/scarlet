@@ -12,7 +12,7 @@ import com.ewoodbury.scarlet.core.*
  * miss path must match the [[WideStepRows]] / [[WideProjectRows]] oracle. Hits still go through
  * [[WideRun]].
  */
-class TestWideStepStages extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestWideStepStages extends AnyFlatSpec with Matchers with WideStageSupport with BeforeAndAfterEach:
 
   private val originalConf = ScarletConf.get
 
@@ -219,24 +219,6 @@ class TestWideStepStages extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     }
     thrown.getMessage shouldBe expected.getMessage
 
-  private def cellsInOrder(parts: Seq[Partition[WideRow]]): Seq[Vector[Cell]] =
-    parts.iterator.flatMap(_.data.iterator).map(_.cells).toSeq
-
-  private def groupOp(planned: DistCollection[WideRow]): Plan.WideGroupOp =
-    planned.plan match
-      case op: Plan.WideGroupOp => op
-      case other => fail(s"expected WideGroupOp, found $other")
-
-  private def sortOp(planned: DistCollection[WideRow]): Plan.WideSortOp =
-    planned.plan match
-      case op: Plan.WideSortOp => op
-      case other => fail(s"expected WideSortOp, found $other")
-
-  private def joinOp(planned: DistCollection[WideRow]): Plan.WideJoinOp =
-    planned.plan match
-      case op: Plan.WideJoinOp => op
-      case other => fail(s"expected WideJoinOp, found $other")
-
   private def filterOp(planned: DistCollection[WideRow]): Plan.WideFilterOp =
     planned.plan match
       case op: Plan.WideFilterOp => op
@@ -283,9 +265,6 @@ class TestWideStepStages extends AnyFlatSpec with Matchers with BeforeAndAfterEa
             row.fields.map(_.name)
           }
     }.getOrElse(Vector.empty[String])
-
-  private def cellsOf(parts: Seq[Partition[WideRow]]): List[Vector[Cell]] =
-    parts.iterator.flatMap(_.data.iterator).map(_.cells).toList.sortBy(_.toString)
 
   private def left: DistCollection[WideRow] =
     DistCollection.ofColumns(
