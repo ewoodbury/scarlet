@@ -74,9 +74,11 @@ final case class DistCollection[A](plan: Plan[A]):
 
   /**
    * Appends one computed column. Arithmetic uses the wider input: double, then float, then long,
-   * then int. A decimal add, subtract, or multiply stays exact. A compare yields bool. Null in an
-   * input yields null. Divide refuses a present zero. Decimal divide is not in this set. `length`
-   * of a string is an int. Other string expressions are not in this set.
+   * then int. A decimal add, subtract, or multiply stays exact. An int beside a decimal is
+   * `decimal(10, 0)`, and a long is `decimal(18, 0)`. A decimal beside a float widens to double. A
+   * decimal divide stores 18 digits at a scale from 4 through 8 and rounds half away from zero. A
+   * compare yields bool. Null in an input yields null. Divide refuses a present zero. `length` of
+   * a string is an int. Other string expressions are not in this set.
    */
   def compute(expr: ColumnExpr, name: String)(using ev: A =:= WideRow): DistCollection[WideRow] =
     WideFields.known(widePlan).foreach(fields => ColumnExpr.checked(expr, fields, name))

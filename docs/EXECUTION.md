@@ -1,0 +1,113 @@
+# Execution paths
+
+How a query runs today, at `b8f702ac` (#523) and later `main` until a fold PR lands. The
+target layout is in `docs/PHYSICAL-V2.md`. Typed admission, layouts, and shape strings
+stay inventoried in `docs/ARCHITECTURE.md` and `TestColumnarContract`.
+
+The engine is synchronous. Cats Effect is not a dependency and is not on the execution
+path.
+
+## Three backplanes
+
+```text
+DistCollection action or Sql.run
+        |
+        v
+DefaultExecutionService
+        |
+        +-- ColumnarPlanner.tryRun
+        |     typed plans  -> ColumnarInterpreter (pair / element kernels)
+        |     wide plans   -> WideRun (column batches; join/group/sort/limit
+        |                      often gather to one partition)
+        |
+        +-- wide special cases when tryRun misses
+        |     WideJoinRows / WideGroupRows / WideOrderRows / WideStepRows
+        |
+        +-- MixedJoin / RowBoundary for some typed mixed plans
+        |
+        `-- otherwise DAGScheduler
+              StageBuilder -> ExecutionPlanner -> StageExecutor
+              LocalTaskScheduler
+```
+
+`PlanWide` is only shuffle classification (`isWide` / `isDirectlyWide`). It is not a
+separate logical IR.
+
+SQL is a frontend. `Sql.run` parses a statement in `scarlet-sql` (JSqlParser) and
+`SqlConvert` builds wide `DistCollection` methods. The module depends only on
+`scarlet-api`. A statement outside the closed set throws, and the message names the node.
+There is no SQL optimizer: conversion is one-shot.
+
+## Typed path
+
+A typed `DistCollection` builds specialized `Plan` nodes (filters, maps, pair joins,
+`reduceByKey`, typed sorts, and the rest). `DefaultExecutionService` asks
+`ColumnarPlanner.tryRun`. On a hit, `ColumnarPlanner.lower` produces a `PhysicalOp` tree
+and `ColumnarInterpreter` runs typed kernels in `scarlet-columnar`. Narrow work is fused
+when the contract allows it. Parallelism on this path uses `MorselScheduler`, a
+process-wide lazy `ForkJoinPool` that is not shut down.
+
+`lower` is all-or-nothing for a plan: a single unsupported node refuses the tree. Some
+actions (`tryTake`, `tryCount`, `tryGroupedSum`) have their own entry points.
+
+A miss may still be handled by `RowBoundary` or `MixedJoin` (decode a lowered child and
+finish on rows when the decoded partitions match). Every other refused plan goes to
+`DAGScheduler`: `StageBuilder` compiles a `StageGraph`, `ExecutionPlanner` runs stages,
+and `LocalTaskScheduler` submits tasks on a fixed thread pool sized at construction.
+Details of that row scheduler are in `docs/DAGScheduler.md`.
+
+## Wide and SQL path
+
+Wide API methods (`filterColumn`, `compute`, `joinColumns`, `groupColumns`, `sortColumn`,
+`limitColumns`, and the rest) build `Plan.Wide*` nodes. SQL reaches the same nodes.
+
+`DefaultExecutionService` special-cases those nodes. It still prefers
+`ColumnarPlanner.tryRun`. When lowering succeeds, `WideRun` executes column batches.
+Wide filter, project, and compute can stay partition-parallel. Wide join, group, sort,
+and limit are different: `WideJoin.hash` exchanges into `defaultShufflePartitions` slices
+and then concatenates the matches into one batch (`WideJoin.scala`). `WideRun` wraps that
+join, a `WideGroup` / `WideGroupList`, a `WideOrder.sort`, and a `WideOrder.limit` as a
+single `Table`, so the action typically sees one partition.
+
+When `tryRun` misses, the service falls back to in-memory oracles: `WideJoinRows`,
+`WideGroupRows`, `WideOrderRows`, and `WideStepRows`. Those materialize rows. They are
+production fallbacks today, not only test oracles.
+
+## StageBuilder throws
+
+`StageBuilder` does not compile wide join, left join, group, sort, or limit into stages.
+Each of those cases throws `UnsupportedOperationException` and names the row oracle that
+is supposed to have run instead (`StageBuilder.scala`, the `WideJoinOp`,
+`WideLeftJoinOp`, `WideGroupOp`, `WideSortOp`, and `WideLimitOp` arms). A wide plan that
+reaches `DAGScheduler` for one of those operators fails rather than executing on the
+stage DAG.
+
+The fold's first executable step is to accept those operators as stage payloads (see
+Option B in `docs/PHYSICAL-V2.md`).
+
+## ColumnarFallback as ClassCastException
+
+`ColumnarFallback` extends `ClassCastException` (`ColumnarFallback.scala`).
+`ColumnarPlanner.tryRun` (and the related try-paths) catch `ClassCastException` and
+return `None`, which `DefaultExecutionService` treats as a row-path retry.
+
+A real user `ClassCastException` can therefore become a silent row rerun. A checksum
+match is not proof that the columnar path ran. `ClosedKernelRefusal` does not extend
+`ClassCastException` and fails the action. `AGENTS.md` already records this hazard. The
+v2 contract replaces it with an explicit `Decline` value.
+
+## Two pools and process-global state
+
+Columnar morsels run on `MorselScheduler`. Row stage tasks run on `LocalTaskScheduler`.
+They do not share a pool. `ScarletConf` and `ScarletRuntime` are process-global.
+`LocalShuffleService` retains shuffle data until an explicit `clear()`. `RetryPolicy`
+retries every exception when `retryableExceptions` is empty. These are current facts, not
+the v2 contract.
+
+## Inventory
+
+`TestColumnarContract` is the executable inventory of typed `Plan` shapes. It asserts 251
+accepted fixtures, 32 excluded fixtures, and 283 covered in total. Adding a logical node
+requires classifying it. That contract does not inventory SQL statements or every wide
+operator shape. Wide and SQL coverage lives in `TestSql*`, `TestTpch*`, `TestWide*`, and
+related suites, and will be unified by the later parity harness.
