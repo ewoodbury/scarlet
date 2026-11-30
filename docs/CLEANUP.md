@@ -19,8 +19,9 @@ There is no `scalar-*` module. The scalar kernels are `Int32Pipeline`, `Int64Pip
 
 `make test` does not run `runMain` benches. A move inside those files is not pinned by the
 suite. Do not delete them. `TestColumnarContract.excludedCases` is not a skipped test: each
-excluded plan is asserted to have no layout. No `ignore`, `pending`, or `cancel` suite was
-found. `pending` is a local name: a bit mask in `ColumnHash.scala:58`, an iterator in
+excluded plan is asserted to have no layout. No `ignore` or `pending` suite was found.
+`TestWideStageSpillHeap` cancels unless `-Dscarlet.spill.heap=true` (`make test-spill`).
+`pending` is a local name: a bit mask in `ColumnHash.scala:58`, an iterator in
 `RankSplitRuns.scala:282`, a boolean in `SpillStore.scala:591`, and a `Vector` in
 `SortScaleBench.scala:698`.
 
@@ -100,33 +101,39 @@ JoinBuildBench) split in `c13`.
 
 | Lines | File | Kind | Why it stays |
 | ---: | --- | --- | --- |
-| 1163 | `ColumnarInterpreter.scala` | Structural | `interpretAt` match over `PhysicalOp` |
-| 1153 | `StageBuilder.scala` | Structural | One walk of `Plan` |
-| 1136 | `BatchCodec.scala` | Accretion | Encode and decode per column shape |
-| 1131 | `Selection.scala` | Accretion | Survivor index plus count and `sumInt32` |
+| 1163 | `FoldedCount.scala` | Structural | Folded int count table and grow |
+| 1162 | `DistCollection.scala` | Accretion | Public API methods |
+| 1156 | `PhysicalOp.scala` | Structural | One ADT of physical operators |
+| 1154 | `Selection.scala` | Accretion | Survivor index plus count and `sumInt32` |
+| 1151 | `TestSqlConvert.scala` | Accretion | SQL conversion cases |
+| 1144 | `PublishedWalk.scala` | Accretion | Contract walk cases |
 | 1125 | `Int32Pipeline.scala` | Accretion of names | Pattern wrappers; sums share `sumInt32` |
-| 1065 | `ColumnarPlanner.scala` | Accretion of gates | Action gates plus `lower` |
+| 1076 | `HashAggregate.scala` | Structural | `GroupTable` owns the slots |
+| 1064 | `TestLeftOuterColumnar.scala` | Accretion | Strategy blocks |
 | 1049 | `TestColumnFilterRange.scala` | Accretion | Same window cases per type |
-| 1040 | `HashAggregate.scala` | Structural | `GroupTable` owns the slots |
-| 1026 | `FoldedCount.scala` | Structural | Folded int count table and grow |
-| 998 | `TestRightOuterColumnar.scala` | Accretion | Strategy blocks |
-| 981 | `TestColumnarActions.scala` | Accretion | `take` / `count` / `sum` / grouped sum |
+| 1041 | `SpillStore.scala` | Structural | File store and codecs share the spill path |
+| 1032 | `ClickBenchSlice.scala` | Accretion | `runMain` fixture |
+| 1024 | `ColumnKernel.scala` | Structural | Leave the loops |
+| 1021 | `HashJoin.scala` | Structural | Leave `Int32Build` with insert and probe |
+| 1002 | `TestRightOuterColumnar.scala` | Accretion | Strategy blocks |
+| 998 | `TestColumnarActions.scala` | Accretion | `take` / `count` / `sum` / grouped sum |
 | 976 | `DenseSum.scala` | Structural | Splitting the class splits the slot arrays |
-| 964 | `TestCountByKey.scala` | Accretion | Int, string, long, then builders |
-| 950 | `TestSelectionBoundary.scala` | Accretion | Publish versus decode per kind |
+| 965 | `TestFullOuterColumnar.scala` | Accretion | Strategy blocks |
+| 953 | `TestSelectionBoundary.scala` | Accretion | Publish versus decode per kind |
+| 952 | `StageBuilder.scala` | Structural | One walk of `Plan` |
 | 947 | `SortMergeRuns.scala` | Structural | Cursor and output buffer share the run |
-| 939 | `TestFullOuterColumnar.scala` | Accretion | Strategy blocks |
 | 933 | `Float64Pipeline.scala` | Accretion of names | Wrappers around `sumFloat` |
-| 932 | `ColumnKernel.scala` | Structural | Leave the loops |
 | 918 | `MaterialisationStudy.scala` | Accretion | `runMain` harness |
 | 914 | `Int64Pipeline.scala` | Structural | Leave until a sixth arity |
-| 901 | `HashJoin.scala` | Structural | Leave `Int32Build` with insert and probe |
+| 907 | `TestColumnarSelection.scala` | Accretion | Selection cases |
 
-Next files under the line: `TestColumnarSelection.scala` 894, `TestLeftOuterColumnar.scala`
-884, `SpillStore.scala` 848, `TestSelection.scala` 844, `SpillBench.scala` 831,
-`ColumnPipeline.scala` 789, `HashExchange.scala` 754, `SortScaleBench.scala` 741,
-`TestColumnarContract.scala` 739, `DistCollection.scala` 715, `JoinBench.scala` 713,
-`CrossEngineBench.scala` 698, `JoinBuildFixture.scala` 697, `StringRankSplitRuns.scala` 663.
+`ColumnarInterpreter` and `ColumnarPlanner` dropped under 900 after earlier splits
+(741 and 879). Next files under the line: `TestCrossEngineShapes.scala` 898,
+`TestColumnarContract.scala` 890, `BatchCodec.scala` 890, `CountByKeyArms.scala` 887,
+`CrossEngineBench.scala` 860, `TestSelection.scala` 852, `ColumnPipeline.scala` 852,
+`SpillBench.scala` 829, `HashExchange.scala` 784, `TestCountByKey.scala` 772,
+`SortScaleBench.scala` 740, `JoinBench.scala` 712, `JoinBuildFixture.scala` 707,
+`StringRankSplitRuns.scala` 663.
 
 ## Specialization, not debt
 
@@ -151,7 +158,7 @@ Do not merge these. The bodies differ by primitive type, and each type has its o
 
 - `checkFileLength` fails above 1200. 1200 is allowed (`build.sbt:6`, `AGENTS.md:21`).
 - `commonSettings` keeps `Test / parallelExecution := false`. `scarlet-tests` forks two JVMs and sets `Test / parallelExecution := true` only to schedule those JVMs. `Test / testForkedParallel` stays false, so suites inside one JVM stay sequential. `Test / fork` stays false, so `runMain` stays in the sbt JVM.
-- `spillEnabled` defaults to false (`ScarletConf.scala:67`).
+- `spillEnabled` defaults to false (`ScarletConf.scala:69`).
 - `Wart.AsInstanceOf` and `Wart.Any` are errors (`build.sbt:27`). `wartremoverWarnings` is
   `Warts.allBut` of the list at `build.sbt:28`, so those names are neither errors nor warnings.
   There is no `-Werror`. A warning does not fail lint (`AGENTS.md:22`).

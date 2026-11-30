@@ -43,9 +43,10 @@ Execution is synchronous. There is no effect type on the path; Cats Effect was r
 
 `Sql.run` is a frontend onto the same service: it builds wide `DistCollection` plans and
 does not compile SQL itself. `DefaultExecutionService` special-cases `Plan.Wide*` join,
-group, sort, and limit: a `ColumnarPlanner.tryRun` miss goes through Option B stages
-or `DAGScheduler`. Wide hash join, group, sort, and limit often gather to one
-partition. See `docs/EXECUTION.md`.
+group, sort, limit, and a filter, compute, or project above one of those: a
+`ColumnarPlanner.tryRun` miss goes through Option B stages or `DAGScheduler`.
+Wide hash join and group hash-shuffle, then merge to one partition; sort and limit
+gather. See `docs/EXECUTION.md`.
 
 ```text
 DistCollection action or Sql.run
@@ -53,7 +54,7 @@ DistCollection action or Sql.run
   -> DefaultExecutionService
        executePartitions:
          bare Plan.Source: return its partitions
-         Plan.Wide* join/group/sort/limit: ColumnarPlanner.tryRun, else Option B stages
+         Plan.Wide* join/group/sort/limit/filter/compute/project: ColumnarPlanner.tryRun, else Option B stages
          ColumnarPlanner.tryRun: lower and interpret an eligible plan
          otherwise DAGScheduler.executePartitions
        take:
