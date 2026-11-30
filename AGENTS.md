@@ -70,6 +70,10 @@ Documentation
 - Do not use all-caps or emojis in technical documentation or to-do lists.
 - Keep documentation concise. Assume a senior engineer who is not yet deep in this engine.
 - When a repeatable change makes the next edit faster or safer, update this file. Put the new rule here once it is true, in the same pull request when the change is small. Delete a rule when the code, the build, or the machine makes it false. Do not record the current task list, a timing from one run, or the name of a session. Keep each fact in one place.
+- Current execution routing is in `docs/EXECUTION.md`. The wide-fold target is in `docs/PHYSICAL-V2.md`.
+
+Wide-fold migration
+- During the wide-fold migration, a new operator goes on `Rel` / `ColumnOp` and its tests. Do not add a `Plan.Wide*` node or a production `Wide*Rows` / `WideRun` fold. Existing wide nodes stay until a later PR removes them.
 
 Reviews
 - Review the diff. Open another file only to confirm a finding.

@@ -1,22 +1,25 @@
 # Architecture
 
-Scarlet is a data processing engine inspired by Spark, written in Scala 3. It has a row execution
-path and a typed columnar path for selected plans, with type erasure confined to named boundaries.
+Scarlet is a data processing engine inspired by Spark, written in Scala 3. It has a typed
+columnar path for selected plans, a wide-row path used by the column API and by SQL, and a
+row fallback, with type erasure confined to named boundaries. Current routing is in
+`docs/EXECUTION.md`. The target after the wide-fold is in `docs/PHYSICAL-V2.md`.
 
 ## Module layout
 
 | Module | Responsibility |
 |---|---|
 | `scarlet-api` | `DistCollection`: the user-facing lazy API. Builds `Plan` trees, triggers actions. |
-| `scarlet-core` | `Plan` ADT, `PlanWide`, `Partition`, `ScarletConf`, `ExecutionService` SPI, IDs. |
-| `scarlet-execution` | The compiler and runtime: `StageBuilder`, `Stage`, `Operation`/`WideOp`, `DAGScheduler`, `ExecutionPlanner`, `StageExecutor`, `ShuffleHandler`, `JoinExecutor`, `Task`. |
+| `scarlet-core` | `Plan` ADT, `PlanWide`, `Partition`, `ScarletConf`, `ExecutionService` SPI, IDs, `ColumnExpr`, `WideRow`. |
+| `scarlet-execution` | The compiler and runtime: `StageBuilder`, `Stage`, `Operation`/`WideOp`, `DAGScheduler`, `ExecutionPlanner`, `StageExecutor`, `ShuffleHandler`, `JoinExecutor`, `Task`, `WideRun`. |
 | `scarlet-runtime` | Execution SPIs (`TaskScheduler`, `ShuffleService`, `Partitioner`, `BroadcastService`) and local in-memory implementations. |
-| `scarlet-columnar` | Column batches, vector kernels, hash aggregate and join, and a local hash exchange. |
+| `scarlet-columnar` | Column batches, vector kernels, hash aggregate and join, wide join/group/order kernels, and a local hash exchange. |
+| `scarlet-sql` | SQL frontend: JSqlParser to wide `DistCollection` builders. Depends only on `api`. |
 | `scarlet-tests` | Aggregated ScalaTest suite (sequential by design; see Testing notes). |
 
-Dependency direction: `api -> core`; `execution -> api, core, runtime, columnar`; `runtime -> core`;
-`columnar` depends on `core` for `ScarletConf` and does not name `Plan`. The logical layer cannot
-name physical types — the split is enforced by the build.
+Dependency direction: `api -> core`; `sql -> api`; `execution -> api, core, runtime, columnar`;
+`runtime -> core`; `columnar` depends on `core` for `ScarletConf` and does not name `Plan`. The
+logical layer cannot name physical types — the split is enforced by the build.
 
 ## Logical vs physical
 
@@ -36,12 +39,21 @@ executor (`StageExecutor`/`ShuffleHandler`/`ExecutionPlanner` dispatch only on `
 
 ## The execution path
 
+Execution is synchronous. There is no effect type on the path; Cats Effect was removed.
+
+`Sql.run` is a frontend onto the same service: it builds wide `DistCollection` plans and
+does not compile SQL itself. `DefaultExecutionService` special-cases `Plan.Wide*` join,
+group, sort, and limit: a `ColumnarPlanner.tryRun` miss uses `Wide*Rows`, and
+`StageBuilder` throws if those operators reach the row DAG. Wide hash join, group, sort,
+and limit often gather to one partition. See `docs/EXECUTION.md`.
+
 ```text
-DistCollection action
+DistCollection action or Sql.run
   -> ExecutionService (SPI, registered by the execution module)
   -> DefaultExecutionService
        executePartitions:
          bare Plan.Source: return its partitions
+         Plan.Wide* join/group/sort/limit: ColumnarPlanner.tryRun, else Wide*Rows
          ColumnarPlanner.tryRun: lower and interpret an eligible plan
          otherwise DAGScheduler.executePartitions
        take:
@@ -65,7 +77,7 @@ asserts both `partitioning` and the exact `PhysicalOp.shape`; this table mirrors
 
 ### Columnar completion contract
 
-The following 220 accepted physical-plan fixtures report the stated layout and lower to the stated physical shape. The excluded list has 35 shapes, for 255 covered in total. All 28 filter/map orderings of lengths 2–4 are covered for int, long, double, and string. Boolean is not in that product.
+The following 251 accepted physical-plan fixtures report the stated layout and lower to the stated physical shape. The excluded list has 32 shapes, for 283 covered in total. Those three counts are asserted in `TestColumnarContract`. All 28 filter/map orderings of lengths 2–4 are covered for int, long, double, and string. Boolean is not in that product.
 `Unknown(2)` denotes the two source partitions in the small contract fixtures. Aggregate and join
 outputs use `Hash(defaultShufflePartitions, RowKeyOrdinals)`. `sortByIntKey`, `sortByLongKey`, and
 `sortByStringKey` use `Range(defaultShufflePartitions, Seq(0))` and `Sorted(Seq(0), Seq(true))`.
@@ -229,14 +241,14 @@ the pair type, such as `(Int, Int) => (Long, Int)`, is excluded: `partitioning`,
 `tryGroupedSum` stay on the row path. The structural peel label is still
 `GroupedSum(MapPair(Scan))`.
 
-These 35 row-path fixture shapes report `partitioning = None`: `mapPartitions`, `repartition`,
+These excluded row-path fixture shapes report `partitioning = None`: `mapPartitions`, `repartition`,
 `coalesce`, `partitionBy`, `flatMap`, `flatMapValues`, `cogroup`, `sortBy`, `groupByKey` on
 double keys, `mapValues` to string or double, double-pair `keys`, `values`,
 `mapValues`, `filterKeys`, and `filterValues`, double-key `reduceByKey` and `join`,
 single-precision `Float` sources and maps, all-null strings, an empty int source without
 a witness, and element maps that do not preserve the column type (`boolean` to `boolean`, `int`
 to `long`, `string`, or a pair, `long` to `int` or `string`, and `double` to `int`).
-Those 35 exclusions plus the 220 accepted fixtures are the 255 covered shapes. The contract table
+Those 32 exclusions plus the 251 accepted fixtures are the 283 covered shapes. The contract table
 above is the inventory; `TestColumnarContract` holds the three count assertions.
 Long outer joins are covered
 by execution tests, not contract fixtures, because the contract does not track the int refusals either.

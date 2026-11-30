@@ -26,7 +26,7 @@ found. `pending` is a local name: a bit mask in `ColumnHash.scala:58`, an iterat
 
 ## Closed in this pass
 
-- Contract counts live in the three assertions (`TestColumnarContract.scala`, 214 / 35 / 249)
+- Contract counts live in the three assertions (`TestColumnarContract.scala`, 251 / 32 / 283)
   and the contract table (`docs/ARCHITECTURE.md`). The arithmetic changelog that still opened
   with "205 accepted, for 240" is gone. Shuffle-write priority is documented once, in
   `docs/DAGScheduler.md`.
