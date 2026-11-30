@@ -77,10 +77,13 @@ filter stays columnar. Each filter, compute, or project partition runs as a sche
 task (`submitWithRetry`). Only when a child also misses does a stageable tree go
 through `DAGScheduler`. A join whose output names are not unique is still staged:
 the join emits rows with the original schema, and a later filter or compute packs
-columns as `c$ordinal` and restores those names at output. `Wide*Rows` live under
-test sources only and are not reachable from `DefaultExecutionService`. A tree
-that `StageBuilderWide.stageable` rejects throws `IllegalStateException` rather
-than falling back to an oracle.
+columns as `c$ordinal` and restores those names at output. A tree
+`StageBuilderWide.stageable` rejects (a wide operator above a typed row op such as
+a filter, map, union, distinct, repartition, or coalesce) runs that child as rows
+in the same job through the private `executePartitions` overload and then applies
+the production kernel; there is no nested public action and no row-oracle fallback.
+The `Wide*Rows` helpers live under test sources only; they are test-only oracles
+and are not reachable from `DefaultExecutionService`.
 
 ## StageBuilder throws
 
@@ -123,7 +126,9 @@ inside `WideJoin`. Right, full, semi, and anti wide joins are not planned.
 When `ColumnarPlanner.tryRun` misses and the children also miss,
 `DefaultExecutionService` and `MixedAction` send a stageable sort, limit, group,
 join, or a filter, compute, or project above one of those (a scan, filter, project,
-compute, sort, limit, group, or join) through `DAGScheduler`. A filter, compute, or
+compute, sort, limit, group, or join) through `DAGScheduler`. An unstageable tree
+runs its child as rows in the same job and then applies the production kernel;
+the `Wide*Rows` oracles are test-only. A filter, compute, or
 project is a new narrow stage after a shuffle or gather, including a broadcast
 join; it does not chain onto that stage. This fixes a correctness bug on main
 introduced by #533: a broadcast join is `isShuffle=false` with `WideColumnJoinOp`

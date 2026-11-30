@@ -447,16 +447,12 @@ private[execution] object WideJoinStages:
       val schema =
         if fields.nonEmpty then fields
         else rows.headOption.map(_.fields).getOrElse(Vector.empty[ColumnField])
-      if uniqueNames(schema) then Seq(Partition(WidePack.toColumns(rows, schema)))
+      if WidePack.unique(schema) then Seq(Partition(WidePack.toColumns(rows, schema)))
       else Seq(Partition(rows))
 
   private def empty(fields: Vector[ColumnField]): Seq[Partition[WideRow]] =
-    if fields.isEmpty || !uniqueNames(fields) then Seq(Partition(Vector.empty[WideRow]))
+    if fields.isEmpty || !WidePack.unique(fields) then Seq(Partition(Vector.empty[WideRow]))
     else Seq(Partition(WidePack.toColumns(Vector.empty, fields)))
-
-  private def uniqueNames(fields: Vector[ColumnField]): Boolean =
-    val names = fields.map(_.name)
-    names.size == names.distinct.size
 
   private def numberLeft(parts: Seq[Partition[_]]): Seq[Partition[(Long, WideRow)]] =
     var at = 0L

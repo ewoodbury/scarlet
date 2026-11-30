@@ -3,26 +3,55 @@ package com.ewoodbury.scarlet.execution
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Test oracle for a wide sort or limit. Production stages use the [[WideOrder]] kernel when it
- * applies, and [[WideOrderStages.sortRows]] for keys that kernel does not cover. This walk
- * materializes the child and uses the same comparators so a stage graph can be checked against it.
+ * Test oracle for a wide sort or limit. Sort is a stable `sortWith` over cells: nulls last in both
+ * directions, present values compared by kind, and a later key (or original position) breaks a
+ * tie. This does not call [[WideOrderStages.sortRows]].
  */
 private[execution] object WideOrderRows:
 
   def sort(op: Plan.WideSortOp): Seq[Partition[WideRow]] =
-    val parts = ExecutionService.get.executePartitions(op.source)
-    val rows = parts.flatMap(_.data).toVector
-    val fields = schema(op.source, rows)
-    Seq(Partition(WideOrderStages.sortRows(rows, op.keys, fields)))
+    val rows = ExecutionService.get.executePartitions(op.source).flatMap(_.data).toVector
+    val sorted = rows.zipWithIndex.sortWith { case ((left, leftAt), (right, rightAt)) =>
+      val compared = op.keys.foldLeft(0) { (state, key) =>
+        if state != 0 then state
+        else
+          val (ordinal, descending) = key
+          order(left, right, ordinal, descending)
+      }
+      if compared != 0 then compared < 0 else leftAt < rightAt
+    }.map((row, _) => row)
+    Seq(Partition(sorted))
 
   def limit(op: Plan.WideLimitOp): Seq[Partition[WideRow]] =
-    val parts = ExecutionService.get.executePartitions(op.source)
-    val rows = parts.iterator.flatMap(_.data.iterator).toVector
+    val rows = ExecutionService.get.executePartitions(op.source).iterator.flatMap(_.data.iterator)
+      .toVector
     require(op.count >= 0, "limit must not be negative")
     require(op.skip >= 0, "offset must not be negative")
     Seq(Partition(rows.iterator.drop(op.skip).take(op.count).toVector))
 
-  private def schema(plan: Plan[WideRow], rows: Vector[WideRow]): Vector[ColumnField] =
-    WideFields.known(plan).orElse(rows.headOption.map(_.fields)).getOrElse {
-      throw new IllegalArgumentException("wide sort has no schema")
+  private def order(left: WideRow, right: WideRow, ordinal: Int, descending: Boolean): Int =
+    val leftCell = cellAt(left, ordinal)
+    val rightCell = cellAt(right, ordinal)
+    (leftCell, rightCell) match
+      case (Cell.Null, Cell.Null) => 0
+      case (Cell.Null, _) => 1
+      case (_, Cell.Null) => -1
+      case (presentLeft, presentRight) =>
+        val compared = present(presentLeft, presentRight)
+        if descending then -compared else compared
+
+  private def present(left: Cell, right: Cell): Int = (left, right) match
+    case (Cell.Int32(a), Cell.Int32(b)) => Integer.compare(a, b)
+    case (Cell.Int64(a), Cell.Int64(b)) => java.lang.Long.compare(a, b)
+    case (Cell.Float64(a), Cell.Float64(b)) => java.lang.Double.compare(a, b)
+    case (Cell.Float32(a), Cell.Float32(b)) => java.lang.Float.compare(a, b)
+    case (Cell.Utf8(a), Cell.Utf8(b)) => TextRule.compare(a, b)
+    case (Cell.Decimal(_, leftScale, leftValue), Cell.Decimal(_, rightScale, rightValue)) =>
+      DecimalRules.compare(leftValue, leftScale, rightValue, rightScale)
+    case (Cell.Bool(a), Cell.Bool(b)) => java.lang.Boolean.compare(a, b)
+    case (a, b) => throw new IllegalArgumentException(s"sort cells are $a and $b")
+
+  private def cellAt(row: WideRow, ordinal: Int): Cell =
+    row.cells.lift(ordinal).getOrElse {
+      throw new IllegalArgumentException(s"column $ordinal outside width ${row.cells.size}")
     }

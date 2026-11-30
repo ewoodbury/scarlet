@@ -5,8 +5,9 @@ import scala.collection.mutable
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Test oracle for a wide group. Kernel shapes use this independent row fold; other legal shapes
- * use [[GroupList]], matching production.
+ * Test oracle for a wide group. Kernel shapes use this independent row fold; decimal and other
+ * [[GroupList]] shapes use a small plain-row fold with the same first-seen, null-key, and
+ * measure rules. This does not call [[GroupList.fold]].
  *
  * A null key is dropped. A null measure increments count and is skipped by sum, min, and max. A
  * key whose measures are all null still emits a row. A string measure emits count, min, and max,
@@ -82,8 +83,7 @@ private[execution] object WideGroupRows:
       case None =>
         GroupShape.output(fields, keys, measures) match
           case Some(out) =>
-            val folded = GroupList.fold(fields, keys, measures, rows.map(_.cells))
-            Seq(Partition(folded.map(cells => WideRow(out, cells))))
+            Seq(Partition(foldList(rows, fields, keys, measures, out)))
           case None =>
             GroupShape.classic(keys, measures).foreach { shape =>
               WideAggregate.checkSum(fields, shape.key, shape.measure, shape.key2, shape.sum2)
@@ -91,6 +91,176 @@ private[execution] object WideGroupRows:
             throw new IllegalArgumentException(
               s"columns $keys of ${fields.map(_.kind)} do not group",
             )
+
+
+  /** Independent first-seen fold for shapes the kernel Acc path does not cover. */
+  private def foldList(
+      rows: Vector[WideRow],
+      fields: Vector[ColumnField],
+      keys: Vector[Int],
+      measures: Vector[Measure],
+      out: Vector[ColumnField],
+  ): Vector[WideRow] =
+    val groups = mutable.LinkedHashMap.empty[Vector[Cell], ListAcc]
+    if keys.isEmpty then
+      val _ = groups.put(Vector.empty[Cell], new ListAcc(measures.size))
+    rows.foreach { row =>
+      listKey(row, keys, fields) match
+        case None => ()
+        case Some(key) =>
+          val acc = groups.getOrElseUpdate(key, new ListAcc(measures.size))
+          acc.count += 1L
+          measures.zipWithIndex.foreach { (measure, index) =>
+            acc.note(index, cellAt(row.cells, ordinalOf(measure)))
+          }
+    }
+    groups.iterator.map { (key, acc) =>
+      WideRow(
+        out,
+        key ++ Vector(Cell.Int64(acc.count)) ++ measures.zipWithIndex.map { (measure, index) =>
+          listValue(acc.cells(index), measure, fields)
+        },
+      )
+    }.toVector
+
+  private def listKey(
+      row: WideRow,
+      keys: Vector[Int],
+      fields: Vector[ColumnField],
+  ): Option[Vector[Cell]] =
+    val cells = keys.map { ordinal =>
+      fields.lift(ordinal).map(_.kind) match
+        case Some(ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8) => ()
+        case _ =>
+          throw new IllegalArgumentException(
+            s"columns $keys of ${fields.map(_.kind)} do not group",
+          )
+      cellAt(row.cells, ordinal) match
+        case Cell.Null => None
+        case cell @ (Cell.Int32(_) | Cell.Int64(_) | Cell.Utf8(_)) => Some(cell)
+        case other =>
+          throw new IllegalArgumentException(s"group key $other is not int, long, or string")
+    }
+    if cells.exists(_.isEmpty) then None else Some(cells.flatten)
+
+  private def listValue(
+      cells: Vector[Cell],
+      measure: Measure,
+      fields: Vector[ColumnField],
+  ): Cell =
+    val kind = fields.lift(ordinalOf(measure)).map(_.kind).getOrElse {
+      throw new IllegalArgumentException(s"measure $measure has no column")
+    }
+    val present = cells.collect { case cell if !isNull(cell) => cell }
+    measure match
+      case Measure.Sum(_) => listSum(present, kind)
+      case Measure.Min(_) => listExtreme(present, kind, least = true)
+      case Measure.Max(_) => listExtreme(present, kind, least = false)
+      case Measure.Distinct(_) =>
+        kind match
+          case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 =>
+            Cell.Int64(present.distinct.size.toLong)
+          case other =>
+            throw new IllegalArgumentException(s"distinct of $other is not supported")
+      case Measure.Present(_) =>
+        kind match
+          case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
+              ColumnKind.Utf8 | ColumnKind.Decimal(_, _) =>
+            Cell.Int64(present.size.toLong)
+          case other =>
+            throw new IllegalArgumentException(s"count of $other is not supported")
+
+  private def listSum(cells: Vector[Cell], kind: ColumnKind): Cell =
+    if cells.isEmpty then Cell.Null
+    else
+      kind match
+        case ColumnKind.Int32 | ColumnKind.Int64 =>
+          Cell.Int64(cells.foldLeft(0L) { (total, cell) =>
+            total + (cell match
+              case Cell.Int32(value) => value.toLong
+              case Cell.Int64(value) => value
+              case other => throw new IllegalArgumentException(s"measure $other does not aggregate")
+            )
+          })
+        case ColumnKind.Float64 | ColumnKind.Float32 =>
+          Cell.Float64(cells.foldLeft(0.0) { (total, cell) =>
+            total + (cell match
+              case Cell.Float64(value) => value
+              case Cell.Float32(value) => value.toDouble
+              case other => throw new IllegalArgumentException(s"measure $other does not aggregate")
+            )
+          })
+        case ColumnKind.Decimal(_, scale) =>
+          val total = cells.foldLeft(0L) { (acc, cell) =>
+            val value = cell match
+              case Cell.Decimal(_, _, stored) => stored
+              case other => throw new IllegalArgumentException(s"measure $other does not aggregate")
+            val sum =
+              try Math.addExact(acc, value)
+              catch
+                case _: ArithmeticException =>
+                  throw new IllegalArgumentException(
+                    s"decimal value does not fit precision ${DecimalRules.MaxPrecision}",
+                  )
+            if !DecimalRules.fits(sum, DecimalRules.MaxPrecision) then
+              throw new IllegalArgumentException(
+                s"decimal value does not fit precision ${DecimalRules.MaxPrecision}",
+              )
+            sum
+          }
+          Cell.Decimal(DecimalRules.MaxPrecision, scale, total)
+        case other => throw new IllegalArgumentException(s"sum of $other is not supported")
+
+  private def listExtreme(cells: Vector[Cell], kind: ColumnKind, least: Boolean): Cell =
+    val folded = cells.foldLeft(Option.empty[Cell]) { (acc, right) =>
+      acc match
+        case None => Some(right)
+        case Some(left) =>
+          val compared = (left, right) match
+            case (Cell.Int32(a), Cell.Int32(b)) => Integer.compare(a, b)
+            case (Cell.Int64(a), Cell.Int64(b)) => java.lang.Long.compare(a, b)
+            case (Cell.Float64(a), Cell.Float64(b)) => java.lang.Double.compare(a, b)
+            case (Cell.Float32(a), Cell.Float32(b)) => java.lang.Float.compare(a, b)
+            case (Cell.Utf8(a), Cell.Utf8(b)) => TextRule.compare(a, b)
+            case (a, b) => throw new IllegalArgumentException(s"measure $a does not aggregate")
+          if least then if compared <= 0 then Some(left) else Some(right)
+          else if compared >= 0 then Some(left) else Some(right)
+    }
+    folded match
+      case None => Cell.Null
+      case Some(result) if kindOk(result, kind) => result
+      case Some(other) => throw new IllegalArgumentException(s"measure $other does not aggregate")
+
+  private def isNull(cell: Cell): Boolean = cell match
+    case Cell.Null => true
+    case _ => false
+
+  private def kindOk(cell: Cell, kind: ColumnKind): Boolean = (cell, kind) match
+    case (Cell.Int32(_), ColumnKind.Int32) => true
+    case (Cell.Int64(_), ColumnKind.Int64) => true
+    case (Cell.Float64(_), ColumnKind.Float64) => true
+    case (Cell.Float32(_), ColumnKind.Float32) => true
+    case (Cell.Utf8(_), ColumnKind.Utf8) => true
+    case _ => false
+
+  private def ordinalOf(measure: Measure): Int = measure match
+    case Measure.Sum(ordinal) => ordinal
+    case Measure.Min(ordinal) => ordinal
+    case Measure.Max(ordinal) => ordinal
+    case Measure.Distinct(ordinal) => ordinal
+    case Measure.Present(ordinal) => ordinal
+
+  private def cellAt(row: Vector[Cell], ordinal: Int): Cell =
+    row.lift(ordinal).getOrElse {
+      throw new IllegalArgumentException(s"column $ordinal outside width ${row.size}")
+    }
+
+  private final class ListAcc(width: Int):
+    var count: Long = 0L
+    val cells: Array[Vector[Cell]] = Array.fill(width)(Vector.empty[Cell])
+
+    def note(index: Int, cell: Cell): Unit =
+      cells(index) = cells(index) :+ cell
 
   private def materialize(plan: Plan[WideRow]): (Vector[ColumnField], Vector[WideRow]) =
     val parts = ExecutionService.get.executePartitions(plan)
