@@ -116,6 +116,9 @@ class TestWideStageSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEa
       checksum(planned, WideGroupRows.partitions(groupOp(planned)))
       WideGroupSpill.filesWrittenForTest should be > 0L
       WideGroupSpill.bytesWrittenForTest should be > 0L
+      info(
+        s"wide-group-spill rows=$lowHeapRows files=${WideGroupSpill.filesWrittenForTest} bytes=${WideGroupSpill.bytesWrittenForTest}",
+      )
       listed(dir).isEmpty shouldBe true
       storedCount shouldBe 0
     }
@@ -127,6 +130,9 @@ class TestWideStageSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEa
       checksum(planned, WideOrderRows.sort(sortOp(planned)))
       WideOrderSpill.filesWrittenForTest should be > 0L
       WideOrderSpill.bytesWrittenForTest should be > 0L
+      info(
+        s"wide-sort-spill rows=$lowHeapRows files=${WideOrderSpill.filesWrittenForTest} bytes=${WideOrderSpill.bytesWrittenForTest}",
+      )
       listed(dir).isEmpty shouldBe true
       storedCount shouldBe 0
     }

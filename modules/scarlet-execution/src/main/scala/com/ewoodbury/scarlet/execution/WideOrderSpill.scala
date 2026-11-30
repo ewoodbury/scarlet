@@ -109,8 +109,7 @@ private[execution] object WideOrderSpill:
     while runs.size > 1 do
       val next = Vector.newBuilder[SpillFile]
       runs.grouped(fan).foreach { group =>
-        if group.size == 1 then
-          group.headOption.foreach(file => next += file)
+        if group.size == 1 then group.headOption.foreach(file => next += file)
         else
           val merged = mergeFiles(store, group, op, fields, conf)
           group.foreach(_.delete())
@@ -221,10 +220,14 @@ private[execution] object WideOrderSpill:
   private def decode(batch: ColumnBatch, fields: Vector[ColumnField]): Vector[(Long, WideRow)] =
     if batch.length == 0 then Vector.empty[(Long, WideRow)]
     else
-      WideBatch.decode(batch, fields :+ GatherField).iterator.map { row =>
-        val at = gatherOf(row, fields)
-        (at, WideRow(fields, row.cells.take(fields.size)))
-      }.toVector
+      WideBatch
+        .decode(batch, fields :+ GatherField)
+        .iterator
+        .map { row =>
+          val at = gatherOf(row, fields)
+          (at, WideRow(fields, row.cells.take(fields.size)))
+        }
+        .toVector
 
   private def gatherOf(row: WideRow, fields: Vector[ColumnField]): Long =
     row.cells.lift(fields.size) match
@@ -232,7 +235,10 @@ private[execution] object WideOrderSpill:
       case other =>
         throw new IllegalStateException(s"expected gather index, found $other")
 
-  private def fieldsOf(inputs: Seq[Partition[_]], schema: Vector[ColumnField]): Vector[ColumnField] =
+  private def fieldsOf(
+      inputs: Seq[Partition[_]],
+      schema: Vector[ColumnField],
+  ): Vector[ColumnField] =
     val fromColumns = inputs.iterator
       .map(_.data)
       .collectFirst {

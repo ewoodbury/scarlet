@@ -110,7 +110,6 @@ private[execution] object WideGroupStages:
         else rows.headOption.map(_.fields).getOrElse(Vector.empty[ColumnField])
       Partition(WideGroupSpill.fold(op, numbered, fields, ScarletConf.get))
 
-
   private[execution] def foldNumbered(
       op: WideColumnGroupOp,
       numbered: Array[(Long, WideRow)],

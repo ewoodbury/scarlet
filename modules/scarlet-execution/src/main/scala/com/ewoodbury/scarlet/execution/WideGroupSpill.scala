@@ -210,13 +210,17 @@ private[execution] object WideGroupSpill:
   private def decode(batch: ColumnBatch, fields: Vector[ColumnField]): Vector[(Long, WideRow)] =
     if batch.length == 0 then Vector.empty[(Long, WideRow)]
     else
-      WideBatch.decode(batch, fields :+ WideColumnExchange.SeenField).iterator.map { row =>
-        val at = row.cells.lift(fields.size) match
-          case Some(Cell.Int64(value)) => value
-          case other =>
-            throw new IllegalStateException(s"expected seen index, found $other")
-        (at, WideRow(fields, row.cells.take(fields.size)))
-      }.toVector
+      WideBatch
+        .decode(batch, fields :+ WideColumnExchange.SeenField)
+        .iterator
+        .map { row =>
+          val at = row.cells.lift(fields.size) match
+            case Some(Cell.Int64(value)) => value
+            case other =>
+              throw new IllegalStateException(s"expected seen index, found $other")
+          (at, WideRow(fields, row.cells.take(fields.size)))
+        }
+        .toVector
 
   private def chunkRows(width: Int, conf: ScarletConf): Int =
     val perRow = math.max(retainedBytes(1, width), 1L)
@@ -244,7 +248,6 @@ private[execution] object WideGroupSpill:
           (math.min(at, other), combine(left, right, out))
         }
         Vector(merged)
-
 
   private def stem(name: String): String =
     val letters = name.takeWhile(ch => ch >= 'a' && ch <= 'z')
