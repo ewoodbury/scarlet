@@ -19,12 +19,12 @@ private[scarlet] object IntPairEncode:
     val count = values.size
     val leftValues = new Array[Int](count)
     val rightValues = new Array[Int](count)
-    val rows = values.iterator
+    val rows = PairRow.iterator(values)
     val left = new PairHoles
     val right = new PairHoles
     var row = 0
     while (row < count) {
-      val pair = rows.next()
+      val pair = PairRow.read(rows.next())
       write(pair, 0, "key", leftValues, left, row)
       write(pair, 1, "value", rightValues, right, row)
       row += 1
@@ -47,11 +47,11 @@ private[scarlet] object IntPairEncode:
     val role = if (ordinal == 0) "key" else "value"
     val count = values.size
     val stored = new Array[Int](count)
-    val rows = values.iterator
+    val rows = PairRow.iterator(values)
     val holes = new PairHoles
     var row = 0
     while (row < count) {
-      write(rows.next(), ordinal, role, stored, holes, row)
+      write(PairRow.read(rows.next()), ordinal, role, stored, holes, row)
       row += 1
     }
     new ColumnBatch(

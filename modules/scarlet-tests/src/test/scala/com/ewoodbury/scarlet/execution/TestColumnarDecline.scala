@@ -211,6 +211,21 @@ class TestColumnarDecline extends AnyFlatSpec with Matchers with BeforeAndAfterE
     check(Seq[Any]((1L, 2L), "x"))
   }
 
+  it should "fall back when a later pair row is a non-Tuple2 Product2" in {
+    def check(rows: Seq[Any]): Unit =
+      val filtered = DistCollection(rows, 1).filter((_: Any) => true)
+      ColumnarPlanner.lower(filtered.plan).isDefined shouldBe true
+      ColumnarPlanner.tryRun(filtered.plan).shouldBeEmpty
+      ColumnarPlanner.tryCount(filtered.plan).shouldBeEmpty
+      ColumnarPlanner.tryTake(filtered.plan, rows.size).shouldBeEmpty
+      filtered.collect() shouldBe rows
+      filtered.count() shouldBe rows.size.toLong
+      filtered.take(rows.size) shouldBe rows.toList
+
+    check(Seq[Any]((1, 2), CP(3, 4)))
+    check(Seq[Any]((1L, 2L), CPL(3L, 4L)))
+  }
+
   it should "decline a later null in an int or long source and keep the null" in {
     val ints = Seq[Any](1, null, 3)
     val intFiltered = DistCollection(ints, 1).filter((_: Any) => true)
@@ -271,3 +286,6 @@ class TestColumnarDecline extends AnyFlatSpec with Matchers with BeforeAndAfterE
     thrown should not be a[ColumnarFallback]
     hits.get() shouldBe 2
   }
+
+private final case class CP(_1: Int, _2: Int) extends Product2[Int, Int]
+private final case class CPL(_1: Long, _2: Long) extends Product2[Long, Long]

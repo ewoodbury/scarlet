@@ -187,6 +187,7 @@ private[execution] object SourceEncode:
       encodeOneSide(partitions, key = false)
     else encodePairPartitions(partitions, rows => BatchCodec.intPairsPreservingAbsence(rows))
 
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def encodeOneSide(partitions: Seq[Partition[_]], key: Boolean): Vector[ColumnBatch] =
     import com.ewoodbury.scarlet.core.IntPairArrays
 
@@ -197,10 +198,10 @@ private[execution] object SourceEncode:
           BatchCodec.copiedInts(column)
         case other =>
           // Named erasure boundary. Classification already selected `(Int, Int)` elements.
-          // [[PairRows]] requires a `Tuple2`. `productElement` keeps a null component absent
+          // The encoder requires a `Tuple2`. `productElement` keeps a null component absent
           // and does not read the other component.
           val ordinal = if (key) then 0 else 1
-          IntPairEncode.side(PairRows.products(other), ordinal)
+          IntPairEncode.side(other.asInstanceOf[Iterable[Product]], ordinal)
     }.toVector
 
   /**
@@ -219,6 +220,7 @@ private[execution] object SourceEncode:
       encodeLongSide(partitions, key = false)
     else encodeLongPairPartitions(partitions)
 
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def encodeLongSide(partitions: Seq[Partition[_]], key: Boolean): Vector[ColumnBatch] =
     import com.ewoodbury.scarlet.core.LongPairArrays
 
@@ -229,10 +231,10 @@ private[execution] object SourceEncode:
           BatchCodec.copiedLongs(column)
         case other =>
           // Named erasure boundary. Classification already selected long-pair elements.
-          // [[PairRows]] requires a `Tuple2`. `productElement` does not cast the other
+          // The encoder requires a `Tuple2`. `productElement` does not read the other
           // component.
           val ordinal = if (key) then 0 else 1
-          BatchCodec.longPairSide(PairRows.products(other), ordinal)
+          BatchCodec.longPairSide(other.asInstanceOf[Iterable[Product]], ordinal)
     }.toVector
 
   /**
@@ -246,6 +248,7 @@ private[execution] object SourceEncode:
     if (parts.length <= 1 || workers <= 1) then parts.map(encodeOneLongPartition)
     else MorselScheduler.map(parts, workers)((_, partition) => encodeOneLongPartition(partition))
 
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def encodeOneLongPartition(partition: Partition[_]): ColumnBatch =
     import com.ewoodbury.scarlet.core.LongPairArrays
 
@@ -253,7 +256,7 @@ private[execution] object SourceEncode:
       case pairs: LongPairArrays => BatchCodec.copiedLongPairs(pairs.keys, pairs.values)
       case other =>
         // Named erasure boundary. Classification already selected `(Long, Long)` elements.
-        BatchCodec.longPairs(PairRows.longPairs(other))
+        BatchCodec.longPairs(other.asInstanceOf[Iterable[(Long, Long)]])
 
   /**
    * One batch per owned long-pair partition, in partition order, sharing the partition arrays.
@@ -295,6 +298,7 @@ private[execution] object SourceEncode:
   private[execution] def encodeGroupedPairs(partitions: Seq[Partition[_]]): Vector[ColumnBatch] =
     encodePairPartitions(partitions, rows => BatchCodec.intPairsPreservingAbsence(rows))
 
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def encodePairPartitions(
       partitions: Seq[Partition[_]],
       encodeBoxed: Iterable[(Int, Int)] => ColumnBatch,
@@ -306,7 +310,7 @@ private[execution] object SourceEncode:
         case pairs: IntPairArrays => BatchCodec.copiedIntPairs(pairs.keys, pairs.values)
         case other =>
           // Named erasure boundary. Classification already selected `(Int, Int)` elements.
-          encodeBoxed(PairRows.intPairs(other))
+          encodeBoxed(other.asInstanceOf[Iterable[(Int, Int)]])
     }.toVector
 
   /**

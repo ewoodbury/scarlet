@@ -156,12 +156,12 @@ object BatchCodec extends BatchCodecParts:
     val count = values.size
     val texts = new Array[String](count)
     val ints = new Array[Int](count)
-    val rows = values.iterator
+    val rows = PairRow.iterator(values)
     var row = 0
     var absent = Option.empty[Array[Boolean]]
     while (row < count) {
-      val pair = rows.next()
-      texts(row) = pair._1
+      val pair = PairRow.read(rows.next())
+      texts(row) = pair._1.asInstanceOf[String]
       absent = writeStringInt(pair, ints, absent, count, row)
       row += 1
     }
@@ -182,11 +182,11 @@ object BatchCodec extends BatchCodecParts:
   def stringIntValues(values: Iterable[(String, Int)]): ColumnBatch =
     val count = values.size
     val ints = new Array[Int](count)
-    val rows = values.iterator
+    val rows = PairRow.iterator(values)
     var row = 0
     var absent = Option.empty[Array[Boolean]]
     while (row < count) {
-      absent = writeStringInt(rows.next(), ints, absent, count, row)
+      absent = writeStringInt(PairRow.read(rows.next()), ints, absent, count, row)
       row += 1
     }
     batch(Int32Column.of(ints, componentValidity(absent, count), count))
@@ -253,17 +253,17 @@ object BatchCodec extends BatchCodecParts:
     )
 
   /** One fill of each column. `size` then the iterator, so a `Seq` is not copied twice. */
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Var"))
   def intPairs(values: Iterable[(Int, Int)]): ColumnBatch =
     val n = values.size
     val leftValues = new Array[Int](n)
     val rightValues = new Array[Int](n)
-    val iterator = values.iterator
+    val iterator = PairRow.iterator(values)
     var row = 0
     while (row < n) {
-      val pair = iterator.next()
-      leftValues(row) = pair._1
-      rightValues(row) = pair._2
+      val pair = PairRow.read(iterator.next())
+      leftValues(row) = pair._1.asInstanceOf[Int]
+      rightValues(row) = pair._2.asInstanceOf[Int]
       row += 1
     }
     pairBatch(
@@ -563,11 +563,11 @@ object BatchCodec extends BatchCodecParts:
   private[scarlet] def longPairSide(values: Iterable[Product], ordinal: Int): ColumnBatch =
     val count = values.size
     val filled = new Array[Long](count)
-    val rows = values.iterator
+    val rows = PairRow.iterator(values)
     var row = 0
     var absent = Option.empty[Array[Boolean]]
     while (row < count) {
-      val pair = rows.next()
+      val pair = PairRow.read(rows.next())
       absent = writeLongComponent(pair, ordinal, filled, absent, count, row)
       row += 1
     }

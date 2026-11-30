@@ -99,12 +99,12 @@ private[columnar] trait BatchCodecParts:
     val count = values.size
     val leftValues = new Array[Long](count)
     val rightValues = new Array[Long](count)
-    val rows = values.iterator
+    val rows = PairRow.iterator(values)
     var row = 0
     var leftAbsent = Option.empty[Array[Boolean]]
     var rightAbsent = Option.empty[Array[Boolean]]
     while (row < count) {
-      val pair = rows.next()
+      val pair = PairRow.read(rows.next())
       leftAbsent = writeLongComponent(pair, 0, leftValues, leftAbsent, count, row)
       rightAbsent = writeLongComponent(pair, 1, rightValues, rightAbsent, count, row)
       row += 1

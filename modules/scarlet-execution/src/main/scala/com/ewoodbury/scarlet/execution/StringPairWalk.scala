@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
+import scala.collection.immutable.ArraySeq
+
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Partition, Plan}
 
@@ -34,7 +36,9 @@ private[execution] object StringPairWalk:
       case (false, true) =>
         partitions.map(partition => valuesOnly(rowsOf(partition))).toVector
       case _ =>
-        partitions.map(partition => BatchCodec.stringIntPairs(rowsOf(partition))).toVector
+        partitions
+          .map(partition => BatchCodec.stringIntPairs(stringPairs(rowsOf(partition))))
+          .toVector
     Columns.StringPairs(batches)
 
   /** A live null int cannot be reduced. The row path runs instead. Group keeps that null. */
@@ -169,17 +173,39 @@ private[execution] object StringPairWalk:
   private def missingRows: Nothing =
     throw new IllegalStateException("string pair row filter lost its selection")
 
-  private def keysOnly(rows: Iterable[(String, Int)]): ColumnBatch =
-    BatchCodec.strings(rows.map(pair => pair._1))
+  @SuppressWarnings(
+    Array(
+      "org.wartremover.warts.AsInstanceOf",
+      "org.wartremover.warts.Null",
+      "org.wartremover.warts.Var",
+    ),
+  )
+  private def keysOnly(rows: Iterable[?]): ColumnBatch =
+    val count = rows.size
+    val texts = new Array[String](count)
+    val iterator = PairRow.iterator(rows)
+    var row = 0
+    while (row < count) {
+      texts(row) = PairRow.read(iterator.next())._1.asInstanceOf[String]
+      row += 1
+    }
+    BatchCodec.strings(ArraySeq.unsafeWrapArray(texts))
 
-  private def valuesOnly(rows: Iterable[(String, Int)]): ColumnBatch =
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
+  private def valuesOnly(rows: Iterable[?]): ColumnBatch =
     // A null int stays a clear bit. [[BatchCodec.ints]] would store it as zero. The projection
-    // declines later if that bit is still live.
-    BatchCodec.stringIntValues(rows)
+    /* declines later if that bit is still live. [[BatchCodec.stringIntValues]] requires a
+     * `Tuple2`. */
+    BatchCodec.stringIntValues(rows.asInstanceOf[Iterable[(String, Int)]])
 
-  private def rowsOf(partition: Partition[_]): Iterable[(String, Int)] =
-    // The encoder reads the value with productElement, so a null int is not unboxed here.
-    PairRows.stringInts(partition.data)
+  private def rowsOf(partition: Partition[_]): Iterable[?] =
+    // The encoder requires a `Tuple2` and reads the value with productElement, so a null int is
+    // not unboxed here.
+    partition.data
+
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
+  private def stringPairs(rows: Iterable[?]): Iterable[(String, Int)] =
+    rows.asInstanceOf[Iterable[(String, Int)]]
 
   /**
    * The value column of a filter batch. A narrowed batch carries only the value, so it is the

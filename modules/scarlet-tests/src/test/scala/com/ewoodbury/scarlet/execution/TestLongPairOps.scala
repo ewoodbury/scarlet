@@ -99,7 +99,9 @@ class TestLongPairOps extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       pair(longRef(1L), longRef(10L)),
       pair(longRef(3L), longRef(0L)),
     )
-    row(rows(mixed).filter((_: (Long, Long)) => true).collect().toList).length shouldBe mixed.length
+    row(
+      rows(mixed).filter((_: (Long, Long)) => true).collect().toList,
+    ).length shouldBe mixed.length
   }
 
   it should "call the predicate once per present row, including a row it rejects" in {
@@ -110,7 +112,10 @@ class TestLongPairOps extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       pair._1 > 0L && pair._2 > 0L
     }
 
-    columnar(filtered) shouldBe Seq(pair(longRef(1L), longRef(10L)), pair(longRef(1L), longRef(10L)))
+    columnar(filtered) shouldBe Seq(
+      pair(longRef(1L), longRef(10L)),
+      pair(longRef(1L), longRef(10L)),
+    )
     calls.get() shouldBe 4
   }
 
@@ -257,7 +262,8 @@ class TestLongPairOps extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       ordinals: Set[Int],
       expected: Seq[Long],
   ): Unit =
-    val op = ColumnarPlanner.lower(collection.plan).getOrElse(fail("projection stayed on the row path"))
+    val op =
+      ColumnarPlanner.lower(collection.plan).getOrElse(fail("projection stayed on the row path"))
     ColumnUse.ordinals(collection.plan, op) shouldBe ordinals
     val columns = ColumnarInterpreter.interpret(collection.plan, op)
     ColumnarInterpreter.batchesOf(columns).foreach { batch =>
@@ -328,13 +334,16 @@ class TestLongPairOps extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     values.iterator.drop(index).next()
 
   /**
-   * First row is a real pair so classification can witness long pairs. The second row throws if
-   * the unused side is read. The `Iterable` cast does not touch the elements.
+   * First row is a real pair so classification can witness long pairs. The second row is a
+   * `Tuple2` whose unused component is not a `Long`, so a keys or values encode that reads the
+   * other side declines. The `Iterable` cast does not touch the elements.
    */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def sideSource(kept: Long, ordinal: Int): DistCollection[(Long, Long)] =
-    val elements: Vector[AnyRef] =
-      Vector(pair(longRef(4L), longRef(8L)), new OneSide(kept, ordinal))
+    val second: AnyRef =
+      if (ordinal == 0) then Tuple2(longRef(kept), "unused")
+      else Tuple2("unused", longRef(kept))
+    val elements: Vector[AnyRef] = Vector(pair(longRef(4L), longRef(8L)), second)
     DistCollection(
       Plan.Source(
         Seq(Partition(elements.asInstanceOf[Iterable[(Long, Long)]])),
@@ -346,30 +355,3 @@ class TestLongPairOps extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     component(row, ordinal) match
       case value: Long => value
       case _ => fail(s"expected a present long at ordinal $ordinal")
-
-  /**
-   * One side of a boxed pair. `productElement` throws for every ordinal other than `ordinal`, so
-   * a keys or values encode that reads the unused side fails the test. The first row of the
-   * source stays a real tuple: classification reads that row only.
-   */
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.Throw",
-    ),
-  )
-  private final class OneSide(kept: Long, ordinal: Int) extends Product2[Long, Long]:
-
-    def _1: Long = read(0).longValue
-
-    def _2: Long = read(1).longValue
-
-    def canEqual(that: Any): Boolean = false
-
-    override def productArity: Int = 2
-
-    override def productElement(n: Int): Any = read(n)
-
-    private def read(n: Int): java.lang.Long =
-      if (n == ordinal) then java.lang.Long.valueOf(kept)
-      else throw new IllegalStateException(s"long-pair side $n was read")

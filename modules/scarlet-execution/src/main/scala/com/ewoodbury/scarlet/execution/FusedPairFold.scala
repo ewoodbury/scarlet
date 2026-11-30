@@ -48,7 +48,7 @@ private[execution] object FusedPairFold:
 
   private enum Piece:
     case Owned(keys: Array[Int], values: Array[Int], start: Int, length: Int)
-    case Boxed(rows: Iterable[Product])
+    case Boxed(rows: Iterable[?])
 
   private def fold(
       partitions: Seq[Partition[_]],
@@ -57,7 +57,7 @@ private[execution] object FusedPairFold:
   )(
       owned: (Array[Int], Array[Int], Int, Int) => Long,
   )(
-      boxedRows: Iterable[Product] => Long,
+      boxedRows: Iterable[?] => Long,
   ): Long =
     val pieces = cuts(partitions, batchSize)
     if (pieces.isEmpty) then 0L
@@ -78,8 +78,8 @@ private[execution] object FusedPairFold:
           }
         case other =>
           // Named erasure boundary. Classification already selected `(Int, Int)` elements.
-          // [[PairRows]] requires a `Tuple2`. `productElement` keeps a null component absent.
-          Vector(Piece.Boxed(PairRows.products(other)))
+          // The boxed pass requires a `Tuple2`. `productElement` keeps a null component absent.
+          Vector(Piece.Boxed(other))
     }
 
   /**
@@ -96,17 +96,17 @@ private[execution] object FusedPairFold:
     ),
   )
   private def boxed(
-      rows: Iterable[Product],
+      rows: Iterable[?],
       steps: List[Selection.Step],
       counting: Boolean,
       measureOrdinal: Int,
   ): Long =
     require(steps.nonEmpty, "a filter stack needs a predicate")
     requireSteps(steps)
-    val iterator = rows.iterator
+    val iterator = PairRow.iterator(rows)
     var total = 0L
     while (iterator.hasNext) {
-      val pair = iterator.next()
+      val pair = PairRow.read(iterator.next())
       var keyPresent = false
       var key = 0
       var valuePresent = false
