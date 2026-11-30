@@ -8,10 +8,9 @@ import scala.concurrent.duration.{Duration, FiniteDuration}
 
 /**
  * Defines policies for retrying failed operations with exponential backoff and configurable
- * retryable exceptions. Only transient failures are retried. Permanent failures (cancellation,
- * a closed morsel pool, a columnar decline or closed-kernel refusal, a user
- * [[ClassCastException]], and interrupts) are never retried, even when listed in
- * `retryableExceptions`.
+ * retryable exceptions. Only transient failures are retried. Permanent failures (cancellation, a
+ * closed morsel pool, a columnar decline or closed-kernel refusal, a user [[ClassCastException]],
+ * and interrupts) are never retried, even when listed in `retryableExceptions`.
  */
 sealed trait RetryPolicy {
 
@@ -111,7 +110,9 @@ object RetryPolicy {
   def isPermanent(exception: Throwable): Boolean =
     existsInChain(exception)(permanentRoot)
 
-  /** True when `exception` or a cause is a built-in transient and none of the chain is permanent. */
+  /**
+   * True when `exception` or a cause is a built-in transient and none of the chain is permanent.
+   */
   def isTransient(exception: Throwable): Boolean =
     !isPermanent(exception) && existsInChain(exception)(transientRoot)
 

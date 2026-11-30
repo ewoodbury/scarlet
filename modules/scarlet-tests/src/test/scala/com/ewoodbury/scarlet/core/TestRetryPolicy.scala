@@ -22,10 +22,10 @@ class TestRetryPolicy extends AnyFlatSpec with Matchers {
   it should "retry within maxRetries limit" in {
     val policy = RetryPolicy.ExponentialBackoff(3, 1.second, 10.seconds)
 
-    policy.shouldRetry(1, new RuntimeException("test")) shouldBe true
-    policy.shouldRetry(2, new RuntimeException("test")) shouldBe true
-    policy.shouldRetry(3, new RuntimeException("test")) shouldBe true
-    policy.shouldRetry(4, new RuntimeException("test")) shouldBe false
+    policy.shouldRetry(1, new IOException("test")) shouldBe true
+    policy.shouldRetry(2, new IOException("test")) shouldBe true
+    policy.shouldRetry(3, new IOException("test")) shouldBe true
+    policy.shouldRetry(4, new IOException("test")) shouldBe false
   }
 
   it should "implement exponential backoff correctly" in {

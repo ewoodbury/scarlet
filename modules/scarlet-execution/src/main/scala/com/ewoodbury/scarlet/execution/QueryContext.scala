@@ -68,10 +68,9 @@ object JobId:
  * [[JobScope]] to [[jobId]] and then releases that job's shuffle, broadcast, and leftover spill,
  * including when the action fails. Writes on row or morsel workers inherit the same job id through
  * [[com.ewoodbury.scarlet.core.WorkerLocals]]. An untagged write (no active job) still lives until
- * an explicit `clear()`. Row-scheduler submissions made through this context use
- * [[retryPolicy]], which retries only transient failures. Permanent failures (cancellation, a
- * closed morsel pool, a columnar decline or closed-kernel refusal, and a user
- * [[ClassCastException]]) are never retried.
+ * an explicit `clear()`. Row-scheduler submissions made through this context use [[retryPolicy]],
+ * which retries only transient failures. Permanent failures (cancellation, a closed morsel pool, a
+ * columnar decline or closed-kernel refusal, and a user [[ClassCastException]]) are never retried.
  *
  * Memory budget fields already live on [[ScarletConf]] (`broadcastBuildBudgetBytes`,
  * `spillBudgetBytes`); there is no separate budget object.
