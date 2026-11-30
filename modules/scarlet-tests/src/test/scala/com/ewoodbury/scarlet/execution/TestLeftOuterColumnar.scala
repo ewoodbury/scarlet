@@ -11,7 +11,20 @@ import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
-import SortMergeOuterFixture.{canonical, collect}
+import SortMergeOuterFixture.{
+  agree,
+  bitMarks,
+  canonical,
+  collect,
+  collectCurrent,
+  containsInt,
+  outerRow,
+  pair,
+  sortMergeLeftRows,
+  sortMergeRightRows,
+  source,
+  spreadKeys,
+}
 
 /**
  * Left outer join against the row-path `leftOuterJoin`. The row executor ignores the strategy hint
@@ -893,35 +906,6 @@ class TestLeftOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
   ): Plan[(Int, (Int, Option[Int]))] =
     Plan.LeftOuterJoinOp(source(leftParts), source(rightParts), Some(Plan.JoinStrategy.Broadcast))
 
-  private def source(parts: Seq[Seq[(Int, Int)]]): Plan[(Int, Int)] =
-    Plan.Source(parts.map(rows => Partition(rows)))
-
-  @SuppressWarnings(Array("org.wartremover.warts.Any"))
-  private def agree(actual: Seq[Any], expected: Seq[Any]): org.scalatest.Assertion =
-    val left = JoinDigest.fromOuter(actual)
-    val right = JoinDigest.fromOuter(expected)
-    withClue(JoinDigest.difference(left, right)) {
-      JoinDigest.agrees(left, right) shouldBe true
-    }
-
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Product",
-    ),
-  )
-  private def containsInt(rows: Seq[Any], value: Int): Boolean =
-    rows.exists { row =>
-      val values = row.asInstanceOf[Product].productElement(1).asInstanceOf[Product]
-      (0 until values.productArity).exists { ordinal =>
-        values.productElement(ordinal) match
-          case number: Int => number == value
-          case Some(number: Int) => number == value
-          case _ => false
-      }
-    }
-
   @SuppressWarnings(Array("org.wartremover.warts.Any"))
   private def decodedRight(parts: Vector[ColumnBatch]): Seq[Any] =
     parts.flatMap(batch => BatchCodec.decodeOuter(batch, AbsentSide.Right))
@@ -951,29 +935,6 @@ class TestLeftOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
       ScarletConf.get.broadcastBuildBudgetBytes,
     )
 
-  private def bitMarks(batch: ColumnBatch): Seq[String] =
-    val keys = BatchColumns.int32(batch, 0)
-    val left = BatchColumns.int32(batch, 1)
-    val right = BatchColumns.int32(batch, 2)
-    (0 until batch.length).map { row =>
-      keys.isAbsent(row) shouldBe false
-      val key = if (keys.isValid(row)) keys.values(row).toString else "null"
-      s"key=$key left=${mark(left, row)} right=${mark(right, row)}"
-    }
-
-  /** A present `0` is not null and not absence. A clear bit with no absence mark is null. */
-  private def mark(column: Int32Column, row: Int): String =
-    val valid = column.isValid(row)
-    val absent = column.isAbsent(row)
-    if (absent && valid) then fail(s"row $row is absent and present")
-    else if (absent) then
-      column.values(row) shouldBe 0
-      "absent"
-    else if (valid) then s"present:${column.values(row)}"
-    else
-      column.values(row) shouldBe 0
-      "null"
-
   /**
    * Hand-built rows for the kernel bit case. A null value is a bare null, which [[JoinDigest]]
    * classifies the same way as `Some(null)` from [[BatchCodec.optionalInt]]. A missing partner is
@@ -997,44 +958,6 @@ class TestLeftOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
       outerRow(Some(5), Int.box(0), None),
     )
 
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Null",
-    ),
-  )
-  private def outerRow(key: Option[Int], left: Any, right: Any): Any =
-    val boxedKey: AnyRef = key match
-      case Some(present) => Int.box(present)
-      case None => null
-    Tuple2(boxedKey, Tuple2(left.asInstanceOf[AnyRef], right.asInstanceOf[AnyRef]))
-
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Null",
-    ),
-  )
-  private def pair(key: Option[Int], value: Option[Int]): (Int, Int) =
-    val boxedKey: AnyRef = key match
-      case Some(present) => Int.box(present)
-      case None => null
-    val boxedValue: AnyRef = value match
-      case Some(present) => Int.box(present)
-      case None => null
-    Tuple2(boxedKey, boxedValue).asInstanceOf[(Int, Int)]
-
-  private def sortMergeLeftRows: Seq[(Int, Int)] =
-    SortMergeOuterFixture.sortMergeLeftRows
-
-  private def sortMergeRightRows: Seq[(Int, Int)] =
-    SortMergeOuterFixture.sortMergeRightRows
-
-  private def spreadKeys(base: Int, nullValue: Int): Seq[(Int, Int)] =
-    SortMergeOuterFixture.spreadKeys(base, nullValue)
-
   private def assertLeftShape(rows: Seq[(Option[Int], Option[Int], Option[Int])]): Unit =
     rows.count(row => row._1.isEmpty && row._2.contains(7) && row._3.isEmpty) shouldBe 1
     rows.exists(row => row._1.isEmpty && row._3.isDefined) shouldBe false
@@ -1055,10 +978,6 @@ class TestLeftOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
       expected: Seq[(Option[Int], Option[Int], Option[Int])],
   ): Seq[(Option[Int], Option[Int], Option[Int])] =
     SortMergeOuterFixture.assertOuterBits(plan, absent, expected, "left outer")
-
-  private def collectCurrent(plan: Plan[_]): Seq[Any] =
-    ScarletRuntime.get.shuffle.clear()
-    DistCollection(plan).collect().toSeq
 
   private def withSpill[A](budget: Long)(body: Path => A): A =
     SortMergeOuterFixture.withSpill(shuffledConf, budget)(body)

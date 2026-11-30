@@ -7,12 +7,13 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
- * Shared rows and spill harness for the three outer sort-merge suites. The assertions are the
- * ones those suites already made: bit rows, decoded rows, and partition placement.
+ * Shared rows, source helpers, and spill harness for the three outer columnar suites. The
+ * assertions are the ones those suites already made: bit rows, decoded rows, and partition
+ * placement.
  */
 object SortMergeOuterFixture extends Assertions with Matchers:
 
@@ -74,9 +75,9 @@ object SortMergeOuterFixture extends Assertions with Matchers:
     fromBits
 
   /**
-   * Collects `plan` after setting columnar execution. Other settings stay as the caller left
-   * them. This uses the current [[ScarletConf]]. Every caller establishes the suite baseline
-   * first; this does not reinstall a saved base.
+   * Collects `plan` after setting columnar execution. Other settings stay as the caller left them.
+   * This uses the current [[ScarletConf]]. Every caller establishes the suite baseline first; this
+   * does not reinstall a saved base.
    */
   private[execution] def collect(plan: Plan[_], columnar: Boolean): Seq[Any] =
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = columnar))
@@ -84,10 +85,10 @@ object SortMergeOuterFixture extends Assertions with Matchers:
     DistCollection(plan).collect().toSeq
 
   /**
-   * Pins the spill counters for one outer sort-merge case. The recorded directory is non-empty
-   * and still present. No spill files remain in it. [[withSpill]] deletes the tree after the
-   * case returns, and these counters are read before `withSpill`'s finally reset. A missing
-   * directory fails here: [[SpillStore.listForTest]] returns empty for a missing path.
+   * Pins the spill counters for one outer sort-merge case. The recorded directory is non-empty and
+   * still present. No spill files remain in it. [[withSpill]] deletes the tree after the case
+   * returns, and these counters are read before `withSpill`'s finally reset. A missing directory
+   * fails here: [[SpillStore.listForTest]] returns empty for a missing path.
    */
   private[execution] def assertSpill(
       dir: Path,
@@ -141,9 +142,9 @@ object SortMergeOuterFixture extends Assertions with Matchers:
     else None
 
   /**
-   * An absence bit is a missing partner, and that cell stores no int. A clear validity bit with
-   * no absence mark is a null value. Callers of this helper use present values, so a clear bit
-   * fails here.
+   * An absence bit is a missing partner, and that cell stores no int. A clear validity bit with no
+   * absence mark is a null value. Callers of this helper use present values, so a clear bit fails
+   * here.
    */
   private def valueBit(column: Int32Column, row: Int): Option[Int] =
     if (column.isAbsent(row)) then
@@ -172,7 +173,13 @@ object SortMergeOuterFixture extends Assertions with Matchers:
       )
     }
 
-  @SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.Null", "org.wartremover.warts.Product"))
+  @SuppressWarnings(
+    Array(
+      "org.wartremover.warts.Any",
+      "org.wartremover.warts.Null",
+      "org.wartremover.warts.Product",
+    ),
+  )
   private[execution] def cell(value: Any): Option[Int] = value match
     case null => None
     case number: Int => Some(number)
@@ -187,7 +194,7 @@ object SortMergeOuterFixture extends Assertions with Matchers:
       "org.wartremover.warts.Null",
     ),
   )
-  private def pair(key: Option[Int], value: Option[Int]): (Int, Int) =
+  private[execution] def pair(key: Option[Int], value: Option[Int]): (Int, Int) =
     val boxedKey: AnyRef = key match
       case Some(present) => Int.box(present)
       case None => null
@@ -195,3 +202,96 @@ object SortMergeOuterFixture extends Assertions with Matchers:
       case Some(present) => Int.box(present)
       case None => null
     Tuple2(boxedKey, boxedValue).asInstanceOf[(Int, Int)]
+
+  private[execution] def source(parts: Seq[Seq[(Int, Int)]]): Plan[(Int, Int)] =
+    Plan.Source(parts.map(rows => Partition(rows)))
+
+  @SuppressWarnings(Array("org.wartremover.warts.Any"))
+  private[execution] def agree(actual: Seq[Any], expected: Seq[Any]): org.scalatest.Assertion =
+    val left = JoinDigest.fromOuter(actual)
+    val right = JoinDigest.fromOuter(expected)
+    withClue(JoinDigest.difference(left, right)) {
+      JoinDigest.agrees(left, right) shouldBe true
+    }
+
+  @SuppressWarnings(
+    Array(
+      "org.wartremover.warts.Any",
+      "org.wartremover.warts.AsInstanceOf",
+      "org.wartremover.warts.Product",
+    ),
+  )
+  private[execution] def containsInt(rows: Seq[Any], value: Int): Boolean =
+    rows.exists { row =>
+      val values = row.asInstanceOf[Product].productElement(1).asInstanceOf[Product]
+      (0 until values.productArity).exists { ordinal =>
+        values.productElement(ordinal) match
+          case number: Int => number == value
+          case Some(number: Int) => number == value
+          case _ => false
+      }
+    }
+
+  private[execution] def bitMarks(batch: ColumnBatch): Seq[String] =
+    val keys = BatchColumns.int32(batch, 0)
+    val left = BatchColumns.int32(batch, 1)
+    val right = BatchColumns.int32(batch, 2)
+    (0 until batch.length).map { row =>
+      keys.isAbsent(row) shouldBe false
+      val key = if (keys.isValid(row)) keys.values(row).toString else "null"
+      s"key=$key left=${mark(left, row)} right=${mark(right, row)}"
+    }
+
+  /** A present `0` is not null and not absence. A clear bit with no absence mark is null. */
+  private[execution] def mark(column: Int32Column, row: Int): String =
+    val valid = column.isValid(row)
+    val absent = column.isAbsent(row)
+    if (absent && valid) then fail(s"row $row is absent and present")
+    else if (absent) then
+      column.values(row) shouldBe 0
+      "absent"
+    else if (valid) then s"present:${column.values(row)}"
+    else
+      column.values(row) shouldBe 0
+      "null"
+
+  @SuppressWarnings(
+    Array(
+      "org.wartremover.warts.Any",
+      "org.wartremover.warts.AsInstanceOf",
+      "org.wartremover.warts.Null",
+    ),
+  )
+  private[execution] def outerRow(key: Option[Int], left: Any, right: Any): Any =
+    val boxedKey: AnyRef = key match
+      case Some(present) => Int.box(present)
+      case None => null
+    Tuple2(boxedKey, Tuple2(left.asInstanceOf[AnyRef], right.asInstanceOf[AnyRef]))
+
+  private[execution] def collectCurrent(plan: Plan[_]): Seq[Any] =
+    ScarletRuntime.get.shuffle.clear()
+    DistCollection(plan).collect().toSeq
+
+  final case class ValidityRow(
+      key: Option[Int],
+      leftValid: Boolean,
+      rightValid: Boolean,
+      leftAbsent: Boolean,
+      rightAbsent: Boolean,
+  )
+
+  private[execution] def validityRows(batch: ColumnBatch): Seq[ValidityRow] =
+    val keys = BatchColumns.int32(batch, 0)
+    val left = BatchColumns.int32(batch, 1)
+    val right = BatchColumns.int32(batch, 2)
+    (0 until batch.length).map { row =>
+      keys.isAbsent(row) shouldBe false
+      val key = if (keys.isValid(row)) Some(keys.values(row)) else None
+      ValidityRow(
+        key,
+        left.isValid(row),
+        right.isValid(row),
+        left.isAbsent(row),
+        right.isAbsent(row),
+      )
+    }

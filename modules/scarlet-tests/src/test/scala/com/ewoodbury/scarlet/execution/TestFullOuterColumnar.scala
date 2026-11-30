@@ -8,10 +8,22 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
-import SortMergeOuterFixture.{canonical, collect}
+import SortMergeOuterFixture.{
+  ValidityRow,
+  agree,
+  canonical,
+  collect,
+  collectCurrent,
+  pair,
+  sortMergeLeftRows,
+  sortMergeRightRows,
+  source,
+  spreadKeys,
+  validityRows,
+}
 
 /**
  * Full outer join against the row-path `fullOuterJoin`. The row executor ignores the strategy
@@ -863,9 +875,6 @@ class TestFullOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
       columnar
     }
 
-  private def source(parts: Seq[Seq[(Int, Int)]]): Plan[(Int, Int)] =
-    Plan.Source(parts.map(rows => Partition(rows)))
-
   private def published(plan: Plan[_]): (Vector[ColumnBatch], AbsentSide) =
     ScarletConf.set(runningConf)
     val op = ColumnarPlanner.lower(plan).getOrElse(fail("full outer did not lower"))
@@ -873,66 +882,9 @@ class TestFullOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
       case ColumnarInterpreter.Columns.Outer(parts, absent) => (parts, absent)
       case other => fail(s"expected an outer batch, got $other")
 
-  private case class ValidityRow(
-      key: Option[Int],
-      leftValid: Boolean,
-      rightValid: Boolean,
-      leftAbsent: Boolean,
-      rightAbsent: Boolean,
-  )
-
-  private def validityRows(batch: ColumnBatch): Seq[ValidityRow] =
-    val keys = BatchColumns.int32(batch, 0)
-    val left = BatchColumns.int32(batch, 1)
-    val right = BatchColumns.int32(batch, 2)
-    (0 until batch.length).map { row =>
-      keys.isAbsent(row) shouldBe false
-      val key = if (keys.isValid(row)) Some(keys.values(row)) else None
-      ValidityRow(
-        key,
-        left.isValid(row),
-        right.isValid(row),
-        left.isAbsent(row),
-        right.isAbsent(row),
-      )
-    }
-
   @SuppressWarnings(Array("org.wartremover.warts.Any"))
   private def sameRows(actual: Seq[Any], expected: Seq[Any]): org.scalatest.Assertion =
     actual should contain theSameElementsAs expected
-
-  @SuppressWarnings(Array("org.wartremover.warts.Any"))
-  private def agree(actual: Seq[Any], expected: Seq[Any]): org.scalatest.Assertion =
-    val left = JoinDigest.fromOuter(actual)
-    val right = JoinDigest.fromOuter(expected)
-    withClue(JoinDigest.difference(left, right)) {
-      JoinDigest.agrees(left, right) shouldBe true
-    }
-
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Null",
-    ),
-  )
-  private def pair(key: Option[Int], value: Option[Int]): (Int, Int) =
-    val boxedKey: AnyRef = key match
-      case Some(present) => Int.box(present)
-      case None => null
-    val boxedValue: AnyRef = value match
-      case Some(present) => Int.box(present)
-      case None => null
-    Tuple2(boxedKey, boxedValue).asInstanceOf[(Int, Int)]
-
-  private def sortMergeLeftRows: Seq[(Int, Int)] =
-    SortMergeOuterFixture.sortMergeLeftRows
-
-  private def sortMergeRightRows: Seq[(Int, Int)] =
-    SortMergeOuterFixture.sortMergeRightRows
-
-  private def spreadKeys(base: Int, nullValue: Int): Seq[(Int, Int)] =
-    SortMergeOuterFixture.spreadKeys(base, nullValue)
 
   private def assertFullShape(rows: Seq[(Option[Int], Option[Int], Option[Int])]): Unit =
     rows.count(row => row._1.isEmpty && row._2.contains(7) && row._3.isEmpty) shouldBe 1
@@ -955,10 +907,6 @@ class TestFullOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
       expected: Seq[(Option[Int], Option[Int], Option[Int])],
   ): Seq[(Option[Int], Option[Int], Option[Int])] =
     SortMergeOuterFixture.assertOuterBits(plan, absent, expected, "full outer")
-
-  private def collectCurrent(plan: Plan[_]): Seq[Any] =
-    ScarletRuntime.get.shuffle.clear()
-    DistCollection(plan).collect().toSeq
 
   private def withSpill[A](budget: Long)(body: Path => A): A =
     SortMergeOuterFixture.withSpill(runningConf, budget)(body)
