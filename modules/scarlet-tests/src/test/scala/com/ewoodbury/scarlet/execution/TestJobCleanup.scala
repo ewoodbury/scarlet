@@ -10,8 +10,8 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.columnar.{ColumnBatch, Int32Column, SpillStore, Validity}
-import com.ewoodbury.scarlet.core.{LogicalType, PartitionId, ScarletConf}
+import com.ewoodbury.scarlet.columnar.{ColumnBatch, Int32Column, LogicalType, SpillStore, Validity}
+import com.ewoodbury.scarlet.core.{PartitionId, ScarletConf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.api.ShuffleService.ShuffleData
 import com.ewoodbury.scarlet.runtime.local.{LocalBroadcastService, LocalShuffleService}
@@ -39,16 +39,16 @@ class TestJobCleanup extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   it should "leave storedCount at zero after N shuffle jobs" in {
     Vector.range(0, 8).foreach { round =>
-      val rows = DistCollection((0 until 32).map(value => (value % 4, value + round)), 2)
-      rows.reduceByKey(_ + _).collect().size should be > 0
+      val rows = DistCollection[(Int, Int)]((0 until 32).map(value => (value % 4, value + round)), 2)
+      rows.reduceByKey[Int, Int](_ + _).collect().size should be > 0
     }
     shuffleStored shouldBe 0
   }
 
   it should "leave storedCount at zero after a job that shuffles and then fails" in {
     val failed = intercept[RuntimeException] {
-      DistCollection(Seq((1, 1), (1, 2), (2, 3)), 2)
-        .reduceByKey(_ + _)
+      DistCollection(Seq[(Int, Int)]((1, 1), (1, 2), (2, 3)), 2)
+        .reduceByKey[Int, Int](_ + _)
         .map { (pair: (Int, Int)) =>
           if pair._1 > 0 then throw new RuntimeException("job-cleanup-fail")
           pair
@@ -69,7 +69,7 @@ class TestJobCleanup extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     }
 
     val failed = intercept[RuntimeException] {
-      QueryContext.run(QueryContext.compatibility) { query =>
+      QueryContext.run[Unit](QueryContext.compatibility) { query =>
         val _ = query.broadcast.broadcast(Seq(4, 5))
         throw new RuntimeException("broadcast-cleanup-fail")
       }
@@ -88,7 +88,7 @@ class TestJobCleanup extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       SpillStore.listForTest(dir).isEmpty shouldBe true
 
       val failed = intercept[RuntimeException] {
-        QueryContext.run(QueryContext.compatibility) { _ =>
+        QueryContext.run[Unit](QueryContext.compatibility) { _ =>
           val store = SpillStore.open(dir)
           val _ = store.write(Vector(intBatch(Seq(4, 5))))
           throw new RuntimeException("spill-cleanup-fail")
