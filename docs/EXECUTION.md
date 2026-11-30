@@ -125,7 +125,11 @@ When `ColumnarPlanner.tryRun` misses and the children also miss,
 join, or a filter, compute, or project above one of those (a scan, filter, project,
 compute, sort, limit, group, or join) through `DAGScheduler`. A filter, compute, or
 project is a new narrow stage after a shuffle or gather, including a broadcast
-join; it does not chain onto that stage.
+join; it does not chain onto that stage. This fixes a correctness bug on main
+introduced by #533: a broadcast join is `isShuffle=false` with `WideColumnJoinOp`
+metadata, so `appendOperation` used to chain a later filter, compute, or project
+onto that stage, and `executeStage`'s broadcast arm dropped those ops. Narrow
+ops now chain only when `!isShuffle && shuffleMeta.isEmpty`.
 
 ## Decline vs ClassCastException
 

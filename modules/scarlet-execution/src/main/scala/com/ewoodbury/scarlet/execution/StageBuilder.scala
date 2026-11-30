@@ -37,6 +37,8 @@ object StageBuilder:
       /** For shuffle stages, the wide operation this stage executes. */
       wideOp: Option[WideOp],
       outputPartitioning: Option[PartitioningInfo],
+      /** Narrow ops accumulated on this stage. Empty for a shuffle or Option B gather. */
+      ops: Vector[Operation[?, ?]] = Vector.empty,
   )
 
   /**
@@ -154,6 +156,7 @@ object StageBuilder:
         isShuffleStage = builder.isShuffle,
         wideOp = builder.shuffleMeta,
         outputPartitioning = builder.outputPartitioning,
+        ops = builder.ops,
       )
     }
 

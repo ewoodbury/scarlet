@@ -247,42 +247,46 @@ object Stage {
   /** Filter one wide-row column. A compare the set does not name keeps no mismatched cell. */
   def wideFilter(ordinal: Int, compare: ColumnCompare): Stage[WideRow, WideRow] =
     SingleOpStage { partition =>
-      partition.data match
-        case columns: WideColumns =>
+      packed(partition) match
+        case Some(columns) =>
           require(
             ordinal >= 0 && ordinal < columns.fields.size,
             s"column $ordinal outside width ${columns.fields.size}",
           )
-          if (compare.allows(columns.fields(ordinal).kind)) then
-            Partition(columns.filter(ordinal, compare))
+          val kind = columns.fields.lift(ordinal).map(_.kind)
+          if (kind.exists(compare.allows)) then Partition(columns.filter(ordinal, compare))
           else Partition(refusedCompare(columns, ordinal, compare))
-        case other =>
-          throw new IllegalStateException(
-            s"wide filter expected WideColumns, found ${other.getClass.getName}",
-          )
+        case None => Partition(Vector.empty[WideRow])
     }
 
   /** Appends one computed wide-row column. */
   def wideCompute(expr: ColumnExpr, name: String): Stage[WideRow, WideRow] =
     SingleOpStage { partition =>
-      partition.data match
-        case columns: WideColumns => Partition(columns.compute(expr, name))
-        case other =>
-          throw new IllegalStateException(
-            s"wide compute expected WideColumns, found ${other.getClass.getName}",
-          )
+      packed(partition) match
+        case Some(columns) => Partition(columns.compute(expr, name))
+        case None => Partition(Vector.empty[WideRow])
     }
 
   /** Drop, reorder, or rename wide-row columns. */
   def wideProject(spec: Vector[(Int, String)]): Stage[WideRow, WideRow] =
     SingleOpStage { partition =>
-      partition.data match
-        case columns: WideColumns => Partition(columns.project(spec))
-        case other =>
-          throw new IllegalStateException(
-            s"wide project expected WideColumns, found ${other.getClass.getName}",
-          )
+      packed(partition) match
+        case Some(columns) => Partition(columns.project(spec))
+        case None => Partition(Vector.empty[WideRow])
     }
+
+  /**
+   * Packs a plain row partition the way [[WideStepRows.stepPartition]] does. An empty or
+   * unknown-schema input stays empty instead of throwing.
+   */
+  private def packed(partition: Partition[WideRow]): Option[WideColumns] =
+    partition.data match
+      case columns: WideColumns => Some(columns)
+      case other =>
+        val rows = other.iterator.toVector
+        val fields = rows.headOption.map(_.fields).getOrElse(Vector.empty[ColumnField])
+        if fields.isEmpty then None
+        else Some(WideStepRows.toColumns(rows, fields))
 
   private def refusedCompare(
       columns: WideColumns,

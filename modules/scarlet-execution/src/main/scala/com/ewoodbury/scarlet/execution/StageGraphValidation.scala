@@ -13,6 +13,15 @@ import StageBuilder.{ShuffleInput, Side, StageGraph}
 object StageGraphValidation:
 
   private[execution] def validate(graph: StageGraph): Unit = {
+    // 0. A non-shuffle stage with a wide op is an Option B gather: no chained narrow ops.
+    graph.stages.values.foreach { info =>
+      if (!info.isShuffleStage && info.wideOp.isDefined && info.ops.nonEmpty) {
+        throw new IllegalStateException(
+          s"Non-shuffle stage ${info.id} with a wide op must have empty ops, found ${info.ops.size}",
+        )
+      }
+    }
+
     // 1. finalStageId exists in stages map
     if (!graph.stages.contains(graph.finalStageId)) {
       val availableStages = graph.stages.keys.toSeq.sorted.mkString(", ")

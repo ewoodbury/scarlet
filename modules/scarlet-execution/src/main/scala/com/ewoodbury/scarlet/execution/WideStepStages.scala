@@ -17,25 +17,30 @@ private[execution] object WideStepStages:
       filter: Plan.WideFilterOp,
       query: QueryContext,
   )(staged: => Seq[Partition[A]]): Seq[Partition[A]] =
-    afterMiss(
-      plan,
-      filter.source,
-      query,
-      parts => applyFilter(query, filter, parts),
-      staged,
-      WideStepRows.filter(filter).asInstanceOf[Seq[Partition[A]]],
-    )
+    WideFields.known(filter.source) match
+      case Some(fields) =>
+        refuseDisallowed(filter, fields)
+        WideAfterMiss.one(
+          plan,
+          filter.source,
+          query,
+          (parts, _) => applyFilter(query, filter, parts),
+          staged,
+          WideStepRows.filter(filter).asInstanceOf[Seq[Partition[A]]],
+        )
+      case None =>
+        WideStepRows.filter(filter).asInstanceOf[Seq[Partition[A]]]
 
   def computeAfterMiss[A](
       plan: Plan[A],
       compute: Plan.WideComputeOp,
       query: QueryContext,
   )(staged: => Seq[Partition[A]]): Seq[Partition[A]] =
-    afterMiss(
+    WideAfterMiss.one(
       plan,
       compute.source,
       query,
-      parts => applyCompute(query, compute, parts),
+      (parts, _) => applyCompute(query, compute, parts),
       staged,
       WideStepRows.compute(compute).asInstanceOf[Seq[Partition[A]]],
     )
@@ -45,35 +50,27 @@ private[execution] object WideStepStages:
       project: Plan.WideProjectOp,
       query: QueryContext,
   )(staged: => Seq[Partition[A]]): Seq[Partition[A]] =
-    afterMiss(
+    WideAfterMiss.one(
       plan,
       project.source,
       query,
-      parts => applyProject(query, project.spec, parts),
+      (parts, _) => applyProject(query, project.spec, parts),
       staged,
       WideProjectRows.over(project.source, project.spec).asInstanceOf[Seq[Partition[A]]],
     )
 
-  private def afterMiss[A](
-      plan: Plan[A],
-      source: Plan[WideRow],
-      query: QueryContext,
-      apply: Seq[Partition[WideRow]] => Seq[Partition[WideRow]],
-      staged: => Seq[Partition[A]],
-      rows: => Seq[Partition[A]],
-  ): Seq[Partition[A]] =
-    if ColumnarPlanner.lower(source, query).isDefined then
-      ColumnarPlanner.tryRun(source, query) match
-        case Some(parts) => apply(parts).asInstanceOf[Seq[Partition[A]]]
-        case None => fallback(plan, staged, rows)
-    else fallback(plan, staged, rows)
-
-  private def fallback[A](
-      plan: Plan[A],
-      staged: => Seq[Partition[A]],
-      rows: => Seq[Partition[A]],
-  ): Seq[Partition[A]] =
-    if StageBuilderWide.stageable(plan) then staged else rows
+  /** Same IAE as [[WideStepRows.filter]]. Unknown schema is the caller's oracle path. */
+  private def refuseDisallowed(filter: Plan.WideFilterOp, fields: Vector[ColumnField]): Unit =
+    val kind = fields.lift(filter.ordinal).map(_.kind).getOrElse {
+      throw new IllegalArgumentException(
+        s"column ${filter.ordinal} outside width ${fields.size}",
+      )
+    }
+    if (!filter.compare.allows(kind)) then
+      val name = fields.lift(filter.ordinal).map(_.name).getOrElse(String.valueOf(filter.ordinal))
+      throw new IllegalArgumentException(
+        s"${filter.compare} does not apply to $kind column $name",
+      )
 
   private def applyFilter(
       query: QueryContext,

@@ -120,6 +120,43 @@ class TestWideStepStages extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     fieldNames(onStages(planned).parts) shouldBe Vector("id", "v")
   }
 
+  "a group of a filter above a broadcast join" should "match the oracle checksum when columnar is off" in {
+    val planned = left
+      .broadcastJoinColumns(right, 0, 0)
+      .filterColumn(1, ColumnCompare(CompareOp.Ne, ColumnLiteral.Int32(0)))
+      .groupColumns(0, 1)
+    checksumOff(planned, WideGroupRows.partitions(groupOp(planned)))
+  }
+
+  "a sort of a filter above a broadcast join" should "match the oracle checksum when columnar is off" in {
+    val planned = left
+      .broadcastJoinColumns(right, 0, 0)
+      .filterColumn(1, ColumnCompare(CompareOp.Ne, ColumnLiteral.Int32(0)))
+      .sortColumn(0, descending = false)
+    checksumOff(planned, WideOrderRows.sort(sortOp(planned)), ordered = true)
+  }
+
+  "a join of a filter above a broadcast join" should "match the oracle checksum when columnar is off" in {
+    val filtered = left
+      .broadcastJoinColumns(right, 0, 0)
+      .filterColumn(1, ColumnCompare(CompareOp.Ne, ColumnLiteral.Int32(0)))
+    val planned = filtered.hashJoinColumns(more, 0, 0)
+    checksumOff(planned, WideJoinRows.partitions(joinOp(planned)))
+  }
+
+  "a disallowed compare above a join" should "throw the oracle IAE when columnar is off" in {
+    val planned = left
+      .hashJoinColumns(right, 0, 0)
+      .filterColumn(1, ColumnCompare(CompareOp.Eq, ColumnLiteral.Utf8("x")))
+    expectFilterIae(planned)
+  }
+
+  "a disallowed compare above a group" should "throw the oracle IAE when columnar is off" in {
+    val planned =
+      numbers.groupColumns(0, 1).filterColumn(0, ColumnCompare(CompareOp.Eq, ColumnLiteral.Utf8("x")))
+    expectFilterIae(planned)
+  }
+
   private def assertNarrowAfter(
       planned: DistCollection[WideRow],
       message: String,
@@ -133,6 +170,45 @@ class TestWideStepStages extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     }
     if parents.isEmpty then fail(message)
     parents.foreach(checkParent)
+
+  private def checksumOff(
+      planned: DistCollection[WideRow],
+      oracleParts: Seq[Partition[WideRow]],
+      ordered: Boolean = false,
+  ): Unit =
+    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    val staged = ExecutionService.get.executePartitions(planned.plan)
+    val stagedSum = PlanParity.checksumCells(cellsInOrder(staged), ordered)
+    val oracleSum = PlanParity.checksumCells(cellsInOrder(oracleParts), ordered)
+    stagedSum shouldBe oracleSum
+
+  private def expectFilterIae(planned: DistCollection[WideRow]): Unit =
+    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    val expected = intercept[IllegalArgumentException] {
+      val _ = WideStepRows.filter(filterOp(planned))
+    }
+    val thrown = intercept[IllegalArgumentException] {
+      val _ = ExecutionService.get.executePartitions(planned.plan)
+    }
+    thrown.getMessage shouldBe expected.getMessage
+
+  private def cellsInOrder(parts: Seq[Partition[WideRow]]): Seq[Vector[Cell]] =
+    parts.iterator.flatMap(_.data.iterator).map(_.cells).toSeq
+
+  private def groupOp(planned: DistCollection[WideRow]): Plan.WideGroupOp =
+    planned.plan match
+      case op: Plan.WideGroupOp => op
+      case other => fail(s"expected WideGroupOp, found $other")
+
+  private def sortOp(planned: DistCollection[WideRow]): Plan.WideSortOp =
+    planned.plan match
+      case op: Plan.WideSortOp => op
+      case other => fail(s"expected WideSortOp, found $other")
+
+  private def joinOp(planned: DistCollection[WideRow]): Plan.WideJoinOp =
+    planned.plan match
+      case op: Plan.WideJoinOp => op
+      case other => fail(s"expected WideJoinOp, found $other")
 
   private def filterOp(planned: DistCollection[WideRow]): Plan.WideFilterOp =
     planned.plan match
@@ -199,6 +275,12 @@ class TestWideStepStages extends AnyFlatSpec with Matchers with BeforeAndAfterEa
         WideInput.ints("k", Array(2, 2, 1, 1)),
         WideInput.nullableLongs("p", Array(5L, 0L, 100L, 7L), Array(true, false, true, true)),
       ),
+      2,
+    )
+
+  private def more: DistCollection[WideRow] =
+    DistCollection.ofColumns(
+      Vector(WideInput.ints("k", Array(1, 2)), WideInput.ints("r", Array(9, 8))),
       2,
     )
 
