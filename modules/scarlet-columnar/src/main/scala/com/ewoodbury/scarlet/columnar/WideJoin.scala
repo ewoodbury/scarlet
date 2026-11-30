@@ -28,7 +28,9 @@ object WideJoin:
       rightKey: Int,
   ): (Vector[ColumnField], ColumnBatch) =
     val kind = keyKind(leftFields, rightFields, leftKey, rightKey)
-    val longKey = kind == ColumnKind.Int64
+    val longKey = kind match
+      case ColumnKind.Int64 => true
+      case _ => false
     val width = math.max(ScarletConf.get.defaultShufflePartitions, 1)
     val leftParts = WideExchange.hold(split(left, leftKey, kind, width), longKey)
     val rightParts = WideExchange.hold(split(right, rightKey, kind, width), longKey)
@@ -74,7 +76,9 @@ object WideJoin:
       rightKey: Int,
   ): (Vector[ColumnField], ColumnBatch) =
     val kind = keyKind(leftFields, rightFields, leftKey, rightKey)
-    val longKey = kind == ColumnKind.Int64
+    val longKey = kind match
+      case ColumnKind.Int64 => true
+      case _ => false
     val width = math.max(ScarletConf.get.defaultShufflePartitions, 1)
     val prototype = concat(right, rightFields, Vector.empty, -1)
     val leftParts = WideExchange.hold(split(left, leftKey, kind, width), longKey)
@@ -108,6 +112,127 @@ object WideJoin:
       outputFields(leftFields, rightFields, rightKey),
       concat(matched, leftFields, rightFields, rightKey),
     )
+
+  /**
+   * Inner join of already-co-partitioned (or already-gathered) batches. Does not exchange or
+   * re-hash the sides.
+   */
+  def probe(
+      left: Seq[ColumnBatch],
+      right: Seq[ColumnBatch],
+      leftFields: Vector[ColumnField],
+      rightFields: Vector[ColumnField],
+      leftKey: Int,
+      rightKey: Int,
+  ): (Vector[ColumnField], ColumnBatch) =
+    val kind = keyKind(leftFields, rightFields, leftKey, rightKey)
+    val matched = local(left, right, leftKey, rightKey, kind)
+    (
+      outputFields(leftFields, rightFields, rightKey),
+      concat(matched, leftFields, rightFields, rightKey),
+    )
+
+  /**
+   * Left outer join of already-co-partitioned (or already-gathered) batches. Does not exchange.
+   */
+  def probeLeft(
+      left: Seq[ColumnBatch],
+      right: Seq[ColumnBatch],
+      leftFields: Vector[ColumnField],
+      rightFields: Vector[ColumnField],
+      leftKey: Int,
+      rightKey: Int,
+  ): (Vector[ColumnField], ColumnBatch) =
+    val kind = keyKind(leftFields, rightFields, leftKey, rightKey)
+    val prototype = concat(right, rightFields, Vector.empty, -1)
+    val matched = localLeft(left, right, prototype, leftKey, rightKey, kind)
+    (
+      outputFields(leftFields, rightFields, rightKey),
+      concat(matched, leftFields, rightFields, rightKey),
+    )
+
+  /**
+   * Encode the build side and open its hash table once. Later [[PreparedBuild.probe]] calls share
+   * that table read-only and do not re-encode the right rows.
+   */
+  def prepare(
+      right: Seq[ColumnBatch],
+      rightFields: Vector[ColumnField],
+      rightKey: Int,
+      kind: ColumnKind,
+  ): PreparedBuild =
+    val build = concat(right, rightFields, Vector.empty, -1)
+    val longKey = kind match
+      case ColumnKind.Int64 => true
+      case _ => false
+    val side = HashJoin.JoinSide(indexed(build, rightKey, longKey), 0, 1)
+    kind match
+      case ColumnKind.Int32 =>
+        new PreparedBuild(rightFields, rightKey, build, kind, Some(HashJoin.prepare(side)), None)
+      case ColumnKind.Int64 =>
+        new PreparedBuild(
+          rightFields,
+          rightKey,
+          build,
+          kind,
+          None,
+          Some(LongHashJoin.prepare(side)),
+        )
+      case other =>
+        throw new IllegalArgumentException(s"wide join key must be int or long, found $other")
+
+  /** A right-side batch plus its hash table, shared read-only across probe tasks. */
+  final class PreparedBuild private[columnar] (
+      val rightFields: Vector[ColumnField],
+      rightKey: Int,
+      rightBatch: ColumnBatch,
+      kind: ColumnKind,
+      intTable: Option[HashJoin.PreparedInner],
+      longTable: Option[LongHashJoin.PreparedInner],
+  ):
+    def probe(
+        left: Seq[ColumnBatch],
+        leftFields: Vector[ColumnField],
+        leftKey: Int,
+        outer: Boolean,
+    ): (Vector[ColumnField], ColumnBatch) =
+      val matched =
+        if outer then preparedLeft(left, leftKey) else preparedInner(left, leftKey)
+      (
+        outputFields(leftFields, rightFields, rightKey),
+        concat(matched, leftFields, rightFields, rightKey),
+      )
+
+    private[WideJoin] def probeIndexed(side: HashJoin.JoinSide): ColumnBatch =
+      kind match
+        case ColumnKind.Int32 =>
+          intTable.map(_.probe(side)).getOrElse(ColumnBatches.emptyIntJoin)
+        case ColumnKind.Int64 =>
+          longTable.map(_.probe(side)).getOrElse(ColumnBatches.emptyLongJoin)
+        case other =>
+          throw new IllegalArgumentException(s"wide join key must be int or long, found $other")
+
+    private def preparedInner(left: Seq[ColumnBatch], leftKey: Int): Seq[ColumnBatch] =
+      val probeSide = concat(left, Vector.empty, Vector.empty, -1)
+      if (probeSide.length == 0 || rightBatch.length == 0) then Seq.empty
+      else Seq(matchRows(probeSide, rightBatch, leftKey, rightKey, kind, None, Some(this)))
+
+    private def preparedLeft(left: Seq[ColumnBatch], leftKey: Int): Seq[ColumnBatch] =
+      val probeSide = concat(left, Vector.empty, Vector.empty, -1)
+      if (probeSide.length == 0) then Seq.empty
+      else
+        val hits = new Array[Boolean](probeSide.length)
+        val matched =
+          if (rightBatch.length == 0) then None
+          else
+            Some(matchRows(probeSide, rightBatch, leftKey, rightKey, kind, Some(hits), Some(this)))
+        val extra = preserve(probeSide, rightBatch, leftKey, rightKey, hits)
+        val pieces = Vector.newBuilder[ColumnBatch]
+        matched.foreach { batch =>
+          if (batch.length > 0) then pieces += batch
+        }
+        if (extra.length > 0) then pieces += extra
+        pieces.result()
 
   /** Left columns, then right columns except the key. */
   def outputFields(
@@ -160,20 +285,28 @@ object WideJoin:
       buildKey: Int,
       kind: ColumnKind,
       hit: Option[Array[Boolean]] = None,
+      prepared: Option[PreparedBuild] = None,
   ): ColumnBatch =
-    val joined = kind match
-      case ColumnKind.Int32 =>
-        HashJoin.innerInt32(
-          HashJoin.JoinSide(indexed(build, buildKey, longKey = false), 0, 1),
-          HashJoin.JoinSide(indexed(probe, probeKey, longKey = false), 0, 1),
-        )
-      case ColumnKind.Int64 =>
-        LongHashJoin.innerInt64(
-          HashJoin.JoinSide(indexed(build, buildKey, longKey = true), 0, 1),
-          HashJoin.JoinSide(indexed(probe, probeKey, longKey = true), 0, 1),
-        )
-      case other =>
-        throw new IllegalArgumentException(s"wide join key must be int or long, found $other")
+    val longKey = kind match
+      case ColumnKind.Int64 => true
+      case _ => false
+    val probeSide = HashJoin.JoinSide(indexed(probe, probeKey, longKey), 0, 1)
+    val joined = prepared match
+      case Some(table) => table.probeIndexed(probeSide)
+      case None =>
+        kind match
+          case ColumnKind.Int32 =>
+            HashJoin.innerInt32(
+              HashJoin.JoinSide(indexed(build, buildKey, longKey = false), 0, 1),
+              probeSide,
+            )
+          case ColumnKind.Int64 =>
+            LongHashJoin.innerInt64(
+              HashJoin.JoinSide(indexed(build, buildKey, longKey = true), 0, 1),
+              probeSide,
+            )
+          case other =>
+            throw new IllegalArgumentException(s"wide join key must be int or long, found $other")
     val rows = joined.length
     val buildAt = new Array[Int](rows)
     val probeAt = new Array[Int](rows)

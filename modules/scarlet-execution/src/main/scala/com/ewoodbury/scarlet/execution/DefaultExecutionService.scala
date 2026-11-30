@@ -123,9 +123,9 @@ class DefaultExecutionService extends ExecutionService {
     }
 
   /**
-   * Columnar wide join when it lowers. Otherwise the in-memory wide join. `Plan` is invariant, so
-   * the row partitions are cast back to the caller's element type. [[Plan.WideJoinOp]] is always
-   * `Plan[WideRow]`.
+   * Columnar wide join when it lowers. Otherwise the Option B hash-shuffle stage, or the in-memory
+   * oracle when the tree is not yet stageable. `Plan` is invariant, so the row partitions are cast
+   * back to the caller's element type. [[Plan.WideJoinOp]] is always `Plan[WideRow]`.
    */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def wideJoinPartitions[A](
@@ -134,10 +134,10 @@ class DefaultExecutionService extends ExecutionService {
       query: QueryContext,
   ): Seq[Partition[A]] =
     ColumnarPlanner.tryRun(plan, query).getOrElse {
-      WideJoinRows.partitions(join).asInstanceOf[Seq[Partition[A]]]
+      WideJoinStages.joinAfterMiss(plan, join, query)(runRow(plan, query))
     }
 
-  /** Columnar left outer join when it lowers. Otherwise [[WideJoinRows.leftPartitions]]. */
+  /** Columnar left outer join when it lowers. Otherwise the Option B hash-shuffle stage. */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def wideLeftJoinPartitions[A](
       plan: Plan[A],
@@ -145,7 +145,7 @@ class DefaultExecutionService extends ExecutionService {
       query: QueryContext,
   ): Seq[Partition[A]] =
     ColumnarPlanner.tryRun(plan, query).getOrElse {
-      WideJoinRows.leftPartitions(join).asInstanceOf[Seq[Partition[A]]]
+      WideJoinStages.leftJoinAfterMiss(plan, join, query)(runRow(plan, query))
     }
 
   /**

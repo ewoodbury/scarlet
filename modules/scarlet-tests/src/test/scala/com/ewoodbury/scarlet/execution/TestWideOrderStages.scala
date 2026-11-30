@@ -61,11 +61,13 @@ class TestWideOrderStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
       case other => fail(s"expected WideColumnLimitOp, found $other")
   }
 
-  it should "still refuse wide join" in {
-    val join = numbers.joinColumns(numbers, 0, 0)
-    intercept[UnsupportedOperationException] {
-      StageBuilder.buildStageGraph(join.plan)
-    }.getMessage shouldBe "wide join is executed by WideJoinRows"
+  it should "accept a sort of a wide join as a gather after a hash-shuffle" in {
+    val planned = numbers.joinColumns(partners, 0, 0).sortColumn(0, descending = false)
+    StageBuilderWide.stageable(planned.plan) shouldBe true
+    val graph = StageBuilder.buildStageGraph(planned.plan)
+    val info = graph.stages(graph.finalStageId)
+    info.isShuffleStage shouldBe false
+    info.outputPartitioning.map(_.numPartitions) shouldBe Some(1)
   }
 
   "a wide sort miss" should "gather to one partition, stay on the kernel, and match the oracle" in {
@@ -130,7 +132,7 @@ class TestWideOrderStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
     val planned = numbers.sortColumn(0, descending = false).projectColumns(Vector((1, "id")))
     val graph = StageBuilder.buildStageGraph(planned.plan)
     val info = graph.stages(graph.finalStageId)
-    info.wideOp shouldBe None
+    info.wideOp.isDefined shouldBe false
     info.isShuffleStage shouldBe false
     val staged = onStages(planned)
     staged.partitions shouldBe 1
@@ -156,7 +158,7 @@ class TestWideOrderStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
         Vector((0, false), (1, false)),
       ),
     )
-    ColumnarPlanner.lower(planned.plan) shouldBe None
+    ColumnarPlanner.lower(planned.plan).isDefined shouldBe false
     bothPaths(planned)
   }
 
@@ -167,7 +169,7 @@ class TestWideOrderStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
         Vector((0, false), (1, false)),
       ),
     )
-    ColumnarPlanner.lower(planned.plan) shouldBe None
+    ColumnarPlanner.lower(planned.plan).isDefined shouldBe false
     bothPaths(planned)
   }
 
@@ -175,7 +177,7 @@ class TestWideOrderStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
     val filtered =
       decimals.filterColumn(0, ColumnCompare(CompareOp.Ne, ColumnLiteral.Int32(0)))
     val planned = DistCollection(Plan.WideSortOp(filtered.plan, Vector((1, false))))
-    ColumnarPlanner.lower(planned.plan) shouldBe None
+    ColumnarPlanner.lower(planned.plan).isDefined shouldBe false
     ColumnarPlanner.lower(filtered.plan).isDefined shouldBe true
     val oracle = cellsOf(WideOrderRows.sort(sortOp(planned)))
     val sink = new CountingSink
@@ -288,6 +290,12 @@ class TestWideOrderStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
         WideInput.nullableInts("n", Array(-1, 2, 0, 0), Array(true, true, true, false)),
         WideInput.ints("id", Array(2, 1, 3, 0)),
       ),
+      2,
+    )
+
+  private def partners: DistCollection[WideRow] =
+    DistCollection.ofColumns(
+      Vector(WideInput.ints("n", Array(-1, 2)), WideInput.ints("rid", Array(8, 9))),
       2,
     )
 

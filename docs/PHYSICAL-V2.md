@@ -90,9 +90,12 @@ kernels or `WideRun`. Wide sort and limit already land as gather stages that wra
 `WideOrder` (and the `WideOrderRows` comparators for keys the kernel does not cover).
 Wide group lands as a hash-shuffle stage through the existing job-scoped
 `ShuffleService`, then aggregates with `WideGroup` or the `WideGroupRows` oracle.
-Join still runs through `WideRun` or the row oracle. A later step replaces the
-row-keyed group write, and the join hash-then-concat, with a real `ShuffleService`
-column exchange and spill.
+Wide hash join and left hash join land as hash-shuffle stages through the same
+job-scoped service, then probe with `WideJoin` or the `WideJoinRows` oracle. A
+broadcast join is a gather-style stage: the left child is kept in place and the
+right child is broadcast once. A later step replaces the
+row-keyed group and join writes with a real `ShuffleService` column exchange
+and spill.
 
 `executionV2` (or a planner mode on `QueryContext`) stays off until a parity harness
 compares checksums, partition counts, and evidence that the columnar path actually ran.

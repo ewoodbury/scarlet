@@ -53,10 +53,10 @@ class TestWideGroupStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
     info.outputPartitioning.map(_.numPartitions) shouldBe Some(2)
   }
 
-  it should "still refuse wide join" in {
-    intercept[UnsupportedOperationException] {
-      StageBuilder.buildStageGraph(numbers.joinColumns(numbers, 0, 0).plan)
-    }.getMessage shouldBe "wide join is executed by WideJoinRows"
+  it should "accept a wide join as a stageable child of a group" in {
+    val planned = numbers.joinColumns(partners, 0, 0).groupColumns(0, 1)
+    StageBuilderWide.stageable(planned.plan) shouldBe true
+    noException should be thrownBy StageBuilder.buildStageGraph(planned.plan)
   }
 
   "a wide group miss" should "gather to one partition, stay on the kernel, and match the oracle" in {
@@ -116,7 +116,7 @@ class TestWideGroupStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
 
   "a decimal-key group" should "be refused without crashing the kernel" in {
     val planned = DistCollection(Plan.WideGroupOp(decimals.plan, Vector(1), Vector(Measure.Sum(0))))
-    ColumnarPlanner.lower(planned.plan) shouldBe None
+    ColumnarPlanner.lower(planned.plan).isDefined shouldBe false
     val thrown = the[IllegalArgumentException] thrownBy {
       ExecutionService.get.executePartitions(planned.plan)
     }
@@ -242,6 +242,12 @@ class TestWideGroupStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
         WideInput.nullableInts("n", Array(1, 0, 1, 2), Array(true, false, true, true)),
         WideInput.ints("q", Array(10, 99, 1, 4)),
       ),
+      2,
+    )
+
+  private def partners: DistCollection[WideRow] =
+    DistCollection.ofColumns(
+      Vector(WideInput.ints("n", Array(1, 2)), WideInput.ints("p", Array(7, 8))),
       2,
     )
 

@@ -42,15 +42,17 @@ private[execution] object MixedAction:
       freeze(
         ColumnarPlanner
           .tryRun(join, query)
-          .getOrElse(WideJoinRows.partitions(join))
-          .asInstanceOf[Seq[Partition[A]]],
+          .getOrElse(
+            WideJoinStages.joinAfterMiss(join, join, query)(runRow(join, query)),
+          ),
       )
     case join: Plan.WideLeftJoinOp =>
       freeze(
         ColumnarPlanner
           .tryRun(join, query)
-          .getOrElse(WideJoinRows.leftPartitions(join))
-          .asInstanceOf[Seq[Partition[A]]],
+          .getOrElse(
+            WideJoinStages.leftJoinAfterMiss(join, join, query)(runRow(join, query)),
+          ),
       )
     case group: Plan.WideGroupOp =>
       freeze(
