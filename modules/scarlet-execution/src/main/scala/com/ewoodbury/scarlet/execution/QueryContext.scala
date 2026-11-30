@@ -66,11 +66,12 @@ object JobId:
  * [[com.ewoodbury.scarlet.columnar.MorselScheduler]] object methods are bound to the same
  * executor. Public [[DefaultExecutionService]] methods run under [[QueryContext.run]], which binds
  * [[JobScope]] to [[jobId]] and then releases that job's shuffle, broadcast, and leftover spill,
- * including when the action fails. Writes on row or morsel workers inherit the same job id through
- * [[com.ewoodbury.scarlet.core.WorkerLocals]]. An untagged write (no active job) still lives until
- * an explicit `clear()`. Row-scheduler submissions made through this context use [[retryPolicy]],
- * which retries only transient failures. Permanent failures (cancellation, a closed morsel pool, a
- * columnar decline or closed-kernel refusal, and a user [[ClassCastException]]) are never retried.
+ * including when the action fails with an [[Exception]] or an [[Error]]. Writes on row or morsel
+ * workers inherit the same job id through [[com.ewoodbury.scarlet.core.WorkerLocals]]. An untagged
+ * write (no active job) still lives until an explicit `clear()`. Row-scheduler submissions made
+ * through this context use [[retryPolicy]], which retries only transient failures. Permanent
+ * failures (cancellation, a closed morsel pool, a columnar decline or closed-kernel refusal, and a
+ * user [[ClassCastException]]) are never retried.
  *
  * Memory budget fields already live on [[ScarletConf]] (`broadcastBuildBudgetBytes`,
  * `spillBudgetBytes`); there is no separate budget object.
@@ -195,18 +196,18 @@ object QueryContext:
 
   /**
    * Binds [[JobScope]] to `query.jobId` for `body`, then [[QueryContext.release]]s that job.
-   * Release runs on success, on failure, and when the body is cancelled. A release error is added
-   * as a suppressed exception when `body` already failed, and is rethrown only when `body`
-   * succeeded.
+   * Release runs on success, on failure (including a thrown [[Error]]), and when the body is
+   * cancelled. A release error is added as a suppressed throwable when `body` already failed, and
+   * is rethrown only when `body` succeeded.
    */
   def run[A](query: QueryContext)(body: QueryContext => A): A =
     JobScope.using(query.jobId.toLong) {
-      val outcome: Either[Exception, A] =
-        try Right[Exception, A](body(query))
-        catch case failed: Exception => Left[Exception, A](failed)
+      val outcome: Either[Throwable, A] =
+        try Right[Throwable, A](body(query))
+        catch case failed: Throwable => Left[Throwable, A](failed)
       try query.release()
       catch
-        case released: Exception =>
+        case released: Throwable =>
           outcome match
             case Left(failed) =>
               failed.addSuppressed(released)

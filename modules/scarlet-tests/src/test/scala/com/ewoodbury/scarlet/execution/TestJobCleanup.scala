@@ -189,6 +189,28 @@ class TestJobCleanup extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     failed.getSuppressed.toVector.map(_.getMessage) shouldBe Vector("shuffle-release-fail")
   }
 
+  it should "release the job when the body throws an Error" in {
+    val failed = intercept[JobCleanupError] {
+      QueryContext.run[Unit](QueryContext.compatibility) { query =>
+        val _ = query.broadcast.broadcast(Seq(1, 2, 3))
+        throw JobCleanupError("job-cleanup-error")
+      }
+    }
+    failed.getMessage shouldBe "job-cleanup-error"
+    broadcastStored shouldBe 0
+  }
+
+  it should "suppress a release error on the body's Error" in {
+    val runtime = ScarletRuntime.get.copy(shuffle = throwingShuffle("shuffle-release-fail"))
+    val failed = intercept[JobCleanupError] {
+      QueryContext.run[Unit](QueryContext.of(ScarletConf.get, runtime)) { _ =>
+        throw JobCleanupError("job-cleanup-error")
+      }
+    }
+    failed.getMessage shouldBe "job-cleanup-error"
+    failed.getSuppressed.toVector.map(_.getMessage) shouldBe Vector("shuffle-release-fail")
+  }
+
   private def shuffleService: LocalShuffleService =
     ScarletRuntime.get.shuffle match
       case local: LocalShuffleService => local
@@ -249,3 +271,6 @@ class TestJobCleanup extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       override def releaseJob(jobId: Long): Unit =
         val _ = released.incrementAndGet()
 
+
+/** Test-only [[Error]] used to prove [[QueryContext.run]] releases when the body throws an Error. */
+final class JobCleanupError(message: String) extends Error(message)
