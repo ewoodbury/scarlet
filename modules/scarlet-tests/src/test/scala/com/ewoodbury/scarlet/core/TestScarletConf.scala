@@ -28,6 +28,13 @@ class TestScarletConf extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
     conf.spillFanIn shouldBe 8
   }
 
+  it should "reject a spill fan-in below 2" in {
+    val caught = intercept[IllegalArgumentException] {
+      val _ = ScarletConf().copy(spillFanIn = 1)
+    }
+    caught.getMessage should include("spillFanIn must be >= 2, got 1")
+  }
+
   it should "keep the lowering trace off unless the value is 1" in {
     ScarletConf().traceLowering shouldBe false
     ScarletConf.traceEnabled(None) shouldBe false

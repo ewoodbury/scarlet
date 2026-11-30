@@ -91,13 +91,30 @@ and are not reachable from `DefaultExecutionService`.
 normal stage graph and the order stage reads that output, runs today's `WideOrder`
 kernel (or the in-memory comparators for keys the kernel does not cover), and
 emits one partition. It is not a shuffle write. The gather stage itself runs inline
-on the driver.
+on the driver. When `spillEnabled` is on and the gathered estimate exceeds
+`spillBudgetBytes`, each child partition is sorted as one or more chunked runs,
+written through `SpillStore`, and merged with a `spillFanIn` external merge. The
+final merge streams into a column builder. Ties break by the original gather index
+so the order matches a stable in-memory gather. Spill off, or an estimate at or
+under the budget, stays in memory and writes nothing. The child partitions themselves
+remain in memory; the budget bounds the sort working set (run chunks and the merge).
 
 `StageBuilder` compiles wide group as an Option B hash-shuffle stage: the child is
 written through the existing job-scoped `ShuffleService` as column batches hashed by the group columns
 (`createShuffleStageUnified`). Each shuffle slice is aggregated in parallel with
 `submitWithRetry` using today's `WideGroup` kernel (or the `GroupList` fold for
-shapes the kernel does not cover, including a decimal measure). The driver
+shapes the kernel does not cover, including a decimal measure). When
+`spillEnabled` is on and a reduce bucket's estimate exceeds `spillBudgetBytes`,
+that bucket is spilled through `SpillStore` and folded with the same first-seen
+rule. A keyed bucket is streamed per morsel through `HashExchange` into one spill
+file per hash piece; each piece is folded as a whole, and a still-oversized piece
+is re-split with `partition*Within` up to a depth limit. A single hot key that
+cannot split is stream-folded when the measures are mergable, otherwise refused.
+A global group is written as one multi-batch file and its partial rows are merged.
+The post-exchange shuffle input stays in memory (`LocalShuffleService`), so the
+budget bounds only the fold working set. A `Float64` sum folded under spill may
+differ from a single in-memory pass in the last bits of the mantissa, because
+partial sums are combined. Stores are job-tagged and released by P1.4 cleanup. The driver
 concatenates those groups and sorts by first-seen index into one partition. A type
 the kernels do not accept is refused up front; it does not crash inside `WideGroup`.
 

@@ -9,6 +9,7 @@ import com.ewoodbury.scarlet.core.*
  * Duplicate names are legal on a joined row, so packed columns use `c$ordinal` and the original
  * schema is written back on the way out.
  */
+@SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.SeqApply"))
 private[execution] object WidePack:
 
   /** Pack rows if needed, run the kernel, restore names. */
@@ -25,6 +26,23 @@ private[execution] object WidePack:
 
   def toColumns(rows: Vector[WideRow], fields: Vector[ColumnField]): WideColumns =
     pack(rows, fields, rename = false)
+
+  /** Pack an iterator of rows into columns without holding a second packed copy of the rows. */
+  def toColumns(rows: Iterator[WideRow], fields: Vector[ColumnField]): WideColumns =
+    val buffers = fields.map(_ => Vector.newBuilder[Cell])
+    rows.foreach { row =>
+      var ordinal = 0
+      while ordinal < fields.size do
+        val cell = row.cells.lift(ordinal).getOrElse {
+          throw new IllegalArgumentException(
+            s"column $ordinal outside width ${row.cells.size}",
+          )
+        }
+        val _ = buffers(ordinal) += cell
+        ordinal += 1
+    }
+    val inputs = fields.zip(buffers).map { (field, buffer) => input(field, buffer.result()) }
+    WideColumns(inputs)
 
   /** Unique-name columns for a kernel: original names when they are unique, else `c$ordinal`. */
   def columns(rows: Vector[WideRow], fields: Vector[ColumnField]): WideColumns =

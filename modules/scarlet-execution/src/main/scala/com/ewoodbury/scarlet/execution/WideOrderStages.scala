@@ -16,13 +16,16 @@ private[execution] object WideOrderStages:
   def sort(
       op: WideColumnSortOp,
       inputs: Seq[Partition[_]],
-      schema: Vector[ColumnField] = Vector.empty,
+      schema: Vector[ColumnField],
+      query: QueryContext,
   ): Seq[Partition[WideRow]] =
-    val gathered = gather(inputs, schema)
-    if gathered.rows.isEmpty then empty(gathered.fields)
-    else
-      kernelSort(gathered.rows, gathered.fields, op.keys)
-        .getOrElse(columnsOf(sortRows(gathered.rows, op.keys, gathered.fields), gathered.fields))
+    WideOrderSpill.sort(op, inputs, schema, query.conf, query.metrics).getOrElse {
+      val gathered = gather(inputs, schema)
+      if gathered.rows.isEmpty then empty(gathered.fields)
+      else
+        kernelSort(gathered.rows, gathered.fields, op.keys)
+          .getOrElse(columnsOf(sortRows(gathered.rows, op.keys, gathered.fields), gathered.fields))
+    }
 
   def limit(
       op: WideColumnLimitOp,
@@ -49,7 +52,8 @@ private[execution] object WideOrderStages:
       plan,
       sort.source,
       query,
-      (parts, fields) => WideOrderStages.sort(WideColumnSortOp(sort.keys, fields), parts, fields),
+      (parts, fields) =>
+        WideOrderStages.sort(WideColumnSortOp(sort.keys, fields), parts, fields, query),
       staged,
     )
 
@@ -86,6 +90,34 @@ private[execution] object WideOrderStages:
         Gathered(state.rows ++ partRows, fields)
     }
     Gathered(acc.rows, if acc.fields.nonEmpty then acc.fields else schema)
+
+  private[execution] def compareRows(
+      left: WideRow,
+      right: WideRow,
+      keys: Vector[(Int, Boolean)],
+      fields: Vector[ColumnField],
+  ): Int =
+    keys.foldLeft(0) { (state, key) =>
+      if state != 0 then state
+      else
+        val (ordinal, descending) = key
+        keyOrder(left, right, ordinal, descending, kindAt(fields, ordinal))
+    }
+
+  private[execution] def packed(
+      rows: Vector[WideRow],
+      fields: Vector[ColumnField],
+  ): Seq[Partition[WideRow]] =
+    columnsOf(rows, fields)
+
+  private[execution] def packed(
+      rows: Iterator[WideRow],
+      fields: Vector[ColumnField],
+  ): Seq[Partition[WideRow]] =
+    if fields.nonEmpty && WidePack.unique(fields) then
+      val columns = WidePack.toColumns(rows, fields)
+      if columns.length == 0 then empty(fields) else Seq(Partition(columns))
+    else packed(rows.toVector, fields)
 
   private def empty(fields: Vector[ColumnField]): Seq[Partition[WideRow]] =
     if fields.isEmpty || !WidePack.unique(fields) then Seq(Partition(Vector.empty[WideRow]))

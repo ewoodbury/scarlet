@@ -164,8 +164,69 @@ final class SpillStore private (
   }
 
   /** Deletes every file this store has published. A second call is a no-op. */
+
+  /**
+   * Opens a spill file that can be written one batch at a time and published with
+   * [[SpillWriter.finish]]. An unused writer should be aborted so the temp file is removed.
+   */
+  def openWriter(schema: IndexedSeq[LogicalType]): SpillWriter =
+    schema.foreach { logicalType =>
+      val _ = SpillLayout.tag(logicalType)
+    }
+    val tags = schema.map(SpillLayout.tag).toVector
+    synchronized {
+      if (closed.get()) then throw new IllegalStateException("spill store is closed")
+      tags.foreach { tag =>
+        val _ = SpillLayout.logicalType(tag, SpillLayout.Version)
+      }
+      val pid = ProcessHandle.current().pid
+      val id = UUID.randomUUID.toString
+      val temporary = directory.resolve(s"$id.$pid.tmp")
+      val destination = directory.resolve(s"$id.$pid.spill")
+      val channel =
+        try FileChannel.open(temporary, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+        catch
+          case thrown: Throwable =>
+            val _ = Files.deleteIfExists(temporary)
+            throw thrown
+      try
+        val inner = SpillCodec.begin(channel, tags)
+        val writer = new SpillWriter(this, inner, channel, temporary, destination)
+        pendingAdd(writer)
+        writer
+      catch
+        case thrown: Throwable =>
+          try channel.close()
+          catch case _: Throwable => ()
+          val _ = Files.deleteIfExists(temporary)
+          throw thrown
+    }
+
+  private val pending = new AtomicReference(Vector.empty[SpillWriter])
+
+  private def pendingAdd(writer: SpillWriter): Unit =
+    val _ = pending.updateAndGet(_ :+ writer)
+
+  private[columnar] def pendingRemove(writer: SpillWriter): Unit =
+    val _ = pending.updateAndGet(_.filterNot(w => w eq writer))
+
+  private[columnar] def publishFinished(destination: Path, size: Long): SpillFile =
+    synchronized {
+      if (closed.get()) then throw new IllegalStateException("spill store is closed")
+      val records = published.get
+      if (records.length + 1 >= maxFiles) then
+        throw new IllegalStateException(s"spill maxFiles cap is $maxFiles")
+      val used = records.foldLeft(0L)((total, record) => total + record.bytes)
+      if (used >= maxBytes || size >= maxBytes - used) then
+        throw new IllegalStateException(s"spill maxBytes cap is $maxBytes")
+      val _ = published.updateAndGet(current => current :+ SpillStore.Stored(destination, size))
+      new SpillFile(destination, forget)
+    }
+
   def close(): Unit =
     SpillJobs.unregister(this)
+    val leftover = pending.getAndSet(Vector.empty[SpillWriter])
+    leftover.foreach(_.abort())
     val records = synchronized {
       if (closed.getAndSet(true)) then Vector.empty else published.getAndSet(Vector.empty)
     }
@@ -425,7 +486,7 @@ private[columnar] object SpillLayout:
   def accepts(version: Int): Boolean =
     version == 2 || version == FloatVersion || version == Version
 
-private object SpillCodec:
+private[columnar] object SpillCodec:
 
   private final case class BatchSpan(offset: Long, length: Long, rows: Int, crc: Int)
 
@@ -433,12 +494,15 @@ private object SpillCodec:
       channel: FileChannel,
       tags: Vector[Int],
   )(emit: SpillBatchWriter => Unit): Unit =
+    val writer = begin(channel, tags)
+    emit(writer)
+    writer.finish()
+
+  def begin(channel: FileChannel, tags: Vector[Int]): Writer =
     val header = headerBytes(tags, 0, 0L, 0)
     val ignored = new CRC32
     val _ = writeFully(channel, ignored, header, checksum = false)
-    val writer = new Writer(channel, tags)
-    emit(writer)
-    writer.finish()
+    new Writer(channel, tags)
 
   def read(location: Path): Vector[ColumnBatch] =
     val iterator = batches(location)
@@ -809,7 +873,8 @@ private object SpillCodec:
     bytes
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private final class Writer(channel: FileChannel, tags: Vector[Int]) extends SpillBatchWriter:
+  private[columnar] final class Writer(channel: FileChannel, tags: Vector[Int])
+      extends SpillBatchWriter:
 
     private val schema = tags.map(tag => SpillLayout.logicalType(tag, SpillLayout.Version))
     private var spans = Vector.empty[BatchSpan]

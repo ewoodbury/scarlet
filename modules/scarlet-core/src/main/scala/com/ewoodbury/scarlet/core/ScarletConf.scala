@@ -122,7 +122,7 @@ final case class ScarletConf(
      *   8. A side, or a sort, with more runs is merged in passes until one run remains, so a pass
      *      loads at most this many batches. The join then loads one batch from each side. The sort
      *      then reads one batch of the remaining run and scatters it by rank. A value below 2 is
-     *      rejected when a partition or a sort spills, because a pass would not shrink the runs.
+     *      rejected at construction, because a pass would not shrink the runs.
      */
     spillFanIn: Int = 8,
     /**
@@ -133,6 +133,8 @@ final case class ScarletConf(
      */
     traceLowering: Boolean = false,
 ):
+
+  require(spillFanIn >= 2, s"spillFanIn must be >= 2, got $spillFanIn")
 
   /** Builds the task retry policy from this configuration. */
   def retryPolicy: RetryPolicy = RetryPolicy.ExponentialBackoff(

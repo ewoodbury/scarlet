@@ -69,7 +69,7 @@ final class StageExecutor(
   ): Seq[Partition[_]] = {
     stageInfo.wideOp match {
       case Some(op: WideColumnSortOp) =>
-        WideOrderStages.sort(op, inputPartitions, op.fields)
+        WideOrderStages.sort(op, inputPartitions, op.fields, query)
       case Some(op: WideColumnLimitOp) =>
         WideOrderStages.limit(op, inputPartitions, op.fields)
       case Some(op: WideColumnJoinOp) if op.broadcast =>
@@ -336,7 +336,7 @@ final class StageExecutor(
       else WideColumnExchange.fieldsOf(inputPartitions).getOrElse(Vector.empty[ColumnField])
     val folded = executePerPartition(
       inputPartitions.asInstanceOf[Seq[Partition[Any]]],
-      WideGroupStages.sliceStage(op),
+      WideGroupStages.sliceStage(op, query),
     )
     WideGroupStages.mergeSlices(op, folded, fields)
   }
