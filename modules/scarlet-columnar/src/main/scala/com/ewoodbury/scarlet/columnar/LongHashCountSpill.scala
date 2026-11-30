@@ -5,8 +5,9 @@ import com.ewoodbury.scarlet.core.ScarletConf
 /**
  * Spills one post-exchange long `countByKey` bucket that does not fit in its budget.
  *
- * Estimate: [[LongHashCount.inputRowBytes]] (8-byte keys, not [[HashCount.inputRowBytes]]).
- * Split: [[HashExchange.partitionAllInt64]]. Shared spill, null-key, and refusal policy: `docs/SPILL-AND-NULLS.md`.
+ * Estimate: [[LongHashCount.inputRowBytes]] (8-byte keys, not [[HashCount.inputRowBytes]]). Split:
+ * [[HashExchange.partitionAllInt64]]. Shared spill, null-key, and refusal policy:
+ * `docs/SPILL-AND-NULLS.md`.
  */
 
 private[scarlet] object LongHashCountSpill:

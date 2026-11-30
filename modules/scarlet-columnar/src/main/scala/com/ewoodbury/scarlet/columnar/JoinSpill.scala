@@ -7,9 +7,10 @@ import com.ewoodbury.scarlet.core.ScarletConf
 /**
  * Spills an inner broadcast join whose build table does not fit in its budget.
  *
- * Trigger: the same estimate [[HashJoin.openInt32]] uses. Split: [[HashExchange.partitionAll]]
- * on both sides, one partition count. This publishes `(key, probe, build)` and is not the
- * shuffle-hash path in [[HashJoinSpill]]. Outer joins and sort-merge do not spill. Shared spill, null-key, and refusal policy: `docs/SPILL-AND-NULLS.md`.
+ * Trigger: the same estimate [[HashJoin.openInt32]] uses. Split: [[HashExchange.partitionAll]] on
+ * both sides, one partition count. This publishes `(key, probe, build)` and is not the
+ * shuffle-hash path in [[HashJoinSpill]]. Outer joins and sort-merge do not spill. Shared spill,
+ * null-key, and refusal policy: `docs/SPILL-AND-NULLS.md`.
  */
 
 private[scarlet] object JoinSpill:

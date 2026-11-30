@@ -8,8 +8,9 @@ import com.ewoodbury.scarlet.core.ScarletConf
 /**
  * Spills one string shuffle-hash build bucket that does not fit in its budget.
  *
- * Trigger: [[retainedBytes]], which includes the dictionary, not only the code arrays.
- * In-memory path: [[StringHashJoin.joinBucket]] via [[StringHashJoin.inner]]. Shared spill, null-key, and refusal policy: `docs/SPILL-AND-NULLS.md`.
+ * Trigger: [[retainedBytes]], which includes the dictionary, not only the code arrays. In-memory
+ * path: [[StringHashJoin.joinBucket]] via [[StringHashJoin.inner]]. Shared spill, null-key, and
+ * refusal policy: `docs/SPILL-AND-NULLS.md`.
  */
 
 private[scarlet] object StringHashJoinSpill:

@@ -6,11 +6,12 @@ import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong, AtomicReference}
 import com.ewoodbury.scarlet.core.ScarletConf
 
 /**
- * Spills one post-exchange `reduceByKey` bucket of `(String, Int)` pairs that does not fit
- * in its budget.
+ * Spills one post-exchange `reduceByKey` bucket of `(String, Int)` pairs that does not fit in its
+ * budget.
  *
  * Estimate: [[retainedBytes]] for [[StringHashReduce.reduce]]. Split:
- * [[HashExchange.partitionAllUtf8]]. Shared spill, null-key, and refusal policy: `docs/SPILL-AND-NULLS.md`.
+ * [[HashExchange.partitionAllUtf8]]. Shared spill, null-key, and refusal policy:
+ * `docs/SPILL-AND-NULLS.md`.
  */
 
 private[scarlet] object StringHashReduceSpill:

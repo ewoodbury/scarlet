@@ -5,8 +5,9 @@ import com.ewoodbury.scarlet.core.ScarletConf
 /**
  * Spills one post-exchange int `countByKey` bucket that does not fit in its budget.
  *
- * Estimate: [[HashCount.inputRowBytes]] for [[HashCount.addCounts]] (charges each row as its
- * own key; the overestimate is intentional). Split: [[HashExchange.partitionAll]]. Shared spill, null-key, and refusal policy: `docs/SPILL-AND-NULLS.md`.
+ * Estimate: [[HashCount.inputRowBytes]] for [[HashCount.addCounts]] (charges each row as its own
+ * key; the overestimate is intentional). Split: [[HashExchange.partitionAll]]. Shared spill,
+ * null-key, and refusal policy: `docs/SPILL-AND-NULLS.md`.
  */
 
 private[scarlet] object HashCountSpill:

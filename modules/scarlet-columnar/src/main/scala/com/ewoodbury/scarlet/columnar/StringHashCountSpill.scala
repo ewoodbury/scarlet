@@ -7,8 +7,8 @@ import com.ewoodbury.scarlet.core.ScarletConf
 /**
  * Spills one post-exchange string `countByKey` bucket that does not fit in its budget.
  *
- * Estimate: [[StringHashCount.inputRowBytes]] (dictionary code plus UTF-8 bytes, not the
- * source value column). Shared spill, null-key, and refusal policy: `docs/SPILL-AND-NULLS.md`.
+ * Estimate: [[StringHashCount.inputRowBytes]] (dictionary code plus UTF-8 bytes, not the source
+ * value column). Shared spill, null-key, and refusal policy: `docs/SPILL-AND-NULLS.md`.
  */
 
 private[scarlet] object StringHashCountSpill:

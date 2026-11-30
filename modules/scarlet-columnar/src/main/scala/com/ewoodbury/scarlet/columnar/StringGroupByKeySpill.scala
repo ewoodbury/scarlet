@@ -11,8 +11,8 @@ import com.ewoodbury.scarlet.core.ScarletConf
  * Spills one post-exchange string `groupByKey` bucket that does not fit in its budget.
  *
  * Estimate: the int code table plus `dictionaryEntries * 8` and the UTF-8 payload, including
- * unused entries. A null key is an empty slot, not a dictionary entry. Spill off does not
- * throw [[ClosedKernelRefusal]]. Shared spill, null-key, and refusal policy: `docs/SPILL-AND-NULLS.md`.
+ * unused entries. A null key is an empty slot, not a dictionary entry. Spill off does not throw
+ * [[ClosedKernelRefusal]]. Shared spill, null-key, and refusal policy: `docs/SPILL-AND-NULLS.md`.
  */
 
 @SuppressWarnings(

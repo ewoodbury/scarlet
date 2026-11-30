@@ -7,8 +7,8 @@ import com.ewoodbury.scarlet.core.ScarletConf
  *
  * Trigger: [[HashJoin.retainedBuildBytes]] / [[HashJoin.openInt32]]. In-memory path:
  * [[HashJoin.innerInt32]] via [[ColumnPipeline.innerJoin]]. Split:
- * [[HashExchange.partitionAllWithin]]. An empty probe publishes [[ColumnBatches.emptyIntJoin]]
- * and writes nothing. Shared spill, null-key, and refusal policy: `docs/SPILL-AND-NULLS.md`.
+ * [[HashExchange.partitionAllWithin]]. An empty probe publishes [[ColumnBatches.emptyIntJoin]] and
+ * writes nothing. Shared spill, null-key, and refusal policy: `docs/SPILL-AND-NULLS.md`.
  */
 
 private[scarlet] object HashJoinSpill:

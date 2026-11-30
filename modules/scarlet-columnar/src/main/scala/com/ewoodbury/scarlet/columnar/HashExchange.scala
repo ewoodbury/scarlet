@@ -3,8 +3,8 @@ package com.ewoodbury.scarlet.columnar
 /**
  * Hash-partitions batches on an `Int32`, `Int64`, or dictionary string key.
  *
- * Bucket assignment, null-key handling, within-parent splits, and selected scatter are
- * specified in `docs/SPILL-AND-NULLS.md`.
+ * Bucket assignment, null-key handling, within-parent splits, and selected scatter are specified
+ * in `docs/SPILL-AND-NULLS.md`.
  */
 
 @SuppressWarnings(Array("org.wartremover.warts.Var"))

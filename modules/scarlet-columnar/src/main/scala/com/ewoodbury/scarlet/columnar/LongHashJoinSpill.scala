@@ -8,7 +8,8 @@ import com.ewoodbury.scarlet.core.ScarletConf
  * Trigger: [[LongHashJoin.retainedBuildBytes]] / [[LongHashJoin.innerInt64]]. In-memory path:
  * [[ColumnPipeline.longInnerJoin]]. Split: [[HashExchange.partitionAllInt64Within]]. An empty
  * probe publishes [[ColumnBatches.emptyLongJoin]] and writes nothing. Broadcast, sort-merge, and
- * outer long joins do not spill. Shared spill, null-key, and refusal policy: `docs/SPILL-AND-NULLS.md`.
+ * outer long joins do not spill. Shared spill, null-key, and refusal policy:
+ * `docs/SPILL-AND-NULLS.md`.
  */
 
 private[scarlet] object LongHashJoinSpill:

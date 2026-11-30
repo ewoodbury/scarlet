@@ -8,7 +8,8 @@ import com.ewoodbury.scarlet.core.ScarletConf
  * Spills one post-exchange grouped-sum bucket that does not fit in its budget.
  *
  * Estimate: [[retainedBytes]] for [[HashAggregate.sumInt64]]. Split:
- * [[HashExchange.partitionAll]]. Shared spill, null-key, and refusal policy: `docs/SPILL-AND-NULLS.md`.
+ * [[HashExchange.partitionAll]]. Shared spill, null-key, and refusal policy:
+ * `docs/SPILL-AND-NULLS.md`.
  */
 
 private[scarlet] object SumSpill:

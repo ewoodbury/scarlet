@@ -9,9 +9,10 @@ import com.ewoodbury.scarlet.core.ScarletConf
 /**
  * Spills one post-exchange int `groupByKey` bucket that does not fit in its budget.
  *
- * Estimate: the [[GroupTable]] [[GroupByKey]] allocates (4-byte key plus occupancy, slot,
- * group, and count). Zero rows allocate nothing. Spill off does not throw
- * [[ClosedKernelRefusal]]: `groupByKey` is outside the closed kernel. Shared spill, null-key, and refusal policy: `docs/SPILL-AND-NULLS.md`.
+ * Estimate: the [[GroupTable]] [[GroupByKey]] allocates (4-byte key plus occupancy, slot, group,
+ * and count). Zero rows allocate nothing. Spill off does not throw [[ClosedKernelRefusal]]:
+ * `groupByKey` is outside the closed kernel. Shared spill, null-key, and refusal policy:
+ * `docs/SPILL-AND-NULLS.md`.
  */
 
 @SuppressWarnings(

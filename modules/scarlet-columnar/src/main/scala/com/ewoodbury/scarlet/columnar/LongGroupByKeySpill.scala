@@ -9,8 +9,9 @@ import com.ewoodbury.scarlet.core.ScarletConf
 /**
  * Spills one post-exchange long `groupByKey` bucket that does not fit in its budget.
  *
- * Estimate: the long group table (8-byte keys, not [[GroupByKeySpill.inputRowBytes]]).
- * Spill off does not throw [[ClosedKernelRefusal]]. Shared spill, null-key, and refusal policy: `docs/SPILL-AND-NULLS.md`.
+ * Estimate: the long group table (8-byte keys, not [[GroupByKeySpill.inputRowBytes]]). Spill off
+ * does not throw [[ClosedKernelRefusal]]. Shared spill, null-key, and refusal policy:
+ * `docs/SPILL-AND-NULLS.md`.
  */
 
 @SuppressWarnings(
