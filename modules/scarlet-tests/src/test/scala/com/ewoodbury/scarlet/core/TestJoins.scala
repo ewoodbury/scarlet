@@ -111,79 +111,6 @@ class TestJoins extends AnyFlatSpec with Matchers {
     emptyDC.join(nonEmpty).collect().toSeq shouldBe empty
   }
 
-  it should "match a scalar left outer join reference" in {
-    val cases: Seq[(String, Seq[(String, Int)], Seq[(String, Int)])] = Seq(
-      (
-        "matches and unmatched left rows",
-        Seq("a" -> 1, "b" -> 7, "a" -> 3),
-        Seq("a" -> 2, "a" -> 4, "c" -> 9),
-      ),
-      (
-        "duplicate keys",
-        Seq("a" -> 1, "a" -> 3, "b" -> 5),
-        Seq("a" -> 2, "a" -> 4, "b" -> 6, "b" -> 7),
-      ),
-      (
-        "null key on the left",
-        Seq(nullKey(1), "a" -> 2, nullKey(4)),
-        Seq("a" -> 3, "b" -> 8),
-      ),
-      (
-        "null key on the right",
-        Seq("a" -> 1, "b" -> 2),
-        Seq(nullKey(9), "a" -> 3),
-      ),
-      (
-        "null keys on both sides",
-        Seq(nullKey(1), "a" -> 2, nullKey(4)),
-        Seq(nullKey(9), nullKey(8), "a" -> 3),
-      ),
-      (
-        "empty right side",
-        Seq("x" -> 1, "y" -> 2, "x" -> 1),
-        Seq.empty[(String, Int)],
-      ),
-      (
-        "empty left side",
-        Seq.empty[(String, Int)],
-        Seq("x" -> 1, "y" -> 2),
-      ),
-    )
-
-    cases.foreach { case (name, leftRows, rightRows) =>
-      ScarletRuntime.get.shuffle.clear()
-      val actual =
-        toDistCollection(leftRows).leftOuterJoin(toDistCollection(rightRows)).collect().toSeq
-      withClue(name) {
-        actual should contain theSameElementsAs referenceLeftOuter(leftRows, rightRows)
-      }
-    }
-  }
-
-  it should "plan a wide left outer join of string pairs" in {
-    ScarletRuntime.get.shuffle.clear()
-    val left = toDistCollection(Seq("a" -> 1))
-    val right = toDistCollection(Seq("a" -> 2, "b" -> 3))
-    val plan = left.leftOuterJoin(right).plan
-
-    plan shouldBe a[Plan.LeftOuterJoinOp[_, _, _]]
-    plan match {
-      case Plan.LeftOuterJoinOp(_, _, strategy) => strategy.shouldBeEmpty
-      case _ => fail("Expected LeftOuterJoinOp")
-    }
-    PlanWide.isWide(plan) shouldBe true
-    PlanWide.isDirectlyWide(plan) shouldBe true
-    leftOuterKinds(plan) shouldBe Set(WideOpKind.LeftOuterJoin)
-
-    val saved = ScarletConf.get
-    try {
-      ScarletConf.set(saved.copy(columnarExecution = true))
-      ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(
-        "StringHashLeftOuter(Exchange(Scan), Exchange(Scan))",
-      )
-    } finally ScarletConf.set(saved)
-  }
-
   it should "drop a null key before grouping" in {
     val rows = Seq(nullKey(1), "a" -> 2, nullKey(4), "a" -> 5)
     val onlyNull = Seq(nullKey(1), nullKey(2))
@@ -273,35 +200,10 @@ class TestJoins extends AnyFlatSpec with Matchers {
     }
   }
 
-  it should "keep a left null key with None when a strategy hint is set" in {
-    val leftRows = Seq(nullKey(1), "a" -> 2, nullKey(4))
-    val rightRows = Seq(nullKey(9), nullKey(8), "a" -> 3)
-    val expected = Seq(leftNull(1), "a" -> (2, Some(3)), leftNull(4))
-    val hints = Seq(
-      None,
-      Some(Plan.JoinStrategy.Broadcast),
-      Some(Plan.JoinStrategy.SortMerge),
-      Some(Plan.JoinStrategy.ShuffleHash),
-    )
-
-    hints.foreach { hint =>
-      ScarletRuntime.get.shuffle.clear()
-      val plan = Plan.LeftOuterJoinOp(
-        Plan.Source(Seq(Partition(leftRows))),
-        Plan.Source(Seq(Partition(rightRows))),
-        hint,
-      )
-      withClue(hint) {
-        leftOuterKinds(plan) shouldBe Set(WideOpKind.LeftOuterJoin)
-        DistCollection(plan).collect().toSeq should contain theSameElementsAs expected
-      }
-    }
-  }
-
-  it should "match a scalar right outer join reference" in {
+  it should "match a scalar left, right, or full outer join reference" in {
     val cases: Seq[(String, Seq[(String, Int)], Seq[(String, Int)])] = Seq(
       (
-        "matches and unmatched right rows",
+        "matches and unmatched rows",
         Seq("a" -> 1, "b" -> 7, "a" -> 3),
         Seq("a" -> 2, "a" -> 4, "c" -> 9),
       ),
@@ -326,112 +228,14 @@ class TestJoins extends AnyFlatSpec with Matchers {
         Seq(nullKey(9), nullKey(8), "a" -> 3),
       ),
       (
-        "empty left side",
-        Seq.empty[(String, Int)],
-        Seq("x" -> 1, "y" -> 2),
-      ),
-      (
         "empty right side",
         Seq("x" -> 1, "y" -> 2, "x" -> 1),
         Seq.empty[(String, Int)],
-      ),
-    )
-
-    cases.foreach { case (name, leftRows, rightRows) =>
-      ScarletRuntime.get.shuffle.clear()
-      val actual =
-        toDistCollection(leftRows).rightOuterJoin(toDistCollection(rightRows)).collect().toSeq
-      withClue(name) {
-        actual should contain theSameElementsAs referenceRightOuter(leftRows, rightRows)
-      }
-    }
-  }
-
-  it should "plan a wide right outer join of string pairs" in {
-    ScarletRuntime.get.shuffle.clear()
-    val left = toDistCollection(Seq("a" -> 1, "b" -> 4))
-    val right = toDistCollection(Seq("a" -> 2))
-    val plan = left.rightOuterJoin(right).plan
-
-    plan shouldBe a[Plan.RightOuterJoinOp[_, _, _]]
-    plan match {
-      case Plan.RightOuterJoinOp(_, _, strategy) => strategy.shouldBeEmpty
-      case _ => fail("Expected RightOuterJoinOp")
-    }
-    PlanWide.isWide(plan) shouldBe true
-    PlanWide.isDirectlyWide(plan) shouldBe true
-    rightOuterKinds(plan) shouldBe Set(WideOpKind.RightOuterJoin)
-
-    val saved = ScarletConf.get
-    try {
-      ScarletConf.set(saved.copy(columnarExecution = true))
-      ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(
-        "StringHashRightOuter(Exchange(Scan), Exchange(Scan))",
-      )
-    } finally ScarletConf.set(saved)
-  }
-
-  it should "keep a right null key with None when a strategy hint is set" in {
-    val leftRows = Seq(nullKey(1), "a" -> 2, nullKey(4))
-    val rightRows = Seq(nullKey(9), nullKey(8), "a" -> 3)
-    val expected = Seq(rightNull(9), rightNull(8), "a" -> (Some(2), 3))
-    val hints = Seq(
-      None,
-      Some(Plan.JoinStrategy.Broadcast),
-      Some(Plan.JoinStrategy.SortMerge),
-      Some(Plan.JoinStrategy.ShuffleHash),
-    )
-
-    hints.foreach { hint =>
-      ScarletRuntime.get.shuffle.clear()
-      val plan = Plan.RightOuterJoinOp(
-        Plan.Source(Seq(Partition(leftRows))),
-        Plan.Source(Seq(Partition(rightRows))),
-        hint,
-      )
-      withClue(hint) {
-        rightOuterKinds(plan) shouldBe Set(WideOpKind.RightOuterJoin)
-        DistCollection(plan).collect().toSeq should contain theSameElementsAs expected
-      }
-    }
-  }
-
-  it should "match a scalar full outer join reference" in {
-    val cases: Seq[(String, Seq[(String, Int)], Seq[(String, Int)])] = Seq(
-      (
-        "matches, left-only rows, and right-only rows",
-        Seq("a" -> 1, "b" -> 7, "a" -> 3),
-        Seq("a" -> 2, "a" -> 4, "c" -> 9),
-      ),
-      (
-        "duplicate keys on both sides",
-        Seq("a" -> 1, "a" -> 3, "b" -> 5),
-        Seq("a" -> 2, "a" -> 4, "b" -> 6, "b" -> 7),
-      ),
-      (
-        "null key on the left",
-        Seq(nullKey(1), "a" -> 2, nullKey(4)),
-        Seq("a" -> 3, "b" -> 8),
-      ),
-      (
-        "null key on the right",
-        Seq("a" -> 1, "b" -> 2),
-        Seq(nullKey(9), "a" -> 3),
-      ),
-      (
-        "null keys on both sides",
-        Seq(nullKey(1), "a" -> 2, nullKey(4)),
-        Seq(nullKey(9), nullKey(8), "a" -> 3),
       ),
       (
         "empty left side",
         Seq.empty[(String, Int)],
         Seq("x" -> 1, "y" -> 2),
-      ),
-      (
-        "empty right side",
-        Seq("x" -> 1, "y" -> 2, "x" -> 1),
-        Seq.empty[(String, Int)],
       ),
       (
         "both sides empty",
@@ -441,95 +245,160 @@ class TestJoins extends AnyFlatSpec with Matchers {
     )
 
     cases.foreach { case (name, leftRows, rightRows) =>
-      ScarletRuntime.get.shuffle.clear()
-      val actual =
-        toDistCollection(leftRows).fullOuterJoin(toDistCollection(rightRows)).collect().toSeq
-      withClue(name) {
-        actual should contain theSameElementsAs referenceFullOuter(leftRows, rightRows)
+      val left = toDistCollection(leftRows)
+      val right = toDistCollection(rightRows)
+      withClue(s"left / $name") {
+        ScarletRuntime.get.shuffle.clear()
+        left
+          .leftOuterJoin(right)
+          .collect()
+          .toSeq should contain theSameElementsAs referenceLeftOuter(
+          leftRows,
+          rightRows,
+        )
+      }
+      withClue(s"right / $name") {
+        ScarletRuntime.get.shuffle.clear()
+        left
+          .rightOuterJoin(right)
+          .collect()
+          .toSeq should contain theSameElementsAs referenceRightOuter(
+          leftRows,
+          rightRows,
+        )
+      }
+      withClue(s"full / $name") {
+        ScarletRuntime.get.shuffle.clear()
+        left
+          .fullOuterJoin(right)
+          .collect()
+          .toSeq should contain theSameElementsAs referenceFullOuter(
+          leftRows,
+          rightRows,
+        )
       }
     }
   }
 
-  it should "plan a wide full outer join of string pairs" in {
-    ScarletRuntime.get.shuffle.clear()
-    val left = toDistCollection(Seq("a" -> 1, "c" -> 4))
-    val right = toDistCollection(Seq("a" -> 2, "b" -> 3))
-    val plan = left.fullOuterJoin(right).plan
-
-    plan shouldBe a[Plan.FullOuterJoinOp[_, _, _]]
-    plan match {
-      case Plan.FullOuterJoinOp(_, _, strategy) => strategy.shouldBeEmpty
-      case _ => fail("Expected FullOuterJoinOp")
-    }
-    PlanWide.isWide(plan) shouldBe true
-    PlanWide.isDirectlyWide(plan) shouldBe true
-    fullOuterKinds(plan) shouldBe Set(WideOpKind.FullOuterJoin)
-
-    val saved = ScarletConf.get
-    try {
-      ScarletConf.set(saved.copy(columnarExecution = true))
-      ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(
+  it should "plan a wide left, right, or full outer join of string pairs" in {
+    val cases = Seq(
+      (
+        "left",
+        Seq("a" -> 1),
+        Seq("a" -> 2, "b" -> 3),
+        (l: DistCollection[(String, Int)], r: DistCollection[(String, Int)]) => l.leftOuterJoin(r),
+        "StringHashLeftOuter(Exchange(Scan), Exchange(Scan))",
+        WideOpKind.LeftOuterJoin,
+      ),
+      (
+        "right",
+        Seq("a" -> 1, "b" -> 4),
+        Seq("a" -> 2),
+        (l: DistCollection[(String, Int)], r: DistCollection[(String, Int)]) =>
+          l.rightOuterJoin(r),
+        "StringHashRightOuter(Exchange(Scan), Exchange(Scan))",
+        WideOpKind.RightOuterJoin,
+      ),
+      (
+        "full",
+        Seq("a" -> 1, "c" -> 4),
+        Seq("a" -> 2, "b" -> 3),
+        (l: DistCollection[(String, Int)], r: DistCollection[(String, Int)]) => l.fullOuterJoin(r),
         "StringHashFullOuter(Exchange(Scan), Exchange(Scan))",
-      )
-    } finally ScarletConf.set(saved)
+        WideOpKind.FullOuterJoin,
+      ),
+    )
+
+    cases.foreach { case (name, leftRows, rightRows, join, shape, kind) =>
+      ScarletRuntime.get.shuffle.clear()
+      val plan = join(toDistCollection(leftRows), toDistCollection(rightRows)).plan
+      withClue(name) {
+        strategyHint(plan).shouldBeEmpty
+        PlanWide.isWide(plan) shouldBe true
+        PlanWide.isDirectlyWide(plan) shouldBe true
+        outerKinds(plan) shouldBe Set(kind)
+        val saved = ScarletConf.get
+        try {
+          ScarletConf.set(saved.copy(columnarExecution = true))
+          ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(shape)
+        } finally ScarletConf.set(saved)
+      }
+    }
   }
 
-  it should "keep null keys unmatched when a full outer strategy hint is set" in {
+  it should "keep null keys unmatched when an outer strategy hint is set" in {
     val leftRows = Seq(nullKey(1), "a" -> 2, nullKey(4))
     val rightRows = Seq(nullKey(9), nullKey(8), "a" -> 3)
-    val expected = Seq(
-      fullNullLeft(1),
-      "a" -> (Some(2), Some(3)),
-      fullNullLeft(4),
-      fullNullRight(9),
-      fullNullRight(8),
-    )
     val hints = Seq(
       None,
       Some(Plan.JoinStrategy.Broadcast),
       Some(Plan.JoinStrategy.SortMerge),
       Some(Plan.JoinStrategy.ShuffleHash),
     )
+    val sides = Seq(
+      (
+        "left",
+        (l: Plan[(String, Int)], r: Plan[(String, Int)], hint: Option[Plan.JoinStrategy]) =>
+          Plan.LeftOuterJoinOp(l, r, hint),
+        WideOpKind.LeftOuterJoin,
+        Seq[Any](leftNull(1), "a" -> (2, Some(3)), leftNull(4)),
+      ),
+      (
+        "right",
+        (l: Plan[(String, Int)], r: Plan[(String, Int)], hint: Option[Plan.JoinStrategy]) =>
+          Plan.RightOuterJoinOp(l, r, hint),
+        WideOpKind.RightOuterJoin,
+        Seq[Any](rightNull(9), rightNull(8), "a" -> (Some(2), 3)),
+      ),
+      (
+        "full",
+        (l: Plan[(String, Int)], r: Plan[(String, Int)], hint: Option[Plan.JoinStrategy]) =>
+          Plan.FullOuterJoinOp(l, r, hint),
+        WideOpKind.FullOuterJoin,
+        Seq[Any](
+          fullNullLeft(1),
+          "a" -> (Some(2), Some(3)),
+          fullNullLeft(4),
+          fullNullRight(9),
+          fullNullRight(8),
+        ),
+      ),
+    )
 
-    hints.foreach { hint =>
-      ScarletRuntime.get.shuffle.clear()
-      val plan = Plan.FullOuterJoinOp(
-        Plan.Source(Seq(Partition(leftRows))),
-        Plan.Source(Seq(Partition(rightRows))),
-        hint,
-      )
-      withClue(hint) {
-        fullOuterKinds(plan) shouldBe Set(WideOpKind.FullOuterJoin)
-        DistCollection(plan).collect().toSeq should contain theSameElementsAs expected
+    sides.foreach { case (name, ctor, kind, expected) =>
+      hints.foreach { hint =>
+        ScarletRuntime.get.shuffle.clear()
+        val plan = ctor(
+          Plan.Source(Seq(Partition(leftRows))),
+          Plan.Source(Seq(Partition(rightRows))),
+          hint,
+        )
+        withClue(s"$name / $hint") {
+          outerKinds(plan) shouldBe Set(kind)
+          DistCollection(plan).collect().toSeq should contain theSameElementsAs expected
+        }
       }
     }
   }
 
-  private def leftOuterKinds(plan: Plan[_]): Set[WideOpKind] =
-    StageBuilder
-      .buildStageGraph(plan)
-      .stages
-      .values
-      .flatMap(_.wideOp)
-      .collect { case op: LeftOuterJoinWideOp => op.meta.kind }
-      .toSet
+  private def strategyHint(plan: Plan[_]): Option[Plan.JoinStrategy] = plan match {
+    case Plan.LeftOuterJoinOp(_, _, strategy) => strategy
+    case Plan.RightOuterJoinOp(_, _, strategy) => strategy
+    case Plan.FullOuterJoinOp(_, _, strategy) => strategy
+    case _ => fail(s"Expected an outer join op, got $plan")
+  }
 
-  private def rightOuterKinds(plan: Plan[_]): Set[WideOpKind] =
+  private def outerKinds(plan: Plan[_]): Set[WideOpKind] =
     StageBuilder
       .buildStageGraph(plan)
       .stages
       .values
       .flatMap(_.wideOp)
-      .collect { case op: RightOuterJoinWideOp => op.meta.kind }
-      .toSet
-
-  private def fullOuterKinds(plan: Plan[_]): Set[WideOpKind] =
-    StageBuilder
-      .buildStageGraph(plan)
-      .stages
-      .values
-      .flatMap(_.wideOp)
-      .collect { case op: FullOuterJoinWideOp => op.meta.kind }
+      .collect {
+        case op: LeftOuterJoinWideOp => op.meta.kind
+        case op: RightOuterJoinWideOp => op.meta.kind
+        case op: FullOuterJoinWideOp => op.meta.kind
+      }
       .toSet
 
   @SuppressWarnings(Array("org.wartremover.warts.Null", "org.wartremover.warts.Equals"))
