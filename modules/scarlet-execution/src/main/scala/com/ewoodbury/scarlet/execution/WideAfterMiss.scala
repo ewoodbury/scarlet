@@ -4,7 +4,8 @@ import com.ewoodbury.scarlet.core.{ColumnField, Partition, Plan, WideFields, Wid
 
 /**
  * Shared miss path for Option B wide operators: reuse a lowered child in the same job, otherwise a
- * stageable tree goes through [[DAGScheduler]]. A tree that cannot stage throws; no row-oracle fallback.
+ * stageable tree goes through [[DAGScheduler]]. A tree that cannot stage throws; no row-oracle
+ * fallback.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.AsInstanceOf"))
 private[execution] object WideAfterMiss:

@@ -141,6 +141,20 @@ class TestWideJoinStages extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     fieldNames(parts) shouldBe Vector("id", "v", "v_2", "v")
   }
 
+  "a join of a colliding-name join" should "keep the original names and match the oracle" in {
+    val planned =
+      collidingLeft.hashJoinColumns(collidingRight, 0, 0).hashJoinColumns(collidingRight, 0, 0)
+    bothPaths(planned, innerOracle(planned))
+    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    fieldNames(ExecutionService.get.executePartitions(planned.plan)) shouldBe Vector(
+      "id",
+      "v",
+      "v_2",
+      "v",
+      "v",
+    )
+  }
+
   "duplicate right matches" should "follow the kernel order of the hit path" in {
     val planned = orderedLeft.hashJoinColumns(orderedRight, 0, 0)
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))

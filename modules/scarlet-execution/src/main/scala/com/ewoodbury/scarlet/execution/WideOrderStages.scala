@@ -34,7 +34,7 @@ private[execution] object WideOrderStages:
     val gathered = gather(inputs, schema)
     val sliced = gathered.rows.iterator.drop(op.skip).take(op.count).toVector
     if sliced.isEmpty then empty(gathered.fields)
-    else Seq(Partition(WidePack.toColumns(sliced, gathered.fields)))
+    else columnsOf(sliced, gathered.fields)
 
   /**
    * When `tryRun` of the sort misses, reuse a lowered child in the same job. Stage the whole tree

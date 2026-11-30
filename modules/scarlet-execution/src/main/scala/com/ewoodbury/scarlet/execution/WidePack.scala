@@ -26,6 +26,10 @@ private[execution] object WidePack:
   def toColumns(rows: Vector[WideRow], fields: Vector[ColumnField]): WideColumns =
     pack(rows, fields, rename = false)
 
+  /** Unique-name columns for a kernel: original names when they are unique, else `c$ordinal`. */
+  def columns(rows: Vector[WideRow], fields: Vector[ColumnField]): WideColumns =
+    if unique(fields) then toColumns(rows, fields) else packed(rows, fields)
+
   def unique(fields: Vector[ColumnField]): Boolean =
     val names = fields.map(_.name)
     names.size == names.distinct.size
