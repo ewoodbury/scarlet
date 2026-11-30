@@ -167,7 +167,10 @@ A public action binds `JobScope` to the context's job id. Shuffle and broadcast 
 under that id, including from row or morsel workers, are released when the action returns
 or fails. Leftover `SpillStore` files opened under that id are closed the same way.
 `QueryContext.release` is safe to call more than once. After N jobs, including failures,
-`LocalShuffleService.storedCount` is zero for those jobs' writes.
+`LocalShuffleService.storedCount` is zero for those jobs' writes. The default
+`ShuffleService.releaseJob` and `BroadcastService.releaseJob` are no-ops. A third-party
+service must override `releaseJob` to drop its job-scoped data; otherwise that guarantee
+does not hold for that implementation.
 
 What this does not change:
 

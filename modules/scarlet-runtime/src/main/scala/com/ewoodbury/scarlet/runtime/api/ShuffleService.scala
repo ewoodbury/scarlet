@@ -45,6 +45,8 @@ trait ShuffleService:
 
   /**
    * Drops shuffle datasets written while [[com.ewoodbury.scarlet.core.JobScope]] was bound to
-   * `jobId`. Default is a no-op so a custom service can ignore job lifetime.
+   * `jobId`. The default is a no-op. Third-party services must override this to drop their
+   * job-scoped data; otherwise the "nothing stored after N jobs" guarantee does not hold for that
+   * implementation. [[com.ewoodbury.scarlet.runtime.local.LocalShuffleService]] overrides it.
    */
   def releaseJob(jobId: Long): Unit = ()

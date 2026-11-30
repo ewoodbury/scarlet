@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import java.nio.file.{Files, Path}
-import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.{AtomicInteger, AtomicReference}
 import java.util.concurrent.{CountDownLatch, TimeUnit}
 
 import org.scalatest.BeforeAndAfterEach
@@ -10,9 +10,10 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.{ColumnBatch, Int32Column, LogicalType, SpillStore, Validity}
-import com.ewoodbury.scarlet.core.{PartitionId, ScarletConf}
+import com.ewoodbury.scarlet.core.{BroadcastId, Partition, PartitionId, ScarletConf, ShuffleId}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.api.ShuffleService.ShuffleData
+import com.ewoodbury.scarlet.runtime.api.{BroadcastService, Partitioner, ShuffleService}
 import com.ewoodbury.scarlet.runtime.local.{LocalBroadcastService, LocalShuffleService}
 
 /**
@@ -155,6 +156,39 @@ class TestJobCleanup extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     shuffleStored shouldBe 0
   }
 
+
+  it should "keep releasing broadcast and spill when shuffle release throws" in {
+    withDir { dir =>
+      val broadcasts = new AtomicInteger(0)
+      val runtime = ScarletRuntime.get.copy(
+        shuffle = throwingShuffle("shuffle-release-fail"),
+        broadcast = countingBroadcast(broadcasts),
+      )
+      val failed = intercept[RuntimeException] {
+        QueryContext.run(QueryContext.of(ScarletConf.get, runtime)) { _ =>
+          val store = SpillStore.open(dir)
+          val _ = store.write(Vector(intBatch(Seq(1, 2, 3))))
+          SpillStore.listForTest(dir).isEmpty shouldBe false
+          1
+        }
+      }
+      failed.getMessage shouldBe "shuffle-release-fail"
+      broadcasts.get() shouldBe 1
+      SpillStore.listForTest(dir).isEmpty shouldBe true
+    }
+  }
+
+  it should "suppress a release error on the body's exception" in {
+    val runtime = ScarletRuntime.get.copy(shuffle = throwingShuffle("shuffle-release-fail"))
+    val failed = intercept[RuntimeException] {
+      QueryContext.run[Unit](QueryContext.of(ScarletConf.get, runtime)) { _ =>
+        throw new RuntimeException("body-fail")
+      }
+    }
+    failed.getMessage shouldBe "body-fail"
+    failed.getSuppressed.toVector.map(_.getMessage) shouldBe Vector("shuffle-release-fail")
+  }
+
   private def shuffleService: LocalShuffleService =
     ScarletRuntime.get.shuffle match
       case local: LocalShuffleService => local
@@ -182,3 +216,36 @@ class TestJobCleanup extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     finally
       SpillStore.listForTest(dir).foreach(path => Files.deleteIfExists(path))
       val _ = Files.deleteIfExists(dir)
+
+  private def throwingShuffle(message: String): ShuffleService =
+    new ShuffleService:
+      def partitionByKey[K, V](
+          data: Seq[Partition[(K, V)]],
+          numPartitions: Int,
+          partitioner: Partitioner,
+      ): ShuffleService.ShuffleData[K, V] =
+        ShuffleService.ShuffleData(Map.empty)
+
+      def write[K, V](shuffleData: ShuffleService.ShuffleData[K, V]): ShuffleId = ShuffleId(0)
+
+      def readPartition[K, V](id: ShuffleId, partitionId: PartitionId): Partition[(K, V)] =
+        Partition(Seq.empty)
+
+      def partitionCount(id: ShuffleId): Int = 0
+
+      def clear(): Unit = ()
+
+      override def releaseJob(jobId: Long): Unit =
+        throw new RuntimeException(message)
+
+  private def countingBroadcast(released: AtomicInteger): BroadcastService =
+    new BroadcastService:
+      def broadcast[T](data: Seq[T]): BroadcastId = BroadcastId(0)
+
+      def getBroadcast[T](id: BroadcastId): Seq[T] = Seq.empty[T]
+
+      def clear(): Unit = ()
+
+      override def releaseJob(jobId: Long): Unit =
+        val _ = released.incrementAndGet()
+

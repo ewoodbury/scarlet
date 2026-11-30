@@ -122,13 +122,19 @@ final class QueryContext private (
     runtime.morsels.mapByThread(morsels, parallelism)(worker)
 
   /**
-   * Drops shuffle, broadcast, and leftover spill tagged with [[jobId]]. Safe to call more than
-   * once. Does not shut down the runtime pools.
+   * Drops shuffle, broadcast, and leftover spill tagged with [[jobId]]. Each backplane is released
+   * independently: a failure in one does not skip the others. The first error is rethrown and
+   * later errors are added as suppressed. Safe to call more than once. Does not shut down the
+   * runtime pools.
    */
   def release(): Unit =
-    shuffle.releaseJob(jobId.toLong)
-    broadcast.releaseJob(jobId.toLong)
-    SpillStore.releaseJob(jobId.toLong)
+    QueryContext.firstFailure(
+      () => shuffle.releaseJob(jobId.toLong),
+      () => broadcast.releaseJob(jobId.toLong),
+      () => SpillStore.releaseJob(jobId.toLong),
+    ) match
+      case Some(failure) => throw failure
+      case None => ()
 
 object QueryContext:
 
@@ -190,10 +196,39 @@ object QueryContext:
 
   /**
    * Binds [[JobScope]] to `query.jobId` for `body`, then [[QueryContext.release]]s that job.
-   * Release runs on success, on failure, and when the body is cancelled.
+   * Release runs on success, on failure, and when the body is cancelled. A release error is added
+   * as a suppressed exception when `body` already failed, and is rethrown only when `body`
+   * succeeded.
    */
   def run[A](query: QueryContext)(body: QueryContext => A): A =
     JobScope.using(query.jobId.toLong) {
-      try body(query)
-      finally query.release()
+      val outcome: Either[Exception, A] =
+        try Right[Exception, A](body(query))
+        catch case failed: Exception => Left[Exception, A](failed)
+      try query.release()
+      catch
+        case released: Exception =>
+          outcome match
+            case Left(failed) =>
+              failed.addSuppressed(released)
+            case Right(_) =>
+              throw released
+      outcome match
+        case Right(value) => value
+        case Left(failed) => throw failed
+    }
+
+  /** Runs each action; later exceptions are suppressed on the first failure. */
+  private def firstFailure(actions: (() => Unit)*): Option[Exception] =
+    actions.foldLeft(Option.empty[Exception]) { (seen, action) =>
+      try
+        action()
+        seen
+      catch
+        case thrown: Exception =>
+          seen match
+            case Some(first) =>
+              first.addSuppressed(thrown)
+              seen
+            case None => Some(thrown)
     }

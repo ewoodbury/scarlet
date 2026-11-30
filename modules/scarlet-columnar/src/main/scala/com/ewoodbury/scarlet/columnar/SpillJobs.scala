@@ -2,6 +2,8 @@ package com.ewoodbury.scarlet.columnar
 
 import java.util.concurrent.ConcurrentHashMap
 
+import scala.jdk.CollectionConverters.*
+
 import com.ewoodbury.scarlet.core.JobScope
 
 /**
@@ -27,7 +29,26 @@ object SpillJobs:
     open.forEach { (store, job) =>
       if job.longValue == jobId then stale.add(store)
     }
-    stale.forEach { store =>
-      unregister(store)
-      store.close()
+    stale.forEach(unregister)
+    closeEach(stale.asScala)
+
+  /**
+   * Closes every store independently. The first error is rethrown; later errors are suppressed on
+   * it so one failed close cannot leak the rest.
+   */
+  private[columnar] def closeEach(stores: Iterable[AutoCloseable]): Unit =
+    val failure = stores.foldLeft(Option.empty[Exception]) { (seen, store) =>
+      try
+        store.close()
+        seen
+      catch
+        case thrown: Exception =>
+          seen match
+            case Some(first) =>
+              first.addSuppressed(thrown)
+              seen
+            case None => Some(thrown)
     }
+    failure match
+      case Some(thrown) => throw thrown
+      case None => ()
