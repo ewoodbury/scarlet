@@ -140,8 +140,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
         case _ if op.kind eq PhysicalOp.Kind.Columns => WideRun.partitions(op)
         case _ => decodeAccepted(plan, op)
       Some(decoded.asInstanceOf[Seq[Partition[A]]])
-    // ColumnarFallback extends ClassCastException, so the catch above still sees a decline.
-    catch case _: ClassCastException => None
+    catch case _: ColumnarFallback => None
 
   /** Decode an accepted tree that is not a grouped map. Selection stacks are not gathered. */
   private def decodeAccepted(plan: Plan[_], op: PhysicalOp): Seq[Partition[_]] =
@@ -389,12 +388,12 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
    * `sumInt32`. The child source is encoded with no predicate, so those steps run once. A source
    * descriptor supplies the type for empty partitions. A null component drops the row before those
    * steps. A 2-tuple of `Int` or null still witnesses a pair, so a leading null does not refuse
-   * the encode. Any other cell type fails. This does not decode. A mistyped function throws
-   * `ClassCastException` and is refused after any rows it already touched. Any other shape is
-   * refused. A pair map that stays `(Int, Int)` lowers as well, and this sum still fuses it.
-   * [[groupedSumPeel]] labels the walked steps and is not this action. A map to another pair type,
-   * such as `(Long, Int)`, throws [[ColumnarFallback]] from the pair unbox and this catch returns
-   * `None`. Erasure still lets [[lower]] accept that map.
+   * the encode. Any other cell type fails. This does not decode. A mistyped function throws a
+   * plain `ClassCastException` and that exception propagates. Any other shape is refused. A pair
+   * map that stays `(Int, Int)` lowers as well, and this sum still fuses it. [[groupedSumPeel]]
+   * labels the walked steps and is not this action. A map to another pair type, such as
+   * `(Long, Int)`, throws [[ColumnarFallback]] from the pair unbox and this catch returns `None`.
+   * Erasure still lets [[lower]] accept that map.
    */
   def tryGroupedSum(plan: Plan[_]): Option[Long] =
     if (!ScarletConf.get.columnarExecution) then None
@@ -403,8 +402,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
       base match
         case source: Plan.Source[_] =>
           try runGroupedSum(source, steps)
-          // ColumnarFallback extends ClassCastException, so the catch above still sees a decline.
-          catch case _: ClassCastException => None
+          catch case _: ColumnarFallback => None
         case _ => None
 
   private[execution] def sumInt(plan: Plan[_], op: PhysicalOp): Long =

@@ -19,8 +19,7 @@ import com.ewoodbury.scarlet.core.Plan
  *
  * Named erasure boundary. The physical slot chose the function. A wrong erased type throws
  * [[ColumnarFallback]], and [[ColumnarPlanner.tryRun]] returns `None`. A cast that fails while a
- * predicate runs is still a plain `ClassCastException`, and that catch treats it as the same
- * fallback.
+ * predicate runs is a plain `ClassCastException` and propagates.
  */
 @SuppressWarnings(
   Array(
@@ -267,8 +266,8 @@ private[execution] object PredicatePlan:
       pairStack(plan)
     case _ => PhysicalOp.Scan(PhysicalOp.Kind.Pairs, Seq.empty)
 
-  // Both are fallback signals: the planner catches ClassCastException, whose named form is
-  // ColumnarFallback, and returns None, which sends the plan to the row path.
+  // Both are fallback signals: the planner catches ColumnarFallback and returns None, which
+  // sends the plan to the row path.
   private def missingFilter: Nothing =
     throw new ColumnarFallback("element filter did not compile")
 

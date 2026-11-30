@@ -434,8 +434,8 @@ off.
 
 `ColumnarFallback` is a deliberate decline: the planner or interpreter chose not to run a kernel,
 and the row path runs instead. A `ClassCastException` from a filter, or from a string map that
-declares `String` and returns another value, is also a fallback, and that function may already
-have run. An `IllegalStateException` from a physical/logical mismatch or a broadcast build table
+declares `String` and returns another value, is not a fallback and propagates; that function may
+already have run. An `IllegalStateException` from a physical/logical mismatch or a broadcast build table
 above `broadcastBuildBudgetBytes` is not a fallback, and neither is the `IllegalArgumentException`
 from a partition-selector `require`. A null value on an int shuffle-hash, broadcast, or
 sort-merge outer join, on the left, the right, or the full side, stays columnar. A null value

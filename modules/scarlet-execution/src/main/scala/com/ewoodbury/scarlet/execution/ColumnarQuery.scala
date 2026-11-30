@@ -2,6 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import java.util.concurrent.atomic.AtomicInteger
 
+import com.ewoodbury.scarlet.columnar.ColumnarFallback
 import com.ewoodbury.scarlet.core.Plan
 
 /**
@@ -35,8 +36,7 @@ private[execution] object ColumnarQuery:
           ),
         )
         .orElse(ColumnarPlanner.finishedCount(plan, op))
-    // ColumnarFallback extends ClassCastException, so the catch above still sees a decline.
-    catch case _: ClassCastException => None
+    catch case _: ColumnarFallback => None
 
   /** Sum an int column. `None` when the tree is not ints. */
   def sumInt(plan: Plan[_], op: PhysicalOp): Option[Long] =
@@ -63,15 +63,14 @@ private[execution] object ColumnarQuery:
     if (n <= 0) then Some(Seq.empty)
     else
       try ColumnarPlanner.takeAccepted(plan, op, n)
-      // ColumnarFallback extends ClassCastException, so the catch above still sees a decline.
-      catch case _: ClassCastException => None
+      catch case _: ColumnarFallback => None
 
   private def when[A](matches: Boolean)(value: => A): Option[A] =
     enter()
     if (!matches) then None
     else
       try Some(value)
-      catch case _: ClassCastException => None
+      catch case _: ColumnarFallback => None
 
   private def enter(): Unit =
     val _ = runs.incrementAndGet()

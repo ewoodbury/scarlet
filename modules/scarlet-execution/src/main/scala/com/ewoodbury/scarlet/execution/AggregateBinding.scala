@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.Selection
+import com.ewoodbury.scarlet.columnar.{ColumnarFallback, Selection}
 import com.ewoodbury.scarlet.core.Plan
 import com.ewoodbury.scarlet.execution.schema.*
 import com.ewoodbury.scarlet.execution.schema.ColumnBinding.{Operator, ReducerWitness}
@@ -162,6 +162,7 @@ private[execution] object AggregateBinding:
   private def steps(plan: Plan[_], op: PhysicalOp): Option[Vector[Selection.Step]] =
     try PredicatePlan.compile(plan, op).flatMap(PredicatePlan.selectionSteps)
     catch
+      case _: ColumnarFallback => None
       case _: ClassCastException => None
       case _: IllegalStateException => None
 

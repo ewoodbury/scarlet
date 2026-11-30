@@ -14,7 +14,7 @@ import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
  * evaluated, and the budget covers that table only. A partition selector on an aggregate, a join,
  * or a sort fails a `require` guard with `IllegalArgumentException`, and that is not a fallback
  * either. A `ClassCastException` from a filter, or from a string map that declares `String` and
- * returns another value, is still a fallback, and that function may already have run.
+ * returns another value, is not a fallback and propagates; that function may already have run.
  * [[ColumnarFallback]] is the named form of a deliberate decline, including a null value on a long
  * or string outer join: the value columns are already encoded, and the kernel is not chosen. An
  * int outer join, shuffle-hash, broadcast, or sort-merge, on the left, right, or full side, keeps

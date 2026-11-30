@@ -40,7 +40,8 @@ private[execution] object ElementSum:
       case List(Filter(a), Project(b)) =>
         /* Named erasure boundary. `lower` stored the specialized `Int => Boolean` and `Int =>
          * Int`. */
-        // A mistyped function throws ClassCastException when this morsel runs.
+        // A mistyped function throws ClassCastException when this morsel runs, and that exception
+        // propagates.
         val keep = a.asInstanceOf[Int => Boolean]
         val project = b.asInstanceOf[Int => Int]
         Int32Pipeline.sumFP(column, start, length, keep, project)
@@ -203,7 +204,7 @@ private[execution] object ElementSum:
     steps.map {
       case ColumnarPlanner.ElementStep.Filter(fn) =>
         // Named erasure boundary. A long filter is a runtime cast. A mistyped predicate throws
-        // ClassCastException when the action runs, and the planner refuses that plan.
+        // ClassCastException when the action runs, and that exception propagates.
         val predicate = fn.asInstanceOf[Long => Boolean]
         Int64Pipeline.Step.Filter(value => predicate(value))
       case ColumnarPlanner.ElementStep.Project(fn) =>
