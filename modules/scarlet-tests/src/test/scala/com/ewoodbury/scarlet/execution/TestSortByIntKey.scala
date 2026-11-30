@@ -263,10 +263,10 @@ class TestSortByIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     val batch = BatchCodec.nullableIntPairs(Seq((None, Some(1)), (Some(0), Some(2))))
     val columns = ColumnarInterpreter.Columns.Pairs(Vector(batch))
     val scan = PhysicalOp.Scan(PhysicalOp.Kind.Pairs, Seq.empty)
-    val full = the[IllegalArgumentException] thrownBy {
+    val full = the[ColumnarFallback] thrownBy {
       ColumnarInterpreter.decodeFor(columns, scan)
     }
-    val prefix = the[IllegalArgumentException] thrownBy {
+    val prefix = the[ColumnarFallback] thrownBy {
       ColumnarInterpreter.decodePrefixFor(columns, batch.length, scan)
     }
 
@@ -276,10 +276,10 @@ class TestSortByIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach
 
   it should "reject a clear bit from the strict int-pair decoder" in {
     val batch = BatchCodec.nullableIntPairs(Seq((Some(1), None)))
-    val full = the[IllegalArgumentException] thrownBy {
+    val full = the[ColumnarFallback] thrownBy {
       BatchCodec.decodeIntPairs(batch)
     }
-    val prefix = the[IllegalArgumentException] thrownBy {
+    val prefix = the[ColumnarFallback] thrownBy {
       BatchCodec.decodeIntPairs(batch, batch.length)
     }
 

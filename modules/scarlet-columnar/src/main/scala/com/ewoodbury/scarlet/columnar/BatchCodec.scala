@@ -191,7 +191,7 @@ object BatchCodec extends BatchCodecParts:
         absent
       case other =>
         val found = other.asInstanceOf[AnyRef].getClass.getName
-        throw new IllegalArgumentException(s"string pair value expected an Int, found $found")
+        throw new ColumnarFallback(s"string pair value expected an Int, found $found")
 
   /**
    * Copies `keys` and `values`. The column does not retain either array. Unequal lengths are
@@ -483,7 +483,8 @@ object BatchCodec extends BatchCodecParts:
     val rows = decodedLength(batch, maxRows)
     ColumnMetrics.decoded(rows)
     Seq.tabulate(rows) { row =>
-      require(left.isValid(row) && right.isValid(row), s"null Int32 pair at row $row")
+      if (!left.isValid(row) || !right.isValid(row)) then
+        throw new ColumnarFallback(s"null Int32 pair at row $row")
       (left.values(row), right.values(row))
     }
 
@@ -498,7 +499,8 @@ object BatchCodec extends BatchCodecParts:
     ColumnMetrics.decoded(live)
     Seq.tabulate(live) { slot =>
       val row = rows(slot)
-      require(left.isValid(row) && right.isValid(row), s"null Int32 pair at row $row")
+      if (!left.isValid(row) || !right.isValid(row)) then
+        throw new ColumnarFallback(s"null Int32 pair at row $row")
       (left.values(row), right.values(row))
     }
 

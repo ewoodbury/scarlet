@@ -84,7 +84,7 @@ private[scarlet] object IntPairEncode:
       case value: Int => into(row) = value
       case other =>
         val found = other.asInstanceOf[AnyRef].getClass.getName
-        throw new IllegalArgumentException(s"pair component expected an Int $role, found $found")
+        throw new ColumnarFallback(s"pair component expected an Int $role, found $found")
 
   /** Hole rows, allocated on the first null and doubled after that. */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))

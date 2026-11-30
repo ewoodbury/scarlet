@@ -111,9 +111,11 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
     else LoweringTrace.traced(plan)(lowerPlan)
 
   /**
-   * Run `plan` on the columnar path. `None` means the caller should use the row path. The single
-   * result cast is safe when selection succeeded: the decoded partitions have the plan's element
-   * type.
+   * Run `plan` on the columnar path. `None` means the caller should use the row path, including
+   * when encode or interpretation threw [[ColumnarFallback]]. A user exception, including a
+   * [[ClassCastException]] or [[IllegalArgumentException]] thrown from a lambda, propagates. The
+   * single result cast is safe when selection succeeded: the decoded partitions have the plan's
+   * element type.
    */
   def tryRun[A](plan: Plan[A]): Option[Seq[Partition[A]]] =
     accepted(plan) match
@@ -164,7 +166,8 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
    * partition-preserving: the whole sort runs, then only the requested prefix is decoded across
    * the output partitions in order. An exchange, aggregate, or join is refused. `n <= 0` returns
    * empty without running. The catch is the row-path fallback. [[ColumnarFallback]] is its named
-   * form.
+   * form. A user exception, including a [[ClassCastException]] or [[IllegalArgumentException]]
+   * thrown from a lambda, propagates.
    */
   def tryTake[A](plan: Plan[A], n: Int): Option[Seq[A]] =
     if (n <= 0) then Some(Seq.empty[A])
@@ -286,7 +289,8 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
    * `groupByKey` counts occupied groups in [[GroupByKeyCount]] and does not build value lists. A
    * null key is dropped. Any other accepted plan reads finished batch lengths. A string shape that
    * is not the literal chain is that second strategy. The catch is the row-path fallback.
-   * [[ColumnarFallback]] is its named form.
+   * [[ColumnarFallback]] is its named form. A user exception, including a [[ClassCastException]]
+   * or [[IllegalArgumentException]] thrown from a lambda, propagates.
    */
   def tryCount(plan: Plan[_]): Option[Long] =
     accepted(plan).flatMap(op => ColumnarQuery.count(plan, op))

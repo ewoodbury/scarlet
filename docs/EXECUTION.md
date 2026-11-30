@@ -88,15 +88,33 @@ Option B in `docs/PHYSICAL-V2.md`).
 ## Decline vs ClassCastException
 
 `ColumnarFallback` is a dedicated `RuntimeException`, not a `ClassCastException`
-(`ColumnarFallback.scala`). `ColumnarPlanner.tryRun` and the related try-paths catch only
-`ColumnarFallback` and return `None`, which `DefaultExecutionService` treats as a row-path
-retry.
+(`ColumnarFallback.scala`). `ColumnarPlanner.tryRun`, `tryCount`, `tryTake`, and
+`tryGroupedSum` catch only `ColumnarFallback` and return `None`, which
+`DefaultExecutionService` treats as a row-path retry. `RowBoundary`, `MixedJoin`, and
+`MixedAction` also rely on that `None`; they do not catch `IllegalArgumentException`.
 
-A user or kernel `ClassCastException` propagates. `ClosedKernelRefusal` still does not
-extend `ClassCastException` and fails the action. A checksum match is still not proof that
-the columnar path ran: a `ColumnarFallback` decline can rerun on rows without publishing a
-batch. `TestPlanParity` and a bench that exists to catch a silent row rerun must not catch
-`ColumnarFallback`. The v2 contract can still wrap this in an explicit `Decline` value later.
+A user or kernel `ClassCastException` propagates, as does a user `IllegalArgumentException`
+from `require()` or an explicit throw in a lambda. Engine decline signals that used to be
+`IllegalArgumentException` (`null Int32 pair at row N`, `pair component expected an Int`,
+`string pair value expected an Int`) are now `ColumnarFallback`, so the try-paths return
+`None`. `ClosedKernelRefusal` still does not extend `ClassCastException` and fails the
+action. A checksum match is still not proof that the columnar path ran: a
+`ColumnarFallback` decline can rerun on rows without publishing a batch. `TestPlanParity`
+and a bench that exists to catch a silent row rerun must not catch `ColumnarFallback`. The
+v2 contract can still wrap this in an explicit `Decline` value later.
+
+### Known P1 follow-ups
+
+`RowBoundary.matched` and `MixedAction.prefer` compare an untrusted child's columnar decode
+with a row-executor rerun (`RowBoundary.scala` around the `noteChildOracle` path,
+`MixedAction.prefer`). A lambda over three rows can therefore run six times when the
+compare agrees. This is a known P1 item, not fixed here.
+
+`AggregateBinding.witness` and `IntLongReduce.addsLongs` invoke a user reducer on synthetic
+inputs and swallow `ClassCastException` from that probe. A two-row `reduceByKey` can
+therefore call the reducer four times, and a reducer that throws `ClassCastException` on a
+real value can be treated as "not a long reducer" instead of failing the action. This is
+deferred to v2 (`Decline` value plus a `KernelCompiler` table). No code change in this step.
 
 ## Two pools and process-global state
 

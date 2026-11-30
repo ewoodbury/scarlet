@@ -70,7 +70,7 @@ class TestIntPairEncode extends AnyFlatSpec with Matchers:
   }
 
   it should "reject a non-int cell with the pair-component message" in {
-    val thrown = the[IllegalArgumentException] thrownBy BatchCodec.intPairsPreservingAbsence(
+    val thrown = the[ColumnarFallback] thrownBy BatchCodec.intPairsPreservingAbsence(
       Seq((1, 2), nonIntValue),
     )
     thrown.getMessage shouldBe "pair component expected an Int value, found java.lang.String"
@@ -102,7 +102,7 @@ class TestIntPairEncode extends AnyFlatSpec with Matchers:
     column.isValid(0) shouldBe true
     column.values(0) shouldBe 4
 
-    val thrown = the[IllegalArgumentException] thrownBy IntPairEncode.side(rows, 0)
+    val thrown = the[ColumnarFallback] thrownBy IntPairEncode.side(rows, 0)
     thrown.getMessage shouldBe "pair component expected an Int key, found java.lang.String"
   }
 

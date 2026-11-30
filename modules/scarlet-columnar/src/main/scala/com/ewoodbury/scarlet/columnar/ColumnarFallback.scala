@@ -9,7 +9,8 @@ package com.ewoodbury.scarlet.columnar
  * propagates. A closed kernel that will not run an input in memory is [[ClosedKernelRefusal]], not
  * this decline, and the action fails.
  */
-final class ColumnarFallback(message: String) extends RuntimeException(message)
+@SuppressWarnings(Array("org.wartremover.warts.Null"))
+final class ColumnarFallback(message: String) extends RuntimeException(message, null, false, false)
 
 /**
  * A closed-kernel operator will not run this input in memory.

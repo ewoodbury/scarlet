@@ -193,4 +193,4 @@ private[execution] object FusedPairFold:
   )
   private def reject(found: Any, role: String): Nothing =
     val name = found.asInstanceOf[AnyRef].getClass.getName
-    throw new IllegalArgumentException(s"pair component expected an Int $role, found $name")
+    throw new ColumnarFallback(s"pair component expected an Int $role, found $name")

@@ -12,6 +12,7 @@ import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
+import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
  * The fused pair-filter fold and the encode-then-walk agree.
@@ -392,20 +393,19 @@ class TestFusedPairFold extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     filtered.keys.sum shouldBe twoPassSum(filtered, 0)
   }
 
-  "a non-int component" should "use the encode rejection" in {
+  "a non-int component" should "fall back to the row path" in {
     val badValue = DistCollection(
       Seq((1, 2), erasedCells(Int.box(3), "nope")),
       1,
     ).filterKeys((_: Int) => true)
-    val valueThrown = the[IllegalArgumentException] thrownBy badValue.count()
-    valueThrown.getMessage shouldBe "pair component expected an Int value, found java.lang.String"
+    ColumnarPlanner.tryCount(badValue.plan).shouldBeEmpty
+    badValue.count() shouldBe 2L
 
     val badKey = DistCollection(
       Seq((1, 2), erasedCells("nope", Int.box(4))),
       1,
     ).filterValues((_: Int) => true)
-    val keyThrown = the[IllegalArgumentException] thrownBy badKey.values.sum
-    keyThrown.getMessage shouldBe "pair component expected an Int key, found java.lang.String"
+    badKey.values.sum shouldBe 6
   }
 
   /** Same rows as [[TestNullPairScan]]. The null value sits on a key the key filter keeps. */
@@ -452,7 +452,9 @@ class TestFusedPairFold extends AnyFlatSpec with Matchers with BeforeAndAfterEac
       )
     }
 
-  /** Same split as [[DistCollection.ofIntPairs]]: the first `rows % parts` partitions are longer. */
+  /**
+   * Same split as [[DistCollection.ofIntPairs]]: the first `rows % parts` partitions are longer.
+   */
   private def visitTotal(rows: Int, parts: Int, batch: Int): Long =
     val base = rows / parts
     val extra = rows % parts
@@ -505,7 +507,10 @@ class TestFusedPairFold extends AnyFlatSpec with Matchers with BeforeAndAfterEac
 
   private def sumSteps(plan: Plan[_], op: PhysicalOp): List[Selection.Step] =
     val compiled = PredicatePlan.compile(plan, op).getOrElse(fail("sum filters did not compile"))
-    PredicatePlan.selectionSteps(compiled).getOrElse(fail("sum filters did not become steps")).toList
+    PredicatePlan
+      .selectionSteps(compiled)
+      .getOrElse(fail("sum filters did not become steps"))
+      .toList
 
   private def pairScan(plan: Plan[_], op: PhysicalOp): Seq[Partition[_]] =
     PredicatePlan.childOf(plan, op) match

@@ -22,6 +22,7 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * path. Wide column operators have no user lambdas; a `filter` on a wide collection is a typed row
  * function and is covered here too.
  */
+@SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.AsInstanceOf"))
 class TestColumnarDecline extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   private val original = ScarletConf.get
@@ -120,7 +121,7 @@ class TestColumnarDecline extends AnyFlatSpec with Matchers with BeforeAndAfterE
     }
     thrown.getMessage shouldBe "user"
     thrown should not be a[ColumnarFallback]
-    hits.get() should be >= 1
+    hits.get() shouldBe 1
   }
 
   "a deliberate ColumnarFallback" should "still fall back to the row path" in {
@@ -142,4 +143,95 @@ class TestColumnarDecline extends AnyFlatSpec with Matchers with BeforeAndAfterE
     ColumnarPlanner.tryRun(widened.plan).shouldBeEmpty
     ColumnarPlanner.tryGroupedSum(widened.plan).shouldBeEmpty
     widened.collect() shouldBe Seq((1L, 4), (2L, 5))
+  }
+
+  it should "decline a mixed-type source at encode time and still fall back" in {
+    // Classification uses the first cell, so lower accepts Filter(Scan). Encode then throws
+    // ColumnarFallback, and the narrowed catch returns None.
+    val rows = Seq[Any](1, "a", 3)
+    val expected = Seq[Any](1, "a", 3)
+    val filtered = DistCollection(rows, 1).filter((_: Any) => true)
+    ColumnarPlanner.lower(filtered.plan).map(_.shape) shouldBe Some("Filter(Scan)")
+    ColumnarPlanner.tryRun(filtered.plan).shouldBeEmpty
+    ColumnarPlanner.tryCount(filtered.plan).shouldBeEmpty
+    ColumnarPlanner.tryTake(filtered.plan, 3).shouldBeEmpty
+    filtered.collect() shouldBe expected
+    filtered.count() shouldBe 3L
+    filtered.take(3) shouldBe expected.toList
+    DistCollection(rows, 1).distinct().collect().toSet shouldBe expected.toSet
+  }
+
+  "a mixed-type source" should "fall back for each scalar kind and action" in {
+    def check[A](rows: Seq[A], expected: Seq[A]): Unit =
+      val filtered = DistCollection(rows, 1).filter((_: A) => true)
+      ColumnarPlanner.lower(filtered.plan).isDefined shouldBe true
+      ColumnarPlanner.tryRun(filtered.plan).shouldBeEmpty
+      filtered.collect() shouldBe expected
+      filtered.count() shouldBe expected.size.toLong
+      filtered.take(expected.size) shouldBe expected.toList
+      DistCollection(rows, 1).distinct().collect().toSet shouldBe expected.toSet
+
+    check(Seq[Any](1, 2L), Seq[Any](1, 2L))
+    check(Seq[Any](1L, 2), Seq[Any](1L, 2))
+    check(Seq[Any](1.0, 2), Seq[Any](1.0, 2))
+    check(Seq[Any]("a", 2), Seq[Any]("a", 2))
+    check(Seq[Any](1.0f, 2), Seq[Any](1.0f, 2))
+    check(Seq[Any](true, 1), Seq[Any](true, 1))
+  }
+
+  it should "fall back for mixed int pairs" in {
+    val rows = Seq[Any]((1, 2), (3L, 4L))
+    val filtered = DistCollection(rows, 1).filter((_: Any) => true)
+    ColumnarPlanner.lower(filtered.plan).isDefined shouldBe true
+    ColumnarPlanner.tryRun(filtered.plan).shouldBeEmpty
+    filtered.collect() shouldBe rows
+    val stringKey = Seq[Any]((1, 2), ("x", 4))
+    DistCollection(stringKey, 1).filter((_: Any) => true).collect() shouldBe stringKey
+  }
+
+  "a user IllegalArgumentException in a typed filter" should "propagate and not rerun on rows" in {
+    val hits = new AtomicInteger
+    val filtered = DistCollection(Seq(1, 2, 3), 1).filter { value =>
+      hits.incrementAndGet()
+      if (value == 2) then throw new IllegalArgumentException("user")
+      value > 0
+    }
+    val thrown = intercept[IllegalArgumentException] {
+      filtered.collect()
+    }
+    thrown.getMessage shouldBe "user"
+    thrown should not be a[ColumnarFallback]
+    hits.get() shouldBe 2
+  }
+
+  "a user IllegalArgumentException on a mixed join" should "propagate and not rerun on rows" in {
+    val hits = new AtomicInteger
+    val left = DistCollection(Seq(1 -> 2, 3 -> 4, 5 -> 6), 1).filter { case (key, _) =>
+      hits.incrementAndGet()
+      if (key == 3) then throw new IllegalArgumentException("user")
+      true
+    }
+    val right = DistCollection(Seq(1 -> 9, 3 -> 9), 1).flatMap(pair => Seq(pair))
+    ColumnarPlanner.lower(left.join(right).plan).shouldBeEmpty
+    val thrown = intercept[IllegalArgumentException] {
+      left.join(right).collect()
+    }
+    thrown.getMessage shouldBe "user"
+    thrown should not be a[ColumnarFallback]
+    hits.get() shouldBe 2
+  }
+
+  "a user IllegalArgumentException under mapPartitions" should "propagate and not rerun on rows" in {
+    val hits = new AtomicInteger
+    val filtered = DistCollection(Seq(1, 2, 3), 1).filter { value =>
+      hits.incrementAndGet()
+      if (value == 2) then throw new IllegalArgumentException("user")
+      true
+    }
+    val thrown = intercept[IllegalArgumentException] {
+      filtered.mapPartitions(rows => rows).collect()
+    }
+    thrown.getMessage shouldBe "user"
+    thrown should not be a[ColumnarFallback]
+    hits.get() shouldBe 2
   }
