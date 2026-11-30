@@ -2,8 +2,8 @@ package com.ewoodbury.scarlet.execution
 
 import java.util.concurrent.atomic.AtomicLong
 
-import com.ewoodbury.scarlet.columnar.{ColumnMetrics, MetricsSink, MorselScheduler}
-import com.ewoodbury.scarlet.core.{RetryPolicy, ScarletConf}
+import com.ewoodbury.scarlet.columnar.{ColumnMetrics, MetricsSink}
+import com.ewoodbury.scarlet.core.{MorselExecutor, RetryPolicy, ScarletConf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.api.{
   BroadcastService,
@@ -56,12 +56,14 @@ object JobId:
  * thread-local override is not visible to that action. [[QueryContext.of]] holds the conf and
  * runtime it was given.
  *
- * This type is plumbing. It does not unify the two pools, does not scope shuffle, broadcast, or
- * spill cleanup to the job, and does not classify retries. Seams for later PRs:
+ * The runtime reached through this context owns both the row [[scheduler]] pool and the
+ * [[morsels]] pool. They stay two pools: a row task may wait on morsel work, and one shared fixed
+ * pool can deadlock. [[mapMorsels]] and [[mapMorselsByThread]] dispatch on [[morsels]], not a
+ * hidden process-wide pool. During `lower` / `try*`, kernel sites that still call
+ * [[com.ewoodbury.scarlet.columnar.MorselScheduler]] object methods are bound to the same
+ * executor. This type does not scope shuffle, broadcast, or spill cleanup to the job, and does not
+ * classify retries. Seams for later PRs:
  *
- *   - P1.3: [[mapMorsels]] and [[mapMorselsByThread]] still dispatch on the process-wide
- *     [[MorselScheduler]] ForkJoinPool. Row tasks still use [[scheduler]]. The two pools stay
- *     separate.
  *   - P1.4: [[jobId]] is allocated per context and is not used for cleanup. Shuffle, broadcast,
  *     and spill data still live until an explicit `clear()`.
  *   - P1.5: [[retryPolicy]] is the policy built from [[conf]] and is not consulted here.
@@ -86,6 +88,9 @@ final class QueryContext private (
 
   def broadcast: BroadcastService = runtime.broadcast
 
+  /** Morsel pool owned by [[runtime]]. Compatibility contexts share the process default. */
+  def morsels: MorselExecutor = runtime.morsels
+
   /** Spill fields from the current [[conf]]. */
   def spill: SpillSettings = SpillSettings.from(conf)
 
@@ -99,17 +104,18 @@ final class QueryContext private (
   def retryPolicy: RetryPolicy = conf.retryPolicy
 
   /**
-   * P1.3 seam: still the process-wide morsel pool, not [[scheduler]]. This PR does not rewrite
-   * kernel call sites to go through this helper.
+   * Dispatches on this context's [[morsels]] pool, not the row [[scheduler]]. Kernel call sites
+   * that still name [[com.ewoodbury.scarlet.columnar.MorselScheduler]] are routed here during
+   * `lower` / `try*`.
    */
   def mapMorsels[M, A](morsels: Vector[M], parallelism: Int)(worker: (Int, M) => A): Vector[A] =
-    MorselScheduler.map(morsels, parallelism)(worker)
+    runtime.morsels.map(morsels, parallelism)(worker)
 
   /** Same dispatch as [[mapMorsels]], with the thread id passed to the worker. */
   def mapMorselsByThread[M, A](morsels: Vector[M], parallelism: Int)(
       worker: (Int, M) => A,
   ): Vector[A] =
-    MorselScheduler.mapByThread(morsels, parallelism)(worker)
+    runtime.morsels.mapByThread(morsels, parallelism)(worker)
 
 object QueryContext:
 
@@ -164,6 +170,7 @@ object QueryContext:
         shuffle = shuffle,
         partitioner = partitioner,
         broadcast = ScarletRuntime.get.broadcast,
+        morsels = ScarletRuntime.get.morsels,
       ),
       JobId(jobs.incrementAndGet()),
     )

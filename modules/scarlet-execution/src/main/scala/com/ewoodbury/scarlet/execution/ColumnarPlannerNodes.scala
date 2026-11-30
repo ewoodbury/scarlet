@@ -408,18 +408,21 @@ private[execution] trait ColumnarPlannerNodes:
       Layout.Columnar(batchSize)
 
   /**
-   * Runs `body` with `query` visible to [[batchSize]], [[parallelism]], and [[shuffleWidth]].
-   * Layout and kernel helpers still take `Plan => Option[PhysicalOp]`, so the active query is
-   * scoped here rather than added to that function type. Nested calls restore the previous query.
-   * Outside this scope those helpers read `ScarletConf.get`, which is what tests and benches that
-   * call them directly expect.
+   * Runs `body` with `query` visible to [[batchSize]], [[parallelism]], and [[shuffleWidth]], and
+   * with [[MorselScheduler]] object methods bound to [[QueryContext.morsels]]. Layout and kernel
+   * helpers still take `Plan => Option[PhysicalOp]`, so the active query is scoped here rather
+   * than added to that function type. Nested calls restore the previous query and executor.
+   * Outside this scope those helpers read `ScarletConf.get`, and morsel work uses the process
+   * compatibility pool, which is what tests and benches that call them directly expect.
    */
   private[execution] def inQuery[A](query: QueryContext)(body: => A): A =
-    val previous = activeQuery.get()
-    activeQuery.set(query)
-    try body
-    finally
-      if previous == null then activeQuery.remove() else activeQuery.set(previous)
+    MorselScheduler.using(query.morsels) {
+      val previous = activeQuery.get()
+      activeQuery.set(query)
+      try body
+      finally
+        if previous == null then activeQuery.remove() else activeQuery.set(previous)
+    }
 
   private val activeQuery = new ThreadLocal[QueryContext]
 

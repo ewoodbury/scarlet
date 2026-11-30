@@ -5,7 +5,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 import com.typesafe.scalalogging.StrictLogging
 
-import com.ewoodbury.scarlet.core.{Partition, RetryPolicy, ScarletConf}
+import com.ewoodbury.scarlet.core.{Partition, RetryPolicy, ScarletConf, WorkerLocals}
 import com.ewoodbury.scarlet.runtime.TaskExecutionWrapper
 import com.ewoodbury.scarlet.runtime.api.{RunnableTask, TaskScheduler}
 
@@ -16,16 +16,29 @@ import com.ewoodbury.scarlet.runtime.api.{RunnableTask, TaskScheduler}
  * order and waits on them in that order. Normal submission reads the retry policy from
  * [[ScarletConf]] at submission time, so configuration changes apply to subsequent submissions; an
  * explicit policy override is available through `submitWithRetry`.
+ *
+ * A thread-local runtime set on the submitting thread is installed on each worker for the body of
+ * that task, then restored. [[shutdown]] stops accepting work and waits for the workers to exit.
  */
 final class LocalTaskScheduler(
     parallelism: Int,
+    daemon: Boolean = true,
+    namePrefix: String = "scarlet-task-",
 ) extends TaskScheduler
     with StrictLogging:
 
-  // Daemon workers: this scheduler is process-lifetime on ScarletRuntime, and a non-daemon
-  // pool would keep the JVM alive after the last non-daemon thread finishes.
+  // The process-wide compatibility scheduler uses daemon workers so they do not keep the JVM
+  // alive. An owned instance may use non-daemon workers so a missed [[shutdown]] is visible.
   private val pool: ExecutorService =
-    Executors.newFixedThreadPool(parallelism, LocalTaskScheduler.threads)
+    Executors.newFixedThreadPool(
+      parallelism,
+      (runnable: Runnable) => {
+        val thread =
+          new Thread(runnable, s"$namePrefix${LocalTaskScheduler.threadIds.incrementAndGet()}")
+        thread.setDaemon(daemon)
+        thread
+      },
+    )
 
   /**
    * Submits tasks and evaluates them in parallel, respecting the configured parallelism. Failed
@@ -63,25 +76,37 @@ final class LocalTaskScheduler(
       tasks: Seq[RunnableTask[A, B]],
       wrapper: TaskExecutionWrapper,
   ): Seq[Partition[B]] = {
+    val captured = WorkerLocals.snapshot()
     val futures: Seq[Future[Partition[B]]] = tasks.toVector.map { task =>
       pool.submit(new Callable[Partition[B]] {
-        def call(): Partition[B] = wrapper.executeWithRetry(task)
+        def call(): Partition[B] = WorkerLocals.using(captured) {
+          wrapper.executeWithRetry(task)
+        }
       })
     }
     futures.map(future => LocalTaskScheduler.await(future))
   }
 
-  /** Stops accepting tasks. Work already submitted is left to finish. */
-  def shutdown(): Unit = pool.shutdown()
+  /** Stops accepting tasks and waits for workers to exit. */
+  def shutdown(): Unit = {
+    pool.shutdown()
+    val finished =
+      try pool.awaitTermination(30, TimeUnit.SECONDS)
+      catch
+        case _: InterruptedException =>
+          Thread.currentThread().interrupt()
+          false
+    if !finished then
+      val _ = pool.shutdownNow()
+      try
+        val _ = pool.awaitTermination(10, TimeUnit.SECONDS)
+      catch
+        case _: InterruptedException =>
+          Thread.currentThread().interrupt()
+  }
 
 object LocalTaskScheduler:
   private val threadIds = new AtomicInteger(0)
-
-  private val threads: ThreadFactory = (runnable: Runnable) => {
-    val thread = new Thread(runnable, s"scarlet-task-${threadIds.incrementAndGet()}")
-    thread.setDaemon(true)
-    thread
-  }
 
   private def await[B](future: Future[Partition[B]]): Partition[B] =
     try future.get()
