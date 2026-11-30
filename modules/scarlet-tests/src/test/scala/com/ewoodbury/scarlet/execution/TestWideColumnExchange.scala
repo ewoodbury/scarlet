@@ -5,7 +5,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.columnar.ColumnBatch
+import com.ewoodbury.scarlet.columnar.{ColumnBatch, LogicalType}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -117,6 +117,37 @@ class TestWideColumnExchange extends AnyFlatSpec with Matchers with WideStageSup
     "match the oracle across four partitions with negative and repeated keys" in {
       val planned = decimalLeft.hashJoinColumns(decimalRight, 0, 0)
       checksum(planned, WideJoinRows.partitions(joinOp(planned)))
+      storedCount shouldBe 0
+    }
+
+  "a column exchange write" should
+    "re-encode a decimal column whose precision or scale does not match the planned schema" in {
+      val part = Partition(
+        WideColumns(
+          Vector(
+            WideInput.ints("k", Array(1)),
+            WideInput.decimals("v", 4, 2, Array(100L)),
+          ),
+        ),
+      )
+      val planned = Vector(
+        ColumnField("k", ColumnKind.Int32),
+        ColumnField("v", ColumnKind.Decimal(18, 4)),
+      )
+      val id = JobScope.using(43L) {
+        WideColumnExchange.write(ScarletRuntime.get.shuffle, Seq(part), Vector(0), planned, 1)
+      }
+      val slices =
+        ScarletRuntime.get.shuffle.readValues[WideColumnExchange.ColumnSlice](id, PartitionId(0))
+      slices.isEmpty shouldBe false
+      slices.foreach { slice =>
+        slice.fields shouldBe planned
+        slice.batch.schema should contain(LogicalType.Decimal(18, 4))
+        slice.batch.schema should not contain LogicalType.Decimal(4, 2)
+      }
+      val rows = WideColumnExchange.numberedRows(Partition(slices), planned).toVector
+      rows.map(_._2.cells) shouldBe Vector(Vector(Cell.Int32(1), Cell.Decimal(18, 4, 100L)))
+      ScarletRuntime.get.shuffle.releaseJob(43L)
       storedCount shouldBe 0
     }
 
