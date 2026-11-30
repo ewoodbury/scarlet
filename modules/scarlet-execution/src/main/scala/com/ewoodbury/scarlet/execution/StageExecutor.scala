@@ -68,9 +68,9 @@ final class StageExecutor(
   ): Seq[Partition[_]] = {
     stageInfo.wideOp match {
       case Some(op: WideColumnSortOp) =>
-        WideOrderStages.sort(op, inputPartitions)
+        WideOrderStages.sort(op, inputPartitions, op.fields)
       case Some(op: WideColumnLimitOp) =>
-        WideOrderStages.limit(op, inputPartitions)
+        WideOrderStages.limit(op, inputPartitions, op.fields)
       case _ if inputPartitions.isEmpty =>
         logger.warn(s"Stage ${stageInfo.id.toInt} has no input partitions")
         Seq.empty[Partition[_]]

@@ -182,6 +182,8 @@ private[execution] object WideOrderRows:
           java.lang.Long.compare(keyOf(left, ordinal), keyOf(right, ordinal))
         case ColumnKind.Utf8 =>
           TextRule.compare(textKey(left, ordinal), textKey(right, ordinal))
+        case ColumnKind.Float64 =>
+          java.lang.Double.compare(doubleKey(left, ordinal), doubleKey(right, ordinal))
         case ColumnKind.Decimal(_, _) =>
           val leftKey = decimalKey(left, ordinal)
           val rightKey = decimalKey(right, ordinal)

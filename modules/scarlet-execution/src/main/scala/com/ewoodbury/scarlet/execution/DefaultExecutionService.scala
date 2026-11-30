@@ -171,8 +171,7 @@ class DefaultExecutionService extends ExecutionService {
       query: QueryContext,
   ): Seq[Partition[A]] =
     ColumnarPlanner.tryRun(plan, query).getOrElse {
-      if StageBuilderWide.stageable(plan) then runRow(plan, query)
-      else WideOrderRows.sort(sort).asInstanceOf[Seq[Partition[A]]]
+      WideOrderStages.sortAfterMiss(plan, sort, query)(runRow(plan, query))
     }
 
   /** Columnar wide limit when it lowers. Otherwise the Option B gather stage. */
@@ -183,8 +182,7 @@ class DefaultExecutionService extends ExecutionService {
       query: QueryContext,
   ): Seq[Partition[A]] =
     ColumnarPlanner.tryRun(plan, query).getOrElse {
-      if StageBuilderWide.stageable(plan) then runRow(plan, query)
-      else WideOrderRows.limit(limit).asInstanceOf[Seq[Partition[A]]]
+      WideOrderStages.limitAfterMiss(plan, limit, query)(runRow(plan, query))
     }
 
   /**

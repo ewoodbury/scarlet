@@ -64,8 +64,7 @@ private[execution] object MixedAction:
         ColumnarPlanner
           .tryRun(sort, query)
           .getOrElse(
-            if StageBuilderWide.stageable(sort) then runRow(sort, query)
-            else WideOrderRows.sort(sort).asInstanceOf[Seq[Partition[A]]],
+            WideOrderStages.sortAfterMiss(sort, sort, query)(runRow(sort, query)),
           ),
       )
     case limit: Plan.WideLimitOp =>
@@ -73,8 +72,7 @@ private[execution] object MixedAction:
         ColumnarPlanner
           .tryRun(limit, query)
           .getOrElse(
-            if StageBuilderWide.stageable(limit) then runRow(limit, query)
-            else WideOrderRows.limit(limit).asInstanceOf[Seq[Partition[A]]],
+            WideOrderStages.limitAfterMiss(limit, limit, query)(runRow(limit, query)),
           ),
       )
     case filter: Plan.WideFilterOp =>

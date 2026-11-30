@@ -39,7 +39,11 @@ class TestWideOrderStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
     val graph = StageBuilder.buildStageGraph(planned.plan)
     val info = graph.stages(graph.finalStageId)
     info.isShuffleStage shouldBe false
-    info.wideOp shouldBe Some(WideColumnSortOp(Vector((0, false))))
+    info.wideOp match
+      case Some(WideColumnSortOp(keys, fields)) =>
+        keys shouldBe Vector((0, false))
+        fields.map(_.name) shouldBe Vector("n", "id")
+      case other => fail(s"expected WideColumnSortOp, found $other")
     info.inputSources shouldBe Seq(StageBuilder.StageOutput(StageId(0)))
     info.outputPartitioning.map(_.numPartitions) shouldBe Some(1)
   }
@@ -49,7 +53,12 @@ class TestWideOrderStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
     val graph = StageBuilder.buildStageGraph(planned.plan)
     val info = graph.stages(graph.finalStageId)
     info.isShuffleStage shouldBe false
-    info.wideOp shouldBe Some(WideColumnLimitOp(2, 0))
+    info.wideOp match
+      case Some(WideColumnLimitOp(count, skip, fields)) =>
+        count shouldBe 2
+        skip shouldBe 0
+        fields.map(_.name) shouldBe Vector("n", "id")
+      case other => fail(s"expected WideColumnLimitOp, found $other")
   }
 
   it should "still refuse wide join and group" in {
@@ -89,11 +98,22 @@ class TestWideOrderStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
     sink.batchCount should be > 0L
   }
 
-  "an empty wide sort" should "return one empty partition on the stage path" in {
+  "an empty wide sort" should "return one empty WideColumns partition on the stage path" in {
     val planned = emptyNumbers.sortColumn(0, descending = false)
-    val staged = onStages(planned)
-    staged.partitions shouldBe 1
-    staged.cells shouldBe List.empty[Vector[Cell]]
+    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    val parts = ExecutionService.get.executePartitions(planned.plan)
+    parts.size shouldBe 1
+    cellsOf(parts) shouldBe List.empty[Vector[Cell]]
+    parts.headOption match
+      case Some(part) =>
+        part.data match
+          case columns: WideColumns =>
+            columns.fields.map(_.name) shouldBe Vector("n", "id")
+            columns.length shouldBe 0
+          case other =>
+            fail(s"expected WideColumns, found ${other.getClass.getName}")
+      case None =>
+        fail("expected one partition")
   }
 
   "a three-key wide sort" should "match the row oracle on the stage path" in {
@@ -135,6 +155,80 @@ class TestWideOrderStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
     ExecutionService.get.executePartitions(planned.plan).size shouldBe 1
   }
 
+  "a two-key sort with a Float64 second key" should "match the oracle on both paths" in {
+    val planned = DistCollection(
+      Plan.WideSortOp(
+        intFloat.plan,
+        Vector((0, false), (1, false)),
+      ),
+    )
+    ColumnarPlanner.lower(planned.plan) shouldBe None
+    bothPaths(planned)
+  }
+
+  "a two-key sort of two Float64 columns" should "match the oracle on both paths" in {
+    val planned = DistCollection(
+      Plan.WideSortOp(
+        floatFloat.plan,
+        Vector((0, false), (1, false)),
+      ),
+    )
+    ColumnarPlanner.lower(planned.plan) shouldBe None
+    bothPaths(planned)
+  }
+
+  "a decimal-key sort of a lowerable filter" should "keep the child columnar" in {
+    val filtered =
+      decimals.filterColumn(0, ColumnCompare(CompareOp.Ne, ColumnLiteral.Int32(0)))
+    val planned = DistCollection(Plan.WideSortOp(filtered.plan, Vector((1, false))))
+    ColumnarPlanner.lower(planned.plan) shouldBe None
+    ColumnarPlanner.lower(filtered.plan).isDefined shouldBe true
+    val oracle = cellsOf(WideOrderRows.sort(sortOp(planned)))
+    val sink = new CountingSink
+    val parts = ColumnMetrics.withSink(sink) {
+      ExecutionService.get.executePartitions(planned.plan)
+    }
+    cellsOf(parts) shouldBe oracle
+    parts.size shouldBe 1
+    sink.batchCount should be > 0L
+  }
+
+  "LIMIT 0" should "return one empty partition and match the oracle" in {
+    val planned = numbers.sortColumn(0, descending = false).limitColumns(0)
+    val oracle = cellsOf(WideOrderRows.limit(limitOp(planned)))
+    val staged = onStages(planned)
+    staged.cells shouldBe oracle
+    staged.cells shouldBe List.empty[Vector[Cell]]
+    staged.partitions shouldBe 1
+  }
+
+  "an OFFSET past the end" should "return one empty partition and match the oracle" in {
+    val planned = numbers.sortColumn(0, descending = false).limitColumns(2, 8)
+    val oracle = cellsOf(WideOrderRows.limit(limitOp(planned)))
+    val staged = onStages(planned)
+    staged.cells shouldBe oracle
+    staged.cells shouldBe List.empty[Vector[Cell]]
+    staged.partitions shouldBe 1
+  }
+
+  "an OFFSET with an unbounded limit" should "keep the tail and match the oracle" in {
+    val planned = numbers.sortColumn(0, descending = false).limitColumns(Int.MaxValue, 1)
+    val oracle = cellsOf(WideOrderRows.limit(limitOp(planned)))
+    val staged = onStages(planned)
+    staged.cells shouldBe oracle
+    staged.cells.size shouldBe 3
+    staged.partitions shouldBe 1
+  }
+
+  "a descending sort with nulls" should "keep nulls last and match the oracle on both paths" in {
+    bothPaths(numbers.sortColumn(0, descending = true))
+  }
+
+  "a decimal-key sort" should "match the oracle on both paths" in {
+    val planned = DistCollection(Plan.WideSortOp(decimals.plan, Vector((1, true))))
+    bothPaths(planned)
+  }
+
   private def sortOp(planned: DistCollection[WideRow]): Plan.WideSortOp =
     planned.plan match
       case op: Plan.WideSortOp => op
@@ -156,6 +250,43 @@ class TestWideOrderStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
 
   private def cellsOf(parts: Seq[Partition[WideRow]]): List[Vector[Cell]] =
     parts.iterator.flatMap(_.data.iterator).map(_.cells).toList
+
+  private def bothPaths(planned: DistCollection[WideRow]): List[Vector[Cell]] =
+    val oracle = cellsOf(WideOrderRows.sort(sortOp(planned)))
+    ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
+    val columnar = cellsOf(ExecutionService.get.executePartitions(planned.plan))
+    columnar shouldBe oracle
+    val staged = onStages(planned)
+    staged.cells shouldBe oracle
+    staged.partitions shouldBe 1
+    columnar
+
+  private def intFloat: DistCollection[WideRow] =
+    DistCollection.ofColumns(
+      Vector(
+        WideInput.ints("n", Array(1, 0, 1, 0)),
+        WideInput.doubles("x", Array(2.0, 1.0, 0.5, 3.0)),
+      ),
+      2,
+    )
+
+  private def floatFloat: DistCollection[WideRow] =
+    DistCollection.ofColumns(
+      Vector(
+        WideInput.doubles("a", Array(1.0, 0.0, 1.0, 0.0)),
+        WideInput.doubles("b", Array(2.0, 1.0, 0.5, 3.0)),
+      ),
+      2,
+    )
+
+  private def decimals: DistCollection[WideRow] =
+    DistCollection.ofColumns(
+      Vector(
+        WideInput.ints("n", Array(1, 0, 2, 0)),
+        WideInput.decimals("v", 4, 2, Array(100L, 200L, -50L, 0L)),
+      ),
+      2,
+    )
 
   private def numbers: DistCollection[WideRow] =
     DistCollection.ofColumns(

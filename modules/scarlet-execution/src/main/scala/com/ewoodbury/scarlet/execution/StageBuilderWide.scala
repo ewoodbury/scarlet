@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import scala.collection.mutable
 
-import com.ewoodbury.scarlet.core.{Plan, StageId}
+import com.ewoodbury.scarlet.core.{Plan, StageId, WideFields}
 
 /**
  * Option B gather stages for wide sort and limit. The child stays a normal stage graph; the order
@@ -18,7 +18,19 @@ private[execution] object StageBuilderWide:
       builderMap: mutable.Map[StageId, StageBuilder.StageDraft],
       dependencies: mutable.Map[StageId, mutable.Set[StageId]],
   ): (StageId, Option[Plan[_]]) =
-    attachGather(ctx, plan.source, WideColumnSortOp(plan.keys), plan, builderMap, dependencies)
+    attachGather(
+      ctx,
+      plan.source,
+      WideColumnSortOp(
+        plan.keys,
+        WideFields
+          .known(plan.source)
+          .getOrElse(Vector.empty[com.ewoodbury.scarlet.core.ColumnField]),
+      ),
+      plan,
+      builderMap,
+      dependencies,
+    )
 
   def attachLimit(
       ctx: StageBuilder.BuildContext,
@@ -29,7 +41,13 @@ private[execution] object StageBuilderWide:
     attachGather(
       ctx,
       plan.source,
-      WideColumnLimitOp(plan.count, plan.skip),
+      WideColumnLimitOp(
+        plan.count,
+        plan.skip,
+        WideFields
+          .known(plan.source)
+          .getOrElse(Vector.empty[com.ewoodbury.scarlet.core.ColumnField]),
+      ),
       plan,
       builderMap,
       dependencies,
