@@ -79,14 +79,24 @@ private[execution] object MixedAction:
           ),
       )
     case filter: Plan.WideFilterOp =>
-      aboveWide(filter, filter.source, WideStepRows.filter(filter), query)
+      aboveWide(
+        filter,
+        filter.source,
+        WideStepStages.filterAfterMiss(filter, filter, query)(runRow(filter, query)),
+        query,
+      )
     case compute: Plan.WideComputeOp =>
-      aboveWide(compute, compute.source, WideStepRows.compute(compute), query)
+      aboveWide(
+        compute,
+        compute.source,
+        WideStepStages.computeAfterMiss(compute, compute, query)(runRow(compute, query)),
+        query,
+      )
     case other =>
       freeze(MixedJoin.partitions(other, query).getOrElse(runRow(other, query)))
 
   /**
-   * Columnar filter or compute when it lowers. Above a join, the row step packs the joined rows. A
+   * Columnar filter or compute when it lowers. Above a wide child, the Option B miss path. A
    * filter or compute of a scan stays a stage.
    */
   private def aboveWide[A](

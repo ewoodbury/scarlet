@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, StageId}
+import com.ewoodbury.scarlet.core.*
 
 // Hand-built graphs use existential StageInfo values the production types erase.
 @SuppressWarnings(Array("org.wartremover.warts.Any"))
@@ -15,6 +15,7 @@ class TestStageGraphValidation extends AnyFlatSpec with Matchers {
       isShuffleStage: Boolean = false,
       wideOp: Option[WideOp] = None,
       outputPartitioning: Option[PartitioningInfo] = None,
+      ops: Vector[Operation[?, ?]] = Vector.empty,
   ): StageBuilder.StageInfo =
     StageBuilder.StageInfo(
       id = StageId(id),
@@ -23,6 +24,7 @@ class TestStageGraphValidation extends AnyFlatSpec with Matchers {
       isShuffleStage = isShuffleStage,
       wideOp = wideOp,
       outputPartitioning = outputPartitioning,
+      ops = ops,
     )
 
   private def groupByWideOp(numPartitions: Int = 4): WideOp =
@@ -307,6 +309,25 @@ class TestStageGraphValidation extends AnyFlatSpec with Matchers {
     )
 
     an[IllegalStateException] should be thrownBy StageBuilder.validateStageGraph(g)
+  }
+
+  it should "reject a non-shuffle wide-op stage with chained narrow ops" in {
+    val compare = ColumnCompare(CompareOp.Eq, ColumnLiteral.Int32(0))
+    val g = graph(
+      Seq(
+        stageInfo(0),
+        stageInfo(
+          1,
+          inputSources = Seq(StageBuilder.StageOutput(StageId(0))),
+          wideOp = Some(WideColumnSortOp(Vector((0, false)), Vector.empty)),
+          ops = Vector(WideFilterOp(0, compare)),
+        ),
+      ),
+      Map(StageId(1) -> Set(StageId(0))),
+      StageId(1),
+    )
+    val e = the[IllegalStateException] thrownBy StageBuilder.validateStageGraph(g)
+    e.getMessage should include("empty ops")
   }
 
   it should "validate graphs produced by real plans without error" in {

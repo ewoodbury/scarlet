@@ -67,8 +67,26 @@ private[execution] object StageBuilderParts:
   ): StageId = {
     val sourceBuilder = builderMap(sourceStageId)
 
-    if (sourceBuilder.isShuffle || isGather(sourceBuilder.shuffleMeta)) {
-      // Can't extend a shuffle or Option B gather stage, create a new narrow stage
+    // Chain only when the source is a plain narrow stage: no shuffle write and no wide-op
+    // metadata. Option B gather stages (sort, limit, broadcast join) are isShuffle=false
+    // but carry shuffleMeta; executeStage runs that wide op and would drop chained ops.
+    val canChain =
+      !sourceBuilder.isShuffle && sourceBuilder.shuffleMeta.isEmpty &&
+        sourceBuilder.inputSources.forall {
+          case _: SourceInput => true
+          case _: StageOutput => true
+          case _: ShuffleInput => false
+        }
+
+    if (canChain) {
+      val updatedOps = sourceBuilder.ops :+ op
+      val updatedBuilder = sourceBuilder.copy(
+        ops = updatedOps,
+        outputPartitioning = updatePartitioning(sourceBuilder.outputPartitioning, op),
+      )
+      putBuilder(builderMap, updatedBuilder)
+      sourceStageId
+    } else {
       val newStageId = ctx.freshId()
       val newBuilder = StageDraft(
         id = newStageId,
@@ -79,43 +97,8 @@ private[execution] object StageBuilderParts:
         outputPartitioning = updatePartitioning(sourceBuilder.outputPartitioning, op),
       )
       putNewBuilder(builderMap, newBuilder)
-
-      // Add dependency: new stage depends on source stage
       addDependency(dependencies, newStageId, sourceStageId)
       newStageId
-    } else {
-      // Narrow ops can chain onto any non-shuffle stage: ops run per partition of the stage's
-      // output, which is valid for single-input stages and for concatenation stages (union).
-      val canChain = sourceBuilder.inputSources.forall {
-        case _: SourceInput => true
-        case _: StageOutput => true
-        case _: ShuffleInput => false
-      }
-
-      if (canChain) {
-        // Extend the existing stage by appending the operation
-        val updatedOps = sourceBuilder.ops :+ op
-        val updatedBuilder = sourceBuilder.copy(
-          ops = updatedOps,
-          outputPartitioning = updatePartitioning(sourceBuilder.outputPartitioning, op),
-        )
-        putBuilder(builderMap, updatedBuilder)
-        sourceStageId
-      } else {
-        // Create a new stage that reads the source stage's computed output
-        val newStageId = ctx.freshId()
-        val newBuilder = StageDraft(
-          id = newStageId,
-          ops = Vector(op),
-          inputSources = Seq(StageOutput(sourceStageId)),
-          isShuffle = false,
-          shuffleMeta = None,
-          outputPartitioning = updatePartitioning(sourceBuilder.outputPartitioning, op),
-        )
-        putNewBuilder(builderMap, newBuilder)
-        addDependency(dependencies, newStageId, sourceStageId)
-        newStageId
-      }
     }
   }
 
@@ -315,10 +298,3 @@ private[execution] object StageBuilderParts:
 
     result
   }
-
-  /** Wide column sort and limit gather in one partition; narrow ops must start a new stage. */
-  private def isGather(wideOp: Option[WideOp]): Boolean =
-    wideOp.exists {
-      case _: WideColumnSortOp | _: WideColumnLimitOp => true
-      case _ => false
-    }

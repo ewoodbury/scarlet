@@ -89,26 +89,16 @@ private[execution] object WideGroupStages:
       group: Plan.WideGroupOp,
       query: QueryContext,
   )(staged: => Seq[Partition[A]]): Seq[Partition[A]] =
-    /* tryRun hits when the group missed but the child still lowers (columnar on, lowerable scan or
-     * filter). */
-    if ColumnarPlanner.lower(group.source, query).isDefined then
-      ColumnarPlanner.tryRun(group.source, query) match
-        case Some(parts) =>
-          val fields = WideFields.known(group.source).getOrElse(Vector.empty[ColumnField])
-          WideGroupStages
-            .group(WideColumnGroupOp(group.keys, group.measures, fields), parts, fields)
-            .asInstanceOf[Seq[Partition[A]]]
-        case None =>
-          fallbackAfterMiss(plan, group, staged)
-    else fallbackAfterMiss(plan, group, staged)
-
-  private def fallbackAfterMiss[A](
-      plan: Plan[A],
-      group: Plan.WideGroupOp,
-      staged: => Seq[Partition[A]],
-  ): Seq[Partition[A]] =
-    if StageBuilderWide.stageable(plan) then staged
-    else WideGroupRows.partitions(group).asInstanceOf[Seq[Partition[A]]]
+    WideAfterMiss.one(
+      plan,
+      group.source,
+      query,
+      (parts, fields) =>
+        WideGroupStages
+          .group(WideColumnGroupOp(group.keys, group.measures, fields), parts, fields),
+      staged,
+      WideGroupRows.partitions(group).asInstanceOf[Seq[Partition[A]]],
+    )
 
   private final case class Gathered(rows: Vector[WideRow], fields: Vector[ColumnField])
 

@@ -52,7 +52,7 @@ private[execution] object WideJoinStages:
       join: Plan.WideJoinOp,
       query: QueryContext,
   )(staged: => Seq[Partition[A]]): Seq[Partition[A]] =
-    afterMiss(
+    WideAfterMiss.two(
       plan,
       join.left,
       join.right,
@@ -81,7 +81,7 @@ private[execution] object WideJoinStages:
       join: Plan.WideLeftJoinOp,
       query: QueryContext,
   )(staged: => Seq[Partition[A]]): Seq[Partition[A]] =
-    afterMiss(
+    WideAfterMiss.two(
       plan,
       join.left,
       join.right,
@@ -215,36 +215,6 @@ private[execution] object WideJoinStages:
       numbered.sortInPlaceBy(_._1)
       if numbered.isEmpty then Partition(Vector.empty[(Long, WideRow)])
       else Partition(probePrepared(op, numbered, shared))
-
-  private def afterMiss[A](
-      plan: Plan[A],
-      left: Plan[WideRow],
-      right: Plan[WideRow],
-      query: QueryContext,
-      apply: (
-          Seq[Partition[WideRow]],
-          Seq[Partition[WideRow]],
-          Vector[ColumnField],
-          Vector[ColumnField],
-      ) => Seq[Partition[WideRow]],
-      staged: => Seq[Partition[A]],
-      rows: => Seq[Partition[A]],
-  ): Seq[Partition[A]] =
-    /* tryRun hits when the join missed but a child still lowers (columnar on, lowerable scan or
-     * filter). */
-    val leftParts =
-      if ColumnarPlanner.lower(left, query).isDefined then ColumnarPlanner.tryRun(left, query)
-      else None
-    val rightParts =
-      if ColumnarPlanner.lower(right, query).isDefined then ColumnarPlanner.tryRun(right, query)
-      else None
-    (leftParts, rightParts) match
-      case (Some(leftOut), Some(rightOut)) =>
-        val leftFields = WideFields.known(left).getOrElse(Vector.empty[ColumnField])
-        val rightFields = WideFields.known(right).getOrElse(Vector.empty[ColumnField])
-        apply(leftOut, rightOut, leftFields, rightFields).asInstanceOf[Seq[Partition[A]]]
-      case _ =>
-        if StageBuilderWide.stageable(plan) then staged else rows
 
   private def joinSides(
       op: WideColumnJoinOp,

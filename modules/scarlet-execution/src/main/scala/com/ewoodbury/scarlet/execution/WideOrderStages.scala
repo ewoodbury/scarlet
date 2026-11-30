@@ -50,7 +50,7 @@ private[execution] object WideOrderStages:
       sort: Plan.WideSortOp,
       query: QueryContext,
   )(staged: => Seq[Partition[A]]): Seq[Partition[A]] =
-    afterMiss(
+    WideAfterMiss.one(
       plan,
       sort.source,
       query,
@@ -65,7 +65,7 @@ private[execution] object WideOrderStages:
       limit: Plan.WideLimitOp,
       query: QueryContext,
   )(staged: => Seq[Partition[A]]): Seq[Partition[A]] =
-    afterMiss(
+    WideAfterMiss.one(
       plan,
       limit.source,
       query,
@@ -74,21 +74,6 @@ private[execution] object WideOrderStages:
       staged,
       WideOrderRows.limit(limit).asInstanceOf[Seq[Partition[A]]],
     )
-
-  private def afterMiss[A](
-      plan: Plan[A],
-      source: Plan[WideRow],
-      query: QueryContext,
-      apply: (Seq[Partition[WideRow]], Vector[ColumnField]) => Seq[Partition[WideRow]],
-      staged: => Seq[Partition[A]],
-      rows: => Seq[Partition[A]],
-  ): Seq[Partition[A]] =
-    ColumnarPlanner.tryRun(source, query) match
-      case Some(parts) =>
-        apply(parts, WideFields.known(source).getOrElse(Vector.empty[ColumnField]))
-          .asInstanceOf[Seq[Partition[A]]]
-      case None =>
-        if StageBuilderWide.stageable(plan) then staged else rows
 
   private final case class Gathered(rows: Vector[WideRow], fields: Vector[ColumnField])
 
