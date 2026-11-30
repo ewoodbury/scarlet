@@ -1,19 +1,21 @@
 package com.ewoodbury.scarlet.execution
 
-import java.util.concurrent.atomic.{AtomicLong, AtomicReference}
+import com.typesafe.scalalogging.StrictLogging
 
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.runtime.local.HashPartitioner
 
 /**
  * Spills one post-exchange wide-group bucket that does not fit in the query budget.
  *
  * Spill off, or a bucket at or under the budget, uses the in-memory fold and writes nothing. Over
- * the budget, a keyed bucket is hash-split so each key stays in one piece; each piece is written
- * through [[SpillStore]], read back, and folded with the same first-seen rule as the in-memory
- * path. A global group is sliced in first-seen order and its partial rows are merged. Stores are
- * opened with [[SpillStore.withSpill]] and job-tagged by [[SpillJobs]].
+ * the budget, a keyed bucket is streamed per morsel through [[HashExchange]] into one spill file
+ * per hash piece (multiple batches). The input `numbered` reference is dropped before any
+ * read-back. Each piece is folded as one unit, or re-split with `partition*Within` when it is
+ * still over budget. A single hot key that cannot split is stream-folded when the measures are
+ * mergable, otherwise refused with [[SpillHotKeyException]]. A global group is written as one
+ * multi-batch file and its partial rows are merged. Stores are opened with
+ * [[SpillStore.withSpill]] and job-tagged by [[SpillJobs]].
  */
 @SuppressWarnings(
   Array(
@@ -23,11 +25,11 @@ import com.ewoodbury.scarlet.runtime.local.HashPartitioner
     "org.wartremover.warts.Var",
   ),
 )
-private[execution] object WideGroupSpill:
+private[execution] object WideGroupSpill extends StrictLogging:
 
-  private val filesWritten = new AtomicLong
-  private val bytesWritten = new AtomicLong
-  private val lastDirectory = new AtomicReference("")
+  private val MaxSplitDepth: Int = 8
+
+  private final case class Piece(file: SpillFile, rows: Int)
 
   def retainedBytes(rows: Int, width: Int): Long =
     if rows <= 0 then 0L
@@ -43,45 +45,30 @@ private[execution] object WideGroupSpill:
       numbered: Array[(Long, WideRow)],
       fields: Vector[ColumnField],
       conf: ScarletConf,
+      metrics: MetricsSink,
+      release: () => Unit = () => (),
   ): Vector[(Long, WideRow)] =
     if !exceeds(numbered.length, fields.size, conf) then
       WideGroupStages.foldNumbered(op, numbered, fields)
-    else if op.keys.isEmpty then spillGlobal(op, numbered, fields, conf)
-    else spillKeyed(op, numbered, fields, conf)
-
-  def filesWrittenForTest: Long = filesWritten.get
-
-  def bytesWrittenForTest: Long = bytesWritten.get
-
-  def lastDirectoryForTest: String = lastDirectory.get
-
-  def resetForTest(): Unit =
-    filesWritten.set(0L)
-    bytesWritten.set(0L)
-    lastDirectory.set("")
+    else if op.keys.isEmpty then spillGlobal(op, numbered, fields, conf, metrics, release)
+    else spillKeyed(op, numbered, fields, conf, metrics, release)
 
   private def spillKeyed(
       op: WideColumnGroupOp,
       numbered: Array[(Long, WideRow)],
       fields: Vector[ColumnField],
       conf: ScarletConf,
+      metrics: MetricsSink,
+      release: () => Unit,
   ): Vector[(Long, WideRow)] =
     val estimated = retainedBytes(numbered.length, fields.size)
-    val parts = SpillStore.splitCount(numbered.length, estimated, conf)
+    val parts = splitCount(numbered.length, estimated, conf)
     val directory = SpillStore.directory(conf)
-    lastDirectory.set(directory.toString)
-    val pieces = split(numbered, fields, op.keys, parts)
     SpillStore.withSpill(directory, conf.spillMaxFiles, conf.spillMaxBytes) { store =>
-      val batchSize = math.max(conf.columnarBatchSize, 1)
-      pieces.iterator
-        .filter(_.nonEmpty)
-        .flatMap { piece =>
-          ColumnBatches.slice(encode(piece, fields), batchSize).iterator.map { morsel =>
-            foldFile(store, morsel, op, fields)
-          }
-        }
-        .flatten
-        .toVector
+      val pieces =
+        writeSplit(store, numbered, fields, op.keys, parts, parentWidth = 0, conf, metrics)
+      release()
+      foldPieces(store, pieces, op, fields, parts, depth = 1, conf, metrics)
     }
 
   private def spillGlobal(
@@ -89,100 +76,306 @@ private[execution] object WideGroupSpill:
       numbered: Array[(Long, WideRow)],
       fields: Vector[ColumnField],
       conf: ScarletConf,
+      metrics: MetricsSink,
+      release: () => Unit,
   ): Vector[(Long, WideRow)] =
-    if !mergable(op.measures) then WideGroupStages.foldNumbered(op, numbered, fields)
+    if !mergable(op.measures) then
+      val result = WideGroupStages.foldNumbered(op, numbered, fields)
+      release()
+      result
     else
       val directory = SpillStore.directory(conf)
-      lastDirectory.set(directory.toString)
-      val batchSize = math.max(chunkRows(fields.size, conf), 1)
       SpillStore.withSpill(directory, conf.spillMaxFiles, conf.spillMaxBytes) { store =>
-        val partials = numbered
-          .grouped(batchSize)
-          .filter(_.nonEmpty)
-          .map { chunk =>
-            foldFile(store, encode(chunk, fields), op, fields)
-          }
-          .flatten
-          .toVector
-        mergeGlobal(partials, op, fields)
+        val piece = writeGlobal(store, numbered, fields, conf, metrics)
+        release()
+        piece match
+          case None => WideGroupStages.foldNumbered(op, Array.empty[(Long, WideRow)], fields)
+          case Some(written) => streamFold(written, op, fields)
       }
 
-  private def foldFile(
+  private def writeGlobal(
       store: SpillStore,
-      morsel: ColumnBatch,
+      numbered: Array[(Long, WideRow)],
+      fields: Vector[ColumnField],
+      conf: ScarletConf,
+      metrics: MetricsSink,
+  ): Option[Piece] =
+    val batchSize = math.max(chunkRows(fields.size, conf), 1)
+    var writer = Option.empty[SpillWriter]
+    var i = 0
+    while i < numbered.length do
+      val end = math.min(i + batchSize, numbered.length)
+      val batch = encode(numbered, i, end, fields)
+      val current = writer.getOrElse {
+        val opened = store.openWriter(batch.schema)
+        writer = Some(opened)
+        opened
+      }
+      current.write(batch)
+      i = end
+    finishWriter(writer, metrics)
+
+  private def writeSplit(
+      store: SpillStore,
+      numbered: Array[(Long, WideRow)],
+      fields: Vector[ColumnField],
+      keys: Vector[Int],
+      parts: Int,
+      parentWidth: Int,
+      conf: ScarletConf,
+      metrics: MetricsSink,
+  ): Vector[Piece] =
+    val writers = Array.fill(parts)(Option.empty[SpillWriter])
+    val batchSize = math.max(conf.columnarBatchSize, 1)
+    var i = 0
+    while i < numbered.length do
+      val end = math.min(i + batchSize, numbered.length)
+      val morsel = encode(numbered, i, end, fields)
+      val buckets =
+        if parentWidth > 0 then partitionWithin(morsel, fields, keys, parentWidth, parts)
+        else partitionMorsel(morsel, fields, keys, parts)
+      writeBuckets(store, writers, buckets)
+      i = end
+    finishWriters(writers, metrics)
+
+  private def writeWithin(
+      store: SpillStore,
+      piece: Piece,
+      fields: Vector[ColumnField],
+      keys: Vector[Int],
+      parentWidth: Int,
+      parts: Int,
+      metrics: MetricsSink,
+  ): Vector[Piece] =
+    val writers = Array.fill(parts)(Option.empty[SpillWriter])
+    val batches = piece.file.batches()
+    try
+      batches.foreach { batch =>
+        if batch.length > 0 then
+          val buckets = partitionWithin(batch, fields, keys, parentWidth, parts)
+          writeBuckets(store, writers, buckets)
+      }
+    finally batches.close()
+    finishWriters(writers, metrics)
+
+  private def writeBuckets(
+      store: SpillStore,
+      writers: Array[Option[SpillWriter]],
+      buckets: Vector[ColumnBatch],
+  ): Unit =
+    var p = 0
+    while p < buckets.size do
+      val bucket = buckets(p)
+      if bucket.length > 0 then
+        val writer = writers(p) match
+          case Some(open) => open
+          case None =>
+            val opened = store.openWriter(bucket.schema)
+            writers(p) = Some(opened)
+            opened
+        writer.write(bucket)
+      p += 1
+
+  private def finishWriters(
+      writers: Array[Option[SpillWriter]],
+      metrics: MetricsSink,
+  ): Vector[Piece] =
+    writers.iterator.flatMap(writer => finishWriter(writer, metrics)).toVector
+
+  private def finishWriter(writer: Option[SpillWriter], metrics: MetricsSink): Option[Piece] =
+    writer.flatMap { open =>
+      val rows = open.rowCount
+      open.finish().map { file =>
+        metrics.spillPublished(fileSize(file))
+        Piece(file, rows)
+      }
+    }
+
+  private def foldPieces(
+      store: SpillStore,
+      pieces: Vector[Piece],
+      op: WideColumnGroupOp,
+      fields: Vector[ColumnField],
+      parentWidth: Int,
+      depth: Int,
+      conf: ScarletConf,
+      metrics: MetricsSink,
+  ): Vector[(Long, WideRow)] =
+    pieces.iterator.flatMap { piece =>
+      if !exceeds(piece.rows, fields.size, conf) then foldFile(piece, op, fields)
+      else resplit(store, piece, op, fields, parentWidth, depth, conf, metrics)
+    }.toVector
+
+  private def resplit(
+      store: SpillStore,
+      piece: Piece,
+      op: WideColumnGroupOp,
+      fields: Vector[ColumnField],
+      parentWidth: Int,
+      depth: Int,
+      conf: ScarletConf,
+      metrics: MetricsSink,
+  ): Vector[(Long, WideRow)] =
+    val estimated = retainedBytes(piece.rows, fields.size)
+    val parts = splitCount(piece.rows, estimated, conf)
+    if depth >= MaxSplitDepth || parts <= 1 then streamOrRefuse(piece, op, fields)
+    else
+      val children = writeWithin(store, piece, fields, op.keys, parentWidth, parts, metrics)
+      val parentRows = piece.rows
+      piece.file.delete()
+      val shrunk = children.exists(child => child.rows < parentRows) && children.size > 1
+      if !shrunk then
+        children.drop(1).foreach(_.file.delete())
+        children.headOption match
+          case None => Vector.empty[(Long, WideRow)]
+          case Some(hot) => streamOrRefuse(hot, op, fields)
+      else foldPieces(store, children, op, fields, parentWidth * parts, depth + 1, conf, metrics)
+
+  private def streamOrRefuse(
+      piece: Piece,
       op: WideColumnGroupOp,
       fields: Vector[ColumnField],
   ): Vector[(Long, WideRow)] =
-    if morsel.length == 0 then Vector.empty[(Long, WideRow)]
+    if mergable(op.measures) then streamFold(piece, op, fields)
     else
-      val file = publish(store, morsel)
-      try
-        val rows = file.read().iterator.flatMap(batch => decode(batch, fields)).toArray
-        rows.sortInPlaceBy(_._1)
-        WideGroupStages.foldNumbered(op, rows, fields)
-      finally file.delete()
+      piece.file.delete()
+      throw new SpillHotKeyException("spill cannot split hot key")
 
-  private def publish(store: SpillStore, morsel: ColumnBatch): SpillFile =
-    val file = store.write(Vector(morsel))
-    val _ = filesWritten.incrementAndGet()
-    val _ = bytesWritten.addAndGet(Filesize(file))
-    file
+  private def foldFile(
+      piece: Piece,
+      op: WideColumnGroupOp,
+      fields: Vector[ColumnField],
+  ): Vector[(Long, WideRow)] =
+    val batches = piece.file.batches()
+    try
+      val rows = batches.flatMap(batch => decode(batch, fields).iterator).toArray
+      WideGroupStages.foldNumbered(op, rows, fields)
+    finally
+      batches.close()
+      piece.file.delete()
 
-  private def Filesize(file: SpillFile): Long =
-    val path = file.location
-    if java.nio.file.Files.exists(path) then java.nio.file.Files.size(path) else 0L
+  private def streamFold(
+      piece: Piece,
+      op: WideColumnGroupOp,
+      fields: Vector[ColumnField],
+  ): Vector[(Long, WideRow)] =
+    val batches = piece.file.batches()
+    try
+      var acc = Vector.empty[(Long, WideRow)]
+      batches.foreach { batch =>
+        if batch.length > 0 then
+          val folded = WideGroupStages.foldNumbered(op, decode(batch, fields).toArray, fields)
+          acc = mergePartials(acc, folded, op, fields)
+      }
+      acc
+    finally
+      batches.close()
+      piece.file.delete()
 
-  private def split(
-      numbered: Array[(Long, WideRow)],
+  private def partitionMorsel(
+      batch: ColumnBatch,
       fields: Vector[ColumnField],
       keys: Vector[Int],
       parts: Int,
-  ): Vector[Array[(Long, WideRow)]] =
-    val batch = encode(numbered, fields)
+  ): Vector[ColumnBatch] =
     val n = math.max(parts, 1)
     keys match
       case Vector(ordinal) if scatterable(batch) =>
-        val buckets = fields.lift(ordinal).map(_.kind) match
+        fields.lift(ordinal).map(_.kind) match
           case Some(ColumnKind.Int32) =>
-            HashExchange.partitionAll(Vector(batch), ordinal, n, 1)
+            HashExchange.partitionAll(Vector(batch), ordinal, n, 1, carryNullKeys = true)
           case Some(ColumnKind.Int64) =>
-            HashExchange.partitionAllInt64(Vector(batch), ordinal, n, 1)
+            HashExchange.partitionAllInt64(Vector(batch), ordinal, n, 1, carryNullKeys = true)
           case Some(ColumnKind.Utf8) =>
-            HashExchange.partitionAllUtf8(Vector(batch), ordinal, n, 1)
-          case _ => Vector.empty[ColumnBatch]
-        if buckets.isEmpty then keyedParts(numbered, keys, n)
-        else buckets.map(piece => decode(piece, fields).toArray)
-      case _ => keyedParts(numbered, keys, n)
+            HashExchange.partitionAllUtf8(Vector(batch), ordinal, n, 1, carryNullKeys = true)
+          case _ => keyedBatches(batch, fields, keys, n, within = false, parentWidth = 1)
+      case _ => keyedBatches(batch, fields, keys, n, within = false, parentWidth = 1)
 
-  private def keyedParts(
-      numbered: Array[(Long, WideRow)],
+  private def partitionWithin(
+      batch: ColumnBatch,
+      fields: Vector[ColumnField],
+      keys: Vector[Int],
+      parentWidth: Int,
+      parts: Int,
+  ): Vector[ColumnBatch] =
+    val n = math.max(parts, 1)
+    keys match
+      case Vector(ordinal) if scatterable(batch) =>
+        fields.lift(ordinal).map(_.kind) match
+          case Some(ColumnKind.Int32) =>
+            HashExchange.partitionAllWithin(
+              Vector(batch),
+              ordinal,
+              parentWidth,
+              n,
+              1,
+              carryNullKeys = true,
+            )
+          case Some(ColumnKind.Int64) =>
+            HashExchange.partitionAllInt64Within(
+              Vector(batch),
+              ordinal,
+              parentWidth,
+              n,
+              1,
+              carryNullKeys = true,
+            )
+          case Some(ColumnKind.Utf8) =>
+            HashExchange.partitionAllUtf8Within(
+              Vector(batch),
+              ordinal,
+              parentWidth,
+              n,
+              1,
+              carryNullKeys = true,
+            )
+          case _ => keyedBatches(batch, fields, keys, n, within = true, parentWidth)
+      case _ => keyedBatches(batch, fields, keys, n, within = true, parentWidth)
+
+  private def keyedBatches(
+      batch: ColumnBatch,
+      fields: Vector[ColumnField],
       keys: Vector[Int],
       parts: Int,
-  ): Vector[Array[(Long, WideRow)]] =
-    val partitioner = new HashPartitioner
+      within: Boolean,
+      parentWidth: Int,
+  ): Vector[ColumnBatch] =
+    val rows = decode(batch, fields)
     val grouped = Array.fill(parts)(Vector.newBuilder[(Long, WideRow)])
-    numbered.foreach { case (at, row) =>
-      keyValue(row, keys).foreach { hashed =>
-        val dest = partitioner.partition(hashed, parts)
-        val _ = grouped(dest) += ((at, row))
-      }
+    rows.foreach { case (at, row) =>
+      val dest = destination(row, keys, parts, within, parentWidth)
+      val _ = grouped(dest) += ((at, row))
     }
-    grouped.iterator.map(_.result().toArray).toVector
+    grouped.iterator.map { builder =>
+      val piece = builder.result()
+      encode(piece.toArray, 0, piece.size, fields)
+    }.toVector
 
-  private def keyValue(row: WideRow, keys: Vector[Int]): Option[Any] =
-    if keys.isEmpty then Some(())
+  private def destination(
+      row: WideRow,
+      keys: Vector[Int],
+      parts: Int,
+      within: Boolean,
+      parentWidth: Int,
+  ): Int =
+    val hashed = keyHash(row, keys)
+    if within then Math.floorMod(Math.floorDiv(hashed, parentWidth), parts)
+    else Math.floorMod(hashed, parts)
+
+  private def keyHash(row: WideRow, keys: Vector[Int]): Int =
+    if keys.isEmpty then 0
     else
       val cells = keys.map { ordinal =>
         row.cells.lift(ordinal) match
           case Some(Cell.Null) | None => None
           case Some(cell) => Some(cellValue(cell))
       }
-      if cells.exists(_.isEmpty) then None
+      if cells.exists(_.isEmpty) then 0
       else
         val values = cells.collect { case Some(value) => value }
         values match
-          case Vector(single) => Some(single)
-          case many => Some(many)
+          case Vector(single) => single.hashCode()
+          case many => many.hashCode()
 
   private def cellValue(cell: Cell): Any = cell match
     case Cell.Int32(value) => value
@@ -200,11 +393,14 @@ private[execution] object WideGroupSpill:
 
   private def encode(
       numbered: Array[(Long, WideRow)],
+      from: Int,
+      until: Int,
       fields: Vector[ColumnField],
   ): ColumnBatch =
-    val rows = numbered.iterator.map { case (at, row) =>
+    val rows = Vector.tabulate(until - from) { offset =>
+      val (at, row) = numbered(from + offset)
       WideRow(fields :+ WideColumnExchange.SeenField, row.cells :+ Cell.Int64(at))
-    }.toVector
+    }
     WideBatch.encode(WidePack.columns(rows, fields :+ WideColumnExchange.SeenField))
 
   private def decode(batch: ColumnBatch, fields: Vector[ColumnField]): Vector[(Long, WideRow)] =
@@ -227,57 +423,92 @@ private[execution] object WideGroupSpill:
     val n = (math.max(conf.spillBudgetBytes, 1L) / perRow).toInt
     math.max(n, 1)
 
+  private def splitCount(rows: Int, estimated: Long, conf: ScarletConf): Int =
+    val room = math.max(1, conf.spillMaxFiles - 1)
+    val cap = math.min(math.max(rows, 1), room)
+    val quotient = math.max(
+      0L,
+      (estimated + math.max(conf.spillBudgetBytes, 1L) - 1L) / math.max(conf.spillBudgetBytes, 1L),
+    )
+    val splits = if quotient > Int.MaxValue.toLong then Int.MaxValue else quotient.toInt
+    val wanted = if rows >= 2 then math.max(2, splits) else 1
+    if wanted > cap then
+      logger.warn(s"group spill splitCount capped at $cap files (wanted $wanted)")
+    math.min(wanted, cap)
+
   private def mergable(measures: Vector[Measure]): Boolean =
     measures.forall {
       case Measure.Sum(_) | Measure.Min(_) | Measure.Max(_) | Measure.Present(_) => true
       case Measure.Distinct(_) => false
     }
 
-  private def mergeGlobal(
-      partials: Vector[(Long, WideRow)],
+  private def mergePartials(
+      left: Vector[(Long, WideRow)],
+      right: Vector[(Long, WideRow)],
       op: WideColumnGroupOp,
       fields: Vector[ColumnField],
   ): Vector[(Long, WideRow)] =
-    partials.headOption match
-      case None => WideGroupStages.foldNumbered(op, Array.empty[(Long, WideRow)], fields)
-      case Some(first) =>
-        val out = GroupShape.output(fields, op.keys, op.measures).getOrElse {
-          throw new IllegalStateException("global group spill has no output schema")
-        }
-        val merged = partials.drop(1).foldLeft(first) { case ((at, left), (other, right)) =>
-          (math.min(at, other), combine(left, right, out))
-        }
-        Vector(merged)
-
-  private def stem(name: String): String =
-    val letters = name.takeWhile(ch => ch >= 'a' && ch <= 'z')
-    if letters.nonEmpty then letters else name
+    if left.isEmpty then right
+    else if right.isEmpty then left
+    else
+      val out = GroupShape.output(fields, op.keys, op.measures).getOrElse {
+        throw new IllegalStateException("group spill has no output schema")
+      }
+      val acc = scala.collection.mutable.LinkedHashMap.empty[Vector[Cell], (Long, WideRow)]
+      def put(at: Long, row: WideRow): Unit =
+        val key = row.cells.take(op.keys.length)
+        acc.get(key) match
+          case None => acc.update(key, (at, row))
+          case Some((seen, existing)) =>
+            acc.update(key, (math.min(seen, at), combine(existing, row, out, op)))
+      left.foreach { case (at, row) => put(at, row) }
+      right.foreach { case (at, row) => put(at, row) }
+      acc.values.toVector.sortBy(_._1)
 
   private def combine(
       left: WideRow,
       right: WideRow,
       out: Vector[ColumnField],
+      op: WideColumnGroupOp,
   ): WideRow =
-    val cells = out.zipWithIndex.map { (field, ordinal) =>
+    val cells = out.zipWithIndex.map { (_, ordinal) =>
       val a = left.cells.lift(ordinal).getOrElse(Cell.Null)
       val b = right.cells.lift(ordinal).getOrElse(Cell.Null)
-      stem(field.name) match
-        case "count" | "sum" | "present" | "distinct" => add(a, b)
-        case "min" => least(a, b)
-        case "max" => most(a, b)
-        case other =>
-          throw new IllegalStateException(s"cannot merge global column $other")
+      if ordinal < op.keys.length then a
+      else
+        val slot = ordinal - op.keys.length
+        if slot == 0 then add(a, b)
+        else
+          val index = slot - 1
+          if index < 0 || index >= op.measures.length then
+            throw new IllegalStateException(s"measure ordinal $ordinal is not in the group output")
+          op.measures(index) match
+            case Measure.Sum(_) | Measure.Present(_) => add(a, b)
+            case Measure.Min(_) => least(a, b)
+            case Measure.Max(_) => most(a, b)
+            case Measure.Distinct(_) =>
+              throw new IllegalStateException("cannot merge Distinct partials")
     }
     WideRow(out, cells)
 
   private def add(left: Cell, right: Cell): Cell = (left, right) match
     case (Cell.Null, other) => other
     case (other, Cell.Null) => other
-    case (Cell.Int64(a), Cell.Int64(b)) => Cell.Int64(a + b)
+    case (Cell.Int64(a), Cell.Int64(b)) => Cell.Int64(Math.addExact(a, b))
     case (Cell.Float64(a), Cell.Float64(b)) => Cell.Float64(a + b)
-    case (Cell.Decimal(p, s, a), Cell.Decimal(_, _, b)) => Cell.Decimal(p, s, a + b)
+    case (Cell.Decimal(p, s, a), Cell.Decimal(_, _, b)) =>
+      val total =
+        try Math.addExact(a, b)
+        catch case _: ArithmeticException => refuseDecimal()
+      if !DecimalRules.fits(total, DecimalRules.MaxPrecision) then refuseDecimal()
+      Cell.Decimal(p, s, total)
     case other =>
       throw new IllegalStateException(s"cannot add $other")
+
+  private def refuseDecimal(): Nothing =
+    throw new IllegalArgumentException(
+      s"decimal value does not fit precision ${DecimalRules.MaxPrecision}",
+    )
 
   private def least(left: Cell, right: Cell): Cell = (left, right) match
     case (Cell.Null, other) => other
@@ -306,3 +537,7 @@ private[execution] object WideGroupSpill:
       if TextRule.compare(a, b) >= 0 then left else right
     case other =>
       throw new IllegalStateException(s"cannot take max of $other")
+
+  private def fileSize(file: SpillFile): Long =
+    val path = file.location
+    if java.nio.file.Files.exists(path) then java.nio.file.Files.size(path) else 0L

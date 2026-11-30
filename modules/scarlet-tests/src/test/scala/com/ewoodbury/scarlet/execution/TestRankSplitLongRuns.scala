@@ -395,7 +395,6 @@ class TestRankSplitLongRuns extends AnyFlatSpec with Matchers with BeforeAndAfte
 
   "bad arguments" should "be rejected before a file is written" in {
     val empty = BatchCodec.longPairs(Seq.empty[(Long, Long)])
-    val rows = Vector(BatchCodec.longPairs(Seq((1L, 1L))))
     val missing = intercept[IllegalArgumentException] {
       val _ = RankSplitLongRuns.sortAndSplit(Vector.empty, 2, 1, confAt(0L, enabled = true))
     }
@@ -410,17 +409,10 @@ class TestRankSplitLongRuns extends AnyFlatSpec with Matchers with BeforeAndAfte
     width.getMessage should include("numPartitions must be positive, got 0")
     workers.getMessage should include("parallelism must be positive, got 0")
 
-    withConf(0L, batchSize = 1, fanIn = 1) { dir =>
-      val caught = intercept[IllegalArgumentException] {
-        val _ =
-          RankSplitLongRuns.sortAndSplit(rows, partitions = 2, parallelism = 1, ScarletConf.get)
-      }
-
-      caught.getMessage should include("spillFanIn must be >= 2, got 1")
-      RankSplitLongRuns.filesWrittenForTest shouldBe 0L
-      RankSplitLongRuns.lastDirectoryForTest shouldBe ""
-      SpillStore.listForTest(dir) shouldBe Vector.empty[Path]
+    val caught = intercept[IllegalArgumentException] {
+      val _ = originalConf.copy(spillFanIn = 1)
     }
+    caught.getMessage should include("spillFanIn must be >= 2, got 1")
   }
 
   "a store that fails to open" should "not record a directory" in {

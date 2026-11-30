@@ -37,6 +37,9 @@ trait MetricsSink:
    */
   def fused(): Unit = ()
 
+  /** One published spill file of `bytes`. */
+  def spillPublished(bytes: Long): Unit = ()
+
 /** Ignores every note. This is the sink installed at startup. */
 object NoOpSink extends MetricsSink:
 
@@ -89,6 +92,17 @@ final class CountingSink extends MetricsSink:
 
   /** Source ranges folded in place, with no encoded batch. */
   def fusedCount: Long = fusedFolds.get()
+
+  private val spillFiles = new AtomicLong(0L)
+  private val spillBytes = new AtomicLong(0L)
+
+  override def spillPublished(bytes: Long): Unit =
+    val _ = spillFiles.incrementAndGet()
+    val _ = spillBytes.addAndGet(bytes)
+
+  def spillFileCount: Long = spillFiles.get()
+
+  def spillByteCount: Long = spillBytes.get()
 
 /**
  * Counts published batches, morsel visits, decoded rows, and primitive source encodes on the
@@ -154,6 +168,12 @@ object ColumnMetrics:
    * otherwise. Ints, longs, doubles, booleans, and int pairs count. A pair counts once.
    */
   def primitiveEncodeCount: Long = counting.fold(0L)(_.primitiveEncodeCount)
+
+  /** Spill files published on the installed [[CountingSink]], or zero otherwise. */
+  def spillFileCount: Long = counting.fold(0L)(_.spillFileCount)
+
+  /** Spill bytes published on the installed [[CountingSink]], or zero otherwise. */
+  def spillByteCount: Long = counting.fold(0L)(_.spillByteCount)
 
   private def counting: Option[CountingSink] = current.get() match
     case sink: CountingSink => Some(sink)

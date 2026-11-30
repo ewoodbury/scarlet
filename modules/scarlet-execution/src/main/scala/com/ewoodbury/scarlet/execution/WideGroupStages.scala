@@ -32,9 +32,9 @@ private[execution] object WideGroupStages:
    * empty global slice also emits nothing, so the driver can emit one empty-global row if every
    * slice was empty.
    */
-  def sliceStage(op: WideColumnGroupOp): Stage[Any, (Long, WideRow)] =
+  def sliceStage(op: WideColumnGroupOp, query: QueryContext): Stage[Any, (Long, WideRow)] =
     Stage.SingleOpStage { part =>
-      foldSlice(op, part)
+      foldSlice(op, part, query)
     }
 
   /**
@@ -99,8 +99,9 @@ private[execution] object WideGroupStages:
   private def foldSlice(
       op: WideColumnGroupOp,
       part: Partition[Any],
+      query: QueryContext,
   ): Partition[(Long, WideRow)] =
-    val numbered = numberedRows(part, op.fields).toArray
+    var numbered = numberedRows(part, op.fields).toArray
     numbered.sortInPlaceBy(_._1)
     if numbered.isEmpty then Partition(Vector.empty[(Long, WideRow)])
     else
@@ -108,7 +109,16 @@ private[execution] object WideGroupStages:
       val fields =
         if op.fields.nonEmpty then op.fields
         else rows.headOption.map(_.fields).getOrElse(Vector.empty[ColumnField])
-      Partition(WideGroupSpill.fold(op, numbered, fields, ScarletConf.get))
+      Partition(
+        WideGroupSpill.fold(
+          op,
+          numbered,
+          fields,
+          query.conf,
+          query.metrics,
+          () => { numbered = Array.empty[(Long, WideRow)] },
+        ),
+      )
 
   private[execution] def foldNumbered(
       op: WideColumnGroupOp,

@@ -9,7 +9,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.columnar.SpillStore
+import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, SpillStore}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.local.LocalShuffleService
@@ -18,23 +18,20 @@ import com.ewoodbury.scarlet.runtime.local.LocalShuffleService
  * Option B wide group and wide sort spill. The miss path (columnar execution off) goes through
  * the stage DAG. Spill off, or a budget the input fits in, writes nothing. Over a tiny budget,
  * with spill on, the group bucket or the sort runs are written through [[SpillStore]], the
- * checksum matches the independent oracles, and job cleanup leaves no files.
+ * checksum matches the independent oracles, and job cleanup leaves no files. File and byte counts
+ * come from [[ColumnMetrics]] on a [[CountingSink]].
  */
 class TestWideStageSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   private val originalConf = ScarletConf.get
-  private val lowHeapRows: Int = 100000
+  private val repeatedRows: Int = 100000
 
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-    WideGroupSpill.resetForTest()
-    WideOrderSpill.resetForTest()
 
   override def afterEach(): Unit =
     ScarletConf.set(originalConf)
-    WideGroupSpill.resetForTest()
-    WideOrderSpill.resetForTest()
     ()
 
   "the default config" should "leave spill off" in {
@@ -45,7 +42,7 @@ class TestWideStageSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     withConf(enabled = false, budget = 1L) { dir =>
       val planned = numbers.groupColumns(0, 1)
       checksum(planned, WideGroupRows.partitions(groupOp(planned)))
-      WideGroupSpill.filesWrittenForTest shouldBe 0L
+      ColumnMetrics.spillFileCount shouldBe 0L
       listed(dir).isEmpty shouldBe true
       storedCount shouldBe 0
     }
@@ -55,7 +52,7 @@ class TestWideStageSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     withConf(enabled = true, budget = 64L) { dir =>
       val planned = numbers.groupColumns(0, 1)
       checksum(planned, WideGroupRows.partitions(groupOp(planned)))
-      WideGroupSpill.filesWrittenForTest should be > 0L
+      ColumnMetrics.spillFileCount should be > 0L
       listed(dir).isEmpty shouldBe true
       storedCount shouldBe 0
     }
@@ -66,7 +63,7 @@ class TestWideStageSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEa
       val planned = emptySource.groupColumns(0, 1)
       val staged = ExecutionService.get.executePartitions(planned.plan)
       cellsInOrder(staged).isEmpty shouldBe true
-      WideGroupSpill.filesWrittenForTest shouldBe 0L
+      ColumnMetrics.spillFileCount shouldBe 0L
       listed(dir).isEmpty shouldBe true
     }
   }
@@ -75,7 +72,7 @@ class TestWideStageSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     withConf(enabled = true, budget = 64L) { dir =>
       val planned = numbers.groupColumns(Vector.empty, Vector(Measure.Sum(1)))
       checksum(planned, WideGroupRows.partitions(groupOp(planned)))
-      WideGroupSpill.filesWrittenForTest should be > 0L
+      ColumnMetrics.spillFileCount should be > 0L
       listed(dir).isEmpty shouldBe true
     }
   }
@@ -84,7 +81,7 @@ class TestWideStageSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     withConf(enabled = false, budget = 1L) { dir =>
       val planned = numbers.sortColumn(0, descending = false)
       checksum(planned, WideOrderRows.sort(sortOp(planned)))
-      WideOrderSpill.filesWrittenForTest shouldBe 0L
+      ColumnMetrics.spillFileCount shouldBe 0L
       listed(dir).isEmpty shouldBe true
       storedCount shouldBe 0
     }
@@ -95,7 +92,7 @@ class TestWideStageSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEa
       withConf(enabled = true, budget = 64L) { dir =>
         val planned = ties.sortColumn(0, descending = false)
         checksum(planned, WideOrderRows.sort(sortOp(planned)))
-        WideOrderSpill.filesWrittenForTest should be > 0L
+        ColumnMetrics.spillFileCount should be > 0L
         listed(dir).isEmpty shouldBe true
         storedCount shouldBe 0
       }
@@ -105,38 +102,66 @@ class TestWideStageSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     withConf(enabled = true, budget = 64L) { dir =>
       val planned = numbers.sortColumn(0, descending = true)
       checksum(planned, WideOrderRows.sort(sortOp(planned)))
-      WideOrderSpill.filesWrittenForTest should be > 0L
+      ColumnMetrics.spillFileCount should be > 0L
       listed(dir).isEmpty shouldBe true
     }
   }
 
-  "a wide group under a 128 MB heap" should "spill 100000 rows and match the oracle" in {
-    withConf(enabled = true, budget = 64L * 1024L) { dir =>
-      val planned = scale(lowHeapRows).groupColumns(0, 1)
+  "a wide group of repeated keys over morsel boundaries" should
+    "match the oracle with a 1024-row batch" in {
+      withConf(enabled = true, budget = 64L * 1024L, batchSize = 1024) { dir =>
+        val planned = repeated(repeatedRows).groupColumns(0, 1)
+        checksum(planned, WideGroupRows.partitions(groupOp(planned)))
+        ColumnMetrics.spillFileCount should be > 0L
+        ColumnMetrics.spillByteCount should be > 0L
+        listed(dir).isEmpty shouldBe true
+        storedCount shouldBe 0
+      }
+    }
+
+  "a wide group of repeated keys with nulls over morsel boundaries" should
+    "match the oracle" in {
+      withConf(enabled = true, budget = 64L * 1024L, batchSize = 1024) { dir =>
+        val planned = repeatedWithNulls(repeatedRows).groupColumns(0, 1)
+        checksum(planned, WideGroupRows.partitions(groupOp(planned)))
+        ColumnMetrics.spillFileCount should be > 0L
+        listed(dir).isEmpty shouldBe true
+      }
+    }
+
+  "a wide group of one hot key over budget" should "stream-fold and match the oracle" in {
+    withConf(enabled = true, budget = 64L) { dir =>
+      val planned = hot(20000).groupColumns(0, 1)
       checksum(planned, WideGroupRows.partitions(groupOp(planned)))
-      WideGroupSpill.filesWrittenForTest should be > 0L
-      WideGroupSpill.bytesWrittenForTest should be > 0L
-      info(
-        s"wide-group-spill rows=$lowHeapRows files=${WideGroupSpill.filesWrittenForTest} bytes=${WideGroupSpill.bytesWrittenForTest}",
-      )
+      ColumnMetrics.spillFileCount should be > 0L
       listed(dir).isEmpty shouldBe true
-      storedCount shouldBe 0
     }
   }
 
-  "a wide sort under a 128 MB heap" should "spill 100000 rows and match the oracle" in {
-    withConf(enabled = true, budget = 64L * 1024L) { dir =>
-      val planned = scale(lowHeapRows).sortColumn(0, descending = false)
-      checksum(planned, WideOrderRows.sort(sortOp(planned)))
-      WideOrderSpill.filesWrittenForTest should be > 0L
-      WideOrderSpill.bytesWrittenForTest should be > 0L
-      info(
-        s"wide-sort-spill rows=$lowHeapRows files=${WideOrderSpill.filesWrittenForTest} bytes=${WideOrderSpill.bytesWrittenForTest}",
-      )
-      listed(dir).isEmpty shouldBe true
-      storedCount shouldBe 0
+  "a wide group of one unsplittable Distinct hot key" should "refuse with a hot-key error" in {
+    withConf(enabled = true, budget = 64L) { _ =>
+      val planned = hot(20000).groupColumns(Vector(0), Vector(Measure.Distinct(1)))
+      val caught = intercept[Throwable] {
+        val _ = ExecutionService.get.executePartitions(planned.plan)
+      }
+      val refused = findHotKey(caught)
+      refused.isDefined shouldBe true
+      refused.foreach { error =>
+        error.getMessage should include("spill cannot split hot key")
+      }
     }
   }
+
+  private def findHotKey(thrown: Throwable): Option[SpillHotKeyException] =
+    def loop(current: Throwable, seen: Set[Throwable]): Option[SpillHotKeyException] =
+      if seen.contains(current) then None
+      else
+        current match
+          case hot: SpillHotKeyException => Some(hot)
+          case other =>
+            val next = Option(other.getCause)
+            next.flatMap(cause => loop(cause, seen + other))
+    loop(thrown, Set.empty)
 
   private def checksum(
       planned: DistCollection[WideRow],
@@ -165,14 +190,12 @@ class TestWideStageSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEa
       case local: LocalShuffleService => local.storedCount
       case _ => fail("expected LocalShuffleService")
 
-  private def withConf(enabled: Boolean, budget: Long)(body: Path => Unit): Unit =
+  private def withConf(enabled: Boolean, budget: Long, batchSize: Int = 1024)(body: Path => Unit): Unit =
     val dir = Files.createTempDirectory("scarlet-wide-stage-spill")
-    WideGroupSpill.resetForTest()
-    WideOrderSpill.resetForTest()
     ScarletConf.set(
       originalConf.copy(
         columnarExecution = false,
-        columnarBatchSize = 1024,
+        columnarBatchSize = batchSize,
         threadPoolSize = 2,
         defaultShufflePartitions = 4,
         spillEnabled = enabled,
@@ -183,16 +206,16 @@ class TestWideStageSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEa
         spillFanIn = 8,
       ),
     )
-    try body(dir)
+    try
+      ColumnMetrics.withSink(new CountingSink) {
+        body(dir)
+      }
     finally
       ScarletConf.set(originalConf)
-      WideGroupSpill.resetForTest()
-      WideOrderSpill.resetForTest()
       listed(dir).foreach { path =>
         val _ = Files.deleteIfExists(path)
       }
       val _ = Files.deleteIfExists(dir)
-
 
   private def listed(dir: Path): Vector[Path] =
     if !Files.exists(dir) || !Files.isDirectory(dir) then Vector.empty[Path]
@@ -225,8 +248,25 @@ class TestWideStageSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEa
       4,
     )
 
-  private def scale(rows: Int): DistCollection[WideRow] =
-    val keys = Array.tabulate(rows)(i => Integer.rotateLeft(i * 1103515245, 7))
+  private def repeated(rows: Int): DistCollection[WideRow] =
+    val keys = Array.tabulate(rows)(i => i % 97)
+    val values = Array.tabulate(rows)(i => i)
+    DistCollection.ofColumns(
+      Vector(WideInput.ints("k", keys), WideInput.ints("q", values)),
+      4,
+    )
+
+  private def repeatedWithNulls(rows: Int): DistCollection[WideRow] =
+    val keys = Array.tabulate(rows)(i => i % 97)
+    val present = Array.tabulate(rows)(i => i % 20 != 0)
+    val values = Array.tabulate(rows)(i => i)
+    DistCollection.ofColumns(
+      Vector(WideInput.nullableInts("k", keys, present), WideInput.ints("q", values)),
+      4,
+    )
+
+  private def hot(rows: Int): DistCollection[WideRow] =
+    val keys = Array.fill(rows)(7)
     val values = Array.tabulate(rows)(i => i)
     DistCollection.ofColumns(
       Vector(WideInput.ints("k", keys), WideInput.ints("q", values)),

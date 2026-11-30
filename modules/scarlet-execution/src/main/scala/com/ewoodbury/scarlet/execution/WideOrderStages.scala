@@ -16,9 +16,10 @@ private[execution] object WideOrderStages:
   def sort(
       op: WideColumnSortOp,
       inputs: Seq[Partition[_]],
-      schema: Vector[ColumnField] = Vector.empty,
+      schema: Vector[ColumnField],
+      query: QueryContext,
   ): Seq[Partition[WideRow]] =
-    WideOrderSpill.sort(op, inputs, schema, ScarletConf.get).getOrElse {
+    WideOrderSpill.sort(op, inputs, schema, query.conf, query.metrics).getOrElse {
       val gathered = gather(inputs, schema)
       if gathered.rows.isEmpty then empty(gathered.fields)
       else
@@ -51,7 +52,8 @@ private[execution] object WideOrderStages:
       plan,
       sort.source,
       query,
-      (parts, fields) => WideOrderStages.sort(WideColumnSortOp(sort.keys, fields), parts, fields),
+      (parts, fields) =>
+        WideOrderStages.sort(WideColumnSortOp(sort.keys, fields), parts, fields, query),
       staged,
     )
 
@@ -107,6 +109,15 @@ private[execution] object WideOrderStages:
       fields: Vector[ColumnField],
   ): Seq[Partition[WideRow]] =
     columnsOf(rows, fields)
+
+  private[execution] def packed(
+      rows: Iterator[WideRow],
+      fields: Vector[ColumnField],
+  ): Seq[Partition[WideRow]] =
+    if fields.nonEmpty && WidePack.unique(fields) then
+      val columns = WidePack.toColumns(rows, fields)
+      if columns.length == 0 then empty(fields) else Seq(Partition(columns))
+    else packed(rows.toVector, fields)
 
   private def empty(fields: Vector[ColumnField]): Seq[Partition[WideRow]] =
     if fields.isEmpty || !WidePack.unique(fields) then Seq(Partition(Vector.empty[WideRow]))

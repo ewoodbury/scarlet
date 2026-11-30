@@ -230,16 +230,17 @@ object HashExchange:
    * [[partitionInt32Within]]. A null key is dropped. `parts` buckets are returned, including empty
    * ones, in piece order. [[partitionAll]] is unchanged.
    */
-  private[scarlet] def partitionAllWithin(
+  def partitionAllWithin(
       batches: Vector[ColumnBatch],
       keyOrdinal: Int,
       parentWidth: Int,
       parts: Int,
       parallelism: Int,
+      carryNullKeys: Boolean = false,
   ): Vector[ColumnBatch] =
     require(batches.nonEmpty, "partitionAllWithin needs at least one batch")
     val scattered = MorselScheduler.map(batches, parallelism) { (_, batch) =>
-      partitionInt32Within(batch, keyOrdinal, parentWidth, parts)
+      partitionInt32Within(batch, keyOrdinal, parentWidth, parts, carryNullKeys)
     }
     Vector.tabulate(parts) { part =>
       ColumnBatches.concat(scattered.map(buckets => bucketAt(buckets, part)))
@@ -310,16 +311,17 @@ object HashExchange:
    * [[partitionInt64Within]]. A null key is dropped. `parts` buckets are returned, including empty
    * ones, in piece order. [[partitionAllInt64]] is unchanged.
    */
-  private[scarlet] def partitionAllInt64Within(
+  def partitionAllInt64Within(
       batches: Vector[ColumnBatch],
       keyOrdinal: Int,
       parentWidth: Int,
       parts: Int,
       parallelism: Int,
+      carryNullKeys: Boolean = false,
   ): Vector[ColumnBatch] =
     require(batches.nonEmpty, "partitionAllInt64Within needs at least one batch")
     val scattered = MorselScheduler.map(batches, parallelism) { (_, batch) =>
-      partitionInt64Within(batch, keyOrdinal, parentWidth, parts)
+      partitionInt64Within(batch, keyOrdinal, parentWidth, parts, carryNullKeys)
     }
     Vector.tabulate(parts) { part =>
       ColumnBatches.concat(scattered.map(buckets => bucketAt(buckets, part)))
@@ -442,16 +444,17 @@ object HashExchange:
    * [[partitionUtf8Within]]. A null key is dropped. `parts` buckets are returned, including empty
    * ones, in piece order. [[partitionAllUtf8]] is unchanged.
    */
-  private[scarlet] def partitionAllUtf8Within(
+  def partitionAllUtf8Within(
       batches: Vector[ColumnBatch],
       keyOrdinal: Int,
       parentWidth: Int,
       parts: Int,
       parallelism: Int,
+      carryNullKeys: Boolean = false,
   ): Vector[ColumnBatch] =
     require(batches.nonEmpty, "partitionAllUtf8Within needs at least one batch")
     val scattered = MorselScheduler.map(batches, parallelism) { (_, batch) =>
-      partitionUtf8Within(batch, keyOrdinal, parentWidth, parts)
+      partitionUtf8Within(batch, keyOrdinal, parentWidth, parts, carryNullKeys)
     }
     Vector.tabulate(parts) { part =>
       ColumnBatches.concat(scattered.map(buckets => bucketAt(buckets, part)))

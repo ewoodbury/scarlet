@@ -33,16 +33,17 @@ SPILL_SUITES := com.ewoodbury.scarlet.columnar.Test*Spill \
 	com.ewoodbury.scarlet.execution.TestRankSplitLongRuns \
 	com.ewoodbury.scarlet.execution.TestStringSortSpill \
 	com.ewoodbury.scarlet.execution.TestSelectionSort \
-	com.ewoodbury.scarlet.execution.TestWideStageSpill
+	com.ewoodbury.scarlet.execution.TestWideStageSpill \
+	com.ewoodbury.scarlet.execution.TestWideStageSpillHeap
 
 # `testOnly` exits 0 on a name it cannot find, so a renamed or dropped suite would
 # shrink the run silently. Raise this floor when a spill suite is added.
-SPILL_SUITE_FLOOR := 22
+SPILL_SUITE_FLOOR := 23
 
 .PHONY: test-spill
 test-spill: ## Run the spill suites and bench in a forked JVM with a 128 MB heap
 	@mkdir -p target; \
-	sbt -J-Xmx1g "set LocalProject(\"scarlet-tests\") / Test / fork := true" "set LocalProject(\"scarlet-tests\") / Test / javaOptions ++= Seq(\"-Xmx128m\", \"-XX:+ExitOnOutOfMemoryError\")" "scarlet-tests/testOnly $(SPILL_SUITES)" "scarlet-tests/Test/runMain com.ewoodbury.scarlet.execution.SpillBench" > target/test-spill.log 2>&1; \
+	sbt -J-Xmx1g "set LocalProject(\"scarlet-tests\") / Test / fork := true" "set LocalProject(\"scarlet-tests\") / Test / javaOptions ++= Seq(\"-Xmx128m\", \"-XX:+ExitOnOutOfMemoryError\", \"-Dscarlet.spill.heap=true\")" "scarlet-tests/testOnly $(SPILL_SUITES)" "scarlet-tests/Test/runMain com.ewoodbury.scarlet.execution.SpillBench" > target/test-spill.log 2>&1; \
 	status=$$?; cat target/test-spill.log; \
 	if [ $$status -ne 0 ]; then exit $$status; fi; \
 	if grep -q "No tests to run" target/test-spill.log; then \
