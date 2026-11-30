@@ -1,6 +1,6 @@
 # Execution paths
 
-How a query runs today, at `54b56908` (#537) on `main`. The target layout is in
+How a query runs today, at `ca687cad` (#544) on `main`. The target layout is in
 `docs/PHYSICAL-V2.md`. Typed admission, layouts, and shape strings stay inventoried
 in `docs/ARCHITECTURE.md` and `TestColumnarContract`.
 

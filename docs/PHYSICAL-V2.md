@@ -84,6 +84,14 @@ are not inspected into `Expr`.
 
 ## Staging
 
+**Option B is miss-only.** `ColumnarPlanner.tryRun` still runs default wide hits through
+`WideRun`. Default wide group and sort remain single-partition and unspilled. Every wide
+operator still gathers its output to one partition. Column-batch exchange and stage spill
+apply when `tryRun` misses (or `columnarExecution` is off). `spillEnabled` stays false by
+default. A green `make test-spill` is not default-path proof. Gathered wide group and
+hash-join stages now advertise `PartitioningInfo.unknown(1)` rather than `Hash(n)`; the
+shuffle input width stays on `ShuffleInput`.
+
 The first executable step toward this layout is Option B: put today's wide join, group,
 sort, and limit on the stage DAG as a per-partition column payload, wrapping the existing
 kernels or `WideRun`. Wide sort and limit already land as gather stages that wrap
@@ -115,9 +123,10 @@ phase removes it.
   false until a scale harness exists and the change is deliberate.
 - It does not add a `scarlet-opt` module yet. Rewrites can land later, still as a frontend
   over `Rel`.
-- It does not start decimal from scratch. Fractional literals and decimal divide already
-  exist. Remaining decimal work (grouped aggregates, `LoadKind.Scaled`, normalized
-  equality, join keys, conformance) is a later phase.
+- It does not start decimal from scratch. Fractional literals, decimal divide, and
+  grouped decimal sum and count already exist. Remaining decimal work is min, max, and
+  distinct; group keys; equality normalized by value and scale; join keys; `LoadKind.Scaled`
+  as decimal; and external conformance. `avg(decimal)` is still a float division.
 
 ## Freeze
 
