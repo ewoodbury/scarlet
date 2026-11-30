@@ -2,8 +2,6 @@ package com.ewoodbury.scarlet.execution
 
 import java.nio.file.{Files, Path}
 
-import scala.jdk.CollectionConverters.*
-
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -11,8 +9,6 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, SpillStore}
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
-import com.ewoodbury.scarlet.runtime.local.LocalShuffleService
 
 /**
  * Option B wide group and wide sort spill. The miss path (columnar execution off) goes through
@@ -21,7 +17,7 @@ import com.ewoodbury.scarlet.runtime.local.LocalShuffleService
  * checksum matches the independent oracles, and job cleanup leaves no files. File and byte counts
  * come from [[ColumnMetrics]] on a [[CountingSink]].
  */
-class TestWideStageSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestWideStageSpill extends AnyFlatSpec with Matchers with WideStageSupport with BeforeAndAfterEach:
 
   private val originalConf = ScarletConf.get
   private val repeatedRows: Int = 100000
@@ -41,7 +37,7 @@ class TestWideStageSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEa
   "a wide group with spill off" should "match the oracle and write no files" in {
     withConf(enabled = false, budget = 1L) { dir =>
       val planned = numbers.groupColumns(0, 1)
-      checksum(planned, WideGroupRows.partitions(groupOp(planned)))
+      checksum(planned, WideGroupRows.partitions(groupOp(planned)), ordered = true)
       ColumnMetrics.spillFileCount shouldBe 0L
       listed(dir).isEmpty shouldBe true
       storedCount shouldBe 0
@@ -51,7 +47,7 @@ class TestWideStageSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEa
   "a wide group over a tiny budget" should "spill, match the oracle, and release files" in {
     withConf(enabled = true, budget = 64L) { dir =>
       val planned = numbers.groupColumns(0, 1)
-      checksum(planned, WideGroupRows.partitions(groupOp(planned)))
+      checksum(planned, WideGroupRows.partitions(groupOp(planned)), ordered = true)
       ColumnMetrics.spillFileCount should be > 0L
       listed(dir).isEmpty shouldBe true
       storedCount shouldBe 0
@@ -71,7 +67,7 @@ class TestWideStageSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEa
   "a global wide group over a tiny budget" should "spill and emit one row" in {
     withConf(enabled = true, budget = 64L) { dir =>
       val planned = numbers.groupColumns(Vector.empty, Vector(Measure.Sum(1)))
-      checksum(planned, WideGroupRows.partitions(groupOp(planned)))
+      checksum(planned, WideGroupRows.partitions(groupOp(planned)), ordered = true)
       ColumnMetrics.spillFileCount should be > 0L
       listed(dir).isEmpty shouldBe true
     }
@@ -80,7 +76,7 @@ class TestWideStageSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEa
   "a wide sort with spill off" should "match the oracle and write no files" in {
     withConf(enabled = false, budget = 1L) { dir =>
       val planned = numbers.sortColumn(0, descending = false)
-      checksum(planned, WideOrderRows.sort(sortOp(planned)))
+      checksum(planned, WideOrderRows.sort(sortOp(planned)), ordered = true)
       ColumnMetrics.spillFileCount shouldBe 0L
       listed(dir).isEmpty shouldBe true
       storedCount shouldBe 0
@@ -91,7 +87,7 @@ class TestWideStageSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     "spill runs, keep stable gather order, and match the oracle" in {
       withConf(enabled = true, budget = 64L) { dir =>
         val planned = ties.sortColumn(0, descending = false)
-        checksum(planned, WideOrderRows.sort(sortOp(planned)))
+        checksum(planned, WideOrderRows.sort(sortOp(planned)), ordered = true)
         ColumnMetrics.spillFileCount should be > 0L
         listed(dir).isEmpty shouldBe true
         storedCount shouldBe 0
@@ -101,7 +97,7 @@ class TestWideStageSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEa
   "a descending wide sort with a null key" should "spill and match the oracle" in {
     withConf(enabled = true, budget = 64L) { dir =>
       val planned = numbers.sortColumn(0, descending = true)
-      checksum(planned, WideOrderRows.sort(sortOp(planned)))
+      checksum(planned, WideOrderRows.sort(sortOp(planned)), ordered = true)
       ColumnMetrics.spillFileCount should be > 0L
       listed(dir).isEmpty shouldBe true
     }
@@ -111,7 +107,7 @@ class TestWideStageSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     "match the oracle with a 1024-row batch" in {
       withConf(enabled = true, budget = 64L * 1024L, batchSize = 1024) { dir =>
         val planned = repeated(repeatedRows).groupColumns(0, 1)
-        checksum(planned, WideGroupRows.partitions(groupOp(planned)))
+        checksum(planned, WideGroupRows.partitions(groupOp(planned)), ordered = true)
         ColumnMetrics.spillFileCount should be > 0L
         ColumnMetrics.spillByteCount should be > 0L
         listed(dir).isEmpty shouldBe true
@@ -123,7 +119,7 @@ class TestWideStageSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     "match the oracle" in {
       withConf(enabled = true, budget = 64L * 1024L, batchSize = 1024) { dir =>
         val planned = repeatedWithNulls(repeatedRows).groupColumns(0, 1)
-        checksum(planned, WideGroupRows.partitions(groupOp(planned)))
+        checksum(planned, WideGroupRows.partitions(groupOp(planned)), ordered = true)
         ColumnMetrics.spillFileCount should be > 0L
         listed(dir).isEmpty shouldBe true
       }
@@ -132,7 +128,7 @@ class TestWideStageSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEa
   "a wide group of one hot key over budget" should "stream-fold and match the oracle" in {
     withConf(enabled = true, budget = 64L) { dir =>
       val planned = hot(20000).groupColumns(0, 1)
-      checksum(planned, WideGroupRows.partitions(groupOp(planned)))
+      checksum(planned, WideGroupRows.partitions(groupOp(planned)), ordered = true)
       ColumnMetrics.spillFileCount should be > 0L
       listed(dir).isEmpty shouldBe true
     }
@@ -163,33 +159,6 @@ class TestWideStageSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEa
             next.flatMap(cause => loop(cause, seen + other))
     loop(thrown, Set.empty)
 
-  private def checksum(
-      planned: DistCollection[WideRow],
-      oracleParts: Seq[Partition[WideRow]],
-  ): Unit =
-    val staged = ExecutionService.get.executePartitions(planned.plan)
-    val stagedSum = PlanParity.checksumCells(cellsInOrder(staged), ordered = true)
-    val oracleSum = PlanParity.checksumCells(cellsInOrder(oracleParts), ordered = true)
-    stagedSum shouldBe oracleSum
-
-  private def cellsInOrder(parts: Seq[Partition[WideRow]]): Seq[Vector[Cell]] =
-    parts.iterator.flatMap(_.data.iterator).map(_.cells).toSeq
-
-  private def groupOp(planned: DistCollection[WideRow]): Plan.WideGroupOp =
-    planned.plan match
-      case op: Plan.WideGroupOp => op
-      case other => fail(s"expected WideGroupOp, found $other")
-
-  private def sortOp(planned: DistCollection[WideRow]): Plan.WideSortOp =
-    planned.plan match
-      case op: Plan.WideSortOp => op
-      case other => fail(s"expected WideSortOp, found $other")
-
-  private def storedCount: Int =
-    ScarletRuntime.get.shuffle match
-      case local: LocalShuffleService => local.storedCount
-      case _ => fail("expected LocalShuffleService")
-
   private def withConf(enabled: Boolean, budget: Long, batchSize: Int = 1024)(body: Path => Unit): Unit =
     val dir = Files.createTempDirectory("scarlet-wide-stage-spill")
     ScarletConf.set(
@@ -216,13 +185,6 @@ class TestWideStageSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEa
         val _ = Files.deleteIfExists(path)
       }
       val _ = Files.deleteIfExists(dir)
-
-  private def listed(dir: Path): Vector[Path] =
-    if !Files.exists(dir) || !Files.isDirectory(dir) then Vector.empty[Path]
-    else
-      val stream = Files.list(dir)
-      try stream.iterator.asScala.toVector
-      finally stream.close()
 
   private def numbers: DistCollection[WideRow] =
     DistCollection.ofColumns(

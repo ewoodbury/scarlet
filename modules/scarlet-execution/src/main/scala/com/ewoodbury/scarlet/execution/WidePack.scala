@@ -9,7 +9,9 @@ import com.ewoodbury.scarlet.core.*
  * Duplicate names are legal on a joined row, so packed columns use `c$ordinal` and the original
  * schema is written back on the way out.
  */
-@SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.SeqApply"))
+@SuppressWarnings(
+  Array("org.wartremover.warts.Var", "org.wartremover.warts.SeqApply"),
+)
 private[execution] object WidePack:
 
   /** Pack rows if needed, run the kernel, restore names. */
@@ -93,6 +95,71 @@ private[execution] object WidePack:
   private def cellAt(row: WideRow, ordinal: Int): Cell =
     row.cells.lift(ordinal).getOrElse {
       throw new IllegalArgumentException(s"column $ordinal outside width ${row.cells.size}")
+    }
+
+  final case class Gathered(rows: Vector[WideRow], fields: Vector[ColumnField])
+
+  /** Concatenate child partitions, keeping the first non-empty schema, else `schema`. */
+  @SuppressWarnings(Array("org.wartremover.warts.Any"))
+  def gather(inputs: Seq[Partition[_]], schema: Vector[ColumnField]): Gathered =
+    val rows = Vector.newBuilder[WideRow]
+    var fields = Vector.empty[ColumnField]
+    inputs.foreach { part =>
+      val partFields = part.data match
+        case columns: WideColumns =>
+          rows ++= columns.iterator
+          columns.fields
+        case other =>
+          val taken = rowsOf(other).toVector
+          rows ++= taken
+          taken.headOption.map(_.fields).getOrElse(Vector.empty[ColumnField])
+      if fields.isEmpty then fields = partFields
+    }
+    Gathered(rows.result(), if fields.nonEmpty then fields else schema)
+
+  def columnsOf(rows: Vector[WideRow], fields: Vector[ColumnField]): Seq[Partition[WideRow]] =
+    if rows.isEmpty then empty(fields)
+    else
+      val schema =
+        if fields.nonEmpty then fields
+        else rows.headOption.map(_.fields).getOrElse(Vector.empty[ColumnField])
+      if unique(schema) then Seq(Partition(toColumns(rows, schema)))
+      else Seq(Partition(rows))
+
+  def empty(fields: Vector[ColumnField]): Seq[Partition[WideRow]] =
+    if fields.isEmpty || !unique(fields) then Seq(Partition(Vector.empty[WideRow]))
+    else Seq(Partition(toColumns(Vector.empty, fields)))
+
+  @SuppressWarnings(Array("org.wartremover.warts.Any"))
+  def rowsOf(data: Iterable[?]): Iterator[WideRow] =
+    data.iterator.flatMap {
+      case row: WideRow => Some(row)
+      case _ => None
+    }
+
+  @SuppressWarnings(Array("org.wartremover.warts.Any"))
+  def fieldsFromParts(parts: Seq[Partition[_]]): Option[Vector[ColumnField]] =
+    parts.iterator
+      .map(_.data)
+      .collectFirst {
+        case columns: WideColumns if columns.fields.nonEmpty => columns.fields
+      }
+      .orElse {
+        parts.iterator
+          .flatMap(part => part.data.iterator)
+          .collectFirst {
+            case row: WideRow if row.fields.nonEmpty => row.fields
+          }
+      }
+
+  @SuppressWarnings(Array("org.wartremover.warts.Any"))
+  def numberedGroups(part: Partition[_]): Iterator[(Long, WideRow)] =
+    part.data.iterator.map {
+      case (index: Long, row: WideRow) => (index, row)
+      case other =>
+        throw new IllegalStateException(
+          s"expected (Long, WideRow), found ${other.getClass.getName}",
+        )
     }
 
   private def pack(

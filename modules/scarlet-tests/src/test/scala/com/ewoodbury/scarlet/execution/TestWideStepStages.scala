@@ -12,7 +12,7 @@ import com.ewoodbury.scarlet.core.*
  * miss path must match the [[WideStepRows]] / [[WideProjectRows]] oracle. Hits still go through
  * [[WideRun]].
  */
-class TestWideStepStages extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestWideStepStages extends AnyFlatSpec with Matchers with WideStageSupport with BeforeAndAfterEach:
 
   private val originalConf = ScarletConf.get
 
@@ -219,24 +219,6 @@ class TestWideStepStages extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     }
     thrown.getMessage shouldBe expected.getMessage
 
-  private def cellsInOrder(parts: Seq[Partition[WideRow]]): Seq[Vector[Cell]] =
-    parts.iterator.flatMap(_.data.iterator).map(_.cells).toSeq
-
-  private def groupOp(planned: DistCollection[WideRow]): Plan.WideGroupOp =
-    planned.plan match
-      case op: Plan.WideGroupOp => op
-      case other => fail(s"expected WideGroupOp, found $other")
-
-  private def sortOp(planned: DistCollection[WideRow]): Plan.WideSortOp =
-    planned.plan match
-      case op: Plan.WideSortOp => op
-      case other => fail(s"expected WideSortOp, found $other")
-
-  private def joinOp(planned: DistCollection[WideRow]): Plan.WideJoinOp =
-    planned.plan match
-      case op: Plan.WideJoinOp => op
-      case other => fail(s"expected WideJoinOp, found $other")
-
   private def filterOp(planned: DistCollection[WideRow]): Plan.WideFilterOp =
     planned.plan match
       case op: Plan.WideFilterOp => op
@@ -256,9 +238,9 @@ class TestWideStepStages extends AnyFlatSpec with Matchers with BeforeAndAfterEa
       planned: DistCollection[WideRow],
       oracleParts: Seq[Partition[WideRow]],
   ): Unit =
-    val oracle = cellsOf(oracleParts)
+    val oracle = cellsUnordered(oracleParts)
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
-    cellsOf(ExecutionService.get.executePartitions(planned.plan)) shouldBe oracle
+    cellsUnordered(ExecutionService.get.executePartitions(planned.plan)) shouldBe oracle
     val staged = onStages(planned)
     staged.cells shouldBe oracle
     staged.partitions shouldBe 1
@@ -272,7 +254,7 @@ class TestWideStepStages extends AnyFlatSpec with Matchers with BeforeAndAfterEa
   private def onStages(planned: DistCollection[WideRow]): Staged =
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
     val parts = ExecutionService.get.executePartitions(planned.plan)
-    Staged(cellsOf(parts), parts.size, parts)
+    Staged(cellsUnordered(parts), parts.size, parts)
 
   private def fieldNames(parts: Seq[Partition[WideRow]]): Vector[String] =
     parts.headOption.flatMap { part =>
@@ -283,9 +265,6 @@ class TestWideStepStages extends AnyFlatSpec with Matchers with BeforeAndAfterEa
             row.fields.map(_.name)
           }
     }.getOrElse(Vector.empty[String])
-
-  private def cellsOf(parts: Seq[Partition[WideRow]]): List[Vector[Cell]] =
-    parts.iterator.flatMap(_.data.iterator).map(_.cells).toList.sortBy(_.toString)
 
   private def left: DistCollection[WideRow] =
     DistCollection.ofColumns(

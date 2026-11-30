@@ -93,23 +93,16 @@ private[execution] object WideJoinStages:
     ProbeTask(op, left, right.toVector, rightFields)
 
   def rightRows(part: Partition[_], fields: Vector[ColumnField]): Iterator[(Long, WideRow)] =
-    numberedRows(part, fields)
+    WideColumnExchange.numberedRows(part, fields)
 
   /** Schema of the whole right input, not of one (possibly empty) slice. */
   def schemaOf(parts: Seq[Partition[_]], known: Vector[ColumnField]): Vector[ColumnField] =
     if known.nonEmpty then known
     else
-      val fromSlices = WideColumnExchange.fieldsOf(parts)
-      val fromColumns = parts.iterator
-        .map(_.data)
-        .collectFirst {
-          case columns: WideColumns if columns.fields.nonEmpty => columns.fields
-        }
-      val fromRows = parts.iterator
-        .flatMap(part => rowsOf(part.data))
-        .map(_.fields)
-        .find(_.nonEmpty)
-      fromSlices.orElse(fromColumns).orElse(fromRows).getOrElse(Vector.empty[ColumnField])
+      WideColumnExchange
+        .fieldsOf(parts)
+        .orElse(WidePack.fieldsFromParts(parts))
+        .getOrElse(Vector.empty[ColumnField])
 
   def broadcastInputs(
       stage: StageBuilder.StageInfo,
@@ -138,7 +131,7 @@ private[execution] object WideJoinStages:
     if !joinable(op.leftFields, rightFields, op.leftKey, op.rightKey) then
       val _ = outputFields(op.leftFields, rightFields, op.leftKey, op.rightKey)
       throw new IllegalStateException("unjoinable broadcast build")
-    val gathered = gather(rightParts, rightFields)
+    val gathered = WidePack.gather(rightParts, rightFields)
     val fields = if gathered.fields.nonEmpty then gathered.fields else rightFields
     val kind = fields.lift(op.rightKey).map(_.kind).getOrElse {
       throw new IllegalArgumentException(s"right key ${op.rightKey} is outside the row")
@@ -161,12 +154,12 @@ private[execution] object WideJoinStages:
       op: WideColumnJoinOp,
       inputs: Seq[Partition[_]],
   ): Seq[Partition[WideRow]] =
-    val groups = inputs.iterator.flatMap(part => numberedGroups(part)).toArray
+    val groups = inputs.iterator.flatMap(part => WidePack.numberedGroups(part)).toArray
     groups.sortInPlaceBy(_._1)
     val fields = outputSchema(op)
-    if groups.isEmpty then empty(fields)
+    if groups.isEmpty then WidePack.empty(fields)
     else
-      columnsOf(
+      WidePack.columnsOf(
         Vector.from(groups.iterator.map(_._2)),
         if fields.nonEmpty then fields
         else groups.headOption.map(_._2.fields).getOrElse(Vector.empty[ColumnField]),
@@ -179,7 +172,7 @@ private[execution] object WideJoinStages:
       rightFields: Vector[ColumnField],
   ) extends RunnableTask[Any, (Long, WideRow)]:
     def run(): Partition[(Long, WideRow)] =
-      val numbered = numberedRows(left, op.leftFields).toArray
+      val numbered = WideColumnExchange.numberedRows(left, op.leftFields).toArray
       numbered.sortInPlaceBy(_._1)
       if numbered.isEmpty then Partition(Vector.empty[(Long, WideRow)])
       else Partition(probeSlice(op, numbered, right, rightFields))
@@ -200,8 +193,8 @@ private[execution] object WideJoinStages:
       left: Seq[Partition[_]],
       right: Seq[Partition[_]],
   ): Seq[Partition[WideRow]] =
-    val leftRows = gather(left, op.leftFields)
-    val rightRows = gather(right, op.rightFields)
+    val leftRows = WidePack.gather(left, op.leftFields)
+    val rightRows = WidePack.gather(right, op.rightFields)
     emit(op, leftRows.rows, leftRows.fields, rightRows.rows, rightRows.fields)
 
   private def probeSlice(
@@ -354,10 +347,10 @@ private[execution] object WideJoinStages:
             op.rightKey,
           )
       val intended = outputFields(leftFields, rightFields, op.leftKey, op.rightKey)
-      columnsOf(WidePack.relabel(WideBatch.decode(batch, out), intended), intended)
+      WidePack.columnsOf(WidePack.relabel(WideBatch.decode(batch, out), intended), intended)
     else
       val _ = outputFields(leftFields, rightFields, op.leftKey, op.rightKey)
-      empty(leftFields ++ rightFields)
+      WidePack.empty(leftFields ++ rightFields)
 
   private[execution] def outputFields(
       leftFields: Vector[ColumnField],
@@ -397,69 +390,16 @@ private[execution] object WideJoinStages:
       try outputFields(op.leftFields, op.rightFields, op.leftKey, op.rightKey)
       catch case _: IllegalArgumentException => Vector.empty
 
-  private final case class Gathered(rows: Vector[WideRow], fields: Vector[ColumnField])
-
-  private def gather(inputs: Seq[Partition[_]], schema: Vector[ColumnField]): Gathered =
-    val acc = inputs.foldLeft(Gathered(Vector.empty[WideRow], Vector.empty[ColumnField])) {
-      (state, part) =>
-        val (partRows, partFields) = part.data match
-          case columns: WideColumns =>
-            (columns.iterator.toVector, columns.fields)
-          case other =>
-            val taken = rowsOf(other).toVector
-            (taken, taken.headOption.map(_.fields).getOrElse(Vector.empty[ColumnField]))
-        val fields =
-          if state.fields.nonEmpty then state.fields
-          else if partFields.nonEmpty then partFields
-          else state.fields
-        Gathered(state.rows ++ partRows, fields)
-    }
-    Gathered(acc.rows, if acc.fields.nonEmpty then acc.fields else schema)
-
-  private def columnsOf(
-      rows: Vector[WideRow],
-      fields: Vector[ColumnField],
-  ): Seq[Partition[WideRow]] =
-    if rows.isEmpty then empty(fields)
-    else
-      val schema =
-        if fields.nonEmpty then fields
-        else rows.headOption.map(_.fields).getOrElse(Vector.empty[ColumnField])
-      if WidePack.unique(schema) then Seq(Partition(WidePack.toColumns(rows, schema)))
-      else Seq(Partition(rows))
-
-  private def empty(fields: Vector[ColumnField]): Seq[Partition[WideRow]] =
-    if fields.isEmpty || !WidePack.unique(fields) then Seq(Partition(Vector.empty[WideRow]))
-    else Seq(Partition(WidePack.toColumns(Vector.empty, fields)))
-
   private def numberLeft(parts: Seq[Partition[_]]): Seq[Partition[(Long, WideRow)]] =
     var at = 0L
     parts.map { part =>
-      val numbered = rowsOf(part.data).map { row =>
-        val pair = (at, row)
-        at += 1L
-        pair
-      }.toVector
+      val numbered = WidePack
+        .rowsOf(part.data)
+        .map { row =>
+          val pair = (at, row)
+          at += 1L
+          pair
+        }
+        .toVector
       Partition(numbered)
-    }
-
-  private def numberedRows(
-      part: Partition[_],
-      fields: Vector[ColumnField],
-  ): Iterator[(Long, WideRow)] =
-    WideColumnExchange.numberedRows(part, fields)
-
-  private def numberedGroups(part: Partition[_]): Iterator[(Long, WideRow)] =
-    part.data.iterator.map {
-      case (index: Long, row: WideRow) => (index, row)
-      case other =>
-        throw new IllegalStateException(
-          s"expected (Long, WideRow), found ${other.getClass.getName}",
-        )
-    }
-
-  private def rowsOf(data: Iterable[?]): Iterator[WideRow] =
-    data.iterator.flatMap {
-      case row: WideRow => Some(row)
-      case _ => None
     }

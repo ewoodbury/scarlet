@@ -15,7 +15,7 @@ import com.ewoodbury.scarlet.runtime.local.{LocalBroadcastService, LocalShuffleS
  * are not planned. The miss path must match the [[WideJoinRows]] oracle. Hits still go through
  * [[WideRun]].
  */
-class TestWideJoinStages extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestWideJoinStages extends AnyFlatSpec with Matchers with WideStageSupport with BeforeAndAfterEach:
 
   private val originalConf = ScarletConf.get
 
@@ -219,12 +219,12 @@ class TestWideJoinStages extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     val filtered = left.filterColumn(1, ColumnCompare(CompareOp.Ne, ColumnLiteral.Int32(0)))
     val planned = filtered.hashJoinColumns(right, 0, 0)
     ColumnarPlanner.lower(filtered.plan).isDefined shouldBe true
-    val oracle = cellsOf(innerOracle(planned))
+    val oracle = cellsUnordered(innerOracle(planned))
     val sink = new CountingSink
     val parts = ColumnMetrics.withSink(sink) {
       ExecutionService.get.executePartitions(planned.plan)
     }
-    cellsOf(parts) shouldBe oracle
+    cellsUnordered(parts) shouldBe oracle
     parts.size shouldBe 1
     sink.batchCount should be > 0L
   }
@@ -248,18 +248,6 @@ class TestWideJoinStages extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     (broadcastWrites - beforeBroadcast) shouldBe 1
   }
 
-  private def joinOp(planned: DistCollection[WideRow]): Plan.WideJoinOp =
-    planned.plan match
-      case op: Plan.WideJoinOp => op
-      case other =>
-        fail(s"expected WideJoinOp, found ${other.getClass.getName}")
-
-  private def leftOp(planned: DistCollection[WideRow]): Plan.WideLeftJoinOp =
-    planned.plan match
-      case op: Plan.WideLeftJoinOp => op
-      case other =>
-        fail(s"expected WideLeftJoinOp, found ${other.getClass.getName}")
-
   private def innerOracle(planned: DistCollection[WideRow]): Seq[Partition[WideRow]] =
     WideJoinRows.partitions(joinOp(planned))
 
@@ -270,9 +258,9 @@ class TestWideJoinStages extends AnyFlatSpec with Matchers with BeforeAndAfterEa
       planned: DistCollection[WideRow],
       oracleParts: Seq[Partition[WideRow]],
   ): Unit =
-    val oracle = cellsOf(oracleParts)
+    val oracle = cellsUnordered(oracleParts)
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
-    cellsOf(ExecutionService.get.executePartitions(planned.plan)) shouldBe oracle
+    cellsUnordered(ExecutionService.get.executePartitions(planned.plan)) shouldBe oracle
     val staged = onStages(planned)
     staged.cells shouldBe oracle
     staged.partitions shouldBe 1
@@ -284,7 +272,7 @@ class TestWideJoinStages extends AnyFlatSpec with Matchers with BeforeAndAfterEa
   ): List[Vector[Cell]] =
     val oracle = cellsInOrder(oracleParts)
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
-    cellsOf(ExecutionService.get.executePartitions(planned.plan)) shouldBe cellsOf(oracleParts)
+    cellsUnordered(ExecutionService.get.executePartitions(planned.plan)) shouldBe cellsUnordered(oracleParts)
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
     val staged = ExecutionService.get.executePartitions(planned.plan)
     cellsInOrder(staged) shouldBe oracle
@@ -295,14 +283,14 @@ class TestWideJoinStages extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
     val parts = ExecutionService.get.executePartitions(planned.plan)
     parts.size shouldBe 1
-    cellsOf(parts) shouldBe List.empty[Vector[Cell]]
+    cellsUnordered(parts) shouldBe List.empty[Vector[Cell]]
 
   private final case class Staged(cells: List[Vector[Cell]], partitions: Int)
 
   private def onStages(planned: DistCollection[WideRow]): Staged =
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
     val parts = ExecutionService.get.executePartitions(planned.plan)
-    Staged(cellsOf(parts), parts.size)
+    Staged(cellsUnordered(parts), parts.size)
 
   private def fieldNames(parts: Seq[Partition[WideRow]]): Vector[String] =
     parts.headOption.flatMap { part =>
@@ -314,16 +302,6 @@ class TestWideJoinStages extends AnyFlatSpec with Matchers with BeforeAndAfterEa
           }
     }.getOrElse(Vector.empty[String])
 
-  private def cellsOf(parts: Seq[Partition[WideRow]]): List[Vector[Cell]] =
-    parts.iterator.flatMap(_.data.iterator).map(_.cells).toList.sortBy(_.toString)
-
-  private def cellsInOrder(parts: Seq[Partition[WideRow]]): List[Vector[Cell]] =
-    parts.iterator.flatMap(_.data.iterator).map(_.cells).toList
-
-  private def storedCount: Int =
-    ScarletRuntime.get.shuffle match
-      case local: LocalShuffleService => local.storedCount
-      case _ => 0
 
   private def shuffleWrites: Int =
     ScarletRuntime.get.shuffle match

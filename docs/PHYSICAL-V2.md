@@ -104,10 +104,7 @@ by job cleanup). When `spillEnabled` is on and a post-exchange group bucket or a
 `executionV2` (or a planner mode on `QueryContext`) stays off until a parity harness
 compares checksums, partition counts, and evidence that the columnar path actually ran.
 The default flips per frontend, not the whole engine. The legacy path stays for one green
-CI cycle, then is deleted.
-
-`Wide*Rows` already live under test sources as oracles and are not reachable from
-`DefaultExecutionService`. `WideRun` still serves the columnar hit path until a later
+CI cycle, then is deleted. `WideRun` still serves the columnar hit path until a later
 phase removes it.
 
 ## What this target does not do

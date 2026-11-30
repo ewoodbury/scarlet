@@ -8,13 +8,12 @@ import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.ColumnBatch
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
-import com.ewoodbury.scarlet.runtime.local.LocalShuffleService
 
 /**
  * The Option B group and join shuffle writes column batches, not `(key, (index, row))` tuples,
  * through the job-scoped [[com.ewoodbury.scarlet.runtime.api.ShuffleService]].
  */
-class TestWideColumnExchange extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestWideColumnExchange extends AnyFlatSpec with Matchers with WideStageSupport with BeforeAndAfterEach:
 
   private val originalConf = ScarletConf.get
 
@@ -63,11 +62,13 @@ class TestWideColumnExchange extends AnyFlatSpec with Matchers with BeforeAndAft
   "a group miss after a column exchange" should "match the oracle checksum" in {
     val planned = source.groupColumns(0, 1)
     checksum(planned, WideGroupRows.partitions(groupOp(planned)))
+    storedCount shouldBe 0
   }
 
   "a join miss after a column exchange" should "match the oracle checksum" in {
     val planned = source.hashJoinColumns(right, 0, 0)
     checksum(planned, WideJoinRows.partitions(joinOp(planned)))
+    storedCount shouldBe 0
   }
 
   "a group of a plain-row source with no planning-time schema" should
@@ -76,6 +77,7 @@ class TestWideColumnExchange extends AnyFlatSpec with Matchers with BeforeAndAft
       StageBuilderWide.stageable(planned.plan) shouldBe true
       WideFields.known(plain(sourceRows).plan).isDefined shouldBe false
       checksum(planned, WideGroupRows.partitions(groupOp(planned)))
+      storedCount shouldBe 0
     }
 
   "a join of plain-row sources with no planning-time schema" should
@@ -84,6 +86,7 @@ class TestWideColumnExchange extends AnyFlatSpec with Matchers with BeforeAndAft
       StageBuilderWide.stageable(planned.plan) shouldBe true
       WideFields.known(plain(sourceRows).plan).isDefined shouldBe false
       checksum(planned, WideJoinRows.partitions(joinOp(planned)))
+      storedCount shouldBe 0
     }
 
   "an empty plain-row group with no planning-time schema" should "return an empty result" in {
@@ -114,35 +117,8 @@ class TestWideColumnExchange extends AnyFlatSpec with Matchers with BeforeAndAft
     "match the oracle across four partitions with negative and repeated keys" in {
       val planned = decimalLeft.hashJoinColumns(decimalRight, 0, 0)
       checksum(planned, WideJoinRows.partitions(joinOp(planned)))
+      storedCount shouldBe 0
     }
-
-  private def checksum(
-      planned: DistCollection[WideRow],
-      oracleParts: Seq[Partition[WideRow]],
-  ): Unit =
-    val staged = ExecutionService.get.executePartitions(planned.plan)
-    val stagedSum = PlanParity.checksumCells(cellsInOrder(staged), ordered = false)
-    val oracleSum = PlanParity.checksumCells(cellsInOrder(oracleParts), ordered = false)
-    stagedSum shouldBe oracleSum
-    storedCount shouldBe 0
-
-  private def cellsInOrder(parts: Seq[Partition[WideRow]]): Seq[Vector[Cell]] =
-    parts.iterator.flatMap(_.data.iterator).map(_.cells).toSeq
-
-  private def groupOp(planned: DistCollection[WideRow]): Plan.WideGroupOp =
-    planned.plan match
-      case op: Plan.WideGroupOp => op
-      case other => fail(s"expected WideGroupOp, found $other")
-
-  private def joinOp(planned: DistCollection[WideRow]): Plan.WideJoinOp =
-    planned.plan match
-      case op: Plan.WideJoinOp => op
-      case other => fail(s"expected WideJoinOp, found $other")
-
-  private def storedCount: Int =
-    ScarletRuntime.get.shuffle match
-      case local: LocalShuffleService => local.storedCount
-      case _ => fail("expected LocalShuffleService")
 
   private def plain(rows: Vector[WideRow], parts: Int = 4): DistCollection[WideRow] =
     val n = math.max(parts, 1)

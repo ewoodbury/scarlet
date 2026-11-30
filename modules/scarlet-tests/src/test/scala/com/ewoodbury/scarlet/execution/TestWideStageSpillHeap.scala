@@ -2,8 +2,6 @@ package com.ewoodbury.scarlet.execution
 
 import java.nio.file.{Files, Path}
 
-import scala.jdk.CollectionConverters.*
-
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -11,8 +9,6 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, SpillStore}
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
-import com.ewoodbury.scarlet.runtime.local.LocalShuffleService
 
 /**
  * Bounded-heap proof for Option B wide group and wide sort spill. Gated to `make test-spill`
@@ -21,7 +17,7 @@ import com.ewoodbury.scarlet.runtime.local.LocalShuffleService
  * not included: in the same forked JVM an OOM would abort the whole recipe
  * (`-XX:+ExitOnOutOfMemoryError`) and is not reliable in CI.
  */
-class TestWideStageSpillHeap extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestWideStageSpillHeap extends AnyFlatSpec with Matchers with WideStageSupport with BeforeAndAfterEach:
 
   private val originalConf = ScarletConf.get
   private val groupRows: Int = 120000
@@ -41,7 +37,7 @@ class TestWideStageSpillHeap extends AnyFlatSpec with Matchers with BeforeAndAft
       onlyOnSpillHeap()
       withConf(enabled = true, budget = 2L * 1024L * 1024L, shufflePartitions = 1) { dir =>
         val planned = groupSource(groupRows).groupColumns(0, 1)
-        checksum(planned, WideGroupRows.partitions(groupOp(planned)))
+        checksum(planned, WideGroupRows.partitions(groupOp(planned)), ordered = true)
         ColumnMetrics.spillFileCount should be > 0L
         ColumnMetrics.spillByteCount should be > 0L
         info(
@@ -56,7 +52,7 @@ class TestWideStageSpillHeap extends AnyFlatSpec with Matchers with BeforeAndAft
     onlyOnSpillHeap()
     withConf(enabled = true, budget = 256L * 1024L, shufflePartitions = 4) { dir =>
       val planned = sortSource(sortRows).sortColumn(0, descending = false)
-      checksum(planned, WideOrderRows.sort(sortOp(planned)))
+      checksum(planned, WideOrderRows.sort(sortOp(planned)), ordered = true)
       ColumnMetrics.spillFileCount should be > 0L
       ColumnMetrics.spillByteCount should be > 0L
       info(
@@ -70,33 +66,6 @@ class TestWideStageSpillHeap extends AnyFlatSpec with Matchers with BeforeAndAft
   private def onlyOnSpillHeap(): Unit =
     if !sys.props.get("scarlet.spill.heap").contains("true") then
       cancel("gated to make test-spill")
-
-  private def checksum(
-      planned: DistCollection[WideRow],
-      oracleParts: Seq[Partition[WideRow]],
-  ): Unit =
-    val staged = ExecutionService.get.executePartitions(planned.plan)
-    val stagedSum = PlanParity.checksumCells(cellsInOrder(staged), ordered = true)
-    val oracleSum = PlanParity.checksumCells(cellsInOrder(oracleParts), ordered = true)
-    stagedSum shouldBe oracleSum
-
-  private def cellsInOrder(parts: Seq[Partition[WideRow]]): Seq[Vector[Cell]] =
-    parts.iterator.flatMap(_.data.iterator).map(_.cells).toSeq
-
-  private def groupOp(planned: DistCollection[WideRow]): Plan.WideGroupOp =
-    planned.plan match
-      case op: Plan.WideGroupOp => op
-      case other => fail(s"expected WideGroupOp, found $other")
-
-  private def sortOp(planned: DistCollection[WideRow]): Plan.WideSortOp =
-    planned.plan match
-      case op: Plan.WideSortOp => op
-      case other => fail(s"expected WideSortOp, found $other")
-
-  private def storedCount: Int =
-    ScarletRuntime.get.shuffle match
-      case local: LocalShuffleService => local.storedCount
-      case _ => fail("expected LocalShuffleService")
 
   private def withConf(enabled: Boolean, budget: Long, shufflePartitions: Int)(body: Path => Unit): Unit =
     val dir = Files.createTempDirectory("scarlet-wide-stage-spill-heap")
@@ -124,13 +93,6 @@ class TestWideStageSpillHeap extends AnyFlatSpec with Matchers with BeforeAndAft
         val _ = Files.deleteIfExists(path)
       }
       val _ = Files.deleteIfExists(dir)
-
-  private def listed(dir: Path): Vector[Path] =
-    if !Files.exists(dir) || !Files.isDirectory(dir) then Vector.empty[Path]
-    else
-      val stream = Files.list(dir)
-      try stream.iterator.asScala.toVector
-      finally stream.close()
 
   private def groupSource(rows: Int): DistCollection[WideRow] =
     val keys = Array.tabulate(rows)(i => i % 97)

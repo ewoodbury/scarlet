@@ -13,7 +13,7 @@ import com.ewoodbury.scarlet.core.*
  * key the kernel does not cover) goes through [[DAGScheduler]] and must match the
  * [[WideOrderRows]] oracle. Hits still go through [[WideRun]].
  */
-class TestWideOrderStages extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestWideOrderStages extends AnyFlatSpec with Matchers with WideStageSupport with BeforeAndAfterEach:
 
   private val originalConf = ScarletConf.get
 
@@ -72,7 +72,7 @@ class TestWideOrderStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
 
   "a wide sort miss" should "gather to one partition, stay on the kernel, and match the oracle" in {
     val planned = numbers.sortColumn(0, descending = false)
-    val oracle = cellsOf(WideOrderRows.sort(sortOp(planned)))
+    val oracle = cellsInOrder(WideOrderRows.sort(sortOp(planned)))
     val sink = new CountingSink
     val staged = ColumnMetrics.withSink(sink) {
       onStages(planned)
@@ -84,7 +84,7 @@ class TestWideOrderStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
 
   "a wide limit miss" should "gather to one partition, stay on the kernel, and match the oracle" in {
     val planned = numbers.sortColumn(0, descending = false).limitColumns(2, 1)
-    val oracle = cellsOf(WideOrderRows.limit(limitOp(planned)))
+    val oracle = cellsInOrder(WideOrderRows.limit(limitOp(planned)))
     val sink = new CountingSink
     val staged = ColumnMetrics.withSink(sink) {
       onStages(planned)
@@ -99,7 +99,7 @@ class TestWideOrderStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
     val parts = ExecutionService.get.executePartitions(planned.plan)
     parts.size shouldBe 1
-    cellsOf(parts) shouldBe List.empty[Vector[Cell]]
+    cellsInOrder(parts) shouldBe List.empty[Vector[Cell]]
     parts.headOption match
       case Some(part) =>
         part.data match
@@ -122,7 +122,7 @@ class TestWideOrderStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
       2,
     )
     val plan = Plan.WideSortOp(source.plan, Vector((0, false), (1, false), (2, true)))
-    val oracle = cellsOf(WideOrderRows.sort(plan))
+    val oracle = cellsInOrder(WideOrderRows.sort(plan))
     val staged = onStages(DistCollection(plan))
     staged.cells shouldBe oracle
     staged.partitions shouldBe 1
@@ -179,19 +179,19 @@ class TestWideOrderStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
     val planned = DistCollection(Plan.WideSortOp(filtered.plan, Vector((1, false))))
     ColumnarPlanner.lower(planned.plan).isDefined shouldBe false
     ColumnarPlanner.lower(filtered.plan).isDefined shouldBe true
-    val oracle = cellsOf(WideOrderRows.sort(sortOp(planned)))
+    val oracle = cellsInOrder(WideOrderRows.sort(sortOp(planned)))
     val sink = new CountingSink
     val parts = ColumnMetrics.withSink(sink) {
       ExecutionService.get.executePartitions(planned.plan)
     }
-    cellsOf(parts) shouldBe oracle
+    cellsInOrder(parts) shouldBe oracle
     parts.size shouldBe 1
     sink.batchCount should be > 0L
   }
 
   "LIMIT 0" should "return one empty partition and match the oracle" in {
     val planned = numbers.sortColumn(0, descending = false).limitColumns(0)
-    val oracle = cellsOf(WideOrderRows.limit(limitOp(planned)))
+    val oracle = cellsInOrder(WideOrderRows.limit(limitOp(planned)))
     val staged = onStages(planned)
     staged.cells shouldBe oracle
     staged.cells shouldBe List.empty[Vector[Cell]]
@@ -200,7 +200,7 @@ class TestWideOrderStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
 
   "an OFFSET past the end" should "return one empty partition and match the oracle" in {
     val planned = numbers.sortColumn(0, descending = false).limitColumns(2, 8)
-    val oracle = cellsOf(WideOrderRows.limit(limitOp(planned)))
+    val oracle = cellsInOrder(WideOrderRows.limit(limitOp(planned)))
     val staged = onStages(planned)
     staged.cells shouldBe oracle
     staged.cells shouldBe List.empty[Vector[Cell]]
@@ -209,7 +209,7 @@ class TestWideOrderStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
 
   "an OFFSET with an unbounded limit" should "keep the tail and match the oracle" in {
     val planned = numbers.sortColumn(0, descending = false).limitColumns(Int.MaxValue, 1)
-    val oracle = cellsOf(WideOrderRows.limit(limitOp(planned)))
+    val oracle = cellsInOrder(WideOrderRows.limit(limitOp(planned)))
     val staged = onStages(planned)
     staged.cells shouldBe oracle
     staged.cells.size shouldBe 3
@@ -225,12 +225,6 @@ class TestWideOrderStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
     bothPaths(planned)
   }
 
-  private def sortOp(planned: DistCollection[WideRow]): Plan.WideSortOp =
-    planned.plan match
-      case op: Plan.WideSortOp => op
-      case other =>
-        fail(s"expected WideSortOp, found ${other.getClass.getName}")
-
   private def limitOp(planned: DistCollection[WideRow]): Plan.WideLimitOp =
     planned.plan match
       case op: Plan.WideLimitOp => op
@@ -242,15 +236,13 @@ class TestWideOrderStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
   private def onStages(planned: DistCollection[WideRow]): Staged =
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
     val parts = ExecutionService.get.executePartitions(planned.plan)
-    Staged(cellsOf(parts), parts.size)
+    Staged(cellsInOrder(parts), parts.size)
 
-  private def cellsOf(parts: Seq[Partition[WideRow]]): List[Vector[Cell]] =
-    parts.iterator.flatMap(_.data.iterator).map(_.cells).toList
 
   private def bothPaths(planned: DistCollection[WideRow]): List[Vector[Cell]] =
-    val oracle = cellsOf(WideOrderRows.sort(sortOp(planned)))
+    val oracle = cellsInOrder(WideOrderRows.sort(sortOp(planned)))
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
-    val columnar = cellsOf(ExecutionService.get.executePartitions(planned.plan))
+    val columnar = cellsInOrder(ExecutionService.get.executePartitions(planned.plan))
     columnar shouldBe oracle
     val staged = onStages(planned)
     staged.cells shouldBe oracle

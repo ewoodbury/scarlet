@@ -11,7 +11,7 @@ import com.ewoodbury.scarlet.core.*
  * A wide group, sort, or join above a typed row op is not stageable. The miss path must still
  * run the child as rows in the same job and match the test oracles with columnar execution off.
  */
-class TestWideRowChildStages extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestWideRowChildStages extends AnyFlatSpec with Matchers with WideStageSupport with BeforeAndAfterEach:
 
   private val originalConf = ScarletConf.get
 
@@ -73,19 +73,6 @@ class TestWideRowChildStages extends AnyFlatSpec with Matchers with BeforeAndAft
     checksum(sorted, WideOrderRows.sort(sortOp(sorted)), ordered = true)
     checksum(hashed, WideJoinRows.partitions(joinOp(hashed)))
 
-  private def checksum(
-      planned: DistCollection[WideRow],
-      oracleParts: Seq[Partition[WideRow]],
-      ordered: Boolean = false,
-  ): Unit =
-    val staged = ExecutionService.get.executePartitions(planned.plan)
-    val stagedSum = PlanParity.checksumCells(cellsInOrder(staged), ordered)
-    val oracleSum = PlanParity.checksumCells(cellsInOrder(oracleParts), ordered)
-    stagedSum shouldBe oracleSum
-
-  private def cellsInOrder(parts: Seq[Partition[WideRow]]): Seq[Vector[Cell]] =
-    parts.iterator.flatMap(_.data.iterator).map(_.cells).toSeq
-
   private def keepNonZero(row: WideRow, ordinal: Int): Boolean =
     row.cells.lift(ordinal) match
       case Some(Cell.Int32(value)) => value != 0
@@ -93,21 +80,6 @@ class TestWideRowChildStages extends AnyFlatSpec with Matchers with BeforeAndAft
       case Some(Cell.Null) => false
       case Some(_) => true
       case None => false
-
-  private def groupOp(planned: DistCollection[WideRow]): Plan.WideGroupOp =
-    planned.plan match
-      case op: Plan.WideGroupOp => op
-      case other => fail(s"expected WideGroupOp, found $other")
-
-  private def sortOp(planned: DistCollection[WideRow]): Plan.WideSortOp =
-    planned.plan match
-      case op: Plan.WideSortOp => op
-      case other => fail(s"expected WideSortOp, found $other")
-
-  private def joinOp(planned: DistCollection[WideRow]): Plan.WideJoinOp =
-    planned.plan match
-      case op: Plan.WideJoinOp => op
-      case other => fail(s"expected WideJoinOp, found $other")
 
   private def joined: DistCollection[WideRow] =
     left.hashJoinColumns(right, 0, 0)

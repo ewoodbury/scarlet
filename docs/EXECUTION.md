@@ -1,8 +1,8 @@
 # Execution paths
 
-How a query runs today, at `b8f702ac` (#523) and later `main` until a fold PR lands. The
-target layout is in `docs/PHYSICAL-V2.md`. Typed admission, layouts, and shape strings
-stay inventoried in `docs/ARCHITECTURE.md` and `TestColumnarContract`.
+How a query runs today, at `54b56908` (#537) on `main`. The target layout is in
+`docs/PHYSICAL-V2.md`. Typed admission, layouts, and shape strings stay inventoried
+in `docs/ARCHITECTURE.md` and `TestColumnarContract`.
 
 The engine is synchronous. Cats Effect is not a dependency and is not on the execution
 path.
@@ -17,8 +17,8 @@ DefaultExecutionService
         |
         +-- ColumnarPlanner.tryRun
         |     typed plans  -> ColumnarInterpreter (pair / element kernels)
-        |     wide plans   -> WideRun (column batches; join/group/sort/limit
-        |                      often gather to one partition)
+        |     wide plans   -> WideRun (column batches; join/group hash then
+        |                      merge to one partition; sort/limit gather)
         |
         +-- wide special cases when tryRun misses
         |     Option B stages (Wide*Stages / DAGScheduler)

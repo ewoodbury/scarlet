@@ -104,7 +104,7 @@ private[execution] object WideColumnExchange:
   ): (ColumnBatch, Long) =
     val packed = part.data match
       case columns: WideColumns if usable(columns, fields) => columns
-      case other => WidePack.columns(rowsOf(other).toVector, fields)
+      case other => WidePack.columns(WidePack.rowsOf(other).toVector, fields)
     val batch = appendIndex(WideBatch.encode(packed), start, packed.length)
     (batch, start + packed.length.toLong)
 
@@ -209,13 +209,7 @@ private[execution] object WideColumnExchange:
           case columns: WideColumns if columns.fields.nonEmpty => columns.fields
         }
       val fromRows = inputs.iterator
-        .flatMap(part => rowsOf(part.data))
+        .flatMap(part => WidePack.rowsOf(part.data))
         .map(_.fields)
         .find(_.nonEmpty)
       fromColumns.orElse(fromRows)
-
-  private def rowsOf(data: Iterable[?]): Iterator[WideRow] =
-    data.iterator.flatMap {
-      case row: WideRow => Some(row)
-      case _ => None
-    }
