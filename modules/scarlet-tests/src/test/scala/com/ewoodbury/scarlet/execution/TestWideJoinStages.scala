@@ -219,12 +219,12 @@ class TestWideJoinStages extends AnyFlatSpec with Matchers with WideStageSupport
     val filtered = left.filterColumn(1, ColumnCompare(CompareOp.Ne, ColumnLiteral.Int32(0)))
     val planned = filtered.hashJoinColumns(right, 0, 0)
     ColumnarPlanner.lower(filtered.plan).isDefined shouldBe true
-    val oracle = cellsOf(innerOracle(planned))
+    val oracle = cellsUnordered(innerOracle(planned))
     val sink = new CountingSink
     val parts = ColumnMetrics.withSink(sink) {
       ExecutionService.get.executePartitions(planned.plan)
     }
-    cellsOf(parts) shouldBe oracle
+    cellsUnordered(parts) shouldBe oracle
     parts.size shouldBe 1
     sink.batchCount should be > 0L
   }
@@ -258,9 +258,9 @@ class TestWideJoinStages extends AnyFlatSpec with Matchers with WideStageSupport
       planned: DistCollection[WideRow],
       oracleParts: Seq[Partition[WideRow]],
   ): Unit =
-    val oracle = cellsOf(oracleParts)
+    val oracle = cellsUnordered(oracleParts)
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
-    cellsOf(ExecutionService.get.executePartitions(planned.plan)) shouldBe oracle
+    cellsUnordered(ExecutionService.get.executePartitions(planned.plan)) shouldBe oracle
     val staged = onStages(planned)
     staged.cells shouldBe oracle
     staged.partitions shouldBe 1
@@ -272,7 +272,7 @@ class TestWideJoinStages extends AnyFlatSpec with Matchers with WideStageSupport
   ): List[Vector[Cell]] =
     val oracle = cellsInOrder(oracleParts)
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
-    cellsOf(ExecutionService.get.executePartitions(planned.plan)) shouldBe cellsOf(oracleParts)
+    cellsUnordered(ExecutionService.get.executePartitions(planned.plan)) shouldBe cellsUnordered(oracleParts)
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
     val staged = ExecutionService.get.executePartitions(planned.plan)
     cellsInOrder(staged) shouldBe oracle
@@ -283,14 +283,14 @@ class TestWideJoinStages extends AnyFlatSpec with Matchers with WideStageSupport
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
     val parts = ExecutionService.get.executePartitions(planned.plan)
     parts.size shouldBe 1
-    cellsOf(parts) shouldBe List.empty[Vector[Cell]]
+    cellsUnordered(parts) shouldBe List.empty[Vector[Cell]]
 
   private final case class Staged(cells: List[Vector[Cell]], partitions: Int)
 
   private def onStages(planned: DistCollection[WideRow]): Staged =
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
     val parts = ExecutionService.get.executePartitions(planned.plan)
-    Staged(cellsOf(parts), parts.size)
+    Staged(cellsUnordered(parts), parts.size)
 
   private def fieldNames(parts: Seq[Partition[WideRow]]): Vector[String] =
     parts.headOption.flatMap { part =>

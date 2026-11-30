@@ -238,9 +238,9 @@ class TestWideStepStages extends AnyFlatSpec with Matchers with WideStageSupport
       planned: DistCollection[WideRow],
       oracleParts: Seq[Partition[WideRow]],
   ): Unit =
-    val oracle = cellsOf(oracleParts)
+    val oracle = cellsUnordered(oracleParts)
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
-    cellsOf(ExecutionService.get.executePartitions(planned.plan)) shouldBe oracle
+    cellsUnordered(ExecutionService.get.executePartitions(planned.plan)) shouldBe oracle
     val staged = onStages(planned)
     staged.cells shouldBe oracle
     staged.partitions shouldBe 1
@@ -254,7 +254,7 @@ class TestWideStepStages extends AnyFlatSpec with Matchers with WideStageSupport
   private def onStages(planned: DistCollection[WideRow]): Staged =
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
     val parts = ExecutionService.get.executePartitions(planned.plan)
-    Staged(cellsOf(parts), parts.size, parts)
+    Staged(cellsUnordered(parts), parts.size, parts)
 
   private def fieldNames(parts: Seq[Partition[WideRow]]): Vector[String] =
     parts.headOption.flatMap { part =>

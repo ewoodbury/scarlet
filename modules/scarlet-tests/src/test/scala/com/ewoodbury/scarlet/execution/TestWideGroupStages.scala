@@ -59,7 +59,7 @@ class TestWideGroupStages extends AnyFlatSpec with Matchers with WideStageSuppor
 
   "a wide group miss" should "gather to one partition, stay on the kernel, and match the oracle" in {
     val planned = numbers.groupColumns(0, 1)
-    val oracle = cellsOf(WideGroupRows.partitions(groupOp(planned)))
+    val oracle = cellsUnordered(WideGroupRows.partitions(groupOp(planned)))
     val sink = new CountingSink
     val staged = ColumnMetrics.withSink(sink) {
       onStages(planned)
@@ -92,7 +92,7 @@ class TestWideGroupStages extends AnyFlatSpec with Matchers with WideStageSuppor
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
     val parts = ExecutionService.get.executePartitions(planned.plan)
     parts.size shouldBe 1
-    cellsOf(parts) shouldBe List.empty[Vector[Cell]]
+    cellsUnordered(parts) shouldBe List.empty[Vector[Cell]]
     parts.headOption match
       case Some(part) =>
         part.data match
@@ -130,12 +130,12 @@ class TestWideGroupStages extends AnyFlatSpec with Matchers with WideStageSuppor
       numbers.filterColumn(1, ColumnCompare(CompareOp.Ne, ColumnLiteral.Int32(0)))
     val planned = filtered.groupColumns(0, 1)
     ColumnarPlanner.lower(filtered.plan).isDefined shouldBe true
-    val oracle = cellsOf(WideGroupRows.partitions(groupOp(planned)))
+    val oracle = cellsUnordered(WideGroupRows.partitions(groupOp(planned)))
     val sink = new CountingSink
     val parts = ColumnMetrics.withSink(sink) {
       ExecutionService.get.executePartitions(planned.plan)
     }
-    cellsOf(parts) shouldBe oracle
+    cellsUnordered(parts) shouldBe oracle
     parts.size shouldBe 1
     sink.batchCount should be > 0L
   }
@@ -193,12 +193,12 @@ class TestWideGroupStages extends AnyFlatSpec with Matchers with WideStageSuppor
   private def onStages(planned: DistCollection[WideRow]): Staged =
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
     val parts = ExecutionService.get.executePartitions(planned.plan)
-    Staged(cellsOf(parts), parts.size)
+    Staged(cellsUnordered(parts), parts.size)
 
   private def bothPaths(planned: DistCollection[WideRow]): List[Vector[Cell]] =
-    val oracle = cellsOf(WideGroupRows.partitions(groupOp(planned)))
+    val oracle = cellsUnordered(WideGroupRows.partitions(groupOp(planned)))
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
-    val columnar = cellsOf(ExecutionService.get.executePartitions(planned.plan))
+    val columnar = cellsUnordered(ExecutionService.get.executePartitions(planned.plan))
     columnar shouldBe oracle
     val staged = onStages(planned)
     staged.cells shouldBe oracle

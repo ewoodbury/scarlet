@@ -10,7 +10,7 @@ import com.ewoodbury.scarlet.core.*
  * schema is written back on the way out.
  */
 @SuppressWarnings(
-  Array("org.wartremover.warts.Any", "org.wartremover.warts.Var", "org.wartremover.warts.SeqApply"),
+  Array("org.wartremover.warts.Var", "org.wartremover.warts.SeqApply"),
 )
 private[execution] object WidePack:
 
@@ -100,22 +100,22 @@ private[execution] object WidePack:
   final case class Gathered(rows: Vector[WideRow], fields: Vector[ColumnField])
 
   /** Concatenate child partitions, keeping the first non-empty schema, else `schema`. */
+  @SuppressWarnings(Array("org.wartremover.warts.Any"))
   def gather(inputs: Seq[Partition[_]], schema: Vector[ColumnField]): Gathered =
-    val acc = inputs.foldLeft(Gathered(Vector.empty[WideRow], Vector.empty[ColumnField])) {
-      (state, part) =>
-        val (partRows, partFields) = part.data match
-          case columns: WideColumns =>
-            (columns.iterator.toVector, columns.fields)
-          case other =>
-            val taken = rowsOf(other).toVector
-            (taken, taken.headOption.map(_.fields).getOrElse(Vector.empty[ColumnField]))
-        val fields =
-          if state.fields.nonEmpty then state.fields
-          else if partFields.nonEmpty then partFields
-          else state.fields
-        Gathered(state.rows ++ partRows, fields)
+    val rows = Vector.newBuilder[WideRow]
+    var fields = Vector.empty[ColumnField]
+    inputs.foreach { part =>
+      val partFields = part.data match
+        case columns: WideColumns =>
+          rows ++= columns.iterator
+          columns.fields
+        case other =>
+          val taken = rowsOf(other).toVector
+          rows ++= taken
+          taken.headOption.map(_.fields).getOrElse(Vector.empty[ColumnField])
+      if fields.isEmpty then fields = partFields
     }
-    Gathered(acc.rows, if acc.fields.nonEmpty then acc.fields else schema)
+    Gathered(rows.result(), if fields.nonEmpty then fields else schema)
 
   def columnsOf(rows: Vector[WideRow], fields: Vector[ColumnField]): Seq[Partition[WideRow]] =
     if rows.isEmpty then empty(fields)
@@ -130,12 +130,14 @@ private[execution] object WidePack:
     if fields.isEmpty || !unique(fields) then Seq(Partition(Vector.empty[WideRow]))
     else Seq(Partition(toColumns(Vector.empty, fields)))
 
+  @SuppressWarnings(Array("org.wartremover.warts.Any"))
   def rowsOf(data: Iterable[?]): Iterator[WideRow] =
     data.iterator.flatMap {
       case row: WideRow => Some(row)
       case _ => None
     }
 
+  @SuppressWarnings(Array("org.wartremover.warts.Any"))
   def fieldsFromParts(parts: Seq[Partition[_]]): Option[Vector[ColumnField]] =
     parts.iterator
       .map(_.data)
@@ -150,6 +152,7 @@ private[execution] object WidePack:
           }
       }
 
+  @SuppressWarnings(Array("org.wartremover.warts.Any"))
   def numberedGroups(part: Partition[_]): Iterator[(Long, WideRow)] =
     part.data.iterator.map {
       case (index: Long, row: WideRow) => (index, row)
