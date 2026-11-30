@@ -34,7 +34,7 @@ private[execution] object MixedAction:
   /** Output partitions of `plan` when `tryTake` or `tryCount` has already missed. */
   def partitions[A](
       plan: Plan[A],
-      query: QueryContext = QueryContext.compatibility,
+      query: QueryContext,
   ): Seq[Partition[A]] = plan match
     case source: Plan.Source[A] => source.partitions
     case Plan.MapPartitionsOp(inner, f) => tail(inner, f, query)
@@ -105,7 +105,7 @@ private[execution] object MixedAction:
   def tail[A, B](
       source: Plan[A],
       f: Iterator[A] => Iterator[B],
-      query: QueryContext = QueryContext.compatibility,
+      query: QueryContext,
   ): Seq[Partition[B]] =
     MixedTail.partitions(child(source, query), f)
 

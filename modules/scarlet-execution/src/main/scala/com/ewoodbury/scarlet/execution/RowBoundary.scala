@@ -52,7 +52,7 @@ private[execution] object RowBoundary:
   def flatMap[A, B](
       source: Plan[A],
       f: A => IterableOnce[B],
-      query: QueryContext = QueryContext.compatibility,
+      query: QueryContext,
   ): Option[Seq[Partition[B]]] =
     matched(source, query).map(parts => parts.map(part => Partition(applyOnce(part.data, f))))
 
@@ -64,7 +64,7 @@ private[execution] object RowBoundary:
   def flatMapValues[K, V, B](
       source: Plan[(K, V)],
       f: V => IterableOnce[B],
-      query: QueryContext = QueryContext.compatibility,
+      query: QueryContext,
   ): Option[Seq[Partition[(K, B)]]] =
     matched(source, query).map(parts => parts.map(part => Partition(applyValues(part.data, f))))
 
@@ -78,7 +78,7 @@ private[execution] object RowBoundary:
       source: Plan[A],
       keyFunc: A => B,
       ordering: Ordering[B],
-      query: QueryContext = QueryContext.compatibility,
+      query: QueryContext,
   ): Option[Seq[Partition[A]]] =
     matched(source, query).map { parts =>
       runRow(Plan.SortByOp(Plan.Source(parts), keyFunc, ordering), query)
@@ -93,7 +93,7 @@ private[execution] object RowBoundary:
   def map[A, B](
       source: Plan[A],
       f: A => B,
-      query: QueryContext = QueryContext.compatibility,
+      query: QueryContext,
   ): Option[Seq[Partition[B]]] =
     matched(source, query).map(parts => parts.map(part => Partition(applyMap(part.data, f))))
 
@@ -106,7 +106,7 @@ private[execution] object RowBoundary:
   def mapValues[K, V, B](
       source: Plan[(K, V)],
       f: V => B,
-      query: QueryContext = QueryContext.compatibility,
+      query: QueryContext,
   ): Option[Seq[Partition[(K, B)]]] =
     matched(source, query).map(parts => parts.map(part => Partition(applyMapValues(part.data, f))))
 
@@ -120,7 +120,7 @@ private[execution] object RowBoundary:
   def cogroup[K, V, W](
       left: Plan[(K, V)],
       right: Plan[(K, W)],
-      query: QueryContext = QueryContext.compatibility,
+      query: QueryContext,
   ): Option[Seq[Partition[(K, (Iterable[V], Iterable[W]))]]] =
     val leftSide = childOf(left, query)
     val rightSide = childOf(right, query)

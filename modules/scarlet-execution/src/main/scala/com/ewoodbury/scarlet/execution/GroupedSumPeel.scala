@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.PairStep
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{Plan}
 
 /**
  * Structural peel label for the pair steps a grouped sum walks.
@@ -16,8 +16,8 @@ import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
  */
 private[execution] object GroupedSumPeel:
 
-  def of(plan: Plan[_]): Option[String] =
-    if (!ScarletConf.get.columnarExecution) then None
+  def of(plan: Plan[_], query: QueryContext): Option[String] =
+    if (!query.conf.columnarExecution) then None
     else
       val (base, steps) = ColumnarPlanner.peelPairOps(plan)
       base match

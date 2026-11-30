@@ -9,18 +9,19 @@ import com.ewoodbury.scarlet.runtime.api.{Partitioner, ShuffleService, TaskSched
  * The single execution entry point: compiles a plan into a stage graph and runs its stages in
  * topological order, coordinating shuffles between them.
  */
-final class DAGScheduler(
-    shuffle: ShuffleService,
-    scheduler: TaskScheduler,
-    partitioner: Partitioner,
-    query: QueryContext = QueryContext.compatibility,
-) extends StrictLogging {
+final class DAGScheduler(query: QueryContext) extends StrictLogging {
 
-  def this(query: QueryContext) =
-    this(query.shuffle, query.scheduler, query.partitioner, query)
+  def this(
+      shuffle: ShuffleService,
+      scheduler: TaskScheduler,
+      partitioner: Partitioner,
+  ) =
+    this(QueryContext.fromComponents(shuffle, scheduler, partitioner))
 
-  private val joinExecutor = new JoinExecutor(shuffle, scheduler, query)
-  private val shuffleHandler = new ShuffleHandler(shuffle, partitioner, query)
+  private val shuffle = query.shuffle
+  private val scheduler = query.scheduler
+  private val joinExecutor = new JoinExecutor(query)
+  private val shuffleHandler = new ShuffleHandler(query)
   private val stageExecutor = new StageExecutor(shuffle, scheduler, joinExecutor)
   private val executionPlanner = new ExecutionPlanner(stageExecutor, shuffleHandler)
 

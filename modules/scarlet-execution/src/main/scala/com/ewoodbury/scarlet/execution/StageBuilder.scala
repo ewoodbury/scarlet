@@ -131,10 +131,10 @@ object StageBuilder:
    * Builds a complete stage graph from a plan using the unified builder approach. This replaces
    * the old recursive approach with a more structured operation accumulation.
    */
-  def buildStageGraph[A](
-      plan: Plan[A],
-      query: QueryContext = QueryContext.compatibility,
-  ): StageGraph = {
+  def buildStageGraph[A](plan: Plan[A]): StageGraph =
+    buildStageGraph(plan, QueryContext.compatibility)
+
+  def buildStageGraph[A](plan: Plan[A], query: QueryContext): StageGraph = {
     val ctx = BuildContext(0, query)
     val builderMap = mutable.Map[StageId, StageDraft]()
     val dependencies = mutable.Map[StageId, mutable.Set[StageId]]()

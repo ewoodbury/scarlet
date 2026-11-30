@@ -29,7 +29,7 @@ private[execution] object MixedJoin:
 
   def partitions[A](
       plan: Plan[A],
-      query: QueryContext = QueryContext.compatibility,
+      query: QueryContext,
   ): Option[Seq[Partition[A]]] =
     bound(plan, query) match
       case None => None

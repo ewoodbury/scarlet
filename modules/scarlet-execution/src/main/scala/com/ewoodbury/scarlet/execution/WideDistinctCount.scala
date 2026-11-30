@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.WideDistinct
-import com.ewoodbury.scarlet.core.{ColumnKind, Plan, ScarletConf, WideRow}
+import com.ewoodbury.scarlet.core.{ColumnKind, Plan, WideRow}
 
 /**
  * Exact distinct count of one int, long, or string column.
@@ -11,15 +11,19 @@ import com.ewoodbury.scarlet.core.{ColumnKind, Plan, ScarletConf, WideRow}
  */
 private[execution] object WideDistinctCount:
 
-  def count(plan: Plan[WideRow], ordinal: Int): Option[Long] =
-    lowered(plan, ordinal).map { (op, kind) =>
+  def count(plan: Plan[WideRow], ordinal: Int, query: QueryContext): Option[Long] =
+    lowered(plan, ordinal, query).map { (op, kind) =>
       WideDistinct.count(WideRun.batches(op), ordinal, kind)
     }
 
-  private def lowered(plan: Plan[WideRow], ordinal: Int): Option[(PhysicalOp, ColumnKind)] =
-    if (!ScarletConf.get.columnarExecution) then None
+  private def lowered(
+      plan: Plan[WideRow],
+      ordinal: Int,
+      query: QueryContext,
+  ): Option[(PhysicalOp, ColumnKind)] =
+    if (!query.conf.columnarExecution) then None
     else
-      ColumnarPlanner.lower(plan).flatMap { op =>
+      ColumnarPlanner.lower(plan, query).flatMap { op =>
         if (op.kind eq PhysicalOp.Kind.Columns) then
           WideLowering.fieldsOf(op).flatMap { fields =>
             if (ordinal >= 0 && ordinal < fields.size) then

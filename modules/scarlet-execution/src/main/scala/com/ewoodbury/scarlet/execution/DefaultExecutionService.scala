@@ -246,7 +246,7 @@ class DefaultExecutionService extends ExecutionService {
 
   def sumWideLong(plan: Plan[WideRow], ordinal: Int): Long =
     val query = QueryContext.compatibility
-    WideSum.longColumn(plan, ordinal).getOrElse {
+    WideSum.longColumn(plan, ordinal, query).getOrElse {
       // A join under this sum is not a stage. The partition path runs that join on rows.
       executePartitions(plan, query).foldLeft(0L) { (total, partition) =>
         partition.data.foldLeft(total)((acc, row) => addLongCell(acc, row, ordinal))
@@ -255,7 +255,7 @@ class DefaultExecutionService extends ExecutionService {
 
   def sumWideDecimal(plan: Plan[WideRow], ordinal: Int): Long =
     val query = QueryContext.compatibility
-    WideSum.decimalColumn(plan, ordinal).getOrElse {
+    WideSum.decimalColumn(plan, ordinal, query).getOrElse {
       rowPartitions(plan, query).foldLeft(0L) { (total, partition) =>
         partition.data.foldLeft(total)((acc, row) => addDecimalCell(acc, row, ordinal))
       }
@@ -289,41 +289,55 @@ class DefaultExecutionService extends ExecutionService {
 
   def minWideInt(plan: Plan[WideRow], ordinal: Int): Int =
     val query = QueryContext.compatibility
-    WideExtremum.minInt(plan, ordinal).getOrElse(foldInt(plan, ordinal, least = true, query))
+    WideExtremum
+      .minInt(plan, ordinal, query)
+      .getOrElse(foldInt(plan, ordinal, least = true, query))
 
   def maxWideInt(plan: Plan[WideRow], ordinal: Int): Int =
     val query = QueryContext.compatibility
-    WideExtremum.maxInt(plan, ordinal).getOrElse(foldInt(plan, ordinal, least = false, query))
+    WideExtremum
+      .maxInt(plan, ordinal, query)
+      .getOrElse(foldInt(plan, ordinal, least = false, query))
 
   def minWideLong(plan: Plan[WideRow], ordinal: Int): Long =
     val query = QueryContext.compatibility
-    WideExtremum.minLong(plan, ordinal).getOrElse(foldLong(plan, ordinal, least = true, query))
+    WideExtremum
+      .minLong(plan, ordinal, query)
+      .getOrElse(foldLong(plan, ordinal, least = true, query))
 
   def maxWideLong(plan: Plan[WideRow], ordinal: Int): Long =
     val query = QueryContext.compatibility
-    WideExtremum.maxLong(plan, ordinal).getOrElse(foldLong(plan, ordinal, least = false, query))
+    WideExtremum
+      .maxLong(plan, ordinal, query)
+      .getOrElse(foldLong(plan, ordinal, least = false, query))
 
   def minWideFloat(plan: Plan[WideRow], ordinal: Int): Float =
     val query = QueryContext.compatibility
-    WideExtremum.minFloat(plan, ordinal).getOrElse(foldFloat(plan, ordinal, least = true, query))
+    WideExtremum
+      .minFloat(plan, ordinal, query)
+      .getOrElse(foldFloat(plan, ordinal, least = true, query))
 
   def maxWideFloat(plan: Plan[WideRow], ordinal: Int): Float =
     val query = QueryContext.compatibility
-    WideExtremum.maxFloat(plan, ordinal).getOrElse(foldFloat(plan, ordinal, least = false, query))
+    WideExtremum
+      .maxFloat(plan, ordinal, query)
+      .getOrElse(foldFloat(plan, ordinal, least = false, query))
 
   def minWideDouble(plan: Plan[WideRow], ordinal: Int): Double =
     val query = QueryContext.compatibility
-    WideExtremum.minDouble(plan, ordinal).getOrElse(foldDouble(plan, ordinal, least = true, query))
+    WideExtremum
+      .minDouble(plan, ordinal, query)
+      .getOrElse(foldDouble(plan, ordinal, least = true, query))
 
   def maxWideDouble(plan: Plan[WideRow], ordinal: Int): Double =
     val query = QueryContext.compatibility
     WideExtremum
-      .maxDouble(plan, ordinal)
+      .maxDouble(plan, ordinal, query)
       .getOrElse(foldDouble(plan, ordinal, least = false, query))
 
   def countWideDistinct(plan: Plan[WideRow], ordinal: Int): Long =
     val query = QueryContext.compatibility
-    WideDistinctCount.count(plan, ordinal).getOrElse(foldDistinct(plan, ordinal, query))
+    WideDistinctCount.count(plan, ordinal, query).getOrElse(foldDistinct(plan, ordinal, query))
 
   @SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
   private def foldDistinct(plan: Plan[WideRow], ordinal: Int, query: QueryContext): Long =

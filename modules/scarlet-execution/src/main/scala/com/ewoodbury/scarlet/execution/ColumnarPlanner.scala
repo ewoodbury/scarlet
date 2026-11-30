@@ -36,11 +36,16 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
    * long-pair project declines a cell that is not a long, and a string-pair project declines a
    * cell that is not a string or an int.
    */
+  def partitioning[A](plan: Plan[A]): Option[PartitioningInfo] =
+    partitioning(plan, QueryContext.compatibility)
+
   def partitioning[A](
       plan: Plan[A],
-      query: QueryContext = QueryContext.compatibility,
+      query: QueryContext,
   ): Option[PartitioningInfo] =
-    accepted(plan, query).map(infoOf)
+    inQuery(query) {
+      accepted(plan, query).map(infoOf)
+    }
 
   /**
    * The physical tree for `plan`, without running it. `None` means the row path, including an
@@ -107,11 +112,16 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
    * They also drop a lowered tree whose layout is invalid. `ScarletConf.traceLowering` prints one
    * line when this returns `None`. The flag is off by default, and the line is not built then.
    */
-  def lower(plan: Plan[_], query: QueryContext = QueryContext.compatibility): Option[PhysicalOp] =
-    val conf = query.conf
-    if (!conf.columnarExecution) then None
-    else if (!conf.traceLowering) then lowerPlan(plan)
-    else LoweringTrace.traced(plan)(lowerPlan)
+  def lower(plan: Plan[_]): Option[PhysicalOp] =
+    lower(plan, QueryContext.compatibility)
+
+  def lower(plan: Plan[_], query: QueryContext): Option[PhysicalOp] =
+    inQuery(query) {
+      val conf = query.conf
+      if (!conf.columnarExecution) then None
+      else if (!conf.traceLowering) then lowerPlan(plan)
+      else LoweringTrace.traced(plan)(lowerPlan)
+    }
 
   /**
    * Run `plan` on the columnar path. `None` means the caller should use the row path, including
@@ -120,13 +130,18 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
    * single result cast is safe when selection succeeded: the decoded partitions have the plan's
    * element type.
    */
+  def tryRun[A](plan: Plan[A]): Option[Seq[Partition[A]]] =
+    tryRun(plan, QueryContext.compatibility)
+
   def tryRun[A](
       plan: Plan[A],
-      query: QueryContext = QueryContext.compatibility,
+      query: QueryContext,
   ): Option[Seq[Partition[A]]] =
-    accepted(plan, query) match
-      case None => None
-      case Some(op) => runLowered(plan, op, query)
+    inQuery(query) {
+      accepted(plan, query) match
+        case None => None
+        case Some(op) => runLowered(plan, op, query)
+    }
 
   /**
    * Decode a tree [[lower]] would hand to [[tryRun]]. The catch is the row-path fallback.
@@ -143,7 +158,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
   private[execution] def runLowered[A](
       plan: Plan[A],
       op: PhysicalOp,
-      query: QueryContext = QueryContext.compatibility,
+      query: QueryContext,
   ): Option[Seq[Partition[A]]] =
     try
       val decoded = op match
@@ -179,21 +194,26 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
    * form. A user exception, including a [[ClassCastException]] or [[IllegalArgumentException]]
    * thrown from a lambda, propagates.
    */
+  def tryTake[A](plan: Plan[A], n: Int): Option[Seq[A]] =
+    tryTake(plan, n, QueryContext.compatibility)
+
   def tryTake[A](
       plan: Plan[A],
       n: Int,
-      query: QueryContext = QueryContext.compatibility,
+      query: QueryContext,
   ): Option[Seq[A]] =
-    if (n <= 0) then Some(Seq.empty[A])
-    else
-      accepted(plan, query) match
-        case None => None
-        case Some(op) if op.kind eq PhysicalOp.Kind.Columns =>
-          // The prefix has the plan's element type.
-          WideRun.take(op, n, query).map(_.asInstanceOf[Seq[A]])
-        case Some(op) =>
-          // The prefix has the plan's element type. ColumnarQuery already caught a decline.
-          ColumnarQuery.take(plan, op, n).map(_.asInstanceOf[Seq[A]])
+    inQuery(query) {
+      if (n <= 0) then Some(Seq.empty[A])
+      else
+        accepted(plan, query) match
+          case None => None
+          case Some(op) if op.kind eq PhysicalOp.Kind.Columns =>
+            // The prefix has the plan's element type.
+            WideRun.take(op, n, query).map(_.asInstanceOf[Seq[A]])
+          case Some(op) =>
+            // The prefix has the plan's element type. ColumnarQuery already caught a decline.
+            ColumnarQuery.take(plan, op, n).map(_.asInstanceOf[Seq[A]])
+    }
 
   private[execution] def takeAccepted(plan: Plan[_], op: PhysicalOp, n: Int): Option[Seq[Any]] =
     op match
@@ -306,11 +326,16 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
    * [[ColumnarFallback]] is its named form. A user exception, including a [[ClassCastException]]
    * or [[IllegalArgumentException]] thrown from a lambda, propagates.
    */
+  def tryCount(plan: Plan[_]): Option[Long] =
+    tryCount(plan, QueryContext.compatibility)
+
   def tryCount(
       plan: Plan[_],
-      query: QueryContext = QueryContext.compatibility,
+      query: QueryContext,
   ): Option[Long] =
-    accepted(plan, query).flatMap(op => ColumnarQuery.count(plan, op))
+    inQuery(query) {
+      accepted(plan, query).flatMap(op => ColumnarQuery.count(plan, op))
+    }
 
   /**
    * True when `plan` is a pair-slot filter stack whose source is an int-pair scan.
@@ -373,11 +398,16 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
    * not an int column. Null slots are skipped. This does not decode. The catch is the row-path
    * fallback. [[ColumnarFallback]] is its named form.
    */
+  def trySumInt(plan: Plan[_]): Option[Long] =
+    trySumInt(plan, QueryContext.compatibility)
+
   def trySumInt(
       plan: Plan[_],
-      query: QueryContext = QueryContext.compatibility,
+      query: QueryContext,
   ): Option[Long] =
-    accepted(plan, query).flatMap(op => ColumnarQuery.sumInt(plan, op))
+    inQuery(query) {
+      accepted(plan, query).flatMap(op => ColumnarQuery.sumInt(plan, op))
+    }
 
   /**
    * Sum of a double plan. `None` means the row path, including a plan whose result is not a double
@@ -385,21 +415,31 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
    * column. Null slots are skipped. The catch is the row-path fallback. [[ColumnarFallback]] is
    * its named form.
    */
+  def trySumDouble(plan: Plan[_]): Option[Double] =
+    trySumDouble(plan, QueryContext.compatibility)
+
   def trySumDouble(
       plan: Plan[_],
-      query: QueryContext = QueryContext.compatibility,
+      query: QueryContext,
   ): Option[Double] =
-    accepted(plan, query).flatMap(op => ColumnarQuery.sumDouble(plan, op))
+    inQuery(query) {
+      accepted(plan, query).flatMap(op => ColumnarQuery.sumDouble(plan, op))
+    }
 
   /**
    * Sum of a float32 plan. `None` means the row path. Null slots are skipped. The total is a
    * `Float`, the same accumulator as the row fold. The catch is the row-path fallback.
    */
+  def trySumFloat(plan: Plan[_]): Option[Float] =
+    trySumFloat(plan, QueryContext.compatibility)
+
   def trySumFloat(
       plan: Plan[_],
-      query: QueryContext = QueryContext.compatibility,
+      query: QueryContext,
   ): Option[Float] =
-    accepted(plan, query).flatMap(op => ColumnarQuery.sumFloat(plan, op))
+    inQuery(query) {
+      accepted(plan, query).flatMap(op => ColumnarQuery.sumFloat(plan, op))
+    }
 
   /**
    * Wide sum of a finished long column. `None` means the row path, including a plan whose result
@@ -407,11 +447,16 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
    * the fused walk and does not write that chain's output column. The catch is the row-path
    * fallback. [[ColumnarFallback]] is its named form.
    */
+  def trySumLong(plan: Plan[_]): Option[Long] =
+    trySumLong(plan, QueryContext.compatibility)
+
   def trySumLong(
       plan: Plan[_],
-      query: QueryContext = QueryContext.compatibility,
+      query: QueryContext,
   ): Option[Long] =
-    accepted(plan, query).flatMap(op => ColumnarQuery.sumLong(plan, op))
+    inQuery(query) {
+      accepted(plan, query).flatMap(op => ColumnarQuery.sumLong(plan, op))
+    }
 
   /**
    * Folded wide sum of int pairs. `None` means the row path. A typed pair source runs
@@ -428,18 +473,23 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
    * `(Long, Int)`, throws [[ColumnarFallback]] from the pair unbox and this catch returns `None`.
    * Erasure still lets [[lower]] accept that map.
    */
+  def tryGroupedSum(plan: Plan[_]): Option[Long] =
+    tryGroupedSum(plan, QueryContext.compatibility)
+
   def tryGroupedSum(
       plan: Plan[_],
-      query: QueryContext = QueryContext.compatibility,
+      query: QueryContext,
   ): Option[Long] =
-    if (!query.conf.columnarExecution) then None
-    else
-      val (base, steps) = peelPairOps(plan)
-      base match
-        case source: Plan.Source[_] =>
-          try runGroupedSum(source, steps)
-          catch case _: ColumnarFallback => None
-        case _ => None
+    inQuery(query) {
+      if (!query.conf.columnarExecution) then None
+      else
+        val (base, steps) = peelPairOps(plan)
+        base match
+          case source: Plan.Source[_] =>
+            try runGroupedSum(source, steps)
+            catch case _: ColumnarFallback => None
+          case _ => None
+    }
 
   private[execution] def sumInt(plan: Plan[_], op: PhysicalOp): Long =
     TrailingProject.sum(plan, op).getOrElse(matchedSumInt(plan, op))
@@ -603,7 +653,10 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
    * `None`.
    */
   def groupedSumPeel(plan: Plan[_]): Option[String] =
-    GroupedSumPeel.of(plan)
+    groupedSumPeel(plan, QueryContext.compatibility)
+
+  def groupedSumPeel(plan: Plan[_], query: QueryContext): Option[String] =
+    GroupedSumPeel.of(plan, query)
 
   /**
    * True when grouped sum can read `source` as int pairs. [[ScanLowering.classify]] requires two
@@ -745,7 +798,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
 
   private def accepted(
       plan: Plan[_],
-      query: QueryContext = QueryContext.compatibility,
+      query: QueryContext,
   ): Option[PhysicalOp] =
     lower(plan, query).filter(op => infoOf(op).invalidReason.isEmpty)
 

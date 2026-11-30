@@ -3,16 +3,19 @@ package com.ewoodbury.scarlet.execution
 import com.typesafe.scalalogging.StrictLogging
 
 import com.ewoodbury.scarlet.core.{Partition, ShuffleId, StageId}
+import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.api.{Partitioner, ShuffleService}
 
 /**
  * Handler for managing shuffle operations.
  */
-final class ShuffleHandler(
-    shuffle: ShuffleService,
-    partitioner: Partitioner,
-    query: QueryContext = QueryContext.compatibility,
-) extends StrictLogging:
+final class ShuffleHandler(query: QueryContext) extends StrictLogging:
+
+  def this(shuffle: ShuffleService, partitioner: Partitioner) =
+    this(QueryContext.fromComponents(shuffle, ScarletRuntime.get.scheduler, partitioner))
+
+  private val shuffle = query.shuffle
+  private val partitioner = query.partitioner
 
   /**
    * Handles shuffle output with improved type safety. The cast is necessary as the results from
