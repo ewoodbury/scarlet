@@ -111,9 +111,11 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
     else LoweringTrace.traced(plan)(lowerPlan)
 
   /**
-   * Run `plan` on the columnar path. `None` means the caller should use the row path. The single
-   * result cast is safe when selection succeeded: the decoded partitions have the plan's element
-   * type.
+   * Run `plan` on the columnar path. `None` means the caller should use the row path, including
+   * when encode or interpretation threw [[ColumnarFallback]]. A user exception, including a
+   * [[ClassCastException]] or [[IllegalArgumentException]] thrown from a lambda, propagates. The
+   * single result cast is safe when selection succeeded: the decoded partitions have the plan's
+   * element type.
    */
   def tryRun[A](plan: Plan[A]): Option[Seq[Partition[A]]] =
     accepted(plan) match
@@ -140,8 +142,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
         case _ if op.kind eq PhysicalOp.Kind.Columns => WideRun.partitions(op)
         case _ => decodeAccepted(plan, op)
       Some(decoded.asInstanceOf[Seq[Partition[A]]])
-    // ColumnarFallback extends ClassCastException, so the catch above still sees a decline.
-    catch case _: ClassCastException => None
+    catch case _: ColumnarFallback => None
 
   /** Decode an accepted tree that is not a grouped map. Selection stacks are not gathered. */
   private def decodeAccepted(plan: Plan[_], op: PhysicalOp): Seq[Partition[_]] =
@@ -165,7 +166,8 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
    * partition-preserving: the whole sort runs, then only the requested prefix is decoded across
    * the output partitions in order. An exchange, aggregate, or join is refused. `n <= 0` returns
    * empty without running. The catch is the row-path fallback. [[ColumnarFallback]] is its named
-   * form.
+   * form. A user exception, including a [[ClassCastException]] or [[IllegalArgumentException]]
+   * thrown from a lambda, propagates.
    */
   def tryTake[A](plan: Plan[A], n: Int): Option[Seq[A]] =
     if (n <= 0) then Some(Seq.empty[A])
@@ -287,7 +289,8 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
    * `groupByKey` counts occupied groups in [[GroupByKeyCount]] and does not build value lists. A
    * null key is dropped. Any other accepted plan reads finished batch lengths. A string shape that
    * is not the literal chain is that second strategy. The catch is the row-path fallback.
-   * [[ColumnarFallback]] is its named form.
+   * [[ColumnarFallback]] is its named form. A user exception, including a [[ClassCastException]]
+   * or [[IllegalArgumentException]] thrown from a lambda, propagates.
    */
   def tryCount(plan: Plan[_]): Option[Long] =
     accepted(plan).flatMap(op => ColumnarQuery.count(plan, op))
@@ -389,12 +392,12 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
    * `sumInt32`. The child source is encoded with no predicate, so those steps run once. A source
    * descriptor supplies the type for empty partitions. A null component drops the row before those
    * steps. A 2-tuple of `Int` or null still witnesses a pair, so a leading null does not refuse
-   * the encode. Any other cell type fails. This does not decode. A mistyped function throws
-   * `ClassCastException` and is refused after any rows it already touched. Any other shape is
-   * refused. A pair map that stays `(Int, Int)` lowers as well, and this sum still fuses it.
-   * [[groupedSumPeel]] labels the walked steps and is not this action. A map to another pair type,
-   * such as `(Long, Int)`, throws [[ColumnarFallback]] from the pair unbox and this catch returns
-   * `None`. Erasure still lets [[lower]] accept that map.
+   * the encode. Any other cell type fails. This does not decode. A mistyped function throws a
+   * plain `ClassCastException` and that exception propagates. Any other shape is refused. A pair
+   * map that stays `(Int, Int)` lowers as well, and this sum still fuses it. [[groupedSumPeel]]
+   * labels the walked steps and is not this action. A map to another pair type, such as
+   * `(Long, Int)`, throws [[ColumnarFallback]] from the pair unbox and this catch returns `None`.
+   * Erasure still lets [[lower]] accept that map.
    */
   def tryGroupedSum(plan: Plan[_]): Option[Long] =
     if (!ScarletConf.get.columnarExecution) then None
@@ -403,8 +406,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
       base match
         case source: Plan.Source[_] =>
           try runGroupedSum(source, steps)
-          // ColumnarFallback extends ClassCastException, so the catch above still sees a decline.
-          catch case _: ClassCastException => None
+          catch case _: ColumnarFallback => None
         case _ => None
 
   private[execution] def sumInt(plan: Plan[_], op: PhysicalOp): Long =

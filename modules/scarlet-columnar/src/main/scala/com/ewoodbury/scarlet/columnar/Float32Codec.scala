@@ -20,6 +20,13 @@ object Float32Codec:
       val filled = fill(other)
       batch(filled, Validity.allValid(filled.length))
 
+  /**
+   * Adopts a newly filled buffer. Same as the iterable path in [[fromIterable]]. A boxed source
+   * must not increment `primitiveEncode`.
+   */
+  private[scarlet] def fromFilled(values: Array[Float]): ColumnBatch =
+    batch(values, Validity.allValid(values.length))
+
   def fromNullable(values: Seq[Option[Float]]): ColumnBatch =
     val column = Float32Column.fromNullable(values)
     new ColumnBatch(Vector(LogicalType.Float32), Vector(column), column.length)

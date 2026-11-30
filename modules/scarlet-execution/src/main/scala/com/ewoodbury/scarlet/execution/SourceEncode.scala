@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
+import scala.collection.immutable.ArraySeq
+
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.Partition
 
@@ -7,7 +9,12 @@ import com.ewoodbury.scarlet.core.Partition
  * Encodes source partitions into column batches.
  *
  * Named erasure boundary, shared with [[ColumnarInterpreter]]. Classification already selected the
- * element type. An owned array holder is copied. Any other partition is cast here.
+ * element type from the first cell (or a declared descriptor). An owned array holder is copied.
+ * Any other partition is checked cell by cell: a later value that does not match throws
+ * [[ColumnarFallback]] so [[ColumnarPlanner.tryRun]] can use the row path. A classify-time scan of
+ * every `Unknown` source would refuse earlier, but it would not cover a declared descriptor, an
+ * intermediate boxed partition, or the pair encoders, and it would have to repeat the null and
+ * string-pair walking [[ScanLowering]] already does.
  */
 private[execution] object SourceEncode:
 
@@ -17,11 +24,7 @@ private[execution] object SourceEncode:
     partitions.map { partition =>
       partition.data match
         case owned: DoubleArrays => BatchCodec.copiedFloat64s(owned.values)
-        case other =>
-          // Named erasure boundary. Classification already selected double elements.
-          @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-          val rows = other.asInstanceOf[Iterable[Double]]
-          BatchCodec.float64s(rows)
+        case other => checkedDoubles(other)
     }.toVector
 
   private[execution] def encodeLongs(partitions: Seq[Partition[_]]): Vector[ColumnBatch] =
@@ -30,11 +33,7 @@ private[execution] object SourceEncode:
     partitions.map { partition =>
       partition.data match
         case owned: LongArrays => BatchCodec.copiedLongs(owned.values)
-        case other =>
-          // Named erasure boundary. Classification already selected long elements.
-          @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-          val rows = other.asInstanceOf[Iterable[Long]]
-          BatchCodec.longs(rows)
+        case other => checkedLongs(other)
     }.toVector
 
   /**
@@ -114,11 +113,7 @@ private[execution] object SourceEncode:
     partitions.map { partition =>
       partition.data match
         case owned: FloatArrays => Float32Codec.copied(owned.values)
-        case other =>
-          // Named erasure boundary. Classification already selected float elements.
-          @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-          val rows = other.asInstanceOf[Iterable[Float]]
-          Float32Codec.fromIterable(rows)
+        case other => checkedFloats(other)
     }.toVector
 
   /**
@@ -164,11 +159,7 @@ private[execution] object SourceEncode:
     partitions.map { partition =>
       partition.data match
         case owned: BoolArrays => BatchCodec.copiedBools(owned.values)
-        case other =>
-          // Named erasure boundary. Classification already selected boolean elements.
-          @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-          val rows = other.asInstanceOf[Iterable[Boolean]]
-          BatchCodec.bools(rows)
+        case other => checkedBools(other)
     }.toVector
 
   private[execution] def encodeInts(partitions: Seq[Partition[_]]): Vector[ColumnBatch] =
@@ -177,11 +168,7 @@ private[execution] object SourceEncode:
     partitions.map { partition =>
       partition.data match
         case owned: IntArrays => BatchCodec.copiedInts(owned.values)
-        case other =>
-          // Named erasure boundary. Classification already selected int elements.
-          @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-          val rows = other.asInstanceOf[Iterable[Int]]
-          BatchCodec.ints(rows)
+        case other => checkedInts(other)
     }.toVector
 
   /**
@@ -200,6 +187,7 @@ private[execution] object SourceEncode:
       encodeOneSide(partitions, key = false)
     else encodePairPartitions(partitions, rows => BatchCodec.intPairsPreservingAbsence(rows))
 
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def encodeOneSide(partitions: Seq[Partition[_]], key: Boolean): Vector[ColumnBatch] =
     import com.ewoodbury.scarlet.core.IntPairArrays
 
@@ -210,12 +198,10 @@ private[execution] object SourceEncode:
           BatchCodec.copiedInts(column)
         case other =>
           // Named erasure boundary. Classification already selected `(Int, Int)` elements.
-          // `Product` keeps the read on `productElement`, so a null stays absent and the other
-          // component is not read.
-          @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-          val rows = other.asInstanceOf[Iterable[Product]]
+          // The encoder requires a `Tuple2`. `productElement` keeps a null component absent
+          // and does not read the other component.
           val ordinal = if (key) then 0 else 1
-          IntPairEncode.side(rows, ordinal)
+          IntPairEncode.side(other.asInstanceOf[Iterable[Product]], ordinal)
     }.toVector
 
   /**
@@ -234,6 +220,7 @@ private[execution] object SourceEncode:
       encodeLongSide(partitions, key = false)
     else encodeLongPairPartitions(partitions)
 
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def encodeLongSide(partitions: Seq[Partition[_]], key: Boolean): Vector[ColumnBatch] =
     import com.ewoodbury.scarlet.core.LongPairArrays
 
@@ -244,11 +231,10 @@ private[execution] object SourceEncode:
           BatchCodec.copiedLongs(column)
         case other =>
           // Named erasure boundary. Classification already selected long-pair elements.
-          // `Product` keeps the read on `productElement`, so the other component is not cast.
-          @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-          val rows = other.asInstanceOf[Iterable[Product]]
+          // The encoder requires a `Tuple2`. `productElement` does not read the other
+          // component.
           val ordinal = if (key) then 0 else 1
-          BatchCodec.longPairSide(rows, ordinal)
+          BatchCodec.longPairSide(other.asInstanceOf[Iterable[Product]], ordinal)
     }.toVector
 
   /**
@@ -262,6 +248,7 @@ private[execution] object SourceEncode:
     if (parts.length <= 1 || workers <= 1) then parts.map(encodeOneLongPartition)
     else MorselScheduler.map(parts, workers)((_, partition) => encodeOneLongPartition(partition))
 
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def encodeOneLongPartition(partition: Partition[_]): ColumnBatch =
     import com.ewoodbury.scarlet.core.LongPairArrays
 
@@ -269,9 +256,7 @@ private[execution] object SourceEncode:
       case pairs: LongPairArrays => BatchCodec.copiedLongPairs(pairs.keys, pairs.values)
       case other =>
         // Named erasure boundary. Classification already selected `(Long, Long)` elements.
-        @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-        val rows = other.asInstanceOf[Iterable[(Long, Long)]]
-        BatchCodec.longPairs(rows)
+        BatchCodec.longPairs(other.asInstanceOf[Iterable[(Long, Long)]])
 
   /**
    * One batch per owned long-pair partition, in partition order, sharing the partition arrays.
@@ -313,6 +298,7 @@ private[execution] object SourceEncode:
   private[execution] def encodeGroupedPairs(partitions: Seq[Partition[_]]): Vector[ColumnBatch] =
     encodePairPartitions(partitions, rows => BatchCodec.intPairsPreservingAbsence(rows))
 
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def encodePairPartitions(
       partitions: Seq[Partition[_]],
       encodeBoxed: Iterable[(Int, Int)] => ColumnBatch,
@@ -324,9 +310,7 @@ private[execution] object SourceEncode:
         case pairs: IntPairArrays => BatchCodec.copiedIntPairs(pairs.keys, pairs.values)
         case other =>
           // Named erasure boundary. Classification already selected `(Int, Int)` elements.
-          @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-          val rows = other.asInstanceOf[Iterable[(Int, Int)]]
-          encodeBoxed(rows)
+          encodeBoxed(other.asInstanceOf[Iterable[(Int, Int)]])
     }.toVector
 
   /**
@@ -340,9 +324,162 @@ private[execution] object SourceEncode:
     partitions.map { partition =>
       partition.data match
         case owned: StringArrays => BatchCodec.allValidStrings(owned.values)
-        case other =>
-          // Named erasure boundary. Classification already selected string elements.
-          @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-          val rows = other.asInstanceOf[Iterable[String]]
-          BatchCodec.strings(rows)
+        case other => BatchCodec.strings(checkedStrings(other))
     }.toVector
+
+  @SuppressWarnings(
+    Array(
+      "org.wartremover.warts.Any",
+      "org.wartremover.warts.AsInstanceOf",
+      "org.wartremover.warts.Null",
+    ),
+  )
+  private def foundName(found: Any): String =
+    found match
+      case null => "null"
+      case other => other.asInstanceOf[AnyRef].getClass.getName
+
+  private def rejectCell(kind: String, expected: String, found: Any): Nothing =
+    throw new ColumnarFallback(s"columnar $kind expected $expected, found ${foundName(found)}")
+
+  @SuppressWarnings(
+    Array(
+      "org.wartremover.warts.Any",
+      "org.wartremover.warts.AsInstanceOf",
+      "org.wartremover.warts.Null",
+      "org.wartremover.warts.Var",
+    ),
+  )
+  private def checkedInts(values: Iterable[Any]): ColumnBatch =
+    values match
+      case array: ArraySeq.ofInt => BatchCodec.ints(array)
+      case _ =>
+        val count = values.size
+        val filled = new Array[Int](count)
+        val rows = values.iterator
+        var row = 0
+        while (row < count) {
+          rows.next() match
+            case value: Int => filled(row) = value
+            case other => rejectCell("int", "an Int", other)
+          row += 1
+        }
+        BatchCodec.fromFilledInts(filled)
+
+  @SuppressWarnings(
+    Array(
+      "org.wartremover.warts.Any",
+      "org.wartremover.warts.AsInstanceOf",
+      "org.wartremover.warts.Null",
+      "org.wartremover.warts.Var",
+    ),
+  )
+  private def checkedLongs(values: Iterable[Any]): ColumnBatch =
+    values match
+      case array: ArraySeq.ofLong => BatchCodec.longs(array)
+      case _ =>
+        val count = values.size
+        val filled = new Array[Long](count)
+        val rows = values.iterator
+        var row = 0
+        while (row < count) {
+          rows.next() match
+            case value: Long => filled(row) = value
+            case other => rejectCell("long", "a Long", other)
+          row += 1
+        }
+        BatchCodec.fromFilledLongs(filled)
+
+  @SuppressWarnings(
+    Array(
+      "org.wartremover.warts.Any",
+      "org.wartremover.warts.AsInstanceOf",
+      "org.wartremover.warts.Null",
+      "org.wartremover.warts.Var",
+    ),
+  )
+  private def checkedDoubles(values: Iterable[Any]): ColumnBatch =
+    values match
+      case array: ArraySeq.ofDouble => BatchCodec.float64s(array)
+      case _ =>
+        val count = values.size
+        val filled = new Array[Double](count)
+        val rows = values.iterator
+        var row = 0
+        while (row < count) {
+          rows.next() match
+            case value: Double => filled(row) = value
+            case other => rejectCell("double", "a Double", other)
+          row += 1
+        }
+        BatchCodec.fromFilledFloat64s(filled)
+
+  @SuppressWarnings(
+    Array(
+      "org.wartremover.warts.Any",
+      "org.wartremover.warts.AsInstanceOf",
+      "org.wartremover.warts.Null",
+      "org.wartremover.warts.Var",
+    ),
+  )
+  private def checkedFloats(values: Iterable[Any]): ColumnBatch =
+    values match
+      case array: ArraySeq.ofFloat => Float32Codec.fromIterable(array)
+      case _ =>
+        val count = values.size
+        val filled = new Array[Float](count)
+        val rows = values.iterator
+        var row = 0
+        while (row < count) {
+          rows.next() match
+            case value: Float => filled(row) = value
+            case other => rejectCell("float", "a Float", other)
+          row += 1
+        }
+        Float32Codec.fromFilled(filled)
+
+  @SuppressWarnings(
+    Array(
+      "org.wartremover.warts.Any",
+      "org.wartremover.warts.AsInstanceOf",
+      "org.wartremover.warts.Null",
+      "org.wartremover.warts.Var",
+    ),
+  )
+  private def checkedBools(values: Iterable[Any]): ColumnBatch =
+    values match
+      case array: ArraySeq.ofBoolean => BatchCodec.bools(array)
+      case _ =>
+        val count = values.size
+        val filled = new Array[Boolean](count)
+        val rows = values.iterator
+        var row = 0
+        while (row < count) {
+          rows.next() match
+            case value: Boolean => filled(row) = value
+            case other => rejectCell("bool", "a Boolean", other)
+          row += 1
+        }
+        BatchCodec.fromFilledBools(filled)
+
+  @SuppressWarnings(
+    Array(
+      "org.wartremover.warts.Any",
+      "org.wartremover.warts.AsInstanceOf",
+      "org.wartremover.warts.Null",
+      "org.wartremover.warts.Var",
+    ),
+  )
+  private def checkedStrings(values: Iterable[Any]): Iterable[String] =
+    val count = values.size
+    val filled = new Array[String](count)
+    val rows = values.iterator
+    var row = 0
+    while (row < count) {
+      rows.next() match
+        case null => filled(row) = null
+        case value: String => filled(row) = value
+        case other => rejectCell("string", "a String", other)
+      row += 1
+    }
+    ArraySeq.unsafeWrapArray(filled)

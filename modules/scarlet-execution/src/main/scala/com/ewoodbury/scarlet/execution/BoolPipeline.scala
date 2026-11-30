@@ -8,7 +8,7 @@ package com.ewoodbury.scarlet.execution
  * call it. Any project refuses the chain. Filters nest as [[PhysicalOp.Filter]] nodes, one per
  * step, including a single filter. The chain does not enter the element pipeline. A boolean column
  * there throws `IllegalStateException`, and [[ColumnarPlanner.tryRun]] catches only
- * `ClassCastException`. The predicate cast lives on [[PredicatePlan]].
+ * [[ColumnarFallback]]. The predicate cast lives on [[PredicatePlan]].
  */
 private[execution] object BoolPipeline:
 

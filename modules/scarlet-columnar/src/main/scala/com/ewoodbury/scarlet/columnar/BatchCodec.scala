@@ -35,6 +35,13 @@ object BatchCodec extends BatchCodecParts:
   private def fromOwnedLongs(values: Array[Long]): ColumnBatch =
     int64Batch(values)
 
+  /**
+   * Adopts a newly filled buffer. Same as the iterable path in [[longs]]. A boxed source must not
+   * increment `primitiveEncode`.
+   */
+  private[scarlet] def fromFilledLongs(values: Array[Long]): ColumnBatch =
+    fromOwnedLongs(values)
+
   def nullableLongs(values: Seq[Option[Long]]): ColumnBatch =
     batch(Int64Column.fromNullable(values))
 
@@ -47,6 +54,13 @@ object BatchCodec extends BatchCodecParts:
     int32Batch(Arrays.copyOf(values, values.length))
 
   /**
+   * Adopts a newly filled buffer. Same as the iterable path in [[ints]]. A boxed source must not
+   * increment `primitiveEncode`.
+   */
+  private[scarlet] def fromFilledInts(values: Array[Int]): ColumnBatch =
+    int32Batch(values)
+
+  /**
    * Copies an `ArraySeq.ofDouble`. Any other iterable fills. An owned array is [[copiedFloat64s]].
    */
   def float64s(values: Iterable[Double]): ColumnBatch = values match
@@ -57,6 +71,13 @@ object BatchCodec extends BatchCodecParts:
   private[scarlet] def copiedFloat64s(values: Array[Double]): ColumnBatch =
     ColumnMetrics.primitiveEncode()
     float64Batch(Arrays.copyOf(values, values.length))
+
+  /**
+   * Adopts a newly filled buffer. Same as the iterable path in [[float64s]]. A boxed source must
+   * not increment `primitiveEncode`.
+   */
+  private[scarlet] def fromFilledFloat64s(values: Array[Double]): ColumnBatch =
+    float64Batch(values)
 
   def nullableFloat64s(values: Seq[Option[Double]]): ColumnBatch =
     batch(Float64Column.fromNullable(values))
@@ -77,6 +98,13 @@ object BatchCodec extends BatchCodecParts:
   /** Copies `values`. The column does not retain the array. See [[copiedInts]]. */
   private[scarlet] def copiedBools(values: Array[Boolean]): ColumnBatch =
     ColumnMetrics.primitiveEncode()
+    boolBatch(boolBytes(values))
+
+  /**
+   * Adopts a newly filled buffer. Same as the iterable path in [[bools]]. A boxed source must not
+   * increment `primitiveEncode`.
+   */
+  private[scarlet] def fromFilledBools(values: Array[Boolean]): ColumnBatch =
     boolBatch(boolBytes(values))
 
   private def boolBatch(bytes: Array[Byte]): ColumnBatch =
@@ -128,12 +156,12 @@ object BatchCodec extends BatchCodecParts:
     val count = values.size
     val texts = new Array[String](count)
     val ints = new Array[Int](count)
-    val rows = values.iterator
+    val rows = PairRow.iterator(values)
     var row = 0
     var absent = Option.empty[Array[Boolean]]
     while (row < count) {
-      val pair = rows.next()
-      texts(row) = pair._1
+      val pair = PairRow.read(rows.next())
+      texts(row) = pair._1.asInstanceOf[String]
       absent = writeStringInt(pair, ints, absent, count, row)
       row += 1
     }
@@ -154,11 +182,11 @@ object BatchCodec extends BatchCodecParts:
   def stringIntValues(values: Iterable[(String, Int)]): ColumnBatch =
     val count = values.size
     val ints = new Array[Int](count)
-    val rows = values.iterator
+    val rows = PairRow.iterator(values)
     var row = 0
     var absent = Option.empty[Array[Boolean]]
     while (row < count) {
-      absent = writeStringInt(rows.next(), ints, absent, count, row)
+      absent = writeStringInt(PairRow.read(rows.next()), ints, absent, count, row)
       row += 1
     }
     batch(Int32Column.of(ints, componentValidity(absent, count), count))
@@ -191,7 +219,7 @@ object BatchCodec extends BatchCodecParts:
         absent
       case other =>
         val found = other.asInstanceOf[AnyRef].getClass.getName
-        throw new IllegalArgumentException(s"string pair value expected an Int, found $found")
+        throw new ColumnarFallback(s"string pair value expected an Int, found $found")
 
   /**
    * Copies `keys` and `values`. The column does not retain either array. Unequal lengths are
@@ -225,17 +253,17 @@ object BatchCodec extends BatchCodecParts:
     )
 
   /** One fill of each column. `size` then the iterator, so a `Seq` is not copied twice. */
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Var"))
   def intPairs(values: Iterable[(Int, Int)]): ColumnBatch =
     val n = values.size
     val leftValues = new Array[Int](n)
     val rightValues = new Array[Int](n)
-    val iterator = values.iterator
+    val iterator = PairRow.iterator(values)
     var row = 0
     while (row < n) {
-      val pair = iterator.next()
-      leftValues(row) = pair._1
-      rightValues(row) = pair._2
+      val pair = PairRow.read(iterator.next())
+      leftValues(row) = pair._1.asInstanceOf[Int]
+      rightValues(row) = pair._2.asInstanceOf[Int]
       row += 1
     }
     pairBatch(
@@ -483,7 +511,8 @@ object BatchCodec extends BatchCodecParts:
     val rows = decodedLength(batch, maxRows)
     ColumnMetrics.decoded(rows)
     Seq.tabulate(rows) { row =>
-      require(left.isValid(row) && right.isValid(row), s"null Int32 pair at row $row")
+      if (!left.isValid(row) || !right.isValid(row)) then
+        throw new ColumnarFallback(s"null Int32 pair at row $row")
       (left.values(row), right.values(row))
     }
 
@@ -498,7 +527,8 @@ object BatchCodec extends BatchCodecParts:
     ColumnMetrics.decoded(live)
     Seq.tabulate(live) { slot =>
       val row = rows(slot)
-      require(left.isValid(row) && right.isValid(row), s"null Int32 pair at row $row")
+      if (!left.isValid(row) || !right.isValid(row)) then
+        throw new ColumnarFallback(s"null Int32 pair at row $row")
       (left.values(row), right.values(row))
     }
 
@@ -533,11 +563,11 @@ object BatchCodec extends BatchCodecParts:
   private[scarlet] def longPairSide(values: Iterable[Product], ordinal: Int): ColumnBatch =
     val count = values.size
     val filled = new Array[Long](count)
-    val rows = values.iterator
+    val rows = PairRow.iterator(values)
     var row = 0
     var absent = Option.empty[Array[Boolean]]
     while (row < count) {
-      val pair = rows.next()
+      val pair = PairRow.read(rows.next())
       absent = writeLongComponent(pair, ordinal, filled, absent, count, row)
       row += 1
     }

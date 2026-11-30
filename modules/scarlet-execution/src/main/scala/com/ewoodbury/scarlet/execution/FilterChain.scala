@@ -76,8 +76,8 @@ private[execution] object FilterChain:
           Columns.GroupedIntLongs(_) =>
         PredicatePlan.unsupported(opening(plan, op))
       // An outer batch is a triple with an absent side. This must stay an IllegalStateException:
-      // the planner catches ClassCastException, including ColumnarFallback, and falls back to
-      // rows, where the predicate would unbox the absent side and throw a null pointer.
+      // the planner catches only ColumnarFallback as a row-path fallback, and a CCE or ISE is not
+      // one of those declines. The row path would unbox the absent side and throw a null pointer.
       case Columns.Outer(_, _) =>
         throw new IllegalStateException(PredicatePlan.outerMessage)
       case Columns.Ints(_) | Columns.Longs(_) | Columns.Floats(_) | Columns.Strings(_) |

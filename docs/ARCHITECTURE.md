@@ -432,31 +432,32 @@ build the line. `CROSS_TRACE_LOWERING=1` prints that same line once from `CrossE
 before the timed samples, when the query stays on the row path. The timed section leaves the flag
 off.
 
-`ColumnarFallback` is a deliberate decline: the planner or interpreter chose not to run a kernel,
-and the row path runs instead. A `ClassCastException` from a filter, or from a string map that
-declares `String` and returns another value, is also a fallback, and that function may already
-have run. An `IllegalStateException` from a physical/logical mismatch or a broadcast build table
-above `broadcastBuildBudgetBytes` is not a fallback, and neither is the `IllegalArgumentException`
-from a partition-selector `require`. A null value on an int shuffle-hash, broadcast, or
-sort-merge outer join, on the left, the right, or the full side, stays columnar. A null value
-on a long or string outer join is a `ColumnarFallback`. A null value on a long inner hash join
-stays columnar. A clear validity bit
-is a null value, not an absence bit. A
-selected null and a null on the dense side of a mixed int hash join stay columnar. A null on a
-dropped row stays columnar. The absence bit is only a missing partner. A null value on a string
-inner hash join stays columnar. String `reduceByKey` and string `groupByKey` with a live null
-value are that fallback. A value projection that kept a null int is that fallback too. A
-string-pair filter keeps the null int. With spill off, an over-budget int `countByKey` throws
-`ClosedKernelRefusal` and the action
-fails. With spill on, an over-budget post-exchange bucket spills, and a count table that still
-does not fit throws `ClosedKernelRefusal`. With spill off, an over-budget long `countByKey`
-throws `ClosedKernelRefusal` before a table and the action fails. The estimate charges 8-byte
-keys. With spill on, an over-budget post-exchange bucket spills, and a count table that still
-does not fit throws `ClosedKernelRefusal`. With spill off, an over-budget string `countByKey`
+`ColumnarFallback` is a deliberate decline: the planner or interpreter chose not to run a
+kernel, and the row path runs instead. A `ClassCastException` from a filter, or from a string
+map that declares `String` and returns another value, is not a fallback and propagates; that
+function may already have run. A user `IllegalArgumentException` from `require()` or a throw
+in a lambda also propagates. An `IllegalStateException` from a physical/logical mismatch or a
+broadcast build table above `broadcastBuildBudgetBytes` is not a fallback, and neither is the
+`IllegalArgumentException` from a partition-selector `require`. A null value on an int
+shuffle-hash, broadcast, or sort-merge outer join, on the left, the right, or the full side,
+stays columnar. A null value on a long or string outer join is a `ColumnarFallback`. A null
+value on a long inner hash join stays columnar. A clear validity bit is a null value, not an
+absence bit. A selected null and a null on the dense side of a mixed int hash join stay
+columnar. A null on a dropped row stays columnar. The absence bit is only a missing partner. A
+null value on a string inner hash join stays columnar. String `reduceByKey` and string
+`groupByKey` with a live null value are that fallback. A value projection that kept a null int
+is that fallback too. A string-pair filter keeps the null int. With spill off, an over-budget
+int `countByKey` throws `ClosedKernelRefusal` and the action fails. With spill on, an
+over-budget post-exchange bucket spills, and a count table that still does not fit throws
+`ClosedKernelRefusal`. With spill off, an over-budget long `countByKey` throws
+`ClosedKernelRefusal` before a table and the action fails. The estimate charges 8-byte keys.
+With spill on, an over-budget post-exchange bucket spills, and a count table that still does
+not fit throws `ClosedKernelRefusal`. With spill off, an over-budget string `countByKey`
 throws `ClosedKernelRefusal` before a table and the action fails. The string estimate charges
-dictionary bytes. With spill on, one over-budget post-exchange bucket spills, and a count table
-that still does not fit throws `ClosedKernelRefusal`. The running partial is `O(distinct keys)`.
-That exception does not extend `ClassCastException`, so a refusal does not rerun on rows.
+dictionary bytes. With spill on, one over-budget post-exchange bucket spills, and a count
+table that still does not fit throws `ClosedKernelRefusal`. The running partial is
+`O(distinct keys)`. That exception does not extend `ClassCastException`, so a refusal does not
+rerun on rows.
 
 ## Ordering guarantees
 

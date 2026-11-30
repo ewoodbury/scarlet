@@ -2,6 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import scala.annotation.tailrec
 
+import com.ewoodbury.scarlet.columnar.ColumnarFallback
 import com.ewoodbury.scarlet.core.Plan
 import com.ewoodbury.scarlet.execution.schema.ColumnBinding.{Operator, ReducerWitness}
 import com.ewoodbury.scarlet.execution.schema.{Describe, KernelChoice}
@@ -113,6 +114,7 @@ private[execution] object AggregateAdmission:
   private def compiles(plan: Plan[_], op: PhysicalOp): Boolean =
     try PredicatePlan.compile(plan, op).flatMap(PredicatePlan.selectionSteps).exists(_.nonEmpty)
     catch
+      case _: ColumnarFallback => false
       case _: ClassCastException => false
       case _: IllegalStateException => false
 

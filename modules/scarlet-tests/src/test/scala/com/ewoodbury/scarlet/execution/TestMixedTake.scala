@@ -8,6 +8,7 @@ import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, HashJoin}
 import com.ewoodbury.scarlet.core.ScarletConf
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
+import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
  * `take` and `count` split a mixed plan before any `MapPartitionsOp` wrapper.
@@ -17,9 +18,9 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * batches, counts the tail, and `take` returns a short prefix in row order. `flatMap` and untyped
  * `sortBy` publish nothing. A lowered `filterKeys` or `filterValues` drops a null the row
  * predicate unboxes to `0`. [[ColumnarPlanner.tryRun]] of an int `mapValues` over a null key
- * throws. Either child under the tail still returns the row prefix. A one-sided join whose
- * lowered side disagrees makes [[MixedJoin.partitions]] return `None`. [[Describe]] is not the
- * route. A checksum is not the prefix.
+ * throws. Either child under the tail still returns the row prefix. A one-sided join whose lowered
+ * side disagrees makes [[MixedJoin.partitions]] return `None`. [[Describe]] is not the route. A
+ * checksum is not the prefix.
  */
 class TestMixedTake extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -128,22 +129,21 @@ class TestMixedTake extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   "mapPartitions over filterKeys of a null value" should "keep the row the decoder sees" in {
     val filtered = nullValue.filterKeys((key: Int) => key >= 0)
-    disagree(filtered, pass(filtered)) shouldBe "rejected"
+    disagree(filtered, pass(filtered)) shouldBe "refused"
   }
 
   "mapPartitions over filterValues of a null key" should "keep the row the decoder sees" in {
     val filtered = nullKey.filterValues((value: Int) => value >= 0)
-    disagree(filtered, pass(filtered)) shouldBe "rejected"
+    disagree(filtered, pass(filtered)) shouldBe "refused"
   }
 
   "mapPartitions over mapValues of a null key" should "keep the null key" in {
     val mapped = nullKey.mapValues((value: Int) => value + 1)
-    disagree(mapped, pass(mapped)) shouldBe "rejected"
+    disagree(mapped, pass(mapped)) shouldBe "refused"
   }
 
   "mapPartitions over a null source" should "keep the stored null without decoding" in {
-    val thrown = the[IllegalArgumentException] thrownBy ColumnarPlanner.tryRun(nullKey.plan)
-    thrown.getMessage should include("null Int32 pair")
+    ColumnarPlanner.tryRun(nullKey.plan).shouldBeEmpty
     val tailed = pass(nullKey)
     val counted = observeCount(tailed)
     counted.count shouldBe 3L
@@ -192,8 +192,8 @@ class TestMixedTake extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   /**
-   * `"short"` when the lowered child drops a null. `"rejected"` when the decoder throws. The tail
-   * still returns the row prefix, including that null.
+   * `"short"` when the lowered child drops a null. `"refused"` when `tryRun` returns `None`,
+   * including a `null Int32` pair. The tail still returns the row prefix, including that null.
    */
   private def disagree(
       child: DistCollection[(Int, Int)],
@@ -202,15 +202,11 @@ class TestMixedTake extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val rowCount = row(tailed.count())
     rowCount shouldBe 3L
     val outcome =
-      try
-        ColumnarPlanner.tryRun(child.plan) match
-          case Some(parts) =>
-            val decoded = parts.iterator.map(_.data.size.toLong).sum
-            if decoded < rowCount then "short" else "same"
-          case None => "refused"
-      catch
-        case e: IllegalArgumentException if e.getMessage.contains("null Int32 pair") =>
-          "rejected"
+      ColumnarPlanner.tryRun(child.plan) match
+        case Some(parts) =>
+          val decoded = parts.iterator.map(_.data.size.toLong).sum
+          if decoded < rowCount then "short" else "same"
+        case None => "refused"
     val counted = observeCount(tailed)
     counted.count shouldBe rowCount
     val seen = observe(tailed.take(2))

@@ -16,11 +16,18 @@ class TestColumnBatch extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   "primitive batches" should "roundtrip ints, longs, floats, bools, and int pairs" in {
     BatchCodec.decodeInts(BatchCodec.ints(Seq(1, -2, 0))) shouldBe Seq(1, -2, 0)
-    BatchCodec.decodeLongs(BatchCodec.longs(Seq(1L, Long.MinValue))) shouldBe Seq(1L, Long.MinValue)
+    BatchCodec.decodeLongs(BatchCodec.longs(Seq(1L, Long.MinValue))) shouldBe Seq(
+      1L,
+      Long.MinValue,
+    )
     BatchCodec.decodeFloat64s(BatchCodec.float64s(Seq(1.5, -0.25))) shouldBe Seq(1.5, -0.25)
-    BatchCodec.decodeBools(BatchCodec.bools(Seq(true, false, true))) shouldBe Seq(true, false, true)
+    BatchCodec
+      .decodeBools(BatchCodec.bools(Seq(true, false, true))) shouldBe Seq(true, false, true)
     BatchCodec.decodeBools(BatchCodec.bools(Iterable(true, false))) shouldBe Seq(true, false)
-    BatchCodec.decodeIntPairs(BatchCodec.intPairs(Seq((1, 2), (3, 4)))) shouldBe Seq((1, 2), (3, 4))
+    BatchCodec.decodeIntPairs(BatchCodec.intPairs(Seq((1, 2), (3, 4)))) shouldBe Seq(
+      (1, 2),
+      (3, 4),
+    )
   }
 
   it should "roundtrip empty sequences" in {
@@ -289,7 +296,8 @@ class TestColumnBatch extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   it should "decode join triples and reject a null without turning it into zero" in {
     val live = 70
-    val keys = Int32Column.of(Array.tabulate(live + 4)(identity), Validity.allValid(live + 4), live)
+    val keys =
+      Int32Column.of(Array.tabulate(live + 4)(identity), Validity.allValid(live + 4), live)
     val build = Int32Column(0 until live)
     val probe = Int32Column(0 until live)
     val dense = new ColumnBatch(
@@ -326,11 +334,11 @@ class TestColumnBatch extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     BatchCodec.decodeIntPairs(batch, rows, 0) shouldBe Seq.empty[(Int, Int)]
     BatchCodec.decodeIntPairs(batch, rows, 2) shouldBe Seq((1, 10), (3, 30))
     BatchCodec.decodeIntPairs(batch, 1) shouldBe Seq((1, 10))
-    val thrown = intercept[IllegalArgumentException] {
+    val thrown = intercept[ColumnarFallback] {
       BatchCodec.decodeIntPairs(batch, rows, 3)
     }
     thrown.getMessage should include("null Int32 pair at row 1")
-    an[IllegalArgumentException] should be thrownBy {
+    an[ColumnarFallback] should be thrownBy {
       BatchCodec.decodeIntPairs(batch, 2)
     }
   }

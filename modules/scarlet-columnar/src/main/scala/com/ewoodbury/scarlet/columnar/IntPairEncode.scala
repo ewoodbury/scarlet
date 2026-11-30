@@ -19,12 +19,12 @@ private[scarlet] object IntPairEncode:
     val count = values.size
     val leftValues = new Array[Int](count)
     val rightValues = new Array[Int](count)
-    val rows = values.iterator
+    val rows = PairRow.iterator(values)
     val left = new PairHoles
     val right = new PairHoles
     var row = 0
     while (row < count) {
-      val pair = rows.next()
+      val pair = PairRow.read(rows.next())
       write(pair, 0, "key", leftValues, left, row)
       write(pair, 1, "value", rightValues, right, row)
       row += 1
@@ -47,11 +47,11 @@ private[scarlet] object IntPairEncode:
     val role = if (ordinal == 0) "key" else "value"
     val count = values.size
     val stored = new Array[Int](count)
-    val rows = values.iterator
+    val rows = PairRow.iterator(values)
     val holes = new PairHoles
     var row = 0
     while (row < count) {
-      write(rows.next(), ordinal, role, stored, holes, row)
+      write(PairRow.read(rows.next()), ordinal, role, stored, holes, row)
       row += 1
     }
     new ColumnBatch(
@@ -84,7 +84,7 @@ private[scarlet] object IntPairEncode:
       case value: Int => into(row) = value
       case other =>
         val found = other.asInstanceOf[AnyRef].getClass.getName
-        throw new IllegalArgumentException(s"pair component expected an Int $role, found $found")
+        throw new ColumnarFallback(s"pair component expected an Int $role, found $found")
 
   /** Hole rows, allocated on the first null and doubled after that. */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))

@@ -7,10 +7,12 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * A join whose children are not both lowered.
  *
  * Exactly one child lowers. That side is decoded and the join runs on the row executor. There is
- * no hash join of one columnar side and one row side. [[ColumnarPlanner.tryRun]] of a null `Int32`
- * pair throws `IllegalArgumentException`, and a lowered `filterKeys` can drop a null the row
- * executor keeps. Either of those results returns `None` here. The caller then runs the original
- * plan on rows. A present-key side still publishes its batches before the row join.
+ * no hash join of one columnar side and one row side. A null `Int32` pair is a
+ * [[com.ewoodbury.scarlet.columnar.ColumnarFallback]], so [[ColumnarPlanner.tryRun]] returns
+ * `None`, and a lowered `filterKeys` can drop a null the row executor keeps. Either of those
+ * results returns `None` here. The caller then runs the original plan on rows. A present-key side
+ * still publishes its batches before the row join. A user [[IllegalArgumentException]] from a
+ * lambda propagates.
  *
  * This is not a kernel and it does not build a [[PhysicalOp]].
  */
@@ -65,8 +67,7 @@ private[execution] object MixedJoin:
 
   /** `None` when [[ColumnarPlanner.tryRun]] refuses the side or rejects a null `Int32` pair. */
   private def decode(plan: Plan[_]): Option[Seq[Partition[_]]] =
-    try ColumnarPlanner.tryRun(plan)
-    catch case _: IllegalArgumentException => None
+    ColumnarPlanner.tryRun(plan)
 
   /**
    * True when the decoded multiset is the multiset the row executor produces.

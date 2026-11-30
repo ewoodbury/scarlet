@@ -11,14 +11,15 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * wrapper does not lower, and a row run of it publishes no child batch. A fully bound sort stays
  * on [[ColumnarPlanner.tryTake]]. A fully bound count stays on [[ColumnarPlanner.tryCount]].
  *
- * A bare source is already the stored rows. It is not decoded. [[ColumnarPlanner.tryRun]] of a
- * null `Int32` pair throws `IllegalArgumentException`, and a lowered `filterKeys` or
- * `filterValues` drops a null the row predicate unboxes to `0` and keeps. A non-source child is
- * kept only when every decoded partition equals the row executor's partition, in order. A refused
- * decode, a rejected null pair, or a different partition runs on rows. A decode that ran has
- * already published its batches. [[MixedJoin]] still owns a join. A filter or compute above a join
- * packs those rows. A filter or compute of a scan stays a stage. This is not a kernel and it does
- * not build a [[PhysicalOp]].
+ * A bare source is already the stored rows. It is not decoded. A null `Int32` pair is a
+ * [[com.ewoodbury.scarlet.columnar.ColumnarFallback]], so [[ColumnarPlanner.tryRun]] returns
+ * `None`, and a lowered `filterKeys` or `filterValues` drops a null the row predicate unboxes to
+ * `0` and keeps. A non-source child is kept only when every decoded partition equals the row
+ * executor's partition, in order. That compare runs the child twice. A refused decode, a rejected
+ * null pair, or a different partition runs on rows. A decode that ran has already published its
+ * batches. A user [[IllegalArgumentException]] from a lambda propagates. [[MixedJoin]] still owns
+ * a join. A filter or compute above a join packs those rows. A filter or compute of a scan stays a
+ * stage. This is not a kernel and it does not build a [[PhysicalOp]].
  */
 @SuppressWarnings(
   Array(
@@ -121,8 +122,7 @@ private[execution] object MixedAction:
 
   /** `None` when [[ColumnarPlanner.tryRun]] refuses the plan or rejects a null `Int32` pair. */
   private def decode[A](plan: Plan[A]): Option[Seq[Partition[A]]] =
-    try ColumnarPlanner.tryRun(plan)
-    catch case _: IllegalArgumentException => None
+    ColumnarPlanner.tryRun(plan)
 
   private def sameOrder(decoded: Seq[Partition[_]], rows: Seq[Partition[_]]): Boolean =
     decoded.lengthCompare(rows.length) == 0 && decoded.zip(rows).forall { (left, right) =>

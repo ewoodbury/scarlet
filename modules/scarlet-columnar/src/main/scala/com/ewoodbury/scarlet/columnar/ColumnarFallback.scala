@@ -3,12 +3,14 @@ package com.ewoodbury.scarlet.columnar
 /**
  * A shape the columnar path declines on purpose, so the caller can use the row path.
  *
- * This extends [[ClassCastException]] so the existing fallback catches keep working, including a
- * cast that fails on a mistyped predicate. The class names the deliberate decline. A cast bug that
- * is not one of those declines stays a plain [[ClassCastException]]. A closed kernel that will not
- * run an input in memory is [[ClosedKernelRefusal]], not this decline, and the action fails.
+ * This is a dedicated control exception, not a [[ClassCastException]].
+ * [[com.ewoodbury.scarlet.execution.ColumnarPlanner.tryRun]] and the related try-paths catch only
+ * this type and return `None`. A user or kernel [[ClassCastException]] is not a decline and
+ * propagates. A closed kernel that will not run an input in memory is [[ClosedKernelRefusal]], not
+ * this decline, and the action fails.
  */
-final class ColumnarFallback(message: String) extends ClassCastException(message)
+@SuppressWarnings(Array("org.wartremover.warts.Null"))
+final class ColumnarFallback(message: String) extends RuntimeException(message, null, false, false)
 
 /**
  * A closed-kernel operator will not run this input in memory.

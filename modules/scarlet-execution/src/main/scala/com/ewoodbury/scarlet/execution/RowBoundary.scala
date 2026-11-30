@@ -9,19 +9,21 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * A row parent that keeps a columnar child.
  *
  * This is not a kernel and it does not build a [[PhysicalOp]]. Decode is
- * [[ColumnarPlanner.tryRun]] of the child. [[IllegalArgumentException]] is a failed decode,
- * including `null Int32 pair at row N`. A numeric array source has no null cell, so a successful
- * decode is kept without running that child again. A boxed source, a string source, or a join
- * still compares the decode with the row executor, in order. A disagreement is [[scala.None]], and
- * the caller runs the original plan on rows. This does not wrap that plan in another operator.
- * `flatMapValues` uses the same decode. Untyped `sortBy` sorts the kept partitions with the row
- * scheduler. Typed sorts stay on their kernels. `cogroup` decodes each child on its own and runs
- * the row cogroup. One disagreement runs the original plan on rows. A refused `map` or `mapValues`
- * uses this same decode. A plan [[ColumnarPlanner.tryRun]] accepts never reaches it.
- * [[MixedAction]] and [[MixedJoin]] stay on their own paths.
+ * [[ColumnarPlanner.tryRun]] of the child. A `null Int32` pair is a [[ColumnarFallback]], so
+ * `tryRun` returns `None`. A user [[IllegalArgumentException]] from a lambda propagates. A numeric
+ * array source has no null cell, so a successful decode is kept without running that child again.
+ * A boxed source, a string source, or a join still compares the decode with the row executor, in
+ * order. A disagreement is [[scala.None]], and the caller runs the original plan on rows. This
+ * does not wrap that plan in another operator. `flatMapValues` uses the same decode. Untyped
+ * `sortBy` sorts the kept partitions with the row scheduler. Typed sorts stay on their kernels.
+ * `cogroup` decodes each child on its own and runs the row cogroup. One disagreement runs the
+ * original plan on rows. A refused `map` or `mapValues` uses this same decode. A plan
+ * [[ColumnarPlanner.tryRun]] accepts never reaches it. [[MixedAction]] and [[MixedJoin]] stay on
+ * their own paths.
  *
  * [[childOracleRunsForTest]] counts the row-child compare. A numeric array child must not
- * increment it. A boxed child that still decodes must.
+ * increment it. A boxed child that still decodes must. That compare runs the child twice: once on
+ * the columnar path and once on the row executor.
  */
 @SuppressWarnings(
   Array(
@@ -135,8 +137,7 @@ private[execution] object RowBoundary:
 
   /** [[scala.None]] when [[ColumnarPlanner.tryRun]] refuses the plan or rejects a null pair. */
   private def decode[A](plan: Plan[A]): Option[Seq[Partition[A]]] =
-    try ColumnarPlanner.tryRun(plan)
-    catch case _: IllegalArgumentException => None
+    ColumnarPlanner.tryRun(plan)
 
   /** One cogroup child. [[Child.Disagree]] refuses the whole cogroup. */
   private enum Child[A]:
@@ -147,20 +148,18 @@ private[execution] object RowBoundary:
   /**
    * A matching decode, the original plan when the child does not lower, or a disagreement.
    *
-   * [[IllegalArgumentException]] is a disagreement, not a row child. A refused `tryRun` keeps the
-   * plan.
+   * A refused `tryRun`, including a `null Int32` pair, keeps the plan. A user exception from a
+   * lambda propagates.
    */
   private def childOf[A](plan: Plan[A]): Child[A] =
-    try
-      ColumnarPlanner.tryRun(plan) match
-        case None => Child.Kept(plan)
-        case Some(parts) if trusted(plan) => Child.Ready(freeze(parts))
-        case Some(parts) =>
-          noteChildOracle()
-          val columns = freeze(parts)
-          val rows = freeze(runRow(plan))
-          if sameOrder(columns, rows) then Child.Ready(columns) else Child.Disagree()
-    catch case _: IllegalArgumentException => Child.Disagree()
+    ColumnarPlanner.tryRun(plan) match
+      case None => Child.Kept(plan)
+      case Some(parts) if trusted(plan) => Child.Ready(freeze(parts))
+      case Some(parts) =>
+        noteChildOracle()
+        val columns = freeze(parts)
+        val rows = freeze(runRow(plan))
+        if sameOrder(columns, rows) then Child.Ready(columns) else Child.Disagree()
 
   private def ready[A](side: Child[A]): Boolean = side match
     case Child.Ready(_) => true

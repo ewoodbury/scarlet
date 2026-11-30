@@ -4,7 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.columnar.{BatchCodec, ColumnBatch}
+import com.ewoodbury.scarlet.columnar.{BatchCodec, ColumnBatch, ColumnarFallback}
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -136,7 +136,7 @@ class TestDecodePrefix extends AnyFlatSpec with Matchers with BeforeAndAfterEach
   private def rejectStrictPairs(sorted: DistCollection[(Int, Int)]): Unit =
     val op = ColumnarPlanner.lower(sorted.plan).getOrElse(fail("int sort did not lower"))
     val live = firstLive(interpreted(sorted.plan, op))
-    val rejected = the[IllegalArgumentException] thrownBy {
+    val rejected = the[ColumnarFallback] thrownBy {
       BatchCodec.decodeIntPairs(live, 1)
     }
     rejected.getMessage should include("null Int32 pair at row 0")

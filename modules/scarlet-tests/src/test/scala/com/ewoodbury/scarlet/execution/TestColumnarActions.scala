@@ -642,19 +642,18 @@ class TestColumnarActions extends AnyFlatSpec with Matchers with BeforeAndAfterE
 
     val badKey = Seq(erasedPair(Some(1), Some(2)), erasedCells("nope", Int.box(4)))
     val badValue = Seq(erasedPair(Some(1), Some(2)), erasedCells(Int.box(1), "nope"))
-    val columnarKeyMessage = "pair component expected an Int key, found java.lang.String"
-    val columnarValueMessage = "pair component expected an Int value, found java.lang.String"
     val rowKeyMessage = "grouped sum expected an Int key, found java.lang.String"
     val rowValueMessage = "grouped sum expected an Int value, found java.lang.String"
 
+    // The columnar encode declines with ColumnarFallback; the row path reports the type error.
     val columnarKey = intercept[IllegalArgumentException](columnar(summed(badKey)))
     val rowKey = intercept[IllegalArgumentException](row(summed(badKey)))
-    columnarKey.getMessage shouldBe columnarKeyMessage
+    columnarKey.getMessage shouldBe rowKeyMessage
     rowKey.getMessage shouldBe rowKeyMessage
 
     val columnarValue = intercept[IllegalArgumentException](columnar(summed(badValue)))
     val rowValue = intercept[IllegalArgumentException](row(summed(badValue)))
-    columnarValue.getMessage shouldBe columnarValueMessage
+    columnarValue.getMessage shouldBe rowValueMessage
     rowValue.getMessage shouldBe rowValueMessage
   }
 
