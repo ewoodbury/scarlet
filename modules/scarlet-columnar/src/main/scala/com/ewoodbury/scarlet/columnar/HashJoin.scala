@@ -74,6 +74,29 @@ object HashJoin:
     if (buildKeys.length == 0 || probeKeys.length == 0) then ColumnBatches.emptyIntJoin
     else indexed(buildKeys, buildValues).write(probeKeys, probeValues)
 
+  /** Build table shared across later [[PreparedInner.probe]] calls. */
+  def prepare(build: JoinSide): PreparedInner =
+    val buildKeys = ColumnHash.int32At(build.batch, build.key)
+    val buildValues = ColumnHash.int32At(build.batch, build.value)
+    require(buildKeys.length == buildValues.length, "build key and value columns differ in length")
+    if (buildKeys.length == 0) then new PreparedInner(None)
+    else new PreparedInner(Some(indexed(buildKeys, buildValues)))
+
+  /** Read-only inner table. Probe does not rebuild or mutate the table. */
+  final class PreparedInner private[HashJoin] (table: Option[BuildTable]):
+    def probe(side: JoinSide): ColumnBatch =
+      val probeKeys = ColumnHash.int32At(side.batch, side.key)
+      val probeValues = ColumnHash.int32At(side.batch, side.value)
+      require(
+        probeKeys.length == probeValues.length,
+        "probe key and value columns differ in length",
+      )
+      if (probeKeys.length == 0) then ColumnBatches.emptyIntJoin
+      else
+        table match
+          case Some(built) => built.write(probeKeys, probeValues)
+          case None => ColumnBatches.emptyIntJoin
+
   /**
    * Match rows [[innerInt32]] would publish. A null key is not a match. A null value is. No output
    * column is allocated.

@@ -90,9 +90,10 @@ kernels or `WideRun`. Wide sort and limit already land as gather stages that wra
 `WideOrder` (and the `WideOrderRows` comparators for keys the kernel does not cover).
 Wide group lands as a hash-shuffle stage through the existing job-scoped
 `ShuffleService`, then aggregates with `WideGroup` or the `WideGroupRows` oracle.
-Wide join and left outer join land as hash-shuffle stages through the same
-job-scoped service, then probe with `WideJoin` or the `WideJoinRows` oracle,
-honoring the existing broadcast-vs-hash choice. A later step replaces the
+Wide hash join and left hash join land as hash-shuffle stages through the same
+job-scoped service, then probe with `WideJoin` or the `WideJoinRows` oracle. A
+broadcast join is a gather-style stage: the left child is kept in place and the
+right child is broadcast once. A later step replaces the
 row-keyed group and join writes with a real `ShuffleService` column exchange
 and spill.
 

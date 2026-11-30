@@ -65,12 +65,15 @@ final class StageExecutor(
       stageInfo: StageBuilder.StageInfo,
       inputPartitions: Seq[Partition[_]],
       stageToShuffleId: Map[StageId, ShuffleId],
+      stageResults: Map[StageId, Seq[Partition[_]]] = Map.empty,
   ): Seq[Partition[_]] = {
     stageInfo.wideOp match {
       case Some(op: WideColumnSortOp) =>
         WideOrderStages.sort(op, inputPartitions, op.fields)
       case Some(op: WideColumnLimitOp) =>
         WideOrderStages.limit(op, inputPartitions, op.fields)
+      case Some(op: WideColumnJoinOp) if op.broadcast =>
+        executeWideBroadcastJoin(op, stageInfo, stageResults)
       case _ if inputPartitions.isEmpty =>
         logger.warn(s"Stage ${stageInfo.id.toInt} has no input partitions")
         Seq.empty[Partition[_]]
@@ -267,9 +270,8 @@ final class StageExecutor(
   }
 
   /**
-   * Per-partition wide join of already hash-shuffled slices. A broadcast join hashes the build
-   * once and probes every left slice; otherwise each co-partition is probed on its own. The driver
-   * merges output rows by the probe's first-seen index.
+   * Per-partition wide join of already hash-shuffled slices. Each co-partition is probed on its
+   * own. The driver merges output rows by the probe's first-seen index.
    */
   private def executeWideJoinOperation(
       op: WideColumnJoinOp,
@@ -284,16 +286,34 @@ final class StageExecutor(
     val rightParts = (0 until numPartitions).map { index =>
       shuffle.readPartition[Any, Any](rightShuffleId, PartitionId(index))
     }
-    val tasks =
-      if op.broadcast then
-        val build = rightParts.iterator.flatMap(part => WideJoinStages.rightRows(part)).toVector
-        val broadcastId = query.broadcast.broadcast(build)
-        val shared = query.broadcast.getBroadcast[(Long, WideRow)](broadcastId)
-        leftParts.map(part => WideJoinStages.probeTask(op, part, shared))
-      else
-        leftParts.zip(rightParts).map { (left, right) =>
-          WideJoinStages.probeTask(op, left, WideJoinStages.rightRows(right).toVector)
-        }
+    val rightFields = WideJoinStages.schemaOf(rightParts, op.rightFields)
+    val tasks = leftParts.zip(rightParts).map { (left, right) =>
+      WideJoinStages.probeTask(op, left, WideJoinStages.rightRows(right).toVector, rightFields)
+    }
+    val folded = scheduler.submitWithRetry(tasks, query.retryPolicy)
+    WideJoinStages.mergeSlices(op, folded)
+  }
+
+  /**
+   * Broadcast join: keep the left child's partitions, gather the right child, encode the build
+   * (batch plus hash table) once, and probe each left partition as a task.
+   */
+  private def executeWideBroadcastJoin(
+      op: WideColumnJoinOp,
+      stageInfo: StageBuilder.StageInfo,
+      stageResults: Map[StageId, Seq[Partition[_]]],
+  ): Seq[Partition[_]] = {
+    val (leftParts, rightParts) = WideJoinStages.broadcastInputs(stageInfo, stageResults)
+    val rightFields = WideJoinStages.schemaOf(rightParts, op.rightFields)
+    val build = WideJoinStages.prepareBuild(op, rightParts, rightFields)
+    val broadcastId = query.broadcast.broadcast(Seq(build))
+    val shared = query.broadcast.getBroadcast[WideJoinStages.SharedBuild](broadcastId) match
+      case Seq(one) => one
+      case other =>
+        throw new IllegalStateException(
+          s"expected one broadcast build, found ${other.size} entries",
+        )
+    val tasks = WideJoinStages.broadcastTasks(op, leftParts, shared)
     val folded = scheduler.submitWithRetry(tasks, query.retryPolicy)
     WideJoinStages.mergeSlices(op, folded)
   }

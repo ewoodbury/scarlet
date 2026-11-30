@@ -8,7 +8,7 @@ import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
-import com.ewoodbury.scarlet.runtime.local.LocalShuffleService
+import com.ewoodbury.scarlet.runtime.local.{LocalBroadcastService, LocalShuffleService}
 
 /**
  * Option B hash-shuffle stages for wide join and left outer join. Right, full, semi, and anti
@@ -58,6 +58,17 @@ class TestWideJoinStages extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     val planned = left.broadcastJoinColumns(right, 0, 0)
     val graph = StageBuilder.buildStageGraph(planned.plan)
     val info = graph.stages(graph.finalStageId)
+    info.isShuffleStage shouldBe false
+    info.inputSources.foreach {
+      case StageBuilder.StageOutput(_) => succeed
+      case other => fail(s"expected StageOutput, found $other")
+    }
+    graph.stages.values.foreach { stage =>
+      stage.inputSources.foreach {
+        case _: StageBuilder.ShuffleInput => fail("broadcast join must not shuffle")
+        case _ => succeed
+      }
+    }
     info.wideOp match
       case Some(op: WideColumnJoinOp) =>
         op.broadcast shouldBe true
@@ -117,8 +128,26 @@ class TestWideJoinStages extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     bothPaths(planned, innerOracle(planned))
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
     val parts = ExecutionService.get.executePartitions(planned.plan)
-    parts.headOption.map(_.data).exists(_.isInstanceOf[WideColumns]) shouldBe true
-    fieldNames(parts) shouldBe Vector("k", "v", "v_2")
+    parts.headOption.map(_.data).exists(_.isInstanceOf[WideColumns]) shouldBe false
+    fieldNames(parts) shouldBe Vector("k", "v", "v")
+  }
+
+  "a left (id, v, v_2) joined to (id, v)" should "keep the original names and match the oracle" in {
+    val planned = collidingLeft.hashJoinColumns(collidingRight, 0, 0)
+    bothPaths(planned, innerOracle(planned))
+    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    val parts = ExecutionService.get.executePartitions(planned.plan)
+    parts.headOption.map(_.data).exists(_.isInstanceOf[WideColumns]) shouldBe false
+    fieldNames(parts) shouldBe Vector("id", "v", "v_2", "v")
+  }
+
+  "duplicate right matches" should "follow the kernel order of the hit path" in {
+    val planned = orderedLeft.hashJoinColumns(orderedRight, 0, 0)
+    ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
+    val hit = cellsInOrder(ExecutionService.get.executePartitions(planned.plan))
+    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    val miss = cellsInOrder(ExecutionService.get.executePartitions(planned.plan))
+    miss shouldBe hit
   }
 
   "an empty left" should "return one empty partition on the stage path" in {
@@ -196,6 +225,15 @@ class TestWideJoinStages extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     storedCount shouldBe 0
   }
 
+  "a broadcast join miss" should "perform zero shuffle writes and one broadcast" in {
+    val beforeShuffle = shuffleWrites
+    val beforeBroadcast = broadcastWrites
+    onStages(left.broadcastJoinColumns(right, 0, 0))
+    storedCount shouldBe 0
+    (shuffleWrites - beforeShuffle) shouldBe 0
+    (broadcastWrites - beforeBroadcast) shouldBe 1
+  }
+
   private def joinOp(planned: DistCollection[WideRow]): Plan.WideJoinOp =
     planned.plan match
       case op: Plan.WideJoinOp => op
@@ -271,6 +309,16 @@ class TestWideJoinStages extends AnyFlatSpec with Matchers with BeforeAndAfterEa
   private def storedCount: Int =
     ScarletRuntime.get.shuffle match
       case local: LocalShuffleService => local.storedCount
+      case _ => 0
+
+  private def shuffleWrites: Int =
+    ScarletRuntime.get.shuffle match
+      case local: LocalShuffleService => local.writeCount
+      case _ => 0
+
+  private def broadcastWrites: Int =
+    ScarletRuntime.get.broadcast match
+      case local: LocalBroadcastService => local.writeCount
       case _ => 0
 
   private def left: DistCollection[WideRow] =
@@ -351,4 +399,35 @@ class TestWideJoinStages extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     DistCollection.ofColumns(
       Vector(WideInput.ints("k", Array(0, 1)), WideInput.ints("v", Array(20, 21))),
       2,
+    )
+
+  private def collidingLeft: DistCollection[WideRow] =
+    DistCollection.ofColumns(
+      Vector(
+        WideInput.ints("id", Array(0, 1)),
+        WideInput.ints("v", Array(10, 11)),
+        WideInput.ints("v_2", Array(30, 31)),
+      ),
+      2,
+    )
+
+  private def collidingRight: DistCollection[WideRow] =
+    DistCollection.ofColumns(
+      Vector(
+        WideInput.ints("id", Array(0, 1)),
+        WideInput.ints("v", Array(20, 21)),
+      ),
+      2,
+    )
+
+  private def orderedLeft: DistCollection[WideRow] =
+    DistCollection.ofColumns(
+      Vector(WideInput.ints("k", Array(1)), WideInput.ints("q", Array(10))),
+      1,
+    )
+
+  private def orderedRight: DistCollection[WideRow] =
+    DistCollection.ofColumns(
+      Vector(WideInput.ints("k", Array(1, 1)), WideInput.longs("p", Array(100L, 200L))),
+      1,
     )

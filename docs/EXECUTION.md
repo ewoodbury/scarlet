@@ -95,16 +95,27 @@ The driver concatenates those groups and sorts by first-seen index into one
 partition. A type the kernels do not accept is refused up front or routed to the
 oracle; it does not crash inside `WideGroup`.
 
-`StageBuilder` compiles wide join and left outer join as Option B hash-shuffle
-stages: both children are written through the existing job-scoped `ShuffleService`
-keyed by the join column (`createShuffleStageUnified`). Each co-partition is probed
-in parallel with `submitWithRetry` using today's `WideJoin.probe` kernel when the
-keys are int or long (the same gate as the kernel). A broadcast hint, or the
-existing `JoinCost` rule when the hint is empty, hashes the build once and probes
-every left slice; otherwise each slice probes only its build bucket. The driver
-merges output rows by the probe's first-seen index into one `WideColumns` partition. A repeated output name is uniquified so a SQL join that keeps both copies of a column can still feed a later compute or project. A type the
-kernels do not accept is refused with the `WideJoinRows` message, not a crash
-inside `WideJoin`. Right, full, semi, and anti wide joins are not planned.
+`StageBuilder` compiles a wide hash join and a wide left hash join as Option B
+hash-shuffle stages: both children are written through the existing job-scoped
+`ShuffleService` keyed by the join column (`createShuffleStageUnified`). The write
+is a row-keyed `(key, (index, row))` tuple, not a column exchange. Partitioning
+follows the key's runtime hash, so `Int(-1)` and `Long(-1L)` land in different
+buckets and must not be mixed in one join; the type gate already refuses a mixed
+kind. Each co-partition is probed in parallel with `submitWithRetry` using today's
+`WideJoin.probe` kernel when the keys are int or long (the same gate as the
+kernel). A broadcast hint, or the existing `JoinCost` rule when the hint is empty,
+builds a gather-style stage instead: the left child is read in place (no hash
+write), the right child is gathered and broadcast once, and the build (batch plus
+hash table) is encoded once and shared read-only across one probe task per left
+partition. The driver merges output rows by the probe's first-seen index into one
+partition. That partition is `WideColumns` when the output names are unique;
+otherwise it stays a row partition with the original names, including a repeated
+name when a SQL join keeps both copies of a column. Duplicate right matches for one
+left row follow the kernel `HashJoin` order (newest-first in the build chain), which
+is the same as the hit path. The old `WideJoinRows` oracle prepends matches and is
+not the order contract; that walk is a kernel detail. A type the kernels do
+not accept is refused with the `WideJoinRows` message, not a crash inside
+`WideJoin`. Right, full, semi, and anti wide joins are not planned.
 
 When `ColumnarPlanner.tryRun` misses and the children also miss,
 `DefaultExecutionService` and `MixedAction` send a stageable sort, limit, group, or

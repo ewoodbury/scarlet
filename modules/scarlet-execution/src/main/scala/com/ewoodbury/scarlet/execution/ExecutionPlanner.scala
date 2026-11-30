@@ -211,7 +211,8 @@ final class ExecutionPlanner(
         logger.info(s"ExecutionPlanner: executing stage ${stageId.toInt}")
         val inputPartitions =
           stageExecutor.getInputPartitionsForStage(stageInfo, stageResults, shuffleMappings)
-        val results = stageExecutor.executeStage(stageInfo, inputPartitions, shuffleMappings)
+        val results =
+          stageExecutor.executeStage(stageInfo, inputPartitions, shuffleMappings, stageResults)
         val updatedMappings = writeShuffleIfNeeded(stageInfo, results, stageGraph) match {
           case Some((shuffleId, _)) => shuffleMappings + (stageInfo.id -> shuffleId)
           case None => shuffleMappings

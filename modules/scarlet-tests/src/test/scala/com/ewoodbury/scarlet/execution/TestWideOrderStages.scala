@@ -62,7 +62,7 @@ class TestWideOrderStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
   }
 
   it should "accept a sort of a wide join as a gather after a hash-shuffle" in {
-    val planned = numbers.joinColumns(numbers, 0, 0).sortColumn(0, descending = false)
+    val planned = numbers.joinColumns(partners, 0, 0).sortColumn(0, descending = false)
     StageBuilderWide.stageable(planned.plan) shouldBe true
     val graph = StageBuilder.buildStageGraph(planned.plan)
     val info = graph.stages(graph.finalStageId)
@@ -290,6 +290,12 @@ class TestWideOrderStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
         WideInput.nullableInts("n", Array(-1, 2, 0, 0), Array(true, true, true, false)),
         WideInput.ints("id", Array(2, 1, 3, 0)),
       ),
+      2,
+    )
+
+  private def partners: DistCollection[WideRow] =
+    DistCollection.ofColumns(
+      Vector(WideInput.ints("n", Array(-1, 2)), WideInput.ints("rid", Array(8, 9))),
       2,
     )
 

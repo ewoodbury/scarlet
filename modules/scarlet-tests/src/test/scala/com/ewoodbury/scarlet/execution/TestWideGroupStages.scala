@@ -54,7 +54,7 @@ class TestWideGroupStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
   }
 
   it should "accept a wide join as a stageable child of a group" in {
-    val planned = numbers.joinColumns(numbers, 0, 0).groupColumns(0, 1)
+    val planned = numbers.joinColumns(partners, 0, 0).groupColumns(0, 1)
     StageBuilderWide.stageable(planned.plan) shouldBe true
     noException should be thrownBy StageBuilder.buildStageGraph(planned.plan)
   }
@@ -242,6 +242,12 @@ class TestWideGroupStages extends AnyFlatSpec with Matchers with BeforeAndAfterE
         WideInput.nullableInts("n", Array(1, 0, 1, 2), Array(true, false, true, true)),
         WideInput.ints("q", Array(10, 99, 1, 4)),
       ),
+      2,
+    )
+
+  private def partners: DistCollection[WideRow] =
+    DistCollection.ofColumns(
+      Vector(WideInput.ints("n", Array(1, 2)), WideInput.ints("p", Array(7, 8))),
       2,
     )
 

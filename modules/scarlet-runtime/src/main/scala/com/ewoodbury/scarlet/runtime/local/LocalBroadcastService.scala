@@ -23,6 +23,7 @@ final class LocalBroadcastService extends BroadcastService:
   private val storage = new ConcurrentHashMap[BroadcastId, Seq[_]]()
   private val owners = new ConcurrentHashMap[BroadcastId, java.lang.Long]()
   private val nextBroadcastId = new AtomicInteger(0)
+  private val writes = new AtomicInteger(0)
 
   def broadcast[T](data: Seq[T]): BroadcastId =
     val id = BroadcastId(nextBroadcastId.getAndIncrement())
@@ -30,6 +31,7 @@ final class LocalBroadcastService extends BroadcastService:
     JobScope.current.foreach { job =>
       val _ = owners.put(id, java.lang.Long.valueOf(job))
     }
+    val _ = writes.incrementAndGet()
     id
 
   def getBroadcast[T](id: BroadcastId): Seq[T] =
@@ -40,6 +42,7 @@ final class LocalBroadcastService extends BroadcastService:
   def clear(): Unit =
     storage.clear()
     owners.clear()
+    writes.set(0)
 
   override def releaseJob(jobId: Long): Unit =
     val stale = new java.util.ArrayList[BroadcastId]()
@@ -53,3 +56,6 @@ final class LocalBroadcastService extends BroadcastService:
 
   /** Broadcast datasets currently stored. */
   def storedCount: Int = storage.size()
+
+  /** Broadcasts since construction or the last [[clear]]. Not decreased by release. */
+  def writeCount: Int = writes.get()

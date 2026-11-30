@@ -27,6 +27,7 @@ final class LocalShuffleService extends ShuffleService:
   private val storage = new ConcurrentHashMap[ShuffleId, ShuffleData[_, _]]()
   private val owners = new ConcurrentHashMap[ShuffleId, java.lang.Long]()
   private val nextShuffleId = new AtomicInteger(0)
+  private val writes = new AtomicInteger(0)
 
   /** Partitions keyed data; a null key is routed by the partitioner rather than rejected here. */
   def partitionByKey[K, V](
@@ -53,6 +54,7 @@ final class LocalShuffleService extends ShuffleService:
     JobScope.current.foreach { job =>
       val _ = owners.put(id, java.lang.Long.valueOf(job))
     }
+    val _ = writes.incrementAndGet()
     id
 
   def readPartition[K, V](id: ShuffleId, partitionId: PartitionId): Partition[(K, V)] =
@@ -71,6 +73,7 @@ final class LocalShuffleService extends ShuffleService:
   def clear(): Unit =
     storage.clear()
     owners.clear()
+    writes.set(0)
 
   override def releaseJob(jobId: Long): Unit =
     val stale = new java.util.ArrayList[ShuffleId]()
@@ -84,3 +87,6 @@ final class LocalShuffleService extends ShuffleService:
 
   /** Shuffle datasets currently stored. A count of a width change leaves this at zero. */
   def storedCount: Int = storage.size()
+
+  /** Shuffle writes since construction or the last [[clear]]. Not decreased by release. */
+  def writeCount: Int = writes.get()
