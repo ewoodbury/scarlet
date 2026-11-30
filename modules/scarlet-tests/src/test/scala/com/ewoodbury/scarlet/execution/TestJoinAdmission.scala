@@ -205,7 +205,8 @@ class TestJoinAdmission extends AnyFlatSpec with Matchers with BeforeAndAfterEac
 
   /** Tag and a published batch. A row checksum still matches after [[ColumnarFallback]]. */
   private def published(plan: Plan[_], tag: KernelChoice): Describe.Described =
-    val described = Describe.describe(plan).getOrElse(fail("plan did not lower"))
+    val described =
+      Describe.describe(plan, QueryContext.compatibility).getOrElse(fail("plan did not lower"))
     described.choice shouldBe tag
     ColumnarPlanner.tryRun(plan).isDefined shouldBe true
     described

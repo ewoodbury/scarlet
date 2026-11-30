@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
+import scala.annotation.unused
+
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{ColumnField, Partition, WideColumns, WideRow}
 
@@ -9,6 +11,9 @@ import com.ewoodbury.scarlet.core.{ColumnField, Partition, WideColumns, WideRow}
  * The physical tree is encoded from owned [[WideColumns]], filtered and projected as batches, and
  * decoded to [[WideRow]] only at the boundary. A compare the lowering refused never reaches this
  * object.
+ *
+ * The [[QueryContext]] parameter is a seam for later PRs. This object does not read it yet: wide
+ * batches still use process-global conf and the process-wide morsel pool.
  */
 private[execution] object WideRun:
 
@@ -17,17 +22,29 @@ private[execution] object WideRun:
       Partition(WideBatch.decode(table.batch, table.fields))
     }
 
+  def partitions(op: PhysicalOp, @unused query: QueryContext): Seq[Partition[WideRow]] =
+    partitions(op)
+
   def take(op: PhysicalOp, n: Int): Option[Seq[WideRow]] =
     val rows = run(op).iterator.flatMap { table =>
       WideBatch.decode(table.batch, table.fields).iterator
     }
     Some(rows.take(n).toSeq)
 
+  def take(op: PhysicalOp, n: Int, @unused query: QueryContext): Option[Seq[WideRow]] =
+    take(op, n)
+
   def batches(op: PhysicalOp): Seq[ColumnBatch] =
     run(op).map(_.batch)
 
+  def batches(op: PhysicalOp, @unused query: QueryContext): Seq[ColumnBatch] =
+    batches(op)
+
   def rowCount(op: PhysicalOp): Long =
     run(op).foldLeft(0L)((total, table) => total + table.batch.length.toLong)
+
+  def rowCount(op: PhysicalOp, @unused query: QueryContext): Long =
+    rowCount(op)
 
   private final case class Table(fields: Vector[ColumnField], batch: ColumnBatch)
 

@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.{ColumnReduce, WideDecimal}
-import com.ewoodbury.scarlet.core.{ColumnKind, Plan, ScarletConf, WideRow}
+import com.ewoodbury.scarlet.core.{ColumnKind, Plan, WideRow}
 
 /**
  * Sum of one long column of a wide row.
@@ -12,8 +12,8 @@ import com.ewoodbury.scarlet.core.{ColumnKind, Plan, ScarletConf, WideRow}
  */
 private[execution] object WideSum:
 
-  def longColumn(plan: Plan[WideRow], ordinal: Int): Option[Long] =
-    lowered(plan, ordinal).flatMap { (op, kind) =>
+  def longColumn(plan: Plan[WideRow], ordinal: Int, query: QueryContext): Option[Long] =
+    lowered(plan, ordinal, query).flatMap { (op, kind) =>
       kind match
         case ColumnKind.Int64 =>
           Some(ColumnReduce.sumInt64(WideRun.batches(op).toVector, ordinal))
@@ -21,18 +21,22 @@ private[execution] object WideSum:
     }
 
   /** Ungrouped decimal sum. [[None]] when the plan does not lower or the column is not decimal. */
-  def decimalColumn(plan: Plan[WideRow], ordinal: Int): Option[Long] =
-    lowered(plan, ordinal).flatMap { (op, kind) =>
+  def decimalColumn(plan: Plan[WideRow], ordinal: Int, query: QueryContext): Option[Long] =
+    lowered(plan, ordinal, query).flatMap { (op, kind) =>
       kind match
         case ColumnKind.Decimal(_, _) =>
           Some(WideDecimal.sum(WideRun.batches(op).toVector, ordinal))
         case _ => None
     }
 
-  private def lowered(plan: Plan[WideRow], ordinal: Int): Option[(PhysicalOp, ColumnKind)] =
-    if (!ScarletConf.get.columnarExecution) then None
+  private def lowered(
+      plan: Plan[WideRow],
+      ordinal: Int,
+      query: QueryContext,
+  ): Option[(PhysicalOp, ColumnKind)] =
+    if (!query.conf.columnarExecution) then None
     else
-      ColumnarPlanner.lower(plan).flatMap { op =>
+      ColumnarPlanner.lower(plan, query).flatMap { op =>
         if (op.kind eq PhysicalOp.Kind.Columns) then
           WideLowering.fieldsOf(op).flatMap { fields =>
             if (ordinal >= 0 && ordinal < fields.size) then Some((op, fields(ordinal).kind))

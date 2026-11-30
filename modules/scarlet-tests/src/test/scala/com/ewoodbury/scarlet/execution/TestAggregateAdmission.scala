@@ -37,7 +37,9 @@ class TestAggregateAdmission extends AnyFlatSpec with Matchers with BeforeAndAft
       .filterKeys((key: Int) => key > 1)
       .mapIntKey((key: Int) => key + 1)
       .reduceByKey[Int, Int](_ + _)
-    val described = Describe.describe(reduced.plan).getOrElse(fail("reduce did not lower"))
+    val described = Describe
+      .describe(reduced.plan, QueryContext.compatibility)
+      .getOrElse(fail("reduce did not lower"))
     described.choice shouldBe KernelChoice.IntHashAggregate
     described.root.shape shouldBe "HashAggregate(Exchange(MapKey(FilterKey(Scan))))"
     ColumnarPlanner.tryRun(reduced.plan).isDefined shouldBe true
@@ -125,7 +127,9 @@ class TestAggregateAdmission extends AnyFlatSpec with Matchers with BeforeAndAft
 
   /** Tag and a published batch. A row checksum still matches after [[ColumnarFallback]]. */
   private def published(plan: Plan[_], tag: KernelChoice, shape: String): Unit =
-    val described = Describe.describe(plan).getOrElse(fail("aggregate did not lower"))
+    val described = Describe
+      .describe(plan, QueryContext.compatibility)
+      .getOrElse(fail("aggregate did not lower"))
     described.choice shouldBe tag
     described.root.shape shouldBe shape
     ColumnarPlanner.tryRun(plan).isDefined shouldBe true

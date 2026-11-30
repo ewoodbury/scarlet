@@ -1,7 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.core.{Partition, Plan}
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
  * A join whose children are not both lowered.
@@ -28,28 +27,34 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
 )
 private[execution] object MixedJoin:
 
-  def partitions[A](plan: Plan[A]): Option[Seq[Partition[A]]] =
-    bound(plan) match
+  def partitions[A](
+      plan: Plan[A],
+      query: QueryContext,
+  ): Option[Seq[Partition[A]]] =
+    bound(plan, query) match
       case None => None
       case Some(side) =>
         val part = child(plan, side)
-        decode(part) match
-          case Some(decoded) if sameRows(decoded, part) =>
-            Some(runRow(rewrite(plan, side, decoded)))
+        decode(part, query) match
+          case Some(decoded) if sameRows(decoded, part, query) =>
+            Some(runRow(rewrite(plan, side, decoded), query))
           case _ => None
 
   private enum Side:
     case Left, Right
 
-  private def bound(plan: Plan[_]): Option[Side] = plan match
-    case Plan.JoinOp(left, right, _) => one(left, right)
-    case Plan.LeftOuterJoinOp(left, right, _) => one(left, right)
-    case Plan.RightOuterJoinOp(left, right, _) => one(left, right)
-    case Plan.FullOuterJoinOp(left, right, _) => one(left, right)
+  private def bound(plan: Plan[_], query: QueryContext): Option[Side] = plan match
+    case Plan.JoinOp(left, right, _) => one(left, right, query)
+    case Plan.LeftOuterJoinOp(left, right, _) => one(left, right, query)
+    case Plan.RightOuterJoinOp(left, right, _) => one(left, right, query)
+    case Plan.FullOuterJoinOp(left, right, _) => one(left, right, query)
     case _ => None
 
-  private def one(left: Plan[_], right: Plan[_]): Option[Side] =
-    (ColumnarPlanner.lower(left).isDefined, ColumnarPlanner.lower(right).isDefined) match
+  private def one(left: Plan[_], right: Plan[_], query: QueryContext): Option[Side] =
+    (
+      ColumnarPlanner.lower(left, query).isDefined,
+      ColumnarPlanner.lower(right, query).isDefined,
+    ) match
       case (true, false) => Some(Side.Left)
       case (false, true) => Some(Side.Right)
       case _ => None
@@ -66,8 +71,8 @@ private[execution] object MixedJoin:
     case Side.Right => right
 
   /** `None` when [[ColumnarPlanner.tryRun]] refuses the side or rejects a null `Int32` pair. */
-  private def decode(plan: Plan[_]): Option[Seq[Partition[_]]] =
-    ColumnarPlanner.tryRun(plan)
+  private def decode(plan: Plan[_], query: QueryContext): Option[Seq[Partition[_]]] =
+    ColumnarPlanner.tryRun(plan, query)
 
   /**
    * True when the decoded multiset is the multiset the row executor produces.
@@ -75,8 +80,8 @@ private[execution] object MixedJoin:
    * Named erasure boundary. `productElement` reads a null component without unboxing it, so a null
    * key is not the same row as key `0`. A string `"null"` is not a null cell.
    */
-  private def sameRows(decoded: Seq[Partition[_]], plan: Plan[_]): Boolean =
-    counts(decoded) == counts(rowPartitions(plan))
+  private def sameRows(decoded: Seq[Partition[_]], plan: Plan[_], query: QueryContext): Boolean =
+    counts(decoded) == counts(rowPartitions(plan, query))
 
   private def counts(parts: Seq[Partition[_]]): Map[Cell, Int] =
     parts.iterator
@@ -135,9 +140,8 @@ private[execution] object MixedJoin:
     val other = (if side == Side.Left then right else left).asInstanceOf[Plan[(Any, Any)]]
     if side == Side.Left then build(source, other) else build(other, source)
 
-  private def rowPartitions(plan: Plan[_]): Seq[Partition[_]] = runRow(plan)
+  private def rowPartitions(plan: Plan[_], query: QueryContext): Seq[Partition[_]] =
+    runRow(plan, query)
 
-  private def runRow[A](plan: Plan[A]): Seq[Partition[A]] =
-    val runtime = ScarletRuntime.get
-    val scheduler = new DAGScheduler(runtime.shuffle, runtime.scheduler, runtime.partitioner)
-    scheduler.executePartitions(plan)
+  private def runRow[A](plan: Plan[A], query: QueryContext): Seq[Partition[A]] =
+    new DAGScheduler(query).executePartitions(plan)

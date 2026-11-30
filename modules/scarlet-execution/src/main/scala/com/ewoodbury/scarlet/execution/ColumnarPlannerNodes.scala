@@ -387,17 +387,17 @@ private[execution] trait ColumnarPlannerNodes:
 
   /** String plans name the dictionary layout. String pairs and string joins name their columns. */
   protected def layoutOf(kind: PhysicalOp.Kind): Layout = kind match
-    case PhysicalOp.Kind.Strings => Layout.Utf8Dict(ScarletConf.get.columnarBatchSize)
-    case PhysicalOp.Kind.StringPairs => Layout.StringPair(ScarletConf.get.columnarBatchSize)
+    case PhysicalOp.Kind.Strings => Layout.Utf8Dict(batchSize)
+    case PhysicalOp.Kind.StringPairs => Layout.StringPair(batchSize)
     case PhysicalOp.Kind.StringTriples | PhysicalOp.Kind.StringOuter =>
-      Layout.StringTriple(ScarletConf.get.columnarBatchSize)
-    case PhysicalOp.Kind.GroupedInts => Layout.GroupedInt(ScarletConf.get.columnarBatchSize)
+      Layout.StringTriple(batchSize)
+    case PhysicalOp.Kind.GroupedInts => Layout.GroupedInt(batchSize)
     case PhysicalOp.Kind.GroupedStrings =>
-      Layout.GroupedString(ScarletConf.get.columnarBatchSize)
+      Layout.GroupedString(batchSize)
     case PhysicalOp.Kind.GroupedLongs =>
-      Layout.GroupedLong(ScarletConf.get.columnarBatchSize)
+      Layout.GroupedLong(batchSize)
     case PhysicalOp.Kind.GroupedIntLongs =>
-      Layout.GroupedIntLong(ScarletConf.get.columnarBatchSize)
+      Layout.GroupedIntLong(batchSize)
     case PhysicalOp.Kind.Ints | PhysicalOp.Kind.Longs | PhysicalOp.Kind.Floats |
         PhysicalOp.Kind.Bools | PhysicalOp.Kind.Pairs | PhysicalOp.Kind.Triples |
         PhysicalOp.Kind.LongPairs | PhysicalOp.Kind.LongCounts | PhysicalOp.Kind.LongTriples |
@@ -405,19 +405,43 @@ private[execution] trait ColumnarPlannerNodes:
         PhysicalOp.Kind.StringCountSums | PhysicalOp.Kind.IntLongSums |
         PhysicalOp.Kind.IntLongTriples | PhysicalOp.Kind.IntLongOuter | PhysicalOp.Kind.Float32s |
         PhysicalOp.Kind.Columns =>
-      Layout.Columnar(ScarletConf.get.columnarBatchSize)
+      Layout.Columnar(batchSize)
+
+  /**
+   * Runs `body` with `query` visible to [[batchSize]], [[parallelism]], and [[shuffleWidth]].
+   * Layout and kernel helpers still take `Plan => Option[PhysicalOp]`, so the active query is
+   * scoped here rather than added to that function type. Nested calls restore the previous query.
+   * Outside this scope those helpers read `ScarletConf.get`, which is what tests and benches that
+   * call them directly expect.
+   */
+  private[execution] def inQuery[A](query: QueryContext)(body: => A): A =
+    val previous = activeQuery.get()
+    activeQuery.set(query)
+    try body
+    finally
+      if previous == null then activeQuery.remove() else activeQuery.set(previous)
+
+  private val activeQuery = new ThreadLocal[QueryContext]
+
+  private def activeConf: ScarletConf =
+    val query = activeQuery.get()
+    if query == null then ScarletConf.get else query.conf
 
   private[execution] def batchSize: Int =
-    val size = ScarletConf.get.columnarBatchSize
+    val size = activeConf.columnarBatchSize
     require(size > 0, s"columnar batch size must be positive, got $size")
     size
 
   private[execution] def parallelism: Int =
-    val workers = ScarletConf.get.threadPoolSize
+    val workers = activeConf.threadPoolSize
     require(workers > 0, s"thread pool size must be positive, got $workers")
     workers
 
+  /**
+   * Shuffle width of the query currently inside [[ColumnarPlanner.lower]] or a try-path. Outside
+   * that scope this is `ScarletConf.get.defaultShufflePartitions`.
+   */
   private[execution] def shuffleWidth: Int =
-    val width = ScarletConf.get.defaultShufflePartitions
+    val width = activeConf.defaultShufflePartitions
     require(width > 0, s"shuffle partitions must be positive, got $width")
     width

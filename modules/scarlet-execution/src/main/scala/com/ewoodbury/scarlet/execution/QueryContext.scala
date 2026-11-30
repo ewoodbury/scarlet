@@ -1,0 +1,169 @@
+package com.ewoodbury.scarlet.execution
+
+import java.util.concurrent.atomic.AtomicLong
+
+import com.ewoodbury.scarlet.columnar.{ColumnMetrics, MetricsSink, MorselScheduler}
+import com.ewoodbury.scarlet.core.{RetryPolicy, ScarletConf}
+import com.ewoodbury.scarlet.runtime.ScarletRuntime
+import com.ewoodbury.scarlet.runtime.api.{
+  BroadcastService,
+  Partitioner,
+  ShuffleService,
+  TaskScheduler,
+}
+
+/**
+ * Live view of the spill fields on a [[ScarletConf]]. Spill routing is unchanged in this PR; later
+ * P1.4 work can key cleanup off the owning [[QueryContext]].
+ */
+final case class SpillSettings(
+    enabled: Boolean,
+    budgetBytes: Long,
+    directory: String,
+    maxFiles: Int,
+    maxBytes: Long,
+    fanIn: Int,
+)
+
+object SpillSettings:
+
+  def from(conf: ScarletConf): SpillSettings =
+    SpillSettings(
+      enabled = conf.spillEnabled,
+      budgetBytes = conf.spillBudgetBytes,
+      directory = conf.spillDirectory,
+      maxFiles = conf.spillMaxFiles,
+      maxBytes = conf.spillMaxBytes,
+      fanIn = conf.spillFanIn,
+    )
+
+/** Identifier allocated for one [[QueryContext]]. Not used for cleanup in this PR. */
+opaque type JobId = Long
+
+object JobId:
+  private[execution] def apply(value: Long): JobId = value
+
+  extension (self: JobId) def toLong: Long = self
+
+/**
+ * Per-query execution wiring: conf, task scheduler, shuffle, partitioner, broadcast, spill,
+ * metrics, and a job id.
+ *
+ * [[QueryContext.compatibility]] reads process-global [[ScarletConf]] live, so DistCollection,
+ * Sql.run, and the public [[DefaultExecutionService]] methods keep their signatures and the same
+ * mid-action `ScarletConf.set` behavior. The runtime components (scheduler, shuffle, partitioner,
+ * broadcast) are resolved once when the context is created, so a later `ScarletRuntime.set` or
+ * thread-local override is not visible to that action. [[QueryContext.of]] holds the conf and
+ * runtime it was given.
+ *
+ * This type is plumbing. It does not unify the two pools, does not scope shuffle, broadcast, or
+ * spill cleanup to the job, and does not classify retries. Seams for later PRs:
+ *
+ *   - P1.3: [[mapMorsels]] and [[mapMorselsByThread]] still dispatch on the process-wide
+ *     [[MorselScheduler]] ForkJoinPool. Row tasks still use [[scheduler]]. The two pools stay
+ *     separate.
+ *   - P1.4: [[jobId]] is allocated per context and is not used for cleanup. Shuffle, broadcast,
+ *     and spill data still live until an explicit `clear()`.
+ *   - P1.5: [[retryPolicy]] is the policy built from [[conf]] and is not consulted here.
+ *     [[RetryPolicy]] still retries every exception when `retryableExceptions` is empty.
+ *
+ * Memory budget fields already live on [[ScarletConf]] (`broadcastBuildBudgetBytes`,
+ * `spillBudgetBytes`); there is no separate budget object.
+ */
+final class QueryContext private (
+    confOf: () => ScarletConf,
+    runtime: ScarletRuntime.RuntimeComponents,
+    val jobId: JobId,
+):
+
+  def conf: ScarletConf = confOf()
+
+  def scheduler: TaskScheduler = runtime.scheduler
+
+  def shuffle: ShuffleService = runtime.shuffle
+
+  def partitioner: Partitioner = runtime.partitioner
+
+  def broadcast: BroadcastService = runtime.broadcast
+
+  /** Spill fields from the current [[conf]]. */
+  def spill: SpillSettings = SpillSettings.from(conf)
+
+  /**
+   * The process-wide installed metrics sink. This context does not install or restore one; a later
+   * [[ColumnMetrics.install]] is visible to an existing compatibility context.
+   */
+  def metrics: MetricsSink = ColumnMetrics.sink
+
+  /** Policy from the current [[conf]]. Not used to classify retries in this PR. */
+  def retryPolicy: RetryPolicy = conf.retryPolicy
+
+  /**
+   * P1.3 seam: still the process-wide morsel pool, not [[scheduler]]. This PR does not rewrite
+   * kernel call sites to go through this helper.
+   */
+  def mapMorsels[M, A](morsels: Vector[M], parallelism: Int)(worker: (Int, M) => A): Vector[A] =
+    MorselScheduler.map(morsels, parallelism)(worker)
+
+  /** Same dispatch as [[mapMorsels]], with the thread id passed to the worker. */
+  def mapMorselsByThread[M, A](morsels: Vector[M], parallelism: Int)(
+      worker: (Int, M) => A,
+  ): Vector[A] =
+    MorselScheduler.mapByThread(morsels, parallelism)(worker)
+
+object QueryContext:
+
+  private val jobs = new AtomicLong(0L)
+
+  private val liveConf: () => ScarletConf = () => ScarletConf.get
+
+  /**
+   * A new job id. Conf is read live from the process global. Runtime components are the
+   * [[ScarletRuntime]] in effect at this call, held for the life of the context.
+   */
+  def compatibility: QueryContext =
+    of(liveConf, ScarletRuntime.get, JobId(jobs.incrementAndGet()))
+
+  /** An explicit context that holds `conf` and `runtime`. Allocates a job id. */
+  def of(conf: ScarletConf, runtime: ScarletRuntime.RuntimeComponents): QueryContext =
+    of(conf, runtime, JobId(jobs.incrementAndGet()))
+
+  /**
+   * An explicit context with a chosen job id. Test and internal helpers only; public callers
+   * should use [[of]] and let the job id be allocated.
+   */
+  private[execution] def of(
+      conf: ScarletConf,
+      runtime: ScarletRuntime.RuntimeComponents,
+      jobId: JobId,
+  ): QueryContext =
+    of(() => conf, runtime, jobId)
+
+  private def of(
+      confOf: () => ScarletConf,
+      runtime: ScarletRuntime.RuntimeComponents,
+      jobId: JobId,
+  ): QueryContext =
+    new QueryContext(confOf, runtime, jobId)
+
+  /**
+   * A context whose scheduler, shuffle, and partitioner are the instances given here. Broadcast is
+   * taken from the current [[ScarletRuntime]]. Conf stays live. Used by the three-argument
+   * [[DAGScheduler]], [[JoinExecutor]], and [[ShuffleHandler]] helpers so those components and the
+   * context cannot disagree.
+   */
+  private[execution] def fromComponents(
+      shuffle: ShuffleService,
+      scheduler: TaskScheduler,
+      partitioner: Partitioner,
+  ): QueryContext =
+    of(
+      liveConf,
+      ScarletRuntime.RuntimeComponents(
+        scheduler = scheduler,
+        shuffle = shuffle,
+        partitioner = partitioner,
+        broadcast = ScarletRuntime.get.broadcast,
+      ),
+      JobId(jobs.incrementAndGet()),
+    )

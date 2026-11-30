@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import scala.collection.mutable
 
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf, StageId}
+import com.ewoodbury.scarlet.core.{Plan, StageId}
 
 /**
  * Row shuffles for the typed sorts. The caller supplies the key and the ordering. A null component
@@ -71,7 +71,7 @@ private[execution] object SortStages:
   ): (StageId, Option[Plan[_]]) =
     val (sourceStageId, _) =
       StageBuilder.buildStagesFromPlan(ctx, source, builderMap, dependencies)
-    val numPartitions = ScarletConf.get.defaultShufflePartitions
+    val numPartitions = ctx.query.conf.defaultShufflePartitions
     val shuffleId = StageBuilder.createShuffleStageUnified(
       ctx,
       Seq(sourceStageId),

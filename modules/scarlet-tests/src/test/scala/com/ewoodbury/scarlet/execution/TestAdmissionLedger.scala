@@ -46,7 +46,7 @@ class TestAdmissionLedger extends AnyFlatSpec with BeforeAndAfterEach with Colum
   "the admission ledger" should "record every accepted label and its root tag" in {
     val cases = new TestColumnarContract().acceptedCases
     val rows = cases.map { item =>
-      Describe.describe(item.plan) match
+      Describe.describe(item.plan, QueryContext.compatibility) match
         case Some(tagged) => item.label -> tagged.choice.tag
         case None => fail(s"${item.label} has no kernel tag")
     }
@@ -103,22 +103,31 @@ class TestAdmissionLedger extends AnyFlatSpec with BeforeAndAfterEach with Colum
       (row: (Int, (Int, Int))) => (row._1, row._2._1.toLong),
     )
     val summed = Plan.ReduceByKeyOp(projected, (left: Long, right: Long) => left + right)
-    Describe.describe(Plan.CountByKeyOp(joined)).map(_.choice) shouldBe Some(
+    Describe
+      .describe(Plan.CountByKeyOp(joined), QueryContext.compatibility)
+      .map(_.choice) shouldBe Some(
       KernelChoice.CountThroughProbe,
     )
-    Describe.describe(summed).map(_.choice) shouldBe Some(KernelChoice.IntLongProjectSum)
-    Describe.describe(DistCollection(joined).sumJoinLeft.plan).map(_.choice) shouldBe Some(
+    Describe.describe(summed, QueryContext.compatibility).map(_.choice) shouldBe Some(
+      KernelChoice.IntLongProjectSum,
+    )
+    Describe
+      .describe(DistCollection(joined).sumJoinLeft.plan, QueryContext.compatibility)
+      .map(_.choice) shouldBe Some(
       KernelChoice.JoinProbeSum,
     )
-    Describe.describe(Plan.SortByIntValueDescOp(pairSource)).map(_.choice) shouldBe Some(
+    Describe
+      .describe(Plan.SortByIntValueDescOp(pairSource), QueryContext.compatibility)
+      .map(_.choice) shouldBe Some(
       KernelChoice.SortByIntValueDesc,
     )
-    val scan = Describe.describe(intSource)
+    val scan = Describe.describe(intSource, QueryContext.compatibility)
     scan.map(_.root) shouldBe ColumnarPlanner.lower(intSource)
     scan.map(_.choice) shouldBe Some(KernelChoice.Scan)
     Describe
       .describe(
         Plan.FlatMapOp(intSource, (value: Int) => List(value)),
+        QueryContext.compatibility,
       )
       .isEmpty shouldBe true
   }

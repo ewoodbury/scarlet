@@ -158,7 +158,7 @@ class TestMixedTake extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   "a present one-sided join" should "publish the lowered side" in {
     val joined = left.join(right.flatMap(keep))
     ColumnarPlanner.lower(joined.plan) shouldBe Option.empty[PhysicalOp]
-    MixedJoin.partitions(joined.plan).isDefined shouldBe true
+    MixedJoin.partitions(joined.plan, QueryContext.compatibility).isDefined shouldBe true
     HashJoin.resetKernelCallsForTest()
     val counted = observeCount(joined)
     HashJoin.kernelCallsForTest shouldBe 0
@@ -176,7 +176,7 @@ class TestMixedTake extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   "a null one-sided join" should "follow MixedJoin returning None" in {
     val partner = right.flatMap(keep)
     val joined = partner.fullOuterJoin(nullKey)
-    MixedJoin.partitions(joined.plan).isDefined shouldBe false
+    MixedJoin.partitions(joined.plan, QueryContext.compatibility).isDefined shouldBe false
     HashJoin.resetKernelCallsForTest()
     val counted = observeCount(joined)
     HashJoin.kernelCallsForTest shouldBe 0

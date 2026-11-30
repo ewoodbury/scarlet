@@ -9,14 +9,19 @@ import com.ewoodbury.scarlet.runtime.api.{Partitioner, ShuffleService, TaskSched
  * The single execution entry point: compiles a plan into a stage graph and runs its stages in
  * topological order, coordinating shuffles between them.
  */
-final class DAGScheduler(
-    shuffle: ShuffleService,
-    scheduler: TaskScheduler,
-    partitioner: Partitioner,
-) extends StrictLogging {
+final class DAGScheduler(query: QueryContext) extends StrictLogging {
 
-  private val joinExecutor = new JoinExecutor(shuffle, scheduler)
-  private val shuffleHandler = new ShuffleHandler(shuffle, partitioner)
+  def this(
+      shuffle: ShuffleService,
+      scheduler: TaskScheduler,
+      partitioner: Partitioner,
+  ) =
+    this(QueryContext.fromComponents(shuffle, scheduler, partitioner))
+
+  private val shuffle = query.shuffle
+  private val scheduler = query.scheduler
+  private val joinExecutor = new JoinExecutor(query)
+  private val shuffleHandler = new ShuffleHandler(query)
   private val stageExecutor = new StageExecutor(shuffle, scheduler, joinExecutor)
   private val executionPlanner = new ExecutionPlanner(stageExecutor, shuffleHandler)
 
@@ -48,7 +53,7 @@ final class DAGScheduler(
       plan: Plan[A],
   ): (StageBuilder.StageGraph, Map[StageId, Seq[Partition[_]]]) = {
     logger.info("DAGScheduler: starting multi-stage execution")
-    val stageGraph = StageBuilder.buildStageGraph(plan)
+    val stageGraph = StageBuilder.buildStageGraph(plan, query)
     logger.debug(s"DAGScheduler: built stage graph with ${stageGraph.stages.size} stages")
     val executionOrder = TopologicalSort.sort(stageGraph.stages.keySet, stageGraph.dependencies)
     logger.debug(

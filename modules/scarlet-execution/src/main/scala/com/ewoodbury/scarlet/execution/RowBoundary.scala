@@ -3,7 +3,6 @@ package com.ewoodbury.scarlet.execution
 import java.util.concurrent.atomic.AtomicLong
 
 import com.ewoodbury.scarlet.core.{Partition, Plan}
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
  * A row parent that keeps a columnar child.
@@ -50,8 +49,12 @@ private[execution] object RowBoundary:
     if updated < 0L then throw new IllegalStateException("oracle count wrapped")
 
   /** `flatMap` over a child whose decoded partitions are kept. */
-  def flatMap[A, B](source: Plan[A], f: A => IterableOnce[B]): Option[Seq[Partition[B]]] =
-    matched(source).map(parts => parts.map(part => Partition(applyOnce(part.data, f))))
+  def flatMap[A, B](
+      source: Plan[A],
+      f: A => IterableOnce[B],
+      query: QueryContext,
+  ): Option[Seq[Partition[B]]] =
+    matched(source, query).map(parts => parts.map(part => Partition(applyOnce(part.data, f))))
 
   /**
    * `flatMapValues` over a child whose decoded partitions match the row executor.
@@ -61,8 +64,9 @@ private[execution] object RowBoundary:
   def flatMapValues[K, V, B](
       source: Plan[(K, V)],
       f: V => IterableOnce[B],
+      query: QueryContext,
   ): Option[Seq[Partition[(K, B)]]] =
-    matched(source).map(parts => parts.map(part => Partition(applyValues(part.data, f))))
+    matched(source, query).map(parts => parts.map(part => Partition(applyValues(part.data, f))))
 
   /**
    * Untyped `sortBy` over a child whose decoded partitions match the row executor.
@@ -74,9 +78,10 @@ private[execution] object RowBoundary:
       source: Plan[A],
       keyFunc: A => B,
       ordering: Ordering[B],
+      query: QueryContext,
   ): Option[Seq[Partition[A]]] =
-    matched(source).map { parts =>
-      runRow(Plan.SortByOp(Plan.Source(parts), keyFunc, ordering))
+    matched(source, query).map { parts =>
+      runRow(Plan.SortByOp(Plan.Source(parts), keyFunc, ordering), query)
     }
 
   /**
@@ -85,8 +90,12 @@ private[execution] object RowBoundary:
    * The caller asks [[ColumnarPlanner.tryRun]] on the whole map first. This runs only when that
    * returns [[scala.None]].
    */
-  def map[A, B](source: Plan[A], f: A => B): Option[Seq[Partition[B]]] =
-    matched(source).map(parts => parts.map(part => Partition(applyMap(part.data, f))))
+  def map[A, B](
+      source: Plan[A],
+      f: A => B,
+      query: QueryContext,
+  ): Option[Seq[Partition[B]]] =
+    matched(source, query).map(parts => parts.map(part => Partition(applyMap(part.data, f))))
 
   /**
    * `mapValues` over a child whose decoded partitions match the row executor.
@@ -97,8 +106,9 @@ private[execution] object RowBoundary:
   def mapValues[K, V, B](
       source: Plan[(K, V)],
       f: V => B,
+      query: QueryContext,
   ): Option[Seq[Partition[(K, B)]]] =
-    matched(source).map(parts => parts.map(part => Partition(applyMapValues(part.data, f))))
+    matched(source, query).map(parts => parts.map(part => Partition(applyMapValues(part.data, f))))
 
   /**
    * `cogroup` over children decoded on their own.
@@ -110,14 +120,15 @@ private[execution] object RowBoundary:
   def cogroup[K, V, W](
       left: Plan[(K, V)],
       right: Plan[(K, W)],
+      query: QueryContext,
   ): Option[Seq[Partition[(K, (Iterable[V], Iterable[W]))]]] =
-    val leftSide = childOf(left)
-    val rightSide = childOf(right)
+    val leftSide = childOf(left, query)
+    val rightSide = childOf(right, query)
     (leftSide, rightSide) match
       case (Child.Disagree(), _) | (_, Child.Disagree()) => None
       case _ if !ready(leftSide) && !ready(rightSide) => None
       case _ =>
-        Some(runRow(Plan.CoGroupOp(asPlan(leftSide), asPlan(rightSide))))
+        Some(runRow(Plan.CoGroupOp(asPlan(leftSide), asPlan(rightSide)), query))
 
   /**
    * Decoded partitions.
@@ -125,19 +136,19 @@ private[execution] object RowBoundary:
    * A numeric array child is kept. Anything else is kept only when it matches the row executor.
    * [[scala.None]] is a refused decode, a null pair the decoder rejects, or a different row.
    */
-  private def matched[A](source: Plan[A]): Option[Seq[Partition[A]]] =
-    decode(source) match
+  private def matched[A](source: Plan[A], query: QueryContext): Option[Seq[Partition[A]]] =
+    decode(source, query) match
       case None => None
       case Some(decoded) if trusted(source) => Some(freeze(decoded))
       case Some(decoded) =>
         noteChildOracle()
         val columns = freeze(decoded)
-        val rows = freeze(runRow(source))
+        val rows = freeze(runRow(source, query))
         if sameOrder(columns, rows) then Some(columns) else None
 
   /** [[scala.None]] when [[ColumnarPlanner.tryRun]] refuses the plan or rejects a null pair. */
-  private def decode[A](plan: Plan[A]): Option[Seq[Partition[A]]] =
-    ColumnarPlanner.tryRun(plan)
+  private def decode[A](plan: Plan[A], query: QueryContext): Option[Seq[Partition[A]]] =
+    ColumnarPlanner.tryRun(plan, query)
 
   /** One cogroup child. [[Child.Disagree]] refuses the whole cogroup. */
   private enum Child[A]:
@@ -151,14 +162,14 @@ private[execution] object RowBoundary:
    * A refused `tryRun`, including a `null Int32` pair, keeps the plan. A user exception from a
    * lambda propagates.
    */
-  private def childOf[A](plan: Plan[A]): Child[A] =
-    ColumnarPlanner.tryRun(plan) match
+  private def childOf[A](plan: Plan[A], query: QueryContext): Child[A] =
+    ColumnarPlanner.tryRun(plan, query) match
       case None => Child.Kept(plan)
       case Some(parts) if trusted(plan) => Child.Ready(freeze(parts))
       case Some(parts) =>
         noteChildOracle()
         val columns = freeze(parts)
-        val rows = freeze(runRow(plan))
+        val rows = freeze(runRow(plan, query))
         if sameOrder(columns, rows) then Child.Ready(columns) else Child.Disagree()
 
   private def ready[A](side: Child[A]): Boolean = side match
@@ -305,7 +316,5 @@ private[execution] object RowBoundary:
           Plan.SourceDescriptor.Columns =>
         false
 
-  private def runRow[A](plan: Plan[A]): Seq[Partition[A]] =
-    val runtime = ScarletRuntime.get
-    val scheduler = new DAGScheduler(runtime.shuffle, runtime.scheduler, runtime.partitioner)
-    scheduler.executePartitions(plan)
+  private def runRow[A](plan: Plan[A], query: QueryContext): Seq[Partition[A]] =
+    new DAGScheduler(query).executePartitions(plan)

@@ -95,7 +95,7 @@ class TestFoundationChain extends AnyFlatSpec with Matchers with BeforeAndAfterE
       .mapValues[Int, Int, Long]((value: Int) => value.toLong)
 
   private def describe(plan: Plan[_]): Describe.Described =
-    Describe.describe(plan).getOrElse(fail("plan did not lower"))
+    Describe.describe(plan, QueryContext.compatibility).getOrElse(fail("plan did not lower"))
 
   /** Columnar execution on for one collect, then the previous conf. */
   private def columnar[A](body: => A): A =

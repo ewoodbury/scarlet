@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution.schema
 
 import com.ewoodbury.scarlet.core.Plan
-import com.ewoodbury.scarlet.execution.{ColumnarPlanner, PhysicalOp}
+import com.ewoodbury.scarlet.execution.{ColumnarPlanner, PhysicalOp, QueryContext}
 
 /**
  * Tags the root [[ColumnarPlanner.lower]] returns today.
@@ -14,8 +14,8 @@ private[execution] object Describe:
   /** Lowered root and the tag for that root. */
   final case class Described(root: PhysicalOp, choice: KernelChoice)
 
-  def describe(plan: Plan[_]): Option[Described] =
-    ColumnarPlanner.lower(plan).map { root =>
+  def describe(plan: Plan[_], query: QueryContext): Option[Described] =
+    ColumnarPlanner.lower(plan, query).map { root =>
       Described(root, choice(root))
     }
 

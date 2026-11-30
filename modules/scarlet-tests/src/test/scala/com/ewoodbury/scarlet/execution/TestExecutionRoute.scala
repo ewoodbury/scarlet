@@ -49,7 +49,9 @@ class TestExecutionRoute extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     val left = pairs(Array(1, 2, 1), Array(10, 20, 30))
     val right = pairs(Array(1, 2, 3), Array(100, 200, 300))
     val summed = project(left, right).reduceByKey(add)
-    val described = Describe.describe(summed.plan).getOrElse(fail("sum did not lower"))
+    val described = Describe
+      .describe(summed.plan, QueryContext.compatibility)
+      .getOrElse(fail("sum did not lower"))
     described.choice shouldBe KernelChoice.IntLongProjectSum
     val child = exchangeChild(described.root)
     ExecutionRoute.reduceArm(reduceSource(summed.plan), child, add) shouldBe
@@ -62,7 +64,9 @@ class TestExecutionRoute extends AnyFlatSpec with Matchers with BeforeAndAfterEa
 
   "an int pair reduce" should "stay off IntLongReduce" in {
     val reduced = pairs(Array(1, 2, 1), Array(10, 20, 30)).reduceByKey(intAdd)
-    val described = Describe.describe(reduced.plan).getOrElse(fail("reduce did not lower"))
+    val described = Describe
+      .describe(reduced.plan, QueryContext.compatibility)
+      .getOrElse(fail("reduce did not lower"))
     described.choice shouldBe KernelChoice.IntHashAggregate
     val source = reduceSource(reduced.plan)
     ExecutionRoute.reduceArm(source, exchangeChild(described.root), intAdd) shouldBe
@@ -78,7 +82,9 @@ class TestExecutionRoute extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     val left = pairs(Array(1, 2), Array(10, 20))
     val right = pairs(Array(1, 2), Array(100, 200))
     val summed = left.join(right).sumJoinLeft
-    val described = Describe.describe(summed.plan).getOrElse(fail("probe sum did not lower"))
+    val described = Describe
+      .describe(summed.plan, QueryContext.compatibility)
+      .getOrElse(fail("probe sum did not lower"))
     described.choice shouldBe KernelChoice.JoinProbeSum
     Layout.known(described.root) shouldBe Layout.ProbeSum
     Layout.known(described.root) should not be Layout.AssumedIntLong
@@ -156,7 +162,9 @@ class TestExecutionRoute extends AnyFlatSpec with Matchers with BeforeAndAfterEa
 
   "a long count" should "run the long kernel" in {
     val counted = DistCollection.ofLongPairs(Array(1L, 2L, 1L), Array(10L, 20L, 30L), 2).countByKey
-    val described = Describe.describe(counted.plan).getOrElse(fail("long count did not lower"))
+    val described = Describe
+      .describe(counted.plan, QueryContext.compatibility)
+      .getOrElse(fail("long count did not lower"))
     described.choice shouldBe KernelChoice.CountByKey
     ExecutionRoute.countArm(countChild(described.root)) shouldBe ExecutionRoute.CountArm.LongPairs
     val columnar = published(counted.collect().toMap)
@@ -168,7 +176,9 @@ class TestExecutionRoute extends AnyFlatSpec with Matchers with BeforeAndAfterEa
 
   "a string count" should "run the string kernel" in {
     val counted = DistCollection(Seq("a" -> 1, "b" -> 2, "a" -> 3), 2).countByKey
-    val described = Describe.describe(counted.plan).getOrElse(fail("string count did not lower"))
+    val described = Describe
+      .describe(counted.plan, QueryContext.compatibility)
+      .getOrElse(fail("string count did not lower"))
     described.choice shouldBe KernelChoice.CountByKey
     ExecutionRoute.countArm(countChild(described.root)) shouldBe
       ExecutionRoute.CountArm.StringPairs
@@ -183,7 +193,9 @@ class TestExecutionRoute extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     val left = pairs(Array(1, 2, 1), Array(10, 20, 30))
     val right = pairs(Array(1, 2, 3), Array(100, 200, 300))
     val counted = project(left, right).countByKey
-    val described = Describe.describe(counted.plan).getOrElse(fail("count did not lower"))
+    val described = Describe
+      .describe(counted.plan, QueryContext.compatibility)
+      .getOrElse(fail("count did not lower"))
     described.choice shouldBe KernelChoice.CountByKey
     ExecutionRoute.countArm(countChild(described.root)) shouldBe ExecutionRoute.CountArm.IntLong
     val columnar = published(counted.collect().toMap)

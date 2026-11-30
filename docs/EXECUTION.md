@@ -124,6 +124,62 @@ They do not share a pool. `ScarletConf` and `ScarletRuntime` are process-global.
 retries every exception when `retryableExceptions` is empty. These are current facts, not
 the v2 contract.
 
+## QueryContext
+
+`QueryContext` carries conf, the runtime task scheduler, shuffle, partitioner, broadcast, a
+live view of the conf spill fields, the installed metrics sink, a job id, and the conf-built
+retry policy. `DefaultExecutionService` allocates one context per public action and passes
+it into the columnar try-paths, mixed and row-boundary fallbacks, and the row
+`DAGScheduler`. Public no-context overloads remain on `ColumnarPlanner.lower` / `try*`,
+`StageBuilder.buildStageGraph`, and the `ExecutionService` methods; internal
+`private[execution]` entry points require an explicit context.
+
+An explicit context is honored for:
+
+- `columnarExecution` on `ColumnarPlanner.lower` / `try*`, `WideSum`, `WideDistinctCount`,
+  `WideExtremum`, and `GroupedSumPeel`
+- `defaultShufflePartitions` on `StageBuilder` and its stage helpers (row distinct, reduce,
+  sort, count-sum, extremum, and shuffle write width), on `ShuffleHandler`, and on the
+  columnar exchange width (`ColumnarPlanner.shuffleWidth`) for a distinct, reduce, join, or
+  other exchange entered through `lower` / `try*` with that context. A mixed join or cogroup
+  that falls back to rows uses the same context, so its partition count matches that width.
+- `broadcastJoinThreshold` and `enableSortMergeJoin` on `JoinExecutor`
+- `columnarBatchSize` and `threadPoolSize` on `ColumnarPlanner.batchSize` and
+  `parallelism` during that same `lower` / `try*` scope, including `layoutOf`
+
+A compatibility default remains so DistCollection, `Sql.run`, and the public
+`ExecutionService` methods do not take a context. That default reads `ScarletConf` live: a
+mid-action `ScarletConf.set` is still visible. Runtime components (scheduler, shuffle,
+partitioner, broadcast) are resolved once when the context is created; a later
+`ScarletRuntime.set` or thread-local override is not visible to that action.
+
+What this does not change:
+
+- P1.3: columnar morsels still run on the process-wide `MorselScheduler` `ForkJoinPool`.
+  Row tasks still run on `LocalTaskScheduler`. `QueryContext.mapMorsels` forwards to that
+  morsel pool; it is not the row scheduler. Kernel call sites are not rewritten in this
+  step.
+- P1.4: the job id is allocated and unused for cleanup. Shuffle, broadcast, and spill data
+  still live until an explicit `clear()`. After N jobs, retained shuffle entries can still
+  be non-zero. `StageExecutor` does not take a context yet.
+- P1.5: `retryPolicy` is exposed from conf and is not consulted here. Every exception is
+  still retried when `retryableExceptions` is empty.
+
+`WideRun` accepts a context and does not read it yet.
+
+Remaining process-global conf reads, to be taken from the context in a later PR:
+
+- broadcast build budgets in `JoinArms`, `PipelineJoinArms`, `StringOuterArms`, and
+  `LongOuterArms`
+- `JoinCost`'s `broadcastJoinThreshold` during lowering (execution-time selection already
+  uses `JoinExecutor`'s context)
+- `LoweringTrace` still gates on `ScarletConf.get.traceLowering`; `lower` itself consults
+  `query.conf.traceLowering` before it traces
+- sort spill / rank-split helpers in `SelectedSort` and `ColumnarInterpreter` still receive
+  `ScarletConf.get`
+- `batchSize`, `parallelism`, and `shuffleWidth` fall back to `ScarletConf.get` only when
+  called outside a `lower` / `try*` scope (tests and benches)
+
 ## Inventory
 
 `TestColumnarContract` is the executable inventory of typed `Plan` shapes. It asserts 251

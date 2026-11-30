@@ -136,7 +136,7 @@ class TestBoolColumnar extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     ColumnarPlanner.tryRun(plan).isDefined shouldBe true
 
     val thrown = the[IllegalStateException] thrownBy {
-      ColumnarPlanner.runLowered(plan, pipeline)
+      ColumnarPlanner.runLowered(plan, pipeline, QueryContext.compatibility)
     }
     thrown.getMessage shouldBe "pipeline expects an int, long, float, or string column"
   }

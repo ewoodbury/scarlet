@@ -366,10 +366,12 @@ class TestWideDistinct extends AnyFlatSpec with Matchers with BeforeAndAfterEach
 
   private def bothCounts(table: DistCollection[WideRow], ordinal: Int, expected: Long): Unit =
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
-    WideDistinctCount.count(table.plan, ordinal) shouldBe Some(expected)
+    WideDistinctCount.count(table.plan, ordinal, QueryContext.compatibility) shouldBe Some(
+      expected,
+    )
     table.countDistinctColumn(ordinal) shouldBe expected
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
-    WideDistinctCount.count(table.plan, ordinal).shouldBeEmpty
+    WideDistinctCount.count(table.plan, ordinal, QueryContext.compatibility).shouldBeEmpty
     table.countDistinctColumn(ordinal) shouldBe expected
 
   private def both(planned: DistCollection[WideRow]): List[WideRow] =

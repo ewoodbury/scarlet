@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import scala.collection.mutable
 
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, StageId}
+import com.ewoodbury.scarlet.core.{Partition, Plan, StageId}
 
 /**
  * Builds stage execution graphs from plans, handling both narrow transformations and shuffle
@@ -89,7 +89,7 @@ object StageBuilder:
 
   // Per-build context to generate monotonically increasing stage IDs without global/shared state
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private[execution] final case class BuildContext(var nextId: Int):
+  private[execution] final case class BuildContext(var nextId: Int, query: QueryContext):
     def freshId(): StageId =
       val id = StageId(nextId)
       nextId = nextId + 1
@@ -131,8 +131,11 @@ object StageBuilder:
    * Builds a complete stage graph from a plan using the unified builder approach. This replaces
    * the old recursive approach with a more structured operation accumulation.
    */
-  def buildStageGraph[A](plan: Plan[A]): StageGraph = {
-    val ctx = BuildContext(0)
+  def buildStageGraph[A](plan: Plan[A]): StageGraph =
+    buildStageGraph(plan, QueryContext.compatibility)
+
+  def buildStageGraph[A](plan: Plan[A], query: QueryContext): StageGraph = {
+    val ctx = BuildContext(0, query)
     val builderMap = mutable.Map[StageId, StageDraft]()
     val dependencies = mutable.Map[StageId, mutable.Set[StageId]]()
 
@@ -521,9 +524,9 @@ object StageBuilder:
         val (sourceStageId, _) =
           buildStagesFromPlan(ctx, groupByKey.source, builderMap, dependencies)
         val src = builderMap(sourceStageId)
-        val defaultN = ScarletConf.get.defaultShufflePartitions
+        val defaultN = ctx.query.conf.defaultShufflePartitions
 
-        if (Operation.canBypassShuffle(groupByKey, src.outputPartitioning, ScarletConf.get)) {
+        if (Operation.canBypassShuffle(groupByKey, src.outputPartitioning, ctx.query.conf)) {
           // Add local groupByKey operation to existing stage since shuffle can be bypassed
           val resultId = appendOperation(
             ctx,
@@ -553,9 +556,9 @@ object StageBuilder:
         val (sourceStageId, _) =
           buildStagesFromPlan(ctx, countByKey.source, builderMap, dependencies)
         val src = builderMap(sourceStageId)
-        val defaultN = ScarletConf.get.defaultShufflePartitions
+        val defaultN = ctx.query.conf.defaultShufflePartitions
 
-        if (Operation.canBypassShuffle(countByKey, src.outputPartitioning, ScarletConf.get)) {
+        if (Operation.canBypassShuffle(countByKey, src.outputPartitioning, ctx.query.conf)) {
           // Add the local count to the existing stage. The upstream hash is already the group key.
           val resultId = appendOperation(
             ctx,
@@ -602,9 +605,9 @@ object StageBuilder:
         val (sourceStageId, _) =
           buildStagesFromPlan(ctx, reduceByKey.source, builderMap, dependencies)
         val src = builderMap(sourceStageId)
-        val defaultN = ScarletConf.get.defaultShufflePartitions
+        val defaultN = ctx.query.conf.defaultShufflePartitions
 
-        if (Operation.canBypassShuffle(reduceByKey, src.outputPartitioning, ScarletConf.get)) {
+        if (Operation.canBypassShuffle(reduceByKey, src.outputPartitioning, ctx.query.conf)) {
           // Add local reduceByKey operation to existing stage since shuffle can be bypassed
           val resultId = appendOperation(
             ctx,
@@ -734,7 +737,7 @@ object StageBuilder:
         val (sourceStageId, _) = buildStagesFromPlan(ctx, pby.source, builderMap, dependencies)
         val src = builderMap(sourceStageId)
 
-        if (Operation.canBypassShuffle(pby, src.outputPartitioning, ScarletConf.get)) {
+        if (Operation.canBypassShuffle(pby, src.outputPartitioning, ctx.query.conf)) {
           val resultId = appendOperation(
             ctx,
             sourceStageId,
@@ -763,7 +766,7 @@ object StageBuilder:
         val (sourceStageId, _) = buildStagesFromPlan(ctx, rep.source, builderMap, dependencies)
         val src = builderMap(sourceStageId)
 
-        if (Operation.canBypassShuffle(rep, src.outputPartitioning, ScarletConf.get)) {
+        if (Operation.canBypassShuffle(rep, src.outputPartitioning, ctx.query.conf)) {
           val resultId = appendOperation(
             ctx,
             sourceStageId,
@@ -792,7 +795,7 @@ object StageBuilder:
         val (sourceStageId, _) = buildStagesFromPlan(ctx, coal.source, builderMap, dependencies)
         val src = builderMap(sourceStageId)
 
-        if (Operation.canBypassShuffle(coal, src.outputPartitioning, ScarletConf.get)) {
+        if (Operation.canBypassShuffle(coal, src.outputPartitioning, ctx.query.conf)) {
           val resultId = appendOperation(
             ctx,
             sourceStageId,
@@ -821,7 +824,7 @@ object StageBuilder:
         val (leftStageId, _) = buildStagesFromPlan(ctx, joinOp.left, builderMap, dependencies)
         val (rightStageId, _) = buildStagesFromPlan(ctx, joinOp.right, builderMap, dependencies)
 
-        val numPartitions = ScarletConf.get.defaultShufflePartitions
+        val numPartitions = ctx.query.conf.defaultShufflePartitions
         val shuffleId = createShuffleStageUnified(
           ctx,
           Seq(leftStageId, rightStageId),
@@ -881,7 +884,7 @@ object StageBuilder:
         val (leftStageId, _) = buildStagesFromPlan(ctx, cogroupOp.left, builderMap, dependencies)
         val (rightStageId, _) = buildStagesFromPlan(ctx, cogroupOp.right, builderMap, dependencies)
 
-        val numPartitions = ScarletConf.get.defaultShufflePartitions
+        val numPartitions = ctx.query.conf.defaultShufflePartitions
         val shuffleId = createShuffleStageUnified(
           ctx,
           Seq(leftStageId, rightStageId),
@@ -982,7 +985,7 @@ object StageBuilder:
   ): (StageId, Option[Plan[_]]) = {
     val (leftStageId, _) = buildStagesFromPlan(ctx, left, builderMap, dependencies)
     val (rightStageId, _) = buildStagesFromPlan(ctx, right, builderMap, dependencies)
-    val numPartitions = ScarletConf.get.defaultShufflePartitions
+    val numPartitions = ctx.query.conf.defaultShufflePartitions
     val shuffleId = createShuffleStageUnified(
       ctx,
       Seq(leftStageId, rightStageId),

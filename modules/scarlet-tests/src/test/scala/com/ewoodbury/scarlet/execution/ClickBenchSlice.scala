@@ -782,7 +782,7 @@ object ClickBenchSlice:
       ordinal: Int,
       expected: Long,
   ): Option[String] =
-    WideSum.longColumn(plan, ordinal) match
+    WideSum.longColumn(plan, ordinal, QueryContext.compatibility) match
       case Some(value) if value == expected => None
       case Some(value) => Some(s"$name columnar sum $value expected $expected")
       case None => Some(s"$name sum did not lower")
@@ -793,7 +793,7 @@ object ClickBenchSlice:
       ordinal: Int,
       expected: Long,
   ): Option[String] =
-    WideDistinctCount.count(plan, ordinal) match
+    WideDistinctCount.count(plan, ordinal, QueryContext.compatibility) match
       case Some(value) if value == expected => None
       case Some(value) => Some(s"$name columnar distinct $value expected $expected")
       case None => Some(s"$name distinct did not lower")
@@ -806,7 +806,8 @@ object ClickBenchSlice:
       least: Boolean,
   ): Option[String] =
     val found =
-      if (least) then WideExtremum.minInt(plan, ordinal) else WideExtremum.maxInt(plan, ordinal)
+      if (least) then WideExtremum.minInt(plan, ordinal, QueryContext.compatibility)
+      else WideExtremum.maxInt(plan, ordinal, QueryContext.compatibility)
     found match
       case Some(value) if value == expected => None
       case Some(value) => Some(s"$name columnar $value expected $expected")

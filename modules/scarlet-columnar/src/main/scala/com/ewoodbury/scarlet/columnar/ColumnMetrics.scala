@@ -111,6 +111,9 @@ object ColumnMetrics:
 
   private val current: AtomicReference[MetricsSink] = new AtomicReference(NoOpSink)
 
+  /** The sink notes currently go to. A later [[install]] is visible to existing readers. */
+  def sink: MetricsSink = current.get()
+
   /**
    * Install `sink` and return the sink it replaced.
    *
