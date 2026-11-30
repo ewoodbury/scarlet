@@ -1,9 +1,14 @@
 package com.ewoodbury.scarlet.core
 
+import java.io.{IOException, UncheckedIOException}
+import java.util.concurrent.{CancellationException, RejectedExecutionException, TimeoutException}
+
 import scala.concurrent.duration.*
 
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
+
+import com.ewoodbury.scarlet.columnar.{ClosedKernelRefusal, ColumnarFallback}
 
 class TestRetryPolicy extends AnyFlatSpec with Matchers {
 
@@ -79,12 +84,33 @@ class TestRetryPolicy extends AnyFlatSpec with Matchers {
     policy.shouldRetry(1, new Exception("test")) shouldBe false
   }
 
-  it should "retry all exceptions when no specific exceptions configured" in {
+  it should "retry only built-in transients when no specific exceptions are configured" in {
     val policy = RetryPolicy.ExponentialBackoff(3, 1.second, 10.seconds)
 
-    policy.shouldRetry(1, new RuntimeException("test")) shouldBe true
-    policy.shouldRetry(1, new IllegalArgumentException("test")) shouldBe true
-    policy.shouldRetry(1, new Exception("test")) shouldBe true
+    policy.shouldRetry(1, new IOException("test")) shouldBe true
+    policy.shouldRetry(1, new UncheckedIOException(new IOException("test"))) shouldBe true
+    policy.shouldRetry(1, new TimeoutException("test")) shouldBe true
+    policy.shouldRetry(1, new RuntimeException("test")) shouldBe false
+    policy.shouldRetry(1, new IllegalArgumentException("test")) shouldBe false
+    policy.shouldRetry(1, new Exception("test")) shouldBe false
+  }
+
+  it should "never retry permanent failures, even when they are listed" in {
+    val policy = RetryPolicy.ExponentialBackoff(
+      maxRetries = 3,
+      baseDelay = 1.second,
+      maxDelay = 10.seconds,
+      retryableExceptions = Set(classOf[RuntimeException], classOf[RejectedExecutionException]),
+    )
+
+    policy.shouldRetry(1, new CancellationException("cancelled")) shouldBe false
+    policy.shouldRetry(1, new InterruptedException("interrupted")) shouldBe false
+    policy.shouldRetry(1, new ClassCastException("user")) shouldBe false
+    policy.shouldRetry(1, new RejectedExecutionException("morsel pool closed")) shouldBe false
+    policy.shouldRetry(1, new ColumnarFallback("decline")) shouldBe false
+    policy.shouldRetry(1, new ClosedKernelRefusal(1L, 2L, 1L)) shouldBe false
+    policy.shouldRetry(1, new RuntimeException(new ColumnarFallback("wrapped"))) shouldBe false
+    policy.shouldRetry(1, new RejectedExecutionException("queue full")) shouldBe true
   }
 
   it should "handle inheritance correctly for exception filtering" in {
@@ -118,8 +144,9 @@ class TestRetryPolicy extends AnyFlatSpec with Matchers {
 
     policy.maxRetries shouldBe 3
     policy.delayBeforeRetry(1) shouldBe 1.second
-    policy.shouldRetry(1, new RuntimeException("test")) shouldBe true
-    policy.shouldRetry(4, new RuntimeException("test")) shouldBe false
+    policy.shouldRetry(1, new IOException("test")) shouldBe true
+    policy.shouldRetry(1, new RuntimeException("test")) shouldBe false
+    policy.shouldRetry(4, new IOException("test")) shouldBe false
   }
 
   "RetryPolicy.forExceptions" should "create policy with specific exceptions" in {

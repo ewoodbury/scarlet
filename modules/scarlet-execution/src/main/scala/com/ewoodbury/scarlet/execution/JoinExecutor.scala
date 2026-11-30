@@ -90,7 +90,7 @@ final class JoinExecutor(query: QueryContext) extends StrictLogging:
         )
       }
       // Erasure boundary: every task in the submission produces the stage's record type
-      scheduler.submit(tasks).asInstanceOf[Seq[Partition[_]]]
+      scheduler.submitWithRetry(tasks, query.retryPolicy).asInstanceOf[Seq[Partition[_]]]
     } else {
       // Broadcast right side, iterate over left side
       val rightData = (0 until numPartitions).flatMap { partitionId =>
@@ -109,7 +109,7 @@ final class JoinExecutor(query: QueryContext) extends StrictLogging:
         )
       }
       // Erasure boundary: every task in the submission produces the stage's record type
-      scheduler.submit(tasks).asInstanceOf[Seq[Partition[_]]]
+      scheduler.submitWithRetry(tasks, query.retryPolicy).asInstanceOf[Seq[Partition[_]]]
     }
   }
 
@@ -136,7 +136,7 @@ final class JoinExecutor(query: QueryContext) extends StrictLogging:
       given Ordering[Any] = Ordering.fromLessThan((a, b) => a.hashCode() < b.hashCode())
       Task.SortMergeJoinTask[Any, Any, Any](leftData, rightData)
     }
-    scheduler.submit(tasks).asInstanceOf[Seq[Partition[_]]]
+    scheduler.submitWithRetry(tasks, query.retryPolicy).asInstanceOf[Seq[Partition[_]]]
   }
 
   /**
@@ -157,7 +157,7 @@ final class JoinExecutor(query: QueryContext) extends StrictLogging:
         shuffle.readPartition[Any, Any](rightShuffleId, PartitionId(partitionId)).data.toSeq
       Task.ShuffleHashJoinTask[Any, Any, Any](l, r)
     }
-    scheduler.submit(tasks).asInstanceOf[Seq[Partition[_]]]
+    scheduler.submitWithRetry(tasks, query.retryPolicy).asInstanceOf[Seq[Partition[_]]]
   }
 
   /**
@@ -229,7 +229,7 @@ final class JoinExecutor(query: QueryContext) extends StrictLogging:
         shuffle.readPartition[Any, Any](rightShuffleId, PartitionId(partitionId)).data.toSeq
       makeTask(leftRows, rightRows)
     }
-    scheduler.submit(tasks).asInstanceOf[Seq[Partition[_]]]
+    scheduler.submitWithRetry(tasks, query.retryPolicy).asInstanceOf[Seq[Partition[_]]]
   }
 
   /** Groups broadcast rows by key. A null key is dropped and is not a probe match. */

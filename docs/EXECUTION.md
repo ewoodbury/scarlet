@@ -126,8 +126,12 @@ explicitly. Public APIs still use a process-wide compatibility pair (daemon work
 required close). `ScarletConf` and `ScarletRuntime` are process-global.
 `LocalShuffleService` and `LocalBroadcastService` tag writes with the active `JobScope` id
 and drop that job's data when the public action finishes, including when it fails. Untagged
-writes (no active job) still live until an explicit `clear()`. `RetryPolicy` retries every
-exception when `retryableExceptions` is empty. These are current facts, not the v2 contract.
+writes (no active job) still live until an explicit `clear()`. `RetryPolicy` retries only
+transient failures (`IOException`, `UncheckedIOException`, `TimeoutException`, or types
+listed in `retryableExceptions`). Permanent failures are never retried: cancellation, a
+`RejectedExecutionException` whose message is `morsel pool closed`, `ColumnarFallback`,
+`ClosedKernelRefusal`, a user `ClassCastException`, and interrupts. These are current
+facts, not the v2 contract.
 
 ## QueryContext
 
@@ -172,11 +176,9 @@ or fails. Leftover `SpillStore` files opened under that id are closed the same w
 service must override `releaseJob` to drop its job-scoped data; otherwise that guarantee
 does not hold for that implementation.
 
-What this does not change:
+`StageExecutor` and `JoinExecutor` submit row tasks with `query.retryPolicy`.
 
-- `StageExecutor` does not take a context yet.
-- P1.5: `retryPolicy` is exposed from conf and is not consulted here. Every exception is
-  still retried when `retryableExceptions` is empty.
+What this does not change:
 
 `WideRun` accepts a context and does not read it yet.
 

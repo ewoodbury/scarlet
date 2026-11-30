@@ -1,4 +1,7 @@
 package com.ewoodbury.scarlet.runtime
+
+import java.io.IOException
+import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicInteger
 
 import scala.concurrent.duration.FiniteDuration
@@ -30,7 +33,7 @@ class TestLocalTaskSchedulerRetry extends AnyFlatSpec with Matchers with BeforeA
   ): RunnableTask[Int, Int] = new RunnableTask[Int, Int] {
     def run(): Partition[Int] =
       if (attempts.incrementAndGet() <= failuresBeforeSuccess) {
-        throw new IllegalStateException("transient failure")
+        throw new IOException("transient failure")
       } else {
         Partition(Seq(42))
       }
@@ -40,7 +43,7 @@ class TestLocalTaskSchedulerRetry extends AnyFlatSpec with Matchers with BeforeA
     new RunnableTask[Int, Int] {
       def run(): Partition[Int] = {
         attempts.incrementAndGet()
-        throw new IllegalStateException("permanent failure")
+        throw new IOException("exhausted transient")
       }
     }
 
@@ -58,7 +61,7 @@ class TestLocalTaskSchedulerRetry extends AnyFlatSpec with Matchers with BeforeA
     val scheduler = new LocalTaskScheduler(parallelism = 2)
     val attempts = new AtomicInteger(0)
 
-    an[IllegalStateException] should be thrownBy scheduler
+    an[IOException] should be thrownBy scheduler
       .submit(Seq(alwaysFailingTask(attempts)))
 
     attempts.get shouldEqual 3
@@ -70,7 +73,7 @@ class TestLocalTaskSchedulerRetry extends AnyFlatSpec with Matchers with BeforeA
     val scheduler = ScarletRuntime.get.scheduler
     val attempts = new AtomicInteger(0)
 
-    an[IllegalStateException] should be thrownBy scheduler
+    an[IOException] should be thrownBy scheduler
       .submit(Seq(alwaysFailingTask(attempts)))
 
     // fastConf allows 2 retries, so exactly 3 attempts - not the 4 that the
@@ -111,4 +114,19 @@ class TestLocalTaskSchedulerRetry extends AnyFlatSpec with Matchers with BeforeA
 
     result.map(partition => Check.first(partition.data)) shouldEqual Seq(1, 2, 3)
   }
+
+  it should "not retry a permanent failure" in {
+    val scheduler = new LocalTaskScheduler(parallelism = 2)
+    val attempts = new AtomicInteger(0)
+    val task = new RunnableTask[Int, Int] {
+      def run(): Partition[Int] = {
+        attempts.incrementAndGet()
+        throw new CancellationException("cancelled")
+      }
+    }
+
+    a[CancellationException] should be thrownBy scheduler.submit(Seq(task))
+    attempts.get shouldEqual 1
+  }
+
 }

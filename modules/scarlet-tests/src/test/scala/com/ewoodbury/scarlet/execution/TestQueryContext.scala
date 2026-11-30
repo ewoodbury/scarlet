@@ -1,5 +1,8 @@
 package com.ewoodbury.scarlet.execution
 
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
+
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -197,3 +200,71 @@ class TestQueryContext extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     }.toSet
     widths should have size 1
     widths.headOption.getOrElse(fail("expected a distinct shuffle width"))
+
+  it should "submit row tasks with the context retry policy" in {
+    val attempts = new AtomicInteger(0)
+    def planOf: Plan[Int] =
+      DistCollection(Seq(1), 1)
+        .map { (value: Int) =>
+          val _ = attempts.incrementAndGet()
+          if attempts.get() > 0 then throw new IOException("row-retry")
+          value
+        }
+        .plan
+
+    val service = new DefaultExecutionService()
+    val runtime = ScarletRuntime.get
+    val zero = QueryContext.of(
+      ScarletConf.get.copy(
+        columnarExecution = false,
+        maxTaskRetries = 0,
+        baseRetryDelayMs = 1L,
+        maxRetryDelayMs = 2L,
+      ),
+      runtime,
+    )
+    intercept[IOException] {
+      service.executePartitions(planOf, zero)
+    }
+    attempts.get() shouldBe 1
+
+    attempts.set(0)
+    val two = QueryContext.of(
+      ScarletConf.get.copy(
+        columnarExecution = false,
+        maxTaskRetries = 2,
+        baseRetryDelayMs = 1L,
+        maxRetryDelayMs = 2L,
+      ),
+      runtime,
+    )
+    intercept[IOException] {
+      service.executePartitions(planOf, two)
+    }
+    attempts.get() shouldBe 3
+  }
+
+  it should "not retry a ClassCastException from a row task" in {
+    val attempts = new AtomicInteger(0)
+    val service = new DefaultExecutionService()
+    val query = QueryContext.of(
+      ScarletConf.get.copy(
+        columnarExecution = false,
+        maxTaskRetries = 3,
+        baseRetryDelayMs = 1L,
+        maxRetryDelayMs = 2L,
+      ),
+      ScarletRuntime.get,
+    )
+    val plan = DistCollection(Seq(1), 1)
+      .map { (value: Int) =>
+        val _ = attempts.incrementAndGet()
+        throw new ClassCastException("user")
+        value
+      }
+      .plan
+    intercept[ClassCastException] {
+      service.executePartitions(plan, query)
+    }
+    attempts.get() shouldBe 1
+  }

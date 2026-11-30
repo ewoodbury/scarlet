@@ -3,7 +3,6 @@ package com.ewoodbury.scarlet.execution
 import com.typesafe.scalalogging.StrictLogging
 
 import com.ewoodbury.scarlet.core.{Partition, PartitionId, Plan, ShuffleId, StageId}
-import com.ewoodbury.scarlet.runtime.api.{ShuffleService, TaskScheduler}
 
 /**
  * Executor for handling stage execution.
@@ -20,10 +19,12 @@ import com.ewoodbury.scarlet.runtime.api.{ShuffleService, TaskScheduler}
   ),
 )
 final class StageExecutor(
-    shuffle: ShuffleService,
-    scheduler: TaskScheduler,
+    query: QueryContext,
     joinExecutor: JoinExecutor,
 ) extends StrictLogging:
+
+  private val shuffle = query.shuffle
+  private val scheduler = query.scheduler
 
   /**
    * Gets input partitions for a stage, returning them with a wildcard type `_`. This avoids
@@ -168,7 +169,7 @@ final class StageExecutor(
       stage: Stage[A, B],
   ): Seq[Partition[_]] = {
     val tasks = partitions.map(partition => Task.StageTask(partition, stage))
-    scheduler.submit(tasks).asInstanceOf[Seq[Partition[_]]]
+    scheduler.submitWithRetry(tasks, query.retryPolicy).asInstanceOf[Seq[Partition[_]]]
   }
 
   /**
@@ -356,7 +357,7 @@ final class StageExecutor(
         shuffle.readPartition[Any, Any](rightShuffleId, PartitionId(partitionId)).data.toSeq
       Task.createCogroupTask[Any, Any, Any](leftData, rightData)
     }
-    scheduler.submit(tasks).asInstanceOf[Seq[Partition[_]]]
+    scheduler.submitWithRetry(tasks, query.retryPolicy).asInstanceOf[Seq[Partition[_]]]
   }
 
   /**

@@ -29,7 +29,8 @@ class TestTaskExecutionWrapper extends AnyFlatSpec with Matchers {
     val retryPolicy = RetryPolicy.ExponentialBackoff(
       maxRetries = 3,
       baseDelay = 10.millis,
-      maxDelay = 100.millis
+      maxDelay = 100.millis,
+      retryableExceptions = Set(classOf[RuntimeException]),
     )
 
     val wrapper = TaskExecutionWrapper.withRetryPolicy(retryPolicy)
@@ -46,7 +47,8 @@ class TestTaskExecutionWrapper extends AnyFlatSpec with Matchers {
     val retryPolicy = RetryPolicy.ExponentialBackoff(
       maxRetries = 2,
       baseDelay = 1.millis,
-      maxDelay = 10.millis
+      maxDelay = 10.millis,
+      retryableExceptions = Set(classOf[RuntimeException]),
     )
 
     val wrapper = TaskExecutionWrapper.withRetryPolicy(retryPolicy)
