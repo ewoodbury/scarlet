@@ -119,9 +119,10 @@ order, and it should not land until that path is at least as fast.
 - It does not start decimal from scratch. Fractional literals, decimal divide, and
   grouped decimal sum and count already exist. Decimal min and max now keep the source
   precision and scale, skip nulls, and are null when nothing was present. Remaining decimal
-  work is `LoadKind.Scaled` as decimal; and external conformance. Decimal join keys use the same canonical scaled long as group keys.
-  `avg(decimal)` is still a float division. Distinct and group keys use the canonical
-  scaled long, so equal values at different scales are one group.
+  work is external conformance. `LoadKind.Scaled` is a decimal at precision 18.
+  `avg(decimal)` divides the decimal sum by the present count at the existing decimal quotient
+  scale. Distinct, group keys, and join keys use the canonical scaled long, so equal values at
+  different scales are one group.
 
 ## Freeze
 

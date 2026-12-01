@@ -75,13 +75,13 @@ class TestDelimitedTable extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     )
   }
 
-  "a scaled column" should "store unscaled longs" in {
+  "a scaled column" should "store decimal cells at precision 18" in {
     val fields = Vector(LoadField("m", LoadKind.Scaled(2)))
     cells("1.20\n3\n1.2\n-1.20", fields, '\t', keepAll) shouldBe List(
-      Vector(Cell.Int64(120L)),
-      Vector(Cell.Int64(300L)),
-      Vector(Cell.Int64(120L)),
-      Vector(Cell.Int64(-120L)),
+      Vector(Cell.Decimal(18, 2, 120L)),
+      Vector(Cell.Decimal(18, 2, 300L)),
+      Vector(Cell.Decimal(18, 2, 120L)),
+      Vector(Cell.Decimal(18, 2, -120L)),
     )
   }
 

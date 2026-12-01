@@ -285,13 +285,19 @@ private object MinMatch:
   private def averaged(grouped: DistCollection[WideRow]): (DistCollection[WideRow], Int) =
     val sumAt = ordinalNamed(grouped, "sum")
     val presentAt = ordinalNamed(grouped, "present")
-    val castSum = grouped.compute(ColumnExpr.Cast(sumAt, ColumnKind.Float64), "castSum")
-    val sumOrdinal = widthOf(castSum) - 1
-    val castPresent =
-      castSum.compute(ColumnExpr.Cast(presentAt, ColumnKind.Float64), "castPresent")
-    val presentOrdinal = widthOf(castPresent) - 1
-    val divided = castPresent.compute(ColumnExpr.Div(sumOrdinal, presentOrdinal), "quot")
-    (divided, widthOf(divided) - 1)
+    val sumKind = schemaOf(grouped).lift(sumAt).map(_.kind)
+    sumKind match
+      case Some(ColumnKind.Decimal(_, _)) =>
+        val divided = grouped.compute(ColumnExpr.Div(sumAt, presentAt), "quot")
+        (divided, widthOf(divided) - 1)
+      case _ =>
+        val castSum = grouped.compute(ColumnExpr.Cast(sumAt, ColumnKind.Float64), "castSum")
+        val sumOrdinal = widthOf(castSum) - 1
+        val castPresent =
+          castSum.compute(ColumnExpr.Cast(presentAt, ColumnKind.Float64), "castPresent")
+        val presentOrdinal = widthOf(castPresent) - 1
+        val divided = castPresent.compute(ColumnExpr.Div(sumOrdinal, presentOrdinal), "quot")
+        (divided, widthOf(divided) - 1)
 
   private def multiply(
       rows: DistCollection[WideRow],

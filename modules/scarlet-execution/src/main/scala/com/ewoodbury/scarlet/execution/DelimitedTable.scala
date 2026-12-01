@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{DateRule, WideInput, WideRow}
+import com.ewoodbury.scarlet.core.{DateRule, DecimalRules, WideInput, WideRow}
 
 /**
  * Loads delimiter-separated text into wide columns.
@@ -240,9 +240,12 @@ object DelimitedTable:
       case LoadKind.Int32 | LoadKind.Day =>
         val (stored, present) = intColumns(values, name)
         WideInput.nullableInts(name, stored, present)
-      case LoadKind.Int64 | LoadKind.Epoch | LoadKind.Scaled(_) =>
+      case LoadKind.Int64 | LoadKind.Epoch =>
         val (stored, present) = longColumns(values, name)
         WideInput.nullableLongs(name, stored, present)
+      case LoadKind.Scaled(scale) =>
+        val (stored, present) = longColumns(values, name)
+        WideInput.nullableDecimals(name, DecimalRules.MaxPrecision, scale, stored, present)
       case LoadKind.Float64 =>
         val (stored, present) = doubleColumns(values, name)
         WideInput.nullableDoubles(name, stored, present)
