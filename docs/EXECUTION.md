@@ -1,6 +1,6 @@
 # Execution paths
 
-How a query runs today, at `ca687cad` (#544) on `main`. The target layout is in
+How a query runs today, at `71da6ce4` (#559) on `main`. The target layout is in
 `docs/PHYSICAL-V2.md`. Typed admission, layouts, and shape strings stay inventoried
 in `docs/ARCHITECTURE.md` and `TestColumnarContract`.
 
@@ -219,9 +219,10 @@ does not hold for that implementation.
 
 `StageExecutor` and `JoinExecutor` submit row tasks with `query.retryPolicy`.
 
-What this does not change:
-
-`WideRun` accepts a context and does not read it yet.
+`WideRun` reads the query context: join and group width come from
+`query.conf.defaultShufflePartitions`, bucket work runs on `query.mapMorsels`, and
+group, sort, and hash-join exchange spill use `query.conf`. A join whose payload
+names are not unique keeps that schema on the miss fallback.
 
 Remaining process-global conf reads, to be taken from the context in a later PR:
 

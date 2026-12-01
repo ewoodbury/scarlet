@@ -1,8 +1,10 @@
 # Physical v2 target
 
 This is the target design for the wide-fold migration, not a description of the current
-tree. Current behavior is in `docs/EXECUTION.md`. The agreed plan is
-`sparklet/wide-fold-merged-plan-2026-11-29.md` in `ewoodbury/notes`.
+tree. Current behavior is in `docs/EXECUTION.md`. The canonical long-term target and
+next-PR sequence are in `sparklet/physical-consolidation-2026-12-01.md` in
+`ewoodbury/notes`. The 2026-11-29 merged plan is historical: Option B is gone, and
+`WideRun` is the interim wide executor. Do not follow Phase 2 there.
 
 The fold is consolidation, not a kernel rewrite. Specialized int, long, and string kernels
 stay. They are selected by schema and `ColumnKind`. Scala lambdas stay opaque. SQL stays a
@@ -90,8 +92,9 @@ encodes the row child once and finishes on those same kernels, so a keyed hash
 join or group still emits one partition per shuffle bucket. A plan that cannot
 lower is refused; there is no Option B stage DAG. When `spillEnabled` is on and
 a group bucket or a sort estimate is over budget, `WideRun` calls
-`WideGroupSpill` / `WideOrderSpill`. `spillEnabled` stays false by default. A
-green `make test-spill` is not default-path proof.
+`WideGroupSpill` / `WideOrderSpill`. Hash-join exchange spill uses the same
+query conf. `spillEnabled` stays false by default. A green `make test-spill` is
+not default-path proof.
 
 `Wide*Rows` live under test sources as oracles and are not reachable from
 `DefaultExecutionService`. When `spillEnabled` is on and a group bucket or a
@@ -100,9 +103,10 @@ gathered sort exceeds `spillBudgetBytes`, that work spills through the existing
 
 `executionV2` (or a planner mode on `QueryContext`) stays off until a parity harness
 compares checksums, partition counts, and evidence that the columnar path actually ran.
-The default flips per frontend, not the whole engine. The legacy path stays for one green
-CI cycle, then is deleted. `WideRun` still serves the columnar hit path until a later
-phase removes it.
+The default flips per frontend, not the whole engine. `WideRun` is the production
+wide executor for hits and misses. Replacing its orchestration with a shared
+`ColumnOp` / stage scheduler is the long-term target, not the current work
+order, and it should not land until that path is at least as fast.
 
 ## What this target does not do
 
