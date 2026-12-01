@@ -7,10 +7,12 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.support.Check
 
 /**
  * A fractional token is a scaled long. An integer literal stays an integer. An exponent and a 19th
- * digit are refused. A decimal quotient rounds half away from zero. The two paths agree.
+ * digit are refused. A decimal quotient rounds half away from zero. A decimal min or max keeps the
+ * source precision and scale and is null when nothing was present. The two paths agree.
  */
 class TestSqlDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -131,6 +133,95 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val plain = the[IllegalArgumentException] thrownBy runSum(tables, columnar = false)
     columnar.getMessage shouldBe "decimal value does not fit precision 18"
     plain.getMessage shouldBe "decimal value does not fit precision 18"
+  }
+
+  "a decimal min" should "skip nulls and stay null when nothing was present" in {
+    val sql = "select min(price) as least, max(price) as most from t"
+    val (columnar, plain, shape) = both(sql, nullablePrices())
+    shape should not be "none"
+    columnar.map(_.cells) shouldBe plain.map(_.cells)
+    columnar.map(_.cells) shouldBe List(
+      Vector(Cell.Decimal(15, 2, 150L), Cell.Decimal(15, 2, 250L)),
+    )
+    val empty = both(sql, emptyPrices())
+    empty._1.map(_.cells) shouldBe empty._2.map(_.cells)
+    empty._1.map(_.cells) shouldBe List(Vector(Cell.Null, Cell.Null))
+    val absent = both(sql, absentPrices())
+    absent._1.map(_.cells) shouldBe absent._2.map(_.cells)
+    absent._1.map(_.cells) shouldBe List(Vector(Cell.Null, Cell.Null))
+  }
+
+  it should "take the extreme of each group at the source scale" in {
+    val sql =
+      "select id, min(price) as least, max(price) as most from t group by id order by id"
+    val (columnar, plain, shape) = both(sql, groupedPrices())
+    shape should not be "none"
+    columnar.map(_.cells) shouldBe plain.map(_.cells)
+    columnar.map(_.cells) shouldBe List(
+      Vector(Cell.Int32(1), Cell.Decimal(15, 2, 50L), Cell.Decimal(15, 2, 150L)),
+      Vector(Cell.Int32(2), Cell.Null, Cell.Null),
+    )
+  }
+
+  it should "compare a negative unscaled value as the least" in {
+    val tables = Map(
+      "t" -> DistCollection.ofColumns(
+        Vector(
+          WideInput.decimals("price", 4, 2, Array(-250L, 0L, 150L)),
+        ),
+        2,
+      ),
+    )
+    val sql = "select min(price) as least, max(price) as most from t"
+    val (columnar, plain, shape) = both(sql, tables)
+    shape should not be "none"
+    columnar.map(_.cells) shouldBe plain.map(_.cells)
+    columnar.map(_.cells) shouldBe List(
+      Vector(Cell.Decimal(4, 2, -250L), Cell.Decimal(4, 2, 150L)),
+    )
+  }
+
+  it should "keep each outer row at the inner minimum, not the sum" in {
+    val tables = Map(
+      "offer" -> DistCollection.ofColumns(
+        Vector(
+          WideInput.ints("part", Array(1, 1, 2)),
+          WideInput.decimals("cost", 4, 2, Array(150L, 50L, 80L)),
+        ),
+        2,
+      ),
+      "supply" -> DistCollection.ofColumns(
+        Vector(
+          WideInput.ints("part", Array(1, 1, 2)),
+          WideInput.decimals("cost", 4, 2, Array(150L, 50L, 80L)),
+        ),
+        2,
+      ),
+    )
+    val sql =
+      """select offer.part, offer.cost
+        |from offer
+        |where offer.cost = (
+        |  select min(supply.cost) from supply where supply.part = offer.part
+        |)
+        |order by offer.part, offer.cost""".stripMargin
+    def read(columnar: Boolean): List[WideRow] =
+      ScarletConf.set(base.copy(columnarExecution = columnar))
+      Sql.run(sql, tables) match
+        case SqlResult.Rows(rows) =>
+          if columnar then
+            val text = Check.text(rows.plan)
+            text should include("Min(1)")
+            text should not include ("Sum(")
+          rows.collect().toList
+        case SqlResult.Value(_, _) => fail(s"expected rows: $sql")
+    val columnar = read(true)
+    val plain = read(false)
+    columnar.map(_.cells) shouldBe plain.map(_.cells)
+    columnar.map(_.cells) shouldBe List(
+      Vector(Cell.Int32(1), Cell.Decimal(4, 2, 50L)),
+      Vector(Cell.Int32(2), Cell.Decimal(4, 2, 80L)),
+    )
   }
 
   "a decimal average" should "divide the float sum by the present count" in {

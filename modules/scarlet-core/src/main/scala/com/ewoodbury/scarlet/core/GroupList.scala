@@ -10,9 +10,10 @@ import scala.collection.mutable
  * skipped by sum, min, and max. A sum that never sees a value is null. Present counts non-null
  * values and is zero when none were present. Distinct skips nulls, counts an empty string, and is
  * zero when every value was null. Int sums widen to long. Long sums wrap. A decimal sum keeps the
- * source scale, skips nulls, is null when nothing was present, and refuses a 19th digit. Present
- * counts a non-null decimal. This is the fold for shapes the one-key and two-key kernels do not
- * run.
+ * source scale, skips nulls, is null when nothing was present, and refuses a 19th digit. A decimal
+ * min or max keeps the source precision and scale, skips nulls, and is null when nothing was
+ * present. Present counts a non-null decimal. This is the fold for shapes the one-key and two-key
+ * kernels do not run.
  */
 private[scarlet] object GroupList:
 
@@ -94,6 +95,7 @@ private[scarlet] object GroupList:
     case Cell.Float64(value) => acc.minDouble(index, value)
     case Cell.Float32(value) => acc.minFloat(index, value)
     case Cell.Utf8(value) => acc.minText(index, value)
+    case Cell.Decimal(_, _, value) => acc.minLong(index, value)
     case other => throw new IllegalArgumentException(s"measure $other does not aggregate")
 
   private def addMax(acc: Acc, index: Int, cell: Cell): Unit = cell match
@@ -103,6 +105,7 @@ private[scarlet] object GroupList:
     case Cell.Float64(value) => acc.maxDouble(index, value)
     case Cell.Float32(value) => acc.maxFloat(index, value)
     case Cell.Utf8(value) => acc.maxText(index, value)
+    case Cell.Decimal(_, _, value) => acc.maxLong(index, value)
     case other => throw new IllegalArgumentException(s"measure $other does not aggregate")
 
   private def addDistinct(
@@ -296,4 +299,6 @@ private[scarlet] object GroupList:
       case ColumnKind.Float32 =>
         Cell.Float32(if least then floatMin(index) else floatMax(index))
       case ColumnKind.Utf8 => Cell.Utf8(if least then textMin(index) else textMax(index))
+      case ColumnKind.Decimal(precision, scale) =>
+        Cell.Decimal(precision, scale, if least then longMin(index) else longMax(index))
       case other => throw new IllegalArgumentException(s"measure $other does not aggregate")

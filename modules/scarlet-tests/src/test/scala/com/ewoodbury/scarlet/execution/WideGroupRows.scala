@@ -6,8 +6,8 @@ import com.ewoodbury.scarlet.core.*
 
 /**
  * Test oracle for a wide group. Kernel shapes use this independent row fold; decimal and other
- * [[GroupList]] shapes use a small plain-row fold with the same first-seen, null-key, and
- * measure rules. This does not call [[GroupList.fold]].
+ * [[GroupList]] shapes use a small plain-row fold with the same first-seen, null-key, and measure
+ * rules. This does not call [[GroupList.fold]].
  *
  * A null key is dropped. A null measure increments count and is skipped by sum, min, and max. A
  * key whose measures are all null still emits a row. A string measure emits count, min, and max,
@@ -91,7 +91,6 @@ private[execution] object WideGroupRows:
             throw new IllegalArgumentException(
               s"columns $keys of ${fields.map(_.kind)} do not group",
             )
-
 
   /** Independent first-seen fold for shapes the kernel Acc path does not cover. */
   private def foldList(
@@ -179,22 +178,23 @@ private[execution] object WideGroupRows:
             total + (cell match
               case Cell.Int32(value) => value.toLong
               case Cell.Int64(value) => value
-              case other => throw new IllegalArgumentException(s"measure $other does not aggregate")
-            )
+              case other =>
+                throw new IllegalArgumentException(s"measure $other does not aggregate"))
           })
         case ColumnKind.Float64 | ColumnKind.Float32 =>
           Cell.Float64(cells.foldLeft(0.0) { (total, cell) =>
             total + (cell match
               case Cell.Float64(value) => value
               case Cell.Float32(value) => value.toDouble
-              case other => throw new IllegalArgumentException(s"measure $other does not aggregate")
-            )
+              case other =>
+                throw new IllegalArgumentException(s"measure $other does not aggregate"))
           })
         case ColumnKind.Decimal(_, scale) =>
           val total = cells.foldLeft(0L) { (acc, cell) =>
             val value = cell match
               case Cell.Decimal(_, _, stored) => stored
-              case other => throw new IllegalArgumentException(s"measure $other does not aggregate")
+              case other =>
+                throw new IllegalArgumentException(s"measure $other does not aggregate")
             val sum =
               try Math.addExact(acc, value)
               catch
@@ -222,9 +222,12 @@ private[execution] object WideGroupRows:
             case (Cell.Float64(a), Cell.Float64(b)) => java.lang.Double.compare(a, b)
             case (Cell.Float32(a), Cell.Float32(b)) => java.lang.Float.compare(a, b)
             case (Cell.Utf8(a), Cell.Utf8(b)) => TextRule.compare(a, b)
+            case (Cell.Decimal(_, s1, a), Cell.Decimal(_, s2, b)) =>
+              DecimalRules.compare(a, s1, b, s2)
             case (a, b) => throw new IllegalArgumentException(s"measure $a does not aggregate")
           if least then if compared <= 0 then Some(left) else Some(right)
-          else if compared >= 0 then Some(left) else Some(right)
+          else if compared >= 0 then Some(left)
+          else Some(right)
     }
     folded match
       case None => Cell.Null
@@ -241,6 +244,7 @@ private[execution] object WideGroupRows:
     case (Cell.Float64(_), ColumnKind.Float64) => true
     case (Cell.Float32(_), ColumnKind.Float32) => true
     case (Cell.Utf8(_), ColumnKind.Utf8) => true
+    case (Cell.Decimal(_, scale, _), ColumnKind.Decimal(_, kindScale)) => scale == kindScale
     case _ => false
 
   private def ordinalOf(measure: Measure): Int = measure match

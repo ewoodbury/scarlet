@@ -181,9 +181,9 @@ private[scarlet] object GroupShape:
 
   private def comparable(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
-        ColumnKind.Utf8 =>
+        ColumnKind.Utf8 | ColumnKind.Decimal(_, _) =>
       true
-    case ColumnKind.Bool | ColumnKind.Decimal(_, _) => false
+    case ColumnKind.Bool => false
 
   private def presentKind(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |

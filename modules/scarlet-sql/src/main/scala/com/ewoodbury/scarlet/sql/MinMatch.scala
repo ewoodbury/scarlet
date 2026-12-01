@@ -258,7 +258,8 @@ private object MinMatch:
     scaledRows.projectColumns(spec)
 
   /**
-   * A decimal sum, and every average, use the measure list. One int key keeps the classic group.
+   * A decimal sum, min, or max, and every average, use the measure list. One int key keeps the
+   * classic group.
    */
   private def groupedRows(
       filtered: SqlConvert.Frame,
@@ -268,10 +269,12 @@ private object MinMatch:
   ): DistCollection[WideRow] =
     val kind = SqlConvert.kindAt(filtered, measureOrdinal)
     if aggregate == "avg" || decimalKind(kind) then
-      val measures =
-        if aggregate == "avg" then
-          Vector(Measure.Sum(measureOrdinal), Measure.Present(measureOrdinal))
-        else Vector(Measure.Sum(measureOrdinal))
+      val measures = aggregate match
+        case "avg" => Vector(Measure.Sum(measureOrdinal), Measure.Present(measureOrdinal))
+        case "min" => Vector(Measure.Min(measureOrdinal))
+        case "max" => Vector(Measure.Max(measureOrdinal))
+        case "sum" => Vector(Measure.Sum(measureOrdinal))
+        case _ => refuse()
       filtered.rows.groupColumns(keys, measures)
     else
       keys match
@@ -323,9 +326,9 @@ private object MinMatch:
 
   private def extremum(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 |
-        ColumnKind.Utf8 =>
+        ColumnKind.Utf8 | ColumnKind.Decimal(_, _) =>
       true
-    case ColumnKind.Bool | ColumnKind.Decimal(_, _) => false
+    case ColumnKind.Bool => false
 
   private def numeric(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 => true

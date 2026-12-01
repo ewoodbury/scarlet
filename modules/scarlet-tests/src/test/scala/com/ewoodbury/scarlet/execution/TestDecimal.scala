@@ -10,8 +10,9 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
 
 /**
- * Decimal columns are scaled longs. Add, multiply, divide, a literal compare, and an ungrouped sum
- * match a row fold. A 19th digit refuses. A null input stays null.
+ * Decimal columns are scaled longs. Add, multiply, divide, a literal compare, an ungrouped sum,
+ * and an ungrouped or grouped min and max match a row fold. A 19th digit refuses. A null input
+ * stays null.
  */
 class TestDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -193,6 +194,55 @@ class TestDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val rowsThrown = the[IllegalArgumentException] thrownBy planned.sumDecimalColumn(0)
     columnar.getMessage shouldBe "decimal value does not fit precision 18"
     rowsThrown.getMessage shouldBe "decimal value does not fit precision 18"
+  }
+
+  "an ungrouped decimal min" should "match a row fold and skip nulls" in {
+    val values = Array.tabulate(rows)(row => (row % 1000).toLong - 20L)
+    val present = Array.tabulate(rows)(row => row != 7)
+    val (least, most) = extremes(values, present)
+    val planned = DistCollection.ofColumns(
+      Vector(WideInput.nullableDecimals("a", 4, 0, values, present)),
+      4,
+    )
+    WideExtremum.minDecimal(planned.plan, 0, QueryContext.compatibility) shouldBe Some(least)
+    WideExtremum.maxDecimal(planned.plan, 0, QueryContext.compatibility) shouldBe Some(most)
+    val grouped = planned.groupColumns(Vector.empty, Vector(Measure.Min(0), Measure.Max(0)))
+    collect(grouped).map(_.cells) shouldBe List(
+      Vector(Cell.Int64(rows.toLong), Cell.Decimal(4, 0, least), Cell.Decimal(4, 0, most)),
+    )
+  }
+
+  it should "return zero from the columnar scan of an empty column, and null from a global group" in {
+    val planned = DistCollection.ofColumns(
+      Vector(WideInput.decimals("a", 4, 2, Array.emptyLongArray)),
+      1,
+    )
+    WideExtremum.minDecimal(planned.plan, 0, QueryContext.compatibility) shouldBe Some(0L)
+    WideExtremum.maxDecimal(planned.plan, 0, QueryContext.compatibility) shouldBe Some(0L)
+    val grouped = planned.groupColumns(Vector.empty, Vector(Measure.Min(0), Measure.Max(0)))
+    collect(grouped).map(_.cells) shouldBe List(Vector(Cell.Int64(0L), Cell.Null, Cell.Null))
+  }
+
+  "a grouped decimal min" should "skip nulls and stay null when a group saw nothing" in {
+    val planned = DistCollection.ofColumns(
+      Vector(
+        WideInput.ints("id", Array(1, 1, 2, 3)),
+        WideInput.nullableDecimals(
+          "price",
+          4,
+          2,
+          Array(150L, 50L, 0L, -25L),
+          Array(true, true, false, true),
+        ),
+      ),
+      2,
+    )
+    val grouped = planned.groupColumns(Vector(0), Vector(Measure.Min(1), Measure.Max(1)))
+    collect(grouped).map(_.cells) shouldBe List(
+      Vector(Cell.Int32(1), Cell.Int64(2L), Cell.Decimal(4, 2, 50L), Cell.Decimal(4, 2, 150L)),
+      Vector(Cell.Int32(2), Cell.Int64(1L), Cell.Null, Cell.Null),
+      Vector(Cell.Int32(3), Cell.Int64(1L), Cell.Decimal(4, 2, -25L), Cell.Decimal(4, 2, -25L)),
+    )
   }
 
   "a decimal that does not fit" should "refuse a 19th digit and a result past 18" in {
@@ -502,6 +552,22 @@ class TestDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val folded = planned.sumDecimalColumn(ordinal)
     columnar shouldBe expected
     folded shouldBe expected
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def extremes(values: Array[Long], present: Array[Boolean]): (Long, Long) =
+    var least = 0L
+    var most = 0L
+    var seen = false
+    var row = 0
+    while row < values.length do
+      if present(row) then
+        val value = values(row)
+        if !seen || value < least then least = value
+        if !seen || value > most then most = value
+        seen = true
+      row += 1
+    if !seen then throw new IllegalArgumentException("expected a present decimal")
+    (least, most)
 
   private def collect(planned: DistCollection[WideRow]): List[WideRow] =
     val columnar = planned.collect().toList
