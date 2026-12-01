@@ -5,8 +5,10 @@ import com.ewoodbury.scarlet.core.*
 /**
  * When [[ColumnarPlanner.tryRun]] misses, runs each row-only child in the same job, encodes the
  * rows to columns once, and finishes the remaining wide operators on [[WideRun]] — the same
- * kernels as the hit path. A child that already lowers is reused without a row round-trip. A plan
- * this path cannot lower is refused; the Option B stage DAG is gone.
+ * kernels as the hit path. A child that already lowers is reused without a row round-trip. Sorts,
+ * projects, filters, and limits that the columnar kernels do not lower still run through the
+ * numbered-row helpers or a row compare. A plan this path cannot run is refused; the Option B
+ * stage DAG is gone.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.AsInstanceOf"))
 private[execution] object WideMissKernels:
@@ -14,8 +16,7 @@ private[execution] object WideMissKernels:
   def partitions[A](plan: Plan[A], query: QueryContext): Option[Seq[Partition[A]]] =
     lowerEncoded(plan, query)
       .map { op => WideRun.partitions(op, query).asInstanceOf[Seq[Partition[A]]] }
-      .orElse(sortByRows(plan, query))
-      .orElse(emptyWide(plan, query))
+      .orElse(fallbackPartitions(plan, query))
 
   /** The Option B stage DAG has been removed; a plan that does not lower stops here. */
   def refuse[A](plan: Plan[A]): Nothing =
@@ -58,8 +59,25 @@ private[execution] object WideMissKernels:
    */
   private def encodeChild(plan: Plan[_], query: QueryContext): Option[PhysicalOp] =
     ColumnarPlanner.lower(plan, query).orElse {
-      if isWide(plan) then lowerEncoded(plan, query) else encodeRows(plan, query)
+      if isWide(plan) then lowerEncoded(plan, query).orElse(scanFromFallback(plan, query))
+      else encodeRows(plan, query)
     }
+
+  /**
+   * Pack a fallback result (a 3-key sort, a closed-set miss, …) as a scan so a parent can lower.
+   */
+  private def scanFromFallback(plan: Plan[_], query: QueryContext): Option[PhysicalOp] =
+    fallbackPartitions(plan, query).flatMap { parts =>
+      schemaOf(plan, parts).map { fields =>
+        PhysicalOp.Scan(PhysicalOp.Kind.Columns, pack(parts, fields))
+      }
+    }
+
+  private def fallbackPartitions[A](
+      plan: Plan[A],
+      query: QueryContext,
+  ): Option[Seq[Partition[A]]] =
+    sortByRows(plan, query).orElse(emptyWide(plan, query)).orElse(stepByRows(plan, query))
 
   private def isWide(plan: Plan[_]): Boolean =
     plan match
@@ -90,6 +108,48 @@ private[execution] object WideMissKernels:
                 )
               }
             sorted.asInstanceOf[Seq[Partition[A]]]
+          }
+        }
+      case _ =>
+        None
+
+  /**
+   * Applies a project, a closed-set miss filter, or a limit to an encoded child when
+   * [[WideLowering]] cannot build a [[PhysicalOp]] for that node itself.
+   */
+  private def stepByRows[A](plan: Plan[A], query: QueryContext): Option[Seq[Partition[A]]] =
+    plan match
+      case Plan.WideFilterOp(source, ordinal, compare) =>
+        encodeChild(source, query).flatMap { child =>
+          WideLowering.fieldsOf(child).map { fields =>
+            val parts = WideRun.partitions(child, query)
+            val kept = parts.iterator
+              .flatMap(part => WidePack.rowsOf(part.data))
+              .filter(row => row.cells.lift(ordinal).exists(compare.matches))
+              .toVector
+            pack(Seq(Partition(kept)), fields).asInstanceOf[Seq[Partition[A]]]
+          }
+        }
+      case Plan.WideProjectOp(source, spec) =>
+        encodeChild(source, query).map { child =>
+          WidePack.checked(spec)
+          WideRun
+            .partitions(child, query)
+            .map { part =>
+              WidePack.keep(Partition(WidePack.rowsOf(part.data).toVector), spec)
+            }
+            .asInstanceOf[Seq[Partition[A]]]
+        }
+      case Plan.WideLimitOp(source, count, skip) =>
+        encodeChild(source, query).flatMap { child =>
+          WideLowering.fieldsOf(child).map { fields =>
+            val parts = WideRun.partitions(child, query)
+            val kept = parts.iterator
+              .flatMap(part => WidePack.rowsOf(part.data))
+              .drop(skip)
+              .take(count)
+              .toVector
+            pack(Seq(Partition(kept)), fields).asInstanceOf[Seq[Partition[A]]]
           }
         }
       case _ =>
