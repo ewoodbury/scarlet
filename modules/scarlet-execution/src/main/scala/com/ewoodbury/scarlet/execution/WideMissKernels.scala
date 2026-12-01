@@ -224,13 +224,24 @@ private[execution] object WideMissKernels:
       leftPrecision == rightPrecision && leftScale == rightScale
     case _ => false
 
+  /**
+   * Join output may repeat a payload name. [[WideColumns]] refuses that schema, so a repeated name
+   * stays as numbered rows and keeps the child's fields. Unique names still pack as columns.
+   */
   private def pack(parts: Seq[Partition[_]], fields: Vector[ColumnField]): Seq[Partition[_]] =
-    if parts.isEmpty then Seq(Partition(WidePack.toColumns(Vector.empty[WideRow], fields)))
+    if parts.isEmpty then WidePack.empty(fields)
     else
       parts.map { part =>
         part.data match
           case columns: WideColumns => Partition(columns)
           case other =>
             val rows = other.iterator.collect { case row: WideRow => row }.toVector
-            Partition(WidePack.toColumns(rows, fields))
+            packedRows(rows, fields)
       }
+
+  private def packedRows(rows: Vector[WideRow], fields: Vector[ColumnField]): Partition[_] =
+    val schema =
+      if fields.nonEmpty then fields
+      else rows.headOption.map(_.fields).getOrElse(Vector.empty[ColumnField])
+    if schema.isEmpty || !WidePack.unique(schema) then Partition(rows)
+    else Partition(WidePack.toColumns(rows, schema))

@@ -49,14 +49,7 @@ private[execution] object WideRun:
 
   private def run(op: PhysicalOp, query: QueryContext): Seq[Table] = op match
     case PhysicalOp.Scan(PhysicalOp.Kind.Columns, partitions) =>
-      partitions.map { part =>
-        part.data match
-          case columns: WideColumns => Table(columns.fields, WideBatch.encode(columns))
-          case other =>
-            throw new IllegalStateException(
-              s"wide scan expected WideColumns, found ${other.getClass.getName}",
-            )
-      }
+      partitions.map(scanTable)
     case PhysicalOp.WideFilter(child, ordinal, compare) =>
       run(child, query).map { table =>
         Table(table.fields, WideBatch.filter(table.batch, ordinal, compare))
@@ -91,6 +84,21 @@ private[execution] object WideRun:
       Seq(limited(child, count, skip, query))
     case other =>
       throw new IllegalStateException(s"wide run does not accept ${other.shape}")
+
+  /**
+   * A miss-path fallback may pack joined rows that repeat a payload name. Those partitions stay as
+   * numbered rows; the batch is encoded under unique temporary names and the original fields are
+   * kept on the table so decode restores the join schema.
+   */
+  private def scanTable(part: Partition[_]): Table =
+    part.data match
+      case columns: WideColumns => Table(columns.fields, WideBatch.encode(columns))
+      case other =>
+        val rows = WidePack.rowsOf(other).toVector
+        val fields = rows.headOption.map(_.fields).getOrElse {
+          throw new IllegalStateException("wide scan of rows has no schema")
+        }
+        Table(fields, WideBatch.encode(WidePack.columns(rows, fields)))
 
   private def join(
       left: PhysicalOp,
