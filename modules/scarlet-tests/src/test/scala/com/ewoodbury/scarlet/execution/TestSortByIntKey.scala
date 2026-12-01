@@ -16,7 +16,11 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * stays null. Ties keep input order. The row path is the comparison for the same plan with
  * columnar execution off.
  */
-class TestSortByIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestSortByIntKey
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with RowPathSupport:
 
   private val originalConf = ScarletConf.get
 
@@ -615,26 +619,6 @@ class TestSortByIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     pair.productElement(ordinal) match
       case key: java.lang.Integer => key.intValue()
       case other => fail(s"expected an int component, found $other")
-
-  private def collect[A](collection: DistCollection[A]): Seq[A] =
-    ScarletRuntime.get.shuffle.clear()
-    collection.collect().toSeq
-
-  private def rowCollect[A](collection: DistCollection[A]): Seq[A] =
-    rowAction(collection.collect().toSeq)
-
-  private def rowTake[A](collection: DistCollection[A], count: Int): List[A] =
-    rowAction(collection.take(count))
-
-  private def rowAction[A](body: => A): A =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()
 
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
   private def intPair(key: java.lang.Integer, value: java.lang.Integer): (Int, Int) =

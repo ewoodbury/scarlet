@@ -85,26 +85,12 @@ class TestLeftOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
   }
 
   it should "match the row path when the build or the probe is empty" in {
-    val present = DistCollection.ofIntPairs(Array(1, 2), Array(10, 20), 2)
-    val noRows = DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 3)
-    val emptyBuild = Plan.LeftOuterJoinOp(
-      present.plan,
-      noRows.plan,
-      Some(Plan.JoinStrategy.Broadcast),
+    assertEmptySides(
+      DistCollection.ofIntPairs(Array(1, 2), Array(10, 20), 2),
+      DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 3),
+      Plan.JoinStrategy.Broadcast,
+      "BroadcastLeftOuter(Scan, Scan)",
     )
-    val emptyProbe = Plan.LeftOuterJoinOp(
-      noRows.plan,
-      present.plan,
-      Some(Plan.JoinStrategy.Broadcast),
-    )
-
-    ColumnarPlanner.lower(emptyBuild).map(_.shape) shouldBe Some("BroadcastLeftOuter(Scan, Scan)")
-    ColumnarPlanner.lower(emptyProbe).map(_.shape) shouldBe Some("BroadcastLeftOuter(Scan, Scan)")
-    canonical(collect(emptyBuild, columnar = true)) should contain theSameElementsAs canonical(
-      collect(emptyBuild, columnar = false),
-    )
-    canonical(collect(emptyProbe, columnar = true)) shouldBe empty
-    canonical(collect(emptyProbe, columnar = false)) shouldBe empty
   }
 
   it should "keep a null value columnar and match the row path" in {
@@ -239,43 +225,16 @@ class TestLeftOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
   }
 
   it should "publish a null value as a clear bit and a missing partner as absence" in {
-    val probe = BatchCodec.nullableIntPairs(
-      Seq(
-        (Some(1), None),
-        (Some(2), Some(20)),
-        (Some(3), Some(30)),
-        (None, Some(7)),
-        (Some(0), Some(0)),
-        (Some(4), Some(40)),
-        (Some(5), Some(0)),
-      ),
+    assertNullValueBits(
+      (probe, build) =>
+        ColumnPipeline.broadcastLeftOuterJoin(
+          probe,
+          build,
+          parallelism = 1,
+          ScarletConf.get.broadcastBuildBudgetBytes,
+        ),
+      emptySides = false,
     )
-    val build = BatchCodec.nullableIntPairs(
-      Seq(
-        (Some(1), Some(100)),
-        (Some(2), None),
-        (None, Some(99)),
-        (Some(0), Some(0)),
-        (Some(4), Some(0)),
-        (Some(8), Some(80)),
-      ),
-    )
-    val parts = ColumnPipeline.broadcastLeftOuterJoin(
-      Vector(probe),
-      Vector(build),
-      parallelism = 1,
-      ScarletConf.get.broadcastBuildBudgetBytes,
-    )
-    parts.flatMap(bitMarks) should contain theSameElementsAs Seq(
-      "key=1 left=null right=present:100",
-      "key=2 left=present:20 right=null",
-      "key=3 left=present:30 right=absent",
-      "key=null left=present:7 right=absent",
-      "key=0 left=present:0 right=present:0",
-      "key=4 left=present:40 right=present:0",
-      "key=5 left=present:0 right=absent",
-    )
-    agree(decodedRight(parts), expectedNullBits)
   }
 
   it should "never record a left build for an outer join" in {
@@ -361,30 +320,12 @@ class TestLeftOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
   }
 
   it should "match the row path when the build or the probe is empty" in {
-    val present = DistCollection.ofIntPairs(Array(1, 2, 3, 4), Array(10, 20, 30, 40), 4)
-    val noRows = DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 4)
-    val emptyBuild = Plan.LeftOuterJoinOp(
-      present.plan,
-      noRows.plan,
-      Some(Plan.JoinStrategy.ShuffleHash),
-    )
-    val emptyProbe = Plan.LeftOuterJoinOp(
-      noRows.plan,
-      present.plan,
-      Some(Plan.JoinStrategy.ShuffleHash),
-    )
-
-    ColumnarPlanner.lower(emptyBuild).map(_.shape) shouldBe Some(
+    assertEmptySides(
+      DistCollection.ofIntPairs(Array(1, 2, 3, 4), Array(10, 20, 30, 40), 4),
+      DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 4),
+      Plan.JoinStrategy.ShuffleHash,
       "HashLeftOuter(Exchange(Scan), Exchange(Scan))",
     )
-    ColumnarPlanner.lower(emptyProbe).map(_.shape) shouldBe Some(
-      "HashLeftOuter(Exchange(Scan), Exchange(Scan))",
-    )
-    canonical(collect(emptyBuild, columnar = true)) should contain theSameElementsAs canonical(
-      collect(emptyBuild, columnar = false),
-    )
-    canonical(collect(emptyProbe, columnar = true)) shouldBe empty
-    canonical(collect(emptyProbe, columnar = false)) shouldBe empty
   }
 
   it should "keep a null value columnar and match the row path" in {
@@ -526,57 +467,7 @@ class TestLeftOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
   }
 
   it should "publish a null value as a clear bit and a missing partner as absence" in {
-    val probe = BatchCodec.nullableIntPairs(
-      Seq(
-        (Some(1), None),
-        (Some(2), Some(20)),
-        (Some(3), Some(30)),
-        (None, Some(7)),
-        (Some(0), Some(0)),
-        (Some(4), Some(40)),
-        (Some(5), Some(0)),
-      ),
-    )
-    val build = BatchCodec.nullableIntPairs(
-      Seq(
-        (Some(1), Some(100)),
-        (Some(2), None),
-        (None, Some(99)),
-        (Some(0), Some(0)),
-        (Some(4), Some(0)),
-        (Some(8), Some(80)),
-      ),
-    )
-    val parts = hashLeft(Vector(probe), Vector(build))
-    val marks = parts.flatMap(bitMarks)
-    marks should contain theSameElementsAs Seq(
-      "key=1 left=null right=present:100",
-      "key=2 left=present:20 right=null",
-      "key=3 left=present:30 right=absent",
-      "key=null left=present:7 right=absent",
-      "key=0 left=present:0 right=present:0",
-      "key=4 left=present:40 right=present:0",
-      "key=5 left=present:0 right=absent",
-    )
-    agree(decodedRight(parts), expectedNullBits)
-
-    val emptyProbe = hashLeft(Vector(BatchCodec.nullableIntPairs(Seq.empty)), Vector(build))
-    emptyProbe.map(_.length).sum shouldBe 0
-    JoinDigest.fromOuter(decodedRight(emptyProbe)).total shouldBe 0L
-
-    val emptyBuild = hashLeft(
-      Vector(
-        BatchCodec.nullableIntPairs(
-          Seq((Some(1), None), (Some(2), Some(0)), (None, Some(7))),
-        ),
-      ),
-      Vector(BatchCodec.nullableIntPairs(Seq.empty)),
-    )
-    emptyBuild.flatMap(bitMarks) should contain theSameElementsAs Seq(
-      "key=1 left=null right=absent",
-      "key=2 left=present:0 right=absent",
-      "key=null left=present:7 right=absent",
-    )
+    assertNullValueBits(hashLeft, emptySides = true)
   }
 
   "hash full outer" should "keep a null value columnar and match the row path" in {
@@ -815,56 +706,7 @@ class TestLeftOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
   }
 
   it should "publish a null value as a clear bit and a missing partner as absence" in {
-    val probe = BatchCodec.nullableIntPairs(
-      Seq(
-        (Some(1), None),
-        (Some(2), Some(20)),
-        (Some(3), Some(30)),
-        (None, Some(7)),
-        (Some(0), Some(0)),
-        (Some(4), Some(40)),
-        (Some(5), Some(0)),
-      ),
-    )
-    val build = BatchCodec.nullableIntPairs(
-      Seq(
-        (Some(1), Some(100)),
-        (Some(2), None),
-        (None, Some(99)),
-        (Some(0), Some(0)),
-        (Some(4), Some(0)),
-        (Some(8), Some(80)),
-      ),
-    )
-    val parts = sortMergeLeft(Vector(probe), Vector(build))
-    parts.flatMap(bitMarks) should contain theSameElementsAs Seq(
-      "key=1 left=null right=present:100",
-      "key=2 left=present:20 right=null",
-      "key=3 left=present:30 right=absent",
-      "key=null left=present:7 right=absent",
-      "key=0 left=present:0 right=present:0",
-      "key=4 left=present:40 right=present:0",
-      "key=5 left=present:0 right=absent",
-    )
-    agree(decodedRight(parts), expectedNullBits)
-
-    val emptyProbe = sortMergeLeft(Vector(BatchCodec.nullableIntPairs(Seq.empty)), Vector(build))
-    emptyProbe.map(_.length).sum shouldBe 0
-    JoinDigest.fromOuter(decodedRight(emptyProbe)).total shouldBe 0L
-
-    val emptyBuild = sortMergeLeft(
-      Vector(
-        BatchCodec.nullableIntPairs(
-          Seq((Some(1), None), (Some(2), Some(0)), (None, Some(7))),
-        ),
-      ),
-      Vector(BatchCodec.nullableIntPairs(Seq.empty)),
-    )
-    emptyBuild.flatMap(bitMarks) should contain theSameElementsAs Seq(
-      "key=1 left=null right=absent",
-      "key=2 left=present:0 right=absent",
-      "key=null left=present:7 right=absent",
-    )
+    assertNullValueBits(sortMergeLeft, emptySides = true)
   }
 
   it should "keep a null value over spilled runs" in {
@@ -934,6 +776,80 @@ class TestLeftOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
       batchSize = 8,
       ScarletConf.get.broadcastBuildBudgetBytes,
     )
+
+  private def assertEmptySides(
+      present: DistCollection[(Int, Int)],
+      noRows: DistCollection[(Int, Int)],
+      strategy: Plan.JoinStrategy,
+      shape: String,
+  ): Unit =
+    val emptyBuild = Plan.LeftOuterJoinOp(present.plan, noRows.plan, Some(strategy))
+    val emptyProbe = Plan.LeftOuterJoinOp(noRows.plan, present.plan, Some(strategy))
+    ColumnarPlanner.lower(emptyBuild).map(_.shape) shouldBe Some(shape)
+    ColumnarPlanner.lower(emptyProbe).map(_.shape) shouldBe Some(shape)
+    canonical(collect(emptyBuild, columnar = true)) should contain theSameElementsAs canonical(
+      collect(emptyBuild, columnar = false),
+    )
+    canonical(collect(emptyProbe, columnar = true)) shouldBe empty
+    canonical(collect(emptyProbe, columnar = false)) shouldBe empty
+
+  private def nullBitProbe: ColumnBatch =
+    BatchCodec.nullableIntPairs(
+      Seq(
+        (Some(1), None),
+        (Some(2), Some(20)),
+        (Some(3), Some(30)),
+        (None, Some(7)),
+        (Some(0), Some(0)),
+        (Some(4), Some(40)),
+        (Some(5), Some(0)),
+      ),
+    )
+
+  private def nullBitBuild: ColumnBatch =
+    BatchCodec.nullableIntPairs(
+      Seq(
+        (Some(1), Some(100)),
+        (Some(2), None),
+        (None, Some(99)),
+        (Some(0), Some(0)),
+        (Some(4), Some(0)),
+        (Some(8), Some(80)),
+      ),
+    )
+
+  private def assertNullValueBits(
+      join: (Vector[ColumnBatch], Vector[ColumnBatch]) => Vector[ColumnBatch],
+      emptySides: Boolean,
+  ): Unit =
+    val parts = join(Vector(nullBitProbe), Vector(nullBitBuild))
+    parts.flatMap(bitMarks) should contain theSameElementsAs Seq(
+      "key=1 left=null right=present:100",
+      "key=2 left=present:20 right=null",
+      "key=3 left=present:30 right=absent",
+      "key=null left=present:7 right=absent",
+      "key=0 left=present:0 right=present:0",
+      "key=4 left=present:40 right=present:0",
+      "key=5 left=present:0 right=absent",
+    )
+    agree(decodedRight(parts), expectedNullBits)
+    if emptySides then
+      val emptyProbe = join(Vector(BatchCodec.nullableIntPairs(Seq.empty)), Vector(nullBitBuild))
+      emptyProbe.map(_.length).sum shouldBe 0
+      JoinDigest.fromOuter(decodedRight(emptyProbe)).total shouldBe 0L
+      val emptyBuild = join(
+        Vector(
+          BatchCodec.nullableIntPairs(
+            Seq((Some(1), None), (Some(2), Some(0)), (None, Some(7))),
+          ),
+        ),
+        Vector(BatchCodec.nullableIntPairs(Seq.empty)),
+      )
+      emptyBuild.flatMap(bitMarks) should contain theSameElementsAs Seq(
+        "key=1 left=null right=absent",
+        "key=2 left=present:0 right=absent",
+        "key=null left=present:7 right=absent",
+      )
 
   /**
    * Hand-built rows for the kernel bit case. A null value is a bare null, which [[JoinDigest]]

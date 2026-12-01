@@ -18,7 +18,11 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * Spill detail is [[TestRankSplitLongRuns]]. At or under the budget, and whenever spill is off,
  * the in-memory split runs and writes nothing.
  */
-class TestSortByLongKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestSortByLongKey
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with RowPathSupport:
 
   private val originalConf = ScarletConf.get
 
@@ -715,26 +719,6 @@ class TestSortByLongKey extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     try
       ScarletConf.set(saved.copy(columnarBatchSize = batch))
       collect(collection)
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()
-
-  private def collect[A](collection: DistCollection[A]): Seq[A] =
-    ScarletRuntime.get.shuffle.clear()
-    collection.collect().toSeq
-
-  private def rowCollect[A](collection: DistCollection[A]): Seq[A] =
-    rowAction(collection.collect().toSeq)
-
-  private def rowTake[A](collection: DistCollection[A], count: Int): List[A] =
-    rowAction(collection.take(count))
-
-  private def rowAction[A](body: => A): A =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
     finally
       ScarletConf.set(saved)
       ScarletRuntime.get.shuffle.clear()
