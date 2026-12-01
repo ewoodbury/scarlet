@@ -224,18 +224,16 @@ does not hold for that implementation.
 group, sort, and hash-join exchange spill use `query.conf`. A join whose payload
 names are not unique keeps that schema on the miss fallback.
 
-Remaining process-global conf reads, to be taken from the context in a later PR:
+Those same `lower` / `try*` scopes now also take broadcast build budgets, `JoinCost`'s
+`broadcastJoinThreshold`, `LoweringTrace`'s `traceLowering` flag, and the sort spill /
+rank-split helpers in `SelectedSort` and `ColumnarInterpreter` from the active query conf.
+`batchSize`, `parallelism`, and `shuffleWidth` still fall back to `ScarletConf.get` only
+when called outside a `lower` / `try*` scope (tests and benches).
 
-- broadcast build budgets in `JoinArms`, `PipelineJoinArms`, `StringOuterArms`, and
-  `LongOuterArms`
-- `JoinCost`'s `broadcastJoinThreshold` during lowering (execution-time selection already
-  uses `JoinExecutor`'s context)
-- `LoweringTrace` still gates on `ScarletConf.get.traceLowering`; `lower` itself consults
-  `query.conf.traceLowering` before it traces
-- sort spill / rank-split helpers in `SelectedSort` and `ColumnarInterpreter` still receive
-  `ScarletConf.get`
-- `batchSize`, `parallelism`, and `shuffleWidth` fall back to `ScarletConf.get` only when
-  called outside a `lower` / `try*` scope (tests and benches)
+An explicit `QueryContext.of` holds its own metrics sink. Notes taken under that job,
+including on worker threads, go to that sink, so two concurrent explicit jobs do not share
+counts. A compatibility context still reads the process-wide installed sink live, which is
+what `ColumnMetrics.withSink` around a public action expects.
 
 ## Inventory
 

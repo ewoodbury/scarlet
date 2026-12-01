@@ -47,20 +47,23 @@ private[execution] object WideRun:
 
   private final case class Table(fields: Vector[ColumnField], batch: ColumnBatch)
 
-  private def run(op: PhysicalOp, query: QueryContext): Seq[Table] = op match
+  private def run(op: PhysicalOp, query: QueryContext): Seq[Table] =
+    QueryContext.withMetrics(query)(runOp(op, query))
+
+  private def runOp(op: PhysicalOp, query: QueryContext): Seq[Table] = op match
     case PhysicalOp.Scan(PhysicalOp.Kind.Columns, partitions) =>
       partitions.map(scanTable)
     case PhysicalOp.WideFilter(child, ordinal, compare) =>
-      run(child, query).map { table =>
+      runOp(child, query).map { table =>
         Table(table.fields, WideBatch.filter(table.batch, ordinal, compare))
       }
     case PhysicalOp.WideCompute(child, expr, name) =>
-      run(child, query).map { table =>
+      runOp(child, query).map { table =>
         val (fields, batch) = WideExpr.append(table.batch, table.fields, expr, name)
         Table(fields, batch)
       }
     case PhysicalOp.WideProject(child, spec) =>
-      run(child, query).map { table =>
+      runOp(child, query).map { table =>
         val fields = spec.map { (ordinal, name) =>
           table.fields(ordinal).copy(name = name)
         }
@@ -183,7 +186,7 @@ private[execution] object WideRun:
       sum2: Option[Int],
       query: QueryContext,
   ): Seq[Table] =
-    val tables = run(child, query)
+    val tables = runOp(child, query)
     val fields = schema(tables, child, "wide group")
     val measures =
       WideRunSpill.classicMeasures(fields, measure, distinct, textMin, sum2)
@@ -199,7 +202,7 @@ private[execution] object WideRun:
       measures: Vector[com.ewoodbury.scarlet.core.Measure],
       query: QueryContext,
   ): Seq[Table] =
-    val tables = run(child, query)
+    val tables = runOp(child, query)
     val fields = schema(tables, child, "wide group")
     partitionedGroup(tables, fields, keys.headOption, query) { batches =>
       WideRunSpill.group(batches, fields, keys, measures, query) {
@@ -261,7 +264,7 @@ private[execution] object WideRun:
       secondDescending: Boolean,
       query: QueryContext,
   ): Table =
-    val tables = run(child, query)
+    val tables = runOp(child, query)
     val fields = schema(tables, child, "wide sort")
     Table(
       fields,
@@ -279,7 +282,7 @@ private[execution] object WideRun:
     )
 
   private def limited(child: PhysicalOp, count: Int, skip: Int, query: QueryContext): Table =
-    val tables = run(child, query)
+    val tables = runOp(child, query)
     val fields = schema(tables, child, "wide limit")
     Table(fields, WideOrder.limit(tables.map(_.batch), count, skip))
 
@@ -292,7 +295,7 @@ private[execution] object WideRun:
       )
 
   private def side(op: PhysicalOp, query: QueryContext): (Vector[ColumnField], Seq[ColumnBatch]) =
-    val tables = run(op, query)
+    val tables = runOp(op, query)
     val fields = tables.headOption
       .map(_.fields)
       .orElse(WideLowering.fieldsOf(op))

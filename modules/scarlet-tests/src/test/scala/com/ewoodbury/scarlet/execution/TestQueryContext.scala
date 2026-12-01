@@ -1,15 +1,16 @@
 package com.ewoodbury.scarlet.execution
 
-import java.io.IOException
+import java.io.{ByteArrayOutputStream, IOException, PrintStream}
+import java.nio.charset.StandardCharsets
 import java.nio.file.Files
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.{AtomicInteger, AtomicReference}
 
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, SpillStore, WideExchange}
+import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Partition, PartitionId, Plan, ScarletConf, WideInput}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.api.{RunnableTask, ShuffleService}
@@ -286,3 +287,184 @@ class TestQueryContext extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     }
     attempts.get() shouldBe 1
   }
+
+  "ColumnarPlanner.lower" should "use JoinCost's broadcast threshold from the query conf" in {
+    ScarletConf.set(
+      original.copy(
+        columnarExecution = true,
+        enableSortMergeJoin = false,
+        broadcastJoinThreshold = 0L,
+      ),
+    )
+    val left = DistCollection.ofIntPairs(Array(1, 2), Array(10, 20), 2)
+    val right = DistCollection.ofIntPairs(Array(1, 3), Array(100, 30), 1)
+    val plan = left.join(right).plan
+    ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(
+      "HashJoin(Exchange(Scan), Exchange(Scan))",
+    )
+    val query = QueryContext.of(
+      ScarletConf.get.copy(broadcastJoinThreshold = 1000L),
+      ScarletRuntime.get,
+    )
+    ColumnarPlanner.lower(plan, query).map(_.shape) shouldBe Some("BroadcastJoin(Scan, Scan)")
+    ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(
+      "HashJoin(Exchange(Scan), Exchange(Scan))",
+    )
+  }
+
+  it should "gate LoweringTrace on the query conf, not the process flag" in {
+    val refused = DistCollection(Seq(1 -> 2, 3 -> 4), 1)
+      .reduceByKey[Int, Int](_ + _)
+      .sortByIntKey
+      .plan
+    val sortLine = "lowering refused node=SortByIntKeyOp kind=Pairs lowering=SortLowering"
+    ScarletConf.set(original.copy(columnarExecution = true, traceLowering = false))
+    val tracing = QueryContext.of(ScarletConf.get.copy(traceLowering = true), ScarletRuntime.get)
+    val quiet = QueryContext.of(ScarletConf.get, ScarletRuntime.get)
+    linesOf(stderr {
+      val _ = ColumnarPlanner.lower(refused, tracing)
+    }) shouldBe Vector(sortLine)
+    linesOf(stderr {
+      val _ = ColumnarPlanner.lower(refused, quiet)
+      val _ = ColumnarPlanner.lower(refused)
+    }) shouldBe Vector.empty[String]
+    ScarletConf.set(original.copy(columnarExecution = true, traceLowering = true))
+    linesOf(stderr {
+      val _ = ColumnarPlanner.lower(refused, quiet)
+    }) shouldBe Vector.empty[String]
+    linesOf(stderr {
+      val _ = ColumnarPlanner.lower(refused)
+    }) shouldBe Vector(sortLine)
+  }
+
+  it should "honor the query broadcast build budget" in {
+    val left = DistCollection.ofIntPairs(Array(1, 2), Array(10, 20), 2)
+    val right = DistCollection.ofIntPairs(Array(1, 1, 3), Array(100, 101, 30), 1)
+    val plan = left.broadcastJoin(right).plan
+    val rows = 3
+    val estimate = HashJoin.retainedBuildBytes(rows)
+    ScarletConf.set(
+      original.copy(columnarExecution = true, broadcastBuildBudgetBytes = estimate - 1),
+    )
+    intercept[IllegalStateException] {
+      ColumnarPlanner.tryRun(plan)
+    }.getMessage should include("above the budget")
+    val query = QueryContext.of(
+      ScarletConf.get.copy(broadcastBuildBudgetBytes = estimate + 1024L),
+      ScarletRuntime.get,
+    )
+    ColumnarPlanner.tryRun(plan, query).isDefined shouldBe true
+  }
+
+  "SelectedSort" should "spill from the query conf when the process global is off" in {
+    val dir = Files.createTempDirectory("scarlet-sort-spill")
+    ScarletConf.set(
+      original.copy(
+        columnarExecution = true,
+        spillEnabled = false,
+        spillBudgetBytes = 1L,
+        spillDirectory = dir.toString,
+      ),
+    )
+    val plan = DistCollection
+      .ofIntPairs(Array(4, 1, 3, 1, 2, 0, 5, 2), Array(1, 2, 3, 4, 5, 6, 7, 8), 2)
+      .sortByIntKey
+      .plan
+    RankSplitRuns.resetForTest()
+    try
+      val quiet = QueryContext.of(ScarletConf.get, ScarletRuntime.get)
+      val _ = ColumnarPlanner.tryRun(plan, quiet)
+      RankSplitRuns.filesWrittenForTest shouldBe 0L
+      RankSplitRuns.resetForTest()
+      val query = QueryContext.of(ScarletConf.get.copy(spillEnabled = true), ScarletRuntime.get)
+      val rows =
+        ColumnarPlanner.tryRun(plan, query).getOrElse(fail("sort should run")).flatMap(_.data)
+      rows.map(_._1) shouldBe Seq(0, 1, 1, 2, 2, 3, 4, 5)
+      RankSplitRuns.filesWrittenForTest should be > 0L
+    finally
+      RankSplitRuns.resetForTest()
+      ScarletConf.set(original)
+      SpillStore.listForTest(dir).foreach { path =>
+        val _ = Files.deleteIfExists(path)
+      }
+      val _ = Files.deleteIfExists(dir)
+  }
+
+  "QueryContext.of" should "keep a dedicated metrics sink that a later process install does not replace" in {
+    val query = QueryContext.of(ScarletConf.get, ScarletRuntime.get)
+    query.metrics shouldBe a[CountingSink]
+    query.metrics should not be theSameInstanceAs(ColumnMetrics.sink)
+    val installed = new CountingSink
+    val previous = ColumnMetrics.install(installed)
+    try query.metrics should not be theSameInstanceAs(installed)
+    finally ColumnMetrics.restore(previous)
+  }
+
+  it should "record tryRun notes on the query sink, not a process sink" in {
+    val process = new CountingSink
+    ColumnMetrics.withSink(process) {
+      val query = QueryContext.of(original.copy(columnarExecution = true), ScarletRuntime.get)
+      val plan = DistCollection(Seq(1, 2, 3, 4), 2).map(_ + 1).plan
+      val rows = ColumnarPlanner
+        .tryRun(plan, query)
+        .getOrElse(fail("map should lower"))
+        .flatMap(_.data)
+      rows should contain theSameElementsAs Seq(2, 3, 4, 5)
+      counted(query) should be > 0L
+      process.batchCount shouldBe 0L
+      process.primitiveEncodeCount shouldBe 0L
+      process.decodedValueCount shouldBe 0L
+    }
+  }
+
+  it should "keep concurrent query sinks isolated" in {
+    ScarletConf.set(original.copy(columnarExecution = true))
+    val small = DistCollection(Seq(1, 2, 3), 1).map(_ + 1).plan
+    val large = DistCollection(1 to 256, 4).map(_ + 1).plan
+    val first = QueryContext.of(ScarletConf.get, ScarletRuntime.get)
+    val second = QueryContext.of(ScarletConf.get, ScarletRuntime.get)
+    val failed = new AtomicReference[Option[Throwable]](None)
+    def runJob(plan: Plan[Int], query: QueryContext, check: Seq[Int] => Unit): Unit =
+      try
+        val rows = ColumnarPlanner.tryRun(plan, query).getOrElse(fail("map should lower"))
+        check(rows.flatMap(_.data))
+      catch
+        case thrown: Throwable =>
+          val _ = failed.compareAndSet(None, Some(thrown))
+
+    val left = new Thread(() =>
+      runJob(small, first, rows => rows should contain theSameElementsAs Seq(2, 3, 4)),
+    )
+    val right = new Thread(() => runJob(large, second, rows => rows.size shouldBe 256))
+    left.start()
+    right.start()
+    left.join()
+    right.join()
+    failed.get() match
+      case Some(thrown) => throw thrown
+      case None => ()
+    val smallCount = counted(first)
+    val largeCount = counted(second)
+    smallCount should be > 0L
+    largeCount should be > smallCount
+  }
+
+  private def counted(query: QueryContext): Long =
+    query.metrics match
+      case sink: CountingSink =>
+        sink.batchCount + sink.visitCount + sink.decodedValueCount + sink.primitiveEncodeCount +
+          sink.fusedCount
+      case _ => fail("expected a counting sink")
+
+  private def stderr(body: => Unit): String =
+    val buffer = new ByteArrayOutputStream()
+    val stream = new PrintStream(buffer, true, StandardCharsets.UTF_8)
+    try Console.withErr(stream)(body)
+    finally stream.close()
+    buffer.toString(StandardCharsets.UTF_8)
+
+  private def linesOf(text: String): Vector[String] =
+    if text.isEmpty then Vector.empty[String]
+    else
+      val parts = text.split("\n", -1).toVector
+      if parts.lastOption.contains("") then parts.dropRight(1) else parts

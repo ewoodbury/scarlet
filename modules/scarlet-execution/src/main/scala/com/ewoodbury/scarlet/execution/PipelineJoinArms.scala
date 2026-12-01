@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.Plan
 
 import ColumnarInterpreter.{Columns, interpretAt, longPairsOf, pairsOf}
 
@@ -129,7 +129,7 @@ private[execution] object PipelineJoinArms:
       probe,
       build,
       ColumnarPlanner.parallelism,
-      ScarletConf.get.broadcastBuildBudgetBytes,
+      ColumnarPlanner.activeConf.broadcastBuildBudgetBytes,
     )
     // The kernel writes (key, probe value, build value). Building the left child makes that
     // (key, right, left), so the value columns are swapped back to (key, left, right).
@@ -165,7 +165,7 @@ private[execution] object PipelineJoinArms:
           require(rows <= Int.MaxValue.toLong, s"build side has $rows rows")
           val count = rows.toInt
           val estimate = LongHashJoin.retainedBuildBytes(count)
-          val budget = ScarletConf.get.broadcastBuildBudgetBytes
+          val budget = ColumnarPlanner.activeConf.broadcastBuildBudgetBytes
           if (estimate > budget) then
             throw new IllegalStateException(
               s"broadcast build table retains about $estimate bytes for $count rows, above the budget of $budget bytes",
@@ -213,7 +213,7 @@ private[execution] object PipelineJoinArms:
             StringHashJoinSpill.dictionaryEntries(buildBatch),
             StringHashJoinSpill.dictionaryBytes(buildBatch),
           )
-          val budget = ScarletConf.get.broadcastBuildBudgetBytes
+          val budget = ColumnarPlanner.activeConf.broadcastBuildBudgetBytes
           if (estimate > budget) then
             throw new IllegalStateException(
               s"broadcast build table retains about $estimate bytes for $rows rows, above the budget of $budget bytes",
@@ -250,7 +250,7 @@ private[execution] object PipelineJoinArms:
       probe,
       build,
       ColumnarPlanner.parallelism,
-      ScarletConf.get.broadcastBuildBudgetBytes,
+      ColumnarPlanner.activeConf.broadcastBuildBudgetBytes,
     )
     Columns.Outer(joined, AbsentSide.Right)
 
@@ -281,7 +281,7 @@ private[execution] object PipelineJoinArms:
       ColumnarPlanner.shuffleWidth,
       ColumnarPlanner.parallelism,
       ColumnarPlanner.batchSize,
-      ScarletConf.get.broadcastBuildBudgetBytes,
+      ColumnarPlanner.activeConf.broadcastBuildBudgetBytes,
     )
     Columns.Outer(joined, AbsentSide.Right)
 
@@ -311,7 +311,7 @@ private[execution] object PipelineJoinArms:
         probeBatches,
         buildBatches,
         ColumnarPlanner.parallelism,
-        ScarletConf.get.broadcastBuildBudgetBytes,
+        ColumnarPlanner.activeConf.broadcastBuildBudgetBytes,
       )
     }
 
@@ -343,7 +343,7 @@ private[execution] object PipelineJoinArms:
         ColumnarPlanner.shuffleWidth,
         ColumnarPlanner.parallelism,
         ColumnarPlanner.batchSize,
-        ScarletConf.get.broadcastBuildBudgetBytes,
+        ColumnarPlanner.activeConf.broadcastBuildBudgetBytes,
       )
     }
 
@@ -368,7 +368,7 @@ private[execution] object PipelineJoinArms:
         probeBatches,
         buildBatches,
         ColumnarPlanner.parallelism,
-        ScarletConf.get.broadcastBuildBudgetBytes,
+        ColumnarPlanner.activeConf.broadcastBuildBudgetBytes,
       )
     }
 
@@ -396,7 +396,7 @@ private[execution] object PipelineJoinArms:
         ColumnarPlanner.shuffleWidth,
         ColumnarPlanner.parallelism,
         ColumnarPlanner.batchSize,
-        ScarletConf.get.broadcastBuildBudgetBytes,
+        ColumnarPlanner.activeConf.broadcastBuildBudgetBytes,
       )
     }
 

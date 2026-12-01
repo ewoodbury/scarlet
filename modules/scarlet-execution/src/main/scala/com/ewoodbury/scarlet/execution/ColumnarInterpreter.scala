@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.Plan
 
 /**
  * Runs a lowered [[PhysicalOp]] tree and encodes source partitions into columns.
@@ -680,7 +680,12 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
         ordinals,
       ) match
         case Some(parts) =>
-          StringRankSplitRuns.sortAndSplitSelected(parts, width, workers, ScarletConf.get)
+          StringRankSplitRuns.sortAndSplitSelected(
+            parts,
+            width,
+            workers,
+            ColumnarPlanner.activeConf,
+          )
         case None =>
           val batches = StringPairWalk.batches(
             interpretAt(
@@ -691,7 +696,7 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
               ordinals,
             ),
           )
-          StringRankSplitRuns.sortAndSplit(batches, width, workers, ScarletConf.get)
+          StringRankSplitRuns.sortAndSplit(batches, width, workers, ColumnarPlanner.activeConf)
       Columns.StringPairs(sorted)
     case (Plan.SortByLongValueDescOp(source), PhysicalOp.SortByLongValueDesc(child)) =>
       require(selectedPartition.isEmpty, "a partition selector cannot run a sort")
