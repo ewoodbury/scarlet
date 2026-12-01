@@ -61,7 +61,7 @@ class TestScarletConf extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
   it should "preserve existing configuration when setting new values" in {
     val customConf = ScarletConf().copy(
       defaultShufflePartitions = 8,
-      maxTaskRetries = 2
+      maxTaskRetries = 2,
     )
 
     ScarletConf.set(customConf)
@@ -69,7 +69,6 @@ class TestScarletConf extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
 
     retrieved.defaultShufflePartitions shouldBe 8
     retrieved.maxTaskRetries shouldBe 2
-    retrieved.defaultParallelism shouldBe 4 // unchanged
     retrieved.threadPoolSize shouldBe 4 // unchanged
   }
 

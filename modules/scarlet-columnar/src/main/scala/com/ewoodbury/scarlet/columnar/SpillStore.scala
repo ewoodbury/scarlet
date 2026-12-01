@@ -342,8 +342,6 @@ object SpillStore:
     case _: Float32Column => ()
     case _: BoolColumn => ()
     case _: DecimalColumn => ()
-    case other =>
-      throw new IllegalArgumentException(s"${other.logicalType} columns cannot be spilled")
 
   private def condemned(name: String, pidIsAlive: Long => Boolean): Boolean =
     val trimmed = if (name.endsWith(".tmp")) then name.dropRight(4) else name
@@ -580,8 +578,6 @@ private[columnar] object SpillCodec:
       case decimal: DecimalColumn =>
         writeValidity(channel, crc, decimal.validity, decimal.length) +
           writeLongs(channel, crc, decimal.values, decimal.length)
-      case other =>
-        throw new IllegalArgumentException(s"${other.logicalType} columns cannot be spilled")
 
   /**
    * Count, then each entry's UTF-16 code-unit count and code units. UTF-16 is lossless for every

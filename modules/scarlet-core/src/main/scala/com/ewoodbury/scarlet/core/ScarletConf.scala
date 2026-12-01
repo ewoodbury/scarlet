@@ -9,8 +9,6 @@ import scala.concurrent.duration.{FiniteDuration, MILLISECONDS}
 final case class ScarletConf(
     /** Number of partitions to use for shuffle outputs when not otherwise specified. */
     defaultShufflePartitions: Int = 4,
-    /** Default task parallelism when deriving concurrency without explicit hints. */
-    defaultParallelism: Int = 4,
     /** Size of the thread pool backing the local TaskScheduler. */
     threadPoolSize: Int = 4,
     /** Approximate samples per logical partition to estimate sort key distribution. */

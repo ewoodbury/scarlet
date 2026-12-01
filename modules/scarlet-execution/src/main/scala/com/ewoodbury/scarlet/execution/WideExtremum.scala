@@ -63,7 +63,7 @@ private[execution] object WideExtremum:
         if (op.kind eq PhysicalOp.Kind.Columns) then
           WideLowering.fieldsOf(op).flatMap { fields =>
             if (ordinal >= 0 && ordinal < fields.size && (fields(ordinal).kind == kind)) then
-              Some(WideRun.batches(op).toVector)
+              Some(WideRun.batches(op, query).toVector)
             else None
           }
         else None

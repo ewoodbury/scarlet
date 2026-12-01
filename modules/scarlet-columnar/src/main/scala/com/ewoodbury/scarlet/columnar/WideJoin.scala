@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.columnar
 
-import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, ScarletConf}
+import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 /**
  * Inner join of wide batches on one int or long key.
@@ -26,12 +26,13 @@ object WideJoin:
       rightFields: Vector[ColumnField],
       leftKey: Int,
       rightKey: Int,
+      partitions: Int,
   ): (Vector[ColumnField], ColumnBatch) =
     val kind = keyKind(leftFields, rightFields, leftKey, rightKey)
     val longKey = kind match
       case ColumnKind.Int64 => true
       case _ => false
-    val width = math.max(ScarletConf.get.defaultShufflePartitions, 1)
+    val width = math.max(partitions, 1)
     val leftParts = WideExchange.hold(split(left, leftKey, kind, width), longKey)
     val rightParts = WideExchange.hold(split(right, rightKey, kind, width), longKey)
     val matched = (0 until width).iterator.flatMap { part =>
@@ -74,12 +75,13 @@ object WideJoin:
       rightFields: Vector[ColumnField],
       leftKey: Int,
       rightKey: Int,
+      partitions: Int,
   ): (Vector[ColumnField], ColumnBatch) =
     val kind = keyKind(leftFields, rightFields, leftKey, rightKey)
     val longKey = kind match
       case ColumnKind.Int64 => true
       case _ => false
-    val width = math.max(ScarletConf.get.defaultShufflePartitions, 1)
+    val width = math.max(partitions, 1)
     val prototype = concat(right, rightFields, Vector.empty, -1)
     val leftParts = WideExchange.hold(split(left, leftKey, kind, width), longKey)
     val rightParts = WideExchange.hold(split(right, rightKey, kind, width), longKey)
@@ -464,8 +466,6 @@ object WideJoin:
         DictUtf8Column.of(source.dictionary, new Array[Int](length), missing, length)
       case source: DecimalColumn =>
         DecimalColumn.of(source.precision, source.scale, new Array[Long](length), missing, length)
-      case other =>
-        throw new IllegalArgumentException(s"${other.logicalType} is not supported here")
 
   private def gatherRows(batch: ColumnBatch, rows: Array[Int]): ColumnBatch =
     val columns = batch.columns.map(column => gather(column, rows, rows.length))
@@ -687,8 +687,6 @@ object WideJoin:
             case other => mismatch(other)
         }
         DictUtf8Column.of(first.dictionary, codes, Validity.pack(rows, row => present(row)), rows)
-      case other =>
-        throw new IllegalArgumentException(s"${other.logicalType} is not supported here")
 
   private def mismatch(column: Column): Nothing =
     throw new IllegalArgumentException(s"wide join column changed type to ${column.logicalType}")

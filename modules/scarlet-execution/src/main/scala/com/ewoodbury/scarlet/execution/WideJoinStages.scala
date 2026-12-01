@@ -48,6 +48,7 @@ private[execution] object WideJoinStages:
           ),
           left,
           right,
+          query,
         ),
       staged,
     )
@@ -76,6 +77,7 @@ private[execution] object WideJoinStages:
           ),
           left,
           right,
+          query,
         ),
       staged,
     )
@@ -192,10 +194,11 @@ private[execution] object WideJoinStages:
       op: WideColumnJoinOp,
       left: Seq[Partition[_]],
       right: Seq[Partition[_]],
+      query: QueryContext,
   ): Seq[Partition[WideRow]] =
     val leftRows = WidePack.gather(left, op.leftFields)
     val rightRows = WidePack.gather(right, op.rightFields)
-    emit(op, leftRows.rows, leftRows.fields, rightRows.rows, rightRows.fields)
+    emit(op, leftRows.rows, leftRows.fields, rightRows.rows, rightRows.fields, query)
 
   private def probeSlice(
       op: WideColumnJoinOp,
@@ -305,6 +308,7 @@ private[execution] object WideJoinStages:
       leftFields: Vector[ColumnField],
       rightRows: Vector[WideRow],
       rightFields: Vector[ColumnField],
+      query: QueryContext,
   ): Seq[Partition[WideRow]] =
     if joinable(leftFields, rightFields, op.leftKey, op.rightKey) then
       val leftPacked = WidePack.columns(leftRows, leftFields)
@@ -327,6 +331,7 @@ private[execution] object WideJoinStages:
             rightPacked.fields,
             op.leftKey,
             op.rightKey,
+            math.max(query.conf.defaultShufflePartitions, 1),
           )
         else if op.broadcast then
           WideJoin.broadcast(
@@ -345,6 +350,7 @@ private[execution] object WideJoinStages:
             rightPacked.fields,
             op.leftKey,
             op.rightKey,
+            math.max(query.conf.defaultShufflePartitions, 1),
           )
       val intended = outputFields(leftFields, rightFields, op.leftKey, op.rightKey)
       WidePack.columnsOf(WidePack.relabel(WideBatch.decode(batch, out), intended), intended)
