@@ -8,10 +8,15 @@ import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
 
 /**
- * A wide group, sort, or join above a typed row op is not stageable. The miss path must still
- * run the child as rows in the same job and match the test oracles with columnar execution off.
+ * A wide group, sort, or join above a typed row op still runs on the miss path: the child is
+ * executed as rows in the same job, encoded once, and finished on [[WideRun]] with columnar
+ * execution off. Results must match the test oracles.
  */
-class TestWideRowChildStages extends AnyFlatSpec with Matchers with WideStageSupport with BeforeAndAfterEach:
+class TestWideRowChildStages
+    extends AnyFlatSpec
+    with Matchers
+    with WideStageSupport
+    with BeforeAndAfterEach:
 
   private val originalConf = ScarletConf.get
 
@@ -31,11 +36,6 @@ class TestWideRowChildStages extends AnyFlatSpec with Matchers with WideStageSup
   override def afterEach(): Unit =
     ScarletConf.set(originalConf)
     ()
-
-  "WideAfterMiss" should "name the first unstageable child" in {
-    val planned = DistCollection(Plan.WideSortOp(joined.union(otherJoined).plan, Vector((0, false))))
-    WideAfterMiss.unstageableLabel(planned.plan) shouldBe "UnionOp under WideSortOp"
-  }
 
   "a filter child" should "run under group, sort, and join when columnar is off" in {
     checkChild(joined.filter(row => keepNonZero(row, 1)))
@@ -66,9 +66,6 @@ class TestWideRowChildStages extends AnyFlatSpec with Matchers with WideStageSup
     // sortColumn needs WideFields.known, which does not walk typed row ops.
     val sorted = DistCollection(Plan.WideSortOp(child.plan, Vector((0, false))))
     val hashed = child.hashJoinColumns(more, 0, 0)
-    StageBuilderWide.stageable(grouped.plan) shouldBe false
-    StageBuilderWide.stageable(sorted.plan) shouldBe false
-    StageBuilderWide.stageable(hashed.plan) shouldBe false
     checksum(grouped, WideGroupRows.partitions(groupOp(grouped)))
     checksum(sorted, WideOrderRows.sort(sortOp(sorted)), ordered = true)
     checksum(hashed, WideJoinRows.partitions(joinOp(hashed)))
@@ -85,13 +82,15 @@ class TestWideRowChildStages extends AnyFlatSpec with Matchers with WideStageSup
     left.hashJoinColumns(right, 0, 0)
 
   private def otherJoined: DistCollection[WideRow] =
-    DistCollection.ofColumns(
-      Vector(
-        WideInput.ints("k", Array(1, 2)),
-        WideInput.ints("q", Array(3, 5)),
-      ),
-      2,
-    ).hashJoinColumns(right, 0, 0)
+    DistCollection
+      .ofColumns(
+        Vector(
+          WideInput.ints("k", Array(1, 2)),
+          WideInput.ints("q", Array(3, 5)),
+        ),
+        2,
+      )
+      .hashJoinColumns(right, 0, 0)
 
   private def left: DistCollection[WideRow] =
     DistCollection.ofColumns(

@@ -7,9 +7,10 @@ import com.ewoodbury.scarlet.core.*
 /**
  * Executor for handling stage execution.
  *
- * Named erasure boundary: stages transport data as `Partition[_]`, and each wide-op handler casts
- * the transport partitions back to the record types its `WideOp` describes. Safe because the stage
- * graph is built from the same typed operations that the handlers dispatch on.
+ * Named erasure boundary: stages transport data as `Partition[_]`, and each typed wide-op handler
+ * casts the transport partitions back to the record types its `WideOp` describes. Safe because the
+ * stage graph is built from the same typed operations that the handlers dispatch on. Column-wide
+ * Option B operators are no longer staged; those plans run on [[WideRun]].
  */
 @SuppressWarnings(
   Array(
@@ -68,12 +69,10 @@ final class StageExecutor(
       stageResults: Map[StageId, Seq[Partition[_]]] = Map.empty,
   ): Seq[Partition[_]] = {
     stageInfo.wideOp match {
-      case Some(op: WideColumnSortOp) =>
-        WideOrderStages.sort(op, inputPartitions, op.fields, query)
-      case Some(op: WideColumnLimitOp) =>
-        WideOrderStages.limit(op, inputPartitions, op.fields)
-      case Some(op: WideColumnJoinOp) if op.broadcast =>
-        executeWideBroadcastJoin(op, stageInfo, stageResults)
+      case Some(_: WideColumnSortOp) | Some(_: WideColumnLimitOp) | Some(_: WideColumnJoinOp) =>
+        throw new IllegalStateException(
+          s"stage ${stageInfo.id.toInt} has a removed Option B wide operator",
+        )
       case _ if inputPartitions.isEmpty =>
         logger.warn(s"Stage ${stageInfo.id.toInt} has no input partitions")
         Seq.empty[Partition[_]]
@@ -132,10 +131,10 @@ final class StageExecutor(
         )
       case Some(op: SortByWideOp[_, _]) =>
         executeSortByOperation(op, inputPartitions)
-      case Some(op: WideColumnGroupOp) =>
-        executeWideGroupOperation(op, inputPartitions)
-      case Some(op: WideColumnJoinOp) =>
-        executeWideJoinOperation(op, stageInfo, stageToShuffleId)
+      case Some(_: WideColumnGroupOp) | Some(_: WideColumnJoinOp) =>
+        throw new IllegalStateException(
+          s"stage ${stageInfo.id.toInt} has a removed Option B wide operator",
+        )
       case Some(_: GroupByKeyWideOp) =>
         executeGroupByKeyOperation(inputPartitions)
       case Some(_: CountByKeyWideOp) =>
@@ -267,78 +266,6 @@ final class StageExecutor(
   ): Seq[Partition[_]] = {
     val typedPartitions = inputPartitions.asInstanceOf[Seq[Partition[(S, A)]]]
     executePerPartition(typedPartitions, Stage.sortLocal[S, A](sortBy.meta.ordering))
-  }
-
-  /**
-   * Per-partition wide join of already hash-shuffled slices. Each co-partition is probed on its
-   * own. The driver merges output rows by the probe's first-seen index.
-   */
-  private def executeWideJoinOperation(
-      op: WideColumnJoinOp,
-      stageInfo: StageBuilder.StageInfo,
-      stageToShuffleId: Map[StageId, ShuffleId],
-  ): Seq[Partition[_]] = {
-    val (leftShuffleId, rightShuffleId, numPartitions) =
-      resolveBinaryShuffleInputs(stageInfo, stageToShuffleId, "WideJoin")
-    val leftParts = (0 until numPartitions).map { index =>
-      shuffle.readPartition[Any, Any](leftShuffleId, PartitionId(index))
-    }
-    val rightParts = (0 until numPartitions).map { index =>
-      shuffle.readPartition[Any, Any](rightShuffleId, PartitionId(index))
-    }
-    val rightFields = WideJoinStages.schemaOf(rightParts, op.rightFields)
-    val tasks = leftParts.zip(rightParts).map { (left, right) =>
-      WideJoinStages.probeTask(
-        op,
-        left,
-        WideJoinStages.rightRows(right, rightFields).toVector,
-        rightFields,
-      )
-    }
-    val folded = scheduler.submitWithRetry(tasks, query.retryPolicy)
-    WideJoinStages.mergeSlices(op, folded)
-  }
-
-  /**
-   * Broadcast join: keep the left child's partitions, gather the right child, encode the build
-   * (batch plus hash table) once, and probe each left partition as a task.
-   */
-  private def executeWideBroadcastJoin(
-      op: WideColumnJoinOp,
-      stageInfo: StageBuilder.StageInfo,
-      stageResults: Map[StageId, Seq[Partition[_]]],
-  ): Seq[Partition[_]] = {
-    val (leftParts, rightParts) = WideJoinStages.broadcastInputs(stageInfo, stageResults)
-    val rightFields = WideJoinStages.schemaOf(rightParts, op.rightFields)
-    val build = WideJoinStages.prepareBuild(op, rightParts, rightFields)
-    val broadcastId = query.broadcast.broadcast(Seq(build))
-    val shared = query.broadcast.getBroadcast[WideJoinStages.SharedBuild](broadcastId) match
-      case Seq(one) => one
-      case other =>
-        throw new IllegalStateException(
-          s"expected one broadcast build, found ${other.size} entries",
-        )
-    val tasks = WideJoinStages.broadcastTasks(op, leftParts, shared)
-    val folded = scheduler.submitWithRetry(tasks, query.retryPolicy)
-    WideJoinStages.mergeSlices(op, folded)
-  }
-
-  /**
-   * Per-partition wide group of already hash-shuffled slices, then a driver merge in first-seen
-   * order. Empty keyed slices emit nothing; an empty global group is emitted once on the driver.
-   */
-  private def executeWideGroupOperation(
-      op: WideColumnGroupOp,
-      inputPartitions: Seq[Partition[_]],
-  ): Seq[Partition[_]] = {
-    val fields =
-      if op.fields.nonEmpty then op.fields
-      else WideColumnExchange.fieldsOf(inputPartitions).getOrElse(Vector.empty[ColumnField])
-    val folded = executePerPartition(
-      inputPartitions.asInstanceOf[Seq[Partition[Any]]],
-      WideGroupStages.sliceStage(op, query),
-    )
-    WideGroupStages.mergeSlices(op, folded, fields)
   }
 
   /**

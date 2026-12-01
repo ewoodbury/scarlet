@@ -84,33 +84,19 @@ are not inspected into `Expr`.
 
 ## Staging
 
-**Option B is a miss-only fallback.** `ColumnarPlanner.tryRun` still runs default wide
-hits through `WideRun`. When `tryRun` misses (or `columnarExecution` is off), the miss
-path encodes the row child once and finishes on those same `WideRun` kernels, so a
-keyed hash join or group still emits one partition per shuffle bucket. Option B
-stages apply only when that path cannot build a physical tree. When `spillEnabled` is
-on and a group bucket or a sort estimate is over budget, `WideRun` calls
-`WideGroupSpill` / `WideOrderSpill`. `spillEnabled` stays false by default. A green
-`make test-spill` is not default-path proof. Gathered Option B group and hash-join
-stages still advertise `PartitioningInfo.unknown(1)` rather than `Hash(n)`; the
-shuffle input width stays on `ShuffleInput`.
+Wide operators run on `WideRun` for both hits and misses. When
+`ColumnarPlanner.tryRun` misses (or `columnarExecution` is off), the miss path
+encodes the row child once and finishes on those same kernels, so a keyed hash
+join or group still emits one partition per shuffle bucket. A plan that cannot
+lower is refused; there is no Option B stage DAG. When `spillEnabled` is on and
+a group bucket or a sort estimate is over budget, `WideRun` calls
+`WideGroupSpill` / `WideOrderSpill`. `spillEnabled` stays false by default. A
+green `make test-spill` is not default-path proof.
 
-The first executable step toward this layout is Option B: put today's wide join, group,
-sort, and limit on the stage DAG as a per-partition column payload, wrapping the existing
-kernels or `WideRun`. Wide sort and limit already land as gather stages that wrap
-`WideOrder` (and the in-memory comparators for keys the kernel does not cover).
-Wide group lands as a hash-shuffle stage through the existing job-scoped
-`ShuffleService`, then aggregates with `WideGroup` or `GroupList`. Wide hash join
-and left hash join land as hash-shuffle stages through the same job-scoped service,
-then probe with `WideJoin`. A broadcast join is a gather-style stage: the left
-child is kept in place and the right child is broadcast once. Wide filter, compute,
-and project above a staged join, group, or sort land as a new narrow stage after
-that shuffle or gather. A join whose output names are not unique is still staged,
-packing later steps as `c$ordinal` and restoring the original schema at output.
 `Wide*Rows` live under test sources as oracles and are not reachable from
-`DefaultExecutionService`. Wide group and hash-join shuffles write and read
-column batches per partition through the job-scoped `ShuffleService` (released
-by job cleanup). When `spillEnabled` is on and a post-exchange group bucket or a gathered sort exceeds `spillBudgetBytes`, that work spills through the existing `SpillStore` (job-tagged and released by the same cleanup). The default stays off.
+`DefaultExecutionService`. When `spillEnabled` is on and a group bucket or a
+gathered sort exceeds `spillBudgetBytes`, that work spills through the existing
+`SpillStore` (job-tagged and released by job cleanup). The default stays off.
 
 `executionV2` (or a planner mode on `QueryContext`) stays off until a parity harness
 compares checksums, partition counts, and evidence that the columnar path actually ran.

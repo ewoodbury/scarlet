@@ -22,7 +22,7 @@ DefaultExecutionService
         |
         +-- wide special cases when tryRun misses
         |     encode the row child once, then WideRun (same kernels as the hit)
-        |     Option B stages only if that path cannot build a physical tree
+        |     refuse if that path cannot build a physical tree
         |
         +-- MixedJoin / RowBoundary for some typed mixed plans
         |
@@ -81,82 +81,48 @@ off does not block this path: `WideRun` is called directly, not through
 a `Filter(Group(Map))` tree becomes one `WideRun` call after the `Map` is encoded.
 When spill is on and a group bucket or a sort estimate is over budget, `WideRun`
 decodes that input to numbered rows, calls `WideGroupSpill.fold` or
-`WideOrderSpill.sort`, and encodes the result back to a column batch. Option B
-stages (`Wide*Stages` / `DAGScheduler`) remain only as a fallback when that path
-cannot build a physical tree. A join whose output names are not unique still
-returns rows with the original schema after `WideRun` decodes the batches. The
-`Wide*Rows` helpers live under test sources only; they are test-only oracles and
-are not reachable from `DefaultExecutionService`.
+`WideOrderSpill.sort`, and encodes the result back to a column batch. A plan that
+still cannot lower is refused: `StageBuilder` no longer compiles wide operators
+onto the stage DAG. A join whose output names are not unique still returns rows
+with the original schema after `WideRun` decodes the batches. The `Wide*Rows`
+helpers live under test sources only; they are test-only oracles and are not
+reachable from `DefaultExecutionService`.
 
-## StageBuilder throws
+## Spill on WideRun
 
-`StageBuilder` compiles wide sort and limit as Option B gather stages: the child is a
-normal stage graph and the order stage reads that output, runs today's `WideOrder`
-kernel (or the in-memory comparators for keys the kernel does not cover), and
-emits one partition. It is not a shuffle write. The gather stage itself runs inline
-on the driver. Shared spill, null-key, and refusal policy is in `docs/SPILL-AND-NULLS.md`. When `spillEnabled` is on and the gathered estimate exceeds
-`spillBudgetBytes`, each child partition is sorted as one or more chunked runs,
-written through `SpillStore`, and merged with a `spillFanIn` external merge. The
-final merge streams into a column builder. Ties break by the original gather index
-so the order matches a stable in-memory gather. Spill off, or an estimate at or
-under the budget, stays in memory and writes nothing. The child partitions themselves
-remain in memory; the budget bounds the sort working set (run chunks and the merge).
+Shared spill, null-key, and refusal policy is in `docs/SPILL-AND-NULLS.md`. When
+`spillEnabled` is on and a sort estimate exceeds `spillBudgetBytes`, each child
+partition is sorted as one or more chunked runs, written through `SpillStore`,
+and merged with a `spillFanIn` external merge. The final merge streams into a
+column builder. Ties break by the original gather index so the order matches a
+stable in-memory gather. Spill off, or an estimate at or under the budget, stays
+in memory and writes nothing. The child partitions themselves remain in memory;
+the budget bounds the sort working set (run chunks and the merge).
 
-`StageBuilder` compiles wide group as an Option B hash-shuffle stage: the child is
-written through the existing job-scoped `ShuffleService` as column batches hashed by the group columns
-(`createShuffleStageUnified`). Each shuffle slice is aggregated in parallel with
-`submitWithRetry` using today's `WideGroup` kernel (or the `GroupList` fold for
-shapes the kernel does not cover, including a decimal measure). When
-`spillEnabled` is on and a reduce bucket's estimate exceeds `spillBudgetBytes`,
-that bucket is spilled through `SpillStore` and folded with the same first-seen
-rule. A keyed bucket is streamed per morsel through `HashExchange` into one spill
-file per hash piece; each piece is folded as a whole, and a still-oversized piece
-is re-split with `partition*Within` up to a depth limit. A single hot key that
-cannot split is stream-folded when the measures are mergable, otherwise refused.
-A global group is written as one multi-batch file and its partial rows are merged.
-The post-exchange shuffle input stays in memory (`LocalShuffleService`), so the
-budget bounds only the fold working set. A `Float64` sum folded under spill may
-differ from a single in-memory pass in the last bits of the mantissa, because
-partial sums are combined. Stores are job-tagged and released by P1.4 cleanup. The driver
-concatenates those groups and sorts by first-seen index into one partition. A type
-the kernels do not accept is refused up front; it does not crash inside `WideGroup`.
+When `spillEnabled` is on and a group bucket's estimate exceeds `spillBudgetBytes`,
+that bucket is spilled through `SpillStore` and folded. A keyed bucket is
+streamed per morsel through `HashExchange` into one spill file per hash piece;
+each piece is folded as a whole, and a still-oversized piece is re-split with
+`partition*Within` up to a depth limit. A single hot key that cannot split is
+stream-folded when the measures are mergable, otherwise refused. A global group
+is written as one multi-batch file and its partial rows are merged. The budget
+bounds the fold working set. A `Float64` sum folded under spill may differ from
+a single in-memory pass in the last bits of the mantissa, because partial sums
+are combined. Stores are job-tagged and released by P1.4 cleanup. A type the
+kernels do not accept is refused up front; it does not crash inside `WideGroup`.
 
-`StageBuilder` compiles a wide hash join and a wide left hash join as Option B
-hash-shuffle stages: both children are written through the existing job-scoped
-`ShuffleService` as column batches hashed by the join column
-(`createShuffleStageUnified`). A first-seen index column travels with each batch
-so the driver can restore encounter order after the per-partition probe. Partitioning
-follows the key's runtime hash (`HashExchange` for a single int, long, or string
-key), so `Int(-1)` and `Long(-1L)` land in different
-buckets and must not be mixed in one join; the type gate already refuses a mixed
-kind. Each co-partition is probed in parallel with `submitWithRetry` using today's
-`WideJoin.probe` kernel when the keys are int or long (the same gate as the
-kernel). A broadcast hint, or the existing `JoinCost` rule when the hint is empty,
-builds a gather-style stage instead: the left child is read in place (no hash
-write), the right child is gathered and broadcast once, and the build (batch plus
-hash table) is encoded once and shared read-only across one probe task per left
-partition. The driver merges output rows by the probe's first-seen index into one
-partition. That partition is `WideColumns` when the output names are unique;
-otherwise it stays a row partition with the original names, including a repeated
-name when a SQL join keeps both copies of a column. Duplicate right matches for one
-left row follow the kernel `HashJoin` order (newest-first in the build chain), which
-is the same as the hit path. The old `WideJoinRows` oracle prepends matches and is
-not the order contract; that walk is a kernel detail. A type the kernels do
-not accept is refused with the historical `join keys are …` message, not a crash
-inside `WideJoin`. Right, full, semi, and anti wide joins are not planned.
+`WideGroupSpill` and `WideOrderSpill` still operate on numbered rows; `WideRun`
+decodes a column batch, calls those helpers, and encodes the result back. The
+in-memory fold and sort helpers live in `WideGroupFold` and `WideOrderSupport` so
+spill does not depend on a stage DAG.
 
-When `ColumnarPlanner.tryRun` misses and the children also miss,
-`DefaultExecutionService` and `MixedAction` send a stageable sort, limit, group,
-join, or a filter, compute, or project above one of those (a scan, filter, project,
-compute, sort, limit, group, or join) through `DAGScheduler`. An unstageable tree
-runs its child as rows in the same job and then applies the production kernel;
-the `Wide*Rows` oracles are test-only. A filter, compute, or
-project is a new narrow stage after a shuffle or gather, including a broadcast
-join; it does not chain onto that stage. This fixes a correctness bug on main
-introduced by #533: a broadcast join is `isShuffle=false` with `WideColumnJoinOp`
-metadata, so `appendOperation` used to chain a later filter, compute, or project
-onto that stage, and `executeStage`'s broadcast arm dropped those ops. Narrow
-ops now chain only when `!isShuffle && shuffleMeta.isEmpty`.
+## StageBuilder
+
+`StageBuilder` still compiles typed plans (`groupByKey`, `sortBy`, cogroup, and
+the rest) onto the row stage DAG. A `Plan.Wide*` subtree that reaches
+`buildStageGraph` (for example a typed filter of a wide join) is materialized
+on `WideRun` and attached as a source. A wide plan that cannot lower is
+refused; this does not rebuild an Option B stage DAG.
 
 ## Decline vs ClassCastException
 

@@ -8,7 +8,7 @@ import StageBuilder.{BuildContext, ShuffleInput, Side, SourceInput, StageDraft, 
 
 /**
  * Shuffle-boundary helpers for [[StageBuilder]]. Split out so [[StageBuilder]] can stay under the
- * file-length cap while Option B attach methods land.
+ * file-length cap.
  */
 @SuppressWarnings(
   Array(
@@ -68,8 +68,8 @@ private[execution] object StageBuilderParts:
     val sourceBuilder = builderMap(sourceStageId)
 
     // Chain only when the source is a plain narrow stage: no shuffle write and no wide-op
-    // metadata. Option B gather stages (sort, limit, broadcast join) are isShuffle=false
-    // but carry shuffleMeta; executeStage runs that wide op and would drop chained ops.
+    // metadata. A gather stage with a wide op is isShuffle=false but may carry
+    // shuffleMeta; executeStage runs that wide op and would drop chained ops.
     val canChain =
       !sourceBuilder.isShuffle && sourceBuilder.shuffleMeta.isEmpty &&
         sourceBuilder.inputSources.forall {

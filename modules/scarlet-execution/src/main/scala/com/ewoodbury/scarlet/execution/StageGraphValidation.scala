@@ -13,7 +13,7 @@ import StageBuilder.{ShuffleInput, Side, StageGraph}
 object StageGraphValidation:
 
   private[execution] def validate(graph: StageGraph): Unit = {
-    // 0. A non-shuffle stage with a wide op is an Option B gather: no chained narrow ops.
+    // 0. A non-shuffle stage with a wide op is a gather: no chained narrow ops.
     graph.stages.values.foreach { info =>
       if (!info.isShuffleStage && info.wideOp.isDefined && info.ops.nonEmpty) {
         throw new IllegalStateException(

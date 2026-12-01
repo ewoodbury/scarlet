@@ -37,7 +37,7 @@ object StageBuilder:
       /** For shuffle stages, the wide operation this stage executes. */
       wideOp: Option[WideOp],
       outputPartitioning: Option[PartitioningInfo],
-      /** Narrow ops accumulated on this stage. Empty for a shuffle or Option B gather. */
+      /** Narrow ops accumulated on this stage. Empty for a shuffle or gather stage. */
       ops: Vector[Operation[?, ?]] = Vector.empty,
   )
 
@@ -260,6 +260,31 @@ object StageBuilder:
     StageFromOp(op)
 
   /**
+   * Materializes a wide subtree on [[WideRun]] and attaches the partitions as a source. A plan
+   * that cannot lower is refused; this does not rebuild an Option B stage DAG.
+   */
+  private def attachWideRun[A](
+      ctx: BuildContext,
+      plan: Plan[A],
+      builderMap: mutable.Map[StageId, StageDraft],
+  ): (StageId, Option[Plan[_]]) =
+    val parts =
+      WideMissKernels.partitions(plan, ctx.query).getOrElse(WideMissKernels.refuse(plan))
+    val stageId = ctx.freshId()
+    putNewBuilder(
+      builderMap,
+      StageDraft(
+        id = stageId,
+        ops = Vector.empty[Operation[Any, Any]],
+        inputSources = Seq(SourceInput(parts)),
+        isShuffle = false,
+        shuffleMeta = None,
+        outputPartitioning = Some(PartitioningInfo.unknown(parts.size)),
+      ),
+    )
+    (stageId, Some(plan))
+
+  /**
    * Core recursive method that traverses a Plan tree and builds stage graphs with operation
    * accumulation.
    *
@@ -364,29 +389,14 @@ object StageBuilder:
         )
         (resultId, Some(plan))
 
-      case wide: Plan.WideFilterOp =>
-        WidePlanStages.attachFilter(ctx, wide, builderMap, dependencies)
-
-      case wide: Plan.WideProjectOp =>
-        WidePlanStages.attachProject(ctx, wide, builderMap, dependencies)
-
-      case wide: Plan.WideComputeOp =>
-        WidePlanStages.attachCompute(ctx, wide, builderMap, dependencies)
-
-      case wide: Plan.WideJoinOp =>
-        StageBuilderWide.attachJoin(ctx, wide, builderMap, dependencies)
-
-      case wide: Plan.WideLeftJoinOp =>
-        StageBuilderWide.attachLeftJoin(ctx, wide, builderMap, dependencies)
-
-      case wide: Plan.WideGroupOp =>
-        StageBuilderWide.attachGroup(ctx, wide, builderMap, dependencies)
-
-      case wide: Plan.WideSortOp =>
-        StageBuilderWide.attachSort(ctx, wide, builderMap, dependencies)
-
-      case wide: Plan.WideLimitOp =>
-        StageBuilderWide.attachLimit(ctx, wide, builderMap, dependencies)
+      case wide: Plan.WideFilterOp => attachWideRun(ctx, wide, builderMap)
+      case wide: Plan.WideProjectOp => attachWideRun(ctx, wide, builderMap)
+      case wide: Plan.WideComputeOp => attachWideRun(ctx, wide, builderMap)
+      case wide: Plan.WideJoinOp => attachWideRun(ctx, wide, builderMap)
+      case wide: Plan.WideLeftJoinOp => attachWideRun(ctx, wide, builderMap)
+      case wide: Plan.WideGroupOp => attachWideRun(ctx, wide, builderMap)
+      case wide: Plan.WideSortOp => attachWideRun(ctx, wide, builderMap)
+      case wide: Plan.WideLimitOp => attachWideRun(ctx, wide, builderMap)
 
       case Plan.FlatMapOp(sourcePlan, f) =>
         val (sourceStageId, _) = buildStagesFromPlan(ctx, sourcePlan, builderMap, dependencies)

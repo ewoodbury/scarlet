@@ -1,78 +1,13 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.{WideBatch, WideOrder}
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Runs a gathered wide sort or limit on already-produced child partitions. Uses [[WideOrder]] for
- * the 1- and 2-key kernels the columnar path already has; the second key may be Int32, Int64, or
- * Utf8 only. More keys, a decimal key, or a Float64 second key use the in-memory comparators
- * without re-executing the child. The result stays a [[WideColumns]] partition so a later wide
- * filter or project can chain.
+ * Numbered-row sort helpers used by [[WideOrderSpill]]. These are the former Option B comparators
+ * and packers, kept so spill does not depend on the deleted stage DAG.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.AsInstanceOf"))
-private[execution] object WideOrderStages:
-
-  def sort(
-      op: WideColumnSortOp,
-      inputs: Seq[Partition[_]],
-      schema: Vector[ColumnField],
-      query: QueryContext,
-  ): Seq[Partition[WideRow]] =
-    WideOrderSpill.sort(op, inputs, schema, query.conf, query.metrics).getOrElse {
-      val gathered = WidePack.gather(inputs, schema)
-      if gathered.rows.isEmpty then WidePack.empty(gathered.fields)
-      else
-        kernelSort(gathered.rows, gathered.fields, op.keys)
-          .getOrElse(
-            WidePack.columnsOf(sortRows(gathered.rows, op.keys, gathered.fields), gathered.fields),
-          )
-    }
-
-  def limit(
-      op: WideColumnLimitOp,
-      inputs: Seq[Partition[_]],
-      schema: Vector[ColumnField] = Vector.empty,
-  ): Seq[Partition[WideRow]] =
-    require(op.count >= 0, "limit must not be negative")
-    require(op.skip >= 0, "offset must not be negative")
-    val gathered = WidePack.gather(inputs, schema)
-    val sliced = gathered.rows.iterator.drop(op.skip).take(op.count).toVector
-    if sliced.isEmpty then WidePack.empty(gathered.fields)
-    else WidePack.columnsOf(sliced, gathered.fields)
-
-  /**
-   * When `tryRun` of the sort misses, reuse a lowered child in the same job. Stage the whole tree
-   * only when the child also misses.
-   */
-  def sortAfterMiss[A](
-      plan: Plan[A],
-      sort: Plan.WideSortOp,
-      query: QueryContext,
-  )(staged: => Seq[Partition[A]]): Seq[Partition[A]] =
-    WideAfterMiss.one(
-      plan,
-      sort.source,
-      query,
-      (parts, fields) =>
-        WideOrderStages.sort(WideColumnSortOp(sort.keys, fields), parts, fields, query),
-      staged,
-    )
-
-  /** Same child-first miss path for a wide limit. */
-  def limitAfterMiss[A](
-      plan: Plan[A],
-      limit: Plan.WideLimitOp,
-      query: QueryContext,
-  )(staged: => Seq[Partition[A]]): Seq[Partition[A]] =
-    WideAfterMiss.one(
-      plan,
-      limit.source,
-      query,
-      (parts, fields) =>
-        WideOrderStages.limit(WideColumnLimitOp(limit.count, limit.skip, fields), parts, fields),
-      staged,
-    )
+private[execution] object WideOrderSupport:
 
   private[execution] def compareRows(
       left: WideRow,
@@ -101,54 +36,6 @@ private[execution] object WideOrderStages:
       val columns = WidePack.toColumns(rows, fields)
       if columns.length == 0 then WidePack.empty(fields) else Seq(Partition(columns))
     else packed(rows.toVector, fields)
-
-  private def kernelSort(
-      rows: Vector[WideRow],
-      fields: Vector[ColumnField],
-      keys: Vector[(Int, Boolean)],
-  ): Option[Seq[Partition[WideRow]]] =
-    if !WidePack.unique(fields) then None
-    else
-      keys match
-        case Vector((ordinal, descending)) if kernelSortable(fields, ordinal) =>
-          Some(runSort(rows, fields, ordinal, descending, None, false))
-        case Vector((ordinal, descending), (second, secondDescending))
-            if kernelSortable(fields, ordinal) && kernelSecondSortable(fields, second) =>
-          Some(runSort(rows, fields, ordinal, descending, Some(second), secondDescending))
-        case _ =>
-          None
-
-  private def runSort(
-      rows: Vector[WideRow],
-      fields: Vector[ColumnField],
-      ordinal: Int,
-      descending: Boolean,
-      second: Option[Int],
-      secondDescending: Boolean,
-  ): Seq[Partition[WideRow]] =
-    val batch = WideOrder.sort(
-      Seq(WideBatch.encode(WidePack.toColumns(rows, fields))),
-      ordinal,
-      descending,
-      second,
-      secondDescending,
-    )
-    Seq(Partition(WidePack.toColumns(WideBatch.decode(batch, fields), fields)))
-
-  private def kernelSortable(fields: Vector[ColumnField], ordinal: Int): Boolean =
-    fields.lift(ordinal).exists { field =>
-      field.kind match
-        case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Utf8 => true
-        case _ => false
-    }
-
-  /** The WideOrder 2-key kernel does not accept a Float64 second key. */
-  private def kernelSecondSortable(fields: Vector[ColumnField], ordinal: Int): Boolean =
-    fields.lift(ordinal).exists { field =>
-      field.kind match
-        case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 => true
-        case _ => false
-    }
 
   private[execution] def sortRows(
       rows: Vector[WideRow],

@@ -10,10 +10,15 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
- * The Option B group and join shuffle writes column batches, not `(key, (index, row))` tuples,
- * through the job-scoped [[com.ewoodbury.scarlet.runtime.api.ShuffleService]].
+ * [[WideColumnExchange]] writes column batches, not `(key, (index, row))` tuples, through the
+ * job-scoped [[com.ewoodbury.scarlet.runtime.api.ShuffleService]]. Miss-path group and join still
+ * match the oracles when columnar execution is off.
  */
-class TestWideColumnExchange extends AnyFlatSpec with Matchers with WideStageSupport with BeforeAndAfterEach:
+class TestWideColumnExchange
+    extends AnyFlatSpec
+    with Matchers
+    with WideStageSupport
+    with BeforeAndAfterEach:
 
   private val originalConf = ScarletConf.get
 
@@ -74,7 +79,6 @@ class TestWideColumnExchange extends AnyFlatSpec with Matchers with WideStageSup
   "a group of a plain-row source with no planning-time schema" should
     "match the oracle checksum when columnar is off" in {
       val planned = plain(sourceRows).groupColumns(0, 1)
-      StageBuilderWide.stageable(planned.plan) shouldBe true
       WideFields.known(plain(sourceRows).plan).isDefined shouldBe false
       checksum(planned, WideGroupRows.partitions(groupOp(planned)))
       storedCount shouldBe 0
@@ -83,7 +87,6 @@ class TestWideColumnExchange extends AnyFlatSpec with Matchers with WideStageSup
   "a join of plain-row sources with no planning-time schema" should
     "match the oracle checksum when columnar is off" in {
       val planned = plain(sourceRows).hashJoinColumns(plain(rightRows), 0, 0)
-      StageBuilderWide.stageable(planned.plan) shouldBe true
       WideFields.known(plain(sourceRows).plan).isDefined shouldBe false
       checksum(planned, WideJoinRows.partitions(joinOp(planned)))
       storedCount shouldBe 0
@@ -98,7 +101,8 @@ class TestWideColumnExchange extends AnyFlatSpec with Matchers with WideStageSup
 
   "an empty plain-row global group with no planning-time schema" should
     "not throw and should release shuffle data" in {
-      val planned = plain(Vector.empty, parts = 4).groupColumns(Vector.empty, Vector(Measure.Sum(1)))
+      val planned =
+        plain(Vector.empty, parts = 4).groupColumns(Vector.empty, Vector(Measure.Sum(1)))
       val staged = ExecutionService.get.executePartitions(planned.plan)
       // No planning-time fields means no typed measure column; the result is still produced and
       // the shuffle is released. A known-schema empty global group emits one row.
@@ -107,7 +111,8 @@ class TestWideColumnExchange extends AnyFlatSpec with Matchers with WideStageSup
     }
 
   "an empty plain-row join with no planning-time schema" should "return an empty result" in {
-    val planned = plain(Vector.empty, parts = 4).hashJoinColumns(plain(Vector.empty, parts = 4), 0, 0)
+    val planned =
+      plain(Vector.empty, parts = 4).hashJoinColumns(plain(Vector.empty, parts = 4), 0, 0)
     val staged = ExecutionService.get.executePartitions(planned.plan)
     cellsInOrder(staged).isEmpty shouldBe true
     storedCount shouldBe 0
