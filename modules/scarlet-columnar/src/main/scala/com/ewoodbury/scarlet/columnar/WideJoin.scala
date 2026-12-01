@@ -1,13 +1,13 @@
 package com.ewoodbury.scarlet.columnar
 
-import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, ScarletConf}
+import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, DecimalRules, ScarletConf}
 
 /**
- * Inner join of wide batches on one int or long key.
+ * Inner join of wide batches on one int, long, or decimal key.
  *
- * The match is the existing int or long hash join. Each side's value column is the row index, so
- * the hash table stays the one those kernels already build. Payload columns are copied by that
- * index. A null key is not inserted and is not probed. A null payload is copied.
+ * The match is the existing int, long, or decimal hash join. Each side's value column is the row
+ * index, so the hash table stays the one those kernels already build. Payload columns are copied
+ * by that index. A null key is not inserted and is not probed. A null payload is copied.
  *
  * Hash mode joins each shuffle bucket with itself and returns one output batch per bucket,
  * including an empty bucket. `eval` runs the per-bucket join; the default is sequential. When
@@ -188,13 +188,18 @@ object WideJoin:
       kind: ColumnKind,
   ): PreparedBuild =
     val build = concat(right, rightFields, Vector.empty, -1)
-    val longKey = kind match
-      case ColumnKind.Int64 => true
-      case _ => false
-    val side = HashJoin.JoinSide(indexed(build, rightKey, longKey), 0, 1)
+    val side = HashJoin.JoinSide(indexed(build, rightKey, kind), 0, 1)
     kind match
       case ColumnKind.Int32 =>
-        new PreparedBuild(rightFields, rightKey, build, kind, Some(HashJoin.prepare(side)), None)
+        new PreparedBuild(
+          rightFields,
+          rightKey,
+          build,
+          kind,
+          Some(HashJoin.prepare(side)),
+          None,
+          None,
+        )
       case ColumnKind.Int64 =>
         new PreparedBuild(
           rightFields,
@@ -203,9 +208,22 @@ object WideJoin:
           kind,
           None,
           Some(LongHashJoin.prepare(side)),
+          None,
+        )
+      case ColumnKind.Decimal(_, _) =>
+        new PreparedBuild(
+          rightFields,
+          rightKey,
+          build,
+          kind,
+          None,
+          None,
+          Some(DecimalHashJoin.prepare(side)),
         )
       case other =>
-        throw new IllegalArgumentException(s"wide join key must be int or long, found $other")
+        throw new IllegalArgumentException(
+          s"wide join key must be int, long, or decimal, found $other",
+        )
 
   /** A right-side batch plus its hash table, shared read-only across probe tasks. */
   final class PreparedBuild private[columnar] (
@@ -215,6 +233,7 @@ object WideJoin:
       kind: ColumnKind,
       intTable: Option[HashJoin.PreparedInner],
       longTable: Option[LongHashJoin.PreparedInner],
+      decimalTable: Option[DecimalHashJoin.PreparedInner],
   ):
     def probe(
         left: Seq[ColumnBatch],
@@ -235,8 +254,12 @@ object WideJoin:
           intTable.map(_.probe(side)).getOrElse(ColumnBatches.emptyIntJoin)
         case ColumnKind.Int64 =>
           longTable.map(_.probe(side)).getOrElse(ColumnBatches.emptyLongJoin)
+        case ColumnKind.Decimal(_, _) =>
+          decimalTable.map(_.probe(side)).getOrElse(ColumnBatches.emptyLongJoin)
         case other =>
-          throw new IllegalArgumentException(s"wide join key must be int or long, found $other")
+          throw new IllegalArgumentException(
+            s"wide join key must be int, long, or decimal, found $other",
+          )
 
     private def preparedInner(left: Seq[ColumnBatch], leftKey: Int): Seq[ColumnBatch] =
       val probeSide = concat(left, Vector.empty, Vector.empty, -1)
@@ -313,30 +336,34 @@ object WideJoin:
       hit: Option[Array[Boolean]] = None,
       prepared: Option[PreparedBuild] = None,
   ): ColumnBatch =
-    val longKey = kind match
-      case ColumnKind.Int64 => true
-      case _ => false
-    val probeSide = HashJoin.JoinSide(indexed(probe, probeKey, longKey), 0, 1)
+    val probeSide = HashJoin.JoinSide(indexed(probe, probeKey, kind), 0, 1)
     val joined = prepared match
       case Some(table) => table.probeIndexed(probeSide)
       case None =>
         kind match
           case ColumnKind.Int32 =>
             HashJoin.innerInt32(
-              HashJoin.JoinSide(indexed(build, buildKey, longKey = false), 0, 1),
+              HashJoin.JoinSide(indexed(build, buildKey, kind), 0, 1),
               probeSide,
             )
           case ColumnKind.Int64 =>
             LongHashJoin.innerInt64(
-              HashJoin.JoinSide(indexed(build, buildKey, longKey = true), 0, 1),
+              HashJoin.JoinSide(indexed(build, buildKey, kind), 0, 1),
+              probeSide,
+            )
+          case ColumnKind.Decimal(_, _) =>
+            DecimalHashJoin.inner(
+              HashJoin.JoinSide(indexed(build, buildKey, kind), 0, 1),
               probeSide,
             )
           case other =>
-            throw new IllegalArgumentException(s"wide join key must be int or long, found $other")
+            throw new IllegalArgumentException(
+              s"wide join key must be int, long, or decimal, found $other",
+            )
     val rows = joined.length
     val buildAt = new Array[Int](rows)
     val probeAt = new Array[Int](rows)
-    if (kind == ColumnKind.Int64) then
+    if (kind == ColumnKind.Int64 || decimalKind(kind)) then
       val buildRows = ColumnHash.int64At(joined, 1).values
       val probeRows = ColumnHash.int64At(joined, 2).values
       var row = 0
@@ -375,28 +402,39 @@ object WideJoin:
     val out = columns.result()
     new ColumnBatch(out.map(_.logicalType), out, rows)
 
-  private def indexed(batch: ColumnBatch, keyOrdinal: Int, longKey: Boolean): ColumnBatch =
+  private def indexed(batch: ColumnBatch, keyOrdinal: Int, kind: ColumnKind): ColumnBatch =
     val rows = batch.length
-    if (longKey) then
-      val ids = new Array[Long](rows)
-      var row = 0
-      while (row < rows) {
-        ids(row) = row.toLong
-        row += 1
-      }
-      val key = ColumnHash.int64At(batch, keyOrdinal)
-      val index = Int64Column.of(ids, Validity.allValid(rows), rows)
-      new ColumnBatch(Vector(LogicalType.Int64, LogicalType.Int64), Vector(key, index), rows)
-    else
-      val ids = new Array[Int](rows)
-      var row = 0
-      while (row < rows) {
-        ids(row) = row
-        row += 1
-      }
-      val key = ColumnHash.int32At(batch, keyOrdinal)
-      val index = Int32Column.of(ids, Validity.allValid(rows), rows)
-      new ColumnBatch(Vector(LogicalType.Int32, LogicalType.Int32), Vector(key, index), rows)
+    kind match
+      case ColumnKind.Int64 =>
+        val ids = new Array[Long](rows)
+        var row = 0
+        while (row < rows) {
+          ids(row) = row.toLong
+          row += 1
+        }
+        val key = ColumnHash.int64At(batch, keyOrdinal)
+        val index = Int64Column.of(ids, Validity.allValid(rows), rows)
+        new ColumnBatch(Vector(LogicalType.Int64, LogicalType.Int64), Vector(key, index), rows)
+      case ColumnKind.Decimal(_, _) =>
+        val ids = new Array[Long](rows)
+        var row = 0
+        while (row < rows) {
+          ids(row) = row.toLong
+          row += 1
+        }
+        val key = ColumnHash.decimalAt(batch, keyOrdinal)
+        val index = Int64Column.of(ids, Validity.allValid(rows), rows)
+        new ColumnBatch(Vector(key.logicalType, LogicalType.Int64), Vector(key, index), rows)
+      case _ =>
+        val ids = new Array[Int](rows)
+        var row = 0
+        while (row < rows) {
+          ids(row) = row
+          row += 1
+        }
+        val key = ColumnHash.int32At(batch, keyOrdinal)
+        val index = Int32Column.of(ids, Validity.allValid(rows), rows)
+        new ColumnBatch(Vector(LogicalType.Int32, LogicalType.Int32), Vector(key, index), rows)
 
   private def split(
       batches: Seq[ColumnBatch],
@@ -434,6 +472,9 @@ object WideJoin:
     val hash = kind match
       case ColumnKind.Int64 =>
         java.lang.Long.hashCode(ColumnHash.int64At(batch, keyOrdinal).values(row))
+      case ColumnKind.Decimal(_, _) =>
+        val column = ColumnHash.decimalAt(batch, keyOrdinal)
+        DecimalRules.hash(column.values(row), column.scale)
       case _ =>
         ColumnHash.int32At(batch, keyOrdinal).values(row)
     Math.floorMod(hash, width)
@@ -756,12 +797,16 @@ object WideJoin:
       s"right key $rightKey is outside the row",
     )
     val kind = leftFields(leftKey).kind
-    require(
-      kind == rightFields(rightKey).kind,
-      s"join keys are $kind and ${rightFields(rightKey).kind}",
-    )
-    require(
-      kind == ColumnKind.Int32 || kind == ColumnKind.Int64,
-      s"wide join key must be int or long, found $kind",
-    )
-    kind
+    val other = rightFields(rightKey).kind
+    (kind, other) match
+      case (ColumnKind.Int32, ColumnKind.Int32) => kind
+      case (ColumnKind.Int64, ColumnKind.Int64) => kind
+      case (ColumnKind.Decimal(_, _), ColumnKind.Decimal(_, _)) => kind
+      case _ =>
+        throw new IllegalArgumentException(
+          s"wide join key must be int, long, or decimal, found $kind and $other",
+        )
+
+  private def decimalKind(kind: ColumnKind): Boolean = kind match
+    case ColumnKind.Decimal(_, _) => true
+    case _ => false

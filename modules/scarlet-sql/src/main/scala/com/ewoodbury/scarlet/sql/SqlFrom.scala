@@ -194,7 +194,7 @@ private object SqlFrom:
     val leftKind = leftFields(leftKey).kind
     val rightKind = rightFields(rightKey).kind
     if !joinKey(leftKind) || !joinKey(rightKind) then
-      throw new IllegalArgumentException("a join key must be an int or a long")
+      throw new IllegalArgumentException("a join key must be an int, a long, or a decimal")
     val outer = join.isLeft || join.isOuter
     val (leftFrame, rightRows) = narrow(chain, right, rightName, rightFields, filters, outer)
     val joined =
@@ -382,7 +382,7 @@ private object SqlFrom:
       )
 
   private[sql] def joinKey(kind: ColumnKind): Boolean = kind match
-    case ColumnKind.Int32 | ColumnKind.Int64 => true
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Decimal(_, _) => true
     case _ => false
 
   /**
@@ -423,7 +423,7 @@ private object SqlFrom:
       case Vector((outerOrdinal, innerOrdinal)) => (outerOrdinal, innerOrdinal)
       case _ => throw new IllegalArgumentException("exists needs one outer column")
     if !joinKey(SqlConvert.kindAt(frame, outerKey)) || !joinKey(SqlConvert.kindAt(inner, innerKey))
-    then throw new IllegalArgumentException("a join key must be an int or a long")
+    then throw new IllegalArgumentException("a join key must be an int, a long, or a decimal")
     val filtered = local.foldLeft(inner) { (current, part) =>
       if SqlSubquery.nested(part) then
         throw new IllegalArgumentException("a nested subquery is not supported")
