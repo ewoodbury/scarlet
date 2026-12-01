@@ -85,6 +85,14 @@ class TestDelimitedTable extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     )
   }
 
+  it should "refuse a 19th digit" in {
+    val fields = Vector(LoadField("m", LoadKind.Scaled(0)))
+    val thrown = intercept[IllegalArgumentException] {
+      load("1000000000000000000", fields, '\t', keepAll)
+    }
+    thrown.getMessage.contains("precision") shouldBe true
+  }
+
   "an empty field" should "be an empty string for text and null for an int" in {
     val fields = Vector(
       LoadField("n", LoadKind.Int32),

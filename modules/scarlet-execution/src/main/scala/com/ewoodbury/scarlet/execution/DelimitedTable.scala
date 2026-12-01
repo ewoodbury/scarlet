@@ -204,7 +204,12 @@ object DelimitedTable:
         (dot >= 0 && fraction.isEmpty) || fraction.length > scale
       )
     then bad(line, token, "not a scaled integer")
-    else longValue(negative, whole + fraction + ("0" * (scale - fraction.length)), line, token)
+    else
+      val unscaled =
+        longValue(negative, whole + fraction + ("0" * (scale - fraction.length)), line, token)
+      if (!DecimalRules.fits(unscaled, DecimalRules.MaxPrecision)) then
+        bad(line, token, "past 18 digits of precision")
+      else unscaled
 
   private def longValue(negative: Boolean, digitsText: String, line: Int, token: String): Long =
     val significant = digitsText.dropWhile(_ == '0')
