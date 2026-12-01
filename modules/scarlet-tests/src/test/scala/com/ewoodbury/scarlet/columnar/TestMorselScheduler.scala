@@ -24,13 +24,19 @@ class TestMorselScheduler extends AnyFlatSpec with Matchers with BeforeAndAfterE
     ColumnMetrics.restore(NoOpSink)
     ()
 
-  private def isolated(test: MorselScheduler => Unit): Unit =
-    val scheduler = new MorselScheduler(poolSize, daemon = true, namePrefix = threadPrefix)
-    try test(scheduler)
+  private val isolatedSeq = new AtomicInteger(0)
+
+  private def isolated(test: (MorselScheduler, String) => Unit): Unit =
+    val prefix = s"$threadPrefix${isolatedSeq.incrementAndGet()}-"
+    val scheduler = new MorselScheduler(poolSize, daemon = true, namePrefix = prefix)
+    try test(scheduler, prefix)
     finally scheduler.shutdown()
 
+  private def morselThreads(prefix: String): Int =
+    Thread.getAllStackTraces.keySet.asScala.count(_.getName.startsWith(prefix))
+
   "scheduler" should "return results in morsel order on one thread" in {
-    isolated { scheduler =>
+    isolated { (scheduler, _) =>
       val morsels = (0 until 5).toVector.map(row => BatchCodec.ints(Seq(row)))
 
       val lengths = scheduler.map(morsels, parallelism = 1)((_, batch) => batch.length)
@@ -40,7 +46,7 @@ class TestMorselScheduler extends AnyFlatSpec with Matchers with BeforeAndAfterE
   }
 
   it should "submit one pool task per worker slot, and none on the inline path" in {
-    isolated { scheduler =>
+    isolated { (scheduler, _) =>
       val morsels = (0 until 32).toVector
       val before = MorselScheduler.submittedOnCaller
       val _ = scheduler.map(morsels, parallelism = 4)((_, value) => value)
@@ -56,7 +62,7 @@ class TestMorselScheduler extends AnyFlatSpec with Matchers with BeforeAndAfterE
   }
 
   it should "count one visit for every morsel when several workers run" in {
-    isolated { scheduler =>
+    isolated { (scheduler, _) =>
       val morsels = (0 until 8).toVector.map(row => BatchCodec.ints(Seq(row)))
       ColumnMetrics.withSink(new CountingSink) {
         val lengths = scheduler.map(morsels, parallelism = 4)((_, batch) => batch.length)
@@ -67,7 +73,7 @@ class TestMorselScheduler extends AnyFlatSpec with Matchers with BeforeAndAfterE
   }
 
   it should "count every visit when workers note together" in {
-    isolated { scheduler =>
+    isolated { (scheduler, _) =>
       // Workers share one sink and note together after the barrier. The total is exact: a lost
       // update must fail this, which eight visits on four workers does not. The pool seats
       // `threadPoolSize` workers, so a larger barrier would wait for a thread that cannot start.
@@ -96,7 +102,7 @@ class TestMorselScheduler extends AnyFlatSpec with Matchers with BeforeAndAfterE
   }
 
   it should "steal the tail of a worker blocked on its own head" in {
-    isolated { scheduler =>
+    isolated { (scheduler, _) =>
       // Two workers, eight morsels. Worker 0's deque is 0, 2, 4, 6 and it takes 0 first.
       // 0 blocks until 2, 4, and 6 finish. Those sit behind 0, so they run only if the other
       // worker steals the tail. A failed steal times out instead of passing.
@@ -129,7 +135,7 @@ class TestMorselScheduler extends AnyFlatSpec with Matchers with BeforeAndAfterE
   }
 
   it should "fail the call when a morsel throws" in {
-    isolated { scheduler =>
+    isolated { (scheduler, _) =>
       val morsels = Vector(BatchCodec.ints(Seq(1)), BatchCodec.ints(Seq(2)))
 
       val thrown = intercept[IllegalStateException] {
@@ -144,7 +150,7 @@ class TestMorselScheduler extends AnyFlatSpec with Matchers with BeforeAndAfterE
   }
 
   it should "surface an Error from a worker instead of a missing result" in {
-    isolated { scheduler =>
+    isolated { (scheduler, _) =>
       val morsels = Vector(
         BatchCodec.ints(Seq(1)),
         BatchCodec.ints(Seq(2)),
@@ -163,7 +169,7 @@ class TestMorselScheduler extends AnyFlatSpec with Matchers with BeforeAndAfterE
   }
 
   it should "run one morsel, and parallelism of 1, on the caller" in {
-    isolated { scheduler =>
+    isolated { (scheduler, _) =>
       val caller = Thread.currentThread
       val single = scheduler.mapByThread(Vector(7), parallelism = 4) { (id, value) =>
         (id, value, Thread.currentThread)
@@ -179,7 +185,7 @@ class TestMorselScheduler extends AnyFlatSpec with Matchers with BeforeAndAfterE
   }
 
   it should "return nested results from the calling pool worker" in {
-    isolated { scheduler =>
+    isolated { (scheduler, _) =>
       // A pool worker that dispatches again must not wait for a pool thread. The nested call runs
       // on that worker, in order, and every mapByThread id is 0.
       val outer = (0 until 6).toVector
@@ -212,7 +218,7 @@ class TestMorselScheduler extends AnyFlatSpec with Matchers with BeforeAndAfterE
   }
 
   it should "keep results in morsel order when one morsel is slow" in {
-    isolated { scheduler =>
+    isolated { (scheduler, _) =>
       val morsels = (0 until 12).toVector
       val results = scheduler.map(morsels, parallelism = 4) { (index, value) =>
         if (index == 0) then LockSupport.parkNanos(40_000_000L)
@@ -223,7 +229,7 @@ class TestMorselScheduler extends AnyFlatSpec with Matchers with BeforeAndAfterE
   }
 
   it should "fail with the same throwable and stop taking morsels" in {
-    isolated { scheduler =>
+    isolated { (scheduler, _) =>
       val workers = 4
       val morsels = (0 until 64).toVector
       val boom = new IllegalStateException("morsel failed")
@@ -233,7 +239,7 @@ class TestMorselScheduler extends AnyFlatSpec with Matchers with BeforeAndAfterE
   }
 
   it should "fail with the same Error and stop taking morsels" in {
-    isolated { scheduler =>
+    isolated { (scheduler, _) =>
       val workers = 4
       val morsels = (0 until 64).toVector
       val boom = new OutOfMemoryError("morsel")
@@ -243,7 +249,7 @@ class TestMorselScheduler extends AnyFlatSpec with Matchers with BeforeAndAfterE
   }
 
   it should "give each worker one id, and a stolen morsel the thief's id" in {
-    isolated { scheduler =>
+    isolated { (scheduler, _) =>
       val morsels = (0 until 8).toVector
       val holdingHead = new CountDownLatch(1)
       val matesDone = new CountDownLatch(3)
@@ -277,7 +283,7 @@ class TestMorselScheduler extends AnyFlatSpec with Matchers with BeforeAndAfterE
   }
 
   it should "keep one id per worker across a dispatch" in {
-    isolated { scheduler =>
+    isolated { (scheduler, _) =>
       val width = 4
       val morsels = (0 until 32).toVector
       val idsByThread = new ConcurrentHashMap[String, Integer]()
@@ -297,26 +303,46 @@ class TestMorselScheduler extends AnyFlatSpec with Matchers with BeforeAndAfterE
   }
 
   it should "reuse pool threads across dispatches" in {
-    isolated { scheduler =>
+    isolated { (scheduler, prefix) =>
       val morsels = (0 until 16).toVector
-      // Workers are created lazily. Warm the pool so the reuse check is not first-use growth.
-      (1 to 8).foreach { _ =>
-        val _ = scheduler.map(morsels, parallelism = 4)((index, value) => value + index)
-      }
-      val namedBefore = morselThreads
-      val liveBefore = Thread.getAllStackTraces.size
+      // Short tasks can finish on a few workers before the pool starts the rest. Hold
+      // every worker on a side thread so the reuse check sees a full pool.
+      val started = new CountDownLatch(poolSize)
+      val release = new CountDownLatch(1)
+      val warmError = new AtomicReference[Option[Throwable]](None)
+      val warm = new Thread(
+        () =>
+          try
+            val _ =
+              scheduler.map((0 until poolSize).toVector, parallelism = poolSize) { (_, value) =>
+                started.countDown()
+                val opened = release.await(5, TimeUnit.SECONDS)
+                if (!opened) then throw new IllegalStateException("warmup was not released")
+                value
+              }
+          catch
+            case thrown: Throwable =>
+              val _ = warmError.compareAndSet(None, Some(thrown)),
+        "warmup-reuse",
+      )
+      warm.start()
+      started.await(5, TimeUnit.SECONDS) shouldBe true
+      val namedBefore = morselThreads(prefix)
+      namedBefore shouldBe poolSize
+      release.countDown()
+      warm.join(5_000L)
+      warm.isAlive shouldBe false
+      warmError.get() shouldBe Option.empty[Throwable]
       (1 to 50).foreach { _ =>
         val got = scheduler.map(morsels, parallelism = 4)((index, value) => value + index)
         got shouldBe morsels.map(value => value + value)
       }
-      morselThreads shouldBe namedBefore
-      Thread.getAllStackTraces.size should be <= (liveBefore + 4)
-      namedBefore should be > 0
+      morselThreads(prefix) shouldBe namedBefore
     }
   }
 
   it should "keep two concurrent dispatches from mixing results" in {
-    isolated { scheduler =>
+    isolated { (scheduler, _) =>
       // Each caller blocks in its first morsel until the other caller is there too. A lock around
       // dispatch never opens that barrier. The two results stay in their own morsel order.
       val meet = new CyclicBarrier(2)
@@ -342,7 +368,7 @@ class TestMorselScheduler extends AnyFlatSpec with Matchers with BeforeAndAfterE
   }
 
   it should "finish a second dispatch while the first is still in flight" in {
-    isolated { scheduler =>
+    isolated { (scheduler, _) =>
       val started = new CountDownLatch(2)
       val release = new CountDownLatch(1)
       val slowOut = new AtomicReference[Option[Vector[Int]]](None)
@@ -409,9 +435,6 @@ class TestMorselScheduler extends AnyFlatSpec with Matchers with BeforeAndAfterE
     catch
       case thrown: Throwable =>
         val _ = failure.compareAndSet(None, Some(thrown))
-
-  private def morselThreads: Int =
-    Thread.getAllStackTraces.keySet.asScala.count(_.getName.startsWith(threadPrefix))
 
   /**
    * The other workers block inside their first morsel until index 0 is about to throw `boom`.
