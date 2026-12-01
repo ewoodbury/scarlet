@@ -11,8 +11,9 @@ import com.ewoodbury.scarlet.support.Check
 
 /**
  * A fractional token is a scaled long. An integer literal stays an integer. An exponent and a 19th
- * digit are refused. A decimal quotient rounds half away from zero. A decimal min or max keeps the
- * source precision and scale and is null when nothing was present. The two paths agree.
+ * digit are refused. A decimal quotient rounds half away from zero. A decimal average divides the sum by the
+ * present count at that quotient scale and is null when nothing was present. A decimal min or max
+ * keeps the source precision and scale and is null when nothing was present. The two paths agree.
  */
 class TestSqlDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -302,12 +303,39 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     )
   }
 
-  "a decimal average" should "divide the float sum by the present count" in {
+  "a decimal average" should "divide the decimal sum by the present count" in {
     val sql = "select avg(price) as average from t"
     val (columnar, plain, shape) = both(sql, nullablePrices())
     shape should not be "none"
     columnar.map(_.cells) shouldBe plain.map(_.cells)
-    columnar.map(_.cells) shouldBe List(Vector(Cell.Float64(2.0)))
+    columnar.map(_.cells) shouldBe List(Vector(Cell.Decimal(18, 4, 20000L)))
+  }
+
+  it should "stay null when nothing was present" in {
+    val empty = both("select avg(price) as average from t", emptyPrices())
+    empty._3 should not be "none"
+    empty._1.map(_.cells) shouldBe empty._2.map(_.cells)
+    empty._1.map(_.cells) shouldBe List(Vector(Cell.Null))
+    val absent = both("select avg(price) as average from t", absentPrices())
+    absent._3 should not be "none"
+    absent._1.map(_.cells) shouldBe absent._2.map(_.cells)
+    absent._1.map(_.cells) shouldBe List(Vector(Cell.Null))
+  }
+
+  it should "average each group at the quotient scale" in {
+    val sql = "select id, avg(price) as average from t group by id"
+    val (columnar, plain, shape) = both(sql, groupedPrices())
+    shape should not be "none"
+    def ordered(rows: List[WideRow]): List[Vector[Cell]] =
+      rows.map(_.cells).sortBy {
+        case Vector(Cell.Int32(id), _) => id
+        case other => throw new IllegalArgumentException(s"grouped average $other")
+      }
+    ordered(columnar) shouldBe ordered(plain)
+    ordered(columnar) shouldBe List(
+      Vector(Cell.Int32(1), Cell.Decimal(18, 4, 10000L)),
+      Vector(Cell.Int32(2), Cell.Null),
+    )
   }
 
   "a decimal quotient" should "round half away from zero" in {

@@ -463,11 +463,7 @@ private[sql] object SqlGroup:
           source,
           throw new IllegalArgumentException("a group did not emit present"),
         )
-        val (castSum, sumOrdinal) = current.bind(ColumnExpr.Cast(sumAt, ColumnKind.Float64))
-        val (castPresent, presentOrdinal) =
-          castSum.bind(ColumnExpr.Cast(presentAt, ColumnKind.Float64))
-        val (divided, divOrdinal) =
-          castPresent.bind(ColumnExpr.Div(sumOrdinal, presentOrdinal))
+        val (divided, divOrdinal) = averageColumn(current, sumAt, presentAt)
         (divided, found.updated(source, divOrdinal))
       case ((current, found), _) => (current, found)
     }
@@ -513,6 +509,19 @@ private[sql] object SqlGroup:
       }
       ._1
     (withRatios, spec)
+
+  private def averageColumn(
+      frame: SqlConvert.Frame,
+      sumAt: Int,
+      presentAt: Int,
+  ): (SqlConvert.Frame, Int) =
+    SqlConvert.kindAt(frame, sumAt) match
+      case ColumnKind.Decimal(_, _) => frame.bind(ColumnExpr.Div(sumAt, presentAt))
+      case _ =>
+        val (castSum, sumOrdinal) = frame.bind(ColumnExpr.Cast(sumAt, ColumnKind.Float64))
+        val (castPresent, presentOrdinal) =
+          castSum.bind(ColumnExpr.Cast(presentAt, ColumnKind.Float64))
+        castPresent.bind(ColumnExpr.Div(sumOrdinal, presentOrdinal))
 
   private def ratioColumn(
       frame: SqlConvert.Frame,
