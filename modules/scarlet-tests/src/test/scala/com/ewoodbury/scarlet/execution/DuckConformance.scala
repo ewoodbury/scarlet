@@ -1,0 +1,176 @@
+package com.ewoodbury.scarlet.execution
+
+import java.sql.{Connection, DriverManager, ResultSet}
+
+import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.core.*
+
+/**
+ * Loads wide tables into an in-memory DuckDB and runs the same SQL. Integer columns named in
+ * `dates` are stored as dates so a `date` literal still compares. This is a test oracle, not a
+ * production backend.
+ */
+@SuppressWarnings(
+  Array(
+    "org.wartremover.warts.Var",
+    "org.wartremover.warts.While",
+    "org.wartremover.warts.Equals",
+    "org.wartremover.warts.Null",
+    "org.wartremover.warts.AsInstanceOf",
+    "org.wartremover.warts.SeqApply",
+    "org.wartremover.warts.MutableDataStructures",
+    "org.wartremover.warts.OptionPartial",
+    "org.wartremover.warts.Throw",
+    "org.wartremover.warts.DefaultArguments",
+  ),
+)
+private[execution] object DuckConformance:
+
+  def query(
+      sql: String,
+      tables: Map[String, DistCollection[WideRow]],
+      dates: Set[String] = Set.empty,
+  ): List[Vector[Cell]] =
+    val _ = Class.forName("org.duckdb.DuckDBDriver")
+    val connection = DriverManager.getConnection("jdbc:duckdb:")
+    try
+      tables.foreach { (name, rows) =>
+        load(connection, name, rows, dates)
+      }
+      val statement = connection.createStatement()
+      try
+        val results = statement.executeQuery(sql)
+        try read(results)
+        finally results.close()
+      finally statement.close()
+    finally connection.close()
+
+  private def load(
+      connection: Connection,
+      name: String,
+      rows: DistCollection[WideRow],
+      dates: Set[String],
+  ): Unit =
+    val fields = WideFields
+      .known(rows.plan)
+      .getOrElse(throw new IllegalArgumentException(s"table $name has no wide schema"))
+    val collected = rows.collect().toList
+    val columns = fields
+      .map { field =>
+        val sqlType =
+          if dates.contains(field.name) then "DATE" else typeSql(field.kind)
+        s"${quote(field.name)} $sqlType"
+      }
+      .mkString(", ")
+    val ddl = s"create table ${quote(name)} ($columns)"
+    val statement = connection.createStatement()
+    try statement.execute(ddl)
+    finally statement.close()
+    if collected.nonEmpty then
+      val placeholders = fields.map(_ => "?").mkString(", ")
+      val insert =
+        connection.prepareStatement(s"insert into ${quote(name)} values ($placeholders)")
+      try
+        collected.foreach { row =>
+          var ordinal = 0
+          while (ordinal < fields.size) {
+            bind(insert, ordinal + 1, fields(ordinal), row.cells(ordinal), dates)
+            ordinal += 1
+          }
+          insert.addBatch()
+        }
+        val _ = insert.executeBatch()
+      finally insert.close()
+
+  private def bind(
+      statement: java.sql.PreparedStatement,
+      index: Int,
+      field: ColumnField,
+      cell: Cell,
+      dates: Set[String],
+  ): Unit =
+    cell match
+      case Cell.Null => statement.setObject(index, null)
+      case Cell.Int32(value) if dates.contains(field.name) =>
+        statement.setDate(
+          index,
+          java.sql.Date.valueOf(java.time.LocalDate.ofEpochDay(value.toLong)),
+        )
+      case Cell.Int32(value) => statement.setInt(index, value)
+      case Cell.Int64(value) => statement.setLong(index, value)
+      case Cell.Float64(value) => statement.setDouble(index, value)
+      case Cell.Float32(value) => statement.setFloat(index, value)
+      case Cell.Bool(value) => statement.setBoolean(index, value)
+      case Cell.Utf8(value) => statement.setString(index, value)
+      case Cell.Decimal(_, scale, unscaled) =>
+        statement.setBigDecimal(index, java.math.BigDecimal.valueOf(unscaled, scale))
+
+  private def typeSql(kind: ColumnKind): String = kind match
+    case ColumnKind.Int32 => "INTEGER"
+    case ColumnKind.Int64 => "BIGINT"
+    case ColumnKind.Float64 => "DOUBLE"
+    case ColumnKind.Float32 => "FLOAT"
+    case ColumnKind.Bool => "BOOLEAN"
+    case ColumnKind.Utf8 => "VARCHAR"
+    case ColumnKind.Decimal(precision, scale) => s"DECIMAL($precision, $scale)"
+
+  private def read(results: ResultSet): List[Vector[Cell]] =
+    val meta = results.getMetaData
+    val width = meta.getColumnCount
+    val rows = Vector.newBuilder[Vector[Cell]]
+    while (results.next()) {
+      val cells = Vector.newBuilder[Cell]
+      var ordinal = 1
+      while (ordinal <= width) {
+        cells += cellOf(results, meta, ordinal)
+        ordinal += 1
+      }
+      rows += cells.result()
+    }
+    rows.result().toList
+
+  private def cellOf(
+      results: ResultSet,
+      meta: java.sql.ResultSetMetaData,
+      ordinal: Int,
+  ): Cell =
+    val raw = results.getObject(ordinal)
+    if (raw == null || results.wasNull) then Cell.Null
+    else
+      meta.getColumnType(ordinal) match
+        case java.sql.Types.INTEGER | java.sql.Types.SMALLINT | java.sql.Types.TINYINT =>
+          Cell.Int32(results.getInt(ordinal))
+        case java.sql.Types.BIGINT => Cell.Int64(results.getLong(ordinal))
+        case java.sql.Types.DOUBLE | java.sql.Types.FLOAT | java.sql.Types.REAL =>
+          Cell.Float64(results.getDouble(ordinal))
+        case java.sql.Types.BOOLEAN | java.sql.Types.BIT => Cell.Bool(results.getBoolean(ordinal))
+        case java.sql.Types.VARCHAR | java.sql.Types.CHAR | java.sql.Types.LONGVARCHAR =>
+          Cell.Utf8(results.getString(ordinal))
+        case java.sql.Types.DECIMAL | java.sql.Types.NUMERIC =>
+          decimalCell(results.getBigDecimal(ordinal))
+        case java.sql.Types.DATE =>
+          Cell.Int32(results.getDate(ordinal).toLocalDate.toEpochDay.toInt)
+        case _ =>
+          raw match
+            case value: java.lang.Integer => Cell.Int32(value.intValue())
+            case value: java.lang.Long => Cell.Int64(value.longValue())
+            case value: java.lang.Double => Cell.Float64(value.doubleValue())
+            case value: java.math.BigDecimal => decimalCell(value)
+            case value: java.math.BigInteger => Cell.Int64(value.longValueExact())
+            case value: String => Cell.Utf8(value)
+            case other =>
+              throw new IllegalArgumentException(s"unsupported duckdb type ${other.getClass}")
+
+  private def decimalCell(value: java.math.BigDecimal): Cell =
+    val scaled = value.stripTrailingZeros()
+    val scale = math.max(0, scaled.scale())
+    val unscaled =
+      try scaled.unscaledValue().longValueExact()
+      catch
+        case _: ArithmeticException =>
+          throw new IllegalArgumentException(s"duckdb decimal $value needs more than 18 digits")
+    val precision = math.max(scale + 1, unscaled.abs.toString.length)
+    Cell.Decimal(math.min(DecimalRules.MaxPrecision, precision), scale, unscaled)
+
+  private def quote(name: String): String =
+    "\"" + name.replace("\"", "\"\"") + "\""
