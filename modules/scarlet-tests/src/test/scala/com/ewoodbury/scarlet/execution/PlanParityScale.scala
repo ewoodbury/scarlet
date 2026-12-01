@@ -5,8 +5,9 @@ import com.ewoodbury.scarlet.core.{ScarletConf, WideInput, WideRow}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
- * 1e5 and 1e6 wide group, sort, and join pins. Not part of `sbt test`. Run with
- * `make test-parity-scale`.
+ * 1e5 and 1e6 wide group, sort, and join pins. Not part of `sbt test` or the pull-request gates.
+ * Run with `make test-parity-scale`, or the nightly and manual `Plan parity scale` workflow. That
+ * workflow does not run 1e7.
  *
  * An external DuckDB or Postgres oracle is deferred.
  */
