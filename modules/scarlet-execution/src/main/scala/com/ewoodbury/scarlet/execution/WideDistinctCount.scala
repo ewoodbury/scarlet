@@ -13,7 +13,7 @@ private[execution] object WideDistinctCount:
 
   def count(plan: Plan[WideRow], ordinal: Int, query: QueryContext): Option[Long] =
     lowered(plan, ordinal, query).map { (op, kind) =>
-      WideDistinct.count(WideRun.batches(op), ordinal, kind)
+      WideDistinct.count(WideRun.batches(op, query), ordinal, kind)
     }
 
   private def lowered(

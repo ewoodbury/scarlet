@@ -248,6 +248,7 @@ class TestWideExchangeSpill extends AnyFlatSpec with Matchers with BeforeAndAfte
         right.fields,
         0,
         0,
+        math.max(ScarletConf.get.defaultShufflePartitions, 1),
       )
       val written = WideExchange.filesWrittenForTest
       if (enabled) then written should be > 0L else written shouldBe 0L

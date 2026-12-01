@@ -169,10 +169,10 @@ object IntLongHashOuter:
     else if (probeKeys.length == 0 && !keepBuild) then empty
     else
       val table =
-        if (buildKeys.length == 0) then None else Some(new BuildTable(buildKeys, buildValues))
+        if (buildKeys.length == 0) then None else Some(new BuildTable(buildKeys))
       write(table, probeKeys, probeValues, buildKeys, buildValues, probeIsLeft, keepBuild)
 
-  private final class BuildTable(buildKeys: Int32Column, buildValues: Int64Column):
+  private final class BuildTable(buildKeys: Int32Column):
     private val rows: Int = buildKeys.length
     private val slotCapacity: Int = ColumnHash.tableSize(rows)
     private val mask: Int = slotCapacity - 1

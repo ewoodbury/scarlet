@@ -373,7 +373,7 @@ private[columnar] object JoinWrite:
 
   /** `reserved` when it already holds `rows`, otherwise the next doubling that does. */
   private def capacityFor(reserved: Int, rows: Int): Int =
-    var capacity = math.max(reserved, 0)
+    val capacity = math.max(reserved, 0)
     if (rows > capacity) then
       var next = if (capacity <= 0) then 1 else capacity
       while (next < rows) do next = ColumnHash.doubled(next)

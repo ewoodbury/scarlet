@@ -1,7 +1,5 @@
 package com.ewoodbury.scarlet.execution
 
-import scala.annotation.unused
-
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{ColumnField, Partition, WideColumns, WideRow}
 
@@ -12,43 +10,44 @@ import com.ewoodbury.scarlet.core.{ColumnField, Partition, WideColumns, WideRow}
  * decoded to [[WideRow]] only at the boundary. A compare the lowering refused never reaches this
  * object.
  *
- * The [[QueryContext]] parameter is a seam for later PRs. This object does not read it yet: wide
- * batches still use process-global conf and the process-wide morsel pool.
+ * Hash-join width comes from [[QueryContext.conf]], not the process-global
+ * [[com.ewoodbury.scarlet.core.ScarletConf.get]]. Callers without a context use the compatibility
+ * context, which still reads the live global conf.
  */
 private[execution] object WideRun:
 
   def partitions(op: PhysicalOp): Seq[Partition[WideRow]] =
-    run(op).map { table =>
+    partitions(op, QueryContext.compatibility)
+
+  def partitions(op: PhysicalOp, query: QueryContext): Seq[Partition[WideRow]] =
+    run(op, query).map { table =>
       Partition(WideBatch.decode(table.batch, table.fields))
     }
 
-  def partitions(op: PhysicalOp, @unused query: QueryContext): Seq[Partition[WideRow]] =
-    partitions(op)
-
   def take(op: PhysicalOp, n: Int): Option[Seq[WideRow]] =
-    val rows = run(op).iterator.flatMap { table =>
+    take(op, n, QueryContext.compatibility)
+
+  def take(op: PhysicalOp, n: Int, query: QueryContext): Option[Seq[WideRow]] =
+    val rows = run(op, query).iterator.flatMap { table =>
       WideBatch.decode(table.batch, table.fields).iterator
     }
     Some(rows.take(n).toSeq)
 
-  def take(op: PhysicalOp, n: Int, @unused query: QueryContext): Option[Seq[WideRow]] =
-    take(op, n)
-
   def batches(op: PhysicalOp): Seq[ColumnBatch] =
-    run(op).map(_.batch)
+    batches(op, QueryContext.compatibility)
 
-  def batches(op: PhysicalOp, @unused query: QueryContext): Seq[ColumnBatch] =
-    batches(op)
+  def batches(op: PhysicalOp, query: QueryContext): Seq[ColumnBatch] =
+    run(op, query).map(_.batch)
 
   def rowCount(op: PhysicalOp): Long =
-    run(op).foldLeft(0L)((total, table) => total + table.batch.length.toLong)
+    rowCount(op, QueryContext.compatibility)
 
-  def rowCount(op: PhysicalOp, @unused query: QueryContext): Long =
-    rowCount(op)
+  def rowCount(op: PhysicalOp, query: QueryContext): Long =
+    run(op, query).foldLeft(0L)((total, table) => total + table.batch.length.toLong)
 
   private final case class Table(fields: Vector[ColumnField], batch: ColumnBatch)
 
-  private def run(op: PhysicalOp): Seq[Table] = op match
+  private def run(op: PhysicalOp, query: QueryContext): Seq[Table] = op match
     case PhysicalOp.Scan(PhysicalOp.Kind.Columns, partitions) =>
       partitions.map { part =>
         part.data match
@@ -59,37 +58,37 @@ private[execution] object WideRun:
             )
       }
     case PhysicalOp.WideFilter(child, ordinal, compare) =>
-      run(child).map { table =>
+      run(child, query).map { table =>
         Table(table.fields, WideBatch.filter(table.batch, ordinal, compare))
       }
     case PhysicalOp.WideCompute(child, expr, name) =>
-      run(child).map { table =>
+      run(child, query).map { table =>
         val (fields, batch) = WideExpr.append(table.batch, table.fields, expr, name)
         Table(fields, batch)
       }
     case PhysicalOp.WideProject(child, spec) =>
-      run(child).map { table =>
+      run(child, query).map { table =>
         val fields = spec.map { (ordinal, name) =>
           table.fields(ordinal).copy(name = name)
         }
         Table(fields, WideBatch.project(table.batch, spec.map(_._1)))
       }
     case PhysicalOp.WideHashJoin(left, right, leftKey, rightKey) =>
-      Seq(join(left, right, leftKey, rightKey, broadcast = false))
+      Seq(join(left, right, leftKey, rightKey, broadcast = false, query))
     case PhysicalOp.WideBroadcastJoin(left, right, leftKey, rightKey) =>
-      Seq(join(left, right, leftKey, rightKey, broadcast = true))
+      Seq(join(left, right, leftKey, rightKey, broadcast = true, query))
     case PhysicalOp.WideHashLeftJoin(left, right, leftKey, rightKey) =>
-      Seq(joinLeft(left, right, leftKey, rightKey, broadcast = false))
+      Seq(joinLeft(left, right, leftKey, rightKey, broadcast = false, query))
     case PhysicalOp.WideBroadcastLeftJoin(left, right, leftKey, rightKey) =>
-      Seq(joinLeft(left, right, leftKey, rightKey, broadcast = true))
+      Seq(joinLeft(left, right, leftKey, rightKey, broadcast = true, query))
     case PhysicalOp.WideGroup(child, key, measure, key2, distinct, textMin, sum2) =>
-      Seq(group(child, key, measure, key2, distinct, textMin, sum2))
+      Seq(group(child, key, measure, key2, distinct, textMin, sum2, query))
     case PhysicalOp.WideGroupList(child, keys, measures) =>
-      Seq(groupList(child, keys, measures))
+      Seq(groupList(child, keys, measures, query))
     case PhysicalOp.WideSort(child, ordinal, descending, second, secondDescending) =>
-      Seq(sorted(child, ordinal, descending, second, secondDescending))
+      Seq(sorted(child, ordinal, descending, second, secondDescending, query))
     case PhysicalOp.WideLimit(child, count, skip) =>
-      Seq(limited(child, count, skip))
+      Seq(limited(child, count, skip, query))
     case other =>
       throw new IllegalStateException(s"wide run does not accept ${other.shape}")
 
@@ -99,13 +98,24 @@ private[execution] object WideRun:
       leftKey: Int,
       rightKey: Int,
       broadcast: Boolean,
+      query: QueryContext,
   ): Table =
-    val (leftFields, leftBatches) = side(left)
-    val (rightFields, rightBatches) = side(right)
+    val (leftFields, leftBatches) = side(left, query)
+    val (rightFields, rightBatches) = side(right, query)
+    val width = math.max(query.conf.defaultShufflePartitions, 1)
     val (fields, batch) =
       if (broadcast) then
         WideJoin.broadcast(leftBatches, rightBatches, leftFields, rightFields, leftKey, rightKey)
-      else WideJoin.hash(leftBatches, rightBatches, leftFields, rightFields, leftKey, rightKey)
+      else
+        WideJoin.hash(
+          leftBatches,
+          rightBatches,
+          leftFields,
+          rightFields,
+          leftKey,
+          rightKey,
+          width,
+        )
     Table(fields, batch)
 
   private def joinLeft(
@@ -114,9 +124,11 @@ private[execution] object WideRun:
       leftKey: Int,
       rightKey: Int,
       broadcast: Boolean,
+      query: QueryContext,
   ): Table =
-    val (leftFields, leftBatches) = side(left)
-    val (rightFields, rightBatches) = side(right)
+    val (leftFields, leftBatches) = side(left, query)
+    val (rightFields, rightBatches) = side(right, query)
+    val width = math.max(query.conf.defaultShufflePartitions, 1)
     val (fields, batch) =
       if (broadcast) then
         WideJoin.broadcastLeft(
@@ -127,7 +139,16 @@ private[execution] object WideRun:
           leftKey,
           rightKey,
         )
-      else WideJoin.hashLeft(leftBatches, rightBatches, leftFields, rightFields, leftKey, rightKey)
+      else
+        WideJoin.hashLeft(
+          leftBatches,
+          rightBatches,
+          leftFields,
+          rightFields,
+          leftKey,
+          rightKey,
+          width,
+        )
     Table(fields, batch)
 
   private def group(
@@ -138,8 +159,9 @@ private[execution] object WideRun:
       distinct: Option[Int],
       textMin: Option[Int],
       sum2: Option[Int],
+      query: QueryContext,
   ): Table =
-    val tables = run(child)
+    val tables = run(child, query)
     val fields = tables.headOption
       .map(_.fields)
       .orElse(WideLowering.fieldsOf(child))
@@ -154,8 +176,9 @@ private[execution] object WideRun:
       child: PhysicalOp,
       keys: Vector[Int],
       measures: Vector[com.ewoodbury.scarlet.core.Measure],
+      query: QueryContext,
   ): Table =
-    val tables = run(child)
+    val tables = run(child, query)
     val fields = tables.headOption
       .map(_.fields)
       .orElse(WideLowering.fieldsOf(child))
@@ -172,16 +195,17 @@ private[execution] object WideRun:
       descending: Boolean,
       second: Option[Int],
       secondDescending: Boolean,
+      query: QueryContext,
   ): Table =
-    val tables = run(child)
+    val tables = run(child, query)
     val fields = schema(tables, child, "wide sort")
     Table(
       fields,
       WideOrder.sort(tables.map(_.batch), ordinal, descending, second, secondDescending),
     )
 
-  private def limited(child: PhysicalOp, count: Int, skip: Int): Table =
-    val tables = run(child)
+  private def limited(child: PhysicalOp, count: Int, skip: Int, query: QueryContext): Table =
+    val tables = run(child, query)
     val fields = schema(tables, child, "wide limit")
     Table(fields, WideOrder.limit(tables.map(_.batch), count, skip))
 
@@ -193,8 +217,8 @@ private[execution] object WideRun:
         throw new IllegalStateException(s"$what child ${child.shape} has no schema"),
       )
 
-  private def side(op: PhysicalOp): (Vector[ColumnField], Seq[ColumnBatch]) =
-    val tables = run(op)
+  private def side(op: PhysicalOp, query: QueryContext): (Vector[ColumnField], Seq[ColumnBatch]) =
+    val tables = run(op, query)
     val fields = tables.headOption
       .map(_.fields)
       .orElse(WideLowering.fieldsOf(op))

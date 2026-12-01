@@ -50,6 +50,11 @@ lazy val commonSettings = Seq(
     "-Wunused:all",
     // E029: a new enum case without a match arm is a compile error, not a runtime MatchError.
     "-Wconf:name=PatternMatchExhaustivity:e",
+    // Real compiler warnings, not wartremover: unreachable cases, unused params, unset vars.
+    "-Wconf:id=E030:e",
+    "-Wconf:id=E121:e",
+    "-Wconf:id=E198:e",
+    "-Wconf:msg=unset local variable:e",
   ),
   // Prefer async loggers
   ThisBuild / javaOptions ++= Seq(

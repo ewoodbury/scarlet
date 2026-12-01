@@ -347,8 +347,6 @@ object ColumnBatches:
         appendUtf8(columns.collect { case column: DictUtf8Column => column }, total)
       case Some(first: DecimalColumn) =>
         appendDecimal(columns.collect { case column: DecimalColumn => column }, total, first)
-      case Some(other) =>
-        throw new IllegalArgumentException(s"${other.logicalType} is not supported here")
       case None =>
         throw new IllegalArgumentException("concat needs a column")
 
