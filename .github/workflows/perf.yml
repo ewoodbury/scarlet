@@ -55,7 +55,9 @@ jobs:
         run: |
           sbt -J-Xmx3g -batch \
             "project scarlet-tests" \
-            "set Test / unmanagedSources / includeFilter := new SimpleFileFilter(f => { val n = f.getName; n == \"PerfCheck.scala\" || n == \"SortChecksum.scala\" || n == \"ClickBenchSlice.scala\" || n == \"TpchSlice.scala\" || n == \"SubquerySlice.scala\" || n == \"Check.scala\" })" \
-            "Test/runMain com.ewoodbury.scarlet.execution.PerfCheck" \
+            "set Test / unmanagedSources / includeFilter := new SimpleFileFilter(f => { val n = f.getName; n == \"SortChecksum.scala\" || n == \"ClickBenchSlice.scala\" || n == \"TpchSlice.scala\" || n == \"SubquerySlice.scala\" || n == \"Check.scala\" })" \
             "Test/runMain com.ewoodbury.scarlet.execution.ClickBenchSlice" \
-            "Test/runMain com.ewoodbury.scarlet.execution.TpchSlice"
+            "Test/runMain com.ewoodbury.scarlet.execution.TpchSlice" \
+            "project scarlet-bench" \
+            "set Test / unmanagedSources / includeFilter := new SimpleFileFilter(f => f.getName == \"PerfCheck.scala\")" \
+            "Test/runMain com.ewoodbury.scarlet.execution.PerfCheck"
