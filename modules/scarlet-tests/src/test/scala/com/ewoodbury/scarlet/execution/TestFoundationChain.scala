@@ -1,14 +1,10 @@
 package com.ewoodbury.scarlet.execution
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink}
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
 import com.ewoodbury.scarlet.execution.schema.*
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
  * Pins a value filter under the int-to-long widening.
@@ -20,20 +16,7 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * a whole-row filter above that chain lower, and so do the same filters above the map with no
  * filter under it. The shape comparison is the whole string.
  */
-class TestFoundationChain extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val saved = ScarletConf.get
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ScarletConf.set(saved.copy(columnarExecution = true))
-    ScarletRuntime.get.shuffle.clear()
-    ColumnBinding.resetChooseCallsForTest()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(saved)
-    ()
+class TestFoundationChain extends FoundationPaths:
 
   "a value filter under the widening" should "choose IntLongMapValue and publish a batch" in {
     val mapped = filteredWidened
@@ -80,41 +63,8 @@ class TestFoundationChain extends AnyFlatSpec with Matchers with BeforeAndAfterE
     )
   }
 
-  /** Present positive ints. Two partitions. Key 1 sits in both partitions. */
-  private def intPairs: DistCollection[(Int, Int)] =
-    DistCollection.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 2)
-
-  /** Int value widened to long, with no filter under the map. */
-  private def widened: DistCollection[(Int, Long)] =
-    intPairs.mapValues[Int, Int, Long]((value: Int) => value.toLong)
-
   /** Positive value filter, then the int value widened to long. */
   private def filteredWidened: DistCollection[(Int, Long)] =
     intPairs
       .filterValues((value: Int) => value > 0)
       .mapValues[Int, Int, Long]((value: Int) => value.toLong)
-
-  private def describe(plan: Plan[_]): Describe.Described =
-    Describe.describe(plan, QueryContext.compatibility).getOrElse(fail("plan did not lower"))
-
-  /** Columnar execution on for one collect, then the previous conf. */
-  private def columnar[A](body: => A): A =
-    val previous = ScarletConf.get
-    try
-      ScarletConf.set(previous.copy(columnarExecution = true))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(previous)
-      ScarletRuntime.get.shuffle.clear()
-
-  /** Row collect. Restores the previous conf. Columnar execution does not stay off. */
-  private def row[A](body: => A): A =
-    val previous = ScarletConf.get
-    try
-      ScarletConf.set(previous.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(previous)
-      ScarletRuntime.get.shuffle.clear()

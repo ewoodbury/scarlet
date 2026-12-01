@@ -22,6 +22,17 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   private val originalConf = ScarletConf.get
+
+  private def joinSides: (DistCollection[(Int, Int)], DistCollection[(Int, Int)]) =
+    (
+      DistCollection.ofIntPairs(Array(1, 2, 3, 4, 5), Array(10, 20, 5, -1, 7), partitions),
+      DistCollection.ofIntPairs(
+        Array(1, 1, 2, 3, 4, 5),
+        Array(10, 20, 10, 5, 0, 60),
+        partitions,
+      ),
+    )
+
   private val partitions = 2
 
   // Kept rows are (2, 5), (4, 0), (5, 8), (1, 3). Keys divisible by 3 drop.
@@ -176,16 +187,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
   "filter-joinagg" should "sum the left value once per filtered match" in {
     // Left keeps (1, 10), (2, 20), (5, 7). Right keeps (1, 10), (1, 20), (2, 10), (4, 0).
     // Key 1 matches twice, so its left value is added twice.
-    val left = DistCollection.ofIntPairs(
-      Array(1, 2, 3, 4, 5),
-      Array(10, 20, 5, -1, 7),
-      partitions,
-    )
-    val right = DistCollection.ofIntPairs(
-      Array(1, 1, 2, 3, 4, 5),
-      Array(10, 20, 10, 5, 0, 60),
-      partitions,
-    )
+    val (left, right) = joinSides
     val aggregated = CrossEngineShapes.joinAgg(left, right, filters = 2)
     val joined = left
       .filterKeys((key: Int) => key % 3 != 0)
@@ -306,16 +308,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
   }
 
   "a hinted triple project" should "reduce by hashing both sides" in {
-    val left = DistCollection.ofIntPairs(
-      Array(1, 2, 3, 4, 5),
-      Array(10, 20, 5, -1, 7),
-      partitions,
-    )
-    val right = DistCollection.ofIntPairs(
-      Array(1, 1, 2, 3, 4, 5),
-      Array(10, 20, 10, 5, 0, 60),
-      partitions,
-    )
+    val (left, right) = joinSides
     val filteredLeft = left
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)
@@ -491,16 +484,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
   }
 
   "a filtered hinted count" should "hash the survivors from the probe" in {
-    val left = DistCollection.ofIntPairs(
-      Array(1, 2, 3, 4, 5),
-      Array(10, 20, 5, -1, 7),
-      partitions,
-    )
-    val right = DistCollection.ofIntPairs(
-      Array(1, 1, 2, 3, 4, 5),
-      Array(10, 20, 10, 5, 0, 60),
-      partitions,
-    )
+    val (left, right) = joinSides
     val filteredLeft = left
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)
@@ -581,16 +565,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
   }
 
   "an unmapped filtered join" should "count keys from the probe tables" in {
-    val left = DistCollection.ofIntPairs(
-      Array(1, 2, 3, 4, 5),
-      Array(10, 20, 5, -1, 7),
-      partitions,
-    )
-    val right = DistCollection.ofIntPairs(
-      Array(1, 1, 2, 3, 4, 5),
-      Array(10, 20, 10, 5, 0, 60),
-      partitions,
-    )
+    val (left, right) = joinSides
     val filteredLeft = left
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)
@@ -647,16 +622,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
   }
 
   "a slot above a hinted triple project" should "count from the probe" in {
-    val left = DistCollection.ofIntPairs(
-      Array(1, 2, 3, 4, 5),
-      Array(10, 20, 5, -1, 7),
-      partitions,
-    )
-    val right = DistCollection.ofIntPairs(
-      Array(1, 1, 2, 3, 4, 5),
-      Array(10, 20, 10, 5, 0, 60),
-      partitions,
-    )
+    val (left, right) = joinSides
     val filteredLeft = left
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)
