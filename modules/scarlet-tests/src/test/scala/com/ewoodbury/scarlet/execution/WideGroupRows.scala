@@ -100,9 +100,9 @@ private[execution] object WideGroupRows:
       measures: Vector[Measure],
       out: Vector[ColumnField],
   ): Vector[WideRow] =
-    val groups = mutable.LinkedHashMap.empty[Vector[Cell], ListAcc]
+    val groups = mutable.LinkedHashMap.empty[ListKey, ListAcc]
     if keys.isEmpty then
-      val _ = groups.put(Vector.empty[Cell], new ListAcc(measures.size))
+      val _ = groups.put(ListKey.empty, new ListAcc(measures.size))
     rows.foreach { row =>
       listKey(row, keys, fields) match
         case None => ()
@@ -116,8 +116,9 @@ private[execution] object WideGroupRows:
     groups.iterator.map { (key, acc) =>
       WideRow(
         out,
-        key ++ Vector(Cell.Int64(acc.count)) ++ measures.zipWithIndex.map { (measure, index) =>
-          listValue(acc.cells(index), measure, fields)
+        key.display ++ Vector(Cell.Int64(acc.count)) ++ measures.zipWithIndex.map {
+          (measure, index) =>
+            listValue(acc.cells(index), measure, fields)
         },
       )
     }.toVector
@@ -126,21 +127,42 @@ private[execution] object WideGroupRows:
       row: WideRow,
       keys: Vector[Int],
       fields: Vector[ColumnField],
-  ): Option[Vector[Cell]] =
-    val cells = keys.map { ordinal =>
+  ): Option[ListKey] =
+    val parts = keys.map { ordinal =>
       fields.lift(ordinal).map(_.kind) match
-        case Some(ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8) => ()
+        case Some(
+              ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _),
+            ) =>
+          ()
         case _ =>
           throw new IllegalArgumentException(
             s"columns $keys of ${fields.map(_.kind)} do not group",
           )
       cellAt(row.cells, ordinal) match
         case Cell.Null => None
-        case cell @ (Cell.Int32(_) | Cell.Int64(_) | Cell.Utf8(_)) => Some(cell)
+        case cell @ (Cell.Int32(_) | Cell.Int64(_) | Cell.Utf8(_)) => Some((cell, cell))
+        case cell @ Cell.Decimal(_, scale, value) =>
+          Some((cell, DecimalRules.keyCell(value, scale)))
         case other =>
-          throw new IllegalArgumentException(s"group key $other is not int, long, or string")
+          throw new IllegalArgumentException(
+            s"group key $other is not int, long, string, or decimal",
+          )
     }
-    if cells.exists(_.isEmpty) then None else Some(cells.flatten)
+    if parts.exists(_.isEmpty) then None
+    else
+      val pairs = parts.flatten
+      Some(ListKey(pairs.map(_._1), pairs.map(_._2)))
+
+  @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.Any"))
+  private final class ListKey(val display: Vector[Cell], val identity: Vector[Cell]):
+    override def equals(other: Any): Boolean = other match
+      case that: ListKey => identity == that.identity
+      case _ => false
+
+    override def hashCode: Int = identity.hashCode
+
+  private object ListKey:
+    val empty: ListKey = ListKey(Vector.empty, Vector.empty)
 
   private def listValue(
       cells: Vector[Cell],
@@ -159,6 +181,18 @@ private[execution] object WideGroupRows:
         kind match
           case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 =>
             Cell.Int64(present.distinct.size.toLong)
+          case ColumnKind.Decimal(_, _) =>
+            Cell.Int64(
+              present
+                .map {
+                  case Cell.Decimal(_, scale, value) => DecimalRules.keyCell(value, scale)
+                  case other =>
+                    throw new IllegalArgumentException(s"measure $other does not aggregate")
+                }
+                .distinct
+                .size
+                .toLong,
+            )
           case other =>
             throw new IllegalArgumentException(s"distinct of $other is not supported")
       case Measure.Present(_) =>
@@ -317,8 +351,8 @@ private[execution] object WideGroupRows:
             throw new IllegalArgumentException("distinct of Float32 is not supported")
           case Cell.Bool(_) =>
             throw new IllegalArgumentException("distinct of Bool is not supported")
-          case Cell.Decimal(_, _, _) =>
-            throw new IllegalArgumentException("distinct of Decimal is not supported")
+          case Cell.Decimal(_, scale, value) =>
+            val _ = values.add(DecimalRules.keyCell(value, scale))
       }
 
     def distinctCount: Option[Long] = distinctValues.map(seen => seen.size.toLong)
@@ -459,8 +493,11 @@ private[execution] object WideGroupRows:
     cellAt(row, ordinal) match
       case Cell.Null => None
       case value @ (Cell.Int32(_) | Cell.Int64(_) | Cell.Utf8(_)) => Some(value)
+      case Cell.Decimal(_, scale, value) => Some(DecimalRules.keyCell(value, scale))
       case other =>
-        throw new IllegalArgumentException(s"group key $other is not int, long, or string")
+        throw new IllegalArgumentException(
+          s"group key $other is not int, long, string, or decimal",
+        )
 
   private def addMeasure(acc: Acc, cell: Cell): Unit = cell match
     case Cell.Null => ()

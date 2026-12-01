@@ -36,17 +36,18 @@ import com.ewoodbury.scarlet.core.*
  * arithmetic expression, `length`, or the host replace. `count` of a column counts non-null
  * values. Ungrouped, that count is one long. Grouped, it is a column, and `count(*)` still counts
  * every row. `avg` divides the float sum by the float count and is one row, not a long. An
- * ungrouped decimal sum, min, or max is one decimal cell, null when no value was present. A
- * fractional literal times or divides a sum stays decimal. `sum / sum` stays float.
- * `extract(minute from` an int64 epoch`)`, `extract(year from` an int32 day or an int64 epoch`)`,
- * int64 epoch`)`, and `date_trunc('minute',` an int64 epoch`)` are computes. A date literal folds
- * to a day count, and a long compare uses midnight seconds. A month or year interval steps the
- * first of a month. A day interval subtracts. A searched case is one WHEN, a THEN, and an ELSE,
- * and the two arms are one kind. IN is a filter of literals of one kind, or one subquery key.
- * Inside OR, each IN literal is its own equality. HAVING filters the group output. Order is one or
- * two output columns, before the project, then a limit and an offset. A selected date_trunc orders
- * by that column. Anything else names its node. Joins live in SqlFrom, filters in SqlPred, groups
- * in SqlGroup, a group alias in SqlGroupAlias, and the tail in SqlFinish.
+ * ungrouped decimal sum, min, or max is one decimal cell, null when no value was present. An
+ * ungrouped decimal distinct is one long count. A fractional literal times or divides a sum stays
+ * decimal. `sum / sum` stays float. `extract(minute from` an int64 epoch`)`, `extract(year from`
+ * an int32 day or an int64 epoch`)`, int64 epoch`)`, and `date_trunc('minute',` an int64 epoch`)`
+ * are computes. A date literal folds to a day count, and a long compare uses midnight seconds. A
+ * month or year interval steps the first of a month. A day interval subtracts. A searched case is
+ * one WHEN, a THEN, and an ELSE, and the two arms are one kind. IN is a filter of literals of one
+ * kind, or one subquery key. Inside OR, each IN literal is its own equality. HAVING filters the
+ * group output. Order is one or two output columns, before the project, then a limit and an
+ * offset. A selected date_trunc orders by that column. Anything else names its node. Joins live in
+ * SqlFrom, filters in SqlPred, groups in SqlGroup, a group alias in SqlGroupAlias, and the tail in
+ * SqlFinish.
  */
 private object SqlConvert:
 
@@ -99,6 +100,7 @@ private object SqlConvert:
         case Aggregate.Of(name, expr)
             if (name == "sum" || name == "min" || name == "max") && decimalArgument(expr, frame) =>
           global(plain, frame)
+        case Aggregate.Distinct(expr) if decimalArgument(expr, frame) => global(plain, frame)
         case kind =>
           scalar(kind, frame) match
             case value: SqlResult.Value => Prepared.Value(value)
@@ -356,7 +358,8 @@ private object SqlConvert:
     plainColumn(expression, frame) match
       case Some(ordinal) =>
         kindAt(frame, ordinal) match
-          case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 => (frame, ordinal)
+          case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) =>
+            (frame, ordinal)
           case other => throw new IllegalArgumentException(s"group key $other is not supported")
       case None =>
         val bare = unwrap(expression)
@@ -371,7 +374,8 @@ private object SqlConvert:
             else if !referencesColumn(bare) then unsupported(bare)
             else arithmeticKey(bare, frame)
         kindAt(bound, ordinal) match
-          case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 => (bound, ordinal)
+          case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) =>
+            (bound, ordinal)
           case other => throw new IllegalArgumentException(s"group key $other is not supported")
 
   private def arithmeticKey(expr: Expression, frame: Frame): (Frame, Int) = expr match

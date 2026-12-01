@@ -12,8 +12,9 @@ import scala.collection.mutable
  * zero when every value was null. Int sums widen to long. Long sums wrap. A decimal sum keeps the
  * source scale, skips nulls, is null when nothing was present, and refuses a 19th digit. A decimal
  * min or max keeps the source precision and scale, skips nulls, and is null when nothing was
- * present. Present counts a non-null decimal. This is the fold for shapes the one-key and two-key
- * kernels do not run.
+ * present. Present counts a non-null decimal. A decimal group key or distinct value is the
+ * canonical scaled long, so equal values at different scales are one group. This is the fold for
+ * shapes the one-key and two-key kernels do not run.
  */
 private[scarlet] object GroupList:
 
@@ -24,8 +25,8 @@ private[scarlet] object GroupList:
       measures: Vector[Measure],
       rows: Iterable[Vector[Cell]],
   ): Vector[Vector[Cell]] =
-    val groups = mutable.LinkedHashMap.empty[Vector[Cell], Acc]
-    if keys.isEmpty then groups.update(Vector.empty, new Acc(measures.size))
+    val groups = mutable.LinkedHashMap.empty[Key, Acc]
+    if keys.isEmpty then groups.update(Key.empty, new Acc(measures.size))
     rows.foreach { row =>
       keyOf(row, keys, fields) match
         case None => ()
@@ -37,8 +38,9 @@ private[scarlet] object GroupList:
           }
     }
     groups.iterator.map { (key, acc) =>
-      key ++ Vector(Cell.Int64(acc.count)) ++ measures.zipWithIndex.map { (measure, index) =>
-        value(acc, index, measure, fields)
+      key.display ++ Vector(Cell.Int64(acc.count)) ++ measures.zipWithIndex.map {
+        (measure, index) =>
+          value(acc, index, measure, fields)
       }
     }.toVector
 
@@ -46,22 +48,45 @@ private[scarlet] object GroupList:
       row: Vector[Cell],
       keys: Vector[Int],
       fields: Vector[ColumnField],
-  ): Option[Vector[Cell]] =
-    val cells = keys.map { ordinal =>
+  ): Option[Key] =
+    val parts = keys.map { ordinal =>
       if !groupKey(fields, ordinal) then
         throw new IllegalArgumentException(s"columns $keys of ${fields.map(_.kind)} do not group")
       cellAt(row, ordinal) match
         case Cell.Null => None
-        case cell @ (Cell.Int32(_) | Cell.Int64(_) | Cell.Utf8(_)) => Some(cell)
+        case cell @ (Cell.Int32(_) | Cell.Int64(_) | Cell.Utf8(_)) => Some((cell, cell))
+        case cell @ Cell.Decimal(_, scale, value) =>
+          Some((cell, DecimalRules.keyCell(value, scale)))
         case other =>
-          throw new IllegalArgumentException(s"group key $other is not int, long, or string")
+          throw new IllegalArgumentException(
+            s"group key $other is not int, long, string, or decimal",
+          )
     }
-    if cells.exists(_.isEmpty) then None else Some(cells.flatten)
+    if parts.exists(_.isEmpty) then None
+    else
+      val pairs = parts.flatten
+      Some(Key(pairs.map(_._1), pairs.map(_._2)))
+
+  /**
+   * First-seen display cells are the output key. Equality and hash use the canonical identity so
+   * equal decimals at different scales are one group.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.Any"))
+  private final class Key(val display: Vector[Cell], val identity: Vector[Cell]):
+    override def equals(other: Any): Boolean = other match
+      case that: Key => identity == that.identity
+      case _ => false
+
+    override def hashCode: Int = identity.hashCode
+
+  private object Key:
+    val empty: Key = Key(Vector.empty, Vector.empty)
 
   private def groupKey(fields: Vector[ColumnField], ordinal: Int): Boolean =
     fields.lift(ordinal).exists { field =>
       field.kind match
-        case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 => true
+        case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) =>
+          true
         case _ => false
     }
 
@@ -117,6 +142,8 @@ private[scarlet] object GroupList:
   ): Unit = cell match
     case Cell.Null => ()
     case Cell.Int32(_) | Cell.Int64(_) | Cell.Utf8(_) => acc.noteDistinct(index, cell)
+    case Cell.Decimal(_, scale, value) =>
+      acc.noteDistinct(index, DecimalRules.keyCell(value, scale))
     case other =>
       val kind = fields(ordinalOf(measure)).kind
       throw new IllegalArgumentException(s"distinct of $kind is not supported")

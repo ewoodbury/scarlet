@@ -1,7 +1,9 @@
 package com.ewoodbury.scarlet.columnar
 
+import com.ewoodbury.scarlet.core.DecimalRules
+
 /**
- * Hash-partitions batches on an `Int32`, `Int64`, or dictionary string key.
+ * Hash-partitions batches on an `Int32`, `Int64`, decimal, or dictionary string key.
  *
  * Bucket assignment, null-key handling, within-parent splits, and selected scatter are specified
  * in `docs/SPILL-AND-NULLS.md`.
@@ -241,6 +243,56 @@ object HashExchange:
     require(batches.nonEmpty, "partitionAllInt64 needs at least one batch")
     val scattered = MorselScheduler.map(batches, parallelism) { (_, batch) =>
       partitionInt64(batch, keyOrdinal, numPartitions, carryNullKeys)
+    }
+    concatParts(scattered, numPartitions)
+
+  /**
+   * Partition on a decimal key. The bucket is `floorMod(DecimalRules.hash(unscaled, scale),
+   * numPartitions)`, so equal values at different scales land together.
+   */
+  def partitionDecimal(
+      batch: ColumnBatch,
+      keyOrdinal: Int,
+      numPartitions: Int,
+      carryNullKeys: Boolean = false,
+  ): Vector[ColumnBatch] =
+    require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
+    val keys = ColumnHash.decimalAt(batch, keyOrdinal)
+    val rows = batch.length
+    if (shareWhole(keys, numPartitions, carryNullKeys)) then Vector(batch)
+    else
+      val dest = new Array[Int](rows)
+      val counts = new Array[Int](numPartitions)
+      val keyValues = keys.values
+      val keyScale = keys.scale
+      val keyWords = keys.validity.words
+      var row = 0
+      while (row < rows) {
+        if (Validity.isSet(keyWords, row)) then
+          val part = Math.floorMod(DecimalRules.hash(keyValues(row), keyScale), numPartitions)
+          dest(row) = part
+          counts(part) += 1
+        else if (carryNullKeys) then
+          dest(row) = nullKeyPartition
+          counts(nullKeyPartition) += 1
+        else dest(row) = -1
+        row += 1
+      }
+      scatterToBuckets(batch, dest, counts)
+
+  /**
+   * [[partitionAll]] for a decimal key. Bucket assignment is [[partitionDecimal]].
+   */
+  def partitionAllDecimal(
+      batches: Vector[ColumnBatch],
+      keyOrdinal: Int,
+      numPartitions: Int,
+      parallelism: Int,
+      carryNullKeys: Boolean = false,
+  ): Vector[ColumnBatch] =
+    require(batches.nonEmpty, "partitionAllDecimal needs at least one batch")
+    val scattered = MorselScheduler.map(batches, parallelism) { (_, batch) =>
+      partitionDecimal(batch, keyOrdinal, numPartitions, carryNullKeys)
     }
     concatParts(scattered, numPartitions)
 

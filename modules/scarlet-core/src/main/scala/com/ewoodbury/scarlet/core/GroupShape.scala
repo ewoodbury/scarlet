@@ -168,9 +168,8 @@ private[scarlet] object GroupShape:
     if ordinal >= 0 && ordinal < fields.size then Some(fields(ordinal)) else None
 
   private def groupKey(kind: ColumnKind): Boolean = kind match
-    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 => true
-    case ColumnKind.Float64 | ColumnKind.Bool | ColumnKind.Float32 | ColumnKind.Decimal(_, _) =>
-      false
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) => true
+    case ColumnKind.Float64 | ColumnKind.Bool | ColumnKind.Float32 => false
 
   private def summed(kind: ColumnKind): Option[ColumnKind] = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 => Some(ColumnKind.Int64)
@@ -192,6 +191,5 @@ private[scarlet] object GroupShape:
     case ColumnKind.Bool => false
 
   private def distinctKind(kind: ColumnKind): Boolean = kind match
-    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 => true
-    case ColumnKind.Float64 | ColumnKind.Bool | ColumnKind.Float32 | ColumnKind.Decimal(_, _) =>
-      false
+    case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) => true
+    case ColumnKind.Float64 | ColumnKind.Bool | ColumnKind.Float32 => false

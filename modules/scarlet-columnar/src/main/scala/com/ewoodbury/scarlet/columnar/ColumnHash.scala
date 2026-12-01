@@ -52,6 +52,14 @@ private[scarlet] object ColumnHash:
   def int64At(batch: ColumnBatch, ordinal: Int): Int64Column =
     ColumnKernel.asInt64(ColumnKernel.columnAt(batch, ordinal), ordinal)
 
+  def decimalAt(batch: ColumnBatch, ordinal: Int): DecimalColumn =
+    ColumnKernel.columnAt(batch, ordinal) match
+      case column: DecimalColumn => column
+      case other =>
+        throw new IllegalArgumentException(
+          s"column $ordinal is ${other.logicalType}, expected Decimal",
+        )
+
   /** One [[Validity.rangePresent]] per ordinal named by `mask`. Unset bits are not read. */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   def denseRange(batch: ColumnBatch, start: Int, length: Int, mask: Int): Boolean =

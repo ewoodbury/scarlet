@@ -10,9 +10,9 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
 
 /**
- * Decimal columns are scaled longs. Add, multiply, divide, a literal compare, an ungrouped sum,
- * and an ungrouped or grouped min and max match a row fold. A 19th digit refuses. A null input
- * stays null.
+ * Decimal columns are scaled longs. Add, multiply, divide, a literal compare, an ungrouped sum, an
+ * ungrouped or grouped min and max, a distinct count, and a decimal group key match a row fold. A
+ * 19th digit refuses. A null input stays null.
  */
 class TestDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -242,6 +242,56 @@ class TestDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       Vector(Cell.Int32(1), Cell.Int64(2L), Cell.Decimal(4, 2, 50L), Cell.Decimal(4, 2, 150L)),
       Vector(Cell.Int32(2), Cell.Int64(1L), Cell.Null, Cell.Null),
       Vector(Cell.Int32(3), Cell.Int64(1L), Cell.Decimal(4, 2, -25L), Cell.Decimal(4, 2, -25L)),
+    )
+  }
+
+  "decimal equality" should "hash equal values at different scales as one key" in {
+    DecimalRules.compare(120L, 2, 12L, 1) shouldBe 0
+    DecimalRules.canonical(120L, 2) shouldBe DecimalRules.canonical(12L, 1)
+    DecimalRules.hash(120L, 2) shouldBe DecimalRules.hash(12L, 1)
+    DecimalRules.hash(12L, 0) should not be DecimalRules.hash(12L, 1)
+    DecimalRules.keyCell(120L, 2) shouldBe DecimalRules.keyCell(12L, 1)
+    DecimalRules.canonical(0L, 4) shouldBe (0L, 0)
+  }
+
+  "a decimal distinct" should "skip nulls and count equal unscaled values once" in {
+    val planned = DistCollection.ofColumns(
+      Vector(
+        WideInput.nullableDecimals(
+          "price",
+          4,
+          2,
+          Array(150L, 150L, 0L, 50L),
+          Array(true, true, false, true),
+        ),
+      ),
+      2,
+    )
+    val grouped = planned.groupColumns(Vector.empty, Vector(Measure.Distinct(0)))
+    collect(grouped).map(_.cells) shouldBe List(Vector(Cell.Int64(4L), Cell.Int64(2L)))
+  }
+
+  "a decimal group key" should "drop a null and sum each present price" in {
+    val planned = DistCollection.ofColumns(
+      Vector(
+        WideInput.nullableDecimals(
+          "price",
+          4,
+          2,
+          Array(150L, 50L, 150L, 0L),
+          Array(true, true, true, false),
+        ),
+        WideInput.ints("qty", Array(1, 2, 3, 4)),
+      ),
+      2,
+    )
+    val grouped = planned.groupColumns(Vector(0), Vector(Measure.Sum(1)))
+    collect(grouped).map(_.cells).sortBy {
+      case Vector(Cell.Decimal(_, _, value), _, _) => value
+      case other => throw new IllegalArgumentException(s"grouped row $other")
+    } shouldBe List(
+      Vector(Cell.Decimal(4, 2, 50L), Cell.Int64(1L), Cell.Int64(2L)),
+      Vector(Cell.Decimal(4, 2, 150L), Cell.Int64(2L), Cell.Int64(4L)),
     )
   }
 

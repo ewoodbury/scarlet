@@ -975,15 +975,15 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     thrown.getMessage should include("distinct of Bool is not supported")
   }
 
-  "a decimal distinct" should "name the kind" in {
+  "a decimal distinct" should "count each present value" in {
     val table = DistCollection.ofColumns(
       Vector(WideInput.decimals("d", 4, 0, Array(1L, 2L))),
       2,
     )
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run("select count(distinct d) from t", Map("t" -> table))
-    }
-    thrown.getMessage should include("distinct of Decimal")
+    Sql.run("select count(distinct d) from t", Map("t" -> table)) match
+      case SqlResult.Rows(rows) =>
+        rows.collect().map(_.cells) shouldBe List(Vector(Cell.Int64(2L)))
+      case SqlResult.Value(_, _) => fail("expected rows")
   }
 
   "between" should "name the node" in {

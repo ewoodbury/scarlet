@@ -151,6 +151,27 @@ object DecimalRules:
     val scale = math.max(leftScale, rightScale)
     java.lang.Long.compare(align(left, scale - leftScale), align(right, scale - rightScale))
 
+  /**
+   * Trailing zeros are dropped. Zero is `(0, 0)`. Two values that [[compare]] equal share this
+   * pair, so a hash or a group key can use it as the identity.
+   */
+  def canonical(unscaled: Long, scale: Int): (Long, Int) =
+    require(scale >= 0 && scale <= MaxPrecision, s"decimal power $scale")
+    if unscaled == 0L then (0L, 0)
+    else strip(unscaled, scale)
+
+  /** `31 * Long.hashCode(unscaled) + scale` after [[canonical]]. */
+  def hash(unscaled: Long, scale: Int): Int =
+    val (value, remaining) = canonical(unscaled, scale)
+    31 * java.lang.Long.hashCode(value) + remaining
+
+  /**
+   * A map or set key with fixed precision, so only the canonical unscaled value and scale matter.
+   */
+  def keyCell(unscaled: Long, scale: Int): Cell =
+    val (value, remaining) = canonical(unscaled, scale)
+    Cell.Decimal(MaxPrecision, remaining, value)
+
   /** `value` as an unscaled decimal. The integer gains `scale` zeros. */
   def fromLong(value: Long, precision: Int, scale: Int): Long =
     check(precision, scale)
@@ -197,6 +218,15 @@ object DecimalRules:
   private def scaleOf(kind: ColumnKind): Int = kind match
     case ColumnKind.Decimal(_, scale) => scale
     case other => throw new IllegalArgumentException(s"decimal result $other")
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def strip(unscaled: Long, scale: Int): (Long, Int) =
+    var value = unscaled
+    var remaining = scale
+    while remaining > 0 && value % 10L == 0L do
+      value = value / 10L
+      remaining -= 1
+    (value, remaining)
 
   private def align(unscaled: Long, gap: Int): Long =
     if (gap == 0) then unscaled
