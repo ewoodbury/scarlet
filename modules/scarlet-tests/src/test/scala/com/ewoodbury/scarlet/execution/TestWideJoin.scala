@@ -158,6 +158,52 @@ class TestWideJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     cells(both(left.broadcastLeftJoinColumns(right, 0, 0))) shouldBe cellsOf(expected)
   }
 
+  it should "keep duplicate payload names under a closed-set miss filter" in {
+    val left = side(WideInput.ints("k", Array(1, 2)), WideInput.doubles("x", Array(1.5, 3.5)))
+    val right = DistCollection.ofColumns(
+      Vector(WideInput.ints("k", Array(1, 1)), WideInput.doubles("x", Array(2.5, 4.5))),
+      2,
+    )
+    val planned =
+      left.joinColumns(right, 0, 0).filterColumn(1, ColumnCompare(CompareOp.Gt, ColumnLiteral.Int32(1)))
+    ColumnarPlanner.lower(planned.plan).shouldBeEmpty
+    both(planned) shouldBe List.empty[WideRow]
+  }
+
+  it should "keep duplicate payload names under a project and a limit" in {
+    val joined = overlapping.hashJoinColumns(overlapRight, 0, 0)
+    val projected = joined.projectColumns(Vector((0, "k"), (1, "left_v"), (2, "right_v")))
+    val limited = joined.limitColumns(1)
+    ColumnarPlanner.lower(projected.plan).map(_.shape) shouldBe Some(
+      "WideProject(WideHashJoin(Scan,Scan))",
+    )
+    ColumnarPlanner.lower(limited.plan).map(_.shape) shouldBe Some(
+      "WideLimit(WideHashJoin(Scan,Scan))",
+    )
+    cells(both(projected)) shouldBe cellsOf(
+      List(
+        Vector(Cell.Int32(1), Cell.Int32(10), Cell.Int32(7)),
+        Vector(Cell.Int32(1), Cell.Int32(10), Cell.Int32(8)),
+      ),
+    )
+    both(limited).size shouldBe 1
+  }
+
+  it should "pack a three-key sort of a duplicate-name join for a parent filter" in {
+    val joined = overlapping.hashJoinColumns(overlapRight, 0, 0)
+    val sorted = DistCollection(Plan.WideSortOp(joined.plan, Vector((0, false), (1, false), (2, false))))
+    val planned = sorted.filterColumn(0, ColumnCompare(CompareOp.Gt, ColumnLiteral.Int32(0)))
+    ColumnarPlanner.lower(sorted.plan).shouldBeEmpty
+    val rows = both(planned)
+    rows.map(_.fields).distinct shouldBe List(overlapFields)
+    cells(rows) shouldBe cellsOf(
+      List(
+        Vector(Cell.Int32(1), Cell.Int32(10), Cell.Int32(7)),
+        Vector(Cell.Int32(1), Cell.Int32(10), Cell.Int32(8)),
+      ),
+    )
+  }
+
   it should "refuse a string key" in {
     val left = side(WideInput.strings("k", Array("a")), WideInput.ints("q", Array(1)))
     val right = side(WideInput.strings("k", Array("a")), WideInput.ints("q", Array(2)))
@@ -173,6 +219,21 @@ class TestWideJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     ColumnarPlanner.lower(joined.plan).shouldBeEmpty
     an[IllegalArgumentException] should be thrownBy joined.collect()
   }
+
+  private val overlapFields = Vector(
+    ColumnField("k", ColumnKind.Int32),
+    ColumnField("v", ColumnKind.Int32),
+    ColumnField("v", ColumnKind.Int32),
+  )
+
+  private def overlapping: DistCollection[WideRow] =
+    side(WideInput.ints("k", Array(1, 2)), WideInput.ints("v", Array(10, 20)))
+
+  private def overlapRight: DistCollection[WideRow] =
+    DistCollection.ofColumns(
+      Vector(WideInput.ints("k", Array(1, 1)), WideInput.ints("v", Array(7, 8))),
+      2,
+    )
 
   private def side(key: WideInput, payload: WideInput): DistCollection[WideRow] =
     DistCollection.ofColumns(Vector(key, payload), 2)

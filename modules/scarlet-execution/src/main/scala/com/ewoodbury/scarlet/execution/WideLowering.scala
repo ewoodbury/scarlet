@@ -291,10 +291,10 @@ private[execution] object WideLowering:
       partitions: Seq[com.ewoodbury.scarlet.core.Partition[_]],
   ): Option[Vector[ColumnField]] =
     val tables = partitions.map(_.data).collect { case columns: WideColumns => columns }
-    if (tables.size != partitions.size || tables.isEmpty) then None
-    else
-      val fields = tables.head.fields
-      if (tables.forall(table => same(table.fields, fields))) then Some(fields) else None
+    if tables.size == partitions.size && tables.nonEmpty then
+      val fields = tables.headOption.map(_.fields).getOrElse(Vector.empty[ColumnField])
+      if tables.forall(table => same(table.fields, fields)) then Some(fields) else None
+    else WidePack.fieldsFromParts(partitions)
 
   private def same(left: Vector[ColumnField], right: Vector[ColumnField]): Boolean =
     left.size == right.size && left.zip(right).forall { (a, b) =>
