@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.columnar
 
-import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
+import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, ScarletConf}
 
 /**
  * Inner join of wide batches on one int or long key.
@@ -37,6 +37,7 @@ object WideJoin:
       leftKey: Int,
       rightKey: Int,
       partitions: Int,
+      conf: ScarletConf,
       eval: BucketEval = sequential,
   ): (Vector[ColumnField], Vector[ColumnBatch]) =
     val kind = keyKind(leftFields, rightFields, leftKey, rightKey)
@@ -44,8 +45,8 @@ object WideJoin:
       case ColumnKind.Int64 => true
       case _ => false
     val width = math.max(partitions, 1)
-    val leftParts = WideExchange.hold(split(left, leftKey, kind, width), longKey)
-    val rightParts = WideExchange.hold(split(right, rightKey, kind, width), longKey)
+    val leftParts = WideExchange.hold(split(left, leftKey, kind, width), longKey, conf)
+    val rightParts = WideExchange.hold(split(right, rightKey, kind, width), longKey, conf)
     val fields = outputFields(leftFields, rightFields, rightKey)
     val batches = eval(
       (0 until width).toVector,
@@ -92,6 +93,7 @@ object WideJoin:
       leftKey: Int,
       rightKey: Int,
       partitions: Int,
+      conf: ScarletConf,
       eval: BucketEval = sequential,
   ): (Vector[ColumnField], Vector[ColumnBatch]) =
     val kind = keyKind(leftFields, rightFields, leftKey, rightKey)
@@ -100,8 +102,8 @@ object WideJoin:
       case _ => false
     val width = math.max(partitions, 1)
     val prototype = concat(right, rightFields, Vector.empty, -1)
-    val leftParts = WideExchange.hold(split(left, leftKey, kind, width), longKey)
-    val rightParts = WideExchange.hold(split(right, rightKey, kind, width), longKey)
+    val leftParts = WideExchange.hold(split(left, leftKey, kind, width), longKey, conf)
+    val rightParts = WideExchange.hold(split(right, rightKey, kind, width), longKey, conf)
     val fields = outputFields(leftFields, rightFields, rightKey)
     val batches = eval(
       (0 until width).toVector,

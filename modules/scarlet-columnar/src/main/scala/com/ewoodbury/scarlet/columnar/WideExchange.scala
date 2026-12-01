@@ -76,8 +76,8 @@ private[scarlet] object WideExchange:
   private[scarlet] def hold(
       parts: Array[Seq[ColumnBatch]],
       longKey: Boolean,
+      conf: ScarletConf,
   ): Array[Seq[ColumnBatch]] =
-    val conf = ScarletConf.get
     if (!conf.spillEnabled) then parts
     else parts.map(batches => holdOne(batches, longKey, conf))
 

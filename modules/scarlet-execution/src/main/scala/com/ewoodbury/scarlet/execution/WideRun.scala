@@ -125,6 +125,7 @@ private[execution] object WideRun:
           leftKey,
           rightKey,
           width,
+          query.conf,
           buckets(query),
         )
       batches.map(batch => Table(fields, batch))
@@ -161,6 +162,7 @@ private[execution] object WideRun:
           leftKey,
           rightKey,
           width,
+          query.conf,
           buckets(query),
         )
       batches.map(batch => Table(fields, batch))
