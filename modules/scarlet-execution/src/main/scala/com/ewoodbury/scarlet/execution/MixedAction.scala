@@ -42,6 +42,7 @@ private[execution] object MixedAction:
       freeze(
         ColumnarPlanner
           .tryRun(join, query)
+          .orElse(WideMissKernels.partitions(join, query))
           .getOrElse(
             WideJoinStages.joinAfterMiss(join, join, query)(runRow(join, query)),
           ),
@@ -50,6 +51,7 @@ private[execution] object MixedAction:
       freeze(
         ColumnarPlanner
           .tryRun(join, query)
+          .orElse(WideMissKernels.partitions(join, query))
           .getOrElse(
             WideJoinStages.leftJoinAfterMiss(join, join, query)(runRow(join, query)),
           ),
@@ -58,6 +60,7 @@ private[execution] object MixedAction:
       freeze(
         ColumnarPlanner
           .tryRun(group, query)
+          .orElse(WideMissKernels.partitions(group, query))
           .getOrElse(
             WideGroupStages.groupAfterMiss(group, group, query)(runRow(group, query)),
           ),
@@ -66,6 +69,7 @@ private[execution] object MixedAction:
       freeze(
         ColumnarPlanner
           .tryRun(sort, query)
+          .orElse(WideMissKernels.partitions(sort, query))
           .getOrElse(
             WideOrderStages.sortAfterMiss(sort, sort, query)(runRow(sort, query)),
           ),
@@ -74,6 +78,7 @@ private[execution] object MixedAction:
       freeze(
         ColumnarPlanner
           .tryRun(limit, query)
+          .orElse(WideMissKernels.partitions(limit, query))
           .getOrElse(
             WideOrderStages.limitAfterMiss(limit, limit, query)(runRow(limit, query)),
           ),
@@ -105,13 +110,15 @@ private[execution] object MixedAction:
       rows: => Seq[Partition[WideRow]],
       query: QueryContext,
   ): Seq[Partition[A]] =
-    if (PlanWide.isWide(source)) then
-      freeze(
-        ColumnarPlanner
-          .tryRun(plan, query)
-          .getOrElse(rows.asInstanceOf[Seq[Partition[A]]]),
-      )
-    else freeze(MixedJoin.partitions(plan, query).getOrElse(runRow(plan, query)))
+    freeze(
+      ColumnarPlanner
+        .tryRun(plan, query)
+        .orElse(WideMissKernels.partitions(plan, query))
+        .getOrElse {
+          if (PlanWide.isWide(source)) then rows.asInstanceOf[Seq[Partition[A]]]
+          else MixedJoin.partitions(plan, query).getOrElse(runRow(plan, query))
+        },
+    )
 
   /**
    * Child partitions under one `mapPartitions`. A nested tail is split again. A source is not

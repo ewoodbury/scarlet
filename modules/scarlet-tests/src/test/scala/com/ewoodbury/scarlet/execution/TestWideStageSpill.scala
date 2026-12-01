@@ -11,13 +11,18 @@ import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, SpillStore}
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Option B wide group and wide sort spill. The miss path (columnar execution off) goes through
- * the stage DAG. Spill off, or a budget the input fits in, writes nothing. Over a tiny budget,
- * with spill on, the group bucket or the sort runs are written through [[SpillStore]], the
- * checksum matches the independent oracles, and job cleanup leaves no files. File and byte counts
+ * Wide group and wide sort spill on the [[WideRun]] path. The miss path (columnar execution off)
+ * encodes the child once and finishes on the same kernels as the hit path. Spill off, or a budget
+ * the input fits in, writes nothing. Over a tiny budget, with spill on, the group bucket or the
+ * sort runs are written through [[SpillStore]], the checksum matches the independent oracles as a
+ * bag for groups and in order for sorts, and job cleanup leaves no files. File and byte counts
  * come from [[ColumnMetrics]] on a [[CountingSink]].
  */
-class TestWideStageSpill extends AnyFlatSpec with Matchers with WideStageSupport with BeforeAndAfterEach:
+class TestWideStageSpill
+    extends AnyFlatSpec
+    with Matchers
+    with WideStageSupport
+    with BeforeAndAfterEach:
 
   private val originalConf = ScarletConf.get
   private val repeatedRows: Int = 100000
@@ -37,7 +42,7 @@ class TestWideStageSpill extends AnyFlatSpec with Matchers with WideStageSupport
   "a wide group with spill off" should "match the oracle and write no files" in {
     withConf(enabled = false, budget = 1L) { dir =>
       val planned = numbers.groupColumns(0, 1)
-      checksum(planned, WideGroupRows.partitions(groupOp(planned)), ordered = true)
+      checksum(planned, WideGroupRows.partitions(groupOp(planned)), ordered = false)
       ColumnMetrics.spillFileCount shouldBe 0L
       listed(dir).isEmpty shouldBe true
       storedCount shouldBe 0
@@ -47,7 +52,7 @@ class TestWideStageSpill extends AnyFlatSpec with Matchers with WideStageSupport
   "a wide group over a tiny budget" should "spill, match the oracle, and release files" in {
     withConf(enabled = true, budget = 64L) { dir =>
       val planned = numbers.groupColumns(0, 1)
-      checksum(planned, WideGroupRows.partitions(groupOp(planned)), ordered = true)
+      checksum(planned, WideGroupRows.partitions(groupOp(planned)), ordered = false)
       ColumnMetrics.spillFileCount should be > 0L
       listed(dir).isEmpty shouldBe true
       storedCount shouldBe 0
@@ -67,7 +72,7 @@ class TestWideStageSpill extends AnyFlatSpec with Matchers with WideStageSupport
   "a global wide group over a tiny budget" should "spill and emit one row" in {
     withConf(enabled = true, budget = 64L) { dir =>
       val planned = numbers.groupColumns(Vector.empty, Vector(Measure.Sum(1)))
-      checksum(planned, WideGroupRows.partitions(groupOp(planned)), ordered = true)
+      checksum(planned, WideGroupRows.partitions(groupOp(planned)), ordered = false)
       ColumnMetrics.spillFileCount should be > 0L
       listed(dir).isEmpty shouldBe true
     }
@@ -107,7 +112,7 @@ class TestWideStageSpill extends AnyFlatSpec with Matchers with WideStageSupport
     "match the oracle with a 1024-row batch" in {
       withConf(enabled = true, budget = 64L * 1024L, batchSize = 1024) { dir =>
         val planned = repeated(repeatedRows).groupColumns(0, 1)
-        checksum(planned, WideGroupRows.partitions(groupOp(planned)), ordered = true)
+        checksum(planned, WideGroupRows.partitions(groupOp(planned)), ordered = false)
         ColumnMetrics.spillFileCount should be > 0L
         ColumnMetrics.spillByteCount should be > 0L
         listed(dir).isEmpty shouldBe true
@@ -119,7 +124,7 @@ class TestWideStageSpill extends AnyFlatSpec with Matchers with WideStageSupport
     "match the oracle" in {
       withConf(enabled = true, budget = 64L * 1024L, batchSize = 1024) { dir =>
         val planned = repeatedWithNulls(repeatedRows).groupColumns(0, 1)
-        checksum(planned, WideGroupRows.partitions(groupOp(planned)), ordered = true)
+        checksum(planned, WideGroupRows.partitions(groupOp(planned)), ordered = false)
         ColumnMetrics.spillFileCount should be > 0L
         listed(dir).isEmpty shouldBe true
       }
@@ -128,7 +133,7 @@ class TestWideStageSpill extends AnyFlatSpec with Matchers with WideStageSupport
   "a wide group of one hot key over budget" should "stream-fold and match the oracle" in {
     withConf(enabled = true, budget = 64L) { dir =>
       val planned = hot(20000).groupColumns(0, 1)
-      checksum(planned, WideGroupRows.partitions(groupOp(planned)), ordered = true)
+      checksum(planned, WideGroupRows.partitions(groupOp(planned)), ordered = false)
       ColumnMetrics.spillFileCount should be > 0L
       listed(dir).isEmpty shouldBe true
     }
@@ -159,7 +164,9 @@ class TestWideStageSpill extends AnyFlatSpec with Matchers with WideStageSupport
             next.flatMap(cause => loop(cause, seen + other))
     loop(thrown, Set.empty)
 
-  private def withConf(enabled: Boolean, budget: Long, batchSize: Int = 1024)(body: Path => Unit): Unit =
+  private def withConf(enabled: Boolean, budget: Long, batchSize: Int = 1024)(
+      body: Path => Unit,
+  ): Unit =
     val dir = Files.createTempDirectory("scarlet-wide-stage-spill")
     ScarletConf.set(
       originalConf.copy(
@@ -189,7 +196,11 @@ class TestWideStageSpill extends AnyFlatSpec with Matchers with WideStageSupport
   private def numbers: DistCollection[WideRow] =
     DistCollection.ofColumns(
       Vector(
-        WideInput.nullableInts("k", Array(1, 1, 0, 2, 2, 3, -1, 2), Array(true, true, false, true, true, true, true, true)),
+        WideInput.nullableInts(
+          "k",
+          Array(1, 1, 0, 2, 2, 3, -1, 2),
+          Array(true, true, false, true, true, true, true, true),
+        ),
         WideInput.ints("q", Array(10, 0, 7, 4, 8, 1, 9, 5)),
       ),
       4,

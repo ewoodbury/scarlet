@@ -84,12 +84,15 @@ are not inspected into `Expr`.
 
 ## Staging
 
-**Option B is miss-only.** `ColumnarPlanner.tryRun` still runs default wide hits through
-`WideRun`. Default wide group and sort remain single-partition and unspilled. Every wide
-operator still gathers its output to one partition. Column-batch exchange and stage spill
-apply when `tryRun` misses (or `columnarExecution` is off). `spillEnabled` stays false by
-default. A green `make test-spill` is not default-path proof. Gathered wide group and
-hash-join stages now advertise `PartitioningInfo.unknown(1)` rather than `Hash(n)`; the
+**Option B is a miss-only fallback.** `ColumnarPlanner.tryRun` still runs default wide
+hits through `WideRun`. When `tryRun` misses (or `columnarExecution` is off), the miss
+path encodes the row child once and finishes on those same `WideRun` kernels, so a
+keyed hash join or group still emits one partition per shuffle bucket. Option B
+stages apply only when that path cannot build a physical tree. When `spillEnabled` is
+on and a group bucket or a sort estimate is over budget, `WideRun` calls
+`WideGroupSpill` / `WideOrderSpill`. `spillEnabled` stays false by default. A green
+`make test-spill` is not default-path proof. Gathered Option B group and hash-join
+stages still advertise `PartitioningInfo.unknown(1)` rather than `Hash(n)`; the
 shuffle input width stays on `ShuffleInput`.
 
 The first executable step toward this layout is Option B: put today's wide join, group,

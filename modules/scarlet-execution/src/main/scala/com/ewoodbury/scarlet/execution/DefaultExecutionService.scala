@@ -116,11 +116,14 @@ class DefaultExecutionService extends ExecutionService {
       filter: Plan.WideFilterOp,
       query: QueryContext,
   ): Seq[Partition[A]] =
-    ColumnarPlanner.tryRun(plan, query).getOrElse {
-      if (PlanWide.isWide(filter.source)) then
-        WideStepStages.filterAfterMiss(plan, filter, query)(runRow(plan, query))
-      else MixedJoin.partitions(plan, query).getOrElse(runRow(plan, query))
-    }
+    ColumnarPlanner
+      .tryRun(plan, query)
+      .orElse(WideMissKernels.partitions(plan, query))
+      .getOrElse {
+        if (PlanWide.isWide(filter.source)) then
+          WideStepStages.filterAfterMiss(plan, filter, query)(runRow(plan, query))
+        else MixedJoin.partitions(plan, query).getOrElse(runRow(plan, query))
+      }
 
   /** Columnar compute when it lowers. Otherwise the Option B miss path above a wide child. */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
@@ -129,11 +132,14 @@ class DefaultExecutionService extends ExecutionService {
       compute: Plan.WideComputeOp,
       query: QueryContext,
   ): Seq[Partition[A]] =
-    ColumnarPlanner.tryRun(plan, query).getOrElse {
-      if (PlanWide.isWide(compute.source)) then
-        WideStepStages.computeAfterMiss(plan, compute, query)(runRow(plan, query))
-      else MixedJoin.partitions(plan, query).getOrElse(runRow(plan, query))
-    }
+    ColumnarPlanner
+      .tryRun(plan, query)
+      .orElse(WideMissKernels.partitions(plan, query))
+      .getOrElse {
+        if (PlanWide.isWide(compute.source)) then
+          WideStepStages.computeAfterMiss(plan, compute, query)(runRow(plan, query))
+        else MixedJoin.partitions(plan, query).getOrElse(runRow(plan, query))
+      }
 
   /**
    * Columnar wide join when it lowers. Otherwise the Option B hash-shuffle stage. `Plan` is
@@ -146,9 +152,10 @@ class DefaultExecutionService extends ExecutionService {
       join: Plan.WideJoinOp,
       query: QueryContext,
   ): Seq[Partition[A]] =
-    ColumnarPlanner.tryRun(plan, query).getOrElse {
-      WideJoinStages.joinAfterMiss(plan, join, query)(runRow(plan, query))
-    }
+    ColumnarPlanner
+      .tryRun(plan, query)
+      .orElse(WideMissKernels.partitions(plan, query))
+      .getOrElse(WideJoinStages.joinAfterMiss(plan, join, query)(runRow(plan, query)))
 
   /** Columnar left outer join when it lowers. Otherwise the Option B hash-shuffle stage. */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
@@ -157,9 +164,10 @@ class DefaultExecutionService extends ExecutionService {
       join: Plan.WideLeftJoinOp,
       query: QueryContext,
   ): Seq[Partition[A]] =
-    ColumnarPlanner.tryRun(plan, query).getOrElse {
-      WideJoinStages.leftJoinAfterMiss(plan, join, query)(runRow(plan, query))
-    }
+    ColumnarPlanner
+      .tryRun(plan, query)
+      .orElse(WideMissKernels.partitions(plan, query))
+      .getOrElse(WideJoinStages.leftJoinAfterMiss(plan, join, query)(runRow(plan, query)))
 
   /**
    * Columnar wide group when it lowers. Otherwise the Option B hash-shuffle stage. `Plan` is
@@ -172,9 +180,10 @@ class DefaultExecutionService extends ExecutionService {
       group: Plan.WideGroupOp,
       query: QueryContext,
   ): Seq[Partition[A]] =
-    ColumnarPlanner.tryRun(plan, query).getOrElse {
-      WideGroupStages.groupAfterMiss(plan, group, query)(runRow(plan, query))
-    }
+    ColumnarPlanner
+      .tryRun(plan, query)
+      .orElse(WideMissKernels.partitions(plan, query))
+      .getOrElse(WideGroupStages.groupAfterMiss(plan, group, query)(runRow(plan, query)))
 
   /** Columnar wide sort when it lowers. Otherwise the Option B gather stage. */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
@@ -183,9 +192,10 @@ class DefaultExecutionService extends ExecutionService {
       sort: Plan.WideSortOp,
       query: QueryContext,
   ): Seq[Partition[A]] =
-    ColumnarPlanner.tryRun(plan, query).getOrElse {
-      WideOrderStages.sortAfterMiss(plan, sort, query)(runRow(plan, query))
-    }
+    ColumnarPlanner
+      .tryRun(plan, query)
+      .orElse(WideMissKernels.partitions(plan, query))
+      .getOrElse(WideOrderStages.sortAfterMiss(plan, sort, query)(runRow(plan, query)))
 
   /** Columnar wide limit when it lowers. Otherwise the Option B gather stage. */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
@@ -194,9 +204,10 @@ class DefaultExecutionService extends ExecutionService {
       limit: Plan.WideLimitOp,
       query: QueryContext,
   ): Seq[Partition[A]] =
-    ColumnarPlanner.tryRun(plan, query).getOrElse {
-      WideOrderStages.limitAfterMiss(plan, limit, query)(runRow(plan, query))
-    }
+    ColumnarPlanner
+      .tryRun(plan, query)
+      .orElse(WideMissKernels.partitions(plan, query))
+      .getOrElse(WideOrderStages.limitAfterMiss(plan, limit, query)(runRow(plan, query)))
 
   /**
    * Columnar project when it lowers. Above a join, group, sort, or limit, the Option B miss path
@@ -208,11 +219,14 @@ class DefaultExecutionService extends ExecutionService {
       project: Plan.WideProjectOp,
       query: QueryContext,
   ): Seq[Partition[A]] =
-    ColumnarPlanner.tryRun(plan, query).getOrElse {
-      if (PlanWide.isWide(project.source)) then
-        WideStepStages.projectAfterMiss(plan, project, query)(runRow(plan, query))
-      else runRow(plan, query)
-    }
+    ColumnarPlanner
+      .tryRun(plan, query)
+      .orElse(WideMissKernels.partitions(plan, query))
+      .getOrElse {
+        if (PlanWide.isWide(project.source)) then
+          WideStepStages.projectAfterMiss(plan, project, query)(runRow(plan, query))
+        else runRow(plan, query)
+      }
 
   def count[A](plan: Plan[A]): Long =
     runPublic(query => count(plan, query))

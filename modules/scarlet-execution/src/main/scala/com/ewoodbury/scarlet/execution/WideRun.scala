@@ -175,8 +175,12 @@ private[execution] object WideRun:
   ): Seq[Table] =
     val tables = run(child, query)
     val fields = schema(tables, child, "wide group")
+    val measures =
+      WideRunSpill.classicMeasures(fields, measure, distinct, textMin, sum2)
     partitionedGroup(tables, fields, Some(key), query) { batches =>
-      WideGroup.aggregate(batches, fields, key, measure, key2, distinct, textMin, sum2)
+      WideRunSpill.group(batches, fields, Vector(key) ++ key2.toVector, measures, query) {
+        WideGroup.aggregate(batches, fields, key, measure, key2, distinct, textMin, sum2)
+      }
     }
 
   private def groupList(
@@ -188,14 +192,16 @@ private[execution] object WideRun:
     val tables = run(child, query)
     val fields = schema(tables, child, "wide group")
     partitionedGroup(tables, fields, keys.headOption, query) { batches =>
-      WideGroupList.aggregate(batches, fields, keys, measures)
+      WideRunSpill.group(batches, fields, keys, measures, query) {
+        WideGroupList.aggregate(batches, fields, keys, measures)
+      }
     }
 
   /**
    * Hash-partitions input on `key` and folds each bucket in parallel. A global group (no key)
    * stays one partition. Empty input still emits `width` empty buckets so the partition count is
-   * stable. When spill is on and a bucket is over budget, that bucket still uses the in-memory
-   * kernel: [[WideGroupSpill.fold]] is built on Option B numbered rows, not column batches.
+   * stable. When spill is on and a bucket is over budget, that bucket decodes to numbered rows and
+   * uses [[WideGroupSpill.fold]], then encodes the result back to a column batch.
    */
   private def partitionedGroup(
       tables: Seq[Table],
@@ -249,7 +255,17 @@ private[execution] object WideRun:
     val fields = schema(tables, child, "wide sort")
     Table(
       fields,
-      WideOrder.sort(tables.map(_.batch), ordinal, descending, second, secondDescending),
+      WideRunSpill.sort(
+        tables.map(table => (table.fields, table.batch)),
+        fields,
+        ordinal,
+        descending,
+        second,
+        secondDescending,
+        query,
+      ) {
+        WideOrder.sort(tables.map(_.batch), ordinal, descending, second, secondDescending)
+      },
     )
 
   private def limited(child: PhysicalOp, count: Int, skip: Int, query: QueryContext): Table =
