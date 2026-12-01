@@ -270,8 +270,9 @@ private[execution] object WideLowering:
   ): Boolean =
     columnKind(left, leftKey).exists { kind =>
       columnKind(right, rightKey).exists { other =>
-        sameKind(kind, other) && (sameKind(kind, com.ewoodbury.scarlet.core.ColumnKind.Int32) ||
-          sameKind(kind, com.ewoodbury.scarlet.core.ColumnKind.Int64))
+        joinKey(kind) && joinKey(other) && (sameKind(kind, other) || (decimal(kind) && decimal(
+          other,
+        )))
       }
     }
 
@@ -300,6 +301,17 @@ private[execution] object WideLowering:
     left.size == right.size && left.zip(right).forall { (a, b) =>
       a.name.equals(b.name) && sameKind(a.kind, b.kind)
     }
+
+  private def joinKey(kind: com.ewoodbury.scarlet.core.ColumnKind): Boolean = kind match
+    case com.ewoodbury.scarlet.core.ColumnKind.Int32 |
+        com.ewoodbury.scarlet.core.ColumnKind.Int64 |
+        com.ewoodbury.scarlet.core.ColumnKind.Decimal(_, _) =>
+      true
+    case _ => false
+
+  private def decimal(kind: com.ewoodbury.scarlet.core.ColumnKind): Boolean = kind match
+    case com.ewoodbury.scarlet.core.ColumnKind.Decimal(_, _) => true
+    case _ => false
 
   private def sameKind(
       left: com.ewoodbury.scarlet.core.ColumnKind,

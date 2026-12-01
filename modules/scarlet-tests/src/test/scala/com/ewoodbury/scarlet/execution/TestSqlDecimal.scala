@@ -268,6 +268,40 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     )
   }
 
+  "a decimal join key" should "keep matching prices on both paths" in {
+    val tables = Map(
+      "offer" -> DistCollection.ofColumns(
+        Vector(
+          WideInput.ints("part", Array(1, 2, 3)),
+          WideInput.decimals("cost", 4, 2, Array(150L, 50L, 80L)),
+        ),
+        2,
+      ),
+      "supply" -> DistCollection.ofColumns(
+        Vector(
+          WideInput.decimals("cost", 4, 2, Array(50L, 150L)),
+          WideInput.ints("qty", Array(8, 9)),
+        ),
+        2,
+      ),
+    )
+    val sql =
+      """select offer.part, offer.cost, supply.qty
+        |from offer join supply on offer.cost = supply.cost""".stripMargin
+    val (columnar, plain, shape) = both(sql, tables)
+    shape should not be "none"
+    def ordered(rows: List[WideRow]): List[Vector[Cell]] =
+      rows.map(_.cells).sortBy {
+        case Vector(Cell.Int32(part), _, _) => part
+        case other => throw new IllegalArgumentException(s"joined row $other")
+      }
+    ordered(columnar) shouldBe ordered(plain)
+    ordered(columnar) shouldBe List(
+      Vector(Cell.Int32(1), Cell.Decimal(4, 2, 150L), Cell.Int32(9)),
+      Vector(Cell.Int32(2), Cell.Decimal(4, 2, 50L), Cell.Int32(8)),
+    )
+  }
+
   "a decimal average" should "divide the float sum by the present count" in {
     val sql = "select avg(price) as average from t"
     val (columnar, plain, shape) = both(sql, nullablePrices())

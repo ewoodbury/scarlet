@@ -295,6 +295,81 @@ class TestDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     )
   }
 
+  "a decimal join key" should "match equal unscaled values and skip a null key" in {
+    val left = DistCollection.ofColumns(
+      Vector(
+        WideInput.nullableDecimals(
+          "price",
+          4,
+          2,
+          Array(150L, 50L, 0L, 150L),
+          Array(true, true, false, true),
+        ),
+        WideInput.ints("id", Array(1, 2, 3, 4)),
+      ),
+      2,
+    )
+    val right = DistCollection.ofColumns(
+      Vector(
+        WideInput.decimals("price", 4, 2, Array(50L, 150L)),
+        WideInput.ints("qty", Array(8, 9)),
+      ),
+      2,
+    )
+    collect(left.hashJoinColumns(right, 0, 0)).map(_.cells).sortBy {
+      case Vector(_, Cell.Int32(id), _) => id
+      case other => throw new IllegalArgumentException(s"joined row $other")
+    } shouldBe List(
+      Vector(Cell.Decimal(4, 2, 150L), Cell.Int32(1), Cell.Int32(9)),
+      Vector(Cell.Decimal(4, 2, 50L), Cell.Int32(2), Cell.Int32(8)),
+      Vector(Cell.Decimal(4, 2, 150L), Cell.Int32(4), Cell.Int32(9)),
+    )
+  }
+
+  it should "match equal values at different scales" in {
+    val left = DistCollection.ofColumns(
+      Vector(
+        WideInput.decimals("price", 4, 2, Array(120L)),
+        WideInput.ints("id", Array(1)),
+      ),
+      1,
+    )
+    val right = DistCollection.ofColumns(
+      Vector(
+        WideInput.decimals("price", 3, 1, Array(12L)),
+        WideInput.ints("qty", Array(7)),
+      ),
+      1,
+    )
+    collect(left.hashJoinColumns(right, 0, 0)).map(_.cells) shouldBe List(
+      Vector(Cell.Decimal(4, 2, 120L), Cell.Int32(1), Cell.Int32(7)),
+    )
+  }
+
+  it should "keep a present left key with no partner on a left outer join" in {
+    val left = DistCollection.ofColumns(
+      Vector(
+        WideInput.decimals("price", 4, 2, Array(150L, 50L)),
+        WideInput.ints("id", Array(1, 2)),
+      ),
+      2,
+    )
+    val right = DistCollection.ofColumns(
+      Vector(
+        WideInput.decimals("price", 4, 2, Array(50L)),
+        WideInput.ints("qty", Array(8)),
+      ),
+      1,
+    )
+    collect(left.leftJoinColumns(right, 0, 0)).map(_.cells).sortBy {
+      case Vector(_, Cell.Int32(id), _) => id
+      case other => throw new IllegalArgumentException(s"joined row $other")
+    } shouldBe List(
+      Vector(Cell.Decimal(4, 2, 150L), Cell.Int32(1), Cell.Null),
+      Vector(Cell.Decimal(4, 2, 50L), Cell.Int32(2), Cell.Int32(8)),
+    )
+  }
+
   "a decimal that does not fit" should "refuse a 19th digit and a result past 18" in {
     val stored = the[IllegalArgumentException] thrownBy {
       WideInput.decimals("a", 18, 0, Array(DecimalRules.pow10(18)))
