@@ -204,13 +204,19 @@ object ColumnMetrics:
     case sink: CountingSink => Some(sink)
     case _: MetricsSink => None
 
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
+  /**
+   * Prefer a job-bound sink when one is registered. When no job has bound a sink, skip the
+   * JobScope and map lookup so the compatibility path stays one process-slot read.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Null", "org.wartremover.warts.Equals"))
   private def active: MetricsSink =
-    JobScope.current match
-      case Some(id) =>
-        val bound = jobs.get(java.lang.Long.valueOf(id))
-        if bound eq null then current.get() else bound
-      case None => current.get()
+    if jobs.isEmpty then current.get()
+    else
+      JobScope.current match
+        case Some(id) =>
+          val bound = jobs.get(java.lang.Long.valueOf(id))
+          if bound eq null then current.get() else bound
+        case None => current.get()
 
   private[columnar] def batch(): Unit =
     active.batch()
