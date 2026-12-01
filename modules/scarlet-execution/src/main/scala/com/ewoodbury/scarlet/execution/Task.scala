@@ -26,16 +26,6 @@ object Task extends StrictLogging:
   /** Times [[SortMergeJoinTask.run]] has been entered since the last reset. */
   private[execution] def sortMergeJoinRunsForTest: Int = sortMergeJoinRuns.get
 
-  /** Creates a StageTask from a partition and stage. */
-  def createStageTask[A, B](partition: Partition[A], stage: Stage[A, B]): StageTask[A, B] =
-    StageTask(partition, stage)
-
-  /** Creates a shuffle hash join task. */
-  def createShuffleHashJoinTask[K, L, R](
-      leftData: Seq[(K, L)],
-      rightData: Seq[(K, R)],
-  ): ShuffleHashJoinTask[K, L, R] = ShuffleHashJoinTask(leftData, rightData)
-
   /** Creates a shuffle-hash left outer join task. */
   def createShuffleHashLeftOuterJoinTask[K, L, R](
       leftData: Seq[(K, L)],
@@ -53,19 +43,6 @@ object Task extends StrictLogging:
       leftData: Seq[(K, L)],
       rightData: Seq[(K, R)],
   ): ShuffleHashFullOuterJoinTask[K, L, R] = ShuffleHashFullOuterJoinTask(leftData, rightData)
-
-  /** Creates a broadcast hash join task. */
-  def createBroadcastHashJoinTask[K, L, R](
-      localData: Seq[(K, L)],
-      broadcastMap: Map[K, Seq[R]],
-      isRightLocal: Boolean = false,
-  ): BroadcastHashJoinTask[K, L, R] = BroadcastHashJoinTask(localData, broadcastMap, isRightLocal)
-
-  /** Creates a sort merge join task with proper ordering. */
-  def createSortMergeJoinTask[K: Ordering, L, R](
-      leftData: Seq[(K, L)],
-      rightData: Seq[(K, R)],
-  ): SortMergeJoinTask[K, L, R] = SortMergeJoinTask(leftData, rightData)
 
   /** Creates a per-partition cogroup task over two co-partitioned inputs. */
   def createCogroupTask[K, L, R](
