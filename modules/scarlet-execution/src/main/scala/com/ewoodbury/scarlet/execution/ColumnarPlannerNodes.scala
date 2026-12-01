@@ -351,9 +351,13 @@ private[execution] trait ColumnarPlannerNodes:
     case PhysicalOp.WideFilter(child, _, _) => infoOf(child)
     case PhysicalOp.WideProject(child, _) => infoOf(child)
     case PhysicalOp.WideCompute(child, _, _) => infoOf(child)
-    case _: PhysicalOp.WideHashJoin | _: PhysicalOp.WideBroadcastJoin |
-        _: PhysicalOp.WideHashLeftJoin | _: PhysicalOp.WideBroadcastLeftJoin |
-        _: PhysicalOp.WideGroup | _: PhysicalOp.WideGroupList =>
+    case join: PhysicalOp.WideHashJoin =>
+      hashColumns(join.leftKey)
+    case join: PhysicalOp.WideHashLeftJoin =>
+      hashColumns(join.leftKey)
+    case _: PhysicalOp.WideBroadcastJoin | _: PhysicalOp.WideBroadcastLeftJoin =>
+      narrow(Distribution.Unknown(1), layoutOf(PhysicalOp.Kind.Columns))
+    case _: PhysicalOp.WideGroup | _: PhysicalOp.WideGroupList =>
       hashed(PhysicalOp.Kind.Columns)
     case _: PhysicalOp.WideSort | _: PhysicalOp.WideLimit =>
       narrow(Distribution.Unknown(1), layoutOf(PhysicalOp.Kind.Columns))
@@ -383,6 +387,14 @@ private[execution] trait ColumnarPlannerNodes:
       Distribution.Hash(shuffleWidth, PartitioningInfo.RowKeyOrdinals),
       OrderingTag.Unsorted,
       layoutOf(kind),
+    )
+
+  /** Hash-partitioned wide join output, keyed by the surviving left key ordinal. */
+  private def hashColumns(key: Int): PartitioningInfo =
+    PartitioningInfo(
+      Distribution.Hash(shuffleWidth, Seq(key)),
+      OrderingTag.Unsorted,
+      layoutOf(PhysicalOp.Kind.Columns),
     )
 
   /** String plans name the dictionary layout. String pairs and string joins name their columns. */

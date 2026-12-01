@@ -313,6 +313,7 @@ private[execution] object WideJoinStages:
     if joinable(leftFields, rightFields, op.leftKey, op.rightKey) then
       val leftPacked = WidePack.columns(leftRows, leftFields)
       val rightPacked = WidePack.columns(rightRows, rightFields)
+      val width = math.max(query.conf.defaultShufflePartitions, 1)
       val (out, batch) =
         if op.outer && op.broadcast then
           WideJoin.broadcastLeft(
@@ -324,15 +325,16 @@ private[execution] object WideJoinStages:
             op.rightKey,
           )
         else if op.outer then
-          WideJoin.hashLeft(
+          val (fields, parts) = WideJoin.hashLeft(
             Seq(WideBatch.encode(leftPacked)),
             Seq(WideBatch.encode(rightPacked)),
             leftPacked.fields,
             rightPacked.fields,
             op.leftKey,
             op.rightKey,
-            math.max(query.conf.defaultShufflePartitions, 1),
+            width,
           )
+          (fields, WideJoin.combined(parts, fields))
         else if op.broadcast then
           WideJoin.broadcast(
             Seq(WideBatch.encode(leftPacked)),
@@ -343,15 +345,16 @@ private[execution] object WideJoinStages:
             op.rightKey,
           )
         else
-          WideJoin.hash(
+          val (fields, parts) = WideJoin.hash(
             Seq(WideBatch.encode(leftPacked)),
             Seq(WideBatch.encode(rightPacked)),
             leftPacked.fields,
             rightPacked.fields,
             op.leftKey,
             op.rightKey,
-            math.max(query.conf.defaultShufflePartitions, 1),
+            width,
           )
+          (fields, WideJoin.combined(parts, fields))
       val intended = outputFields(leftFields, rightFields, op.leftKey, op.rightKey)
       WidePack.columnsOf(WidePack.relabel(WideBatch.decode(batch, out), intended), intended)
     else

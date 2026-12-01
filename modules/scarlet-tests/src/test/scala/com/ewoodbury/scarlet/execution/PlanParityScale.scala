@@ -29,12 +29,54 @@ object PlanParityScale:
     )
     try
       val cases = List(
-        Case("group-1e5", group(100000), false, 1, PlanParityChecksums.ScaleGroup1e5, PlanParityChecksums.ScaleGroupShape),
-        Case("group-1e6", group(1000000), false, 1, PlanParityChecksums.ScaleGroup1e6, PlanParityChecksums.ScaleGroupShape),
-        Case("sort-1e5", sort(100000), true, 1, PlanParityChecksums.ScaleSort1e5, PlanParityChecksums.ScaleSortShape),
-        Case("sort-1e6", sort(1000000), true, 1, PlanParityChecksums.ScaleSort1e6, PlanParityChecksums.ScaleSortShape),
-        Case("join-1e5", join(100000), false, 1, PlanParityChecksums.ScaleJoin1e5, PlanParityChecksums.ScaleJoinShape),
-        Case("join-1e6", join(1000000), false, 1, PlanParityChecksums.ScaleJoin1e6, PlanParityChecksums.ScaleJoinShape),
+        Case(
+          "group-1e5",
+          group(100000),
+          false,
+          1,
+          PlanParityChecksums.ScaleGroup1e5,
+          PlanParityChecksums.ScaleGroupShape,
+        ),
+        Case(
+          "group-1e6",
+          group(1000000),
+          false,
+          1,
+          PlanParityChecksums.ScaleGroup1e6,
+          PlanParityChecksums.ScaleGroupShape,
+        ),
+        Case(
+          "sort-1e5",
+          sort(100000),
+          true,
+          1,
+          PlanParityChecksums.ScaleSort1e5,
+          PlanParityChecksums.ScaleSortShape,
+        ),
+        Case(
+          "sort-1e6",
+          sort(1000000),
+          true,
+          1,
+          PlanParityChecksums.ScaleSort1e6,
+          PlanParityChecksums.ScaleSortShape,
+        ),
+        Case(
+          "join-1e5",
+          join(100000),
+          false,
+          ShufflePartitions,
+          PlanParityChecksums.ScaleJoin1e5,
+          PlanParityChecksums.ScaleJoinShape,
+        ),
+        Case(
+          "join-1e6",
+          join(1000000),
+          false,
+          ShufflePartitions,
+          PlanParityChecksums.ScaleJoin1e6,
+          PlanParityChecksums.ScaleJoinShape,
+        ),
       )
       val failures = cases.flatMap(check)
       if (failures.nonEmpty) then
