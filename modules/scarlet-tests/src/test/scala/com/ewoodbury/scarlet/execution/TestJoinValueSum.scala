@@ -13,10 +13,14 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * The cross-engine join sum folds `left * 31 + right` from the probe.
  *
  * Same keys as `filter-join`: `row % 1024` on the build, ten probe copies, two filters. The
- * checksum is that pair over each match. [[MatchCount]] and this fold both skip the match
- * columns. `collect` of the same join still returns the triples.
+ * checksum is that pair over each match. [[MatchCount]] and this fold both skip the match columns.
+ * `collect` of the same join still returns the triples.
  */
-class TestJoinValueSum extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestJoinValueSum
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with JoinCrossSupport:
 
   private val originalConf = ScarletConf.get
 
@@ -109,23 +113,6 @@ class TestJoinValueSum extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     JoinValueSum.of(left.join(empty)) shouldBe 0L
   }
 
-  /** Same generator as [[CrossEngineBench]]: keys `row % 1024`, ten probe copies, two filters. */
-  private def crossJoin(rows: Int): DistCollection[(Int, (Int, Int))] =
-    val groups = 1024
-    val keys = Array.tabulate(rows)(row => row % groups)
-    val values = lcg(rows)
-    val left = DistCollection
-      .ofIntPairs(keys, values, 2)
-      .filterKeys((key: Int) => key % 3 != 0)
-      .filterValues((value: Int) => value >= 0)
-    val width = 10 * groups
-    val right = DistCollection.ofIntPairs(
-      Array.tabulate(width)(row => row % groups),
-      Array.tabulate(width)(row => row % 100),
-      2,
-    )
-    left.join(right)
-
   private def interpreted(joined: DistCollection[(Int, (Int, Int))]) =
     val op = ColumnarPlanner.lower(joined.plan).getOrElse(fail("join did not lower"))
     ColumnarInterpreter.interpret(joined.plan, op) match
@@ -137,36 +124,3 @@ class TestJoinValueSum extends AnyFlatSpec with Matchers with BeforeAndAfterEach
       val pair = row._2
       total + pair._1.toLong * 31L + pair._2.toLong
     }
-
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private def lcg(count: Int): Array[Int] =
-    val generated = new Array[Int](count)
-    var index = 0
-    var state = 0x12345678
-    while (index < count) {
-      state = state * 1664525 + 1013904223
-      val mixed = state & 0x7fffffff
-      generated(index) = (mixed % 2000001) - 1000000
-      index += 1
-    }
-    generated
-
-  private def row[A](body: => A): A =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()
-
-  /** Named erasure boundary. `Tuple2` keeps a null `Integer`; `(Int, Int)` would unbox it. */
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
-  private def intPair(key: java.lang.Integer, value: java.lang.Integer): (Int, Int) =
-    Tuple2(key, value).asInstanceOf[(Int, Int)]
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def absentInt: java.lang.Integer = null
-
-  private def boxedInt(value: Int): java.lang.Integer = java.lang.Integer.valueOf(value)

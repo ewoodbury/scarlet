@@ -13,7 +13,11 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /** The columnar path lowers physical trees and fuses short element filter/project runs. */
-class TestPhysicalPlan extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestPhysicalPlan
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with IntPairSources:
 
   private val originalConf = ScarletConf.get
 
@@ -523,30 +527,6 @@ class TestPhysicalPlan extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
     columnar shouldBe pipelines.map((_, plan) => plan.collect())
 
-  /**
-   * A null key becomes `nullKey`. A present key is incremented. `productElement` keeps a null
-   * value, so both paths see it. The row path and the pair project call this once per row.
-   */
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Null",
-      "org.wartremover.warts.Throw",
-    ),
-  )
-  private def shiftNullKey(calls: AtomicInteger, nullKey: Int): ((Int, Int)) => (Int, Int) =
-    pair => {
-      val _ = calls.incrementAndGet()
-      val product = pair.asInstanceOf[Product]
-      val value = product.productElement(1)
-      val key = product.productElement(0) match
-        case null => nullKey
-        case present: Int => present + 1
-        case other => throw new IllegalArgumentException(s"pair map saw $other")
-      Tuple2(Int.box(key), value).asInstanceOf[(Int, Int)]
-    }
-
   /** Key 5 keeps 4. Key 2 is a lone null, stored as a null reference rather than `0`. */
   @SuppressWarnings(
     Array(
@@ -559,49 +539,3 @@ class TestPhysicalPlan extends AnyFlatSpec with Matchers with BeforeAndAfterEach
       Tuple2(Int.box(5), Int.box(4)).asInstanceOf[(Int, Int)],
       Tuple2(Int.box(2), null).asInstanceOf[(Int, Int)],
     ).toMap
-
-  /** A present pair witnesses the scan, then a null value. The key stays present. */
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Null",
-    ),
-  )
-  private def nullIntValueSource(): DistCollection[(Int, Int)] =
-    def cell(key: Int, value: Any): (Int, Int) =
-      Tuple2(Int.box(key), value).asInstanceOf[(Int, Int)]
-    DistCollection(Plan.Source(Seq(Partition(Seq(cell(4, 4), cell(1, null))))))
-
-  /**
-   * A present pair witnesses the column. A later null key stays absent. The value is a present
-   * int.
-   */
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Null",
-    ),
-  )
-  private def nullIntKeySource(): DistCollection[(Int, Int)] =
-    def cell(key: Any, value: Int): (Int, Int) =
-      Tuple2(key, Int.box(value)).asInstanceOf[(Int, Int)]
-    DistCollection(
-      Plan.Source(
-        Seq(
-          Partition(Seq(cell(1, 4), cell(null, 9), cell(1, 5), cell(2, -1))),
-          Partition(Seq(cell(2, 6), cell(null, 8))),
-        ),
-      ),
-    )
-
-  private def row[A](body: => A): A =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()

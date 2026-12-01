@@ -11,10 +11,14 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
 /**
  * Row-path equality for an int shuffle-hash count.
  *
- * The cross-engine shape is the two filters, keys `row % 1024`, and ten probe copies of each
- * key. An owned int-pair count multiplies per-key counts. `collect` still writes the matches.
+ * The cross-engine shape is the two filters, keys `row % 1024`, and ten probe copies of each key.
+ * An owned int-pair count multiplies per-key counts. `collect` still writes the matches.
  */
-class TestJoinMatchCount extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestJoinMatchCount
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with JoinCrossSupport:
 
   private val originalConf = ScarletConf.get
 
@@ -94,52 +98,5 @@ class TestJoinMatchCount extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     joined.collect().toSeq should contain theSameElementsAs row(joined.collect().toSeq)
   }
 
-  /** Same generator as [[CrossEngineBench]]: keys `row % 1024`, ten probe copies, two filters. */
   private def counted(rows: Int): Long =
-    val groups = 1024
-    val keys = Array.tabulate(rows)(row => row % groups)
-    val values = lcg(rows)
-    val left = DistCollection
-      .ofIntPairs(keys, values, 2)
-      .filterKeys((key: Int) => key % 3 != 0)
-      .filterValues((value: Int) => value >= 0)
-    val width = 10 * groups
-    val right = DistCollection.ofIntPairs(
-      Array.tabulate(width)(row => row % groups),
-      Array.tabulate(width)(row => row % 100),
-      2,
-    )
-    left.join(right).count()
-
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private def lcg(count: Int): Array[Int] =
-    val generated = new Array[Int](count)
-    var index = 0
-    var state = 0x12345678
-    while (index < count) {
-      state = state * 1664525 + 1013904223
-      val mixed = state & 0x7fffffff
-      generated(index) = (mixed % 2000001) - 1000000
-      index += 1
-    }
-    generated
-
-  private def row[A](body: => A): A =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()
-
-  /** Named erasure boundary. `Tuple2` keeps a null `Integer`; `(Int, Int)` would unbox it. */
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
-  private def intPair(key: java.lang.Integer, value: java.lang.Integer): (Int, Int) =
-    Tuple2(key, value).asInstanceOf[(Int, Int)]
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def absentInt: java.lang.Integer = null
-
-  private def boxedInt(value: Int): java.lang.Integer = java.lang.Integer.valueOf(value)
+    crossJoin(rows).count()

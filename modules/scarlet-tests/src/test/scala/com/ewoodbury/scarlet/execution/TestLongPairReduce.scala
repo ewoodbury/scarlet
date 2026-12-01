@@ -144,99 +144,96 @@ class TestLongPairReduce extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     )
   }
 
-  it should "unbox a missing value that meets a present value in a later morsel" in {
-    // One input partition, so partial combine merges every morsel before the exchange. Key 1 is
-    // null in one morsel and 5 in a later one: that merge unboxes the null to 0 and applies the
-    // operator. Key 2 has a single null row. A lone null stays null. The exchange and the bucket
-    // reduce each see one row per key.
-    ScarletConf.set(
-      originalConf.copy(columnarExecution = true, columnarBatchSize = 1, threadPoolSize = 2),
-    )
-    // The first row is a present pair, so classification witnesses `(Long, Long)` before any null.
-    val input = Seq(
-      pair(longRef(3L), longRef(4L)),
-      pair(longRef(1L), absent),
-      pair(longRef(2L), absent),
-      pair(longRef(1L), longRef(5L)),
-    )
-    val rows = DistCollection(input, 1)
-    val combine = (left: Long, right: Long) => left + right + 1L
-    val reduced = rows.reduceByKey[Long, Long](combine)
-    val columnar = reduced.collect().toList
-    val literal = Seq(
-      pair(longRef(1L), longRef(6L)),
-      pair(longRef(2L), absent),
-      pair(longRef(3L), longRef(4L)),
-    )
+  private final case class MissingMerge(
+      name: String,
+      partitions: Int,
+      input: Seq[(Long, Long)],
+      expected: Seq[(Long, Long)],
+      filtered: Boolean,
+      checkTryTake: Boolean,
+  )
 
-    columnar should contain theSameElementsAs literal
-    columnar should contain theSameElementsAs row(
-      rows.reduceByKey[Long, Long](combine).collect().toList,
-    )
-    longPairBatches(reduced.plan).foreach(assertValidity)
+  private val laterMorselInput: Seq[(Long, Long)] = Seq(
+    pair(longRef(3L), longRef(4L)),
+    pair(longRef(1L), absent),
+    pair(longRef(2L), absent),
+    pair(longRef(1L), longRef(5L)),
+  )
+  private val laterMorselExpected: Seq[(Long, Long)] = Seq(
+    pair(longRef(1L), longRef(6L)),
+    pair(longRef(2L), absent),
+    pair(longRef(3L), longRef(4L)),
+  )
+  private val twoMissingInput: Seq[(Long, Long)] = Seq(
+    pair(longRef(3L), longRef(4L)),
+    pair(longRef(1L), absent),
+    pair(longRef(2L), absent),
+    pair(longRef(1L), absent),
+  )
+  private val twoMissingExpected: Seq[(Long, Long)] = Seq(
+    pair(longRef(1L), longRef(1L)),
+    pair(longRef(2L), absent),
+    pair(longRef(3L), longRef(4L)),
+  )
+
+  private val reduceMissingMerges: Seq[MissingMerge] = Seq(
+    MissingMerge(
+      "unbox a missing value that meets a present value in a later morsel",
+      1,
+      laterMorselInput,
+      laterMorselExpected,
+      filtered = false,
+      checkTryTake = false,
+    ),
+    MissingMerge(
+      "merge two missing values from separate morsels of one input batch",
+      1,
+      twoMissingInput,
+      twoMissingExpected,
+      filtered = false,
+      checkTryTake = true,
+    ),
+    MissingMerge(
+      "merge two missing values that arrive in separate input partitions",
+      3,
+      twoMissingInput,
+      twoMissingExpected,
+      filtered = false,
+      checkTryTake = true,
+    ),
+  )
+
+  private val filterMissingMerges: Seq[MissingMerge] = reduceMissingMerges.map { c =>
+    c.copy(filtered = true, checkTryTake = c.partitions == 3)
   }
 
-  it should "merge two missing values from separate morsels of one input batch" in {
-    // Batch size 1 puts each row in its own morsel. One input partition makes partial combine
-    // merge those morsels map-side. Key 1 is null in two morsels, so the merge applies the
-    // operator to two zeros. Key 2 is a lone null and stays null. The exchange then sees one
-    // row per key.
+  private def checkMissingMerge(c: MissingMerge): Unit =
     ScarletConf.set(
       originalConf.copy(columnarExecution = true, columnarBatchSize = 1, threadPoolSize = 2),
     )
-    val input = Seq(
-      pair(longRef(3L), longRef(4L)),
-      pair(longRef(1L), absent),
-      pair(longRef(2L), absent),
-      pair(longRef(1L), absent),
-    )
-    val rows = DistCollection(input, 1)
+    val rows = DistCollection(c.input, c.partitions)
     val combine = (left: Long, right: Long) => left + right + 1L
-    val reduced = rows.reduceByKey[Long, Long](combine)
+    val reduced =
+      if c.filtered then keepKeys(rows).reduceByKey[Long, Long](combine)
+      else rows.reduceByKey[Long, Long](combine)
     val columnar = reduced.collect().toList
-    val literal = Seq(
-      pair(longRef(1L), longRef(1L)),
-      pair(longRef(2L), absent),
-      pair(longRef(3L), longRef(4L)),
-    )
 
-    columnar should contain theSameElementsAs literal
+    columnar should contain theSameElementsAs c.expected
     columnar should contain theSameElementsAs row(
       rows.reduceByKey[Long, Long](combine).collect().toList,
     )
     longPairBatches(reduced.plan).foreach(assertValidity)
-    ColumnarPlanner.tryTake(reduced.plan, 1).shouldBeEmpty
-  }
+    if c.checkTryTake then ColumnarPlanner.tryTake(reduced.plan, 1).shouldBeEmpty
 
-  it should "merge two missing values that arrive in separate input partitions" in {
-    // Three partitions and batch size 1. Key 1 is null in the first partition and again in the
-    // third, so each partial stays missing and the exchange places both in one bucket. The bucket
-    // reduce applies the operator to two zeros. Key 2 is a lone null in its own partition.
-    ScarletConf.set(
-      originalConf.copy(columnarExecution = true, columnarBatchSize = 1, threadPoolSize = 2),
-    )
-    val input = Seq(
-      pair(longRef(3L), longRef(4L)),
-      pair(longRef(1L), absent),
-      pair(longRef(2L), absent),
-      pair(longRef(1L), absent),
-    )
-    val rows = DistCollection(input, 3)
-    val combine = (left: Long, right: Long) => left + right + 1L
-    val reduced = rows.reduceByKey[Long, Long](combine)
-    val columnar = reduced.collect().toList
-    val literal = Seq(
-      pair(longRef(1L), longRef(1L)),
-      pair(longRef(2L), absent),
-      pair(longRef(3L), longRef(4L)),
-    )
-
-    columnar should contain theSameElementsAs literal
-    columnar should contain theSameElementsAs row(
-      rows.reduceByKey[Long, Long](combine).collect().toList,
-    )
-    longPairBatches(reduced.plan).foreach(assertValidity)
-    ColumnarPlanner.tryTake(reduced.plan, 1).shouldBeEmpty
+  /**
+   * Missing-value merges on `reduceByKey`. Batch size 1 puts each row in its own morsel. The
+   * combine is `left + right + 1`, so two zeros become 1. A lone null stays null. The filtered
+   * cases run the same inputs under two key filters that keep every present key.
+   */
+  reduceMissingMerges.foreach { c =>
+    it should c.name in {
+      checkMissingMerge(c)
+    }
   }
 
   "two key filters" should "keep a lone null, unbox one null against a value, and unbox two nulls" in {
@@ -303,86 +300,10 @@ class TestLongPairReduce extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     reduced.collect().toMap shouldBe Map(1L -> 15L, 2L -> 20L, 4L -> 1L)
   }
 
-  it should "unbox a missing value that meets a present value in a later morsel" in {
-    ScarletConf.set(
-      originalConf.copy(columnarExecution = true, columnarBatchSize = 1, threadPoolSize = 2),
-    )
-    val input = Seq(
-      pair(longRef(3L), longRef(4L)),
-      pair(longRef(1L), absent),
-      pair(longRef(2L), absent),
-      pair(longRef(1L), longRef(5L)),
-    )
-    val rows = DistCollection(input, 1)
-    val combine = (left: Long, right: Long) => left + right + 1L
-    val reduced = keepKeys(rows).reduceByKey[Long, Long](combine)
-    val columnar = reduced.collect().toList
-    val literal = Seq(
-      pair(longRef(1L), longRef(6L)),
-      pair(longRef(2L), absent),
-      pair(longRef(3L), longRef(4L)),
-    )
-
-    columnar should contain theSameElementsAs literal
-    columnar should contain theSameElementsAs row(
-      rows.reduceByKey[Long, Long](combine).collect().toList,
-    )
-    longPairBatches(reduced.plan).foreach(assertValidity)
-  }
-
-  it should "merge two missing values from separate morsels of one input batch" in {
-    ScarletConf.set(
-      originalConf.copy(columnarExecution = true, columnarBatchSize = 1, threadPoolSize = 2),
-    )
-    val input = Seq(
-      pair(longRef(3L), longRef(4L)),
-      pair(longRef(1L), absent),
-      pair(longRef(2L), absent),
-      pair(longRef(1L), absent),
-    )
-    val rows = DistCollection(input, 1)
-    val combine = (left: Long, right: Long) => left + right + 1L
-    val reduced = keepKeys(rows).reduceByKey[Long, Long](combine)
-    val columnar = reduced.collect().toList
-    val literal = Seq(
-      pair(longRef(1L), longRef(1L)),
-      pair(longRef(2L), absent),
-      pair(longRef(3L), longRef(4L)),
-    )
-
-    columnar should contain theSameElementsAs literal
-    columnar should contain theSameElementsAs row(
-      rows.reduceByKey[Long, Long](combine).collect().toList,
-    )
-    longPairBatches(reduced.plan).foreach(assertValidity)
-  }
-
-  it should "merge two missing values that arrive in separate input partitions" in {
-    ScarletConf.set(
-      originalConf.copy(columnarExecution = true, columnarBatchSize = 1, threadPoolSize = 2),
-    )
-    val input = Seq(
-      pair(longRef(3L), longRef(4L)),
-      pair(longRef(1L), absent),
-      pair(longRef(2L), absent),
-      pair(longRef(1L), absent),
-    )
-    val rows = DistCollection(input, 3)
-    val combine = (left: Long, right: Long) => left + right + 1L
-    val reduced = keepKeys(rows).reduceByKey[Long, Long](combine)
-    val columnar = reduced.collect().toList
-    val literal = Seq(
-      pair(longRef(1L), longRef(1L)),
-      pair(longRef(2L), absent),
-      pair(longRef(3L), longRef(4L)),
-    )
-
-    columnar should contain theSameElementsAs literal
-    columnar should contain theSameElementsAs row(
-      rows.reduceByKey[Long, Long](combine).collect().toList,
-    )
-    longPairBatches(reduced.plan).foreach(assertValidity)
-    ColumnarPlanner.tryTake(reduced.plan, 1).shouldBeEmpty
+  filterMissingMerges.foreach { c =>
+    it should c.name in {
+      checkMissingMerge(c)
+    }
   }
 
   it should "match the row path for a dense key domain and a sparse one without copying" in {

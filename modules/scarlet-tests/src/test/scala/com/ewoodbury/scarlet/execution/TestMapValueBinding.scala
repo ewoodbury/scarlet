@@ -1,9 +1,5 @@
 package com.ewoodbury.scarlet.execution
-import org.scalatest.BeforeAndAfterEach
-import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
-
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.Plan
 import com.ewoodbury.scarlet.execution.schema.*
 import com.ewoodbury.scarlet.execution.schema.ColumnBinding.{
   NullAdmission,
@@ -28,32 +24,7 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * [[KernelChoice.MapValue]]. A `mapValues` above [[Plan.MapIntKeyOp]] stays [[scala.None]] before
  * the ask. A string pair widened to long fails the kind check and does not ask.
  */
-class TestMapValueBinding extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
-
-  private val intPairs: Plan[(Int, Int)] = Plan.Source(
-    Seq(Partition(Seq((1, 10), (2, 20)))),
-    Plan.SourceDescriptor.Pairs,
-  )
-
-  private val longPairs: Plan[(Long, Long)] = Plan.Source(
-    Seq(Partition(Seq((1L, 10L), (2L, 20L)))),
-    Plan.SourceDescriptor.LongPairs,
-  )
-
-  private val stringPairs: Plan[(String, Int)] = Plan.Source(
-    Seq(Partition(Seq("b" -> 2, "a" -> 1))),
-  )
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ScarletConf.set(originalConf.copy(columnarExecution = true))
-    ColumnBinding.resetChooseCallsForTest()
-
-  override def afterEach(): Unit =
-    ScarletConf.set(originalConf)
-    ()
+class TestMapValueBinding extends BindingSources:
 
   "MapValueBinding" should "ask the binder for an accepted int mapValues" in {
     val mapped = lower(Plan.MapValuesOp(intPairs, (value: Int) => value + 1))

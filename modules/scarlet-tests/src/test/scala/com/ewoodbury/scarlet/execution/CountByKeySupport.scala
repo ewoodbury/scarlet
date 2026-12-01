@@ -7,10 +7,9 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /** Checks shared by [[TestCountByKey]]. */
-trait CountByKeySupport extends AnyFlatSpec with Matchers:
+trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
   protected def assertFolded(
       filtered: DistCollection[(Int, Int)],
       expected: Map[Int, Int],
@@ -361,78 +360,8 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers:
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   protected def nullValue(key: Int): (Int, String) = key -> (null: String)
 
-  /**
-   * A null key becomes `nullKey`. A present key is incremented. `productElement` keeps a null
-   * value, so both paths count it. The row path and the pair project call this once per row.
-   */
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Null",
-      "org.wartremover.warts.Throw",
-    ),
-  )
-  protected def shiftNullKey(calls: AtomicInteger, nullKey: Int): ((Int, Int)) => (Int, Int) =
-    pair => {
-      val _ = calls.incrementAndGet()
-      val product = pair.asInstanceOf[Product]
-      val value = product.productElement(1)
-      val key = product.productElement(0) match
-        case null => nullKey
-        case present: Int => present + 1
-        case other => throw new IllegalArgumentException(s"pair map saw $other")
-      Tuple2(Int.box(key), value).asInstanceOf[(Int, Int)]
-    }
-
-  /** A present pair witnesses the scan, then a null value. The key stays present. */
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Null",
-    ),
-  )
-  protected def nullIntValueSource(): DistCollection[(Int, Int)] =
-    def cell(key: Int, value: Any): (Int, Int) =
-      Tuple2(Int.box(key), value).asInstanceOf[(Int, Int)]
-    DistCollection(Plan.Source(Seq(Partition(Seq(cell(4, 4), cell(1, null))))))
-
-  /**
-   * A present pair witnesses the column. A later null key stays absent and `countByKey` drops it.
-   * The value is a present int, so `mapValues` can declare `Int => Int`.
-   */
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Null",
-    ),
-  )
-  protected def nullIntKeySource(): DistCollection[(Int, Int)] =
-    def cell(key: Any, value: Int): (Int, Int) =
-      Tuple2(key, Int.box(value)).asInstanceOf[(Int, Int)]
-    DistCollection(
-      Plan.Source(
-        Seq(
-          Partition(Seq(cell(1, 4), cell(null, 9), cell(1, 5), cell(2, -1))),
-          Partition(Seq(cell(2, 6), cell(null, 8))),
-        ),
-      ),
-    )
-
   /** Low 14 bits of [[com.ewoodbury.scarlet.columnar.ColumnHash.mix]] for a 16384-slot table. */
   protected def mixSlot(key: Int): Int =
     val first = (key ^ (key >>> 16)) * 0x7feb352d
     val second = (first ^ (first >>> 15)) * 0x846ca68b
     (second ^ (second >>> 16)) & 16383
-
-  protected def row[A](body: => A): A =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()
