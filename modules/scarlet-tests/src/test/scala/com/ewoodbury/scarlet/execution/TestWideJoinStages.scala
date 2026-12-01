@@ -11,11 +11,15 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.local.{LocalBroadcastService, LocalShuffleService}
 
 /**
- * Option B hash-shuffle stages for wide join and left outer join. Right, full, semi, and anti
- * are not planned. The miss path must match the [[WideJoinRows]] oracle. Hits still go through
+ * Option B hash-shuffle stages for wide join and left outer join. Right, full, semi, and anti are
+ * not planned. The miss path must match the [[WideJoinRows]] oracle. Hits still go through
  * [[WideRun]].
  */
-class TestWideJoinStages extends AnyFlatSpec with Matchers with WideStageSupport with BeforeAndAfterEach:
+class TestWideJoinStages
+    extends AnyFlatSpec
+    with Matchers
+    with WideStageSupport
+    with BeforeAndAfterEach:
 
   private val originalConf = ScarletConf.get
 
@@ -228,7 +232,7 @@ class TestWideJoinStages extends AnyFlatSpec with Matchers with WideStageSupport
       ExecutionService.get.executePartitions(planned.plan)
     }
     cellsUnordered(parts) shouldBe oracle
-    parts.size shouldBe 1
+    parts.size shouldBe ScarletConf.get.defaultShufflePartitions
     sink.batchCount should be > 0L
   }
 
@@ -275,7 +279,9 @@ class TestWideJoinStages extends AnyFlatSpec with Matchers with WideStageSupport
   ): List[Vector[Cell]] =
     val oracle = cellsInOrder(oracleParts)
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
-    cellsUnordered(ExecutionService.get.executePartitions(planned.plan)) shouldBe cellsUnordered(oracleParts)
+    cellsUnordered(ExecutionService.get.executePartitions(planned.plan)) shouldBe cellsUnordered(
+      oracleParts,
+    )
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
     val staged = ExecutionService.get.executePartitions(planned.plan)
     cellsInOrder(staged) shouldBe oracle
@@ -296,15 +302,16 @@ class TestWideJoinStages extends AnyFlatSpec with Matchers with WideStageSupport
     Staged(cellsUnordered(parts), parts.size)
 
   private def fieldNames(parts: Seq[Partition[WideRow]]): Vector[String] =
-    parts.headOption.flatMap { part =>
-      part.data match
-        case columns: WideColumns => Some(columns.fields.map(_.name))
-        case rows =>
-          rows.iterator.collectFirst { case row: WideRow =>
-            row.fields.map(_.name)
-          }
-    }.getOrElse(Vector.empty[String])
-
+    parts.headOption
+      .flatMap { part =>
+        part.data match
+          case columns: WideColumns => Some(columns.fields.map(_.name))
+          case rows =>
+            rows.iterator.collectFirst { case row: WideRow =>
+              row.fields.map(_.name)
+            }
+      }
+      .getOrElse(Vector.empty[String])
 
   private def shuffleWrites: Int =
     ScarletRuntime.get.shuffle match
@@ -337,7 +344,8 @@ class TestWideJoinStages extends AnyFlatSpec with Matchers with WideStageSupport
   private def longLeft: DistCollection[WideRow] =
     DistCollection.ofColumns(
       Vector(
-        WideInput.nullableLongs("k", Array(1L, 1L, 0L, 2L, 2L), Array(true, true, false, true, true)),
+        WideInput
+          .nullableLongs("k", Array(1L, 1L, 0L, 2L, 2L), Array(true, true, false, true, true)),
         WideInput.ints("q", Array(10, 0, 7, 4, 8)),
       ),
       2,

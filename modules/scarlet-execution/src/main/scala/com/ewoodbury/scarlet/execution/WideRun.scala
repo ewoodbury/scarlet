@@ -74,13 +74,13 @@ private[execution] object WideRun:
         Table(fields, WideBatch.project(table.batch, spec.map(_._1)))
       }
     case PhysicalOp.WideHashJoin(left, right, leftKey, rightKey) =>
-      Seq(join(left, right, leftKey, rightKey, broadcast = false, query))
+      join(left, right, leftKey, rightKey, broadcast = false, query)
     case PhysicalOp.WideBroadcastJoin(left, right, leftKey, rightKey) =>
-      Seq(join(left, right, leftKey, rightKey, broadcast = true, query))
+      join(left, right, leftKey, rightKey, broadcast = true, query)
     case PhysicalOp.WideHashLeftJoin(left, right, leftKey, rightKey) =>
-      Seq(joinLeft(left, right, leftKey, rightKey, broadcast = false, query))
+      joinLeft(left, right, leftKey, rightKey, broadcast = false, query)
     case PhysicalOp.WideBroadcastLeftJoin(left, right, leftKey, rightKey) =>
-      Seq(joinLeft(left, right, leftKey, rightKey, broadcast = true, query))
+      joinLeft(left, right, leftKey, rightKey, broadcast = true, query)
     case PhysicalOp.WideGroup(child, key, measure, key2, distinct, textMin, sum2) =>
       Seq(group(child, key, measure, key2, distinct, textMin, sum2, query))
     case PhysicalOp.WideGroupList(child, keys, measures) =>
@@ -99,14 +99,16 @@ private[execution] object WideRun:
       rightKey: Int,
       broadcast: Boolean,
       query: QueryContext,
-  ): Table =
+  ): Seq[Table] =
     val (leftFields, leftBatches) = side(left, query)
     val (rightFields, rightBatches) = side(right, query)
     val width = math.max(query.conf.defaultShufflePartitions, 1)
-    val (fields, batch) =
-      if (broadcast) then
+    if (broadcast) then
+      val (fields, batch) =
         WideJoin.broadcast(leftBatches, rightBatches, leftFields, rightFields, leftKey, rightKey)
-      else
+      Seq(Table(fields, batch))
+    else
+      val (fields, batches) =
         WideJoin.hash(
           leftBatches,
           rightBatches,
@@ -115,8 +117,9 @@ private[execution] object WideRun:
           leftKey,
           rightKey,
           width,
+          buckets(query),
         )
-    Table(fields, batch)
+      batches.map(batch => Table(fields, batch))
 
   private def joinLeft(
       left: PhysicalOp,
@@ -125,12 +128,12 @@ private[execution] object WideRun:
       rightKey: Int,
       broadcast: Boolean,
       query: QueryContext,
-  ): Table =
+  ): Seq[Table] =
     val (leftFields, leftBatches) = side(left, query)
     val (rightFields, rightBatches) = side(right, query)
     val width = math.max(query.conf.defaultShufflePartitions, 1)
-    val (fields, batch) =
-      if (broadcast) then
+    if (broadcast) then
+      val (fields, batch) =
         WideJoin.broadcastLeft(
           leftBatches,
           rightBatches,
@@ -139,7 +142,9 @@ private[execution] object WideRun:
           leftKey,
           rightKey,
         )
-      else
+      Seq(Table(fields, batch))
+    else
+      val (fields, batches) =
         WideJoin.hashLeft(
           leftBatches,
           rightBatches,
@@ -148,8 +153,15 @@ private[execution] object WideRun:
           leftKey,
           rightKey,
           width,
+          buckets(query),
         )
-    Table(fields, batch)
+      batches.map(batch => Table(fields, batch))
+
+  private def buckets(query: QueryContext): WideJoin.BucketEval =
+    (ids, worker) =>
+      query.mapMorsels(ids, math.max(query.conf.threadPoolSize, 1)) { (_, id) =>
+        worker(id)
+      }
 
   private def group(
       child: PhysicalOp,

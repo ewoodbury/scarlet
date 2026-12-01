@@ -13,8 +13,9 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  *
  * Each case pins the value checksum, the output partition count, the lowered physical shape, and
  * that [[CountingSink]] saw a batch or a fused fold so a silent [[ColumnarFallback]] row rerun
- * fails. Wide join, group, sort, and limit are pinned at one output partition. An external
- * DuckDB or Postgres conformance oracle is deferred.
+ * fails. Wide broadcast join, group, sort, and limit are pinned at one output partition. Wide hash
+ * joins emit one partition per shuffle partition (see PlanParityScale). An external DuckDB or
+ * Postgres conformance oracle is deferred.
  */
 class TestPlanParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 

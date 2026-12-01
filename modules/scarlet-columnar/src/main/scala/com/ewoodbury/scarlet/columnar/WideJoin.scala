@@ -9,15 +9,25 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
  * the hash table stays the one those kernels already build. Payload columns are copied by that
  * index. A null key is not inserted and is not probed. A null payload is copied.
  *
- * Hash mode joins each shuffle bucket with itself. When spill is on, a hash bucket whose int or
- * long build estimate is over the spill budget is written with the existing spill store and read
- * back. Float, bool, and float32 columns stay in memory. Spill off writes nothing. Broadcast mode
- * hashes the right side once and probes every left batch. Output is every left column, then every
- * right column except the key. A left outer join keeps each present left key. A missing partner is
- * invalid. A stored zero stays present.
+ * Hash mode joins each shuffle bucket with itself and returns one output batch per bucket,
+ * including an empty bucket. `eval` runs the per-bucket join; the default is sequential. When
+ * spill is on, a hash bucket whose int or long build estimate is over the spill budget is written
+ * with the existing spill store and read back. Float, bool, and float32 columns stay in memory.
+ * Spill off writes nothing. Broadcast mode hashes the right side once and probes every left batch.
+ * Output is every left column, then every right column except the key. A left outer join keeps
+ * each present left key. A missing partner is invalid. A stored zero stays present.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 object WideJoin:
+
+  /** Runs `fn` for each bucket index. Results stay in `ids` order. */
+  type BucketEval = (Vector[Int], Int => ColumnBatch) => Vector[ColumnBatch]
+
+  private val sequential: BucketEval = (ids, fn) => ids.map(fn)
+
+  /** Concatenate already-shaped output batches, including all-empty input. */
+  def combined(batches: Seq[ColumnBatch], fields: Vector[ColumnField]): ColumnBatch =
+    concat(batches, fields, Vector.empty, -1)
 
   def hash(
       left: Seq[ColumnBatch],
@@ -27,7 +37,8 @@ object WideJoin:
       leftKey: Int,
       rightKey: Int,
       partitions: Int,
-  ): (Vector[ColumnField], ColumnBatch) =
+      eval: BucketEval = sequential,
+  ): (Vector[ColumnField], Vector[ColumnBatch]) =
     val kind = keyKind(leftFields, rightFields, leftKey, rightKey)
     val longKey = kind match
       case ColumnKind.Int64 => true
@@ -35,13 +46,18 @@ object WideJoin:
     val width = math.max(partitions, 1)
     val leftParts = WideExchange.hold(split(left, leftKey, kind, width), longKey)
     val rightParts = WideExchange.hold(split(right, rightKey, kind, width), longKey)
-    val matched = (0 until width).iterator.flatMap { part =>
-      local(leftParts(part), rightParts(part), leftKey, rightKey, kind)
-    }.toSeq
-    (
-      outputFields(leftFields, rightFields, rightKey),
-      concat(matched, leftFields, rightFields, rightKey),
+    val fields = outputFields(leftFields, rightFields, rightKey)
+    val batches = eval(
+      (0 until width).toVector,
+      part =>
+        concat(
+          local(leftParts(part), rightParts(part), leftKey, rightKey, kind),
+          leftFields,
+          rightFields,
+          rightKey,
+        ),
     )
+    (fields, batches)
 
   def broadcast(
       left: Seq[ColumnBatch],
@@ -76,7 +92,8 @@ object WideJoin:
       leftKey: Int,
       rightKey: Int,
       partitions: Int,
-  ): (Vector[ColumnField], ColumnBatch) =
+      eval: BucketEval = sequential,
+  ): (Vector[ColumnField], Vector[ColumnBatch]) =
     val kind = keyKind(leftFields, rightFields, leftKey, rightKey)
     val longKey = kind match
       case ColumnKind.Int64 => true
@@ -85,13 +102,18 @@ object WideJoin:
     val prototype = concat(right, rightFields, Vector.empty, -1)
     val leftParts = WideExchange.hold(split(left, leftKey, kind, width), longKey)
     val rightParts = WideExchange.hold(split(right, rightKey, kind, width), longKey)
-    val matched = (0 until width).iterator.flatMap { part =>
-      localLeft(leftParts(part), rightParts(part), prototype, leftKey, rightKey, kind)
-    }.toSeq
-    (
-      outputFields(leftFields, rightFields, rightKey),
-      concat(matched, leftFields, rightFields, rightKey),
+    val fields = outputFields(leftFields, rightFields, rightKey)
+    val batches = eval(
+      (0 until width).toVector,
+      part =>
+        concat(
+          localLeft(leftParts(part), rightParts(part), prototype, leftKey, rightKey, kind),
+          leftFields,
+          rightFields,
+          rightKey,
+        ),
     )
+    (fields, batches)
 
   /** Left outer broadcast join. The build is hashed once and probed from every left batch. */
   def broadcastLeft(

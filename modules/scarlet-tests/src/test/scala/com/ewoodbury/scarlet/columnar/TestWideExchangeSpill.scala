@@ -241,7 +241,7 @@ class TestWideExchangeSpill extends AnyFlatSpec with Matchers with BeforeAndAfte
       budget: Long,
   ): Vector[WideRow] =
     withConf(budget, enabled) { dir =>
-      val (fields, batch) = WideJoin.hash(
+      val (fields, parts) = WideJoin.hash(
         Seq(WideBatch.encode(left)),
         Seq(WideBatch.encode(right)),
         left.fields,
@@ -250,6 +250,7 @@ class TestWideExchangeSpill extends AnyFlatSpec with Matchers with BeforeAndAfte
         0,
         math.max(ScarletConf.get.defaultShufflePartitions, 1),
       )
+      val batch = WideJoin.combined(parts, fields)
       val written = WideExchange.filesWrittenForTest
       if (enabled) then written should be > 0L else written shouldBe 0L
       SpillStore.listForTest(dir) shouldBe Vector.empty[Path]
