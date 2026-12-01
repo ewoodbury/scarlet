@@ -37,13 +37,6 @@ private object SqlFrom:
   /** The joined rows, and the where clause after a comma join took its equality. */
   private[sql] final case class Read(frame: SqlConvert.Frame, where: Expression)
 
-  /** Left-deep equi-joins. Each right key is dropped. Earlier columns keep their ordinals. */
-  private[sql] def openFrom(
-      from: FromItem,
-      joins: java.util.List[Join],
-      tables: Map[String, DistCollection[WideRow]],
-  ): SqlConvert.Frame = read(from, joins, tables, null).frame
-
   /**
    * The same joins. A comma join consumes one where-clause equality, and that equality is not
    * applied again after its right key is dropped. An alias publishes each input's columns.

@@ -110,19 +110,6 @@ private[execution] trait ColumnarInterpreterParts:
         Columns.GroupedIntLongs(_) =>
       throw new IllegalStateException("grouped batches are not column batches")
 
-  /** Number of groups. Other columns are not a grouped result. */
-  private[execution] def groupCount(columns: Columns): Long = columns match
-    case Columns.GroupedInts(parts) =>
-      parts.foldLeft(0L)((total, batch) => total + batch.length.toLong)
-    case Columns.GroupedStrings(parts) =>
-      parts.foldLeft(0L)((total, batch) => total + batch.length.toLong)
-    case Columns.GroupedLongs(parts) =>
-      parts.foldLeft(0L)((total, batch) => total + batch.length.toLong)
-    case Columns.GroupedIntLongs(parts) =>
-      parts.foldLeft(0L)((total, batch) => total + batch.length.toLong)
-    case _ =>
-      throw new IllegalStateException("group count is only defined for a grouped batch")
-
   protected def selectPartition[A](
       partitions: Seq[Partition[A]],
       selectedPartition: Option[Int],

@@ -98,7 +98,6 @@ lazy val `scarlet-api` = (project in file("modules/scarlet-api"))
   .settings(
     name := "scarlet-api",
     commonSettings,
-    libraryDependencies ++= Seq(scalaLogging),
   )
   .dependsOn(`scarlet-core`)
 
@@ -107,7 +106,6 @@ lazy val `scarlet-core` = (project in file("modules/scarlet-core"))
   .settings(
     name := "scarlet-core",
     commonSettings,
-    libraryDependencies ++= Seq(scalaLogging, log4jApi, log4jCore, log4jSlf4j, disruptor),
   )
 
 // Runtime SPI (RunnableTask, TaskScheduler, ExecutorBackend, Partitioner, ShuffleService)
