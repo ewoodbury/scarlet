@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import scala.annotation.unused
 
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.Plan
 
 import ColumnPipeline.JoinInput
 
@@ -305,7 +305,7 @@ private[execution] object JoinArms:
       JoinProbeSum.sumBroadcast(
         build,
         probe,
-        ScarletConf.get.broadcastBuildBudgetBytes,
+        ColumnarPlanner.activeConf.broadcastBuildBudgetBytes,
         measure,
       ),
     )

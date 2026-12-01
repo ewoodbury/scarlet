@@ -435,14 +435,14 @@ private[execution] trait ColumnarPlannerNodes:
     MorselScheduler.using(query.morsels) {
       val previous = activeQuery.get()
       activeQuery.set(query)
-      try body
+      try QueryContext.withMetrics(query)(body)
       finally
         if previous == null then activeQuery.remove() else activeQuery.set(previous)
     }
 
   private val activeQuery = new ThreadLocal[QueryContext]
 
-  private def activeConf: ScarletConf =
+  private[execution] def activeConf: ScarletConf =
     val query = activeQuery.get()
     if query == null then ScarletConf.get else query.conf
 

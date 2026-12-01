@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.Plan
 
 /**
  * Selected rank split for an int or long key sort.
@@ -56,10 +56,10 @@ private[execution] object SelectedSort:
           ),
         )
         RankSplitTrace.addScan(System.nanoTime() - scanStarted)
-        RankSplitRuns.sortAndSplit(batches, width, workers, ScarletConf.get)
+        RankSplitRuns.sortAndSplit(batches, width, workers, ColumnarPlanner.activeConf)
       else
         RankSplitTrace.addScan(System.nanoTime() - scanStarted)
-        if RankSplitRuns.fitsSelected(selectedOpt, ScarletConf.get) then
+        if RankSplitRuns.fitsSelected(selectedOpt, ColumnarPlanner.activeConf) then
           val staged = RankSplit.stageSelected(selectedOpt, workers)
           selectedOpt = None
           RankSplit.finishSelected(staged, width)
@@ -68,7 +68,7 @@ private[execution] object SelectedSort:
             selectedOpt.getOrElse(noSelection),
             width,
             workers,
-            ScarletConf.get,
+            ColumnarPlanner.activeConf,
           )
     ColumnarInterpreter.Columns.Pairs(sorted)
 
@@ -106,8 +106,8 @@ private[execution] object SelectedSort:
             ordinals,
           ),
         )
-        RankSplitLongRuns.sortAndSplit(batches, width, workers, ScarletConf.get)
-      else if RankSplitLongRuns.fitsSelected(selectedOpt, ScarletConf.get) then
+        RankSplitLongRuns.sortAndSplit(batches, width, workers, ColumnarPlanner.activeConf)
+      else if RankSplitLongRuns.fitsSelected(selectedOpt, ColumnarPlanner.activeConf) then
         val staged = RankSplitLong.stageSelected(selectedOpt, workers)
         selectedOpt = None
         RankSplitLong.finishSelected(staged, width)
@@ -116,7 +116,7 @@ private[execution] object SelectedSort:
           selectedOpt.getOrElse(noSelection),
           width,
           workers,
-          ScarletConf.get,
+          ColumnarPlanner.activeConf,
         )
     ColumnarInterpreter.Columns.LongPairs(sorted)
 

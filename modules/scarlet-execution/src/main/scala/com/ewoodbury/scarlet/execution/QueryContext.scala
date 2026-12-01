@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import java.util.concurrent.atomic.AtomicLong
 
-import com.ewoodbury.scarlet.columnar.{ColumnMetrics, MetricsSink, SpillStore}
+import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, MetricsSink, SpillStore}
 import com.ewoodbury.scarlet.core.{JobScope, MorselExecutor, RetryPolicy, ScarletConf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.api.{
@@ -80,6 +80,7 @@ final class QueryContext private (
     confOf: () => ScarletConf,
     runtime: ScarletRuntime.RuntimeComponents,
     val jobId: JobId,
+    dedicated: Option[MetricsSink],
 ):
 
   def conf: ScarletConf = confOf()
@@ -99,10 +100,15 @@ final class QueryContext private (
   def spill: SpillSettings = SpillSettings.from(conf)
 
   /**
-   * The process-wide installed metrics sink. This context does not install or restore one; a later
-   * [[ColumnMetrics.install]] is visible to an existing compatibility context.
+   * Metrics for this query. An explicit [[QueryContext.of]] context holds its own
+   * [[CountingSink]], isolated from every other job. A [[QueryContext.compatibility]] context
+   * reads the process-wide installed sink live: a later [[ColumnMetrics.install]] is visible, and
+   * two concurrent compatibility jobs that do not bind a dedicated sink still share that slot.
    */
-  def metrics: MetricsSink = ColumnMetrics.sink
+  def metrics: MetricsSink = dedicated.getOrElse(ColumnMetrics.sink)
+
+  /** Dedicated sink for an explicit context, if this query has one. */
+  private[execution] def dedicatedMetrics: Option[MetricsSink] = dedicated
 
   /** Policy from the current [[conf]]. Used for row-scheduler submissions from this context. */
   def retryPolicy: RetryPolicy = conf.retryPolicy
@@ -147,11 +153,11 @@ object QueryContext:
    * [[ScarletRuntime]] in effect at this call, held for the life of the context.
    */
   def compatibility: QueryContext =
-    of(liveConf, ScarletRuntime.get, JobId(jobs.incrementAndGet()))
+    of(liveConf, ScarletRuntime.get, JobId(jobs.incrementAndGet()), None)
 
   /** An explicit context that holds `conf` and `runtime`. Allocates a job id. */
   def of(conf: ScarletConf, runtime: ScarletRuntime.RuntimeComponents): QueryContext =
-    of(conf, runtime, JobId(jobs.incrementAndGet()))
+    of(() => conf, runtime, JobId(jobs.incrementAndGet()), Some(new CountingSink))
 
   /**
    * An explicit context with a chosen job id. Test and internal helpers only; public callers
@@ -162,14 +168,15 @@ object QueryContext:
       runtime: ScarletRuntime.RuntimeComponents,
       jobId: JobId,
   ): QueryContext =
-    of(() => conf, runtime, jobId)
+    of(() => conf, runtime, jobId, Some(new CountingSink))
 
   private def of(
       confOf: () => ScarletConf,
       runtime: ScarletRuntime.RuntimeComponents,
       jobId: JobId,
+      dedicated: Option[MetricsSink],
   ): QueryContext =
-    new QueryContext(confOf, runtime, jobId)
+    new QueryContext(confOf, runtime, jobId, dedicated)
 
   /**
    * A context whose scheduler, shuffle, and partitioner are the instances given here. Broadcast is
@@ -192,6 +199,7 @@ object QueryContext:
         morsels = ScarletRuntime.get.morsels,
       ),
       JobId(jobs.incrementAndGet()),
+      None,
     )
 
   /**
@@ -202,21 +210,36 @@ object QueryContext:
    */
   def run[A](query: QueryContext)(body: QueryContext => A): A =
     JobScope.using(query.jobId.toLong) {
-      val outcome: Either[Throwable, A] =
-        try Right[Throwable, A](body(query))
-        catch case failed: Throwable => Left[Throwable, A](failed)
-      try query.release()
-      catch
-        case released: Throwable =>
-          outcome match
-            case Left(failed) =>
-              failed.addSuppressed(released)
-            case Right(_) =>
-              throw released
-      outcome match
-        case Right(value) => value
-        case Left(failed) => throw failed
+      withMetrics(query) {
+        val outcome: Either[Throwable, A] =
+          try Right[Throwable, A](body(query))
+          catch case failed: Throwable => Left[Throwable, A](failed)
+        try query.release()
+        catch
+          case released: Throwable =>
+            outcome match
+              case Left(failed) =>
+                failed.addSuppressed(released)
+              case Right(_) =>
+                throw released
+        outcome match
+          case Right(value) => value
+          case Left(failed) => throw failed
+      }
     }
+
+  /**
+   * Binds this query's dedicated metrics sink, if it has one, for `body`. Workers inherit the job
+   * id through [[JobScope]], so notes on morsel or row threads go to the same sink. A
+   * compatibility context has no dedicated sink and leaves the process-wide slot in place.
+   */
+  private[execution] def withMetrics[A](query: QueryContext)(body: => A): A =
+    query.dedicatedMetrics match
+      case Some(sink) =>
+        JobScope.using(query.jobId.toLong) {
+          ColumnMetrics.withJobSink(query.jobId.toLong, sink)(body)
+        }
+      case None => body
 
   /** Runs each action; later exceptions are suppressed on the first failure. */
   private def firstFailure(actions: (() => Unit)*): Option[Exception] =

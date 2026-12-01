@@ -1,8 +1,11 @@
 package com.ewoodbury.scarlet.columnar
 
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.{AtomicLong, AtomicReference}
 
 import scala.annotation.unused
+
+import com.ewoodbury.scarlet.core.JobScope
 
 /**
  * Receives one note per published batch, morsel visit, decoded row group, or primitive encode.
@@ -125,8 +128,14 @@ object ColumnMetrics:
 
   private val current: AtomicReference[MetricsSink] = new AtomicReference(NoOpSink)
 
-  /** The sink notes currently go to. A later [[install]] is visible to existing readers. */
-  def sink: MetricsSink = current.get()
+  private val jobs: ConcurrentHashMap[java.lang.Long, MetricsSink] = new ConcurrentHashMap()
+
+  /**
+   * The sink notes currently go to. A job-bound sink from [[withJobSink]] wins while that job is
+   * on [[JobScope]]. Otherwise this is the process-wide installed sink. A later [[install]] is
+   * visible to readers that are not inside a job-bound sink.
+   */
+  def sink: MetricsSink = active
 
   /**
    * Install `sink` and return the sink it replaced.
@@ -150,6 +159,22 @@ object ColumnMetrics:
     val previous = install(sink)
     try body
     finally restore(previous)
+
+  /**
+   * Bind `sink` to `jobId` for `body`. Notes taken while [[JobScope]] is that id, including on
+   * workers that inherit the id, go to `sink` instead of the process-wide slot. Nested binds of
+   * the same id restore the previous sink. Jobs do not share a map entry.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Null", "org.wartremover.warts.Equals"))
+  def withJobSink[A](jobId: Long, sink: MetricsSink)(body: => A): A =
+    val key = java.lang.Long.valueOf(jobId)
+    val previous = jobs.put(key, sink)
+    try body
+    finally
+      if previous == null then
+        val _ = jobs.remove(key, sink)
+      else
+        val _ = jobs.put(key, previous)
 
   /** Batches on the installed [[CountingSink]], or zero when the sink is anything else. */
   def batchCount: Long = counting.fold(0L)(_.batchCount)
@@ -175,21 +200,29 @@ object ColumnMetrics:
   /** Spill bytes published on the installed [[CountingSink]], or zero otherwise. */
   def spillByteCount: Long = counting.fold(0L)(_.spillByteCount)
 
-  private def counting: Option[CountingSink] = current.get() match
+  private def counting: Option[CountingSink] = active match
     case sink: CountingSink => Some(sink)
     case _: MetricsSink => None
 
+  @SuppressWarnings(Array("org.wartremover.warts.Null"))
+  private def active: MetricsSink =
+    JobScope.current match
+      case Some(id) =>
+        val bound = jobs.get(java.lang.Long.valueOf(id))
+        if bound eq null then current.get() else bound
+      case None => current.get()
+
   private[columnar] def batch(): Unit =
-    current.get().batch()
+    active.batch()
 
   private[columnar] def visit(): Unit =
-    current.get().visit()
+    active.visit()
 
   private[columnar] def decoded(rows: Int): Unit =
-    current.get().decoded(rows)
+    active.decoded(rows)
 
   private[columnar] def primitiveEncode(): Unit =
-    current.get().primitiveEncode()
+    active.primitiveEncode()
 
   private[columnar] def fused(): Unit =
-    current.get().fused()
+    active.fused()

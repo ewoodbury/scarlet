@@ -7,7 +7,7 @@ import com.ewoodbury.scarlet.columnar.{
   ColumnarFallback,
   LongOuterPipeline,
 }
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.Plan
 
 import ColumnarInterpreter.{Columns, interpretAt, longPairsOf}
 
@@ -90,7 +90,7 @@ private[execution] object LongOuterArms:
             probe,
             build,
             ColumnarPlanner.parallelism,
-            ScarletConf.get.broadcastBuildBudgetBytes,
+            ColumnarPlanner.activeConf.broadcastBuildBudgetBytes,
           ),
           AbsentSide.Right,
         )
@@ -110,7 +110,7 @@ private[execution] object LongOuterArms:
             ColumnarPlanner.shuffleWidth,
             ColumnarPlanner.parallelism,
             ColumnarPlanner.batchSize,
-            ScarletConf.get.broadcastBuildBudgetBytes,
+            ColumnarPlanner.activeConf.broadcastBuildBudgetBytes,
           ),
           AbsentSide.Right,
         )
@@ -143,7 +143,7 @@ private[execution] object LongOuterArms:
             probeBatches,
             buildBatches,
             ColumnarPlanner.parallelism,
-            ScarletConf.get.broadcastBuildBudgetBytes,
+            ColumnarPlanner.activeConf.broadcastBuildBudgetBytes,
           )
         }
       case (
@@ -161,7 +161,7 @@ private[execution] object LongOuterArms:
             ColumnarPlanner.shuffleWidth,
             ColumnarPlanner.parallelism,
             ColumnarPlanner.batchSize,
-            ScarletConf.get.broadcastBuildBudgetBytes,
+            ColumnarPlanner.activeConf.broadcastBuildBudgetBytes,
           )
         }
       case (
@@ -198,7 +198,7 @@ private[execution] object LongOuterArms:
             probeBatches,
             buildBatches,
             ColumnarPlanner.parallelism,
-            ScarletConf.get.broadcastBuildBudgetBytes,
+            ColumnarPlanner.activeConf.broadcastBuildBudgetBytes,
           )
         }
       case (
@@ -216,7 +216,7 @@ private[execution] object LongOuterArms:
             ColumnarPlanner.shuffleWidth,
             ColumnarPlanner.parallelism,
             ColumnarPlanner.batchSize,
-            ScarletConf.get.broadcastBuildBudgetBytes,
+            ColumnarPlanner.activeConf.broadcastBuildBudgetBytes,
           )
         }
       case (

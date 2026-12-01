@@ -1,7 +1,5 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.ScarletConf
-
 /**
  * Picks broadcast for an unhinted inner join when the build side's row count is already known.
  *
@@ -14,7 +12,7 @@ private[execution] object JoinCost:
 
   /** True when `build` is a scan whose stored row count is at or under the broadcast threshold. */
   def preferBroadcast(build: PhysicalOp): Boolean = knownRows(build) match
-    case Some(rows) => rows <= ScarletConf.get.broadcastJoinThreshold
+    case Some(rows) => rows <= ColumnarPlanner.activeConf.broadcastJoinThreshold
     case None => false
 
   /** Row count of a scan whose every partition stores its size. Anything else is unknown. */
