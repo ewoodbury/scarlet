@@ -234,6 +234,62 @@ class TestWideExchangeSpill extends AnyFlatSpec with Matchers with BeforeAndAfte
     spilled.map(_.cells) shouldBe Vector(Vector(Cell.Int32(2), Cell.Int64(20L), Cell.Int64(7L)))
   }
 
+  it should "take the supplied spill conf and ignore the process global" in {
+    val left = WideColumns(
+      Vector(WideInput.ints("k", Array(1, 2)), WideInput.longs("v", Array(10L, 20L))),
+    )
+    val right = WideColumns(
+      Vector(WideInput.ints("k", Array(2, 3)), WideInput.longs("p", Array(7L, 8L))),
+    )
+    val memory = join(left, right, enabled = false, budget = 1L)
+    val dir = Files.createTempDirectory("scarlet-wide-spill")
+    ScarletConf.set(
+      originalConf.copy(
+        spillEnabled = false,
+        spillBudgetBytes = 1L,
+        spillDirectory = dir.toString,
+        defaultShufflePartitions = 2,
+      ),
+    )
+    WideExchange.resetForTest()
+    try
+      val off = ScarletConf.get
+      val (_, quiet) = WideJoin.hash(
+        Seq(WideBatch.encode(left)),
+        Seq(WideBatch.encode(right)),
+        left.fields,
+        right.fields,
+        0,
+        0,
+        math.max(off.defaultShufflePartitions, 1),
+        off,
+      )
+      WideExchange.filesWrittenForTest shouldBe 0L
+      WideExchange.resetForTest()
+      val (fields, parts) = WideJoin.hash(
+        Seq(WideBatch.encode(left)),
+        Seq(WideBatch.encode(right)),
+        left.fields,
+        right.fields,
+        0,
+        0,
+        math.max(off.defaultShufflePartitions, 1),
+        off.copy(spillEnabled = true),
+      )
+      WideExchange.filesWrittenForTest should be > 0L
+      val spilled = WideBatch.decode(WideJoin.combined(parts, fields), fields)
+      spilled shouldBe memory
+      spilled.map(_.cells) shouldBe memory.map(_.cells)
+      val _ = quiet
+    finally
+      ScarletConf.set(originalConf)
+      WideExchange.resetForTest()
+      SpillStore.listForTest(dir).foreach { path =>
+        val _ = Files.deleteIfExists(path)
+      }
+      val _ = Files.deleteIfExists(dir)
+  }
+
   private def join(
       left: WideColumns,
       right: WideColumns,
@@ -249,6 +305,7 @@ class TestWideExchangeSpill extends AnyFlatSpec with Matchers with BeforeAndAfte
         0,
         0,
         math.max(ScarletConf.get.defaultShufflePartitions, 1),
+        ScarletConf.get,
       )
       val batch = WideJoin.combined(parts, fields)
       val written = WideExchange.filesWrittenForTest

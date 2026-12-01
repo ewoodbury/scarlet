@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import java.io.IOException
+import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicInteger
 
 import org.scalatest.BeforeAndAfterEach
@@ -8,8 +9,8 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink}
-import com.ewoodbury.scarlet.core.{Partition, PartitionId, Plan, ScarletConf}
+import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, SpillStore, WideExchange}
+import com.ewoodbury.scarlet.core.{Partition, PartitionId, Plan, ScarletConf, WideInput}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.api.{RunnableTask, ShuffleService}
 import com.ewoodbury.scarlet.runtime.local.LocalBroadcastService
@@ -76,6 +77,46 @@ class TestQueryContext extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     query.spill.maxFiles shouldBe query.conf.spillMaxFiles
     query.spill.maxBytes shouldBe query.conf.spillMaxBytes
     query.spill.fanIn shouldBe query.conf.spillFanIn
+  }
+
+  "WideRun" should "spill a hash join from the query conf when the process global is off" in {
+    val dir = Files.createTempDirectory("scarlet-wide-spill")
+    ScarletConf.set(
+      original.copy(
+        columnarExecution = true,
+        spillEnabled = false,
+        spillBudgetBytes = 1L,
+        spillDirectory = dir.toString,
+        defaultShufflePartitions = 2,
+      ),
+    )
+    val left = DistCollection.ofColumns(
+      Vector(WideInput.ints("k", Array(1, 2)), WideInput.longs("v", Array(10L, 20L))),
+      1,
+    )
+    val right = DistCollection.ofColumns(
+      Vector(WideInput.ints("k", Array(2, 3)), WideInput.longs("p", Array(7L, 8L))),
+      1,
+    )
+    val op = ColumnarPlanner.lower(left.hashJoinColumns(right, 0, 0).plan).getOrElse {
+      fail("expected the hash join to lower")
+    }
+    WideExchange.resetForTest()
+    try
+      val quiet = QueryContext.of(ScarletConf.get, ScarletRuntime.get)
+      val _ = WideRun.partitions(op, quiet)
+      WideExchange.filesWrittenForTest shouldBe 0L
+      WideExchange.resetForTest()
+      val query = QueryContext.of(ScarletConf.get.copy(spillEnabled = true), ScarletRuntime.get)
+      val _ = WideRun.partitions(op, query)
+      WideExchange.filesWrittenForTest should be > 0L
+    finally
+      WideExchange.resetForTest()
+      ScarletConf.set(original)
+      SpillStore.listForTest(dir).foreach { path =>
+        val _ = Files.deleteIfExists(path)
+      }
+      val _ = Files.deleteIfExists(dir)
   }
 
   "ColumnarPlanner.lower" should "honor an explicit context's columnarExecution flag" in {
