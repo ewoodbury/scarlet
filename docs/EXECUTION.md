@@ -66,7 +66,9 @@ Wide API methods (`filterColumn`, `compute`, `joinColumns`, `groupColumns`, `sor
 Wide filter, project, and compute can stay partition-parallel. A wide hash join or a
 keyed group is hash-partitioned into `defaultShufflePartitions` buckets and each
 bucket is joined or aggregated in parallel; the action sees one output partition per
-bucket. A broadcast join, a global group with no key, a sort, and a limit still gather
+bucket. Collect order and `ORDER BY` ties after a keyed group follow that partition
+order, not global first-seen order; the miss path still merges groups by first-seen
+index. A broadcast join, a global group with no key, a sort, and a limit still gather
 to one partition.
 
 When `tryRun` of a sort, limit, group, join, or a filter, compute, or project above one

@@ -1044,7 +1044,8 @@ enum PhysicalOp:
    * max. A key whose measures are all null still emits a row. `key2` empty is the one-key group.
    * `distinct` appends one long column. `textMin` appends the min of one other string column.
    * `sum2` appends the sum of one other int or long. Output kind is [[PhysicalOp.Kind.Columns]].
-   * There is no spill. This does not call `groupByKey`.
+   * There is no spill. This does not call `groupByKey`. A keyed group emits one partition per
+   * shuffle bucket; order is first-seen only inside a partition.
    */
   case WideGroup(
       child: PhysicalOp,
@@ -1058,7 +1059,8 @@ enum PhysicalOp:
 
   /**
    * Group whose key list or measure list is not one of the existing kernels. Output kind is
-   * [[PhysicalOp.Kind.Columns]]. There is no spill. Order is first-seen.
+   * [[PhysicalOp.Kind.Columns]]. There is no spill. A keyed group emits one partition per shuffle
+   * bucket; order is first-seen only inside a partition.
    */
   case WideGroupList(
       child: PhysicalOp,
