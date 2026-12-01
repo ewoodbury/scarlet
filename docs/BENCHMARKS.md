@@ -1,6 +1,7 @@
 # Benchmarks
 
 `QueryBench` is the measurement instrument for the engine. It is a `main` in `scarlet-tests`.
+Other standalone bench and study mains live in the `scarlet-bench` subproject (`scarlet-bench/Test/runMain …`). `QueryBench`, `SpillBench`, and the slice fixtures used by tests stay in `scarlet-tests`. CI compiles `scarlet-bench` only from the bench and perf workflows.
 `make test` does not run it, and it does not assert on timing. A premise a command already
 killed is in `docs/NEGATIVE-RESULTS.md`: 1e7 sort `alloc_mb=702.096` at
 `SORT_ROWS=10000000 SORT_WARMUP=80 SORT_ROUNDS=30 SORT_THREADS=4`, and 1e7 `countByKey`
@@ -293,7 +294,7 @@ the probe.
 Reproduce:
 
 ```shell
-sbt -J-Xmx2g "scarlet-tests/Test/runMain com.ewoodbury.scarlet.execution.PhaseBench"
+sbt -J-Xmx2g "scarlet-bench/Test/runMain com.ewoodbury.scarlet.execution.PhaseBench"
 ```
 
 ### All-valid string and boolean encode

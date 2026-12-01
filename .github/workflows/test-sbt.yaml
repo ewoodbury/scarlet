@@ -12,6 +12,49 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Parallel to gates so scalafix's semanticdb scalacOptions do not invalidate the
+  # test compile in the same sbt process (~5 min of every gates run).
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up JDK
+        uses: actions/setup-java@v6
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Setup sbt
+        uses: sbt/setup-sbt@v1
+
+      - name: Cache coursier and sbt
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/coursier
+            ~/.sbt
+            ~/.ivy2/cache
+          key: sbt-deps-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/build.properties') }}
+          restore-keys: sbt-deps-${{ runner.os }}-
+
+      - name: Cache compiled classes
+        uses: actions/cache@v6
+        with:
+          path: |
+            **/target
+            project/target
+            project/project/target
+          key: sbt-classes-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/build.properties') }}
+          restore-keys: sbt-classes-${{ runner.os }}-
+
+      # scarlet-bench is not aggregated, so lint it explicitly.
+      - name: Lint
+        run: |
+          sbt -J-Xmx4g -batch \
+            ";checkFileLength; scalafixAll --check; scalafmtCheck; scarlet-bench/checkFileLength; scarlet-bench/scalafmtCheck"
+
   gates:
     runs-on: ubuntu-latest
     timeout-minutes: 25

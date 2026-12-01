@@ -194,6 +194,23 @@ lazy val `scarlet-tests` = (project in file("modules/scarlet-tests"))
     `scarlet-sql`,
   )
 
+
+// Perf mains and studies. Not aggregated: `sbt test` must not compile these sources.
+// bench.yml and perf.yml compile and run this project explicitly.
+lazy val `scarlet-bench` = (project in file("modules/scarlet-bench"))
+  .settings(
+    name := "scarlet-bench",
+    commonSettings,
+    wartremoverErrors ++= warnedWarts,
+    wartremoverWarnings --= warnedWarts,
+    libraryDependencies ++= Seq(scalatest % Test),
+    publish / skip := true,
+    // No suites live here; runMain stays in the sbt JVM, matching scarlet-tests.
+    Test / test := {},
+    Test / fork := false,
+  )
+  .dependsOn(`scarlet-tests` % "test->test")
+
 // Root aggregator
 lazy val root = (project in file("."))
   .aggregate(

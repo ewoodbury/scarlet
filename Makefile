@@ -2,11 +2,11 @@
 
 .PHONY: lint
 lint: ## Run linting and formatting
-	sbt ";checkFileLength; scalafixAll; scalafmt"
+	sbt ";checkFileLength; scalafixAll; scalafmt; scarlet-bench/checkFileLength; scarlet-bench/scalafmt"
 
 .PHONY: test-lint
 test-lint: ## Run linting without fixing
-	sbt ";checkFileLength; scalafixAll --check; scalafmtCheck"
+	sbt ";checkFileLength; scalafixAll --check; scalafmtCheck; scarlet-bench/checkFileLength; scarlet-bench/scalafmtCheck"
 
 .PHONY: test
 test: ## Run tests
@@ -14,7 +14,7 @@ test: ## Run tests
 
 .PHONY: perf-check
 perf-check: ## Run the same performance gate CI runs (columnar path, layout ratios)
-	sbt "scarlet-tests/Test/runMain com.ewoodbury.scarlet.execution.PerfCheck"
+	sbt "scarlet-bench/Test/runMain com.ewoodbury.scarlet.execution.PerfCheck"
 
 .PHONY: test-one
 test-one: ## Run a single suite: make test-one T=com.ewoodbury.scarlet.core.TestLocalActions
