@@ -155,6 +155,60 @@ class TestDelimitedTable extends AnyFlatSpec with Matchers with BeforeAndAfterEa
       ()
   }
 
+  "a chunked read" should "match a default read when a line and a CR span a chunk" in {
+    val fields = Vector(
+      LoadField("id", LoadKind.Int32),
+      LoadField("name", LoadKind.Utf8),
+    )
+    val longName = "x" * 40
+    val text = s"7\thello\r\n8\t$longName\n9\tlast"
+    val expected = cells(text, fields, '\t', keepAll)
+    expected shouldBe List(
+      Vector(Cell.Int32(7), Cell.Utf8("hello")),
+      Vector(Cell.Int32(8), Cell.Utf8(longName)),
+      Vector(Cell.Int32(9), Cell.Utf8("last")),
+    )
+    (1 to 9).foreach { chunk =>
+      DelimitedTable
+        .read(text, fields, '\t', keepAll, partitions, chunk)
+        .collect()
+        .toList
+        .map(_.cells) shouldBe expected
+    }
+  }
+
+  "a chunked file" should "match the in-memory read" in {
+    val fields = Vector(
+      LoadField("id", LoadKind.Int32),
+      LoadField("name", LoadKind.Utf8),
+    )
+    val text = "7\thello\r\n8\t" + ("y" * 30) + "\n"
+    val path = java.nio.file.Files.createTempFile("scarlet-load-chunk", ".tsv")
+    try
+      java.nio.file.Files.writeString(path, text)
+      val fromFile =
+        DelimitedTable.readFile(path.toString, fields, '\t', keepAll, partitions, 5)
+      fromFile.collect().toList.map(_.cells) shouldBe cells(text, fields, '\t', keepAll)
+    finally
+      java.nio.file.Files.deleteIfExists(path)
+      ()
+  }
+
+  "an empty file" should "return no rows" in {
+    val fields = Vector(LoadField("id", LoadKind.Int32))
+    val path = java.nio.file.Files.createTempFile("scarlet-load-empty", ".tsv")
+    try
+      java.nio.file.Files.writeString(path, "")
+      DelimitedTable
+        .readFile(path.toString, fields, '\t', keepAll, partitions)
+        .collect()
+        .toList shouldBe Nil
+      load("", fields, '\t', keepAll).collect().toList shouldBe Nil
+    finally
+      java.nio.file.Files.deleteIfExists(path)
+      ()
+  }
+
   "a missing file" should "name the path" in {
     val fields = Vector(LoadField("id", LoadKind.Int32))
     val missing = "/tmp/scarlet-no-such-load-file.tsv"

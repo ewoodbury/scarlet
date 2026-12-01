@@ -11,10 +11,13 @@ import com.ewoodbury.scarlet.core.{DateRule, DecimalRules, WideInput, WideRow}
  * There is no header and no quoting. A final newline does not add a row. One trailing carriage
  * return on a line is removed. `\N` is null. An empty field is null except text, which is `""`. A
  * day is an int, days since 1970-01-01. An epoch is a long, seconds since that midnight. A scaled
- * value is an unscaled long: the fraction is padded with zeros up to the scale and is not rounded.
- * Scale is 0 through 9. The result is the `keep` columns in that order, or every field when `keep`
- * is empty. One empty field after the last column is dropped, which is the trailing delimiter
- * dbgen writes.
+ * value is a decimal at precision 18 and that scale: the fraction is padded with zeros up to the
+ * scale and is not rounded. A 19th digit is refused. Scale is 0 through 9. The result is the
+ * `keep` columns in that order, or every field when `keep` is empty. One empty field after the
+ * last column is dropped, which is the trailing delimiter dbgen writes.
+ *
+ * A file or a string is read in character chunks, not as one string. Lines still split on `\n`
+ * only. The projected columns are held in memory when the load finishes.
  */
 enum LoadKind:
   case Int32
@@ -29,15 +32,18 @@ enum LoadKind:
 /** One file column, in file order. */
 final case class LoadField(name: String, kind: LoadKind)
 
+@SuppressWarnings(Array("org.wartremover.warts.Var"))
 object DelimitedTable:
 
   private val NullToken = "\\N"
 
   private val MaxScale = 9
 
+  private[execution] val DefaultReadChunk: Int = 8192
+
   /**
-   * Reads a UTF-8 file into one string, then [[read]]. The projected columns are still held in
-   * memory.
+   * Reads a UTF-8 file in character chunks. The projected columns are still held in memory when
+   * the load finishes.
    */
   def readFile(
       path: String,
@@ -46,13 +52,26 @@ object DelimitedTable:
       keep: Vector[String],
       partitions: Int,
   ): DistCollection[WideRow] =
-    val source = scala.io.Source.fromFile(path, "UTF-8")
-    try read(source.mkString, fields, delimiter, keep, partitions)
-    finally source.close()
+    readFile(path, fields, delimiter, keep, partitions, DefaultReadChunk)
+
+  private[execution] def readFile(
+      path: String,
+      fields: Vector[LoadField],
+      delimiter: Char,
+      keep: Vector[String],
+      partitions: Int,
+      chunkChars: Int,
+  ): DistCollection[WideRow] =
+    val reader = new java.io.InputStreamReader(
+      new java.io.FileInputStream(path),
+      java.nio.charset.StandardCharsets.UTF_8,
+    )
+    try load(reader, fields, delimiter, keep, partitions, chunkChars)
+    finally reader.close()
 
   /**
-   * Materializes the projected columns. `fields` is the file schema. `partitions` must be positive
-   * and is passed to [[DistCollection.ofColumns]].
+   * Materializes the projected columns from a string, also in character chunks. `fields` is the
+   * file schema. `partitions` must be positive and is passed to [[DistCollection.ofColumns]].
    */
   def read(
       text: String,
@@ -61,11 +80,41 @@ object DelimitedTable:
       keep: Vector[String],
       partitions: Int,
   ): DistCollection[WideRow] =
+    read(text, fields, delimiter, keep, partitions, DefaultReadChunk)
+
+  private[execution] def read(
+      text: String,
+      fields: Vector[LoadField],
+      delimiter: Char,
+      keep: Vector[String],
+      partitions: Int,
+      chunkChars: Int,
+  ): DistCollection[WideRow] =
+    load(new java.io.StringReader(text), fields, delimiter, keep, partitions, chunkChars)
+
+  private def load(
+      reader: java.io.Reader,
+      fields: Vector[LoadField],
+      delimiter: Char,
+      keep: Vector[String],
+      partitions: Int,
+      chunkChars: Int,
+  ): DistCollection[WideRow] =
+    require(chunkChars > 0, "read chunk must be positive")
     val chosen = checked(fields, keep, partitions)
-    val table = parsed(text, fields, delimiter)
-    val columns = chosen.map { (field, index) =>
-      val column = table.map(row => at(row, index))
-      toInput(field.name, field.kind, column)
+    val builders = chosen.map(_ => Vector.newBuilder[Value])
+    eachLine(reader, chunkChars) { (line, lineNumber) =>
+      val tokens = lineTokens(line, lineNumber, fields.size, delimiter)
+      var i = 0
+      while (i < chosen.size) {
+        val (field, index) = chosen(i)
+        builders(i) += parseToken(at(tokens, index, lineNumber), field.kind, lineNumber)
+        i += 1
+      }
+    }
+    val columns = chosen.zip(builders).map { (pair, builder) =>
+      val (field, _) = pair
+      toInput(field.name, field.kind, builder.result())
     }
     DistCollection.ofColumns(columns, partitions)
 
@@ -97,22 +146,25 @@ object DelimitedTable:
         else (fields(index), index)
       }
 
-  private def parsed(
-      text: String,
-      fields: Vector[LoadField],
-      delimiter: Char,
-  ): Vector[Vector[Value]] =
-    linesOf(text).zipWithIndex.map { (line, index) =>
-      parseLine(line, index + 1, fields, delimiter)
-    }
-
   /** Lines split on `\n` only. A final newline ends the last row and is not itself a row. */
-  private def linesOf(text: String): Vector[String] =
-    if (text.isEmpty) then Vector.empty
-    else
-      val parts = splitFrom(text, '\n', 0, Nil).toVector
-      val body = if (text.charAt(text.length - 1) == '\n') then parts.dropRight(1) else parts
-      body.map(stripCarriage)
+  private def eachLine(reader: java.io.Reader, chunkChars: Int)(fn: (String, Int) => Unit): Unit =
+    val buf = new Array[Char](chunkChars)
+    val carry = new java.lang.StringBuilder()
+    var lineNumber = 1
+    var n = reader.read(buf)
+    while (n >= 0) {
+      var i = 0
+      while (i < n) {
+        if (buf(i) == '\n') then
+          fn(stripCarriage(carry.toString), lineNumber)
+          carry.setLength(0)
+          lineNumber += 1
+        else carry.append(buf(i))
+        i += 1
+      }
+      n = reader.read(buf)
+    }
+    if (carry.length() > 0) then fn(stripCarriage(carry.toString), lineNumber)
 
   private def stripCarriage(line: String): String =
     if (line.nonEmpty && line.charAt(line.length - 1) == '\r') then
@@ -130,20 +182,20 @@ object DelimitedTable:
     if (cut < 0) then (text.substring(start) :: acc).reverse
     else splitFrom(text, delimiter, cut + 1, text.substring(start, cut) :: acc)
 
-  private def parseLine(
+  private def lineTokens(
       line: String,
       lineNumber: Int,
-      fields: Vector[LoadField],
+      width: Int,
       delimiter: Char,
-  ): Vector[Value] =
+  ): Vector[String] =
     if (line.isEmpty) then throw new IllegalArgumentException(s"blank line $lineNumber")
     else
-      val tokens = withoutTrailing(splitFrom(line, delimiter, 0, Nil).toVector, fields.size)
-      if (tokens.size != fields.size) then
+      val tokens = withoutTrailing(splitFrom(line, delimiter, 0, Nil).toVector, width)
+      if (tokens.size != width) then
         throw new IllegalArgumentException(
-          s"line $lineNumber has ${tokens.size} fields, expected ${fields.size}",
+          s"line $lineNumber has ${tokens.size} fields, expected $width",
         )
-      else fields.zip(tokens).map((field, token) => parseToken(token, field.kind, lineNumber))
+      else tokens
 
   /** dbgen ends a line with the delimiter, so the split has one empty field past the schema. */
   private def withoutTrailing(tokens: Vector[String], width: Int): Vector[String] =
@@ -307,8 +359,10 @@ object DelimitedTable:
     }
     (paired.map(_._1).toArray, paired.map(_._2).toArray)
 
-  private def at(row: Vector[Value], index: Int): Value =
-    row.lift(index).getOrElse(throw new IllegalArgumentException(s"missing field $index"))
+  private def at(tokens: Vector[String], index: Int, lineNumber: Int): String =
+    tokens
+      .lift(index)
+      .getOrElse(throw new IllegalArgumentException(s"line $lineNumber missing field $index"))
 
   private def bad(line: Int, token: String, reason: String): Nothing =
     throw new IllegalArgumentException(s"line $line: '$token' is $reason")
