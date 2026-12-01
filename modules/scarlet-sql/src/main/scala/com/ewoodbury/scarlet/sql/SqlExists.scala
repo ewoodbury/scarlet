@@ -11,9 +11,10 @@ import com.ewoodbury.scarlet.core.*
  * Exists with one equi-join key and one outer inequality.
  *
  * Nulls are skipped by distinct and min, so a null inner value does not satisfy `<>`. More than
- * one distinct value matches every present outer value. One distinct value matches only when it
- * differs. The group has one row per key, so a repeated inner match does not multiply the outer
- * row. Not exists keeps every other outer row, including a null outer value.
+ * one distinct value matches every present outer value. A null outer value matches nothing,
+ * because `<>` of null is not true. One distinct value matches only when it differs. The group has
+ * one row per key, so a repeated inner match does not multiply the outer row. Not exists keeps
+ * every other outer row, including a null outer value.
  */
 private object SqlExists:
 
@@ -21,6 +22,8 @@ private object SqlExists:
   private val manyName: String = "scarletExistsMany"
   private val singleName: String = "scarletExistsSingle"
   private val diffName: String = "scarletExistsDiff"
+  private val selfName: String = "scarletExistsSelf"
+  private val liveName: String = "scarletExistsLive"
   private val otherName: String = "scarletExistsOther"
   private val hitName: String = "scarletExistsHit"
   private val markName: String = "scarletExistsMark"
@@ -74,7 +77,7 @@ private object SqlExists:
       else frame.rows.joinColumns(grouped, outerKey, 0)
     val width = SqlConvert.schema(frame).size
     val decided = decide(joined, width, outerValue)
-    val hitAt = width + 8
+    val hitAt = width + 10
     val kept =
       if reject then absent(decided, hitAt, width + 3)
       else decided.filterColumn(hitAt, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
@@ -121,8 +124,10 @@ private object SqlExists:
     case _ => false
 
   /**
-   * Appends a bool that is true when another inner value exists. Ordinals are the outer width plus
-   * the grouped count, distinct, and min, in that order.
+   * Appends a bool that is true when another inner value exists. Grouped columns are the count,
+   * the distinct count, and the min. `outer = outer` is true when that value is present and null
+   * when it is not. The many-distinct arm is that test AND `many`, so a null outer value stays
+   * unknown instead of becoming true.
    */
   private def decide(
       joined: DistCollection[WideRow],
@@ -135,15 +140,20 @@ private object SqlExists:
     val manyAt = width + 4
     val singleAt = width + 5
     val diffAt = width + 6
-    val otherAt = width + 7
+    val selfAt = width + 7
+    val liveAt = width + 8
+    val otherAt = width + 9
     val withOne = joined.compute(ColumnExpr.Lit(ColumnLiteral.Int64(1L)), oneName)
     val withMany = withOne.compute(ColumnExpr.Compare(CompareOp.Gt, distinctAt, oneAt), manyName)
     val withSingle =
       withMany.compute(ColumnExpr.Compare(CompareOp.Eq, distinctAt, oneAt), singleName)
     val withDiff =
       withSingle.compute(ColumnExpr.Compare(CompareOp.Ne, outerValue, minAt), diffName)
-    val withOther = withDiff.compute(ColumnExpr.And(singleAt, diffAt), otherName)
-    withOther.compute(ColumnExpr.Or(manyAt, otherAt), hitName)
+    val withSelf =
+      withDiff.compute(ColumnExpr.Compare(CompareOp.Eq, outerValue, outerValue), selfName)
+    val withLive = withSelf.compute(ColumnExpr.And(manyAt, selfAt), liveName)
+    val withOther = withLive.compute(ColumnExpr.And(singleAt, diffAt), otherName)
+    withOther.compute(ColumnExpr.Or(liveAt, otherAt), hitName)
 
   /**
    * A true hit becomes a present mark. False and null stay null, and the absence compare keeps

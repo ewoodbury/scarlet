@@ -52,8 +52,8 @@ final class WideColumns private (private val buffers: Vector[WideColumn])
     new WideColumns(buffers.map(_.copyRows(keep, keep.length)))
 
   /**
-   * Appends one computed column. A null input yields null. An expression the closed set does not
-   * name throws.
+   * Appends one computed column. A null input yields null, except `AND` and `OR`. An expression
+   * the closed set does not name throws.
    */
   def compute(expr: ColumnExpr, name: String): WideColumns =
     val kind = ColumnExpr.checked(expr, fields, name)

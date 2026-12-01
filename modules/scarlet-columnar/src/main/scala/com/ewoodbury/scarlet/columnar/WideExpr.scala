@@ -6,15 +6,16 @@ import com.ewoodbury.scarlet.core.*
  * Appends one computed column to a wide batch.
  *
  * Arithmetic uses the wider input: double, then float, then long, then int. A compare yields bool.
- * A null input leaves the result null and the value slot unread. Divide uses that same widening
- * and refuses a present zero divisor. A decimal add, subtract, or multiply stays exact. An int or
- * a long beside a decimal is promoted, and a decimal beside a float becomes a double. A decimal
- * divide stores 18 digits at a scale from 4 through 8 and rounds half away from zero. `length` of
- * a string is that string's UTF-16 length. `substring` uses those same units, and a start past the
- * end is empty. A string compare uses [[com.ewoodbury.scarlet.core.CompareOp.text]], including
- * `LIKE`. A searched case reads the chosen arm: a null condition yields null, and the unchosen arm
- * is not read. Casts are the same Java conversions the row path uses. A literal fills every row
- * and is never null.
+ * A null input leaves an arithmetic, compare, cast, or function result null, and that slot unread.
+ * `AND` is false when either side is false, and `OR` is true when either side is true. `NOT` of
+ * null is null. Divide uses that same widening and refuses a present zero divisor. A decimal add,
+ * subtract, or multiply stays exact. An int or a long beside a decimal is promoted, and a decimal
+ * beside a float becomes a double. A decimal divide stores 18 digits at a scale from 4 through 8
+ * and rounds half away from zero. `length` of a string is that string's UTF-16 length. `substring`
+ * uses those same units, and a start past the end is empty. A string compare uses
+ * [[com.ewoodbury.scarlet.core.CompareOp.text]], including `LIKE`. A searched case reads the
+ * chosen arm: a null condition yields null, and the unchosen arm is not read. Casts are the same
+ * Java conversions the row path uses. A literal fills every row and is never null.
  */
 object WideExpr:
 
@@ -382,11 +383,17 @@ object WideExpr:
     val present = new Array[Boolean](length)
     var row = 0
     while (row < length) {
-      if (lp(row) && rp(row)) then
+      val leftOn = lp(row)
+      val rightOn = rp(row)
+      if (and) then
+        if ((leftOn && !flag(lv(row))) || (rightOn && !flag(rv(row)))) then present(row) = true
+        else if (leftOn && rightOn) then
+          present(row) = true
+          out(row) = 1.toByte
+      else if ((leftOn && flag(lv(row))) || (rightOn && flag(rv(row)))) then
         present(row) = true
-        val value =
-          if (and) then flag(lv(row)) && flag(rv(row)) else flag(lv(row)) || flag(rv(row))
-        if (value) then out(row) = 1.toByte
+        out(row) = 1.toByte
+      else if (leftOn && rightOn) then present(row) = true
       row += 1
     }
     BoolColumn.of(out, packed(present), length)
