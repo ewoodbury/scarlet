@@ -1,9 +1,5 @@
 package com.ewoodbury.scarlet.execution
-import org.scalatest.BeforeAndAfterEach
-import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
-
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{Partition, Plan}
 import com.ewoodbury.scarlet.execution.schema.*
 import com.ewoodbury.scarlet.execution.schema.ColumnBinding.{
   NullAdmission,
@@ -28,23 +24,7 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * [[PhysicalSchema.isIntLongProject]] is the fact the layout cannot say. [[Describe.tag]] is not
  * the check. A same-type element map asks in [[TestProjectBinding]].
  */
-class TestFilterBinding extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
-
-  private val intPairs: Plan[(Int, Int)] = Plan.Source(
-    Seq(Partition(Seq((1, 10), (2, 20)))),
-    Plan.SourceDescriptor.Pairs,
-  )
-
-  private val longPairs: Plan[(Long, Long)] = Plan.Source(
-    Seq(Partition(Seq((1L, 10L), (2L, 20L)))),
-    Plan.SourceDescriptor.LongPairs,
-  )
-
-  private val stringPairs: Plan[(String, Int)] = Plan.Source(
-    Seq(Partition(Seq("b" -> 2, "a" -> 1))),
-  )
+class TestFilterBinding extends BindingSources:
 
   private val ints: Plan[Int] = Plan.Source(
     Seq(Partition(Seq(1, 2, 3))),
@@ -65,15 +45,6 @@ class TestFilterBinding extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     Plan.JoinOp(intPairs, rightPairs, None),
     (row: (Int, (Int, Int))) => (row._1, row._2._1.toLong),
   )
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ScarletConf.set(originalConf.copy(columnarExecution = true))
-    ColumnBinding.resetChooseCallsForTest()
-
-  override def afterEach(): Unit =
-    ScarletConf.set(originalConf)
-    ()
 
   "FilterBinding" should "ask the binder for an accepted int filterKeys" in {
     val lowered = lower(Plan.FilterKeysOp(intPairs, (key: Int) => key > 0))

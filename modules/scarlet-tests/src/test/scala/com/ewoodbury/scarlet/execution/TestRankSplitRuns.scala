@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import java.nio.file.{Files, Path}
+import java.nio.file.Path
 
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
@@ -12,10 +12,15 @@ import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
- * Spilled rank split of an int-pair sort. The in-memory path is [[RankSplit]]. Partition boundaries
- * are that split, not the row executor's. A counter assertion is what shows the spill ran.
+ * Spilled rank split of an int-pair sort. The in-memory path is [[RankSplit]]. Partition
+ * boundaries are that split, not the row executor's. A counter assertion is what shows the spill
+ * ran.
  */
-class TestRankSplitRuns extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestRankSplitRuns
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with RankSplitSpillSupport:
 
   private val originalConf = ScarletConf.get
 
@@ -55,7 +60,8 @@ class TestRankSplitRuns extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     val memory = RankSplit.sortAndSplit(batches, partitions = 3, parallelism = 2)
 
     withConf(estimate, batchSize = 1, fanIn = 2, shufflePartitions = 3) { dir =>
-      val spilled = RankSplitRuns.sortAndSplit(batches, partitions = 3, parallelism = 2, ScarletConf.get)
+      val spilled =
+        RankSplitRuns.sortAndSplit(batches, partitions = 3, parallelism = 2, ScarletConf.get)
 
       identical(spilled, memory)
       RankSplitRuns.filesWrittenForTest shouldBe 0L
@@ -173,7 +179,8 @@ class TestRankSplitRuns extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     val memory = RankSplit.sortAndSplit(batches, partitions = 2, parallelism = 1)
 
     withConf(0L, batchSize = 1, fanIn = 2, shufflePartitions = 2) { dir =>
-      val spilled = RankSplitRuns.sortAndSplit(batches, partitions = 2, parallelism = 1, ScarletConf.get)
+      val spilled =
+        RankSplitRuns.sortAndSplit(batches, partitions = 2, parallelism = 1, ScarletConf.get)
 
       identical(spilled, memory)
       cells(spilled.lift(0).getOrElse(fail("missing partition 0"))) shouldBe Seq(
@@ -213,7 +220,8 @@ class TestRankSplitRuns extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     val memory = RankSplit.sortAndSplit(batches, partitions = 2, parallelism = 1)
 
     withConf(0L, batchSize = 1, fanIn = 2) { dir =>
-      val spilled = RankSplitRuns.sortAndSplit(batches, partitions = 2, parallelism = 1, ScarletConf.get)
+      val spilled =
+        RankSplitRuns.sortAndSplit(batches, partitions = 2, parallelism = 1, ScarletConf.get)
 
       identical(spilled, memory)
       cells(spilled.lift(0).getOrElse(fail("missing partition 0"))) shouldBe Seq(
@@ -271,7 +279,8 @@ class TestRankSplitRuns extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     val memory = RankSplit.sortAndSplit(batches, partitions = 3, parallelism = 1)
 
     withConf(-1L, batchSize = 1) { dir =>
-      val spilled = RankSplitRuns.sortAndSplit(batches, partitions = 3, parallelism = 1, ScarletConf.get)
+      val spilled =
+        RankSplitRuns.sortAndSplit(batches, partitions = 3, parallelism = 1, ScarletConf.get)
 
       identical(spilled, memory)
       spilled.map(_.length) shouldBe Vector(0, 0, 0)
@@ -334,7 +343,8 @@ class TestRankSplitRuns extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     withConf(0L, batchSize = 1, fanIn = 2) { dir =>
       RankSplitRuns.armWriteFailure()
       val caught = intercept[IllegalStateException] {
-        val _ = RankSplitRuns.sortAndSplit(batches, partitions = 2, parallelism = 1, ScarletConf.get)
+        val _ =
+          RankSplitRuns.sortAndSplit(batches, partitions = 2, parallelism = 1, ScarletConf.get)
       }
 
       caught.getMessage shouldBe RankSplitRuns.WriteFailed
@@ -351,7 +361,8 @@ class TestRankSplitRuns extends AnyFlatSpec with Matchers with BeforeAndAfterEac
       // Five initial runs publish. The next publish is the first merged run.
       RankSplitRuns.armWriteFailureAfter(5)
       val caught = intercept[IllegalStateException] {
-        val _ = RankSplitRuns.sortAndSplit(batches, partitions = 2, parallelism = 1, ScarletConf.get)
+        val _ =
+          RankSplitRuns.sortAndSplit(batches, partitions = 2, parallelism = 1, ScarletConf.get)
       }
 
       caught.getMessage shouldBe RankSplitRuns.WriteFailed
@@ -368,11 +379,13 @@ class TestRankSplitRuns extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     withConf(0L, batchSize = 1, fanIn = 2) { dir =>
       RankSplitRuns.armPassFailure(2)
       val caught = intercept[IllegalStateException] {
-        val _ = RankSplitRuns.sortAndSplit(batches, partitions = 2, parallelism = 1, ScarletConf.get)
+        val _ =
+          RankSplitRuns.sortAndSplit(batches, partitions = 2, parallelism = 1, ScarletConf.get)
       }
 
       caught.getMessage shouldBe RankSplitRuns.MergeFailed
-      // Five initial runs plus two from the first pass. The second pass throws before it publishes.
+      /* Five initial runs plus two from the first pass. The second pass throws before it
+       * publishes. */
       RankSplitRuns.filesWrittenForTest shouldBe 7L
       RankSplitRuns.mergePassesForTest shouldBe 1L
       SpillStore.listForTest(dir) shouldBe Vector.empty[Path]
@@ -472,30 +485,35 @@ class TestRankSplitRuns extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     finally ScarletConf.set(saved)
 
   private def withMemoryTake(plan: Plan[(Int, Int)], count: Int): Seq[(Int, Int)] =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(spillEnabled = false))
-      RankSplitRuns.resetForTest()
-      val taken = ColumnarPlanner.tryTake(plan, count).getOrElse(fail("missing in-memory prefix"))
-      RankSplitRuns.filesWrittenForTest shouldBe 0L
-      taken
-    finally
-      RankSplitRuns.resetForTest()
-      ScarletConf.set(saved)
+    withMemoryTake(
+      plan,
+      count,
+      () => RankSplitRuns.resetForTest(),
+      () => RankSplitRuns.filesWrittenForTest,
+    )
 
-  private def collect[A](collection: DistCollection[A]): Seq[A] =
-    ScarletRuntime.get.shuffle.clear()
-    collection.collect().toSeq
+  private def confAt(budget: Long, enabled: Boolean): ScarletConf =
+    confAt(originalConf, budget, enabled)
 
-  private def rowCollect[A](collection: DistCollection[A]): Seq[A] =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      collection.collect().toSeq
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()
+  private def withConf(
+      budget: Long,
+      batchSize: Int = 8,
+      fanIn: Int = 8,
+      enabled: Boolean = true,
+      shufflePartitions: Int = 4,
+      maxFiles: Int = SpillStore.DefaultMaxFiles,
+  )(body: Path => Unit): Unit =
+    withSpillConf(
+      originalConf,
+      "scarlet-rank-split",
+      () => RankSplitRuns.resetForTest(),
+      budget,
+      batchSize,
+      fanIn,
+      enabled,
+      shufflePartitions,
+      maxFiles,
+    )(body)
 
   private def present(pair: (Int, Int), ordinal: Int): Boolean =
     pair.productElement(ordinal) match
@@ -510,42 +528,3 @@ class TestRankSplitRuns extends AnyFlatSpec with Matchers with BeforeAndAfterEac
   private def noInt: java.lang.Integer = null
 
   private def boxedInt(value: Int): java.lang.Integer = java.lang.Integer.valueOf(value)
-
-  private def confAt(budget: Long, enabled: Boolean): ScarletConf =
-    originalConf.copy(spillEnabled = enabled, spillBudgetBytes = budget)
-
-  private def withConf(
-      budget: Long,
-      batchSize: Int = 8,
-      fanIn: Int = 8,
-      enabled: Boolean = true,
-      shufflePartitions: Int = 4,
-      maxFiles: Int = SpillStore.DefaultMaxFiles,
-  )(body: Path => Unit): Unit =
-    val dir = Files.createTempDirectory("scarlet-rank-split")
-    RankSplitRuns.resetForTest()
-    ScarletConf.set(
-      originalConf.copy(
-        columnarExecution = true,
-        columnarBatchSize = batchSize,
-        defaultShufflePartitions = shufflePartitions,
-        threadPoolSize = 1,
-        spillEnabled = enabled,
-        spillBudgetBytes = budget,
-        spillDirectory = dir.toString,
-        spillMaxFiles = maxFiles,
-        spillMaxBytes = SpillStore.DefaultMaxBytes,
-        spillFanIn = fanIn,
-      ),
-    )
-    try body(dir)
-    finally
-      ScarletConf.set(originalConf)
-      RankSplitRuns.resetForTest()
-      deleteTree(dir)
-
-  private def deleteTree(dir: Path): Unit =
-    SpillStore.listForTest(dir).foreach { path =>
-      val _ = Files.deleteIfExists(path)
-    }
-    val _ = Files.deleteIfExists(dir)

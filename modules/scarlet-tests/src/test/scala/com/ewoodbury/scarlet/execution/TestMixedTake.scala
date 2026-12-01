@@ -22,7 +22,11 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * side disagrees makes [[MixedJoin.partitions]] return `None`. [[Describe]] is not the route. A
  * checksum is not the prefix.
  */
-class TestMixedTake extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestMixedTake
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with MixedPairSupport:
 
   private val saved = ScarletConf.get
 
@@ -225,14 +229,6 @@ class TestMixedTake extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   private def right: DistCollection[(Int, Int)] =
     DistCollection.ofIntPairs(Array(1, 2, 1), Array(100, 200, 300), 2)
 
-  /** A present pair first, so the scan lowers, then a null key. */
-  private def nullKey: DistCollection[(Int, Int)] =
-    DistCollection(Seq((1, 10), erased(None, Some(20)), (2, 30)), 1)
-
-  /** A present pair first, so the scan lowers, then a null value on key 2. */
-  private def nullValue: DistCollection[(Int, Int)] =
-    DistCollection(Seq((1, 10), erased(Some(2), None), (3, 30)), 1)
-
   private def pass(values: DistCollection[(Int, Int)]): DistCollection[(Int, Int)] =
     values.mapPartitions((rows: Iterator[(Int, Int)]) => rows)
 
@@ -266,60 +262,6 @@ class TestMixedTake extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       show(body)
     }
     Observed(rows, sink.batchCount)
-
-  private def row[A](body: => A): A =
-    val current = ScarletConf.get
-    try
-      ScarletConf.set(current.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(current)
-      ScarletRuntime.get.shuffle.clear()
-
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.Null",
-      "org.wartremover.warts.Product",
-    ),
-  )
-  private def show(rows: Iterable[Any]): Seq[String] = rows.toSeq.map(showCell)
-
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.Null",
-      "org.wartremover.warts.Product",
-    ),
-  )
-  private def showCell(cell: Any): String = cell match
-    case null => "null"
-    case None => "None"
-    case Some(value) => "Some(" + showCell(value) + ")"
-    case product: Product =>
-      val cells = (0 until product.productArity).map { index =>
-        showCell(product.productElement(index))
-      }
-      cells.mkString("[", ",", "]")
-    case other => String.valueOf(other)
-
-  /** Named erasure boundary. `Tuple2` keeps a null `Integer`; `(Int, Int)` would unbox it. */
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Null",
-    ),
-  )
-  private def erased(key: Option[Int], value: Option[Int]): (Int, Int) =
-    val leftCell: AnyRef = key match
-      case Some(present) => Int.box(present)
-      case None => null
-    val rightCell: AnyRef = value match
-      case Some(present) => Int.box(present)
-      case None => null
-    Tuple2(leftCell, rightCell).asInstanceOf[(Int, Int)]
 
   private final case class Taken(rows: Seq[(Int, Int)], batches: Long, decodedRows: Long)
   private final case class Counted(count: Long, batches: Long)

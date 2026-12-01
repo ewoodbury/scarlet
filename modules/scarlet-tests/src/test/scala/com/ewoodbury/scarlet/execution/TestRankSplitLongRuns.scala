@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import java.nio.file.{Files, Path}
+import java.nio.file.Path
 
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
@@ -16,7 +16,11 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * boundaries are that split, not the row executor's. A counter assertion is what shows the spill
  * ran. The int counters stay at zero.
  */
-class TestRankSplitLongRuns extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestRankSplitLongRuns
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with RankSplitSpillSupport:
 
   private val originalConf = ScarletConf.get
 
@@ -553,30 +557,38 @@ class TestRankSplitLongRuns extends AnyFlatSpec with Matchers with BeforeAndAfte
     finally ScarletConf.set(saved)
 
   private def withMemoryTake(plan: Plan[(Long, Long)], count: Int): Seq[(Long, Long)] =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(spillEnabled = false))
-      RankSplitLongRuns.resetForTest()
-      val taken = ColumnarPlanner.tryTake(plan, count).getOrElse(fail("missing in-memory prefix"))
-      RankSplitLongRuns.filesWrittenForTest shouldBe 0L
-      taken
-    finally
-      RankSplitLongRuns.resetForTest()
-      ScarletConf.set(saved)
+    withMemoryTake(
+      plan,
+      count,
+      () => RankSplitLongRuns.resetForTest(),
+      () => RankSplitLongRuns.filesWrittenForTest,
+    )
 
-  private def collect[A](collection: DistCollection[A]): Seq[A] =
-    ScarletRuntime.get.shuffle.clear()
-    collection.collect().toSeq
+  private def confAt(budget: Long, enabled: Boolean): ScarletConf =
+    confAt(originalConf, budget, enabled)
 
-  private def rowCollect[A](collection: DistCollection[A]): Seq[A] =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      collection.collect().toSeq
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()
+  private[execution] def withConf(
+      budget: Long,
+      batchSize: Int = 8,
+      fanIn: Int = 8,
+      enabled: Boolean = true,
+      shufflePartitions: Int = 4,
+      maxFiles: Int = SpillStore.DefaultMaxFiles,
+  )(body: Path => Unit): Unit =
+    withSpillConf(
+      originalConf,
+      "scarlet-rank-split-long",
+      () => {
+        RankSplitLongRuns.resetForTest()
+        RankSplitRuns.resetForTest()
+      },
+      budget,
+      batchSize,
+      fanIn,
+      enabled,
+      shufflePartitions,
+      maxFiles,
+    )(body)
 
   private def present(pair: (Long, Long), ordinal: Int): Boolean =
     pair.productElement(ordinal) match
@@ -591,43 +603,3 @@ class TestRankSplitLongRuns extends AnyFlatSpec with Matchers with BeforeAndAfte
   private def noLong: java.lang.Long = null
 
   private def boxedLong(value: Long): java.lang.Long = java.lang.Long.valueOf(value)
-
-  private def confAt(budget: Long, enabled: Boolean): ScarletConf =
-    originalConf.copy(spillEnabled = enabled, spillBudgetBytes = budget)
-
-  private[execution] def withConf(
-      budget: Long,
-      batchSize: Int = 8,
-      fanIn: Int = 8,
-      enabled: Boolean = true,
-      shufflePartitions: Int = 4,
-      maxFiles: Int = SpillStore.DefaultMaxFiles,
-  )(body: Path => Unit): Unit =
-    val dir = Files.createTempDirectory("scarlet-rank-split-long")
-    RankSplitLongRuns.resetForTest()
-    RankSplitRuns.resetForTest()
-    ScarletConf.set(
-      originalConf.copy(
-        columnarExecution = true,
-        columnarBatchSize = batchSize,
-        defaultShufflePartitions = shufflePartitions,
-        threadPoolSize = 1,
-        spillEnabled = enabled,
-        spillBudgetBytes = budget,
-        spillDirectory = dir.toString,
-        spillMaxFiles = maxFiles,
-        spillMaxBytes = SpillStore.DefaultMaxBytes,
-        spillFanIn = fanIn,
-      ),
-    )
-    try body(dir)
-    finally
-      ScarletConf.set(originalConf)
-      RankSplitLongRuns.resetForTest()
-      deleteTree(dir)
-
-  private def deleteTree(dir: Path): Unit =
-    SpillStore.listForTest(dir).foreach { path =>
-      val _ = Files.deleteIfExists(path)
-    }
-    val _ = Files.deleteIfExists(dir)

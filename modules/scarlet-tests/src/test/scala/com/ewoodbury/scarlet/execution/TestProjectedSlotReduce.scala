@@ -7,7 +7,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.ScarletConf
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -23,7 +23,11 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * `filterValues(_ >= 20)` on `(k + 1, v)` keeps `(2, 30)`, so the groups are
  * `{2 -> 30, 3 -> 20, 4 -> 40}`.
  */
-class TestProjectedSlotReduce extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestProjectedSlotReduce
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with IntPairSources:
 
   private val originalConf = ScarletConf.get
 
@@ -507,46 +511,6 @@ class TestProjectedSlotReduce extends AnyFlatSpec with Matchers with BeforeAndAf
       .getOrElse(fail("plan stayed on the row path"))
 
   /**
-   * A null key becomes `nullKey`. A present key is incremented. `productElement` keeps a null
-   * value, so both paths see it.
-   */
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Null",
-      "org.wartremover.warts.Throw",
-    ),
-  )
-  private def shiftNullKey(calls: AtomicInteger, nullKey: Int): ((Int, Int)) => (Int, Int) =
-    pair => {
-      val _ = calls.incrementAndGet()
-      val product = pair.asInstanceOf[Product]
-      val value = product.productElement(1)
-      val key = product.productElement(0) match
-        case null => nullKey
-        case present: Int => present + 1
-        case other => throw new IllegalArgumentException(s"pair map saw $other")
-      Tuple2(Int.box(key), value).asInstanceOf[(Int, Int)]
-    }
-
-  /** A present key equal to `dropped` becomes null. The value stays. */
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Equals",
-      "org.wartremover.warts.Null",
-    ),
-  )
-  private def dropIntKey(calls: AtomicInteger, dropped: Int): ((Int, Int)) => (Int, Int) =
-    pair => {
-      val _ = calls.incrementAndGet()
-      val key = if (pair._1 == dropped) null else Int.box(pair._1)
-      Tuple2(key, Int.box(pair._2)).asInstanceOf[(Int, Int)]
-    }
-
-  /**
    * Key order is sorted. A null int is the text `null`. The iterable is read as references so a
    * lone null value is not unboxed to `0`.
    */
@@ -567,44 +531,3 @@ class TestProjectedSlotReduce extends AnyFlatSpec with Matchers with BeforeAndAf
       }
       .toSeq
       .sortBy(_._1)
-
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Null",
-    ),
-  )
-  private def nullIntValueSource(): DistCollection[(Int, Int)] =
-    def cell(key: Int, value: Any): (Int, Int) =
-      Tuple2(Int.box(key), value).asInstanceOf[(Int, Int)]
-    DistCollection(Plan.Source(Seq(Partition(Seq(cell(4, 4), cell(1, null))))))
-
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Null",
-    ),
-  )
-  private def nullIntKeySource(): DistCollection[(Int, Int)] =
-    def cell(key: Any, value: Int): (Int, Int) =
-      Tuple2(key, Int.box(value)).asInstanceOf[(Int, Int)]
-    DistCollection(
-      Plan.Source(
-        Seq(
-          Partition(Seq(cell(1, 4), cell(null, 9), cell(1, 5), cell(2, -1))),
-          Partition(Seq(cell(2, 6), cell(null, 8))),
-        ),
-      ),
-    )
-
-  private def row[A](body: => A): A =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()
