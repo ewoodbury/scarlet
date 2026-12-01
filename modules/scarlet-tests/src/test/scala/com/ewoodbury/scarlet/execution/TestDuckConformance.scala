@@ -1,0 +1,182 @@
+package com.ewoodbury.scarlet.execution
+
+import org.scalatest.BeforeAndAfterEach
+import org.scalatest.flatspec.AnyFlatSpec
+import org.scalatest.matchers.should.Matchers
+
+import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+
+/**
+ * A small DuckDB oracle on SQL Scarlet already claims. Tables stay tiny so the suite is part of
+ * `sbt test`. Values compare after integer and decimal widths are aligned; official PlanParity
+ * pins are not changed.
+ */
+@SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.IsInstanceOf"))
+class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+
+  private val original = ScarletConf.get
+  private val base = original.copy(
+    columnarExecution = true,
+    columnarBatchSize = 4,
+    threadPoolSize = 2,
+    defaultShufflePartitions = 2,
+    spillEnabled = false,
+  )
+
+  override def beforeEach(): Unit =
+    super.beforeEach()
+    ExecutionModuleSupport.initialize()
+    ScarletConf.set(base)
+
+  override def afterEach(): Unit =
+    ScarletConf.set(original)
+    ()
+
+  "a count" should "match DuckDB" in {
+    agree("select count(*) as n from sales", sales)
+  }
+
+  "a grouped sum" should "match DuckDB" in {
+    agree("select k, sum(q) as total from sales group by k order by k", sales)
+  }
+
+  "an inner join" should "match DuckDB" in {
+    val sql =
+      """select offer.k, offer.q, supply.p
+        |from offer join supply on offer.k = supply.k
+        |order by offer.k, offer.q, supply.p""".stripMargin
+    agree(sql, offer ++ supply)
+  }
+
+  "query 6" should "match DuckDB on the claimed revenue" in {
+    agree(query6, lineitem, Set("l_shipdate"))
+    scarlet(query6, lineitem).map(_.cells) shouldBe List(Vector(Cell.Decimal(18, 4, 85000L)))
+  }
+
+  "a decimal average" should "match DuckDB on the present prices" in {
+    agree("select avg(price) as average from prices", prices)
+  }
+
+  private def agree(
+      sql: String,
+      tables: Map[String, DistCollection[WideRow]],
+      dates: Set[String],
+  ): Unit =
+    val fromScarlet = scarlet(sql, tables).map(_.cells)
+    val fromDuck = DuckConformance.query(sql, tables, dates)
+    withClue(s"scarlet=$fromScarlet duck=$fromDuck") {
+      sameRows(fromScarlet, fromDuck) shouldBe true
+    }
+
+  private def agree(sql: String, tables: Map[String, DistCollection[WideRow]]): Unit =
+    agree(sql, tables, Set.empty[String])
+
+  private def scarlet(
+      sql: String,
+      tables: Map[String, DistCollection[WideRow]],
+  ): List[WideRow] =
+    Sql.run(sql, tables) match
+      case SqlResult.Rows(rows) => rows.collect().toList
+      case SqlResult.Value(result, _) =>
+        List(WideRow(Vector(ColumnField("n", ColumnKind.Int64)), Vector(Cell.Int64(result))))
+
+  private def sameRows(left: List[Vector[Cell]], right: List[Vector[Cell]]): Boolean =
+    left.sizeCompare(right) == 0 && left.zip(right).forall((a, b) => sameRow(a, b))
+
+  private def sameRow(left: Vector[Cell], right: Vector[Cell]): Boolean =
+    left.sizeCompare(right) == 0 && left.zip(right).forall((a, b) => sameCell(a, b))
+
+  private def sameCell(left: Cell, right: Cell): Boolean = (left, right) match
+    case (Cell.Null, Cell.Null) => true
+    case (Cell.Utf8(a), Cell.Utf8(b)) => a == b
+    case (Cell.Bool(a), Cell.Bool(b)) => a == b
+    case _ =>
+      (numeric(left), numeric(right)) match
+        case (Some(a), Some(b)) => a.compareTo(b) == 0
+        case _ => left == right
+
+  private def numeric(cell: Cell): Option[java.math.BigDecimal] = cell match
+    case Cell.Int32(value) => Some(java.math.BigDecimal.valueOf(value.toLong))
+    case Cell.Int64(value) => Some(java.math.BigDecimal.valueOf(value))
+    case Cell.Float64(value) => Some(java.math.BigDecimal.valueOf(value))
+    case Cell.Float32(value) => Some(java.math.BigDecimal.valueOf(value.toDouble))
+    case Cell.Decimal(_, scale, unscaled) => Some(java.math.BigDecimal.valueOf(unscaled, scale))
+    case _ => None
+
+  private def sales: Map[String, DistCollection[WideRow]] =
+    Map(
+      "sales" -> DistCollection.ofColumns(
+        Vector(
+          WideInput.ints("k", Array(1, 1, 2, 2, 3, 4)),
+          WideInput.ints("q", Array(10, 1, 4, 5, 7, 8)),
+        ),
+        2,
+      ),
+    )
+
+  private def offer: Map[String, DistCollection[WideRow]] =
+    Map(
+      "offer" -> DistCollection.ofColumns(
+        Vector(
+          WideInput.ints("k", Array(1, 1, 2, 2)),
+          WideInput.ints("q", Array(10, 1, 4, 8)),
+        ),
+        2,
+      ),
+    )
+
+  private def supply: Map[String, DistCollection[WideRow]] =
+    Map(
+      "supply" -> DistCollection.ofColumns(
+        Vector(
+          WideInput.ints("k", Array(1, 2, 2)),
+          WideInput.ints("p", Array(100, 5, 0)),
+        ),
+        2,
+      ),
+    )
+
+  private def prices: Map[String, DistCollection[WideRow]] =
+    Map(
+      "prices" -> DistCollection.ofColumns(
+        Vector(
+          WideInput.nullableDecimals(
+            "price",
+            15,
+            2,
+            Array(150L, 0L, 250L),
+            Array(true, false, true),
+          ),
+        ),
+        2,
+      ),
+    )
+
+  private def query6: String =
+    """select sum(l_extendedprice * l_discount) as revenue
+      |from lineitem
+      |where l_shipdate >= date '1994-01-01'
+      |and l_shipdate < date '1994-01-01' + interval '1' year
+      |and l_discount between 0.06 - 0.01 and 0.06 + 0.01
+      |and l_quantity < 24""".stripMargin
+
+  private def lineitem: Map[String, DistCollection[WideRow]] =
+    val inside = dayOf("1994-06-01")
+    val edge = dayOf("1995-01-01")
+    Map(
+      "lineitem" -> DistCollection.ofColumns(
+        Vector(
+          WideInput.ints("l_shipdate", Array(inside, inside, inside, edge)),
+          WideInput.decimals("l_discount", 12, 2, Array(6L, 5L, 7L, 6L)),
+          WideInput.decimals("l_quantity", 15, 2, Array(1000L, 2000L, 2400L, 1000L)),
+          WideInput.decimals("l_extendedprice", 15, 2, Array(10000L, 5000L, 1000L, 1000L)),
+        ),
+        2,
+      ),
+    )
+
+  private def dayOf(text: String): Int = DateRule.parseDay(text) match
+    case Some(day) => day
+    case None => fail(s"$text is not a date")

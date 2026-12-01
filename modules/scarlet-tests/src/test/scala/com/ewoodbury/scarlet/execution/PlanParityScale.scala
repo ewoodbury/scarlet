@@ -9,7 +9,8 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * Run with `make test-parity-scale`, or the nightly and manual `Plan parity scale` workflow. That
  * workflow does not run 1e7.
  *
- * An external DuckDB or Postgres oracle is deferred.
+ * A small DuckDB conformance slice lives in TestDuckConformance. A Postgres oracle is still
+ * deferred.
  */
 object PlanParityScale:
 

@@ -15,8 +15,8 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * that [[CountingSink]] saw a batch or a fused fold so a silent [[ColumnarFallback]] row rerun
  * fails. Wide broadcast join, group, sort, and limit are pinned at one output partition. Wide hash
  * joins emit one partition per shuffle partition (see PlanParityScale). The 1e5 and 1e6 scale pins
- * run nightly and on demand, not on every PR. An external DuckDB or Postgres conformance oracle is
- * deferred.
+ * run nightly and on demand, not on every PR. A small DuckDB conformance slice lives in
+ * TestDuckConformance. A Postgres oracle is still deferred.
  */
 class TestPlanParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 

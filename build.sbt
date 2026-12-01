@@ -151,7 +151,10 @@ lazy val `scarlet-tests` = (project in file("modules/scarlet-tests"))
     commonSettings,
     wartremoverErrors ++= warnedWarts,
     wartremoverWarnings --= warnedWarts,
-    libraryDependencies ++= Seq(scalatest % Test),
+    libraryDependencies ++= Seq(
+      scalatest % Test,
+      "org.duckdb" % "duckdb_jdbc" % "2.0.1.0" % Test,
+    ),
     // Two forked JVMs. Suites inside a JVM stay sequential: ScarletConf is process-global,
     // and testForkedParallel stays false. parallelExecution only schedules those JVMs.
     // Each JVM gets its own temp directory so the default spill directory does not collide.
