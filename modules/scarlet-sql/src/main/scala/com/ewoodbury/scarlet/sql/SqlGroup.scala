@@ -16,8 +16,9 @@ import com.ewoodbury.scarlet.core.*
  * global group. `count` of a column counts non-null values and stays zero when the group saw only
  * nulls. `count(*)` still counts rows. `avg` divides the float sum by that non-null count. An
  * average of no present value is null. A decimal sum keeps the source scale, is null when no value
- * was present, and refuses a 19th digit. That sum is not a classic bundle. HAVING filters that
- * output. OR keeps a group when either side is true, including when the other side is null. A
+ * was present, and refuses a 19th digit. A decimal min or max keeps the source precision and
+ * scale, is null when no value was present, and is not a classic bundle either. HAVING filters
+ * that output. OR keeps a group when either side is true, including when the other side is null. A
  * fractional literal times a sum, or dividing that product by another sum, stays decimal.
  * `sum / sum` stays the float ratio.
  */
@@ -184,7 +185,7 @@ private[sql] object SqlGroup:
   private def extremeKind(frame: SqlConvert.Frame, source: Option[Int], which: String): Unit =
     SqlConvert.kindAt(frame, source.getOrElse(refused())) match
       case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 |
-          ColumnKind.Utf8 =>
+          ColumnKind.Utf8 | ColumnKind.Decimal(_, _) =>
         ()
       case other => throw new IllegalArgumentException(s"$which of $other is not supported")
 

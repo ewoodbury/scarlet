@@ -521,6 +521,8 @@ private[execution] object WideGroupSpill extends StrictLogging:
       Cell.Float32(if java.lang.Float.compare(a, b) <= 0 then a else b)
     case (Cell.Utf8(a), Cell.Utf8(b)) =>
       if TextRule.compare(a, b) <= 0 then left else right
+    case (Cell.Decimal(_, s1, a), Cell.Decimal(_, s2, b)) =>
+      if DecimalRules.compare(a, s1, b, s2) <= 0 then left else right
     case other =>
       throw new IllegalStateException(s"cannot take min of $other")
 
@@ -535,6 +537,8 @@ private[execution] object WideGroupSpill extends StrictLogging:
       Cell.Float32(if java.lang.Float.compare(a, b) >= 0 then a else b)
     case (Cell.Utf8(a), Cell.Utf8(b)) =>
       if TextRule.compare(a, b) >= 0 then left else right
+    case (Cell.Decimal(_, s1, a), Cell.Decimal(_, s2, b)) =>
+      if DecimalRules.compare(a, s1, b, s2) >= 0 then left else right
     case other =>
       throw new IllegalStateException(s"cannot take max of $other")
 

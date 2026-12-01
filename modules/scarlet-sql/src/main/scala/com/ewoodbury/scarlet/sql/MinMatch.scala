@@ -323,9 +323,9 @@ private object MinMatch:
 
   private def extremum(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 |
-        ColumnKind.Utf8 =>
+        ColumnKind.Utf8 | ColumnKind.Decimal(_, _) =>
       true
-    case ColumnKind.Bool | ColumnKind.Decimal(_, _) => false
+    case ColumnKind.Bool => false
 
   private def numeric(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float32 | ColumnKind.Float64 => true

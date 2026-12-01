@@ -117,9 +117,11 @@ order, and it should not land until that path is at least as fast.
 - It does not add a `scarlet-opt` module yet. Rewrites can land later, still as a frontend
   over `Rel`.
 - It does not start decimal from scratch. Fractional literals, decimal divide, and
-  grouped decimal sum and count already exist. Remaining decimal work is min, max, and
-  distinct; group keys; equality normalized by value and scale; join keys; `LoadKind.Scaled`
-  as decimal; and external conformance. `avg(decimal)` is still a float division.
+  grouped decimal sum and count already exist. Decimal min and max now keep the source
+  precision and scale, skip nulls, and are null when nothing was present. Remaining decimal
+  work is distinct; group keys; equality normalized by value and scale; join keys;
+  `LoadKind.Scaled` as decimal; and external conformance. `avg(decimal)` is still a float
+  division.
 
 ## Freeze
 
