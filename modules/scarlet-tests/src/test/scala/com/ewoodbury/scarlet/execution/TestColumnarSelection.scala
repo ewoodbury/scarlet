@@ -234,13 +234,7 @@ class TestColumnarSelection extends AnyFlatSpec with Matchers with BeforeAndAfte
   }
 
   it should "count an empty partition as zero and keep the other partition" in {
-    val source = Plan.Source(
-      Seq(
-        Partition(Seq.empty[(Int, Int)]),
-        Partition(Seq(2 -> 10, 1 -> 3)),
-        Partition(Seq.empty[(Int, Int)]),
-      ),
-    )
+    val source = emptyPairSource
     val filtered = Plan.FilterKeysOp(source, (key: Int) => key > 1)
     DistCollection(filtered).count() shouldBe 1L
     ColumnarPlanner.tryCount(filtered) shouldBe Some(1L)
@@ -385,13 +379,7 @@ class TestColumnarSelection extends AnyFlatSpec with Matchers with BeforeAndAfte
   }
 
   it should "sum an empty partition as zero and keep the other partition" in {
-    val source = Plan.Source(
-      Seq(
-        Partition(Seq.empty[(Int, Int)]),
-        Partition(Seq(2 -> 10, 1 -> 3)),
-        Partition(Seq.empty[(Int, Int)]),
-      ),
-    )
+    val source = emptyPairSource
     val filtered = Plan.FilterKeysOp(source, (key: Int) => key > 1)
     val values = Plan.ValuesOp(filtered)
     val keys = Plan.KeysOp(filtered)
@@ -793,6 +781,15 @@ class TestColumnarSelection extends AnyFlatSpec with Matchers with BeforeAndAfte
     filtered.collect() shouldBe Seq(2, 4)
     infoOf(filtered) shouldBe Option.empty[PartitioningInfo]
   }
+
+  private def emptyPairSource: Plan[(Int, Int)] =
+    Plan.Source(
+      Seq(
+        Partition(Seq.empty[(Int, Int)]),
+        Partition(Seq(2 -> 10, 1 -> 3)),
+        Partition(Seq.empty[(Int, Int)]),
+      ),
+    )
 
   private def counted(batch: ColumnBatch, steps: Seq[Selection.Step]): Long =
     counted(batch, 0, batch.length, steps)

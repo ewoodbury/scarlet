@@ -20,7 +20,11 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * the row path. `""` is present. `"é"` and `"e\u0301"` stay distinct. [[StringHashReduce.byKey]]
  * is the published-column path and does not see this slot. A bare project still publishes.
  */
-class TestProjectedStringReduce extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestProjectedStringReduce
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with StringPairAdapters:
 
   private val originalConf = ScarletConf.get
 
@@ -386,46 +390,6 @@ class TestProjectedStringReduce extends AnyFlatSpec with Matchers with BeforeAnd
       "org.wartremover.warts.Throw",
     ),
   )
-  private def shiftNullKey(calls: AtomicInteger): ((String, Int)) => (String, Int) =
-    pair => {
-      val _ = calls.incrementAndGet()
-      val product = pair.asInstanceOf[Product]
-      val value = product.productElement(1)
-      val key = product.productElement(0) match
-        case null => "n"
-        case present: String => present + "!"
-        case other => throw new IllegalArgumentException(s"pair map saw $other")
-      Tuple2(key, value).asInstanceOf[(String, Int)]
-    }
-
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Null",
-      "org.wartremover.warts.Throw",
-    ),
-  )
-  private def projectNull(calls: AtomicInteger): ((String, Int)) => (String, Int) =
-    pair => {
-      val _ = calls.incrementAndGet()
-      val product = pair.asInstanceOf[Product]
-      val value = product.productElement(1)
-      val key = product.productElement(0) match
-        case "drop" => null
-        case present: String => present + "!"
-        case other => throw new IllegalArgumentException(s"pair map saw $other")
-      Tuple2(key, value).asInstanceOf[(String, Int)]
-    }
-
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Null",
-      "org.wartremover.warts.Throw",
-    ),
-  )
   private def keepNull(calls: AtomicInteger): ((String, Int)) => (String, Int) =
     pair => {
       val _ = calls.incrementAndGet()
@@ -435,10 +399,3 @@ class TestProjectedStringReduce extends AnyFlatSpec with Matchers with BeforeAnd
         case other => throw new IllegalArgumentException(s"pair map saw $other")
       Tuple2(key, product.productElement(1)).asInstanceOf[(String, Int)]
     }
-
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
-  private def stringPair(key: String, value: java.lang.Integer): (String, Int) =
-    Tuple2(key, value).asInstanceOf[(String, Int)]
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def absentInt: java.lang.Integer = null
