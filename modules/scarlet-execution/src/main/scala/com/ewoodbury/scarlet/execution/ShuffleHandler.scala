@@ -67,62 +67,6 @@ final class ShuffleHandler(query: QueryContext) extends StrictLogging:
     writeKeyed(stageInfo, combined, numPartitions)
   }
 
-  /**
-   * Writes column batches hash-partitioned by the group key columns, dropping a null key. Uses the
-   * job-scoped [[ShuffleService]] already owned by this query.
-   */
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-  def handleWideGroupOutput(
-      stageInfo: StageBuilder.StageInfo,
-      results: Seq[Partition[_]],
-      op: WideColumnGroupOp,
-  ): ShuffleId =
-    WideColumnExchange.write(
-      shuffle,
-      results,
-      op.keys,
-      op.fields,
-      op.meta.numPartitions,
-    )
-
-  /**
-   * Writes column batches hash-partitioned by this side's join key, dropping a null key. Uses the
-   * job-scoped [[ShuffleService]] already owned by this query.
-   */
-  def handleWideJoinOutput(
-      stageInfo: StageBuilder.StageInfo,
-      results: Seq[Partition[_]],
-      op: WideColumnJoinOp,
-      stageGraph: StageBuilder.StageGraph,
-  ): ShuffleId =
-    val (key, fields) = joinSide(stageInfo, op, stageGraph)
-    WideColumnExchange.write(
-      shuffle,
-      results,
-      Vector(key),
-      fields,
-      op.meta.numPartitions,
-    )
-
-  private def joinSide(
-      writer: StageBuilder.StageInfo,
-      op: WideColumnJoinOp,
-      stageGraph: StageBuilder.StageGraph,
-  ): (Int, Vector[com.ewoodbury.scarlet.core.ColumnField]) =
-    val side = stageGraph.stages.values.iterator
-      .flatMap(_.inputSources)
-      .collectFirst {
-        case StageBuilder.ShuffleInput(stageId, Some(tagged), _) if stageId == writer.id =>
-          tagged
-      }
-    side match
-      case Some(StageBuilder.Side.Left) => (op.leftKey, op.leftFields)
-      case Some(StageBuilder.Side.Right) => (op.rightKey, op.rightFields)
-      case other =>
-        throw new IllegalStateException(
-          s"wide join write for stage ${writer.id.toInt} has no left/right side (found: $other)",
-        )
-
   @SuppressWarnings(
     Array(
       "org.wartremover.warts.MutableDataStructures",

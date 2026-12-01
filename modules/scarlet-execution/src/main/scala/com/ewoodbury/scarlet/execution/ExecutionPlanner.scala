@@ -22,9 +22,7 @@ object ShuffleWriteReason:
   private[execution] def forDependents(
       shuffleDependents: Seq[StageBuilder.StageInfo],
   ): ShuffleWriteReason =
-    wideGroupWrite(shuffleDependents)
-      .orElse(wideJoinWrite(shuffleDependents))
-      .orElse(distinctWrite(shuffleDependents))
+    distinctWrite(shuffleDependents)
       .getOrElse {
         val wideOps = shuffleDependents.flatMap(_.wideOp)
         if (wideOps.exists(_.isInstanceOf[SortByWideOp[_, _]])) DownstreamSortBy
@@ -49,46 +47,6 @@ object ShuffleWriteReason:
    * Element-hash write when every dependent is `distinct` at one width. A mixed diamond throws:
    * the other dependent does not read `(element, ())` pairs.
    */
-  /**
-   * Column-batch write hashed by the group columns. A mixed diamond throws: the other dependent
-   * does not read those batches.
-   */
-  private def wideGroupWrite(
-      shuffleDependents: Seq[StageBuilder.StageInfo],
-  ): Option[ShuffleWriteReason] = {
-    val groupOps = shuffleDependents.flatMap(_.wideOp).collect { case op: WideColumnGroupOp =>
-      op
-    }
-    if groupOps.isEmpty then None
-    else if shuffleDependents.forall(_.wideOp.exists(_.isInstanceOf[WideColumnGroupOp])) &&
-      groupOps.map(_.meta.numPartitions).distinct.length == 1
-    then Some(DownstreamWideGroup(groupOps.iterator.next()))
-    else
-      throw new IllegalStateException(
-        "a wide group shuffle cannot share its write with another shuffle dependent",
-      )
-  }
-
-  /**
-   * Column-batch write hashed by the join key column on this side. A mixed diamond throws: the
-   * other dependent does not read those batches.
-   */
-  private def wideJoinWrite(
-      shuffleDependents: Seq[StageBuilder.StageInfo],
-  ): Option[ShuffleWriteReason] = {
-    val joinOps = shuffleDependents.flatMap(_.wideOp).collect { case op: WideColumnJoinOp =>
-      op
-    }
-    if joinOps.isEmpty then None
-    else if shuffleDependents.forall(_.wideOp.exists(_.isInstanceOf[WideColumnJoinOp])) &&
-      joinOps.map(_.meta.numPartitions).distinct.length == 1
-    then Some(DownstreamWideJoin(joinOps.iterator.next()))
-    else
-      throw new IllegalStateException(
-        "a wide join shuffle cannot share its write with another shuffle dependent",
-      )
-  }
-
   private def distinctWrite(
       shuffleDependents: Seq[StageBuilder.StageInfo],
   ): Option[ShuffleWriteReason] = {
@@ -154,12 +112,6 @@ object ShuffleWriteReason:
 
   /** A downstream stage reads this output through a shuffle boundary. */
   case object DownstreamShuffle extends ShuffleWriteReason
-
-  /** A downstream wide group reads this output, hashed by the group key columns. */
-  final case class DownstreamWideGroup(op: WideColumnGroupOp) extends ShuffleWriteReason
-
-  /** A downstream wide join reads this output, hashed by that side's join key. */
-  final case class DownstreamWideJoin(op: WideColumnJoinOp) extends ShuffleWriteReason
 
   /** A downstream sortBy range-partitions this output to preserve global order. */
   case object DownstreamSortBy extends ShuffleWriteReason
@@ -274,10 +226,6 @@ final class ExecutionPlanner(
           shuffleHandler.handleDistinctOutput(stageInfo, results, n)
         case ShuffleWriteReason.DownstreamShuffle =>
           shuffleHandler.handleShuffleOutput(stageInfo, results)
-        case ShuffleWriteReason.DownstreamWideGroup(op) =>
-          shuffleHandler.handleWideGroupOutput(stageInfo, results, op)
-        case ShuffleWriteReason.DownstreamWideJoin(op) =>
-          shuffleHandler.handleWideJoinOutput(stageInfo, results, op, stageGraph)
       }
       Some((shuffleId, reason))
     }
