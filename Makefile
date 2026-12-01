@@ -56,7 +56,7 @@ test-spill: ## Run the spill suites and bench in a forked JVM with a 128 MB heap
 	fi
 
 .PHONY: test-parity-scale
-test-parity-scale: ## Run 1e5/1e6 wide parity pins (not in the default suite)
+test-parity-scale: ## Run 1e5/1e6 wide parity pins (nightly/manual CI, not the PR gates)
 	sbt "scarlet-tests/Test/runMain com.ewoodbury.scarlet.execution.PlanParityScale"
 
 .PHONY: help

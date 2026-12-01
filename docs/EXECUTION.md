@@ -246,6 +246,7 @@ Wide broadcast join, sort, and limit are pinned at one partition. A wide hash jo
 or group emits one output partition per shuffle partition, hashed on the join or group
 key.
 `DelimitedTable` reads a file or a string in character chunks; the projected columns are still held in memory. `make test-parity-scale`
-runs the 1e5 and 1e6 wide variants; they are not in the default suite. An external DuckDB
-or Postgres conformance oracle is deferred. Other wide and SQL coverage lives in
+runs the 1e5 and 1e6 wide variants; they are not in the default suite. The `Plan parity scale`
+workflow runs that same main nightly and on demand; it is not a pull-request gate, and it does
+not run 1e7. An external DuckDB or Postgres conformance oracle is deferred. Other wide and SQL coverage lives in
 `TestSql*`, `TestTpch*`, `TestWide*`, and related suites.
