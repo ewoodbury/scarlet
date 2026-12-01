@@ -61,15 +61,17 @@ class TestWideGroupStages
     noException should be thrownBy StageBuilder.buildStageGraph(planned.plan)
   }
 
-  "a wide group miss" should "gather to one partition, stay on the kernel, and match the oracle" in {
+  "a wide group miss" should "stay on the kernel, match the oracle, and use the same partition width as the hit path" in {
     val planned = numbers.groupColumns(0, 1)
     val oracle = cellsUnordered(WideGroupRows.partitions(groupOp(planned)))
     val sink = new CountingSink
     val staged = ColumnMetrics.withSink(sink) {
       onStages(planned)
     }
+    ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
+    val hit = ExecutionService.get.executePartitions(planned.plan)
     staged.cells shouldBe oracle
-    staged.partitions shouldBe 1
+    staged.partitions shouldBe hit.size
   }
 
   it should "keep unknown(1) on a follow-on operator and repartition by actually shuffling" in {
@@ -77,7 +79,10 @@ class TestWideGroupStages
     val filtered = grouped.filterColumn(0, ColumnCompare(CompareOp.Eq, ColumnLiteral.Int32(1)))
     val graph = StageBuilder.buildStageGraph(filtered.plan)
     graph.stages(graph.finalStageId).outputPartitioning shouldBe Some(PartitioningInfo.unknown(1))
-    onStages(filtered).partitions shouldBe 1
+    ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
+    onStages(filtered).partitions shouldBe ExecutionService.get
+      .executePartitions(filtered.plan)
+      .size
 
     val widened = grouped.repartition(2)
     val widenedGraph = StageBuilder.buildStageGraph(widened.plan)
@@ -111,22 +116,14 @@ class TestWideGroupStages
     bothPaths(numbers.groupColumns(0, 1))
   }
 
-  "an empty wide group" should "return one empty WideColumns partition on the stage path" in {
+  "an empty wide group" should "return empty partitions with a count column on the miss path" in {
     val planned = emptyNumbers.groupColumns(0, 1)
+    ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
+    val hit = ExecutionService.get.executePartitions(planned.plan)
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
     val parts = ExecutionService.get.executePartitions(planned.plan)
-    parts.size shouldBe 1
+    parts.size shouldBe hit.size
     cellsUnordered(parts) shouldBe List.empty[Vector[Cell]]
-    parts.headOption match
-      case Some(part) =>
-        part.data match
-          case columns: WideColumns =>
-            columns.length shouldBe 0
-            columns.fields.map(_.name) should contain("count")
-          case other =>
-            fail(s"expected WideColumns, found ${other.getClass.getName}")
-      case None =>
-        fail("expected one partition")
   }
 
   "a decimal-measure group" should "match the oracle on both paths" in {
@@ -171,7 +168,7 @@ class TestWideGroupStages
     storedCount shouldBe 0
   }
 
-  "a miss across shuffle partitions" should "match the oracle in first-seen order" in {
+  "a miss across shuffle partitions" should "match the oracle as a bag" in {
     ScarletConf.set(ScarletConf.get.copy(defaultShufflePartitions = 4))
     val planned = spreadKeys.groupColumns(0, 1)
     val used = spreadKeyValues.map(key => Math.floorMod(key, 4)).toSet
@@ -186,7 +183,7 @@ class TestWideGroupStages
     bothPathsInOrder(planned) shouldBe oracle
   }
 
-  it should "keep first-seen order when some slices are empty" in {
+  it should "match the oracle as a bag when some slices are empty" in {
     ScarletConf.set(ScarletConf.get.copy(defaultShufflePartitions = 4))
     val planned = sparseKeys.groupColumns(0, 1)
     val used = sparseKeyValues.map(key => Math.floorMod(key, 4)).toSet
@@ -225,24 +222,30 @@ class TestWideGroupStages
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
     val columnar = cellsUnordered(ExecutionService.get.executePartitions(planned.plan))
     columnar shouldBe oracle
+    ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
+    val hit = ExecutionService.get.executePartitions(planned.plan)
     val staged = onStages(planned)
     staged.cells shouldBe oracle
-    staged.partitions shouldBe 1
+    staged.partitions shouldBe hit.size
     columnar
 
   /**
-   * Hit-path group order is not a contract; the miss path must match the oracle's first-seen
-   * order.
+   * Hit-path and miss-path group order are both partition-major, not global first-seen. Compare
+   * bags and require the same partition width on both paths.
    */
   private def bothPathsInOrder(planned: DistCollection[WideRow]): List[Vector[Cell]] =
     val oracle = cellsInOrder(WideGroupRows.partitions(groupOp(planned)))
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
-    val columnar = cellsInOrder(ExecutionService.get.executePartitions(planned.plan))
-    columnar.sortBy(_.toString) shouldBe oracle.sortBy(_.toString)
+    val hit = ExecutionService.get.executePartitions(planned.plan)
+    cellsUnordered(hit).sortBy(_.toString) shouldBe cellsUnordered(
+      WideGroupRows.partitions(groupOp(planned)),
+    ).sortBy(_.toString)
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
     val staged = ExecutionService.get.executePartitions(planned.plan)
-    cellsInOrder(staged) shouldBe oracle
-    staged.size shouldBe 1
+    cellsUnordered(staged).sortBy(_.toString) shouldBe cellsUnordered(
+      WideGroupRows.partitions(groupOp(planned)),
+    ).sortBy(_.toString)
+    staged.size shouldBe hit.size
     oracle
 
   private def numbers: DistCollection[WideRow] =

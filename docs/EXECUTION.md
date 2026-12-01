@@ -21,7 +21,8 @@ DefaultExecutionService
         |                      one partition per shuffle bucket; sort/limit gather)
         |
         +-- wide special cases when tryRun misses
-        |     Option B stages (Wide*Stages / DAGScheduler)
+        |     encode the row child once, then WideRun (same kernels as the hit)
+        |     Option B stages only if that path cannot build a physical tree
         |
         +-- MixedJoin / RowBoundary for some typed mixed plans
         |
@@ -67,25 +68,25 @@ Wide filter, project, and compute can stay partition-parallel. A wide hash join 
 keyed group is hash-partitioned into `defaultShufflePartitions` buckets and each
 bucket is joined or aggregated in parallel; the action sees one output partition per
 bucket. Collect order and `ORDER BY` ties after a keyed group follow that partition
-order, not global first-seen order; the miss path still merges groups by first-seen
-index. A broadcast join, a global group with no key, a sort, and a limit still gather
+order, not global first-seen order, on both the hit path and the miss path. A
+broadcast join, a global group with no key, a sort, and a limit still gather
 to one partition.
 
 When `tryRun` of a sort, limit, group, join, or a filter, compute, or project above one
-of those misses, `DefaultExecutionService` and `MixedAction` first try each lowerable
-child in the same job. A hit applies `WideOrderStages`, `WideGroupStages`,
-`WideJoinStages`, or `WideStepStages` to those partitions, so a lowerable scan or
-filter stays columnar. Each filter, compute, or project partition runs as a scheduled
-task (`submitWithRetry`). Only when a child also misses does a stageable tree go
-through `DAGScheduler`. A join whose output names are not unique is still staged:
-the join emits rows with the original schema, and a later filter or compute packs
-columns as `c$ordinal` and restores those names at output. A tree
-`StageBuilderWide.stageable` rejects (a wide operator above a typed row op such as
-a filter, map, union, distinct, repartition, or coalesce) runs that child as rows
-in the same job through the private `executePartitions` overload and then applies
-the production kernel; there is no nested public action and no row-oracle fallback.
-The `Wide*Rows` helpers live under test sources only; they are test-only oracles
-and are not reachable from `DefaultExecutionService`.
+of those misses, `DefaultExecutionService` and `MixedAction` run each row-only child
+in the same job, encode those rows to columns once, and finish the remaining wide
+operators on `WideRun` — the same kernels as the hit path. `columnarExecution` being
+off does not block this path: `WideRun` is called directly, not through
+`ColumnarPlanner.tryRun`. A lowerable child is reused without a row round-trip, so
+a `Filter(Group(Map))` tree becomes one `WideRun` call after the `Map` is encoded.
+When spill is on and a group bucket or a sort estimate is over budget, `WideRun`
+decodes that input to numbered rows, calls `WideGroupSpill.fold` or
+`WideOrderSpill.sort`, and encodes the result back to a column batch. Option B
+stages (`Wide*Stages` / `DAGScheduler`) remain only as a fallback when that path
+cannot build a physical tree. A join whose output names are not unique still
+returns rows with the original schema after `WideRun` decodes the batches. The
+`Wide*Rows` helpers live under test sources only; they are test-only oracles and
+are not reachable from `DefaultExecutionService`.
 
 ## StageBuilder throws
 

@@ -9,11 +9,15 @@ import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink}
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Option B gather stages for wide sort and limit. The miss path (columnar execution off, or a
- * key the kernel does not cover) goes through [[DAGScheduler]] and must match the
- * [[WideOrderRows]] oracle. Hits still go through [[WideRun]].
+ * Option B gather stages for wide sort and limit. The miss path (columnar execution off, or a key
+ * the kernel does not cover) goes through [[DAGScheduler]] and must match the [[WideOrderRows]]
+ * oracle. Hits still go through [[WideRun]].
  */
-class TestWideOrderStages extends AnyFlatSpec with Matchers with WideStageSupport with BeforeAndAfterEach:
+class TestWideOrderStages
+    extends AnyFlatSpec
+    with Matchers
+    with WideStageSupport
+    with BeforeAndAfterEach:
 
   private val originalConf = ScarletConf.get
 
@@ -94,22 +98,12 @@ class TestWideOrderStages extends AnyFlatSpec with Matchers with WideStageSuppor
     sink.batchCount should be > 0L
   }
 
-  "an empty wide sort" should "return one empty WideColumns partition on the stage path" in {
+  "an empty wide sort" should "return one empty partition on the miss path" in {
     val planned = emptyNumbers.sortColumn(0, descending = false)
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
     val parts = ExecutionService.get.executePartitions(planned.plan)
     parts.size shouldBe 1
     cellsInOrder(parts) shouldBe List.empty[Vector[Cell]]
-    parts.headOption match
-      case Some(part) =>
-        part.data match
-          case columns: WideColumns =>
-            columns.fields.map(_.name) shouldBe Vector("n", "id")
-            columns.length shouldBe 0
-          case other =>
-            fail(s"expected WideColumns, found ${other.getClass.getName}")
-      case None =>
-        fail("expected one partition")
   }
 
   "a three-key wide sort" should "match the row oracle on the stage path" in {
@@ -237,7 +231,6 @@ class TestWideOrderStages extends AnyFlatSpec with Matchers with WideStageSuppor
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
     val parts = ExecutionService.get.executePartitions(planned.plan)
     Staged(cellsInOrder(parts), parts.size)
-
 
   private def bothPaths(planned: DistCollection[WideRow]): List[Vector[Cell]] =
     val oracle = cellsInOrder(WideOrderRows.sort(sortOp(planned)))

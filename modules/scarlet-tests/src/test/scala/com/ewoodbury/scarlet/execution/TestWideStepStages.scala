@@ -12,7 +12,11 @@ import com.ewoodbury.scarlet.core.*
  * miss path must match the [[WideStepRows]] / [[WideProjectRows]] oracle. Hits still go through
  * [[WideRun]].
  */
-class TestWideStepStages extends AnyFlatSpec with Matchers with WideStageSupport with BeforeAndAfterEach:
+class TestWideStepStages
+    extends AnyFlatSpec
+    with Matchers
+    with WideStageSupport
+    with BeforeAndAfterEach:
 
   private val originalConf = ScarletConf.get
 
@@ -113,7 +117,9 @@ class TestWideStepStages extends AnyFlatSpec with Matchers with WideStageSupport
 
   "a left (id, v, v_2) joined to (id, v)" should "keep the original names under a project" in {
     val planned =
-      collidingLeft.hashJoinColumns(collidingRight, 0, 0).projectColumns(Vector((0, "id"), (1, "v")))
+      collidingLeft
+        .hashJoinColumns(collidingRight, 0, 0)
+        .projectColumns(Vector((0, "id"), (1, "v")))
     StageBuilderWide.stageable(planned.plan) shouldBe true
     val oracle = WideProjectRows.over(projectOp(planned).source, projectOp(planned).spec)
     bothPaths(planned, oracle)
@@ -180,7 +186,9 @@ class TestWideStepStages extends AnyFlatSpec with Matchers with WideStageSupport
 
   "a disallowed compare above a group" should "throw the oracle IAE when columnar is off" in {
     val planned =
-      numbers.groupColumns(0, 1).filterColumn(0, ColumnCompare(CompareOp.Eq, ColumnLiteral.Utf8("x")))
+      numbers
+        .groupColumns(0, 1)
+        .filterColumn(0, ColumnCompare(CompareOp.Eq, ColumnLiteral.Utf8("x")))
     expectFilterIae(planned)
   }
 
@@ -240,10 +248,11 @@ class TestWideStepStages extends AnyFlatSpec with Matchers with WideStageSupport
   ): Unit =
     val oracle = cellsUnordered(oracleParts)
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
-    cellsUnordered(ExecutionService.get.executePartitions(planned.plan)) shouldBe oracle
+    val hit = ExecutionService.get.executePartitions(planned.plan)
+    cellsUnordered(hit) shouldBe oracle
     val staged = onStages(planned)
     staged.cells shouldBe oracle
-    staged.partitions shouldBe 1
+    staged.partitions shouldBe hit.size
 
   private final case class Staged(
       cells: List[Vector[Cell]],
@@ -257,14 +266,16 @@ class TestWideStepStages extends AnyFlatSpec with Matchers with WideStageSupport
     Staged(cellsUnordered(parts), parts.size, parts)
 
   private def fieldNames(parts: Seq[Partition[WideRow]]): Vector[String] =
-    parts.headOption.flatMap { part =>
-      part.data match
-        case columns: WideColumns => Some(columns.fields.map(_.name))
-        case rows =>
-          rows.iterator.collectFirst { case row: WideRow =>
-            row.fields.map(_.name)
-          }
-    }.getOrElse(Vector.empty[String])
+    parts.headOption
+      .flatMap { part =>
+        part.data match
+          case columns: WideColumns => Some(columns.fields.map(_.name))
+          case rows =>
+            rows.iterator.collectFirst { case row: WideRow =>
+              row.fields.map(_.name)
+            }
+      }
+      .getOrElse(Vector.empty[String])
 
   private def left: DistCollection[WideRow] =
     DistCollection.ofColumns(

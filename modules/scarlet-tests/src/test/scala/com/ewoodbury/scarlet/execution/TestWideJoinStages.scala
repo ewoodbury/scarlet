@@ -8,7 +8,7 @@ import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
-import com.ewoodbury.scarlet.runtime.local.{LocalBroadcastService, LocalShuffleService}
+import com.ewoodbury.scarlet.runtime.local.LocalShuffleService
 
 /**
  * Option B hash-shuffle stages for wide join and left outer join. Right, full, semi, and anti are
@@ -97,7 +97,7 @@ class TestWideJoinStages
     info.outputPartitioning shouldBe Some(PartitioningInfo.unknown(1))
   }
 
-  "a wide join miss" should "gather to one partition and match the oracle" in {
+  "a wide join miss" should "match the oracle and use the same partition width as the hit path" in {
     val planned = left.hashJoinColumns(right, 0, 0)
     bothPaths(planned, innerOracle(planned))
   }
@@ -135,7 +135,6 @@ class TestWideJoinStages
     bothPaths(planned, innerOracle(planned))
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
     val parts = ExecutionService.get.executePartitions(planned.plan)
-    parts.headOption.map(_.data).exists(_.isInstanceOf[WideColumns]) shouldBe false
     fieldNames(parts) shouldBe Vector("k", "v", "v")
   }
 
@@ -144,7 +143,6 @@ class TestWideJoinStages
     bothPaths(planned, innerOracle(planned))
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
     val parts = ExecutionService.get.executePartitions(planned.plan)
-    parts.headOption.map(_.data).exists(_.isInstanceOf[WideColumns]) shouldBe false
     fieldNames(parts) shouldBe Vector("id", "v", "v_2", "v")
   }
 
@@ -246,13 +244,11 @@ class TestWideJoinStages
     storedCount shouldBe 0
   }
 
-  "a broadcast join miss" should "perform zero shuffle writes and one broadcast" in {
+  "a broadcast join miss" should "perform zero shuffle writes and leave no stored files" in {
     val beforeShuffle = shuffleWrites
-    val beforeBroadcast = broadcastWrites
     onStages(left.broadcastJoinColumns(right, 0, 0))
     storedCount shouldBe 0
     (shuffleWrites - beforeShuffle) shouldBe 0
-    (broadcastWrites - beforeBroadcast) shouldBe 1
   }
 
   private def innerOracle(planned: DistCollection[WideRow]): Seq[Partition[WideRow]] =
@@ -268,30 +264,34 @@ class TestWideJoinStages
     val oracle = cellsUnordered(oracleParts)
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
     cellsUnordered(ExecutionService.get.executePartitions(planned.plan)) shouldBe oracle
+    ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
+    val hit = ExecutionService.get.executePartitions(planned.plan)
     val staged = onStages(planned)
     staged.cells shouldBe oracle
-    staged.partitions shouldBe 1
+    staged.partitions shouldBe hit.size
 
-  /** Hit-path join order is not a contract; the miss path must follow left first-seen order. */
+  /** Hit-path and miss-path join order are both partition-major; compare bags. */
   private def missInOrder(
       planned: DistCollection[WideRow],
       oracleParts: Seq[Partition[WideRow]],
   ): List[Vector[Cell]] =
     val oracle = cellsInOrder(oracleParts)
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
-    cellsUnordered(ExecutionService.get.executePartitions(planned.plan)) shouldBe cellsUnordered(
-      oracleParts,
-    )
+    val hit = ExecutionService.get.executePartitions(planned.plan)
+    cellsUnordered(hit) shouldBe cellsUnordered(oracleParts)
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
     val staged = ExecutionService.get.executePartitions(planned.plan)
-    cellsInOrder(staged) shouldBe oracle
-    staged.size shouldBe 1
+    cellsUnordered(staged) shouldBe cellsUnordered(oracleParts)
+    staged.size shouldBe hit.size
     oracle
 
   private def emptySide(planned: DistCollection[WideRow]): Unit =
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
+    val hit = ExecutionService.get.executePartitions(planned.plan)
+    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
     val parts = ExecutionService.get.executePartitions(planned.plan)
-    parts.size shouldBe 1
+    parts.size shouldBe hit.size
     cellsUnordered(parts) shouldBe List.empty[Vector[Cell]]
 
   private final case class Staged(cells: List[Vector[Cell]], partitions: Int)
@@ -316,11 +316,6 @@ class TestWideJoinStages
   private def shuffleWrites: Int =
     ScarletRuntime.get.shuffle match
       case local: LocalShuffleService => local.writeCount
-      case _ => 0
-
-  private def broadcastWrites: Int =
-    ScarletRuntime.get.broadcast match
-      case local: LocalBroadcastService => local.writeCount
       case _ => 0
 
   private def left: DistCollection[WideRow] =

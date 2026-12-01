@@ -1,0 +1,120 @@
+package com.ewoodbury.scarlet.execution
+
+import com.ewoodbury.scarlet.core.*
+
+/**
+ * When [[ColumnarPlanner.tryRun]] misses, runs each row-only child in the same job, encodes the
+ * rows to columns once, and finishes the remaining wide operators on [[WideRun]] — the same
+ * kernels as the hit path. A child that already lowers is reused without a row round-trip. Option
+ * B stages are only a fallback when this path cannot build a physical tree.
+ */
+@SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.AsInstanceOf"))
+private[execution] object WideMissKernels:
+
+  def partitions[A](plan: Plan[A], query: QueryContext): Option[Seq[Partition[A]]] =
+    lowerEncoded(plan, query).map { op =>
+      WideRun.partitions(op, query).asInstanceOf[Seq[Partition[A]]]
+    }
+
+  private def lowerEncoded(plan: Plan[_], query: QueryContext): Option[PhysicalOp] =
+    val child = encodeChild(_, query)
+    plan match
+      case Plan.WideFilterOp(source, ordinal, compare) =>
+        WideLowering.filter(source, ordinal, compare, child)
+      case Plan.WideProjectOp(source, spec) =>
+        WideLowering.project(source, spec, child)
+      case Plan.WideComputeOp(source, expr, name) =>
+        WideLowering.compute(source, expr, name, child)
+      case Plan.WideJoinOp(left, right, leftKey, rightKey, broadcast) =>
+        WideLowering.join(left, right, leftKey, rightKey, broadcast, child)
+      case Plan.WideLeftJoinOp(left, right, leftKey, rightKey, broadcast) =>
+        WideLowering.leftJoin(left, right, leftKey, rightKey, broadcast, child)
+      case Plan.WideGroupOp(source, keys, measures) =>
+        WideLowering.group(source, keys, measures, child)
+      case Plan.WideSortOp(source, keys) =>
+        WideLowering.sort(source, keys, child)
+      case Plan.WideLimitOp(source, count, skip) =>
+        WideLowering.limit(source, count, skip, child)
+      case _ =>
+        None
+
+  /**
+   * Prefer a regular lower when the flag is on. Otherwise encode a row plan, or rebuild a wide
+   * child through this same path so a Filter(Group(Map)) tree becomes one [[WideRun]] call.
+   */
+  private def encodeChild(plan: Plan[_], query: QueryContext): Option[PhysicalOp] =
+    ColumnarPlanner.lower(plan, query).orElse {
+      if isWide(plan) then lowerEncoded(plan, query) else encodeRows(plan, query)
+    }
+
+  private def isWide(plan: Plan[_]): Boolean =
+    plan match
+      case _: Plan.WideFilterOp | _: Plan.WideProjectOp | _: Plan.WideComputeOp |
+          _: Plan.WideJoinOp | _: Plan.WideLeftJoinOp | _: Plan.WideGroupOp | _: Plan.WideSortOp |
+          _: Plan.WideLimitOp =>
+        true
+      case _ =>
+        false
+
+  private def encodeRows(plan: Plan[_], query: QueryContext): Option[PhysicalOp] =
+    val parts = rowsInJob(plan, query)
+    schemaOf(plan, parts).map { fields =>
+      PhysicalOp.Scan(PhysicalOp.Kind.Columns, pack(parts, fields))
+    }
+
+  private def rowsInJob(plan: Plan[_], query: QueryContext): Seq[Partition[_]] =
+    ExecutionService.get match
+      case svc: DefaultExecutionService => svc.executePartitions(plan, query)
+      case other =>
+        throw new IllegalStateException(
+          s"wide miss kernels require DefaultExecutionService, found ${other.getClass.getSimpleName}",
+        )
+
+  private def schemaOf(plan: Plan[_], parts: Seq[Partition[_]]): Option[Vector[ColumnField]] =
+    columnSchema(parts)
+      .orElse(rowSchema(parts))
+      .orElse(plan match
+        case wide: Plan[WideRow] @unchecked => WideFields.known(wide)
+        case _ => None)
+
+  private def columnSchema(parts: Seq[Partition[_]]): Option[Vector[ColumnField]] =
+    val tables = parts.map(_.data).collect { case columns: WideColumns => columns }
+    if tables.size != parts.size || tables.isEmpty then None
+    else
+      val fields = tables.headOption.map(_.fields).getOrElse(Vector.empty[ColumnField])
+      if tables.forall(table => sameFields(table.fields, fields)) then Some(fields) else None
+
+  private def rowSchema(parts: Seq[Partition[_]]): Option[Vector[ColumnField]] =
+    parts.iterator
+      .flatMap(_.data.iterator)
+      .collectFirst { case row: WideRow => row.fields }
+
+  private def sameFields(left: Vector[ColumnField], right: Vector[ColumnField]): Boolean =
+    left.size == right.size && left.iterator.zip(right.iterator).forall { (a, b) =>
+      a.name.compareTo(b.name) == 0 && sameKind(a.kind, b.kind)
+    }
+
+  private def sameKind(left: ColumnKind, right: ColumnKind): Boolean = (left, right) match
+    case (ColumnKind.Int32, ColumnKind.Int32) => true
+    case (ColumnKind.Int64, ColumnKind.Int64) => true
+    case (ColumnKind.Float64, ColumnKind.Float64) => true
+    case (ColumnKind.Bool, ColumnKind.Bool) => true
+    case (ColumnKind.Utf8, ColumnKind.Utf8) => true
+    case (ColumnKind.Float32, ColumnKind.Float32) => true
+    case (
+          ColumnKind.Decimal(leftPrecision, leftScale),
+          ColumnKind.Decimal(rightPrecision, rightScale),
+        ) =>
+      leftPrecision == rightPrecision && leftScale == rightScale
+    case _ => false
+
+  private def pack(parts: Seq[Partition[_]], fields: Vector[ColumnField]): Seq[Partition[_]] =
+    if parts.isEmpty then Seq(Partition(WidePack.toColumns(Vector.empty[WideRow], fields)))
+    else
+      parts.map { part =>
+        part.data match
+          case columns: WideColumns => Partition(columns)
+          case other =>
+            val rows = other.iterator.collect { case row: WideRow => row }.toVector
+            Partition(WidePack.toColumns(rows, fields))
+      }

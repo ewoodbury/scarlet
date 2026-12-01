@@ -11,13 +11,17 @@ import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, SpillStore}
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Bounded-heap proof for Option B wide group and wide sort spill. Gated to `make test-spill`
- * (`-Dscarlet.spill.heap=true` on a 128 MB forked JVM). Unique string payloads are sized so a
- * no-spill fold or gather would not fit; spill-on must pass. A companion spill-off OOM check is
- * not included: in the same forked JVM an OOM would abort the whole recipe
+ * Bounded-heap proof for wide group and wide sort spill on the [[WideRun]] path. Gated to
+ * `make test-spill` (`-Dscarlet.spill.heap=true` on a 128 MB forked JVM). Unique string payloads
+ * are sized so a no-spill fold or gather would not fit; spill-on must pass. A companion spill-off
+ * OOM check is not included: in the same forked JVM an OOM would abort the whole recipe
  * (`-XX:+ExitOnOutOfMemoryError`) and is not reliable in CI.
  */
-class TestWideStageSpillHeap extends AnyFlatSpec with Matchers with WideStageSupport with BeforeAndAfterEach:
+class TestWideStageSpillHeap
+    extends AnyFlatSpec
+    with Matchers
+    with WideStageSupport
+    with BeforeAndAfterEach:
 
   private val originalConf = ScarletConf.get
   private val groupRows: Int = 120000
@@ -37,7 +41,7 @@ class TestWideStageSpillHeap extends AnyFlatSpec with Matchers with WideStageSup
       onlyOnSpillHeap()
       withConf(enabled = true, budget = 2L * 1024L * 1024L, shufflePartitions = 1) { dir =>
         val planned = groupSource(groupRows).groupColumns(0, 1)
-        checksum(planned, WideGroupRows.partitions(groupOp(planned)), ordered = true)
+        checksum(planned, WideGroupRows.partitions(groupOp(planned)), ordered = false)
         ColumnMetrics.spillFileCount should be > 0L
         ColumnMetrics.spillByteCount should be > 0L
         info(
@@ -67,7 +71,9 @@ class TestWideStageSpillHeap extends AnyFlatSpec with Matchers with WideStageSup
     if !sys.props.get("scarlet.spill.heap").contains("true") then
       cancel("gated to make test-spill")
 
-  private def withConf(enabled: Boolean, budget: Long, shufflePartitions: Int)(body: Path => Unit): Unit =
+  private def withConf(enabled: Boolean, budget: Long, shufflePartitions: Int)(
+      body: Path => Unit,
+  ): Unit =
     val dir = Files.createTempDirectory("scarlet-wide-stage-spill-heap")
     ScarletConf.set(
       originalConf.copy(
