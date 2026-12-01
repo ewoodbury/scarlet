@@ -9,7 +9,8 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
- * `AND` and `OR` as a where predicate, a searched case, and a having predicate.
+ * `AND` and `OR` as a where predicate, a searched case, a having predicate, `IN`, `NOT BETWEEN`,
+ * and `EXISTS`.
  *
  * A row stays only when the predicate is true. `true OR null` is true. `false AND null` is false.
  * A null predicate drops the row. A null case condition is not true, and the else arm is not
@@ -50,7 +51,7 @@ class TestSqlLogic extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     ) shouldBe List(Vector(Cell.Int32(4)), Vector(Cell.Int32(6)))
   }
 
-  "a searched case" should "take the then arm when the condition is true or null" in {
+  "a searched case" should "take the then arm only when the or condition is true" in {
     run(
       "select id, case when flag = 1 or v = 1 then 1 else 0 end as hit from t order by id",
       tables,
@@ -64,7 +65,7 @@ class TestSqlLogic extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     )
   }
 
-  "a searched case" should "take the else arm when the condition is false and null" in {
+  "a searched case" should "take the else arm when the and condition is false" in {
     run(
       "select id, case when flag = 0 and v = 1 then 1 else 0 end as hit from t order by id",
       tables,
@@ -112,6 +113,77 @@ class TestSqlLogic extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     )
   }
 
+  "in" should "keep a match even when the list also has null" in {
+    run("select id from t where v in (1, null) order by id", tables) shouldBe List(
+      Vector(Cell.Int32(4)),
+      Vector(Cell.Int32(5)),
+    )
+  }
+
+  "in" should "leave a searched case null when the list is unknown" in {
+    // `0 IN (1, NULL)` is unknown, not false, so the else arm is not chosen.
+    run(
+      "select id, case when v in (1, null) then 1 else 0 end as hit from t order by id",
+      tables,
+    ) shouldBe List(
+      Vector(Cell.Int32(1), Cell.Null),
+      Vector(Cell.Int32(2), Cell.Null),
+      Vector(Cell.Int32(3), Cell.Null),
+      Vector(Cell.Int32(4), Cell.Int32(1)),
+      Vector(Cell.Int32(5), Cell.Int32(1)),
+      Vector(Cell.Int32(6), Cell.Null),
+    )
+  }
+
+  "not between" should "keep a row because a true side of the expanded or decides" in {
+    // `NOT BETWEEN` is `column < low OR column > high`. A null high bound is not a
+    // literal the converter accepts, so this is the same disjunction against a null
+    // column: `0 < 1 OR 0 > NULL` is true.
+    run("select id from t where flag < 1 or flag > v order by id", tables) shouldBe List(
+      Vector(Cell.Int32(2)),
+      Vector(Cell.Int32(3)),
+      Vector(Cell.Int32(4)),
+    )
+  }
+
+  "not between" should "take the then arm when the expanded or is true" in {
+    run(
+      "select id, case when flag < 1 or flag > v then 1 else 0 end as hit from t order by id",
+      tables,
+    ) shouldBe List(
+      Vector(Cell.Int32(1), Cell.Null),
+      Vector(Cell.Int32(2), Cell.Int32(1)),
+      Vector(Cell.Int32(3), Cell.Int32(1)),
+      Vector(Cell.Int32(4), Cell.Int32(1)),
+      Vector(Cell.Int32(5), Cell.Int32(0)),
+      Vector(Cell.Int32(6), Cell.Null),
+    )
+  }
+
+  "exists" should "not treat a null outer value as a hit" in {
+    // Two inner keys make `many` true. A null outer `<>` is unknown, so EXISTS is
+    // not true. A present outer 10 differs from 20, so that row stays.
+    run(
+      """select id from outerline
+        |where exists (select * from lineitem
+        |where lineitem.orderkey = outerline.orderkey
+        |and lineitem.suppkey <> outerline.suppkey)
+        |order by id""".stripMargin,
+      existsTables,
+    ) shouldBe List(Vector(Cell.Int32(2)))
+  }
+
+  "not exists" should "keep a null outer value" in {
+    run(
+      """select id from outerline
+        |where not exists (select * from lineitem
+        |where lineitem.orderkey = outerline.orderkey
+        |and lineitem.suppkey <> outerline.suppkey)
+        |order by id""".stripMargin,
+      existsTables,
+    ) shouldBe List(Vector(Cell.Int32(1)))
+  }
+
   /**
    * id 1 is true or null. id 2 is false or null. id 6 is false and null, or flag 2. A fully
    * present row leads so the scan has a witness.
@@ -129,6 +201,25 @@ class TestSqlLogic extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
           ),
         ),
         2,
+      ),
+    )
+
+  private def existsTables: Map[String, DistCollection[WideRow]] =
+    Map(
+      "outerline" -> DistCollection.ofColumns(
+        Vector(
+          WideInput.ints("id", Array(2, 1)),
+          WideInput.ints("orderkey", Array(1, 1)),
+          WideInput.nullableInts("suppkey", Array(10, 0), Array(true, false)),
+        ),
+        1,
+      ),
+      "lineitem" -> DistCollection.ofColumns(
+        Vector(
+          WideInput.ints("orderkey", Array(1, 1)),
+          WideInput.ints("suppkey", Array(10, 20)),
+        ),
+        1,
       ),
     )
 

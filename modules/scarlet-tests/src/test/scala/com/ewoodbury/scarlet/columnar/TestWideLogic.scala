@@ -83,7 +83,7 @@ class TestWideLogic extends AnyFlatSpec with Matchers:
     cells(rows) shouldBe Vector(Cell.Null, Cell.Bool(false), Cell.Bool(true))
   }
 
-  "a searched case" should "read the then arm when true or null is the condition" in {
+  "a searched case" should "read the then arm only when the or condition is true" in {
     val rows = fold(
       arms,
       Vector(
@@ -94,7 +94,7 @@ class TestWideLogic extends AnyFlatSpec with Matchers:
     cells(rows) shouldBe Vector(Cell.Int32(7), Cell.Null, Cell.Null)
   }
 
-  "a searched case" should "read the else arm when false and null is the condition" in {
+  "a searched case" should "read the else arm when the and condition is false" in {
     val rows = fold(
       arms,
       Vector(

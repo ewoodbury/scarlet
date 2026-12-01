@@ -12,16 +12,18 @@ import com.ewoodbury.scarlet.core.*
 /**
  * A column, or one expression, compared with literals of one kind.
  *
- * A null literal matches nothing and is dropped, so it does not change the other literals. A null
- * column value matches nothing. One remaining literal is equality. Several are one equality
- * against the list. AND binds tighter than IN, so a following conjunct arrives on this node and is
- * applied after the list. Inside a boolean, the list is one equality per literal. A subquery is
- * one key. NOT IN of a literal list names the node.
+ * A null list member is unknown. A filter drops unknown, so a null literal can be omitted from the
+ * list without changing which rows stay. Inside a boolean, each literal is one equality, and a
+ * null member is unknown, so a miss stays unknown instead of becoming false. A null column value
+ * is unknown. One remaining literal is equality. Several are one equality against the list. AND
+ * binds tighter than IN, so a following conjunct arrives on this node and is applied after the
+ * list. A subquery is one key. NOT IN of a literal list names the node.
  */
 private[sql] object SqlIn:
 
   /**
-   * One equality per literal, for a boolean that a filter cannot hold. A null literal is dropped.
+   * One equality per literal, for a boolean that a filter cannot hold. A null literal is unknown,
+   * so the disjunction stays unknown on a miss.
    */
   private[sql] def asBool(
       in: InExpression,
@@ -37,7 +39,9 @@ private[sql] object SqlIn:
     val (head, rest) = split(right)
     val kind = SqlConvert.kindAt(frame, ordinal)
     val (built, flag) = opened(head) match
-      case list: ExpressionList[?] => orEqual(frame, ordinal, members(list, kind))
+      case list: ExpressionList[?] =>
+        val (values, hadNull) = members(list, kind)
+        orEqual(frame, ordinal, values, hadNull)
       case other => SqlConvert.unsupported(other)
     rest match
       case Some(more) =>
@@ -49,13 +53,24 @@ private[sql] object SqlIn:
       frame: SqlConvert.Frame,
       ordinal: Int,
       values: Vector[ColumnLiteral],
+      hadNull: Boolean,
   ): (SqlConvert.Frame, Int) =
     val (seeded, seed) = frame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(false)))
-    values.foldLeft((seeded, seed)) { case ((current, acc), literal) =>
+    val (folded, acc) = values.foldLeft((seeded, seed)) { case ((current, acc), literal) =>
       val (withValue, value) = current.bind(ColumnExpr.Lit(literal))
       val (compared, flag) = withValue.bind(ColumnExpr.Compare(CompareOp.Eq, ordinal, value))
       compared.bind(ColumnExpr.Or(acc, flag))
     }
+    if hadNull then
+      val (withUnknown, unknown) = unknownBool(folded)
+      withUnknown.bind(ColumnExpr.Or(acc, unknown))
+    else (folded, acc)
+
+  /** A constant unknown bool: a false case condition with no else arm. */
+  private def unknownBool(frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+    val (withFalse, no) = frame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(false)))
+    val (withTrue, yes) = withFalse.bind(ColumnExpr.Lit(ColumnLiteral.Bool(true)))
+    withTrue.bind(ColumnExpr.Case(no, Some(yes), None))
 
   private[sql] def predicate(in: InExpression, frame: SqlConvert.Frame): SqlConvert.Frame =
     if in.isGlobal || in.getOldOracleJoinSyntax != 0 then SqlConvert.unsupported(in)
@@ -73,7 +88,8 @@ private[sql] object SqlIn:
       case list: ExpressionList[?] =>
         if in.isNot then SqlConvert.unsupported(in)
         val kind = SqlConvert.kindAt(based, ordinal)
-        based.filter(ordinal, ColumnCompare(CompareOp.Eq, pack(members(list, kind), kind)))
+        val (values, _) = members(list, kind)
+        based.filter(ordinal, ColumnCompare(CompareOp.Eq, pack(values, kind)))
       case _ => SqlConvert.unsupported(in)
     rest match
       case Some(more) => SqlPred.predicate(more, filtered)
@@ -96,14 +112,20 @@ private[sql] object SqlIn:
       (head, Some(rest))
     case other => (other, None)
 
-  private def members(list: ExpressionList[?], kind: ColumnKind): Vector[ColumnLiteral] =
-    list.asScala.foldLeft(Vector.empty[ColumnLiteral]) { (acc, item) =>
-      item match
-        case expr: Expression =>
-          one(expr, kind) match
-            case Some(literal) if !acc.contains(literal) => acc :+ literal
-            case _ => acc
-        case _ => acc
+  private def members(
+      list: ExpressionList[?],
+      kind: ColumnKind,
+  ): (Vector[ColumnLiteral], Boolean) =
+    list.asScala.foldLeft((Vector.empty[ColumnLiteral], false)) { case ((acc, hadNull), item) =>
+      Option(item) match
+        case None => (acc, hadNull)
+        case Some(expr) =>
+          SqlConvert.unwrap(expr) match
+            case _: NullValue => (acc, true)
+            case _ =>
+              one(expr, kind) match
+                case Some(literal) if !acc.contains(literal) => (acc :+ literal, hadNull)
+                case _ => (acc, hadNull)
     }
 
   private def one(expr: Expression, kind: ColumnKind): Option[ColumnLiteral] =
