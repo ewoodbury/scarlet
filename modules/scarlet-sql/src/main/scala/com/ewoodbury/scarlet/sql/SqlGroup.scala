@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.sql
 
 import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.expression.operators.arithmetic.Division
-import net.sf.jsqlparser.expression.operators.conditional.AndExpression
+import net.sf.jsqlparser.expression.operators.conditional.{AndExpression, OrExpression}
 import net.sf.jsqlparser.expression.operators.relational.*
 import net.sf.jsqlparser.schema.Column
 import net.sf.jsqlparser.statement.select.*
@@ -17,8 +17,9 @@ import com.ewoodbury.scarlet.core.*
  * nulls. `count(*)` still counts rows. `avg` divides the float sum by that non-null count. An
  * average of no present value is null. A decimal sum keeps the source scale, is null when no value
  * was present, and refuses a 19th digit. That sum is not a classic bundle. HAVING filters that
- * output. A fractional literal times a sum, or dividing that product by another sum, stays
- * decimal. `sum / sum` stays the float ratio.
+ * output. OR keeps a group when either side is true, including when the other side is null. A
+ * fractional literal times a sum, or dividing that product by another sum, stays decimal.
+ * `sum / sum` stays the float ratio.
  */
 private[sql] object SqlGroup:
 
@@ -585,75 +586,105 @@ private[sql] object SqlGroup:
         pre,
         at,
       )
+    case or: OrExpression =>
+      val (built, ordinal) = havingBool(or, frame, pre, at)
+      built.filter(ordinal, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
     case other => compare(other, frame, pre, at)
+
+  /** A bool column. Nested AND and OR use the same three-valued compute as WHERE. */
+  private def havingBool(
+      expr: Expression,
+      frame: SqlConvert.Frame,
+      pre: SqlConvert.Frame,
+      at: AggAt,
+  ): (SqlConvert.Frame, Int) = SqlConvert.unwrap(expr) match
+    case and: AndExpression =>
+      val (leftFrame, leftAt) = havingBool(and.getLeftExpression, frame, pre, at)
+      val (rightFrame, rightAt) = havingBool(and.getRightExpression, leftFrame, pre, at)
+      rightFrame.bind(ColumnExpr.And(leftAt, rightAt))
+    case or: OrExpression =>
+      val (leftFrame, leftAt) = havingBool(or.getLeftExpression, frame, pre, at)
+      val (rightFrame, rightAt) = havingBool(or.getRightExpression, leftFrame, pre, at)
+      rightFrame.bind(ColumnExpr.Or(leftAt, rightAt))
+    case other => compareBool(other, frame, pre, at)
+
+  private def compareBool(
+      expr: Expression,
+      frame: SqlConvert.Frame,
+      pre: SqlConvert.Frame,
+      at: AggAt,
+  ): (SqlConvert.Frame, Int) =
+    relation(expr) match
+      case Some((op, left, right)) => oneBool(op, left, right, frame, pre, at, expr)
+      case None => SqlConvert.unsupported(SqlConvert.unwrap(expr))
+
+  private def oneBool(
+      op: CompareOp,
+      left: Expression,
+      right: Expression,
+      frame: SqlConvert.Frame,
+      pre: SqlConvert.Frame,
+      at: AggAt,
+      node: Expression,
+  ): (SqlConvert.Frame, Int) =
+    resolveAgg(left, pre, frame, at) match
+      case Some(ordinal) => comparedBool(op, ordinal, right, frame, pre, node)
+      case None =>
+        resolveAgg(right, pre, frame, at) match
+          case Some(ordinal) => comparedBool(reflect(op), ordinal, left, frame, pre, node)
+          case None => SqlConvert.unsupported(node)
+
+  /** A literal compare. A null scalar stays unsupported here, rather than becoming false. */
+  private def comparedBool(
+      op: CompareOp,
+      ordinal: Int,
+      expr: Expression,
+      frame: SqlConvert.Frame,
+      pre: SqlConvert.Frame,
+      node: Expression,
+  ): (SqlConvert.Frame, Int) =
+    val kind = SqlConvert.kindAt(frame, ordinal)
+    val literal = SqlExpr.typedLiteral(expr, kind).orElse(keptLiteral(expr, pre, kind))
+    literal match
+      case Some(value) =>
+        val (withLit, litAt) = frame.bind(ColumnExpr.Lit(value))
+        withLit.bind(ColumnExpr.Compare(op, ordinal, litAt))
+      case None => SqlConvert.unsupported(node)
+
+  private def keptLiteral(
+      expr: Expression,
+      frame: SqlConvert.Frame,
+      kind: ColumnKind,
+  ): Option[ColumnLiteral] =
+    SqlScalar.found(expr, frame, kind).collect { case SqlScalar.Found.Kept(value) =>
+      value
+    }
 
   private def compare(
       expr: Expression,
       frame: SqlConvert.Frame,
       pre: SqlConvert.Frame,
       at: AggAt,
-  ): SqlConvert.Frame = SqlConvert.unwrap(expr) match
-    case node: GreaterThan =>
-      oneCompare(
-        CompareOp.Gt,
-        node.getLeftExpression,
-        node.getRightExpression,
-        frame,
-        pre,
-        at,
-        node,
-      )
-    case node: GreaterThanEquals =>
-      oneCompare(
-        CompareOp.Ge,
-        node.getLeftExpression,
-        node.getRightExpression,
-        frame,
-        pre,
-        at,
-        node,
-      )
-    case node: MinorThan =>
-      oneCompare(
-        CompareOp.Lt,
-        node.getLeftExpression,
-        node.getRightExpression,
-        frame,
-        pre,
-        at,
-        node,
-      )
-    case node: MinorThanEquals =>
-      oneCompare(
-        CompareOp.Le,
-        node.getLeftExpression,
-        node.getRightExpression,
-        frame,
-        pre,
-        at,
-        node,
-      )
-    case node: EqualsTo =>
-      oneCompare(
-        CompareOp.Eq,
-        node.getLeftExpression,
-        node.getRightExpression,
-        frame,
-        pre,
-        at,
-        node,
-      )
-    case node: NotEqualsTo =>
-      oneCompare(
-        CompareOp.Ne,
-        node.getLeftExpression,
-        node.getRightExpression,
-        frame,
-        pre,
-        at,
-        node,
-      )
-    case other => SqlConvert.unsupported(other)
+  ): SqlConvert.Frame =
+    relation(expr) match
+      case Some((op, left, right)) => oneCompare(op, left, right, frame, pre, at, expr)
+      case None => SqlConvert.unsupported(SqlConvert.unwrap(expr))
+
+  private def relation(expr: Expression): Option[(CompareOp, Expression, Expression)] =
+    SqlConvert.unwrap(expr) match
+      case node: GreaterThan =>
+        Some((CompareOp.Gt, node.getLeftExpression, node.getRightExpression))
+      case node: GreaterThanEquals =>
+        Some((CompareOp.Ge, node.getLeftExpression, node.getRightExpression))
+      case node: MinorThan =>
+        Some((CompareOp.Lt, node.getLeftExpression, node.getRightExpression))
+      case node: MinorThanEquals =>
+        Some((CompareOp.Le, node.getLeftExpression, node.getRightExpression))
+      case node: EqualsTo =>
+        Some((CompareOp.Eq, node.getLeftExpression, node.getRightExpression))
+      case node: NotEqualsTo =>
+        Some((CompareOp.Ne, node.getLeftExpression, node.getRightExpression))
+      case _ => None
 
   private def oneCompare(
       op: CompareOp,

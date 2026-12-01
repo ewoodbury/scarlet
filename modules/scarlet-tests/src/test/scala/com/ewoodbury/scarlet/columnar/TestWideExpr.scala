@@ -73,7 +73,7 @@ class TestWideExpr extends AnyFlatSpec with Matchers:
     )
   }
 
-  it should "keep null out of bool and, or, and not" in {
+  it should "use sql three-valued and, or, and not" in {
     val table = WideColumns(
       Vector(
         WideInput.nullableBools("a", Array(true, false, true), Array(true, true, false)),
@@ -83,7 +83,7 @@ class TestWideExpr extends AnyFlatSpec with Matchers:
     agree(table, ColumnExpr.Or(0, 1), "or").map(row => Check.last(row.cells)) shouldBe Vector(
       Cell.Bool(true),
       Cell.Bool(true),
-      Cell.Null,
+      Cell.Bool(true),
     )
     agree(table, ColumnExpr.And(0, 1), "and").map(row => Check.last(row.cells)) shouldBe Vector(
       Cell.Bool(false),

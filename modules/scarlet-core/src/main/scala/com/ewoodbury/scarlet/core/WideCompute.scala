@@ -3,13 +3,14 @@ package com.ewoodbury.scarlet.core
 /**
  * Row-path evaluation of one [[ColumnExpr]].
  *
- * A null input yields a null result. Arithmetic uses [[ColumnExpr.wider]]. A decimal add,
- * subtract, or multiply stays exact. A decimal divide stores 18 digits at a scale from 4 through 8
- * and rounds half away from zero. An int or a long beside a decimal is promoted, and a decimal
- * beside a float becomes a double. A searched case reads the chosen arm: a null condition yields
- * null, and the unchosen arm is not read. `substring` uses the UTF-16 units of
- * [[TextRule.length]]. A start past the end is empty, and the end is clamped. The caller has
- * already rejected an expression the closed set does not name.
+ * A null input yields a null result, except `AND` and `OR`: false decides `AND` and true decides
+ * `OR`. `NOT` of null is null. Arithmetic uses [[ColumnExpr.wider]]. A decimal add, subtract, or
+ * multiply stays exact. A decimal divide stores 18 digits at a scale from 4 through 8 and rounds
+ * half away from zero. An int or a long beside a decimal is promoted, and a decimal beside a float
+ * becomes a double. A searched case reads the chosen arm: a null condition yields null, and the
+ * unchosen arm is not read. `substring` uses the UTF-16 units of [[TextRule.length]]. A start past
+ * the end is empty, and the end is clamped. The caller has already rejected an expression the
+ * closed set does not name.
  */
 private[scarlet] object WideCompute:
 
@@ -240,9 +241,9 @@ private[scarlet] object WideCompute:
                   .getOrElse(throw new IllegalArgumentException(s"$op is not numeric"))
                 Cell.Bool(compare(op, wider, columns(left), columns(right), row))
         case ColumnExpr.And(left, right) =>
-          Cell.Bool(boolAt(columns(left), row) && boolAt(columns(right), row))
+          boolLogic(columns, left, right, row, and = true)
         case ColumnExpr.Or(left, right) =>
-          Cell.Bool(boolAt(columns(left), row) || boolAt(columns(right), row))
+          boolLogic(columns, left, right, row, and = false)
         case ColumnExpr.Not(input) =>
           Cell.Bool(!boolAt(columns(input), row))
         case ColumnExpr.Cast(input, to) =>
@@ -374,8 +375,8 @@ private[scarlet] object WideCompute:
       case ColumnExpr.Div(left, right) => on(columns, left, row) && on(columns, right, row)
       case ColumnExpr.Lit(_) => true
       case ColumnExpr.Compare(_, left, right) => on(columns, left, row) && on(columns, right, row)
-      case ColumnExpr.And(left, right) => on(columns, left, row) && on(columns, right, row)
-      case ColumnExpr.Or(left, right) => on(columns, left, row) && on(columns, right, row)
+      case ColumnExpr.And(_, _) => true
+      case ColumnExpr.Or(_, _) => true
       case ColumnExpr.Not(input) => on(columns, input, row)
       case ColumnExpr.Cast(input, _) => on(columns, input, row)
       case ColumnExpr.Len(input) => on(columns, input, row)
@@ -385,6 +386,26 @@ private[scarlet] object WideCompute:
       case ColumnExpr.TruncMinute(input) => on(columns, input, row)
       case ColumnExpr.Year(input) => on(columns, input, row)
       case ColumnExpr.Case(_, _, _) => true
+
+  /** False decides `AND`. True decides `OR`. A null operand is not read. */
+  private def boolLogic(
+      columns: Vector[WideColumn],
+      left: Int,
+      right: Int,
+      row: Int,
+      and: Boolean,
+  ): Cell =
+    val leftOn = on(columns, left, row)
+    val rightOn = on(columns, right, row)
+    if (and) then
+      if ((leftOn && !boolAt(columns(left), row)) || (rightOn && !boolAt(columns(right), row)))
+      then Cell.Bool(false)
+      else if (leftOn && rightOn) then Cell.Bool(true)
+      else Cell.Null
+    else if ((leftOn && boolAt(columns(left), row)) || (rightOn && boolAt(columns(right), row)))
+    then Cell.Bool(true)
+    else if (leftOn && rightOn) then Cell.Bool(false)
+    else Cell.Null
 
   private def divInt(left: Int, right: Int): Int =
     if (right == 0) then refuseZero() else left / right
