@@ -513,6 +513,7 @@ class TestRankSplitRuns
       enabled,
       shufflePartitions,
       maxFiles,
+      after = () => RankSplitRuns.resetForTest(),
     )(body)
 
   private def present(pair: (Int, Int), ordinal: Int): Boolean =

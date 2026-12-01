@@ -588,6 +588,7 @@ class TestRankSplitLongRuns
       enabled,
       shufflePartitions,
       maxFiles,
+      after = () => RankSplitLongRuns.resetForTest(),
     )(body)
 
   private def present(pair: (Long, Long), ordinal: Int): Boolean =

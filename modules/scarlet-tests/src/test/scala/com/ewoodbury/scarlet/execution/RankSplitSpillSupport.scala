@@ -57,6 +57,7 @@ trait RankSplitSpillSupport extends Assertions with Matchers:
       enabled: Boolean = true,
       shufflePartitions: Int = 4,
       maxFiles: Int = SpillStore.DefaultMaxFiles,
+      after: () => Unit,
   )(body: Path => Unit): Unit =
     val dir = Files.createTempDirectory(prefix)
     reset()
@@ -77,7 +78,7 @@ trait RankSplitSpillSupport extends Assertions with Matchers:
     try body(dir)
     finally
       ScarletConf.set(original)
-      reset()
+      after()
       deleteTree(dir)
 
   protected def deleteTree(dir: Path): Unit =
