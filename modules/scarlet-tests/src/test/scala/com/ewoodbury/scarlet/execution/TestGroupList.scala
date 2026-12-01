@@ -11,7 +11,8 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
 /**
  * Key lists and measure lists that the one-key and two-key kernels do not run.
  *
- * Count stays one column. Order is first-seen. The columnar batch and the row fold match.
+ * Count stays one column. Values match the row fold. Hit-path collect order is not a contract:
+ * output is one partition per shuffle bucket, first-seen only within a bucket.
  */
 class TestGroupList extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -36,29 +37,32 @@ class TestGroupList extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     ScarletConf.set(originalConf)
     ()
 
-  "four arithmetic keys" should "match the row fold in first-seen order" in {
+  "four arithmetic keys" should "match the row fold" in {
     val grouped = widthKeys()
     ColumnarPlanner.lower(grouped.plan).map(_.shape) shouldBe Some(
       "WideGroupList(WideCompute(WideCompute(WideCompute(WideCompute(WideCompute(WideCompute(Scan)))))))",
     )
     val rows = both(grouped)
     rows.size shouldBe 200
-    val first = rows.lift(0).getOrElse(fail("expected a group"))
-    first.cells.take(4) shouldBe Vector(
-      Cell.Int32(800),
-      Cell.Int32(799),
-      Cell.Int32(798),
-      Cell.Int32(797),
+    cells(rows) should contain(
+      Vector(
+        Cell.Int32(800),
+        Cell.Int32(799),
+        Cell.Int32(798),
+        Cell.Int32(797),
+        Cell.Int64(21L),
+      ),
     )
-    first.cells.lift(4) shouldBe Some(Cell.Int64(21L))
   }
 
   "two keys and two sums" should "skip a null measure and a null key" in {
     val grouped = twoSums()
     ColumnarPlanner.lower(grouped.plan).map(_.shape) shouldBe Some("WideGroupList(Scan)")
-    both(grouped).map(_.cells) shouldBe List(
-      Vector(Cell.Int32(1), Cell.Int32(10), Cell.Int64(3L), Cell.Int64(9L), Cell.Int64(10L)),
-      Vector(Cell.Int32(2), Cell.Int32(11), Cell.Int64(1L), Cell.Int64(7L), Cell.Int64(8L)),
+    cells(both(grouped)) shouldBe cellsOf(
+      List(
+        Vector(Cell.Int32(1), Cell.Int32(10), Cell.Int64(3L), Cell.Int64(9L), Cell.Int64(10L)),
+        Vector(Cell.Int32(2), Cell.Int32(11), Cell.Int64(1L), Cell.Int64(7L), Cell.Int64(8L)),
+      ),
     )
   }
 
@@ -73,9 +77,11 @@ class TestGroupList extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       )
       .groupColumns(Vector(0), Vector(Measure.Min(1), Measure.Max(1)))
     ColumnarPlanner.lower(grouped.plan).map(_.shape) shouldBe Some("WideGroupList(Scan)")
-    both(grouped).map(_.cells) shouldBe List(
-      Vector(Cell.Int32(2), Cell.Int64(2L), Cell.Int32(3), Cell.Int32(5)),
-      Vector(Cell.Int32(1), Cell.Int64(1L), Cell.Int32(9), Cell.Int32(9)),
+    cells(both(grouped)) shouldBe cellsOf(
+      List(
+        Vector(Cell.Int32(2), Cell.Int64(2L), Cell.Int32(3), Cell.Int32(5)),
+        Vector(Cell.Int32(1), Cell.Int64(1L), Cell.Int32(9), Cell.Int32(9)),
+      ),
     )
   }
 
@@ -135,9 +141,11 @@ class TestGroupList extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       )
       .groupColumns(Vector(0), Vector(Measure.Sum(2)))
     ColumnarPlanner.lower(grouped.plan).map(_.shape) shouldBe Some("WideGroupList(Scan)")
-    both(grouped).map(_.cells) shouldBe List(
-      Vector(Cell.Int32(1), Cell.Int64(2L), Cell.Int64(7L)),
-      Vector(Cell.Int32(2), Cell.Int64(1L), Cell.Int64(5L)),
+    cells(both(grouped)) shouldBe cellsOf(
+      List(
+        Vector(Cell.Int32(1), Cell.Int64(2L), Cell.Int64(7L)),
+        Vector(Cell.Int32(2), Cell.Int64(1L), Cell.Int64(5L)),
+      ),
     )
   }
 
@@ -199,5 +207,11 @@ class TestGroupList extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
     val rows = planned.collect().toList
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
-    columnar shouldBe rows
+    cells(columnar) shouldBe cells(rows)
     columnar
+
+  private def cells(rows: Seq[WideRow]): List[Vector[Cell]] =
+    rows.map(_.cells).toList.sortBy(_.toString)
+
+  private def cellsOf(rows: List[Vector[Cell]]): List[Vector[Cell]] =
+    rows.sortBy(_.toString)

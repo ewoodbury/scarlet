@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{ColumnField, Partition, WideColumns, WideRow}
+import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, Partition, WideColumns, WideRow}
 
 /**
  * Runs a wide scan, filter, and project without the element interpreter.
@@ -82,9 +82,9 @@ private[execution] object WideRun:
     case PhysicalOp.WideBroadcastLeftJoin(left, right, leftKey, rightKey) =>
       joinLeft(left, right, leftKey, rightKey, broadcast = true, query)
     case PhysicalOp.WideGroup(child, key, measure, key2, distinct, textMin, sum2) =>
-      Seq(group(child, key, measure, key2, distinct, textMin, sum2, query))
+      group(child, key, measure, key2, distinct, textMin, sum2, query)
     case PhysicalOp.WideGroupList(child, keys, measures) =>
-      Seq(groupList(child, keys, measures, query))
+      groupList(child, keys, measures, query)
     case PhysicalOp.WideSort(child, ordinal, descending, second, secondDescending) =>
       Seq(sorted(child, ordinal, descending, second, secondDescending, query))
     case PhysicalOp.WideLimit(child, count, skip) =>
@@ -172,34 +172,70 @@ private[execution] object WideRun:
       textMin: Option[Int],
       sum2: Option[Int],
       query: QueryContext,
-  ): Table =
+  ): Seq[Table] =
     val tables = run(child, query)
-    val fields = tables.headOption
-      .map(_.fields)
-      .orElse(WideLowering.fieldsOf(child))
-      .getOrElse(
-        throw new IllegalStateException(s"wide group child ${child.shape} has no schema"),
-      )
-    val (outFields, batch) =
-      WideGroup.aggregate(tables.map(_.batch), fields, key, measure, key2, distinct, textMin, sum2)
-    Table(outFields, batch)
+    val fields = schema(tables, child, "wide group")
+    partitionedGroup(tables, fields, Some(key), query) { batches =>
+      WideGroup.aggregate(batches, fields, key, measure, key2, distinct, textMin, sum2)
+    }
 
   private def groupList(
       child: PhysicalOp,
       keys: Vector[Int],
       measures: Vector[com.ewoodbury.scarlet.core.Measure],
       query: QueryContext,
-  ): Table =
+  ): Seq[Table] =
     val tables = run(child, query)
-    val fields = tables.headOption
-      .map(_.fields)
-      .orElse(WideLowering.fieldsOf(child))
-      .getOrElse(
-        throw new IllegalStateException(s"wide group child ${child.shape} has no schema"),
-      )
-    val (outFields, batch) =
-      WideGroupList.aggregate(tables.map(_.batch), fields, keys, measures)
-    Table(outFields, batch)
+    val fields = schema(tables, child, "wide group")
+    partitionedGroup(tables, fields, keys.headOption, query) { batches =>
+      WideGroupList.aggregate(batches, fields, keys, measures)
+    }
+
+  /**
+   * Hash-partitions input on `key` and folds each bucket in parallel. A global group (no key)
+   * stays one partition. Empty input still emits `width` empty buckets so the partition count is
+   * stable. When spill is on and a bucket is over budget, that bucket still uses the in-memory
+   * kernel: [[WideGroupSpill.fold]] is built on Option B numbered rows, not column batches.
+   */
+  private def partitionedGroup(
+      tables: Seq[Table],
+      fields: Vector[ColumnField],
+      key: Option[Int],
+      query: QueryContext,
+  )(fold: Seq[ColumnBatch] => (Vector[ColumnField], ColumnBatch)): Seq[Table] =
+    val batches = tables.map(_.batch).toVector
+    key match
+      case None =>
+        val (outFields, batch) = fold(batches)
+        Seq(Table(outFields, batch))
+      case Some(ordinal) =>
+        val width = math.max(query.conf.defaultShufflePartitions, 1)
+        val par = math.max(query.conf.threadPoolSize, 1)
+        if batches.exists(_.length > 0) then
+          val parts = splitByKey(batches, fields, ordinal, width, par)
+          query
+            .mapMorsels((0 until width).toVector, par) { (_, part) =>
+              val (outFields, batch) = fold(Seq(parts(part)))
+              Table(outFields, batch)
+            }
+            .toSeq
+        else
+          val (outFields, empty) = fold(batches)
+          Vector.fill(width)(Table(outFields, empty))
+
+  private def splitByKey(
+      batches: Vector[ColumnBatch],
+      fields: Vector[ColumnField],
+      key: Int,
+      width: Int,
+      par: Int,
+  ): Vector[ColumnBatch] =
+    fields(key).kind match
+      case ColumnKind.Int32 => HashExchange.partitionAll(batches, key, width, par)
+      case ColumnKind.Int64 => HashExchange.partitionAllInt64(batches, key, width, par)
+      case ColumnKind.Utf8 => HashExchange.partitionAllUtf8(batches, key, width, par)
+      case other =>
+        throw new IllegalStateException(s"wide group key $other cannot be hash-partitioned")
 
   private def sorted(
       child: PhysicalOp,

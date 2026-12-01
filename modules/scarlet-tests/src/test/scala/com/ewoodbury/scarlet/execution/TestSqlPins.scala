@@ -56,10 +56,11 @@ class TestSqlPins extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     )
     shape shouldBe
       "WideLimit(WideProject(WideSort(WideCompute(WideCompute(WideCompute(WideGroupList(Scan)))))))"
-    sameOrder(rows, rowPath)
+    sameBag(rows, rowPath)
     rows.length shouldBe 5
-    rows.map(row => intAt(row, 0)) shouldBe List(0, 1, 2, 3, 4)
+    rows.map(row => intAt(row, 0)).toSet shouldBe Set(0, 1, 2, 3, 4)
     rows.map(row => longAt(row, 2)) shouldBe List(820L, 819L, 819L, 819L, 819L)
+    intAt(rows.lift(0).getOrElse(fail("expected a region")), 0) shouldBe 0
   }
 
   "query 12" should "limit phrases by count" in {
@@ -141,7 +142,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       Map("hits" -> ClickBenchSlice.countedUrls()),
     )
     shape shouldBe "WideLimit(WideProject(WideSort(WideFilter1(WideCompute(WideCompute(WideCompute(WideGroupList(WideCompute(WideFilter3(Scan))))))))))"
-    sameOrder(rows, rowPath)
+    sameBag(rows, rowPath)
     rows.length shouldBe 8
     val expected = urlAverages(ClickBenchSlice.countedUrls().collect())
     rows.foreach { row =>
@@ -528,6 +529,10 @@ class TestSqlPins extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   private def sameOrder(left: List[WideRow], right: List[WideRow]): Unit =
     left.map(_.cells) shouldBe right.map(_.cells)
+
+  /** Values match; order may differ when a sort key ties after a hash group. */
+  private def sameBag(left: List[WideRow], right: List[WideRow]): Unit =
+    left.map(_.cells).sortBy(_.toString) shouldBe right.map(_.cells).sortBy(_.toString)
 
   private def limitedCounts(rows: List[WideRow], countAt: Int): Unit =
     rows.length shouldBe 10

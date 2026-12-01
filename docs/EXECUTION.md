@@ -17,8 +17,8 @@ DefaultExecutionService
         |
         +-- ColumnarPlanner.tryRun
         |     typed plans  -> ColumnarInterpreter (pair / element kernels)
-        |     wide plans   -> WideRun (column batches; join/group hash then
-        |                      merge to one partition; sort/limit gather)
+        |     wide plans   -> WideRun (column batches; hash join/group emit
+        |                      one partition per shuffle bucket; sort/limit gather)
         |
         +-- wide special cases when tryRun misses
         |     Option B stages (Wide*Stages / DAGScheduler)
@@ -63,11 +63,13 @@ Wide API methods (`filterColumn`, `compute`, `joinColumns`, `groupColumns`, `sor
 
 `DefaultExecutionService` special-cases those nodes. It still prefers
 `ColumnarPlanner.tryRun`. When lowering succeeds, `WideRun` executes column batches.
-Wide filter, project, and compute can stay partition-parallel. Wide join, group, sort,
-and limit are different: `WideJoin.hash` exchanges into `defaultShufflePartitions` slices
-and then concatenates the matches into one batch (`WideJoin.scala`). `WideRun` wraps that
-join, a `WideGroup` / `WideGroupList`, a `WideOrder.sort`, and a `WideOrder.limit` as a
-single `Table`, so the action typically sees one partition.
+Wide filter, project, and compute can stay partition-parallel. A wide hash join or a
+keyed group is hash-partitioned into `defaultShufflePartitions` buckets and each
+bucket is joined or aggregated in parallel; the action sees one output partition per
+bucket. Collect order and `ORDER BY` ties after a keyed group follow that partition
+order, not global first-seen order; the miss path still merges groups by first-seen
+index. A broadcast join, a global group with no key, a sort, and a limit still gather
+to one partition.
 
 When `tryRun` of a sort, limit, group, join, or a filter, compute, or project above one
 of those misses, `DefaultExecutionService` and `MixedAction` first try each lowerable
@@ -274,8 +276,9 @@ accepted fixtures, 32 excluded fixtures, and 283 covered in total. Adding a logi
 requires classifying it. That contract does not inventory SQL statements or every wide
 operator shape. `TestPlanParity` pins twin typed, wide, and SQL queries: checksum, output
 partition count, physical shape, and a batch or fused metric so a silent row rerun fails.
-Wide broadcast join, group, sort, and limit are pinned at one partition. A wide hash
-join emits one output partition per shuffle partition, hashed on the left key.
+Wide broadcast join, sort, and limit are pinned at one partition. A wide hash join
+or group emits one output partition per shuffle partition, hashed on the join or group
+key.
 `make test-parity-scale`
 runs the 1e5 and 1e6 wide variants; they are not in the default suite. An external DuckDB
 or Postgres conformance oracle is deferred. Other wide and SQL coverage lives in
