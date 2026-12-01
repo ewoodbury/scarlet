@@ -253,6 +253,7 @@ private[execution] object WideRun:
       case ColumnKind.Int32 => HashExchange.partitionAll(batches, key, width, par)
       case ColumnKind.Int64 => HashExchange.partitionAllInt64(batches, key, width, par)
       case ColumnKind.Utf8 => HashExchange.partitionAllUtf8(batches, key, width, par)
+      case ColumnKind.Decimal(_, _) => HashExchange.partitionAllDecimal(batches, key, width, par)
       case other =>
         throw new IllegalStateException(s"wide group key $other cannot be hash-partitioned")
 

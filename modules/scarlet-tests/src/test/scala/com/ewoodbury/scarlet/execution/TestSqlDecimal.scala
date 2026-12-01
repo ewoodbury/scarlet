@@ -224,6 +224,50 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     )
   }
 
+  "a decimal distinct" should "skip nulls and stay zero when nothing was present" in {
+    val sql = "select count(distinct price) as n from t"
+    val (columnar, plain, shape) = both(sql, nullablePrices())
+    shape should not be "none"
+    columnar.map(_.cells) shouldBe plain.map(_.cells)
+    columnar.map(_.cells) shouldBe List(Vector(Cell.Int64(2L)))
+    val empty = both(sql, emptyPrices())
+    empty._1.map(_.cells) shouldBe empty._2.map(_.cells)
+    empty._1.map(_.cells) shouldBe List(Vector(Cell.Int64(0L)))
+    val absent = both(sql, absentPrices())
+    absent._1.map(_.cells) shouldBe absent._2.map(_.cells)
+    absent._1.map(_.cells) shouldBe List(Vector(Cell.Int64(0L)))
+  }
+
+  "a decimal group key" should "count each present price once" in {
+    val sql = "select price, count(*) as n from t group by price"
+    val tables = Map(
+      "t" -> DistCollection.ofColumns(
+        Vector(
+          WideInput.nullableDecimals(
+            "price",
+            4,
+            2,
+            Array(150L, 50L, 150L, 0L),
+            Array(true, true, true, false),
+          ),
+        ),
+        2,
+      ),
+    )
+    val (columnar, plain, shape) = both(sql, tables)
+    shape should not be "none"
+    def ordered(rows: List[WideRow]): List[Vector[Cell]] =
+      rows.map(_.cells).sortBy {
+        case Vector(Cell.Decimal(_, _, value), _) => value
+        case other => throw new IllegalArgumentException(s"grouped row $other")
+      }
+    ordered(columnar) shouldBe ordered(plain)
+    ordered(columnar) shouldBe List(
+      Vector(Cell.Decimal(4, 2, 50L), Cell.Int64(1L)),
+      Vector(Cell.Decimal(4, 2, 150L), Cell.Int64(2L)),
+    )
+  }
+
   "a decimal average" should "divide the float sum by the present count" in {
     val sql = "select avg(price) as average from t"
     val (columnar, plain, shape) = both(sql, nullablePrices())

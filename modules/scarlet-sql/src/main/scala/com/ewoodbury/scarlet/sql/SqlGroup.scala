@@ -191,7 +191,7 @@ private[sql] object SqlGroup:
 
   private def distinctKind(frame: SqlConvert.Frame, source: Option[Int]): Unit =
     SqlConvert.kindAt(frame, source.getOrElse(refused())) match
-      case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 => ()
+      case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) => ()
       case other => throw new IllegalArgumentException(s"distinct of $other is not supported")
 
   private def presentKind(frame: SqlConvert.Frame, source: Option[Int]): Unit =
@@ -210,7 +210,8 @@ private[sql] object SqlGroup:
   ): Boolean =
     (keys.size == 1 || keys.size == 2) && forward(bounds.map(kernelName)) &&
       shared(bounds).size <= 1 && !bounds.exists(isAvg) && !sumDistinctGap(bounds) &&
-      !bounds.exists(bound => decimalSource(frame, bound))
+      !bounds.exists(bound => decimalSource(frame, bound)) &&
+      !keys.exists(ordinal => decimalKind(frame, ordinal))
 
   private def decimalSource(frame: SqlConvert.Frame, bound: Bound): Boolean =
     bound.source.exists { ordinal =>
@@ -218,6 +219,11 @@ private[sql] object SqlGroup:
         case ColumnKind.Decimal(_, _) => true
         case _ => false
     }
+
+  private def decimalKind(frame: SqlConvert.Frame, ordinal: Int): Boolean =
+    SqlConvert.kindAt(frame, ordinal) match
+      case ColumnKind.Decimal(_, _) => true
+      case _ => false
 
   private def forward(names: List[String]): Boolean =
     names
