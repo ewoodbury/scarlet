@@ -357,8 +357,12 @@ private[execution] trait ColumnarPlannerNodes:
       hashColumns(join.leftKey)
     case _: PhysicalOp.WideBroadcastJoin | _: PhysicalOp.WideBroadcastLeftJoin =>
       narrow(Distribution.Unknown(1), layoutOf(PhysicalOp.Kind.Columns))
-    case _: PhysicalOp.WideGroup | _: PhysicalOp.WideGroupList =>
-      hashed(PhysicalOp.Kind.Columns)
+    case group: PhysicalOp.WideGroup =>
+      hashColumns(group.key)
+    case list: PhysicalOp.WideGroupList =>
+      list.keys.headOption match
+        case Some(key) => hashColumns(key)
+        case None => narrow(Distribution.Unknown(1), layoutOf(PhysicalOp.Kind.Columns))
     case _: PhysicalOp.WideSort | _: PhysicalOp.WideLimit =>
       narrow(Distribution.Unknown(1), layoutOf(PhysicalOp.Kind.Columns))
     case _: PhysicalOp.JoinProbeSum =>

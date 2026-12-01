@@ -484,8 +484,7 @@ object HashExchange:
       case float32: Float32Column => scatterFloat32(float32, dest, counts)
       case bool: BoolColumn => scatterBool(bool, dest, counts)
       case utf8: DictUtf8Column => scatterUtf8(utf8, dest, counts)
-      case other =>
-        throw new IllegalArgumentException(s"${other.logicalType} is not supported here")
+      case decimal: DecimalColumn => scatterDecimal(decimal, dest, counts)
 
   private def scatterInt32(
       column: Int32Column,
@@ -575,6 +574,36 @@ object HashExchange:
     }
     outputs.indices.map { part =>
       Int64Column.of(outputs(part), Validity.fromWords(words(part), counts(part)), counts(part))
+    }.toVector
+
+  private def scatterDecimal(
+      column: DecimalColumn,
+      dest: Array[Int],
+      counts: Array[Int],
+  ): Vector[Column] =
+    val outputs = counts.map(count => new Array[Long](count))
+    val words = counts.map(count => Validity.allocate(count))
+    val cursor = new Array[Int](counts.length)
+    val values = column.values
+    val validity = column.validity.words
+    var row = 0
+    while (row < dest.length) {
+      val part = dest(row)
+      if (part >= 0) then
+        val at = cursor(part)
+        outputs(part)(at) = values(row)
+        if (Validity.isSet(validity, row)) then Validity.setBit(words(part), at)
+        cursor(part) = at + 1
+      row += 1
+    }
+    outputs.indices.map { part =>
+      DecimalColumn.of(
+        column.precision,
+        column.scale,
+        outputs(part),
+        Validity.fromWords(words(part), counts(part)),
+        counts(part),
+      )
     }.toVector
 
   private def scatterFloat64(

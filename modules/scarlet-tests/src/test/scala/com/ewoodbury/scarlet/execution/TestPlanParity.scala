@@ -90,7 +90,7 @@ class TestPlanParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     pin(sql, GatheredPartitions, WideJoinShape)
   }
 
-  "a group" should "agree on values, gather wide and SQL to one partition, and stay columnar" in {
+  "a group" should "agree on values, emit one partition per shuffle partition, and stay columnar" in {
     val typed = PlanParity.runCountSum(typedGroup, ordered = false)
     val wide = PlanParity.runWide(wideGroup, ordered = false, columns = Vector(0, 1, 2))
     val sql = PlanParity.runSql(
@@ -100,8 +100,8 @@ class TestPlanParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     )
     agree(Group, typed, wide, sql)
     pin(typed, ShufflePartitions, TypedGroupShape)
-    pin(wide, GatheredPartitions, WideGroupShape)
-    pin(sql, GatheredPartitions, SqlGroupShape)
+    pin(wide, ShufflePartitions, WideGroupShape)
+    pin(sql, ShufflePartitions, SqlGroupShape)
   }
 
   "a sort" should "agree on order, gather wide and SQL to one partition, and stay columnar" in {

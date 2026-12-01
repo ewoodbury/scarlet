@@ -9,11 +9,15 @@ import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink}
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Option B hash-shuffle stages for wide group. The miss path (columnar execution off, or a
- * shape the kernel does not cover) goes through [[DAGScheduler]] or a lowered child and must
- * match the [[WideGroupRows]] oracle. Hits still go through [[WideRun]].
+ * Option B hash-shuffle stages for wide group. The miss path (columnar execution off, or a shape
+ * the kernel does not cover) goes through [[DAGScheduler]] or a lowered child and must match the
+ * [[WideGroupRows]] oracle. Hits still go through [[WideRun]].
  */
-class TestWideGroupStages extends AnyFlatSpec with Matchers with WideStageSupport with BeforeAndAfterEach:
+class TestWideGroupStages
+    extends AnyFlatSpec
+    with Matchers
+    with WideStageSupport
+    with BeforeAndAfterEach:
 
   private val originalConf = ScarletConf.get
 
@@ -80,7 +84,9 @@ class TestWideGroupStages extends AnyFlatSpec with Matchers with WideStageSuppor
     widenedGraph.stages(widenedGraph.finalStageId).outputPartitioning shouldBe Some(
       PartitioningInfo.unknown(2),
     )
-    widenedGraph.stages(widenedGraph.finalStageId).outputPartitioning
+    widenedGraph
+      .stages(widenedGraph.finalStageId)
+      .outputPartitioning
       .map(_.isHashPartitioned(2)) shouldBe Some(false)
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
     ExecutionService.get.executePartitions(widened.plan).size shouldBe 2
@@ -131,7 +137,8 @@ class TestWideGroupStages extends AnyFlatSpec with Matchers with WideStageSuppor
   }
 
   "a decimal-key group" should "be refused without crashing the kernel" in {
-    val planned = DistCollection(Plan.WideGroupOp(decimals.plan, Vector(1), Vector(Measure.Sum(0))))
+    val planned =
+      DistCollection(Plan.WideGroupOp(decimals.plan, Vector(1), Vector(Measure.Sum(0))))
     ColumnarPlanner.lower(planned.plan).isDefined shouldBe false
     val thrown = the[IllegalArgumentException] thrownBy {
       ExecutionService.get.executePartitions(planned.plan)
@@ -154,7 +161,7 @@ class TestWideGroupStages extends AnyFlatSpec with Matchers with WideStageSuppor
       ExecutionService.get.executePartitions(planned.plan)
     }
     cellsUnordered(parts) shouldBe oracle
-    parts.size shouldBe 1
+    parts.size shouldBe ScarletConf.get.defaultShufflePartitions
     sink.batchCount should be > 0L
   }
 
@@ -223,7 +230,10 @@ class TestWideGroupStages extends AnyFlatSpec with Matchers with WideStageSuppor
     staged.partitions shouldBe 1
     columnar
 
-  /** Hit-path group order is not a contract; the miss path must match the oracle's first-seen order. */
+  /**
+   * Hit-path group order is not a contract; the miss path must match the oracle's first-seen
+   * order.
+   */
   private def bothPathsInOrder(planned: DistCollection[WideRow]): List[Vector[Cell]] =
     val oracle = cellsInOrder(WideGroupRows.partitions(groupOp(planned)))
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
@@ -234,7 +244,6 @@ class TestWideGroupStages extends AnyFlatSpec with Matchers with WideStageSuppor
     cellsInOrder(staged) shouldBe oracle
     staged.size shouldBe 1
     oracle
-
 
   private def numbers: DistCollection[WideRow] =
     DistCollection.ofColumns(
