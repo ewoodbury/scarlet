@@ -49,7 +49,7 @@ private[execution] object WideGroupSpill extends StrictLogging:
       release: () => Unit = () => (),
   ): Vector[(Long, WideRow)] =
     if !exceeds(numbered.length, fields.size, conf) then
-      WideGroupStages.foldNumbered(op, numbered, fields)
+      WideGroupFold.foldNumbered(op, numbered, fields)
     else if op.keys.isEmpty then spillGlobal(op, numbered, fields, conf, metrics, release)
     else spillKeyed(op, numbered, fields, conf, metrics, release)
 
@@ -80,7 +80,7 @@ private[execution] object WideGroupSpill extends StrictLogging:
       release: () => Unit,
   ): Vector[(Long, WideRow)] =
     if !mergable(op.measures) then
-      val result = WideGroupStages.foldNumbered(op, numbered, fields)
+      val result = WideGroupFold.foldNumbered(op, numbered, fields)
       release()
       result
     else
@@ -89,7 +89,7 @@ private[execution] object WideGroupSpill extends StrictLogging:
         val piece = writeGlobal(store, numbered, fields, conf, metrics)
         release()
         piece match
-          case None => WideGroupStages.foldNumbered(op, Array.empty[(Long, WideRow)], fields)
+          case None => WideGroupFold.foldNumbered(op, Array.empty[(Long, WideRow)], fields)
           case Some(written) => streamFold(written, op, fields)
       }
 
@@ -249,7 +249,7 @@ private[execution] object WideGroupSpill extends StrictLogging:
     val batches = piece.file.batches()
     try
       val rows = batches.flatMap(batch => decode(batch, fields).iterator).toArray
-      WideGroupStages.foldNumbered(op, rows, fields)
+      WideGroupFold.foldNumbered(op, rows, fields)
     finally
       batches.close()
       piece.file.delete()
@@ -264,7 +264,7 @@ private[execution] object WideGroupSpill extends StrictLogging:
       var acc = Vector.empty[(Long, WideRow)]
       batches.foreach { batch =>
         if batch.length > 0 then
-          val folded = WideGroupStages.foldNumbered(op, decode(batch, fields).toArray, fields)
+          val folded = WideGroupFold.foldNumbered(op, decode(batch, fields).toArray, fields)
           acc = mergePartials(acc, folded, op, fields)
       }
       acc

@@ -46,7 +46,7 @@ private[execution] object WideOrderSpill:
     val fields = WidePack.fieldsFromParts(inputs).getOrElse(schema)
     val rows = inputs.iterator.map(rowCount).foldLeft(0)(_ + _)
     if !exceeds(rows, fields.size, conf) then None
-    else if rows == 0 then Some(WideOrderStages.packed(Iterator.empty[WideRow], fields))
+    else if rows == 0 then Some(WideOrderSupport.packed(Iterator.empty[WideRow], fields))
     else Some(spill(op, inputs, fields, conf, metrics))
 
   private def spill(
@@ -69,7 +69,7 @@ private[execution] object WideOrderSpill:
               numbered(row, fields, at)
             }
             next += slice.size.toLong
-            val sorted = WideOrderStages.sortRows(indexed, op.keys, fields)
+            val sorted = WideOrderSupport.sortRows(indexed, op.keys, fields)
             val _ = runs += writeRun(store, sorted, fields, conf, metrics)
         }
       }
@@ -85,10 +85,10 @@ private[execution] object WideOrderSpill:
       metrics: MetricsSink,
   ): Seq[Partition[WideRow]] =
     val runs = reduce(store, start, op, fields, conf, metrics)
-    if runs.isEmpty then WideOrderStages.packed(Iterator.empty[WideRow], fields)
+    if runs.isEmpty then WideOrderSupport.packed(Iterator.empty[WideRow], fields)
     else if runs.size == 1 then
       runs.headOption match
-        case None => WideOrderStages.packed(Iterator.empty[WideRow], fields)
+        case None => WideOrderSupport.packed(Iterator.empty[WideRow], fields)
         case Some(file) => streamFile(file, fields)
     else streamMerge(runs, op, fields)
 
@@ -117,7 +117,7 @@ private[execution] object WideOrderSpill:
   private def streamFile(file: SpillFile, fields: Vector[ColumnField]): Seq[Partition[WideRow]] =
     val batches = file.batches()
     try
-      WideOrderStages.packed(
+      WideOrderSupport.packed(
         batches.flatMap(batch => decode(batch, fields).iterator.map(_._2)),
         fields,
       )
@@ -133,7 +133,7 @@ private[execution] object WideOrderSpill:
     val cursors = group.flatMap(file => openCursor(file, fields))
     try
       val rows = mergeIterator(cursors, op, fields)
-      val packed = WideOrderStages.packed(rows, fields)
+      val packed = WideOrderSupport.packed(rows, fields)
       group.foreach(_.delete())
       packed
     finally cursors.foreach(_.close())
@@ -230,7 +230,7 @@ private[execution] object WideOrderSpill:
       fields: Vector[ColumnField],
   ): Ordering[Cursor] =
     Ordering.fromLessThan { (left, right) =>
-      val compared = WideOrderStages.compareRows(left.row._2, right.row._2, op.keys, fields)
+      val compared = WideOrderSupport.compareRows(left.row._2, right.row._2, op.keys, fields)
       if compared != 0 then compared < 0
       else left.row._1 < right.row._1
     }

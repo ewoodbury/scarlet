@@ -88,6 +88,8 @@ private[execution] object WideLowering:
                 PhysicalOp.WideBroadcastJoin(leftOp, rightOp, leftKey, rightKey)
               else PhysicalOp.WideHashJoin(leftOp, rightOp, leftKey, rightKey)
             Some(chosen)
+          case _ if emptyOp(leftOp) && emptyOp(rightOp) =>
+            Some(leftOp)
           case _ =>
             LoweringTrace.note("WideJoinOp", PhysicalOp.Kind.Columns, "WideLowering")
             None
@@ -102,6 +104,8 @@ private[execution] object WideLowering:
   ): Option[PhysicalOp] =
     lowerChild(source).flatMap { child =>
       fieldsOf(child) match
+        case Some(fields) if fields.isEmpty && emptyOp(child) =>
+          Some(child)
         case Some(fields) =>
           GroupShape.kernel(fields, keys, measures) match
             case Some(shape) =>
@@ -121,6 +125,8 @@ private[execution] object WideLowering:
             case None =>
               LoweringTrace.note("WideGroupOp", child.kind, "WideLowering")
               None
+        case None if emptyOp(child) =>
+          Some(child)
         case None =>
           None
     }
@@ -273,6 +279,13 @@ private[execution] object WideLowering:
     com.ewoodbury.scarlet.core.ColumnKind,
   ] =
     if (ordinal >= 0 && ordinal < fields.size) then Some(fields(ordinal).kind) else None
+
+  private def emptyOp(op: PhysicalOp): Boolean =
+    op match
+      case PhysicalOp.Scan(_, partitions) =>
+        partitions.forall(part => !part.data.iterator.hasNext)
+      case _ =>
+        false
 
   private def schema(
       partitions: Seq[com.ewoodbury.scarlet.core.Partition[_]],

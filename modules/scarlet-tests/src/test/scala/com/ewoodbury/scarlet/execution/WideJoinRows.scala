@@ -13,7 +13,9 @@ import com.ewoodbury.scarlet.core.*
  * throws, so a refused columnar plan does not invent a result. A left outer join keeps each
  * unmatched left row once. A missing partner is null. A stored zero stays present.
  */
-@SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures", "org.wartremover.warts.SeqApply"))
+@SuppressWarnings(
+  Array("org.wartremover.warts.MutableDataStructures", "org.wartremover.warts.SeqApply"),
+)
 private[execution] object WideJoinRows:
 
   def partitions(join: Plan.WideJoinOp): Seq[Partition[WideRow]] =
@@ -56,7 +58,20 @@ private[execution] object WideJoinRows:
       leftKey: Int,
       rightKey: Int,
   ): Vector[ColumnField] =
-    WideJoinStages.outputFields(leftFields, rightFields, leftKey, rightKey)
+    val leftKind = leftFields.lift(leftKey).map(_.kind).getOrElse {
+      throw new IllegalArgumentException(s"left key $leftKey is outside the row")
+    }
+    val rightKind = rightFields.lift(rightKey).map(_.kind).getOrElse {
+      throw new IllegalArgumentException(s"right key $rightKey is outside the row")
+    }
+    val joinable = (leftKind, rightKind) match
+      case (ColumnKind.Int32, ColumnKind.Int32) => true
+      case (ColumnKind.Int64, ColumnKind.Int64) => true
+      case _ => false
+    if !joinable then throw new IllegalArgumentException(s"join keys are $leftKind and $rightKind")
+    leftFields ++ rightFields.zipWithIndex.collect {
+      case (field, ordinal) if ordinal != rightKey => field
+    }
 
   private def materialize(plan: Plan[WideRow]): (Vector[ColumnField], Vector[WideRow]) =
     val parts = ExecutionService.get.executePartitions(plan)

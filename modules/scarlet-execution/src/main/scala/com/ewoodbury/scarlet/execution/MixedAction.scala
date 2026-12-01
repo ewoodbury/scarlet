@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.{Partition, Plan, PlanWide, WideRow}
+import com.ewoodbury.scarlet.core.{Partition, Plan}
 
 /**
  * Partitions for a `mapPartitions` child, and for `take` and `count` after the columnar actions
@@ -43,81 +43,49 @@ private[execution] object MixedAction:
         ColumnarPlanner
           .tryRun(join, query)
           .orElse(WideMissKernels.partitions(join, query))
-          .getOrElse(
-            WideJoinStages.joinAfterMiss(join, join, query)(runRow(join, query)),
-          ),
+          .getOrElse(WideMissKernels.refuse(join)),
       )
     case join: Plan.WideLeftJoinOp =>
       freeze(
         ColumnarPlanner
           .tryRun(join, query)
           .orElse(WideMissKernels.partitions(join, query))
-          .getOrElse(
-            WideJoinStages.leftJoinAfterMiss(join, join, query)(runRow(join, query)),
-          ),
+          .getOrElse(WideMissKernels.refuse(join)),
       )
     case group: Plan.WideGroupOp =>
       freeze(
         ColumnarPlanner
           .tryRun(group, query)
           .orElse(WideMissKernels.partitions(group, query))
-          .getOrElse(
-            WideGroupStages.groupAfterMiss(group, group, query)(runRow(group, query)),
-          ),
+          .getOrElse(WideMissKernels.refuse(group)),
       )
     case sort: Plan.WideSortOp =>
       freeze(
         ColumnarPlanner
           .tryRun(sort, query)
           .orElse(WideMissKernels.partitions(sort, query))
-          .getOrElse(
-            WideOrderStages.sortAfterMiss(sort, sort, query)(runRow(sort, query)),
-          ),
+          .getOrElse(WideMissKernels.refuse(sort)),
       )
     case limit: Plan.WideLimitOp =>
       freeze(
         ColumnarPlanner
           .tryRun(limit, query)
           .orElse(WideMissKernels.partitions(limit, query))
-          .getOrElse(
-            WideOrderStages.limitAfterMiss(limit, limit, query)(runRow(limit, query)),
-          ),
+          .getOrElse(WideMissKernels.refuse(limit)),
       )
-    case filter: Plan.WideFilterOp =>
-      aboveWide(
-        filter,
-        filter.source,
-        WideStepStages.filterAfterMiss(filter, filter, query)(runRow(filter, query)),
-        query,
-      )
-    case compute: Plan.WideComputeOp =>
-      aboveWide(
-        compute,
-        compute.source,
-        WideStepStages.computeAfterMiss(compute, compute, query)(runRow(compute, query)),
-        query,
-      )
+    case filter: Plan.WideFilterOp => wideOrRefuse(filter, query)
+    case compute: Plan.WideComputeOp => wideOrRefuse(compute, query)
+    case project: Plan.WideProjectOp => wideOrRefuse(project, query)
     case other =>
       freeze(MixedJoin.partitions(other, query).getOrElse(runRow(other, query)))
 
-  /**
-   * Columnar filter or compute when it lowers. Above a wide child, the Option B miss path. A
-   * filter or compute of a scan stays a stage.
-   */
-  private def aboveWide[A](
-      plan: Plan[A],
-      source: Plan[WideRow],
-      rows: => Seq[Partition[WideRow]],
-      query: QueryContext,
-  ): Seq[Partition[A]] =
+  /** Columnar when it lowers; otherwise encode once and finish on [[WideRun]]. */
+  private def wideOrRefuse[A](plan: Plan[A], query: QueryContext): Seq[Partition[A]] =
     freeze(
       ColumnarPlanner
         .tryRun(plan, query)
         .orElse(WideMissKernels.partitions(plan, query))
-        .getOrElse {
-          if (PlanWide.isWide(source)) then rows.asInstanceOf[Seq[Partition[A]]]
-          else MixedJoin.partitions(plan, query).getOrElse(runRow(plan, query))
-        },
+        .getOrElse(WideMissKernels.refuse(plan)),
     )
 
   /**

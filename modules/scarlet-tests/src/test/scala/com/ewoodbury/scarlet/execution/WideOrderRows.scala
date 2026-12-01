@@ -5,26 +5,28 @@ import com.ewoodbury.scarlet.core.*
 /**
  * Test oracle for a wide sort or limit. Sort is a stable `sortWith` over cells: nulls last in both
  * directions, present values compared by kind, and a later key (or original position) breaks a
- * tie. This does not call [[WideOrderStages.sortRows]].
+ * tie. This does not call [[WideOrderSupport.sortRows]].
  */
 private[execution] object WideOrderRows:
 
   def sort(op: Plan.WideSortOp): Seq[Partition[WideRow]] =
     val rows = ExecutionService.get.executePartitions(op.source).flatMap(_.data).toVector
-    val sorted = rows.zipWithIndex.sortWith { case ((left, leftAt), (right, rightAt)) =>
-      val compared = op.keys.foldLeft(0) { (state, key) =>
-        if state != 0 then state
-        else
-          val (ordinal, descending) = key
-          order(left, right, ordinal, descending)
+    val sorted = rows.zipWithIndex
+      .sortWith { case ((left, leftAt), (right, rightAt)) =>
+        val compared = op.keys.foldLeft(0) { (state, key) =>
+          if state != 0 then state
+          else
+            val (ordinal, descending) = key
+            order(left, right, ordinal, descending)
+        }
+        if compared != 0 then compared < 0 else leftAt < rightAt
       }
-      if compared != 0 then compared < 0 else leftAt < rightAt
-    }.map((row, _) => row)
+      .map((row, _) => row)
     Seq(Partition(sorted))
 
   def limit(op: Plan.WideLimitOp): Seq[Partition[WideRow]] =
-    val rows = ExecutionService.get.executePartitions(op.source).iterator.flatMap(_.data.iterator)
-      .toVector
+    val rows =
+      ExecutionService.get.executePartitions(op.source).iterator.flatMap(_.data.iterator).toVector
     require(op.count >= 0, "limit must not be negative")
     require(op.skip >= 0, "offset must not be negative")
     Seq(Partition(rows.iterator.drop(op.skip).take(op.count).toVector))

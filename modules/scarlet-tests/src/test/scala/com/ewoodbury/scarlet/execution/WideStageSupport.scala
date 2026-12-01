@@ -12,7 +12,7 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.local.LocalShuffleService
 
-/** Shared helpers for Option B wide-stage tests. */
+/** Shared helpers for wide spill and exchange tests. */
 private[execution] trait WideStageSupport extends Assertions with Matchers:
 
   def cellsInOrder(parts: Seq[Partition[WideRow]]): List[Vector[Cell]] =
