@@ -1,0 +1,15 @@
+package com.ewoodbury.scarlet.core
+
+/**
+ * One wide sort key. `descending` flips present values. A null still sorts last. The ordinal is a
+ * column of the child schema.
+ */
+final case class SortKey(ordinal: Int, descending: Boolean)
+
+object SortKey:
+
+  def pairs(keys: Vector[SortKey]): Vector[(Int, Boolean)] =
+    keys.map(key => (key.ordinal, key.descending))
+
+  def fromPairs(keys: Vector[(Int, Boolean)]): Vector[SortKey] =
+    keys.map { (ordinal, descending) => SortKey(ordinal, descending) }

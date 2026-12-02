@@ -92,9 +92,9 @@ private[execution] trait ColumnarPlannerNodes:
     case Plan.WideComputeOp(source, expr, name) =>
       WideLowering.compute(source, expr, name, lowerChild)
     case Plan.WideJoinOp(left, right, leftKey, rightKey, broadcast) =>
-      WideLowering.join(left, right, leftKey, rightKey, broadcast, lowerChild)
+      WideLowering.join(left, right, leftKey.ordinal, rightKey.ordinal, broadcast, lowerChild)
     case Plan.WideLeftJoinOp(left, right, leftKey, rightKey, broadcast) =>
-      WideLowering.leftJoin(left, right, leftKey, rightKey, broadcast, lowerChild)
+      WideLowering.leftJoin(left, right, leftKey.ordinal, rightKey.ordinal, broadcast, lowerChild)
     case Plan.WideGroupOp(source, keys, measures) =>
       WideLowering.group(source, keys, measures, lowerChild)
     case Plan.WideSortOp(source, keys) =>

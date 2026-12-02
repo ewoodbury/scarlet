@@ -32,9 +32,9 @@ private[scarlet] object WideFields:
         ColumnExpr.resultKind(expr, fields).map(kind => fields :+ ColumnField(name, kind))
       }
     case Plan.WideJoinOp(left, right, _, rightKey, _) =>
-      joined(left, right, rightKey)
+      joined(left, right, rightKey.ordinal)
     case Plan.WideLeftJoinOp(left, right, _, rightKey, _) =>
-      joined(left, right, rightKey)
+      joined(left, right, rightKey.ordinal)
     case Plan.WideGroupOp(source, keys, measures) =>
       known(source).flatMap(fields => GroupShape.output(fields, keys, measures))
     case Plan.WideSortOp(source, _) => known(source)

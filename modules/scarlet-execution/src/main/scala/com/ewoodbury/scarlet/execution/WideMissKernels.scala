@@ -34,9 +34,9 @@ private[execution] object WideMissKernels:
       case Plan.WideComputeOp(source, expr, name) =>
         WideLowering.compute(source, expr, name, child)
       case Plan.WideJoinOp(left, right, leftKey, rightKey, broadcast) =>
-        WideLowering.join(left, right, leftKey, rightKey, broadcast, child)
+        WideLowering.join(left, right, leftKey.ordinal, rightKey.ordinal, broadcast, child)
       case Plan.WideLeftJoinOp(left, right, leftKey, rightKey, broadcast) =>
-        WideLowering.leftJoin(left, right, leftKey, rightKey, broadcast, child)
+        WideLowering.leftJoin(left, right, leftKey.ordinal, rightKey.ordinal, broadcast, child)
       case Plan.WideGroupOp(source, keys, measures) =>
         WideLowering.group(source, keys, measures, child).orElse {
           child(source).foreach { op =>
@@ -99,11 +99,17 @@ private[execution] object WideMissKernels:
           WideLowering.fieldsOf(child).map { fields =>
             val parts = WideRun.partitions(child, query)
             val sorted = WideOrderSpill
-              .sort(WideColumnSortOp(keys, fields), parts, fields, query.conf, query.metrics)
+              .sort(
+                WideColumnSortOp(SortKey.pairs(keys), fields),
+                parts,
+                fields,
+                query.conf,
+                query.metrics,
+              )
               .getOrElse {
                 val rows = parts.iterator.flatMap(part => WidePack.rowsOf(part.data)).toVector
                 WideOrderSupport.packed(
-                  WideOrderSupport.sortRows(rows, keys, fields),
+                  WideOrderSupport.sortRows(rows, SortKey.pairs(keys), fields),
                   fields,
                 )
               }

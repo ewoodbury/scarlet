@@ -666,8 +666,8 @@ object Plan {
   case class WideJoinOp(
       left: Plan[WideRow],
       right: Plan[WideRow],
-      leftKey: Int,
-      rightKey: Int,
+      leftKey: JoinKey,
+      rightKey: JoinKey,
       broadcast: Option[Boolean],
   ) extends Plan[WideRow]
 
@@ -681,8 +681,8 @@ object Plan {
   case class WideLeftJoinOp(
       left: Plan[WideRow],
       right: Plan[WideRow],
-      leftKey: Int,
-      rightKey: Int,
+      leftKey: JoinKey,
+      rightKey: JoinKey,
       broadcast: Option[Boolean],
   ) extends Plan[WideRow]
 
@@ -714,7 +714,7 @@ object Plan {
    * nulls last. The last key keeps input order, including when the first key is descending. The
    * result is one partition.
    */
-  case class WideSortOp(source: Plan[WideRow], keys: Vector[(Int, Boolean)]) extends Plan[WideRow]:
+  case class WideSortOp(source: Plan[WideRow], keys: Vector[SortKey]) extends Plan[WideRow]:
     if keys.isEmpty then throw new IllegalArgumentException("sort needs a key")
 
   /**
