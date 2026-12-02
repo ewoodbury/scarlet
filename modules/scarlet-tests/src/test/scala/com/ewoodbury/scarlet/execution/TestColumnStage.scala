@@ -88,6 +88,15 @@ class TestColumnStage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     }
   }
 
+  "a group then filter" should "match WideRun" in {
+    withShuffleWidth(4) {
+      val planned = keyed.groupColumns(0, 1).filterColumn(0, greater)
+      val (staged, direct) = both(planned)
+      staged.size shouldBe direct.size
+      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+    }
+  }
+
   "an empty keyed group" should "emit one empty partition per shuffle bucket" in {
     withShuffleWidth(4) {
       val empty = DistCollection.ofColumns(
