@@ -74,8 +74,11 @@ lowering succeeds, `WideRun` executes column batches unless
 `ScarletConf.columnStage` is on. That flag defaults false. When it is on,
 `ColumnStage` runs a narrow scan, filter, project, compute, and limit tree
 as stages of column batches through `StageExecutor`. A limit gathers those
-batches through the job-scoped `ShuffleService` without encoding rows; the
-action decodes once at the end. Join, group, and sort stay on `WideRun`. `PhysicalOp.Columns` wraps a `ColumnOp` and is not the
+batches through the job-scoped `ShuffleService` without encoding rows. A
+group hash-partitions the same batches through that shuffle and folds each
+bucket with the existing WideRun group kernels; a keyed group emits one
+partition per shuffle bucket. The action decodes once at the end. Join and
+sort stay on `WideRun`. `PhysicalOp.Columns` wraps a `ColumnOp` and is not the
 default plan; `ColumnStage` and `WideRun` decline it explicitly rather than
 falling through a catch-all.
 
