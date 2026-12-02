@@ -15,7 +15,7 @@ private[execution] object WideMissKernels:
 
   def partitions[A](plan: Plan[A], query: QueryContext): Option[Seq[Partition[A]]] =
     lowerEncoded(plan, query)
-      .map { op => WideRun.partitions(op, query).asInstanceOf[Seq[Partition[A]]] }
+      .map { op => ColumnStage.orWide(op, query).asInstanceOf[Seq[Partition[A]]] }
       .orElse(fallbackPartitions(plan, query))
 
   /** The Option B stage DAG has been removed; a plan that does not lower stops here. */
@@ -97,7 +97,7 @@ private[execution] object WideMissKernels:
       case Plan.WideSortOp(source, keys) =>
         encodeChild(source, query).flatMap { child =>
           WideLowering.fieldsOf(child).map { fields =>
-            val parts = WideRun.partitions(child, query)
+            val parts = ColumnStage.orWide(child, query)
             val sorted = WideOrderSpill
               .sort(
                 WideColumnSortOp(SortKey.pairs(keys), fields),
@@ -128,7 +128,7 @@ private[execution] object WideMissKernels:
       case Plan.WideFilterOp(source, ordinal, compare) =>
         encodeChild(source, query).flatMap { child =>
           WideLowering.fieldsOf(child).map { fields =>
-            val parts = WideRun.partitions(child, query)
+            val parts = ColumnStage.orWide(child, query)
             val kept = parts.iterator
               .flatMap(part => WidePack.rowsOf(part.data))
               .filter(row => row.cells.lift(ordinal).exists(compare.matches))
@@ -149,7 +149,7 @@ private[execution] object WideMissKernels:
       case Plan.WideLimitOp(source, count, skip) =>
         encodeChild(source, query).flatMap { child =>
           WideLowering.fieldsOf(child).map { fields =>
-            val parts = WideRun.partitions(child, query)
+            val parts = ColumnStage.orWide(child, query)
             val kept = parts.iterator
               .flatMap(part => WidePack.rowsOf(part.data))
               .drop(skip)

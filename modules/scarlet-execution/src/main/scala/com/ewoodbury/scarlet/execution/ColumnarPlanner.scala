@@ -164,7 +164,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
       val decoded = op match
         case PhysicalOp.GroupedDecode(child) => GroupedDecode.partitions(plan, child)
         case sum: PhysicalOp.JoinProbeSum => JoinProbeAggregate.partitions(plan, sum)
-        case _ if op.kind eq PhysicalOp.Kind.Columns => WideRun.partitions(op, query)
+        case _ if op.kind eq PhysicalOp.Kind.Columns => ColumnStage.orWide(op, query)
         case _ => decodeAccepted(plan, op)
       Some(decoded.asInstanceOf[Seq[Partition[A]]])
     catch case _: ColumnarFallback => None

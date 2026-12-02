@@ -8,7 +8,8 @@ import com.ewoodbury.scarlet.core.*
  *
  * Narrow steps between limits run on each partition's batch. A limit gathers those batches,
  * applies [[WideOrder.limit]], and the next narrow step sees that one partition. Order matches
- * [[WideRun]]. Join, group, and sort stay on [[WideRun]]. The default planner does not call this.
+ * [[WideRun]]. Join, group, and sort stay on [[WideRun]]. The default planner calls this only when
+ * [[com.ewoodbury.scarlet.core.ScarletConf.columnStage]] is on.
  */
 private[execution] object ColumnStage:
 
@@ -16,6 +17,14 @@ private[execution] object ColumnStage:
     case Filter(column: Int, compare: ColumnCompare)
     case Project(spec: Vector[(Int, String)])
     case Compute(expr: ColumnExpr, name: String)
+
+  /**
+   * The stage path when [[ScarletConf.columnStage]] is on and this tree is narrow. Otherwise
+   * `WideRun`.
+   */
+  def orWide(op: PhysicalOp, query: QueryContext): Seq[Partition[WideRow]] =
+    val staged = if query.conf.columnStage then run(op, query) else None
+    staged.getOrElse(WideRun.partitions(op, query))
 
   private enum Piece:
     case Narrow(steps: Vector[Step])

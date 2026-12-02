@@ -39,6 +39,11 @@ final case class ScarletConf(
     maxRetryDelayMs: Long = 30000L,
     /** When true, `Int` and `(Int, Int)` plans run on the columnar kernels. */
     columnarExecution: Boolean = true,
+    /**
+     * When true, a wide scan, filter, project, compute, and limit run as a column stage. Sort,
+     * join, and group stay on `WideRun`. Off by default.
+     */
+    columnStage: Boolean = false,
     /** Rows per morsel on the columnar path. */
     columnarBatchSize: Int = 8192,
     /**
