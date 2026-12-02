@@ -1,13 +1,14 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.SortKey
+import com.ewoodbury.scarlet.core.{JoinKey, SortKey}
 
 /**
  * Builds the existing wide physical nodes from a [[ColumnOp]].
  *
  * The scan is the physical source the caller already lowered. Filter, project, compute, limit, and
- * a one-key or two-key sort wrap that scan. A longer sort, a join, and an aggregate stay out.
- * Nothing here replaces the default planner.
+ * a one-key or two-key sort wrap that scan. [[lowerJoin]] rebuilds the wide join the planner
+ * chooses, including the broadcast decision. A longer sort and an aggregate stay out. Nothing here
+ * replaces the default planner.
  */
 object ColumnLower:
 
@@ -32,3 +33,20 @@ object ColumnLower:
       }
     case ColumnOp.Join(_, _, _, _, _, _) | ColumnOp.Aggregate(_, _, _) | ColumnOp.Sort(_, _) =>
       None
+
+  /** The wide join node [[WideLowering]] would build for these already-lowered children. */
+  def lowerJoin(
+      left: PhysicalOp,
+      right: PhysicalOp,
+      leftKey: JoinKey,
+      rightKey: JoinKey,
+      broadcast: Option[Boolean],
+      outer: Boolean,
+  ): PhysicalOp =
+    val useBroadcast = broadcast.getOrElse(JoinCost.preferBroadcast(right))
+    if outer && useBroadcast then
+      PhysicalOp.WideBroadcastLeftJoin(left, right, leftKey.ordinal, rightKey.ordinal)
+    else if outer then PhysicalOp.WideHashLeftJoin(left, right, leftKey.ordinal, rightKey.ordinal)
+    else if useBroadcast then
+      PhysicalOp.WideBroadcastJoin(left, right, leftKey.ordinal, rightKey.ordinal)
+    else PhysicalOp.WideHashJoin(left, right, leftKey.ordinal, rightKey.ordinal)
