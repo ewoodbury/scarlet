@@ -7,8 +7,8 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.{ColumnBatch, LogicalType}
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.support.Check
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
+import com.ewoodbury.scarlet.support.Check
 
 /**
  * [[WideColumnExchange]] writes column batches, not `(key, (index, row))` tuples, through the

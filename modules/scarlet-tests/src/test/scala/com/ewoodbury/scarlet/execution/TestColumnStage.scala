@@ -6,9 +6,9 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.support.Check
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.local.LocalShuffleService
+import com.ewoodbury.scarlet.support.Check
 
 /** A narrow column stage matches WideRun. Join, group, and sort stay out. */
 class TestColumnStage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
