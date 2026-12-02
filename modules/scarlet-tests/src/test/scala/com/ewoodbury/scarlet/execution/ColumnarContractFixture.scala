@@ -393,7 +393,7 @@ trait ColumnarContractFixture extends Matchers:
         PhysicalOp.WideBroadcastJoin(_, _, _, _) | PhysicalOp.WideHashLeftJoin(_, _, _, _) |
         PhysicalOp.WideBroadcastLeftJoin(_, _, _, _) | PhysicalOp.WideGroup(_, _, _, _, _, _, _) |
         PhysicalOp.WideGroupList(_, _, _) | PhysicalOp.WideSort(_, _, _, _, _) |
-        PhysicalOp.WideLimit(_, _, _) =>
+        PhysicalOp.WideLimit(_, _, _) | PhysicalOp.Columns(_) =>
       false
 
   /** A key sort is not partition-preserving, and `tryTake` still runs it. */

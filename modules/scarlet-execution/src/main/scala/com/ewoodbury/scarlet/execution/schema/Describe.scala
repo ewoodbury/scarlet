@@ -130,3 +130,4 @@ private[execution] object Describe:
       KernelChoice.IntHashAggregate
     case _: PhysicalOp.WideSort => KernelChoice.SortByLongKey
     case _: PhysicalOp.WideLimit => KernelChoice.Project
+    case _: PhysicalOp.Columns => KernelChoice.ColumnOp

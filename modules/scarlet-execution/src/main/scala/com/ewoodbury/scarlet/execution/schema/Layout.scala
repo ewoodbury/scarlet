@@ -189,6 +189,8 @@ private[execution] object Layout:
         _: PhysicalOp.WideGroup | _: PhysicalOp.WideGroupList | _: PhysicalOp.WideSort |
         _: PhysicalOp.WideLimit =>
       Output.Opaque("wide row")
+    case _: PhysicalOp.Columns =>
+      Output.Opaque("column op")
 
   private def columns(kind: PhysicalOp.Kind): Output =
     Output.Columns(
@@ -332,3 +334,4 @@ private[execution] enum KernelChoice:
   case IntLongSortMergeJoin
   case IntLongSortMergeLeftOuter, IntLongSortMergeRightOuter, IntLongSortMergeFullOuter
   case IntExtremum
+  case ColumnOp

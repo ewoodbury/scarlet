@@ -1,0 +1,19 @@
+package com.ewoodbury.scarlet.execution
+
+import com.ewoodbury.scarlet.core.*
+
+/** Reads one [[Rel]] as [[ColumnOp]]. Nothing is executed. */
+object ColumnOf:
+
+  def fromRel(rel: Rel): ColumnOp = rel match
+    case Rel.Scan(schema) => ColumnOp.Scan(schema)
+    case Rel.Filter(input, column, compare) =>
+      ColumnOp.Filter(fromRel(input), column, compare)
+    case Rel.Project(input, spec) => ColumnOp.Project(fromRel(input), spec)
+    case Rel.Compute(input, expr, name) => ColumnOp.Compute(fromRel(input), expr, name)
+    case Rel.Join(left, right, leftKey, rightKey, broadcast, outer) =>
+      ColumnOp.Join(fromRel(left), fromRel(right), leftKey, rightKey, broadcast, outer)
+    case Rel.Aggregate(input, keys, measures) =>
+      ColumnOp.Aggregate(fromRel(input), keys, measures)
+    case Rel.Sort(input, keys) => ColumnOp.Sort(fromRel(input), keys)
+    case Rel.Limit(input, count, skip) => ColumnOp.Limit(fromRel(input), count, skip)
