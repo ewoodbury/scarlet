@@ -10,7 +10,7 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.local.LocalShuffleService
 import com.ewoodbury.scarlet.support.Check
 
-/** A narrow column stage matches WideRun. Join, group, and sort stay out. */
+/** A column stage matches WideRun. Join and sort stay out. */
 class TestColumnStage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   override def beforeEach(): Unit =
@@ -63,6 +63,79 @@ class TestColumnStage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       .empty[Seq[Partition[WideRow]]]
   }
 
+  "a join" should "stay on WideRun" in {
+    val physical = lowered(source.joinColumns(source, 0, 0))
+    ColumnStage.run(physical, QueryContext.compatibility) shouldBe Option
+      .empty[Seq[Partition[WideRow]]]
+  }
+
+  "a keyed group" should "match WideRun partitions after a ShuffleService exchange" in {
+    withShuffleWidth(4) {
+      val planned = keyed.groupColumns(0, 1)
+      val (staged, direct) = both(planned)
+      staged.size shouldBe 4
+      staged.size shouldBe direct.size
+      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+    }
+  }
+
+  "a filter then group" should "match WideRun" in {
+    withShuffleWidth(4) {
+      val planned = keyed.filterColumn(1, greater).groupColumns(0, 1)
+      val (staged, direct) = both(planned)
+      staged.size shouldBe direct.size
+      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+    }
+  }
+
+  "an empty keyed group" should "emit one empty partition per shuffle bucket" in {
+    withShuffleWidth(4) {
+      val empty = DistCollection.ofColumns(
+        Vector(WideInput.ints("k", Array.empty[Int]), WideInput.ints("q", Array.empty[Int])),
+        1,
+      )
+      val (staged, direct) = both(empty.groupColumns(0, 1))
+      staged.size shouldBe 4
+      staged.size shouldBe direct.size
+      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+    }
+  }
+
+  "a global group" should "stay one partition and match WideRun" in {
+    withShuffleWidth(4) {
+      val planned = keyed.groupColumns(Vector.empty, Vector(Measure.Sum(1)))
+      val (staged, direct) = both(planned)
+      staged.size shouldBe 1
+      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+    }
+  }
+
+  "a decimal-key group" should "match WideRun" in {
+    withShuffleWidth(4) {
+      val planned = DistCollection
+        .ofColumns(
+          Vector(
+            WideInput.decimals("k", 4, 2, Array(100L, 100L, 250L, 1000L)),
+            WideInput.ints("q", Array(1, 2, 3, 4)),
+          ),
+          2,
+        )
+        .groupColumns(0, 1)
+      val (staged, direct) = both(planned)
+      staged.size shouldBe direct.size
+      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+    }
+  }
+
+  "a group list" should "match WideRun" in {
+    withShuffleWidth(4) {
+      val planned = keyed.groupColumns(Vector(0), Vector(Measure.Sum(1), Measure.Min(1)))
+      val (staged, direct) = both(planned)
+      staged.size shouldBe direct.size
+      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+    }
+  }
+
   "PhysicalOp.Columns" should "decline in ColumnStage and WideRun" in {
     val op = PhysicalOp.Columns(ColumnOp.Scan(Schema(Vector(ColumnField("n", ColumnKind.Int32)))))
     val query = QueryContext.compatibility
@@ -91,6 +164,7 @@ class TestColumnStage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       sameWhenStaged(money.projectColumns(Vector(0 -> "v")))
       sameWhenStaged(source.sortColumn(0, descending = true))
       sameWhenStaged(source.limitColumns(2, 1))
+      sameWhenStaged(keyed.groupColumns(0, 1))
       stored shouldBe 0
     finally ScarletConf.set(saved)
   }
@@ -121,6 +195,29 @@ class TestColumnStage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     ScarletRuntime.get.shuffle match
       case local: LocalShuffleService => local.storedCount
       case _ => fail("expected LocalShuffleService")
+
+  private def withShuffleWidth(width: Int)(body: => Unit): Unit =
+    val saved = ScarletConf.get
+    ScarletConf.set(
+      saved.copy(
+        defaultShufflePartitions = width,
+        threadPoolSize = 2,
+        spillEnabled = false,
+        columnarExecution = true,
+      ),
+    )
+    try body
+    finally ScarletConf.set(saved)
+
+  private def keyed: DistCollection[WideRow] =
+    DistCollection.ofColumns(
+      Vector(
+        WideInput
+          .nullableInts("k", Array(1, 1, 0, 2, 2, 3), Array(true, true, false, true, true, true)),
+        WideInput.ints("q", Array(10, 1, 99, 4, 5, 7)),
+      ),
+      2,
+    )
 
   private def source: DistCollection[WideRow] =
     DistCollection.ofColumns(Vector(WideInput.ints("n", Array(2, 0, 1, -1, 4))), 2)

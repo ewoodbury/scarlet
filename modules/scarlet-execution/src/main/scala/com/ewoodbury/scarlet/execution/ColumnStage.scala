@@ -4,14 +4,17 @@ import com.ewoodbury.scarlet.columnar.{ColumnBatch, WideBatch, WideExpr, WideOrd
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Runs a scan, filter, project, compute, and limit as stages of column batches.
+ * Runs a scan, filter, project, compute, limit, and group as stages of column batches.
  *
  * Narrow steps between limits run on each partition's batch. A limit is the next stage: the narrow
  * batches are written through the job-scoped [[com.ewoodbury.scarlet.runtime.api.ShuffleService]]
  * as column batches, read back without decoding to [[WideRow]], then [[WideOrder.limit]] gathers
- * to one partition. The next narrow step sees that partition. Rows are decoded only at the action
- * boundary. Order matches [[WideRun]]. Join, group, and sort stay on [[WideRun]]. The default
- * planner calls this only when [[com.ewoodbury.scarlet.core.ScarletConf.columnStage]] is on.
+ * to one partition. The next narrow step sees that partition. A group hash-partitions those
+ * batches through the same shuffle, then folds each bucket with the [[WideRun]] group kernels. A
+ * keyed group emits one partition per shuffle bucket. A global group stays one partition. Rows are
+ * decoded only at the action boundary. Order and partition counts match [[WideRun]]. Join and sort
+ * stay on [[WideRun]]. The default planner calls this only when
+ * [[com.ewoodbury.scarlet.core.ScarletConf.columnStage]] is on.
  */
 private[execution] object ColumnStage:
 
@@ -31,6 +34,15 @@ private[execution] object ColumnStage:
   private enum Piece:
     case Narrow(steps: Vector[Step])
     case Limit(count: Int, skip: Int)
+    case Group(
+        key: Int,
+        measure: Int,
+        key2: Option[Int],
+        distinct: Option[Int],
+        textMin: Option[Int],
+        sum2: Option[Int],
+    )
+    case GroupList(keys: Vector[Int], measures: Vector[Measure])
 
   def run(op: PhysicalOp, query: QueryContext): Option[Seq[Partition[WideRow]]] =
     compiled(op).map { (scan, pieces) =>
@@ -44,6 +56,10 @@ private[execution] object ColumnStage:
           piece match
             case Piece.Narrow(steps) => narrowSlices(parts, steps, query)
             case Piece.Limit(count, skip) => Seq(limitSlices(parts, count, skip, query))
+            case Piece.Group(key, measure, key2, distinct, textMin, sum2) =>
+              ColumnGroup.classic(parts, key, measure, key2, distinct, textMin, sum2, query)
+            case Piece.GroupList(keys, measures) =>
+              ColumnGroup.list(parts, keys, measures, query)
         }
         finished.map(part => Partition(rowsOf(encode(part))))
       }
@@ -67,6 +83,12 @@ private[execution] object ColumnStage:
       compiled(child).map((scan, pieces) => (scan, addStep(pieces, Step.Project(spec))))
     case PhysicalOp.WideCompute(child, expr, name) =>
       compiled(child).map((scan, pieces) => (scan, addStep(pieces, Step.Compute(expr, name))))
+    case PhysicalOp.WideGroup(child, key, measure, key2, distinct, textMin, sum2) =>
+      compiled(child).map { (scan, pieces) =>
+        (scan, pieces :+ Piece.Group(key, measure, key2, distinct, textMin, sum2))
+      }
+    case PhysicalOp.WideGroupList(child, keys, measures) =>
+      compiled(child).map((scan, pieces) => (scan, pieces :+ Piece.GroupList(keys, measures)))
     // Not the default plan. Do not fall through a later catch-all change.
     case PhysicalOp.Columns(_) => None
     case _ => None

@@ -80,6 +80,66 @@ private[execution] object WideColumnExchange:
           val fields = packed.headOption.map(_.fields).getOrElse(Vector.empty[ColumnField])
           Seq(ColumnSlice(fields, WideBatch.encode(WidePack.columns(packed, fields))))
 
+  /**
+   * Hash-partitions already-encoded batches on the first key, or gathers them when there is no
+   * key, and writes one record per bucket through the shuffle. Empty buckets are stored. This does
+   * not append a seen-index column and does not decode to [[WideRow]].
+   */
+  def writeHashed(
+      shuffle: ShuffleService,
+      parts: Seq[Partition[_]],
+      key: Option[Int],
+      fields: Vector[ColumnField],
+      numPartitions: Int,
+      parallelism: Int,
+  ): ShuffleId =
+    val n = math.max(numPartitions, 1)
+    val slices = parts.iterator.flatMap(slicesOf).toVector
+    val schema = slices.headOption.map(_.fields).filter(_.nonEmpty).getOrElse(fields)
+    val buckets: Vector[Seq[ColumnSlice]] = key match
+      case None =>
+        Vector(slices)
+      case Some(ordinal) if slices.exists(_.batch.length > 0) =>
+        val batches = slices.map(_.batch)
+        partitionByKey(batches, schema, ordinal, n, parallelism).map { batch =>
+          if batch.length == 0 && schema.isEmpty then Vector.empty[ColumnSlice]
+          else Vector(ColumnSlice(schema, batch))
+        }
+      case Some(_) =>
+        Vector.fill(n)(Vector.empty[ColumnSlice])
+    val width = key match
+      case None => 1
+      case Some(_) => n
+    val data = (0 until width).map { index =>
+      PartitionId(index) -> buckets.lift(index).getOrElse(Vector.empty[ColumnSlice]).toVector
+    }.toMap
+    shuffle.writePartitioned(data)
+
+  /** One list of slices per hash bucket, including empty buckets, in partition order. */
+  def readHashed(
+      shuffle: ShuffleService,
+      id: ShuffleId,
+      numPartitions: Int,
+  ): Vector[Seq[ColumnSlice]] =
+    val n = math.max(numPartitions, 1)
+    (0 until n).toVector.map(index => shuffle.readValues[ColumnSlice](id, PartitionId(index)))
+
+  def partitionByKey(
+      batches: Vector[ColumnBatch],
+      fields: Vector[ColumnField],
+      key: Int,
+      width: Int,
+      par: Int,
+  ): Vector[ColumnBatch] =
+    fields.lift(key).map(_.kind) match
+      case Some(ColumnKind.Int32) => HashExchange.partitionAll(batches, key, width, par)
+      case Some(ColumnKind.Int64) => HashExchange.partitionAllInt64(batches, key, width, par)
+      case Some(ColumnKind.Utf8) => HashExchange.partitionAllUtf8(batches, key, width, par)
+      case Some(ColumnKind.Decimal(_, _)) =>
+        HashExchange.partitionAllDecimal(batches, key, width, par)
+      case other =>
+        throw new IllegalStateException(s"wide group key $other cannot be hash-partitioned")
+
   def numberedRows(
       part: Partition[_],
       fields: Vector[ColumnField],
