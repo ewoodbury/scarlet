@@ -73,8 +73,9 @@ builds the same `PhysicalOp.Wide*` nodes the executor already runs. When
 lowering succeeds, `WideRun` executes column batches unless
 `ScarletConf.columnStage` is on. That flag defaults false. When it is on,
 `ColumnStage` runs a narrow scan, filter, project, compute, and limit tree
-as stages of column batches through `StageExecutor`. Join, group, and sort
-stay on `WideRun`. `PhysicalOp.Columns` wraps a `ColumnOp` and is not the
+as stages of column batches through `StageExecutor`. A limit gathers those
+batches through the job-scoped `ShuffleService` without encoding rows; the
+action decodes once at the end. Join, group, and sort stay on `WideRun`. `PhysicalOp.Columns` wraps a `ColumnOp` and is not the
 default plan; `ColumnStage` and `WideRun` decline it explicitly rather than
 falling through a catch-all.
 

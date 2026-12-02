@@ -6,10 +6,12 @@ import com.ewoodbury.scarlet.core.*
 /**
  * Runs a scan, filter, project, compute, and limit as stages of column batches.
  *
- * Narrow steps between limits run on each partition's batch. A limit gathers those batches,
- * applies [[WideOrder.limit]], and the next narrow step sees that one partition. Order matches
- * [[WideRun]]. Join, group, and sort stay on [[WideRun]]. The default planner calls this only when
- * [[com.ewoodbury.scarlet.core.ScarletConf.columnStage]] is on.
+ * Narrow steps between limits run on each partition's batch. A limit is the next stage: the narrow
+ * batches are written through the job-scoped [[com.ewoodbury.scarlet.runtime.api.ShuffleService]]
+ * as column batches, read back without decoding to [[WideRow]], then [[WideOrder.limit]] gathers
+ * to one partition. The next narrow step sees that partition. Rows are decoded only at the action
+ * boundary. Order matches [[WideRun]]. Join, group, and sort stay on [[WideRun]]. The default
+ * planner calls this only when [[com.ewoodbury.scarlet.core.ScarletConf.columnStage]] is on.
  */
 private[execution] object ColumnStage:
 
@@ -32,17 +34,28 @@ private[execution] object ColumnStage:
 
   def run(op: PhysicalOp, query: QueryContext): Option[Seq[Partition[WideRow]]] =
     compiled(op).map { (scan, pieces) =>
-      val (rest, started) = pieces.headOption match
-        case Some(Piece.Narrow(steps)) =>
-          (pieces.drop(1), narrowPartitions(scan.partitions, steps, query))
-        case _ =>
-          (pieces, narrowPartitions(scan.partitions, Vector.empty, query))
-      rest.foldLeft(started) { (parts, piece) =>
-        piece match
-          case Piece.Narrow(steps) => narrowPartitions(parts, steps, query)
-          case Piece.Limit(count, skip) => Seq(gather(parts, count, skip))
+      scoped(query) {
+        val (rest, started) = pieces.headOption match
+          case Some(Piece.Narrow(steps)) =>
+            (pieces.drop(1), narrowSlices(scan.partitions, steps, query))
+          case _ =>
+            (pieces, narrowSlices(scan.partitions, Vector.empty, query))
+        val finished = rest.foldLeft(started) { (parts, piece) =>
+          piece match
+            case Piece.Narrow(steps) => narrowSlices(parts, steps, query)
+            case Piece.Limit(count, skip) => Seq(limitSlices(parts, count, skip, query))
+        }
+        finished.map(part => Partition(rowsOf(encode(part))))
       }
     }
+
+  /**
+   * Tag shuffle writes with the active job, or bind and release this query's job when the caller
+   * has no scope (direct tests).
+   */
+  private def scoped[A](query: QueryContext)(body: => A): A =
+    if JobScope.current.isDefined then body
+    else QueryContext.run(query)(_ => body)
 
   private def compiled(op: PhysicalOp): Option[(PhysicalOp.Scan, Vector[Piece])] = op match
     case scan: PhysicalOp.Scan => Some((scan, Vector.empty[Piece]))
@@ -63,13 +76,16 @@ private[execution] object ColumnStage:
     case _ => pieces :+ Piece.Narrow(Vector(step))
 
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-  private def narrowPartitions(
+  private def narrowSlices(
       inputs: Seq[Partition[_]],
       steps: Vector[Step],
       query: QueryContext,
-  ): Seq[Partition[WideRow]] =
+  ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
     val stage =
-      Stage.SingleOpStage[Any, WideRow](part => Partition(rowsOf(applySteps(part, steps))))
+      Stage.SingleOpStage[Any, WideColumnExchange.ColumnSlice] { part =>
+        val (fields, batch) = applySteps(part, steps)
+        Partition(Seq(WideColumnExchange.ColumnSlice(fields, batch)))
+      }
     val info = StageBuilder.StageInfo(
       StageId(0),
       stage,
@@ -79,9 +95,9 @@ private[execution] object ColumnStage:
       outputPartitioning = None,
     )
     val executor = new StageExecutor(query, new JoinExecutor(query))
-    // Named erasure boundary: the stage above returns WideRow partitions.
+    // Named erasure boundary: the stage above returns column-batch partitions.
     executor.executeStage(info, inputs, Map.empty).map { part =>
-      part.asInstanceOf[Partition[WideRow]]
+      part.asInstanceOf[Partition[WideColumnExchange.ColumnSlice]]
     }
 
   private def applySteps(
@@ -110,19 +126,27 @@ private[execution] object ColumnStage:
           WideExpr.append(batch, fields, expr, name)
     }
 
-  private def gather(parts: Seq[Partition[WideRow]], count: Int, skip: Int): Partition[WideRow] =
-    val tables = parts.map(part => encode(part))
-    val fields = tables.headOption.map((fields, _) => fields).getOrElse(Vector.empty[ColumnField])
-    val batch = WideOrder.limit(tables.map((_, batch) => batch), count, skip)
-    Partition(rowsOf((fields, batch)))
+  private def limitSlices(
+      parts: Seq[Partition[_]],
+      count: Int,
+      skip: Int,
+      query: QueryContext,
+  ): Partition[WideColumnExchange.ColumnSlice] =
+    val id = WideColumnExchange.writeAll(query.shuffle, parts)
+    val slices = WideColumnExchange.readAll(query.shuffle, id)
+    val fields = slices.headOption.map(_.fields).getOrElse(Vector.empty[ColumnField])
+    val batch =
+      if slices.isEmpty then new ColumnBatch(IndexedSeq.empty, IndexedSeq.empty, 0)
+      else WideOrder.limit(slices.map(_.batch), count, skip)
+    Partition(Seq(WideColumnExchange.ColumnSlice(fields, batch)))
 
   private def encode(part: Partition[_]): (Vector[ColumnField], ColumnBatch) =
-    part.data match
-      case columns: WideColumns => (columns.fields, WideBatch.encode(columns))
+    WideColumnExchange.slicesOf(part) match
+      case Seq(slice) => (slice.fields, slice.batch)
+      case Seq() =>
+        (Vector.empty[ColumnField], new ColumnBatch(IndexedSeq.empty, IndexedSeq.empty, 0))
       case other =>
-        val rows = WidePack.rowsOf(other).toVector
-        val fields = rows.headOption.map(_.fields).getOrElse(Vector.empty[ColumnField])
-        (fields, WideBatch.encode(WidePack.columns(rows, fields)))
+        throw new IllegalStateException(s"expected one column slice, found ${other.size}")
 
   private def rowsOf(table: (Vector[ColumnField], ColumnBatch)): Vector[WideRow] =
     val (fields, batch) = table

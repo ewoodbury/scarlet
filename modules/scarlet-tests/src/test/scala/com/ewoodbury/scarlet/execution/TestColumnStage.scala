@@ -6,6 +6,9 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.runtime.ScarletRuntime
+import com.ewoodbury.scarlet.runtime.local.LocalShuffleService
+import com.ewoodbury.scarlet.support.Check
 
 /** A narrow column stage matches WideRun. Join, group, and sort stay out. */
 class TestColumnStage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
@@ -28,6 +31,24 @@ class TestColumnStage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val (staged, direct) = both(planned)
     staged.size shouldBe 1
     staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+  }
+
+  "a filter and limit" should "match WideRun after a ShuffleService gather" in {
+    val planned = source.filterColumn(0, greater).limitColumns(2, 0)
+    val (staged, direct) = both(planned)
+    staged.size shouldBe 1
+    staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+  }
+
+  "a ColumnSlice at a stage boundary" should "keep the same batch without decoding rows" in {
+    val fields = Vector(ColumnField("n", ColumnKind.Int32))
+    val columns = WideColumns(Vector(WideInput.ints("n", Array(1, 2))))
+    val encoded = com.ewoodbury.scarlet.columnar.WideBatch.encode(columns)
+    val slice = WideColumnExchange.ColumnSlice(fields, encoded)
+    val again = WideColumnExchange.slicesOf(Partition(Seq(slice)))
+    again.size shouldBe 1
+    again.lift(0).map(_.fields) shouldBe Some(fields)
+    Check.ref(again.lift(0).map(_.batch).orNull, encoded) shouldBe true
   }
 
   "a limit under a filter" should "limit before the filter, matching WideRun" in {
@@ -69,6 +90,8 @@ class TestColumnStage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       )
       sameWhenStaged(money.projectColumns(Vector(0 -> "v")))
       sameWhenStaged(source.sortColumn(0, descending = true))
+      sameWhenStaged(source.limitColumns(2, 1))
+      stored shouldBe 0
     finally ScarletConf.set(saved)
   }
 
@@ -93,6 +116,11 @@ class TestColumnStage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     ColumnarPlanner
       .lower(planned.plan, QueryContext.compatibility)
       .getOrElse(fail("did not lower"))
+
+  private def stored: Int =
+    ScarletRuntime.get.shuffle match
+      case local: LocalShuffleService => local.storedCount
+      case _ => fail("expected LocalShuffleService")
 
   private def source: DistCollection[WideRow] =
     DistCollection.ofColumns(Vector(WideInput.ints("n", Array(2, 0, 1, -1, 4))), 2)

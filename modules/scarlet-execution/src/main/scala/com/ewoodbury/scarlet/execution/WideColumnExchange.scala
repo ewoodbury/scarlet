@@ -55,6 +55,31 @@ private[execution] object WideColumnExchange:
         }.toMap
         shuffle.writePartitioned(data)
 
+  /**
+   * Writes already-encoded batches through the shuffle as one gathered partition. A
+   * [[ColumnSlice]] is stored as-is. A [[WideColumns]] partition is encoded once. This is a stage
+   * boundary: it does not decode to [[WideRow]].
+   */
+  def writeAll(shuffle: ShuffleService, parts: Seq[Partition[_]]): ShuffleId =
+    val slices = parts.iterator.flatMap(slicesOf).toVector
+    shuffle.writePartitioned(Map(PartitionId(0) -> slices))
+
+  /** Batches previously written by [[writeAll]], in write order. */
+  def readAll(shuffle: ShuffleService, id: ShuffleId): Seq[ColumnSlice] =
+    shuffle.readValues[ColumnSlice](id, PartitionId(0))
+
+  def slicesOf(part: Partition[_]): Seq[ColumnSlice] =
+    part.data match
+      case columns: WideColumns =>
+        Seq(ColumnSlice(columns.fields, WideBatch.encode(columns)))
+      case rows =>
+        val slices = rows.iterator.collect { case slice: ColumnSlice => slice }.toVector
+        if slices.nonEmpty then slices
+        else
+          val packed = WidePack.rowsOf(rows).toVector
+          val fields = packed.headOption.map(_.fields).getOrElse(Vector.empty[ColumnField])
+          Seq(ColumnSlice(fields, WideBatch.encode(WidePack.columns(packed, fields))))
+
   def numberedRows(
       part: Partition[_],
       fields: Vector[ColumnField],
