@@ -99,6 +99,9 @@ class DefaultExecutionService extends ExecutionService {
     case compute: Plan.WideComputeOp =>
       wideComputePartitions(plan, query)
 
+    case _: Plan.RelOp =>
+      throw new IllegalArgumentException("Rel is not executed")
+
     case _ =>
       ColumnarPlanner
         .tryRun(plan, query)

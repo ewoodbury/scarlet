@@ -902,6 +902,9 @@ object StageBuilder:
           dependencies,
         )
         (shuffleId, Some(cogroupOp))
+
+      case _: Plan.RelOp =>
+        throw new IllegalArgumentException("Rel is not executed")
     }
   }
 

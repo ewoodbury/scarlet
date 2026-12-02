@@ -724,4 +724,9 @@ object Plan {
   case class WideLimitOp(source: Plan[WideRow], count: Int, skip: Int = 0) extends Plan[WideRow]:
     if count < 0 then throw new IllegalArgumentException("limit must not be negative")
     if skip < 0 then throw new IllegalArgumentException("offset must not be negative")
+
+  /**
+   * Holds one [[Rel]]. Execution refuses it. Existing wide plans stay on their current path.
+   */
+  case class RelOp(rel: Rel) extends Plan[WideRow]
 }

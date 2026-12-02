@@ -54,6 +54,8 @@ object PlanWide {
     case Plan.WideComputeOp(source, _, _) => isWide(source)
     case Plan.UnionOp(left, right) => isWide(left) || isWide(right)
 
+    case _: Plan.RelOp => false
+
     // Base cases - sources are not wide
     case _: Plan.Source[_] => false
   }

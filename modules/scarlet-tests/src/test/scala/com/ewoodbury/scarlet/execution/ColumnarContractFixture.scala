@@ -557,6 +557,7 @@ trait ColumnarContractFixture extends Matchers:
     case Plan.WideGroupOp(_, _, _) => PlanNode.ReduceByKey
     case Plan.WideSortOp(_, _) | Plan.WideLimitOp(_, _, _) => PlanNode.SortBy
     case Plan.CoGroupOp(_, _) => PlanNode.CoGroup
+    case Plan.RelOp(_) => throw new IllegalArgumentException("Rel is not executed")
 
   /**
    * Structural peel label of an accepted grouped sum. A grouped int-pair source, including an
