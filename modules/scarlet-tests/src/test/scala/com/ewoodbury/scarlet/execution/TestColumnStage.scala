@@ -25,6 +25,12 @@ class TestColumnStage extends AnyFlatSpec with Matchers:
     staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
   }
 
+  "a limit under a filter" should "limit before the filter, matching WideRun" in {
+    val planned = source.limitColumns(2, 1).filterColumn(0, greater)
+    val (staged, direct) = both(planned)
+    staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+  }
+
   "a sort" should "stay on WideRun" in {
     val physical = lowered(source.sortColumn(0, descending = false))
     ColumnStage.run(physical, QueryContext.compatibility) shouldBe None

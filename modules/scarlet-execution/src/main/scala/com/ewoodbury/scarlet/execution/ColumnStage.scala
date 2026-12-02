@@ -6,41 +6,50 @@ import com.ewoodbury.scarlet.core.*
 /**
  * Runs a scan, filter, project, compute, and limit as stages of column batches.
  *
- * Each source partition is encoded once. The narrow kernels run on that batch. The stage decodes
- * once. Limit is the next stage: it concatenates those batches, applies [[WideOrder.limit]], and
- * returns one partition. Join, group, and sort stay on [[WideRun]]. The default planner does not
- * call this.
+ * Narrow steps between limits run on each partition's batch. A limit gathers those batches,
+ * applies [[WideOrder.limit]], and the next narrow step sees that one partition. Order matches
+ * [[WideRun]]. Join, group, and sort stay on [[WideRun]]. The default planner does not call this.
  */
-object ColumnStage:
+private[execution] object ColumnStage:
 
   enum Step:
     case Filter(column: Int, compare: ColumnCompare)
     case Project(spec: Vector[(Int, String)])
     case Compute(expr: ColumnExpr, name: String)
 
+  private enum Piece:
+    case Narrow(steps: Vector[Step])
+    case Limit(count: Int, skip: Int)
+
   def run(op: PhysicalOp, query: QueryContext): Option[Seq[Partition[WideRow]]] =
-    peeled(op, Vector.empty, None).map { (scan, steps, limit) =>
-      val narrow = narrowPartitions(scan.partitions, steps, query)
-      limit match
-        case None => narrow
-        case Some((count, skip)) => Seq(gather(narrow, count, skip))
+    compiled(op).map { (scan, pieces) =>
+      val (rest, started) = pieces.headOption match
+        case Some(Piece.Narrow(steps)) =>
+          (pieces.drop(1), narrowPartitions(scan.partitions, steps, query))
+        case _ =>
+          (pieces, narrowPartitions(scan.partitions, Vector.empty, query))
+      rest.foldLeft(started) { (parts, piece) =>
+        piece match
+          case Piece.Narrow(steps) => narrowPartitions(parts, steps, query)
+          case Piece.Limit(count, skip) => Seq(gather(parts, count, skip))
+      }
     }
 
-  private def peeled(
-      op: PhysicalOp,
-      steps: Vector[Step],
-      limit: Option[(Int, Int)],
-  ): Option[(PhysicalOp.Scan, Vector[Step], Option[(Int, Int)])] = op match
-    case PhysicalOp.WideLimit(child, count, skip) if limit.isEmpty =>
-      peeled(child, steps, Some((count, skip)))
+  private def compiled(op: PhysicalOp): Option[(PhysicalOp.Scan, Vector[Piece])] = op match
+    case scan: PhysicalOp.Scan => Some((scan, Vector.empty[Piece]))
+    case PhysicalOp.WideLimit(child, count, skip) =>
+      compiled(child).map((scan, pieces) => (scan, pieces :+ Piece.Limit(count, skip)))
     case PhysicalOp.WideFilter(child, ordinal, compare) =>
-      peeled(child, Step.Filter(ordinal, compare) +: steps, limit)
+      compiled(child).map((scan, pieces) => (scan, addStep(pieces, Step.Filter(ordinal, compare))))
     case PhysicalOp.WideProject(child, spec) =>
-      peeled(child, Step.Project(spec) +: steps, limit)
+      compiled(child).map((scan, pieces) => (scan, addStep(pieces, Step.Project(spec))))
     case PhysicalOp.WideCompute(child, expr, name) =>
-      peeled(child, Step.Compute(expr, name) +: steps, limit)
-    case scan: PhysicalOp.Scan => Some((scan, steps, limit))
+      compiled(child).map((scan, pieces) => (scan, addStep(pieces, Step.Compute(expr, name))))
     case _ => None
+
+  private def addStep(pieces: Vector[Piece], step: Step): Vector[Piece] = pieces.lastOption match
+    case Some(Piece.Narrow(steps)) => pieces.dropRight(1) :+ Piece.Narrow(steps :+ step)
+    case _ => pieces :+ Piece.Narrow(Vector(step))
 
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def narrowPartitions(
