@@ -304,6 +304,7 @@ private[execution] object RowBoundary:
       case Plan.SortByStringValueDescOp(source) => trusted(source)
       case Plan.SortByIntLongKeyOp(source) => trusted(source)
       case Plan.SortByIntLongValueDescOp(source) => trusted(source)
+      case _: Plan.RelOp => false
 
   private def numeric(descriptor: Plan.SourceDescriptor): Boolean =
     descriptor match
