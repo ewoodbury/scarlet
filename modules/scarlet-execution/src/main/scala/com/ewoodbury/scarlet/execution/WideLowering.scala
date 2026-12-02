@@ -18,7 +18,10 @@ private[execution] object WideLowering:
     lowerChild(source).flatMap { child =>
       column(child, ordinal) match
         case Some(field) if compare.allows(field.kind) =>
-          Some(PhysicalOp.WideFilter(child, ordinal, compare))
+          ColumnLower.lower(
+            ColumnOp.Filter(ColumnOp.Scan(Schema(Vector(field))), ordinal, compare),
+            child,
+          )
         case _ =>
           LoweringTrace.note("WideFilterOp", child.kind, "WideLowering")
           None
@@ -37,7 +40,7 @@ private[execution] object WideLowering:
           case Some(fields)
               if com.ewoodbury.scarlet.core.ColumnExpr.resultKind(expr, fields).isDefined &&
                 !fields.exists(field => field.name.equals(name)) =>
-            Some(PhysicalOp.WideCompute(child, expr, name))
+            ColumnLower.lower(ColumnOp.Compute(ColumnOp.Scan(Schema(fields)), expr, name), child)
           case Some(_) =>
             LoweringTrace.note("WideComputeOp", child.kind, "WideLowering")
             None
@@ -79,15 +82,16 @@ private[execution] object WideLowering:
         (fieldsOf(leftOp), fieldsOf(rightOp)) match
           case (Some(leftFields), Some(rightFields))
               if keysMatch(leftFields, rightFields, leftKey, rightKey) =>
-            val useBroadcast = broadcast.getOrElse(JoinCost.preferBroadcast(rightOp))
-            val chosen =
-              if (outer && useBroadcast) then
-                PhysicalOp.WideBroadcastLeftJoin(leftOp, rightOp, leftKey, rightKey)
-              else if (outer) then PhysicalOp.WideHashLeftJoin(leftOp, rightOp, leftKey, rightKey)
-              else if (useBroadcast) then
-                PhysicalOp.WideBroadcastJoin(leftOp, rightOp, leftKey, rightKey)
-              else PhysicalOp.WideHashJoin(leftOp, rightOp, leftKey, rightKey)
-            Some(chosen)
+            Some(
+              ColumnLower.lowerJoin(
+                leftOp,
+                rightOp,
+                JoinKey(leftKey),
+                JoinKey(rightKey),
+                broadcast,
+                outer,
+              ),
+            )
           case _ if emptyOp(leftOp) && emptyOp(rightOp) =>
             Some(leftOp)
           case _ =>
@@ -107,21 +111,8 @@ private[execution] object WideLowering:
         case Some(fields) if fields.isEmpty && emptyOp(child) =>
           Some(child)
         case Some(fields) =>
-          GroupShape.kernel(fields, keys, measures) match
-            case Some(shape) =>
-              Some(
-                PhysicalOp.WideGroup(
-                  child,
-                  shape.key,
-                  shape.measure,
-                  shape.key2,
-                  shape.distinct,
-                  shape.textMin,
-                  shape.sum2,
-                ),
-              )
-            case None if GroupShape.output(fields, keys, measures).isDefined =>
-              Some(PhysicalOp.WideGroupList(child, keys, measures))
+          ColumnLower.lowerGroup(child, fields, keys, measures) match
+            case Some(grouped) => Some(grouped)
             case None =>
               LoweringTrace.note("WideGroupOp", child.kind, "WideLowering")
               None
@@ -140,19 +131,11 @@ private[execution] object WideLowering:
       fieldsOf(child) match
         case Some(fields) =>
           keys match
-            case Vector(SortKey(ordinal, descending)) if sortable(fields, ordinal) =>
-              Some(PhysicalOp.WideSort(child, ordinal, descending, None))
-            case Vector(SortKey(ordinal, descending), SortKey(second, secondDescending))
+            case Vector(SortKey(ordinal, _)) if sortable(fields, ordinal) =>
+              ColumnLower.lower(ColumnOp.Sort(ColumnOp.Scan(Schema(fields)), keys), child)
+            case Vector(SortKey(ordinal, _), SortKey(second, _))
                 if sortable(fields, ordinal) && secondSortable(fields, second) =>
-              Some(
-                PhysicalOp.WideSort(
-                  child,
-                  ordinal,
-                  descending,
-                  Some(second),
-                  secondDescending,
-                ),
-              )
+              ColumnLower.lower(ColumnOp.Sort(ColumnOp.Scan(Schema(fields)), keys), child)
             case _ =>
               LoweringTrace.note("WideSortOp", child.kind, "WideLowering")
               None
@@ -167,7 +150,10 @@ private[execution] object WideLowering:
       lowerChild: com.ewoodbury.scarlet.core.Plan[_] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
     if count < 0 || skip < 0 then None
-    else lowerChild(source).map(child => PhysicalOp.WideLimit(child, count, skip))
+    else
+      lowerChild(source).flatMap { child =>
+        ColumnLower.lower(ColumnOp.Limit(ColumnOp.Scan(Schema.empty), count, skip), child)
+      }
 
   def project(
       source: com.ewoodbury.scarlet.core.Plan[WideRow],
@@ -177,7 +163,7 @@ private[execution] object WideLowering:
     lowerChild(source).flatMap { child =>
       fieldsOf(child) match
         case Some(fields) if legal(spec, fields) =>
-          Some(PhysicalOp.WideProject(child, spec))
+          ColumnLower.lower(ColumnOp.Project(ColumnOp.Scan(Schema(fields)), spec), child)
         case _ =>
           LoweringTrace.note("WideProjectOp", child.kind, "WideLowering")
           None
