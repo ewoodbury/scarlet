@@ -10,8 +10,8 @@ row fallback, with type erasure confined to named boundaries. Current routing is
 | Module | Responsibility |
 |---|---|
 | `scarlet-api` | `DistCollection`: the user-facing lazy API. Builds `Plan` trees, triggers actions. |
-| `scarlet-core` | `Plan` ADT, `PlanWide`, `Partition`, `ScarletConf`, `ExecutionService` SPI, IDs, `ColumnExpr`, `WideRow`. |
-| `scarlet-execution` | The compiler and runtime: `StageBuilder`, `Stage`, `Operation`/`WideOp`, `DAGScheduler`, `ExecutionPlanner`, `StageExecutor`, `ShuffleHandler`, `JoinExecutor`, `Task`, `WideRun`. |
+| `scarlet-core` | `Plan` ADT, `Rel`, `Plan.RelOp`, `PlanWide`, `Partition`, `ScarletConf`, `ExecutionService` SPI, IDs, `ColumnExpr`, `WideRow`. |
+| `scarlet-execution` | The compiler and runtime: `StageBuilder`, `Stage`, `Operation`/`WideOp`, `DAGScheduler`, `ExecutionPlanner`, `StageExecutor`, `ShuffleHandler`, `JoinExecutor`, `Task`, `ColumnLower`, `ColumnStage`, `ColumnOp`, `WideRun`. |
 | `scarlet-runtime` | Execution SPIs (`TaskScheduler`, `ShuffleService`, `Partitioner`, `BroadcastService`) and local in-memory implementations. |
 | `scarlet-columnar` | Column batches, vector kernels, hash aggregate and join, wide join/group/order kernels, and a local hash exchange. |
 | `scarlet-sql` | SQL frontend: JSqlParser to wide `DistCollection` builders. Depends only on `api`. |
@@ -45,9 +45,12 @@ Execution is synchronous. There is no effect type on the path; Cats Effect was r
 does not compile SQL itself. `DefaultExecutionService` special-cases `Plan.Wide*` join,
 group, sort, limit, and a filter, compute, or project above one of those: a
 `ColumnarPlanner.tryRun` miss encodes the row child once and finishes on
-`WideRun`; a plan that cannot lower is refused. Wide hash join and keyed group
-emit one partition per shuffle bucket; sort and limit gather. See
-`docs/EXECUTION.md`.
+`WideRun`; a plan that cannot lower is refused. Construction of those nodes
+goes through `ColumnLower`. When `ScarletConf.columnStage` is on (default
+false), a narrow scan, filter, project, compute, and limit tree runs on
+`ColumnStage` / `StageExecutor` instead of `WideRun`. Join, group, and sort
+stay on `WideRun`. Wide hash join and keyed group emit one partition per
+shuffle bucket; sort and limit gather. See `docs/EXECUTION.md`.
 
 ```text
 DistCollection action or Sql.run
@@ -55,7 +58,7 @@ DistCollection action or Sql.run
   -> DefaultExecutionService
        executePartitions:
          bare Plan.Source: return its partitions
-         Plan.Wide* join/group/sort/limit/filter/compute/project: ColumnarPlanner.tryRun, else encode once and WideRun
+         Plan.Wide* join/group/sort/limit/filter/compute/project: ColumnLower then ColumnarPlanner.tryRun; ColumnStage when columnStage is on and the tree is narrow, else WideRun
          ColumnarPlanner.tryRun: lower and interpret an eligible plan
          otherwise DAGScheduler.executePartitions
        take:

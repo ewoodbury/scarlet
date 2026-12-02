@@ -1,7 +1,8 @@
 # Execution paths
 
-How a query runs today, at `71da6ce4` (#559) on `main`. The target layout is in
-`docs/PHYSICAL-V2.md`. Typed admission, layouts, and shape strings stay inventoried
+How a query runs today, after #581. The target layout is in `docs/PHYSICAL-V2.md`.
+The next-PR sequence is `sparklet/physical-stage-executor-2026-12-02.md` in
+`ewoodbury/notes`. Typed admission, layouts, and shape strings stay inventoried
 in `docs/ARCHITECTURE.md` and `TestColumnarContract`.
 
 The engine is synchronous. Cats Effect is not a dependency and is not on the execution
@@ -17,8 +18,12 @@ DefaultExecutionService
         |
         +-- ColumnarPlanner.tryRun
         |     typed plans  -> ColumnarInterpreter (pair / element kernels)
-        |     wide plans   -> WideRun (column batches; hash join/group emit
-        |                      one partition per shuffle bucket; sort/limit gather)
+        |     wide plans   -> ColumnLower builds PhysicalOp.Wide* nodes;
+        |                      WideRun unless columnStage is on and the tree is
+        |                      a narrow scan/filter/project/compute/limit, then
+        |                      ColumnStage / StageExecutor. Join, group, and
+        |                      sort stay on WideRun. Hash join/group emit one
+        |                      partition per shuffle bucket; sort/limit gather.
         |
         +-- wide special cases when tryRun misses
         |     encode the row child once, then WideRun (same kernels as the hit)
@@ -63,7 +68,16 @@ Wide API methods (`filterColumn`, `compute`, `joinColumns`, `groupColumns`, `sor
 `limitColumns`, and the rest) build `Plan.Wide*` nodes. SQL reaches the same nodes.
 
 `DefaultExecutionService` special-cases those nodes. It still prefers
-`ColumnarPlanner.tryRun`. When lowering succeeds, `WideRun` executes column batches.
+`ColumnarPlanner.tryRun`. Wide lowering goes through `ColumnLower`, which
+builds the same `PhysicalOp.Wide*` nodes the executor already runs. When
+lowering succeeds, `WideRun` executes column batches unless
+`ScarletConf.columnStage` is on. That flag defaults false. When it is on,
+`ColumnStage` runs a narrow scan, filter, project, compute, and limit tree
+as stages of column batches through `StageExecutor`. Join, group, and sort
+stay on `WideRun`. `PhysicalOp.Columns` wraps a `ColumnOp` and is not the
+default plan; `ColumnStage` and `WideRun` decline it explicitly rather than
+falling through a catch-all.
+
 Wide filter, project, and compute can stay partition-parallel. A wide hash join or a
 keyed group is hash-partitioned into `defaultShufflePartitions` buckets and each
 bucket is joined or aggregated in parallel; the action sees one output partition per
