@@ -111,7 +111,7 @@ narrow scan, filter, project, compute, and limit tree runs on `ColumnStage` /
 `StageExecutor`. Later PRs move shuffle, group, join, and sort onto that same
 scheduler, reuse the existing WideRun parallel kernels, and keep `spillEnabled`
 false. The flag stays off until a flagged run is within about 1.2× of `WideRun`
-and Tina flips the default. `PhysicalOp.Columns` is not an execution path:
+and the default is flipped. `PhysicalOp.Columns` is not an execution path:
 `ColumnStage` and `WideRun` decline it explicitly.
 
 ## What this target does not do

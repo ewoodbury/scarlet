@@ -283,6 +283,10 @@ class TestPlanWide extends AnyFlatSpec with Matchers {
     PlanWide.isWide(
       Plan.RelOp(Rel.Filter(join, 0, ColumnCompare(CompareOp.Gt, ColumnLiteral.Int32(0)))),
     ) shouldBe true
+    PlanWide.isWide(Plan.RelOp(Rel.Project(join, Vector(0 -> "n")))) shouldBe true
+    PlanWide.isWide(
+      Plan.RelOp(Rel.Compute(join, ColumnExpr.Lit(ColumnLiteral.Int32(1)), "one")),
+    ) shouldBe true
 
     PlanWide.isDirectlyWide(Plan.RelOp(join)) shouldBe true
     PlanWide.isDirectlyWide(Plan.RelOp(group)) shouldBe true
