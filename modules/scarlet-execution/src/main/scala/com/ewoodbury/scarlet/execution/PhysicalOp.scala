@@ -689,6 +689,7 @@ enum PhysicalOp:
     case WideCompute(child, _, _) => child.kind
     case WideSort(child, _, _, _, _) => child.kind
     case WideLimit(child, _, _) => child.kind
+    case Columns(_) => PhysicalOp.Kind.Columns
     case WideHashJoin(_, _, _, _) | WideBroadcastJoin(_, _, _, _) | WideHashLeftJoin(_, _, _, _) |
         WideBroadcastLeftJoin(_, _, _, _) | WideGroup(_, _, _, _, _, _, _) |
         WideGroupList(_, _, _) =>
@@ -865,6 +866,7 @@ enum PhysicalOp:
     case WideSort(child, _, _, _, _) => s"WideSort(${child.shape})"
     case WideLimit(child, _, skip) =>
       if skip == 0 then s"WideLimit(${child.shape})" else s"WideLimit($skip,${child.shape})"
+    case Columns(op) => op.shape
 
   /**
    * Non-adding `reduceByKey` of an int key and a long value. The child is an [[Exchange]]. The
@@ -1087,6 +1089,9 @@ enum PhysicalOp:
    * the shape. Output kind is the child's kind. The result is one partition. There is no spill.
    */
   case WideLimit(child: PhysicalOp, count: Int, skip: Int = 0)
+
+  /** One [[ColumnOp]]. Not the default wide plan. Output kind is [[PhysicalOp.Kind.Columns]]. */
+  case Columns(op: ColumnOp)
 
   /**
    * Left outer hash join of two wide rows on one int or long key. The right side is the build.

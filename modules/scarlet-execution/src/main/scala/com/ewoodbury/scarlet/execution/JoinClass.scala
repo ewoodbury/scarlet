@@ -157,7 +157,8 @@ private[execution] object JoinClass:
           KernelChoice.GroupByKey | KernelChoice.GroupedDecode | KernelChoice.Dedupe |
           KernelChoice.Scan | KernelChoice.Filter | KernelChoice.Project | KernelChoice.Column |
           KernelChoice.MapValue | KernelChoice.IntLongMapValue | KernelChoice.MapKey |
-          KernelChoice.Pipeline | KernelChoice.Union | KernelChoice.Exchange =>
+          KernelChoice.Pipeline | KernelChoice.Union | KernelChoice.Exchange |
+          KernelChoice.ColumnOp =>
         None
 
   /**
