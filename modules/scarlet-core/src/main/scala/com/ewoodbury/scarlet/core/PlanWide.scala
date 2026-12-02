@@ -54,10 +54,32 @@ object PlanWide {
     case Plan.WideComputeOp(source, _, _) => isWide(source)
     case Plan.UnionOp(left, right) => isWide(left) || isWide(right)
 
-    case _: Plan.RelOp => false
+    case Plan.RelOp(rel) => isWideRel(rel)
 
     // Base cases - sources are not wide
     case _: Plan.Source[_] => false
+  }
+
+  /**
+   * A Rel join, group, sort, or limit needs a shuffle or gather, same as the corresponding
+   * Plan.Wide* node. Narrow Rel nodes recurse on their input.
+   */
+  private def isWideRel(rel: Rel): Boolean = rel match {
+    case Rel.Join(_, _, _, _, _, _) | Rel.Aggregate(_, _, _) | Rel.Sort(_, _) |
+        Rel.Limit(_, _, _) =>
+      true
+    case Rel.Filter(input, _, _) => isWideRel(input)
+    case Rel.Project(input, _) => isWideRel(input)
+    case Rel.Compute(input, _, _) => isWideRel(input)
+    case Rel.Scan(_) => false
+  }
+
+  /** True when the Rel root itself is a join, group, sort, or limit. */
+  private def isDirectlyWideRel(rel: Rel): Boolean = rel match {
+    case Rel.Join(_, _, _, _, _, _) | Rel.Aggregate(_, _, _) | Rel.Sort(_, _) |
+        Rel.Limit(_, _, _) =>
+      true
+    case _ => false
   }
 
   /**
@@ -86,6 +108,7 @@ object PlanWide {
         _: Plan.WideJoinOp | _: Plan.WideLeftJoinOp | _: Plan.WideGroupOp | _: Plan.WideSortOp |
         _: Plan.WideLimitOp =>
       true
+    case Plan.RelOp(rel) => isDirectlyWideRel(rel)
     case _ => false
   }
 }

@@ -42,6 +42,16 @@ class TestColumnStage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       .empty[Seq[Partition[WideRow]]]
   }
 
+  "PhysicalOp.Columns" should "decline in ColumnStage and WideRun" in {
+    val op = PhysicalOp.Columns(ColumnOp.Scan(Schema(Vector(ColumnField("n", ColumnKind.Int32)))))
+    val query = QueryContext.compatibility
+    ColumnStage.run(op, query) shouldBe Option.empty[Seq[Partition[WideRow]]]
+    val thrown = intercept[IllegalStateException] {
+      WideRun.partitions(op, query)
+    }
+    thrown.getMessage shouldBe "wide run declines PhysicalOp.Columns"
+  }
+
   "the flag" should "match the default path for a filter, an empty source, a null, and a decimal" in {
     val saved = ScarletConf.get
     try

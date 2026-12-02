@@ -54,6 +54,8 @@ private[execution] object ColumnStage:
       compiled(child).map((scan, pieces) => (scan, addStep(pieces, Step.Project(spec))))
     case PhysicalOp.WideCompute(child, expr, name) =>
       compiled(child).map((scan, pieces) => (scan, addStep(pieces, Step.Compute(expr, name))))
+    // Not the default plan. Do not fall through a later catch-all change.
+    case PhysicalOp.Columns(_) => None
     case _ => None
 
   private def addStep(pieces: Vector[Piece], step: Step): Vector[Piece] = pieces.lastOption match

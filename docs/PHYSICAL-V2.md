@@ -1,10 +1,11 @@
 # Physical v2 target
 
 This is the target design for the wide-fold migration, not a description of the current
-tree. Current behavior is in `docs/EXECUTION.md`. The canonical long-term target and
-next-PR sequence are in `sparklet/physical-consolidation-2026-12-02.md` in
-`ewoodbury/notes`. The 2026-11-29 merged plan is historical: Option B is gone, and
-`WideRun` is the interim wide executor. Do not follow Phase 2 there.
+tree. Current behavior is in `docs/EXECUTION.md`. The long-term target layout in
+`sparklet/physical-consolidation-2026-12-02.md` still holds. The active next-PR
+sequence is `sparklet/physical-stage-executor-2026-12-02.md` in `ewoodbury/notes`.
+The 2026-11-29 merged plan is historical: Option B is gone, and `WideRun` is the
+interim wide executor. Do not follow Phase 2 there.
 
 The fold is consolidation, not a kernel rewrite. Specialized int, long, and string kernels
 stay. They are selected by schema and `ColumnKind`. Scala lambdas stay opaque. SQL stays a
@@ -103,10 +104,15 @@ gathered sort exceeds `spillBudgetBytes`, that work spills through the existing
 
 `executionV2` (or a planner mode on `QueryContext`) stays off until a parity harness
 compares checksums, partition counts, and evidence that the columnar path actually ran.
-The default flips per frontend, not the whole engine. `WideRun` is the production
-wide executor for hits and misses. Replacing its orchestration with a shared
-`ColumnOp` / stage scheduler is the long-term target, not the current work
-order, and it should not land until that path is at least as fast.
+The default flips per frontend, not the whole engine. `WideRun` is still the
+default production wide executor for hits and misses. Construction already goes
+through `ColumnLower`. When `ScarletConf.columnStage` is on (default false), a
+narrow scan, filter, project, compute, and limit tree runs on `ColumnStage` /
+`StageExecutor`. Later PRs move shuffle, group, join, and sort onto that same
+scheduler, reuse the existing WideRun parallel kernels, and keep `spillEnabled`
+false. The flag stays off until a flagged run is within about 1.2× of `WideRun`
+and the default is flipped. `PhysicalOp.Columns` is not an execution path:
+`ColumnStage` and `WideRun` decline it explicitly.
 
 ## What this target does not do
 

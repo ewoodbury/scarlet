@@ -265,4 +265,34 @@ class TestPlanWide extends AnyFlatSpec with Matchers {
       }
     }
   }
+
+  "PlanWide.isWide" should "follow a Rel join or group inside Plan.RelOp" in {
+    val fields = Vector(ColumnField("n", ColumnKind.Int32))
+    val scan = Rel.Scan(Schema(fields))
+    val join = Rel.Join(scan, scan, JoinKey(0), JoinKey(0), None, outer = false)
+    val group = Rel.Aggregate(scan, Vector(0), Vector.empty)
+
+    PlanWide.isWide(Plan.RelOp(scan)) shouldBe false
+    PlanWide.isWide(
+      Plan.RelOp(Rel.Filter(scan, 0, ColumnCompare(CompareOp.Gt, ColumnLiteral.Int32(0)))),
+    ) shouldBe false
+    PlanWide.isWide(Plan.RelOp(join)) shouldBe true
+    PlanWide.isWide(Plan.RelOp(group)) shouldBe true
+    PlanWide.isWide(Plan.RelOp(Rel.Sort(scan, Vector(SortKey(0, false))))) shouldBe true
+    PlanWide.isWide(Plan.RelOp(Rel.Limit(scan, 1, 0))) shouldBe true
+    PlanWide.isWide(
+      Plan.RelOp(Rel.Filter(join, 0, ColumnCompare(CompareOp.Gt, ColumnLiteral.Int32(0)))),
+    ) shouldBe true
+    PlanWide.isWide(Plan.RelOp(Rel.Project(join, Vector(0 -> "n")))) shouldBe true
+    PlanWide.isWide(
+      Plan.RelOp(Rel.Compute(join, ColumnExpr.Lit(ColumnLiteral.Int32(1)), "one")),
+    ) shouldBe true
+
+    PlanWide.isDirectlyWide(Plan.RelOp(join)) shouldBe true
+    PlanWide.isDirectlyWide(Plan.RelOp(group)) shouldBe true
+    PlanWide.isDirectlyWide(Plan.RelOp(scan)) shouldBe false
+    PlanWide.isDirectlyWide(
+      Plan.RelOp(Rel.Filter(join, 0, ColumnCompare(CompareOp.Gt, ColumnLiteral.Int32(0)))),
+    ) shouldBe false
+  }
 }

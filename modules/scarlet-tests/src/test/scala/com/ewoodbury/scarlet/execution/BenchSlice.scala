@@ -25,6 +25,10 @@ import com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler
  * the timer-noise path. The pinned checksums stay. A mismatch fails. This bench does not replace a
  * checksum.
  *
+ * `runMain` with `--column-stage` sets `ScarletConf.columnStage` for the run and prints the same
+ * medians under `BENCH path=columnStage`. That path does not fail on time; checksum mismatches
+ * still fail. The default path still enforces `bench-slice-budget.txt` when the file is present.
+ *
  * `runMain` executes in the sbt JVM. `Test / fork` is left false, so absolute times carry sbt and
  * JIT noise.
  */
@@ -48,11 +52,11 @@ object BenchSlice:
   private val offerRows: Int = 7
 
   def main(args: Array[String]): Unit =
-    if runBody() then sys.exit(1)
+    if runBody(columnStage = args.contains("--column-stage")) then sys.exit(1)
 
   private final case class SliceCase(name: String, rows: Int, expected: Long, action: () => Long)
 
-  private def runBody(): Boolean =
+  private def runBody(columnStage: Boolean): Boolean =
     val savedConf = ScarletConf.get
     val savedRuntime = ScarletRuntime.get
     val scheduler = new LocalTaskScheduler(threads)
@@ -64,10 +68,11 @@ object BenchSlice:
           defaultShufflePartitions = ClickBenchSlice.partitions,
           columnarExecution = true,
           spillEnabled = false,
+          columnStage = columnStage,
         ),
       )
       ScarletRuntime.set(savedRuntime.copy(scheduler = scheduler))
-      val problems = run()
+      val problems = run(enforceBudget = !columnStage)
       if problems.nonEmpty then
         System.err.println(s"bench slice failed: ${problems.mkString("; ")}")
         true
@@ -78,14 +83,21 @@ object BenchSlice:
         ScarletConf.set(savedConf)
         ScarletRuntime.set(savedRuntime)
 
-  private def run(): List[String] =
+  private def run(enforceBudget: Boolean): List[String] =
     loadBudget() match
       case Left(message) => List(message)
       case Right(budget) =>
         val items = cases()
-        val mode = if budget.isDefined then "enforced" else "absent"
-        println(s"BENCH budget=$mode cases=${items.size} warmup=$warmup rounds=$rounds")
-        timeAll(budget, items) ++ unknownBudgets(budget, items)
+        val path = if ScarletConf.get.columnStage then "columnStage" else "default"
+        val applied = if enforceBudget then budget else None
+        val mode =
+          if applied.isDefined then "enforced"
+          else if budget.isDefined then "record-only"
+          else "absent"
+        println(
+          s"BENCH path=$path budget=$mode cases=${items.size} warmup=$warmup rounds=$rounds",
+        )
+        timeAll(applied, items) ++ (if enforceBudget then unknownBudgets(budget, items) else Nil)
 
   private def timeAll(
       budget: Option[Map[String, Double]],
