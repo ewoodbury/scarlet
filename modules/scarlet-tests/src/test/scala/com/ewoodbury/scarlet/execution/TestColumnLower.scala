@@ -30,6 +30,20 @@ class TestColumnLower extends AnyFlatSpec with Matchers:
     sameShape(rows, rows.sortColumn(0, descending = false, Some(1)))
   }
 
+  "an inner join" should "rebuild the planner shape" in {
+    val right = pair
+    sameJoin(source.joinColumns(right, 0, 0), source, right)
+    sameJoin(source.hashJoinColumns(right, 0, 0), source, right)
+    sameJoin(source.broadcastJoinColumns(right, 0, 0), source, right)
+  }
+
+  "a left join" should "rebuild the planner shape" in {
+    val right = pair
+    sameJoin(source.leftJoinColumns(right, 0, 0), source, right)
+    sameJoin(source.hashLeftJoinColumns(right, 0, 0), source, right)
+    sameJoin(source.broadcastLeftJoinColumns(right, 0, 0), source, right)
+  }
+
   "a three-key sort" should "stay out of this step" in {
     val rows = pair
     val planned = DistCollection(
@@ -44,6 +58,28 @@ class TestColumnLower extends AnyFlatSpec with Matchers:
   ): Unit =
     val rebuilt = ColumnLower.lower(columnOf(planned), physical(root))
     rebuilt.map(_.shape) shouldBe Some(physical(planned).shape)
+
+  private def sameJoin(
+      planned: DistCollection[WideRow],
+      left: DistCollection[WideRow],
+      right: DistCollection[WideRow],
+  ): Unit =
+    columnOf(planned) match
+      case ColumnOp.Join(_, _, leftKey, rightKey, broadcast, outer) =>
+        val rebuilt =
+          ColumnLower.lowerJoin(
+            physical(left),
+            physical(right),
+            leftKey,
+            rightKey,
+            broadcast,
+            outer,
+          )
+        rebuilt.shape shouldBe physical(planned).shape
+      case ColumnOp.Scan(_) | ColumnOp.Filter(_, _, _) | ColumnOp.Project(_, _) |
+          ColumnOp.Compute(_, _, _) | ColumnOp.Aggregate(_, _, _) | ColumnOp.Sort(_, _) |
+          ColumnOp.Limit(_, _, _) =>
+        fail("expected a join")
 
   private def columnOf(planned: DistCollection[WideRow]): ColumnOp =
     val rel = RelOf.fromWide(planned.plan).getOrElse(fail("wide plan did not read"))
