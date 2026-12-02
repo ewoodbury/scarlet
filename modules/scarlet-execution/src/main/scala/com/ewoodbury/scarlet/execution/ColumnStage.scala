@@ -145,9 +145,8 @@ private[execution] object ColumnStage:
       case Seq(slice) => (slice.fields, slice.batch)
       case Seq() =>
         (Vector.empty[ColumnField], new ColumnBatch(IndexedSeq.empty, IndexedSeq.empty, 0))
-      case many =>
-        val fields = many.headOption.map(_.fields).getOrElse(Vector.empty[ColumnField])
-        (fields, WideOrder.limit(many.map(_.batch), Int.MaxValue, 0))
+      case other =>
+        throw new IllegalStateException(s"expected one column slice, found ${other.size}")
 
   private def rowsOf(table: (Vector[ColumnField], ColumnBatch)): Vector[WideRow] =
     val (fields, batch) = table
