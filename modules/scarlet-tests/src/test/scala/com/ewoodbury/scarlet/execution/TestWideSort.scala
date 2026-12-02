@@ -243,7 +243,9 @@ class TestWideSort extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       ),
       1,
     )
-    val planned = DistCollection(Plan.WideSortOp(source.plan, Vector((0, false), (1, true))))
+    val planned = DistCollection(
+      Plan.WideSortOp(source.plan, SortKey.fromPairs(Vector((0, false), (1, true)))),
+    )
     ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideSort(Scan)")
     both(planned) shouldBe List(
       Vector(Cell.Int32(0), Cell.Utf8("a")),
@@ -260,14 +262,16 @@ class TestWideSort extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       ),
       1,
     )
-    val ascending = DistCollection(Plan.WideSortOp(source.plan, Vector((0, false))))
+    val ascending =
+      DistCollection(Plan.WideSortOp(source.plan, SortKey.fromPairs(Vector((0, false)))))
     ColumnarPlanner.lower(ascending.plan).map(_.shape) shouldBe Some("WideSort(Scan)")
     both(ascending) shouldBe List(
       Vector(Cell.Float64(-1.0)),
       Vector(Cell.Float64(0.0)),
       Vector(Cell.Null),
     )
-    val descending = DistCollection(Plan.WideSortOp(source.plan, Vector((0, true))))
+    val descending =
+      DistCollection(Plan.WideSortOp(source.plan, SortKey.fromPairs(Vector((0, true)))))
     both(descending) shouldBe List(
       Vector(Cell.Float64(0.0)),
       Vector(Cell.Float64(-1.0)),
@@ -282,14 +286,16 @@ class TestWideSort extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       ),
       1,
     )
-    val ascending = DistCollection(Plan.WideSortOp(source.plan, Vector((0, false))))
+    val ascending =
+      DistCollection(Plan.WideSortOp(source.plan, SortKey.fromPairs(Vector((0, false)))))
     ColumnarPlanner.lower(ascending.plan).map(_.shape).getOrElse("none") shouldBe "none"
     both(ascending) shouldBe List(
       Vector(Cell.Decimal(4, 2, -100L)),
       Vector(Cell.Decimal(4, 2, 0L)),
       Vector(Cell.Null),
     )
-    val descending = DistCollection(Plan.WideSortOp(source.plan, Vector((0, true))))
+    val descending =
+      DistCollection(Plan.WideSortOp(source.plan, SortKey.fromPairs(Vector((0, true)))))
     both(descending) shouldBe List(
       Vector(Cell.Decimal(4, 2, 0L)),
       Vector(Cell.Decimal(4, 2, -100L)),

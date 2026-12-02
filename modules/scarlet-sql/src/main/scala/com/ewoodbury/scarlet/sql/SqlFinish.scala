@@ -126,13 +126,15 @@ private[sql] object SqlFinish:
           case _ => false
       }
     }
-    if keys.size > 2 || wideKey then rows.copy(plan = Plan.WideSortOp(rows.plan, keys))
+    if keys.size > 2 || wideKey then
+      rows.copy(plan = Plan.WideSortOp(rows.plan, SortKey.fromPairs(keys)))
     else
       keys match
         case Vector((ordinal, descending)) => rows.sortColumn(ordinal, descending)
         case Vector((ordinal, descending), (second, false)) =>
           rows.sortColumn(ordinal, descending, Some(second))
-        case Vector(_, (_, true)) => rows.copy(plan = Plan.WideSortOp(rows.plan, keys))
+        case Vector(_, (_, true)) =>
+          rows.copy(plan = Plan.WideSortOp(rows.plan, SortKey.fromPairs(keys)))
         case _ => throw new IllegalArgumentException("sort needs a key")
 
   private def project(

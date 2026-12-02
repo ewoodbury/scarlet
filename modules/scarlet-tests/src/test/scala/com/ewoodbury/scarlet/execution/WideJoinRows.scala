@@ -21,12 +21,26 @@ private[execution] object WideJoinRows:
   def partitions(join: Plan.WideJoinOp): Seq[Partition[WideRow]] =
     val (leftFields, leftRows) = materialize(join.left)
     val (rightFields, rightRows) = materialize(join.right)
-    joinRows(leftRows, leftFields, rightRows, rightFields, join.leftKey, join.rightKey)
+    joinRows(
+      leftRows,
+      leftFields,
+      rightRows,
+      rightFields,
+      join.leftKey.ordinal,
+      join.rightKey.ordinal,
+    )
 
   def leftPartitions(join: Plan.WideLeftJoinOp): Seq[Partition[WideRow]] =
     val (leftFields, leftRows) = materialize(join.left)
     val (rightFields, rightRows) = materialize(join.right)
-    leftJoinRows(leftRows, leftFields, rightRows, rightFields, join.leftKey, join.rightKey)
+    leftJoinRows(
+      leftRows,
+      leftFields,
+      rightRows,
+      rightFields,
+      join.leftKey.ordinal,
+      join.rightKey.ordinal,
+    )
 
   /** Inner join of already-produced rows. Used as the oracle and as the miss-path fallback. */
   private[execution] def joinRows(

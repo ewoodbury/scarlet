@@ -91,16 +91,13 @@ final case class DistCollection[A](plan: Plan[A]):
    */
   def joinColumns(right: DistCollection[WideRow], leftKey: Int, rightKey: Int)(using
       ev: A =:= WideRow,
-  ): DistCollection[WideRow] =
-    DistCollection(Plan.WideJoinOp(widePlan, right.plan, leftKey, rightKey, broadcast = None))
+  ): DistCollection[WideRow] = wideJoin(right, leftKey, rightKey, None, outer = false)
 
   /** Inner hash join on one int or long column. The right side is the build. */
   def hashJoinColumns(right: DistCollection[WideRow], leftKey: Int, rightKey: Int)(using
       ev: A =:= WideRow,
   ): DistCollection[WideRow] =
-    DistCollection(
-      Plan.WideJoinOp(widePlan, right.plan, leftKey, rightKey, broadcast = Some(false)),
-    )
+    wideJoin(right, leftKey, rightKey, Some(false), outer = false)
 
   /**
    * Broadcasts `right` as the build and probes this collection. The matched rows are the same
@@ -109,9 +106,7 @@ final case class DistCollection[A](plan: Plan[A]):
   def broadcastJoinColumns(right: DistCollection[WideRow], leftKey: Int, rightKey: Int)(using
       ev: A =:= WideRow,
   ): DistCollection[WideRow] =
-    DistCollection(
-      Plan.WideJoinOp(widePlan, right.plan, leftKey, rightKey, broadcast = Some(true)),
-    )
+    wideJoin(right, leftKey, rightKey, Some(true), outer = false)
 
   /**
    * Left outer join on one int or long column. The right side is the build. A known build count at
@@ -120,16 +115,13 @@ final case class DistCollection[A](plan: Plan[A]):
    */
   def leftJoinColumns(right: DistCollection[WideRow], leftKey: Int, rightKey: Int)(using
       ev: A =:= WideRow,
-  ): DistCollection[WideRow] =
-    DistCollection(Plan.WideLeftJoinOp(widePlan, right.plan, leftKey, rightKey, broadcast = None))
+  ): DistCollection[WideRow] = wideJoin(right, leftKey, rightKey, None, outer = true)
 
   /** Left outer hash join on one int or long column. The right side is the build. */
   def hashLeftJoinColumns(right: DistCollection[WideRow], leftKey: Int, rightKey: Int)(using
       ev: A =:= WideRow,
   ): DistCollection[WideRow] =
-    DistCollection(
-      Plan.WideLeftJoinOp(widePlan, right.plan, leftKey, rightKey, broadcast = Some(false)),
-    )
+    wideJoin(right, leftKey, rightKey, Some(false), outer = true)
 
   /**
    * Broadcasts `right` as the build and keeps unmatched rows of this collection. The rows are the
@@ -138,9 +130,7 @@ final case class DistCollection[A](plan: Plan[A]):
   def broadcastLeftJoinColumns(right: DistCollection[WideRow], leftKey: Int, rightKey: Int)(using
       ev: A =:= WideRow,
   ): DistCollection[WideRow] =
-    DistCollection(
-      Plan.WideLeftJoinOp(widePlan, right.plan, leftKey, rightKey, broadcast = Some(true)),
-    )
+    wideJoin(right, leftKey, rightKey, Some(true), outer = true)
 
   /**
    * Groups by one int, long, or string column. A numeric measure emits count, sum, min, and max. A
@@ -234,9 +224,23 @@ final case class DistCollection[A](plan: Plan[A]):
     acceptSort(fields, ordinal)
     second.foreach(next => acceptSort(fields, next))
     val keys = second match
-      case Some(next) => Vector((ordinal, descending), (next, false))
-      case None => Vector((ordinal, descending))
+      case Some(next) => Vector(SortKey(ordinal, descending), SortKey(next, false))
+      case None => Vector(SortKey(ordinal, descending))
     DistCollection(Plan.WideSortOp(widePlan, keys))
+
+  private def wideJoin(
+      right: DistCollection[WideRow],
+      leftOrdinal: Int,
+      rightOrdinal: Int,
+      broadcast: Option[Boolean],
+      outer: Boolean,
+  )(using ev: A =:= WideRow): DistCollection[WideRow] =
+    val left = JoinKey(leftOrdinal)
+    val key = JoinKey(rightOrdinal)
+    val joined =
+      if outer then Plan.WideLeftJoinOp(widePlan, right.plan, left, key, broadcast)
+      else Plan.WideJoinOp(widePlan, right.plan, left, key, broadcast)
+    DistCollection(joined)
 
   private def acceptSort(fields: Vector[ColumnField], ordinal: Int): Unit =
     val field = fields.lift(ordinal).getOrElse {

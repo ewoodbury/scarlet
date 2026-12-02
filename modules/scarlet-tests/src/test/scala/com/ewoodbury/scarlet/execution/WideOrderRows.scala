@@ -16,7 +16,7 @@ private[execution] object WideOrderRows:
         val compared = op.keys.foldLeft(0) { (state, key) =>
           if state != 0 then state
           else
-            val (ordinal, descending) = key
+            val SortKey(ordinal, descending) = key
             order(left, right, ordinal, descending)
         }
         if compared != 0 then compared < 0 else leftAt < rightAt

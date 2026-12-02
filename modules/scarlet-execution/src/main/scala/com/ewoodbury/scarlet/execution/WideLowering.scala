@@ -133,16 +133,16 @@ private[execution] object WideLowering:
 
   def sort(
       source: com.ewoodbury.scarlet.core.Plan[WideRow],
-      keys: Vector[(Int, Boolean)],
+      keys: Vector[SortKey],
       lowerChild: com.ewoodbury.scarlet.core.Plan[_] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
     lowerChild(source).flatMap { child =>
       fieldsOf(child) match
         case Some(fields) =>
           keys match
-            case Vector((ordinal, descending)) if sortable(fields, ordinal) =>
+            case Vector(SortKey(ordinal, descending)) if sortable(fields, ordinal) =>
               Some(PhysicalOp.WideSort(child, ordinal, descending, None))
-            case Vector((ordinal, descending), (second, secondDescending))
+            case Vector(SortKey(ordinal, descending), SortKey(second, secondDescending))
                 if sortable(fields, ordinal) && secondSortable(fields, second) =>
               Some(
                 PhysicalOp.WideSort(
