@@ -45,6 +45,7 @@ private[execution] object ColumnJoin:
     )
     val leftBuckets = WideColumnExchange.readHashed(query.shuffle, leftId, width)
     val rightBuckets = WideColumnExchange.readHashed(query.shuffle, rightId, width)
+    // Each bucket is already keyed. width=1 reuses the same kernel, including spill hold.
     query.mapMorsels((0 until width).toVector, par) { (_, index) =>
       val leftBatches =
         batchesOrEmpty(leftBuckets.lift(index), leftFields)

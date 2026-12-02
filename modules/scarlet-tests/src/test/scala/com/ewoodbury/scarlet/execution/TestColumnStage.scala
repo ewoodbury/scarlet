@@ -139,6 +139,24 @@ class TestColumnStage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     }
   }
 
+  "a group then hash join" should "match WideRun" in {
+    withShuffleWidth(4) {
+      val planned = keyed.groupColumns(0, 1).hashJoinColumns(builds, 0, 0)
+      val (staged, direct) = both(planned)
+      staged.size shouldBe direct.size
+      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+    }
+  }
+
+  "a hash join then group" should "match WideRun" in {
+    withShuffleWidth(4) {
+      val planned = probes.hashJoinColumns(builds, 0, 0).groupColumns(0, 1)
+      val (staged, direct) = both(planned)
+      staged.size shouldBe direct.size
+      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+    }
+  }
+
   "a decimal-key hash join" should "match WideRun" in {
     withShuffleWidth(4) {
       val left = DistCollection.ofColumns(

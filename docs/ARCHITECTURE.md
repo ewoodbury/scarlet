@@ -50,9 +50,8 @@ goes through `ColumnLower`. When `ScarletConf.columnStage` is on (default
 false), a narrow scan, filter, project, compute, and limit tree, a group, and
 a hash or broadcast join run on `ColumnStage` / `StageExecutor` instead of
 `WideRun`. A keyed group and a hash join still emit one partition per shuffle
-bucket. A broadcast join gathers to one partition. Sort stays on `WideRun`.
-Wide hash join and keyed group emit one partition per shuffle bucket; sort
-and limit gather. See `docs/EXECUTION.md`.
+bucket. A broadcast join, a sort, and a limit gather to one partition. Sort
+stays on `WideRun`. See `docs/EXECUTION.md`.
 
 ```text
 DistCollection action or Sql.run
