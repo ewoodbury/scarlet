@@ -63,10 +63,103 @@ class TestColumnStage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       .empty[Seq[Partition[WideRow]]]
   }
 
-  "a join" should "stay on WideRun" in {
-    val physical = lowered(source.joinColumns(source, 0, 0))
-    ColumnStage.run(physical, QueryContext.compatibility) shouldBe Option
-      .empty[Seq[Partition[WideRow]]]
+  "a hash join" should "match WideRun partitions after a ShuffleService exchange" in {
+    withShuffleWidth(4) {
+      val planned = probes.hashJoinColumns(builds, 0, 0)
+      val (staged, direct) = both(planned)
+      staged.size shouldBe 4
+      staged.size shouldBe direct.size
+      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+    }
+  }
+
+  "a broadcast join" should "match WideRun after materializing the build through the shuffle" in {
+    withShuffleWidth(4) {
+      val planned = probes.broadcastJoinColumns(builds, 0, 0)
+      val (staged, direct) = both(planned)
+      staged.size shouldBe 1
+      staged.size shouldBe direct.size
+      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+    }
+  }
+
+  "an unhinted join of a small build" should "broadcast, matching JoinCost" in {
+    withShuffleWidth(4) {
+      val planned = probes.joinColumns(builds, 0, 0)
+      val physical = lowered(planned)
+      physical shouldBe a[PhysicalOp.WideBroadcastJoin]
+      val (staged, direct) = both(planned)
+      staged.size shouldBe 1
+      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+    }
+  }
+
+  "a hash left join" should "match WideRun" in {
+    withShuffleWidth(4) {
+      val planned = probes.hashLeftJoinColumns(builds, 0, 0)
+      val (staged, direct) = both(planned)
+      staged.size shouldBe 4
+      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+    }
+  }
+
+  "a broadcast left join" should "match WideRun" in {
+    withShuffleWidth(4) {
+      val planned = probes.broadcastLeftJoinColumns(builds, 0, 0)
+      val (staged, direct) = both(planned)
+      staged.size shouldBe 1
+      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+    }
+  }
+
+  "a filter then hash join" should "match WideRun" in {
+    withShuffleWidth(4) {
+      val planned = probes.filterColumn(1, greater).hashJoinColumns(builds, 0, 0)
+      val (staged, direct) = both(planned)
+      staged.size shouldBe direct.size
+      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+    }
+  }
+
+  "a hash join then filter" should "match WideRun" in {
+    withShuffleWidth(4) {
+      val planned = probes.hashJoinColumns(builds, 0, 0).filterColumn(1, greater)
+      val (staged, direct) = both(planned)
+      staged.size shouldBe direct.size
+      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+    }
+  }
+
+  "an empty hash join" should "emit one empty partition per shuffle bucket" in {
+    withShuffleWidth(4) {
+      val planned = emptyProbes.hashJoinColumns(emptyBuilds, 0, 0)
+      val (staged, direct) = both(planned)
+      staged.size shouldBe 4
+      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+    }
+  }
+
+  "a decimal-key hash join" should "match WideRun" in {
+    withShuffleWidth(4) {
+      val left = DistCollection.ofColumns(
+        Vector(
+          WideInput.decimals("k", 4, 2, Array(100L, 200L, 200L, 300L)),
+          WideInput.ints("p", Array(10, 20, 21, 30)),
+        ),
+        2,
+      )
+      val right = DistCollection.ofColumns(
+        Vector(
+          WideInput.decimals("k", 4, 2, Array(200L, 300L, 400L)),
+          WideInput.ints("b", Array(200, 300, 400)),
+        ),
+        1,
+      )
+      val planned = left.hashJoinColumns(right, 0, 0)
+      val (staged, direct) = both(planned)
+      staged.size shouldBe direct.size
+      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+    }
   }
 
   "a keyed group" should "match WideRun partitions after a ShuffleService exchange" in {
@@ -174,6 +267,9 @@ class TestColumnStage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       sameWhenStaged(source.sortColumn(0, descending = true))
       sameWhenStaged(source.limitColumns(2, 1))
       sameWhenStaged(keyed.groupColumns(0, 1))
+      sameWhenStaged(probes.hashJoinColumns(builds, 0, 0))
+      sameWhenStaged(probes.broadcastJoinColumns(builds, 0, 0))
+      sameWhenStaged(probes.hashLeftJoinColumns(builds, 0, 0))
       stored shouldBe 0
     finally ScarletConf.set(saved)
   }
@@ -226,6 +322,42 @@ class TestColumnStage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         WideInput.ints("q", Array(10, 1, 99, 4, 5, 7)),
       ),
       2,
+    )
+
+  private def probes: DistCollection[WideRow] =
+    DistCollection.ofColumns(
+      Vector(
+        WideInput.ints("k", Array(1, 2, 2, 3)),
+        WideInput.ints("p", Array(10, 20, 21, 30)),
+      ),
+      2,
+    )
+
+  private def builds: DistCollection[WideRow] =
+    DistCollection.ofColumns(
+      Vector(
+        WideInput.ints("k", Array(2, 3, 4)),
+        WideInput.ints("b", Array(200, 300, 400)),
+      ),
+      1,
+    )
+
+  private def emptyProbes: DistCollection[WideRow] =
+    DistCollection.ofColumns(
+      Vector(
+        WideInput.ints("k", Array.empty[Int]),
+        WideInput.ints("p", Array.empty[Int]),
+      ),
+      1,
+    )
+
+  private def emptyBuilds: DistCollection[WideRow] =
+    DistCollection.ofColumns(
+      Vector(
+        WideInput.ints("k", Array.empty[Int]),
+        WideInput.ints("b", Array.empty[Int]),
+      ),
+      1,
     )
 
   private def source: DistCollection[WideRow] =

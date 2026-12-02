@@ -4,17 +4,19 @@ import com.ewoodbury.scarlet.columnar.{ColumnBatch, WideBatch, WideExpr, WideOrd
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Runs a scan, filter, project, compute, limit, and group as stages of column batches.
+ * Runs a scan, filter, project, compute, limit, group, and join as stages of column batches.
  *
  * Narrow steps between limits run on each partition's batch. A limit is the next stage: the narrow
  * batches are written through the job-scoped [[com.ewoodbury.scarlet.runtime.api.ShuffleService]]
  * as column batches, read back without decoding to [[WideRow]], then [[WideOrder.limit]] gathers
  * to one partition. The next narrow step sees that partition. A group hash-partitions those
  * batches through the same shuffle, then folds each bucket with the [[WideRun]] group kernels. A
- * keyed group emits one partition per shuffle bucket. A global group stays one partition. Rows are
- * decoded only at the action boundary. Order and partition counts match [[WideRun]]. Join and sort
- * stay on [[WideRun]]. The default planner calls this only when
- * [[com.ewoodbury.scarlet.core.ScarletConf.columnStage]] is on.
+ * keyed group emits one partition per shuffle bucket. A global group stays one partition. A hash
+ * join hash-partitions both sides through the shuffle with the same [[WideJoin]] bucket rule, then
+ * joins each bucket with those kernels. A broadcast join materializes the build side through the
+ * shuffle and gathers to one partition. Rows are decoded only at the action boundary. Order and
+ * partition counts match [[WideRun]]. Sort stays on [[WideRun]]. The default planner calls this
+ * only when [[com.ewoodbury.scarlet.core.ScarletConf.columnStage]] is on.
  */
 private[execution] object ColumnStage:
 
@@ -24,8 +26,8 @@ private[execution] object ColumnStage:
     case Compute(expr: ColumnExpr, name: String)
 
   /**
-   * The stage path when [[ScarletConf.columnStage]] is on and this tree is narrow. Otherwise
-   * `WideRun`.
+   * The stage path when [[ScarletConf.columnStage]] is on and this tree is narrow, a group, or a
+   * join. Otherwise `WideRun`.
    */
   def orWide(op: PhysicalOp, query: QueryContext): Seq[Partition[WideRow]] =
     val staged = if query.conf.columnStage then run(op, query) else None
@@ -44,24 +46,22 @@ private[execution] object ColumnStage:
     )
     case GroupList(keys: Vector[Int], measures: Vector[Measure])
 
+  private enum Tree:
+    case Scan(scan: PhysicalOp.Scan)
+    case Chain(input: Tree, pieces: Vector[Piece])
+    case Join(
+        left: Tree,
+        right: Tree,
+        leftKey: Int,
+        rightKey: Int,
+        broadcast: Boolean,
+        outer: Boolean,
+    )
+
   def run(op: PhysicalOp, query: QueryContext): Option[Seq[Partition[WideRow]]] =
-    compiled(op).map { (scan, pieces) =>
+    compiled(op).map { tree =>
       scoped(query) {
-        val (rest, started) = pieces.headOption match
-          case Some(Piece.Narrow(steps)) =>
-            (pieces.drop(1), narrowSlices(scan.partitions, steps, query))
-          case _ =>
-            (pieces, narrowSlices(scan.partitions, Vector.empty, query))
-        val finished = rest.foldLeft(started) { (parts, piece) =>
-          piece match
-            case Piece.Narrow(steps) => narrowSlices(parts, steps, query)
-            case Piece.Limit(count, skip) => Seq(limitSlices(parts, count, skip, query))
-            case Piece.Group(key, measure, key2, distinct, textMin, sum2) =>
-              ColumnGroup.classic(parts, key, measure, key2, distinct, textMin, sum2, query)
-            case Piece.GroupList(keys, measures) =>
-              ColumnGroup.list(parts, keys, measures, query)
-        }
-        finished.map(part => Partition(rowsOf(encode(part))))
+        eval(tree, query).map(part => Partition(rowsOf(encode(part))))
       }
     }
 
@@ -73,29 +73,93 @@ private[execution] object ColumnStage:
     if JobScope.current.isDefined then body
     else QueryContext.run(query)(_ => body)
 
-  private def compiled(op: PhysicalOp): Option[(PhysicalOp.Scan, Vector[Piece])] = op match
-    case scan: PhysicalOp.Scan => Some((scan, Vector.empty[Piece]))
+  private def compiled(op: PhysicalOp): Option[Tree] = op match
+    case scan: PhysicalOp.Scan => Some(Tree.Scan(scan))
     case PhysicalOp.WideLimit(child, count, skip) =>
-      compiled(child).map((scan, pieces) => (scan, pieces :+ Piece.Limit(count, skip)))
+      compiled(child).map(tree => chain(tree, Piece.Limit(count, skip)))
     case PhysicalOp.WideFilter(child, ordinal, compare) =>
-      compiled(child).map((scan, pieces) => (scan, addStep(pieces, Step.Filter(ordinal, compare))))
+      compiled(child).map(tree => addStep(tree, Step.Filter(ordinal, compare)))
     case PhysicalOp.WideProject(child, spec) =>
-      compiled(child).map((scan, pieces) => (scan, addStep(pieces, Step.Project(spec))))
+      compiled(child).map(tree => addStep(tree, Step.Project(spec)))
     case PhysicalOp.WideCompute(child, expr, name) =>
-      compiled(child).map((scan, pieces) => (scan, addStep(pieces, Step.Compute(expr, name))))
+      compiled(child).map(tree => addStep(tree, Step.Compute(expr, name)))
     case PhysicalOp.WideGroup(child, key, measure, key2, distinct, textMin, sum2) =>
-      compiled(child).map { (scan, pieces) =>
-        (scan, pieces :+ Piece.Group(key, measure, key2, distinct, textMin, sum2))
-      }
+      compiled(child).map(tree =>
+        chain(tree, Piece.Group(key, measure, key2, distinct, textMin, sum2)),
+      )
     case PhysicalOp.WideGroupList(child, keys, measures) =>
-      compiled(child).map((scan, pieces) => (scan, pieces :+ Piece.GroupList(keys, measures)))
+      compiled(child).map(tree => chain(tree, Piece.GroupList(keys, measures)))
+    case PhysicalOp.WideHashJoin(left, right, leftKey, rightKey) =>
+      joinTree(left, right, leftKey, rightKey, broadcast = false, outer = false)
+    case PhysicalOp.WideBroadcastJoin(left, right, leftKey, rightKey) =>
+      joinTree(left, right, leftKey, rightKey, broadcast = true, outer = false)
+    case PhysicalOp.WideHashLeftJoin(left, right, leftKey, rightKey) =>
+      joinTree(left, right, leftKey, rightKey, broadcast = false, outer = true)
+    case PhysicalOp.WideBroadcastLeftJoin(left, right, leftKey, rightKey) =>
+      joinTree(left, right, leftKey, rightKey, broadcast = true, outer = true)
     // Not the default plan. Do not fall through a later catch-all change.
     case PhysicalOp.Columns(_) => None
     case _ => None
 
-  private def addStep(pieces: Vector[Piece], step: Step): Vector[Piece] = pieces.lastOption match
+  private def joinTree(
+      left: PhysicalOp,
+      right: PhysicalOp,
+      leftKey: Int,
+      rightKey: Int,
+      broadcast: Boolean,
+      outer: Boolean,
+  ): Option[Tree] =
+    compiled(left).flatMap { l =>
+      compiled(right).map { r =>
+        Tree.Join(l, r, leftKey, rightKey, broadcast, outer)
+      }
+    }
+
+  private def chain(tree: Tree, piece: Piece): Tree = tree match
+    case Tree.Chain(input, pieces) => Tree.Chain(input, pieces :+ piece)
+    case other => Tree.Chain(other, Vector(piece))
+
+  private def addStep(tree: Tree, step: Step): Tree = tree match
+    case Tree.Chain(input, pieces) => Tree.Chain(input, fuse(pieces, step))
+    case other => Tree.Chain(other, Vector(Piece.Narrow(Vector(step))))
+
+  private def fuse(pieces: Vector[Piece], step: Step): Vector[Piece] = pieces.lastOption match
     case Some(Piece.Narrow(steps)) => pieces.dropRight(1) :+ Piece.Narrow(steps :+ step)
     case _ => pieces :+ Piece.Narrow(Vector(step))
+
+  private def eval(
+      tree: Tree,
+      query: QueryContext,
+  ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
+    tree match
+      case Tree.Scan(scan) => narrowSlices(scan.partitions, Vector.empty, query)
+      case Tree.Chain(input, pieces) =>
+        val (rest, started) = (input, pieces.headOption) match
+          case (Tree.Scan(scan), Some(Piece.Narrow(steps))) =>
+            (pieces.drop(1), narrowSlices(scan.partitions, steps, query))
+          case (Tree.Scan(scan), _) =>
+            (pieces, narrowSlices(scan.partitions, Vector.empty, query))
+          case (other, _) =>
+            (pieces, eval(other, query))
+        rest.foldLeft(started) { (parts, piece) =>
+          piece match
+            case Piece.Narrow(steps) => narrowSlices(parts, steps, query)
+            case Piece.Limit(count, skip) => Seq(limitSlices(parts, count, skip, query))
+            case Piece.Group(key, measure, key2, distinct, textMin, sum2) =>
+              ColumnGroup.classic(parts, key, measure, key2, distinct, textMin, sum2, query)
+            case Piece.GroupList(keys, measures) =>
+              ColumnGroup.list(parts, keys, measures, query)
+        }
+      case Tree.Join(left, right, leftKey, rightKey, broadcast, outer) =>
+        ColumnJoin.run(
+          eval(left, query),
+          eval(right, query),
+          leftKey,
+          rightKey,
+          broadcast,
+          outer,
+          query,
+        )
 
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def narrowSlices(

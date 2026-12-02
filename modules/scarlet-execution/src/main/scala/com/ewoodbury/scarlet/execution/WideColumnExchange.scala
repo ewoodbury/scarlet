@@ -85,6 +85,16 @@ private[execution] object WideColumnExchange:
    * key, and writes one record per bucket through the shuffle. Empty buckets are stored. This does
    * not append a seen-index column and does not decode to [[WideRow]].
    */
+  /** Writes already-bucketed slices, one shuffle partition per bucket, including empties. */
+  def writeBuckets(
+      shuffle: ShuffleService,
+      buckets: Array[Seq[ColumnSlice]],
+  ): ShuffleId =
+    val data = buckets.iterator.zipWithIndex.map { (slices, index) =>
+      PartitionId(index) -> slices.toVector
+    }.toMap
+    shuffle.writePartitioned(data)
+
   def writeHashed(
       shuffle: ShuffleService,
       parts: Seq[Partition[_]],

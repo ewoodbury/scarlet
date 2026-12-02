@@ -77,8 +77,11 @@ as stages of column batches through `StageExecutor`. A limit gathers those
 batches through the job-scoped `ShuffleService` without encoding rows. A
 group hash-partitions the same batches through that shuffle and folds each
 bucket with the existing WideRun group kernels; a keyed group emits one
-partition per shuffle bucket. The action decodes once at the end. Join and
-sort stay on `WideRun`. `PhysicalOp.Columns` wraps a `ColumnOp` and is not the
+partition per shuffle bucket. A hash join hash-partitions both sides through
+that shuffle with the same `WideJoin` bucket rule and joins each bucket with
+those kernels; a broadcast join materializes the build side through the
+shuffle and gathers to one partition. The action decodes once at the end.
+Sort stays on `WideRun`. `PhysicalOp.Columns` wraps a `ColumnOp` and is not the
 default plan; `ColumnStage` and `WideRun` decline it explicitly rather than
 falling through a catch-all.
 

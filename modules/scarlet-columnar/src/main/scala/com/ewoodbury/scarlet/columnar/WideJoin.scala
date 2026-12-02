@@ -29,6 +29,19 @@ object WideJoin:
   def combined(batches: Seq[ColumnBatch], fields: Vector[ColumnField]): ColumnBatch =
     concat(batches, fields, Vector.empty, -1)
 
+  /** Hash-partitions batches the same way [[hash]] does. A null key is dropped. */
+  def partition(
+      batches: Seq[ColumnBatch],
+      fields: Vector[ColumnField],
+      key: Int,
+      width: Int,
+  ): Array[Seq[ColumnBatch]] =
+    val kind = fields
+      .lift(key)
+      .map(_.kind)
+      .getOrElse(throw new IllegalArgumentException(s"join key $key is outside the row"))
+    split(batches, key, kind, math.max(width, 1))
+
   def hash(
       left: Seq[ColumnBatch],
       right: Seq[ColumnBatch],
