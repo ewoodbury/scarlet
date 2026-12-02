@@ -1,5 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
+import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -7,7 +8,11 @@ import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
 
 /** A narrow column stage matches WideRun. Join, group, and sort stay out. */
-class TestColumnStage extends AnyFlatSpec with Matchers:
+class TestColumnStage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+
+  override def beforeEach(): Unit =
+    super.beforeEach()
+    ExecutionModuleSupport.initialize()
 
   private val greater = ColumnCompare(CompareOp.Gt, ColumnLiteral.Int32(0))
 
@@ -33,8 +38,37 @@ class TestColumnStage extends AnyFlatSpec with Matchers:
 
   "a sort" should "stay on WideRun" in {
     val physical = lowered(source.sortColumn(0, descending = false))
-    ColumnStage.run(physical, QueryContext.compatibility) shouldBe None
+    ColumnStage.run(physical, QueryContext.compatibility) shouldBe Option
+      .empty[Seq[Partition[WideRow]]]
   }
+
+  "the flag" should "match the default path for a filter, an empty source, a null, and a decimal" in {
+    val saved = ScarletConf.get
+    try
+      sameWhenStaged(source.filterColumn(0, greater))
+      val empty = DistCollection.ofColumns(Vector(WideInput.ints("n", Array.empty[Int])), 1)
+      sameWhenStaged(empty.filterColumn(0, greater))
+      val nullable = DistCollection.ofColumns(
+        Vector(WideInput.nullableInts("n", Array(0, 2, 0, 3), Array(false, true, true, true))),
+        1,
+      )
+      sameWhenStaged(nullable.filterColumn(0, greater))
+      val money = DistCollection.ofColumns(
+        Vector(WideInput.decimals("v", 4, 2, Array(100L, -250L))),
+        1,
+      )
+      sameWhenStaged(money.projectColumns(Vector(0 -> "v")))
+      sameWhenStaged(source.sortColumn(0, descending = true))
+    finally ScarletConf.set(saved)
+  }
+
+  private def sameWhenStaged(planned: DistCollection[WideRow]): Unit =
+    val saved = ScarletConf.get
+    ScarletConf.set(saved.copy(columnStage = false, columnarExecution = true))
+    val off = planned.collect()
+    ScarletConf.set(saved.copy(columnStage = true, columnarExecution = true))
+    val on = planned.collect()
+    on shouldBe off
 
   private def both(
       planned: DistCollection[WideRow],
