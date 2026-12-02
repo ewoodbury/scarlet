@@ -15,7 +15,8 @@ private[scarlet] object WideFields:
         case _ => None)
       tables match
         case first +: rest
-            if tables.size == partitions.size && rest.forall(fields => same(fields, first)) =>
+            if tables.size == partitions.size && rest
+              .forall(fields => Schema.same(fields, first)) =>
           Some(first)
         case _ =>
           None
@@ -53,22 +54,3 @@ private[scarlet] object WideFields:
         })
       case _ =>
         None
-
-  private def same(left: Vector[ColumnField], right: Vector[ColumnField]): Boolean =
-    left.size == right.size && left.zip(right).forall { (leftField, rightField) =>
-      leftField.name.equals(rightField.name) && sameKind(leftField.kind, rightField.kind)
-    }
-
-  private def sameKind(left: ColumnKind, right: ColumnKind): Boolean = (left, right) match
-    case (ColumnKind.Int32, ColumnKind.Int32) => true
-    case (ColumnKind.Int64, ColumnKind.Int64) => true
-    case (ColumnKind.Float64, ColumnKind.Float64) => true
-    case (ColumnKind.Bool, ColumnKind.Bool) => true
-    case (ColumnKind.Utf8, ColumnKind.Utf8) => true
-    case (ColumnKind.Float32, ColumnKind.Float32) => true
-    case (
-          ColumnKind.Decimal(leftPrecision, leftScale),
-          ColumnKind.Decimal(rightPrecision, rightScale),
-        ) =>
-      leftPrecision == rightPrecision && leftScale == rightScale
-    case _ => false

@@ -294,13 +294,8 @@ private[execution] object WideLowering:
     val tables = partitions.map(_.data).collect { case columns: WideColumns => columns }
     if tables.size == partitions.size && tables.nonEmpty then
       val fields = tables.headOption.map(_.fields).getOrElse(Vector.empty[ColumnField])
-      if tables.forall(table => same(table.fields, fields)) then Some(fields) else None
+      if tables.forall(table => Schema.same(table.fields, fields)) then Some(fields) else None
     else WidePack.fieldsFromParts(partitions)
-
-  private def same(left: Vector[ColumnField], right: Vector[ColumnField]): Boolean =
-    left.size == right.size && left.zip(right).forall { (a, b) =>
-      a.name.equals(b.name) && sameKind(a.kind, b.kind)
-    }
 
   private def joinKey(kind: com.ewoodbury.scarlet.core.ColumnKind): Boolean = kind match
     case com.ewoodbury.scarlet.core.ColumnKind.Int32 |
@@ -316,44 +311,6 @@ private[execution] object WideLowering:
   private def sameKind(
       left: com.ewoodbury.scarlet.core.ColumnKind,
       right: com.ewoodbury.scarlet.core.ColumnKind,
-  ): Boolean =
-    (left, right) match
-      case (
-            com.ewoodbury.scarlet.core.ColumnKind.Int32,
-            com.ewoodbury.scarlet.core.ColumnKind.Int32,
-          ) =>
-        true
-      case (
-            com.ewoodbury.scarlet.core.ColumnKind.Int64,
-            com.ewoodbury.scarlet.core.ColumnKind.Int64,
-          ) =>
-        true
-      case (
-            com.ewoodbury.scarlet.core.ColumnKind.Float64,
-            com.ewoodbury.scarlet.core.ColumnKind.Float64,
-          ) =>
-        true
-      case (
-            com.ewoodbury.scarlet.core.ColumnKind.Bool,
-            com.ewoodbury.scarlet.core.ColumnKind.Bool,
-          ) =>
-        true
-      case (
-            com.ewoodbury.scarlet.core.ColumnKind.Utf8,
-            com.ewoodbury.scarlet.core.ColumnKind.Utf8,
-          ) =>
-        true
-      case (
-            com.ewoodbury.scarlet.core.ColumnKind.Float32,
-            com.ewoodbury.scarlet.core.ColumnKind.Float32,
-          ) =>
-        true
-      case (
-            com.ewoodbury.scarlet.core.ColumnKind.Decimal(leftPrecision, leftScale),
-            com.ewoodbury.scarlet.core.ColumnKind.Decimal(rightPrecision, rightScale),
-          ) =>
-        leftPrecision == rightPrecision && leftScale == rightScale
-      case _ =>
-        false
+  ): Boolean = Schema.sameKind(left, right)
 
   private type PlanNode = com.ewoodbury.scarlet.core.Plan[WideRow]

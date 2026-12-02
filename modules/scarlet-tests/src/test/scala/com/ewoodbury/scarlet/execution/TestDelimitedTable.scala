@@ -202,8 +202,8 @@ class TestDelimitedTable extends AnyFlatSpec with Matchers with BeforeAndAfterEa
       DelimitedTable
         .readFile(path.toString, fields, '\t', keepAll, partitions)
         .collect()
-        .toList shouldBe Nil
-      load("", fields, '\t', keepAll).collect().toList shouldBe Nil
+        .toList shouldBe List.empty[WideRow]
+      load("", fields, '\t', keepAll).collect().toList shouldBe List.empty[WideRow]
     finally
       java.nio.file.Files.deleteIfExists(path)
       ()

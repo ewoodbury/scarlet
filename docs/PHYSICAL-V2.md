@@ -2,7 +2,7 @@
 
 This is the target design for the wide-fold migration, not a description of the current
 tree. Current behavior is in `docs/EXECUTION.md`. The canonical long-term target and
-next-PR sequence are in `sparklet/physical-consolidation-2026-12-01.md` in
+next-PR sequence are in `sparklet/physical-consolidation-2026-12-02.md` in
 `ewoodbury/notes`. The 2026-11-29 merged plan is historical: Option B is gone, and
 `WideRun` is the interim wide executor. Do not follow Phase 2 there.
 
