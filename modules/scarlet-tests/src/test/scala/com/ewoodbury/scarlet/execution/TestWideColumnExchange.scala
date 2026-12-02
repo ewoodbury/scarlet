@@ -7,6 +7,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.{ColumnBatch, LogicalType}
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.support.Check
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -61,6 +62,27 @@ class TestWideColumnExchange
     }
     storedCount should be > before
     shuffle.releaseJob(42L)
+    storedCount shouldBe before
+  }
+
+  "a gathered write" should "store input column batches as-is and release them with the job" in {
+    val before = storedCount
+    val part =
+      ExecutionService.get.executePartitions(source.plan).lift(0).getOrElse(fail("no part"))
+    val columns = part.data match
+      case c: WideColumns => c
+      case other => fail(s"expected WideColumns, found $other")
+    val encoded = com.ewoodbury.scarlet.columnar.WideBatch.encode(columns)
+    val slice = WideColumnExchange.ColumnSlice(columns.fields, encoded)
+    val id = JobScope.using(44L) {
+      WideColumnExchange.writeAll(ScarletRuntime.get.shuffle, Seq(Partition(Seq(slice))))
+    }
+    val slices = WideColumnExchange.readAll(ScarletRuntime.get.shuffle, id)
+    slices.size shouldBe 1
+    slices.lift(0).map(_.fields) shouldBe Some(columns.fields)
+    Check.ref(slices.lift(0).map(_.batch).orNull, encoded) shouldBe true
+    storedCount should be > before
+    ScarletRuntime.get.shuffle.releaseJob(44L)
     storedCount shouldBe before
   }
 
