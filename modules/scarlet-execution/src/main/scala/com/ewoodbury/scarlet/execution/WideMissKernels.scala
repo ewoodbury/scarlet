@@ -198,31 +198,12 @@ private[execution] object WideMissKernels:
     if tables.size != parts.size || tables.isEmpty then None
     else
       val fields = tables.headOption.map(_.fields).getOrElse(Vector.empty[ColumnField])
-      if tables.forall(table => sameFields(table.fields, fields)) then Some(fields) else None
+      if tables.forall(table => Schema.same(table.fields, fields)) then Some(fields) else None
 
   private def rowSchema(parts: Seq[Partition[_]]): Option[Vector[ColumnField]] =
     parts.iterator
       .flatMap(_.data.iterator)
       .collectFirst { case row: WideRow => row.fields }
-
-  private def sameFields(left: Vector[ColumnField], right: Vector[ColumnField]): Boolean =
-    left.size == right.size && left.iterator.zip(right.iterator).forall { (a, b) =>
-      a.name.compareTo(b.name) == 0 && sameKind(a.kind, b.kind)
-    }
-
-  private def sameKind(left: ColumnKind, right: ColumnKind): Boolean = (left, right) match
-    case (ColumnKind.Int32, ColumnKind.Int32) => true
-    case (ColumnKind.Int64, ColumnKind.Int64) => true
-    case (ColumnKind.Float64, ColumnKind.Float64) => true
-    case (ColumnKind.Bool, ColumnKind.Bool) => true
-    case (ColumnKind.Utf8, ColumnKind.Utf8) => true
-    case (ColumnKind.Float32, ColumnKind.Float32) => true
-    case (
-          ColumnKind.Decimal(leftPrecision, leftScale),
-          ColumnKind.Decimal(rightPrecision, rightScale),
-        ) =>
-      leftPrecision == rightPrecision && leftScale == rightScale
-    case _ => false
 
   /**
    * Join output may repeat a payload name. [[WideColumns]] refuses that schema, so a repeated name

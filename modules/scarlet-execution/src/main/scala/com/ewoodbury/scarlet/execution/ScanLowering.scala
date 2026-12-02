@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import scala.annotation.tailrec
 
-import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, Partition, Plan, WideColumns}
+import com.ewoodbury.scarlet.core.{Partition, Plan, Schema, WideColumns}
 
 /**
  * Kind of a [[Plan.Source]] that lowers to [[PhysicalOp.Scan]].
@@ -47,31 +47,12 @@ private[execution] object ScanLowering:
       None
     else
       val agreed = tables.headOption match
-        case Some(head) => tables.forall(table => sameFields(table.fields, head.fields))
+        case Some(head) => tables.forall(table => Schema.same(table.fields, head.fields))
         case None => false
       if (agreed) then Some(PhysicalOp.Kind.Columns)
       else
         LoweringTrace.note(source, "ScanLowering")
         None
-
-  private def sameFields(left: Vector[ColumnField], right: Vector[ColumnField]): Boolean =
-    left.size == right.size && left.zip(right).forall { (a, b) =>
-      a.name.equals(b.name) && sameKind(a.kind, b.kind)
-    }
-
-  private def sameKind(left: ColumnKind, right: ColumnKind): Boolean = (left, right) match
-    case (ColumnKind.Int32, ColumnKind.Int32) => true
-    case (ColumnKind.Int64, ColumnKind.Int64) => true
-    case (ColumnKind.Float64, ColumnKind.Float64) => true
-    case (ColumnKind.Bool, ColumnKind.Bool) => true
-    case (ColumnKind.Utf8, ColumnKind.Utf8) => true
-    case (ColumnKind.Float32, ColumnKind.Float32) => true
-    case (
-          ColumnKind.Decimal(leftPrecision, leftScale),
-          ColumnKind.Decimal(rightPrecision, rightScale),
-        ) =>
-      leftPrecision == rightPrecision && leftScale == rightScale
-    case _ => false
 
   private def kindOf(descriptor: Plan.SourceDescriptor): Option[PhysicalOp.Kind] = descriptor match
     // Boundary guard: classify returns on Unknown before this match.
