@@ -21,11 +21,21 @@ class TestColumnLower extends AnyFlatSpec with Matchers:
     sameShape(source, planned)
   }
 
-  "a wide sort" should "stay out of this step" in {
-    val planned = source.sortColumn(0, descending = false)
-    val column = columnOf(planned)
-    val scan = physical(source)
-    ColumnLower.lower(column, scan) shouldBe Option.empty[PhysicalOp]
+  "a one-key sort" should "rebuild the planner shape" in {
+    sameShape(source, source.sortColumn(0, descending = true))
+  }
+
+  "a two-key sort" should "rebuild the planner shape" in {
+    val rows = pair
+    sameShape(rows, rows.sortColumn(0, descending = false, Some(1)))
+  }
+
+  "a three-key sort" should "stay out of this step" in {
+    val rows = pair
+    val planned = DistCollection(
+      Plan.WideSortOp(rows.plan, SortKey.fromPairs(Vector((0, false), (1, false), (0, true)))),
+    )
+    ColumnLower.lower(columnOf(planned), physical(rows)) shouldBe Option.empty[PhysicalOp]
   }
 
   private def sameShape(
@@ -46,3 +56,9 @@ class TestColumnLower extends AnyFlatSpec with Matchers:
 
   private def source: DistCollection[WideRow] =
     DistCollection.ofColumns(Vector(WideInput.ints("n", Array(2, 0, 1))), 1)
+
+  private def pair: DistCollection[WideRow] =
+    DistCollection.ofColumns(
+      Vector(WideInput.ints("n", Array(2, 0, 1)), WideInput.ints("m", Array(1, 2, 0))),
+      1,
+    )
