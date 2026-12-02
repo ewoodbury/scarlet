@@ -44,6 +44,16 @@ class TestColumnLower extends AnyFlatSpec with Matchers:
     sameJoin(source.broadcastLeftJoinColumns(right, 0, 0), source, right)
   }
 
+  "a one-key group" should "rebuild the planner shape" in {
+    val rows = pair
+    sameGroup(rows, rows.groupColumns(0, 1))
+  }
+
+  "a two-key group" should "rebuild the planner shape" in {
+    val rows = pair
+    sameGroup(rows, rows.groupColumns(0, 1, 1))
+  }
+
   "a three-key sort" should "stay out of this step" in {
     val rows = pair
     val planned = DistCollection(
@@ -80,6 +90,20 @@ class TestColumnLower extends AnyFlatSpec with Matchers:
           ColumnOp.Compute(_, _, _) | ColumnOp.Aggregate(_, _, _) | ColumnOp.Sort(_, _) |
           ColumnOp.Limit(_, _, _) =>
         fail("expected a join")
+
+  private def sameGroup(
+      root: DistCollection[WideRow],
+      planned: DistCollection[WideRow],
+  ): Unit =
+    columnOf(planned) match
+      case ColumnOp.Aggregate(_, keys, measures) =>
+        val fields = WideFields.known(root.plan).getOrElse(fail("source has no schema"))
+        val rebuilt = ColumnLower.lowerGroup(physical(root), fields, keys, measures)
+        rebuilt.map(_.shape) shouldBe Some(physical(planned).shape)
+      case ColumnOp.Scan(_) | ColumnOp.Filter(_, _, _) | ColumnOp.Project(_, _) |
+          ColumnOp.Compute(_, _, _) | ColumnOp.Join(_, _, _, _, _, _) | ColumnOp.Sort(_, _) |
+          ColumnOp.Limit(_, _, _) =>
+        fail("expected a group")
 
   private def columnOf(planned: DistCollection[WideRow]): ColumnOp =
     val rel = RelOf.fromWide(planned.plan).getOrElse(fail("wide plan did not read"))

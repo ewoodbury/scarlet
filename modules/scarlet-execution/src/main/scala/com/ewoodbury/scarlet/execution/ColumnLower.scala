@@ -1,14 +1,15 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.{JoinKey, SortKey}
+import com.ewoodbury.scarlet.core.{ColumnField, GroupShape, JoinKey, Measure, SortKey}
 
 /**
  * Builds the existing wide physical nodes from a [[ColumnOp]].
  *
  * The scan is the physical source the caller already lowered. Filter, project, compute, limit, and
  * a one-key or two-key sort wrap that scan. [[lowerJoin]] rebuilds the wide join the planner
- * chooses, including the broadcast decision. A longer sort and an aggregate stay out. Nothing here
- * replaces the default planner.
+ * chooses, including the broadcast decision. [[lowerGroup]] rebuilds [[PhysicalOp.WideGroup]] or
+ * [[PhysicalOp.WideGroupList]] from the same [[GroupShape]] rules. A longer sort stays out.
+ * Nothing here replaces the default planner.
  */
 object ColumnLower:
 
@@ -50,3 +51,27 @@ object ColumnLower:
     else if useBroadcast then
       PhysicalOp.WideBroadcastJoin(left, right, leftKey.ordinal, rightKey.ordinal)
     else PhysicalOp.WideHashJoin(left, right, leftKey.ordinal, rightKey.ordinal)
+
+  /** The wide group node [[WideLowering]] would build for this already-lowered child. */
+  def lowerGroup(
+      child: PhysicalOp,
+      fields: Vector[ColumnField],
+      keys: Vector[Int],
+      measures: Vector[Measure],
+  ): Option[PhysicalOp] =
+    GroupShape.kernel(fields, keys, measures) match
+      case Some(shape) =>
+        Some(
+          PhysicalOp.WideGroup(
+            child,
+            shape.key,
+            shape.measure,
+            shape.key2,
+            shape.distinct,
+            shape.textMin,
+            shape.sum2,
+          ),
+        )
+      case None if GroupShape.output(fields, keys, measures).isDefined =>
+        Some(PhysicalOp.WideGroupList(child, keys, measures))
+      case None => None
