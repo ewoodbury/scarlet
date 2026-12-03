@@ -47,11 +47,11 @@ group, sort, limit, and a filter, compute, or project above one of those: a
 `ColumnarPlanner.tryRun` miss encodes the row child once and finishes on
 `WideRun`; a plan that cannot lower is refused. Construction of those nodes
 goes through `ColumnLower`. When `ScarletConf.columnStage` is on (default
-false), a narrow scan, filter, project, compute, and limit tree, and a group
-over one, run on `ColumnStage` / `StageExecutor` instead of `WideRun`. A keyed
-group still emits one partition per shuffle bucket. Join and sort stay on
-`WideRun`. Wide hash join and keyed group emit one partition per
-shuffle bucket; sort and limit gather. See `docs/EXECUTION.md`.
+false), a narrow scan, filter, project, compute, and limit tree, a group, and
+a hash or broadcast join run on `ColumnStage` / `StageExecutor` instead of
+`WideRun`. A keyed group and a hash join still emit one partition per shuffle
+bucket. A broadcast join, a sort, and a limit gather to one partition. Sort
+stays on `WideRun`. See `docs/EXECUTION.md`.
 
 ```text
 DistCollection action or Sql.run
