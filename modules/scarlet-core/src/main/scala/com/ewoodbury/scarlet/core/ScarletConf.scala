@@ -47,16 +47,16 @@ final case class ScarletConf(
      */
     columnStage: Boolean = true,
     /**
-     * When true, SQL rebuilds its wide plan from [[Rel]] before execution. Off by default. The
+     * When true, SQL rebuilds its wide plan from [[Rel]] before execution. On by default. The
      * rebuilt plan reads back as the same [[Rel]].
      */
-    sqlRel: Boolean = false,
+    sqlRel: Boolean = true,
     /**
      * When true, and [[sqlRel]] is on, the bound [[Rel]] is simplified before the wide plan is
-     * rebuilt. Off by default. The rewrite pushes a filter under a project and drops an unused
+     * rebuilt. On by default. The rewrite pushes a filter under a project and drops an unused
      * inner project column.
      */
-    optimize: Boolean = false,
+    optimize: Boolean = true,
     /** Rows per morsel on the columnar path. */
     columnarBatchSize: Int = 8192,
     /**
