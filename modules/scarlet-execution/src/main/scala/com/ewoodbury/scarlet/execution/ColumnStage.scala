@@ -69,7 +69,8 @@ private[execution] object ColumnStage:
   def run(op: PhysicalOp, query: QueryContext): Option[Seq[Partition[WideRow]]] =
     compiled(op).map { tree =>
       scoped(query) {
-        eval(tree, query).map(part => Partition(rowsOf(encode(part))))
+        val finished = eval(tree, query)
+        finished.map(part => Partition(rowsOf(encode(part))))
       }
     }
 
@@ -154,26 +155,38 @@ private[execution] object ColumnStage:
           case (other, _) =>
             (pieces, eval(other, query))
         rest.foldLeft(started) { (parts, piece) =>
-          piece match
-            case Piece.Narrow(steps) => narrowSlices(parts, steps, query)
-            case Piece.Limit(count, skip) => Seq(limitSlices(parts, count, skip, query))
-            case Piece.Group(key, measure, key2, distinct, textMin, sum2) =>
-              ColumnGroup.classic(parts, key, measure, key2, distinct, textMin, sum2, query)
-            case Piece.GroupList(keys, measures) =>
-              ColumnGroup.list(parts, keys, measures, query)
-            case Piece.Sort(column, descending, second, secondDescending) =>
-              ColumnSort.run(parts, column, descending, second, secondDescending, query)
+          query.memory.withReservation(liveBytes(parts)) {
+            piece match
+              case Piece.Narrow(steps) => narrowSlices(parts, steps, query)
+              case Piece.Limit(count, skip) => Seq(limitSlices(parts, count, skip, query))
+              case Piece.Group(key, measure, key2, distinct, textMin, sum2) =>
+                ColumnGroup.classic(parts, key, measure, key2, distinct, textMin, sum2, query)
+              case Piece.GroupList(keys, measures) =>
+                ColumnGroup.list(parts, keys, measures, query)
+              case Piece.Sort(column, descending, second, secondDescending) =>
+                ColumnSort.run(parts, column, descending, second, secondDescending, query)
+          }
         }
       case Tree.Join(left, right, leftKey, rightKey, broadcast, outer) =>
-        ColumnJoin.run(
-          eval(left, query),
-          eval(right, query),
-          leftKey,
-          rightKey,
-          broadcast,
-          outer,
-          query,
-        )
+        val leftParts = eval(left, query)
+        val rightParts = eval(right, query)
+        query.memory.withReservation(liveBytes(leftParts) + liveBytes(rightParts)) {
+          ColumnJoin.run(
+            leftParts,
+            rightParts,
+            leftKey,
+            rightKey,
+            broadcast,
+            outer,
+            query,
+          )
+        }
+
+  private def liveBytes(parts: Seq[Partition[_]]): Long =
+    parts.iterator
+      .flatMap(WideColumnExchange.slicesOf)
+      .map(slice => WideOrderSpill.retainedBytes(slice.batch.length, slice.fields.size))
+      .foldLeft(0L)(_ + _)
 
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def narrowSlices(

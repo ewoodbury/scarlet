@@ -28,7 +28,8 @@ private[execution] object WideRunSpill:
       query: QueryContext,
   )(inMemory: => (Vector[ColumnField], ColumnBatch)): (Vector[ColumnField], ColumnBatch) =
     val rows = batches.iterator.map(_.length).foldLeft(0)(_ + _)
-    if !WideGroupSpill.exceeds(rows, fields.size, query.conf) then inMemory
+    val estimate = WideGroupSpill.retainedBytes(rows, fields.size)
+    if !query.memory.shouldSpill(estimate) then query.memory.withReservation(estimate)(inMemory)
     else
       val numbered = number(batches, fields)
       val folded = WideGroupSpill.fold(
@@ -51,7 +52,8 @@ private[execution] object WideRunSpill:
       query: QueryContext,
   )(inMemory: => ColumnBatch): ColumnBatch =
     val rows = tables.iterator.map(_._2.length).foldLeft(0)(_ + _)
-    if !WideOrderSpill.exceeds(rows, fields.size, query.conf) then inMemory
+    val estimate = WideOrderSpill.retainedBytes(rows, fields.size)
+    if !query.memory.shouldSpill(estimate) then query.memory.withReservation(estimate)(inMemory)
     else
       val parts = tables.map { (partFields, batch) =>
         Partition(WideBatch.decode(batch, partFields))

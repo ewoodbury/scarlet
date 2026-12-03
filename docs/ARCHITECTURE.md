@@ -51,8 +51,9 @@ false), a narrow scan, filter, project, compute, and limit tree, a group, a
 hash or broadcast join, and a sort run on `ColumnStage` / `StageExecutor`
 instead of `WideRun`. A keyed group and a hash join still emit one partition
 per shuffle bucket. A broadcast join, a sort, and a limit gather to one
-partition. The user-visible sort partition count stays one. See
-`docs/EXECUTION.md`.
+partition. The user-visible sort partition count stays one. Group, sort, and live
+staged batches share one `MemoryAccount` on the query; `spillEnabled` stays
+false. See `docs/EXECUTION.md`.
 
 ```text
 DistCollection action or Sql.run

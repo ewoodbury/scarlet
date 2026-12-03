@@ -73,8 +73,9 @@ object JobId:
  * failures (cancellation, a closed morsel pool, a columnar decline or closed-kernel refusal, and a
  * user [[ClassCastException]]) are never retried.
  *
- * Memory budget fields already live on [[ScarletConf]] (`broadcastBuildBudgetBytes`,
- * `spillBudgetBytes`); there is no separate budget object.
+ * Memory budget fields live on [[ScarletConf]] (`broadcastBuildBudgetBytes`, `spillBudgetBytes`).
+ * [[memory]] is the one query-scoped account for group, sort, and live column-batch working sets.
+ * Spill stays off unless [[ScarletConf.spillEnabled]] is set.
  */
 final class QueryContext private (
     confOf: () => ScarletConf,
@@ -98,6 +99,15 @@ final class QueryContext private (
 
   /** Spill fields from the current [[conf]]. */
   def spill: SpillSettings = SpillSettings.from(conf)
+
+  /**
+   * One memory account for this query. Group and sort spill decisions, and live staged batches,
+   * reserve here. The account is cleared when the job is released.
+   */
+  val memory: MemoryAccount = MemoryAccount(
+    () => conf.spillBudgetBytes,
+    () => conf.spillEnabled,
+  )
 
   /**
    * Metrics for this query. An explicit [[QueryContext.of]] context holds its own
@@ -139,8 +149,11 @@ final class QueryContext private (
       () => broadcast.releaseJob(jobId.toLong),
       () => SpillStore.releaseJob(jobId.toLong),
     ) match
-      case Some(failure) => throw failure
-      case None => ()
+      case Some(failure) =>
+        memory.reset()
+        throw failure
+      case None =>
+        memory.reset()
 
 object QueryContext:
 
