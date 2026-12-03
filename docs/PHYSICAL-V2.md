@@ -108,7 +108,9 @@ The default flips per frontend, not the whole engine. `WideRun` is still the
 default production wide executor for hits and misses. Construction already goes
 through `ColumnLower`. When `ScarletConf.columnStage` is on (default false), a
 narrow scan, filter, project, compute, and limit tree, a group, a join, and a
-sort run on `ColumnStage` / `StageExecutor`. A group hash-exchanges column batches
+sort run on `ColumnStage` / `StageExecutor`. A limit applies `WideOrder.limit`
+to the staged batches in memory and gathers to one partition, without a
+shuffle write. A group hash-exchanges column batches
 through the job-scoped shuffle and folds each bucket with the existing WideRun
 kernels. A keyed group still emits one partition per shuffle bucket. A hash join
 hash-exchanges both sides through the same shuffle and joins each bucket with

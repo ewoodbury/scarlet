@@ -6,18 +6,18 @@ import com.ewoodbury.scarlet.core.*
 /**
  * Runs a scan, filter, project, compute, limit, group, and join as stages of column batches.
  *
- * Narrow steps between limits run on each partition's batch. A limit is the next stage: the narrow
- * batches are written through the job-scoped [[com.ewoodbury.scarlet.runtime.api.ShuffleService]]
- * as column batches, read back without decoding to [[WideRow]], then [[WideOrder.limit]] gathers
- * to one partition. The next narrow step sees that partition. A group hash-partitions those
- * batches through the same shuffle, then folds each bucket with the [[WideRun]] group kernels. A
- * keyed group emits one partition per shuffle bucket. A global group stays one partition. A hash
- * join hash-partitions both sides through the shuffle with the same [[WideJoin]] bucket rule, then
- * joins each bucket with those kernels. A broadcast join materializes the build side through the
- * shuffle and gathers to one partition. A sort uses the [[WideRun]] sort kernels on the staged
- * batches and emits one partition, matching [[WideRun]], without a range shuffle. Rows are decoded
- * only at the action boundary. Order and partition counts match [[WideRun]]. The default planner
- * calls this only when [[com.ewoodbury.scarlet.core.ScarletConf.columnStage]] is on.
+ * Narrow steps between limits run on each partition's batch. A limit is the next stage:
+ * [[WideOrder.limit]] gathers the already-local batches in memory to one partition, matching
+ * [[WideRun]], without a [[com.ewoodbury.scarlet.runtime.api.ShuffleService]] write. The next
+ * narrow step sees that partition. A group hash-partitions those batches through the same shuffle,
+ * then folds each bucket with the [[WideRun]] group kernels. A keyed group emits one partition per
+ * shuffle bucket. A global group stays one partition. A hash join hash-partitions both sides
+ * through the shuffle with the same [[WideJoin]] bucket rule, then joins each bucket with those
+ * kernels. A broadcast join materializes the build side through the shuffle and gathers to one
+ * partition. A sort uses the [[WideRun]] sort kernels on the staged batches and emits one
+ * partition, matching [[WideRun]], without a range shuffle. Rows are decoded only at the action
+ * boundary. Order and partition counts match [[WideRun]]. The default planner calls this only when
+ * [[com.ewoodbury.scarlet.core.ScarletConf.columnStage]] is on.
  */
 private[execution] object ColumnStage:
 
@@ -161,7 +161,7 @@ private[execution] object ColumnStage:
               }
             case Piece.Limit(count, skip) =>
               query.memory.withReservation(liveBytes(parts)) {
-                Seq(limitSlices(parts, count, skip, query))
+                Seq(limitSlices(parts, count, skip))
               }
             // Group and sort already reserve their working set in WideRunSpill.
             case Piece.Group(key, measure, key2, distinct, textMin, sum2) =>
@@ -247,10 +247,8 @@ private[execution] object ColumnStage:
       parts: Seq[Partition[_]],
       count: Int,
       skip: Int,
-      query: QueryContext,
   ): Partition[WideColumnExchange.ColumnSlice] =
-    val id = WideColumnExchange.writeAll(query.shuffle, parts)
-    val slices = WideColumnExchange.readAll(query.shuffle, id)
+    val slices = parts.iterator.flatMap(WideColumnExchange.slicesOf).toVector
     val fields = slices.headOption.map(_.fields).getOrElse(Vector.empty[ColumnField])
     val batch =
       if slices.isEmpty then new ColumnBatch(IndexedSeq.empty, IndexedSeq.empty, 0)
