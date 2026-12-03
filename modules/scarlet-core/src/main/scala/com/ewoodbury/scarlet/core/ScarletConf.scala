@@ -40,10 +40,12 @@ final case class ScarletConf(
     /** When true, `Int` and `(Int, Int)` plans run on the columnar kernels. */
     columnarExecution: Boolean = true,
     /**
-     * When true, a wide scan, filter, project, compute, and limit run as a column stage. Sort,
-     * join, and group stay on `WideRun`. Off by default.
+     * When true, a wide scan, filter, project, compute, limit, sort, join, and group run as a
+     * column stage through `ColumnStage`. On by default. Set this to false to keep those nodes on
+     * `WideRun`, which remains the fallback when the stage path declines a tree, and the parity
+     * oracle.
      */
-    columnStage: Boolean = false,
+    columnStage: Boolean = true,
     /** Rows per morsel on the columnar path. */
     columnarBatchSize: Int = 8192,
     /**

@@ -52,12 +52,14 @@ jobs:
       # The filter is on unmanagedSources so log4j2-test.xml still lands on the classpath.
       # A hyphenated project id is not valid in set. A missing budget file prints the table
       # and does not fail on time. A present file fails when a median is above both three times
-      # its budget and its budget plus one millisecond. The second run prints the same
-      # medians with columnStage=true and does not fail on time.
+      # its budget and its budget plus one millisecond. The default run is
+      # columnStage, the production default, and enforces that budget. The
+      # second run prints the same medians with WideRun (columnStage=false)
+      # and does not fail on time.
       - name: Bench slice
         run: |
           sbt -J-Xmx3g -batch \
             "project scarlet-tests" \
             "set Test / unmanagedSources / includeFilter := new SimpleFileFilter(f => { val n = f.getName; n == \"BenchSlice.scala\" || n == \"ClickBenchSlice.scala\" || n == \"TpchSlice.scala\" || n == \"SubquerySlice.scala\" || n == \"Check.scala\" })" \
             "Test/runMain com.ewoodbury.scarlet.execution.BenchSlice" \
-            "Test/runMain com.ewoodbury.scarlet.execution.BenchSlice -- --column-stage"
+            "Test/runMain com.ewoodbury.scarlet.execution.BenchSlice -- --wide-run"
