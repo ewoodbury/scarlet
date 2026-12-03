@@ -35,6 +35,10 @@ object WideOrder:
       case other =>
         throw new IllegalArgumentException(s"sort column $ordinal is $other")
 
+  /** Keeps `rows` of `batch` in the given order. An empty selection stays the same schema. */
+  def select(batch: ColumnBatch, rows: Array[Int]): ColumnBatch =
+    gather(IndexedSeq(batch), rows)
+
   def limit(batches: Seq[ColumnBatch], count: Int, skip: Int = 0): ColumnBatch =
     require(count >= 0, "limit must not be negative")
     require(skip >= 0, "offset must not be negative")

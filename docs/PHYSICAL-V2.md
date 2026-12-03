@@ -107,14 +107,16 @@ compares checksums, partition counts, and evidence that the columnar path actual
 The default flips per frontend, not the whole engine. `WideRun` is still the
 default production wide executor for hits and misses. Construction already goes
 through `ColumnLower`. When `ScarletConf.columnStage` is on (default false), a
-narrow scan, filter, project, compute, and limit tree, a group, and a join run
-on `ColumnStage` / `StageExecutor`. A group hash-exchanges column batches through
-the job-scoped shuffle and folds each bucket with the existing WideRun kernels.
-A keyed group still emits one partition per shuffle bucket. A hash join
+narrow scan, filter, project, compute, and limit tree, a group, a join, and a
+sort run on `ColumnStage` / `StageExecutor`. A group hash-exchanges column batches
+through the job-scoped shuffle and folds each bucket with the existing WideRun
+kernels. A keyed group still emits one partition per shuffle bucket. A hash join
 hash-exchanges both sides through the same shuffle and joins each bucket with
 the existing `WideJoin` kernels; a broadcast join materializes the build side
-and gathers to one partition. Later PRs move sort onto that same scheduler and
-keep `spillEnabled` false. The flag stays off until a flagged run is within about 1.2× of `WideRun`
+and gathers to one partition. A sort range-partitions through the same shuffle,
+sorts each range with the existing WideRun sort kernels, and merges to one
+partition. The user-visible sort partition count stays one. Later PRs keep
+`spillEnabled` false. The flag stays off until a flagged run is within about 1.2× of `WideRun`
 and the default is flipped. `PhysicalOp.Columns` is not an execution path:
 `ColumnStage` and `WideRun` decline it explicitly.
 
