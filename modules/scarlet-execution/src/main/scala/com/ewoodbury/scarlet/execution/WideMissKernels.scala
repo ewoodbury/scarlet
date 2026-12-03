@@ -4,10 +4,10 @@ import com.ewoodbury.scarlet.core.*
 
 /**
  * When [[ColumnarPlanner.tryRun]] misses, runs each row-only child in the same job, encodes the
- * rows to columns once, and finishes the remaining wide operators on [[WideRun]] — the same
- * kernels as the hit path. A child that already lowers is reused without a row round-trip. Sorts,
- * projects, filters, and limits that the columnar kernels do not lower still run through the
- * numbered-row helpers or a row compare. A plan this path cannot run is refused; the Option B
+ * rows to columns once, and finishes the remaining wide operators on [[ColumnStage.orWide]] — the
+ * same kernels as the hit path. A child that already lowers is reused without a row round-trip.
+ * Sorts, projects, filters, and limits that the columnar kernels do not lower still run through
+ * the numbered-row helpers or a row compare. A plan this path cannot run is refused; the Option B
  * stage DAG is gone.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.AsInstanceOf"))
@@ -21,7 +21,7 @@ private[execution] object WideMissKernels:
   /** The Option B stage DAG has been removed; a plan that does not lower stops here. */
   def refuse[A](plan: Plan[A]): Nothing =
     throw new IllegalArgumentException(
-      s"${plan.getClass.getSimpleName} could not be lowered onto WideRun",
+      s"${plan.getClass.getSimpleName} could not be lowered onto ColumnStage",
     )
 
   private def lowerEncoded(plan: Plan[_], query: QueryContext): Option[PhysicalOp] =
@@ -139,8 +139,8 @@ private[execution] object WideMissKernels:
       case Plan.WideProjectOp(source, spec) =>
         encodeChild(source, query).map { child =>
           WidePack.checked(spec)
-          WideRun
-            .partitions(child, query)
+          ColumnStage
+            .orWide(child, query)
             .map { part =>
               WidePack.keep(Partition(WidePack.rowsOf(part.data).toVector), spec)
             }

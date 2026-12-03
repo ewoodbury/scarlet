@@ -123,7 +123,7 @@ on the staged batches and emits one partition. The user-visible sort partition
 count stays one. Because the result is already one partition, the sort does
 not range-shuffle and re-merge the same rows. Group, sort, and live staged
 batches share one `MemoryAccount` on the query. `spillEnabled` stays false.
-Production `WideRun` is not removed. `PhysicalOp.Columns` is not an execution path:
+Production actions (collect, take, count, sum, and the tryRun-miss path) go through `ColumnStage` when the flag is on. `WideRun` remains the test oracle and the path when `columnStage` is false. `PhysicalOp.Columns` is not an execution path:
 `ColumnStage` and `WideRun` decline it explicitly.
 
 ## What this target does not do

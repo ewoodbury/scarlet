@@ -442,9 +442,12 @@ private[execution] trait ColumnarPlannerNodes:
 
   private val activeQuery = new ThreadLocal[QueryContext]
 
-  private[execution] def activeConf: ScarletConf =
+  private[execution] def activeQueryContext: QueryContext =
     val query = activeQuery.get()
-    if query == null then ScarletConf.get else query.conf
+    if query == null then QueryContext.compatibility else query
+
+  private[execution] def activeConf: ScarletConf =
+    activeQueryContext.conf
 
   private[execution] def batchSize: Int =
     val size = activeConf.columnarBatchSize
