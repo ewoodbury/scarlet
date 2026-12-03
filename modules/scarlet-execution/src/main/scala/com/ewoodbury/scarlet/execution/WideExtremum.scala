@@ -69,7 +69,7 @@ private[execution] object WideExtremum:
           WideLowering.fieldsOf(op).flatMap { fields =>
             if (ordinal >= 0 && ordinal < fields.size) then
               fields(ordinal).kind match
-                case ColumnKind.Decimal(_, _) => Some(WideRun.batches(op, query).toVector)
+                case ColumnKind.Decimal(_, _) => Some(ColumnStage.batches(op, query).toVector)
                 case _ => None
             else None
           }
@@ -88,7 +88,7 @@ private[execution] object WideExtremum:
         if (op.kind eq PhysicalOp.Kind.Columns) then
           WideLowering.fieldsOf(op).flatMap { fields =>
             if (ordinal >= 0 && ordinal < fields.size && (fields(ordinal).kind == kind)) then
-              Some(WideRun.batches(op, query).toVector)
+              Some(ColumnStage.batches(op, query).toVector)
             else None
           }
         else None

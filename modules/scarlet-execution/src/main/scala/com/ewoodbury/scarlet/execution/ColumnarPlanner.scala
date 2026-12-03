@@ -209,7 +209,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
           case None => None
           case Some(op) if op.kind eq PhysicalOp.Kind.Columns =>
             // The prefix has the plan's element type.
-            WideRun.take(op, n, query).map(_.asInstanceOf[Seq[A]])
+            ColumnStage.take(op, n, query).map(_.asInstanceOf[Seq[A]])
           case Some(op) =>
             // The prefix has the plan's element type. ColumnarQuery already caught a decline.
             ColumnarQuery.take(plan, op, n).map(_.asInstanceOf[Seq[A]])
@@ -389,7 +389,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
       case group: PhysicalOp.GroupByKey =>
         Some(GroupByKeyCount.of(plan, group))
       case _ if op.kind eq PhysicalOp.Kind.Columns =>
-        Some(WideRun.rowCount(op))
+        Some(ColumnStage.rowCount(op, activeQueryContext))
       case _ =>
         Some(MatchCount.of(plan, op))
 

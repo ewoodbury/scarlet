@@ -260,8 +260,8 @@ object StageBuilder:
     StageFromOp(op)
 
   /**
-   * Materializes a wide subtree on [[WideRun]] and attaches the partitions as a source. A plan
-   * that cannot lower is refused; this does not rebuild an Option B stage DAG.
+   * Materializes a wide subtree on [[ColumnStage.orWide]] and attaches the partitions as a source.
+   * A plan that cannot lower is refused; this does not rebuild an Option B stage DAG.
    */
   private def attachWideRun[A](
       ctx: BuildContext,

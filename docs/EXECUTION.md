@@ -101,7 +101,7 @@ to one partition.
 When `tryRun` of a sort, limit, group, join, or a filter, compute, or project above one
 of those misses, `DefaultExecutionService` and `MixedAction` run each row-only child
 in the same job, encode those rows to columns once, and finish the remaining wide
-operators on `WideRun` — the same kernels as the hit path. `columnarExecution` being
+operators on `ColumnStage.orWide` — the same kernels as the hit path. `columnarExecution` being
 off does not block this path: `WideRun` is called directly, not through
 `ColumnarPlanner.tryRun`. A lowerable child is reused without a row round-trip, so
 a `Filter(Group(Map))` tree becomes one `WideRun` call after the `Map` is encoded.

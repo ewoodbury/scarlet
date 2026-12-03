@@ -29,11 +29,35 @@ private[execution] object ColumnStage:
 
   /**
    * The stage path when [[ScarletConf.columnStage]] is on and this tree is narrow, a group, a
-   * join, or a sort. Otherwise `WideRun`.
+   * join, or a sort. Otherwise the [[WideRun]] test oracle, which remains the path when the flag
+   * is off.
    */
   def orWide(op: PhysicalOp, query: QueryContext): Seq[Partition[WideRow]] =
     val staged = if query.conf.columnStage then run(op, query) else None
     staged.getOrElse(WideRun.partitions(op, query))
+
+  def take(op: PhysicalOp, n: Int, query: QueryContext): Option[Seq[WideRow]] =
+    Some(orWide(op, query).iterator.flatMap(_.data.iterator).take(n).toSeq)
+
+  def batches(op: PhysicalOp, query: QueryContext): Seq[ColumnBatch] =
+    stagedTables(op, query).map(_.map(_.batch)).getOrElse(WideRun.batches(op, query))
+
+  def rowCount(op: PhysicalOp, query: QueryContext): Long =
+    stagedTables(op, query)
+      .map(_.foldLeft(0L)((total, slice) => total + slice.batch.length.toLong))
+      .getOrElse(WideRun.rowCount(op, query))
+
+  private def stagedTables(
+      op: PhysicalOp,
+      query: QueryContext,
+  ): Option[Seq[WideColumnExchange.ColumnSlice]] =
+    if query.conf.columnStage then
+      compiled(op).map { tree =>
+        scoped(query) {
+          eval(tree, query).iterator.flatMap(WideColumnExchange.slicesOf).toVector
+        }
+      }
+    else None
 
   private enum Piece:
     case Narrow(steps: Vector[Step])
