@@ -113,11 +113,11 @@ through the job-scoped shuffle and folds each bucket with the existing WideRun
 kernels. A keyed group still emits one partition per shuffle bucket. A hash join
 hash-exchanges both sides through the same shuffle and joins each bucket with
 the existing `WideJoin` kernels; a broadcast join materializes the build side
-and gathers to one partition. A sort range-partitions through the same shuffle,
-sorts each range with the existing WideRun sort kernels, and merges to one
-partition. The user-visible sort partition count stays one. Group, sort, and live
-staged batches share one `MemoryAccount` on the query. `spillEnabled` stays
-false. The flag stays off until a flagged run is within about 1.2× of `WideRun`
+and gathers to one partition. A sort uses the existing WideRun sort kernels
+on the staged batches and emits one partition. The user-visible sort partition
+count stays one. Because the result is already one partition, the sort does
+not range-shuffle and re-merge the same rows. Group, sort, and live staged
+batches share one `MemoryAccount` on the query. `spillEnabled` stays false. The flag stays off until a flagged run is within about 1.2× of `WideRun`
 and the default is flipped. `PhysicalOp.Columns` is not an execution path:
 `ColumnStage` and `WideRun` decline it explicitly.
 
