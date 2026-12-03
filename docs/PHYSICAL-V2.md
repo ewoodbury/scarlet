@@ -112,10 +112,11 @@ sort run on `ColumnStage` / `StageExecutor`. A limit applies `WideOrder.limit`
 to the staged batches in memory and gathers to one partition, without a
 shuffle write. A group hash-exchanges column batches
 through the job-scoped shuffle and folds each bucket with the existing WideRun
-kernels. A keyed group still emits one partition per shuffle bucket. A hash join
-hash-exchanges both sides through the same shuffle and joins each bucket with
-the existing `WideJoin` kernels; a broadcast join materializes the build side
-and gathers to one partition. A sort uses the existing WideRun sort kernels
+kernels. A keyed group still emits one partition per shuffle bucket. A hash
+join uses the same `WideJoin` kernels and bucket rule as `WideRun`, in
+memory, and emits one partition per shuffle bucket; a broadcast join probes
+the already-local build and gathers to one partition. Neither join writes
+through the shuffle. A sort uses the existing WideRun sort kernels
 on the staged batches and emits one partition. The user-visible sort partition
 count stays one. Because the result is already one partition, the sort does
 not range-shuffle and re-merge the same rows. Group, sort, and live staged
