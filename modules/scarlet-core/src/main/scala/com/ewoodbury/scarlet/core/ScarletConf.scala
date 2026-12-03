@@ -46,6 +46,11 @@ final case class ScarletConf(
      * oracle.
      */
     columnStage: Boolean = true,
+    /**
+     * When true, SQL rebuilds its wide plan from [[Rel]] before execution. Off by default. The
+     * rebuilt plan reads back as the same [[Rel]].
+     */
+    sqlRel: Boolean = false,
     /** Rows per morsel on the columnar path. */
     columnarBatchSize: Int = 8192,
     /**
