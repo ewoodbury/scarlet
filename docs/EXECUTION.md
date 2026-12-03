@@ -78,10 +78,10 @@ as stages of column batches through `StageExecutor`. A limit applies
 matching `WideRun`, without a `ShuffleService` write. A
 group hash-partitions the same batches through that shuffle and folds each
 bucket with the existing WideRun group kernels; a keyed group emits one
-partition per shuffle bucket. A hash join hash-partitions both sides through
-that shuffle with the same `WideJoin` bucket rule and joins each bucket with
-those kernels; a broadcast join materializes the build side through the
-shuffle and gathers to one partition. A sort uses the existing WideRun sort
+partition per shuffle bucket. A hash join uses the same `WideJoin` kernels
+and bucket rule as `WideRun`, in memory, and emits one partition per shuffle
+bucket; a broadcast join probes the already-local build and gathers to one
+partition. Neither join writes through the shuffle. A sort uses the existing WideRun sort
 kernels on the staged batches and emits one partition, matching `WideRun`.
 The user-visible sort partition count stays one; this does not change that
 parity pin. Because the result is already one partition, the sort does not

@@ -130,7 +130,7 @@ class TestColumnStage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     }
   }
 
-  "a hash join" should "match WideRun partitions after a ShuffleService exchange" in {
+  "a hash join" should "match WideRun partitions after an in-memory hash" in {
     withShuffleWidth(4) {
       val planned = probes.hashJoinColumns(builds, 0, 0)
       val (staged, direct) = both(planned)
@@ -140,7 +140,7 @@ class TestColumnStage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     }
   }
 
-  "a broadcast join" should "match WideRun after materializing the build through the shuffle" in {
+  "a broadcast join" should "match WideRun after an in-memory broadcast" in {
     withShuffleWidth(4) {
       val planned = probes.broadcastJoinColumns(builds, 0, 0)
       val (staged, direct) = both(planned)
