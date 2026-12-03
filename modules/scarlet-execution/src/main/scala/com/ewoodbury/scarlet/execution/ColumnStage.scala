@@ -14,9 +14,11 @@ import com.ewoodbury.scarlet.core.*
  * keyed group emits one partition per shuffle bucket. A global group stays one partition. A hash
  * join hash-partitions both sides through the shuffle with the same [[WideJoin]] bucket rule, then
  * joins each bucket with those kernels. A broadcast join materializes the build side through the
- * shuffle and gathers to one partition. Rows are decoded only at the action boundary. Order and
- * partition counts match [[WideRun]]. Sort stays on [[WideRun]]. The default planner calls this
- * only when [[com.ewoodbury.scarlet.core.ScarletConf.columnStage]] is on.
+ * shuffle and gathers to one partition. A sort range-partitions through the shuffle, sorts each
+ * range with the [[WideRun]] sort kernels, and merges to one partition, matching [[WideRun]]. Rows
+ * are decoded only at the action boundary. Order and partition counts match [[WideRun]]. The
+ * default planner calls this only when [[com.ewoodbury.scarlet.core.ScarletConf.columnStage]] is
+ * on.
  */
 private[execution] object ColumnStage:
 
@@ -26,8 +28,8 @@ private[execution] object ColumnStage:
     case Compute(expr: ColumnExpr, name: String)
 
   /**
-   * The stage path when [[ScarletConf.columnStage]] is on and this tree is narrow, a group, or a
-   * join. Otherwise `WideRun`.
+   * The stage path when [[ScarletConf.columnStage]] is on and this tree is narrow, a group, a
+   * join, or a sort. Otherwise `WideRun`.
    */
   def orWide(op: PhysicalOp, query: QueryContext): Seq[Partition[WideRow]] =
     val staged = if query.conf.columnStage then run(op, query) else None
@@ -45,6 +47,12 @@ private[execution] object ColumnStage:
         sum2: Option[Int],
     )
     case GroupList(keys: Vector[Int], measures: Vector[Measure])
+    case Sort(
+        column: Int,
+        descending: Boolean,
+        second: Option[Int],
+        secondDescending: Boolean,
+    )
 
   private enum Tree:
     case Scan(scan: PhysicalOp.Scan)
@@ -89,6 +97,10 @@ private[execution] object ColumnStage:
       )
     case PhysicalOp.WideGroupList(child, keys, measures) =>
       compiled(child).map(tree => chain(tree, Piece.GroupList(keys, measures)))
+    case PhysicalOp.WideSort(child, ordinal, descending, second, secondDescending) =>
+      compiled(child).map(tree =>
+        chain(tree, Piece.Sort(ordinal, descending, second, secondDescending)),
+      )
     case PhysicalOp.WideHashJoin(left, right, leftKey, rightKey) =>
       joinTree(left, right, leftKey, rightKey, broadcast = false, outer = false)
     case PhysicalOp.WideBroadcastJoin(left, right, leftKey, rightKey) =>
@@ -149,6 +161,8 @@ private[execution] object ColumnStage:
               ColumnGroup.classic(parts, key, measure, key2, distinct, textMin, sum2, query)
             case Piece.GroupList(keys, measures) =>
               ColumnGroup.list(parts, keys, measures, query)
+            case Piece.Sort(column, descending, second, secondDescending) =>
+              ColumnSort.run(parts, column, descending, second, secondDescending, query)
         }
       case Tree.Join(left, right, leftKey, rightKey, broadcast, outer) =>
         ColumnJoin.run(

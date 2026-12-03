@@ -80,8 +80,11 @@ bucket with the existing WideRun group kernels; a keyed group emits one
 partition per shuffle bucket. A hash join hash-partitions both sides through
 that shuffle with the same `WideJoin` bucket rule and joins each bucket with
 those kernels; a broadcast join materializes the build side through the
-shuffle and gathers to one partition. The action decodes once at the end.
-Sort stays on `WideRun`. `PhysicalOp.Columns` wraps a `ColumnOp` and is not the
+shuffle and gathers to one partition. A sort range-partitions through that
+shuffle, sorts each range with the existing WideRun sort kernels, and merges
+to one partition, matching `WideRun`. The user-visible sort partition count
+stays one; this does not change that parity pin. The action decodes once at
+the end. `PhysicalOp.Columns` wraps a `ColumnOp` and is not the
 default plan; `ColumnStage` and `WideRun` decline it explicitly rather than
 falling through a catch-all.
 

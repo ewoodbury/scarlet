@@ -57,10 +57,77 @@ class TestColumnStage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
   }
 
-  "a sort" should "stay on WideRun" in {
-    val physical = lowered(source.sortColumn(0, descending = false))
-    ColumnStage.run(physical, QueryContext.compatibility) shouldBe Option
-      .empty[Seq[Partition[WideRow]]]
+  "a sort" should "merge to one partition and match WideRun" in {
+    withShuffleWidth(4) {
+      val planned = source.sortColumn(0, descending = false)
+      val (staged, direct) = both(planned)
+      staged.size shouldBe 1
+      staged.size shouldBe direct.size
+      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+    }
+  }
+
+  "a descending sort" should "match WideRun and keep nulls last" in {
+    withShuffleWidth(4) {
+      val planned = nullable.sortColumn(0, descending = true)
+      val (staged, direct) = both(planned)
+      staged.size shouldBe 1
+      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+    }
+  }
+
+  "a two-key sort" should "match WideRun" in {
+    withShuffleWidth(4) {
+      val planned = probes.sortColumn(0, descending = false, second = Some(1))
+      val (staged, direct) = both(planned)
+      staged.size shouldBe 1
+      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+    }
+  }
+
+  "a string sort" should "match WideRun" in {
+    withShuffleWidth(4) {
+      val planned = phrases.sortColumn(0, descending = false)
+      val (staged, direct) = both(planned)
+      staged.size shouldBe 1
+      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+    }
+  }
+
+  "a filter then sort" should "match WideRun" in {
+    withShuffleWidth(4) {
+      val planned = source.filterColumn(0, greater).sortColumn(0, descending = false)
+      val (staged, direct) = both(planned)
+      staged.size shouldBe 1
+      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+    }
+  }
+
+  "a sort then limit" should "match WideRun" in {
+    withShuffleWidth(4) {
+      val planned = source.sortColumn(0, descending = false).limitColumns(2, 1)
+      val (staged, direct) = both(planned)
+      staged.size shouldBe 1
+      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+    }
+  }
+
+  "a group then sort" should "match WideRun" in {
+    withShuffleWidth(4) {
+      val planned = keyed.groupColumns(0, 1).sortColumn(0, descending = false)
+      val (staged, direct) = both(planned)
+      staged.size shouldBe 1
+      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+    }
+  }
+
+  "an empty sort" should "stay one empty partition" in {
+    withShuffleWidth(4) {
+      val planned = emptyProbes.sortColumn(0, descending = false)
+      val (staged, direct) = both(planned)
+      staged.size shouldBe 1
+      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+    }
   }
 
   "a hash join" should "match WideRun partitions after a ShuffleService exchange" in {
@@ -376,6 +443,21 @@ class TestColumnStage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         WideInput.ints("b", Array.empty[Int]),
       ),
       1,
+    )
+
+  private def nullable: DistCollection[WideRow] =
+    DistCollection.ofColumns(
+      Vector(
+        WideInput.nullableInts("n", Array(2, 0, 0, -1, 4), Array(true, true, false, true, true)),
+        WideInput.ints("id", Array(0, 1, 2, 3, 4)),
+      ),
+      2,
+    )
+
+  private def phrases: DistCollection[WideRow] =
+    DistCollection.ofColumns(
+      Vector(WideInput.strings("s", Array("b", "a", "c", "a", "d"))),
+      2,
     )
 
   private def source: DistCollection[WideRow] =
