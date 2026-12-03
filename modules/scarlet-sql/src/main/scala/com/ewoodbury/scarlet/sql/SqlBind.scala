@@ -6,7 +6,7 @@ import com.ewoodbury.scarlet.core.*
 /**
  * Reads a converted statement as [[Rel]] and rebuilds the wide plan from that [[Rel]].
  *
- * [[ScarletConf.sqlRel]] is off by default. When it is off this returns the original result. When
+ * [[ScarletConf.sqlRel]] is on by default. When it is off this returns the original result. When
  * it is on, the rebuilt plan reads back as the same [[Rel]]. [[ScarletConf.optimize]] simplifies
  * that [[Rel]] first. Execution is still [[ColumnLower]] and
  * [[com.ewoodbury.scarlet.execution.ColumnStage]].
