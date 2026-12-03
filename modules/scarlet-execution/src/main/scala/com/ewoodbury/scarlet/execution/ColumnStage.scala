@@ -9,15 +9,16 @@ import com.ewoodbury.scarlet.core.*
  * Narrow steps between limits run on each partition's batch. A limit is the next stage:
  * [[WideOrder.limit]] gathers the already-local batches in memory to one partition, matching
  * [[WideRun]], without a [[com.ewoodbury.scarlet.runtime.api.ShuffleService]] write. The next
- * narrow step sees that partition. A group hash-partitions those batches through the same shuffle,
- * then folds each bucket with the [[WideRun]] group kernels. A keyed group emits one partition per
- * shuffle bucket. A global group stays one partition. A hash join uses the same [[WideJoin]]
- * kernels and bucket rule as [[WideRun]], in memory, and emits one partition per shuffle bucket. A
- * broadcast join probes the already-local build and gathers to one partition. Neither join writes
- * through the shuffle. A sort uses the [[WideRun]] sort kernels on the staged batches and emits
- * one partition, matching [[WideRun]], without a range shuffle. Rows are decoded only at the
- * action boundary. Order and partition counts match [[WideRun]]. The default planner calls this
- * only when [[com.ewoodbury.scarlet.core.ScarletConf.columnStage]] is on (the default).
+ * narrow step sees that partition. A group uses the same [[WideRun]] group kernels and
+ * [[com.ewoodbury.scarlet.columnar.HashExchange]] bucket rule, in memory. A keyed group emits one
+ * partition per shuffle bucket. A global group stays one partition. Neither group writes through
+ * the shuffle. A hash join uses the same [[WideJoin]] kernels and bucket rule as [[WideRun]], in
+ * memory, and emits one partition per shuffle bucket. A broadcast join probes the already-local
+ * build and gathers to one partition. Neither join writes through the shuffle. A sort uses the
+ * [[WideRun]] sort kernels on the staged batches and emits one partition, matching [[WideRun]],
+ * without a range shuffle. Rows are decoded only at the action boundary. Order and partition
+ * counts match [[WideRun]]. The default planner calls this only when
+ * [[com.ewoodbury.scarlet.core.ScarletConf.columnStage]] is on (the default).
  */
 private[execution] object ColumnStage:
 
