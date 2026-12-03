@@ -33,7 +33,7 @@ class TestColumnStage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
   }
 
-  "a filter and limit" should "match WideRun after a ShuffleService gather" in {
+  "a filter and limit" should "match WideRun in one partition without a shuffle gather" in {
     val planned = source.filterColumn(0, greater).limitColumns(2, 0)
     val (staged, direct) = both(planned)
     staged.size shouldBe 1
