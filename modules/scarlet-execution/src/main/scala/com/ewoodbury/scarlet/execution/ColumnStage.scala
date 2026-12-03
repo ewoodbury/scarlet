@@ -14,11 +14,10 @@ import com.ewoodbury.scarlet.core.*
  * keyed group emits one partition per shuffle bucket. A global group stays one partition. A hash
  * join hash-partitions both sides through the shuffle with the same [[WideJoin]] bucket rule, then
  * joins each bucket with those kernels. A broadcast join materializes the build side through the
- * shuffle and gathers to one partition. A sort range-partitions through the shuffle, sorts each
- * range with the [[WideRun]] sort kernels, and merges to one partition, matching [[WideRun]]. Rows
- * are decoded only at the action boundary. Order and partition counts match [[WideRun]]. The
- * default planner calls this only when [[com.ewoodbury.scarlet.core.ScarletConf.columnStage]] is
- * on.
+ * shuffle and gathers to one partition. A sort uses the [[WideRun]] sort kernels on the staged
+ * batches and emits one partition, matching [[WideRun]], without a range shuffle. Rows are decoded
+ * only at the action boundary. Order and partition counts match [[WideRun]]. The default planner
+ * calls this only when [[com.ewoodbury.scarlet.core.ScarletConf.columnStage]] is on.
  */
 private[execution] object ColumnStage:
 
