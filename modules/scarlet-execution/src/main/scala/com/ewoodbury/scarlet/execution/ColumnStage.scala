@@ -155,17 +155,22 @@ private[execution] object ColumnStage:
           case (other, _) =>
             (pieces, eval(other, query))
         rest.foldLeft(started) { (parts, piece) =>
-          query.memory.withReservation(liveBytes(parts)) {
-            piece match
-              case Piece.Narrow(steps) => narrowSlices(parts, steps, query)
-              case Piece.Limit(count, skip) => Seq(limitSlices(parts, count, skip, query))
-              case Piece.Group(key, measure, key2, distinct, textMin, sum2) =>
-                ColumnGroup.classic(parts, key, measure, key2, distinct, textMin, sum2, query)
-              case Piece.GroupList(keys, measures) =>
-                ColumnGroup.list(parts, keys, measures, query)
-              case Piece.Sort(column, descending, second, secondDescending) =>
-                ColumnSort.run(parts, column, descending, second, secondDescending, query)
-          }
+          piece match
+            case Piece.Narrow(steps) =>
+              query.memory.withReservation(liveBytes(parts)) {
+                narrowSlices(parts, steps, query)
+              }
+            case Piece.Limit(count, skip) =>
+              query.memory.withReservation(liveBytes(parts)) {
+                Seq(limitSlices(parts, count, skip, query))
+              }
+            // Group and sort already reserve their working set in WideRunSpill.
+            case Piece.Group(key, measure, key2, distinct, textMin, sum2) =>
+              ColumnGroup.classic(parts, key, measure, key2, distinct, textMin, sum2, query)
+            case Piece.GroupList(keys, measures) =>
+              ColumnGroup.list(parts, keys, measures, query)
+            case Piece.Sort(column, descending, second, secondDescending) =>
+              ColumnSort.run(parts, column, descending, second, secondDescending, query)
         }
       case Tree.Join(left, right, leftKey, rightKey, broadcast, outer) =>
         val leftParts = eval(left, query)
