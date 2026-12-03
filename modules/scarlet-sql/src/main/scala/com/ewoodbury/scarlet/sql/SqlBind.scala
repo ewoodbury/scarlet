@@ -7,8 +7,9 @@ import com.ewoodbury.scarlet.core.*
  * Reads a converted statement as [[Rel]] and rebuilds the wide plan from that [[Rel]].
  *
  * [[ScarletConf.sqlRel]] is off by default. When it is off this returns the original result. When
- * it is on, the rebuilt plan reads back as the same [[Rel]]. Execution is still [[ColumnLower]]
- * and [[com.ewoodbury.scarlet.execution.ColumnStage]].
+ * it is on, the rebuilt plan reads back as the same [[Rel]]. [[ScarletConf.optimize]] simplifies
+ * that [[Rel]] first. Execution is still [[ColumnLower]] and
+ * [[com.ewoodbury.scarlet.execution.ColumnStage]].
  */
 private[sql] object SqlBind:
 
@@ -20,11 +21,12 @@ private[sql] object SqlBind:
         case SqlResult.Value(value, plan) => SqlResult.Value(value, rebuild(plan))
 
   private def rebuild(plan: Plan[WideRow]): Plan[WideRow] =
-    val rel = RelOf
+    val bound = RelOf
       .fromWide(plan)
       .getOrElse(
         throw new IllegalArgumentException("sql did not bind to Rel"),
       )
+    val rel = if ScarletConf.get.optimize then Optimize.simplify(bound) else bound
     val rebuilt = PlanOf.fromRel(rel, PlanOf.sources(plan))
     val again = RelOf
       .fromWide(rebuilt)
