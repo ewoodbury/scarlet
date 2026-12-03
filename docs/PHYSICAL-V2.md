@@ -115,8 +115,9 @@ hash-exchanges both sides through the same shuffle and joins each bucket with
 the existing `WideJoin` kernels; a broadcast join materializes the build side
 and gathers to one partition. A sort range-partitions through the same shuffle,
 sorts each range with the existing WideRun sort kernels, and merges to one
-partition. The user-visible sort partition count stays one. Later PRs keep
-`spillEnabled` false. The flag stays off until a flagged run is within about 1.2× of `WideRun`
+partition. The user-visible sort partition count stays one. Group, sort, and live
+staged batches share one `MemoryAccount` on the query. `spillEnabled` stays
+false. The flag stays off until a flagged run is within about 1.2× of `WideRun`
 and the default is flipped. `PhysicalOp.Columns` is not an execution path:
 `ColumnStage` and `WideRun` decline it explicitly.
 

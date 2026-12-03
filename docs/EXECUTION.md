@@ -112,6 +112,11 @@ with the original schema after `WideRun` decodes the batches. The `Wide*Rows`
 helpers live under test sources only; they are test-only oracles and are not
 reachable from `DefaultExecutionService`.
 
+Group, sort, and live staged column batches reserve on the query's one
+`MemoryAccount`. Spill is still off unless `spillEnabled` is set; the default
+stays false. A later operator on the same query sees the live working set when
+deciding whether an estimate is over `spillBudgetBytes`.
+
 ## Spill on WideRun
 
 Shared spill, null-key, and refusal policy is in `docs/SPILL-AND-NULLS.md`. When
