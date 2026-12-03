@@ -18,4 +18,4 @@ object Sql:
 
   def run(statement: String, tables: Map[String, DistCollection[WideRow]]): SqlResult =
     require(statement.nonEmpty, "sql must not be empty")
-    SqlConvert.run(statement, tables)
+    SqlBind(SqlConvert.run(statement, tables))
