@@ -17,7 +17,7 @@ import com.ewoodbury.scarlet.core.*
  * through the shuffle. A sort uses the [[WideRun]] sort kernels on the staged batches and emits
  * one partition, matching [[WideRun]], without a range shuffle. Rows are decoded only at the
  * action boundary. Order and partition counts match [[WideRun]]. The default planner calls this
- * only when [[com.ewoodbury.scarlet.core.ScarletConf.columnStage]] is on.
+ * only when [[com.ewoodbury.scarlet.core.ScarletConf.columnStage]] is on (the default).
  */
 private[execution] object ColumnStage:
 

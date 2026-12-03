@@ -104,9 +104,11 @@ gathered sort exceeds `spillBudgetBytes`, that work spills through the existing
 
 `executionV2` (or a planner mode on `QueryContext`) stays off until a parity harness
 compares checksums, partition counts, and evidence that the columnar path actually ran.
-The default flips per frontend, not the whole engine. `WideRun` is still the
-default production wide executor for hits and misses. Construction already goes
-through `ColumnLower`. When `ScarletConf.columnStage` is on (default false), a
+The default flips per frontend, not the whole engine. `ColumnStage` is the
+default production wide executor when lowering hits. `WideRun` remains the
+fallback when the stage path declines a tree, the parity oracle, and the path
+when `columnStage` is set to false. Construction already goes
+through `ColumnLower`. When `ScarletConf.columnStage` is on (the default), a
 narrow scan, filter, project, compute, and limit tree, a group, a join, and a
 sort run on `ColumnStage` / `StageExecutor`. A limit applies `WideOrder.limit`
 to the staged batches in memory and gathers to one partition, without a
@@ -120,8 +122,8 @@ through the shuffle. A sort uses the existing WideRun sort kernels
 on the staged batches and emits one partition. The user-visible sort partition
 count stays one. Because the result is already one partition, the sort does
 not range-shuffle and re-merge the same rows. Group, sort, and live staged
-batches share one `MemoryAccount` on the query. `spillEnabled` stays false. The flag stays off until a flagged run is within about 1.2× of `WideRun`
-and the default is flipped. `PhysicalOp.Columns` is not an execution path:
+batches share one `MemoryAccount` on the query. `spillEnabled` stays false.
+Production `WideRun` is not removed. `PhysicalOp.Columns` is not an execution path:
 `ColumnStage` and `WideRun` decline it explicitly.
 
 ## What this target does not do

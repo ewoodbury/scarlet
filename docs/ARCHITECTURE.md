@@ -46,10 +46,11 @@ does not compile SQL itself. `DefaultExecutionService` special-cases `Plan.Wide*
 group, sort, limit, and a filter, compute, or project above one of those: a
 `ColumnarPlanner.tryRun` miss encodes the row child once and finishes on
 `WideRun`; a plan that cannot lower is refused. Construction of those nodes
-goes through `ColumnLower`. When `ScarletConf.columnStage` is on (default
-false), a narrow scan, filter, project, compute, and limit tree, a group, a
+goes through `ColumnLower`. When `ScarletConf.columnStage` is on (the
+default), a narrow scan, filter, project, compute, and limit tree, a group, a
 hash or broadcast join, and a sort run on `ColumnStage` / `StageExecutor`
-instead of `WideRun`. A keyed group and a hash join still emit one partition
+instead of `WideRun`. Setting the flag to false keeps those nodes on
+`WideRun`, which remains the fallback and oracle. A keyed group and a hash join still emit one partition
 per shuffle bucket. The staged hash join uses the same `WideJoin` kernels
 and bucket rule as `WideRun`, in memory, and does not shuffle both sides
 first. A broadcast join, a sort, and a limit gather to one partition. The
@@ -66,7 +67,7 @@ DistCollection action or Sql.run
   -> DefaultExecutionService
        executePartitions:
          bare Plan.Source: return its partitions
-         Plan.Wide* join/group/sort/limit/filter/compute/project: ColumnLower then ColumnarPlanner.tryRun; ColumnStage when columnStage is on and the tree is narrow, else WideRun
+         Plan.Wide* join/group/sort/limit/filter/compute/project: ColumnLower then ColumnarPlanner.tryRun; ColumnStage when columnStage is on (the default), else WideRun
          ColumnarPlanner.tryRun: lower and interpret an eligible plan
          otherwise DAGScheduler.executePartitions
        take:

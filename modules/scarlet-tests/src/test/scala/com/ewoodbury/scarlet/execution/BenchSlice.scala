@@ -25,9 +25,11 @@ import com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler
  * the timer-noise path. The pinned checksums stay. A mismatch fails. This bench does not replace a
  * checksum.
  *
- * `runMain` with `--column-stage` sets `ScarletConf.columnStage` for the run and prints the same
- * medians under `BENCH path=columnStage`. That path does not fail on time; checksum mismatches
- * still fail. The default path still enforces `bench-slice-budget.txt` when the file is present.
+ * The default `runMain` uses `ScarletConf.columnStage` (on by default) and prints medians under
+ * `BENCH path=columnStage`. That path enforces `bench-slice-budget.txt` when the file is present.
+ * `runMain` with `--wide-run` or `--column-stage=false` sets the flag off, prints the same medians
+ * under `BENCH path=wideRun`, and does not fail on time; checksum mismatches still fail.
+ * `--column-stage` or `--column-stage=true` forces the stage path on.
  *
  * `runMain` executes in the sbt JVM. `Test / fork` is left false, so absolute times carry sbt and
  * JIT noise.
@@ -52,7 +54,12 @@ object BenchSlice:
   private val offerRows: Int = 7
 
   def main(args: Array[String]): Unit =
-    if runBody(columnStage = args.contains("--column-stage")) then sys.exit(1)
+    if runBody(columnStage = columnStageFromArgs(args)) then sys.exit(1)
+
+  private def columnStageFromArgs(args: Array[String]): Boolean =
+    if args.contains("--wide-run") || args.contains("--column-stage=false") then false
+    else if args.contains("--column-stage") || args.contains("--column-stage=true") then true
+    else ScarletConf().columnStage
 
   private final case class SliceCase(name: String, rows: Int, expected: Long, action: () => Long)
 
@@ -72,7 +79,7 @@ object BenchSlice:
         ),
       )
       ScarletRuntime.set(savedRuntime.copy(scheduler = scheduler))
-      val problems = run(enforceBudget = !columnStage)
+      val problems = run(enforceBudget = columnStage)
       if problems.nonEmpty then
         System.err.println(s"bench slice failed: ${problems.mkString("; ")}")
         true
@@ -88,7 +95,7 @@ object BenchSlice:
       case Left(message) => List(message)
       case Right(budget) =>
         val items = cases()
-        val path = if ScarletConf.get.columnStage then "columnStage" else "default"
+        val path = if ScarletConf.get.columnStage then "columnStage" else "wideRun"
         val applied = if enforceBudget then budget else None
         val mode =
           if applied.isDefined then "enforced"
