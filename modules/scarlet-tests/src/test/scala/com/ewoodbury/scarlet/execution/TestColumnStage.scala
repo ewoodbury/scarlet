@@ -247,7 +247,7 @@ class TestColumnStage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     }
   }
 
-  "a keyed group" should "match WideRun partitions after a ShuffleService exchange" in {
+  "a keyed group" should "match WideRun partitions after an in-memory hash" in {
     withShuffleWidth(4) {
       val planned = keyed.groupColumns(0, 1)
       val (staged, direct) = both(planned)

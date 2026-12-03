@@ -51,7 +51,9 @@ default), a narrow scan, filter, project, compute, and limit tree, a group, a
 hash or broadcast join, and a sort run on `ColumnStage` / `StageExecutor`
 instead of `WideRun`. Setting the flag to false keeps those nodes on
 `WideRun`, which remains the fallback and oracle. A keyed group and a hash join still emit one partition
-per shuffle bucket. The staged hash join uses the same `WideJoin` kernels
+per shuffle bucket. The staged keyed group uses the same `HashExchange`
+bucket rule as `WideRun`, in memory, and does not hash-exchange through the
+shuffle first. The staged hash join uses the same `WideJoin` kernels
 and bucket rule as `WideRun`, in memory, and does not shuffle both sides
 first. A broadcast join, a sort, and a limit gather to one partition. The
 staged broadcast join and the staged limit run in memory and do not
