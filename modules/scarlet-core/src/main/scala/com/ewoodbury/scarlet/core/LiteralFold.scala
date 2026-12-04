@@ -92,6 +92,14 @@ private[core] object LiteralFold:
         foldedReplace(input, from, to, cols)
       case ColumnExpr.Translate(input, from, to) =>
         foldedTranslate(input, from, to, cols)
+      case ColumnExpr.Ascii(input) =>
+        cols.lift(input).flatten.flatMap(scalar).collect { case ColumnLiteral.Utf8(value) =>
+          ColumnLiteral.Int32(TextRule.ascii(value))
+        }
+      case ColumnExpr.Chr(input) =>
+        cols.lift(input).flatten.flatMap(scalar).collect { case ColumnLiteral.Int32(code) =>
+          ColumnLiteral.Utf8(TextRule.chr(code))
+        }
       case ColumnExpr.Repeat(input, count) =>
         foldedRepeat(input, count, cols)
       case ColumnExpr.Reverse(input) =>
