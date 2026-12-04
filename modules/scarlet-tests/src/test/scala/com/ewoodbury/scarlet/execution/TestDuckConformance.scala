@@ -238,6 +238,18 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
     agree(sql, calendar, dates = Set("d"))
   }
 
+  "extract hour and second" should "match DuckDB on a date and a timestamp literal" in {
+    val sql =
+      """select k,
+        |  extract(hour from d) as hour,
+        |  extract(second from d) as sec,
+        |  extract(hour from cast('2020-12-31 23:15:45' as timestamp)) as ts_hour,
+        |  extract(second from cast('2020-12-31 23:15:45' as timestamp)) as ts_sec
+        |from calendar
+        |order by k""".stripMargin
+    agree(sql, calendar, dates = Set("d"))
+  }
+
   "upper, lower, and trim" should "match DuckDB on mixed case, spaces, and a null" in {
     val sql =
       """select k,

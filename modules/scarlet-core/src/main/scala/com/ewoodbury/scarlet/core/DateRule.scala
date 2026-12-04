@@ -65,6 +65,22 @@ object DateRule:
     civilFromDays(floorDiv(epoch, SecondsPerDay)) match
       case (_, _, dateDay) => dateDay
 
+  /** Hour of a day count. A date is midnight, so the hour is 0. */
+  def hourOfDay(_day: Int): Int = 0
+
+  /** Second of a day count. A date is midnight, so the second is 0. */
+  def secondOfDay(_day: Int): Int = 0
+
+  /** Clock hour of an epoch second, from 0 to 23. A negative epoch floors to the previous day. */
+  def hourOfEpoch(epoch: Long): Int =
+    (floorMod(epoch, SecondsPerDay) / 3600L).toInt
+
+  /**
+   * Clock second of an epoch second, from 0 to 59. A negative epoch floors to the previous second.
+   */
+  def secondOfEpoch(epoch: Long): Int =
+    floorMod(epoch, 60L).toInt
+
   /** `day` minus `count` days. A negative count adds days. */
   def minusDays(day: Int, count: Int): Int =
     day - count
@@ -184,3 +200,7 @@ object DateRule:
   private def floorDiv(value: Long, divisor: Long): Long =
     val quotient = value / divisor
     if value % divisor < 0L then quotient - 1L else quotient
+
+  private def floorMod(value: Long, divisor: Long): Long =
+    val remainder = value % divisor
+    if remainder < 0L then remainder + divisor else remainder
