@@ -65,7 +65,10 @@ private[sql] object SqlSubquery:
   private def body(select: ParenthesedSelect): PlainSelect =
     val plain = select.getPlainSelect
     if plain == null then SqlConvert.unsupported(select)
-    if plain.getDistinct != null then SqlConvert.unsupported(plain.getDistinct)
+    val distinct = plain.getDistinct
+    if distinct != null then
+      val on = distinct.getOnSelectItems
+      if on != null && !on.isEmpty then SqlConvert.unsupported(distinct)
     val joins = plain.getJoins
     if joins != null && !joins.isEmpty then SqlConvert.unsupported(joins.get(0))
     val ordering = plain.getOrderByElements
