@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.{ColumnBatch, WideJoin}
+import com.ewoodbury.scarlet.columnar.WideJoin
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -33,14 +33,16 @@ private[execution] object ColumnJoin:
       outer: Boolean,
       query: QueryContext,
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
-    val leftFields = schemaOf(left, "left")
-    val rightFields = schemaOf(right, "right")
+    val leftFields = ColumnSlices.fields(left, "wide join left has no schema")
+    val rightFields = ColumnSlices.fields(right, "wide join right has no schema")
+    val leftBatches = ColumnSlices.batches(left)
+    val rightBatches = ColumnSlices.batches(right)
     val width = math.max(query.conf.defaultShufflePartitions, 1)
     val (outFields, out) =
       if outer then
         WideJoin.hashLeft(
-          batchesOf(left),
-          batchesOf(right),
+          leftBatches,
+          rightBatches,
           leftFields,
           rightFields,
           leftKey,
@@ -51,8 +53,8 @@ private[execution] object ColumnJoin:
         )
       else
         WideJoin.hash(
-          batchesOf(left),
-          batchesOf(right),
+          leftBatches,
+          rightBatches,
           leftFields,
           rightFields,
           leftKey,
@@ -61,7 +63,7 @@ private[execution] object ColumnJoin:
           query.conf,
           buckets(query),
         )
-    out.map(batch => Partition(Seq(WideColumnExchange.ColumnSlice(outFields, batch))))
+    out.map(batch => ColumnSlices.slice(outFields, batch))
 
   private def broadcastJoin(
       left: Seq[Partition[_]],
@@ -70,13 +72,15 @@ private[execution] object ColumnJoin:
       rightKey: Int,
       outer: Boolean,
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
-    val leftFields = schemaOf(left, "left")
-    val rightFields = schemaOf(right, "right")
+    val leftFields = ColumnSlices.fields(left, "wide join left has no schema")
+    val rightFields = ColumnSlices.fields(right, "wide join right has no schema")
+    val leftBatches = ColumnSlices.batches(left)
+    val rightBatches = ColumnSlices.batches(right)
     val (outFields, batch) =
       if outer then
         WideJoin.broadcastLeft(
-          batchesOf(left),
-          batchesOf(right),
+          leftBatches,
+          rightBatches,
           leftFields,
           rightFields,
           leftKey,
@@ -84,27 +88,17 @@ private[execution] object ColumnJoin:
         )
       else
         WideJoin.broadcast(
-          batchesOf(left),
-          batchesOf(right),
+          leftBatches,
+          rightBatches,
           leftFields,
           rightFields,
           leftKey,
           rightKey,
         )
-    Seq(Partition(Seq(WideColumnExchange.ColumnSlice(outFields, batch))))
+    ColumnSlices.one(outFields, batch)
 
   private def buckets(query: QueryContext): WideJoin.BucketEval =
     (ids, worker) =>
       query.mapMorsels(ids, math.max(query.conf.threadPoolSize, 1)) { (_, id) =>
         worker(id)
       }
-
-  private def schemaOf(parts: Seq[Partition[_]], side: String): Vector[ColumnField] =
-    parts.iterator
-      .flatMap(WideColumnExchange.slicesOf)
-      .map(_.fields)
-      .find(_.nonEmpty)
-      .getOrElse(throw new IllegalStateException(s"wide join $side has no schema"))
-
-  private def batchesOf(parts: Seq[Partition[_]]): Seq[ColumnBatch] =
-    parts.iterator.flatMap(WideColumnExchange.slicesOf).map(_.batch).toVector

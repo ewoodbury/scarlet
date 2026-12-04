@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.{ColumnBatch, WideBatch, WideOrder}
+import com.ewoodbury.scarlet.columnar.WideOrder
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -19,9 +19,8 @@ private[execution] object ColumnSort:
       keys: Vector[SortKey],
       query: QueryContext,
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
-    val fields = schemaOf(parts)
-    val batches = batchesOf(parts)
-    val input = if batches.isEmpty then Seq(emptyBatch(fields)) else batches
+    val fields = ColumnSlices.fields(parts, "wide sort child has no schema")
+    val input = ColumnSlices.batchesOrEmpty(parts, fields)
     val tables = input.map(batch => (fields, batch))
     val batch = WideRunSpill.sort(
       tables,
@@ -31,17 +30,4 @@ private[execution] object ColumnSort:
     ) {
       WideOrder.sort(input, keys)
     }
-    Seq(Partition(Seq(WideColumnExchange.ColumnSlice(fields, batch))))
-
-  private def schemaOf(parts: Seq[Partition[_]]): Vector[ColumnField] =
-    parts.iterator
-      .flatMap(WideColumnExchange.slicesOf)
-      .map(_.fields)
-      .find(_.nonEmpty)
-      .getOrElse(throw new IllegalStateException("wide sort child has no schema"))
-
-  private def batchesOf(parts: Seq[Partition[_]]): Seq[ColumnBatch] =
-    parts.iterator.flatMap(WideColumnExchange.slicesOf).map(_.batch).toVector
-
-  private def emptyBatch(fields: Vector[ColumnField]): ColumnBatch =
-    WideBatch.encode(WidePack.toColumns(Vector.empty, fields))
+    ColumnSlices.one(fields, batch)

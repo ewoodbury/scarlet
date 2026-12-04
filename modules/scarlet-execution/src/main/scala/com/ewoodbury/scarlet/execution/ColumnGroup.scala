@@ -1,12 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.{
-  ColumnBatch,
-  HashExchange,
-  WideBatch,
-  WideGroup,
-  WideGroupList,
-}
+import com.ewoodbury.scarlet.columnar.{ColumnBatch, HashExchange, WideGroup, WideGroupList}
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -73,7 +67,7 @@ private[execution] object ColumnGroup:
         if batches.exists(_.length > 0) then
           val split = splitByKey(batches, fields, ordinal, width, par)
           query.mapMorsels((0 until width).toVector, par) { (_, index) =>
-            val bucket = split.lift(index).getOrElse(emptyBatch(fields))
+            val bucket = split.lift(index).getOrElse(ColumnSlices.empty(fields))
             val (outFields, batch) = fold(Seq(bucket), fields)
             Partition(Seq(WideColumnExchange.ColumnSlice(outFields, batch)))
           }
@@ -100,6 +94,3 @@ private[execution] object ColumnGroup:
       case ColumnKind.Decimal(_, _) => HashExchange.partitionAllDecimal(batches, key, width, par)
       case other =>
         throw new IllegalStateException(s"wide group key $other cannot be hash-partitioned")
-
-  private def emptyBatch(fields: Vector[ColumnField]): ColumnBatch =
-    WideBatch.encode(WidePack.toColumns(Vector.empty, fields))
