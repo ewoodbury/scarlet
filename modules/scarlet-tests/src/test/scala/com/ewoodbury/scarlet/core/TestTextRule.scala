@@ -159,3 +159,16 @@ class TestTextRule extends AnyFlatSpec with Matchers:
     TextRule.concatWs("::", Seq("a", "", "b")) shouldBe "a::::b"
     TextRule.concatWs("", Seq("x", "z")) shouldBe "xz"
   }
+
+  "translate" should "map code points, keep the first from mapping, and treat an empty from as identity" in {
+    TextRule.translate("hello", "el", "XY") shouldBe "hXYYo"
+    TextRule.translate("hello", "el", "X") shouldBe "hXo"
+    TextRule.translate("hello", "el", "XYZ") shouldBe "hXYYo"
+    TextRule.translate("hello", "", "X") shouldBe "hello"
+    TextRule.translate("straße", "ß", "ss") shouldBe "strase"
+    TextRule.translate("e\u0301x", "\u0301", "!") shouldBe "e!x"
+    TextRule.translate("aaa", "aa", "XY") shouldBe "XXX"
+    TextRule.translate("hello", "ll", "XY") shouldBe "heXXo"
+    TextRule.translate("\uD83D\uDE00x", "\uD83D\uDE00", "Y") shouldBe "Yx"
+    TextRule.translate("aaa", "a", "") shouldBe ""
+  }

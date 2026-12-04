@@ -22,23 +22,26 @@ package com.ewoodbury.scarlet.core
  * and a null side is null. `position` is the 1-based UTF-16 start of a needle in a string, or 0 if
  * it is missing; an empty needle is 1, and a null side is null. `replace` substitutes each
  * non-overlapping left-to-right occurrence of a search string; an empty search leaves the string,
- * and a null side is null. `repeat` concatenates a positive number of copies of a string; a
- * non-positive count is empty, a result longer than Int.MaxValue units names the count, and a null
- * string or a null count is null. `reverse` is by Unicode grapheme cluster, so a combining mark
- * stays with its base, and a null string is null. `lpad` and `rpad` use a Unicode code-point
- * width; a non-positive width is empty, a longer string is truncated to that many leading code
- * points, an empty pad is an error only when padding is needed, and a null side is null. The one
- * host replace keeps the captured host, and any other pattern stays out. `minute` and a truncation
- * to a minute read an int64 epoch in seconds. `year` of an int32 day uses [[DateRule.yearOfDay]],
- * and `year` of an int64 epoch uses [[DateRule.yearOfEpoch]]. `month`, `day`, `hour`, `second`,
- * `dow`, `doy`, `quarter`, and `week` use the matching [[DateRule]] readers on the same kinds.
- * `hour` and `second` of a day count are 0. `dow` is Sunday=0 through Saturday=6. `isodow` is
- * Monday=1 through Sunday=7. `week` is the ISO 8601 week. `isoyear` is the ISO 8601 year of that
- * week. A date literal compared with an int is the day count, and compared with a long is midnight
- * seconds. A searched case has one condition and two arms of one kind: a null condition yields
- * null, and a null chosen arm yields null. The unchosen arm is not read. An int arm is not widened
- * to long. A string compare uses [[CompareOp.text]]. `IS NULL` is a bool that is never null: true
- * when the input is null, false when it is present.
+ * and a null side is null. `translate` maps one Unicode code point at a time; a repeated from
+ * character keeps the first mapping, a shorter to list deletes, a longer to list ignores the
+ * extra, an empty from leaves the string, and a null side is null. `repeat` concatenates a
+ * positive number of copies of a string; a non-positive count is empty, a result longer than
+ * Int.MaxValue units names the count, and a null string or a null count is null. `reverse` is by
+ * Unicode grapheme cluster, so a combining mark stays with its base, and a null string is null.
+ * `lpad` and `rpad` use a Unicode code-point width; a non-positive width is empty, a longer string
+ * is truncated to that many leading code points, an empty pad is an error only when padding is
+ * needed, and a null side is null. The one host replace keeps the captured host, and any other
+ * pattern stays out. `minute` and a truncation to a minute read an int64 epoch in seconds. `year`
+ * of an int32 day uses [[DateRule.yearOfDay]], and `year` of an int64 epoch uses
+ * [[DateRule.yearOfEpoch]]. `month`, `day`, `hour`, `second`, `dow`, `doy`, `quarter`, and `week`
+ * use the matching [[DateRule]] readers on the same kinds. `hour` and `second` of a day count are
+ * 0. `dow` is Sunday=0 through Saturday=6. `isodow` is Monday=1 through Sunday=7. `week` is the
+ * ISO 8601 week. `isoyear` is the ISO 8601 year of that week. A date literal compared with an int
+ * is the day count, and compared with a long is midnight seconds. A searched case has one
+ * condition and two arms of one kind: a null condition yields null, and a null chosen arm yields
+ * null. The unchosen arm is not read. An int arm is not widened to long. A string compare uses
+ * [[CompareOp.text]]. `IS NULL` is a bool that is never null: true when the input is null, false
+ * when it is present.
  */
 enum ColumnExpr:
   case Add(left: Int, right: Int)
@@ -65,6 +68,7 @@ enum ColumnExpr:
   case EndsWith(input: Int, suffix: Int)
   case Position(input: Int, needle: Int)
   case Replace(input: Int, from: Int, to: Int)
+  case Translate(input: Int, from: Int, to: Int)
   case Repeat(input: Int, count: Int)
   case Reverse(input: Int)
   case Lpad(input: Int, width: Int, pad: Int)
@@ -126,6 +130,7 @@ object ColumnExpr:
     case ColumnExpr.EndsWith(input, suffix) => affixKind(fields, input, suffix)
     case ColumnExpr.Position(input, needle) => positionKind(fields, input, needle)
     case ColumnExpr.Replace(input, from, to) => replaceKind(fields, input, from, to)
+    case ColumnExpr.Translate(input, from, to) => replaceKind(fields, input, from, to)
     case ColumnExpr.Repeat(input, count) => endKind(fields, input, count)
     case ColumnExpr.Reverse(input) => textKind(fields, input)
     case ColumnExpr.Lpad(input, width, pad) => padKind(fields, input, width, pad)
