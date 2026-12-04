@@ -17,3 +17,5 @@ object ColumnOf:
       ColumnOp.Aggregate(fromRel(input), keys, measures)
     case Rel.Sort(input, keys) => ColumnOp.Sort(fromRel(input), keys)
     case Rel.Limit(input, count, skip) => ColumnOp.Limit(fromRel(input), count, skip)
+    case Rel.Union(_, _) =>
+      throw new IllegalArgumentException("union is not a ColumnOp")

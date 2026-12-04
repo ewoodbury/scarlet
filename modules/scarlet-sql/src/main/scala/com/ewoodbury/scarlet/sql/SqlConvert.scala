@@ -46,15 +46,18 @@ import com.ewoodbury.scarlet.core.*
  * interval subtracts. A searched case is one WHEN, a THEN, and an ELSE, and the two arms are one
  * kind. IN is a filter of literals of one kind, or one subquery key. Inside OR, each IN literal is
  * its own equality. HAVING filters the group output. Order is one or two output columns, before
- * the project, then a limit and an offset. A selected date_trunc orders by that column. Anything
- * else names its node. Joins live in SqlFrom, filters in SqlPred, groups in SqlGroup, a group
- * alias in SqlGroupAlias, and the tail in SqlFinish.
+ * the project, then a limit and an offset. A selected date_trunc orders by that column. UNION ALL
+ * of compatible row selects concatenates the arms and uses the first arm's names. UNION distinct,
+ * INTERSECT, and EXCEPT name the node. Anything else names its node. Joins live in SqlFrom,
+ * filters in SqlPred, groups in SqlGroup, a group alias in SqlGroupAlias, and the tail in
+ * SqlFinish.
  */
 private object SqlConvert:
 
   def run(statement: String, tables: Map[String, DistCollection[WideRow]]): SqlResult =
     SqlSubstring.parse(statement) match
       case plain: PlainSelect => convert(plain, tables)
+      case set: SetOperationList => SqlUnion(set, tables)
       case other => unsupported(other)
 
   private[sql] def convert(

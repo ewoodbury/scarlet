@@ -39,6 +39,12 @@ private[scarlet] object WideFields:
       known(source).flatMap(fields => GroupShape.output(fields, keys, measures))
     case Plan.WideSortOp(source, _) => known(source)
     case Plan.WideLimitOp(source, _, _) => known(source)
+    case Plan.UnionOp(left, right) =>
+      (known(left), known(right)) match
+        case (Some(leftFields), Some(rightFields)) if Schema.same(leftFields, rightFields) =>
+          Some(leftFields)
+        case _ =>
+          None
     case Plan.RelOp(Rel.Scan(schema)) => Some(schema.fields)
     case _ =>
       None

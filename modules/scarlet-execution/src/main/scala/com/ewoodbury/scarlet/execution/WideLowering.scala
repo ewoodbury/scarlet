@@ -234,6 +234,13 @@ private[execution] object WideLowering:
       fieldsOf(child).flatMap(fields => GroupShape.output(fields, keys, measures))
     case PhysicalOp.WideSort(child, _, _, _, _) => fieldsOf(child)
     case PhysicalOp.WideLimit(child, _, _) => fieldsOf(child)
+    case PhysicalOp.Union(left, right) =>
+      (fieldsOf(left), fieldsOf(right)) match
+        case (Some(leftFields), Some(rightFields))
+            if com.ewoodbury.scarlet.core.Schema.same(leftFields, rightFields) =>
+          Some(leftFields)
+        case _ =>
+          None
     case _ =>
       None
 

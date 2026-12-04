@@ -26,6 +26,10 @@ object RelOf:
       fromWide(source).map(input => Rel.Sort(input, keys))
     case Plan.WideLimitOp(source, count, skip) =>
       fromWide(source).map(input => Rel.Limit(input, count, skip))
+    case Plan.UnionOp(left, right) =>
+      (fromWide(left), fromWide(right)) match
+        case (Some(leftRel), Some(rightRel)) => Some(Rel.Union(leftRel, rightRel))
+        case _ => None
     case _ => None
 
   private def joined(
