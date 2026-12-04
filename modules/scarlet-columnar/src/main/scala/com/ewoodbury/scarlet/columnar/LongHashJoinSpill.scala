@@ -19,7 +19,7 @@ private[scarlet] object LongHashJoinSpill:
 
   private val core = HashJoinSpillCore(
     ProbeFailed,
-    LongHashJoin.retainedBuildBytes,
+    bucket => LongHashJoin.retainedBuildBytes(bucket.length),
     ColumnBatches.emptyLongJoin,
     (bucket, parentWidth, parts, parallelism) =>
       HashExchange.partitionAllInt64Within(
@@ -34,6 +34,8 @@ private[scarlet] object LongHashJoinSpill:
         HashJoin.JoinSide(build, key = 0, value = 1),
         HashJoin.JoinSide(probe, key = 0, value = 1),
       ),
+    morsel => morsel,
+    "shuffle-hash build piece",
   )
 
   private[scarlet] def exceeds(bucket: ColumnBatch, conf: ScarletConf): Boolean =

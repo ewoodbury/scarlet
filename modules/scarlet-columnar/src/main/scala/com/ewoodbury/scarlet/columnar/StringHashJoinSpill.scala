@@ -1,7 +1,6 @@
 package com.ewoodbury.scarlet.columnar
 
 import java.nio.charset.StandardCharsets
-import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicLong, AtomicReference}
 
 import com.ewoodbury.scarlet.core.ScarletConf
 
@@ -9,8 +8,13 @@ import com.ewoodbury.scarlet.core.ScarletConf
  * Spills one string shuffle-hash build bucket that does not fit in its budget.
  *
  * Trigger: [[retainedBytes]], which includes the dictionary, not only the code arrays. In-memory
- * path: [[StringHashJoin.joinBucket]] via [[StringHashJoin.inner]]. Shared spill, null-key, and
- * refusal policy: `docs/SPILL-AND-NULLS.md`.
+ * path: [[StringHashJoin.joinBucket]] via [[StringHashJoin.inner]]. Split:
+ * [[HashExchange.partitionAllUtf8Within]]. Each spilled morsel passes through
+ * [[ColumnBatches.compactDictionaries]] before it is written, so the read-back piece is charged
+ * for the strings it uses, not the parent dictionary. An empty probe publishes
+ * [[ColumnBatches.emptyStringJoin]] and writes nothing. An empty bucket estimates zero, so a
+ * dictionary is not charged when the row count is zero, and spill off does not read it. Shared
+ * spill, null-key, and refusal policy: `docs/SPILL-AND-NULLS.md`.
  */
 
 private[scarlet] object StringHashJoinSpill:
@@ -18,12 +22,22 @@ private[scarlet] object StringHashJoinSpill:
   /** Thrown when a test asks the second over-budget bucket to fail before it probes. */
   private[scarlet] val ProbeFailed: String = "string hash join spill probe failed"
 
-  private val filesWritten = new AtomicLong
-  private val probeFault = new AtomicBoolean(false)
-  private val lastDirectory = new AtomicReference("")
-  private val overBudgetBuckets = new AtomicInteger
-  private val openTables = new AtomicInteger
-  private val maxOpenTables = new AtomicInteger
+  private val core = HashJoinSpillCore(
+    ProbeFailed,
+    bucketBytes,
+    ColumnBatches.emptyStringJoin,
+    (bucket, parentWidth, parts, parallelism) =>
+      HashExchange.partitionAllUtf8Within(
+        Vector(bucket),
+        keyOrdinal = 0,
+        parentWidth = parentWidth,
+        parts = parts,
+        parallelism = parallelism,
+      ),
+    StringHashJoin.joinBucket,
+    ColumnBatches.compactDictionaries,
+    "string shuffle-hash build piece",
+  )
 
   /**
    * Estimated retained bytes of the open string join build table for `rows` bucket rows,
@@ -72,12 +86,9 @@ private[scarlet] object StringHashJoinSpill:
 
   /**
    * True when spill is on and one build table for this bucket is strictly above the spill budget.
-   * An empty bucket is false: the in-memory join allocates nothing. Spill off returns false before
-   * the dictionary is read.
    */
   private[scarlet] def exceeds(bucket: ColumnBatch, conf: ScarletConf): Boolean =
-    if (!conf.spillEnabled || bucket.length == 0) then false
-    else bucketBytes(bucket) > conf.spillBudgetBytes
+    core.exceeds(bucket, conf)
 
   /**
    * Joins each shuffle bucket. Over-budget buckets are spilled one store at a time. The result has
@@ -89,163 +100,25 @@ private[scarlet] object StringHashJoinSpill:
       parallelism: Int,
       conf: ScarletConf,
   ): Vector[ColumnBatch] =
-    require(
-      buildBuckets.length == probeBuckets.length,
-      s"partition counts ${buildBuckets.length} and ${probeBuckets.length} differ",
-    )
-    require(parallelism > 0, s"parallelism must be positive, got $parallelism")
-    // The armed-failure hook counts over-budget buckets within this call, not across the JVM.
-    overBudgetBuckets.set(0)
-    Vector.tabulate(buildBuckets.length) { index =>
-      val buildBucket = at(buildBuckets, index)
-      val probeBucket = at(probeBuckets, index)
-      if (probeBucket.length == 0) then ColumnBatches.emptyStringJoin
-      else if (exceeds(buildBucket, conf)) then
-        spillBucket(buildBucket, probeBucket, buildBuckets.length, parallelism, conf)
-      else joinOne(buildBucket, probeBucket)
-    }
+    core.finish(buildBuckets, probeBuckets, parallelism, conf)
 
   /** Spill files published since the last [[resetForTest]]. */
-  private[scarlet] def filesWrittenForTest: Long = filesWritten.get
+  private[scarlet] def filesWrittenForTest: Long = core.filesWrittenForTest
 
   /** Directory of the store most recently opened, or empty when none has been. */
-  private[scarlet] def lastDirectoryForTest: String = lastDirectory.get
+  private[scarlet] def lastDirectoryForTest: String = core.lastDirectoryForTest
 
   /**
    * Most build tables open at once since the last [[resetForTest]]. One means each piece was
    * probed and released before the next piece opened a table.
    */
-  private[scarlet] def openTablesForTest: Int = maxOpenTables.get
+  private[scarlet] def openTablesForTest: Int = core.openTablesForTest
 
   /** The next spilled join probes its first over-budget bucket, then throws on the second. */
-  private[scarlet] def armProbeFailure(): Unit =
-    probeFault.set(true)
+  private[scarlet] def armProbeFailure(): Unit = core.armProbeFailure()
 
   /** Clears the file counter, the recorded directory, the table counter, and an armed failure. */
-  private[scarlet] def resetForTest(): Unit =
-    filesWritten.set(0L)
-    probeFault.set(false)
-    lastDirectory.set("")
-    overBudgetBuckets.set(0)
-    openTables.set(0)
-    maxOpenTables.set(0)
-
-  private def spillBucket(
-      buildBucket: ColumnBatch,
-      probeBucket: ColumnBatch,
-      parentWidth: Int,
-      parallelism: Int,
-      conf: ScarletConf,
-  ): ColumnBatch =
-    val rows = buildBucket.length
-    require(rows > 0, "a spilled join bucket needs a non-empty build")
-    val estimated = bucketBytes(buildBucket)
-    val parts = SpillStore.splitCount(rows, estimated, conf)
-    val batchSize = conf.columnarBatchSize
-    require(batchSize > 0, s"batch size must be positive, got $batchSize")
-    val directory = SpillStore.directory(conf)
-    lastDirectory.set(directory.toString)
-    SpillStore.withSpill(directory, conf.spillMaxFiles, conf.spillMaxBytes) { store =>
-      val buildPieces = subPartition(buildBucket, parentWidth, parts, parallelism)
-      val probePieces = subPartition(probeBucket, parentWidth, parts, parallelism)
-      require(
-        buildPieces.length == parts && probePieces.length == parts,
-        s"join spill produced ${buildPieces.length} build pieces and ${probePieces.length} probe pieces",
-      )
-      val files = buildPieces.map(piece => spillPiece(store, piece, batchSize))
-      // The first over-budget bucket returns. The second throws here, after its files exist and
-      // before any of its tables open. The store deletes those files on the way out.
-      failIfArmed()
-      val outputs = Vector.tabulate(parts) { part =>
-        val buildPiece = readBuild(at(files, part), at(buildPieces, part))
-        probePiece(buildPiece, at(probePieces, part), conf.spillBudgetBytes)
-      }
-      ColumnBatches.concat(outputs)
-    }
-
-  private def subPartition(
-      bucket: ColumnBatch,
-      parentWidth: Int,
-      parts: Int,
-      parallelism: Int,
-  ): Vector[ColumnBatch] =
-    HashExchange.partitionAllUtf8Within(
-      Vector(bucket),
-      keyOrdinal = 0,
-      parentWidth = parentWidth,
-      parts = parts,
-      parallelism = parallelism,
-    )
-
-  /**
-   * One file for a non-empty piece. Morsels of a large piece share that file. Each morsel is
-   * rewritten so its dictionary holds only the codes that morsel uses. The read-back piece is then
-   * charged for those strings, not for the parent dictionary.
-   */
-  private def spillPiece(
-      store: SpillStore,
-      piece: ColumnBatch,
-      batchSize: Int,
-  ): Option[SpillFile] =
-    if (piece.length == 0) then None
-    else
-      val morsels =
-        ColumnBatches.slice(piece, batchSize).map(ColumnBatches.compactDictionaries)
-      Some(publish(store, morsels))
-
-  private def publish(store: SpillStore, morsels: Vector[ColumnBatch]): SpillFile =
-    val file = store.write(morsels)
-    val _ = filesWritten.incrementAndGet()
-    file
-
-  private def readBuild(spilled: Option[SpillFile], resident: ColumnBatch): ColumnBatch =
-    spilled match
-      case Some(file) =>
-        val batches = file.read()
-        require(batches.nonEmpty, "a spilled build piece is empty")
-        if (batches.length == 1) then at(batches, 0) else ColumnBatches.concat(batches)
-      case None => resident
-
-  /**
-   * Probes one piece. A build piece still over `budget` throws before
-   * [[StringHashJoin.joinBucket]] allocates, and the message names the piece, the row count, and
-   * the budget. An empty piece allocates nothing.
-   */
-  private def probePiece(
-      buildPiece: ColumnBatch,
-      probePiece: ColumnBatch,
-      budget: Long,
-  ): ColumnBatch =
-    val rows = buildPiece.length
-    if (rows > 0) then
-      val estimate = bucketBytes(buildPiece)
-      if (estimate > budget) then refusePiece(rows, estimate, budget)
-    joinOne(buildPiece, probePiece)
-
-  private def refusePiece(rows: Int, estimate: Long, budget: Long): Nothing =
-    throw new IllegalStateException(
-      s"string shuffle-hash build piece retains about $estimate bytes for $rows rows, " +
-        s"above the budget of $budget bytes",
-    )
-
-  /** One build table. The count rises for the call and falls before the next piece. */
-  private def joinOne(build: ColumnBatch, probe: ColumnBatch): ColumnBatch =
-    val now = openTables.incrementAndGet()
-    val _ = maxOpenTables.updateAndGet(seen => math.max(seen, now))
-    try StringHashJoin.joinBucket(build, probe)
-    finally
-      val _ = openTables.decrementAndGet()
-
-  /** The second over-budget bucket is where an armed failure fires, after the first returned. */
-  private def failIfArmed(): Unit =
-    val seen = overBudgetBuckets.getAndIncrement()
-    if (seen > 0 && probeFault.compareAndSet(true, false)) then
-      throw new IllegalStateException(ProbeFailed)
+  private[scarlet] def resetForTest(): Unit = core.resetForTest()
 
   private def bucketBytes(bucket: ColumnBatch): Long =
     retainedBytes(bucket.length, dictionaryEntries(bucket), dictionaryBytes(bucket))
-
-  private def at[A](values: Vector[A], index: Int): A =
-    values.lift(index).getOrElse {
-      throw new IllegalArgumentException(s"missing partition $index")
-    }
