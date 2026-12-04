@@ -268,10 +268,11 @@ private[scarlet] object WideCompute:
         case ColumnExpr.TruncMinute(input) =>
           Cell.Int64(EpochMinute.truncate(longAt(columns(input), row)))
         case ColumnExpr.Year(input) =>
-          columns(input).field.kind match
-            case ColumnKind.Int32 => Cell.Int32(DateRule.yearOfDay(intAt(columns(input), row)))
-            case ColumnKind.Int64 => Cell.Int32(DateRule.yearOfEpoch(longAt(columns(input), row)))
-            case other => throw new IllegalArgumentException(s"year of $other is not supported")
+          datePart(columns, input, row, DateRule.yearOfDay, DateRule.yearOfEpoch, "year")
+        case ColumnExpr.Month(input) =>
+          datePart(columns, input, row, DateRule.monthOfDay, DateRule.monthOfEpoch, "month")
+        case ColumnExpr.Day(input) =>
+          datePart(columns, input, row, DateRule.dayOfMonth, DateRule.dayOfEpoch, "day")
         case ColumnExpr.Case(condition, thenArm, elseArm) =>
           columns(condition).cell(row) match
             case Cell.Null => Cell.Null
@@ -282,6 +283,19 @@ private[scarlet] object WideCompute:
           columns(input).cell(row) match
             case Cell.Null => Cell.Bool(true)
             case _ => Cell.Bool(false)
+
+  private def datePart(
+      columns: Vector[WideColumn],
+      input: Int,
+      row: Int,
+      ofDay: Int => Int,
+      ofEpoch: Long => Int,
+      name: String,
+  ): Cell =
+    columns(input).field.kind match
+      case ColumnKind.Int32 => Cell.Int32(ofDay(intAt(columns(input), row)))
+      case ColumnKind.Int64 => Cell.Int32(ofEpoch(longAt(columns(input), row)))
+      case other => throw new IllegalArgumentException(s"$name of $other is not supported")
 
   private def binary(
       kind: ColumnKind,
@@ -389,6 +403,8 @@ private[scarlet] object WideCompute:
       case ColumnExpr.Minute(input) => on(columns, input, row)
       case ColumnExpr.TruncMinute(input) => on(columns, input, row)
       case ColumnExpr.Year(input) => on(columns, input, row)
+      case ColumnExpr.Month(input) => on(columns, input, row)
+      case ColumnExpr.Day(input) => on(columns, input, row)
       case ColumnExpr.Case(_, _, _) => true
       case ColumnExpr.IsNull(_) => true
 
