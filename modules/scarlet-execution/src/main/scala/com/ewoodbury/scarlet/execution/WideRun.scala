@@ -319,7 +319,7 @@ private[execution] object WideRun:
       if batches.isEmpty then Seq(WideBatch.encode(WidePack.toColumns(Vector.empty, fields)))
       else batches
     val batch = WideWindow.rank(input, partitions, keys, calls)
-    val out = fields ++ calls.map(call => ColumnField(call.name, ColumnKind.Int64))
+    val out = fields ++ calls.map(call => WindowFn.fieldOf(call, fields))
     Table(out, batch)
 
   private def setOp(

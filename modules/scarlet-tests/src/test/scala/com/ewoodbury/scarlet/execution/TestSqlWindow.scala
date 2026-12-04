@@ -9,9 +9,9 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
- * SQL ranking windows lower onto ColumnStage. Results match optimize off, the row path, and a
- * small DuckDB oracle. Frame clauses, named windows, and other window functions still name the
- * node.
+ * SQL ranking and running-aggregate windows lower onto ColumnStage. Results match optimize off,
+ * the row path, and a small DuckDB oracle. Frame clauses, named windows, and other window
+ * functions still name the node.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.IsInstanceOf"))
 class TestSqlWindow extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
@@ -190,9 +190,80 @@ class TestSqlWindow extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     thrown.getMessage should include("AnalyticExpression")
   }
 
-  "sum over a window" should "name the node" in {
+  "a running sum" should "include peers with the same order key" in {
+    val sql =
+      "select k, sum(q) over (order by k) as total from sales order by k"
+    val expected = List(
+      Vector(Cell.Int32(1), Cell.Int64(11)),
+      Vector(Cell.Int32(1), Cell.Int64(11)),
+      Vector(Cell.Int32(2), Cell.Int64(20)),
+      Vector(Cell.Int32(2), Cell.Int64(20)),
+      Vector(Cell.Int32(3), Cell.Int64(27)),
+    )
+    val (columnar, shape) = rows(sql, sales, optimize = true)
+    val (plain, _) = rows(sql, sales, optimize = false)
+    val (rowPath, _) = rows(sql, sales, optimize = true, columnar = false)
+    columnar shouldBe expected
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, sales, Set.empty)) shouldBe true
+    shape should include("WideWindow")
+  }
+
+  "a partition sum" should "repeat the group total on every row" in {
+    val sql =
+      "select grp, k, sum(k) over (partition by grp) as total from grouped order by grp, k"
+    val expected = List(
+      Vector(Cell.Utf8("a"), Cell.Int32(1), Cell.Int64(6)),
+      Vector(Cell.Utf8("a"), Cell.Int32(2), Cell.Int64(6)),
+      Vector(Cell.Utf8("a"), Cell.Int32(3), Cell.Int64(6)),
+      Vector(Cell.Utf8("b"), Cell.Int32(1), Cell.Int64(3)),
+      Vector(Cell.Utf8("b"), Cell.Int32(2), Cell.Int64(3)),
+    )
+    val (columnar, shape) = rows(sql, grouped, optimize = true)
+    val (plain, _) = rows(sql, grouped, optimize = false)
+    val (rowPath, _) = rows(sql, grouped, optimize = true, columnar = false)
+    columnar shouldBe expected
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, grouped, Set.empty)) shouldBe true
+    shape should include("WideWindow")
+  }
+
+  "a running count and avg" should "skip nulls in the measure and keep peer ties" in {
+    val sql =
+      """select k,
+        |  count(*) over (order by k) as n,
+        |  count(q) over (order by k) as present,
+        |  avg(q) over (order by k) as mean
+        |from nullable_measures
+        |order by k""".stripMargin
+    val (columnar, shape) = rows(sql, nullableMeasures, optimize = true)
+    val (plain, _) = rows(sql, nullableMeasures, optimize = false)
+    val (rowPath, _) = rows(sql, nullableMeasures, optimize = true, columnar = false)
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, nullableMeasures, Set.empty)) shouldBe true
+    shape should include("WideWindow")
+  }
+
+  "a decimal running sum and avg" should "keep the source scale on the sum" in {
+    val sql =
+      """select k, sum(price) over (order by k) as total, avg(price) over (order by k) as mean
+        |from prices
+        |order by k""".stripMargin
+    val (columnar, shape) = rows(sql, prices, optimize = true)
+    val (plain, _) = rows(sql, prices, optimize = false)
+    val (rowPath, _) = rows(sql, prices, optimize = true, columnar = false)
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, prices, Set.empty)) shouldBe true
+    shape should include("WideWindow")
+  }
+
+  "lag over a window" should "name the node" in {
     val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run("select k, sum(q) over (order by k) as total from sales", sales)
+      val _ = Sql.run("select k, lag(q) over (order by k) as prev from sales", sales)
     }
     thrown.getMessage should include("AnalyticExpression")
   }
@@ -227,6 +298,8 @@ class TestSqlWindow extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   private def numeric(cell: Cell): Option[java.math.BigDecimal] = cell match
     case Cell.Int32(value) => Some(java.math.BigDecimal.valueOf(value.toLong))
     case Cell.Int64(value) => Some(java.math.BigDecimal.valueOf(value))
+    case Cell.Float64(value) => Some(java.math.BigDecimal.valueOf(value))
+    case Cell.Float32(value) => Some(java.math.BigDecimal.valueOf(value.toDouble))
     case Cell.Decimal(_, scale, unscaled) => Some(java.math.BigDecimal.valueOf(unscaled, scale))
     case _ => None
 
@@ -272,5 +345,27 @@ class TestSqlWindow extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       "split_ids" -> DistCollection.ofColumns(
         Vector(WideInput.ints("k", Array(4, 1, 3, 2))),
         2,
+      ),
+    )
+
+  private def nullableMeasures: Map[String, DistCollection[WideRow]] =
+    Map(
+      "nullable_measures" -> DistCollection.ofColumns(
+        Vector(
+          WideInput.ints("k", Array(1, 1, 2, 3)),
+          WideInput.nullableInts("q", Array(10, 0, 4, 0), Array(true, false, true, false)),
+        ),
+        1,
+      ),
+    )
+
+  private def prices: Map[String, DistCollection[WideRow]] =
+    Map(
+      "prices" -> DistCollection.ofColumns(
+        Vector(
+          WideInput.ints("k", Array(1, 1, 2)),
+          WideInput.decimals("price", 12, 2, Array(150L, 250L, 200L)),
+        ),
+        1,
       ),
     )
