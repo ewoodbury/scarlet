@@ -6,7 +6,6 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
  * SQL ILIKE and NOT ILIKE on both paths. Both sides are lowered with TextRule, then the existing
@@ -14,7 +13,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
  * names the node.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.IsInstanceOf"))
-class TestSqlIlike extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestSqlIlike extends AnyFlatSpec with Matchers with BeforeAndAfterEach with SqlQueryCheck:
 
   private val original = ScarletConf.get
   private val base = original.copy(
@@ -43,7 +42,7 @@ class TestSqlIlike extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       Vector(Cell.Int32(3), Cell.Null),
       Vector(Cell.Int32(4), Cell.Bool(false)),
     )
-    check(sql, expected)
+    check(sql, expected, tables)
   }
 
   "not ilike" should "be the unlike compare after lowering" in {
@@ -54,7 +53,7 @@ class TestSqlIlike extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       Vector(Cell.Int32(3), Cell.Null),
       Vector(Cell.Int32(4), Cell.Bool(true)),
     )
-    check(sql, expected)
+    check(sql, expected, tables)
   }
 
   "ilike" should "use TextRule lower so ß and İ agree with DuckDB" in {
@@ -77,7 +76,7 @@ class TestSqlIlike extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       ),
       Vector(Cell.Int32(4), Cell.Bool(false), Cell.Bool(true), Cell.Bool(false), Cell.Bool(false)),
     )
-    check(sql, expected)
+    check(sql, expected, tables)
   }
 
   "or of ilike" should "keep either pattern" in {
@@ -85,7 +84,7 @@ class TestSqlIlike extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val expected = List(
       Vector(Cell.Int32(1), Cell.Utf8("AbC")),
     )
-    check(sql, expected)
+    check(sql, expected, tables)
   }
 
   "a folded literal" should "ilike in the select list" in {
@@ -98,48 +97,8 @@ class TestSqlIlike extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   "an int column" should "name the kind" in {
-    refused("select k ilike '1' from words", "ilike of Int32 is not supported")
+    refused("select k ilike '1' from words", "ilike of Int32 is not supported", tables)
   }
-
-  private def check(sql: String, expected: List[Vector[Cell]]): Unit =
-    val (columnar, shape) = rows(sql, tables, optimize = true)
-    val (plain, _) = rows(sql, tables, optimize = false)
-    val (rowPath, _) = rows(sql, tables, optimize = true, columnar = false)
-    columnar shouldBe expected
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, tables, Set.empty)) shouldBe true
-    shape should include("WideCompute")
-
-  private def rows(
-      sql: String,
-      input: Map[String, DistCollection[WideRow]],
-      optimize: Boolean,
-      columnar: Boolean = true,
-  ): (List[Vector[Cell]], String) =
-    ScarletConf.set(base.copy(optimize = optimize, columnarExecution = columnar))
-    Sql.run(sql, input) match
-      case SqlResult.Rows(result) =>
-        val lowered = ColumnarPlanner.lower(result.plan).map(_.shape).getOrElse("none")
-        (result.collect().toList.map(_.cells), lowered)
-      case SqlResult.Value(_, _) => fail("expected rows")
-
-  private def refused(sql: String, node: String): Unit =
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(sql, tables)
-    }
-    thrown.getMessage should include(node)
-
-  private def sameRows(left: List[Vector[Cell]], right: List[Vector[Cell]]): Boolean =
-    left.sizeCompare(right) == 0 && left.zip(right).forall((a, b) => sameRow(a, b))
-
-  private def sameRow(left: Vector[Cell], right: Vector[Cell]): Boolean =
-    left.sizeCompare(right) == 0 && left.zip(right).forall((a, b) => sameCell(a, b))
-
-  private def sameCell(left: Cell, right: Cell): Boolean = (left, right) match
-    case (Cell.Null, Cell.Null) => true
-    case (Cell.Utf8(a), Cell.Utf8(b)) => a == b
-    case _ => left == right
 
   private def tables: Map[String, DistCollection[WideRow]] = words ++ glyphs
 

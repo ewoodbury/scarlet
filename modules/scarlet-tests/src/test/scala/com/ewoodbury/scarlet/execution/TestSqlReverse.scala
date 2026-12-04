@@ -6,7 +6,6 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
  * SQL REVERSE on both paths. Results match optimize off, the row path, and a small DuckDB oracle.
@@ -14,7 +13,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
  * string is null. A non-string argument names the kind.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.IsInstanceOf"))
-class TestSqlReverse extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestSqlReverse extends AnyFlatSpec with Matchers with BeforeAndAfterEach with SqlQueryCheck:
 
   private val original = ScarletConf.get
   private val base = original.copy(
@@ -45,7 +44,7 @@ class TestSqlReverse extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       Vector(Cell.Int32(5), Cell.Utf8("e\u0301")),
       Vector(Cell.Int32(6), Cell.Utf8("ba\u0301")),
     )
-    check(sql, expected)
+    check(sql, expected, flipped)
   }
 
   "a folded literal" should "reverse in the select list" in {
@@ -61,53 +60,9 @@ class TestSqlReverse extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   "a bad argument" should "name the kind or the function" in {
-    refused("select reverse(k) from flipped", "reverse of Int32 is not supported")
-    refused("select reverse(w, w) from flipped", "Function is not supported")
+    refused("select reverse(k) from flipped", "reverse of Int32 is not supported", flipped)
+    refused("select reverse(w, w) from flipped", "Function is not supported", flipped)
   }
-
-  private def check(
-      sql: String,
-      expected: List[Vector[Cell]],
-      input: Map[String, DistCollection[WideRow]] = flipped,
-  ): Unit =
-    val (columnar, shape) = rows(sql, input, optimize = true)
-    val (plain, _) = rows(sql, input, optimize = false)
-    val (rowPath, _) = rows(sql, input, optimize = true, columnar = false)
-    columnar shouldBe expected
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, input, Set.empty)) shouldBe true
-    shape should include("WideCompute")
-
-  private def rows(
-      sql: String,
-      input: Map[String, DistCollection[WideRow]],
-      optimize: Boolean,
-      columnar: Boolean = true,
-  ): (List[Vector[Cell]], String) =
-    ScarletConf.set(base.copy(optimize = optimize, columnarExecution = columnar))
-    Sql.run(sql, input) match
-      case SqlResult.Rows(result) =>
-        val lowered = ColumnarPlanner.lower(result.plan).map(_.shape).getOrElse("none")
-        (result.collect().toList.map(_.cells), lowered)
-      case SqlResult.Value(_, _) => fail("expected rows")
-
-  private def refused(sql: String, node: String): Unit =
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(sql, flipped)
-    }
-    thrown.getMessage should include(node)
-
-  private def sameRows(left: List[Vector[Cell]], right: List[Vector[Cell]]): Boolean =
-    left.sizeCompare(right) == 0 && left.zip(right).forall((a, b) => sameRow(a, b))
-
-  private def sameRow(left: Vector[Cell], right: Vector[Cell]): Boolean =
-    left.sizeCompare(right) == 0 && left.zip(right).forall((a, b) => sameCell(a, b))
-
-  private def sameCell(left: Cell, right: Cell): Boolean = (left, right) match
-    case (Cell.Null, Cell.Null) => true
-    case (Cell.Utf8(a), Cell.Utf8(b)) => a == b
-    case _ => left == right
 
   private def flipped: Map[String, DistCollection[WideRow]] =
     Map(

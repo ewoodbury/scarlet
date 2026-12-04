@@ -6,7 +6,6 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
  * SQL REPEAT on both paths. Results match optimize off, the row path, and a small DuckDB oracle. A
@@ -14,7 +13,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
  * null string or a null count is null. A non-string or a non-integer count names the kind.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.IsInstanceOf"))
-class TestSqlRepeat extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestSqlRepeat extends AnyFlatSpec with Matchers with BeforeAndAfterEach with SqlQueryCheck:
 
   private val original = ScarletConf.get
   private val base = original.copy(
@@ -47,7 +46,7 @@ class TestSqlRepeat extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       Vector(Cell.Int32(7), Cell.Utf8("ßß")),
       Vector(Cell.Int32(8), Cell.Utf8("hello")),
     )
-    check(sql, expected)
+    check(sql, expected, repeats)
   }
 
   "a long count" should "repeat the same way as an int count" in {
@@ -70,58 +69,23 @@ class TestSqlRepeat extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   "a bad argument" should "name the kind, the count, or the function" in {
-    refused("select repeat(k, 2) from repeats", "repeat of Int32 is not supported")
-    refused("select repeat(w, w) from repeats", "repeat count of Utf8 is not supported")
-    refused("select repeat(w) from repeats", "Function is not supported")
-    refused("select repeat('ab', 2147483647) from repeats", "repeat count of 2147483647")
+    refusedAtCollect(
+      "select repeat(k, 2) from repeats",
+      "repeat of Int32 is not supported",
+      repeats,
+    )
+    refusedAtCollect(
+      "select repeat(w, w) from repeats",
+      "repeat count of Utf8 is not supported",
+      repeats,
+    )
+    refusedAtCollect("select repeat(w) from repeats", "Function is not supported", repeats)
+    refusedAtCollect(
+      "select repeat('ab', 2147483647) from repeats",
+      "repeat count of 2147483647",
+      repeats,
+    )
   }
-
-  private def check(
-      sql: String,
-      expected: List[Vector[Cell]],
-      input: Map[String, DistCollection[WideRow]] = repeats,
-  ): Unit =
-    val (columnar, shape) = rows(sql, input, optimize = true)
-    val (plain, _) = rows(sql, input, optimize = false)
-    val (rowPath, _) = rows(sql, input, optimize = true, columnar = false)
-    columnar shouldBe expected
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, input, Set.empty)) shouldBe true
-    shape should include("WideCompute")
-
-  private def rows(
-      sql: String,
-      input: Map[String, DistCollection[WideRow]],
-      optimize: Boolean,
-      columnar: Boolean = true,
-  ): (List[Vector[Cell]], String) =
-    ScarletConf.set(base.copy(optimize = optimize, columnarExecution = columnar))
-    Sql.run(sql, input) match
-      case SqlResult.Rows(result) =>
-        val lowered = ColumnarPlanner.lower(result.plan).map(_.shape).getOrElse("none")
-        (result.collect().toList.map(_.cells), lowered)
-      case SqlResult.Value(_, _) => fail("expected rows")
-
-  private def refused(sql: String, node: String): Unit =
-    val thrown = the[IllegalArgumentException] thrownBy {
-      Sql.run(sql, repeats) match
-        case SqlResult.Rows(result) =>
-          val _ = result.collect()
-        case SqlResult.Value(_, _) => fail("expected rows")
-    }
-    thrown.getMessage should include(node)
-
-  private def sameRows(left: List[Vector[Cell]], right: List[Vector[Cell]]): Boolean =
-    left.sizeCompare(right) == 0 && left.zip(right).forall((a, b) => sameRow(a, b))
-
-  private def sameRow(left: Vector[Cell], right: Vector[Cell]): Boolean =
-    left.sizeCompare(right) == 0 && left.zip(right).forall((a, b) => sameCell(a, b))
-
-  private def sameCell(left: Cell, right: Cell): Boolean = (left, right) match
-    case (Cell.Null, Cell.Null) => true
-    case (Cell.Utf8(a), Cell.Utf8(b)) => a == b
-    case _ => left == right
 
   private def repeats: Map[String, DistCollection[WideRow]] =
     Map(

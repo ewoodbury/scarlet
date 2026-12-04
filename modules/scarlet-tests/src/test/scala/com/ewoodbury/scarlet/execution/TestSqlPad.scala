@@ -6,7 +6,6 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
  * SQL LPAD and RPAD on both paths. Results match optimize off, the row path, and a small DuckDB
@@ -15,7 +14,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
  * padding is needed. A null side is null. A non-string or a non-int width names the kind.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.IsInstanceOf"))
-class TestSqlPad extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestSqlPad extends AnyFlatSpec with Matchers with BeforeAndAfterEach with SqlQueryCheck:
 
   private val original = ScarletConf.get
   private val base = original.copy(
@@ -52,7 +51,7 @@ class TestSqlPad extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       Vector(Cell.Int32(11), Cell.Utf8(".\u0065\u0301"), Cell.Utf8("\u0065\u0301.")),
       Vector(Cell.Int32(12), Cell.Utf8("..\uD83D\uDE00"), Cell.Utf8("\uD83D\uDE00..")),
     )
-    check(sql, expected)
+    check(sql, expected, pads)
   }
 
   "an empty pad" should "leave a string that already meets the width" in {
@@ -75,60 +74,33 @@ class TestSqlPad extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   "a bad argument" should "name the kind, the count, the padding, or the function" in {
-    refused("select lpad(k, n, p) from pads", "lpad of Int32 is not supported")
-    refused("select rpad(w, w, p) from pads", "rpad count of Utf8 is not supported")
-    refused("select lpad(w, n) from pads", "Function is not supported")
-    refused("select lpad(w, c, p) from long_pads", "lpad count of Int64 is not supported")
-    refused("select lpad('hi', 5, '') from pads", "Insufficient padding in LPAD")
-    refused("select rpad('hi', 5, '') from pads", "Insufficient padding in RPAD")
+    refusedAtCollect(
+      "select lpad(k, n, p) from pads",
+      "lpad of Int32 is not supported",
+      pads ++ longPads,
+    )
+    refusedAtCollect(
+      "select rpad(w, w, p) from pads",
+      "rpad count of Utf8 is not supported",
+      pads ++ longPads,
+    )
+    refusedAtCollect("select lpad(w, n) from pads", "Function is not supported", pads ++ longPads)
+    refusedAtCollect(
+      "select lpad(w, c, p) from long_pads",
+      "lpad count of Int64 is not supported",
+      pads ++ longPads,
+    )
+    refusedAtCollect(
+      "select lpad('hi', 5, '') from pads",
+      "Insufficient padding in LPAD",
+      pads ++ longPads,
+    )
+    refusedAtCollect(
+      "select rpad('hi', 5, '') from pads",
+      "Insufficient padding in RPAD",
+      pads ++ longPads,
+    )
   }
-
-  private def check(
-      sql: String,
-      expected: List[Vector[Cell]],
-      input: Map[String, DistCollection[WideRow]] = pads,
-  ): Unit =
-    val (columnar, shape) = rows(sql, input, optimize = true)
-    val (plain, _) = rows(sql, input, optimize = false)
-    val (rowPath, _) = rows(sql, input, optimize = true, columnar = false)
-    columnar shouldBe expected
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, input, Set.empty)) shouldBe true
-    shape should include("WideCompute")
-
-  private def rows(
-      sql: String,
-      input: Map[String, DistCollection[WideRow]],
-      optimize: Boolean,
-      columnar: Boolean = true,
-  ): (List[Vector[Cell]], String) =
-    ScarletConf.set(base.copy(optimize = optimize, columnarExecution = columnar))
-    Sql.run(sql, input) match
-      case SqlResult.Rows(result) =>
-        val lowered = ColumnarPlanner.lower(result.plan).map(_.shape).getOrElse("none")
-        (result.collect().toList.map(_.cells), lowered)
-      case SqlResult.Value(_, _) => fail("expected rows")
-
-  private def refused(sql: String, node: String): Unit =
-    val thrown = the[IllegalArgumentException] thrownBy {
-      Sql.run(sql, pads ++ longPads) match
-        case SqlResult.Rows(result) =>
-          val _ = result.collect()
-        case SqlResult.Value(_, _) => fail("expected rows")
-    }
-    thrown.getMessage should include(node)
-
-  private def sameRows(left: List[Vector[Cell]], right: List[Vector[Cell]]): Boolean =
-    left.sizeCompare(right) == 0 && left.zip(right).forall((a, b) => sameRow(a, b))
-
-  private def sameRow(left: Vector[Cell], right: Vector[Cell]): Boolean =
-    left.sizeCompare(right) == 0 && left.zip(right).forall((a, b) => sameCell(a, b))
-
-  private def sameCell(left: Cell, right: Cell): Boolean = (left, right) match
-    case (Cell.Null, Cell.Null) => true
-    case (Cell.Utf8(a), Cell.Utf8(b)) => a == b
-    case _ => left == right
 
   private def pads: Map[String, DistCollection[WideRow]] =
     Map(

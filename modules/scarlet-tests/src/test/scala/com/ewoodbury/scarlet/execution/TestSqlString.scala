@@ -6,14 +6,13 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
  * SQL UPPER, LOWER, TRIM, LTRIM, and RTRIM on both paths. Results match optimize off, the row
  * path, and a small DuckDB oracle. A non-string argument names the kind.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.IsInstanceOf"))
-class TestSqlString extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestSqlString extends AnyFlatSpec with Matchers with BeforeAndAfterEach with SqlQueryCheck:
 
   private val original = ScarletConf.get
   private val base = original.copy(
@@ -42,7 +41,7 @@ class TestSqlString extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       Vector(Cell.Int32(3), Cell.Null, Cell.Null),
       Vector(Cell.Int32(4), Cell.Utf8("STRA\u1e9eE"), Cell.Utf8("straße")),
     )
-    check(sql, expected)
+    check(sql, expected, tables)
   }
 
   "trim" should "drop spaces from both ends and keep a tab" in {
@@ -58,7 +57,7 @@ class TestSqlString extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       Vector(Cell.Int32(3), Cell.Utf8("hi"), Cell.Utf8("hi\u00a0"), Cell.Utf8("\u00a0hi")),
       Vector(Cell.Int32(4), Cell.Null, Cell.Null, Cell.Null),
     )
-    check(sql, expected)
+    check(sql, expected, tables)
   }
 
   "trim with a character list" should "drop those code points from the named ends" in {
@@ -79,7 +78,7 @@ class TestSqlString extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       ),
       Vector(Cell.Int32(2), Cell.Null, Cell.Null, Cell.Null, Cell.Null),
     )
-    check(sql, expected)
+    check(sql, expected, tables)
   }
 
   "trim leading and trailing" should "keep the other end" in {
@@ -95,7 +94,7 @@ class TestSqlString extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       Vector(Cell.Int32(3), Cell.Utf8("hi\u00a0"), Cell.Utf8("\u00a0hi"), Cell.Utf8("hi")),
       Vector(Cell.Int32(4), Cell.Null, Cell.Null, Cell.Null),
     )
-    check(sql, expected)
+    check(sql, expected, tables)
   }
 
   "a folded literal" should "upper and trim in the select list" in {
@@ -108,49 +107,9 @@ class TestSqlString extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   "an int column" should "name the kind" in {
-    refused("select upper(k) from words", "upper of Int32 is not supported")
-    refused("select trim(k) from words", "trim of Int32 is not supported")
+    refused("select upper(k) from words", "upper of Int32 is not supported", tables)
+    refused("select trim(k) from words", "trim of Int32 is not supported", tables)
   }
-
-  private def check(sql: String, expected: List[Vector[Cell]]): Unit =
-    val (columnar, shape) = rows(sql, tables, optimize = true)
-    val (plain, _) = rows(sql, tables, optimize = false)
-    val (rowPath, _) = rows(sql, tables, optimize = true, columnar = false)
-    columnar shouldBe expected
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, tables, Set.empty)) shouldBe true
-    shape should include("WideCompute")
-
-  private def rows(
-      sql: String,
-      input: Map[String, DistCollection[WideRow]],
-      optimize: Boolean,
-      columnar: Boolean = true,
-  ): (List[Vector[Cell]], String) =
-    ScarletConf.set(base.copy(optimize = optimize, columnarExecution = columnar))
-    Sql.run(sql, input) match
-      case SqlResult.Rows(result) =>
-        val lowered = ColumnarPlanner.lower(result.plan).map(_.shape).getOrElse("none")
-        (result.collect().toList.map(_.cells), lowered)
-      case SqlResult.Value(_, _) => fail("expected rows")
-
-  private def refused(sql: String, node: String): Unit =
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(sql, tables)
-    }
-    thrown.getMessage should include(node)
-
-  private def sameRows(left: List[Vector[Cell]], right: List[Vector[Cell]]): Boolean =
-    left.sizeCompare(right) == 0 && left.zip(right).forall((a, b) => sameRow(a, b))
-
-  private def sameRow(left: Vector[Cell], right: Vector[Cell]): Boolean =
-    left.sizeCompare(right) == 0 && left.zip(right).forall((a, b) => sameCell(a, b))
-
-  private def sameCell(left: Cell, right: Cell): Boolean = (left, right) match
-    case (Cell.Null, Cell.Null) => true
-    case (Cell.Utf8(a), Cell.Utf8(b)) => a == b
-    case _ => left == right
 
   private def tables: Map[String, DistCollection[WideRow]] = words ++ pads ++ cuts
 
