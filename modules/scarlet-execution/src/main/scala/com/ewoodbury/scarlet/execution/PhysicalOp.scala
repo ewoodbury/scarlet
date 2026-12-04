@@ -1,14 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.LogicalType
-import com.ewoodbury.scarlet.core.{
-  ColumnCompare,
-  ColumnExpr,
-  Partition,
-  SortKey,
-  WindowCall,
-  WindowFrame,
-}
+import com.ewoodbury.scarlet.core.*
 
 /**
  * One columnar operator, lowered from a logical [[com.ewoodbury.scarlet.core.Plan]].

@@ -2,16 +2,8 @@ package com.ewoodbury.scarlet.sql
 
 import scala.jdk.CollectionConverters.*
 
+import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.expression.operators.relational.ExpressionList
-import net.sf.jsqlparser.expression.{
-  AnalyticExpression,
-  AnalyticType,
-  Expression,
-  LongValue,
-  SignedExpression,
-  WindowElement,
-  WindowOffset,
-}
 import net.sf.jsqlparser.statement.select.{AllColumns, OrderByElement}
 
 import com.ewoodbury.scarlet.core.*
