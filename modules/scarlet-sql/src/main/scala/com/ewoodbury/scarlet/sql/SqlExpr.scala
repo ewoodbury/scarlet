@@ -14,11 +14,11 @@ import com.ewoodbury.scarlet.core.*
 /**
  * One expression lowered to an ordinal.
  *
- * A column stays put. A literal, arithmetic, minute, year, length, substring, the host replace, or
- * a searched case appends a compute. A date literal and a month or day interval fold to one
- * literal. A fractional token is a scaled decimal. An exponent is refused. An integer literal
- * stays an integer. An integer compared with a scaled decimal gains that scale. The new ordinal is
- * the one just appended.
+ * A column stays put. A literal, arithmetic, minute, year, length, substring, the host replace, a
+ * searched case, or a numeric `CAST` appends a compute. A date literal and a month or day interval
+ * fold to one literal. A fractional token is a scaled decimal. An exponent is refused. An integer
+ * literal stays an integer. An integer compared with a scaled decimal gains that scale. The new
+ * ordinal is the one just appended.
  */
 private object SqlExpr:
 
@@ -30,8 +30,7 @@ private object SqlExpr:
       case value: SignedExpression => signedSide(value, frame)
       case value: StringValue =>
         SqlDate.bindLiteral(value, frame).getOrElse(SqlConvert.unsupported(value))
-      case cast: CastExpression =>
-        SqlDate.bindLiteral(cast, frame).getOrElse(SqlConvert.unsupported(cast))
+      case cast: CastExpression => SqlCast.bind(cast, frame)
       case add: Addition =>
         SqlDate.bindLiteral(add, frame).getOrElse(binary(add, frame, ColumnExpr.Add.apply))
       case sub: Subtraction =>

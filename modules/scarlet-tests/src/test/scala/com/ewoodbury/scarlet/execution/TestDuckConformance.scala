@@ -195,6 +195,17 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
     agree(sql, sales)
   }
 
+  "a numeric cast" should "match DuckDB on int, bigint, double, and decimal" in {
+    val sql =
+      """select k,
+        |  cast(k as bigint) as wide,
+        |  cast(k as double) as d,
+        |  cast(k as decimal(10, 2)) as price
+        |from sales
+        |order by k, q""".stripMargin
+    agree(sql, sales)
+  }
+
   "a window offset" should "match DuckDB on lag, lead, first_value, and last_value" in {
     val sql =
       """select k, q,
