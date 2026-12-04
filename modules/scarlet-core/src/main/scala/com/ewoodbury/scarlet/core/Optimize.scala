@@ -8,9 +8,9 @@ package com.ewoodbury.scarlet.core
  * filter moves under a compute when the predicate is not the new column; a filter on the computed
  * column stays above. A limit moves under a project or a compute, including a skip; a limit stays
  * above a filter, a sort, or a join. A filter moves under a sort, and a filter of a union moves to
- * both arms; a filter stays above a limit. A project over a join keeps only the used columns and
- * the join keys on each side. A compute whose inputs are literals folds to a literal column. A
- * filter that is always true is dropped.
+ * both arms; a filter of a distinct moves under it; a filter stays above a limit. A project over a
+ * join keeps only the used columns and the join keys on each side. A compute whose inputs are
+ * literals folds to a literal column. A filter that is always true is dropped.
  *
  * There is no join reorder and no cost model. Unused group measures stay in place.
  */
@@ -59,6 +59,8 @@ object Optimize:
               Rel.Filter(right, column, compare),
             ),
           )
+        case Rel.Distinct(inner) =>
+          simplify(Rel.Distinct(Rel.Filter(inner, column, compare)))
         case other => dropTrueFilter(other, column, compare)
     case Rel.Compute(input, expr, name) =>
       foldCompute(simplify(input), expr, name)
