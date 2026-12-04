@@ -8,7 +8,7 @@ import com.ewoodbury.scarlet.core.{CompareOp, HostText, TextRule, TextTrim}
  * A null cell stays null. An empty string has length zero. `"é"` has length 1 and `"e\u0301"` has
  * length 2. `slice` uses those same units. A start past the end is empty. The end is exclusive and
  * clamped to the string length. `upper`, `lower`, `trim`, `concat`, `left`, `right`, `startsWith`,
- * `endsWith`, `position`, `replace`, `repeat`, and `reverse` use [[TextRule]].
+ * `endsWith`, `position`, `replace`, `repeat`, `reverse`, `lpad`, and `rpad` use [[TextRule]].
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 object WideText:
@@ -62,6 +62,12 @@ object WideText:
 
   def reverse(column: Column, count: Int): DictUtf8Column =
     transform(column, count, "reverse", TextRule.reverse)
+
+  def lpad(column: Column, width: Column, pad: Column, count: Int): DictUtf8Column =
+    padTo(column, width, pad, count, "lpad", TextRule.lpad)
+
+  def rpad(column: Column, width: Column, pad: Column, count: Int): DictUtf8Column =
+    padTo(column, width, pad, count, "rpad", TextRule.rpad)
 
   def trim(column: Column, end: TextTrim, count: Int): DictUtf8Column =
     transform(column, count, "trim", text => TextRule.trim(text, end))
@@ -256,6 +262,38 @@ object WideText:
             )
       case other =>
         throw new IllegalArgumentException(s"repeat of ${other.logicalType} is not supported")
+
+  private def padTo(
+      column: Column,
+      width: Column,
+      pad: Column,
+      count: Int,
+      name: String,
+      take: (String, Int, String) => String,
+  ): DictUtf8Column =
+    (column, width, pad) match
+      case (texts: DictUtf8Column, units: Int32Column, fill: DictUtf8Column) =>
+        val values = new Array[Option[String]](count)
+        var row = 0
+        while row < count do
+          values(row) =
+            if texts.isValid(row) && units.isValid(row) && fill.isValid(row) then
+              Some(
+                take(
+                  texts.dictionary(texts.codes(row)),
+                  units.values(row),
+                  fill.dictionary(fill.codes(row)),
+                ),
+              )
+            else None
+          row += 1
+        DictUtf8Column.fromNullable(values.toSeq)
+      case (_: DictUtf8Column, _: Int32Column, other) =>
+        throw new IllegalArgumentException(s"$name of ${other.logicalType} is not supported")
+      case (_: DictUtf8Column, units, _) =>
+        throw new IllegalArgumentException(s"$name count of ${units.logicalType} is not supported")
+      case (other, _, _) =>
+        throw new IllegalArgumentException(s"$name of ${other.logicalType} is not supported")
 
   private def affix(
       column: Column,

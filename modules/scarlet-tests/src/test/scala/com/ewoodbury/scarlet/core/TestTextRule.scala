@@ -123,3 +123,31 @@ class TestTextRule extends AnyFlatSpec with Matchers:
     TextRule.reverse("a\u0301b") shouldBe "ba\u0301"
     TextRule.reverse("\uD83D\uDE00x") shouldBe "x\uD83D\uDE00"
   }
+
+  "lpad and rpad" should "pad or truncate by Unicode code point and treat a non-positive width as empty" in {
+    TextRule.lpad("hi", 5, "x") shouldBe "xxxhi"
+    TextRule.rpad("hi", 5, "x") shouldBe "hixxx"
+    TextRule.lpad("hi", 1, "x") shouldBe "h"
+    TextRule.rpad("hello", 3, "x") shouldBe "hel"
+    TextRule.lpad("hi", 0, "x") shouldBe ""
+    TextRule.lpad("hi", -1, "x") shouldBe ""
+    TextRule.lpad("hi", 6, "ab") shouldBe "ababhi"
+    TextRule.rpad("hi", 7, "ab") shouldBe "hiababa"
+    TextRule.lpad("straße", 8, ".") shouldBe "..straße"
+    TextRule.lpad("straße", 4, ".") shouldBe "stra"
+    TextRule.rpad("straße", 4, ".") shouldBe "stra"
+    TextRule.lpad("e\u0301", 3, ".") shouldBe ".e\u0301"
+    TextRule.lpad("hi", 5, "e\u0301") shouldBe "e\u0301ehi"
+    TextRule.lpad("\uD83D\uDE00", 3, ".") shouldBe "..\uD83D\uDE00"
+    TextRule.lpad("x", 4, "\uD83D\uDE00") shouldBe "\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00x"
+    TextRule.lpad("hello", 5, "") shouldBe "hello"
+    TextRule.lpad("hello", 3, "") shouldBe "hel"
+    val left = intercept[IllegalArgumentException] {
+      val _ = TextRule.lpad("hi", 5, "")
+    }
+    left.getMessage should include("Insufficient padding in LPAD")
+    val right = intercept[IllegalArgumentException] {
+      val _ = TextRule.rpad("hi", 5, "")
+    }
+    right.getMessage should include("Insufficient padding in RPAD")
+  }

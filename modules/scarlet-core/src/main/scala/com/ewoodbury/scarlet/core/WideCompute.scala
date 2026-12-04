@@ -287,6 +287,10 @@ private[scarlet] object WideCompute:
           textRepeat(columns, input, count, row)
         case ColumnExpr.Reverse(input) =>
           textMap(columns, input, row, TextRule.reverse, "reverse")
+        case ColumnExpr.Lpad(input, width, pad) =>
+          textPad(columns, input, width, pad, row, TextRule.lpad, "lpad")
+        case ColumnExpr.Rpad(input, width, pad) =>
+          textPad(columns, input, width, pad, row, TextRule.rpad, "rpad")
         case ColumnExpr.Minute(input) =>
           Cell.Int32(EpochMinute.minute(longAt(columns(input), row)))
         case ColumnExpr.TruncMinute(input) =>
@@ -371,6 +375,22 @@ private[scarlet] object WideCompute:
       case (Cell.Null, _) | (_, Cell.Null) => Cell.Null
       case (other, _) =>
         throw new IllegalArgumentException(s"concat of $other is not supported")
+
+  private def textPad(
+      columns: Vector[WideColumn],
+      input: Int,
+      width: Int,
+      pad: Int,
+      row: Int,
+      take: (String, Int, String) => String,
+      name: String,
+  ): Cell =
+    (columns(input).cell(row), columns(width).cell(row), columns(pad).cell(row)) match
+      case (Cell.Utf8(text), Cell.Int32(units), Cell.Utf8(fill)) =>
+        Cell.Utf8(take(text, units, fill))
+      case (Cell.Null, _, _) | (_, Cell.Null, _) | (_, _, Cell.Null) => Cell.Null
+      case (other, _, _) =>
+        throw new IllegalArgumentException(s"$name of $other is not supported")
 
   private def textRepeat(
       columns: Vector[WideColumn],
@@ -579,6 +599,10 @@ private[scarlet] object WideCompute:
         on(columns, input, row) && on(columns, from, row) && on(columns, to, row)
       case ColumnExpr.Repeat(input, count) => on(columns, input, row) && on(columns, count, row)
       case ColumnExpr.Reverse(input) => on(columns, input, row)
+      case ColumnExpr.Lpad(input, width, pad) =>
+        on(columns, input, row) && on(columns, width, row) && on(columns, pad, row)
+      case ColumnExpr.Rpad(input, width, pad) =>
+        on(columns, input, row) && on(columns, width, row) && on(columns, pad, row)
       case ColumnExpr.Minute(input) => on(columns, input, row)
       case ColumnExpr.TruncMinute(input) => on(columns, input, row)
       case ColumnExpr.Year(input) => on(columns, input, row)

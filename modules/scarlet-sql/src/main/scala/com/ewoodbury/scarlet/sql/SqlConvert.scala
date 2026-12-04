@@ -285,7 +285,8 @@ private object SqlConvert:
             SqlSubstring.mentioned(function) || SqlCoalesce.mentioned(function) ||
             SqlString.mentioned(function) || SqlLeft.mentioned(function) ||
             SqlStarts.mentioned(function) || SqlPosition.mentioned(function) ||
-            SqlReplace.mentioned(function) || SqlRepeat.mentioned(function) =>
+            SqlReplace.mentioned(function) || SqlRepeat.mentioned(function) ||
+            SqlPad.mentioned(function) =>
         None
       case function: Function =>
         if function.isDistinct then Some(distinctAggregate(function))

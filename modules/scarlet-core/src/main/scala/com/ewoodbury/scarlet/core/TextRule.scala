@@ -21,8 +21,10 @@ import scala.annotation.tailrec
  * `replace` substitutes each non-overlapping left-to-right occurrence of a search string; an empty
  * search leaves the string. `repeat` concatenates a positive number of copies; a non-positive
  * count is empty, and a result longer than `Int.MaxValue` units names the count. `reverse` is by
- * Unicode grapheme cluster, so a combining mark stays with its base. `LIKE` stays [[LikeMatch]].
- * Equality of a dictionary string stays on its codes.
+ * Unicode grapheme cluster, so a combining mark stays with its base. `lpad` and `rpad` use a
+ * Unicode code-point width; a non-positive width is empty, a longer string is truncated to that
+ * many leading code points, and an empty pad is an error only when padding is needed. `LIKE` stays
+ * [[LikeMatch]]. Equality of a dictionary string stays on its codes.
  */
 enum TextTrim:
   case Both, Leading, Trailing
@@ -91,6 +93,10 @@ object TextRule:
       it.setText(text)
       clusters(it, text, it.first(), it.next(), Nil).mkString
 
+  def lpad(text: String, width: Int, pad: String): String = padded(text, width, pad, left = true)
+
+  def rpad(text: String, width: Int, pad: String): String = padded(text, width, pad, left = false)
+
   def trim(text: String, end: TextTrim, chars: String): String =
     if chars.isEmpty then text
     else
@@ -127,6 +133,30 @@ object TextRule:
     else
       val code = text.codePointBefore(at)
       if drop(code) then skipTrail(text, drop, start, at - Character.charCount(code)) else at
+
+  private def padded(text: String, width: Int, pad: String, left: Boolean): String =
+    if width <= 0 then ""
+    else
+      val count = text.codePointCount(0, text.length)
+      if count >= width then takeCodePoints(text, width)
+      else if pad.codePointCount(0, pad.length) == 0 then
+        val name = if left then "LPAD" else "RPAD"
+        throw new IllegalArgumentException(s"Insufficient padding in $name")
+      else if width.toLong * 2L > Int.MaxValue then
+        val name = if left then "lpad" else "rpad"
+        throw new IllegalArgumentException(s"$name count of $width is not supported")
+      else
+        val fill = fillCodePoints(pad, width - count)
+        if left then fill.concat(text) else text.concat(fill)
+
+  private def takeCodePoints(text: String, width: Int): String =
+    val count = text.codePointCount(0, text.length)
+    if width >= count then text
+    else text.substring(0, text.offsetByCodePoints(0, width))
+
+  private def fillCodePoints(pad: String, need: Int): String =
+    val cps = pad.codePoints.toArray
+    new String(Array.tabulate(need)(i => cps(i % cps.length)), 0, need)
 
   @tailrec
   private def clusters(
