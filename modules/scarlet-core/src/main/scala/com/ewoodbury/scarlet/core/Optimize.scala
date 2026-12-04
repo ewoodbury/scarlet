@@ -5,10 +5,10 @@ package com.ewoodbury.scarlet.core
  * column. A project under another project drops columns the outer project does not read. A filter
  * on a join output moves to the side that owns the column; a right-side filter stays above a left
  * join. A filter on an aggregate key moves under the group; a filter on a measure stays above. A
- * project over a join keeps only the used columns and the join keys on each side. A project over a
- * group drops unread measures and keeps the keys.
+ * project over a join keeps only the used columns and the join keys on each side. A compute whose
+ * inputs are literals folds to a literal column. A filter that is always true is dropped.
  *
- * There is no join reorder and no cost model.
+ * There is no join reorder and no cost model. Unused group measures stay in place.
  */
 object Optimize:
 
@@ -18,7 +18,7 @@ object Optimize:
         case Some((source, _)) =>
           simplify(Rel.Project(Rel.Filter(input, source, compare), spec))
         case None =>
-          Rel.Filter(simplify(Rel.Project(input, spec)), column, compare)
+          dropTrueFilter(simplify(Rel.Project(input, spec)), column, compare)
     case Rel.Project(input, outer) =>
       simplify(input) match
         case Rel.Project(innerInput, inner) =>
@@ -40,9 +40,9 @@ object Optimize:
           pushedJoin(join, column, compare)
         case Rel.Aggregate(inner, keys, measures) =>
           pushedGroup(inner, keys, measures, column, compare)
-        case other => Rel.Filter(other, column, compare)
+        case other => dropTrueFilter(other, column, compare)
     case Rel.Compute(input, expr, name) =>
-      Rel.Compute(simplify(input), expr, name)
+      foldCompute(simplify(input), expr, name)
     case Rel.Aggregate(input, keys, measures) =>
       Rel.Aggregate(simplify(input), keys, measures)
     case Rel.Sort(input, keys) =>
@@ -169,6 +169,34 @@ object Optimize:
     val remap = kept.zipWithIndex.toMap
     if kept.size == width(input).getOrElse(-1) then (input, remap)
     else (Rel.Project(input, kept.map(ordinal => ordinal -> s"c$ordinal")), remap)
+
+  private def foldCompute(input: Rel, expr: ColumnExpr, name: String): Rel =
+    literals(input).flatMap(cols => LiteralFold.expr(expr, cols)) match
+      case Some(lit) =>
+        expr match
+          case ColumnExpr.Lit(current) if LiteralFold.same(current, lit) =>
+            Rel.Compute(input, expr, name)
+          case _ => Rel.Compute(input, ColumnExpr.Lit(lit), name)
+      case None => Rel.Compute(input, expr, name)
+
+  private def dropTrueFilter(input: Rel, column: Int, compare: ColumnCompare): Rel =
+    val alwaysTrue =
+      literals(input).flatMap(_.lift(column)).flatten.flatMap(LiteralFold.cellOf).exists { cell =>
+        compare.matches(cell)
+      }
+    if alwaysTrue then input else Rel.Filter(input, column, compare)
+
+  private def literals(rel: Rel): Option[Vector[Option[ColumnLiteral]]] = rel match
+    case Rel.Scan(schema) => Some(Vector.fill(schema.fields.size)(None))
+    case Rel.Filter(input, _, _) => literals(input)
+    case Rel.Project(input, spec) =>
+      literals(input).map(cols => spec.map((ordinal, _) => cols.lift(ordinal).flatten))
+    case Rel.Compute(input, expr, _) =>
+      literals(input).map(cols => cols :+ LiteralFold.expr(expr, cols))
+    case Rel.Sort(input, _) => literals(input)
+    case Rel.Limit(input, _, _) => literals(input)
+    case Rel.Distinct(input) => literals(input)
+    case other => width(other).map(size => Vector.fill(size)(None))
 
   private def rightOrdinal(joinedIndex: Int, droppedKey: Int, rightWidth: Int): Option[Int] =
     if joinedIndex < 0 || droppedKey < 0 || droppedKey >= rightWidth then None

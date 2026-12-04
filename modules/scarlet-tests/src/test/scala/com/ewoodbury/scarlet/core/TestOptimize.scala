@@ -208,3 +208,28 @@ class TestOptimize extends AnyFlatSpec with Matchers:
       Vector(0 -> "n", 1 -> "m"),
     )
   }
+
+  "a compute of two literals" should "fold to one literal" in {
+    val withLeft = Rel.Compute(scan, ColumnExpr.Lit(ColumnLiteral.Int32(1)), "a")
+    val withRight = Rel.Compute(withLeft, ColumnExpr.Lit(ColumnLiteral.Int32(2)), "b")
+    val sum = Rel.Compute(withRight, ColumnExpr.Add(2, 3), "n")
+    Optimize.simplify(sum) shouldBe Rel.Compute(
+      withRight,
+      ColumnExpr.Lit(ColumnLiteral.Int32(3)),
+      "n",
+    )
+  }
+
+  "a true filter of a literal" should "drop the filter" in {
+    val flag = Rel.Compute(scan, ColumnExpr.Lit(ColumnLiteral.Bool(true)), "ok")
+    val filtered =
+      Rel.Filter(flag, column = 2, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
+    Optimize.simplify(filtered) shouldBe flag
+  }
+
+  "a false filter of a literal" should "stay above the input" in {
+    val flag = Rel.Compute(scan, ColumnExpr.Lit(ColumnLiteral.Bool(false)), "ok")
+    val filtered =
+      Rel.Filter(flag, column = 2, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
+    Optimize.simplify(filtered) shouldBe filtered
+  }
