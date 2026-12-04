@@ -1,0 +1,176 @@
+package com.ewoodbury.scarlet.sql
+
+import scala.jdk.CollectionConverters.*
+
+import net.sf.jsqlparser.schema.Column
+import net.sf.jsqlparser.statement.select.{UnionOp as SqlUnionOp, *}
+
+import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.core.*
+
+/**
+ * `UNION ALL` of two or more compatible selects.
+ *
+ * Each arm is a [[PlainSelect]] that yields rows. Column kinds must match by ordinal. Names come
+ * from the first arm. `UNION` distinct, `INTERSECT`, and `EXCEPT` name the node. A scalar arm is
+ * refused.
+ */
+private[sql] object SqlUnion:
+
+  def apply(
+      set: SetOperationList,
+      tables: Map[String, DistCollection[WideRow]],
+  ): SqlResult =
+    if withItems(set) then SqlConvert.unsupported(set)
+    val selects =
+      Option(set.getSelects).map(_.asScala.toVector).getOrElse(Vector.empty[Select])
+    val ops = Option(set.getOperations)
+      .map(_.asScala.toVector)
+      .getOrElse(Vector.empty[net.sf.jsqlparser.statement.select.SetOperation])
+    if selects.size < 2 || ops.size != selects.size - 1 then SqlConvert.unsupported(set)
+    if !ops.forall(unionAll) then SqlConvert.unsupported(set)
+    val rows = selects.map(select => arm(select, tables))
+    val combined = rows match
+      case first +: rest => rest.foldLeft(first)(align)
+      case _ => SqlConvert.unsupported(set)
+    SqlResult.Rows(limit(set, order(set, combined)))
+
+  private def withItems(set: SetOperationList): Boolean =
+    val items = set.getWithItemsList
+    items != null && !items.isEmpty
+
+  private def unionAll(op: net.sf.jsqlparser.statement.select.SetOperation): Boolean =
+    op match
+      case union: SqlUnionOp => union.isAll && !union.isDistinct
+      case _ => false
+
+  private def arm(
+      select: Select,
+      tables: Map[String, DistCollection[WideRow]],
+  ): DistCollection[WideRow] =
+    select match
+      case plain: PlainSelect => rowsOf(SqlConvert.convert(plain, tables), select)
+      case body: ParenthesedSelect =>
+        val inner = body.getPlainSelect
+        val nested = body.getSelect
+        if inner != null then rowsOf(SqlConvert.convert(inner, tables), select)
+        else
+          nested match
+            case set: SetOperationList =>
+              apply(set, tables) match
+                case SqlResult.Rows(rows) => rows
+                case SqlResult.Value(_, _) => SqlConvert.unsupported(select)
+            case plain: PlainSelect => rowsOf(SqlConvert.convert(plain, tables), select)
+            case other => SqlConvert.unsupported(other)
+      case set: SetOperationList =>
+        apply(set, tables) match
+          case SqlResult.Rows(rows) => rows
+          case SqlResult.Value(_, _) => SqlConvert.unsupported(select)
+      case other => SqlConvert.unsupported(other)
+
+  private def rowsOf(result: SqlResult, node: AnyRef): DistCollection[WideRow] =
+    result match
+      case SqlResult.Rows(rows) => rows
+      case SqlResult.Value(_, _) => SqlConvert.unsupported(node)
+
+  private def align(
+      left: DistCollection[WideRow],
+      right: DistCollection[WideRow],
+  ): DistCollection[WideRow] =
+    val leftFields = fieldsOf(left)
+    val rightFields = fieldsOf(right)
+    if leftFields.size != rightFields.size then
+      throw new IllegalArgumentException("union columns disagree")
+    if !leftFields.zip(rightFields).forall((a, b) => Schema.sameKind(a.kind, b.kind)) then
+      throw new IllegalArgumentException("union column kinds disagree")
+    val renamed =
+      if Schema.same(leftFields, rightFields) then right
+      else
+        right.projectColumns(leftFields.zipWithIndex.map { (field, ordinal) =>
+          (ordinal, field.name)
+        })
+    left.union(renamed)
+
+  private def order(
+      set: SetOperationList,
+      rows: DistCollection[WideRow],
+  ): DistCollection[WideRow] =
+    val elements = set.getOrderByElements
+    if elements == null || elements.isEmpty then rows
+    else
+      val fields = fieldsOf(rows)
+      val keys = elements.asScala.toVector.map(element => sortKey(element, fields))
+      rows.copy(plan = Plan.WideSortOp(rows.plan, SortKey.fromPairs(keys)))
+
+  private def sortKey(element: OrderByElement, fields: Vector[ColumnField]): (Int, Boolean) =
+    if element.getNullOrdering != null || element.isMysqlWithRollup then
+      SqlConvert.unsupported(element)
+    val expr = element.getExpression
+    if expr == null then SqlConvert.unsupported(element)
+    val ordinal = SqlConvert.unwrap(expr) match
+      case column: Column =>
+        val name = column.getColumnName
+        if name == null then SqlConvert.unsupported(element)
+        else
+          val found = fields.indexWhere(field => field.name.equalsIgnoreCase(name))
+          if found < 0 then SqlConvert.unsupported(element) else found
+      case other => SqlConvert.unsupported(other)
+    fields.lift(ordinal).map(_.kind) match
+      case Some(
+            ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Utf8 |
+            ColumnKind.Decimal(_, _),
+          ) =>
+        (ordinal, !element.isAsc)
+      case _ => SqlConvert.unsupported(element)
+
+  private def limit(
+      set: SetOperationList,
+      rows: DistCollection[WideRow],
+  ): DistCollection[WideRow] =
+    if set.getFetch != null then SqlConvert.unsupported(set.getFetch)
+    val skip = skipOf(set)
+    val node = set.getLimit
+    if node == null && skip == 0 then rows
+    else
+      val count = if node == null then Int.MaxValue else limitCount(node)
+      if skip == 0 then rows.limitColumns(count) else rows.limitColumns(count, skip)
+
+  private def skipOf(set: SetOperationList): Int =
+    val fromPlain =
+      Option(set.getOffset).map(offset =>
+        countOf(offset.getOffset, offset, "offset must not be negative"),
+      )
+    val fromLimit = Option(set.getLimit).flatMap { limit =>
+      Option(limit.getOffset).map(expr => countOf(expr, limit, "offset must not be negative"))
+    }
+    (fromPlain, fromLimit) match
+      case (Some(_), Some(_)) => SqlConvert.unsupported(set.getLimit)
+      case (Some(value), None) => value
+      case (None, Some(value)) => value
+      case (None, None) => 0
+
+  private def limitCount(node: net.sf.jsqlparser.statement.select.Limit): Int =
+    if node.isLimitAll || node.isLimitNull then SqlConvert.unsupported(node)
+    val by = node.getByExpressions
+    if by != null && by.size > 0 then SqlConvert.unsupported(node)
+    countOf(node.getRowCount, node, "limit must not be negative")
+
+  private def countOf(
+      expr: net.sf.jsqlparser.expression.Expression,
+      node: AnyRef,
+      negative: String,
+  ): Int =
+    if expr == null then SqlConvert.unsupported(node)
+    val value = SqlConvert.unwrap(expr) match
+      case long: net.sf.jsqlparser.expression.LongValue => long.getValue
+      case other => SqlConvert.unsupported(other)
+    if value < 0L then throw new IllegalArgumentException(negative)
+    if value > Int.MaxValue.toLong then SqlConvert.unsupported(node)
+    value.toInt
+
+  private def fieldsOf(rows: DistCollection[WideRow]): Vector[ColumnField] =
+    WideFields
+      .known(rows.plan)
+      .getOrElse(
+        throw new IllegalArgumentException("the table has no wide schema"),
+      )

@@ -137,7 +137,7 @@ Production actions (collect, take, count, sum, and the tryRun-miss path) go thro
 - It does not start decimal from scratch. Fractional literals, decimal divide, and
   grouped decimal sum and count already exist. Decimal min and max now keep the source
   precision and scale, skip nulls, and are null when nothing was present. A one-key or
-  two-key decimal sort lowers onto ColumnStage. Remaining decimal work is a broader
+  two-key decimal sort lowers onto ColumnStage. SQL UNION ALL of compatible selects lowers onto ColumnStage through the existing union plan. Remaining decimal work is a broader
   external conformance set; a small DuckDB slice now runs in CI. `LoadKind.Scaled` is a decimal at precision 18.
   `avg(decimal)` divides the decimal sum by the present count at the existing decimal quotient
   scale. Distinct, group keys, and join keys use the canonical scaled long, so equal values at

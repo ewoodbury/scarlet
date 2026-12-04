@@ -44,7 +44,20 @@ private[execution] object UnionLowering:
    * [[ColumnBinding.choose]].
    */
   private def binds(left: PhysicalOp, right: PhysicalOp): Boolean =
-    agreed(left, right) && executable(left, right)
+    wideColumns(left, right) || (agreed(left, right) && executable(left, right))
+
+  /**
+   * Two wide column trees with the same schema. The typed union binder does not tag
+   * [[PhysicalOp.Kind.Columns]], and [[concatenable]] still refuses that kind.
+   */
+  private def wideColumns(left: PhysicalOp, right: PhysicalOp): Boolean =
+    (left.kind, right.kind) match
+      case (PhysicalOp.Kind.Columns, PhysicalOp.Kind.Columns) =>
+        (WideLowering.fieldsOf(left), WideLowering.fieldsOf(right)) match
+          case (Some(leftFields), Some(rightFields)) =>
+            com.ewoodbury.scarlet.core.Schema.same(leftFields, rightFields)
+          case _ => false
+      case _ => false
 
   /**
    * Both children are [[Output.Columns]], the tags are [[KernelChoice.Union]], and the columns

@@ -85,6 +85,8 @@ private[execution] object WideRun:
       Seq(sorted(child, ordinal, descending, second, secondDescending, query))
     case PhysicalOp.WideLimit(child, count, skip) =>
       Seq(limited(child, count, skip, query))
+    case PhysicalOp.Union(left, right) =>
+      runOp(left, query) ++ runOp(right, query)
     case PhysicalOp.Columns(_) =>
       throw new IllegalStateException("wide run declines PhysicalOp.Columns")
     case other =>

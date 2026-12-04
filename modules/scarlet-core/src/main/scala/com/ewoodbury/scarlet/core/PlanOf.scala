@@ -18,6 +18,7 @@ object PlanOf:
     case Plan.WideLimitOp(child, _, _) => sources(child)
     case Plan.WideJoinOp(left, right, _, _, _) => sources(left) ++ sources(right)
     case Plan.WideLeftJoinOp(left, right, _, _, _) => sources(left) ++ sources(right)
+    case Plan.UnionOp(left, right) => sources(left) ++ sources(right)
     case Plan.RelOp(_) => Vector.empty[Plan[WideRow]]
     case _ => throw new IllegalArgumentException("plan has no rel source")
 
@@ -67,3 +68,7 @@ object PlanOf:
         if outer then Plan.WideLeftJoinOp(leftPlan, rightPlan, leftKey, rightKey, broadcast)
         else Plan.WideJoinOp(leftPlan, rightPlan, leftKey, rightKey, broadcast)
       (joined, afterRight)
+    case Rel.Union(left, right) =>
+      val (leftPlan, afterLeft) = build(left, sources)
+      val (rightPlan, afterRight) = build(right, afterLeft)
+      (Plan.UnionOp(leftPlan, rightPlan), afterRight)

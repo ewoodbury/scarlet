@@ -34,6 +34,8 @@ object Optimize:
       Rel.Limit(simplify(input), count, skip)
     case Rel.Join(left, right, leftKey, rightKey, broadcast, outer) =>
       Rel.Join(simplify(left), simplify(right), leftKey, rightKey, broadcast, outer)
+    case Rel.Union(left, right) =>
+      Rel.Union(simplify(left), simplify(right))
     case scan: Rel.Scan => scan
 
   private def fuseProjects(

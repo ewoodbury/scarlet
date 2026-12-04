@@ -4,7 +4,8 @@ package com.ewoodbury.scarlet.core
  * Schema-carrying logical plan for operators that already exist.
  *
  * This is not executed. [[Plan.RelOp]] only wraps a value so a later pass can lower today's
- * [[Plan]] into one tree. Windows, common table expressions, and set operations are not nodes.
+ * [[Plan]] into one tree. `UNION ALL` is [[Rel.Union]]. Windows, common table expressions, `UNION`
+ * distinct, `INTERSECT`, and `EXCEPT` are not nodes.
  */
 enum Rel:
   case Scan(schema: Schema)
@@ -22,3 +23,4 @@ enum Rel:
   case Aggregate(input: Rel, keys: Vector[Int], measures: Vector[Measure])
   case Sort(input: Rel, keys: Vector[SortKey])
   case Limit(input: Rel, count: Int, skip: Int)
+  case Union(left: Rel, right: Rel)

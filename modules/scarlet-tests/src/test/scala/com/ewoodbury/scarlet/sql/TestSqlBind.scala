@@ -155,6 +155,7 @@ class TestSqlBind extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     case Rel.Compute(input, _, _) => hasUnreadInnerPair(input)
     case Rel.Aggregate(input, _, _) => hasUnreadInnerPair(input)
     case Rel.Join(left, right, _, _, _, _) => hasUnreadInnerPair(left) || hasUnreadInnerPair(right)
+    case Rel.Union(left, right) => hasUnreadInnerPair(left) || hasUnreadInnerPair(right)
     case Rel.Scan(_) => false
 
   private def numbers: DistCollection[WideRow] =

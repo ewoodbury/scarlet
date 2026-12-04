@@ -63,6 +63,11 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
     agree("select price from prices order by price", prices)
   }
 
+  "a union all" should "match DuckDB" in {
+    val sql = "select k from sales union all select k from supply order by k"
+    agree(sql, sales ++ supply)
+  }
+
   private def agree(
       sql: String,
       tables: Map[String, DistCollection[WideRow]],
