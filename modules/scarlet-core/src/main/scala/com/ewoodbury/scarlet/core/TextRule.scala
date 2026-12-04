@@ -15,7 +15,9 @@ import scala.annotation.tailrec
  * `right` take a UTF-16 count from that end; a negative count drops that many units from the other
  * end. `startsWith` and `endsWith` are case-sensitive and treat an empty pattern as a match.
  * `position` is the 1-based UTF-16 start of a needle, or 0 if it is missing; an empty needle is 1.
- * `LIKE` stays [[LikeMatch]]. Equality of a dictionary string stays on its codes.
+ * `replace` substitutes each non-overlapping left-to-right occurrence of a search string; an empty
+ * search leaves the string. `LIKE` stays [[LikeMatch]]. Equality of a dictionary string stays on
+ * its codes.
  */
 enum TextTrim:
   case Both, Leading, Trailing
@@ -64,6 +66,9 @@ object TextRule:
   def endsWith(text: String, suffix: String): Boolean = text.endsWith(suffix)
 
   def position(text: String, needle: String): Int = text.indexOf(needle) + 1
+
+  def replace(text: String, from: String, to: String): String =
+    if from.isEmpty then text else text.replace(from, to)
 
   def trim(text: String, end: TextTrim, chars: String): String =
     if chars.isEmpty then text
