@@ -89,10 +89,10 @@ private[execution] object WideRun:
       runOp(left, query) ++ runOp(right, query)
     case PhysicalOp.WideDistinct(child) =>
       Seq(distincted(child, query))
-    case PhysicalOp.WideIntersect(left, right) =>
-      Seq(setOp(left, right, query, present = true))
-    case PhysicalOp.WideExcept(left, right) =>
-      Seq(setOp(left, right, query, present = false))
+    case PhysicalOp.WideIntersect(left, right, all) =>
+      Seq(setOp(left, right, query, present = true, all))
+    case PhysicalOp.WideExcept(left, right, all) =>
+      Seq(setOp(left, right, query, present = false, all))
     case PhysicalOp.WideWindow(child, partitions, keys, calls, frame) =>
       Seq(windowed(child, partitions, keys, calls, frame, query))
     case PhysicalOp.Columns(_) =>
@@ -322,6 +322,7 @@ private[execution] object WideRun:
       right: PhysicalOp,
       query: QueryContext,
       present: Boolean,
+      all: Boolean,
   ): Table =
     val (leftFields, leftBatches) = side(left, query)
     val (rightFields, rightBatches) = side(right, query)
@@ -334,8 +335,8 @@ private[execution] object WideRun:
         Seq(WideBatch.encode(WidePack.toColumns(Vector.empty, rightFields)))
       else rightBatches
     val batch =
-      if present then WideUnique.intersect(leftInput, rightInput)
-      else WideUnique.except(leftInput, rightInput)
+      if present then WideUnique.intersect(leftInput, rightInput, all)
+      else WideUnique.except(leftInput, rightInput, all)
     Table(fields, batch)
 
   private def schema(tables: Seq[Table], child: PhysicalOp, what: String): Vector[ColumnField] =

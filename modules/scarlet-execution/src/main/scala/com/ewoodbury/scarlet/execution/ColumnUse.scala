@@ -48,9 +48,9 @@ private[execution] object ColumnUse:
       walk(source, child, parent)
     case (Plan.DistinctOp(source), PhysicalOp.WideDistinct(child)) =>
       walk(source, child, parent)
-    case (Plan.IntersectOp(left, right), PhysicalOp.WideIntersect(leftOp, rightOp)) =>
+    case (Plan.IntersectOp(left, right, _), PhysicalOp.WideIntersect(leftOp, rightOp, _)) =>
       walk(left, leftOp, parent) union walk(right, rightOp, parent)
-    case (Plan.ExceptOp(left, right), PhysicalOp.WideExcept(leftOp, rightOp)) =>
+    case (Plan.ExceptOp(left, right, _), PhysicalOp.WideExcept(leftOp, rightOp, _)) =>
       walk(left, leftOp, parent) union walk(right, rightOp, parent)
     case (
           Plan.WindowOp(source, partitions, keys, _, _),
@@ -207,10 +207,10 @@ private[execution] object ColumnUse:
     case Plan.SortByStringValueDescOp(source) => Some(source)
     case Plan.SortByIntLongKeyOp(source) => Some(source)
     case Plan.SortByIntLongValueDescOp(source) => Some(source)
-    case Plan.Source(_, _) | Plan.UnionOp(_, _) | Plan.IntersectOp(_, _) | Plan.ExceptOp(_, _) |
-        Plan.JoinOp(_, _, _) | Plan.LeftOuterJoinOp(_, _, _) | Plan.RightOuterJoinOp(_, _, _) |
-        Plan.FullOuterJoinOp(_, _, _) | Plan.CoGroupOp(_, _) | Plan.WideJoinOp(_, _, _, _, _) |
-        Plan.WideLeftJoinOp(_, _, _, _, _) | Plan.RelOp(_) =>
+    case Plan.Source(_, _) | Plan.UnionOp(_, _) | Plan.IntersectOp(_, _, _) |
+        Plan.ExceptOp(_, _, _) | Plan.JoinOp(_, _, _) | Plan.LeftOuterJoinOp(_, _, _) |
+        Plan.RightOuterJoinOp(_, _, _) | Plan.FullOuterJoinOp(_, _, _) | Plan.CoGroupOp(_, _) |
+        Plan.WideJoinOp(_, _, _, _, _) | Plan.WideLeftJoinOp(_, _, _, _, _) | Plan.RelOp(_) =>
       None
 
   private def joinSides(

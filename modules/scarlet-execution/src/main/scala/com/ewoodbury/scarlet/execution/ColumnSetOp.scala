@@ -4,11 +4,11 @@ import com.ewoodbury.scarlet.columnar.{ColumnBatch, WideBatch, WideUnique}
 import com.ewoodbury.scarlet.core.*
 
 /**
- * First-seen INTERSECT or EXCEPT of already-encoded column batches, then one partition, matching
- * [[WideRun]].
+ * INTERSECT or EXCEPT of already-encoded column batches, then one partition, matching [[WideRun]].
  *
- * Nulls in a column compare equal. INTERSECT keeps left rows that appear on the right. EXCEPT
- * keeps left rows that do not. A later left duplicate is dropped. This does not spill.
+ * Nulls in a column compare equal. Distinct INTERSECT keeps first-seen left rows that appear on
+ * the right. Distinct EXCEPT keeps first-seen left rows that do not. `all` keeps or subtracts
+ * copies by multiplicity. This does not spill.
  */
 private[execution] object ColumnSetOp:
 
@@ -16,29 +16,32 @@ private[execution] object ColumnSetOp:
       left: Seq[Partition[_]],
       right: Seq[Partition[_]],
       query: QueryContext,
+      all: Boolean,
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
-    run(left, right, query, present = true)
+    run(left, right, query, present = true, all)
 
   def except(
       left: Seq[Partition[_]],
       right: Seq[Partition[_]],
       query: QueryContext,
+      all: Boolean,
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
-    run(left, right, query, present = false)
+    run(left, right, query, present = false, all)
 
   private def run(
       left: Seq[Partition[_]],
       right: Seq[Partition[_]],
       query: QueryContext,
       present: Boolean,
+      all: Boolean,
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
     val fields = schemaOf(left, right)
     val leftInput = batchesOrEmpty(left, fields)
     val rightInput = batchesOrEmpty(right, fields)
     val _ = query
     val batch =
-      if present then WideUnique.intersect(leftInput, rightInput)
-      else WideUnique.except(leftInput, rightInput)
+      if present then WideUnique.intersect(leftInput, rightInput, all)
+      else WideUnique.except(leftInput, rightInput, all)
     Seq(Partition(Seq(WideColumnExchange.ColumnSlice(fields, batch))))
 
   private def schemaOf(left: Seq[Partition[_]], right: Seq[Partition[_]]): Vector[ColumnField] =

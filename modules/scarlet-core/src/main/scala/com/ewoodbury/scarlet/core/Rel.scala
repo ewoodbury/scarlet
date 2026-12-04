@@ -27,8 +27,8 @@ enum Rel:
   case Limit(input: Rel, count: Int, skip: Int)
   case Union(left: Rel, right: Rel)
   case Distinct(input: Rel)
-  case Intersect(left: Rel, right: Rel)
-  case Except(left: Rel, right: Rel)
+  case Intersect(left: Rel, right: Rel, all: Boolean = false)
+  case Except(left: Rel, right: Rel, all: Boolean = false)
   case Window(
       input: Rel,
       partitions: Vector[Int],

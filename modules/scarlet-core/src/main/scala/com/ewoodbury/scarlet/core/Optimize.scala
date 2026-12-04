@@ -55,10 +55,10 @@ object Optimize:
       Rel.Union(simplify(left), simplify(right))
     case Rel.Distinct(input) =>
       Rel.Distinct(simplify(input))
-    case Rel.Intersect(left, right) =>
-      Rel.Intersect(simplify(left), simplify(right))
-    case Rel.Except(left, right) =>
-      Rel.Except(simplify(left), simplify(right))
+    case Rel.Intersect(left, right, all) =>
+      Rel.Intersect(simplify(left), simplify(right), all)
+    case Rel.Except(left, right, all) =>
+      Rel.Except(simplify(left), simplify(right), all)
     case Rel.Window(input, partitions, keys, calls, frame) =>
       Rel.Window(simplify(input), partitions, keys, calls, frame)
     case scan: Rel.Scan => scan
@@ -220,8 +220,8 @@ object Optimize:
     case Rel.Limit(input, _, _) => width(input)
     case Rel.Union(left, _) => width(left)
     case Rel.Distinct(input) => width(input)
-    case Rel.Intersect(left, _) => width(left)
-    case Rel.Except(left, _) => width(left)
+    case Rel.Intersect(left, _, _) => width(left)
+    case Rel.Except(left, _, _) => width(left)
     case Rel.Window(input, _, _, calls, _) => width(input).map(_ + calls.size)
 
   private def fuseProjects(

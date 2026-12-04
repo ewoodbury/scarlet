@@ -41,8 +41,8 @@ private[scarlet] object WideFields:
     case Plan.WideLimitOp(source, _, _) => known(source)
     case Plan.DistinctOp(source) => known(source)
     case Plan.UnionOp(left, right) => sameFields(left, right)
-    case Plan.IntersectOp(left, right) => sameFields(left, right)
-    case Plan.ExceptOp(left, right) => sameFields(left, right)
+    case Plan.IntersectOp(left, right, _) => sameFields(left, right)
+    case Plan.ExceptOp(left, right, _) => sameFields(left, right)
     case Plan.WindowOp(source, _, _, calls, _) =>
       known(source).map(fields => fields ++ calls.map(call => WindowFn.fieldOf(call, fields)))
     case Plan.RelOp(Rel.Scan(schema)) => Some(schema.fields)

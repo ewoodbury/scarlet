@@ -51,15 +51,15 @@ import com.ewoodbury.scarlet.core.*
  * DISTINCT ON names the node. UNION ALL of compatible row selects concatenates the arms and uses
  * the first arm's names. UNION distinct of those arms keeps the first copy of each tuple.
  * INTERSECT keeps first-seen left tuples that appear on the right. EXCEPT keeps first-seen left
- * tuples that do not. INTERSECT ALL and EXCEPT ALL name the node. A non-recursive WITH binds each
- * named select and later items may use earlier ones. A recursive WITH names the node.
- * `row_number`, `rank`, and `dense_rank` over PARTITION BY / ORDER BY append one Int64 column.
- * `rank` and `dense_rank` need an ORDER BY. `sum`, `count`, and `avg` over PARTITION BY / ORDER BY
- * append a running aggregate: the whole partition when there is no ORDER BY, otherwise RANGE
- * unbounded preceding to the current row, with peers included. A frame clause, a named window, or
- * another window function names the node. Anything else names its node. Joins live in SqlFrom,
- * filters in SqlPred, groups in SqlGroup, a group alias in SqlGroupAlias, and the tail in
- * SqlFinish.
+ * tuples that do not. INTERSECT ALL and EXCEPT ALL keep or subtract copies by multiplicity. A
+ * non-recursive WITH binds each named select and later items may use earlier ones. A recursive
+ * WITH names the node. `row_number`, `rank`, and `dense_rank` over PARTITION BY / ORDER BY append
+ * one Int64 column. `rank` and `dense_rank` need an ORDER BY. `sum`, `count`, and `avg` over
+ * PARTITION BY / ORDER BY append a running aggregate: the whole partition when there is no ORDER
+ * BY, otherwise RANGE unbounded preceding to the current row, with peers included. A frame clause,
+ * a named window, or another window function names the node. Anything else names its node. Joins
+ * live in SqlFrom, filters in SqlPred, groups in SqlGroup, a group alias in SqlGroupAlias, and the
+ * tail in SqlFinish.
  */
 private object SqlConvert:
 
