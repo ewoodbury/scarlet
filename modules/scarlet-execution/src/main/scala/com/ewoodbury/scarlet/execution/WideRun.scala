@@ -70,13 +70,13 @@ private[execution] object WideRun:
         Table(fields, WideBatch.project(table.batch, spec.map(_._1)))
       }
     case PhysicalOp.WideHashJoin(left, right, leftKey, rightKey) =>
-      join(left, right, leftKey, rightKey, broadcast = false, query)
+      join(left, right, leftKey, rightKey, broadcast = false, outer = false, query)
     case PhysicalOp.WideBroadcastJoin(left, right, leftKey, rightKey) =>
-      join(left, right, leftKey, rightKey, broadcast = true, query)
+      join(left, right, leftKey, rightKey, broadcast = true, outer = false, query)
     case PhysicalOp.WideHashLeftJoin(left, right, leftKey, rightKey) =>
-      joinLeft(left, right, leftKey, rightKey, broadcast = false, query)
+      join(left, right, leftKey, rightKey, broadcast = false, outer = true, query)
     case PhysicalOp.WideBroadcastLeftJoin(left, right, leftKey, rightKey) =>
-      joinLeft(left, right, leftKey, rightKey, broadcast = true, query)
+      join(left, right, leftKey, rightKey, broadcast = true, outer = true, query)
     case PhysicalOp.WideGroup(child, key, measure, key2, distinct, textMin, sum2) =>
       group(child, key, measure, key2, distinct, textMin, sum2, query)
     case PhysicalOp.WideGroupList(child, keys, measures) =>
@@ -121,65 +121,52 @@ private[execution] object WideRun:
       leftKey: Int,
       rightKey: Int,
       broadcast: Boolean,
+      outer: Boolean,
       query: QueryContext,
   ): Seq[Table] =
     val (leftFields, leftBatches) = side(left, query)
     val (rightFields, rightBatches) = side(right, query)
-    val width = math.max(query.conf.defaultShufflePartitions, 1)
-    if (broadcast) then
+    if broadcast then
       val (fields, batch) =
-        WideJoin.broadcast(leftBatches, rightBatches, leftFields, rightFields, leftKey, rightKey)
+        if outer then
+          WideJoin.broadcastLeft(
+            leftBatches,
+            rightBatches,
+            leftFields,
+            rightFields,
+            leftKey,
+            rightKey,
+          )
+        else
+          WideJoin.broadcast(leftBatches, rightBatches, leftFields, rightFields, leftKey, rightKey)
       Seq(Table(fields, batch))
     else
+      val width = math.max(query.conf.defaultShufflePartitions, 1)
       val (fields, batches) =
-        WideJoin.hash(
-          leftBatches,
-          rightBatches,
-          leftFields,
-          rightFields,
-          leftKey,
-          rightKey,
-          width,
-          query.conf,
-          buckets(query),
-        )
-      batches.map(batch => Table(fields, batch))
-
-  private def joinLeft(
-      left: PhysicalOp,
-      right: PhysicalOp,
-      leftKey: Int,
-      rightKey: Int,
-      broadcast: Boolean,
-      query: QueryContext,
-  ): Seq[Table] =
-    val (leftFields, leftBatches) = side(left, query)
-    val (rightFields, rightBatches) = side(right, query)
-    val width = math.max(query.conf.defaultShufflePartitions, 1)
-    if (broadcast) then
-      val (fields, batch) =
-        WideJoin.broadcastLeft(
-          leftBatches,
-          rightBatches,
-          leftFields,
-          rightFields,
-          leftKey,
-          rightKey,
-        )
-      Seq(Table(fields, batch))
-    else
-      val (fields, batches) =
-        WideJoin.hashLeft(
-          leftBatches,
-          rightBatches,
-          leftFields,
-          rightFields,
-          leftKey,
-          rightKey,
-          width,
-          query.conf,
-          buckets(query),
-        )
+        if outer then
+          WideJoin.hashLeft(
+            leftBatches,
+            rightBatches,
+            leftFields,
+            rightFields,
+            leftKey,
+            rightKey,
+            width,
+            query.conf,
+            buckets(query),
+          )
+        else
+          WideJoin.hash(
+            leftBatches,
+            rightBatches,
+            leftFields,
+            rightFields,
+            leftKey,
+            rightKey,
+            width,
+            query.conf,
+            buckets(query),
+          )
       batches.map(batch => Table(fields, batch))
 
   private def buckets(query: QueryContext): WideJoin.BucketEval =
@@ -296,10 +283,7 @@ private[execution] object WideRun:
   private def distincted(child: PhysicalOp, query: QueryContext): Table =
     val tables = runOp(child, query)
     val fields = schema(tables, child, "wide distinct")
-    val input =
-      if tables.isEmpty then Seq(WideBatch.encode(WidePack.toColumns(Vector.empty, fields)))
-      else tables.map(_.batch)
-    Table(fields, WideUnique(input))
+    Table(fields, WideUnique(presentOrEmpty(tables.map(_.batch), fields)))
 
   private def windowed(
       child: PhysicalOp,
@@ -310,10 +294,7 @@ private[execution] object WideRun:
       query: QueryContext,
   ): Table =
     val (fields, batches) = side(child, query)
-    val input =
-      if batches.isEmpty then Seq(WideBatch.encode(WidePack.toColumns(Vector.empty, fields)))
-      else batches
-    val batch = WideWindow.rank(input, partitions, keys, calls, frame)
+    val batch = WideWindow.rank(presentOrEmpty(batches, fields), partitions, keys, calls, frame)
     val out = fields ++ calls.map(call => WindowFn.fieldOf(call, fields))
     Table(out, batch)
 
@@ -327,32 +308,32 @@ private[execution] object WideRun:
     val (leftFields, leftBatches) = side(left, query)
     val (rightFields, rightBatches) = side(right, query)
     val fields = leftFields
-    val leftInput =
-      if leftBatches.isEmpty then Seq(WideBatch.encode(WidePack.toColumns(Vector.empty, fields)))
-      else leftBatches
-    val rightInput =
-      if rightBatches.isEmpty then
-        Seq(WideBatch.encode(WidePack.toColumns(Vector.empty, rightFields)))
-      else rightBatches
+    val leftInput = presentOrEmpty(leftBatches, fields)
+    val rightInput = presentOrEmpty(rightBatches, rightFields)
     val batch =
       if present then WideUnique.intersect(leftInput, rightInput, all)
       else WideUnique.except(leftInput, rightInput, all)
     Table(fields, batch)
 
+  private def presentOrEmpty(
+      batches: Seq[ColumnBatch],
+      fields: Vector[ColumnField],
+  ): Seq[ColumnBatch] =
+    if batches.isEmpty then Seq(ColumnSlices.empty(fields)) else batches
+
   private def schema(tables: Seq[Table], child: PhysicalOp, what: String): Vector[ColumnField] =
-    tables.headOption
-      .map(_.fields)
-      .orElse(WideLowering.fieldsOf(child))
-      .getOrElse(
-        throw new IllegalStateException(s"$what child ${child.shape} has no schema"),
-      )
+    knownFields(tables, child, s"$what child ${child.shape} has no schema")
 
   private def side(op: PhysicalOp, query: QueryContext): (Vector[ColumnField], Seq[ColumnBatch]) =
     val tables = runOp(op, query)
-    val fields = tables.headOption
+    (knownFields(tables, op, s"wide join child ${op.shape} has no schema"), tables.map(_.batch))
+
+  private def knownFields(
+      tables: Seq[Table],
+      op: PhysicalOp,
+      missing: String,
+  ): Vector[ColumnField] =
+    tables.headOption
       .map(_.fields)
       .orElse(WideLowering.fieldsOf(op))
-      .getOrElse(
-        throw new IllegalStateException(s"wide join child ${op.shape} has no schema"),
-      )
-    (fields, tables.map(_.batch))
+      .getOrElse(throw new IllegalStateException(missing))

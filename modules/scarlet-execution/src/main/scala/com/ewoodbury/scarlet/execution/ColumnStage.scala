@@ -234,24 +234,24 @@ private[execution] object ColumnStage:
       case Tree.Distinct(input) =>
         val parts = eval(input, query)
         query.memory.withReservation(liveBytes(parts)) {
-          ColumnDistinct.run(parts, query)
+          ColumnDistinct.run(parts)
         }
       case Tree.Intersect(left, right, all) =>
         val leftParts = eval(left, query)
         val rightParts = eval(right, query)
         query.memory.withReservation(liveBytes(leftParts) + liveBytes(rightParts)) {
-          ColumnSetOp.intersect(leftParts, rightParts, query, all)
+          ColumnSetOp.intersect(leftParts, rightParts, all)
         }
       case Tree.Except(left, right, all) =>
         val leftParts = eval(left, query)
         val rightParts = eval(right, query)
         query.memory.withReservation(liveBytes(leftParts) + liveBytes(rightParts)) {
-          ColumnSetOp.except(leftParts, rightParts, query, all)
+          ColumnSetOp.except(leftParts, rightParts, all)
         }
       case Tree.Window(input, partitions, keys, calls, frame) =>
         val parts = eval(input, query)
         query.memory.withReservation(liveBytes(parts)) {
-          ColumnWindow.rank(parts, partitions, keys, calls, frame, query)
+          ColumnWindow.rank(parts, partitions, keys, calls, frame)
         }
 
   private def liveBytes(parts: Seq[Partition[_]]): Long =
