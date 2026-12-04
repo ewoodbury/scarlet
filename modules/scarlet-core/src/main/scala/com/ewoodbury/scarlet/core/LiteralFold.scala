@@ -64,8 +64,34 @@ private[core] object LiteralFold:
         cols.lift(input).flatten.flatMap(scalar).collect { case ColumnLiteral.Utf8(value) =>
           ColumnLiteral.Int32(TextRule.length(value))
         }
+      case ColumnExpr.Upper(input) =>
+        cols.lift(input).flatten.flatMap(scalar).collect { case ColumnLiteral.Utf8(value) =>
+          ColumnLiteral.Utf8(TextRule.upper(value))
+        }
+      case ColumnExpr.Lower(input) =>
+        cols.lift(input).flatten.flatMap(scalar).collect { case ColumnLiteral.Utf8(value) =>
+          ColumnLiteral.Utf8(TextRule.lower(value))
+        }
+      case ColumnExpr.Trim(input, end, chars) =>
+        foldedTrim(input, end, chars, cols)
       case ColumnExpr.IsNull(input) =>
         cols.lift(input).flatten.flatMap(scalar).map(_ => ColumnLiteral.Bool(false))
+      case _ => None
+
+  private def foldedTrim(
+      input: Int,
+      end: TextTrim,
+      chars: Option[Int],
+      cols: Vector[Option[ColumnLiteral]],
+  ): Option[ColumnLiteral] =
+    cols.lift(input).flatten.flatMap(scalar) match
+      case Some(ColumnLiteral.Utf8(value)) =>
+        chars match
+          case None => Some(ColumnLiteral.Utf8(TextRule.trim(value, end)))
+          case Some(at) =>
+            cols.lift(at).flatten.flatMap(scalar).collect { case ColumnLiteral.Utf8(cut) =>
+              ColumnLiteral.Utf8(TextRule.trim(value, end, cut))
+            }
       case _ => None
 
   private def arithmetic(

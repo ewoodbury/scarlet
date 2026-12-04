@@ -721,6 +721,7 @@ private object SqlFrom:
       SqlConvert.unwrap(expr) match
         case column: Column => List(column)
         case function: Function => SqlSubstring.expressions(function).flatMap(columnsIn)
+        case trim: TrimFunction => SqlString.inputs(trim).flatMap(columnsIn)
         case casted: CastExpression => columnsIn(casted.getLeftExpression)
         case extract: ExtractExpression => columnsIn(extract.getExpression)
         case signed: SignedExpression => columnsIn(signed.getExpression)

@@ -238,6 +238,20 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
     agree(sql, calendar, dates = Set("d"))
   }
 
+  "upper, lower, and trim" should "match DuckDB on mixed case, spaces, and a null" in {
+    val sql =
+      """select k,
+        |  upper(w) as u,
+        |  lower(w) as l,
+        |  trim(w) as t,
+        |  ltrim(w) as lt,
+        |  rtrim(w) as rt,
+        |  trim(w, 'xy') as cut
+        |from words
+        |order by k""".stripMargin
+    agree(sql, words)
+  }
+
   "a window offset" should "match DuckDB on lag, lead, first_value, and last_value" in {
     val sql =
       """select k, q,
@@ -467,6 +481,21 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
           ),
         ),
         1,
+      ),
+    )
+
+  private def words: Map[String, DistCollection[WideRow]] =
+    Map(
+      "words" -> DistCollection.ofColumns(
+        Vector(
+          WideInput.ints("k", Array(1, 2, 3, 4)),
+          WideInput.nullableStrings(
+            "w",
+            Array("  AbC  ", "", "xxhiyy", "straße"),
+            Array(true, false, true, true),
+          ),
+        ),
+        2,
       ),
     )
 
