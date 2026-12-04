@@ -7,7 +7,7 @@ import com.ewoodbury.scarlet.core.{CompareOp, HostText, TextRule, TextTrim}
  *
  * A null cell stays null. An empty string has length zero. `"é"` has length 1 and `"e\u0301"` has
  * length 2. `slice` uses those same units. A start past the end is empty. The end is exclusive and
- * clamped to the string length. `upper`, `lower`, and `trim` use [[TextRule]].
+ * clamped to the string length. `upper`, `lower`, `trim`, and `concat` use [[TextRule]].
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 object WideText:
@@ -82,6 +82,31 @@ object WideText:
         DictUtf8Column.fromNullable(values.toSeq)
       case (other, _) =>
         throw new IllegalArgumentException(s"trim of ${other.logicalType} is not supported")
+
+  def concat(left: Column, right: Column, skipNull: Boolean, count: Int): DictUtf8Column =
+    (left, right) match
+      case (leftText: DictUtf8Column, rightText: DictUtf8Column) =>
+        val values = new Array[Option[String]](count)
+        var row = 0
+        while row < count do
+          val leftOn = leftText.isValid(row)
+          val rightOn = rightText.isValid(row)
+          values(row) =
+            if leftOn && rightOn then
+              Some(
+                TextRule.concat(
+                  leftText.dictionary(leftText.codes(row)),
+                  rightText.dictionary(rightText.codes(row)),
+                ),
+              )
+            else if skipNull && leftOn then Some(leftText.dictionary(leftText.codes(row)))
+            else if skipNull && rightOn then Some(rightText.dictionary(rightText.codes(row)))
+            else if skipNull then Some("")
+            else None
+          row += 1
+        DictUtf8Column.fromNullable(values.toSeq)
+      case (other, _) =>
+        throw new IllegalArgumentException(s"concat of ${other.logicalType} is not supported")
 
   private def transform(
       column: Column,

@@ -74,8 +74,20 @@ private[core] object LiteralFold:
         }
       case ColumnExpr.Trim(input, end, chars) =>
         foldedTrim(input, end, chars, cols)
+      case ColumnExpr.Concat(left, right, _) =>
+        foldedConcat(left, right, cols)
       case ColumnExpr.IsNull(input) =>
         cols.lift(input).flatten.flatMap(scalar).map(_ => ColumnLiteral.Bool(false))
+      case _ => None
+
+  private def foldedConcat(
+      left: Int,
+      right: Int,
+      cols: Vector[Option[ColumnLiteral]],
+  ): Option[ColumnLiteral] =
+    (cols.lift(left).flatten.flatMap(scalar), cols.lift(right).flatten.flatMap(scalar)) match
+      case (Some(ColumnLiteral.Utf8(leftValue)), Some(ColumnLiteral.Utf8(rightValue))) =>
+        Some(ColumnLiteral.Utf8(TextRule.concat(leftValue, rightValue)))
       case _ => None
 
   private def foldedTrim(

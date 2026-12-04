@@ -269,6 +269,8 @@ private[scarlet] object WideCompute:
           textMap(columns, input, row, TextRule.lower, "lower")
         case ColumnExpr.Trim(input, end, chars) =>
           textTrim(columns, input, end, chars, row)
+        case ColumnExpr.Concat(left, right, skipNull) =>
+          textConcat(columns, left, right, skipNull, row)
         case ColumnExpr.Minute(input) =>
           Cell.Int32(EpochMinute.minute(longAt(columns(input), row)))
         case ColumnExpr.TruncMinute(input) =>
@@ -332,6 +334,23 @@ private[scarlet] object WideCompute:
                 throw new IllegalArgumentException(s"trim of $other is not supported")
       case other =>
         throw new IllegalArgumentException(s"trim of $other is not supported")
+
+  private def textConcat(
+      columns: Vector[WideColumn],
+      left: Int,
+      right: Int,
+      skipNull: Boolean,
+      row: Int,
+  ): Cell =
+    (columns(left).cell(row), columns(right).cell(row)) match
+      case (Cell.Utf8(leftValue), Cell.Utf8(rightValue)) =>
+        Cell.Utf8(TextRule.concat(leftValue, rightValue))
+      case (Cell.Utf8(leftValue), Cell.Null) if skipNull => Cell.Utf8(leftValue)
+      case (Cell.Null, Cell.Utf8(rightValue)) if skipNull => Cell.Utf8(rightValue)
+      case (Cell.Null, Cell.Null) if skipNull => Cell.Utf8("")
+      case (Cell.Null, _) | (_, Cell.Null) => Cell.Null
+      case (other, _) =>
+        throw new IllegalArgumentException(s"concat of $other is not supported")
 
   private def datePart(
       columns: Vector[WideColumn],
@@ -453,6 +472,8 @@ private[scarlet] object WideCompute:
       case ColumnExpr.Lower(input) => on(columns, input, row)
       case ColumnExpr.Trim(input, _, chars) =>
         on(columns, input, row) && chars.forall(at => on(columns, at, row))
+      case ColumnExpr.Concat(left, right, skipNull) =>
+        skipNull || (on(columns, left, row) && on(columns, right, row))
       case ColumnExpr.Minute(input) => on(columns, input, row)
       case ColumnExpr.TruncMinute(input) => on(columns, input, row)
       case ColumnExpr.Year(input) => on(columns, input, row)

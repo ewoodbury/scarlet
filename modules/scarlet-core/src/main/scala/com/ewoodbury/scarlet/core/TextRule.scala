@@ -11,8 +11,8 @@ import scala.annotation.tailrec
  * map one Unicode code point at a time. `Character.toUpperCase` leaves `ß` unchanged; the map uses
  * `ẞ` so the result matches DuckDB. Default `trim` drops Unicode space separators
  * (`Character.isSpaceChar`) from the named ends. A second argument lists the code points to drop
- * instead. An empty list leaves the string. `LIKE` stays [[LikeMatch]]. Equality of a dictionary
- * string stays on its codes.
+ * instead. An empty list leaves the string. `concat` joins two strings in order. `LIKE` stays
+ * [[LikeMatch]]. Equality of a dictionary string stays on its codes.
  */
 enum TextTrim:
   case Both, Leading, Trailing
@@ -36,6 +36,8 @@ object TextRule:
   def lower(text: String): String = mapCodes(text, Character.toLowerCase)
 
   def trim(text: String, end: TextTrim): String = cut(text, end, Character.isSpaceChar)
+
+  def concat(left: String, right: String): String = left.concat(right)
 
   def trim(text: String, end: TextTrim, chars: String): String =
     if chars.isEmpty then text

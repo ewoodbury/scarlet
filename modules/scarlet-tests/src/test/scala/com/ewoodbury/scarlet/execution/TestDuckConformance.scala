@@ -277,6 +277,20 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
     agree(sql, words)
   }
 
+  "concat and ||" should "match DuckDB on present and null strings" in {
+    val sql =
+      """select k,
+        |  a || b as piped,
+        |  concat(a, b) as joined,
+        |  concat(a, b, '!') as tagged,
+        |  concat(a) as just_a,
+        |  concat(NULL, NULL) as empty,
+        |  'A' || 'B' as folded
+        |from parts
+        |order by k""".stripMargin
+    agree(sql, parts)
+  }
+
   "a window offset" should "match DuckDB on lag, lead, first_value, and last_value" in {
     val sql =
       """select k, q,
@@ -518,6 +532,26 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
             "w",
             Array("  AbC  ", "", "xxhiyy", "straße"),
             Array(true, false, true, true),
+          ),
+        ),
+        2,
+      ),
+    )
+
+  private def parts: Map[String, DistCollection[WideRow]] =
+    Map(
+      "parts" -> DistCollection.ofColumns(
+        Vector(
+          WideInput.ints("k", Array(1, 2, 3, 4, 5)),
+          WideInput.nullableStrings(
+            "a",
+            Array("hi", "hi", "", "", ""),
+            Array(true, true, false, true, false),
+          ),
+          WideInput.nullableStrings(
+            "b",
+            Array("there", "", "there", "x", ""),
+            Array(true, false, true, true, false),
           ),
         ),
         2,
