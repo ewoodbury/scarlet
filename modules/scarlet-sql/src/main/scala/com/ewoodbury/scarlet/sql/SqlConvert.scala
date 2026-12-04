@@ -276,7 +276,7 @@ private object SqlConvert:
     unwrap(expressionOf(item)) match
       case function: Function
           if SqlExpr.dateTrunc(function) || SqlExpr.exactHost(function) ||
-            SqlSubstring.mentioned(function) =>
+            SqlSubstring.mentioned(function) || SqlCoalesce.mentioned(function) =>
         None
       case function: Function =>
         if function.isDistinct then Some(distinctAggregate(function))

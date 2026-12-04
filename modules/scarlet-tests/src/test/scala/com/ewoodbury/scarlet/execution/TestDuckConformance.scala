@@ -216,6 +216,16 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
     agree(sql, measures)
   }
 
+  "coalesce and nullif" should "match DuckDB on a present and a missing value" in {
+    val sql =
+      """select k, q,
+        |  coalesce(q, 0) as filled,
+        |  nullif(q, 4) as skipped
+        |from measures
+        |order by k, q""".stripMargin
+    agree(sql, measures)
+  }
+
   "a window offset" should "match DuckDB on lag, lead, first_value, and last_value" in {
     val sql =
       """select k, q,

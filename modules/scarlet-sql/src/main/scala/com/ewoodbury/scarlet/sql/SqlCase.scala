@@ -60,7 +60,7 @@ private[sql] object SqlCase:
     (next, Some(ordinal))
 
   /** An int beside a decimal becomes that decimal. Int beside int stays int. */
-  private def align(
+  private[sql] def align(
       frame: SqlConvert.Frame,
       thenArm: Option[Int],
       elseArm: Option[Int],
@@ -77,7 +77,7 @@ private[sql] object SqlCase:
           case _ => (frame, thenArm, elseArm)
       case _ => (frame, thenArm, elseArm)
 
-  private def sameKind(
+  private[sql] def sameKind(
       thenFrame: SqlConvert.Frame,
       thenArm: Option[Int],
       elseFrame: SqlConvert.Frame,
