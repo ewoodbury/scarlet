@@ -302,6 +302,17 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
     agree(sql, words)
   }
 
+  "ilike" should "match DuckDB on mixed case, ß, and a null" in {
+    val sql =
+      """select k,
+        |  w ilike '%a%' as has_a,
+        |  w not ilike 'A%' as not_a,
+        |  'Straße' ilike 'STRAẞE' as folded
+        |from words
+        |order by k""".stripMargin
+    agree(sql, words)
+  }
+
   "a window offset" should "match DuckDB on lag, lead, first_value, and last_value" in {
     val sql =
       """select k, q,

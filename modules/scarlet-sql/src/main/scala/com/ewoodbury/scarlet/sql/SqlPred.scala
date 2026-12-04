@@ -7,13 +7,14 @@ import net.sf.jsqlparser.expression.operators.relational.*
 import com.ewoodbury.scarlet.core.*
 
 /**
- * A WHERE clause. Comparisons, `BETWEEN`, and `LIKE` combine with AND, OR, and NOT.
+ * A WHERE clause. Comparisons, `BETWEEN`, `LIKE`, and `ILIKE` combine with AND, OR, and NOT.
  *
  * A scalar subquery becomes the one value it returns. A decimal or float cell keeps its kind. A
  * correlated sum, min, max, or average is the grouped inner side joined back. Anything else names
- * its node. A lone `LIKE` stays a column filter. `BETWEEN` is the two inclusive compares.
- * `IS NULL` and `IS NOT NULL` are a bool that is never unknown: a null input is true for `IS NULL`
- * and false for `IS NOT NULL`.
+ * its node. A lone `LIKE` stays a column filter. `ILIKE` lowers both sides with [[TextRule]] and
+ * reuses the `LIKE` compare. `BETWEEN` is the two inclusive compares. `IS NULL` and `IS NOT NULL`
+ * are a bool that is never unknown: a null input is true for `IS NULL` and false for
+ * `IS NOT NULL`.
  */
 private object SqlPred:
 
@@ -82,23 +83,50 @@ private object SqlPred:
       frame: SqlConvert.Frame,
   ): SqlConvert.Frame =
     refuseLike(like)
-    wideOrBool(op, like.getLeftExpression, like.getRightExpression, frame)
+    if insensitive(like) then
+      val (built, ordinal) = ilikeBool(op, like, frame)
+      built.filter(ordinal, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
+    else wideOrBool(op, like.getLeftExpression, like.getRightExpression, frame)
 
-  /** A boolean `LIKE`. AND, OR, NOT, and a searched case share this compare. */
+  /** A boolean `LIKE` or `ILIKE`. AND, OR, NOT, and a searched case share this compare. */
   private def likeBool(
       like: LikeExpression,
       frame: SqlConvert.Frame,
   ): (SqlConvert.Frame, Int) =
-    compareBool(likeOp(like), like.getLeftExpression, like.getRightExpression, frame)
+    val op = likeOp(like)
+    if insensitive(like) then ilikeBool(op, like, frame)
+    else compareBool(op, like.getLeftExpression, like.getRightExpression, frame)
 
   private def likeOp(like: LikeExpression): CompareOp =
     refuseLike(like)
     if like.isNot then CompareOp.Unlike else CompareOp.Like
 
   private def refuseLike(like: LikeExpression): Unit =
-    if like.getEscape != null || like.isCaseInsensitive || like.isUseBinary then
+    if like.getEscape != null || like.isUseBinary then SqlConvert.unsupported(like)
+    if !insensitive(like) && like.getLikeKeyWord != LikeExpression.KeyWord.LIKE then
       SqlConvert.unsupported(like)
-    if like.getLikeKeyWord != LikeExpression.KeyWord.LIKE then SqlConvert.unsupported(like)
+
+  private def insensitive(like: LikeExpression): Boolean =
+    like.isCaseInsensitive || like.getLikeKeyWord == LikeExpression.KeyWord.ILIKE
+
+  private def ilikeBool(
+      op: CompareOp,
+      like: LikeExpression,
+      frame: SqlConvert.Frame,
+  ): (SqlConvert.Frame, Int) =
+    val (leftFrame, left) = lowerText(like.getLeftExpression, frame)
+    val (rightFrame, right) = lowerText(like.getRightExpression, leftFrame)
+    rightFrame.bind(ColumnExpr.Compare(op, left, right))
+
+  private def lowerText(expr: Expression, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+    SqlConvert.unwrap(expr) match
+      case _: NullValue => SqlString.nullText(frame)
+      case other =>
+        val (placed, ordinal) = SqlString.sideText(other, frame)
+        SqlConvert.kindAt(placed, ordinal) match
+          case ColumnKind.Utf8 => placed.bind(ColumnExpr.Lower(ordinal))
+          case otherKind =>
+            throw new IllegalArgumentException(s"ilike of $otherKind is not supported")
 
   private def wideOrBool(
       op: CompareOp,
@@ -162,7 +190,7 @@ private object SqlPred:
     case CompareOp.Like | CompareOp.Unlike =>
       throw new IllegalArgumentException("a pattern is not ordered")
 
-  /** A boolean column. Comparisons, `BETWEEN`, `LIKE`, AND, OR, and NOT. */
+  /** A boolean column. Comparisons, `BETWEEN`, `LIKE`, `ILIKE`, AND, OR, and NOT. */
   private[sql] def condition(expr: Expression, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     SqlConvert.unwrap(expr) match
       case like: LikeExpression => likeBool(like, frame)

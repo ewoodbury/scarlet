@@ -136,20 +136,16 @@ class TestSqlLikeOr extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   "a refused like" should "name the node" in {
     refused("select count(*) from books where title like 'a%' escape '!'", "LikeExpression")
-    refused("select count(*) from books where title ilike 'a%'", "LikeExpression")
     refused("select count(*) from books where title like binary 'a%'", "LikeExpression")
     refused(
       "select count(*) from books where title like 'a%' or title like 'b%' escape '!'",
       "LikeExpression",
     )
     refused(
-      "select count(*) from books where title like 'a%' or title ilike 'b%'",
-      "LikeExpression",
-    )
-    refused(
       "select count(*) from books where title like 'a%' or title like binary 'b%'",
       "LikeExpression",
     )
+    refused("select count(*) from books where title ilike 'a%' escape '!'", "LikeExpression")
   }
 
   "a pattern on the left" should "stay unordered" in {
