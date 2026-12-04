@@ -513,8 +513,19 @@ object WideExpr:
         Float64Column.of(out, packed(live), length)
       case ColumnKind.Decimal(precision, scale) =>
         WideDecimal.castFrom(column, precision, scale, length)
+      case ColumnKind.Utf8 =>
+        DictUtf8Column.fromNullable(
+          (0 until length).map(row => if live(row) then Some(castText(column, row)) else None),
+        )
       case _ =>
         throw new IllegalArgumentException(s"cannot cast to $to")
+
+  private def castText(column: Column, row: Int): String = column match
+    case values: Int32Column => values.values(row).toString
+    case values: Int64Column => values.values(row).toString
+    case values: BoolColumn => (values.values(row) != 0).toString
+    case texts: DictUtf8Column => texts.dictionary(texts.codes(row))
+    case _ => throw new IllegalArgumentException(s"cannot cast ${column.logicalType} to varchar")
 
   private def castInt(column: Column, row: Int): Int = column match
     case values: Int32Column => values.values(row)
