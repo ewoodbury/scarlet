@@ -17,11 +17,12 @@ import com.ewoodbury.scarlet.core.*
  * One expression lowered to an ordinal.
  *
  * A column stays put. A literal, arithmetic, minute, year, month, day, hour, second, dow, doy,
- * quarter, week, length, substring, the host replace, `UPPER`, `LOWER`, `TRIM`, `CONCAT`, `||`, a
- * searched case, a numeric `CAST`, `IS NULL`, `COALESCE`, `NULLIF`, `LIKE`, or `ILIKE` appends a
- * compute. A date literal and a month or day interval fold to one literal. A fractional token is a
- * scaled decimal. An exponent is refused. An integer literal stays an integer. An integer compared
- * with a scaled decimal gains that scale. The new ordinal is the one just appended.
+ * quarter, week, isodow, isoyear, length, substring, the host replace, `UPPER`, `LOWER`, `TRIM`,
+ * `CONCAT`, `||`, a searched case, a numeric `CAST`, `IS NULL`, `COALESCE`, `NULLIF`, `LIKE`, or
+ * `ILIKE` appends a compute. A date literal and a month or day interval fold to one literal. A
+ * fractional token is a scaled decimal. An exponent is refused. An integer literal stays an
+ * integer. An integer compared with a scaled decimal gains that scale. The new ordinal is the one
+ * just appended.
  */
 private object SqlExpr:
 
@@ -72,6 +73,9 @@ private object SqlExpr:
     else if named(name, "quarter") then
       datePart(extract, frame, ColumnExpr.Quarter.apply, "quarter")
     else if named(name, "week") then datePart(extract, frame, ColumnExpr.Week.apply, "week")
+    else if named(name, "isodow") then datePart(extract, frame, ColumnExpr.Isodow.apply, "isodow")
+    else if named(name, "isoyear") then
+      datePart(extract, frame, ColumnExpr.Isoyear.apply, "isoyear")
     else minuteOf(extract, frame)
 
   private def named(name: String, expected: String): Boolean =

@@ -263,6 +263,18 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
     agree(sql, calendar, dates = Set("d"))
   }
 
+  "extract isodow and isoyear" should "match DuckDB on a date and a timestamp literal" in {
+    val sql =
+      """select k,
+        |  extract(isodow from d) as isodow,
+        |  extract(isoyear from d) as isoyear,
+        |  extract(isoyear from cast('2019-12-30 00:00:00' as timestamp)) as prev,
+        |  extract(isoyear from cast('2021-01-01 00:00:00' as timestamp)) as next
+        |from calendar
+        |order by k""".stripMargin
+    agree(sql, calendar, dates = Set("d"))
+  }
+
   "upper, lower, and trim" should "match DuckDB on mixed case, spaces, and a null" in {
     val sql =
       """select k,

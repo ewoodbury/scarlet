@@ -3,8 +3,8 @@ package com.ewoodbury.scarlet.columnar
 import com.ewoodbury.scarlet.core.DateRule
 
 /**
- * Calendar year, month, day, hour, second, dow, doy, quarter, or ISO week of an int32 day count or
- * an int64 epoch in seconds.
+ * Calendar year, month, day, hour, second, dow, doy, quarter, ISO week, isodow, or isoyear of an
+ * int32 day count or an int64 epoch in seconds.
  *
  * A null cell stays null. An int32 day uses [[DateRule.yearOfDay]], [[DateRule.monthOfDay]], or
  * [[DateRule.dayOfMonth]]. An int64 epoch uses [[DateRule.yearOfEpoch]],
@@ -40,6 +40,12 @@ object WideDate:
 
   def week(column: Column, count: Int): Int32Column =
     part(column, count, DateRule.weekOfDay, DateRule.weekOfEpoch, "week")
+
+  def isodow(column: Column, count: Int): Int32Column =
+    part(column, count, DateRule.isodowOfDay, DateRule.isodowOfEpoch, "isodow")
+
+  def isoyear(column: Column, count: Int): Int32Column =
+    part(column, count, DateRule.isoyearOfDay, DateRule.isoyearOfEpoch, "isoyear")
 
   private def part(
       column: Column,
