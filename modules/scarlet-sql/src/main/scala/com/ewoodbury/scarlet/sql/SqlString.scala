@@ -124,7 +124,7 @@ private[sql] object SqlString:
             throw new IllegalArgumentException(s"concat of $other is not supported")
       }
 
-  private def nullText(frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+  private[sql] def nullText(frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     val (emptyFrame, empty) = frame.bind(ColumnExpr.Lit(ColumnLiteral.Utf8("")))
     val (flagFrame, flag) = emptyFrame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(true)))
     flagFrame.bind(ColumnExpr.Case(flag, None, Some(empty)))

@@ -25,10 +25,11 @@ import com.ewoodbury.scarlet.core.*
  * NOT IN matches nothing when that key contains a null. Any other correlated scalar names that
  * pattern. Comparisons combine with AND, OR, and NOT. Arithmetic, count, sum, min, max, avg, and
  * an exact count of distinct values. A string compares with JVM order. `LIKE` uses `%` and `_`,
- * and it combines with AND and NOT. OR of `LIKE` names the node. A searched case may test `LIKE`.
- * `length` is the UTF-16 length. `substring` and `substr` accept the FROM / FOR form, a comma
- * form, and a missing length that returns the rest of the string. Start is a 1-based literal at
- * least 1. A start below 1, a negative length, or `substring(s FOR n)` without FROM names the
+ * and it combines with AND, OR, and NOT. `ILIKE` lowers both sides with [[TextRule]] and reuses
+ * that compare. ESCAPE and a binary `LIKE` name the node. A searched case may test `LIKE` or
+ * `ILIKE`. `length` is the UTF-16 length. `substring` and `substr` accept the FROM / FOR form, a
+ * comma form, and a missing length that returns the rest of the string. Start is a 1-based literal
+ * at least 1. A start below 1, a negative length, or `substring(s FOR n)` without FROM names the
  * node. `upper`, `lower`, and `trim` use [[TextRule]]; `ltrim` and `rtrim` are the one-sided
  * forms. `concat` skips a null argument; `||` is null if either side is null. A group has any
  * number of keys. An integer in GROUP BY is the 1-based select ordinal. A column that is not in

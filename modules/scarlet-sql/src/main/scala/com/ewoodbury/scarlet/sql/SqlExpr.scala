@@ -8,7 +8,7 @@ import net.sf.jsqlparser.expression.operators.arithmetic.{
   Multiplication,
   Subtraction,
 }
-import net.sf.jsqlparser.expression.operators.relational.IsNullExpression
+import net.sf.jsqlparser.expression.operators.relational.{IsNullExpression, LikeExpression}
 import net.sf.jsqlparser.schema.Column
 
 import com.ewoodbury.scarlet.core.*
@@ -18,10 +18,10 @@ import com.ewoodbury.scarlet.core.*
  *
  * A column stays put. A literal, arithmetic, minute, year, month, day, hour, second, dow, doy,
  * quarter, week, length, substring, the host replace, `UPPER`, `LOWER`, `TRIM`, `CONCAT`, `||`, a
- * searched case, a numeric `CAST`, `IS NULL`, `COALESCE`, or `NULLIF` appends a compute. A date
- * literal and a month or day interval fold to one literal. A fractional token is a scaled decimal.
- * An exponent is refused. An integer literal stays an integer. An integer compared with a scaled
- * decimal gains that scale. The new ordinal is the one just appended.
+ * searched case, a numeric `CAST`, `IS NULL`, `COALESCE`, `NULLIF`, `LIKE`, or `ILIKE` appends a
+ * compute. A date literal and a month or day interval fold to one literal. A fractional token is a
+ * scaled decimal. An exponent is refused. An integer literal stays an integer. An integer compared
+ * with a scaled decimal gains that scale. The new ordinal is the one just appended.
  */
 private object SqlExpr:
 
@@ -52,6 +52,7 @@ private object SqlExpr:
       case trim: TrimFunction => SqlString.bindTrim(trim, frame)
       case searched: CaseExpression => SqlCase.bind(searched, frame)
       case isNull: IsNullExpression => SqlPred.isNullOf(isNull, frame)
+      case like: LikeExpression => SqlPred.condition(like, frame)
       case other => SqlConvert.unsupported(other)
 
   private[sql] def extractOf(
