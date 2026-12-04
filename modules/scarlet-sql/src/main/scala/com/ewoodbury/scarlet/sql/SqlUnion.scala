@@ -3,14 +3,7 @@ package com.ewoodbury.scarlet.sql
 import scala.jdk.CollectionConverters.*
 
 import net.sf.jsqlparser.schema.Column
-import net.sf.jsqlparser.statement.select.{
-  OrderByElement,
-  ParenthesedSelect,
-  PlainSelect,
-  Select,
-  SetOperationList,
-  UnionOp as SqlUnionOp,
-}
+import net.sf.jsqlparser.statement.select.{UnionOp as SqlUnionOp, *}
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
