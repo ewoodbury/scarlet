@@ -75,8 +75,8 @@ private object SqlPred:
       case isNull: IsNullExpression =>
         val (built, ordinal) = isNullOf(isNull, frame)
         built.filter(ordinal, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
-      case function: Function if SqlStarts.mentioned(function) =>
-        val (built, ordinal) = SqlStarts.bind(function, frame)
+      case function: Function if boolFunction(function) =>
+        val (built, ordinal) = SqlExpr.side(function, frame)
         built.filter(ordinal, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
       case other => SqlConvert.unsupported(other)
 
@@ -231,8 +231,11 @@ private object SqlPred:
       case in: InExpression => SqlIn.asBool(in, frame)
       case between: Between => SqlBetween.asBool(between, frame, outerNot = false)
       case isNull: IsNullExpression => isNullOf(isNull, frame)
-      case function: Function if SqlStarts.mentioned(function) => SqlStarts.bind(function, frame)
+      case function: Function if boolFunction(function) => SqlExpr.side(function, frame)
       case other => SqlConvert.unsupported(other)
+
+  private def boolFunction(function: Function): Boolean =
+    SqlStarts.mentioned(function) || SqlContains.mentioned(function)
 
   private[sql] def isNullOf(
       isNull: IsNullExpression,

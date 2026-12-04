@@ -233,6 +233,9 @@ object WideText:
   def endsWith(column: Column, suffix: Column, count: Int): BoolColumn =
     affix(column, suffix, count, "ends_with", TextRule.endsWith)
 
+  def contains(column: Column, needle: Column, count: Int): BoolColumn =
+    affix(column, needle, count, "contains", TextRule.contains)
+
   def position(column: Column, needle: Column, count: Int): Int32Column =
     (column, needle) match
       case (texts: DictUtf8Column, parts: DictUtf8Column) =>

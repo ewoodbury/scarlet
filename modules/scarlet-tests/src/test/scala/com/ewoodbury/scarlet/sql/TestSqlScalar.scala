@@ -21,6 +21,7 @@ class TestSqlScalar extends AnyFlatSpec with Matchers:
     classified("select coalesce(w, '') from t") shouldBe Option.empty[SqlConvert.Aggregate]
     classified("select left(w, 1) from t") shouldBe Option.empty[SqlConvert.Aggregate]
     classified("select starts_with(w, 'a') from t") shouldBe Option.empty[SqlConvert.Aggregate]
+    classified("select contains(w, 'a') from t") shouldBe Option.empty[SqlConvert.Aggregate]
     classified("select position('a' in w) from t") shouldBe Option.empty[SqlConvert.Aggregate]
     classified("select replace(w, 'a', 'b') from t") shouldBe Option.empty[SqlConvert.Aggregate]
     classified("select translate(w, 'a', 'b') from t") shouldBe Option.empty[SqlConvert.Aggregate]
