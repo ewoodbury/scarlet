@@ -3,13 +3,18 @@ package com.ewoodbury.scarlet.core
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-/** Filter moves under a project. An unread inner column is dropped. Joins and groups stay put. */
+/**
+ * Filter moves under a project, a join side, or an aggregate key. An unread inner column is
+ * dropped.
+ */
 class TestOptimize extends AnyFlatSpec with Matchers:
 
   private val scan = Rel.Scan(
     Schema(Vector(ColumnField("n", ColumnKind.Int32), ColumnField("m", ColumnKind.Int32))),
   )
-  private val right = Rel.Scan(Schema(Vector(ColumnField("n", ColumnKind.Int32))))
+  private val right = Rel.Scan(
+    Schema(Vector(ColumnField("n", ColumnKind.Int32), ColumnField("p", ColumnKind.Int32))),
+  )
   private val greater = ColumnCompare(CompareOp.Gt, ColumnLiteral.Int32(0))
   private val eqNull = ColumnCompare(CompareOp.Eq, ColumnLiteral.Int32(0))
 
@@ -59,7 +64,7 @@ class TestOptimize extends AnyFlatSpec with Matchers:
     )
   }
 
-  "a filter of a join" should "stay above the join" in {
+  "a filter of a join" should "filter the left source column" in {
     val join = Rel.Join(
       scan,
       right,
@@ -69,11 +74,91 @@ class TestOptimize extends AnyFlatSpec with Matchers:
       outer = false,
     )
     val filtered = Rel.Filter(join, column = 0, eqNull)
+    Optimize.simplify(filtered) shouldBe Rel.Join(
+      Rel.Filter(scan, column = 0, eqNull),
+      right,
+      JoinKey(0),
+      JoinKey(0),
+      broadcast = None,
+      outer = false,
+    )
+  }
+
+  "a filter of a join" should "filter the remapped right source column" in {
+    val join = Rel.Join(
+      scan,
+      right,
+      JoinKey(0),
+      JoinKey(0),
+      broadcast = None,
+      outer = false,
+    )
+    val filtered = Rel.Filter(join, column = 2, greater)
+    Optimize.simplify(filtered) shouldBe Rel.Join(
+      scan,
+      Rel.Filter(right, column = 1, greater),
+      JoinKey(0),
+      JoinKey(0),
+      broadcast = None,
+      outer = false,
+    )
+  }
+
+  "a filter of a left join" should "stay above the join when it reads the right" in {
+    val join = Rel.Join(
+      scan,
+      right,
+      JoinKey(0),
+      JoinKey(0),
+      broadcast = None,
+      outer = true,
+    )
+    val filtered = Rel.Filter(join, column = 2, greater)
     Optimize.simplify(filtered) shouldBe filtered
   }
 
-  "a filter of a group" should "stay above the group" in {
+  "a filter of a left join" should "filter the left source column" in {
+    val join = Rel.Join(
+      scan,
+      right,
+      JoinKey(0),
+      JoinKey(0),
+      broadcast = None,
+      outer = true,
+    )
+    val filtered = Rel.Filter(join, column = 0, eqNull)
+    Optimize.simplify(filtered) shouldBe Rel.Join(
+      Rel.Filter(scan, column = 0, eqNull),
+      right,
+      JoinKey(0),
+      JoinKey(0),
+      broadcast = None,
+      outer = true,
+    )
+  }
+
+  "a filter of a group" should "filter the source key" in {
     val grouped = Rel.Aggregate(scan, Vector(0), Vector.empty[Measure])
     val filtered = Rel.Filter(grouped, column = 0, greater)
+    Optimize.simplify(filtered) shouldBe Rel.Aggregate(
+      Rel.Filter(scan, column = 0, greater),
+      Vector(0),
+      Vector.empty[Measure],
+    )
+  }
+
+  "a filter of a remapped group key" should "filter the source column" in {
+    val grouped = Rel.Aggregate(scan, Vector(1), Vector.empty[Measure])
+    val filtered = Rel.Filter(grouped, column = 0, greater)
+    Optimize.simplify(filtered) shouldBe Rel.Aggregate(
+      Rel.Filter(scan, column = 1, greater),
+      Vector(1),
+      Vector.empty[Measure],
+    )
+  }
+
+  "a filter of a measure" should "stay above the group" in {
+    val grouped = Rel.Aggregate(scan, Vector(0), Vector(Measure.Sum(1)))
+    val filtered = Rel.Filter(grouped, column = 1, greater)
     Optimize.simplify(filtered) shouldBe filtered
   }

@@ -40,7 +40,7 @@ class TestSqlQ11 extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     )
     columnar.map(_.cells) shouldBe plain.map(_.cells)
     columnar.map(_.cells) shouldBe expected
-    shape shouldBe "WideProject(WideSort(WideFilter2(WideGroupList(WideCompute(WideFilter5(WideBroadcastJoin(WideBroadcastJoin(Scan,Scan),Scan)))))))"
+    shape shouldBe "WideProject(WideSort(WideFilter2(WideGroupList(WideCompute(WideBroadcastJoin(WideBroadcastJoin(Scan,Scan),WideFilter1(Scan)))))))"
   }
 
   private def both(
