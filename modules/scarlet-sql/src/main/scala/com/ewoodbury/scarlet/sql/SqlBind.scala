@@ -11,11 +11,20 @@ import com.ewoodbury.scarlet.core.*
  * that [[Rel]] first. Execution is still [[ColumnLower]] and
  * [[com.ewoodbury.scarlet.execution.ColumnStage]].
  *
- * A [[SqlResult.Value]] is computed in [[SqlConvert]] before this bind. The rebuilt plan is
- * attached and is not executed for that long. Routing the scalar through the rebuilt plan would
- * re-run the count or fold and is not done here.
+ * A scalar is computed on [[prepare]] so the long and the plan see the same simplified tree.
  */
 private[sql] object SqlBind:
+
+  /** The rows a scalar aggregate should read. Both flags on simplify the plan first. */
+  private[sql] def prepare(rows: DistCollection[WideRow]): DistCollection[WideRow] =
+    if !ScarletConf.get.sqlRel || !ScarletConf.get.optimize then rows
+    else
+      RelOf.fromWide(rows.plan) match
+        case None => rows
+        case Some(rel) =>
+          val simplified = Optimize.simplify(rel)
+          if simplified == rel then rows
+          else DistCollection(PlanOf.fromRel(simplified, PlanOf.sources(rows.plan)))
 
   def apply(result: SqlResult): SqlResult =
     if !ScarletConf.get.sqlRel then result

@@ -227,6 +227,20 @@ class TestOptimize extends AnyFlatSpec with Matchers:
     Optimize.simplify(filtered) shouldBe flag
   }
 
+  "a filter on a grouped join" should "keep the count column in the group width" in {
+    val grouped = Rel.Aggregate(scan, Vector(0), Vector(Measure.Sum(1)))
+    val joined = Rel.Join(grouped, right, JoinKey(0), JoinKey(0), None, outer = false)
+    val filtered = Rel.Filter(joined, column = 2, greater)
+    Optimize.simplify(filtered) shouldBe Rel.Join(
+      Rel.Filter(grouped, column = 2, greater),
+      right,
+      JoinKey(0),
+      JoinKey(0),
+      None,
+      outer = false,
+    )
+  }
+
   "a false filter of a literal" should "stay above the input" in {
     val flag = Rel.Compute(scan, ColumnExpr.Lit(ColumnLiteral.Bool(false)), "ok")
     val filtered =

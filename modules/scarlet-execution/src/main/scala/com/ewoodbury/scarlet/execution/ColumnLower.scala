@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.{ColumnField, GroupShape, JoinKey, Measure}
+import com.ewoodbury.scarlet.core.{ColumnField, GroupShape, JoinKey, Measure, Schema}
 
 /**
  * Builds the existing wide physical nodes from a [[ColumnOp]].
@@ -9,10 +9,11 @@ import com.ewoodbury.scarlet.core.{ColumnField, GroupShape, JoinKey, Measure}
  * a sort of one or more keys wrap that scan. [[lowerJoin]] rebuilds the wide join the planner
  * chooses, including the broadcast decision. An unhinted inner join whose both sides have a known
  * row count puts the smaller side on the right and projects back to the original output;
- * inner-join keys are equal, so the surviving key stands in for the dropped left key. A left join
- * is not reordered. [[lowerGroup]] rebuilds [[PhysicalOp.WideGroup]] or
- * [[PhysicalOp.WideGroupList]] from the same [[GroupShape]] rules. A sort of one or more supported
- * keys lowers; an empty key list stays out. Nothing here replaces the default planner.
+ * inner-join keys are equal, so the surviving key stands in for the dropped left key. The swap
+ * stays off when those keys differ in kind, including decimal scale. A left join is not reordered.
+ * [[lowerGroup]] rebuilds [[PhysicalOp.WideGroup]] or [[PhysicalOp.WideGroupList]] from the same
+ * [[GroupShape]] rules. A sort of one or more supported keys lowers; an empty key list stays out.
+ * Nothing here replaces the default planner.
  */
 object ColumnLower:
 
@@ -56,9 +57,12 @@ object ColumnLower:
       WideLowering.fieldsOf(right),
     ) match
       case (Some(leftRows), Some(rightRows), Some(leftFields), Some(rightFields))
-          if leftRows < rightRows &&
-            leftKey.ordinal >= 0 && leftKey.ordinal < leftFields.size &&
-            rightKey.ordinal >= 0 && rightKey.ordinal < rightFields.size =>
+          if leftRows < rightRows && sameKeyKind(
+            leftFields,
+            rightFields,
+            leftKey.ordinal,
+            rightKey.ordinal,
+          ) =>
         val swapped = emitJoin(right, left, rightKey, leftKey, None, outer = false)
         PhysicalOp.WideProject(
           swapped,
@@ -82,6 +86,15 @@ object ColumnLower:
     else if useBroadcast then
       PhysicalOp.WideBroadcastJoin(left, right, leftKey.ordinal, rightKey.ordinal)
     else PhysicalOp.WideHashJoin(left, right, leftKey.ordinal, rightKey.ordinal)
+
+  private def sameKeyKind(
+      leftFields: Vector[ColumnField],
+      rightFields: Vector[ColumnField],
+      leftKey: Int,
+      rightKey: Int,
+  ): Boolean = (leftFields.lift(leftKey), rightFields.lift(rightKey)) match
+    case (Some(leftField), Some(rightField)) => Schema.sameKind(leftField.kind, rightField.kind)
+    case _ => false
 
   /** Original output: left columns, then right columns except the right key. */
   private def restoreSpec(

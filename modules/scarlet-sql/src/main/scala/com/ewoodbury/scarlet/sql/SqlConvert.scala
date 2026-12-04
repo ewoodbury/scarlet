@@ -178,35 +178,37 @@ private object SqlConvert:
     val filtered = marked.filter(column, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
     SqlResult.Value(filtered.rows.count(), filtered.rows.plan)
 
-  private def scalar(kind: Aggregate, frame: Frame): SqlResult = kind match
-    case Aggregate.Avg(_) =>
-      throw new IllegalArgumentException("avg needs a group")
-    case Aggregate.Count =>
-      SqlResult.Value(frame.rows.count(), frame.rows.plan)
-    case Aggregate.Present(expr) => countPresent(expr, frame)
-    case Aggregate.Distinct(expr) =>
-      plainColumn(expr, frame) match
-        case Some(ordinal) =>
-          kindAt(frame, ordinal) match
-            case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 =>
-              SqlResult.Value(frame.rows.countDistinctColumn(ordinal), frame.rows.plan)
-            case other =>
-              throw new IllegalArgumentException(s"distinct of $other is not supported")
-        case None => unsupported(unwrap(expr))
-    case Aggregate.Of(name, expr) =>
-      val (placed, ordinal) = SqlExpr.side(expr, frame)
-      val kindOf = kindAt(placed, ordinal)
-      val (built, column, resultKind) = name match
-        case "sum" => summed(placed, ordinal, kindOf)
-        case "min" => (placed, ordinal, kindOf)
-        case "max" => (placed, ordinal, kindOf)
-        case other => throw new IllegalArgumentException(s"$other is not supported")
-      val value = name match
-        case "sum" => sumValue(built, column, resultKind)
-        case "min" => extremum(built, column, resultKind, least = true)
-        case "max" => extremum(built, column, resultKind, least = false)
-        case other => throw new IllegalArgumentException(s"$other is not supported")
-      SqlResult.Value(value, built.rows.plan)
+  private def scalar(kind: Aggregate, incoming: Frame): SqlResult =
+    val frame = incoming.copy(rows = SqlBind.prepare(incoming.rows))
+    kind match
+      case Aggregate.Avg(_) =>
+        throw new IllegalArgumentException("avg needs a group")
+      case Aggregate.Count =>
+        SqlResult.Value(frame.rows.count(), frame.rows.plan)
+      case Aggregate.Present(expr) => countPresent(expr, frame)
+      case Aggregate.Distinct(expr) =>
+        plainColumn(expr, frame) match
+          case Some(ordinal) =>
+            kindAt(frame, ordinal) match
+              case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 =>
+                SqlResult.Value(frame.rows.countDistinctColumn(ordinal), frame.rows.plan)
+              case other =>
+                throw new IllegalArgumentException(s"distinct of $other is not supported")
+          case None => unsupported(unwrap(expr))
+      case Aggregate.Of(name, expr) =>
+        val (placed, ordinal) = SqlExpr.side(expr, frame)
+        val kindOf = kindAt(placed, ordinal)
+        val (built, column, resultKind) = name match
+          case "sum" => summed(placed, ordinal, kindOf)
+          case "min" => (placed, ordinal, kindOf)
+          case "max" => (placed, ordinal, kindOf)
+          case other => throw new IllegalArgumentException(s"$other is not supported")
+        val value = name match
+          case "sum" => sumValue(built, column, resultKind)
+          case "min" => extremum(built, column, resultKind, least = true)
+          case "max" => extremum(built, column, resultKind, least = false)
+          case other => throw new IllegalArgumentException(s"$other is not supported")
+        SqlResult.Value(value, built.rows.plan)
 
   private def summed(frame: Frame, ordinal: Int, kind: ColumnKind): (Frame, Int, ColumnKind) =
     kind match
