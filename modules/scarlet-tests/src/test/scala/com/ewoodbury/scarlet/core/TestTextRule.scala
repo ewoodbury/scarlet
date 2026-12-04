@@ -172,3 +172,30 @@ class TestTextRule extends AnyFlatSpec with Matchers:
     TextRule.translate("\uD83D\uDE00x", "\uD83D\uDE00", "Y") shouldBe "Yx"
     TextRule.translate("aaa", "a", "") shouldBe ""
   }
+
+  "ascii and chr" should "read or emit a Unicode code point and name an invalid code" in {
+    TextRule.ascii("A") shouldBe 65
+    TextRule.ascii("") shouldBe 0
+    TextRule.ascii("AB") shouldBe 65
+    TextRule.ascii("straße") shouldBe 115
+    TextRule.ascii("\uD83D\uDE00") shouldBe 128512
+    TextRule.ascii("e\u0301") shouldBe 101
+    TextRule.chr(65) shouldBe "A"
+    TextRule.chr(0) shouldBe "\u0000"
+    TextRule.chr(10) shouldBe "\n"
+    TextRule.chr(223) shouldBe "ß"
+    TextRule.chr(128512) shouldBe "\uD83D\uDE00"
+    TextRule.chr(1114111) shouldBe "\uDBFF\uDFFF"
+    val negative = intercept[IllegalArgumentException] {
+      val _ = TextRule.chr(-1)
+    }
+    negative.getMessage should include("Invalid UTF8 Codepoint -1")
+    val over = intercept[IllegalArgumentException] {
+      val _ = TextRule.chr(1114112)
+    }
+    over.getMessage should include("Invalid UTF8 Codepoint 1114112")
+    val surrogate = intercept[IllegalArgumentException] {
+      val _ = TextRule.chr(0xd800)
+    }
+    surrogate.getMessage should include("Invalid UTF8 Codepoint 55296")
+  }

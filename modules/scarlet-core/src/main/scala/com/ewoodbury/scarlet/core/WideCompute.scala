@@ -287,6 +287,10 @@ private[scarlet] object WideCompute:
           textReplace(columns, input, from, to, row)
         case ColumnExpr.Translate(input, from, to) =>
           textTranslate(columns, input, from, to, row)
+        case ColumnExpr.Ascii(input) =>
+          textAscii(columns, input, row)
+        case ColumnExpr.Chr(input) =>
+          textChr(columns, input, row)
         case ColumnExpr.Repeat(input, count) =>
           textRepeat(columns, input, count, row)
         case ColumnExpr.Reverse(input) =>
@@ -456,6 +460,20 @@ private[scarlet] object WideCompute:
       case (Cell.Null, _, _) | (_, Cell.Null, _) | (_, _, Cell.Null) => Cell.Null
       case (other, _, _) =>
         throw new IllegalArgumentException(s"translate of $other is not supported")
+
+  private def textAscii(columns: Vector[WideColumn], input: Int, row: Int): Cell =
+    columns(input).cell(row) match
+      case Cell.Utf8(text) => Cell.Int32(TextRule.ascii(text))
+      case Cell.Null => Cell.Null
+      case other =>
+        throw new IllegalArgumentException(s"ascii of $other is not supported")
+
+  private def textChr(columns: Vector[WideColumn], input: Int, row: Int): Cell =
+    columns(input).cell(row) match
+      case Cell.Int32(code) => Cell.Utf8(TextRule.chr(code))
+      case Cell.Null => Cell.Null
+      case other =>
+        throw new IllegalArgumentException(s"chr of $other is not supported")
 
   private def textPosition(
       columns: Vector[WideColumn],
@@ -638,6 +656,8 @@ private[scarlet] object WideCompute:
         on(columns, input, row) && on(columns, from, row) && on(columns, to, row)
       case ColumnExpr.Translate(input, from, to) =>
         on(columns, input, row) && on(columns, from, row) && on(columns, to, row)
+      case ColumnExpr.Ascii(input) => on(columns, input, row)
+      case ColumnExpr.Chr(input) => on(columns, input, row)
       case ColumnExpr.Repeat(input, count) => on(columns, input, row) && on(columns, count, row)
       case ColumnExpr.Reverse(input) => on(columns, input, row)
       case ColumnExpr.Lpad(input, width, pad) =>

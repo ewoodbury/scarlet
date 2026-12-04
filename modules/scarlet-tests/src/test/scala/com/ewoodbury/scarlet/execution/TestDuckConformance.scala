@@ -397,6 +397,18 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
     agree(sql, ends)
   }
 
+  "ascii and chr" should "match DuckDB on a first code point, an emoji, and a null" in {
+    val sql =
+      """select k,
+        |  ascii(w) as a,
+        |  chr(65) as letter,
+        |  ascii('') as empty,
+        |  chr(128512) as folded
+        |from ends
+        |order by k""".stripMargin
+    agree(sql, ends)
+  }
+
   "repeat" should "match DuckDB on a positive, a non-positive, and a null count" in {
     val sql =
       """select k,

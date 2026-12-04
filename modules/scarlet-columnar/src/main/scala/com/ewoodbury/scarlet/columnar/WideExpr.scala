@@ -87,6 +87,10 @@ object WideExpr:
         WideText.replace(at(batch, input), at(batch, from), at(batch, to), length)
       case ColumnExpr.Translate(input, from, to) =>
         WideText.translate(at(batch, input), at(batch, from), at(batch, to), length)
+      case ColumnExpr.Ascii(input) =>
+        WideText.ascii(at(batch, input), length)
+      case ColumnExpr.Chr(input) =>
+        WideText.chr(at(batch, input), length)
       case ColumnExpr.Repeat(input, count) =>
         WideText.repeat(at(batch, input), at(batch, count), length)
       case ColumnExpr.Reverse(input) =>
