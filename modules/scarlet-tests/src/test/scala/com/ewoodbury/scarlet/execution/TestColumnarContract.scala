@@ -4,7 +4,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{Plan, ScarletConf, WindowCall, WindowFn}
 
 /** Executable inventory of the logical shapes selected by the columnar planner. */
 class TestColumnarContract
@@ -29,8 +29,8 @@ class TestColumnarContract
     // A null key refuses the shape rather than excluding it. Outer joins are covered by execution
     // tests, not contract fixtures, because the contract does not track the int refusals either.
     // A type-changing pair map lowers and declines at tryRun, so it is in neither list.
-    excluded.size shouldBe 34
-    (accepted.size + excluded.size) shouldBe 285
+    excluded.size shouldBe 35
+    (accepted.size + excluded.size) shouldBe 286
     val mismatches = accepted.flatMap { expected =>
       expected.longProbe match
         case None => Nil
@@ -837,6 +837,15 @@ class TestColumnarContract
       ExcludedCase("cogroup", Plan.CoGroupOp(pairSource, rightPairSource)),
       ExcludedCase("intersect", Plan.IntersectOp(intSource, intSource)),
       ExcludedCase("except", Plan.ExceptOp(intSource, intSource)),
+      ExcludedCase(
+        "window",
+        Plan.WindowOp(
+          intSource,
+          Vector.empty,
+          Vector.empty,
+          Vector(WindowCall(WindowFn.RowNumber, "rn")),
+        ),
+      ),
       ExcludedCase("sortBy", Plan.SortByOp(intSource, (value: Int) => value, Ordering.Int)),
       ExcludedCase("mapValues to string", stringMapValues),
       ExcludedCase("mapValues to double", doubleMapValues),

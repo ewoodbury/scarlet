@@ -1,0 +1,276 @@
+package com.ewoodbury.scarlet.execution
+
+import org.scalatest.BeforeAndAfterEach
+import org.scalatest.flatspec.AnyFlatSpec
+import org.scalatest.matchers.should.Matchers
+
+import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+
+/**
+ * SQL ranking windows lower onto ColumnStage. Results match optimize off, the row path, and a
+ * small DuckDB oracle. Frame clauses, named windows, and other window functions still name the
+ * node.
+ */
+@SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.IsInstanceOf"))
+class TestSqlWindow extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+
+  private val original = ScarletConf.get
+  private val base = original.copy(
+    columnarExecution = true,
+    columnarBatchSize = 4,
+    threadPoolSize = 2,
+    defaultShufflePartitions = 2,
+    spillEnabled = false,
+    sqlRel = true,
+  )
+
+  override def beforeEach(): Unit =
+    super.beforeEach()
+    ExecutionModuleSupport.initialize()
+    ScarletConf.set(base)
+
+  override def afterEach(): Unit =
+    ScarletConf.set(original)
+    ()
+
+  "row_number" should "number rows in the window order" in {
+    val sql =
+      "select k, row_number() over (order by k, q) as rn from sales order by k, rn"
+    val expected = List(
+      Vector(Cell.Int32(1), Cell.Int64(1)),
+      Vector(Cell.Int32(1), Cell.Int64(2)),
+      Vector(Cell.Int32(2), Cell.Int64(3)),
+      Vector(Cell.Int32(2), Cell.Int64(4)),
+      Vector(Cell.Int32(3), Cell.Int64(5)),
+    )
+    val (columnar, shape) = rows(sql, sales, optimize = true)
+    val (plain, _) = rows(sql, sales, optimize = false)
+    val (rowPath, _) = rows(sql, sales, optimize = true, columnar = false)
+    columnar shouldBe expected
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, sales, Set.empty)) shouldBe true
+    shape should include("WideWindow")
+  }
+
+  "rank and dense_rank" should "share a number on a tie" in {
+    val sql =
+      """select k,
+        |  rank() over (order by k) as rk,
+        |  dense_rank() over (order by k) as dk
+        |from sales
+        |order by k, rk""".stripMargin
+    val expected = List(
+      Vector(Cell.Int32(1), Cell.Int64(1), Cell.Int64(1)),
+      Vector(Cell.Int32(1), Cell.Int64(1), Cell.Int64(1)),
+      Vector(Cell.Int32(2), Cell.Int64(3), Cell.Int64(2)),
+      Vector(Cell.Int32(2), Cell.Int64(3), Cell.Int64(2)),
+      Vector(Cell.Int32(3), Cell.Int64(5), Cell.Int64(3)),
+    )
+    val (columnar, shape) = rows(sql, sales, optimize = true)
+    val (plain, _) = rows(sql, sales, optimize = false)
+    val (rowPath, _) = rows(sql, sales, optimize = true, columnar = false)
+    columnar shouldBe expected
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, sales, Set.empty)) shouldBe true
+    shape should include("WideWindow")
+  }
+
+  "a partitioned window" should "restart numbering in each group" in {
+    val sql =
+      """select grp, k, row_number() over (partition by grp order by k) as rn
+        |from grouped
+        |order by grp, k""".stripMargin
+    val expected = List(
+      Vector(Cell.Utf8("a"), Cell.Int32(1), Cell.Int64(1)),
+      Vector(Cell.Utf8("a"), Cell.Int32(2), Cell.Int64(2)),
+      Vector(Cell.Utf8("a"), Cell.Int32(3), Cell.Int64(3)),
+      Vector(Cell.Utf8("b"), Cell.Int32(1), Cell.Int64(1)),
+      Vector(Cell.Utf8("b"), Cell.Int32(2), Cell.Int64(2)),
+    )
+    val (columnar, shape) = rows(sql, grouped, optimize = true)
+    val (plain, _) = rows(sql, grouped, optimize = false)
+    val (rowPath, _) = rows(sql, grouped, optimize = true, columnar = false)
+    columnar shouldBe expected
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, grouped, Set.empty)) shouldBe true
+    shape should include("WideWindow")
+  }
+
+  "a descending window" should "order the ranks from the high key" in {
+    val sql =
+      "select k, row_number() over (order by k desc, q) as rn from sales order by k desc, q, rn"
+    val (columnar, _) = rows(sql, sales, optimize = true)
+    val (plain, _) = rows(sql, sales, optimize = false)
+    val (rowPath, _) = rows(sql, sales, optimize = true, columnar = false)
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, sales, Set.empty)) shouldBe true
+    columnar.headOption shouldBe Some(Vector(Cell.Int32(3), Cell.Int64(1)))
+  }
+
+  "a window over nulls" should "treat a null partition key as one group and order nulls last" in {
+    val sql =
+      """select grp, k, row_number() over (partition by grp order by k) as rn
+        |from nullable""".stripMargin
+    val expected = List(
+      Vector(Cell.Utf8("a"), Cell.Int32(1), Cell.Int64(1)),
+      Vector(Cell.Utf8("a"), Cell.Int32(2), Cell.Int64(2)),
+      Vector(Cell.Utf8("b"), Cell.Null, Cell.Int64(1)),
+      Vector(Cell.Null, Cell.Int32(1), Cell.Int64(1)),
+    )
+    val (columnar, _) = rows(sql, nullable, optimize = true)
+    val (plain, _) = rows(sql, nullable, optimize = false)
+    val (rowPath, _) = rows(sql, nullable, optimize = true, columnar = false)
+    // Window output order is partition keys ascending, then order keys, with nulls last.
+    columnar shouldBe expected
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+  }
+
+  "a window on a split scan" should "see every partition" in {
+    val sql =
+      "select k, row_number() over (order by k) as rn from split_ids order by k, rn"
+    val (columnar, shape) = rows(sql, split, optimize = true)
+    val (plain, _) = rows(sql, split, optimize = false)
+    val (rowPath, _) = rows(sql, split, optimize = true, columnar = false)
+    columnar shouldBe List(
+      Vector(Cell.Int32(1), Cell.Int64(1)),
+      Vector(Cell.Int32(2), Cell.Int64(2)),
+      Vector(Cell.Int32(3), Cell.Int64(3)),
+      Vector(Cell.Int32(4), Cell.Int64(4)),
+    )
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, split, Set.empty)) shouldBe true
+    shape should include("WideWindow")
+  }
+
+  "a limited window" should "keep the first ranks after the window" in {
+    val sql =
+      "select k, row_number() over (order by k, q) as rn from sales order by k, q, rn limit 2"
+    val (columnar, _) = rows(sql, sales, optimize = true)
+    val (plain, _) = rows(sql, sales, optimize = false)
+    columnar shouldBe List(
+      Vector(Cell.Int32(1), Cell.Int64(1)),
+      Vector(Cell.Int32(1), Cell.Int64(2)),
+    )
+    columnar shouldBe plain
+    sameRows(columnar, DuckConformance.query(sql, sales, Set.empty)) shouldBe true
+  }
+
+  "a frame clause" should "name the node" in {
+    val thrown = the[IllegalArgumentException] thrownBy {
+      val _ = Sql.run(
+        "select k, row_number() over (order by k rows between unbounded preceding and current row) as rn from sales",
+        sales,
+      )
+    }
+    thrown.getMessage should include("AnalyticExpression")
+  }
+
+  "a named window" should "name the node" in {
+    val thrown = the[IllegalArgumentException] thrownBy {
+      val _ = Sql.run(
+        "select k, row_number() over w as rn from sales window w as (order by k)",
+        sales,
+      )
+    }
+    thrown.getMessage should include("AnalyticExpression")
+  }
+
+  "rank without order" should "name the node" in {
+    val thrown = the[IllegalArgumentException] thrownBy {
+      val _ = Sql.run("select k, rank() over () as rk from sales", sales)
+    }
+    thrown.getMessage should include("AnalyticExpression")
+  }
+
+  "sum over a window" should "name the node" in {
+    val thrown = the[IllegalArgumentException] thrownBy {
+      val _ = Sql.run("select k, sum(q) over (order by k) as total from sales", sales)
+    }
+    thrown.getMessage should include("AnalyticExpression")
+  }
+
+  private def rows(
+      sql: String,
+      input: Map[String, DistCollection[WideRow]],
+      optimize: Boolean,
+      columnar: Boolean = true,
+  ): (List[Vector[Cell]], String) =
+    ScarletConf.set(base.copy(optimize = optimize, columnarExecution = columnar))
+    Sql.run(sql, input) match
+      case SqlResult.Rows(result) =>
+        val lowered = ColumnarPlanner.lower(result.plan).map(_.shape).getOrElse("none")
+        (result.collect().toList.map(_.cells), lowered)
+      case SqlResult.Value(_, _) => fail("expected rows")
+
+  private def sameRows(left: List[Vector[Cell]], right: List[Vector[Cell]]): Boolean =
+    left.sizeCompare(right) == 0 && left.zip(right).forall((a, b) => sameRow(a, b))
+
+  private def sameRow(left: Vector[Cell], right: Vector[Cell]): Boolean =
+    left.sizeCompare(right) == 0 && left.zip(right).forall((a, b) => sameCell(a, b))
+
+  private def sameCell(left: Cell, right: Cell): Boolean = (left, right) match
+    case (Cell.Null, Cell.Null) => true
+    case (Cell.Utf8(a), Cell.Utf8(b)) => a == b
+    case _ =>
+      (numeric(left), numeric(right)) match
+        case (Some(a), Some(b)) => a.compareTo(b) == 0
+        case _ => left == right
+
+  private def numeric(cell: Cell): Option[java.math.BigDecimal] = cell match
+    case Cell.Int32(value) => Some(java.math.BigDecimal.valueOf(value.toLong))
+    case Cell.Int64(value) => Some(java.math.BigDecimal.valueOf(value))
+    case Cell.Decimal(_, scale, unscaled) => Some(java.math.BigDecimal.valueOf(unscaled, scale))
+    case _ => None
+
+  private def sales: Map[String, DistCollection[WideRow]] =
+    Map(
+      "sales" -> DistCollection.ofColumns(
+        Vector(
+          WideInput.ints("k", Array(1, 1, 2, 2, 3)),
+          WideInput.ints("q", Array(10, 1, 4, 5, 7)),
+        ),
+        1,
+      ),
+    )
+
+  private def grouped: Map[String, DistCollection[WideRow]] =
+    Map(
+      "grouped" -> DistCollection.ofColumns(
+        Vector(
+          WideInput.strings("grp", Array("a", "a", "a", "b", "b")),
+          WideInput.ints("k", Array(1, 2, 3, 1, 2)),
+        ),
+        1,
+      ),
+    )
+
+  private def nullable: Map[String, DistCollection[WideRow]] =
+    Map(
+      "nullable" -> DistCollection.ofColumns(
+        Vector(
+          WideInput.nullableStrings(
+            "grp",
+            Array("a", "a", "", "b"),
+            Array(true, true, false, true),
+          ),
+          WideInput.nullableInts("k", Array(2, 1, 1, 0), Array(true, true, true, false)),
+        ),
+        1,
+      ),
+    )
+
+  private def split: Map[String, DistCollection[WideRow]] =
+    Map(
+      "split_ids" -> DistCollection.ofColumns(
+        Vector(WideInput.ints("k", Array(4, 1, 3, 2))),
+        2,
+      ),
+    )

@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, Partition, WideColumns, WideRow}
+import com.ewoodbury.scarlet.core.*
 
 /**
  * Runs a wide scan, filter, and project without the element interpreter.
@@ -93,6 +93,8 @@ private[execution] object WideRun:
       Seq(setOp(left, right, query, present = true))
     case PhysicalOp.WideExcept(left, right) =>
       Seq(setOp(left, right, query, present = false))
+    case PhysicalOp.WideWindow(child, partitions, keys, calls) =>
+      Seq(windowed(child, partitions, keys, calls, query))
     case PhysicalOp.Columns(_) =>
       throw new IllegalStateException("wide run declines PhysicalOp.Columns")
     case other =>
@@ -304,6 +306,21 @@ private[execution] object WideRun:
       if tables.isEmpty then Seq(WideBatch.encode(WidePack.toColumns(Vector.empty, fields)))
       else tables.map(_.batch)
     Table(fields, WideUnique(input))
+
+  private def windowed(
+      child: PhysicalOp,
+      partitions: Vector[Int],
+      keys: Vector[SortKey],
+      calls: Vector[WindowCall],
+      query: QueryContext,
+  ): Table =
+    val (fields, batches) = side(child, query)
+    val input =
+      if batches.isEmpty then Seq(WideBatch.encode(WidePack.toColumns(Vector.empty, fields)))
+      else batches
+    val batch = WideWindow.rank(input, partitions, keys, calls)
+    val out = fields ++ calls.map(call => ColumnField(call.name, ColumnKind.Int64))
+    Table(out, batch)
 
   private def setOp(
       left: PhysicalOp,

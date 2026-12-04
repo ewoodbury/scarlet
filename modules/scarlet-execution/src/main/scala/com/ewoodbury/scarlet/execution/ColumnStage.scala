@@ -94,6 +94,12 @@ private[execution] object ColumnStage:
     case Distinct(input: Tree)
     case Intersect(left: Tree, right: Tree)
     case Except(left: Tree, right: Tree)
+    case Window(
+        input: Tree,
+        partitions: Vector[Int],
+        keys: Vector[SortKey],
+        calls: Vector[WindowCall],
+    )
 
   def run(op: PhysicalOp, query: QueryContext): Option[Seq[Partition[WideRow]]] =
     compiled(op).map { tree =>
@@ -147,6 +153,8 @@ private[execution] object ColumnStage:
       compiled(left).flatMap(l => compiled(right).map(r => Tree.Intersect(l, r)))
     case PhysicalOp.WideExcept(left, right) =>
       compiled(left).flatMap(l => compiled(right).map(r => Tree.Except(l, r)))
+    case PhysicalOp.WideWindow(child, partitions, keys, calls) =>
+      compiled(child).map(tree => Tree.Window(tree, partitions, keys, calls))
     // Not the default plan. Do not fall through a later catch-all change.
     case PhysicalOp.Columns(_) => None
     case _ => None
@@ -245,6 +253,11 @@ private[execution] object ColumnStage:
         val rightParts = eval(right, query)
         query.memory.withReservation(liveBytes(leftParts) + liveBytes(rightParts)) {
           ColumnSetOp.except(leftParts, rightParts, query)
+        }
+      case Tree.Window(input, partitions, keys, calls) =>
+        val parts = eval(input, query)
+        query.memory.withReservation(liveBytes(parts)) {
+          ColumnWindow.rank(parts, partitions, keys, calls, query)
         }
 
   private def liveBytes(parts: Seq[Partition[_]]): Long =
