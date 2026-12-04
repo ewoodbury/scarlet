@@ -31,6 +31,10 @@ object Optimize:
             case None => Rel.Project(Rel.Project(innerInput, inner), outer)
         case join: Rel.Join =>
           prunedJoin(join, outer)
+        // UNION ALL keeps every row, so each arm can drop the same columns. A Distinct, an
+        // intersect, or an except compares whole tuples, so a project stays above those.
+        case Rel.Union(left, right) =>
+          simplify(Rel.Union(Rel.Project(left, outer), Rel.Project(right, outer)))
         case other => Rel.Project(other, outer)
     case Rel.Filter(input, column, compare) =>
       simplify(input) match

@@ -118,6 +118,48 @@ class TestSqlDerivedSet extends AnyFlatSpec with BeforeAndAfterEach with SqlQuer
     val _ = same(sql, ids(2))
   }
 
+  "a project over a derived union all" should "match DuckDB under an order by" in {
+    val sql =
+      "select v from (select id, v from left_pairs union all select id, v from right_pairs) t " +
+        "order by v"
+    val (columnar, shape) = rows(sql, pairs, optimize = true)
+    val (plain, _) = rows(sql, pairs, optimize = false)
+    val (rowPath, _) = rows(sql, pairs, optimize = true, columnar = false)
+    columnar shouldBe List(1, 1, 2, 3).map(v => Vector(Cell.Int32(v)))
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, pairs, Set.empty)) shouldBe true
+    shape should include("WideSort")
+  }
+
+  it should "push the project into both arms when nothing sorts above it" in {
+    val sql =
+      "select v from (select id, v from left_pairs union all select id, v from right_pairs) t"
+    val (columnar, shape) = rows(sql, pairs, optimize = true)
+    val (plain, _) = rows(sql, pairs, optimize = false)
+    val (rowPath, _) = rows(sql, pairs, optimize = true, columnar = false)
+    val byValue = (rows: List[Vector[Cell]]) => rows.sortBy(_.toString)
+    byValue(columnar) shouldBe byValue(List(1, 2, 1, 3).map(v => Vector(Cell.Int32(v))))
+    byValue(columnar) shouldBe byValue(plain)
+    byValue(columnar) shouldBe byValue(rowPath)
+    sameRows(
+      byValue(columnar),
+      byValue(DuckConformance.query(sql, pairs, Set.empty)),
+    ) shouldBe true
+    shape shouldBe "Union(WideProject(Scan), WideProject(Scan))"
+  }
+
+  "a project over a derived union" should "keep every column under the distinct" in {
+    val sql =
+      "select v from (select id, v from left_pairs union select id, v from right_pairs) t " +
+        "order by v"
+    val (columnar, _) = rows(sql, pairs, optimize = true)
+    val (plain, _) = rows(sql, pairs, optimize = false)
+    columnar shouldBe List(1, 1, 2, 3).map(v => Vector(Cell.Int32(v)))
+    columnar shouldBe plain
+    sameRows(columnar, DuckConformance.query(sql, pairs, Set.empty)) shouldBe true
+  }
+
   "a derived set operation without an alias" should "name the node" in {
     refused(
       "select id from (select id from dups except select id from others) where id > 1",
@@ -133,6 +175,19 @@ class TestSqlDerivedSet extends AnyFlatSpec with BeforeAndAfterEach with SqlQuer
       tables,
     )
   }
+
+  // left_pairs: (1,1) (2,2)   right_pairs: (3,1) (2,3)
+  private def pairs: Map[String, DistCollection[WideRow]] =
+    Map(
+      "left_pairs" -> DistCollection.ofColumns(
+        Vector(WideInput.ints("id", Array(1, 2)), WideInput.ints("v", Array(1, 2))),
+        1,
+      ),
+      "right_pairs" -> DistCollection.ofColumns(
+        Vector(WideInput.ints("id", Array(3, 2)), WideInput.ints("v", Array(1, 3))),
+        1,
+      ),
+    )
 
   // dups: 1,1,2,2,2,3,3   others: 1,2,2,4,1
   private def tables: Map[String, DistCollection[WideRow]] =
