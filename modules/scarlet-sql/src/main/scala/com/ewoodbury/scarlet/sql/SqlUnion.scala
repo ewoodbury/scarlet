@@ -9,11 +9,11 @@ import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
 
 /**
- * `UNION ALL` of two or more compatible selects.
+ * `UNION ALL` and `UNION` distinct of two or more compatible selects.
  *
  * Each arm is a [[PlainSelect]] that yields rows. Column kinds must match by ordinal. Names come
- * from the first arm. `UNION` distinct, `INTERSECT`, and `EXCEPT` name the node. A scalar arm is
- * refused.
+ * from the first arm. `UNION` distinct keeps the first copy of each tuple; nulls compare equal.
+ * `INTERSECT` and `EXCEPT` name the node. A scalar arm is refused.
  */
 private[sql] object SqlUnion:
 
@@ -28,16 +28,26 @@ private[sql] object SqlUnion:
       .map(_.asScala.toVector)
       .getOrElse(Vector.empty[net.sf.jsqlparser.statement.select.SetOperation])
     if selects.size < 2 || ops.size != selects.size - 1 then SqlConvert.unsupported(set)
-    if !ops.forall(unionAll) then SqlConvert.unsupported(set)
-    val rows = selects.map(select => arm(select, tables))
+    if !ops.forall(unionOp) then SqlConvert.unsupported(set)
+    val rows = selects.map(select => arm(select, tables, set))
     val combined = rows match
-      case first +: rest => rest.foldLeft(first)(align)
+      case first +: rest =>
+        ops.zip(rest).foldLeft(first) { (left, pair) =>
+          val (op, right) = pair
+          val aligned = align(left, right)
+          if unionAll(op) then aligned else aligned.distinct()
+        }
       case _ => SqlConvert.unsupported(set)
     SqlResult.Rows(limit(set, order(set, combined)))
 
   private def withItems(set: SetOperationList): Boolean =
     val items = set.getWithItemsList
     items != null && !items.isEmpty
+
+  private def unionOp(op: net.sf.jsqlparser.statement.select.SetOperation): Boolean =
+    op match
+      case _: SqlUnionOp => true
+      case _ => false
 
   private def unionAll(op: net.sf.jsqlparser.statement.select.SetOperation): Boolean =
     op match
@@ -47,25 +57,26 @@ private[sql] object SqlUnion:
   private def arm(
       select: Select,
       tables: Map[String, DistCollection[WideRow]],
+      node: SetOperationList,
   ): DistCollection[WideRow] =
     select match
-      case plain: PlainSelect => rowsOf(SqlConvert.convert(plain, tables), select)
+      case plain: PlainSelect => rowsOf(SqlConvert.convert(plain, tables), node)
       case body: ParenthesedSelect =>
         val inner = body.getPlainSelect
         val nested = body.getSelect
-        if inner != null then rowsOf(SqlConvert.convert(inner, tables), select)
+        if inner != null then rowsOf(SqlConvert.convert(inner, tables), node)
         else
           nested match
             case set: SetOperationList =>
               apply(set, tables) match
                 case SqlResult.Rows(rows) => rows
-                case SqlResult.Value(_, _) => SqlConvert.unsupported(select)
-            case plain: PlainSelect => rowsOf(SqlConvert.convert(plain, tables), select)
+                case SqlResult.Value(_, _) => SqlConvert.unsupported(node)
+            case plain: PlainSelect => rowsOf(SqlConvert.convert(plain, tables), node)
             case other => SqlConvert.unsupported(other)
       case set: SetOperationList =>
         apply(set, tables) match
           case SqlResult.Rows(rows) => rows
-          case SqlResult.Value(_, _) => SqlConvert.unsupported(select)
+          case SqlResult.Value(_, _) => SqlConvert.unsupported(node)
       case other => SqlConvert.unsupported(other)
 
   private def rowsOf(result: SqlResult, node: AnyRef): DistCollection[WideRow] =

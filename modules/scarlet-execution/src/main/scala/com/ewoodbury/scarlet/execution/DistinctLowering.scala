@@ -18,11 +18,20 @@ import com.ewoodbury.scarlet.execution.schema.{ColumnBinding, KernelChoice}
 private[execution] object DistinctLowering:
 
   def apply(child: PhysicalOp): Option[PhysicalOp] =
-    if tagged(child) && acceptedKind(child) then
+    if wideColumns(child) then Some(PhysicalOp.WideDistinct(child))
+    else if tagged(child) && acceptedKind(child) then
       Some(PhysicalOp.Dedupe(PhysicalOp.Exchange(child)))
     else
       LoweringTrace.note("DistinctOp", child.kind, "DistinctLowering")
       None
+
+  /**
+   * A wide column tree with a known schema. The typed distinct binder does not tag
+   * [[PhysicalOp.Kind.Columns]].
+   */
+  private def wideColumns(child: PhysicalOp): Boolean = child.kind match
+    case PhysicalOp.Kind.Columns => WideLowering.fieldsOf(child).isDefined
+    case _ => false
 
   /** Binder tag for this distinct, or false when the layout is one distinct refuses. */
   private def tagged(child: PhysicalOp): Boolean =

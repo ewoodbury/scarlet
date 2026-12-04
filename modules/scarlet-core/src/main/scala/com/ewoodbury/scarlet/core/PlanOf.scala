@@ -19,6 +19,7 @@ object PlanOf:
     case Plan.WideJoinOp(left, right, _, _, _) => sources(left) ++ sources(right)
     case Plan.WideLeftJoinOp(left, right, _, _, _) => sources(left) ++ sources(right)
     case Plan.UnionOp(left, right) => sources(left) ++ sources(right)
+    case Plan.DistinctOp(source) => sources(source)
     case Plan.RelOp(_) => Vector.empty[Plan[WideRow]]
     case _ => throw new IllegalArgumentException("plan has no rel source")
 
@@ -72,3 +73,6 @@ object PlanOf:
       val (leftPlan, afterLeft) = build(left, sources)
       val (rightPlan, afterRight) = build(right, afterLeft)
       (Plan.UnionOp(leftPlan, rightPlan), afterRight)
+    case Rel.Distinct(input) =>
+      val (child, after) = build(input, sources)
+      (Plan.DistinctOp(child), after)

@@ -30,6 +30,8 @@ object RelOf:
       (fromWide(left), fromWide(right)) match
         case (Some(leftRel), Some(rightRel)) => Some(Rel.Union(leftRel, rightRel))
         case _ => None
+    case Plan.DistinctOp(source) =>
+      fromWide(source).map(input => Rel.Distinct(input))
     case _ => None
 
   private def joined(

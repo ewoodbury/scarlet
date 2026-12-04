@@ -66,7 +66,7 @@ object PlanWide {
    */
   private def isWideRel(rel: Rel): Boolean = rel match {
     case Rel.Join(_, _, _, _, _, _) | Rel.Aggregate(_, _, _) | Rel.Sort(_, _) |
-        Rel.Limit(_, _, _) | Rel.Union(_, _) =>
+        Rel.Limit(_, _, _) | Rel.Union(_, _) | Rel.Distinct(_) =>
       true
     case Rel.Filter(input, _, _) => isWideRel(input)
     case Rel.Project(input, _) => isWideRel(input)
@@ -77,7 +77,7 @@ object PlanWide {
   /** True when the Rel root itself is a join, group, sort, or limit. */
   private def isDirectlyWideRel(rel: Rel): Boolean = rel match {
     case Rel.Join(_, _, _, _, _, _) | Rel.Aggregate(_, _, _) | Rel.Sort(_, _) |
-        Rel.Limit(_, _, _) | Rel.Union(_, _) =>
+        Rel.Limit(_, _, _) | Rel.Union(_, _) | Rel.Distinct(_) =>
       true
     case _ => false
   }

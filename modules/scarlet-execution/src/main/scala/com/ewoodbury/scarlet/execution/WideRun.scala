@@ -87,6 +87,8 @@ private[execution] object WideRun:
       Seq(limited(child, count, skip, query))
     case PhysicalOp.Union(left, right) =>
       runOp(left, query) ++ runOp(right, query)
+    case PhysicalOp.WideDistinct(child) =>
+      Seq(distincted(child, query))
     case PhysicalOp.Columns(_) =>
       throw new IllegalStateException("wide run declines PhysicalOp.Columns")
     case other =>
@@ -290,6 +292,14 @@ private[execution] object WideRun:
     val tables = runOp(child, query)
     val fields = schema(tables, child, "wide limit")
     Table(fields, WideOrder.limit(tables.map(_.batch), count, skip))
+
+  private def distincted(child: PhysicalOp, query: QueryContext): Table =
+    val tables = runOp(child, query)
+    val fields = schema(tables, child, "wide distinct")
+    val input =
+      if tables.isEmpty then Seq(WideBatch.encode(WidePack.toColumns(Vector.empty, fields)))
+      else tables.map(_.batch)
+    Table(fields, WideUnique(input))
 
   private def schema(tables: Seq[Table], child: PhysicalOp, what: String): Vector[ColumnField] =
     tables.headOption

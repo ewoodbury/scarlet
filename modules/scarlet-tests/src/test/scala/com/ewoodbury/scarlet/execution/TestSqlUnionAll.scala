@@ -127,14 +127,41 @@ class TestSqlUnionAll extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     shape should include("Union")
   }
 
-  "a union" should "still name the node" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(
-        "select id from left_ids union select id from right_ids",
-        tables,
-      )
-    }
-    thrown.getMessage should include("SetOperationList")
+  "a union" should "keep each value once" in {
+    val sql = "select id from left_ids union select id from left_ids order by id"
+    val (columnar, shape) = rows(sql, tables, optimize = true)
+    val (plain, _) = rows(sql, tables, optimize = false)
+    val (rowPath, _) = rows(sql, tables, optimize = true, columnar = false)
+    columnar shouldBe List(Vector(Cell.Int32(1)), Vector(Cell.Int32(3)))
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, tables, Set.empty)) shouldBe true
+    shape should include("WideDistinct")
+    shape should include("Union")
+  }
+
+  "a union of overlapping arms" should "keep each value once" in {
+    val sql = "select id from left_ids union select id from both_ids order by id"
+    val input = tables ++ both
+    val (columnar, shape) = rows(sql, input, optimize = true)
+    val (plain, _) = rows(sql, input, optimize = false)
+    columnar shouldBe List(
+      Vector(Cell.Int32(1)),
+      Vector(Cell.Int32(2)),
+      Vector(Cell.Int32(3)),
+    )
+    columnar shouldBe plain
+    sameRows(columnar, DuckConformance.query(sql, input, Set.empty)) shouldBe true
+    shape should include("WideDistinct")
+  }
+
+  "a union of nulls" should "keep one null" in {
+    val sql = "select id from nullable_ids union select id from nullable_ids order by id"
+    val (columnar, _) = rows(sql, nullable, optimize = true)
+    val (plain, _) = rows(sql, nullable, optimize = false)
+    columnar shouldBe List(Vector(Cell.Int32(1)), Vector(Cell.Null))
+    columnar shouldBe plain
+    sameRows(columnar, DuckConformance.query(sql, nullable, Set.empty)) shouldBe true
   }
 
   "a union all of different kinds" should "be refused" in {
@@ -217,5 +244,21 @@ class TestSqlUnionAll extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       "split_right" -> DistCollection.ofColumns(
         Vector(WideInput.ints("id", Array(2, 4, 6))),
         2,
+      ),
+    )
+
+  private def both: Map[String, DistCollection[WideRow]] =
+    Map(
+      "both_ids" -> DistCollection.ofColumns(
+        Vector(WideInput.ints("id", Array(1, 2))),
+        1,
+      ),
+    )
+
+  private def nullable: Map[String, DistCollection[WideRow]] =
+    Map(
+      "nullable_ids" -> DistCollection.ofColumns(
+        Vector(WideInput.nullableInts("id", Array(1, 0), Array(true, false))),
+        1,
       ),
     )

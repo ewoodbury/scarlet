@@ -68,6 +68,11 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
     agree(sql, sales ++ supply)
   }
 
+  "a union" should "match DuckDB on distinct values" in {
+    val sql = "select k from sales union select k from supply order by k"
+    agree(sql, sales ++ supply)
+  }
+
   "query 13" should "match DuckDB on the customer order counts" in {
     val sql =
       """select c_count, count(*) as custdist
