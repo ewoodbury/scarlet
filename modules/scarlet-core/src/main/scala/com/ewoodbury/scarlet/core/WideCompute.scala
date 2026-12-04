@@ -281,6 +281,8 @@ private[scarlet] object WideCompute:
           textAffix(columns, input, prefix, row, TextRule.startsWith, "starts_with")
         case ColumnExpr.EndsWith(input, suffix) =>
           textAffix(columns, input, suffix, row, TextRule.endsWith, "ends_with")
+        case ColumnExpr.Contains(input, needle) =>
+          textAffix(columns, input, needle, row, TextRule.contains, "contains")
         case ColumnExpr.Position(input, needle) =>
           textPosition(columns, input, needle, row)
         case ColumnExpr.Replace(input, from, to) =>
@@ -668,6 +670,8 @@ private[scarlet] object WideCompute:
         on(columns, input, row) && on(columns, prefix, row)
       case ColumnExpr.EndsWith(input, suffix) =>
         on(columns, input, row) && on(columns, suffix, row)
+      case ColumnExpr.Contains(input, needle) =>
+        on(columns, input, row) && on(columns, needle, row)
       case ColumnExpr.Position(input, needle) =>
         on(columns, input, row) && on(columns, needle, row)
       case ColumnExpr.Replace(input, from, to) =>

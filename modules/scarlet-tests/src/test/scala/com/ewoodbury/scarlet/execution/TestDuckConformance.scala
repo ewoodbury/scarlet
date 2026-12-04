@@ -362,6 +362,18 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
     agree(sql, ends)
   }
 
+  "contains" should "match DuckDB on a substring, empty, and a folded literal" in {
+    val sql =
+      """select k,
+        |  contains(w, 'll') as c,
+        |  contains(w, 'LL') as upper,
+        |  contains(w, '') as empty_needle,
+        |  contains('hello', 'ell') as folded
+        |from ends
+        |order by k""".stripMargin
+    agree(sql, ends)
+  }
+
   "position, strpos, and instr" should "match DuckDB on a hit, a miss, empty, and a null" in {
     val sql =
       """select k,

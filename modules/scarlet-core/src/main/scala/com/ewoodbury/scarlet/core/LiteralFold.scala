@@ -86,6 +86,8 @@ private[core] object LiteralFold:
         foldedAffix(input, prefix, cols, TextRule.startsWith)
       case ColumnExpr.EndsWith(input, suffix) =>
         foldedAffix(input, suffix, cols, TextRule.endsWith)
+      case ColumnExpr.Contains(input, needle) =>
+        foldedAffix(input, needle, cols, TextRule.contains)
       case ColumnExpr.Position(input, needle) =>
         foldedPosition(input, needle, cols)
       case ColumnExpr.Replace(input, from, to) =>

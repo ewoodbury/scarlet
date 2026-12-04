@@ -123,6 +123,7 @@ private object SqlExpr:
     else if SqlString.mentioned(function) then Some(frame => SqlString.bind(function, frame))
     else if SqlLeft.mentioned(function) then Some(frame => SqlLeft.bind(function, frame))
     else if SqlStarts.mentioned(function) then Some(frame => SqlStarts.bind(function, frame))
+    else if SqlContains.mentioned(function) then Some(frame => SqlContains.bind(function, frame))
     else if SqlPosition.mentioned(function) then Some(frame => SqlPosition.bind(function, frame))
     else if SqlReplace.mentioned(function) then Some(frame => SqlReplace.bind(function, frame))
     else if SqlTranslate.mentioned(function) then Some(frame => SqlTranslate.bind(function, frame))

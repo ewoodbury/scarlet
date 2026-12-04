@@ -81,6 +81,8 @@ object TextRule:
 
   def endsWith(text: String, suffix: String): Boolean = text.endsWith(suffix)
 
+  def contains(text: String, needle: String): Boolean = text.contains(needle)
+
   def position(text: String, needle: String): Int = text.indexOf(needle) + 1
 
   def replace(text: String, from: String, to: String): String =

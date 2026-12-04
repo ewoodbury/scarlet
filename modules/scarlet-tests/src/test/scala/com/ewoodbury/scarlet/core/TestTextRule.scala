@@ -77,6 +77,18 @@ class TestTextRule extends AnyFlatSpec with Matchers:
     TextRule.endsWith("e\u0301", "\u0301") shouldBe true
   }
 
+  "contains" should "match a substring, including empty, and stay case-sensitive" in {
+    TextRule.contains("hello", "ell") shouldBe true
+    TextRule.contains("hello", "EL") shouldBe false
+    TextRule.contains("hello", "") shouldBe true
+    TextRule.contains("hello", "hello") shouldBe true
+    TextRule.contains("hello", "hello!") shouldBe false
+    TextRule.contains("hello", "%ll") shouldBe false
+    TextRule.contains("straße", "ß") shouldBe true
+    TextRule.contains("e\u0301x", "\u0301") shouldBe true
+    TextRule.contains("\uD83D\uDE00x", "\uD83D\uDE00") shouldBe true
+  }
+
   "position" should "return a 1-based start, or 0 when the needle is missing" in {
     TextRule.position("hello", "ll") shouldBe 3
     TextRule.position("hello", "") shouldBe 1
