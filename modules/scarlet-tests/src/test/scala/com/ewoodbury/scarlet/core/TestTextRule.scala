@@ -99,3 +99,17 @@ class TestTextRule extends AnyFlatSpec with Matchers:
     TextRule.replace("straße", "ß", "ss") shouldBe "strasse"
     TextRule.replace("e\u0301x", "\u0301", "") shouldBe "ex"
   }
+
+  "repeat" should "concatenate a positive count and treat a non-positive count as empty" in {
+    TextRule.repeat("ab", 3L) shouldBe "ababab"
+    TextRule.repeat("ab", 1L) shouldBe "ab"
+    TextRule.repeat("ab", 0L) shouldBe ""
+    TextRule.repeat("ab", -1L) shouldBe ""
+    TextRule.repeat("", 3L) shouldBe ""
+    TextRule.repeat("ß", 2L) shouldBe "ßß"
+    TextRule.repeat("e\u0301", 2L) shouldBe "e\u0301e\u0301"
+    val thrown = intercept[IllegalArgumentException] {
+      val _ = TextRule.repeat("ab", 2147483647L)
+    }
+    thrown.getMessage should include("repeat count of 2147483647")
+  }

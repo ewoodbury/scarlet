@@ -83,6 +83,8 @@ object WideExpr:
         WideText.position(at(batch, input), at(batch, needle), length)
       case ColumnExpr.Replace(input, from, to) =>
         WideText.replace(at(batch, input), at(batch, from), at(batch, to), length)
+      case ColumnExpr.Repeat(input, count) =>
+        WideText.repeat(at(batch, input), at(batch, count), length)
       case ColumnExpr.Minute(input) =>
         WideEpoch.minute(at(batch, input), length)
       case ColumnExpr.TruncMinute(input) =>

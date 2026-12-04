@@ -16,8 +16,9 @@ import scala.annotation.tailrec
  * end. `startsWith` and `endsWith` are case-sensitive and treat an empty pattern as a match.
  * `position` is the 1-based UTF-16 start of a needle, or 0 if it is missing; an empty needle is 1.
  * `replace` substitutes each non-overlapping left-to-right occurrence of a search string; an empty
- * search leaves the string. `LIKE` stays [[LikeMatch]]. Equality of a dictionary string stays on
- * its codes.
+ * search leaves the string. `repeat` concatenates a positive number of copies; a non-positive
+ * count is empty, and a result longer than `Int.MaxValue` units names the count. `LIKE` stays
+ * [[LikeMatch]]. Equality of a dictionary string stays on its codes.
  */
 enum TextTrim:
   case Both, Leading, Trailing
@@ -69,6 +70,15 @@ object TextRule:
 
   def replace(text: String, from: String, to: String): String =
     if from.isEmpty then text else text.replace(from, to)
+
+  def repeat(text: String, units: Long): String =
+    if units <= 0L || text.isEmpty then ""
+    else
+      val length = text.length.toLong * units
+      if units > Int.MaxValue || length > Int.MaxValue then
+        throw new IllegalArgumentException(s"repeat count of $units is not supported")
+      if units == 1L then text
+      else text * units.toInt
 
   def trim(text: String, end: TextTrim, chars: String): String =
     if chars.isEmpty then text

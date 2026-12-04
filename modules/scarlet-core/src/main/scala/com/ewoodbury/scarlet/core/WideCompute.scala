@@ -283,6 +283,8 @@ private[scarlet] object WideCompute:
           textPosition(columns, input, needle, row)
         case ColumnExpr.Replace(input, from, to) =>
           textReplace(columns, input, from, to, row)
+        case ColumnExpr.Repeat(input, count) =>
+          textRepeat(columns, input, count, row)
         case ColumnExpr.Minute(input) =>
           Cell.Int32(EpochMinute.minute(longAt(columns(input), row)))
         case ColumnExpr.TruncMinute(input) =>
@@ -367,6 +369,19 @@ private[scarlet] object WideCompute:
       case (Cell.Null, _) | (_, Cell.Null) => Cell.Null
       case (other, _) =>
         throw new IllegalArgumentException(s"concat of $other is not supported")
+
+  private def textRepeat(
+      columns: Vector[WideColumn],
+      input: Int,
+      count: Int,
+      row: Int,
+  ): Cell =
+    (columns(input).cell(row), columns(count).cell(row)) match
+      case (Cell.Utf8(text), Cell.Int32(units)) => Cell.Utf8(TextRule.repeat(text, units.toLong))
+      case (Cell.Utf8(text), Cell.Int64(units)) => Cell.Utf8(TextRule.repeat(text, units))
+      case (Cell.Null, _) | (_, Cell.Null) => Cell.Null
+      case (other, _) =>
+        throw new IllegalArgumentException(s"repeat of $other is not supported")
 
   private def textReplace(
       columns: Vector[WideColumn],
@@ -560,6 +575,7 @@ private[scarlet] object WideCompute:
         on(columns, input, row) && on(columns, needle, row)
       case ColumnExpr.Replace(input, from, to) =>
         on(columns, input, row) && on(columns, from, row) && on(columns, to, row)
+      case ColumnExpr.Repeat(input, count) => on(columns, input, row) && on(columns, count, row)
       case ColumnExpr.Minute(input) => on(columns, input, row)
       case ColumnExpr.TruncMinute(input) => on(columns, input, row)
       case ColumnExpr.Year(input) => on(columns, input, row)
