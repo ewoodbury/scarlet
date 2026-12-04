@@ -10,16 +10,18 @@ package com.ewoodbury.scarlet.core
  * a long is `decimal(18, 0)`. A decimal beside a float widens to double. A decimal divide stores
  * 18 digits at a scale from 4 through 8 and rounds half away from zero. `length` of a string is
  * that string's UTF-16 length. `substring` from a 1-based start for a length uses those same
- * units. A start past the end is empty. The end is exclusive and clamped to the string length. The
- * one host replace keeps the captured host, and any other pattern stays out. `minute` and a
- * truncation to a minute read an int64 epoch in seconds. `year` of an int32 day uses
- * [[DateRule.yearOfDay]], and `year` of an int64 epoch uses [[DateRule.yearOfEpoch]]. `month` and
- * `day` use the matching [[DateRule]] readers on the same kinds. A date literal compared with an
- * int is the day count, and compared with a long is midnight seconds. A searched case has one
- * condition and two arms of one kind: a null condition yields null, and a null chosen arm yields
- * null. The unchosen arm is not read. An int arm is not widened to long. A string compare uses
- * [[CompareOp.text]]. `IS NULL` is a bool that is never null: true when the input is null, false
- * when it is present.
+ * units. A start past the end is empty. The end is exclusive and clamped to the string length.
+ * `upper` and `lower` map one Unicode code point at a time; `ß` becomes `ẞ`. Default `trim` drops
+ * Unicode space separators from both ends, or from the named end. A second string lists the code
+ * points to drop instead. The one host replace keeps the captured host, and any other pattern
+ * stays out. `minute` and a truncation to a minute read an int64 epoch in seconds. `year` of an
+ * int32 day uses [[DateRule.yearOfDay]], and `year` of an int64 epoch uses
+ * [[DateRule.yearOfEpoch]]. `month` and `day` use the matching [[DateRule]] readers on the same
+ * kinds. A date literal compared with an int is the day count, and compared with a long is
+ * midnight seconds. A searched case has one condition and two arms of one kind: a null condition
+ * yields null, and a null chosen arm yields null. The unchosen arm is not read. An int arm is not
+ * widened to long. A string compare uses [[CompareOp.text]]. `IS NULL` is a bool that is never
+ * null: true when the input is null, false when it is present.
  */
 enum ColumnExpr:
   case Add(left: Int, right: Int)
@@ -35,6 +37,9 @@ enum ColumnExpr:
   case Len(input: Int)
   case Substr(input: Int, start: Int, length: Int)
   case Host(input: Int)
+  case Upper(input: Int)
+  case Lower(input: Int)
+  case Trim(input: Int, end: TextTrim, chars: Option[Int])
   case Minute(input: Int)
   case TruncMinute(input: Int)
   case Year(input: Int)
@@ -73,6 +78,9 @@ object ColumnExpr:
       field(fields, input)
         .filter(column => column.kind == ColumnKind.Utf8)
         .map(_ => ColumnKind.Utf8)
+    case ColumnExpr.Upper(input) => textKind(fields, input)
+    case ColumnExpr.Lower(input) => textKind(fields, input)
+    case ColumnExpr.Trim(input, _, chars) => trimKind(fields, input, chars)
     case ColumnExpr.Minute(input) =>
       field(fields, input)
         .filter(column => column.kind == ColumnKind.Int64)
@@ -198,6 +206,26 @@ object ColumnExpr:
   private def textPair(left: ColumnKind, right: ColumnKind): Boolean = (left, right) match
     case (ColumnKind.Utf8, ColumnKind.Utf8) => true
     case _ => false
+
+  private def textKind(fields: Vector[ColumnField], input: Int): Option[ColumnKind] =
+    field(fields, input)
+      .filter(column => column.kind == ColumnKind.Utf8)
+      .map(_ => ColumnKind.Utf8)
+
+  private def trimKind(
+      fields: Vector[ColumnField],
+      input: Int,
+      chars: Option[Int],
+  ): Option[ColumnKind] =
+    chars match
+      case None => textKind(fields, input)
+      case Some(at) =>
+        for
+          source <- field(fields, input)
+          if source.kind == ColumnKind.Utf8
+          listed <- field(fields, at)
+          if listed.kind == ColumnKind.Utf8
+        yield ColumnKind.Utf8
 
   /** A membership list is a filter, not a column this compute can append. */
   private def listed(value: ColumnLiteral): Boolean = value match

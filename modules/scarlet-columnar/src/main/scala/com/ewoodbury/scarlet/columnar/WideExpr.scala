@@ -61,6 +61,14 @@ object WideExpr:
         WideText.slice(at(batch, input), start, units, length)
       case ColumnExpr.Host(input) =>
         WideText.host(at(batch, input), length)
+      case ColumnExpr.Upper(input) =>
+        WideText.upper(at(batch, input), length)
+      case ColumnExpr.Lower(input) =>
+        WideText.lower(at(batch, input), length)
+      case ColumnExpr.Trim(input, end, None) =>
+        WideText.trim(at(batch, input), end, length)
+      case ColumnExpr.Trim(input, end, Some(chars)) =>
+        WideText.trim(at(batch, input), at(batch, chars), end, length)
       case ColumnExpr.Minute(input) =>
         WideEpoch.minute(at(batch, input), length)
       case ColumnExpr.TruncMinute(input) =>

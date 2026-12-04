@@ -1,13 +1,13 @@
 package com.ewoodbury.scarlet.columnar
 
-import com.ewoodbury.scarlet.core.{CompareOp, HostText, TextRule}
+import com.ewoodbury.scarlet.core.{CompareOp, HostText, TextRule, TextTrim}
 
 /**
- * UTF-16 length and a 1-based slice of a string column.
+ * UTF-16 length, a 1-based slice, and the case and trim maps of a string column.
  *
  * A null cell stays null. An empty string has length zero. `"é"` has length 1 and `"e\u0301"` has
  * length 2. `slice` uses those same units. A start past the end is empty. The end is exclusive and
- * clamped to the string length.
+ * clamped to the string length. `upper`, `lower`, and `trim` use [[TextRule]].
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 object WideText:
@@ -52,6 +52,54 @@ object WideText:
       DictUtf8Column.fromNullable(values.toSeq)
     case other =>
       throw new IllegalArgumentException(s"replace of ${other.logicalType} is not supported")
+
+  def upper(column: Column, count: Int): DictUtf8Column =
+    transform(column, count, "upper", TextRule.upper)
+
+  def lower(column: Column, count: Int): DictUtf8Column =
+    transform(column, count, "lower", TextRule.lower)
+
+  def trim(column: Column, end: TextTrim, count: Int): DictUtf8Column =
+    transform(column, count, "trim", text => TextRule.trim(text, end))
+
+  def trim(column: Column, chars: Column, end: TextTrim, count: Int): DictUtf8Column =
+    (column, chars) match
+      case (texts: DictUtf8Column, cuts: DictUtf8Column) =>
+        val values = new Array[Option[String]](count)
+        var row = 0
+        while row < count do
+          values(row) =
+            if texts.isValid(row) && cuts.isValid(row) then
+              Some(
+                TextRule.trim(
+                  texts.dictionary(texts.codes(row)),
+                  end,
+                  cuts.dictionary(cuts.codes(row)),
+                ),
+              )
+            else None
+          row += 1
+        DictUtf8Column.fromNullable(values.toSeq)
+      case (other, _) =>
+        throw new IllegalArgumentException(s"trim of ${other.logicalType} is not supported")
+
+  private def transform(
+      column: Column,
+      count: Int,
+      name: String,
+      map: String => String,
+  ): DictUtf8Column = column match
+    case texts: DictUtf8Column =>
+      val values = new Array[Option[String]](count)
+      var row = 0
+      while row < count do
+        values(row) =
+          if texts.isValid(row) then Some(map(texts.dictionary(texts.codes(row))))
+          else None
+        row += 1
+      DictUtf8Column.fromNullable(values.toSeq)
+    case other =>
+      throw new IllegalArgumentException(s"$name of ${other.logicalType} is not supported")
 
   /** Both columns are strings. A null on either side stays null. `LIKE` uses `LikeMatch`. */
   def compare(

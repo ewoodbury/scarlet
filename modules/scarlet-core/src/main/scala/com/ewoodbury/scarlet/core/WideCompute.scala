@@ -263,6 +263,12 @@ private[scarlet] object WideCompute:
             case Cell.Utf8(value) => Cell.Utf8(HostText.extract(value))
             case other =>
               throw new IllegalArgumentException(s"replace of $other is not supported")
+        case ColumnExpr.Upper(input) =>
+          textMap(columns, input, row, TextRule.upper, "upper")
+        case ColumnExpr.Lower(input) =>
+          textMap(columns, input, row, TextRule.lower, "lower")
+        case ColumnExpr.Trim(input, end, chars) =>
+          textTrim(columns, input, end, chars, row)
         case ColumnExpr.Minute(input) =>
           Cell.Int32(EpochMinute.minute(longAt(columns(input), row)))
         case ColumnExpr.TruncMinute(input) =>
@@ -283,6 +289,37 @@ private[scarlet] object WideCompute:
           columns(input).cell(row) match
             case Cell.Null => Cell.Bool(true)
             case _ => Cell.Bool(false)
+
+  private def textMap(
+      columns: Vector[WideColumn],
+      input: Int,
+      row: Int,
+      map: String => String,
+      name: String,
+  ): Cell =
+    columns(input).cell(row) match
+      case Cell.Utf8(value) => Cell.Utf8(map(value))
+      case other =>
+        throw new IllegalArgumentException(s"$name of $other is not supported")
+
+  private def textTrim(
+      columns: Vector[WideColumn],
+      input: Int,
+      end: TextTrim,
+      chars: Option[Int],
+      row: Int,
+  ): Cell =
+    columns(input).cell(row) match
+      case Cell.Utf8(value) =>
+        chars match
+          case None => Cell.Utf8(TextRule.trim(value, end))
+          case Some(at) =>
+            columns(at).cell(row) match
+              case Cell.Utf8(cut) => Cell.Utf8(TextRule.trim(value, end, cut))
+              case other =>
+                throw new IllegalArgumentException(s"trim of $other is not supported")
+      case other =>
+        throw new IllegalArgumentException(s"trim of $other is not supported")
 
   private def datePart(
       columns: Vector[WideColumn],
@@ -400,6 +437,10 @@ private[scarlet] object WideCompute:
       case ColumnExpr.Len(input) => on(columns, input, row)
       case ColumnExpr.Substr(input, _, _) => on(columns, input, row)
       case ColumnExpr.Host(input) => on(columns, input, row)
+      case ColumnExpr.Upper(input) => on(columns, input, row)
+      case ColumnExpr.Lower(input) => on(columns, input, row)
+      case ColumnExpr.Trim(input, _, chars) =>
+        on(columns, input, row) && chars.forall(at => on(columns, at, row))
       case ColumnExpr.Minute(input) => on(columns, input, row)
       case ColumnExpr.TruncMinute(input) => on(columns, input, row)
       case ColumnExpr.Year(input) => on(columns, input, row)
