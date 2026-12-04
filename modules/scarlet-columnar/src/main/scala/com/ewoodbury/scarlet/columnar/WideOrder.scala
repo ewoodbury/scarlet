@@ -1,16 +1,16 @@
 package com.ewoodbury.scarlet.columnar
 
-import com.ewoodbury.scarlet.core.TextRule
+import com.ewoodbury.scarlet.core.{DecimalRules, TextRule}
 
 /**
  * Global sort and limit of wide batches.
  *
- * Sort concatenates batches in order, then orders one int, long, double, or string column and an
- * optional second int, long, or string. The second key may descend. A null orders after every
- * present value, in both directions, and stays null. It does not order as zero or as empty. The
- * last key keeps the input index, and a descending key does not reverse that index. The result is
- * one batch. String dictionaries are rebuilt, because codes belong to one batch. String order is
- * [[TextRule.compare]], not dictionary code order.
+ * Sort concatenates batches in order, then orders one int, long, double, decimal, or string column
+ * and an optional second int, long, decimal, or string. The second key may descend. A null orders
+ * after every present value, in both directions, and stays null. It does not order as zero or as
+ * empty. The last key keeps the input index, and a descending key does not reverse that index. The
+ * result is one batch. String dictionaries are rebuilt, because codes belong to one batch. String
+ * order is [[TextRule.compare]], not dictionary code order.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 object WideOrder:
@@ -29,7 +29,8 @@ object WideOrder:
     val total = indexed.foldLeft(0)((sum, batch) => sum + batch.length)
     second.foreach(next => requireSortable(indexed, next))
     key.logicalType match
-      case LogicalType.Int32 | LogicalType.Int64 | LogicalType.Float64 | LogicalType.Utf8Dict =>
+      case LogicalType.Int32 | LogicalType.Int64 | LogicalType.Float64 | LogicalType.Utf8Dict |
+          LogicalType.Decimal(_, _) =>
         if total == 0 then atBatch(indexed, 0)
         else gather(indexed, order(indexed, ordinal, descending, second, secondDescending, total))
       case other =>
@@ -151,6 +152,8 @@ object WideOrder:
     case SortKey.Number(values, present, descending) => orderOf(values, present, descending)
     case SortKey.Text(values, present, descending) => orderOfText(values, present, descending)
     case SortKey.Real(values, present, descending) => orderOfDouble(values, present, descending)
+    case SortKey.Decimal(values, scale, present, descending) =>
+      orderOfDecimal(values, scale, present, descending)
 
   private def orderOfPair(first: SortKey, second: SortKey): Array[Int] =
     sortIndices(
@@ -180,6 +183,9 @@ object WideOrder:
       case LogicalType.Float64 =>
         val (values, present) = doublesOf(batches, ordinal, total)
         SortKey.Real(values, present, descending)
+      case LogicalType.Decimal(_, _) =>
+        val (values, scale, present) = decimalsOf(batches, ordinal, total)
+        SortKey.Decimal(values, scale, present, descending)
       case other =>
         throw new IllegalArgumentException(s"sort column $ordinal is $other")
 
@@ -208,6 +214,37 @@ object WideOrder:
           throw new IllegalArgumentException(s"sort column $ordinal is ${other.logicalType}")
       batch += 1
     (keys, present)
+
+  private def decimalsOf(
+      batches: IndexedSeq[ColumnBatch],
+      ordinal: Int,
+      total: Int,
+  ): (Array[Long], Int, Array[Boolean]) =
+    val first = columnAt(atBatch(batches, 0), ordinal) match
+      case column: DecimalColumn => column
+      case other =>
+        throw new IllegalArgumentException(s"sort column $ordinal is ${other.logicalType}")
+    val scale = first.scale
+    val keys = new Array[Long](total)
+    val present = new Array[Boolean](total)
+    var batch = 0
+    var at = 0
+    while batch < batches.size do
+      val column = columnAt(atBatch(batches, batch), ordinal)
+      val length = atBatch(batches, batch).length
+      column match
+        case decimals: DecimalColumn if decimals.scale == scale =>
+          var row = 0
+          while row < length do
+            if decimals.isValid(row) then
+              keys(at) = decimals.values(row)
+              present(at) = true
+            at += 1
+            row += 1
+        case other =>
+          throw new IllegalArgumentException(s"sort column $ordinal is ${other.logicalType}")
+      batch += 1
+    (keys, scale, present)
 
   /** A missing key sorts after a present key. Descending flips only the present values. */
   private def placed(
@@ -242,15 +279,25 @@ object WideOrder:
         java.lang.Double.compare(values(left), values(right)),
         descending,
       )
+    case SortKey.Decimal(values, scale, present, descending) =>
+      placed(
+        present(left),
+        present(right),
+        DecimalRules.compare(values(left), scale, values(right), scale),
+        descending,
+      )
 
   private def keyLength(key: SortKey): Int = key match
     case SortKey.Number(values, _, _) => values.length
     case SortKey.Text(values, _, _) => values.length
     case SortKey.Real(values, _, _) => values.length
+    case SortKey.Decimal(values, _, _, _) => values.length
 
   private def requireSortable(batches: IndexedSeq[ColumnBatch], ordinal: Int): Unit =
     columnAt(atBatch(batches, 0), ordinal).logicalType match
-      case LogicalType.Int32 | LogicalType.Int64 | LogicalType.Utf8Dict => ()
+      case LogicalType.Int32 | LogicalType.Int64 | LogicalType.Utf8Dict |
+          LogicalType.Decimal(_, _) =>
+        ()
       case other =>
         throw new IllegalArgumentException(s"sort column $ordinal is $other")
 
@@ -258,6 +305,12 @@ object WideOrder:
     case Number(values: Array[Long], present: Array[Boolean], descending: Boolean)
     case Text(values: Array[String], present: Array[Boolean], descending: Boolean)
     case Real(values: Array[scala.Double], present: Array[Boolean], descending: Boolean)
+    case Decimal(
+        values: Array[Long],
+        scale: Int,
+        present: Array[Boolean],
+        descending: Boolean,
+    )
 
   private def orderOfDouble(
       keys: Array[Double],
@@ -272,6 +325,25 @@ object WideOrder:
             present(left),
             present(right),
             java.lang.Double.compare(keys(left), keys(right)),
+            descending,
+          )
+          if cmp != 0 then cmp < 0 else left < right,
+    )
+
+  private def orderOfDecimal(
+      keys: Array[Long],
+      scale: Int,
+      present: Array[Boolean],
+      descending: Boolean,
+  ): Array[Int] =
+    sortIndices(
+      keys.length,
+      new IndexOrder:
+        def before(left: Int, right: Int): Boolean =
+          val cmp = placed(
+            present(left),
+            present(right),
+            DecimalRules.compare(keys(left), scale, keys(right), scale),
             descending,
           )
           if cmp != 0 then cmp < 0 else left < right,

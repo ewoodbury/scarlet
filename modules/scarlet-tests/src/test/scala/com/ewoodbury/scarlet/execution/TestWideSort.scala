@@ -8,8 +8,9 @@ import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Global sort of one int, long, or string column, then an optional second of those kinds. A null
- * orders after every present value, in both directions, and stays null.
+ * Global sort of one int, long, double, decimal, or string column, then an optional second int,
+ * long, decimal, or string. A null orders after every present value, in both directions, and stays
+ * null.
  */
 class TestWideSort extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -279,7 +280,7 @@ class TestWideSort extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     )
   }
 
-  "a null decimal" should "follow every present value on the row sort" in {
+  "a null decimal" should "follow every present value" in {
     val source = DistCollection.ofColumns(
       Vector(
         WideInput.nullableDecimals("v", 4, 2, Array(0L, -100L, 0L), Array(false, true, true)),
@@ -288,7 +289,7 @@ class TestWideSort extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     )
     val ascending =
       DistCollection(Plan.WideSortOp(source.plan, SortKey.fromPairs(Vector((0, false)))))
-    ColumnarPlanner.lower(ascending.plan).map(_.shape).getOrElse("none") shouldBe "none"
+    ColumnarPlanner.lower(ascending.plan).map(_.shape) shouldBe Some("WideSort(Scan)")
     both(ascending) shouldBe List(
       Vector(Cell.Decimal(4, 2, -100L)),
       Vector(Cell.Decimal(4, 2, 0L)),
@@ -300,6 +301,25 @@ class TestWideSort extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       Vector(Cell.Decimal(4, 2, 0L)),
       Vector(Cell.Decimal(4, 2, -100L)),
       Vector(Cell.Null),
+    )
+  }
+
+  "a decimal and a string" should "break ties on the second key" in {
+    val source = DistCollection.ofColumns(
+      Vector(
+        WideInput.decimals("v", 4, 2, Array(100L, 100L, 50L)),
+        WideInput.strings("s", Array("b", "a", "c")),
+      ),
+      1,
+    )
+    val planned = DistCollection(
+      Plan.WideSortOp(source.plan, SortKey.fromPairs(Vector((0, true), (1, false)))),
+    )
+    ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideSort(Scan)")
+    both(planned) shouldBe List(
+      Vector(Cell.Decimal(4, 2, 100L), Cell.Utf8("a")),
+      Vector(Cell.Decimal(4, 2, 100L), Cell.Utf8("b")),
+      Vector(Cell.Decimal(4, 2, 50L), Cell.Utf8("c")),
     )
   }
 
