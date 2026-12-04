@@ -29,8 +29,8 @@ class TestColumnarContract
     // A null key refuses the shape rather than excluding it. Outer joins are covered by execution
     // tests, not contract fixtures, because the contract does not track the int refusals either.
     // A type-changing pair map lowers and declines at tryRun, so it is in neither list.
-    excluded.size shouldBe 32
-    (accepted.size + excluded.size) shouldBe 283
+    excluded.size shouldBe 34
+    (accepted.size + excluded.size) shouldBe 285
     val mismatches = accepted.flatMap { expected =>
       expected.longProbe match
         case None => Nil
@@ -835,6 +835,8 @@ class TestColumnarContract
       ExcludedCase("flatMap", Plan.FlatMapOp(intSource, (value: Int) => List(value, value + 1))),
       ExcludedCase("flatMapValues", Plan.FlatMapValuesOp(pairSource, (value: Int) => List(value))),
       ExcludedCase("cogroup", Plan.CoGroupOp(pairSource, rightPairSource)),
+      ExcludedCase("intersect", Plan.IntersectOp(intSource, intSource)),
+      ExcludedCase("except", Plan.ExceptOp(intSource, intSource)),
       ExcludedCase("sortBy", Plan.SortByOp(intSource, (value: Int) => value, Ordering.Int)),
       ExcludedCase("mapValues to string", stringMapValues),
       ExcludedCase("mapValues to double", doubleMapValues),

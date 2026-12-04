@@ -365,6 +365,20 @@ final case class DistCollection[A](plan: Plan[A]):
     DistCollection(Plan.UnionOp(this.plan, other.plan))
 
   /**
+   * Transformation: Returns a new DistCollection with the first copy of each element that also
+   * appears in `other`. A null cell compares equal. Does not trigger computation.
+   */
+  def intersect(other: DistCollection[A]): DistCollection[A] =
+    DistCollection(Plan.IntersectOp(this.plan, other.plan))
+
+  /**
+   * Transformation: Returns a new DistCollection with the first copy of each element that does not
+   * appear in `other`. A null cell compares equal. Does not trigger computation.
+   */
+  def except(other: DistCollection[A]): DistCollection[A] =
+    DistCollection(Plan.ExceptOp(this.plan, other.plan))
+
+  /**
    * Transformation: Rebalances data across exactly `numPartitions` partitions (shuffle-based).
    * Returns a new DistCollection. Does not trigger computation.
    */

@@ -32,6 +32,14 @@ object RelOf:
         case _ => None
     case Plan.DistinctOp(source) =>
       fromWide(source).map(input => Rel.Distinct(input))
+    case Plan.IntersectOp(left, right) =>
+      (fromWide(left), fromWide(right)) match
+        case (Some(leftRel), Some(rightRel)) => Some(Rel.Intersect(leftRel, rightRel))
+        case _ => None
+    case Plan.ExceptOp(left, right) =>
+      (fromWide(left), fromWide(right)) match
+        case (Some(leftRel), Some(rightRel)) => Some(Rel.Except(leftRel, rightRel))
+        case _ => None
     case _ => None
 
   private def joined(

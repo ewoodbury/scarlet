@@ -102,6 +102,16 @@ class DefaultExecutionService extends ExecutionService {
     case _: Plan.RelOp =>
       throw new IllegalArgumentException("Rel is not executed")
 
+    case Plan.IntersectOp(left, right) =>
+      ColumnarPlanner
+        .tryRun(plan, query)
+        .getOrElse(rowSet(left, right, query, present = true))
+
+    case Plan.ExceptOp(left, right) =>
+      ColumnarPlanner
+        .tryRun(plan, query)
+        .getOrElse(rowSet(left, right, query, present = false))
+
     case _ =>
       ColumnarPlanner
         .tryRun(plan, query)
@@ -216,6 +226,32 @@ class DefaultExecutionService extends ExecutionService {
       .tryRun(plan, query)
       .orElse(WideMissKernels.partitions(plan, query))
       .getOrElse(WideMissKernels.refuse(plan))
+
+  @SuppressWarnings(
+    Array(
+      "org.wartremover.warts.AsInstanceOf",
+      "org.wartremover.warts.MutableDataStructures",
+      "org.wartremover.warts.Var",
+    ),
+  )
+  private def rowSet[A](
+      left: Plan[A],
+      right: Plan[A],
+      query: QueryContext,
+      present: Boolean,
+  ): Seq[Partition[A]] =
+    val rightSeen = scala.collection.mutable.HashSet.empty[A]
+    executePartitions(right, query).foreach { partition =>
+      partition.data.foreach(row => rightSeen.add(row))
+    }
+    val first = scala.collection.mutable.LinkedHashSet.empty[A]
+    executePartitions(left, query).foreach { partition =>
+      partition.data.foreach { row =>
+        if rightSeen.contains(row) == present then first.add(row)
+        ()
+      }
+    }
+    Seq(Partition(first.toSeq))
 
   def count[A](plan: Plan[A]): Long =
     runPublic(query => count(plan, query))

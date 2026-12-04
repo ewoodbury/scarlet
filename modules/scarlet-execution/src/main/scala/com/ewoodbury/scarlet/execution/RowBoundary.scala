@@ -269,6 +269,8 @@ private[execution] object RowBoundary:
       case _: Plan.FullOuterJoinOp[?, ?, ?] => false
       case _: Plan.MapPartitionsOp[?, ?] => false
       case Plan.UnionOp(left, right) => trusted(left) && trusted(right)
+      case Plan.IntersectOp(left, right) => trusted(left) && trusted(right)
+      case Plan.ExceptOp(left, right) => trusted(left) && trusted(right)
       case Plan.CoGroupOp(left, right) => trusted(left) && trusted(right)
       case Plan.RepartitionOp(source, _) => trusted(source)
       case Plan.CoalesceOp(source, _) => trusted(source)

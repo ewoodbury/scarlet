@@ -2,7 +2,8 @@ package com.ewoodbury.scarlet.columnar
 
 /**
  * First-seen distinct rows of wide batches. Nulls in a column compare equal. A later duplicate is
- * dropped. Output order is the first time each tuple appeared.
+ * dropped. Output order is the first time each tuple appeared. INTERSECT keeps first-seen left
+ * rows that appear on the right. EXCEPT keeps first-seen left rows that do not.
  */
 @SuppressWarnings(
   Array(
@@ -20,6 +21,137 @@ object WideUnique:
     val total = indexed.foldLeft(0)((sum, batch) => sum + batch.length)
     if kept.length == total && indexed.size == 1 then atBatch(indexed, 0)
     else WideOrder.gather(indexed, kept)
+
+  def intersect(left: Seq[ColumnBatch], right: Seq[ColumnBatch]): ColumnBatch =
+    keep(left, right, present = true)
+
+  def except(left: Seq[ColumnBatch], right: Seq[ColumnBatch]): ColumnBatch =
+    keep(left, right, present = false)
+
+  private def keep(
+      left: Seq[ColumnBatch],
+      right: Seq[ColumnBatch],
+      present: Boolean,
+  ): ColumnBatch =
+    require(left.nonEmpty, "set op needs a left batch")
+    require(right.nonEmpty, "set op needs a right batch")
+    val lefts = left.toIndexedSeq
+    val rights = right.toIndexedSeq
+    val kept = firstSeenMatching(lefts, rights, present)
+    val total = lefts.foldLeft(0)((sum, batch) => sum + batch.length)
+    if kept.length == total && lefts.size == 1 then atBatch(lefts, 0)
+    else WideOrder.gather(lefts, kept)
+
+  private def firstSeenMatching(
+      lefts: IndexedSeq[ColumnBatch],
+      rights: IndexedSeq[ColumnBatch],
+      present: Boolean,
+  ): Array[Int] =
+    val total = lefts.foldLeft(0)((sum, batch) => sum + batch.length)
+    if total == 0 then Array.emptyIntArray
+    else
+      val member = members(rights)
+      val starts = prefix(lefts)
+      val cap = ColumnHash.tableSize(total)
+      val table = Array.fill(cap)(-1)
+      val kept = new Array[Int](total)
+      var count = 0
+      var global = 0
+      var batch = 0
+      while batch < lefts.size do
+        val rows = atBatch(lefts, batch).length
+        var row = 0
+        while row < rows do
+          val hash = hashRow(lefts, batch, row)
+          var slot = ColumnHash.mix(hash) & (cap - 1)
+          var placed = false
+          var novel = false
+          while !placed do
+            val existing = table(slot)
+            if existing < 0 then
+              table(slot) = global
+              novel = true
+              placed = true
+            else if sameRow(lefts, starts, existing, batch, row) then placed = true
+            else slot = (slot + 1) & (cap - 1)
+          if novel && member.contains(lefts, batch, row) == present then
+            kept(count) = global
+            count += 1
+          global += 1
+          row += 1
+        batch += 1
+      java.util.Arrays.copyOf(kept, count)
+
+  private def members(batches: IndexedSeq[ColumnBatch]): Members =
+    val total = batches.foldLeft(0)((sum, batch) => sum + batch.length)
+    if total == 0 then Members.empty
+    else
+      val starts = prefix(batches)
+      val cap = ColumnHash.tableSize(total)
+      val table = Array.fill(cap)(-1)
+      var global = 0
+      var batch = 0
+      while batch < batches.size do
+        val rows = atBatch(batches, batch).length
+        var row = 0
+        while row < rows do
+          val hash = hashRow(batches, batch, row)
+          var slot = ColumnHash.mix(hash) & (cap - 1)
+          var placed = false
+          while !placed do
+            val existing = table(slot)
+            if existing < 0 then
+              table(slot) = global
+              placed = true
+            else if sameRow(batches, starts, existing, batch, row) then placed = true
+            else slot = (slot + 1) & (cap - 1)
+          global += 1
+          row += 1
+        batch += 1
+      Members(batches, starts, table, cap)
+
+  private final class Members(
+      batches: IndexedSeq[ColumnBatch],
+      starts: Array[Int],
+      table: Array[Int],
+      cap: Int,
+  ):
+    def contains(lefts: IndexedSeq[ColumnBatch], batch: Int, row: Int): Boolean =
+      if table.isEmpty then false
+      else
+        val hash = hashRow(lefts, batch, row)
+        var slot = ColumnHash.mix(hash) & (cap - 1)
+        var found = false
+        var done = false
+        while !done do
+          val existing = table(slot)
+          if existing < 0 then done = true
+          else if sameAcross(batches, starts, existing, lefts, batch, row) then
+            found = true
+            done = true
+          else slot = (slot + 1) & (cap - 1)
+        found
+
+  private object Members:
+    val empty: Members = Members(IndexedSeq.empty, Array.emptyIntArray, Array.emptyIntArray, 1)
+
+  private def sameAcross(
+      rights: IndexedSeq[ColumnBatch],
+      starts: Array[Int],
+      global: Int,
+      lefts: IndexedSeq[ColumnBatch],
+      leftBatch: Int,
+      leftRow: Int,
+  ): Boolean =
+    val (rightBatch, rightRow) = locate(starts, global)
+    val left = atBatch(lefts, leftBatch)
+    val right = atBatch(rights, rightBatch)
+    var ordinal = 0
+    var same = left.columns.size == right.columns.size
+    while same && ordinal < left.columns.size do
+      same = sameCell(right, left, ordinal, rightRow, leftRow)
+      ordinal += 1
+    same
 
   private def firstSeen(batches: IndexedSeq[ColumnBatch]): Array[Int] =
     val total = batches.foldLeft(0)((sum, batch) => sum + batch.length)

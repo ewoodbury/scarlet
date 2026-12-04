@@ -40,6 +40,14 @@ private[execution] trait ColumnarPlannerNodes:
       UnionLowering.lower(left, right, lowerChild).filterNot(MapIntKey.inTree)
     case Plan.DistinctOp(source) =>
       lowerChild(source).flatMap(DistinctLowering.apply)
+    case Plan.IntersectOp(left, right) =>
+      (lowerChild(left), lowerChild(right)) match
+        case (Some(leftOp), Some(rightOp)) => SetOpLowering.intersect(leftOp, rightOp)
+        case _ => None
+    case Plan.ExceptOp(left, right) =>
+      (lowerChild(left), lowerChild(right)) match
+        case (Some(leftOp), Some(rightOp)) => SetOpLowering.except(leftOp, rightOp)
+        case _ => None
     case source: Plan.Source[_] =>
       ScanLowering.classify(source).map(kind => PhysicalOp.Scan(kind, source.partitions))
     case Plan.FilterKeysOp(source, _) =>
@@ -363,7 +371,8 @@ private[execution] trait ColumnarPlannerNodes:
       list.keys.headOption match
         case Some(key) => hashColumns(key)
         case None => narrow(Distribution.Unknown(1), layoutOf(PhysicalOp.Kind.Columns))
-    case _: PhysicalOp.WideSort | _: PhysicalOp.WideLimit | _: PhysicalOp.WideDistinct =>
+    case _: PhysicalOp.WideSort | _: PhysicalOp.WideLimit | _: PhysicalOp.WideDistinct |
+        _: PhysicalOp.WideIntersect | _: PhysicalOp.WideExcept =>
       narrow(Distribution.Unknown(1), layoutOf(PhysicalOp.Kind.Columns))
     case _: PhysicalOp.JoinProbeSum =>
       hashed(PhysicalOp.Kind.IntLongSums)

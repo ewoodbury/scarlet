@@ -5,7 +5,8 @@ package com.ewoodbury.scarlet.core
  *
  * This is not executed. [[Plan.RelOp]] only wraps a value so a later pass can lower today's
  * [[Plan]] into one tree. `UNION ALL` is [[Rel.Union]]. `UNION` distinct is [[Rel.Union]] under
- * [[Rel.Distinct]]. Windows, common table expressions, `INTERSECT`, and `EXCEPT` are not nodes.
+ * [[Rel.Distinct]]. `INTERSECT` is [[Rel.Intersect]]. `EXCEPT` is [[Rel.Except]]. Windows and
+ * common table expressions are not nodes.
  */
 enum Rel:
   case Scan(schema: Schema)
@@ -25,3 +26,5 @@ enum Rel:
   case Limit(input: Rel, count: Int, skip: Int)
   case Union(left: Rel, right: Rel)
   case Distinct(input: Rel)
+  case Intersect(left: Rel, right: Rel)
+  case Except(left: Rel, right: Rel)
