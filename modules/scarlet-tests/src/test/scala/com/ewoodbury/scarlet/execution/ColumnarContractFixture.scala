@@ -393,7 +393,7 @@ trait ColumnarContractFixture extends Matchers:
         PhysicalOp.StringSortMergeFullOuter(_, _) | PhysicalOp.WideHashJoin(_, _, _, _) |
         PhysicalOp.WideBroadcastJoin(_, _, _, _) | PhysicalOp.WideHashLeftJoin(_, _, _, _) |
         PhysicalOp.WideBroadcastLeftJoin(_, _, _, _) | PhysicalOp.WideGroup(_, _, _, _, _, _, _) |
-        PhysicalOp.WideGroupList(_, _, _) | PhysicalOp.WideSort(_, _, _, _, _) |
+        PhysicalOp.WideGroupList(_, _, _) | PhysicalOp.WideSort(_, _) |
         PhysicalOp.WideLimit(_, _, _) | PhysicalOp.WideDistinct(_) |
         PhysicalOp.WideIntersect(_, _) | PhysicalOp.WideExcept(_, _) |
         PhysicalOp.WideWindow(_, _, _, _) | PhysicalOp.Columns(_) =>

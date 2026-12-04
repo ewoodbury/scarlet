@@ -16,10 +16,7 @@ private[execution] object ColumnSort:
 
   def run(
       parts: Seq[Partition[_]],
-      ordinal: Int,
-      descending: Boolean,
-      second: Option[Int],
-      secondDescending: Boolean,
+      keys: Vector[SortKey],
       query: QueryContext,
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
     val fields = schemaOf(parts)
@@ -29,13 +26,10 @@ private[execution] object ColumnSort:
     val batch = WideRunSpill.sort(
       tables,
       fields,
-      ordinal,
-      descending,
-      second,
-      secondDescending,
+      keys,
       query,
     ) {
-      WideOrder.sort(input, ordinal, descending, second, secondDescending)
+      WideOrder.sort(input, keys)
     }
     Seq(Partition(Seq(WideColumnExchange.ColumnSlice(fields, batch))))
 

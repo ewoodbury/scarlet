@@ -1,16 +1,16 @@
 package com.ewoodbury.scarlet.columnar
 
-import com.ewoodbury.scarlet.core.{DecimalRules, TextRule}
+import com.ewoodbury.scarlet.core.{DecimalRules, SortKey as OrderBy, TextRule}
 
 /**
  * Global sort and limit of wide batches.
  *
- * Sort concatenates batches in order, then orders one int, long, double, decimal, or string column
- * and an optional second int, long, decimal, or string. The second key may descend. A null orders
- * after every present value, in both directions, and stays null. It does not order as zero or as
- * empty. The last key keeps the input index, and a descending key does not reverse that index. The
- * result is one batch. String dictionaries are rebuilt, because codes belong to one batch. String
- * order is [[TextRule.compare]], not dictionary code order.
+ * Sort concatenates batches in order, then orders one or more int, long, double, decimal, or
+ * string columns. A later key may descend. A null orders after every present value, in both
+ * directions, and stays null. It does not order as zero or as empty. The last key keeps the input
+ * index, and a descending key does not reverse that index. The result is one batch. String
+ * dictionaries are rebuilt, because codes belong to one batch. String order is
+ * [[TextRule.compare]], not dictionary code order.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 object WideOrder:
@@ -22,19 +22,19 @@ object WideOrder:
       second: Option[Int] = None,
       secondDescending: Boolean = false,
   ): ColumnBatch =
+    val keys = Vector(OrderBy(ordinal, descending)) ++
+      second.toVector.map(next => OrderBy(next, secondDescending))
+    sort(batches, keys)
+
+  def sort(batches: Seq[ColumnBatch], keys: Vector[OrderBy]): ColumnBatch =
     require(batches.nonEmpty, "sort needs a batch")
+    require(keys.nonEmpty, "sort needs a key")
     val indexed = batches.toIndexedSeq
     sameWidth(indexed)
-    val key = columnAt(atBatch(indexed, 0), ordinal)
+    keys.foreach(key => requireSortable(indexed, key.ordinal))
     val total = indexed.foldLeft(0)((sum, batch) => sum + batch.length)
-    second.foreach(next => requireSortable(indexed, next))
-    key.logicalType match
-      case LogicalType.Int32 | LogicalType.Int64 | LogicalType.Float64 | LogicalType.Utf8Dict |
-          LogicalType.Decimal(_, _) =>
-        if total == 0 then atBatch(indexed, 0)
-        else gather(indexed, order(indexed, ordinal, descending, second, secondDescending, total))
-      case other =>
-        throw new IllegalArgumentException(s"sort column $ordinal is $other")
+    if total == 0 then atBatch(indexed, 0)
+    else gather(indexed, order(indexed, keys, total))
 
   def limit(batches: Seq[ColumnBatch], count: Int, skip: Int = 0): ColumnBatch =
     require(count >= 0, "limit must not be negative")
@@ -136,17 +136,11 @@ object WideOrder:
 
   private def order(
       batches: IndexedSeq[ColumnBatch],
-      ordinal: Int,
-      descending: Boolean,
-      second: Option[Int],
-      secondDescending: Boolean,
+      keys: Vector[OrderBy],
       total: Int,
   ): Array[Int] =
-    val first = sortKey(batches, ordinal, descending, total)
-    second match
-      case None => orderOfKey(first)
-      case Some(next) =>
-        orderOfPair(first, sortKey(batches, next, secondDescending, total))
+    val extracted = keys.map(key => sortKey(batches, key.ordinal, key.descending, total)).toArray
+    orderOfKeys(extracted)
 
   private def orderOfKey(key: SortKey): Array[Int] = key match
     case SortKey.Number(values, present, descending) => orderOf(values, present, descending)
@@ -155,17 +149,24 @@ object WideOrder:
     case SortKey.Decimal(values, scale, present, descending) =>
       orderOfDecimal(values, scale, present, descending)
 
-  private def orderOfPair(first: SortKey, second: SortKey): Array[Int] =
-    sortIndices(
-      keyLength(first),
-      new IndexOrder:
-        def before(left: Int, right: Int): Boolean =
-          val primary = keyCompare(first, left, right)
-          if primary != 0 then primary < 0
-          else
-            val next = keyCompare(second, left, right)
-            if next != 0 then next < 0 else left < right,
-    )
+  private def orderOfKeys(keys: Array[SortKey]): Array[Int] =
+    if keys.length == 1 then orderOfKey(keys(0))
+    else
+      sortIndices(
+        keyLength(keys(0)),
+        new IndexOrder:
+          def before(left: Int, right: Int): Boolean =
+            val cmp = compareKeys(keys, left, right)
+            if cmp != 0 then cmp < 0 else left < right,
+      )
+
+  private def compareKeys(keys: Array[SortKey], left: Int, right: Int): Int =
+    var i = 0
+    var cmp = 0
+    while i < keys.length && cmp == 0 do
+      cmp = keyCompare(keys(i), left, right)
+      i += 1
+    cmp
 
   private def sortKey(
       batches: IndexedSeq[ColumnBatch],
@@ -295,7 +296,7 @@ object WideOrder:
 
   private def requireSortable(batches: IndexedSeq[ColumnBatch], ordinal: Int): Unit =
     columnAt(atBatch(batches, 0), ordinal).logicalType match
-      case LogicalType.Int32 | LogicalType.Int64 | LogicalType.Utf8Dict |
+      case LogicalType.Int32 | LogicalType.Int64 | LogicalType.Float64 | LogicalType.Utf8Dict |
           LogicalType.Decimal(_, _) =>
         ()
       case other =>

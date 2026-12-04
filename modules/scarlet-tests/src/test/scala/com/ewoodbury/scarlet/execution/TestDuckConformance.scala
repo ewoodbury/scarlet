@@ -107,6 +107,11 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
     agree("select price from prices order by price", prices)
   }
 
+  "a three-key decimal order" should "match DuckDB" in {
+    val sql = "select id, k, price from ranked order by price, k, id desc"
+    agree(sql, ranked)
+  }
+
   "a union all" should "match DuckDB" in {
     val sql = "select k from sales union all select k from supply order by k"
     agree(sql, sales ++ supply)
@@ -249,6 +254,18 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
           WideInput.ints("p", Array(100, 5, 0)),
         ),
         2,
+      ),
+    )
+
+  private def ranked: Map[String, DistCollection[WideRow]] =
+    Map(
+      "ranked" -> DistCollection.ofColumns(
+        Vector(
+          WideInput.ints("id", Array(1, 2, 3, 4)),
+          WideInput.strings("k", Array("a", "a", "b", "a")),
+          WideInput.decimals("price", 4, 2, Array(100L, 50L, 100L, 100L)),
+        ),
+        1,
       ),
     )
 

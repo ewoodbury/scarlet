@@ -30,18 +30,21 @@ class TestSqlQ2 extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     ()
 
   "query 2" should "keep the European minimum brass part" in {
-    val columnar = cells(columnar = true)
-    val plain = cells(columnar = false)
+    val (columnar, shape) = cells(columnar = true)
+    val (plain, _) = cells(columnar = false)
     columnar shouldBe plain
     columnar shouldBe List(
-      Vector(Cell.Int32(100), Cell.Utf8("FRANCE"), Cell.Utf8("A"), Cell.Int32(1)),
+      Vector(Cell.Decimal(15, 2, 10000L), Cell.Utf8("FRANCE"), Cell.Utf8("A"), Cell.Int32(1)),
     )
+    shape should include("WideSort")
   }
 
-  private def cells(columnar: Boolean): List[Vector[Cell]] =
+  private def cells(columnar: Boolean): (List[Vector[Cell]], String) =
     ScarletConf.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
-      case SqlResult.Rows(result) => result.collect().toList.map(_.cells)
+      case SqlResult.Rows(result) =>
+        val lowered = ColumnarPlanner.lower(result.plan).map(_.shape).getOrElse("none")
+        (result.collect().toList.map(_.cells), lowered)
       case SqlResult.Value(_, _) => fail("expected rows")
 
   private def sql: String =
@@ -76,7 +79,7 @@ class TestSqlQ2 extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         WideInput.ints("s_suppkey", Array(10, 11, 12)),
         WideInput.ints("s_nationkey", Array(1, 1, 2)),
         WideInput.strings("s_name", Array("A", "B", "C")),
-        WideInput.ints("s_acctbal", Array(100, 50, 80)),
+        WideInput.decimals("s_acctbal", 15, 2, Array(10000L, 5000L, 8000L)),
       ),
       "partsupp" -> columns(
         WideInput.ints("ps_partkey", Array(1, 1, 1, 2)),

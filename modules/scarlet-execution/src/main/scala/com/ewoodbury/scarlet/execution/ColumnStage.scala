@@ -72,12 +72,7 @@ private[execution] object ColumnStage:
         sum2: Option[Int],
     )
     case GroupList(keys: Vector[Int], measures: Vector[Measure])
-    case Sort(
-        column: Int,
-        descending: Boolean,
-        second: Option[Int],
-        secondDescending: Boolean,
-    )
+    case Sort(keys: Vector[SortKey])
 
   private enum Tree:
     case Scan(scan: PhysicalOp.Scan)
@@ -133,10 +128,8 @@ private[execution] object ColumnStage:
       )
     case PhysicalOp.WideGroupList(child, keys, measures) =>
       compiled(child).map(tree => chain(tree, Piece.GroupList(keys, measures)))
-    case PhysicalOp.WideSort(child, ordinal, descending, second, secondDescending) =>
-      compiled(child).map(tree =>
-        chain(tree, Piece.Sort(ordinal, descending, second, secondDescending)),
-      )
+    case PhysicalOp.WideSort(child, keys) =>
+      compiled(child).map(tree => chain(tree, Piece.Sort(keys)))
     case PhysicalOp.WideHashJoin(left, right, leftKey, rightKey) =>
       joinTree(left, right, leftKey, rightKey, broadcast = false, outer = false)
     case PhysicalOp.WideBroadcastJoin(left, right, leftKey, rightKey) =>
@@ -214,8 +207,8 @@ private[execution] object ColumnStage:
               ColumnGroup.classic(parts, key, measure, key2, distinct, textMin, sum2, query)
             case Piece.GroupList(keys, measures) =>
               ColumnGroup.list(parts, keys, measures, query)
-            case Piece.Sort(column, descending, second, secondDescending) =>
-              ColumnSort.run(parts, column, descending, second, secondDescending, query)
+            case Piece.Sort(keys) =>
+              ColumnSort.run(parts, keys, query)
         }
       case Tree.Join(left, right, leftKey, rightKey, broadcast, outer) =>
         val leftParts = eval(left, query)
