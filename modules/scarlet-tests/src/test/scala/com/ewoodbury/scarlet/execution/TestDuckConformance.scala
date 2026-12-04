@@ -50,6 +50,26 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
     agree(sql, offer ++ supply)
   }
 
+  "a filtered inner join" should "match DuckDB after predicates move to each side" in {
+    val sql =
+      """select offer.k, offer.q, supply.p
+        |from offer join supply on offer.k = supply.k
+        |where offer.q > 4 and supply.p > 1
+        |order by offer.k, offer.q, supply.p""".stripMargin
+    agree(sql, offer ++ supply)
+  }
+
+  "a grouped key filter" should "match DuckDB after the predicate moves under the group" in {
+    val sql =
+      """select k, total
+        |from (
+        |  select k, sum(q) as total from sales group by k
+        |) t
+        |where k > 1
+        |order by k""".stripMargin
+    agree(sql, sales)
+  }
+
   "query 6" should "match DuckDB on the claimed revenue" in {
     agree(query6, lineitem, Set("l_shipdate"))
     scarlet(query6, lineitem).map(_.cells) shouldBe List(Vector(Cell.Decimal(18, 4, 85000L)))

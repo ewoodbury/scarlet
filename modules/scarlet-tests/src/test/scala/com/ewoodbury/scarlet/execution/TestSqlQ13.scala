@@ -47,7 +47,7 @@ class TestSqlQ13 extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     columnar shouldBe plain
     columnar shouldBe rowPath
     sameRows(columnar, DuckConformance.query(sql, tables, Set.empty)) shouldBe true
-    shape shouldBe "WideProject(WideSort(WideGroup(WideProject(WideGroupList(WideHashLeftJoin(Scan,WideFilter2(Scan)))))))"
+    shape shouldBe "WideProject(WideSort(WideGroup(WideProject(WideGroupList(WideBroadcastLeftJoin(Scan,WideFilter2(Scan)))))))"
   }
 
   private def rows(
