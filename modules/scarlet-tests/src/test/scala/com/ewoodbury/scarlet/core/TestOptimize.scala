@@ -366,9 +366,15 @@ class TestOptimize extends AnyFlatSpec with Matchers:
     }
   }
 
-  "a filter of an except" should "stay above the except" in {
-    val filtered = Rel.Filter(Rel.Except(scan, right), column = 0, greater)
-    Optimize.simplify(filtered) shouldBe filtered
+  "a filter of an except" should "filter both arms and keep all" in {
+    List(false, true).foreach { all =>
+      val filtered = Rel.Filter(Rel.Except(scan, right, all), column = 0, greater)
+      Optimize.simplify(filtered) shouldBe Rel.Except(
+        Rel.Filter(scan, column = 0, greater),
+        Rel.Filter(right, column = 0, greater),
+        all,
+      )
+    }
   }
 
   "a filter of a distinct union" should "filter both arms under the distinct" in {

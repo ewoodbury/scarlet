@@ -61,6 +61,14 @@ object Optimize:
           )
         case Rel.Distinct(inner) =>
           simplify(Rel.Distinct(Rel.Filter(inner, column, compare)))
+        case Rel.Except(left, right, all) =>
+          simplify(
+            Rel.Except(
+              Rel.Filter(left, column, compare),
+              Rel.Filter(right, column, compare),
+              all,
+            ),
+          )
         case Rel.Intersect(left, right, all) =>
           simplify(
             Rel.Intersect(
