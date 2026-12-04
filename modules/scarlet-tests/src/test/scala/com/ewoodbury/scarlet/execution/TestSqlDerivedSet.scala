@@ -85,6 +85,25 @@ class TestSqlDerivedSet extends AnyFlatSpec with BeforeAndAfterEach with SqlQuer
     val _ = same(sql, ids(1, 1, 1, 1))
   }
 
+  "a filter over a derived limit" should "stay above the limit" in {
+    val sql =
+      "select id from (select id from dups order by id limit 3) t where id > 1 order by id"
+    val _ = same(sql, ids(2))
+  }
+
+  "a filter over a derived group" should "push the key and keep the measure above" in {
+    val sql =
+      "select id, n from (select id, count(*) as n from dups group by id) t " +
+        "where id > 1 and n > 2 order by id"
+    val (columnar, _) = rows(sql, tables, optimize = true)
+    val (plain, _) = rows(sql, tables, optimize = false)
+    val (rowPath, _) = rows(sql, tables, optimize = true, columnar = false)
+    columnar shouldBe List(Vector(Cell.Int32(2), Cell.Int64(3)))
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, tables, Set.empty)) shouldBe true
+  }
+
   "a derived set operation without an alias" should "name the node" in {
     refused(
       "select id from (select id from dups except select id from others) where id > 1",
