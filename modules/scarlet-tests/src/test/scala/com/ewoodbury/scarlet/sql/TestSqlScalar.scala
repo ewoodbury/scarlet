@@ -15,23 +15,24 @@ import com.ewoodbury.scarlet.core.HostText
 class TestSqlScalar extends AnyFlatSpec with Matchers:
 
   "a listed scalar" should "not be classified as an aggregate" in {
-    classified("select upper(w) from t") shouldBe None
-    classified("select substring(w from 1 for 2) from t") shouldBe None
-    classified("select coalesce(w, '') from t") shouldBe None
-    classified("select left(w, 1) from t") shouldBe None
-    classified("select starts_with(w, 'a') from t") shouldBe None
-    classified("select position('a' in w) from t") shouldBe None
-    classified("select replace(w, 'a', 'b') from t") shouldBe None
-    classified("select translate(w, 'a', 'b') from t") shouldBe None
-    classified("select ascii(w) from t") shouldBe None
-    classified("select split_part(w, '-', 1) from t") shouldBe None
-    classified("select repeat(w, 2) from t") shouldBe None
-    classified("select lpad(w, 3, 'x') from t") shouldBe None
-    classified("select concat_ws('-', w, w) from t") shouldBe None
-    classified("select date_trunc('minute', e) from t") shouldBe None
+    classified("select upper(w) from t") shouldBe Option.empty[SqlConvert.Aggregate]
+    classified("select substring(w from 1 for 2) from t") shouldBe Option
+      .empty[SqlConvert.Aggregate]
+    classified("select coalesce(w, '') from t") shouldBe Option.empty[SqlConvert.Aggregate]
+    classified("select left(w, 1) from t") shouldBe Option.empty[SqlConvert.Aggregate]
+    classified("select starts_with(w, 'a') from t") shouldBe Option.empty[SqlConvert.Aggregate]
+    classified("select position('a' in w) from t") shouldBe Option.empty[SqlConvert.Aggregate]
+    classified("select replace(w, 'a', 'b') from t") shouldBe Option.empty[SqlConvert.Aggregate]
+    classified("select translate(w, 'a', 'b') from t") shouldBe Option.empty[SqlConvert.Aggregate]
+    classified("select ascii(w) from t") shouldBe Option.empty[SqlConvert.Aggregate]
+    classified("select split_part(w, '-', 1) from t") shouldBe Option.empty[SqlConvert.Aggregate]
+    classified("select repeat(w, 2) from t") shouldBe Option.empty[SqlConvert.Aggregate]
+    classified("select lpad(w, 3, 'x') from t") shouldBe Option.empty[SqlConvert.Aggregate]
+    classified("select concat_ws('-', w, w) from t") shouldBe Option.empty[SqlConvert.Aggregate]
+    classified("select date_trunc('minute', e) from t") shouldBe Option.empty[SqlConvert.Aggregate]
     classified(
       s"select regexp_replace(w, '${HostText.pattern}', '${HostText.replacement}') from t",
-    ) shouldBe None
+    ) shouldBe Option.empty[SqlConvert.Aggregate]
   }
 
   "count, sum, min, max, and avg" should "still be classified as aggregates" in {
