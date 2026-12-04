@@ -382,6 +382,17 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
     agree(sql, ends)
   }
 
+  "reverse" should "match DuckDB on a string, a combining mark, and a null" in {
+    val sql =
+      """select k,
+        |  reverse(w) as r,
+        |  reverse('é') as combining,
+        |  reverse('hello') as folded
+        |from ends
+        |order by k""".stripMargin
+    agree(sql, ends)
+  }
+
   "a window offset" should "match DuckDB on lag, lead, first_value, and last_value" in {
     val sql =
       """select k, q,

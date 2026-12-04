@@ -90,6 +90,10 @@ private[core] object LiteralFold:
         foldedReplace(input, from, to, cols)
       case ColumnExpr.Repeat(input, count) =>
         foldedRepeat(input, count, cols)
+      case ColumnExpr.Reverse(input) =>
+        cols.lift(input).flatten.flatMap(scalar).collect { case ColumnLiteral.Utf8(value) =>
+          ColumnLiteral.Utf8(TextRule.reverse(value))
+        }
       case ColumnExpr.IsNull(input) =>
         cols.lift(input).flatten.flatMap(scalar).map(_ => ColumnLiteral.Bool(false))
       case _ => None

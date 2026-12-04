@@ -285,6 +285,8 @@ private[scarlet] object WideCompute:
           textReplace(columns, input, from, to, row)
         case ColumnExpr.Repeat(input, count) =>
           textRepeat(columns, input, count, row)
+        case ColumnExpr.Reverse(input) =>
+          textMap(columns, input, row, TextRule.reverse, "reverse")
         case ColumnExpr.Minute(input) =>
           Cell.Int32(EpochMinute.minute(longAt(columns(input), row)))
         case ColumnExpr.TruncMinute(input) =>
@@ -576,6 +578,7 @@ private[scarlet] object WideCompute:
       case ColumnExpr.Replace(input, from, to) =>
         on(columns, input, row) && on(columns, from, row) && on(columns, to, row)
       case ColumnExpr.Repeat(input, count) => on(columns, input, row) && on(columns, count, row)
+      case ColumnExpr.Reverse(input) => on(columns, input, row)
       case ColumnExpr.Minute(input) => on(columns, input, row)
       case ColumnExpr.TruncMinute(input) => on(columns, input, row)
       case ColumnExpr.Year(input) => on(columns, input, row)
