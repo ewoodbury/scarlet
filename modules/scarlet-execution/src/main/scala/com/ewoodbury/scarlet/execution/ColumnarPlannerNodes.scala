@@ -48,8 +48,8 @@ private[execution] trait ColumnarPlannerNodes:
       (lowerChild(left), lowerChild(right)) match
         case (Some(leftOp), Some(rightOp)) => SetOpLowering.except(leftOp, rightOp)
         case _ => None
-    case Plan.WindowOp(source, partitions, keys, calls) =>
-      lowerChild(source).flatMap(child => WindowLowering(child, partitions, keys, calls))
+    case Plan.WindowOp(source, partitions, keys, calls, frame) =>
+      lowerChild(source).flatMap(child => WindowLowering(child, partitions, keys, calls, frame))
     case source: Plan.Source[_] =>
       ScanLowering.classify(source).map(kind => PhysicalOp.Scan(kind, source.partitions))
     case Plan.FilterKeysOp(source, _) =>

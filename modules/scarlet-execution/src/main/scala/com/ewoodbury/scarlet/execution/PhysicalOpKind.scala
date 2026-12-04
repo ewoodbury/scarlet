@@ -17,7 +17,7 @@ private[execution] object PhysicalOpKind:
     case WideDistinct(child) => child.kind
     case WideIntersect(left, _) => left.kind
     case WideExcept(left, _) => left.kind
-    case WideWindow(child, _, _, _) => child.kind
+    case WideWindow(child, _, _, _, _) => child.kind
     case Dedupe(child) => child.kind
     case Exchange(child) => child.kind
     case Column(child, ordinal) =>

@@ -52,7 +52,10 @@ private[execution] object ColumnUse:
       walk(left, leftOp, parent) union walk(right, rightOp, parent)
     case (Plan.ExceptOp(left, right), PhysicalOp.WideExcept(leftOp, rightOp)) =>
       walk(left, leftOp, parent) union walk(right, rightOp, parent)
-    case (Plan.WindowOp(source, partitions, keys, _), PhysicalOp.WideWindow(child, _, _, _)) =>
+    case (
+          Plan.WindowOp(source, partitions, keys, _, _),
+          PhysicalOp.WideWindow(child, _, _, _, _),
+        ) =>
       walk(source, child, parent ++ partitions.toSet ++ keys.map(_.ordinal).toSet)
     case (logical, PhysicalOp.Pipeline(child, length)) =>
       val (source, steps) = ColumnarPlanner.elementSteps(logical, length)
@@ -193,7 +196,7 @@ private[execution] object ColumnUse:
     case Plan.WideGroupOp(source, _, _) => Some(source)
     case Plan.WideSortOp(source, _) => Some(source)
     case Plan.WideLimitOp(source, _, _) => Some(source)
-    case Plan.WindowOp(source, _, _, _) => Some(source)
+    case Plan.WindowOp(source, _, _, _, _) => Some(source)
     case Plan.ReduceByKeyOp(source, _) => Some(source)
     case Plan.SortByOp(source, _, _) => Some(source)
     case Plan.SortByIntKeyOp(source) => Some(source)

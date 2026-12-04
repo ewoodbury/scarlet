@@ -10,7 +10,9 @@ import com.ewoodbury.scarlet.core.*
  * offset in that partition. `rank` shares a number when the window keys compare equal and then
  * skips. `dense_rank` shares a number and does not skip. `sum`, `count`, and `avg` use the whole
  * partition when there is no ORDER BY, otherwise RANGE unbounded preceding to the current row,
- * with peers included. A sum or average is null when no value was present. This does not spill.
+ * with peers included. An explicit ROWS frame can use unbounded, current row, or a literal N
+ * preceding or following. A RANGE frame of a literal offset is refused before this kernel. A sum
+ * or average is null when no value was present. This does not spill.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 object WideWindow:
@@ -20,13 +22,14 @@ object WideWindow:
       partitions: Vector[Int],
       keys: Vector[SortKey],
       calls: Vector[WindowCall],
+      frame: WindowFrame,
   ): ColumnBatch =
     require(calls.nonEmpty, "window needs a function")
     require(batches.nonEmpty, "window needs a batch")
     val combined = combine(batches)
     val sorted = order(combined, partitions, keys)
     val ranks = numbering(sorted, partitions, keys, calls)
-    val aggregates = measures(sorted, partitions, keys, calls)
+    val aggregates = measures(sorted, partitions, keys, calls, frame)
     append(sorted, calls, ranks, aggregates)
 
   private def combine(batches: Seq[ColumnBatch]): ColumnBatch =
@@ -103,6 +106,47 @@ object WideWindow:
       partitions: Vector[Int],
       keys: Vector[SortKey],
       calls: Vector[WindowCall],
+      frame: WindowFrame,
+  ): Vector[Option[Column]] =
+    if WindowFrame.isWholePartition(frame) then wholeMeasures(batch, partitions, calls)
+    else if WindowFrame.isRangeToCurrent(frame) then
+      runningPeerMeasures(batch, partitions, keys, calls)
+    else
+      frame.units match
+        case WindowUnits.Rows => rowMeasures(batch, partitions, calls, frame)
+        case WindowUnits.Range => rangePeerMeasures(batch, partitions, keys, calls, frame)
+
+  /** Default no-ORDER-BY path, or an explicit unbounded-to-unbounded frame. */
+  private def wholeMeasures(
+      batch: ColumnBatch,
+      partitions: Vector[Int],
+      calls: Vector[WindowCall],
+  ): Vector[Option[Column]] =
+    val writers = calls.map(call => writerOf(batch, call))
+    val length = batch.length
+    var row = 0
+    while row < length do
+      val start = row
+      var end = row + 1
+      while end < length && compareOrdinals(batch, partitions, end, start) == 0 do end += 1
+      writers.foreach(_.reset())
+      var at = start
+      while at < end do
+        writers.foreach(_.add(at))
+        at += 1
+      at = start
+      while at < end do
+        writers.foreach(_.write(at))
+        at += 1
+      row = end
+    writers.map(_.column)
+
+  /** Default ORDER BY path: RANGE unbounded preceding to the current row, peers included. */
+  private def runningPeerMeasures(
+      batch: ColumnBatch,
+      partitions: Vector[Int],
+      keys: Vector[SortKey],
+      calls: Vector[WindowCall],
   ): Vector[Option[Column]] =
     val writers = calls.map(call => writerOf(batch, call))
     val length = batch.length
@@ -128,6 +172,108 @@ object WideWindow:
         at += 1
       row = end
     writers.map(_.column)
+
+  private def rowMeasures(
+      batch: ColumnBatch,
+      partitions: Vector[Int],
+      calls: Vector[WindowCall],
+      frame: WindowFrame,
+  ): Vector[Option[Column]] =
+    val writers = calls.map(call => writerOf(batch, call))
+    val length = batch.length
+    var row = 0
+    while row < length do
+      val start = row
+      var end = row + 1
+      while end < length && compareOrdinals(batch, partitions, end, start) == 0 do end += 1
+      var at = start
+      while at < end do
+        val (lo, hi) = rowRange(at, frame.start, frame.end, start, end)
+        writers.foreach(_.reset())
+        var slot = lo
+        while slot < hi do
+          writers.foreach(_.add(slot))
+          slot += 1
+        writers.foreach(_.write(at))
+        at += 1
+      row = end
+    writers.map(_.column)
+
+  private def rangePeerMeasures(
+      batch: ColumnBatch,
+      partitions: Vector[Int],
+      keys: Vector[SortKey],
+      calls: Vector[WindowCall],
+      frame: WindowFrame,
+  ): Vector[Option[Column]] =
+    val writers = calls.map(call => writerOf(batch, call))
+    val length = batch.length
+    var row = 0
+    while row < length do
+      val partStart = row
+      var partEnd = row + 1
+      while partEnd < length && compareOrdinals(batch, partitions, partEnd, partStart) == 0 do
+        partEnd += 1
+      var group = partStart
+      while group < partEnd do
+        val groupStart = group
+        var groupEnd = group + 1
+        if keys.isEmpty then groupEnd = partEnd
+        else
+          while groupEnd < partEnd && compareKeys(batch, keys, groupEnd, groupStart) == 0 do
+            groupEnd += 1
+        val lo = rangeBound(frame.start, partStart, partEnd, groupStart, groupEnd, start = true)
+        val hi = rangeBound(frame.end, partStart, partEnd, groupStart, groupEnd, start = false)
+        writers.foreach(_.reset())
+        var slot = lo
+        while slot < hi do
+          writers.foreach(_.add(slot))
+          slot += 1
+        slot = groupStart
+        while slot < groupEnd do
+          writers.foreach(_.write(slot))
+          slot += 1
+        group = groupEnd
+      row = partEnd
+    writers.map(_.column)
+
+  private def rowRange(
+      row: Int,
+      start: WindowBound,
+      end: WindowBound,
+      partStart: Int,
+      partEnd: Int,
+  ): (Int, Int) =
+    val first = inclusive(row, start, partStart, partEnd)
+    val last = inclusive(row, end, partStart, partEnd)
+    if first > last then (partStart, partStart)
+    else
+      val lo = math.max(partStart.toLong, first)
+      val hi = math.min(partEnd.toLong, math.max(partStart.toLong, last + 1L))
+      if lo >= hi then (partStart, partStart) else (lo.toInt, hi.toInt)
+
+  private def inclusive(row: Int, bound: WindowBound, partStart: Int, partEnd: Int): Long =
+    bound match
+      case WindowBound.UnboundedPreceding => partStart.toLong
+      case WindowBound.UnboundedFollowing => partEnd.toLong - 1L
+      case WindowBound.CurrentRow => row.toLong
+      case WindowBound.Preceding(count) => row.toLong - count.toLong
+      case WindowBound.Following(count) => row.toLong + count.toLong
+
+  private def rangeBound(
+      bound: WindowBound,
+      partStart: Int,
+      partEnd: Int,
+      groupStart: Int,
+      groupEnd: Int,
+      start: Boolean,
+  ): Int =
+    bound match
+      case WindowBound.UnboundedPreceding => partStart
+      case WindowBound.UnboundedFollowing => partEnd
+      case WindowBound.CurrentRow => if start then groupStart else groupEnd
+      case WindowBound.Preceding(_) | WindowBound.Following(_) =>
+        throw new IllegalArgumentException("RANGE of a literal offset is not supported")
 
   private def writerOf(batch: ColumnBatch, call: WindowCall): Writer =
     call.fn match

@@ -15,11 +15,12 @@ private[execution] object ColumnWindow:
       partitions: Vector[Int],
       keys: Vector[SortKey],
       calls: Vector[WindowCall],
+      frame: WindowFrame,
       query: QueryContext,
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
     val fields = schemaOf(parts)
     val _ = query
-    val batch = WideWindow.rank(batchesOrEmpty(parts, fields), partitions, keys, calls)
+    val batch = WideWindow.rank(batchesOrEmpty(parts, fields), partitions, keys, calls, frame)
     val out = fields ++ calls.map(call => WindowFn.fieldOf(call, fields))
     Seq(Partition(Seq(WideColumnExchange.ColumnSlice(out, batch))))
 

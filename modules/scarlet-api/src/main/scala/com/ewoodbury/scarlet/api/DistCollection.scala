@@ -378,13 +378,21 @@ final case class DistCollection[A](plan: Plan[A]):
   def except(other: DistCollection[A]): DistCollection[A] =
     DistCollection(Plan.ExceptOp(this.plan, other.plan))
 
-  /** Appends one Int64 ranking column per call. Partition keys, then order keys. */
+  /** Appends one window column per call. Partition keys, then order keys, then the frame. */
   def windowColumns(
       partitions: Vector[Int],
       keys: Vector[SortKey],
       calls: Vector[WindowCall],
   )(using ev: A =:= WideRow): DistCollection[WideRow] =
-    DistCollection(Plan.WindowOp(widePlan, partitions, keys, calls))
+    windowColumns(partitions, keys, calls, WindowFrame.default(keys))
+
+  def windowColumns(
+      partitions: Vector[Int],
+      keys: Vector[SortKey],
+      calls: Vector[WindowCall],
+      frame: WindowFrame,
+  )(using ev: A =:= WideRow): DistCollection[WideRow] =
+    DistCollection(Plan.WindowOp(widePlan, partitions, keys, calls, frame))
 
   /**
    * Transformation: Rebalances data across exactly `numPartitions` partitions (shuffle-based).

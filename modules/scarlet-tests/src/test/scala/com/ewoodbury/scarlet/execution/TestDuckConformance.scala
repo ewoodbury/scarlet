@@ -164,6 +164,17 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
     agree(sql, sales)
   }
 
+  "a window frame" should "match DuckDB on ROWS and RANGE bounds" in {
+    val sql =
+      """select k, q,
+        |  sum(q) over (order by k rows between 1 preceding and current row) as row_total,
+        |  sum(q) over (order by k range between current row and unbounded following) as range_total,
+        |  count(*) over (order by k rows between unbounded preceding and current row) as n
+        |from sales
+        |order by k, q""".stripMargin
+    agree(sql, sales)
+  }
+
   "query 13" should "match DuckDB on the customer order counts" in {
     val sql =
       """select c_count, count(*) as custdist

@@ -93,8 +93,8 @@ private[execution] object WideRun:
       Seq(setOp(left, right, query, present = true))
     case PhysicalOp.WideExcept(left, right) =>
       Seq(setOp(left, right, query, present = false))
-    case PhysicalOp.WideWindow(child, partitions, keys, calls) =>
-      Seq(windowed(child, partitions, keys, calls, query))
+    case PhysicalOp.WideWindow(child, partitions, keys, calls, frame) =>
+      Seq(windowed(child, partitions, keys, calls, frame, query))
     case PhysicalOp.Columns(_) =>
       throw new IllegalStateException("wide run declines PhysicalOp.Columns")
     case other =>
@@ -306,13 +306,14 @@ private[execution] object WideRun:
       partitions: Vector[Int],
       keys: Vector[SortKey],
       calls: Vector[WindowCall],
+      frame: WindowFrame,
       query: QueryContext,
   ): Table =
     val (fields, batches) = side(child, query)
     val input =
       if batches.isEmpty then Seq(WideBatch.encode(WidePack.toColumns(Vector.empty, fields)))
       else batches
-    val batch = WideWindow.rank(input, partitions, keys, calls)
+    val batch = WideWindow.rank(input, partitions, keys, calls, frame)
     val out = fields ++ calls.map(call => WindowFn.fieldOf(call, fields))
     Table(out, batch)
 
