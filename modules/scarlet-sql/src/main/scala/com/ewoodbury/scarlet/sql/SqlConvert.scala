@@ -99,7 +99,8 @@ private object SqlConvert:
     else if bareStar(items) then Prepared.Rows(frame.rows, starSpec(frame))
     else
       columnCount(items) match
-        case Some(expr) => Prepared.Value(countPresent(expr, frame))
+        case Some(expr) =>
+          Prepared.Value(countPresent(expr, frame.copy(rows = SqlBind.prepare(frame.rows))))
         case None => aggregates(plain, items, frame)
 
   private def aggregates(
