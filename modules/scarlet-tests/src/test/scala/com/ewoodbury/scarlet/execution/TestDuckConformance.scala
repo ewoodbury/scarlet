@@ -50,6 +50,14 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
     agree(sql, offer ++ supply)
   }
 
+  "a projected inner join" should "match DuckDB after an unread join column is dropped" in {
+    val sql =
+      """select offer.k, supply.p
+        |from offer join supply on offer.k = supply.k
+        |order by offer.k, supply.p""".stripMargin
+    agree(sql, offer ++ supply)
+  }
+
   "a filtered inner join" should "match DuckDB after predicates move to each side" in {
     val sql =
       """select offer.k, offer.q, supply.p
