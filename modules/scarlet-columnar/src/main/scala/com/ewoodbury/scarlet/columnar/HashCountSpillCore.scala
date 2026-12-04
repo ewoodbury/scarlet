@@ -5,11 +5,12 @@ import java.util.concurrent.atomic.{AtomicLong, AtomicReference}
 import com.ewoodbury.scarlet.core.ScarletConf
 
 /**
- * Shared post-exchange countByKey spill shell. The split and the count kernel stay specialized at
- * the call site, so the inner loops do not box keys.
+ * Shared post-exchange countByKey spill shell. The caller supplies the byte estimate, the count
+ * kernel, and the split, so the inner loops do not box keys. An int or long estimate reads the row
+ * count. A string estimate also reads that bucket's dictionary.
  */
 private[columnar] final class HashCountSpillCore(
-    inputRowBytes: Long => Long,
+    estimate: ColumnBatch => Long,
     addCounts: ColumnBatch => ColumnBatch,
     partitionAll: (ColumnBatch, Int, Int) => Vector[ColumnBatch],
 ):
@@ -18,7 +19,7 @@ private[columnar] final class HashCountSpillCore(
   private val lastDirectory = new AtomicReference("")
 
   def exceeds(bucket: ColumnBatch, conf: ScarletConf): Boolean =
-    conf.spillEnabled && inputRowBytes(bucket.length.toLong) > conf.spillBudgetBytes
+    conf.spillEnabled && estimate(bucket) > conf.spillBudgetBytes
 
   def finish(
       bucket: ColumnBatch,
@@ -43,8 +44,8 @@ private[columnar] final class HashCountSpillCore(
       batchSize: Int,
       conf: ScarletConf,
   ): ColumnBatch =
-    val estimate = inputRowBytes(bucket.length.toLong)
-    val parts = SpillStore.splitCount(bucket.length, estimate, conf)
+    val estimated = estimate(bucket)
+    val parts = SpillStore.splitCount(bucket.length, estimated, conf)
     val directory = SpillStore.directory(conf)
     lastDirectory.set(directory.toString)
     SpillStore.withSpill(directory, conf.spillMaxFiles, conf.spillMaxBytes) { store =>

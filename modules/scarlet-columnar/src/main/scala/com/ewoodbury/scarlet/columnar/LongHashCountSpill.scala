@@ -13,7 +13,7 @@ import com.ewoodbury.scarlet.core.ScarletConf
 private[scarlet] object LongHashCountSpill:
 
   private val core = HashCountSpillCore(
-    LongHashCount.inputRowBytes,
+    bucket => LongHashCount.inputRowBytes(bucket.length.toLong),
     LongHashCount.addCounts,
     (bucket, parts, parallelism) =>
       HashExchange.partitionAllInt64(
