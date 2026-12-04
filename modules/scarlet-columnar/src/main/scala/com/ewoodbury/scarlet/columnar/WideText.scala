@@ -8,8 +8,8 @@ import com.ewoodbury.scarlet.core.{CompareOp, HostText, TextRule, TextTrim}
  * A null cell stays null. An empty string has length zero. `"é"` has length 1 and `"e\u0301"` has
  * length 2. `slice` uses those same units. A start past the end is empty. The end is exclusive and
  * clamped to the string length. `upper`, `lower`, `trim`, `concat`, `left`, `right`, `startsWith`,
- * `endsWith`, `position`, `replace`, `translate`, `ascii`, `chr`, `repeat`, `reverse`, `lpad`,
- * `rpad`, and `concatWs` use [[TextRule]].
+ * `endsWith`, `position`, `replace`, `translate`, `ascii`, `chr`, `splitPart`, `repeat`,
+ * `reverse`, `lpad`, `rpad`, and `concatWs` use [[TextRule]].
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.IsInstanceOf"))
 object WideText:
@@ -317,6 +317,44 @@ object WideText:
       DictUtf8Column.fromNullable(values.toSeq)
     case other =>
       throw new IllegalArgumentException(s"chr of ${other.logicalType} is not supported")
+
+  def splitPart(column: Column, delim: Column, counts: Column, count: Int): DictUtf8Column =
+    (column, delim, counts) match
+      case (texts: DictUtf8Column, sep: DictUtf8Column, units: Int32Column) =>
+        splitAt(texts, sep, count, row => units.values(row).toLong, units.isValid)
+      case (texts: DictUtf8Column, sep: DictUtf8Column, units: Int64Column) =>
+        splitAt(texts, sep, count, row => units.values(row), units.isValid)
+      case (_: DictUtf8Column, _: DictUtf8Column, other) =>
+        throw new IllegalArgumentException(
+          s"split_part count of ${other.logicalType} is not supported",
+        )
+      case (_: DictUtf8Column, other, _) =>
+        throw new IllegalArgumentException(s"split_part of ${other.logicalType} is not supported")
+      case (other, _, _) =>
+        throw new IllegalArgumentException(s"split_part of ${other.logicalType} is not supported")
+
+  private def splitAt(
+      texts: DictUtf8Column,
+      sep: DictUtf8Column,
+      count: Int,
+      index: Int => Long,
+      indexOn: Int => Boolean,
+  ): DictUtf8Column =
+    val values = new Array[Option[String]](count)
+    var row = 0
+    while row < count do
+      values(row) =
+        if texts.isValid(row) && sep.isValid(row) && indexOn(row) then
+          Some(
+            TextRule.splitPart(
+              texts.dictionary(texts.codes(row)),
+              sep.dictionary(sep.codes(row)),
+              index(row),
+            ),
+          )
+        else None
+      row += 1
+    DictUtf8Column.fromNullable(values.toSeq)
 
   def repeat(column: Column, counts: Column, count: Int): DictUtf8Column =
     column match

@@ -199,3 +199,26 @@ class TestTextRule extends AnyFlatSpec with Matchers:
     }
     surrogate.getMessage should include("Invalid UTF8 Codepoint 55296")
   }
+
+  "splitPart" should "take a 1-based part, count from the end, and split an empty delimiter by code point" in {
+    TextRule.splitPart("a-b-c", "-", 1L) shouldBe "a"
+    TextRule.splitPart("a-b-c", "-", 2L) shouldBe "b"
+    TextRule.splitPart("a-b-c", "-", 3L) shouldBe "c"
+    TextRule.splitPart("a-b-c", "-", 4L) shouldBe ""
+    TextRule.splitPart("a-b-c", "-", 0L) shouldBe ""
+    TextRule.splitPart("a-b-c", "-", -1L) shouldBe "c"
+    TextRule.splitPart("a-b-c", "-", -4L) shouldBe ""
+    TextRule.splitPart("a--b", "-", 2L) shouldBe ""
+    TextRule.splitPart("aaa", "aa", 1L) shouldBe ""
+    TextRule.splitPart("aaa", "aa", 2L) shouldBe "a"
+    TextRule.splitPart("-a-", "-", 1L) shouldBe ""
+    TextRule.splitPart("-a-", "-", 3L) shouldBe ""
+    TextRule.splitPart("abc", "", 2L) shouldBe "b"
+    TextRule.splitPart("e\u0301x", "", 2L) shouldBe "\u0301"
+    TextRule.splitPart("\uD83D\uDE00x", "", 1L) shouldBe "\uD83D\uDE00"
+    TextRule.splitPart("", "-", 1L) shouldBe ""
+    TextRule.splitPart("a-b-c", "-", 10000000000L) shouldBe ""
+    TextRule.splitPart("hello", "l", -1L) shouldBe "o"
+    TextRule.splitPart("a||b||c", "||", 2L) shouldBe "b"
+    TextRule.splitPart("stra\u00dfe-x", "\u00df", 1L) shouldBe "stra"
+  }

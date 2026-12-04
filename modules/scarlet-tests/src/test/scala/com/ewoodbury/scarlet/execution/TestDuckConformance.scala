@@ -409,6 +409,18 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
     agree(sql, ends)
   }
 
+  "split_part" should "match DuckDB on a 1-based part, a negative index, and an empty delimiter" in {
+    val sql =
+      """select k,
+        |  split_part(w, 'l', 1) as first,
+        |  split_part(w, 'l', -1) as last,
+        |  split_part('a-b-c', '-', 2) as folded,
+        |  split_part(w, '', 1) as code
+        |from ends
+        |order by k""".stripMargin
+    agree(sql, ends)
+  }
+
   "repeat" should "match DuckDB on a positive, a non-positive, and a null count" in {
     val sql =
       """select k,

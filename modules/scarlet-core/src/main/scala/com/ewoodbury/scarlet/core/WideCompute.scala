@@ -291,6 +291,8 @@ private[scarlet] object WideCompute:
           textAscii(columns, input, row)
         case ColumnExpr.Chr(input) =>
           textChr(columns, input, row)
+        case ColumnExpr.SplitPart(input, delim, index) =>
+          textSplitPart(columns, input, delim, index, row)
         case ColumnExpr.Repeat(input, count) =>
           textRepeat(columns, input, count, row)
         case ColumnExpr.Reverse(input) =>
@@ -475,6 +477,22 @@ private[scarlet] object WideCompute:
       case other =>
         throw new IllegalArgumentException(s"chr of $other is not supported")
 
+  private def textSplitPart(
+      columns: Vector[WideColumn],
+      input: Int,
+      delim: Int,
+      index: Int,
+      row: Int,
+  ): Cell =
+    (columns(input).cell(row), columns(delim).cell(row), columns(index).cell(row)) match
+      case (Cell.Utf8(text), Cell.Utf8(sep), Cell.Int32(at)) =>
+        Cell.Utf8(TextRule.splitPart(text, sep, at.toLong))
+      case (Cell.Utf8(text), Cell.Utf8(sep), Cell.Int64(at)) =>
+        Cell.Utf8(TextRule.splitPart(text, sep, at))
+      case (Cell.Null, _, _) | (_, Cell.Null, _) | (_, _, Cell.Null) => Cell.Null
+      case (other, _, _) =>
+        throw new IllegalArgumentException(s"split_part of $other is not supported")
+
   private def textPosition(
       columns: Vector[WideColumn],
       input: Int,
@@ -658,6 +676,8 @@ private[scarlet] object WideCompute:
         on(columns, input, row) && on(columns, from, row) && on(columns, to, row)
       case ColumnExpr.Ascii(input) => on(columns, input, row)
       case ColumnExpr.Chr(input) => on(columns, input, row)
+      case ColumnExpr.SplitPart(input, delim, index) =>
+        on(columns, input, row) && on(columns, delim, row) && on(columns, index, row)
       case ColumnExpr.Repeat(input, count) => on(columns, input, row) && on(columns, count, row)
       case ColumnExpr.Reverse(input) => on(columns, input, row)
       case ColumnExpr.Lpad(input, width, pad) =>
