@@ -1,7 +1,5 @@
 package com.ewoodbury.scarlet.columnar
 
-import java.util.concurrent.atomic.{AtomicLong, AtomicReference}
-
 import scala.collection.mutable.{ArrayBuffer, LinkedHashMap}
 
 import com.ewoodbury.scarlet.core.ScarletConf
@@ -23,8 +21,7 @@ import com.ewoodbury.scarlet.core.ScarletConf
 )
 private[scarlet] object GroupByKeySpill:
 
-  private val filesWritten = new AtomicLong
-  private val lastDirectory = new AtomicReference("")
+  private val core = new GroupByKeySpillCore
 
   /**
    * Estimated bytes of the int group table for `rows` input rows.
@@ -54,49 +51,25 @@ private[scarlet] object GroupByKeySpill:
   private[scarlet] def finish(bucket: ColumnBatch, conf: ScarletConf): GroupedIntBatch =
     if (exceeds(bucket, conf)) then
       GroupByKey.refuseSpilledValue(ColumnHash.int32At(bucket, 1))
-      spill(bucket, conf)
+      core.spill(
+        bucket,
+        conf,
+        GroupedIntBatch.empty,
+        morsel => morsel,
+        batch => inputRowBytes(batch.length.toLong),
+        GroupByKey.group,
+        append,
+      )
     else GroupByKey.group(bucket)
 
   /** Spill files published since the last [[resetForTest]]. */
-  private[scarlet] def filesWrittenForTest: Long = filesWritten.get
+  private[scarlet] def filesWrittenForTest: Long = core.filesWrittenForTest
 
   /** Directory of the store most recently opened, or empty when none has been. */
-  private[scarlet] def lastDirectoryForTest: String = lastDirectory.get
+  private[scarlet] def lastDirectoryForTest: String = core.lastDirectoryForTest
 
   /** Clears the file counter and the recorded directory. */
-  private[scarlet] def resetForTest(): Unit =
-    filesWritten.set(0L)
-    lastDirectory.set("")
-
-  private def spill(bucket: ColumnBatch, conf: ScarletConf): GroupedIntBatch =
-    val batchSize = conf.columnarBatchSize
-    require(batchSize > 0, s"columnar batch size must be positive, got $batchSize")
-    val morsels = ColumnBatches.slice(bucket, batchSize)
-    val directory = SpillStore.directory(conf)
-    lastDirectory.set(directory.toString)
-    SpillStore.withSpill(directory, conf.spillMaxFiles, conf.spillMaxBytes) { store =>
-      morsels.foldLeft(GroupedIntBatch.empty) { (accumulator, morsel) =>
-        val rows = morsel.length.toLong
-        val bytes = inputRowBytes(rows)
-        if (bytes > conf.spillBudgetBytes) then
-          throw new ClosedKernelRefusal(rows, bytes, conf.spillBudgetBytes)
-        val file = publish(store, morsel)
-        val grouped = GroupByKey.group(readOne(file))
-        file.delete()
-        append(accumulator, grouped)
-      }
-    }
-
-  private def publish(store: SpillStore, morsel: ColumnBatch): SpillFile =
-    val file = store.write(Vector(morsel))
-    val _ = filesWritten.incrementAndGet()
-    file
-
-  private def readOne(file: SpillFile): ColumnBatch =
-    file.read() match
-      case Vector(morsel) => morsel
-      case other =>
-        throw new IllegalStateException(s"spill file holds ${other.length} batches")
+  private[scarlet] def resetForTest(): Unit = core.resetForTest()
 
   /** Known keys append values. A new key is added at the end. First-seen order stays put. */
   private def append(base: GroupedIntBatch, more: GroupedIntBatch): GroupedIntBatch =

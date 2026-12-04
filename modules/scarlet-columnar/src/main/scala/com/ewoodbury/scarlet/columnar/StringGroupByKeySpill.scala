@@ -1,7 +1,6 @@
 package com.ewoodbury.scarlet.columnar
 
 import java.nio.charset.StandardCharsets
-import java.util.concurrent.atomic.{AtomicLong, AtomicReference}
 
 import scala.collection.mutable.{ArrayBuffer, LinkedHashMap}
 
@@ -11,8 +10,10 @@ import com.ewoodbury.scarlet.core.ScarletConf
  * Spills one post-exchange string `groupByKey` bucket that does not fit in its budget.
  *
  * Estimate: the int code table plus `dictionaryEntries * 8` and the UTF-8 payload, including
- * unused entries. A null key is an empty slot, not a dictionary entry. Spill off does not throw
- * [[ClosedKernelRefusal]]. Shared spill, null-key, and refusal policy: `docs/SPILL-AND-NULLS.md`.
+ * unused entries. A null key is an empty slot, not a dictionary entry. Each spilled morsel passes
+ * through [[ColumnBatches.compactDictionaries]] before it is measured and written. Spill off does
+ * not throw [[ClosedKernelRefusal]]. Shared spill, null-key, and refusal policy:
+ * `docs/SPILL-AND-NULLS.md`.
  */
 
 @SuppressWarnings(
@@ -23,8 +24,7 @@ import com.ewoodbury.scarlet.core.ScarletConf
 )
 private[scarlet] object StringGroupByKeySpill:
 
-  private val filesWritten = new AtomicLong
-  private val lastDirectory = new AtomicReference("")
+  private val core = new GroupByKeySpillCore
 
   /**
    * Estimated bytes of the string group table for this batch.
@@ -56,50 +56,25 @@ private[scarlet] object StringGroupByKeySpill:
   private[scarlet] def finish(bucket: ColumnBatch, conf: ScarletConf): GroupedStringBatch =
     if (exceeds(bucket, conf)) then
       GroupByKey.refuseSpilledValue(ColumnHash.int32At(bucket, 1))
-      spill(bucket, conf)
+      core.spill(
+        bucket,
+        conf,
+        GroupedStringBatch.empty,
+        ColumnBatches.compactDictionaries,
+        inputRowBytes,
+        GroupByKey.groupStrings,
+        append,
+      )
     else GroupByKey.groupStrings(bucket)
 
   /** Spill files published since the last [[resetForTest]]. */
-  private[scarlet] def filesWrittenForTest: Long = filesWritten.get
+  private[scarlet] def filesWrittenForTest: Long = core.filesWrittenForTest
 
   /** Directory of the store most recently opened, or empty when none has been. */
-  private[scarlet] def lastDirectoryForTest: String = lastDirectory.get
+  private[scarlet] def lastDirectoryForTest: String = core.lastDirectoryForTest
 
   /** Clears the file counter and the recorded directory. */
-  private[scarlet] def resetForTest(): Unit =
-    filesWritten.set(0L)
-    lastDirectory.set("")
-
-  private def spill(bucket: ColumnBatch, conf: ScarletConf): GroupedStringBatch =
-    val batchSize = conf.columnarBatchSize
-    require(batchSize > 0, s"columnar batch size must be positive, got $batchSize")
-    val morsels = ColumnBatches.slice(bucket, batchSize)
-    val directory = SpillStore.directory(conf)
-    lastDirectory.set(directory.toString)
-    SpillStore.withSpill(directory, conf.spillMaxFiles, conf.spillMaxBytes) { store =>
-      morsels.foldLeft(GroupedStringBatch.empty) { (accumulator, morsel) =>
-        val compact = ColumnBatches.compactDictionaries(morsel)
-        val rows = compact.length.toLong
-        val bytes = inputRowBytes(compact)
-        if (bytes > conf.spillBudgetBytes) then
-          throw new ClosedKernelRefusal(rows, bytes, conf.spillBudgetBytes)
-        val file = publish(store, compact)
-        val grouped = GroupByKey.groupStrings(readOne(file))
-        file.delete()
-        append(accumulator, grouped)
-      }
-    }
-
-  private def publish(store: SpillStore, morsel: ColumnBatch): SpillFile =
-    val file = store.write(Vector(morsel))
-    val _ = filesWritten.incrementAndGet()
-    file
-
-  private def readOne(file: SpillFile): ColumnBatch =
-    file.read() match
-      case Vector(morsel) => morsel
-      case other =>
-        throw new IllegalStateException(s"spill file holds ${other.length} batches")
+  private[scarlet] def resetForTest(): Unit = core.resetForTest()
 
   /**
    * Known keys append values. A new key is added at the end. Match is string equality, so two
