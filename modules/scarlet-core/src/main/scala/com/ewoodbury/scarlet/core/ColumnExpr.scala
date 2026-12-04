@@ -17,7 +17,8 @@ package com.ewoodbury.scarlet.core
  * literal compared with an int is the day count, and compared with a long is midnight seconds. A
  * searched case has one condition and two arms of one kind: a null condition yields null, and a
  * null chosen arm yields null. The unchosen arm is not read. An int arm is not widened to long. A
- * string compare uses [[CompareOp.text]].
+ * string compare uses [[CompareOp.text]]. `IS NULL` is a bool that is never null: true when the
+ * input is null, false when it is present.
  */
 enum ColumnExpr:
   case Add(left: Int, right: Int)
@@ -37,6 +38,7 @@ enum ColumnExpr:
   case TruncMinute(input: Int)
   case Year(input: Int)
   case Case(condition: Int, thenArm: Option[Int], elseArm: Option[Int])
+  case IsNull(input: Int)
 
 object ColumnExpr:
 
@@ -88,6 +90,8 @@ object ColumnExpr:
         if cond.kind == ColumnKind.Bool
         kind <- armKind(fields, thenArm, elseArm)
       yield kind
+    case ColumnExpr.IsNull(input) =>
+      field(fields, input).map(_ => ColumnKind.Bool)
 
   /**
    * Kind `expr` appends. Throws when the name is empty, already used, or `expr` does not apply.

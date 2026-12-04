@@ -206,6 +206,16 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
     agree(sql, sales)
   }
 
+  "is null" should "match DuckDB on a present and a missing value" in {
+    val sql =
+      """select k, q,
+        |  q is null as missing,
+        |  q is not null as present
+        |from measures
+        |order by k, q""".stripMargin
+    agree(sql, measures)
+  }
+
   "a window offset" should "match DuckDB on lag, lead, first_value, and last_value" in {
     val sql =
       """select k, q,

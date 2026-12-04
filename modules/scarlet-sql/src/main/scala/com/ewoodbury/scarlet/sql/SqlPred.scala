@@ -12,6 +12,8 @@ import com.ewoodbury.scarlet.core.*
  * A scalar subquery becomes the one value it returns. A decimal or float cell keeps its kind. A
  * correlated sum, min, max, or average is the grouped inner side joined back. Anything else names
  * its node. A lone `LIKE` stays a column filter. `BETWEEN` is the two inclusive compares.
+ * `IS NULL` and `IS NOT NULL` are a bool that is never unknown: a null input is true for `IS NULL`
+ * and false for `IS NOT NULL`.
  */
 private object SqlPred:
 
@@ -69,6 +71,9 @@ private object SqlPred:
         likeFrame(op, like, frame)
       case in: InExpression => SqlIn.predicate(in, frame)
       case between: Between => SqlBetween.predicate(between, frame, outerNot = false)
+      case isNull: IsNullExpression =>
+        val (built, ordinal) = isNullOf(isNull, frame)
+        built.filter(ordinal, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
       case other => SqlConvert.unsupported(other)
 
   private def likeFrame(
@@ -194,7 +199,18 @@ private object SqlPred:
         compareBool(CompareOp.Le, le.getLeftExpression, le.getRightExpression, frame)
       case in: InExpression => SqlIn.asBool(in, frame)
       case between: Between => SqlBetween.asBool(between, frame, outerNot = false)
+      case isNull: IsNullExpression => isNullOf(isNull, frame)
       case other => SqlConvert.unsupported(other)
+
+  private[sql] def isNullOf(
+      isNull: IsNullExpression,
+      frame: SqlConvert.Frame,
+  ): (SqlConvert.Frame, Int) =
+    val inner = isNull.getLeftExpression
+    if inner == null then SqlConvert.unsupported(isNull)
+    val (placed, ordinal) = SqlExpr.side(inner, frame)
+    val (flagged, flag) = placed.bind(ColumnExpr.IsNull(ordinal))
+    if isNull.isNot then flagged.bind(ColumnExpr.Not(flag)) else (flagged, flag)
 
   private def compareBool(
       op: CompareOp,

@@ -15,7 +15,8 @@ import com.ewoodbury.scarlet.core.*
  * uses those same units, and a start past the end is empty. A string compare uses
  * [[com.ewoodbury.scarlet.core.CompareOp.text]], including `LIKE`. A searched case reads the
  * chosen arm: a null condition yields null, and the unchosen arm is not read. Casts are the same
- * Java conversions the row path uses. A literal fills every row and is never null.
+ * Java conversions the row path uses. A literal fills every row and is never null. `IS NULL` is a
+ * bool that is never null: true when the input is null, false when it is present.
  */
 object WideExpr:
 
@@ -68,6 +69,8 @@ object WideExpr:
         WideDate.year(at(batch, input), length)
       case ColumnExpr.Case(condition, thenArm, elseArm) =>
         WideCase.column(batch, condition, thenArm, elseArm, kind, length)
+      case ColumnExpr.IsNull(input) =>
+        isNull(at(batch, input), length)
 
   private def arithmetic(
       batch: ColumnBatch,
@@ -631,6 +634,17 @@ object WideExpr:
       out
     case _ =>
       throw new IllegalArgumentException(s"expected a bool, found ${column.logicalType}")
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def isNull(column: Column, length: Int): Column =
+    val live = presence(column, length)
+    val out = new Array[Byte](length)
+    var row = 0
+    while (row < length) {
+      if (!live(row)) then out(row) = 1.toByte
+      row += 1
+    }
+    BoolColumn.of(out, Validity.allValid(length), length)
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def presence(column: Column, length: Int): Array[Boolean] =

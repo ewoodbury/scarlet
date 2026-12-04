@@ -278,6 +278,10 @@ private[scarlet] object WideCompute:
             case Cell.Bool(true) => chosen(columns, thenArm, row)
             case Cell.Bool(false) => chosen(columns, elseArm, row)
             case other => throw new IllegalArgumentException(s"expected a bool, found $other")
+        case ColumnExpr.IsNull(input) =>
+          columns(input).cell(row) match
+            case Cell.Null => Cell.Bool(true)
+            case _ => Cell.Bool(false)
 
   private def binary(
       kind: ColumnKind,
@@ -386,6 +390,7 @@ private[scarlet] object WideCompute:
       case ColumnExpr.TruncMinute(input) => on(columns, input, row)
       case ColumnExpr.Year(input) => on(columns, input, row)
       case ColumnExpr.Case(_, _, _) => true
+      case ColumnExpr.IsNull(_) => true
 
   /** False decides `AND`. True decides `OR`. A null operand is not read. */
   private def boolLogic(
