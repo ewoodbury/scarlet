@@ -34,6 +34,14 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
     ScarletConf.set(original)
     ()
 
+  "a folded sum" should "match DuckDB on a literal plus a literal" in {
+    agree("select 1 + 2 as n from sales", sales)
+  }
+
+  "a tautology filter" should "match DuckDB after the predicate is dropped" in {
+    agree("select k from sales where 1 + 1 = 2 order by k", sales)
+  }
+
   "a count" should "match DuckDB" in {
     agree("select count(*) as n from sales", sales)
   }

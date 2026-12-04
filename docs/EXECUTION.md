@@ -42,7 +42,7 @@ separate logical IR.
 SQL is a frontend. `Sql.run` parses a statement in `scarlet-sql` (JSqlParser) and
 `SqlConvert` builds wide `DistCollection` methods. The module depends only on
 `scarlet-api`. A statement outside the closed set throws, and the message names the node.
-`sqlRel` and `optimize` are on by default. `SqlBind` rebuilds the wide plan from `Rel`. `Optimize.simplify` pushes a filter under a project when the output column is one input column, under a join to the side that owns the column (a right-side filter stays above a left join), and under a group when the predicate is a key. It drops an inner project column the outer project does not read, and unread join columns except the keys. There is no join reorder and no cost model. An ungrouped count, sum, min, or max is computed before bind; the rebuilt plan is attached and is not executed for that long.
+`sqlRel` and `optimize` are on by default. `SqlBind` rebuilds the wide plan from `Rel`. `Optimize.simplify` pushes a filter under a project when the output column is one input column, under a join to the side that owns the column (a right-side filter stays above a left join), and under a group when the predicate is a key. It drops an inner project column the outer project does not read, and unread join columns except the keys. A compute whose inputs are literals folds to a literal column, and a filter that is always true is dropped. There is no join reorder and no cost model. An ungrouped count, sum, min, or max is computed before bind; the rebuilt plan is attached and is not executed for that long.
 
 ## Typed path
 
