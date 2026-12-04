@@ -161,9 +161,53 @@ class TestSqlExtract extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     shape should include("WideCompute")
   }
 
-  "extract isoyear" should "name the node" in {
+  "extract isodow and isoyear of a date" should "read the ISO parts and keep a null" in {
+    val sql =
+      """select k,
+        |  extract(isodow from d) as isodow,
+        |  extract(isoyear from d) as isoyear
+        |from calendar
+        |order by k""".stripMargin
+    val expected = List(
+      Vector(Cell.Int32(1), Cell.Int32(4), Cell.Int32(2020)),
+      Vector(Cell.Int32(2), Cell.Null, Cell.Null),
+      Vector(Cell.Int32(3), Cell.Int32(7), Cell.Int32(1995)),
+    )
+    val (columnar, shape) = rows(sql, calendar, optimize = true)
+    val (plain, _) = rows(sql, calendar, optimize = false)
+    val (rowPath, _) = rows(sql, calendar, optimize = true, columnar = false)
+    columnar shouldBe expected
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, calendar, Set("d"))) shouldBe true
+    shape should include("WideCompute")
+  }
+
+  "extract isodow and isoyear of an epoch" should "use the same calendar day as a timestamp" in {
+    val sql =
+      """select k,
+        |  extract(isodow from ts) as isodow,
+        |  extract(isoyear from ts) as isoyear,
+        |  extract(isoyear from cast('2021-01-01 00:00:00' as timestamp)) as lit_isoyear
+        |from stamps
+        |order by k""".stripMargin
+    val expected = List(
+      Vector(Cell.Int32(1), Cell.Int32(4), Cell.Int32(2020), Cell.Int32(2020)),
+      Vector(Cell.Int32(2), Cell.Null, Cell.Null, Cell.Int32(2020)),
+      Vector(Cell.Int32(3), Cell.Int32(7), Cell.Int32(1995), Cell.Int32(2020)),
+    )
+    val (columnar, shape) = rows(sql, stamps, optimize = true)
+    val (plain, _) = rows(sql, stamps, optimize = false)
+    val (rowPath, _) = rows(sql, stamps, optimize = true, columnar = false)
+    columnar shouldBe expected
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    shape should include("WideCompute")
+  }
+
+  "extract decade" should "name the node" in {
     val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run("select extract(isoyear from ts) from stamps", stamps)
+      val _ = Sql.run("select extract(decade from ts) from stamps", stamps)
     }
     thrown.getMessage should include("ExtractExpression")
   }

@@ -104,6 +104,22 @@ class TestDateRule extends AnyFlatSpec with Matchers {
     DateRule.weekOfEpoch(epochOf("2021-01-01 00:00:00")) shouldBe 53
   }
 
+  "isodowOfDay" should "count Monday as 1 and Sunday as 7" in {
+    DateRule.isodowOfDay(dayOf("1970-01-01")) shouldBe 4
+    DateRule.isodowOfDay(dayOf("1969-12-31")) shouldBe 3
+    DateRule.isodowOfDay(dayOf("2020-01-05")) shouldBe 7
+    DateRule.isodowOfDay(dayOf("2020-01-06")) shouldBe 1
+    DateRule.isodowOfEpoch(-1L) shouldBe 3
+  }
+
+  "isoyearOfDay" should "follow the ISO week, including a day that belongs to the next year" in {
+    DateRule.isoyearOfDay(dayOf("2020-01-01")) shouldBe 2020
+    DateRule.isoyearOfDay(dayOf("2019-12-30")) shouldBe 2020
+    DateRule.isoyearOfDay(dayOf("2020-12-31")) shouldBe 2020
+    DateRule.isoyearOfDay(dayOf("2021-01-01")) shouldBe 2020
+    DateRule.isoyearOfEpoch(epochOf("2021-01-01 00:00:00")) shouldBe 2020
+  }
+
   private def dayOf(text: String): Int =
 
     DateRule.parseDay(text) match {

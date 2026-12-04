@@ -293,6 +293,10 @@ private[scarlet] object WideCompute:
           datePart(columns, input, row, DateRule.quarterOfDay, DateRule.quarterOfEpoch, "quarter")
         case ColumnExpr.Week(input) =>
           datePart(columns, input, row, DateRule.weekOfDay, DateRule.weekOfEpoch, "week")
+        case ColumnExpr.Isodow(input) =>
+          datePart(columns, input, row, DateRule.isodowOfDay, DateRule.isodowOfEpoch, "isodow")
+        case ColumnExpr.Isoyear(input) =>
+          datePart(columns, input, row, DateRule.isoyearOfDay, DateRule.isoyearOfEpoch, "isoyear")
         case ColumnExpr.Case(condition, thenArm, elseArm) =>
           columns(condition).cell(row) match
             case Cell.Null => Cell.Null
@@ -485,6 +489,8 @@ private[scarlet] object WideCompute:
       case ColumnExpr.Doy(input) => on(columns, input, row)
       case ColumnExpr.Quarter(input) => on(columns, input, row)
       case ColumnExpr.Week(input) => on(columns, input, row)
+      case ColumnExpr.Isodow(input) => on(columns, input, row)
+      case ColumnExpr.Isoyear(input) => on(columns, input, row)
       case ColumnExpr.Case(_, _, _) => true
       case ColumnExpr.IsNull(_) => true
 

@@ -19,8 +19,9 @@ package com.ewoodbury.scarlet.core
  * minute read an int64 epoch in seconds. `year` of an int32 day uses [[DateRule.yearOfDay]], and
  * `year` of an int64 epoch uses [[DateRule.yearOfEpoch]]. `month`, `day`, `hour`, `second`, `dow`,
  * `doy`, `quarter`, and `week` use the matching [[DateRule]] readers on the same kinds. `hour` and
- * `second` of a day count are 0. `dow` is Sunday=0 through Saturday=6. `week` is the ISO 8601
- * week. A date literal compared with an int is the day count, and compared with a long is midnight
+ * `second` of a day count are 0. `dow` is Sunday=0 through Saturday=6. `isodow` is Monday=1
+ * through Sunday=7. `week` is the ISO 8601 week. `isoyear` is the ISO 8601 year of that week. A
+ * date literal compared with an int is the day count, and compared with a long is midnight
  * seconds. A searched case has one condition and two arms of one kind: a null condition yields
  * null, and a null chosen arm yields null. The unchosen arm is not read. An int arm is not widened
  * to long. A string compare uses [[CompareOp.text]]. `IS NULL` is a bool that is never null: true
@@ -55,6 +56,8 @@ enum ColumnExpr:
   case Doy(input: Int)
   case Quarter(input: Int)
   case Week(input: Int)
+  case Isodow(input: Int)
+  case Isoyear(input: Int)
   case Case(condition: Int, thenArm: Option[Int], elseArm: Option[Int])
   case IsNull(input: Int)
 
@@ -109,6 +112,8 @@ object ColumnExpr:
     case ColumnExpr.Doy(input) => datePartKind(fields, input)
     case ColumnExpr.Quarter(input) => datePartKind(fields, input)
     case ColumnExpr.Week(input) => datePartKind(fields, input)
+    case ColumnExpr.Isodow(input) => datePartKind(fields, input)
+    case ColumnExpr.Isoyear(input) => datePartKind(fields, input)
     case ColumnExpr.Case(condition, thenArm, elseArm) =>
       for
         cond <- field(fields, condition)

@@ -303,8 +303,8 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     )
   }
 
-  "an isoyear extract" should "name the node" in {
-    named("select extract(isoyear from id) from tiny", "ExtractExpression")
+  "a decade extract" should "name the node" in {
+    named("select extract(decade from id) from tiny", "ExtractExpression")
   }
 
   "a day truncation" should "name the node" in {
