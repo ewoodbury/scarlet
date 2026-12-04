@@ -348,3 +348,20 @@ class TestOptimize extends AnyFlatSpec with Matchers:
     val filtered = Rel.Filter(limited, column = 0, greater)
     Optimize.simplify(filtered) shouldBe Rel.Filter(limited, column = 0, greater)
   }
+
+  "a filter of a distinct" should "filter the input" in {
+    val distinct = Rel.Distinct(scan)
+    val filtered = Rel.Filter(distinct, column = 0, greater)
+    Optimize.simplify(filtered) shouldBe Rel.Distinct(Rel.Filter(scan, column = 0, greater))
+  }
+
+  "a filter of a distinct union" should "filter both arms under the distinct" in {
+    val distinct = Rel.Distinct(Rel.Union(scan, right))
+    val filtered = Rel.Filter(distinct, column = 0, greater)
+    Optimize.simplify(filtered) shouldBe Rel.Distinct(
+      Rel.Union(
+        Rel.Filter(scan, column = 0, greater),
+        Rel.Filter(right, column = 0, greater),
+      ),
+    )
+  }
