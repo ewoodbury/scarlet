@@ -5,8 +5,9 @@ import com.ewoodbury.scarlet.core.*
 /**
  * Physical column operator for a [[Rel]] that already exists.
  *
- * This is not the default plan. Today's wide plans still lower to [[PhysicalOp.WideSort]] and the
- * other wide nodes, and those still run on [[WideRun]]. [[PhysicalOp.Columns]] only carries one of
+ * The default runner is [[ColumnStage]]. [[Rel]] and [[ColumnOp]] can be read from a wide plan;
+ * they are not what runs. [[WideRun]] stays the test oracle, the path when column-stage is off,
+ * and the fallback when the stage path declines a tree. [[PhysicalOp.Columns]] carries one of
  * these values.
  */
 enum ColumnOp:
