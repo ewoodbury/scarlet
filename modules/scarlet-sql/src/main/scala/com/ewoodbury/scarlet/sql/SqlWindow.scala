@@ -18,10 +18,11 @@ import com.ewoodbury.scarlet.core.*
  * following. `lag` and `lead` take an optional literal offset, default 1, and an optional literal
  * default. `first_value` and `last_value` honor the frame. `IGNORE NULLS` on lag, lead,
  * first_value, and last_value skips null source rows; the default is RESPECT NULLS. A named window
- * expands `OVER w` from `WINDOW w AS (...)`. A RANGE frame of a literal offset, a frame on a
- * ranking function or on lag or lead, a non-literal offset, a window that refers to another named
- * window or adds clauses to a name, `DISTINCT`, `FILTER`, `IGNORE NULLS` on another function, or
- * any other function names the node.
+ * expands `OVER w` from `WINDOW w AS (...)`. A RANGE literal offset is a value distance on a
+ * single numeric ORDER BY key, peers included. A multi-key or non-numeric RANGE offset, a frame on
+ * a ranking function or on lag or lead, a non-literal offset, a window that refers to another
+ * named window or adds clauses to a name, `DISTINCT`, `FILTER`, `IGNORE NULLS` on another
+ * function, or any other function names the node.
  */
 private[sql] object SqlWindow:
 
@@ -61,6 +62,7 @@ private[sql] object SqlWindow:
     if (fn == WindowFn.Rank || fn == WindowFn.DenseRank) && keys.isEmpty then
       SqlConvert.unsupported(analytic)
     val windowFrame = frameOf(analytic, keys, fn, named)
+    refuseRangeOffset(analytic, windowFrame, keys, fieldsOf(ordered))
     val call = WindowCall(fn, s"${fn.defaultName}_${ordered.next}")
     val rows = ordered.rows.windowColumns(partitions, keys, Vector(call), windowFrame)
     val next = ordered.copy(rows = rows, next = ordered.next + 1)
@@ -239,14 +241,29 @@ private[sql] object SqlWindow:
       else if element.getOffset != null then
         (boundOf(element.getOffset, analytic), WindowBound.CurrentRow)
       else SqlConvert.unsupported(analytic)
-    val frame = WindowFrame(units, start, end)
-    units match
-      case WindowUnits.Range if WindowFrame.hasLiteralOffset(frame) =>
-        SqlConvert.unsupported(analytic)
-      case _ => ()
-    frame
+    WindowFrame(units, start, end)
+
+  private def refuseRangeOffset(
+      analytic: AnalyticExpression,
+      frame: WindowFrame,
+      keys: Vector[SortKey],
+      fields: Vector[ColumnField],
+  ): Unit =
+    if frame.units != WindowUnits.Range || !WindowFrame.hasLiteralOffset(frame) then ()
+    else if keys.size != 1 then SqlConvert.unsupported(analytic)
+    else
+      val kind = fields
+        .lift(keys.head.ordinal)
+        .map(_.kind)
+        .getOrElse(SqlConvert.unsupported(analytic))
+      kind match
+        case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Float32 |
+            ColumnKind.Decimal(_, _) =>
+          ()
+        case _ => SqlConvert.unsupported(analytic)
 
   private def boundOf(offset: WindowOffset, analytic: AnalyticExpression): WindowBound =
+
     offset.getType match
       case WindowOffset.Type.CURRENT =>
         if offset.getExpression != null then SqlConvert.unsupported(analytic)

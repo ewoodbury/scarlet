@@ -11,11 +11,11 @@ import com.ewoodbury.scarlet.core.*
  * skips. `dense_rank` shares a number and does not skip. `sum`, `count`, and `avg` use the whole
  * partition when there is no ORDER BY, otherwise RANGE unbounded preceding to the current row,
  * with peers included. An explicit ROWS frame can use unbounded, current row, or a literal N
- * preceding or following. A RANGE frame of a literal offset is refused before this kernel. A sum
- * or average is null when no value was present. `lag` and `lead` use a literal offset in the
- * partition order. `first_value` and `last_value` use the frame, and are null when the frame is
- * empty. `IGNORE NULLS` skips null source rows on lag, lead, first_value, and last_value. This
- * does not spill.
+ * preceding or following. A RANGE literal offset is a value distance on a single numeric ORDER BY
+ * key, peers included. A sum or average is null when no value was present. `lag` and `lead` use a
+ * literal offset in the partition order. `first_value` and `last_value` use the frame, and are
+ * null when the frame is empty. `IGNORE NULLS` skips null source rows on lag, lead, first_value,
+ * and last_value. This does not spill.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 object WideWindow:
@@ -226,8 +226,7 @@ object WideWindow:
         else
           while groupEnd < partEnd && compareKeys(batch, keys, groupEnd, groupStart) == 0 do
             groupEnd += 1
-        val lo = rangeBound(frame.start, partStart, partEnd, groupStart, groupEnd, start = true)
-        val hi = rangeBound(frame.end, partStart, partEnd, groupStart, groupEnd, start = false)
+        val (lo, hi) = rangeSpan(batch, keys, frame, partStart, partEnd, groupStart, groupEnd)
         writers.foreach(_.reset())
         var slot = lo
         while slot < hi do
@@ -264,6 +263,21 @@ object WideWindow:
       case WindowBound.Preceding(count) => row.toLong - count.toLong
       case WindowBound.Following(count) => row.toLong + count.toLong
 
+  private def rangeSpan(
+      batch: ColumnBatch,
+      keys: Vector[SortKey],
+      frame: WindowFrame,
+      partStart: Int,
+      partEnd: Int,
+      groupStart: Int,
+      groupEnd: Int,
+  ): (Int, Int) =
+    if !WindowFrame.hasLiteralOffset(frame) then
+      val lo = rangeBound(frame.start, partStart, partEnd, groupStart, groupEnd, start = true)
+      val hi = rangeBound(frame.end, partStart, partEnd, groupStart, groupEnd, start = false)
+      if lo < hi then (lo, hi) else (partStart, partStart)
+    else rangeOffsetSpan(batch, keys, frame, partStart, partEnd, groupStart, groupEnd)
+
   private def rangeBound(
       bound: WindowBound,
       partStart: Int,
@@ -278,6 +292,97 @@ object WideWindow:
       case WindowBound.CurrentRow => if start then groupStart else groupEnd
       case WindowBound.Preceding(_) | WindowBound.Following(_) =>
         throw new IllegalArgumentException("RANGE of a literal offset is not supported")
+
+  private def rangeOffsetSpan(
+      batch: ColumnBatch,
+      keys: Vector[SortKey],
+      frame: WindowFrame,
+      partStart: Int,
+      partEnd: Int,
+      groupStart: Int,
+      groupEnd: Int,
+  ): (Int, Int) =
+    if keys.size != 1 then
+      throw new IllegalArgumentException("RANGE of a literal offset needs one ORDER BY key")
+    else
+      val key = keys.head
+      numberAt(batch, key.ordinal, groupStart) match
+        case None => (groupStart, groupEnd)
+        case Some(current) =>
+          val startAt = boundNumber(current, frame.start, key.descending)
+          val endAt = boundNumber(current, frame.end, key.descending)
+          if invertedRange(startAt, endAt, key.descending) then (partStart, partStart)
+          else
+            var lo = partEnd
+            var hi = partStart
+            var row = partStart
+            while row < partEnd do
+              numberAt(batch, key.ordinal, row) match
+                case Some(value) if inRange(value, startAt, endAt, key.descending) =>
+                  if row < lo then lo = row
+                  hi = row + 1
+                case _ => ()
+              row += 1
+            if lo < hi then (lo, hi) else (partStart, partStart)
+
+  private def invertedRange(
+      startAt: Option[java.math.BigDecimal],
+      endAt: Option[java.math.BigDecimal],
+      descending: Boolean,
+  ): Boolean =
+    (startAt, endAt) match
+      case (Some(start), Some(end)) =>
+        if descending then start.compareTo(end) < 0 else start.compareTo(end) > 0
+      case _ => false
+
+  private def boundNumber(
+      current: java.math.BigDecimal,
+      bound: WindowBound,
+      descending: Boolean,
+  ): Option[java.math.BigDecimal] =
+    bound match
+      case WindowBound.UnboundedPreceding | WindowBound.UnboundedFollowing => None
+      case WindowBound.CurrentRow => Some(current)
+      case WindowBound.Preceding(count) =>
+        Some(if descending then current.add(delta(count)) else current.subtract(delta(count)))
+      case WindowBound.Following(count) =>
+        Some(if descending then current.subtract(delta(count)) else current.add(delta(count)))
+
+  private def delta(count: Int): java.math.BigDecimal =
+    java.math.BigDecimal.valueOf(count.toLong)
+
+  private def inRange(
+      value: java.math.BigDecimal,
+      startAt: Option[java.math.BigDecimal],
+      endAt: Option[java.math.BigDecimal],
+      descending: Boolean,
+  ): Boolean =
+    val afterStart = startAt match
+      case None => true
+      case Some(start) =>
+        if descending then value.compareTo(start) <= 0 else value.compareTo(start) >= 0
+    val beforeEnd = endAt match
+      case None => true
+      case Some(end) =>
+        if descending then value.compareTo(end) >= 0 else value.compareTo(end) <= 0
+    afterStart && beforeEnd
+
+  private def numberAt(batch: ColumnBatch, ordinal: Int, row: Int): Option[java.math.BigDecimal] =
+    val column = batch.columns(ordinal)
+    if !column.isValid(row) then None
+    else
+      column match
+        case ints: Int32Column => Some(java.math.BigDecimal.valueOf(ints.values(row).toLong))
+        case longs: Int64Column => Some(java.math.BigDecimal.valueOf(longs.values(row)))
+        case reals: Float64Column => Some(java.math.BigDecimal.valueOf(reals.values(row)))
+        case floats: Float32Column =>
+          Some(java.math.BigDecimal.valueOf(floats.values(row).toDouble))
+        case decimals: DecimalColumn =>
+          Some(java.math.BigDecimal.valueOf(decimals.values(row), decimals.scale))
+        case _ =>
+          throw new IllegalArgumentException(
+            "RANGE of a literal offset needs a numeric ORDER BY key",
+          )
 
   private def values(
       batch: ColumnBatch,
@@ -401,8 +506,7 @@ object WideWindow:
           else
             while groupEnd < partEnd && compareKeys(batch, keys, groupEnd, groupStart) == 0 do
               groupEnd += 1
-          val lo = rangeBound(frame.start, partStart, partEnd, groupStart, groupEnd, start = true)
-          val hi = rangeBound(frame.end, partStart, partEnd, groupStart, groupEnd, start = false)
+          val (lo, hi) = rangeSpan(batch, keys, frame, partStart, partEnd, groupStart, groupEnd)
           val pick = edgeIn(source, lo, hi, first, ignoreNulls)
           if pick >= 0 then
             var at = groupStart

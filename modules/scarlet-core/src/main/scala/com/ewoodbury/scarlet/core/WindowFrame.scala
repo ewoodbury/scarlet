@@ -4,8 +4,8 @@ package com.ewoodbury.scarlet.core
  * One window frame for `sum`, `count`, and `avg`.
  *
  * The default with no ORDER BY is the whole partition. The default with an ORDER BY is RANGE
- * unbounded preceding to the current row, peers included. A RANGE frame of a literal offset is
- * refused by the binder, not this type.
+ * unbounded preceding to the current row, peers included. A RANGE frame of a literal offset is a
+ * value distance on a single numeric ORDER BY key, peers included.
  */
 enum WindowUnits:
   case Rows
