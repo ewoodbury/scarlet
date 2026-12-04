@@ -7,8 +7,8 @@ import com.ewoodbury.scarlet.core.{CompareOp, HostText, TextRule, TextTrim}
  *
  * A null cell stays null. An empty string has length zero. `"é"` has length 1 and `"e\u0301"` has
  * length 2. `slice` uses those same units. A start past the end is empty. The end is exclusive and
- * clamped to the string length. `upper`, `lower`, `trim`, `concat`, `left`, and `right` use
- * [[TextRule]].
+ * clamped to the string length. `upper`, `lower`, `trim`, `concat`, `left`, `right`, `startsWith`,
+ * and `endsWith` use [[TextRule]].
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 object WideText:
@@ -183,6 +183,34 @@ object WideText:
       DictUtf8Column.fromNullable(values.toSeq)
     case other =>
       throw new IllegalArgumentException(s"$name of ${other.logicalType} is not supported")
+
+  def startsWith(column: Column, prefix: Column, count: Int): BoolColumn =
+    affix(column, prefix, count, "starts_with", TextRule.startsWith)
+
+  def endsWith(column: Column, suffix: Column, count: Int): BoolColumn =
+    affix(column, suffix, count, "ends_with", TextRule.endsWith)
+
+  private def affix(
+      column: Column,
+      pattern: Column,
+      count: Int,
+      name: String,
+      test: (String, String) => Boolean,
+  ): BoolColumn =
+    (column, pattern) match
+      case (texts: DictUtf8Column, parts: DictUtf8Column) =>
+        val values = new Array[Byte](count)
+        val present = new Array[Boolean](count)
+        var row = 0
+        while row < count do
+          if texts.isValid(row) && parts.isValid(row) then
+            present(row) = true
+            if test(texts.dictionary(texts.codes(row)), parts.dictionary(parts.codes(row))) then
+              values(row) = 1.toByte
+          row += 1
+        BoolColumn.of(values, Validity.pack(count, at => present(at)), count)
+      case (other, _) =>
+        throw new IllegalArgumentException(s"$name of ${other.logicalType} is not supported")
 
   /** Both columns are strings. A null on either side stays null. `LIKE` uses `LikeMatch`. */
   def compare(

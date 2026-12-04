@@ -16,14 +16,15 @@ package com.ewoodbury.scarlet.core
  * points to drop instead. `concat` joins two strings; when `skipNull` is true a null side is
  * dropped and two nulls are empty, and when it is false a null side yields null. `left` and
  * `right` take a UTF-16 count from that end of a string; a negative count drops that many units
- * from the other end. A null string or a null count is null. The one host replace keeps the
- * captured host, and any other pattern stays out. `minute` and a truncation to a minute read an
- * int64 epoch in seconds. `year` of an int32 day uses [[DateRule.yearOfDay]], and `year` of an
- * int64 epoch uses [[DateRule.yearOfEpoch]]. `month`, `day`, `hour`, `second`, `dow`, `doy`,
- * `quarter`, and `week` use the matching [[DateRule]] readers on the same kinds. `hour` and
- * `second` of a day count are 0. `dow` is Sunday=0 through Saturday=6. `isodow` is Monday=1
- * through Sunday=7. `week` is the ISO 8601 week. `isoyear` is the ISO 8601 year of that week. A
- * date literal compared with an int is the day count, and compared with a long is midnight
+ * from the other end. A null string or a null count is null. `startsWith` and `endsWith` are
+ * case-sensitive bools of two strings; an empty pattern is true, and a null side is null. The one
+ * host replace keeps the captured host, and any other pattern stays out. `minute` and a truncation
+ * to a minute read an int64 epoch in seconds. `year` of an int32 day uses [[DateRule.yearOfDay]],
+ * and `year` of an int64 epoch uses [[DateRule.yearOfEpoch]]. `month`, `day`, `hour`, `second`,
+ * `dow`, `doy`, `quarter`, and `week` use the matching [[DateRule]] readers on the same kinds.
+ * `hour` and `second` of a day count are 0. `dow` is Sunday=0 through Saturday=6. `isodow` is
+ * Monday=1 through Sunday=7. `week` is the ISO 8601 week. `isoyear` is the ISO 8601 year of that
+ * week. A date literal compared with an int is the day count, and compared with a long is midnight
  * seconds. A searched case has one condition and two arms of one kind: a null condition yields
  * null, and a null chosen arm yields null. The unchosen arm is not read. An int arm is not widened
  * to long. A string compare uses [[CompareOp.text]]. `IS NULL` is a bool that is never null: true
@@ -49,6 +50,8 @@ enum ColumnExpr:
   case Concat(left: Int, right: Int, skipNull: Boolean)
   case Left(input: Int, count: Int)
   case Right(input: Int, count: Int)
+  case StartsWith(input: Int, prefix: Int)
+  case EndsWith(input: Int, suffix: Int)
   case Minute(input: Int)
   case TruncMinute(input: Int)
   case Year(input: Int)
@@ -101,6 +104,8 @@ object ColumnExpr:
     case ColumnExpr.Concat(left, right, _) => concatKind(fields, left, right)
     case ColumnExpr.Left(input, count) => endKind(fields, input, count)
     case ColumnExpr.Right(input, count) => endKind(fields, input, count)
+    case ColumnExpr.StartsWith(input, prefix) => affixKind(fields, input, prefix)
+    case ColumnExpr.EndsWith(input, suffix) => affixKind(fields, input, suffix)
     case ColumnExpr.Minute(input) =>
       field(fields, input)
         .filter(column => column.kind == ColumnKind.Int64)
@@ -239,6 +244,18 @@ object ColumnExpr:
     field(fields, input)
       .filter(column => column.kind == ColumnKind.Utf8)
       .map(_ => ColumnKind.Utf8)
+
+  private def affixKind(
+      fields: Vector[ColumnField],
+      input: Int,
+      pattern: Int,
+  ): Option[ColumnKind] =
+    for
+      source <- field(fields, input)
+      if source.kind == ColumnKind.Utf8
+      part <- field(fields, pattern)
+      if part.kind == ColumnKind.Utf8
+    yield ColumnKind.Bool
 
   private def endKind(
       fields: Vector[ColumnField],

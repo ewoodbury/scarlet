@@ -80,8 +80,23 @@ private[core] object LiteralFold:
         foldedEnd(input, count, cols, TextRule.left)
       case ColumnExpr.Right(input, count) =>
         foldedEnd(input, count, cols, TextRule.right)
+      case ColumnExpr.StartsWith(input, prefix) =>
+        foldedAffix(input, prefix, cols, TextRule.startsWith)
+      case ColumnExpr.EndsWith(input, suffix) =>
+        foldedAffix(input, suffix, cols, TextRule.endsWith)
       case ColumnExpr.IsNull(input) =>
         cols.lift(input).flatten.flatMap(scalar).map(_ => ColumnLiteral.Bool(false))
+      case _ => None
+
+  private def foldedAffix(
+      input: Int,
+      pattern: Int,
+      cols: Vector[Option[ColumnLiteral]],
+      test: (String, String) => Boolean,
+  ): Option[ColumnLiteral] =
+    (cols.lift(input).flatten.flatMap(scalar), cols.lift(pattern).flatten.flatMap(scalar)) match
+      case (Some(ColumnLiteral.Utf8(text)), Some(ColumnLiteral.Utf8(part))) =>
+        Some(ColumnLiteral.Bool(test(text, part)))
       case _ => None
 
   private def foldedEnd(

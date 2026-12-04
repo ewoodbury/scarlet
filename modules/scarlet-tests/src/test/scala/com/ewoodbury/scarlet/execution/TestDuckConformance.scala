@@ -336,6 +336,18 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
     agree(sql, ends)
   }
 
+  "starts_with and ends_with" should "match DuckDB on a prefix, a suffix, empty, and a null" in {
+    val sql =
+      """select k,
+        |  starts_with(w, 'he') as s,
+        |  ends_with(w, 'lo') as e,
+        |  prefix(w, '') as empty_prefix,
+        |  suffix('hello', 'LO') as folded
+        |from ends
+        |order by k""".stripMargin
+    agree(sql, ends)
+  }
+
   "a window offset" should "match DuckDB on lag, lead, first_value, and last_value" in {
     val sql =
       """select k, q,

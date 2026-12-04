@@ -54,3 +54,25 @@ class TestTextRule extends AnyFlatSpec with Matchers:
     TextRule.right("straße", 3) shouldBe "aße"
     TextRule.right("e\u0301", 1) shouldBe "\u0301"
   }
+
+  "startsWith" should "match a prefix, including empty, and stay case-sensitive" in {
+    TextRule.startsWith("hello", "he") shouldBe true
+    TextRule.startsWith("hello", "HE") shouldBe false
+    TextRule.startsWith("hello", "") shouldBe true
+    TextRule.startsWith("hello", "hello") shouldBe true
+    TextRule.startsWith("hello", "hello!") shouldBe false
+    TextRule.startsWith("hello", "%he") shouldBe false
+    TextRule.startsWith("straße", "str") shouldBe true
+    TextRule.startsWith("e\u0301x", "e") shouldBe true
+  }
+
+  "endsWith" should "match a suffix, including empty, and stay case-sensitive" in {
+    TextRule.endsWith("hello", "lo") shouldBe true
+    TextRule.endsWith("hello", "LO") shouldBe false
+    TextRule.endsWith("hello", "") shouldBe true
+    TextRule.endsWith("hello", "hello") shouldBe true
+    TextRule.endsWith("hello", "xhello") shouldBe false
+    TextRule.endsWith("hello", "lo_") shouldBe false
+    TextRule.endsWith("straße", "ße") shouldBe true
+    TextRule.endsWith("e\u0301", "\u0301") shouldBe true
+  }
