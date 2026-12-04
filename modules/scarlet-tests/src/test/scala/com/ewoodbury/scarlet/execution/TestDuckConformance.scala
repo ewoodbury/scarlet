@@ -66,6 +66,14 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
     agree(sql, offer ++ supply)
   }
 
+  "a smaller left join" should "match DuckDB after the build side is swapped" in {
+    val sql =
+      """select supply.k, offer.q, supply.p
+        |from supply join offer on supply.k = offer.k
+        |order by supply.k, offer.q, supply.p""".stripMargin
+    agree(sql, offer ++ supply)
+  }
+
   "a filtered inner join" should "match DuckDB after predicates move to each side" in {
     val sql =
       """select offer.k, offer.q, supply.p

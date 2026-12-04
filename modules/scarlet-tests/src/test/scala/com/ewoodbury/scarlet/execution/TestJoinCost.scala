@@ -13,7 +13,8 @@ import com.ewoodbury.scarlet.support.Check
  * threshold, and hash otherwise.
  *
  * A named hint stays. An outer join stays on its hash node. A count by key does not consult the
- * rule. A wide join uses the same threshold.
+ * rule. A wide join uses the same threshold. An unhinted inner join with two known counts puts the
+ * smaller side on the right and projects back to the original output.
  */
 class TestJoinCost extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -69,7 +70,7 @@ class TestJoinCost extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   "a wide join" should "use the same threshold" in {
     val left = wide(Array(1, 2), Array(10, 20))
     val right = wide(Array(1, 2, 3), Array(100, 200, 300))
-    shape(left.joinColumns(right, 0, 0).plan) shouldBe "WideBroadcastJoin(Scan,Scan)"
+    shape(left.joinColumns(right, 0, 0).plan) shouldBe "WideProject(WideBroadcastJoin(Scan,Scan))"
     shape(left.hashJoinColumns(right, 0, 0).plan) shouldBe "WideHashJoin(Scan,Scan)"
     shape(left.broadcastJoinColumns(right, 0, 0).plan) shouldBe "WideBroadcastJoin(Scan,Scan)"
     shape(left.leftJoinColumns(right, 0, 0).plan) shouldBe "WideBroadcastLeftJoin(Scan,Scan)"
@@ -80,13 +81,32 @@ class TestJoinCost extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     rows(left.leftJoinColumns(right, 0, 0)) shouldBe rows(left.hashLeftJoinColumns(right, 0, 0))
 
     withThreshold(2L) {
-      shape(left.joinColumns(right, 0, 0).plan) shouldBe "WideHashJoin(Scan,Scan)"
+      shape(
+        left.joinColumns(right, 0, 0).plan,
+      ) shouldBe "WideProject(WideBroadcastJoin(Scan,Scan))"
       shape(left.broadcastJoinColumns(right, 0, 0).plan) shouldBe "WideBroadcastJoin(Scan,Scan)"
       shape(left.leftJoinColumns(right, 0, 0).plan) shouldBe "WideHashLeftJoin(Scan,Scan)"
     }
+
+    val bigLeft = wide(Array(1, 2, 3), Array(10, 20, 30))
+    val bigRight = wide(Array(1, 2, 3, 4, 5), Array(100, 200, 300, 400, 500))
+    withThreshold(2L) {
+      shape(
+        bigLeft.joinColumns(bigRight, 0, 0).plan,
+      ) shouldBe "WideProject(WideHashJoin(Scan,Scan))"
+    }
+  }
+
+  "an unhinted wide join of a smaller left" should "build the left and keep the output columns" in {
+    val left = wide(Array(1), Array(10))
+    val right = wide(Array(1, 2, 3), Array(100, 200, 300))
+    val joined = left.joinColumns(right, 0, 0)
+    shape(joined.plan) shouldBe "WideProject(WideBroadcastJoin(Scan,Scan))"
+    rows(joined) shouldBe rows(left.hashJoinColumns(right, 0, 0))
   }
 
   private def wide(keys: Array[Int], values: Array[Int]): DistCollection[WideRow] =
+
     DistCollection.ofColumns(
       Vector(WideInput.ints("k", keys), WideInput.ints("v", values)),
       2,

@@ -22,7 +22,7 @@ private[execution] object JoinCost:
    * Row count of a scan whose every partition stores its size. Wrappers that never add rows reuse
    * it.
    */
-  private def knownRows(op: PhysicalOp): Option[Long] = op match
+  private[execution] def knownRows(op: PhysicalOp): Option[Long] = op match
     case PhysicalOp.WideFilter(child, _, _) => knownRows(child)
     case PhysicalOp.WideProject(child, _) => knownRows(child)
     case PhysicalOp.WideCompute(child, _, _) => knownRows(child)
