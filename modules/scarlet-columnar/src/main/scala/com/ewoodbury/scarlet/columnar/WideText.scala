@@ -8,9 +8,10 @@ import com.ewoodbury.scarlet.core.{CompareOp, HostText, TextRule, TextTrim}
  * A null cell stays null. An empty string has length zero. `"é"` has length 1 and `"e\u0301"` has
  * length 2. `slice` uses those same units. A start past the end is empty. The end is exclusive and
  * clamped to the string length. `upper`, `lower`, `trim`, `concat`, `left`, `right`, `startsWith`,
- * `endsWith`, `position`, `replace`, `repeat`, `reverse`, `lpad`, and `rpad` use [[TextRule]].
+ * `endsWith`, `position`, `replace`, `repeat`, `reverse`, `lpad`, `rpad`, and `concatWs` use
+ * [[TextRule]].
  */
-@SuppressWarnings(Array("org.wartremover.warts.Var"))
+@SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.IsInstanceOf"))
 object WideText:
 
   def length(column: Column, count: Int): Int32Column = column match
@@ -123,6 +124,39 @@ object WideText:
         DictUtf8Column.fromNullable(values.toSeq)
       case (other, _) =>
         throw new IllegalArgumentException(s"concat of ${other.logicalType} is not supported")
+
+  def concatWs(sep: Column, parts: Vector[Column], count: Int): DictUtf8Column =
+    (sep, utf8Parts(parts, Vector.empty)) match
+      case (sepText: DictUtf8Column, Right(texts)) =>
+        val values = new Array[Option[String]](count)
+        var row = 0
+        while row < count do
+          values(row) =
+            if !sepText.isValid(row) then None
+            else
+              val present = texts.flatMap { text =>
+                if text.isValid(row) then Some(text.dictionary(text.codes(row))) else None
+              }
+              Some(TextRule.concatWs(sepText.dictionary(sepText.codes(row)), present))
+          row += 1
+        DictUtf8Column.fromNullable(values.toSeq)
+      case (other, Left(bad)) =>
+        val kind =
+          if other.isInstanceOf[DictUtf8Column] then bad.logicalType else other.logicalType
+        throw new IllegalArgumentException(s"concat_ws of $kind is not supported")
+      case (other, _) =>
+        throw new IllegalArgumentException(s"concat_ws of ${other.logicalType} is not supported")
+
+  private def utf8Parts(
+      parts: Vector[Column],
+      acc: Vector[DictUtf8Column],
+  ): Either[Column, Vector[DictUtf8Column]] =
+    parts match
+      case col +: rest =>
+        col match
+          case text: DictUtf8Column => utf8Parts(rest, acc :+ text)
+          case other => Left(other)
+      case _ => Right(acc)
 
   private def end(
       column: Column,

@@ -271,6 +271,8 @@ private[scarlet] object WideCompute:
           textTrim(columns, input, end, chars, row)
         case ColumnExpr.Concat(left, right, skipNull) =>
           textConcat(columns, left, right, skipNull, row)
+        case ColumnExpr.ConcatWs(sep, parts) =>
+          textConcatWs(columns, sep, parts, row)
         case ColumnExpr.Left(input, count) =>
           textEnd(columns, input, count, row, TextRule.left, "left")
         case ColumnExpr.Right(input, count) =>
@@ -375,6 +377,26 @@ private[scarlet] object WideCompute:
       case (Cell.Null, _) | (_, Cell.Null) => Cell.Null
       case (other, _) =>
         throw new IllegalArgumentException(s"concat of $other is not supported")
+
+  private def textConcatWs(
+      columns: Vector[WideColumn],
+      sep: Int,
+      parts: Vector[Int],
+      row: Int,
+  ): Cell =
+    columns(sep).cell(row) match
+      case Cell.Null => Cell.Null
+      case Cell.Utf8(sepValue) =>
+        val present = parts.flatMap { at =>
+          columns(at).cell(row) match
+            case Cell.Utf8(value) => Some(value)
+            case Cell.Null => None
+            case other =>
+              throw new IllegalArgumentException(s"concat_ws of $other is not supported")
+        }
+        Cell.Utf8(TextRule.concatWs(sepValue, present))
+      case other =>
+        throw new IllegalArgumentException(s"concat_ws of $other is not supported")
 
   private def textPad(
       columns: Vector[WideColumn],
@@ -587,6 +609,7 @@ private[scarlet] object WideCompute:
         on(columns, input, row) && chars.forall(at => on(columns, at, row))
       case ColumnExpr.Concat(left, right, skipNull) =>
         skipNull || (on(columns, left, row) && on(columns, right, row))
+      case ColumnExpr.ConcatWs(sep, _) => on(columns, sep, row)
       case ColumnExpr.Left(input, count) => on(columns, input, row) && on(columns, count, row)
       case ColumnExpr.Right(input, count) => on(columns, input, row) && on(columns, count, row)
       case ColumnExpr.StartsWith(input, prefix) =>

@@ -55,6 +55,7 @@ private object SqlExpr:
         else if SqlReplace.mentioned(function) then SqlReplace.bind(function, frame)
         else if SqlRepeat.mentioned(function) then SqlRepeat.bind(function, frame)
         else if SqlPad.mentioned(function) then SqlPad.bind(function, frame)
+        else if SqlConcatWs.mentioned(function) then SqlConcatWs.bind(function, frame)
         else lengthOf(function, frame)
       case trim: TrimFunction => SqlString.bindTrim(trim, frame)
       case searched: CaseExpression => SqlCase.bind(searched, frame)

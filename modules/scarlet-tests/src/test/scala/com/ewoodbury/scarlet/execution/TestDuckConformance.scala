@@ -303,6 +303,20 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
     agree(sql, parts)
   }
 
+  "concat_ws" should "match DuckDB on a separator, skipped nulls, and a null separator" in {
+    val sql =
+      """select k,
+        |  concat_ws(',', a, b) as joined,
+        |  concat_ws(',', a) as just_a,
+        |  concat_ws(',', a, b, '!') as tagged,
+        |  concat_ws(',', NULL, NULL) as empty,
+        |  concat_ws(NULL, a, b) as missing,
+        |  concat_ws(',', 'A', 'B') as folded
+        |from parts
+        |order by k""".stripMargin
+    agree(sql, parts)
+  }
+
   "substring and substr" should "match DuckDB on the comma form and a missing length" in {
     val sql =
       """select k,
