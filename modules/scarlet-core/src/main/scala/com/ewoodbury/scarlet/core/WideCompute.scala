@@ -279,6 +279,8 @@ private[scarlet] object WideCompute:
           textAffix(columns, input, prefix, row, TextRule.startsWith, "starts_with")
         case ColumnExpr.EndsWith(input, suffix) =>
           textAffix(columns, input, suffix, row, TextRule.endsWith, "ends_with")
+        case ColumnExpr.Position(input, needle) =>
+          textPosition(columns, input, needle, row)
         case ColumnExpr.Minute(input) =>
           Cell.Int32(EpochMinute.minute(longAt(columns(input), row)))
         case ColumnExpr.TruncMinute(input) =>
@@ -363,6 +365,18 @@ private[scarlet] object WideCompute:
       case (Cell.Null, _) | (_, Cell.Null) => Cell.Null
       case (other, _) =>
         throw new IllegalArgumentException(s"concat of $other is not supported")
+
+  private def textPosition(
+      columns: Vector[WideColumn],
+      input: Int,
+      needle: Int,
+      row: Int,
+  ): Cell =
+    (columns(input).cell(row), columns(needle).cell(row)) match
+      case (Cell.Utf8(text), Cell.Utf8(part)) => Cell.Int32(TextRule.position(text, part))
+      case (Cell.Null, _) | (_, Cell.Null) => Cell.Null
+      case (other, _) =>
+        throw new IllegalArgumentException(s"position of $other is not supported")
 
   private def textAffix(
       columns: Vector[WideColumn],
@@ -526,6 +540,8 @@ private[scarlet] object WideCompute:
         on(columns, input, row) && on(columns, prefix, row)
       case ColumnExpr.EndsWith(input, suffix) =>
         on(columns, input, row) && on(columns, suffix, row)
+      case ColumnExpr.Position(input, needle) =>
+        on(columns, input, row) && on(columns, needle, row)
       case ColumnExpr.Minute(input) => on(columns, input, row)
       case ColumnExpr.TruncMinute(input) => on(columns, input, row)
       case ColumnExpr.Year(input) => on(columns, input, row)

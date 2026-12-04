@@ -79,6 +79,8 @@ object WideExpr:
         WideText.startsWith(at(batch, input), at(batch, prefix), length)
       case ColumnExpr.EndsWith(input, suffix) =>
         WideText.endsWith(at(batch, input), at(batch, suffix), length)
+      case ColumnExpr.Position(input, needle) =>
+        WideText.position(at(batch, input), at(batch, needle), length)
       case ColumnExpr.Minute(input) =>
         WideEpoch.minute(at(batch, input), length)
       case ColumnExpr.TruncMinute(input) =>

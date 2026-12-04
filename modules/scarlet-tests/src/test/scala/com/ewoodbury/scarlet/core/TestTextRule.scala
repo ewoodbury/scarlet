@@ -76,3 +76,13 @@ class TestTextRule extends AnyFlatSpec with Matchers:
     TextRule.endsWith("straße", "ße") shouldBe true
     TextRule.endsWith("e\u0301", "\u0301") shouldBe true
   }
+
+  "position" should "return a 1-based start, or 0 when the needle is missing" in {
+    TextRule.position("hello", "ll") shouldBe 3
+    TextRule.position("hello", "") shouldBe 1
+    TextRule.position("hello", "z") shouldBe 0
+    TextRule.position("hello", "HE") shouldBe 0
+    TextRule.position("hello", "hello") shouldBe 1
+    TextRule.position("straße", "ß") shouldBe 5
+    TextRule.position("e\u0301x", "\u0301") shouldBe 2
+  }
