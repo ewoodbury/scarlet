@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.LogicalType
-import com.ewoodbury.scarlet.core.{ColumnCompare, ColumnExpr, Partition}
+import com.ewoodbury.scarlet.core.{ColumnCompare, ColumnExpr, Partition, SortKey, WindowCall}
 
 /**
  * One columnar operator, lowered from a logical [[com.ewoodbury.scarlet.core.Plan]].
@@ -95,6 +95,14 @@ enum PhysicalOp:
    * compare equal. Output is one partition.
    */
   case WideExcept(left: PhysicalOp, right: PhysicalOp)
+
+  /** Ranking window. Output is one partition with one Int64 column per call. */
+  case WideWindow(
+      child: PhysicalOp,
+      partitions: Vector[Int],
+      keys: Vector[SortKey],
+      calls: Vector[WindowCall],
+  )
 
   /** Whole-row dedupe of an [[Exchange]] child. One row per distinct value, order unspecified. */
   case Dedupe(child: PhysicalOp)
@@ -611,6 +619,7 @@ enum PhysicalOp:
     case WideDistinct(child) => child.kind
     case WideIntersect(left, _) => left.kind
     case WideExcept(left, _) => left.kind
+    case WideWindow(child, _, _, _) => child.kind
     case Dedupe(child) => child.kind
     case Exchange(child) => child.kind
     case Column(child, ordinal) =>
@@ -761,6 +770,7 @@ enum PhysicalOp:
     case WideDistinct(child) => s"WideDistinct(${child.shape})"
     case WideIntersect(left, right) => s"WideIntersect(${left.shape}, ${right.shape})"
     case WideExcept(left, right) => s"WideExcept(${left.shape}, ${right.shape})"
+    case WideWindow(child, _, _, _) => s"WideWindow(${child.shape})"
     case Dedupe(child) => s"Dedupe(${child.shape})"
     case Exchange(child) => s"Exchange(${child.shape})"
     case Column(child, columnOrdinal) =>

@@ -93,6 +93,17 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
     agree(sql, sales)
   }
 
+  "a ranking window" should "match DuckDB on row_number, rank, and dense_rank" in {
+    val sql =
+      """select k, q,
+        |  row_number() over (order by k, q) as rn,
+        |  rank() over (order by k) as rk,
+        |  dense_rank() over (order by k) as dk
+        |from sales
+        |order by k, q, rn""".stripMargin
+    agree(sql, sales)
+  }
+
   "query 13" should "match DuckDB on the customer order counts" in {
     val sql =
       """select c_count, count(*) as custdist

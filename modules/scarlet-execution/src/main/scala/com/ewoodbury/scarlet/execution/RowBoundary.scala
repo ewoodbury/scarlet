@@ -271,6 +271,7 @@ private[execution] object RowBoundary:
       case Plan.UnionOp(left, right) => trusted(left) && trusted(right)
       case Plan.IntersectOp(left, right) => trusted(left) && trusted(right)
       case Plan.ExceptOp(left, right) => trusted(left) && trusted(right)
+      case Plan.WindowOp(source, _, _, _) => trusted(source)
       case Plan.CoGroupOp(left, right) => trusted(left) && trusted(right)
       case Plan.RepartitionOp(source, _) => trusted(source)
       case Plan.CoalesceOp(source, _) => trusted(source)

@@ -42,6 +42,8 @@ object Optimize:
       Rel.Intersect(simplify(left), simplify(right))
     case Rel.Except(left, right) =>
       Rel.Except(simplify(left), simplify(right))
+    case Rel.Window(input, partitions, keys, calls) =>
+      Rel.Window(simplify(input), partitions, keys, calls)
     case scan: Rel.Scan => scan
 
   private def fuseProjects(

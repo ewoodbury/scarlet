@@ -522,8 +522,8 @@ object StageBuilder:
         addDependency(dependencies, unionStageId, rightStageId)
         (unionStageId, Some(plan))
 
-      case _: Plan.IntersectOp[_] | _: Plan.ExceptOp[_] =>
-        throw new IllegalStateException("set ops run through DefaultExecutionService")
+      case _: Plan.IntersectOp[_] | _: Plan.ExceptOp[_] | _: Plan.WindowOp[_] =>
+        throw new IllegalStateException("set and window ops run through DefaultExecutionService")
 
       // Wide transformations (create shuffle boundaries)
       case groupByKey: Plan.GroupByKeyOp[_, _] =>

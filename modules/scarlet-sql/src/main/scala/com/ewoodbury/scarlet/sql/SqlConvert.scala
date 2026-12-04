@@ -52,9 +52,11 @@ import com.ewoodbury.scarlet.core.*
  * the first arm's names. UNION distinct of those arms keeps the first copy of each tuple.
  * INTERSECT keeps first-seen left tuples that appear on the right. EXCEPT keeps first-seen left
  * tuples that do not. INTERSECT ALL and EXCEPT ALL name the node. A non-recursive WITH binds each
- * named select and later items may use earlier ones. A recursive WITH names the node. Anything
- * else names its node. Joins live in SqlFrom, filters in SqlPred, groups in SqlGroup, a group
- * alias in SqlGroupAlias, and the tail in SqlFinish.
+ * named select and later items may use earlier ones. A recursive WITH names the node.
+ * `row_number`, `rank`, and `dense_rank` over PARTITION BY / ORDER BY append one Int64 column.
+ * `rank` and `dense_rank` need an ORDER BY. A frame clause, a named window, or another window
+ * function names the node. Anything else names its node. Joins live in SqlFrom, filters in
+ * SqlPred, groups in SqlGroup, a group alias in SqlGroupAlias, and the tail in SqlFinish.
  */
 private object SqlConvert:
 
@@ -257,7 +259,7 @@ private object SqlConvert:
   ): (Frame, Vector[(Int, String)]) =
     val (built, spec) = items.foldLeft((frame, Vector.empty[(Int, String)])) {
       case ((current, spec), item) =>
-        val (next, ordinal) = SqlExpr.side(expressionOf(item), current)
+        val (next, ordinal) = SqlWindow.orSide(expressionOf(item), current)
         val name = outputName(item, next, ordinal)
         (next, spec :+ (ordinal, name))
     }

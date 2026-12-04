@@ -188,7 +188,7 @@ private[execution] object Layout:
         _: PhysicalOp.WideHashLeftJoin | _: PhysicalOp.WideBroadcastLeftJoin |
         _: PhysicalOp.WideGroup | _: PhysicalOp.WideGroupList | _: PhysicalOp.WideSort |
         _: PhysicalOp.WideLimit | _: PhysicalOp.WideDistinct | _: PhysicalOp.WideIntersect |
-        _: PhysicalOp.WideExcept =>
+        _: PhysicalOp.WideExcept | _: PhysicalOp.WideWindow =>
       Output.Opaque("wide row")
     case _: PhysicalOp.Columns =>
       Output.Opaque("column op")

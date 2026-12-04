@@ -33,8 +33,8 @@ object PlanWide {
         _: Plan.LeftOuterJoinOp[_, _, _] | _: Plan.RightOuterJoinOp[_, _, _] |
         _: Plan.FullOuterJoinOp[_, _, _] | _: Plan.CoGroupOp[_, _, _] | _: Plan.RepartitionOp[_] |
         _: Plan.CoalesceOp[_] | _: Plan.PartitionByOp[_, _] | _: Plan.DistinctOp[_] |
-        _: Plan.WideJoinOp | _: Plan.WideLeftJoinOp | _: Plan.WideGroupOp | _: Plan.WideSortOp |
-        _: Plan.WideLimitOp =>
+        _: Plan.WindowOp[_] | _: Plan.WideJoinOp | _: Plan.WideLeftJoinOp | _: Plan.WideGroupOp |
+        _: Plan.WideSortOp | _: Plan.WideLimitOp =>
       true
 
     // Narrow operations - recurse on source(s) to check for downstream wide operations
@@ -69,7 +69,7 @@ object PlanWide {
   private def isWideRel(rel: Rel): Boolean = rel match {
     case Rel.Join(_, _, _, _, _, _) | Rel.Aggregate(_, _, _) | Rel.Sort(_, _) |
         Rel.Limit(_, _, _) | Rel.Union(_, _) | Rel.Distinct(_) | Rel.Intersect(_, _) |
-        Rel.Except(_, _) =>
+        Rel.Except(_, _) | Rel.Window(_, _, _, _) =>
       true
     case Rel.Filter(input, _, _) => isWideRel(input)
     case Rel.Project(input, _) => isWideRel(input)
@@ -81,7 +81,7 @@ object PlanWide {
   private def isDirectlyWideRel(rel: Rel): Boolean = rel match {
     case Rel.Join(_, _, _, _, _, _) | Rel.Aggregate(_, _, _) | Rel.Sort(_, _) |
         Rel.Limit(_, _, _) | Rel.Union(_, _) | Rel.Distinct(_) | Rel.Intersect(_, _) |
-        Rel.Except(_, _) =>
+        Rel.Except(_, _) | Rel.Window(_, _, _, _) =>
       true
     case _ => false
   }
@@ -109,8 +109,8 @@ object PlanWide {
         _: Plan.LeftOuterJoinOp[_, _, _] | _: Plan.RightOuterJoinOp[_, _, _] |
         _: Plan.FullOuterJoinOp[_, _, _] | _: Plan.CoGroupOp[_, _, _] | _: Plan.RepartitionOp[_] |
         _: Plan.CoalesceOp[_] | _: Plan.PartitionByOp[_, _] | _: Plan.DistinctOp[_] |
-        _: Plan.WideJoinOp | _: Plan.WideLeftJoinOp | _: Plan.WideGroupOp | _: Plan.WideSortOp |
-        _: Plan.WideLimitOp =>
+        _: Plan.WindowOp[_] | _: Plan.WideJoinOp | _: Plan.WideLeftJoinOp | _: Plan.WideGroupOp |
+        _: Plan.WideSortOp | _: Plan.WideLimitOp =>
       true
     case Plan.RelOp(rel) => isDirectlyWideRel(rel)
     case _ => false
