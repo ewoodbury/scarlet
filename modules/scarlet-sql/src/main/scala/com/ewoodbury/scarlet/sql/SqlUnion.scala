@@ -14,8 +14,8 @@ import com.ewoodbury.scarlet.core.*
  * Each arm is a [[PlainSelect]] that yields rows. Column kinds must match by ordinal. Names come
  * from the first arm. `UNION` distinct keeps the first copy of each tuple; nulls compare equal.
  * `INTERSECT` keeps first-seen left tuples that appear on the right. `EXCEPT` keeps first-seen
- * left tuples that do not. `INTERSECT ALL` and `EXCEPT ALL` name the node. A scalar arm is
- * refused.
+ * left tuples that do not. `INTERSECT ALL` and `EXCEPT ALL` name the node. A non-recursive `WITH`
+ * binds named selects first. A scalar arm is refused.
  */
 private[sql] object SqlUnion:
 
@@ -23,7 +23,7 @@ private[sql] object SqlUnion:
       set: SetOperationList,
       tables: Map[String, DistCollection[WideRow]],
   ): SqlResult =
-    if withItems(set) then SqlConvert.unsupported(set)
+    val bound = SqlWith.bind(set, tables)
     val selects =
       Option(set.getSelects).map(_.asScala.toVector).getOrElse(Vector.empty[Select])
     val ops = Option(set.getOperations)
@@ -31,7 +31,7 @@ private[sql] object SqlUnion:
       .getOrElse(Vector.empty[net.sf.jsqlparser.statement.select.SetOperation])
     if selects.size < 2 || ops.size != selects.size - 1 then SqlConvert.unsupported(set)
     if !ops.forall(setOp) then SqlConvert.unsupported(set)
-    val rows = selects.map(select => arm(select, tables, set))
+    val rows = selects.map(select => arm(select, bound, set))
     val combined = rows match
       case first +: rest =>
         ops.zip(rest).foldLeft(first) { (left, pair) =>
@@ -40,10 +40,6 @@ private[sql] object SqlUnion:
         }
       case _ => SqlConvert.unsupported(set)
     SqlResult.Rows(limit(set, order(set, combined)))
-
-  private def withItems(set: SetOperationList): Boolean =
-    val items = set.getWithItemsList
-    items != null && !items.isEmpty
 
   private def setOp(op: net.sf.jsqlparser.statement.select.SetOperation): Boolean =
     op match

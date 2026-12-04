@@ -1,0 +1,93 @@
+package com.ewoodbury.scarlet.sql
+
+import scala.jdk.CollectionConverters.*
+
+import net.sf.jsqlparser.schema.Column
+import net.sf.jsqlparser.statement.select.*
+
+import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.core.*
+
+/**
+ * Non-recursive `WITH` clauses. Each item is a named row select. Later items may use earlier ones.
+ * A recursive `WITH` names the node. Column aliases, when present, rename the CTE output.
+ */
+private[sql] object SqlWith:
+
+  def bind(
+      select: Select,
+      tables: Map[String, DistCollection[WideRow]],
+  ): Map[String, DistCollection[WideRow]] =
+    val items = select.getWithItemsList
+    if items == null || items.isEmpty then tables
+    else
+      items.asScala.toVector
+        .foldLeft((tables, Set.empty[String])) { (state, item) =>
+          val (acc, seen) = state
+          val name = nameOf(item)
+          if item.isRecursive then SqlConvert.unsupported(item)
+          if seen.exists(already => already.equalsIgnoreCase(name)) then
+            throw new IllegalArgumentException(s"duplicate CTE name $name")
+          (acc + (name -> rowsOf(item, acc)), seen + name)
+        }
+        ._1
+
+  private def nameOf(item: WithItem[?]): String =
+    val raw =
+      Option(item.getUnquotedAliasName).filter(_.nonEmpty).orElse(Option(item.getAliasName))
+    raw.filter(_.nonEmpty).getOrElse(SqlConvert.unsupported(item))
+
+  private def rowsOf(
+      item: WithItem[?],
+      tables: Map[String, DistCollection[WideRow]],
+  ): DistCollection[WideRow] =
+    val rows = body(item, tables)
+    val aliases =
+      Option(item.getWithItemList).map(_.asScala.toVector).getOrElse(Vector.empty[SelectItem[?]])
+    if aliases.isEmpty then rows
+    else
+      val fields = WideFields
+        .known(rows.plan)
+        .getOrElse(SqlConvert.unsupported(item))
+      if aliases.size != fields.size then
+        throw new IllegalArgumentException("CTE columns disagree")
+      val spec = aliases.zipWithIndex.map { (alias, ordinal) =>
+        (ordinal, aliasName(alias, item))
+      }
+      rows.projectColumns(spec)
+
+  private def body(
+      item: WithItem[?],
+      tables: Map[String, DistCollection[WideRow]],
+  ): DistCollection[WideRow] =
+    val select = item.getSelect
+    if select == null then SqlConvert.unsupported(item)
+    rowsOfSelect(select, tables, item)
+
+  private def rowsOfSelect(
+      select: ParenthesedSelect,
+      tables: Map[String, DistCollection[WideRow]],
+      node: WithItem[?],
+  ): DistCollection[WideRow] =
+    val inner = select.getPlainSelect
+    val nested = select.getSelect
+    val result =
+      if inner != null then SqlConvert.convert(inner, tables)
+      else
+        nested match
+          case set: SetOperationList => SqlUnion(set, tables)
+          case plain: PlainSelect => SqlConvert.convert(plain, tables)
+          case other => SqlConvert.unsupported(other)
+    result match
+      case SqlResult.Rows(rows) => rows
+      case SqlResult.Value(_, _) => SqlConvert.unsupported(node)
+
+  private def aliasName(item: SelectItem[?], node: WithItem[?]): String =
+    val alias = item.getAlias
+    val fromAlias = Option(alias).flatMap(a => Option(a.getName)).filter(_.nonEmpty)
+    fromAlias.getOrElse {
+      SqlConvert.unwrap(item.getExpression) match
+        case column: Column if column.getColumnName != null && column.getColumnName.nonEmpty =>
+          column.getColumnName
+        case _ => SqlConvert.unsupported(node)
+    }
