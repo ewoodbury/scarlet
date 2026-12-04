@@ -20,9 +20,11 @@ package com.ewoodbury.scarlet.core
  * case-sensitive bools of two strings; an empty pattern is true, and a null side is null.
  * `position` is the 1-based UTF-16 start of a needle in a string, or 0 if it is missing; an empty
  * needle is 1, and a null side is null. `replace` substitutes each non-overlapping left-to-right
- * occurrence of a search string; an empty search leaves the string, and a null side is null. The
- * one host replace keeps the captured host, and any other pattern stays out. `minute` and a
- * truncation to a minute read an int64 epoch in seconds. `year` of an int32 day uses
+ * occurrence of a search string; an empty search leaves the string, and a null side is null.
+ * `repeat` concatenates a positive number of copies of a string; a non-positive count is empty, a
+ * result longer than Int.MaxValue units names the count, and a null string or a null count is
+ * null. The one host replace keeps the captured host, and any other pattern stays out. `minute`
+ * and a truncation to a minute read an int64 epoch in seconds. `year` of an int32 day uses
  * [[DateRule.yearOfDay]], and `year` of an int64 epoch uses [[DateRule.yearOfEpoch]]. `month`,
  * `day`, `hour`, `second`, `dow`, `doy`, `quarter`, and `week` use the matching [[DateRule]]
  * readers on the same kinds. `hour` and `second` of a day count are 0. `dow` is Sunday=0 through
@@ -57,6 +59,7 @@ enum ColumnExpr:
   case EndsWith(input: Int, suffix: Int)
   case Position(input: Int, needle: Int)
   case Replace(input: Int, from: Int, to: Int)
+  case Repeat(input: Int, count: Int)
   case Minute(input: Int)
   case TruncMinute(input: Int)
   case Year(input: Int)
@@ -113,6 +116,7 @@ object ColumnExpr:
     case ColumnExpr.EndsWith(input, suffix) => affixKind(fields, input, suffix)
     case ColumnExpr.Position(input, needle) => positionKind(fields, input, needle)
     case ColumnExpr.Replace(input, from, to) => replaceKind(fields, input, from, to)
+    case ColumnExpr.Repeat(input, count) => endKind(fields, input, count)
     case ColumnExpr.Minute(input) =>
       field(fields, input)
         .filter(column => column.kind == ColumnKind.Int64)

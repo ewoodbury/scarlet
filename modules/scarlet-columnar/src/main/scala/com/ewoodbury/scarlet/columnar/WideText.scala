@@ -8,7 +8,7 @@ import com.ewoodbury.scarlet.core.{CompareOp, HostText, TextRule, TextTrim}
  * A null cell stays null. An empty string has length zero. `"é"` has length 1 and `"e\u0301"` has
  * length 2. `slice` uses those same units. A start past the end is empty. The end is exclusive and
  * clamped to the string length. `upper`, `lower`, `trim`, `concat`, `left`, `right`, `startsWith`,
- * `endsWith`, `position`, and `replace` use [[TextRule]].
+ * `endsWith`, `position`, `replace`, and `repeat` use [[TextRule]].
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 object WideText:
@@ -228,6 +228,31 @@ object WideText:
         DictUtf8Column.fromNullable(values.toSeq)
       case (other, _, _) =>
         throw new IllegalArgumentException(s"replace of ${other.logicalType} is not supported")
+
+  def repeat(column: Column, counts: Column, count: Int): DictUtf8Column =
+    column match
+      case texts: DictUtf8Column =>
+        counts match
+          case units: Int32Column =>
+            cut(
+              texts,
+              count,
+              row => TextRule.repeat(texts.dictionary(texts.codes(row)), units.values(row).toLong),
+              units.isValid,
+            )
+          case units: Int64Column =>
+            cut(
+              texts,
+              count,
+              row => TextRule.repeat(texts.dictionary(texts.codes(row)), units.values(row)),
+              units.isValid,
+            )
+          case other =>
+            throw new IllegalArgumentException(
+              s"repeat count of ${other.logicalType} is not supported",
+            )
+      case other =>
+        throw new IllegalArgumentException(s"repeat of ${other.logicalType} is not supported")
 
   private def affix(
       column: Column,

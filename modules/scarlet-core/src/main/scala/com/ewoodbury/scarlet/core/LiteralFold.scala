@@ -88,8 +88,22 @@ private[core] object LiteralFold:
         foldedPosition(input, needle, cols)
       case ColumnExpr.Replace(input, from, to) =>
         foldedReplace(input, from, to, cols)
+      case ColumnExpr.Repeat(input, count) =>
+        foldedRepeat(input, count, cols)
       case ColumnExpr.IsNull(input) =>
         cols.lift(input).flatten.flatMap(scalar).map(_ => ColumnLiteral.Bool(false))
+      case _ => None
+
+  private def foldedRepeat(
+      input: Int,
+      count: Int,
+      cols: Vector[Option[ColumnLiteral]],
+  ): Option[ColumnLiteral] =
+    (cols.lift(input).flatten.flatMap(scalar), cols.lift(count).flatten.flatMap(scalar)) match
+      case (Some(ColumnLiteral.Utf8(text)), Some(ColumnLiteral.Int32(units))) =>
+        Some(ColumnLiteral.Utf8(TextRule.repeat(text, units.toLong)))
+      case (Some(ColumnLiteral.Utf8(text)), Some(ColumnLiteral.Int64(units))) =>
+        Some(ColumnLiteral.Utf8(TextRule.repeat(text, units)))
       case _ => None
 
   private def foldedReplace(
