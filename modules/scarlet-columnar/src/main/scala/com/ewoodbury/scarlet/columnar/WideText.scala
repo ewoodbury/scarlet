@@ -8,8 +8,8 @@ import com.ewoodbury.scarlet.core.{CompareOp, HostText, TextRule, TextTrim}
  * A null cell stays null. An empty string has length zero. `"é"` has length 1 and `"e\u0301"` has
  * length 2. `slice` uses those same units. A start past the end is empty. The end is exclusive and
  * clamped to the string length. `upper`, `lower`, `trim`, `concat`, `left`, `right`, `startsWith`,
- * `endsWith`, `position`, `replace`, `repeat`, `reverse`, `lpad`, `rpad`, and `concatWs` use
- * [[TextRule]].
+ * `endsWith`, `position`, `replace`, `translate`, `repeat`, `reverse`, `lpad`, `rpad`, and
+ * `concatWs` use [[TextRule]].
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.IsInstanceOf"))
 object WideText:
@@ -271,6 +271,27 @@ object WideText:
         DictUtf8Column.fromNullable(values.toSeq)
       case (other, _, _) =>
         throw new IllegalArgumentException(s"replace of ${other.logicalType} is not supported")
+
+  def translate(column: Column, from: Column, to: Column, count: Int): DictUtf8Column =
+    (column, from, to) match
+      case (texts: DictUtf8Column, search: DictUtf8Column, put: DictUtf8Column) =>
+        val values = new Array[Option[String]](count)
+        var row = 0
+        while row < count do
+          values(row) =
+            if texts.isValid(row) && search.isValid(row) && put.isValid(row) then
+              Some(
+                TextRule.translate(
+                  texts.dictionary(texts.codes(row)),
+                  search.dictionary(search.codes(row)),
+                  put.dictionary(put.codes(row)),
+                ),
+              )
+            else None
+          row += 1
+        DictUtf8Column.fromNullable(values.toSeq)
+      case (other, _, _) =>
+        throw new IllegalArgumentException(s"translate of ${other.logicalType} is not supported")
 
   def repeat(column: Column, counts: Column, count: Int): DictUtf8Column =
     column match

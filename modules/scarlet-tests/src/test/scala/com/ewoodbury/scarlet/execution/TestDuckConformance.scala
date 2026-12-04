@@ -385,6 +385,18 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
     agree(sql, ends)
   }
 
+  "translate" should "match DuckDB on a code-point map, a shorter to, and a null" in {
+    val sql =
+      """select k,
+        |  translate(w, 'el', 'XY') as swapped,
+        |  translate(w, 'ß', 'ss') as sharp,
+        |  translate(w, '', 'X') as empty_from,
+        |  translate('straße', 'ß', 'ss') as folded
+        |from ends
+        |order by k""".stripMargin
+    agree(sql, ends)
+  }
+
   "repeat" should "match DuckDB on a positive, a non-positive, and a null count" in {
     val sql =
       """select k,

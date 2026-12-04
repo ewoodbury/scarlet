@@ -285,6 +285,8 @@ private[scarlet] object WideCompute:
           textPosition(columns, input, needle, row)
         case ColumnExpr.Replace(input, from, to) =>
           textReplace(columns, input, from, to, row)
+        case ColumnExpr.Translate(input, from, to) =>
+          textTranslate(columns, input, from, to, row)
         case ColumnExpr.Repeat(input, count) =>
           textRepeat(columns, input, count, row)
         case ColumnExpr.Reverse(input) =>
@@ -440,6 +442,20 @@ private[scarlet] object WideCompute:
       case (Cell.Null, _, _) | (_, Cell.Null, _) | (_, _, Cell.Null) => Cell.Null
       case (other, _, _) =>
         throw new IllegalArgumentException(s"replace of $other is not supported")
+
+  private def textTranslate(
+      columns: Vector[WideColumn],
+      input: Int,
+      from: Int,
+      to: Int,
+      row: Int,
+  ): Cell =
+    (columns(input).cell(row), columns(from).cell(row), columns(to).cell(row)) match
+      case (Cell.Utf8(text), Cell.Utf8(search), Cell.Utf8(put)) =>
+        Cell.Utf8(TextRule.translate(text, search, put))
+      case (Cell.Null, _, _) | (_, Cell.Null, _) | (_, _, Cell.Null) => Cell.Null
+      case (other, _, _) =>
+        throw new IllegalArgumentException(s"translate of $other is not supported")
 
   private def textPosition(
       columns: Vector[WideColumn],
@@ -619,6 +635,8 @@ private[scarlet] object WideCompute:
       case ColumnExpr.Position(input, needle) =>
         on(columns, input, row) && on(columns, needle, row)
       case ColumnExpr.Replace(input, from, to) =>
+        on(columns, input, row) && on(columns, from, row) && on(columns, to, row)
+      case ColumnExpr.Translate(input, from, to) =>
         on(columns, input, row) && on(columns, from, row) && on(columns, to, row)
       case ColumnExpr.Repeat(input, count) => on(columns, input, row) && on(columns, count, row)
       case ColumnExpr.Reverse(input) => on(columns, input, row)

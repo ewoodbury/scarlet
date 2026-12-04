@@ -20,12 +20,14 @@ import scala.annotation.tailrec
  * `endsWith` are case-sensitive and treat an empty pattern as a match. `position` is the 1-based
  * UTF-16 start of a needle, or 0 if it is missing; an empty needle is 1. `replace` substitutes
  * each non-overlapping left-to-right occurrence of a search string; an empty search leaves the
- * string. `repeat` concatenates a positive number of copies; a non-positive count is empty, and a
- * result longer than `Int.MaxValue` units names the count. `reverse` is by Unicode grapheme
- * cluster, so a combining mark stays with its base. `lpad` and `rpad` use a Unicode code-point
- * width; a non-positive width is empty, a longer string is truncated to that many leading code
- * points, and an empty pad is an error only when padding is needed. `LIKE` stays [[LikeMatch]].
- * Equality of a dictionary string stays on its codes.
+ * string. `translate` maps one Unicode code point at a time; a repeated from character keeps the
+ * first mapping, a shorter to list deletes, a longer to list ignores the extra, and an empty from
+ * leaves the string. `repeat` concatenates a positive number of copies; a non-positive count is
+ * empty, and a result longer than `Int.MaxValue` units names the count. `reverse` is by Unicode
+ * grapheme cluster, so a combining mark stays with its base. `lpad` and `rpad` use a Unicode
+ * code-point width; a non-positive width is empty, a longer string is truncated to that many
+ * leading code points, and an empty pad is an error only when padding is needed. `LIKE` stays
+ * [[LikeMatch]]. Equality of a dictionary string stays on its codes.
  */
 enum TextTrim:
   case Both, Leading, Trailing
@@ -79,6 +81,25 @@ object TextRule:
 
   def replace(text: String, from: String, to: String): String =
     if from.isEmpty then text else text.replace(from, to)
+
+  def translate(text: String, from: String, to: String): String =
+    if from.isEmpty then text
+    else
+      val src = from.codePoints.toArray
+      val dst = to.codePoints.toArray
+      val subst =
+        src.zipWithIndex.foldLeft(Map.empty[Int, Option[Int]]) { case (acc, (cp, i)) =>
+          if acc.contains(cp) then acc
+          else if i < dst.length then acc.updated(cp, Some(dst(i)))
+          else acc.updated(cp, None)
+        }
+      val out = text.codePoints.toArray.flatMap { cp =>
+        subst.get(cp) match
+          case None => Array(cp)
+          case Some(None) => Array.empty[Int]
+          case Some(Some(repl)) => Array(repl)
+      }
+      new String(out, 0, out.length)
 
   def repeat(text: String, units: Long): String =
     if units <= 0L || text.isEmpty then ""
