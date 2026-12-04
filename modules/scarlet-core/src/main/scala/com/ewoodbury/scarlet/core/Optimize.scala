@@ -61,6 +61,14 @@ object Optimize:
           )
         case Rel.Distinct(inner) =>
           simplify(Rel.Distinct(Rel.Filter(inner, column, compare)))
+        case Rel.Intersect(left, right, all) =>
+          simplify(
+            Rel.Intersect(
+              Rel.Filter(left, column, compare),
+              Rel.Filter(right, column, compare),
+              all,
+            ),
+          )
         case other => dropTrueFilter(other, column, compare)
     case Rel.Compute(input, expr, name) =>
       foldCompute(simplify(input), expr, name)
