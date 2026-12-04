@@ -35,6 +35,12 @@ object Optimize:
         // intersect, or an except compares whole tuples, so a project stays above those.
         case Rel.Union(left, right) =>
           simplify(Rel.Union(Rel.Project(left, outer), Rel.Project(right, outer)))
+        // A project keeps row order, so it can drop below a sort that keeps every sort key. Only
+        // do that when it lets the project prune a union all or a join under the sort.
+        case Rel.Sort(inner @ (_: Rel.Union | _: Rel.Join), keys)
+            if keys.forall(key => outer.exists(_._1 == key.ordinal)) =>
+          val moved = keys.map(key => key.copy(ordinal = outer.indexWhere(_._1 == key.ordinal)))
+          Rel.Sort(simplify(Rel.Project(inner, outer)), moved)
         case other => Rel.Project(other, outer)
     case Rel.Filter(input, column, compare) =>
       simplify(input) match

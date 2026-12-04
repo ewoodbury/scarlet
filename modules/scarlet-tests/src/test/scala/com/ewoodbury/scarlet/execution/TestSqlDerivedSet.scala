@@ -129,7 +129,21 @@ class TestSqlDerivedSet extends AnyFlatSpec with BeforeAndAfterEach with SqlQuer
     columnar shouldBe plain
     columnar shouldBe rowPath
     sameRows(columnar, DuckConformance.query(sql, pairs, Set.empty)) shouldBe true
-    shape should include("WideSort")
+    shape shouldBe "WideSort(Union(WideProject(Scan), WideProject(Scan)))"
+  }
+
+  it should "keep the project above the sort when it orders by a dropped column" in {
+    val sql =
+      "select v from (select id, v from left_pairs union all select id, v from right_pairs) t " +
+        "order by id desc, v"
+    val (columnar, shape) = rows(sql, pairs, optimize = true)
+    val (plain, _) = rows(sql, pairs, optimize = false)
+    val (rowPath, _) = rows(sql, pairs, optimize = true, columnar = false)
+    columnar shouldBe List(1, 2, 3, 1).map(v => Vector(Cell.Int32(v)))
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, pairs, Set.empty)) shouldBe true
+    shape should startWith("WideProject(WideSort(")
   }
 
   it should "push the project into both arms when nothing sorts above it" in {
