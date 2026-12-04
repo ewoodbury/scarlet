@@ -1,7 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.{ColumnBatch, WideBatch, WideUnique}
-
 import com.ewoodbury.scarlet.core.*
 
 /**
