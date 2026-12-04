@@ -160,6 +160,22 @@ class TestSqlDerivedSet extends AnyFlatSpec with BeforeAndAfterEach with SqlQuer
     sameRows(columnar, DuckConformance.query(sql, pairs, Set.empty)) shouldBe true
   }
 
+  "a filter over a derived union" should "dedupe after filtering both arms" in {
+    val sql =
+      "select id from (select id from dups union select id from others) t " +
+        "where id > 1 order by id"
+    same(sql, ids(2, 3, 4)) should include(
+      "WideDistinct(Union(WideFilter0(Scan), WideFilter0(Scan)))",
+    )
+  }
+
+  it should "drop the values the filter rejects on either arm" in {
+    val sql =
+      "select id from (select id from dups union select id from others) t " +
+        "where id < 3 order by id"
+    val _ = same(sql, ids(1, 2))
+  }
+
   "a derived set operation without an alias" should "name the node" in {
     refused(
       "select id from (select id from dups except select id from others) where id > 1",
