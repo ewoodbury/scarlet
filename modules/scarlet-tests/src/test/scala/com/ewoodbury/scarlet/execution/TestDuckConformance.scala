@@ -197,6 +197,20 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
     agree(sql, sales)
   }
 
+  "a window ignore nulls" should "match DuckDB on lag, lead, first_value, and last_value" in {
+    val sql =
+      """select k, q,
+        |  lag(q ignore nulls) over (order by k, q) as prev,
+        |  lead(q ignore nulls) over (order by k, q) as next,
+        |  first_value(q ignore nulls) over (
+        |    order by k, q rows between unbounded preceding and unbounded following
+        |  ) as first,
+        |  last_value(q ignore nulls) over (order by k, q) as last
+        |from measures
+        |order by k, q""".stripMargin
+    agree(sql, measures)
+  }
+
   "query 13" should "match DuckDB on the customer order counts" in {
     val sql =
       """select c_count, count(*) as custdist
@@ -263,6 +277,17 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
         Vector(
           WideInput.ints("k", Array(1, 1, 2, 2, 3, 4)),
           WideInput.ints("q", Array(10, 1, 4, 5, 7, 8)),
+        ),
+        2,
+      ),
+    )
+
+  private def measures: Map[String, DistCollection[WideRow]] =
+    Map(
+      "measures" -> DistCollection.ofColumns(
+        Vector(
+          WideInput.ints("k", Array(1, 1, 2, 3)),
+          WideInput.nullableInts("q", Array(10, 0, 4, 0), Array(true, false, true, false)),
         ),
         2,
       ),

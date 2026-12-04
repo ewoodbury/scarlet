@@ -10,7 +10,8 @@ package com.ewoodbury.scarlet.core
  * `count(*)` counts rows. `count` of a column counts non-null values. `lag` and `lead` read a
  * literal offset from the current row in the partition order, default 1, and may name a literal
  * default when that row is outside the partition. `first_value` and `last_value` use the window
- * frame. `IGNORE NULLS` is refused before this type.
+ * frame. `IGNORE NULLS` on lag, lead, first_value, and last_value skips null source rows; the
+ * default is RESPECT NULLS.
  */
 enum WindowFn:
   case RowNumber
@@ -20,10 +21,10 @@ enum WindowFn:
   case Count(column: Int)
   case CountStar
   case Avg(column: Int)
-  case Lag(column: Int, offset: Int, default: Option[ColumnLiteral])
-  case Lead(column: Int, offset: Int, default: Option[ColumnLiteral])
-  case FirstValue(column: Int)
-  case LastValue(column: Int)
+  case Lag(column: Int, offset: Int, default: Option[ColumnLiteral], ignoreNulls: Boolean = false)
+  case Lead(column: Int, offset: Int, default: Option[ColumnLiteral], ignoreNulls: Boolean = false)
+  case FirstValue(column: Int, ignoreNulls: Boolean = false)
+  case LastValue(column: Int, ignoreNulls: Boolean = false)
 
   def defaultName: String = this match
     case RowNumber => "row_number"
@@ -32,10 +33,10 @@ enum WindowFn:
     case Sum(_) => "sum"
     case Count(_) | CountStar => "count"
     case Avg(_) => "avg"
-    case Lag(_, _, _) => "lag"
-    case Lead(_, _, _) => "lead"
-    case FirstValue(_) => "first_value"
-    case LastValue(_) => "last_value"
+    case Lag(_, _, _, _) => "lag"
+    case Lead(_, _, _, _) => "lead"
+    case FirstValue(_, _) => "first_value"
+    case LastValue(_, _) => "last_value"
 
 object WindowFn:
 
@@ -46,10 +47,10 @@ object WindowFn:
       ColumnKind.Int64
     case WindowFn.Sum(column) => summed(kindAt(fields, column, "sum"))
     case WindowFn.Avg(column) => averaged(kindAt(fields, column, "avg"))
-    case WindowFn.Lag(column, _, _) => kindAt(fields, column, "lag")
-    case WindowFn.Lead(column, _, _) => kindAt(fields, column, "lead")
-    case WindowFn.FirstValue(column) => kindAt(fields, column, "first_value")
-    case WindowFn.LastValue(column) => kindAt(fields, column, "last_value")
+    case WindowFn.Lag(column, _, _, _) => kindAt(fields, column, "lag")
+    case WindowFn.Lead(column, _, _, _) => kindAt(fields, column, "lead")
+    case WindowFn.FirstValue(column, _) => kindAt(fields, column, "first_value")
+    case WindowFn.LastValue(column, _) => kindAt(fields, column, "last_value")
 
   def fieldOf(call: WindowCall, fields: Vector[ColumnField]): ColumnField =
     ColumnField(call.name, outputKind(call.fn, fields))
