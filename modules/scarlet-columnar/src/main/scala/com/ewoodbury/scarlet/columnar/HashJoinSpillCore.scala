@@ -5,15 +5,19 @@ import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicLong, At
 import com.ewoodbury.scarlet.core.ScarletConf
 
 /**
- * Shared shuffle-hash build-bucket spill shell. The split and the join kernel stay specialized at
- * the call site, so the inner loops do not box keys.
+ * Shared shuffle-hash build-bucket spill shell. The caller supplies the byte estimate, the split,
+ * the join kernel, and a per-morsel prepare, so the inner loops do not box keys. An int or long
+ * estimate reads the row count. A string estimate also reads that bucket's dictionary, and its
+ * prepare compacts each morsel so the read-back piece is not charged for the parent dictionary.
  */
 private[columnar] final class HashJoinSpillCore(
     val probeFailed: String,
-    retainedBuildBytes: Int => Long,
+    estimate: ColumnBatch => Long,
     emptyJoin: ColumnBatch,
     partitionWithin: (ColumnBatch, Int, Int, Int) => Vector[ColumnBatch],
     joinKernel: (ColumnBatch, ColumnBatch) => ColumnBatch,
+    prepareMorsel: ColumnBatch => ColumnBatch,
+    pieceLabel: String,
 ):
 
   private val filesWritten = new AtomicLong
@@ -26,7 +30,7 @@ private[columnar] final class HashJoinSpillCore(
   def exceeds(bucket: ColumnBatch, conf: ScarletConf): Boolean =
     if (!conf.spillEnabled) then false
     else if (bucket.length == 0) then false
-    else retainedBuildBytes(bucket.length) > conf.spillBudgetBytes
+    else estimate(bucket) > conf.spillBudgetBytes
 
   def finish(
       buildBuckets: Vector[ColumnBatch],
@@ -77,7 +81,7 @@ private[columnar] final class HashJoinSpillCore(
   ): ColumnBatch =
     val rows = buildBucket.length
     require(rows > 0, "a spilled join bucket needs a non-empty build")
-    val parts = SpillStore.splitCount(rows, retainedBuildBytes(rows), conf)
+    val parts = SpillStore.splitCount(rows, estimate(buildBucket), conf)
     val batchSize = conf.columnarBatchSize
     require(batchSize > 0, s"batch size must be positive, got $batchSize")
     val directory = SpillStore.directory(conf)
@@ -107,7 +111,7 @@ private[columnar] final class HashJoinSpillCore(
       batchSize: Int,
   ): Option[SpillFile] =
     if (piece.length == 0) then None
-    else Some(publish(store, ColumnBatches.slice(piece, batchSize)))
+    else Some(publish(store, ColumnBatches.slice(piece, batchSize).map(prepareMorsel)))
 
   private def publish(store: SpillStore, morsels: Vector[ColumnBatch]): SpillFile =
     val file = store.write(morsels)
@@ -129,13 +133,13 @@ private[columnar] final class HashJoinSpillCore(
   ): ColumnBatch =
     val rows = buildPiece.length
     if (rows > 0) then
-      val estimate = retainedBuildBytes(rows)
-      if (estimate > budget) then refusePiece(rows, estimate, budget)
+      val estimated = estimate(buildPiece)
+      if (estimated > budget) then refusePiece(rows, estimated, budget)
     joinOne(buildPiece, probePiece)
 
   private def refusePiece(rows: Int, estimate: Long, budget: Long): Nothing =
     throw new IllegalStateException(
-      s"shuffle-hash build piece retains about $estimate bytes for $rows rows, " +
+      s"$pieceLabel retains about $estimate bytes for $rows rows, " +
         s"above the budget of $budget bytes",
     )
 
