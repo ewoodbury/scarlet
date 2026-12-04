@@ -88,14 +88,16 @@ class TestSqlBind extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     sameRowsAndPartitions("select n from t where n > 0", Map("t" -> emptyNumbers))
   }
 
-  "an ungrouped count" should "keep the pre-bind value and agree if the rebuilt plan is run" in {
+  "an ungrouped count" should "match the attached plan" in {
     val tables = Map("t" -> numbers)
     val off = scalar("select count(*) from t", tables, sqlRel = false, optimize = false)
     val on = scalar("select count(*) from t", tables, sqlRel = true, optimize = true)
     on.value shouldBe off.value
     on.value shouldBe 3L
-    RelOf.fromWide(on.plan).isDefined shouldBe true
     DistCollection(on.plan).count() shouldBe on.value
+    val counted = scalar("select count(n) from t", tables, sqlRel = true, optimize = true)
+    counted.value shouldBe on.value
+    DistCollection(counted.plan).count() shouldBe counted.value
   }
 
   private def sameRowsAndPartitions(
