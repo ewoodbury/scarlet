@@ -279,6 +279,10 @@ private[scarlet] object WideCompute:
           datePart(columns, input, row, DateRule.monthOfDay, DateRule.monthOfEpoch, "month")
         case ColumnExpr.Day(input) =>
           datePart(columns, input, row, DateRule.dayOfMonth, DateRule.dayOfEpoch, "day")
+        case ColumnExpr.Hour(input) =>
+          datePart(columns, input, row, DateRule.hourOfDay, DateRule.hourOfEpoch, "hour")
+        case ColumnExpr.Second(input) =>
+          datePart(columns, input, row, DateRule.secondOfDay, DateRule.secondOfEpoch, "second")
         case ColumnExpr.Case(condition, thenArm, elseArm) =>
           columns(condition).cell(row) match
             case Cell.Null => Cell.Null
@@ -446,6 +450,8 @@ private[scarlet] object WideCompute:
       case ColumnExpr.Year(input) => on(columns, input, row)
       case ColumnExpr.Month(input) => on(columns, input, row)
       case ColumnExpr.Day(input) => on(columns, input, row)
+      case ColumnExpr.Hour(input) => on(columns, input, row)
+      case ColumnExpr.Second(input) => on(columns, input, row)
       case ColumnExpr.Case(_, _, _) => true
       case ColumnExpr.IsNull(_) => true
 

@@ -61,6 +61,18 @@ class TestDateRule extends AnyFlatSpec with Matchers {
     DateRule.dayOfMonth(day) shouldBe 31
   }
 
+  "hourOfEpoch" should "read the clock hour and floor a second before the epoch onto 23" in {
+    DateRule.hourOfEpoch(epochOf("2020-01-02 15:30:45")) shouldBe 15
+    DateRule.hourOfEpoch(-1L) shouldBe 23
+    DateRule.hourOfDay(dayOf("2020-01-02")) shouldBe 0
+  }
+
+  "secondOfEpoch" should "read the clock second and floor a second before the epoch onto 59" in {
+    DateRule.secondOfEpoch(epochOf("2020-01-02 15:30:45")) shouldBe 45
+    DateRule.secondOfEpoch(-1L) shouldBe 59
+    DateRule.secondOfDay(dayOf("2020-01-02")) shouldBe 0
+  }
+
   private def dayOf(text: String): Int =
     DateRule.parseDay(text) match {
       case Some(day) => day

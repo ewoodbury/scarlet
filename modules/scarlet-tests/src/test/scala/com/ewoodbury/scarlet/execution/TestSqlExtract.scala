@@ -9,9 +9,9 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
- * EXTRACT(month) and EXTRACT(day) of an int32 day count or an int64 epoch reuse DateRule and the
- * existing year path. Results match optimize off, the row path, and a small DuckDB oracle. Other
- * extract units still name the node.
+ * EXTRACT month, day, hour, and second of an int32 day count or an int64 epoch reuse DateRule and
+ * the existing year path. Results match optimize off, the row path, and a small DuckDB oracle.
+ * Other extract units still name the node.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.IsInstanceOf"))
 class TestSqlExtract extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
@@ -75,9 +75,49 @@ class TestSqlExtract extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     shape should include("WideCompute")
   }
 
-  "extract hour" should "name the node" in {
+  "extract hour and second of a date" should "be midnight and keep a null" in {
+    val sql =
+      "select k, extract(hour from d) as hour, extract(second from d) as sec from calendar order by k"
+    val expected = List(
+      Vector(Cell.Int32(1), Cell.Int32(0), Cell.Int32(0)),
+      Vector(Cell.Int32(2), Cell.Null, Cell.Null),
+      Vector(Cell.Int32(3), Cell.Int32(0), Cell.Int32(0)),
+    )
+    val (columnar, shape) = rows(sql, calendar, optimize = true)
+    val (plain, _) = rows(sql, calendar, optimize = false)
+    val (rowPath, _) = rows(sql, calendar, optimize = true, columnar = false)
+    columnar shouldBe expected
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, calendar, Set("d"))) shouldBe true
+    shape should include("WideCompute")
+  }
+
+  "extract hour and second of an epoch" should "read the clock fields of a timestamp" in {
+    val sql =
+      """select k,
+        |  extract(hour from ts) as hour,
+        |  extract(second from ts) as sec,
+        |  extract(hour from cast('2020-12-31 23:00:00' as timestamp)) as lit_hour
+        |from stamps
+        |order by k""".stripMargin
+    val expected = List(
+      Vector(Cell.Int32(1), Cell.Int32(15), Cell.Int32(0), Cell.Int32(23)),
+      Vector(Cell.Int32(2), Cell.Null, Cell.Null, Cell.Int32(23)),
+      Vector(Cell.Int32(3), Cell.Int32(0), Cell.Int32(0), Cell.Int32(23)),
+    )
+    val (columnar, shape) = rows(sql, stamps, optimize = true)
+    val (plain, _) = rows(sql, stamps, optimize = false)
+    val (rowPath, _) = rows(sql, stamps, optimize = true, columnar = false)
+    columnar shouldBe expected
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    shape should include("WideCompute")
+  }
+
+  "extract week" should "name the node" in {
     val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run("select extract(hour from ts) from stamps", stamps)
+      val _ = Sql.run("select extract(week from ts) from stamps", stamps)
     }
     thrown.getMessage should include("ExtractExpression")
   }

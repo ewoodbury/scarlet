@@ -79,6 +79,10 @@ object WideExpr:
         WideDate.month(at(batch, input), length)
       case ColumnExpr.Day(input) =>
         WideDate.day(at(batch, input), length)
+      case ColumnExpr.Hour(input) =>
+        WideDate.hour(at(batch, input), length)
+      case ColumnExpr.Second(input) =>
+        WideDate.second(at(batch, input), length)
       case ColumnExpr.Case(condition, thenArm, elseArm) =>
         WideCase.column(batch, condition, thenArm, elseArm, kind, length)
       case ColumnExpr.IsNull(input) =>

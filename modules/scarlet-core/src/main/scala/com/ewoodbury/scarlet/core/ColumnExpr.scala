@@ -16,12 +16,13 @@ package com.ewoodbury.scarlet.core
  * points to drop instead. The one host replace keeps the captured host, and any other pattern
  * stays out. `minute` and a truncation to a minute read an int64 epoch in seconds. `year` of an
  * int32 day uses [[DateRule.yearOfDay]], and `year` of an int64 epoch uses
- * [[DateRule.yearOfEpoch]]. `month` and `day` use the matching [[DateRule]] readers on the same
- * kinds. A date literal compared with an int is the day count, and compared with a long is
- * midnight seconds. A searched case has one condition and two arms of one kind: a null condition
- * yields null, and a null chosen arm yields null. The unchosen arm is not read. An int arm is not
- * widened to long. A string compare uses [[CompareOp.text]]. `IS NULL` is a bool that is never
- * null: true when the input is null, false when it is present.
+ * [[DateRule.yearOfEpoch]]. `month`, `day`, `hour`, and `second` use the matching [[DateRule]]
+ * readers on the same kinds. `hour` and `second` of a day count are 0. A date literal compared
+ * with an int is the day count, and compared with a long is midnight seconds. A searched case has
+ * one condition and two arms of one kind: a null condition yields null, and a null chosen arm
+ * yields null. The unchosen arm is not read. An int arm is not widened to long. A string compare
+ * uses [[CompareOp.text]]. `IS NULL` is a bool that is never null: true when the input is null,
+ * false when it is present.
  */
 enum ColumnExpr:
   case Add(left: Int, right: Int)
@@ -45,6 +46,8 @@ enum ColumnExpr:
   case Year(input: Int)
   case Month(input: Int)
   case Day(input: Int)
+  case Hour(input: Int)
+  case Second(input: Int)
   case Case(condition: Int, thenArm: Option[Int], elseArm: Option[Int])
   case IsNull(input: Int)
 
@@ -92,6 +95,8 @@ object ColumnExpr:
     case ColumnExpr.Year(input) => datePartKind(fields, input)
     case ColumnExpr.Month(input) => datePartKind(fields, input)
     case ColumnExpr.Day(input) => datePartKind(fields, input)
+    case ColumnExpr.Hour(input) => datePartKind(fields, input)
+    case ColumnExpr.Second(input) => datePartKind(fields, input)
     case ColumnExpr.Case(condition, thenArm, elseArm) =>
       for
         cond <- field(fields, condition)
