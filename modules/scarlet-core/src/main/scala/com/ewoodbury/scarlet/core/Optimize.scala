@@ -4,7 +4,9 @@ package com.ewoodbury.scarlet.core
  * Small rewrites on [[Rel]]. A filter moves under a project when that output column is one input
  * column. A project under another project drops columns the outer project does not read. A filter
  * on a join output moves to the side that owns the column; a right-side filter stays above a left
- * join. A filter on an aggregate key moves under the group; a filter on a measure stays above.
+ * join. A filter on an aggregate key moves under the group; a filter on a measure stays above. A
+ * project over a join keeps only the used columns and the join keys on each side. A project over a
+ * group drops unread measures and keeps the keys.
  *
  * There is no join reorder and no cost model.
  */
@@ -23,6 +25,8 @@ object Optimize:
           fuseProjects(innerInput, inner, outer) match
             case Some(fused) => simplify(fused)
             case None => Rel.Project(Rel.Project(innerInput, inner), outer)
+        case join: Rel.Join =>
+          prunedJoin(join, outer)
         case other => Rel.Project(other, outer)
     case Rel.Filter(input, column, compare) =>
       simplify(input) match
@@ -105,6 +109,66 @@ object Optimize:
         simplify(Rel.Aggregate(Rel.Filter(input, source, compare), keys, measures))
       case None =>
         Rel.Filter(Rel.Aggregate(input, keys, measures), column, compare)
+
+  private def prunedJoin(join: Rel.Join, outer: Vector[(Int, String)]): Rel =
+    val Rel.Join(left, right, leftKey, rightKey, broadcast, isOuter) = join
+    (width(left), width(right)) match
+      case (Some(leftWidth), Some(rightWidth))
+          if leftKey.ordinal >= 0 && leftKey.ordinal < leftWidth &&
+            rightKey.ordinal >= 0 && rightKey.ordinal < rightWidth &&
+            outer.forall((ordinal, _) => ordinal >= 0 && ordinal < leftWidth + rightWidth - 1) =>
+        val usedLeft = usedJoinLeft(outer, leftWidth, leftKey.ordinal)
+        val usedRight = usedJoinRight(outer, leftWidth, rightKey.ordinal, rightWidth)
+        val leftKept = keptOrdinals(usedLeft, leftWidth)
+        val rightKept = keptOrdinals(usedRight, rightWidth)
+        if leftKept.size == leftWidth && rightKept.size == rightWidth then Rel.Project(join, outer)
+        else
+          val (newLeft, leftMap) = pruneInput(left, leftKept)
+          val (newRight, rightMap) = pruneInput(right, rightKept)
+          val newRightKey = rightMap(rightKey.ordinal)
+          val newJoin = Rel.Join(
+            newLeft,
+            newRight,
+            JoinKey(leftMap(leftKey.ordinal)),
+            JoinKey(newRightKey),
+            broadcast,
+            isOuter,
+          )
+          val payload = rightKept.filter(ordinal => ordinal != rightKey.ordinal)
+          val newOuter = outer.flatMap { (ordinal, name) =>
+            if ordinal < leftWidth then leftMap.get(ordinal).map(source => (source, name))
+            else
+              rightOrdinal(ordinal - leftWidth, rightKey.ordinal, rightWidth).flatMap { source =>
+                val index = payload.indexOf(source)
+                if index >= 0 then Some((leftKept.size + index, name)) else None
+              }
+          }
+          if newOuter.size != outer.size then Rel.Project(join, outer)
+          else simplify(Rel.Project(newJoin, newOuter))
+      case _ => Rel.Project(join, outer)
+
+  private def usedJoinLeft(outer: Vector[(Int, String)], leftWidth: Int, leftKey: Int): Set[Int] =
+    outer.collect { case (ordinal, _) if ordinal < leftWidth => ordinal }.toSet + leftKey
+
+  private def usedJoinRight(
+      outer: Vector[(Int, String)],
+      leftWidth: Int,
+      rightKey: Int,
+      rightWidth: Int,
+  ): Set[Int] =
+    val fromOuter = outer.flatMap { (ordinal, _) =>
+      if ordinal >= leftWidth then rightOrdinal(ordinal - leftWidth, rightKey, rightWidth)
+      else None
+    }.toSet
+    fromOuter + rightKey
+
+  private def keptOrdinals(used: Set[Int], inputWidth: Int): Vector[Int] =
+    (0 until inputWidth).filter(used.contains).toVector
+
+  private def pruneInput(input: Rel, kept: Vector[Int]): (Rel, Map[Int, Int]) =
+    val remap = kept.zipWithIndex.toMap
+    if kept.size == width(input).getOrElse(-1) then (input, remap)
+    else (Rel.Project(input, kept.map(ordinal => ordinal -> s"c$ordinal")), remap)
 
   private def rightOrdinal(joinedIndex: Int, droppedKey: Int, rightWidth: Int): Option[Int] =
     if joinedIndex < 0 || droppedKey < 0 || droppedKey >= rightWidth then None

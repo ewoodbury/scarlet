@@ -162,3 +162,49 @@ class TestOptimize extends AnyFlatSpec with Matchers:
     val filtered = Rel.Filter(grouped, column = 1, greater)
     Optimize.simplify(filtered) shouldBe filtered
   }
+
+  "a project of a join" should "drop the unread left column" in {
+    val join = Rel.Join(
+      scan,
+      right,
+      JoinKey(0),
+      JoinKey(0),
+      broadcast = None,
+      outer = false,
+    )
+    val project = Rel.Project(join, Vector(0 -> "n", 2 -> "p"))
+    Optimize.simplify(project) shouldBe Rel.Project(
+      Rel.Join(
+        Rel.Project(scan, Vector(0 -> "c0")),
+        right,
+        JoinKey(0),
+        JoinKey(0),
+        broadcast = None,
+        outer = false,
+      ),
+      Vector(0 -> "n", 1 -> "p"),
+    )
+  }
+
+  "a project of a join" should "drop the unread right column" in {
+    val join = Rel.Join(
+      scan,
+      right,
+      JoinKey(0),
+      JoinKey(0),
+      broadcast = None,
+      outer = false,
+    )
+    val project = Rel.Project(join, Vector(0 -> "n", 1 -> "m"))
+    Optimize.simplify(project) shouldBe Rel.Project(
+      Rel.Join(
+        scan,
+        Rel.Project(right, Vector(0 -> "c0")),
+        JoinKey(0),
+        JoinKey(0),
+        broadcast = None,
+        outer = false,
+      ),
+      Vector(0 -> "n", 1 -> "m"),
+    )
+  }
