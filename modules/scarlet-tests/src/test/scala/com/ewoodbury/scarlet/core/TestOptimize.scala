@@ -5,7 +5,8 @@ import org.scalatest.matchers.should.Matchers
 
 /**
  * Filter moves under a project, a join side, an aggregate key, or a compute when the predicate is
- * not the new column. An unread inner column is dropped.
+ * not the new column. A limit moves under a project or a compute. An unread inner column is
+ * dropped.
  */
 class TestOptimize extends AnyFlatSpec with Matchers:
 
@@ -273,4 +274,39 @@ class TestOptimize extends AnyFlatSpec with Matchers:
     val filtered =
       Rel.Filter(flag, column = 2, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
     Optimize.simplify(filtered) shouldBe filtered
+  }
+
+  "a limit of a project" should "limit the input, including a skip" in {
+    val project = Rel.Project(scan, Vector(0 -> "n", 1 -> "m"))
+    val limited = Rel.Limit(project, count = 2, skip = 1)
+    Optimize.simplify(limited) shouldBe Rel.Project(
+      Rel.Limit(scan, count = 2, skip = 1),
+      Vector(0 -> "n", 1 -> "m"),
+    )
+  }
+
+  "a limit of a compute" should "limit the input" in {
+    val computed = Rel.Compute(scan, ColumnExpr.Add(0, 1), "s")
+    val limited = Rel.Limit(computed, count = 3, skip = 0)
+    Optimize.simplify(limited) shouldBe Rel.Compute(
+      Rel.Limit(scan, count = 3, skip = 0),
+      ColumnExpr.Add(0, 1),
+      "s",
+    )
+  }
+
+  "a limit of a project over a sort" should "keep the limit above the sort" in {
+    val sorted = Rel.Sort(scan, Vector(SortKey(0, descending = false)))
+    val project = Rel.Project(sorted, Vector(0 -> "n"))
+    val limited = Rel.Limit(project, count = 2, skip = 0)
+    Optimize.simplify(limited) shouldBe Rel.Project(
+      Rel.Limit(sorted, count = 2, skip = 0),
+      Vector(0 -> "n"),
+    )
+  }
+
+  "a limit of a filter" should "stay above the filter" in {
+    val filtered = Rel.Filter(scan, column = 0, greater)
+    val limited = Rel.Limit(filtered, count = 2, skip = 0)
+    Optimize.simplify(limited) shouldBe Rel.Limit(filtered, count = 2, skip = 0)
   }

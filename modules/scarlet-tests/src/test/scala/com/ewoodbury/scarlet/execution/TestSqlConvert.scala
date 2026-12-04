@@ -182,7 +182,7 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val (rows, _) = listed(sql, columnar = false)
     columnar.length shouldBe 10
     rows.length shouldBe 10
-    columnarShape shouldBe "WideLimit(WideProject(WideSort(WideGroup(Scan))))"
+    columnarShape shouldBe "WideProject(WideLimit(WideSort(WideGroup(Scan))))"
     countsOf(columnar) shouldBe List.fill(10)(1L)
     countsOf(rows) shouldBe List.fill(10)(1L)
   }
@@ -734,7 +734,7 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val tables = Map("hits" -> phraseHits())
     val (columnar, columnarShape) = listed(sql, columnar = true, tables)
     val (rows, _) = listed(sql, columnar = false, tables)
-    columnarShape shouldBe "WideLimit(WideProject(WideSort(WideFilter3(Scan))))"
+    columnarShape shouldBe "WideProject(WideLimit(WideSort(WideFilter3(Scan))))"
     columnar.map(_.cells) shouldBe rows.map(_.cells)
     columnar.headOption.map(_.cells) shouldBe Some(Vector(Cell.Utf8("p0")))
   }
