@@ -11,8 +11,9 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 /**
  * SQL ranking and running-aggregate windows lower onto ColumnStage. Results match optimize off,
  * the row path, and a small DuckDB oracle. Explicit ROWS frames and RANGE frames without a literal
- * offset work for sum, count, and avg. A frame on a ranking function, a RANGE offset, a named
- * window, and other window functions still name the node.
+ * offset work for sum, count, and avg. lag, lead, first_value, and last_value lower on the same
+ * node. A frame on a ranking function or on lag or lead, a RANGE offset, a non-literal offset, a
+ * named window, and other window functions still name the node.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.IsInstanceOf"))
 class TestSqlWindow extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
@@ -450,9 +451,148 @@ class TestSqlWindow extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     thrown.getMessage should include("AnalyticExpression")
   }
 
-  "lag over a window" should "name the node" in {
+  "lag and lead" should "read the adjacent row in the window order" in {
+    val sql =
+      """select k, q,
+        |  lag(q) over (order by k, q) as prev,
+        |  lead(q) over (order by k, q) as next
+        |from sales
+        |order by k, q""".stripMargin
+    val expected = List(
+      Vector(Cell.Int32(1), Cell.Int32(1), Cell.Null, Cell.Int32(10)),
+      Vector(Cell.Int32(1), Cell.Int32(10), Cell.Int32(1), Cell.Int32(4)),
+      Vector(Cell.Int32(2), Cell.Int32(4), Cell.Int32(10), Cell.Int32(5)),
+      Vector(Cell.Int32(2), Cell.Int32(5), Cell.Int32(4), Cell.Int32(7)),
+      Vector(Cell.Int32(3), Cell.Int32(7), Cell.Int32(5), Cell.Null),
+    )
+    val (columnar, shape) = rows(sql, sales, optimize = true)
+    val (plain, _) = rows(sql, sales, optimize = false)
+    val (rowPath, _) = rows(sql, sales, optimize = true, columnar = false)
+    columnar shouldBe expected
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, sales, Set.empty)) shouldBe true
+    shape should include("WideWindow")
+  }
+
+  "lag with an offset and a default" should "fill a row before the partition" in {
+    val sql =
+      """select k, q, lag(q, 2, 0) over (order by k, q) as prev
+        |from sales
+        |order by k, q""".stripMargin
+    val expected = List(
+      Vector(Cell.Int32(1), Cell.Int32(1), Cell.Int32(0)),
+      Vector(Cell.Int32(1), Cell.Int32(10), Cell.Int32(0)),
+      Vector(Cell.Int32(2), Cell.Int32(4), Cell.Int32(1)),
+      Vector(Cell.Int32(2), Cell.Int32(5), Cell.Int32(10)),
+      Vector(Cell.Int32(3), Cell.Int32(7), Cell.Int32(4)),
+    )
+    val (columnar, shape) = rows(sql, sales, optimize = true)
+    val (plain, _) = rows(sql, sales, optimize = false)
+    val (rowPath, _) = rows(sql, sales, optimize = true, columnar = false)
+    columnar shouldBe expected
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, sales, Set.empty)) shouldBe true
+    shape should include("WideWindow")
+  }
+
+  "a partitioned lag" should "restart in each group" in {
+    val sql =
+      """select grp, k, lag(k) over (partition by grp order by k) as prev
+        |from grouped
+        |order by grp, k""".stripMargin
+    val expected = List(
+      Vector(Cell.Utf8("a"), Cell.Int32(1), Cell.Null),
+      Vector(Cell.Utf8("a"), Cell.Int32(2), Cell.Int32(1)),
+      Vector(Cell.Utf8("a"), Cell.Int32(3), Cell.Int32(2)),
+      Vector(Cell.Utf8("b"), Cell.Int32(1), Cell.Null),
+      Vector(Cell.Utf8("b"), Cell.Int32(2), Cell.Int32(1)),
+    )
+    val (columnar, shape) = rows(sql, grouped, optimize = true)
+    val (plain, _) = rows(sql, grouped, optimize = false)
+    val (rowPath, _) = rows(sql, grouped, optimize = true, columnar = false)
+    columnar shouldBe expected
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, grouped, Set.empty)) shouldBe true
+    shape should include("WideWindow")
+  }
+
+  "first_value and last_value" should "follow the default frame" in {
+    val sql =
+      """select k, q,
+        |  first_value(q) over (order by k, q) as first,
+        |  last_value(q) over (order by k, q) as last
+        |from sales
+        |order by k, q""".stripMargin
+    val expected = List(
+      Vector(Cell.Int32(1), Cell.Int32(1), Cell.Int32(1), Cell.Int32(1)),
+      Vector(Cell.Int32(1), Cell.Int32(10), Cell.Int32(1), Cell.Int32(10)),
+      Vector(Cell.Int32(2), Cell.Int32(4), Cell.Int32(1), Cell.Int32(4)),
+      Vector(Cell.Int32(2), Cell.Int32(5), Cell.Int32(1), Cell.Int32(5)),
+      Vector(Cell.Int32(3), Cell.Int32(7), Cell.Int32(1), Cell.Int32(7)),
+    )
+    val (columnar, shape) = rows(sql, sales, optimize = true)
+    val (plain, _) = rows(sql, sales, optimize = false)
+    val (rowPath, _) = rows(sql, sales, optimize = true, columnar = false)
+    columnar shouldBe expected
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, sales, Set.empty)) shouldBe true
+    shape should include("WideWindow")
+  }
+
+  "last_value over the whole partition" should "repeat the last row" in {
+    val sql =
+      """select k, q,
+        |  last_value(q) over (order by k, q rows between unbounded preceding and unbounded following) as last
+        |from sales
+        |order by k, q""".stripMargin
+    val expected = List(
+      Vector(Cell.Int32(1), Cell.Int32(1), Cell.Int32(7)),
+      Vector(Cell.Int32(1), Cell.Int32(10), Cell.Int32(7)),
+      Vector(Cell.Int32(2), Cell.Int32(4), Cell.Int32(7)),
+      Vector(Cell.Int32(2), Cell.Int32(5), Cell.Int32(7)),
+      Vector(Cell.Int32(3), Cell.Int32(7), Cell.Int32(7)),
+    )
+    val (columnar, shape) = rows(sql, sales, optimize = true)
+    val (plain, _) = rows(sql, sales, optimize = false)
+    val (rowPath, _) = rows(sql, sales, optimize = true, columnar = false)
+    columnar shouldBe expected
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, sales, Set.empty)) shouldBe true
+    shape should include("WideWindow")
+  }
+
+  "lag of a nullable measure" should "keep a null from the source row" in {
+    val sql =
+      """select k, q, lag(q) over (order by k) as prev
+        |from nullable_measures
+        |order by k, q""".stripMargin
+    val (columnar, shape) = rows(sql, nullableMeasures, optimize = true)
+    val (plain, _) = rows(sql, nullableMeasures, optimize = false)
+    val (rowPath, _) = rows(sql, nullableMeasures, optimize = true, columnar = false)
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, nullableMeasures, Set.empty)) shouldBe true
+    shape should include("WideWindow")
+  }
+
+  "a frame on lag" should "name the node" in {
     val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run("select k, lag(q) over (order by k) as prev from sales", sales)
+      val _ = Sql.run(
+        "select k, lag(q) over (order by k rows between unbounded preceding and current row) as prev from sales",
+        sales,
+      )
+    }
+    thrown.getMessage should include("AnalyticExpression")
+  }
+
+  "a non-literal lag offset" should "name the node" in {
+    val thrown = the[IllegalArgumentException] thrownBy {
+      val _ = Sql.run("select k, lag(q, k) over (order by k) as prev from sales", sales)
     }
     thrown.getMessage should include("AnalyticExpression")
   }

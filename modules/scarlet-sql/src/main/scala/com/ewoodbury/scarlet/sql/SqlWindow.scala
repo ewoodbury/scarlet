@@ -15,8 +15,10 @@ import com.ewoodbury.scarlet.core.*
  * `rank` and `dense_rank` need an `ORDER BY`. `sum`, `count`, and `avg` use the whole partition
  * when there is no ORDER BY, otherwise RANGE unbounded preceding to the current row, with peers
  * included. An explicit ROWS frame may name unbounded, current row, or a literal N preceding or
- * following. A RANGE frame of a literal offset, a frame on a ranking function, a named window,
- * `DISTINCT`, `FILTER`, `IGNORE NULLS`, or any other function names the node.
+ * following. `lag` and `lead` take an optional literal offset, default 1, and an optional literal
+ * default. `first_value` and `last_value` honor the frame. A RANGE frame of a literal offset, a
+ * frame on a ranking function or on lag or lead, a non-literal offset, a named window, `DISTINCT`,
+ * `FILTER`, `IGNORE NULLS`, or any other function names the node.
  */
 private[sql] object SqlWindow:
 
@@ -34,6 +36,7 @@ private[sql] object SqlWindow:
   ): (SqlConvert.Frame, Int) =
     refuseExtras(analytic)
     val (withArg, fn) = functionOf(analytic, frame)
+    refuseOffsetDefault(analytic, fn)
     val (partitioned, partitions) = partitionOrdinals(analytic, withArg)
     val (ordered, keys) = orderKeys(analytic, partitioned)
     if (fn == WindowFn.Rank || fn == WindowFn.DenseRank) && keys.isEmpty then
@@ -66,6 +69,10 @@ private[sql] object SqlWindow:
     else if name.equalsIgnoreCase("count") then countOf(analytic, frame)
     else if name.equalsIgnoreCase("sum") then aggregateOf(analytic, frame, sum = true)
     else if name.equalsIgnoreCase("avg") then aggregateOf(analytic, frame, sum = false)
+    else if name.equalsIgnoreCase("lag") then shiftOf(analytic, frame, lag = true)
+    else if name.equalsIgnoreCase("lead") then shiftOf(analytic, frame, lag = false)
+    else if name.equalsIgnoreCase("first_value") then edgeOf(analytic, frame, first = true)
+    else if name.equalsIgnoreCase("last_value") then edgeOf(analytic, frame, first = false)
     else SqlConvert.unsupported(analytic)
 
   private def countOf(
@@ -114,8 +121,6 @@ private[sql] object SqlWindow:
     if analytic.getKeep != null then SqlConvert.unsupported(analytic)
     if analytic.getHavingClause != null then SqlConvert.unsupported(analytic)
     if analytic.getLimit != null then SqlConvert.unsupported(analytic)
-    if analytic.getOffset != null || analytic.getDefaultValue != null then
-      SqlConvert.unsupported(analytic)
 
   private def partitionOrdinals(
       analytic: AnalyticExpression,
@@ -172,7 +177,8 @@ private[sql] object SqlWindow:
     if element == null then WindowFrame.default(keys)
     else
       fn match
-        case WindowFn.RowNumber | WindowFn.Rank | WindowFn.DenseRank =>
+        case WindowFn.RowNumber | WindowFn.Rank | WindowFn.DenseRank | WindowFn.Lag(_, _, _) |
+            WindowFn.Lead(_, _, _) =>
           SqlConvert.unsupported(analytic)
         case _ =>
           parseFrame(element, analytic)
@@ -233,3 +239,71 @@ private[sql] object SqlWindow:
       case _ => SqlConvert.unsupported(analytic)
     if value < 0L || value > Int.MaxValue.toLong then SqlConvert.unsupported(analytic)
     value.toInt
+
+  private def refuseOffsetDefault(analytic: AnalyticExpression, fn: WindowFn): Unit =
+    fn match
+      case WindowFn.Lag(_, _, _) | WindowFn.Lead(_, _, _) => ()
+      case _ =>
+        if analytic.getOffset != null || analytic.getDefaultValue != null then
+          SqlConvert.unsupported(analytic)
+
+  private def shiftOf(
+      analytic: AnalyticExpression,
+      frame: SqlConvert.Frame,
+      lag: Boolean,
+  ): (SqlConvert.Frame, WindowFn) =
+    if analytic.isAllColumns || analytic.getExpression == null then
+      SqlConvert.unsupported(analytic)
+    val (next, ordinal) = SqlExpr.side(analytic.getExpression, frame)
+    val offset = offsetOf(analytic.getOffset, analytic)
+    val default = defaultOf(analytic.getDefaultValue, fieldsOf(next), ordinal, analytic)
+    val fn =
+      if lag then WindowFn.Lag(ordinal, offset, default)
+      else WindowFn.Lead(ordinal, offset, default)
+    val _ = WindowFn.outputKind(fn, fieldsOf(next))
+    (next, fn)
+
+  private def edgeOf(
+      analytic: AnalyticExpression,
+      frame: SqlConvert.Frame,
+      first: Boolean,
+  ): (SqlConvert.Frame, WindowFn) =
+    if analytic.isAllColumns || analytic.getExpression == null then
+      SqlConvert.unsupported(analytic)
+    val (next, ordinal) = SqlExpr.side(analytic.getExpression, frame)
+    val fn = if first then WindowFn.FirstValue(ordinal) else WindowFn.LastValue(ordinal)
+    val _ = WindowFn.outputKind(fn, fieldsOf(next))
+    (next, fn)
+
+  private def offsetOf(expr: Expression, analytic: AnalyticExpression): Int =
+    if expr == null then 1
+    else
+      val value = SqlConvert.unwrap(expr) match
+        case number: LongValue => number.getValue
+        case signed: SignedExpression =>
+          SqlConvert.unwrap(signed.getExpression) match
+            case number: LongValue if signed.getSign == '-' => -number.getValue
+            case number: LongValue if signed.getSign == '+' => number.getValue
+            case _ => SqlConvert.unsupported(analytic)
+        case _ => SqlConvert.unsupported(analytic)
+      if value < 0L || value > Int.MaxValue.toLong then SqlConvert.unsupported(analytic)
+      value.toInt
+
+  private def defaultOf(
+      expr: Expression,
+      fields: Vector[ColumnField],
+      ordinal: Int,
+      analytic: AnalyticExpression,
+  ): Option[ColumnLiteral] =
+    if expr == null then None
+    else
+      val kind = fields
+        .lift(ordinal)
+        .map(_.kind)
+        .getOrElse(SqlConvert.unsupported(analytic))
+      SqlConvert.unwrap(expr) match
+        case _: NullValue => None
+        case other =>
+          SqlExpr.typedLiteral(other, kind) match
+            case Some(literal) => Some(literal)
+            case None => SqlConvert.unsupported(analytic)

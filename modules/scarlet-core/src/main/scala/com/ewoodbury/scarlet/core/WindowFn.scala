@@ -7,7 +7,10 @@ package com.ewoodbury.scarlet.core
  * number on a tie and then skips. `dense_rank` shares a number and does not skip. `sum`, `count`,
  * and `avg` use the whole partition when there is no ORDER BY, otherwise RANGE unbounded preceding
  * to the current row, with peers included. A sum or average is null when no value was present.
- * `count(*)` counts rows. `count` of a column counts non-null values.
+ * `count(*)` counts rows. `count` of a column counts non-null values. `lag` and `lead` read a
+ * literal offset from the current row in the partition order, default 1, and may name a literal
+ * default when that row is outside the partition. `first_value` and `last_value` use the window
+ * frame. `IGNORE NULLS` is refused before this type.
  */
 enum WindowFn:
   case RowNumber
@@ -17,6 +20,10 @@ enum WindowFn:
   case Count(column: Int)
   case CountStar
   case Avg(column: Int)
+  case Lag(column: Int, offset: Int, default: Option[ColumnLiteral])
+  case Lead(column: Int, offset: Int, default: Option[ColumnLiteral])
+  case FirstValue(column: Int)
+  case LastValue(column: Int)
 
   def defaultName: String = this match
     case RowNumber => "row_number"
@@ -25,6 +32,10 @@ enum WindowFn:
     case Sum(_) => "sum"
     case Count(_) | CountStar => "count"
     case Avg(_) => "avg"
+    case Lag(_, _, _) => "lag"
+    case Lead(_, _, _) => "lead"
+    case FirstValue(_) => "first_value"
+    case LastValue(_) => "last_value"
 
 object WindowFn:
 
@@ -35,6 +46,10 @@ object WindowFn:
       ColumnKind.Int64
     case WindowFn.Sum(column) => summed(kindAt(fields, column, "sum"))
     case WindowFn.Avg(column) => averaged(kindAt(fields, column, "avg"))
+    case WindowFn.Lag(column, _, _) => kindAt(fields, column, "lag")
+    case WindowFn.Lead(column, _, _) => kindAt(fields, column, "lead")
+    case WindowFn.FirstValue(column) => kindAt(fields, column, "first_value")
+    case WindowFn.LastValue(column) => kindAt(fields, column, "last_value")
 
   def fieldOf(call: WindowCall, fields: Vector[ColumnField]): ColumnField =
     ColumnField(call.name, outputKind(call.fn, fields))

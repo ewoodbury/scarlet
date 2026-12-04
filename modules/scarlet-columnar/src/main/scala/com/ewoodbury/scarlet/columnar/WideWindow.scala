@@ -12,7 +12,9 @@ import com.ewoodbury.scarlet.core.*
  * partition when there is no ORDER BY, otherwise RANGE unbounded preceding to the current row,
  * with peers included. An explicit ROWS frame can use unbounded, current row, or a literal N
  * preceding or following. A RANGE frame of a literal offset is refused before this kernel. A sum
- * or average is null when no value was present. This does not spill.
+ * or average is null when no value was present. `lag` and `lead` use a literal offset in the
+ * partition order. `first_value` and `last_value` use the frame, and are null when the frame is
+ * empty. This does not spill.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 object WideWindow:
@@ -30,7 +32,8 @@ object WideWindow:
     val sorted = order(combined, partitions, keys)
     val ranks = numbering(sorted, partitions, keys, calls)
     val aggregates = measures(sorted, partitions, keys, calls, frame)
-    append(sorted, calls, ranks, aggregates)
+    val shifted = values(sorted, partitions, keys, calls, frame)
+    append(sorted, calls, ranks, aggregates, shifted)
 
   private def combine(batches: Seq[ColumnBatch]): ColumnBatch =
     val indexed = batches.toIndexedSeq
@@ -275,9 +278,246 @@ object WideWindow:
       case WindowBound.Preceding(_) | WindowBound.Following(_) =>
         throw new IllegalArgumentException("RANGE of a literal offset is not supported")
 
+  private def values(
+      batch: ColumnBatch,
+      partitions: Vector[Int],
+      keys: Vector[SortKey],
+      calls: Vector[WindowCall],
+      frame: WindowFrame,
+  ): Vector[Option[Column]] =
+    calls.map(call => valueOf(batch, partitions, keys, call, frame))
+
+  private def valueOf(
+      batch: ColumnBatch,
+      partitions: Vector[Int],
+      keys: Vector[SortKey],
+      call: WindowCall,
+      frame: WindowFrame,
+  ): Option[Column] =
+    call.fn match
+      case WindowFn.Lag(column, offset, default) =>
+        Some(offsetColumn(batch, partitions, column, offset, lag = true, default))
+      case WindowFn.Lead(column, offset, default) =>
+        Some(offsetColumn(batch, partitions, column, offset, lag = false, default))
+      case WindowFn.FirstValue(column) =>
+        Some(frameColumn(batch, partitions, keys, frame, column, first = true))
+      case WindowFn.LastValue(column) =>
+        Some(frameColumn(batch, partitions, keys, frame, column, first = false))
+      case _ => None
+
+  private def offsetColumn(
+      batch: ColumnBatch,
+      partitions: Vector[Int],
+      column: Int,
+      offset: Int,
+      lag: Boolean,
+      default: Option[ColumnLiteral],
+  ): Column =
+    val source = batch.columns(column)
+    val length = batch.length
+    val picked = new Array[Int](length)
+    java.util.Arrays.fill(picked, -1)
+    var row = 0
+    while row < length do
+      val start = row
+      var end = row + 1
+      while end < length && compareOrdinals(batch, partitions, end, start) == 0 do end += 1
+      var at = start
+      while at < end do
+        val from = if lag then at.toLong - offset.toLong else at.toLong + offset.toLong
+        if from >= start && from < end then picked(at) = from.toInt
+        at += 1
+      row = end
+    copyPicked(source, picked, default)
+
+  private def frameColumn(
+      batch: ColumnBatch,
+      partitions: Vector[Int],
+      keys: Vector[SortKey],
+      frame: WindowFrame,
+      column: Int,
+      first: Boolean,
+  ): Column =
+    val source = batch.columns(column)
+    val length = batch.length
+    val picked = new Array[Int](length)
+    java.util.Arrays.fill(picked, -1)
+    var row = 0
+    while row < length do
+      val partStart = row
+      var partEnd = row + 1
+      while partEnd < length && compareOrdinals(batch, partitions, partEnd, partStart) == 0 do
+        partEnd += 1
+      if WindowFrame.isWholePartition(frame) then
+        val pick = if first then partStart else partEnd - 1
+        if partStart < partEnd then
+          var at = partStart
+          while at < partEnd do
+            picked(at) = pick
+            at += 1
+      else if frame.units match
+          case WindowUnits.Rows => true
+          case WindowUnits.Range => false
+      then
+        var at = partStart
+        while at < partEnd do
+          val (lo, hi) = rowRange(at, frame.start, frame.end, partStart, partEnd)
+          if lo < hi then picked(at) = if first then lo else hi - 1
+          at += 1
+      else
+        var group = partStart
+        while group < partEnd do
+          val groupStart = group
+          var groupEnd = group + 1
+          if keys.isEmpty then groupEnd = partEnd
+          else
+            while groupEnd < partEnd && compareKeys(batch, keys, groupEnd, groupStart) == 0 do
+              groupEnd += 1
+          val lo = rangeBound(frame.start, partStart, partEnd, groupStart, groupEnd, start = true)
+          val hi = rangeBound(frame.end, partStart, partEnd, groupStart, groupEnd, start = false)
+          if lo < hi then
+            val pick = if first then lo else hi - 1
+            var at = groupStart
+            while at < groupEnd do
+              picked(at) = pick
+              at += 1
+          group = groupEnd
+      row = partEnd
+    copyPicked(source, picked, None)
+
+  private def copyPicked(
+      source: Column,
+      picked: Array[Int],
+      default: Option[ColumnLiteral],
+  ): Column =
+    val length = picked.length
+    source match
+      case ints: Int32Column =>
+        val fallback = intDefault(default)
+        val values = Array.tabulate[Option[Int]](length) { row =>
+          val from = picked(row)
+          if from >= 0 then if ints.isValid(from) then Some(ints.values(from)) else None
+          else fallback
+        }
+        Int32Column.fromNullable(values.toSeq)
+      case longs: Int64Column =>
+        val fallback = longDefault(default)
+        val values = Array.tabulate[Option[Long]](length) { row =>
+          val from = picked(row)
+          if from >= 0 then if longs.isValid(from) then Some(longs.values(from)) else None
+          else fallback
+        }
+        Int64Column.fromNullable(values.toSeq)
+      case reals: Float64Column =>
+        val fallback = doubleDefault(default)
+        val values = Array.tabulate[Option[Double]](length) { row =>
+          val from = picked(row)
+          if from >= 0 then if reals.isValid(from) then Some(reals.values(from)) else None
+          else fallback
+        }
+        Float64Column.fromNullable(values.toSeq)
+      case floats: Float32Column =>
+        val fallback = floatDefault(default)
+        val values = Array.tabulate[Option[Float]](length) { row =>
+          val from = picked(row)
+          if from >= 0 then if floats.isValid(from) then Some(floats.values(from)) else None
+          else fallback
+        }
+        Float32Column.fromNullable(values.toSeq)
+      case bools: BoolColumn =>
+        val fallback = boolDefault(default)
+        val values = Array.tabulate[Option[Boolean]](length) { row =>
+          val from = picked(row)
+          if from >= 0 then
+            if bools.isValid(from) then Some(bools.values(from) == 1.toByte) else None
+          else fallback
+        }
+        BoolColumn.fromNullable(values.toSeq)
+      case texts: DictUtf8Column =>
+        val fallback = utf8Default(default)
+        val values = Array.tabulate[Option[String]](length) { row =>
+          val from = picked(row)
+          if from >= 0 then
+            if texts.isValid(from) then Some(texts.dictionary(texts.codes(from))) else None
+          else fallback
+        }
+        DictUtf8Column.fromNullable(values.toSeq)
+      case decimals: DecimalColumn =>
+        val fallback = decimalDefault(default, decimals.precision, decimals.scale)
+        val values = new Array[Long](length)
+        val present = new Array[Boolean](length)
+        var row = 0
+        while row < length do
+          val from = picked(row)
+          if from >= 0 then
+            if decimals.isValid(from) then
+              values(row) = decimals.values(from)
+              present(row) = true
+          else
+            fallback.foreach { value =>
+              values(row) = value
+              present(row) = true
+            }
+          row += 1
+        DecimalColumn.of(
+          decimals.precision,
+          decimals.scale,
+          values,
+          Validity.pack(length, row => present(row)),
+          length,
+        )
+      case null =>
+        throw new IllegalArgumentException("window value column is missing")
+
+  private def intDefault(default: Option[ColumnLiteral]): Option[Int] = default match
+    case Some(ColumnLiteral.Int32(value)) => Some(value)
+    case None => None
+    case Some(other) => throw new IllegalArgumentException(s"lag default $other is not an int")
+
+  private def longDefault(default: Option[ColumnLiteral]): Option[Long] = default match
+    case Some(ColumnLiteral.Int64(value)) => Some(value)
+    case None => None
+    case Some(other) => throw new IllegalArgumentException(s"lag default $other is not a long")
+
+  private def doubleDefault(default: Option[ColumnLiteral]): Option[Double] = default match
+    case Some(ColumnLiteral.Float64(value)) => Some(value)
+    case None => None
+    case Some(other) => throw new IllegalArgumentException(s"lag default $other is not a double")
+
+  private def floatDefault(default: Option[ColumnLiteral]): Option[Float] = default match
+    case None => None
+    case Some(other) =>
+      throw new IllegalArgumentException(s"lag default $other is not a float")
+
+  private def boolDefault(default: Option[ColumnLiteral]): Option[Boolean] = default match
+    case Some(ColumnLiteral.Bool(value)) => Some(value)
+    case None => None
+    case Some(other) => throw new IllegalArgumentException(s"lag default $other is not a bool")
+
+  private def utf8Default(default: Option[ColumnLiteral]): Option[String] = default match
+    case Some(ColumnLiteral.Utf8(value)) => Some(value)
+    case None => None
+    case Some(other) => throw new IllegalArgumentException(s"lag default $other is not a string")
+
+  private def decimalDefault(
+      default: Option[ColumnLiteral],
+      precision: Int,
+      scale: Int,
+  ): Option[Long] =
+    default match
+      case Some(ColumnLiteral.Decimal(litPrecision, litScale, value))
+          if litPrecision == precision && litScale == scale =>
+        Some(value)
+      case None => None
+      case Some(other) =>
+        throw new IllegalArgumentException(
+          s"lag default $other is not a decimal($precision, $scale)",
+        )
+
   private def writerOf(batch: ColumnBatch, call: WindowCall): Writer =
     call.fn match
-      case WindowFn.RowNumber | WindowFn.Rank | WindowFn.DenseRank =>
+      case WindowFn.RowNumber | WindowFn.Rank | WindowFn.DenseRank | WindowFn.Lag(_, _, _) |
+          WindowFn.Lead(_, _, _) | WindowFn.FirstValue(_) | WindowFn.LastValue(_) =>
         EmptyWriter
       case WindowFn.CountStar =>
         CountWriter(batch.length, None)
@@ -331,14 +571,17 @@ object WideWindow:
       calls: Vector[WindowCall],
       ranks: Vector[Array[Long]],
       aggregates: Vector[Option[Column]],
+      shifted: Vector[Option[Column]],
   ): ColumnBatch =
     var columns = batch.columns
     var schema = batch.schema
     var fn = 0
     while fn < calls.size do
-      val column = aggregates(fn).getOrElse(
-        Int64Column.of(ranks(fn), Validity.allValid(batch.length), batch.length),
-      )
+      val column = shifted(fn)
+        .orElse(aggregates(fn))
+        .getOrElse(
+          Int64Column.of(ranks(fn), Validity.allValid(batch.length), batch.length),
+        )
       columns = columns :+ column
       schema = schema :+ column.logicalType
       fn += 1
