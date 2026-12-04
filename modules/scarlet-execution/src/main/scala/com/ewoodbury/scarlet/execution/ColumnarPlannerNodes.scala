@@ -363,7 +363,7 @@ private[execution] trait ColumnarPlannerNodes:
       list.keys.headOption match
         case Some(key) => hashColumns(key)
         case None => narrow(Distribution.Unknown(1), layoutOf(PhysicalOp.Kind.Columns))
-    case _: PhysicalOp.WideSort | _: PhysicalOp.WideLimit =>
+    case _: PhysicalOp.WideSort | _: PhysicalOp.WideLimit | _: PhysicalOp.WideDistinct =>
       narrow(Distribution.Unknown(1), layoutOf(PhysicalOp.Kind.Columns))
     case _: PhysicalOp.JoinProbeSum =>
       hashed(PhysicalOp.Kind.IntLongSums)

@@ -46,6 +46,8 @@ private[execution] object ColumnUse:
       walk(left, leftOp, parent) union walk(right, rightOp, parent)
     case (Plan.DistinctOp(source), PhysicalOp.Dedupe(child)) =>
       walk(source, child, parent)
+    case (Plan.DistinctOp(source), PhysicalOp.WideDistinct(child)) =>
+      walk(source, child, parent)
     case (logical, PhysicalOp.Pipeline(child, length)) =>
       val (source, steps) = ColumnarPlanner.elementSteps(logical, length)
       // elementSteps collects a MapOp with no element-type check, so a pipeline over pairs keeps

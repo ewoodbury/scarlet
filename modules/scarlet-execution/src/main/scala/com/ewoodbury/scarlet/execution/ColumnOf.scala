@@ -19,3 +19,5 @@ object ColumnOf:
     case Rel.Limit(input, count, skip) => ColumnOp.Limit(fromRel(input), count, skip)
     case Rel.Union(_, _) =>
       throw new IllegalArgumentException("union is not a ColumnOp")
+    case Rel.Distinct(_) =>
+      throw new IllegalArgumentException("distinct is not a ColumnOp")

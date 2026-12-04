@@ -413,7 +413,7 @@ object WideOrder:
       if swapped then System.arraycopy(src, 0, order, 0, length)
       order
 
-  private def gather(batches: IndexedSeq[ColumnBatch], order: Array[Int]): ColumnBatch =
+  private[columnar] def gather(batches: IndexedSeq[ColumnBatch], order: Array[Int]): ColumnBatch =
     val starts = prefix(batches)
     val width = atBatch(batches, 0).columns.size
     val columns = Vector.tabulate(width)(ordinal => gatherColumn(batches, starts, ordinal, order))

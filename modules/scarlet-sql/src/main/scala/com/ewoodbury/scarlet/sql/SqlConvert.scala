@@ -47,10 +47,10 @@ import com.ewoodbury.scarlet.core.*
  * kind. IN is a filter of literals of one kind, or one subquery key. Inside OR, each IN literal is
  * its own equality. HAVING filters the group output. Order is one or two output columns, before
  * the project, then a limit and an offset. A selected date_trunc orders by that column. UNION ALL
- * of compatible row selects concatenates the arms and uses the first arm's names. UNION distinct,
- * INTERSECT, and EXCEPT name the node. Anything else names its node. Joins live in SqlFrom,
- * filters in SqlPred, groups in SqlGroup, a group alias in SqlGroupAlias, and the tail in
- * SqlFinish.
+ * of compatible row selects concatenates the arms and uses the first arm's names. UNION distinct
+ * of those arms keeps the first copy of each tuple. INTERSECT and EXCEPT name the node. Anything
+ * else names its node. Joins live in SqlFrom, filters in SqlPred, groups in SqlGroup, a group
+ * alias in SqlGroupAlias, and the tail in SqlFinish.
  */
 private object SqlConvert:
 

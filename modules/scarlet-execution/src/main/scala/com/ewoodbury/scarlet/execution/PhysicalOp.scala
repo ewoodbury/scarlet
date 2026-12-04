@@ -78,6 +78,12 @@ enum PhysicalOp:
   /** Concatenation of two same-kind inputs. Ordering is unknown; both sides are encoded. */
   case Union(left: PhysicalOp, right: PhysicalOp)
 
+  /**
+   * Whole-row distinct of a wide column tree. One row per distinct tuple, first-seen order. Nulls
+   * in a column compare equal.
+   */
+  case WideDistinct(child: PhysicalOp)
+
   /** Whole-row dedupe of an [[Exchange]] child. One row per distinct value, order unspecified. */
   case Dedupe(child: PhysicalOp)
   case Exchange(child: PhysicalOp)
@@ -590,6 +596,7 @@ enum PhysicalOp:
     case Project(child) => child.kind
     case Pipeline(child, _) => child.kind
     case Union(left, _) => left.kind
+    case WideDistinct(child) => child.kind
     case Dedupe(child) => child.kind
     case Exchange(child) => child.kind
     case Column(child, ordinal) =>
@@ -737,6 +744,7 @@ enum PhysicalOp:
     case Project(child) => s"Project(${child.shape})"
     case Pipeline(child, length) => s"Pipeline$length(${child.shape})"
     case Union(left, right) => s"Union(${left.shape}, ${right.shape})"
+    case WideDistinct(child) => s"WideDistinct(${child.shape})"
     case Dedupe(child) => s"Dedupe(${child.shape})"
     case Exchange(child) => s"Exchange(${child.shape})"
     case Column(child, columnOrdinal) =>

@@ -4,8 +4,8 @@ import com.ewoodbury.scarlet.columnar.{ColumnBatch, WideBatch, WideExpr, WideOrd
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Runs a scan, filter, project, compute, limit, group, join, sort, and union as stages of column
- * batches.
+ * Runs a scan, filter, project, compute, limit, group, join, sort, union, and distinct as stages
+ * of column batches.
  *
  * Narrow steps between limits run on each partition's batch. A limit is the next stage:
  * [[WideOrder.limit]] gathers the already-local batches in memory to one partition, matching
@@ -30,8 +30,8 @@ private[execution] object ColumnStage:
 
   /**
    * The stage path when [[ScarletConf.columnStage]] is on and this tree is narrow, a group, a
-   * join, a sort, or a union. Otherwise the [[WideRun]] test oracle, which remains the path when
-   * the flag is off.
+   * join, a sort, a union, or a distinct. Otherwise the [[WideRun]] test oracle, which remains the
+   * path when the flag is off.
    */
   def orWide(op: PhysicalOp, query: QueryContext): Seq[Partition[WideRow]] =
     val staged = if query.conf.columnStage then run(op, query) else None
@@ -91,6 +91,7 @@ private[execution] object ColumnStage:
         outer: Boolean,
     )
     case Union(left: Tree, right: Tree)
+    case Distinct(input: Tree)
 
   def run(op: PhysicalOp, query: QueryContext): Option[Seq[Partition[WideRow]]] =
     compiled(op).map { tree =>
@@ -138,6 +139,8 @@ private[execution] object ColumnStage:
       joinTree(left, right, leftKey, rightKey, broadcast = true, outer = true)
     case PhysicalOp.Union(left, right) =>
       compiled(left).flatMap(l => compiled(right).map(r => Tree.Union(l, r)))
+    case PhysicalOp.WideDistinct(child) =>
+      compiled(child).map(tree => Tree.Distinct(tree))
     // Not the default plan. Do not fall through a later catch-all change.
     case PhysicalOp.Columns(_) => None
     case _ => None
@@ -219,6 +222,11 @@ private[execution] object ColumnStage:
         val rightParts = eval(right, query)
         query.memory.withReservation(liveBytes(leftParts) + liveBytes(rightParts)) {
           leftParts ++ rightParts
+        }
+      case Tree.Distinct(input) =>
+        val parts = eval(input, query)
+        query.memory.withReservation(liveBytes(parts)) {
+          ColumnDistinct.run(parts, query)
         }
 
   private def liveBytes(parts: Seq[Partition[_]]): Long =
