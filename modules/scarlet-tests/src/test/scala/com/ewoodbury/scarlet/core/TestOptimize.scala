@@ -411,3 +411,31 @@ class TestOptimize extends AnyFlatSpec with Matchers:
       ),
     )
   }
+
+  "a project over a sorted union all" should "renumber the keys below the sort" in {
+    val sorted = Rel.Sort(Rel.Union(scan, right), Vector(SortKey(1, descending = true)))
+    val spec = Vector(1 -> "m")
+    Optimize.simplify(Rel.Project(sorted, spec)) shouldBe Rel.Sort(
+      Rel.Union(Rel.Project(scan, spec), Rel.Project(right, spec)),
+      Vector(SortKey(0, descending = true)),
+    )
+  }
+
+  it should "stay above the sort when it drops a sort key" in {
+    val sorted = Rel.Sort(Rel.Union(scan, right), Vector(SortKey(1, descending = false)))
+    val project = Rel.Project(sorted, Vector(0 -> "n"))
+    Optimize.simplify(project) shouldBe project
+  }
+
+  "a project over a sorted scan" should "stay above the sort" in {
+    val project =
+      Rel.Project(Rel.Sort(scan, Vector(SortKey(0, descending = false))), Vector(0 -> "n"))
+    Optimize.simplify(project) shouldBe project
+  }
+
+  "a project over a sorted distinct union" should "stay above the sort" in {
+    val sorted =
+      Rel.Sort(Rel.Distinct(Rel.Union(scan, right)), Vector(SortKey(0, descending = false)))
+    val project = Rel.Project(sorted, Vector(0 -> "n"))
+    Optimize.simplify(project) shouldBe project
+  }
