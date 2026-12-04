@@ -51,9 +51,10 @@ import com.ewoodbury.scarlet.core.*
  * DISTINCT ON names the node. UNION ALL of compatible row selects concatenates the arms and uses
  * the first arm's names. UNION distinct of those arms keeps the first copy of each tuple.
  * INTERSECT keeps first-seen left tuples that appear on the right. EXCEPT keeps first-seen left
- * tuples that do not. INTERSECT ALL and EXCEPT ALL name the node. Anything else names its node.
- * Joins live in SqlFrom, filters in SqlPred, groups in SqlGroup, a group alias in SqlGroupAlias,
- * and the tail in SqlFinish.
+ * tuples that do not. INTERSECT ALL and EXCEPT ALL name the node. A non-recursive WITH binds each
+ * named select and later items may use earlier ones. A recursive WITH names the node. Anything
+ * else names its node. Joins live in SqlFrom, filters in SqlPred, groups in SqlGroup, a group
+ * alias in SqlGroupAlias, and the tail in SqlFinish.
  */
 private object SqlConvert:
 
@@ -67,12 +68,13 @@ private object SqlConvert:
       plain: PlainSelect,
       tables: Map[String, DistCollection[WideRow]],
   ): SqlResult =
+    val bound = SqlWith.bind(plain, tables)
     val joins = plain.getJoins
     if plain.getFetch != null then unsupported(plain.getFetch)
     if plain.getTop != null then unsupported(plain.getTop)
     val from = plain.getFromItem
     if from == null then unsupported(plain)
-    val read = SqlFrom.read(from, joins, tables, plain.getWhere)
+    val read = SqlFrom.read(from, joins, bound, plain.getWhere)
     val filtered =
       if read.where == null then read.frame else SqlPred.predicate(read.where, read.frame)
     val grouped = plain.getGroupBy
