@@ -7,6 +7,7 @@ import net.sf.jsqlparser.expression.operators.arithmetic.{
   Multiplication,
   Subtraction,
 }
+import net.sf.jsqlparser.expression.operators.relational.IsNullExpression
 import net.sf.jsqlparser.schema.Column
 
 import com.ewoodbury.scarlet.core.*
@@ -15,10 +16,10 @@ import com.ewoodbury.scarlet.core.*
  * One expression lowered to an ordinal.
  *
  * A column stays put. A literal, arithmetic, minute, year, length, substring, the host replace, a
- * searched case, or a numeric `CAST` appends a compute. A date literal and a month or day interval
- * fold to one literal. A fractional token is a scaled decimal. An exponent is refused. An integer
- * literal stays an integer. An integer compared with a scaled decimal gains that scale. The new
- * ordinal is the one just appended.
+ * searched case, a numeric `CAST`, or `IS NULL` appends a compute. A date literal and a month or
+ * day interval fold to one literal. A fractional token is a scaled decimal. An exponent is
+ * refused. An integer literal stays an integer. An integer compared with a scaled decimal gains
+ * that scale. The new ordinal is the one just appended.
  */
 private object SqlExpr:
 
@@ -44,6 +45,7 @@ private object SqlExpr:
         else if SqlSubstring.mentioned(function) then SqlSubstring.bind(function, frame)
         else lengthOf(function, frame)
       case searched: CaseExpression => SqlCase.bind(searched, frame)
+      case isNull: IsNullExpression => SqlPred.isNullOf(isNull, frame)
       case other => SqlConvert.unsupported(other)
 
   private[sql] def extractOf(

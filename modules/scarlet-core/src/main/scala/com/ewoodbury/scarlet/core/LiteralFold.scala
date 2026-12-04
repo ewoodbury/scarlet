@@ -64,6 +64,8 @@ private[core] object LiteralFold:
         cols.lift(input).flatten.flatMap(scalar).collect { case ColumnLiteral.Utf8(value) =>
           ColumnLiteral.Int32(TextRule.length(value))
         }
+      case ColumnExpr.IsNull(input) =>
+        cols.lift(input).flatten.flatMap(scalar).map(_ => ColumnLiteral.Bool(false))
       case _ => None
 
   private def arithmetic(
