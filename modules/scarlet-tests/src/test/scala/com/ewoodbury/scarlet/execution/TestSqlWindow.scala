@@ -176,14 +176,61 @@ class TestSqlWindow extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     thrown.getMessage should include("AnalyticExpression")
   }
 
-  "a named window" should "name the node" in {
+  "a named window" should "use the named partition, order, and frame" in {
+    val sql =
+      """select k, q,
+        |  row_number() over w as rn,
+        |  sum(q) over w as total
+        |from sales
+        |window w as (partition by k order by q)
+        |order by k, q""".stripMargin
+    val expected = List(
+      Vector(Cell.Int32(1), Cell.Int32(1), Cell.Int64(1), Cell.Int64(1)),
+      Vector(Cell.Int32(1), Cell.Int32(10), Cell.Int64(2), Cell.Int64(11)),
+      Vector(Cell.Int32(2), Cell.Int32(4), Cell.Int64(1), Cell.Int64(4)),
+      Vector(Cell.Int32(2), Cell.Int32(5), Cell.Int64(2), Cell.Int64(9)),
+      Vector(Cell.Int32(3), Cell.Int32(7), Cell.Int64(1), Cell.Int64(7)),
+    )
+    val (columnar, shape) = rows(sql, sales, optimize = true)
+    val (plain, _) = rows(sql, sales, optimize = false)
+    val (rowPath, _) = rows(sql, sales, optimize = true, columnar = false)
+    columnar shouldBe expected
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, sales, Set.empty)) shouldBe true
+    shape should include("WideWindow")
+  }
+
+  "a named window with a ROWS frame" should "honor the named bounds" in {
+    val sql =
+      """select k, q, sum(q) over w as total
+        |from sales
+        |window w as (order by k, q rows between 1 preceding and current row)
+        |order by k, q""".stripMargin
+    val (columnar, shape) = rows(sql, sales, optimize = true)
+    val (plain, _) = rows(sql, sales, optimize = false)
+    val (rowPath, _) = rows(sql, sales, optimize = true, columnar = false)
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, sales, Set.empty)) shouldBe true
+    shape should include("WideWindow")
+  }
+
+  "an unknown named window" should "name the node" in {
+    val thrown = the[IllegalArgumentException] thrownBy {
+      val _ = Sql.run("select k, row_number() over w as rn from sales", sales)
+    }
+    thrown.getMessage should include("AnalyticExpression")
+  }
+
+  "a named window with extra clauses" should "name the node" in {
     val thrown = the[IllegalArgumentException] thrownBy {
       val _ = Sql.run(
-        "select k, row_number() over w as rn from sales window w as (order by k)",
+        "select k, row_number() over (w order by q) as rn from sales window w as (partition by k)",
         sales,
       )
     }
-    thrown.getMessage should include("AnalyticExpression")
+    thrown.getMessage should include("Encountered unexpected token")
   }
 
   "rank without order" should "name the node" in {

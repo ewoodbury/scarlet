@@ -17,10 +17,11 @@ import com.ewoodbury.scarlet.core.*
  * included. An explicit ROWS frame may name unbounded, current row, or a literal N preceding or
  * following. `lag` and `lead` take an optional literal offset, default 1, and an optional literal
  * default. `first_value` and `last_value` honor the frame. `IGNORE NULLS` on lag, lead,
- * first_value, and last_value skips null source rows; the default is RESPECT NULLS. A RANGE frame
- * of a literal offset, a frame on a ranking function or on lag or lead, a non-literal offset, a
- * named window, `DISTINCT`, `FILTER`, `IGNORE NULLS` on another function, or any other function
- * names the node.
+ * first_value, and last_value skips null source rows; the default is RESPECT NULLS. A named window
+ * expands `OVER w` from `WINDOW w AS (...)`. A RANGE frame of a literal offset, a frame on a
+ * ranking function or on lag or lead, a non-literal offset, a window that refers to another named
+ * window or adds clauses to a name, `DISTINCT`, `FILTER`, `IGNORE NULLS` on another function, or
+ * any other function names the node.
  */
 private[sql] object SqlWindow:
 
@@ -32,6 +33,20 @@ private[sql] object SqlWindow:
       case analytic: AnalyticExpression => bind(analytic, frame)
       case _ => SqlExpr.side(expr, frame)
 
+  def windowsOf(
+      plain: net.sf.jsqlparser.statement.select.PlainSelect,
+  ): Map[String, WindowDefinition] =
+    val list = plain.getWindowDefinitions
+    if list == null || list.isEmpty then Map.empty
+    else
+      list.asScala.foldLeft(Map.empty[String, WindowDefinition]) { (acc, definition) =>
+        val raw = definition.getWindowName
+        if raw == null || raw.isEmpty then SqlConvert.unsupported(definition)
+        val name = raw.toLowerCase
+        if acc.contains(name) then SqlConvert.unsupported(definition)
+        acc + (name -> definition)
+      }
+
   def bind(
       analytic: AnalyticExpression,
       frame: SqlConvert.Frame,
@@ -40,11 +55,12 @@ private[sql] object SqlWindow:
     val (withArg, raw) = functionOf(analytic, frame)
     val fn = withIgnoreNulls(analytic, raw)
     refuseOffsetDefault(analytic, fn)
-    val (partitioned, partitions) = partitionOrdinals(analytic, withArg)
-    val (ordered, keys) = orderKeys(analytic, partitioned)
+    val named = namedWindow(analytic, withArg)
+    val (partitioned, partitions) = partitionOrdinals(analytic, withArg, named)
+    val (ordered, keys) = orderKeys(analytic, partitioned, named)
     if (fn == WindowFn.Rank || fn == WindowFn.DenseRank) && keys.isEmpty then
       SqlConvert.unsupported(analytic)
-    val windowFrame = frameOf(analytic, keys, fn)
+    val windowFrame = frameOf(analytic, keys, fn, named)
     val call = WindowCall(fn, s"${fn.defaultName}_${ordered.next}")
     val rows = ordered.rows.windowColumns(partitions, keys, Vector(call), windowFrame)
     val next = ordered.copy(rows = rows, next = ordered.next + 1)
@@ -116,18 +132,34 @@ private[sql] object SqlWindow:
 
   private def refuseExtras(analytic: AnalyticExpression): Unit =
     if analytic.getType != AnalyticType.OVER then SqlConvert.unsupported(analytic)
-    if analytic.getWindowName != null then SqlConvert.unsupported(analytic)
     if analytic.isDistinct || analytic.isUnique then SqlConvert.unsupported(analytic)
     if analytic.getFilterExpression != null then SqlConvert.unsupported(analytic)
     if analytic.getKeep != null then SqlConvert.unsupported(analytic)
     if analytic.getHavingClause != null then SqlConvert.unsupported(analytic)
     if analytic.getLimit != null then SqlConvert.unsupported(analytic)
 
+  private def namedWindow(
+      analytic: AnalyticExpression,
+      frame: SqlConvert.Frame,
+  ): Option[WindowDefinition] =
+    val raw = analytic.getWindowName
+    if raw == null then None
+    else
+      if inlineWindow(analytic) then SqlConvert.unsupported(analytic)
+      frame.windows.get(raw.toLowerCase) match
+        case Some(definition) => Some(definition)
+        case None => SqlConvert.unsupported(analytic)
+
+  private def inlineWindow(analytic: AnalyticExpression): Boolean =
+    analytic.getPartitionExpressionList != null || analytic.getOrderByElements != null ||
+      analytic.getWindowElement != null
+
   private def partitionOrdinals(
       analytic: AnalyticExpression,
       frame: SqlConvert.Frame,
+      named: Option[WindowDefinition],
   ): (SqlConvert.Frame, Vector[Int]) =
-    val list = partitionsOf(analytic)
+    val list = partitionsOf(analytic, named)
     if list == null then (frame, Vector.empty)
     else
       list.getExpressions.asScala.toVector.foldLeft((frame, Vector.empty[Int])) {
@@ -139,8 +171,9 @@ private[sql] object SqlWindow:
   private def orderKeys(
       analytic: AnalyticExpression,
       frame: SqlConvert.Frame,
+      named: Option[WindowDefinition],
   ): (SqlConvert.Frame, Vector[SortKey]) =
-    val elements = ordersOf(analytic)
+    val elements = ordersOf(analytic, named)
     if elements == null then (frame, Vector.empty)
     else
       elements.asScala.toVector.foldLeft((frame, Vector.empty[SortKey])) {
@@ -153,19 +186,25 @@ private[sql] object SqlWindow:
           (next, keys :+ SortKey(ordinal, descending = !element.isAsc))
       }
 
-  private def partitionsOf(analytic: AnalyticExpression): ExpressionList[?] =
+  private def partitionsOf(
+      analytic: AnalyticExpression,
+      named: Option[WindowDefinition],
+  ): ExpressionList[?] =
     val direct = analytic.getPartitionExpressionList
     if direct != null then direct
     else
-      val definition = analytic.getWindowDefinition
+      val definition = named.orElse(Option(analytic.getWindowDefinition)).orNull
       if definition == null then null
       else definition.getPartitionExpressionList
 
-  private def ordersOf(analytic: AnalyticExpression): java.util.List[OrderByElement] =
+  private def ordersOf(
+      analytic: AnalyticExpression,
+      named: Option[WindowDefinition],
+  ): java.util.List[OrderByElement] =
     val direct = analytic.getOrderByElements
     if direct != null then direct
     else
-      val definition = analytic.getWindowDefinition
+      val definition = named.orElse(Option(analytic.getWindowDefinition)).orNull
       if definition == null then null
       else definition.getOrderByElements
 
@@ -173,8 +212,10 @@ private[sql] object SqlWindow:
       analytic: AnalyticExpression,
       keys: Vector[SortKey],
       fn: WindowFn,
+      named: Option[WindowDefinition],
   ): WindowFrame =
-    val element = analytic.getWindowElement
+    val element =
+      named.map(_.getWindowElement).getOrElse(analytic.getWindowElement)
     if element == null then WindowFrame.default(keys)
     else
       fn match
