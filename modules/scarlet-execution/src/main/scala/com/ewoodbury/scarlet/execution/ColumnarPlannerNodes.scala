@@ -40,13 +40,13 @@ private[execution] trait ColumnarPlannerNodes:
       UnionLowering.lower(left, right, lowerChild).filterNot(MapIntKey.inTree)
     case Plan.DistinctOp(source) =>
       lowerChild(source).flatMap(DistinctLowering.apply)
-    case Plan.IntersectOp(left, right) =>
+    case Plan.IntersectOp(left, right, all) =>
       (lowerChild(left), lowerChild(right)) match
-        case (Some(leftOp), Some(rightOp)) => SetOpLowering.intersect(leftOp, rightOp)
+        case (Some(leftOp), Some(rightOp)) => SetOpLowering.intersect(leftOp, rightOp, all)
         case _ => None
-    case Plan.ExceptOp(left, right) =>
+    case Plan.ExceptOp(left, right, all) =>
       (lowerChild(left), lowerChild(right)) match
-        case (Some(leftOp), Some(rightOp)) => SetOpLowering.except(leftOp, rightOp)
+        case (Some(leftOp), Some(rightOp)) => SetOpLowering.except(leftOp, rightOp, all)
         case _ => None
     case Plan.WindowOp(source, partitions, keys, calls, frame) =>
       lowerChild(source).flatMap(child => WindowLowering(child, partitions, keys, calls, frame))

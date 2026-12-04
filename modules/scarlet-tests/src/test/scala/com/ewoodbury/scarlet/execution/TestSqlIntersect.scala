@@ -10,7 +10,8 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
  * SQL INTERSECT and EXCEPT of compatible selects lower onto ColumnStage. Results match optimize
- * off, the row path, and a small DuckDB oracle. INTERSECT ALL and EXCEPT ALL still name the node.
+ * off, the row path, and a small DuckDB oracle. INTERSECT ALL and EXCEPT ALL keep or subtract
+ * copies by multiplicity, in left order.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.IsInstanceOf"))
 class TestSqlIntersect extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
@@ -131,18 +132,63 @@ class TestSqlIntersect extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     shape should include("WideIntersect")
   }
 
-  "intersect all" should "name the node" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run("select id from left_ids intersect all select id from both_ids", tables)
-    }
-    thrown.getMessage should include("SetOperationList")
+  "intersect all" should "keep one copy per matching pair" in {
+    val sql = "select id from dups intersect all select id from both_dups order by id"
+    val expected = List(
+      Vector(Cell.Int32(1)),
+      Vector(Cell.Int32(1)),
+      Vector(Cell.Int32(2)),
+    )
+    val (columnar, shape) = rows(sql, tables, optimize = true)
+    val (plain, _) = rows(sql, tables, optimize = false)
+    val (rowPath, _) = rows(sql, tables, optimize = true, columnar = false)
+    columnar shouldBe expected
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, tables, Set.empty)) shouldBe true
+    shape should include("WideIntersect")
   }
 
-  "except all" should "name the node" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run("select id from left_ids except all select id from both_ids", tables)
-    }
-    thrown.getMessage should include("SetOperationList")
+  "except all" should "subtract multiplicities and keep leftover left copies" in {
+    val sql = "select id from dups except all select id from both_ids order by id"
+    val expected = List(
+      Vector(Cell.Int32(1)),
+      Vector(Cell.Int32(2)),
+      Vector(Cell.Int32(3)),
+    )
+    val (columnar, shape) = rows(sql, tables, optimize = true)
+    val (plain, _) = rows(sql, tables, optimize = false)
+    val (rowPath, _) = rows(sql, tables, optimize = true, columnar = false)
+    columnar shouldBe expected
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, tables, Set.empty)) shouldBe true
+    shape should include("WideExcept")
+  }
+
+  "an intersect all of nulls" should "keep one null per matching pair" in {
+    val sql =
+      "select id from nullable_left intersect all select id from nullable_right order by id"
+    val (columnar, shape) = rows(sql, nullable, optimize = true)
+    val (plain, _) = rows(sql, nullable, optimize = false)
+    val (rowPath, _) = rows(sql, nullable, optimize = true, columnar = false)
+    columnar shouldBe List(Vector(Cell.Int32(1)), Vector(Cell.Null))
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, nullable, Set.empty)) shouldBe true
+    shape should include("WideIntersect")
+  }
+
+  "an except all of nulls" should "leave a leftover null" in {
+    val sql = "select id from nullable_left except all select id from nullable_right order by id"
+    val (columnar, shape) = rows(sql, nullable, optimize = true)
+    val (plain, _) = rows(sql, nullable, optimize = false)
+    val (rowPath, _) = rows(sql, nullable, optimize = true, columnar = false)
+    columnar shouldBe List(Vector(Cell.Int32(3)), Vector(Cell.Null))
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, nullable, Set.empty)) shouldBe true
+    shape should include("WideExcept")
   }
 
   private def rows(
@@ -194,6 +240,10 @@ class TestSqlIntersect extends AnyFlatSpec with Matchers with BeforeAndAfterEach
       ),
       "dups" -> DistCollection.ofColumns(
         Vector(WideInput.ints("id", Array(1, 1, 2, 3, 2))),
+        1,
+      ),
+      "both_dups" -> DistCollection.ofColumns(
+        Vector(WideInput.ints("id", Array(1, 1, 2))),
         1,
       ),
       "empty_ids" -> DistCollection.ofColumns(

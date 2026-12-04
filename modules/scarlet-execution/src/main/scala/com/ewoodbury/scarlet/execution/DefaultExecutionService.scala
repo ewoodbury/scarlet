@@ -102,15 +102,15 @@ class DefaultExecutionService extends ExecutionService {
     case _: Plan.RelOp =>
       throw new IllegalArgumentException("Rel is not executed")
 
-    case Plan.IntersectOp(left, right) =>
+    case Plan.IntersectOp(left, right, all) =>
       ColumnarPlanner
         .tryRun(plan, query)
-        .getOrElse(rowSet(left, right, query, present = true))
+        .getOrElse(rowSet(left, right, query, present = true, all))
 
-    case Plan.ExceptOp(left, right) =>
+    case Plan.ExceptOp(left, right, all) =>
       ColumnarPlanner
         .tryRun(plan, query)
-        .getOrElse(rowSet(left, right, query, present = false))
+        .getOrElse(rowSet(left, right, query, present = false, all))
 
     case Plan.WindowOp(source, partitions, keys, calls, frame) =>
       ColumnarPlanner
@@ -244,19 +244,41 @@ class DefaultExecutionService extends ExecutionService {
       right: Plan[A],
       query: QueryContext,
       present: Boolean,
+      all: Boolean,
   ): Seq[Partition[A]] =
-    val rightSeen = scala.collection.mutable.HashSet.empty[A]
-    executePartitions(right, query).foreach { partition =>
-      partition.data.foreach(row => rightSeen.add(row))
-    }
-    val first = scala.collection.mutable.LinkedHashSet.empty[A]
-    executePartitions(left, query).foreach { partition =>
-      partition.data.foreach { row =>
-        if rightSeen.contains(row) == present then first.add(row)
-        ()
+    if all then
+      val remaining = scala.collection.mutable.HashMap.empty[A, Int]
+      executePartitions(right, query).foreach { partition =>
+        partition.data.foreach { row =>
+          remaining.update(row, remaining.getOrElse(row, 0) + 1)
+        }
       }
-    }
-    Seq(Partition(first.toSeq))
+      val kept = scala.collection.mutable.ArrayBuffer.empty[A]
+      executePartitions(left, query).foreach { partition =>
+        partition.data.foreach { row =>
+          val count = remaining.getOrElse(row, 0)
+          if present then
+            if count > 0 then
+              kept += row
+              remaining.update(row, count - 1)
+          else if count > 0 then remaining.update(row, count - 1)
+          else kept += row
+        }
+      }
+      Seq(Partition(kept.toSeq))
+    else
+      val rightSeen = scala.collection.mutable.HashSet.empty[A]
+      executePartitions(right, query).foreach { partition =>
+        partition.data.foreach(row => rightSeen.add(row))
+      }
+      val first = scala.collection.mutable.LinkedHashSet.empty[A]
+      executePartitions(left, query).foreach { partition =>
+        partition.data.foreach { row =>
+          if rightSeen.contains(row) == present then first.add(row)
+          ()
+        }
+      }
+      Seq(Partition(first.toSeq))
 
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Any"))
   private def rowWindow[A](

@@ -20,8 +20,8 @@ object PlanOf:
     case Plan.WideLeftJoinOp(left, right, _, _, _) => sources(left) ++ sources(right)
     case Plan.UnionOp(left, right) => sources(left) ++ sources(right)
     case Plan.DistinctOp(source) => sources(source)
-    case Plan.IntersectOp(left, right) => sources(left) ++ sources(right)
-    case Plan.ExceptOp(left, right) => sources(left) ++ sources(right)
+    case Plan.IntersectOp(left, right, _) => sources(left) ++ sources(right)
+    case Plan.ExceptOp(left, right, _) => sources(left) ++ sources(right)
     case Plan.WindowOp(source, _, _, _, _) => sources(source)
     case Plan.RelOp(_) => Vector.empty[Plan[WideRow]]
     case _ => throw new IllegalArgumentException("plan has no rel source")
@@ -79,14 +79,14 @@ object PlanOf:
     case Rel.Distinct(input) =>
       val (child, after) = build(input, sources)
       (Plan.DistinctOp(child), after)
-    case Rel.Intersect(left, right) =>
+    case Rel.Intersect(left, right, all) =>
       val (leftPlan, afterLeft) = build(left, sources)
       val (rightPlan, afterRight) = build(right, afterLeft)
-      (Plan.IntersectOp(leftPlan, rightPlan), afterRight)
-    case Rel.Except(left, right) =>
+      (Plan.IntersectOp(leftPlan, rightPlan, all), afterRight)
+    case Rel.Except(left, right, all) =>
       val (leftPlan, afterLeft) = build(left, sources)
       val (rightPlan, afterRight) = build(right, afterLeft)
-      (Plan.ExceptOp(leftPlan, rightPlan), afterRight)
+      (Plan.ExceptOp(leftPlan, rightPlan, all), afterRight)
     case Rel.Window(input, partitions, keys, calls, frame) =>
       val (child, after) = build(input, sources)
       (Plan.WindowOp(child, partitions, keys, calls, frame), after)

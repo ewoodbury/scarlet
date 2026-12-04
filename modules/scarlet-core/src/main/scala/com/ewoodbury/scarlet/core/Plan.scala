@@ -136,14 +136,16 @@ object Plan {
   case class UnionOp[A](left: Plan[A], right: Plan[A]) extends Plan[A]
 
   /**
-   * First-seen left rows that also appear on the right. Nulls in a column compare equal.
+   * Left rows that also appear on the right. Distinct keeps the first left copy. `all` keeps one
+   * copy per matching pair. Nulls in a column compare equal.
    */
-  case class IntersectOp[A](left: Plan[A], right: Plan[A]) extends Plan[A]
+  case class IntersectOp[A](left: Plan[A], right: Plan[A], all: Boolean = false) extends Plan[A]
 
   /**
-   * First-seen left rows that do not appear on the right. Nulls in a column compare equal.
+   * Left rows that do not appear on the right. Distinct keeps the first left copy. `all` subtracts
+   * multiplicities. Nulls in a column compare equal.
    */
-  case class ExceptOp[A](left: Plan[A], right: Plan[A]) extends Plan[A]
+  case class ExceptOp[A](left: Plan[A], right: Plan[A], all: Boolean = false) extends Plan[A]
 
   /**
    * Ranking or aggregate window over the source rows. Partition keys, then order keys, then the

@@ -87,8 +87,8 @@ private[execution] object ColumnStage:
     )
     case Union(left: Tree, right: Tree)
     case Distinct(input: Tree)
-    case Intersect(left: Tree, right: Tree)
-    case Except(left: Tree, right: Tree)
+    case Intersect(left: Tree, right: Tree, all: Boolean)
+    case Except(left: Tree, right: Tree, all: Boolean)
     case Window(
         input: Tree,
         partitions: Vector[Int],
@@ -143,10 +143,10 @@ private[execution] object ColumnStage:
       compiled(left).flatMap(l => compiled(right).map(r => Tree.Union(l, r)))
     case PhysicalOp.WideDistinct(child) =>
       compiled(child).map(tree => Tree.Distinct(tree))
-    case PhysicalOp.WideIntersect(left, right) =>
-      compiled(left).flatMap(l => compiled(right).map(r => Tree.Intersect(l, r)))
-    case PhysicalOp.WideExcept(left, right) =>
-      compiled(left).flatMap(l => compiled(right).map(r => Tree.Except(l, r)))
+    case PhysicalOp.WideIntersect(left, right, all) =>
+      compiled(left).flatMap(l => compiled(right).map(r => Tree.Intersect(l, r, all)))
+    case PhysicalOp.WideExcept(left, right, all) =>
+      compiled(left).flatMap(l => compiled(right).map(r => Tree.Except(l, r, all)))
     case PhysicalOp.WideWindow(child, partitions, keys, calls, frame) =>
       compiled(child).map(tree => Tree.Window(tree, partitions, keys, calls, frame))
     // Not the default plan. Do not fall through a later catch-all change.
@@ -236,17 +236,17 @@ private[execution] object ColumnStage:
         query.memory.withReservation(liveBytes(parts)) {
           ColumnDistinct.run(parts, query)
         }
-      case Tree.Intersect(left, right) =>
+      case Tree.Intersect(left, right, all) =>
         val leftParts = eval(left, query)
         val rightParts = eval(right, query)
         query.memory.withReservation(liveBytes(leftParts) + liveBytes(rightParts)) {
-          ColumnSetOp.intersect(leftParts, rightParts, query)
+          ColumnSetOp.intersect(leftParts, rightParts, query, all)
         }
-      case Tree.Except(left, right) =>
+      case Tree.Except(left, right, all) =>
         val leftParts = eval(left, query)
         val rightParts = eval(right, query)
         query.memory.withReservation(liveBytes(leftParts) + liveBytes(rightParts)) {
-          ColumnSetOp.except(leftParts, rightParts, query)
+          ColumnSetOp.except(leftParts, rightParts, query, all)
         }
       case Tree.Window(input, partitions, keys, calls, frame) =>
         val parts = eval(input, query)

@@ -8,16 +8,21 @@ package com.ewoodbury.scarlet.execution
  */
 private[execution] object SetOpLowering:
 
-  def intersect(left: PhysicalOp, right: PhysicalOp): Option[PhysicalOp] =
-    lower(left, right, intersect = true)
+  def intersect(left: PhysicalOp, right: PhysicalOp, all: Boolean): Option[PhysicalOp] =
+    lower(left, right, intersect = true, all)
 
-  def except(left: PhysicalOp, right: PhysicalOp): Option[PhysicalOp] =
-    lower(left, right, intersect = false)
+  def except(left: PhysicalOp, right: PhysicalOp, all: Boolean): Option[PhysicalOp] =
+    lower(left, right, intersect = false, all)
 
-  private def lower(left: PhysicalOp, right: PhysicalOp, intersect: Boolean): Option[PhysicalOp] =
+  private def lower(
+      left: PhysicalOp,
+      right: PhysicalOp,
+      intersect: Boolean,
+      all: Boolean,
+  ): Option[PhysicalOp] =
     if wideColumns(left) && wideColumns(right) then
-      if intersect then Some(PhysicalOp.WideIntersect(left, right))
-      else Some(PhysicalOp.WideExcept(left, right))
+      if intersect then Some(PhysicalOp.WideIntersect(left, right, all))
+      else Some(PhysicalOp.WideExcept(left, right, all))
     else
       val name = if intersect then "IntersectOp" else "ExceptOp"
       LoweringTrace.note(name, left.kind, right.kind, "SetOpLowering")

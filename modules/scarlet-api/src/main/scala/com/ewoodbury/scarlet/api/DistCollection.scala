@@ -365,18 +365,20 @@ final case class DistCollection[A](plan: Plan[A]):
     DistCollection(Plan.UnionOp(this.plan, other.plan))
 
   /**
-   * Transformation: Returns a new DistCollection with the first copy of each element that also
-   * appears in `other`. A null cell compares equal. Does not trigger computation.
+   * Transformation: Returns a new DistCollection with left rows that also appear in `other`.
+   * Distinct keeps the first copy. `all` keeps one copy per matching pair. A null cell compares
+   * equal. Does not trigger computation.
    */
-  def intersect(other: DistCollection[A]): DistCollection[A] =
-    DistCollection(Plan.IntersectOp(this.plan, other.plan))
+  def intersect(other: DistCollection[A], all: Boolean = false): DistCollection[A] =
+    DistCollection(Plan.IntersectOp(this.plan, other.plan, all))
 
   /**
-   * Transformation: Returns a new DistCollection with the first copy of each element that does not
-   * appear in `other`. A null cell compares equal. Does not trigger computation.
+   * Transformation: Returns a new DistCollection with left rows that do not appear in `other`.
+   * Distinct keeps the first copy. `all` subtracts multiplicities. A null cell compares equal.
+   * Does not trigger computation.
    */
-  def except(other: DistCollection[A]): DistCollection[A] =
-    DistCollection(Plan.ExceptOp(this.plan, other.plan))
+  def except(other: DistCollection[A], all: Boolean = false): DistCollection[A] =
+    DistCollection(Plan.ExceptOp(this.plan, other.plan, all))
 
   /** Appends one window column per call. Partition keys, then order keys, then the frame. */
   def windowColumns(

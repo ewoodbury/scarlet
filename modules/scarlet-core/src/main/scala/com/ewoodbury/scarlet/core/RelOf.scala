@@ -32,13 +32,13 @@ object RelOf:
         case _ => None
     case Plan.DistinctOp(source) =>
       fromWide(source).map(input => Rel.Distinct(input))
-    case Plan.IntersectOp(left, right) =>
+    case Plan.IntersectOp(left, right, all) =>
       (fromWide(left), fromWide(right)) match
-        case (Some(leftRel), Some(rightRel)) => Some(Rel.Intersect(leftRel, rightRel))
+        case (Some(leftRel), Some(rightRel)) => Some(Rel.Intersect(leftRel, rightRel, all))
         case _ => None
-    case Plan.ExceptOp(left, right) =>
+    case Plan.ExceptOp(left, right, all) =>
       (fromWide(left), fromWide(right)) match
-        case (Some(leftRel), Some(rightRel)) => Some(Rel.Except(leftRel, rightRel))
+        case (Some(leftRel), Some(rightRel)) => Some(Rel.Except(leftRel, rightRel, all))
         case _ => None
     case Plan.WindowOp(source, partitions, keys, calls, frame) =>
       fromWide(source).map(input => Rel.Window(input, partitions, keys, calls, frame))

@@ -9,13 +9,15 @@ import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
 
 /**
- * `UNION ALL`, `UNION` distinct, `INTERSECT`, and `EXCEPT` of two or more compatible selects.
+ * `UNION ALL`, `UNION` distinct, `INTERSECT`, `INTERSECT ALL`, `EXCEPT`, and `EXCEPT ALL` of two
+ * or more compatible selects.
  *
  * Each arm is a [[PlainSelect]] that yields rows. Column kinds must match by ordinal. Names come
  * from the first arm. `UNION` distinct keeps the first copy of each tuple; nulls compare equal.
  * `INTERSECT` keeps first-seen left tuples that appear on the right. `EXCEPT` keeps first-seen
- * left tuples that do not. `INTERSECT ALL` and `EXCEPT ALL` name the node. A non-recursive `WITH`
- * binds named selects first. A scalar arm is refused.
+ * left tuples that do not. `INTERSECT ALL` and `EXCEPT ALL` keep or subtract copies by
+ * multiplicity, in left order. A non-recursive `WITH` binds named selects first. A scalar arm is
+ * refused.
  */
 private[sql] object SqlUnion:
 
@@ -44,8 +46,8 @@ private[sql] object SqlUnion:
   private def setOp(op: net.sf.jsqlparser.statement.select.SetOperation): Boolean =
     op match
       case _: SqlUnionOp => true
-      case intersect: IntersectOp => !intersect.isAll
-      case except: ExceptOp => !except.isAll
+      case _: IntersectOp => true
+      case _: ExceptOp => true
       case _ => false
 
   private def combine(
@@ -58,8 +60,8 @@ private[sql] object SqlUnion:
     op match
       case union: SqlUnionOp if union.isAll && !union.isDistinct => left.union(aligned)
       case _: SqlUnionOp => left.union(aligned).distinct()
-      case _: IntersectOp => left.intersect(aligned)
-      case _: ExceptOp => left.except(aligned)
+      case intersect: IntersectOp => left.intersect(aligned, all = intersect.isAll)
+      case except: ExceptOp => left.except(aligned, all = except.isAll)
       case _ => SqlConvert.unsupported(node)
 
   private def arm(

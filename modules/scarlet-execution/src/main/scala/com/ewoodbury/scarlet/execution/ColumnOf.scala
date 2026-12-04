@@ -21,9 +21,9 @@ object ColumnOf:
       throw new IllegalArgumentException("union is not a ColumnOp")
     case Rel.Distinct(_) =>
       throw new IllegalArgumentException("distinct is not a ColumnOp")
-    case Rel.Intersect(_, _) =>
+    case Rel.Intersect(_, _, _) =>
       throw new IllegalArgumentException("intersect is not a ColumnOp")
-    case Rel.Except(_, _) =>
+    case Rel.Except(_, _, _) =>
       throw new IllegalArgumentException("except is not a ColumnOp")
     case Rel.Window(_, _, _, _, _) =>
       throw new IllegalArgumentException("window is not a ColumnOp")
