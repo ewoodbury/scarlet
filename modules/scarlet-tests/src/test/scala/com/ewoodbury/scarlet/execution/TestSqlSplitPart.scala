@@ -6,7 +6,6 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
  * SQL SPLIT_PART on both paths. Results match optimize off, the row path, and a small DuckDB
@@ -16,7 +15,11 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
  * index is refused.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.IsInstanceOf"))
-class TestSqlSplitPart extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestSqlSplitPart
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with SqlQueryCheck:
 
   private val original = ScarletConf.get
   private val base = original.copy(
@@ -63,7 +66,7 @@ class TestSqlSplitPart extends AnyFlatSpec with Matchers with BeforeAndAfterEach
       Vector(Cell.Int32(21), Cell.Utf8("b")),
       Vector(Cell.Int32(22), Cell.Utf8("o")),
     )
-    check(sql, expected)
+    check(sql, expected, parts)
   }
 
   "a bigint index" should "select the same part as an int32 index, including a huge out-of-range value" in {
@@ -109,60 +112,19 @@ class TestSqlSplitPart extends AnyFlatSpec with Matchers with BeforeAndAfterEach
   }
 
   "a bad argument" should "name the kind or the function" in {
-    refused("select split_part(k, d, n) from parts", "split_part of Int32 is not supported")
-    refused("select split_part(w, k, n) from parts", "split_part of Int32 is not supported")
-    refused("select split_part(w, d, 1.0) from parts", "split_part count of")
-    refused("select split_part(w, d) from parts", "Function is not supported")
+    refusedAtCollect(
+      "select split_part(k, d, n) from parts",
+      "split_part of Int32 is not supported",
+      parts,
+    )
+    refusedAtCollect(
+      "select split_part(w, k, n) from parts",
+      "split_part of Int32 is not supported",
+      parts,
+    )
+    refusedAtCollect("select split_part(w, d, 1.0) from parts", "split_part count of", parts)
+    refusedAtCollect("select split_part(w, d) from parts", "Function is not supported", parts)
   }
-
-  private def check(
-      sql: String,
-      expected: List[Vector[Cell]],
-      input: Map[String, DistCollection[WideRow]] = parts,
-  ): Unit =
-    val (columnar, shape) = rows(sql, input, optimize = true)
-    val (plain, _) = rows(sql, input, optimize = false)
-    val (rowPath, _) = rows(sql, input, optimize = true, columnar = false)
-    columnar shouldBe expected
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, input, Set.empty)) shouldBe true
-    shape should include("WideCompute")
-
-  private def rows(
-      sql: String,
-      input: Map[String, DistCollection[WideRow]],
-      optimize: Boolean,
-      columnar: Boolean = true,
-  ): (List[Vector[Cell]], String) =
-    ScarletConf.set(base.copy(optimize = optimize, columnarExecution = columnar))
-    Sql.run(sql, input) match
-      case SqlResult.Rows(result) =>
-        val lowered = ColumnarPlanner.lower(result.plan).map(_.shape).getOrElse("none")
-        (result.collect().toList.map(_.cells), lowered)
-      case SqlResult.Value(_, _) => fail("expected rows")
-
-  private def refused(sql: String, node: String): Unit =
-    val thrown = the[IllegalArgumentException] thrownBy {
-      Sql.run(sql, parts) match
-        case SqlResult.Rows(result) =>
-          val _ = result.collect()
-        case SqlResult.Value(_, _) => fail("expected rows")
-    }
-    thrown.getMessage should include(node)
-
-  private def sameRows(left: List[Vector[Cell]], right: List[Vector[Cell]]): Boolean =
-    left.sizeCompare(right) == 0 && left.zip(right).forall((a, b) => sameRow(a, b))
-
-  private def sameRow(left: Vector[Cell], right: Vector[Cell]): Boolean =
-    left.sizeCompare(right) == 0 && left.zip(right).forall((a, b) => sameCell(a, b))
-
-  private def sameCell(left: Cell, right: Cell): Boolean = (left, right) match
-    case (Cell.Null, Cell.Null) => true
-    case (Cell.Int32(a), Cell.Int32(b)) => a == b
-    case (Cell.Int64(a), Cell.Int64(b)) => a == b
-    case (Cell.Utf8(a), Cell.Utf8(b)) => a == b
-    case _ => left == right
 
   private def parts: Map[String, DistCollection[WideRow]] =
     Map(
