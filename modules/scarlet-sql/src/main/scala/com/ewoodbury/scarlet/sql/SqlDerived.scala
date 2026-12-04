@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.sql
 import scala.jdk.CollectionConverters.*
 
 import net.sf.jsqlparser.expression.Alias
-import net.sf.jsqlparser.statement.select.{ParenthesedSelect, PlainSelect}
+import net.sf.jsqlparser.statement.select.{ParenthesedSelect, PlainSelect, SetOperationList}
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
@@ -12,7 +12,8 @@ import com.ewoodbury.scarlet.core.*
  * A parenthesized select in FROM.
  *
  * The alias is the table name. A column list renames the output. The inner select cannot see the
- * outer row. A missing alias, a pivot, a set operation, or a scalar names the node.
+ * outer row. A set operation body binds through [[SqlUnion]]. A missing alias, a pivot, LATERAL,
+ * or a scalar names the node.
  */
 private object SqlDerived:
 
@@ -28,6 +29,11 @@ private object SqlDerived:
     select.getSelect match
       case plain: PlainSelect =>
         val rows = SqlConvert.convert(plain, tables) match
+          case SqlResult.Rows(built) => built
+          case SqlResult.Value(_, _) => SqlConvert.unsupported(select)
+        (name, rename(rows, alias))
+      case set: SetOperationList =>
+        val rows = SqlUnion(set, tables) match
           case SqlResult.Rows(built) => built
           case SqlResult.Value(_, _) => SqlConvert.unsupported(select)
         (name, rename(rows, alias))
