@@ -283,6 +283,14 @@ private[scarlet] object WideCompute:
           datePart(columns, input, row, DateRule.hourOfDay, DateRule.hourOfEpoch, "hour")
         case ColumnExpr.Second(input) =>
           datePart(columns, input, row, DateRule.secondOfDay, DateRule.secondOfEpoch, "second")
+        case ColumnExpr.Dow(input) =>
+          datePart(columns, input, row, DateRule.dowOfDay, DateRule.dowOfEpoch, "dow")
+        case ColumnExpr.Doy(input) =>
+          datePart(columns, input, row, DateRule.doyOfDay, DateRule.doyOfEpoch, "doy")
+        case ColumnExpr.Quarter(input) =>
+          datePart(columns, input, row, DateRule.quarterOfDay, DateRule.quarterOfEpoch, "quarter")
+        case ColumnExpr.Week(input) =>
+          datePart(columns, input, row, DateRule.weekOfDay, DateRule.weekOfEpoch, "week")
         case ColumnExpr.Case(condition, thenArm, elseArm) =>
           columns(condition).cell(row) match
             case Cell.Null => Cell.Null
@@ -452,6 +460,10 @@ private[scarlet] object WideCompute:
       case ColumnExpr.Day(input) => on(columns, input, row)
       case ColumnExpr.Hour(input) => on(columns, input, row)
       case ColumnExpr.Second(input) => on(columns, input, row)
+      case ColumnExpr.Dow(input) => on(columns, input, row)
+      case ColumnExpr.Doy(input) => on(columns, input, row)
+      case ColumnExpr.Quarter(input) => on(columns, input, row)
+      case ColumnExpr.Week(input) => on(columns, input, row)
       case ColumnExpr.Case(_, _, _) => true
       case ColumnExpr.IsNull(_) => true
 

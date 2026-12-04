@@ -250,6 +250,19 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
     agree(sql, calendar, dates = Set("d"))
   }
 
+  "extract dow, doy, quarter, and week" should "match DuckDB on a date and a timestamp literal" in {
+    val sql =
+      """select k,
+        |  extract(dow from d) as dow,
+        |  extract(doy from d) as doy,
+        |  extract(quarter from d) as quarter,
+        |  extract(week from d) as week,
+        |  extract(week from cast('2021-01-01 00:00:00' as timestamp)) as ts_week
+        |from calendar
+        |order by k""".stripMargin
+    agree(sql, calendar, dates = Set("d"))
+  }
+
   "upper, lower, and trim" should "match DuckDB on mixed case, spaces, and a null" in {
     val sql =
       """select k,

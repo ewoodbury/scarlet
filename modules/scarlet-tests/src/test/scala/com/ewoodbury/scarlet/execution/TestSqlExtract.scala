@@ -9,9 +9,9 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
- * EXTRACT month, day, hour, and second of an int32 day count or an int64 epoch reuse DateRule and
- * the existing year path. Results match optimize off, the row path, and a small DuckDB oracle.
- * Other extract units still name the node.
+ * EXTRACT month, day, hour, second, dow, doy, quarter, and ISO week of an int32 day count or an
+ * int64 epoch reuse DateRule and the existing year path. Results match optimize off, the row path,
+ * and a small DuckDB oracle. Other extract units still name the node.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.IsInstanceOf"))
 class TestSqlExtract extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
@@ -115,9 +115,55 @@ class TestSqlExtract extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     shape should include("WideCompute")
   }
 
-  "extract week" should "name the node" in {
+  "extract dow, doy, quarter, and week of a date" should "read the calendar parts and keep a null" in {
+    val sql =
+      """select k,
+        |  extract(dow from d) as dow,
+        |  extract(doy from d) as doy,
+        |  extract(quarter from d) as quarter,
+        |  extract(week from d) as week
+        |from calendar
+        |order by k""".stripMargin
+    val expected = List(
+      Vector(Cell.Int32(1), Cell.Int32(4), Cell.Int32(2), Cell.Int32(1), Cell.Int32(1)),
+      Vector(Cell.Int32(2), Cell.Null, Cell.Null, Cell.Null, Cell.Null),
+      Vector(Cell.Int32(3), Cell.Int32(0), Cell.Int32(260), Cell.Int32(3), Cell.Int32(37)),
+    )
+    val (columnar, shape) = rows(sql, calendar, optimize = true)
+    val (plain, _) = rows(sql, calendar, optimize = false)
+    val (rowPath, _) = rows(sql, calendar, optimize = true, columnar = false)
+    columnar shouldBe expected
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, calendar, Set("d"))) shouldBe true
+    shape should include("WideCompute")
+  }
+
+  "extract dow and week of an epoch" should "use the same calendar day as a timestamp" in {
+    val sql =
+      """select k,
+        |  extract(dow from ts) as dow,
+        |  extract(week from ts) as week,
+        |  extract(week from cast('2021-01-01 00:00:00' as timestamp)) as lit_week
+        |from stamps
+        |order by k""".stripMargin
+    val expected = List(
+      Vector(Cell.Int32(1), Cell.Int32(4), Cell.Int32(1), Cell.Int32(53)),
+      Vector(Cell.Int32(2), Cell.Null, Cell.Null, Cell.Int32(53)),
+      Vector(Cell.Int32(3), Cell.Int32(0), Cell.Int32(37), Cell.Int32(53)),
+    )
+    val (columnar, shape) = rows(sql, stamps, optimize = true)
+    val (plain, _) = rows(sql, stamps, optimize = false)
+    val (rowPath, _) = rows(sql, stamps, optimize = true, columnar = false)
+    columnar shouldBe expected
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    shape should include("WideCompute")
+  }
+
+  "extract isoyear" should "name the node" in {
     val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run("select extract(week from ts) from stamps", stamps)
+      val _ = Sql.run("select extract(isoyear from ts) from stamps", stamps)
     }
     thrown.getMessage should include("ExtractExpression")
   }

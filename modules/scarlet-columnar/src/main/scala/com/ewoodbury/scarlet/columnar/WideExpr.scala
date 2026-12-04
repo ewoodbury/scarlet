@@ -83,6 +83,14 @@ object WideExpr:
         WideDate.hour(at(batch, input), length)
       case ColumnExpr.Second(input) =>
         WideDate.second(at(batch, input), length)
+      case ColumnExpr.Dow(input) =>
+        WideDate.dow(at(batch, input), length)
+      case ColumnExpr.Doy(input) =>
+        WideDate.doy(at(batch, input), length)
+      case ColumnExpr.Quarter(input) =>
+        WideDate.quarter(at(batch, input), length)
+      case ColumnExpr.Week(input) =>
+        WideDate.week(at(batch, input), length)
       case ColumnExpr.Case(condition, thenArm, elseArm) =>
         WideCase.column(batch, condition, thenArm, elseArm, kind, length)
       case ColumnExpr.IsNull(input) =>
