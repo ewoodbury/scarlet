@@ -284,7 +284,7 @@ private object SqlConvert:
           if SqlExpr.dateTrunc(function) || SqlExpr.exactHost(function) ||
             SqlSubstring.mentioned(function) || SqlCoalesce.mentioned(function) ||
             SqlString.mentioned(function) || SqlLeft.mentioned(function) ||
-            SqlStarts.mentioned(function) =>
+            SqlStarts.mentioned(function) || SqlPosition.mentioned(function) =>
         None
       case function: Function =>
         if function.isDistinct then Some(distinctAggregate(function))

@@ -14,6 +14,7 @@ import scala.annotation.tailrec
  * instead. An empty list leaves the string. `concat` joins two strings in order. `left` and
  * `right` take a UTF-16 count from that end; a negative count drops that many units from the other
  * end. `startsWith` and `endsWith` are case-sensitive and treat an empty pattern as a match.
+ * `position` is the 1-based UTF-16 start of a needle, or 0 if it is missing; an empty needle is 1.
  * `LIKE` stays [[LikeMatch]]. Equality of a dictionary string stays on its codes.
  */
 enum TextTrim:
@@ -61,6 +62,8 @@ object TextRule:
   def startsWith(text: String, prefix: String): Boolean = text.startsWith(prefix)
 
   def endsWith(text: String, suffix: String): Boolean = text.endsWith(suffix)
+
+  def position(text: String, needle: String): Int = text.indexOf(needle) + 1
 
   def trim(text: String, end: TextTrim, chars: String): String =
     if chars.isEmpty then text

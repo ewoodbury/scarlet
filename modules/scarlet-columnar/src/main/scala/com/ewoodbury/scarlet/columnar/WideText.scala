@@ -190,6 +190,24 @@ object WideText:
   def endsWith(column: Column, suffix: Column, count: Int): BoolColumn =
     affix(column, suffix, count, "ends_with", TextRule.endsWith)
 
+  def position(column: Column, needle: Column, count: Int): Int32Column =
+    (column, needle) match
+      case (texts: DictUtf8Column, parts: DictUtf8Column) =>
+        val values = new Array[Int](count)
+        val present = new Array[Boolean](count)
+        var row = 0
+        while row < count do
+          if texts.isValid(row) && parts.isValid(row) then
+            present(row) = true
+            values(row) = TextRule.position(
+              texts.dictionary(texts.codes(row)),
+              parts.dictionary(parts.codes(row)),
+            )
+          row += 1
+        Int32Column.of(values, Validity.pack(count, at => present(at)), count)
+      case (other, _) =>
+        throw new IllegalArgumentException(s"position of ${other.logicalType} is not supported")
+
   private def affix(
       column: Column,
       pattern: Column,

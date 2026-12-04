@@ -17,18 +17,20 @@ package com.ewoodbury.scarlet.core
  * dropped and two nulls are empty, and when it is false a null side yields null. `left` and
  * `right` take a UTF-16 count from that end of a string; a negative count drops that many units
  * from the other end. A null string or a null count is null. `startsWith` and `endsWith` are
- * case-sensitive bools of two strings; an empty pattern is true, and a null side is null. The one
- * host replace keeps the captured host, and any other pattern stays out. `minute` and a truncation
- * to a minute read an int64 epoch in seconds. `year` of an int32 day uses [[DateRule.yearOfDay]],
- * and `year` of an int64 epoch uses [[DateRule.yearOfEpoch]]. `month`, `day`, `hour`, `second`,
- * `dow`, `doy`, `quarter`, and `week` use the matching [[DateRule]] readers on the same kinds.
- * `hour` and `second` of a day count are 0. `dow` is Sunday=0 through Saturday=6. `isodow` is
- * Monday=1 through Sunday=7. `week` is the ISO 8601 week. `isoyear` is the ISO 8601 year of that
- * week. A date literal compared with an int is the day count, and compared with a long is midnight
- * seconds. A searched case has one condition and two arms of one kind: a null condition yields
- * null, and a null chosen arm yields null. The unchosen arm is not read. An int arm is not widened
- * to long. A string compare uses [[CompareOp.text]]. `IS NULL` is a bool that is never null: true
- * when the input is null, false when it is present.
+ * case-sensitive bools of two strings; an empty pattern is true, and a null side is null.
+ * `position` is the 1-based UTF-16 start of a needle in a string, or 0 if it is missing; an empty
+ * needle is 1, and a null side is null. The one host replace keeps the captured host, and any
+ * other pattern stays out. `minute` and a truncation to a minute read an int64 epoch in seconds.
+ * `year` of an int32 day uses [[DateRule.yearOfDay]], and `year` of an int64 epoch uses
+ * [[DateRule.yearOfEpoch]]. `month`, `day`, `hour`, `second`, `dow`, `doy`, `quarter`, and `week`
+ * use the matching [[DateRule]] readers on the same kinds. `hour` and `second` of a day count are
+ * 0. `dow` is Sunday=0 through Saturday=6. `isodow` is Monday=1 through Sunday=7. `week` is the
+ * ISO 8601 week. `isoyear` is the ISO 8601 year of that week. A date literal compared with an int
+ * is the day count, and compared with a long is midnight seconds. A searched case has one
+ * condition and two arms of one kind: a null condition yields null, and a null chosen arm yields
+ * null. The unchosen arm is not read. An int arm is not widened to long. A string compare uses
+ * [[CompareOp.text]]. `IS NULL` is a bool that is never null: true when the input is null, false
+ * when it is present.
  */
 enum ColumnExpr:
   case Add(left: Int, right: Int)
@@ -52,6 +54,7 @@ enum ColumnExpr:
   case Right(input: Int, count: Int)
   case StartsWith(input: Int, prefix: Int)
   case EndsWith(input: Int, suffix: Int)
+  case Position(input: Int, needle: Int)
   case Minute(input: Int)
   case TruncMinute(input: Int)
   case Year(input: Int)
@@ -106,6 +109,7 @@ object ColumnExpr:
     case ColumnExpr.Right(input, count) => endKind(fields, input, count)
     case ColumnExpr.StartsWith(input, prefix) => affixKind(fields, input, prefix)
     case ColumnExpr.EndsWith(input, suffix) => affixKind(fields, input, suffix)
+    case ColumnExpr.Position(input, needle) => positionKind(fields, input, needle)
     case ColumnExpr.Minute(input) =>
       field(fields, input)
         .filter(column => column.kind == ColumnKind.Int64)
@@ -244,6 +248,18 @@ object ColumnExpr:
     field(fields, input)
       .filter(column => column.kind == ColumnKind.Utf8)
       .map(_ => ColumnKind.Utf8)
+
+  private def positionKind(
+      fields: Vector[ColumnField],
+      input: Int,
+      needle: Int,
+  ): Option[ColumnKind] =
+    for
+      source <- field(fields, input)
+      if source.kind == ColumnKind.Utf8
+      part <- field(fields, needle)
+      if part.kind == ColumnKind.Utf8
+    yield ColumnKind.Int32
 
   private def affixKind(
       fields: Vector[ColumnField],
