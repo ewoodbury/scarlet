@@ -3,11 +3,11 @@ package com.ewoodbury.scarlet.core
 /**
  * Schema-carrying logical plan for operators that already exist.
  *
- * This is not executed. [[Plan.RelOp]] only wraps a value so a later pass can lower today's
- * [[Plan]] into one tree. `UNION ALL` is [[Rel.Union]]. `UNION` distinct is [[Rel.Union]] under
- * [[Rel.Distinct]]. `INTERSECT` is [[Rel.Intersect]]. `EXCEPT` is [[Rel.Except]]. A ranking window
- * or running-aggregate window is [[Rel.Window]]. Common table expressions are bound as named
- * tables and are not nodes.
+ * SQL rebuilds a wide [[Plan]] from this tree and executes that plan. [[Plan.RelOp]] itself is
+ * refused. `UNION ALL` is [[Rel.Union]]. `UNION` distinct is [[Rel.Union]] under [[Rel.Distinct]].
+ * `INTERSECT` is [[Rel.Intersect]]. `EXCEPT` is [[Rel.Except]]. A ranking window or
+ * running-aggregate window is [[Rel.Window]]. Common table expressions are bound as named tables
+ * and are not nodes.
  */
 enum Rel:
   case Scan(schema: Schema)
