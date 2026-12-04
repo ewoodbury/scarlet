@@ -17,7 +17,7 @@ private[execution] object PhysicalOpShape:
     case WideDistinct(child) => s"WideDistinct(${child.shape})"
     case WideIntersect(left, right) => s"WideIntersect(${left.shape}, ${right.shape})"
     case WideExcept(left, right) => s"WideExcept(${left.shape}, ${right.shape})"
-    case WideWindow(child, _, _, _) => s"WideWindow(${child.shape})"
+    case WideWindow(child, _, _, _, _) => s"WideWindow(${child.shape})"
     case Dedupe(child) => s"Dedupe(${child.shape})"
     case Exchange(child) => s"Exchange(${child.shape})"
     case Column(child, columnOrdinal) =>

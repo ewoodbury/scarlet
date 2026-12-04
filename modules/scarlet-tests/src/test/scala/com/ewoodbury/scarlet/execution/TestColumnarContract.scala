@@ -4,7 +4,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf, WindowCall, WindowFn}
+import com.ewoodbury.scarlet.core.{Plan, ScarletConf, WindowCall, WindowFn, WindowFrame}
 
 /** Executable inventory of the logical shapes selected by the columnar planner. */
 class TestColumnarContract
@@ -844,6 +844,7 @@ class TestColumnarContract
           Vector.empty,
           Vector.empty,
           Vector(WindowCall(WindowFn.RowNumber, "rn")),
+          WindowFrame.wholePartition,
         ),
       ),
       ExcludedCase("sortBy", Plan.SortByOp(intSource, (value: Int) => value, Ordering.Int)),

@@ -22,7 +22,7 @@ object PlanOf:
     case Plan.DistinctOp(source) => sources(source)
     case Plan.IntersectOp(left, right) => sources(left) ++ sources(right)
     case Plan.ExceptOp(left, right) => sources(left) ++ sources(right)
-    case Plan.WindowOp(source, _, _, _) => sources(source)
+    case Plan.WindowOp(source, _, _, _, _) => sources(source)
     case Plan.RelOp(_) => Vector.empty[Plan[WideRow]]
     case _ => throw new IllegalArgumentException("plan has no rel source")
 
@@ -87,6 +87,6 @@ object PlanOf:
       val (leftPlan, afterLeft) = build(left, sources)
       val (rightPlan, afterRight) = build(right, afterLeft)
       (Plan.ExceptOp(leftPlan, rightPlan), afterRight)
-    case Rel.Window(input, partitions, keys, calls) =>
+    case Rel.Window(input, partitions, keys, calls, frame) =>
       val (child, after) = build(input, sources)
-      (Plan.WindowOp(child, partitions, keys, calls), after)
+      (Plan.WindowOp(child, partitions, keys, calls, frame), after)

@@ -40,8 +40,8 @@ object RelOf:
       (fromWide(left), fromWide(right)) match
         case (Some(leftRel), Some(rightRel)) => Some(Rel.Except(leftRel, rightRel))
         case _ => None
-    case Plan.WindowOp(source, partitions, keys, calls) =>
-      fromWide(source).map(input => Rel.Window(input, partitions, keys, calls))
+    case Plan.WindowOp(source, partitions, keys, calls, frame) =>
+      fromWide(source).map(input => Rel.Window(input, partitions, keys, calls, frame))
     case _ => None
 
   private def joined(

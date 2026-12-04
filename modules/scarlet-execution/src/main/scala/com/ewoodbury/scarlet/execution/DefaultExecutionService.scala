@@ -112,10 +112,10 @@ class DefaultExecutionService extends ExecutionService {
         .tryRun(plan, query)
         .getOrElse(rowSet(left, right, query, present = false))
 
-    case Plan.WindowOp(source, partitions, keys, calls) =>
+    case Plan.WindowOp(source, partitions, keys, calls, frame) =>
       ColumnarPlanner
         .tryRun(plan, query)
-        .getOrElse(rowWindow(source, partitions, keys, calls, query))
+        .getOrElse(rowWindow(source, partitions, keys, calls, frame, query))
 
     case _ =>
       ColumnarPlanner
@@ -264,6 +264,7 @@ class DefaultExecutionService extends ExecutionService {
       partitions: Vector[Int],
       keys: Vector[SortKey],
       calls: Vector[WindowCall],
+      frame: WindowFrame,
       query: QueryContext,
   ): Seq[Partition[A]] =
     val parts = executePartitions(source, query)
@@ -281,6 +282,7 @@ class DefaultExecutionService extends ExecutionService {
       partitions,
       keys,
       calls,
+      frame,
     )
     val out = fields ++ calls.map(call => WindowFn.fieldOf(call, fields))
     val decoded = com.ewoodbury.scarlet.columnar.WideBatch.decode(batch, out)

@@ -3,7 +3,15 @@ package com.ewoodbury.scarlet.sql
 import scala.jdk.CollectionConverters.*
 
 import net.sf.jsqlparser.expression.operators.relational.ExpressionList
-import net.sf.jsqlparser.expression.{AnalyticExpression, AnalyticType, Expression}
+import net.sf.jsqlparser.expression.{
+  AnalyticExpression,
+  AnalyticType,
+  Expression,
+  LongValue,
+  SignedExpression,
+  WindowElement,
+  WindowOffset,
+}
 import net.sf.jsqlparser.statement.select.{AllColumns, OrderByElement}
 
 import com.ewoodbury.scarlet.core.*
@@ -14,8 +22,9 @@ import com.ewoodbury.scarlet.core.*
  * `row_number`, `rank`, and `dense_rank` over `PARTITION BY` / `ORDER BY` append one Int64 column.
  * `rank` and `dense_rank` need an `ORDER BY`. `sum`, `count`, and `avg` use the whole partition
  * when there is no ORDER BY, otherwise RANGE unbounded preceding to the current row, with peers
- * included. A frame clause, a named window, `DISTINCT`, `FILTER`, `IGNORE NULLS`, or any other
- * function names the node.
+ * included. An explicit ROWS frame may name unbounded, current row, or a literal N preceding or
+ * following. A RANGE frame of a literal offset, a frame on a ranking function, a named window,
+ * `DISTINCT`, `FILTER`, `IGNORE NULLS`, or any other function names the node.
  */
 private[sql] object SqlWindow:
 
@@ -37,8 +46,9 @@ private[sql] object SqlWindow:
     val (ordered, keys) = orderKeys(analytic, partitioned)
     if (fn == WindowFn.Rank || fn == WindowFn.DenseRank) && keys.isEmpty then
       SqlConvert.unsupported(analytic)
+    val windowFrame = frameOf(analytic, keys, fn)
     val call = WindowCall(fn, s"${fn.defaultName}_${ordered.next}")
-    val rows = ordered.rows.windowColumns(partitions, keys, Vector(call))
+    val rows = ordered.rows.windowColumns(partitions, keys, Vector(call), windowFrame)
     val next = ordered.copy(rows = rows, next = ordered.next + 1)
     val ordinal = WideFields
       .known(rows.plan)
@@ -104,7 +114,6 @@ private[sql] object SqlWindow:
 
   private def refuseExtras(analytic: AnalyticExpression): Unit =
     if analytic.getType != AnalyticType.OVER then SqlConvert.unsupported(analytic)
-    if analytic.getWindowElement != null then SqlConvert.unsupported(analytic)
     if analytic.getWindowName != null then SqlConvert.unsupported(analytic)
     if analytic.isDistinct || analytic.isUnique then SqlConvert.unsupported(analytic)
     if analytic.isIgnoreNulls || analytic.isIgnoreNullsOutside then
@@ -161,3 +170,74 @@ private[sql] object SqlWindow:
       val definition = analytic.getWindowDefinition
       if definition == null then null
       else definition.getOrderByElements
+
+  private def frameOf(
+      analytic: AnalyticExpression,
+      keys: Vector[SortKey],
+      fn: WindowFn,
+  ): WindowFrame =
+    val element = analytic.getWindowElement
+    if element == null then WindowFrame.default(keys)
+    else
+      fn match
+        case WindowFn.RowNumber | WindowFn.Rank | WindowFn.DenseRank =>
+          SqlConvert.unsupported(analytic)
+        case _ =>
+          parseFrame(element, analytic)
+
+  private def parseFrame(element: WindowElement, analytic: AnalyticExpression): WindowFrame =
+    val units = element.getType match
+      case WindowElement.Type.ROWS => WindowUnits.Rows
+      case WindowElement.Type.RANGE => WindowUnits.Range
+      case null => SqlConvert.unsupported(analytic)
+    val (start, end) =
+      if element.getRange != null then
+        if element.getOffset != null then SqlConvert.unsupported(analytic)
+        val range = element.getRange
+        if range.getStart == null || range.getEnd == null then SqlConvert.unsupported(analytic)
+        (boundOf(range.getStart, analytic), boundOf(range.getEnd, analytic))
+      else if element.getOffset != null then
+        (boundOf(element.getOffset, analytic), WindowBound.CurrentRow)
+      else SqlConvert.unsupported(analytic)
+    val frame = WindowFrame(units, start, end)
+    units match
+      case WindowUnits.Range if WindowFrame.hasLiteralOffset(frame) =>
+        SqlConvert.unsupported(analytic)
+      case _ => ()
+    frame
+
+  private def boundOf(offset: WindowOffset, analytic: AnalyticExpression): WindowBound =
+    offset.getType match
+      case WindowOffset.Type.CURRENT =>
+        if offset.getExpression != null then SqlConvert.unsupported(analytic)
+        WindowBound.CurrentRow
+      case WindowOffset.Type.PRECEDING =>
+        offsetBound(offset.getExpression, preceding = true, analytic)
+      case WindowOffset.Type.FOLLOWING =>
+        offsetBound(offset.getExpression, preceding = false, analytic)
+      case _ => SqlConvert.unsupported(analytic)
+
+  private def offsetBound(
+      expr: Expression,
+      preceding: Boolean,
+      analytic: AnalyticExpression,
+  ): WindowBound =
+    if expr == null then
+      if preceding then WindowBound.UnboundedPreceding else WindowBound.UnboundedFollowing
+    else
+      val count = offsetCount(expr, analytic)
+      if count == 0 then WindowBound.CurrentRow
+      else if preceding then WindowBound.Preceding(count)
+      else WindowBound.Following(count)
+
+  private def offsetCount(expr: Expression, analytic: AnalyticExpression): Int =
+    val value = SqlConvert.unwrap(expr) match
+      case number: LongValue => number.getValue
+      case signed: SignedExpression =>
+        SqlConvert.unwrap(signed.getExpression) match
+          case number: LongValue if signed.getSign == '-' => -number.getValue
+          case number: LongValue if signed.getSign == '+' => number.getValue
+          case _ => SqlConvert.unsupported(analytic)
+      case _ => SqlConvert.unsupported(analytic)
+    if value < 0L || value > Int.MaxValue.toLong then SqlConvert.unsupported(analytic)
+    value.toInt

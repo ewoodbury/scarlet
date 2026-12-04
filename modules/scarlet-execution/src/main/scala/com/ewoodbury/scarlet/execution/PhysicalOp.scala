@@ -1,7 +1,14 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.LogicalType
-import com.ewoodbury.scarlet.core.{ColumnCompare, ColumnExpr, Partition, SortKey, WindowCall}
+import com.ewoodbury.scarlet.core.{
+  ColumnCompare,
+  ColumnExpr,
+  Partition,
+  SortKey,
+  WindowCall,
+  WindowFrame,
+}
 
 /**
  * One columnar operator, lowered from a logical [[com.ewoodbury.scarlet.core.Plan]].
@@ -96,12 +103,13 @@ enum PhysicalOp:
    */
   case WideExcept(left: PhysicalOp, right: PhysicalOp)
 
-  /** Ranking window. Output is one partition with one Int64 column per call. */
+  /** Ranking or aggregate window. Output is one partition with one column per call. */
   case WideWindow(
       child: PhysicalOp,
       partitions: Vector[Int],
       keys: Vector[SortKey],
       calls: Vector[WindowCall],
+      frame: WindowFrame,
   )
 
   /** Whole-row dedupe of an [[Exchange]] child. One row per distinct value, order unspecified. */

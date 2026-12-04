@@ -6,7 +6,8 @@ package com.ewoodbury.scarlet.core
  * This is not executed. [[Plan.RelOp]] only wraps a value so a later pass can lower today's
  * [[Plan]] into one tree. `UNION ALL` is [[Rel.Union]]. `UNION` distinct is [[Rel.Union]] under
  * [[Rel.Distinct]]. `INTERSECT` is [[Rel.Intersect]]. `EXCEPT` is [[Rel.Except]]. A ranking window
- * is [[Rel.Window]]. Common table expressions are bound as named tables and are not nodes.
+ * or running-aggregate window is [[Rel.Window]]. Common table expressions are bound as named
+ * tables and are not nodes.
  */
 enum Rel:
   case Scan(schema: Schema)
@@ -33,4 +34,5 @@ enum Rel:
       partitions: Vector[Int],
       keys: Vector[SortKey],
       calls: Vector[WindowCall],
+      frame: WindowFrame,
   )

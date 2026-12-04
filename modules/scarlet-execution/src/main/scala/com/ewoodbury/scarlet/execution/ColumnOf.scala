@@ -25,5 +25,5 @@ object ColumnOf:
       throw new IllegalArgumentException("intersect is not a ColumnOp")
     case Rel.Except(_, _) =>
       throw new IllegalArgumentException("except is not a ColumnOp")
-    case Rel.Window(_, _, _, _) =>
+    case Rel.Window(_, _, _, _, _) =>
       throw new IllegalArgumentException("window is not a ColumnOp")

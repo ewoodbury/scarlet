@@ -59,8 +59,8 @@ object Optimize:
       Rel.Intersect(simplify(left), simplify(right))
     case Rel.Except(left, right) =>
       Rel.Except(simplify(left), simplify(right))
-    case Rel.Window(input, partitions, keys, calls) =>
-      Rel.Window(simplify(input), partitions, keys, calls)
+    case Rel.Window(input, partitions, keys, calls, frame) =>
+      Rel.Window(simplify(input), partitions, keys, calls, frame)
     case scan: Rel.Scan => scan
 
   private def pushedJoin(join: Rel.Join, column: Int, compare: ColumnCompare): Rel =
@@ -222,7 +222,7 @@ object Optimize:
     case Rel.Distinct(input) => width(input)
     case Rel.Intersect(left, _) => width(left)
     case Rel.Except(left, _) => width(left)
-    case Rel.Window(input, _, _, calls) => width(input).map(_ + calls.size)
+    case Rel.Window(input, _, _, calls, _) => width(input).map(_ + calls.size)
 
   private def fuseProjects(
       input: Rel,

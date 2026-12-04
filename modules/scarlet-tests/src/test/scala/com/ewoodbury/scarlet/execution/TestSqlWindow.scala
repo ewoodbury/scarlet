@@ -10,8 +10,9 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
  * SQL ranking and running-aggregate windows lower onto ColumnStage. Results match optimize off,
- * the row path, and a small DuckDB oracle. Frame clauses, named windows, and other window
- * functions still name the node.
+ * the row path, and a small DuckDB oracle. Explicit ROWS frames and RANGE frames without a literal
+ * offset work for sum, count, and avg. A frame on a ranking function, a RANGE offset, a named
+ * window, and other window functions still name the node.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.IsInstanceOf"))
 class TestSqlWindow extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
@@ -163,7 +164,7 @@ class TestSqlWindow extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     sameRows(columnar, DuckConformance.query(sql, sales, Set.empty)) shouldBe true
   }
 
-  "a frame clause" should "name the node" in {
+  "a frame on a ranking window" should "name the node" in {
     val thrown = the[IllegalArgumentException] thrownBy {
       val _ = Sql.run(
         "select k, row_number() over (order by k rows between unbounded preceding and current row) as rn from sales",
@@ -259,6 +260,194 @@ class TestSqlWindow extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     columnar shouldBe rowPath
     sameRows(columnar, DuckConformance.query(sql, prices, Set.empty)) shouldBe true
     shape should include("WideWindow")
+  }
+
+  "an explicit RANGE frame" should "match the default running sum" in {
+    val sql =
+      """select k, sum(q) over (order by k range between unbounded preceding and current row) as total
+        |from sales
+        |order by k""".stripMargin
+    val expected = List(
+      Vector(Cell.Int32(1), Cell.Int64(11)),
+      Vector(Cell.Int32(1), Cell.Int64(11)),
+      Vector(Cell.Int32(2), Cell.Int64(20)),
+      Vector(Cell.Int32(2), Cell.Int64(20)),
+      Vector(Cell.Int32(3), Cell.Int64(27)),
+    )
+    val (columnar, shape) = rows(sql, sales, optimize = true)
+    val (plain, _) = rows(sql, sales, optimize = false)
+    val (rowPath, _) = rows(sql, sales, optimize = true, columnar = false)
+    columnar shouldBe expected
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, sales, Set.empty)) shouldBe true
+    shape should include("WideWindow")
+  }
+
+  "a ROWS running sum" should "not include later peers" in {
+    val sql =
+      """select k, q, sum(q) over (order by k rows between unbounded preceding and current row) as total
+        |from sales
+        |order by k, q""".stripMargin
+    val expected = List(
+      Vector(Cell.Int32(1), Cell.Int32(1), Cell.Int64(11)),
+      Vector(Cell.Int32(1), Cell.Int32(10), Cell.Int64(10)),
+      Vector(Cell.Int32(2), Cell.Int32(4), Cell.Int64(15)),
+      Vector(Cell.Int32(2), Cell.Int32(5), Cell.Int64(20)),
+      Vector(Cell.Int32(3), Cell.Int32(7), Cell.Int64(27)),
+    )
+    val (columnar, shape) = rows(sql, sales, optimize = true)
+    val (plain, _) = rows(sql, sales, optimize = false)
+    val (rowPath, _) = rows(sql, sales, optimize = true, columnar = false)
+    columnar shouldBe expected
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, sales, Set.empty)) shouldBe true
+    shape should include("WideWindow")
+  }
+
+  "a ROWS offset" should "sum the last N rows in the partition" in {
+    val sql =
+      """select k, q, sum(q) over (order by k rows between 1 preceding and current row) as total
+        |from sales
+        |order by k, q""".stripMargin
+    val expected = List(
+      Vector(Cell.Int32(1), Cell.Int32(1), Cell.Int64(11)),
+      Vector(Cell.Int32(1), Cell.Int32(10), Cell.Int64(10)),
+      Vector(Cell.Int32(2), Cell.Int32(4), Cell.Int64(5)),
+      Vector(Cell.Int32(2), Cell.Int32(5), Cell.Int64(9)),
+      Vector(Cell.Int32(3), Cell.Int32(7), Cell.Int64(12)),
+    )
+    val (columnar, shape) = rows(sql, sales, optimize = true)
+    val (plain, _) = rows(sql, sales, optimize = false)
+    val (rowPath, _) = rows(sql, sales, optimize = true, columnar = false)
+    columnar shouldBe expected
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, sales, Set.empty)) shouldBe true
+    shape should include("WideWindow")
+  }
+
+  "a partitioned ROWS offset" should "restart in each group" in {
+    val sql =
+      """select grp, k, sum(k) over (partition by grp order by k rows between 1 preceding and current row) as total
+        |from grouped
+        |order by grp, k""".stripMargin
+    val expected = List(
+      Vector(Cell.Utf8("a"), Cell.Int32(1), Cell.Int64(1)),
+      Vector(Cell.Utf8("a"), Cell.Int32(2), Cell.Int64(3)),
+      Vector(Cell.Utf8("a"), Cell.Int32(3), Cell.Int64(5)),
+      Vector(Cell.Utf8("b"), Cell.Int32(1), Cell.Int64(1)),
+      Vector(Cell.Utf8("b"), Cell.Int32(2), Cell.Int64(3)),
+    )
+    val (columnar, shape) = rows(sql, grouped, optimize = true)
+    val (plain, _) = rows(sql, grouped, optimize = false)
+    val (rowPath, _) = rows(sql, grouped, optimize = true, columnar = false)
+    columnar shouldBe expected
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, grouped, Set.empty)) shouldBe true
+    shape should include("WideWindow")
+  }
+
+  "a RANGE current-row frame" should "sum only the peer group" in {
+    val sql =
+      """select k, sum(q) over (order by k range between current row and current row) as total
+        |from sales
+        |order by k""".stripMargin
+    val expected = List(
+      Vector(Cell.Int32(1), Cell.Int64(11)),
+      Vector(Cell.Int32(1), Cell.Int64(11)),
+      Vector(Cell.Int32(2), Cell.Int64(9)),
+      Vector(Cell.Int32(2), Cell.Int64(9)),
+      Vector(Cell.Int32(3), Cell.Int64(7)),
+    )
+    val (columnar, shape) = rows(sql, sales, optimize = true)
+    val (plain, _) = rows(sql, sales, optimize = false)
+    val (rowPath, _) = rows(sql, sales, optimize = true, columnar = false)
+    columnar shouldBe expected
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, sales, Set.empty)) shouldBe true
+    shape should include("WideWindow")
+  }
+
+  "a RANGE frame through the end of the partition" should "include later peers" in {
+    val sql =
+      """select k, sum(q) over (order by k range between current row and unbounded following) as total
+        |from sales
+        |order by k""".stripMargin
+    val expected = List(
+      Vector(Cell.Int32(1), Cell.Int64(27)),
+      Vector(Cell.Int32(1), Cell.Int64(27)),
+      Vector(Cell.Int32(2), Cell.Int64(16)),
+      Vector(Cell.Int32(2), Cell.Int64(16)),
+      Vector(Cell.Int32(3), Cell.Int64(7)),
+    )
+    val (columnar, shape) = rows(sql, sales, optimize = true)
+    val (plain, _) = rows(sql, sales, optimize = false)
+    val (rowPath, _) = rows(sql, sales, optimize = true, columnar = false)
+    columnar shouldBe expected
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, sales, Set.empty)) shouldBe true
+    shape should include("WideWindow")
+  }
+
+  "a whole-partition ROWS frame" should "repeat the total after an order" in {
+    val sql =
+      """select k, sum(q) over (order by k rows between unbounded preceding and unbounded following) as total
+        |from sales
+        |order by k""".stripMargin
+    val expected = List(
+      Vector(Cell.Int32(1), Cell.Int64(27)),
+      Vector(Cell.Int32(1), Cell.Int64(27)),
+      Vector(Cell.Int32(2), Cell.Int64(27)),
+      Vector(Cell.Int32(2), Cell.Int64(27)),
+      Vector(Cell.Int32(3), Cell.Int64(27)),
+    )
+    val (columnar, shape) = rows(sql, sales, optimize = true)
+    val (plain, _) = rows(sql, sales, optimize = false)
+    val (rowPath, _) = rows(sql, sales, optimize = true, columnar = false)
+    columnar shouldBe expected
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, sales, Set.empty)) shouldBe true
+    shape should include("WideWindow")
+  }
+
+  "an empty ROWS frame" should "return a null sum and a zero count" in {
+    val sql =
+      """select k,
+        |  sum(q) over (order by k rows between 100 following and 200 following) as total,
+        |  count(*) over (order by k rows between 100 following and 200 following) as n
+        |from sales
+        |order by k""".stripMargin
+    val expected = List(
+      Vector(Cell.Int32(1), Cell.Null, Cell.Int64(0)),
+      Vector(Cell.Int32(1), Cell.Null, Cell.Int64(0)),
+      Vector(Cell.Int32(2), Cell.Null, Cell.Int64(0)),
+      Vector(Cell.Int32(2), Cell.Null, Cell.Int64(0)),
+      Vector(Cell.Int32(3), Cell.Null, Cell.Int64(0)),
+    )
+    val (columnar, shape) = rows(sql, sales, optimize = true)
+    val (plain, _) = rows(sql, sales, optimize = false)
+    val (rowPath, _) = rows(sql, sales, optimize = true, columnar = false)
+    columnar shouldBe expected
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, sales, Set.empty)) shouldBe true
+    shape should include("WideWindow")
+  }
+
+  "a RANGE offset" should "name the node" in {
+    val thrown = the[IllegalArgumentException] thrownBy {
+      val _ = Sql.run(
+        "select k, sum(q) over (order by k range between 1 preceding and current row) as total from sales",
+        sales,
+      )
+    }
+    thrown.getMessage should include("AnalyticExpression")
   }
 
   "lag over a window" should "name the node" in {

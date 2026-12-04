@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.{SortKey, WindowCall}
+import com.ewoodbury.scarlet.core.{SortKey, WindowCall, WindowFrame}
 
 /**
  * Lowering for [[com.ewoodbury.scarlet.core.Plan.WindowOp]].
@@ -15,9 +15,10 @@ private[execution] object WindowLowering:
       partitions: Vector[Int],
       keys: Vector[SortKey],
       calls: Vector[WindowCall],
+      frame: WindowFrame,
   ): Option[PhysicalOp] =
     if wideColumns(child) && calls.nonEmpty then
-      Some(PhysicalOp.WideWindow(child, partitions, keys, calls))
+      Some(PhysicalOp.WideWindow(child, partitions, keys, calls, frame))
     else
       LoweringTrace.note("WindowOp", child.kind, "WindowLowering")
       None

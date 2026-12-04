@@ -146,14 +146,15 @@ object Plan {
   case class ExceptOp[A](left: Plan[A], right: Plan[A]) extends Plan[A]
 
   /**
-   * Ranking window over the source rows. Partition keys, then order keys, then the input index.
-   * Each call appends one Int64 column. This is not a Plan.Wide* node.
+   * Ranking or aggregate window over the source rows. Partition keys, then order keys, then the
+   * input index. Each call appends one column. This is not a Plan.Wide* node.
    */
   case class WindowOp[A](
       source: Plan[A],
       partitions: Vector[Int],
       keys: Vector[SortKey],
       calls: Vector[WindowCall],
+      frame: WindowFrame,
   ) extends Plan[A]
 
   /**

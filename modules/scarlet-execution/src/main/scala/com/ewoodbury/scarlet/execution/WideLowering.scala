@@ -218,7 +218,7 @@ private[execution] object WideLowering:
     case PhysicalOp.WideDistinct(child) => fieldsOf(child)
     case PhysicalOp.WideIntersect(left, right) => sameFields(left, right)
     case PhysicalOp.WideExcept(left, right) => sameFields(left, right)
-    case PhysicalOp.WideWindow(child, _, _, calls) =>
+    case PhysicalOp.WideWindow(child, _, _, calls, _) =>
       fieldsOf(child).map(fields => fields ++ calls.map(call => WindowFn.fieldOf(call, fields)))
     case PhysicalOp.Union(left, right) => sameFields(left, right)
     case _ =>
