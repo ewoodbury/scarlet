@@ -235,15 +235,19 @@ private[execution] object WideLowering:
     case PhysicalOp.WideSort(child, _, _, _, _) => fieldsOf(child)
     case PhysicalOp.WideLimit(child, _, _) => fieldsOf(child)
     case PhysicalOp.WideDistinct(child) => fieldsOf(child)
-    case PhysicalOp.Union(left, right) =>
-      (fieldsOf(left), fieldsOf(right)) match
-        case (Some(leftFields), Some(rightFields))
-            if com.ewoodbury.scarlet.core.Schema.same(leftFields, rightFields) =>
-          Some(leftFields)
-        case _ =>
-          None
+    case PhysicalOp.WideIntersect(left, right) => sameFields(left, right)
+    case PhysicalOp.WideExcept(left, right) => sameFields(left, right)
+    case PhysicalOp.Union(left, right) => sameFields(left, right)
     case _ =>
       None
+
+  private def sameFields(left: PhysicalOp, right: PhysicalOp): Option[Vector[ColumnField]] =
+    (fieldsOf(left), fieldsOf(right)) match
+      case (Some(leftFields), Some(rightFields))
+          if com.ewoodbury.scarlet.core.Schema.same(leftFields, rightFields) =>
+        Some(leftFields)
+      case _ =>
+        None
 
   private def joinedFields(
       left: PhysicalOp,

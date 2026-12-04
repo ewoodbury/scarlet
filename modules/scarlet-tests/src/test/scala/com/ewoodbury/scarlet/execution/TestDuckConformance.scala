@@ -78,6 +78,16 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
     agree(sql, sales)
   }
 
+  "an intersect" should "match DuckDB on shared values" in {
+    val sql = "select k from sales intersect select k from supply order by k"
+    agree(sql, sales ++ supply)
+  }
+
+  "an except" should "match DuckDB on left-only values" in {
+    val sql = "select k from sales except select k from supply order by k"
+    agree(sql, sales ++ supply)
+  }
+
   "query 13" should "match DuckDB on the customer order counts" in {
     val sql =
       """select c_count, count(*) as custdist

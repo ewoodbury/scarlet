@@ -84,6 +84,18 @@ enum PhysicalOp:
    */
   case WideDistinct(child: PhysicalOp)
 
+  /**
+   * First-seen left rows of a wide column tree that also appear on the right. Nulls in a column
+   * compare equal. Output is one partition.
+   */
+  case WideIntersect(left: PhysicalOp, right: PhysicalOp)
+
+  /**
+   * First-seen left rows of a wide column tree that do not appear on the right. Nulls in a column
+   * compare equal. Output is one partition.
+   */
+  case WideExcept(left: PhysicalOp, right: PhysicalOp)
+
   /** Whole-row dedupe of an [[Exchange]] child. One row per distinct value, order unspecified. */
   case Dedupe(child: PhysicalOp)
   case Exchange(child: PhysicalOp)
@@ -597,6 +609,8 @@ enum PhysicalOp:
     case Pipeline(child, _) => child.kind
     case Union(left, _) => left.kind
     case WideDistinct(child) => child.kind
+    case WideIntersect(left, _) => left.kind
+    case WideExcept(left, _) => left.kind
     case Dedupe(child) => child.kind
     case Exchange(child) => child.kind
     case Column(child, ordinal) =>
@@ -745,6 +759,8 @@ enum PhysicalOp:
     case Pipeline(child, length) => s"Pipeline$length(${child.shape})"
     case Union(left, right) => s"Union(${left.shape}, ${right.shape})"
     case WideDistinct(child) => s"WideDistinct(${child.shape})"
+    case WideIntersect(left, right) => s"WideIntersect(${left.shape}, ${right.shape})"
+    case WideExcept(left, right) => s"WideExcept(${left.shape}, ${right.shape})"
     case Dedupe(child) => s"Dedupe(${child.shape})"
     case Exchange(child) => s"Exchange(${child.shape})"
     case Column(child, columnOrdinal) =>

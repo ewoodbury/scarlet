@@ -38,6 +38,10 @@ object Optimize:
       Rel.Union(simplify(left), simplify(right))
     case Rel.Distinct(input) =>
       Rel.Distinct(simplify(input))
+    case Rel.Intersect(left, right) =>
+      Rel.Intersect(simplify(left), simplify(right))
+    case Rel.Except(left, right) =>
+      Rel.Except(simplify(left), simplify(right))
     case scan: Rel.Scan => scan
 
   private def fuseProjects(

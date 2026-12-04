@@ -50,8 +50,10 @@ import com.ewoodbury.scarlet.core.*
  * DISTINCT keeps the first copy of each projected row, then orders those columns, then a limit.
  * DISTINCT ON names the node. UNION ALL of compatible row selects concatenates the arms and uses
  * the first arm's names. UNION distinct of those arms keeps the first copy of each tuple.
- * INTERSECT and EXCEPT name the node. Anything else names its node. Joins live in SqlFrom, filters
- * in SqlPred, groups in SqlGroup, a group alias in SqlGroupAlias, and the tail in SqlFinish.
+ * INTERSECT keeps first-seen left tuples that appear on the right. EXCEPT keeps first-seen left
+ * tuples that do not. INTERSECT ALL and EXCEPT ALL name the node. Anything else names its node.
+ * Joins live in SqlFrom, filters in SqlPred, groups in SqlGroup, a group alias in SqlGroupAlias,
+ * and the tail in SqlFinish.
  */
 private object SqlConvert:
 

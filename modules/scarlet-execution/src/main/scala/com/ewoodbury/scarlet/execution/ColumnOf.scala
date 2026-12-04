@@ -21,3 +21,7 @@ object ColumnOf:
       throw new IllegalArgumentException("union is not a ColumnOp")
     case Rel.Distinct(_) =>
       throw new IllegalArgumentException("distinct is not a ColumnOp")
+    case Rel.Intersect(_, _) =>
+      throw new IllegalArgumentException("intersect is not a ColumnOp")
+    case Rel.Except(_, _) =>
+      throw new IllegalArgumentException("except is not a ColumnOp")

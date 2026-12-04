@@ -1,0 +1,28 @@
+package com.ewoodbury.scarlet.execution
+
+/**
+ * Lowering for [[Plan.IntersectOp]] and [[Plan.ExceptOp]].
+ *
+ * A wide column tree with a known schema lowers to [[PhysicalOp.WideIntersect]] or
+ * [[PhysicalOp.WideExcept]]. Any other kind stays on the row path.
+ */
+private[execution] object SetOpLowering:
+
+  def intersect(left: PhysicalOp, right: PhysicalOp): Option[PhysicalOp] =
+    lower(left, right, intersect = true)
+
+  def except(left: PhysicalOp, right: PhysicalOp): Option[PhysicalOp] =
+    lower(left, right, intersect = false)
+
+  private def lower(left: PhysicalOp, right: PhysicalOp, intersect: Boolean): Option[PhysicalOp] =
+    if wideColumns(left) && wideColumns(right) then
+      if intersect then Some(PhysicalOp.WideIntersect(left, right))
+      else Some(PhysicalOp.WideExcept(left, right))
+    else
+      val name = if intersect then "IntersectOp" else "ExceptOp"
+      LoweringTrace.note(name, left.kind, right.kind, "SetOpLowering")
+      None
+
+  private def wideColumns(op: PhysicalOp): Boolean = op.kind match
+    case PhysicalOp.Kind.Columns => WideLowering.fieldsOf(op).isDefined
+    case _ => false

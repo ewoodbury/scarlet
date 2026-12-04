@@ -136,6 +136,16 @@ object Plan {
   case class UnionOp[A](left: Plan[A], right: Plan[A]) extends Plan[A]
 
   /**
+   * First-seen left rows that also appear on the right. Nulls in a column compare equal.
+   */
+  case class IntersectOp[A](left: Plan[A], right: Plan[A]) extends Plan[A]
+
+  /**
+   * First-seen left rows that do not appear on the right. Nulls in a column compare equal.
+   */
+  case class ExceptOp[A](left: Plan[A], right: Plan[A]) extends Plan[A]
+
+  /**
    * Represents a keys transformation.
    * @param source
    *   The preceding plan node (producing elements of type (K, V)).

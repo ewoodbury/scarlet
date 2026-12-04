@@ -40,15 +40,19 @@ private[scarlet] object WideFields:
     case Plan.WideSortOp(source, _) => known(source)
     case Plan.WideLimitOp(source, _, _) => known(source)
     case Plan.DistinctOp(source) => known(source)
-    case Plan.UnionOp(left, right) =>
-      (known(left), known(right)) match
-        case (Some(leftFields), Some(rightFields)) if Schema.same(leftFields, rightFields) =>
-          Some(leftFields)
-        case _ =>
-          None
+    case Plan.UnionOp(left, right) => sameFields(left, right)
+    case Plan.IntersectOp(left, right) => sameFields(left, right)
+    case Plan.ExceptOp(left, right) => sameFields(left, right)
     case Plan.RelOp(Rel.Scan(schema)) => Some(schema.fields)
     case _ =>
       None
+
+  private def sameFields(left: Plan[WideRow], right: Plan[WideRow]): Option[Vector[ColumnField]] =
+    (known(left), known(right)) match
+      case (Some(leftFields), Some(rightFields)) if Schema.same(leftFields, rightFields) =>
+        Some(leftFields)
+      case _ =>
+        None
 
   private def joined(
       left: Plan[WideRow],

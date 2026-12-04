@@ -89,6 +89,10 @@ private[execution] object WideRun:
       runOp(left, query) ++ runOp(right, query)
     case PhysicalOp.WideDistinct(child) =>
       Seq(distincted(child, query))
+    case PhysicalOp.WideIntersect(left, right) =>
+      Seq(setOp(left, right, query, present = true))
+    case PhysicalOp.WideExcept(left, right) =>
+      Seq(setOp(left, right, query, present = false))
     case PhysicalOp.Columns(_) =>
       throw new IllegalStateException("wide run declines PhysicalOp.Columns")
     case other =>
@@ -300,6 +304,27 @@ private[execution] object WideRun:
       if tables.isEmpty then Seq(WideBatch.encode(WidePack.toColumns(Vector.empty, fields)))
       else tables.map(_.batch)
     Table(fields, WideUnique(input))
+
+  private def setOp(
+      left: PhysicalOp,
+      right: PhysicalOp,
+      query: QueryContext,
+      present: Boolean,
+  ): Table =
+    val (leftFields, leftBatches) = side(left, query)
+    val (rightFields, rightBatches) = side(right, query)
+    val fields = leftFields
+    val leftInput =
+      if leftBatches.isEmpty then Seq(WideBatch.encode(WidePack.toColumns(Vector.empty, fields)))
+      else leftBatches
+    val rightInput =
+      if rightBatches.isEmpty then
+        Seq(WideBatch.encode(WidePack.toColumns(Vector.empty, rightFields)))
+      else rightBatches
+    val batch =
+      if present then WideUnique.intersect(leftInput, rightInput)
+      else WideUnique.except(leftInput, rightInput)
+    Table(fields, batch)
 
   private def schema(tables: Seq[Table], child: PhysicalOp, what: String): Vector[ColumnField] =
     tables.headOption

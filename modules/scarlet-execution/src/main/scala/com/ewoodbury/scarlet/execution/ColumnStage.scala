@@ -92,6 +92,8 @@ private[execution] object ColumnStage:
     )
     case Union(left: Tree, right: Tree)
     case Distinct(input: Tree)
+    case Intersect(left: Tree, right: Tree)
+    case Except(left: Tree, right: Tree)
 
   def run(op: PhysicalOp, query: QueryContext): Option[Seq[Partition[WideRow]]] =
     compiled(op).map { tree =>
@@ -141,6 +143,10 @@ private[execution] object ColumnStage:
       compiled(left).flatMap(l => compiled(right).map(r => Tree.Union(l, r)))
     case PhysicalOp.WideDistinct(child) =>
       compiled(child).map(tree => Tree.Distinct(tree))
+    case PhysicalOp.WideIntersect(left, right) =>
+      compiled(left).flatMap(l => compiled(right).map(r => Tree.Intersect(l, r)))
+    case PhysicalOp.WideExcept(left, right) =>
+      compiled(left).flatMap(l => compiled(right).map(r => Tree.Except(l, r)))
     // Not the default plan. Do not fall through a later catch-all change.
     case PhysicalOp.Columns(_) => None
     case _ => None
@@ -227,6 +233,18 @@ private[execution] object ColumnStage:
         val parts = eval(input, query)
         query.memory.withReservation(liveBytes(parts)) {
           ColumnDistinct.run(parts, query)
+        }
+      case Tree.Intersect(left, right) =>
+        val leftParts = eval(left, query)
+        val rightParts = eval(right, query)
+        query.memory.withReservation(liveBytes(leftParts) + liveBytes(rightParts)) {
+          ColumnSetOp.intersect(leftParts, rightParts, query)
+        }
+      case Tree.Except(left, right) =>
+        val leftParts = eval(left, query)
+        val rightParts = eval(right, query)
+        query.memory.withReservation(liveBytes(leftParts) + liveBytes(rightParts)) {
+          ColumnSetOp.except(leftParts, rightParts, query)
         }
 
   private def liveBytes(parts: Seq[Partition[_]]): Long =

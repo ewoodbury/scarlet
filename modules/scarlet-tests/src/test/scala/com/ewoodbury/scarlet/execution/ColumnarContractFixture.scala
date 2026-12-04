@@ -38,7 +38,8 @@ trait ColumnarContractFixture extends Matchers:
 
   protected enum PlanNode:
     case MapPartitions, Repartition, Coalesce, PartitionBy, Source, Map, Filter, FlatMap, Distinct
-    case Union, Keys, Values, MapValues, FilterKeys, FilterValues, FlatMapValues, GroupByKey
+    case Union, Intersect, Except, Keys, Values, MapValues, FilterKeys, FilterValues,
+      FlatMapValues, GroupByKey
     case CountByKey, CountSumByKey, ReduceByKey, SortBy, Join, CoGroup
 
   protected val intSource: Plan[Int] = Plan.Source(
@@ -393,7 +394,8 @@ trait ColumnarContractFixture extends Matchers:
         PhysicalOp.WideBroadcastJoin(_, _, _, _) | PhysicalOp.WideHashLeftJoin(_, _, _, _) |
         PhysicalOp.WideBroadcastLeftJoin(_, _, _, _) | PhysicalOp.WideGroup(_, _, _, _, _, _, _) |
         PhysicalOp.WideGroupList(_, _, _) | PhysicalOp.WideSort(_, _, _, _, _) |
-        PhysicalOp.WideLimit(_, _, _) | PhysicalOp.WideDistinct(_) | PhysicalOp.Columns(_) =>
+        PhysicalOp.WideLimit(_, _, _) | PhysicalOp.WideDistinct(_) |
+        PhysicalOp.WideIntersect(_, _) | PhysicalOp.WideExcept(_, _) | PhysicalOp.Columns(_) =>
       false
 
   /** A key sort is not partition-preserving, and `tryTake` still runs it. */
@@ -528,6 +530,8 @@ trait ColumnarContractFixture extends Matchers:
     case Plan.FlatMapOp(_, _) => PlanNode.FlatMap
     case Plan.DistinctOp(_) => PlanNode.Distinct
     case Plan.UnionOp(_, _) => PlanNode.Union
+    case Plan.IntersectOp(_, _) => PlanNode.Intersect
+    case Plan.ExceptOp(_, _) => PlanNode.Except
     case Plan.KeysOp(_) => PlanNode.Keys
     case Plan.ValuesOp(_) => PlanNode.Values
     case Plan.MapValuesOp(_, _) => PlanNode.MapValues
