@@ -8,7 +8,7 @@ import com.ewoodbury.scarlet.core.{CompareOp, HostText, TextRule, TextTrim}
  * A null cell stays null. An empty string has length zero. `"é"` has length 1 and `"e\u0301"` has
  * length 2. `slice` uses those same units. A start past the end is empty. The end is exclusive and
  * clamped to the string length. `upper`, `lower`, `trim`, `concat`, `left`, `right`, `startsWith`,
- * and `endsWith` use [[TextRule]].
+ * `endsWith`, `position`, and `replace` use [[TextRule]].
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 object WideText:
@@ -207,6 +207,27 @@ object WideText:
         Int32Column.of(values, Validity.pack(count, at => present(at)), count)
       case (other, _) =>
         throw new IllegalArgumentException(s"position of ${other.logicalType} is not supported")
+
+  def replace(column: Column, from: Column, to: Column, count: Int): DictUtf8Column =
+    (column, from, to) match
+      case (texts: DictUtf8Column, search: DictUtf8Column, put: DictUtf8Column) =>
+        val values = new Array[Option[String]](count)
+        var row = 0
+        while row < count do
+          values(row) =
+            if texts.isValid(row) && search.isValid(row) && put.isValid(row) then
+              Some(
+                TextRule.replace(
+                  texts.dictionary(texts.codes(row)),
+                  search.dictionary(search.codes(row)),
+                  put.dictionary(put.codes(row)),
+                ),
+              )
+            else None
+          row += 1
+        DictUtf8Column.fromNullable(values.toSeq)
+      case (other, _, _) =>
+        throw new IllegalArgumentException(s"replace of ${other.logicalType} is not supported")
 
   private def affix(
       column: Column,

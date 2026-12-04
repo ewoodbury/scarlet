@@ -86,3 +86,16 @@ class TestTextRule extends AnyFlatSpec with Matchers:
     TextRule.position("straße", "ß") shouldBe 5
     TextRule.position("e\u0301x", "\u0301") shouldBe 2
   }
+
+  "replace" should "substitute non-overlapping matches and leave an empty search unchanged" in {
+    TextRule.replace("hello", "l", "L") shouldBe "heLLo"
+    TextRule.replace("hello", "ll", "L") shouldBe "heLo"
+    TextRule.replace("hello", "l", "") shouldBe "heo"
+    TextRule.replace("hello", "", "X") shouldBe "hello"
+    TextRule.replace("hello", "z", "x") shouldBe "hello"
+    TextRule.replace("hello", "L", "x") shouldBe "hello"
+    TextRule.replace("aaa", "aa", "b") shouldBe "ba"
+    TextRule.replace("aaaa", "aa", "b") shouldBe "bb"
+    TextRule.replace("straße", "ß", "ss") shouldBe "strasse"
+    TextRule.replace("e\u0301x", "\u0301", "") shouldBe "ex"
+  }

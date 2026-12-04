@@ -360,6 +360,17 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
     agree(sql, ends)
   }
 
+  "replace" should "match DuckDB on a substitution, an empty search, and a null" in {
+    val sql =
+      """select k,
+        |  replace(w, 'l', 'L') as r,
+        |  replace(w, '', 'X') as empty_from,
+        |  replace('hello', 'll', 'L') as folded
+        |from ends
+        |order by k""".stripMargin
+    agree(sql, ends)
+  }
+
   "a window offset" should "match DuckDB on lag, lead, first_value, and last_value" in {
     val sql =
       """select k, q,
