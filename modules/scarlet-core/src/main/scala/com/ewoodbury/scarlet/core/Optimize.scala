@@ -215,7 +215,7 @@ object Optimize:
         rightWidth <- width(right)
         if rightKey.ordinal >= 0 && rightKey.ordinal < rightWidth
       yield leftWidth + rightWidth - 1
-    case Rel.Aggregate(_, keys, measures) => Some(keys.size + measures.size)
+    case Rel.Aggregate(_, keys, measures) => Some(keys.size + 1 + measures.size)
     case Rel.Sort(input, _) => width(input)
     case Rel.Limit(input, _, _) => width(input)
     case Rel.Union(left, _) => width(left)

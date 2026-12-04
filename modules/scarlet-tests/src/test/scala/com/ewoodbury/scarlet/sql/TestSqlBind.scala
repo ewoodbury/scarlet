@@ -9,8 +9,8 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 
 /**
- * sqlRel and optimize on vs off agree on rows and partition counts. A scalar Value is computed
- * before bind; the rebuilt plan is attached and is not executed for that long.
+ * sqlRel and optimize on vs off agree on rows and partition counts. A scalar long is computed on
+ * the same simplified plan that is attached.
  */
 class TestSqlBind extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
