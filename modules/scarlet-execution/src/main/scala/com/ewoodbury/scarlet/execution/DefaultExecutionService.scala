@@ -282,7 +282,7 @@ class DefaultExecutionService extends ExecutionService {
       keys,
       calls,
     )
-    val out = fields ++ calls.map(call => ColumnField(call.name, ColumnKind.Int64))
+    val out = fields ++ calls.map(call => WindowFn.fieldOf(call, fields))
     val decoded = com.ewoodbury.scarlet.columnar.WideBatch.decode(batch, out)
     Seq(Partition(decoded.asInstanceOf[Seq[A]]))
 

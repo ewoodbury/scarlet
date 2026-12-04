@@ -3,12 +3,14 @@ package com.ewoodbury.scarlet.columnar
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Ranking window over already-encoded wide batches, then one batch.
+ * Ranking and running-aggregate window over already-encoded wide batches, then one batch.
  *
  * Rows are ordered by the partition keys ascending, then the window keys, then the input index. A
  * null in a key orders after every present value, in both directions. `row_number` is the 1-based
  * offset in that partition. `rank` shares a number when the window keys compare equal and then
- * skips. `dense_rank` shares a number and does not skip. This does not spill.
+ * skips. `dense_rank` shares a number and does not skip. `sum`, `count`, and `avg` use the whole
+ * partition when there is no ORDER BY, otherwise RANGE unbounded preceding to the current row,
+ * with peers included. A sum or average is null when no value was present. This does not spill.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 object WideWindow:
@@ -23,7 +25,9 @@ object WideWindow:
     require(batches.nonEmpty, "window needs a batch")
     val combined = combine(batches)
     val sorted = order(combined, partitions, keys)
-    append(sorted, calls, ranks(sorted, partitions, keys, calls))
+    val ranks = numbering(sorted, partitions, keys, calls)
+    val aggregates = measures(sorted, partitions, keys, calls)
+    append(sorted, calls, ranks, aggregates)
 
   private def combine(batches: Seq[ColumnBatch]): ColumnBatch =
     val indexed = batches.toIndexedSeq
@@ -61,7 +65,7 @@ object WideWindow:
       slot += 1
     order
 
-  private def ranks(
+  private def numbering(
       batch: ColumnBatch,
       partitions: Vector[Int],
       keys: Vector[SortKey],
@@ -85,24 +89,110 @@ object WideWindow:
           dense += 1L
       var fn = 0
       while fn < calls.size do
-        values(fn)(row) = calls(fn).fn match
-          case WindowFn.RowNumber => rowNumber
-          case WindowFn.Rank => rank
-          case WindowFn.DenseRank => dense
+        calls(fn).fn match
+          case WindowFn.RowNumber => values(fn)(row) = rowNumber
+          case WindowFn.Rank => values(fn)(row) = rank
+          case WindowFn.DenseRank => values(fn)(row) = dense
+          case _ => ()
         fn += 1
       row += 1
     values
 
+  private def measures(
+      batch: ColumnBatch,
+      partitions: Vector[Int],
+      keys: Vector[SortKey],
+      calls: Vector[WindowCall],
+  ): Vector[Option[Column]] =
+    val writers = calls.map(call => writerOf(batch, call))
+    val length = batch.length
+    var row = 0
+    while row < length do
+      val start = row
+      var end = row + 1
+      if keys.isEmpty then
+        while end < length && compareOrdinals(batch, partitions, end, start) == 0 do end += 1
+      else
+        while end < length && compareOrdinals(batch, partitions, end, start) == 0 &&
+          compareKeys(batch, keys, end, start) == 0
+        do end += 1
+      if start == 0 || compareOrdinals(batch, partitions, start, start - 1) != 0 then
+        writers.foreach(_.reset())
+      var at = start
+      while at < end do
+        writers.foreach(_.add(at))
+        at += 1
+      at = start
+      while at < end do
+        writers.foreach(_.write(at))
+        at += 1
+      row = end
+    writers.map(_.column)
+
+  private def writerOf(batch: ColumnBatch, call: WindowCall): Writer =
+    call.fn match
+      case WindowFn.RowNumber | WindowFn.Rank | WindowFn.DenseRank =>
+        EmptyWriter
+      case WindowFn.CountStar =>
+        CountWriter(batch.length, None)
+      case WindowFn.Count(column) =>
+        CountWriter(batch.length, Some(batch.columns(column)))
+      case WindowFn.Sum(column) =>
+        sumWriter(batch.columns(column), batch.length, average = false)
+      case WindowFn.Avg(column) =>
+        sumWriter(batch.columns(column), batch.length, average = true)
+
+  private def sumWriter(column: Column, length: Int, average: Boolean): Writer =
+    column match
+      case ints: Int32Column =>
+        if average then
+          DoubleAvgWriter(
+            length,
+            row => if ints.isValid(row) then Some(ints.values(row).toDouble) else None,
+          )
+        else
+          LongSumWriter(
+            length,
+            row => if ints.isValid(row) then Some(ints.values(row).toLong) else None,
+          )
+      case longs: Int64Column =>
+        if average then
+          DoubleAvgWriter(
+            length,
+            row => if longs.isValid(row) then Some(longs.values(row).toDouble) else None,
+          )
+        else
+          LongSumWriter(
+            length,
+            row => if longs.isValid(row) then Some(longs.values(row)) else None,
+          )
+      case reals: Float64Column =>
+        val read = (row: Int) => if reals.isValid(row) then Some(reals.values(row)) else None
+        if average then DoubleAvgWriter(length, read) else DoubleSumWriter(length, read)
+      case floats: Float32Column =>
+        val read = (row: Int) =>
+          if floats.isValid(row) then Some(floats.values(row).toDouble) else None
+        if average then DoubleAvgWriter(length, read) else DoubleSumWriter(length, read)
+      case decimals: DecimalColumn =>
+        val read = (row: Int) => if decimals.isValid(row) then Some(decimals.values(row)) else None
+        DecimalWriter(length, decimals.precision, decimals.scale, read, average)
+      case other =>
+        val name = if average then "avg" else "sum"
+        throw new IllegalArgumentException(s"$name of ${other.logicalType} is not supported")
+
   private def append(
       batch: ColumnBatch,
       calls: Vector[WindowCall],
-      values: Vector[Array[Long]],
+      ranks: Vector[Array[Long]],
+      aggregates: Vector[Option[Column]],
   ): ColumnBatch =
     var columns = batch.columns
     var schema = batch.schema
     var fn = 0
     while fn < calls.size do
-      val column = Int64Column.of(values(fn), Validity.allValid(batch.length), batch.length)
+      val column = aggregates(fn).getOrElse(
+        Int64Column.of(ranks(fn), Validity.allValid(batch.length), batch.length),
+      )
       columns = columns :+ column
       schema = schema :+ column.logicalType
       fn += 1
@@ -156,3 +246,150 @@ object WideWindow:
         case other =>
           throw new IllegalArgumentException(s"window key ${key.ordinal} is ${other.logicalType}")
       if key.descending then -compared else compared
+
+  private trait Writer:
+    def reset(): Unit
+    def add(row: Int): Unit
+    def write(row: Int): Unit
+    def column: Option[Column]
+
+  private object EmptyWriter extends Writer:
+    def reset(): Unit = ()
+    def add(row: Int): Unit = ()
+    def write(row: Int): Unit = ()
+    def column: Option[Column] = None
+
+  private final class CountWriter(length: Int, source: Option[Column]) extends Writer:
+    private val values = new Array[Long](length)
+    private var count = 0L
+    def reset(): Unit = count = 0L
+    def add(row: Int): Unit =
+      if source.forall(_.isValid(row)) then count += 1L
+    def write(row: Int): Unit = values(row) = count
+    def column: Option[Column] = Some(Int64Column.of(values, Validity.allValid(length), length))
+
+  private final class LongSumWriter(length: Int, read: Int => Option[Long]) extends Writer:
+    private val values = new Array[Long](length)
+    private val present = new Array[Boolean](length)
+    private var total = 0L
+    private var seen = 0
+    def reset(): Unit =
+      total = 0L
+      seen = 0
+    def add(row: Int): Unit =
+      read(row).foreach { value =>
+        total += value
+        seen += 1
+      }
+    def write(row: Int): Unit =
+      if seen > 0 then
+        values(row) = total
+        present(row) = true
+    def column: Option[Column] =
+      Some(Int64Column.of(values, Validity.pack(length, row => present(row)), length))
+
+  private final class DoubleSumWriter(length: Int, read: Int => Option[Double]) extends Writer:
+    private val values = new Array[Double](length)
+    private val present = new Array[Boolean](length)
+    private var total = 0.0
+    private var seen = 0
+    def reset(): Unit =
+      total = 0.0
+      seen = 0
+    def add(row: Int): Unit =
+      read(row).foreach { value =>
+        total += value
+        seen += 1
+      }
+    def write(row: Int): Unit =
+      if seen > 0 then
+        values(row) = total
+        present(row) = true
+    def column: Option[Column] =
+      Some(Float64Column.of(values, Validity.pack(length, row => present(row)), length))
+
+  private final class DoubleAvgWriter(length: Int, read: Int => Option[Double]) extends Writer:
+    private val values = new Array[Double](length)
+    private val present = new Array[Boolean](length)
+    private var total = 0.0
+    private var seen = 0
+    def reset(): Unit =
+      total = 0.0
+      seen = 0
+    def add(row: Int): Unit =
+      read(row).foreach { value =>
+        total += value
+        seen += 1
+      }
+    def write(row: Int): Unit =
+      if seen > 0 then
+        values(row) = total / seen.toDouble
+        present(row) = true
+    def column: Option[Column] =
+      Some(Float64Column.of(values, Validity.pack(length, row => present(row)), length))
+
+  private final class DecimalWriter(
+      length: Int,
+      precision: Int,
+      scale: Int,
+      read: Int => Option[Long],
+      average: Boolean,
+  ) extends Writer:
+    private val values = new Array[Long](length)
+    private val present = new Array[Boolean](length)
+    private var total = 0L
+    private var seen = 0
+    private val stored: ColumnKind =
+      if average then
+        DecimalRules
+          .divKind(precision, scale, DecimalRules.MaxPrecision, 0)
+          .getOrElse(
+            throw new IllegalArgumentException("avg of that decimal is not supported"),
+          )
+      else ColumnKind.Decimal(DecimalRules.MaxPrecision, scale)
+    def reset(): Unit =
+      total = 0L
+      seen = 0
+    def add(row: Int): Unit =
+      read(row).foreach { value =>
+        total =
+          try Math.addExact(total, value)
+          catch
+            case _: ArithmeticException =>
+              throw new IllegalArgumentException(
+                s"decimal value does not fit precision ${DecimalRules.MaxPrecision}",
+              )
+        seen += 1
+      }
+    def write(row: Int): Unit =
+      if seen > 0 then
+        if average then
+          val (unscaled, _) =
+            DecimalRules.divide(
+              total,
+              DecimalRules.MaxPrecision,
+              scale,
+              seen.toLong,
+              DecimalRules.MaxPrecision,
+              0,
+            )
+          values(row) = unscaled
+          present(row) = true
+        else
+          values(row) = total
+          present(row) = true
+    def column: Option[Column] =
+      val kind = stored
+      kind match
+        case ColumnKind.Decimal(outPrecision, outScale) =>
+          Some(
+            DecimalColumn.of(
+              outPrecision,
+              outScale,
+              values,
+              Validity.pack(length, row => present(row)),
+              length,
+            ),
+          )
+        case other =>
+          throw new IllegalStateException(s"decimal window produced $other")

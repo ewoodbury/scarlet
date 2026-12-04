@@ -20,7 +20,7 @@ private[execution] object ColumnWindow:
     val fields = schemaOf(parts)
     val _ = query
     val batch = WideWindow.rank(batchesOrEmpty(parts, fields), partitions, keys, calls)
-    val out = fields ++ calls.map(call => ColumnField(call.name, ColumnKind.Int64))
+    val out = fields ++ calls.map(call => WindowFn.fieldOf(call, fields))
     Seq(Partition(Seq(WideColumnExchange.ColumnSlice(out, batch))))
 
   private def schemaOf(parts: Seq[Partition[_]]): Vector[ColumnField] =
