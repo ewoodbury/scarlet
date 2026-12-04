@@ -5,8 +5,10 @@ package com.ewoodbury.scarlet.core
  * column. A project under another project drops columns the outer project does not read. A filter
  * on a join output moves to the side that owns the column; a right-side filter stays above a left
  * join. A filter on an aggregate key moves under the group; a filter on a measure stays above. A
- * project over a join keeps only the used columns and the join keys on each side. A compute whose
- * inputs are literals folds to a literal column. A filter that is always true is dropped.
+ * filter moves under a compute when the predicate is not the new column; a filter on the computed
+ * column stays above. A project over a join keeps only the used columns and the join keys on each
+ * side. A compute whose inputs are literals folds to a literal column. A filter that is always
+ * true is dropped.
  *
  * There is no join reorder and no cost model. Unused group measures stay in place.
  */
@@ -40,6 +42,12 @@ object Optimize:
           pushedJoin(join, column, compare)
         case Rel.Aggregate(inner, keys, measures) =>
           pushedGroup(inner, keys, measures, column, compare)
+        case Rel.Compute(inner, expr, name) =>
+          width(inner) match
+            case Some(innerWidth) if column >= 0 && column < innerWidth =>
+              simplify(Rel.Compute(Rel.Filter(inner, column, compare), expr, name))
+            case _ =>
+              dropTrueFilter(Rel.Compute(inner, expr, name), column, compare)
         case other => dropTrueFilter(other, column, compare)
     case Rel.Compute(input, expr, name) =>
       foldCompute(simplify(input), expr, name)
