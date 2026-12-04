@@ -439,3 +439,43 @@ class TestOptimize extends AnyFlatSpec with Matchers:
     val project = Rel.Project(sorted, Vector(0 -> "n"))
     Optimize.simplify(project) shouldBe project
   }
+
+  "a project over a sorted join" should "renumber the keys below the sort" in {
+    val join = Rel.Join(
+      scan,
+      right,
+      JoinKey(0),
+      JoinKey(0),
+      broadcast = None,
+      outer = false,
+    )
+    val sorted = Rel.Sort(join, Vector(SortKey(2, descending = true)))
+    Optimize.simplify(Rel.Project(sorted, Vector(2 -> "p"))) shouldBe Rel.Sort(
+      Rel.Project(
+        Rel.Join(
+          Rel.Project(scan, Vector(0 -> "c0")),
+          right,
+          JoinKey(0),
+          JoinKey(0),
+          broadcast = None,
+          outer = false,
+        ),
+        Vector(1 -> "p"),
+      ),
+      Vector(SortKey(0, descending = true)),
+    )
+  }
+
+  it should "stay above the sort when it drops a sort key" in {
+    val join = Rel.Join(
+      scan,
+      right,
+      JoinKey(0),
+      JoinKey(0),
+      broadcast = None,
+      outer = false,
+    )
+    val project =
+      Rel.Project(Rel.Sort(join, Vector(SortKey(2, descending = false))), Vector(0 -> "n"))
+    Optimize.simplify(project) shouldBe project
+  }
