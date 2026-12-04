@@ -191,13 +191,18 @@ class TestWideJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     both(limited).size shouldBe 1
   }
 
-  it should "pack a three-key sort of a duplicate-name join for a parent filter" in {
+  it should "lower a three-key sort of a duplicate-name join under a parent filter" in {
     val joined = overlapping.hashJoinColumns(overlapRight, 0, 0)
     val sorted = DistCollection(
       Plan.WideSortOp(joined.plan, SortKey.fromPairs(Vector((0, false), (1, false), (2, false)))),
     )
     val planned = sorted.filterColumn(0, ColumnCompare(CompareOp.Gt, ColumnLiteral.Int32(0)))
-    ColumnarPlanner.lower(sorted.plan).shouldBeEmpty
+    ColumnarPlanner.lower(sorted.plan).map(_.shape) shouldBe Some(
+      "WideSort(WideHashJoin(Scan,Scan))",
+    )
+    ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some(
+      "WideFilter0(WideSort(WideHashJoin(Scan,Scan)))",
+    )
     val rows = both(planned)
     rows.map(_.fields).distinct shouldBe List(overlapFields)
     cells(rows) shouldBe cellsOf(
