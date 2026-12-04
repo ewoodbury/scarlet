@@ -393,6 +393,18 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
     agree(sql, ends)
   }
 
+  "lpad and rpad" should "match DuckDB on a pad, a truncate, and a null" in {
+    val sql =
+      """select k,
+        |  lpad(w, 5, '.') as l,
+        |  rpad(w, 5, '.') as r,
+        |  lpad('hi', 0, '.') as empty,
+        |  lpad('ab', 5, 'xy') as folded
+        |from ends
+        |order by k""".stripMargin
+    agree(sql, ends)
+  }
+
   "a window offset" should "match DuckDB on lag, lead, first_value, and last_value" in {
     val sql =
       """select k, q,

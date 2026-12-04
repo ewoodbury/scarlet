@@ -87,6 +87,10 @@ object WideExpr:
         WideText.repeat(at(batch, input), at(batch, count), length)
       case ColumnExpr.Reverse(input) =>
         WideText.reverse(at(batch, input), length)
+      case ColumnExpr.Lpad(input, width, pad) =>
+        WideText.lpad(at(batch, input), at(batch, width), at(batch, pad), length)
+      case ColumnExpr.Rpad(input, width, pad) =>
+        WideText.rpad(at(batch, input), at(batch, width), at(batch, pad), length)
       case ColumnExpr.Minute(input) =>
         WideEpoch.minute(at(batch, input), length)
       case ColumnExpr.TruncMinute(input) =>

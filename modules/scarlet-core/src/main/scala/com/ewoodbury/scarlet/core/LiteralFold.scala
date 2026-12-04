@@ -94,8 +94,32 @@ private[core] object LiteralFold:
         cols.lift(input).flatten.flatMap(scalar).collect { case ColumnLiteral.Utf8(value) =>
           ColumnLiteral.Utf8(TextRule.reverse(value))
         }
+      case ColumnExpr.Lpad(input, width, pad) =>
+        foldedPad(input, width, pad, cols, TextRule.lpad)
+      case ColumnExpr.Rpad(input, width, pad) =>
+        foldedPad(input, width, pad, cols, TextRule.rpad)
       case ColumnExpr.IsNull(input) =>
         cols.lift(input).flatten.flatMap(scalar).map(_ => ColumnLiteral.Bool(false))
+      case _ => None
+
+  private def foldedPad(
+      input: Int,
+      width: Int,
+      pad: Int,
+      cols: Vector[Option[ColumnLiteral]],
+      take: (String, Int, String) => String,
+  ): Option[ColumnLiteral] =
+    (
+      cols.lift(input).flatten.flatMap(scalar),
+      cols.lift(width).flatten.flatMap(scalar),
+      cols.lift(pad).flatten.flatMap(scalar),
+    ) match
+      case (
+            Some(ColumnLiteral.Utf8(text)),
+            Some(ColumnLiteral.Int32(units)),
+            Some(ColumnLiteral.Utf8(fill)),
+          ) =>
+        Some(ColumnLiteral.Utf8(take(text, units, fill)))
       case _ => None
 
   private def foldedRepeat(
