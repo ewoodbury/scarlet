@@ -104,6 +104,20 @@ class TestSqlDerivedSet extends AnyFlatSpec with BeforeAndAfterEach with SqlQuer
     sameRows(columnar, DuckConformance.query(sql, tables, Set.empty)) shouldBe true
   }
 
+  "a derived set operation with a column list" should "rename and filter by the new name" in {
+    val sql =
+      "select x from (select id from dups intersect all select id from others) t(x) " +
+        "where x < 3 order by x"
+    val _ = same(sql, ids(1, 1, 2, 2))
+  }
+
+  "a nested derived set operation" should "match DuckDB" in {
+    val sql =
+      "select id from (select id from (select id from dups except all select id from others) a " +
+        "where id > 1) b where id < 3 order by id"
+    val _ = same(sql, ids(2))
+  }
+
   "a derived set operation without an alias" should "name the node" in {
     refused(
       "select id from (select id from dups except select id from others) where id > 1",
