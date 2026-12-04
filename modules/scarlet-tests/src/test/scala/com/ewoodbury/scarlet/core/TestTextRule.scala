@@ -151,3 +151,11 @@ class TestTextRule extends AnyFlatSpec with Matchers:
     }
     right.getMessage should include("Insufficient padding in RPAD")
   }
+
+  "concatWs" should "join present strings with a separator and treat an empty list as empty" in {
+    TextRule.concatWs(",", Seq("a", "b")) shouldBe "a,b"
+    TextRule.concatWs(",", Seq("a")) shouldBe "a"
+    TextRule.concatWs(",", Seq.empty) shouldBe ""
+    TextRule.concatWs("::", Seq("a", "", "b")) shouldBe "a::::b"
+    TextRule.concatWs("", Seq("x", "z")) shouldBe "xz"
+  }

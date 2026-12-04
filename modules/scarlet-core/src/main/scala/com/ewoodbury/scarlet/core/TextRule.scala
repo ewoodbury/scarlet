@@ -14,17 +14,18 @@ import scala.annotation.tailrec
  * map one Unicode code point at a time. `Character.toUpperCase` leaves `ß` unchanged; the map uses
  * `ẞ` so the result matches DuckDB. Default `trim` drops Unicode space separators
  * (`Character.isSpaceChar`) from the named ends. A second argument lists the code points to drop
- * instead. An empty list leaves the string. `concat` joins two strings in order. `left` and
- * `right` take a UTF-16 count from that end; a negative count drops that many units from the other
- * end. `startsWith` and `endsWith` are case-sensitive and treat an empty pattern as a match.
- * `position` is the 1-based UTF-16 start of a needle, or 0 if it is missing; an empty needle is 1.
- * `replace` substitutes each non-overlapping left-to-right occurrence of a search string; an empty
- * search leaves the string. `repeat` concatenates a positive number of copies; a non-positive
- * count is empty, and a result longer than `Int.MaxValue` units names the count. `reverse` is by
- * Unicode grapheme cluster, so a combining mark stays with its base. `lpad` and `rpad` use a
- * Unicode code-point width; a non-positive width is empty, a longer string is truncated to that
- * many leading code points, and an empty pad is an error only when padding is needed. `LIKE` stays
- * [[LikeMatch]]. Equality of a dictionary string stays on its codes.
+ * instead. An empty list leaves the string. `concat` joins two strings in order. `concatWs` joins
+ * present strings with a separator; an empty list is empty. `left` and `right` take a UTF-16 count
+ * from that end; a negative count drops that many units from the other end. `startsWith` and
+ * `endsWith` are case-sensitive and treat an empty pattern as a match. `position` is the 1-based
+ * UTF-16 start of a needle, or 0 if it is missing; an empty needle is 1. `replace` substitutes
+ * each non-overlapping left-to-right occurrence of a search string; an empty search leaves the
+ * string. `repeat` concatenates a positive number of copies; a non-positive count is empty, and a
+ * result longer than `Int.MaxValue` units names the count. `reverse` is by Unicode grapheme
+ * cluster, so a combining mark stays with its base. `lpad` and `rpad` use a Unicode code-point
+ * width; a non-positive width is empty, a longer string is truncated to that many leading code
+ * points, and an empty pad is an error only when padding is needed. `LIKE` stays [[LikeMatch]].
+ * Equality of a dictionary string stays on its codes.
  */
 enum TextTrim:
   case Both, Leading, Trailing
@@ -50,6 +51,8 @@ object TextRule:
   def trim(text: String, end: TextTrim): String = cut(text, end, Character.isSpaceChar)
 
   def concat(left: String, right: String): String = left.concat(right)
+
+  def concatWs(sep: String, parts: Seq[String]): String = parts.mkString(sep)
 
   def left(text: String, units: Int): String =
     if units >= 0 then slice(text, 1, units)

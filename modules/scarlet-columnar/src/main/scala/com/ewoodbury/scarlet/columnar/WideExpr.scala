@@ -71,6 +71,8 @@ object WideExpr:
         WideText.trim(at(batch, input), at(batch, chars), end, length)
       case ColumnExpr.Concat(left, right, skipNull) =>
         WideText.concat(at(batch, left), at(batch, right), skipNull, length)
+      case ColumnExpr.ConcatWs(sep, parts) =>
+        WideText.concatWs(at(batch, sep), parts.map(part => at(batch, part)), length)
       case ColumnExpr.Left(input, count) =>
         WideText.left(at(batch, input), at(batch, count), length)
       case ColumnExpr.Right(input, count) =>

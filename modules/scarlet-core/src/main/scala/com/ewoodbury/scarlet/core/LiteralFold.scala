@@ -76,6 +76,8 @@ private[core] object LiteralFold:
         foldedTrim(input, end, chars, cols)
       case ColumnExpr.Concat(left, right, _) =>
         foldedConcat(left, right, cols)
+      case ColumnExpr.ConcatWs(sep, parts) =>
+        foldedConcatWs(sep, parts, cols)
       case ColumnExpr.Left(input, count) =>
         foldedEnd(input, count, cols, TextRule.left)
       case ColumnExpr.Right(input, count) =>
@@ -200,6 +202,22 @@ private[core] object LiteralFold:
     (cols.lift(left).flatten.flatMap(scalar), cols.lift(right).flatten.flatMap(scalar)) match
       case (Some(ColumnLiteral.Utf8(leftValue)), Some(ColumnLiteral.Utf8(rightValue))) =>
         Some(ColumnLiteral.Utf8(TextRule.concat(leftValue, rightValue)))
+      case _ => None
+
+  private def foldedConcatWs(
+      sep: Int,
+      parts: Vector[Int],
+      cols: Vector[Option[ColumnLiteral]],
+  ): Option[ColumnLiteral] =
+    cols.lift(sep).flatten.flatMap(scalar) match
+      case Some(ColumnLiteral.Utf8(sepValue)) =>
+        val folded = parts.map(at => cols.lift(at).flatten.flatMap(scalar))
+        if folded.forall(_.isDefined) then
+          val present = folded.collect { case Some(ColumnLiteral.Utf8(value)) => value }
+          if present.sizeCompare(parts) == 0 then
+            Some(ColumnLiteral.Utf8(TextRule.concatWs(sepValue, present)))
+          else None
+        else None
       case _ => None
 
   private def foldedTrim(

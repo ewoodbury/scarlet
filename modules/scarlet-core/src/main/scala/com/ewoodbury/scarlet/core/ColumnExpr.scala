@@ -14,30 +14,31 @@ package com.ewoodbury.scarlet.core
  * `upper` and `lower` map one Unicode code point at a time; `ß` becomes `ẞ`. Default `trim` drops
  * Unicode space separators from both ends, or from the named end. A second string lists the code
  * points to drop instead. `concat` joins two strings; when `skipNull` is true a null side is
- * dropped and two nulls are empty, and when it is false a null side yields null. `left` and
- * `right` take a UTF-16 count from that end of a string; a negative count drops that many units
- * from the other end. A null string or a null count is null. `startsWith` and `endsWith` are
- * case-sensitive bools of two strings; an empty pattern is true, and a null side is null.
- * `position` is the 1-based UTF-16 start of a needle in a string, or 0 if it is missing; an empty
- * needle is 1, and a null side is null. `replace` substitutes each non-overlapping left-to-right
- * occurrence of a search string; an empty search leaves the string, and a null side is null.
- * `repeat` concatenates a positive number of copies of a string; a non-positive count is empty, a
- * result longer than Int.MaxValue units names the count, and a null string or a null count is
- * null. `reverse` is by Unicode grapheme cluster, so a combining mark stays with its base, and a
- * null string is null. `lpad` and `rpad` use a Unicode code-point width; a non-positive width is
- * empty, a longer string is truncated to that many leading code points, an empty pad is an error
- * only when padding is needed, and a null side is null. The one host replace keeps the captured
- * host, and any other pattern stays out. `minute` and a truncation to a minute read an int64 epoch
- * in seconds. `year` of an int32 day uses [[DateRule.yearOfDay]], and `year` of an int64 epoch
- * uses [[DateRule.yearOfEpoch]]. `month`, `day`, `hour`, `second`, `dow`, `doy`, `quarter`, and
- * `week` use the matching [[DateRule]] readers on the same kinds. `hour` and `second` of a day
- * count are 0. `dow` is Sunday=0 through Saturday=6. `isodow` is Monday=1 through Sunday=7. `week`
- * is the ISO 8601 week. `isoyear` is the ISO 8601 year of that week. A date literal compared with
- * an int is the day count, and compared with a long is midnight seconds. A searched case has one
- * condition and two arms of one kind: a null condition yields null, and a null chosen arm yields
- * null. The unchosen arm is not read. An int arm is not widened to long. A string compare uses
- * [[CompareOp.text]]. `IS NULL` is a bool that is never null: true when the input is null, false
- * when it is present.
+ * dropped and two nulls are empty, and when it is false a null side yields null. `concatWs` joins
+ * present strings with a separator; a null separator is null, and when every value is null the
+ * result is empty. `left` and `right` take a UTF-16 count from that end of a string; a negative
+ * count drops that many units from the other end. A null string or a null count is null.
+ * `startsWith` and `endsWith` are case-sensitive bools of two strings; an empty pattern is true,
+ * and a null side is null. `position` is the 1-based UTF-16 start of a needle in a string, or 0 if
+ * it is missing; an empty needle is 1, and a null side is null. `replace` substitutes each
+ * non-overlapping left-to-right occurrence of a search string; an empty search leaves the string,
+ * and a null side is null. `repeat` concatenates a positive number of copies of a string; a
+ * non-positive count is empty, a result longer than Int.MaxValue units names the count, and a null
+ * string or a null count is null. `reverse` is by Unicode grapheme cluster, so a combining mark
+ * stays with its base, and a null string is null. `lpad` and `rpad` use a Unicode code-point
+ * width; a non-positive width is empty, a longer string is truncated to that many leading code
+ * points, an empty pad is an error only when padding is needed, and a null side is null. The one
+ * host replace keeps the captured host, and any other pattern stays out. `minute` and a truncation
+ * to a minute read an int64 epoch in seconds. `year` of an int32 day uses [[DateRule.yearOfDay]],
+ * and `year` of an int64 epoch uses [[DateRule.yearOfEpoch]]. `month`, `day`, `hour`, `second`,
+ * `dow`, `doy`, `quarter`, and `week` use the matching [[DateRule]] readers on the same kinds.
+ * `hour` and `second` of a day count are 0. `dow` is Sunday=0 through Saturday=6. `isodow` is
+ * Monday=1 through Sunday=7. `week` is the ISO 8601 week. `isoyear` is the ISO 8601 year of that
+ * week. A date literal compared with an int is the day count, and compared with a long is midnight
+ * seconds. A searched case has one condition and two arms of one kind: a null condition yields
+ * null, and a null chosen arm yields null. The unchosen arm is not read. An int arm is not widened
+ * to long. A string compare uses [[CompareOp.text]]. `IS NULL` is a bool that is never null: true
+ * when the input is null, false when it is present.
  */
 enum ColumnExpr:
   case Add(left: Int, right: Int)
@@ -57,6 +58,7 @@ enum ColumnExpr:
   case Lower(input: Int)
   case Trim(input: Int, end: TextTrim, chars: Option[Int])
   case Concat(left: Int, right: Int, skipNull: Boolean)
+  case ConcatWs(sep: Int, parts: Vector[Int])
   case Left(input: Int, count: Int)
   case Right(input: Int, count: Int)
   case StartsWith(input: Int, prefix: Int)
@@ -117,6 +119,7 @@ object ColumnExpr:
     case ColumnExpr.Lower(input) => textKind(fields, input)
     case ColumnExpr.Trim(input, _, chars) => trimKind(fields, input, chars)
     case ColumnExpr.Concat(left, right, _) => concatKind(fields, left, right)
+    case ColumnExpr.ConcatWs(sep, parts) => concatWsKind(fields, sep, parts)
     case ColumnExpr.Left(input, count) => endKind(fields, input, count)
     case ColumnExpr.Right(input, count) => endKind(fields, input, count)
     case ColumnExpr.StartsWith(input, prefix) => affixKind(fields, input, prefix)
@@ -343,6 +346,19 @@ object ColumnExpr:
       if leftField.kind == ColumnKind.Utf8
       rightField <- field(fields, right)
       if rightField.kind == ColumnKind.Utf8
+    yield ColumnKind.Utf8
+
+  private def concatWsKind(
+      fields: Vector[ColumnField],
+      sep: Int,
+      parts: Vector[Int],
+  ): Option[ColumnKind] =
+    for
+      sepField <- field(fields, sep)
+      if sepField.kind == ColumnKind.Utf8
+      if parts.forall { at =>
+        field(fields, at).exists(column => column.kind == ColumnKind.Utf8)
+      }
     yield ColumnKind.Utf8
 
   private def trimKind(
