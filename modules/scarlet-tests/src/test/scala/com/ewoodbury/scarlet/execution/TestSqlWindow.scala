@@ -489,11 +489,108 @@ class TestSqlWindow extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     shape should include("WideWindow")
   }
 
-  "a RANGE offset" should "name the node" in {
+  "a RANGE offset" should "include peers within a value distance of the order key" in {
+    val sql =
+      """select k, q, sum(q) over (order by k range between 1 preceding and current row) as total
+        |from sales
+        |order by k, q""".stripMargin
+    val expected = List(
+      Vector(Cell.Int32(1), Cell.Int32(1), Cell.Int64(11)),
+      Vector(Cell.Int32(1), Cell.Int32(10), Cell.Int64(11)),
+      Vector(Cell.Int32(2), Cell.Int32(4), Cell.Int64(20)),
+      Vector(Cell.Int32(2), Cell.Int32(5), Cell.Int64(20)),
+      Vector(Cell.Int32(3), Cell.Int32(7), Cell.Int64(16)),
+    )
+    val (columnar, shape) = rows(sql, sales, optimize = true)
+    val (plain, _) = rows(sql, sales, optimize = false)
+    val (rowPath, _) = rows(sql, sales, optimize = true, columnar = false)
+    columnar shouldBe expected
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, sales, Set.empty)) shouldBe true
+    shape should include("WideWindow")
+  }
+
+  "a RANGE offset through later keys" should "include following peers in the value window" in {
+    val sql =
+      """select k, q, sum(q) over (order by k range between current row and 1 following) as total
+        |from sales
+        |order by k, q""".stripMargin
+    val expected = List(
+      Vector(Cell.Int32(1), Cell.Int32(1), Cell.Int64(20)),
+      Vector(Cell.Int32(1), Cell.Int32(10), Cell.Int64(20)),
+      Vector(Cell.Int32(2), Cell.Int32(4), Cell.Int64(16)),
+      Vector(Cell.Int32(2), Cell.Int32(5), Cell.Int64(16)),
+      Vector(Cell.Int32(3), Cell.Int32(7), Cell.Int64(7)),
+    )
+    val (columnar, shape) = rows(sql, sales, optimize = true)
+    val (plain, _) = rows(sql, sales, optimize = false)
+    val (rowPath, _) = rows(sql, sales, optimize = true, columnar = false)
+    columnar shouldBe expected
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, sales, Set.empty)) shouldBe true
+    shape should include("WideWindow")
+  }
+
+  "a descending RANGE offset" should "measure distance toward the previous key" in {
+    val sql =
+      """select k, q, sum(q) over (order by k desc range between 1 preceding and current row) as total
+        |from sales
+        |order by k desc, q""".stripMargin
+    val (columnar, shape) = rows(sql, sales, optimize = true)
+    val (plain, _) = rows(sql, sales, optimize = false)
+    val (rowPath, _) = rows(sql, sales, optimize = true, columnar = false)
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, sales, Set.empty)) shouldBe true
+    shape should include("WideWindow")
+  }
+
+  "a decimal RANGE offset" should "use a value distance on the decimal key" in {
+    val sql =
+      """select k, price, sum(price) over (order by price range between 1 preceding and current row) as total
+        |from prices
+        |order by price, k""".stripMargin
+    val (columnar, shape) = rows(sql, prices, optimize = true)
+    val (plain, _) = rows(sql, prices, optimize = false)
+    val (rowPath, _) = rows(sql, prices, optimize = true, columnar = false)
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, prices, Set.empty)) shouldBe true
+    shape should include("WideWindow")
+  }
+
+  "first_value over a RANGE offset" should "pick the first row in the value window" in {
+    val sql =
+      """select k, q,
+        |  first_value(q) over (order by k range between 1 preceding and current row) as first
+        |from sales
+        |order by k, q""".stripMargin
+    val (columnar, shape) = rows(sql, sales, optimize = true)
+    val (plain, _) = rows(sql, sales, optimize = false)
+    val (rowPath, _) = rows(sql, sales, optimize = true, columnar = false)
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, sales, Set.empty)) shouldBe true
+    shape should include("WideWindow")
+  }
+
+  "a RANGE offset on two keys" should "name the node" in {
     val thrown = the[IllegalArgumentException] thrownBy {
       val _ = Sql.run(
-        "select k, sum(q) over (order by k range between 1 preceding and current row) as total from sales",
+        "select k, sum(q) over (order by k, q range between 1 preceding and current row) as total from sales",
         sales,
+      )
+    }
+    thrown.getMessage should include("AnalyticExpression")
+  }
+
+  "a RANGE offset on a string key" should "name the node" in {
+    val thrown = the[IllegalArgumentException] thrownBy {
+      val _ = Sql.run(
+        "select grp, sum(k) over (order by grp range between 1 preceding and current row) as total from grouped",
+        grouped,
       )
     }
     thrown.getMessage should include("AnalyticExpression")

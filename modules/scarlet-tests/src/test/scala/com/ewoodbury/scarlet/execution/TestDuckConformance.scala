@@ -185,6 +185,16 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
     agree(sql, sales)
   }
 
+  "a RANGE offset" should "match DuckDB on a value distance" in {
+    val sql =
+      """select k, q,
+        |  sum(q) over (order by k range between 1 preceding and current row) as prev,
+        |  sum(q) over (order by k range between current row and 1 following) as next
+        |from sales
+        |order by k, q""".stripMargin
+    agree(sql, sales)
+  }
+
   "a window offset" should "match DuckDB on lag, lead, first_value, and last_value" in {
     val sql =
       """select k, q,
