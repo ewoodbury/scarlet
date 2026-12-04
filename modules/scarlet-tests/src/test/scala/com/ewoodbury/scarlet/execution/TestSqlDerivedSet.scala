@@ -1,0 +1,115 @@
+package com.ewoodbury.scarlet.execution
+
+import org.scalatest.BeforeAndAfterEach
+import org.scalatest.flatspec.AnyFlatSpec
+
+import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.core.*
+
+/**
+ * A derived table whose body is a set operation, with WHERE above it. The optimizer pushes the
+ * filter under DISTINCT, INTERSECT [ALL], and EXCEPT [ALL]; rows match optimize off, the row path,
+ * and DuckDB.
+ */
+@SuppressWarnings(Array("org.wartremover.warts.Equals"))
+class TestSqlDerivedSet extends AnyFlatSpec with BeforeAndAfterEach with SqlQueryCheck:
+
+  private val original = ScarletConf.get
+  private val base = original.copy(
+    columnarExecution = true,
+    columnarBatchSize = 4,
+    threadPoolSize = 2,
+    defaultShufflePartitions = 2,
+    spillEnabled = false,
+    sqlRel = true,
+  )
+
+  override def beforeEach(): Unit =
+    super.beforeEach()
+    ExecutionModuleSupport.initialize()
+    ScarletConf.set(base)
+
+  override def afterEach(): Unit =
+    ScarletConf.set(original)
+    ()
+
+  private def same(sql: String, expected: List[Vector[Cell]]): String =
+    val (columnar, shape) = rows(sql, tables, optimize = true)
+    val (plain, _) = rows(sql, tables, optimize = false)
+    val (rowPath, _) = rows(sql, tables, optimize = true, columnar = false)
+    columnar shouldBe expected
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, tables, Set.empty)) shouldBe true
+    shape
+
+  private def ids(values: Int*): List[Vector[Cell]] = values.toList.map(v => Vector(Cell.Int32(v)))
+
+  "a filter over a derived distinct" should "match DuckDB" in {
+    val sql = "select id from (select distinct id from dups) t where id > 1 order by id"
+    val _ = same(sql, ids(2, 3))
+  }
+
+  "a filter over a derived intersect" should "match DuckDB" in {
+    val sql =
+      "select id from (select id from dups intersect select id from others) t " +
+        "where id > 1 order by id"
+    same(sql, ids(2)) should include("WideIntersect(WideFilter0(Scan), WideFilter0(Scan))")
+  }
+
+  "a filter over a derived intersect all" should "keep the smaller count" in {
+    val sql =
+      "select id from (select id from dups intersect all select id from others) t " +
+        "where id > 1 order by id"
+    val _ = same(sql, ids(2, 2))
+  }
+
+  "a filter over a derived except" should "match DuckDB" in {
+    val sql =
+      "select id from (select id from dups except select id from others) t " +
+        "where id > 1 order by id"
+    same(sql, ids(3)) should include("WideExcept(WideFilter0(Scan), WideFilter0(Scan))")
+  }
+
+  "a filter over a derived except all" should "subtract copies under the filter" in {
+    val sql =
+      "select id from (select id from dups except all select id from others) t " +
+        "where id > 1 order by id"
+    val _ = same(sql, ids(2, 3, 3))
+  }
+
+  "a filter over a derived union all" should "match DuckDB" in {
+    val sql =
+      "select id from (select id from dups union all select id from others) t " +
+        "where id < 2 order by id"
+    val _ = same(sql, ids(1, 1, 1, 1))
+  }
+
+  "a derived set operation without an alias" should "name the node" in {
+    refused(
+      "select id from (select id from dups except select id from others) where id > 1",
+      "ParenthesedSelect",
+      tables,
+    )
+  }
+
+  "a lateral derived table" should "name the node" in {
+    refused(
+      "select d.id from dups d, lateral (select id from others where others.id = d.id) t",
+      "Join",
+      tables,
+    )
+  }
+
+  // dups: 1,1,2,2,2,3,3   others: 1,2,2,4,1
+  private def tables: Map[String, DistCollection[WideRow]] =
+    Map(
+      "dups" -> DistCollection.ofColumns(
+        Vector(WideInput.ints("id", Array(1, 1, 2, 2, 2, 3, 3))),
+        1,
+      ),
+      "others" -> DistCollection.ofColumns(
+        Vector(WideInput.ints("id", Array(1, 2, 2, 4, 1))),
+        1,
+      ),
+    )
