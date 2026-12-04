@@ -71,25 +71,27 @@ private object SqlExpr:
       frame: SqlConvert.Frame,
   ): (SqlConvert.Frame, Int) =
     val name = extract.getName
-    if named(name, "year") then datePart(extract, frame, ColumnExpr.Year.apply, "year")
-    else if named(name, "month") then datePart(extract, frame, ColumnExpr.Month.apply, "month")
-    else if named(name, "day") then datePart(extract, frame, ColumnExpr.Day.apply, "day")
-    else if named(name, "hour") then datePart(extract, frame, ColumnExpr.Hour.apply, "hour")
-    else if named(name, "second") then datePart(extract, frame, ColumnExpr.Second.apply, "second")
-    else if named(name, "dow") || named(name, "dayofweek") then
+    if SqlString.named(name, "year") then datePart(extract, frame, ColumnExpr.Year.apply, "year")
+    else if SqlString.named(name, "month") then
+      datePart(extract, frame, ColumnExpr.Month.apply, "month")
+    else if SqlString.named(name, "day") then datePart(extract, frame, ColumnExpr.Day.apply, "day")
+    else if SqlString.named(name, "hour") then
+      datePart(extract, frame, ColumnExpr.Hour.apply, "hour")
+    else if SqlString.named(name, "second") then
+      datePart(extract, frame, ColumnExpr.Second.apply, "second")
+    else if SqlString.named(name, "dow") || SqlString.named(name, "dayofweek") then
       datePart(extract, frame, ColumnExpr.Dow.apply, "dow")
-    else if named(name, "doy") || named(name, "dayofyear") then
+    else if SqlString.named(name, "doy") || SqlString.named(name, "dayofyear") then
       datePart(extract, frame, ColumnExpr.Doy.apply, "doy")
-    else if named(name, "quarter") then
+    else if SqlString.named(name, "quarter") then
       datePart(extract, frame, ColumnExpr.Quarter.apply, "quarter")
-    else if named(name, "week") then datePart(extract, frame, ColumnExpr.Week.apply, "week")
-    else if named(name, "isodow") then datePart(extract, frame, ColumnExpr.Isodow.apply, "isodow")
-    else if named(name, "isoyear") then
+    else if SqlString.named(name, "week") then
+      datePart(extract, frame, ColumnExpr.Week.apply, "week")
+    else if SqlString.named(name, "isodow") then
+      datePart(extract, frame, ColumnExpr.Isodow.apply, "isodow")
+    else if SqlString.named(name, "isoyear") then
       datePart(extract, frame, ColumnExpr.Isoyear.apply, "isoyear")
     else minuteOf(extract, frame)
-
-  private def named(name: String, expected: String): Boolean =
-    name != null && name.equalsIgnoreCase(expected)
 
   private def datePart(
       extract: ExtractExpression,

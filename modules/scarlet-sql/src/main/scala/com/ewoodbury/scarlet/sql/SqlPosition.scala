@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.sql
 import scala.jdk.CollectionConverters.*
 
 import net.sf.jsqlparser.expression.operators.relational.NamedExpressionList
-import net.sf.jsqlparser.expression.{Expression, Function, NullValue}
+import net.sf.jsqlparser.expression.{Expression, Function}
 
 import com.ewoodbury.scarlet.core.*
 
@@ -19,13 +19,13 @@ private[sql] object SqlPosition:
 
   def mentioned(function: Function): Boolean =
     val name = function.getName
-    name != null && (named(name, "position") || search(name))
+    name != null && (SqlString.named(name, "position") || search(name))
 
   def bind(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     if function.isDistinct || function.isUnique || !mentioned(function) then
       SqlConvert.unsupported(function)
     val name = function.getName
-    if named(name, "position") then bindPosition(function, frame)
+    if SqlString.named(name, "position") then bindPosition(function, frame)
     else bindSearch(function, frame)
 
   private def bindPosition(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
@@ -51,7 +51,7 @@ private[sql] object SqlPosition:
       needle: Expression,
       frame: SqlConvert.Frame,
   ): (SqlConvert.Frame, Int) =
-    if isNull(source) || isNull(needle) then nullInt(frame)
+    if SqlString.isNull(source) || SqlString.isNull(needle) then nullInt(frame)
     else
       val name = function.getName
       val (placed, ordinal) = SqlString.sideText(source, frame)
@@ -74,13 +74,5 @@ private[sql] object SqlPosition:
     if raw == null then Nil
     else raw.asScala.toList.collect { case expression: Expression => expression }
 
-  private def isNull(expr: Expression): Boolean =
-    SqlConvert.unwrap(expr) match
-      case _: NullValue => true
-      case _ => false
-
   private def search(name: String): Boolean =
-    named(name, "strpos") || named(name, "instr")
-
-  private def named(name: String, expected: String): Boolean =
-    name != null && name.equalsIgnoreCase(expected)
+    SqlString.named(name, "strpos") || SqlString.named(name, "instr")

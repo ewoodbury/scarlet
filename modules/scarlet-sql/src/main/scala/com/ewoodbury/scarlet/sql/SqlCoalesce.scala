@@ -17,17 +17,14 @@ private[sql] object SqlCoalesce:
 
   def mentioned(function: Function): Boolean =
     val name = function.getName
-    name != null && (named(name, "coalesce") || named(name, "nullif"))
+    name != null && (SqlString.named(name, "coalesce") || SqlString.named(name, "nullif"))
 
   def bind(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     if function.isDistinct || function.isUnique then SqlConvert.unsupported(function)
     val name = function.getName
-    if named(name, "coalesce") then coalesce(function, frame)
-    else if named(name, "nullif") then nullIf(function, frame)
+    if SqlString.named(name, "coalesce") then coalesce(function, frame)
+    else if SqlString.named(name, "nullif") then nullIf(function, frame)
     else SqlConvert.unsupported(function)
-
-  private def named(name: String, expected: String): Boolean =
-    name != null && name.equalsIgnoreCase(expected)
 
   private def coalesce(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     val args = SqlConvert.arguments(function).map(SqlConvert.unwrap).filterNot(nullLiteral)

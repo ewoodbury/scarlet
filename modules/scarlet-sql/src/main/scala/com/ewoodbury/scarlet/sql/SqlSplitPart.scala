@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.sql
 
-import net.sf.jsqlparser.expression.{Expression, Function, NullValue}
+import net.sf.jsqlparser.expression.Function
 
 import com.ewoodbury.scarlet.core.*
 
@@ -15,13 +15,14 @@ private[sql] object SqlSplitPart:
 
   def mentioned(function: Function): Boolean =
     val name = function.getName
-    name != null && named(name, "split_part")
+    name != null && SqlString.named(name, "split_part")
 
   def bind(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     if function.isDistinct || function.isUnique || !mentioned(function) then
       SqlConvert.unsupported(function)
     SqlConvert.arguments(function) match
-      case List(source, delim, index) if isNull(source) || isNull(delim) || isNull(index) =>
+      case List(source, delim, index)
+          if SqlString.isNull(source) || SqlString.isNull(delim) || SqlString.isNull(index) =>
         SqlString.nullText(frame)
       case List(source, delim, index) =>
         val (placed, ordinal) = SqlString.sideText(source, frame)
@@ -41,11 +42,3 @@ private[sql] object SqlSplitPart:
           case (other, _, _) =>
             throw new IllegalArgumentException(s"split_part of $other is not supported")
       case _ => SqlConvert.unsupported(function)
-
-  private def isNull(expr: Expression): Boolean =
-    SqlConvert.unwrap(expr) match
-      case _: NullValue => true
-      case _ => false
-
-  private def named(name: String, expected: String): Boolean =
-    name != null && name.equalsIgnoreCase(expected)

@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.sql
 
-import net.sf.jsqlparser.expression.{Expression, Function, NullValue}
+import net.sf.jsqlparser.expression.Function
 
 import com.ewoodbury.scarlet.core.*
 
@@ -15,17 +15,17 @@ private[sql] object SqlAscii:
 
   def mentioned(function: Function): Boolean =
     val name = function.getName
-    name != null && (named(name, "ascii") || named(name, "chr"))
+    name != null && (SqlString.named(name, "ascii") || SqlString.named(name, "chr"))
 
   def bind(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     if function.isDistinct || function.isUnique || !mentioned(function) then
       SqlConvert.unsupported(function)
     val name = function.getName
-    if named(name, "ascii") then bindAscii(function, frame) else bindChr(function, frame)
+    if SqlString.named(name, "ascii") then bindAscii(function, frame) else bindChr(function, frame)
 
   private def bindAscii(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     SqlConvert.arguments(function) match
-      case List(source) if isNull(source) => nullInt(frame)
+      case List(source) if SqlString.isNull(source) => nullInt(frame)
       case List(source) =>
         val (placed, ordinal) = SqlString.sideText(source, frame)
         SqlConvert.kindAt(placed, ordinal) match
@@ -35,7 +35,7 @@ private[sql] object SqlAscii:
 
   private def bindChr(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     SqlConvert.arguments(function) match
-      case List(source) if isNull(source) => SqlString.nullText(frame)
+      case List(source) if SqlString.isNull(source) => SqlString.nullText(frame)
       case List(source) =>
         val (placed, ordinal) = SqlExpr.side(source, frame)
         SqlConvert.kindAt(placed, ordinal) match
@@ -47,11 +47,3 @@ private[sql] object SqlAscii:
     val (flagFrame, flag) = frame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(true)))
     val (zeroFrame, zero) = flagFrame.bind(ColumnExpr.Lit(ColumnLiteral.Int32(0)))
     zeroFrame.bind(ColumnExpr.Case(flag, None, Some(zero)))
-
-  private def isNull(expr: Expression): Boolean =
-    SqlConvert.unwrap(expr) match
-      case _: NullValue => true
-      case _ => false
-
-  private def named(name: String, expected: String): Boolean =
-    name != null && name.equalsIgnoreCase(expected)
