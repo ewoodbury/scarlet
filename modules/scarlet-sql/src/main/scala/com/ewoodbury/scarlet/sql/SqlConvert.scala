@@ -31,19 +31,20 @@ import com.ewoodbury.scarlet.core.*
  * comma form, and a missing length that returns the rest of the string. Start is a 1-based literal
  * at least 1. A start below 1, a negative length, or `substring(s FOR n)` without FROM names the
  * node. `upper`, `lower`, and `trim` use [[TextRule]]; `ltrim` and `rtrim` are the one-sided
- * forms. `concat` skips a null argument; `||` is null if either side is null. A group has any
- * number of keys. An integer in GROUP BY is the 1-based select ordinal. A column that is not in
- * the frame and matches one select alias groups by that expression. A real column keeps that name.
- * Two select items with that alias are refused. Aggregates with no GROUP BY are one global group.
- * A key is an int, a long, a string, arithmetic on an int or a long, a constant the select lists,
- * one date literal, one searched case, or the host regexp_replace. A case or that replace may be
- * text. A measure may be one arithmetic expression, `length`, or the host replace. `count` of a
- * column counts non-null values. Ungrouped, that count is one long. Grouped, it is a column, and
- * `count(*)` still counts every row. `avg` of a decimal is that sum divided by the present count
- * at the existing decimal quotient scale, and any other `avg` divides the float sum by the float
- * count. That result is one row, not a long. An ungrouped decimal sum, min, or max is one decimal
- * cell, null when no value was present. An ungrouped decimal distinct is one long count. A
- * fractional literal times or divides a sum stays decimal. `sum / sum` stays float.
+ * forms. `concat` skips a null argument; `||` is null if either side is null. `left` and `right`
+ * take a UTF-16 count from that end; a negative count drops that many units from the other end. A
+ * group has any number of keys. An integer in GROUP BY is the 1-based select ordinal. A column
+ * that is not in the frame and matches one select alias groups by that expression. A real column
+ * keeps that name. Two select items with that alias are refused. Aggregates with no GROUP BY are
+ * one global group. A key is an int, a long, a string, arithmetic on an int or a long, a constant
+ * the select lists, one date literal, one searched case, or the host regexp_replace. A case or
+ * that replace may be text. A measure may be one arithmetic expression, `length`, or the host
+ * replace. `count` of a column counts non-null values. Ungrouped, that count is one long. Grouped,
+ * it is a column, and `count(*)` still counts every row. `avg` of a decimal is that sum divided by
+ * the present count at the existing decimal quotient scale, and any other `avg` divides the float
+ * sum by the float count. That result is one row, not a long. An ungrouped decimal sum, min, or
+ * max is one decimal cell, null when no value was present. An ungrouped decimal distinct is one
+ * long count. A fractional literal times or divides a sum stays decimal. `sum / sum` stays float.
  * `extract(minute from` an int64 epoch`)`, `extract(year from` an int32 day or an int64 epoch`)`,
  * int64 epoch`)`, and `date_trunc('minute',` an int64 epoch`)` are computes. A date literal folds
  * to a day count, and a long compare uses midnight seconds. A month or year interval steps the
@@ -282,7 +283,7 @@ private object SqlConvert:
       case function: Function
           if SqlExpr.dateTrunc(function) || SqlExpr.exactHost(function) ||
             SqlSubstring.mentioned(function) || SqlCoalesce.mentioned(function) ||
-            SqlString.mentioned(function) =>
+            SqlString.mentioned(function) || SqlLeft.mentioned(function) =>
         None
       case function: Function =>
         if function.isDistinct then Some(distinctAggregate(function))

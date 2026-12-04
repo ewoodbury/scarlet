@@ -76,9 +76,31 @@ private[core] object LiteralFold:
         foldedTrim(input, end, chars, cols)
       case ColumnExpr.Concat(left, right, _) =>
         foldedConcat(left, right, cols)
+      case ColumnExpr.Left(input, count) =>
+        foldedEnd(input, count, cols, TextRule.left)
+      case ColumnExpr.Right(input, count) =>
+        foldedEnd(input, count, cols, TextRule.right)
       case ColumnExpr.IsNull(input) =>
         cols.lift(input).flatten.flatMap(scalar).map(_ => ColumnLiteral.Bool(false))
       case _ => None
+
+  private def foldedEnd(
+      input: Int,
+      count: Int,
+      cols: Vector[Option[ColumnLiteral]],
+      take: (String, Int) => String,
+  ): Option[ColumnLiteral] =
+    (cols.lift(input).flatten.flatMap(scalar), cols.lift(count).flatten.flatMap(scalar)) match
+      case (Some(ColumnLiteral.Utf8(text)), Some(ColumnLiteral.Int32(units))) =>
+        Some(ColumnLiteral.Utf8(take(text, units)))
+      case (Some(ColumnLiteral.Utf8(text)), Some(ColumnLiteral.Int64(units))) =>
+        Some(ColumnLiteral.Utf8(take(text, unitsOf(units))))
+      case _ => None
+
+  private def unitsOf(value: Long): Int =
+    if value > Int.MaxValue then Int.MaxValue
+    else if value < Int.MinValue then Int.MinValue
+    else value.toInt
 
   private def foldedConcat(
       left: Int,

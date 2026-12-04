@@ -7,7 +7,8 @@ import com.ewoodbury.scarlet.core.{CompareOp, HostText, TextRule, TextTrim}
  *
  * A null cell stays null. An empty string has length zero. `"é"` has length 1 and `"e\u0301"` has
  * length 2. `slice` uses those same units. A start past the end is empty. The end is exclusive and
- * clamped to the string length. `upper`, `lower`, `trim`, and `concat` use [[TextRule]].
+ * clamped to the string length. `upper`, `lower`, `trim`, `concat`, `left`, and `right` use
+ * [[TextRule]].
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 object WideText:
@@ -83,6 +84,12 @@ object WideText:
       case (other, _) =>
         throw new IllegalArgumentException(s"trim of ${other.logicalType} is not supported")
 
+  def left(column: Column, counts: Column, count: Int): DictUtf8Column =
+    end(column, counts, count, "left", TextRule.left)
+
+  def right(column: Column, counts: Column, count: Int): DictUtf8Column =
+    end(column, counts, count, "right", TextRule.right)
+
   def concat(left: Column, right: Column, skipNull: Boolean, count: Int): DictUtf8Column =
     (left, right) match
       case (leftText: DictUtf8Column, rightText: DictUtf8Column) =>
@@ -107,6 +114,57 @@ object WideText:
         DictUtf8Column.fromNullable(values.toSeq)
       case (other, _) =>
         throw new IllegalArgumentException(s"concat of ${other.logicalType} is not supported")
+
+  private def end(
+      column: Column,
+      counts: Column,
+      count: Int,
+      name: String,
+      take: (String, Int) => String,
+  ): DictUtf8Column =
+    column match
+      case texts: DictUtf8Column =>
+        counts match
+          case units: Int32Column =>
+            cut(
+              texts,
+              count,
+              row => take(texts.dictionary(texts.codes(row)), units.values(row)),
+              units.isValid,
+            )
+          case units: Int64Column =>
+            cut(
+              texts,
+              count,
+              row => take(texts.dictionary(texts.codes(row)), unitsOf(units.values(row))),
+              units.isValid,
+            )
+          case other =>
+            throw new IllegalArgumentException(
+              s"$name count of ${other.logicalType} is not supported",
+            )
+      case other =>
+        throw new IllegalArgumentException(s"$name of ${other.logicalType} is not supported")
+
+  private def cut(
+      texts: DictUtf8Column,
+      count: Int,
+      takeAt: Int => String,
+      countOn: Int => Boolean,
+  ): DictUtf8Column =
+    val values = new Array[Option[String]](count)
+    var row = 0
+    while row < count do
+      values(row) =
+        if texts.isValid(row) && countOn(row) then Some(takeAt(row))
+        else None
+      row += 1
+    DictUtf8Column.fromNullable(values.toSeq)
+
+  private def unitsOf(value: Long): Int =
+    if value > Int.MaxValue then Int.MaxValue
+    else if value < Int.MinValue then Int.MinValue
+    else value.toInt
 
   private def transform(
       column: Column,

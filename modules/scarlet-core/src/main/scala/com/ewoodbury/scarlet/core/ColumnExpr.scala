@@ -14,11 +14,13 @@ package com.ewoodbury.scarlet.core
  * `upper` and `lower` map one Unicode code point at a time; `ß` becomes `ẞ`. Default `trim` drops
  * Unicode space separators from both ends, or from the named end. A second string lists the code
  * points to drop instead. `concat` joins two strings; when `skipNull` is true a null side is
- * dropped and two nulls are empty, and when it is false a null side yields null. The one host
- * replace keeps the captured host, and any other pattern stays out. `minute` and a truncation to a
- * minute read an int64 epoch in seconds. `year` of an int32 day uses [[DateRule.yearOfDay]], and
- * `year` of an int64 epoch uses [[DateRule.yearOfEpoch]]. `month`, `day`, `hour`, `second`, `dow`,
- * `doy`, `quarter`, and `week` use the matching [[DateRule]] readers on the same kinds. `hour` and
+ * dropped and two nulls are empty, and when it is false a null side yields null. `left` and
+ * `right` take a UTF-16 count from that end of a string; a negative count drops that many units
+ * from the other end. A null string or a null count is null. The one host replace keeps the
+ * captured host, and any other pattern stays out. `minute` and a truncation to a minute read an
+ * int64 epoch in seconds. `year` of an int32 day uses [[DateRule.yearOfDay]], and `year` of an
+ * int64 epoch uses [[DateRule.yearOfEpoch]]. `month`, `day`, `hour`, `second`, `dow`, `doy`,
+ * `quarter`, and `week` use the matching [[DateRule]] readers on the same kinds. `hour` and
  * `second` of a day count are 0. `dow` is Sunday=0 through Saturday=6. `isodow` is Monday=1
  * through Sunday=7. `week` is the ISO 8601 week. `isoyear` is the ISO 8601 year of that week. A
  * date literal compared with an int is the day count, and compared with a long is midnight
@@ -45,6 +47,8 @@ enum ColumnExpr:
   case Lower(input: Int)
   case Trim(input: Int, end: TextTrim, chars: Option[Int])
   case Concat(left: Int, right: Int, skipNull: Boolean)
+  case Left(input: Int, count: Int)
+  case Right(input: Int, count: Int)
   case Minute(input: Int)
   case TruncMinute(input: Int)
   case Year(input: Int)
@@ -95,6 +99,8 @@ object ColumnExpr:
     case ColumnExpr.Lower(input) => textKind(fields, input)
     case ColumnExpr.Trim(input, _, chars) => trimKind(fields, input, chars)
     case ColumnExpr.Concat(left, right, _) => concatKind(fields, left, right)
+    case ColumnExpr.Left(input, count) => endKind(fields, input, count)
+    case ColumnExpr.Right(input, count) => endKind(fields, input, count)
     case ColumnExpr.Minute(input) =>
       field(fields, input)
         .filter(column => column.kind == ColumnKind.Int64)
@@ -233,6 +239,18 @@ object ColumnExpr:
     field(fields, input)
       .filter(column => column.kind == ColumnKind.Utf8)
       .map(_ => ColumnKind.Utf8)
+
+  private def endKind(
+      fields: Vector[ColumnField],
+      input: Int,
+      count: Int,
+  ): Option[ColumnKind] =
+    for
+      source <- field(fields, input)
+      if source.kind == ColumnKind.Utf8
+      units <- field(fields, count)
+      if units.kind == ColumnKind.Int32 || units.kind == ColumnKind.Int64
+    yield ColumnKind.Utf8
 
   private def concatKind(
       fields: Vector[ColumnField],

@@ -11,8 +11,9 @@ import scala.annotation.tailrec
  * map one Unicode code point at a time. `Character.toUpperCase` leaves `ß` unchanged; the map uses
  * `ẞ` so the result matches DuckDB. Default `trim` drops Unicode space separators
  * (`Character.isSpaceChar`) from the named ends. A second argument lists the code points to drop
- * instead. An empty list leaves the string. `concat` joins two strings in order. `LIKE` stays
- * [[LikeMatch]]. Equality of a dictionary string stays on its codes.
+ * instead. An empty list leaves the string. `concat` joins two strings in order. `left` and
+ * `right` take a UTF-16 count from that end; a negative count drops that many units from the other
+ * end. `LIKE` stays [[LikeMatch]]. Equality of a dictionary string stays on its codes.
  */
 enum TextTrim:
   case Both, Leading, Trailing
@@ -38,6 +39,23 @@ object TextRule:
   def trim(text: String, end: TextTrim): String = cut(text, end, Character.isSpaceChar)
 
   def concat(left: String, right: String): String = left.concat(right)
+
+  def left(text: String, units: Int): String =
+    if units >= 0 then slice(text, 1, units)
+    else
+      val keep = text.length.toLong + units.toLong
+      if keep <= 0L then "" else slice(text, 1, keep.toInt)
+
+  def right(text: String, units: Int): String =
+    val count = text.length
+    if units >= 0 then
+      if units >= count then text
+      else if units == 0 then ""
+      else slice(text, count - units + 1, units)
+    else
+      val drop = -units.toLong
+      if drop >= count then ""
+      else slice(text, (drop + 1L).toInt, (count - drop).toInt)
 
   def trim(text: String, end: TextTrim, chars: String): String =
     if chars.isEmpty then text
