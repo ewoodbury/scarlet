@@ -73,6 +73,14 @@ class TestSqlContains extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
     columnar shouldBe rowPath
   }
 
+  it should "be null for a typed CAST(NULL AS VARCHAR) needle, matching DuckDB" in {
+    val sql =
+      "select k, contains(w, cast(null as varchar)) as c, " +
+        "contains(cast(null as varchar), 'a') as d from haystacks order by k"
+    val expected = (1 to 11).toList.map(k => Vector(Cell.Int32(k), Cell.Null, Cell.Null))
+    check(sql, expected, haystacks)
+  }
+
   "a filter" should "keep the rows that contain the pattern" in {
     val sql = "select k, w from haystacks where contains(w, 'ell') order by k"
     val expected = List(
