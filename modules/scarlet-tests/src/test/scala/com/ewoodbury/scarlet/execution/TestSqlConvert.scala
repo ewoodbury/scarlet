@@ -552,6 +552,14 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     thrown.getMessage should include("SetOperationList")
   }
 
+  "distinct on" should "name the node" in {
+    named("select distinct on (id) id from tiny", "Distinct")
+  }
+
+  "a scalar distinct" should "name the node" in {
+    named("select distinct count(*) from tiny", "Distinct")
+  }
+
   "an offset" should "skip the first row" in {
     val sql = "select id from tiny order by id offset 1"
     val (cells, _) = listed(sql, columnar = true, Map("tiny" -> tiny()))

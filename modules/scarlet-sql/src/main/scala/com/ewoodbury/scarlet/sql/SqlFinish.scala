@@ -10,26 +10,49 @@ import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Order, then project, then limit. Sort still sees columns the select list drops. A second key may
- * descend, and a tie keeps input order. Three or more keys use the wide sort list. A float or a
- * decimal key uses that list too. A scalar names the node that asked for a tail.
+ * Order, then project, then limit. Sort still sees columns the select list drops. SELECT DISTINCT
+ * projects first, keeps the first copy of each projected row, then orders those columns, then
+ * limits. DISTINCT ON names the node. A second key may descend, and a tie keeps input order. Three
+ * or more keys use the wide sort list. A float or a decimal key uses that list too. A scalar names
+ * the node that asked for a tail, including DISTINCT.
  */
 private[sql] object SqlFinish:
 
   def finish(plain: PlainSelect, prepared: SqlConvert.Prepared): SqlResult =
     prepared match
       case SqlConvert.Prepared.Value(result) =>
+        if plain.getDistinct != null then SqlConvert.unsupported(plain.getDistinct)
         refuseTail(plain)
         result
       case SqlConvert.Prepared.Rows(rows, spec) =>
-        val ordered = order(plain, rows, spec)
-        SqlResult.Rows(limit(plain, project(ordered, spec)))
+        if isSelectDistinct(plain) then
+          val projected = project(rows, spec)
+          val unique = projected.distinct()
+          val ordered = order(plain, unique, outputSpec(unique, plain.getDistinct))
+          SqlResult.Rows(limit(plain, ordered))
+        else
+          val ordered = order(plain, rows, spec)
+          SqlResult.Rows(limit(plain, project(ordered, spec)))
 
   private def refuseTail(plain: PlainSelect): Unit =
     val elements = plain.getOrderByElements
     if elements != null && !elements.isEmpty then SqlConvert.unsupported(elements.get(0))
     if plain.getLimit != null then SqlConvert.unsupported(plain.getLimit)
     if plain.getOffset != null then SqlConvert.unsupported(plain.getOffset)
+
+  private def isSelectDistinct(plain: PlainSelect): Boolean =
+    val node = plain.getDistinct
+    if node == null then false
+    else
+      val on = node.getOnSelectItems
+      if on != null && !on.isEmpty then SqlConvert.unsupported(node)
+      else true
+
+  private def outputSpec(
+      rows: DistCollection[WideRow],
+      node: AnyRef,
+  ): Vector[(Int, String)] =
+    fieldsOf(rows, node).zipWithIndex.map((field, ordinal) => (ordinal, field.name))
 
   private def order(
       plain: PlainSelect,
