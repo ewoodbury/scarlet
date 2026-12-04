@@ -22,7 +22,8 @@ import com.ewoodbury.scarlet.core.*
  * `NULLIF`, `LIKE`, or `ILIKE` appends a compute. A date literal and a month or day interval fold
  * to one literal. A fractional token is a scaled decimal. An exponent is refused. An integer
  * literal stays an integer. An integer compared with a scaled decimal gains that scale. The new
- * ordinal is the one just appended.
+ * ordinal is the one just appended. [[scalar]] is the same set [[SqlConvert.aggregate]] excludes,
+ * so a listed scalar is not classified as an aggregate.
  */
 private object SqlExpr:
 
@@ -44,22 +45,9 @@ private object SqlExpr:
       case pipe: Pipe => SqlString.bindPipe(pipe, frame)
       case extract: ExtractExpression => extractOf(extract, frame)
       case function: Function =>
-        if dateTrunc(function) then truncMinute(function, frame)
-        else if exactHost(function) then replaceHost(function, frame)
-        else if SqlSubstring.mentioned(function) then SqlSubstring.bind(function, frame)
-        else if SqlCoalesce.mentioned(function) then SqlCoalesce.bind(function, frame)
-        else if SqlString.mentioned(function) then SqlString.bind(function, frame)
-        else if SqlLeft.mentioned(function) then SqlLeft.bind(function, frame)
-        else if SqlStarts.mentioned(function) then SqlStarts.bind(function, frame)
-        else if SqlPosition.mentioned(function) then SqlPosition.bind(function, frame)
-        else if SqlReplace.mentioned(function) then SqlReplace.bind(function, frame)
-        else if SqlTranslate.mentioned(function) then SqlTranslate.bind(function, frame)
-        else if SqlAscii.mentioned(function) then SqlAscii.bind(function, frame)
-        else if SqlSplitPart.mentioned(function) then SqlSplitPart.bind(function, frame)
-        else if SqlRepeat.mentioned(function) then SqlRepeat.bind(function, frame)
-        else if SqlPad.mentioned(function) then SqlPad.bind(function, frame)
-        else if SqlConcatWs.mentioned(function) then SqlConcatWs.bind(function, frame)
-        else lengthOf(function, frame)
+        binder(function) match
+          case Some(bind) => bind(frame)
+          case None => lengthOf(function, frame)
       case trim: TrimFunction => SqlString.bindTrim(trim, frame)
       case searched: CaseExpression => SqlCase.bind(searched, frame)
       case isNull: IsNullExpression => SqlPred.isNullOf(isNull, frame)
@@ -118,6 +106,32 @@ private object SqlExpr:
     SqlConvert.kindAt(placed, ordinal) match
       case ColumnKind.Int64 => placed.bind(ColumnExpr.Minute(ordinal))
       case other => throw new IllegalArgumentException(s"minute of $other is not supported")
+
+  /**
+   * True when a function is bound as a scalar, including date_trunc, the host replace, and the
+   * listed string and coalesce functions. Length stays the fallback and is not in this set.
+   */
+  private[sql] def scalar(function: Function): Boolean = binder(function).isDefined
+
+  private def binder(
+      function: Function,
+  ): Option[SqlConvert.Frame => (SqlConvert.Frame, Int)] =
+    if dateTrunc(function) then Some(frame => truncMinute(function, frame))
+    else if exactHost(function) then Some(frame => replaceHost(function, frame))
+    else if SqlSubstring.mentioned(function) then Some(frame => SqlSubstring.bind(function, frame))
+    else if SqlCoalesce.mentioned(function) then Some(frame => SqlCoalesce.bind(function, frame))
+    else if SqlString.mentioned(function) then Some(frame => SqlString.bind(function, frame))
+    else if SqlLeft.mentioned(function) then Some(frame => SqlLeft.bind(function, frame))
+    else if SqlStarts.mentioned(function) then Some(frame => SqlStarts.bind(function, frame))
+    else if SqlPosition.mentioned(function) then Some(frame => SqlPosition.bind(function, frame))
+    else if SqlReplace.mentioned(function) then Some(frame => SqlReplace.bind(function, frame))
+    else if SqlTranslate.mentioned(function) then Some(frame => SqlTranslate.bind(function, frame))
+    else if SqlAscii.mentioned(function) then Some(frame => SqlAscii.bind(function, frame))
+    else if SqlSplitPart.mentioned(function) then Some(frame => SqlSplitPart.bind(function, frame))
+    else if SqlRepeat.mentioned(function) then Some(frame => SqlRepeat.bind(function, frame))
+    else if SqlPad.mentioned(function) then Some(frame => SqlPad.bind(function, frame))
+    else if SqlConcatWs.mentioned(function) then Some(frame => SqlConcatWs.bind(function, frame))
+    else None
 
   private[sql] def dateTrunc(function: Function): Boolean =
     val name = function.getName

@@ -287,16 +287,7 @@ private object SqlConvert:
 
   private[sql] def aggregate(item: SelectItem[?]): Option[Aggregate] =
     unwrap(expressionOf(item)) match
-      case function: Function
-          if SqlExpr.dateTrunc(function) || SqlExpr.exactHost(function) ||
-            SqlSubstring.mentioned(function) || SqlCoalesce.mentioned(function) ||
-            SqlString.mentioned(function) || SqlLeft.mentioned(function) ||
-            SqlStarts.mentioned(function) || SqlPosition.mentioned(function) ||
-            SqlReplace.mentioned(function) || SqlRepeat.mentioned(function) ||
-            SqlPad.mentioned(function) || SqlConcatWs.mentioned(function) ||
-            SqlTranslate.mentioned(function) || SqlAscii.mentioned(function) ||
-            SqlSplitPart.mentioned(function) =>
-        None
+      case function: Function if SqlExpr.scalar(function) => None
       case function: Function =>
         if function.isDistinct then Some(distinctAggregate(function))
         else if function.isUnique then unsupported(function)
