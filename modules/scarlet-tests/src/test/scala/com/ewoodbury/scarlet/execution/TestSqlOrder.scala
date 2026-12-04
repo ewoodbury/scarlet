@@ -134,7 +134,7 @@ class TestSqlOrder extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     )
   }
 
-  /** Columnar and row. The statement's order is the assertion. One and two keys still lower. */
+  /** Columnar and row. The statement's order is the assertion. Three or more keys also lower. */
   private def run(
       sql: String,
       source: Map[String, DistCollection[WideRow]] = tables,

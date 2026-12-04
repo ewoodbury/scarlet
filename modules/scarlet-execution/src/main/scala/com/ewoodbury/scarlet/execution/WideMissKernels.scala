@@ -89,7 +89,7 @@ private[execution] object WideMissKernels:
         false
 
   /**
-   * Sorts keys [[WideLowering.sort]] does not yet lower (more than two keys) with
+   * Sorts keys [[WideLowering.sort]] does not lower (an unsortable kind) with
    * [[WideOrderSupport]], still honoring [[WideOrderSpill]] when enabled.
    */
   private def sortByRows[A](plan: Plan[A], query: QueryContext): Option[Seq[Partition[A]]] =

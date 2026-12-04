@@ -9,8 +9,9 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
- * Decimal ORDER BY and a correlated decimal min-join lower onto ColumnStage. Results match the
- * flag-off optimizer, the row path, and a small DuckDB oracle. Official pins are not changed.
+ * Decimal ORDER BY, including three or more keys, and a correlated decimal min-join lower onto
+ * ColumnStage. Results match the flag-off optimizer, the row path, and a small DuckDB oracle.
+ * Official pins are not changed.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.IsInstanceOf"))
 class TestSqlDecimalOrder extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
@@ -62,6 +63,42 @@ class TestSqlDecimalOrder extends AnyFlatSpec with Matchers with BeforeAndAfterE
     )
     columnar shouldBe plain
     sameRows(columnar, DuckConformance.query(sql, items, Set.empty)) shouldBe true
+    shape shouldBe "WideSort(Scan)"
+  }
+
+  "a three-key decimal order" should "break ties on the later keys and lower" in {
+    val sql = "select id, k, price from ranked order by price, k, id desc"
+    val expected = List(
+      Vector(Cell.Int32(2), Cell.Utf8("a"), Cell.Decimal(4, 2, 50L)),
+      Vector(Cell.Int32(4), Cell.Utf8("a"), Cell.Decimal(4, 2, 100L)),
+      Vector(Cell.Int32(1), Cell.Utf8("a"), Cell.Decimal(4, 2, 100L)),
+      Vector(Cell.Int32(3), Cell.Utf8("b"), Cell.Decimal(4, 2, 100L)),
+    )
+    val (columnar, shape) = rows(sql, ranked, optimize = true)
+    val (plain, _) = rows(sql, ranked, optimize = false)
+    val (rowPath, _) = rows(sql, ranked, optimize = true, columnar = false)
+    columnar shouldBe expected
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, ranked, Set.empty)) shouldBe true
+    shape shouldBe "WideSort(Scan)"
+  }
+
+  "a four-key decimal order" should "use the fourth key when the third does not split the tie" in {
+    val sql = "select id, k, price from ranked order by price desc, k, price, id"
+    val expected = List(
+      Vector(Cell.Int32(1), Cell.Utf8("a"), Cell.Decimal(4, 2, 100L)),
+      Vector(Cell.Int32(4), Cell.Utf8("a"), Cell.Decimal(4, 2, 100L)),
+      Vector(Cell.Int32(3), Cell.Utf8("b"), Cell.Decimal(4, 2, 100L)),
+      Vector(Cell.Int32(2), Cell.Utf8("a"), Cell.Decimal(4, 2, 50L)),
+    )
+    val (columnar, shape) = rows(sql, ranked, optimize = true)
+    val (plain, _) = rows(sql, ranked, optimize = false)
+    val (rowPath, _) = rows(sql, ranked, optimize = true, columnar = false)
+    columnar shouldBe expected
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, ranked, Set.empty)) shouldBe true
     shape shouldBe "WideSort(Scan)"
   }
 
@@ -121,6 +158,18 @@ class TestSqlDecimalOrder extends AnyFlatSpec with Matchers with BeforeAndAfterE
     case Cell.Int64(value) => Some(java.math.BigDecimal.valueOf(value))
     case Cell.Decimal(_, scale, unscaled) => Some(java.math.BigDecimal.valueOf(unscaled, scale))
     case _ => None
+
+  private def ranked: Map[String, DistCollection[WideRow]] =
+    Map(
+      "ranked" -> DistCollection.ofColumns(
+        Vector(
+          WideInput.ints("id", Array(1, 2, 3, 4)),
+          WideInput.strings("k", Array("a", "a", "b", "a")),
+          WideInput.decimals("price", 4, 2, Array(100L, 50L, 100L, 100L)),
+        ),
+        1,
+      ),
+    )
 
   private def items: Map[String, DistCollection[WideRow]] =
     Map(

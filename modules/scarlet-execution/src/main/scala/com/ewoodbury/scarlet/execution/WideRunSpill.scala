@@ -45,10 +45,7 @@ private[execution] object WideRunSpill:
   def sort(
       tables: Seq[(Vector[ColumnField], ColumnBatch)],
       fields: Vector[ColumnField],
-      ordinal: Int,
-      descending: Boolean,
-      second: Option[Int],
-      secondDescending: Boolean,
+      keys: Vector[SortKey],
       query: QueryContext,
   )(inMemory: => ColumnBatch): ColumnBatch =
     val rows = tables.iterator.map(_._2.length).foldLeft(0)(_ + _)
@@ -58,10 +55,8 @@ private[execution] object WideRunSpill:
       val parts = tables.map { (partFields, batch) =>
         Partition(WideBatch.decode(batch, partFields))
       }
-      val keys =
-        Vector((ordinal, descending)) ++ second.map(column => (column, secondDescending)).toVector
       WideOrderSpill.sort(
-        WideColumnSortOp(keys, fields),
+        WideColumnSortOp(SortKey.pairs(keys), fields),
         parts,
         fields,
         query.conf,

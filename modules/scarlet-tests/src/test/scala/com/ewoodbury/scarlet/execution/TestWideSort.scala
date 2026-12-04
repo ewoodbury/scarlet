@@ -8,9 +8,8 @@ import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Global sort of one int, long, double, decimal, or string column, then an optional second int,
- * long, decimal, or string. A null orders after every present value, in both directions, and stays
- * null.
+ * Global sort of one or more int, long, double, decimal, or string columns. A null orders after
+ * every present value, in both directions, and stays null.
  */
 class TestWideSort extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -320,6 +319,27 @@ class TestWideSort extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       Vector(Cell.Decimal(4, 2, 100L), Cell.Utf8("a")),
       Vector(Cell.Decimal(4, 2, 100L), Cell.Utf8("b")),
       Vector(Cell.Decimal(4, 2, 50L), Cell.Utf8("c")),
+    )
+  }
+
+  "three keys including a decimal" should "break ties on the later keys" in {
+    val source = DistCollection.ofColumns(
+      Vector(
+        WideInput.decimals("v", 4, 2, Array(100L, 100L, 50L, 100L)),
+        WideInput.strings("s", Array("a", "a", "c", "b")),
+        WideInput.ints("id", Array(1, 2, 3, 4)),
+      ),
+      1,
+    )
+    val planned = DistCollection(
+      Plan.WideSortOp(source.plan, SortKey.fromPairs(Vector((0, true), (1, false), (2, true)))),
+    )
+    ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideSort(Scan)")
+    both(planned) shouldBe List(
+      Vector(Cell.Decimal(4, 2, 100L), Cell.Utf8("a"), Cell.Int32(2)),
+      Vector(Cell.Decimal(4, 2, 100L), Cell.Utf8("a"), Cell.Int32(1)),
+      Vector(Cell.Decimal(4, 2, 100L), Cell.Utf8("b"), Cell.Int32(4)),
+      Vector(Cell.Decimal(4, 2, 50L), Cell.Utf8("c"), Cell.Int32(3)),
     )
   }
 

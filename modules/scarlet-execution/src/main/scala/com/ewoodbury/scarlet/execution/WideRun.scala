@@ -81,8 +81,8 @@ private[execution] object WideRun:
       group(child, key, measure, key2, distinct, textMin, sum2, query)
     case PhysicalOp.WideGroupList(child, keys, measures) =>
       groupList(child, keys, measures, query)
-    case PhysicalOp.WideSort(child, ordinal, descending, second, secondDescending) =>
-      Seq(sorted(child, ordinal, descending, second, secondDescending, query))
+    case PhysicalOp.WideSort(child, keys) =>
+      Seq(sorted(child, keys, query))
     case PhysicalOp.WideLimit(child, count, skip) =>
       Seq(limited(child, count, skip, query))
     case PhysicalOp.Union(left, right) =>
@@ -271,10 +271,7 @@ private[execution] object WideRun:
 
   private def sorted(
       child: PhysicalOp,
-      ordinal: Int,
-      descending: Boolean,
-      second: Option[Int],
-      secondDescending: Boolean,
+      keys: Vector[SortKey],
       query: QueryContext,
   ): Table =
     val tables = runOp(child, query)
@@ -284,13 +281,10 @@ private[execution] object WideRun:
       WideRunSpill.sort(
         tables.map(table => (table.fields, table.batch)),
         fields,
-        ordinal,
-        descending,
-        second,
-        secondDescending,
+        keys,
         query,
       ) {
-        WideOrder.sort(tables.map(_.batch), ordinal, descending, second, secondDescending)
+        WideOrder.sort(tables.map(_.batch), keys)
       },
     )
 

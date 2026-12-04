@@ -54,12 +54,12 @@ class TestColumnLower extends AnyFlatSpec with Matchers:
     sameGroup(rows, rows.groupColumns(0, 1, 1))
   }
 
-  "a three-key sort" should "stay out of this step" in {
+  "a three-key sort" should "rebuild the planner shape" in {
     val rows = pair
     val planned = DistCollection(
       Plan.WideSortOp(rows.plan, SortKey.fromPairs(Vector((0, false), (1, false), (0, true)))),
     )
-    ColumnLower.lower(columnOf(planned), physical(rows)) shouldBe Option.empty[PhysicalOp]
+    sameShape(rows, planned)
   }
 
   private def sameShape(

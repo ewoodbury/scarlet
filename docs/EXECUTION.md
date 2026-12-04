@@ -279,5 +279,5 @@ key.
 `DelimitedTable` reads a file or a string in character chunks; the projected columns are still held in memory. `make test-parity-scale`
 runs the 1e5 and 1e6 wide variants; they are not in the default suite. The `Plan parity scale`
 workflow runs that same main nightly and on demand; it is not a pull-request gate, and it does
-not run 1e7. `TestDuckConformance` runs a small in-memory DuckDB oracle on a count, a grouped sum, an inner join, TPC-H query 6, a decimal average, a decimal order, a union all, a union distinct, a select distinct, an intersect, an except, a non-recursive CTE, ranking windows, window sum, count, and avg, and TPC-H query 13 already claimed by Scarlet; a Postgres oracle is still deferred. Other wide and SQL coverage lives in
+not run 1e7. `TestDuckConformance` runs a small in-memory DuckDB oracle on a count, a grouped sum, an inner join, TPC-H query 6, a decimal average, a decimal order, a three-key decimal order, a union all, a union distinct, a select distinct, an intersect, an except, a non-recursive CTE, ranking windows, window sum, count, and avg, and TPC-H query 13 already claimed by Scarlet; a Postgres oracle is still deferred. Other wide and SQL coverage lives in
 `TestSql*`, `TestTpch*`, `TestWide*`, and related suites.

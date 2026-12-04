@@ -129,17 +129,10 @@ private[execution] object WideLowering:
   ): Option[PhysicalOp] =
     lowerChild(source).flatMap { child =>
       fieldsOf(child) match
-        case Some(fields) =>
-          keys match
-            case Vector(SortKey(ordinal, _)) if sortable(fields, ordinal) =>
-              ColumnLower.lower(ColumnOp.Sort(ColumnOp.Scan(Schema(fields)), keys), child)
-            case Vector(SortKey(ordinal, _), SortKey(second, _))
-                if sortable(fields, ordinal) && secondSortable(fields, second) =>
-              ColumnLower.lower(ColumnOp.Sort(ColumnOp.Scan(Schema(fields)), keys), child)
-            case _ =>
-              LoweringTrace.note("WideSortOp", child.kind, "WideLowering")
-              None
-        case None =>
+        case Some(fields) if keys.nonEmpty && keys.forall(key => sortable(fields, key.ordinal)) =>
+          ColumnLower.lower(ColumnOp.Sort(ColumnOp.Scan(Schema(fields)), keys), child)
+        case _ =>
+          LoweringTrace.note("WideSortOp", child.kind, "WideLowering")
           None
     }
 
@@ -175,18 +168,6 @@ private[execution] object WideLowering:
         case com.ewoodbury.scarlet.core.ColumnKind.Int32 |
             com.ewoodbury.scarlet.core.ColumnKind.Int64 |
             com.ewoodbury.scarlet.core.ColumnKind.Float64 |
-            com.ewoodbury.scarlet.core.ColumnKind.Utf8 |
-            com.ewoodbury.scarlet.core.ColumnKind.Decimal(_, _) =>
-          true
-        case _ => false
-    }
-
-  /** The WideOrder 2-key kernel does not accept a Float64 second key. */
-  private def secondSortable(fields: Vector[ColumnField], ordinal: Int): Boolean =
-    fields.lift(ordinal).exists { field =>
-      field.kind match
-        case com.ewoodbury.scarlet.core.ColumnKind.Int32 |
-            com.ewoodbury.scarlet.core.ColumnKind.Int64 |
             com.ewoodbury.scarlet.core.ColumnKind.Utf8 |
             com.ewoodbury.scarlet.core.ColumnKind.Decimal(_, _) =>
           true
@@ -232,7 +213,7 @@ private[execution] object WideLowering:
       }
     case PhysicalOp.WideGroupList(child, keys, measures) =>
       fieldsOf(child).flatMap(fields => GroupShape.output(fields, keys, measures))
-    case PhysicalOp.WideSort(child, _, _, _, _) => fieldsOf(child)
+    case PhysicalOp.WideSort(child, _) => fieldsOf(child)
     case PhysicalOp.WideLimit(child, _, _) => fieldsOf(child)
     case PhysicalOp.WideDistinct(child) => fieldsOf(child)
     case PhysicalOp.WideIntersect(left, right) => sameFields(left, right)
