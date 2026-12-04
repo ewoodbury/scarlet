@@ -5,8 +5,8 @@ import org.scalatest.matchers.should.Matchers
 
 /**
  * Filter moves under a project, a join side, an aggregate key, or a compute when the predicate is
- * not the new column. A limit moves under a project or a compute. An unread inner column is
- * dropped.
+ * not the new column. A limit moves under a project or a compute. A filter moves under a sort or
+ * to both arms of a union. An unread inner column is dropped.
  */
 class TestOptimize extends AnyFlatSpec with Matchers:
 
@@ -309,4 +309,42 @@ class TestOptimize extends AnyFlatSpec with Matchers:
     val filtered = Rel.Filter(scan, column = 0, greater)
     val limited = Rel.Limit(filtered, count = 2, skip = 0)
     Optimize.simplify(limited) shouldBe Rel.Limit(filtered, count = 2, skip = 0)
+  }
+
+  "a filter of a sort" should "filter the input" in {
+    val sorted = Rel.Sort(scan, Vector(SortKey(0, descending = false)))
+    val filtered = Rel.Filter(sorted, column = 1, greater)
+    Optimize.simplify(filtered) shouldBe Rel.Sort(
+      Rel.Filter(scan, column = 1, greater),
+      Vector(SortKey(0, descending = false)),
+    )
+  }
+
+  "a filter of a union" should "filter both arms" in {
+    val union = Rel.Union(scan, right)
+    val filtered = Rel.Filter(union, column = 0, greater)
+    Optimize.simplify(filtered) shouldBe Rel.Union(
+      Rel.Filter(scan, column = 0, greater),
+      Rel.Filter(right, column = 0, greater),
+    )
+  }
+
+  "a limit of a filter of a sort" should "filter under the sort" in {
+    val sorted = Rel.Sort(scan, Vector(SortKey(0, descending = false)))
+    val filtered = Rel.Filter(sorted, column = 1, greater)
+    val limited = Rel.Limit(filtered, count = 2, skip = 0)
+    Optimize.simplify(limited) shouldBe Rel.Limit(
+      Rel.Sort(
+        Rel.Filter(scan, column = 1, greater),
+        Vector(SortKey(0, descending = false)),
+      ),
+      count = 2,
+      skip = 0,
+    )
+  }
+
+  "a filter of a limit" should "stay above the limit" in {
+    val limited = Rel.Limit(scan, count = 2, skip = 0)
+    val filtered = Rel.Filter(limited, column = 0, greater)
+    Optimize.simplify(filtered) shouldBe Rel.Filter(limited, column = 0, greater)
   }
