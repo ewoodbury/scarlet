@@ -1,5 +1,6 @@
 package com.ewoodbury.scarlet.sql
 
+import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -7,23 +8,198 @@ import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 
-/** sqlRel rebuilds the plan from Rel and returns the same rows. */
-class TestSqlBind extends AnyFlatSpec with Matchers:
+/**
+ * sqlRel and optimize on vs off agree on rows and partition counts. A scalar Value is computed
+ * before bind; the rebuilt plan is attached and is not executed for that long.
+ */
+class TestSqlBind extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+
+  private val original = ScarletConf.get
+  private val base = original.copy(
+    columnarExecution = true,
+    columnarBatchSize = 4,
+    threadPoolSize = 2,
+    defaultShufflePartitions = 2,
+    spillEnabled = false,
+    sqlRel = true,
+    optimize = true,
+  )
+
+  override def beforeEach(): Unit =
+    super.beforeEach()
+    ExecutionModuleSupport.initialize()
+    ScarletConf.set(base)
+
+  override def afterEach(): Unit =
+    ScarletConf.set(original)
+    ()
 
   "a filtered select" should "match with sqlRel on" in {
-    ExecutionModuleSupport.initialize()
-    val saved = ScarletConf.get
-    val table = DistCollection.ofColumns(Vector(WideInput.ints("n", Array(1, 0, 2))), 1)
-    val tables = Map("t" -> table)
-    try
-      ScarletConf.set(saved.copy(sqlRel = false))
-      val off = Sql.run("select n from t where n > 0", tables) match
-        case SqlResult.Rows(rows) => rows.collect()
-        case SqlResult.Value(_, _) => fail("expected rows")
-      ScarletConf.set(saved.copy(sqlRel = true))
-      val on = Sql.run("select n from t where n > 0", tables) match
-        case SqlResult.Rows(rows) => rows.collect()
-        case SqlResult.Value(_, _) => fail("expected rows")
-      on shouldBe off
-    finally ScarletConf.set(saved)
+    sameRowsAndPartitions("select n from t where n > 0", Map("t" -> numbers))
   }
+
+  "a derived filter of a project" should "match on vs off and drop the unread inner column" in {
+    val sql = "select n from (select m, n from t) s where n > 0"
+    val (off, on) = both(sql, Map("t" -> numbers))
+    on.cells shouldBe off.cells
+    on.parts shouldBe off.parts
+    val bound = RelOf.fromWide(off.plan).getOrElse(fail("off plan did not read as Rel"))
+    val simplified = Optimize.simplify(bound)
+    RelOf.fromWide(on.plan) shouldBe Some(simplified)
+    hasUnreadInnerPair(simplified) shouldBe false
+  }
+
+  "an inner join" should "match on vs off" in {
+    sameRowsAndPartitions(
+      "select l.n, r.m from l join r on l.n = r.n order by l.n",
+      Map("l" -> numbers, "r" -> rights),
+    )
+  }
+
+  "a group" should "match on vs off" in {
+    sameRowsAndPartitions(
+      "select k, count(*) as c from g group by k order by k",
+      Map("g" -> grouped),
+    )
+  }
+
+  "a left join" should "match on vs off" in {
+    sameRowsAndPartitions(
+      "select l.n, r.m from l left join r on l.n = r.n order by l.n",
+      Map("l" -> numbers, "r" -> rights),
+    )
+  }
+
+  "a three-valued where" should "match on vs off" in {
+    sameRowsAndPartitions(
+      "select id from t where flag = 1 or v = 1 order by id",
+      Map("t" -> logic),
+    )
+  }
+
+  "a decimal filter" should "match on vs off" in {
+    sameRowsAndPartitions(
+      "select price from t where price > 1.00 order by price",
+      Map("t" -> prices),
+    )
+  }
+
+  "an empty scan" should "match on vs off" in {
+    sameRowsAndPartitions("select n from t where n > 0", Map("t" -> emptyNumbers))
+  }
+
+  "an ungrouped count" should "keep the pre-bind value and agree if the rebuilt plan is run" in {
+    val tables = Map("t" -> numbers)
+    val off = scalar("select count(*) from t", tables, sqlRel = false, optimize = false)
+    val on = scalar("select count(*) from t", tables, sqlRel = true, optimize = true)
+    on.value shouldBe off.value
+    on.value shouldBe 3L
+    RelOf.fromWide(on.plan).isDefined shouldBe true
+    DistCollection(on.plan).count() shouldBe on.value
+  }
+
+  private def sameRowsAndPartitions(
+      sql: String,
+      tables: Map[String, DistCollection[WideRow]],
+  ): Unit =
+    val (off, on) = both(sql, tables)
+    on.cells shouldBe off.cells
+    on.parts shouldBe off.parts
+
+  private def both(
+      sql: String,
+      tables: Map[String, DistCollection[WideRow]],
+  ): (Run, Run) =
+    (
+      run(sql, tables, sqlRel = false, optimize = false),
+      run(sql, tables, sqlRel = true, optimize = true),
+    )
+
+  private def run(
+      sql: String,
+      tables: Map[String, DistCollection[WideRow]],
+      sqlRel: Boolean,
+      optimize: Boolean,
+  ): Run =
+    ScarletConf.set(base.copy(sqlRel = sqlRel, optimize = optimize))
+    Sql.run(sql, tables) match
+      case SqlResult.Rows(rows) =>
+        val parts = ExecutionService.get.executePartitions(rows.plan)
+        Run(
+          rows.plan,
+          parts.size,
+          rows.collect().toList.map(_.cells),
+        )
+      case SqlResult.Value(_, _) => fail(s"expected rows: $sql")
+
+  private def scalar(
+      sql: String,
+      tables: Map[String, DistCollection[WideRow]],
+      sqlRel: Boolean,
+      optimize: Boolean,
+  ): Scalar =
+    ScarletConf.set(base.copy(sqlRel = sqlRel, optimize = optimize))
+    Sql.run(sql, tables) match
+      case SqlResult.Value(value, plan) => Scalar(value, plan)
+      case SqlResult.Rows(_) => fail(s"expected a value: $sql")
+
+  /** True when a nested project still carries an inner column the outer project does not read. */
+  private def hasUnreadInnerPair(rel: Rel): Boolean = rel match
+    case Rel.Project(Rel.Project(_, inner), outer) =>
+      outer.exists((ordinal, _) => ordinal < 0 || ordinal >= inner.size) ||
+      outer.map((ordinal, _) => ordinal).distinct.size < inner.size
+    case Rel.Project(input, _) => hasUnreadInnerPair(input)
+    case Rel.Filter(input, _, _) => hasUnreadInnerPair(input)
+    case Rel.Limit(input, _, _) => hasUnreadInnerPair(input)
+    case Rel.Sort(input, _) => hasUnreadInnerPair(input)
+    case Rel.Compute(input, _, _) => hasUnreadInnerPair(input)
+    case Rel.Aggregate(input, _, _) => hasUnreadInnerPair(input)
+    case Rel.Join(left, right, _, _, _, _) => hasUnreadInnerPair(left) || hasUnreadInnerPair(right)
+    case Rel.Scan(_) => false
+
+  private def numbers: DistCollection[WideRow] =
+    DistCollection.ofColumns(
+      Vector(WideInput.ints("n", Array(1, 0, 2)), WideInput.ints("m", Array(10, 11, 12))),
+      2,
+    )
+
+  private def emptyNumbers: DistCollection[WideRow] =
+    DistCollection.ofColumns(
+      Vector(WideInput.ints("n", Array.empty[Int]), WideInput.ints("m", Array.empty[Int])),
+      2,
+    )
+
+  private def rights: DistCollection[WideRow] =
+    DistCollection.ofColumns(
+      Vector(WideInput.ints("n", Array(1, 3)), WideInput.ints("m", Array(20, 30))),
+      2,
+    )
+
+  private def grouped: DistCollection[WideRow] =
+    DistCollection.ofColumns(
+      Vector(WideInput.ints("k", Array(1, 1, 2)), WideInput.ints("n", Array(1, 2, 3))),
+      2,
+    )
+
+  private def logic: DistCollection[WideRow] =
+    DistCollection.ofColumns(
+      Vector(
+        WideInput.ints("id", Array(1, 2, 3, 4, 5, 6)),
+        WideInput.ints("flag", Array(1, 1, 0, 0, 0, 2)),
+        WideInput.nullableInts(
+          "v",
+          Array(0, 0, 0, 1, 1, 0),
+          Array(false, false, false, true, true, false),
+        ),
+      ),
+      2,
+    )
+
+  private def prices: DistCollection[WideRow] =
+    DistCollection.ofColumns(
+      Vector(WideInput.decimals("price", 4, 2, Array(150L, 50L, 80L))),
+      2,
+    )
+
+  private final case class Run(plan: Plan[WideRow], parts: Int, cells: List[Vector[Cell]])
+  private final case class Scalar(value: Long, plan: Plan[WideRow])

@@ -40,6 +40,12 @@ tpch-1 1.184
 tpch-3 2.192
 tpch-5 2.719
 tpch-13 0.594
-tpch-4 0.675
+# tpch-4 was 0.675, recorded in #477 from 156330ea. On the current columnStage default
+# that median sits near 1.2 ms and failed the gate at 2.227 ms on #592 (run 47049894463).
+# Re-recorded 1.258 as the median of six green columnStage medians after the #591 default
+# flip: #591 ab34dac1 run 47046885417 = 0.864; #593 a18d2974 run 47052150645 = 1.240;
+# #594 efb84f1b run 47175998293 = 1.593; #595 3fe9e06a run 47178045555 = 1.275;
+# #596 2854c37a run 47179603665 = 1.682; #597 3339d3cb run 47181468195 = 1.183.
+tpch-4 1.258
 tpch-15 0.054
 tpch-2 0.957

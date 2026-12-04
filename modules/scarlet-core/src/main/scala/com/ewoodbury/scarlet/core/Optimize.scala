@@ -15,13 +15,15 @@ object Optimize:
           simplify(Rel.Project(Rel.Filter(input, source, compare), spec))
         case None =>
           Rel.Filter(simplify(Rel.Project(input, spec)), column, compare)
-    case Rel.Project(Rel.Project(input, inner), outer) =>
-      val fused = fuseProjects(simplify(input), inner, outer)
-      if fused == rel then rel else simplify(fused)
+    case Rel.Project(input, outer) =>
+      simplify(input) match
+        case Rel.Project(innerInput, inner) =>
+          fuseProjects(innerInput, inner, outer) match
+            case Some(fused) => simplify(fused)
+            case None => Rel.Project(Rel.Project(innerInput, inner), outer)
+        case other => Rel.Project(other, outer)
     case Rel.Filter(input, column, compare) =>
       Rel.Filter(simplify(input), column, compare)
-    case Rel.Project(input, spec) =>
-      Rel.Project(simplify(input), spec)
     case Rel.Compute(input, expr, name) =>
       Rel.Compute(simplify(input), expr, name)
     case Rel.Aggregate(input, keys, measures) =>
@@ -38,12 +40,12 @@ object Optimize:
       input: Rel,
       inner: Vector[(Int, String)],
       outer: Vector[(Int, String)],
-  ): Rel =
+  ): Option[Rel] =
     val inRange = outer.forall((ordinal, _) => ordinal >= 0 && ordinal < inner.size)
-    if !inRange then Rel.Project(Rel.Project(input, inner), outer)
+    val needed = outer.map((ordinal, _) => ordinal).distinct.sorted
+    if !inRange || needed.size >= inner.size then None
     else
-      val needed = outer.map((ordinal, _) => ordinal).distinct.sorted
       val remap = needed.zipWithIndex.toMap
       val newInner = needed.flatMap(inner.lift)
       val newOuter = outer.map((ordinal, name) => (remap(ordinal), name))
-      Rel.Project(Rel.Project(input, newInner), newOuter)
+      Some(Rel.Project(Rel.Project(input, newInner), newOuter))

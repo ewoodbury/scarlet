@@ -21,6 +21,14 @@ class TestPlanOf extends AnyFlatSpec with Matchers:
     roundTrip(planned.plan)
   }
 
+  "a group" should "round-trip" in {
+    roundTrip(source.groupColumns(0, 1).plan)
+  }
+
+  "a left join" should "round-trip" in {
+    roundTrip(source.leftJoinColumns(source, 0, 0).plan)
+  }
+
   private def roundTrip(plan: Plan[WideRow]): Unit =
     val rel = RelOf.fromWide(plan).getOrElse(fail("did not read"))
     val rebuilt = PlanOf.fromRel(rel, PlanOf.sources(plan))
