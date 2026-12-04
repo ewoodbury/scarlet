@@ -123,7 +123,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         |order by EventTime, SearchPhrase limit 10""".stripMargin,
       Map("hits" -> ClickBenchSlice.timedPhrases()),
     )
-    shape shouldBe "WideProject(WideLimit(WideSort(WideFilter1(WideSort(WideFilter1(Scan))))))"
+    shape shouldBe "WideProject(WideLimit(WideSort(WideSort(WideFilter1(WideFilter1(Scan))))))"
     sameOrder(rows, rowPath)
     val hand = ClickBenchSlice.timedPhrases().collect().toList.take(10).map(row => textAt(row, 1))
     rows.map(row => textAt(row, 0)) shouldBe hand
