@@ -13,7 +13,8 @@ import scala.annotation.tailrec
  * (`Character.isSpaceChar`) from the named ends. A second argument lists the code points to drop
  * instead. An empty list leaves the string. `concat` joins two strings in order. `left` and
  * `right` take a UTF-16 count from that end; a negative count drops that many units from the other
- * end. `LIKE` stays [[LikeMatch]]. Equality of a dictionary string stays on its codes.
+ * end. `startsWith` and `endsWith` are case-sensitive and treat an empty pattern as a match.
+ * `LIKE` stays [[LikeMatch]]. Equality of a dictionary string stays on its codes.
  */
 enum TextTrim:
   case Both, Leading, Trailing
@@ -56,6 +57,10 @@ object TextRule:
       val drop = -units.toLong
       if drop >= count then ""
       else slice(text, (drop + 1L).toInt, (count - drop).toInt)
+
+  def startsWith(text: String, prefix: String): Boolean = text.startsWith(prefix)
+
+  def endsWith(text: String, suffix: String): Boolean = text.endsWith(suffix)
 
   def trim(text: String, end: TextTrim, chars: String): String =
     if chars.isEmpty then text

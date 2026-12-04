@@ -50,6 +50,7 @@ private object SqlExpr:
         else if SqlCoalesce.mentioned(function) then SqlCoalesce.bind(function, frame)
         else if SqlString.mentioned(function) then SqlString.bind(function, frame)
         else if SqlLeft.mentioned(function) then SqlLeft.bind(function, frame)
+        else if SqlStarts.mentioned(function) then SqlStarts.bind(function, frame)
         else lengthOf(function, frame)
       case trim: TrimFunction => SqlString.bindTrim(trim, frame)
       case searched: CaseExpression => SqlCase.bind(searched, frame)

@@ -75,6 +75,10 @@ object WideExpr:
         WideText.left(at(batch, input), at(batch, count), length)
       case ColumnExpr.Right(input, count) =>
         WideText.right(at(batch, input), at(batch, count), length)
+      case ColumnExpr.StartsWith(input, prefix) =>
+        WideText.startsWith(at(batch, input), at(batch, prefix), length)
+      case ColumnExpr.EndsWith(input, suffix) =>
+        WideText.endsWith(at(batch, input), at(batch, suffix), length)
       case ColumnExpr.Minute(input) =>
         WideEpoch.minute(at(batch, input), length)
       case ColumnExpr.TruncMinute(input) =>

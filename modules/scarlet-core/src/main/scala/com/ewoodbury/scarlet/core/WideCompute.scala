@@ -275,6 +275,10 @@ private[scarlet] object WideCompute:
           textEnd(columns, input, count, row, TextRule.left, "left")
         case ColumnExpr.Right(input, count) =>
           textEnd(columns, input, count, row, TextRule.right, "right")
+        case ColumnExpr.StartsWith(input, prefix) =>
+          textAffix(columns, input, prefix, row, TextRule.startsWith, "starts_with")
+        case ColumnExpr.EndsWith(input, suffix) =>
+          textAffix(columns, input, suffix, row, TextRule.endsWith, "ends_with")
         case ColumnExpr.Minute(input) =>
           Cell.Int32(EpochMinute.minute(longAt(columns(input), row)))
         case ColumnExpr.TruncMinute(input) =>
@@ -359,6 +363,20 @@ private[scarlet] object WideCompute:
       case (Cell.Null, _) | (_, Cell.Null) => Cell.Null
       case (other, _) =>
         throw new IllegalArgumentException(s"concat of $other is not supported")
+
+  private def textAffix(
+      columns: Vector[WideColumn],
+      input: Int,
+      pattern: Int,
+      row: Int,
+      test: (String, String) => Boolean,
+      name: String,
+  ): Cell =
+    (columns(input).cell(row), columns(pattern).cell(row)) match
+      case (Cell.Utf8(text), Cell.Utf8(part)) => Cell.Bool(test(text, part))
+      case (Cell.Null, _) | (_, Cell.Null) => Cell.Null
+      case (other, _) =>
+        throw new IllegalArgumentException(s"$name of $other is not supported")
 
   private def textEnd(
       columns: Vector[WideColumn],
@@ -504,6 +522,10 @@ private[scarlet] object WideCompute:
         skipNull || (on(columns, left, row) && on(columns, right, row))
       case ColumnExpr.Left(input, count) => on(columns, input, row) && on(columns, count, row)
       case ColumnExpr.Right(input, count) => on(columns, input, row) && on(columns, count, row)
+      case ColumnExpr.StartsWith(input, prefix) =>
+        on(columns, input, row) && on(columns, prefix, row)
+      case ColumnExpr.EndsWith(input, suffix) =>
+        on(columns, input, row) && on(columns, suffix, row)
       case ColumnExpr.Minute(input) => on(columns, input, row)
       case ColumnExpr.TruncMinute(input) => on(columns, input, row)
       case ColumnExpr.Year(input) => on(columns, input, row)

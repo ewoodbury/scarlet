@@ -75,6 +75,9 @@ private object SqlPred:
       case isNull: IsNullExpression =>
         val (built, ordinal) = isNullOf(isNull, frame)
         built.filter(ordinal, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
+      case function: Function if SqlStarts.mentioned(function) =>
+        val (built, ordinal) = SqlStarts.bind(function, frame)
+        built.filter(ordinal, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
       case other => SqlConvert.unsupported(other)
 
   private def likeFrame(
@@ -228,6 +231,7 @@ private object SqlPred:
       case in: InExpression => SqlIn.asBool(in, frame)
       case between: Between => SqlBetween.asBool(between, frame, outerNot = false)
       case isNull: IsNullExpression => isNullOf(isNull, frame)
+      case function: Function if SqlStarts.mentioned(function) => SqlStarts.bind(function, frame)
       case other => SqlConvert.unsupported(other)
 
   private[sql] def isNullOf(
