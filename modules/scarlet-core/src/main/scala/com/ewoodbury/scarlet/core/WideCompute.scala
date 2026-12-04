@@ -271,6 +271,10 @@ private[scarlet] object WideCompute:
           textTrim(columns, input, end, chars, row)
         case ColumnExpr.Concat(left, right, skipNull) =>
           textConcat(columns, left, right, skipNull, row)
+        case ColumnExpr.Left(input, count) =>
+          textEnd(columns, input, count, row, TextRule.left, "left")
+        case ColumnExpr.Right(input, count) =>
+          textEnd(columns, input, count, row, TextRule.right, "right")
         case ColumnExpr.Minute(input) =>
           Cell.Int32(EpochMinute.minute(longAt(columns(input), row)))
         case ColumnExpr.TruncMinute(input) =>
@@ -355,6 +359,26 @@ private[scarlet] object WideCompute:
       case (Cell.Null, _) | (_, Cell.Null) => Cell.Null
       case (other, _) =>
         throw new IllegalArgumentException(s"concat of $other is not supported")
+
+  private def textEnd(
+      columns: Vector[WideColumn],
+      input: Int,
+      count: Int,
+      row: Int,
+      take: (String, Int) => String,
+      name: String,
+  ): Cell =
+    (columns(input).cell(row), columns(count).cell(row)) match
+      case (Cell.Utf8(text), Cell.Int32(units)) => Cell.Utf8(take(text, units))
+      case (Cell.Utf8(text), Cell.Int64(units)) => Cell.Utf8(take(text, unitsOf(units)))
+      case (Cell.Null, _) | (_, Cell.Null) => Cell.Null
+      case (other, _) =>
+        throw new IllegalArgumentException(s"$name of $other is not supported")
+
+  private def unitsOf(value: Long): Int =
+    if value > Int.MaxValue then Int.MaxValue
+    else if value < Int.MinValue then Int.MinValue
+    else value.toInt
 
   private def datePart(
       columns: Vector[WideColumn],
@@ -478,6 +502,8 @@ private[scarlet] object WideCompute:
         on(columns, input, row) && chars.forall(at => on(columns, at, row))
       case ColumnExpr.Concat(left, right, skipNull) =>
         skipNull || (on(columns, left, row) && on(columns, right, row))
+      case ColumnExpr.Left(input, count) => on(columns, input, row) && on(columns, count, row)
+      case ColumnExpr.Right(input, count) => on(columns, input, row) && on(columns, count, row)
       case ColumnExpr.Minute(input) => on(columns, input, row)
       case ColumnExpr.TruncMinute(input) => on(columns, input, row)
       case ColumnExpr.Year(input) => on(columns, input, row)

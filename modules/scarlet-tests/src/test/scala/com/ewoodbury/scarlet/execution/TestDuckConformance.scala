@@ -325,6 +325,17 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
     agree(sql, words)
   }
 
+  "left and right" should "match DuckDB on a positive, a negative, and a null count" in {
+    val sql =
+      """select k,
+        |  left(w, n) as l,
+        |  right(w, n) as r,
+        |  left('hello', 2) as folded
+        |from ends
+        |order by k""".stripMargin
+    agree(sql, ends)
+  }
+
   "a window offset" should "match DuckDB on lag, lead, first_value, and last_value" in {
     val sql =
       """select k, q,
@@ -586,6 +597,26 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
             "b",
             Array("there", "", "there", "x", ""),
             Array(true, false, true, true, false),
+          ),
+        ),
+        2,
+      ),
+    )
+
+  private def ends: Map[String, DistCollection[WideRow]] =
+    Map(
+      "ends" -> DistCollection.ofColumns(
+        Vector(
+          WideInput.ints("k", Array(1, 2, 3, 4, 5)),
+          WideInput.nullableStrings(
+            "w",
+            Array("hello", "hello", "hello", "", "straße"),
+            Array(true, true, true, false, true),
+          ),
+          WideInput.nullableInts(
+            "n",
+            Array(2, 0, -1, 2, 3),
+            Array(true, true, true, true, true),
           ),
         ),
         2,
