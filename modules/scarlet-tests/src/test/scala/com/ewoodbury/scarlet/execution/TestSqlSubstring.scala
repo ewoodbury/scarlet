@@ -8,7 +8,7 @@ import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
-/** `substring(column from start for length)` on both paths, and the forms that name a node. */
+/** `substring` and `substr` on both paths, including the comma form and a missing length. */
 class TestSqlSubstring extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   private val original = ScarletConf.get
@@ -82,12 +82,38 @@ class TestSqlSubstring extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     cells(sql, tables, columnar = false) shouldBe expected
   }
 
-  "a comma form" should "name the function" in {
-    refused("select substring(phone, 1, 2) from customer", "Function")
+  "a comma form" should "keep the same slice as the FROM / FOR form" in {
+    val sql =
+      "select id, substring(phone, 1, 2) as a, substr(phone, 1, 2) as b from customer order by id"
+    val tables = Map("customer" -> phones())
+    val expected = List(
+      Vector(Cell.Int32(1), Cell.Utf8("12"), Cell.Utf8("12")),
+      Vector(Cell.Int32(2), Cell.Utf8(""), Cell.Utf8("")),
+      Vector(Cell.Int32(3), Cell.Null, Cell.Null),
+      Vector(Cell.Int32(4), Cell.Utf8("a"), Cell.Utf8("a")),
+      Vector(Cell.Int32(5), Cell.Utf8("é"), Cell.Utf8("é")),
+    )
+    cells(sql, tables, columnar = true) shouldBe expected
+    cells(sql, tables, columnar = false) shouldBe expected
   }
 
-  "a missing for" should "name the function" in {
-    refused("select substring(phone from 1) from customer", "Function")
+  "a missing length" should "return the rest of the string" in {
+    val sql =
+      """select id,
+        |  substring(phone from 2) as from_start,
+        |  substring(phone, 2) as comma,
+        |  substr(phone, 2) as alias
+        |from customer order by id""".stripMargin
+    val tables = Map("customer" -> phones())
+    val expected = List(
+      Vector(Cell.Int32(1), Cell.Utf8("2345"), Cell.Utf8("2345"), Cell.Utf8("2345")),
+      Vector(Cell.Int32(2), Cell.Utf8(""), Cell.Utf8(""), Cell.Utf8("")),
+      Vector(Cell.Int32(3), Cell.Null, Cell.Null, Cell.Null),
+      Vector(Cell.Int32(4), Cell.Utf8(""), Cell.Utf8(""), Cell.Utf8("")),
+      Vector(Cell.Int32(5), Cell.Utf8(""), Cell.Utf8(""), Cell.Utf8("")),
+    )
+    cells(sql, tables, columnar = true) shouldBe expected
+    cells(sql, tables, columnar = false) shouldBe expected
   }
 
   "a missing from" should "name the function" in {
@@ -111,6 +137,15 @@ class TestSqlSubstring extends AnyFlatSpec with Matchers with BeforeAndAfterEach
       "select substring(id from 1 for 2) from customer",
       "substring of Int32 is not supported",
     )
+    refused("select substr(id, 1, 2) from customer", "substr of Int32 is not supported")
+  }
+
+  "a folded literal" should "slice in the select list" in {
+    val sql = "select substring('hello', 2, 3) as s, substr('hello' from 2) as rest from customer"
+    val tables = Map("customer" -> onePhone("x"))
+    val expected = List(Vector(Cell.Utf8("ell"), Cell.Utf8("ello")))
+    cells(sql, tables, columnar = true) shouldBe expected
+    cells(sql, tables, columnar = false) shouldBe expected
   }
 
   private def cells(

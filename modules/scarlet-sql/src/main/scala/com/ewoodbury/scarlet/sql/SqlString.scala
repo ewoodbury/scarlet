@@ -148,8 +148,8 @@ private[sql] object SqlString:
     case TrimFunction.TrimSpecification.TRAILING => TextTrim.Trailing
     case TrimFunction.TrimSpecification.BOTH => TextTrim.Both
 
-  /** A quoted string in a case or trim call is a UTF-8 literal, not a date. */
-  private def sideText(expr: Expression, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+  /** A quoted string in a case, trim, or substring call is a UTF-8 literal, not a date. */
+  private[sql] def sideText(expr: Expression, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     SqlConvert.unwrap(expr) match
       case value: StringValue =>
         frame.bind(ColumnExpr.Lit(ColumnLiteral.Utf8(value.getValue)))
