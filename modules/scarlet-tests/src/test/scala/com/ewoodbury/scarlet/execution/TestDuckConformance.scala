@@ -68,6 +68,20 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
     agree(sql, sales ++ supply)
   }
 
+  "query 13" should "match DuckDB on the customer order counts" in {
+    val sql =
+      """select c_count, count(*) as custdist
+        |from (
+        |  select c_custkey, count(o_orderkey) as c_count
+        |  from customer left outer join orders on c_custkey = o_custkey
+        |  and o_comment not like '%special%requests%'
+        |  group by c_custkey
+        |) as c_orders (c_custkey, c_count)
+        |group by c_count
+        |order by custdist desc, c_count desc""".stripMargin
+    agree(sql, customers)
+  }
+
   private def agree(
       sql: String,
       tables: Map[String, DistCollection[WideRow]],
@@ -183,6 +197,36 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
           WideInput.decimals("l_extendedprice", 15, 2, Array(10000L, 5000L, 1000L, 1000L)),
         ),
         2,
+      ),
+    )
+
+  private def customers: Map[String, DistCollection[WideRow]] =
+    Map(
+      "customer" -> DistCollection.ofColumns(
+        Vector(WideInput.ints("c_custkey", Array(1, 2, 3, 4, 5, 6, 7))),
+        1,
+      ),
+      "orders" -> DistCollection.ofColumns(
+        Vector(
+          WideInput.ints("o_orderkey", Array(10, 11, 12, 13, 14, 15, 16, 17, 18)),
+          WideInput.ints("o_custkey", Array(1, 1, 1, 2, 3, 3, 4, 6, 7)),
+          WideInput.nullableStrings(
+            "o_comment",
+            Array(
+              "ok",
+              "special requests",
+              "hello",
+              "special requests only",
+              "fine",
+              "also",
+              "gone",
+              "ok",
+              "ship",
+            ),
+            Array(true, true, true, true, true, true, false, true, true),
+          ),
+        ),
+        1,
       ),
     )
 
