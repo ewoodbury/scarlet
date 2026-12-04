@@ -1,16 +1,18 @@
 package com.ewoodbury.scarlet.sql
 
-import net.sf.jsqlparser.expression.{Expression, Function, StringValue, TrimFunction}
+import net.sf.jsqlparser.expression.operators.arithmetic.Concat as Pipe
+import net.sf.jsqlparser.expression.{Expression, Function, NullValue, StringValue, TrimFunction}
 
 import com.ewoodbury.scarlet.core.*
 
 /**
- * `UPPER`, `LOWER`, `TRIM`, `LTRIM`, and `RTRIM` of a UTF-8 column.
+ * `UPPER`, `LOWER`, `TRIM`, `LTRIM`, `RTRIM`, `CONCAT`, and `||` of a UTF-8 column.
  *
  * Case maps one Unicode code point at a time through [[TextRule]]. Default `TRIM`, `LTRIM`, and
  * `RTRIM` drop Unicode space separators. A second argument, or `TRIM(BOTH 'x' FROM s)`, lists the
- * code points to drop. A null input or a null character list is null. A non-string argument names
- * the kind.
+ * code points to drop. A null input or a null character list is null. `concat` skips a null
+ * argument and is empty if every argument is null. `||` is null if either side is null. A
+ * non-string argument names the kind.
  */
 private[sql] object SqlString:
 
@@ -18,7 +20,7 @@ private[sql] object SqlString:
     val name = function.getName
     name != null && (
       named(name, "upper") || named(name, "lower") || named(name, "ltrim") ||
-        named(name, "rtrim") || named(name, "trim")
+        named(name, "rtrim") || named(name, "trim") || named(name, "concat")
     )
 
   def bind(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
@@ -29,6 +31,7 @@ private[sql] object SqlString:
     else if named(name, "ltrim") then cut(function, frame, TextTrim.Leading)
     else if named(name, "rtrim") then cut(function, frame, TextTrim.Trailing)
     else if named(name, "trim") then cut(function, frame, TextTrim.Both)
+    else if named(name, "concat") then bindConcat(function, frame)
     else SqlConvert.unsupported(function)
 
   def bindTrim(trim: TrimFunction, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
@@ -90,7 +93,49 @@ private[sql] object SqlString:
       case (other, _) =>
         throw new IllegalArgumentException(s"$name of $other is not supported")
 
+  def bindPipe(pipe: Pipe, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+    if isNull(pipe.getLeftExpression) || isNull(pipe.getRightExpression) then nullText(frame)
+    else
+      val (leftFrame, left) = sideText(pipe.getLeftExpression, frame)
+      val (rightFrame, right) = sideText(pipe.getRightExpression, leftFrame)
+      (SqlConvert.kindAt(leftFrame, left), SqlConvert.kindAt(rightFrame, right)) match
+        case (ColumnKind.Utf8, ColumnKind.Utf8) =>
+          rightFrame.bind(ColumnExpr.Concat(left, right, skipNull = false))
+        case (ColumnKind.Utf8, other) =>
+          throw new IllegalArgumentException(s"|| of $other is not supported")
+        case (other, _) =>
+          throw new IllegalArgumentException(s"|| of $other is not supported")
+
+  private def bindConcat(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+    val parts = SqlConvert.arguments(function)
+    if parts.isEmpty then SqlConvert.unsupported(function)
+    val present = parts.filterNot(isNull)
+    val (emptyFrame, empty) = frame.bind(ColumnExpr.Lit(ColumnLiteral.Utf8("")))
+    if present.isEmpty then (emptyFrame, empty)
+    else
+      present.foldLeft((emptyFrame, empty)) { case ((acc, left), expr) =>
+        val (next, right) = sideText(expr, acc)
+        (SqlConvert.kindAt(acc, left), SqlConvert.kindAt(next, right)) match
+          case (ColumnKind.Utf8, ColumnKind.Utf8) =>
+            next.bind(ColumnExpr.Concat(left, right, skipNull = true))
+          case (ColumnKind.Utf8, other) =>
+            throw new IllegalArgumentException(s"concat of $other is not supported")
+          case (other, _) =>
+            throw new IllegalArgumentException(s"concat of $other is not supported")
+      }
+
+  private def nullText(frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+    val (emptyFrame, empty) = frame.bind(ColumnExpr.Lit(ColumnLiteral.Utf8("")))
+    val (flagFrame, flag) = emptyFrame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(true)))
+    flagFrame.bind(ColumnExpr.Case(flag, None, Some(empty)))
+
+  private def isNull(expr: Expression): Boolean =
+    SqlConvert.unwrap(expr) match
+      case _: NullValue => true
+      case _ => false
+
   private def sourceOf(trim: TrimFunction): Expression =
+
     if trim.isUsingFromKeyword then trim.getFromExpression else trim.getExpression
 
   private def charsOf(trim: TrimFunction): Option[Expression] =

@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.sql
 import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.expression.operators.arithmetic.{
   Addition,
+  Concat as Pipe,
   Division,
   Multiplication,
   Subtraction,
@@ -16,11 +17,11 @@ import com.ewoodbury.scarlet.core.*
  * One expression lowered to an ordinal.
  *
  * A column stays put. A literal, arithmetic, minute, year, month, day, hour, second, dow, doy,
- * quarter, week, length, substring, the host replace, `UPPER`, `LOWER`, `TRIM`, a searched case, a
- * numeric `CAST`, `IS NULL`, `COALESCE`, or `NULLIF` appends a compute. A date literal and a month
- * or day interval fold to one literal. A fractional token is a scaled decimal. An exponent is
- * refused. An integer literal stays an integer. An integer compared with a scaled decimal gains
- * that scale. The new ordinal is the one just appended.
+ * quarter, week, length, substring, the host replace, `UPPER`, `LOWER`, `TRIM`, `CONCAT`, `||`, a
+ * searched case, a numeric `CAST`, `IS NULL`, `COALESCE`, or `NULLIF` appends a compute. A date
+ * literal and a month or day interval fold to one literal. A fractional token is a scaled decimal.
+ * An exponent is refused. An integer literal stays an integer. An integer compared with a scaled
+ * decimal gains that scale. The new ordinal is the one just appended.
  */
 private object SqlExpr:
 
@@ -39,6 +40,7 @@ private object SqlExpr:
         SqlDate.bindLiteral(sub, frame).getOrElse(binary(sub, frame, ColumnExpr.Sub.apply))
       case mul: Multiplication => binary(mul, frame, ColumnExpr.Mul.apply)
       case div: Division => binary(div, frame, ColumnExpr.Div.apply)
+      case pipe: Pipe => SqlString.bindPipe(pipe, frame)
       case extract: ExtractExpression => extractOf(extract, frame)
       case function: Function =>
         if dateTrunc(function) then truncMinute(function, frame)

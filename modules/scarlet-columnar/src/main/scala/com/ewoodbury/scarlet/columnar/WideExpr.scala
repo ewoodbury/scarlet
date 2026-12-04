@@ -69,6 +69,8 @@ object WideExpr:
         WideText.trim(at(batch, input), end, length)
       case ColumnExpr.Trim(input, end, Some(chars)) =>
         WideText.trim(at(batch, input), at(batch, chars), end, length)
+      case ColumnExpr.Concat(left, right, skipNull) =>
+        WideText.concat(at(batch, left), at(batch, right), skipNull, length)
       case ColumnExpr.Minute(input) =>
         WideEpoch.minute(at(batch, input), length)
       case ColumnExpr.TruncMinute(input) =>

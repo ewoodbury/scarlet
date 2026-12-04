@@ -13,17 +13,18 @@ package com.ewoodbury.scarlet.core
  * units. A start past the end is empty. The end is exclusive and clamped to the string length.
  * `upper` and `lower` map one Unicode code point at a time; `ß` becomes `ẞ`. Default `trim` drops
  * Unicode space separators from both ends, or from the named end. A second string lists the code
- * points to drop instead. The one host replace keeps the captured host, and any other pattern
- * stays out. `minute` and a truncation to a minute read an int64 epoch in seconds. `year` of an
- * int32 day uses [[DateRule.yearOfDay]], and `year` of an int64 epoch uses
- * [[DateRule.yearOfEpoch]]. `month`, `day`, `hour`, `second`, `dow`, `doy`, `quarter`, and `week`
- * use the matching [[DateRule]] readers on the same kinds. `hour` and `second` of a day count are
- * 0. `dow` is Sunday=0 through Saturday=6. `week` is the ISO 8601 week. A date literal compared
- * with an int is the day count, and compared with a long is midnight seconds. A searched case has
- * one condition and two arms of one kind: a null condition yields null, and a null chosen arm
- * yields null. The unchosen arm is not read. An int arm is not widened to long. A string compare
- * uses [[CompareOp.text]]. `IS NULL` is a bool that is never null: true when the input is null,
- * false when it is present.
+ * points to drop instead. `concat` joins two strings; when `skipNull` is true a null side is
+ * dropped and two nulls are empty, and when it is false a null side yields null. The one host
+ * replace keeps the captured host, and any other pattern stays out. `minute` and a truncation to a
+ * minute read an int64 epoch in seconds. `year` of an int32 day uses [[DateRule.yearOfDay]], and
+ * `year` of an int64 epoch uses [[DateRule.yearOfEpoch]]. `month`, `day`, `hour`, `second`, `dow`,
+ * `doy`, `quarter`, and `week` use the matching [[DateRule]] readers on the same kinds. `hour` and
+ * `second` of a day count are 0. `dow` is Sunday=0 through Saturday=6. `week` is the ISO 8601
+ * week. A date literal compared with an int is the day count, and compared with a long is midnight
+ * seconds. A searched case has one condition and two arms of one kind: a null condition yields
+ * null, and a null chosen arm yields null. The unchosen arm is not read. An int arm is not widened
+ * to long. A string compare uses [[CompareOp.text]]. `IS NULL` is a bool that is never null: true
+ * when the input is null, false when it is present.
  */
 enum ColumnExpr:
   case Add(left: Int, right: Int)
@@ -42,6 +43,7 @@ enum ColumnExpr:
   case Upper(input: Int)
   case Lower(input: Int)
   case Trim(input: Int, end: TextTrim, chars: Option[Int])
+  case Concat(left: Int, right: Int, skipNull: Boolean)
   case Minute(input: Int)
   case TruncMinute(input: Int)
   case Year(input: Int)
@@ -89,6 +91,7 @@ object ColumnExpr:
     case ColumnExpr.Upper(input) => textKind(fields, input)
     case ColumnExpr.Lower(input) => textKind(fields, input)
     case ColumnExpr.Trim(input, _, chars) => trimKind(fields, input, chars)
+    case ColumnExpr.Concat(left, right, _) => concatKind(fields, left, right)
     case ColumnExpr.Minute(input) =>
       field(fields, input)
         .filter(column => column.kind == ColumnKind.Int64)
@@ -225,6 +228,18 @@ object ColumnExpr:
     field(fields, input)
       .filter(column => column.kind == ColumnKind.Utf8)
       .map(_ => ColumnKind.Utf8)
+
+  private def concatKind(
+      fields: Vector[ColumnField],
+      left: Int,
+      right: Int,
+  ): Option[ColumnKind] =
+    for
+      leftField <- field(fields, left)
+      if leftField.kind == ColumnKind.Utf8
+      rightField <- field(fields, right)
+      if rightField.kind == ColumnKind.Utf8
+    yield ColumnKind.Utf8
 
   private def trimKind(
       fields: Vector[ColumnField],
