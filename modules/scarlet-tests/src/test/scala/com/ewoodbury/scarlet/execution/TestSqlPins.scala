@@ -141,7 +141,8 @@ class TestSqlPins extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         |having count(*) > 400 order by l desc limit 25""".stripMargin,
       Map("hits" -> ClickBenchSlice.countedUrls()),
     )
-    shape shouldBe "WideLimit(WideProject(WideSort(WideFilter1(WideCompute(WideCompute(WideCompute(WideGroupList(WideCompute(WideFilter3(Scan))))))))))"
+    // HAVING count(*) filters a group column, so it sits under the three avg computes.
+    shape shouldBe "WideLimit(WideProject(WideSort(WideCompute(WideCompute(WideCompute(WideFilter1(WideGroupList(WideCompute(WideFilter3(Scan))))))))))"
     sameBag(rows, rowPath)
     rows.length shouldBe 8
     val expected = urlAverages(ClickBenchSlice.countedUrls().collect())

@@ -49,6 +49,17 @@ class TestSqlBind extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     hasUnreadInnerPair(simplified) shouldBe false
   }
 
+  "a derived filter of a compute" should "match on vs off and filter under the compute" in {
+    val sql = "select n, s from (select n, n + m as s from t) q where n > 0"
+    val (off, on) = both(sql, Map("t" -> numbers))
+    on.cells shouldBe off.cells
+    on.parts shouldBe off.parts
+    val bound = RelOf.fromWide(off.plan).getOrElse(fail("off plan did not read as Rel"))
+    val simplified = Optimize.simplify(bound)
+    RelOf.fromWide(on.plan) shouldBe Some(simplified)
+    filterOverCompute(simplified) shouldBe false
+  }
+
   "an inner join" should "match on vs off" in {
     sameRowsAndPartitions(
       "select l.n, r.m from l join r on l.n = r.n order by l.n",
@@ -144,6 +155,23 @@ class TestSqlBind extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     Sql.run(sql, tables) match
       case SqlResult.Value(value, plan) => Scalar(value, plan)
       case SqlResult.Rows(_) => fail(s"expected a value: $sql")
+
+  /** True when a filter on a source column is still above a compute. */
+  private def filterOverCompute(rel: Rel): Boolean = rel match
+    case Rel.Filter(Rel.Compute(_, _, _), _, _) => true
+    case Rel.Project(input, _) => filterOverCompute(input)
+    case Rel.Filter(input, _, _) => filterOverCompute(input)
+    case Rel.Limit(input, _, _) => filterOverCompute(input)
+    case Rel.Sort(input, _) => filterOverCompute(input)
+    case Rel.Compute(input, _, _) => filterOverCompute(input)
+    case Rel.Aggregate(input, _, _) => filterOverCompute(input)
+    case Rel.Join(left, right, _, _, _, _) => filterOverCompute(left) || filterOverCompute(right)
+    case Rel.Union(left, right) => filterOverCompute(left) || filterOverCompute(right)
+    case Rel.Distinct(input) => filterOverCompute(input)
+    case Rel.Intersect(left, right, _) => filterOverCompute(left) || filterOverCompute(right)
+    case Rel.Except(left, right, _) => filterOverCompute(left) || filterOverCompute(right)
+    case Rel.Window(input, _, _, _, _) => filterOverCompute(input)
+    case Rel.Scan(_) => false
 
   /** True when a nested project still carries an inner column the outer project does not read. */
   private def hasUnreadInnerPair(rel: Rel): Boolean = rel match

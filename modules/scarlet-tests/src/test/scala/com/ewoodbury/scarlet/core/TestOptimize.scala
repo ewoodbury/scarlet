@@ -4,8 +4,8 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 /**
- * Filter moves under a project, a join side, or an aggregate key. An unread inner column is
- * dropped.
+ * Filter moves under a project, a join side, an aggregate key, or a compute when the predicate is
+ * not the new column. An unread inner column is dropped.
  */
 class TestOptimize extends AnyFlatSpec with Matchers:
 
@@ -218,6 +218,33 @@ class TestOptimize extends AnyFlatSpec with Matchers:
       ColumnExpr.Lit(ColumnLiteral.Int32(3)),
       "n",
     )
+  }
+
+  "a filter of a compute" should "filter a source column under the compute" in {
+    val computed = Rel.Compute(scan, ColumnExpr.Add(0, 1), "s")
+    val filtered = Rel.Filter(computed, column = 0, greater)
+    Optimize.simplify(filtered) shouldBe Rel.Compute(
+      Rel.Filter(scan, column = 0, greater),
+      ColumnExpr.Add(0, 1),
+      "s",
+    )
+  }
+
+  "a filter of a stacked compute" should "filter a source column under both computes" in {
+    val inner = Rel.Compute(scan, ColumnExpr.Add(0, 1), "s")
+    val outer = Rel.Compute(inner, ColumnExpr.Add(2, 1), "t")
+    val filtered = Rel.Filter(outer, column = 0, greater)
+    Optimize.simplify(filtered) shouldBe Rel.Compute(
+      Rel.Compute(Rel.Filter(scan, column = 0, greater), ColumnExpr.Add(0, 1), "s"),
+      ColumnExpr.Add(2, 1),
+      "t",
+    )
+  }
+
+  "a filter of a computed column" should "stay above the compute" in {
+    val computed = Rel.Compute(scan, ColumnExpr.Add(0, 1), "s")
+    val filtered = Rel.Filter(computed, column = 2, greater)
+    Optimize.simplify(filtered) shouldBe filtered
   }
 
   "a true filter of a literal" should "drop the filter" in {
