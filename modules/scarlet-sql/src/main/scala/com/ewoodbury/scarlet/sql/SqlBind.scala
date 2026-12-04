@@ -10,6 +10,10 @@ import com.ewoodbury.scarlet.core.*
  * it is on, the rebuilt plan reads back as the same [[Rel]]. [[ScarletConf.optimize]] simplifies
  * that [[Rel]] first. Execution is still [[ColumnLower]] and
  * [[com.ewoodbury.scarlet.execution.ColumnStage]].
+ *
+ * A [[SqlResult.Value]] is computed in [[SqlConvert]] before this bind. The rebuilt plan is
+ * attached and is not executed for that long. Routing the scalar through the rebuilt plan would
+ * re-run the count or fold and is not done here.
  */
 private[sql] object SqlBind:
 

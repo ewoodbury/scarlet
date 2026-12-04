@@ -3,13 +3,15 @@ package com.ewoodbury.scarlet.core
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-/** Filter moves under a project. An unread inner column is dropped. */
+/** Filter moves under a project. An unread inner column is dropped. Joins and groups stay put. */
 class TestOptimize extends AnyFlatSpec with Matchers:
 
   private val scan = Rel.Scan(
     Schema(Vector(ColumnField("n", ColumnKind.Int32), ColumnField("m", ColumnKind.Int32))),
   )
+  private val right = Rel.Scan(Schema(Vector(ColumnField("n", ColumnKind.Int32))))
   private val greater = ColumnCompare(CompareOp.Gt, ColumnLiteral.Int32(0))
+  private val eqNull = ColumnCompare(CompareOp.Eq, ColumnLiteral.Int32(0))
 
   "a filter of a project" should "filter the source column" in {
     val project = Rel.Project(scan, Vector(0 -> "n", 1 -> "m"))
@@ -20,6 +22,15 @@ class TestOptimize extends AnyFlatSpec with Matchers:
     )
   }
 
+  "a filter of a reordered project" should "filter the remapped source column" in {
+    val project = Rel.Project(scan, Vector(1 -> "m", 0 -> "n"))
+    val filtered = Rel.Filter(project, column = 0, greater)
+    Optimize.simplify(filtered) shouldBe Rel.Project(
+      Rel.Filter(scan, column = 1, greater),
+      Vector(1 -> "m", 0 -> "n"),
+    )
+  }
+
   "a nested project" should "drop the unread inner column" in {
     val inner = Rel.Project(scan, Vector(0 -> "n", 1 -> "m"))
     val outer = Rel.Project(inner, Vector(0 -> "n"))
@@ -27,4 +38,42 @@ class TestOptimize extends AnyFlatSpec with Matchers:
       Rel.Project(scan, Vector(0 -> "n")),
       Vector(0 -> "n"),
     )
+  }
+
+  "a project of a filtered project" should "drop the unread inner column" in {
+    val inner = Rel.Project(scan, Vector(0 -> "n", 1 -> "m"))
+    val filtered = Rel.Filter(inner, column = 0, greater)
+    val outer = Rel.Project(filtered, Vector(0 -> "n"))
+    Optimize.simplify(outer) shouldBe Rel.Project(
+      Rel.Project(Rel.Filter(scan, column = 0, greater), Vector(0 -> "n")),
+      Vector(0 -> "n"),
+    )
+  }
+
+  "a reordered nested project" should "keep only the unread-dropped inner column" in {
+    val inner = Rel.Project(scan, Vector(0 -> "n", 1 -> "m"))
+    val outer = Rel.Project(inner, Vector(1 -> "m"))
+    Optimize.simplify(outer) shouldBe Rel.Project(
+      Rel.Project(scan, Vector(1 -> "m")),
+      Vector(0 -> "m"),
+    )
+  }
+
+  "a filter of a join" should "stay above the join" in {
+    val join = Rel.Join(
+      scan,
+      right,
+      JoinKey(0),
+      JoinKey(0),
+      broadcast = None,
+      outer = false,
+    )
+    val filtered = Rel.Filter(join, column = 0, eqNull)
+    Optimize.simplify(filtered) shouldBe filtered
+  }
+
+  "a filter of a group" should "stay above the group" in {
+    val grouped = Rel.Aggregate(scan, Vector(0), Vector.empty[Measure])
+    val filtered = Rel.Filter(grouped, column = 0, greater)
+    Optimize.simplify(filtered) shouldBe filtered
   }
