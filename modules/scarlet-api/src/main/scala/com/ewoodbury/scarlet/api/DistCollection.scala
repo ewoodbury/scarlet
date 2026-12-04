@@ -1047,11 +1047,7 @@ object DistCollection:
    *   A new DistCollection.
    */
   def apply[A](data: Iterable[A], numPartitions: Int): DistCollection[A] =
-    require(numPartitions > 0, "Number of partitions must be positive.")
-    val elements = data.toVector
-    splitSource(elements.length, numPartitions, Plan.SourceDescriptor.Unknown)((start, end) =>
-      elements.slice(start, end),
-    )
+    DistCollectionSource.fromIterable(data, numPartitions)
 
   /**
    * Partitions a primitive `Int` array. Each partition is an
@@ -1059,11 +1055,7 @@ object DistCollection:
    * retained, and the partition array is not publicly mutable.
    */
   def ofInts(values: Array[Int], numPartitions: Int): DistCollection[Int] =
-    import com.ewoodbury.scarlet.core.IntArrays
-
-    splitSource(values.length, numPartitions, Plan.SourceDescriptor.Ints) { (start, end) =>
-      IntArrays.fromOwned(values.slice(start, end))
-    }
+    DistCollectionSource.ofInts(values, numPartitions)
 
   /**
    * Partitions a primitive `Long` array. Each partition is a
@@ -1071,11 +1063,7 @@ object DistCollection:
    * retained, and the partition array is not publicly mutable.
    */
   def ofLongs(values: Array[Long], numPartitions: Int): DistCollection[Long] =
-    import com.ewoodbury.scarlet.core.LongArrays
-
-    splitSource(values.length, numPartitions, Plan.SourceDescriptor.Longs) { (start, end) =>
-      LongArrays.fromOwned(values.slice(start, end))
-    }
+    DistCollectionSource.ofLongs(values, numPartitions)
 
   /**
    * Partitions a primitive `Boolean` array. Each partition is a
@@ -1083,11 +1071,7 @@ object DistCollection:
    * retained, and the partition array is not publicly mutable.
    */
   def ofBools(values: Array[Boolean], numPartitions: Int): DistCollection[Boolean] =
-    import com.ewoodbury.scarlet.core.BoolArrays
-
-    splitSource(values.length, numPartitions, Plan.SourceDescriptor.Bools) { (start, end) =>
-      BoolArrays.fromOwned(values.slice(start, end))
-    }
+    DistCollectionSource.ofBools(values, numPartitions)
 
   /**
    * Partitions a `String` array. Each partition is a [[com.ewoodbury.scarlet.core.StringArrays]]
@@ -1098,11 +1082,7 @@ object DistCollection:
    * [[com.ewoodbury.scarlet.core.Plan.SourceDescriptor.Unknown]].
    */
   def ofStrings(values: Array[String], numPartitions: Int): DistCollection[String] =
-    import com.ewoodbury.scarlet.core.StringArrays
-
-    splitSource(values.length, numPartitions, Plan.SourceDescriptor.Strings) { (start, end) =>
-      StringArrays.fromOwned(values.slice(start, end))
-    }
+    DistCollectionSource.ofStrings(values, numPartitions)
 
   /**
    * Partitions a primitive `Double` array. Each partition is a
@@ -1110,11 +1090,7 @@ object DistCollection:
    * retained, and the partition array is not publicly mutable.
    */
   def ofDoubles(values: Array[Double], numPartitions: Int): DistCollection[Double] =
-    import com.ewoodbury.scarlet.core.DoubleArrays
-
-    splitSource(values.length, numPartitions, Plan.SourceDescriptor.Doubles) { (start, end) =>
-      DoubleArrays.fromOwned(values.slice(start, end))
-    }
+    DistCollectionSource.ofDoubles(values, numPartitions)
 
   /**
    * Partitions a primitive `Float` array. Each partition is a
@@ -1122,11 +1098,7 @@ object DistCollection:
    * retained, and the partition array is not publicly mutable.
    */
   def ofFloats(values: Array[Float], numPartitions: Int): DistCollection[Float] =
-    import com.ewoodbury.scarlet.core.FloatArrays
-
-    splitSource(values.length, numPartitions, Plan.SourceDescriptor.Float32s) { (start, end) =>
-      FloatArrays.fromOwned(values.slice(start, end))
-    }
+    DistCollectionSource.ofFloats(values, numPartitions)
 
   /**
    * Partitions primitive `(Int, Int)` keys and values. Each partition is an
@@ -1138,12 +1110,7 @@ object DistCollection:
       values: Array[Int],
       numPartitions: Int,
   ): DistCollection[(Int, Int)] =
-    import com.ewoodbury.scarlet.core.IntPairArrays
-
-    IntPairArrays.requireSameLength(keys, values)
-    splitSource(keys.length, numPartitions, Plan.SourceDescriptor.Pairs) { (start, end) =>
-      IntPairArrays.fromOwned(keys.slice(start, end), values.slice(start, end))
-    }
+    DistCollectionSource.ofIntPairs(keys, values, numPartitions)
 
   /**
    * Partitions owned wide-row columns. Each partition is a
@@ -1151,12 +1118,7 @@ object DistCollection:
    * The caller's arrays are copied by [[WideInput]] and are not retained.
    */
   def ofColumns(inputs: Vector[WideInput], numPartitions: Int): DistCollection[WideRow] =
-    import com.ewoodbury.scarlet.core.WideColumns
-
-    val table = WideColumns(inputs)
-    splitSource(table.length, numPartitions, Plan.SourceDescriptor.Columns) { (start, end) =>
-      table.slice(start, end)
-    }
+    DistCollectionSource.ofColumns(inputs, numPartitions)
 
   /**
    * Partitions primitive `(Long, Long)` keys and values. Each partition is a
@@ -1168,31 +1130,6 @@ object DistCollection:
       values: Array[Long],
       numPartitions: Int,
   ): DistCollection[(Long, Long)] =
-    import com.ewoodbury.scarlet.core.LongPairArrays
+    DistCollectionSource.ofLongPairs(keys, values, numPartitions)
 
-    LongPairArrays.requireSameLength(keys, values)
-    splitSource(keys.length, numPartitions, Plan.SourceDescriptor.LongPairs) { (start, end) =>
-      LongPairArrays.fromOwned(keys.slice(start, end), values.slice(start, end))
-    }
-
-  /**
-   * Splits `length` into exactly `numPartitions` contiguous ranges, preserving order. The first
-   * `length % numPartitions` ranges receive one extra index. `numPartitions` must be positive.
-   */
-  private def splitSource[A](
-      length: Int,
-      numPartitions: Int,
-      descriptor: Plan.SourceDescriptor,
-  )(
-      slice: (Int, Int) => Iterable[A],
-  ): DistCollection[A] =
-    require(numPartitions > 0, "Number of partitions must be positive.")
-    val baseSize = length / numPartitions
-    val remainder = length % numPartitions
-    val boundaries =
-      Seq.tabulate(numPartitions + 1)(index => index * baseSize + math.min(index, remainder))
-    val partitions = boundaries.zip(boundaries.drop(1)).map { case (start, end) =>
-      Partition(slice(start, end))
-    }
-    DistCollection(Plan.Source(partitions, descriptor))
 end DistCollection
