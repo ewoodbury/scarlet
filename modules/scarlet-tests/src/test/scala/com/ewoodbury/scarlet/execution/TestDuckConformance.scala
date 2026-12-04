@@ -59,6 +59,10 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
     agree("select avg(price) as average from prices", prices)
   }
 
+  "a decimal order" should "match DuckDB" in {
+    agree("select price from prices order by price", prices)
+  }
+
   private def agree(
       sql: String,
       tables: Map[String, DistCollection[WideRow]],

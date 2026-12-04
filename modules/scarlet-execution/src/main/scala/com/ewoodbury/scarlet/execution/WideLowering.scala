@@ -175,7 +175,8 @@ private[execution] object WideLowering:
         case com.ewoodbury.scarlet.core.ColumnKind.Int32 |
             com.ewoodbury.scarlet.core.ColumnKind.Int64 |
             com.ewoodbury.scarlet.core.ColumnKind.Float64 |
-            com.ewoodbury.scarlet.core.ColumnKind.Utf8 =>
+            com.ewoodbury.scarlet.core.ColumnKind.Utf8 |
+            com.ewoodbury.scarlet.core.ColumnKind.Decimal(_, _) =>
           true
         case _ => false
     }
@@ -186,7 +187,8 @@ private[execution] object WideLowering:
       field.kind match
         case com.ewoodbury.scarlet.core.ColumnKind.Int32 |
             com.ewoodbury.scarlet.core.ColumnKind.Int64 |
-            com.ewoodbury.scarlet.core.ColumnKind.Utf8 =>
+            com.ewoodbury.scarlet.core.ColumnKind.Utf8 |
+            com.ewoodbury.scarlet.core.ColumnKind.Decimal(_, _) =>
           true
         case _ => false
     }

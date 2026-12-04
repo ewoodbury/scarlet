@@ -10,7 +10,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
  * TPC-H 11. Supply cost times available quantity, for Germany, above a fraction of that total. The
- * fraction is a decimal. A France row stays out. The value sort stays on the row path.
+ * fraction is a decimal. A France row stays out. The value sort lowers onto ColumnStage.
  */
 class TestSqlQ11 extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -40,7 +40,7 @@ class TestSqlQ11 extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     )
     columnar.map(_.cells) shouldBe plain.map(_.cells)
     columnar.map(_.cells) shouldBe expected
-    shape shouldBe "none"
+    shape shouldBe "WideProject(WideSort(WideFilter2(WideGroupList(WideCompute(WideFilter5(WideBroadcastJoin(WideBroadcastJoin(Scan,Scan),Scan)))))))"
   }
 
   private def both(
