@@ -12,8 +12,9 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
  * SQL ranking and running-aggregate windows lower onto ColumnStage. Results match optimize off,
  * the row path, and a small DuckDB oracle. Explicit ROWS frames and RANGE frames without a literal
  * offset work for sum, count, and avg. lag, lead, first_value, and last_value lower on the same
- * node. A frame on a ranking function or on lag or lead, a RANGE offset, a non-literal offset, a
- * named window, and other window functions still name the node.
+ * node. IGNORE NULLS on lag, lead, first_value, and last_value skips null source rows. A frame on
+ * a ranking function or on lag or lead, a RANGE offset, a non-literal offset, a named window,
+ * IGNORE NULLS on another function, and other window functions still name the node.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.IsInstanceOf"))
 class TestSqlWindow extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
@@ -578,6 +579,103 @@ class TestSqlWindow extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     columnar shouldBe rowPath
     sameRows(columnar, DuckConformance.query(sql, nullableMeasures, Set.empty)) shouldBe true
     shape should include("WideWindow")
+  }
+
+  "lag ignore nulls" should "skip null source rows toward the offset" in {
+    val sql =
+      """select k, q, lag(q ignore nulls) over (order by k, q) as prev
+        |from nullable_measures
+        |order by k, q""".stripMargin
+    val expected = List(
+      Vector(Cell.Int32(1), Cell.Int32(10), Cell.Null),
+      Vector(Cell.Int32(1), Cell.Null, Cell.Int32(10)),
+      Vector(Cell.Int32(2), Cell.Int32(4), Cell.Int32(10)),
+      Vector(Cell.Int32(3), Cell.Null, Cell.Int32(4)),
+    )
+    val (columnar, shape) = rows(sql, nullableMeasures, optimize = true)
+    val (plain, _) = rows(sql, nullableMeasures, optimize = false)
+    val (rowPath, _) = rows(sql, nullableMeasures, optimize = true, columnar = false)
+    columnar shouldBe expected
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, nullableMeasures, Set.empty)) shouldBe true
+    shape should include("WideWindow")
+  }
+
+  "lead ignore nulls" should "skip null source rows toward the offset" in {
+    val sql =
+      """select k, q, lead(q ignore nulls) over (order by k, q) as next
+        |from nullable_measures
+        |order by k, q""".stripMargin
+    val expected = List(
+      Vector(Cell.Int32(1), Cell.Int32(10), Cell.Int32(4)),
+      Vector(Cell.Int32(1), Cell.Null, Cell.Int32(4)),
+      Vector(Cell.Int32(2), Cell.Int32(4), Cell.Null),
+      Vector(Cell.Int32(3), Cell.Null, Cell.Null),
+    )
+    val (columnar, shape) = rows(sql, nullableMeasures, optimize = true)
+    val (plain, _) = rows(sql, nullableMeasures, optimize = false)
+    val (rowPath, _) = rows(sql, nullableMeasures, optimize = true, columnar = false)
+    columnar shouldBe expected
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, nullableMeasures, Set.empty)) shouldBe true
+    shape should include("WideWindow")
+  }
+
+  "first_value and last_value ignore nulls" should "pick the first and last present value in the frame" in {
+    val sql =
+      """select k, q,
+        |  first_value(q ignore nulls) over (
+        |    order by k, q rows between unbounded preceding and unbounded following
+        |  ) as first,
+        |  last_value(q ignore nulls) over (
+        |    order by k, q rows between unbounded preceding and unbounded following
+        |  ) as last
+        |from nullable_measures
+        |order by k, q""".stripMargin
+    val expected = List(
+      Vector(Cell.Int32(1), Cell.Int32(10), Cell.Int32(10), Cell.Int32(4)),
+      Vector(Cell.Int32(1), Cell.Null, Cell.Int32(10), Cell.Int32(4)),
+      Vector(Cell.Int32(2), Cell.Int32(4), Cell.Int32(10), Cell.Int32(4)),
+      Vector(Cell.Int32(3), Cell.Null, Cell.Int32(10), Cell.Int32(4)),
+    )
+    val (columnar, shape) = rows(sql, nullableMeasures, optimize = true)
+    val (plain, _) = rows(sql, nullableMeasures, optimize = false)
+    val (rowPath, _) = rows(sql, nullableMeasures, optimize = true, columnar = false)
+    columnar shouldBe expected
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, nullableMeasures, Set.empty)) shouldBe true
+    shape should include("WideWindow")
+  }
+
+  "last_value ignore nulls on the default frame" should "skip a trailing null" in {
+    val sql =
+      """select k, q, last_value(q ignore nulls) over (order by k, q) as last
+        |from nullable_measures
+        |order by k, q""".stripMargin
+    val expected = List(
+      Vector(Cell.Int32(1), Cell.Int32(10), Cell.Int32(10)),
+      Vector(Cell.Int32(1), Cell.Null, Cell.Int32(10)),
+      Vector(Cell.Int32(2), Cell.Int32(4), Cell.Int32(4)),
+      Vector(Cell.Int32(3), Cell.Null, Cell.Int32(4)),
+    )
+    val (columnar, shape) = rows(sql, nullableMeasures, optimize = true)
+    val (plain, _) = rows(sql, nullableMeasures, optimize = false)
+    val (rowPath, _) = rows(sql, nullableMeasures, optimize = true, columnar = false)
+    columnar shouldBe expected
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, nullableMeasures, Set.empty)) shouldBe true
+    shape should include("WideWindow")
+  }
+
+  "ignore nulls on sum" should "name the node" in {
+    val thrown = the[IllegalArgumentException] thrownBy {
+      val _ = Sql.run("select k, sum(q ignore nulls) over (order by k) as total from sales", sales)
+    }
+    thrown.getMessage should include("AnalyticExpression")
   }
 
   "a frame on lag" should "name the node" in {

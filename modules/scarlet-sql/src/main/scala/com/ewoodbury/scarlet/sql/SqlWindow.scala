@@ -16,9 +16,11 @@ import com.ewoodbury.scarlet.core.*
  * when there is no ORDER BY, otherwise RANGE unbounded preceding to the current row, with peers
  * included. An explicit ROWS frame may name unbounded, current row, or a literal N preceding or
  * following. `lag` and `lead` take an optional literal offset, default 1, and an optional literal
- * default. `first_value` and `last_value` honor the frame. A RANGE frame of a literal offset, a
- * frame on a ranking function or on lag or lead, a non-literal offset, a named window, `DISTINCT`,
- * `FILTER`, `IGNORE NULLS`, or any other function names the node.
+ * default. `first_value` and `last_value` honor the frame. `IGNORE NULLS` on lag, lead,
+ * first_value, and last_value skips null source rows; the default is RESPECT NULLS. A RANGE frame
+ * of a literal offset, a frame on a ranking function or on lag or lead, a non-literal offset, a
+ * named window, `DISTINCT`, `FILTER`, `IGNORE NULLS` on another function, or any other function
+ * names the node.
  */
 private[sql] object SqlWindow:
 
@@ -35,7 +37,8 @@ private[sql] object SqlWindow:
       frame: SqlConvert.Frame,
   ): (SqlConvert.Frame, Int) =
     refuseExtras(analytic)
-    val (withArg, fn) = functionOf(analytic, frame)
+    val (withArg, raw) = functionOf(analytic, frame)
+    val fn = withIgnoreNulls(analytic, raw)
     refuseOffsetDefault(analytic, fn)
     val (partitioned, partitions) = partitionOrdinals(analytic, withArg)
     val (ordered, keys) = orderKeys(analytic, partitioned)
@@ -115,8 +118,6 @@ private[sql] object SqlWindow:
     if analytic.getType != AnalyticType.OVER then SqlConvert.unsupported(analytic)
     if analytic.getWindowName != null then SqlConvert.unsupported(analytic)
     if analytic.isDistinct || analytic.isUnique then SqlConvert.unsupported(analytic)
-    if analytic.isIgnoreNulls || analytic.isIgnoreNullsOutside then
-      SqlConvert.unsupported(analytic)
     if analytic.getFilterExpression != null then SqlConvert.unsupported(analytic)
     if analytic.getKeep != null then SqlConvert.unsupported(analytic)
     if analytic.getHavingClause != null then SqlConvert.unsupported(analytic)
@@ -177,8 +178,8 @@ private[sql] object SqlWindow:
     if element == null then WindowFrame.default(keys)
     else
       fn match
-        case WindowFn.RowNumber | WindowFn.Rank | WindowFn.DenseRank | WindowFn.Lag(_, _, _) |
-            WindowFn.Lead(_, _, _) =>
+        case WindowFn.RowNumber | WindowFn.Rank | WindowFn.DenseRank | WindowFn.Lag(_, _, _, _) |
+            WindowFn.Lead(_, _, _, _) =>
           SqlConvert.unsupported(analytic)
         case _ =>
           parseFrame(element, analytic)
@@ -242,10 +243,24 @@ private[sql] object SqlWindow:
 
   private def refuseOffsetDefault(analytic: AnalyticExpression, fn: WindowFn): Unit =
     fn match
-      case WindowFn.Lag(_, _, _) | WindowFn.Lead(_, _, _) => ()
+      case WindowFn.Lag(_, _, _, _) | WindowFn.Lead(_, _, _, _) => ()
       case _ =>
         if analytic.getOffset != null || analytic.getDefaultValue != null then
           SqlConvert.unsupported(analytic)
+
+  private def withIgnoreNulls(analytic: AnalyticExpression, fn: WindowFn): WindowFn =
+    if !analytic.isIgnoreNulls && !analytic.isIgnoreNullsOutside then fn
+    else
+      fn match
+        case WindowFn.Lag(column, offset, default, _) =>
+          WindowFn.Lag(column, offset, default, ignoreNulls = true)
+        case WindowFn.Lead(column, offset, default, _) =>
+          WindowFn.Lead(column, offset, default, ignoreNulls = true)
+        case WindowFn.FirstValue(column, _) =>
+          WindowFn.FirstValue(column, ignoreNulls = true)
+        case WindowFn.LastValue(column, _) =>
+          WindowFn.LastValue(column, ignoreNulls = true)
+        case _ => SqlConvert.unsupported(analytic)
 
   private def shiftOf(
       analytic: AnalyticExpression,
