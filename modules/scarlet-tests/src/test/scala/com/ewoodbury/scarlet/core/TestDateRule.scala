@@ -73,7 +73,39 @@ class TestDateRule extends AnyFlatSpec with Matchers {
     DateRule.secondOfDay(dayOf("2020-01-02")) shouldBe 0
   }
 
+  "dowOfDay" should "count Sunday as 0 and keep Thursday at the epoch" in {
+    DateRule.dowOfDay(dayOf("1970-01-01")) shouldBe 4
+    DateRule.dowOfDay(dayOf("1969-12-31")) shouldBe 3
+    DateRule.dowOfDay(dayOf("2020-01-05")) shouldBe 0
+    DateRule.dowOfDay(dayOf("2020-01-06")) shouldBe 1
+    DateRule.dowOfEpoch(-1L) shouldBe 3
+  }
+
+  "doyOfDay" should "count from 1 January, including a leap day" in {
+    DateRule.doyOfDay(dayOf("1970-01-01")) shouldBe 1
+    DateRule.doyOfDay(dayOf("2020-02-29")) shouldBe 60
+    DateRule.doyOfDay(dayOf("2020-12-31")) shouldBe 366
+    DateRule.doyOfDay(dayOf("2019-12-31")) shouldBe 365
+    DateRule.doyOfEpoch(epochOf("2020-02-29 15:00:00")) shouldBe 60
+  }
+
+  "quarterOfDay" should "split the year into four calendar quarters" in {
+    DateRule.quarterOfDay(dayOf("2020-01-01")) shouldBe 1
+    DateRule.quarterOfDay(dayOf("2020-03-31")) shouldBe 1
+    DateRule.quarterOfDay(dayOf("2020-04-01")) shouldBe 2
+    DateRule.quarterOfDay(dayOf("1969-12-31")) shouldBe 4
+  }
+
+  "weekOfDay" should "use the ISO week, including a week that belongs to the next year" in {
+    DateRule.weekOfDay(dayOf("2020-01-01")) shouldBe 1
+    DateRule.weekOfDay(dayOf("2019-12-30")) shouldBe 1
+    DateRule.weekOfDay(dayOf("2020-12-31")) shouldBe 53
+    DateRule.weekOfDay(dayOf("2021-01-01")) shouldBe 53
+    DateRule.weekOfEpoch(epochOf("2021-01-01 00:00:00")) shouldBe 53
+  }
+
   private def dayOf(text: String): Int =
+
     DateRule.parseDay(text) match {
       case Some(day) => day
       case None => fail(s"$text is not a date")

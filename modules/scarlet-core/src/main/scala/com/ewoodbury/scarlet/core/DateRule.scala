@@ -81,6 +81,40 @@ object DateRule:
   def secondOfEpoch(epoch: Long): Int =
     floorMod(epoch, 60L).toInt
 
+  /**
+   * Day of week of a day count: Sunday is 0 and Saturday is 6. 1970-01-01 is Thursday (4).
+   */
+  def dowOfDay(day: Int): Int =
+    dowOfCivilDay(day.toLong)
+
+  /** Day of week of an epoch second, Sunday is 0 and Saturday is 6. */
+  def dowOfEpoch(epoch: Long): Int =
+    dowOfCivilDay(floorDiv(epoch, SecondsPerDay))
+
+  /** Day of year of a day count, from 1 to 366. */
+  def doyOfDay(day: Int): Int =
+    doyOfCivilDay(day.toLong)
+
+  /** Day of year of an epoch second, from 1 to 366. */
+  def doyOfEpoch(epoch: Long): Int =
+    doyOfCivilDay(floorDiv(epoch, SecondsPerDay))
+
+  /** Calendar quarter of a day count, from 1 to 4. */
+  def quarterOfDay(day: Int): Int =
+    quarterOfCivilDay(day.toLong)
+
+  /** Calendar quarter of an epoch second, from 1 to 4. */
+  def quarterOfEpoch(epoch: Long): Int =
+    quarterOfCivilDay(floorDiv(epoch, SecondsPerDay))
+
+  /** ISO 8601 week of a day count, from 1 to 53. */
+  def weekOfDay(day: Int): Int =
+    weekOfCivilDay(day.toLong)
+
+  /** ISO 8601 week of an epoch second, from 1 to 53. */
+  def weekOfEpoch(epoch: Long): Int =
+    weekOfCivilDay(floorDiv(epoch, SecondsPerDay))
+
   /** `day` minus `count` days. A negative count adds days. */
   def minusDays(day: Int, count: Int): Int =
     day - count
@@ -196,6 +230,34 @@ object DateRule:
     val month = if monthPart < 10 then monthPart + 3 else monthPart - 9
     val fullYear = if month <= 2 then year + 1L else year
     (fullYear.toInt, month, day)
+
+  private def dowOfCivilDay(dayCount: Long): Int =
+    floorMod(dayCount + 4L, 7L).toInt
+
+  private def doyOfCivilDay(dayCount: Long): Int =
+    civilFromDays(dayCount) match
+      case (year, _, _) => (dayCount - daysFromCivil(year, 1, 1).toLong + 1L).toInt
+
+  private def quarterOfCivilDay(dayCount: Long): Int =
+    civilFromDays(dayCount) match
+      case (_, month, _) => (month - 1) / 3 + 1
+
+  /**
+   * ISO week of the Thursday of this week. Week 1 is the week that contains 4 January, so a day
+   * near 1 January can belong to the previous or next ISO year.
+   */
+  private def weekOfCivilDay(dayCount: Long): Int =
+    val thursday = dayCount + (4L - isoDowOf(dayCount).toLong)
+    civilFromDays(thursday) match
+      case (isoYear, _, _) =>
+        val jan4 = daysFromCivil(isoYear, 1, 4).toLong
+        val week1Thursday = jan4 + (4L - isoDowOf(jan4).toLong)
+        ((thursday - week1Thursday) / 7L + 1L).toInt
+
+  /** Monday is 1 and Sunday is 7. */
+  private def isoDowOf(dayCount: Long): Int =
+    val sundayZero = dowOfCivilDay(dayCount)
+    if sundayZero == 0 then 7 else sundayZero
 
   private def floorDiv(value: Long, divisor: Long): Long =
     val quotient = value / divisor

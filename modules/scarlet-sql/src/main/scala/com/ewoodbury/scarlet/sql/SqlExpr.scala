@@ -15,12 +15,12 @@ import com.ewoodbury.scarlet.core.*
 /**
  * One expression lowered to an ordinal.
  *
- * A column stays put. A literal, arithmetic, minute, year, month, day, hour, second, length,
- * substring, the host replace, `UPPER`, `LOWER`, `TRIM`, a searched case, a numeric `CAST`,
- * `IS NULL`, `COALESCE`, or `NULLIF` appends a compute. A date literal and a month or day interval
- * fold to one literal. A fractional token is a scaled decimal. An exponent is refused. An integer
- * literal stays an integer. An integer compared with a scaled decimal gains that scale. The new
- * ordinal is the one just appended.
+ * A column stays put. A literal, arithmetic, minute, year, month, day, hour, second, dow, doy,
+ * quarter, week, length, substring, the host replace, `UPPER`, `LOWER`, `TRIM`, a searched case, a
+ * numeric `CAST`, `IS NULL`, `COALESCE`, or `NULLIF` appends a compute. A date literal and a month
+ * or day interval fold to one literal. A fractional token is a scaled decimal. An exponent is
+ * refused. An integer literal stays an integer. An integer compared with a scaled decimal gains
+ * that scale. The new ordinal is the one just appended.
  */
 private object SqlExpr:
 
@@ -62,6 +62,13 @@ private object SqlExpr:
     else if named(name, "day") then datePart(extract, frame, ColumnExpr.Day.apply, "day")
     else if named(name, "hour") then datePart(extract, frame, ColumnExpr.Hour.apply, "hour")
     else if named(name, "second") then datePart(extract, frame, ColumnExpr.Second.apply, "second")
+    else if named(name, "dow") || named(name, "dayofweek") then
+      datePart(extract, frame, ColumnExpr.Dow.apply, "dow")
+    else if named(name, "doy") || named(name, "dayofyear") then
+      datePart(extract, frame, ColumnExpr.Doy.apply, "doy")
+    else if named(name, "quarter") then
+      datePart(extract, frame, ColumnExpr.Quarter.apply, "quarter")
+    else if named(name, "week") then datePart(extract, frame, ColumnExpr.Week.apply, "week")
     else minuteOf(extract, frame)
 
   private def named(name: String, expected: String): Boolean =
