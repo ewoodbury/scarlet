@@ -226,6 +226,18 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
     agree(sql, measures)
   }
 
+  "extract month and day" should "match DuckDB on a date and a timestamp literal" in {
+    val sql =
+      """select k,
+        |  extract(month from d) as month,
+        |  extract(day from d) as day,
+        |  extract(month from cast('2020-12-31 23:00:00' as timestamp)) as ts_month,
+        |  extract(day from cast('2020-12-31 23:00:00' as timestamp)) as ts_day
+        |from calendar
+        |order by k""".stripMargin
+    agree(sql, calendar, dates = Set("d"))
+  }
+
   "a window offset" should "match DuckDB on lag, lead, first_value, and last_value" in {
     val sql =
       """select k, q,
@@ -322,6 +334,16 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
     case Cell.Float32(value) => Some(java.math.BigDecimal.valueOf(value.toDouble))
     case Cell.Decimal(_, scale, unscaled) => Some(java.math.BigDecimal.valueOf(unscaled, scale))
     case _ => None
+
+  private def calendar: Map[String, DistCollection[WideRow]] =
+    val first = DateRule.parseDay("2020-01-02").getOrElse(sys.error("2020-01-02"))
+    val second = DateRule.parseDay("1995-09-17").getOrElse(sys.error("1995-09-17"))
+    Map(
+      "calendar" -> DistCollection.ofColumns(
+        Vector(WideInput.ints("k", Array(1, 2)), WideInput.ints("d", Array(first, second))),
+        1,
+      ),
+    )
 
   private def sales: Map[String, DistCollection[WideRow]] =
     Map(

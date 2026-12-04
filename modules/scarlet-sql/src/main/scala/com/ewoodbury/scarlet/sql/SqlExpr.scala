@@ -15,11 +15,11 @@ import com.ewoodbury.scarlet.core.*
 /**
  * One expression lowered to an ordinal.
  *
- * A column stays put. A literal, arithmetic, minute, year, length, substring, the host replace, a
- * searched case, a numeric `CAST`, `IS NULL`, `COALESCE`, or `NULLIF` appends a compute. A date
- * literal and a month or day interval fold to one literal. A fractional token is a scaled decimal.
- * An exponent is refused. An integer literal stays an integer. An integer compared with a scaled
- * decimal gains that scale. The new ordinal is the one just appended.
+ * A column stays put. A literal, arithmetic, minute, year, month, day, length, substring, the host
+ * replace, a searched case, a numeric `CAST`, `IS NULL`, `COALESCE`, or `NULLIF` appends a
+ * compute. A date literal and a month or day interval fold to one literal. A fractional token is a
+ * scaled decimal. An exponent is refused. An integer literal stays an integer. An integer compared
+ * with a scaled decimal gains that scale. The new ordinal is the one just appended.
  */
 private object SqlExpr:
 
@@ -54,19 +54,26 @@ private object SqlExpr:
       frame: SqlConvert.Frame,
   ): (SqlConvert.Frame, Int) =
     val name = extract.getName
-    if name != null && name.equalsIgnoreCase("year") then yearOf(extract, frame)
+    if named(name, "year") then datePart(extract, frame, ColumnExpr.Year.apply, "year")
+    else if named(name, "month") then datePart(extract, frame, ColumnExpr.Month.apply, "month")
+    else if named(name, "day") then datePart(extract, frame, ColumnExpr.Day.apply, "day")
     else minuteOf(extract, frame)
 
-  private def yearOf(
+  private def named(name: String, expected: String): Boolean =
+    name != null && name.equalsIgnoreCase(expected)
+
+  private def datePart(
       extract: ExtractExpression,
       frame: SqlConvert.Frame,
+      part: Int => ColumnExpr,
+      name: String,
   ): (SqlConvert.Frame, Int) =
     val inner = extract.getExpression
     if inner == null then SqlConvert.unsupported(extract)
     val (placed, ordinal) = side(inner, frame)
     SqlConvert.kindAt(placed, ordinal) match
-      case ColumnKind.Int32 | ColumnKind.Int64 => placed.bind(ColumnExpr.Year(ordinal))
-      case other => throw new IllegalArgumentException(s"year of $other is not supported")
+      case ColumnKind.Int32 | ColumnKind.Int64 => placed.bind(part(ordinal))
+      case other => throw new IllegalArgumentException(s"$name of $other is not supported")
 
   private[sql] def minuteOf(
       extract: ExtractExpression,

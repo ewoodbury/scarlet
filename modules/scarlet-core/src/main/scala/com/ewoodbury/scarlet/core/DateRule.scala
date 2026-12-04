@@ -55,6 +55,16 @@ object DateRule:
     civilFromDays(floorDiv(epoch, SecondsPerDay)) match
       case (year, _, _) => year
 
+  /** Calendar month of an epoch second, from 1 to 12. */
+  def monthOfEpoch(epoch: Long): Int =
+    civilFromDays(floorDiv(epoch, SecondsPerDay)) match
+      case (_, month, _) => month
+
+  /** Day of the month for an epoch second, from 1 to 31. */
+  def dayOfEpoch(epoch: Long): Int =
+    civilFromDays(floorDiv(epoch, SecondsPerDay)) match
+      case (_, _, dateDay) => dateDay
+
   /** `day` minus `count` days. A negative count adds days. */
   def minusDays(day: Int, count: Int): Int =
     day - count

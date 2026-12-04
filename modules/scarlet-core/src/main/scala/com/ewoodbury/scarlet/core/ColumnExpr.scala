@@ -13,12 +13,13 @@ package com.ewoodbury.scarlet.core
  * units. A start past the end is empty. The end is exclusive and clamped to the string length. The
  * one host replace keeps the captured host, and any other pattern stays out. `minute` and a
  * truncation to a minute read an int64 epoch in seconds. `year` of an int32 day uses
- * [[DateRule.yearOfDay]], and `year` of an int64 epoch uses [[DateRule.yearOfEpoch]]. A date
- * literal compared with an int is the day count, and compared with a long is midnight seconds. A
- * searched case has one condition and two arms of one kind: a null condition yields null, and a
- * null chosen arm yields null. The unchosen arm is not read. An int arm is not widened to long. A
- * string compare uses [[CompareOp.text]]. `IS NULL` is a bool that is never null: true when the
- * input is null, false when it is present.
+ * [[DateRule.yearOfDay]], and `year` of an int64 epoch uses [[DateRule.yearOfEpoch]]. `month` and
+ * `day` use the matching [[DateRule]] readers on the same kinds. A date literal compared with an
+ * int is the day count, and compared with a long is midnight seconds. A searched case has one
+ * condition and two arms of one kind: a null condition yields null, and a null chosen arm yields
+ * null. The unchosen arm is not read. An int arm is not widened to long. A string compare uses
+ * [[CompareOp.text]]. `IS NULL` is a bool that is never null: true when the input is null, false
+ * when it is present.
  */
 enum ColumnExpr:
   case Add(left: Int, right: Int)
@@ -37,6 +38,8 @@ enum ColumnExpr:
   case Minute(input: Int)
   case TruncMinute(input: Int)
   case Year(input: Int)
+  case Month(input: Int)
+  case Day(input: Int)
   case Case(condition: Int, thenArm: Option[Int], elseArm: Option[Int])
   case IsNull(input: Int)
 
@@ -78,12 +81,9 @@ object ColumnExpr:
       field(fields, input)
         .filter(column => column.kind == ColumnKind.Int64)
         .map(_ => ColumnKind.Int64)
-    case ColumnExpr.Year(input) =>
-      field(fields, input)
-        .filter { column =>
-          column.kind == ColumnKind.Int32 || column.kind == ColumnKind.Int64
-        }
-        .map(_ => ColumnKind.Int32)
+    case ColumnExpr.Year(input) => datePartKind(fields, input)
+    case ColumnExpr.Month(input) => datePartKind(fields, input)
+    case ColumnExpr.Day(input) => datePartKind(fields, input)
     case ColumnExpr.Case(condition, thenArm, elseArm) =>
       for
         cond <- field(fields, condition)
@@ -238,6 +238,13 @@ object ColumnExpr:
       rightField <- field(fields, right)
       if boolKind(leftField.kind) && boolKind(rightField.kind)
     yield ColumnKind.Bool
+
+  private def datePartKind(fields: Vector[ColumnField], input: Int): Option[ColumnKind] =
+    field(fields, input)
+      .filter { column =>
+        column.kind == ColumnKind.Int32 || column.kind == ColumnKind.Int64
+      }
+      .map(_ => ColumnKind.Int32)
 
   private def field(fields: Vector[ColumnField], ordinal: Int): Option[ColumnField] =
     if (ordinal >= 0 && ordinal < fields.size) then Some(fields(ordinal)) else None
