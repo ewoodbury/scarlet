@@ -257,6 +257,11 @@ object ColumnExpr:
       Some(to)
     case (ColumnKind.Decimal(_, _), ColumnKind.Int64) => Some(ColumnKind.Int64)
     case (ColumnKind.Decimal(_, _), ColumnKind.Float64) => Some(ColumnKind.Float64)
+    case (
+          ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Bool | ColumnKind.Utf8,
+          ColumnKind.Utf8,
+        ) =>
+      Some(ColumnKind.Utf8)
     case _ if numericKind(from) && numericKind(to) => Some(to)
     case _ => None
 

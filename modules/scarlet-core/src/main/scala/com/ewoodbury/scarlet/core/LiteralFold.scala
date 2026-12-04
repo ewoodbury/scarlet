@@ -487,6 +487,10 @@ private[core] object LiteralFold:
           Some(
             ColumnLiteral.Decimal(precision, scale, DecimalRules.fromLong(value, precision, scale)),
           )
+        case (ColumnKind.Utf8, Cell.Int32(value)) => Some(ColumnLiteral.Utf8(value.toString))
+        case (ColumnKind.Utf8, Cell.Int64(value)) => Some(ColumnLiteral.Utf8(value.toString))
+        case (ColumnKind.Utf8, Cell.Bool(value)) => Some(ColumnLiteral.Utf8(value.toString))
+        case (ColumnKind.Utf8, Cell.Utf8(value)) => Some(ColumnLiteral.Utf8(value))
         case _ => None
     }
 

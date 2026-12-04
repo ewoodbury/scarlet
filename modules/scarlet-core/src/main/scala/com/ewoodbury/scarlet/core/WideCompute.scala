@@ -640,6 +640,10 @@ private[scarlet] object WideCompute:
       Cell.Decimal(precision, scale, DecimalRules.fromLong(value, precision, scale))
     case (ColumnKind.Int64, Cell.Decimal(_, scale, value)) =>
       Cell.Int64(DecimalRules.toLong(value, scale))
+    case (ColumnKind.Utf8, Cell.Int32(value)) => Cell.Utf8(value.toString)
+    case (ColumnKind.Utf8, Cell.Int64(value)) => Cell.Utf8(value.toString)
+    case (ColumnKind.Utf8, Cell.Bool(value)) => Cell.Utf8(value.toString)
+    case (ColumnKind.Utf8, Cell.Utf8(value)) => Cell.Utf8(value)
     case _ => throw new IllegalArgumentException(s"cannot cast $cell to $to")
 
   private def ready(columns: Vector[WideColumn], expr: ColumnExpr, row: Int): Boolean =

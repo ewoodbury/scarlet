@@ -14,8 +14,11 @@ import com.ewoodbury.scarlet.core.*
  * themselves; int, long, float, or double to float or double; int or long to `decimal(p, s)`;
  * decimal to double. Float or decimal to an integer is refused, because the kernel drops the
  * fraction toward zero and DuckDB rounds. A date or timestamp literal still folds in [[SqlDate]].
- * `CAST` to varchar, boolean, or a conversion the kernel does not run names the node. A `decimal`
- * target must name precision and scale, at most 18 digits.
+ * `CAST` to an unsized varchar (`text`, `string`) runs for int, long, bool, and string: digits,
+ * `true`/`false`, identity, and null stays null. Float, decimal, and date to varchar stay refused,
+ * because DuckDB prints them differently. A sized varchar, boolean, or a conversion the kernel
+ * does not run names the node. A `decimal` target must name precision and scale, at most 18
+ * digits.
  */
 private[sql] object SqlCast:
 
@@ -30,7 +33,11 @@ private[sql] object SqlCast:
     val inner = cast.getLeftExpression
     if inner == null then SqlConvert.unsupported(cast)
     val to = kindOf(cast.getColDataType).getOrElse(SqlConvert.unsupported(cast))
-    val (placed, ordinal) = SqlExpr.side(inner, frame)
+    val (placed, ordinal) =
+      if to == ColumnKind.Utf8 then
+        if SqlString.isNull(inner) then SqlString.nullText(frame)
+        else SqlString.sideText(inner, frame)
+      else SqlExpr.side(inner, frame)
     val from = SqlConvert.kindAt(placed, ordinal)
     if !allowed(from, to) then SqlConvert.unsupported(cast)
     placed.bind(ColumnExpr.Cast(ordinal, to))
@@ -39,7 +46,9 @@ private[sql] object SqlCast:
     if typ == null || typ.getDataType == null then None
     else
       val name = typ.getDataType.trim.toLowerCase(Locale.ROOT)
+      val sized = typ.getArgumentsStringList != null && !typ.getArgumentsStringList.isEmpty
       name match
+        case "varchar" | "text" | "string" | "character varying" if !sized => Some(ColumnKind.Utf8)
         case "int" | "integer" | "int4" | "int32" | "signed" => Some(ColumnKind.Int32)
         case "bigint" | "int8" | "int64" | "long" => Some(ColumnKind.Int64)
         case "real" | "float4" | "float" => Some(ColumnKind.Float32)
@@ -57,6 +66,11 @@ private[sql] object SqlCast:
     catch case _: IllegalArgumentException | _: NumberFormatException => None
 
   private def allowed(from: ColumnKind, to: ColumnKind): Boolean = (from, to) match
+    case (
+          ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Bool | ColumnKind.Utf8,
+          ColumnKind.Utf8,
+        ) =>
+      true
     case (ColumnKind.Int32 | ColumnKind.Int64, ColumnKind.Decimal(_, _)) => true
     case (ColumnKind.Decimal(_, _), ColumnKind.Float64) => true
     case (ColumnKind.Int32 | ColumnKind.Int64, ColumnKind.Int32 | ColumnKind.Int64) => true

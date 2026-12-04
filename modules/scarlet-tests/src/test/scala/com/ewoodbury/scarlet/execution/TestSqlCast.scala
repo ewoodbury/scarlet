@@ -10,8 +10,9 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
  * SQL CAST of a column or expression reuses ColumnExpr.Cast. Results match optimize off, the row
- * path, and a small DuckDB oracle. CAST to varchar, or a conversion the kernel does not run or
- * that would disagree with DuckDB on rounding, still names the node.
+ * path, and a small DuckDB oracle. CAST to an unsized varchar runs for int, long, bool, and
+ * string; float, decimal, a sized varchar, or a conversion that would disagree with DuckDB names
+ * the node.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.IsInstanceOf"))
 class TestSqlCast extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
@@ -130,11 +131,62 @@ class TestSqlCast extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       case other => fail(s"expected an Int32 date, got $other")
   }
 
-  "cast to varchar" should "name the node" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run("select cast(k as varchar) from nums", nums)
+  "cast to varchar" should "print an int and keep a null" in {
+    val sql = "select k, cast(q as varchar) as t, cast(k as text) as u from nums order by k"
+    val (columnar, shape) = rows(sql, nums, optimize = true)
+    val (plain, _) = rows(sql, nums, optimize = false)
+    val (rowPath, _) = rows(sql, nums, optimize = true, columnar = false)
+    columnar shouldBe List(
+      Vector(Cell.Int32(1), Cell.Utf8("10"), Cell.Utf8("1")),
+      Vector(Cell.Int32(2), Cell.Null, Cell.Utf8("2")),
+      Vector(Cell.Int32(3), Cell.Utf8("4"), Cell.Utf8("3")),
+    )
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, nums, Set.empty)) shouldBe true
+    shape should include("WideCompute")
+  }
+
+  it should "print a negative bigint, a bool, and keep a string" in {
+    val sql =
+      "select k, cast(n as varchar) as a, cast(b as varchar) as c, cast(w as varchar) as d " +
+        "from mixed order by k"
+    val (columnar, _) = rows(sql, mixed, optimize = true)
+    val (plain, _) = rows(sql, mixed, optimize = false)
+    val (rowPath, _) = rows(sql, mixed, optimize = true, columnar = false)
+    columnar shouldBe List(
+      Vector(Cell.Int32(1), Cell.Utf8("-1"), Cell.Utf8("true"), Cell.Utf8("hi")),
+      Vector(Cell.Int32(2), Cell.Utf8("9000000000"), Cell.Utf8("false"), Cell.Utf8("")),
+    )
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, mixed, Set.empty)) shouldBe true
+  }
+
+  it should "bind a null and a string literal" in {
+    val sql =
+      "select k, cast(null as varchar) as n, cast('hello' as varchar) as h, 7::varchar as s " +
+        "from nums order by k"
+    val (columnar, _) = rows(sql, nums, optimize = true)
+    val (plain, _) = rows(sql, nums, optimize = false)
+    columnar shouldBe List(1, 2, 3).map(k =>
+      Vector(Cell.Int32(k), Cell.Null, Cell.Utf8("hello"), Cell.Utf8("7")),
+    )
+    columnar shouldBe plain
+    sameRows(columnar, DuckConformance.query(sql, nums, Set.empty)) shouldBe true
+  }
+
+  it should "name the node for a float, a decimal, or a sized varchar" in {
+    List(
+      "select cast(price as varchar) from prices" -> prices,
+      "select cast(cast(k as double) as varchar) from nums" -> nums,
+      "select cast(k as varchar(3)) from nums" -> nums,
+    ).foreach { (sql, input) =>
+      val thrown = the[IllegalArgumentException] thrownBy {
+        val _ = Sql.run(sql, input)
+      }
+      thrown.getMessage should include("CastExpression")
     }
-    thrown.getMessage should include("CastExpression")
   }
 
   "cast of a decimal to an integer" should "name the node" in {
@@ -189,6 +241,19 @@ class TestSqlCast extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         Vector(
           WideInput.ints("k", Array(1, 2, 3)),
           WideInput.nullableInts("q", Array(10, 0, 4), Array(true, false, true)),
+        ),
+        1,
+      ),
+    )
+
+  private def mixed: Map[String, DistCollection[WideRow]] =
+    Map(
+      "mixed" -> DistCollection.ofColumns(
+        Vector(
+          WideInput.ints("k", Array(1, 2)),
+          WideInput.longs("n", Array(-1L, 9000000000L)),
+          WideInput.bools("b", Array(true, false)),
+          WideInput.strings("w", Array("hi", "")),
         ),
         1,
       ),
