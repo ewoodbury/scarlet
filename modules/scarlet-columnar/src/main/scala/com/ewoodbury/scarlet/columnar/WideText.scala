@@ -8,7 +8,7 @@ import com.ewoodbury.scarlet.core.{CompareOp, HostText, TextRule, TextTrim}
  * A null cell stays null. An empty string has length zero. `"é"` has length 1 and `"e\u0301"` has
  * length 2. `slice` uses those same units. A start past the end is empty. The end is exclusive and
  * clamped to the string length. `upper`, `lower`, `trim`, `concat`, `left`, `right`, `startsWith`,
- * `endsWith`, `position`, `replace`, and `repeat` use [[TextRule]].
+ * `endsWith`, `position`, `replace`, `repeat`, and `reverse` use [[TextRule]].
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 object WideText:
@@ -59,6 +59,9 @@ object WideText:
 
   def lower(column: Column, count: Int): DictUtf8Column =
     transform(column, count, "lower", TextRule.lower)
+
+  def reverse(column: Column, count: Int): DictUtf8Column =
+    transform(column, count, "reverse", TextRule.reverse)
 
   def trim(column: Column, end: TextTrim, count: Int): DictUtf8Column =
     transform(column, count, "trim", text => TextRule.trim(text, end))

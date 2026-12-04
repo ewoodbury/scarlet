@@ -1,5 +1,8 @@
 package com.ewoodbury.scarlet.core
 
+import java.text.BreakIterator
+import java.util.Locale
+
 import scala.annotation.tailrec
 
 /**
@@ -17,8 +20,9 @@ import scala.annotation.tailrec
  * `position` is the 1-based UTF-16 start of a needle, or 0 if it is missing; an empty needle is 1.
  * `replace` substitutes each non-overlapping left-to-right occurrence of a search string; an empty
  * search leaves the string. `repeat` concatenates a positive number of copies; a non-positive
- * count is empty, and a result longer than `Int.MaxValue` units names the count. `LIKE` stays
- * [[LikeMatch]]. Equality of a dictionary string stays on its codes.
+ * count is empty, and a result longer than `Int.MaxValue` units names the count. `reverse` is by
+ * Unicode grapheme cluster, so a combining mark stays with its base. `LIKE` stays [[LikeMatch]].
+ * Equality of a dictionary string stays on its codes.
  */
 enum TextTrim:
   case Both, Leading, Trailing
@@ -80,6 +84,13 @@ object TextRule:
       if units == 1L then text
       else text * units.toInt
 
+  def reverse(text: String): String =
+    if text.length <= 1 then text
+    else
+      val it = BreakIterator.getCharacterInstance(Locale.ROOT)
+      it.setText(text)
+      clusters(it, text, it.first(), it.next(), Nil).mkString
+
   def trim(text: String, end: TextTrim, chars: String): String =
     if chars.isEmpty then text
     else
@@ -116,6 +127,17 @@ object TextRule:
     else
       val code = text.codePointBefore(at)
       if drop(code) then skipTrail(text, drop, start, at - Character.charCount(code)) else at
+
+  @tailrec
+  private def clusters(
+      it: BreakIterator,
+      text: String,
+      start: Int,
+      end: Int,
+      acc: List[String],
+  ): List[String] =
+    if end == BreakIterator.DONE then acc
+    else clusters(it, text, end, it.next(), text.substring(start, end) :: acc)
 
   private def codesOf(text: String): Set[Int] =
     text.codePoints.toArray.toSet

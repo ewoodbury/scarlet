@@ -113,3 +113,13 @@ class TestTextRule extends AnyFlatSpec with Matchers:
     }
     thrown.getMessage should include("repeat count of 2147483647")
   }
+
+  "reverse" should "reverse grapheme clusters and keep a combining mark with its base" in {
+    TextRule.reverse("hello") shouldBe "olleh"
+    TextRule.reverse("") shouldBe ""
+    TextRule.reverse("a") shouldBe "a"
+    TextRule.reverse("straße") shouldBe "eßarts"
+    TextRule.reverse("e\u0301") shouldBe "e\u0301"
+    TextRule.reverse("a\u0301b") shouldBe "ba\u0301"
+    TextRule.reverse("\uD83D\uDE00x") shouldBe "x\uD83D\uDE00"
+  }

@@ -6,13 +6,13 @@ import net.sf.jsqlparser.expression.{Expression, Function, NullValue, StringValu
 import com.ewoodbury.scarlet.core.*
 
 /**
- * `UPPER`, `LOWER`, `TRIM`, `LTRIM`, `RTRIM`, `CONCAT`, and `||` of a UTF-8 column.
+ * `UPPER`, `LOWER`, `TRIM`, `LTRIM`, `RTRIM`, `CONCAT`, `||`, and `REVERSE` of a UTF-8 column.
  *
  * Case maps one Unicode code point at a time through [[TextRule]]. Default `TRIM`, `LTRIM`, and
  * `RTRIM` drop Unicode space separators. A second argument, or `TRIM(BOTH 'x' FROM s)`, lists the
  * code points to drop. A null input or a null character list is null. `concat` skips a null
  * argument and is empty if every argument is null. `||` is null if either side is null. A
- * non-string argument names the kind.
+ * non-string argument names the kind. `reverse` is by Unicode grapheme cluster, matching DuckDB.
  */
 private[sql] object SqlString:
 
@@ -20,7 +20,8 @@ private[sql] object SqlString:
     val name = function.getName
     name != null && (
       named(name, "upper") || named(name, "lower") || named(name, "ltrim") ||
-        named(name, "rtrim") || named(name, "trim") || named(name, "concat")
+        named(name, "rtrim") || named(name, "trim") || named(name, "concat") ||
+        named(name, "reverse")
     )
 
   def bind(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
@@ -32,6 +33,7 @@ private[sql] object SqlString:
     else if named(name, "rtrim") then cut(function, frame, TextTrim.Trailing)
     else if named(name, "trim") then cut(function, frame, TextTrim.Both)
     else if named(name, "concat") then bindConcat(function, frame)
+    else if named(name, "reverse") then bindReverse(function, frame)
     else SqlConvert.unsupported(function)
 
   def bindTrim(trim: TrimFunction, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
@@ -46,6 +48,11 @@ private[sql] object SqlString:
 
   def inputs(trim: TrimFunction): List[Expression] =
     Option(sourceOf(trim)).toList ++ charsOf(trim).toList
+
+  private def bindReverse(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+    SqlConvert.arguments(function) match
+      case List(source) if isNull(source) => nullText(frame)
+      case _ => unary(function, frame, ColumnExpr.Reverse.apply, "reverse")
 
   private def unary(
       function: Function,
