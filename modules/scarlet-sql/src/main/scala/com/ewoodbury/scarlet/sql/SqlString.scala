@@ -13,6 +13,7 @@ import com.ewoodbury.scarlet.core.*
  * code points to drop. A null input or a null character list is null. `concat` skips a null
  * argument and is empty if every argument is null. `||` is null if either side is null. A
  * non-string argument names the kind. `reverse` is by Unicode grapheme cluster, matching DuckDB.
+ * `isNull` and `named` are also used by the other SQL function binders.
  */
 private[sql] object SqlString:
 
@@ -136,7 +137,7 @@ private[sql] object SqlString:
     val (flagFrame, flag) = emptyFrame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(true)))
     flagFrame.bind(ColumnExpr.Case(flag, None, Some(empty)))
 
-  private def isNull(expr: Expression): Boolean =
+  private[sql] def isNull(expr: Expression): Boolean =
     SqlConvert.unwrap(expr) match
       case _: NullValue => true
       case _ => false
@@ -162,5 +163,5 @@ private[sql] object SqlString:
         frame.bind(ColumnExpr.Lit(ColumnLiteral.Utf8(value.getValue)))
       case other => SqlExpr.side(other, frame)
 
-  private def named(name: String, expected: String): Boolean =
+  private[sql] def named(name: String, expected: String): Boolean =
     name != null && name.equalsIgnoreCase(expected)

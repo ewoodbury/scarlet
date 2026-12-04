@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.sql
 
-import net.sf.jsqlparser.expression.{Expression, Function, NullValue}
+import net.sf.jsqlparser.expression.Function
 
 import com.ewoodbury.scarlet.core.*
 
@@ -14,13 +14,14 @@ private[sql] object SqlReplace:
 
   def mentioned(function: Function): Boolean =
     val name = function.getName
-    name != null && named(name, "replace")
+    name != null && SqlString.named(name, "replace")
 
   def bind(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     if function.isDistinct || function.isUnique || !mentioned(function) then
       SqlConvert.unsupported(function)
     SqlConvert.arguments(function) match
-      case List(source, from, to) if isNull(source) || isNull(from) || isNull(to) =>
+      case List(source, from, to)
+          if SqlString.isNull(source) || SqlString.isNull(from) || SqlString.isNull(to) =>
         SqlString.nullText(frame)
       case List(source, from, to) =>
         val (placed, ordinal) = SqlString.sideText(source, frame)
@@ -40,11 +41,3 @@ private[sql] object SqlReplace:
           case (_, _, other) =>
             throw new IllegalArgumentException(s"replace of $other is not supported")
       case _ => SqlConvert.unsupported(function)
-
-  private def isNull(expr: Expression): Boolean =
-    SqlConvert.unwrap(expr) match
-      case _: NullValue => true
-      case _ => false
-
-  private def named(name: String, expected: String): Boolean =
-    name != null && name.equalsIgnoreCase(expected)

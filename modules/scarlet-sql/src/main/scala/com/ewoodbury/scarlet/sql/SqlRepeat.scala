@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.sql
 
-import net.sf.jsqlparser.expression.{Expression, Function, NullValue}
+import net.sf.jsqlparser.expression.Function
 
 import com.ewoodbury.scarlet.core.*
 
@@ -15,13 +15,14 @@ private[sql] object SqlRepeat:
 
   def mentioned(function: Function): Boolean =
     val name = function.getName
-    name != null && named(name, "repeat")
+    name != null && SqlString.named(name, "repeat")
 
   def bind(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     if function.isDistinct || function.isUnique || !mentioned(function) then
       SqlConvert.unsupported(function)
     SqlConvert.arguments(function) match
-      case List(source, count) if isNull(source) || isNull(count) => SqlString.nullText(frame)
+      case List(source, count) if SqlString.isNull(source) || SqlString.isNull(count) =>
+        SqlString.nullText(frame)
       case List(source, count) =>
         val (placed, ordinal) = SqlString.sideText(source, frame)
         val (counted, at) = SqlExpr.side(count, placed)
@@ -33,11 +34,3 @@ private[sql] object SqlRepeat:
           case (other, _) =>
             throw new IllegalArgumentException(s"repeat of $other is not supported")
       case _ => SqlConvert.unsupported(function)
-
-  private def isNull(expr: Expression): Boolean =
-    SqlConvert.unwrap(expr) match
-      case _: NullValue => true
-      case _ => false
-
-  private def named(name: String, expected: String): Boolean =
-    name != null && name.equalsIgnoreCase(expected)

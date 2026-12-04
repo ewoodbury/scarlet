@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.sql
 
-import net.sf.jsqlparser.expression.{Expression, Function, NullValue}
+import net.sf.jsqlparser.expression.Function
 
 import com.ewoodbury.scarlet.core.*
 
@@ -21,7 +21,8 @@ private[sql] object SqlStarts:
       SqlConvert.unsupported(function)
     val name = function.getName
     SqlConvert.arguments(function) match
-      case List(source, pattern) if isNull(source) || isNull(pattern) => nullBool(frame)
+      case List(source, pattern) if SqlString.isNull(source) || SqlString.isNull(pattern) =>
+        nullBool(frame)
       case List(source, pattern) =>
         val (placed, ordinal) = SqlString.sideText(source, frame)
         val (affixed, at) = SqlString.sideText(pattern, placed)
@@ -40,16 +41,8 @@ private[sql] object SqlStarts:
     val (falseFrame, falsy) = flagFrame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(false)))
     falseFrame.bind(ColumnExpr.Case(flag, None, Some(falsy)))
 
-  private def isNull(expr: Expression): Boolean =
-    SqlConvert.unwrap(expr) match
-      case _: NullValue => true
-      case _ => false
-
   private def starts(name: String): Boolean =
-    named(name, "starts_with") || named(name, "prefix")
+    SqlString.named(name, "starts_with") || SqlString.named(name, "prefix")
 
   private def ends(name: String): Boolean =
-    named(name, "ends_with") || named(name, "suffix")
-
-  private def named(name: String, expected: String): Boolean =
-    name != null && name.equalsIgnoreCase(expected)
+    SqlString.named(name, "ends_with") || SqlString.named(name, "suffix")

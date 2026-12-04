@@ -22,7 +22,7 @@ private[sql] object SqlSubstring:
 
   def mentioned(function: Function): Boolean =
     val name = function.getName
-    name != null && (named(name, "substring") || named(name, "substr"))
+    name != null && (SqlString.named(name, "substring") || SqlString.named(name, "substr"))
 
   def expressions(function: Function): List[Expression] =
     val named = function.getNamedParameters
@@ -83,9 +83,6 @@ private[sql] object SqlSubstring:
     SqlConvert.kindAt(placed, ordinal) match
       case ColumnKind.Utf8 => placed.bind(ColumnExpr.Substr(ordinal, start, units))
       case other => throw new IllegalArgumentException(s"$name of $other is not supported")
-
-  private def named(name: String, expected: String): Boolean =
-    name != null && name.equalsIgnoreCase(expected)
 
   private def expressionsOf(named: NamedExpressionList[?]): List[Expression] =
     val raw = named.getExpressions

@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.sql
 
-import net.sf.jsqlparser.expression.{Expression, Function, NullValue}
+import net.sf.jsqlparser.expression.Function
 
 import com.ewoodbury.scarlet.core.*
 
@@ -23,9 +23,9 @@ private[sql] object SqlConcatWs:
       SqlConvert.unsupported(function)
     SqlConvert.arguments(function) match
       case sep :: values if values.nonEmpty =>
-        if isNull(sep) then SqlString.nullText(frame)
+        if SqlString.isNull(sep) then SqlString.nullText(frame)
         else
-          val present = values.filterNot(isNull)
+          val present = values.filterNot(SqlString.isNull)
           val (sepFrame, sepAt) = SqlString.sideText(sep, frame)
           SqlConvert.kindAt(sepFrame, sepAt) match
             case ColumnKind.Utf8 =>
@@ -41,8 +41,3 @@ private[sql] object SqlConcatWs:
             case other =>
               throw new IllegalArgumentException(s"concat_ws of $other is not supported")
       case _ => SqlConvert.unsupported(function)
-
-  private def isNull(expr: Expression): Boolean =
-    SqlConvert.unwrap(expr) match
-      case _: NullValue => true
-      case _ => false
