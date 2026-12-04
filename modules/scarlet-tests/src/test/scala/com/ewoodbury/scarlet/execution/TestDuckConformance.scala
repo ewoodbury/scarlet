@@ -211,6 +211,17 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
     agree(sql, measures)
   }
 
+  "a named window" should "match DuckDB on a shared partition and order" in {
+    val sql =
+      """select k, q,
+        |  row_number() over w as rn,
+        |  sum(q) over w as total
+        |from sales
+        |window w as (partition by k order by q)
+        |order by k, q""".stripMargin
+    agree(sql, sales)
+  }
+
   "query 13" should "match DuckDB on the customer order counts" in {
     val sql =
       """select c_count, count(*) as custdist

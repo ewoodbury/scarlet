@@ -56,10 +56,10 @@ import com.ewoodbury.scarlet.core.*
  * WITH names the node. `row_number`, `rank`, and `dense_rank` over PARTITION BY / ORDER BY append
  * one Int64 column. `rank` and `dense_rank` need an ORDER BY. `sum`, `count`, and `avg` over
  * PARTITION BY / ORDER BY append a running aggregate: the whole partition when there is no ORDER
- * BY, otherwise RANGE unbounded preceding to the current row, with peers included. A frame clause,
- * a named window, or another window function names the node. Anything else names its node. Joins
- * live in SqlFrom, filters in SqlPred, groups in SqlGroup, a group alias in SqlGroupAlias, and the
- * tail in SqlFinish.
+ * BY, otherwise RANGE unbounded preceding to the current row, with peers included. A named window
+ * expands `OVER w` from `WINDOW w AS (...)`. A RANGE frame of a literal offset or another window
+ * function names the node. Anything else names its node. Joins live in SqlFrom, filters in
+ * SqlPred, groups in SqlGroup, a group alias in SqlGroupAlias, and the tail in SqlFinish.
  */
 private object SqlConvert:
 
@@ -82,13 +82,14 @@ private object SqlConvert:
     val read = SqlFrom.read(from, joins, bound, plain.getWhere)
     val filtered =
       if read.where == null then read.frame else SqlPred.predicate(read.where, read.frame)
+    val scoped = filtered.copy(windows = SqlWindow.windowsOf(plain))
     val grouped = plain.getGroupBy
     val prepared =
       if grouped == null then
         if plain.getHaving != null then unsupported(plain.getHaving)
-        select(plain, filtered)
+        select(plain, scoped)
       else
-        val (keyed, ordinals, exprs) = keys(plain, grouped.getGroupByExpressionList, filtered)
+        val (keyed, ordinals, exprs) = keys(plain, grouped.getGroupByExpressionList, scoped)
         if ordinals.isEmpty then throw new IllegalArgumentException("a group needs a column")
         SqlGroup.prepare(plain, ordinals, exprs, keyed)
     SqlFinish.finish(plain, prepared)
@@ -647,6 +648,7 @@ private object SqlConvert:
       tables: Map[String, DistCollection[WideRow]],
       scopes: Vector[(String, Vector[Int])] = Vector.empty,
       keptKeys: Vector[(String, String, Int)] = Vector.empty,
+      windows: Map[String, WindowDefinition] = Map.empty,
   ):
     def bind(expr: ColumnExpr): (Frame, Int) =
       val updated = rows.compute(expr, s"e$next")
