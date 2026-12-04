@@ -355,6 +355,30 @@ class TestOptimize extends AnyFlatSpec with Matchers:
     Optimize.simplify(filtered) shouldBe Rel.Distinct(Rel.Filter(scan, column = 0, greater))
   }
 
+  "a project of a union all" should "prune each arm" in {
+    val spec = Vector((1, "b"))
+    Optimize.simplify(Rel.Project(Rel.Union(scan, right), spec)) shouldBe Rel.Union(
+      Rel.Project(scan, spec),
+      Rel.Project(right, spec),
+    )
+  }
+
+  "a project of a distinct union" should "stay above the distinct" in {
+    val spec = Vector((1, "b"))
+    val distinct = Rel.Project(Rel.Distinct(Rel.Union(scan, right)), spec)
+    Optimize.simplify(distinct) shouldBe distinct
+  }
+
+  "a project of an intersect or an except" should "stay above it" in {
+    val spec = Vector((1, "b"))
+    List(false, true).foreach { all =>
+      val intersect = Rel.Project(Rel.Intersect(scan, right, all), spec)
+      val except = Rel.Project(Rel.Except(scan, right, all), spec)
+      Optimize.simplify(intersect) shouldBe intersect
+      Optimize.simplify(except) shouldBe except
+    }
+  }
+
   "a filter of an intersect" should "filter both arms and keep all" in {
     List(false, true).foreach { all =>
       val filtered = Rel.Filter(Rel.Intersect(scan, right, all), column = 0, greater)
