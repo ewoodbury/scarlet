@@ -291,6 +291,17 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with BeforeAndAfterE
     agree(sql, parts)
   }
 
+  "substring and substr" should "match DuckDB on the comma form and a missing length" in {
+    val sql =
+      """select k,
+        |  substring(w, 2, 3) as slice,
+        |  substr(w, 2) as rest,
+        |  substring(w from 1 for 2) as named
+        |from words
+        |order by k""".stripMargin
+    agree(sql, words)
+  }
+
   "a window offset" should "match DuckDB on lag, lead, first_value, and last_value" in {
     val sql =
       """select k, q,
