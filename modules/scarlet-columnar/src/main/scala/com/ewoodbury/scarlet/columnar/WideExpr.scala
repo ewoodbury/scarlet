@@ -91,6 +91,8 @@ object WideExpr:
         WideText.ascii(at(batch, input), length)
       case ColumnExpr.Chr(input) =>
         WideText.chr(at(batch, input), length)
+      case ColumnExpr.SplitPart(input, delim, index) =>
+        WideText.splitPart(at(batch, input), at(batch, delim), at(batch, index), length)
       case ColumnExpr.Repeat(input, count) =>
         WideText.repeat(at(batch, input), at(batch, count), length)
       case ColumnExpr.Reverse(input) =>

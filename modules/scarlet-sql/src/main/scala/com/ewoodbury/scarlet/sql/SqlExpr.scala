@@ -55,6 +55,7 @@ private object SqlExpr:
         else if SqlReplace.mentioned(function) then SqlReplace.bind(function, frame)
         else if SqlTranslate.mentioned(function) then SqlTranslate.bind(function, frame)
         else if SqlAscii.mentioned(function) then SqlAscii.bind(function, frame)
+        else if SqlSplitPart.mentioned(function) then SqlSplitPart.bind(function, frame)
         else if SqlRepeat.mentioned(function) then SqlRepeat.bind(function, frame)
         else if SqlPad.mentioned(function) then SqlPad.bind(function, frame)
         else if SqlConcatWs.mentioned(function) then SqlConcatWs.bind(function, frame)

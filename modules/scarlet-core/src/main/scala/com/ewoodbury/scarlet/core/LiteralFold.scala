@@ -100,6 +100,8 @@ private[core] object LiteralFold:
         cols.lift(input).flatten.flatMap(scalar).collect { case ColumnLiteral.Int32(code) =>
           ColumnLiteral.Utf8(TextRule.chr(code))
         }
+      case ColumnExpr.SplitPart(input, delim, index) =>
+        foldedSplitPart(input, delim, index, cols)
       case ColumnExpr.Repeat(input, count) =>
         foldedRepeat(input, count, cols)
       case ColumnExpr.Reverse(input) =>
@@ -132,6 +134,31 @@ private[core] object LiteralFold:
             Some(ColumnLiteral.Utf8(fill)),
           ) =>
         Some(ColumnLiteral.Utf8(take(text, units, fill)))
+      case _ => None
+
+  private def foldedSplitPart(
+      input: Int,
+      delim: Int,
+      index: Int,
+      cols: Vector[Option[ColumnLiteral]],
+  ): Option[ColumnLiteral] =
+    (
+      cols.lift(input).flatten.flatMap(scalar),
+      cols.lift(delim).flatten.flatMap(scalar),
+      cols.lift(index).flatten.flatMap(scalar),
+    ) match
+      case (
+            Some(ColumnLiteral.Utf8(text)),
+            Some(ColumnLiteral.Utf8(sep)),
+            Some(ColumnLiteral.Int32(at)),
+          ) =>
+        Some(ColumnLiteral.Utf8(TextRule.splitPart(text, sep, at.toLong)))
+      case (
+            Some(ColumnLiteral.Utf8(text)),
+            Some(ColumnLiteral.Utf8(sep)),
+            Some(ColumnLiteral.Int64(at)),
+          ) =>
+        Some(ColumnLiteral.Utf8(TextRule.splitPart(text, sep, at)))
       case _ => None
 
   private def foldedRepeat(

@@ -24,12 +24,14 @@ import scala.annotation.tailrec
  * first mapping, a shorter to list deletes, a longer to list ignores the extra, and an empty from
  * leaves the string. `ascii` is the first Unicode code point, or 0 if the string is empty. `chr`
  * of a valid Int32 code point is that character; a value outside 0..10FFFF or a UTF-16 surrogate
- * names the code point. `repeat` concatenates a positive number of copies; a non-positive count is
- * empty, and a result longer than `Int.MaxValue` units names the count. `reverse` is by Unicode
- * grapheme cluster, so a combining mark stays with its base. `lpad` and `rpad` use a Unicode
- * code-point width; a non-positive width is empty, a longer string is truncated to that many
- * leading code points, and an empty pad is an error only when padding is needed. `LIKE` stays
- * [[LikeMatch]]. Equality of a dictionary string stays on its codes.
+ * names the code point. `splitPart` takes a 1-based index; 0 or an out-of-range index is empty,
+ * and a negative index counts from the end. An empty delimiter splits by Unicode code point.
+ * `repeat` concatenates a positive number of copies; a non-positive count is empty, and a result
+ * longer than `Int.MaxValue` units names the count. `reverse` is by Unicode grapheme cluster, so a
+ * combining mark stays with its base. `lpad` and `rpad` use a Unicode code-point width; a
+ * non-positive width is empty, a longer string is truncated to that many leading code points, and
+ * an empty pad is an error only when padding is needed. `LIKE` stays [[LikeMatch]]. Equality of a
+ * dictionary string stays on its codes.
  */
 enum TextTrim:
   case Both, Leading, Trailing
@@ -110,6 +112,11 @@ object TextRule:
     if !Character.isValidCodePoint(code) || (code >= 0xd800 && code <= 0xdfff) then
       throw new IllegalArgumentException(s"Invalid UTF8 Codepoint $code")
     else new String(Array(code), 0, 1)
+
+  def splitPart(text: String, delim: String, index: Long): String =
+    if index == 0L then ""
+    else if delim.isEmpty then partAt(codeParts(text), index)
+    else partAt(splitBy(text, delim, 0, Nil), index)
 
   def repeat(text: String, units: Long): String =
     if units <= 0L || text.isEmpty then ""
@@ -202,6 +209,21 @@ object TextRule:
   ): List[String] =
     if end == BreakIterator.DONE then acc
     else clusters(it, text, end, it.next(), text.substring(start, end) :: acc)
+
+  private def partAt(parts: List[String], index: Long): String =
+    val n = parts.length.toLong
+    if index > 0L then if index > n then "" else parts.lift((index - 1L).toInt).getOrElse("")
+    else if index == Long.MinValue || -index > n then ""
+    else parts.lift((n + index).toInt).getOrElse("")
+
+  private def codeParts(text: String): List[String] =
+    text.codePoints.toArray.toList.map(cp => new String(Array(cp), 0, 1))
+
+  @tailrec
+  private def splitBy(text: String, delim: String, start: Int, acc: List[String]): List[String] =
+    val at = text.indexOf(delim, start)
+    if at < 0 then (text.substring(start) :: acc).reverse
+    else splitBy(text, delim, at + delim.length, text.substring(start, at) :: acc)
 
   private def codesOf(text: String): Set[Int] =
     text.codePoints.toArray.toSet
