@@ -33,7 +33,7 @@ class TestSqlBind extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     ScarletConf.set(original)
     ()
 
-  "a filtered select" should "match with optimize on" in {
+  "a filtered select" should "match optimize on and off" in {
     sameRowsAndPartitions("select n from t where n > 0", Map("t" -> numbers))
   }
 
@@ -105,6 +105,7 @@ class TestSqlBind extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     on.value shouldBe off.value
     on.value shouldBe 3L
     DistCollection(on.plan).count() shouldBe on.value
+    DistCollection(off.plan).count() shouldBe off.value
     val counted = scalar("select count(n) from t", tables, optimize = true)
     counted.value shouldBe on.value
     DistCollection(counted.plan).count() shouldBe counted.value
