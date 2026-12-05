@@ -8,12 +8,12 @@ package com.ewoodbury.scarlet.core
  * filter moves under a compute when the predicate is not the new column; a filter on the computed
  * column stays above. A limit moves under a project or a compute, including a skip; a limit stays
  * above a filter, a sort, or a join. Adjacent limits fuse into one skip and one count. Adjacent
- * sorts with the same keys fuse into one sort. A filter moves under a sort, and a filter of a
- * union moves to both arms; a filter of a distinct moves under it; a filter stays above a limit. A
- * project over a join keeps only the used columns and the join keys on each side. A compute whose
- * inputs are literals folds to a literal column. A project that does not read a computed column
- * drops that compute, including under a sort or a limit, without moving the project below the
- * sort. A filter that is always true is dropped.
+ * sorts with the same keys fuse into one sort. Adjacent distincts fuse into one distinct. A filter
+ * moves under a sort, and a filter of a union moves to both arms; a filter of a distinct moves
+ * under it; a filter stays above a limit. A project over a join keeps only the used columns and
+ * the join keys on each side. A compute whose inputs are literals folds to a literal column. A
+ * project that does not read a computed column drops that compute, including under a sort or a
+ * limit, without moving the project below the sort. A filter that is always true is dropped.
  *
  * There is no join reorder and no cost model. Unused group measures stay in place.
  */
@@ -124,7 +124,9 @@ object Optimize:
     case Rel.Union(left, right) =>
       Rel.Union(simplify(left), simplify(right))
     case Rel.Distinct(input) =>
-      Rel.Distinct(simplify(input))
+      simplify(input) match
+        case Rel.Distinct(inner) => Rel.Distinct(inner)
+        case other => Rel.Distinct(other)
     case Rel.Intersect(left, right, all) =>
       Rel.Intersect(simplify(left), simplify(right), all)
     case Rel.Except(left, right, all) =>
