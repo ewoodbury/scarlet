@@ -139,7 +139,11 @@ private[sql] object SqlUnion:
             val (next, key) = sortKey(element, current, output.size)
             (next, keys :+ key)
         }
-      val sorted = ready.copy(plan = Plan.WideSortOp(ready.plan, SortKey.fromPairs(keys)))
+      val sorted = ready.copy(plan =
+        WideRel
+          .map(ready.plan)(rel => Rel.Sort(rel, SortKey.fromPairs(keys)))
+          .getOrElse(Plan.WideSortOp(ready.plan, SortKey.fromPairs(keys))),
+      )
       if fieldsOf(ready).size == output.size then sorted
       else
         sorted.projectColumns(output.zipWithIndex.map((field, ordinal) => (ordinal, field.name)))

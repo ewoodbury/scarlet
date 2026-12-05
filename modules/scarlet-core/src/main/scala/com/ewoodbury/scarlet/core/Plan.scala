@@ -750,7 +750,10 @@ object Plan {
     if skip < 0 then throw new IllegalArgumentException("offset must not be negative")
 
   /**
-   * Holds one [[Rel]]. Execution refuses it. Existing wide plans stay on their current path.
+   * One relational plan and the scans that feed it, in left-to-right order.
+   *
+   * This is the wide plan SQL and the column API compile. An empty source list is not executed: a
+   * relational tree with no scans has no rows. Execution lowers [[rel]] straight into the stage.
    */
-  case class RelOp(rel: Rel) extends Plan[WideRow]
+  case class RelOp(rel: Rel, sources: Vector[Plan[WideRow]] = Vector.empty) extends Plan[WideRow]
 }

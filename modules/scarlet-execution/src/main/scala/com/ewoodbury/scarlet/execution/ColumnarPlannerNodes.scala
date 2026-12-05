@@ -50,6 +50,10 @@ private[execution] trait ColumnarPlannerNodes:
         case _ => None
     case Plan.WindowOp(source, partitions, keys, calls, frame) =>
       lowerChild(source).flatMap(child => WindowLowering(child, partitions, keys, calls, frame))
+    case Plan.RelOp(rel, sources) if sources.nonEmpty =>
+      val (op, rest) = RelStage.physical(rel, sources)
+      if rest.nonEmpty then None else op
+    case _: Plan.RelOp => None
     case source: Plan.Source[_] =>
       ScanLowering.classify(source).map(kind => PhysicalOp.Scan(kind, source.partitions))
     case Plan.FilterKeysOp(source, _) =>

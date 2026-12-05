@@ -46,10 +46,10 @@ class TestTwoKeyGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val measurePresent = Array.tabulate(count)(index => index % 13 != 0)
     val table = ints(left, leftPresent, right, rightPresent, measure, measurePresent)
     table.plan match
-      case Plan.WideGroupOp(_, keys, measures) if GroupShape.classic(keys, measures).exists {
-            shape =>
-              shape.key2.isDefined && shape.distinct.isEmpty && shape.textMin.isEmpty &&
-              shape.sum2.isEmpty
+      case Plan.RelOp(Rel.Aggregate(_, keys, measures), _)
+          if GroupShape.classic(keys, measures).exists { shape =>
+            shape.key2.isDefined && shape.distinct.isEmpty && shape.textMin.isEmpty &&
+            shape.sum2.isEmpty
           } =>
         Check.text(table.plan).contains("GroupByKey") shouldBe false
       case other =>

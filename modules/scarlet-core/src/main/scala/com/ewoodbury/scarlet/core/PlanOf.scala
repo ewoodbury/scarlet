@@ -23,7 +23,7 @@ object PlanOf:
     case Plan.IntersectOp(left, right, _) => sources(left) ++ sources(right)
     case Plan.ExceptOp(left, right, _) => sources(left) ++ sources(right)
     case Plan.WindowOp(source, _, _, _, _) => sources(source)
-    case Plan.RelOp(_) => Vector.empty[Plan[WideRow]]
+    case Plan.RelOp(_, sources) => sources
     case _ => throw new IllegalArgumentException("plan has no rel source")
 
   def fromRel(rel: Rel, sources: Vector[Plan[WideRow]]): Plan[WideRow] =

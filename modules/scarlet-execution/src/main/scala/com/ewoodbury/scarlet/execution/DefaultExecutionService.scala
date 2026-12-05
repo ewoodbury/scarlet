@@ -99,8 +99,11 @@ class DefaultExecutionService extends ExecutionService {
     case compute: Plan.WideComputeOp =>
       wideComputePartitions(plan, query)
 
-    case _: Plan.RelOp =>
+    case Plan.RelOp(_, sources) if sources.isEmpty =>
       throw new IllegalArgumentException("Rel is not executed")
+
+    case Plan.RelOp(rel, sources) =>
+      relPartitions(rel, sources, query)
 
     case Plan.IntersectOp(left, right, all) =>
       ColumnarPlanner
@@ -318,8 +321,22 @@ class DefaultExecutionService extends ExecutionService {
   def count[A](plan: Plan[A]): Long =
     runPublic(query => count(plan, query))
 
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
+  private def relPartitions[A](
+      rel: Rel,
+      sources: Vector[Plan[WideRow]],
+      query: QueryContext,
+  ): Seq[Partition[A]] =
+    RelStage.partitions(rel, sources, query).asInstanceOf[Seq[Partition[A]]]
+
   private def count[A](plan: Plan[A], query: QueryContext): Long =
-    ColumnarPlanner.tryCount(plan, query).getOrElse(countAfterMiss(plan, query))
+    plan match
+      case Plan.RelOp(_, sources) if sources.isEmpty =>
+        throw new IllegalArgumentException("Rel is not executed")
+      case Plan.RelOp(rel, sources) =>
+        RelStage.rowCount(rel, sources, query)
+      case _ =>
+        ColumnarPlanner.tryCount(plan, query).getOrElse(countAfterMiss(plan, query))
 
   /**
    * Count when no columnar count exists. `repartition`, `coalesce`, and `partitionBy` keep every
@@ -685,6 +702,8 @@ class DefaultExecutionService extends ExecutionService {
   private def rowPartitions[A](plan: Plan[A], query: QueryContext): Seq[Partition[A]] =
     plan match {
       case source: Plan.Source[A] => source.partitions
+      case Plan.RelOp(rel, sources) if sources.nonEmpty =>
+        relPartitions(rel, sources, query)
       case _ => runRow(plan, query)
     }
 

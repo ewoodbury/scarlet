@@ -906,8 +906,29 @@ object StageBuilder:
         )
         (shuffleId, Some(cogroupOp))
 
-      case _: Plan.RelOp =>
+      case Plan.RelOp(rel, sources) if sources.nonEmpty =>
+        val parts = RelStage.partitions(rel, sources, ctx.query)
+        val stageId = ctx.freshId()
+        putNewBuilder(
+          builderMap,
+          StageDraft(
+            id = stageId,
+            ops = Vector.empty[Operation[Any, Any]],
+            inputSources = Seq(SourceInput(parts)),
+            isShuffle = false,
+            shuffleMeta = None,
+            outputPartitioning = Some(PartitioningInfo.unknown(parts.size)),
+          ),
+        )
+        (stageId, None)
+
+      case Plan.RelOp(_, sources) if sources.isEmpty =>
         throw new IllegalArgumentException("Rel is not executed")
+
+      case Plan.RelOp(rel, sources) =>
+        val parts = RelStage.partitions(rel, sources, ctx.query)
+        val source = Plan.Source(parts, Plan.SourceDescriptor.Unknown)
+        buildStagesFromPlan(ctx, source, builderMap, dependencies)
     }
   }
 

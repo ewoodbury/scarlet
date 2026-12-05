@@ -5,7 +5,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.BatchCodec
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{Partition, Plan, Rel, ScarletConf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -563,7 +563,20 @@ trait ColumnarContractFixture extends Matchers:
     case Plan.WideGroupOp(_, _, _) => PlanNode.ReduceByKey
     case Plan.WideSortOp(_, _) | Plan.WideLimitOp(_, _, _) => PlanNode.SortBy
     case Plan.CoGroupOp(_, _) => PlanNode.CoGroup
-    case Plan.RelOp(_) => throw new IllegalArgumentException("Rel is not executed")
+    case Plan.RelOp(rel, _) => relLabel(rel)
+
+  private def relLabel(rel: Rel): PlanNode = rel match
+    case Rel.Scan(_) => PlanNode.Source
+    case Rel.Filter(_, _, _) => PlanNode.Filter
+    case Rel.Project(_, _) | Rel.Compute(_, _, _) => PlanNode.Map
+    case Rel.Join(_, _, _, _, _, _) => PlanNode.Join
+    case Rel.Aggregate(_, _, _) => PlanNode.ReduceByKey
+    case Rel.Sort(_, _) | Rel.Limit(_, _, _) => PlanNode.SortBy
+    case Rel.Union(_, _) => PlanNode.Union
+    case Rel.Distinct(_) => PlanNode.Distinct
+    case Rel.Intersect(_, _, _) => PlanNode.Intersect
+    case Rel.Except(_, _, _) => PlanNode.Except
+    case Rel.Window(_, _, _, _, _) => PlanNode.Window
 
   /**
    * Structural peel label of an accepted grouped sum. A grouped int-pair source, including an

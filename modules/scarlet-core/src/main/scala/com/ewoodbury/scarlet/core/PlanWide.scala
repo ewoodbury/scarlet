@@ -56,7 +56,7 @@ object PlanWide {
     case Plan.IntersectOp(left, right, _) => isWide(left) || isWide(right)
     case Plan.ExceptOp(left, right, _) => isWide(left) || isWide(right)
 
-    case Plan.RelOp(rel) => isWideRel(rel)
+    case Plan.RelOp(rel, _) => isWideRel(rel)
 
     // Base cases - sources are not wide
     case _: Plan.Source[_] => false
@@ -112,7 +112,7 @@ object PlanWide {
         _: Plan.WindowOp[_] | _: Plan.WideJoinOp | _: Plan.WideLeftJoinOp | _: Plan.WideGroupOp |
         _: Plan.WideSortOp | _: Plan.WideLimitOp =>
       true
-    case Plan.RelOp(rel) => isDirectlyWideRel(rel)
+    case Plan.RelOp(rel, _) => isDirectlyWideRel(rel)
     case _ => false
   }
 }

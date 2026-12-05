@@ -7,7 +7,7 @@ package com.ewoodbury.scarlet.core
 object RelOf:
 
   def fromWide(plan: Plan[WideRow]): Option[Rel] = plan match
-    case Plan.RelOp(rel) => Some(rel)
+    case Plan.RelOp(rel, _) => Some(rel)
     case Plan.Source(_, _) =>
       WideFields.known(plan).map(fields => Rel.Scan(Schema(fields)))
     case Plan.WideFilterOp(source, ordinal, compare) =>
