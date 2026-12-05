@@ -47,9 +47,10 @@ private[execution] object ColumnStage:
    * Row count of an int inner join without writing the match columns.
    *
    * A project above the join does not change the count. A filter or compute above it is replayed
-   * on the left input when every ordinal is a left column or a value computed from one. That is
-   * the same multiset for an inner join. Any other tree, including an outer join, is counted from
-   * the staged batches.
+   * on the left input when every ordinal is a left column or a value computed from one. A divide
+   * is replayed only when its divisor is a non-zero literal, so a zero column is still evaluated
+   * only on rows the join keeps. That is the same multiset for an inner join. Any other tree,
+   * including an outer join, is counted from the staged batches.
    */
   private def countIntJoin(tree: Tree, query: QueryContext): Option[Long] = tree match
     case Tree.Join(left, right, leftKey, rightKey, _, false) =>
@@ -136,13 +137,13 @@ private[execution] object ColumnStage:
       outputWidth: Int,
       steps: Vector[Step],
   ): Option[Seq[ColumnBatch]] =
-    val start = (batches, fields, 0, false)
+    val start = (batches, fields, 0, false, Set.empty[Int])
     steps
       .foldLeft(Option(start)) { (acc, step) =>
-        acc.flatMap { (current, localFields, appended, projected) =>
+        acc.flatMap { (current, localFields, appended, projected, literals) =>
           step match
             case Step.Project(_) =>
-              Some((current, localFields, appended, true))
+              Some((current, localFields, appended, true, literals))
             case _ if projected => None
             case Step.Filter(ordinal, compare) =>
               localOrdinal(ordinal, fields.size, outputWidth, appended).map { at =>
@@ -151,20 +152,29 @@ private[execution] object ColumnStage:
                   localFields,
                   appended,
                   false,
+                  literals,
                 )
               }
             case Step.Compute(expr, name) =>
-              moved(expr, fields.size, outputWidth, appended).flatMap { local =>
+              moved(expr, fields.size, outputWidth, appended, literals).flatMap { local =>
                 ColumnExpr.resultKind(local, localFields).map { kind =>
                   val next = current.map { batch =>
                     WideExpr.append(batch, localFields, local, name)._2
                   }
-                  (next, localFields :+ ColumnField(name, kind), appended + 1, false)
+                  val at = fields.size + appended
+                  val safe = if nonZeroLiteral(expr) then literals + at else literals
+                  (
+                    next,
+                    localFields :+ ColumnField(name, kind),
+                    appended + 1,
+                    false,
+                    safe,
+                  )
                 }
               }
         }
       }
-      .map { (current, _, _, _) => current }
+      .map { (current, _, _, _, _) => current }
 
   private def localOrdinal(
       ordinal: Int,
@@ -182,6 +192,7 @@ private[execution] object ColumnStage:
       leftWidth: Int,
       outputWidth: Int,
       appended: Int,
+      literals: Set[Int],
   ): Option[ColumnExpr] =
     def at(ordinal: Int): Option[Int] = localOrdinal(ordinal, leftWidth, outputWidth, appended)
     expr match
@@ -192,7 +203,11 @@ private[execution] object ColumnStage:
       case ColumnExpr.Mul(left, right) =>
         for { one <- at(left); other <- at(right) } yield ColumnExpr.Mul(one, other)
       case ColumnExpr.Div(left, right) =>
-        for { one <- at(left); other <- at(right) } yield ColumnExpr.Div(one, other)
+        for {
+          one <- at(left)
+          other <- at(right)
+          if literals.contains(other)
+        } yield ColumnExpr.Div(one, other)
       case ColumnExpr.Compare(op, left, right) =>
         for { one <- at(left); other <- at(right) } yield ColumnExpr.Compare(op, one, other)
       case ColumnExpr.And(left, right) =>
@@ -202,6 +217,13 @@ private[execution] object ColumnStage:
       case ColumnExpr.Not(input) => at(input).map(ColumnExpr.Not.apply)
       case lit: ColumnExpr.Lit => Some(lit)
       case _ => None
+
+  /** A constant divisor that cannot be zero. A column divisor stays on the staged count. */
+  private def nonZeroLiteral(expr: ColumnExpr): Boolean = expr match
+    case ColumnExpr.Lit(ColumnLiteral.Int32(value)) => value != 0
+    case ColumnExpr.Lit(ColumnLiteral.Int64(value)) => value != 0L
+    case ColumnExpr.Lit(ColumnLiteral.Float64(value)) => value != 0.0
+    case _ => false
 
   private def keyPairs(batches: Seq[ColumnBatch], key: Int): Vector[ColumnBatch] =
     batches.iterator
