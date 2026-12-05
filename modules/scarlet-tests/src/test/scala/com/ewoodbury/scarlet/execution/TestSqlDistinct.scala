@@ -73,6 +73,16 @@ class TestSqlDistinct extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     shape should include("WideProject")
   }
 
+  "a select distinct of nulls" should "count one null and one present value" in {
+    val sql = "select distinct id from nullable_ids"
+    counted(sql, nullable) shouldBe 2L
+  }
+
+  "a select distinct of two columns" should "count each pair" in {
+    val sql = "select distinct id, name from pairs"
+    counted(sql, tables) shouldBe 3L
+  }
+
   "a select distinct of nulls" should "keep one null" in {
     val sql = "select distinct id from nullable_ids order by id"
     val (columnar, _) = rows(sql, nullable, optimize = true)
@@ -130,6 +140,18 @@ class TestSqlDistinct extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     }
     thrown.getMessage should include("OrderByElement")
   }
+
+  private def counted(
+      sql: String,
+      input: Map[String, DistCollection[WideRow]],
+  ): Long =
+    ScarletConf.set(base)
+    Sql.run(sql, input) match
+      case SqlResult.Rows(result) =>
+        val rows = result.collect()
+        result.count() shouldBe rows.size.toLong
+        rows.size.toLong
+      case SqlResult.Value(_, _) => fail("expected rows")
 
   private def rows(
       sql: String,

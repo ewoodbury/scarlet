@@ -38,7 +38,7 @@ private[execution] object ColumnStage:
 
   def rowCount(op: PhysicalOp, query: QueryContext): Long =
     compiled(op)
-      .flatMap(tree => countIntJoin(tree, query))
+      .flatMap(tree => countIntJoin(tree, query).orElse(countIntDistinct(tree, query)))
       .getOrElse {
         stagedTables(op, query).foldLeft(0L)((total, slice) => total + slice.batch.length.toLong)
       }
@@ -62,6 +62,33 @@ private[execution] object ColumnStage:
     case Tree.Chain(input, pieces) if keepsRows(pieces) =>
       countIntJoin(input, query)
     case _ => None
+
+  /**
+   * Distinct count of one int column.
+   *
+   * [[DistinctKernel.ints]] keeps one null and collapses repeats, which is the same cardinality as
+   * [[WideUnique]] on that column. A wider row stays on the staged batches. A project or sort
+   * above the distinct does not change the count.
+   */
+  private def countIntDistinct(tree: Tree, query: QueryContext): Option[Long] = tree match
+    case Tree.Distinct(input) =>
+      distinctInts(ColumnSlices.batches(eval(input, query)))
+    case Tree.Chain(input, pieces) if keepsRows(pieces) =>
+      countIntDistinct(input, query)
+    case _ => None
+
+  private def distinctInts(batches: Seq[ColumnBatch]): Option[Long] =
+    if batches.forall(oneInt32) then
+      val present = batches.iterator.filter(_.length > 0).toVector
+      val counted = DistinctKernel.ints(present, 1)
+      Some(counted.foldLeft(0L)((total, batch) => total + batch.length.toLong))
+    else None
+
+  private def oneInt32(batch: ColumnBatch): Boolean =
+    batch.schema.length == 1 && batch.schema.lift(0).exists {
+      case LogicalType.Int32 => true
+      case _ => false
+    }
 
   private def keepsRows(pieces: Vector[Piece]): Boolean =
     pieces.forall {
