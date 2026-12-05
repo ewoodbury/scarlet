@@ -39,13 +39,6 @@ object PublishedWalk:
 
   def ran: Int = entries.count(entry => !blocked(entry))
 
-  def blockers: Vector[String] =
-    entries.flatMap { entry =>
-      entry.attempt match
-        case Attempt.Block(_, _, operator) => Vector(operator)
-        case _ => Vector.empty[String]
-    }.distinct
-
   def failures(): List[String] =
     val saved = ScarletConf.get
     try entries.flatMap(entry => PublishedWalkCheck.check(entry, saved)).toList

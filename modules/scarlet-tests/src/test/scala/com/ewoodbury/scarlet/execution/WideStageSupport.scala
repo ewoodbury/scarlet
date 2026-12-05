@@ -18,9 +18,6 @@ private[execution] trait WideStageSupport extends Assertions with Matchers:
   def cellsInOrder(parts: Seq[Partition[WideRow]]): List[Vector[Cell]] =
     parts.iterator.flatMap(_.data.iterator).map(_.cells).toList
 
-  def cellsUnordered(parts: Seq[Partition[WideRow]]): List[Vector[Cell]] =
-    cellsInOrder(parts).sortBy(_.toString)
-
   def checksum(
       planned: DistCollection[WideRow],
       oracleParts: Seq[Partition[WideRow]],
