@@ -85,10 +85,52 @@ class TestSqlOrderExpr extends AnyFlatSpec with BeforeAndAfterEach with SqlQuery
     refused("select v from t union all select v from t order by 2", "OrderByElement", tables)
   }
 
+  // dups: 1,1,2,2,2,3,3   others: 1,2,2,4,1
+  "an ordered expression over a union" should "dedupe then sort by the computed key" in {
+    val sql = "select id from dups union select id from others order by 10 - id"
+    val shape = same(sql, ints(4, 3, 2, 1))
+    shape should include("WideSort")
+    shape should include("WideCompute")
+    shape should include("WideDistinct")
+  }
+
+  "an ordered expression over an intersect" should "sort the shared values" in {
+    val sql = "select id from dups intersect select id from others order by 10 - id"
+    same(sql, ints(2, 1)) should include("WideIntersect")
+  }
+
+  "an ordered expression over an intersect all" should "sort the shared copies" in {
+    val sql = "select id from dups intersect all select id from others order by 10 - id"
+    same(sql, ints(2, 2, 1, 1)) should include("WideIntersect")
+  }
+
+  "an ordered expression over an except" should "sort the leftover values" in {
+    val sql = "select id from dups except select id from others order by 10 - id"
+    same(sql, ints(3)) should include("WideExcept")
+  }
+
+  "an ordered expression over an except all" should "sort the leftover copies" in {
+    val sql = "select id from dups except all select id from others order by 10 - id"
+    same(sql, ints(3, 3, 2)) should include("WideExcept")
+  }
+
+  it should "treat a bare integer as an output position" in {
+    val sql = "select id from dups intersect select id from others order by 1"
+    same(sql, ints(1, 2)) should include("WideSort")
+  }
+
   private def tables: Map[String, DistCollection[WideRow]] =
     Map(
       "t" -> DistCollection.ofColumns(
         Vector(WideInput.ints("id", Array(1, 2, 3)), WideInput.ints("v", Array(30, 10, 20))),
+        1,
+      ),
+      "dups" -> DistCollection.ofColumns(
+        Vector(WideInput.ints("id", Array(1, 1, 2, 2, 2, 3, 3))),
+        1,
+      ),
+      "others" -> DistCollection.ofColumns(
+        Vector(WideInput.ints("id", Array(1, 2, 2, 4, 1))),
         1,
       ),
     )
