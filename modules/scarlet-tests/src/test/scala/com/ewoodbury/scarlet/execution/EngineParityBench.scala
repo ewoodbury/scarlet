@@ -82,24 +82,25 @@ object EngineParityBench:
         "query typed_ms column_ms column/typed typed_p50 column_p50 checksum typed_op column_op",
       )
       val selected = queries(rows).filter(query => only.forall(Check.same(_, query.name)))
-      if only.isDefined && selected.isEmpty then
-        System.err.println(s"unknown PARITY_QUERY ${only.getOrElse("")}")
-        status = 1
-      else
-        val failures = selected.flatMap { query =>
-          val typed = time(query.typed, warmup, rounds)
-          val column = time(query.column, warmup, rounds)
-          println(
-            s"${query.name} ${fmt(typed.steadyMs)} ${fmt(column.steadyMs)} " +
-              s"${fmt(column.steadyMs / typed.steadyMs)}x ${fmt(typed.p50Ms)} ${fmt(column.p50Ms)} " +
-              s"${typed.checksum} ${opName(query.typed.plan)} ${opName(query.column.plan)}",
-          )
-          if typed.checksum == column.checksum then Nil
-          else List(s"${query.name}: typed ${typed.checksum} column ${column.checksum}")
-        }
-        if failures.nonEmpty then
-          System.err.println(s"engine parity failed: ${failures.mkString("; ")}")
+      only match
+        case Some(name) if selected.isEmpty =>
+          System.err.println(s"unknown PARITY_QUERY $name")
           status = 1
+        case _ =>
+          val failures = selected.flatMap { query =>
+            val typed = time(query.typed, warmup, rounds)
+            val column = time(query.column, warmup, rounds)
+            println(
+              s"${query.name} ${fmt(typed.steadyMs)} ${fmt(column.steadyMs)} " +
+                s"${fmt(column.steadyMs / typed.steadyMs)}x ${fmt(typed.p50Ms)} ${fmt(column.p50Ms)} " +
+                s"${typed.checksum} ${opName(query.typed.plan)} ${opName(query.column.plan)}",
+            )
+            if typed.checksum == column.checksum then Nil
+            else List(s"${query.name}: typed ${typed.checksum} column ${column.checksum}")
+          }
+          if failures.nonEmpty then
+            System.err.println(s"engine parity failed: ${failures.mkString("; ")}")
+            status = 1
     finally
       try scheduler.shutdown()
       finally
@@ -347,8 +348,9 @@ object EngineParityBench:
     var checksum = run()
     (0 until warmup).foreach(_ => checksum = run())
     val samples = (0 until rounds).toVector.map { _ =>
+      ScarletRuntime.get.shuffle.clear()
       val start = System.nanoTime()
-      checksum = run()
+      checksum = arm.run()
       (System.nanoTime() - start).toDouble / 1e6
     }
     Timing(median(samples.takeRight(10)), median(samples), checksum)
