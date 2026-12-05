@@ -64,6 +64,7 @@ object EngineParityBench:
     val savedConf = ScarletConf.get
     val savedRuntime = ScarletRuntime.get
     val scheduler = new LocalTaskScheduler(threads)
+    var status = 0
     try
       ScarletConf.set(
         savedConf.copy(
@@ -80,8 +81,12 @@ object EngineParityBench:
       println(
         "query typed_ms column_ms column/typed typed_p50 column_p50 checksum typed_op column_op",
       )
-      val failures =
-        queries(rows).filter(query => only.forall(Check.same(_, query.name))).flatMap { query =>
+      val selected = queries(rows).filter(query => only.forall(Check.same(_, query.name)))
+      if only.isDefined && selected.isEmpty then
+        System.err.println(s"unknown PARITY_QUERY ${only.getOrElse("")}")
+        status = 1
+      else
+        val failures = selected.flatMap { query =>
           val typed = time(query.typed, warmup, rounds)
           val column = time(query.column, warmup, rounds)
           println(
@@ -92,14 +97,15 @@ object EngineParityBench:
           if typed.checksum == column.checksum then Nil
           else List(s"${query.name}: typed ${typed.checksum} column ${column.checksum}")
         }
-      if failures.nonEmpty then
-        System.err.println(s"engine parity failed: ${failures.mkString("; ")}")
-        sys.exit(1)
+        if failures.nonEmpty then
+          System.err.println(s"engine parity failed: ${failures.mkString("; ")}")
+          status = 1
     finally
       try scheduler.shutdown()
       finally
         ScarletConf.set(savedConf)
         ScarletRuntime.set(savedRuntime)
+    if status != 0 then sys.exit(status)
 
   private def queries(rows: Int): Vector[Query] =
     lazy val keys = Array.tabulate(rows)(row => row % groups)
@@ -334,11 +340,15 @@ object EngineParityBench:
     case other => throw new IllegalStateException(s"fold reads int and long columns, not $other")
 
   private def time(arm: Arm, warmup: Int, rounds: Int): Timing =
-    var checksum = arm.run()
-    (0 until warmup).foreach(_ => checksum = arm.run())
+    def run(): Long =
+      ScarletRuntime.get.shuffle.clear()
+      arm.run()
+
+    var checksum = run()
+    (0 until warmup).foreach(_ => checksum = run())
     val samples = (0 until rounds).toVector.map { _ =>
       val start = System.nanoTime()
-      checksum = arm.run()
+      checksum = run()
       (System.nanoTime() - start).toDouble / 1e6
     }
     Timing(median(samples.takeRight(10)), median(samples), checksum)
