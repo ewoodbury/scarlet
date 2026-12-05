@@ -203,11 +203,11 @@ private[sql] object SqlFinish:
     val node = plain.getLimit
     val fetch = plain.getFetch
     if node != null && fetch != null then SqlConvert.unsupported(fetch)
-    if node == null && fetch == null && skip == 0 then rows
+    if uncapped(node) && fetch == null && skip == 0 then rows
     else
       val count =
         if fetch != null then fetchCount(fetch)
-        else if node == null then Int.MaxValue
+        else if uncapped(node) then Int.MaxValue
         else limitCount(node)
       if skip == 0 then rows.limitColumns(count) else rows.limitColumns(count, skip)
 
@@ -231,8 +231,11 @@ private[sql] object SqlFinish:
       case (None, Some(value)) => value
       case (None, None) => 0
 
+  /** LIMIT ALL and LIMIT NULL are no cap, matching DuckDB and Postgres. */
+  private def uncapped(node: Limit): Boolean =
+    node == null || node.isLimitAll || node.isLimitNull
+
   private def limitCount(node: Limit): Int =
-    if node.isLimitAll || node.isLimitNull then SqlConvert.unsupported(node)
     val by = node.getByExpressions
     if by != null && by.size > 0 then SqlConvert.unsupported(node)
     readCount(node.getRowCount, node, "limit must not be negative")
