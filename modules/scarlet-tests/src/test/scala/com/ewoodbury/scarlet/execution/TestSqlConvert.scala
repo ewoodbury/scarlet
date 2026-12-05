@@ -492,7 +492,7 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         Map("hits" -> ClickBenchSlice.phrases()),
       )
     }
-    thrown.getMessage should include("Function")
+    thrown.getMessage should include("a grouped select lists the keys")
   }
 
   "a group" should "match query 7" in {

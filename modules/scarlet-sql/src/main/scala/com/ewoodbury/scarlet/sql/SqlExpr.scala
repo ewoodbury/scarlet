@@ -132,6 +132,7 @@ private object SqlExpr:
     else if SqlRepeat.mentioned(function) then Some(frame => SqlRepeat.bind(function, frame))
     else if SqlPad.mentioned(function) then Some(frame => SqlPad.bind(function, frame))
     else if SqlConcatWs.mentioned(function) then Some(frame => SqlConcatWs.bind(function, frame))
+    else if length(function) then Some(frame => lengthOf(function, frame))
     else None
 
   private[sql] def dateTrunc(function: Function): Boolean =
@@ -177,10 +178,12 @@ private object SqlExpr:
       case ColumnKind.Utf8 => placed.bind(ColumnExpr.Host(ordinal))
       case other => throw new IllegalArgumentException(s"replace of $other is not supported")
 
-  private def lengthOf(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+  private[sql] def length(function: Function): Boolean =
     val name = function.getName
-    if function.isDistinct || function.isUnique || name == null || !name.equalsIgnoreCase("length")
-    then SqlConvert.unsupported(function)
+    name != null && name.equalsIgnoreCase("length") && !function.isDistinct && !function.isUnique
+
+  private def lengthOf(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+    if !length(function) then SqlConvert.unsupported(function)
     val args = SqlConvert.arguments(function)
     if args.size != 1 then SqlConvert.unsupported(function)
     val (placed, ordinal) = side(args.head, frame)

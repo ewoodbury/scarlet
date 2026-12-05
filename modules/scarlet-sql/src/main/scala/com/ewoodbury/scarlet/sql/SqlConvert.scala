@@ -394,7 +394,8 @@ private object SqlConvert:
           case function: Function if SqlExpr.dateTrunc(function) =>
             SqlExpr.truncMinute(function, frame)
           case searched: CaseExpression => SqlCase.bind(searched, frame)
-          case function: Function if SqlExpr.exactHost(function) => SqlExpr.side(function, frame)
+          case function: Function if SqlExpr.scalar(function) =>
+            SqlExpr.side(function, frame)
           case _ =>
             if SqlDate.binds(bare) || constantKey(bare) then keyLeaf(bare, frame)
             else if !referencesColumn(bare) then unsupported(bare)
@@ -505,7 +506,19 @@ private object SqlConvert:
         case (leftFunction: Function, rightFunction: Function)
             if SqlExpr.dateTrunc(leftFunction) && SqlExpr.dateTrunc(rightFunction) =>
           sameTrunc(leftFunction, rightFunction)
+        case (leftFunction: Function, rightFunction: Function) =>
+          sameCall(leftFunction, rightFunction)
         case _ => false
+
+  private def sameCall(left: Function, right: Function): Boolean =
+    val leftName = left.getName
+    val rightName = right.getName
+    leftName != null && rightName != null && leftName.equalsIgnoreCase(rightName) &&
+    left.isDistinct == right.isDistinct && left.isUnique == right.isUnique &&
+    sameArgs(arguments(left), arguments(right))
+
+  private def sameArgs(left: List[Expression], right: List[Expression]): Boolean =
+    left.length == right.length && left.zip(right).forall(sameExpression)
 
   private def sameTrunc(left: Function, right: Function): Boolean =
     val leftArgs = arguments(left)
