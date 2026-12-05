@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.sql
 
 import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.columnar.BatchFold
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -17,6 +18,7 @@ private[sql] object SqlBind:
    * The rows a scalar aggregate should read. [[ScarletConf.optimize]] simplifies the plan first.
    */
   private[sql] def prepare(rows: DistCollection[WideRow]): DistCollection[WideRow] =
+    BatchFold.bind()
     if !ScarletConf.get.optimize then rows
     else
       val (rel, sources) = WideRel.of(rows.plan)
@@ -30,6 +32,7 @@ private[sql] object SqlBind:
       case SqlResult.Value(value, plan) => SqlResult.Value(value, rebuild(plan))
 
   private def rebuild(plan: Plan[WideRow]): Plan[WideRow] =
+    BatchFold.bind()
     val (bound, sources) = WideRel.of(plan)
     val rel = if ScarletConf.get.optimize then Optimize.simplify(bound) else bound
     Plan.RelOp(rel, sources)

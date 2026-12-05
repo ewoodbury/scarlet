@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.GroupByKey
+import com.ewoodbury.scarlet.columnar.{GroupByKey, WideBatch, WideExpr}
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -261,18 +261,20 @@ object Stage {
         case None => Partition(Vector.empty[WideRow])
     }
 
-  /** Appends one computed wide-row column. */
+  /**
+   * Appends one computed wide-row column.
+   *
+   * The rows are one batch. [[WideExpr]] appends the column, which is the same evaluator as the
+   * column stage.
+   */
   def wideCompute(expr: ColumnExpr, name: String): Stage[WideRow, WideRow] =
     SingleOpStage { partition =>
       packed(partition) match
         case Some((columns, fields)) =>
           val kind = ColumnExpr.checked(expr, fields, name)
-          WidePack.stepPartition(
-            Partition(columns),
-            fields,
-            fields :+ ColumnField(name, kind),
-            cols => cols.compute(expr, name),
-          )
+          val (_, batch) = WideExpr.append(WideBatch.encode(columns), fields, expr, name)
+          val decoded = WideBatch.decode(batch, fields :+ ColumnField(name, kind))
+          Partition(WidePack.relabel(decoded, fields :+ ColumnField(name, kind)))
         case None => Partition(Vector.empty[WideRow])
     }
 

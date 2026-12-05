@@ -113,19 +113,41 @@ private object SqlExpr:
    */
   private[sql] def scalar(function: Function): Boolean = binder(function).isDefined
 
+  /**
+   * Scalar functions in match order. The first binder that claims the name wins. Length is last so
+   * a more specific name is not classified as `length`.
+   */
+  private val functions: Vector[Function => Option[SqlConvert.Frame => (SqlConvert.Frame, Int)]] =
+    Vector(
+      function =>
+        if dateTrunc(function) then Some(frame => truncMinute(function, frame)) else None,
+      function =>
+        if exactHost(function) then Some(frame => replaceHost(function, frame)) else None,
+      function =>
+        if SqlSubstring.mentioned(function) then Some(frame => SqlSubstring.bind(function, frame))
+        else None,
+      function =>
+        if SqlCoalesce.mentioned(function) then Some(frame => SqlCoalesce.bind(function, frame))
+        else None,
+      function =>
+        if SqlString.mentioned(function) then Some(frame => SqlString.bind(function, frame))
+        else None,
+      function =>
+        if SqlTextCall.mentioned(function) then Some(frame => SqlTextCall.bind(function, frame))
+        else None,
+      function =>
+        if SqlPosition.mentioned(function) then Some(frame => SqlPosition.bind(function, frame))
+        else None,
+      function =>
+        if SqlConcatWs.mentioned(function) then Some(frame => SqlConcatWs.bind(function, frame))
+        else None,
+      function => if length(function) then Some(frame => lengthOf(function, frame)) else None,
+    )
+
   private def binder(
       function: Function,
   ): Option[SqlConvert.Frame => (SqlConvert.Frame, Int)] =
-    if dateTrunc(function) then Some(frame => truncMinute(function, frame))
-    else if exactHost(function) then Some(frame => replaceHost(function, frame))
-    else if SqlSubstring.mentioned(function) then Some(frame => SqlSubstring.bind(function, frame))
-    else if SqlCoalesce.mentioned(function) then Some(frame => SqlCoalesce.bind(function, frame))
-    else if SqlString.mentioned(function) then Some(frame => SqlString.bind(function, frame))
-    else if SqlTextCall.mentioned(function) then Some(frame => SqlTextCall.bind(function, frame))
-    else if SqlPosition.mentioned(function) then Some(frame => SqlPosition.bind(function, frame))
-    else if SqlConcatWs.mentioned(function) then Some(frame => SqlConcatWs.bind(function, frame))
-    else if length(function) then Some(frame => lengthOf(function, frame))
-    else None
+    functions.iterator.map(entry => entry(function)).collectFirst { case Some(bind) => bind }
 
   private[sql] def dateTrunc(function: Function): Boolean =
     val name = function.getName

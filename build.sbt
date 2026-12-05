@@ -142,7 +142,7 @@ lazy val `scarlet-sql` = (project in file("modules/scarlet-sql"))
     commonSettings,
     libraryDependencies += "com.github.jsqlparser" % "jsqlparser" % "5.3",
   )
-  .dependsOn(`scarlet-api`)
+  .dependsOn(`scarlet-api`, `scarlet-columnar`)
 
 // Test module aggregating all tests
 lazy val `scarlet-tests` = (project in file("modules/scarlet-tests"))
