@@ -4,7 +4,7 @@ import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Invokes the existing [[WideGroupSpill]] / [[WideOrderSpill]] helpers from the [[WideRun]] path.
+ * Invokes the existing [[WideGroupSpill]] / [[WideOrderSpill]] helpers from [[ColumnStage]].
  *
  * Those helpers are still built on numbered [[WideRow]]s. This adapter decodes a bucket, calls the
  * helper, and encodes the result back to a column batch. Spill off, or an estimate at or under the
@@ -18,7 +18,7 @@ import com.ewoodbury.scarlet.core.*
     "org.wartremover.warts.Var",
   ),
 )
-private[execution] object WideRunSpill:
+private[execution] object ColumnSpill:
 
   def group(
       batches: Seq[ColumnBatch],

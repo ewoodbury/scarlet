@@ -25,12 +25,6 @@ import com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler
  * the timer-noise path. The pinned checksums stay. A mismatch fails. This bench does not replace a
  * checksum.
  *
- * The default `runMain` uses `ScarletConf.columnStage` (on by default) and prints medians under
- * `BENCH path=columnStage`. That path enforces `bench-slice-budget.txt` when the file is present.
- * `runMain` with `--wide-run` or `--column-stage=false` sets the flag off, prints the same medians
- * under `BENCH path=wideRun`, and does not fail on time; checksum mismatches still fail.
- * `--column-stage` or `--column-stage=true` forces the stage path on.
- *
  * `runMain` executes in the sbt JVM. `Test / fork` is left false, so absolute times carry sbt and
  * JIT noise.
  */
@@ -54,16 +48,11 @@ object BenchSlice:
   private val offerRows: Int = 7
 
   def main(args: Array[String]): Unit =
-    if runBody(columnStage = columnStageFromArgs(args)) then sys.exit(1)
-
-  private def columnStageFromArgs(args: Array[String]): Boolean =
-    if args.contains("--wide-run") || args.contains("--column-stage=false") then false
-    else if args.contains("--column-stage") || args.contains("--column-stage=true") then true
-    else ScarletConf().columnStage
+    if runBody() then sys.exit(1)
 
   private final case class SliceCase(name: String, rows: Int, expected: Long, action: () => Long)
 
-  private def runBody(columnStage: Boolean): Boolean =
+  private def runBody(): Boolean =
     val savedConf = ScarletConf.get
     val savedRuntime = ScarletRuntime.get
     val scheduler = new LocalTaskScheduler(threads)
@@ -75,11 +64,10 @@ object BenchSlice:
           defaultShufflePartitions = ClickBenchSlice.partitions,
           columnarExecution = true,
           spillEnabled = false,
-          columnStage = columnStage,
         ),
       )
       ScarletRuntime.set(savedRuntime.copy(scheduler = scheduler))
-      val problems = run(enforceBudget = columnStage)
+      val problems = run()
       if problems.nonEmpty then
         System.err.println(s"bench slice failed: ${problems.mkString("; ")}")
         true
@@ -90,21 +78,14 @@ object BenchSlice:
         ScarletConf.set(savedConf)
         ScarletRuntime.set(savedRuntime)
 
-  private def run(enforceBudget: Boolean): List[String] =
+  private def run(): List[String] =
     loadBudget() match
       case Left(message) => List(message)
       case Right(budget) =>
         val items = cases()
-        val path = if ScarletConf.get.columnStage then "columnStage" else "wideRun"
-        val applied = if enforceBudget then budget else None
-        val mode =
-          if applied.isDefined then "enforced"
-          else if budget.isDefined then "record-only"
-          else "absent"
-        println(
-          s"BENCH path=$path budget=$mode cases=${items.size} warmup=$warmup rounds=$rounds",
-        )
-        timeAll(applied, items) ++ (if enforceBudget then unknownBudgets(budget, items) else Nil)
+        val mode = if budget.isDefined then "enforced" else "absent"
+        println(s"BENCH budget=$mode cases=${items.size} warmup=$warmup rounds=$rounds")
+        timeAll(budget, items) ++ unknownBudgets(budget, items)
 
   private def timeAll(
       budget: Option[Map[String, Double]],

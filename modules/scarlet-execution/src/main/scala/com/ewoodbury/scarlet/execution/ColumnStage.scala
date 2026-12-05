@@ -4,22 +4,20 @@ import com.ewoodbury.scarlet.columnar.{ColumnBatch, WideBatch, WideExpr, WideOrd
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Runs a scan, filter, project, compute, limit, group, join, sort, union, and distinct as stages
- * of column batches.
+ * Runs every wide physical tree: scan, filter, project, compute, limit, group, join, sort, union,
+ * distinct, intersect, except, and window, as stages of column batches. This is the only wide
+ * executor; a tree it does not accept is refused.
  *
  * Narrow steps between limits run on each partition's batch. A limit is the next stage:
- * [[WideOrder.limit]] gathers the already-local batches in memory to one partition, matching
- * [[WideRun]], without a [[com.ewoodbury.scarlet.runtime.api.ShuffleService]] write. The next
- * narrow step sees that partition. A group uses the same [[WideRun]] group kernels and
- * [[com.ewoodbury.scarlet.columnar.HashExchange]] bucket rule, in memory. A keyed group emits one
- * partition per shuffle bucket. A global group stays one partition. Neither group writes through
- * the shuffle. A hash join uses the same [[WideJoin]] kernels and bucket rule as [[WideRun]], in
- * memory, and emits one partition per shuffle bucket. A broadcast join probes the already-local
- * build and gathers to one partition. Neither join writes through the shuffle. A sort uses the
- * [[WideRun]] sort kernels on the staged batches and emits one partition, matching [[WideRun]],
- * without a range shuffle. Rows are decoded only at the action boundary. Order and partition
- * counts match [[WideRun]]. The default planner calls this only when
- * [[com.ewoodbury.scarlet.core.ScarletConf.columnStage]] is on (the default).
+ * [[WideOrder.limit]] gathers the already-local batches in memory to one partition, without a
+ * [[com.ewoodbury.scarlet.runtime.api.ShuffleService]] write. The next narrow step sees that
+ * partition. A group uses the [[com.ewoodbury.scarlet.columnar.HashExchange]] bucket rule, in
+ * memory. A keyed group emits one partition per shuffle bucket. A global group stays one
+ * partition. Neither group writes through the shuffle. A hash join uses the [[WideJoin]] kernels
+ * and the same bucket rule, in memory, and emits one partition per shuffle bucket. A broadcast
+ * join probes the already-local build and gathers to one partition. Neither join writes through
+ * the shuffle. A sort emits one partition without a range shuffle. Rows are decoded only at the
+ * action boundary.
  */
 private[execution] object ColumnStage:
 
@@ -28,37 +26,30 @@ private[execution] object ColumnStage:
     case Project(spec: Vector[(Int, String)])
     case Compute(expr: ColumnExpr, name: String)
 
-  /**
-   * The stage path when [[ScarletConf.columnStage]] is on and this tree is narrow, a group, a
-   * join, a sort, a union, or a distinct. Otherwise the [[WideRun]] test oracle, which remains the
-   * path when the flag is off.
-   */
-  def orWide(op: PhysicalOp, query: QueryContext): Seq[Partition[WideRow]] =
-    val staged = if query.conf.columnStage then run(op, query) else None
-    staged.getOrElse(WideRun.partitions(op, query))
+  /** Runs `op`, or refuses a tree with a node this stage does not accept. */
+  def partitions(op: PhysicalOp, query: QueryContext): Seq[Partition[WideRow]] =
+    run(op, query).getOrElse(refuse(op))
 
   def take(op: PhysicalOp, n: Int, query: QueryContext): Option[Seq[WideRow]] =
-    Some(orWide(op, query).iterator.flatMap(_.data.iterator).take(n).toSeq)
+    Some(partitions(op, query).iterator.flatMap(_.data.iterator).take(n).toSeq)
 
   def batches(op: PhysicalOp, query: QueryContext): Seq[ColumnBatch] =
-    stagedTables(op, query).map(_.map(_.batch)).getOrElse(WideRun.batches(op, query))
+    stagedTables(op, query).map(_.batch)
 
   def rowCount(op: PhysicalOp, query: QueryContext): Long =
-    stagedTables(op, query)
-      .map(_.foldLeft(0L)((total, slice) => total + slice.batch.length.toLong))
-      .getOrElse(WideRun.rowCount(op, query))
+    stagedTables(op, query).foldLeft(0L)((total, slice) => total + slice.batch.length.toLong)
 
   private def stagedTables(
       op: PhysicalOp,
       query: QueryContext,
-  ): Option[Seq[WideColumnExchange.ColumnSlice]] =
-    if query.conf.columnStage then
-      compiled(op).map { tree =>
-        scoped(query) {
-          eval(tree, query).iterator.flatMap(WideColumnExchange.slicesOf).toVector
-        }
-      }
-    else None
+  ): Seq[WideColumnExchange.ColumnSlice] =
+    val tree = compiled(op).getOrElse(refuse(op))
+    scoped(query) {
+      eval(tree, query).iterator.flatMap(WideColumnExchange.slicesOf).toVector
+    }
+
+  private def refuse(op: PhysicalOp): Nothing =
+    throw new IllegalStateException(s"column stage does not accept ${op.shape}")
 
   private enum Piece:
     case Narrow(steps: Vector[Step])
@@ -203,7 +194,7 @@ private[execution] object ColumnStage:
               query.memory.withReservation(liveBytes(parts)) {
                 Seq(limitSlices(parts, count, skip))
               }
-            // Group and sort already reserve their working set in WideRunSpill.
+            // Group and sort already reserve their working set in ColumnSpill.
             case Piece.Group(key, measure, key2, distinct, textMin, sum2) =>
               ColumnGroup.classic(parts, key, measure, key2, distinct, textMin, sum2, query)
             case Piece.GroupList(keys, measures) =>

@@ -80,7 +80,7 @@ class TestQueryContext extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     query.spill.fanIn shouldBe query.conf.spillFanIn
   }
 
-  "WideRun" should "spill a hash join from the query conf when the process global is off" in {
+  "ColumnStage" should "spill a hash join from the query conf when the process global is off" in {
     val dir = Files.createTempDirectory("scarlet-wide-spill")
     ScarletConf.set(
       original.copy(
@@ -105,11 +105,11 @@ class TestQueryContext extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     WideExchange.resetForTest()
     try
       val quiet = QueryContext.of(ScarletConf.get, ScarletRuntime.get)
-      val _ = WideRun.partitions(op, quiet)
+      val _ = ColumnStage.partitions(op, quiet)
       WideExchange.filesWrittenForTest shouldBe 0L
       WideExchange.resetForTest()
       val query = QueryContext.of(ScarletConf.get.copy(spillEnabled = true), ScarletRuntime.get)
-      val _ = WideRun.partitions(op, query)
+      val _ = ColumnStage.partitions(op, query)
       WideExchange.filesWrittenForTest should be > 0L
     finally
       WideExchange.resetForTest()

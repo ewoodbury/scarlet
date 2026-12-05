@@ -10,7 +10,7 @@ import com.ewoodbury.scarlet.core.*
  * Named erasure boundary: stages transport data as `Partition[_]`, and each typed wide-op handler
  * casts the transport partitions back to the record types its `WideOp` describes. Safe because the
  * stage graph is built from the same typed operations that the handlers dispatch on. Column-wide
- * Option B operators are no longer staged; those plans run on [[WideRun]].
+ * Option B operators are no longer staged; those plans run on [[ColumnStage]].
  */
 @SuppressWarnings(
   Array(

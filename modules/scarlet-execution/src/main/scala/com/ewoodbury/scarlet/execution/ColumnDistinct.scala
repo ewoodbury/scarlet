@@ -4,7 +4,7 @@ import com.ewoodbury.scarlet.columnar.WideUnique
 import com.ewoodbury.scarlet.core.*
 
 /**
- * First-seen distinct of already-encoded column batches, then one partition, matching [[WideRun]].
+ * First-seen distinct of already-encoded column batches, then one partition.
  *
  * Nulls in a column compare equal. A later duplicate is dropped. This does not spill.
  */

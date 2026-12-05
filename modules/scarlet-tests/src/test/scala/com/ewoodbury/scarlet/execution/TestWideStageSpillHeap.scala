@@ -11,7 +11,7 @@ import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, SpillStore}
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Bounded-heap proof for wide group and wide sort spill on the [[WideRun]] path. Gated to
+ * Bounded-heap proof for wide group and wide sort spill on the [[ColumnStage]] path. Gated to
  * `make test-spill` (`-Dscarlet.spill.heap=true` on a 128 MB forked JVM). Unique string payloads
  * are sized so a no-spill fold or gather would not fit; spill-on must pass. A companion spill-off
  * OOM check is not included: in the same forked JVM an OOM would abort the whole recipe

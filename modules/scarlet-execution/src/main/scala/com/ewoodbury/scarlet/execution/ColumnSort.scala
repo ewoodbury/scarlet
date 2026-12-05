@@ -4,13 +4,13 @@ import com.ewoodbury.scarlet.columnar.WideOrder
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Sorts already-encoded column batches with the existing [[WideOrder]] kernel and
- * [[WideRunSpill]], then emits one partition, matching [[WideRun]].
+ * Sorts already-encoded column batches with the existing [[WideOrder]] kernel and [[ColumnSpill]],
+ * then emits one partition.
  *
  * The user-visible partition count stays one; this does not change that parity pin. Because the
  * result is one partition, a range shuffle and a per-range sort would only copy the same rows
- * again. This path therefore sorts the input batches once, the same way [[WideRun]] does. A null
- * key still orders after every present value.
+ * again. This path therefore sorts the input batches once. A null key still orders after every
+ * present value.
  */
 private[execution] object ColumnSort:
 
@@ -22,7 +22,7 @@ private[execution] object ColumnSort:
     val fields = ColumnSlices.fields(parts, "wide sort child has no schema")
     val input = ColumnSlices.batchesOrEmpty(parts, fields)
     val tables = input.map(batch => (fields, batch))
-    val batch = WideRunSpill.sort(
+    val batch = ColumnSpill.sort(
       tables,
       fields,
       keys,

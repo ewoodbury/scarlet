@@ -5,11 +5,10 @@ import com.ewoodbury.scarlet.core.*
 
 /**
  * Folds staged column batches with the existing [[WideGroup]] / [[WideGroupList]] kernels and
- * [[WideRunSpill]], matching [[WideRun]]. A keyed group splits in memory with the same
- * [[HashExchange]] bucket rule as [[WideRun]] and emits one partition per
- * [[ScarletConf.defaultShufflePartitions]] bucket. A global group stays one partition. Neither
- * path writes through the job-scoped shuffle: on a single node the batches are already local, and
- * a prior hash-exchange was extra work [[WideRun]] does not do.
+ * [[ColumnSpill]]. A keyed group splits in memory with the [[HashExchange]] bucket rule and emits
+ * one partition per [[ScarletConf.defaultShufflePartitions]] bucket. A global group stays one
+ * partition. Neither path writes through the job-scoped shuffle: on a single node the batches are
+ * already local, and a prior hash-exchange would be extra work.
  */
 private[execution] object ColumnGroup:
 
@@ -24,8 +23,8 @@ private[execution] object ColumnGroup:
       query: QueryContext,
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
     run(parts, Vector(key), query) { (batches, fields) =>
-      val measures = WideRunSpill.classicMeasures(fields, measure, distinct, textMin, sum2)
-      WideRunSpill.group(batches, fields, Vector(key) ++ key2.toVector, measures, query) {
+      val measures = ColumnSpill.classicMeasures(fields, measure, distinct, textMin, sum2)
+      ColumnSpill.group(batches, fields, Vector(key) ++ key2.toVector, measures, query) {
         WideGroup.aggregate(batches, fields, key, measure, key2, distinct, textMin, sum2)
       }
     }
@@ -37,7 +36,7 @@ private[execution] object ColumnGroup:
       query: QueryContext,
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
     run(parts, keys, query) { (batches, fields) =>
-      WideRunSpill.group(batches, fields, keys, measures, query) {
+      ColumnSpill.group(batches, fields, keys, measures, query) {
         WideGroupList.aggregate(batches, fields, keys, measures)
       }
     }

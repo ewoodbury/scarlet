@@ -40,13 +40,6 @@ final case class ScarletConf(
     /** When true, `Int` and `(Int, Int)` plans run on the columnar kernels. */
     columnarExecution: Boolean = true,
     /**
-     * When true, a wide scan, filter, project, compute, limit, sort, join, and group run as a
-     * column stage through `ColumnStage`. On by default. Set this to false to keep those nodes on
-     * `WideRun`, which remains the fallback when the stage path declines a tree, and the parity
-     * oracle.
-     */
-    columnStage: Boolean = true,
-    /**
      * When true, SQL rebuilds its wide plan from [[Rel]] before execution. On by default. The
      * rebuilt plan reads back as the same [[Rel]].
      */
