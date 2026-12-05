@@ -10,11 +10,13 @@ import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Order, then project, then limit. Sort still sees columns the select list drops. SELECT DISTINCT
- * projects first, keeps the first copy of each projected row, then orders those columns, then
- * limits. DISTINCT ON names the node. A second key may descend, and a tie keeps input order. Three
- * or more keys use the wide sort list, which lowers onto ColumnStage. A float or a decimal key
- * uses that list too. A scalar names the node that asked for a tail, including DISTINCT.
+ * Order, then project, then limit. Sort still sees columns the select list drops. An ORDER BY
+ * expression that is not a column, an alias, or a listed aggregate is computed on the input, then
+ * dropped by the later project. A bare integer literal is a 1-based select-list position. SELECT
+ * DISTINCT projects first, keeps the first copy of each projected row, then orders those columns,
+ * then limits. DISTINCT ON names the node. A second key may descend, and a tie keeps input order.
+ * Three or more keys use the wide sort list, which lowers onto ColumnStage. A float or a decimal
+ * key uses that list too. A scalar names the node that asked for a tail, including DISTINCT.
  */
 private[sql] object SqlFinish:
 
@@ -62,35 +64,45 @@ private[sql] object SqlFinish:
     val elements = plain.getOrderByElements
     if elements == null || elements.isEmpty then rows
     else
-      val keys = elements.asScala.toVector.map(element => sortKey(plain, element, rows, spec))
-      applySort(rows, keys)
+      val (ready, keys) =
+        elements.asScala.toVector.foldLeft((rows, Vector.empty[(Int, Boolean)])) {
+          case ((current, keys), element) =>
+            val (next, key) = sortKey(plain, element, current, spec)
+            (next, keys :+ key)
+        }
+      applySort(ready, keys)
 
   private def sortKey(
       plain: PlainSelect,
       element: OrderByElement,
       rows: DistCollection[WideRow],
       spec: Vector[(Int, String)],
-  ): (Int, Boolean) =
+  ): (DistCollection[WideRow], (Int, Boolean)) =
     if element.getNullOrdering != null || element.isMysqlWithRollup then
       SqlConvert.unsupported(element)
-    (sortOrdinal(plain, element, rows, spec), !element.isAsc)
+    val (next, ordinal) = sortOrdinal(plain, element, rows, spec)
+    val fields = fieldsOf(next, element)
+    fields.lift(ordinal).map(_.kind) match
+      case Some(kind) if sortable(kind) => (next, (ordinal, !element.isAsc))
+      case _ => SqlConvert.unsupported(element)
 
   private def sortOrdinal(
       plain: PlainSelect,
       element: OrderByElement,
       rows: DistCollection[WideRow],
       spec: Vector[(Int, String)],
-  ): Int =
+  ): (DistCollection[WideRow], Int) =
     val expr = element.getExpression
     if expr == null then SqlConvert.unsupported(element)
     val fields = fieldsOf(rows, element)
-    val ordinal = SqlConvert.unwrap(expr) match
+    SqlConvert.unwrap(expr) match
       case column: Column =>
-        aliasOrdinal(column, spec)
+        val ordinal = aliasOrdinal(column, spec)
           .orElse(columnOrdinal(column, fields))
           .getOrElse(SqlConvert.unsupported(element))
+        (rows, ordinal)
       case function: Function =>
-        aggregateName(function) match
+        val ordinal = aggregateName(function) match
           case Some(name) =>
             val found = fields.indexWhere(field => field.name.equalsIgnoreCase(name))
             if found < 0 then SqlConvert.unsupported(element) else found
@@ -98,10 +110,19 @@ private[sql] object SqlFinish:
             SqlConvert
               .selectOrdinal(function, SqlConvert.itemsOf(plain), spec)
               .getOrElse(SqlConvert.unsupported(element))
-      case _ => SqlConvert.unsupported(element)
-    fields.lift(ordinal).map(_.kind) match
-      case Some(kind) if sortable(kind) => ordinal
-      case _ => SqlConvert.unsupported(element)
+        (rows, ordinal)
+      case value: LongValue =>
+        val position = value.getValue
+        if position >= 1L && position <= spec.size then (rows, spec(position.toInt - 1)._1)
+        else SqlConvert.unsupported(element)
+      case _ =>
+        val (bound, ordinal) = SqlExpr.side(expr, frameOf(rows, element))
+        (bound.rows, ordinal)
+
+  private def frameOf(rows: DistCollection[WideRow], node: AnyRef): SqlConvert.Frame =
+    val fields = fieldsOf(rows, node)
+    val start = Iterator.from(0).find(i => !fields.exists(_.name == s"e$i")).get
+    SqlConvert.Frame(rows, start, Set.empty, Map.empty)
 
   private def sortable(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Utf8 |

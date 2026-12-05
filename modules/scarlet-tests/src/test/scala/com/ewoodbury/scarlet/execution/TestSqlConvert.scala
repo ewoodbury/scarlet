@@ -739,8 +739,12 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     columnar.headOption.map(_.cells) shouldBe Some(Vector(Cell.Utf8("p0")))
   }
 
-  "an ordered expression" should "name the node" in {
-    named("select id from tiny order by id + 1", "OrderByElement")
+  "an ordered expression" should "keep the input order of the expression" in {
+    val sql = "select id from tiny order by 5 - id"
+    val (cells, _) = listed(sql, columnar = true, Map("tiny" -> tiny()))
+    val (rows, _) = listed(sql, columnar = false, Map("tiny" -> tiny()))
+    cells shouldBe rows
+    cells.map(_.cells) shouldBe List(4, 3, 2, 1).map(id => Vector(Cell.Int32(id)))
   }
 
   "two sort keys" should "keep both columns ascending" in {
