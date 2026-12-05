@@ -200,20 +200,25 @@ class TestSqlLikeOr extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     )
 
   private def columnFilter(plan: Plan[WideRow], op: CompareOp, pattern: String): Unit =
-    plan match
-      case Plan.WideFilterOp(source, 0, ColumnCompare(found, ColumnLiteral.Utf8(text))) =>
+    bound(plan) match
+      case Rel.Filter(input, 0, ColumnCompare(found, ColumnLiteral.Utf8(text))) =>
         Check.same(found, op) shouldBe true
         Check.same(text, pattern) shouldBe true
-        computes(source) shouldBe List.empty[ColumnExpr]
-      case _ => fail("expected a column filter")
+        computes(input) shouldBe List.empty[ColumnExpr]
+      case other => fail(s"expected a column filter, found $other")
 
-  private def booleanExprs(plan: Plan[WideRow]): List[ColumnExpr] = plan match
-    case Plan.WideFilterOp(source, _, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true))) =>
-      computes(source)
-    case _ => fail("expected a boolean filter")
+  private def booleanExprs(plan: Plan[WideRow]): List[ColumnExpr] = bound(plan) match
+    case Rel.Filter(input, _, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true))) =>
+      computes(input)
+    case other => fail(s"expected a boolean filter, found $other")
 
-  private def computes(plan: Plan[WideRow]): List[ColumnExpr] = plan match
-    case Plan.WideComputeOp(source, expr, _) => expr :: computes(source)
+  private def bound(plan: Plan[WideRow]): Rel = plan match
+    case Plan.RelOp(rel, _) => rel
+    case other =>
+      RelOf.fromWide(other).getOrElse(fail(s"expected Rel, found $other"))
+
+  private def computes(rel: Rel): List[ColumnExpr] = rel match
+    case Rel.Compute(input, expr, _) => expr :: computes(input)
     case _ => Nil
 
   private def ops(exprs: List[ColumnExpr]): List[CompareOp] =

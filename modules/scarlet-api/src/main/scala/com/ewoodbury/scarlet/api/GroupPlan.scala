@@ -11,11 +11,11 @@ import com.ewoodbury.scarlet.core.*
 private[api] object GroupPlan:
 
   def one(plan: Plan[WideRow], key: Int, measure: Int): Plan[WideRow] =
-    Plan.WideGroupOp(plan, Vector(key), bundle(measure))
+    grouped(plan, Vector(key), bundle(measure))
 
   def two(plan: Plan[WideRow], key: Int, key2: Int, measure: Int): Plan[WideRow] =
     require(key != key2, "group keys must be different columns")
-    Plan.WideGroupOp(plan, Vector(key, key2), bundle(measure))
+    grouped(plan, Vector(key, key2), bundle(measure))
 
   def distinct(
       plan: Plan[WideRow],
@@ -29,7 +29,7 @@ private[api] object GroupPlan:
     }
     acceptDistinct(plan, key, measure, key2, column)
     val keys = key2.fold(Vector(key))(second => Vector(key, second))
-    Plan.WideGroupOp(plan, keys, bundle(measure) :+ Measure.Distinct(column))
+    grouped(plan, keys, bundle(measure) :+ Measure.Distinct(column))
 
   def stringMin(
       plan: Plan[WideRow],
@@ -41,7 +41,7 @@ private[api] object GroupPlan:
     distinct.foreach(column => acceptDistinct(plan, key, measure, None, column))
     acceptStringMin(plan, key, measure, textMin, distinct)
     val measures = Vector(Measure.Min(measure), Measure.Max(measure), Measure.Min(textMin))
-    Plan.WideGroupOp(
+    grouped(
       plan,
       Vector(key),
       distinct.fold(measures)(column => measures :+ Measure.Distinct(column)),
@@ -50,7 +50,7 @@ private[api] object GroupPlan:
   def sum(plan: Plan[WideRow], key: Int, measure: Int, sum2: Int, distinct: Int): Plan[WideRow] =
     require(sum2 != measure, "a second sum needs another column")
     acceptDistinct(plan, key, measure, None, distinct)
-    Plan.WideGroupOp(
+    grouped(
       plan,
       Vector(key),
       Vector(
@@ -69,7 +69,14 @@ private[api] object GroupPlan:
       if GroupShape.output(fields, keys, measures).isEmpty then
         throw new IllegalArgumentException(s"columns $keys of ${fields.map(_.kind)} do not group")
     }
-    Plan.WideGroupOp(plan, keys, measures)
+    grouped(plan, keys, measures)
+
+  private def grouped(
+      plan: Plan[WideRow],
+      keys: Vector[Int],
+      measures: Vector[Measure],
+  ): Plan[WideRow] =
+    WideRel.map(plan)(rel => Rel.Aggregate(rel, keys, measures))
 
   private def bundle(measure: Int): Vector[Measure] =
     Vector(Measure.Sum(measure), Measure.Min(measure), Measure.Max(measure))

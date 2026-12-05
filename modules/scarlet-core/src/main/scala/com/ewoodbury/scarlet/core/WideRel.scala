@@ -1,0 +1,29 @@
+package com.ewoodbury.scarlet.core
+
+/**
+ * The relational tree stored on a wide collection, plus the scans that feed it.
+ *
+ * A source with a schema is a scan of its partitions. A source with no schema, and a typed row
+ * child, is a scan whose schema is discovered when the job runs. A [[Plan.RelOp]] is already that
+ * tree. An older wide node is read once. Nothing is executed.
+ */
+private[scarlet] object WideRel:
+
+  def of(plan: Plan[WideRow]): (Rel, Vector[Plan[WideRow]]) = plan match
+    case Plan.RelOp(rel, sources) => (rel, sources)
+    case source: Plan.Source[WideRow] =>
+      val schema = WideFields.known(source).map(Schema.apply).getOrElse(Schema.empty)
+      (Rel.Scan(schema), Vector(source))
+    case other =>
+      RelOf.fromWide(other) match
+        case Some(rel) => (rel, PlanOf.sources(other))
+        case None => (Rel.Scan(Schema.empty), Vector(other))
+
+  def map(plan: Plan[WideRow])(wrap: Rel => Rel): Plan[WideRow] =
+    val (rel, sources) = of(plan)
+    Plan.RelOp(wrap(rel), sources)
+
+  def join(left: Plan[WideRow], right: Plan[WideRow])(wrap: (Rel, Rel) => Rel): Plan[WideRow] =
+    val (leftRel, leftSources) = of(left)
+    val (rightRel, rightSources) = of(right)
+    Plan.RelOp(wrap(leftRel, rightRel), leftSources ++ rightSources)

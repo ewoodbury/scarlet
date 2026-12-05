@@ -47,7 +47,7 @@ class TestWideGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       WideInput.ints("q", Array(10, 99, 1, 4, 5, 7)),
     ).groupColumns(0, 1)
     planned.plan match
-      case _: Plan.WideGroupOp => succeed
+      case Plan.RelOp(_: Rel.Aggregate, _) => succeed
       case other => fail(s"plan was $other")
     ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideGroup(Scan)")
     planned.count() shouldBe 3L

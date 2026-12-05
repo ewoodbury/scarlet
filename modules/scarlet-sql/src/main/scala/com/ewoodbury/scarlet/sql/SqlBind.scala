@@ -4,13 +4,12 @@ import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Reads a converted statement as [[Rel]] and rebuilds the wide plan from that [[Rel]].
+ * Keeps the relational plan SQL already built and simplifies it when [[ScarletConf.optimize]] is
+ * on.
  *
- * The rebuilt plan reads back as the same [[Rel]]. [[ScarletConf.optimize]] simplifies that
- * [[Rel]] first. Execution is still [[ColumnLower]] and
- * [[com.ewoodbury.scarlet.execution.ColumnStage]].
- *
- * A scalar is computed on [[prepare]] so the long and the plan see the same simplified tree.
+ * The attached plan is that [[Rel]] plus its scans. Execution lowers it straight into
+ * [[com.ewoodbury.scarlet.execution.ColumnStage]]. A scalar is computed on [[prepare]] so the long
+ * and the attached plan see the same tree.
  */
 private[sql] object SqlBind:
 
@@ -20,12 +19,10 @@ private[sql] object SqlBind:
   private[sql] def prepare(rows: DistCollection[WideRow]): DistCollection[WideRow] =
     if !ScarletConf.get.optimize then rows
     else
-      RelOf.fromWide(rows.plan) match
-        case None => rows
-        case Some(rel) =>
-          val simplified = Optimize.simplify(rel)
-          if simplified == rel then rows
-          else DistCollection(PlanOf.fromRel(simplified, PlanOf.sources(rows.plan)))
+      val (rel, sources) = WideRel.of(rows.plan)
+      val simplified = Optimize.simplify(rel)
+      if simplified == rel then rows
+      else DistCollection(Plan.RelOp(simplified, sources))
 
   def apply(result: SqlResult): SqlResult =
     result match
@@ -33,17 +30,6 @@ private[sql] object SqlBind:
       case SqlResult.Value(value, plan) => SqlResult.Value(value, rebuild(plan))
 
   private def rebuild(plan: Plan[WideRow]): Plan[WideRow] =
-    val bound = RelOf
-      .fromWide(plan)
-      .getOrElse(
-        throw new IllegalArgumentException("sql did not bind to Rel"),
-      )
+    val (bound, sources) = WideRel.of(plan)
     val rel = if ScarletConf.get.optimize then Optimize.simplify(bound) else bound
-    val rebuilt = PlanOf.fromRel(rel, PlanOf.sources(plan))
-    val again = RelOf
-      .fromWide(rebuilt)
-      .getOrElse(
-        throw new IllegalArgumentException("rebuilt plan did not read as Rel"),
-      )
-    if again != rel then throw new IllegalArgumentException("rel round trip disagreed")
-    rebuilt
+    Plan.RelOp(rel, sources)

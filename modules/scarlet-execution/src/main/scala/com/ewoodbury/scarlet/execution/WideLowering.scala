@@ -245,7 +245,7 @@ private[execution] object WideLowering:
       case _ =>
         None
 
-  private def keysMatch(
+  private[execution] def keysMatch(
       left: Vector[ColumnField],
       right: Vector[ColumnField],
       leftKey: Int,

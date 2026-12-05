@@ -61,7 +61,9 @@ final case class DistCollection[A](plan: Plan[A]):
   def filterColumn(ordinal: Int, compare: ColumnCompare)(using
       ev: A =:= WideRow,
   ): DistCollection[WideRow] =
-    DistCollection(Plan.WideFilterOp(widePlan, ordinal, compare))
+    DistCollection(
+      WideRel.map(widePlan)(rel => Rel.Filter(rel, ordinal, compare)),
+    )
 
   /**
    * Drops, reorders, or renames wide-row columns. This does not compute a new column. `spec` is
@@ -70,7 +72,9 @@ final case class DistCollection[A](plan: Plan[A]):
   def projectColumns(spec: Vector[(Int, String)])(using
       ev: A =:= WideRow,
   ): DistCollection[WideRow] =
-    DistCollection(Plan.WideProjectOp(widePlan, spec))
+    DistCollection(
+      WideRel.map(widePlan)(rel => Rel.Project(rel, spec)),
+    )
 
   /**
    * Appends one computed column. Arithmetic uses the wider input: double, then float, then long,
@@ -82,7 +86,9 @@ final case class DistCollection[A](plan: Plan[A]):
    */
   def compute(expr: ColumnExpr, name: String)(using ev: A =:= WideRow): DistCollection[WideRow] =
     WideFields.known(widePlan).foreach(fields => ColumnExpr.checked(expr, fields, name))
-    DistCollection(Plan.WideComputeOp(widePlan, expr, name))
+    DistCollection(
+      WideRel.map(widePlan)(rel => Rel.Compute(rel, expr, name)),
+    )
 
   /**
    * Inner join on one int or long column. The right side is the build. A known build count at or
@@ -226,7 +232,9 @@ final case class DistCollection[A](plan: Plan[A]):
     val keys = second match
       case Some(next) => Vector(SortKey(ordinal, descending), SortKey(next, false))
       case None => Vector(SortKey(ordinal, descending))
-    DistCollection(Plan.WideSortOp(widePlan, keys))
+    DistCollection(
+      WideRel.map(widePlan)(rel => Rel.Sort(rel, keys)),
+    )
 
   private def wideJoin(
       right: DistCollection[WideRow],
@@ -237,9 +245,9 @@ final case class DistCollection[A](plan: Plan[A]):
   )(using ev: A =:= WideRow): DistCollection[WideRow] =
     val left = JoinKey(leftOrdinal)
     val key = JoinKey(rightOrdinal)
-    val joined =
-      if outer then Plan.WideLeftJoinOp(widePlan, right.plan, left, key, broadcast)
-      else Plan.WideJoinOp(widePlan, right.plan, left, key, broadcast)
+    val joined = WideRel.join(widePlan, right.plan) { (leftRel, rightRel) =>
+      Rel.Join(leftRel, rightRel, left, key, broadcast, outer)
+    }
     DistCollection(joined)
 
   private def acceptSort(fields: Vector[ColumnField], ordinal: Int): Unit =
@@ -262,7 +270,9 @@ final case class DistCollection[A](plan: Plan[A]):
   def limitColumns(count: Int, skip: Int)(using ev: A =:= WideRow): DistCollection[WideRow] =
     require(count >= 0, "limit must not be negative")
     require(skip >= 0, "offset must not be negative")
-    DistCollection(Plan.WideLimitOp(widePlan, count, skip))
+    DistCollection(
+      WideRel.map(widePlan)(rel => Rel.Limit(rel, count, skip)),
+    )
 
   /**
    * Sums one long column. A null slot contributes nothing. The total wraps. A columnar plan adds
