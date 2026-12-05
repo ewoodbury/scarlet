@@ -948,8 +948,9 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     phraseDistinct(rows, "p0") shouldBe ((2048L, 2L))
   }
 
-  "distinct of an expression" should "name the node" in {
-    named("select count(distinct id + 1) from tiny", "Addition")
+  "distinct of an expression" should "count the unique results" in {
+    val (result, _) = value("select count(distinct id + 1) from tiny", Map("tiny" -> tiny()))
+    result shouldBe 4L
   }
 
   "sum distinct" should "name the node" in {

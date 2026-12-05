@@ -201,14 +201,14 @@ private object SqlConvert:
         SqlResult.Value(frame.rows.count(), frame.rows.plan)
       case Aggregate.Present(expr) => countPresent(expr, frame)
       case Aggregate.Distinct(expr) =>
-        plainColumn(expr, frame) match
-          case Some(ordinal) =>
-            kindAt(frame, ordinal) match
-              case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 =>
-                SqlResult.Value(frame.rows.countDistinctColumn(ordinal), frame.rows.plan)
-              case other =>
-                throw new IllegalArgumentException(s"distinct of $other is not supported")
-          case None => unsupported(unwrap(expr))
+        val (placed, ordinal) = plainColumn(expr, frame) match
+          case Some(found) => (frame, found)
+          case None => SqlExpr.side(expr, frame)
+        kindAt(placed, ordinal) match
+          case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 =>
+            SqlResult.Value(placed.rows.countDistinctColumn(ordinal), placed.rows.plan)
+          case other =>
+            throw new IllegalArgumentException(s"distinct of $other is not supported")
       case Aggregate.Of(name, expr) =>
         val (placed, ordinal) = SqlExpr.side(expr, frame)
         val kindOf = kindAt(placed, ordinal)
