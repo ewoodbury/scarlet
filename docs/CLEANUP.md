@@ -87,10 +87,6 @@ Kept, with the reason. Do not genericise a hot loop to make this list shorter.
   `ColumnHash.doubled` throws `IllegalStateException` with a join-output message. Bench
   error path.
 
-- **`DistCollectionStudy` keeps its own probe.** `sample` returns elapsed nanos, a full
-  table returns `-1` instead of throwing, and the watch parks 200 µs.
-  `DistCollectionStudy.scala:236`. Finding: not the `account` probe.
-
 - **`IntTopN` heap is a top-N sift, not a run heap.** `IntTopN.scala:232`. Different.
 
 ## Files over 900 lines
@@ -124,7 +120,6 @@ JoinBuildBench) split in `c13`.
 | 952 | `StageBuilder.scala` | Structural | One walk of `Plan` |
 | 947 | `SortMergeRuns.scala` | Structural | Cursor and output buffer share the run |
 | 933 | `Float64Pipeline.scala` | Accretion of names | Wrappers around `sumFloat` |
-| 918 | `MaterialisationStudy.scala` | Accretion | `runMain` harness |
 | 914 | `Int64Pipeline.scala` | Structural | Leave until a sixth arity |
 | 907 | `TestColumnarSelection.scala` | Accretion | Selection cases |
 

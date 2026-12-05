@@ -11,7 +11,7 @@ import com.ewoodbury.scarlet.columnar.{ColumnBatches, ColumnMetrics, CountingSin
 import com.ewoodbury.scarlet.core.{Partition, ScarletConf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
-import MaterialisationStudySupport.{batchSize, elementRows, expectPlus, generate, sourcePartitions}
+import ColumnFixture.{batchSize, elementRows, expectPlus, generate, sourcePartitions}
 
 class TestTrailingProject extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 

@@ -11,7 +11,7 @@ import com.ewoodbury.scarlet.core.ScarletConf
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
-import MaterialisationStudySupport.{batchSize, elementRows, sourcePartitions}
+import ColumnFixture.{batchSize, elementRows, sourcePartitions}
 
 /**
  * Long columnar plans against the row path. Five steps lower to `Project(Pipeline4(Scan))` for
@@ -159,7 +159,7 @@ class TestLongColumnar extends AnyFlatSpec with Matchers with BeforeAndAfterEach
   }
 
   "long sum and count" should "fold four and five maps without an output column" in {
-    val generated = MaterialisationStudySupport.generate(elementRows)
+    val generated = ColumnFixture.generate(elementRows)
     val values = generated.map(value => value.toLong)
     val source = DistCollection.ofLongs(values, sourcePartitions)
     val four = plus(source, 4)
