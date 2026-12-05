@@ -11,8 +11,8 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 /**
  * A group key may be one searched case or the ClickBench host replace.
  *
- * The result may be text. A null case result is a null key, so that row is dropped. `length` as a
- * group key still names `Function`.
+ * The result may be text. A null case result is a null key, so that row is dropped. `length` is a
+ * group key when that key is selected.
  */
 class TestSqlGroupExpr extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -97,14 +97,13 @@ class TestSqlGroupExpr extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     )
   }
 
-  "length" should "still be refused as a group key" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(
-        "select SearchPhrase, count(*) from hits group by length(SearchPhrase)",
-        Map("hits" -> phrases()),
-      )
-    }
-    thrown.getMessage should include("Function")
+  "length" should "group when the key is selected" in {
+    val sql =
+      "select length(SearchPhrase) as n, count(*) as c from hits group by n order by n"
+    same(sql, Map("hits" -> phrases())) shouldBe List(
+      Vector(Cell.Int32(1), Cell.Int64(2L)),
+      Vector(Cell.Int32(3), Cell.Int64(1L)),
+    )
   }
 
   /** Both paths. The statement's order is the assertion. */
@@ -182,6 +181,6 @@ class TestSqlGroupExpr extends AnyFlatSpec with Matchers with BeforeAndAfterEach
 
   private def phrases(): DistCollection[WideRow] =
     DistCollection.ofColumns(
-      Vector(WideInput.strings("SearchPhrase", Array("a", "b"))),
+      Vector(WideInput.strings("SearchPhrase", Array("a", "b", "cat"))),
       1,
     )
