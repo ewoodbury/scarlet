@@ -151,9 +151,8 @@ private[sql] object SqlGroup:
       val (next, ordinal) = place(expr, frame)
       (next, Some(ordinal))
     case SqlConvert.Aggregate.Distinct(expr) =>
-      SqlConvert.plainColumn(expr, frame) match
-        case Some(ordinal) => (frame, Some(ordinal))
-        case None => SqlConvert.unsupported(SqlConvert.unwrap(expr))
+      val (next, ordinal) = place(expr, frame)
+      (next, Some(ordinal))
 
   /** A column stays put. Arithmetic, length, and the host replace append a compute. */
   private def place(expr: Expression, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
