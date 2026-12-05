@@ -1004,14 +1004,12 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       case SqlResult.Value(_, _) => fail("expected rows")
   }
 
-  "between" should "name the node" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(
-        "select count(*) from hits where 1 between AdvEngineID and 3",
-        Map("hits" -> ClickBenchSlice.scan()),
-      )
-    }
-    thrown.getMessage should include("Between")
+  "between a literal and a column" should "keep the rows the bounds include" in {
+    val sql = "select id from tiny where 2 between id and 3 order by id"
+    val (cells, _) = listed(sql, columnar = true, Map("tiny" -> tiny()))
+    val (rows, _) = listed(sql, columnar = false, Map("tiny" -> tiny()))
+    cells shouldBe rows
+    cells.map(_.cells) shouldBe List(Vector(Cell.Int32(1)), Vector(Cell.Int32(2)))
   }
 
   private def value(sql: String, tables: Map[String, DistCollection[WideRow]]): (Long, String) =
