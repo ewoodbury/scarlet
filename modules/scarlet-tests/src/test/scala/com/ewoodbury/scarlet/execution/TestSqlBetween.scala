@@ -163,8 +163,6 @@ class TestSqlBetween extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   "a refused between" should "name the node" in {
-    refused("select count(*) from tiny where 1 between id and 3")
-    refused("select count(*) from tiny where id between other and 3")
     refused("select count(*) from tiny where id between (select max(n) from other) and 3")
     refused("select count(*) from tiny where id between 1 and (select max(n) from other)")
     refused("select count(*) from tiny where id between 1 and date '1995-03-15'")
