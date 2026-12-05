@@ -119,6 +119,19 @@ class TestSqlOrderExpr extends AnyFlatSpec with BeforeAndAfterEach with SqlQuery
     same(sql, ints(1, 2)) should include("WideSort")
   }
 
+  "an ordered expression over a distinct" should "sort the unique values and drop the key" in {
+    val sql = "select distinct id from dups order by 10 - id"
+    val shape = same(sql, ints(3, 2, 1))
+    shape should include("WideSort")
+    shape should include("WideCompute")
+    shape should include("WideDistinct")
+  }
+
+  it should "treat a bare integer as a select-list position" in {
+    val sql = "select distinct id from dups order by 1"
+    same(sql, ints(1, 2, 3)) should include("WideDistinct")
+  }
+
   private def tables: Map[String, DistCollection[WideRow]] =
     Map(
       "t" -> DistCollection.ofColumns(

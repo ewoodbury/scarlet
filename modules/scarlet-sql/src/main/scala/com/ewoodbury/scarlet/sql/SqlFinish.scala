@@ -15,10 +15,10 @@ import com.ewoodbury.scarlet.core.*
  * BY expression that is not a column, an alias, or a listed aggregate is computed on the input,
  * then dropped by the later project. A bare integer literal is a 1-based select-list position.
  * SELECT DISTINCT projects first, keeps the first copy of each projected row, then orders those
- * columns, then limits. DISTINCT ON names the node. A second key may descend, and a tie keeps
- * input order. Three or more keys use the wide sort list, which lowers onto ColumnStage. A float
- * or a decimal key uses that list too. A scalar names the node that asked for a tail, including
- * DISTINCT.
+ * columns, then projects away any computed sort key, then limits. DISTINCT ON names the node. A
+ * second key may descend, and a tie keeps input order. Three or more keys use the wide sort list,
+ * which lowers onto ColumnStage. A float or a decimal key uses that list too. A scalar names the
+ * node that asked for a tail, including DISTINCT.
  */
 private[sql] object SqlFinish:
 
@@ -32,8 +32,9 @@ private[sql] object SqlFinish:
         if isSelectDistinct(plain) then
           val projected = project(rows, spec)
           val unique = projected.distinct()
-          val ordered = order(plain, unique, outputSpec(unique, plain.getDistinct))
-          SqlResult.Rows(limit(plain, ordered))
+          val kept = outputSpec(unique, plain.getDistinct)
+          val ordered = order(plain, unique, kept)
+          SqlResult.Rows(limit(plain, project(ordered, kept)))
         else
           val ordered = order(plain, rows, spec)
           SqlResult.Rows(limit(plain, project(ordered, spec)))
