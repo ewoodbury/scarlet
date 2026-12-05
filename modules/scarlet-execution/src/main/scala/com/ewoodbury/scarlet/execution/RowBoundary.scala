@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import java.util.concurrent.atomic.AtomicLong
 
-import com.ewoodbury.scarlet.core.{Partition, Plan}
+import com.ewoodbury.scarlet.core.{Partition, Plan, Rel}
 
 /**
  * A row parent that keeps a columnar child.
@@ -260,10 +260,7 @@ private[execution] object RowBoundary:
     plan match
       case Plan.Source(_, descriptor) => numeric(descriptor)
       case _: Plan.JoinOp[?, ?, ?] => false
-      case _: Plan.WideJoinOp | _: Plan.WideLeftJoinOp => false
-      case _: Plan.WideGroupOp => false
-      case _: Plan.WideSortOp => false
-      case _: Plan.WideLimitOp => false
+      case Plan.RelOp(rel, sources) => narrowRel(rel) && sources.forall(trusted)
       case _: Plan.LeftOuterJoinOp[?, ?, ?] => false
       case _: Plan.RightOuterJoinOp[?, ?, ?] => false
       case _: Plan.FullOuterJoinOp[?, ?, ?] => false
@@ -294,9 +291,6 @@ private[execution] object RowBoundary:
       case Plan.CountSumByStringKeyOp(source) => trusted(source)
       case Plan.CountSumByIntLongKeyOp(source) => trusted(source)
       case Plan.ExtremumByKeyOp(source, _) => trusted(source)
-      case Plan.WideFilterOp(source, _, _) => trusted(source)
-      case Plan.WideProjectOp(source, _) => trusted(source)
-      case Plan.WideComputeOp(source, _, _) => trusted(source)
       case Plan.ReduceByKeyOp(source, _) => trusted(source)
       case Plan.SortByOp(source, _, _) => trusted(source)
       case Plan.SortByIntKeyOp(source) => trusted(source)
@@ -307,7 +301,14 @@ private[execution] object RowBoundary:
       case Plan.SortByStringValueDescOp(source) => trusted(source)
       case Plan.SortByIntLongKeyOp(source) => trusted(source)
       case Plan.SortByIntLongValueDescOp(source) => trusted(source)
-      case _: Plan.RelOp => false
+
+  /** Filter, project, and compute keep the child's nulls. A join or group does not. */
+  private def narrowRel(rel: Rel): Boolean = rel match
+    case Rel.Scan(_) => true
+    case Rel.Filter(input, _, _) => narrowRel(input)
+    case Rel.Project(input, _) => narrowRel(input)
+    case Rel.Compute(input, _, _) => narrowRel(input)
+    case _ => false
 
   private def numeric(descriptor: Plan.SourceDescriptor): Boolean =
     descriptor match

@@ -41,7 +41,7 @@ class TestWideStageSpillHeap
       onlyOnSpillHeap()
       withConf(enabled = true, budget = 2L * 1024L * 1024L, shufflePartitions = 1) { dir =>
         val planned = groupSource(groupRows).groupColumns(0, 1)
-        checksum(planned, WideGroupRows.partitions(groupOp(planned)), ordered = false)
+        checksum(planned, WideGroupRows.partitions(planned.plan), ordered = false)
         ColumnMetrics.spillFileCount should be > 0L
         ColumnMetrics.spillByteCount should be > 0L
         info(
@@ -56,7 +56,7 @@ class TestWideStageSpillHeap
     onlyOnSpillHeap()
     withConf(enabled = true, budget = 256L * 1024L, shufflePartitions = 4) { dir =>
       val planned = sortSource(sortRows).sortColumn(0, descending = false)
-      checksum(planned, WideOrderRows.sort(sortOp(planned)), ordered = true)
+      checksum(planned, WideOrderRows.sort(planned.plan), ordered = true)
       ColumnMetrics.spillFileCount should be > 0L
       ColumnMetrics.spillByteCount should be > 0L
       info(

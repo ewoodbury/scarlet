@@ -99,22 +99,6 @@ private[execution] trait ColumnarPlannerNodes:
       AggregateBinding.countSum(source, lowerChild)
     case Plan.ExtremumByKeyOp(source, minimum) =>
       AggregateBinding.extremum(source, minimum, lowerChild)
-    case Plan.WideFilterOp(source, ordinal, compare) =>
-      WideLowering.filter(source, ordinal, compare, lowerChild)
-    case Plan.WideProjectOp(source, spec) =>
-      WideLowering.project(source, spec, lowerChild)
-    case Plan.WideComputeOp(source, expr, name) =>
-      WideLowering.compute(source, expr, name, lowerChild)
-    case Plan.WideJoinOp(left, right, leftKey, rightKey, broadcast) =>
-      WideLowering.join(left, right, leftKey.ordinal, rightKey.ordinal, broadcast, lowerChild)
-    case Plan.WideLeftJoinOp(left, right, leftKey, rightKey, broadcast) =>
-      WideLowering.leftJoin(left, right, leftKey.ordinal, rightKey.ordinal, broadcast, lowerChild)
-    case Plan.WideGroupOp(source, keys, measures) =>
-      WideLowering.group(source, keys, measures, lowerChild)
-    case Plan.WideSortOp(source, keys) =>
-      WideLowering.sort(source, keys, lowerChild)
-    case Plan.WideLimitOp(source, count, skip) =>
-      WideLowering.limit(source, count, skip, lowerChild)
     case plan if JoinLowering.isJoin(plan) => JoinLowering.lower(plan, lowerChild)
     case Plan.SortByIntKeyOp(source) =>
       SortLowering.lowerInt(source, lowerPlan)

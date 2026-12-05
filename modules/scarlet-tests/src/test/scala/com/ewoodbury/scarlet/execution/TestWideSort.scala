@@ -244,7 +244,9 @@ class TestWideSort extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       1,
     )
     val planned = DistCollection(
-      Plan.WideSortOp(source.plan, SortKey.fromPairs(Vector((0, false), (1, true)))),
+      WideRel.map(source.plan)(rel =>
+        Rel.Sort(rel, SortKey.fromPairs(Vector((0, false), (1, true)))),
+      ),
     )
     ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideSort(Scan)")
     both(planned) shouldBe List(
@@ -263,7 +265,9 @@ class TestWideSort extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       1,
     )
     val ascending =
-      DistCollection(Plan.WideSortOp(source.plan, SortKey.fromPairs(Vector((0, false)))))
+      DistCollection(
+        WideRel.map(source.plan)(rel => Rel.Sort(rel, SortKey.fromPairs(Vector((0, false))))),
+      )
     ColumnarPlanner.lower(ascending.plan).map(_.shape) shouldBe Some("WideSort(Scan)")
     both(ascending) shouldBe List(
       Vector(Cell.Float64(-1.0)),
@@ -271,7 +275,9 @@ class TestWideSort extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       Vector(Cell.Null),
     )
     val descending =
-      DistCollection(Plan.WideSortOp(source.plan, SortKey.fromPairs(Vector((0, true)))))
+      DistCollection(
+        WideRel.map(source.plan)(rel => Rel.Sort(rel, SortKey.fromPairs(Vector((0, true))))),
+      )
     both(descending) shouldBe List(
       Vector(Cell.Float64(0.0)),
       Vector(Cell.Float64(-1.0)),
@@ -287,7 +293,9 @@ class TestWideSort extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       1,
     )
     val ascending =
-      DistCollection(Plan.WideSortOp(source.plan, SortKey.fromPairs(Vector((0, false)))))
+      DistCollection(
+        WideRel.map(source.plan)(rel => Rel.Sort(rel, SortKey.fromPairs(Vector((0, false))))),
+      )
     ColumnarPlanner.lower(ascending.plan).map(_.shape) shouldBe Some("WideSort(Scan)")
     both(ascending) shouldBe List(
       Vector(Cell.Decimal(4, 2, -100L)),
@@ -295,7 +303,9 @@ class TestWideSort extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       Vector(Cell.Null),
     )
     val descending =
-      DistCollection(Plan.WideSortOp(source.plan, SortKey.fromPairs(Vector((0, true)))))
+      DistCollection(
+        WideRel.map(source.plan)(rel => Rel.Sort(rel, SortKey.fromPairs(Vector((0, true))))),
+      )
     both(descending) shouldBe List(
       Vector(Cell.Decimal(4, 2, 0L)),
       Vector(Cell.Decimal(4, 2, -100L)),
@@ -312,7 +322,9 @@ class TestWideSort extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       1,
     )
     val planned = DistCollection(
-      Plan.WideSortOp(source.plan, SortKey.fromPairs(Vector((0, true), (1, false)))),
+      WideRel.map(source.plan)(rel =>
+        Rel.Sort(rel, SortKey.fromPairs(Vector((0, true), (1, false)))),
+      ),
     )
     ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideSort(Scan)")
     both(planned) shouldBe List(
@@ -332,7 +344,9 @@ class TestWideSort extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       1,
     )
     val planned = DistCollection(
-      Plan.WideSortOp(source.plan, SortKey.fromPairs(Vector((0, true), (1, false), (2, true)))),
+      WideRel.map(source.plan)(rel =>
+        Rel.Sort(rel, SortKey.fromPairs(Vector((0, true), (1, false), (2, true)))),
+      ),
     )
     ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideSort(Scan)")
     both(planned) shouldBe List(

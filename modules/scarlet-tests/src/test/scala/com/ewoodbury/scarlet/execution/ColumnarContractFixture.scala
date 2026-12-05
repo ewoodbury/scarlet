@@ -525,9 +525,6 @@ trait ColumnarContractFixture extends Matchers:
     // The typed key map shares the generic map label. The physical shape is MapKey.
     case Plan.MapIntKeyOp(_, _) => PlanNode.Map
     case Plan.FilterOp(_, _) => PlanNode.Filter
-    case Plan.WideFilterOp(_, _, _) => PlanNode.Filter
-    case Plan.WideProjectOp(_, _) => PlanNode.Map
-    case Plan.WideComputeOp(_, _, _) => PlanNode.Map
     case Plan.FlatMapOp(_, _) => PlanNode.FlatMap
     case Plan.DistinctOp(_) => PlanNode.Distinct
     case Plan.UnionOp(_, _) => PlanNode.Union
@@ -559,9 +556,6 @@ trait ColumnarContractFixture extends Matchers:
     case Plan.LeftOuterJoinOp(_, _, _) => PlanNode.Join
     case Plan.RightOuterJoinOp(_, _, _) => PlanNode.Join
     case Plan.FullOuterJoinOp(_, _, _) => PlanNode.Join
-    case Plan.WideJoinOp(_, _, _, _, _) | Plan.WideLeftJoinOp(_, _, _, _, _) => PlanNode.Join
-    case Plan.WideGroupOp(_, _, _) => PlanNode.ReduceByKey
-    case Plan.WideSortOp(_, _) | Plan.WideLimitOp(_, _, _) => PlanNode.SortBy
     case Plan.CoGroupOp(_, _) => PlanNode.CoGroup
     case Plan.RelOp(rel, _) => relLabel(rel)
 

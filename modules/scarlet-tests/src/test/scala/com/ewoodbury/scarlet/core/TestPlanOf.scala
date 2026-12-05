@@ -5,7 +5,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 
-/** A wide plan reads as Rel and rebuilds to that same Rel. */
+/** A wide plan is the Rel it stores. */
 class TestPlanOf extends AnyFlatSpec with Matchers:
 
   private val greater = ColumnCompare(CompareOp.Gt, ColumnLiteral.Int32(0))
@@ -30,9 +30,9 @@ class TestPlanOf extends AnyFlatSpec with Matchers:
   }
 
   private def roundTrip(plan: Plan[WideRow]): Unit =
-    val rel = RelOf.fromWide(plan).getOrElse(fail("did not read"))
-    val rebuilt = PlanOf.fromRel(rel, PlanOf.sources(plan))
-    RelOf.fromWide(rebuilt) shouldBe Some(rel)
+    plan match
+      case Plan.RelOp(rel, _) => RelOf.fromWide(plan) shouldBe Some(rel)
+      case other => fail(s"expected Rel, found $other")
 
   private def source: DistCollection[WideRow] =
     DistCollection.ofColumns(Vector(WideInput.ints("n", Array(1, 0, 2))), 1)

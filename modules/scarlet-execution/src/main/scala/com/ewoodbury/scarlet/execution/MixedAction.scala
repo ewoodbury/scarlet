@@ -38,55 +38,8 @@ private[execution] object MixedAction:
   ): Seq[Partition[A]] = plan match
     case source: Plan.Source[A] => source.partitions
     case Plan.MapPartitionsOp(inner, f) => tail(inner, f, query)
-    case join: Plan.WideJoinOp =>
-      freeze(
-        ColumnarPlanner
-          .tryRun(join, query)
-          .orElse(WideMissKernels.partitions(join, query))
-          .getOrElse(WideMissKernels.refuse(join)),
-      )
-    case join: Plan.WideLeftJoinOp =>
-      freeze(
-        ColumnarPlanner
-          .tryRun(join, query)
-          .orElse(WideMissKernels.partitions(join, query))
-          .getOrElse(WideMissKernels.refuse(join)),
-      )
-    case group: Plan.WideGroupOp =>
-      freeze(
-        ColumnarPlanner
-          .tryRun(group, query)
-          .orElse(WideMissKernels.partitions(group, query))
-          .getOrElse(WideMissKernels.refuse(group)),
-      )
-    case sort: Plan.WideSortOp =>
-      freeze(
-        ColumnarPlanner
-          .tryRun(sort, query)
-          .orElse(WideMissKernels.partitions(sort, query))
-          .getOrElse(WideMissKernels.refuse(sort)),
-      )
-    case limit: Plan.WideLimitOp =>
-      freeze(
-        ColumnarPlanner
-          .tryRun(limit, query)
-          .orElse(WideMissKernels.partitions(limit, query))
-          .getOrElse(WideMissKernels.refuse(limit)),
-      )
-    case filter: Plan.WideFilterOp => wideOrRefuse(filter, query)
-    case compute: Plan.WideComputeOp => wideOrRefuse(compute, query)
-    case project: Plan.WideProjectOp => wideOrRefuse(project, query)
     case other =>
       freeze(MixedJoin.partitions(other, query).getOrElse(runRow(other, query)))
-
-  /** Columnar when it lowers; otherwise encode once and finish on [[ColumnStage]]. */
-  private def wideOrRefuse[A](plan: Plan[A], query: QueryContext): Seq[Partition[A]] =
-    freeze(
-      ColumnarPlanner
-        .tryRun(plan, query)
-        .orElse(WideMissKernels.partitions(plan, query))
-        .getOrElse(WideMissKernels.refuse(plan)),
-    )
 
   /**
    * Child partitions under one `mapPartitions`. A nested tail is split again. A source is not

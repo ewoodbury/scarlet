@@ -249,7 +249,6 @@ private object SqlConvert:
         case other => throw new IllegalArgumentException(s"min of $other is not supported")
 
   private def joinPlan(plan: Plan[?]): Boolean = plan match
-    case _: Plan.WideJoinOp | _: Plan.WideLeftJoinOp => true
     case Plan.RelOp(rel, _) => relationalJoin(rel)
     case _ => false
 

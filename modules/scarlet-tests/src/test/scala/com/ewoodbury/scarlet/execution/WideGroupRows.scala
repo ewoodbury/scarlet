@@ -25,9 +25,14 @@ import com.ewoodbury.scarlet.core.*
 )
 private[execution] object WideGroupRows:
 
-  def partitions(group: Plan.WideGroupOp): Seq[Partition[WideRow]] =
-    val (fields, rows) = materialize(group.source)
-    foldRows(rows, fields, group.keys, group.measures)
+  def partitions(plan: Plan[WideRow]): Seq[Partition[WideRow]] = plan match
+    case Plan.RelOp(Rel.Aggregate(input, keys, measures), sources) =>
+      val (fields, rows) = materialize(Plan.RelOp(input, sources))
+      foldRows(rows, fields, keys, measures)
+    case other =>
+      throw new IllegalArgumentException(
+        s"expected a wide group, found ${other.getClass.getSimpleName}",
+      )
 
   /** Fold already-produced rows. Used as the test oracle. */
   private[execution] def foldRows(
