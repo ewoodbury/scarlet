@@ -54,7 +54,7 @@ private[execution] object WideMissKernels:
         None
 
   /**
-   * Prefer a regular lower when the flag is on. Otherwise encode a row plan, or rebuild a wide
+   * Prefer a regular lower. Otherwise encode a row plan, or rebuild a wide
    * child through this same path so a Filter(Group(Map)) tree becomes one [[ColumnStage]] call.
    */
   private def encodeChild(plan: Plan[_], query: QueryContext): Option[PhysicalOp] =
