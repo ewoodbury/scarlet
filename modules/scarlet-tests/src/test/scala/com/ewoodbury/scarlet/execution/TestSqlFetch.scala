@@ -7,8 +7,9 @@ import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
 
 /**
- * FETCH FIRST / NEXT n ROW[S] ONLY is a limit. OFFSET combines with it. WITH TIES and a FETCH
- * together with LIMIT are refused. Rows match optimize off, the row path, and DuckDB.
+ * FETCH FIRST / NEXT n ROW[S] ONLY is a limit, including after a set operation. OFFSET combines
+ * with it. WITH TIES and a FETCH together with LIMIT are refused. Rows match optimize off, the row
+ * path, and DuckDB.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals"))
 class TestSqlFetch extends AnyFlatSpec with BeforeAndAfterEach with SqlQueryCheck:
@@ -67,6 +68,40 @@ class TestSqlFetch extends AnyFlatSpec with BeforeAndAfterEach with SqlQueryChec
 
   it should "name a fetch together with a limit" in {
     refused("select id from ids order by id limit 2 fetch first 3 rows only", "Fetch", tables)
+  }
+
+  "a fetch after a union all" should "keep the first ordered rows" in {
+    val sql =
+      "select id from ids where id <= 4 union all select id from ids where id >= 6 " +
+        "order by id fetch first 3 rows only"
+    same(
+      sql,
+      ints(1, 2, 3),
+    ) shouldBe "WideLimit(WideSort(Union(WideFilter0(Scan), WideFilter0(Scan))))"
+  }
+
+  it should "combine with an offset" in {
+    val sql =
+      "select id from ids where id <= 4 union all select id from ids where id >= 6 " +
+        "order by id offset 3 fetch first 3 rows only"
+    same(sql, ints(4, 6, 7)) shouldBe
+      "WideLimit(3,WideSort(Union(WideFilter0(Scan), WideFilter0(Scan))))"
+  }
+
+  it should "name with ties" in {
+    refused(
+      "select id from ids union all select id from ids order by id fetch first 3 rows with ties",
+      "Fetch",
+      tables,
+    )
+  }
+
+  it should "name a fetch together with a limit" in {
+    refused(
+      "select id from ids union all select id from ids order by id limit 2 fetch first 3 rows only",
+      "Fetch",
+      tables,
+    )
   }
 
   private def tables: Map[String, DistCollection[WideRow]] =

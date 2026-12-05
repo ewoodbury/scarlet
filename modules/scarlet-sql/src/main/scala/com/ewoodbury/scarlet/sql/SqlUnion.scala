@@ -16,8 +16,9 @@ import com.ewoodbury.scarlet.core.*
  * from the first arm. `UNION` distinct keeps the first copy of each tuple; nulls compare equal.
  * `INTERSECT` keeps first-seen left tuples that appear on the right. `EXCEPT` keeps first-seen
  * left tuples that do not. `INTERSECT ALL` and `EXCEPT ALL` keep or subtract copies by
- * multiplicity, in left order. A non-recursive `WITH` binds named selects first. A scalar arm is
- * refused.
+ * multiplicity, in left order. FETCH FIRST / NEXT n ROW[S] ONLY is a limit; WITH TIES and a FETCH
+ * together with LIMIT are refused. A non-recursive `WITH` binds named selects first. A scalar arm
+ * is refused.
  */
 private[sql] object SqlUnion:
 
@@ -146,12 +147,16 @@ private[sql] object SqlUnion:
       set: SetOperationList,
       rows: DistCollection[WideRow],
   ): DistCollection[WideRow] =
-    if set.getFetch != null then SqlConvert.unsupported(set.getFetch)
     val skip = skipOf(set)
     val node = set.getLimit
-    if node == null && skip == 0 then rows
+    val fetch = set.getFetch
+    if node != null && fetch != null then SqlConvert.unsupported(fetch)
+    if node == null && fetch == null && skip == 0 then rows
     else
-      val count = if node == null then Int.MaxValue else limitCount(node)
+      val count =
+        if fetch != null then SqlFinish.fetchCount(fetch)
+        else if node == null then Int.MaxValue
+        else limitCount(node)
       if skip == 0 then rows.limitColumns(count) else rows.limitColumns(count, skip)
 
   private def skipOf(set: SetOperationList): Int =
