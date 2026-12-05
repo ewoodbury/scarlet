@@ -177,11 +177,11 @@ private[sql] object SqlUnion:
     val node = set.getLimit
     val fetch = set.getFetch
     if node != null && fetch != null then SqlConvert.unsupported(fetch)
-    if node == null && fetch == null && skip == 0 then rows
+    if uncapped(node) && fetch == null && skip == 0 then rows
     else
       val count =
         if fetch != null then SqlFinish.fetchCount(fetch)
-        else if node == null then Int.MaxValue
+        else if uncapped(node) then Int.MaxValue
         else limitCount(node)
       if skip == 0 then rows.limitColumns(count) else rows.limitColumns(count, skip)
 
@@ -199,8 +199,10 @@ private[sql] object SqlUnion:
       case (None, Some(value)) => value
       case (None, None) => 0
 
+  private def uncapped(node: net.sf.jsqlparser.statement.select.Limit): Boolean =
+    node == null || node.isLimitAll || node.isLimitNull
+
   private def limitCount(node: net.sf.jsqlparser.statement.select.Limit): Int =
-    if node.isLimitAll || node.isLimitNull then SqlConvert.unsupported(node)
     val by = node.getByExpressions
     if by != null && by.size > 0 then SqlConvert.unsupported(node)
     countOf(node.getRowCount, node, "limit must not be negative")
