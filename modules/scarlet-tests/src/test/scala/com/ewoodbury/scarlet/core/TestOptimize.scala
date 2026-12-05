@@ -610,3 +610,13 @@ class TestOptimize extends AnyFlatSpec with Matchers:
       keys,
     )
   }
+
+  "adjacent distincts" should "keep one distinct" in {
+    val stacked = Rel.Distinct(Rel.Distinct(scan))
+    Optimize.simplify(stacked) shouldBe Rel.Distinct(scan)
+  }
+
+  it should "fuse after a filter moves under the inner distinct" in {
+    val stacked = Rel.Distinct(Rel.Filter(Rel.Distinct(scan), column = 0, greater))
+    Optimize.simplify(stacked) shouldBe Rel.Distinct(Rel.Filter(scan, column = 0, greater))
+  }
