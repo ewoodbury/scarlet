@@ -7,10 +7,11 @@ package com.ewoodbury.scarlet.core
  * join. A filter on an aggregate key moves under the group; a filter on a measure stays above. A
  * filter moves under a compute when the predicate is not the new column; a filter on the computed
  * column stays above. A limit moves under a project or a compute, including a skip; a limit stays
- * above a filter, a sort, or a join. A filter moves under a sort, and a filter of a union moves to
- * both arms; a filter of a distinct moves under it; a filter stays above a limit. A project over a
- * join keeps only the used columns and the join keys on each side. A compute whose inputs are
- * literals folds to a literal column. A filter that is always true is dropped.
+ * above a filter, a sort, or a join. Adjacent limits fuse into one skip and one count. A filter
+ * moves under a sort, and a filter of a union moves to both arms; a filter of a distinct moves
+ * under it; a filter stays above a limit. A project over a join keeps only the used columns and
+ * the join keys on each side. A compute whose inputs are literals folds to a literal column. A
+ * filter that is always true is dropped.
  *
  * There is no join reorder and no cost model. Unused group measures stay in place.
  */
@@ -100,6 +101,11 @@ object Optimize:
           simplify(Rel.Project(Rel.Limit(inner, count, skip), spec))
         case Rel.Compute(inner, expr, name) =>
           simplify(Rel.Compute(Rel.Limit(inner, count, skip), expr, name))
+        // Limit(Limit(x, c1, s1), c2, s2) keeps min(c2, max(0, c1 - s2)) rows after s1 + s2.
+        // A sort between the two limits is left in place, so a re-sort is not skipped.
+        case Rel.Limit(inner, innerCount, innerSkip)
+            if count >= 0 && skip >= 0 && innerCount >= 0 && innerSkip >= 0 =>
+          Rel.Limit(inner, fusedCount(innerCount, count, skip), fusedSkip(innerSkip, skip))
         case other => Rel.Limit(other, count, skip)
     case Rel.Join(left, right, leftKey, rightKey, broadcast, outer) =>
       Rel.Join(simplify(left), simplify(right), leftKey, rightKey, broadcast, outer)
@@ -230,6 +236,15 @@ object Optimize:
             Rel.Compute(input, expr, name)
           case _ => Rel.Compute(input, ColumnExpr.Lit(lit), name)
       case None => Rel.Compute(input, expr, name)
+
+  private def fusedSkip(innerSkip: Int, outerSkip: Int): Int =
+    val sum = innerSkip.toLong + outerSkip.toLong
+    if sum >= Int.MaxValue then Int.MaxValue else sum.toInt
+
+  private def fusedCount(innerCount: Int, outerCount: Int, outerSkip: Int): Int =
+    val remaining = innerCount.toLong - outerSkip.toLong
+    if remaining <= 0 then 0
+    else math.min(outerCount.toLong, remaining).toInt
 
   private def dropTrueFilter(input: Rel, column: Int, compare: ColumnCompare): Rel =
     val alwaysTrue =

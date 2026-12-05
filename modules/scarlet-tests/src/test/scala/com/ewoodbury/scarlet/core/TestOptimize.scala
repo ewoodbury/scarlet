@@ -479,3 +479,58 @@ class TestOptimize extends AnyFlatSpec with Matchers:
       Rel.Project(Rel.Sort(join, Vector(SortKey(2, descending = false))), Vector(0 -> "n"))
     Optimize.simplify(project) shouldBe project
   }
+
+  "a limit of a limit" should "keep the tighter count" in {
+    val inner = Rel.Limit(scan, count = 5, skip = 0)
+    Optimize.simplify(Rel.Limit(inner, count = 3, skip = 0)) shouldBe Rel.Limit(
+      scan,
+      count = 3,
+      skip = 0,
+    )
+  }
+
+  it should "add the offsets and shrink the inner window" in {
+    val inner = Rel.Limit(scan, count = 5, skip = 2)
+    Optimize.simplify(Rel.Limit(inner, count = 3, skip = 1)) shouldBe Rel.Limit(
+      scan,
+      count = 3,
+      skip = 3,
+    )
+  }
+
+  it should "keep the inner count when the outer asks for more rows" in {
+    val inner = Rel.Limit(scan, count = 5, skip = 2)
+    Optimize.simplify(Rel.Limit(inner, count = 10, skip = 0)) shouldBe Rel.Limit(
+      scan,
+      count = 5,
+      skip = 2,
+    )
+  }
+
+  it should "drop every row when the outer skip covers the inner window" in {
+    val inner = Rel.Limit(scan, count = 5, skip = 0)
+    Optimize.simplify(Rel.Limit(inner, count = 3, skip = 5)) shouldBe Rel.Limit(
+      scan,
+      count = 0,
+      skip = 5,
+    )
+  }
+
+  it should "fuse through a project" in {
+    val inner = Rel.Limit(scan, count = 5, skip = 0)
+    val project = Rel.Project(inner, Vector(0 -> "n"))
+    Optimize.simplify(Rel.Limit(project, count = 3, skip = 0)) shouldBe Rel.Project(
+      Rel.Limit(scan, count = 3, skip = 0),
+      Vector(0 -> "n"),
+    )
+  }
+
+  "a limit of a sorted limit" should "keep the outer limit above the sort" in {
+    val sorted =
+      Rel.Sort(Rel.Limit(scan, count = 5, skip = 0), Vector(SortKey(0, descending = false)))
+    Optimize.simplify(Rel.Limit(sorted, count = 3, skip = 0)) shouldBe Rel.Limit(
+      sorted,
+      count = 3,
+      skip = 0,
+    )
+  }
