@@ -71,12 +71,54 @@ class TestWideJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     ColumnarPlanner.lower(broadcast.plan).map(_.shape) shouldBe Some(
       "WideBroadcastJoin(Scan,Scan)",
     )
+    hashed.count() shouldBe expected.size.toLong
+    broadcast.count() shouldBe expected.size.toLong
     HashJoin.resetKernelCallsForTest()
     val hashRows = both(hashed)
     HashJoin.kernelCallsForTest should be > 0
     hashRows.map(_.fields).distinct shouldBe List(fields)
     cells(hashRows) shouldBe cellsOf(expected)
     cells(both(broadcast)) shouldBe cellsOf(expected)
+  }
+
+  it should "count a left divide that is zero only on an unmatched row" in {
+    val left = side(WideInput.ints("k", Array(1, 2)), WideInput.ints("d", Array(5, 0)))
+    val right = DistCollection.ofColumns(Vector(WideInput.ints("k", Array(1, 1))), 2)
+    val divided = left.hashJoinColumns(right, 0, 0).compute(ColumnExpr.Div(0, 1), "q")
+    val rows = divided.collect()
+    divided.count() shouldBe rows.size.toLong
+    rows.size shouldBe 2
+  }
+
+  it should "count a left divide by a non-zero literal" in {
+    val left = side(WideInput.ints("k", Array(1, 2, 4)), WideInput.ints("d", Array(3, 0, 6)))
+    val right = DistCollection.ofColumns(Vector(WideInput.ints("k", Array(1, 4))), 2)
+    val divided = left
+      .hashJoinColumns(right, 0, 0)
+      .compute(ColumnExpr.Lit(ColumnLiteral.Int32(3)), "three")
+      .compute(ColumnExpr.Div(0, 2), "q")
+    divided.count() shouldBe divided.collect().size.toLong
+  }
+
+  it should "count a min-value divide by negative one when that row misses" in {
+    val left = side(
+      WideInput.ints("k", Array(1, 2)),
+      WideInput.ints("d", Array(4, Int.MinValue)),
+    )
+    val right = DistCollection.ofColumns(Vector(WideInput.ints("k", Array(1))), 2)
+    val divided = left
+      .hashJoinColumns(right, 0, 0)
+      .compute(ColumnExpr.Lit(ColumnLiteral.Int32(-1)), "neg")
+      .compute(ColumnExpr.Div(1, 2), "q")
+    divided.count() shouldBe divided.collect().size.toLong
+  }
+
+  it should "refuse a divide by zero on a matched left row" in {
+    val left = side(WideInput.ints("k", Array(1)), WideInput.ints("d", Array(0)))
+    val right = DistCollection.ofColumns(Vector(WideInput.ints("k", Array(1))), 2)
+    val divided = left.hashJoinColumns(right, 0, 0).compute(ColumnExpr.Div(0, 1), "q")
+    an[IllegalArgumentException] should be thrownBy divided.collect()
+    an[IllegalArgumentException] should be thrownBy divided.count()
   }
 
   it should "join a long key the same way" in {
