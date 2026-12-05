@@ -68,6 +68,23 @@ class TestSqlOrderExpr extends AnyFlatSpec with BeforeAndAfterEach with SqlQuery
     refused("select v from t order by 2", "OrderByElement", tables)
   }
 
+  "an ordered expression over a union all" should "sort by the computed key and drop it" in {
+    val sql = "select id from t union all select id from t order by 40 - id, id"
+    val shape = same(sql, ints(3, 3, 2, 2, 1, 1))
+    shape should include("WideSort")
+    shape should include("WideCompute")
+    shape should include("Union")
+  }
+
+  it should "treat a bare integer as an output position" in {
+    val sql = "select v from t union all select v from t order by 1"
+    same(sql, ints(10, 10, 20, 20, 30, 30)) should include("WideSort")
+  }
+
+  it should "name an out-of-range position" in {
+    refused("select v from t union all select v from t order by 2", "OrderByElement", tables)
+  }
+
   private def tables: Map[String, DistCollection[WideRow]] =
     Map(
       "t" -> DistCollection.ofColumns(

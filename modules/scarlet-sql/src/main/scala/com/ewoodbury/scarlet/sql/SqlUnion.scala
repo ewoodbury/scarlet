@@ -2,6 +2,7 @@ package com.ewoodbury.scarlet.sql
 
 import scala.jdk.CollectionConverters.*
 
+import net.sf.jsqlparser.expression.LongValue
 import net.sf.jsqlparser.schema.Column
 import net.sf.jsqlparser.statement.select.{UnionOp as SqlUnionOp, *}
 
@@ -16,9 +17,10 @@ import com.ewoodbury.scarlet.core.*
  * from the first arm. `UNION` distinct keeps the first copy of each tuple; nulls compare equal.
  * `INTERSECT` keeps first-seen left tuples that appear on the right. `EXCEPT` keeps first-seen
  * left tuples that do not. `INTERSECT ALL` and `EXCEPT ALL` keep or subtract copies by
- * multiplicity, in left order. FETCH FIRST / NEXT n ROW[S] ONLY is a limit; WITH TIES and a FETCH
- * together with LIMIT are refused. A non-recursive `WITH` binds named selects first. A scalar arm
- * is refused.
+ * multiplicity, in left order. An ORDER BY expression is computed, then dropped from the output; a
+ * bare integer is a 1-based output position. FETCH FIRST / NEXT n ROW[S] ONLY is a limit; WITH
+ * TIES and a FETCH together with LIMIT are refused. A non-recursive `WITH` binds named selects
+ * first. A scalar arm is refused.
  */
 private[sql] object SqlUnion:
 
@@ -118,30 +120,54 @@ private[sql] object SqlUnion:
     val elements = set.getOrderByElements
     if elements == null || elements.isEmpty then rows
     else
-      val fields = fieldsOf(rows)
-      val keys = elements.asScala.toVector.map(element => sortKey(element, fields))
-      rows.copy(plan = Plan.WideSortOp(rows.plan, SortKey.fromPairs(keys)))
+      val output = fieldsOf(rows)
+      val (ready, keys) =
+        elements.asScala.toVector.foldLeft((rows, Vector.empty[(Int, Boolean)])) {
+          case ((current, keys), element) =>
+            val (next, key) = sortKey(element, current, output.size)
+            (next, keys :+ key)
+        }
+      val sorted = ready.copy(plan = Plan.WideSortOp(ready.plan, SortKey.fromPairs(keys)))
+      if fieldsOf(ready).size == output.size then sorted
+      else
+        sorted.projectColumns(output.zipWithIndex.map((field, ordinal) => (ordinal, field.name)))
 
-  private def sortKey(element: OrderByElement, fields: Vector[ColumnField]): (Int, Boolean) =
+  private def sortKey(
+      element: OrderByElement,
+      rows: DistCollection[WideRow],
+      width: Int,
+  ): (DistCollection[WideRow], (Int, Boolean)) =
     if element.getNullOrdering != null || element.isMysqlWithRollup then
       SqlConvert.unsupported(element)
     val expr = element.getExpression
     if expr == null then SqlConvert.unsupported(element)
-    val ordinal = SqlConvert.unwrap(expr) match
+    val fields = fieldsOf(rows)
+    val (next, ordinal) = SqlConvert.unwrap(expr) match
       case column: Column =>
         val name = column.getColumnName
         if name == null then SqlConvert.unsupported(element)
         else
           val found = fields.indexWhere(field => field.name.equalsIgnoreCase(name))
-          if found < 0 then SqlConvert.unsupported(element) else found
-      case other => SqlConvert.unsupported(other)
-    fields.lift(ordinal).map(_.kind) match
+          if found < 0 then SqlConvert.unsupported(element) else (rows, found)
+      case value: LongValue =>
+        val position = value.getValue
+        if position >= 1L && position <= width then (rows, position.toInt - 1)
+        else SqlConvert.unsupported(element)
+      case _ =>
+        val (bound, computed) = SqlExpr.side(expr, frameOf(rows))
+        (bound.rows, computed)
+    fieldsOf(next).lift(ordinal).map(_.kind) match
       case Some(
             ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Float64 | ColumnKind.Utf8 |
             ColumnKind.Decimal(_, _),
           ) =>
-        (ordinal, !element.isAsc)
+        (next, (ordinal, !element.isAsc))
       case _ => SqlConvert.unsupported(element)
+
+  private def frameOf(rows: DistCollection[WideRow]): SqlConvert.Frame =
+    val fields = fieldsOf(rows)
+    val start = Iterator.from(0).find(i => !fields.exists(_.name == s"e$i")).get
+    SqlConvert.Frame(rows, start, Set.empty, Map.empty)
 
   private def limit(
       set: SetOperationList,
