@@ -107,8 +107,11 @@ class TestSqlBind extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     DistCollection(on.plan).count() shouldBe on.value
     DistCollection(off.plan).count() shouldBe off.value
     val counted = scalar("select count(n) from t", tables, optimize = true)
+    val countedOff = scalar("select count(n) from t", tables, optimize = false)
     counted.value shouldBe on.value
+    countedOff.value shouldBe counted.value
     DistCollection(counted.plan).count() shouldBe counted.value
+    DistCollection(countedOff.plan).count() shouldBe countedOff.value
   }
 
   private def sameRowsAndPartitions(
