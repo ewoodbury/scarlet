@@ -542,14 +542,12 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     atMost shouldBe 2L
   }
 
-  "a union" should "name the node" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(
-        "select count(*) from tiny union select count(*) from tiny",
-        Map("tiny" -> tiny()),
-      )
-    }
-    thrown.getMessage should include("SetOperationList")
+  "a union of counts" should "keep one copy of the total" in {
+    val sql = "select count(*) from tiny union select count(*) from tiny"
+    val (cells, _) = listed(sql, columnar = true, Map("tiny" -> tiny()))
+    val (rows, _) = listed(sql, columnar = false, Map("tiny" -> tiny()))
+    cells shouldBe rows
+    cells.map(_.cells) shouldBe List(Vector(Cell.Int64(4L)))
   }
 
   "distinct on" should "name the node" in {
