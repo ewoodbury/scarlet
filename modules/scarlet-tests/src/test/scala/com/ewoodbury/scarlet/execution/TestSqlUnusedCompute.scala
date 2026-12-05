@@ -20,7 +20,6 @@ class TestSqlUnusedCompute extends AnyFlatSpec with BeforeAndAfterEach with SqlQ
     threadPoolSize = 2,
     defaultShufflePartitions = 2,
     spillEnabled = false,
-    sqlRel = true,
   )
 
   override def beforeEach(): Unit =

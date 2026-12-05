@@ -20,7 +20,6 @@ class TestSqlNestedLimit extends AnyFlatSpec with BeforeAndAfterEach with SqlQue
     threadPoolSize = 2,
     defaultShufflePartitions = 2,
     spillEnabled = false,
-    sqlRel = true,
   )
 
   override def beforeEach(): Unit =
