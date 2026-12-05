@@ -1,15 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.{
-  ColumnBatch,
-  ColumnPipeline,
-  Int32Column,
-  LogicalType,
-  Validity,
-  WideBatch,
-  WideExpr,
-  WideOrder,
-}
+import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.*
 
 /**
