@@ -10,7 +10,7 @@ import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 
 /**
  * Optimize on and off agree on rows and partition counts. SQL always rebuilds from Rel. A scalar
- * long is computed on the same simplified plan that is attached.
+ * long is computed on the same plan that is attached. Optimize on simplifies that plan first.
  */
 class TestSqlBind extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
