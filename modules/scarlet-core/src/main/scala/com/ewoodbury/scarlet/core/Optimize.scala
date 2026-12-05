@@ -7,12 +7,13 @@ package com.ewoodbury.scarlet.core
  * join. A filter on an aggregate key moves under the group; a filter on a measure stays above. A
  * filter moves under a compute when the predicate is not the new column; a filter on the computed
  * column stays above. A limit moves under a project or a compute, including a skip; a limit stays
- * above a filter, a sort, or a join. Adjacent limits fuse into one skip and one count. A filter
- * moves under a sort, and a filter of a union moves to both arms; a filter of a distinct moves
- * under it; a filter stays above a limit. A project over a join keeps only the used columns and
- * the join keys on each side. A compute whose inputs are literals folds to a literal column. A
- * project that does not read a computed column drops that compute, including under a sort or a
- * limit, without moving the project below the sort. A filter that is always true is dropped.
+ * above a filter, a sort, or a join. Adjacent limits fuse into one skip and one count. Adjacent
+ * sorts with the same keys fuse into one sort. A filter moves under a sort, and a filter of a
+ * union moves to both arms; a filter of a distinct moves under it; a filter stays above a limit. A
+ * project over a join keeps only the used columns and the join keys on each side. A compute whose
+ * inputs are literals folds to a literal column. A project that does not read a computed column
+ * drops that compute, including under a sort or a limit, without moving the project below the
+ * sort. A filter that is always true is dropped.
  *
  * There is no join reorder and no cost model. Unused group measures stay in place.
  */
@@ -103,7 +104,9 @@ object Optimize:
     case Rel.Aggregate(input, keys, measures) =>
       Rel.Aggregate(simplify(input), keys, measures)
     case Rel.Sort(input, keys) =>
-      Rel.Sort(simplify(input), keys)
+      simplify(input) match
+        case Rel.Sort(inner, innerKeys) if innerKeys == keys => Rel.Sort(inner, keys)
+        case other => Rel.Sort(other, keys)
     case Rel.Limit(input, count, skip) =>
       simplify(input) match
         case Rel.Project(inner, spec) =>

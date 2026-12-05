@@ -583,3 +583,30 @@ class TestOptimize extends AnyFlatSpec with Matchers:
       Rel.Project(Rel.Sort(inner, Vector(SortKey(0, descending = false))), Vector(1 -> "s"))
     Optimize.simplify(project) shouldBe project
   }
+
+  "identical adjacent sorts" should "keep one sort" in {
+    val keys = Vector(SortKey(0, descending = false))
+    val stacked = Rel.Sort(Rel.Sort(scan, keys), keys)
+    Optimize.simplify(stacked) shouldBe Rel.Sort(scan, keys)
+  }
+
+  it should "keep both sorts when the keys differ" in {
+    val inner = Rel.Sort(scan, Vector(SortKey(0, descending = false)))
+    val stacked = Rel.Sort(inner, Vector(SortKey(1, descending = false)))
+    Optimize.simplify(stacked) shouldBe stacked
+  }
+
+  it should "keep both sorts when the direction differs" in {
+    val inner = Rel.Sort(scan, Vector(SortKey(0, descending = false)))
+    val stacked = Rel.Sort(inner, Vector(SortKey(0, descending = true)))
+    Optimize.simplify(stacked) shouldBe stacked
+  }
+
+  it should "fuse after a filter moves under the inner sort" in {
+    val keys = Vector(SortKey(0, descending = false))
+    val stacked = Rel.Sort(Rel.Filter(Rel.Sort(scan, keys), column = 1, greater), keys)
+    Optimize.simplify(stacked) shouldBe Rel.Sort(
+      Rel.Filter(scan, column = 1, greater),
+      keys,
+    )
+  }
