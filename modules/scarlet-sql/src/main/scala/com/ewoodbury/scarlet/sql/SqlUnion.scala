@@ -20,7 +20,7 @@ import com.ewoodbury.scarlet.core.*
  * multiplicity, in left order. An ORDER BY expression is computed, then dropped from the output; a
  * bare integer is a 1-based output position. FETCH FIRST / NEXT n ROW[S] ONLY is a limit; WITH
  * TIES and a FETCH together with LIMIT are refused. A non-recursive `WITH` binds named selects
- * first. A scalar arm is refused.
+ * first. A scalar arm is one row of that long; names come from an alias or `count`.
  */
 private[sql] object SqlUnion:
 
@@ -73,18 +73,18 @@ private[sql] object SqlUnion:
       node: SetOperationList,
   ): DistCollection[WideRow] =
     select match
-      case plain: PlainSelect => rowsOf(SqlConvert.convert(plain, tables), node)
+      case plain: PlainSelect => rowsOf(SqlConvert.convert(plain, tables), plain)
       case body: ParenthesedSelect =>
         val inner = body.getPlainSelect
         val nested = body.getSelect
-        if inner != null then rowsOf(SqlConvert.convert(inner, tables), node)
+        if inner != null then rowsOf(SqlConvert.convert(inner, tables), inner)
         else
           nested match
             case set: SetOperationList =>
               apply(set, tables) match
                 case SqlResult.Rows(rows) => rows
                 case SqlResult.Value(_, _) => SqlConvert.unsupported(node)
-            case plain: PlainSelect => rowsOf(SqlConvert.convert(plain, tables), node)
+            case plain: PlainSelect => rowsOf(SqlConvert.convert(plain, tables), plain)
             case other => SqlConvert.unsupported(other)
       case set: SetOperationList =>
         apply(set, tables) match
@@ -92,10 +92,22 @@ private[sql] object SqlUnion:
           case SqlResult.Value(_, _) => SqlConvert.unsupported(node)
       case other => SqlConvert.unsupported(other)
 
-  private def rowsOf(result: SqlResult, node: AnyRef): DistCollection[WideRow] =
+  private def rowsOf(
+      result: SqlResult,
+      plain: PlainSelect,
+  ): DistCollection[WideRow] =
     result match
       case SqlResult.Rows(rows) => rows
-      case SqlResult.Value(_, _) => SqlConvert.unsupported(node)
+      case SqlResult.Value(value, _) =>
+        DistCollection.ofColumns(Vector(WideInput.longs(valueName(plain), Array(value))), 1)
+
+  private def valueName(plain: PlainSelect): String =
+    SqlConvert.itemsOf(plain) match
+      case List(item) =>
+        val alias = item.getAlias
+        val name = if alias == null then null else alias.getName
+        if name != null && name.nonEmpty then name else "count"
+      case _ => "count"
 
   private def alignRight(
       left: DistCollection[WideRow],
