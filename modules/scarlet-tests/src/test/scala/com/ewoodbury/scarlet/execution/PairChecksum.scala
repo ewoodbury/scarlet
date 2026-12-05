@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-/** Rolling mix of key then value. Shared by the sort queries in [[QueryBench]]. */
+/** Rolling mix of key then value. Shared by the sort checksums. */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[execution] object PairChecksum:
 

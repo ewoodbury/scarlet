@@ -1,32 +1,18 @@
 package com.ewoodbury.scarlet.execution
 
-import java.util.{Arrays, Locale}
-
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
- * Simulates a boundary that decodes its child once.
+ * Checksums for a boundary that decodes its child once.
  *
- * `boundary` is today's collect. `row` is the same plan with columnar execution off. `once`
- * decodes the child with [[ColumnarPlanner.tryRun]] and applies the parent function, with no
- * second child run and no cell compare. Checksums are outside the timer. Three warmup collects are
- * discarded and nine are measured. The median is sorted index 4.
- *
- * `to-string` and `flat-map` decide the next section. `once` within twice the row median is `OK`.
- * Above that is `GAP`. A checksum mismatch is `FAIL` and exits before any sample.
- *
- * {{{
- * sbt -J-Xmx3g "scarlet-tests/Test/runMain com.ewoodbury.scarlet.execution.FoundationSplit"
- * }}}
+ * [[check]] throws when the boundary collect or the one-shot decode disagrees with the row
+ * collect. [[judge]] returns `GAP` above a ratio of 2 and `OK` otherwise. [[exitCode]] is 1 when
+ * any verdict is `FAIL`.
  */
 object FoundationSplit:
 
-  private val largeRows = 1000000
-  private val warmup = 3
-  private val measure = 9
-  private val p50Index = 4
   private val names: Vector[String] = Vector(
     "to-string",
     "flat-map",
@@ -53,19 +39,6 @@ object FoundationSplit:
   /** `1` when any verdict is `FAIL`. `GAP` stays `0`. */
   def exitCode(verdicts: Seq[String]): Int =
     if verdicts.contains("FAIL") then 1 else 0
-
-  def main(args: Array[String]): Unit =
-    if args.nonEmpty then
-      System.err.println("usage: FoundationSplit")
-      System.exit(1)
-    val found = observe(largeRows)
-    if found.exists(one => !one.matched) then
-      found.foreach(one => println(untimed(one)))
-      System.exit(exitCode(found.map(one => if one.matched then "OK" else "FAIL")))
-    val lines = names.map(timeOne)
-    lines.foreach(line => println(line))
-    val code = exitCode(lines.map(verdictOf))
-    if code != 0 then System.exit(code)
 
   private final case class Observed(
       name: String,
@@ -145,82 +118,6 @@ object FoundationSplit:
   private def watched(name: String, boundary: Long, row: Long, once: Long): Observed =
     Observed(name, boundary, row, once)
 
-  private def timeOne(name: String): String =
-    val rowNanos = p50Nanos(elapsedRow(name))
-    if rowNanos == 0L then
-      System.err.println(s"row p50 is 0 for $name")
-      line(name, "0.00", "0.00", "0.00", "na", "FAIL")
-    else
-      val boundaryNanos = p50Nanos(elapsedBoundary(name))
-      val onceNanos = p50Nanos(elapsedOnce(name))
-      val ratio = onceNanos.toDouble / rowNanos.toDouble
-      line(
-        name,
-        ms(boundaryNanos),
-        ms(rowNanos),
-        ms(onceNanos),
-        String.format(Locale.US, "%.2f", Double.box(ratio)),
-        judge(ratio),
-      )
-
-  private def elapsedRow(name: String): Long =
-    name match
-      case "to-string" =>
-        val data = intPairs(largeRows).mapValues[Int, Int, String](value => value.toString)
-        elapsedCollect(columnar = false, data)
-      case "flat-map" =>
-        elapsedCollect(columnar = false, flatMapped(largeRows))
-      case "element-widen" =>
-        elapsedCollect(columnar = false, ints(largeRows).map(value => value.toLong))
-      case "flat-map-values" =>
-        val data = intPairs(largeRows).flatMapValues[Int, Int, Int](value => Seq(value, value + 1))
-        elapsedCollect(columnar = false, data)
-      case "sort-by" =>
-        elapsedCollect(columnar = false, ints(largeRows).sortBy((value: Int) => value))
-      case "cogroup" =>
-        elapsedCollect(columnar = false, intPairs(largeRows).cogroup(intPairs(largeRows)))
-      case other =>
-        throw new IllegalStateException(s"unknown query $other")
-
-  private def elapsedBoundary(name: String): Long =
-    name match
-      case "to-string" =>
-        val data = intPairs(largeRows).mapValues[Int, Int, String](value => value.toString)
-        elapsedCollect(columnar = true, data)
-      case "flat-map" =>
-        elapsedCollect(columnar = true, flatMapped(largeRows))
-      case "element-widen" =>
-        elapsedCollect(columnar = true, ints(largeRows).map(value => value.toLong))
-      case "flat-map-values" =>
-        val data = intPairs(largeRows).flatMapValues[Int, Int, Int](value => Seq(value, value + 1))
-        elapsedCollect(columnar = true, data)
-      case "sort-by" =>
-        elapsedCollect(columnar = true, ints(largeRows).sortBy((value: Int) => value))
-      case "cogroup" =>
-        elapsedCollect(columnar = true, intPairs(largeRows).cogroup(intPairs(largeRows)))
-      case other =>
-        throw new IllegalStateException(s"unknown query $other")
-
-  private def elapsedOnce(name: String): Long =
-    name match
-      case "to-string" =>
-        val child = intPairs(largeRows)
-        elapsedWork(onceToString(child).size)
-      case "flat-map" =>
-        val child = ints(largeRows).filter(value => value % 2 == 0).map(value => value * 2)
-        elapsedWork(onceFlatMap(child).size)
-      case "element-widen" =>
-        elapsedWork(onceWiden(ints(largeRows)).size)
-      case "flat-map-values" =>
-        elapsedWork(onceFlatMapValues(intPairs(largeRows)).size)
-      case "sort-by" =>
-        val child = ints(largeRows)
-        elapsedWork(onceSorted(child, (value: Int) => value).size)
-      case "cogroup" =>
-        elapsedWork(onceCogroup(intPairs(largeRows), intPairs(largeRows)).size)
-      case other =>
-        throw new IllegalStateException(s"unknown query $other")
-
   private def onceToString(child: DistCollection[(Int, Int)]): Seq[(Int, String)] =
     decoded(child.plan).iterator
       .flatMap(part => part.iterator.map { case (key, value) => (key, value.toString) })
@@ -282,45 +179,6 @@ object FoundationSplit:
       data.collect().toSeq
     finally ScarletConf.set(previous)
 
-  private def flatMapped(rows: Int): DistCollection[Int] =
-    ints(rows)
-      .filter(value => value % 2 == 0)
-      .map(value => value * 2)
-      .flatMap(value => Seq(value, value + 1))
-
-  private def p50Nanos(sample: => Long): Long =
-    (0 until warmup).foreach(_ => discard(sample))
-    val samples = Array.fill(measure)(sample)
-    Arrays.sort(samples)
-    samples(p50Index)
-
-  private def discard(sample: Long): Unit =
-    if sample < 0L then throw new IllegalStateException("negative sample")
-
-  private def elapsedCollect[A](columnar: Boolean, data: DistCollection[A]): Long =
-    val previous = ScarletConf.get
-    try
-      ScarletConf.set(previous.copy(columnarExecution = columnar))
-      ScarletRuntime.get.shuffle.clear()
-      val started = System.nanoTime()
-      val size = data.collect().size
-      val taken = System.nanoTime() - started
-      if size < 0 then throw new IllegalStateException("negative collect")
-      taken
-    finally ScarletConf.set(previous)
-
-  private def elapsedWork(size: => Int): Long =
-    val previous = ScarletConf.get
-    try
-      ScarletConf.set(previous.copy(columnarExecution = true))
-      ScarletRuntime.get.shuffle.clear()
-      val started = System.nanoTime()
-      val counted = size
-      val taken = System.nanoTime() - started
-      if counted < 0 then throw new IllegalStateException("negative collect")
-      taken
-    finally ScarletConf.set(previous)
-
   private def intPairs(rows: Int): DistCollection[(Int, Int)] =
     val keys = Array.tabulate(rows)(i => i % 1024)
     val values = Array.tabulate(rows)(i => i + 1)
@@ -355,23 +213,3 @@ object FoundationSplit:
       acc + row._1.toLong * 31L + leftSum * 17L + rightSum + left.length.toLong * 1000003L +
         right.length.toLong
     }
-
-  private def ms(nanos: Long): String =
-    String.format(Locale.US, "%.2f", Double.box(nanos.toDouble / 1000000.0))
-
-  private def untimed(one: Observed): String =
-    line(one.name, "0.00", "0.00", "0.00", "0.00", if one.matched then "OK" else "FAIL")
-
-  private def line(
-      name: String,
-      boundaryMs: String,
-      rowMs: String,
-      onceMs: String,
-      ratio: String,
-      verdict: String,
-  ): String =
-    s"SPLIT query=$name rows=$largeRows boundary_p50_ms=$boundaryMs row_p50_ms=$rowMs " +
-      s"once_p50_ms=$onceMs once_ratio=$ratio verdict=$verdict"
-
-  private def verdictOf(text: String): String =
-    text.split("verdict=").lift(1).getOrElse("FAIL")
