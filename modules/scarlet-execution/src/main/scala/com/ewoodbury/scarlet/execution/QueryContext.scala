@@ -61,8 +61,8 @@ object JobId:
  *
  * The runtime reached through this context owns both the row [[scheduler]] pool and the
  * [[morsels]] pool. They stay two pools: a row task may wait on morsel work, and one shared fixed
- * pool can deadlock. [[mapMorsels]] and [[mapMorselsByThread]] dispatch on [[morsels]], not a
- * hidden process-wide pool. During `lower` / `try*`, kernel sites that still call
+ * pool can deadlock. [[mapMorsels]] dispatches on [[morsels]], not a hidden process-wide pool.
+ * During `lower` / `try*`, kernel sites that still call
  * [[com.ewoodbury.scarlet.columnar.MorselScheduler]] object methods are bound to the same
  * executor. Public [[DefaultExecutionService]] methods run under [[QueryContext.run]], which binds
  * [[JobScope]] to [[jobId]] and then releases that job's shuffle, broadcast, and leftover spill,
@@ -130,12 +130,6 @@ final class QueryContext private (
    */
   def mapMorsels[M, A](morsels: Vector[M], parallelism: Int)(worker: (Int, M) => A): Vector[A] =
     runtime.morsels.map(morsels, parallelism)(worker)
-
-  /** Same dispatch as [[mapMorsels]], with the thread id passed to the worker. */
-  def mapMorselsByThread[M, A](morsels: Vector[M], parallelism: Int)(
-      worker: (Int, M) => A,
-  ): Vector[A] =
-    runtime.morsels.mapByThread(morsels, parallelism)(worker)
 
   /**
    * Drops shuffle, broadcast, and leftover spill tagged with [[jobId]]. Each backplane is released

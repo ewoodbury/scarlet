@@ -152,16 +152,6 @@ private[execution] object WidePack:
           }
       }
 
-  @SuppressWarnings(Array("org.wartremover.warts.Any"))
-  def numberedGroups(part: Partition[_]): Iterator[(Long, WideRow)] =
-    part.data.iterator.map {
-      case (index: Long, row: WideRow) => (index, row)
-      case other =>
-        throw new IllegalStateException(
-          s"expected (Long, WideRow), found ${other.getClass.getName}",
-        )
-    }
-
   private def pack(
       rows: Vector[WideRow],
       fields: Vector[ColumnField],
