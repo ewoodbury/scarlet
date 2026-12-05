@@ -99,7 +99,7 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
     batches.flatMap(batch => BatchCodec.decodeIntPairs(batch)).toList
 
   /**
-   * The `QueryBench` generator. The pinned checksum is `(key * 31) xor count`, folded in key
+   * Linear congruential values. The pinned checksum is `(key * 31) xor count`, folded in key
    * order.
    */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
