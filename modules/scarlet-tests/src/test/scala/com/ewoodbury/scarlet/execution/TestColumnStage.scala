@@ -10,7 +10,12 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.local.LocalShuffleService
 import com.ewoodbury.scarlet.support.Check
 
-/** A column stage matches WideRun. Join and sort stay out. */
+/**
+ * A column stage emits the rows written out by hand below, with the partition count each node
+ * promises: narrow steps keep the scan partitions; a limit, sort, broadcast join, and global group
+ * gather to one; a keyed group and a hash join emit one partition per shuffle bucket. Ordered
+ * outputs compare in order; bucketed outputs compare as a bag.
+ */
 class TestColumnStage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   override def beforeEach(): Unit =
@@ -19,25 +24,24 @@ class TestColumnStage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   private val greater = ColumnCompare(CompareOp.Gt, ColumnLiteral.Int32(0))
 
-  "a filter and project" should "match WideRun and keep the scan partitions" in {
-    val planned = source.filterColumn(0, greater).projectColumns(Vector(0 -> "kept"))
-    val (staged, direct) = both(planned)
-    staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
-    staged.size shouldBe direct.size
+  "a filter and project" should "keep the scan partitions and rename the column" in {
+    val staged = stage(source.filterColumn(0, greater).projectColumns(Vector(0 -> "kept")))
+    staged.size shouldBe 2
+    rows(staged) shouldBe Vector(Vector(i(2)), Vector(i(1)), Vector(i(4)))
+    names(staged) shouldBe Vector("kept")
   }
 
-  "a compute and limit" should "match WideRun in one partition" in {
+  "a compute and limit" should "skip then keep in one partition" in {
     val planned = source.compute(ColumnExpr.Lit(ColumnLiteral.Int32(1)), "one").limitColumns(2, 1)
-    val (staged, direct) = both(planned)
+    val staged = stage(planned)
     staged.size shouldBe 1
-    staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+    rows(staged) shouldBe Vector(Vector(i(0), i(1)), Vector(i(1), i(1)))
   }
 
-  "a filter and limit" should "match WideRun in one partition without a shuffle gather" in {
-    val planned = source.filterColumn(0, greater).limitColumns(2, 0)
-    val (staged, direct) = both(planned)
+  "a filter and limit" should "keep the first rows in one partition without a shuffle gather" in {
+    val staged = stage(source.filterColumn(0, greater).limitColumns(2, 0))
     staged.size shouldBe 1
-    staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+    rows(staged) shouldBe Vector(Vector(i(2)), Vector(i(1)))
   }
 
   "a ColumnSlice at a stage boundary" should "keep the same batch without decoding rows" in {
@@ -51,180 +55,185 @@ class TestColumnStage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     Check.ref(again.lift(0).map(_.batch).orNull, encoded) shouldBe true
   }
 
-  "a limit under a filter" should "limit before the filter, matching WideRun" in {
-    val planned = source.limitColumns(2, 1).filterColumn(0, greater)
-    val (staged, direct) = both(planned)
-    staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+  "a limit under a filter" should "limit before the filter" in {
+    rows(stage(source.limitColumns(2, 1).filterColumn(0, greater))) shouldBe Vector(Vector(i(1)))
   }
 
-  "a sort" should "merge to one partition and match WideRun" in {
+  "a sort" should "merge to one partition in key order" in {
     withShuffleWidth(4) {
-      val planned = source.sortColumn(0, descending = false)
-      val (staged, direct) = both(planned)
+      val staged = stage(source.sortColumn(0, descending = false))
       staged.size shouldBe 1
-      staged.size shouldBe direct.size
-      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+      rows(staged) shouldBe Vector(i(-1), i(0), i(1), i(2), i(4)).map(Vector(_))
     }
   }
 
-  "a descending sort" should "match WideRun and keep nulls last" in {
+  "a descending sort" should "keep nulls last" in {
     withShuffleWidth(4) {
-      val planned = nullable.sortColumn(0, descending = true)
-      val (staged, direct) = both(planned)
+      val staged = stage(nullable.sortColumn(0, descending = true))
       staged.size shouldBe 1
-      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+      rows(staged) shouldBe Vector(
+        Vector(i(4), i(4)),
+        Vector(i(2), i(0)),
+        Vector(i(0), i(1)),
+        Vector(i(-1), i(3)),
+        Vector(Cell.Null, i(2)),
+      )
     }
   }
 
-  "a two-key sort" should "match WideRun" in {
+  "a two-key sort" should "order ties by the second key" in {
     withShuffleWidth(4) {
-      val planned = probes.sortColumn(0, descending = false, second = Some(1))
-      val (staged, direct) = both(planned)
+      val tied = DistCollection.ofColumns(
+        Vector(WideInput.ints("k", Array(2, 1, 2, 1)), WideInput.ints("p", Array(21, 11, 20, 10))),
+        2,
+      )
+      val staged = stage(tied.sortColumn(0, descending = true, second = Some(1)))
       staged.size shouldBe 1
-      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+      rows(staged) shouldBe Vector(
+        Vector(i(2), i(20)),
+        Vector(i(2), i(21)),
+        Vector(i(1), i(10)),
+        Vector(i(1), i(11)),
+      )
     }
   }
 
-  "a string sort" should "match WideRun" in {
+  "a string sort" should "order text" in {
     withShuffleWidth(4) {
-      val planned = phrases.sortColumn(0, descending = false)
-      val (staged, direct) = both(planned)
+      val staged = stage(phrases.sortColumn(0, descending = false))
       staged.size shouldBe 1
-      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+      rows(staged) shouldBe Vector("a", "a", "b", "c", "d").map(text => Vector(Cell.Utf8(text)))
     }
   }
 
-  "a filter then sort" should "match WideRun" in {
+  "a filter then sort" should "sort the kept rows" in {
     withShuffleWidth(4) {
-      val planned = source.filterColumn(0, greater).sortColumn(0, descending = false)
-      val (staged, direct) = both(planned)
+      val staged = stage(source.filterColumn(0, greater).sortColumn(0, descending = false))
       staged.size shouldBe 1
-      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+      rows(staged) shouldBe Vector(i(1), i(2), i(4)).map(Vector(_))
     }
   }
 
-  "a sort then limit" should "match WideRun" in {
+  "a sort then limit" should "skip and keep in key order" in {
     withShuffleWidth(4) {
-      val planned = source.sortColumn(0, descending = false).limitColumns(2, 1)
-      val (staged, direct) = both(planned)
+      val staged = stage(source.sortColumn(0, descending = false).limitColumns(2, 1))
       staged.size shouldBe 1
-      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+      rows(staged) shouldBe Vector(i(0), i(1)).map(Vector(_))
     }
   }
 
-  "a group then sort" should "match WideRun" in {
+  "a group then sort" should "emit the groups in key order" in {
     withShuffleWidth(4) {
-      val planned = keyed.groupColumns(0, 1).sortColumn(0, descending = false)
-      val (staged, direct) = both(planned)
+      val staged = stage(keyed.groupColumns(0, 1).sortColumn(0, descending = false))
       staged.size shouldBe 1
-      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+      rows(staged) shouldBe keyedGroups
     }
   }
 
   "an empty sort" should "stay one empty partition" in {
     withShuffleWidth(4) {
-      val planned = emptyProbes.sortColumn(0, descending = false)
-      val (staged, direct) = both(planned)
+      val staged = stage(emptyProbes.sortColumn(0, descending = false))
       staged.size shouldBe 1
-      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+      rows(staged) shouldBe Vector.empty[Vector[Cell]]
     }
   }
 
-  "a hash join" should "match WideRun partitions after an in-memory hash" in {
+  "a hash join" should "emit one partition per bucket after an in-memory hash" in {
     withShuffleWidth(4) {
-      val planned = probes.hashJoinColumns(builds, 0, 0)
-      val (staged, direct) = both(planned)
+      val staged = stage(probes.hashJoinColumns(builds, 0, 0))
       staged.size shouldBe 4
-      staged.size shouldBe direct.size
-      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+      bag(staged) shouldBe sorted(joined)
+      names(staged) shouldBe Vector("k", "p", "b")
     }
   }
 
-  "a broadcast join" should "match WideRun after an in-memory broadcast" in {
+  "a broadcast join" should "probe in order in one partition" in {
     withShuffleWidth(4) {
-      val planned = probes.broadcastJoinColumns(builds, 0, 0)
-      val (staged, direct) = both(planned)
+      val staged = stage(probes.broadcastJoinColumns(builds, 0, 0))
       staged.size shouldBe 1
-      staged.size shouldBe direct.size
-      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+      rows(staged) shouldBe joined
     }
   }
 
   "an unhinted join of a small build" should "broadcast, matching JoinCost" in {
     withShuffleWidth(4) {
       val planned = probes.joinColumns(builds, 0, 0)
-      val physical = lowered(planned)
-      physical shouldBe a[PhysicalOp.WideBroadcastJoin]
-      val (staged, direct) = both(planned)
+      lowered(planned) shouldBe a[PhysicalOp.WideBroadcastJoin]
+      val staged = stage(planned)
       staged.size shouldBe 1
-      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+      rows(staged) shouldBe joined
     }
   }
 
-  "a hash left join" should "match WideRun" in {
+  "a hash left join" should "keep the unmatched probe with a null payload" in {
     withShuffleWidth(4) {
-      val planned = probes.hashLeftJoinColumns(builds, 0, 0)
-      val (staged, direct) = both(planned)
+      val staged = stage(probes.hashLeftJoinColumns(builds, 0, 0))
       staged.size shouldBe 4
-      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+      bag(staged) shouldBe sorted(leftJoined)
     }
   }
 
-  "a broadcast left join" should "match WideRun" in {
+  "a broadcast left join" should "keep the unmatched probe in one partition" in {
     withShuffleWidth(4) {
-      val planned = probes.broadcastLeftJoinColumns(builds, 0, 0)
-      val (staged, direct) = both(planned)
+      val staged = stage(probes.broadcastLeftJoinColumns(builds, 0, 0))
       staged.size shouldBe 1
-      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+      bag(staged) shouldBe sorted(leftJoined)
     }
   }
 
-  "a filter then hash join" should "match WideRun" in {
+  "a filter then hash join" should "join the kept probes" in {
     withShuffleWidth(4) {
-      val planned = probes.filterColumn(1, greater).hashJoinColumns(builds, 0, 0)
-      val (staged, direct) = both(planned)
-      staged.size shouldBe direct.size
-      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+      val positive = ColumnCompare(CompareOp.Gt, ColumnLiteral.Int32(20))
+      val staged = stage(probes.filterColumn(1, positive).hashJoinColumns(builds, 0, 0))
+      staged.size shouldBe 4
+      bag(staged) shouldBe sorted(Vector(Vector(i(2), i(21), i(200)), Vector(i(3), i(30), i(300))))
     }
   }
 
-  "a hash join then filter" should "match WideRun" in {
+  "a hash join then filter" should "filter the joined rows" in {
     withShuffleWidth(4) {
-      val planned = probes.hashJoinColumns(builds, 0, 0).filterColumn(1, greater)
-      val (staged, direct) = both(planned)
-      staged.size shouldBe direct.size
-      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+      val above = ColumnCompare(CompareOp.Gt, ColumnLiteral.Int32(20))
+      val staged = stage(probes.hashJoinColumns(builds, 0, 0).filterColumn(1, above))
+      staged.size shouldBe 4
+      bag(staged) shouldBe sorted(Vector(Vector(i(2), i(21), i(200)), Vector(i(3), i(30), i(300))))
     }
   }
 
   "an empty hash join" should "emit one empty partition per shuffle bucket" in {
     withShuffleWidth(4) {
-      val planned = emptyProbes.hashJoinColumns(emptyBuilds, 0, 0)
-      val (staged, direct) = both(planned)
+      val staged = stage(emptyProbes.hashJoinColumns(emptyBuilds, 0, 0))
       staged.size shouldBe 4
-      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+      rows(staged) shouldBe Vector.empty[Vector[Cell]]
     }
   }
 
-  "a group then hash join" should "match WideRun" in {
+  "a group then hash join" should "join the group rows" in {
     withShuffleWidth(4) {
-      val planned = keyed.groupColumns(0, 1).hashJoinColumns(builds, 0, 0)
-      val (staged, direct) = both(planned)
-      staged.size shouldBe direct.size
-      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+      val staged = stage(keyed.groupColumns(0, 1).hashJoinColumns(builds, 0, 0))
+      staged.size shouldBe 4
+      bag(staged) shouldBe sorted(
+        Vector(
+          Vector(i(2), l(2), l(9), i(4), i(5), i(200)),
+          Vector(i(3), l(1), l(7), i(7), i(7), i(300)),
+        ),
+      )
     }
   }
 
-  "a hash join then group" should "match WideRun" in {
+  "a hash join then group" should "group the joined rows" in {
     withShuffleWidth(4) {
-      val planned = probes.hashJoinColumns(builds, 0, 0).groupColumns(0, 1)
-      val (staged, direct) = both(planned)
-      staged.size shouldBe direct.size
-      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+      val staged = stage(probes.hashJoinColumns(builds, 0, 0).groupColumns(0, 1))
+      staged.size shouldBe 4
+      bag(staged) shouldBe sorted(
+        Vector(
+          Vector(i(2), l(2), l(41), i(20), i(21)),
+          Vector(i(3), l(1), l(30), i(30), i(30)),
+        ),
+      )
     }
   }
 
-  "a decimal-key hash join" should "match WideRun" in {
+  "a decimal-key hash join" should "match equal decimal keys" in {
     withShuffleWidth(4) {
       val left = DistCollection.ofColumns(
         Vector(
@@ -240,38 +249,48 @@ class TestColumnStage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         ),
         1,
       )
-      val planned = left.hashJoinColumns(right, 0, 0)
-      val (staged, direct) = both(planned)
-      staged.size shouldBe direct.size
-      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
-    }
-  }
-
-  "a keyed group" should "match WideRun partitions after an in-memory hash" in {
-    withShuffleWidth(4) {
-      val planned = keyed.groupColumns(0, 1)
-      val (staged, direct) = both(planned)
+      val staged = stage(left.hashJoinColumns(right, 0, 0))
       staged.size shouldBe 4
-      staged.size shouldBe direct.size
-      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+      bag(staged) shouldBe sorted(
+        Vector(
+          Vector(dec(200L), i(20), i(200)),
+          Vector(dec(200L), i(21), i(200)),
+          Vector(dec(300L), i(30), i(300)),
+        ),
+      )
     }
   }
 
-  "a filter then group" should "match WideRun" in {
+  "a keyed group" should "drop the null key and emit one partition per bucket" in {
     withShuffleWidth(4) {
-      val planned = keyed.filterColumn(1, greater).groupColumns(0, 1)
-      val (staged, direct) = both(planned)
-      staged.size shouldBe direct.size
-      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+      val staged = stage(keyed.groupColumns(0, 1))
+      staged.size shouldBe 4
+      bag(staged) shouldBe sorted(keyedGroups)
+      names(staged) shouldBe Vector("k", "count", "sum", "min", "max")
     }
   }
 
-  "a group then filter" should "match WideRun" in {
+  "a filter then group" should "group the kept rows" in {
     withShuffleWidth(4) {
-      val planned = keyed.groupColumns(0, 1).filterColumn(0, greater)
-      val (staged, direct) = both(planned)
-      staged.size shouldBe direct.size
-      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+      val small = ColumnCompare(CompareOp.Lt, ColumnLiteral.Int32(10))
+      val staged = stage(keyed.filterColumn(1, small).groupColumns(0, 1))
+      staged.size shouldBe 4
+      bag(staged) shouldBe sorted(
+        Vector(
+          Vector(i(1), l(1), l(1), i(1), i(1)),
+          Vector(i(2), l(2), l(9), i(4), i(5)),
+          Vector(i(3), l(1), l(7), i(7), i(7)),
+        ),
+      )
+    }
+  }
+
+  "a group then filter" should "filter the group rows" in {
+    withShuffleWidth(4) {
+      val big = ColumnCompare(CompareOp.Gt, ColumnLiteral.Int32(1))
+      val staged = stage(keyed.groupColumns(0, 1).filterColumn(0, big))
+      staged.size shouldBe 4
+      bag(staged) shouldBe sorted(keyedGroups.drop(1))
     }
   }
 
@@ -281,23 +300,21 @@ class TestColumnStage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         Vector(WideInput.ints("k", Array.empty[Int]), WideInput.ints("q", Array.empty[Int])),
         1,
       )
-      val (staged, direct) = both(empty.groupColumns(0, 1))
+      val staged = stage(empty.groupColumns(0, 1))
       staged.size shouldBe 4
-      staged.size shouldBe direct.size
-      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+      rows(staged) shouldBe Vector.empty[Vector[Cell]]
     }
   }
 
-  "a global group" should "stay one partition and match WideRun" in {
+  "a global group" should "stay one partition and count every row" in {
     withShuffleWidth(4) {
-      val planned = keyed.groupColumns(Vector.empty, Vector(Measure.Sum(1)))
-      val (staged, direct) = both(planned)
+      val staged = stage(keyed.groupColumns(Vector.empty, Vector(Measure.Sum(1))))
       staged.size shouldBe 1
-      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+      rows(staged) shouldBe Vector(Vector(l(6), l(126)))
     }
   }
 
-  "a decimal-key group" should "match WideRun" in {
+  "a decimal-key group" should "group equal decimal keys" in {
     withShuffleWidth(4) {
       val planned = DistCollection
         .ofColumns(
@@ -308,73 +325,106 @@ class TestColumnStage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
           2,
         )
         .groupColumns(0, 1)
-      val (staged, direct) = both(planned)
-      staged.size shouldBe direct.size
-      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+      val staged = stage(planned)
+      staged.size shouldBe 4
+      bag(staged) shouldBe sorted(
+        Vector(
+          Vector(dec(100L), l(2), l(3), i(1), i(2)),
+          Vector(dec(250L), l(1), l(3), i(3), i(3)),
+          Vector(dec(1000L), l(1), l(4), i(4), i(4)),
+        ),
+      )
     }
   }
 
-  "a group list" should "match WideRun" in {
+  "a group list" should "emit count then each measure" in {
     withShuffleWidth(4) {
-      val planned = keyed.groupColumns(Vector(0), Vector(Measure.Sum(1), Measure.Min(1)))
-      val (staged, direct) = both(planned)
-      staged.size shouldBe direct.size
-      staged.map(_.data.toVector) shouldBe direct.map(_.data.toVector)
+      val staged = stage(keyed.groupColumns(Vector(0), Vector(Measure.Sum(1), Measure.Min(1))))
+      staged.size shouldBe 4
+      bag(staged) shouldBe sorted(
+        Vector(
+          Vector(i(1), l(2), l(11), i(1)),
+          Vector(i(2), l(2), l(9), i(4)),
+          Vector(i(3), l(1), l(7), i(7)),
+        ),
+      )
     }
   }
 
-  "PhysicalOp.Columns" should "decline in ColumnStage and WideRun" in {
+  "PhysicalOp.Columns" should "be refused by ColumnStage" in {
     val op = PhysicalOp.Columns(ColumnOp.Scan(Schema(Vector(ColumnField("n", ColumnKind.Int32)))))
     val query = QueryContext.compatibility
     ColumnStage.run(op, query) shouldBe Option.empty[Seq[Partition[WideRow]]]
     val thrown = intercept[IllegalStateException] {
-      WideRun.partitions(op, query)
+      ColumnStage.partitions(op, query)
     }
-    thrown.getMessage shouldBe "wide run declines PhysicalOp.Columns"
+    thrown.getMessage shouldBe s"column stage does not accept ${op.shape}"
   }
 
-  "the flag" should "match the default path for a filter, an empty source, a null, and a decimal" in {
+  "the default path" should "collect the staged rows without a shuffle write" in {
     val saved = ScarletConf.get
     try
-      sameWhenStaged(source.filterColumn(0, greater))
+      ScarletConf.set(saved.copy(columnarExecution = true))
+      collected(source.filterColumn(0, greater)) shouldBe Vector(i(2), i(1), i(4)).map(Vector(_))
       val empty = DistCollection.ofColumns(Vector(WideInput.ints("n", Array.empty[Int])), 1)
-      sameWhenStaged(empty.filterColumn(0, greater))
-      val nullable = DistCollection.ofColumns(
+      collected(empty.filterColumn(0, greater)) shouldBe Vector.empty[Vector[Cell]]
+      val withNull = DistCollection.ofColumns(
         Vector(WideInput.nullableInts("n", Array(0, 2, 0, 3), Array(false, true, true, true))),
         1,
       )
-      sameWhenStaged(nullable.filterColumn(0, greater))
-      val money = DistCollection.ofColumns(
-        Vector(WideInput.decimals("v", 4, 2, Array(100L, -250L))),
-        1,
-      )
-      sameWhenStaged(money.projectColumns(Vector(0 -> "v")))
-      sameWhenStaged(source.sortColumn(0, descending = true))
-      sameWhenStaged(source.limitColumns(2, 1))
-      sameWhenStaged(keyed.groupColumns(0, 1))
-      sameWhenStaged(probes.hashJoinColumns(builds, 0, 0))
-      sameWhenStaged(probes.broadcastJoinColumns(builds, 0, 0))
-      sameWhenStaged(probes.hashLeftJoinColumns(builds, 0, 0))
+      collected(withNull.filterColumn(0, greater)) shouldBe Vector(i(2), i(3)).map(Vector(_))
+      val money =
+        DistCollection.ofColumns(Vector(WideInput.decimals("v", 4, 2, Array(100L, -250L))), 1)
+      collected(money.projectColumns(Vector(0 -> "v"))) shouldBe
+        Vector(dec(100L), dec(-250L)).map(Vector(_))
+      collected(source.sortColumn(0, descending = true)) shouldBe
+        Vector(i(4), i(2), i(1), i(0), i(-1)).map(Vector(_))
+      collected(source.limitColumns(2, 1)) shouldBe Vector(i(0), i(1)).map(Vector(_))
+      sorted(collected(keyed.groupColumns(0, 1))) shouldBe sorted(keyedGroups)
+      sorted(collected(probes.hashJoinColumns(builds, 0, 0))) shouldBe sorted(joined)
+      collected(probes.broadcastJoinColumns(builds, 0, 0)) shouldBe joined
+      sorted(collected(probes.hashLeftJoinColumns(builds, 0, 0))) shouldBe sorted(leftJoined)
       stored shouldBe 0
     finally ScarletConf.set(saved)
   }
 
-  private def sameWhenStaged(planned: DistCollection[WideRow]): Unit =
-    val saved = ScarletConf.get
-    ScarletConf.set(saved.copy(columnStage = false, columnarExecution = true))
-    val off = planned.collect()
-    ScarletConf.set(saved.copy(columnStage = true, columnarExecution = true))
-    val on = planned.collect()
-    on shouldBe off
+  /** Groups of [[keyed]] by `k`, measure `q`: key, count, sum, min, max. The null key drops. */
+  private val keyedGroups: Vector[Vector[Cell]] = Vector(
+    Vector(i(1), l(2), l(11), i(1), i(10)),
+    Vector(i(2), l(2), l(9), i(4), i(5)),
+    Vector(i(3), l(1), l(7), i(7), i(7)),
+  )
 
-  private def both(
-      planned: DistCollection[WideRow],
-  ): (Seq[Partition[WideRow]], Seq[Partition[WideRow]]) =
-    val physical = lowered(planned)
-    val staged =
-      ColumnStage.run(physical, QueryContext.compatibility).getOrElse(fail("did not stage"))
-    val direct = WideRun.partitions(physical, QueryContext.compatibility)
-    (staged, direct)
+  /** [[probes]] inner join [[builds]] on `k`, in probe order: k, p, b. */
+  private val joined: Vector[Vector[Cell]] = Vector(
+    Vector(i(2), i(20), i(200)),
+    Vector(i(2), i(21), i(200)),
+    Vector(i(3), i(30), i(300)),
+  )
+
+  private val leftJoined: Vector[Vector[Cell]] = Vector(Vector(i(1), i(10), Cell.Null)) ++ joined
+
+  private def i(value: Int): Cell = Cell.Int32(value)
+
+  private def l(value: Long): Cell = Cell.Int64(value)
+
+  private def dec(unscaled: Long): Cell = Cell.Decimal(4, 2, unscaled)
+
+  private def rows(parts: Seq[Partition[WideRow]]): Vector[Vector[Cell]] =
+    parts.iterator.flatMap(_.data.iterator).map(_.cells).toVector
+
+  private def bag(parts: Seq[Partition[WideRow]]): Vector[Vector[Cell]] = sorted(rows(parts))
+
+  private def sorted(cells: Vector[Vector[Cell]]): Vector[Vector[Cell]] = cells.sortBy(_.toString)
+
+  private def names(parts: Seq[Partition[WideRow]]): Vector[String] =
+    parts.iterator.flatMap(_.data.iterator).take(1).toVector.flatMap(_.fields.map(_.name))
+
+  private def collected(planned: DistCollection[WideRow]): Vector[Vector[Cell]] =
+    planned.collect().toVector.map(_.cells)
+
+  private def stage(planned: DistCollection[WideRow]): Seq[Partition[WideRow]] =
+    ColumnStage.run(lowered(planned), QueryContext.compatibility).getOrElse(fail("did not stage"))
 
   private def lowered(planned: DistCollection[WideRow]): PhysicalOp =
     ColumnarPlanner

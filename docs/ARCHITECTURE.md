@@ -11,7 +11,7 @@ row fallback, with type erasure confined to named boundaries. Current routing is
 |---|---|
 | `scarlet-api` | `DistCollection`: the user-facing lazy API. Builds `Plan` trees, triggers actions. |
 | `scarlet-core` | `Plan` ADT, `Rel`, `Plan.RelOp`, `PlanWide`, `Partition`, `ScarletConf`, `ExecutionService` SPI, IDs, `ColumnExpr`, `WideRow`. |
-| `scarlet-execution` | The compiler and runtime: `StageBuilder`, `Stage`, `Operation`/`WideOp`, `DAGScheduler`, `ExecutionPlanner`, `StageExecutor`, `ShuffleHandler`, `JoinExecutor`, `Task`, `ColumnLower`, `ColumnStage`, `ColumnOp`, `WideRun`. |
+| `scarlet-execution` | The compiler and runtime: `StageBuilder`, `Stage`, `Operation`/`WideOp`, `DAGScheduler`, `ExecutionPlanner`, `StageExecutor`, `ShuffleHandler`, `JoinExecutor`, `Task`, `ColumnLower`, `ColumnStage`, `ColumnOp`. |
 | `scarlet-runtime` | Execution SPIs (`TaskScheduler`, `ShuffleService`, `Partitioner`, `BroadcastService`) and local in-memory implementations. |
 | `scarlet-columnar` | Column batches, vector kernels, hash aggregate and join, wide join/group/order kernels, and a local hash exchange. |
 | `scarlet-sql` | SQL frontend: JSqlParser to wide `DistCollection` builders. Depends only on `api`. |
@@ -45,20 +45,18 @@ Execution is synchronous. There is no effect type on the path; Cats Effect was r
 does not compile SQL itself. `DefaultExecutionService` special-cases `Plan.Wide*` join,
 group, sort, limit, and a filter, compute, or project above one of those: a
 `ColumnarPlanner.tryRun` miss encodes the row child once and finishes on
-`WideRun`; a plan that cannot lower is refused. Construction of those nodes
-goes through `ColumnLower`. When `ScarletConf.columnStage` is on (the
-default), a narrow scan, filter, project, compute, and limit tree, a group, a
-hash or broadcast join, and a sort run on `ColumnStage` / `StageExecutor`
-instead of `WideRun`. Setting the flag to false keeps those nodes on
-`WideRun`, which remains the fallback and oracle. A keyed group and a hash join still emit one partition
-per shuffle bucket. The staged keyed group uses the same `HashExchange`
-bucket rule as `WideRun`, in memory, and does not hash-exchange through the
-shuffle first. The staged hash join uses the same `WideJoin` kernels
-and bucket rule as `WideRun`, in memory, and does not shuffle both sides
-first. A broadcast join, a sort, and a limit gather to one partition. The
+`ColumnStage`; a plan that cannot lower is refused. Construction of those nodes
+goes through `ColumnLower`. Every wide physical tree (a narrow scan, filter,
+project, compute, and limit tree, a group, a hash or broadcast join, a sort,
+and the set and window nodes) runs on `ColumnStage` / `StageExecutor`, the
+only wide executor; a tree it does not accept is refused. A keyed group and a
+hash join emit one partition per shuffle bucket. The staged keyed group uses
+the `HashExchange` bucket rule in memory and does not hash-exchange through
+the shuffle first. The staged hash join uses the `WideJoin` kernels and the
+same bucket rule in memory and does not shuffle both sides first. A broadcast join, a sort, and a limit gather to one partition. The
 staged broadcast join and the staged limit run in memory and do not
 shuffle. The user-visible sort partition count stays one; the staged sort
-uses the same `WideOrder` kernel as `WideRun` and does not range-shuffle into
+uses the `WideOrder` kernel and does not range-shuffle into
 that single partition. Group, sort, and live staged batches share one
 `MemoryAccount` on the query; `spillEnabled` stays false. See
 `docs/EXECUTION.md`.
@@ -69,7 +67,7 @@ DistCollection action or Sql.run
   -> DefaultExecutionService
        executePartitions:
          bare Plan.Source: return its partitions
-         Plan.Wide* join/group/sort/limit/filter/compute/project: ColumnLower then ColumnarPlanner.tryRun; ColumnStage when columnStage is on (the default), else WideRun
+         Plan.Wide* join/group/sort/limit/filter/compute/project: ColumnLower then ColumnarPlanner.tryRun on ColumnStage
          ColumnarPlanner.tryRun: lower and interpret an eligible plan
          otherwise DAGScheduler.executePartitions
        take:

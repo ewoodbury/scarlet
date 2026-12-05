@@ -4,7 +4,7 @@ import com.ewoodbury.scarlet.columnar.WideWindow
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Ranking window of already-encoded column batches, then one partition, matching [[WideRun]].
+ * Ranking window of already-encoded column batches, then one partition.
  *
  * This does not spill and does not use [[com.ewoodbury.scarlet.execution.ShuffleService]].
  */

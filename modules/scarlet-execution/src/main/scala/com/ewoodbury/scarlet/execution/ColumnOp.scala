@@ -6,9 +6,8 @@ import com.ewoodbury.scarlet.core.*
  * Physical column operator for a [[Rel]] that already exists.
  *
  * The default runner is [[ColumnStage]]. [[Rel]] and [[ColumnOp]] can be read from a wide plan;
- * they are not what runs. [[WideRun]] stays the test oracle, the path when column-stage is off,
- * and the fallback when the stage path declines a tree. [[PhysicalOp.Columns]] carries one of
- * these values.
+ * they are not what runs. [[PhysicalOp.Columns]] carries one of these values; [[ColumnStage]]
+ * refuses it.
  */
 enum ColumnOp:
   case Scan(schema: Schema)

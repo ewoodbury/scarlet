@@ -79,7 +79,7 @@ private[execution] object MixedAction:
     case other =>
       freeze(MixedJoin.partitions(other, query).getOrElse(runRow(other, query)))
 
-  /** Columnar when it lowers; otherwise encode once and finish on [[WideRun]]. */
+  /** Columnar when it lowers; otherwise encode once and finish on [[ColumnStage]]. */
   private def wideOrRefuse[A](plan: Plan[A], query: QueryContext): Seq[Partition[A]] =
     freeze(
       ColumnarPlanner

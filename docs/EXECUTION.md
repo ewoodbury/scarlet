@@ -19,14 +19,13 @@ DefaultExecutionService
         +-- ColumnarPlanner.tryRun
         |     typed plans  -> ColumnarInterpreter (pair / element kernels)
         |     wide plans   -> ColumnLower builds PhysicalOp.Wide* nodes;
-        |                      ColumnStage / StageExecutor when columnStage is
-        |                      on (the default); otherwise WideRun.
-        |                      ColumnStage.orWide still declines to WideRun.
+        |                      ColumnStage / StageExecutor, the only wide
+        |                      executor; a tree it does not accept is refused.
         |                      Hash join/group emit one partition per shuffle
         |                      bucket; sort/limit gather.
         |
         +-- wide special cases when tryRun misses
-        |     encode the row child once, then WideRun (same kernels as the hit)
+        |     encode the row child once, then ColumnStage (same as the hit)
         |     refuse if that path cannot build a physical tree
         |
         +-- MixedJoin / RowBoundary for some typed mixed plans
@@ -72,22 +71,20 @@ Wide API methods (`filterColumn`, `compute`, `joinColumns`, `groupColumns`, `sor
 builds the same `PhysicalOp.Wide*` nodes the executor already runs. When
 lowering succeeds, `ColumnStage` runs a narrow scan, filter, project,
 compute, and limit tree, a group, a join, and a sort as stages of column
-batches through `StageExecutor` when `ScarletConf.columnStage` is on (the
-default). Setting the flag to false keeps those nodes on `WideRun`, which
-remains the fallback when `ColumnStage.orWide` declines a tree, and the
-parity oracle. A limit applies
+batches through `StageExecutor`. It is the only wide executor; a tree it does
+not accept is refused. A limit applies
 `WideOrder.limit` to those batches in memory and gathers to one partition,
-matching `WideRun`, without a `ShuffleService` write. A
-group uses the same WideRun group kernels and `HashExchange` bucket rule, in
-memory; a keyed group emits one partition per shuffle bucket. A hash join uses the same `WideJoin` kernels
-and bucket rule as `WideRun`, in memory, and emits one partition per shuffle
+without a `ShuffleService` write. A
+group uses the `WideGroup` kernels and `HashExchange` bucket rule, in
+memory; a keyed group emits one partition per shuffle bucket. A hash join uses the `WideJoin` kernels
+and bucket rule, in memory, and emits one partition per shuffle
 bucket; a broadcast join probes the already-local build and gathers to one
-partition. Neither join writes through the shuffle. A sort uses the existing WideRun sort
-kernels on the staged batches and emits one partition, matching `WideRun`.
+partition. Neither join writes through the shuffle. A sort uses the `WideOrder` sort
+kernels on the staged batches and emits one partition.
 The user-visible sort partition count stays one; this does not change that
 parity pin. Because the result is already one partition, the sort does not
 range-shuffle and re-merge the same rows. The action decodes once at the end. `PhysicalOp.Columns` wraps a `ColumnOp` and is not the
-default plan; `ColumnStage` and `WideRun` decline it explicitly rather than
+default plan; `ColumnStage` refuses it explicitly rather than
 falling through a catch-all.
 
 Wide filter, project, and compute can stay partition-parallel. A wide hash join or a
@@ -101,16 +98,16 @@ to one partition.
 When `tryRun` of a sort, limit, group, join, or a filter, compute, or project above one
 of those misses, `DefaultExecutionService` and `MixedAction` run each row-only child
 in the same job, encode those rows to columns once, and finish the remaining wide
-operators on `ColumnStage.orWide` — the same kernels as the hit path. `columnarExecution` being
-off does not block this path: `WideRun` is called directly, not through
+operators on `ColumnStage.partitions` — the same kernels as the hit path. `columnarExecution` being
+off does not block this path: `ColumnStage` is called directly, not through
 `ColumnarPlanner.tryRun`. A lowerable child is reused without a row round-trip, so
-a `Filter(Group(Map))` tree becomes one `WideRun` call after the `Map` is encoded.
-When spill is on and a group bucket or a sort estimate is over budget, `WideRun`
+a `Filter(Group(Map))` tree becomes one `ColumnStage` call after the `Map` is encoded.
+When spill is on and a group bucket or a sort estimate is over budget, `ColumnSpill`
 decodes that input to numbered rows, calls `WideGroupSpill.fold` or
 `WideOrderSpill.sort`, and encodes the result back to a column batch. A plan that
 still cannot lower is refused: `StageBuilder` no longer compiles wide operators
 onto the stage DAG. A join whose output names are not unique still returns rows
-with the original schema after `WideRun` decodes the batches. The `Wide*Rows`
+with the original schema after `ColumnStage` decodes the batches. The `Wide*Rows`
 helpers live under test sources only; they are test-only oracles and are not
 reachable from `DefaultExecutionService`.
 
@@ -119,7 +116,7 @@ Group, sort, and live staged column batches reserve on the query's one
 stays false. A later operator on the same query sees the live working set when
 deciding whether an estimate is over `spillBudgetBytes`.
 
-## Spill on WideRun
+## Spill on ColumnStage
 
 Shared spill, null-key, and refusal policy is in `docs/SPILL-AND-NULLS.md`. When
 `spillEnabled` is on and a sort estimate exceeds `spillBudgetBytes`, each child
@@ -142,7 +139,7 @@ a single in-memory pass in the last bits of the mantissa, because partial sums
 are combined. Stores are job-tagged and released by P1.4 cleanup. A type the
 kernels do not accept is refused up front; it does not crash inside `WideGroup`.
 
-`WideGroupSpill` and `WideOrderSpill` still operate on numbered rows; `WideRun`
+`WideGroupSpill` and `WideOrderSpill` still operate on numbered rows; `ColumnSpill`
 decodes a column batch, calls those helpers, and encodes the result back. The
 in-memory fold and sort helpers live in `WideGroupFold` and `WideOrderSupport` so
 spill does not depend on a stage DAG.
@@ -152,7 +149,7 @@ spill does not depend on a stage DAG.
 `StageBuilder` still compiles typed plans (`groupByKey`, `sortBy`, cogroup, and
 the rest) onto the row stage DAG. A `Plan.Wide*` subtree that reaches
 `buildStageGraph` (for example a typed filter of a wide join) is materialized
-on `WideRun` and attached as a source. A wide plan that cannot lower is
+on `ColumnStage` and attached as a source. A wide plan that cannot lower is
 refused; this does not rebuild an Option B stage DAG.
 
 ## Decline vs ClassCastException
@@ -250,7 +247,7 @@ does not hold for that implementation.
 
 `StageExecutor` and `JoinExecutor` submit row tasks with `query.retryPolicy`.
 
-`WideRun` reads the query context: join and group width come from
+`ColumnStage` reads the query context: join and group width come from
 `query.conf.defaultShufflePartitions`, bucket work runs on `query.mapMorsels`, and
 group, sort, and hash-join exchange spill use `query.conf`. A join whose payload
 names are not unique keeps that schema on the miss fallback.

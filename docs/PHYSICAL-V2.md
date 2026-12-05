@@ -4,8 +4,8 @@ This is the target design for the wide-fold migration, not a description of the 
 tree. Current behavior is in `docs/EXECUTION.md`. The long-term target layout in
 `sparklet/physical-consolidation-2026-12-02.md` still holds. The active next-PR
 sequence is `sparklet/physical-stage-executor-2026-12-02.md` in `ewoodbury/notes`.
-The 2026-11-29 merged plan is historical: Option B is gone, and `WideRun` is the
-interim wide executor. Do not follow Phase 2 there.
+The 2026-11-29 merged plan is historical: Option B is gone, and `ColumnStage` is
+the only wide executor (`WideRun` was deleted). Do not follow Phase 2 there.
 
 The fold is consolidation, not a kernel rewrite. Specialized int, long, and string kernels
 stay. They are selected by schema and `ColumnKind`. Scala lambdas stay opaque. SQL stays a
@@ -56,7 +56,7 @@ silent refactor.
 **QueryContext.** A query owns its `ScarletConf`, scheduler, shuffle, broadcast, memory
 budget, metrics, and job id. The type now lives in `scarlet-execution`. Entry points
 (`DefaultExecutionService`, `ColumnarPlanner` try-paths, `DAGScheduler` / `StageBuilder`,
-`WideRun`, and `QueryContext.mapMorsels`) accept a context. DistCollection, `Sql.run`, and
+`ColumnStage`, and `QueryContext.mapMorsels`) accept a context. DistCollection, `Sql.run`, and
 the public `ExecutionService` methods are unchanged: they use
 `QueryContext.compatibility`, which reads process-global `ScarletConf` live and resolves
 `ScarletRuntime` once at creation. During `lower` / `try*`, `batchSize`, `parallelism`, and
@@ -87,12 +87,12 @@ are not inspected into `Expr`.
 
 ## Staging
 
-Wide operators run on `WideRun` for both hits and misses. When
+Wide operators run on `ColumnStage` for both hits and misses. When
 `ColumnarPlanner.tryRun` misses (or `columnarExecution` is off), the miss path
 encodes the row child once and finishes on those same kernels, so a keyed hash
 join or group still emits one partition per shuffle bucket. A plan that cannot
 lower is refused; there is no Option B stage DAG. When `spillEnabled` is on and
-a group bucket or a sort estimate is over budget, `WideRun` calls
+a group bucket or a sort estimate is over budget, `ColumnSpill` calls
 `WideGroupSpill` / `WideOrderSpill`. Hash-join exchange spill uses the same
 query conf. `spillEnabled` stays false by default. A green `make test-spill` is
 not default-path proof.
@@ -105,26 +105,23 @@ gathered sort exceeds `spillBudgetBytes`, that work spills through the existing
 `executionV2` (or a planner mode on `QueryContext`) stays off until a parity harness
 compares checksums, partition counts, and evidence that the columnar path actually ran.
 The default flips per frontend, not the whole engine. `ColumnStage` is the
-default production wide executor when lowering hits. `WideRun` remains the
-fallback when the stage path declines a tree, the parity oracle, and the path
-when `columnStage` is set to false. Construction already goes
-through `ColumnLower`. When `ScarletConf.columnStage` is on (the default), a
-narrow scan, filter, project, compute, and limit tree, a group, a join, and a
-sort run on `ColumnStage` / `StageExecutor`. A limit applies `WideOrder.limit`
+only wide executor; a tree it does not accept is refused. Construction already
+goes through `ColumnLower`. A narrow scan, filter, project, compute, and limit
+tree, a group, a join, and a sort run on `ColumnStage` / `StageExecutor`. A limit applies `WideOrder.limit`
 to the staged batches in memory and gathers to one partition, without a
-shuffle write. A group uses the same WideRun group kernels and
+shuffle write. A group uses the `WideGroup` kernels and
 `HashExchange` bucket rule, in memory, and does not write through the
 shuffle. A keyed group still emits one partition per shuffle bucket. A hash
-join uses the same `WideJoin` kernels and bucket rule as `WideRun`, in
+join uses the `WideJoin` kernels and bucket rule, in
 memory, and emits one partition per shuffle bucket; a broadcast join probes
 the already-local build and gathers to one partition. Neither join writes
-through the shuffle. A sort uses the existing WideRun sort kernels
+through the shuffle. A sort uses the `WideOrder` sort kernels
 on the staged batches and emits one partition. The user-visible sort partition
 count stays one. Because the result is already one partition, the sort does
 not range-shuffle and re-merge the same rows. Group, sort, and live staged
 batches share one `MemoryAccount` on the query. `spillEnabled` stays false.
-Production actions (collect, take, count, sum, and the tryRun-miss path) go through `ColumnStage` when the flag is on. `WideRun` remains the test oracle and the path when `columnStage` is false. `PhysicalOp.Columns` is not an execution path:
-`ColumnStage` and `WideRun` decline it explicitly.
+Production actions (collect, take, count, sum, and the tryRun-miss path) go through `ColumnStage`. The test oracles are the `Wide*Rows` row helpers and hand-written rows. `PhysicalOp.Columns` is not an execution path:
+`ColumnStage` refuses it explicitly.
 
 ## What this target does not do
 

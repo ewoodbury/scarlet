@@ -4,7 +4,7 @@ import com.ewoodbury.scarlet.columnar.WideUnique
 import com.ewoodbury.scarlet.core.*
 
 /**
- * INTERSECT or EXCEPT of already-encoded column batches, then one partition, matching [[WideRun]].
+ * INTERSECT or EXCEPT of already-encoded column batches, then one partition.
  *
  * Nulls in a column compare equal. Distinct INTERSECT keeps first-seen left rows that appear on
  * the right. Distinct EXCEPT keeps first-seen left rows that do not. `all` keeps or subtracts

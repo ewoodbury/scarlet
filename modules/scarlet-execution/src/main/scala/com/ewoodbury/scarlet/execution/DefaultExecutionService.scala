@@ -125,8 +125,8 @@ class DefaultExecutionService extends ExecutionService {
   }
 
   /**
-   * Columnar filter when it lowers. Otherwise encode the child once and finish on [[WideRun]]. A
-   * plan that still cannot lower is refused.
+   * Columnar filter when it lowers. Otherwise encode the child once and finish on [[ColumnStage]].
+   * A plan that still cannot lower is refused.
    */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def wideFilterPartitions[A](
@@ -139,7 +139,8 @@ class DefaultExecutionService extends ExecutionService {
       .getOrElse(WideMissKernels.refuse(plan))
 
   /**
-   * Columnar compute when it lowers. Otherwise encode the child once and finish on [[WideRun]].
+   * Columnar compute when it lowers. Otherwise encode the child once and finish on
+   * [[ColumnStage]].
    */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def wideComputePartitions[A](
@@ -153,8 +154,8 @@ class DefaultExecutionService extends ExecutionService {
 
   /**
    * Columnar wide join when it lowers. Otherwise encode the children once and finish on
-   * [[WideRun]]. `Plan` is invariant, so the row partitions are cast back to the caller's element
-   * type. [[Plan.WideJoinOp]] is always `Plan[WideRow]`.
+   * [[ColumnStage]]. `Plan` is invariant, so the row partitions are cast back to the caller's
+   * element type. [[Plan.WideJoinOp]] is always `Plan[WideRow]`.
    */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def wideJoinPartitions[A](
@@ -166,7 +167,9 @@ class DefaultExecutionService extends ExecutionService {
       .orElse(WideMissKernels.partitions(plan, query))
       .getOrElse(WideMissKernels.refuse(plan))
 
-  /** Columnar left outer join when it lowers. Otherwise encode once and finish on [[WideRun]]. */
+  /**
+   * Columnar left outer join when it lowers. Otherwise encode once and finish on [[ColumnStage]].
+   */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def wideLeftJoinPartitions[A](
       plan: Plan[A],
@@ -178,9 +181,9 @@ class DefaultExecutionService extends ExecutionService {
       .getOrElse(WideMissKernels.refuse(plan))
 
   /**
-   * Columnar wide group when it lowers. Otherwise encode the child once and finish on [[WideRun]].
-   * `Plan` is invariant, so the row partitions are cast back to the caller's element type.
-   * [[Plan.WideGroupOp]] is always `Plan[WideRow]`.
+   * Columnar wide group when it lowers. Otherwise encode the child once and finish on
+   * [[ColumnStage]]. `Plan` is invariant, so the row partitions are cast back to the caller's
+   * element type. [[Plan.WideGroupOp]] is always `Plan[WideRow]`.
    */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def wideGroupPartitions[A](
@@ -193,7 +196,8 @@ class DefaultExecutionService extends ExecutionService {
       .getOrElse(WideMissKernels.refuse(plan))
 
   /**
-   * Columnar wide sort when it lowers. Otherwise encode the child once and finish on [[WideRun]].
+   * Columnar wide sort when it lowers. Otherwise encode the child once and finish on
+   * [[ColumnStage]].
    */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def wideSortPartitions[A](
@@ -206,7 +210,8 @@ class DefaultExecutionService extends ExecutionService {
       .getOrElse(WideMissKernels.refuse(plan))
 
   /**
-   * Columnar wide limit when it lowers. Otherwise encode the child once and finish on [[WideRun]].
+   * Columnar wide limit when it lowers. Otherwise encode the child once and finish on
+   * [[ColumnStage]].
    */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def wideLimitPartitions[A](
@@ -219,8 +224,8 @@ class DefaultExecutionService extends ExecutionService {
       .getOrElse(WideMissKernels.refuse(plan))
 
   /**
-   * Columnar project when it lowers. Otherwise encode the child once and finish on [[WideRun]]. A
-   * plan that still cannot lower is refused.
+   * Columnar project when it lowers. Otherwise encode the child once and finish on
+   * [[ColumnStage]]. A plan that still cannot lower is refused.
    */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def wideProjectPartitions[A](
