@@ -210,7 +210,7 @@ private[sql] object SqlFinish:
         else limitCount(node)
       if skip == 0 then rows.limitColumns(count) else rows.limitColumns(count, skip)
 
-  private def fetchCount(node: Fetch): Int =
+  private[sql] def fetchCount(node: Fetch): Int =
     val params = node.getFetchParameters.asScala.map(_.toLowerCase).toVector
     if params.contains("ties") then SqlConvert.unsupported(node)
     if params.exists(param => param != "row" && param != "rows" && param != "only") then
