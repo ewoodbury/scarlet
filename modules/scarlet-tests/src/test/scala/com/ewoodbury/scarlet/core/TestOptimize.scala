@@ -557,3 +557,29 @@ class TestOptimize extends AnyFlatSpec with Matchers:
       Vector(0 -> "n"),
     )
   }
+
+  "a project over a sorted compute" should "drop the compute and stay above the sort" in {
+    val computed = Rel.Compute(scan, ColumnExpr.Add(0, 1), "s")
+    val inner = Rel.Project(computed, Vector(0 -> "n", 2 -> "s"))
+    val sorted = Rel.Sort(inner, Vector(SortKey(0, descending = false)))
+    Optimize.simplify(Rel.Project(sorted, Vector(0 -> "n"))) shouldBe Rel.Project(
+      Rel.Sort(Rel.Project(scan, Vector(0 -> "n")), Vector(SortKey(0, descending = false))),
+      Vector(0 -> "n"),
+    )
+  }
+
+  it should "keep the compute when the sort reads it" in {
+    val computed = Rel.Compute(scan, ColumnExpr.Add(0, 1), "s")
+    val inner = Rel.Project(computed, Vector(0 -> "n", 2 -> "s"))
+    val project =
+      Rel.Project(Rel.Sort(inner, Vector(SortKey(1, descending = false))), Vector(0 -> "n"))
+    Optimize.simplify(project) shouldBe project
+  }
+
+  it should "keep the compute when the outer project reads it" in {
+    val computed = Rel.Compute(scan, ColumnExpr.Add(0, 1), "s")
+    val inner = Rel.Project(computed, Vector(0 -> "n", 2 -> "s"))
+    val project =
+      Rel.Project(Rel.Sort(inner, Vector(SortKey(0, descending = false))), Vector(1 -> "s"))
+    Optimize.simplify(project) shouldBe project
+  }
