@@ -11,7 +11,8 @@ package com.ewoodbury.scarlet.core
  * moves under a sort, and a filter of a union moves to both arms; a filter of a distinct moves
  * under it; a filter stays above a limit. A project over a join keeps only the used columns and
  * the join keys on each side. A compute whose inputs are literals folds to a literal column. A
- * filter that is always true is dropped.
+ * project that does not read a computed column drops that compute. A filter that is always true is
+ * dropped.
  *
  * There is no join reorder and no cost model. Unused group measures stay in place.
  */
@@ -42,6 +43,11 @@ object Optimize:
             if keys.forall(key => outer.exists(_._1 == key.ordinal)) =>
           val moved = keys.map(key => key.copy(ordinal = outer.indexWhere(_._1 == key.ordinal)))
           Rel.Sort(simplify(Rel.Project(inner, outer)), moved)
+        // A compute always appends one column. If the project never reads that column, drop it.
+        case Rel.Compute(inner, _, _)
+            if width(inner)
+              .exists(w => outer.forall((ordinal, _) => ordinal >= 0 && ordinal < w)) =>
+          simplify(Rel.Project(inner, outer))
         case other => Rel.Project(other, outer)
     case Rel.Filter(input, column, compare) =>
       simplify(input) match

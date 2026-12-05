@@ -534,3 +534,26 @@ class TestOptimize extends AnyFlatSpec with Matchers:
       skip = 0,
     )
   }
+
+  "a project of a compute" should "drop the compute when it is unread" in {
+    val computed = Rel.Compute(scan, ColumnExpr.Add(0, 1), "s")
+    Optimize.simplify(Rel.Project(computed, Vector(0 -> "n"))) shouldBe Rel.Project(
+      scan,
+      Vector(0 -> "n"),
+    )
+  }
+
+  it should "keep the compute when the project reads it" in {
+    val computed = Rel.Compute(scan, ColumnExpr.Add(0, 1), "s")
+    val project = Rel.Project(computed, Vector(2 -> "s"))
+    Optimize.simplify(project) shouldBe project
+  }
+
+  it should "drop a stacked unread compute" in {
+    val first = Rel.Compute(scan, ColumnExpr.Add(0, 1), "s")
+    val second = Rel.Compute(first, ColumnExpr.Add(0, 1), "t")
+    Optimize.simplify(Rel.Project(second, Vector(0 -> "n"))) shouldBe Rel.Project(
+      scan,
+      Vector(0 -> "n"),
+    )
+  }
