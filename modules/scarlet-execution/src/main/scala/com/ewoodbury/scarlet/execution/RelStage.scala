@@ -179,20 +179,48 @@ private[execution] object RelStage:
       val (parts, rest) = run(input, sources, query)
       val kept = rowsOf(parts).drop(skip).take(count)
       (Seq(Partition(kept)), rest)
-    case Rel.Join(left, right, _, _, _, _) =>
+    case Rel.Join(left, right, leftKey, rightKey, broadcast, outer) =>
       val (leftParts, afterLeft) = run(left, sources, query)
       val (rightParts, afterRight) = run(right, afterLeft, query)
-      if emptyParts(leftParts) && emptyParts(rightParts) then
+      if !outer && (emptyParts(leftParts) || emptyParts(rightParts)) then
         (Seq(Partition(Vector.empty[WideRow])), afterRight)
-      else throw refused(rel)
+      else if emptyParts(leftParts) && emptyParts(rightParts) then
+        (Seq(Partition(Vector.empty[WideRow])), afterRight)
+      else
+        val joined = for {
+          leftFields <- WidePack.fieldsFromParts(leftParts)
+          rightFields <- WidePack.fieldsFromParts(rightParts)
+        } yield {
+          val leftScan = columnScan(leftParts, leftFields)
+          val rightScan = columnScan(rightParts, rightFields)
+          if keysOk(leftScan, rightScan, leftKey, rightKey) then
+            Some(
+              ColumnLower.lowerJoin(
+                leftScan,
+                rightScan,
+                leftKey,
+                rightKey,
+                broadcast,
+                outer,
+              ),
+            )
+          else None
+        }
+        joined.flatten match
+          case Some(op) => (ColumnStage.partitions(op, query), afterRight)
+          case None => throw refused(rel)
     case Rel.Aggregate(input, keys, measures) =>
       val (parts, rest) = run(input, sources, query)
       if emptyParts(parts) then (Seq(Partition(Vector.empty[WideRow])), rest)
       else
-        WidePack.fieldsFromParts(parts).foreach { fields =>
-          WideGroupFold.refuseIllegal(fields, keys, measures)
-        }
-        throw refused(rel)
+        WidePack.fieldsFromParts(parts) match
+          case Some(fields) =>
+            ColumnLower.lowerGroup(columnScan(parts, fields), fields, keys, measures) match
+              case Some(grouped) => (ColumnStage.partitions(grouped, query), rest)
+              case None =>
+                WideGroupFold.refuseIllegal(fields, keys, measures)
+                throw refused(rel)
+          case None => throw refused(rel)
     case _ =>
       throw refused(rel)
 
@@ -279,6 +307,13 @@ private[execution] object RelStage:
           true
         case _ => false
     }
+
+  private def columnScan(parts: Seq[Partition[_]], fields: Vector[ColumnField]): PhysicalOp =
+    val rows = rowsOf(parts)
+    val table =
+      if WidePack.unique(fields) then WidePack.toColumns(rows, fields)
+      else WidePack.packed(rows, fields)
+    PhysicalOp.Scan(PhysicalOp.Kind.Columns, Seq(Partition(table)))
 
   private def emptyScan(op: PhysicalOp): Boolean = op match
     case PhysicalOp.Scan(_, parts) => emptyParts(parts)

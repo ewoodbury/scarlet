@@ -76,9 +76,7 @@ private[api] object GroupPlan:
       keys: Vector[Int],
       measures: Vector[Measure],
   ): Plan[WideRow] =
-    WideRel
-      .map(plan)(rel => Rel.Aggregate(rel, keys, measures))
-      .getOrElse(Plan.WideGroupOp(plan, keys, measures))
+    WideRel.map(plan)(rel => Rel.Aggregate(rel, keys, measures))
 
   private def bundle(measure: Int): Vector[Measure] =
     Vector(Measure.Sum(measure), Measure.Min(measure), Measure.Max(measure))

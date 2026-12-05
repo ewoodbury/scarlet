@@ -62,9 +62,7 @@ final case class DistCollection[A](plan: Plan[A]):
       ev: A =:= WideRow,
   ): DistCollection[WideRow] =
     DistCollection(
-      WideRel
-        .map(widePlan)(rel => Rel.Filter(rel, ordinal, compare))
-        .getOrElse(Plan.WideFilterOp(widePlan, ordinal, compare)),
+      WideRel.map(widePlan)(rel => Rel.Filter(rel, ordinal, compare)),
     )
 
   /**
@@ -75,9 +73,7 @@ final case class DistCollection[A](plan: Plan[A]):
       ev: A =:= WideRow,
   ): DistCollection[WideRow] =
     DistCollection(
-      WideRel
-        .map(widePlan)(rel => Rel.Project(rel, spec))
-        .getOrElse(Plan.WideProjectOp(widePlan, spec)),
+      WideRel.map(widePlan)(rel => Rel.Project(rel, spec)),
     )
 
   /**
@@ -91,9 +87,7 @@ final case class DistCollection[A](plan: Plan[A]):
   def compute(expr: ColumnExpr, name: String)(using ev: A =:= WideRow): DistCollection[WideRow] =
     WideFields.known(widePlan).foreach(fields => ColumnExpr.checked(expr, fields, name))
     DistCollection(
-      WideRel
-        .map(widePlan)(rel => Rel.Compute(rel, expr, name))
-        .getOrElse(Plan.WideComputeOp(widePlan, expr, name)),
+      WideRel.map(widePlan)(rel => Rel.Compute(rel, expr, name)),
     )
 
   /**
@@ -239,9 +233,7 @@ final case class DistCollection[A](plan: Plan[A]):
       case Some(next) => Vector(SortKey(ordinal, descending), SortKey(next, false))
       case None => Vector(SortKey(ordinal, descending))
     DistCollection(
-      WideRel
-        .map(widePlan)(rel => Rel.Sort(rel, keys))
-        .getOrElse(Plan.WideSortOp(widePlan, keys)),
+      WideRel.map(widePlan)(rel => Rel.Sort(rel, keys)),
     )
 
   private def wideJoin(
@@ -253,14 +245,9 @@ final case class DistCollection[A](plan: Plan[A]):
   )(using ev: A =:= WideRow): DistCollection[WideRow] =
     val left = JoinKey(leftOrdinal)
     val key = JoinKey(rightOrdinal)
-    val joined = WideRel
-      .join(widePlan, right.plan) { (leftRel, rightRel) =>
-        Rel.Join(leftRel, rightRel, left, key, broadcast, outer)
-      }
-      .getOrElse {
-        if outer then Plan.WideLeftJoinOp(widePlan, right.plan, left, key, broadcast)
-        else Plan.WideJoinOp(widePlan, right.plan, left, key, broadcast)
-      }
+    val joined = WideRel.join(widePlan, right.plan) { (leftRel, rightRel) =>
+      Rel.Join(leftRel, rightRel, left, key, broadcast, outer)
+    }
     DistCollection(joined)
 
   private def acceptSort(fields: Vector[ColumnField], ordinal: Int): Unit =
@@ -284,9 +271,7 @@ final case class DistCollection[A](plan: Plan[A]):
     require(count >= 0, "limit must not be negative")
     require(skip >= 0, "offset must not be negative")
     DistCollection(
-      WideRel
-        .map(widePlan)(rel => Rel.Limit(rel, count, skip))
-        .getOrElse(Plan.WideLimitOp(widePlan, count, skip)),
+      WideRel.map(widePlan)(rel => Rel.Limit(rel, count, skip)),
     )
 
   /**

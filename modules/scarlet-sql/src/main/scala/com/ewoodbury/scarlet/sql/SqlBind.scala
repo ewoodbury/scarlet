@@ -19,12 +19,10 @@ private[sql] object SqlBind:
   private[sql] def prepare(rows: DistCollection[WideRow]): DistCollection[WideRow] =
     if !ScarletConf.get.optimize then rows
     else
-      WideRel.of(rows.plan) match
-        case None => rows
-        case Some((rel, sources)) =>
-          val simplified = Optimize.simplify(rel)
-          if simplified == rel then rows
-          else DistCollection(Plan.RelOp(simplified, sources))
+      val (rel, sources) = WideRel.of(rows.plan)
+      val simplified = Optimize.simplify(rel)
+      if simplified == rel then rows
+      else DistCollection(Plan.RelOp(simplified, sources))
 
   def apply(result: SqlResult): SqlResult =
     result match
@@ -32,8 +30,6 @@ private[sql] object SqlBind:
       case SqlResult.Value(value, plan) => SqlResult.Value(value, rebuild(plan))
 
   private def rebuild(plan: Plan[WideRow]): Plan[WideRow] =
-    val (bound, sources) = WideRel.of(plan).getOrElse {
-      throw new IllegalArgumentException("sql did not bind to Rel")
-    }
+    val (bound, sources) = WideRel.of(plan)
     val rel = if ScarletConf.get.optimize then Optimize.simplify(bound) else bound
     Plan.RelOp(rel, sources)

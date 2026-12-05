@@ -922,13 +922,8 @@ object StageBuilder:
         )
         (stageId, None)
 
-      case Plan.RelOp(_, sources) if sources.isEmpty =>
+      case _: Plan.RelOp =>
         throw new IllegalArgumentException("Rel is not executed")
-
-      case Plan.RelOp(rel, sources) =>
-        val parts = RelStage.partitions(rel, sources, ctx.query)
-        val source = Plan.Source(parts, Plan.SourceDescriptor.Unknown)
-        buildStagesFromPlan(ctx, source, builderMap, dependencies)
     }
   }
 
