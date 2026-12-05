@@ -40,14 +40,9 @@ final case class ScarletConf(
     /** When true, `Int` and `(Int, Int)` plans run on the columnar kernels. */
     columnarExecution: Boolean = true,
     /**
-     * When true, SQL rebuilds its wide plan from [[Rel]] before execution. On by default. The
-     * rebuilt plan reads back as the same [[Rel]].
-     */
-    sqlRel: Boolean = true,
-    /**
-     * When true, and [[sqlRel]] is on, the bound [[Rel]] is simplified before the wide plan is
-     * rebuilt. On by default. The rewrite pushes a filter under a project and drops an unused
-     * inner project column.
+     * When true, the bound [[Rel]] is simplified before the wide plan is rebuilt. On by default.
+     * SQL always rebuilds that plan from [[Rel]]. The rewrite pushes a filter under a project and
+     * drops an unused inner project column.
      */
     optimize: Boolean = true,
     /** Rows per morsel on the columnar path. */

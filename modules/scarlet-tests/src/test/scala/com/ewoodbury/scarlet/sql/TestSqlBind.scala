@@ -9,8 +9,8 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
 
 /**
- * sqlRel and optimize on vs off agree on rows and partition counts. A scalar long is computed on
- * the same simplified plan that is attached.
+ * Optimize on and off agree on rows and partition counts. SQL always rebuilds from Rel. A scalar
+ * long is computed on the same simplified plan that is attached.
  */
 class TestSqlBind extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -21,7 +21,6 @@ class TestSqlBind extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     threadPoolSize = 2,
     defaultShufflePartitions = 2,
     spillEnabled = false,
-    sqlRel = true,
     optimize = true,
   )
 
@@ -34,7 +33,7 @@ class TestSqlBind extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     ScarletConf.set(original)
     ()
 
-  "a filtered select" should "match with sqlRel on" in {
+  "a filtered select" should "match with optimize on" in {
     sameRowsAndPartitions("select n from t where n > 0", Map("t" -> numbers))
   }
 
@@ -101,12 +100,12 @@ class TestSqlBind extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   "an ungrouped count" should "match the attached plan" in {
     val tables = Map("t" -> numbers)
-    val off = scalar("select count(*) from t", tables, sqlRel = false, optimize = false)
-    val on = scalar("select count(*) from t", tables, sqlRel = true, optimize = true)
+    val off = scalar("select count(*) from t", tables, optimize = false)
+    val on = scalar("select count(*) from t", tables, optimize = true)
     on.value shouldBe off.value
     on.value shouldBe 3L
     DistCollection(on.plan).count() shouldBe on.value
-    val counted = scalar("select count(n) from t", tables, sqlRel = true, optimize = true)
+    val counted = scalar("select count(n) from t", tables, optimize = true)
     counted.value shouldBe on.value
     DistCollection(counted.plan).count() shouldBe counted.value
   }
@@ -124,17 +123,16 @@ class TestSqlBind extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       tables: Map[String, DistCollection[WideRow]],
   ): (Run, Run) =
     (
-      run(sql, tables, sqlRel = false, optimize = false),
-      run(sql, tables, sqlRel = true, optimize = true),
+      run(sql, tables, optimize = false),
+      run(sql, tables, optimize = true),
     )
 
   private def run(
       sql: String,
       tables: Map[String, DistCollection[WideRow]],
-      sqlRel: Boolean,
       optimize: Boolean,
   ): Run =
-    ScarletConf.set(base.copy(sqlRel = sqlRel, optimize = optimize))
+    ScarletConf.set(base.copy(optimize = optimize))
     Sql.run(sql, tables) match
       case SqlResult.Rows(rows) =>
         val parts = ExecutionService.get.executePartitions(rows.plan)
@@ -148,10 +146,9 @@ class TestSqlBind extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   private def scalar(
       sql: String,
       tables: Map[String, DistCollection[WideRow]],
-      sqlRel: Boolean,
       optimize: Boolean,
   ): Scalar =
-    ScarletConf.set(base.copy(sqlRel = sqlRel, optimize = optimize))
+    ScarletConf.set(base.copy(optimize = optimize))
     Sql.run(sql, tables) match
       case SqlResult.Value(value, plan) => Scalar(value, plan)
       case SqlResult.Rows(_) => fail(s"expected a value: $sql")

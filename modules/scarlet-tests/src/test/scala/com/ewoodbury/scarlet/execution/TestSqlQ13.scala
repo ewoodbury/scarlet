@@ -22,7 +22,6 @@ class TestSqlQ13 extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     threadPoolSize = 2,
     defaultShufflePartitions = 2,
     spillEnabled = false,
-    sqlRel = true,
   )
 
   override def beforeEach(): Unit =

@@ -20,7 +20,6 @@ class TestSqlSetScalar extends AnyFlatSpec with BeforeAndAfterEach with SqlQuery
     threadPoolSize = 2,
     defaultShufflePartitions = 2,
     spillEnabled = false,
-    sqlRel = true,
   )
 
   override def beforeEach(): Unit =

@@ -23,7 +23,6 @@ class TestSqlDecimalOrder extends AnyFlatSpec with Matchers with BeforeAndAfterE
     threadPoolSize = 2,
     defaultShufflePartitions = 2,
     spillEnabled = false,
-    sqlRel = true,
   )
 
   override def beforeEach(): Unit =
