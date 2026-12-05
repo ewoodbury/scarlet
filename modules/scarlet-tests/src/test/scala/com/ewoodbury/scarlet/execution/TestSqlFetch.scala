@@ -7,9 +7,9 @@ import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
 
 /**
- * FETCH FIRST / NEXT n ROW[S] ONLY is a limit, including after a set operation. OFFSET combines
- * with it. WITH TIES and a FETCH together with LIMIT are refused. Rows match optimize off, the row
- * path, and DuckDB.
+ * FETCH FIRST / NEXT n ROW[S] ONLY is a limit, including after UNION [ALL], INTERSECT [ALL], and
+ * EXCEPT [ALL]. OFFSET combines with it. WITH TIES and a FETCH together with LIMIT are refused.
+ * Rows match optimize off, the row path, and DuckDB.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals"))
 class TestSqlFetch extends AnyFlatSpec with BeforeAndAfterEach with SqlQueryCheck:
@@ -104,10 +104,50 @@ class TestSqlFetch extends AnyFlatSpec with BeforeAndAfterEach with SqlQueryChec
     )
   }
 
+  // dups: 1,1,2,2,2,3,3   others: 1,2,2,4,1
+  "a fetch after a union" should "dedupe then keep the first rows" in {
+    val sql =
+      "select id from dups union select id from others order by id fetch first 3 rows only"
+    same(sql, ints(1, 2, 3)) shouldBe
+      "WideLimit(WideSort(WideDistinct(Union(Scan, Scan))))"
+  }
+
+  "a fetch after an intersect" should "keep the first shared values" in {
+    val sql =
+      "select id from dups intersect select id from others order by id fetch first 1 row only"
+    same(sql, ints(1)) should include("WideLimit(WideSort(WideIntersect(")
+  }
+
+  "a fetch after an intersect all" should "keep the first copies" in {
+    val sql =
+      "select id from dups intersect all select id from others order by id fetch first 3 rows only"
+    same(sql, ints(1, 1, 2)) should include("WideLimit(WideSort(WideIntersect(")
+  }
+
+  "a fetch after an except" should "keep the first leftover values" in {
+    val sql =
+      "select id from dups except select id from others order by id fetch first 1 row only"
+    same(sql, ints(3)) should include("WideLimit(WideSort(WideExcept(")
+  }
+
+  "a fetch after an except all" should "keep the first leftover copies" in {
+    val sql =
+      "select id from dups except all select id from others order by id fetch first 2 rows only"
+    same(sql, ints(2, 3)) should include("WideLimit(WideSort(WideExcept(")
+  }
+
   private def tables: Map[String, DistCollection[WideRow]] =
     Map(
       "ids" -> DistCollection.ofColumns(
         Vector(WideInput.ints("id", Array(1, 2, 3, 4, 5, 6, 7, 8))),
+        1,
+      ),
+      "dups" -> DistCollection.ofColumns(
+        Vector(WideInput.ints("id", Array(1, 1, 2, 2, 2, 3, 3))),
+        1,
+      ),
+      "others" -> DistCollection.ofColumns(
+        Vector(WideInput.ints("id", Array(1, 2, 2, 4, 1))),
         1,
       ),
     )
