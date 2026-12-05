@@ -9,8 +9,7 @@ import com.sun.management.ThreadMXBean
  * returns, so a caller-only delta misses them. The watch reads while the action runs.
  *
  * `parkNanos` is the watch interval. Join-build uses 20 µs; the query and cross-engine benches use
- * 50 µs. DistCollectionStudy keeps its own probe: `sample` returns elapsed nanos, a full table
- * returns -1 instead of throwing, and the watch parks 200 µs.
+ * 50 µs.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[execution] final class AllocProbe(bean: ThreadMXBean, parkNanos: Long = 50000L):
