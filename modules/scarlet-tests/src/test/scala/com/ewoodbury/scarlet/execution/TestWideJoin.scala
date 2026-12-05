@@ -71,6 +71,8 @@ class TestWideJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     ColumnarPlanner.lower(broadcast.plan).map(_.shape) shouldBe Some(
       "WideBroadcastJoin(Scan,Scan)",
     )
+    hashed.count() shouldBe expected.size.toLong
+    broadcast.count() shouldBe expected.size.toLong
     HashJoin.resetKernelCallsForTest()
     val hashRows = both(hashed)
     HashJoin.kernelCallsForTest should be > 0

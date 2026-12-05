@@ -1,6 +1,15 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.{ColumnBatch, WideBatch, WideExpr, WideOrder}
+import com.ewoodbury.scarlet.columnar.{
+  ColumnBatch,
+  ColumnPipeline,
+  Int32Column,
+  LogicalType,
+  Validity,
+  WideBatch,
+  WideExpr,
+  WideOrder,
+}
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -37,7 +46,190 @@ private[execution] object ColumnStage:
     stagedTables(op, query).map(_.batch)
 
   def rowCount(op: PhysicalOp, query: QueryContext): Long =
-    stagedTables(op, query).foldLeft(0L)((total, slice) => total + slice.batch.length.toLong)
+    compiled(op)
+      .flatMap(tree => countIntJoin(tree, query))
+      .getOrElse {
+        stagedTables(op, query).foldLeft(0L)((total, slice) => total + slice.batch.length.toLong)
+      }
+
+  /**
+   * Row count of an int inner join without writing the match columns.
+   *
+   * A project above the join does not change the count. A filter or compute above it is replayed
+   * on the left input when every ordinal is a left column or a value computed from one. That is
+   * the same multiset for an inner join. Any other tree, including an outer join, is counted from
+   * the staged batches.
+   */
+  private def countIntJoin(tree: Tree, query: QueryContext): Option[Long] = tree match
+    case Tree.Join(left, right, leftKey, rightKey, _, false) =>
+      countKeys(left, right, leftKey, rightKey, Vector.empty, query)
+    case Tree.Chain(Tree.Join(left, right, leftKey, rightKey, _, false), pieces) =>
+      joinSteps(pieces).flatMap { steps =>
+        countKeys(left, right, leftKey, rightKey, steps, query)
+      }
+    case Tree.Chain(input, pieces) if keepsRows(pieces) =>
+      countIntJoin(input, query)
+    case _ => None
+
+  private def keepsRows(pieces: Vector[Piece]): Boolean =
+    pieces.forall {
+      case Piece.Narrow(steps) =>
+        steps.forall {
+          case Step.Project(_) | Step.Compute(_, _) => true
+          case Step.Filter(_, _) => false
+        }
+      case Piece.Sort(_) => true
+      case _ => false
+    }
+
+  /** Narrow steps above a join. [[None]] when a limit or group sits there. */
+  private def joinSteps(pieces: Vector[Piece]): Option[Vector[Step]] =
+    pieces.foldLeft(Option(Vector.empty[Step])) { (acc, piece) =>
+      acc.flatMap { found =>
+        piece match
+          case Piece.Narrow(more) => Some(found ++ more)
+          case Piece.Sort(_) => Some(found)
+          case _ => None
+      }
+    }
+
+  private def countKeys(
+      left: Tree,
+      right: Tree,
+      leftKey: Int,
+      rightKey: Int,
+      steps: Vector[Step],
+      query: QueryContext,
+  ): Option[Long] =
+    val leftParts = eval(left, query)
+    val rightParts = eval(right, query)
+    val leftFields = ColumnSlices.fieldsOption(leftParts)
+    val rightFields = ColumnSlices.fieldsOption(rightParts)
+    (leftFields, rightFields) match
+      case (Some(leftSchema), Some(rightSchema))
+          if intKey(leftSchema, leftKey) && intKey(rightSchema, rightKey) &&
+            rightSchema.nonEmpty =>
+        val outputWidth = leftSchema.size + rightSchema.size - 1
+        replayLeft(ColumnSlices.batches(leftParts), leftSchema, outputWidth, steps).map {
+          leftBatches =>
+            val rightBatches = ColumnSlices.batches(rightParts)
+            if leftBatches.forall(_.length == 0) || rightBatches.forall(_.length == 0) then 0L
+            else
+              ColumnPipeline.countInner(
+                keyPairs(leftBatches, leftKey),
+                keyPairs(rightBatches, rightKey),
+                ColumnarPlanner.shuffleWidth,
+                ColumnarPlanner.parallelism,
+                ColumnarPlanner.batchSize,
+              )
+        }
+      case (None, None) => Some(0L)
+      case _ => None
+
+  private def intKey(fields: Vector[ColumnField], ordinal: Int): Boolean =
+    fields.lift(ordinal).exists { field =>
+      field.kind match
+        case ColumnKind.Int32 => true
+        case _ => false
+    }
+
+  /**
+   * Replays join-output filters and computes on the left batches.
+   *
+   * Appended columns land at the end of the left batch. A project ends the walk. A later filter,
+   * or a column from the right side, returns [[None]].
+   */
+  private def replayLeft(
+      batches: Seq[ColumnBatch],
+      fields: Vector[ColumnField],
+      outputWidth: Int,
+      steps: Vector[Step],
+  ): Option[Seq[ColumnBatch]] =
+    val start = (batches, fields, 0, false)
+    steps
+      .foldLeft(Option(start)) { (acc, step) =>
+        acc.flatMap { (current, localFields, appended, projected) =>
+          step match
+            case Step.Project(_) =>
+              Some((current, localFields, appended, true))
+            case _ if projected => None
+            case Step.Filter(ordinal, compare) =>
+              localOrdinal(ordinal, fields.size, outputWidth, appended).map { at =>
+                (
+                  current.map(batch => WideBatch.filter(batch, at, compare)),
+                  localFields,
+                  appended,
+                  false,
+                )
+              }
+            case Step.Compute(expr, name) =>
+              moved(expr, fields.size, outputWidth, appended).flatMap { local =>
+                ColumnExpr.resultKind(local, localFields).map { kind =>
+                  val next = current.map { batch =>
+                    WideExpr.append(batch, localFields, local, name)._2
+                  }
+                  (next, localFields :+ ColumnField(name, kind), appended + 1, false)
+                }
+              }
+        }
+      }
+      .map { (current, _, _, _) => current }
+
+  private def localOrdinal(
+      ordinal: Int,
+      leftWidth: Int,
+      outputWidth: Int,
+      appended: Int,
+  ): Option[Int] =
+    if ordinal >= 0 && ordinal < leftWidth then Some(ordinal)
+    else if ordinal >= outputWidth && ordinal < outputWidth + appended then
+      Some(leftWidth + (ordinal - outputWidth))
+    else None
+
+  private def moved(
+      expr: ColumnExpr,
+      leftWidth: Int,
+      outputWidth: Int,
+      appended: Int,
+  ): Option[ColumnExpr] =
+    def at(ordinal: Int): Option[Int] = localOrdinal(ordinal, leftWidth, outputWidth, appended)
+    expr match
+      case ColumnExpr.Add(left, right) =>
+        for { one <- at(left); other <- at(right) } yield ColumnExpr.Add(one, other)
+      case ColumnExpr.Sub(left, right) =>
+        for { one <- at(left); other <- at(right) } yield ColumnExpr.Sub(one, other)
+      case ColumnExpr.Mul(left, right) =>
+        for { one <- at(left); other <- at(right) } yield ColumnExpr.Mul(one, other)
+      case ColumnExpr.Div(left, right) =>
+        for { one <- at(left); other <- at(right) } yield ColumnExpr.Div(one, other)
+      case ColumnExpr.Compare(op, left, right) =>
+        for { one <- at(left); other <- at(right) } yield ColumnExpr.Compare(op, one, other)
+      case ColumnExpr.And(left, right) =>
+        for { one <- at(left); other <- at(right) } yield ColumnExpr.And(one, other)
+      case ColumnExpr.Or(left, right) =>
+        for { one <- at(left); other <- at(right) } yield ColumnExpr.Or(one, other)
+      case ColumnExpr.Not(input) => at(input).map(ColumnExpr.Not.apply)
+      case lit: ColumnExpr.Lit => Some(lit)
+      case _ => None
+
+  private def keyPairs(batches: Seq[ColumnBatch], key: Int): Vector[ColumnBatch] =
+    batches.iterator
+      .filter(_.length > 0)
+      .map { batch =>
+        val rows = batch.length
+        val keyColumn = batch.columns.lift(key).getOrElse {
+          throw new IllegalArgumentException(
+            s"join key $key outside width ${batch.columns.size}",
+          )
+        }
+        val values = Int32Column.of(new Array[Int](rows), Validity.allValid(rows), rows)
+        new ColumnBatch(
+          Vector(LogicalType.Int32, LogicalType.Int32),
+          Vector(keyColumn, values),
+          rows,
+        )
+      }
+      .toVector
 
   private def stagedTables(
       op: PhysicalOp,
