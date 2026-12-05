@@ -1,14 +1,22 @@
 package com.ewoodbury.scarlet.core
 
+import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
+
+import com.ewoodbury.scarlet.columnar.BatchFold
 
 /**
  * Filter moves under a project, a join side, an aggregate key, or a compute when the predicate is
  * not the new column. A limit moves under a project or a compute. A filter moves under a sort or
  * to both arms of a union. An unread inner column is dropped.
  */
-class TestOptimize extends AnyFlatSpec with Matchers:
+class TestOptimize extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+
+  override def beforeEach(): Unit =
+    super.beforeEach()
+    BatchFold.bind()
+    ()
 
   private val scan = Rel.Scan(
     Schema(Vector(ColumnField("n", ColumnKind.Int32), ColumnField("m", ColumnKind.Int32))),

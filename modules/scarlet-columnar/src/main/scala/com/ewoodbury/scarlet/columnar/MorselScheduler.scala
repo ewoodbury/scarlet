@@ -274,6 +274,7 @@ final class MorselScheduler(
 object MorselScheduler:
 
   MorselExecutors.register(size => new MorselScheduler(size))
+  BatchFold.bind()
 
   /** Forces factory registration so the compatibility executor is not the Inline fallback. */
   private[scarlet] def bindFactory(): Unit =
