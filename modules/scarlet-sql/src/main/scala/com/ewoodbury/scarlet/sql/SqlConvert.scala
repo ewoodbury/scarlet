@@ -88,7 +88,6 @@ private object SqlConvert:
   ): SqlResult =
     val bound = SqlWith.bind(plain, tables)
     val joins = plain.getJoins
-    if plain.getFetch != null then unsupported(plain.getFetch)
     if plain.getTop != null then unsupported(plain.getTop)
     val from = plain.getFromItem
     if from == null then unsupported(plain)
