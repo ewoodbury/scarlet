@@ -52,6 +52,18 @@ class TestSqlUnusedCompute extends AnyFlatSpec with BeforeAndAfterEach with SqlQ
     shape shouldBe "WideProject(WideProject(Scan))"
   }
 
+  it should "drop the unread expression under an order by" in {
+    val sql = "select id from (select id, id + 1 as n from ids) t order by id"
+    val shape = same(sql, ints(1, 2, 3))
+    shape should not include "WideCompute"
+    shape shouldBe "WideProject(WideSort(WideProject(Scan)))"
+  }
+
+  it should "keep the compute when the order by reads it" in {
+    val sql = "select id from (select id, id + 1 as n from ids) t order by n"
+    same(sql, ints(1, 2, 3)) should include("WideCompute")
+  }
+
   it should "keep the compute when the outer query reads it" in {
     val sql = "select n from (select id, id + 1 as n from ids) t order by n"
     same(sql, ints(2, 3, 4)) should include("WideCompute")
