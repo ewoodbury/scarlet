@@ -102,18 +102,22 @@ private[execution] object ColumnStage:
           if intKey(leftSchema, leftKey) && intKey(rightSchema, rightKey) &&
             rightSchema.nonEmpty =>
         val outputWidth = leftSchema.size + rightSchema.size - 1
-        replayLeft(ColumnSlices.batches(leftParts), leftSchema, outputWidth, steps).map {
-          leftBatches =>
-            val rightBatches = ColumnSlices.batches(rightParts)
-            if leftBatches.forall(_.length == 0) || rightBatches.forall(_.length == 0) then 0L
-            else
-              ColumnPipeline.countInner(
-                keyPairs(leftBatches, leftKey),
-                keyPairs(rightBatches, rightKey),
-                ColumnarPlanner.shuffleWidth,
-                ColumnarPlanner.parallelism,
-                ColumnarPlanner.batchSize,
-              )
+        // A left compute runs on every left row here, and only on matches in the staged join.
+        // Divide by zero and divide overflow throw. Those counts use the staged batches.
+        val replayed =
+          try replayLeft(ColumnSlices.batches(leftParts), leftSchema, outputWidth, steps)
+          catch case _: IllegalArgumentException | _: ArithmeticException => None
+        replayed.map { leftBatches =>
+          val rightBatches = ColumnSlices.batches(rightParts)
+          if leftBatches.forall(_.length == 0) || rightBatches.forall(_.length == 0) then 0L
+          else
+            ColumnPipeline.countInner(
+              keyPairs(leftBatches, leftKey),
+              keyPairs(rightBatches, rightKey),
+              ColumnarPlanner.shuffleWidth,
+              ColumnarPlanner.parallelism,
+              ColumnarPlanner.batchSize,
+            )
         }
       case (None, None) => Some(0L)
       case _ => None
