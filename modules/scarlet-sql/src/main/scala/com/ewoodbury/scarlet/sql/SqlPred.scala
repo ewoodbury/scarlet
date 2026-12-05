@@ -235,7 +235,7 @@ private object SqlPred:
       case other => SqlConvert.unsupported(other)
 
   private def boolFunction(function: Function): Boolean =
-    SqlStarts.mentioned(function) || SqlContains.mentioned(function)
+    SqlTextCall.boolean(function)
 
   private[sql] def isNullOf(
       isNull: IsNullExpression,
