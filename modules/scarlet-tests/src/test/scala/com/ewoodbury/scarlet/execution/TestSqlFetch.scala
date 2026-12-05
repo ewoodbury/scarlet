@@ -57,6 +57,11 @@ class TestSqlFetch extends AnyFlatSpec with BeforeAndAfterEach with SqlQueryChec
     same(sql, ints(1)) shouldBe "WideLimit(WideSort(Scan))"
   }
 
+  it should "treat a missing count as one row" in {
+    val sql = "select id from ids order by id fetch first row only"
+    same(sql, ints(1)) shouldBe "WideLimit(WideSort(Scan))"
+  }
+
   it should "combine with an offset" in {
     val sql = "select id from ids order by id offset 2 fetch first 3 rows only"
     same(sql, ints(3, 4, 5)) shouldBe "WideLimit(2,WideSort(Scan))"
