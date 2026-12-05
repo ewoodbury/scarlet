@@ -54,8 +54,8 @@ private[execution] object WideMissKernels:
         None
 
   /**
-   * Prefer a regular lower. Otherwise encode a row plan, or rebuild a wide child through this same
-   * path so a Filter(Group(Map)) tree becomes one [[ColumnStage]] call.
+   * Prefer a regular lower. A wide child is rebuilt on this path, so a Filter(Group(Map)) tree
+   * becomes one [[ColumnStage]] call. Any other child is encoded from its rows.
    */
   private def encodeChild(plan: Plan[_], query: QueryContext): Option[PhysicalOp] =
     ColumnarPlanner.lower(plan, query).orElse {
