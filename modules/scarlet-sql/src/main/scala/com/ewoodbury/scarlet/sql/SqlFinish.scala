@@ -4,19 +4,21 @@ import scala.jdk.CollectionConverters.*
 
 import net.sf.jsqlparser.expression.{Expression, Function, LongValue, SignedExpression}
 import net.sf.jsqlparser.schema.Column
-import net.sf.jsqlparser.statement.select.{Limit, OrderByElement, PlainSelect}
+import net.sf.jsqlparser.statement.select.{Fetch, Limit, OrderByElement, PlainSelect}
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Order, then project, then limit. Sort still sees columns the select list drops. An ORDER BY
- * expression that is not a column, an alias, or a listed aggregate is computed on the input, then
- * dropped by the later project. A bare integer literal is a 1-based select-list position. SELECT
- * DISTINCT projects first, keeps the first copy of each projected row, then orders those columns,
- * then limits. DISTINCT ON names the node. A second key may descend, and a tie keeps input order.
- * Three or more keys use the wide sort list, which lowers onto ColumnStage. A float or a decimal
- * key uses that list too. A scalar names the node that asked for a tail, including DISTINCT.
+ * Order, then project, then limit. FETCH FIRST / NEXT n ROW[S] ONLY is a limit; WITH TIES and a
+ * FETCH together with LIMIT are refused. Sort still sees columns the select list drops. An ORDER
+ * BY expression that is not a column, an alias, or a listed aggregate is computed on the input,
+ * then dropped by the later project. A bare integer literal is a 1-based select-list position.
+ * SELECT DISTINCT projects first, keeps the first copy of each projected row, then orders those
+ * columns, then limits. DISTINCT ON names the node. A second key may descend, and a tie keeps
+ * input order. Three or more keys use the wide sort list, which lowers onto ColumnStage. A float
+ * or a decimal key uses that list too. A scalar names the node that asked for a tail, including
+ * DISTINCT.
  */
 private[sql] object SqlFinish:
 
@@ -41,6 +43,7 @@ private[sql] object SqlFinish:
     if elements != null && !elements.isEmpty then SqlConvert.unsupported(elements.get(0))
     if plain.getLimit != null then SqlConvert.unsupported(plain.getLimit)
     if plain.getOffset != null then SqlConvert.unsupported(plain.getOffset)
+    if plain.getFetch != null then SqlConvert.unsupported(plain.getFetch)
 
   private def isSelectDistinct(plain: PlainSelect): Boolean =
     val node = plain.getDistinct
@@ -197,10 +200,23 @@ private[sql] object SqlFinish:
   private def limit(plain: PlainSelect, rows: DistCollection[WideRow]): DistCollection[WideRow] =
     val skip = skipOf(plain)
     val node = plain.getLimit
-    if node == null && skip == 0 then rows
+    val fetch = plain.getFetch
+    if node != null && fetch != null then SqlConvert.unsupported(fetch)
+    if node == null && fetch == null && skip == 0 then rows
     else
-      val count = if node == null then Int.MaxValue else limitCount(node)
+      val count =
+        if fetch != null then fetchCount(fetch)
+        else if node == null then Int.MaxValue
+        else limitCount(node)
       if skip == 0 then rows.limitColumns(count) else rows.limitColumns(count, skip)
+
+  private def fetchCount(node: Fetch): Int =
+    val params = node.getFetchParameters.asScala.map(_.toLowerCase).toVector
+    if params.contains("ties") then SqlConvert.unsupported(node)
+    if params.exists(param => param != "row" && param != "rows" && param != "only") then
+      SqlConvert.unsupported(node)
+    val expr = node.getExpression
+    if expr == null then 1 else readCount(expr, node, "limit must not be negative")
 
   private def skipOf(plain: PlainSelect): Int =
     val fromPlain =
