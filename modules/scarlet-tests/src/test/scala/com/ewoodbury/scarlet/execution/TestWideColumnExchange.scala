@@ -88,13 +88,13 @@ class TestWideColumnExchange
 
   "a group miss after a column exchange" should "match the oracle checksum" in {
     val planned = source.groupColumns(0, 1)
-    checksum(planned, WideGroupRows.partitions(groupOp(planned)))
+    checksum(planned, WideGroupRows.partitions(planned.plan))
     storedCount shouldBe 0
   }
 
   "a join miss after a column exchange" should "match the oracle checksum" in {
     val planned = source.hashJoinColumns(right, 0, 0)
-    checksum(planned, WideJoinRows.partitions(joinOp(planned)))
+    checksum(planned, WideJoinRows.partitions(planned.plan))
     storedCount shouldBe 0
   }
 
@@ -102,7 +102,7 @@ class TestWideColumnExchange
     "match the oracle checksum when columnar is off" in {
       val planned = plain(sourceRows).groupColumns(0, 1)
       WideFields.known(plain(sourceRows).plan).isDefined shouldBe false
-      checksum(planned, WideGroupRows.partitions(groupOp(planned)))
+      checksum(planned, WideGroupRows.partitions(planned.plan))
       storedCount shouldBe 0
     }
 
@@ -110,7 +110,7 @@ class TestWideColumnExchange
     "match the oracle checksum when columnar is off" in {
       val planned = plain(sourceRows).hashJoinColumns(plain(rightRows), 0, 0)
       WideFields.known(plain(sourceRows).plan).isDefined shouldBe false
-      checksum(planned, WideJoinRows.partitions(joinOp(planned)))
+      checksum(planned, WideJoinRows.partitions(planned.plan))
       storedCount shouldBe 0
     }
 
@@ -143,7 +143,7 @@ class TestWideColumnExchange
   "a join whose right side has a decimal payload" should
     "match the oracle across four partitions with negative and repeated keys" in {
       val planned = decimalLeft.hashJoinColumns(decimalRight, 0, 0)
-      checksum(planned, WideJoinRows.partitions(joinOp(planned)))
+      checksum(planned, WideJoinRows.partitions(planned.plan))
       storedCount shouldBe 0
     }
 

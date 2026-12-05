@@ -9,27 +9,41 @@ import com.ewoodbury.scarlet.core.*
  */
 private[execution] object WideOrderRows:
 
-  def sort(op: Plan.WideSortOp): Seq[Partition[WideRow]] =
-    val rows = ExecutionService.get.executePartitions(op.source).flatMap(_.data).toVector
-    val sorted = rows.zipWithIndex
-      .sortWith { case ((left, leftAt), (right, rightAt)) =>
-        val compared = op.keys.foldLeft(0) { (state, key) =>
-          if state != 0 then state
-          else
-            val SortKey(ordinal, descending) = key
-            order(left, right, ordinal, descending)
+  def sort(plan: Plan[WideRow]): Seq[Partition[WideRow]] = plan match
+    case Plan.RelOp(Rel.Sort(input, keys), sources) =>
+      val rows =
+        ExecutionService.get.executePartitions(Plan.RelOp(input, sources)).flatMap(_.data).toVector
+      val sorted = rows.zipWithIndex
+        .sortWith { case ((left, leftAt), (right, rightAt)) =>
+          val compared = keys.foldLeft(0) { (state, key) =>
+            if state != 0 then state
+            else
+              val SortKey(ordinal, descending) = key
+              order(left, right, ordinal, descending)
+          }
+          if compared != 0 then compared < 0 else leftAt < rightAt
         }
-        if compared != 0 then compared < 0 else leftAt < rightAt
-      }
-      .map((row, _) => row)
-    Seq(Partition(sorted))
+        .map((row, _) => row)
+      Seq(Partition(sorted))
+    case other =>
+      throw new IllegalArgumentException(
+        s"expected a wide sort, found ${other.getClass.getSimpleName}",
+      )
 
-  def limit(op: Plan.WideLimitOp): Seq[Partition[WideRow]] =
-    val rows =
-      ExecutionService.get.executePartitions(op.source).iterator.flatMap(_.data.iterator).toVector
-    require(op.count >= 0, "limit must not be negative")
-    require(op.skip >= 0, "offset must not be negative")
-    Seq(Partition(rows.iterator.drop(op.skip).take(op.count).toVector))
+  def limit(plan: Plan[WideRow]): Seq[Partition[WideRow]] = plan match
+    case Plan.RelOp(Rel.Limit(input, count, skip), sources) =>
+      val rows = ExecutionService.get
+        .executePartitions(Plan.RelOp(input, sources))
+        .iterator
+        .flatMap(_.data.iterator)
+        .toVector
+      require(count >= 0, "limit must not be negative")
+      require(skip >= 0, "offset must not be negative")
+      Seq(Partition(rows.iterator.drop(skip).take(count).toVector))
+    case other =>
+      throw new IllegalArgumentException(
+        s"expected a wide limit, found ${other.getClass.getSimpleName}",
+      )
 
   private def order(left: WideRow, right: WideRow, ordinal: Int, descending: Boolean): Int =
     val leftCell = cellAt(left, ordinal)

@@ -75,30 +75,6 @@ class DefaultExecutionService extends ExecutionService {
           RowBoundary.mapValues(source, mapFunction, query).getOrElse(runRow(plan, query)),
         )
 
-    case join: Plan.WideJoinOp =>
-      wideJoinPartitions(plan, query)
-
-    case join: Plan.WideLeftJoinOp =>
-      wideLeftJoinPartitions(plan, query)
-
-    case group: Plan.WideGroupOp =>
-      wideGroupPartitions(plan, query)
-
-    case project: Plan.WideProjectOp =>
-      wideProjectPartitions(plan, query)
-
-    case sort: Plan.WideSortOp =>
-      wideSortPartitions(plan, query)
-
-    case limit: Plan.WideLimitOp =>
-      wideLimitPartitions(plan, query)
-
-    case filter: Plan.WideFilterOp =>
-      wideFilterPartitions(plan, query)
-
-    case compute: Plan.WideComputeOp =>
-      wideComputePartitions(plan, query)
-
     case Plan.RelOp(_, sources) if sources.isEmpty =>
       throw new IllegalArgumentException("Rel is not executed")
 
@@ -126,119 +102,6 @@ class DefaultExecutionService extends ExecutionService {
         .orElse(MixedJoin.partitions(plan, query))
         .getOrElse(runRow(plan, query))
   }
-
-  /**
-   * Columnar filter when it lowers. Otherwise encode the child once and finish on [[ColumnStage]].
-   * A plan that still cannot lower is refused.
-   */
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-  private def wideFilterPartitions[A](
-      plan: Plan[A],
-      query: QueryContext,
-  ): Seq[Partition[A]] =
-    ColumnarPlanner
-      .tryRun(plan, query)
-      .orElse(WideMissKernels.partitions(plan, query))
-      .getOrElse(WideMissKernels.refuse(plan))
-
-  /**
-   * Columnar compute when it lowers. Otherwise encode the child once and finish on
-   * [[ColumnStage]].
-   */
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-  private def wideComputePartitions[A](
-      plan: Plan[A],
-      query: QueryContext,
-  ): Seq[Partition[A]] =
-    ColumnarPlanner
-      .tryRun(plan, query)
-      .orElse(WideMissKernels.partitions(plan, query))
-      .getOrElse(WideMissKernels.refuse(plan))
-
-  /**
-   * Columnar wide join when it lowers. Otherwise encode the children once and finish on
-   * [[ColumnStage]]. `Plan` is invariant, so the row partitions are cast back to the caller's
-   * element type. [[Plan.WideJoinOp]] is always `Plan[WideRow]`.
-   */
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-  private def wideJoinPartitions[A](
-      plan: Plan[A],
-      query: QueryContext,
-  ): Seq[Partition[A]] =
-    ColumnarPlanner
-      .tryRun(plan, query)
-      .orElse(WideMissKernels.partitions(plan, query))
-      .getOrElse(WideMissKernels.refuse(plan))
-
-  /**
-   * Columnar left outer join when it lowers. Otherwise encode once and finish on [[ColumnStage]].
-   */
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-  private def wideLeftJoinPartitions[A](
-      plan: Plan[A],
-      query: QueryContext,
-  ): Seq[Partition[A]] =
-    ColumnarPlanner
-      .tryRun(plan, query)
-      .orElse(WideMissKernels.partitions(plan, query))
-      .getOrElse(WideMissKernels.refuse(plan))
-
-  /**
-   * Columnar wide group when it lowers. Otherwise encode the child once and finish on
-   * [[ColumnStage]]. `Plan` is invariant, so the row partitions are cast back to the caller's
-   * element type. [[Plan.WideGroupOp]] is always `Plan[WideRow]`.
-   */
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-  private def wideGroupPartitions[A](
-      plan: Plan[A],
-      query: QueryContext,
-  ): Seq[Partition[A]] =
-    ColumnarPlanner
-      .tryRun(plan, query)
-      .orElse(WideMissKernels.partitions(plan, query))
-      .getOrElse(WideMissKernels.refuse(plan))
-
-  /**
-   * Columnar wide sort when it lowers. Otherwise encode the child once and finish on
-   * [[ColumnStage]].
-   */
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-  private def wideSortPartitions[A](
-      plan: Plan[A],
-      query: QueryContext,
-  ): Seq[Partition[A]] =
-    ColumnarPlanner
-      .tryRun(plan, query)
-      .orElse(WideMissKernels.partitions(plan, query))
-      .getOrElse(WideMissKernels.refuse(plan))
-
-  /**
-   * Columnar wide limit when it lowers. Otherwise encode the child once and finish on
-   * [[ColumnStage]].
-   */
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-  private def wideLimitPartitions[A](
-      plan: Plan[A],
-      query: QueryContext,
-  ): Seq[Partition[A]] =
-    ColumnarPlanner
-      .tryRun(plan, query)
-      .orElse(WideMissKernels.partitions(plan, query))
-      .getOrElse(WideMissKernels.refuse(plan))
-
-  /**
-   * Columnar project when it lowers. Otherwise encode the child once and finish on
-   * [[ColumnStage]]. A plan that still cannot lower is refused.
-   */
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-  private def wideProjectPartitions[A](
-      plan: Plan[A],
-      query: QueryContext,
-  ): Seq[Partition[A]] =
-    ColumnarPlanner
-      .tryRun(plan, query)
-      .orElse(WideMissKernels.partitions(plan, query))
-      .getOrElse(WideMissKernels.refuse(plan))
 
   @SuppressWarnings(
     Array(
@@ -357,7 +220,6 @@ class DefaultExecutionService extends ExecutionService {
       case Plan.RepartitionOp(source, _) => Some(source)
       case Plan.CoalesceOp(source, _) => Some(source)
       case Plan.PartitionByOp(source, _) => Some(source)
-      case Plan.WideProjectOp(source, _) => Some(source)
       case _ => None
 
   def sumInt(plan: Plan[Int]): Long =

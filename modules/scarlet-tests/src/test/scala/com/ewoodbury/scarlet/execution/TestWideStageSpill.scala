@@ -42,7 +42,7 @@ class TestWideStageSpill
   "a wide group with spill off" should "match the oracle and write no files" in {
     withConf(enabled = false, budget = 1L) { dir =>
       val planned = numbers.groupColumns(0, 1)
-      checksum(planned, WideGroupRows.partitions(groupOp(planned)), ordered = false)
+      checksum(planned, WideGroupRows.partitions(planned.plan), ordered = false)
       ColumnMetrics.spillFileCount shouldBe 0L
       listed(dir).isEmpty shouldBe true
       storedCount shouldBe 0
@@ -52,7 +52,7 @@ class TestWideStageSpill
   "a wide group over a tiny budget" should "spill, match the oracle, and release files" in {
     withConf(enabled = true, budget = 64L) { dir =>
       val planned = numbers.groupColumns(0, 1)
-      checksum(planned, WideGroupRows.partitions(groupOp(planned)), ordered = false)
+      checksum(planned, WideGroupRows.partitions(planned.plan), ordered = false)
       ColumnMetrics.spillFileCount should be > 0L
       listed(dir).isEmpty shouldBe true
       storedCount shouldBe 0
@@ -72,7 +72,7 @@ class TestWideStageSpill
   "a global wide group over a tiny budget" should "spill and emit one row" in {
     withConf(enabled = true, budget = 64L) { dir =>
       val planned = numbers.groupColumns(Vector.empty, Vector(Measure.Sum(1)))
-      checksum(planned, WideGroupRows.partitions(groupOp(planned)), ordered = false)
+      checksum(planned, WideGroupRows.partitions(planned.plan), ordered = false)
       ColumnMetrics.spillFileCount should be > 0L
       listed(dir).isEmpty shouldBe true
     }
@@ -81,7 +81,7 @@ class TestWideStageSpill
   "a wide sort with spill off" should "match the oracle and write no files" in {
     withConf(enabled = false, budget = 1L) { dir =>
       val planned = numbers.sortColumn(0, descending = false)
-      checksum(planned, WideOrderRows.sort(sortOp(planned)), ordered = true)
+      checksum(planned, WideOrderRows.sort(planned.plan), ordered = true)
       ColumnMetrics.spillFileCount shouldBe 0L
       listed(dir).isEmpty shouldBe true
       storedCount shouldBe 0
@@ -92,7 +92,7 @@ class TestWideStageSpill
     "spill runs, keep stable gather order, and match the oracle" in {
       withConf(enabled = true, budget = 64L) { dir =>
         val planned = ties.sortColumn(0, descending = false)
-        checksum(planned, WideOrderRows.sort(sortOp(planned)), ordered = true)
+        checksum(planned, WideOrderRows.sort(planned.plan), ordered = true)
         ColumnMetrics.spillFileCount should be > 0L
         listed(dir).isEmpty shouldBe true
         storedCount shouldBe 0
@@ -102,7 +102,7 @@ class TestWideStageSpill
   "a descending wide sort with a null key" should "spill and match the oracle" in {
     withConf(enabled = true, budget = 64L) { dir =>
       val planned = numbers.sortColumn(0, descending = true)
-      checksum(planned, WideOrderRows.sort(sortOp(planned)), ordered = true)
+      checksum(planned, WideOrderRows.sort(planned.plan), ordered = true)
       ColumnMetrics.spillFileCount should be > 0L
       listed(dir).isEmpty shouldBe true
     }
@@ -112,7 +112,7 @@ class TestWideStageSpill
     "match the oracle with a 1024-row batch" in {
       withConf(enabled = true, budget = 64L * 1024L, batchSize = 1024) { dir =>
         val planned = repeated(repeatedRows).groupColumns(0, 1)
-        checksum(planned, WideGroupRows.partitions(groupOp(planned)), ordered = false)
+        checksum(planned, WideGroupRows.partitions(planned.plan), ordered = false)
         ColumnMetrics.spillFileCount should be > 0L
         ColumnMetrics.spillByteCount should be > 0L
         listed(dir).isEmpty shouldBe true
@@ -124,7 +124,7 @@ class TestWideStageSpill
     "match the oracle" in {
       withConf(enabled = true, budget = 64L * 1024L, batchSize = 1024) { dir =>
         val planned = repeatedWithNulls(repeatedRows).groupColumns(0, 1)
-        checksum(planned, WideGroupRows.partitions(groupOp(planned)), ordered = false)
+        checksum(planned, WideGroupRows.partitions(planned.plan), ordered = false)
         ColumnMetrics.spillFileCount should be > 0L
         listed(dir).isEmpty shouldBe true
       }
@@ -133,7 +133,7 @@ class TestWideStageSpill
   "a wide group of one hot key over budget" should "stream-fold and match the oracle" in {
     withConf(enabled = true, budget = 64L) { dir =>
       val planned = hot(20000).groupColumns(0, 1)
-      checksum(planned, WideGroupRows.partitions(groupOp(planned)), ordered = false)
+      checksum(planned, WideGroupRows.partitions(planned.plan), ordered = false)
       ColumnMetrics.spillFileCount should be > 0L
       listed(dir).isEmpty shouldBe true
     }

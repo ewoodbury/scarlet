@@ -3,187 +3,12 @@ package com.ewoodbury.scarlet.execution
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Lowers a wide-row filter or project when the child is already a wide scan, filter, or project
- * and the compare is one the closed set allows. A refused compare returns [[None]] so the action
- * reruns on rows.
+ * Schema of a wide physical operator.
+ *
+ * Filter, project, compute, join, group, sort, and limit are lowered by [[RelStage]]. This object
+ * only answers the column list those physical nodes publish, and whether two join keys agree.
  */
 private[execution] object WideLowering:
-
-  def filter(
-      source: PlanNode,
-      ordinal: Int,
-      compare: ColumnCompare,
-      lowerChild: com.ewoodbury.scarlet.core.Plan[_] => Option[PhysicalOp],
-  ): Option[PhysicalOp] =
-    lowerChild(source).flatMap { child =>
-      column(child, ordinal) match
-        case Some(field) if compare.allows(field.kind) =>
-          ColumnLower.lower(
-            ColumnOp.Filter(ColumnOp.Scan(Schema(Vector(field))), ordinal, compare),
-            child,
-          )
-        case _ =>
-          LoweringTrace.note("WideFilterOp", child.kind, "WideLowering")
-          None
-    }
-
-  def compute(
-      source: com.ewoodbury.scarlet.core.Plan[WideRow],
-      expr: com.ewoodbury.scarlet.core.ColumnExpr,
-      name: String,
-      lowerChild: com.ewoodbury.scarlet.core.Plan[_] => Option[PhysicalOp],
-  ): Option[PhysicalOp] =
-    if (name.isEmpty) then None
-    else
-      lowerChild(source).flatMap { child =>
-        fieldsOf(child) match
-          case Some(fields)
-              if com.ewoodbury.scarlet.core.ColumnExpr.resultKind(expr, fields).isDefined &&
-                !fields.exists(field => field.name.equals(name)) =>
-            ColumnLower.lower(ColumnOp.Compute(ColumnOp.Scan(Schema(fields)), expr, name), child)
-          case Some(_) =>
-            LoweringTrace.note("WideComputeOp", child.kind, "WideLowering")
-            None
-          case None =>
-            None
-      }
-
-  def join(
-      left: PlanNode,
-      right: PlanNode,
-      leftKey: Int,
-      rightKey: Int,
-      broadcast: Option[Boolean],
-      lowerChild: com.ewoodbury.scarlet.core.Plan[_] => Option[PhysicalOp],
-  ): Option[PhysicalOp] =
-    joined(left, right, leftKey, rightKey, broadcast, lowerChild, outer = false)
-
-  def leftJoin(
-      left: PlanNode,
-      right: PlanNode,
-      leftKey: Int,
-      rightKey: Int,
-      broadcast: Option[Boolean],
-      lowerChild: com.ewoodbury.scarlet.core.Plan[_] => Option[PhysicalOp],
-  ): Option[PhysicalOp] =
-    joined(left, right, leftKey, rightKey, broadcast, lowerChild, outer = true)
-
-  private def joined(
-      left: PlanNode,
-      right: PlanNode,
-      leftKey: Int,
-      rightKey: Int,
-      broadcast: Option[Boolean],
-      lowerChild: com.ewoodbury.scarlet.core.Plan[_] => Option[PhysicalOp],
-      outer: Boolean,
-  ): Option[PhysicalOp] =
-    (lowerChild(left), lowerChild(right)) match
-      case (Some(leftOp), Some(rightOp)) =>
-        (fieldsOf(leftOp), fieldsOf(rightOp)) match
-          case (Some(leftFields), Some(rightFields))
-              if keysMatch(leftFields, rightFields, leftKey, rightKey) =>
-            Some(
-              ColumnLower.lowerJoin(
-                leftOp,
-                rightOp,
-                JoinKey(leftKey),
-                JoinKey(rightKey),
-                broadcast,
-                outer,
-              ),
-            )
-          case _ if emptyOp(leftOp) && emptyOp(rightOp) =>
-            Some(leftOp)
-          case _ =>
-            LoweringTrace.note("WideJoinOp", PhysicalOp.Kind.Columns, "WideLowering")
-            None
-      case _ =>
-        None
-
-  def group(
-      source: com.ewoodbury.scarlet.core.Plan[WideRow],
-      keys: Vector[Int],
-      measures: Vector[Measure],
-      lowerChild: com.ewoodbury.scarlet.core.Plan[_] => Option[PhysicalOp],
-  ): Option[PhysicalOp] =
-    lowerChild(source).flatMap { child =>
-      fieldsOf(child) match
-        case Some(fields) if fields.isEmpty && emptyOp(child) =>
-          Some(child)
-        case Some(fields) =>
-          ColumnLower.lowerGroup(child, fields, keys, measures) match
-            case Some(grouped) => Some(grouped)
-            case None =>
-              LoweringTrace.note("WideGroupOp", child.kind, "WideLowering")
-              None
-        case None if emptyOp(child) =>
-          Some(child)
-        case None =>
-          None
-    }
-
-  def sort(
-      source: com.ewoodbury.scarlet.core.Plan[WideRow],
-      keys: Vector[SortKey],
-      lowerChild: com.ewoodbury.scarlet.core.Plan[_] => Option[PhysicalOp],
-  ): Option[PhysicalOp] =
-    lowerChild(source).flatMap { child =>
-      fieldsOf(child) match
-        case Some(fields) if keys.nonEmpty && keys.forall(key => sortable(fields, key.ordinal)) =>
-          ColumnLower.lower(ColumnOp.Sort(ColumnOp.Scan(Schema(fields)), keys), child)
-        case _ =>
-          LoweringTrace.note("WideSortOp", child.kind, "WideLowering")
-          None
-    }
-
-  def limit(
-      source: com.ewoodbury.scarlet.core.Plan[WideRow],
-      count: Int,
-      skip: Int,
-      lowerChild: com.ewoodbury.scarlet.core.Plan[_] => Option[PhysicalOp],
-  ): Option[PhysicalOp] =
-    if count < 0 || skip < 0 then None
-    else
-      lowerChild(source).flatMap { child =>
-        ColumnLower.lower(ColumnOp.Limit(ColumnOp.Scan(Schema.empty), count, skip), child)
-      }
-
-  def project(
-      source: com.ewoodbury.scarlet.core.Plan[WideRow],
-      spec: Vector[(Int, String)],
-      lowerChild: com.ewoodbury.scarlet.core.Plan[_] => Option[PhysicalOp],
-  ): Option[PhysicalOp] =
-    lowerChild(source).flatMap { child =>
-      fieldsOf(child) match
-        case Some(fields) if legal(spec, fields) =>
-          ColumnLower.lower(ColumnOp.Project(ColumnOp.Scan(Schema(fields)), spec), child)
-        case _ =>
-          LoweringTrace.note("WideProjectOp", child.kind, "WideLowering")
-          None
-    }
-
-  private def sortable(fields: Vector[ColumnField], ordinal: Int): Boolean =
-    fields.lift(ordinal).exists { field =>
-      field.kind match
-        case com.ewoodbury.scarlet.core.ColumnKind.Int32 |
-            com.ewoodbury.scarlet.core.ColumnKind.Int64 |
-            com.ewoodbury.scarlet.core.ColumnKind.Float64 |
-            com.ewoodbury.scarlet.core.ColumnKind.Utf8 |
-            com.ewoodbury.scarlet.core.ColumnKind.Decimal(_, _) =>
-          true
-        case _ => false
-    }
-
-  private def column(op: PhysicalOp, ordinal: Int): Option[ColumnField] =
-    fieldsOf(op).filter(fields => ordinal >= 0 && ordinal < fields.size).map(_(ordinal))
-
-  private def legal(spec: Vector[(Int, String)], fields: Vector[ColumnField]): Boolean =
-    spec.nonEmpty &&
-      spec.forall { (ordinal, name) =>
-        name.nonEmpty && ordinal >= 0 && ordinal < fields.size
-      } &&
-      spec.map(_._1).distinct.size == spec.size &&
-      spec.map(_._2).distinct.size == spec.size
 
   private[execution] def fieldsOf(op: PhysicalOp): Option[Vector[ColumnField]] = op match
     case PhysicalOp.Scan(PhysicalOp.Kind.Columns, partitions) =>
@@ -264,13 +89,6 @@ private[execution] object WideLowering:
   ] =
     if (ordinal >= 0 && ordinal < fields.size) then Some(fields(ordinal).kind) else None
 
-  private def emptyOp(op: PhysicalOp): Boolean =
-    op match
-      case PhysicalOp.Scan(_, partitions) =>
-        partitions.forall(part => !part.data.iterator.hasNext)
-      case _ =>
-        false
-
   private def schema(
       partitions: Seq[com.ewoodbury.scarlet.core.Partition[_]],
   ): Option[Vector[ColumnField]] =
@@ -295,5 +113,3 @@ private[execution] object WideLowering:
       left: com.ewoodbury.scarlet.core.ColumnKind,
       right: com.ewoodbury.scarlet.core.ColumnKind,
   ): Boolean = Schema.sameKind(left, right)
-
-  private type PlanNode = com.ewoodbury.scarlet.core.Plan[WideRow]

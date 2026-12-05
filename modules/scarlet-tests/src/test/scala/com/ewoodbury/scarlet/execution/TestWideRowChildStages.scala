@@ -64,11 +64,13 @@ class TestWideRowChildStages
   private def checkChild(child: DistCollection[WideRow]): Unit =
     val grouped = child.groupColumns(0, 1)
     // sortColumn needs WideFields.known, which does not walk typed row ops.
-    val sorted = DistCollection(Plan.WideSortOp(child.plan, SortKey.fromPairs(Vector((0, false)))))
+    val sorted = DistCollection(
+      WideRel.map(child.plan)(rel => Rel.Sort(rel, SortKey.fromPairs(Vector((0, false))))),
+    )
     val hashed = child.hashJoinColumns(more, 0, 0)
-    checksum(grouped, WideGroupRows.partitions(groupOp(grouped)))
-    checksum(sorted, WideOrderRows.sort(sortOp(sorted)), ordered = true)
-    checksum(hashed, WideJoinRows.partitions(joinOp(hashed)))
+    checksum(grouped, WideGroupRows.partitions(grouped.plan))
+    checksum(sorted, WideOrderRows.sort(sorted.plan), ordered = true)
+    checksum(hashed, WideJoinRows.partitions(hashed.plan))
 
   private def keepNonZero(row: WideRow, ordinal: Int): Boolean =
     row.cells.lift(ordinal) match

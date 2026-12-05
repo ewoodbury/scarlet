@@ -260,31 +260,6 @@ object StageBuilder:
     StageFromOp(op)
 
   /**
-   * Materializes a wide subtree on [[ColumnStage.partitions]] and attaches the partitions as a
-   * source. A plan that cannot lower is refused; this does not rebuild an Option B stage DAG.
-   */
-  private def attachWide[A](
-      ctx: BuildContext,
-      plan: Plan[A],
-      builderMap: mutable.Map[StageId, StageDraft],
-  ): (StageId, Option[Plan[_]]) =
-    val parts =
-      WideMissKernels.partitions(plan, ctx.query).getOrElse(WideMissKernels.refuse(plan))
-    val stageId = ctx.freshId()
-    putNewBuilder(
-      builderMap,
-      StageDraft(
-        id = stageId,
-        ops = Vector.empty[Operation[Any, Any]],
-        inputSources = Seq(SourceInput(parts)),
-        isShuffle = false,
-        shuffleMeta = None,
-        outputPartitioning = Some(PartitioningInfo.unknown(parts.size)),
-      ),
-    )
-    (stageId, Some(plan))
-
-  /**
    * Core recursive method that traverses a Plan tree and builds stage graphs with operation
    * accumulation.
    *
@@ -388,15 +363,6 @@ object StageBuilder:
           dependencies,
         )
         (resultId, Some(plan))
-
-      case wide: Plan.WideFilterOp => attachWide(ctx, wide, builderMap)
-      case wide: Plan.WideProjectOp => attachWide(ctx, wide, builderMap)
-      case wide: Plan.WideComputeOp => attachWide(ctx, wide, builderMap)
-      case wide: Plan.WideJoinOp => attachWide(ctx, wide, builderMap)
-      case wide: Plan.WideLeftJoinOp => attachWide(ctx, wide, builderMap)
-      case wide: Plan.WideGroupOp => attachWide(ctx, wide, builderMap)
-      case wide: Plan.WideSortOp => attachWide(ctx, wide, builderMap)
-      case wide: Plan.WideLimitOp => attachWide(ctx, wide, builderMap)
 
       case Plan.FlatMapOp(sourcePlan, f) =>
         val (sourceStageId, _) = buildStagesFromPlan(ctx, sourcePlan, builderMap, dependencies)

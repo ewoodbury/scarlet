@@ -17,17 +17,31 @@ import com.ewoodbury.scarlet.core.*
 )
 private[execution] object WideJoinRows:
 
-  def partitions(join: Plan.WideJoinOp): Seq[Partition[WideRow]] =
-    val (leftFields, leftRows) = materialize(join.left)
-    val (rightFields, rightRows) = materialize(join.right)
-    joinRows(
-      leftRows,
-      leftFields,
-      rightRows,
-      rightFields,
-      join.leftKey.ordinal,
-      join.rightKey.ordinal,
-    )
+  def partitions(plan: Plan[WideRow]): Seq[Partition[WideRow]] = plan match
+    case Plan.RelOp(Rel.Join(left, right, leftKey, rightKey, _, false), sources) =>
+      val (leftSources, rightSources) = sources.splitAt(scans(left))
+      val (leftFields, leftRows) = materialize(Plan.RelOp(left, leftSources))
+      val (rightFields, rightRows) = materialize(Plan.RelOp(right, rightSources))
+      joinRows(leftRows, leftFields, rightRows, rightFields, leftKey.ordinal, rightKey.ordinal)
+    case other =>
+      throw new IllegalArgumentException(
+        s"expected a wide join, found ${other.getClass.getSimpleName}",
+      )
+
+  private def scans(rel: Rel): Int = rel match
+    case Rel.Scan(_) => 1
+    case Rel.Filter(input, _, _) => scans(input)
+    case Rel.Project(input, _) => scans(input)
+    case Rel.Compute(input, _, _) => scans(input)
+    case Rel.Aggregate(input, _, _) => scans(input)
+    case Rel.Sort(input, _) => scans(input)
+    case Rel.Limit(input, _, _) => scans(input)
+    case Rel.Distinct(input) => scans(input)
+    case Rel.Window(input, _, _, _, _) => scans(input)
+    case Rel.Join(left, right, _, _, _, _) => scans(left) + scans(right)
+    case Rel.Union(left, right) => scans(left) + scans(right)
+    case Rel.Intersect(left, right, _) => scans(left) + scans(right)
+    case Rel.Except(left, right, _) => scans(left) + scans(right)
 
   /** Inner join of already-produced rows. Used as the oracle and as the miss-path fallback. */
   private[execution] def joinRows(

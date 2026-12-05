@@ -57,7 +57,9 @@ class TestColumnLower extends AnyFlatSpec with Matchers:
   "a three-key sort" should "rebuild the planner shape" in {
     val rows = pair
     val planned = DistCollection(
-      Plan.WideSortOp(rows.plan, SortKey.fromPairs(Vector((0, false), (1, false), (0, true)))),
+      WideRel.map(rows.plan)(rel =>
+        Rel.Sort(rel, SortKey.fromPairs(Vector((0, false), (1, false), (0, true)))),
+      ),
     )
     sameShape(rows, planned)
   }

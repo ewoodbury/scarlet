@@ -20,25 +20,6 @@ private[scarlet] object WideFields:
           Some(first)
         case _ =>
           None
-    case Plan.WideFilterOp(source, _, _) => known(source)
-    case Plan.WideProjectOp(source, spec) =>
-      known(source).flatMap { fields =>
-        if (spec.forall((ordinal, _) => ordinal >= 0 && ordinal < fields.size)) then
-          Some(spec.map((ordinal, name) => fields(ordinal).copy(name = name)))
-        else None
-      }
-    case Plan.WideComputeOp(source, expr, name) =>
-      known(source).flatMap { fields =>
-        ColumnExpr.resultKind(expr, fields).map(kind => fields :+ ColumnField(name, kind))
-      }
-    case Plan.WideJoinOp(left, right, _, rightKey, _) =>
-      joined(left, right, rightKey.ordinal)
-    case Plan.WideLeftJoinOp(left, right, _, rightKey, _) =>
-      joined(left, right, rightKey.ordinal)
-    case Plan.WideGroupOp(source, keys, measures) =>
-      known(source).flatMap(fields => GroupShape.output(fields, keys, measures))
-    case Plan.WideSortOp(source, _) => known(source)
-    case Plan.WideLimitOp(source, _, _) => known(source)
     case Plan.DistinctOp(source) => known(source)
     case Plan.UnionOp(left, right) => sameFields(left, right)
     case Plan.IntersectOp(left, right, _) => sameFields(left, right)
@@ -97,18 +78,5 @@ private[scarlet] object WideFields:
     (known(left), known(right)) match
       case (Some(leftFields), Some(rightFields)) if Schema.same(leftFields, rightFields) =>
         Some(leftFields)
-      case _ =>
-        None
-
-  private def joined(
-      left: Plan[WideRow],
-      right: Plan[WideRow],
-      rightKey: Int,
-  ): Option[Vector[ColumnField]] =
-    (known(left), known(right)) match
-      case (Some(leftFields), Some(rightFields)) if rightKey >= 0 && rightKey < rightFields.size =>
-        Some(leftFields ++ rightFields.zipWithIndex.collect {
-          case (field, ordinal) if ordinal != rightKey => field
-        })
       case _ =>
         None

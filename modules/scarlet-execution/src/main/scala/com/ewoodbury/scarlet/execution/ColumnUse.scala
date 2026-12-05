@@ -190,12 +190,7 @@ private[execution] object ColumnUse:
     case Plan.CountSumByStringKeyOp(source) => Some(source)
     case Plan.CountSumByIntLongKeyOp(source) => Some(source)
     case Plan.ExtremumByKeyOp(source, _) => Some(source)
-    case Plan.WideFilterOp(source, _, _) => Some(source)
-    case Plan.WideProjectOp(source, _) => Some(source)
-    case Plan.WideComputeOp(source, _, _) => Some(source)
-    case Plan.WideGroupOp(source, _, _) => Some(source)
-    case Plan.WideSortOp(source, _) => Some(source)
-    case Plan.WideLimitOp(source, _, _) => Some(source)
+
     case Plan.WindowOp(source, _, _, _, _) => Some(source)
     case Plan.ReduceByKeyOp(source, _) => Some(source)
     case Plan.SortByOp(source, _, _) => Some(source)
@@ -210,7 +205,7 @@ private[execution] object ColumnUse:
     case Plan.Source(_, _) | Plan.UnionOp(_, _) | Plan.IntersectOp(_, _, _) |
         Plan.ExceptOp(_, _, _) | Plan.JoinOp(_, _, _) | Plan.LeftOuterJoinOp(_, _, _) |
         Plan.RightOuterJoinOp(_, _, _) | Plan.FullOuterJoinOp(_, _, _) | Plan.CoGroupOp(_, _) |
-        Plan.WideJoinOp(_, _, _, _, _) | Plan.WideLeftJoinOp(_, _, _, _, _) | Plan.RelOp(_, _) =>
+        Plan.RelOp(_, _) =>
       None
 
   private def joinSides(

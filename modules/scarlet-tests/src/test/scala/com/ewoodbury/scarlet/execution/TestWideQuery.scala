@@ -103,7 +103,9 @@ class TestWideQuery extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     an[IllegalArgumentException] should be thrownBy {
       source.compute(ColumnExpr.Mul(0, 1), "bad")
     }
-    val planned = DistCollection(Plan.WideComputeOp(source.plan, ColumnExpr.Mul(0, 1), "bad"))
+    val planned = DistCollection(
+      WideRel.map(source.plan)(rel => Rel.Compute(rel, ColumnExpr.Mul(0, 1), "bad")),
+    )
     ColumnarPlanner.lower(planned.plan).shouldBeEmpty
   }
 
