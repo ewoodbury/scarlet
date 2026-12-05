@@ -7,10 +7,11 @@ import com.ewoodbury.scarlet.core.{DecimalRules, SortKey as OrderBy, TextRule}
  *
  * Sort concatenates batches in order, then orders one or more int, long, double, decimal, or
  * string columns. A later key may descend. A null orders after every present value, in both
- * directions, and stays null. It does not order as zero or as empty. The last key keeps the input
- * index, and a descending key does not reverse that index. The result is one batch. String
- * dictionaries are rebuilt, because codes belong to one batch. String order is
- * [[TextRule.compare]], not dictionary code order.
+ * directions, and stays null. It does not order as zero or as empty. A single key whose every
+ * value is a present int uses the stable radix. A null, or a long that does not fit in an int,
+ * stays on the comparison sort. The last key keeps the input index, and a descending key does not
+ * reverse that index. The result is one batch. String dictionaries are rebuilt, because codes
+ * belong to one batch. String order is [[TextRule.compare]], not dictionary code order.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 object WideOrder:
@@ -90,6 +91,51 @@ object WideOrder:
     (keys, present)
 
   private def orderOf(
+      keys: Array[Long],
+      present: Array[Boolean],
+      descending: Boolean,
+  ): Array[Int] =
+    radixInts(keys, present, descending).getOrElse(compareInts(keys, present, descending))
+
+  /** Stable int radix. [[None]] when a null or a non-int long must use [[compareInts]]. */
+  private def radixInts(
+      keys: Array[Long],
+      present: Array[Boolean],
+      descending: Boolean,
+  ): Option[Array[Int]] =
+    val rows = keys.length
+    val packed = new Array[Int](rows)
+    if !packInts(keys, present, descending, packed) then None
+    else
+      val order = new Array[Int](rows)
+      var index = 0
+      while index < rows do
+        order(index) = index
+        index += 1
+      IntIndexSort.sort(packed, Validity.allValid(rows).words, order)
+      Some(order)
+
+  private def packInts(
+      keys: Array[Long],
+      present: Array[Boolean],
+      descending: Boolean,
+      packed: Array[Int],
+  ): Boolean =
+    val rows = keys.length
+    var index = 0
+    var fits = true
+    while index < rows && fits do
+      if !present(index) then fits = false
+      else
+        val key = keys(index)
+        if key > Int.MaxValue || key < Int.MinValue then fits = false
+        else
+          val asInt = key.toInt
+          packed(index) = if descending then ~asInt else asInt
+      index += 1
+    fits
+
+  private def compareInts(
       keys: Array[Long],
       present: Array[Boolean],
       descending: Boolean,
