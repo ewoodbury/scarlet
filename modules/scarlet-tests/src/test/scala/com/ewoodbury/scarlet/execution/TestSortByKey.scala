@@ -5,7 +5,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Plan, PlanWide, ScarletConf}
+import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -61,7 +61,6 @@ class TestSortByKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val sorted = source.sortByIntKey
 
     sorted.plan shouldBe a[Plan.SortByIntKeyOp]
-    PlanWide.isWide(sorted.plan) shouldBe true
     collect(sorted) shouldBe Seq.empty[(Int, Int)]
     collect(source.sortBy(_._1)) shouldBe Seq.empty[(Int, Int)]
   }
@@ -97,7 +96,6 @@ class TestSortByKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val sorted = source.sortByLongKey
 
     sorted.plan shouldBe a[Plan.SortByLongKeyOp]
-    PlanWide.isWide(sorted.plan) shouldBe true
     collect(sorted) shouldBe Seq.empty[(Long, Long)]
     collect(source.sortBy(_._1)) shouldBe Seq.empty[(Long, Long)]
   }
@@ -157,8 +155,6 @@ class TestSortByKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   private def assertWideSort(plan: Plan[_], ordering: Ordering[_]): Unit =
-    PlanWide.isWide(plan) shouldBe true
-    PlanWide.isDirectlyWide(plan) shouldBe true
     val graph = StageBuilder.buildStageGraph(plan)
     val sortOps = graph.stages.values.flatMap(_.wideOp).toVector.collect {
       case op: SortByWideOp[_, _] => op

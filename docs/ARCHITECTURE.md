@@ -10,7 +10,7 @@ row fallback, with type erasure confined to named boundaries. Current routing is
 | Module | Responsibility |
 |---|---|
 | `scarlet-api` | `DistCollection`: the user-facing lazy API. Builds `Plan` trees, triggers actions. |
-| `scarlet-core` | `Plan` ADT, `Rel`, `Plan.RelOp`, `PlanWide`, `Partition`, `ScarletConf`, `ExecutionService` SPI, IDs, `ColumnExpr`, `WideRow`. |
+| `scarlet-core` | `Plan` ADT, `Rel`, `Plan.RelOp`, `Partition`, `ScarletConf`, `ExecutionService` SPI, IDs, `ColumnExpr`, `WideRow`. |
 | `scarlet-execution` | The compiler and runtime: `StageBuilder`, `Stage`, `Operation`/`WideOp`, `DAGScheduler`, `ExecutionPlanner`, `StageExecutor`, `ShuffleHandler`, `JoinExecutor`, `Task`, `ColumnLower`, `ColumnStage`, `ColumnOp`. |
 | `scarlet-runtime` | Execution SPIs (`TaskScheduler`, `ShuffleService`, `Partitioner`, `BroadcastService`) and local in-memory implementations. |
 | `scarlet-columnar` | Column batches, vector kernels, hash aggregate and join, wide join/group/order kernels, and a local hash exchange. |
@@ -42,11 +42,8 @@ executor (`StageExecutor`/`ShuffleHandler`/`ExecutionPlanner` dispatch only on `
 Execution is synchronous. There is no effect type on the path; Cats Effect was removed.
 
 `Sql.run` is a frontend onto the same service: it builds wide `DistCollection` plans and
-does not compile SQL itself. `DefaultExecutionService` special-cases `Plan.Wide*` join,
-group, sort, limit, and a filter, compute, or project above one of those: a
-`ColumnarPlanner.tryRun` miss encodes the row child once and finishes on
-`ColumnStage`; a plan that cannot lower is refused. Construction of those nodes
-goes through `ColumnLower`. Every wide physical tree (a narrow scan, filter,
+does not compile SQL itself. `DefaultExecutionService` hands a `Plan.RelOp` to
+`RelStage`, which lowers its `Rel` tree through `ColumnLower`. Every wide physical tree (a narrow scan, filter,
 project, compute, and limit tree, a group, a hash or broadcast join, a sort,
 and the set and window nodes) runs on `ColumnStage` / `StageExecutor`, the
 only wide executor; a tree it does not accept is refused. A keyed group and a
@@ -67,7 +64,7 @@ DistCollection action or Sql.run
   -> DefaultExecutionService
        executePartitions:
          bare Plan.Source: return its partitions
-         Plan.Wide* join/group/sort/limit/filter/compute/project: ColumnLower then ColumnarPlanner.tryRun on ColumnStage
+         Plan.RelOp: RelStage lowers the Rel tree and runs it on ColumnStage
          ColumnarPlanner.tryRun: lower and interpret an eligible plan
          otherwise DAGScheduler.executePartitions
        take:

@@ -5,7 +5,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan, PlanWide, ScarletConf}
+import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -272,8 +272,6 @@ class TestStringKeySort extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     val info = ColumnarPlanner.partitioning(sorted.plan).getOrElse(fail("expected a layout"))
 
     sorted.plan shouldBe a[Plan.SortByStringKeyOp]
-    PlanWide.isWide(sorted.plan) shouldBe true
-    PlanWide.isDirectlyWide(sorted.plan) shouldBe true
     info.distribution shouldBe Distribution.Range(
       ScarletConf.get.defaultShufflePartitions,
       PartitioningInfo.RowKeyOrdinals,

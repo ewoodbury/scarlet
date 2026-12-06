@@ -142,6 +142,6 @@ Production actions (collect, take, count, sum, and the tryRun-miss path) go thro
 
 ## Freeze
 
-During the migration, a new operator goes on `Rel` / `ColumnOp` and its tests. Do not add
-a `Plan.Wide*` node or a production `Wide*Rows` / `WideRun` fold. Existing wide nodes stay
-until a later PR removes them. The same rule is in `AGENTS.md`.
+A new wide operator goes on `Rel` / `ColumnOp` and its tests. `Plan.Wide*` and `WideRun`
+are gone; do not bring back a second wide plan node or a production `Wide*Rows` fold. The
+same rule is in `AGENTS.md`.
