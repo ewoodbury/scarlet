@@ -733,13 +733,10 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
     case (plan, op) if IntLongSortColumns.accepts(plan, op) =>
       require(selectedPartition.isEmpty, "a partition selector cannot run a sort")
       IntLongSortColumns.dispatch(plan, op, ordinals)
-    case (plan, op) if LongOuterArms.accepts(plan, op) =>
+    case (plan, op) if OuterArms.accepts(plan, op) =>
       // Boundary guard: take refuses a join, so a selector never reaches this arm.
       require(selectedPartition.isEmpty, "a partition selector cannot run a join")
-      LongOuterArms.run(plan, op, selectedPartition, ordinals)
-    case (plan, op) if StringOuterArms.accepts(plan, op) =>
-      require(selectedPartition.isEmpty, "a partition selector cannot run a join")
-      StringOuterArms.run(plan, op, selectedPartition, ordinals)
+      OuterArms.run(plan, op, selectedPartition, ordinals)
     case _ =>
       throw new IllegalStateException(
         s"physical tree does not match ${plan.getClass.getSimpleName}",
