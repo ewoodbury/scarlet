@@ -194,37 +194,22 @@ object RankSplit:
     dense
 
   private def sortRuns(batches: Vector[ColumnBatch], parallelism: Int): Vector[ColumnBatch] =
-    val started = System.nanoTime()
-    val sorted = MorselScheduler.map(batches, parallelism)((_, batch) => sortBatch(batch))
-    RankSplitTrace.addRun(System.nanoTime() - started)
-    sorted
+    MorselScheduler.map(batches, parallelism)((_, batch) => sortBatch(batch))
 
   private def sortRunsSelected(
       selected: Vector[Selected],
       parallelism: Int,
   ): Vector[ColumnBatch] =
-    val started = System.nanoTime()
-    val sorted = MorselScheduler.map(selected, parallelism)((_, one) => sortSelected(one))
-    RankSplitTrace.addRun(System.nanoTime() - started)
-    sorted
+    MorselScheduler.map(selected, parallelism)((_, one) => sortSelected(one))
 
   private def sortRunsDense(batches: Vector[ColumnBatch], parallelism: Int): Vector[ColumnBatch] =
-    val started = System.nanoTime()
-    val sorted = MorselScheduler.map(batches, parallelism)((_, batch) => sortBatchDense(batch))
-    RankSplitTrace.addRun(System.nanoTime() - started)
-    sorted
+    MorselScheduler.map(batches, parallelism)((_, batch) => sortBatchDense(batch))
 
   private def gatherDense(selected: Vector[Selected], parallelism: Int): Vector[IntPrefix] =
-    val started = System.nanoTime()
-    val gathered = MorselScheduler.map(selected, parallelism)((_, one) => copyPrefix(one))
-    RankSplitTrace.addRun(System.nanoTime() - started)
-    gathered
+    MorselScheduler.map(selected, parallelism)((_, one) => copyPrefix(one))
 
   private def radixPrefixes(prefixes: Vector[IntPrefix], parallelism: Int): Vector[ColumnBatch] =
-    val started = System.nanoTime()
-    val sorted = MorselScheduler.map(prefixes, parallelism)((_, prefix) => radixPrefix(prefix))
-    RankSplitTrace.addRun(System.nanoTime() - started)
-    sorted
+    MorselScheduler.map(prefixes, parallelism)((_, prefix) => radixPrefix(prefix))
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def sortBatchDense(batch: ColumnBatch): ColumnBatch =
@@ -232,14 +217,9 @@ object RankSplit:
     if (rows <= 1) then batch
     else
       val (keys, values) = checkedPair(batch)
-      val gatherStarted = System.nanoTime()
       val copiedKeys = Arrays.copyOf(keys.values, rows)
       val copiedValues = Arrays.copyOf(values.values, rows)
-      RankSplitTrace.addGather(System.nanoTime() - gatherStarted)
-      val indexStarted = System.nanoTime()
       val sorted = RadixPass.sortInts(copiedKeys, copiedValues, rows)
-      RankSplitTrace.addIndex(System.nanoTime() - indexStarted)
-      RankSplitTrace.notePasses(sorted.passes)
       presentInts(sorted.keys, sorted.values, rows)
 
   /**
@@ -253,7 +233,6 @@ object RankSplit:
     if (count == 0) then emptyPrefix
     else
       val (keys, values) = checkedPair(selected.batch)
-      val gatherStarted = System.nanoTime()
       val copiedKeys = new Array[Int](count)
       val copiedValues = new Array[Int](count)
       var slot = 0
@@ -263,7 +242,6 @@ object RankSplit:
         copiedValues(slot) = values.values(row)
         slot += 1
       }
-      RankSplitTrace.addGather(System.nanoTime() - gatherStarted)
       new IntPrefix(copiedKeys, copiedValues, count)
 
   /** Sort one copied prefix. `count <= 1` publishes the copy and does not allocate scratch. */
@@ -272,10 +250,7 @@ object RankSplit:
     if (count == 0) then ColumnBatches.emptyIntPairs
     else if (count == 1) then presentInts(prefix.keys, prefix.values, count)
     else
-      val indexStarted = System.nanoTime()
       val sorted = RadixPass.sortInts(prefix.keys, prefix.values, count)
-      RankSplitTrace.addIndex(System.nanoTime() - indexStarted)
-      RankSplitTrace.notePasses(sorted.passes)
       presentInts(sorted.keys, sorted.values, count)
 
   private def presentInts(keys: Array[Int], values: Array[Int], rows: Int): ColumnBatch =
@@ -295,13 +270,8 @@ object RankSplit:
         order(row) = row
         row += 1
       }
-      val indexStarted = System.nanoTime()
       sortIndices(keys.values, keys.validity.words, order)
-      RankSplitTrace.addIndex(System.nanoTime() - indexStarted)
-      val gatherStarted = System.nanoTime()
-      val gathered = gather(keys, values, order)
-      RankSplitTrace.addGather(System.nanoTime() - gatherStarted)
-      gathered
+      gather(keys, values, order)
 
   /**
    * One dense run of the live prefix. `order` holds the absolute ids, so [[sortIndices]] and
@@ -319,19 +289,12 @@ object RankSplit:
       order(slot) = selected.rows(slot)
       slot += 1
     }
-    val indexStarted = System.nanoTime()
     sortIndices(keys.values, keys.validity.words, order)
-    RankSplitTrace.addIndex(System.nanoTime() - indexStarted)
-    val gatherStarted = System.nanoTime()
-    val gathered = gather(keys, values, order)
-    RankSplitTrace.addGather(System.nanoTime() - gatherStarted)
-    gathered
+    gather(keys, values, order)
 
   /** Sort `order` by effective key. Equal keys keep the smaller input row index. */
   private def sortIndices(keys: Array[Int], keyWords: Array[Long], order: Array[Int]): Unit =
-    if (order.length > 1) then
-      IntIndexSort.sort(keys, keyWords, order)
-      RankSplitTrace.notePasses(2)
+    if (order.length > 1) then IntIndexSort.sort(keys, keyWords, order)
 
   private def effective(keys: Array[Int], keyWords: Array[Long], row: Int): Int =
     if (Validity.isSet(keyWords, row)) keys(row) else 0
@@ -368,7 +331,6 @@ object RankSplit:
       rows: Int,
       partitions: Int,
   ): Vector[ColumnBatch] =
-    val started = System.nanoTime()
     val opened: Array[Run] = runs.iterator.map(openRun).toArray
     var live = 0
     var run = 0
@@ -377,16 +339,12 @@ object RankSplit:
       run += 1
     }
     runsForTestCounter.set(live)
-    RankSplitTrace.addRuns(live.toLong)
     val _ = mergesForTestCounter.incrementAndGet()
     require(live > 0, s"dense rank split lost $rows rows")
-    val scattered =
-      if (live == 1 && partitions == 1) then onePartition(runs)
-      else if (live == 1) then sliceOne(opened, rows, partitions)
-      else if (live == 2) then mergeTwo(opened, rows, partitions)
-      else mergeHeap(opened, rows, partitions)
-    RankSplitTrace.addMerge(System.nanoTime() - started)
-    scattered
+    if (live == 1 && partitions == 1) then onePartition(runs)
+    else if (live == 1) then sliceOne(opened, rows, partitions)
+    else if (live == 2) then mergeTwo(opened, rows, partitions)
+    else mergeHeap(opened, rows, partitions)
 
   private def onePartition(runs: Vector[ColumnBatch]): Vector[ColumnBatch] =
     runs.iterator.find(_.length > 0) match
@@ -516,7 +474,6 @@ object RankSplit:
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def merge(runs: Vector[ColumnBatch], rows: Int, partitions: Int): Vector[ColumnBatch] =
-    val started = System.nanoTime()
     val opened: Array[Run] = runs.iterator.map(openRun).toArray
     val cursors = new Array[Int](opened.length)
     val keys = new Array[Int](opened.length)
@@ -530,9 +487,8 @@ object RankSplit:
       run += 1
     }
     runsForTestCounter.set(live)
-    RankSplitTrace.addRuns(live.toLong)
     val _ = mergesForTestCounter.incrementAndGet()
-    val scattered = RankScatter.scatter(rows, partitions, () => !heap.isEmpty) { sink =>
+    RankScatter.scatter(rows, partitions, () => !heap.isEmpty) { sink =>
       val chosen = heap.pop()
       val cursor = cursors(chosen)
       val source = opened(chosen)
@@ -547,8 +503,6 @@ object RankSplit:
       cursors(chosen) = cursor + 1
       if (cursors(chosen) < source.length) then pushRun(heap, keys, opened, cursors, chosen)
     }
-    RankSplitTrace.addMerge(System.nanoTime() - started)
-    scattered
 
   /**
    * Snapshot the effective key, then push. The heap reads `keys(id)` and does not recompute it.

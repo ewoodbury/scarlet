@@ -51,31 +51,6 @@ private[execution] object WideExtremum:
       ColumnExtremum.maxFloat64(rows, ordinal),
     )
 
-  def minDecimal(plan: Plan[WideRow], ordinal: Int, query: QueryContext): Option[Long] =
-    decimalBatches(plan, ordinal, query).map(rows => ColumnExtremum.minDecimal(rows, ordinal))
-
-  def maxDecimal(plan: Plan[WideRow], ordinal: Int, query: QueryContext): Option[Long] =
-    decimalBatches(plan, ordinal, query).map(rows => ColumnExtremum.maxDecimal(rows, ordinal))
-
-  private def decimalBatches(
-      plan: Plan[WideRow],
-      ordinal: Int,
-      query: QueryContext,
-  ): Option[Vector[ColumnBatch]] =
-    if (!query.conf.columnarExecution) then None
-    else
-      ColumnarPlanner.lower(plan, query).flatMap { op =>
-        if (op.kind eq PhysicalOp.Kind.Columns) then
-          WideLowering.fieldsOf(op).flatMap { fields =>
-            if (ordinal >= 0 && ordinal < fields.size) then
-              fields(ordinal).kind match
-                case ColumnKind.Decimal(_, _) => Some(ColumnStage.batches(op, query).toVector)
-                case _ => None
-            else None
-          }
-        else None
-      }
-
   private def batches(
       plan: Plan[WideRow],
       ordinal: Int,

@@ -36,7 +36,6 @@ private[execution] object SelectedSort:
   ): ColumnarInterpreter.Columns =
     val width = ColumnarPlanner.shuffleWidth
     val workers = ColumnarPlanner.parallelism
-    val scanStarted = System.nanoTime()
     var selectedOpt = FilterChain.selected(
       source,
       child,
@@ -55,21 +54,18 @@ private[execution] object SelectedSort:
             ordinals,
           ),
         )
-        RankSplitTrace.addScan(System.nanoTime() - scanStarted)
         RankSplitRuns.sortAndSplit(batches, width, workers, ColumnarPlanner.activeConf)
+      else if RankSplitRuns.fitsSelected(selectedOpt, ColumnarPlanner.activeConf) then
+        val staged = RankSplit.stageSelected(selectedOpt, workers)
+        selectedOpt = None
+        RankSplit.finishSelected(staged, width)
       else
-        RankSplitTrace.addScan(System.nanoTime() - scanStarted)
-        if RankSplitRuns.fitsSelected(selectedOpt, ColumnarPlanner.activeConf) then
-          val staged = RankSplit.stageSelected(selectedOpt, workers)
-          selectedOpt = None
-          RankSplit.finishSelected(staged, width)
-        else
-          RankSplitRuns.sortAndSplitSelected(
-            selectedOpt.getOrElse(noSelection),
-            width,
-            workers,
-            ColumnarPlanner.activeConf,
-          )
+        RankSplitRuns.sortAndSplitSelected(
+          selectedOpt.getOrElse(noSelection),
+          width,
+          workers,
+          ColumnarPlanner.activeConf,
+        )
     ColumnarInterpreter.Columns.Pairs(sorted)
 
   /**

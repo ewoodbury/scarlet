@@ -199,7 +199,7 @@ class TestDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     rowsThrown.getMessage shouldBe "decimal value does not fit precision 18"
   }
 
-  "an ungrouped decimal min" should "match a row fold and skip nulls" in {
+  "an ungrouped decimal min" should "skip nulls" in {
     val values = Array.tabulate(rows)(row => (row % 1000).toLong - 20L)
     val present = Array.tabulate(rows)(row => row != 7)
     val (least, most) = extremes(values, present)
@@ -207,21 +207,17 @@ class TestDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       Vector(WideInput.nullableDecimals("a", 4, 0, values, present)),
       4,
     )
-    WideExtremum.minDecimal(planned.plan, 0, QueryContext.compatibility) shouldBe Some(least)
-    WideExtremum.maxDecimal(planned.plan, 0, QueryContext.compatibility) shouldBe Some(most)
     val grouped = planned.groupColumns(Vector.empty, Vector(Measure.Min(0), Measure.Max(0)))
     collect(grouped).map(_.cells) shouldBe List(
       Vector(Cell.Int64(rows.toLong), Cell.Decimal(4, 0, least), Cell.Decimal(4, 0, most)),
     )
   }
 
-  it should "return zero from the columnar scan of an empty column, and null from a global group" in {
+  it should "return null from a global group of an empty column" in {
     val planned = DistCollection.ofColumns(
       Vector(WideInput.decimals("a", 4, 2, Array.emptyLongArray)),
       1,
     )
-    WideExtremum.minDecimal(planned.plan, 0, QueryContext.compatibility) shouldBe Some(0L)
-    WideExtremum.maxDecimal(planned.plan, 0, QueryContext.compatibility) shouldBe Some(0L)
     val grouped = planned.groupColumns(Vector.empty, Vector(Measure.Min(0), Measure.Max(0)))
     collect(grouped).map(_.cells) shouldBe List(Vector(Cell.Int64(0L), Cell.Null, Cell.Null))
   }

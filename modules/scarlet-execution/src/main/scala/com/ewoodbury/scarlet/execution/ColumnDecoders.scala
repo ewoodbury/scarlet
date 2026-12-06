@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.{BatchCodec, ColumnBatch, RankSplitTrace}
+import com.ewoodbury.scarlet.columnar.{BatchCodec, ColumnBatch}
 
 /**
  * Decoders for a finished columnar batch.
@@ -55,11 +55,7 @@ private[execution] object ColumnDecoders:
       case _: PhysicalOp.HashAggregate =>
         (batch, rows) => BatchCodec.decodeIntPairsPreservingAbsence(batch, rows)
       case _: PhysicalOp.SortByIntKey | _: PhysicalOp.SortByIntValueDesc =>
-        (batch, rows) =>
-          val started = System.nanoTime()
-          val decoded = BatchCodec.decodeIntPairsPreservingAbsence(batch, rows)
-          RankSplitTrace.addOutput(System.nanoTime() - started)
-          decoded
+        (batch, rows) => BatchCodec.decodeIntPairsPreservingAbsence(batch, rows)
       case _: PhysicalOp.SortByLongKey =>
         (_, _) =>
           throw new IllegalStateException(
