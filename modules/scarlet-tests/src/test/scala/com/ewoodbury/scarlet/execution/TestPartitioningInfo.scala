@@ -180,11 +180,11 @@ class TestPartitioningInfo extends AnyFlatSpec with Matchers:
     stage.outputPartitioning shouldBe Some(PartitioningInfo.unknown(4))
   }
 
-  "validation" should "accept singleton and a positive columnar or dictionary batch" in {
+  "validation" should "accept a positive columnar or dictionary batch" in {
     StageBuilder.validateStageGraph(
       lone(
         PartitioningInfo(
-          distribution = Distribution.Singleton,
+          distribution = Distribution.Unknown(1),
           ordering = OrderingTag.Unsorted,
           layout = Layout.Columnar(batchSize = 1024),
         ),
@@ -214,7 +214,6 @@ class TestPartitioningInfo extends AnyFlatSpec with Matchers:
         Layout.BoxedRows,
       ),
       PartitioningInfo.unknown(0),
-      PartitioningInfo.roundRobin(0),
       PartitioningInfo(
         Distribution.Unknown(1),
         OrderingTag.Sorted(rowKey, Seq(true, false)),

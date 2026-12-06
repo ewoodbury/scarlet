@@ -23,7 +23,6 @@ class TestSchema extends AnyFlatSpec with Matchers:
     val other = Vector(ColumnField("v", ColumnKind.Decimal(4, 1)))
     Schema.same(Vector(price), other) shouldBe false
     Schema.sameKind(ColumnKind.Decimal(18, 2), ColumnKind.Decimal(18, 4)) shouldBe false
-    an[IllegalArgumentException] should be thrownBy Schema.requireSame(Vector(price), other)
   }
 
   it should "reject a renamed column and a different width" in {

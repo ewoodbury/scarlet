@@ -55,19 +55,6 @@ private[execution] object WideColumnExchange:
         }.toMap
         shuffle.writePartitioned(data)
 
-  /**
-   * Writes already-encoded batches through the shuffle as one gathered partition. A
-   * [[ColumnSlice]] is stored as-is. A [[WideColumns]] partition is encoded once. This is a stage
-   * boundary: it does not decode to [[WideRow]].
-   */
-  def writeAll(shuffle: ShuffleService, parts: Seq[Partition[_]]): ShuffleId =
-    val slices = parts.iterator.flatMap(slicesOf).toVector
-    shuffle.writePartitioned(Map(PartitionId(0) -> slices))
-
-  /** Batches previously written by [[writeAll]], in write order. */
-  def readAll(shuffle: ShuffleService, id: ShuffleId): Seq[ColumnSlice] =
-    shuffle.readValues[ColumnSlice](id, PartitionId(0))
-
   def slicesOf(part: Partition[_]): Seq[ColumnSlice] =
     part.data match
       case columns: WideColumns =>
@@ -105,26 +92,6 @@ private[execution] object WideColumnExchange:
         HashExchange.partitionAllDecimal(batches, key, width, par)
       case other =>
         throw new IllegalStateException(s"wide group key $other cannot be hash-partitioned")
-
-  def numberedRows(
-      part: Partition[_],
-      fields: Vector[ColumnField],
-  ): Iterator[(Long, WideRow)] =
-    part.data.iterator.flatMap {
-      case (_, slice: ColumnSlice) => decodeNumbered(slice.batch, prefer(fields, slice.fields))
-      case slice: ColumnSlice => decodeNumbered(slice.batch, prefer(fields, slice.fields))
-      case other =>
-        throw new IllegalStateException(
-          s"expected a column-batch shuffle record, found ${other.getClass.getName}",
-        )
-    }
-
-  /** Planning-time fields when they are known, otherwise the schema carried with the batch. */
-  def prefer(
-      known: Vector[ColumnField],
-      carried: Vector[ColumnField],
-  ): Vector[ColumnField] =
-    if known.nonEmpty then known else carried
 
   def fieldsOf(parts: Seq[Partition[_]]): Option[Vector[ColumnField]] =
     parts.iterator
