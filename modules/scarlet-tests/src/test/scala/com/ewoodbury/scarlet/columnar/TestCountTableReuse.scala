@@ -43,8 +43,8 @@ class TestCountTableReuse extends AnyFlatSpec with Matchers:
 
   "HashCount" should "reuse one table across two batches and publish only the second" in {
     HashCount.resetReuseForTest()
-    val first = counts(Vector(HashCount.int32(BatchCodec.intPairs(Array(1, 1), Array(0, 0)))))
-    val second = counts(Vector(HashCount.int32(BatchCodec.intPairs(Array(2, 2), Array(0, 0)))))
+    val first = counts(Vector(HashCount.count(BatchCodec.intPairs(Array(1, 1), Array(0, 0)))))
+    val second = counts(Vector(HashCount.count(BatchCodec.intPairs(Array(2, 2), Array(0, 0)))))
 
     first shouldBe Map(1 -> 2)
     second shouldBe Map(2 -> 2)

@@ -1,9 +1,5 @@
 package com.ewoodbury.scarlet.columnar
 
-import java.util.concurrent.atomic.AtomicInteger
-
-import com.ewoodbury.scarlet.core.ScarletConf
-
 /**
  * Counts `(Long, _)` rows by key.
  *
@@ -22,7 +18,7 @@ import com.ewoodbury.scarlet.core.ScarletConf
  * the budget, and the action fails instead of rerunning on rows. While spill is on, that
  * whole-input check is skipped when a one-row table fits in the budget. A budget that cannot hold
  * one row still refuses the input row count: every morsel would refuse, and the reported count is
- * the input rather than whichever morsel failed. [[int64]] and [[int64Selected]] still refuse a
+ * the input rather than whichever morsel failed. [[count]] and [[countSelected]] still refuse a
  * morsel whose estimate is over the budget. After the exchange, a bucket at or under the budget is
  * added in memory. A bucket over the budget is finished by [[LongHashCountSpill]]. A table that
  * still does not fit throws [[ClosedKernelRefusal]] before it is allocated. The running partial is
@@ -31,100 +27,46 @@ import com.ewoodbury.scarlet.core.ScarletConf
  * 8-byte keys, not the 4-byte keys [[HashCount.inputRowBytes]] uses.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object LongHashCount:
+object LongHashCount extends HashCountCore:
 
-  /**
-   * Count one batch. A null key is skipped. Column 1 is not read. An empty batch publishes an
-   * empty count batch and does not allocate a table. A non-empty batch whose row estimate is over
-   * the budget throws [[ClosedKernelRefusal]] before the table is allocated.
-   */
-  def int64(batch: ColumnBatch): ColumnBatch =
-    requireKey(batch)
-    val keys = ColumnHash.int64At(batch, 0)
-    if (keys.length == 0) then ColumnBatches.emptyLongCounts
-    else
-      refuse(keys.length.toLong)
-      countKeys(keys)
-
-  /**
-   * [[int64]] over `rows(from until until)`. A null key in that prefix is skipped. Slots at
-   * `count` and beyond are not read. An empty range publishes an empty count batch. A non-empty
-   * range whose row estimate is over the budget throws [[ClosedKernelRefusal]] before the table is
-   * allocated.
-   */
-  def int64Selected(selected: Selected, from: Int, until: Int): ColumnBatch =
-    require(from >= 0, s"selection start must be >= 0, got $from")
-    require(until >= from, s"selection end $until is before start $from")
-    require(until <= selected.count, s"selection end $until exceeds count ${selected.count}")
-    requireKey(selected.batch)
-    val keys = ColumnHash.int64At(selected.batch, 0)
-    if (until == from) then ColumnBatches.emptyLongCounts
-    else
-      refuse((until - from).toLong)
-      val table = new Table(ColumnHash.tableSize(until - from))
-      if (ColumnHash.fullyPresent(keys)) then
-        table.scanDenseSelected(keys, selected.rows, from, until)
-      else table.scanSparseSelected(keys, selected.rows, from, until)
-      table.compact()
-
-  /**
-   * Partial-count each morsel, merge those partials per input batch, exchange on the key, then add
-   * the partial counts in each bucket. An empty input is `numPartitions` empty count batches.
-   *
-   * The source value column is dropped before the morsel split, so the split does not copy it and
-   * a null value is not unboxed. Spill off refuses the input-row estimate before that split. Spill
-   * on skips that refusal when a one-row table fits, spills an over-budget bucket after the
-   * exchange, and still refuses a morsel or a fold that does not fit.
-   */
-  def byKey(
-      batches: Vector[ColumnBatch],
+  type Col = Int64Column
+  protected def keyType: LogicalType = LogicalType.Int64
+  protected def keyBytes: Long = 8L
+  protected def empty: ColumnBatch = ColumnBatches.emptyLongCounts
+  protected def keysAt(batch: ColumnBatch, ordinal: Int): Int64Column =
+    ColumnHash.int64At(batch, ordinal)
+  protected def partition(
+      combined: Vector[ColumnBatch],
       numPartitions: Int,
       parallelism: Int,
-      batchSize: Int,
   ): Vector[ColumnBatch] =
-    requirePositive(numPartitions, parallelism, batchSize)
-    val _ = byKeyCalls.incrementAndGet()
-    if (batches.isEmpty) then Vector.fill(numPartitions)(ColumnBatches.emptyLongCounts)
-    else
-      batches.foreach(requireKey)
-      val rows = batches.iterator.map(_.length.toLong).sum
-      if (refuseBeforeCombine) then refuse(rows)
-      val keysOnly = batches.map(batch => ColumnBatches.takeColumn(batch, 0))
-      val combined = PartialCombine.perBatch(keysOnly, batchSize, parallelism, int64, addCounts)
-      finish(combined, numPartitions, parallelism, batchSize)
+    HashExchange.partitionAllInt64(combined, keyOrdinal = 0, numPartitions, parallelism)
+  protected def spill: HashCountSpillCore = LongHashCountSpill
+  protected def afterCombine(): Unit = ()
 
-  /**
-   * [[byKey]] for a selection. Each live prefix is partial-counted, the dense partials are
-   * exchanged, and each bucket adds those counts. Filtered rows die in the scan. An empty input is
-   * `numPartitions` empty count batches. The budget check charges survivor rows, not the rows the
-   * filter dropped. Spill matches [[byKey]]. The value column is not read.
-   */
-  def byKeySelected(
-      selected: Vector[Selected],
-      numPartitions: Int,
-      parallelism: Int,
-      batchSize: Int,
-  ): Vector[ColumnBatch] =
-    val _ = byKeySelectedCalls.incrementAndGet()
-    requirePositive(numPartitions, parallelism, batchSize)
-    if (selected.isEmpty) then Vector.fill(numPartitions)(ColumnBatches.emptyLongCounts)
-    else
-      selected.foreach(one => requireKey(one.batch))
-      val rows = selected.iterator.map(_.count.toLong).sum
-      if (refuseBeforeCombine) then refuse(rows)
-      val combined = PartialCombine.perBatchSelected(
-        selected,
-        batchSize,
-        parallelism,
-        (one, from, until) => int64Selected(one, from, until),
-        addCounts,
-      )
-      finish(combined, numPartitions, parallelism, batchSize)
+  protected def countKeys(keys: Int64Column): ColumnBatch =
+    val table = new Table(ColumnHash.tableSize(keys.length))
+    if (ColumnHash.fullyPresent(keys)) then table.scanDense(keys)
+    else table.scanSparse(keys)
+    table.compact()
+
+  protected def countAt(keys: Int64Column, ids: Array[Int], from: Int, until: Int): ColumnBatch =
+    val table = new Table(ColumnHash.tableSize(until - from))
+    if (ColumnHash.fullyPresent(keys)) then table.scanDenseSelected(keys, ids, from, until)
+    else table.scanSparseSelected(keys, ids, from, until)
+    table.compact()
+
+  protected def addWeights(keys: Int64Column, weights: Int32Column): ColumnBatch =
+    val table = new Table(ColumnHash.tableSize(keys.length))
+    if (ColumnHash.fullyPresent(keys) && ColumnHash.fullyPresent(weights)) then
+      table.scanWeights(keys, weights)
+    else table.scanWeightsSparse(keys, weights)
+    table.compact()
 
   /**
    * Count keys a caller supplies. No key column is read and no value is stored.
    *
-   * `rows` is the estimate [[int64]] charges for one morsel. A non-positive estimate publishes an
+   * `rows` is the estimate [[count]] charges for one morsel. A non-positive estimate publishes an
    * empty count batch and does not call `supply`. `supply` receives `add` and calls it once per
    * present key. A null key is the caller's to skip. This is not [[byKey]]: nothing here is a
    * published pair project.
@@ -137,119 +79,6 @@ object LongHashCount:
       val table = borrow(rows)
       table.supplyKeys(supply)
       table.compact()
-
-  /** [[byKey]] entries since the last [[resetByKeyForTest]]. [[byKeySelected]] does not count. */
-  private[scarlet] def byKeyCallsForTest: Int = byKeyCalls.get
-
-  /**
-   * [[byKeySelected]] entries since the last [[resetByKeyForTest]]. [[byKey]] does not count.
-   */
-  private[scarlet] def byKeySelectedCallsForTest: Int = byKeySelectedCalls.get
-
-  /** Clears [[byKeyCallsForTest]] and [[byKeySelectedCallsForTest]]. */
-  private[scarlet] def resetByKeyForTest(): Unit =
-    byKeyCalls.set(0)
-    byKeySelectedCalls.set(0)
-
-  /**
-   * Estimated bytes of a count table for `rows` input keys.
-   *
-   * Every input row is charged as its own key: 8 bytes plus one validity byte. The open-addressed
-   * table is charged at [[ColumnHash.tableSize]] slots, each an 8-byte key, an `Int` count, an
-   * occupancy byte, and a slot index. The source value column is not included. Zero rows publish
-   * an empty batch and allocate nothing, so the estimate is zero. This is not
-   * [[HashCount.inputRowBytes]], which charges 4-byte keys.
-   */
-  private[columnar] def inputRowBytes(rows: Long): Long =
-    if (rows <= 0L) then 0L
-    else
-      val capped = if (rows > Int.MaxValue.toLong) Int.MaxValue else rows.toInt
-      val slots = ColumnHash.tableSize(capped).toLong
-      rows * (8L + 1L) + slots * (8L + 4L + 1L + 4L)
-
-  private def finish(
-      combined: Vector[ColumnBatch],
-      numPartitions: Int,
-      parallelism: Int,
-      batchSize: Int,
-  ): Vector[ColumnBatch] =
-    if (combined.isEmpty) then Vector.fill(numPartitions)(ColumnBatches.emptyLongCounts)
-    else
-      val buckets =
-        HashExchange.partitionAllInt64(combined, keyOrdinal = 0, numPartitions, parallelism)
-      val conf = ScarletConf.get
-      if (buckets.exists(bucket => LongHashCountSpill.exceeds(bucket, conf))) then
-        buckets.map(bucket => LongHashCountSpill.finish(bucket, parallelism, batchSize, conf))
-      else MorselScheduler.map(buckets, parallelism)((_, bucket) => addCounts(bucket))
-
-  /**
-   * Add `(key, count)` partials. This reads the count this operator stored, not the source value.
-   * A non-empty batch is refused before the table is allocated. [[LongHashCountSpill]] folds with
-   * this kernel, so a partial that does not fit throws [[ClosedKernelRefusal]] and does not
-   * allocate.
-   */
-  private[scarlet] def addCounts(batch: ColumnBatch): ColumnBatch =
-    if (batch.length == 0) then ColumnBatches.emptyLongCounts
-    else
-      refuse(batch.length.toLong)
-      val keys = ColumnHash.int64At(batch, 0)
-      val weights = ColumnHash.int32At(batch, 1)
-      require(keys.length == weights.length, "key and count columns differ in length")
-      val table = new Table(ColumnHash.tableSize(keys.length))
-      if (ColumnHash.fullyPresent(keys) && ColumnHash.fullyPresent(weights)) then
-        table.scanWeights(keys, weights)
-      else table.scanWeightsSparse(keys, weights)
-      table.compact()
-
-  private def countKeys(keys: Int64Column): ColumnBatch =
-    val table = new Table(ColumnHash.tableSize(keys.length))
-    if (ColumnHash.fullyPresent(keys)) then table.scanDense(keys)
-    else table.scanSparse(keys)
-    table.compact()
-
-  private def requirePositive(numPartitions: Int, parallelism: Int, batchSize: Int): Unit =
-    require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
-    require(parallelism > 0, s"parallelism must be positive, got $parallelism")
-    require(batchSize > 0, s"batch size must be positive, got $batchSize")
-
-  private[scarlet] def requireKey(batch: ColumnBatch): Unit =
-    val keyType = batch.schema.headOption.getOrElse {
-      throw new ColumnarFallback("countByKey expects an Int64 key column")
-    }
-    keyType match
-      case LogicalType.Int64 => ()
-      case LogicalType.Int32 | LogicalType.Float64 | LogicalType.Float32 | LogicalType.Bool |
-          LogicalType.Utf8Dict | LogicalType.Decimal(_, _) =>
-        throw new ColumnarFallback(
-          s"countByKey expects an Int64 key column, found $keyType",
-        )
-
-  /**
-   * Whether the whole input is refused before a partial combine.
-   *
-   * Spill off always checks. Spill on checks only when a one-row table does not fit in the budget.
-   * Every morsel would refuse in that case, and a parallel morsel failure would report whichever
-   * morsel lost the race. The input count is what the action already publishes for that budget. A
-   * budget that can hold one row skips this check. Morsels still refuse themselves, and an
-   * over-budget bucket spills after the exchange.
-   */
-  private[scarlet] def refuseBeforeCombine: Boolean =
-    val conf = ScarletConf.get
-    !conf.spillEnabled || inputRowBytes(1L) > conf.spillBudgetBytes
-
-  /**
-   * Refuse before a table exists. This does not read [[ScarletConf.spillEnabled]]. The throw is
-   * not a [[ColumnarFallback]], so the action fails instead of rerunning on rows. Callers skip the
-   * whole-input call when spill is on and a one-row table fits. A morsel, a partial combine, and a
-   * spill fold still call this.
-   */
-  private[scarlet] def refuse(rows: Long): Unit =
-    val budget = ScarletConf.get.spillBudgetBytes
-    val bytes = inputRowBytes(rows)
-    if (bytes > budget) then throw new ClosedKernelRefusal(rows, bytes, budget)
-
-  private val byKeyCalls = new AtomicInteger
-  private val byKeySelectedCalls = new AtomicInteger
 
   /**
    * One table per thread for [[partialKeys]]. A later morsel clears occupied slots instead of
