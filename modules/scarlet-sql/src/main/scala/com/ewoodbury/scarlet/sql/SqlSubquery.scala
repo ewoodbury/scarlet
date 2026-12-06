@@ -79,26 +79,16 @@ private[sql] object SqlSubquery:
       rows: DistCollection[WideRow],
       keys: Vector[Int],
   ): SqlConvert.Frame =
-    val joined = frame.rows.leftJoinColumns(distinctPairs(rows), keys(0), 0)
-    val width = SqlConvert.schema(frame).size
-    val compared =
-      joined.compute(ColumnExpr.Compare(CompareOp.Eq, keys(1), width), "pairEq")
-    val truth = compared.compute(ColumnExpr.IsTrue(width + 1), "pairHit")
-    val one = truth.compute(ColumnExpr.Lit(ColumnLiteral.Int32(1)), "pairOne")
-    val zero = one.compute(ColumnExpr.Lit(ColumnLiteral.Int32(0)), "pairZero")
-    val marked =
-      zero.compute(ColumnExpr.Case(width + 2, Some(width + 3), Some(width + 4)), "pairMark")
-    val grouped = marked.groupColumns(
-      Vector(keys(0), keys(1)),
-      Vector(Measure.Max(width + 5)),
-    )
-    val kept = grouped.filterColumn(3, ColumnCompare(CompareOp.Eq, ColumnLiteral.Int32(0)))
-    val names = SqlConvert.schema(frame)
-    frame.copy(
-      rows = kept.projectColumns(
-        Vector((0, names(keys(0)).name), (1, names(keys(1)).name)),
-      ),
-    )
+    val hits = semiPairs(frame, rows, keys).rows
+    val present = keys.zipWithIndex.foldLeft(frame.rows) { case (current, (key, index)) =>
+      val flagged = current.compute(ColumnExpr.IsNull(key), s"pairNull$index")
+      val flag = WideFields
+        .known(flagged.plan)
+        .map(_.size - 1)
+        .getOrElse(throw new IllegalArgumentException("a pair key did not append"))
+      flagged.filterColumn(flag, ColumnCompare(CompareOp.Ne, ColumnLiteral.Bool(true)))
+    }
+    frame.copy(rows = present.projectColumns(outerSpec(frame)).except(hits, all = true))
 
   private def distinctPairs(rows: DistCollection[WideRow]): DistCollection[WideRow] =
     rows.groupColumns(0, 1, 0).projectColumns(Vector((0, "k0"), (1, "k1")))

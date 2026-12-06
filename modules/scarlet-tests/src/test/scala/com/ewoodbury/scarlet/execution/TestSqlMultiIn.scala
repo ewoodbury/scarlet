@@ -66,6 +66,37 @@ class TestSqlMultiIn extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     ) shouldBe Vector((1, 10), (2, 20))
   }
 
+  "a pair not in" should "keep extra columns and repeated misses" in {
+    val wide = DistCollection.ofColumns(
+      Vector(
+        WideInput.ints("a", Array(1, 2, 2)),
+        WideInput.ints("b", Array(10, 20, 20)),
+        WideInput.ints("c", Array(7, 8, 9)),
+      ),
+      2,
+    )
+    val rows = listed(
+      """select a, b, c from t
+        |where (a, b) not in (select x, y from u)
+        |order by c""".stripMargin,
+      Map("t" -> wide, "u" -> inner),
+      columnar = true,
+    )
+    val plain = listed(
+      """select a, b, c from t
+        |where (a, b) not in (select x, y from u)
+        |order by c""".stripMargin,
+      Map("t" -> wide, "u" -> inner),
+      columnar = false,
+    )
+    val expected = Vector(
+      Vector(Cell.Int32(2), Cell.Int32(20), Cell.Int32(8)),
+      Vector(Cell.Int32(2), Cell.Int32(20), Cell.Int32(9)),
+    )
+    rows shouldBe expected
+    plain shouldBe expected
+  }
+
   "a null inner key" should "make a pair not in match nothing" in {
     pairs(
       "select a, b from t where (a, b) not in (select x, y from u) order by a",
@@ -108,24 +139,31 @@ class TestSqlMultiIn extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       sql: String,
       tables: Map[String, DistCollection[WideRow]],
   ): Vector[(Int, Int)] =
-    val columnar = listed(sql, tables, columnar = true)
-    val rows = listed(sql, tables, columnar = false)
-    columnar shouldBe rows
-    columnar
+    val columnar = cells(sql, tables, columnar = true)
+    val rows = cells(sql, tables, columnar = false)
+    columnar.map(pairOf) shouldBe rows.map(pairOf)
+    columnar.map(pairOf).sortBy(_._1)
 
   private def listed(
       sql: String,
       tables: Map[String, DistCollection[WideRow]],
       columnar: Boolean,
-  ): Vector[(Int, Int)] =
+  ): Vector[Vector[Cell]] =
+    cells(sql, tables, columnar)
+
+  private def cells(
+      sql: String,
+      tables: Map[String, DistCollection[WideRow]],
+      columnar: Boolean,
+  ): Vector[Vector[Cell]] =
     ScarletConf.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
       case SqlResult.Rows(found) =>
         val shape = ColumnarPlanner.lower(found.plan).map(_.shape).getOrElse("none")
         if columnar then shape should not be "none"
-        found.collect().toVector.map(pairOf).sortBy(_._1)
+        found.collect().toVector.map(_.cells)
       case SqlResult.Value(_, _) => fail(s"expected rows: $sql")
 
-  private def pairOf(row: WideRow): (Int, Int) = row.cells match
+  private def pairOf(cells: Vector[Cell]): (Int, Int) = cells match
     case Vector(Cell.Int32(a), Cell.Int32(b)) => (a, b)
     case other => fail(s"expected two ints, found $other")
