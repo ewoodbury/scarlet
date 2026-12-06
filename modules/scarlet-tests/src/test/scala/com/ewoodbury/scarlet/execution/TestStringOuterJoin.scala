@@ -15,7 +15,11 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * null key is a clear validity bit and is not a dictionary lookup. Order is not part of the
  * contract.
  */
-class TestStringOuterJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestStringOuterJoin
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with KeyedOuterSupport:
 
   private val originalConf = ScarletConf.get
   private val accent = "é"
@@ -190,7 +194,7 @@ class TestStringOuterJoin extends AnyFlatSpec with Matchers with BeforeAndAfterE
       val plan = outerPlan(side, left, right, None)
       ran(plan) should be > 0
       same(DistCollection(plan))
-      val (parts, absent) = outerColumns(plan)
+      val (parts, absent) = outerColumns(plan, "string")
       parts.length shouldBe 4
       parts.zipWithIndex.foreach { (batch, part) =>
         val keys = utf8(batch)
@@ -296,20 +300,6 @@ class TestStringOuterJoin extends AnyFlatSpec with Matchers with BeforeAndAfterE
       if (strategy.contains(Plan.JoinStrategy.Broadcast)) then "Scan" else "Exchange(Scan)"
     s"$node($child, $child)"
 
-  private def ran(plan: Plan[_]): Int =
-    ColumnarPlanner.tryRun(plan) match
-      case Some(parts) => parts.iterator.map(_.data.size).sum
-      case None => fail("columnar path declined")
-
-  private def same[A](joined: DistCollection[A]): Unit =
-    joined.collect().toList should contain theSameElementsAs row(joined.collect().toList)
-
-  private def outerColumns(plan: Plan[_]): (Vector[ColumnBatch], AbsentSide) =
-    val op = ColumnarPlanner.lower(plan).getOrElse(fail("expected a string outer plan"))
-    ColumnarInterpreter.interpret(plan, op) match
-      case ColumnarInterpreter.Columns.Outer(parts, absent) => (parts, absent)
-      case other => fail(s"expected outer columns, got $other")
-
   @SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.Null"))
   private def assertDecoded(side: String, batch: ColumnBatch, absent: AbsentSide): Unit =
     StringOuterDecode.decode(batch, absent).foreach { row =>
@@ -383,13 +373,3 @@ class TestStringOuterJoin extends AnyFlatSpec with Matchers with BeforeAndAfterE
   )
   private def erasedNullValue(key: String): (String, Int) =
     Tuple2[String, Integer](key, null).asInstanceOf[(String, Int)]
-
-  private def row[A](body: => A): A =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()

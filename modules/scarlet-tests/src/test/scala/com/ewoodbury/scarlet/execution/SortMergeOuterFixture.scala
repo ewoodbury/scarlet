@@ -207,6 +207,33 @@ object SortMergeOuterFixture extends Assertions with Matchers:
     Plan.Source(parts.map(rows => Partition(rows)))
 
   @SuppressWarnings(Array("org.wartremover.warts.Any"))
+  /**
+   * One outer plan against the row path. Restores `conf`, pins `shape`, requires the columnar path
+   * to run, and compares with [[agree]]. `forbid` is an int that must not appear. `emptyTotal`
+   * pins a row-path digest of zero, which is how an empty probe drops the build side.
+   */
+  private[execution] def agreeJoin(
+      clue: String,
+      conf: ScarletConf,
+      plan: Plan[_],
+      shape: String,
+      forbid: Option[Int],
+      emptyTotal: Boolean,
+  ): org.scalatest.Assertion =
+    withClue(clue) {
+      ScarletConf.set(conf)
+      ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(shape)
+      ColumnarPlanner.tryRun(plan).isDefined shouldBe true
+      val columnar = collect(plan, columnar = true)
+      val row = collect(plan, columnar = false)
+      agree(columnar, row)
+      forbid.foreach { value =>
+        containsInt(columnar, value) shouldBe false
+      }
+      if emptyTotal then JoinDigest.fromOuter(row).total shouldBe 0L
+      succeed
+    }
+
   private[execution] def agree(actual: Seq[Any], expected: Seq[Any]): org.scalatest.Assertion =
     val left = JoinDigest.fromOuter(actual)
     val right = JoinDigest.fromOuter(expected)
