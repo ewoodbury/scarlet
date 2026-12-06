@@ -66,15 +66,12 @@ class TestSqlSubquery extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     ids(inSql, Map("side" -> outerIds(), "keys" -> poisonIds())) shouldBe Vector(1, 2)
   }
 
-  "two in keys" should "name the pattern" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(
-        """select id from side where id in (
-          |select n from keys where keys.k = side.id)""".stripMargin,
-        Map("side" -> outerIds(), "keys" -> twoKeys()),
-      )
-    }
-    thrown.getMessage should include("in needs one key")
+  "two in keys" should "keep an id that matches the correlated n" in {
+    ids(
+      """select id from side where id in (
+        |select n from keys where keys.k = side.id)""".stripMargin,
+      Map("side" -> outerIds(), "keys" -> twoKeys()),
+    ) shouldBe Vector(1, 2)
   }
 
   "a nested in" should "keep the ids the inner list keeps" in {

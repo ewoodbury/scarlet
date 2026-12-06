@@ -52,7 +52,11 @@ private object SqlExpr:
       case trim: TrimFunction => SqlString.bindTrim(trim, frame)
       case searched: CaseExpression => SqlCase.bind(searched, frame)
       case select: ParenthesedSelect =>
-        SqlScalar.column(select, frame).getOrElse(SqlConvert.unsupported(select))
+        SqlCorrelate
+          .place(select, frame)
+          .getOrElse(
+            SqlScalar.column(select, frame).getOrElse(SqlConvert.unsupported(select)),
+          )
       case isNull: IsNullExpression => SqlPred.isNullOf(isNull, frame)
       case like: LikeExpression => SqlPred.condition(like, frame)
       case other => SqlConvert.unsupported(other)
