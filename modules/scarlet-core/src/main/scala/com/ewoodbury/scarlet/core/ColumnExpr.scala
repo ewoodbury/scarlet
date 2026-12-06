@@ -97,6 +97,11 @@ enum ColumnExpr:
   case Case(condition: Int, thenArm: Option[Int], elseArm: Option[Int])
   case IsNull(input: Int)
 
+  /**
+   * True only when `input` is true. A null or false input is false, so a later CASE arm can run.
+   */
+  case IsTrue(input: Int)
+
 object ColumnExpr:
 
   /** Kind of the column `expr` appends, or [[None]] when `expr` does not apply. */
@@ -174,6 +179,10 @@ object ColumnExpr:
       yield kind
     case ColumnExpr.IsNull(input) =>
       field(fields, input).map(_ => ColumnKind.Bool)
+    case ColumnExpr.IsTrue(input) =>
+      field(fields, input)
+        .filter(column => column.kind == ColumnKind.Bool)
+        .map(_ => ColumnKind.Bool)
 
   /**
    * Kind `expr` appends. Throws when the name is empty, already used, or `expr` does not apply.

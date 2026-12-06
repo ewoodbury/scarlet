@@ -155,3 +155,4 @@ object BatchFold:
     case ColumnExpr.Case(condition, thenArm, elseArm) =>
       Vector(condition) ++ thenArm.toVector ++ elseArm.toVector
     case ColumnExpr.IsNull(input) => Vector(input)
+    case ColumnExpr.IsTrue(input) => Vector(input)

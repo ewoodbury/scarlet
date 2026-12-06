@@ -10,7 +10,7 @@ package com.ewoodbury.scarlet.core
  * expressions are bound as named tables and are not nodes.
  */
 enum Rel:
-  case Scan(schema: Schema)
+  case Scan(schema: Schema, rows: Option[Long] = None)
   case Filter(input: Rel, column: Int, compare: ColumnCompare)
   case Project(input: Rel, spec: Vector[(Int, String)])
   case Compute(input: Rel, expr: ColumnExpr, name: String)

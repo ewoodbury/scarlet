@@ -30,6 +30,33 @@ class TestSqlCase extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     ScarletConf.set(original)
     ()
 
+  "two when arms" should "try the next arm when the first condition is null or false" in {
+    val keys = Array(1, 2, 3, 0)
+    val present = Array(true, true, true, false)
+    val table = Map(
+      "t" -> DistCollection.ofColumns(
+        Vector(WideInput.nullableInts("k", keys, present)),
+        2,
+      ),
+    )
+    val rows = rowsOf(
+      """select case
+        |when k = 1 then 'a'
+        |when k = 2 then 'b'
+        |else 'c'
+        |end as arm
+        |from t
+        |order by k""".stripMargin,
+      table,
+    )
+    rows.map(_.cells) shouldBe Vector(
+      Vector(Cell.Utf8("a")),
+      Vector(Cell.Utf8("b")),
+      Vector(Cell.Utf8("c")),
+      Vector(Cell.Utf8("c")),
+    )
+  }
+
   "a conditional sum" should "skip a null condition" in {
     val flags = Vector(Some(1), Some(0), None, Some(1))
     val fold = flags.foldLeft(0L) { (total, flag) =>
@@ -127,11 +154,6 @@ class TestSqlCase extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   "a searched case" should "name the node it refuses" in {
     val table = Map("tiny" -> tiny())
-    named(
-      "select case when id = 1 then 1 when id = 2 then 0 else 0 end from tiny",
-      table,
-      "CaseExpression",
-    )
     named("select case when id = 1 then 1 end from tiny", table, "CaseExpression")
     named("select case id when 1 then 1 else 0 end from tiny", table, "CaseExpression")
     named(

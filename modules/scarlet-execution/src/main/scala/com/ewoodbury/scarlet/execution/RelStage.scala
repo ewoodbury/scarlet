@@ -38,7 +38,7 @@ private[execution] object RelStage:
       rel: Rel,
       sources: Vector[Plan[WideRow]],
   ): (Option[PhysicalOp], Vector[Plan[WideRow]]) = rel match
-    case Rel.Scan(schema) =>
+    case Rel.Scan(schema, _) =>
       val source = sources.headOption.getOrElse(
         throw new IllegalArgumentException("rel scan has no source"),
       )
@@ -138,7 +138,7 @@ private[execution] object RelStage:
       sources: Vector[Plan[WideRow]],
       query: QueryContext,
   ): (Seq[Partition[WideRow]], Vector[Plan[WideRow]]) = rel match
-    case Rel.Scan(_) =>
+    case Rel.Scan(_, _) =>
       val source = sources.headOption.getOrElse(
         throw new IllegalArgumentException("rel scan has no source"),
       )

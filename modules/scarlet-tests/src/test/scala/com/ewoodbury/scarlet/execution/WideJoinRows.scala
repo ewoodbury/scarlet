@@ -29,7 +29,7 @@ private[execution] object WideJoinRows:
       )
 
   private def scans(rel: Rel): Int = rel match
-    case Rel.Scan(_) => 1
+    case Rel.Scan(_, _) => 1
     case Rel.Filter(input, _, _) => scans(input)
     case Rel.Project(input, _) => scans(input)
     case Rel.Compute(input, _, _) => scans(input)

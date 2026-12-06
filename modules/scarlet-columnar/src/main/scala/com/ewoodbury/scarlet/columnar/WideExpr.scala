@@ -133,6 +133,8 @@ object WideExpr:
         WideCase.column(batch, condition, thenArm, elseArm, kind, length)
       case ColumnExpr.IsNull(input) =>
         isNull(at(batch, input), length)
+      case ColumnExpr.IsTrue(input) =>
+        isTrue(at(batch, input), length)
 
   private def arithmetic(
       batch: ColumnBatch,
@@ -718,6 +720,18 @@ object WideExpr:
       row += 1
     }
     BoolColumn.of(out, Validity.allValid(length), length)
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def isTrue(column: Column, length: Int): Column = column match
+    case flags: BoolColumn =>
+      val out = new Array[Byte](length)
+      var row = 0
+      while row < length do
+        if flags.isValid(row) && flags.values(row) == 1.toByte then out(row) = 1.toByte
+        row += 1
+      BoolColumn.of(out, Validity.allValid(length), length)
+    case _ =>
+      throw new IllegalArgumentException(s"expected a bool, found ${column.logicalType}")
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def presence(column: Column, length: Int): Array[Boolean] =

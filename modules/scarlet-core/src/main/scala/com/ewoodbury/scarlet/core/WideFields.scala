@@ -31,8 +31,8 @@ private[scarlet] object WideFields:
       None
 
   private def knownRel(rel: Rel): Option[Vector[ColumnField]] = rel match
-    case Rel.Scan(schema) if schema.fields.nonEmpty => Some(schema.fields)
-    case Rel.Scan(_) => None
+    case Rel.Scan(schema, _) if schema.fields.nonEmpty => Some(schema.fields)
+    case Rel.Scan(_, _) => None
     case Rel.Filter(input, _, _) => knownRel(input)
     case Rel.Project(input, spec) =>
       knownRel(input).flatMap { fields =>

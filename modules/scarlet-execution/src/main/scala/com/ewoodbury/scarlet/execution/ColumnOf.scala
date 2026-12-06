@@ -6,7 +6,7 @@ import com.ewoodbury.scarlet.core.*
 object ColumnOf:
 
   def fromRel(rel: Rel): ColumnOp = rel match
-    case Rel.Scan(schema) => ColumnOp.Scan(schema)
+    case Rel.Scan(schema, _) => ColumnOp.Scan(schema)
     case Rel.Filter(input, column, compare) =>
       ColumnOp.Filter(fromRel(input), column, compare)
     case Rel.Project(input, spec) => ColumnOp.Project(fromRel(input), spec)

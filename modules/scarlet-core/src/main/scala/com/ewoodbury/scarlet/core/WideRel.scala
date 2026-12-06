@@ -13,11 +13,18 @@ private[scarlet] object WideRel:
     case Plan.RelOp(rel, sources) => (rel, sources)
     case source: Plan.Source[WideRow] =>
       val schema = WideFields.known(source).map(Schema.apply).getOrElse(Schema.empty)
-      (Rel.Scan(schema), Vector(source))
+      (Rel.Scan(schema, knownRows(source)), Vector(source))
     case other =>
       RelOf.fromWide(other) match
         case Some(rel) => (rel, PlanOf.sources(other))
         case None => (Rel.Scan(Schema.empty), Vector(other))
+
+  /** Sum of stored partition sizes. Unknown when any partition does not know its size. */
+  private def knownRows(source: Plan.Source[WideRow]): Option[Long] =
+    source.partitions.foldLeft(Option(0L)) { (total, part) =>
+      val size = part.data.knownSize
+      if size < 0 then None else total.map(_ + size.toLong)
+    }
 
   def map(plan: Plan[WideRow])(wrap: Rel => Rel): Plan[WideRow] =
     val (rel, sources) = of(plan)

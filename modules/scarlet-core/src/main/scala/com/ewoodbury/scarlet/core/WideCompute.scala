@@ -339,6 +339,11 @@ private[scarlet] object WideCompute:
           columns(input).cell(row) match
             case Cell.Null => Cell.Bool(true)
             case _ => Cell.Bool(false)
+        case ColumnExpr.IsTrue(input) =>
+          columns(input).cell(row) match
+            case Cell.Bool(true) => Cell.Bool(true)
+            case Cell.Bool(false) | Cell.Null => Cell.Bool(false)
+            case other => throw new IllegalArgumentException(s"expected a bool, found $other")
 
   private def textMap(
       columns: Vector[WideColumn],
@@ -707,6 +712,7 @@ private[scarlet] object WideCompute:
       case ColumnExpr.Isoyear(input) => on(columns, input, row)
       case ColumnExpr.Case(_, _, _) => true
       case ColumnExpr.IsNull(_) => true
+      case ColumnExpr.IsTrue(_) => true
 
   /** False decides `AND`. True decides `OR`. A null operand is not read. */
   private def boolLogic(

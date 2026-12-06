@@ -172,7 +172,7 @@ class TestSqlBind extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     case Rel.Intersect(left, right, _) => filterOverCompute(left) || filterOverCompute(right)
     case Rel.Except(left, right, _) => filterOverCompute(left) || filterOverCompute(right)
     case Rel.Window(input, _, _, _, _) => filterOverCompute(input)
-    case Rel.Scan(_) => false
+    case Rel.Scan(_, _) => false
 
   /** True when a nested project still carries an inner column the outer project does not read. */
   private def hasUnreadInnerPair(rel: Rel): Boolean = rel match
@@ -191,7 +191,7 @@ class TestSqlBind extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     case Rel.Intersect(left, right, _) => hasUnreadInnerPair(left) || hasUnreadInnerPair(right)
     case Rel.Except(left, right, _) => hasUnreadInnerPair(left) || hasUnreadInnerPair(right)
     case Rel.Window(input, _, _, _, _) => hasUnreadInnerPair(input)
-    case Rel.Scan(_) => false
+    case Rel.Scan(_, _) => false
 
   private def numbers: DistCollection[WideRow] =
     DistCollection.ofColumns(
