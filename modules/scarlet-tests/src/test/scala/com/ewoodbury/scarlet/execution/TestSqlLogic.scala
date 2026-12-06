@@ -120,7 +120,7 @@ class TestSqlLogic extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     )
   }
 
-  "in" should "leave a searched case null when the list is unknown" in {
+  "in" should "take the else arm when the list is unknown" in {
     // `0 IN (1, NULL)` is unknown. A WHEN fires only on true, so the else arm runs.
     run(
       "select id, case when v in (1, null) then 1 else 0 end as hit from t order by id",
