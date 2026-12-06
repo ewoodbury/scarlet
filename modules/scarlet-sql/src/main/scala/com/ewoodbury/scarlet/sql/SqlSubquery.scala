@@ -18,7 +18,8 @@ import com.ewoodbury.scarlet.core.*
  * IN distincts that key and inner-joins it. A grouped subquery groups first, applies one aggregate
  * HAVING, and the group key is the IN key. NOT IN matches nothing when the key contains a null.
  * Otherwise it keeps the left join's unmatched partner. A where conjunct that contains a subquery
- * filters this input. A column of the outer query inside that conjunct still names the node.
+ * filters this input. One equality to an outer column joins that key. A nested outer column still
+ * names the node.
  */
 private[sql] object SqlSubquery:
 
