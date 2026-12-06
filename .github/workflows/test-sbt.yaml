@@ -46,8 +46,8 @@ jobs:
             **/target
             project/target
             project/project/target
-          key: sbt-classes-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/build.properties') }}
-          restore-keys: sbt-classes-${{ runner.os }}-
+          key: sbt-lint-classes-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/build.properties') }}
+          restore-keys: sbt-lint-classes-${{ runner.os }}-
 
       # scarlet-bench is not aggregated, so lint it explicitly.
       - name: Lint
@@ -91,16 +91,15 @@ jobs:
             **/target
             project/target
             project/project/target
-          key: sbt-classes-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/build.properties') }}
-          restore-keys: sbt-classes-${{ runner.os }}-
+          key: sbt-test-classes-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/build.properties') }}
+          restore-keys: sbt-test-classes-${{ runner.os }}-
 
-      # One sbt process, one compile, one project load. As separate steps this suite compiled twice:
-      # scalafix needs semanticdb, and `sbt test` did not reuse that output, so every run paid for a
-      # full recompile in each step.
+      # Lint owns scalafix, scalafmt, and the line cap. Running scalafix here compiles with
+      # semanticdb and throws away that class cache, so the suite compiled twice (~11 min).
+      # This job only runs the tests, and its class cache is not the lint cache.
       - name: Gates
         run: |
-          sbt -J-Xmx4g -batch \
-            ";checkFileLength; scalafixAll --check; scalafmtCheck; test"
+          sbt -J-Xmx4g -batch test
 
       - name: Bounded-heap spill check
         run: make test-spill
