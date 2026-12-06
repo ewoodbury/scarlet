@@ -16,10 +16,11 @@ import com.ewoodbury.scarlet.core.*
  * IN and NOT IN of one key, and the unmatched side of NOT EXISTS.
  *
  * IN distincts that key and inner-joins it. A grouped subquery groups first, applies one aggregate
- * HAVING, and the group key is the IN key. NOT IN matches nothing when the key contains a null.
- * Otherwise it keeps the left join's unmatched partner. A where conjunct that contains a subquery
- * filters this input. One equality to an outer column joins that key. A nested outer column still
- * names the node.
+ * HAVING, and the group key is the IN key. Uncorrelated NOT IN matches nothing when the key
+ * contains a null, and otherwise keeps the left join's unmatched partner. Correlated NOT IN keeps
+ * an outer row whose subquery is empty, including when a null key never joins. A where conjunct
+ * that contains a subquery filters this input. One equality to an outer column joins that key. A
+ * nested outer column still names the node.
  */
 private[sql] object SqlSubquery:
 
