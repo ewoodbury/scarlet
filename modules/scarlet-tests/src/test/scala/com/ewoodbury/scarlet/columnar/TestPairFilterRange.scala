@@ -12,7 +12,7 @@ import org.scalatest.matchers.should.Matchers
  * window is still named at its absolute row, and the predicate is not called. Output columns are
  * sized to the range. A full-range scan matches the whole-batch call.
  */
-class TestPairFilterRange extends AnyFlatSpec with Matchers:
+class TestPairFilterRange extends AnyFlatSpec with Matchers with ColumnKernelFixture:
 
   private val poison = 999
   private val schema2 = Vector(LogicalType.Int32, LogicalType.Int32)
@@ -43,11 +43,11 @@ class TestPairFilterRange extends AnyFlatSpec with Matchers:
     filtered.length shouldBe 1
     BatchCodec.decodeIntPairs(filtered) shouldBe Seq((4, 40))
     filtered.schema shouldBe batch.schema
-    int32(filtered, 0).values.length shouldBe length
-    int32(filtered, 1).values.length shouldBe length
-    int32(filtered, 0).validity.capacity shouldBe length
-    int32(filtered, 0).values should not be theSameInstanceAs(keys)
-    int32(filtered, 1).values should not be theSameInstanceAs(values)
+    int32At(filtered, 0).values.length shouldBe length
+    int32At(filtered, 1).values.length shouldBe length
+    int32At(filtered, 0).validity.capacity shouldBe length
+    int32At(filtered, 0).values should not be theSameInstanceAs(keys)
+    int32At(filtered, 1).values should not be theSameInstanceAs(values)
     keys(0) shouldBe poison
     values(8) shouldBe 90
 
@@ -58,8 +58,8 @@ class TestPairFilterRange extends AnyFlatSpec with Matchers:
       (_, _) => throw new IllegalStateException("predicate saw a null row"),
     )
     nullOnly.length shouldBe 0
-    int32(nullOnly, 0).values.length shouldBe 1
-    int32(nullOnly, 1).values.length shouldBe 1
+    int32At(nullOnly, 0).values.length shouldBe 1
+    int32At(nullOnly, 1).values.length shouldBe 1
   }
 
   it should "scan a tail shorter than the batch" in {
@@ -68,11 +68,11 @@ class TestPairFilterRange extends AnyFlatSpec with Matchers:
 
     BatchCodec.decodeIntPairs(filtered) shouldBe Seq((10, 100))
     filtered.length shouldBe 1
-    int32(filtered, 0).values.length shouldBe 2
-    int32(filtered, 1).values.length shouldBe 2
-    int32(filtered, 0).validity.capacity shouldBe 2
-    int32(filtered, 1).validity.capacity shouldBe 2
-    int32(filtered, 0).values should not be theSameInstanceAs(int32(batch, 0).values)
+    int32At(filtered, 0).values.length shouldBe 2
+    int32At(filtered, 1).values.length shouldBe 2
+    int32At(filtered, 0).validity.capacity shouldBe 2
+    int32At(filtered, 1).validity.capacity shouldBe 2
+    int32At(filtered, 0).values should not be theSameInstanceAs(int32At(batch, 0).values)
   }
 
   it should "match the whole-batch filter when the range is the whole batch" in {
@@ -90,9 +90,9 @@ class TestPairFilterRange extends AnyFlatSpec with Matchers:
 
     BatchCodec.decodeIntPairs(whole) shouldBe Seq((1, 10), (4, 40))
     sameIntBatch(whole, ranged)
-    int32(whole, 0).values.length shouldBe batch.length
-    int32(whole, 1).values.length shouldBe batch.length
-    int32(ranged, 0).values should not be theSameInstanceAs(int32(batch, 0).values)
+    int32At(whole, 0).values.length shouldBe batch.length
+    int32At(whole, 1).values.length shouldBe batch.length
+    int32At(ranged, 0).values should not be theSameInstanceAs(int32At(batch, 0).values)
 
     val rawKeys = Array(1, -2, 8, poison)
     val rawValues = Array(10, 20, 30, poison)
@@ -110,7 +110,7 @@ class TestPairFilterRange extends AnyFlatSpec with Matchers:
 
     BatchCodec.decodeIntPairs(wholeShort) shouldBe Seq((1, 10), (8, 30))
     sameIntBatch(wholeShort, rangedShort)
-    int32(wholeShort, 0).values.length shouldBe shortened.length
+    int32At(wholeShort, 0).values.length shouldBe shortened.length
     rawKeys shouldBe Array(1, -2, 8, poison)
     rawValues shouldBe Array(10, 20, 30, poison)
   }
@@ -132,9 +132,9 @@ class TestPairFilterRange extends AnyFlatSpec with Matchers:
     filtered.length shouldBe 0
     BatchCodec.decodeIntPairs(filtered) shouldBe Seq.empty[(Int, Int)]
     filtered.schema shouldBe batch.schema
-    int32(filtered, 0).values.length shouldBe 0
-    int32(filtered, 1).values.length shouldBe 0
-    int32(filtered, 0).values should not be theSameInstanceAs(int32(batch, 0).values)
+    int32At(filtered, 0).values.length shouldBe 0
+    int32At(filtered, 1).values.length shouldBe 0
+    int32At(filtered, 0).values should not be theSameInstanceAs(int32At(batch, 0).values)
   }
 
   it should "publish an empty batch when the window is entirely rejected" in {
@@ -155,11 +155,11 @@ class TestPairFilterRange extends AnyFlatSpec with Matchers:
     calls.get() shouldBe 3
     filtered.length shouldBe 0
     BatchCodec.decodeIntPairs(filtered) shouldBe Seq.empty[(Int, Int)]
-    int32(filtered, 0).values.length shouldBe 3
-    int32(filtered, 1).values.length shouldBe 3
-    int32(filtered, 0).validity.capacity shouldBe 3
-    int32(filtered, 0).validity.words shouldBe Validity.prefixValid(3, 0).words
-    int32(filtered, 1).validity.words shouldBe Validity.prefixValid(3, 0).words
+    int32At(filtered, 0).values.length shouldBe 3
+    int32At(filtered, 1).values.length shouldBe 3
+    int32At(filtered, 0).validity.capacity shouldBe 3
+    int32At(filtered, 0).validity.words shouldBe Validity.prefixValid(3, 0).words
+    int32At(filtered, 1).validity.words shouldBe Validity.prefixValid(3, 0).words
   }
 
   "a triple filter range" should "keep survivors in a window and ignore nulls outside it" in {
@@ -190,10 +190,10 @@ class TestPairFilterRange extends AnyFlatSpec with Matchers:
     BatchCodec.decodeIntTriples(filtered) shouldBe Seq((4, (40, 11)), (5, (50, 12)))
     filtered.schema shouldBe batch.schema
     (0 until 3).foreach { ordinal =>
-      int32(filtered, ordinal).values.length shouldBe length
-      int32(filtered, ordinal).validity.capacity shouldBe length
+      int32At(filtered, ordinal).values.length shouldBe length
+      int32At(filtered, ordinal).validity.capacity shouldBe length
     }
-    int32(filtered, 0).values should not be theSameInstanceAs(keys)
+    int32At(filtered, 0).values should not be theSameInstanceAs(keys)
     keys(1) shouldBe poison
     right(6) shouldBe poison
   }
@@ -209,8 +209,8 @@ class TestPairFilterRange extends AnyFlatSpec with Matchers:
     BatchCodec.decodeIntTriples(filtered) shouldBe Seq((10, (100, 10)))
     filtered.length shouldBe 1
     (0 until 3).foreach { ordinal =>
-      int32(filtered, ordinal).values.length shouldBe 2
-      int32(filtered, ordinal).validity.capacity shouldBe 2
+      int32At(filtered, ordinal).values.length shouldBe 2
+      int32At(filtered, ordinal).validity.capacity shouldBe 2
     }
   }
 
@@ -262,7 +262,7 @@ class TestPairFilterRange extends AnyFlatSpec with Matchers:
     BatchCodec.decodeIntTriples(whole) shouldBe Seq((1, (10, 7)), (2, (20, 8)), (4, (40, 9)))
     sameIntBatch(whole, ranged)
     (0 until 3).foreach { ordinal =>
-      int32(whole, ordinal).values.length shouldBe batch.length
+      int32At(whole, ordinal).values.length shouldBe batch.length
     }
 
     val rawKeys = Array(1, 2, 3, poison)
@@ -316,7 +316,7 @@ class TestPairFilterRange extends AnyFlatSpec with Matchers:
     BatchCodec.decodeIntTriples(filtered) shouldBe Seq.empty[(Int, (Int, Int))]
     filtered.schema shouldBe batch.schema
     (0 until 3).foreach { ordinal =>
-      int32(filtered, ordinal).values.length shouldBe 0
+      int32At(filtered, ordinal).values.length shouldBe 0
     }
   }
 
@@ -343,9 +343,9 @@ class TestPairFilterRange extends AnyFlatSpec with Matchers:
     filtered.length shouldBe 0
     BatchCodec.decodeIntTriples(filtered) shouldBe Seq.empty[(Int, (Int, Int))]
     (0 until 3).foreach { ordinal =>
-      int32(filtered, ordinal).values.length shouldBe 3
-      int32(filtered, ordinal).validity.capacity shouldBe 3
-      int32(filtered, ordinal).validity.words shouldBe Validity.prefixValid(3, 0).words
+      int32At(filtered, ordinal).values.length shouldBe 3
+      int32At(filtered, ordinal).validity.capacity shouldBe 3
+      int32At(filtered, ordinal).validity.words shouldBe Validity.prefixValid(3, 0).words
     }
   }
 
@@ -399,21 +399,3 @@ class TestPairFilterRange extends AnyFlatSpec with Matchers:
       ),
       rows,
     )
-
-  private def int32(batch: ColumnBatch, ordinal: Int): Int32Column =
-    batch.columns.lift(ordinal).getOrElse(fail(s"missing column $ordinal")) match
-      case column: Int32Column => column
-      case other => fail(s"expected Int32, got $other")
-
-  private def sameIntBatch(left: ColumnBatch, right: ColumnBatch): Unit =
-    left.length shouldBe right.length
-    left.schema shouldBe right.schema
-    left.columns.length shouldBe right.columns.length
-    left.columns.indices.foreach { ordinal =>
-      val leftColumn = int32(left, ordinal)
-      val rightColumn = int32(right, ordinal)
-      leftColumn.length shouldBe rightColumn.length
-      leftColumn.values.toSeq shouldBe rightColumn.values.toSeq
-      leftColumn.validity.capacity shouldBe rightColumn.validity.capacity
-      leftColumn.validity.words.toSeq shouldBe rightColumn.validity.words.toSeq
-    }
