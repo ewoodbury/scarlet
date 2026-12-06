@@ -56,23 +56,24 @@ import com.ewoodbury.scarlet.core.*
  * `extract(year from` an int32 day or an int64 epoch`)`, int64 epoch`)`, and
  * `date_trunc('minute',` an int64 epoch`)` are computes. A date literal folds to a day count, and
  * a long compare uses midnight seconds. A month or year interval steps the first of a month. A day
- * interval subtracts. A searched case is one WHEN, a THEN, and an ELSE, and the two arms are one
- * kind. IN is a filter of literals of one kind, or one subquery key. Inside OR, each IN literal is
- * its own equality. HAVING filters the group output. Order is one or two output columns, before
- * the project, then a limit and an offset. A selected date_trunc orders by that column. SELECT
- * DISTINCT keeps the first copy of each projected row, then orders those columns, then a limit.
- * DISTINCT ON names the node. UNION ALL of compatible row selects concatenates the arms and uses
- * the first arm's names. UNION distinct of those arms keeps the first copy of each tuple.
- * INTERSECT keeps first-seen left tuples that appear on the right. EXCEPT keeps first-seen left
- * tuples that do not. INTERSECT ALL and EXCEPT ALL keep or subtract copies by multiplicity. A
- * non-recursive WITH binds each named select and later items may use earlier ones. A recursive
- * WITH names the node. `row_number`, `rank`, and `dense_rank` over PARTITION BY / ORDER BY append
- * one Int64 column. `rank` and `dense_rank` need an ORDER BY. `sum`, `count`, and `avg` over
- * PARTITION BY / ORDER BY append a running aggregate: the whole partition when there is no ORDER
- * BY, otherwise RANGE unbounded preceding to the current row, with peers included. A named window
- * expands `OVER w` from `WINDOW w AS (...)`. A RANGE frame of a literal offset or another window
- * function names the node. Anything else names its node. Joins live in SqlFrom, filters in
- * SqlPred, groups in SqlGroup, a group alias in SqlGroupAlias, and the tail in SqlFinish.
+ * interval subtracts. A searched or simple case has one or more WHEN arms and an ELSE. The arms
+ * are one kind. IN is a filter of literals, one subquery key, or a pair of keys. Inside OR, each
+ * IN literal is its own equality. HAVING filters the group output. Order is one or two output
+ * columns, before the project, then a limit and an offset. A selected date_trunc orders by that
+ * column. SELECT DISTINCT keeps the first copy of each projected row, then orders those columns,
+ * then a limit. DISTINCT ON names the node. UNION ALL of compatible row selects concatenates the
+ * arms and uses the first arm's names. UNION distinct of those arms keeps the first copy of each
+ * tuple. INTERSECT keeps first-seen left tuples that appear on the right. EXCEPT keeps first-seen
+ * left tuples that do not. INTERSECT ALL and EXCEPT ALL keep or subtract copies by multiplicity. A
+ * non-recursive WITH binds each named select and later items may use earlier ones. One recursive
+ * name is UNION ALL: the seed runs once and each step reads only the previous step. `row_number`,
+ * `rank`, and `dense_rank` over PARTITION BY / ORDER BY append one Int64 column. `rank` and
+ * `dense_rank` need an ORDER BY. `sum`, `count`, and `avg` over PARTITION BY / ORDER BY append a
+ * running aggregate: the whole partition when there is no ORDER BY, otherwise RANGE unbounded
+ * preceding to the current row, with peers included. A named window expands `OVER w` from
+ * `WINDOW w AS (...)`. A RANGE frame of a literal offset or another window function names the
+ * node. Anything else names its node. Joins live in SqlFrom, filters in SqlPred, groups in
+ * SqlGroup, a group alias in SqlGroupAlias, and the tail in SqlFinish.
  */
 private object SqlConvert:
 

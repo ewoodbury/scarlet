@@ -11,9 +11,9 @@ import com.ewoodbury.scarlet.core.*
 /**
  * A parenthesized select in FROM.
  *
- * The alias is the table name. A column list renames the output. The inner select cannot see the
- * outer row. A set operation body binds through [[SqlUnion]]. A missing alias, a pivot, LATERAL,
- * or a scalar names the node.
+ * The alias is the table name. A column list renames the output. This path does not see the outer
+ * row. A correlated LATERAL subquery is joined in [[SqlLateral]]. A set operation body binds
+ * through [[SqlUnion]]. A missing alias, a pivot, and a LATERAL values list name the node.
  */
 private object SqlDerived:
 

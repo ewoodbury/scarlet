@@ -21,7 +21,7 @@ import com.ewoodbury.scarlet.core.*
  * null member is unknown, so a miss stays unknown instead of becoming false. A null column value
  * is unknown. One remaining literal is equality. Several are one equality against the list. AND
  * binds tighter than IN, so a following conjunct arrives on this node and is applied after the
- * list. A subquery is one key. NOT IN of a literal list names the node.
+ * list. A subquery is one key or a pair. NOT IN of a literal list names the node.
  */
 private[sql] object SqlIn:
 

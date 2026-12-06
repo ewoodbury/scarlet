@@ -10,11 +10,11 @@ import com.ewoodbury.scarlet.core.*
  * A WHERE clause. Comparisons, `BETWEEN`, `LIKE`, and `ILIKE` combine with AND, OR, and NOT.
  *
  * A scalar subquery becomes the one value it returns. A decimal or float cell keeps its kind. A
- * correlated sum, min, max, or average is the grouped inner side joined back. Anything else names
- * its node. A lone `LIKE` stays a column filter. `ILIKE` lowers both sides with [[TextRule]] and
- * reuses the `LIKE` compare. `BETWEEN` is the two inclusive compares. `IS NULL` and `IS NOT NULL`
- * are a bool that is never unknown: a null input is true for `IS NULL` and false for
- * `IS NOT NULL`.
+ * correlated sum, min, max, or average is the grouped inner side joined back. An equality
+ * correlation joins that key. Anything else names its node. A lone `LIKE` stays a column filter.
+ * `ILIKE` lowers both sides with [[TextRule]] and reuses the `LIKE` compare. `BETWEEN` is the two
+ * inclusive compares. `IS NULL` and `IS NOT NULL` are a bool that is never unknown: a null input
+ * is true for `IS NULL` and false for `IS NOT NULL`.
  */
 private object SqlPred:
 
