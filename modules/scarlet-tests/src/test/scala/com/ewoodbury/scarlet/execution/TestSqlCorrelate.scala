@@ -11,7 +11,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 /**
  * Equality correlation on one outer column. A scalar is null when that key has no inner row, and
  * the query fails when the key has two. `IN` and `EXISTS` keep the outer row when one inner row
- * matches. A null inner `IN` key still makes `NOT IN` match nothing.
+ * matches. A null selected `IN` key makes `NOT IN` unknown for the outer rows of that key.
  */
 class TestSqlCorrelate extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -140,7 +140,37 @@ class TestSqlCorrelate extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     thrown.getMessage should include("in needs one key")
   }
 
-  "a null correlated in key" should "make not in match nothing" in {
+  "a null correlated in key" should "poison only the outer rows of that key" in {
+    val side = DistCollection.ofColumns(
+      Vector(
+        WideInput.ints("id", Array(1, 3, 5, 9)),
+        WideInput.ints("g", Array(7, 8, 8, 8)),
+      ),
+      2,
+    )
+    val keys = DistCollection.ofColumns(
+      Vector(
+        WideInput.ints("g", Array(7, 8, 8)),
+        WideInput.nullableInts("n", Array(4, 9, 0), Array(true, true, false)),
+      ),
+      2,
+    )
+    val tables = Map("side" -> side, "u" -> keys)
+    cells(
+      """select id from side
+        |where id not in (select n from u where u.g = side.g)
+        |order by id""".stripMargin,
+      tables,
+    ) shouldBe Vector(Vector(Cell.Int32(1)))
+    cells(
+      """select id from side
+        |where id in (select n from u where u.g = side.g)
+        |order by id""".stripMargin,
+      tables,
+    ) shouldBe Vector(Vector(Cell.Int32(9)))
+  }
+
+  "a null on the joined key" should "drop that outer row" in {
     cells(
       """select id from t
         |where id not in (select n from u where u.g = t.g)

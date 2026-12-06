@@ -53,7 +53,8 @@ private[sql] object SqlCorrelate:
 
   /**
    * `IN` whose where equality is not the selected key. The join is that equality. The selected key
-   * is compared afterwards.
+   * is compared afterwards. A null selected key makes `NOT IN` unknown only for outer rows that
+   * join that inner key.
    */
   def membership(
       frame: SqlConvert.Frame,
@@ -66,19 +67,20 @@ private[sql] object SqlCorrelate:
   ): SqlConvert.Frame =
     if !sameKind(SqlConvert.kindAt(frame, outerKey), SqlConvert.kindAt(filtered, innerKey)) then
       mismatch()
-    if isNot && absent(filtered.rows, selected) then nothing(frame)
-    else
-      val pairs = pairRows(filtered.rows, innerKey, selected)
-      val joined = frame.rows.joinColumns(pairs, outerKey, 0)
-      val width = SqlConvert.schema(frame).size
-      val compared =
-        joined.compute(ColumnExpr.Compare(CompareOp.Eq, outerColumn, width), "inEq")
-      val hits = compared
-        .filterColumn(width + 1, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
-        .projectColumns(outerSpec(frame))
-      if isNot then
-        frame.copy(rows = presentKeys(frame, outerKey, outerColumn).except(hits, all = true))
-      else frame.copy(rows = hits)
+    val pairs = pairRows(filtered.rows, innerKey, selected)
+    val joined = frame.rows.joinColumns(pairs, outerKey, 0)
+    val width = SqlConvert.schema(frame).size
+    val compared =
+      joined.compute(ColumnExpr.Compare(CompareOp.Eq, outerColumn, width), "inEq")
+    val hits = compared
+      .filterColumn(width + 1, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
+      .projectColumns(outerSpec(frame))
+    if isNot then
+      val missed = presentKeys(frame, outerKey, outerColumn).except(hits, all = true)
+      frame.copy(rows =
+        missed.except(nullKeys(frame, filtered.rows, outerKey, innerKey, selected), all = true),
+      )
+    else frame.copy(rows = hits)
 
   /** Distinct `(correlation, selected)` pairs. One column is grouped once and projected twice. */
   private def pairRows(
@@ -92,6 +94,22 @@ private[sql] object SqlCorrelate:
       else rows.groupColumns(Vector(innerKey, selected), Vector(Measure.Min(selected)))
     val valueAt = if innerKey == selected then named(grouped, "min") else 1
     grouped.projectColumns(Vector((0, "k"), (valueAt, "n")))
+
+  /** Outer rows whose correlation key joins a null selected value. */
+  private def nullKeys(
+      frame: SqlConvert.Frame,
+      rows: DistCollection[WideRow],
+      outerKey: Int,
+      innerKey: Int,
+      selected: Int,
+  ): DistCollection[WideRow] =
+    val flagged = rows.compute(ColumnExpr.IsNull(selected), "inNull")
+    val nulls = flagged.filterColumn(
+      widthOf(flagged) - 1,
+      ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)),
+    )
+    val keys = nulls.groupColumns(innerKey, innerKey).projectColumns(Vector((0, "poison")))
+    frame.rows.joinColumns(keys, outerKey, 0).projectColumns(outerSpec(frame))
 
   private def attached(
       plain: PlainSelect,
@@ -213,13 +231,6 @@ private[sql] object SqlCorrelate:
         )
       }
       .projectColumns(spec)
-
-  private def nothing(frame: SqlConvert.Frame): SqlConvert.Frame =
-    val (built, flag) = frame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(false)))
-    built.filter(flag, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
-
-  private def absent(rows: DistCollection[WideRow], ordinal: Int): Boolean =
-    rows.filterColumn(ordinal, ColumnCompare(CompareOp.Ne, ColumnLiteral.Bool(false))).count() > 0
 
   private[sql] def sameKind(left: ColumnKind, right: ColumnKind): Boolean = (left, right) match
     case (ColumnKind.Int32, ColumnKind.Int32) => true
