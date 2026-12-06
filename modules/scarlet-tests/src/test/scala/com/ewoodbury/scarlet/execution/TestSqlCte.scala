@@ -9,8 +9,8 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
- * Non-recursive SQL WITH clauses bind as named selects. Results match optimize off, the row path,
- * and a small DuckDB oracle. Recursive WITH still names the node.
+ * SQL WITH clauses bind as named selects. A recursive name is UNION ALL: the seed runs once, and
+ * each step reads only the previous step. Results match optimize off, the row path, and DuckDB.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.IsInstanceOf"))
 class TestSqlCte extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
@@ -90,14 +90,79 @@ class TestSqlCte extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     shape should include("Union")
   }
 
-  "a recursive cte" should "name the node" in {
+  "a recursive cte" should "stop when the next step is empty" in {
+    val sql =
+      """with recursive t as (
+        |  select id from ids where id = 1
+        |  union all
+        |  select id + 1 as id from t where id < 3
+        |)
+        |select id from t order by id""".stripMargin
+    val (columnar, _) = rows(sql, tables, optimize = true)
+    val (rowPath, _) = rows(sql, tables, optimize = true, columnar = false)
+    val expected = List(Vector(Cell.Int32(1)), Vector(Cell.Int32(2)), Vector(Cell.Int32(3)))
+    columnar shouldBe expected
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, tables, Set.empty)) shouldBe true
+  }
+
+  "a recursive cte" should "keep a null the step does not replace" in {
+    val sql =
+      """with recursive t as (
+        |  select id from nums
+        |  union all
+        |  select id + 1 as id from t where id = 1
+        |)
+        |select id from t order by id""".stripMargin
+    val input = tables + ("nums" -> nullableIds())
+    val (columnar, _) = rows(sql, input, optimize = true)
+    val (rowPath, _) = rows(sql, input, optimize = true, columnar = false)
+    val expected =
+      List(Vector(Cell.Int32(1)), Vector(Cell.Int32(2)), Vector(Cell.Null))
+    columnar shouldBe expected
+    columnar shouldBe rowPath
+  }
+
+  "a recursive union distinct" should "stay rejected" in {
     val thrown = the[IllegalArgumentException] thrownBy {
       val _ = Sql.run(
-        "with recursive t as (select id from ids union all select id from t) select id from t",
+        """with recursive t as (
+          |  select id from ids where id = 1
+          |  union
+          |  select id + 1 as id from t where id < 3
+          |)
+          |select id from t""".stripMargin,
         tables,
       )
     }
-    thrown.getMessage should include("WithItem")
+    thrown.getMessage should include("union all")
+  }
+
+  "two recursive names" should "stay rejected" in {
+    val thrown = the[IllegalArgumentException] thrownBy {
+      val _ = Sql.run(
+        """with recursive a as (select id from ids),
+          |b as (select id from a union all select id from b)
+          |select id from b""".stripMargin,
+        tables,
+      )
+    }
+    thrown.getMessage should include("one name")
+  }
+
+  "a recursive term without its name" should "stay rejected" in {
+    val thrown = the[IllegalArgumentException] thrownBy {
+      val _ = Sql.run(
+        """with recursive t as (
+          |  select id from ids where id = 1
+          |  union all
+          |  select id from ids where id = 2
+          |)
+          |select id from t""".stripMargin,
+        tables,
+      )
+    }
+    thrown.getMessage should include("reference the name")
   }
 
   "a duplicate cte name" should "be refused" in {
@@ -142,6 +207,12 @@ class TestSqlCte extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     case Cell.Int64(value) => Some(java.math.BigDecimal.valueOf(value))
     case Cell.Decimal(_, scale, unscaled) => Some(java.math.BigDecimal.valueOf(unscaled, scale))
     case _ => None
+
+  private def nullableIds(): DistCollection[WideRow] =
+    DistCollection.ofColumns(
+      Vector(WideInput.nullableInts("id", Array(1, 0), Array(true, false))),
+      1,
+    )
 
   private def tables: Map[String, DistCollection[WideRow]] =
     Map(

@@ -9,8 +9,9 @@ import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Non-recursive `WITH` clauses. Each item is a named row select. Later items may use earlier ones.
- * A recursive `WITH` names the node. Column aliases, when present, rename the CTE output.
+ * `WITH` clauses. Each item is a named row select. Later items may use earlier ones. One recursive
+ * name is `UNION ALL`: the seed runs once, and each step reads only the previous step. Column
+ * aliases, when present, rename the CTE output.
  */
 private[sql] object SqlWith:
 
@@ -20,15 +21,17 @@ private[sql] object SqlWith:
   ): Map[String, DistCollection[WideRow]] =
     val items = select.getWithItemsList
     if items == null || items.isEmpty then tables
+    else if items.size > 1 && items.asScala.exists(_.isRecursive) then
+      throw new IllegalArgumentException("a recursive with has one name")
     else
       items.asScala.toVector
         .foldLeft((tables, Set.empty[String])) { (state, item) =>
           val (acc, seen) = state
           val name = nameOf(item)
-          if item.isRecursive then SqlConvert.unsupported(item)
           if seen.exists(already => already.equalsIgnoreCase(name)) then
             throw new IllegalArgumentException(s"duplicate CTE name $name")
-          (acc + (name -> rowsOf(item, acc)), seen + name)
+          val rows = if item.isRecursive then SqlRecursive.rows(item, acc) else rowsOf(item, acc)
+          (acc + (name -> rows), seen + name)
         }
         ._1
 
