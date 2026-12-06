@@ -313,7 +313,7 @@ class TestLongHashJoinSpill extends AnyFlatSpec with Matchers with BeforeAndAfte
         val _ = join(build, probe)
       }
 
-      caught.getMessage shouldBe LongHashJoinSpill.ProbeFailed
+      caught.getMessage shouldBe LongHashJoinSpill.probeFailed
       LongHashJoinSpill.filesWrittenForTest should be > 0L
       SpillStore.listForTest(dir) shouldBe Vector.empty[Path]
     }

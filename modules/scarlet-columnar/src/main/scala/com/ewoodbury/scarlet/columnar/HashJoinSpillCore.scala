@@ -10,7 +10,7 @@ import com.ewoodbury.scarlet.core.ScarletConf
  * estimate reads the row count. A string estimate also reads that bucket's dictionary, and its
  * prepare compacts each morsel so the read-back piece is not charged for the parent dictionary.
  */
-private[columnar] final class HashJoinSpillCore(
+private[scarlet] final class HashJoinSpillCore(
     val probeFailed: String,
     estimate: ColumnBatch => Long,
     emptyJoin: ColumnBatch,

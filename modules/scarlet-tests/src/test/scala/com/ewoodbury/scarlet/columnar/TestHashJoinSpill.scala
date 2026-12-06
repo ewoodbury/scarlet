@@ -292,7 +292,7 @@ class TestHashJoinSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEac
         val _ = join(build, probe)
       }
 
-      caught.getMessage shouldBe HashJoinSpill.ProbeFailed
+      caught.getMessage shouldBe HashJoinSpill.probeFailed
       HashJoinSpill.filesWrittenForTest should be > 0L
       SpillStore.listForTest(dir) shouldBe Vector.empty[Path]
     }
