@@ -10,6 +10,7 @@ import net.sf.jsqlparser.expression.operators.arithmetic.{
 }
 import net.sf.jsqlparser.expression.operators.relational.{IsNullExpression, LikeExpression}
 import net.sf.jsqlparser.schema.Column
+import net.sf.jsqlparser.statement.select.ParenthesedSelect
 
 import com.ewoodbury.scarlet.core.*
 
@@ -50,6 +51,8 @@ private object SqlExpr:
           case None => lengthOf(function, frame)
       case trim: TrimFunction => SqlString.bindTrim(trim, frame)
       case searched: CaseExpression => SqlCase.bind(searched, frame)
+      case select: ParenthesedSelect =>
+        SqlScalar.column(select, frame).getOrElse(SqlConvert.unsupported(select))
       case isNull: IsNullExpression => SqlPred.isNullOf(isNull, frame)
       case like: LikeExpression => SqlPred.condition(like, frame)
       case other => SqlConvert.unsupported(other)
