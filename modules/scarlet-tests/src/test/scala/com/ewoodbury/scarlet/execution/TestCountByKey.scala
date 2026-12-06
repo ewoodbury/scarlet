@@ -688,7 +688,7 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach:
       Vector(Int32Column.of(Array(1, 1, 2), Validity.allValid(3), 3)),
       3,
     )
-    kernelCounts(Vector(HashCount.int32(keysOnly))) shouldBe Map(1 -> 2, 2 -> 1)
+    kernelCounts(Vector(HashCount.count(keysOnly))) shouldBe Map(1 -> 2, 2 -> 1)
   }
 
   it should "drop a null key and still count a null value" in {
