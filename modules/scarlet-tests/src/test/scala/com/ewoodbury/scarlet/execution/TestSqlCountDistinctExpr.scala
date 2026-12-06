@@ -33,14 +33,7 @@ class TestSqlCountDistinctExpr extends AnyFlatSpec with BeforeAndAfterEach with 
     ()
 
   private def same(sql: String, expected: List[Vector[Cell]]): String =
-    val (columnar, shape) = rows(sql, tables, optimize = true)
-    val (plain, _) = rows(sql, tables, optimize = false)
-    val (rowPath, _) = rows(sql, tables, optimize = true, columnar = false)
-    columnar shouldBe expected
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, tables, Set.empty)) shouldBe true
-    shape
+    agreePaths(sql, expected, tables)
 
   private def sameValue(sql: String, expected: Long): String =
     val (columnar, shape) = value(sql, optimize = true)

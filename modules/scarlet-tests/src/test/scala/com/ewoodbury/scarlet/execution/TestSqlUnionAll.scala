@@ -2,18 +2,16 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.Sql
 
 /**
  * SQL UNION ALL of compatible selects lowers onto ColumnStage. Results match optimize off, the row
  * path, and a small DuckDB oracle. UNION distinct still names the node.
  */
-@SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.IsInstanceOf"))
-class TestSqlUnionAll extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestSqlUnionAll extends AnyFlatSpec with BeforeAndAfterEach with SqlQueryCheck:
 
   private val original = ScarletConf.get
   private val base = original.copy(
@@ -41,13 +39,7 @@ class TestSqlUnionAll extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       Vector(Cell.Int32(3)),
       Vector(Cell.Int32(4)),
     )
-    val (columnar, shape) = rows(sql, tables, optimize = true)
-    val (plain, _) = rows(sql, tables, optimize = false)
-    val (rowPath, _) = rows(sql, tables, optimize = true, columnar = false)
-    columnar shouldBe expected
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, tables, Set.empty)) shouldBe true
+    val shape = agreePaths(sql, expected, tables)
     shape should include("Union")
     shape should include("WideSort")
   }
@@ -109,32 +101,23 @@ class TestSqlUnionAll extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   "a union all of partitioned scans" should "keep every row" in {
     val sql = "select id from split_left union all select id from split_right order by id"
-    val (columnar, shape) = rows(sql, split, optimize = true)
-    val (plain, _) = rows(sql, split, optimize = false)
-    val (rowPath, _) = rows(sql, split, optimize = true, columnar = false)
-    columnar shouldBe List(
-      Vector(Cell.Int32(1)),
-      Vector(Cell.Int32(2)),
-      Vector(Cell.Int32(3)),
-      Vector(Cell.Int32(4)),
-      Vector(Cell.Int32(5)),
-      Vector(Cell.Int32(6)),
-    )
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, split, Set.empty)) shouldBe true
-    shape should include("Union")
+    agreePaths(
+      sql,
+      List(
+        Vector(Cell.Int32(1)),
+        Vector(Cell.Int32(2)),
+        Vector(Cell.Int32(3)),
+        Vector(Cell.Int32(4)),
+        Vector(Cell.Int32(5)),
+        Vector(Cell.Int32(6)),
+      ),
+      split,
+    ) should include("Union")
   }
 
   "a union" should "keep each value once" in {
     val sql = "select id from left_ids union select id from left_ids order by id"
-    val (columnar, shape) = rows(sql, tables, optimize = true)
-    val (plain, _) = rows(sql, tables, optimize = false)
-    val (rowPath, _) = rows(sql, tables, optimize = true, columnar = false)
-    columnar shouldBe List(Vector(Cell.Int32(1)), Vector(Cell.Int32(3)))
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, tables, Set.empty)) shouldBe true
+    val shape = agreePaths(sql, List(Vector(Cell.Int32(1)), Vector(Cell.Int32(3))), tables)
     shape should include("WideDistinct")
     shape should include("Union")
   }
@@ -172,39 +155,6 @@ class TestSqlUnionAll extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     }
     thrown.getMessage should include("kind")
   }
-
-  private def rows(
-      sql: String,
-      input: Map[String, DistCollection[WideRow]],
-      optimize: Boolean,
-      columnar: Boolean = true,
-  ): (List[Vector[Cell]], String) =
-    ScarletConf.set(base.copy(optimize = optimize, columnarExecution = columnar))
-    Sql.run(sql, input) match
-      case SqlResult.Rows(result) =>
-        val lowered = ColumnarPlanner.lower(result.plan).map(_.shape).getOrElse("none")
-        (result.collect().toList.map(_.cells), lowered)
-      case SqlResult.Value(_, _) => fail("expected rows")
-
-  private def sameRows(left: List[Vector[Cell]], right: List[Vector[Cell]]): Boolean =
-    left.sizeCompare(right) == 0 && left.zip(right).forall((a, b) => sameRow(a, b))
-
-  private def sameRow(left: Vector[Cell], right: Vector[Cell]): Boolean =
-    left.sizeCompare(right) == 0 && left.zip(right).forall((a, b) => sameCell(a, b))
-
-  private def sameCell(left: Cell, right: Cell): Boolean = (left, right) match
-    case (Cell.Null, Cell.Null) => true
-    case (Cell.Utf8(a), Cell.Utf8(b)) => a == b
-    case _ =>
-      (numeric(left), numeric(right)) match
-        case (Some(a), Some(b)) => a.compareTo(b) == 0
-        case _ => left == right
-
-  private def numeric(cell: Cell): Option[java.math.BigDecimal] = cell match
-    case Cell.Int32(value) => Some(java.math.BigDecimal.valueOf(value.toLong))
-    case Cell.Int64(value) => Some(java.math.BigDecimal.valueOf(value))
-    case Cell.Decimal(_, scale, unscaled) => Some(java.math.BigDecimal.valueOf(unscaled, scale))
-    case _ => None
 
   private def tables: Map[String, DistCollection[WideRow]] =
     Map(

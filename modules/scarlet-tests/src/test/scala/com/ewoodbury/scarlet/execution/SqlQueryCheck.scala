@@ -28,6 +28,21 @@ trait SqlQueryCheck extends Matchers:
     sameRows(columnar, DuckConformance.query(sql, input, Set.empty)) shouldBe true
     shape should include("WideCompute")
 
+  /** Runs the four path checks and returns the optimize-on shape. */
+  final def agreePaths(
+      sql: String,
+      expected: List[Vector[Cell]],
+      input: Map[String, DistCollection[WideRow]],
+  ): String =
+    val (columnar, shape) = rows(sql, input, optimize = true)
+    val (plain, _) = rows(sql, input, optimize = false)
+    val (rowPath, _) = rows(sql, input, optimize = true, columnar = false)
+    columnar shouldBe expected
+    columnar shouldBe plain
+    columnar shouldBe rowPath
+    sameRows(columnar, DuckConformance.query(sql, input, Set.empty)) shouldBe true
+    shape
+
   final def rows(
       sql: String,
       input: Map[String, DistCollection[WideRow]],

@@ -32,14 +32,7 @@ class TestSqlBetweenExpr extends AnyFlatSpec with BeforeAndAfterEach with SqlQue
     ()
 
   private def same(sql: String, expected: List[Vector[Cell]]): String =
-    val (columnar, shape) = rows(sql, tables, optimize = true)
-    val (plain, _) = rows(sql, tables, optimize = false)
-    val (rowPath, _) = rows(sql, tables, optimize = true, columnar = false)
-    columnar shouldBe expected
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, tables, Set.empty)) shouldBe true
-    shape
+    agreePaths(sql, expected, tables)
 
   // ids 0,1,2,3,4. `2 BETWEEN id AND 3` is `id <= 2 AND 2 <= 3` → 0,1,2
   "a literal between a column and a literal" should "keep both ends" in {

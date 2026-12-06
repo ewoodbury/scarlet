@@ -32,14 +32,7 @@ class TestSqlSetScalar extends AnyFlatSpec with BeforeAndAfterEach with SqlQuery
     ()
 
   private def same(sql: String, expected: List[Vector[Cell]]): String =
-    val (columnar, shape) = rows(sql, tables, optimize = true)
-    val (plain, _) = rows(sql, tables, optimize = false)
-    val (rowPath, _) = rows(sql, tables, optimize = true, columnar = false)
-    columnar shouldBe expected
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, tables, Set.empty)) shouldBe true
-    shape
+    agreePaths(sql, expected, tables)
 
   "a union of counts" should "keep one copy of the total" in {
     same("select count(*) from t union select count(*) from t", List(Vector(Cell.Int64(4L))))

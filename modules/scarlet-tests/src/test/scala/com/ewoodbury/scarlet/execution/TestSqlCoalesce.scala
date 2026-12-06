@@ -40,14 +40,7 @@ class TestSqlCoalesce extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
       Vector(Cell.Int32(2), Cell.Null, Cell.Int32(0)),
       Vector(Cell.Int32(3), Cell.Int32(4), Cell.Int32(4)),
     )
-    val (columnar, shape) = rows(sql, nums, optimize = true)
-    val (plain, _) = rows(sql, nums, optimize = false)
-    val (rowPath, _) = rows(sql, nums, optimize = true, columnar = false)
-    columnar shouldBe expected
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, nums, Set.empty)) shouldBe true
-    shape should include("WideCompute")
+    agreePaths(sql, expected, nums) should include("WideCompute")
   }
 
   "coalesce of three arguments" should "take the first present value" in {
@@ -57,13 +50,7 @@ class TestSqlCoalesce extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
       Vector(Cell.Int32(2), Cell.Int32(2)),
       Vector(Cell.Int32(3), Cell.Int32(4)),
     )
-    val (columnar, _) = rows(sql, nums, optimize = true)
-    val (plain, _) = rows(sql, nums, optimize = false)
-    val (rowPath, _) = rows(sql, nums, optimize = true, columnar = false)
-    columnar shouldBe expected
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, nums, Set.empty)) shouldBe true
+    val _ = agreePaths(sql, expected, nums)
   }
 
   "coalesce" should "skip a null literal" in {
@@ -73,13 +60,7 @@ class TestSqlCoalesce extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
       Vector(Cell.Int32(2), Cell.Int32(0)),
       Vector(Cell.Int32(3), Cell.Int32(4)),
     )
-    val (columnar, _) = rows(sql, nums, optimize = true)
-    val (plain, _) = rows(sql, nums, optimize = false)
-    val (rowPath, _) = rows(sql, nums, optimize = true, columnar = false)
-    columnar shouldBe expected
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, nums, Set.empty)) shouldBe true
+    val _ = agreePaths(sql, expected, nums)
   }
 
   "nullif" should "turn a matching value into null and keep the rest" in {
@@ -89,14 +70,7 @@ class TestSqlCoalesce extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
       Vector(Cell.Int32(2), Cell.Null, Cell.Null),
       Vector(Cell.Int32(3), Cell.Int32(4), Cell.Null),
     )
-    val (columnar, shape) = rows(sql, nums, optimize = true)
-    val (plain, _) = rows(sql, nums, optimize = false)
-    val (rowPath, _) = rows(sql, nums, optimize = true, columnar = false)
-    columnar shouldBe expected
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, nums, Set.empty)) shouldBe true
-    shape should include("WideCompute")
+    agreePaths(sql, expected, nums) should include("WideCompute")
   }
 
   "nullif of a null replacement" should "keep a present value" in {
@@ -106,13 +80,7 @@ class TestSqlCoalesce extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
       Vector(Cell.Int32(2), Cell.Null, Cell.Null),
       Vector(Cell.Int32(3), Cell.Int32(4), Cell.Int32(4)),
     )
-    val (columnar, _) = rows(sql, nums, optimize = true)
-    val (plain, _) = rows(sql, nums, optimize = false)
-    val (rowPath, _) = rows(sql, nums, optimize = true, columnar = false)
-    columnar shouldBe expected
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, nums, Set.empty)) shouldBe true
+    val _ = agreePaths(sql, expected, nums)
   }
 
   "a lone coalesce" should "name the node" in {

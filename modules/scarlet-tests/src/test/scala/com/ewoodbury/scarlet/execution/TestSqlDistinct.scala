@@ -2,7 +2,6 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
@@ -13,7 +12,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
  * match optimize off, the row path, and a small DuckDB oracle. DISTINCT ON still names the node.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.IsInstanceOf"))
-class TestSqlDistinct extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestSqlDistinct extends AnyFlatSpec with BeforeAndAfterEach with SqlQueryCheck:
 
   private val original = ScarletConf.get
   private val base = original.copy(
@@ -36,30 +35,20 @@ class TestSqlDistinct extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   "a select distinct" should "keep each value once and lower" in {
     val sql = "select distinct id from dups order by id"
     val expected = List(Vector(Cell.Int32(1)), Vector(Cell.Int32(2)), Vector(Cell.Int32(3)))
-    val (columnar, shape) = rows(sql, tables, optimize = true)
-    val (plain, _) = rows(sql, tables, optimize = false)
-    val (rowPath, _) = rows(sql, tables, optimize = true, columnar = false)
-    columnar shouldBe expected
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, tables, Set.empty)) shouldBe true
-    shape should include("WideDistinct")
+    agreePaths(sql, expected, tables) should include("WideDistinct")
   }
 
   "a select distinct of two columns" should "keep each pair once" in {
     val sql = "select distinct id, name from pairs order by id, name"
-    val (columnar, shape) = rows(sql, tables, optimize = true)
-    val (plain, _) = rows(sql, tables, optimize = false)
-    val (rowPath, _) = rows(sql, tables, optimize = true, columnar = false)
-    columnar shouldBe List(
-      Vector(Cell.Int32(1), Cell.Utf8("a")),
-      Vector(Cell.Int32(1), Cell.Utf8("b")),
-      Vector(Cell.Int32(2), Cell.Utf8("a")),
-    )
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, tables, Set.empty)) shouldBe true
-    shape should include("WideDistinct")
+    agreePaths(
+      sql,
+      List(
+        Vector(Cell.Int32(1), Cell.Utf8("a")),
+        Vector(Cell.Int32(1), Cell.Utf8("b")),
+        Vector(Cell.Int32(2), Cell.Utf8("a")),
+      ),
+      tables,
+    ) should include("WideDistinct")
   }
 
   "a select distinct that drops a column" should "dedupe the projected list" in {
@@ -103,18 +92,15 @@ class TestSqlDistinct extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   "a select distinct of a partitioned scan" should "keep each value once" in {
     val sql = "select distinct id from split_ids order by id"
-    val (columnar, shape) = rows(sql, split, optimize = true)
-    val (plain, _) = rows(sql, split, optimize = false)
-    val (rowPath, _) = rows(sql, split, optimize = true, columnar = false)
-    columnar shouldBe List(
-      Vector(Cell.Int32(1)),
-      Vector(Cell.Int32(2)),
-      Vector(Cell.Int32(3)),
-    )
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, split, Set.empty)) shouldBe true
-    shape should include("WideDistinct")
+    agreePaths(
+      sql,
+      List(
+        Vector(Cell.Int32(1)),
+        Vector(Cell.Int32(2)),
+        Vector(Cell.Int32(3)),
+      ),
+      split,
+    ) should include("WideDistinct")
   }
 
   "a derived select distinct" should "keep each value once" in {
@@ -152,39 +138,6 @@ class TestSqlDistinct extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         result.count() shouldBe rows.size.toLong
         rows.size.toLong
       case SqlResult.Value(_, _) => fail("expected rows")
-
-  private def rows(
-      sql: String,
-      input: Map[String, DistCollection[WideRow]],
-      optimize: Boolean,
-      columnar: Boolean = true,
-  ): (List[Vector[Cell]], String) =
-    ScarletConf.set(base.copy(optimize = optimize, columnarExecution = columnar))
-    Sql.run(sql, input) match
-      case SqlResult.Rows(result) =>
-        val lowered = ColumnarPlanner.lower(result.plan).map(_.shape).getOrElse("none")
-        (result.collect().toList.map(_.cells), lowered)
-      case SqlResult.Value(_, _) => fail("expected rows")
-
-  private def sameRows(left: List[Vector[Cell]], right: List[Vector[Cell]]): Boolean =
-    left.sizeCompare(right) == 0 && left.zip(right).forall((a, b) => sameRow(a, b))
-
-  private def sameRow(left: Vector[Cell], right: Vector[Cell]): Boolean =
-    left.sizeCompare(right) == 0 && left.zip(right).forall((a, b) => sameCell(a, b))
-
-  private def sameCell(left: Cell, right: Cell): Boolean = (left, right) match
-    case (Cell.Null, Cell.Null) => true
-    case (Cell.Utf8(a), Cell.Utf8(b)) => a == b
-    case _ =>
-      (numeric(left), numeric(right)) match
-        case (Some(a), Some(b)) => a.compareTo(b) == 0
-        case _ => left == right
-
-  private def numeric(cell: Cell): Option[java.math.BigDecimal] = cell match
-    case Cell.Int32(value) => Some(java.math.BigDecimal.valueOf(value.toLong))
-    case Cell.Int64(value) => Some(java.math.BigDecimal.valueOf(value))
-    case Cell.Decimal(_, scale, unscaled) => Some(java.math.BigDecimal.valueOf(unscaled, scale))
-    case _ => None
 
   private def tables: Map[String, DistCollection[WideRow]] =
     Map(

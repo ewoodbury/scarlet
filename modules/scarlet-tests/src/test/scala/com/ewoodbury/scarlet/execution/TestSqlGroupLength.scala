@@ -32,14 +32,7 @@ class TestSqlGroupLength extends AnyFlatSpec with BeforeAndAfterEach with SqlQue
     ()
 
   private def same(sql: String, expected: List[Vector[Cell]]): String =
-    val (columnar, shape) = rows(sql, tables, optimize = true)
-    val (plain, _) = rows(sql, tables, optimize = false)
-    val (rowPath, _) = rows(sql, tables, optimize = true, columnar = false)
-    columnar shouldBe expected
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, tables, Set.empty)) shouldBe true
-    shape
+    agreePaths(sql, expected, tables)
 
   "length as a group key" should "group by the selected call" in {
     val sql = "select length(s) as n, count(*) as c from t group by length(s) order by n"
