@@ -45,7 +45,7 @@ class TestDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         WideInput.nullableDecimals("b", 4, 3, Array(125L, 0L), Array(true, false)),
       ),
     )
-    val summed = agree(table, ColumnExpr.Add(0, 1), "sum")
+    val summed = computed(table, ColumnExpr.Add(0, 1), "sum")
     Check.last(Check.first(summed).fields).kind shouldBe ColumnKind.Decimal(6, 3)
     summed.map(row => Check.last(row.cells)) shouldBe Vector(Cell.Decimal(6, 3, 1625L), Cell.Null)
   }
@@ -57,7 +57,7 @@ class TestDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         WideInput.decimals("b", 4, 3, Array(1250L)),
       ),
     )
-    val difference = agree(table, ColumnExpr.Sub(0, 1), "diff")
+    val difference = computed(table, ColumnExpr.Sub(0, 1), "diff")
     Check.last(Check.first(difference).fields).kind shouldBe ColumnKind.Decimal(6, 3)
     difference.map(row => Check.last(row.cells)) shouldBe Vector(Cell.Decimal(6, 3, 3750L))
   }
@@ -69,28 +69,31 @@ class TestDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         WideInput.decimals("b", 2, 1, Array(25L)),
       ),
     )
-    val product = agree(table, ColumnExpr.Mul(0, 1), "product")
+    val product = computed(table, ColumnExpr.Mul(0, 1), "product")
     Check.last(Check.first(product).fields).kind shouldBe ColumnKind.Decimal(4, 2)
     product.map(row => Check.last(row.cells)) shouldBe Vector(Cell.Decimal(4, 2, 375L))
   }
 
   it should "compare a column with a literal after aligning scales" in {
     val table = WideColumns(
-      Vector(WideInput.decimals("a", 3, 2, Array(150L, 160L))),
-    ).compute(ColumnExpr.Lit(ColumnLiteral.Decimal(2, 1, 15L)), "mark")
-    val compared = agree(table, ColumnExpr.Compare(CompareOp.Eq, 0, 1), "eq")
+      Vector(
+        WideInput.decimals("a", 3, 2, Array(150L, 160L)),
+        WideInput.decimals("mark", 2, 1, Array(15L, 15L)),
+      ),
+    )
+    val compared = computed(table, ColumnExpr.Compare(CompareOp.Eq, 0, 1), "eq")
     compared.map(row => Check.last(row.cells)) shouldBe Vector(Cell.Bool(true), Cell.Bool(false))
   }
 
   it should "cast between a long and a decimal toward zero" in {
     val ints = WideColumns(Vector(WideInput.ints("n", Array(5, -1))))
-    val widened = agree(ints, ColumnExpr.Cast(0, ColumnKind.Decimal(4, 2)), "money")
+    val widened = computed(ints, ColumnExpr.Cast(0, ColumnKind.Decimal(4, 2)), "money")
     widened.map(row => Check.last(row.cells)) shouldBe Vector(
       Cell.Decimal(4, 2, 500L),
       Cell.Decimal(4, 2, -100L),
     )
     val money = WideColumns(Vector(WideInput.decimals("m", 4, 2, Array(150L, -150L, -99L))))
-    val narrowed = agree(money, ColumnExpr.Cast(0, ColumnKind.Int64), "whole")
+    val narrowed = computed(money, ColumnExpr.Cast(0, ColumnKind.Int64), "whole")
     narrowed
       .map(row => Check.last(row.cells)) shouldBe Vector(
       Cell.Int64(1L),
@@ -109,13 +112,13 @@ class TestDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         WideInput.decimals("b", 2, 0, right),
       ),
     )
-    val summed = agree(table, ColumnExpr.Add(0, 1), "sum")
+    val summed = computed(table, ColumnExpr.Add(0, 1), "sum")
     Check.last(Check.first(summed).fields).kind shouldBe ColumnKind.Decimal(5, 0)
     val expected = Vector.tabulate(rows) { row =>
       if (present(row)) then Cell.Decimal(5, 0, left(row) + right(row)) else Cell.Null
     }
     summed.map(row => Check.last(row.cells)) shouldBe expected
-    val product = agree(table, ColumnExpr.Mul(0, 1), "product")
+    val product = computed(table, ColumnExpr.Mul(0, 1), "product")
     Check.last(Check.first(product).fields).kind shouldBe ColumnKind.Decimal(6, 0)
     product.map(row => Check.last(row.cells)) shouldBe Vector.tabulate(rows) { row =>
       if (present(row)) then Cell.Decimal(6, 0, left(row) * right(row)) else Cell.Null
@@ -385,14 +388,10 @@ class TestDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         WideInput.decimals("b", 18, 0, Array(1L)),
       ),
     )
-    val rowThrown = the[IllegalArgumentException] thrownBy {
-      table.compute(ColumnExpr.Add(0, 1), "sum")
-    }
-    val batchThrown = the[IllegalArgumentException] thrownBy {
+    val thrown = the[IllegalArgumentException] thrownBy {
       WideExpr.append(WideBatch.encode(table), table.fields, ColumnExpr.Add(0, 1), "sum")
     }
-    rowThrown.getMessage should include("does not apply")
-    batchThrown.getMessage should include("does not apply")
+    thrown.getMessage should include("does not apply")
   }
 
   it should "store a product whose precisions sum past 18" in {
@@ -402,7 +401,7 @@ class TestDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         WideInput.decimals("b", 12, 2, Array(100L)),
       ),
     )
-    val product = agree(table, ColumnExpr.Mul(0, 1), "product")
+    val product = computed(table, ColumnExpr.Mul(0, 1), "product")
     Check.last(Check.first(product).fields).kind shouldBe ColumnKind.Decimal(18, 4)
     product.map(row => Check.last(row.cells)) shouldBe Vector(Cell.Decimal(18, 4, 10000L))
     val negative = WideColumns(
@@ -411,7 +410,7 @@ class TestDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         WideInput.decimals("b", 2, 1, Array(25L)),
       ),
     )
-    val signed = agree(negative, ColumnExpr.Mul(0, 1), "product")
+    val signed = computed(negative, ColumnExpr.Mul(0, 1), "product")
     signed.map(row => Check.last(row.cells)) shouldBe Vector(Cell.Decimal(4, 2, -375L))
   }
 
@@ -422,14 +421,10 @@ class TestDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         WideInput.decimals("b", 12, 2, Array(100000000L)),
       ),
     )
-    val rowThrown = the[IllegalArgumentException] thrownBy {
-      table.compute(ColumnExpr.Mul(0, 1), "product")
-    }
-    val batchThrown = the[IllegalArgumentException] thrownBy {
+    val thrown = the[IllegalArgumentException] thrownBy {
       WideExpr.append(WideBatch.encode(table), table.fields, ColumnExpr.Mul(0, 1), "product")
     }
-    rowThrown.getMessage shouldBe "decimal value does not fit precision 18"
-    batchThrown.getMessage shouldBe "decimal value does not fit precision 18"
+    thrown.getMessage shouldBe "decimal value does not fit precision 18"
   }
 
   it should "refuse a scale sum past 18" in {
@@ -443,10 +438,10 @@ class TestDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         WideInput.decimals("b", 18, 10, Array(1L)),
       ),
     )
-    val rowThrown = the[IllegalArgumentException] thrownBy {
-      table.compute(ColumnExpr.Mul(0, 1), "product")
+    val thrown = the[IllegalArgumentException] thrownBy {
+      WideExpr.append(WideBatch.encode(table), table.fields, ColumnExpr.Mul(0, 1), "product")
     }
-    rowThrown.getMessage should include("does not apply")
+    thrown.getMessage should include("does not apply")
   }
 
   it should "promote an int beside a decimal and keep the value exact" in {
@@ -456,7 +451,7 @@ class TestDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         WideInput.ints("n", Array(2)),
       ),
     )
-    val summed = agree(table, ColumnExpr.Add(0, 1), "sum")
+    val summed = computed(table, ColumnExpr.Add(0, 1), "sum")
     Check.last(Check.first(summed).fields).kind shouldBe ColumnKind.Decimal(13, 2)
     summed.map(row => Check.last(row.cells)) shouldBe Vector(Cell.Decimal(13, 2, 350L))
     val widened = WideColumns(
@@ -465,7 +460,7 @@ class TestDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         WideInput.longs("n", Array(3L)),
       ),
     )
-    val product = agree(widened, ColumnExpr.Mul(0, 1), "product")
+    val product = computed(widened, ColumnExpr.Mul(0, 1), "product")
     Check.last(Check.first(product).fields).kind shouldBe ColumnKind.Decimal(18, 2)
     product.map(row => Check.last(row.cells)) shouldBe Vector(Cell.Decimal(18, 2, 450L))
   }
@@ -477,14 +472,10 @@ class TestDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         WideInput.longs("n", Array(Long.MaxValue)),
       ),
     )
-    val rowThrown = the[IllegalArgumentException] thrownBy {
-      table.compute(ColumnExpr.Mul(0, 1), "product")
-    }
-    val batchThrown = the[IllegalArgumentException] thrownBy {
+    val thrown = the[IllegalArgumentException] thrownBy {
       WideExpr.append(WideBatch.encode(table), table.fields, ColumnExpr.Mul(0, 1), "product")
     }
-    rowThrown.getMessage shouldBe "decimal value does not fit precision 18"
-    batchThrown.getMessage shouldBe "decimal value does not fit precision 18"
+    thrown.getMessage shouldBe "decimal value does not fit precision 18"
   }
 
   it should "compare a decimal with an int exactly" in {
@@ -494,13 +485,13 @@ class TestDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         WideInput.ints("n", Array(1, 1)),
       ),
     )
-    val compared = agree(table, ColumnExpr.Compare(CompareOp.Gt, 0, 1), "gt")
+    val compared = computed(table, ColumnExpr.Compare(CompareOp.Gt, 0, 1), "gt")
     compared.map(row => Check.last(row.cells)) shouldBe Vector(Cell.Bool(true), Cell.Bool(false))
   }
 
   it should "widen a decimal beside a float to the closest double" in {
     val tenth = java.math.BigDecimal.valueOf(1L, 1).doubleValue()
-    val casted = agree(
+    val casted = computed(
       WideColumns(Vector(WideInput.decimals("a", 1, 1, Array(1L)))),
       ColumnExpr.Cast(0, ColumnKind.Float64),
       "as_double",
@@ -512,7 +503,7 @@ class TestDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         WideInput.doubles("b", Array(3.0)),
       ),
     )
-    val product = agree(table, ColumnExpr.Mul(0, 1), "product")
+    val product = computed(table, ColumnExpr.Mul(0, 1), "product")
     Check.last(Check.first(product).fields).kind shouldBe ColumnKind.Float64
     product.map(row => Check.last(row.cells)) shouldBe Vector(Cell.Float64(tenth * 3.0))
     val narrow = WideColumns(
@@ -521,13 +512,13 @@ class TestDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         WideInput.floats("b", Array(3.0f)),
       ),
     )
-    val widened = agree(narrow, ColumnExpr.Mul(0, 1), "product")
+    val widened = computed(narrow, ColumnExpr.Mul(0, 1), "product")
     Check.last(Check.first(widened).fields).kind shouldBe ColumnKind.Float64
     widened.map(row => Check.last(row.cells)) shouldBe Vector(Cell.Float64(tenth * 3.0))
   }
 
   it should "divide at a scale from 4 through 8 and round half away from zero" in {
-    val exact = agree(
+    val exact = computed(
       WideColumns(
         Vector(
           WideInput.decimals("a", 4, 2, Array(100L, 0L)),
@@ -542,7 +533,7 @@ class TestDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       Cell.Decimal(18, 4, 2500L),
       Cell.Decimal(18, 4, 0L),
     )
-    val tie = agree(
+    val tie = computed(
       WideColumns(
         Vector(
           WideInput.decimals("a", 2, 0, Array(1L, -1L)),
@@ -556,7 +547,7 @@ class TestDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       Cell.Decimal(18, 4, 313L),
       Cell.Decimal(18, 4, -313L),
     )
-    val capped = agree(
+    val capped = computed(
       WideColumns(
         Vector(
           WideInput.decimals("a", 18, 10, Array(10000000000L)),
@@ -577,7 +568,7 @@ class TestDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         WideInput.decimals("b", 4, 2, Array(400L, 400L)),
       ),
     )
-    val quotient = agree(table, ColumnExpr.Div(0, 1), "q")
+    val quotient = computed(table, ColumnExpr.Div(0, 1), "q")
     quotient.map(row => Check.last(row.cells)) shouldBe Vector(
       Cell.Decimal(18, 4, 2500L),
       Cell.Null,
@@ -588,18 +579,14 @@ class TestDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         WideInput.decimals("b", 4, 2, Array(0L)),
       ),
     )
-    val rowThrown = the[IllegalArgumentException] thrownBy {
-      zero.compute(ColumnExpr.Div(0, 1), "q")
-    }
-    val batchThrown = the[IllegalArgumentException] thrownBy {
+    val thrown = the[IllegalArgumentException] thrownBy {
       WideExpr.append(WideBatch.encode(zero), zero.fields, ColumnExpr.Div(0, 1), "q")
     }
-    rowThrown.getMessage shouldBe "divide by zero"
-    batchThrown.getMessage shouldBe "divide by zero"
+    thrown.getMessage shouldBe "divide by zero"
   }
 
   it should "promote an int divisor and widen a float divisor" in {
-    val divided = agree(
+    val divided = computed(
       WideColumns(
         Vector(
           WideInput.decimals("a", 4, 2, Array(100L)),
@@ -612,7 +599,7 @@ class TestDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     Check.last(Check.first(divided).fields).kind shouldBe ColumnKind.Decimal(18, 4)
     divided.map(row => Check.last(row.cells)) shouldBe Vector(Cell.Decimal(18, 4, 2500L))
     val tenth = java.math.BigDecimal.valueOf(1L, 1).doubleValue()
-    val wide = agree(
+    val wide = computed(
       WideColumns(
         Vector(
           WideInput.decimals("a", 1, 1, Array(1L)),
@@ -624,7 +611,7 @@ class TestDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     )
     Check.last(Check.first(wide).fields).kind shouldBe ColumnKind.Float64
     wide.map(row => Check.last(row.cells)) shouldBe Vector(Cell.Float64(tenth / 4.0))
-    val narrow = agree(
+    val narrow = computed(
       WideColumns(
         Vector(
           WideInput.decimals("a", 1, 1, Array(1L)),
@@ -645,14 +632,10 @@ class TestDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         WideInput.decimals("b", 1, 0, Array(1L)),
       ),
     )
-    val rowThrown = the[IllegalArgumentException] thrownBy {
-      table.compute(ColumnExpr.Div(0, 1), "q")
-    }
-    val batchThrown = the[IllegalArgumentException] thrownBy {
+    val thrown = the[IllegalArgumentException] thrownBy {
       WideExpr.append(WideBatch.encode(table), table.fields, ColumnExpr.Div(0, 1), "q")
     }
-    rowThrown.getMessage shouldBe "decimal value does not fit precision 18"
-    batchThrown.getMessage shouldBe "decimal value does not fit precision 18"
+    thrown.getMessage shouldBe "decimal value does not fit precision 18"
     val tooWide = WideColumns(
       Vector(
         WideInput.decimals("a", 4, 2, Array(100L)),
@@ -660,16 +643,14 @@ class TestDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       ),
     )
     val longThrown = the[IllegalArgumentException] thrownBy {
-      tooWide.compute(ColumnExpr.Div(0, 1), "q")
+      WideExpr.append(WideBatch.encode(tooWide), tooWide.fields, ColumnExpr.Div(0, 1), "q")
     }
     longThrown.getMessage shouldBe "decimal value does not fit precision 18"
   }
 
-  private def agree(table: WideColumns, expr: ColumnExpr, name: String): Vector[WideRow] =
-    val computed = table.compute(expr, name).rows
+  private def computed(table: WideColumns, expr: ColumnExpr, name: String): Vector[WideRow] =
     val (fields, batch) = WideExpr.append(WideBatch.encode(table), table.fields, expr, name)
-    WideBatch.decode(batch, fields) shouldBe computed
-    computed
+    WideBatch.decode(batch, fields)
 
   private def sameSum(planned: DistCollection[WideRow], ordinal: Int, expected: Long): Unit =
     val columnar = planned.sumDecimalColumn(ordinal)

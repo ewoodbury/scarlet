@@ -154,8 +154,6 @@ private[execution] object StageBuilderParts:
     // Get metadata from the WideOp
     val meta = wideOp match {
       case GroupByKeyWideOp(m) => m
-      case WideColumnGroupOp(_, _, _, m) => m
-      case WideColumnJoinOp(_, _, _, _, _, _, m) => m
       case CountByKeyWideOp(m) => m
       case CountSumByKeyWideOp(m) => m
       case ExtremumByKeyWideOp(m, _) => m
@@ -173,10 +171,6 @@ private[execution] object StageBuilderParts:
       case RightOuterJoinWideOp(m) => m
       case FullOuterJoinWideOp(m) => m
       case CoGroupWideOp(m) => m
-      case _: WideColumnSortOp | _: WideColumnLimitOp =>
-        throw new IllegalStateException(
-          "wide column sort and limit are gather stages, not shuffle writes",
-        )
     }
 
     // Create shuffle input sources based on operation type
@@ -204,26 +198,20 @@ private[execution] object StageBuilderParts:
 
     // Keyed shuffles are hash. sortBy is range-ordered.
     // repartition and coalesce only promise a width: the writer hashes the element.
-    // Wide group and hash-join stages still shuffle into meta.numPartitions (see ShuffleInput),
-    // then gather the reduced output to one partition. Broadcast join already uses unknown(1).
-    val outputPartitioning = wideOp match {
-      case _: WideColumnGroupOp | _: WideColumnJoinOp =>
-        Some(PartitioningInfo.unknown(1))
-      case _ =>
-        meta.kind match {
-          case WideOpKind.GroupByKey | WideOpKind.ReduceByKey | WideOpKind.PartitionBy |
-              WideOpKind.Join | WideOpKind.LeftOuterJoin | WideOpKind.RightOuterJoin |
-              WideOpKind.FullOuterJoin | WideOpKind.CoGroup =>
-            Some(PartitioningInfo.hash(meta.numPartitions))
-          case WideOpKind.SortBy =>
-            Some(PartitioningInfo.rangeSorted(meta.numPartitions))
-          case WideOpKind.Repartition | WideOpKind.Distinct =>
-            // The writer hashes the element. That is not pair-key hash and not round-robin.
-            Some(PartitioningInfo.unknown(meta.numPartitions))
-          case WideOpKind.Coalesce =>
-            Some(PartitioningInfo.unknown(meta.numPartitions))
-        }
-    }
+    val outputPartitioning =
+      meta.kind match {
+        case WideOpKind.GroupByKey | WideOpKind.ReduceByKey | WideOpKind.PartitionBy |
+            WideOpKind.Join | WideOpKind.LeftOuterJoin | WideOpKind.RightOuterJoin |
+            WideOpKind.FullOuterJoin | WideOpKind.CoGroup =>
+          Some(PartitioningInfo.hash(meta.numPartitions))
+        case WideOpKind.SortBy =>
+          Some(PartitioningInfo.rangeSorted(meta.numPartitions))
+        case WideOpKind.Repartition | WideOpKind.Distinct =>
+          // The writer hashes the element. That is not pair-key hash and not round-robin.
+          Some(PartitioningInfo.unknown(meta.numPartitions))
+        case WideOpKind.Coalesce =>
+          Some(PartitioningInfo.unknown(meta.numPartitions))
+      }
 
     putNewBuilder(
       builderMap,
@@ -286,8 +274,7 @@ private[execution] object StageBuilderParts:
           _: FilterValuesOp[_, _] | _: FlatMapValuesOp[_, _, _] | _: DistinctOp[_] |
           _: GroupByKeyLocalOp[_, _] | _: CountByKeyLocalOp[_, _] | _: CountSumByKeyLocalOp |
           _: CountSumByLongKeyLocalOp | _: CountSumByStringKeyLocalOp |
-          _: CountSumByIntLongKeyLocalOp | _: ReduceByKeyLocalOp[_, _] | _: ExtremumByKeyLocalOp |
-          _: WideFilterOp | _: WideProjectOp | _: WideComputeOp =>
+          _: CountSumByIntLongKeyLocalOp | _: ReduceByKeyLocalOp[_, _] | _: ExtremumByKeyLocalOp =>
         prev
     }
 

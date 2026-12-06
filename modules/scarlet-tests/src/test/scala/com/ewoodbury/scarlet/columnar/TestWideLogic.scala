@@ -9,13 +9,13 @@ import com.ewoodbury.scarlet.support.Check
 /**
  * SQL three-valued logic for `AND`, `OR`, and `NOT`.
  *
- * The row fold and the batch path return the same cells. False decides `AND`. True decides `OR`.
- * `NOT` of null stays null. A null case condition stays null, so the else arm is not chosen.
+ * The batch path returns the expected cells. False decides `AND`. True decides `OR`. `NOT` of null
+ * stays null. A null case condition stays null, so the else arm is not chosen.
  */
 class TestWideLogic extends AnyFlatSpec with Matchers:
 
   "or" should "be true when one side is true and the other is null" in {
-    val rows = agree(
+    val rows = computed(
       flags(
         Array(true, false),
         Array(true, false),
@@ -29,7 +29,7 @@ class TestWideLogic extends AnyFlatSpec with Matchers:
   }
 
   "and" should "be false when one side is false and the other is null" in {
-    val rows = agree(
+    val rows = computed(
       flags(
         Array(false, true),
         Array(true, false),
@@ -43,7 +43,7 @@ class TestWideLogic extends AnyFlatSpec with Matchers:
   }
 
   "and" should "stay null when one side is null and the other is true" in {
-    val rows = agree(
+    val rows = computed(
       flags(
         Array(false, true, false),
         Array(false, true, false),
@@ -57,7 +57,7 @@ class TestWideLogic extends AnyFlatSpec with Matchers:
   }
 
   "or" should "stay null when one side is null and the other is false" in {
-    val rows = agree(
+    val rows = computed(
       flags(
         Array(true, false, false),
         Array(false, true, false),
@@ -71,7 +71,7 @@ class TestWideLogic extends AnyFlatSpec with Matchers:
   }
 
   "not" should "stay null when its input is null" in {
-    val rows = agree(
+    val rows = computed(
       WideColumns(
         Vector(
           WideInput.nullableBools("a", Array(true, true, false), Array(false, true, true)),
@@ -106,7 +106,7 @@ class TestWideLogic extends AnyFlatSpec with Matchers:
   }
 
   "a searched case" should "stay null when the condition column is null" in {
-    val rows = agree(
+    val rows = computed(
       WideColumns(
         Vector(
           WideInput.nullableBools("c", Array(false), Array(false)),
@@ -150,15 +150,14 @@ class TestWideLogic extends AnyFlatSpec with Matchers:
   private def cells(rows: Vector[WideRow]): Vector[Cell] =
     rows.map(row => Check.last(row.cells))
 
-  private def agree(table: WideColumns, expr: ColumnExpr, name: String): Vector[WideRow] =
+  private def computed(table: WideColumns, expr: ColumnExpr, name: String): Vector[WideRow] =
     fold(table, Vector((expr, name)))
 
   private def fold(table: WideColumns, steps: Vector[(ColumnExpr, String)]): Vector[WideRow] =
-    val rows = steps.foldLeft(table)((current, step) => current.compute(step._1, step._2)).rows
     val encoded = steps.foldLeft((table.fields, WideBatch.encode(table))) { (state, step) =>
       WideExpr.append(state._2, state._1, step._1, step._2)
     }
-    WideBatch.decode(encoded._2, encoded._1) shouldBe rows
+    val rows = WideBatch.decode(encoded._2, encoded._1)
     val field = Check.last(Check.first(rows).fields)
     rows.foreach(row => Check.last(row.fields) shouldBe field)
     field.kind match

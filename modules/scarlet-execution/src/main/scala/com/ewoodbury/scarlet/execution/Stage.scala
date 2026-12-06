@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.{GroupByKey, WideBatch, WideExpr}
+import com.ewoodbury.scarlet.columnar.GroupByKey
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -243,68 +243,4 @@ object Stage {
   def identity[A]: Stage[A, A] = {
     SingleOpStage { p => p }
   }
-
-  /** Filter one wide-row column. A compare the set does not name keeps no mismatched cell. */
-  def wideFilter(ordinal: Int, compare: ColumnCompare): Stage[WideRow, WideRow] =
-    SingleOpStage { partition =>
-      packed(partition) match
-        case Some((columns, fields)) =>
-          require(
-            ordinal >= 0 && ordinal < columns.fields.size,
-            s"column $ordinal outside width ${columns.fields.size}",
-          )
-          val kind = columns.fields.lift(ordinal).map(_.kind)
-          val rows =
-            if (kind.exists(compare.allows)) then columns.filter(ordinal, compare).rows
-            else refusedCompare(columns, ordinal, compare)
-          Partition(WidePack.relabel(rows, fields))
-        case None => Partition(Vector.empty[WideRow])
-    }
-
-  /**
-   * Appends one computed wide-row column.
-   *
-   * The rows are one batch. [[WideExpr]] appends the column, which is the same evaluator as the
-   * column stage.
-   */
-  def wideCompute(expr: ColumnExpr, name: String): Stage[WideRow, WideRow] =
-    SingleOpStage { partition =>
-      packed(partition) match
-        case Some((columns, fields)) =>
-          val kind = ColumnExpr.checked(expr, fields, name)
-          val (_, batch) = WideExpr.append(WideBatch.encode(columns), fields, expr, name)
-          val decoded = WideBatch.decode(batch, fields :+ ColumnField(name, kind))
-          Partition(WidePack.relabel(decoded, fields :+ ColumnField(name, kind)))
-        case None => Partition(Vector.empty[WideRow])
-    }
-
-  /** Drop, reorder, or rename wide-row columns. */
-  def wideProject(spec: Vector[(Int, String)]): Stage[WideRow, WideRow] =
-    SingleOpStage { partition =>
-      WidePack.checked(spec)
-      WidePack.keep(partition, spec)
-    }
-
-  /**
-   * Packs a plain row partition with `c$ordinal` names when the schema is not unique, then returns
-   * the original fields so the caller can restore them. An empty or unknown-schema input stays
-   * empty instead of throwing.
-   */
-  private def packed(
-      partition: Partition[WideRow],
-  ): Option[(WideColumns, Vector[ColumnField])] =
-    partition.data match
-      case columns: WideColumns => Some((columns, columns.fields))
-      case other =>
-        val rows = other.iterator.toVector
-        val fields = rows.headOption.map(_.fields).getOrElse(Vector.empty[ColumnField])
-        if fields.isEmpty then None
-        else Some((WidePack.packed(rows, fields), fields))
-
-  private def refusedCompare(
-      columns: WideColumns,
-      ordinal: Int,
-      compare: ColumnCompare,
-  ): Vector[WideRow] =
-    columns.iterator.filter(row => row.cells.lift(ordinal).exists(compare.matches)).toVector
 }
