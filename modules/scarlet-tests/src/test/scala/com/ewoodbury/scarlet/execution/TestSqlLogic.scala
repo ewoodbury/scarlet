@@ -57,11 +57,11 @@ class TestSqlLogic extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       tables,
     ) shouldBe List(
       Vector(Cell.Int32(1), Cell.Int32(1)),
-      Vector(Cell.Int32(2), Cell.Null),
+      Vector(Cell.Int32(2), Cell.Int32(0)),
       Vector(Cell.Int32(3), Cell.Int32(0)),
       Vector(Cell.Int32(4), Cell.Int32(1)),
       Vector(Cell.Int32(5), Cell.Int32(1)),
-      Vector(Cell.Int32(6), Cell.Null),
+      Vector(Cell.Int32(6), Cell.Int32(0)),
     )
   }
 
@@ -71,7 +71,7 @@ class TestSqlLogic extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       tables,
     ) shouldBe List(
       Vector(Cell.Int32(1), Cell.Int32(0)),
-      Vector(Cell.Int32(2), Cell.Null),
+      Vector(Cell.Int32(2), Cell.Int32(0)),
       Vector(Cell.Int32(3), Cell.Int32(0)),
       Vector(Cell.Int32(4), Cell.Int32(1)),
       Vector(Cell.Int32(5), Cell.Int32(0)),
@@ -83,7 +83,7 @@ class TestSqlLogic extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     run(
       "select id, case when v = 1 then 1 else 0 end as hit from t where id = 2",
       tables,
-    ) shouldBe List(Vector(Cell.Int32(2), Cell.Null))
+    ) shouldBe List(Vector(Cell.Int32(2), Cell.Int32(0)))
   }
 
   "having" should "keep a group only because true or null is true" in {
@@ -121,17 +121,17 @@ class TestSqlLogic extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   "in" should "leave a searched case null when the list is unknown" in {
-    // `0 IN (1, NULL)` is unknown, not false, so the else arm is not chosen.
+    // `0 IN (1, NULL)` is unknown. A WHEN fires only on true, so the else arm runs.
     run(
       "select id, case when v in (1, null) then 1 else 0 end as hit from t order by id",
       tables,
     ) shouldBe List(
-      Vector(Cell.Int32(1), Cell.Null),
-      Vector(Cell.Int32(2), Cell.Null),
-      Vector(Cell.Int32(3), Cell.Null),
+      Vector(Cell.Int32(1), Cell.Int32(0)),
+      Vector(Cell.Int32(2), Cell.Int32(0)),
+      Vector(Cell.Int32(3), Cell.Int32(0)),
       Vector(Cell.Int32(4), Cell.Int32(1)),
       Vector(Cell.Int32(5), Cell.Int32(1)),
-      Vector(Cell.Int32(6), Cell.Null),
+      Vector(Cell.Int32(6), Cell.Int32(0)),
     )
   }
 
@@ -151,12 +151,12 @@ class TestSqlLogic extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       "select id, case when flag < 1 or flag > v then 1 else 0 end as hit from t order by id",
       tables,
     ) shouldBe List(
-      Vector(Cell.Int32(1), Cell.Null),
+      Vector(Cell.Int32(1), Cell.Int32(0)),
       Vector(Cell.Int32(2), Cell.Int32(1)),
       Vector(Cell.Int32(3), Cell.Int32(1)),
       Vector(Cell.Int32(4), Cell.Int32(1)),
       Vector(Cell.Int32(5), Cell.Int32(0)),
-      Vector(Cell.Int32(6), Cell.Null),
+      Vector(Cell.Int32(6), Cell.Int32(0)),
     )
   }
 

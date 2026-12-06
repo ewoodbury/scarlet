@@ -11,8 +11,8 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 /**
  * A group key may be one searched case or the ClickBench host replace.
  *
- * The result may be text. A null case result is a null key, so that row is dropped. `length` is a
- * group key when that key is selected.
+ * The result may be text. A null chosen arm is a null key, so that row is dropped. A null
+ * condition takes the else arm. `length` is a group key when that key is selected.
  */
 class TestSqlGroupExpr extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -40,7 +40,7 @@ class TestSqlGroupExpr extends AnyFlatSpec with Matchers with BeforeAndAfterEach
         |from hits group by k order by k""".stripMargin
     val tables = Map("hits" -> flags())
     same(sql, tables) shouldBe List(
-      Vector(Cell.Int32(0), Cell.Int64(1L)),
+      Vector(Cell.Int32(0), Cell.Int64(2L)),
       Vector(Cell.Int32(5), Cell.Int64(2L)),
     )
   }

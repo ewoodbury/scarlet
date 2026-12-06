@@ -559,7 +559,7 @@ object PublishedWalk:
     )(PublishedWalkFold.titleTables(), PublishedWalkFold.titleFold()),
     ordered(
       "c39",
-      "TestSqlCase query 39. One case arm, including a null condition. Five keys stay out.",
+      "TestSqlCase query 39. An unknown condition takes the else arm. A null chosen arm stays null.",
       """select id,
         |case when SearchEngineID = 0 and AdvEngineID = 0 then Referer else '' end
         |from hits order by id""".stripMargin,
@@ -574,7 +574,7 @@ object PublishedWalk:
       Vector(
         line(Cell.Int32(1), Cell.Utf8("ref")),
         line(Cell.Int32(2), Cell.Utf8("")),
-        line(Cell.Int32(3), Cell.Null),
+        line(Cell.Int32(3), Cell.Utf8("")),
       ),
     ),
     ordered(
