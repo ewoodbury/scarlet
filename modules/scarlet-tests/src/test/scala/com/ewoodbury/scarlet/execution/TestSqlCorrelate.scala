@@ -73,7 +73,7 @@ class TestSqlCorrelate extends AnyFlatSpec with Matchers with BeforeAndAfterEach
         |where id not in (select n from u where u.g = t.g)
         |order by id""".stripMargin,
       Map("t" -> outer, "u" -> grouped),
-    ) shouldBe Vector(Vector(Cell.Int32(3)))
+    ) shouldBe Vector(Vector(Cell.Int32(3)), Vector(Cell.Null))
   }
 
   "a correlated in on the equality column" should "match that key" in {
@@ -170,13 +170,40 @@ class TestSqlCorrelate extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     ) shouldBe Vector(Vector(Cell.Int32(9)))
   }
 
-  "a null on the joined key" should "drop that outer row" in {
+  "a null correlation key" should "keep the outer row when the inner list is empty" in {
+    val side = DistCollection.ofColumns(
+      Vector(
+        WideInput.nullableInts("id", Array(1, 3, 0, 4, 0), Array(true, true, false, true, false)),
+        WideInput.nullableInts("g", Array(7, 0, 6, 8, 8), Array(true, false, true, true, true)),
+      ),
+      2,
+    )
+    val keys = DistCollection.ofColumns(
+      Vector(
+        WideInput.ints("g", Array(7, 8)),
+        WideInput.ints("n", Array(1, 9)),
+      ),
+      2,
+    )
+    cells(
+      """select id from side
+        |where id not in (select n from u where u.g = side.g)
+        |order by id""".stripMargin,
+      Map("side" -> side, "u" -> keys),
+    ) shouldBe Vector(
+      Vector(Cell.Int32(3)),
+      Vector(Cell.Int32(4)),
+      Vector(Cell.Null),
+    )
+  }
+
+  "a null on the joined key" should "drop that outer row and keep an empty match" in {
     cells(
       """select id from t
         |where id not in (select n from u where u.g = t.g)
         |order by id""".stripMargin,
       Map("t" -> outer, "u" -> groupedNull),
-    ) shouldBe Vector.empty[Vector[Cell]]
+    ) shouldBe Vector(Vector(Cell.Null))
   }
 
   "exists" should "keep an outer row with one equal inner row" in {

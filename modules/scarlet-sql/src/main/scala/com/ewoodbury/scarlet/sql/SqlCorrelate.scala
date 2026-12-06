@@ -76,10 +76,13 @@ private[sql] object SqlCorrelate:
       .filterColumn(width + 1, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
       .projectColumns(outerSpec(frame))
     if isNot then
-      val missed = presentKeys(frame, outerKey, outerColumn).except(hits, all = true)
-      frame.copy(rows =
-        missed.except(nullKeys(frame, filtered.rows, outerKey, innerKey, selected), all = true),
-      )
+      val open = frame.rows
+        .projectColumns(outerSpec(frame))
+        .except(hits, all = true)
+        .except(nullKeys(frame, filtered.rows, outerKey, innerKey, selected), all = true)
+      val unknown =
+        nullCompared(frame, filtered.rows, outerColumn, outerKey, innerKey)
+      frame.copy(rows = open.except(unknown, all = true))
     else frame.copy(rows = hits)
 
   /** Distinct `(correlation, selected)` pairs. One column is grouped once and projected twice. */
@@ -110,6 +113,25 @@ private[sql] object SqlCorrelate:
     )
     val keys = nulls.groupColumns(innerKey, innerKey).projectColumns(Vector((0, "poison")))
     frame.rows.joinColumns(keys, outerKey, 0).projectColumns(outerSpec(frame))
+
+  /**
+   * A null outer value compared with a non-empty inner list is unknown. An empty list, including a
+   * null correlation key, keeps the outer row.
+   */
+  private def nullCompared(
+      frame: SqlConvert.Frame,
+      rows: DistCollection[WideRow],
+      outerColumn: Int,
+      outerKey: Int,
+      innerKey: Int,
+  ): DistCollection[WideRow] =
+    val flagged = frame.rows.compute(ColumnExpr.IsNull(outerColumn), "inNull")
+    val nulls = flagged.filterColumn(
+      widthOf(flagged) - 1,
+      ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)),
+    )
+    val keys = rows.groupColumns(innerKey, innerKey).projectColumns(Vector((0, "k")))
+    nulls.joinColumns(keys, outerKey, 0).projectColumns(outerSpec(frame))
 
   private def attached(
       plain: PlainSelect,
@@ -180,6 +202,9 @@ private[sql] object SqlCorrelate:
       case List(item) => SqlConvert.expressionOf(item)
       case _ => throw new IllegalArgumentException("a scalar subquery must be one column")
 
+  /**
+   * A list group emits `count` before the min. Two inner rows for one outer key fail the query.
+   */
   private def refuseMany(
       frame: SqlConvert.Frame,
       grouped: DistCollection[WideRow],
@@ -215,22 +240,6 @@ private[sql] object SqlCorrelate:
     case ColumnKind.Decimal(precision, scale) =>
       ColumnLiteral.Decimal(precision, scale, 0L)
     case other => throw new IllegalArgumentException(s"correlation of $other is not supported")
-
-  private def presentKeys(
-      frame: SqlConvert.Frame,
-      left: Int,
-      right: Int,
-  ): DistCollection[WideRow] =
-    val spec = outerSpec(frame)
-    List(left, right).distinct
-      .foldLeft(frame.rows) { (current, key) =>
-        val flagged = current.compute(ColumnExpr.IsNull(key), s"inNull$key")
-        flagged.filterColumn(
-          widthOf(flagged) - 1,
-          ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(false)),
-        )
-      }
-      .projectColumns(spec)
 
   private[sql] def sameKind(left: ColumnKind, right: ColumnKind): Boolean = (left, right) match
     case (ColumnKind.Int32, ColumnKind.Int32) => true
