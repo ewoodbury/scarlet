@@ -181,7 +181,9 @@ private[sql] object SqlSubquery:
     links match
       case Vector() =>
         finish(frame, filtered, selected, outerColumn, isNot, None)
-      case Vector((outerKey, innerKey)) if outerKey == outerColumn && innerKey == selected =>
+      // NOT IN on this key cannot use the uncorrelated null rule: a null never satisfies the equality.
+      case Vector((outerKey, innerKey))
+          if !isNot && outerKey == outerColumn && innerKey == selected =>
         finish(frame, filtered, selected, outerColumn, isNot, None)
       case Vector((outerKey, innerKey)) =>
         SqlCorrelate.membership(
