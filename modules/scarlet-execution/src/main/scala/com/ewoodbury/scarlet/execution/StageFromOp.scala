@@ -66,9 +66,3 @@ private[execution] object StageFromOp:
       Stage
         .reduceByKeyLocal[Any, Any](reduceFunc.asInstanceOf[(Any, Any) => Any])
         .asInstanceOf[Stage[Any, Any]]
-    case WideFilterOp(ordinal, compare) =>
-      Stage.wideFilter(ordinal, compare).asInstanceOf[Stage[Any, Any]]
-    case WideProjectOp(spec) =>
-      Stage.wideProject(spec).asInstanceOf[Stage[Any, Any]]
-    case WideComputeOp(expr, name) =>
-      Stage.wideCompute(expr, name).asInstanceOf[Stage[Any, Any]]

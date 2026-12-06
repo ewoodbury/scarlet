@@ -14,18 +14,6 @@ import com.ewoodbury.scarlet.core.*
 )
 private[execution] object WidePack:
 
-  /** Pack rows if needed, run the kernel, restore names. */
-  def stepPartition(
-      part: Partition[WideRow],
-      sourceFields: Vector[ColumnField],
-      outFields: Vector[ColumnField],
-      step: WideColumns => WideColumns,
-  ): Partition[WideRow] =
-    val columns = part.data match
-      case existing: WideColumns => existing
-      case other => packed(other.iterator.toVector, sourceFields)
-    Partition(relabel(step(columns).rows, outFields))
-
   def toColumns(rows: Vector[WideRow], fields: Vector[ColumnField]): WideColumns =
     pack(rows, fields, rename = false)
 
@@ -57,15 +45,6 @@ private[execution] object WidePack:
   /** Pack with a unique `c$ordinal` name so colliding output names can use a kernel. */
   def packed(rows: Vector[WideRow], fields: Vector[ColumnField]): WideColumns =
     pack(rows, fields, rename = true)
-
-  def relabel(rows: Vector[WideRow], fields: Vector[ColumnField]): Vector[WideRow] =
-    rows.map { row =>
-      if (row.cells.size != fields.size) then
-        throw new IllegalArgumentException(
-          s"width ${row.cells.size} does not match schema ${fields.size}",
-        )
-      WideRow(fields, row.cells)
-    }
 
   def checked(spec: Vector[(Int, String)]): Unit =
     require(spec.nonEmpty, "project needs a column")

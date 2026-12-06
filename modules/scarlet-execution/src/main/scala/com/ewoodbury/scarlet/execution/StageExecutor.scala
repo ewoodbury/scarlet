@@ -9,8 +9,7 @@ import com.ewoodbury.scarlet.core.*
  *
  * Named erasure boundary: stages transport data as `Partition[_]`, and each typed wide-op handler
  * casts the transport partitions back to the record types its `WideOp` describes. Safe because the
- * stage graph is built from the same typed operations that the handlers dispatch on. Column-wide
- * Option B operators are no longer staged; those plans run on [[ColumnStage]].
+ * stage graph is built from the same typed operations that the handlers dispatch on.
  */
 @SuppressWarnings(
   Array(
@@ -69,10 +68,6 @@ final class StageExecutor(
       stageResults: Map[StageId, Seq[Partition[_]]] = Map.empty,
   ): Seq[Partition[_]] = {
     stageInfo.wideOp match {
-      case Some(_: WideColumnSortOp) | Some(_: WideColumnLimitOp) | Some(_: WideColumnJoinOp) =>
-        throw new IllegalStateException(
-          s"stage ${stageInfo.id.toInt} has a removed Option B wide operator",
-        )
       case _ if inputPartitions.isEmpty =>
         logger.warn(s"Stage ${stageInfo.id.toInt} has no input partitions")
         Seq.empty[Partition[_]]
@@ -131,10 +126,6 @@ final class StageExecutor(
         )
       case Some(op: SortByWideOp[_, _]) =>
         executeSortByOperation(op, inputPartitions)
-      case Some(_: WideColumnGroupOp) | Some(_: WideColumnJoinOp) =>
-        throw new IllegalStateException(
-          s"stage ${stageInfo.id.toInt} has a removed Option B wide operator",
-        )
       case Some(_: GroupByKeyWideOp) =>
         executeGroupByKeyOperation(inputPartitions)
       case Some(_: CountByKeyWideOp) =>

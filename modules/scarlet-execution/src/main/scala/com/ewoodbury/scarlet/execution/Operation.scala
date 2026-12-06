@@ -114,51 +114,18 @@ final case class RightOuterJoinWideOp(meta: SimpleWideOpMeta) extends WideOp
 final case class FullOuterJoinWideOp(meta: SimpleWideOpMeta) extends WideOp
 final case class CoGroupWideOp(meta: SimpleWideOpMeta) extends WideOp
 
-/**
- * Gathered wide-column sort. Not a shuffle write: the stage reads the child's
- * [[StageBuilder.StageOutput]] and emits one partition.
- */
+/** Keys and schema of a wide-column sort, as the spill path reads them. */
 final case class WideColumnSortOp(
     keys: Vector[(Int, Boolean)],
     fields: Vector[ColumnField] = Vector.empty,
-) extends WideOp
+)
 
-/**
- * Gathered wide-column limit. Not a shuffle write: the stage reads the child's
- * [[StageBuilder.StageOutput]] and emits one partition.
- */
-final case class WideColumnLimitOp(
-    count: Int,
-    skip: Int,
-    fields: Vector[ColumnField] = Vector.empty,
-) extends WideOp
-
-/**
- * Hash-shuffled wide-column group. The child is written through [[ShuffleService]] keyed by the
- * group columns; the stage aggregates each slice and emits one partition.
- */
+/** Keys, measures, and schema of a wide-column group, as the spill path reads them. */
 final case class WideColumnGroupOp(
     keys: Vector[Int],
     measures: Vector[Measure],
     fields: Vector[ColumnField] = Vector.empty,
-    meta: SimpleWideOpMeta = SimpleWideOpMeta(WideOpKind.GroupByKey, 1),
-) extends WideOp
-
-/**
- * Hash-shuffled wide-column join. Both children are written through [[ShuffleService]] keyed by
- * the join column. Each co-partition is probed as a scheduled task. `broadcast` hashes the build
- * once and probes every left slice; otherwise each slice probes only its build bucket. `outer` is
- * a left outer join. Right, full, semi, and anti are not planned.
- */
-final case class WideColumnJoinOp(
-    leftKey: Int,
-    rightKey: Int,
-    leftFields: Vector[ColumnField] = Vector.empty,
-    rightFields: Vector[ColumnField] = Vector.empty,
-    outer: Boolean = false,
-    broadcast: Boolean = false,
-    meta: SimpleWideOpMeta = SimpleWideOpMeta(WideOpKind.Join, 1),
-) extends WideOp
+)
 
 // Narrow transformations
 final case class MapOp[A, B](f: A => B) extends Operation[A, B]
@@ -209,16 +176,6 @@ final case class ReduceByKeyLocalOp[K, V](reduceFunc: (V, V) => V)
 final case class PartitionByLocalOp[K, V](numPartitions: Int) extends Operation[(K, V), (K, V)]
 final case class RepartitionOp[A](numPartitions: Int) extends Operation[A, A]
 final case class CoalesceOp[A](numPartitions: Int) extends Operation[A, A]
-
-/** Filter one wide-row column. A null in that column is dropped. */
-final case class WideFilterOp(ordinal: Int, compare: ColumnCompare)
-    extends Operation[WideRow, WideRow]
-
-/** Drop, reorder, or rename wide-row columns. Does not compute. */
-final case class WideProjectOp(spec: Vector[(Int, String)]) extends Operation[WideRow, WideRow]
-
-/** Appends one computed wide-row column. Null in an input yields null. */
-final case class WideComputeOp(expr: ColumnExpr, name: String) extends Operation[WideRow, WideRow]
 
 object Operation {
 

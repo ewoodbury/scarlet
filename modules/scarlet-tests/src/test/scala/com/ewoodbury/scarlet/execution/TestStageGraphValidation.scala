@@ -312,15 +312,14 @@ class TestStageGraphValidation extends AnyFlatSpec with Matchers {
   }
 
   it should "reject a non-shuffle wide-op stage with chained narrow ops" in {
-    val compare = ColumnCompare(CompareOp.Eq, ColumnLiteral.Int32(0))
     val g = graph(
       Seq(
         stageInfo(0),
         stageInfo(
           1,
           inputSources = Seq(StageBuilder.StageOutput(StageId(0))),
-          wideOp = Some(WideColumnSortOp(Vector((0, false)), Vector.empty)),
-          ops = Vector(WideFilterOp(0, compare)),
+          wideOp = Some(DistinctWideOp(SimpleWideOpMeta(WideOpKind.Distinct, 1))),
+          ops = Vector(FilterOp[Any](_ => true)),
         ),
       ),
       Map(StageId(1) -> Set(StageId(0))),
