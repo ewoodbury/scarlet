@@ -93,6 +93,20 @@ class TestSqlCorrelate extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     ) shouldBe Vector(Vector(Cell.Int32(7)))
   }
 
+  "a null on the correlated in key" should "keep the outer id that does not match" in {
+    val side = DistCollection.ofColumns(Vector(WideInput.ints("id", Array(1, 2))), 2)
+    val keys = DistCollection.ofColumns(
+      Vector(WideInput.nullableInts("g", Array(1, 0), Array(true, false))),
+      2,
+    )
+    cells(
+      """select id from side
+        |where id not in (select g from keys where keys.g = side.id)
+        |order by id""".stripMargin,
+      Map("side" -> side, "keys" -> keys),
+    ) shouldBe Vector(Vector(Cell.Int32(2)))
+  }
+
   "a correlated not in" should "keep extra columns and repeated misses" in {
     val side = DistCollection.ofColumns(
       Vector(
