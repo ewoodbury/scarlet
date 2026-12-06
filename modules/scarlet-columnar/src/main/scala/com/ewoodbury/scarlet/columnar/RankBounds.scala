@@ -16,7 +16,7 @@ package com.ewoodbury.scarlet.columnar
  * them through [[StringRankScatter]].
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-private[columnar] object RankBounds:
+private[scarlet] object RankBounds:
 
   /**
    * First global rank of output partition `part`. `part == partitions` is `rows`.
