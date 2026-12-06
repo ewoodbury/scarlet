@@ -33,12 +33,6 @@ object ColumnExtremum:
   def maxFloat64(batches: Vector[ColumnBatch], ordinal: Int): Double =
     acrossDouble(batches, ordinal, least = false)
 
-  def minDecimal(batches: Vector[ColumnBatch], ordinal: Int): Long =
-    acrossDecimal(batches, ordinal, least = true)
-
-  def maxDecimal(batches: Vector[ColumnBatch], ordinal: Int): Long =
-    acrossDecimal(batches, ordinal, least = false)
-
   private def acrossInt(batches: Vector[ColumnBatch], ordinal: Int, least: Boolean): Int =
     var best = 0
     var seen = false
@@ -94,23 +88,6 @@ object ColumnExtremum:
       index += 1
     }
     best
-
-  private def acrossDecimal(batches: Vector[ColumnBatch], ordinal: Int, least: Boolean): Long =
-    var best = 0L
-    var seen = false
-    var index = 0
-    while (index < batches.length) {
-      val found = extremumDecimal(decimal(batches(index), ordinal), least)
-      found.foreach { value =>
-        if (!seen || (least && value < best) || (!least && value > best)) then best = value
-        seen = true
-      }
-      index += 1
-    }
-    best
-
-  private def extremumDecimal(column: DecimalColumn, least: Boolean): Option[Long] =
-    scanInt64(column.values, column.validity.words, column.length, least)
 
   private def extremumInt32(column: Int32Column, least: Boolean): Option[Int] =
     val live = column.length
@@ -252,14 +229,6 @@ object ColumnExtremum:
 
   private def float64(batch: ColumnBatch, ordinal: Int): Float64Column =
     ColumnKernel.asFloat64(ColumnKernel.columnAt(batch, ordinal), ordinal)
-
-  private def decimal(batch: ColumnBatch, ordinal: Int): DecimalColumn =
-    ColumnKernel.columnAt(batch, ordinal) match
-      case column: DecimalColumn => column
-      case other =>
-        throw new IllegalArgumentException(
-          s"column $ordinal is ${other.logicalType}, expected Decimal",
-        )
 
   private def float32(batch: ColumnBatch, ordinal: Int): Float32Column =
     ColumnKernel.columnAt(batch, ordinal) match

@@ -286,60 +286,44 @@ class DefaultExecutionService extends ExecutionService {
         throw new IllegalArgumentException(s"column $ordinal is $other, expected a decimal")
 
   def minWideInt(plan: Plan[WideRow], ordinal: Int): Int =
-    runPublic { query =>
-      WideExtremum
-        .minInt(plan, ordinal, query)
-        .getOrElse(foldInt(plan, ordinal, least = true, query))
-    }
+    runPublic(query =>
+      WideExtremum.minInt(plan, ordinal, query).getOrElse(ints(plan, ordinal, true, query)),
+    )
 
   def maxWideInt(plan: Plan[WideRow], ordinal: Int): Int =
-    runPublic { query =>
-      WideExtremum
-        .maxInt(plan, ordinal, query)
-        .getOrElse(foldInt(plan, ordinal, least = false, query))
-    }
+    runPublic(query =>
+      WideExtremum.maxInt(plan, ordinal, query).getOrElse(ints(plan, ordinal, false, query)),
+    )
 
   def minWideLong(plan: Plan[WideRow], ordinal: Int): Long =
-    runPublic { query =>
-      WideExtremum
-        .minLong(plan, ordinal, query)
-        .getOrElse(foldLong(plan, ordinal, least = true, query))
-    }
+    runPublic(query =>
+      WideExtremum.minLong(plan, ordinal, query).getOrElse(longs(plan, ordinal, true, query)),
+    )
 
   def maxWideLong(plan: Plan[WideRow], ordinal: Int): Long =
-    runPublic { query =>
-      WideExtremum
-        .maxLong(plan, ordinal, query)
-        .getOrElse(foldLong(plan, ordinal, least = false, query))
-    }
+    runPublic(query =>
+      WideExtremum.maxLong(plan, ordinal, query).getOrElse(longs(plan, ordinal, false, query)),
+    )
 
   def minWideFloat(plan: Plan[WideRow], ordinal: Int): Float =
-    runPublic { query =>
-      WideExtremum
-        .minFloat(plan, ordinal, query)
-        .getOrElse(foldFloat(plan, ordinal, least = true, query))
-    }
+    runPublic(query =>
+      WideExtremum.minFloat(plan, ordinal, query).getOrElse(floats(plan, ordinal, true, query)),
+    )
 
   def maxWideFloat(plan: Plan[WideRow], ordinal: Int): Float =
-    runPublic { query =>
-      WideExtremum
-        .maxFloat(plan, ordinal, query)
-        .getOrElse(foldFloat(plan, ordinal, least = false, query))
-    }
+    runPublic(query =>
+      WideExtremum.maxFloat(plan, ordinal, query).getOrElse(floats(plan, ordinal, false, query)),
+    )
 
   def minWideDouble(plan: Plan[WideRow], ordinal: Int): Double =
-    runPublic { query =>
-      WideExtremum
-        .minDouble(plan, ordinal, query)
-        .getOrElse(foldDouble(plan, ordinal, least = true, query))
-    }
+    runPublic(query =>
+      WideExtremum.minDouble(plan, ordinal, query).getOrElse(doubles(plan, ordinal, true, query)),
+    )
 
   def maxWideDouble(plan: Plan[WideRow], ordinal: Int): Double =
-    runPublic { query =>
-      WideExtremum
-        .maxDouble(plan, ordinal, query)
-        .getOrElse(foldDouble(plan, ordinal, least = false, query))
-    }
+    runPublic(query =>
+      WideExtremum.maxDouble(plan, ordinal, query).getOrElse(doubles(plan, ordinal, false, query)),
+    )
 
   def countWideDistinct(plan: Plan[WideRow], ordinal: Int): Long =
     runPublic { query =>
@@ -371,101 +355,63 @@ class DefaultExecutionService extends ExecutionService {
       case other =>
         throw new IllegalArgumentException(s"distinct of $other is not supported")
 
-  private def foldInt(
-      plan: Plan[WideRow],
-      ordinal: Int,
-      least: Boolean,
-      query: QueryContext,
-  ): Int =
-    rowPartitions(plan, query)
-      .foldLeft((0, false)) { (state, partition) =>
-        partition.data.foldLeft(state) { (acc, row) =>
-          row.cells(ordinal) match
-            case Cell.Int32(value) => keepInt(acc, value, least)
-            case Cell.Null => acc
-            case other =>
-              throw new IllegalArgumentException(s"column $ordinal is $other, expected an int")
-        }
-      }
-      ._1
+  private def ints(plan: Plan[WideRow], ordinal: Int, least: Boolean, query: QueryContext): Int =
+    extremum(rowPartitions(plan, query), ordinal, least, 0, "an int") { case Cell.Int32(value) =>
+      value
+    }(_ < _)
 
-  private def foldLong(
-      plan: Plan[WideRow],
-      ordinal: Int,
-      least: Boolean,
-      query: QueryContext,
-  ): Long =
-    longPartitions(plan, query)
-      .foldLeft((0L, false)) { (state, partition) =>
-        partition.data.foldLeft(state) { (acc, row) =>
-          row.cells(ordinal) match
-            case Cell.Int64(value) => keepLong(acc, value, least)
-            case Cell.Null => acc
-            case other =>
-              throw new IllegalArgumentException(s"column $ordinal is $other, expected a long")
-        }
-      }
-      ._1
+  private def longs(plan: Plan[WideRow], ordinal: Int, least: Boolean, query: QueryContext): Long =
+    extremum(longPartitions(plan, query), ordinal, least, 0L, "a long") { case Cell.Int64(value) =>
+      value
+    }(_ < _)
 
-  private def foldFloat(
+  private def floats(
       plan: Plan[WideRow],
       ordinal: Int,
       least: Boolean,
       query: QueryContext,
   ): Float =
-    rowPartitions(plan, query)
-      .foldLeft((0.0f, false)) { (state, partition) =>
-        partition.data.foldLeft(state) { (acc, row) =>
-          row.cells(ordinal) match
-            case Cell.Float32(value) => keepFloat(acc, value, least)
-            case Cell.Null => acc
-            case other =>
-              throw new IllegalArgumentException(s"column $ordinal is $other, expected a float")
-        }
-      }
-      ._1
+    extremum(rowPartitions(plan, query), ordinal, least, 0.0f, "a float") {
+      case Cell.Float32(value) => value
+    }(_ < _)
 
-  private def foldDouble(
+  private def doubles(
       plan: Plan[WideRow],
       ordinal: Int,
       least: Boolean,
       query: QueryContext,
   ): Double =
-    rowPartitions(plan, query)
-      .foldLeft((0.0, false)) { (state, partition) =>
+    extremum(rowPartitions(plan, query), ordinal, least, 0.0, "a double") {
+      case Cell.Float64(value) => value
+    }(_ < _)
+
+  /**
+   * Least or greatest non-null cell of one column, or `zero` when every cell is null. `less` is
+   * the primitive compare, so a NaN never replaces a value and is kept only when it comes first.
+   */
+  private def extremum[T](
+      partitions: Seq[Partition[WideRow]],
+      ordinal: Int,
+      least: Boolean,
+      zero: T,
+      expected: String,
+  )(read: PartialFunction[Cell, T])(less: (T, T) => Boolean): T =
+    partitions
+      .foldLeft((zero, false)) { (state, partition) =>
         partition.data.foldLeft(state) { (acc, row) =>
+          val (best, seen) = acc
           row.cells(ordinal) match
-            case Cell.Float64(value) => keepDouble(acc, value, least)
             case Cell.Null => acc
+            case cell if read.isDefinedAt(cell) =>
+              val value = read(cell)
+              if (!seen || (if least then less(value, best) else less(best, value))) then
+                (value, true)
+              else acc
             case other =>
-              throw new IllegalArgumentException(s"column $ordinal is $other, expected a double")
+              throw new IllegalArgumentException(s"column $ordinal is $other, expected $expected")
         }
       }
       ._1
-
-  private def keepInt(state: (Int, Boolean), value: Int, least: Boolean): (Int, Boolean) =
-    val (best, seen) = state
-    if (!seen || (least && value < best) || (!least && value > best)) then (value, true)
-    else (best, true)
-
-  private def keepLong(state: (Long, Boolean), value: Long, least: Boolean): (Long, Boolean) =
-    val (best, seen) = state
-    if (!seen || (least && value < best) || (!least && value > best)) then (value, true)
-    else (best, true)
-
-  private def keepFloat(state: (Float, Boolean), value: Float, least: Boolean): (Float, Boolean) =
-    val (best, seen) = state
-    if (!seen || (least && value < best) || (!least && value > best)) then (value, true)
-    else (best, true)
-
-  private def keepDouble(
-      state: (Double, Boolean),
-      value: Double,
-      least: Boolean,
-  ): (Double, Boolean) =
-    val (best, seen) = state
-    if (!seen || (least && value < best) || (!least && value > best)) then (value, true)
-    else (best, true)
 
   def sumDouble(plan: Plan[Double]): Double =
     runPublic { query =>
