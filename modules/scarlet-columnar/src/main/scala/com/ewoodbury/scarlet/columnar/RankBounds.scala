@@ -9,11 +9,11 @@ package com.ewoodbury.scarlet.columnar
  * `(i * rows + partitions - 1) / partitions`. `part == partitions` is `rows`. Sizes differ by at
  * most one.
  *
- * [[RankScatter]] and [[RankScatterLong]] both call [[outputSizes]] and [[place]]. The column type
- * is the only difference: each caller writes its own sink. [[RankSplitRuns]] reaches the same
- * boundaries through [[RankScatter]]. [[RankSplitLongRuns]] reaches them through
- * [[RankScatterLong]]. [[StringRankSplit]] and [[StringRankSplitRuns]] reach them through
- * [[StringRankScatter]].
+ * [[RankScatter]], [[RankScatterLong]], and [[StringRankScatter]] call [[outputSizes]] and
+ * [[place]]. The column type is the only difference: each caller writes its own sink.
+ * [[RankSplitRuns]] reaches the same boundaries through [[RankScatter]]. [[RankSplitLongRuns]]
+ * reaches them through [[RankScatterLong]]. [[StringRankSplit]] and [[StringRankSplitRuns]] reach
+ * them through [[StringRankScatter]].
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[columnar] object RankBounds:
