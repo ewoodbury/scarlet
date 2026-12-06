@@ -71,13 +71,13 @@ class TestSqlScalarQuery extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     rows(
       "select id from t where id = (select n from u where n = 9) order by id",
       tables,
-    ) shouldBe Nil
+    ) shouldBe List.empty[Vector[Cell]]
     rows(
       """select id from t
         |where id between (select n from u where n = 9) and 3
         |order by id""".stripMargin,
       tables,
-    ) shouldBe Nil
+    ) shouldBe List.empty[Vector[Cell]]
   }
 
   "a scalar between bound" should "use the one value on each side" in {

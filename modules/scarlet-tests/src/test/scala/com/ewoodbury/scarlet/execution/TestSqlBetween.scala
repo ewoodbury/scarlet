@@ -218,9 +218,10 @@ class TestSqlBetween extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         WideInput.nullableInts("id", Array(1, 0, 2, 4), Array(true, false, true, true)),
       ),
     )
-    values("select id from tiny where id between null and 3 order by id", table) shouldBe Nil
-    values("select id from tiny where id between 1 and null order by id", table) shouldBe Nil
-    values("select id from tiny where null between id and 5 order by id", table) shouldBe Nil
+    val none = List.empty[Vector[Cell]]
+    values("select id from tiny where id between null and 3 order by id", table) shouldBe none
+    values("select id from tiny where id between 1 and null order by id", table) shouldBe none
+    values("select id from tiny where null between id and 5 order by id", table) shouldBe none
     values(
       "select id from tiny where id not between 2 and null order by id",
       table,
