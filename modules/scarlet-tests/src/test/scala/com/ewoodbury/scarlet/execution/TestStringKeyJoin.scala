@@ -285,8 +285,8 @@ class TestStringKeyJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     val rows = buildBatch.length
     val estimate = StringHashJoinSpill.retainedBytes(
       rows,
-      StringHashJoinSpill.dictionaryEntries(buildBatch),
-      StringHashJoinSpill.dictionaryBytes(buildBatch),
+      StringHashCount.dictionaryEntries(buildBatch),
+      StringHashCount.dictionaryBytes(buildBatch),
     )
     estimate should be > 1L
     StringHashJoinSpill.resetForTest()

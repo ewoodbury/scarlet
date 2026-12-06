@@ -36,7 +36,7 @@ class TestStringHashReduceSpill extends AnyFlatSpec with Matchers with BeforeAnd
 
     val batch = BatchCodec.stringIntPairs(Seq(accent -> 1, accent -> 2, emoji -> 3))
     val once = utf8Length(accent) + utf8Length(emoji)
-    StringHashReduceSpill.dictionaryBytes(batch) shouldBe once
+    StringHashCount.dictionaryBytes(batch) shouldBe once
     utf8Length(accent) shouldBe 2L
     utf8Length(emoji) shouldBe 4L
     utf8Length(decomposed) shouldBe 3L

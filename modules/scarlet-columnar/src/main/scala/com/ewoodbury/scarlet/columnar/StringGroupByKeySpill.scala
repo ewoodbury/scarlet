@@ -1,7 +1,5 @@
 package com.ewoodbury.scarlet.columnar
 
-import java.nio.charset.StandardCharsets
-
 import scala.collection.mutable.{ArrayBuffer, LinkedHashMap}
 
 import com.ewoodbury.scarlet.core.ScarletConf
@@ -41,9 +39,8 @@ private[scarlet] object StringGroupByKeySpill:
     else
       val capped = if (rows > Int.MaxValue.toLong) Int.MaxValue else rows.toInt
       val slots = ColumnHash.tableSize(capped).toLong
-      val keys = utf8At(batch)
-      slots * (4L + 1L + 4L + 4L + 4L) + keys.dictionary.length.toLong * 8L +
-        utf8Payload(keys.dictionary)
+      slots * (4L + 1L + 4L + 4L + 4L) + StringHashCount.dictionaryEntries(batch).toLong * 8L +
+        StringHashCount.dictionaryBytes(batch)
 
   /** True when spill is on and this bucket's estimate is strictly above the budget. */
   private[scarlet] def exceeds(bucket: ColumnBatch, conf: ScarletConf): Boolean =
@@ -144,11 +141,3 @@ private[scarlet] object StringGroupByKeySpill:
       values,
       Validity.allValid(values.length),
     )
-
-  private def utf8Payload(dictionary: Array[String]): Long =
-    dictionary.iterator
-      .map(entry => entry.getBytes(StandardCharsets.UTF_8).length.toLong)
-      .sum
-
-  private def utf8At(batch: ColumnBatch): DictUtf8Column =
-    ColumnKernel.asUtf8(ColumnKernel.columnAt(batch, 0), 0)

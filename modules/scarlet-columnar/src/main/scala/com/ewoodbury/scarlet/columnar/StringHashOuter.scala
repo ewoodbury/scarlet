@@ -44,7 +44,7 @@ object StringHashOuter:
           StringHashJoinSpill.retainedBytes(
             rows,
             side.keys.dictionary.length,
-            StringHashJoinSpill.dictionaryBytes(side.batch),
+            StringHashCount.dictionaryBytes(side.batch),
           )
       }.sum
       if (estimate > buildBudgetBytes) then refuseBuild(total, estimate, buildBudgetBytes)

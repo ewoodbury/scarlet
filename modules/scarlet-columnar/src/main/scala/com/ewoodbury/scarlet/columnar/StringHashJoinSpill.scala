@@ -1,7 +1,5 @@
 package com.ewoodbury.scarlet.columnar
 
-import java.nio.charset.StandardCharsets
-
 import com.ewoodbury.scarlet.core.ScarletConf
 
 /**
@@ -71,20 +69,6 @@ private[scarlet] object StringHashJoinSpill:
       rowBytes + dictionaryRefs + dictionaryBytes + headBytes + chainBytes + mapBytes
 
   /**
-   * UTF-8 payload of every dictionary entry in the key column. A missing key column is rejected. A
-   * null key is an empty slot, not a dictionary entry.
-   */
-  private[scarlet] def dictionaryBytes(bucket: ColumnBatch): Long =
-    val keys = ColumnKernel.asUtf8(ColumnKernel.columnAt(bucket, 0), 0)
-    keys.dictionary.iterator
-      .map(entry => entry.getBytes(StandardCharsets.UTF_8).length.toLong)
-      .sum
-
-  /** Number of dictionary entries in the key column, including entries no row uses. */
-  private[scarlet] def dictionaryEntries(bucket: ColumnBatch): Int =
-    ColumnKernel.asUtf8(ColumnKernel.columnAt(bucket, 0), 0).dictionary.length
-
-  /**
    * True when spill is on and one build table for this bucket is strictly above the spill budget.
    */
   private[scarlet] def exceeds(bucket: ColumnBatch, conf: ScarletConf): Boolean =
@@ -121,4 +105,8 @@ private[scarlet] object StringHashJoinSpill:
   private[scarlet] def resetForTest(): Unit = core.resetForTest()
 
   private def bucketBytes(bucket: ColumnBatch): Long =
-    retainedBytes(bucket.length, dictionaryEntries(bucket), dictionaryBytes(bucket))
+    retainedBytes(
+      bucket.length,
+      StringHashCount.dictionaryEntries(bucket),
+      StringHashCount.dictionaryBytes(bucket),
+    )

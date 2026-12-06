@@ -182,14 +182,14 @@ object StringHashCount:
       rowBytes + dictionaryRefs + dictionaryBytes + slotBytes
 
   /** Number of dictionary entries in the key column, including entries no row uses. */
-  private[columnar] def dictionaryEntries(batch: ColumnBatch): Int =
+  private[scarlet] def dictionaryEntries(batch: ColumnBatch): Int =
     utf8At(batch, 0).dictionary.length
 
   /**
    * UTF-8 payload of every dictionary entry in the key column. A null key is an empty slot, not a
-   * dictionary entry. Measured the same way [[StringHashReduceSpill.dictionaryBytes]] measures it.
+   * dictionary entry. Every string key spill estimate reads this.
    */
-  private[columnar] def dictionaryBytes(batch: ColumnBatch): Long =
+  private[scarlet] def dictionaryBytes(batch: ColumnBatch): Long =
     utf8Payload(utf8At(batch, 0).dictionary)
 
   private def finish(
