@@ -57,6 +57,46 @@ class TestSqlCase extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     )
   }
 
+  "a simple case" should "match the searched form and take else for a null switch" in {
+    val keys = Array(1, 2, 3, 0)
+    val present = Array(true, true, true, false)
+    val table = Map(
+      "t" -> DistCollection.ofColumns(
+        Vector(WideInput.nullableInts("k", keys, present)),
+        2,
+      ),
+    )
+    val simple = rowsOf(
+      """select case k when 1 then 'a' when 2 then 'b' else 'c' end as arm
+        |from t order by k""".stripMargin,
+      table,
+    )
+    val searched = rowsOf(
+      """select case when k = 1 then 'a' when k = 2 then 'b' else 'c' end as arm
+        |from t order by k""".stripMargin,
+      table,
+    )
+    simple.map(_.cells) shouldBe searched.map(_.cells)
+    simple.map(_.cells) shouldBe Vector(
+      Vector(Cell.Utf8("a")),
+      Vector(Cell.Utf8("b")),
+      Vector(Cell.Utf8("c")),
+      Vector(Cell.Utf8("c")),
+    )
+    val skipped = rowsOf(
+      """select case k when null then 'z' when 1 then 'a' else 'c' end as arm
+        |from t order by k""".stripMargin,
+      table,
+    )
+    // A null WHEN value matches nothing, including a null switch, so k = 1 is the only hit.
+    skipped.map(_.cells) shouldBe Vector(
+      Vector(Cell.Utf8("a")),
+      Vector(Cell.Utf8("c")),
+      Vector(Cell.Utf8("c")),
+      Vector(Cell.Utf8("c")),
+    )
+  }
+
   "a conditional sum" should "skip a null condition" in {
     val flags = Vector(Some(1), Some(0), None, Some(1))
     val fold = flags.foldLeft(0L) { (total, flag) =>
@@ -155,7 +195,7 @@ class TestSqlCase extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   "a searched case" should "name the node it refuses" in {
     val table = Map("tiny" -> tiny())
     named("select case when id = 1 then 1 end from tiny", table, "CaseExpression")
-    named("select case id when 1 then 1 else 0 end from tiny", table, "CaseExpression")
+    named("select case id when 1 then 1 end from tiny", table, "CaseExpression")
     named(
       "select case when id = 1 then id else n end from t",
       Map("t" -> mixedArms()),

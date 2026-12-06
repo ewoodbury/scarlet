@@ -2,16 +2,18 @@ package com.ewoodbury.scarlet.sql
 
 import scala.jdk.CollectionConverters.*
 
+import net.sf.jsqlparser.expression.operators.relational.EqualsTo
 import net.sf.jsqlparser.expression.{CaseExpression, Expression, NullValue, StringValue}
 
 import com.ewoodbury.scarlet.core.*
 
 /**
- * A searched case: one or more WHEN arms, each with a THEN, and an ELSE.
+ * A searched or simple case: one or more WHEN arms, each with a THEN, and an ELSE.
  *
- * The arms are one kind. A null condition is not true, so that arm is skipped and a later arm or
- * the ELSE runs. A null arm yields null when that arm is chosen. An int arm beside a decimal arm
- * takes that scale. An int arm is not widened to long.
+ * A simple case compares the switch to each WHEN value. A null switch matches no arm, so ELSE
+ * runs. The arms are one kind. A null condition is not true, so that arm is skipped and a later
+ * arm or the ELSE runs. A null arm yields null when that arm is chosen. An int arm beside a
+ * decimal arm takes that scale. An int arm is not widened to long. A missing ELSE is rejected.
  */
 private[sql] object SqlCase:
 
@@ -19,7 +21,7 @@ private[sql] object SqlCase:
       searched: CaseExpression,
       frame: SqlConvert.Frame,
   ): (SqlConvert.Frame, Int) =
-    if searched.getSwitchExpression != null then SqlConvert.unsupported(searched)
+    val switch = searched.getSwitchExpression
     val clauses = searched.getWhenClauses
     if clauses == null || clauses.isEmpty then SqlConvert.unsupported(searched)
     val otherwise = searched.getElseExpression
@@ -32,17 +34,47 @@ private[sql] object SqlCase:
       (whenExpr, thenExpr)
     }
     val (conditioned, arms) =
-      parsed.foldLeft((frame, Vector.empty[(Int, Option[Int])])) {
-        case ((current, acc), (whenExpr, thenExpr)) =>
-          val (withCond, condition) = SqlPred.condition(whenExpr, current)
-          if SqlConvert.kindAt(withCond, condition) != ColumnKind.Bool then
-            SqlConvert.unsupported(searched)
-          val (withThen, thenArm) = arm(thenExpr, withCond)
-          (withThen, acc :+ ((condition, thenArm)))
-      }
+      if switch == null then searchedArms(searched, parsed, frame)
+      else simpleArms(switch, parsed, frame)
     val (withElse, elseArm) = arm(otherwise, conditioned)
     val (aligned, alignedArms, elseAt) = alignAll(searched, withElse, arms, elseArm)
     nest(searched, aligned, alignedArms, elseAt)
+
+  private def searchedArms(
+      searched: CaseExpression,
+      parsed: Vector[(Expression, Expression)],
+      frame: SqlConvert.Frame,
+  ): (SqlConvert.Frame, Vector[(Int, Option[Int])]) =
+    parsed.foldLeft((frame, Vector.empty[(Int, Option[Int])])) {
+      case ((current, acc), (whenExpr, thenExpr)) =>
+        val (withCond, condition) = SqlPred.condition(whenExpr, current)
+        if SqlConvert.kindAt(withCond, condition) != ColumnKind.Bool then
+          SqlConvert.unsupported(searched)
+        val (withThen, thenArm) = arm(thenExpr, withCond)
+        (withThen, acc :+ ((condition, thenArm)))
+    }
+
+  /** `CASE switch WHEN value` is `CASE WHEN switch = value`. A null WHEN value never matches. */
+  private def simpleArms(
+      switch: Expression,
+      parsed: Vector[(Expression, Expression)],
+      frame: SqlConvert.Frame,
+  ): (SqlConvert.Frame, Vector[(Int, Option[Int])]) =
+    parsed.foldLeft((frame, Vector.empty[(Int, Option[Int])])) {
+      case ((current, acc), (whenExpr, thenExpr)) =>
+        SqlConvert.unwrap(whenExpr) match
+          case _: NullValue =>
+            val (withFalse, flag) = current.bind(ColumnExpr.Lit(ColumnLiteral.Bool(false)))
+            val (withThen, thenArm) = arm(thenExpr, withFalse)
+            (withThen, acc :+ ((flag, thenArm)))
+          case _ =>
+            val equal = new EqualsTo()
+            equal.setLeftExpression(switch)
+            equal.setRightExpression(whenExpr)
+            val (withCond, condition) = SqlPred.condition(equal, current)
+            val (withThen, thenArm) = arm(thenExpr, withCond)
+            (withThen, acc :+ ((condition, thenArm)))
+    }
 
   private def arm(expr: Expression, frame: SqlConvert.Frame): (SqlConvert.Frame, Option[Int]) =
     SqlConvert.unwrap(expr) match
