@@ -379,8 +379,7 @@ as wide plans.
   `map`, `flatMap`, and `mapPartitions` drop both. A repartition or coalesce shuffle is also
   `Unknown`: the writer hashes the element, which is not pair-key hash and not round-robin. A
   bypassed repartition does not move rows, so it keeps the upstream description. Hash and range
-  keys are `Seq(0)`, the logical key, not a schema column. `RoundRobin` and `Singleton` are not
-  emitted yet.
+  keys are `Seq(0)`, the logical key, not a schema column.
 - Narrow work after a shuffle reads the upstream stage's output in memory (`StageOutput`) — no
   extra shuffle or materialization round-trip.
 - The graph is validated (existence, acyclicity, reachability, partitioning sanity,

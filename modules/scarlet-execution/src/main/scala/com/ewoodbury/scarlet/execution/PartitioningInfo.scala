@@ -20,10 +20,8 @@ final case class PartitioningInfo(
 
   def numPartitions: Int = distribution match {
     case Distribution.Unknown(n) => n
-    case Distribution.Singleton => 1
     case Distribution.Hash(n, _) => n
     case Distribution.Range(n, _) => n
-    case Distribution.RoundRobin(n) => n
   }
 
   /** Hash-partitioned at exactly this width. Key ordinals are not compared. */
@@ -80,8 +78,6 @@ final case class PartitioningInfo(
         Some(s"Range distribution has numPartitions=$n <= 0")
       case Distribution.Range(_, keys) if keys.isEmpty =>
         Some("Range distribution has no key ordinals")
-      case Distribution.RoundRobin(n) if n <= 0 =>
-        Some(s"RoundRobin distribution has numPartitions=$n <= 0")
       case _ => None
     }
 
@@ -130,10 +126,8 @@ final case class PartitioningInfo(
  */
 enum Distribution:
   case Unknown(numPartitions: Int)
-  case Singleton
   case Hash(numPartitions: Int, keyOrdinals: Seq[Int])
   case Range(numPartitions: Int, keyOrdinals: Seq[Int])
-  case RoundRobin(numPartitions: Int)
 
 /**
  * Order of rows inside the output. Named `Unsorted` rather than `None` so it is not read as
@@ -201,12 +195,5 @@ object PartitioningInfo:
     PartitioningInfo(
       distribution = Distribution.Range(numPartitions, RowKeyOrdinals),
       ordering = OrderingTag.Sorted(keyOrdinals = RowKeyOrdinals, ascending = Seq.empty[Boolean]),
-      layout = Layout.BoxedRows,
-    )
-
-  def roundRobin(numPartitions: Int): PartitioningInfo =
-    PartitioningInfo(
-      distribution = Distribution.RoundRobin(numPartitions),
-      ordering = OrderingTag.Unsorted,
       layout = Layout.BoxedRows,
     )

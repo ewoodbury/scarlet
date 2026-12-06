@@ -42,7 +42,6 @@ string batch: a dictionary of JVM strings plus int codes.
 - `Unknown(n)` — a source, or a repartition/coalesce shuffle. That writer hashes the element
   (`element.hashCode`), which is neither pair-key hash nor round-robin. A bypassed repartition
   does not move rows, so it keeps the upstream description instead.
-- `RoundRobin` and `Singleton` are part of the model. The row path does not emit them yet.
 
 Shuffle bypass reads distribution, not layout. Keyed ops bypass only on `Hash` at the target
 width. `repartition` bypasses on any non-hash distribution with the same width. This is not

@@ -694,23 +694,6 @@ private[execution] object ReduceArms:
     }
 
   /**
-   * Forces the published filter interpret for one body. The bench times that path in the same run
-   * as the slot arm. Workers do not read the flag: [[stringByKey]] checks it before dispatch.
-   */
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private[execution] def withPublishedFilter[A](body: => A): A =
-    forcePublished.set(java.lang.Boolean.TRUE)
-    try body
-    finally forcePublished.remove()
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def forcePublishedFilter: Boolean =
-    val flag = forcePublished.get()
-    flag != null && flag.booleanValue()
-
-  private val forcePublished = new ThreadLocal[java.lang.Boolean]
-
-  /**
    * String `reduceByKey`. One key or value slot directly above one string-pair project reduces
    * from that project's input and does not publish the pair batch. A null input key is passed to
    * the adapter. A null projected key is dropped and the key predicate is not called. A present
@@ -737,19 +720,17 @@ private[execution] object ReduceArms:
     val workers = ColumnarPlanner.parallelism
     val batchSize = ColumnarPlanner.batchSize
     val reduced =
-      if (forcePublishedFilter) then None
-      else
-        reduceAboveProjectedString(
-          source,
-          child,
-          op,
-          selectedPartition,
-          preserveAbsence,
-          ordinals,
-          width,
-          workers,
-          batchSize,
-        )
+      reduceAboveProjectedString(
+        source,
+        child,
+        op,
+        selectedPartition,
+        preserveAbsence,
+        ordinals,
+        width,
+        workers,
+        batchSize,
+      )
     reduced match
       case Some(batches) => Columns.StringPairs(batches)
       case None =>

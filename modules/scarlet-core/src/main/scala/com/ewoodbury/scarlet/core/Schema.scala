@@ -7,7 +7,6 @@ package com.ewoodbury.scarlet.core
  * repeat a name, so names are not required to be unique. Two schemas agree only when every ordinal
  * has the same name and the same [[ColumnKind]], including decimal precision and scale. Agreement
  * is not a coercion. A caller that declines on disagreement uses [[Schema.same]].
- * [[Schema.requireSame]] is for a caller that has already decided the lists must agree.
  */
 final case class Schema(fields: Vector[ColumnField]):
 
@@ -37,12 +36,3 @@ object Schema:
         ) =>
       leftPrecision == rightPrecision && leftScale == rightScale
     case _ => false
-
-  def requireSame(left: Vector[ColumnField], right: Vector[ColumnField]): Unit =
-    if !same(left, right) then
-      throw new IllegalArgumentException(
-        s"schema mismatch: ${show(left)} versus ${show(right)}",
-      )
-
-  private def show(fields: Vector[ColumnField]): String =
-    fields.map(field => s"${field.name}:${field.kind}").mkString("[", ", ", "]")

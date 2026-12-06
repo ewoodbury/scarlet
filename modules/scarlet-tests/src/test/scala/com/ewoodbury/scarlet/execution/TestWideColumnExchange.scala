@@ -75,9 +75,10 @@ class TestWideColumnExchange
     val encoded = com.ewoodbury.scarlet.columnar.WideBatch.encode(columns)
     val slice = WideColumnExchange.ColumnSlice(columns.fields, encoded)
     val id = JobScope.using(44L) {
-      WideColumnExchange.writeAll(ScarletRuntime.get.shuffle, Seq(Partition(Seq(slice))))
+      ScarletRuntime.get.shuffle.writePartitioned(Map(PartitionId(0) -> Vector(slice)))
     }
-    val slices = WideColumnExchange.readAll(ScarletRuntime.get.shuffle, id)
+    val slices =
+      ScarletRuntime.get.shuffle.readValues[WideColumnExchange.ColumnSlice](id, PartitionId(0))
     slices.size shouldBe 1
     slices.lift(0).map(_.fields) shouldBe Some(columns.fields)
     Check.ref(slices.lift(0).map(_.batch).orNull, encoded) shouldBe true
@@ -172,7 +173,7 @@ class TestWideColumnExchange
         slice.batch.schema should contain(LogicalType.Decimal(18, 4))
         slice.batch.schema should not contain LogicalType.Decimal(4, 2)
       }
-      val rows = WideColumnExchange.numberedRows(Partition(slices), planned).toVector
+      val rows = slices.flatMap(slice => WideColumnExchange.decodeNumbered(slice.batch, planned))
       rows.map(_._2.cells) shouldBe Vector(Vector(Cell.Int32(1), Cell.Decimal(18, 4, 100L)))
       ScarletRuntime.get.shuffle.releaseJob(43L)
       storedCount shouldBe 0
