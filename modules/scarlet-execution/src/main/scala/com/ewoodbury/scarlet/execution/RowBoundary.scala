@@ -304,7 +304,7 @@ private[execution] object RowBoundary:
 
   /** Filter, project, and compute keep the child's nulls. A join or group does not. */
   private def narrowRel(rel: Rel): Boolean = rel match
-    case Rel.Scan(_) => true
+    case Rel.Scan(_, _) => true
     case Rel.Filter(input, _, _) => narrowRel(input)
     case Rel.Project(input, _) => narrowRel(input)
     case Rel.Compute(input, _, _) => narrowRel(input)

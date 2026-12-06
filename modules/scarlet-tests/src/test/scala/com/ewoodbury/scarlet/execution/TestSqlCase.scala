@@ -30,6 +30,33 @@ class TestSqlCase extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     ScarletConf.set(original)
     ()
 
+  "two when arms" should "try the next arm when the first condition is null or false" in {
+    val keys = Array(1, 2, 3, 0)
+    val present = Array(true, true, true, false)
+    val table = Map(
+      "t" -> DistCollection.ofColumns(
+        Vector(WideInput.nullableInts("k", keys, present)),
+        2,
+      ),
+    )
+    val rows = rowsOf(
+      """select case
+        |when k = 1 then 'a'
+        |when k = 2 then 'b'
+        |else 'c'
+        |end as arm
+        |from t
+        |order by k""".stripMargin,
+      table,
+    )
+    rows.map(_.cells) shouldBe Vector(
+      Vector(Cell.Utf8("a")),
+      Vector(Cell.Utf8("b")),
+      Vector(Cell.Utf8("c")),
+      Vector(Cell.Utf8("c")),
+    )
+  }
+
   "a conditional sum" should "skip a null condition" in {
     val flags = Vector(Some(1), Some(0), None, Some(1))
     val fold = flags.foldLeft(0L) { (total, flag) =>
@@ -44,7 +71,7 @@ class TestSqlCase extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   // The full five-key query 39 stays out.
-  "query 39" should "keep a null condition null" in {
+  "query 39" should "take else when the condition is unknown and keep a null arm" in {
     val rows = rowsOf(
       """select id,
         |case when SearchEngineID = 0 and AdvEngineID = 0 then Referer else '' end
@@ -54,7 +81,7 @@ class TestSqlCase extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     rows.map(_.cells) shouldBe clickHits.map { hit =>
       Vector(Cell.Int32(hit.id), clickArm(hit))
     }
-    armOf(rows, 3) shouldBe Cell.Null
+    armOf(rows, 3) shouldBe Cell.Utf8("")
     armOf(rows, 5) shouldBe Cell.Null
     armOf(rows, 2) shouldBe Cell.Utf8("")
   }
@@ -127,11 +154,6 @@ class TestSqlCase extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   "a searched case" should "name the node it refuses" in {
     val table = Map("tiny" -> tiny())
-    named(
-      "select case when id = 1 then 1 when id = 2 then 0 else 0 end from tiny",
-      table,
-      "CaseExpression",
-    )
     named("select case when id = 1 then 1 end from tiny", table, "CaseExpression")
     named("select case id when 1 then 1 else 0 end from tiny", table, "CaseExpression")
     named(
@@ -215,7 +237,6 @@ class TestSqlCase extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   private def clickArm(hit: Hit): Cell = (hit.engine, hit.adv, hit.referer) match
     case (Some(0), 0, Some(text)) => Cell.Utf8(text)
     case (Some(0), 0, None) => Cell.Null
-    case (None, _, _) => Cell.Null
     case _ => Cell.Utf8("")
 
   private def shipCounts(rows: Vector[Line], placed: Vector[Order]): Map[String, (Long, Long)] =

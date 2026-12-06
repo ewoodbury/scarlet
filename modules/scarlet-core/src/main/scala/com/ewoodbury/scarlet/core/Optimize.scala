@@ -293,7 +293,7 @@ object Optimize:
     if alwaysTrue then input else Rel.Filter(input, column, compare)
 
   private def literals(rel: Rel): Option[Vector[Option[ColumnLiteral]]] = rel match
-    case Rel.Scan(schema) => Some(Vector.fill(schema.fields.size)(None))
+    case Rel.Scan(schema, _) => Some(Vector.fill(schema.fields.size)(None))
     case Rel.Filter(input, _, _) => literals(input)
     case Rel.Project(input, spec) =>
       literals(input).map(cols => spec.map((ordinal, _) => cols.lift(ordinal).flatten))
@@ -311,7 +311,7 @@ object Optimize:
       if source >= 0 && source < rightWidth then Some(source) else None
 
   private def width(rel: Rel): Option[Int] = rel match
-    case Rel.Scan(schema) => Some(schema.fields.size)
+    case Rel.Scan(schema, _) => Some(schema.fields.size)
     case Rel.Filter(input, _, _) => width(input)
     case Rel.Project(_, spec) => Some(spec.size)
     case Rel.Compute(input, _, _) => width(input).map(_ + 1)

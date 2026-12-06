@@ -22,7 +22,7 @@ class TestRel extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     ()
 
   private val fields = Vector(ColumnField("n", ColumnKind.Int32))
-  private val scan = Rel.Scan(Schema(fields))
+  private val scan = Rel.Scan(Schema(fields), Some(2L))
 
   "a wide sort" should "read as a sort over a scan" in {
     val planned = source.sortColumn(0, descending = false)

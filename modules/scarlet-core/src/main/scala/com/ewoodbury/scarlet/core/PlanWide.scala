@@ -69,7 +69,7 @@ object PlanWide {
     case Rel.Filter(input, _, _) => isWideRel(input)
     case Rel.Project(input, _) => isWideRel(input)
     case Rel.Compute(input, _, _) => isWideRel(input)
-    case Rel.Scan(_) => false
+    case Rel.Scan(_, _) => false
   }
 
   /** True when the Rel root itself is a join, group, sort, or limit. */
