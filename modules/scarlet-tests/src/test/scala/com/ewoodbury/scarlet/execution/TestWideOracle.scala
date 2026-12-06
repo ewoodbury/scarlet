@@ -54,6 +54,11 @@ class TestWideOracle extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     agree("select k, v from t order by k", tables, ordered = true)
     agree("select distinct k from t", tables, ordered = false)
     agree("select k, v from t order by v desc, k", tables, ordered = true)
+    agree(
+      "select case when k = 1 then 'a' when k = 2 then 'b' else 'c' end as arm from t",
+      tables,
+      ordered = false,
+    )
   }
 
   it should "store each scan's row count and build the smaller join side" in {
@@ -90,10 +95,8 @@ class TestWideOracle extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     case Rel.Project(input, _) => firstScan(input)
     case Rel.Filter(input, _, _) => firstScan(input)
     case Rel.Sort(input, _) => firstScan(input)
-    case other =>
-      other match
-        case Rel.Aggregate(input, _, _) => firstScan(input)
-        case _ => None
+    case Rel.Aggregate(input, _, _) => firstScan(input)
+    case _ => None
 
   private def pairs(): DistCollection[WideRow] =
     DistCollection.ofColumns(
@@ -118,10 +121,13 @@ class TestWideOracle extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       tables: Map[String, DistCollection[WideRow]],
       ordered: Boolean,
   ): Unit =
-    val columnar = run(sql, tables, columnar = true)
-    val rows = run(sql, tables, columnar = false)
-    if ordered then columnar shouldBe rows
-    else columnar.sorted shouldBe rows.sorted
+    val saved = ScarletConf.get
+    try
+      val columnar = run(sql, tables, columnar = true)
+      val rows = run(sql, tables, columnar = false)
+      if ordered then columnar shouldBe rows
+      else columnar.sorted shouldBe rows.sorted
+    finally ScarletConf.set(saved)
 
   private def run(
       sql: String,

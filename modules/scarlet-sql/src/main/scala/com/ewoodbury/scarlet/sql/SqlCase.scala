@@ -9,9 +9,9 @@ import com.ewoodbury.scarlet.core.*
 /**
  * A searched case: one or more WHEN arms, each with a THEN, and an ELSE.
  *
- * The arms are one kind. One WHEN keeps a null condition as null. Later WHENs treat a null
- * condition as false and try the next arm. A null arm yields null when that arm is chosen. An int
- * arm beside a decimal arm takes that scale. An int arm is not widened to long.
+ * The arms are one kind. A null condition is not true, so that arm is skipped and a later arm or
+ * the ELSE runs. A null arm yields null when that arm is chosen. An int arm beside a decimal arm
+ * takes that scale. An int arm is not widened to long.
  */
 private[sql] object SqlCase:
 
@@ -42,11 +42,7 @@ private[sql] object SqlCase:
       }
     val (withElse, elseArm) = arm(otherwise, conditioned)
     val (aligned, alignedArms, elseAt) = alignAll(searched, withElse, arms, elseArm)
-    if alignedArms.sizeIs == 1 then
-      alignedArms.headOption match
-        case Some((condition, thenAt)) => aligned.bind(ColumnExpr.Case(condition, thenAt, elseAt))
-        case None => SqlConvert.unsupported(searched)
-    else nest(aligned, alignedArms, elseAt)
+    nest(searched, aligned, alignedArms, elseAt)
 
   private def arm(expr: Expression, frame: SqlConvert.Frame): (SqlConvert.Frame, Option[Int]) =
     SqlConvert.unwrap(expr) match
@@ -73,6 +69,7 @@ private[sql] object SqlCase:
    * A null condition is false, so the next arm runs. The outermost arm stays the first WHEN.
    */
   private def nest(
+      searched: CaseExpression,
       frame: SqlConvert.Frame,
       arms: Vector[(Int, Option[Int])],
       elseArm: Option[Int],
@@ -85,7 +82,7 @@ private[sql] object SqlCase:
     }
     result match
       case Some(ordinal) => (done, ordinal)
-      case None => SqlConvert.unsupported(new NullValue())
+      case None => SqlConvert.unsupported(searched)
 
   /** Every present arm shares one kind. An int beside one decimal takes that scale. */
   private def alignAll(
