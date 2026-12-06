@@ -187,6 +187,18 @@ class TestSqlCorrelate extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     thrown.getMessage should include("same int, long, or decimal")
   }
 
+  "an uncorrelated scalar over a derived table" should "run once" in {
+    cells(
+      """select id, (select id from (select id from u where id = 3) s) as m
+        |from t order by id""".stripMargin,
+      Map("t" -> outer, "u" -> single),
+    ) shouldBe Vector(
+      Vector(Cell.Int32(1), Cell.Int32(3)),
+      Vector(Cell.Int32(3), Cell.Int32(3)),
+      Vector(Cell.Null, Cell.Int32(3)),
+    )
+  }
+
   "a non-equality correlation" should "stay rejected" in {
     val thrown = the[IllegalArgumentException] thrownBy {
       val _ = Sql.run(

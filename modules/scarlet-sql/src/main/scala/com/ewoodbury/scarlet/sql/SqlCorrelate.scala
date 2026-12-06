@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.sql
 
 import net.sf.jsqlparser.expression.Expression
+import net.sf.jsqlparser.schema.Table
 import net.sf.jsqlparser.statement.select.{ParenthesedSelect, PlainSelect}
 
 import com.ewoodbury.scarlet.api.DistCollection
@@ -24,12 +25,14 @@ private[sql] object SqlCorrelate:
       frame: SqlConvert.Frame,
   ): Option[(SqlConvert.Frame, Int)] =
     val plain = select.getPlainSelect
-    if plain == null || plain.getFromItem == null then None
-    else if joined(plain) then None
+    if plain == null || plain.getFromItem == null || joined(plain) then None
     else
-      val inner = SqlConvert.bind(frame.tables, plain.getFromItem)
-      if !references(plain, frame, inner) then None
-      else Some(attached(plain, frame, inner))
+      plain.getFromItem match
+        case _: Table =>
+          val inner = SqlConvert.bind(frame.tables, plain.getFromItem)
+          if !references(plain, frame, inner) then None
+          else Some(attached(plain, frame, inner))
+        case _ => None
 
   /**
    * A correlated scalar compared with `ordinal`. [[None]] when the subquery is not correlated.
