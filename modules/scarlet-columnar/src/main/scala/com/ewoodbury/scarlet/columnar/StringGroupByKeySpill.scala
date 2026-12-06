@@ -2,8 +2,6 @@ package com.ewoodbury.scarlet.columnar
 
 import scala.collection.mutable.{ArrayBuffer, LinkedHashMap}
 
-import com.ewoodbury.scarlet.core.ScarletConf
-
 /**
  * Spills one post-exchange string `groupByKey` bucket that does not fit in its budget.
  *
@@ -13,16 +11,9 @@ import com.ewoodbury.scarlet.core.ScarletConf
  * not throw [[ClosedKernelRefusal]]. Shared spill, null-key, and refusal policy:
  * `docs/SPILL-AND-NULLS.md`.
  */
-
-@SuppressWarnings(
-  Array(
-    "org.wartremover.warts.Var",
-    "org.wartremover.warts.MutableDataStructures",
-  ),
-)
-private[scarlet] object StringGroupByKeySpill:
-
-  private val core = new GroupByKeySpillCore
+@SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
+private[scarlet] object StringGroupByKeySpill
+    extends GroupByKeySpillCore[String, Int, GroupedStringBatch]:
 
   /**
    * Estimated bytes of the string group table for this batch.
@@ -42,101 +33,44 @@ private[scarlet] object StringGroupByKeySpill:
       slots * (4L + 1L + 4L + 4L + 4L) + StringHashCount.dictionaryEntries(batch).toLong * 8L +
         StringHashCount.dictionaryBytes(batch)
 
-  /** True when spill is on and this bucket's estimate is strictly above the budget. */
-  private[scarlet] def exceeds(bucket: ColumnBatch, conf: ScarletConf): Boolean =
-    conf.spillEnabled && inputRowBytes(bucket) > conf.spillBudgetBytes
+  protected def estimate(batch: ColumnBatch): Long = inputRowBytes(batch)
+  protected def prepare(morsel: ColumnBatch): ColumnBatch =
+    ColumnBatches.compactDictionaries(morsel)
+  protected def group(batch: ColumnBatch): GroupedStringBatch = GroupByKey.groupStrings(batch)
+  protected def emptyGroups: GroupedStringBatch = GroupedStringBatch.empty
+  protected def valueColumn(bucket: ColumnBatch): Column = ColumnHash.int32At(bucket, 1)
+  protected def groupCount(grouped: GroupedStringBatch): Int = grouped.groups
+  protected def offsetsOf(grouped: GroupedStringBatch): Array[Int] = grouped.offsets
+  protected def keyAt(grouped: GroupedStringBatch, group: Int): String =
+    grouped.keys.dictionary(grouped.keys.codes(group))
+  protected def valueAt(grouped: GroupedStringBatch, row: Int): Int = grouped.values(row)
 
   /**
-   * Groups one exchanged bucket. Over budget, spills it and returns the merged groups. The caller
-   * groups buckets one at a time, so this store is closed before the next bucket starts.
+   * Match is string equality, so two dictionaries can merge. `""` matches `""`. `"é"` does not
+   * match `"e\u0301"`. Each merged group is its own dictionary entry.
    */
-  private[scarlet] def finish(bucket: ColumnBatch, conf: ScarletConf): GroupedStringBatch =
-    if (exceeds(bucket, conf)) then
-      GroupByKey.refuseSpilledValue(ColumnHash.int32At(bucket, 1))
-      core.spill(
-        bucket,
-        conf,
-        GroupedStringBatch.empty,
-        ColumnBatches.compactDictionaries,
-        inputRowBytes,
-        GroupByKey.groupStrings,
-        append,
-      )
-    else GroupByKey.groupStrings(bucket)
-
-  /** Spill files published since the last [[resetForTest]]. */
-  private[scarlet] def filesWrittenForTest: Long = core.filesWrittenForTest
-
-  /** Directory of the store most recently opened, or empty when none has been. */
-  private[scarlet] def lastDirectoryForTest: String = core.lastDirectoryForTest
-
-  /** Clears the file counter and the recorded directory. */
-  private[scarlet] def resetForTest(): Unit = core.resetForTest()
-
-  /**
-   * Known keys append values. A new key is added at the end. Match is string equality, so two
-   * dictionaries can merge. `""` matches `""`. `"é"` does not match `"e\u0301"`.
-   */
-  private def append(base: GroupedStringBatch, more: GroupedStringBatch): GroupedStringBatch =
-    if (base.groups == 0) then more
-    else if (more.groups == 0) then base
-    else
-      val order = LinkedHashMap.empty[String, ArrayBuffer[Int]]
-      var group = 0
-      while (group < base.groups) {
-        order.put(
-          base.keys.dictionary(base.keys.codes(group)),
-          copyValues(base.values, base.offsets(group), base.offsets(group + 1)),
-        )
-        group += 1
-      }
-      group = 0
-      while (group < more.groups) {
-        val key = more.keys.dictionary(more.keys.codes(group))
-        val values = order.getOrElseUpdate(key, ArrayBuffer.empty[Int])
-        val from = more.offsets(group)
-        val until = more.offsets(group + 1)
-        var row = from
-        while (row < until) {
-          values += more.values(row)
-          row += 1
-        }
-        group += 1
-      }
-      publishGroups(order)
-
-  private def copyValues(values: Array[Int], from: Int, until: Int): ArrayBuffer[Int] =
-    val copied = ArrayBuffer.empty[Int]
-    var row = from
-    while (row < until) {
-      copied += values(row)
-      row += 1
-    }
-    copied
-
-  private def publishGroups(order: LinkedHashMap[String, ArrayBuffer[Int]]): GroupedStringBatch =
+  protected def publish(
+      order: LinkedHashMap[String, ArrayBuffer[Int]],
+      offsets: Array[Int],
+  ): GroupedStringBatch =
     val groups = order.size
     val dictionary = new Array[String](groups)
     val codes = new Array[Int](groups)
-    val offsets = new Array[Int](groups + 1)
-    val total = order.valuesIterator.map(_.length).sum
-    val values = new Array[Int](total)
-    var group = 0
-    var cursor = 0
-    order.foreach { (key, grouped) =>
-      dictionary(group) = key
-      codes(group) = group
-      offsets(group) = cursor
-      val groupedValues = grouped.iterator
-      while (groupedValues.hasNext) {
-        values(cursor) = groupedValues.next()
-        cursor += 1
-      }
-      group += 1
-    }
-    offsets(groups) = cursor
+    val values = new Array[Int](offsets(groups))
+    fill(order, offsets)(
+      { (group, key) =>
+        dictionary(group) = key
+        codes(group) = group
+      },
+      (row, value) => values(row) = value,
+    )
     GroupedStringBatch(
-      DictUtf8Column.of(dictionary, codes, Validity.allValid(groups), groups),
+      DictUtf8Column.of(
+        dictionary,
+        codes,
+        Validity.allValid(groups),
+        groups,
+      ),
       offsets,
       values,
       Validity.allValid(values.length),

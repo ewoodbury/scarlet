@@ -2,8 +2,6 @@ package com.ewoodbury.scarlet.columnar
 
 import scala.collection.mutable.{ArrayBuffer, LinkedHashMap}
 
-import com.ewoodbury.scarlet.core.ScarletConf
-
 /**
  * Spills one post-exchange long `groupByKey` bucket that does not fit in its budget.
  *
@@ -11,16 +9,9 @@ import com.ewoodbury.scarlet.core.ScarletConf
  * does not throw [[ClosedKernelRefusal]]. Shared spill, null-key, and refusal policy:
  * `docs/SPILL-AND-NULLS.md`.
  */
-
-@SuppressWarnings(
-  Array(
-    "org.wartremover.warts.Var",
-    "org.wartremover.warts.MutableDataStructures",
-  ),
-)
-private[scarlet] object LongGroupByKeySpill:
-
-  private val core = new GroupByKeySpillCore
+@SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
+private[scarlet] object LongGroupByKeySpill
+    extends GroupByKeySpillCore[Long, Long, GroupedLongBatch]:
 
   /**
    * Estimated bytes of the long group table for `rows` input rows.
@@ -36,93 +27,25 @@ private[scarlet] object LongGroupByKeySpill:
       val slots = ColumnHash.tableSize(capped).toLong
       slots * (8L + 1L + 4L + 4L + 4L)
 
-  /** True when spill is on and this bucket's table estimate is strictly above the budget. */
-  private[scarlet] def exceeds(bucket: ColumnBatch, conf: ScarletConf): Boolean =
-    conf.spillEnabled && inputRowBytes(bucket.length.toLong) > conf.spillBudgetBytes
+  protected def estimate(batch: ColumnBatch): Long = inputRowBytes(batch.length.toLong)
+  protected def prepare(morsel: ColumnBatch): ColumnBatch = morsel
+  protected def group(batch: ColumnBatch): GroupedLongBatch = GroupByKey.groupLongs(batch)
+  protected def emptyGroups: GroupedLongBatch = GroupedLongBatch.empty
+  protected def valueColumn(bucket: ColumnBatch): Column = ColumnHash.int64At(bucket, 1)
+  protected def groupCount(grouped: GroupedLongBatch): Int = grouped.groups
+  protected def offsetsOf(grouped: GroupedLongBatch): Array[Int] = grouped.offsets
+  protected def keyAt(grouped: GroupedLongBatch, group: Int): Long = grouped.keys.values(group)
+  protected def valueAt(grouped: GroupedLongBatch, row: Int): Long = grouped.values(row)
 
-  /**
-   * Groups one exchanged bucket. Over budget, spills it and returns the merged groups. The caller
-   * groups buckets one at a time, so this store is closed before the next bucket starts.
-   */
-  private[scarlet] def finish(bucket: ColumnBatch, conf: ScarletConf): GroupedLongBatch =
-    if (exceeds(bucket, conf)) then
-      GroupByKey.refuseSpilledValue(ColumnHash.int64At(bucket, 1))
-      core.spill(
-        bucket,
-        conf,
-        GroupedLongBatch.empty,
-        morsel => morsel,
-        batch => inputRowBytes(batch.length.toLong),
-        GroupByKey.groupLongs,
-        append,
-      )
-    else GroupByKey.groupLongs(bucket)
-
-  /** Spill files published since the last [[resetForTest]]. */
-  private[scarlet] def filesWrittenForTest: Long = core.filesWrittenForTest
-
-  /** Directory of the store most recently opened, or empty when none has been. */
-  private[scarlet] def lastDirectoryForTest: String = core.lastDirectoryForTest
-
-  /** Clears the file counter and the recorded directory. */
-  private[scarlet] def resetForTest(): Unit = core.resetForTest()
-
-  /** Known keys append values. A new key is added at the end. Equality is `Long` equality. */
-  private def append(base: GroupedLongBatch, more: GroupedLongBatch): GroupedLongBatch =
-    if (base.groups == 0) then more
-    else if (more.groups == 0) then base
-    else
-      val order = LinkedHashMap.empty[Long, ArrayBuffer[Long]]
-      var group = 0
-      while (group < base.groups) {
-        order.put(
-          base.keys.values(group),
-          copyValues(base.values, base.offsets(group), base.offsets(group + 1)),
-        )
-        group += 1
-      }
-      group = 0
-      while (group < more.groups) {
-        val values = order.getOrElseUpdate(more.keys.values(group), ArrayBuffer.empty[Long])
-        val from = more.offsets(group)
-        val until = more.offsets(group + 1)
-        var row = from
-        while (row < until) {
-          values += more.values(row)
-          row += 1
-        }
-        group += 1
-      }
-      publishGroups(order)
-
-  private def copyValues(values: Array[Long], from: Int, until: Int): ArrayBuffer[Long] =
-    val copied = ArrayBuffer.empty[Long]
-    var row = from
-    while (row < until) {
-      copied += values(row)
-      row += 1
-    }
-    copied
-
-  private def publishGroups(order: LinkedHashMap[Long, ArrayBuffer[Long]]): GroupedLongBatch =
+  /** Equality is `Long` equality. */
+  protected def publish(
+      order: LinkedHashMap[Long, ArrayBuffer[Long]],
+      offsets: Array[Int],
+  ): GroupedLongBatch =
     val groups = order.size
     val keys = new Array[Long](groups)
-    val offsets = new Array[Int](groups + 1)
-    val total = order.valuesIterator.map(_.length).sum
-    val values = new Array[Long](total)
-    var group = 0
-    var cursor = 0
-    order.foreach { (key, grouped) =>
-      keys(group) = key
-      offsets(group) = cursor
-      val groupedValues = grouped.iterator
-      while (groupedValues.hasNext) {
-        values(cursor) = groupedValues.next()
-        cursor += 1
-      }
-      group += 1
-    }
-    offsets(groups) = cursor
+    val values = new Array[Long](offsets(groups))
+    fill(order, offsets)((group, key) => keys(group) = key, (row, value) => values(row) = value)
     GroupedLongBatch(
       Int64Column.of(keys, Validity.allValid(groups), groups),
       offsets,
