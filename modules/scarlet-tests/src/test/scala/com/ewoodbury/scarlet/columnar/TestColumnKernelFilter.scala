@@ -7,25 +7,6 @@ import org.scalatest.matchers.should.Matchers
 
 class TestColumnKernelFilter extends AnyFlatSpec with Matchers with ColumnKernelFixture:
 
-  private def nullableInts(values: Array[Int], present: Array[Boolean]): ColumnBatch =
-    val column =
-      Int32Column.of(values, Validity.pack(values.length, row => present(row)), values.length)
-    single(column)
-
-  private def sameIntBatch(left: ColumnBatch, right: ColumnBatch): Unit =
-    left.length shouldBe right.length
-    left.schema shouldBe right.schema
-    left.columns.length shouldBe right.columns.length
-    left.columns.indices.foreach { ordinal =>
-      (at(left, ordinal), at(right, ordinal)) match
-        case (leftColumn: Int32Column, rightColumn: Int32Column) =>
-          leftColumn.length shouldBe rightColumn.length
-          leftColumn.values.toSeq shouldBe rightColumn.values.toSeq
-          leftColumn.validity.capacity shouldBe rightColumn.validity.capacity
-          leftColumn.validity.words.toSeq shouldBe rightColumn.validity.words.toSeq
-        case _ => fail(s"column $ordinal is not a pair of Int32 columns")
-    }
-
   "filter" should "match a Seq predicate on ints, longs, floats, and bools" in {
     val ints = Seq(1, -2, 0, 4)
     val longs = Seq(1L, -2L, 0L)
@@ -41,7 +22,8 @@ class TestColumnKernelFilter extends AnyFlatSpec with Matchers with ColumnKernel
     BatchCodec.decodeFloat64s(
       ColumnKernel.filterFloat64(BatchCodec.float64s(floats), 0, _ < 0.0),
     ) shouldBe Seq(-0.25)
-    BatchCodec.decodeBools(ColumnKernel.filterBool(BatchCodec.bools(bools), 0, value => value))
+    BatchCodec
+      .decodeBools(ColumnKernel.filterBool(BatchCodec.bools(bools), 0, value => value))
       .shouldBe(Seq(true, true))
 
     val dirty = BoolColumn.of(Array[Byte](2, 0), Validity.allValid(2), 2)
@@ -178,7 +160,9 @@ class TestColumnKernelFilter extends AnyFlatSpec with Matchers with ColumnKernel
       value => value % 2 == 0,
     )
 
-    val expected = rows.collect { case (Some(value), right) if value % 2 == 0 => (Some(value), right) }
+    val expected = rows.collect {
+      case (Some(value), right) if value % 2 == 0 => (Some(value), right)
+    }
     BatchCodec.decodeNullableIntPairs(filtered) shouldBe expected
     filtered.length shouldBe expected.length
   }

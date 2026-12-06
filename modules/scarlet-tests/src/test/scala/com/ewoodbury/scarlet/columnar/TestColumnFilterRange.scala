@@ -13,7 +13,7 @@ import org.scalatest.matchers.should.Matchers
  * The output column is sized to the range. Other columns are compacted by absolute row index. A
  * full-range scan matches the whole-batch call.
  */
-class TestColumnFilterRange extends AnyFlatSpec with Matchers:
+class TestColumnFilterRange extends AnyFlatSpec with Matchers with ColumnKernelFixture:
 
   private val poison = 999.0
   private val negativeZero = -0.0
@@ -162,7 +162,8 @@ class TestColumnFilterRange extends AnyFlatSpec with Matchers:
       4,
     )
     val wholePairs = ColumnKernel.filterFloat64(pairs, 0, value => keepFloat(value))
-    val rangedPairs = ColumnKernel.filterFloat64(pairs, 0, 0, pairs.length, value => keepFloat(value))
+    val rangedPairs =
+      ColumnKernel.filterFloat64(pairs, 0, 0, pairs.length, value => keepFloat(value))
 
     sameFloatBatch(wholePairs, rangedPairs)
     at(wholePairs, 1) match
@@ -335,7 +336,8 @@ class TestColumnFilterRange extends AnyFlatSpec with Matchers:
       DictUtf8Column.of(dictionary, rawCodes, Validity.allValid(rawCodes.length), length = 3),
     )
     val wholeShort = ColumnKernel.filterUtf8(shortened, 0, value => keepText(value))
-    val rangedShort = ColumnKernel.filterUtf8(shortened, 0, 0, shortened.length, value => keepText(value))
+    val rangedShort =
+      ColumnKernel.filterUtf8(shortened, 0, 0, shortened.length, value => keepText(value))
 
     BatchCodec.decodeNullableStrings(wholeShort) shouldBe Seq(Some("in"), Some(""), Some("in"))
     sameUtf8Batch(wholeShort, rangedShort)
@@ -466,10 +468,10 @@ class TestColumnFilterRange extends AnyFlatSpec with Matchers:
     calls.get() shouldBe 2
     filtered.length shouldBe 1
     BatchCodec.decodeBools(filtered) shouldBe Seq(true)
-    bool(filtered).values.length shouldBe length
-    bool(filtered).validity.capacity shouldBe length
-    bool(filtered).values(0) shouldBe 1.toByte
-    bool(filtered).values should not be theSameInstanceAs(stored)
+    boolColumn(filtered).values.length shouldBe length
+    boolColumn(filtered).validity.capacity shouldBe length
+    boolColumn(filtered).values(0) shouldBe 1.toByte
+    boolColumn(filtered).values should not be theSameInstanceAs(stored)
     stored shouldBe Array[Byte](2, 1, 2, 1, 2, 0, 2, 1, 0)
 
     val nullOnly = ColumnKernel.filterBool(
@@ -480,7 +482,7 @@ class TestColumnFilterRange extends AnyFlatSpec with Matchers:
       value => throw new IllegalStateException(s"predicate saw $value"),
     )
     nullOnly.length shouldBe 0
-    bool(nullOnly).values.length shouldBe 1
+    boolColumn(nullOnly).values.length shouldBe 1
   }
 
   it should "scan a tail shorter than the batch" in {
@@ -489,9 +491,9 @@ class TestColumnFilterRange extends AnyFlatSpec with Matchers:
 
     BatchCodec.decodeBools(filtered) shouldBe Seq(true)
     filtered.length shouldBe 1
-    bool(filtered).values.length shouldBe 2
-    bool(filtered).validity.capacity shouldBe 2
-    bool(filtered).values should not be theSameInstanceAs(bool(batch).values)
+    boolColumn(filtered).values.length shouldBe 2
+    boolColumn(filtered).validity.capacity shouldBe 2
+    boolColumn(filtered).values should not be theSameInstanceAs(boolColumn(batch).values)
   }
 
   it should "compact other columns by absolute index" in {
@@ -546,8 +548,8 @@ class TestColumnFilterRange extends AnyFlatSpec with Matchers:
 
     BatchCodec.decodeNullableBools(whole) shouldBe Seq(Some(true), Some(true))
     sameBoolBatch(whole, ranged)
-    bool(ranged).values should not be theSameInstanceAs(bool(batch).values)
-    bool(whole).values.length shouldBe batch.length
+    boolColumn(ranged).values should not be theSameInstanceAs(boolColumn(batch).values)
+    boolColumn(whole).values.length shouldBe batch.length
 
     val raw = Array[Byte](2, 0, 1, 9)
     val shortened = single(BoolColumn.of(raw, Validity.allValid(raw.length), length = 3))
@@ -556,8 +558,8 @@ class TestColumnFilterRange extends AnyFlatSpec with Matchers:
 
     BatchCodec.decodeBools(wholeShort) shouldBe Seq(true, true)
     sameBoolBatch(wholeShort, rangedShort)
-    bool(wholeShort).values(0) shouldBe 1.toByte
-    bool(wholeShort).values.length shouldBe shortened.length
+    boolColumn(wholeShort).values(0) shouldBe 1.toByte
+    boolColumn(wholeShort).values.length shouldBe shortened.length
     raw shouldBe Array[Byte](2, 0, 1, 9)
 
     val pairs = new ColumnBatch(
@@ -597,7 +599,7 @@ class TestColumnFilterRange extends AnyFlatSpec with Matchers:
     filtered.length shouldBe 0
     BatchCodec.decodeBools(filtered) shouldBe Seq.empty[Boolean]
     filtered.schema shouldBe batch.schema
-    bool(filtered).values should not be theSameInstanceAs(bool(batch).values)
+    boolColumn(filtered).values should not be theSameInstanceAs(boolColumn(batch).values)
   }
 
   "a float project range" should "map a window past row 0 and leave nulls uncalled" in {
@@ -726,14 +728,16 @@ class TestColumnFilterRange extends AnyFlatSpec with Matchers:
     val wholeShort = ColumnKernel.projectFloat64(
       shortened,
       0,
-      value => if (value == poison) then throw new IllegalStateException("read past length") else value,
+      value =>
+        if (value == poison) then throw new IllegalStateException("read past length") else value,
     )
     val rangedShort = ColumnKernel.projectFloat64(
       shortened,
       0,
       0,
       shortened.length,
-      value => if (value == poison) then throw new IllegalStateException("read past length") else value,
+      value =>
+        if (value == poison) then throw new IllegalStateException("read past length") else value,
     )
 
     sameFloatBatch(wholeShort, rangedShort)
@@ -809,7 +813,8 @@ class TestColumnFilterRange extends AnyFlatSpec with Matchers:
       value => {
         calls.incrementAndGet()
         value match
-          case "out" | "zz" => throw new IllegalStateException("mapper saw a row outside the range")
+          case "out" | "zz" =>
+            throw new IllegalStateException("mapper saw a row outside the range")
           case other if BatchCodec.isAbsent(other) => BatchCodec.stringElement(None)
           case text => text.toUpperCase(java.util.Locale.ENGLISH)
       },
@@ -873,7 +878,13 @@ class TestColumnFilterRange extends AnyFlatSpec with Matchers:
     val whole = ColumnKernel.projectUtf8(batch, 0, mapper)
     val ranged = ColumnKernel.projectUtf8(batch, 0, 0, batch.length, mapper)
 
-    BatchCodec.decodeNullableStrings(whole) shouldBe Seq(Some("IN"), None, Some(""), Some("NO"), Some("IN"))
+    BatchCodec.decodeNullableStrings(whole) shouldBe Seq(
+      Some("IN"),
+      None,
+      Some(""),
+      Some("NO"),
+      Some("IN"),
+    )
     ranged.length shouldBe whole.length
     utf8(ranged).dictionary.toSeq shouldBe utf8(whole).dictionary.toSeq
     utf8(ranged).dictionary shouldNot be theSameInstanceAs utf8(batch).dictionary
@@ -958,22 +969,6 @@ class TestColumnFilterRange extends AnyFlatSpec with Matchers:
     case "in" | "" => true
     case other => BatchCodec.isAbsent(other)
 
-  private def bits(value: Double): Long =
-    java.lang.Double.doubleToRawLongBits(value)
-
-  private def single(column: Column): ColumnBatch =
-    new ColumnBatch(Vector(column.logicalType), Vector(column), column.length)
-
-  private def nullableFloats(values: Array[Double], present: Array[Boolean]): ColumnBatch =
-    val column =
-      Float64Column.of(values, Validity.pack(values.length, row => present(row)), values.length)
-    single(column)
-
-  private def nullableBools(values: Array[Byte], present: Array[Boolean]): ColumnBatch =
-    val column =
-      BoolColumn.of(values, Validity.pack(values.length, row => present(row)), values.length)
-    single(column)
-
   private def strings(
       dictionary: Array[String],
       codes: Array[Int],
@@ -986,64 +981,3 @@ class TestColumnFilterRange extends AnyFlatSpec with Matchers:
       codes.length,
     )
     single(column)
-
-  private def float64(batch: ColumnBatch): Float64Column =
-    at(batch, 0) match
-      case column: Float64Column => column
-      case other => fail(s"expected Float64, got $other")
-
-  private def utf8(batch: ColumnBatch): DictUtf8Column =
-    at(batch, 0) match
-      case column: DictUtf8Column => column
-      case other => fail(s"expected Utf8Dict, got $other")
-
-  private def bool(batch: ColumnBatch): BoolColumn =
-    at(batch, 0) match
-      case column: BoolColumn => column
-      case other => fail(s"expected Bool, got $other")
-
-  private def at(batch: ColumnBatch, ordinal: Int): Column =
-    batch.columns.lift(ordinal).getOrElse(fail(s"missing column $ordinal"))
-
-  private def sameFloatBatch(left: ColumnBatch, right: ColumnBatch): Unit =
-    left.length shouldBe right.length
-    left.schema shouldBe right.schema
-    left.columns.indices.foreach { ordinal =>
-      (at(left, ordinal), at(right, ordinal)) match
-        case (leftColumn: Float64Column, rightColumn: Float64Column) =>
-          leftColumn.length shouldBe rightColumn.length
-          leftColumn.values.indices.foreach { row =>
-            bits(leftColumn.values(row)) shouldBe bits(rightColumn.values(row))
-          }
-          leftColumn.validity.capacity shouldBe rightColumn.validity.capacity
-          leftColumn.validity.words.toSeq shouldBe rightColumn.validity.words.toSeq
-        case (leftColumn: Int32Column, rightColumn: Int32Column) =>
-          leftColumn.values.toSeq shouldBe rightColumn.values.toSeq
-          leftColumn.validity.words.toSeq shouldBe rightColumn.validity.words.toSeq
-        case _ => fail(s"column $ordinal does not match")
-    }
-
-  private def sameUtf8Batch(left: ColumnBatch, right: ColumnBatch): Unit =
-    left.length shouldBe right.length
-    left.schema shouldBe right.schema
-    utf8(left).length shouldBe utf8(right).length
-    utf8(left).dictionary should be theSameInstanceAs utf8(right).dictionary
-    utf8(left).codes.toSeq shouldBe utf8(right).codes.toSeq
-    utf8(left).validity.capacity shouldBe utf8(right).validity.capacity
-    utf8(left).validity.words.toSeq shouldBe utf8(right).validity.words.toSeq
-
-  private def sameBoolBatch(left: ColumnBatch, right: ColumnBatch): Unit =
-    left.length shouldBe right.length
-    left.schema shouldBe right.schema
-    left.columns.indices.foreach { ordinal =>
-      (at(left, ordinal), at(right, ordinal)) match
-        case (leftColumn: BoolColumn, rightColumn: BoolColumn) =>
-          leftColumn.length shouldBe rightColumn.length
-          leftColumn.values.toSeq shouldBe rightColumn.values.toSeq
-          leftColumn.validity.capacity shouldBe rightColumn.validity.capacity
-          leftColumn.validity.words.toSeq shouldBe rightColumn.validity.words.toSeq
-        case (leftColumn: Int32Column, rightColumn: Int32Column) =>
-          leftColumn.values.toSeq shouldBe rightColumn.values.toSeq
-          leftColumn.validity.words.toSeq shouldBe rightColumn.validity.words.toSeq
-        case _ => fail(s"column $ordinal does not match")
-    }

@@ -7,11 +7,6 @@ class TestColumnKernelPipeline extends AnyFlatSpec with Matchers with ColumnKern
 
   private def fullMorsel(batch: ColumnBatch): Morsel = Morsel(batch, 0, batch.length)
 
-  private def float64(batch: ColumnBatch): Float64Column =
-    at(batch, 0) match
-      case column: Float64Column => column
-      case other => fail(s"expected Float64, got $other")
-
   "filter then project" should "match the same functions on a Seq" in {
     val values = Seq(Some(-1), None, Some(3), Some(0), Some(4))
     val batch = ColumnKernel.projectInt32(
@@ -203,8 +198,7 @@ class TestColumnKernelPipeline extends AnyFlatSpec with Matchers with ColumnKern
       fullMorsel(input),
       value => Option(value).nonEmpty,
       value =>
-        if (Option(value).isEmpty) then
-          throw new IllegalStateException("mapper saw an empty cell")
+        if (Option(value).isEmpty) then throw new IllegalStateException("mapper saw an empty cell")
         else value.toUpperCase(java.util.Locale.ENGLISH),
     )
 
@@ -268,7 +262,11 @@ class TestColumnKernelPipeline extends AnyFlatSpec with Matchers with ColumnKern
     an[IllegalArgumentException] should be thrownBy ColumnKernel.filterInt32(ints, -1, _ > 0)
     an[IllegalArgumentException] should be thrownBy ColumnKernel.filterInt64(ints, 0, _ > 0L)
     an[IllegalArgumentException] should be thrownBy ColumnKernel.projectFloat64(pairs, 0, _ * 2.0)
-    an[IllegalArgumentException] should be thrownBy ColumnKernel.projectBool(ints, 0, value => value)
+    an[IllegalArgumentException] should be thrownBy ColumnKernel.projectBool(
+      ints,
+      0,
+      value => value,
+    )
     an[IllegalArgumentException] should be thrownBy Int32Pipeline.PP(
       fullMorsel(pairs),
       _ + 1,
