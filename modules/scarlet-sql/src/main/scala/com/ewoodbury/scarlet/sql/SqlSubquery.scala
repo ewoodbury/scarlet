@@ -176,12 +176,23 @@ private[sql] object SqlSubquery:
       isNot: Boolean,
   ): SqlConvert.Frame =
     val (links, local) = splitWhere(plain.getWhere, frame, inner)
-    val accepted = links match
-      case Vector() => true
-      case Vector((outerKey, innerKey)) => outerKey == outerColumn && innerKey == selected
-      case _ => false
-    if !accepted then throw new IllegalArgumentException(oneKey)
-    finish(frame, applyLocal(inner, local), selected, outerColumn, isNot, None)
+    val filtered = applyLocal(inner, local)
+    links match
+      case Vector() =>
+        finish(frame, filtered, selected, outerColumn, isNot, None)
+      case Vector((outerKey, innerKey)) if outerKey == outerColumn && innerKey == selected =>
+        finish(frame, filtered, selected, outerColumn, isNot, None)
+      case Vector((outerKey, innerKey)) =>
+        SqlCorrelate.membership(
+          frame,
+          filtered,
+          outerColumn,
+          selected,
+          outerKey,
+          innerKey,
+          isNot,
+        )
+      case _ => throw new IllegalArgumentException(oneKey)
 
   private def groupedMembership(
       plain: PlainSelect,

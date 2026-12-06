@@ -171,7 +171,11 @@ private object SqlPred:
     SqlExpr.typedLiteral(expr, kind) match
       case Some(literal) => Some(frame.filter(ordinal, ColumnCompare(op, literal)))
       case None =>
-        SqlScalar.found(expr, frame, kind).map(found => SqlScalar.apply(frame, ordinal, op, found))
+        SqlCorrelate.compare(expr, frame, ordinal, op).orElse {
+          SqlScalar
+            .found(expr, frame, kind)
+            .map(found => SqlScalar.apply(frame, ordinal, op, found))
+        }
 
   /** A correlated sum, min, max, or average. Every other shape stays a literal. */
   private def minOn(
