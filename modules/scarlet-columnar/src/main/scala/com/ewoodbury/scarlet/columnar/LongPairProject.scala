@@ -27,7 +27,23 @@ import java.util.concurrent.atomic.AtomicInteger
     "org.wartremover.warts.Var",
   ),
 )
-object LongPairProject:
+object LongPairProject extends PairProjectCore[Long]:
+
+  type Col = Int64Column
+  type Map = LongPairMap
+
+  private[scarlet] def columnAt(batch: ColumnBatch, ordinal: Int): Int64Column =
+    ColumnKernel.asInt64(ColumnKernel.columnAt(batch, ordinal), ordinal)
+  private def pairColumns(batch: ColumnBatch, start: Int, length: Int): (Col, Col) =
+    checkedPair(batch, start, length)
+  private[scarlet] inline def valuesOf(column: Int64Column): Array[Long] = column.values
+  private[scarlet] inline def call(mapper: LongPairMap, key: Long, value: Long): Any =
+    mapper(key, value)
+  private[scarlet] inline def callNullValue(mapper: LongPairMap, key: Long): Any =
+    mapper.applyNullValue(key)
+  private[scarlet] inline def callNullKey(mapper: LongPairMap, value: Long): Any =
+    mapper.applyNullKey(value)
+  private[scarlet] inline def callNulls(mapper: LongPairMap): Any = mapper.applyNulls()
 
   private val published = new AtomicInteger
 
@@ -77,11 +93,8 @@ object LongPairProject:
     val (keys, values) = pairColumns(batch, start, length)
     if (length == 0) then
       publish(batch.schema, new Array[Long](0), new Array[Long](0), null, null, 0)
-    else if (
-        Validity.rangePresent(keys.validity, start, length) &&
-        Validity.rangePresent(values.validity, start, length)
-      )
-    then projectDense(batch.schema, keys, values, start, length, mapper)
+    else if (bothPresent(keys, values, start, length)) then
+      projectDense(batch.schema, keys, values, start, length, mapper)
     else projectSparse(batch.schema, keys, values, start, length, mapper)
 
   /** Both columns are present in the range. The loop does not read validity. */
@@ -167,56 +180,10 @@ object LongPairProject:
       add: Long => Unit,
   ): Unit =
     val (keys, values) = pairColumns(batch, start, length)
-    if (length == 0) then ()
-    else if (
-        Validity.rangePresent(keys.validity, start, length) &&
-        Validity.rangePresent(values.validity, start, length)
+    if (length > 0) then
+      eachRow(keys, values, start, length, mapper, bothPresent(keys, values, start, length))(
+        offer(_, add),
       )
-    then visitDense(keys, values, start, length, mapper, add)
-    else visitSparse(keys, values, start, length, mapper, add)
-
-  private def visitDense(
-      keys: Int64Column,
-      values: Int64Column,
-      start: Int,
-      length: Int,
-      mapper: LongPairMap,
-      add: Long => Unit,
-  ): Unit =
-    val keyArr = keys.values
-    val valueArr = values.values
-    val end = start + length
-    var row = start
-    while (row < end) {
-      offer(mapper(keyArr(row), valueArr(row)), add)
-      row += 1
-    }
-
-  private def visitSparse(
-      keys: Int64Column,
-      values: Int64Column,
-      start: Int,
-      length: Int,
-      mapper: LongPairMap,
-      add: Long => Unit,
-  ): Unit =
-    val keyArr = keys.values
-    val valueArr = values.values
-    val keyIn = keys.validity.words
-    val valueIn = values.validity.words
-    val end = start + length
-    var row = start
-    while (row < end) {
-      val keyOn = Validity.isSet(keyIn, row)
-      val valueOn = Validity.isSet(valueIn, row)
-      val projected =
-        if (keyOn && valueOn) then mapper(keyArr(row), valueArr(row))
-        else if (keyOn) then mapper.applyNullValue(keyArr(row))
-        else if (valueOn) then mapper.applyNullKey(valueArr(row))
-        else mapper.applyNulls()
-      offer(projected, add)
-      row += 1
-    }
 
   /**
    * Runs `mapper` on `[start, start + length)` and passes each projected pair to `sink`.
@@ -235,56 +202,10 @@ object LongPairProject:
       sink: LongPairSink,
   ): Unit =
     val (keys, values) = pairColumns(batch, start, length)
-    if (length == 0) then ()
-    else if (
-        Validity.rangePresent(keys.validity, start, length) &&
-        Validity.rangePresent(values.validity, start, length)
+    if (length > 0) then
+      eachRow(keys, values, start, length, mapper, bothPresent(keys, values, start, length))(
+        offerPair(_, sink),
       )
-    then visitPairsDense(keys, values, start, length, mapper, sink)
-    else visitPairsSparse(keys, values, start, length, mapper, sink)
-
-  private def visitPairsDense(
-      keys: Int64Column,
-      values: Int64Column,
-      start: Int,
-      length: Int,
-      mapper: LongPairMap,
-      sink: LongPairSink,
-  ): Unit =
-    val keyArr = keys.values
-    val valueArr = values.values
-    val end = start + length
-    var row = start
-    while (row < end) {
-      offerPair(mapper(keyArr(row), valueArr(row)), sink)
-      row += 1
-    }
-
-  private def visitPairsSparse(
-      keys: Int64Column,
-      values: Int64Column,
-      start: Int,
-      length: Int,
-      mapper: LongPairMap,
-      sink: LongPairSink,
-  ): Unit =
-    val keyArr = keys.values
-    val valueArr = values.values
-    val keyIn = keys.validity.words
-    val valueIn = values.validity.words
-    val end = start + length
-    var row = start
-    while (row < end) {
-      val keyOn = Validity.isSet(keyIn, row)
-      val valueOn = Validity.isSet(valueIn, row)
-      val projected =
-        if (keyOn && valueOn) then mapper(keyArr(row), valueArr(row))
-        else if (keyOn) then mapper.applyNullValue(keyArr(row))
-        else if (valueOn) then mapper.applyNullKey(valueArr(row))
-        else mapper.applyNulls()
-      offerPair(projected, sink)
-      row += 1
-    }
 
   /**
    * [[visitPairs]] for one long slot above the project.
@@ -307,60 +228,10 @@ object LongPairProject:
   ): Unit =
     require(column == 0 || column == 1, s"pair slot must be a key or a value, got $column")
     val (keys, values) = pairColumns(batch, start, length)
-    if (length == 0) then ()
-    else if (
-        Validity.rangePresent(keys.validity, start, length) &&
-        Validity.rangePresent(values.validity, start, length)
+    if (length > 0) then
+      eachRow(keys, values, start, length, mapper, bothPresent(keys, values, start, length))(
+        offerFiltered(_, column, keep, sink),
       )
-    then visitFilteredDense(keys, values, start, length, mapper, column, keep, sink)
-    else visitFilteredSparse(keys, values, start, length, mapper, column, keep, sink)
-
-  private def visitFilteredDense(
-      keys: Int64Column,
-      values: Int64Column,
-      start: Int,
-      length: Int,
-      mapper: LongPairMap,
-      column: Int,
-      keep: Long => Boolean,
-      sink: LongPairSink,
-  ): Unit =
-    val keyArr = keys.values
-    val valueArr = values.values
-    val end = start + length
-    var row = start
-    while (row < end) {
-      offerFiltered(mapper(keyArr(row), valueArr(row)), column, keep, sink)
-      row += 1
-    }
-
-  private def visitFilteredSparse(
-      keys: Int64Column,
-      values: Int64Column,
-      start: Int,
-      length: Int,
-      mapper: LongPairMap,
-      column: Int,
-      keep: Long => Boolean,
-      sink: LongPairSink,
-  ): Unit =
-    val keyArr = keys.values
-    val valueArr = values.values
-    val keyIn = keys.validity.words
-    val valueIn = values.validity.words
-    val end = start + length
-    var row = start
-    while (row < end) {
-      val keyOn = Validity.isSet(keyIn, row)
-      val valueOn = Validity.isSet(valueIn, row)
-      val projected =
-        if (keyOn && valueOn) then mapper(keyArr(row), valueArr(row))
-        else if (keyOn) then mapper.applyNullValue(keyArr(row))
-        else if (valueOn) then mapper.applyNullKey(valueArr(row))
-        else mapper.applyNulls()
-      offerFiltered(projected, column, keep, sink)
-      row += 1
-    }
 
   /**
    * [[visitFiltered]] over absolute ids `ids[from until until)`.
@@ -390,69 +261,18 @@ object LongPairProject:
     require(from >= 0, s"selection start must be >= 0, got $from")
     require(until >= from, s"selection end $until is before start $from")
     require(until <= ids.length, s"selection end $until exceeds ids ${ids.length}")
-    val keys = int64At(batch, 0)
-    val values = int64At(batch, 1)
+    val keys = columnAt(batch, 0)
+    val values = columnAt(batch, 1)
     require(keys.length == values.length, "key and value columns differ in length")
-    if (until == from) then ()
-    else if (dense) then
-      visitFilteredIdsDense(keys, values, ids, from, until, mapper, column, keep, sink)
-    else visitFilteredIdsSparse(keys, values, ids, from, until, mapper, column, keep, sink)
+    if (until > from) then
+      eachId(keys, values, ids, from, until, mapper, dense)(offerFiltered(_, column, keep, sink))
 
   /** Both live columns are present. One bitmap scan for a whole source batch. */
   private[scarlet] def sourcesPresent(batch: ColumnBatch): Boolean =
-    val keys = int64At(batch, 0)
-    val values = int64At(batch, 1)
+    val keys = columnAt(batch, 0)
+    val values = columnAt(batch, 1)
     Validity.rangePresent(keys.validity, 0, keys.length) &&
     Validity.rangePresent(values.validity, 0, values.length)
-
-  private def visitFilteredIdsDense(
-      keys: Int64Column,
-      values: Int64Column,
-      ids: Array[Int],
-      from: Int,
-      until: Int,
-      mapper: LongPairMap,
-      column: Int,
-      keep: Long => Boolean,
-      sink: LongPairSink,
-  ): Unit =
-    val keyArr = keys.values
-    val valueArr = values.values
-    var slot = from
-    while (slot < until) {
-      val row = ids(slot)
-      offerFiltered(mapper(keyArr(row), valueArr(row)), column, keep, sink)
-      slot += 1
-    }
-
-  private def visitFilteredIdsSparse(
-      keys: Int64Column,
-      values: Int64Column,
-      ids: Array[Int],
-      from: Int,
-      until: Int,
-      mapper: LongPairMap,
-      column: Int,
-      keep: Long => Boolean,
-      sink: LongPairSink,
-  ): Unit =
-    val keyArr = keys.values
-    val valueArr = values.values
-    val keyIn = keys.validity.words
-    val valueIn = values.validity.words
-    var slot = from
-    while (slot < until) {
-      val row = ids(slot)
-      val keyOn = Validity.isSet(keyIn, row)
-      val valueOn = Validity.isSet(valueIn, row)
-      val projected =
-        if (keyOn && valueOn) then mapper(keyArr(row), valueArr(row))
-        else if (keyOn) then mapper.applyNullValue(keyArr(row))
-        else if (valueOn) then mapper.applyNullKey(valueArr(row))
-        else mapper.applyNulls()
-      offerFiltered(projected, column, keep, sink)
-      slot += 1
-    }
 
   /**
    * Keeps a present key. A null key is dropped. A null value is a null group. A cell that is not a
@@ -595,9 +415,6 @@ object LongPairProject:
       System.arraycopy(filled, 0, words, 0, words.length)
     words
 
-  private def int64At(batch: ColumnBatch, ordinal: Int): Int64Column =
-    ColumnKernel.asInt64(ColumnKernel.columnAt(batch, ordinal), ordinal)
-
   private def erased(key: java.lang.Long, value: java.lang.Long): (Long, Long) =
     Tuple2(key, value).asInstanceOf[(Long, Long)]
 
@@ -611,18 +428,3 @@ object LongPairProject:
   private val KeyBit = 1
   private val ValueBit = 2
   private val BothPresent = KeyBit | ValueBit
-
-  private def pairColumns(
-      batch: ColumnBatch,
-      start: Int,
-      length: Int,
-  ): (Int64Column, Int64Column) =
-    require(
-      batch.columns.length == 2,
-      s"pair project expected 2 columns, got ${batch.columns.length}",
-    )
-    val keys = int64At(batch, 0)
-    val values = int64At(batch, 1)
-    require(keys.length == values.length, "key and value columns differ in length")
-    Ranges.check(start, length, keys.length)
-    (keys, values)
