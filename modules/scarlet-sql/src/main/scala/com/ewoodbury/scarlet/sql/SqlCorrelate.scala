@@ -52,9 +52,9 @@ private[sql] object SqlCorrelate:
       case _ => None
 
   /**
-   * `IN` whose where equality is not the selected key. The join is that equality. The selected key
-   * is compared afterwards. A null selected key makes `NOT IN` unknown only for outer rows that
-   * join that inner key.
+   * Correlated `IN` and `NOT IN`. When the equality is not the selected key, that key is compared
+   * after the join. A null selected value poisons only outer rows that join it. A null on the
+   * equality key itself never joins, so it does not poison other rows.
    */
   def membership(
       frame: SqlConvert.Frame,

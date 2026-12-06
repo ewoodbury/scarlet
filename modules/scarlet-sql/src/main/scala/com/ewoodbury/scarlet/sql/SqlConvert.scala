@@ -22,58 +22,58 @@ import com.ewoodbury.scarlet.core.*
  * joins the distinct inner key. Not exists keeps the unmatched left row. A scalar subquery becomes
  * the value it returns. A min or max over a join reads that global group. A correlated sum, min,
  * max, or average joins that group and compares. IN of one subquery key joins the distinct key.
- * NOT IN matches nothing when that key contains a null. Any other correlated scalar names that
- * pattern. Comparisons combine with AND, OR, and NOT. Arithmetic, count, sum, min, max, avg, and
- * an exact count of distinct values. A string compares with JVM order. `LIKE` uses `%` and `_`,
- * and it combines with AND, OR, and NOT. `ILIKE` lowers both sides with [[TextRule]] and reuses
- * that compare. ESCAPE and a binary `LIKE` name the node. A searched case may test `LIKE` or
- * `ILIKE`. `length` is the UTF-16 length. `substring` and `substr` accept the FROM / FOR form, a
- * comma form, and a missing length that returns the rest of the string. Start is a 1-based literal
- * at least 1. A start below 1, a negative length, or `substring(s FOR n)` without FROM names the
- * node. `upper`, `lower`, and `trim` use [[TextRule]]; `ltrim` and `rtrim` are the one-sided
- * forms. `concat` skips a null argument; `||` is null if either side is null. `concat_ws` joins
- * present strings with a separator; a null separator is null, and when every value is null the
- * result is empty. `translate` maps one Unicode code point at a time; a repeated from character
- * keeps the first mapping, a shorter to list deletes, and an empty from leaves the string. `ascii`
- * is the first Unicode code point, or 0 if the string is empty. `chr` of an int32 code point is
- * that character; a bigint is refused, and a value outside 0..10FFFF or a UTF-16 surrogate names
- * the code point. `split_part` takes a 1-based int or long index; 0 or an out-of-range index is
- * empty, a negative index counts from the end, and an empty delimiter splits by Unicode code
- * point. `left` and `right` take a UTF-16 count from that end; a negative count drops that many
- * units from the other end. A group has any number of keys. An integer in GROUP BY is the 1-based
- * select ordinal. A column that is not in the frame and matches one select alias groups by that
- * expression. A real column keeps that name. Two select items with that alias are refused.
- * Aggregates with no GROUP BY are one global group. A key is an int, a long, a string, arithmetic
- * on an int or a long, a constant the select lists, one date literal, one searched case, or the
- * host regexp_replace. A case or that replace may be text. A measure may be one arithmetic
- * expression, `length`, or the host replace. `count` of a column counts non-null values.
- * Ungrouped, that count is one long. Grouped, it is a column, and `count(*)` still counts every
- * row. `avg` of a decimal is that sum divided by the present count at the existing decimal
- * quotient scale, and any other `avg` divides the float sum by the float count. That result is one
- * row, not a long. An ungrouped decimal sum, min, or max is one decimal cell, null when no value
- * was present. An ungrouped decimal distinct is one long count. A fractional literal times or
- * divides a sum stays decimal. `sum / sum` stays float. `extract(minute from` an int64 epoch`)`,
- * `extract(year from` an int32 day or an int64 epoch`)`, int64 epoch`)`, and
- * `date_trunc('minute',` an int64 epoch`)` are computes. A date literal folds to a day count, and
- * a long compare uses midnight seconds. A month or year interval steps the first of a month. A day
- * interval subtracts. A searched or simple case has one or more WHEN arms and an ELSE. The arms
- * are one kind. IN is a filter of literals, one subquery key, or a pair of keys. Inside OR, each
- * IN literal is its own equality. HAVING filters the group output. Order is one or two output
- * columns, before the project, then a limit and an offset. A selected date_trunc orders by that
- * column. SELECT DISTINCT keeps the first copy of each projected row, then orders those columns,
- * then a limit. DISTINCT ON names the node. UNION ALL of compatible row selects concatenates the
- * arms and uses the first arm's names. UNION distinct of those arms keeps the first copy of each
- * tuple. INTERSECT keeps first-seen left tuples that appear on the right. EXCEPT keeps first-seen
- * left tuples that do not. INTERSECT ALL and EXCEPT ALL keep or subtract copies by multiplicity. A
- * non-recursive WITH binds each named select and later items may use earlier ones. One recursive
- * name is UNION ALL: the seed runs once and each step reads only the previous step. `row_number`,
- * `rank`, and `dense_rank` over PARTITION BY / ORDER BY append one Int64 column. `rank` and
- * `dense_rank` need an ORDER BY. `sum`, `count`, and `avg` over PARTITION BY / ORDER BY append a
- * running aggregate: the whole partition when there is no ORDER BY, otherwise RANGE unbounded
- * preceding to the current row, with peers included. A named window expands `OVER w` from
- * `WINDOW w AS (...)`. A RANGE frame of a literal offset or another window function names the
- * node. Anything else names its node. Joins live in SqlFrom, filters in SqlPred, groups in
- * SqlGroup, a group alias in SqlGroupAlias, and the tail in SqlFinish.
+ * Uncorrelated NOT IN matches nothing when that key contains a null. A correlated null poisons
+ * only the outer rows that join it. An equality-correlated scalar joins that key. Comparisons
+ * combine with AND, OR, and NOT. Arithmetic, count, sum, min, max, avg, and an exact count of
+ * distinct values. A string compares with JVM order. `LIKE` uses `%` and `_`, and it combines with
+ * AND, OR, and NOT. `ILIKE` lowers both sides with [[TextRule]] and reuses that compare. ESCAPE
+ * and a binary `LIKE` name the node. A searched case may test `LIKE` or `ILIKE`. `length` is the
+ * UTF-16 length. `substring` and `substr` accept the FROM / FOR form, a comma form, and a missing
+ * length that returns the rest of the string. Start is a 1-based literal at least 1. A start below
+ * 1, a negative length, or `substring(s FOR n)` without FROM names the node. `upper`, `lower`, and
+ * `trim` use [[TextRule]]; `ltrim` and `rtrim` are the one-sided forms. `concat` skips a null
+ * argument; `||` is null if either side is null. `concat_ws` joins present strings with a
+ * separator; a null separator is null, and when every value is null the result is empty.
+ * `translate` maps one Unicode code point at a time; a repeated from character keeps the first
+ * mapping, a shorter to list deletes, and an empty from leaves the string. `ascii` is the first
+ * Unicode code point, or 0 if the string is empty. `chr` of an int32 code point is that character;
+ * a bigint is refused, and a value outside 0..10FFFF or a UTF-16 surrogate names the code point.
+ * `split_part` takes a 1-based int or long index; 0 or an out-of-range index is empty, a negative
+ * index counts from the end, and an empty delimiter splits by Unicode code point. `left` and
+ * `right` take a UTF-16 count from that end; a negative count drops that many units from the other
+ * end. A group has any number of keys. An integer in GROUP BY is the 1-based select ordinal. A
+ * column that is not in the frame and matches one select alias groups by that expression. A real
+ * column keeps that name. Two select items with that alias are refused. Aggregates with no GROUP
+ * BY are one global group. A key is an int, a long, a string, arithmetic on an int or a long, a
+ * constant the select lists, one date literal, one searched case, or the host regexp_replace. A
+ * case or that replace may be text. A measure may be one arithmetic expression, `length`, or the
+ * host replace. `count` of a column counts non-null values. Ungrouped, that count is one long.
+ * Grouped, it is a column, and `count(*)` still counts every row. `avg` of a decimal is that sum
+ * divided by the present count at the existing decimal quotient scale, and any other `avg` divides
+ * the float sum by the float count. That result is one row, not a long. An ungrouped decimal sum,
+ * min, or max is one decimal cell, null when no value was present. An ungrouped decimal distinct
+ * is one long count. A fractional literal times or divides a sum stays decimal. `sum / sum` stays
+ * float. `extract(minute from` an int64 epoch`)`, `extract(year from` an int32 day or an int64
+ * epoch`)`, int64 epoch`)`, and `date_trunc('minute',` an int64 epoch`)` are computes. A date
+ * literal folds to a day count, and a long compare uses midnight seconds. A month or year interval
+ * steps the first of a month. A day interval subtracts. A searched or simple case has one or more
+ * WHEN arms and an ELSE. The arms are one kind. IN is a filter of literals, one subquery key, or a
+ * pair of keys. Inside OR, each IN literal is its own equality. HAVING filters the group output.
+ * Order is one or two output columns, before the project, then a limit and an offset. A selected
+ * date_trunc orders by that column. SELECT DISTINCT keeps the first copy of each projected row,
+ * then orders those columns, then a limit. DISTINCT ON names the node. UNION ALL of compatible row
+ * selects concatenates the arms and uses the first arm's names. UNION distinct of those arms keeps
+ * the first copy of each tuple. INTERSECT keeps first-seen left tuples that appear on the right.
+ * EXCEPT keeps first-seen left tuples that do not. INTERSECT ALL and EXCEPT ALL keep or subtract
+ * copies by multiplicity. A non-recursive WITH binds each named select and later items may use
+ * earlier ones. One recursive name is UNION ALL: the seed runs once and each step reads only the
+ * previous step. `row_number`, `rank`, and `dense_rank` over PARTITION BY / ORDER BY append one
+ * Int64 column. `rank` and `dense_rank` need an ORDER BY. `sum`, `count`, and `avg` over PARTITION
+ * BY / ORDER BY append a running aggregate: the whole partition when there is no ORDER BY,
+ * otherwise RANGE unbounded preceding to the current row, with peers included. A named window
+ * expands `OVER w` from `WINDOW w AS (...)`. A RANGE frame of a literal offset or another window
+ * function names the node. Anything else names its node. Joins live in SqlFrom, filters in
+ * SqlPred, groups in SqlGroup, a group alias in SqlGroupAlias, and the tail in SqlFinish.
  */
 private object SqlConvert:
 

@@ -160,7 +160,7 @@ private object SqlPred:
           }
         }
 
-  /** A typed literal, or the one cell of an uncorrelated scalar. */
+  /** A typed literal, an uncorrelated scalar, or an equality-correlated scalar. */
   private def literalFrame(
       op: CompareOp,
       expr: Expression,
