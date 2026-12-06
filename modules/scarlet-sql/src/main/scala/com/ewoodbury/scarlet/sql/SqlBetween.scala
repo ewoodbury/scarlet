@@ -9,6 +9,7 @@ import net.sf.jsqlparser.expression.operators.arithmetic.{
 }
 import net.sf.jsqlparser.expression.operators.relational.Between
 import net.sf.jsqlparser.schema.Column
+import net.sf.jsqlparser.statement.select.ParenthesedSelect
 
 import com.ewoodbury.scarlet.core.*
 
@@ -19,7 +20,8 @@ import com.ewoodbury.scarlet.core.*
  * literals of one kind the compare already accepts, the column stays on the left and each bound is
  * a literal filter. An int bound beside a decimal column takes that scale. Arithmetic that is not
  * a pair of number literals is placed and compared, so `0.06 - 0.01` and `lo + 1` are bounds.
- * Otherwise all three sides are placed and compared. A subquery bound or two different kinds names
+ * Otherwise all three sides are placed and compared. An uncorrelated scalar bound runs once and is
+ * that literal, and zero rows are a null bound. A correlated subquery or two different kinds names
  * this node. A null on any side matches neither side.
  */
 private[sql] object SqlBetween:
@@ -217,8 +219,15 @@ private[sql] object SqlBetween:
             Ends.Computed(ordinal, lowExpr, highExpr)
           case _ if columnBound(lowExpr) || columnBound(highExpr) =>
             Ends.Placed(left, lowExpr, highExpr)
+          case _ if scalarBound(lowExpr) || scalarBound(highExpr) =>
+            Ends.Placed(left, lowExpr, highExpr)
           case _ => SqlConvert.unsupported(between)
       case None => Ends.Placed(left, lowExpr, highExpr)
+
+  private def scalarBound(expr: Expression): Boolean =
+    SqlConvert.unwrap(expr) match
+      case _: ParenthesedSelect => true
+      case _ => false
 
   /** A bound that mentions a column, including arithmetic of that column. */
   private def columnBound(expr: Expression): Boolean =

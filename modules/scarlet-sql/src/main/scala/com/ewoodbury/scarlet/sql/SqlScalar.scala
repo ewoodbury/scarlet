@@ -13,9 +13,9 @@ import com.ewoodbury.scarlet.core.*
  * The one cell of an uncorrelated scalar subquery.
  *
  * A long value is stored in the outer column's kind, as a direct aggregate already was. A decimal
- * or float cell keeps its own kind. A null cell matches nothing. A join that does not name an
- * outer column is not correlated. A comma join has no ON clause. A column of the outer query is
- * still correlated.
+ * or float cell keeps its own kind. Zero rows, and a null cell, match nothing. Two or more rows
+ * fail the query. The inner select runs once. A join that does not name an outer column is not
+ * correlated. A comma join has no ON clause. A column of the outer query is still correlated.
  */
 private[sql] object SqlScalar:
 
@@ -26,6 +26,12 @@ private[sql] object SqlScalar:
   def found(expr: Expression, outer: SqlConvert.Frame, kind: ColumnKind): Option[Found] =
     SqlConvert.unwrap(expr) match
       case select: ParenthesedSelect => Some(read(select, outer, kind))
+      case _ => None
+
+  /** The scalar as one column on `frame`. Zero rows are null of the inner kind. */
+  def column(expr: Expression, frame: SqlConvert.Frame): Option[(SqlConvert.Frame, Int)] =
+    SqlConvert.unwrap(expr) match
+      case select: ParenthesedSelect => Some(placed(select, frame))
       case _ => None
 
   /** A column filter when the kinds match. Otherwise a compare, which can widen. */
@@ -60,9 +66,70 @@ private[sql] object SqlScalar:
 
   private def oneRow(rows: DistCollection[WideRow], kind: ColumnKind): Found =
     rows.collect().toList match
+      case Nil => Found.Unknown
       case List(row) => oneCell(row, kind)
-      case _ =>
-        throw new IllegalArgumentException("a scalar subquery must be one aggregate")
+      case _ => tooMany()
+
+  private def placed(
+      select: ParenthesedSelect,
+      frame: SqlConvert.Frame,
+  ): (SqlConvert.Frame, Int) =
+    val plain = select.getPlainSelect
+    if plain == null then SqlConvert.unsupported(select)
+    else if correlated(plain, frame) then
+      throw new IllegalArgumentException("a correlated subquery is not supported")
+    else
+      SqlConvert.convert(plain, frame.tables) match
+        case SqlResult.Value(result, _) =>
+          frame.bind(ColumnExpr.Lit(SqlExpr.literalFor(result, ColumnKind.Int64)))
+        case SqlResult.Rows(rows) => placeRows(rows, frame)
+
+  private def placeRows(
+      rows: DistCollection[WideRow],
+      frame: SqlConvert.Frame,
+  ): (SqlConvert.Frame, Int) =
+    val kind = onlyKind(rows)
+    rows.collect().toList match
+      case Nil => nullColumn(frame, kind)
+      case List(row) =>
+        row.cells match
+          case Vector(Cell.Null) => nullColumn(frame, kind)
+          case _ => frame.bind(ColumnExpr.Lit(native(row)))
+      case _ => tooMany()
+
+  private def onlyKind(rows: DistCollection[WideRow]): ColumnKind =
+    WideFields.known(rows.plan) match
+      case Some(Vector(field)) => field.kind
+      case _ => throw new IllegalArgumentException("a scalar subquery must be one column")
+
+  private def nullColumn(frame: SqlConvert.Frame, kind: ColumnKind): (SqlConvert.Frame, Int) =
+    val (withFalse, no) = frame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(false)))
+    val (withSample, sample) = withFalse.bind(ColumnExpr.Lit(sampleOf(kind)))
+    withSample.bind(ColumnExpr.Case(no, Some(sample), None))
+
+  private def sampleOf(kind: ColumnKind): ColumnLiteral = kind match
+    case ColumnKind.Int32 => ColumnLiteral.Int32(0)
+    case ColumnKind.Int64 => ColumnLiteral.Int64(0L)
+    case ColumnKind.Float32 => ColumnLiteral.Float64(0.0)
+    case ColumnKind.Float64 => ColumnLiteral.Float64(0.0)
+    case ColumnKind.Bool => ColumnLiteral.Bool(false)
+    case ColumnKind.Utf8 => ColumnLiteral.Utf8("")
+    case ColumnKind.Decimal(precision, scale) =>
+      ColumnLiteral.Decimal(precision, scale, 0L)
+
+  private def native(row: WideRow): ColumnLiteral = row.cells match
+    case Vector(Cell.Int32(value)) => ColumnLiteral.Int32(value)
+    case Vector(Cell.Int64(value)) => ColumnLiteral.Int64(value)
+    case Vector(Cell.Decimal(precision, scale, value)) =>
+      ColumnLiteral.Decimal(precision, scale, value)
+    case Vector(Cell.Float64(value)) => ColumnLiteral.Float64(value)
+    case Vector(Cell.Float32(value)) => ColumnLiteral.Float64(value.toDouble)
+    case Vector(Cell.Bool(value)) => ColumnLiteral.Bool(value)
+    case Vector(Cell.Utf8(value)) => ColumnLiteral.Utf8(value)
+    case _ => throw new IllegalArgumentException("a scalar subquery must be one column")
+
+  private def tooMany(): Nothing =
+    throw new IllegalArgumentException("a scalar subquery returned more than one row")
 
   private def oneCell(row: WideRow, kind: ColumnKind): Found = row.cells match
     case Vector(Cell.Null) => Found.Unknown
@@ -70,10 +137,11 @@ private[sql] object SqlScalar:
       Found.Kept(ColumnLiteral.Decimal(precision, scale, value))
     case Vector(Cell.Float64(value)) => Found.Kept(ColumnLiteral.Float64(value))
     case Vector(Cell.Float32(value)) => Found.Kept(ColumnLiteral.Float64(value.toDouble))
+    case Vector(Cell.Bool(value)) => Found.Kept(ColumnLiteral.Bool(value))
+    case Vector(Cell.Utf8(value)) => Found.Kept(ColumnLiteral.Utf8(value))
     case Vector(Cell.Int32(value)) => Found.Kept(SqlExpr.literalFor(value.toLong, kind))
     case Vector(Cell.Int64(value)) => Found.Kept(SqlExpr.literalFor(value, kind))
-    case _ =>
-      throw new IllegalArgumentException("a scalar subquery must be one aggregate")
+    case _ => throw new IllegalArgumentException("a scalar subquery must be one column")
 
   private def nothing(frame: SqlConvert.Frame): SqlConvert.Frame =
     val (bound, ordinal) = frame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(false)))
