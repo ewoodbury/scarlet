@@ -630,6 +630,8 @@ private object SqlConvert:
 
   private[sql] def relation(from: FromItem): Relation = from match
     case table: Table =>
+      if table.getPivot != null then unsupported(table.getPivot)
+      if table.getUnPivot != null then unsupported(table.getUnPivot)
       val stored = table.getName
       if stored == null || stored.isEmpty then unsupported(table)
       val alias = table.getAlias

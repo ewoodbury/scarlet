@@ -197,10 +197,54 @@ class TestSqlDerivedSet extends AnyFlatSpec with BeforeAndAfterEach with SqlQuer
     )
   }
 
-  "a lateral derived table" should "name the node" in {
+  "a lateral derived table" should "keep each matching id" in {
+    val sql =
+      "select d.id from dups d, lateral (select id from others where others.id = d.id) t " +
+        "order by d.id"
+    val _ = same(sql, List.fill(4)(Vector(Cell.Int32(1))) ++ List.fill(6)(Vector(Cell.Int32(2))))
+  }
+
+  "an uncorrelated lateral" should "match the same derived table" in {
+    val lateral =
+      "select d.id from dups d, lateral (select id from others) t where d.id = t.id order by d.id"
+    val plain =
+      "select d.id from dups d, (select id from others) t where d.id = t.id order by d.id"
+    val _ = same(lateral, ids(1, 1, 1, 1, 2, 2, 2, 2, 2, 2))
+    val (without, _) = rows(plain, tables, optimize = true)
+    val (withLateral, _) = rows(lateral, tables, optimize = true)
+    withLateral shouldBe without
+  }
+
+  "a lateral value" should "keep the joined column" in {
+    val sql =
+      "select t.v from left_pairs d, lateral (select v from right_pairs where right_pairs.id = d.id) t " +
+        "order by t.v"
+    val (columnar, _) = rows(sql, pairs, optimize = true)
+    val (rowPath, _) = rows(sql, pairs, optimize = true, columnar = false)
+    columnar shouldBe List(Vector(Cell.Int32(3)))
+    columnar shouldBe rowPath
+  }
+
+  "a non-equality lateral" should "stay rejected" in {
     refused(
-      "select d.id from dups d, lateral (select id from others where others.id = d.id) t",
-      "Join",
+      "select d.id from dups d, lateral (select id from others where others.id > d.id) t",
+      "correlated",
+      tables,
+    )
+  }
+
+  "a lateral values list" should "name the node" in {
+    refused(
+      "select * from lateral (values (1)) t",
+      "LateralSubSelect",
+      tables,
+    )
+  }
+
+  "a pivot" should "name the node" in {
+    refused(
+      "select * from dups pivot (count(id) for id in (1, 2)) p",
+      "Pivot",
       tables,
     )
   }
