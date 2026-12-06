@@ -314,8 +314,6 @@ class TestJoins extends AnyFlatSpec with Matchers {
       val plan = join(toDistCollection(leftRows), toDistCollection(rightRows)).plan
       withClue(name) {
         strategyHint(plan).shouldBeEmpty
-        PlanWide.isWide(plan) shouldBe true
-        PlanWide.isDirectlyWide(plan) shouldBe true
         outerKinds(plan) shouldBe Set(kind)
         val saved = ScarletConf.get
         try {

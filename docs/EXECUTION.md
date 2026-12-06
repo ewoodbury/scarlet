@@ -35,9 +35,6 @@ DefaultExecutionService
               LocalTaskScheduler
 ```
 
-`PlanWide` is only shuffle classification (`isWide` / `isDirectlyWide`). It is not a
-separate logical IR.
-
 SQL is a frontend. `Sql.run` parses a statement in `scarlet-sql` (JSqlParser) and
 `SqlConvert` builds wide `DistCollection` methods. The module depends only on
 `scarlet-api`. A statement outside the closed set throws, and the message names the node.
@@ -64,11 +61,11 @@ Details of that row scheduler are in `docs/DAGScheduler.md`.
 ## Wide and SQL path
 
 Wide API methods (`filterColumn`, `compute`, `joinColumns`, `groupColumns`, `sortColumn`,
-`limitColumns`, and the rest) build `Plan.Wide*` nodes. SQL reaches the same nodes.
+`limitColumns`, and the rest) build one `Plan.RelOp` holding a `Rel` tree. SQL reaches the
+same nodes.
 
-`DefaultExecutionService` special-cases those nodes. It still prefers
-`ColumnarPlanner.tryRun`. Wide lowering goes through `ColumnLower`, which
-builds the same `PhysicalOp.Wide*` nodes the executor already runs. When
+`DefaultExecutionService` hands a `Plan.RelOp` to `RelStage`, which lowers it
+through `ColumnLower` to the `PhysicalOp.Wide*` nodes the executor runs. When
 lowering succeeds, `ColumnStage` runs a narrow scan, filter, project,
 compute, and limit tree, a group, a join, and a sort as stages of column
 batches through `StageExecutor`. It is the only wide executor; a tree it does
@@ -147,10 +144,10 @@ spill does not depend on a stage DAG.
 ## StageBuilder
 
 `StageBuilder` still compiles typed plans (`groupByKey`, `sortBy`, cogroup, and
-the rest) onto the row stage DAG. A `Plan.Wide*` subtree that reaches
+the rest) onto the row stage DAG. A `Plan.RelOp` subtree that reaches
 `buildStageGraph` (for example a typed filter of a wide join) is materialized
 on `ColumnStage` and attached as a source. A wide plan that cannot lower is
-refused; this does not rebuild an Option B stage DAG.
+refused.
 
 ## Decline vs ClassCastException
 
