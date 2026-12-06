@@ -4,7 +4,11 @@ import scala.jdk.CollectionConverters.*
 
 import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.expression.operators.conditional.AndExpression
-import net.sf.jsqlparser.expression.operators.relational.{ExpressionList, InExpression}
+import net.sf.jsqlparser.expression.operators.relational.{
+  ExpressionList,
+  InExpression,
+  ParenthesedExpressionList,
+}
 import net.sf.jsqlparser.statement.select.ParenthesedSelect
 
 import com.ewoodbury.scarlet.core.*
@@ -76,6 +80,103 @@ private[sql] object SqlIn:
     if in.isGlobal || in.getOldOracleJoinSyntax != 0 then SqlConvert.unsupported(in)
     val left = in.getLeftExpression
     if left == null then SqlConvert.unsupported(in)
+    rowKeys(left, frame) match
+      case Some(keys) => rowPredicate(in, frame, keys)
+      case None => onePredicate(in, frame, left)
+
+  /** `(a, b) IN ((1, 2), (3, 4))` and `(a, b) IN (SELECT x, y ...)`. */
+  private def rowPredicate(
+      in: InExpression,
+      frame: SqlConvert.Frame,
+      keys: Vector[Int],
+  ): SqlConvert.Frame =
+    val right = in.getRightExpression
+    if right == null then SqlConvert.unsupported(in)
+    val (head, rest) = split(right)
+    val filtered = opened(head) match
+      case select: ParenthesedSelect =>
+        SqlSubquery.pairs(select, frame, keys, in.isNot)
+      case list: ParenthesedExpressionList[?] =>
+        literalPairs(list, frame, keys, in.isNot)
+      case _ => SqlConvert.unsupported(in)
+    rest match
+      case Some(more) => SqlPred.predicate(more, filtered)
+      case None => filtered
+
+  private def rowKeys(expr: Expression, frame: SqlConvert.Frame): Option[Vector[Int]] =
+    SqlConvert.unwrap(expr) match
+      case list: ParenthesedExpressionList[?] if list.size >= 2 =>
+        Some(list.asScala.toVector.map {
+          case column: net.sf.jsqlparser.schema.Column =>
+            SqlConvert.columnOrdinal(frame, column)
+          case other => SqlConvert.unsupported(other)
+        })
+      case _ => None
+
+  private def literalPairs(
+      list: ParenthesedExpressionList[?],
+      frame: SqlConvert.Frame,
+      keys: Vector[Int],
+      isNot: Boolean,
+  ): SqlConvert.Frame =
+    val pairs = list.asScala.toVector.map(item => pairOf(item, keys.size))
+    val poisoned = pairs.exists(pair => pair.exists(literalNull))
+    if isNot && poisoned then nothing(frame)
+    else
+      val (seeded, seed) = frame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(false)))
+      val (built, flag) = pairs.foldLeft((seeded, seed)) { case ((current, acc), pair) =>
+        val (withPair, bit) = pairFlag(current, keys, pair)
+        withPair.bind(ColumnExpr.Or(acc, bit))
+      }
+      val (decided, bit) =
+        if isNot then built.bind(ColumnExpr.Not(flag)) else (built, flag)
+      decided.filter(bit, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
+
+  private def pairOf(item: AnyRef, width: Int): Vector[Expression] =
+    item match
+      case list: ParenthesedExpressionList[?] if list.size == width =>
+        list.asScala.toVector.map {
+          case expr: Expression => expr
+          case null => SqlConvert.unsupported(list)
+        }
+      case other => SqlConvert.unsupported(other)
+
+  private def pairFlag(
+      frame: SqlConvert.Frame,
+      keys: Vector[Int],
+      exprs: Vector[Expression],
+  ): (SqlConvert.Frame, Int) =
+    val zipped = keys.zip(exprs)
+    val (firstFrame, first) = component(frame, zipped.head._1, zipped.head._2)
+    zipped.tail.foldLeft((firstFrame, first)) { case ((current, acc), (key, expr)) =>
+      val (next, bit) = component(current, key, expr)
+      next.bind(ColumnExpr.And(acc, bit))
+    }
+
+  private def component(
+      frame: SqlConvert.Frame,
+      key: Int,
+      expr: Expression,
+  ): (SqlConvert.Frame, Int) =
+    if literalNull(expr) then unknownBool(frame)
+    else
+      val (placed, ordinal) = SqlExpr.side(expr, frame)
+      placed.bind(ColumnExpr.Compare(CompareOp.Eq, key, ordinal))
+
+  private def literalNull(expr: Expression): Boolean =
+    SqlConvert.unwrap(expr) match
+      case _: net.sf.jsqlparser.expression.NullValue => true
+      case _ => false
+
+  private def nothing(frame: SqlConvert.Frame): SqlConvert.Frame =
+    val (built, flag) = frame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(false)))
+    built.filter(flag, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
+
+  private def onePredicate(
+      in: InExpression,
+      frame: SqlConvert.Frame,
+      left: Expression,
+  ): SqlConvert.Frame =
     val (based, ordinal) = SqlConvert.plainColumn(left, frame) match
       case Some(column) => (frame, column)
       case None => SqlExpr.side(left, frame)

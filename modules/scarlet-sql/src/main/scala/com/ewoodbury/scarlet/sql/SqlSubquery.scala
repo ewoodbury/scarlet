@@ -42,6 +42,63 @@ private[sql] object SqlSubquery:
     else groupedMembership(plain, grouped, frame, keyed, outerColumn, selected, isNot)
 
   /**
+   * `(a, b) IN (SELECT x, y ...)`. The inner select runs once. A null in either inner key makes
+   * `NOT IN` match nothing. `IN` keeps each outer row whose pair is present.
+   */
+  def pairs(
+      select: ParenthesedSelect,
+      frame: SqlConvert.Frame,
+      keys: Vector[Int],
+      isNot: Boolean,
+  ): SqlConvert.Frame =
+    if keys.size != 2 then SqlConvert.unsupported(select)
+    val plain = body(select)
+    val produced = SqlConvert.convert(plain, frame.tables) match
+      case SqlResult.Rows(rows) => rows
+      case SqlResult.Value(_, _) => SqlConvert.unsupported(select)
+    if schemaOf(produced).size != 2 then throw new IllegalArgumentException(oneKey)
+    if isNot && (hasNull(produced, 0) || hasNull(produced, 1)) then nothing(frame)
+    else if isNot then antiPairs(frame, produced, keys)
+    else semiPairs(frame, produced, keys)
+
+  private def semiPairs(
+      frame: SqlConvert.Frame,
+      rows: DistCollection[WideRow],
+      keys: Vector[Int],
+  ): SqlConvert.Frame =
+    val joined = frame.rows.joinColumns(distinctPairs(rows), keys(0), 0)
+    val width = SqlConvert.schema(frame).size
+    val compared =
+      joined.compute(ColumnExpr.Compare(CompareOp.Eq, keys(1), width), "pairEq")
+    val kept =
+      compared.filterColumn(width + 1, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
+    frame.copy(rows = kept.projectColumns(outerSpec(frame)))
+
+  private def antiPairs(
+      frame: SqlConvert.Frame,
+      rows: DistCollection[WideRow],
+      keys: Vector[Int],
+  ): SqlConvert.Frame =
+    val hits = semiPairs(frame, rows, keys).rows
+    val present = keys.zipWithIndex.foldLeft(frame.rows) { case (current, (key, index)) =>
+      val flagged = current.compute(ColumnExpr.IsNull(key), s"pairNull$index")
+      val flag = WideFields
+        .known(flagged.plan)
+        .map(_.size - 1)
+        .getOrElse(throw new IllegalArgumentException("a pair key did not append"))
+      flagged.filterColumn(flag, ColumnCompare(CompareOp.Ne, ColumnLiteral.Bool(true)))
+    }
+    frame.copy(rows = present.projectColumns(outerSpec(frame)).except(hits, all = true))
+
+  private def distinctPairs(rows: DistCollection[WideRow]): DistCollection[WideRow] =
+    rows.groupColumns(0, 1, 0).projectColumns(Vector((0, "k0"), (1, "k1")))
+
+  private def outerSpec(frame: SqlConvert.Frame): Vector[(Int, String)] =
+    SqlConvert.schema(frame).zipWithIndex.map { (field, ordinal) =>
+      (ordinal, field.name)
+    }
+
+  /**
    * Left join, then the rows whose partner count is missing. Projects back to the outer schema.
    */
   def unmatched(
