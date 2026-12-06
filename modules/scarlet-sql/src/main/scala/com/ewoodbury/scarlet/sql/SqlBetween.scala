@@ -17,14 +17,25 @@ import com.ewoodbury.scarlet.core.*
  *
  * `NOT BETWEEN` is `left < low OR left > high`. When `left` is a column and both bounds are
  * literals of one kind the compare already accepts, the column stays on the left and each bound is
- * a literal filter. Arithmetic of number literals is computed and then compared, so `0.06 - 0.01`
- * is a decimal bound. Otherwise all three sides are placed and compared. A subquery bound or two
- * different kinds names this node. A null on any side matches neither side.
+ * a literal filter. An int bound beside a decimal column takes that scale. Arithmetic that is not
+ * a pair of number literals is placed and compared, so `0.06 - 0.01` and `lo + 1` are bounds.
+ * Otherwise all three sides are placed and compared. A subquery bound or two different kinds names
+ * this node. A null on any side matches neither side.
  */
 private[sql] object SqlBetween:
 
   /** A filter. Inclusive bounds are two compares. The outside pair is one disjunction. */
   private[sql] def predicate(
+      between: Between,
+      frame: SqlConvert.Frame,
+      outerNot: Boolean,
+  ): SqlConvert.Frame =
+    if nullSide(between) then
+      val (built, flag) = nullAware(between, frame, outerNot)
+      built.filter(flag, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
+    else literalPredicate(between, frame, outerNot)
+
+  private def literalPredicate(
       between: Between,
       frame: SqlConvert.Frame,
       outerNot: Boolean,
@@ -58,6 +69,14 @@ private[sql] object SqlBetween:
       frame: SqlConvert.Frame,
       outerNot: Boolean,
   ): (SqlConvert.Frame, Int) =
+    if nullSide(between) then nullAware(between, frame, outerNot)
+    else literalBool(between, frame, outerNot)
+
+  private def literalBool(
+      between: Between,
+      frame: SqlConvert.Frame,
+      outerNot: Boolean,
+  ): (SqlConvert.Frame, Int) =
     ends(between, frame) match
       case Ends.Literals(found) =>
         if negated(between, outerNot) then outside(found, frame) else inside(found, frame)
@@ -73,6 +92,61 @@ private[sql] object SqlBetween:
 
   private def negated(between: Between, outerNot: Boolean): Boolean =
     between.isNot != outerNot
+
+  /** A null literal on the value or either bound. The compare is unknown, so it is not true. */
+  private def nullSide(between: Between): Boolean =
+    literalNull(between.getLeftExpression) ||
+      literalNull(between.getBetweenExpressionStart) ||
+      literalNull(between.getBetweenExpressionEnd)
+
+  private def literalNull(expr: Expression): Boolean =
+    expr != null && (SqlConvert.unwrap(expr) match
+      case _: NullValue => true
+      case _ => false)
+
+  /**
+   * `NULL` on the value makes the whole predicate unknown, including `NOT BETWEEN`. A null bound
+   * drops only that compare: `NOT BETWEEN` can still keep the other side.
+   */
+  private def nullAware(
+      between: Between,
+      frame: SqlConvert.Frame,
+      outerNot: Boolean,
+  ): (SqlConvert.Frame, Int) =
+    val left = between.getLeftExpression
+    if left == null || literalNull(left) then unknownBool(frame)
+    else
+      val low = between.getBetweenExpressionStart
+      val high = between.getBetweenExpressionEnd
+      if low == null || high == null then SqlConvert.unsupported(between)
+      val (placed, ordinal) = SqlConvert.plainColumn(left, frame) match
+        case Some(column) => (frame, column)
+        case None => SqlExpr.side(left, frame)
+      val (lowOp, highOp, or) =
+        if negated(between, outerNot) then (CompareOp.Lt, CompareOp.Gt, true)
+        else (CompareOp.Ge, CompareOp.Le, false)
+      val (lowFrame, lowFlag) = boundFlag(lowOp, ordinal, low, placed)
+      val (highFrame, highFlag) = boundFlag(highOp, ordinal, high, lowFrame)
+      val join =
+        if or then ColumnExpr.Or(lowFlag, highFlag) else ColumnExpr.And(lowFlag, highFlag)
+      highFrame.bind(join)
+
+  private def boundFlag(
+      op: CompareOp,
+      ordinal: Int,
+      expr: Expression,
+      frame: SqlConvert.Frame,
+  ): (SqlConvert.Frame, Int) =
+    if literalNull(expr) then unknownBool(frame)
+    else
+      val (withBound, boundAt) = SqlExpr.side(expr, frame)
+      withBound.bind(ColumnExpr.Compare(op, ordinal, boundAt))
+
+  /** A false condition with no else arm. Every row is unknown, never true. */
+  private def unknownBool(frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
+    val (withFalse, no) = frame.bind(ColumnExpr.Lit(ColumnLiteral.Bool(false)))
+    val (withTrue, yes) = withFalse.bind(ColumnExpr.Lit(ColumnLiteral.Bool(true)))
+    withTrue.bind(ColumnExpr.Case(no, Some(yes), None))
 
   private def inside(found: Bounds, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     val (lowFrame, lowFlag) = compared(CompareOp.Ge, found.ordinal, found.low, frame)
@@ -119,9 +193,8 @@ private[sql] object SqlBetween:
       case Some(ordinal) =>
         val column = SqlConvert.kindAt(frame, ordinal)
         (kindOf(lowExpr, column), kindOf(highExpr, column)) match
-          case (Some(lowKind), Some(highKind)) =>
-            if lowKind != highKind || !accepted(lowKind, column) then
-              SqlConvert.unsupported(between)
+          case (Some(lowKind), Some(highKind))
+              if lowKind == highKind && accepted(lowKind, column) =>
             Ends.Literals(
               Bounds(
                 ordinal,
@@ -129,6 +202,17 @@ private[sql] object SqlBetween:
                 valueOf(highExpr, column, between),
               ),
             )
+          case (Some(Kind.Number), Some(Kind.Number)) =>
+            column match
+              case _: ColumnKind.Decimal =>
+                Ends.Literals(
+                  Bounds(
+                    ordinal,
+                    valueOf(lowExpr, column, between),
+                    valueOf(highExpr, column, between),
+                  ),
+                )
+              case _ => SqlConvert.unsupported(between)
           case _ if arithmetic(lowExpr) && arithmetic(highExpr) =>
             Ends.Computed(ordinal, lowExpr, highExpr)
           case _ if columnBound(lowExpr) || columnBound(highExpr) =>

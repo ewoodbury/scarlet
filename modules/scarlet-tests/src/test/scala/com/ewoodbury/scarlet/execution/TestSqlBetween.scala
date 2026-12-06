@@ -162,6 +162,99 @@ class TestSqlBetween extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     ) shouldBe List(Vector(Cell.Int32(0)), Vector(Cell.Int32(5)))
   }
 
+  "arithmetic bounds" should "keep both ends when a bound is not a plain literal" in {
+    val table = Map(
+      "tiny" -> scan(WideInput.ints("id", Array(0, 1, 2, 3, 4))),
+      "span" -> scan(
+        WideInput.ints("id", Array(0, 1, 2, 5)),
+        WideInput.ints("lo", Array(0, 0, 1, 1)),
+        WideInput.ints("hi", Array(2, 1, 4, 3)),
+      ),
+    )
+    values(
+      "select id from tiny where id between 1 + 1 and 2 * 2 order by id",
+      table,
+    ) shouldBe List(Vector(Cell.Int32(2)), Vector(Cell.Int32(3)), Vector(Cell.Int32(4)))
+    values(
+      "select id from span where id between lo + 1 and hi - 1 order by id",
+      table,
+    ) shouldBe List(Vector(Cell.Int32(2)))
+  }
+
+  "an int beside a decimal" should "use the decimal scale" in {
+    val prices = Map(
+      "prices" -> scan(
+        WideInput.nullableDecimals(
+          "price",
+          4,
+          2,
+          Array(50L, 0L, 100L, 250L, 300L),
+          Array(true, false, true, true, true),
+        ),
+      ),
+    )
+    values(
+      "select price from prices where price between 1 and 3 order by price",
+      prices,
+    ) shouldBe List(
+      Vector(Cell.Decimal(4, 2, 100L)),
+      Vector(Cell.Decimal(4, 2, 250L)),
+      Vector(Cell.Decimal(4, 2, 300L)),
+    )
+    val ids = Map("tiny" -> scan(WideInput.ints("id", Array(0, 1, 2, 3))))
+    values(
+      "select id from tiny where id between 1 and 2.5 order by id",
+      ids,
+    ) shouldBe List(Vector(Cell.Int32(1)), Vector(Cell.Int32(2)))
+    values(
+      "select id from tiny where id between 1.5 and 2.5 order by id",
+      ids,
+    ) shouldBe List(Vector(Cell.Int32(2)))
+  }
+
+  "a null bound" should "match neither side" in {
+    val table = Map(
+      "tiny" -> scan(
+        WideInput.nullableInts("id", Array(1, 0, 2, 4), Array(true, false, true, true)),
+      ),
+    )
+    values("select id from tiny where id between null and 3 order by id", table) shouldBe Nil
+    values("select id from tiny where id between 1 and null order by id", table) shouldBe Nil
+    values("select id from tiny where null between id and 5 order by id", table) shouldBe Nil
+    values(
+      "select id from tiny where id not between 2 and null order by id",
+      table,
+    ) shouldBe List(Vector(Cell.Int32(1)))
+    values(
+      "select id from tiny where id not between null and 2 order by id",
+      table,
+    ) shouldBe List(Vector(Cell.Int32(4)))
+    values(
+      "select id from tiny where id > 3 or id between 1 and null order by id",
+      table,
+    ) shouldBe List(Vector(Cell.Int32(4)))
+    values(
+      """select id, case when id between 1 and null then 1 else 0 end as hit
+        |from tiny order by id""".stripMargin,
+      table,
+    ) shouldBe List(
+      Vector(Cell.Int32(1), Cell.Int32(0)),
+      Vector(Cell.Int32(2), Cell.Int32(0)),
+      Vector(Cell.Int32(4), Cell.Int32(0)),
+      Vector(Cell.Null, Cell.Int32(0)),
+    )
+    values(
+      """select id, case when id not between 2 and null then 1 else 0 end as hit
+        |from tiny order by id""".stripMargin,
+      table,
+    ) shouldBe List(
+      Vector(Cell.Int32(1), Cell.Int32(1)),
+      Vector(Cell.Int32(2), Cell.Int32(0)),
+      Vector(Cell.Int32(4), Cell.Int32(0)),
+      Vector(Cell.Null, Cell.Int32(0)),
+    )
+  }
+
   "a refused between" should "name the node" in {
     refused("select count(*) from tiny where id between (select max(n) from other) and 3")
     refused("select count(*) from tiny where id between 1 and (select max(n) from other)")
