@@ -1,9 +1,5 @@
 package com.ewoodbury.scarlet.columnar
 
-import java.util.concurrent.atomic.AtomicInteger
-
-import com.ewoodbury.scarlet.core.ScarletConf
-
 /**
  * Hash reduce over `Int32` keys and `Int32` values.
  *
@@ -22,10 +18,25 @@ import com.ewoodbury.scarlet.core.ScarletConf
  * the source rows.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object HashReduce:
+object HashReduce extends HashReduceCore:
 
   trait IntBinOp:
     def apply(left: Int, right: Int): Int
+
+  type Op = IntBinOp
+  protected def emptyPairs: ColumnBatch = ColumnBatches.emptyIntPairs
+  protected def reduceBatch(batch: ColumnBatch, op: IntBinOp): ColumnBatch =
+    int32(batch, keyOrdinal = 0, valueOrdinal = 1, op)
+  protected def reduceSelected(one: Selected, from: Int, until: Int, op: IntBinOp): ColumnBatch =
+    int32Selected(one, from, until, keyOrdinal = 0, valueOrdinal = 1, op)
+  protected def partition(
+      combined: Vector[ColumnBatch],
+      numPartitions: Int,
+      parallelism: Int,
+  ): Vector[ColumnBatch] =
+    HashExchange.partitionAll(combined, keyOrdinal = 0, numPartitions, parallelism)
+  protected def spill: PairReduceSpill[IntBinOp] = HashReduceSpill
+  protected def afterCombine(): Unit = ()
 
   def int32(
       batch: ColumnBatch,
@@ -70,68 +81,6 @@ object HashReduce:
       table.compact()
 
   /**
-   * Partial-reduce each morsel, merge those partials per input batch, exchange on the key, then
-   * reduce each bucket. An empty input is `numPartitions` empty pair batches.
-   *
-   * Spill is off unless [[ScarletConf.spillEnabled]] is set. A bucket whose
-   * [[HashReduceSpill.retainedBytes]] estimate is above [[ScarletConf.spillBudgetBytes]] is
-   * sub-partitioned, written morsel by morsel, and folded with [[HashReduce.int32]] on the
-   * concatenation of the running partial and the new one. That path runs one bucket at a time, so
-   * the bucket's file is deleted before the next bucket opens a store. A run whose buckets all fit
-   * stays on [[MorselScheduler]], including when spill is enabled and none of them exceed the
-   * budget. Spill off is the in-memory [[int32]] result.
-   */
-  def byKey(
-      batches: Vector[ColumnBatch],
-      numPartitions: Int,
-      parallelism: Int,
-      batchSize: Int,
-      op: IntBinOp,
-  ): Vector[ColumnBatch] =
-    require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
-    require(parallelism > 0, s"parallelism must be positive, got $parallelism")
-    require(batchSize > 0, s"batch size must be positive, got $batchSize")
-    val _ = byKeyCalls.incrementAndGet()
-    if (batches.isEmpty) then Vector.fill(numPartitions)(ColumnBatches.emptyIntPairs)
-    else
-      val combined = PartialCombine.perBatch(
-        batches,
-        batchSize,
-        parallelism,
-        morsel => int32(morsel, keyOrdinal = 0, valueOrdinal = 1, op),
-        partials => int32(partials, keyOrdinal = 0, valueOrdinal = 1, op),
-      )
-      reduceExchanged(combined, numPartitions, parallelism, batchSize, op)
-
-  /**
-   * [[byKey]] for a selection. Each live prefix is partial-reduced, the dense partials are
-   * exchanged, and each bucket is reduced. Filtered rows die in the scan. An empty input is
-   * `numPartitions` empty pair batches. Spill matches [[byKey]].
-   */
-  def byKeySelected(
-      selected: Vector[Selected],
-      numPartitions: Int,
-      parallelism: Int,
-      batchSize: Int,
-      op: IntBinOp,
-  ): Vector[ColumnBatch] =
-    val _ = byKeySelectedCalls.incrementAndGet()
-    require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
-    require(parallelism > 0, s"parallelism must be positive, got $parallelism")
-    require(batchSize > 0, s"batch size must be positive, got $batchSize")
-    if (selected.isEmpty) then Vector.fill(numPartitions)(ColumnBatches.emptyIntPairs)
-    else
-      val combined = PartialCombine.perBatchSelected(
-        selected,
-        batchSize,
-        parallelism,
-        (one, from, until) =>
-          int32Selected(one, from, until, keyOrdinal = 0, valueOrdinal = 1, op),
-        partials => int32(partials, keyOrdinal = 0, valueOrdinal = 1, op),
-      )
-      reduceExchanged(combined, numPartitions, parallelism, batchSize, op)
-
-  /**
    * Reduce pairs a caller supplies. No pair column is read.
    *
    * `rows` sizes the table the way [[int32]] sizes one morsel. A zero estimate publishes an empty
@@ -150,39 +99,6 @@ object HashReduce:
       val table = new Table(ColumnHash.tableSize(rows), op)
       table.supplyPairs(supply)
       table.compact()
-
-  /** [[byKey]] entries since the last [[resetByKeyForTest]]. [[byKeySelected]] does not count. */
-  private[scarlet] def byKeyCallsForTest: Int = byKeyCalls.get
-
-  /**
-   * [[byKeySelected]] entries since the last [[resetByKeyForTest]]. [[byKey]] does not count.
-   */
-  private[scarlet] def byKeySelectedCallsForTest: Int = byKeySelectedCalls.get
-
-  /** Clears [[byKeyCallsForTest]] and [[byKeySelectedCallsForTest]]. */
-  private[scarlet] def resetByKeyForTest(): Unit =
-    byKeyCalls.set(0)
-    byKeySelectedCalls.set(0)
-
-  /**
-   * Exchange combined partials and reduce each bucket. Shared by [[byKey]], [[byKeySelected]], and
-   * a projected pair reduce. [[byKey]] is not called.
-   */
-  private[scarlet] def reduceExchanged(
-      combined: Vector[ColumnBatch],
-      numPartitions: Int,
-      parallelism: Int,
-      batchSize: Int,
-      op: IntBinOp,
-  ): Vector[ColumnBatch] =
-    val buckets = HashExchange.partitionAll(combined, keyOrdinal = 0, numPartitions, parallelism)
-    val conf = ScarletConf.get
-    if (buckets.exists(bucket => HashReduceSpill.exceeds(bucket, conf))) then
-      buckets.map(bucket => HashReduceSpill.finish(bucket, parallelism, batchSize, conf, op))
-    else
-      MorselScheduler.map(buckets, parallelism) { (_, bucket) =>
-        int32(bucket, keyOrdinal = 0, valueOrdinal = 1, op)
-      }
 
   private def reduce(keys: Int32Column, values: Int32Column, op: IntBinOp): ColumnBatch =
     val table = new Table(ColumnHash.tableSize(keys.length), op)
@@ -349,6 +265,3 @@ object HashReduce:
       var slot = ColumnHash.mix(key) & mask
       while (state(slot) != empty && keys(slot) != key) slot = (slot + 1) & mask
       slot
-
-  private val byKeyCalls = new AtomicInteger
-  private val byKeySelectedCalls = new AtomicInteger
