@@ -116,8 +116,11 @@ private object SqlFrom:
     val rightItem = join.getRightItem
     if rightItem == null then false
     else
-      val (rightName, right, _) = opened(rightItem, tables)
-      rest.exists(part => linksTables(part, chain, rightName, fieldsOf(right)))
+      rightItem match
+        case lateral: LateralSubSelect if SqlLateral.seesOuter(chain.frame, lateral) => true
+        case _ =>
+          val (rightName, right, _) = opened(rightItem, tables)
+          rest.exists(part => linksTables(part, chain, rightName, fieldsOf(right)))
 
   private def step(
       chain: Chain,
@@ -155,6 +158,30 @@ private object SqlFrom:
 
   /** One where-clause equality becomes the inner join. The right key is still dropped. */
   private def comma(
+      chain: Chain,
+      join: Join,
+      tables: Map[String, DistCollection[WideRow]],
+      rightItem: FromItem,
+      rest: List[Expression],
+  ): (Chain, List[Expression]) =
+    rightItem match
+      case lateral: LateralSubSelect if SqlLateral.seesOuter(chain.frame, lateral) =>
+        val joined = SqlLateral.rewrite(chain.frame, lateral)
+        if chain.sides.exists(side => side.name.equalsIgnoreCase(joined.rightName)) then
+          throw new IllegalArgumentException(s"table ${joined.rightName} is already joined")
+        val next = Chain(
+          chain.frame.copy(
+            rows = joined.rows,
+            names = chain.frame.names + joined.rightName,
+            keptKeys = chain.frame.keptKeys ++ joined.kept.toList,
+          ),
+          chain.sides :+ Side(joined.rightName, joined.rightOrdinals, false),
+        )
+        (next, rest)
+      case _ =>
+        commaOpened(chain, join, tables, rightItem, rest)
+
+  private def commaOpened(
       chain: Chain,
       join: Join,
       tables: Map[String, DistCollection[WideRow]],
