@@ -32,14 +32,7 @@ class TestSqlGroupUpper extends AnyFlatSpec with BeforeAndAfterEach with SqlQuer
     ()
 
   private def same(sql: String, expected: List[Vector[Cell]]): String =
-    val (columnar, shape) = rows(sql, tables, optimize = true)
-    val (plain, _) = rows(sql, tables, optimize = false)
-    val (rowPath, _) = rows(sql, tables, optimize = true, columnar = false)
-    columnar shouldBe expected
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, tables, Set.empty)) shouldBe true
-    shape
+    agreePaths(sql, expected, tables)
 
   "upper as a group key" should "group by the selected call" in {
     val sql = "select upper(s) as k, count(*) as c from t group by upper(s) order by k"

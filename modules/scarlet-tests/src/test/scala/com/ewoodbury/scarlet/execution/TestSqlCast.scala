@@ -2,11 +2,10 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.Sql
 
 /**
  * SQL CAST of a column or expression reuses ColumnExpr.Cast. Results match optimize off, the row
@@ -15,7 +14,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
  * the node.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.IsInstanceOf"))
-class TestSqlCast extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestSqlCast extends AnyFlatSpec with BeforeAndAfterEach with SqlQueryCheck:
 
   private val original = ScarletConf.get
   private val base = original.copy(
@@ -42,78 +41,59 @@ class TestSqlCast extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       Vector(Cell.Int32(2), Cell.Null, Cell.Null),
       Vector(Cell.Int32(3), Cell.Int32(4), Cell.Int64(4)),
     )
-    val (columnar, shape) = rows(sql, nums, optimize = true)
-    val (plain, _) = rows(sql, nums, optimize = false)
-    val (rowPath, _) = rows(sql, nums, optimize = true, columnar = false)
-    columnar shouldBe expected
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, nums, Set.empty)) shouldBe true
-    shape should include("WideCompute")
+    agreePaths(sql, expected, nums) should include("WideCompute")
   }
 
   "a postgres-style cast" should "widen the same way" in {
     val sql = "select k, q::bigint as wide from nums order by k"
-    val (columnar, shape) = rows(sql, nums, optimize = true)
-    val (plain, _) = rows(sql, nums, optimize = false)
-    val (rowPath, _) = rows(sql, nums, optimize = true, columnar = false)
-    columnar shouldBe List(
-      Vector(Cell.Int32(1), Cell.Int64(10)),
-      Vector(Cell.Int32(2), Cell.Null),
-      Vector(Cell.Int32(3), Cell.Int64(4)),
-    )
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, nums, Set.empty)) shouldBe true
-    shape should include("WideCompute")
+    agreePaths(
+      sql,
+      List(
+        Vector(Cell.Int32(1), Cell.Int64(10)),
+        Vector(Cell.Int32(2), Cell.Null),
+        Vector(Cell.Int32(3), Cell.Int64(4)),
+      ),
+      nums,
+    ) should include("WideCompute")
   }
 
   "cast to double" should "turn an int into a float64" in {
     val sql = "select k, cast(k as double) as d from nums order by k"
-    val (columnar, shape) = rows(sql, nums, optimize = true)
-    val (plain, _) = rows(sql, nums, optimize = false)
-    val (rowPath, _) = rows(sql, nums, optimize = true, columnar = false)
-    columnar shouldBe List(
-      Vector(Cell.Int32(1), Cell.Float64(1.0)),
-      Vector(Cell.Int32(2), Cell.Float64(2.0)),
-      Vector(Cell.Int32(3), Cell.Float64(3.0)),
-    )
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, nums, Set.empty)) shouldBe true
-    shape should include("WideCompute")
+    agreePaths(
+      sql,
+      List(
+        Vector(Cell.Int32(1), Cell.Float64(1.0)),
+        Vector(Cell.Int32(2), Cell.Float64(2.0)),
+        Vector(Cell.Int32(3), Cell.Float64(3.0)),
+      ),
+      nums,
+    ) should include("WideCompute")
   }
 
   "cast to decimal" should "scale an int onto decimal(10, 2)" in {
     val sql = "select k, cast(k as decimal(10, 2)) as price from nums order by k"
-    val (columnar, shape) = rows(sql, nums, optimize = true)
-    val (plain, _) = rows(sql, nums, optimize = false)
-    val (rowPath, _) = rows(sql, nums, optimize = true, columnar = false)
-    columnar shouldBe List(
-      Vector(Cell.Int32(1), Cell.Decimal(10, 2, 100L)),
-      Vector(Cell.Int32(2), Cell.Decimal(10, 2, 200L)),
-      Vector(Cell.Int32(3), Cell.Decimal(10, 2, 300L)),
-    )
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, nums, Set.empty)) shouldBe true
-    shape should include("WideCompute")
+    agreePaths(
+      sql,
+      List(
+        Vector(Cell.Int32(1), Cell.Decimal(10, 2, 100L)),
+        Vector(Cell.Int32(2), Cell.Decimal(10, 2, 200L)),
+        Vector(Cell.Int32(3), Cell.Decimal(10, 2, 300L)),
+      ),
+      nums,
+    ) should include("WideCompute")
   }
 
   "cast of a decimal" should "lower onto double" in {
     val sql = "select k, price, cast(price as double) as d from prices order by k"
-    val (columnar, shape) = rows(sql, prices, optimize = true)
-    val (plain, _) = rows(sql, prices, optimize = false)
-    val (rowPath, _) = rows(sql, prices, optimize = true, columnar = false)
-    columnar shouldBe List(
-      Vector(Cell.Int32(1), Cell.Decimal(12, 2, 150L), Cell.Float64(1.5)),
-      Vector(Cell.Int32(2), Cell.Decimal(12, 2, 250L), Cell.Float64(2.5)),
-      Vector(Cell.Int32(3), Cell.Decimal(12, 2, 200L), Cell.Float64(2.0)),
-    )
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, prices, Set.empty)) shouldBe true
-    shape should include("WideCompute")
+    agreePaths(
+      sql,
+      List(
+        Vector(Cell.Int32(1), Cell.Decimal(12, 2, 150L), Cell.Float64(1.5)),
+        Vector(Cell.Int32(2), Cell.Decimal(12, 2, 250L), Cell.Float64(2.5)),
+        Vector(Cell.Int32(3), Cell.Decimal(12, 2, 200L), Cell.Float64(2.0)),
+      ),
+      prices,
+    ) should include("WideCompute")
   }
 
   "a date literal cast" should "still fold to a day count" in {
@@ -132,34 +112,29 @@ class TestSqlCast extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   "cast to varchar" should "print an int and keep a null" in {
     val sql = "select k, cast(q as varchar) as t, cast(k as text) as u from nums order by k"
-    val (columnar, shape) = rows(sql, nums, optimize = true)
-    val (plain, _) = rows(sql, nums, optimize = false)
-    val (rowPath, _) = rows(sql, nums, optimize = true, columnar = false)
-    columnar shouldBe List(
-      Vector(Cell.Int32(1), Cell.Utf8("10"), Cell.Utf8("1")),
-      Vector(Cell.Int32(2), Cell.Null, Cell.Utf8("2")),
-      Vector(Cell.Int32(3), Cell.Utf8("4"), Cell.Utf8("3")),
-    )
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, nums, Set.empty)) shouldBe true
-    shape should include("WideCompute")
+    agreePaths(
+      sql,
+      List(
+        Vector(Cell.Int32(1), Cell.Utf8("10"), Cell.Utf8("1")),
+        Vector(Cell.Int32(2), Cell.Null, Cell.Utf8("2")),
+        Vector(Cell.Int32(3), Cell.Utf8("4"), Cell.Utf8("3")),
+      ),
+      nums,
+    ) should include("WideCompute")
   }
 
   it should "print a negative bigint, a bool, and keep a string" in {
     val sql =
       "select k, cast(n as varchar) as a, cast(b as varchar) as c, cast(w as varchar) as d " +
         "from mixed order by k"
-    val (columnar, _) = rows(sql, mixed, optimize = true)
-    val (plain, _) = rows(sql, mixed, optimize = false)
-    val (rowPath, _) = rows(sql, mixed, optimize = true, columnar = false)
-    columnar shouldBe List(
-      Vector(Cell.Int32(1), Cell.Utf8("-1"), Cell.Utf8("true"), Cell.Utf8("hi")),
-      Vector(Cell.Int32(2), Cell.Utf8("9000000000"), Cell.Utf8("false"), Cell.Utf8("")),
+    val _ = agreePaths(
+      sql,
+      List(
+        Vector(Cell.Int32(1), Cell.Utf8("-1"), Cell.Utf8("true"), Cell.Utf8("hi")),
+        Vector(Cell.Int32(2), Cell.Utf8("9000000000"), Cell.Utf8("false"), Cell.Utf8("")),
+      ),
+      mixed,
     )
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, mixed, Set.empty)) shouldBe true
   }
 
   it should "bind a null and a string literal" in {
@@ -198,41 +173,6 @@ class TestSqlCast extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     asInt.getMessage should include("CastExpression")
     asBigint.getMessage should include("CastExpression")
   }
-
-  private def rows(
-      sql: String,
-      input: Map[String, DistCollection[WideRow]],
-      optimize: Boolean,
-      columnar: Boolean = true,
-  ): (List[Vector[Cell]], String) =
-    ScarletConf.set(base.copy(optimize = optimize, columnarExecution = columnar))
-    Sql.run(sql, input) match
-      case SqlResult.Rows(result) =>
-        val lowered = ColumnarPlanner.lower(result.plan).map(_.shape).getOrElse("none")
-        (result.collect().toList.map(_.cells), lowered)
-      case SqlResult.Value(_, _) => fail("expected rows")
-
-  private def sameRows(left: List[Vector[Cell]], right: List[Vector[Cell]]): Boolean =
-    left.sizeCompare(right) == 0 && left.zip(right).forall((a, b) => sameRow(a, b))
-
-  private def sameRow(left: Vector[Cell], right: Vector[Cell]): Boolean =
-    left.sizeCompare(right) == 0 && left.zip(right).forall((a, b) => sameCell(a, b))
-
-  private def sameCell(left: Cell, right: Cell): Boolean = (left, right) match
-    case (Cell.Null, Cell.Null) => true
-    case (Cell.Utf8(a), Cell.Utf8(b)) => a == b
-    case _ =>
-      (numeric(left), numeric(right)) match
-        case (Some(a), Some(b)) => a.compareTo(b) == 0
-        case _ => left == right
-
-  private def numeric(cell: Cell): Option[java.math.BigDecimal] = cell match
-    case Cell.Int32(value) => Some(java.math.BigDecimal.valueOf(value.toLong))
-    case Cell.Int64(value) => Some(java.math.BigDecimal.valueOf(value))
-    case Cell.Float64(value) => Some(java.math.BigDecimal.valueOf(value))
-    case Cell.Float32(value) => Some(java.math.BigDecimal.valueOf(value.toDouble))
-    case Cell.Decimal(_, scale, unscaled) => Some(java.math.BigDecimal.valueOf(unscaled, scale))
-    case _ => None
 
   private def nums: Map[String, DistCollection[WideRow]] =
     Map(

@@ -40,14 +40,7 @@ class TestSqlIsNull extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
       Vector(Cell.Int32(2), Cell.Null, Cell.Bool(true)),
       Vector(Cell.Int32(3), Cell.Int32(4), Cell.Bool(false)),
     )
-    val (columnar, shape) = rows(sql, nums, optimize = true)
-    val (plain, _) = rows(sql, nums, optimize = false)
-    val (rowPath, _) = rows(sql, nums, optimize = true, columnar = false)
-    columnar shouldBe expected
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, nums, Set.empty)) shouldBe true
-    shape should include("WideCompute")
+    agreePaths(sql, expected, nums) should include("WideCompute")
   }
 
   "is not null" should "keep only present values" in {
@@ -56,25 +49,13 @@ class TestSqlIsNull extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
       Vector(Cell.Int32(1), Cell.Int32(10)),
       Vector(Cell.Int32(3), Cell.Int32(4)),
     )
-    val (columnar, _) = rows(sql, nums, optimize = true)
-    val (plain, _) = rows(sql, nums, optimize = false)
-    val (rowPath, _) = rows(sql, nums, optimize = true, columnar = false)
-    columnar shouldBe expected
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, nums, Set.empty)) shouldBe true
+    val _ = agreePaths(sql, expected, nums)
   }
 
   "where is null" should "keep only missing values" in {
     val sql = "select k from nums where q is null order by k"
     val expected = List(Vector(Cell.Int32(2)))
-    val (columnar, _) = rows(sql, nums, optimize = true)
-    val (plain, _) = rows(sql, nums, optimize = false)
-    val (rowPath, _) = rows(sql, nums, optimize = true, columnar = false)
-    columnar shouldBe expected
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, nums, Set.empty)) shouldBe true
+    val _ = agreePaths(sql, expected, nums)
   }
 
   "a searched case" should "take the else arm when the value is present" in {
@@ -85,14 +66,7 @@ class TestSqlIsNull extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
       Vector(Cell.Int32(2), Cell.Int32(0)),
       Vector(Cell.Int32(3), Cell.Int32(4)),
     )
-    val (columnar, shape) = rows(sql, nums, optimize = true)
-    val (plain, _) = rows(sql, nums, optimize = false)
-    val (rowPath, _) = rows(sql, nums, optimize = true, columnar = false)
-    columnar shouldBe expected
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, nums, Set.empty)) shouldBe true
-    shape should include("WideCompute")
+    agreePaths(sql, expected, nums) should include("WideCompute")
   }
 
   "is null of an expression" should "be true when an input is missing" in {
@@ -102,25 +76,13 @@ class TestSqlIsNull extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
       Vector(Cell.Int32(2), Cell.Bool(true)),
       Vector(Cell.Int32(3), Cell.Bool(false)),
     )
-    val (columnar, _) = rows(sql, nums, optimize = true)
-    val (plain, _) = rows(sql, nums, optimize = false)
-    val (rowPath, _) = rows(sql, nums, optimize = true, columnar = false)
-    columnar shouldBe expected
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, nums, Set.empty)) shouldBe true
+    val _ = agreePaths(sql, expected, nums)
   }
 
   "not is null" should "agree with is not null" in {
     val sql = "select k from nums where not q is null order by k"
     val expected = List(Vector(Cell.Int32(1)), Vector(Cell.Int32(3)))
-    val (columnar, _) = rows(sql, nums, optimize = true)
-    val (plain, _) = rows(sql, nums, optimize = false)
-    val (rowPath, _) = rows(sql, nums, optimize = true, columnar = false)
-    columnar shouldBe expected
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, nums, Set.empty)) shouldBe true
+    val _ = agreePaths(sql, expected, nums)
   }
 
   private def nums: Map[String, DistCollection[WideRow]] =

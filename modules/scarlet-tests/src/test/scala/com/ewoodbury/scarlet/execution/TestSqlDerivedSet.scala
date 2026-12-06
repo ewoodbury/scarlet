@@ -33,14 +33,7 @@ class TestSqlDerivedSet extends AnyFlatSpec with BeforeAndAfterEach with SqlQuer
     ()
 
   private def same(sql: String, expected: List[Vector[Cell]]): String =
-    val (columnar, shape) = rows(sql, tables, optimize = true)
-    val (plain, _) = rows(sql, tables, optimize = false)
-    val (rowPath, _) = rows(sql, tables, optimize = true, columnar = false)
-    columnar shouldBe expected
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, tables, Set.empty)) shouldBe true
-    shape
+    agreePaths(sql, expected, tables)
 
   private def ids(values: Int*): List[Vector[Cell]] = values.toList.map(v => Vector(Cell.Int32(v)))
 
@@ -94,13 +87,7 @@ class TestSqlDerivedSet extends AnyFlatSpec with BeforeAndAfterEach with SqlQuer
     val sql =
       "select id, n from (select id, count(*) as n from dups group by id) t " +
         "where id > 1 and n > 2 order by id"
-    val (columnar, _) = rows(sql, tables, optimize = true)
-    val (plain, _) = rows(sql, tables, optimize = false)
-    val (rowPath, _) = rows(sql, tables, optimize = true, columnar = false)
-    columnar shouldBe List(Vector(Cell.Int32(2), Cell.Int64(3)))
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, tables, Set.empty)) shouldBe true
+    val _ = agreePaths(sql, List(Vector(Cell.Int32(2), Cell.Int64(3))), tables)
   }
 
   "a derived set operation with a column list" should "rename and filter by the new name" in {
@@ -121,28 +108,20 @@ class TestSqlDerivedSet extends AnyFlatSpec with BeforeAndAfterEach with SqlQuer
     val sql =
       "select v from (select id, v from left_pairs union all select id, v from right_pairs) t " +
         "order by v"
-    val (columnar, shape) = rows(sql, pairs, optimize = true)
-    val (plain, _) = rows(sql, pairs, optimize = false)
-    val (rowPath, _) = rows(sql, pairs, optimize = true, columnar = false)
-    columnar shouldBe List(1, 1, 2, 3).map(v => Vector(Cell.Int32(v)))
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, pairs, Set.empty)) shouldBe true
-    shape shouldBe "WideSort(Union(WideProject(Scan), WideProject(Scan)))"
+    agreePaths(
+      sql,
+      List(1, 1, 2, 3).map(v => Vector(Cell.Int32(v))),
+      pairs,
+    ) shouldBe "WideSort(Union(WideProject(Scan), WideProject(Scan)))"
   }
 
   it should "keep the project above the sort when it orders by a dropped column" in {
     val sql =
       "select v from (select id, v from left_pairs union all select id, v from right_pairs) t " +
         "order by id desc, v"
-    val (columnar, shape) = rows(sql, pairs, optimize = true)
-    val (plain, _) = rows(sql, pairs, optimize = false)
-    val (rowPath, _) = rows(sql, pairs, optimize = true, columnar = false)
-    columnar shouldBe List(1, 2, 3, 1).map(v => Vector(Cell.Int32(v)))
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, pairs, Set.empty)) shouldBe true
-    shape should startWith("WideProject(WideSort(")
+    agreePaths(sql, List(1, 2, 3, 1).map(v => Vector(Cell.Int32(v))), pairs) should startWith(
+      "WideProject(WideSort(",
+    )
   }
 
   it should "push the project into both arms when nothing sorts above it" in {

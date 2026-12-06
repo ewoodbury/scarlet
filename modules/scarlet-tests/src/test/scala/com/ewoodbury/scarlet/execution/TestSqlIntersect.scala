@@ -2,19 +2,16 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
  * SQL INTERSECT and EXCEPT of compatible selects lower onto ColumnStage. Results match optimize
  * off, the row path, and a small DuckDB oracle. INTERSECT ALL and EXCEPT ALL keep or subtract
  * copies by multiplicity, in left order.
  */
-@SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.IsInstanceOf"))
-class TestSqlIntersect extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestSqlIntersect extends AnyFlatSpec with BeforeAndAfterEach with SqlQueryCheck:
 
   private val original = ScarletConf.get
   private val base = original.copy(
@@ -37,14 +34,7 @@ class TestSqlIntersect extends AnyFlatSpec with Matchers with BeforeAndAfterEach
   "an intersect" should "keep left rows that appear on the right" in {
     val sql = "select id from left_ids intersect select id from both_ids order by id"
     val expected = List(Vector(Cell.Int32(1)), Vector(Cell.Int32(2)))
-    val (columnar, shape) = rows(sql, tables, optimize = true)
-    val (plain, _) = rows(sql, tables, optimize = false)
-    val (rowPath, _) = rows(sql, tables, optimize = true, columnar = false)
-    columnar shouldBe expected
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, tables, Set.empty)) shouldBe true
-    shape should include("WideIntersect")
+    agreePaths(sql, expected, tables) should include("WideIntersect")
   }
 
   "an intersect of disjoint arms" should "be empty" in {
@@ -59,26 +49,13 @@ class TestSqlIntersect extends AnyFlatSpec with Matchers with BeforeAndAfterEach
 
   "an intersect of duplicates" should "keep the first left copy" in {
     val sql = "select id from dups intersect select id from both_ids order by id"
-    val (columnar, _) = rows(sql, tables, optimize = true)
-    val (plain, _) = rows(sql, tables, optimize = false)
-    val (rowPath, _) = rows(sql, tables, optimize = true, columnar = false)
-    columnar shouldBe List(Vector(Cell.Int32(1)), Vector(Cell.Int32(2)))
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, tables, Set.empty)) shouldBe true
+    val _ = agreePaths(sql, List(Vector(Cell.Int32(1)), Vector(Cell.Int32(2))), tables)
   }
 
   "an except" should "keep left rows that do not appear on the right" in {
     val sql = "select id from left_ids except select id from both_ids order by id"
     val expected = List(Vector(Cell.Int32(3)))
-    val (columnar, shape) = rows(sql, tables, optimize = true)
-    val (plain, _) = rows(sql, tables, optimize = false)
-    val (rowPath, _) = rows(sql, tables, optimize = true, columnar = false)
-    columnar shouldBe expected
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, tables, Set.empty)) shouldBe true
-    shape should include("WideExcept")
+    agreePaths(sql, expected, tables) should include("WideExcept")
   }
 
   "an except of an empty right" should "keep the distinct left" in {
@@ -121,14 +98,9 @@ class TestSqlIntersect extends AnyFlatSpec with Matchers with BeforeAndAfterEach
 
   "an intersect of partitioned scans" should "keep shared values" in {
     val sql = "select id from split_left intersect select id from split_right order by id"
-    val (columnar, shape) = rows(sql, split, optimize = true)
-    val (plain, _) = rows(sql, split, optimize = false)
-    val (rowPath, _) = rows(sql, split, optimize = true, columnar = false)
-    columnar shouldBe List(Vector(Cell.Int32(2)), Vector(Cell.Int32(3)))
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, split, Set.empty)) shouldBe true
-    shape should include("WideIntersect")
+    agreePaths(sql, List(Vector(Cell.Int32(2)), Vector(Cell.Int32(3))), split) should include(
+      "WideIntersect",
+    )
   }
 
   "intersect all" should "keep one copy per matching pair" in {
@@ -138,14 +110,7 @@ class TestSqlIntersect extends AnyFlatSpec with Matchers with BeforeAndAfterEach
       Vector(Cell.Int32(1)),
       Vector(Cell.Int32(2)),
     )
-    val (columnar, shape) = rows(sql, tables, optimize = true)
-    val (plain, _) = rows(sql, tables, optimize = false)
-    val (rowPath, _) = rows(sql, tables, optimize = true, columnar = false)
-    columnar shouldBe expected
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, tables, Set.empty)) shouldBe true
-    shape should include("WideIntersect")
+    agreePaths(sql, expected, tables) should include("WideIntersect")
   }
 
   "except all" should "subtract multiplicities and keep leftover left copies" in {
@@ -155,73 +120,23 @@ class TestSqlIntersect extends AnyFlatSpec with Matchers with BeforeAndAfterEach
       Vector(Cell.Int32(2)),
       Vector(Cell.Int32(3)),
     )
-    val (columnar, shape) = rows(sql, tables, optimize = true)
-    val (plain, _) = rows(sql, tables, optimize = false)
-    val (rowPath, _) = rows(sql, tables, optimize = true, columnar = false)
-    columnar shouldBe expected
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, tables, Set.empty)) shouldBe true
-    shape should include("WideExcept")
+    agreePaths(sql, expected, tables) should include("WideExcept")
   }
 
   "an intersect all of nulls" should "keep one null per matching pair" in {
     val sql =
       "select id from nullable_left intersect all select id from nullable_right order by id"
-    val (columnar, shape) = rows(sql, nullable, optimize = true)
-    val (plain, _) = rows(sql, nullable, optimize = false)
-    val (rowPath, _) = rows(sql, nullable, optimize = true, columnar = false)
-    columnar shouldBe List(Vector(Cell.Int32(1)), Vector(Cell.Null))
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, nullable, Set.empty)) shouldBe true
-    shape should include("WideIntersect")
+    agreePaths(sql, List(Vector(Cell.Int32(1)), Vector(Cell.Null)), nullable) should include(
+      "WideIntersect",
+    )
   }
 
   "an except all of nulls" should "leave a leftover null" in {
     val sql = "select id from nullable_left except all select id from nullable_right order by id"
-    val (columnar, shape) = rows(sql, nullable, optimize = true)
-    val (plain, _) = rows(sql, nullable, optimize = false)
-    val (rowPath, _) = rows(sql, nullable, optimize = true, columnar = false)
-    columnar shouldBe List(Vector(Cell.Int32(3)), Vector(Cell.Null))
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, nullable, Set.empty)) shouldBe true
-    shape should include("WideExcept")
+    agreePaths(sql, List(Vector(Cell.Int32(3)), Vector(Cell.Null)), nullable) should include(
+      "WideExcept",
+    )
   }
-
-  private def rows(
-      sql: String,
-      input: Map[String, DistCollection[WideRow]],
-      optimize: Boolean,
-      columnar: Boolean = true,
-  ): (List[Vector[Cell]], String) =
-    ScarletConf.set(base.copy(optimize = optimize, columnarExecution = columnar))
-    Sql.run(sql, input) match
-      case SqlResult.Rows(result) =>
-        val lowered = ColumnarPlanner.lower(result.plan).map(_.shape).getOrElse("none")
-        (result.collect().toList.map(_.cells), lowered)
-      case SqlResult.Value(_, _) => fail("expected rows")
-
-  private def sameRows(left: List[Vector[Cell]], right: List[Vector[Cell]]): Boolean =
-    left.sizeCompare(right) == 0 && left.zip(right).forall((a, b) => sameRow(a, b))
-
-  private def sameRow(left: Vector[Cell], right: Vector[Cell]): Boolean =
-    left.sizeCompare(right) == 0 && left.zip(right).forall((a, b) => sameCell(a, b))
-
-  private def sameCell(left: Cell, right: Cell): Boolean = (left, right) match
-    case (Cell.Null, Cell.Null) => true
-    case (Cell.Utf8(a), Cell.Utf8(b)) => a == b
-    case _ =>
-      (numeric(left), numeric(right)) match
-        case (Some(a), Some(b)) => a.compareTo(b) == 0
-        case _ => left == right
-
-  private def numeric(cell: Cell): Option[java.math.BigDecimal] = cell match
-    case Cell.Int32(value) => Some(java.math.BigDecimal.valueOf(value.toLong))
-    case Cell.Int64(value) => Some(java.math.BigDecimal.valueOf(value))
-    case Cell.Decimal(_, scale, unscaled) => Some(java.math.BigDecimal.valueOf(unscaled, scale))
-    case _ => None
 
   private def tables: Map[String, DistCollection[WideRow]] =
     Map(
