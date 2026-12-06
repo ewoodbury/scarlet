@@ -9,7 +9,7 @@ import com.ewoodbury.scarlet.core.ScarletConf
  * kernel, and the split, so the inner loops do not box keys. An int or long estimate reads the row
  * count. A string estimate also reads that bucket's dictionary.
  */
-private[columnar] final class HashCountSpillCore(
+private[scarlet] final class HashCountSpillCore(
     estimate: ColumnBatch => Long,
     addCounts: ColumnBatch => ColumnBatch,
     partitionAll: (ColumnBatch, Int, Int) => Vector[ColumnBatch],
