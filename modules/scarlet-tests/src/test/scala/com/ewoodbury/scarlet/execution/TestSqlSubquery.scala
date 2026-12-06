@@ -85,6 +85,20 @@ class TestSqlSubquery extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     ) shouldBe Vector(1, 2)
   }
 
+  "a scalar inside an in" should "keep the ids equal to that one value" in {
+    val tables = Map("side" -> outerIds(), "keys" -> cleanIds(), "other" -> cleanIds())
+    ids(
+      """select id from side where id in (
+        |select id from keys where id = (select max(id) from other))""".stripMargin,
+      tables,
+    ) shouldBe Vector(2)
+    ids(
+      """select id from side where id in (
+        |select (select id from other where id = 2) from keys)""".stripMargin,
+      tables + ("other" -> nullableIds(Vector(Some(2)))),
+    ) shouldBe Vector(2)
+  }
+
   "a nested outer column" should "name the pattern" in {
     val thrown = the[IllegalArgumentException] thrownBy {
       val _ = Sql.run(
