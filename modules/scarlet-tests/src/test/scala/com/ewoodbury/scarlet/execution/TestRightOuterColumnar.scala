@@ -13,6 +13,7 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 import SortMergeOuterFixture.{
   agree,
+  agreeJoin,
   bitMarks,
   canonical,
   collect,
@@ -118,55 +119,31 @@ class TestRightOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAft
       Seq(Seq(pair(Some(2), Some(0)), pair(Some(1), None), pair(None, Some(7)))),
     )
     val nullBuild = source(Seq(Seq(pair(Some(0), Some(0)), pair(Some(1), None))))
-    val cases = Seq(
-      "null probe value" -> (
-        Seq(Seq(1 -> 100, 2 -> 200)),
-        Seq(Seq(pair(Some(2), Some(20)), pair(Some(1), None))),
-      ),
-      "null build value" -> (
-        Seq(Seq(pair(Some(2), Some(200)), pair(Some(1), None))),
-        Seq(Seq(1 -> 10, 2 -> 20)),
-      ),
-      "missing left partner" -> (
-        Seq(Seq(1 -> 100)),
-        Seq(Seq(1 -> 10, 2 -> 20)),
-      ),
-      "null probe key and dropped null build key" -> (
-        Seq(Seq(pair(Some(1), Some(100)), pair(None, Some(99)), 0 -> 50)),
-        Seq(Seq(pair(Some(1), Some(10)), pair(None, Some(7)), 0 -> 5)),
-      ),
-      "real zero" -> (
-        Seq(Seq(pair(Some(1), Some(0)))),
-        Seq(Seq(pair(Some(1), Some(0)), pair(Some(3), Some(0)))),
-      ),
+    val broadcastConf = originalConf.copy(columnarExecution = true)
+    val broadcastShape = "BroadcastRightOuter(Scan, Scan)"
+    runRight(
+      broadcastConf,
+      broadcastShape,
+      Some(Plan.JoinStrategy.Broadcast),
+      rightCommonNull,
+      "",
     )
-    cases.foreach { case (label, (leftParts, rightParts)) =>
-      withClue(s"$label: ") {
-        ScarletConf.set(originalConf.copy(columnarExecution = true))
-        val plan = broadcastPlan(leftParts, rightParts)
-        ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some("BroadcastRightOuter(Scan, Scan)")
-        ColumnarPlanner.tryRun(plan).isDefined shouldBe true
-        val columnar = collect(plan, columnar = true)
-        agree(columnar, collect(plan, columnar = false))
-        if (label.contains("dropped null build")) then containsInt(columnar, 99) shouldBe false
-      }
-    }
-    withClue("empty build keeps a null probe value: ") {
-      ScarletConf.set(originalConf.copy(columnarExecution = true))
-      val plan = Plan.RightOuterJoinOp(noRows, nullProbe, Some(Plan.JoinStrategy.Broadcast))
-      ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some("BroadcastRightOuter(Scan, Scan)")
-      ColumnarPlanner.tryRun(plan).isDefined shouldBe true
-      agree(collect(plan, columnar = true), collect(plan, columnar = false))
-    }
-    withClue("empty probe drops a null build value: ") {
-      ScarletConf.set(originalConf.copy(columnarExecution = true))
-      val plan = Plan.RightOuterJoinOp(nullBuild, noRows, Some(Plan.JoinStrategy.Broadcast))
-      ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some("BroadcastRightOuter(Scan, Scan)")
-      ColumnarPlanner.tryRun(plan).isDefined shouldBe true
-      val row = collect(plan, columnar = false)
-      agree(collect(plan, columnar = true), row)
-      JoinDigest.fromOuter(row).total shouldBe 0L
-    }
+    val _ = agreeJoin(
+      "empty build keeps a null probe value: ",
+      broadcastConf,
+      Plan.RightOuterJoinOp(noRows, nullProbe, Some(Plan.JoinStrategy.Broadcast)),
+      broadcastShape,
+      None,
+      emptyTotal = false,
+    )
+    val _ = agreeJoin(
+      "empty probe drops a null build value: ",
+      broadcastConf,
+      Plan.RightOuterJoinOp(nullBuild, noRows, Some(Plan.JoinStrategy.Broadcast)),
+      broadcastShape,
+      None,
+      emptyTotal = true,
+    )
   }
 
   it should "publish a null value as a clear bit and a missing partner as absence" in {
@@ -295,67 +272,31 @@ class TestRightOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAft
       "shuffle-hash" -> Some(Plan.JoinStrategy.ShuffleHash),
       "absent hint" -> Option.empty[Plan.JoinStrategy],
     )
-    val cases = Seq(
-      "null probe value" -> (
-        Seq(Seq(1 -> 100, 2 -> 200)),
-        Seq(Seq(pair(Some(2), Some(20)), pair(Some(1), None))),
-      ),
-      "null build value" -> (
-        Seq(Seq(pair(Some(2), Some(200)), pair(Some(1), None))),
-        Seq(Seq(1 -> 10, 2 -> 20)),
-      ),
-      "missing partner" -> (
-        Seq(Seq(1 -> 100)),
-        Seq(Seq(1 -> 10, 2 -> 20)),
-      ),
-      "null probe key and dropped null build key" -> (
-        Seq(Seq(pair(Some(1), Some(100)), pair(None, Some(99)), 0 -> 50)),
-        Seq(Seq(pair(Some(1), Some(10)), pair(None, Some(7)), 0 -> 5)),
-      ),
-      "real zero" -> (
-        Seq(Seq(pair(Some(1), Some(0)))),
-        Seq(Seq(pair(Some(1), Some(0)), pair(Some(3), Some(0)))),
-      ),
+    val cases = rightCommonNull :+ (
       "duplicate key with a null probe value" -> (
         Seq(Seq(1 -> 100, 1 -> 101)),
         Seq(Seq(1 -> 10, pair(Some(1), None))),
-      ),
+      )
     )
+    val hashShape = "HashRightOuter(Exchange(Scan), Exchange(Scan))"
     hints.foreach { case (hint, strategy) =>
-      cases.foreach { case (label, (leftParts, rightParts)) =>
-        withClue(s"$hint $label: ") {
-          ScarletConf.set(shuffledConf)
-          val plan = Plan.RightOuterJoinOp(source(leftParts), source(rightParts), strategy)
-          ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(
-            "HashRightOuter(Exchange(Scan), Exchange(Scan))",
-          )
-          ColumnarPlanner.tryRun(plan).isDefined shouldBe true
-          val columnar = collect(plan, columnar = true)
-          val row = collect(plan, columnar = false)
-          agree(columnar, row)
-          if (label.contains("dropped null build")) then containsInt(columnar, 99) shouldBe false
-        }
-      }
-      withClue(s"$hint empty build keeps a null probe value: ") {
-        ScarletConf.set(shuffledConf)
-        val plan = Plan.RightOuterJoinOp(noRows, nullProbe, strategy)
-        ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(
-          "HashRightOuter(Exchange(Scan), Exchange(Scan))",
-        )
-        ColumnarPlanner.tryRun(plan).isDefined shouldBe true
-        agree(collect(plan, columnar = true), collect(plan, columnar = false))
-      }
-      withClue(s"$hint empty probe drops a null build value: ") {
-        ScarletConf.set(shuffledConf)
-        val plan = Plan.RightOuterJoinOp(nullBuild, noRows, strategy)
-        ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(
-          "HashRightOuter(Exchange(Scan), Exchange(Scan))",
-        )
-        ColumnarPlanner.tryRun(plan).isDefined shouldBe true
-        val row = collect(plan, columnar = false)
-        agree(collect(plan, columnar = true), row)
-        JoinDigest.fromOuter(row).total shouldBe 0L
-      }
+      runRight(shuffledConf, hashShape, strategy, cases, hint)
+      val _ = agreeJoin(
+        s"$hint empty build keeps a null probe value: ",
+        shuffledConf,
+        Plan.RightOuterJoinOp(noRows, nullProbe, strategy),
+        hashShape,
+        None,
+        emptyTotal = false,
+      )
+      val _ = agreeJoin(
+        s"$hint empty probe drops a null build value: ",
+        shuffledConf,
+        Plan.RightOuterJoinOp(nullBuild, noRows, strategy),
+        hashShape,
+        None,
+        emptyTotal = true,
+      )
     }
   }
 
@@ -592,6 +533,51 @@ class TestRightOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAft
     )
     SortMerge.rightOuter(leftBatch, rightBatch).length shouldBe 2
   }
+
+  private type Parts = (Seq[Seq[(Int, Int)]], Seq[Seq[(Int, Int)]])
+
+  /** Null-value rows shared by broadcast and shuffle-hash. The right input is the probe. */
+  private def rightCommonNull: Seq[(String, Parts)] =
+    Seq(
+      "null probe value" -> (
+        Seq(Seq(1 -> 100, 2 -> 200)),
+        Seq(Seq(pair(Some(2), Some(20)), pair(Some(1), None))),
+      ),
+      "null build value" -> (
+        Seq(Seq(pair(Some(2), Some(200)), pair(Some(1), None))),
+        Seq(Seq(1 -> 10, 2 -> 20)),
+      ),
+      "missing left partner" -> (
+        Seq(Seq(1 -> 100)),
+        Seq(Seq(1 -> 10, 2 -> 20)),
+      ),
+      "missing partner" -> (
+        Seq(Seq(1 -> 100)),
+        Seq(Seq(1 -> 10, 2 -> 20)),
+      ),
+      "null probe key and dropped null build key" -> (
+        Seq(Seq(pair(Some(1), Some(100)), pair(None, Some(99)), 0 -> 50)),
+        Seq(Seq(pair(Some(1), Some(10)), pair(None, Some(7)), 0 -> 5)),
+      ),
+      "real zero" -> (
+        Seq(Seq(pair(Some(1), Some(0)))),
+        Seq(Seq(pair(Some(1), Some(0)), pair(Some(3), Some(0)))),
+      ),
+    )
+
+  private def runRight(
+      conf: ScarletConf,
+      shape: String,
+      strategy: Option[Plan.JoinStrategy],
+      cases: Seq[(String, Parts)],
+      hint: String,
+  ): Unit =
+    cases.foreach { case (label, (leftParts, rightParts)) =>
+      val prefix = if hint.isEmpty then s"$label: " else s"$hint $label: "
+      val plan = Plan.RightOuterJoinOp(source(leftParts), source(rightParts), strategy)
+      val forbid = if label.contains("dropped null build") then Some(99) else None
+      val _ = agreeJoin(prefix, conf, plan, shape, forbid, emptyTotal = false)
+    }
 
   private def shuffledConf: ScarletConf =
     originalConf.copy(columnarExecution = true, defaultShufflePartitions = 4)

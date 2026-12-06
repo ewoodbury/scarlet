@@ -11,10 +11,44 @@ import com.ewoodbury.scarlet.support.Check
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
+ * Shared plan, row-path oracle, and outer-column read for the long and string outer tables. Each
+ * suite still passes its own shape text and its own batches.
+ */
+trait KeyedOuterSupport extends org.scalatest.Assertions with Matchers:
+
+  protected def ran(plan: Plan[_]): Int =
+    ColumnarPlanner.tryRun(plan) match
+      case Some(parts) => parts.iterator.map(_.data.size).sum
+      case None => fail("columnar path declined")
+
+  protected def same[A](joined: DistCollection[A]): Unit =
+    joined.collect().toList should contain theSameElementsAs row(joined.collect().toList)
+
+  protected def outerColumns(plan: Plan[_], label: String): (Vector[ColumnBatch], AbsentSide) =
+    val op = ColumnarPlanner.lower(plan).getOrElse(fail(s"expected a $label outer plan"))
+    ColumnarInterpreter.interpret(plan, op) match
+      case ColumnarInterpreter.Columns.Outer(parts, absent) => (parts, absent)
+      case other => fail(s"expected outer columns, got $other")
+
+  protected def row[A](body: => A): A =
+    val saved = ScarletConf.get
+    try
+      ScarletConf.set(saved.copy(columnarExecution = false))
+      ScarletRuntime.get.shuffle.clear()
+      body
+    finally
+      ScarletConf.set(saved)
+      ScarletRuntime.get.shuffle.clear()
+
+/**
  * Long outer joins. A null value stays on the row path. A missing partner is an absence bit. Order
  * is not part of the contract.
  */
-class TestLongOuterJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestLongOuterJoin
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with KeyedOuterSupport:
 
   private val originalConf = ScarletConf.get
 
@@ -148,7 +182,7 @@ class TestLongOuterJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEac
       val plan = outerPlan(side, left, right, strategy)
       ran(plan) should be > 0
       same(DistCollection(plan))
-      val (parts, absentSide) = outerColumns(plan)
+      val (parts, absentSide) = outerColumns(plan, "long")
       assertZeroMissesNull(side, parts, absentSide)
     }
   }
@@ -201,7 +235,7 @@ class TestLongOuterJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEac
       val plan = outerPlan(side, left, right, None)
       ran(plan) should be > 0
       same(DistCollection(plan))
-      val (parts, absent) = outerColumns(plan)
+      val (parts, absent) = outerColumns(plan, "long")
       parts.length shouldBe 4
       parts.zipWithIndex.foreach { (batch, part) =>
         val keys = int64(batch, 0)
@@ -305,20 +339,6 @@ class TestLongOuterJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEac
       if (strategy.contains(Plan.JoinStrategy.Broadcast)) then "Scan" else "Exchange(Scan)"
     s"$node($child, $child)"
 
-  private def ran(plan: Plan[_]): Int =
-    ColumnarPlanner.tryRun(plan) match
-      case Some(parts) => parts.iterator.map(_.data.size).sum
-      case None => fail("columnar path declined")
-
-  private def same[A](joined: DistCollection[A]): Unit =
-    joined.collect().toList should contain theSameElementsAs row(joined.collect().toList)
-
-  private def outerColumns(plan: Plan[_]): (Vector[ColumnBatch], AbsentSide) =
-    val op = ColumnarPlanner.lower(plan).getOrElse(fail("expected a long outer plan"))
-    ColumnarInterpreter.interpret(plan, op) match
-      case ColumnarInterpreter.Columns.Outer(parts, absent) => (parts, absent)
-      case other => fail(s"expected outer columns, got $other")
-
   @SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.Null"))
   private def assertDecoded(side: String, batch: ColumnBatch, absent: AbsentSide): Unit =
     LongOuterDecode.decode(batch, absent).foreach { row =>
@@ -382,13 +402,3 @@ class TestLongOuterJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEac
   private def absent: java.lang.Long = null
 
   private def longRef(value: Long): java.lang.Long = java.lang.Long.valueOf(value)
-
-  private def row[A](body: => A): A =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()
