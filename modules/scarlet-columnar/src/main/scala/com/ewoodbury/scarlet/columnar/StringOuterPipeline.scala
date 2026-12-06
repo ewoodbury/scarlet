@@ -307,12 +307,12 @@ object StringOuterPipeline:
 
   /**
    * Sorted-side bytes for the present keys of `batch`. Zero present keys retain nothing. The
-   * dictionary term is [[StringHashJoinSpill.dictionaryBytes]].
+   * dictionary term is [[StringHashCount.dictionaryBytes]].
    */
   private def retainedSide(batch: ColumnBatch): Long =
     val rows = presentKeys(batch)
     if (rows <= 0) then 0L
-    else rows.toLong * (8L + 4L + 4L + 1L) + StringHashJoinSpill.dictionaryBytes(batch) + 64L
+    else rows.toLong * (8L + 4L + 4L + 1L) + StringHashCount.dictionaryBytes(batch) + 64L
 
   private def overBudget(left: ColumnBatch, right: ColumnBatch, conf: ScarletConf): Boolean =
     conf.spillEnabled && retainedSide(left) + retainedSide(right) > conf.spillBudgetBytes

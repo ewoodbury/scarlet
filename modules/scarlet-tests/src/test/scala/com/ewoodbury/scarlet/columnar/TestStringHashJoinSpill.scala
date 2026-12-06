@@ -39,8 +39,8 @@ class TestStringHashJoinSpill extends AnyFlatSpec with Matchers with BeforeAndAf
     StringHashJoinSpill.retainedBytes(rows, entries, dictionary) shouldBe expected
 
     val batch = BatchCodec.stringIntPairs(Seq(accent -> 1, accent -> 2, "😀" -> 3))
-    StringHashJoinSpill.dictionaryEntries(batch) shouldBe 2
-    StringHashJoinSpill.dictionaryBytes(batch) shouldBe utf8Length(accent) + utf8Length("😀")
+    StringHashCount.dictionaryEntries(batch) shouldBe 2
+    StringHashCount.dictionaryBytes(batch) shouldBe utf8Length(accent) + utf8Length("😀")
     utf8Length(accent) shouldBe 2L
     utf8Length(decomposed) shouldBe 3L
     utf8Length("") shouldBe 0L
@@ -83,8 +83,8 @@ class TestStringHashJoinSpill extends AnyFlatSpec with Matchers with BeforeAndAf
     val probe = pairs(Seq("" -> 10, "" -> 11, accent -> 20, decomposed -> 30))
     val memory = join(build, probe, partitions = 1)
     val batch = Check.first(build)
-    val entries = StringHashJoinSpill.dictionaryEntries(batch)
-    val dictionary = StringHashJoinSpill.dictionaryBytes(batch)
+    val entries = StringHashCount.dictionaryEntries(batch)
+    val dictionary = StringHashCount.dictionaryBytes(batch)
     entries shouldBe 3
     dictionary shouldBe utf8Length("") + utf8Length(accent) + utf8Length(decomposed)
     val budget = StringHashJoinSpill.retainedBytes(half + 1, entries, dictionary)
@@ -130,8 +130,8 @@ class TestStringHashJoinSpill extends AnyFlatSpec with Matchers with BeforeAndAf
     hot.length shouldBe half * 2
     val budget = StringHashJoinSpill.retainedBytes(
       half,
-      StringHashJoinSpill.dictionaryEntries(hot),
-      StringHashJoinSpill.dictionaryBytes(hot),
+      StringHashCount.dictionaryEntries(hot),
+      StringHashCount.dictionaryBytes(hot),
     )
     estimate(hot) should be > budget
 
@@ -169,15 +169,15 @@ class TestStringHashJoinSpill extends AnyFlatSpec with Matchers with BeforeAndAf
     val buckets = HashExchange.partitionAllUtf8(build, keyOrdinal = 0, parent, parallelism = 1)
     val hot = Check.maximumBy(buckets)(_.length)
     hot.length shouldBe half * 2
-    StringHashJoinSpill.dictionaryEntries(hot) shouldBe 2
+    StringHashCount.dictionaryEntries(hot) shouldBe 2
     val budget = math.max(
       StringHashJoinSpill.retainedBytes(half, 1, utf8Length(leftKey)),
       StringHashJoinSpill.retainedBytes(half, 1, utf8Length(rightKey)),
     )
     val sharedPiece = StringHashJoinSpill.retainedBytes(
       half,
-      StringHashJoinSpill.dictionaryEntries(hot),
-      StringHashJoinSpill.dictionaryBytes(hot),
+      StringHashCount.dictionaryEntries(hot),
+      StringHashCount.dictionaryBytes(hot),
     )
     sharedPiece should be > budget
     estimate(hot) should be > budget
@@ -228,8 +228,8 @@ class TestStringHashJoinSpill extends AnyFlatSpec with Matchers with BeforeAndAf
     val build = pairs(rowsOf("hot", rows, identity))
     val probe = pairs(Seq("hot" -> 7))
     val batch = Check.first(build)
-    val entries = StringHashJoinSpill.dictionaryEntries(batch)
-    val dictionary = StringHashJoinSpill.dictionaryBytes(batch)
+    val entries = StringHashCount.dictionaryEntries(batch)
+    val dictionary = StringHashCount.dictionaryBytes(batch)
     val budget = StringHashJoinSpill.retainedBytes(1, entries, dictionary)
     val estimate = StringHashJoinSpill.retainedBytes(rows, entries, dictionary)
     estimate should be > budget
@@ -258,8 +258,8 @@ class TestStringHashJoinSpill extends AnyFlatSpec with Matchers with BeforeAndAf
     val probe = pairs(probeRows)
     val memory = join(build, probe, partitions = 1)
     val batch = Check.first(build)
-    val entries = StringHashJoinSpill.dictionaryEntries(batch)
-    val dictionary = StringHashJoinSpill.dictionaryBytes(batch)
+    val entries = StringHashCount.dictionaryEntries(batch)
+    val dictionary = StringHashCount.dictionaryBytes(batch)
     entries shouldBe 2
     val budget = StringHashJoinSpill.retainedBytes(half, entries, dictionary)
     StringHashJoinSpill.retainedBytes(half * 2, entries, dictionary) should be > budget
@@ -284,8 +284,8 @@ class TestStringHashJoinSpill extends AnyFlatSpec with Matchers with BeforeAndAf
     val batch = Check.first(build)
     val budget = StringHashJoinSpill.retainedBytes(
       half,
-      StringHashJoinSpill.dictionaryEntries(batch),
-      StringHashJoinSpill.dictionaryBytes(batch),
+      StringHashCount.dictionaryEntries(batch),
+      StringHashCount.dictionaryBytes(batch),
     )
     StringHashJoinSpill.retainedBytes(half * 2, 1, 0L) should be > budget
 
@@ -313,8 +313,8 @@ class TestStringHashJoinSpill extends AnyFlatSpec with Matchers with BeforeAndAf
     val selected = Selected(batch, Array.tabulate(survivors)(index => index * 2), survivors)
     val probe = Vector(BatchCodec.stringIntPairs(Seq("a" -> 50, "f" -> 60, "drop" -> 70)))
     val memory = joinSelected(selected, probe)
-    val entries = StringHashJoinSpill.dictionaryEntries(batch)
-    val dictionary = StringHashJoinSpill.dictionaryBytes(batch)
+    val entries = StringHashCount.dictionaryEntries(batch)
+    val dictionary = StringHashCount.dictionaryBytes(batch)
     entries shouldBe 3
     val budget = StringHashJoinSpill.retainedBytes(group, entries, dictionary)
     StringHashJoinSpill.retainedBytes(survivors, entries, dictionary) should be > budget
@@ -351,8 +351,8 @@ class TestStringHashJoinSpill extends AnyFlatSpec with Matchers with BeforeAndAf
     val probe = pairs(Seq("" -> 1, "c" -> 2, "d" -> 3, "a" -> 4))
     val memory = join(build, probe, partitions = 3)
     val batch = Check.first(build)
-    val entries = StringHashJoinSpill.dictionaryEntries(batch)
-    val dictionary = StringHashJoinSpill.dictionaryBytes(batch)
+    val entries = StringHashCount.dictionaryEntries(batch)
+    val dictionary = StringHashCount.dictionaryBytes(batch)
     val budget = StringHashJoinSpill.retainedBytes(half, entries, dictionary)
     val parent = StringHashJoinSpill.retainedBytes(half * 2, entries, dictionary)
     parent should be > budget
@@ -391,8 +391,8 @@ class TestStringHashJoinSpill extends AnyFlatSpec with Matchers with BeforeAndAf
     val batch = Check.first(build)
     val budget = StringHashJoinSpill.retainedBytes(
       half,
-      StringHashJoinSpill.dictionaryEntries(batch),
-      StringHashJoinSpill.dictionaryBytes(batch),
+      StringHashCount.dictionaryEntries(batch),
+      StringHashCount.dictionaryBytes(batch),
     )
 
     withConf(budget) { dir =>
@@ -431,8 +431,8 @@ class TestStringHashJoinSpill extends AnyFlatSpec with Matchers with BeforeAndAf
   private def estimate(bucket: ColumnBatch): Long =
     StringHashJoinSpill.retainedBytes(
       bucket.length,
-      StringHashJoinSpill.dictionaryEntries(bucket),
-      StringHashJoinSpill.dictionaryBytes(bucket),
+      StringHashCount.dictionaryEntries(bucket),
+      StringHashCount.dictionaryBytes(bucket),
     )
 
   private def ordered(rows: Seq[(String, Int, Int)]): Seq[(String, Int, Int)] =

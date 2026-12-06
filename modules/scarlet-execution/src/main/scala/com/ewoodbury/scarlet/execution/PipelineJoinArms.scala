@@ -210,8 +210,8 @@ private[execution] object PipelineJoinArms:
         if (rows > 0) then
           val estimate = StringHashJoinSpill.retainedBytes(
             rows,
-            StringHashJoinSpill.dictionaryEntries(buildBatch),
-            StringHashJoinSpill.dictionaryBytes(buildBatch),
+            StringHashCount.dictionaryEntries(buildBatch),
+            StringHashCount.dictionaryBytes(buildBatch),
           )
           val budget = ColumnarPlanner.activeConf.broadcastBuildBudgetBytes
           if (estimate > budget) then
