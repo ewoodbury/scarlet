@@ -2,8 +2,8 @@ package com.ewoodbury.scarlet.sql
 
 import scala.jdk.CollectionConverters.*
 
-import net.sf.jsqlparser.expression.{CaseExpression, Expression, NullValue, StringValue}
 import net.sf.jsqlparser.expression.operators.relational.EqualsTo
+import net.sf.jsqlparser.expression.{CaseExpression, Expression, NullValue, StringValue}
 
 import com.ewoodbury.scarlet.core.*
 
