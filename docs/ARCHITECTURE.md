@@ -42,11 +42,8 @@ executor (`StageExecutor`/`ShuffleHandler`/`ExecutionPlanner` dispatch only on `
 Execution is synchronous. There is no effect type on the path; Cats Effect was removed.
 
 `Sql.run` is a frontend onto the same service: it builds wide `DistCollection` plans and
-does not compile SQL itself. `DefaultExecutionService` special-cases a `Plan.RelOp` join,
-group, sort, limit, and a filter, compute, or project above one of those: a
-`ColumnarPlanner.tryRun` miss encodes the row child once and finishes on
-`ColumnStage`; a plan that cannot lower is refused. Construction of those nodes
-goes through `ColumnLower`. Every wide physical tree (a narrow scan, filter,
+does not compile SQL itself. `DefaultExecutionService` hands a `Plan.RelOp` to
+`RelStage`, which lowers its `Rel` tree through `ColumnLower`. Every wide physical tree (a narrow scan, filter,
 project, compute, and limit tree, a group, a hash or broadcast join, a sort,
 and the set and window nodes) runs on `ColumnStage` / `StageExecutor`, the
 only wide executor; a tree it does not accept is refused. A keyed group and a
