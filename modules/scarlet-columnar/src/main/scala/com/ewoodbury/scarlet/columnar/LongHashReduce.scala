@@ -2,8 +2,6 @@ package com.ewoodbury.scarlet.columnar
 
 import java.util.concurrent.atomic.{AtomicInteger, AtomicLong}
 
-import com.ewoodbury.scarlet.core.ScarletConf
-
 /**
  * Hash reduce over `Int64` keys and `Int64` values.
  *
@@ -42,10 +40,27 @@ import com.ewoodbury.scarlet.core.ScarletConf
  * not [[byKey]]. A null value uses the missing-group rule above.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-object LongHashReduce:
+object LongHashReduce extends HashReduceCore:
 
   trait LongBinOp:
     def apply(left: Long, right: Long): Long
+
+  type Op = LongBinOp
+  protected def emptyPairs: ColumnBatch = ColumnBatches.emptyLongPairs
+  protected def reduceBatch(batch: ColumnBatch, op: LongBinOp): ColumnBatch =
+    int64(batch, keyOrdinal = 0, valueOrdinal = 1, op)
+  protected def reduceSelected(one: Selected, from: Int, until: Int, op: LongBinOp): ColumnBatch =
+    int64Selected(one, from, until, keyOrdinal = 0, valueOrdinal = 1, op)
+
+  /** The bucket is `Long.hashCode`, the same rule `HashPartitioner` uses for a `Long` key. */
+  protected def partition(
+      combined: Vector[ColumnBatch],
+      numPartitions: Int,
+      parallelism: Int,
+  ): Vector[ColumnBatch] =
+    HashExchange.partitionAllInt64(combined, keyOrdinal = 0, numPartitions, parallelism)
+  protected def spill: PairReduceSpill[LongBinOp] = LongHashReduceSpill
+  protected def afterCombine(): Unit = releaseOversized()
 
   def int64(
       batch: ColumnBatch,
@@ -146,74 +161,6 @@ object LongHashReduce:
       table.compact()
 
   /**
-   * Partial-reduce each morsel, merge those partials per input batch, exchange on the key, then
-   * reduce each bucket. An empty input is `numPartitions` empty long-pair batches. The exchange
-   * bucket is `Long.hashCode`, the same rule `HashPartitioner` uses for a `Long` key.
-   *
-   * Spill is off unless [[ScarletConf.spillEnabled]] is set. A bucket whose
-   * [[LongHashReduceSpill.retainedBytes]] estimate is above [[ScarletConf.spillBudgetBytes]] is
-   * sub-partitioned, written morsel by morsel, and folded with [[int64]] on the concatenation of
-   * the running partial and the new one. That path runs one bucket at a time, so the bucket's file
-   * is deleted before the next bucket opens a store. A run whose buckets all fit stays on
-   * [[MorselScheduler]], including when spill is enabled and none of them exceed the budget. Spill
-   * off is the in-memory [[int64]] result. A spilled bucket may change first-seen output order.
-   */
-  def byKey(
-      batches: Vector[ColumnBatch],
-      numPartitions: Int,
-      parallelism: Int,
-      batchSize: Int,
-      op: LongBinOp,
-  ): Vector[ColumnBatch] =
-    require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
-    require(parallelism > 0, s"parallelism must be positive, got $parallelism")
-    require(batchSize > 0, s"batch size must be positive, got $batchSize")
-    val _ = byKeyCalls.incrementAndGet()
-    if (batches.isEmpty) then Vector.fill(numPartitions)(ColumnBatches.emptyLongPairs)
-    else
-      try
-        val combined = PartialCombine.perBatch(
-          batches,
-          batchSize,
-          parallelism,
-          morsel => int64(morsel, keyOrdinal = 0, valueOrdinal = 1, op),
-          partials => int64(partials, keyOrdinal = 0, valueOrdinal = 1, op),
-        )
-        reduceExchanged(combined, numPartitions, parallelism, batchSize, op)
-      finally releaseOversized()
-
-  /**
-   * [[byKey]] for a selection. Each live prefix is partial-reduced, the dense partials are
-   * exchanged, and each bucket is reduced with [[int64]]. Filtered rows die in the scan. An empty
-   * input is `numPartitions` empty long-pair batches. Spill matches [[byKey]]: the bucket is dense
-   * partials, so the estimate is [[LongHashReduceSpill.retainedBytes]] of that length.
-   */
-  def byKeySelected(
-      selected: Vector[Selected],
-      numPartitions: Int,
-      parallelism: Int,
-      batchSize: Int,
-      op: LongBinOp,
-  ): Vector[ColumnBatch] =
-    val _ = byKeySelectedCalls.incrementAndGet()
-    require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
-    require(parallelism > 0, s"parallelism must be positive, got $parallelism")
-    require(batchSize > 0, s"batch size must be positive, got $batchSize")
-    if (selected.isEmpty) then Vector.fill(numPartitions)(ColumnBatches.emptyLongPairs)
-    else
-      try
-        val combined = PartialCombine.perBatchSelected(
-          selected,
-          batchSize,
-          parallelism,
-          (one, from, until) =>
-            int64Selected(one, from, until, keyOrdinal = 0, valueOrdinal = 1, op),
-          partials => int64(partials, keyOrdinal = 0, valueOrdinal = 1, op),
-        )
-        reduceExchanged(combined, numPartitions, parallelism, batchSize, op)
-      finally releaseOversized()
-
-  /**
    * Reduce pairs a caller supplies. No pair column is read.
    *
    * `rows` sizes the table the way [[int64]] sizes one morsel. A zero estimate publishes an empty
@@ -233,19 +180,6 @@ object LongHashReduce:
       table.supplyPairs(supply)
       table.compact()
 
-  /** [[byKey]] entries since the last [[resetByKeyForTest]]. [[byKeySelected]] does not count. */
-  private[scarlet] def byKeyCallsForTest: Int = byKeyCalls.get
-
-  /**
-   * [[byKeySelected]] entries since the last [[resetByKeyForTest]]. [[byKey]] does not count.
-   */
-  private[scarlet] def byKeySelectedCallsForTest: Int = byKeySelectedCalls.get
-
-  /** Clears [[byKeyCallsForTest]] and [[byKeySelectedCallsForTest]]. */
-  private[scarlet] def resetByKeyForTest(): Unit =
-    byKeyCalls.set(0)
-    byKeySelectedCalls.set(0)
-
   /**
    * Exchange combined partials and reduce each bucket. Called by the folded long reduce; [[byKey]]
    * and [[byKeySelected]] go through `reduceExchanged` instead. An empty input is `numPartitions`
@@ -260,24 +194,6 @@ object LongHashReduce:
   ): Vector[ColumnBatch] =
     if (combined.isEmpty) then Vector.fill(numPartitions)(ColumnBatches.emptyLongPairs)
     else reduceExchanged(combined, numPartitions, parallelism, batchSize, op)
-
-  /** Exchange combined partials and reduce each bucket. */
-  private def reduceExchanged(
-      combined: Vector[ColumnBatch],
-      numPartitions: Int,
-      parallelism: Int,
-      batchSize: Int,
-      op: LongBinOp,
-  ): Vector[ColumnBatch] =
-    val buckets =
-      HashExchange.partitionAllInt64(combined, keyOrdinal = 0, numPartitions, parallelism)
-    val conf = ScarletConf.get
-    if (buckets.exists(bucket => LongHashReduceSpill.exceeds(bucket, conf))) then
-      buckets.map(bucket => LongHashReduceSpill.finish(bucket, parallelism, batchSize, conf, op))
-    else
-      MorselScheduler.map(buckets, parallelism) { (_, bucket) =>
-        int64(bucket, keyOrdinal = 0, valueOrdinal = 1, op)
-      }
 
   private def reduce(keys: Int64Column, values: Int64Column, op: LongBinOp): ColumnBatch =
     val table = borrow(keys.length, op)
@@ -295,8 +211,6 @@ object LongHashReduce:
   private val allocatedTables = new AtomicLong
   private val reusedTables = new AtomicLong
   private val peakSlots = new AtomicInteger
-  private val byKeyCalls = new AtomicInteger
-  private val byKeySelectedCalls = new AtomicInteger
 
   private val locals: ThreadLocal[Table | Null] = new ThreadLocal[Table | Null]()
 
