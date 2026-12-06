@@ -33,14 +33,13 @@ private[sql] object SqlSubquery:
   ): SqlConvert.Frame =
     val plain = body(select)
     val inner = open(plain, frame)
-    if itemsNested(plain) then throw new IllegalArgumentException(nestedMessage)
-    val selected = selectedColumn(plain, inner)
-    requireKey(frame, outerColumn, inner, selected)
+    val (keyed, selected) = selectedColumn(plain, frame, inner)
+    requireKey(frame, outerColumn, keyed, selected)
     val grouped = plain.getGroupBy
     if grouped == null then
       if plain.getHaving != null then SqlConvert.unsupported(plain.getHaving)
-      plainMembership(plain, frame, inner, outerColumn, selected, isNot)
-    else groupedMembership(plain, grouped, frame, inner, outerColumn, selected, isNot)
+      plainMembership(plain, frame, keyed, outerColumn, selected, isNot)
+    else groupedMembership(plain, grouped, frame, keyed, outerColumn, selected, isNot)
 
   /**
    * Left join, then the rows whose partner count is missing. Projects back to the outer schema.
@@ -80,19 +79,25 @@ private[sql] object SqlSubquery:
   private def open(plain: PlainSelect, frame: SqlConvert.Frame): SqlConvert.Frame =
     SqlConvert.bind(frame.tables, plain.getFromItem)
 
-  private def itemsNested(plain: PlainSelect): Boolean =
-    SqlConvert.itemsOf(plain).exists { item =>
-      val expression = item.getExpression
-      expression != null && nested(expression)
-    }
-
-  private def selectedColumn(plain: PlainSelect, inner: SqlConvert.Frame): Int =
+  /**
+   * The one IN key. A column stays put. An uncorrelated scalar, or any other expression the binder
+   * already places, becomes one column. An outer column inside that expression stays rejected.
+   */
+  private def selectedColumn(
+      plain: PlainSelect,
+      outer: SqlConvert.Frame,
+      inner: SqlConvert.Frame,
+  ): (SqlConvert.Frame, Int) =
     SqlConvert.itemsOf(plain) match
       case List(item) =>
-        SqlConvert.unwrap(SqlConvert.expressionOf(item)) match
+        val expr = SqlConvert.expressionOf(item)
+        if reachesOuter(expr, outer, inner) then throw new IllegalArgumentException(nestedMessage)
+        SqlConvert.unwrap(expr) match
           case column: Column =>
-            SqlFrom.owned(inner, column).getOrElse(throw new IllegalArgumentException(oneKey))
-          case _ => throw new IllegalArgumentException(oneKey)
+            val ordinal =
+              SqlFrom.owned(inner, column).getOrElse(throw new IllegalArgumentException(oneKey))
+            (inner, ordinal)
+          case _ => SqlExpr.side(expr, inner)
       case _ => throw new IllegalArgumentException(oneKey)
 
   private def requireKey(
