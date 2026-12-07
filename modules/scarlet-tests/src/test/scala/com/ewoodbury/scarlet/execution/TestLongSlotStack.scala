@@ -1,15 +1,11 @@
 package com.ewoodbury.scarlet.execution
 
-import scala.io.Source
-import scala.util.Using
-
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.ScarletConf
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -20,7 +16,7 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * blank allowlist pin does not name this route. The pins for these two labels are `byKeySelected`.
  * A checksum with a blank pin is not that route. The join labels that are blank stay blank.
  */
-class TestLongSlotStack extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestLongSlotStack extends AnyFlatSpec with BeforeAndAfterEach with SlotStackSupport:
 
   private val saved = ScarletConf.get
 
@@ -80,7 +76,9 @@ class TestLongSlotStack extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     pins.foreach(pin => pin shouldBe "")
   }
 
-  /** Two key or value slots over one long `mapValues`. Mapped key `-1` and values `2` and `3` drop. */
+  /**
+   * Two key or value slots over one long `mapValues`. Mapped key `-1` and values `2` and `3` drop.
+   */
   private def stack: DistCollection[(Long, Long)] =
     pairs
       .map((pair: (Long, Long)) => (pair._1 + 1L, pair._2))
@@ -98,36 +96,3 @@ class TestLongSlotStack extends AnyFlatSpec with Matchers with BeforeAndAfterEac
   private def otherByKey: Int =
     HashCount.byKeyCallsForTest + HashReduce.byKeyCallsForTest +
       StringHashCount.byKeyCallsForTest + StringHashReduce.byKeyCallsForTest
-
-  private def published[A](plan: Plan[A]): Seq[A] =
-    ScarletRuntime.get.shuffle.clear()
-    val parts =
-      ColumnarPlanner.tryRun(plan).getOrElse(fail("columnar path did not publish a batch"))
-    parts.flatMap(_.data.toSeq)
-
-  private def row[A](body: => A): A =
-    val current = ScarletConf.get
-    try
-      ScarletConf.set(current.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(current)
-      ScarletRuntime.get.shuffle.clear()
-
-  private def allowlistLines: Seq[String] =
-    val stream = Option(getClass.getClassLoader.getResourceAsStream("admission-allowlist.txt"))
-      .getOrElse(fail("admission-allowlist.txt is missing"))
-    Using.resource(Source.fromInputStream(stream, "UTF-8")) { source =>
-      source.mkString
-        .replace("\r\n", "\n")
-        .split("\n")
-        .toSeq
-        .map(_.trim)
-        .filter(line => line.nonEmpty && !line.startsWith("#"))
-    }
-
-  /** The fused entry. A blank pin is empty. */
-  private def entry(line: String): String =
-    val fields = line.split("\t", -1)
-    if (fields.length < 3) then "" else fields(2)
