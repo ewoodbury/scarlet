@@ -1,6 +1,5 @@
 package com.ewoodbury.scarlet.execution
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -12,25 +11,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
  * TPC-H 8 market share. Supplier waits behind lineitem. America keeps Brazil 10 of 40 in 1995, and
  * the only 1996 row. Asia, brass, and 1994 stay out.
  */
-class TestSqlQ8 extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val original = ScarletConf.get
-  private val base = original.copy(
-    columnarExecution = true,
-    columnarBatchSize = 4,
-    threadPoolSize = 2,
-    defaultShufflePartitions = 2,
-    spillEnabled = false,
-  )
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(base)
-
-  override def afterEach(): Unit =
-    ScarletConf.set(original)
-    ()
+class TestSqlQ8 extends AnyFlatSpec with Matchers with SqlBatch:
 
   "query 8" should "divide Brazil volume by the year" in {
     val columnar = cells(columnar = true)

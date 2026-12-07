@@ -1,6 +1,5 @@
 package com.ewoodbury.scarlet.execution
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -9,25 +8,7 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /** TPC-H 3 and 10 put a measure between group keys. The output follows that select list. */
-class TestSqlGroupOrder extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val original = ScarletConf.get
-  private val base = original.copy(
-    columnarExecution = true,
-    columnarBatchSize = 4,
-    threadPoolSize = 2,
-    defaultShufflePartitions = 2,
-    spillEnabled = false,
-  )
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(base)
-
-  override def afterEach(): Unit =
-    ScarletConf.set(original)
-    ()
+class TestSqlGroupOrder extends AnyFlatSpec with Matchers with SqlBatch:
 
   "a measure between keys" should "keep the select order" in {
     val columnar = cells(ordered, columnar = true)

@@ -1,6 +1,5 @@
 package com.ewoodbury.scarlet.execution
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.DistCollection
@@ -11,25 +10,7 @@ import com.ewoodbury.scarlet.core.*
  * stays in place. Rows match optimize off, the row path, and DuckDB.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals"))
-class TestSqlNestedLimit extends AnyFlatSpec with BeforeAndAfterEach with SqlQueryCheck:
-
-  private val original = ScarletConf.get
-  private val base = original.copy(
-    columnarExecution = true,
-    columnarBatchSize = 4,
-    threadPoolSize = 2,
-    defaultShufflePartitions = 2,
-    spillEnabled = false,
-  )
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(base)
-
-  override def afterEach(): Unit =
-    ScarletConf.set(original)
-    ()
+class TestSqlNestedLimit extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def same(sql: String, expected: List[Vector[Cell]]): String =
     agreePaths(sql, expected, tables)

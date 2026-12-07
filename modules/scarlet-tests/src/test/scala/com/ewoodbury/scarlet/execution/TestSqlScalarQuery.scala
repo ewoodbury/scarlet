@@ -1,6 +1,5 @@
 package com.ewoodbury.scarlet.execution
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -12,25 +11,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
  * An uncorrelated scalar runs once. Zero rows are null. Two or more rows fail the query. It may
  * sit in the select list, on one side of a compare, or as a `BETWEEN` bound.
  */
-class TestSqlScalarQuery extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val original = ScarletConf.get
-  private val base = original.copy(
-    columnarExecution = true,
-    columnarBatchSize = 4,
-    threadPoolSize = 2,
-    defaultShufflePartitions = 2,
-    spillEnabled = false,
-  )
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(base)
-
-  override def afterEach(): Unit =
-    ScarletConf.set(original)
-    ()
+class TestSqlScalarQuery extends AnyFlatSpec with Matchers with SqlBatch:
 
   "a scalar in the select list" should "repeat the one value, including a null outer row" in {
     rows(

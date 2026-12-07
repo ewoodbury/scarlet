@@ -1,6 +1,5 @@
 package com.ewoodbury.scarlet.execution
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -12,25 +11,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
  * TPC-H 17. Yearly average is the small-quantity price divided by 7. The cutoff is 0.2 times the
  * average quantity of that part. A large line of the same part, and another brand, stay out.
  */
-class TestSqlQ17 extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val original = ScarletConf.get
-  private val base = original.copy(
-    columnarExecution = true,
-    columnarBatchSize = 4,
-    threadPoolSize = 2,
-    defaultShufflePartitions = 2,
-    spillEnabled = false,
-  )
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(base)
-
-  override def afterEach(): Unit =
-    ScarletConf.set(original)
-    ()
+class TestSqlQ17 extends AnyFlatSpec with Matchers with SqlBatch:
 
   "query 17" should "divide the small brand price by seven" in {
     val (columnar, plain, shape) = both(sql, tables)

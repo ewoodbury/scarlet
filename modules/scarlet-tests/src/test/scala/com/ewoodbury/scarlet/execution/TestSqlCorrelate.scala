@@ -1,6 +1,5 @@
 package com.ewoodbury.scarlet.execution
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -13,25 +12,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
  * the query fails when the key has two. `IN` and `EXISTS` keep the outer row when one inner row
  * matches. A null selected `IN` key makes `NOT IN` unknown for the outer rows of that key.
  */
-class TestSqlCorrelate extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val original = ScarletConf.get
-  private val base = original.copy(
-    columnarExecution = true,
-    columnarBatchSize = 4,
-    threadPoolSize = 2,
-    defaultShufflePartitions = 2,
-    spillEnabled = false,
-  )
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(base)
-
-  override def afterEach(): Unit =
-    ScarletConf.set(original)
-    ()
+class TestSqlCorrelate extends AnyFlatSpec with Matchers with SqlBatch:
 
   "a correlated scalar" should "keep one value and null for a missing key" in {
     cells(

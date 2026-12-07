@@ -1,6 +1,5 @@
 package com.ewoodbury.scarlet.execution
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -13,25 +12,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
  * January. Supplier 10's revenue is 50, which is the maximum. April and the previous December stay
  * out.
  */
-class TestSqlQ15 extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val original = ScarletConf.get
-  private val base = original.copy(
-    columnarExecution = true,
-    columnarBatchSize = 4,
-    threadPoolSize = 2,
-    defaultShufflePartitions = 2,
-    spillEnabled = false,
-  )
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(base)
-
-  override def afterEach(): Unit =
-    ScarletConf.set(original)
-    ()
+class TestSqlQ15 extends AnyFlatSpec with Matchers with SqlBatch:
 
   "query 15" should "keep the supplier with the greatest quarter revenue" in {
     val columnar = cells(columnar = true)

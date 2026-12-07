@@ -1,6 +1,5 @@
 package com.ewoodbury.scarlet.execution
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -11,29 +10,12 @@ import com.ewoodbury.scarlet.support.Check
 
 /**
  * A fractional token is a scaled long. An integer literal stays an integer. An exponent and a 19th
- * digit are refused. A decimal quotient rounds half away from zero. A decimal average divides the sum by the
- * present count at that quotient scale and is null when nothing was present. A decimal min or max
- * keeps the source precision and scale and is null when nothing was present. The two paths agree.
+ * digit are refused. A decimal quotient rounds half away from zero. A decimal average divides the
+ * sum by the present count at that quotient scale and is null when nothing was present. A decimal
+ * min or max keeps the source precision and scale and is null when nothing was present. The two
+ * paths agree.
  */
-class TestSqlDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val original = ScarletConf.get
-  private val base = original.copy(
-    columnarExecution = true,
-    columnarBatchSize = 4,
-    threadPoolSize = 2,
-    defaultShufflePartitions = 2,
-    spillEnabled = false,
-  )
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(base)
-
-  override def afterEach(): Unit =
-    ScarletConf.set(original)
-    ()
+class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
 
   "a fractional literal" should "keep the token's scale" in {
     val sql =

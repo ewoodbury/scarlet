@@ -1,6 +1,5 @@
 package com.ewoodbury.scarlet.execution
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -14,25 +13,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
  * The result may be text. A null chosen arm is a null key, so that row is dropped. A null
  * condition takes the else arm. `length` is a group key when that key is selected.
  */
-class TestSqlGroupExpr extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val original = ScarletConf.get
-  private val base = original.copy(
-    columnarExecution = true,
-    columnarBatchSize = 4,
-    threadPoolSize = 2,
-    defaultShufflePartitions = 2,
-    spillEnabled = false,
-  )
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(base)
-
-  override def afterEach(): Unit =
-    ScarletConf.set(original)
-    ()
+class TestSqlGroupExpr extends AnyFlatSpec with Matchers with SqlBatch:
 
   "a case alias" should "group an int arm" in {
     val sql =
