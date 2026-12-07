@@ -38,8 +38,5 @@ class TestSqlNestedLimit extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def tables: Map[String, DistCollection[WideRow]] =
     Map(
-      "ids" -> DistCollection.ofColumns(
-        Vector(WideInput.ints("id", Array(1, 2, 3, 4, 5, 6, 7, 8))),
-        1,
-      ),
+      "ids" -> SqlTables.ints("id", Array(1, 2, 3, 4, 5, 6, 7, 8)),
     )

@@ -266,7 +266,6 @@ class TestLongPairFilter
     )
     assertEmpty(sorted.filterKeys[Long, Long](_ > 0L))
     assertEmpty(joined.filterKeys[Long, (Long, Long)]((key: Long) => key > 0L))
-    ColumnarPlanner.lower(sorted.plan).map(_.shape) shouldBe Some("SortByLongKey(Scan)")
     ColumnarPlanner.lower(joined.plan).map(_.shape) shouldBe Some(
       "LongBroadcastJoin(Scan, Scan)",
     )

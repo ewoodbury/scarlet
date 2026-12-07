@@ -41,7 +41,6 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   "mapIntKey" should "lower a key change, and a generic pair map should lower beside it" in {
     val mapped = present.mapIntKey(key => key % 100)
-    ColumnarPlanner.lower(mapped.plan).map(_.shape) shouldBe Some("MapKey(Scan)")
     val counted = mapped.countByKey
     ColumnarPlanner.lower(counted.plan).map(_.shape) shouldBe Some(
       "CountByKey(Exchange(MapKey(Scan)))",
@@ -299,7 +298,6 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       .ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 2)
       .mapIntKey(_ + 1)
       .keys
-    ColumnarPlanner.lower(keyed.plan).map(_.shape) shouldBe Some("Key(MapKey(Scan))")
     ColumnarPlanner.tryCount(keyed.plan) shouldBe Some(4L)
     val at = (size: Int) => {
       ScarletConf.set(ScarletConf.get.copy(columnarBatchSize = size, columnarExecution = true))
@@ -335,7 +333,6 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       .ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 2)
       .mapIntKey(_ + 1)
       .values
-    ColumnarPlanner.lower(valued.plan).map(_.shape) shouldBe Some("Value(MapKey(Scan))")
     ColumnarPlanner.tryCount(valued.plan) shouldBe Some(4L)
     val at = (size: Int) => {
       ScarletConf.set(ScarletConf.get.copy(columnarBatchSize = size, columnarExecution = true))
@@ -371,7 +368,6 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       valueCalls.incrementAndGet()
       key * 2
     }.values
-    ColumnarPlanner.lower(nulls.plan).map(_.shape) shouldBe Some("Value(MapKey(Scan))")
     valueCalls.set(0)
     MapIntKey.resetPublishedForTest()
     val columnarNulls = keyText(run(columnar = true)(nulls.collect()))

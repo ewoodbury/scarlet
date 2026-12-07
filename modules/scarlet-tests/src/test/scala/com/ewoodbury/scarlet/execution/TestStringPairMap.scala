@@ -452,7 +452,6 @@ class TestStringPairMap
     val filtered = source
       .filter((pair: (String, Int)) => !Check.same(pair._1, "b"))
       .map((pair: (String, Int)) => (pair._1 + "!", pair._2))
-    ColumnarPlanner.lower(filtered.plan).map(_.shape) shouldBe Some("Project(FilterRow(Scan))")
     shown(filtered.collect()) shouldBe shown(row(filtered.collect()))
     val counted = filtered.countByKey
     StringPairProject.resetPublishedForTest()

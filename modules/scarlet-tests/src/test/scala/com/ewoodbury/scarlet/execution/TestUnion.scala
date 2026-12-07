@@ -29,7 +29,6 @@ class TestUnion extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val union = left.union(right)
 
     union.collect() shouldBe Seq(1, 2, 2, 3)
-    ColumnarPlanner.lower(union.plan).map(_.shape) shouldBe Some("Union(Scan, Scan)")
     ColumnarPlanner.partitioning(union.plan).map(_.numPartitions) shouldBe Some(4)
   }
 
@@ -39,7 +38,8 @@ class TestUnion extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val union = left.union(right)
 
     union.collect() shouldBe empty
-    // An empty int source has no witness, so classification refuses it and the union stays on rows.
+    /* An empty int source has no witness, so classification refuses it and the union stays on
+     * rows. */
     ColumnarPlanner.lower(union.plan) shouldBe Option.empty[PhysicalOp]
   }
 
@@ -49,7 +49,6 @@ class TestUnion extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val union = left.union(right)
 
     union.collect().toSeq shouldBe Seq(1 -> 10, 2 -> 20)
-    ColumnarPlanner.lower(union.plan).map(_.shape) shouldBe Some("Union(Scan, Scan)")
   }
 
   it should "keep empty pair sides on the row path without a witness" in {

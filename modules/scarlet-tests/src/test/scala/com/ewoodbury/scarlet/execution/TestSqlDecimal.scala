@@ -428,18 +428,7 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
 
   private def nullablePrices(): Map[String, DistCollection[WideRow]] =
     Map(
-      "t" -> DistCollection.ofColumns(
-        Vector(
-          WideInput.nullableDecimals(
-            "price",
-            15,
-            2,
-            Array(150L, 0L, 250L),
-            Array(true, false, true),
-          ),
-        ),
-        2,
-      ),
+      "t" -> SqlTables.nullablePrice,
     )
 
   private def emptyPrices(): Map[String, DistCollection[WideRow]] =

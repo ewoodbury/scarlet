@@ -93,10 +93,7 @@ class TestSqlOn extends AnyFlatSpec with Matchers with SqlBatch with SqlCells:
 
   private def tables: Map[String, DistCollection[WideRow]] =
     Map(
-      "customer" -> DistCollection.ofColumns(
-        Vector(WideInput.ints("id", Array(1, 2, 3))),
-        1,
-      ),
+      "customer" -> SqlTables.ints("id", Array(1, 2, 3)),
       "orders" -> DistCollection.ofColumns(
         Vector(
           WideInput.ints("oid", Array(10, 11, 12, 13)),

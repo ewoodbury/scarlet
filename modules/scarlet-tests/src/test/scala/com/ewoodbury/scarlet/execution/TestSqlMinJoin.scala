@@ -84,10 +84,7 @@ class TestSqlMinJoin extends AnyFlatSpec with Matchers with SqlBatch with SqlCel
 
   private def tables: Map[String, DistCollection[WideRow]] =
     Map(
-      "part" -> DistCollection.ofColumns(
-        Vector(WideInput.ints("partkey", Array(1, 2))),
-        1,
-      ),
+      "part" -> SqlTables.ints("partkey", Array(1, 2)),
       "partsupp" -> DistCollection.ofColumns(
         Vector(
           WideInput.ints("partkey", Array(1, 1, 1, 1, 2)),
@@ -97,11 +94,5 @@ class TestSqlMinJoin extends AnyFlatSpec with Matchers with SqlBatch with SqlCel
         ),
         1,
       ),
-      "region" -> DistCollection.ofColumns(
-        Vector(
-          WideInput.ints("regionkey", Array(1, 2)),
-          WideInput.strings("name", Array("EU", "AS")),
-        ),
-        1,
-      ),
+      "region" -> SqlTables.region,
     )

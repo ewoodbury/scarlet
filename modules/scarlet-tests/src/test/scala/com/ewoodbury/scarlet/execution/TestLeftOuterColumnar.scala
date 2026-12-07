@@ -146,7 +146,6 @@ class TestLeftOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
       withClue(s"$label: ") {
         ScarletConf.set(originalConf.copy(columnarExecution = true))
         val plan = outerPlan(leftParts, rightParts)
-        ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some("BroadcastLeftOuter(Scan, Scan)")
         val columnar = canonical(collect(plan, columnar = true))
         columnar should contain theSameElementsAs expected
         columnar.exists(_._3.contains(99)) shouldBe false

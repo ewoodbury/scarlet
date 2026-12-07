@@ -121,18 +121,12 @@ class TestSqlIntersect extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def tables: Map[String, DistCollection[WideRow]] =
     Map(
-      "left_ids" -> DistCollection.ofColumns(
-        Vector(WideInput.ints("id", Array(1, 2, 3))),
-        1,
-      ),
+      "left_ids" -> SqlTables.ints("id", Array(1, 2, 3)),
       "right_ids" -> DistCollection.ofColumns(
         Vector(WideInput.ints("id", Array(4, 5))),
         1,
       ),
-      "both_ids" -> DistCollection.ofColumns(
-        Vector(WideInput.ints("id", Array(1, 2))),
-        1,
-      ),
+      "both_ids" -> SqlTables.ints("id", Array(1, 2)),
       "dups" -> DistCollection.ofColumns(
         Vector(WideInput.ints("id", Array(1, 1, 2, 3, 2))),
         1,
@@ -141,10 +135,7 @@ class TestSqlIntersect extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
         Vector(WideInput.ints("id", Array(1, 1, 2))),
         1,
       ),
-      "empty_ids" -> DistCollection.ofColumns(
-        Vector(WideInput.ints("id", Array.empty[Int])),
-        1,
-      ),
+      "empty_ids" -> SqlTables.ints("id", Array.empty[Int]),
     )
 
   private def nullable: Map[String, DistCollection[WideRow]] =
@@ -153,10 +144,7 @@ class TestSqlIntersect extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
         Vector(WideInput.nullableInts("id", Array(1, 0, 3, 0), Array(true, false, true, false))),
         1,
       ),
-      "nullable_right" -> DistCollection.ofColumns(
-        Vector(WideInput.nullableInts("id", Array(1, 0), Array(true, false))),
-        1,
-      ),
+      "nullable_right" -> SqlTables.nullableId,
     )
 
   private def split: Map[String, DistCollection[WideRow]] =

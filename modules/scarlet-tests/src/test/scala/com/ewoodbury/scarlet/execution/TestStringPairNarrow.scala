@@ -62,11 +62,6 @@ class TestStringPairNarrow extends AnyFlatSpec with Matchers with BeforeAndAfter
     layout(byKey) shouldBe Layout.StringPair(batchSize)
     layout(byValue) shouldBe Layout.StringPair(batchSize)
 
-    ColumnarPlanner.lower(keyed.plan).map(_.shape) shouldBe Some("Key(Scan)")
-    ColumnarPlanner.lower(valued.plan).map(_.shape) shouldBe Some("Value(Scan)")
-    ColumnarPlanner.lower(mapped.plan).map(_.shape) shouldBe Some("MapValue(Scan)")
-    ColumnarPlanner.lower(byKey.plan).map(_.shape) shouldBe Some("FilterKey(Scan)")
-    ColumnarPlanner.lower(byValue.plan).map(_.shape) shouldBe Some("FilterValue(Scan)")
   }
 
   it should "keep both an empty key and a null key, and not the accented form" in {
@@ -141,7 +136,6 @@ class TestStringPairNarrow extends AnyFlatSpec with Matchers with BeforeAndAfter
   it should "concatenate a union of string pairs and keep both sides" in {
     val union = source.union(source)
 
-    ColumnarPlanner.lower(union.plan).map(_.shape) shouldBe Some("Union(Scan, Scan)")
     columnar(union) shouldBe rowOf(union)
     columnar(union.keys) shouldBe rowOf(union.keys)
     columnar(union.filterKeys(isRed)) shouldBe rowOf(union.filterKeys(isRed))

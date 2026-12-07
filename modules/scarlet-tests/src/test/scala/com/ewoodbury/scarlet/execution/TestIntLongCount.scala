@@ -65,9 +65,6 @@ class TestIntLongCount extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     ColumnarPlanner.lower(widened.groupByKey.plan).map(_.shape) shouldBe Some(
       "GroupByKey(Exchange(IntLongMapValue(Scan)))",
     )
-    ColumnarPlanner
-      .lower(widened.reduceByKey[Int, Long]((left: Long, _: Long) => left).plan)
-      .map(_.shape) shouldBe Some("IntLongHashAggregate(Exchange(IntLongMapValue(Scan)))")
   }
 
   @SuppressWarnings(

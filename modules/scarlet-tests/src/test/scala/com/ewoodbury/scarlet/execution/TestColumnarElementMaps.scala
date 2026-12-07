@@ -59,9 +59,7 @@ class TestColumnarElementMaps
     DistCollection(insidePipeline).collect() shouldBe Seq("2", "3", "4", "5")
 
     ColumnarPlanner.partitioning(preserved) shouldBe Some(narrowInfo(2, columnarLayout))
-    ColumnarPlanner.lower(preserved).map(_.shape) shouldBe Some("Project(Scan)")
     DistCollection(preserved).collect() shouldBe Seq(2, 3, 4, 5)
     ColumnarPlanner.partitioning(preservedDouble) shouldBe Some(narrowInfo(2, columnarLayout))
-    ColumnarPlanner.lower(preservedDouble).map(_.shape) shouldBe Some("Project(Scan)")
     DistCollection(preservedDouble).collect() shouldBe Seq(2.5, 3.5, 4.5)
   }

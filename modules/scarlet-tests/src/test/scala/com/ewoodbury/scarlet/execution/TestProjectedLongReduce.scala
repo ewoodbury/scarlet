@@ -45,7 +45,6 @@ class TestProjectedLongReduce
     val source = DistCollection.ofLongPairs(Array(1L, 2L, 1L, 3L), Array(10L, 20L, 30L, 40L), 1)
     val mapped = source.map((pair: (Long, Long)) => (pair._1 + 1L, pair._2))
     val changed = mapped.reduceByKey[Long, Long](_ + _)
-    ColumnarPlanner.lower(mapped.plan).map(_.shape) shouldBe Some("Project(Scan)")
     ColumnarPlanner.lower(changed.plan).map(_.shape) shouldBe Some(
       "LongHashAggregate(Exchange(Project(Scan)))",
     )

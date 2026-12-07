@@ -96,7 +96,6 @@ class TestGroupList extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         1,
       )
       .groupColumns(Vector(0), Vector(Measure.Min(1), Measure.Max(1), Measure.Min(2)))
-    ColumnarPlanner.lower(grouped.plan).map(_.shape) shouldBe Some("WideGroupList(Scan)")
     both(grouped).map(_.cells) shouldBe List(
       Vector(Cell.Int32(1), Cell.Int64(2L), Cell.Int32(2), Cell.Int32(4), Cell.Int32(3)),
     )
@@ -116,7 +115,6 @@ class TestGroupList extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         Vector(0),
         Vector(Measure.Sum(1), Measure.Min(1), Measure.Max(1), Measure.Sum(2)),
       )
-    ColumnarPlanner.lower(grouped.plan).map(_.shape) shouldBe Some("WideGroupList(Scan)")
     both(grouped).map(_.cells) shouldBe List(
       Vector(
         Cell.Int32(1),

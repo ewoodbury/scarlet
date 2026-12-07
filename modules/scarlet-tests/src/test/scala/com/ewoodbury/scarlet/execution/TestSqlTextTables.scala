@@ -200,22 +200,7 @@ class TestSqlTextTables extends SqlStringFixture:
 
   private def concatParts: Map[String, DistCollection[WideRow]] =
     Map(
-      "parts" -> DistCollection.ofColumns(
-        Vector(
-          WideInput.ints("k", Array(1, 2, 3, 4, 5)),
-          WideInput.nullableStrings(
-            "a",
-            Array("hi", "hi", "", "", ""),
-            Array(true, true, false, true, false),
-          ),
-          WideInput.nullableStrings(
-            "b",
-            Array("there", "", "there", "x", ""),
-            Array(true, false, true, true, false),
-          ),
-        ),
-        2,
-      ),
+      "parts" -> SqlTables.textPair,
     )
 
   "concat_ws" should "join present values with a separator and skip a null" in {

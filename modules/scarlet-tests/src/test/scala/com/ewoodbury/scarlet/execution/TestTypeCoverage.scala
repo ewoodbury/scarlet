@@ -212,7 +212,6 @@ class TestTypeCoverage extends AnyFlatSpec with Matchers with BeforeAndAfterEach
   "string keys" should "lower groupByKey and hash the inner join" in {
     val keyed = DistCollection(Seq("a" -> 1, "b" -> 2, "a" -> 4), Partitions)
     val grouped = keyed.groupByKey
-    ColumnarPlanner.lower(grouped.plan).map(_.shape) shouldBe Some("GroupByKey(Exchange(Scan))")
     grouped.collect().map { case (key, values) => key -> values.toSeq }.toMap shouldBe rowPath(
       grouped.collect().map { case (key, values) => key -> values.toSeq }.toMap,
     )

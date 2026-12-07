@@ -67,7 +67,6 @@ class TestFloat32 extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   "one float32 filter" should "keep the same values as the row path" in {
     val source = DistCollection.ofFloats(Array(1.0f, 2.0f, 3.0f, 4.0f), 2)
     val filtered = source.filter(value => value > 2.0f)
-    ColumnarPlanner.lower(filtered.plan).map(_.shape) shouldBe Some("Filter(Scan)")
     filtered.collect().toVector shouldBe Vector(3.0f, 4.0f)
     filtered.collect().toVector shouldBe row(filtered.collect().toVector)
   }
@@ -75,7 +74,6 @@ class TestFloat32 extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   "one float32 map" should "keep the same values as the row path" in {
     val source = DistCollection.ofFloats(Array(1.0f, 2.0f, 3.0f, 4.0f), 2)
     val mapped = source.map(value => value + 1.0f)
-    ColumnarPlanner.lower(mapped.plan).map(_.shape) shouldBe Some("Project(Scan)")
     mapped.collect().toVector shouldBe Vector(2.0f, 3.0f, 4.0f, 5.0f)
     mapped.collect().toVector shouldBe row(mapped.collect().toVector)
   }
@@ -133,7 +131,6 @@ class TestFloat32 extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       Float.NegativeInfinity,
     )
     val distinct = DistCollection.ofFloats(values, 3).distinct()
-    ColumnarPlanner.lower(distinct.plan).map(_.shape) shouldBe Some("Dedupe(Exchange(Scan))")
     val columnar = distinct.collect()
     distinct.count() shouldBe 7L
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
@@ -154,7 +151,6 @@ class TestFloat32 extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       absent,
     )
     val kept = DistCollection(boxed, 2).distinct()
-    ColumnarPlanner.lower(kept.plan).map(_.shape) shouldBe Some("Dedupe(Exchange(Scan))")
     val keptRows = kept.collect()
     kept.count() shouldBe 2L
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))

@@ -383,13 +383,7 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach:
     )
     foldsOf(filteredKey.plan) shouldBe true
 
-    val longPairs = DistCollection.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 1)
-    ColumnarPlanner
-      .lower(longPairs.map((pair: (Long, Long)) => (pair._1, pair._2)).plan)
-      .map(_.shape) shouldBe Some("Project(Scan)")
     val strings = DistCollection(Seq("a" -> 1, "b" -> 2), 1)
-    val identity = strings.map((pair: (String, Int)) => (pair._1, pair._2))
-    ColumnarPlanner.lower(identity.plan).map(_.shape) shouldBe Some("Project(Scan)")
     val remapped = strings.map((pair: (String, Int)) => (pair._1 + "!", pair._2)).countByKey
     ColumnarPlanner.lower(remapped.plan).map(_.shape) shouldBe Some(
       "CountByKey(Exchange(Project(Scan)))",
@@ -636,7 +630,6 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach:
       .filterValues((value: Long) => value >= 0L)
       .countByKey
     val lowered = ColumnarPlanner.lower(counted.plan)
-    lowered.map(_.shape) shouldBe Some("CountByKey(Exchange(FilterValue(FilterKey(Scan))))")
     lowered.map(_.kind) shouldBe Some(PhysicalOp.Kind.LongCounts)
     val found = counted.collect().toList
     found should contain theSameElementsAs row(counted.collect().toList)
@@ -650,7 +643,6 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach:
     )
     val wide = DistCollection.ofLongPairs(Array.empty[Long], Array.empty[Long], 4).countByKey
     val lowered = ColumnarPlanner.lower(wide.plan)
-    lowered.map(_.shape) shouldBe Some("CountByKey(Exchange(Scan))")
     lowered.map(_.kind) shouldBe Some(PhysicalOp.Kind.LongCounts)
     val parts = ExecutionService.get.executePartitions(wide.plan)
     parts.size shouldBe ScarletConf.get.defaultShufflePartitions

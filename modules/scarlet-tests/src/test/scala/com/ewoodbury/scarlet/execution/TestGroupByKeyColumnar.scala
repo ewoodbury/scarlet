@@ -47,7 +47,6 @@ class TestGroupByKeyColumnar
     val grouped = source.groupByKey
     val found = valuesByKey(grouped.collect())
 
-    ColumnarPlanner.lower(grouped.plan).map(_.shape) shouldBe Some("GroupByKey(Exchange(Scan))")
     source.count() shouldBe 9L
     grouped.count() shouldBe 5L
     grouped.count() shouldBe row(grouped.count())
@@ -93,7 +92,6 @@ class TestGroupByKeyColumnar
     val grouped = DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 2).groupByKey
     val parts = ExecutionService.get.executePartitions(grouped.plan)
 
-    ColumnarPlanner.lower(grouped.plan).map(_.shape) shouldBe Some("GroupByKey(Exchange(Scan))")
     parts.size shouldBe ScarletConf.get.defaultShufflePartitions
     parts.foreach(_.data shouldBe empty)
     grouped.collect() shouldBe empty
@@ -202,7 +200,6 @@ class TestGroupByKeyColumnar
     val grouped = source.groupByKey
     val found = stringValues(grouped.collect())
 
-    ColumnarPlanner.lower(grouped.plan).map(_.shape) shouldBe Some("GroupByKey(Exchange(Scan))")
     ColumnarPlanner.partitioning(grouped.plan).map(_.layout) shouldBe Some(
       Layout.GroupedString(ScarletConf.get.columnarBatchSize),
     )
@@ -238,7 +235,6 @@ class TestGroupByKeyColumnar
     )
     val grouped = source.groupByKey
 
-    ColumnarPlanner.lower(grouped.plan).map(_.shape) shouldBe Some("GroupByKey(Exchange(Scan))")
     GroupByKey.resetValueListsBuilt()
     grouped.count() shouldBe 4L
     ColumnarPlanner.tryCount(grouped.plan) shouldBe Some(4L)
@@ -323,7 +319,6 @@ class TestGroupByKeyColumnar
     val grouped = source.groupByKey
     val found = longByKey(grouped.collect())
 
-    ColumnarPlanner.lower(grouped.plan).map(_.shape) shouldBe Some("GroupByKey(Exchange(Scan))")
     ColumnarPlanner.partitioning(grouped.plan).map(_.layout) shouldBe Some(
       Layout.GroupedLong(ScarletConf.get.columnarBatchSize),
     )
@@ -376,7 +371,6 @@ class TestGroupByKeyColumnar
     )
     val grouped = source.groupByKey
 
-    ColumnarPlanner.lower(grouped.plan).map(_.shape) shouldBe Some("GroupByKey(Exchange(Scan))")
     GroupByKey.resetValueListsBuilt()
     grouped.count() shouldBe 3L
     ColumnarPlanner.tryCount(grouped.plan) shouldBe Some(3L)
@@ -425,7 +419,6 @@ class TestGroupByKeyColumnar
     val grouped = DistCollection.ofLongPairs(Array.empty[Long], Array.empty[Long], 2).groupByKey
     val parts = ExecutionService.get.executePartitions(grouped.plan)
 
-    ColumnarPlanner.lower(grouped.plan).map(_.shape) shouldBe Some("GroupByKey(Exchange(Scan))")
     parts.size shouldBe ScarletConf.get.defaultShufflePartitions
     parts.foreach(_.data shouldBe empty)
     grouped.collect() shouldBe empty

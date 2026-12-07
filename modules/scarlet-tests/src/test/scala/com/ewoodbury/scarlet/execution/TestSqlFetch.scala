@@ -116,16 +116,7 @@ class TestSqlFetch extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def tables: Map[String, DistCollection[WideRow]] =
     Map(
-      "ids" -> DistCollection.ofColumns(
-        Vector(WideInput.ints("id", Array(1, 2, 3, 4, 5, 6, 7, 8))),
-        1,
-      ),
-      "dups" -> DistCollection.ofColumns(
-        Vector(WideInput.ints("id", Array(1, 1, 2, 2, 2, 3, 3))),
-        1,
-      ),
-      "others" -> DistCollection.ofColumns(
-        Vector(WideInput.ints("id", Array(1, 2, 2, 4, 1))),
-        1,
-      ),
+      "ids" -> SqlTables.ints("id", Array(1, 2, 3, 4, 5, 6, 7, 8)),
+      "dups" -> SqlTables.ints("id", Array(1, 1, 2, 2, 2, 3, 3)),
+      "others" -> SqlTables.ints("id", Array(1, 2, 2, 4, 1)),
     )

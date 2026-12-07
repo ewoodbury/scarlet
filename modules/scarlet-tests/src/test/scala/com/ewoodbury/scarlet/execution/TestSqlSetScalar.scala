@@ -43,12 +43,6 @@ class TestSqlSetScalar extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def tables: Map[String, DistCollection[WideRow]] =
     Map(
-      "t" -> DistCollection.ofColumns(
-        Vector(WideInput.ints("id", Array(1, 2, 3, 4))),
-        1,
-      ),
-      "dups" -> DistCollection.ofColumns(
-        Vector(WideInput.ints("id", Array(1, 1, 2, 2, 2, 3, 3))),
-        1,
-      ),
+      "t" -> SqlTables.ints("id", Array(1, 2, 3, 4)),
+      "dups" -> SqlTables.ints("id", Array(1, 1, 2, 2, 2, 3, 3)),
     )
