@@ -16,7 +16,7 @@ private[execution] object WideSum:
     lowered(plan, ordinal, query).flatMap { (op, kind) =>
       kind match
         case ColumnKind.Int64 =>
-          Some(ColumnReduce.sumInt64(ColumnStage.batches(op, query).toVector, ordinal))
+          Some(ColumnReduce.sumInt64(ColumnStage.batches(op, query).toVector, 0))
         case _ => None
     }
 
@@ -25,7 +25,7 @@ private[execution] object WideSum:
     lowered(plan, ordinal, query).flatMap { (op, kind) =>
       kind match
         case ColumnKind.Decimal(_, _) =>
-          Some(WideDecimal.sum(ColumnStage.batches(op, query).toVector, ordinal))
+          Some(WideDecimal.sum(ColumnStage.batches(op, query).toVector, 0))
         case _ => None
     }
 
@@ -39,7 +39,10 @@ private[execution] object WideSum:
       ColumnarPlanner.lower(plan, query).flatMap { op =>
         if (op.kind eq PhysicalOp.Kind.Columns) then
           WideLowering.fieldsOf(op).flatMap { fields =>
-            if (ordinal >= 0 && ordinal < fields.size) then Some((op, fields(ordinal).kind))
+            // Only the summed column is materialized.
+            if (ordinal >= 0 && ordinal < fields.size) then
+              val field = fields(ordinal)
+              Some((PhysicalOp.WideProject(op, Vector((ordinal, field.name))), field.kind))
             else None
           }
         else None

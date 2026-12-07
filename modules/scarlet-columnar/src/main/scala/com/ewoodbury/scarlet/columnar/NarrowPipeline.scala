@@ -1,0 +1,744 @@
+package com.ewoodbury.scarlet.columnar
+
+import com.ewoodbury.scarlet.core.*
+
+import scala.collection.mutable.ArrayBuffer
+
+/**
+ * Runs a partition's narrow steps: filter, project, and compute.
+ *
+ * A run of int, long, and double arithmetic and compares, bool `AND`/`OR`/`NOT`, scalar literals,
+ * and filters on those kinds is one pass over chunks of [[ChunkRows]] rows. A chunk keeps a
+ * selection of chunk rows. A filter narrows the selection and copies no column. A literal is a
+ * constant, not a column per row. A step reads only selected rows, so a divide by a present zero
+ * fails on exactly the rows the column-at-a-time order reaches. Values and nulls follow
+ * [[WideExpr]]: a null input gives a null, `WHERE` keeps only true, and a null slot of an output
+ * column stores 0. Survivors are copied out once, at the end of the run. A text, decimal, float,
+ * cast, case, or list step runs alone through [[WideExpr]] or [[WideBatch]], and the next run
+ * starts after it.
+ */
+@SuppressWarnings(
+  Array(
+    "org.wartremover.warts.Var",
+    "org.wartremover.warts.Null",
+    "org.wartremover.warts.Equals",
+    "org.wartremover.warts.MutableDataStructures",
+    "org.wartremover.warts.SeqApply",
+    "org.wartremover.warts.SeqUpdated",
+  ),
+)
+object NarrowPipeline:
+
+  enum Step:
+    case Filter(column: Int, compare: ColumnCompare)
+    case Project(spec: Vector[(Int, String)])
+    case Compute(expr: ColumnExpr, name: String)
+
+  /** Rows per chunk. A chunk's scratch columns stay in the core's cache. */
+  val ChunkRows: Int = 4096
+
+  def run(
+      fields: Vector[ColumnField],
+      batch: ColumnBatch,
+      steps: Vector[Step],
+  ): (Vector[ColumnField], ColumnBatch) = run(fields, batch, steps, 0, batch.length)
+
+  /** Runs `steps` on rows `[from, until)` of `batch` only. */
+  def run(
+      fields: Vector[ColumnField],
+      batch: ColumnBatch,
+      steps: Vector[Step],
+      from: Int,
+      until: Int,
+  ): (Vector[ColumnField], ColumnBatch) =
+    require(0 <= from && from <= until && until <= batch.length, s"rows $from until $until")
+    var state = (fields, batch)
+    var range = (from, until)
+    var at = 0
+    while at < steps.length || range != (0, state._2.length) do
+      val plan = Plan(state._1, state._2, range._1, range._2)
+      val taken = plan.take(steps, at)
+      if taken > 0 then
+        state = plan.execute()
+        at += taken
+      else if range != (0, state._2.length) then
+        state = Plan(state._1, state._2, range._1, range._2).execute()
+      else
+        state = single(state._1, state._2, steps(at))
+        at += 1
+      range = (0, state._2.length)
+    state
+
+  /**
+   * Rows of `[from, until)` that survive `steps`, without copying them out, when one chunked pass
+   * runs every step. Every step is still evaluated, so errors match [[run]].
+   */
+  def count(
+      fields: Vector[ColumnField],
+      batch: ColumnBatch,
+      steps: Vector[Step],
+      from: Int,
+      until: Int,
+  ): Option[Long] =
+    val plan = Plan(fields, batch, from, until)
+    Option.when(steps.nonEmpty && plan.take(steps, 0) == steps.length)(plan.count())
+
+  /** True when [[run]] evaluates `expr` in a chunked pass rather than through [[WideExpr]]. */
+  def fuses(fields: Vector[ColumnField], expr: ColumnExpr): Boolean =
+    computable(expr, fields.map(field => code(field.kind)))
+
+  private def single(
+      fields: Vector[ColumnField],
+      batch: ColumnBatch,
+      step: Step,
+  ): (Vector[ColumnField], ColumnBatch) = step match
+    case Step.Filter(column, compare) => (fields, WideBatch.filter(batch, column, compare))
+    case Step.Project(spec) =>
+      (renamed(fields, spec), WideBatch.project(batch, spec.map((ordinal, _) => ordinal)))
+    case Step.Compute(expr, name) => WideExpr.append(batch, fields, expr, name)
+
+  private def renamed(fields: Vector[ColumnField], spec: Vector[(Int, String)]) =
+    spec.map { (ordinal, name) =>
+      fields
+        .lift(ordinal)
+        .getOrElse(
+          throw new IllegalArgumentException(
+            s"project column $ordinal outside width ${fields.size}",
+          ),
+        )
+        .copy(name = name)
+    }
+
+  // Kind codes. F (float) and M (decimal) are read only through a cast to double.
+  private val I = 0
+  private val L = 1
+  private val D = 2
+  private val B = 3
+  private val F = 4
+  private val M = 5
+  private val Other = 6
+
+  private def code(kind: ColumnKind): Int = kind match
+    case ColumnKind.Int32 => I
+    case ColumnKind.Int64 => L
+    case ColumnKind.Float64 => D
+    case ColumnKind.Bool => B
+    case ColumnKind.Float32 => F
+    case ColumnKind.Decimal(_, _) => M
+    case _ => Other
+
+  private def numeric(kind: Int): Boolean = kind == I || kind == L || kind == D
+
+  private def readable(kind: Int): Boolean = numeric(kind) || kind == F || kind == M
+
+  /** The kind both sides are read at, when this pass can compute `op` on them. */
+  private def common(left: Int, right: Int): Option[Int] =
+    if left == M || right == M then
+      if (left == M && (right == F || right == D)) || (right == M && (left == F || left == D))
+      then Some(D)
+      else None
+    else if numeric(left) && numeric(right) then Some(math.max(left, right))
+    else if (left == F && right == D) || (left == D && right == F) then Some(D)
+    else None
+
+  private def computable(expr: ColumnExpr, kinds: Vector[Int]): Boolean =
+    def at(ordinal: Int) = kinds.lift(ordinal).getOrElse(Other)
+    def arithmetic(left: Int, right: Int) =
+      readable(at(left)) && readable(at(right)) && common(at(left), at(right)).isDefined
+    expr match
+      case ColumnExpr.Add(left, right) => arithmetic(left, right)
+      case ColumnExpr.Sub(left, right) => arithmetic(left, right)
+      case ColumnExpr.Mul(left, right) => arithmetic(left, right)
+      case ColumnExpr.Div(left, right) => arithmetic(left, right)
+      case ColumnExpr.Compare(CompareOp.Like | CompareOp.Unlike, _, _) => false
+      case ColumnExpr.Compare(_, left, right) => arithmetic(left, right)
+      case ColumnExpr.And(left, right) => at(left) == B && at(right) == B
+      case ColumnExpr.Or(left, right) => at(left) == B && at(right) == B
+      case ColumnExpr.Not(input) => at(input) == B
+      case ColumnExpr.Lit(literal) => constant(literal).isDefined
+      case ColumnExpr.Cast(input, to) =>
+        val (from, kind) = (at(input), code(to))
+        numeric(kind) && (numeric(from) || from == F || from == M)
+      case _ => false
+
+  /** A scalar literal as (kind, bits). A double keeps its raw bits. */
+  private def constant(literal: ColumnLiteral): Option[(Int, Long)] = literal match
+    case ColumnLiteral.Int32(value) => Some((I, value.toLong))
+    case ColumnLiteral.Int64(value) => Some((L, value))
+    case ColumnLiteral.Float64(value) => Some((D, java.lang.Double.doubleToRawLongBits(value)))
+    case ColumnLiteral.Bool(value) => Some((B, if value then 1L else 0L))
+    case _ => None
+
+  /** A value register: a batch column, a chunk scratch column, a constant, or a widened copy. */
+  private enum Reg:
+    case Src(column: Column, kind: Int, nulls: Boolean)
+    case Tmp(kind: Int, nulls: Boolean)
+    case Lit(kind: Int, bits: Long)
+    case Cast(from: Int, kind: Int, nulls: Boolean)
+
+    def kind: Int
+    def nullable: Boolean = this match
+      case Src(_, _, nulls) => nulls
+      case Tmp(_, nulls) => nulls
+      case Lit(_, _) => false
+      case Cast(_, _, nulls) => nulls
+
+  /** One chunk's working set. Arrays are indexed by register. */
+  private final class State(count: Int, val rows: Int):
+    val ints = new Array[Array[Int]](count)
+    val longs = new Array[Array[Long]](count)
+    val doubles = new Array[Array[Double]](count)
+    val floats = new Array[Array[Float]](count)
+    val bytes = new Array[Array[Byte]](count)
+    val off = new Array[Int](count)
+    val pres = new Array[Array[Boolean]](count)
+    val sel = new Array[Int](rows)
+    var n = 0
+    var dense = true
+
+  private trait Kernel:
+    def run(s: State): Unit
+
+  /** Plans the longest run of steps from one start and executes it. */
+  private final class Plan(start: Vector[ColumnField], batch: ColumnBatch, from: Int, until: Int):
+    private val ranged = from > 0 || until < batch.length
+    private val regs = ArrayBuffer.from(batch.columns.zip(start).map { (column, field) =>
+      Reg.Src(column, code(field.kind), !Validity.livePresent(column.validity, column.length))
+    })
+    private val read = ArrayBuffer.fill(regs.length)(false)
+    private val kernels = ArrayBuffer.empty[Kernel]
+    private var slots: Vector[Int] = regs.indices.toVector
+    private var fields = start
+    private var filters = 0
+
+    /** Plans steps from `from`. Returns how many it took; 0 when the first is not fused. */
+    def take(steps: Vector[Step], from: Int): Int =
+      var at = from
+      var work = 0
+      var open = true
+      while open && at < steps.length do
+        if plan(steps(at)) then
+          if !steps(at).isInstanceOf[Step.Project] then work += 1
+          at += 1
+        else open = false
+      if work == 0 then 0 else at - from
+
+    private def kindAt(slot: Int): Int = slots.lift(slot).map(regs(_).kind).getOrElse(Other)
+
+    /** The last step's compare, as (kind, op, left, right, out), while a filter may fold it. */
+    private var tested: Option[(Int, CompareOp, Int, Int, Int)] = None
+
+    private def plan(step: Step): Boolean =
+      val last = tested
+      tested = None
+      step match
+        case Step.Filter(column, compare) if kindAt(column) == B =>
+          last.filter(_._5 == slots(column)) match
+            case Some((kind, op, a, b, _))
+                if compare.literal == ColumnLiteral.Bool(true) &&
+                  compare.op == CompareOp.Eq =>
+              // WHERE on the compare just computed: keep its passing rows. Every survivor's flag
+              // is a present true, so the column becomes that constant.
+              filters += 1
+              kernels(kernels.length - 1) = NarrowPipeline.compare(kind, op, a, b, -1)
+              slots = slots.updated(column, add(Reg.Lit(B, 1L)))
+              true
+            case _ => planStep(step)
+        case _ => planStep(step)
+
+    private def planStep(step: Step): Boolean = step match
+      case Step.Project(spec) =>
+        val next = renamed(fields, spec)
+        require(spec.map(_._1).distinct.size == spec.size, "project ordinals must be unique")
+        require(spec.nonEmpty, "project needs a column")
+        fields = next
+        slots = spec.map((ordinal, _) => slots(ordinal))
+        true
+      case Step.Filter(column, compare) =>
+        val kind = kindAt(column)
+        val scalar = constant(compare.literal)
+        val fits = (kind == B || numeric(kind)) && scalar.exists(_._1 == kind) &&
+          compare.allows(fields(column).kind) && !compare.keepsAbsent(fields(column).kind)
+        if fits then filter(slots(column), kind, compare.op, scalar.map(_._2).getOrElse(0L))
+        fits
+      case Step.Compute(expr, name) =>
+        if !computable(expr, slots.map(regs(_).kind)) then false
+        else
+          val kind = ColumnExpr.checked(expr, fields, name)
+          val out = compute(expr, code(kind))
+          fields = fields :+ ColumnField(name, kind)
+          slots = slots :+ out
+          true
+
+    private def add(reg: Reg): Int =
+      regs += reg
+      read += false
+      regs.length - 1
+
+    private def use(reg: Int): Int =
+      read(reg) = true
+      reg
+
+    private def filter(slot: Int, kind: Int, op: CompareOp, bits: Long): Unit =
+      filters += 1
+      if kind == B then
+        val want: Byte = if (op == CompareOp.Eq) == (bits == 1L) then 1 else 0
+        kernels += keep(use(slot), want)
+      else kernels += compare(kind, op, use(slot), add(Reg.Lit(kind, bits)), -1)
+
+    private def compute(expr: ColumnExpr, kind: Int): Int =
+      def bin(left: Int, right: Int, as: Int) =
+        val a = widen(slots(left), as)
+        val b = widen(slots(right), as)
+        (a, b, regs(a).nullable || regs(b).nullable)
+      def arith(left: Int, right: Int, op: Int) =
+        val (a, b, nulls) = bin(left, right, kind)
+        val out = add(Reg.Tmp(kind, nulls))
+        kernels += (regs(b) match
+          case Reg.Lit(I, bits) if op == 3 && math.abs(bits) >= 2 => divide(a, b, out, bits.toInt)
+          case _ => arithmetic(kind, op, a, b, out))
+        out
+      def logic(left: Int, right: Int, and: Boolean) =
+        val (a, b) = (use(slots(left)), use(slots(right)))
+        val out = add(Reg.Tmp(B, regs(a).nullable || regs(b).nullable))
+        kernels += bools(a, b, out, and)
+        out
+      expr match
+        case ColumnExpr.Add(left, right) => arith(left, right, 0)
+        case ColumnExpr.Sub(left, right) => arith(left, right, 1)
+        case ColumnExpr.Mul(left, right) => arith(left, right, 2)
+        case ColumnExpr.Div(left, right) => arith(left, right, 3)
+        case ColumnExpr.Compare(op, left, right) =>
+          val (a, b, nulls) = bin(left, right, common(kindAt(left), kindAt(right)).getOrElse(D))
+          val out = add(Reg.Tmp(B, nulls))
+          kernels += compare(regs(a).kind, op, a, b, out)
+          tested = Some((regs(a).kind, op, a, b, out))
+          out
+        case ColumnExpr.And(left, right) => logic(left, right, and = true)
+        case ColumnExpr.Or(left, right) => logic(left, right, and = false)
+        case ColumnExpr.Not(input) =>
+          val a = use(slots(input))
+          val out = add(Reg.Tmp(B, regs(a).nullable))
+          kernels += negate(a, out)
+          out
+        case ColumnExpr.Cast(input, _) => widen(slots(input), kind)
+        case other =>
+          val (litKind, bits) = other match
+            case ColumnExpr.Lit(literal) => constant(literal).getOrElse((Other, 0L))
+            case _ => (Other, 0L)
+          add(Reg.Lit(litKind, bits))
+
+    /** `reg` read at `kind`: itself, a converted constant, or a cast register. */
+    private def widen(reg: Int, kind: Int): Int =
+      regs(reg) match
+        case found if found.kind == kind => use(reg)
+        case Reg.Lit(from, bits) => add(Reg.Lit(kind, convert(from, kind, bits)))
+        case found =>
+          val scale = found match
+            case Reg.Src(decimal: DecimalColumn, _, _) => decimal.scale
+            case _ => 0
+          val out = add(Reg.Cast(use(reg), kind, found.nullable))
+          kernels += cast(reg, found.kind, out, kind, scale)
+          out
+
+    /**
+     * Surviving rows, with every step evaluated (so errors match a full run) and nothing copied.
+     */
+    def count(): Long = sweep(state())((_, _) => ()).toLong
+
+    private def state(): State =
+      val s = new State(regs.length, math.max(1, math.min(ChunkRows, until - from)))
+      regs.indices.foreach(setup(s, _))
+      s
+
+    /** Runs the kernels chunk by chunk; `chunk(base, total)` sees each chunk's survivors. */
+    private inline def sweep(s: State)(inline chunk: (Int, Int) => Unit): Int =
+      var total = 0
+      var base = from
+      while base < until do
+        val rows = math.min(s.rows, until - base)
+        load(s, base, rows)
+        kernels.foreach(_.run(s))
+        chunk(base, total)
+        total += s.n
+        base += rows
+      total
+
+    def execute(): (Vector[ColumnField], ColumnBatch) =
+      val length = until - from
+      val outputs = slots.distinct.filter(reg => copied(reg)).toArray
+      outputs.foreach(use)
+      val outs = outputs.map(reg => Out(regs(reg).kind, regs(reg).nullable, length))
+      val gathered = slots.exists(reg => regs(reg).isInstanceOf[Reg.Src] && !copied(reg))
+      val global = if (filters > 0 || ranged) && gathered then new Array[Int](length) else null
+      val s = state()
+      val total = sweep(s) { (base, total) =>
+        var o = 0
+        while o < outputs.length do
+          outs(o).append(s, outputs(o), total)
+          o += 1
+        if global != null then
+          var i = 0
+          while i < s.n do
+            global(total + i) = base + (if s.dense then i else s.sel(i))
+            i += 1
+      }
+      val columns = slots.map { reg =>
+        regs(reg) match
+          case Reg.Src(column, _, _) if filters == 0 && !ranged => column
+          case Reg.Src(column, _, _) if !copied(reg) =>
+            ColumnKernel.compact(column, global, total, total)
+          case Reg.Lit(kind, bits) => filled(kind, bits, total)
+          case _ => outs(outputs.indexOf(reg)).column(total)
+      }
+      (fields, new ColumnBatch(columns.map(_.logicalType), columns, total))
+
+    /**
+     * True when chunks copy `reg`'s survivors out: a scratch column, or a filtered batch column of
+     * a pass kind with no outer-join absence marks. Other batch columns are gathered at the end.
+     */
+    private def copied(reg: Int): Boolean = regs(reg) match
+      case Reg.Tmp(_, _) | Reg.Cast(_, _, _) => true
+      case Reg.Src(column, kind, _) =>
+        val marked = column match
+          case c: Int32Column => c.absence.isDefined
+          case c: Int64Column => c.absence.isDefined
+          case _ => false
+        (filters > 0 || ranged) && (kind == B || numeric(kind)) && !marked
+      case _ => false
+
+    private def bind(s: State, r: Int, column: Column): Unit = column match
+      case c: Int32Column => s.ints(r) = c.values
+      case c: Int64Column => s.longs(r) = c.values
+      case c: Float64Column => s.doubles(r) = c.values
+      case c: BoolColumn => s.bytes(r) = c.values
+      case c: Float32Column => s.floats(r) = c.values
+      case c: DecimalColumn => s.longs(r) = c.values
+      case _ => ()
+
+    private def setup(s: State, r: Int): Unit =
+      val m = s.rows
+      regs(r) match
+        case Reg.Src(column, _, nulls) =>
+          bind(s, r, column)
+          if nulls && read(r) then s.pres(r) = new Array[Boolean](m)
+        case Reg.Lit(kind, bits) => bind(s, r, filled(kind, bits, m))
+        case reg =>
+          reg.kind match
+            case I => s.ints(r) = new Array[Int](m)
+            case L => s.longs(r) = new Array[Long](m)
+            case D => s.doubles(r) = new Array[Double](m)
+            case _ => s.bytes(r) = new Array[Byte](m)
+          reg match
+            case Reg.Cast(from, _, _) => s.pres(r) = s.pres(from)
+            case _ => if reg.nullable then s.pres(r) = new Array[Boolean](m)
+
+    private def load(s: State, base: Int, rows: Int): Unit =
+      s.n = rows
+      s.dense = true
+      var r = 0
+      while r < regs.length do
+        regs(r) match
+          case Reg.Src(column, _, _) =>
+            s.off(r) = base
+            val bits = s.pres(r)
+            if bits != null then
+              val words = column.validity.words
+              var row = 0
+              while row < rows do
+                bits(row) = Validity.isSet(words, base + row)
+                row += 1
+          case _ => ()
+        r += 1
+
+  /** One output column, filled with each chunk's survivors in order. */
+  private final class Out(kind: Int, nullable: Boolean, capacity: Int):
+    private val ints = if kind == I then new Array[Int](capacity) else null
+    private val longs = if kind == L then new Array[Long](capacity) else null
+    private val doubles = if kind == D then new Array[Double](capacity) else null
+    private val bytes = if kind == B then new Array[Byte](capacity) else null
+    private val present = if nullable then new Array[Boolean](capacity) else null
+
+    /** A null slot stores 0: a scratch column may hold an earlier chunk's value there. */
+    def append(s: State, r: Int, at: Int): Unit =
+      val (p, o, n, sel) = (s.pres(r), s.off(r), s.n, s.sel)
+      var i = 0
+      if present != null then
+        while i < n do
+          present(at + i) = p == null || p(if s.dense then i else sel(i))
+          i += 1
+      kind match
+        case I => copy(s, at, ints, s.ints(r), o, 0)
+        case L => copy(s, at, longs, s.longs(r), o, 0L)
+        case D => copy(s, at, doubles, s.doubles(r), o, 0.0)
+        case _ => copy(s, at, bytes, s.bytes(r), o, 0.toByte)
+
+    private inline def copy[A](s: State, at: Int, out: Array[A], in: Array[A], o: Int, zero: A) =
+      val (n, sel) = (s.n, s.sel)
+      var i = 0
+      if present == null && s.dense then System.arraycopy(in, o, out, at, n)
+      else if present == null then
+        while i < n do
+          out(at + i) = in(o + sel(i))
+          i += 1
+      else
+        while i < n do
+          out(at + i) = if present(at + i) then in(o + (if s.dense then i else sel(i))) else zero
+          i += 1
+
+    def column(total: Int): Column =
+      val valid =
+        if present == null then Validity.allValid(total)
+        else Validity.packed(fit(present, total))
+      kind match
+        case I => Int32Column.of(fit(ints, total), valid, total)
+        case L => Int64Column.of(fit(longs, total), valid, total)
+        case D => Float64Column.of(fit(doubles, total), valid, total)
+        case _ => BoolColumn.of(fit(bytes, total), valid, total)
+
+    private inline def fit[A](values: Array[A], total: Int): Array[A] =
+      if values.length == total then values else values.slice(0, total)
+
+  private def filled(kind: Int, bits: Long, total: Int): Column =
+    val valid = Validity.allValid(total)
+    kind match
+      case I =>
+        val values = new Array[Int](total)
+        java.util.Arrays.fill(values, bits.toInt)
+        Int32Column.of(values, valid, total)
+      case L =>
+        val values = new Array[Long](total)
+        java.util.Arrays.fill(values, bits)
+        Int64Column.of(values, valid, total)
+      case D =>
+        val values = new Array[Double](total)
+        java.util.Arrays.fill(values, java.lang.Double.longBitsToDouble(bits))
+        Float64Column.of(values, valid, total)
+      case _ =>
+        val values = new Array[Byte](total)
+        java.util.Arrays.fill(values, bits.toByte)
+        BoolColumn.of(values, valid, total)
+
+  private def convert(from: Int, to: Int, bits: Long): Long =
+    val double = java.lang.Double.longBitsToDouble(bits)
+    (from, to) match
+      case (I | L, D) => java.lang.Double.doubleToRawLongBits(bits.toDouble)
+      case (D, I) => double.toInt.toLong
+      case (D, _) => double.toLong
+      case (_, I) => bits.toInt.toLong
+      case _ => bits
+
+  private def refuseZero(): Nothing = throw new IllegalArgumentException("divide by zero")
+
+  // Loop shapes. Until a chunk's first filter drops a row the selection is every row, and a loop
+  // walks the rows directly. A null-free pair skips the presence arrays. Otherwise a row is
+  // computed only when both inputs are present, and the output presence records it.
+
+  private inline def rows(s: State, inline body: Int => Unit): Unit =
+    val n = s.n
+    var i = 0
+    if s.dense then
+      while i < n do
+        body(i)
+        i += 1
+    else
+      val sel = s.sel
+      while i < n do
+        body(sel(i))
+        i += 1
+
+  private inline def each1(s: State, a: Int, inline write: Int => Unit): Unit =
+    val pa = s.pres(a)
+    if pa == null then rows(s, write) else rows(s, r => if pa(r) then write(r))
+
+  private inline def each2(s: State, a: Int, b: Int, d: Int, inline write: Int => Unit): Unit =
+    val (pa, pb, pd) = (s.pres(a), s.pres(b), s.pres(d))
+    if pa == null && pb == null then rows(s, write)
+    else
+      rows(
+        s,
+        r =>
+          val on = (pa == null || pa(r)) && (pb == null || pb(r))
+          pd(r) = on
+          if on then write(r),
+      )
+
+  /**
+   * Narrows the selection to rows where `pass` holds, without a branch on the test. All kept
+   * leaves a dense chunk dense.
+   */
+  private inline def narrow(s: State, inline pass: Int => Boolean): Unit =
+    val (n, sel) = (s.n, s.sel)
+    var kept = 0
+    var i = 0
+    if s.dense then
+      while i < n do
+        sel(kept) = i
+        kept += (if pass(i) then 1 else 0)
+        i += 1
+    else
+      while i < n do
+        val r = sel(i)
+        sel(kept) = r
+        kept += (if pass(r) then 1 else 0)
+        i += 1
+    s.dense = s.dense && kept == n
+    s.n = kept
+
+  /** Writes a test's 0/1 into `z`, or with `d < 0` keeps the passing rows in the selection. */
+  private inline def test2(
+      s: State,
+      a: Int,
+      b: Int,
+      d: Int,
+      inline test: Int => Boolean,
+      z: Array[Byte],
+  ): Unit =
+    if d >= 0 then each2(s, a, b, d, r => z(r) = if test(r) then 1 else 0)
+    else
+      val (pa, pb) = (s.pres(a), s.pres(b))
+      if pa == null && pb == null then narrow(s, test)
+      else narrow(s, r => (pa == null || pa(r)) && (pb == null || pb(r)) && test(r))
+
+  private inline def ints(a: Int, b: Int, d: Int, inline f: (Int, Int) => Int): Kernel = s =>
+    val (x, xo, y, yo, z) = (s.ints(a), s.off(a), s.ints(b), s.off(b), s.ints(d))
+    each2(s, a, b, d, r => z(r) = f(x(xo + r), y(yo + r)))
+
+  private inline def longs(a: Int, b: Int, d: Int, inline f: (Long, Long) => Long): Kernel = s =>
+    val (x, xo, y, yo, z) = (s.longs(a), s.off(a), s.longs(b), s.off(b), s.longs(d))
+    each2(s, a, b, d, r => z(r) = f(x(xo + r), y(yo + r)))
+
+  private inline def doubles(
+      a: Int,
+      b: Int,
+      d: Int,
+      inline f: (Double, Double) => Double,
+  ): Kernel =
+    s =>
+      val (x, xo, y, yo, z) = (s.doubles(a), s.off(a), s.doubles(b), s.off(b), s.doubles(d))
+      each2(s, a, b, d, r => z(r) = f(x(xo + r), y(yo + r)))
+
+  private def arithmetic(kind: Int, op: Int, a: Int, b: Int, d: Int): Kernel = (kind, op) match
+    case (I, 0) => ints(a, b, d, _ + _)
+    case (I, 1) => ints(a, b, d, _ - _)
+    case (I, 2) => ints(a, b, d, _ * _)
+    case (I, _) => ints(a, b, d, (x, y) => if y == 0 then refuseZero() else x / y)
+    case (L, 0) => longs(a, b, d, _ + _)
+    case (L, 1) => longs(a, b, d, _ - _)
+    case (L, 2) => longs(a, b, d, _ * _)
+    case (L, _) => longs(a, b, d, (x, y) => if y == 0L then refuseZero() else x / y)
+    case (_, 0) => doubles(a, b, d, _ + _)
+    case (_, 1) => doubles(a, b, d, _ - _)
+    case (_, 2) => doubles(a, b, d, _ * _)
+    case _ => doubles(a, b, d, (x, y) => if y == 0.0 then refuseZero() else x / y)
+
+  /**
+   * `x / divisor` for a fixed `divisor` with magnitude at least 2, by multiply and shift. With
+   * `k = 31 + ceil(log2 |divisor|)` and `m = ceil(2^k / |divisor|)`, `(|x| * m) >>> k` is
+   * `|x| / |divisor|` for every `|x| <= 2^31`, and the product stays below `2^63`. The sign is
+   * applied after, so the quotient truncates toward zero like `/`.
+   */
+  private def divide(a: Int, b: Int, d: Int, divisor: Int): Kernel =
+    val magnitude = math.abs(divisor.toLong)
+    val k = 31 + 64 - java.lang.Long.numberOfLeadingZeros(magnitude - 1)
+    val m = ((1L << k) + magnitude - 1) / magnitude
+    ints(
+      a,
+      b,
+      d,
+      (x, _) =>
+        val q = ((math.abs(x.toLong) * m) >>> k).toInt
+        val sign = (x ^ divisor) >> 31
+        (q ^ sign) - sign,
+    )
+
+  private inline def intTest(a: Int, b: Int, d: Int, inline f: (Int, Int) => Boolean): Kernel =
+    s =>
+      val (x, xo, y, yo, z) =
+        (s.ints(a), s.off(a), s.ints(b), s.off(b), if d < 0 then null else s.bytes(d))
+      test2(s, a, b, d, r => f(x(xo + r), y(yo + r)), z)
+
+  private inline def longTest(a: Int, b: Int, d: Int, inline f: (Long, Long) => Boolean): Kernel =
+    s =>
+      val (x, xo, y, yo, z) =
+        (s.longs(a), s.off(a), s.longs(b), s.off(b), if d < 0 then null else s.bytes(d))
+      test2(s, a, b, d, r => f(x(xo + r), y(yo + r)), z)
+
+  private inline def doubleTest(
+      a: Int,
+      b: Int,
+      d: Int,
+      inline f: (Double, Double) => Boolean,
+  ): Kernel = s =>
+    val (x, xo, y, yo, z) =
+      (s.doubles(a), s.off(a), s.doubles(b), s.off(b), if d < 0 then null else s.bytes(d))
+    test2(s, a, b, d, r => f(x(xo + r), y(yo + r)), z)
+
+  /** `a < b` runs as `b > a`, and `<=` as `>=`, so four tests cover the six operators. */
+  private def compare(kind: Int, op: CompareOp, a: Int, b: Int, d: Int): Kernel =
+    val (x, y) = op match
+      case CompareOp.Lt | CompareOp.Le => (b, a)
+      case _ => (a, b)
+    (kind, op) match
+      case (_, CompareOp.Like | CompareOp.Unlike) =>
+        throw new IllegalArgumentException("a pattern is not ordered")
+      case (I, CompareOp.Gt | CompareOp.Lt) => intTest(x, y, d, _ > _)
+      case (I, CompareOp.Ge | CompareOp.Le) => intTest(x, y, d, _ >= _)
+      case (I, CompareOp.Eq) => intTest(x, y, d, _ == _)
+      case (I, _) => intTest(x, y, d, _ != _)
+      case (L, CompareOp.Gt | CompareOp.Lt) => longTest(x, y, d, _ > _)
+      case (L, CompareOp.Ge | CompareOp.Le) => longTest(x, y, d, _ >= _)
+      case (L, CompareOp.Eq) => longTest(x, y, d, _ == _)
+      case (L, _) => longTest(x, y, d, _ != _)
+      case (_, CompareOp.Gt | CompareOp.Lt) => doubleTest(x, y, d, _ > _)
+      case (_, CompareOp.Ge | CompareOp.Le) => doubleTest(x, y, d, _ >= _)
+      case (_, CompareOp.Eq) => doubleTest(x, y, d, _ == _)
+      case _ => doubleTest(x, y, d, _ != _)
+
+  /** Copies `a` into `d` at kind `to`, with Java's conversions. `d` shares `a`'s presence. */
+  private def cast(a: Int, from: Int, d: Int, to: Int, scale: Int): Kernel = (from, to) match
+    case (I, L) => s => each1(s, a, r => s.longs(d)(r) = s.ints(a)(s.off(a) + r).toLong)
+    case (I, _) => s => each1(s, a, r => s.doubles(d)(r) = s.ints(a)(s.off(a) + r).toDouble)
+    case (L, I) => s => each1(s, a, r => s.ints(d)(r) = s.longs(a)(s.off(a) + r).toInt)
+    case (L, _) => s => each1(s, a, r => s.doubles(d)(r) = s.longs(a)(s.off(a) + r).toDouble)
+    case (D, I) => s => each1(s, a, r => s.ints(d)(r) = s.doubles(a)(s.off(a) + r).toInt)
+    case (D, _) => s => each1(s, a, r => s.longs(d)(r) = s.doubles(a)(s.off(a) + r).toLong)
+    case (F, I) => s => each1(s, a, r => s.ints(d)(r) = s.floats(a)(s.off(a) + r).toInt)
+    case (F, L) => s => each1(s, a, r => s.longs(d)(r) = s.floats(a)(s.off(a) + r).toLong)
+    case (F, _) => s => each1(s, a, r => s.doubles(d)(r) = s.floats(a)(s.off(a) + r).toDouble)
+    case (_, L) =>
+      s => each1(s, a, r => s.longs(d)(r) = DecimalRules.toLong(s.longs(a)(s.off(a) + r), scale))
+    case _ =>
+      s =>
+        each1(s, a, r => s.doubles(d)(r) = DecimalRules.toDouble(s.longs(a)(s.off(a) + r), scale))
+
+  /** Three-valued `AND`/`OR`: a present false (`AND`) or true (`OR`) decides; else null. */
+  private def bools(a: Int, b: Int, d: Int, and: Boolean): Kernel = s =>
+    val (x, xo, y, yo, z) = (s.bytes(a), s.off(a), s.bytes(b), s.off(b), s.bytes(d))
+    val (pa, pb, pd) = (s.pres(a), s.pres(b), s.pres(d))
+    val decides: Byte = if and then 0 else 1
+    if pa == null && pb == null then
+      if and then rows(s, r => z(r) = (x(xo + r) & y(yo + r)).toByte)
+      else rows(s, r => z(r) = (x(xo + r) | y(yo + r)).toByte)
+    else
+      rows(
+        s,
+        r =>
+          val (on, other) = (pa == null || pa(r), pb == null || pb(r))
+          pd(r) = (on && x(xo + r) == decides) || (other && y(yo + r) == decides) || (on && other)
+          z(r) =
+            if (on && x(xo + r) == decides) || (other && y(yo + r) == decides) then decides
+            else if on && other then (1 - decides).toByte
+            else 0,
+      )
+
+  private def negate(a: Int, d: Int): Kernel = s =>
+    val (x, xo, z, pa) = (s.bytes(a), s.off(a), s.bytes(d), s.pres(a))
+    each1(s, a, r => z(r) = (1 - x(xo + r)).toByte)
+    if pa != null then rows(s, r => s.pres(d)(r) = pa(r))
+
+  /** Keeps selected rows where `a` is present and equal to `want`. */
+  private def keep(a: Int, want: Byte): Kernel = s =>
+    val (x, xo, pa) = (s.bytes(a), s.off(a), s.pres(a))
+    if pa == null then narrow(s, r => x(xo + r) == want)
+    else narrow(s, r => pa(r) && x(xo + r) == want)

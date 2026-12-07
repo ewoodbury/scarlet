@@ -16,6 +16,10 @@ final class WideColumns private (private val buffers: Vector[WideColumn])
 
   override def knownSize: Int = length
 
+  /** The columnar engine's encoded batch of this table, once built. */
+  @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Null"))
+  @volatile private[scarlet] var encoded: AnyRef = null
+
   def iterator: Iterator[WideRow] =
     Iterator.tabulate(length)(row => WideRow(fields, buffers.map(_.cell(row))))
 

@@ -1,0 +1,208 @@
+package com.ewoodbury.scarlet.columnar
+import org.scalatest.flatspec.AnyFlatSpec
+import org.scalatest.matchers.should.Matchers
+
+import com.ewoodbury.scarlet.columnar.NarrowPipeline.Step
+import com.ewoodbury.scarlet.core.*
+
+/**
+ * The chunked narrow pass against a row-at-a-time reference: nulls, three-valued logic, divide by
+ * zero on exactly the rows reached, null slots stored as 0, chunk edges, and row ranges.
+ */
+@SuppressWarnings(
+  Array("org.wartremover.warts.SeqApply", "org.wartremover.warts.IterableOps"),
+)
+class TestNarrowPipeline extends AnyFlatSpec with Matchers:
+
+  private val rows = 10_003 // more than two chunks, with a ragged tail
+
+  private def table: WideColumns =
+    val random = new scala.util.Random(7)
+    val k = Array.fill(rows)(random.nextInt(2001) - 1000)
+    val v = Array.tabulate(rows)(_ => random.nextInt(7) - 3)
+    val kPresent = Array.tabulate(rows)(row => row % 11 != 0)
+    val vPresent = Array.tabulate(rows)(row => row % 13 != 0)
+    val b = Array.tabulate(rows)(row => row % 3 == 0)
+    val bPresent = Array.tabulate(rows)(row => row % 5 != 0)
+    WideColumns(
+      Vector(
+        WideInput.nullableInts("k", k, kPresent),
+        WideInput.nullableInts("v", v, vPresent),
+        WideInput.nullableBools("b", b, bPresent),
+        WideInput.doubles("d", Array.tabulate(rows)(row => row * 0.5 - 100.0)),
+      ),
+    )
+
+  private def run(steps: Vector[Step], from: Int = 0, until: Int = rows): Vector[WideRow] =
+    val source = table
+    val (fields, batch) =
+      NarrowPipeline.run(source.fields, WideBatch.encode(source), steps, from, until)
+    WideBatch.decode(batch, fields)
+
+  private def int(cell: Cell): Option[Int] = cell match
+    case Cell.Int32(value) => Some(value)
+    case _ => None
+
+  private def bool(cell: Cell): Option[Boolean] = cell match
+    case Cell.Bool(value) => Some(value)
+    case _ => None
+
+  private def source: Vector[WideRow] = table.rows
+
+  "the narrow pass" should "compute WHERE k - k / 3 * 3 <> 0 AND v >= 0 like the reference" in {
+    import ColumnExpr.*
+    val three = ColumnLiteral.Int32(3)
+    val steps = Vector(
+      Step.Compute(Lit(three), "e0"), // 4
+      Step.Compute(Div(0, 4), "e1"), // 5
+      Step.Compute(Mul(5, 4), "e2"), // 6
+      Step.Compute(Sub(0, 6), "e3"), // 7
+      Step.Compute(Lit(ColumnLiteral.Int32(0)), "e4"), // 8
+      Step.Compute(Compare(CompareOp.Ne, 7, 8), "e5"), // 9
+      Step.Filter(9, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true))),
+      Step.Filter(1, ColumnCompare(CompareOp.Ge, ColumnLiteral.Int32(0))),
+      Step.Project(Vector((0, "k"), (7, "rem"), (9, "flag"))),
+    )
+    def expected(rows: Vector[WideRow]) = rows.flatMap { row =>
+      val k = int(row.cells(0))
+      val v = int(row.cells(1))
+      val rem = k.map(x => x - x / 3 * 3)
+      if rem.exists(_ != 0) && v.exists(_ >= 0) then
+        Some(Vector(row.cells(0), Cell.Int32(rem.getOrElse(0)), Cell.Bool(true)))
+      else None
+    }
+    run(steps).map(_.cells) shouldBe expected(source)
+    run(steps, 4000, 9000).map(_.cells) shouldBe expected(source.slice(4000, 9000))
+  }
+
+  it should "split into ranges whose union is the whole run" in {
+    import ColumnExpr.*
+    val steps = Vector(
+      Step.Compute(Add(0, 1), "s"),
+      Step.Filter(1, ColumnCompare(CompareOp.Ne, ColumnLiteral.Int32(0))),
+      Step.Project(Vector((4, "s"), (2, "b"))),
+    )
+    val whole = run(steps)
+    val pieces = Vector((0, 1), (1, 4096), (4096, 4097), (4097, 8200), (8200, rows))
+    pieces.flatMap((from, until) => run(steps, from, until)) shouldBe whole
+    val source = table
+    val counts = pieces.map((from, until) =>
+      NarrowPipeline.count(source.fields, WideBatch.encode(source), steps, from, until),
+    )
+    counts.flatten.sum shouldBe whole.size.toLong
+    NarrowPipeline.count(source.fields, WideBatch.encode(source), Vector.empty, 0, rows).isEmpty shouldBe true
+    run(Vector.empty, 5, 4100).map(_.cells) shouldBe source.slice(5, 4100).map(_.cells)
+  }
+
+  it should "use three-valued AND, OR and NOT, and keep only true in WHERE" in {
+    import ColumnExpr.*
+    val steps = Vector(
+      Step.Compute(Lit(ColumnLiteral.Int32(0)), "zero"), // 4
+      Step.Compute(Compare(CompareOp.Gt, 0, 4), "pos"), // 5
+      Step.Compute(And(5, 2), "and"), // 6
+      Step.Compute(Or(5, 2), "or"), // 7
+      Step.Compute(Not(2), "not"), // 8
+    )
+    val out = run(steps)
+    out.zip(source).foreach { (got, row) =>
+      val pos = int(row.cells(0)).map(_ > 0)
+      val b = bool(row.cells(2))
+      val and = (pos, b) match
+        case (Some(false), _) | (_, Some(false)) => Some(false)
+        case (Some(true), Some(true)) => Some(true)
+        case _ => None
+      val or = (pos, b) match
+        case (Some(true), _) | (_, Some(true)) => Some(true)
+        case (Some(false), Some(false)) => Some(false)
+        case _ => None
+      bool(got.cells(6)) shouldBe and
+      bool(got.cells(7)) shouldBe or
+      bool(got.cells(8)) shouldBe b.map(!_)
+    }
+    val kept = run(steps :+ Step.Filter(6, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true))))
+    kept.size shouldBe out.count(row => bool(row.cells(6)).contains(true))
+    val notKept = run(steps :+ Step.Filter(8, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true))))
+    notKept.size shouldBe source.count(row => bool(row.cells(2)).contains(false))
+  }
+
+  it should "store 0 in a null slot of a computed column" in {
+    val (fields, batch) = {
+      val source = table
+      NarrowPipeline.run(
+        source.fields,
+        WideBatch.encode(source),
+        Vector(
+          Step.Compute(ColumnExpr.Add(0, 1), "s"),
+          Step.Filter(3, ColumnCompare(CompareOp.Gt, ColumnLiteral.Float64(-1e9))),
+        ),
+      )
+    }
+    fields.last shouldBe ColumnField("s", ColumnKind.Int32)
+    batch.columns.last match
+      case sums: Int32Column =>
+        (0 until batch.length).filterNot(sums.isValid).foreach(row => sums.values(row) shouldBe 0)
+        (0 until batch.length).count(row => !sums.isValid(row)) should be > 0
+      case other => fail(s"expected ints, found $other")
+  }
+
+  it should "refuse a present zero divisor only on rows it reaches" in {
+    import ColumnExpr.*
+    val zeroRow = (0 until rows).find { row =>
+      source(row).cells(1) == Cell.Int32(0) && int(source(row).cells(0)).isDefined
+    }
+    zeroRow.isDefined shouldBe true
+    val divide = Vector(Step.Compute(Div(0, 1), "q"))
+    the[IllegalArgumentException] thrownBy run(divide) should have message "divide by zero"
+    // A filter that drops every zero divisor first: no throw.
+    val guarded = Step.Filter(1, ColumnCompare(CompareOp.Ne, ColumnLiteral.Int32(0))) +: divide
+    run(guarded).size shouldBe source.count(row => int(row.cells(1)).exists(_ != 0))
+    // A literal zero divisor throws once a row is selected, and not on an empty selection.
+    val byZero = Vector(Step.Compute(Lit(ColumnLiteral.Int32(0)), "z"), Step.Compute(Div(0, 4), "q"))
+    the[IllegalArgumentException] thrownBy run(byZero) should have message "divide by zero"
+    val none = Step.Filter(3, ColumnCompare(CompareOp.Gt, ColumnLiteral.Float64(1e9))) +: byZero
+    run(none) shouldBe empty
+  }
+
+  it should "divide by a literal exactly like Java division" in {
+    val edges = Array(Int.MinValue, Int.MinValue + 1, -65537, -7, -6, -1, 0, 1, 5, 6, 7, 65536,
+      Int.MaxValue - 1, Int.MaxValue)
+    val random = new scala.util.Random(11)
+    val values = edges ++ Array.fill(5000)(random.nextInt())
+    val divisors = Vector(2, -2, 3, -3, 7, 10, 64, -64, 1000, 65537, 1 << 30, Int.MinValue,
+      Int.MaxValue, -Int.MaxValue, 1, -1)
+    val source = WideColumns(Vector(WideInput.ints("x", values)))
+    divisors.foreach { divisor =>
+      val (fields, batch) = NarrowPipeline.run(
+        source.fields,
+        WideBatch.encode(source),
+        Vector(
+          Step.Compute(ColumnExpr.Lit(ColumnLiteral.Int32(divisor)), "d"),
+          Step.Compute(ColumnExpr.Div(0, 1), "q"),
+        ),
+      )
+      val got = WideBatch.decode(batch, fields).map(row => row.cells(2))
+      got shouldBe values.toVector.map(x => Cell.Int32(x / divisor))
+    }
+  }
+
+  it should "read a float and a decimal beside a double at double" in {
+    val source = WideColumns(
+      Vector(
+        WideInput.doubles("d", Array(1.5, -2.0, 0.25)),
+        WideInput.decimals("m", 10, 2, Array(150L, -200L, 50L)),
+      ),
+    )
+    val (fields, batch) = NarrowPipeline.run(
+      source.fields,
+      WideBatch.encode(source),
+      Vector(
+        Step.Compute(ColumnExpr.Compare(CompareOp.Eq, 0, 1), "same"),
+        Step.Compute(ColumnExpr.Add(0, 1), "sum"),
+      ),
+    )
+    WideBatch.decode(batch, fields).map(row => row.cells.drop(2)) shouldBe Vector(
+      Vector(Cell.Bool(true), Cell.Float64(3.0)),
+      Vector(Cell.Bool(true), Cell.Float64(-4.0)),
+      Vector(Cell.Bool(false), Cell.Float64(0.75)),
+    )
+  }

@@ -832,7 +832,7 @@ object ColumnKernel:
     }
     new ColumnBatch(batch.schema, columns, count)
 
-  private def compact(
+  private[columnar] def compact(
       column: Column,
       selection: Array[Int],
       count: Int,
