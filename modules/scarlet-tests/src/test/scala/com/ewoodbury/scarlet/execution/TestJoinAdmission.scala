@@ -25,7 +25,11 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * reducer on that project does not lower. An outer join and a source [[ScanLowering]] would refuse
  * are [[scala.None]] from the null policy. `sumJoinLeft` stays [[KernelChoice.JoinProbeSum]].
  */
-class TestJoinAdmission extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestJoinAdmission
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with RowPathSupport:
 
   private val saved = ScarletConf.get
 
@@ -210,16 +214,6 @@ class TestJoinAdmission extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     described.choice shouldBe tag
     ColumnarPlanner.tryRun(plan).isDefined shouldBe true
     described
-
-  private def row[A](body: => A): A =
-    val current = ScarletConf.get
-    try
-      ScarletConf.set(current.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(current)
-      ScarletRuntime.get.shuffle.clear()
 
   @SuppressWarnings(
     Array(

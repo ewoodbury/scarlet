@@ -21,7 +21,11 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * projected value. [[LongHashReduce.byKey]] is the published-column path and does not see this
  * project.
  */
-class TestProjectedLongReduce extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestProjectedLongReduce
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with RowPathSupport:
 
   private val originalConf = ScarletConf.get
 
@@ -72,10 +76,12 @@ class TestProjectedLongReduce extends AnyFlatSpec with Matchers with BeforeAndAf
     projected shouldBe List((2L, 10L), (2L, 30L), (3L, 20L), (4L, 40L))
 
     val calls = new AtomicInteger
-    val nullable = nullLongKeySource().map(shiftNullLongKey(calls, nullKey = 7L)).reduceByKey[
-      Long,
-      Long,
-    ](_ + _)
+    val nullable = nullLongKeySource()
+      .map(shiftNullLongKey(calls, nullKey = 7L))
+      .reduceByKey[
+        Long,
+        Long,
+      ](_ + _)
     val nullAt = (size: Int) => {
       ScarletConf.set(ScarletConf.get.copy(columnarExecution = true, columnarBatchSize = size))
       ScarletRuntime.get.shuffle.clear()
@@ -598,13 +604,3 @@ class TestProjectedLongReduce extends AnyFlatSpec with Matchers with BeforeAndAf
   private def absent: java.lang.Long = null
 
   private def longRef(value: Long): java.lang.Long = java.lang.Long.valueOf(value)
-
-  private def row[A](body: => A): A =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()

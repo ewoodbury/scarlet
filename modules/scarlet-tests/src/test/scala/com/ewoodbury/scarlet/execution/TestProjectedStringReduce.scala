@@ -24,7 +24,8 @@ class TestProjectedStringReduce
     extends AnyFlatSpec
     with Matchers
     with BeforeAndAfterEach
-    with StringPairAdapters:
+    with StringPairAdapters
+    with RowPathSupport:
 
   private val originalConf = ScarletConf.get
 
@@ -353,16 +354,6 @@ class TestProjectedStringReduce
       val product = row.asInstanceOf[Product]
       String.valueOf(product.productElement(0)) + ":" + String.valueOf(product.productElement(1))
     }.toList
-
-  private def row[A](body: => A): A =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()
 
   /** A present string key witnesses the scan. The null keys have present values. */
   @SuppressWarnings(Array("org.wartremover.warts.Null"))

@@ -20,7 +20,11 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * row when either bit is clear. `Long => Int` and `Long => Double` stay empty. A non-adding reduce
  * of the bare widening lowers. `countByKey` or `groupByKey` of the filter stay empty.
  */
-class TestIntLongKeys extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestIntLongKeys
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with RowPathSupport:
 
   private val original = ScarletConf.get
 
@@ -177,16 +181,6 @@ class TestIntLongKeys extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   private def shape(collection: DistCollection[_]): String =
     ColumnarPlanner.lower(collection.plan).map(_.shape).getOrElse("none")
-
-  private def row[A](body: => A): A =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()
 
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
   private def pair(key: java.lang.Integer, value: java.lang.Integer): (Int, Int) =

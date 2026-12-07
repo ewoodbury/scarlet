@@ -14,7 +14,7 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * Shared plan, row-path oracle, and outer-column read for the long and string outer tables. Each
  * suite still passes its own shape text and its own batches.
  */
-trait KeyedOuterSupport extends org.scalatest.Assertions with Matchers:
+trait KeyedOuterSupport extends org.scalatest.Assertions with Matchers with RowPathSupport:
 
   protected def ran(plan: Plan[_]): Int =
     ColumnarPlanner.tryRun(plan) match
@@ -29,16 +29,6 @@ trait KeyedOuterSupport extends org.scalatest.Assertions with Matchers:
     ColumnarInterpreter.interpret(plan, op) match
       case ColumnarInterpreter.Columns.Outer(parts, absent) => (parts, absent)
       case other => fail(s"expected outer columns, got $other")
-
-  protected def row[A](body: => A): A =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()
 
 /**
  * Long outer joins. A null value stays on the row path. A missing partner is an absence bit. Order

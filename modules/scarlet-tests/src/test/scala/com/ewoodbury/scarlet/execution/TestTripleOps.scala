@@ -22,7 +22,7 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * match the row path.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Any"))
-class TestTripleOps extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestTripleOps extends AnyFlatSpec with Matchers with BeforeAndAfterEach with RowPathSupport:
 
   private val original = ScarletConf.get
 
@@ -461,16 +461,6 @@ class TestTripleOps extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         defaultShufflePartitions = partitions,
       ),
     )
-
-  private def row[A](body: => A): A =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()
 
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
   private def pair(key: java.lang.Integer, value: java.lang.Integer): (Int, Int) =

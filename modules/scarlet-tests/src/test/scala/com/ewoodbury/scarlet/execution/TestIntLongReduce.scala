@@ -27,7 +27,11 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
     "org.wartremover.warts.Var",
   ),
 )
-class TestIntLongReduce extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestIntLongReduce
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with RowPathSupport:
 
   private val original = ScarletConf.get
 
@@ -213,16 +217,6 @@ class TestIntLongReduce extends AnyFlatSpec with Matchers with BeforeAndAfterEac
 
   private def byTriple(rows: Seq[(Int, Int, Long)]): Seq[(Int, Int, Long)] =
     rows.sortBy(_._1)
-
-  private def row[A](body: => A): A =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()
 
   private def cell(key: java.lang.Integer, value: java.lang.Integer): (Int, Int) =
     Tuple2(key, value).asInstanceOf[(Int, Int)]

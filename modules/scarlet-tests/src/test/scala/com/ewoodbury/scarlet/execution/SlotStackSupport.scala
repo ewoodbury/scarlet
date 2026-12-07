@@ -5,27 +5,17 @@ import scala.util.Using
 
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.Plan
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /** Publish, row-path, and allowlist helpers for the long and string slot stacks. */
-trait SlotStackSupport extends Matchers:
+trait SlotStackSupport extends Matchers with RowPathSupport:
 
   protected def published[A](plan: Plan[A]): Seq[A] =
     ScarletRuntime.get.shuffle.clear()
     val parts =
       ColumnarPlanner.tryRun(plan).getOrElse(fail("columnar path did not publish a batch"))
     parts.flatMap(_.data.toSeq)
-
-  protected def row[A](body: => A): A =
-    val current = ScarletConf.get
-    try
-      ScarletConf.set(current.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(current)
-      ScarletRuntime.get.shuffle.clear()
 
   protected def allowlistLines: Seq[String] =
     val stream = Option(getClass.getClassLoader.getResourceAsStream("admission-allowlist.txt"))

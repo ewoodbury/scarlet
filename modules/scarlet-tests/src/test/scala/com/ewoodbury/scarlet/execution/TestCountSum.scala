@@ -24,7 +24,7 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * value is counted and not added. Generic `groupByKey.map` stays `GroupedDecode` and still builds
  * value lists. This operator does not.
  */
-class TestCountSum extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestCountSum extends AnyFlatSpec with Matchers with BeforeAndAfterEach with RowPathSupport:
 
   private val originalConf = ScarletConf.get
   private val partitions = 2
@@ -534,13 +534,3 @@ class TestCountSum extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     def cell(key: Any, value: Any): (Any, Any) = (key, value)
     val source = Plan.Source(Seq(Partition(Seq(cell(1, null), cell(4, 4)))))
     DistCollection(source.asInstanceOf[Plan[(Int, Int)]])
-
-  private def row[A](body: => A): A =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()

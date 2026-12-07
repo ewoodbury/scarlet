@@ -22,7 +22,11 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
     "org.wartremover.warts.Any",
   ),
 )
-trait IntLongJoinSupport extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+trait IntLongJoinSupport
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with RowPathSupport:
 
   protected enum LongCell:
     case Missing, NullLong
@@ -61,16 +65,6 @@ trait IntLongJoinSupport extends AnyFlatSpec with Matchers with BeforeAndAfterEa
 
   protected def columnar[A](collection: DistCollection[A]): Seq[A] =
     columnar(collection.plan).asInstanceOf[Seq[A]]
-
-  protected def row[A](body: => A): A =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()
 
   protected def cell(key: java.lang.Integer, value: java.lang.Integer): (Int, Int) =
     Tuple2(key, value).asInstanceOf[(Int, Int)]

@@ -9,7 +9,11 @@ import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
-class TestLongKeyJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestLongKeyJoin
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with RowPathSupport:
 
   private val originalConf = ScarletConf.get
   private val wide = 1L << 32
@@ -410,13 +414,3 @@ class TestLongKeyJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   private def absent: java.lang.Long = null
 
   private def longRef(value: Long): java.lang.Long = java.lang.Long.valueOf(value)
-
-  private def row[A](body: => A): A =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()

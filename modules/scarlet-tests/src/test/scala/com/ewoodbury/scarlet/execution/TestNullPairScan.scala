@@ -20,7 +20,11 @@ import com.ewoodbury.scarlet.support.Check
  * read from the interpreted columns. A row-path filter unboxes a null to `0`, so a value filter is
  * not compared to that path.
  */
-class TestNullPairScan extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestNullPairScan
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with RowPathSupport:
 
   private val original = ScarletConf.get
 
@@ -145,16 +149,6 @@ class TestNullPairScan extends AnyFlatSpec with Matchers with BeforeAndAfterEach
       ),
       1,
     )
-
-  private def row[A](body: => A): A =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()
 
   private def measured[A](body: => A): (A, Long, Long) =
     ColumnMetrics.withSink(new CountingSink) {

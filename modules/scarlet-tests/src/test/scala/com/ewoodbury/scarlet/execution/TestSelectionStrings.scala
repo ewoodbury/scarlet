@@ -19,7 +19,11 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * [[ColumnMetrics.batchCount]]: the gap against a direct interpret is the compact the selection
  * path does not publish.
  */
-class TestSelectionStrings extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestSelectionStrings
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with RowPathSupport:
 
   private val original = ScarletConf.get
 
@@ -520,16 +524,6 @@ class TestSelectionStrings extends AnyFlatSpec with Matchers with BeforeAndAfter
       Vector(keys, values),
       length,
     )
-
-  private def row[A](body: => A): A =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()
 
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   private def nullKey(value: Int): (String, Int) = (null: String) -> value

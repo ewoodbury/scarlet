@@ -23,7 +23,11 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
     "org.wartremover.warts.Any",
   ),
 )
-class TestIntLongSort extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestIntLongSort
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with RowPathSupport:
 
   private val original = ScarletConf.get
 
@@ -125,16 +129,6 @@ class TestIntLongSort extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       .getOrElse(fail(s"stayed on the row path: ${collection.plan}"))
       .flatMap(_.data)
       .toList
-
-  private def row[A](body: => A): A =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()
 
   private def cell(key: java.lang.Integer, value: java.lang.Integer): (Int, Int) =
     Tuple2(key, value).asInstanceOf[(Int, Int)]

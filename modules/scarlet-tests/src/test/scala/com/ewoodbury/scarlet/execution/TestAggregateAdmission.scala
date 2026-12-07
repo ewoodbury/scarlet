@@ -18,7 +18,11 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * `mapValues` to `Long` lowers. A reducer that does not add longs is an int-long hash aggregate. A
  * filter stack and `countByKey` of that stack stay empty. `countByKey` of the bare map lowers.
  */
-class TestAggregateAdmission extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestAggregateAdmission
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with RowPathSupport:
 
   private val saved = ScarletConf.get
 
@@ -133,13 +137,3 @@ class TestAggregateAdmission extends AnyFlatSpec with Matchers with BeforeAndAft
     described.choice shouldBe tag
     described.root.shape shouldBe shape
     ColumnarPlanner.tryRun(plan).isDefined shouldBe true
-
-  private def row[A](body: => A): A =
-    val current = ScarletConf.get
-    try
-      ScarletConf.set(current.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(current)
-      ScarletRuntime.get.shuffle.clear()

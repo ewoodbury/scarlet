@@ -18,7 +18,11 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * filter would make [[RowBoundary.mapValues]] return a decode, and the null test still requires
  * [[scala.None]].
  */
-class TestBoundaryOracle extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestBoundaryOracle
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with RowPathSupport:
 
   private val saved = ScarletConf.get
 
@@ -137,16 +141,6 @@ class TestBoundaryOracle extends AnyFlatSpec with Matchers with BeforeAndAfterEa
       }
       cells.mkString("[", ",", "]")
     }
-
-  private def row[A](body: => A): A =
-    val current = ScarletConf.get
-    try
-      ScarletConf.set(current.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(current)
-      ScarletRuntime.get.shuffle.clear()
 
   /** Named erasure boundary. `Tuple2` keeps a null `Integer`; `(Int, Int)` would unbox it. */
   @SuppressWarnings(

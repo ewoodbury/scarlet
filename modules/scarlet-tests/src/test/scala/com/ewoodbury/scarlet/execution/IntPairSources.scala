@@ -6,8 +6,7 @@ import org.scalatest.Assertions
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
+import com.ewoodbury.scarlet.core.{Partition, Plan}
 
 /**
  * Shared int-pair sources and adapters used by the count, slot, and physical-plan suites.
@@ -15,7 +14,7 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * A null key becomes `nullKey`. A present key is incremented. `productElement` keeps a null value,
  * so both paths see it.
  */
-trait IntPairSources extends Assertions with Matchers:
+trait IntPairSources extends Assertions with Matchers with RowPathSupport:
 
   @SuppressWarnings(
     Array(
@@ -88,13 +87,3 @@ trait IntPairSources extends Assertions with Matchers:
         ),
       ),
     )
-
-  protected def row[A](body: => A): A =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()

@@ -19,7 +19,11 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * that result with [[FoldedCount.count]] on a copied batch. Null keys and null values cannot live
  * in those arrays. [[TestCountByKey]] keeps them on the boxed path.
  */
-class TestOwnedCountByKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestOwnedCountByKey
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with RowPathSupport:
 
   private val originalConf = ScarletConf.get
 
@@ -277,13 +281,3 @@ class TestOwnedCountByKey extends AnyFlatSpec with Matchers with BeforeAndAfterE
     val keys = Array.tabulate(rows)(_ => random.nextInt(32) - 4)
     val values = Array.tabulate(rows)(_ => random.nextInt(21) - 5)
     (keys, values)
-
-  private def row[A](body: => A): A =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()

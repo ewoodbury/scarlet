@@ -17,7 +17,11 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * the row path's `groupMap` order on that key type. `""` is kept. `"é"` and `"e\u0301"` stay
  * distinct. `values` and `take` stay unlowered. A map above the group decodes once.
  */
-class TestGroupByKeyKeys extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestGroupByKeyKeys
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with RowPathSupport:
 
   private val originalConf = ScarletConf.get
 
@@ -397,13 +401,3 @@ class TestGroupByKeyKeys extends AnyFlatSpec with Matchers with BeforeAndAfterEa
         ),
       ),
     )
-
-  private def row[A](body: => A): A =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()
