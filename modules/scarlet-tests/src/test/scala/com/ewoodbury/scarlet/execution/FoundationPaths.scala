@@ -10,7 +10,11 @@ import com.ewoodbury.scarlet.execution.schema.{ColumnBinding, Describe}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /** Shared int-pair widening sources and conf switches for the foundation chain and lock suites. */
-trait FoundationPaths extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+trait FoundationPaths
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with RowPathSupport:
 
   protected val saved: ScarletConf = ScarletConf.get
 
@@ -48,12 +52,3 @@ trait FoundationPaths extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       ScarletRuntime.get.shuffle.clear()
 
   /** Row collect. Restores the previous conf. Columnar execution does not stay off. */
-  protected def row[A](body: => A): A =
-    val previous = ScarletConf.get
-    try
-      ScarletConf.set(previous.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(previous)
-      ScarletRuntime.get.shuffle.clear()

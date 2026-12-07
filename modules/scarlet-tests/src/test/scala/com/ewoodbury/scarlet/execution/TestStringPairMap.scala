@@ -30,7 +30,8 @@ class TestStringPairMap
     extends AnyFlatSpec
     with Matchers
     with BeforeAndAfterEach
-    with StringPairAdapters:
+    with StringPairAdapters
+    with RowPathSupport:
 
   private val originalConf = ScarletConf.get
 
@@ -595,13 +596,3 @@ class TestStringPairMap
       val product = row.asInstanceOf[Product]
       String.valueOf(product.productElement(0)) + ":" + String.valueOf(product.productElement(1))
     }.toList
-
-  private def row[A](body: => A): A =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()

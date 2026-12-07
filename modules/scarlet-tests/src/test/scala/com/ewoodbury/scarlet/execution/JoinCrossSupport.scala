@@ -4,15 +4,13 @@ import org.scalatest.Assertions
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.ScarletConf
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
  * Shared cross-engine join generator used by the match-count and value-sum suites.
  *
  * Same shape as [[CrossEngineBench]]: keys `row % 1024`, ten probe copies, two filters.
  */
-trait JoinCrossSupport extends Assertions with Matchers:
+trait JoinCrossSupport extends Assertions with Matchers with RowPathSupport:
 
   protected def crossJoin(rows: Int): DistCollection[(Int, (Int, Int))] =
     val groups = 1024
@@ -42,16 +40,6 @@ trait JoinCrossSupport extends Assertions with Matchers:
       index += 1
     }
     generated
-
-  protected def row[A](body: => A): A =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()
 
   /** Named erasure boundary. `Tuple2` keeps a null `Integer`; `(Int, Int)` would unbox it. */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))

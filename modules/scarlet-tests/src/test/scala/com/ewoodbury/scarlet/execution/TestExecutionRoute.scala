@@ -22,7 +22,11 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * counts publish through their own kernels. A pass that maps every other tag to the old match is
  * not this test.
  */
-class TestExecutionRoute extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestExecutionRoute
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with RowPathSupport:
 
   private val saved = ScarletConf.get
 
@@ -238,13 +242,3 @@ class TestExecutionRoute extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     val result = ColumnMetrics.withSink(sink)(body)
     sink.batchCount should be > 0L
     result
-
-  private def row[A](body: => A): A =
-    val current = ScarletConf.get
-    try
-      ScarletConf.set(current.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(current)
-      ScarletRuntime.get.shuffle.clear()

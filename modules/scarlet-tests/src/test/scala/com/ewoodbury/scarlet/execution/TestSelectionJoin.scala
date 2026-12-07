@@ -20,7 +20,11 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * value on a dropped row stays on the index path. A null value on a selected row, or on a dense
  * side beside a selection, stays columnar. A null key is still dropped.
  */
-class TestSelectionJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestSelectionJoin
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with RowPathSupport:
 
   private val originalConf = ScarletConf.get
   private val buildKeys = Array(1, 2, -1, 4, Int.MinValue, 1, 2, 1, 4)
@@ -502,16 +506,6 @@ class TestSelectionJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEac
       val _ = body
       ColumnMetrics.batchCount
     }
-
-  private def row[A](body: => A): A =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()
 
   /**
    * Named erasure boundary. The tuple has to carry a null component. `productElement` reads it

@@ -19,7 +19,11 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * skips a null value. Those null rules are checked on their own, because the row path unboxes a
  * null to zero.
  */
-class TestLongPairOps extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestLongPairOps
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with RowPathSupport:
 
   private val original = ScarletConf.get
 
@@ -280,16 +284,6 @@ class TestLongPairOps extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         threadPoolSize = threads,
       ),
     )
-
-  private def row[A](body: => A): A =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()
 
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
   private def pair(key: java.lang.Long, value: java.lang.Long): (Long, Long) =

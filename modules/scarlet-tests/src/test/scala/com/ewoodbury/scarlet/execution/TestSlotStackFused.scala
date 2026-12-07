@@ -17,7 +17,11 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * [[HashCount.byKeySelectedCallsForTest]]. One filter above two key maps still runs
  * [[HashCount.byKey]]: deleting [[MapIntKey.inTree]] would send it through `byKeySelected`.
  */
-class TestSlotStackFused extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestSlotStackFused
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with RowPathSupport:
 
   private val saved = ScarletConf.get
 
@@ -139,13 +143,3 @@ class TestSlotStackFused extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     val parts =
       ColumnarPlanner.tryRun(plan).getOrElse(fail("columnar path did not publish a batch"))
     parts.flatMap(_.data.toSeq)
-
-  private def row[A](body: => A): A =
-    val current = ScarletConf.get
-    try
-      ScarletConf.set(current.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(current)
-      ScarletRuntime.get.shuffle.clear()

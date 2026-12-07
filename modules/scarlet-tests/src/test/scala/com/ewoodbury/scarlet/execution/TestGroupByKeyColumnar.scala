@@ -13,7 +13,11 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 /**
  * Int, long, and string `groupByKey` on the columnar path, compared with the row engine per key.
  */
-class TestGroupByKeyColumnar extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestGroupByKeyColumnar
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with RowPathSupport:
 
   private val originalConf = ScarletConf.get
   private val keys = Array(1, 2, -1, 4, Int.MinValue, 1, 2, 1, 4)
@@ -685,13 +689,3 @@ class TestGroupByKeyColumnar extends AnyFlatSpec with Matchers with BeforeAndAft
 
   private def keyPartitions[A](plan: Plan[A]): Seq[Seq[A]] =
     ExecutionService.get.executePartitions(plan).map(_.data.toSeq)
-
-  private def row[A](body: => A): A =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()

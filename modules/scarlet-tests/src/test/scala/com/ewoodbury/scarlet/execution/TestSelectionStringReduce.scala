@@ -14,12 +14,17 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
 /**
  * String `reduceByKey` over a filter selection.
  *
- * A filter stack, including one filter, keeps the survivor index and the scan drops those rows. The exchange still
- * sees one dense partial per input batch. A null key is dropped. `""` is kept. A null value on a
- * dropped row is not read. A null value on a selected row follows [[StringHashReduce.reduce]]: a
- * clear value bit is not a null this kernel understands, so the stored int is combined.
+ * A filter stack, including one filter, keeps the survivor index and the scan drops those rows.
+ * The exchange still sees one dense partial per input batch. A null key is dropped. `""` is kept.
+ * A null value on a dropped row is not read. A null value on a selected row follows
+ * [[StringHashReduce.reduce]]: a clear value bit is not a null this kernel understands, so the
+ * stored int is combined.
  */
-class TestSelectionStringReduce extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestSelectionStringReduce
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with RowPathSupport:
 
   private val originalConf = ScarletConf.get
   private val plus: (Int, Int) => Int = (left, right) => left + right
@@ -270,7 +275,13 @@ class TestSelectionStringReduce extends AnyFlatSpec with Matchers with BeforeAnd
     missing.length shouldBe 3
     (reduced ++ missing).foreach(assertEmptyPair)
     an[IllegalArgumentException] should be thrownBy {
-      StringHashReduce.byKeySelected(Vector.empty, numPartitions = 0, parallelism = 1, batchSize = 2, plus)
+      StringHashReduce.byKeySelected(
+        Vector.empty,
+        numPartitions = 0,
+        parallelism = 1,
+        batchSize = 2,
+        plus,
+      )
     }
   }
 
@@ -317,11 +328,35 @@ class TestSelectionStringReduce extends AnyFlatSpec with Matchers with BeforeAnd
     )
     val expected = Map("" -> 3, "red" -> 14, "blue" -> 14)
 
-    sums(StringHashReduce.byKeySelected(selected, numPartitions = 1, parallelism = 1, batchSize = 2, plus)) shouldBe
+    sums(
+      StringHashReduce.byKeySelected(
+        selected,
+        numPartitions = 1,
+        parallelism = 1,
+        batchSize = 2,
+        plus,
+      ),
+    ) shouldBe
       expected
-    sums(StringHashReduce.byKey(Vector(left, right), numPartitions = 1, parallelism = 1, batchSize = 2, plus)) shouldBe
+    sums(
+      StringHashReduce.byKey(
+        Vector(left, right),
+        numPartitions = 1,
+        parallelism = 1,
+        batchSize = 2,
+        plus,
+      ),
+    ) shouldBe
       expected
-    sums(StringHashReduce.byKeySelected(selected, numPartitions = 4, parallelism = 2, batchSize = 2, plus)) shouldBe
+    sums(
+      StringHashReduce.byKeySelected(
+        selected,
+        numPartitions = 4,
+        parallelism = 2,
+        batchSize = 2,
+        plus,
+      ),
+    ) shouldBe
       expected
   }
 
@@ -359,8 +394,7 @@ class TestSelectionStringReduce extends AnyFlatSpec with Matchers with BeforeAnd
   private def keeps(key: String): Boolean =
     BatchCodec.isAbsent(key) || (key match
       case "no" => false
-      case _ => true
-    )
+      case _ => true)
 
   private def selectedOf(plan: Plan[_]): Option[Vector[Selected]] = plan match
     case Plan.ReduceByKeyOp(filterPlan, _) =>
@@ -394,16 +428,6 @@ class TestSelectionStringReduce extends AnyFlatSpec with Matchers with BeforeAnd
       val _ = body
       ColumnMetrics.batchCount
     }
-
-  private def row[A](body: => A): A =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()
 
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   private def nullKey(value: Int): (String, Int) = (null: String) -> value

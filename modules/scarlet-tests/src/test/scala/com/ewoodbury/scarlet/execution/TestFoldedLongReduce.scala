@@ -15,7 +15,11 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * Results match [[LongHashReduce.byKeySelected]] and the row path. The partial-set counter is the
  * worker count for one batch, not a timing check.
  */
-class TestFoldedLongReduce extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestFoldedLongReduce
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with RowPathSupport:
 
   private val originalConf = ScarletConf.get
   private val keepKey: ColumnKernel.Int64Predicate = (key: Long) => key % 3L != 0L
@@ -163,8 +167,12 @@ class TestFoldedLongReduce extends AnyFlatSpec with Matchers with BeforeAndAfter
       (key: Long, value: Long) => key > 0L && value > 0L
     val rowSteps = List(Selection.Step.LongPair(rowKeep))
 
-    decode(fold(Vector(batch), rowSteps, numPartitions = 1, parallelism = 2, batchSize = 2)) shouldBe
-      decode(viaIndex(Vector(index(batch, rowSteps)), numPartitions = 1, parallelism = 2, batchSize = 2))
+    decode(
+      fold(Vector(batch), rowSteps, numPartitions = 1, parallelism = 2, batchSize = 2),
+    ) shouldBe
+      decode(
+        viaIndex(Vector(index(batch, rowSteps)), numPartitions = 1, parallelism = 2, batchSize = 2),
+      )
   }
 
   it should "report one partial set per worker" in {
@@ -319,13 +327,3 @@ class TestFoldedLongReduce extends AnyFlatSpec with Matchers with BeforeAndAfter
   private def absent: java.lang.Long = null
 
   private def longRef(value: Long): java.lang.Long = java.lang.Long.valueOf(value)
-
-  private def row[A](body: => A): A =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()

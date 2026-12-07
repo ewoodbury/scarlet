@@ -20,7 +20,11 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * matches. A null value stays a clear validity bit and is not an absence bit. The two sides keep
  * independent dictionaries.
  */
-class TestSelectionStringJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestSelectionStringJoin
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with RowPathSupport:
 
   private val originalConf = ScarletConf.get
   private val buildLeft = Seq("a" -> 1, "b" -> 2, "no" -> 3)
@@ -551,16 +555,6 @@ class TestSelectionStringJoin extends AnyFlatSpec with Matchers with BeforeAndAf
       val _ = body
       ColumnMetrics.batchCount
     }
-
-  private def row[A](body: => A): A =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()
 
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   private def nullKey(value: Int): (String, Int) = (null: String) -> value

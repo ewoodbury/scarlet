@@ -19,7 +19,11 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * map above a sort stays on the row path. A map above a long join stays on the row path. A map
  * above an int inner join stays the triple project it already was.
  */
-class TestGroupedDecode extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestGroupedDecode
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with RowPathSupport:
 
   private val originalConf = ScarletConf.get
 
@@ -250,13 +254,3 @@ class TestGroupedDecode extends AnyFlatSpec with Matchers with BeforeAndAfterEac
 
   private def keyPartitions[A](plan: Plan[A]): Seq[Seq[A]] =
     ExecutionService.get.executePartitions(plan).map(_.data.toSeq)
-
-  private def row[A](body: => A): A =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()

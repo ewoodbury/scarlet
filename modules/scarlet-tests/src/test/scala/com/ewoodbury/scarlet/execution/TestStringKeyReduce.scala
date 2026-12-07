@@ -19,7 +19,11 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * Output order inside a bucket is first-seen. `(String, Long)` stays on the row path. `groupByKey`
  * and an inner shuffle-hash join lower.
  */
-class TestStringKeyReduce extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestStringKeyReduce
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with RowPathSupport:
 
   private val original = ScarletConf.get
   private val accent = "é"
@@ -341,13 +345,3 @@ class TestStringKeyReduce extends AnyFlatSpec with Matchers with BeforeAndAfterE
         case text => Check.text(text)
       key -> refs.map(cell => if (Check.isNull(cell)) "null" else Check.text(cell)).toSeq
     }
-
-  private def row[A](body: => A): A =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()

@@ -24,7 +24,11 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * [[ColumnarPlanner.tryRun]] does not catch. With the project on the left, [[PhysicalOp.Union]]
  * would report three [[com.ewoodbury.scarlet.columnar.LogicalType.Int32]] columns.
  */
-class TestUnionBinding extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestUnionBinding
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with RowPathSupport:
 
   private val originalConf = ScarletConf.get
 
@@ -179,13 +183,3 @@ class TestUnionBinding extends AnyFlatSpec with Matchers with BeforeAndAfterEach
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def erase[A](plan: Plan[_]): Plan[A] =
     plan.asInstanceOf[Plan[A]]
-
-  private def row[A](body: => A): A =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()

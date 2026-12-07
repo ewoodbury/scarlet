@@ -19,6 +19,9 @@ trait RowPathSupport extends Assertions:
   protected def rowTake[A](collection: DistCollection[A], count: Int): List[A] =
     rowAction(collection.take(count))
 
+  protected def row[A](body: => A): A =
+    rowAction(body)
+
   protected def rowAction[A](body: => A): A =
     val saved = ScarletConf.get
     try

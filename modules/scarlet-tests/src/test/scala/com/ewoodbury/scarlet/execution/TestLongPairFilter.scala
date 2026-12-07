@@ -18,7 +18,11 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * and may keep the row, and the columnar kernel drops that row without calling the predicate. Read
  * a null cell with `productElement`. A `shouldBe` against a `(Long, Long)` literal unboxes it.
  */
-class TestLongPairFilter extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestLongPairFilter
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with RowPathSupport:
 
   private val original = ScarletConf.get
   private val aboveIntMax = Int.MaxValue.toLong + 1L
@@ -528,16 +532,6 @@ class TestLongPairFilter extends AnyFlatSpec with Matchers with BeforeAndAfterEa
 
   private def assertEmpty(collection: DistCollection[_]): Unit =
     ColumnarPlanner.lower(collection.plan) shouldBe Option.empty[PhysicalOp]
-
-  private def row[A](body: => A): A =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()
 
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
   private def pair(key: java.lang.Long, value: java.lang.Long): (Long, Long) =
