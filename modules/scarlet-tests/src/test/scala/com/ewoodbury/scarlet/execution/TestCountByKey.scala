@@ -383,7 +383,13 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach:
     )
     foldsOf(filteredKey.plan) shouldBe true
 
+    val longPairs = DistCollection.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 1)
+    ColumnarPlanner
+      .lower(longPairs.map((pair: (Long, Long)) => (pair._1, pair._2)).plan)
+      .map(_.shape) shouldBe Some("Project(Scan)")
     val strings = DistCollection(Seq("a" -> 1, "b" -> 2), 1)
+    val identity = strings.map((pair: (String, Int)) => (pair._1, pair._2))
+    ColumnarPlanner.lower(identity.plan).map(_.shape) shouldBe Some("Project(Scan)")
     val remapped = strings.map((pair: (String, Int)) => (pair._1 + "!", pair._2)).countByKey
     ColumnarPlanner.lower(remapped.plan).map(_.shape) shouldBe Some(
       "CountByKey(Exchange(Project(Scan)))",
