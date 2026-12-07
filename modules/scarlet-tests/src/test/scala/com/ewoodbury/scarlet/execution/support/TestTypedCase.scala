@@ -62,3 +62,10 @@ class TestTypedCase extends TypedCaseSuite with BeforeAndAfterEach:
   "an unordered table row" should "fail when the multiset differs" in {
     intercept[TestFailedException](check(counted.copy(expected = Seq((1, 2)))))
   }
+
+  "the columnar run" should "stay columnar, and a pinned decline still fails, under a row-path suite conf" in {
+    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    check(counted)
+    intercept[TestFailedException](check(counted.copy(shape = Some(None))))
+    ScarletConf.get.columnarExecution shouldBe false
+  }

@@ -4,17 +4,20 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.core.ScarletConf
 
 /**
  * One row of a typed-API case table (slim-cd D.3).
  *
  * `build` makes a fresh collection for each run. `expected` is hand-written and is the only
  * oracle: the columnar run and the row path (`columnarExecution = false`) must both equal it, in
- * order when `ordered`, else as a multiset. `shape` is the lowered columnar shape; `Some(None)`
- * pins a decline (no columnar lowering). `probes` are `(counter name, expected delta)` pairs over
- * the columnar run; the names resolve through the suite's [[TypedCaseSuite.counters]], so a
- * coverage script can match a removed test's `*ForTest` assertion to a kept row by name. A probe
- * with an unknown name fails the row. No DuckDB.
+ * order when `ordered`, else as a multiset. The shape, probe and columnar checks force
+ * `columnarExecution = true` whatever the suite conf says, so a row-path suite conf cannot make
+ * them pass trivially. `shape` is the lowered columnar shape; `Some(None)` pins a decline (no
+ * columnar lowering). `probes` are `(counter name, expected delta)` pairs over the columnar run;
+ * the names resolve through the suite's [[TypedCaseSuite.counters]], so a coverage script can
+ * match a removed test's `*ForTest` assertion to a kept row by name. A probe with an unknown name
+ * fails the row. No DuckDB.
  */
 final case class TypedCase[A](
     id: String,
@@ -47,21 +50,30 @@ trait TypedCaseSuite extends AnyFlatSpec with Matchers with RowPathSupport:
    * Runs one row; a failed expectation throws. Public to the suite so the harness can test itself.
    */
   protected final def check[A](typed: TypedCase[A]): Unit =
-    typed.shape.foreach { shape =>
-      withClue("lowered shape: ")(
-        ColumnarPlanner.lower(typed.build().plan).map(_.shape) shouldBe shape,
-      )
+    columnarConf {
+      typed.shape.foreach { shape =>
+        withClue("lowered shape: ")(
+          ColumnarPlanner.lower(typed.build().plan).map(_.shape) shouldBe shape,
+        )
+      }
+      val readers = typed.probes.map { (name, _) =>
+        name -> counters.getOrElse(name, fail(s"unknown probe $name (add it to counters)"))
+      }
+      val before = readers.map((name, read) => name -> read())
+      val columnar = collect(typed.build())
+      val deltas =
+        readers.zip(before).map { case ((name, read), (_, start)) => name -> (read() - start) }
+      withClue("probe deltas: ")(deltas shouldBe typed.probes)
+      withClue("columnar rows: ")(same(columnar, typed))
     }
-    val readers = typed.probes.map { (name, _) =>
-      name -> counters.getOrElse(name, fail(s"unknown probe $name (add it to counters)"))
-    }
-    val before = readers.map((name, read) => name -> read())
-    val columnar = collect(typed.build())
-    val deltas =
-      readers.zip(before).map { case ((name, read), (_, start)) => name -> (read() - start) }
-    withClue("probe deltas: ")(deltas shouldBe typed.probes)
-    withClue("columnar rows: ")(same(columnar, typed))
     if (typed.rowPath) then withClue("row path rows: ")(same(rowCollect(typed.build()), typed))
+
+  private def columnarConf(body: => Unit): Unit =
+    val saved = ScarletConf.get
+    try
+      ScarletConf.set(saved.copy(columnarExecution = true))
+      body
+    finally ScarletConf.set(saved)
 
   private def same[A](actual: Seq[A], typed: TypedCase[A]): Unit =
     if (typed.ordered) then actual shouldBe typed.expected
