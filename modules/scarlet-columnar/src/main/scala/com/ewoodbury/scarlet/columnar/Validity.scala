@@ -185,14 +185,17 @@ object Validity:
     if (tail != 0) then words(liveWords(capacity)) = tailMask(tail)
     new Validity(words, capacity)
 
-  /** `present(row) == true` means row `row` is not null. */
+  /** `present(row) == true` means row `row` is not null. A plain loop: no row is boxed. */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   def pack(capacity: Int, present: Int => Boolean): Validity =
     require(capacity >= 0, s"capacity must be >= 0, got $capacity")
     val words = new Array[Long](wordCount(capacity))
-    (0 until capacity).foreach { row =>
-      if (present(row)) then setBit(words, row)
-    }
+    var row = 0
+    while (row < capacity) { if (present(row)) then setBit(words, row); row += 1 }
     new Validity(words, capacity)
+
+  /** One bit per flag: `bits(row)` set means row `row` is not null. */
+  def packed(bits: Array[Boolean]): Validity = pack(bits.length, row => bits(row))
 
   /**
    * Copy `words` to cover `rowCapacity` rows. The same array is returned when it already has that

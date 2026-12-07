@@ -71,7 +71,7 @@ object WideCase:
           out(row) = column.values(row)
         case _ => ()
       row += 1
-    Int32Column.of(out, packed(present), length)
+    Int32Column.of(out, Validity.packed(present), length)
 
   private def longs(
       batch: ColumnBatch,
@@ -93,7 +93,7 @@ object WideCase:
           out(row) = column.values(row)
         case _ => ()
       row += 1
-    Int64Column.of(out, packed(present), length)
+    Int64Column.of(out, Validity.packed(present), length)
 
   private def floats(
       batch: ColumnBatch,
@@ -115,7 +115,7 @@ object WideCase:
           out(row) = column.values(row)
         case _ => ()
       row += 1
-    Float32Column.of(out, packed(present), length)
+    Float32Column.of(out, Validity.packed(present), length)
 
   private def doubles(
       batch: ColumnBatch,
@@ -137,7 +137,7 @@ object WideCase:
           out(row) = column.values(row)
         case _ => ()
       row += 1
-    Float64Column.of(out, packed(present), length)
+    Float64Column.of(out, Validity.packed(present), length)
 
   private def bools(
       batch: ColumnBatch,
@@ -159,7 +159,7 @@ object WideCase:
           out(row) = column.values(row)
         case _ => ()
       row += 1
-    BoolColumn.of(out, packed(present), length)
+    BoolColumn.of(out, Validity.packed(present), length)
 
   private def texts(
       batch: ColumnBatch,
@@ -203,7 +203,7 @@ object WideCase:
           out(row) = column.values(row)
         case _ => ()
       row += 1
-    DecimalColumn.of(precision, scale, out, packed(present), length)
+    DecimalColumn.of(precision, scale, out, Validity.packed(present), length)
 
   private def picked[C](choice: Byte, thenColumn: Option[C], elseColumn: Option[C]): Option[C] =
     choice match
@@ -276,9 +276,6 @@ object WideCase:
         throw new IllegalArgumentException(
           s"expected decimal($precision, $scale), found ${other.logicalType}",
         )
-
-  private def packed(bits: Array[Boolean]): Validity =
-    Validity.pack(bits.length, row => bits(row))
 
   private def at(batch: ColumnBatch, ordinal: Int): Column =
     require(
