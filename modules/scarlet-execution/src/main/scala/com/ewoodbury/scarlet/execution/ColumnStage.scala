@@ -67,15 +67,23 @@ private[execution] object ColumnStage:
       Option.when(parts.forall(_.isDefined))(parts.flatten.sum)
     case _ => None
 
-  /** Decided on an empty batch of the scan's fields, so no partition is encoded here. */
+  /**
+   * Decided on an empty batch of the scan's fields, so no partition is encoded or packed here. An
+   * empty first partition falls back to the staged path.
+   */
   private def fusesAll(scan: PhysicalOp.Scan, steps: Vector[Step]): Boolean =
-    scan.partitions.headOption.exists { part =>
-      val fields = part.data match
-        case table: WideColumns => table.fields
-        case _ => WideColumnExchange.slicesOf(part).headOption.fold(Vector.empty)(_.fields)
-      val empty = WideBatch.encode(WidePack.columns(Vector.empty, fields))
-      NarrowPipeline.fusesAll(fields, empty, steps)
-    }
+    scan.partitions.headOption
+      .flatMap(_.data match
+        case table: WideColumns => Some(table.fields)
+        case data =>
+          data.iterator.collectFirst {
+            case slice: WideColumnExchange.ColumnSlice => slice.fields
+            case row: WideRow => row.fields
+          })
+      .exists { fields =>
+        val empty = WideBatch.encode(WidePack.columns(Vector.empty, fields))
+        NarrowPipeline.fusesAll(fields, empty, steps)
+      }
 
   /**
    * Row count of an int inner join without writing the match columns.

@@ -1,8 +1,8 @@
 package com.ewoodbury.scarlet.columnar
 
-import com.ewoodbury.scarlet.core.*
-
 import scala.collection.mutable.ArrayBuffer
+
+import com.ewoodbury.scarlet.core.*
 
 /**
  * Runs a partition's narrow steps: filter, project, and compute.
