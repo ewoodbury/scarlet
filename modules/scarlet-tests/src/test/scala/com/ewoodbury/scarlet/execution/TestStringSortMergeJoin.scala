@@ -1,7 +1,6 @@
 package com.ewoodbury.scarlet.execution
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
@@ -15,7 +14,7 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * [[JoinDigest.fromString]] compares the multiset. A direct kernel check pins match order. The
  * over-budget case throws and writes no spill file.
  */
-class TestStringSortMergeJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestStringSortMergeJoin extends AnyFlatSpec with BeforeAndAfterEach with SortMergeRow:
 
   private val originalConf = ScarletConf.get
   private val shape = "StringSortMergeJoin(Exchange(Scan), Exchange(Scan))"
@@ -281,13 +280,3 @@ class TestStringSortMergeJoin extends AnyFlatSpec with Matchers with BeforeAndAf
         }
         .mkString(",")
     }
-
-  private def row[A](body: => A): A =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()
