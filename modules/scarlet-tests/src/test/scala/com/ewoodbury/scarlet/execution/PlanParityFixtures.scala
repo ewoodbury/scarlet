@@ -16,10 +16,7 @@ private[execution] object PlanParityFixtures:
     )
 
   def salesPairs: DistCollection[(Int, Int)] =
-    DistCollection(
-      Seq(1 -> 10, 1 -> 1, 2 -> 4, 2 -> 5, 3 -> 7, 4 -> 8),
-      PlanParityChecksums.SourcePartitions,
-    )
+    DistCollection(Seq(1 -> 10, 1 -> 1, 2 -> 4, 2 -> 5, 3 -> 7, 4 -> 8), PlanParityChecksums.SourcePartitions)
 
   def priced: DistCollection[WideRow] =
     DistCollection.ofColumns(

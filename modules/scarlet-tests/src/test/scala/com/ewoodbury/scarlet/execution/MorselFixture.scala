@@ -99,8 +99,7 @@ trait MorselFixture extends Matchers with Assertions:
     case _ => fail("expected a Utf8Dict column")
 
   protected def sparseFloatBatch: ColumnBatch =
-    val values =
-      Array(10.0, 11.0, poison.toDouble, 30.0, poison.toDouble, 50.0, 60.0, poison.toDouble, 80.0)
+    val values = Array(10.0, 11.0, poison.toDouble, 30.0, poison.toDouble, 50.0, 60.0, poison.toDouble, 80.0)
     val present = Array(true, true, false, true, false, true, true, false, true)
     floatColumn(values, present)
 
@@ -224,7 +223,8 @@ trait MorselFixture extends Matchers with Assertions:
   protected def countLongMap(calls: AtomicInteger, fn: Long => Long): Long => Long =
     value =>
       calls.incrementAndGet()
-      if (value == poison.toLong) then throw new IllegalStateException("long map saw a null slot")
+      if (value == poison.toLong) then
+        throw new IllegalStateException("long map saw a null slot")
       fn(value)
 
   protected def projectLongs(calls: AtomicInteger): Long => Long =

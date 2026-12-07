@@ -124,9 +124,7 @@ class TestElementShapes extends AnyFlatSpec with Matchers:
     floatValues.length shouldBe intValues.length
     stringValues.length shouldBe intValues.length
     nullRows.forall(index => index >= 0 && index < intValues.length) shouldBe true
-    nullRows.exists(index =>
-      index >= windowStart && index < windowStart + windowLength,
-    ) shouldBe true
+    nullRows.exists(index => index >= windowStart && index < windowStart + windowLength) shouldBe true
     // Full dense column. Different project positions change the keeper, and a longer chain that
     // only adds filters drops a witness the shorter chain kept.
     assertDistinctSurvivors(intValues, intFilters, intMaps)

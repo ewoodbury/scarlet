@@ -24,8 +24,8 @@ import com.ewoodbury.scarlet.support.Check
  * it eagerly; `bind_ms` prints that bind on a one-row table so it can be read off. `groupbykey`
  * has no column equivalent (no list aggregate) and is not timed.
  *
- * The `value-*` rows keep only `v >= 0`, so they time the arms without the modulo compute. SQL has
- * no `%`; the column arm writes `k % 3` as `k - k / 3 * 3`.
+ * The `value-*` rows keep only `v >= 0`, so they time the arms without the modulo compute. SQL
+ * has no `%`; the column arm writes `k % 3` as `k - k / 3 * 3`.
  *
  * `steady_ms` is the median of the last ten rounds; `p50_ms` is the median of every round.
  * `PARITY_QUERY` runs one query; inputs are built only for the selected queries, so a 1e7 sweep

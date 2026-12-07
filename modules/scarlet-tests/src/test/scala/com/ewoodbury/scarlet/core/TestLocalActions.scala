@@ -6,8 +6,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 
 class TestLocalActions extends AnyFlatSpec with Matchers {
-  val toDistCollection: [T] => (seq: Seq[T]) => DistCollection[T] = [T] =>
-    (seq: Seq[T]) => DistCollection(Plan.Source(Seq(Partition(seq))))
+  val toDistCollection: [T] => (seq: Seq[T]) => DistCollection[T] = [T] => (seq: Seq[T]) => DistCollection(Plan.Source(Seq(Partition(seq))))
 
   "Executor" should "execute a simple collect operation" in {
     val source = toDistCollection(Seq(1, 2, 3, 4, 5))
@@ -72,22 +71,20 @@ class TestLocalActions extends AnyFlatSpec with Matchers {
 
   it should "execute a complex aggregate operation for sum and count" in {
     val source = toDistCollection(Seq(1, 2, 3, 4, 5))
-    val aggregated = source.aggregate((0, 0))(
-      (x, y) => (x._1 + y, x._2 + 1),
-      (x, y) => (x._1 + y._1, x._2 + y._2),
-    )
+    val aggregated = source.aggregate((0, 0))((x, y) => (x._1 + y, x._2 + 1), (x, y) => (x._1 + y._1, x._2 + y._2))
     val result = aggregated
     val expected = (15, 5)
 
     result shouldEqual expected
   }
 
+  
   it should "execute a simple foreach operation" in {
     val source = toDistCollection(Seq(1, 2, 3, 4, 5))
 
     @SuppressWarnings(Array("org.wartremover.warts.Var"))
     var sum = 0
-
+    
     val _ = source.foreach(sum += _)
     val result = sum
     val expected = 15
@@ -95,3 +92,5 @@ class TestLocalActions extends AnyFlatSpec with Matchers {
     result shouldEqual expected
   }
 }
+
+

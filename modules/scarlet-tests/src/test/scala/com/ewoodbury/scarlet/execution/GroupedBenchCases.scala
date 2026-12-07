@@ -9,15 +9,15 @@ import com.ewoodbury.scarlet.core.{IntPairArrays, Plan}
 /**
  * Grouped inputs whose morsels must not take the direct index.
  *
- * `sparse` puts 1024 groups across `0` until `300000`. `shifting` uses that same spread and adds 7
- * on every odd morsel, so the minimum changes every morsel and the span stays wide. Both hash. The
- * check compares one partial with first-seen order. A direct index would sort the keys.
+ * `sparse` puts 1024 groups across `0` until `300000`. `shifting` uses that same spread and adds
+ * 7 on every odd morsel, so the minimum changes every morsel and the span stays wide. Both hash.
+ * The check compares one partial with first-seen order. A direct index would sort the keys.
  */
 @SuppressWarnings(
   Array(
     "org.wartremover.warts.Var",
     "org.wartremover.warts.MutableDataStructures",
-  ),
+  )
 )
 private[execution] object GroupedBenchCases:
 
@@ -181,11 +181,7 @@ private[execution] object GroupedBenchCases:
         java.util.Arrays.copyOf(column.values, batch.length)
       case _ => throw new IllegalStateException("grouped key column was not int32")
 
-  private def addPairs(
-      keys: Array[Int],
-      values: Array[Int],
-      sums: mutable.HashMap[Int, Long],
-  ): Unit =
+  private def addPairs(keys: Array[Int], values: Array[Int], sums: mutable.HashMap[Int, Long]): Unit =
     var index = 0
     while (index < keys.length) {
       addGroup(keys(index), values(index).toLong, sums)
