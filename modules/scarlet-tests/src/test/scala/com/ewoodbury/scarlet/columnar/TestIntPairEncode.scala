@@ -3,8 +3,10 @@ package com.ewoodbury.scarlet.columnar
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
+import com.ewoodbury.scarlet.execution.NullIntPair
+
 /** Boxed int-pair encode. A null is a hole. [[BatchCodec.intPairs]] still unboxes. */
-class TestIntPairEncode extends AnyFlatSpec with Matchers:
+class TestIntPairEncode extends AnyFlatSpec with Matchers with NullIntPair:
 
   "pairs" should "stay all-valid and skip primitiveEncode when every cell is present" in {
     val rows = Seq((1, 10), (2, 0), (-4, 7))
@@ -148,20 +150,3 @@ class TestIntPairEncode extends AnyFlatSpec with Matchers:
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def nonIntValue: (Int, Int) =
     Tuple2(Int.box(1), "no").asInstanceOf[(Int, Int)]
-
-  /** Named erasure boundary. `Tuple2` keeps a null `Integer`; `(Int, Int)` would unbox it. */
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Null",
-    ),
-  )
-  private def erased(key: Option[Int], value: Option[Int]): (Int, Int) =
-    val left: AnyRef = key match
-      case Some(present) => Int.box(present)
-      case None => null
-    val right: AnyRef = value match
-      case Some(present) => Int.box(present)
-      case None => null
-    Tuple2(left, right).asInstanceOf[(Int, Int)]

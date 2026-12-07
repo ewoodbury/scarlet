@@ -21,7 +21,8 @@ class TestGroupByKeyKeys
     extends AnyFlatSpec
     with Matchers
     with BeforeAndAfterEach
-    with RowPathSupport:
+    with RowPathSupport
+    with NullIntPair:
 
   private val originalConf = ScarletConf.get
 
@@ -315,23 +316,6 @@ class TestGroupByKeyKeys
     )
     assertSameOrder(keys)
     keys.collect().toSet shouldBe Set(1L, 5L, 2L)
-
-  /** Named erasure boundary. `Tuple2` keeps a null `Long`; `(Long, Long)` would unbox it. */
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Null",
-    ),
-  )
-  private def erasedLong(key: Option[Long], value: Option[Long]): (Long, Long) =
-    val left: AnyRef = key match
-      case Some(present) => Long.box(present)
-      case None => null
-    val right: AnyRef = value match
-      case Some(present) => Long.box(present)
-      case None => null
-    Tuple2(left, right).asInstanceOf[(Long, Long)]
 
   /**
    * A present pair is first, so the scan classifies as string pairs. The null key is dropped. Key

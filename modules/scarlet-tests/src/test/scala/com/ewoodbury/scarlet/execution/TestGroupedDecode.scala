@@ -23,7 +23,8 @@ class TestGroupedDecode
     extends AnyFlatSpec
     with Matchers
     with BeforeAndAfterEach
-    with RowPathSupport:
+    with RowPathSupport
+    with NullIntPair:
 
   private val originalConf = ScarletConf.get
 
@@ -51,7 +52,7 @@ class TestGroupedDecode
     val source = DistCollection(
       Seq(
         (1, 10),
-        erasedInt(None, Some(99)),
+        erased(None, Some(99)),
         (1, 11),
         (2, 20),
         (1, 12),
@@ -203,40 +204,6 @@ class TestGroupedDecode
     ColumnarPlanner.lower(mapped.plan).shouldBeEmpty
     mapped.collect().toMap shouldBe row(mapped.collect().toMap)
   }
-
-  /** Named erasure boundary. `Tuple2` keeps a null `Integer`; `(Int, Int)` would unbox it. */
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Null",
-    ),
-  )
-  private def erasedInt(key: Option[Int], value: Option[Int]): (Int, Int) =
-    val left: AnyRef = key match
-      case Some(present) => Int.box(present)
-      case None => null
-    val right: AnyRef = value match
-      case Some(present) => Int.box(present)
-      case None => null
-    Tuple2(left, right).asInstanceOf[(Int, Int)]
-
-  /** Named erasure boundary. `Tuple2` keeps a null `Long`; `(Long, Long)` would unbox it. */
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Null",
-    ),
-  )
-  private def erasedLong(key: Option[Long], value: Option[Long]): (Long, Long) =
-    val left: AnyRef = key match
-      case Some(present) => Long.box(present)
-      case None => null
-    val right: AnyRef = value match
-      case Some(present) => Long.box(present)
-      case None => null
-    Tuple2(left, right).asInstanceOf[(Long, Long)]
 
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   private def nullKey(value: Int): (String, Int) = (null: String) -> value

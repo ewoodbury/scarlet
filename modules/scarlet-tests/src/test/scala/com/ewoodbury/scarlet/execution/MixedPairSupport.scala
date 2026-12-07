@@ -6,7 +6,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 
 /** Shared null-pair sources and reference printers for mixed join and take suites. */
-trait MixedPairSupport extends Assertions with Matchers with RowPathSupport:
+trait MixedPairSupport extends Assertions with Matchers with RowPathSupport with NullIntPair:
 
   /** A present pair first, so the scan lowers, then a null key. */
   protected def nullKey: DistCollection[(Int, Int)] =
@@ -42,20 +42,3 @@ trait MixedPairSupport extends Assertions with Matchers with RowPathSupport:
       }
       cells.mkString("[", ",", "]")
     case other => String.valueOf(other)
-
-  /** Named erasure boundary. `Tuple2` keeps a null `Integer`; `(Int, Int)` would unbox it. */
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Null",
-    ),
-  )
-  protected def erased(key: Option[Int], value: Option[Int]): (Int, Int) =
-    val left: AnyRef = key match
-      case Some(present) => Int.box(present)
-      case None => null
-    val right: AnyRef = value match
-      case Some(present) => Int.box(present)
-      case None => null
-    Tuple2(left, right).asInstanceOf[(Int, Int)]
