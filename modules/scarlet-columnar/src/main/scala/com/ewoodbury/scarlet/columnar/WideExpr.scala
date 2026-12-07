@@ -196,7 +196,7 @@ object WideExpr:
           else lv(row) * rv(row)
       row += 1
     }
-    Int32Column.of(out, packed(present), length)
+    Int32Column.of(out, Validity.packed(present), length)
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def int64(
@@ -224,7 +224,7 @@ object WideExpr:
           else lv(row) * rv(row)
       row += 1
     }
-    Int64Column.of(out, packed(present), length)
+    Int64Column.of(out, Validity.packed(present), length)
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def float32(
@@ -252,7 +252,7 @@ object WideExpr:
           else lv(row) * rv(row)
       row += 1
     }
-    Float32Column.of(out, packed(present), length)
+    Float32Column.of(out, Validity.packed(present), length)
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def float64(
@@ -280,7 +280,7 @@ object WideExpr:
           else lv(row) * rv(row)
       row += 1
     }
-    Float64Column.of(out, packed(present), length)
+    Float64Column.of(out, Validity.packed(present), length)
 
   private def divInt(left: Int, right: Int): Int =
     if (right == 0) then refuseZero() else left / right
@@ -392,7 +392,7 @@ object WideExpr:
         }
       case _ =>
         throw new IllegalArgumentException(s"compare result $kind")
-    BoolColumn.of(out, packed(present), length)
+    BoolColumn.of(out, Validity.packed(present), length)
 
   private def relate(op: CompareOp, left: Int, right: Int): Boolean = op match
     case CompareOp.Gt => left > right
@@ -463,7 +463,7 @@ object WideExpr:
       else if (leftOn && rightOn) then present(row) = true
       row += 1
     }
-    BoolColumn.of(out, packed(present), length)
+    BoolColumn.of(out, Validity.packed(present), length)
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def negate(batch: ColumnBatch, input: Int, length: Int): Column =
@@ -475,7 +475,7 @@ object WideExpr:
       if (live(row) && !flag(values(row))) then out(row) = 1.toByte
       row += 1
     }
-    BoolColumn.of(out, packed(live), length)
+    BoolColumn.of(out, Validity.packed(live), length)
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def cast(column: Column, to: ColumnKind, length: Int): Column =
@@ -488,7 +488,7 @@ object WideExpr:
           if (live(row)) then out(row) = castInt(column, row)
           row += 1
         }
-        Int32Column.of(out, packed(live), length)
+        Int32Column.of(out, Validity.packed(live), length)
       case ColumnKind.Int64 =>
         val out = new Array[Long](length)
         var row = 0
@@ -496,7 +496,7 @@ object WideExpr:
           if (live(row)) then out(row) = castLong(column, row)
           row += 1
         }
-        Int64Column.of(out, packed(live), length)
+        Int64Column.of(out, Validity.packed(live), length)
       case ColumnKind.Float32 =>
         val out = new Array[Float](length)
         var row = 0
@@ -504,7 +504,7 @@ object WideExpr:
           if (live(row)) then out(row) = castFloat(column, row)
           row += 1
         }
-        Float32Column.of(out, packed(live), length)
+        Float32Column.of(out, Validity.packed(live), length)
       case ColumnKind.Float64 =>
         val out = new Array[Double](length)
         var row = 0
@@ -512,7 +512,7 @@ object WideExpr:
           if (live(row)) then out(row) = castDouble(column, row)
           row += 1
         }
-        Float64Column.of(out, packed(live), length)
+        Float64Column.of(out, Validity.packed(live), length)
       case ColumnKind.Decimal(precision, scale) =>
         WideDecimal.castFrom(column, precision, scale, length)
       case ColumnKind.Utf8 =>
@@ -742,9 +742,6 @@ object WideExpr:
       row += 1
     }
     bits
-
-  private def packed(bits: Array[Boolean]): Validity =
-    Validity.pack(bits.length, row => bits(row))
 
   private def flag(byte: Byte): Boolean = byte match
     case 1 => true

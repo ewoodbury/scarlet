@@ -69,7 +69,7 @@ object Int32Column:
         present(row) = true
       }
     }
-    of(buffer, Validity.pack(present.length, row => present(row)), present.length)
+    of(buffer, Validity.packed(present), present.length)
 
   /** Retains `values`. Capacity may exceed `length`. No row is absent. */
   def of(values: Array[Int], validity: Validity, length: Int): Int32Column =
@@ -136,7 +136,7 @@ object Int64Column:
         present(row) = true
       }
     }
-    of(buffer, Validity.pack(present.length, row => present(row)), present.length)
+    of(buffer, Validity.packed(present), present.length)
 
   /** Retains `values`. Capacity may exceed `length`. No row is absent. */
   def of(values: Array[Long], validity: Validity, length: Int): Int64Column =
@@ -192,7 +192,7 @@ object Float64Column:
         present(row) = true
       }
     }
-    of(buffer, Validity.pack(present.length, row => present(row)), present.length)
+    of(buffer, Validity.packed(present), present.length)
 
   def of(values: Array[Double], validity: Validity, length: Int): Float64Column =
     Column.check(length, values.length, validity)
@@ -217,7 +217,7 @@ object Float32Column:
         present(row) = true
       }
     }
-    of(buffer, Validity.pack(present.length, row => present(row)), present.length)
+    of(buffer, Validity.packed(present), present.length)
 
   def of(values: Array[Float], validity: Validity, length: Int): Float32Column =
     Column.check(length, values.length, validity)
@@ -252,7 +252,7 @@ object BoolColumn:
         present(row) = true
       }
     }
-    of(buffer, Validity.pack(present.length, row => present(row)), present.length)
+    of(buffer, Validity.packed(present), present.length)
 
   def of(values: Array[Byte], validity: Validity, length: Int): BoolColumn =
     Column.check(length, values.length, validity)
@@ -347,7 +347,7 @@ object DictUtf8Column:
     new DictUtf8Column(dictionary, codes, validity, length)
 
   private def publish(words: Words, codes: Array[Int], present: Array[Boolean]): DictUtf8Column =
-    of(words.toArray, codes, Validity.pack(present.length, row => present(row)), present.length)
+    of(words.toArray, codes, Validity.packed(present), present.length)
 
   /**
    * First-seen strings. The table is confined to construction. [[toArray]] is the published

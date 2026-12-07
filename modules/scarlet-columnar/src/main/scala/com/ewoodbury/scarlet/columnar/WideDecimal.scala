@@ -42,7 +42,7 @@ object WideDecimal:
         out(row) = value
       row += 1
     }
-    DecimalColumn.of(precision, scale, out, packed(present), length)
+    DecimalColumn.of(precision, scale, out, Validity.packed(present), length)
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   def compare(left: Column, right: Column, op: CompareOp, length: Int): Column =
@@ -63,7 +63,7 @@ object WideDecimal:
         if (keep(op, order)) then out(row) = 1.toByte
       row += 1
     }
-    BoolColumn.of(out, packed(present), length)
+    BoolColumn.of(out, Validity.packed(present), length)
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   def castFrom(column: Column, precision: Int, scale: Int, length: Int): Column =
@@ -90,7 +90,7 @@ object WideDecimal:
         throw new IllegalArgumentException(
           s"cannot cast ${other.logicalType} to decimal($precision, $scale)",
         )
-    DecimalColumn.of(precision, scale, out, packed(present), length)
+    DecimalColumn.of(precision, scale, out, Validity.packed(present), length)
 
   /** Sum of one decimal column. Nulls contribute nothing. Empty input returns zero. */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
@@ -207,9 +207,6 @@ object WideDecimal:
 
   private def keep(op: CompareOp, order: Int): Boolean = CompareOp.signed(op, order)
 
-  private def packed(bits: Array[Boolean]): Validity =
-    Validity.pack(bits.length, row => bits(row))
-
   private def take(column: Column, rows: Array[Int], count: Int): Column = column match
     case source: DecimalColumn => DecimalColumn.gather(source, rows, count, count)
     case source: Int32Column =>
@@ -253,7 +250,7 @@ object WideDecimal:
         out(slot) = values(row)
       slot += 1
     }
-    (out, packed(present))
+    (out, Validity.packed(present))
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def takeInts(
@@ -272,7 +269,7 @@ object WideDecimal:
         out(slot) = values(row)
       slot += 1
     }
-    (out, packed(present))
+    (out, Validity.packed(present))
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def takeDoubles(
@@ -291,7 +288,7 @@ object WideDecimal:
         out(slot) = values(row)
       slot += 1
     }
-    (out, packed(present))
+    (out, Validity.packed(present))
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def takeFloats(
@@ -310,7 +307,7 @@ object WideDecimal:
         out(slot) = values(row)
       slot += 1
     }
-    (out, packed(present))
+    (out, Validity.packed(present))
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def takeBytes(
@@ -329,4 +326,4 @@ object WideDecimal:
         out(slot) = values(row)
       slot += 1
     }
-    (out, packed(present))
+    (out, Validity.packed(present))
