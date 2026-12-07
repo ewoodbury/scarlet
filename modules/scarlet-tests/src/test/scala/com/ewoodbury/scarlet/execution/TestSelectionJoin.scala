@@ -24,7 +24,8 @@ class TestSelectionJoin
     extends AnyFlatSpec
     with Matchers
     with BeforeAndAfterEach
-    with RowPathSupport:
+    with RowPathSupport
+    with NullIntPair:
 
   private val originalConf = ScarletConf.get
   private val buildKeys = Array(1, 2, -1, 4, Int.MinValue, 1, 2, 1, 4)
@@ -506,26 +507,6 @@ class TestSelectionJoin
       val _ = body
       ColumnMetrics.batchCount
     }
-
-  /**
-   * Named erasure boundary. The tuple has to carry a null component. `productElement` reads it
-   * without unboxing.
-   */
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Null",
-    ),
-  )
-  private def erased(key: Option[Int], value: Option[Int]): (Int, Int) =
-    val left: AnyRef = key match
-      case Some(present) => Int.box(present)
-      case None => null
-    val right: AnyRef = value match
-      case Some(present) => Int.box(present)
-      case None => null
-    Tuple2(left, right).asInstanceOf[(Int, Int)]
 
   /**
    * Named erasure boundary. A join row may hold a null value. `productElement` reads it without

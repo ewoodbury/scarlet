@@ -25,7 +25,7 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * lowers. A null key under that refused map is [[scala.None]]. Unboxing that null to `0` and
  * calling it a match is not this test.
  */
-class TestRowBoundary extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestRowBoundary extends AnyFlatSpec with Matchers with BeforeAndAfterEach with NullIntPair:
 
   private val saved = ScarletConf.get
 
@@ -329,23 +329,6 @@ class TestRowBoundary extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         case other => String.valueOf(other)
     }
     cells.mkString("[", ",", "]")
-
-  /** Named erasure boundary. `Tuple2` keeps a null `Integer`; `(Int, Int)` would unbox it. */
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Null",
-    ),
-  )
-  private def erased(key: Option[Int], value: Option[Int]): (Int, Int) =
-    val left: AnyRef = key match
-      case Some(present) => Int.box(present)
-      case None => null
-    val right: AnyRef = value match
-      case Some(present) => Int.box(present)
-      case None => null
-    Tuple2(left, right).asInstanceOf[(Int, Int)]
 
   private def row[A](body: => A): A =
     val current = ScarletConf.get

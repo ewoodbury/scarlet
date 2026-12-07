@@ -5,12 +5,12 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
-import com.ewoodbury.scarlet.execution.ColumnarPlanner
+import com.ewoodbury.scarlet.execution.{ColumnarPlanner, NullIntPair}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /** Inner sort-merge of int pairs against the row path, including the merge order. */
-class TestSortMergeJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestSortMergeJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEach with NullIntPair:
 
   private val originalConf = ScarletConf.get
 
@@ -318,20 +318,6 @@ class TestSortMergeJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEac
 
   private def nullable(rows: Seq[(Option[Int], Option[Int])]): ColumnBatch =
     BatchCodec.nullableIntPairs(rows)
-
-  /**
-   * Named erasure boundary. A null key is a null reference inside an `(Int, Int)` tuple, which is
-   * how the row join observes one. The cast restores that tuple type.
-   */
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
-  private def erased(key: Option[Int], value: Option[Int]): (Int, Int) =
-    val left: AnyRef = key match
-      case Some(present) => Int.box(present)
-      case None => null
-    val right: AnyRef = value match
-      case Some(present) => Int.box(present)
-      case None => null
-    Tuple2(left, right).asInstanceOf[(Int, Int)]
 
   private def presentTriples(
       rows: Seq[(Int, Option[Int], Option[Int])],

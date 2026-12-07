@@ -17,7 +17,8 @@ class TestGroupByKeyColumnar
     extends AnyFlatSpec
     with Matchers
     with BeforeAndAfterEach
-    with RowPathSupport:
+    with RowPathSupport
+    with NullIntPair:
 
   private val originalConf = ScarletConf.get
   private val keys = Array(1, 2, -1, 4, Int.MinValue, 1, 2, 1, 4)
@@ -644,23 +645,6 @@ class TestGroupByKeyColumnar
     ColumnarPlanner.tryCount(grouped.plan) shouldBe Some(3L)
     GroupByKey.valueListsBuilt shouldBe 0L
     grouped.count() shouldBe row(grouped.count())
-
-  /** Named erasure boundary. `Tuple2` keeps a null `Long`. */
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Null",
-    ),
-  )
-  private def erasedLong(key: Option[Long], value: Option[Long]): (Long, Long) =
-    val left: AnyRef = key match
-      case Some(present) => Long.box(present)
-      case None => null
-    val right: AnyRef = value match
-      case Some(present) => Long.box(present)
-      case None => null
-    Tuple2(left, right).asInstanceOf[(Long, Long)]
 
   /** Named erasure boundary. `Tuple2` keeps a null `String` or `Integer`. */
   @SuppressWarnings(
