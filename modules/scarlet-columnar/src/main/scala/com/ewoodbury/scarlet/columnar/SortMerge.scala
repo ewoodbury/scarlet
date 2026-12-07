@@ -112,20 +112,17 @@ object SortMerge:
     end
 
   private def matchCount(left: SortedSide, right: SortedSide): Int =
-    var leftAt = 0
-    var rightAt = 0
     var total = 0
-    while (leftAt < left.length && rightAt < right.length) {
-      val order = Integer.compare(left.keys(leftAt), right.keys(rightAt))
-      if (order < 0) then leftAt = groupEnd(left.keys, leftAt, left.length)
-      else if (order > 0) then rightAt = groupEnd(right.keys, rightAt, right.length)
-      else
-        val leftEnd = groupEnd(left.keys, leftAt, left.length)
-        val rightEnd = groupEnd(right.keys, rightAt, right.length)
-        total = addMatches(total, leftEnd - leftAt, rightEnd - rightAt)
-        leftAt = leftEnd
-        rightAt = rightEnd
-    }
+    SortMergeWalk.groups(left.length, right.length, tails = false, preserveRight = false)(
+      (l, r) => Integer.compare(left.keys(l), right.keys(r)),
+      groupEnd(left.keys, _, left.length),
+      groupEnd(right.keys, _, right.length),
+    )(
+      (_, _) => (),
+      (_, _) => (),
+      (leftAt, leftEnd, rightAt, rightEnd) =>
+        total = SortMergeWalk.addMatches(total, leftEnd - leftAt, rightEnd - rightAt),
+    )
     total
 
   private def emit(left: SortedSide, right: SortedSide, rows: Int): ColumnBatch =
@@ -136,16 +133,15 @@ object SortMerge:
       val rightValues = new Array[Int](rows)
       val leftWords = Validity.allocate(rows)
       val rightWords = Validity.allocate(rows)
-      var leftAt = 0
-      var rightAt = 0
       var filled = 0
-      while (leftAt < left.length && rightAt < right.length) {
-        val order = Integer.compare(left.keys(leftAt), right.keys(rightAt))
-        if (order < 0) then leftAt = groupEnd(left.keys, leftAt, left.length)
-        else if (order > 0) then rightAt = groupEnd(right.keys, rightAt, right.length)
-        else
-          val leftEnd = groupEnd(left.keys, leftAt, left.length)
-          val rightEnd = groupEnd(right.keys, rightAt, right.length)
+      SortMergeWalk.groups(left.length, right.length, tails = false, preserveRight = false)(
+        (l, r) => Integer.compare(left.keys(l), right.keys(r)),
+        groupEnd(left.keys, _, left.length),
+        groupEnd(right.keys, _, right.length),
+      )(
+        (_, _) => (),
+        (_, _) => (),
+        (leftAt, leftEnd, rightAt, rightEnd) => {
           val key = left.keys(leftAt)
           var leftRow = leftAt
           while (leftRow < leftEnd) {
@@ -163,9 +159,8 @@ object SortMerge:
             }
             leftRow += 1
           }
-          leftAt = leftEnd
-          rightAt = rightEnd
-      }
+        },
+      )
       require(filled == rows, s"sort-merge wrote $filled rows and counted $rows")
       new ColumnBatch(
         joinSchema,
@@ -176,12 +171,6 @@ object SortMerge:
         ),
         rows,
       )
-
-  private def addMatches(total: Int, leftRows: Int, rightRows: Int): Int =
-    val next = total.toLong + leftRows.toLong * rightRows.toLong
-    if (next > Int.MaxValue.toLong) then
-      throw new IllegalStateException(s"sort-merge output reached $next rows")
-    else next.toInt
 
   private def sortedSide(batch: ColumnBatch): SortedSide =
     val keys = ColumnHash.int32At(batch, 0)
@@ -296,39 +285,18 @@ object SortMerge:
       leftNulls: Int,
       rightNulls: Int,
   ): Int =
-    var leftAt = 0
-    var rightAt = 0
     var total = 0
-    while (leftAt < left.length && rightAt < right.length) {
-      val order = Integer.compare(left.keys(leftAt), right.keys(rightAt))
-      if (order < 0) then
-        val end = groupEnd(left.keys, leftAt, left.length)
-        total = addMatches(total, end - leftAt, 1)
-        leftAt = end
-      else if (order > 0) then
-        val end = groupEnd(right.keys, rightAt, right.length)
-        if (preserveRight) then total = addMatches(total, end - rightAt, 1)
-        rightAt = end
-      else
-        val leftEnd = groupEnd(left.keys, leftAt, left.length)
-        val rightEnd = groupEnd(right.keys, rightAt, right.length)
-        total = addMatches(total, leftEnd - leftAt, rightEnd - rightAt)
-        leftAt = leftEnd
-        rightAt = rightEnd
-    }
-    while (leftAt < left.length) {
-      val end = groupEnd(left.keys, leftAt, left.length)
-      total = addMatches(total, end - leftAt, 1)
-      leftAt = end
-    }
-    if (preserveRight) then
-      while (rightAt < right.length) {
-        val end = groupEnd(right.keys, rightAt, right.length)
-        total = addMatches(total, end - rightAt, 1)
-        rightAt = end
-      }
-    val withLeftNulls = addMatches(total, leftNulls, 1)
-    if (preserveRight) then addMatches(withLeftNulls, rightNulls, 1) else withLeftNulls
+    SortMergeWalk.groups(left.length, right.length, tails = true, preserveRight)(
+      (l, r) => Integer.compare(left.keys(l), right.keys(r)),
+      groupEnd(left.keys, _, left.length),
+      groupEnd(right.keys, _, right.length),
+    )(
+      (start, end) => total = SortMergeWalk.addMatches(total, end - start, 1),
+      (start, end) => total = SortMergeWalk.addMatches(total, end - start, 1),
+      (leftAt, leftEnd, rightAt, rightEnd) =>
+        total = SortMergeWalk.addMatches(total, leftEnd - leftAt, rightEnd - rightAt),
+    )
+    SortMergeWalk.withNulls(total, leftNulls, rightNulls, preserveRight)
 
   private def writeOuter(
       left: SortedSide,
@@ -346,8 +314,6 @@ object SortMerge:
     val rightWords = Validity.allocate(rows)
     val leftAbsence = Validity.allocate(rows)
     val rightAbsence = Validity.allocate(rows)
-    var leftAt = 0
-    var rightAt = 0
     var filled = 0
 
     def emitMatched(leftRow: Int, rightRow: Int): Unit =
@@ -379,28 +345,26 @@ object SortMerge:
       Validity.setBit(otherAbsence, filled)
       filled += 1
 
-    while (leftAt < left.length && rightAt < right.length) {
-      val order = Integer.compare(left.keys(leftAt), right.keys(rightAt))
-      if (order < 0) then
-        val end = groupEnd(left.keys, leftAt, left.length)
-        var row = leftAt
+    SortMergeWalk.groups(left.length, right.length, tails = true, preserveRight)(
+      (l, r) => Integer.compare(left.keys(l), right.keys(r)),
+      groupEnd(left.keys, _, left.length),
+      groupEnd(right.keys, _, right.length),
+    )(
+      (start, end) => {
+        var row = start
         while (row < end) {
           emitLeftOnly(row)
           row += 1
         }
-        leftAt = end
-      else if (order > 0) then
-        val end = groupEnd(right.keys, rightAt, right.length)
-        if (preserveRight) then
-          var row = rightAt
-          while (row < end) {
-            emitRightOnly(row)
-            row += 1
-          }
-        rightAt = end
-      else
-        val leftEnd = groupEnd(left.keys, leftAt, left.length)
-        val rightEnd = groupEnd(right.keys, rightAt, right.length)
+      },
+      (start, end) => {
+        var row = start
+        while (row < end) {
+          emitRightOnly(row)
+          row += 1
+        }
+      },
+      (leftAt, leftEnd, rightAt, rightEnd) => {
         var leftRow = leftAt
         while (leftRow < leftEnd) {
           var rightRow = rightAt
@@ -410,28 +374,8 @@ object SortMerge:
           }
           leftRow += 1
         }
-        leftAt = leftEnd
-        rightAt = rightEnd
-    }
-    while (leftAt < left.length) {
-      val end = groupEnd(left.keys, leftAt, left.length)
-      var row = leftAt
-      while (row < end) {
-        emitLeftOnly(row)
-        row += 1
-      }
-      leftAt = end
-    }
-    if (preserveRight) then
-      while (rightAt < right.length) {
-        val end = groupEnd(right.keys, rightAt, right.length)
-        var row = rightAt
-        while (row < end) {
-          emitRightOnly(row)
-          row += 1
-        }
-        rightAt = end
-      }
+      },
+    )
     var nullAt = 0
     while (nullAt < leftNulls.length) {
       emitNull(leftNulls, nullAt, onLeft = true)
