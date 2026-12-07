@@ -8,7 +8,7 @@ The mutant spec is a TSV kept out of the repo (mutants and results go in the PR 
 `old` must occur exactly once in the file, and the file must be identical at BASE and HEAD.
 `\\n` and `\\t` in old/new are newline and tab.
 
-The BASE tree is a detached git worktree (default /tmp/d-mutants-base). Both trees run
+The BASE tree is a detached git worktree (default target/d-mutants/base, which git ignores). Both trees run
 `sbt -batch "scarlet-tests/testOnly ..."` one after the other, never at once. Each mutant is
 restored before the next one, also on error or Ctrl-C.
 
@@ -111,13 +111,14 @@ def main():
     parser.add_argument("--spec", required=True)
     parser.add_argument("--old", nargs="+", required=True)
     parser.add_argument("--new", nargs="+", required=True)
-    parser.add_argument("--worktree", default="/tmp/d-mutants-base")
+    parser.add_argument("--worktree")
     parser.add_argument("--keep", action="store_true")
     args = parser.parse_args()
 
     head = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True).stdout.strip()
     mutants = load(args.spec)
     validate(head, args.base, mutants)
+    args.worktree = args.worktree or os.path.join(head, "target", "d-mutants", "base")
     if not os.path.exists(args.worktree):
         subprocess.run(["git", "worktree", "add", "--detach", args.worktree, args.base], cwd=head, check=True)
     logs = os.path.join(head, "target", "d-mutants")

@@ -38,7 +38,12 @@ import os
 import re
 import subprocess
 import sys
-import xml.etree.ElementTree as ET
+from html import unescape
+
+TESTCASE = re.compile(r"<testcase\b([^>]*)>")
+ATTRIBUTE = re.compile(r'(\w+)="([^"]*)"')
+# A string literal (to its closing quote, or the end of text), one bracket, a newline, or other text.
+TOKEN = re.compile(r'"(?:\\.|[^"\\])*"?|[()\[\]{}\n]|[^"()\[\]{}\n]+')
 
 WINDOW = 16
 ASSERT = re.compile(r"shouldBe|shouldEqual|should\s|assert\(|assertResult|mustBe")
@@ -79,35 +84,27 @@ def head_suites():
 def report_names(directory, suites):
     names = set()
     for file in glob.glob(os.path.join(directory, "TEST-*.xml")):
-        for case in ET.parse(file).getroot().iter("testcase"):
-            suite = case.get("classname", "").rsplit(".", 1)[-1]
+        for case in TESTCASE.finditer(read_head(file)):
+            attributes = dict(ATTRIBUTE.findall(case.group(1)))
+            suite = unescape(attributes.get("classname", "")).rsplit(".", 1)[-1]
             if suites is None or suite in suites:
-                names.add((suite, case.get("name", "")))
+                names.add((suite, unescape(attributes.get("name", ""))))
     return names
 
 
 def balanced(text, start):
     """The expression starting at `start`, up to its balanced end (or end of line at depth 0)."""
-    depth, i, quote = 0, start, False
-    while i < len(text):
-        c = text[i]
-        if quote:
-            if c == "\\":
-                i += 1
-            elif c == '"':
-                quote = False
-        elif c == '"':
-            quote = True
-        elif c in "([{":
+    depth, end = 0, start
+    for token in TOKEN.finditer(text, start):
+        piece = token.group()
+        if piece in ("(", "[", "{"):
             depth += 1
-        elif c in ")]}":
+        elif piece in (")", "]", "}") or piece == "\n":
             if depth == 0:
                 break
-            depth -= 1
-        elif c == "\n" and depth == 0:
-            break
-        i += 1
-    return text[start:i].strip()
+            depth -= piece != "\n"
+        end = token.end()
+    return text[start:end].strip()
 
 
 def literals(source):
