@@ -61,7 +61,10 @@ def show(ref, path):
 
 
 def read_head(path):
-    return open(path).read() if os.path.exists(path) else ""
+    if not os.path.exists(path):
+        return ""
+    with open(path, encoding="utf-8") as handle:
+        return handle.read()
 
 
 def suite_of(path):
@@ -141,7 +144,7 @@ def window(cite):
 def parse_mapping(path):
     tests, dup_literals, dup_probes, errors = {}, {}, {}, []
     arrow = re.compile(r"^- (test|literal|probe) (.+?) -> (.+)$")
-    for number, line in enumerate(open(path), 1):
+    for number, line in enumerate(read_head(path).splitlines(), 1):
         match = arrow.match(line.strip())
         if not match:
             continue
@@ -158,25 +161,8 @@ def parse_mapping(path):
     return tests, dup_literals, dup_probes, errors
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--base", required=True)
-    parser.add_argument("--base-reports", required=True)
-    parser.add_argument("--head-reports", required=True)
-    parser.add_argument("--mapping", required=True)
-    parser.add_argument("--replaced", nargs="+", required=True)
-    parser.add_argument("--tables", nargs="+", required=True)
-    args = parser.parse_args()
-
-    tests, dup_literals, dup_probes, errors = parse_mapping(args.mapping)
-    replaced = {suite_of(p) for p in args.replaced}
-    base_names = report_names(args.base_reports, replaced)
-    head_names = report_names(args.head_reports, head_suites())
-    for suite in sorted(replaced - {suite for suite, _ in base_names}):
-        errors.append(f"no BASE report for {suite} in {args.base_reports} (run it at BASE first)")
-    tables = "".join(read_head(p) for p in args.tables)
-    tables_norm = norm(tables)
-
+def check_tests(tests, base_names, head_names):
+    errors = []
     for suite, name in sorted(base_names - head_names):
         key = f"{suite}: {name}"
         target = tests.get(key)
@@ -190,30 +176,65 @@ def main():
             errors.append(f"mapped to a test HEAD does not run  {key} -> {kept}")
         if right.startswith("duplicate of") and (cite is None or window(cite) is None):
             errors.append(f"duplicate without a valid citation  {key}")
+    return errors
 
+
+def cited(cites, key):
+    cite = cites.get(key)
+    return window(cite) if cite else None
+
+
+def check_literals(suite, base_source, head_source, tables, dup_literals):
+    errors = []
+    head_norm, tables_norm = norm(head_source), norm(tables)
+    for literal in sorted(literals(base_source)):
+        n = norm(literal)
+        if n in head_norm or n in tables_norm:
+            continue
+        text = cited(dup_literals, n)
+        if text is None or n not in norm(text):
+            errors.append(f"missing literal  {suite}: {literal[:160]}")
+    return errors
+
+
+def check_probes(suite, base_source, head_source, tables, dup_probes):
+    errors = []
+    kept_probes = probes(head_source) | probes(tables)
+    for probe in sorted(probes(base_source)):
+        if probe in kept_probes or f'"{probe}"' in tables:
+            continue
+        text = cited(dup_probes, probe)
+        owner, _, counter = probe.rpartition(".")
+        if text is None or not (probe in text or (owner in text and counter in text)):
+            errors.append(f"missing probe  {suite}: {probe}")
+    return errors
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--base", required=True)
+    parser.add_argument("--base-reports", required=True)
+    parser.add_argument("--head-reports", required=True)
+    parser.add_argument("--mapping", required=True)
+    parser.add_argument("--replaced", nargs="+", required=True)
+    parser.add_argument("--tables", nargs="+", required=True)
+    args = parser.parse_args()
+
+    tests, dup_literals, dup_probes, errors = parse_mapping(args.mapping)
+    replaced = {suite_of(p) for p in args.replaced}
+    base_names = report_names(args.base_reports, replaced)
+    for suite in sorted(replaced - {suite for suite, _ in base_names}):
+        errors.append(f"no BASE report for {suite} in {args.base_reports} (run it at BASE first)")
+    errors += check_tests(tests, base_names, report_names(args.head_reports, head_suites()))
+
+    tables = "".join(read_head(p) for p in args.tables)
     for path in args.replaced:
         base_source, head_source = show(args.base, path), read_head(path)
         if not base_source:
             errors.append(f"{path} not found at {args.base}")
             continue
-        head_norm = norm(head_source)
-        for literal in sorted(literals(base_source)):
-            n = norm(literal)
-            if n in head_norm or n in tables_norm:
-                continue
-            cite = dup_literals.get(n)
-            text = window(cite) if cite else None
-            if text is None or n not in norm(text):
-                errors.append(f"missing literal  {suite_of(path)}: {literal[:160]}")
-        kept_probes = probes(head_source) | probes(tables)
-        for probe in sorted(probes(base_source)):
-            if probe in kept_probes or f'"{probe}"' in tables:
-                continue
-            cite = dup_probes.get(probe)
-            text = window(cite) if cite else None
-            owner, _, counter = probe.rpartition(".")
-            if text is None or not (probe in text or (owner in text and counter in text)):
-                errors.append(f"missing probe  {suite_of(path)}: {probe}")
+        errors += check_literals(suite_of(path), base_source, head_source, tables, dup_literals)
+        errors += check_probes(suite_of(path), base_source, head_source, tables, dup_probes)
 
     for error in errors:
         print(error)
