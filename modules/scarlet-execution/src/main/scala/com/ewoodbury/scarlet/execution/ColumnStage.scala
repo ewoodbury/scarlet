@@ -44,13 +44,31 @@ private[execution] object ColumnStage:
         stagedTables(op, query).foldLeft(0L)((total, slice) => total + slice.batch.length.toLong)
       }
 
+  /** Sum of long column `ordinal` of narrow steps over a scan, by [[NarrowPipeline.sum]]. */
+  def sumLong(op: PhysicalOp, ordinal: Int, query: QueryContext): Option[Long] =
+    compiled(op).flatMap { tree =>
+      overNarrow(tree, query)((fields, batch, steps, from, until) =>
+        NarrowPipeline.sum(fields, batch, steps, ordinal, from, until),
+      )
+    }
+
   /** Row count of narrow steps over a scan, as row-range tasks that copy nothing out. */
-  private def countNarrow(tree: Tree, query: QueryContext): Option[Long] = tree match
-    case Tree.Chain(Tree.Scan(scan), Vector(Piece.Narrow(steps))) =>
-      val counts = inPieces(scan.partitions, query) { rows =>
-        NarrowPipeline.count(rows.slice.fields, rows.slice.batch, steps, rows.from, rows.until)
+  private def countNarrow(tree: Tree, query: QueryContext): Option[Long] =
+    overNarrow(tree, query)(NarrowPipeline.count)
+
+  /** Runs `f` on row ranges of a scan when one chunked pass runs every narrow step. */
+  private def overNarrow(tree: Tree, query: QueryContext)(
+      f: (Vector[ColumnField], ColumnBatch, Vector[Step], Int, Int) => Option[Long],
+  ): Option[Long] = tree match
+    case Tree.Chain(Tree.Scan(scan), Vector(Piece.Narrow(steps)))
+        if scan.partitions.iterator
+          .flatMap(WideColumnExchange.slicesOf)
+          .nextOption()
+          .exists(slice => NarrowPipeline.fusesAll(slice.fields, slice.batch, steps)) =>
+      val parts = inPieces(scan.partitions, query) { rows =>
+        f(rows.slice.fields, rows.slice.batch, steps, rows.from, rows.until)
       }.flatten
-      Option.when(counts.forall(_.isDefined))(counts.flatten.sum)
+      Option.when(parts.forall(_.isDefined))(parts.flatten.sum)
     case _ => None
 
   /**

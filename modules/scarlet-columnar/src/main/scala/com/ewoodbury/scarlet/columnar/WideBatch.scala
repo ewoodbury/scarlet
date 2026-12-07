@@ -16,7 +16,10 @@ object WideBatch:
 
   /**
    * The batch shares the table's value arrays: neither side writes them. The first encode of a
-   * table is kept on it, so a later query over the same partition reads the same batch.
+   * table is kept on it, so a later query over the same partition reads the same batch. The kept
+   * batch adds a validity bitmap per column, a byte per bool row, and a code per string row plus
+   * its dictionary. It lives as long as the table and, like the table, is outside the spill
+   * budget.
    */
   def encode(table: WideColumns): ColumnBatch = table.encoded match
     case batch: ColumnBatch => batch

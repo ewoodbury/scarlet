@@ -5,9 +5,9 @@ import com.ewoodbury.scarlet.api.DistCollection
 /**
  * Order-independent checksum for the two-filter string `groupByKey` bench.
  *
- * The key is `(row % 1024).toString`. The filters drop a key whose integer is divisible by 3 and
- * a negative value. The hash sums `(key.hashCode * 31) xor the value sum xor the value count`
- * over kept keys. Key order does not matter. The source is built once, outside the timer.
+ * The key is `(row % 1024).toString`. The filters drop a key whose integer is divisible by 3 and a
+ * negative value. The hash sums `(key.hashCode * 31) xor the value sum xor the value count` over
+ * kept keys. Key order does not matter. The source is built once, outside the timer.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[execution] object FilterStringGroupChecksum:

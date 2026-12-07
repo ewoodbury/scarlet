@@ -83,6 +83,25 @@ object NarrowPipeline:
     val plan = Plan(fields, batch, from, until)
     Option.when(steps.nonEmpty && plan.take(steps, 0) == steps.length)(plan.count())
 
+  /** True when one chunked pass runs every one of `steps`, so [[count]] and [[sum]] apply. */
+  def fusesAll(fields: Vector[ColumnField], batch: ColumnBatch, steps: Vector[Step]): Boolean =
+    steps.nonEmpty && Plan(fields, batch, 0, batch.length).take(steps, 0) == steps.length
+
+  /**
+   * Sum of long column `ordinal` over the survivors of `steps`, when [[fusesAll]] holds. Nulls are
+   * skipped and the total wraps, like [[ColumnReduce.sumInt64]]. Nothing is copied out.
+   */
+  def sum(
+      fields: Vector[ColumnField],
+      batch: ColumnBatch,
+      steps: Vector[Step],
+      ordinal: Int,
+      from: Int,
+      until: Int,
+  ): Option[Long] =
+    val plan = Plan(fields, batch, from, until)
+    if steps.nonEmpty && plan.take(steps, 0) == steps.length then plan.sum(ordinal) else None
+
   /** True when [[run]] evaluates `expr` in a chunked pass rather than through [[WideExpr]]. */
   def fuses(fields: Vector[ColumnField], expr: ColumnExpr): Boolean =
     computable(expr, fields.map(field => code(field.kind)))
@@ -345,6 +364,22 @@ object NarrowPipeline:
      * Surviving rows, with every step evaluated (so errors match a full run) and nothing copied.
      */
     def count(): Long = sweep(state())((_, _) => ()).toLong
+
+    def sum(ordinal: Int): Option[Long] =
+      slots.lift(ordinal).filter(regs(_).kind == L).map { reg =>
+        use(reg)
+        val s = state()
+        var total = 0L
+        sweep(s) { (_, _) =>
+          val (values, o, present) = (s.longs(reg), s.off(reg), s.pres(reg))
+          var i = 0
+          while i < s.n do
+            val r = if s.dense then i else s.sel(i)
+            if present == null || present(r) then total += values(o + r)
+            i += 1
+        }
+        total
+      }
 
     private def state(): State =
       val s = new State(regs.length, math.max(1, math.min(ChunkRows, until - from)))

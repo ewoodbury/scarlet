@@ -11,7 +11,8 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
 
   "an int element map" should "project a range that starts past zero" in {
     val calls = new AtomicInteger
-    val mapped = ElementPipeline.ints(Morsel(sparseBatch, 3, 3), List(projectStep(calls), projectStep(calls)))
+    val mapped =
+      ElementPipeline.ints(Morsel(sparseBatch, 3, 3), List(projectStep(calls), projectStep(calls)))
 
     BatchCodec.decodeNullableInts(mapped) shouldBe Seq(Some(32), None, Some(52))
     mapped.length shouldBe 3
@@ -462,7 +463,14 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
       ),
     )
     utf8(filtered).dictionary should be theSameInstanceAs utf8(batch).dictionary
-    BatchCodec.decodeNullableStrings(filtered) shouldBe Seq(Some(""), None, Some("in"), Some(""), None, None)
+    BatchCodec.decodeNullableStrings(filtered) shouldBe Seq(
+      Some(""),
+      None,
+      Some("in"),
+      Some(""),
+      None,
+      None,
+    )
   }
 
   it should "leave rows outside the range uncalled" in {

@@ -27,7 +27,6 @@ class TestMorselScans extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
     ScarletConf.set(originalConf)
     ()
 
-
   "morsel cuts" should "match slice cuts and share the batch" in {
     val rows = 0 until 10
     val batch = BatchCodec.ints(rows)
@@ -295,7 +294,8 @@ class TestMorselScans extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
     collected.result shouldBe Seq.empty[Int]
     collected.visits shouldBe 1L
     floatCollected.visits shouldBe 1L
-    // An empty batch is not sliced. The two float maps fuse into one column, as the int chain does.
+    /* An empty batch is not sliced. The two float maps fuse into one column, as the int chain
+     * does. */
     floatCollected.batches shouldBe collected.batches
   }
 

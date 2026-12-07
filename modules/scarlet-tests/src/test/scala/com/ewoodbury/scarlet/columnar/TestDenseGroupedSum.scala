@@ -375,7 +375,8 @@ class TestDenseGroupedSum extends AnyFlatSpec with Matchers:
   it should "reject a direct scan whose values are not all present" in {
     val stored = Array(0, 1)
     val keys = Int32Column.of(stored, Validity.allValid(stored.length), stored.length)
-    val values = Int32Column.of(stored, Validity.pack(stored.length, row => row == 0), stored.length)
+    val values =
+      Int32Column.of(stored, Validity.pack(stored.length, row => row == 0), stored.length)
     val table = new DenseSum.Accumulator
     table.prepareDirect(4)
 

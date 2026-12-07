@@ -48,7 +48,8 @@ class TestHashExchange extends AnyFlatSpec with Matchers:
   it should "keep a batch that already fits" in {
     val batch = BatchCodec.ints(Seq(1, 2, 3))
 
-    val sliced = ColumnBatches.slice(batch, batchSize = 8).headOption.getOrElse(fail("empty slice"))
+    val sliced =
+      ColumnBatches.slice(batch, batchSize = 8).headOption.getOrElse(fail("empty slice"))
     sliced should be theSameInstanceAs batch
     ColumnBatches.concat(Vector(batch)) should be theSameInstanceAs batch
   }
@@ -160,7 +161,8 @@ class TestHashExchange extends AnyFlatSpec with Matchers:
       val textColumn = utf8(part, 1)
       textColumn.dictionary should be theSameInstanceAs texts.dictionary
       (0 until part.length).map { row =>
-        val text = if (textColumn.isValid(row)) Some(textColumn.dictionary(textColumn.codes(row))) else None
+        val text =
+          if (textColumn.isValid(row)) Some(textColumn.dictionary(textColumn.codes(row))) else None
         (keyColumn.values(row), text, bucket)
       }
     }
@@ -221,7 +223,12 @@ class TestHashExchange extends AnyFlatSpec with Matchers:
     val lights = (0 until 6).toVector.map { row =>
       BatchCodec.intPairs(Seq((row, row)))
     }
-    val parts = HashExchange.partitionAll(heavy +: lights, keyOrdinal = 0, numPartitions = 4, parallelism = 4)
+    val parts = HashExchange.partitionAll(
+      heavy +: lights,
+      keyOrdinal = 0,
+      numPartitions = 4,
+      parallelism = 4,
+    )
 
     parts.length shouldBe 4
     parts.map(_.length).sum shouldBe 1006

@@ -62,8 +62,8 @@ private[execution] object JoinCases:
   )
 
   /**
-   * Build keys are `0` until `buildRows`, one row each. Probe keys are `row % buildRows`, so
-   * every probe row matches exactly one build row. The build side is the small side.
+   * Build keys are `0` until `buildRows`, one row each. Probe keys are `row % buildRows`, so every
+   * probe row matches exactly one build row. The build side is the small side.
    */
   def broadcast(probeRows: Int, buildRows: Int): JoinSpec =
     require(probeRows > 0 && buildRows > 0, "broadcast sides must be non-empty")
@@ -144,8 +144,8 @@ private[execution] object JoinCases:
     )
 
   /**
-   * The same inputs again. Each side keeps the keys the other side does not have, so the result
-   * is larger than either input. The hint is shuffle-hash on both paths.
+   * The same inputs again. Each side keeps the keys the other side does not have, so the result is
+   * larger than either input. The hint is shuffle-hash on both paths.
    */
   def fullOuter(rows: Int): JoinSpec =
     require(rows > 0 && rows % 2 == 0, s"full-outer rows must be a positive even count, got $rows")
@@ -159,8 +159,8 @@ private[execution] object JoinCases:
 
   /**
    * Same row count as [[duplicates]], with more keys so the product fits in the sbt heap. Every
-   * key is on both sides, so the result is the cartesian product and there is no missing side.
-   * The product is the cost. The hint is absent.
+   * key is on both sides, so the result is the cartesian product and there is no missing side. The
+   * product is the cost. The hint is absent.
    */
   def outerDuplicates(rows: Int, distinct: Int): JoinSpec =
     require(distinct > 0 && rows > 0 && rows % distinct == 0, "duplicate rows must divide evenly")
@@ -303,5 +303,3 @@ private[execution] object JoinCases:
       index += 1
     }
     DistCollection.ofIntPairs(keys, values, sourcePartitions)
-
-

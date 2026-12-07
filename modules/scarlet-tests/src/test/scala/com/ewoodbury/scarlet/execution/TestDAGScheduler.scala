@@ -9,7 +9,8 @@ import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 class TestDAGScheduler extends AnyFlatSpec with Matchers with StrictLogging {
-  val toDistCollection: [T] => (seq: Seq[T]) => DistCollection[T] = [T] => (seq: Seq[T]) => DistCollection(Plan.Source(Seq(Partition(seq))))
+  val toDistCollection: [T] => (seq: Seq[T]) => DistCollection[T] = [T] =>
+    (seq: Seq[T]) => DistCollection(Plan.Source(Seq(Partition(seq))))
 
   // Unified execution path: every plan (narrow and wide) compiles to a stage graph and runs
   // through the same DAGScheduler entry point.
@@ -18,7 +19,7 @@ class TestDAGScheduler extends AnyFlatSpec with Matchers with StrictLogging {
     ScarletRuntime.get.shuffle.clear() // Clean state for test isolation
     val source = toDistCollection(Seq(1, 2, 3, 4, 5))
     val result = source.map(_ * 2).filter(_ > 5).collect()
-    
+
     result shouldBe Seq(6, 8, 10)
   }
 
@@ -53,7 +54,11 @@ class TestDAGScheduler extends AnyFlatSpec with Matchers with StrictLogging {
   it should "support partitionBy for key-value datasets" in {
     ScarletRuntime.get.shuffle.clear() // Clean state for test isolation
     val source = toDistCollection(Seq("a" -> 1, "b" -> 2, "c" -> 3, "a" -> 4))
-    val result = source.partitionBy[String, Int](numPartitions = 3).reduceByKey[String, Int](_ + _).collect().toMap
+    val result = source
+      .partitionBy[String, Int](numPartitions = 3)
+      .reduceByKey[String, Int](_ + _)
+      .collect()
+      .toMap
     result("a") shouldBe 5
     result("b") shouldBe 2
     result("c") shouldBe 3
@@ -114,7 +119,7 @@ class TestDAGScheduler extends AnyFlatSpec with Matchers with StrictLogging {
     val source = toDistCollection(Seq.empty[(String, Int)])
     val result = source.groupByKey.collect()
     result shouldBe empty
-    }
+  }
 
   it should "handle plans with multiple shuffle operations" in {
     ScarletRuntime.get.shuffle.clear() // Clean state for test isolation
@@ -201,4 +206,3 @@ class TestDAGScheduler extends AnyFlatSpec with Matchers with StrictLogging {
     wideResult(1) should contain theSameElementsAs Seq("x", "y")
   }
 }
-

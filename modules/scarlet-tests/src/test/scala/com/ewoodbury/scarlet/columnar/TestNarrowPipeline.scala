@@ -90,7 +90,9 @@ class TestNarrowPipeline extends AnyFlatSpec with Matchers:
       NarrowPipeline.count(source.fields, WideBatch.encode(source), steps, from, until),
     )
     counts.flatten.sum shouldBe whole.size.toLong
-    NarrowPipeline.count(source.fields, WideBatch.encode(source), Vector.empty, 0, rows).isEmpty shouldBe true
+    NarrowPipeline
+      .count(source.fields, WideBatch.encode(source), Vector.empty, 0, rows)
+      .isEmpty shouldBe true
     run(Vector.empty, 5, 4100).map(_.cells) shouldBe source.slice(5, 4100).map(_.cells)
   }
 
@@ -121,7 +123,8 @@ class TestNarrowPipeline extends AnyFlatSpec with Matchers:
     }
     val kept = run(steps :+ Step.Filter(6, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true))))
     kept.size shouldBe out.count(row => bool(row.cells(6)).contains(true))
-    val notKept = run(steps :+ Step.Filter(8, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true))))
+    val notKept =
+      run(steps :+ Step.Filter(8, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true))))
     notKept.size shouldBe source.count(row => bool(row.cells(2)).contains(false))
   }
 
@@ -157,19 +160,50 @@ class TestNarrowPipeline extends AnyFlatSpec with Matchers:
     val guarded = Step.Filter(1, ColumnCompare(CompareOp.Ne, ColumnLiteral.Int32(0))) +: divide
     run(guarded).size shouldBe source.count(row => int(row.cells(1)).exists(_ != 0))
     // A literal zero divisor throws once a row is selected, and not on an empty selection.
-    val byZero = Vector(Step.Compute(Lit(ColumnLiteral.Int32(0)), "z"), Step.Compute(Div(0, 4), "q"))
+    val byZero =
+      Vector(Step.Compute(Lit(ColumnLiteral.Int32(0)), "z"), Step.Compute(Div(0, 4), "q"))
     the[IllegalArgumentException] thrownBy run(byZero) should have message "divide by zero"
     val none = Step.Filter(3, ColumnCompare(CompareOp.Gt, ColumnLiteral.Float64(1e9))) +: byZero
     run(none) shouldBe empty
   }
 
   it should "divide by a literal exactly like Java division" in {
-    val edges = Array(Int.MinValue, Int.MinValue + 1, -65537, -7, -6, -1, 0, 1, 5, 6, 7, 65536,
-      Int.MaxValue - 1, Int.MaxValue)
+    val edges = Array(
+      Int.MinValue,
+      Int.MinValue + 1,
+      -65537,
+      -7,
+      -6,
+      -1,
+      0,
+      1,
+      5,
+      6,
+      7,
+      65536,
+      Int.MaxValue - 1,
+      Int.MaxValue,
+    )
     val random = new scala.util.Random(11)
     val values = edges ++ Array.fill(5000)(random.nextInt())
-    val divisors = Vector(2, -2, 3, -3, 7, 10, 64, -64, 1000, 65537, 1 << 30, Int.MinValue,
-      Int.MaxValue, -Int.MaxValue, 1, -1)
+    val divisors = Vector(
+      2,
+      -2,
+      3,
+      -3,
+      7,
+      10,
+      64,
+      -64,
+      1000,
+      65537,
+      1 << 30,
+      Int.MinValue,
+      Int.MaxValue,
+      -Int.MaxValue,
+      1,
+      -1,
+    )
     val source = WideColumns(Vector(WideInput.ints("x", values)))
     divisors.foreach { divisor =>
       val (fields, batch) = NarrowPipeline.run(
@@ -183,6 +217,55 @@ class TestNarrowPipeline extends AnyFlatSpec with Matchers:
       val got = WideBatch.decode(batch, fields).map(row => row.cells(2))
       got shouldBe values.toVector.map(x => Cell.Int32(x / divisor))
     }
+  }
+
+  it should "wrap on overflow and cast with Java's conversions" in {
+    val ints = Array(Int.MaxValue, Int.MinValue, -1, 0, 46341)
+    val longs = Array(Long.MaxValue, Long.MinValue, -1L, 1L << 40, 3_000_000_000L)
+    val doubles = Array(Double.NaN, 1e300, -1e300, -2.5, 2.9e9)
+    val source = WideColumns(
+      Vector(
+        WideInput.ints("i", ints),
+        WideInput.longs("l", longs),
+        WideInput.doubles("d", doubles),
+      ),
+    )
+    val steps = Vector(
+      Step.Compute(ColumnExpr.Add(0, 0), "ii"),
+      Step.Compute(ColumnExpr.Mul(0, 0), "im"),
+      Step.Compute(ColumnExpr.Mul(1, 1), "lm"),
+      Step.Compute(ColumnExpr.Cast(1, ColumnKind.Int32), "li"),
+      Step.Compute(ColumnExpr.Cast(2, ColumnKind.Int32), "di"),
+      Step.Compute(ColumnExpr.Cast(2, ColumnKind.Int64), "dl"),
+    )
+    val (fields, batch) = NarrowPipeline.run(source.fields, WideBatch.encode(source), steps)
+    WideBatch.decode(batch, fields).map(_.cells.drop(3)) shouldBe ints.indices.toVector.map { r =>
+      val (i, l, d) = (ints(r), longs(r), doubles(r))
+      Vector(Cell.Int32(i + i), Cell.Int32(i * i), Cell.Int64(l * l), Cell.Int32(l.toInt))
+        ++ Vector(Cell.Int32(d.toInt), Cell.Int64(d.toLong))
+    }
+  }
+
+  it should "sum a long column of the survivors, skipping nulls" in {
+    val (input, steps) = (
+      table,
+      Vector(
+        Step.Filter(0, ColumnCompare(CompareOp.Gt, ColumnLiteral.Int32(0))),
+        Step.Compute(ColumnExpr.Cast(1, ColumnKind.Int64), "w"),
+      ),
+    )
+    val expected = source
+      .filter(row => int(row.cells(0)).exists(_ > 0))
+      .flatMap(row => int(row.cells(1)))
+      .map(_.toLong)
+      .sum
+    val batch = WideBatch.encode(input)
+    def sum(from: Int, until: Int, take: Vector[Step] = steps) =
+      NarrowPipeline.sum(input.fields, batch, take, 4, from, until)
+    sum(0, rows) shouldBe Some(expected)
+    (sum(0, 5000).toSeq ++ sum(5000, rows).toSeq).sum shouldBe expected
+    NarrowPipeline.fusesAll(input.fields, batch, steps) shouldBe true
+    NarrowPipeline.sum(input.fields, batch, steps, 0, 0, rows).isEmpty shouldBe true // k: int
   }
 
   it should "read a float and a decimal beside a double at double" in {
