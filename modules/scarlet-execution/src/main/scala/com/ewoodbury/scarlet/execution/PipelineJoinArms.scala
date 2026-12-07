@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
+import scala.annotation.unused
+
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.Plan
 
@@ -232,7 +234,7 @@ private[execution] object PipelineJoinArms:
       leftOp: PhysicalOp,
       rightOp: PhysicalOp,
       selectedPartition: Option[Int],
-      preserveAbsence: Boolean,
+      @unused preserveAbsence: Boolean,
       ordinals: Set[Int],
   ): Columns =
     // preserveAbsence keeps null keys. It is not the probe side. The right input is the build.
@@ -260,7 +262,7 @@ private[execution] object PipelineJoinArms:
       leftOp: PhysicalOp,
       rightOp: PhysicalOp,
       selectedPartition: Option[Int],
-      preserveAbsence: Boolean,
+      @unused preserveAbsence: Boolean,
       ordinals: Set[Int],
   ): Columns =
     // preserveAbsence keeps null keys. The left input is the probe side. Its exchange carries a
@@ -291,7 +293,7 @@ private[execution] object PipelineJoinArms:
       leftOp: PhysicalOp,
       rightOp: PhysicalOp,
       selectedPartition: Option[Int],
-      preserveAbsence: Boolean,
+      @unused preserveAbsence: Boolean,
       ordinals: Set[Int],
   ): Columns =
     // preserveAbsence keeps null keys. The left input is the build. The right input is the
@@ -321,7 +323,7 @@ private[execution] object PipelineJoinArms:
       leftOp: PhysicalOp,
       rightOp: PhysicalOp,
       selectedPartition: Option[Int],
-      preserveAbsence: Boolean,
+      @unused preserveAbsence: Boolean,
       ordinals: Set[Int],
   ): Columns =
     // preserveAbsence keeps null keys. The right input is the probe side. Its exchange carries
@@ -353,7 +355,7 @@ private[execution] object PipelineJoinArms:
       leftOp: PhysicalOp,
       rightOp: PhysicalOp,
       selectedPartition: Option[Int],
-      preserveAbsence: Boolean,
+      @unused preserveAbsence: Boolean,
       ordinals: Set[Int],
   ): Columns =
     /* preserveAbsence keeps null keys. The left input is the probe. The right input is the build. */
@@ -378,7 +380,7 @@ private[execution] object PipelineJoinArms:
       leftOp: PhysicalOp,
       rightOp: PhysicalOp,
       selectedPartition: Option[Int],
-      preserveAbsence: Boolean,
+      @unused preserveAbsence: Boolean,
       ordinals: Set[Int],
   ): Columns =
     // preserveAbsence keeps null keys. Both exchanges carry a null key. The right input is the
@@ -406,7 +408,7 @@ private[execution] object PipelineJoinArms:
       leftOp: PhysicalOp,
       rightOp: PhysicalOp,
       selectedPartition: Option[Int],
-      preserveAbsence: Boolean,
+      @unused preserveAbsence: Boolean,
       ordinals: Set[Int],
   ): Columns =
     // preserveAbsence keeps null keys. The left exchange carries a null key. The right exchange
@@ -437,7 +439,7 @@ private[execution] object PipelineJoinArms:
       leftOp: PhysicalOp,
       rightOp: PhysicalOp,
       selectedPartition: Option[Int],
-      preserveAbsence: Boolean,
+      @unused preserveAbsence: Boolean,
       ordinals: Set[Int],
   ): Columns =
     // preserveAbsence keeps null keys. The kernel swaps the value columns back. Do not swap
@@ -465,7 +467,7 @@ private[execution] object PipelineJoinArms:
       leftOp: PhysicalOp,
       rightOp: PhysicalOp,
       selectedPartition: Option[Int],
-      preserveAbsence: Boolean,
+      @unused preserveAbsence: Boolean,
       ordinals: Set[Int],
   ): Columns =
     // preserveAbsence keeps null keys. Both exchanges carry a null key.

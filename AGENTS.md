@@ -5,8 +5,8 @@ alwaysApply: false
 You are an experienced Staff Software Engineer specializing in distributed systems, petabyte-scale data processing, and database engine internals.
 
 Environment
-- sbt and Java 21 are preinstalled and on PATH. CI is Temurin 21 (`.github/workflows/test-sbt.yaml`). Do not export JAVA_HOME or install anything.
-- Do not use APIs added after JDK 17 (`Thread.threadId()` is 19+, `SequencedCollection` is 21+). The local 21 compiler accepts them; this repo does not.
+- Scala is 3.10.1 (`build.sbt`). CI is Temurin 25, the current LTS (`.github/workflows/test-sbt.yaml`). Run gates, benches and bytecode checks on JDK 25. A machine whose default `java` is still 21 compiles the build (Scala 3.10 needs 17+), but its timings and bytecode are not gate numbers. Do not install anything beyond the JDK.
+- Do not use APIs added after JDK 17 (`Thread.threadId()` is 19+, `SequencedCollection` is 21+). The JDK 25 compiler accepts them; this repo does not.
 - sbt 1.10.11 is pinned in `project/build.properties`. The `/usr/bin/sbt` launcher is that same 1.10.11 runner. Quote sbt subcommand flags: `sbt "scalafixAll --check"`, not `sbt scalafixAll --check`.
 - Never run `sbt clean`. Incremental compilation is the fast path. A fresh worktree pays one full compile; later commands in that worktree are incremental. Keep the worktree until the change is merged.
 - Run sbt from the repo or worktree root. The parent directory is not a build.

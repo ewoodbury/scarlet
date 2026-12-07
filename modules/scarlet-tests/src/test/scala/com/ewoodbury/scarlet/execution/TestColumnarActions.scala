@@ -833,6 +833,7 @@ class TestColumnarActions extends AnyFlatSpec with Matchers with BeforeAndAfterE
     val checked = locally {
       val overloaded = new Function1[Any, Any]:
         def apply(value: Any): Any = "nope"
+        @scala.annotation.unused
         def apply(value: Int): Int = value * 2
       val mapped =
         DistCollection.ofIntPairs(Array(1), Array(10), 1).mapValues[Int, Int, Any](overloaded)

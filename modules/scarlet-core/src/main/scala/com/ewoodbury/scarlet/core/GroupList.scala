@@ -144,7 +144,7 @@ private[scarlet] object GroupList:
     case Cell.Int32(_) | Cell.Int64(_) | Cell.Utf8(_) => acc.noteDistinct(index, cell)
     case Cell.Decimal(_, scale, value) =>
       acc.noteDistinct(index, DecimalRules.keyCell(value, scale))
-    case other =>
+    case _ =>
       val kind = fields(ordinalOf(measure)).kind
       throw new IllegalArgumentException(s"distinct of $kind is not supported")
 

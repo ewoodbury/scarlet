@@ -107,7 +107,7 @@ class TestStringGroupByKeySpill extends AnyFlatSpec with Matchers with BeforeAnd
     val batch = distinct
     val memoryRows = rowsOf(inMemory(Vector(batch)))
     accent should not be decomposed
-    memoryRows.map(_._1) should contain allOf ("", accent, decomposed)
+    memoryRows.map(_._1) should contain allElementsOf Seq("", accent, decomposed)
     val budget = morselBudget(batch)
     StringGroupByKeySpill.inputRowBytes(batch) should be > budget
     withConf(enabled = true, budget = budget) { dir =>

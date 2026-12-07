@@ -64,7 +64,7 @@ class TestStringHashJoinSpill extends AnyFlatSpec with Matchers with BeforeAndAf
 
       same.length shouldBe width
       pairsOf(same) shouldBe pairsOf(memory)
-      pairsOf(same).map(_._1) should contain allOf ("", accent, decomposed)
+      pairsOf(same).map(_._1) should contain allElementsOf Seq("", accent, decomposed)
       StringHashJoinSpill.filesWrittenForTest shouldBe 0L
       StringHashJoinSpill.openTablesForTest shouldBe 0
       SpillStore.listForTest(dir) shouldBe Vector.empty[Path]

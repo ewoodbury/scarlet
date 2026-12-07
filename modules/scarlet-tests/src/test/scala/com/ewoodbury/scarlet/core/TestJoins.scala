@@ -333,6 +333,7 @@ class TestJoins extends AnyFlatSpec with Matchers {
       Some(Plan.JoinStrategy.SortMerge),
       Some(Plan.JoinStrategy.ShuffleHash),
     )
+    @SuppressWarnings(Array("org.wartremover.warts.Any"))
     val sides = Seq(
       (
         "left",
