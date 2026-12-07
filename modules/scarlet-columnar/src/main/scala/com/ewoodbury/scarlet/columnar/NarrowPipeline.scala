@@ -52,26 +52,29 @@ object NarrowPipeline:
       until: Int,
   ): (Vector[ColumnField], ColumnBatch) =
     require(0 <= from && from <= until && until <= batch.length, s"rows $from until $until")
-    var state = (fields, batch)
-    var range = (from, until)
+    var names = fields
+    var rows = batch
+    var start = from
+    var end = until
     var at = 0
-    while at < steps.length || range != (0, state._2.length) do
-      val whole = range == (0, state._2.length)
+    while at < steps.length || start != 0 || end != rows.length do
+      val whole = start == 0 && end == rows.length
       // A whole batch whose next step cannot start a pass builds no plan.
-      val plan =
-        if whole && !opens(state._1, steps(at)) then null
-        else Plan(state._1, state._2, range._1, range._2)
+      val plan = if whole && !opens(names, steps(at)) then null else Plan(names, rows, start, end)
       val taken = if plan == null then 0 else plan.take(steps, at)
-      if taken > 0 then
-        state = plan.execute()
-        at += taken
-      else if range != (0, state._2.length) then
-        state = Plan(state._1, state._2, range._1, range._2).execute()
-      else
-        state = single(state._1, state._2, steps(at))
-        at += 1
-      range = (0, state._2.length)
-    state
+      val next =
+        if taken > 0 then
+          at += taken
+          plan.execute()
+        else if !whole then plan.execute()
+        else
+          at += 1
+          single(names, rows, steps(at - 1))
+      names = next._1
+      rows = next._2
+      start = 0
+      end = rows.length
+    (names, rows)
 
   /**
    * Rows of `[from, until)` that survive `steps`, without copying them out, when one chunked pass

@@ -565,28 +565,43 @@ private[execution] object ColumnStage:
   private def inPieces[B](inputs: Seq[Partition[_]], query: QueryContext)(
       f: (WideColumnExchange.ColumnSlice, Int, Int) => B,
   ): Seq[Vector[B]] =
-    val tables = inputs.map(_.data match
-      case table: WideColumns => table.length.toLong
-      case _ => 0L)
-    val span = math.max(PieceRows.toLong, tables.sum / math.max(query.conf.threadPoolSize, 1) + 1)
-    val pieces = inputs.map { part =>
-      part.data match
-        case table: WideColumns if table.length > span =>
-          Range(0, table.length, span.toInt).map(from =>
-            Rows(part, from, math.min(table.length, from + span.toInt)),
-          )
-        case _ => Seq(Rows(part, 0, -1))
-    }
-    val stage = Stage.SingleOpStage[Any, B] { task =>
-      Partition(task.data.flatMap {
-        case Rows(part, from, until) =>
-          WideColumnExchange.slicesOf(part).map { slice =>
-            if until < 0 then f(slice, 0, slice.batch.length) else f(slice, from, until)
-          }
-        case _ => Seq.empty[B]
-      })
-    }
-    val tasks = pieces.flatten.map(piece => Partition(Seq(piece)))
+    var rows = 0L
+    inputs.foreach(_.data match
+      case table: WideColumns => rows += table.length
+      case _ => ())
+    val span = math.max(PieceRows.toLong, rows / math.max(query.conf.threadPoolSize, 1) + 1)
+    def whole(part: Partition[_]) =
+      WideColumnExchange.slicesOf(part).map(slice => f(slice, 0, slice.batch.length))
+    val split = inputs.exists(_.data match
+      case table: WideColumns => table.length > span
+      case _ => false)
+    if !split then onScheduler(inputs, query)(whole).map(_.data.toVector)
+    else
+      val pieces = inputs.map { part =>
+        part.data match
+          case table: WideColumns if table.length > span =>
+            Range(0, table.length, span.toInt).map(from =>
+              Rows(part, from, math.min(table.length, from + span.toInt)),
+            )
+          case _ => Seq(Rows(part, 0, -1))
+      }
+      val done = onScheduler(pieces.flatten.map(piece => Partition(Seq(piece))), query) { task =>
+        task.data.toSeq.flatMap {
+          case Rows(part, _, until) if until < 0 => whole(part)
+          case Rows(part, from, until) =>
+            WideColumnExchange.slicesOf(part).map(slice => f(slice, from, until))
+          case _ => Seq.empty[B]
+        }
+      }
+      val ends = pieces.map(_.size).scanLeft(0)(_ + _)
+      ends.zip(ends.drop(1)).map((start, end) => done.slice(start, end).flatMap(_.data).toVector)
+
+  /** One stage of `tasks` on the one scheduler; `g` turns a task's input into its output. */
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Any"))
+  private def onScheduler[B](tasks: Seq[Partition[_]], query: QueryContext)(
+      g: Partition[_] => Seq[B],
+  ): Seq[Partition[B]] =
+    val stage = Stage.SingleOpStage[Any, B](task => Partition(g(task)))
     val info = StageBuilder.StageInfo(
       StageId(0),
       stage,
@@ -597,9 +612,7 @@ private[execution] object ColumnStage:
     )
     val executor = new StageExecutor(query, new JoinExecutor(query))
     // Named erasure boundary: the stage above returns partitions of `B`.
-    val done = executor.executeStage(info, tasks, Map.empty).map(_.asInstanceOf[Partition[B]])
-    val ends = pieces.map(_.size).scanLeft(0)(_ + _)
-    ends.zip(ends.drop(1)).map((start, end) => done.slice(start, end).flatMap(_.data).toVector)
+    executor.executeStage(info, tasks, Map.empty).map(_.asInstanceOf[Partition[B]])
 
   private def limitSlices(
       parts: Seq[Partition[_]],
