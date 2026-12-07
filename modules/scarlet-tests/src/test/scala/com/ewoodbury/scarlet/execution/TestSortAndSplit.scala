@@ -10,108 +10,93 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 class TestSortAndSplit extends SelectionSortSupport:
   "other maps" should "stay off sortByIntKey" in {
     val source = pairs
-    val values = source.mapValues((value: Int) => value + 1).sortByIntKey
     val twice = source
       .map((pair: (Int, Int)) => (pair._1 + 1, pair._2))
       .map((pair: (Int, Int)) => (pair._1, pair._2 + 1))
-    val above = source
-      .map((pair: (Int, Int)) => (pair._1 + 1, pair._2))
-      .filter((pair: (Int, Int)) => pair._2 > 0)
-      .sortByIntKey
-    val twiceDesc = twice.sortByIntValueDesc
-    val aboveMap = source
-      .mapValues((value: Int) => value + 1)
-      .filterValues((value: Int) => value > 0)
-      .sortByIntValueDesc
-    val twiceMapped = source
-      .mapValues((value: Int) => value + 1)
-      .mapValues((value: Int) => value + 1)
-      .sortByIntValueDesc
-    val onProject = source
-      .map((pair: (Int, Int)) => (pair._1, pair._2))
-      .mapValues((value: Int) => value + 1)
-      .sortByIntValueDesc
-    val second = source
-      .map((pair: (Int, Int)) => (pair._1 + 1, pair._2))
-      .filterKeys((key: Int) => key > 2)
-      .filterValues((value: Int) => value > 0)
-      .sortByIntKey
-    val secondAbove = source
-      .mapIntKey((key: Int) => key + 1)
-      .filterKeys((key: Int) => key > 0)
-      .filterValues((value: Int) => value > 0)
-      .sortByIntKey
-    val secondKey = source
-      .mapIntKey((key: Int) => key + 1)
-      .mapIntKey((key: Int) => key + 1)
-      .sortByIntKey
-    val rowAboveKey = source
-      .mapIntKey((key: Int) => key + 1)
-      .filter((pair: (Int, Int)) => pair._2 > 0)
-      .sortByIntKey
-    val secondSlot = source
-      .mapIntKey((key: Int) => key + 1)
-      .filterKeys((key: Int) => key > 0)
-      .filterValues((value: Int) => value > 0)
-      .sortByIntValueDesc
-    val rowAboveMap = source
-      .mapIntKey((key: Int) => key + 1)
-      .filter((pair: (Int, Int)) => pair._2 > 0)
-      .sortByIntValueDesc
-    val slotAboveSecond = source
-      .mapIntKey((key: Int) => key + 1)
-      .mapIntKey((key: Int) => key + 1)
-      .filterKeys((key: Int) => key > 0)
-      .sortByIntValueDesc
-    val secondMap = source
-      .mapIntKey((key: Int) => key + 1)
-      .mapIntKey((key: Int) => key + 1)
-      .sortByIntValueDesc
-    val projectUnderMap = source
-      .map((pair: (Int, Int)) => (pair._1, pair._2))
-      .mapIntKey((key: Int) => key + 1)
-      .sortByIntValueDesc
-    val rowAboveProject = source
-      .map((pair: (Int, Int)) => (pair._1, pair._2))
-      .filter((pair: (Int, Int)) => pair._2 > 0)
-      .sortByIntValueDesc
-    val secondAboveProject = source
-      .map((pair: (Int, Int)) => (pair._1, pair._2))
-      .filterKeys((key: Int) => key > 0)
-      .filterValues((value: Int) => value > 0)
-      .sortByIntValueDesc
     val longs = DistCollection
       .ofLongPairs(Array(3L, 1L), Array(30L, 10L), 1)
       .map((pair: (Long, Long)) => (pair._1.toInt, pair._2.toInt))
     val strings =
       DistCollection(Seq("b" -> 2, "a" -> 1), 1).map((pair: (String, Int)) => (pair._2, pair._2))
     val bad = source.map((pair: (Int, Int)) => stringKey(pair)).sortByIntKey
-
-    ColumnarPlanner.lower(values.plan).shouldBeEmpty
+    val declined = Seq[(String, DistCollection[(Int, Int)])](
+      "values" -> source.mapValues((value: Int) => value + 1).sortByIntKey,
+      "twice.sortByIntKey" -> twice.sortByIntKey,
+      "above" -> source
+        .map((pair: (Int, Int)) => (pair._1 + 1, pair._2))
+        .filter((pair: (Int, Int)) => pair._2 > 0)
+        .sortByIntKey,
+      "twiceDesc" -> twice.sortByIntValueDesc,
+      "aboveMap" -> source
+        .mapValues((value: Int) => value + 1)
+        .filterValues((value: Int) => value > 0)
+        .sortByIntValueDesc,
+      "twiceMapped" -> source
+        .mapValues((value: Int) => value + 1)
+        .mapValues((value: Int) => value + 1)
+        .sortByIntValueDesc,
+      "onProject" -> source
+        .map((pair: (Int, Int)) => (pair._1, pair._2))
+        .mapValues((value: Int) => value + 1)
+        .sortByIntValueDesc,
+      "second" -> source
+        .map((pair: (Int, Int)) => (pair._1 + 1, pair._2))
+        .filterKeys((key: Int) => key > 2)
+        .filterValues((value: Int) => value > 0)
+        .sortByIntKey,
+      "secondAbove" -> source
+        .mapIntKey((key: Int) => key + 1)
+        .filterKeys((key: Int) => key > 0)
+        .filterValues((value: Int) => value > 0)
+        .sortByIntKey,
+      "secondKey" -> source
+        .mapIntKey((key: Int) => key + 1)
+        .mapIntKey((key: Int) => key + 1)
+        .sortByIntKey,
+      "rowAboveKey" -> source
+        .mapIntKey((key: Int) => key + 1)
+        .filter((pair: (Int, Int)) => pair._2 > 0)
+        .sortByIntKey,
+      "secondSlot" -> source
+        .mapIntKey((key: Int) => key + 1)
+        .filterKeys((key: Int) => key > 0)
+        .filterValues((value: Int) => value > 0)
+        .sortByIntValueDesc,
+      "rowAboveMap" -> source
+        .mapIntKey((key: Int) => key + 1)
+        .filter((pair: (Int, Int)) => pair._2 > 0)
+        .sortByIntValueDesc,
+      "slotAboveSecond" -> source
+        .mapIntKey((key: Int) => key + 1)
+        .mapIntKey((key: Int) => key + 1)
+        .filterKeys((key: Int) => key > 0)
+        .sortByIntValueDesc,
+      "secondMap" -> source
+        .mapIntKey((key: Int) => key + 1)
+        .mapIntKey((key: Int) => key + 1)
+        .sortByIntValueDesc,
+      "projectUnderMap" -> source
+        .map((pair: (Int, Int)) => (pair._1, pair._2))
+        .mapIntKey((key: Int) => key + 1)
+        .sortByIntValueDesc,
+      "rowAboveProject" -> source
+        .map((pair: (Int, Int)) => (pair._1, pair._2))
+        .filter((pair: (Int, Int)) => pair._2 > 0)
+        .sortByIntValueDesc,
+      "secondAboveProject" -> source
+        .map((pair: (Int, Int)) => (pair._1, pair._2))
+        .filterKeys((key: Int) => key > 0)
+        .filterValues((value: Int) => value > 0)
+        .sortByIntValueDesc,
+      "longs.sortByIntKey" -> longs.sortByIntKey,
+      "longs.sortByIntValueDesc" -> longs.sortByIntValueDesc,
+      "strings.sortByIntKey" -> strings.sortByIntKey,
+      "strings.sortByIntValueDesc" -> strings.sortByIntValueDesc,
+    )
+    declined.foreach((id, data) => withClue(id)(ColumnarPlanner.lower(data.plan).shouldBeEmpty))
     ColumnarPlanner.lower(twice.plan).map(_.shape) shouldBe Some("Project(Project(Scan))")
-    ColumnarPlanner.lower(twice.sortByIntKey.plan).shouldBeEmpty
-    ColumnarPlanner.lower(above.plan).shouldBeEmpty
-    ColumnarPlanner.lower(twiceDesc.plan).shouldBeEmpty
-    ColumnarPlanner.lower(aboveMap.plan).shouldBeEmpty
-    ColumnarPlanner.lower(twiceMapped.plan).shouldBeEmpty
-    ColumnarPlanner.lower(onProject.plan).shouldBeEmpty
-    ColumnarPlanner.lower(second.plan).shouldBeEmpty
-    ColumnarPlanner.lower(secondAbove.plan).shouldBeEmpty
-    ColumnarPlanner.lower(secondKey.plan).shouldBeEmpty
-    ColumnarPlanner.lower(rowAboveKey.plan).shouldBeEmpty
-    ColumnarPlanner.lower(secondSlot.plan).shouldBeEmpty
-    ColumnarPlanner.lower(rowAboveMap.plan).shouldBeEmpty
-    ColumnarPlanner.lower(slotAboveSecond.plan).shouldBeEmpty
-    ColumnarPlanner.lower(secondMap.plan).shouldBeEmpty
-    ColumnarPlanner.lower(projectUnderMap.plan).shouldBeEmpty
-    ColumnarPlanner.lower(rowAboveProject.plan).shouldBeEmpty
-    ColumnarPlanner.lower(secondAboveProject.plan).shouldBeEmpty
     ColumnarPlanner.lower(longs.plan).map(_.shape) shouldBe Some("Project(Scan)")
-    ColumnarPlanner.lower(longs.sortByIntKey.plan).shouldBeEmpty
-    ColumnarPlanner.lower(longs.sortByIntValueDesc.plan).shouldBeEmpty
     ColumnarPlanner.lower(strings.plan).map(_.shape) shouldBe Some("Project(Scan)")
-    ColumnarPlanner.lower(strings.sortByIntKey.plan).shouldBeEmpty
-    ColumnarPlanner.lower(strings.sortByIntValueDesc.plan).shouldBeEmpty
     shape(bad) shouldBe "SortByIntKey(Project(Scan))"
     val lowered = ColumnarPlanner.lower(bad.plan).getOrElse(fail("expected a project sort"))
     a[ColumnarFallback] should be thrownBy {
