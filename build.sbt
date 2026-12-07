@@ -38,9 +38,9 @@ val warnedWarts = Warts.allBut(
   Wart.ExplicitImplicitTypes,
   Wart.SizeIs,
   Wart.DefaultArguments,
-  // WartRemover 3.6 (the release built for Scala 3.10) checks `==`/`!=` on Scala 3 far more widely
-  // than 3.3 did (about 2,700 new sites), and adds ForeachEntry. Off so the upgrade keeps the
-  // enforced set; re-enabling them is a separate cleanup.
+  // WartRemover 3.6 (the release built for Scala 3.10) checks `==`/`!=` at about 2,700 sites 3.3
+  // did not see, and adds ForeachEntry. Both are off for the upgrade. This also stops enforcing
+  // Equals at the sites 3.3 checked (the existing suppressions); turning it back on is its own PR.
   Wart.Equals,
   Wart.ForeachEntry,
 )
