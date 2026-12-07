@@ -56,8 +56,12 @@ object NarrowPipeline:
     var range = (from, until)
     var at = 0
     while at < steps.length || range != (0, state._2.length) do
-      val plan = Plan(state._1, state._2, range._1, range._2)
-      val taken = plan.take(steps, at)
+      val whole = range == (0, state._2.length)
+      // A whole batch whose next step cannot start a pass builds no plan.
+      val plan =
+        if whole && !opens(state._1, steps(at)) then null
+        else Plan(state._1, state._2, range._1, range._2)
+      val taken = if plan == null then 0 else plan.take(steps, at)
       if taken > 0 then
         state = plan.execute()
         at += taken
@@ -105,6 +109,13 @@ object NarrowPipeline:
   /** True when [[run]] evaluates `expr` in a chunked pass rather than through [[WideExpr]]. */
   def fuses(fields: Vector[ColumnField], expr: ColumnExpr): Boolean =
     computable(expr, fields.map(field => code(field.kind)))
+
+  /** False when `step` cannot be the first fused step, judged from field kinds alone. */
+  private def opens(fields: Vector[ColumnField], step: Step): Boolean = step match
+    case Step.Filter(column, _) =>
+      fields.lift(column).map(field => code(field.kind)).exists(k => k == B || numeric(k))
+    case Step.Compute(expr, _) => computable(expr, fields.map(field => code(field.kind)))
+    case Step.Project(_) => true
 
   private def single(
       fields: Vector[ColumnField],
@@ -214,6 +225,9 @@ object NarrowPipeline:
     val sel = new Array[Int](rows)
     var n = 0
     var dense = true
+
+    /** Set while a count runs its last kernel: a filter then counts and writes no selection. */
+    var tally = false
 
   private trait Kernel:
     def run(s: State): Unit
@@ -363,7 +377,22 @@ object NarrowPipeline:
     /**
      * Surviving rows, with every step evaluated (so errors match a full run) and nothing copied.
      */
-    def count(): Long = sweep(state())((_, _) => ()).toLong
+    def count(): Long =
+      val s = state()
+      var total = 0L
+      var base = from
+      while base < until do
+        val rows = math.min(s.rows, until - base)
+        load(s, base, rows)
+        var k = 0
+        while k < kernels.length do
+          s.tally = k == kernels.length - 1
+          kernels(k).run(s)
+          k += 1
+        s.tally = false
+        total += s.n
+        base += rows
+      total
 
     def sum(ordinal: Int): Option[Long] =
       slots.lift(ordinal).filter(regs(_).kind == L).map { reg =>
@@ -606,7 +635,11 @@ object NarrowPipeline:
     val (n, sel) = (s.n, s.sel)
     var kept = 0
     var i = 0
-    if s.dense then
+    if s.tally && s.dense then
+      while i < n do
+        kept += (if pass(i) then 1 else 0)
+        i += 1
+    else if s.dense then
       while i < n do
         sel(kept) = i
         kept += (if pass(i) then 1 else 0)
