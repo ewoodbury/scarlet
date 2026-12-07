@@ -10,7 +10,8 @@ The mutant spec is a TSV kept out of the repo (mutants and results go in the PR 
 
 The BASE tree is a detached git worktree (default target/d-mutants/base, which git ignores). Both trees run
 `sbt -batch "scarlet-tests/testOnly ..."` one after the other, never at once. Each mutant is
-restored before the next one, also on error or Ctrl-C.
+restored before the next one, also on error or Ctrl-C. `--keep` leaves the tree (and its
+compiled target) for the next run, which checks it out at that run's BASE.
 
 A mutant that does not compile in either tree is `stillborn` and is reported, not counted.
 
@@ -121,6 +122,8 @@ def main():
     args.worktree = args.worktree or os.path.join(head, "target", "d-mutants", "base")
     if not os.path.exists(args.worktree):
         subprocess.run(["git", "worktree", "add", "--detach", args.worktree, args.base], cwd=head, check=True)
+    else:  # a --keep tree from an earlier run: move it to this BASE, keeping its compiled target
+        subprocess.run(["git", "checkout", "-q", "--detach", args.base], cwd=args.worktree, check=True)
     logs = os.path.join(head, "target", "d-mutants")
     os.makedirs(logs, exist_ok=True)
 
