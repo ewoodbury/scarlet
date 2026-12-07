@@ -60,16 +60,22 @@ private[execution] object ColumnStage:
   private def overNarrow(tree: Tree, query: QueryContext)(
       f: (Vector[ColumnField], ColumnBatch, Vector[Step], Int, Int) => Option[Long],
   ): Option[Long] = tree match
-    case Tree.Chain(Tree.Scan(scan), Vector(Piece.Narrow(steps)))
-        if scan.partitions.iterator
-          .flatMap(WideColumnExchange.slicesOf)
-          .nextOption()
-          .exists(slice => NarrowPipeline.fusesAll(slice.fields, slice.batch, steps)) =>
-      val parts = inPieces(scan.partitions, query) { rows =>
-        f(rows.slice.fields, rows.slice.batch, steps, rows.from, rows.until)
+    case Tree.Chain(Tree.Scan(scan), Vector(Piece.Narrow(steps))) if fusesAll(scan, steps) =>
+      val parts = inPieces(scan.partitions, query) { (slice, from, until) =>
+        f(slice.fields, slice.batch, steps, from, until)
       }.flatten
       Option.when(parts.forall(_.isDefined))(parts.flatten.sum)
     case _ => None
+
+  /** Decided on an empty batch of the scan's fields, so no partition is encoded here. */
+  private def fusesAll(scan: PhysicalOp.Scan, steps: Vector[Step]): Boolean =
+    scan.partitions.headOption.exists { part =>
+      val fields = part.data match
+        case table: WideColumns => table.fields
+        case _ => WideColumnExchange.slicesOf(part).headOption.fold(Vector.empty)(_.fields)
+      val empty = WideBatch.encode(WidePack.columns(Vector.empty, fields))
+      NarrowPipeline.fusesAll(fields, empty, steps)
+    }
 
   /**
    * Row count of an int inner join without writing the match columns.
@@ -519,10 +525,13 @@ private[execution] object ColumnStage:
       .map(slice => WideOrderSpill.retainedBytes(slice.batch.length, slice.fields.size))
       .foldLeft(0L)(_ + _)
 
-  /** Rows `[from, until)` of one slice: one task of a narrow stage. */
-  private final case class Rows(slice: WideColumnExchange.ColumnSlice, from: Int, until: Int)
+  /**
+   * One task of a narrow stage: rows `[from, until)` of a scan table, or every slice of `part`
+   * when `until` is negative. The task encodes its own input, so encoding stays parallel.
+   */
+  private final case class Rows(part: Partition[_], from: Int, until: Int)
 
-  /** A narrow stage splits a slice into pieces of at least this many rows. */
+  /** A narrow stage splits a scan table into pieces of at least this many rows. */
   private val PieceRows = 1 << 17
 
   /**
@@ -534,32 +543,40 @@ private[execution] object ColumnStage:
       steps: Vector[Step],
       query: QueryContext,
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
-    inPieces(inputs, query) { rows =>
-      val (fields, batch) =
-        NarrowPipeline.run(rows.slice.fields, rows.slice.batch, steps, rows.from, rows.until)
+    inPieces(inputs, query) { (slice, from, until) =>
+      val (fields, batch) = NarrowPipeline.run(slice.fields, slice.batch, steps, from, until)
       WideColumnExchange.ColumnSlice(fields, batch)
     }.map(Partition(_))
 
   /**
-   * Applies `f` to row ranges of every input slice as tasks on the one scheduler. A slice splits
-   * so that the stage has about one piece per worker. Results come back grouped by input
-   * partition, in row order.
+   * Applies `f` to row ranges of every input slice as tasks on the one scheduler. A scan table
+   * splits so that the stage has about one piece per worker; other partitions are one task each.
+   * Results come back grouped by input partition, in row order.
    */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Any"))
   private def inPieces[B](inputs: Seq[Partition[_]], query: QueryContext)(
-      f: Rows => B,
+      f: (WideColumnExchange.ColumnSlice, Int, Int) => B,
   ): Seq[Vector[B]] =
-    val slices = inputs.map(WideColumnExchange.slicesOf)
-    val rows = slices.iterator.flatten.map(_.batch.length.toLong).sum
-    val span = math.max(PieceRows.toLong, rows / math.max(query.conf.threadPoolSize, 1) + 1).toInt
-    val pieces = slices.map(_.flatMap { slice =>
-      val length = slice.batch.length
-      Range(0, math.max(length, 1), span).map(from =>
-        Rows(slice, from, math.min(length, from + span)),
-      )
-    })
-    val stage = Stage.SingleOpStage[Any, B] { part =>
-      Partition(part.data.collect { case rows: Rows => f(rows) })
+    val tables = inputs.map(_.data match
+      case table: WideColumns => table.length.toLong
+      case _ => 0L)
+    val span = math.max(PieceRows.toLong, tables.sum / math.max(query.conf.threadPoolSize, 1) + 1)
+    val pieces = inputs.map { part =>
+      part.data match
+        case table: WideColumns if table.length > span =>
+          Range(0, table.length, span.toInt).map(from =>
+            Rows(part, from, math.min(table.length, from + span.toInt)),
+          )
+        case _ => Seq(Rows(part, 0, -1))
+    }
+    val stage = Stage.SingleOpStage[Any, B] { task =>
+      Partition(task.data.flatMap {
+        case Rows(part, from, until) =>
+          WideColumnExchange.slicesOf(part).map { slice =>
+            if until < 0 then f(slice, 0, slice.batch.length) else f(slice, from, until)
+          }
+        case _ => Seq.empty[B]
+      })
     }
     val tasks = pieces.flatten.map(piece => Partition(Seq(piece)))
     val info = StageBuilder.StageInfo(
