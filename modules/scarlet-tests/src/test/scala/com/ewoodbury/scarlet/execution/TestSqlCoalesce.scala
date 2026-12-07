@@ -1,6 +1,5 @@
 package com.ewoodbury.scarlet.execution
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -13,25 +12,7 @@ import com.ewoodbury.scarlet.sql.Sql
  * off, the row path, and a small DuckDB oracle. A lone COALESCE argument still names the node.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.IsInstanceOf"))
-class TestSqlCoalesce extends AnyFlatSpec with Matchers with BeforeAndAfterEach with SqlQueryCheck:
-
-  private val original = ScarletConf.get
-  private val base = original.copy(
-    columnarExecution = true,
-    columnarBatchSize = 4,
-    threadPoolSize = 2,
-    defaultShufflePartitions = 2,
-    spillEnabled = false,
-  )
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(base)
-
-  override def afterEach(): Unit =
-    ScarletConf.set(original)
-    ()
+class TestSqlCoalesce extends AnyFlatSpec with Matchers with SqlBatch with SqlQueryCheck:
 
   "coalesce" should "fill a missing value and keep a present one" in {
     val sql = "select k, q, coalesce(q, 0) as filled from nums order by k"

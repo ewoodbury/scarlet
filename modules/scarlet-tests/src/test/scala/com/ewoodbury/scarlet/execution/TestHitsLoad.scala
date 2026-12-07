@@ -1,31 +1,12 @@
 package com.ewoodbury.scarlet.execution
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.core.*
 
 /** The ClickBench hits schema loads one synthetic row. */
-class TestHitsLoad extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val original = ScarletConf.get
-  private val base = original.copy(
-    columnarExecution = true,
-    columnarBatchSize = 4,
-    threadPoolSize = 2,
-    defaultShufflePartitions = 2,
-    spillEnabled = false,
-  )
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(base)
-
-  override def afterEach(): Unit =
-    ScarletConf.set(original)
-    ()
+class TestHitsLoad extends AnyFlatSpec with Matchers with SqlBatch:
 
   "hits" should "name 105 columns in file order" in {
     val fields = HitsLoad.fields

@@ -1,6 +1,5 @@
 package com.ewoodbury.scarlet.execution
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -11,25 +10,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 /**
  * TPC-H 10 returns the revenue of returned parts in one quarter. The sum sits between group keys.
  */
-class TestSqlQ10 extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val original = ScarletConf.get
-  private val base = original.copy(
-    columnarExecution = true,
-    columnarBatchSize = 4,
-    threadPoolSize = 2,
-    defaultShufflePartitions = 2,
-    spillEnabled = false,
-  )
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(base)
-
-  override def afterEach(): Unit =
-    ScarletConf.set(original)
-    ()
+class TestSqlQ10 extends AnyFlatSpec with Matchers with SqlBatch:
 
   "query 10" should "rank returned revenue inside the quarter" in {
     val columnar = cells(columnar = true)

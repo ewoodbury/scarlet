@@ -1,6 +1,5 @@
 package com.ewoodbury.scarlet.execution
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.DistCollection
@@ -11,25 +10,7 @@ import com.ewoodbury.scarlet.core.*
  * ColumnStage. Results match the flag-off optimizer, the row path, and a small DuckDB oracle.
  * Official pins are not changed.
  */
-class TestSqlDecimalOrder extends AnyFlatSpec with BeforeAndAfterEach with SqlQueryCheck:
-
-  private val original = ScarletConf.get
-  private val base = original.copy(
-    columnarExecution = true,
-    columnarBatchSize = 4,
-    threadPoolSize = 2,
-    defaultShufflePartitions = 2,
-    spillEnabled = false,
-  )
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(base)
-
-  override def afterEach(): Unit =
-    ScarletConf.set(original)
-    ()
+class TestSqlDecimalOrder extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   "a decimal order" should "lower and keep the prices in order" in {
     val sql = "select id, price from items order by price, id"

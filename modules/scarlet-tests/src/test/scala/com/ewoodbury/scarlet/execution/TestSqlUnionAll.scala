@@ -1,6 +1,5 @@
 package com.ewoodbury.scarlet.execution
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.DistCollection
@@ -11,25 +10,7 @@ import com.ewoodbury.scarlet.sql.Sql
  * SQL UNION ALL of compatible selects lowers onto ColumnStage. Results match optimize off, the row
  * path, and a small DuckDB oracle. UNION distinct still names the node.
  */
-class TestSqlUnionAll extends AnyFlatSpec with BeforeAndAfterEach with SqlQueryCheck:
-
-  private val original = ScarletConf.get
-  private val base = original.copy(
-    columnarExecution = true,
-    columnarBatchSize = 4,
-    threadPoolSize = 2,
-    defaultShufflePartitions = 2,
-    spillEnabled = false,
-  )
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(base)
-
-  override def afterEach(): Unit =
-    ScarletConf.set(original)
-    ()
+class TestSqlUnionAll extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   "a union all" should "keep both sides and lower" in {
     val sql = "select id from left_ids union all select id from right_ids order by id"

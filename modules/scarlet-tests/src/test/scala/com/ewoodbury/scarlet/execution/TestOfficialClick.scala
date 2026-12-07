@@ -1,6 +1,5 @@
 package com.ewoodbury.scarlet.execution
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -14,25 +13,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
  * The walk still uses a smaller statement where the generated slice cannot show the published
  * threshold or offset. These rows are the published shape on a handful of values.
  */
-class TestOfficialClick extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val original = ScarletConf.get
-  private val base = original.copy(
-    columnarExecution = true,
-    columnarBatchSize = 4,
-    threadPoolSize = 2,
-    defaultShufflePartitions = 2,
-    spillEnabled = false,
-  )
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(base)
-
-  override def afterEach(): Unit =
-    ScarletConf.set(original)
-    ()
+class TestOfficialClick extends AnyFlatSpec with Matchers with SqlBatch:
 
   "query 7" should "take the min and max date" in {
     val sql = "select min(EventDate), max(EventDate) from hits"

@@ -1,6 +1,5 @@
 package com.ewoodbury.scarlet.execution
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -13,25 +12,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
  * shipments. The half is per part and supplier. France, brass, a short stock, and a 1995 shipment
  * stay out.
  */
-class TestSqlQ20 extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val original = ScarletConf.get
-  private val base = original.copy(
-    columnarExecution = true,
-    columnarBatchSize = 4,
-    threadPoolSize = 2,
-    defaultShufflePartitions = 2,
-    spillEnabled = false,
-  )
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(base)
-
-  override def afterEach(): Unit =
-    ScarletConf.set(original)
-    ()
+class TestSqlQ20 extends AnyFlatSpec with Matchers with SqlBatch:
 
   "query 20" should "list the Canadian forest suppliers" in {
     val (columnar, plain, shape) = both(sql, tables)

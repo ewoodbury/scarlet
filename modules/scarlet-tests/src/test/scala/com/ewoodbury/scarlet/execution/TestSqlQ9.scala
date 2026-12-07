@@ -1,6 +1,5 @@
 package com.ewoodbury.scarlet.execution
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -12,25 +11,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
  * TPC-H 9 joins supplier before lineitem. The green part's profit is price minus cost times
  * quantity, grouped by nation and year, with the later year first.
  */
-class TestSqlQ9 extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val original = ScarletConf.get
-  private val base = original.copy(
-    columnarExecution = true,
-    columnarBatchSize = 4,
-    threadPoolSize = 2,
-    defaultShufflePartitions = 2,
-    spillEnabled = false,
-  )
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(base)
-
-  override def afterEach(): Unit =
-    ScarletConf.set(original)
-    ()
+class TestSqlQ9 extends AnyFlatSpec with Matchers with SqlBatch:
 
   "query 9" should "profit the green part by nation and year" in {
     val columnar = cells(columnar = true)

@@ -1,6 +1,5 @@
 package com.ewoodbury.scarlet.execution
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -14,25 +13,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
  * Query 4 is an exists of one late line. Query 5 joins in written order across a year. Query 7
  * names nation twice. Query 18 keeps orders whose quantity sum exceeds 300.
  */
-class TestSqlTpchShapes extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val original = ScarletConf.get
-  private val base = original.copy(
-    columnarExecution = true,
-    columnarBatchSize = 4,
-    threadPoolSize = 2,
-    defaultShufflePartitions = 2,
-    spillEnabled = false,
-  )
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(base)
-
-  override def afterEach(): Unit =
-    ScarletConf.set(original)
-    ()
+class TestSqlTpchShapes extends AnyFlatSpec with Matchers with SqlBatch:
 
   "query 4" should "count orders that have a late line" in {
     run(query4, tables4) shouldBe List(

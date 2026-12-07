@@ -1,6 +1,5 @@
 package com.ewoodbury.scarlet.execution
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.DistCollection
@@ -14,25 +13,7 @@ import com.ewoodbury.scarlet.sql.Sql
  * the node.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.IsInstanceOf"))
-class TestSqlCast extends AnyFlatSpec with BeforeAndAfterEach with SqlQueryCheck:
-
-  private val original = ScarletConf.get
-  private val base = original.copy(
-    columnarExecution = true,
-    columnarBatchSize = 4,
-    threadPoolSize = 2,
-    defaultShufflePartitions = 2,
-    spillEnabled = false,
-  )
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(base)
-
-  override def afterEach(): Unit =
-    ScarletConf.set(original)
-    ()
+class TestSqlCast extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   "cast to bigint" should "widen an int column and keep a null" in {
     val sql = "select k, q, cast(q as bigint) as wide from nums order by k"

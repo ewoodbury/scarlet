@@ -1,6 +1,5 @@
 package com.ewoodbury.scarlet.execution
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -12,25 +11,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
  * TPC-H 19 sums three brand branches. The part equality sits in every arm of the OR, so the comma
  * join uses it and the arms stay the filter. A truck shipment stays out. The revenue is 57.
  */
-class TestSqlQ19 extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val original = ScarletConf.get
-  private val base = original.copy(
-    columnarExecution = true,
-    columnarBatchSize = 4,
-    threadPoolSize = 2,
-    defaultShufflePartitions = 2,
-    spillEnabled = false,
-  )
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(base)
-
-  override def afterEach(): Unit =
-    ScarletConf.set(original)
-    ()
+class TestSqlQ19 extends AnyFlatSpec with Matchers with SqlBatch:
 
   "query 19" should "sum the three delivered branches" in {
     value(sql) shouldBe 57L

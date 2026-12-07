@@ -1,6 +1,5 @@
 package com.ewoodbury.scarlet.execution
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -10,25 +9,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 import com.ewoodbury.scarlet.support.Check
 
 /** `LIKE` inside AND, OR, and NOT. A lone `LIKE` stays a column filter. */
-class TestSqlLikeOr extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val original = ScarletConf.get
-  private val base = original.copy(
-    columnarExecution = true,
-    columnarBatchSize = 4,
-    threadPoolSize = 2,
-    defaultShufflePartitions = 2,
-    spillEnabled = false,
-  )
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(base)
-
-  override def afterEach(): Unit =
-    ScarletConf.set(original)
-    ()
+class TestSqlLikeOr extends AnyFlatSpec with Matchers with SqlBatch:
 
   "or of like" should "keep both titles and drop a third" in {
     val sql = "select title from books where title like 'a%' or title like 'b%' order by title"

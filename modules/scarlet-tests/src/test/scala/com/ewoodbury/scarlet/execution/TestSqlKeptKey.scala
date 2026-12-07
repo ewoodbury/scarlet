@@ -1,6 +1,5 @@
 package com.ewoodbury.scarlet.execution
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -11,25 +10,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 /**
  * An inner join drops the right key and keeps the left one. TPC-H 21 still names the right key.
  */
-class TestSqlKeptKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val original = ScarletConf.get
-  private val base = original.copy(
-    columnarExecution = true,
-    columnarBatchSize = 4,
-    threadPoolSize = 2,
-    defaultShufflePartitions = 2,
-    spillEnabled = false,
-  )
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(base)
-
-  override def afterEach(): Unit =
-    ScarletConf.set(original)
-    ()
+class TestSqlKeptKey extends AnyFlatSpec with Matchers with SqlBatch:
 
   "a dropped right key" should "read the surviving left key" in {
     run(aliased, pair) shouldBe List(

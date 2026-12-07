@@ -1,6 +1,5 @@
 package com.ewoodbury.scarlet.execution
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -14,25 +13,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
  * HAVING and OFFSET may return nothing. A throw, or a columnar result that disagrees with the row
  * path, is a failure. The count statements return the long 1.
  */
-class TestClickStatements extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val original = ScarletConf.get
-  private val base = original.copy(
-    columnarExecution = true,
-    columnarBatchSize = 4,
-    threadPoolSize = 2,
-    defaultShufflePartitions = 2,
-    spillEnabled = false,
-  )
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(base)
-
-  override def afterEach(): Unit =
-    ScarletConf.set(original)
-    ()
+class TestClickStatements extends AnyFlatSpec with Matchers with SqlBatch:
 
   "published clickbench" should "run each statement on one hits row" in {
     val statements = queries

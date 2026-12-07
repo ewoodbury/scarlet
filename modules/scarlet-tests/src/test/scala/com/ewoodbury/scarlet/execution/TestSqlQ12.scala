@@ -1,6 +1,5 @@
 package com.ewoodbury.scarlet.execution
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -11,25 +10,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 /**
  * TPC-H 12 ship modes. Mail is urgent. Ship is not. A late receipt and a truck stay out.
  */
-class TestSqlQ12 extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val original = ScarletConf.get
-  private val base = original.copy(
-    columnarExecution = true,
-    columnarBatchSize = 4,
-    threadPoolSize = 2,
-    defaultShufflePartitions = 2,
-    spillEnabled = false,
-  )
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(base)
-
-  override def afterEach(): Unit =
-    ScarletConf.set(original)
-    ()
+class TestSqlQ12 extends AnyFlatSpec with Matchers with SqlBatch:
 
   "query 12" should "count urgent lines by ship mode" in {
     val columnar = cells(columnar = true)

@@ -1,6 +1,5 @@
 package com.ewoodbury.scarlet.execution
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -16,25 +15,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
  * A null predicate drops the row. A null case condition is not true, and the else arm is not
  * chosen: the result stays null.
  */
-class TestSqlLogic extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val original = ScarletConf.get
-  private val base = original.copy(
-    columnarExecution = true,
-    columnarBatchSize = 4,
-    threadPoolSize = 2,
-    defaultShufflePartitions = 2,
-    spillEnabled = false,
-  )
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(base)
-
-  override def afterEach(): Unit =
-    ScarletConf.set(original)
-    ()
+class TestSqlLogic extends AnyFlatSpec with Matchers with SqlBatch:
 
   "where" should "keep a row only because true or null is true" in {
     run("select id from t where flag = 1 or v = 1 order by id", tables) shouldBe List(
