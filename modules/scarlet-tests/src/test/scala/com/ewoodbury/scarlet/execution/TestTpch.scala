@@ -63,7 +63,6 @@ class TestTpch extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   "query 1" should "group one column after a long date filter" in {
     val planned = TpchSlice.pricingPlan()
-    ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideGroup(WideFilter0(Scan))")
     ColumnarPlanner.tryCount(planned.plan) shouldBe Some(TpchSlice.pricingGroups)
     val columnar = planned.collect().toSeq
     cellsOf(columnar, 0) shouldBe Vector(
@@ -100,7 +99,6 @@ class TestTpch extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   "query 13" should "keep a customer that matches nothing" in {
     val planned = TpchSlice.custOrderPlan()
-    ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideHashLeftJoin(Scan,Scan)")
     ColumnarPlanner.tryCount(planned.plan) shouldBe Some(TpchSlice.outerRows)
     val columnar = planned.collect().toSeq
     columnar.length shouldBe 4

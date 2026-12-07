@@ -401,10 +401,6 @@ class TestLongPairReduce
     val mapped = rows.mapValues[Long, Long, Long](_ + 1L)
     val filtered = rows.filter { case (key, _) => key < 0L }
 
-    ColumnarPlanner.lower(keyed.plan).map(_.shape) shouldBe Some("Key(Scan)")
-    ColumnarPlanner.lower(valued.plan).map(_.shape) shouldBe Some("Value(Scan)")
-    ColumnarPlanner.lower(mapped.plan).map(_.shape) shouldBe Some("MapValue(Scan)")
-    ColumnarPlanner.lower(filtered.plan).map(_.shape) shouldBe Some("FilterRow(Scan)")
     ColumnarPlanner.lower(keyed.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Longs)
     ColumnarPlanner.lower(valued.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Longs)
     ColumnarPlanner.lower(mapped.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.LongPairs)

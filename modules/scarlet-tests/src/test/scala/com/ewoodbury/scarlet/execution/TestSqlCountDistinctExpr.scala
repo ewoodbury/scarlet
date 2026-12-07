@@ -54,10 +54,7 @@ class TestSqlCountDistinctExpr extends AnyFlatSpec with SqlBatch with SqlQueryCh
 
   private def tables: Map[String, DistCollection[WideRow]] =
     Map(
-      "dups" -> DistCollection.ofColumns(
-        Vector(WideInput.ints("id", Array(1, 1, 2, 2, 2, 3, 3))),
-        1,
-      ),
+      "dups" -> SqlTables.ints("id", Array(1, 1, 2, 2, 2, 3, 3)),
       "nullable_ids" -> DistCollection.ofColumns(
         Vector(
           WideInput.nullableInts("id", Array(1, 1, 2, 0), Array(true, true, true, false)),

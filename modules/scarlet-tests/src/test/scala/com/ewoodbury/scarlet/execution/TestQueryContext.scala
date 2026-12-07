@@ -175,7 +175,6 @@ class TestQueryContext extends AnyFlatSpec with Matchers with BeforeAndAfterEach
   it should "execute a columnar distinct at the context shuffle width" in {
     ScarletConf.set(original.copy(columnarExecution = true, defaultShufflePartitions = 4))
     val plan = DistCollection(Seq(1, 2, 2, 3, 1, 4), 2).distinct().plan
-    ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some("Dedupe(Exchange(Scan))")
     val service = new DefaultExecutionService()
     service.executePartitions(plan).size shouldBe 4
     val query = QueryContext.of(

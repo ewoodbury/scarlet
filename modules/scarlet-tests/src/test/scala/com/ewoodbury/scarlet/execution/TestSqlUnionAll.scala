@@ -159,10 +159,7 @@ class TestSqlUnionAll extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def emptyIds: Map[String, DistCollection[WideRow]] =
     Map(
-      "empty_ids" -> DistCollection.ofColumns(
-        Vector(WideInput.ints("id", Array.empty[Int])),
-        1,
-      ),
+      "empty_ids" -> SqlTables.ints("id", Array.empty[Int]),
     )
 
   private def split: Map[String, DistCollection[WideRow]] =
@@ -179,16 +176,10 @@ class TestSqlUnionAll extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def both: Map[String, DistCollection[WideRow]] =
     Map(
-      "both_ids" -> DistCollection.ofColumns(
-        Vector(WideInput.ints("id", Array(1, 2))),
-        1,
-      ),
+      "both_ids" -> SqlTables.ints("id", Array(1, 2)),
     )
 
   private def nullable: Map[String, DistCollection[WideRow]] =
     Map(
-      "nullable_ids" -> DistCollection.ofColumns(
-        Vector(WideInput.nullableInts("id", Array(1, 0), Array(true, false))),
-        1,
-      ),
+      "nullable_ids" -> SqlTables.nullableId,
     )

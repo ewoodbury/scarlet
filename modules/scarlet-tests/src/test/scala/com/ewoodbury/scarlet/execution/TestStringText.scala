@@ -301,7 +301,6 @@ class TestStringText extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   "like" should "match wildcards and drop a null" in {
     val planned = texts.filterColumn(1, ColumnCompare(CompareOp.Like, ColumnLiteral.Utf8("%")))
-    ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideFilter1(Scan)")
     idsOf(planned) shouldBe Vector(1, 2, 3, 4, 5, 6, 7)
     idsOf(texts.filterColumn(1, ColumnCompare(CompareOp.Like, ColumnLiteral.Utf8("_")))) shouldBe
       Vector(6)

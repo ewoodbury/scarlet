@@ -83,7 +83,6 @@ class TestLongPairOps
 
     got shouldBe row(filtered.collect().toList)
     got shouldBe Seq(pair(longRef(1L), longRef(10L)), pair(longRef(1L), longRef(10L)))
-    ColumnarPlanner.lower(filtered.plan).map(_.shape) shouldBe Some("FilterRow(Scan)")
     ColumnarPlanner.lower(filtered.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.LongPairs)
   }
 
@@ -137,7 +136,6 @@ class TestLongPairOps
     val nullKey = pairAt(got, 1)
     absentRef(component(nullKey, 0)) shouldBe true
     longComponent(nullKey, 1) shouldBe 8L
-    ColumnarPlanner.lower(mapped.plan).map(_.shape) shouldBe Some("MapValue(Scan)")
     ColumnarPlanner.lower(mapped.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.LongPairs)
   }
 

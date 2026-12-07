@@ -157,13 +157,7 @@ class TestSqlCast extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def nums: Map[String, DistCollection[WideRow]] =
     Map(
-      "nums" -> DistCollection.ofColumns(
-        Vector(
-          WideInput.ints("k", Array(1, 2, 3)),
-          WideInput.nullableInts("q", Array(10, 0, 4), Array(true, false, true)),
-        ),
-        1,
-      ),
+      "nums" -> SqlTables.numsKq,
     )
 
   private def mixed: Map[String, DistCollection[WideRow]] =

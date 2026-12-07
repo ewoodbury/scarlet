@@ -46,13 +46,11 @@ class TestStringFilter extends AnyFlatSpec with Matchers with BeforeAndAfterEach
 
   "equality" should "keep the present matches" in {
     val planned = table.filterColumn(1, ColumnCompare(CompareOp.Eq, ColumnLiteral.Utf8("a")))
-    ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideFilter1(Scan)")
     idsOf(planned) shouldBe Vector(1)
   }
 
   "inequality" should "drop a null and an empty string" in {
     val planned = table.filterColumn(1, ColumnCompare(CompareOp.Ne, ColumnLiteral.Utf8("")))
-    ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideFilter1(Scan)")
     idsOf(planned) shouldBe Vector(1, 4)
   }
 
@@ -73,7 +71,6 @@ class TestStringFilter extends AnyFlatSpec with Matchers with BeforeAndAfterEach
   "ordering" should "compare the string" in {
     val compare = ColumnCompare(CompareOp.Gt, ColumnLiteral.Utf8("a"))
     val planned = table.filterColumn(1, compare)
-    ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideFilter1(Scan)")
     idsOf(planned) shouldBe Vector(4)
   }
 

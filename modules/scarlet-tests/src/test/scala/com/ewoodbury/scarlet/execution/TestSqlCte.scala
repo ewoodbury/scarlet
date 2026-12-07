@@ -190,15 +190,9 @@ class TestSqlCte extends AnyFlatSpec with Matchers with SqlBatch:
     case _ => None
 
   private def nullableIds(): DistCollection[WideRow] =
-    DistCollection.ofColumns(
-      Vector(WideInput.nullableInts("id", Array(1, 0), Array(true, false))),
-      1,
-    )
+    SqlTables.nullableId
 
   private def tables: Map[String, DistCollection[WideRow]] =
     Map(
-      "ids" -> DistCollection.ofColumns(
-        Vector(WideInput.ints("id", Array(1, 2, 3))),
-        1,
-      ),
+      "ids" -> SqlTables.ints("id", Array(1, 2, 3)),
     )

@@ -78,14 +78,7 @@ class TestSqlDecimalOrder extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def ranked: Map[String, DistCollection[WideRow]] =
     Map(
-      "ranked" -> DistCollection.ofColumns(
-        Vector(
-          WideInput.ints("id", Array(1, 2, 3, 4)),
-          WideInput.strings("k", Array("a", "a", "b", "a")),
-          WideInput.decimals("price", 4, 2, Array(100L, 50L, 100L, 100L)),
-        ),
-        1,
-      ),
+      "ranked" -> SqlTables.priced,
     )
 
   private def items: Map[String, DistCollection[WideRow]] =

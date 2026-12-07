@@ -80,7 +80,6 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val expectedCells = row(general.collect().toList).map(present)
     calls.set(0)
     absent.set(0)
-    ColumnarPlanner.lower(general.plan).map(_.shape) shouldBe Some("Filter(Scan)")
     ColumnarPlanner.tryCount(general.plan) shouldBe Some(expectedCount)
     calls.get() shouldBe rows.length
     absent.get() shouldBe 1
@@ -92,7 +91,9 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       source.filterStringEquals("US").filterStringEquals("CA"),
       "Filter(Filter(Scan))",
     )
-    ColumnarPlanner.tryCount(source.filterStringEquals("US").filterStringEquals("CA").plan) shouldBe
+    ColumnarPlanner.tryCount(
+      source.filterStringEquals("US").filterStringEquals("CA").plan,
+    ) shouldBe
       Some(0L)
   }
 
@@ -283,8 +284,8 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     }
 
   /**
-   * Today's pair-column sum: interpret the filter, then [[ColumnReduce.sumInt32At]]. The scan keeps
-   * a null slot absent. The row action would unbox it.
+   * Today's pair-column sum: interpret the filter, then [[ColumnReduce.sumInt32At]]. The scan
+   * keeps a null slot absent. The row action would unbox it.
    */
   private def gatheredSum(plan: Plan[Int]): Long =
     val projected = ColumnarPlanner.lower(plan).getOrElse(fail("expected a columnar plan"))

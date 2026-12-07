@@ -48,15 +48,7 @@ class TestSqlQ6 extends AnyFlatSpec with Matchers with SqlBatch:
     val inside = dayOf("1994-06-01")
     val edge = dayOf("1995-01-01")
     Map(
-      "lineitem" -> DistCollection.ofColumns(
-        Vector(
-          WideInput.ints("l_shipdate", Array(inside, inside, inside, edge)),
-          WideInput.decimals("l_discount", 12, 2, Array(6L, 5L, 7L, 6L)),
-          WideInput.decimals("l_quantity", 15, 2, Array(1000L, 2000L, 2400L, 1000L)),
-          WideInput.decimals("l_extendedprice", 15, 2, Array(10000L, 5000L, 1000L, 1000L)),
-        ),
-        2,
-      ),
+      "lineitem" -> SqlTables.q6(inside, edge),
     )
 
   private def dayOf(text: String): Int = DateRule.parseDay(text) match

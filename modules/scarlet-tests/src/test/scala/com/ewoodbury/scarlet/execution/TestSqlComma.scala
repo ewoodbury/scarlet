@@ -90,11 +90,5 @@ class TestSqlComma extends AnyFlatSpec with Matchers with SqlBatch with SqlCells
         ),
         1,
       ),
-      "region" -> DistCollection.ofColumns(
-        Vector(
-          WideInput.ints("regionkey", Array(1, 2)),
-          WideInput.strings("name", Array("EU", "AS")),
-        ),
-        1,
-      ),
+      "region" -> SqlTables.region,
     )

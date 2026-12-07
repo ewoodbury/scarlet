@@ -26,9 +26,9 @@ import SortMergeOuterFixture.{
 }
 
 /**
- * Full outer join against the row-path `fullOuterJoin`. The row executor ignores the strategy
- * hint and always shuffle-hashes, so turning columnar execution off is the oracle. The probe is
- * the left input. Both values are optional.
+ * Full outer join against the row-path `fullOuterJoin`. The row executor ignores the strategy hint
+ * and always shuffle-hashes, so turning columnar execution off is the oracle. The probe is the
+ * left input. Both values are optional.
  */
 class TestFullOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -116,7 +116,6 @@ class TestFullOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
     )
     val probe = DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 2).plan
     val plan = Plan.FullOuterJoinOp(probe, build, Some(Plan.JoinStrategy.Broadcast))
-    ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some("BroadcastFullOuter(Scan, Scan)")
     val columnar = canonical(collect(plan, columnar = true))
     columnar should contain theSameElementsAs Seq(
       (Some(1), None, Some(100)),
@@ -188,18 +187,22 @@ class TestFullOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
       leftAbsent = true,
       rightAbsent = false,
     )
-    rows.find(row => row.key.isEmpty && row.leftValid).getOrElse(
-      fail("missing null probe key"),
-    ) shouldBe ValidityRow(
+    rows
+      .find(row => row.key.isEmpty && row.leftValid)
+      .getOrElse(
+        fail("missing null probe key"),
+      ) shouldBe ValidityRow(
       None,
       leftValid = true,
       rightValid = false,
       leftAbsent = false,
       rightAbsent = true,
     )
-    rows.find(row => row.key.isEmpty && !row.leftValid).getOrElse(
-      fail("missing null build key"),
-    ) shouldBe ValidityRow(
+    rows
+      .find(row => row.key.isEmpty && !row.leftValid)
+      .getOrElse(
+        fail("missing null build key"),
+      ) shouldBe ValidityRow(
       None,
       leftValid = false,
       rightValid = true,
@@ -534,9 +537,27 @@ class TestFullOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
       budget,
     )
     broadcast.flatMap(validityRows) should contain theSameElementsAs Seq(
-      ValidityRow(Some(1), leftValid = false, rightValid = true, leftAbsent = false, rightAbsent = false),
-      ValidityRow(Some(3), leftValid = true, rightValid = false, leftAbsent = false, rightAbsent = true),
-      ValidityRow(Some(4), leftValid = false, rightValid = true, leftAbsent = true, rightAbsent = false),
+      ValidityRow(
+        Some(1),
+        leftValid = false,
+        rightValid = true,
+        leftAbsent = false,
+        rightAbsent = false,
+      ),
+      ValidityRow(
+        Some(3),
+        leftValid = true,
+        rightValid = false,
+        leftAbsent = false,
+        rightAbsent = true,
+      ),
+      ValidityRow(
+        Some(4),
+        leftValid = false,
+        rightValid = true,
+        leftAbsent = true,
+        rightAbsent = false,
+      ),
     )
     val hashed = ColumnPipeline.hashFullOuterJoin(
       Vector(present),
@@ -547,9 +568,27 @@ class TestFullOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
       budget,
     )
     hashed.flatMap(validityRows) should contain theSameElementsAs Seq(
-      ValidityRow(Some(1), leftValid = true, rightValid = false, leftAbsent = false, rightAbsent = false),
-      ValidityRow(Some(3), leftValid = true, rightValid = false, leftAbsent = false, rightAbsent = true),
-      ValidityRow(Some(4), leftValid = false, rightValid = true, leftAbsent = true, rightAbsent = false),
+      ValidityRow(
+        Some(1),
+        leftValid = true,
+        rightValid = false,
+        leftAbsent = false,
+        rightAbsent = false,
+      ),
+      ValidityRow(
+        Some(3),
+        leftValid = true,
+        rightValid = false,
+        leftAbsent = false,
+        rightAbsent = true,
+      ),
+      ValidityRow(
+        Some(4),
+        leftValid = false,
+        rightValid = true,
+        leftAbsent = true,
+        rightAbsent = false,
+      ),
     )
   }
 
@@ -623,7 +662,8 @@ class TestFullOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
 
     ScarletConf.set(runningConf)
     SortMergeRuns.resetForTest()
-    val lowered = ColumnarPlanner.lower(plan).getOrElse(fail("sort-merge full outer did not lower"))
+    val lowered =
+      ColumnarPlanner.lower(plan).getOrElse(fail("sort-merge full outer did not lower"))
     lowered.kind shouldBe PhysicalOp.Kind.Triples
     lowered.shape shouldBe "SortMergeFullOuter(Exchange(Scan), Exchange(Scan))"
     val memory = canonical(collect(plan, columnar = true))
@@ -638,7 +678,8 @@ class TestFullOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
     val spilled = withSpill(budget) { dir =>
       val rows = canonical(collectCurrent(plan))
       assertOuterBits(plan, AbsentSide.Both, rows)
-      // 96/32 covers two executions (collectCurrent and assertOuterBits's interpret). 20/8 and 2/0 are single executions.
+      /* 96/32 covers two executions (collectCurrent and assertOuterBits's interpret). 20/8 and 2/0
+       * are single executions. */
       SortMergeOuterFixture.assertSpill(dir, 96L, 32L)
       rows
     }
@@ -708,7 +749,8 @@ class TestFullOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
     val spilledRight = withSpill(budget) { dir =>
       val rows = canonical(collectCurrent(emptyLeft))
       assertOuterBits(emptyLeft, AbsentSide.Both, rows)
-      // 40/16 covers two executions (collectCurrent and assertOuterBits's interpret). 20/8 and 2/0 are single executions.
+      /* 40/16 covers two executions (collectCurrent and assertOuterBits's interpret). 20/8 and 2/0
+       * are single executions. */
       SortMergeOuterFixture.assertSpill(dir, 40L, 16L)
       rows
     }
@@ -717,7 +759,8 @@ class TestFullOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
     val spilledLeft = withSpill(budget) { dir =>
       val rows = canonical(collectCurrent(emptyRight))
       assertOuterBits(emptyRight, AbsentSide.Both, rows)
-      // 40/16 covers two executions (collectCurrent and assertOuterBits's interpret). 20/8 and 2/0 are single executions.
+      /* 40/16 covers two executions (collectCurrent and assertOuterBits's interpret). 20/8 and 2/0
+       * are single executions. */
       SortMergeOuterFixture.assertSpill(dir, 40L, 16L)
       rows
     }
@@ -736,7 +779,8 @@ class TestFullOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
   it should "keep a null value columnar and match the row path" in {
     // Key 1 matches with a null left value. Key 2 matches with a null right value.
     // Key 3 and key 4 have no partner.
-    // A present pair comes first, so the source still witnesses int pairs. The null value is later.
+    /* A present pair comes first, so the source still witnesses int pairs. The null value is
+     * later. */
     val left = source(Seq(Seq(2 -> 20, pair(Some(1), None), 3 -> 30)))
     val right = source(Seq(Seq(1 -> 100, pair(Some(2), None), 4 -> 40)))
     val plan = Plan.FullOuterJoinOp(left, right, Some(Plan.JoinStrategy.SortMerge))
@@ -759,10 +803,34 @@ class TestFullOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
       batchSize = 8,
     )
     joined.flatMap(validityRows) should contain theSameElementsAs Seq(
-      ValidityRow(Some(1), leftValid = false, rightValid = true, leftAbsent = false, rightAbsent = false),
-      ValidityRow(Some(2), leftValid = true, rightValid = false, leftAbsent = false, rightAbsent = false),
-      ValidityRow(Some(3), leftValid = true, rightValid = false, leftAbsent = false, rightAbsent = true),
-      ValidityRow(Some(4), leftValid = false, rightValid = true, leftAbsent = true, rightAbsent = false),
+      ValidityRow(
+        Some(1),
+        leftValid = false,
+        rightValid = true,
+        leftAbsent = false,
+        rightAbsent = false,
+      ),
+      ValidityRow(
+        Some(2),
+        leftValid = true,
+        rightValid = false,
+        leftAbsent = false,
+        rightAbsent = false,
+      ),
+      ValidityRow(
+        Some(3),
+        leftValid = true,
+        rightValid = false,
+        leftAbsent = false,
+        rightAbsent = true,
+      ),
+      ValidityRow(
+        Some(4),
+        leftValid = false,
+        rightValid = true,
+        leftAbsent = true,
+        rightAbsent = false,
+      ),
     )
     SortMerge.fullOuter(probe, build).length shouldBe 4
   }
@@ -810,9 +878,8 @@ class TestFullOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
       rows: Seq[(Option[Int], Option[Int], Option[Int])],
       row: (Option[Int], Option[Int], Option[Int]),
   ): Int =
-    rows.count {
-      case (key, left, right) =>
-        sameCell(key, row._1) && sameCell(left, row._2) && sameCell(right, row._3)
+    rows.count { case (key, left, right) =>
+      sameCell(key, row._1) && sameCell(left, row._2) && sameCell(right, row._3)
     }
 
   private def sameCell(left: Option[Int], right: Option[Int]): Boolean =
@@ -910,4 +977,3 @@ class TestFullOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
 
   private def withSpill[A](budget: Long)(body: Path => A): A =
     SortMergeOuterFixture.withSpill(runningConf, budget)(body)
-

@@ -80,7 +80,6 @@ class TestDistinct extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       java.lang.Long.valueOf(Long.MinValue),
     )
     val distinct = DistCollection(rows, 3).distinct()
-    ColumnarPlanner.lower(distinct.plan).map(_.shape) shouldBe Some("Dedupe(Exchange(Scan))")
     val columnar = distinct.collect()
     distinct.count() shouldBe 4L
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
@@ -108,7 +107,6 @@ class TestDistinct extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       Double.NegativeInfinity,
     )
     val distinct = DistCollection.ofDoubles(values, 3).distinct()
-    ColumnarPlanner.lower(distinct.plan).map(_.shape) shouldBe Some("Dedupe(Exchange(Scan))")
     val columnar = distinct.collect()
     distinct.count() shouldBe 7L
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))

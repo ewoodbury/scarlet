@@ -225,12 +225,6 @@ class TestSqlDerivedSet extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   // dups: 1,1,2,2,2,3,3   others: 1,2,2,4,1
   private def tables: Map[String, DistCollection[WideRow]] =
     Map(
-      "dups" -> DistCollection.ofColumns(
-        Vector(WideInput.ints("id", Array(1, 1, 2, 2, 2, 3, 3))),
-        1,
-      ),
-      "others" -> DistCollection.ofColumns(
-        Vector(WideInput.ints("id", Array(1, 2, 2, 4, 1))),
-        1,
-      ),
+      "dups" -> SqlTables.ints("id", Array(1, 1, 2, 2, 2, 3, 3)),
+      "others" -> SqlTables.ints("id", Array(1, 2, 2, 4, 1)),
     )

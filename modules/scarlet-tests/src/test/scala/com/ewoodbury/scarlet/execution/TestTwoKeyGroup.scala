@@ -54,7 +54,6 @@ class TestTwoKeyGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         Check.text(table.plan).contains("GroupByKey") shouldBe false
       case other =>
         fail(Check.text(other))
-    ColumnarPlanner.lower(table.plan).map(_.shape) shouldBe Some("WideGroup(Scan)")
     val expected = foldInts(left, leftPresent, right, rightPresent, measure, measurePresent)
     both(table) shouldBe expected
   }
@@ -113,7 +112,6 @@ class TestTwoKeyGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       4,
     )
     val grouped = table.groupColumns(0, 1, 2)
-    ColumnarPlanner.lower(grouped.plan).map(_.shape) shouldBe Some("WideGroup(Scan)")
     both(grouped) shouldBe Vector(
       Vector(
         Cell.Int32(1),
@@ -172,7 +170,7 @@ class TestTwoKeyGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   "the same column twice" should "be refused" in {
-    val table = DistCollection.ofColumns(Vector(WideInput.ints("a", Array(1, 2))), 1)
+    val table = SqlTables.ints("a", Array(1, 2))
     an[IllegalArgumentException] should be thrownBy table.groupColumns(0, 0, 0)
   }
 

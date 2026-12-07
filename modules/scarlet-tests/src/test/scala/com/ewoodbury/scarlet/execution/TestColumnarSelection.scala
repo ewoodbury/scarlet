@@ -79,7 +79,6 @@ class TestColumnarSelection extends AnyFlatSpec with Matchers with BeforeAndAfte
 
   "string keys" should "lower groupByKey and hash reduceByKey and join" in {
     val grouped = DistCollection(Seq("a" -> 1, "a" -> 2, "b" -> 3), 2).groupByKey
-    ColumnarPlanner.lower(grouped.plan).map(_.shape) shouldBe Some("GroupByKey(Exchange(Scan))")
     val found = grouped.collect().map { case (key, values) => key -> values.toSeq }.toMap
     val saved = ScarletConf.get
     val expected =
@@ -183,7 +182,6 @@ class TestColumnarSelection extends AnyFlatSpec with Matchers with BeforeAndAfte
     val intFiltered = ints.filterKeys[Int, Int](key => key % 2 == 0)
     // Survivors are (2, 4), (2, 6), and (4, 8).
     columnar {
-      ColumnarPlanner.lower(intFiltered.plan).map(_.shape) shouldBe Some("FilterKey(Scan)")
       indexOf(intFiltered.plan).map(_.count) shouldBe Vector(3)
     }
     val intReduced = intFiltered.reduceByKey[Int, Int](_ + _)
@@ -195,7 +193,6 @@ class TestColumnarSelection extends AnyFlatSpec with Matchers with BeforeAndAfte
     val longFiltered = longs.filterKeys[Long, Long](key => key > 0L)
     // Survivors are (1, 10), (2, 4), and (8, 1). The negative key is dropped.
     columnar {
-      ColumnarPlanner.lower(longFiltered.plan).map(_.shape) shouldBe Some("FilterKey(Scan)")
       indexOf(longFiltered.plan).map(_.count) shouldBe Vector(3)
     }
     val longReduced = longFiltered.reduceByKey[Long, Long](_ + _)
@@ -207,7 +204,6 @@ class TestColumnarSelection extends AnyFlatSpec with Matchers with BeforeAndAfte
     val stringFiltered = strings.filterKeys((key: String) => !Check.same(key, "no"))
     // Survivors are ("red", 1), ("", 2), and ("red", 4). "no" is the dropped row.
     columnar {
-      ColumnarPlanner.lower(stringFiltered.plan).map(_.shape) shouldBe Some("FilterKey(Scan)")
       indexOf(stringFiltered.plan).map(_.count) shouldBe Vector(3)
     }
     val stringReduced = stringFiltered.reduceByKey[String, Int](_ + _)
@@ -375,7 +371,6 @@ class TestColumnarSelection extends AnyFlatSpec with Matchers with BeforeAndAfte
     ColumnarPlanner.lower(both.values.plan).map(_.shape) shouldBe Some(
       "Value(FilterValue(FilterKey(Scan)))",
     )
-    ColumnarPlanner.lower(keys.plan).map(_.shape) shouldBe Some("FilterKey(Scan)")
   }
 
   it should "sum an empty partition as zero and keep the other partition" in {

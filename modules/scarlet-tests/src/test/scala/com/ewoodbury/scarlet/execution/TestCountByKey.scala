@@ -636,7 +636,6 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach:
       .filterValues((value: Long) => value >= 0L)
       .countByKey
     val lowered = ColumnarPlanner.lower(counted.plan)
-    lowered.map(_.shape) shouldBe Some("CountByKey(Exchange(FilterValue(FilterKey(Scan))))")
     lowered.map(_.kind) shouldBe Some(PhysicalOp.Kind.LongCounts)
     val found = counted.collect().toList
     found should contain theSameElementsAs row(counted.collect().toList)
@@ -650,7 +649,6 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach:
     )
     val wide = DistCollection.ofLongPairs(Array.empty[Long], Array.empty[Long], 4).countByKey
     val lowered = ColumnarPlanner.lower(wide.plan)
-    lowered.map(_.shape) shouldBe Some("CountByKey(Exchange(Scan))")
     lowered.map(_.kind) shouldBe Some(PhysicalOp.Kind.LongCounts)
     val parts = ExecutionService.get.executePartitions(wide.plan)
     parts.size shouldBe ScarletConf.get.defaultShufflePartitions

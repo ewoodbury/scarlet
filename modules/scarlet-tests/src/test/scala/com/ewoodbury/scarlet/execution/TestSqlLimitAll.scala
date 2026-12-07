@@ -45,8 +45,5 @@ class TestSqlLimitAll extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def tables: Map[String, DistCollection[WideRow]] =
     Map(
-      "t" -> DistCollection.ofColumns(
-        Vector(WideInput.ints("id", Array(1, 2, 3, 4))),
-        1,
-      ),
+      "t" -> SqlTables.ints("id", Array(1, 2, 3, 4)),
     )
