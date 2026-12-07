@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
+import scala.annotation.unused
+
 import com.typesafe.scalalogging.StrictLogging
 
 import com.ewoodbury.scarlet.core.*
@@ -43,7 +45,7 @@ final class StageExecutor(
         // Read the already computed output of the dependent stage
         stageResults.getOrElse(depStageId, Seq.empty[Partition[_]])
 
-      case StageBuilder.ShuffleInput(upstreamStageId, _side, numPartitions) =>
+      case StageBuilder.ShuffleInput(upstreamStageId, _, numPartitions) =>
         // Handle both single-input and multi-input shuffle operations uniformly
         val actualShuffleId = stageToShuffleId.getOrElse(
           upstreamStageId,
@@ -65,7 +67,7 @@ final class StageExecutor(
       stageInfo: StageBuilder.StageInfo,
       inputPartitions: Seq[Partition[_]],
       stageToShuffleId: Map[StageId, ShuffleId],
-      stageResults: Map[StageId, Seq[Partition[_]]] = Map.empty,
+      @unused stageResults: Map[StageId, Seq[Partition[_]]] = Map.empty,
   ): Seq[Partition[_]] = {
     stageInfo.wideOp match {
       case _ if inputPartitions.isEmpty =>

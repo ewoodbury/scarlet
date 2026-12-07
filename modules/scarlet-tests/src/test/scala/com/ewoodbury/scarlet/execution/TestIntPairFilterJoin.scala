@@ -56,7 +56,7 @@ class TestIntPairFilterJoin extends AnyFlatSpec with Matchers with BeforeAndAfte
     val indexedRows = triples(indexed)
 
     foldedRows shouldBe indexedRows
-    foldedRows.map(_._2) should contain allOf (5, 4)
+    foldedRows.map(_._2) should contain allElementsOf Seq(5, 4)
     foldedRows.exists { case (_, _, probe) => probe == 11 } shouldBe false
     foldedRows.count { case (key, _, _) => key == 1 } shouldBe 6
     foldedRows.count { case (key, _, _) => key == 4 } shouldBe 1

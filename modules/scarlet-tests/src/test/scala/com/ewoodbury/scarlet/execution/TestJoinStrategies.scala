@@ -42,7 +42,7 @@ class TestJoinStrategies extends AnyFlatSpec with Matchers with BeforeAndAfter w
   private val strategySelections = ListBuffer[Plan.JoinStrategy]()
   
   // Mock DAGScheduler for direct method testing
-  private var testDAGScheduler: DAGScheduler = _
+  @scala.annotation.unused private var testDAGScheduler: DAGScheduler = _
 
   before {
     originalConf = ScarletConf.get

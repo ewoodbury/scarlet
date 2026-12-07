@@ -400,7 +400,7 @@ object StageBuilder:
         )
         (resultId, Some(plan))
 
-      case Plan.MapValuesOp(sourcePlan, f) =>
+      case Plan.MapValuesOp(sourcePlan, _) =>
         val (sourceStageId, _) = buildStagesFromPlan(ctx, sourcePlan, builderMap, dependencies)
         val resultId = appendOperation(
           ctx,
@@ -422,7 +422,7 @@ object StageBuilder:
         )
         (resultId, Some(plan))
 
-      case Plan.FilterKeysOp(sourcePlan, p) =>
+      case Plan.FilterKeysOp(sourcePlan, _) =>
         val (sourceStageId, _) = buildStagesFromPlan(ctx, sourcePlan, builderMap, dependencies)
         val resultId = appendOperation(
           ctx,
@@ -433,7 +433,7 @@ object StageBuilder:
         )
         (resultId, Some(plan))
 
-      case Plan.FilterValuesOp(sourcePlan, p) =>
+      case Plan.FilterValuesOp(sourcePlan, _) =>
         val (sourceStageId, _) = buildStagesFromPlan(ctx, sourcePlan, builderMap, dependencies)
         val resultId = appendOperation(
           ctx,
@@ -444,7 +444,7 @@ object StageBuilder:
         )
         (resultId, Some(plan))
 
-      case Plan.FlatMapValuesOp(sourcePlan, f) =>
+      case Plan.FlatMapValuesOp(sourcePlan, _) =>
         val (sourceStageId, _) = buildStagesFromPlan(ctx, sourcePlan, builderMap, dependencies)
         val resultId = appendOperation(
           ctx,

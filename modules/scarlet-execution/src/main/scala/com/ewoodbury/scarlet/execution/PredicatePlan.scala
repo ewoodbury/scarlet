@@ -360,40 +360,40 @@ private[execution] object PredicatePlan:
           case _: IntJoinTriplePredicate[?] => throw new IllegalStateException(tripleMessage)
           case _ => throw new IllegalStateException("triple filter lost its slot predicate")
 
-  private def int32Atom(ordinal: Int, predicate: Any, strict: Boolean = true): Atom =
+  private def int32Atom(ordinal: Int, predicate: Any, strict: Boolean): Atom =
     if (strict) then requireSpecialized(predicate, "apply$mcZI$sp", classOf[Int], classOf[Boolean])
     val keep = predicate.asInstanceOf[Int => Boolean]
     val adapted: ColumnKernel.Int32Predicate = value => keep(value)
     Atom.Int32(ordinal, adapted)
 
-  private def int64Atom(ordinal: Int, predicate: Any, strict: Boolean = true): Atom =
+  private def int64Atom(ordinal: Int, predicate: Any, strict: Boolean): Atom =
     if (strict) then
       requireSpecialized(predicate, "apply$mcZJ$sp", classOf[Long], classOf[Boolean])
     val keep = predicate.asInstanceOf[Long => Boolean]
     val adapted: ColumnKernel.Int64Predicate = value => keep(value)
     Atom.Int64(ordinal, adapted)
 
-  private def float64Atom(ordinal: Int, predicate: Any, strict: Boolean = true): Atom =
+  private def float64Atom(ordinal: Int, predicate: Any, strict: Boolean): Atom =
     if (strict) then
       requireSpecialized(predicate, "apply$mcZD$sp", classOf[Double], classOf[Boolean])
     val keep = predicate.asInstanceOf[Double => Boolean]
     val adapted: ColumnKernel.Float64Predicate = value => keep(value)
     Atom.Float64(ordinal, adapted)
 
-  private def float32Atom(ordinal: Int, predicate: Any, strict: Boolean = true): Atom =
+  private def float32Atom(ordinal: Int, predicate: Any, strict: Boolean): Atom =
     if (strict) then
       requireSpecialized(predicate, "apply$mcZF$sp", classOf[Float], classOf[Boolean])
     val keep = predicate.asInstanceOf[Float => Boolean]
     val adapted: Float32Kernel.Float32Predicate = value => keep(value)
     Atom.Float32(ordinal, adapted)
 
-  private def boolAtom(ordinal: Int, predicate: Any, strict: Boolean = true): Atom =
+  private def boolAtom(ordinal: Int, predicate: Any, strict: Boolean): Atom =
     if (strict && !acceptsBoolean(predicate)) then rejectPredicate(predicate)
     val keep = predicate.asInstanceOf[Boolean => Boolean]
     val adapted: ColumnKernel.BoolPredicate = value => keep(value)
     Atom.Bool(ordinal, adapted)
 
-  private def stringAtom(ordinal: Int, predicate: Any, strict: Boolean = true): Atom =
+  private def stringAtom(ordinal: Int, predicate: Any, strict: Boolean): Atom =
     ColumnarPlanner.dictionaryStringLiterals(predicate) match
       case Some(literals) => Atom.Utf8Literals(ordinal, Vector(literals))
       case None =>
@@ -585,11 +585,18 @@ private[execution] object PredicatePlan:
       method.getName.startsWith("apply$mc") && !method.isBridge
     }
 
+  /**
+   * JDK 25 flags the extra `apply` overloads a LambdaMetafactory spin declares as bridges; JDK 21
+   * did not. A spin is a hidden class, so its bridge flag is ignored, as before. A named class
+   * keeps the no-bridge rule.
+   */
   private def acceptsBoolean(predicate: Any): Boolean =
-    !specializedApply(predicate) && predicate.getClass.getDeclaredMethods.exists(booleanApply)
+    val hidden = predicate.getClass.isHidden
+    !specializedApply(predicate) &&
+    predicate.getClass.getDeclaredMethods.exists(method => booleanApply(method, hidden))
 
-  private def booleanApply(method: java.lang.reflect.Method): Boolean =
-    !method.isBridge &&
+  private def booleanApply(method: java.lang.reflect.Method, hidden: Boolean): Boolean =
+    (hidden || !method.isBridge) &&
       method.getName == "apply" &&
       method.getParameterCount == 1 &&
       (primitiveBoolean(method) || erasedBoolean(method) || boxedBoolean(method))

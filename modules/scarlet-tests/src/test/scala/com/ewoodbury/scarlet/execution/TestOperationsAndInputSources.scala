@@ -634,7 +634,6 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
     stage.stage match {
       case Stage.ChainedStage(_, _) => // This is expected for multiple operations
       case Stage.SingleOpStage(_) => fail("Multiple operations should create ChainedStage")
-      case _ => fail("Unexpected stage type")
     }
   }
 

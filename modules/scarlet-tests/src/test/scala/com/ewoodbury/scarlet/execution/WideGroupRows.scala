@@ -263,7 +263,7 @@ private[execution] object WideGroupRows:
             case (Cell.Utf8(a), Cell.Utf8(b)) => TextRule.compare(a, b)
             case (Cell.Decimal(_, s1, a), Cell.Decimal(_, s2, b)) =>
               DecimalRules.compare(a, s1, b, s2)
-            case (a, b) => throw new IllegalArgumentException(s"measure $a does not aggregate")
+            case (a, _) => throw new IllegalArgumentException(s"measure $a does not aggregate")
           if least then if compared <= 0 then Some(left) else Some(right)
           else if compared >= 0 then Some(left)
           else Some(right)

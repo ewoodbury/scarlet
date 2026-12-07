@@ -38,8 +38,8 @@ excluded plan is asserted to have no layout. No `ignore` or `pending` suite was 
   no longer carry a local copy.
 - `AllocProbe` is one test-helper class. Query, join, sort, count-by-key, cross-engine, and
   join-build benches use it. Join-build keeps a 20 µs watch interval; the others use 50 µs.
-- `AGENTS.md` matches the machine: local and CI JDK 21, sbt launcher 1.10.11, JDK 17-safe
-  APIs. `.github/copilot-instructions.md` points at `AGENTS.md`.
+- `AGENTS.md` matches the toolchain: CI JDK 25 (Temurin, current LTS), Scala 3.10.1, sbt
+  launcher 1.10.11, JDK 17-safe APIs. `.github/copilot-instructions.md` points at `AGENTS.md`.
 - `docs/CROSS-ENGINE.md` lead table is the 2026-11-17 pinned run at `50591f6`. The 2026-11-16
   scoreboard at `b704c3c` is kept. Earlier #233 / warmup-5 / 11-14 / 11-13 tables are in git
   history at `733c7c29`. Reproduce uses warmup 80, rounds 30.

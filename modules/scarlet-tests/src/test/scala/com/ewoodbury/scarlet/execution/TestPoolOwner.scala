@@ -38,7 +38,7 @@ class TestPoolOwner extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val scheduler = new LocalTaskScheduler(2, daemon = false, namePrefix = taskPrefix)
     val morsels = new MorselScheduler(2, daemon = false, namePrefix = morselPrefix)
     val runtime = originalRuntime.copy(scheduler = scheduler, morsels = morsels)
-    val started = runtime.morsels.map(Vector(1, 2, 3, 4), 2) { (_, value) =>
+    val started = runtime.morsels.map(Vector(1, 2, 3, 4), 2) { (_, _) =>
       Thread.currentThread.getName
     }
     started.exists(_.startsWith(morselPrefix)) shouldBe true
@@ -85,7 +85,7 @@ class TestPoolOwner extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val runtime = originalRuntime.copy(scheduler = scheduler, morsels = morsels)
     val query = QueryContext.of(ScarletConf.get, runtime)
     try
-      val direct = query.mapMorsels(Vector.fill(16)(1), 4) { (_, value) =>
+      val direct = query.mapMorsels(Vector.fill(16)(1), 4) { (_, _) =>
         Thread.currentThread.getName
       }
       val directWorkers = direct.distinct.filter(_.startsWith(prefix))
@@ -141,7 +141,7 @@ class TestPoolOwner extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     try
       val observed = morsels.map(Vector(1, 2, 3, 4), 2) { (_, value) =>
         val before = MorselScheduler.submittedOnCaller
-        val names = MorselScheduler.map(Vector(value, value + 10), 2) { (_, inner) =>
+        val names = MorselScheduler.map(Vector(value, value + 10), 2) { (_, _) =>
           Thread.currentThread.getName
         }
         (MorselScheduler.submittedOnCaller - before, names, value)
