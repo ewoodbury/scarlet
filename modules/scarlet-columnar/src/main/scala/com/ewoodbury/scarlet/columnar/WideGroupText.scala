@@ -6,7 +6,7 @@ import com.ewoodbury.scarlet.columnar.WideGroup.columnAt
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 /**
- * Groups when one key is a string.
+ * Groups on a string key, or on three or more keys of any int, long, or string kind.
  *
  * The hash is of the string contents, so two batches group together even when their dictionary
  * codes differ. A null key is dropped. An empty string is a key. Measure nulls follow
@@ -15,20 +15,8 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 object WideGroupText:
 
-  /** One string key: the columns [[WideGroup.laid]] writes for `ordinals`, after the key. */
+  /** Keys of any int, long, or string kind: the columns [[WideGroup.laid]] writes. */
   private[columnar] def listed(
-      batches: Seq[ColumnBatch],
-      key: Int,
-      ordinals: Vector[Int],
-      sides: Vector[WideGroup.Measures],
-      picks: Vector[(Int, Int)],
-  ): ColumnBatch =
-    val table = new TextKeys(sides)
-    table.absorb(batches, key, ordinals)
-    table.emit(picks)
-
-  /** Two or more keys of any int, long, or string kind: the columns [[WideGroup.laid]] writes. */
-  private[columnar] def listedMany(
       batches: Seq[ColumnBatch],
       fields: Vector[ColumnField],
       keys: Vector[Int],
@@ -39,59 +27,6 @@ object WideGroupText:
     val table = new ManyKeys(sides, keys.map(fields(_).kind))
     table.absorb(batches, keys, ordinals)
     table.emit(picks)
-
-  private final class TextKeys(sides: Vector[WideGroup.Measures]):
-    private val rowSlots = new WideGroup.RowSlots(sides)
-    private var cap = 16
-    private var keys = new Array[String](cap)
-    private var used = new Array[Boolean](cap)
-    private var size = 0
-
-    def absorb(batches: Seq[ColumnBatch], key: Int, ordinals: Vector[Int]): Unit =
-      batches.foreach { batch =>
-        val texts = textColumn(batch, key)
-        rowSlots.feed(batch, ordinals) { row =>
-          if texts.isValid(row) then slotOf(texts.dictionary(texts.codes(row))) else -1
-        }
-      }
-
-    def emit(picks: Vector[(Int, Int)]): ColumnBatch =
-      val slots = WideGroup.liveSlots(used, size)
-      WideGroup.laid(
-        Vector(DictUtf8Column.allValid(WideGroup.picked(slots, keys))),
-        sides,
-        slots,
-        picks,
-      )
-
-    private def slotOf(key: String): Int =
-      if (size + 1) * 10 > cap * 7 then grow()
-      place(key)
-
-    private def place(key: String): Int =
-      var index = mix(key) & (cap - 1)
-      while used(index) && !keys(index).equals(key) do index = (index + 1) & (cap - 1)
-      if !used(index) then
-        used(index) = true
-        keys(index) = key
-        size += 1
-      index
-
-    private def grow(): Unit =
-      val oldCap = cap
-      val oldKeys = keys
-      val oldUsed = used
-      val mapping = new Array[Int](oldCap)
-      Arrays.fill(mapping, -1)
-      cap *= 2
-      keys = new Array[String](cap)
-      used = new Array[Boolean](cap)
-      size = 0
-      var row = 0
-      while row < oldCap do
-        if oldUsed(row) then mapping(row) = place(oldKeys(row))
-        row += 1
-      rowSlots.reindex(mapping, oldCap, cap)
 
   private final class ManyKeys(sides: Vector[WideGroup.Measures], kinds: Vector[ColumnKind]):
     private val rowSlots = new WideGroup.RowSlots(sides)
@@ -104,7 +39,7 @@ object WideGroupText:
     private var used = new Array[Boolean](cap)
     private var size = 0
 
-    /** Hashes a batch one key column at a time (a string hashes once per dictionary entry). */
+    /** Hashes a batch one key column at a time. */
     def absorb(batches: Seq[ColumnBatch], keys: Vector[Int], ordinals: Vector[Int]): Unit =
       batches.foreach { batch =>
         val rows = batch.length
@@ -113,19 +48,12 @@ object WideGroupText:
         var k = 0
         while k < width do
           val side = read(k)
-          val dict = if text(k) then Some(textColumn(batch, keys(k))) else None
-          val codes = dict.fold(Array.empty[Int])(_.codes)
-          val cached =
-            dict.filter(_.dictionary.length <= rows).fold(Array.empty[Int])(_.dictionary.map(mix))
           var row = 0
           while row < rows do
             if !side.present(row) then absent(row) = true
             else
-              val one =
-                if cached.nonEmpty then cached(codes(row))
-                else if text(k) then mix(side.texts(row))
-                else mixLong(side.values(row))
-              rowHash(row) = Integer.rotateLeft(rowHash(row), 13) ^ one
+              val one = if text(k) then mix(side.texts(row)) else mixLong(side.values(row))
+              rowHash(row) ^= Integer.rotateLeft(one, 13 * k)
             row += 1
           k += 1
         rowSlots.feed(batch, ordinals)(row =>

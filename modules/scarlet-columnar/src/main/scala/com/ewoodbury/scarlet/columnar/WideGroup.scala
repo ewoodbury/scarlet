@@ -80,14 +80,13 @@ object WideGroup:
     val sides = kinds.map(new Measures(_, present))
     val text = keys.exists(textKey(fields, _))
     keys match
-      case Vector(at) if text => WideGroupText.listed(batches, at, columns, sides, picks)
-      case Vector(at) =>
+      case Vector(at) if !text =>
         val table = new Keys(fields(at).kind == ColumnKind.Int32, kinds, present)
         table.absorb(batches, at, columns)
         table.emit(picks)
       case Vector(at, other) if !text =>
         WideGroupPair.listed(batches, fields, at, other, columns, sides, picks)
-      case _ => WideGroupText.listedMany(batches, fields, keys, columns, sides, picks)
+      case _ => WideGroupText.listed(batches, fields, keys, columns, sides, picks)
 
   /**
    * A list of sums, mins, maxes, and present counts of int or long columns on one int or long key,
