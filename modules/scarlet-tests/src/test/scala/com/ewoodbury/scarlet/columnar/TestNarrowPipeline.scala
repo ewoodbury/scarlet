@@ -219,6 +219,43 @@ class TestNarrowPipeline extends AnyFlatSpec with Matchers:
     }
   }
 
+  it should "divide a long by a literal exactly like Java division, and filter on its remainder" in {
+    val random = new scala.util.Random(13)
+    val edges = Array(Long.MinValue, Long.MinValue + 1, -1L, 0L, 1L, Long.MaxValue, Int.MinValue)
+    val values =
+      edges ++ Array.fill(5000)(random.nextLong()) ++ Array.fill(5000)(random.nextInt(200) - 100L)
+    val present = Array.tabulate(values.length)(row => row % 17 != 5)
+    val source = WideColumns(Vector(WideInput.nullableLongs("x", values, present)))
+    val divisors = Vector(2L, -2L, 3L, -7L, 1000L, 1L << 40, Long.MinValue, Long.MaxValue)
+    divisors.foreach { divisor =>
+      val steps = Vector(
+        Step.Compute(ColumnExpr.Lit(ColumnLiteral.Int64(divisor)), "d"), // 1
+        Step.Compute(ColumnExpr.Div(0, 1), "q"), // 2
+        Step.Compute(ColumnExpr.Mul(2, 1), "m"), // 3
+        Step.Compute(ColumnExpr.Sub(0, 3), "rem"), // 4
+        Step.Compute(ColumnExpr.Lit(ColumnLiteral.Int64(0L)), "z"), // 5
+        Step.Compute(ColumnExpr.Compare(CompareOp.Ne, 4, 5), "odd"), // 6
+      )
+      val (fields, batch) = NarrowPipeline.run(source.fields, WideBatch.encode(source), steps)
+      val got = WideBatch.decode(batch, fields).map(row => (row.cells(2), row.cells(4)))
+      got shouldBe values.indices.toVector.map { r =>
+        if present(r) then (Cell.Int64(values(r) / divisor), Cell.Int64(values(r) % divisor))
+        else (Cell.Null, Cell.Null)
+      }
+      val where = steps :+ Step.Filter(6, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
+      val kept = NarrowPipeline.run(source.fields, WideBatch.encode(source), where)._2.length
+      kept shouldBe values.indices.count(r => present(r) && values(r) % divisor != 0)
+      NarrowPipeline.count(
+        source.fields,
+        WideBatch.encode(source),
+        where,
+        0,
+        values.length,
+      ) shouldBe
+        Some(kept.toLong)
+    }
+  }
+
   it should "wrap on overflow and cast with Java's conversions" in {
     val ints = Array(Int.MaxValue, Int.MinValue, -1, 0, 46341)
     val longs = Array(Long.MaxValue, Long.MinValue, -1L, 1L << 40, 3_000_000_000L)
