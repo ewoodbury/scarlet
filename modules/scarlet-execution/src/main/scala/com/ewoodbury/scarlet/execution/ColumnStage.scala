@@ -623,15 +623,31 @@ private[execution] object ColumnStage:
     case Tree.Chain(input, pieces) => Tree.Chain(input, fuse(pieces, step))
     case other => Tree.Chain(other, Vector(Piece.Narrow(Vector(step))))
 
-  /** A sort right under a limit only needs the first `skip + count` rows. */
+  /**
+   * A sort right under a limit only needs the first `skip + count` rows. A project right above the
+   * limit that keeps every sort key moves below the sort, into the narrow run before it, so the
+   * cut rows carry only the projected columns.
+   */
   private def topped(pieces: Vector[Piece]): Vector[Piece] =
-    pieces.foldLeft(Vector.empty[Piece]) { (done, piece) =>
-      (done.lastOption, piece) match
-        case (Some(Piece.Sort(keys)), Piece.Limit(count, skip))
-            if count.toLong + skip < Int.MaxValue =>
-          done.dropRight(1) :+ Piece.Top(keys, count + skip) :+ piece
-        case _ => done :+ piece
-    }
+    def narrowed(done: Vector[Piece], spec: Vector[(Int, String)]): Vector[Piece] =
+      done.lastOption match
+        case Some(Piece.Narrow(steps)) =>
+          done.dropRight(1) :+ Piece.Narrow(steps :+ Step.Project(spec))
+        case _ => done :+ Piece.Narrow(Vector(Step.Project(spec)))
+    @scala.annotation.tailrec
+    def go(done: Vector[Piece], rest: List[Piece]): Vector[Piece] = rest match
+      case Piece.Sort(keys) :: (limit @ Piece.Limit(count, skip)) :: tail
+          if count.toLong + skip < Int.MaxValue =>
+        val top = Piece.Top(keys, count + skip)
+        tail match
+          case Piece.Narrow(Vector(Step.Project(spec))) :: after =>
+            val moved = keys.map(key => key.copy(ordinal = spec.indexWhere(_._1 == key.ordinal)))
+            if moved.exists(_.ordinal < 0) then go(done :+ top :+ limit, tail)
+            else go(narrowed(done, spec) :+ Piece.Top(moved, count + skip) :+ limit, after)
+          case _ => go(done :+ top :+ limit, tail)
+      case piece :: tail => go(done :+ piece, tail)
+      case Nil => done
+    go(Vector.empty, pieces.toList)
 
   private def fuse(pieces: Vector[Piece], step: Step): Vector[Piece] = pieces.lastOption match
     case Some(Piece.Narrow(steps)) => pieces.dropRight(1) :+ Piece.Narrow(steps :+ step)
@@ -651,8 +667,14 @@ private[execution] object ColumnStage:
               ) =>
             foldGroup(scan, steps, k, m, query)
           case _ => None
+        val fusedTop = (input, topped(pieces).take(2)) match
+          case (Tree.Scan(scan), Vector(Piece.Narrow(steps), Piece.Top(keys, count)))
+              if count <= FusedTopRows =>
+            topSlices(scan.partitions, steps, keys, count, query)
+          case _ => None
         val (rest, started) = (input, pieces.headOption) match
           case _ if folded.isDefined => (pieces.drop(2), folded.getOrElse(Seq.empty))
+          case _ if fusedTop.isDefined => (pieces.drop(2), fusedTop.getOrElse(Seq.empty))
           case (Tree.Scan(scan), Some(Piece.Narrow(steps))) =>
             (pieces.drop(1), narrowSlices(scan.partitions, steps, query))
           case (Tree.Scan(scan), _) =>
@@ -741,6 +763,35 @@ private[execution] object ColumnStage:
    * Runs `steps` as row-range tasks on the one scheduler. Each input partition's pieces come back
    * as that partition's slices, in row order, so the partition count does not change.
    */
+  /**
+   * A filter and project on a scan under a top: each piece offers its survivors' row ids to a
+   * bounded heap and copies out only its winners, which are then cut once. `None` when a piece's
+   * steps do not run as one pass over batch columns, and the slices run as usual.
+   */
+  /**
+   * Largest top kept per piece by [[topSlices]]; a larger one sorts through [[ColumnSort.top]].
+   */
+  private val FusedTopRows = 1 << 16
+
+  private def topSlices(
+      inputs: Seq[Partition[_]],
+      steps: Vector[Step],
+      keys: Vector[SortKey],
+      count: Int,
+      query: QueryContext,
+  ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
+    val pieces = inPieces(inputs, query) { (slice, from, until) =>
+      NarrowPipeline.select(slice.fields, slice.batch, steps, from, until).map {
+        (fields, batch, rows, n) => (fields, WideOrder.topRows(batch, rows, n, keys, count))
+      }
+    }.flatten
+    Option.when(pieces.nonEmpty && pieces.forall(_.isDefined)) {
+      val kept = pieces.flatten
+      val fields = kept.headOption.map(_._1).getOrElse(Vector.empty)
+      val workers = math.max(query.conf.threadPoolSize, 1)
+      ColumnSlices.one(fields, WideOrder.top(kept.map(_._2), keys, count, workers))
+    }
+
   private def narrowSlices(
       inputs: Seq[Partition[_]],
       steps: Vector[Step],

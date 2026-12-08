@@ -61,30 +61,56 @@ object WideOrder:
       val starts = indexed.scanLeft(0)(_ + _.length)
       val kept = MorselScheduler
         .map(indexed.indices.toVector, parallelism) { (_, at) =>
-          val batch = indexed(at)
-          val local = IndexedSeq(batch)
-          def keyOf(key: OrderBy) = sortKey(local, key.ordinal, key.descending, batch.length)
-          // Int and long keys compare off the columns. Other keys are copied out on first use.
-          lazy val extracted = keys.map(keyOf).toArray
-          val direct = keys.zipWithIndex.map { (key, at) =>
-            onColumn(columnAt(batch, key.ordinal), key.descending).getOrElse {
-              (left: Int, right: Int) => keyCompare(extracted(at), left, right)
-            }
-          }.toArray
-          def tied(left: Int, right: Int): Boolean =
-            var i = 0
-            var cmp = 0
-            while i < direct.length && cmp == 0 do
-              cmp = direct(i)(left, right)
-              i += 1
-            if cmp != 0 then cmp < 0 else left < right
-          val first = columnAt(batch, keys(0).ordinal)
-          val rows = heapTop(batch.length, count, lead(first, keys(0).descending, tied))
-          rows.map(_ + starts(at))
+          best(indexed(at), null, indexed(at).length, keys, count).map(_ + starts(at))
         }
         .flatten
         .toArray
       limit(Seq(sort(Seq(picked(indexed, kept.sorted)), keys)), count)
+
+  /**
+   * The best `count` of rows `rows(0 until n)` of one batch, in input order. `rows` must ascend;
+   * `null` is every row. The batch is not sorted and only the winners are copied.
+   */
+  def topRows(
+      batch: ColumnBatch,
+      rows: Array[Int],
+      n: Int,
+      keys: Vector[OrderBy],
+      count: Int,
+  ): ColumnBatch =
+    require(keys.nonEmpty, "sort needs a key")
+    keys.foreach(key => requireSortable(IndexedSeq(batch), key.ordinal))
+    picked(IndexedSeq(batch), best(batch, rows, n, keys, count).sorted)
+
+  /** Batch rows of the best `count` of `rows(0 until n)` (`null`: every row), in no order. */
+  private def best(
+      batch: ColumnBatch,
+      rows: Array[Int],
+      n: Int,
+      keys: Vector[OrderBy],
+      count: Int,
+  ): Array[Int] =
+    val local = IndexedSeq(batch)
+    def keyOf(key: OrderBy) = sortKey(local, key.ordinal, key.descending, batch.length)
+    // Int and long keys compare off the columns. Other keys are copied out on first use.
+    lazy val extracted = keys.map(keyOf).toArray
+    val direct = keys.zipWithIndex.map { (key, at) =>
+      onColumn(columnAt(batch, key.ordinal), key.descending).getOrElse { (left: Int, right: Int) =>
+        keyCompare(extracted(at), left, right)
+      }
+    }.toArray
+    def tied(left: Int, right: Int): Boolean =
+      var i = 0
+      var cmp = 0
+      while i < direct.length && cmp == 0 do
+        cmp = direct(i)(left, right)
+        i += 1
+      if cmp != 0 then cmp < 0 else left < right
+    val first = lead(columnAt(batch, keys(0).ordinal), keys(0).descending, tied)
+    if rows == null then heapTop(n, count, first)
+    else
+      // Positions ascend with rows, so a position tie-break is the row tie-break.
+      heapTop(n, count, (left, right) => first(rows(left), rows(right))).map(rows(_))
 
   /** [[keyCompare]] read straight off an int or long column. `None` for other columns. */
   private def onColumn(column: Column, descending: Boolean): Option[(Int, Int) => Int] =
@@ -143,7 +169,7 @@ object WideOrder:
       before: (Int, Int) => Boolean,
   ): Array[Int] =
     // A max-heap on `before`: the root is the worst row kept.
-    val heap = new Array[Int](count)
+    val heap = new Array[Int](math.min(count, until))
     var size = 0
     def down(start: Int): Unit =
       var at = start
@@ -162,7 +188,7 @@ object WideOrder:
           at = worst
     var row = 0
     while row < until do
-      if size < count then
+      if size < heap.length then
         heap(size) = row
         size += 1
         var at = size - 1
@@ -172,7 +198,7 @@ object WideOrder:
           heap(at) = heap(parent)
           heap(parent) = swap
           at = parent
-      else if count > 0 && before(row, heap(0)) then
+      else if heap.length > 0 && before(row, heap(0)) then
         heap(0) = row
         down(0)
       row += 1

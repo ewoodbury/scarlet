@@ -90,6 +90,22 @@ object NarrowPipeline:
     val plan = Plan(fields, batch, from, until)
     Option.when(steps.nonEmpty && plan.take(steps, 0) == steps.length)(plan.count())
 
+  /**
+   * Survivors of `steps` on rows `[from, until)`, as ascending row ids into `batch`, with the
+   * output fields and columns, when one chunked pass runs every step and every output is a batch
+   * column with no outer-join marks. Nothing is copied out. Every step is still evaluated, so
+   * errors match [[run]]. `None` otherwise.
+   */
+  def select(
+      fields: Vector[ColumnField],
+      batch: ColumnBatch,
+      steps: Vector[Step],
+      from: Int,
+      until: Int,
+  ): Option[(Vector[ColumnField], ColumnBatch, Array[Int], Int)] =
+    val plan = Plan(fields, batch, from, until)
+    if steps.nonEmpty && plan.take(steps, 0) == steps.length then plan.selected() else None
+
   /** True when one chunked pass runs every one of `steps`, so [[count]] and [[sum]] apply. */
   def fusesAll(fields: Vector[ColumnField], batch: ColumnBatch, steps: Vector[Step]): Boolean =
     steps.nonEmpty && Plan(fields, batch, 0, batch.length).take(steps, 0) == steps.length
@@ -464,6 +480,27 @@ object NarrowPipeline:
           }
           true
         case _ => false
+
+    def selected(): Option[(Vector[ColumnField], ColumnBatch, Array[Int], Int)] =
+      val columns = slots.map(regs(_)).collect {
+        case Reg.Src(column: Int32Column, _, _) if column.absence.isEmpty => column
+        case Reg.Src(column: Int64Column, _, _) if column.absence.isEmpty => column
+        case Reg.Src(column, _, _)
+            if !column.isInstanceOf[Int32Column] &&
+              !column.isInstanceOf[Int64Column] =>
+          column
+      }
+      Option.when(columns.length == slots.length) {
+        val rows = new Array[Int](until - from)
+        val s = state()
+        val total = sweep(s) { (base, total) =>
+          var i = 0
+          while i < s.n do
+            rows(total + i) = base + (if s.dense then i else s.sel(i))
+            i += 1
+        }
+        (fields, new ColumnBatch(columns.map(_.logicalType), columns, batch.length), rows, total)
+      }
 
     private def state(): State =
       val s = new State(regs.length, math.max(1, math.min(ChunkRows, until - from)))

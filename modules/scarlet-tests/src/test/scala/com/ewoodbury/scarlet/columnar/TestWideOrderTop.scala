@@ -28,7 +28,8 @@ final class TestWideOrderTop extends AnyFlatSpec with Matchers:
     (0 until batch.length).toVector.map(row => batch.columns.toVector.map(cell(_, row)))
 
   private val batches: Seq[ColumnBatch] =
-    def opt[A](i: Int, every: Int, value: A): Option[A] = if i % every == 0 then None else Some(value)
+    def opt[A](i: Int, every: Int, value: A): Option[A] =
+      if i % every == 0 then None else Some(value)
     val columns = Vector[Column](
       Int32Column.fromNullable((0 until n).map(i => opt(i, 13, (i * 7919) % 301 - 150))),
       Int64Column.fromNullable((0 until n).map(i => opt(i, 17, (i % 89).toLong << 33))),
@@ -60,4 +61,21 @@ final class TestWideOrderTop extends AnyFlatSpec with Matchers:
     rows(WideOrder.top(batches, keys, n, 4)) shouldBe expected(keys, n)
     rows(WideOrder.top(batches.take(1), keys, Int.MaxValue, 4)) shouldBe
       rows(WideOrder.sort(batches.take(1), keys))
+  }
+
+  it should "keep the best of a selection, in row order" in {
+    val keys = Vector(SortKey(0, true), SortKey(3, false))
+    val batch = batches.headOption.getOrElse(fail("no batch"))
+    val kept = (0 until batch.length).filter(_ % 3 != 0).toArray
+    val selected = new ColumnBatch(
+      batch.schema,
+      batch.columns.map(ColumnBatches.gather(_, kept, kept.length, kept.length)),
+      kept.length,
+    )
+    for count <- Vector(0, 5, 100, kept.length + 3) do
+      withClue(s"$count") {
+        val top = WideOrder.topRows(batch, kept, kept.length, keys, count)
+        rows(WideOrder.sort(Seq(top), keys)) shouldBe
+          rows(WideOrder.limit(Seq(WideOrder.sort(Seq(selected), keys)), count))
+      }
   }
