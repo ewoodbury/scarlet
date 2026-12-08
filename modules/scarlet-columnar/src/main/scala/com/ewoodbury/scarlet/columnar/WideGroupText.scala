@@ -57,18 +57,13 @@ object WideGroupText:
       }
 
     def emit(picks: Vector[(Int, Int)]): ColumnBatch =
-      val rows = size
-      val out = new Array[String](rows)
-      val slots = new Array[Int](rows)
-      var cursor = 0
-      var index = 0
-      while index < cap do
-        if used(index) then
-          out(cursor) = keys(index)
-          slots(cursor) = index
-          cursor += 1
-        index += 1
-      WideGroup.laid(Vector(DictUtf8Column.allValid(out)), sides, slots, picks)
+      val slots = WideGroup.liveSlots(used, size)
+      WideGroup.laid(
+        Vector(DictUtf8Column.allValid(WideGroup.picked(slots, keys))),
+        sides,
+        slots,
+        picks,
+      )
 
     private def slotOf(key: String): Int =
       if (size + 1) * 10 > cap * 7 then grow()
@@ -133,24 +128,20 @@ object WideGroupText:
       }
 
     def emit(picks: Vector[(Int, Int)]): ColumnBatch =
-      val rows = size
-      val slots = new Array[Int](rows)
-      val (nums0, nums1) = (new Array[Long](rows), new Array[Long](rows))
-      val (texts0, texts1) = (new Array[String](rows), new Array[String](rows))
-      var cursor = 0
-      var index = 0
-      while index < cap do
-        if used(index) then
-          nums0(cursor) = num0(index)
-          nums1(cursor) = num1(index)
-          texts0(cursor) = text0(index)
-          texts1(cursor) = text1(index)
-          slots(cursor) = index
-          cursor += 1
-        index += 1
+      val slots = WideGroup.liveSlots(used, size)
       val keys = Vector(
-        WideGroupPair.keyColumn(leftKind, nums0, texts0, rows),
-        WideGroupPair.keyColumn(rightKind, nums1, texts1, rows),
+        WideGroupPair.keyColumn(
+          leftKind,
+          WideGroup.picked(slots, num0),
+          WideGroup.picked(slots, text0),
+          size,
+        ),
+        WideGroupPair.keyColumn(
+          rightKind,
+          WideGroup.picked(slots, num1),
+          WideGroup.picked(slots, text1),
+          size,
+        ),
       )
       WideGroup.laid(keys, sides, slots, picks)
 

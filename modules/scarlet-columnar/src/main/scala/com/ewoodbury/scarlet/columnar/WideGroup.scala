@@ -2,6 +2,8 @@ package com.ewoodbury.scarlet.columnar
 
 import java.util.Arrays
 
+import scala.reflect.ClassTag
+
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -454,20 +456,17 @@ object WideGroup:
       ) ++ (if (keepPresent) then Vector(presentColumn(slots)) else Vector.empty)
 
     private def presentColumn(slots: Array[Int]): Column =
-      val values = new Array[Long](slots.length)
-      copyLong(slots, presents, values)
+      val values = picked(slots, presents)
       Int64Column.of(values, Validity.allValid(slots.length), slots.length)
 
     private def sumColumn(slots: Array[Int], validity: Validity): Column =
       val rows = slots.length
       familyKind match
         case Family.Ints | Family.Longs =>
-          val values = new Array[Long](rows)
-          copyLong(slots, longSums, values)
+          val values = picked(slots, longSums)
           Int64Column.of(values, validity, rows)
         case Family.Doubles | Family.Floats =>
-          val values = new Array[Double](rows)
-          copyDouble(slots, doubleSums, values)
+          val values = picked(slots, doubleSums)
           Float64Column.of(values, validity, rows)
         case Family.Strings => dense(slots, validity, minimum = true)
 
@@ -481,20 +480,16 @@ object WideGroup:
       val rows = slots.length
       familyKind match
         case Family.Ints =>
-          val values = new Array[Int](rows)
-          copyInt(slots, if (minimum) then intMin else intMax, values)
+          val values = picked(slots, if (minimum) then intMin else intMax)
           Int32Column.of(values, validity, rows)
         case Family.Longs =>
-          val values = new Array[Long](rows)
-          copyLong(slots, if (minimum) then longMin else longMax, values)
+          val values = picked(slots, if (minimum) then longMin else longMax)
           Int64Column.of(values, validity, rows)
         case Family.Doubles =>
-          val values = new Array[Double](rows)
-          copyDouble(slots, if (minimum) then doubleMin else doubleMax, values)
+          val values = picked(slots, if (minimum) then doubleMin else doubleMax)
           Float64Column.of(values, validity, rows)
         case Family.Floats =>
-          val values = new Array[Float](rows)
-          copyFloat(slots, if (minimum) then floatMin else floatMax, values)
+          val values = picked(slots, if (minimum) then floatMin else floatMax)
           Float32Column.of(values, validity, rows)
         case Family.Strings =>
           val source = if (minimum) then textMin else textMax
@@ -502,33 +497,28 @@ object WideGroup:
             Vector.tabulate(rows)(row => Option.when(validity.isValid(row))(source(slots(row)))),
           )
 
-    private def copyInt(slots: Array[Int], source: Array[Int], into: Array[Int]): Unit =
-      var row = 0
-      while (row < slots.length) {
-        into(row) = source(slots(row))
-        row += 1
-      }
+  /** The live slots of a key table whose `used` flags cover its capacity, in slot order. */
+  private[columnar] def liveSlots(used: Array[Boolean], live: Int): Array[Int] =
+    val slots = new Array[Int](live)
+    var cursor = 0
+    var index = 0
+    while (index < used.length) {
+      if (used(index)) then
+        slots(cursor) = index
+        cursor += 1
+      index += 1
+    }
+    slots
 
-    private def copyLong(slots: Array[Int], source: Array[Long], into: Array[Long]): Unit =
-      var row = 0
-      while (row < slots.length) {
-        into(row) = source(slots(row))
-        row += 1
-      }
-
-    private def copyDouble(slots: Array[Int], source: Array[Double], into: Array[Double]): Unit =
-      var row = 0
-      while (row < slots.length) {
-        into(row) = source(slots(row))
-        row += 1
-      }
-
-    private def copyFloat(slots: Array[Int], source: Array[Float], into: Array[Float]): Unit =
-      var row = 0
-      while (row < slots.length) {
-        into(row) = source(slots(row))
-        row += 1
-      }
+  /** `source` at each of `slots`, in order. */
+  private[columnar] inline def picked[T: ClassTag](slots: Array[Int], source: Array[T]): Array[T] =
+    val out = new Array[T](slots.length)
+    var row = 0
+    while (row < slots.length) {
+      out(row) = source(slots(row))
+      row += 1
+    }
+    out
 
   /**
    * One key lookup per row for every measure side. With more than one side, the slots of a batch
@@ -606,21 +596,12 @@ object WideGroup:
     /** Key, then the columns [[laid]] writes. */
     def emit(picks: Vector[(Int, Int)] = Vector.empty): ColumnBatch =
       val rows = size
-      val slots = new Array[Int](rows)
-      var cursor = 0
-      var index = 0
-      while (index < cap) {
-        if (used(index)) then
-          slots(cursor) = index
-          cursor += 1
-        index += 1
-      }
-      val wide = new Array[Long](rows)
+      val slots = liveSlots(used, rows)
+      val wide = picked(slots, keys)
       val narrow = if (intKey) then new Array[Int](rows) else Array.emptyIntArray
       var at = 0
-      while (at < rows) {
-        wide(at) = keys(slots(at))
-        if (intKey) then narrow(at) = wide(at).toInt
+      while (intKey && at < rows) {
+        narrow(at) = wide(at).toInt
         at += 1
       }
       val keyColumn: Column =

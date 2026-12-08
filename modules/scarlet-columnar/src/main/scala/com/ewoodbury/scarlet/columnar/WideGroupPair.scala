@@ -53,23 +53,12 @@ object WideGroupPair:
       }
 
     def emit(picks: Vector[(Int, Int)]): ColumnBatch =
-      val rows = size
-      val out0 = new Array[Long](rows)
-      val out1 = new Array[Long](rows)
-      val slots = new Array[Int](rows)
-      var cursor = 0
-      var index = 0
-      while (index < cap) {
-        if (used(index)) then
-          out0(cursor) = keys0(index)
-          out1(cursor) = keys1(index)
-          slots(cursor) = index
-          cursor += 1
-        index += 1
-      }
-      val none = Array.empty[String]
-      val keys =
-        Vector(keyColumn(leftKind, out0, none, rows), keyColumn(rightKind, out1, none, rows))
+      val slots = WideGroup.liveSlots(used, size)
+      val (none, rows) = (Array.empty[String], size)
+      val keys = Vector(
+        keyColumn(leftKind, WideGroup.picked(slots, keys0), none, rows),
+        keyColumn(rightKind, WideGroup.picked(slots, keys1), none, rows),
+      )
       WideGroup.laid(keys, sides, slots, picks)
 
     private def slotOf(left: Long, right: Long): Int =
