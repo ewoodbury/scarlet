@@ -35,21 +35,9 @@ object DistinctKernel:
   /** Scatter `batches` by value and dedupe each output partition. */
   def ints(batches: Vector[ColumnBatch], partitions: Int): Vector[ColumnBatch] =
     val _ = intsCalls.incrementAndGet()
-    require(partitions > 0, s"partitions must be positive, got $partitions")
-    val buckets = Array.fill(partitions)(Vector.empty[ColumnBatch])
-    batches.foreach { batch =>
-      val scattered = HashExchange.partitionInt32(batch, 0, partitions, carryNullKeys = true)
-      var part = 0
-      while (part < partitions) {
-        buckets(part) = buckets(part) :+ scattered(part)
-        part += 1
-      }
-    }
-    Vector.tabulate(partitions) { part =>
-      val parts = buckets(part).filter(_.length > 0)
-      if (parts.isEmpty) then BatchCodec.ints(Seq.empty)
-      else dedupe(ColumnBatches.concat(parts))
-    }
+    bucketed(batches, partitions, BatchCodec.ints(Seq.empty), dedupe)(
+      HashExchange.partitionInt32(_, 0, partitions, carryNullKeys = true),
+    )
 
   /**
    * Scatter `batches` by string hash, keeping nulls, and dedupe each output partition. An empty
@@ -73,39 +61,35 @@ object DistinctKernel:
    * Scatter `batches` by `Long.hashCode` and dedupe each output partition. A null is one value.
    */
   def longs(batches: Vector[ColumnBatch], partitions: Int): Vector[ColumnBatch] =
-    require(partitions > 0, s"partitions must be positive, got $partitions")
-    val buckets = Array.fill(partitions)(Vector.empty[ColumnBatch])
-    batches.foreach { batch =>
-      val scattered = HashExchange.partitionInt64(batch, 0, partitions, carryNullKeys = true)
-      var part = 0
-      while (part < partitions) do
-        buckets(part) = buckets(part) :+ scattered(part)
-        part += 1
-    }
-    Vector.tabulate(partitions) { part =>
-      val parts = buckets(part).filter(_.length > 0)
-      if (parts.isEmpty) then BatchCodec.longs(Seq.empty)
-      else dedupeLongs(ColumnBatches.concat(parts))
-    }
+    bucketed(batches, partitions, BatchCodec.longs(Seq.empty), dedupeLongs)(
+      HashExchange.partitionInt64(_, 0, partitions, carryNullKeys = true),
+    )
 
   /**
    * Scatter `batches` by the canonical bits of each double and dedupe each output partition.
    * `-0.0` shares `0.0`'s bucket and set slot. Every `NaN` is kept.
    */
   def doubles(batches: Vector[ColumnBatch], partitions: Int): Vector[ColumnBatch] =
+    bucketed(batches, partitions, BatchCodec.float64s(Seq.empty), dedupeDoubles)(
+      scatterDoubles(_, partitions),
+    )
+
+  /** Scatters each batch, then dedupes each bucket's batches as one, or `empty` for none. */
+  private def bucketed(
+      batches: Vector[ColumnBatch],
+      partitions: Int,
+      empty: => ColumnBatch,
+      dedupeOne: ColumnBatch => ColumnBatch,
+  )(scatter: ColumnBatch => Seq[ColumnBatch]): Vector[ColumnBatch] =
     require(partitions > 0, s"partitions must be positive, got $partitions")
     val buckets = Array.fill(partitions)(Vector.empty[ColumnBatch])
     batches.foreach { batch =>
-      val scattered = scatterDoubles(batch, partitions)
-      var part = 0
-      while (part < partitions) do
-        buckets(part) = buckets(part) :+ scattered(part)
-        part += 1
+      val scattered = scatter(batch)
+      buckets.indices.foreach(part => buckets(part) = buckets(part) :+ scattered(part))
     }
-    Vector.tabulate(partitions) { part =>
-      val parts = buckets(part).filter(_.length > 0)
-      if (parts.isEmpty) then BatchCodec.float64s(Seq.empty)
-      else dedupeDoubles(ColumnBatches.concat(parts))
+    buckets.toVector.map { bucket =>
+      val parts = bucket.filter(_.length > 0)
+      if (parts.isEmpty) then empty else dedupeOne(ColumnBatches.concat(parts))
     }
 
   private def dedupe(batch: ColumnBatch): ColumnBatch =
