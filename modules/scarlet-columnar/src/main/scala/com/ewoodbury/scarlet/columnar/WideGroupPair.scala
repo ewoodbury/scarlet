@@ -34,6 +34,7 @@ object WideGroupPair:
       leftKind: ColumnKind,
       rightKind: ColumnKind,
   ):
+    private val rowSlots = new WideGroup.RowSlots(sides)
     private var cap = 16
     private var keys0 = new Array[Long](cap)
     private var keys1 = new Array[Long](cap)
@@ -44,12 +45,10 @@ object WideGroupPair:
       batches.foreach { batch =>
         val left = readKeys(batch, key, leftKind)
         val right = readKeys(batch, key2, rightKind)
-        sides.indices.foreach { index =>
-          sides(index).rows(batch, ordinals(index)) { row =>
-            if (left.present(row) && right.present(row)) then
-              slotOf(left.values(row), right.values(row))
-            else -1
-          }
+        rowSlots.feed(batch, ordinals) { row =>
+          if (left.present(row) && right.present(row)) then
+            slotOf(left.values(row), right.values(row))
+          else -1
         }
       }
 
@@ -106,7 +105,7 @@ object WideGroupPair:
         if (oldUsed(row)) then mapping(row) = place(old0(row), old1(row))
         row += 1
       }
-      sides.foreach(_.reindex(mapping, oldCap, cap))
+      rowSlots.reindex(mapping, oldCap, cap)
 
     private def mix(left: Long, right: Long): Int =
       val mixed = (left * 0x9e3779b97f4a7c15L) ^ (right * 0xbf58476d1ce4e5b9L)

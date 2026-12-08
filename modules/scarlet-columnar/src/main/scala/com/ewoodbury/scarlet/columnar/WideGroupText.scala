@@ -42,6 +42,7 @@ object WideGroupText:
     table.emit(picks)
 
   private final class TextKeys(sides: Vector[WideGroup.Measures]):
+    private val rowSlots = new WideGroup.RowSlots(sides)
     private var cap = 16
     private var keys = new Array[String](cap)
     private var used = new Array[Boolean](cap)
@@ -50,10 +51,8 @@ object WideGroupText:
     def absorb(batches: Seq[ColumnBatch], key: Int, ordinals: Vector[Int]): Unit =
       batches.foreach { batch =>
         val texts = textColumn(batch, key)
-        sides.indices.foreach { index =>
-          sides(index).rows(batch, ordinals(index)) { row =>
-            if texts.isValid(row) then slotOf(texts.dictionary(texts.codes(row))) else -1
-          }
+        rowSlots.feed(batch, ordinals) { row =>
+          if texts.isValid(row) then slotOf(texts.dictionary(texts.codes(row))) else -1
         }
       }
 
@@ -98,7 +97,7 @@ object WideGroupText:
       while row < oldCap do
         if oldUsed(row) then mapping(row) = place(oldKeys(row))
         row += 1
-      sides.foreach(_.reindex(mapping, oldCap, cap))
+      rowSlots.reindex(mapping, oldCap, cap)
 
   private final class MixedKeys(
       sides: Vector[WideGroup.Measures],
@@ -107,6 +106,7 @@ object WideGroupText:
   ):
     private val leftText = leftKind == ColumnKind.Utf8
     private val rightText = rightKind == ColumnKind.Utf8
+    private val rowSlots = new WideGroup.RowSlots(sides)
     private var cap = 16
     private var text0 = new Array[String](cap)
     private var text1 = new Array[String](cap)
@@ -119,18 +119,16 @@ object WideGroupText:
       batches.foreach { batch =>
         val left = WideGroupPair.readKeys(batch, key, leftKind)
         val right = WideGroupPair.readKeys(batch, key2, rightKind)
-        sides.indices.foreach { index =>
-          sides(index).rows(batch, ordinals(index)) { row =>
-            if left.present(row) && right.present(row) then
-              val leftStr = if leftText then left.texts(row) else ""
-              slotOf(
-                left.values(row),
-                leftStr,
-                right.values(row),
-                if rightText then right.texts(row) else "",
-              )
-            else -1
-          }
+        rowSlots.feed(batch, ordinals) { row =>
+          if left.present(row) && right.present(row) then
+            val leftStr = if leftText then left.texts(row) else ""
+            slotOf(
+              left.values(row),
+              leftStr,
+              right.values(row),
+              if rightText then right.texts(row) else "",
+            )
+          else -1
         }
       }
 
@@ -194,7 +192,7 @@ object WideGroupText:
         if oldUsed(row) then
           mapping(row) = place(oldNum0(row), oldText0(row), oldNum1(row), oldText1(row))
         row += 1
-      sides.foreach(_.reindex(mapping, oldCap, cap))
+      rowSlots.reindex(mapping, oldCap, cap)
 
   private def mix(text: String): Int =
     var hash = 0x811c9dc5

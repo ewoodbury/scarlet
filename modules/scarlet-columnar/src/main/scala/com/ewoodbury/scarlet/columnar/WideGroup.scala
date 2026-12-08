@@ -531,6 +531,38 @@ object WideGroup:
       }
 
   /**
+   * One key lookup per row for every measure side. With more than one side, the slots of a batch
+   * are found once; a grow of the key table during that pass remaps the slots already found.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private[columnar] final class RowSlots(sides: Vector[Measures]):
+    private var slots = Array.emptyIntArray
+    private var filled = 0
+
+    inline def feed(batch: ColumnBatch, ordinals: Vector[Int])(inline slotAt: Int => Int): Unit =
+      if (sides.size == 1) then sides(0).rows(batch, ordinals(0))(slotAt)
+      else
+        if (slots.length < batch.length) then slots = new Array[Int](batch.length)
+        filled = 0
+        while (filled < batch.length) {
+          val slot = slotAt(filled)
+          slots(filled) = slot
+          filled += 1
+        }
+        filled = 0
+        val found = slots
+        sides.indices.foreach(index => sides(index).rows(batch, ordinals(index))(found(_)))
+
+    /** Moves this batch's slots found so far, then every side, into the grown key table. */
+    def reindex(mapping: Array[Int], oldCap: Int, next: Int): Unit =
+      var row = 0
+      while (row < filled) {
+        if (slots(row) >= 0) then slots(row) = mapping(slots(row))
+        row += 1
+      }
+      sides.foreach(_.reindex(mapping, oldCap, next))
+
+  /**
    * One int or long key (an int key widens to long) with the measures of each key. A stride-64
    * sample of the live keys picks the table. When the sampled span is under `rows + 64` and 2^20,
    * a key takes the direct slot `key - base`; the window has a quarter of slack plus 16 slots, and
@@ -546,6 +578,7 @@ object WideGroup:
     def this(intKey: Boolean, measureKind: ColumnKind) = this(intKey, Vector(measureKind), false)
     private val sides = measureKinds.map(new Measures(_, keepPresent))
     private val measures = sides(0)
+    private val rowSlots = new RowSlots(sides)
     private var cap = 16
     private var keys = new Array[Long](cap)
     private var used = new Array[Boolean](cap)
@@ -558,19 +591,16 @@ object WideGroup:
       window(batches.map(batch => (columnAt(batch, key), 0, batch.length)))
       batches.foreach { batch =>
         val words = columnAt(batch, key).validity.words
-        sides.indices.foreach { index =>
-          val side = sides(index)
-          if (intKey) then
-            val ints = intColumn(batch, key).values
-            side.rows(batch, ordinals(index)) { row =>
-              if (Validity.isSet(words, row)) then slotOf(ints(row).toLong) else -1
-            }
-          else
-            val longs = longColumn(batch, key).values
-            side.rows(batch, ordinals(index)) { row =>
-              if (Validity.isSet(words, row)) then slotOf(longs(row)) else -1
-            }
-        }
+        if (intKey) then
+          val ints = intColumn(batch, key).values
+          rowSlots.feed(batch, ordinals) { row =>
+            if (Validity.isSet(words, row)) then slotOf(ints(row).toLong) else -1
+          }
+        else
+          val longs = longColumn(batch, key).values
+          rowSlots.feed(batch, ordinals) { row =>
+            if (Validity.isSet(words, row)) then slotOf(longs(row)) else -1
+          }
       }
 
     /** Key, then the columns [[laid]] writes. */
@@ -637,7 +667,7 @@ object WideGroup:
       val span = high - low
       if (low <= high && span >= 0L && span < math.min(rows.toLong + 64L, 1L << 20)) then
         val next = math.max(16, Integer.highestOneBit((span + span / 4L + 16L).toInt) << 1)
-        sides.foreach(_.reindex(Array.fill(cap)(-1), cap, next))
+        rowSlots.reindex(Array.fill(cap)(-1), cap, next)
         cap = next
         keys = new Array[Long](cap)
         used = new Array[Boolean](cap)
@@ -685,7 +715,7 @@ object WideGroup:
         if (oldUsed(row)) then mapping(row) = place(oldKeys(row))
         row += 1
       }
-      sides.foreach(_.reindex(mapping, oldCap, cap))
+      rowSlots.reindex(mapping, oldCap, cap)
 
     private def mix(key: Long): Int =
       val mixed = key * 0x9e3779b97f4a7c15L
