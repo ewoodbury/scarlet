@@ -42,6 +42,7 @@ object WideGroupText:
     table.emit(picks)
 
   private final class TextKeys(sides: Vector[WideGroup.Measures]):
+    private val rowSlots = new WideGroup.RowSlots(sides)
     private var cap = 16
     private var keys = new Array[String](cap)
     private var used = new Array[Boolean](cap)
@@ -50,26 +51,19 @@ object WideGroupText:
     def absorb(batches: Seq[ColumnBatch], key: Int, ordinals: Vector[Int]): Unit =
       batches.foreach { batch =>
         val texts = textColumn(batch, key)
-        sides.indices.foreach { index =>
-          sides(index).rows(batch, ordinals(index)) { row =>
-            if texts.isValid(row) then slotOf(texts.dictionary(texts.codes(row))) else -1
-          }
+        rowSlots.feed(batch, ordinals) { row =>
+          if texts.isValid(row) then slotOf(texts.dictionary(texts.codes(row))) else -1
         }
       }
 
     def emit(picks: Vector[(Int, Int)]): ColumnBatch =
-      val rows = size
-      val out = new Array[String](rows)
-      val slots = new Array[Int](rows)
-      var cursor = 0
-      var index = 0
-      while index < cap do
-        if used(index) then
-          out(cursor) = keys(index)
-          slots(cursor) = index
-          cursor += 1
-        index += 1
-      WideGroup.laid(Vector(DictUtf8Column.allValid(out)), sides, slots, picks)
+      val slots = WideGroup.liveSlots(used, size)
+      WideGroup.laid(
+        Vector(DictUtf8Column.allValid(WideGroup.picked(slots, keys))),
+        sides,
+        slots,
+        picks,
+      )
 
     private def slotOf(key: String): Int =
       if (size + 1) * 10 > cap * 7 then grow()
@@ -98,7 +92,7 @@ object WideGroupText:
       while row < oldCap do
         if oldUsed(row) then mapping(row) = place(oldKeys(row))
         row += 1
-      sides.foreach(_.reindex(mapping, oldCap, cap))
+      rowSlots.reindex(mapping, oldCap, cap)
 
   private final class MixedKeys(
       sides: Vector[WideGroup.Measures],
@@ -107,6 +101,7 @@ object WideGroupText:
   ):
     private val leftText = leftKind == ColumnKind.Utf8
     private val rightText = rightKind == ColumnKind.Utf8
+    private val rowSlots = new WideGroup.RowSlots(sides)
     private var cap = 16
     private var text0 = new Array[String](cap)
     private var text1 = new Array[String](cap)
@@ -119,40 +114,34 @@ object WideGroupText:
       batches.foreach { batch =>
         val left = WideGroupPair.readKeys(batch, key, leftKind)
         val right = WideGroupPair.readKeys(batch, key2, rightKind)
-        sides.indices.foreach { index =>
-          sides(index).rows(batch, ordinals(index)) { row =>
-            if left.present(row) && right.present(row) then
-              val leftStr = if leftText then left.texts(row) else ""
-              slotOf(
-                left.values(row),
-                leftStr,
-                right.values(row),
-                if rightText then right.texts(row) else "",
-              )
-            else -1
-          }
+        rowSlots.feed(batch, ordinals) { row =>
+          if left.present(row) && right.present(row) then
+            val leftStr = if leftText then left.texts(row) else ""
+            slotOf(
+              left.values(row),
+              leftStr,
+              right.values(row),
+              if rightText then right.texts(row) else "",
+            )
+          else -1
         }
       }
 
     def emit(picks: Vector[(Int, Int)]): ColumnBatch =
-      val rows = size
-      val slots = new Array[Int](rows)
-      val (nums0, nums1) = (new Array[Long](rows), new Array[Long](rows))
-      val (texts0, texts1) = (new Array[String](rows), new Array[String](rows))
-      var cursor = 0
-      var index = 0
-      while index < cap do
-        if used(index) then
-          nums0(cursor) = num0(index)
-          nums1(cursor) = num1(index)
-          texts0(cursor) = text0(index)
-          texts1(cursor) = text1(index)
-          slots(cursor) = index
-          cursor += 1
-        index += 1
+      val slots = WideGroup.liveSlots(used, size)
       val keys = Vector(
-        WideGroupPair.keyColumn(leftKind, nums0, texts0, rows),
-        WideGroupPair.keyColumn(rightKind, nums1, texts1, rows),
+        WideGroupPair.keyColumn(
+          leftKind,
+          WideGroup.picked(slots, num0),
+          WideGroup.picked(slots, text0),
+          size,
+        ),
+        WideGroupPair.keyColumn(
+          rightKind,
+          WideGroup.picked(slots, num1),
+          WideGroup.picked(slots, text1),
+          size,
+        ),
       )
       WideGroup.laid(keys, sides, slots, picks)
 
@@ -194,7 +183,7 @@ object WideGroupText:
         if oldUsed(row) then
           mapping(row) = place(oldNum0(row), oldText0(row), oldNum1(row), oldText1(row))
         row += 1
-      sides.foreach(_.reindex(mapping, oldCap, cap))
+      rowSlots.reindex(mapping, oldCap, cap)
 
   private def mix(text: String): Int =
     var hash = 0x811c9dc5
