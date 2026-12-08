@@ -64,7 +64,7 @@ final class TestWideOrderTop extends AnyFlatSpec with Matchers:
   }
 
   it should "keep the best of a selection, in row order" in {
-    val keys = Vector(SortKey(0, true), SortKey(3, false))
+    val keys = Vector(SortKey(0, true), SortKey(1, false))
     val batch = batches.headOption.getOrElse(fail("no batch"))
     val kept = (0 until batch.length).filter(_ % 3 != 0).toArray
     val selected = new ColumnBatch(

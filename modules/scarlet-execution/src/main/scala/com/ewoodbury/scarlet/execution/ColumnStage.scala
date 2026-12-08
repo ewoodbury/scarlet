@@ -623,31 +623,15 @@ private[execution] object ColumnStage:
     case Tree.Chain(input, pieces) => Tree.Chain(input, fuse(pieces, step))
     case other => Tree.Chain(other, Vector(Piece.Narrow(Vector(step))))
 
-  /**
-   * A sort right under a limit only needs the first `skip + count` rows. A project right above the
-   * limit that keeps every sort key moves below the sort, into the narrow run before it, so the
-   * cut rows carry only the projected columns.
-   */
+  /** A sort right under a limit only needs the first `skip + count` rows. */
   private def topped(pieces: Vector[Piece]): Vector[Piece] =
-    def narrowed(done: Vector[Piece], spec: Vector[(Int, String)]): Vector[Piece] =
-      done.lastOption match
-        case Some(Piece.Narrow(steps)) =>
-          done.dropRight(1) :+ Piece.Narrow(steps :+ Step.Project(spec))
-        case _ => done :+ Piece.Narrow(Vector(Step.Project(spec)))
-    @scala.annotation.tailrec
-    def go(done: Vector[Piece], rest: List[Piece]): Vector[Piece] = rest match
-      case Piece.Sort(keys) :: (limit @ Piece.Limit(count, skip)) :: tail
-          if count.toLong + skip < Int.MaxValue =>
-        val top = Piece.Top(keys, count + skip)
-        tail match
-          case Piece.Narrow(Vector(Step.Project(spec))) :: after =>
-            val moved = keys.map(key => key.copy(ordinal = spec.indexWhere(_._1 == key.ordinal)))
-            if moved.exists(_.ordinal < 0) then go(done :+ top :+ limit, tail)
-            else go(narrowed(done, spec) :+ Piece.Top(moved, count + skip) :+ limit, after)
-          case _ => go(done :+ top :+ limit, tail)
-      case piece :: tail => go(done :+ piece, tail)
-      case Nil => done
-    go(Vector.empty, pieces.toList)
+    pieces.foldLeft(Vector.empty[Piece]) { (done, piece) =>
+      (done.lastOption, piece) match
+        case (Some(Piece.Sort(keys)), Piece.Limit(count, skip))
+            if count.toLong + skip < Int.MaxValue =>
+          done.dropRight(1) :+ Piece.Top(keys, count + skip) :+ piece
+        case _ => done :+ piece
+    }
 
   private def fuse(pieces: Vector[Piece], step: Step): Vector[Piece] = pieces.lastOption match
     case Some(Piece.Narrow(steps)) => pieces.dropRight(1) :+ Piece.Narrow(steps :+ step)
@@ -668,9 +652,23 @@ private[execution] object ColumnStage:
             foldGroup(scan, steps, k, m, query)
           case _ => None
         val fusedTop = (input, topped(pieces)) match
-          case (Tree.Scan(scan), Piece.Narrow(steps) +: (top @ Piece.Top(keys, count)) +: after)
+          case (Tree.Scan(scan), Piece.Narrow(steps) +: Piece.Top(keys, count) +: after)
               if count <= FusedTopRows =>
-            Some((top +: after, topNarrowed(scan.partitions, steps, keys, count, query)))
+            // A project right above the limit that keeps every sort key runs before the top.
+            val (narrow, moved, tail) = after match
+              case (limit: Piece.Limit) +: Piece.Narrow(
+                    Vector(project @ Step.Project(spec)),
+                  ) +: rest if keys.forall(key => spec.exists(_._1 == key.ordinal)) =>
+                val local =
+                  keys.map(key => key.copy(ordinal = spec.indexWhere(_._1 == key.ordinal)))
+                (steps :+ project, local, limit +: rest)
+              case _ => (steps, keys, after)
+            Option.when(inPlaceKeys(scan, narrow, moved))(
+              (
+                Piece.Top(moved, count) +: tail,
+                topNarrowed(scan.partitions, narrow, moved, count, query),
+              ),
+            )
           case _ => None
         val (rest, started) = (input, pieces.headOption) match
           case _ if folded.isDefined => (pieces.drop(2), folded.getOrElse(Seq.empty))
@@ -769,11 +767,25 @@ private[execution] object ColumnStage:
   private val FusedTopRows = 1 << 16
 
   /**
-   * The narrow run on a scan under a top. A piece whose steps run as one pass over batch columns
-   * with int or long sort keys offers its survivors' row ids to a bounded heap and copies out only
-   * its winners. Any other piece runs its steps as usual. The top above still cuts every piece, so
-   * the winners are the same either way.
+   * The narrow run on a scan under a top whose keys are all int or long ([[inPlaceKeys]]); text
+   * and other keys keep the staged path. A piece whose steps run as one pass over batch columns
+   * offers its survivors' row ids to a bounded heap and copies out only its winners. Any other
+   * piece runs its steps as usual. The top above still cuts every piece, so the winners are the
+   * same either way.
    */
+  /** Every sort key is an int or long column after the scan's narrow `steps`. */
+  private def inPlaceKeys(scan: PhysicalOp.Scan, steps: Vector[Step], keys: Vector[SortKey]) =
+    scanFields(scan).exists { fields =>
+      val (out, _) = NarrowPipeline.run(fields, emptyOf(fields), steps, 0, 0)
+      keys.forall(key =>
+        out
+          .lift(key.ordinal)
+          .exists(_.kind match
+            case ColumnKind.Int32 | ColumnKind.Int64 => true
+            case _ => false),
+      )
+    }
+
   private def topNarrowed(
       inputs: Seq[Partition[_]],
       steps: Vector[Step],

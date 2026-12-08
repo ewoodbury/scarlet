@@ -61,21 +61,37 @@ object WideOrder:
       val starts = indexed.scanLeft(0)(_ + _.length)
       val kept = MorselScheduler
         .map(indexed.indices.toVector, parallelism) { (_, at) =>
-          best(indexed(at), null, indexed(at).length, keys, count).map(_ + starts(at))
+          val batch = indexed(at)
+          if direct(batch, keys) then
+            inPlace(batch, null, batch.length, keys, count).map(_ + starts(at))
+          else
+            val local = IndexedSeq(batch)
+            def keyOf(key: OrderBy) = sortKey(local, key.ordinal, key.descending, batch.length)
+            val lead = keyOf(keys(0))
+            // Later keys only break a tie on the lead, so they are read on the first tie.
+            lazy val extracted = (lead +: keys.drop(1).map(keyOf)).toArray
+            val rows = heapTop(
+              batch.length,
+              count,
+              lead,
+              (left, right) => {
+                val cmp = compareKeys(extracted, left, right)
+                if cmp != 0 then cmp < 0 else left < right
+              },
+            )
+            rows.map(_ + starts(at))
         }
         .flatten
         .toArray
       limit(Seq(sort(Seq(picked(indexed, kept.sorted)), keys)), count)
 
-  /** True when every key is an int or long column of `batch`, so a top reads it in place. */
+  /** True when every key is an int or long column of `batch`, so a top compares it in place. */
   def direct(batch: ColumnBatch, keys: Vector[OrderBy]): Boolean =
-    keys.forall(key =>
-      batch.columns.lift(key.ordinal).exists(column => onColumn(column, false).isDefined),
-    )
+    keys.forall(key => batch.columns.lift(key.ordinal).exists(onColumn(_, false).isDefined))
 
   /**
-   * The best `count` of rows `rows(0 until n)` of one batch, in input order. `rows` must ascend;
-   * `null` is every row. The batch is not sorted and only the winners are copied.
+   * The best `count` of rows `rows(0 until n)` of one batch whose keys are all [[direct]], in
+   * input order. `rows` must ascend. The batch is not sorted and only the winners are copied.
    */
   def topRows(
       batch: ColumnBatch,
@@ -84,97 +100,124 @@ object WideOrder:
       keys: Vector[OrderBy],
       count: Int,
   ): ColumnBatch =
-    require(keys.nonEmpty, "sort needs a key")
-    keys.foreach(key => requireSortable(IndexedSeq(batch), key.ordinal))
-    picked(IndexedSeq(batch), best(batch, rows, n, keys, count).sorted)
+    require(direct(batch, keys), "an in-place top needs int or long keys")
+    picked(IndexedSeq(batch), inPlace(batch, rows, n, keys, count).sorted)
 
-  /** Batch rows of the best `count` of `rows(0 until n)` (`null`: every row), in no order. */
-  private def best(
+  /**
+   * Batch rows of the best `count` of `rows(0 until n)` (`null`: every row), in no order. Every
+   * key is read from its int or long column: nothing is copied out. Text and other keys never come
+   * here; they stay on [[heapTop]].
+   */
+  private def inPlace(
       batch: ColumnBatch,
       rows: Array[Int],
       n: Int,
       keys: Vector[OrderBy],
       count: Int,
   ): Array[Int] =
-    val local = IndexedSeq(batch)
-    def keyOf(key: OrderBy) = sortKey(local, key.ordinal, key.descending, batch.length)
-    // Int and long keys compare off the columns. Any other key copies every key out once.
-    val direct =
-      keys.flatMap(key => onColumn(columnAt(batch, key.ordinal), key.descending)).toArray
-    val extracted = if direct.length == keys.length then null else keys.map(keyOf).toArray
+    val cmps = keys.flatMap(key => onColumn(columnAt(batch, key.ordinal), key.descending)).toArray
     def tied(left: Int, right: Int): Boolean =
+      var i = 0
       var cmp = 0
-      if extracted != null then cmp = compareKeys(extracted, left, right)
-      else
-        var i = 0
-        while i < direct.length && cmp == 0 do
-          cmp = direct(i)(left, right)
-          i += 1
+      while i < cmps.length && cmp == 0 do
+        cmp = cmps(i)(left, right)
+        i += 1
       if cmp != 0 then cmp < 0 else left < right
-    val first = lead(columnAt(batch, keys(0).ordinal), keys(0).descending, tied)
-    if rows == null then heapTop(n, count, first)
-    else
-      // Positions ascend with rows, so a position tie-break is the row tie-break.
-      heapTop(n, count, (left, right) => first(rows(left), rows(right))).map(rows(_))
-
-  /** [[keyCompare]] read straight off an int or long column. `None` for other columns. */
-  private def onColumn(column: Column, descending: Boolean): Option[(Int, Int) => Int] =
-    column match
+    // The lead settles most rows straight off its column; a tie walks every key.
+    val down = keys(0).descending
+    val first: (Int, Int) => Boolean = columnAt(batch, keys(0).ordinal) match
       case ints: Int32Column =>
         val (values, words) = (ints.values, ints.validity.words)
-        Some((left, right) =>
-          placed(
-            Validity.isSet(words, left),
-            Validity.isSet(words, right),
-            Integer.compare(values(left), values(right)),
-            descending,
-          ),
-        )
+        (left, right) =>
+          val present = Validity.isSet(words, left)
+          if present != Validity.isSet(words, right) then present
+          else if !present || values(left) == values(right) then tied(left, right)
+          else (values(left) < values(right)) != down
       case longs: Int64Column =>
         val (values, words) = (longs.values, longs.validity.words)
-        Some((left, right) =>
-          placed(
-            Validity.isSet(words, left),
-            Validity.isSet(words, right),
-            java.lang.Long.compare(values(left), values(right)),
-            descending,
-          ),
-        )
-      case _ => None
+        (left, right) =>
+          val present = Validity.isSet(words, left)
+          if present != Validity.isSet(words, right) then present
+          else if !present || values(left) == values(right) then tied(left, right)
+          else (values(left) < values(right)) != down
+      case _ => tied
+    val before: (Int, Int) => Boolean =
+      if rows == null then first else (left, right) => first(rows(left), rows(right))
+    // A max-heap on `before`: the root is the worst row kept. Positions ascend with rows.
+    val heap = new Array[Int](math.min(count, n))
+    var size = 0
+    def swap(a: Int, b: Int): Unit =
+      val held = heap(a)
+      heap(a) = heap(b)
+      heap(b) = held
+    var at = 0
+    while at < n do
+      if size < heap.length then
+        heap(size) = at
+        size += 1
+        var child = size - 1
+        while child > 0 && before(heap((child - 1) / 2), heap(child)) do
+          swap(child, (child - 1) / 2)
+          child = (child - 1) / 2
+      else if heap.length > 0 && before(at, heap(0)) then
+        heap(0) = at
+        var parent = 0
+        var done = false
+        while !done do
+          val left = parent * 2 + 1
+          val right = left + 1
+          var worst = parent
+          if left < size && before(heap(worst), heap(left)) then worst = left
+          if right < size && before(heap(worst), heap(right)) then worst = right
+          if worst == parent then done = true
+          else
+            swap(parent, worst)
+            parent = worst
+      at += 1
+    val kept = java.util.Arrays.copyOf(heap, size)
+    if rows == null then kept else kept.map(rows(_))
 
-  /**
-   * `before` on an int or long lead read straight off the column: presence, then the value in the
-   * key's direction. A tie, or another lead, is `tied`, which also breaks a tie on input index.
-   */
-  private def lead(
-      column: Column,
-      descending: Boolean,
-      tied: (Int, Int) => Boolean,
-  ): (Int, Int) => Boolean = column match
-    case ints: Int32Column =>
-      val (values, words) = (ints.values, ints.validity.words)
-      (left, right) =>
-        val present = Validity.isSet(words, left)
-        if present != Validity.isSet(words, right) then present
-        else if !present || values(left) == values(right) then tied(left, right)
-        else (values(left) < values(right)) != descending
-    case longs: Int64Column =>
-      val (values, words) = (longs.values, longs.validity.words)
-      (left, right) =>
-        val present = Validity.isSet(words, left)
-        if present != Validity.isSet(words, right) then present
-        else if !present || values(left) == values(right) then tied(left, right)
-        else (values(left) < values(right)) != descending
-    case _ => tied
+  /** A key compare read straight off an int or long column. `None` for other columns. */
+  private def onColumn(column: Column, descending: Boolean): Option[(Int, Int) => Int] =
+    def on(words: Array[Long], cmp: (Int, Int) => Int): (Int, Int) => Int = (left, right) =>
+      val l = Validity.isSet(words, left)
+      val r = Validity.isSet(words, right)
+      if l != r then (if l then -1 else 1)
+      else if !l then 0
+      else if descending then -cmp(left, right)
+      else cmp(left, right)
+    column match
+      case ints: Int32Column =>
+        val values = ints.values
+        Some(
+          on(ints.validity.words, (left, right) => Integer.compare(values(left), values(right))),
+        )
+      case longs: Int64Column =>
+        val values = longs.values
+        Some(on(longs.validity.words, (l, r) => java.lang.Long.compare(values(l), values(r))))
+      case _ => None
 
   /** Up to `count` best rows of `[0, until)` under `before`, in no order. */
   private def heapTop(
       until: Int,
       count: Int,
+      lead: SortKey,
       before: (Int, Int) => Boolean,
   ): Array[Int] =
+    // An int or long first key settles most rows against the root without the full compare.
+    val (values, present, descending) = lead match
+      case SortKey.Number(values, present, descending) => (values, present, descending)
+      case _ => (Array.emptyLongArray, Array.emptyBooleanArray, false)
+    val fast = values.length == until
+    def beats(row: Int, root: Int): Boolean =
+      if !fast then before(row, root)
+      else if present(row) != present(root) then present(row)
+      else if !present(row) then before(row, root)
+      else
+        val cmp = java.lang.Long.compare(values(row), values(root))
+        if cmp == 0 then before(row, root) else (cmp < 0) != descending
     // A max-heap on `before`: the root is the worst row kept.
-    val heap = new Array[Int](math.min(count, until))
+    val heap = new Array[Int](count)
     var size = 0
     def down(start: Int): Unit =
       var at = start
@@ -193,7 +236,7 @@ object WideOrder:
           at = worst
     var row = 0
     while row < until do
-      if size < heap.length then
+      if size < count then
         heap(size) = row
         size += 1
         var at = size - 1
@@ -203,7 +246,7 @@ object WideOrder:
           heap(at) = heap(parent)
           heap(parent) = swap
           at = parent
-      else if heap.length > 0 && before(row, heap(0)) then
+      else if count > 0 && beats(row, heap(0)) then
         heap(0) = row
         down(0)
       row += 1
@@ -486,7 +529,7 @@ object WideOrder:
     (keys, scale, present)
 
   /** A missing key sorts after a present key. Descending flips only the present values. */
-  private inline def placed(
+  private def placed(
       leftPresent: Boolean,
       rightPresent: Boolean,
       compare: Int,
