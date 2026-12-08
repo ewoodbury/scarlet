@@ -25,11 +25,9 @@ object WideGroup:
       key2: Option[Int] = None,
       distinct: Option[Int] = None,
       textMin: Option[Int] = None,
-      sum2: Option[Int] = None,
   ): (Vector[ColumnField], ColumnBatch) =
     val text = textKey(fields, key) || key2.exists(second => textKey(fields, second))
     val stringMeasure = textKey(fields, measure)
-    WideAggregate.checkSum(fields, key, measure, key2, sum2)
     refuseSecond(fields, measure, stringMeasure, textMin)
     val built =
       if stringMeasure then
@@ -39,23 +37,12 @@ object WideGroup:
         key2 match
           case Some(second) => WideGroupPair.aggregate(batches, fields, key, second, measure)
           case None => aggregateOne(batches, fields, key, measure)
-    val summed = sum2 match
-      case None => built
-      case Some(ordinal) =>
-        val batch = WideSecondSum.attach(built._2, batches, fields, key, ordinal)
-        val full = WideAggregate
-          .output(fields, key, measure, key2, None, textMin, Some(ordinal))
-          .getOrElse {
-            throw new IllegalArgumentException(
-              s"column $ordinal of ${fields.map(_.kind)} is not a second sum",
-            )
-          }
-        (full, batch)
+    val summed = built
     distinct match
       case None => summed
       case Some(ordinal) =>
         val full = WideAggregate
-          .output(fields, key, measure, key2, Some(ordinal), textMin, sum2)
+          .output(fields, key, measure, key2, Some(ordinal), textMin)
           .getOrElse {
             throw new IllegalArgumentException(
               s"column $ordinal of ${fields.map(_.kind)} is not a distinct count",
@@ -113,12 +100,15 @@ object WideGroup:
       keys: Vector[Int],
       measures: Vector[Measure],
   ): Option[(Vector[ColumnField], ColumnBatch)] =
-    val columns = measures.map(_.source).distinct
+    val (body, distinct) = measures.lastOption match
+      case Some(Measure.Distinct(at)) => (measures.dropRight(1), Some(at))
+      case _ => (measures, None)
+    val columns = body.map(_.source).distinct
     def integral(ordinal: Int) = fields.lift(ordinal).map(_.kind).collect {
       case ColumnKind.Int32 => true
       case ColumnKind.Int64 => false
     }
-    val picks = measures.map {
+    val picks = body.map {
       case Measure.Sum(at) => Some((columns.indexOf(at), 1))
       case Measure.Min(at) => Some((columns.indexOf(at), 2))
       case Measure.Max(at) => Some((columns.indexOf(at), 3))
@@ -133,10 +123,11 @@ object WideGroup:
       if columns.nonEmpty && columns.forall(integral(_).isDefined) && picks.forall(_.isDefined)
       out <- GroupShape.output(fields, keys, measures)
     yield
-      val present = measures.exists(_.isInstanceOf[Measure.Present])
+      val present = body.exists(_.isInstanceOf[Measure.Present])
       val table = new Keys(intKey, columns.map(fields(_).kind), present)
       table.absorb(batches, key, columns)
-      (out, table.emit(picks.flatten))
+      val grouped = table.emit(picks.flatten)
+      (out, distinct.fold(grouped)(WideDistinct.attach(grouped, batches, fields, key, None, _)))
 
   private enum Family:
     case Ints, Longs, Doubles, Floats

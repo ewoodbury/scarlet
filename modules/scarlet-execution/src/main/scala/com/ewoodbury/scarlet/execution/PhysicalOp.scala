@@ -829,9 +829,9 @@ enum PhysicalOp:
    * max. A null in either key is dropped. A null measure is counted and skipped by sum, min, and
    * max. A key whose measures are all null still emits a row. `key2` empty is the one-key group.
    * `distinct` appends one long column. `textMin` appends the min of one other string column.
-   * `sum2` appends the sum of one other int or long. Output kind is [[PhysicalOp.Kind.Columns]].
-   * There is no spill. This does not call `groupByKey`. A keyed group emits one partition per
-   * shuffle bucket; order is first-seen only inside a partition.
+   * Output kind is [[PhysicalOp.Kind.Columns]]. There is no spill. This does not call
+   * `groupByKey`. A keyed group emits one partition per shuffle bucket; order is first-seen only
+   * inside a partition.
    */
   case WideGroup(
       child: PhysicalOp,
@@ -840,7 +840,6 @@ enum PhysicalOp:
       key2: Option[Int],
       distinct: Option[Int] = None,
       textMin: Option[Int] = None,
-      sum2: Option[Int] = None,
   )
 
   /**

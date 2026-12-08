@@ -145,7 +145,7 @@ private[execution] object PhysicalOpShape:
       s"WideHashLeftJoin(${left.shape},${right.shape})"
     case WideBroadcastLeftJoin(left, right, _, _) =>
       s"WideBroadcastLeftJoin(${left.shape},${right.shape})"
-    case WideGroup(child, _, _, _, _, _, _) => s"WideGroup(${child.shape})"
+    case WideGroup(child, _, _, _, _, _) => s"WideGroup(${child.shape})"
     case WideGroupList(child, _, _) => s"WideGroupList(${child.shape})"
     case WideSort(child, _) => s"WideSort(${child.shape})"
     case WideLimit(child, _, skip) =>

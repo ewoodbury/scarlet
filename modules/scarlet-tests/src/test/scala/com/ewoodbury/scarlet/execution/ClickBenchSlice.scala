@@ -687,7 +687,7 @@ object ClickBenchSlice:
         "WideGroup(WideFilter3(WideFilter4(WideFilter5(Scan))))",
       ),
       counted("query 22", searchGroups().plan, twoMinGroups),
-      shaped("query 9", groupedRegion().plan, "WideGroup(Scan)"),
+      shaped("query 9", groupedRegion().plan, "WideGroupList(Scan)"),
       counted("query 9", groupedRegion().plan, regionGroups),
       shaped("query 23", likeSorted().plan, "WideLimit(WideSort(WideFilter3(Scan)))"),
       counted("query 23", likeSorted().plan, 10L),
