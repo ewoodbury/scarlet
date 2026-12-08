@@ -787,13 +787,8 @@ object NarrowPipeline:
       each2(s, a, b, d, r => z(r) = f(x(xo + r), y(yo + r)))
 
   private def arithmetic(kind: Int, op: Int, a: Int, b: Int, d: Int): Kernel = (kind, op) match
-    case (I, 0) => ints(a, b, d, _ + _)
-    case (I, 1) => ints(a, b, d, _ - _)
-    case (I, 2) => ints(a, b, d, _ * _)
+    case (I | L, op) if op < 3 => throw new IllegalStateException("int and long ops are fused")
     case (I, _) => ints(a, b, d, (x, y) => if y == 0 then refuseZero() else x / y)
-    case (L, 0) => longs(a, b, d, _ + _)
-    case (L, 1) => longs(a, b, d, _ - _)
-    case (L, 2) => longs(a, b, d, _ * _)
     case (L, _) => longs(a, b, d, (x, y) => if y == 0L then refuseZero() else x / y)
     case (_, 0) => doubles(a, b, d, _ + _)
     case (_, 1) => doubles(a, b, d, _ - _)
