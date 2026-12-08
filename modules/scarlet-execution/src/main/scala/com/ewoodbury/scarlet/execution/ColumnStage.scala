@@ -180,16 +180,34 @@ private[execution] object ColumnStage:
           val rightBatches = ColumnSlices.batches(rightParts)
           if leftBatches.forall(_.length == 0) || rightBatches.forall(_.length == 0) then 0L
           else
-            ColumnPipeline.countInner(
-              keyPairs(leftBatches, leftKey),
-              keyPairs(rightBatches, rightKey),
-              ColumnarPlanner.shuffleWidth,
-              ColumnarPlanner.parallelism,
-              ColumnarPlanner.batchSize,
+            JoinKeyCount.multiply(
+              keyCounts(rightBatches, rightKey, query),
+              keyCounts(leftBatches, leftKey, query),
             )
         }
       case (None, None) => Some(0L)
       case _ => None
+
+  /**
+   * Per-key row counts of int column `key`, one table per batch as tasks on the one scheduler,
+   * then merged. A null key is not counted, as in an inner join. The count of an inner join is the
+   * sum over keys of the two sides' products, so no side is exchanged.
+   */
+  private def keyCounts(
+      batches: Seq[ColumnBatch],
+      key: Int,
+      query: QueryContext,
+  ): JoinKeyCount.Table =
+    val tasks = batches.filter(_.length > 0).map(batch => Partition(Seq(batch)))
+    val tables = onScheduler(tasks, query) { task =>
+      task.data.iterator.collect { case batch: ColumnBatch => tally(batch, key) }.toSeq
+    }
+    JoinKeyCount.merge(tables.flatMap(_.data).toVector)
+
+  private def tally(batch: ColumnBatch, key: Int): JoinKeyCount.Table =
+    batch.columns.lift(key) match
+      case Some(column: Int32Column) => JoinKeyCount.ofPresent(column)
+      case _ => throw new IllegalArgumentException(s"join key $key is not an int column")
 
   private def intKey(fields: Vector[ColumnField], ordinal: Int): Boolean =
     fields.lift(ordinal).exists { field =>
@@ -297,25 +315,6 @@ private[execution] object ColumnStage:
     case ColumnExpr.Lit(ColumnLiteral.Int64(value)) => value != 0L
     case ColumnExpr.Lit(ColumnLiteral.Float64(value)) => value != 0.0
     case _ => false
-
-  private def keyPairs(batches: Seq[ColumnBatch], key: Int): Vector[ColumnBatch] =
-    batches.iterator
-      .filter(_.length > 0)
-      .map { batch =>
-        val rows = batch.length
-        val keyColumn = batch.columns.lift(key).getOrElse {
-          throw new IllegalArgumentException(
-            s"join key $key outside width ${batch.columns.size}",
-          )
-        }
-        val values = Int32Column.of(new Array[Int](rows), Validity.allValid(rows), rows)
-        new ColumnBatch(
-          Vector(LogicalType.Int32, LogicalType.Int32),
-          Vector(keyColumn, values),
-          rows,
-        )
-      }
-      .toVector
 
   private def stagedTables(
       op: PhysicalOp,
