@@ -109,24 +109,27 @@ object WideGroupText:
       batches.foreach { batch =>
         val rows = batch.length
         val read = kinds.indices.map(k => WideGroupPair.readKeys(batch, keys(k), kinds(k))).toArray
-        val (rowHash, present) = (new Array[Int](rows), Array.fill(rows)(true))
+        val (rowHash, absent) = (new Array[Int](rows), new Array[Boolean](rows))
         var k = 0
         while k < width do
           val side = read(k)
           val dict = if text(k) then Some(textColumn(batch, keys(k))) else None
-          val dictHash = dict.filter(_.dictionary.length <= rows).map(_.dictionary.map(mix))
+          val codes = dict.fold(Array.empty[Int])(_.codes)
+          val cached =
+            dict.filter(_.dictionary.length <= rows).fold(Array.empty[Int])(_.dictionary.map(mix))
           var row = 0
           while row < rows do
-            if !side.present(row) then present(row) = false
+            if !side.present(row) then absent(row) = true
             else
-              val one = dictHash match
-                case Some(cached) => cached(dict.get.codes(row))
-                case None => if text(k) then mix(side.texts(row)) else mixLong(side.values(row))
+              val one =
+                if cached.nonEmpty then cached(codes(row))
+                else if text(k) then mix(side.texts(row))
+                else mixLong(side.values(row))
               rowHash(row) = Integer.rotateLeft(rowHash(row), 13) ^ one
             row += 1
           k += 1
         rowSlots.feed(batch, ordinals)(row =>
-          if present(row) then slotOf(read, row, rowHash(row)) else -1,
+          if absent(row) then -1 else slotOf(read, row, rowHash(row)),
         )
       }
 
