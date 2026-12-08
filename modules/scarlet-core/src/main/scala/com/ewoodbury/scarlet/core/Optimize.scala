@@ -229,21 +229,14 @@ object Optimize:
    * so a project of those columns goes under it and can prune the join. Names and order are kept.
    */
   private def prunedGroup(input: Rel, keys: Vector[Int], measures: Vector[Measure]): Option[Rel] =
-    val used = (keys ++ measures.map(measureColumn)).distinct.sorted
+    val used = (keys ++ measures.map(_.source)).distinct.sorted
     WideFields.knownRel(input) match
       case Some(fields)
           if innerJoin(input) && used.forall(fields.isDefinedAt) && used.size < fields.size &&
             unique(used.map(fields(_).name)) =>
         val at = used.zipWithIndex.toMap
-        val moved = measures.map {
-          case Measure.Sum(c) => Measure.Sum(at(c))
-          case Measure.Min(c) => Measure.Min(at(c))
-          case Measure.Max(c) => Measure.Max(at(c))
-          case Measure.Distinct(c) => Measure.Distinct(at(c))
-          case Measure.Present(c) => Measure.Present(at(c))
-        }
         val pruned = simplify(Rel.Project(input, used.map(o => o -> fields(o).name)))
-        Some(Rel.Aggregate(pruned, keys.map(at), moved))
+        Some(Rel.Aggregate(pruned, keys.map(at), measures.map(_.moved(at))))
       case _ => None
 
   private def overJoin(rel: Rel): Boolean = rel match
@@ -257,13 +250,6 @@ object Optimize:
     case _ => false
 
   private def unique(names: Vector[String]): Boolean = names.distinct.size == names.size
-
-  private def measureColumn(measure: Measure): Int = measure match
-    case Measure.Sum(c) => c
-    case Measure.Min(c) => c
-    case Measure.Max(c) => c
-    case Measure.Distinct(c) => c
-    case Measure.Present(c) => c
 
   private def pushedGroup(
       input: Rel,

@@ -458,18 +458,31 @@ object WideJoin:
     val parts = Array.fill(width)(Seq.empty[ColumnBatch])
     batches.foreach { batch =>
       if (batch.length > 0) then
-        val owned = Array.fill(width)(new scala.collection.mutable.ArrayBuffer[Int])
+        // Two passes over unboxed arrays: bucket each row, then place rows by bucket.
+        val of = new Array[Int](batch.length)
+        val counts = new Array[Int](width)
         var row = 0
         while (row < batch.length) {
           if (present(batch, keyOrdinal, row)) then
             val part = bucket(batch, keyOrdinal, kind, row, width)
-            owned(part) += row
+            of(row) = part
+            counts(part) += 1
+          else of(row) = -1
+          row += 1
+        }
+        val owned = Array.tabulate(width)(part => new Array[Int](counts(part)))
+        val filled = new Array[Int](width)
+        row = 0
+        while (row < batch.length) {
+          val part = of(row)
+          if (part >= 0) then
+            owned(part)(filled(part)) = row
+            filled(part) += 1
           row += 1
         }
         var part = 0
         while (part < width) {
-          if (owned(part).nonEmpty) then
-            parts(part) = parts(part) :+ gatherRows(batch, owned(part).toArray)
+          if (counts(part) > 0) then parts(part) = parts(part) :+ gatherRows(batch, owned(part))
           part += 1
         }
     }

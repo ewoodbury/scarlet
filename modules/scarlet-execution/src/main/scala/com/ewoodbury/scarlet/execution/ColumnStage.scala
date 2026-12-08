@@ -397,11 +397,28 @@ private[execution] object ColumnStage:
     case PhysicalOp.WideCompute(child, expr, name) =>
       compiled(child).map(tree => addStep(tree, Step.Compute(expr, name)))
     case PhysicalOp.WideGroup(child, key, measure, key2, distinct, textMin, sum2) =>
-      compiled(child).map(tree =>
-        chain(tree, Piece.Group(key, measure, key2, distinct, textMin, sum2)),
-      )
+      compiled(child).map { tree =>
+        val used = Vector(key, measure) ++ key2 ++ distinct ++ textMin ++ sum2
+        narrowed(child, tree, used) match
+          case Some((kept, at)) =>
+            val group = Piece.Group(
+              at(key),
+              at(measure),
+              key2.map(at),
+              distinct.map(at),
+              textMin.map(at),
+              sum2.map(at),
+            )
+            chain(kept, group)
+          case None => chain(tree, Piece.Group(key, measure, key2, distinct, textMin, sum2))
+      }
     case PhysicalOp.WideGroupList(child, keys, measures) =>
-      compiled(child).map(tree => chain(tree, Piece.GroupList(keys, measures)))
+      compiled(child).map { tree =>
+        narrowed(child, tree, keys ++ measures.map(_.source)) match
+          case Some((kept, at)) =>
+            chain(kept, Piece.GroupList(keys.map(at), measures.map(_.moved(at))))
+          case None => chain(tree, Piece.GroupList(keys, measures))
+      }
     case PhysicalOp.WideSort(child, keys) =>
       compiled(child).map(tree => chain(tree, Piece.Sort(keys)))
     case PhysicalOp.WideHashJoin(left, right, leftKey, rightKey) =>
@@ -437,6 +454,28 @@ private[execution] object ColumnStage:
         Tree.Join(l, r, leftKey, rightKey, broadcast, outer)
       }
     }
+
+  /**
+   * A group reads only its key and measure columns. When the tree already ends in a narrow pass,
+   * that pass also drops the other columns, so the exchange scatters only what the group reads.
+   */
+  private def narrowed(
+      child: PhysicalOp,
+      tree: Tree,
+      used: Vector[Int],
+  ): Option[(Tree, Int => Int)] =
+    tree match
+      case Tree.Chain(_, pieces) if pieces.lastOption.exists(_.isInstanceOf[Piece.Narrow]) =>
+        WideLowering.fieldsOf(child) match
+          case Some(fields) if used.forall(fields.isDefinedAt) =>
+            val kept = used.distinct.sorted
+            val names = kept.map(fields(_).name)
+            if kept.size == fields.size || names.distinct.size != names.size then None
+            else
+              val at = kept.zipWithIndex.toMap
+              Some((addStep(tree, Step.Project(kept.zip(names))), at))
+          case _ => None
+      case _ => None
 
   private def chain(tree: Tree, piece: Piece): Tree = tree match
     case Tree.Chain(input, pieces) => Tree.Chain(input, pieces :+ piece)
