@@ -293,19 +293,19 @@ object NarrowPipeline:
     private var tested: Option[(Int => Kernel, Int)] = None
 
     /** Int and long registers not yet written: each one's function and the nullable regs read. */
-    private val fused = scala.collection.mutable.Map.empty[Int, (Fn, Vector[Int])]
+    private val fused = scala.collection.mutable.Map.empty[Int, Leafed]
 
     /** How each fused register is written if a step reads it: op, its two inputs, the divisor. */
     private val recipes = scala.collection.mutable.Map.empty[Int, (Int, Int, Int, Long)]
 
-    private def fnOf(reg: Int): (Fn, Vector[Int]) = fused.get(reg) match
+    private def fnOf(reg: Int): Leafed = fused.get(reg) match
       case Some(found) => found
       case None =>
         regs(reg) match
-          case Reg.Lit(_, bits) => (ConstFn(bits), Vector.empty)
+          case Reg.Lit(_, bits) => (ConstFn(bits), Vector.empty[Int])
           case found =>
             val leaf = if found.kind == I then IntsFn(use(reg)) else LongsFn(use(reg))
-            (leaf, if found.nullable then Vector(reg) else Vector.empty)
+            (leaf, if found.nullable then Vector(reg) else Vector.empty[Int])
 
     private def integral(reg: Int): Boolean = regs(reg).kind == I || regs(reg).kind == L
 
@@ -391,11 +391,10 @@ object NarrowPipeline:
           (kind == I && regs(l).kind == I && regs(r).kind == I)
         if fits && (op < 3 || divisor != 0L) then
           val ((x, xs), (y, ys)) = (fnOf(l), fnOf(r))
-          val int = kind == I
           val fn = op match
-            case 0 => AddFn(x, y, int)
-            case 1 => SubFn(x, y, int)
-            case 2 => MulFn(x, y, int)
+            case 0 => AddFn(x, y, kind == I)
+            case 1 => SubFn(x, y, kind == I)
+            case 2 => MulFn(x, y, kind == I)
             case _ => DivFn(x, divisor)
           val leaves = (xs ++ ys).distinct
           val out = add(Reg.Tmp(kind, leaves.nonEmpty))
@@ -417,19 +416,16 @@ object NarrowPipeline:
         case ColumnExpr.Sub(left, right) => arith(left, right, 1)
         case ColumnExpr.Mul(left, right) => arith(left, right, 2)
         case ColumnExpr.Div(left, right) => arith(left, right, 3)
-        case ColumnExpr.Compare(op, left, right)
-            if integral(slots(left)) && integral(slots(right)) &&
-              (fused.contains(slots(left)) || fused.contains(slots(right))) =>
-          val (x, y) = (fnOf(slots(left)), fnOf(slots(right)))
-          val out = add(Reg.Tmp(B, x._2.nonEmpty || y._2.nonEmpty))
-          val test = (d: Int) => fnCompare(op, x, y, d)
-          kernels += test(out)
-          tested = Some((test, out))
-          out
         case ColumnExpr.Compare(op, left, right) =>
-          val (a, b, nulls) = bin(left, right, common(kindAt(left), kindAt(right)).getOrElse(D))
+          val (test, nulls) = (slots(left), slots(right)) match
+            case (l, r)
+                if integral(l) && integral(r) && (fused.contains(l) || fused.contains(r)) =>
+              val (x, y) = (fnOf(l), fnOf(r))
+              ((d: Int) => fnCompare(op, x, y, d), x._2.nonEmpty || y._2.nonEmpty)
+            case _ =>
+              val (a, b, n) = bin(left, right, common(kindAt(left), kindAt(right)).getOrElse(D))
+              ((d: Int) => compare(regs(a).kind, op, a, b, d), n)
           val out = add(Reg.Tmp(B, nulls))
-          val test = (d: Int) => compare(regs(a).kind, op, a, b, d)
           kernels += test(out)
           tested = Some((test, out))
           out
@@ -992,12 +988,10 @@ object NarrowPipeline:
         if on then if ints != null then ints(r) = fn.at(r).toInt else longs(r) = fn.at(r),
     )
 
-  private def fnCompare(
-      op: CompareOp,
-      a: (Fn, Vector[Int]),
-      b: (Fn, Vector[Int]),
-      d: Int,
-  ): Kernel =
+  /** A per-row function and the nullable registers it reads. */
+  private type Leafed = (Fn, Vector[Int])
+
+  private def fnCompare(op: CompareOp, a: Leafed, b: Leafed, d: Int): Kernel =
     val ((x, _), (y, _)) = op match
       case CompareOp.Lt | CompareOp.Le => (b, a)
       case _ => (a, b)
