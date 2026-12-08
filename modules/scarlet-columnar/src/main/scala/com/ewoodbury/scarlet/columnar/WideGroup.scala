@@ -2,14 +2,7 @@ package com.ewoodbury.scarlet.columnar
 
 import java.util.Arrays
 
-import com.ewoodbury.scarlet.core.{
-  ColumnField,
-  ColumnKind,
-  GroupShape,
-  Measure,
-  TextRule,
-  WideAggregate,
-}
+import com.ewoodbury.scarlet.core.*
 
 /**
  * Groups one int, long, or string column. A numeric measure emits count, sum, min, and max. A
