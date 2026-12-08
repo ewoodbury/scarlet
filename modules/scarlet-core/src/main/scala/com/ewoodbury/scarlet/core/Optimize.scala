@@ -1,21 +1,20 @@
 package com.ewoodbury.scarlet.core
 
 /**
- * Small rewrites on [[Rel]]. A filter moves under a project when that output column is one input
- * column. A project under another project drops columns the outer project does not read. A filter
- * on a join output moves to the side that owns the column; a right-side filter stays above a left
- * join. A filter on an aggregate key moves under the group; a filter on a measure stays above. A
- * filter moves under a compute when the predicate is not the new column; a filter on the computed
- * column stays above. A limit moves under a project or a compute, including a skip; a limit stays
+ * Small rewrites on [[Rel]]. A project over a project is one project: the outer expressions read
+ * the inner ones, so an unread inner column is gone. A literal-only subtree folds to a literal. A
+ * filter moves under a project when that output column is one input column; a filter on a computed
+ * column stays above. A filter on a join output moves to the side that owns the column; a
+ * right-side filter stays above a left join. A filter on an aggregate key moves under the group; a
+ * filter on a measure stays above. A limit moves under a project, including a skip; a limit stays
  * above a filter, a sort, or a join. Adjacent limits fuse into one skip and one count. Adjacent
  * sorts with the same keys fuse into one sort. Adjacent distincts fuse into one distinct. A filter
  * moves under a sort, and a filter of a union moves to both arms; a filter of a distinct moves
  * under it; a filter stays above a limit. A project over a join keeps only the used columns and
- * the join keys on each side. A compute whose inputs are literals folds to a literal column. A
- * project that does not read a computed column drops that compute, including under a sort or a
- * limit, without moving the project below the sort. A filter that is always true is dropped. A
- * compute moves under a project, and under the join side that owns its operands when it cannot
- * throw, so a filter on a computed join column can reach that side.
+ * the join keys on each side. A computed project column that reads one join side and cannot throw
+ * (see [[Pushable]]) moves into that side, so a filter on it can follow; the right side only for
+ * an inner join. A project drops unread trailing columns under a sort, a limit, or a filter, without
+ * moving below the sort. A filter that is always true is dropped.
  *
  * A group over an inner join reads only its key and measure columns, so the join drops the rest.
  *
@@ -24,101 +23,52 @@ package com.ewoodbury.scarlet.core
 object Optimize:
 
   def simplify(rel: Rel): Rel = rel match
-    case Rel.Filter(Rel.Project(input, spec), column, compare) =>
-      spec.lift(column) match
-        case Some((source, _)) =>
-          simplify(Rel.Project(Rel.Filter(input, source, compare), spec))
-        case None =>
-          dropTrueFilter(simplify(Rel.Project(input, spec)), column, compare)
     case Rel.Project(input, outer) =>
+      val spec = outer.map((expr, name) => folded(expr) -> name)
       simplify(input) match
-        case Rel.Project(innerInput, inner) =>
-          fuseProjects(innerInput, inner, outer) match
-            case Some(fused) => simplify(fused)
-            case None => Rel.Project(Rel.Project(innerInput, inner), outer)
-        case join: Rel.Join =>
-          prunedJoin(join, outer)
+        case Rel.Project(innerInput, inner) if spec.forall(o => readsWithin(o._1, inner.size)) =>
+          simplify(Rel.Project(innerInput, spec.map((e, n) => Expr.substitute(e, inner(_)._1) -> n)))
+        case join: Rel.Join => prunedJoin(join, spec)
         // UNION ALL keeps every row, so each arm can drop the same columns. A Distinct, an
         // intersect, or an except compares whole tuples, so a project stays above those.
         case Rel.Union(left, right) =>
-          simplify(Rel.Union(Rel.Project(left, outer), Rel.Project(right, outer)))
+          simplify(Rel.Union(Rel.Project(left, spec), Rel.Project(right, spec)))
         // A project keeps row order, so it can drop below a sort that keeps every sort key. Only
         // do that when it lets the project prune a union all or a join under the sort.
         case Rel.Sort(inner @ (_: Rel.Union | _: Rel.Join), keys)
-            if keys.forall(key => outer.exists(_._1 == key.ordinal)) =>
-          val moved = keys.map(key => key.copy(ordinal = outer.indexWhere(_._1 == key.ordinal)))
-          Rel.Sort(simplify(Rel.Project(inner, outer)), moved)
-        // A compute always appends one column. If the project never reads that column, drop it.
-        case Rel.Compute(inner, _, _)
-            if width(inner)
-              .exists(w => outer.forall((ordinal, _) => ordinal >= 0 && ordinal < w)) =>
-          simplify(Rel.Project(inner, outer))
+            if keys.forall(key => spec.exists(_._1 == Expr.Col(key.ordinal))) =>
+          val moved = keys.map(key => key.copy(ordinal = spec.indexWhere(_._1 == Expr.Col(key.ordinal))))
+          Rel.Sort(simplify(Rel.Project(inner, spec)), moved)
         case other =>
-          dropUnreadUnder(other, outer.map(_._1).toSet) match
-            case Some(pruned) => simplify(Rel.Project(pruned, outer))
-            case None => Rel.Project(other, outer)
+          dropUnreadUnder(other, spec.flatMap(o => Expr.columns(o._1)).toSet) match
+            case Some(pruned) => simplify(Rel.Project(pruned, spec))
+            case None => Rel.Project(other, spec)
     case Rel.Filter(input, column, compare) =>
       simplify(input) match
         case Rel.Project(inner, spec) =>
           spec.lift(column) match
-            case Some((source, _)) =>
+            case Some((Expr.Col(source), _)) =>
               simplify(Rel.Project(Rel.Filter(inner, source, compare), spec))
-            case None =>
-              Rel.Filter(Rel.Project(inner, spec), column, compare)
+            case _ => dropTrueFilter(Rel.Project(inner, spec), column, compare)
         case join: Rel.Join =>
           pushedJoin(join, column, compare)
         case Rel.Aggregate(inner, keys, measures) =>
           pushedGroup(inner, keys, measures, column, compare)
-        case Rel.Compute(inner, expr, name) =>
-          width(inner) match
-            case Some(innerWidth) if column >= 0 && column < innerWidth =>
-              simplify(Rel.Compute(Rel.Filter(inner, column, compare), expr, name))
-            case _ =>
-              dropTrueFilter(Rel.Compute(inner, expr, name), column, compare)
         case Rel.Sort(inner, keys) =>
           simplify(Rel.Sort(Rel.Filter(inner, column, compare), keys))
         case Rel.Union(left, right) =>
-          simplify(
-            Rel.Union(
-              Rel.Filter(left, column, compare),
-              Rel.Filter(right, column, compare),
-            ),
-          )
+          simplify(Rel.Union(Rel.Filter(left, column, compare), Rel.Filter(right, column, compare)))
         case Rel.Distinct(inner) =>
           simplify(Rel.Distinct(Rel.Filter(inner, column, compare)))
         case Rel.Except(left, right, all) =>
           simplify(
-            Rel.Except(
-              Rel.Filter(left, column, compare),
-              Rel.Filter(right, column, compare),
-              all,
-            ),
+            Rel.Except(Rel.Filter(left, column, compare), Rel.Filter(right, column, compare), all),
           )
         case Rel.Intersect(left, right, all) =>
           simplify(
-            Rel.Intersect(
-              Rel.Filter(left, column, compare),
-              Rel.Filter(right, column, compare),
-              all,
-            ),
+            Rel.Intersect(Rel.Filter(left, column, compare), Rel.Filter(right, column, compare), all),
           )
         case other => dropTrueFilter(other, column, compare)
-    case Rel.Compute(input, expr, name) =>
-      simplify(input) match
-        // Only over a join, so the compute can go on to a join side. The two projects compose.
-        case Rel.Project(inner, spec) if overJoin(inner) =>
-          (width(inner), Pushable.remap(expr, ordinal => spec.lift(ordinal).map(_._1))) match
-            case (Some(innerWidth), Some(moved)) if Pushable.freeName(inner, name) =>
-              val outer = spec :+ (innerWidth -> name)
-              simplify(Rel.Compute(inner, moved, name)) match
-                case Rel.Project(below, innerSpec)
-                    if outer.forall(o => innerSpec.isDefinedAt(o._1)) =>
-                  Rel.Project(below, outer.map((ordinal, label) => innerSpec(ordinal)._1 -> label))
-                case join: Rel.Join => Rel.Project(join, outer)
-                case _ => foldCompute(Rel.Project(inner, spec), expr, name)
-            case _ => foldCompute(Rel.Project(inner, spec), expr, name)
-        case join: Rel.Join => pushedCompute(join, expr, name)
-        case other => foldCompute(other, expr, name)
     case Rel.Aggregate(input, keys, measures) =>
       val simplified = simplify(input)
       prunedGroup(simplified, keys, measures).getOrElse(Rel.Aggregate(simplified, keys, measures))
@@ -130,8 +80,6 @@ object Optimize:
       simplify(input) match
         case Rel.Project(inner, spec) =>
           simplify(Rel.Project(Rel.Limit(inner, count, skip), spec))
-        case Rel.Compute(inner, expr, name) =>
-          simplify(Rel.Compute(Rel.Limit(inner, count, skip), expr, name))
         // Limit(Limit(x, c1, s1), c2, s2) keeps min(c2, max(0, c1 - s2)) rows after s1 + s2.
         // A sort between the two limits is left in place, so a re-sort is not skipped.
         case Rel.Limit(inner, innerCount, innerSkip)
@@ -154,6 +102,31 @@ object Optimize:
       Rel.Window(simplify(input), partitions, keys, calls, frame)
     case scan: Rel.Scan => scan
 
+  /** Appends `exprs` to every column of `input`, as one project, or `None` without known fields. */
+  def appended(input: Rel, exprs: Vector[(Expr, String)]): Option[Rel] =
+    WideFields.knownRel(input).map { fields =>
+      Rel.Project(input, fields.indices.toVector.map(o => Expr.Col(o) -> fields(o).name) ++ exprs)
+    }
+
+  private def readsWithin(expr: Expr, size: Int): Boolean =
+    Expr.columns(expr).forall(o => o >= 0 && o < size)
+
+  /** `expr` with every subtree whose leaves are literals folded to one literal. */
+  private def folded(expr: Expr): Expr = expr match
+    case Expr.Call(op, args) if args.nonEmpty =>
+      val done = args.map(folded)
+      val values = done.map(Expr.literal)
+      if values.forall(_.isDefined) then
+        LiteralFold.expr(op, values).map(Expr.lit).getOrElse(Expr.Call(op, done))
+      else Expr.Call(op, done)
+    case other => other
+
+  /** The literal `expr` always yields over input literals `cols`. */
+  private def valueOf(expr: Expr, cols: Vector[Option[ColumnLiteral]]): Option[ColumnLiteral] =
+    expr match
+      case Expr.Col(o) => cols.lift(o).flatten
+      case Expr.Call(op, args) => LiteralFold.expr(op, args.map(valueOf(_, cols)))
+
   private def pushedJoin(join: Rel.Join, column: Int, compare: ColumnCompare): Rel =
     val Rel.Join(left, right, leftKey, rightKey, broadcast, outer) = join
     (width(left), width(right)) match
@@ -161,14 +134,7 @@ object Optimize:
           if column >= 0 && column < leftWidth &&
             rightKey.ordinal >= 0 && rightKey.ordinal < rightWidth =>
         simplify(
-          Rel.Join(
-            Rel.Filter(left, column, compare),
-            right,
-            leftKey,
-            rightKey,
-            broadcast,
-            outer,
-          ),
+          Rel.Join(Rel.Filter(left, column, compare), right, leftKey, rightKey, broadcast, outer),
         )
       case (Some(leftWidth), Some(rightWidth))
           if !outer && column >= leftWidth &&
@@ -176,53 +142,56 @@ object Optimize:
         rightOrdinal(column - leftWidth, rightKey.ordinal, rightWidth) match
           case Some(source) =>
             simplify(
-              Rel.Join(
-                left,
-                Rel.Filter(right, source, compare),
-                leftKey,
-                rightKey,
-                broadcast,
-                outer,
-              ),
+              Rel.Join(left, Rel.Filter(right, source, compare), leftKey, rightKey, broadcast, outer),
             )
           case None => Rel.Filter(join, column, compare)
       case _ => Rel.Filter(join, column, compare)
 
   /**
-   * A compute over a join moves to the side that owns every operand when it cannot throw (see
-   * [[Pushable]]), so a filter on it can follow. The right side is used only for an inner join,
-   * because an unmatched left row of an outer join would read a null right side.
+   * Computed project columns that read only one join side and cannot throw move into that side as
+   * appended columns, and the project reads them back. The right side is used only for an inner
+   * join, because an unmatched left row of an outer join would read a null right side.
    */
-  private def pushedCompute(join: Rel.Join, expr: ColumnExpr, name: String): Rel =
+  private def pushedComputes(join: Rel.Join, spec: Vector[(Expr, String)]): Option[Rel] =
     val Rel.Join(left, right, leftKey, rightKey, broadcast, outer) = join
-    val stay = foldCompute(join, expr, name)
-    (width(left), width(right), WideFields.knownRel(join)) match
-      case (Some(lw), Some(rw), Some(fields))
-          if rightKey.ordinal >= 0 && rightKey.ordinal < rw && unique(
-            fields.map(_.name) :+ name,
-          ) =>
-        val onLeft = Pushable.remap(expr, o => Option.when(o >= 0 && o < lw)(o))
-        val onRight =
-          if outer then None
-          else
-            Pushable.remap(
-              expr,
-              o => if o < lw then None else rightOrdinal(o - lw, rightKey.ordinal, rw),
-            )
-        (onLeft, onRight) match
-          case (Some(moved), _)
-              if Pushable.safe(moved, left, literals(left)) && Pushable.freeName(left, name) =>
-            val pushed =
-              Rel.Join(Rel.Compute(left, moved, name), right, leftKey, rightKey, broadcast, outer)
-            val spec = fields.indices.map(o => (if o < lw then o else o + 1) -> fields(o).name)
-            simplify(Rel.Project(pushed, spec.toVector :+ (lw -> name)))
-          case (_, Some(moved))
-              if Pushable.safe(moved, right, literals(right)) && Pushable.freeName(right, name) =>
-            simplify(
-              Rel.Join(left, Rel.Compute(right, moved, name), leftKey, rightKey, broadcast, outer),
-            )
-          case _ => stay
-      case _ => stay
+    (WideFields.knownRel(left), WideFields.knownRel(right)) match
+      case (Some(lf), Some(rf)) if rightKey.ordinal >= 0 && rightKey.ordinal < rf.size =>
+        val (lw, rw) = (lf.size, rf.size)
+        def side(expr: Expr, onLeft: Boolean): Option[Expr] = expr match
+          case call: Expr.Call if Expr.columns(call).nonEmpty =>
+            if onLeft then Expr.moved(call, o => Option.when(o >= 0 && o < lw)(o))
+            else if outer then None
+            else Expr.moved(call, o => if o < lw then None else rightOrdinal(o - lw, rightKey.ordinal, rw))
+          case _ => None
+        def free(names: Vector[String], name: String) = !names.contains(name)
+        val (leftAdd, rightAdd, refs) = spec.foldLeft(
+          (Vector.empty[(Expr, String)], Vector.empty[(Expr, String)], Vector.empty[Either[Expr, (Boolean, Int)]]),
+        ) { case ((la, ra, rs), (expr, name)) =>
+          side(expr, true).filter(e =>
+            Pushable.safe(e, lf, literals(left)) && free(lf.map(_.name) ++ la.map(_._2), name),
+          ) match
+            case Some(moved) => (la :+ (moved -> name), ra, rs :+ Right((true, la.size)))
+            case None =>
+              side(expr, false).filter(e =>
+                Pushable.safe(e, rf, literals(right)) && free(rf.map(_.name) ++ ra.map(_._2), name),
+              ) match
+                case Some(moved) => (la, ra :+ (moved -> name), rs :+ Right((false, ra.size)))
+                case None => (la, ra, rs :+ Left(expr))
+        }
+        if leftAdd.isEmpty && rightAdd.isEmpty then None
+        else
+          val shift = leftAdd.size
+          val newSpec = refs.zip(spec).map {
+            case (Right((true, k)), (_, name)) => Expr.Col(lw + k) -> name
+            case (Right((false, k)), (_, name)) => Expr.Col(lw + shift + rw - 1 + k) -> name
+            case (Left(expr), (_, name)) =>
+              Expr.substitute(expr, o => Expr.Col(if o < lw then o else o + shift)) -> name
+          }
+          for
+            newLeft <- if leftAdd.isEmpty then Some(left) else appended(left, leftAdd)
+            newRight <- if rightAdd.isEmpty then Some(right) else appended(right, rightAdd)
+          yield Rel.Project(Rel.Join(newLeft, newRight, leftKey, rightKey, broadcast, outer), newSpec)
+      case _ => None
 
   /**
    * A group over an inner join, or over a project of one, reads only its keys and measure columns,
@@ -235,14 +204,9 @@ object Optimize:
           if innerJoin(input) && used.forall(fields.isDefinedAt) && used.size < fields.size &&
             unique(used.map(fields(_).name)) =>
         val at = used.zipWithIndex.toMap
-        val pruned = simplify(Rel.Project(input, used.map(o => o -> fields(o).name)))
+        val pruned = simplify(Rel.Project(input, used.map(o => Expr.Col(o) -> fields(o).name)))
         Some(Rel.Aggregate(pruned, keys.map(at), measures.map(_.moved(at))))
       case _ => None
-
-  private def overJoin(rel: Rel): Boolean = rel match
-    case _: Rel.Join => true
-    case Rel.Project(input, _) => overJoin(input)
-    case _ => false
 
   private def innerJoin(rel: Rel): Boolean = rel match
     case join: Rel.Join => !join.outer
@@ -264,57 +228,51 @@ object Optimize:
       case None =>
         Rel.Filter(Rel.Aggregate(input, keys, measures), column, compare)
 
-  private def prunedJoin(join: Rel.Join, outer: Vector[(Int, String)]): Rel =
+  private def prunedJoin(join: Rel.Join, outer: Vector[(Expr, String)]): Rel =
+    pushedComputes(join, outer) match
+      case Some(Rel.Project(moved: Rel.Join, spec)) =>
+        simplify(Rel.Project(Rel.Join(simplify(moved.left), simplify(moved.right), moved.leftKey, moved.rightKey, moved.broadcast, moved.outer), spec))
+      case _ => prunedColumns(join, outer)
+
+  private def prunedColumns(join: Rel.Join, outer: Vector[(Expr, String)]): Rel =
     val Rel.Join(left, right, leftKey, rightKey, broadcast, isOuter) = join
+    val read = outer.flatMap(o => Expr.columns(o._1)).toSet
     (width(left), width(right)) match
       case (Some(leftWidth), Some(rightWidth))
           if leftKey.ordinal >= 0 && leftKey.ordinal < leftWidth &&
             rightKey.ordinal >= 0 && rightKey.ordinal < rightWidth &&
-            outer.forall((ordinal, _) => ordinal >= 0 && ordinal < leftWidth + rightWidth - 1) =>
-        val usedLeft = usedJoinLeft(outer, leftWidth, leftKey.ordinal)
-        val usedRight = usedJoinRight(outer, leftWidth, rightKey.ordinal, rightWidth)
+            read.forall(ordinal => ordinal >= 0 && ordinal < leftWidth + rightWidth - 1) =>
+        val usedLeft = read.filter(_ < leftWidth) + leftKey.ordinal
+        val usedRight = read.flatMap { ordinal =>
+          if ordinal >= leftWidth then rightOrdinal(ordinal - leftWidth, rightKey.ordinal, rightWidth)
+          else None
+        } + rightKey.ordinal
         val leftKept = keptOrdinals(usedLeft, leftWidth)
         val rightKept = keptOrdinals(usedRight, rightWidth)
         if leftKept.size == leftWidth && rightKept.size == rightWidth then Rel.Project(join, outer)
         else
           val (newLeft, leftMap) = pruneInput(left, leftKept)
           val (newRight, rightMap) = pruneInput(right, rightKept)
-          val newRightKey = rightMap(rightKey.ordinal)
           val newJoin = Rel.Join(
             newLeft,
             newRight,
             JoinKey(leftMap(leftKey.ordinal)),
-            JoinKey(newRightKey),
+            JoinKey(rightMap(rightKey.ordinal)),
             broadcast,
             isOuter,
           )
           val payload = rightKept.filter(ordinal => ordinal != rightKey.ordinal)
-          val newOuter = outer.flatMap { (ordinal, name) =>
-            if ordinal < leftWidth then leftMap.get(ordinal).map(source => (source, name))
+          def at(ordinal: Int): Option[Int] =
+            if ordinal < leftWidth then leftMap.get(ordinal)
             else
               rightOrdinal(ordinal - leftWidth, rightKey.ordinal, rightWidth).flatMap { source =>
                 val index = payload.indexOf(source)
-                if index >= 0 then Some((leftKept.size + index, name)) else None
+                Option.when(index >= 0)(leftKept.size + index)
               }
-          }
+          val newOuter = outer.flatMap((expr, name) => Expr.moved(expr, at).map(_ -> name))
           if newOuter.size != outer.size then Rel.Project(join, outer)
           else simplify(Rel.Project(newJoin, newOuter))
       case _ => Rel.Project(join, outer)
-
-  private def usedJoinLeft(outer: Vector[(Int, String)], leftWidth: Int, leftKey: Int): Set[Int] =
-    outer.collect { case (ordinal, _) if ordinal < leftWidth => ordinal }.toSet + leftKey
-
-  private def usedJoinRight(
-      outer: Vector[(Int, String)],
-      leftWidth: Int,
-      rightKey: Int,
-      rightWidth: Int,
-  ): Set[Int] =
-    val fromOuter = outer.flatMap { (ordinal, _) =>
-      if ordinal >= leftWidth then rightOrdinal(ordinal - leftWidth, rightKey, rightWidth)
-      else None
-    }.toSet
-    fromOuter + rightKey
 
   private def keptOrdinals(used: Set[Int], inputWidth: Int): Vector[Int] =
     (0 until inputWidth).filter(used.contains).toVector
@@ -322,21 +280,12 @@ object Optimize:
   private def pruneInput(input: Rel, kept: Vector[Int]): (Rel, Map[Int, Int]) =
     val remap = kept.zipWithIndex.toMap
     if kept.size == width(input).getOrElse(-1) then (input, remap)
-    else (Rel.Project(input, kept.map(ordinal => ordinal -> s"c$ordinal")), remap)
-
-  private def foldCompute(input: Rel, expr: ColumnExpr, name: String): Rel =
-    literals(input).flatMap(cols => LiteralFold.expr(expr, cols)) match
-      case Some(lit) =>
-        expr match
-          case ColumnExpr.Lit(current) if LiteralFold.same(current, lit) =>
-            Rel.Compute(input, expr, name)
-          case _ => Rel.Compute(input, ColumnExpr.Lit(lit), name)
-      case None => Rel.Compute(input, expr, name)
+    else (Rel.Project(input, kept.map(ordinal => Expr.Col(ordinal) -> s"c$ordinal")), remap)
 
   /**
-   * Drops trailing unread computes, and trailing unread project columns, under a sort, limit, or
-   * filter. Sort keys and filter columns stay in the needed set, so a used compute is kept. Output
-   * ordinals of kept columns do not change, because only a trailing suffix is dropped.
+   * Drops trailing unread project columns under a sort, limit, or filter. Sort keys and filter
+   * columns stay in the needed set. Output ordinals of kept columns do not change, because only a
+   * trailing suffix is dropped.
    */
   private def dropUnreadUnder(rel: Rel, needed: Set[Int]): Option[Rel] = rel match
     case Rel.Sort(inner, keys) =>
@@ -350,12 +299,6 @@ object Optimize:
       if used.nonEmpty && used.max + 1 < spec.size then
         Some(simplify(Rel.Project(inner, spec.take(used.max + 1))))
       else None
-    case Rel.Compute(inner, _, _) =>
-      width(inner) match
-        case Some(w)
-            if !needed.contains(w) && needed.forall(ordinal => ordinal >= 0 && ordinal < w) =>
-          Some(dropUnreadUnder(inner, needed).getOrElse(inner))
-        case _ => None
     case _ => None
 
   private def fusedSkip(innerSkip: Int, outerSkip: Int): Int =
@@ -378,9 +321,7 @@ object Optimize:
     case Rel.Scan(schema, _) => Some(Vector.fill(schema.fields.size)(None))
     case Rel.Filter(input, _, _) => literals(input)
     case Rel.Project(input, spec) =>
-      literals(input).map(cols => spec.map((ordinal, _) => cols.lift(ordinal).flatten))
-    case Rel.Compute(input, expr, _) =>
-      literals(input).map(cols => cols :+ LiteralFold.expr(expr, cols))
+      literals(input).map(cols => spec.map((expr, _) => valueOf(expr, cols)))
     case Rel.Sort(input, _) => literals(input)
     case Rel.Limit(input, _, _) => literals(input)
     case Rel.Distinct(input) => literals(input)
@@ -396,7 +337,6 @@ object Optimize:
     case Rel.Scan(schema, _) => Some(schema.fields.size)
     case Rel.Filter(input, _, _) => width(input)
     case Rel.Project(_, spec) => Some(spec.size)
-    case Rel.Compute(input, _, _) => width(input).map(_ + 1)
     case Rel.Join(left, right, _, rightKey, _, _) =>
       for
         leftWidth <- width(left)
@@ -411,17 +351,3 @@ object Optimize:
     case Rel.Intersect(left, _, _) => width(left)
     case Rel.Except(left, _, _) => width(left)
     case Rel.Window(input, _, _, calls, _) => width(input).map(_ + calls.size)
-
-  private def fuseProjects(
-      input: Rel,
-      inner: Vector[(Int, String)],
-      outer: Vector[(Int, String)],
-  ): Option[Rel] =
-    val inRange = outer.forall((ordinal, _) => ordinal >= 0 && ordinal < inner.size)
-    val needed = outer.map((ordinal, _) => ordinal).distinct.sorted
-    if !inRange || needed.size >= inner.size then None
-    else
-      val remap = needed.zipWithIndex.toMap
-      val newInner = needed.flatMap(inner.lift)
-      val newOuter = outer.map((ordinal, name) => (remap(ordinal), name))
-      Some(Rel.Project(Rel.Project(input, newInner), newOuter))

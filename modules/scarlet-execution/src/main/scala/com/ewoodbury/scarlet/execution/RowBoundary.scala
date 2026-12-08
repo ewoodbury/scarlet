@@ -307,7 +307,6 @@ private[execution] object RowBoundary:
     case Rel.Scan(_, _) => true
     case Rel.Filter(input, _, _) => narrowRel(input)
     case Rel.Project(input, _) => narrowRel(input)
-    case Rel.Compute(input, _, _) => narrowRel(input)
     case _ => false
 
   private def numeric(descriptor: Plan.SourceDescriptor): Boolean =

@@ -73,7 +73,7 @@ final case class DistCollection[A](plan: Plan[A]):
       ev: A =:= WideRow,
   ): DistCollection[WideRow] =
     DistCollection(
-      WideRel.map(widePlan)(rel => Rel.Project(rel, spec)),
+      WideRel.map(widePlan)(rel => Rel.Project(rel, spec.map((o, name) => Expr.Col(o) -> name))),
     )
 
   /**
@@ -82,12 +82,17 @@ final case class DistCollection[A](plan: Plan[A]):
    * `decimal(10, 0)`, and a long is `decimal(18, 0)`. A decimal beside a float widens to double. A
    * decimal divide stores 18 digits at a scale from 4 through 8 and rounds half away from zero. A
    * compare yields bool. Null in an input yields null. Divide refuses a present zero. `length` of
-   * a string is an int. Other string expressions are not in this set.
+   * a string is an int. Other string expressions are not in this set. The input columns must be
+   * known.
    */
   def compute(expr: ColumnExpr, name: String)(using ev: A =:= WideRow): DistCollection[WideRow] =
     WideFields.known(widePlan).foreach(fields => ColumnExpr.checked(expr, fields, name))
     DistCollection(
-      WideRel.map(widePlan)(rel => Rel.Compute(rel, expr, name)),
+      WideRel.map(widePlan) { rel =>
+        Optimize.appended(rel, Vector(Expr.of(expr) -> name)).getOrElse {
+          throw new IllegalArgumentException("a computed column needs known input columns")
+        }
+      },
     )
 
   /**

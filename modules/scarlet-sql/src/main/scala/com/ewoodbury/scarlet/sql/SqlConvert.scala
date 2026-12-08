@@ -258,7 +258,6 @@ private object SqlConvert:
     case Rel.Join(_, _, _, _, _, _) => true
     case Rel.Filter(input, _, _) => relationalJoin(input)
     case Rel.Project(input, _) => relationalJoin(input)
-    case Rel.Compute(input, _, _) => relationalJoin(input)
     case Rel.Sort(input, _) => relationalJoin(input)
     case Rel.Limit(input, _, _) => relationalJoin(input)
     case Rel.Distinct(input) => relationalJoin(input)

@@ -58,9 +58,6 @@ private[execution] object RelStage:
     case Rel.Project(input, spec) =>
       val (child, rest) = physical(input, sources)
       (child.flatMap(op => project(op, spec)), rest)
-    case Rel.Compute(input, expr, name) =>
-      val (child, rest) = physical(input, sources)
-      (child.flatMap(op => compute(op, expr, name)), rest)
     case Rel.Aggregate(input, keys, measures) =>
       val (child, rest) = physical(input, sources)
       (child.flatMap(op => group(op, keys, measures)), rest)
@@ -150,21 +147,22 @@ private[execution] object RelStage:
         .filter(row => row.cells.lift(column).exists(compare.matches))
         .toVector
       (Seq(Partition(kept)), rest)
-    case Rel.Project(input, spec) =>
-      WidePack.checked(spec)
+    case Rel.Project(input, spec) if spec.forall(_._1.isInstanceOf[Expr.Col]) =>
+      val ordinals = columnsOf(spec)
+      WidePack.checked(ordinals)
       val (parts, rest) = run(input, sources, query)
       val projected = parts.map { part =>
-        WidePack.keep(Partition(WidePack.rowsOf(part.data).toVector), spec)
+        WidePack.keep(Partition(WidePack.rowsOf(part.data).toVector), ordinals)
       }
       (projected, rest)
     // Optimize can move a compute under a join, onto a side that only runs here.
-    case Rel.Compute(input, expr, name) =>
+    case Rel.Project(input, spec) =>
       val (parts, rest) = run(input, sources, query)
       if emptyParts(parts) then (Seq(Partition(Vector.empty[WideRow])), rest)
       else
         WidePack
           .fieldsFromParts(parts)
-          .flatMap(fields => compute(columnScan(parts, fields), expr, name)) match
+          .flatMap(fields => project(columnScan(parts, fields), spec)) match
           case Some(op) => (ColumnStage.partitions(op, query), rest)
           case None => throw refused(rel)
     case Rel.Sort(input, keys) =>
@@ -244,11 +242,37 @@ private[execution] object RelStage:
         Some(PhysicalOp.WideFilter(child, column, compare))
       case _ => None
 
-  private def project(child: PhysicalOp, spec: Vector[(Int, String)]): Option[PhysicalOp] =
+  private def select(child: PhysicalOp, spec: Vector[(Int, String)]): Option[PhysicalOp] =
     WideLowering.fieldsOf(child) match
       case Some(fields) if legal(spec, fields) =>
         Some(PhysicalOp.WideProject(child, spec))
       case _ => None
+
+  /**
+   * The computes of `spec`'s trees, each once, then a select of its columns. A compute that is one
+   * output column takes that name when it is free; another is a `$t` temporary. A spec that is every
+   * child column then those computes in order needs no select.
+   */
+  private def project(child: PhysicalOp, spec: Vector[(Expr, String)]): Option[PhysicalOp] =
+    WideLowering.fieldsOf(child).flatMap { fields =>
+      val width = fields.size
+      val (computes, ats) = Expr.flatten(spec.map(_._1), width)
+      val names = computes.indices.foldLeft(fields.map(_.name)) { (taken, k) =>
+        val wanted = spec.indices.find(i => ats(i) == width + k).map(spec(_)._2)
+        taken :+ wanted.filterNot(taken.contains).getOrElse(s"$$t$k")
+      }
+      computes.zipWithIndex
+        .foldLeft(Option(child)) { case (op, (expr, k)) =>
+          op.flatMap(compute(_, expr, names(width + k)))
+        }
+        .flatMap { op =>
+          if ats == names.indices.toVector && spec.map(_._2) == names then Some(op)
+          else select(op, ats.zip(spec.map(_._2)))
+        }
+    }
+
+  private def columnsOf(spec: Vector[(Expr, String)]): Vector[(Int, String)] =
+    spec.collect { case (Expr.Col(o), name) => o -> name }
 
   private def compute(child: PhysicalOp, expr: ColumnExpr, name: String): Option[PhysicalOp] =
     if name.isEmpty then None

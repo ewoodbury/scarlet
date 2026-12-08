@@ -12,8 +12,7 @@ package com.ewoodbury.scarlet.core
 enum Rel:
   case Scan(schema: Schema, rows: Option[Long] = None)
   case Filter(input: Rel, column: Int, compare: ColumnCompare)
-  case Project(input: Rel, spec: Vector[(Int, String)])
-  case Compute(input: Rel, expr: ColumnExpr, name: String)
+  case Project(input: Rel, spec: Vector[(Expr, String)])
   case Join(
       left: Rel,
       right: Rel,
