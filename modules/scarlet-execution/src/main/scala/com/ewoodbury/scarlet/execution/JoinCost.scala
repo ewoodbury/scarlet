@@ -26,7 +26,7 @@ private[execution] object JoinCost:
    */
   private[execution] def knownRows(op: PhysicalOp): Option[Long] = op match
     case PhysicalOp.WideFilter(child, _, _) => knownRows(child)
-    case PhysicalOp.WideProject(child, _) => knownRows(child)
+    case PhysicalOp.WideProject(child, _, _) => knownRows(child)
     case PhysicalOp.Scan(_, partitions) =>
       val sizes = partitions.iterator
       var total = 0L

@@ -349,7 +349,7 @@ trait ColumnarContractFixture extends Matchers:
     case PhysicalOp.Filter(child, _) => preservesPartitions(child)
     case PhysicalOp.Project(child) => preservesPartitions(child)
     case PhysicalOp.WideFilter(child, _, _) => preservesPartitions(child)
-    case PhysicalOp.WideProject(child, _) => preservesPartitions(child)
+    case PhysicalOp.WideProject(child, _, _) => preservesPartitions(child)
     case PhysicalOp.Pipeline(child, _) => preservesPartitions(child)
     case PhysicalOp.Column(child, _) => preservesPartitions(child)
     case PhysicalOp.MapValue(child) => preservesPartitions(child)

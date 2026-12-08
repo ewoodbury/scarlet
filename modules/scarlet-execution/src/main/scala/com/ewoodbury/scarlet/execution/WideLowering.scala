@@ -15,16 +15,7 @@ private[execution] object WideLowering:
       schema(partitions)
     case PhysicalOp.WideFilter(child, _, _) =>
       fieldsOf(child)
-    case PhysicalOp.WideProject(child, spec) =>
-      fieldsOf(child).flatMap { fields =>
-        spec.foldLeft(Option(Vector.empty[ColumnField])) { case (acc, (expr, name)) =>
-          acc.flatMap { out =>
-            expr match
-              case Expr.Col(at) => fields.lift(at).map(field => out :+ field.copy(name = name))
-              case call => Expr.kind(call, fields).map(kind => out :+ ColumnField(name, kind))
-          }
-        }
-      }
+    case PhysicalOp.WideProject(_, _, fields) => Some(fields)
     case PhysicalOp.WideHashJoin(left, right, _, rightKey) =>
       joinedFields(left, right, rightKey)
     case PhysicalOp.WideBroadcastJoin(left, right, _, rightKey) =>

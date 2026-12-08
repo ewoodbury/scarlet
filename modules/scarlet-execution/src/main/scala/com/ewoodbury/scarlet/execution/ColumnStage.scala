@@ -398,14 +398,14 @@ private[execution] object ColumnStage:
       compiled(child).map(tree => chain(tree, Piece.Limit(count, skip)))
     case PhysicalOp.WideFilter(child, ordinal, compare) =>
       compiled(child).map(tree => addStep(tree, Step.Filter(ordinal, compare)))
-    case PhysicalOp.WideProject(child, spec) if spec.forall(_._1.isInstanceOf[Expr.Col]) =>
+    case PhysicalOp.WideProject(child, spec, _) if spec.forall(_._1.isInstanceOf[Expr.Col]) =>
       val select = spec.collect { case (Expr.Col(ordinal), name) => ordinal -> name }
       compiled(child).map(tree => addStep(tree, Step.Project(select)))
-    case PhysicalOp.WideProject(child, spec) =>
+    case PhysicalOp.WideProject(child, spec, _) =>
       for
         tree <- compiled(child)
         fields <- WideLowering.fieldsOf(child)
-        steps <- projectSteps(fields, spec)
+        (steps, _) <- projectSteps(fields, spec)
       yield steps.foldLeft(tree)(addStep)
     case PhysicalOp.WideGroup(child, key, measure, key2, distinct, textMin, sum2) =>
       compiled(child).map { tree =>
@@ -497,37 +497,45 @@ private[execution] object ColumnStage:
   private[execution] def projectSteps(
       fields: Vector[ColumnField],
       spec: Vector[(Expr, String)],
-  ): Option[Vector[Step]] = appendSteps(fields, spec).orElse(flatSteps(fields, spec))
+  ): Option[(Vector[Step], Vector[ColumnField])] =
+    appendSteps(fields, spec).orElse(flatSteps(fields, spec))
 
   /**
    * The common API shape: every input column in order, then one-level computes under new names.
    */
+  @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.While"))
   private def appendSteps(
       fields: Vector[ColumnField],
       spec: Vector[(Expr, String)],
-  ): Option[Vector[Step]] =
+  ): Option[(Vector[Step], Vector[ColumnField])] =
     val width = fields.size
-    val names = spec.map(_._2)
-    val kept = spec.size > width && (0 until width).forall { o =>
-      spec(o)._1 == Expr.Col(o) && names(o) == fields(o).name
-    }
-    if !kept || names.distinct.size != names.size then None
-    else
-      spec
-        .drop(width)
-        .foldLeft(Option((fields, Vector.empty[Step]))) { case (acc, (expr, name)) =>
-          for
-            (known, steps) <- acc
-            compute <- Expr.leaf(expr)
-            kind <- ColumnExpr.resultKind(compute, known)
-          yield (known :+ ColumnField(name, kind), steps :+ Step.Compute(compute, name))
-        }
-        .map(_._2)
+    var ok = spec.size > width
+    var at = 0
+    while ok && at < width do
+      ok = spec(at) match
+        case (Expr.Col(from), name) => from == at && name.equals(fields(at).name)
+        case _ => false
+      at += 1
+    var known = fields
+    val steps = Vector.newBuilder[Step]
+    while ok && at < spec.size do
+      val (expr, name) = spec(at)
+      val step = Expr
+        .leaf(expr)
+        .filter(_ => !known.exists(_.name.equals(name)))
+        .flatMap(compute => ColumnExpr.resultKind(compute, known).map(compute -> _))
+      step match
+        case Some((compute, kind)) =>
+          known = known :+ ColumnField(name, kind)
+          steps += Step.Compute(compute, name)
+        case None => ok = false
+      at += 1
+    Option.when(ok)((steps.result(), known))
 
   private def flatSteps(
       fields: Vector[ColumnField],
       spec: Vector[(Expr, String)],
-  ): Option[Vector[Step]] =
+  ): Option[(Vector[Step], Vector[ColumnField])] =
     val width = fields.size
     val (computes, ats) = Expr.flatten(spec.map(_._1), width)
     val names = computes.indices.foldLeft(fields.map(_.name)) { (taken, k) =>
@@ -543,9 +551,10 @@ private[execution] object ColumnStage:
     }
     val select = ats.zip(spec.map(_._2))
     val whole = ats == names.indices.toVector && spec.map(_._2) == names
-    all.filter(known => whole || legal(select, known)).map { _ =>
-      computes.indices.toVector.map(k => Step.Compute(computes(k), names(width + k))) ++
-        Option.when(!whole)(Step.Project(select))
+    all.filter(known => whole || legal(select, known)).map { known =>
+      val steps = computes.indices.toVector.map(k => Step.Compute(computes(k), names(width + k)))
+      if whole then (steps, known)
+      else (steps :+ Step.Project(select), select.map((o, name) => known(o).copy(name = name)))
     }
 
   /** Distinct in-range ordinals; a repeated name is only one the input already repeats. */

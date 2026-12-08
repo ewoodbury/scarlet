@@ -133,7 +133,7 @@ private[execution] object PhysicalOpShape:
     case StringSortMergeFullOuter(left, right) =>
       s"StringSortMergeFullOuter(${left.shape}, ${right.shape})"
     case WideFilter(child, columnOrdinal, _) => s"WideFilter$columnOrdinal(${child.shape})"
-    case WideProject(child, spec) =>
+    case WideProject(child, spec, _) =>
       val name =
         if spec.forall(_._1.isInstanceOf[com.ewoodbury.scarlet.core.Expr.Col]) then "WideProject"
         else "WideCompute"

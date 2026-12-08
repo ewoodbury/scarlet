@@ -45,11 +45,16 @@ object ColumnLower:
             rightKey.ordinal,
           ) =>
         val swapped = emitJoin(right, left, rightKey, leftKey, None, outer = false)
-        PhysicalOp.WideProject(
-          swapped,
-          restoreSpec(leftFields, rightFields, leftKey.ordinal, rightKey.ordinal)
-            .map((ordinal, name) => Expr.Col(ordinal) -> name),
-        )
+        val spec = restoreSpec(leftFields, rightFields, leftKey.ordinal, rightKey.ordinal)
+        WideLowering
+          .fieldsOf(swapped)
+          .fold(emitJoin(left, right, leftKey, rightKey, None, false)) { joined =>
+            PhysicalOp.WideProject(
+              swapped,
+              spec.map((ordinal, name) => Expr.Col(ordinal) -> name),
+              spec.map((ordinal, name) => joined(ordinal).copy(name = name)),
+            )
+          }
       case _ =>
         emitJoin(left, right, leftKey, rightKey, None, outer = false)
 

@@ -801,9 +801,10 @@ enum PhysicalOp:
 
   /**
    * Each output column is a child column or an expression tree over child columns. A null input
-   * yields null. Output kind is the child's kind. There is no spill.
+   * yields null. Output kind is the child's kind. There is no spill. `fields` is the output
+   * schema, worked out once when the project is lowered.
    */
-  case WideProject(child: PhysicalOp, spec: Vector[(Expr, String)])
+  case WideProject(child: PhysicalOp, spec: Vector[(Expr, String)], fields: Vector[ColumnField])
 
   /**
    * Inner hash join of two wide rows on one int or long key. The right side is the build. A null
