@@ -101,59 +101,41 @@ object WideOrder:
       else
         val cmp = java.lang.Long.compare(values(row), values(root))
         if cmp == 0 then before(row, root) else (cmp < 0) != descending
-    val heap = new RowHeap(count, before, beats)
+    // A max-heap on `before`: the root is the worst row kept.
+    val heap = new Array[Int](count)
+    var size = 0
+    def down(start: Int): Unit =
+      var at = start
+      var done = false
+      while !done do
+        val left = at * 2 + 1
+        val right = left + 1
+        var worst = at
+        if left < size && before(heap(worst), heap(left)) then worst = left
+        if right < size && before(heap(worst), heap(right)) then worst = right
+        if worst == at then done = true
+        else
+          val swap = heap(at)
+          heap(at) = heap(worst)
+          heap(worst) = swap
+          at = worst
     var row = 0
     while row < until do
-      heap.offer(row)
-      row += 1
-    heap.rows
-
-  /**
-   * The `count` best rows offered, under `before`, in no order: a max-heap whose root is the worst
-   * row kept. A full heap tests a new row against that root with `beats`, a cheaper `before` when
-   * the caller has one. The one heap behind [[top]] and the typed int-pair take.
-   */
-  private[scarlet] final class RowHeap(
-      count: Int,
-      before: (Int, Int) => Boolean,
-      beats: (Int, Int) => Boolean,
-  ):
-    def this(count: Int, before: (Int, Int) => Boolean) = this(count, before, before)
-    private val heap = new Array[Int](count)
-    private var size = 0
-
-    def offer(row: Int): Unit =
       if size < count then
         heap(size) = row
         size += 1
         var at = size - 1
         while at > 0 && before(heap((at - 1) / 2), heap(at)) do
-          swap(at, (at - 1) / 2)
-          at = (at - 1) / 2
+          val parent = (at - 1) / 2
+          val swap = heap(at)
+          heap(at) = heap(parent)
+          heap(parent) = swap
+          at = parent
       else if count > 0 && beats(row, heap(0)) then
         heap(0) = row
-        var at = 0
-        var done = false
-        while !done do
-          val left = at * 2 + 1
-          val right = left + 1
-          var worst = at
-          if left < size && before(heap(worst), heap(left)) then worst = left
-          if right < size && before(heap(worst), heap(right)) then worst = right
-          if worst == at then done = true
-          else
-            swap(at, worst)
-            at = worst
-
-    /** The worst row kept once the heap is full; -1 before. */
-    def root: Int = if size < count || count == 0 then -1 else heap(0)
-
-    def rows: Array[Int] = java.util.Arrays.copyOf(heap, size)
-
-    private def swap(a: Int, b: Int): Unit =
-      val held = heap(a)
-      heap(a) = heap(b)
-      heap(b) = held
+        down(0)
+      row += 1
+    java.util.Arrays.copyOf(heap, size)
 
   /** Rows `ascending` of the batches read as one, in that order. Only those rows are copied. */
   private def picked(batches: IndexedSeq[ColumnBatch], ascending: Array[Int]): ColumnBatch =
