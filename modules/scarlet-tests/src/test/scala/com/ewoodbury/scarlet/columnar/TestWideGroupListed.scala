@@ -9,7 +9,8 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, Measure}
  * A listed group of int and long sums, mins, maxes, and present counts on one int or long key runs
  * on the [[WideGroup]] key table and gives the same groups and fields as [[WideGroupList]]: a null
  * key is dropped, a null measure counts but leaves sum, min, and max alone, and a present count is
- * zero for a key whose values are all null. Other lists stay on [[WideGroupList]].
+ * zero for a key whose values are all null. A list with no key is one group on the same
+ * accumulators. Other lists stay on [[WideGroupList]].
  */
 final class TestWideGroupListed extends AnyFlatSpec with Matchers:
 
@@ -76,4 +77,26 @@ final class TestWideGroupListed extends AnyFlatSpec with Matchers:
     WideGroup.listed(Seq.empty, f, Vector(0), Vector(Measure.Sum(4))).isEmpty shouldBe true
     WideGroup.listed(Seq.empty, f, Vector(0, 1), Vector(Measure.Sum(2))).isEmpty shouldBe true
     WideGroup.listed(Seq.empty, f, Vector(0), Vector.empty[Measure]).isEmpty shouldBe true
+  }
+
+  it should "fold a global list (no key) into one group like the list fold, empty input too" in {
+    val measures = Vector(
+      Measure.Sum(1),
+      Measure.Present(2),
+      Measure.Min(1),
+      Measure.Max(2),
+      Measure.Present(3),
+      Measure.Max(3),
+    )
+    Seq(batches(false), Seq.empty[ColumnBatch]).foreach { input =>
+      val (out, batch) = WideGroup.listed(input, fields(false), Vector.empty, measures).get
+      val (expectedFields, expected) =
+        WideGroupList.aggregate(input, fields(false), Vector.empty, measures)
+      out shouldBe expectedFields
+      batch.schema shouldBe expected.schema
+      batch.length shouldBe 1
+      rows(batch) shouldBe rows(expected)
+    }
+    val f = fields(false)
+    WideGroup.listed(Seq.empty, f, Vector.empty, Vector(Measure.Distinct(1))).isEmpty shouldBe true
   }

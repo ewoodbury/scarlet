@@ -37,19 +37,15 @@ object WideGroup:
         key2 match
           case Some(second) => WideGroupPair.aggregate(batches, fields, key, second, measure)
           case None => aggregateOne(batches, fields, key, measure)
-    val summed = built
-    distinct match
-      case None => summed
-      case Some(ordinal) =>
-        val full = WideAggregate
-          .output(fields, key, measure, key2, Some(ordinal), textMin)
-          .getOrElse {
-            throw new IllegalArgumentException(
-              s"column $ordinal of ${fields.map(_.kind)} is not a distinct count",
-            )
-          }
-        val batch = WideDistinct.attach(summed._2, batches, fields, key, key2, ordinal)
-        (full, batch)
+    distinct.fold(built) { ordinal =>
+      val full =
+        WideAggregate.output(fields, key, measure, key2, Some(ordinal), textMin).getOrElse {
+          throw new IllegalArgumentException(
+            s"column $ordinal of ${fields.map(_.kind)} is not a distinct count",
+          )
+        }
+      (full, WideDistinct.attach(built._2, batches, fields, key, key2, ordinal))
+    }
 
   private def textKey(fields: Vector[ColumnField], ordinal: Int): Boolean =
     ordinal >= 0 && ordinal < fields.size && fields(ordinal).kind == ColumnKind.Utf8
@@ -92,7 +88,8 @@ object WideGroup:
   /**
    * A list of sums, mins, maxes, and present counts of int or long columns on one int or long key,
    * on the same table as the one-measure kernel: one accumulator per measure column, filled column
-   * by column. None for any other list, which [[WideGroupList]] folds instead.
+   * by column. With no key the list is one group on those accumulators, without the table. None
+   * for any other list, which [[WideGroupList]] folds instead.
    */
   def listed(
       batches: Seq[ColumnBatch],
@@ -115,19 +112,37 @@ object WideGroup:
       case Measure.Present(at) => Some((columns.indexOf(at), 4))
       case Measure.Distinct(_) => None
     }
+    val keyed = keys match
+      case Vector(only) => integral(only).map(int => Some((only, int)))
+      case Vector() if distinct.isEmpty => Some(None)
+      case _ => None
     for
-      key <- keys match
-        case Vector(only) => Some(only)
-        case _ => None
-      intKey <- integral(key)
+      key <- keyed
       if columns.nonEmpty && columns.forall(integral(_).isDefined) && picks.forall(_.isDefined)
       out <- GroupShape.output(fields, keys, measures)
     yield
       val present = body.exists(_.isInstanceOf[Measure.Present])
-      val table = new Keys(intKey, columns.map(fields(_).kind), present)
-      table.absorb(batches, key, columns)
-      val grouped = table.emit(picks.flatten)
-      (out, distinct.fold(grouped)(WideDistinct.attach(grouped, batches, fields, key, None, _)))
+      key match
+        case None => (out, global(batches, fields, columns, picks.flatten, present))
+        case Some((at, intKey)) =>
+          val table = new Keys(intKey, columns.map(fields(_).kind), present)
+          table.absorb(batches, at, columns)
+          val grouped = table.emit(picks.flatten)
+          (out, distinct.fold(grouped)(WideDistinct.attach(grouped, batches, fields, at, None, _)))
+
+  /** One group over every row, written as [[Keys.emit]] writes a group past its key. */
+  private def global(
+      batches: Seq[ColumnBatch],
+      fields: Vector[ColumnField],
+      columns: Vector[Int],
+      picks: Vector[(Int, Int)],
+      present: Boolean,
+  ): ColumnBatch =
+    val sides = columns.map(at => new Measures(fields(at).kind, present))
+    batches.foreach(batch => sides.indices.foreach(i => sides(i).rows(batch, columns(i))(_ => 0)))
+    val built = sides.map(_.columns(Array(0)))
+    val out = built(0)(0) +: picks.map((side, at) => built(side)(at))
+    new ColumnBatch(out.map(_.logicalType), out, 1)
 
   private enum Family:
     case Ints, Longs, Doubles, Floats

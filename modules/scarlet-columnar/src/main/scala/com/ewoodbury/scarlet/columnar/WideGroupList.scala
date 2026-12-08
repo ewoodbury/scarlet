@@ -38,72 +38,13 @@ object WideGroupList:
       keys: Vector[Int],
       measures: Vector[Measure],
   ): Vector[Vector[Cell]] =
-    val used = keys.toSet ++ measures.map(ordinalOf)
+    val used = keys.toSet ++ measures.map(_.source)
     Vector.tabulate(batch.length) { row =>
       fields.indices.map { ordinal =>
-        if used.contains(ordinal) then cell(batch, ordinal, fields(ordinal).kind, row)
+        if used.contains(ordinal) then WideBatch.cellAt(batch, fields, ordinal, row)
         else Cell.Null
       }.toVector
     }
-
-  private def ordinalOf(measure: Measure): Int = measure match
-    case Measure.Sum(column) => column
-    case Measure.Min(column) => column
-    case Measure.Max(column) => column
-    case Measure.Distinct(column) => column
-    case Measure.Present(column) => column
-
-  private def cell(batch: ColumnBatch, ordinal: Int, kind: ColumnKind, row: Int): Cell =
-    val column = batch.columns.lift(ordinal).getOrElse {
-      throw new IllegalArgumentException(s"column $ordinal outside width ${batch.columns.size}")
-    }
-    if !column.isValid(row) then Cell.Null
-    else
-      kind match
-        case ColumnKind.Int32 =>
-          column match
-            case values: Int32Column => Cell.Int32(values.values(row))
-            case other =>
-              throw new IllegalStateException(
-                s"column $ordinal is ${other.logicalType}, expected Int32",
-              )
-        case ColumnKind.Int64 =>
-          column match
-            case values: Int64Column => Cell.Int64(values.values(row))
-            case other =>
-              throw new IllegalStateException(
-                s"column $ordinal is ${other.logicalType}, expected Int64",
-              )
-        case ColumnKind.Float64 =>
-          column match
-            case values: Float64Column => Cell.Float64(values.values(row))
-            case other =>
-              throw new IllegalStateException(
-                s"column $ordinal is ${other.logicalType}, expected Float64",
-              )
-        case ColumnKind.Float32 =>
-          column match
-            case values: Float32Column => Cell.Float32(values.values(row))
-            case other =>
-              throw new IllegalStateException(
-                s"column $ordinal is ${other.logicalType}, expected Float32",
-              )
-        case ColumnKind.Utf8 =>
-          column match
-            case values: DictUtf8Column => Cell.Utf8(values.dictionary(values.codes(row)))
-            case other =>
-              throw new IllegalStateException(
-                s"column $ordinal is ${other.logicalType}, expected Utf8",
-              )
-        case ColumnKind.Decimal(precision, scale) =>
-          column match
-            case values: DecimalColumn if values.precision == precision && values.scale == scale =>
-              Cell.Decimal(precision, scale, values.values(row))
-            case other =>
-              throw new IllegalStateException(
-                s"column $ordinal is ${other.logicalType}, expected decimal($precision, $scale)",
-              )
-        case other => throw new IllegalArgumentException(s"group column $other is not supported")
 
   private def write(fields: Vector[ColumnField], rows: Vector[Vector[Cell]]): ColumnBatch =
     val columns = fields.zipWithIndex.map { (field, ordinal) =>

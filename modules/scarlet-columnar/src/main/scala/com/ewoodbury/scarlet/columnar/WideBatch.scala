@@ -156,7 +156,7 @@ object WideBatch:
         leftPrecision == rightPrecision && leftScale == rightScale
       case _ => false
 
-  private def cellAt(
+  private[columnar] def cellAt(
       batch: ColumnBatch,
       fields: Vector[ColumnField],
       ordinal: Int,
