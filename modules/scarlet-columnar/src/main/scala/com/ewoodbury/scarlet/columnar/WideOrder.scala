@@ -145,6 +145,9 @@ object WideOrder:
             swap(at, worst)
             at = worst
 
+    /** The worst row kept once the heap is full; -1 before. */
+    def root: Int = if size < count || count == 0 then -1 else heap(0)
+
     def rows: Array[Int] = java.util.Arrays.copyOf(heap, size)
 
     private def swap(a: Int, b: Int): Unit =

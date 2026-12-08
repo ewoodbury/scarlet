@@ -70,34 +70,46 @@ private[scarlet] object IntTopN:
           ColumnMetrics.fused()
           best(stripe, prepared, math.min(limit, stripe.length))
         }
-        ordered(won.filter(_.length > 0), Some(limit), counted = false)
+        // Winners in source order, so the index breaks a tie as the source row did.
+        val keys = won.flatMap(_._1).toArray
+        val values = won.flatMap(_._2).toArray
+        val order = (0 until keys.length).sortWith(before(keys, values)).take(limit).toArray
+        val all = Validity.allValid(order.length)
+        new ColumnBatch(
+          ColumnBatches.emptyIntPairs.schema,
+          Vector(keys, values).map(c => Int32Column.of(order.map(c(_)), all, order.length)),
+          order.length,
+        )
 
-  /** The stripe's `limit` best survivors, as a fully present pair batch in row order. */
-  private def best(stripe: Stripe, steps: List[(Int, Int => Boolean)], limit: Int): ColumnBatch =
+  /** Value descending, then key ascending, then the earlier index. */
+  private def before(keys: Array[Int], values: Array[Int]): (Int, Int) => Boolean =
+    (left, right) =>
+      if values(left) != values(right) then values(left) > values(right)
+      else if keys(left) != keys(right) then keys(left) < keys(right)
+      else left < right
+
+  /** The stripe's `limit` best survivors' keys and values, in row order. */
+  private def best(
+      stripe: Stripe,
+      steps: List[(Int, Int => Boolean)],
+      limit: Int,
+  ): (Array[Int], Array[Int]) =
     val keys = stripe.keys
     val values = stripe.values
     val keep = kept(steps, keys, values)
-    val heap = new WideOrder.RowHeap(
-      limit,
-      (left, right) =>
-        if values(left) != values(right) then values(left) > values(right)
-        else if keys(left) != keys(right) then keys(left) < keys(right)
-        else left < right,
-    )
+    val heap = new WideOrder.RowHeap(limit, before(keys, values))
     val end = stripe.start + stripe.length
     var row = stripe.start
+    // Most rows lose to the root on the value alone, so they never reach the heap's compare.
     while row < end do
-      if keep(row) then heap.offer(row)
+      if keep == null || keep(row) then
+        val root = heap.root
+        if root < 0 || values(row) >= values(root) then heap.offer(row)
       row += 1
     val rows = heap.rows.sorted
-    val all = Validity.allValid(rows.length)
-    new ColumnBatch(
-      ColumnBatches.emptyIntPairs.schema,
-      Vector(keys, values).map(column => Int32Column.of(rows.map(column(_)), all, rows.length)),
-      rows.length,
-    )
+    (rows.map(keys(_)), rows.map(values(_)))
 
-  /** One row test for the whole stripe; one or two int slots read their arrays directly. */
+  /** One row test for the stripe (`null` keeps every row); one or two slots read their arrays. */
   private def kept(
       steps: List[(Int, Int => Boolean)],
       keys: Array[Int],
@@ -105,7 +117,7 @@ private[scarlet] object IntTopN:
   ): Int => Boolean =
     def slot(ordinal: Int) = if ordinal == 0 then keys else values
     steps match
-      case Nil => _ => true
+      case Nil => null
       case (ordinal, keep) :: Nil =>
         val column = slot(ordinal)
         row => keep(column(row))
@@ -138,9 +150,8 @@ private[scarlet] object IntTopN:
   private def ordered(
       batches: Vector[ColumnBatch],
       limit: Option[Int],
-      counted: Boolean = true,
   ): ColumnBatch =
-    if counted then { val _ = batchCalls.incrementAndGet() }
+    val _ = batchCalls.incrementAndGet()
     val parts = batches.filter(_.length > 0)
     val total = parts.foldLeft(0L)(_ + _.length)
     require(total <= Int.MaxValue.toLong, s"int top-N input reached $total rows")
