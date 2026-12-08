@@ -3,13 +3,13 @@ package com.ewoodbury.scarlet.execution
 import com.ewoodbury.scarlet.core.{ColumnField, GroupShape, JoinKey, Measure, Schema}
 
 /**
- * Builds the wide join and group nodes for already-lowered children. [[lowerJoin]] rebuilds the wide join the planner
- * chooses, including the broadcast decision. An unhinted inner join whose both sides have a known
- * row count puts the smaller side on the right and projects back to the original output;
- * inner-join keys are equal, so the surviving key stands in for the dropped left key. The swap
- * stays off when those keys differ in kind, including decimal scale. A left join is not reordered.
- * [[lowerGroup]] rebuilds [[PhysicalOp.WideGroup]] or [[PhysicalOp.WideGroupList]] from the same
- * [[GroupShape]] rules. Nothing here replaces the default planner.
+ * Builds the wide join and group nodes for already-lowered children. [[lowerJoin]] rebuilds the
+ * wide join the planner chooses, including the broadcast decision. An unhinted inner join whose
+ * both sides have a known row count puts the smaller side on the right and projects back to the
+ * original output; inner-join keys are equal, so the surviving key stands in for the dropped left
+ * key. The swap stays off when those keys differ in kind, including decimal scale. A left join is
+ * not reordered. [[lowerGroup]] rebuilds [[PhysicalOp.WideGroup]] or [[PhysicalOp.WideGroupList]]
+ * from the same [[GroupShape]] rules. Nothing here replaces the default planner.
  */
 object ColumnLower:
 
