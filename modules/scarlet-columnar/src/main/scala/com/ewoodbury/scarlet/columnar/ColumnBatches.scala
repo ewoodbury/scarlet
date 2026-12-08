@@ -73,7 +73,7 @@ object ColumnBatches:
     if (batch.length <= batchSize) then Vector(batch)
     else cuts(batch.length, batchSize).map { case (start, length) => copy(batch, start, length) }
 
-  private[columnar] def sliceAll(
+  private[scarlet] def sliceAll(
       batches: Vector[ColumnBatch],
       batchSize: Int,
   ): Vector[ColumnBatch] =
@@ -81,7 +81,7 @@ object ColumnBatches:
     require(batchSize > 0, s"batch size must be positive, got $batchSize")
     batches.flatMap(batch => slice(batch, batchSize))
 
-  private[columnar] def bucketAt[A](buckets: Vector[A], part: Int): A =
+  private[scarlet] def bucketAt[A](buckets: Vector[A], part: Int): A =
     buckets.lift(part).getOrElse {
       throw new IllegalArgumentException(s"missing partition $part")
     }
@@ -221,7 +221,7 @@ object ColumnBatches:
     )
 
   /** Zero-row `(Int32, Int32)` pairs. A fresh batch on every call. */
-  private[columnar] def emptyIntPairs: ColumnBatch =
+  private[scarlet] def emptyIntPairs: ColumnBatch =
     new ColumnBatch(
       Vector(LogicalType.Int32, LogicalType.Int32),
       Vector(emptyInt32, emptyInt32),

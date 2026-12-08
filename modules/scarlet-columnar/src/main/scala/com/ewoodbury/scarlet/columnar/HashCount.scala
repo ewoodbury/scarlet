@@ -91,7 +91,7 @@ object HashCount extends HashCountCore:
   private val reusedTables = new AtomicLong
   private val peakSlots = new AtomicInteger
 
-  private[columnar] def releaseWorkers(): Unit =
+  private[scarlet] def releaseWorkers(): Unit =
     locals.remove()
 
   /** Zeros the reuse counters and drops this thread's table. */
