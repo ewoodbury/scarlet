@@ -95,17 +95,11 @@ private[execution] object ProjectBinding:
             case _ => true
         case ColumnarPlanner.ElementStep.Project(_) => true
       }
-      val chunked = ordinary.grouped(4).foldLeft(Option(current)) { (parent, group) =>
-        parent.flatMap { op =>
-          group match
-            case List(ColumnarPlanner.ElementStep.Filter(_)) =>
-              Some(PhysicalOp.Filter(op, PhysicalOp.Slot.Element))
-            case List(ColumnarPlanner.ElementStep.Project(_)) =>
-              project(op)
-            case _ =>
-              pipeline(op, group)
-        }
-      }
+      val chunked = ordinary match
+        case Nil => Some(current)
+        case List(ColumnarPlanner.ElementStep.Filter(_)) =>
+          Some(PhysicalOp.Filter(current, PhysicalOp.Slot.Element))
+        case run => pipeline(current, run)
       chunked.flatMap { built =>
         rest match
           case ColumnarPlanner.ElementStep.Filter(_) :: tail =>

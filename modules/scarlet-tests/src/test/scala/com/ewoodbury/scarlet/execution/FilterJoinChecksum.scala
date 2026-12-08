@@ -6,8 +6,8 @@ import com.ewoodbury.scarlet.api.DistCollection
  * Order-independent checksum for the two-filter inner join bench.
  *
  * Keys are the row index, so each key is unique. The build side drops a key divisible by 3 and a
- * negative value. The probe value is the key. The hash sums `(key * 31) xor the left value xor
- * the right value` over kept rows. Key order does not matter.
+ * negative value. The probe value is the key. The hash sums `(key * 31) xor the left value xor the
+ * right value` over kept rows. Key order does not matter.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[execution] object FilterJoinChecksum:

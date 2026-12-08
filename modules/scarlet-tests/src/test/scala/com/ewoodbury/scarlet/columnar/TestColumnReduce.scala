@@ -31,7 +31,8 @@ class TestColumnReduce extends AnyFlatSpec with Matchers:
 
   "sumFiltered" should "skip a non-zero hole and add only survivors" in {
     val values = Array(5, 9, 7)
-    val column = Int32Column.of(values, Validity.pack(values.length, row => row != 1), values.length)
+    val column =
+      Int32Column.of(values, Validity.pack(values.length, row => row != 1), values.length)
     val batch = new ColumnBatch(Vector(column.logicalType), Vector(column), column.length)
 
     Int32Pipeline.sumFiltered(batch, _ => true) shouldBe 12L
@@ -125,8 +126,7 @@ class TestColumnReduce extends AnyFlatSpec with Matchers:
   private def checkLongShape(shape: String, rows: Vector[Option[Long]], batch: ColumnBatch): Unit =
     val calls = Array.fill(shape.length)(new AtomicInteger)
     val steps = shape.zipWithIndex.toList.map { (op, index) =>
-      if op == 'F' then
-        Step.Filter(countedPredicate(calls(index), value => value > index.toLong))
+      if op == 'F' then Step.Filter(countedPredicate(calls(index), value => value > index.toLong))
       else Step.Project(countedMap(calls(index), value => value * 10L + (index + 1L)))
     }
     val (expected, expectedCalls) = scalarLong(rows, shape)

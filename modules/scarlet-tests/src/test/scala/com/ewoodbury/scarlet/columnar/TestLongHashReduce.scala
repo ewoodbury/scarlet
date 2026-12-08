@@ -350,6 +350,7 @@ class TestLongHashReduce extends AnyFlatSpec with Matchers with BeforeAndAfterEa
       valueColumn.isValid(index) shouldBe !valueMissing(row)
     }
 
-  private def int64(batch: ColumnBatch, ordinal: Int): Int64Column = batch.columns.lift(ordinal) match
-    case Some(column: Int64Column) => column
-    case other => fail(s"expected Int64 at $ordinal, got $other")
+  private def int64(batch: ColumnBatch, ordinal: Int): Int64Column =
+    batch.columns.lift(ordinal) match
+      case Some(column: Int64Column) => column
+      case other => fail(s"expected Int64 at $ordinal, got $other")

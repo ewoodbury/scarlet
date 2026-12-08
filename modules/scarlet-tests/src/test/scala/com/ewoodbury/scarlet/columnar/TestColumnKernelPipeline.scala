@@ -178,7 +178,9 @@ class TestColumnKernelPipeline extends AnyFlatSpec with Matchers with ColumnKern
           case Some(_) => false,
     )
 
-    NullableCodec.decodeNullableStrings(fused) shouldBe NullableCodec.decodeNullableStrings(stepwise)
+    NullableCodec.decodeNullableStrings(fused) shouldBe NullableCodec.decodeNullableStrings(
+      stepwise,
+    )
     utf8(fused).dictionary should be theSameInstanceAs utf8(input).dictionary
     utf8(fused).isValid(1) shouldBe false
   }

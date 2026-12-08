@@ -6,7 +6,8 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 
 class TestLocalTransformations extends AnyFlatSpec with Matchers {
-  val toDistCollection: [T] => (seq: Seq[T]) => DistCollection[T] = [T] => (seq: Seq[T]) => DistCollection(Plan.Source(Seq(Partition(seq))))
+  val toDistCollection: [T] => (seq: Seq[T]) => DistCollection[T] = [T] =>
+    (seq: Seq[T]) => DistCollection(Plan.Source(Seq(Partition(seq))))
   val sourceInt: DistCollection[Int] = toDistCollection(Seq(1, 2, 3, 4, 5))
 
   "Executor" should "execute a simple map operation" in {
@@ -77,7 +78,7 @@ class TestLocalTransformations extends AnyFlatSpec with Matchers {
   it should "execute a simple union operation with other transformations" in {
     val source1 = toDistCollection(Seq(1, 1))
     val transform1 = source1.map(_ * 2)
-    
+
     val source2 = toDistCollection(Seq(3, 4))
     val transform2 = source2.filter(_ % 2 == 0)
 
@@ -100,7 +101,7 @@ class TestLocalTransformations extends AnyFlatSpec with Matchers {
 
   it should "preserve prior narrow ops across multiple unions" in {
     val a = toDistCollection(Seq(1, 2)).map(_ + 1) // 2,3
-    val b = toDistCollection(Seq(3)).map(_ * 2)   // 6
+    val b = toDistCollection(Seq(3)).map(_ * 2) // 6
     val c = toDistCollection(Seq(7)).filter(_ > 10) // empty
 
     val u1 = a.union(b) // 2,3,6
@@ -109,5 +110,3 @@ class TestLocalTransformations extends AnyFlatSpec with Matchers {
     u2.collect() shouldEqual Seq(2, 3, 6)
   }
 }
-
-

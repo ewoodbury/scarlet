@@ -15,14 +15,18 @@ class TestHashAggregate extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     ScarletConf.set(originalConf)
     ()
 
-  private val sumOnly = HashAggregate.Int32Aggs(sum = true, count = false, min = false, max = false)
-  private val allMeasures = HashAggregate.Int32Aggs(sum = true, count = true, min = true, max = true)
+  private val sumOnly =
+    HashAggregate.Int32Aggs(sum = true, count = false, min = false, max = false)
+  private val allMeasures =
+    HashAggregate.Int32Aggs(sum = true, count = true, min = true, max = true)
 
   "sum" should "match a grouped sum over a few hundred keys" in {
     val rows = (0 until 200).flatMap { key =>
       Seq((key, 1), (key, key), (200 - key, 0))
     }
-    sums(HashAggregate.sumInt32(pairs(rows.map { case (k, v) => (Some(k), Some(v)) }), 0, 1)) shouldBe
+    sums(
+      HashAggregate.sumInt32(pairs(rows.map { case (k, v) => (Some(k), Some(v)) }), 0, 1),
+    ) shouldBe
       oracle(rows)
   }
 
@@ -34,8 +38,9 @@ class TestHashAggregate extends AnyFlatSpec with Matchers with BeforeAndAfterEac
       .collect()
       .map { case (key, value) => key -> value.toLong }
       .toMap
-    val summed = sums(HashAggregate.sumInt32(pairs(rows.map { case (k, v) => (Some(k), Some(v)) }), 0, 1))
-      .map { case (key, value) => key -> value.getOrElse(fail(s"missing sum for $key")) }
+    val summed =
+      sums(HashAggregate.sumInt32(pairs(rows.map { case (k, v) => (Some(k), Some(v)) }), 0, 1))
+        .map { case (key, value) => key -> value.getOrElse(fail(s"missing sum for $key")) }
 
     summed shouldBe fromEngine
   }
@@ -52,7 +57,9 @@ class TestHashAggregate extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     )
 
     sums(HashAggregate.sumInt32(batch, 0, 1)) shouldBe Map(1 -> Some(4L), 2 -> None)
-    sums(HashAggregate.sumInt32(batch, 0, 1, (_: Int) => true, (value: Int) => value)) shouldBe Map(
+    sums(
+      HashAggregate.sumInt32(batch, 0, 1, (_: Int) => true, (value: Int) => value),
+    ) shouldBe Map(
       1 -> Some(4L),
     )
     sums(
@@ -63,7 +70,8 @@ class TestHashAggregate extends AnyFlatSpec with Matchers with BeforeAndAfterEac
   it should "not read past the live length" in {
     val keys = Int32Column.of(Array(1, 1, 9), Validity.allValid(3), length = 2)
     val values = Int32Column.of(Array(4, 5, 100), Validity.allValid(3), length = 2)
-    val batch = new ColumnBatch(Vector(LogicalType.Int32, LogicalType.Int32), Vector(keys, values), 2)
+    val batch =
+      new ColumnBatch(Vector(LogicalType.Int32, LogicalType.Int32), Vector(keys, values), 2)
 
     sums(HashAggregate.sumInt32(batch, 0, 1)) shouldBe Map(1 -> Some(9L))
   }
@@ -91,11 +99,14 @@ class TestHashAggregate extends AnyFlatSpec with Matchers with BeforeAndAfterEac
 
     sums(fused) shouldBe Map(1 -> Some(50L), 2 -> Some(30L))
     sums(fused) shouldBe sums(staged)
-    sums(fused) shouldBe sums(HashAggregate.aggregateInt32(pairs(rows), 0, 1, sumOnly, _ > 0, _ * 10))
+    sums(fused) shouldBe sums(
+      HashAggregate.aggregateInt32(pairs(rows), 0, 1, sumOnly, _ > 0, _ * 10),
+    )
   }
 
   it should "filter a fully dense batch in the sum scan and the measure scan" in {
-    val rows = Seq((Some(1), Some(5)), (Some(1), Some(-1)), (Some(2), Some(3)), (Some(4), Some(-2)))
+    val rows =
+      Seq((Some(1), Some(5)), (Some(1), Some(-1)), (Some(2), Some(3)), (Some(4), Some(-2)))
     val batch = pairs(rows)
     val summed = HashAggregate.sumInt32(batch, 0, 1, _ > 0, _ * 10)
     val filtered = ColumnKernel.filterInt32(batch, 1, _ > 0)
@@ -147,7 +158,8 @@ class TestHashAggregate extends AnyFlatSpec with Matchers with BeforeAndAfterEac
 
   it should "merge partial sums and partial counts" in {
     val leftRows = Seq((Some(1), Some(10)), (Some(1), None), (Some(2), None), (Some(3), Some(4)))
-    val rightRows = Seq((Some(1), Some(1)), (Some(2), Some(5)), (Some(3), Some(6)), (Some(4), Some(7)))
+    val rightRows =
+      Seq((Some(1), Some(1)), (Some(2), Some(5)), (Some(3), Some(6)), (Some(4), Some(7)))
     val left = HashAggregate.sumInt32(pairs(leftRows), 0, 1)
     val right = HashAggregate.sumInt32(pairs(rightRows), 0, 1)
     val merged = HashAggregate.sumInt64(concatMeasure(Seq(left, right), 1), 0, 1)
@@ -262,8 +274,9 @@ class TestHashAggregate extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     }
 
   private def present(rows: Seq[(Option[Int], Option[Int])]): Map[Int, Seq[Int]] =
-    rows.collect { case (Some(key), value) => key -> value }.groupBy(_._1).map { case (key, grouped) =>
-      key -> grouped.flatMap(_._2)
+    rows.collect { case (Some(key), value) => key -> value }.groupBy(_._1).map {
+      case (key, grouped) =>
+        key -> grouped.flatMap(_._2)
     }
 
   private def concatMeasure(parts: Seq[ColumnBatch], ordinal: Int): ColumnBatch =

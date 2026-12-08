@@ -14,9 +14,9 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 import ColumnFixture.{batchSize, elementRows, sourcePartitions}
 
 /**
- * Long columnar plans against the row path. Five steps lower to `Project(Pipeline4(Scan))` for
- * five maps, and to `Filter(Pipeline4(Scan))` when the fifth step is a filter. Six steps lower to
- * `Pipeline2(Pipeline4(Scan))`. Sum and count walk that chain and do not write it.
+ * Long columnar plans against the row path. Five steps lower to `Pipeline5(Scan)` for five maps,
+ * and to `Filter(Pipeline4(Scan))` when the fifth step is a filter. Six steps lower to
+ * `Pipeline6(Scan)`. Sum and count walk that chain and do not write it.
  */
 class TestLongColumnar extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -45,7 +45,7 @@ class TestLongColumnar extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     val filter = source.filter(_ > 0L)
     val mapped = source.map(_ + 2L)
     shape(filter) shouldBe "Filter(Scan)"
-    shape(mapped) shouldBe "Project(Scan)"
+    shape(mapped) shouldBe "Pipeline1(Scan)"
     agree(filter.collect().toVector)
     agree(mapped.sum)
     agree(mapped.count())
@@ -64,19 +64,19 @@ class TestLongColumnar extends AnyFlatSpec with Matchers with BeforeAndAfterEach
 
     // Five maps are one project over a four-step pipeline. The action still folds every step.
     val five = plus(source, 5)
-    shape(five) shouldBe "Project(Pipeline4(Scan))"
+    shape(five) shouldBe "Pipeline5(Scan)"
     agree(five.collect().toVector)
     agree(five.sum)
     agree(five.count())
     agree(five.take(1))
 
     val fiveFilter = plus(source, 4).filter(_ > 0L)
-    shape(fiveFilter) shouldBe "Filter(Pipeline4(Scan))"
+    shape(fiveFilter) shouldBe "Pipeline5(Scan)"
     agree(fiveFilter.sum)
     agree(fiveFilter.count())
 
     val six = plus(source, 5).filter(_ % 2L == 0L)
-    shape(six) shouldBe "Pipeline2(Pipeline4(Scan))"
+    shape(six) shouldBe "Pipeline6(Scan)"
     agree(six.collect().toVector)
     agree(six.sum)
   }
@@ -169,7 +169,7 @@ class TestLongColumnar extends AnyFlatSpec with Matchers with BeforeAndAfterEach
 
     armStudy()
     shape(four) shouldBe "Pipeline4(Scan)"
-    shape(five) shouldBe "Project(Pipeline4(Scan))"
+    shape(five) shouldBe "Pipeline5(Scan)"
 
     val fourSum = measure(four.sum)
     val fiveSum = measure(five.sum)

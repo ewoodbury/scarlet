@@ -41,7 +41,8 @@ class TestTopN extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val source = DistCollection.ofIntPairs(Array(4, 1, 2), Array(10, 30, 20), 2)
     val sorted = source.sortByIntValueDesc
     ColumnarPlanner.lower(sorted.plan).map(_.shape) shouldBe Some("SortByIntValueDesc(Scan)")
-    ColumnarPlanner.lower(source.filterKeys((key: Int) => key > 0).sortByIntValueDesc.plan)
+    ColumnarPlanner
+      .lower(source.filterKeys((key: Int) => key > 0).sortByIntValueDesc.plan)
       .map(_.shape) shouldBe Some("SortByIntValueDesc(FilterKey(Scan))")
     val generic = source.sortBy(pair => (pair._2, pair._1))(using
       Ordering.Tuple2(Ordering.Int.reverse, Ordering.Int),

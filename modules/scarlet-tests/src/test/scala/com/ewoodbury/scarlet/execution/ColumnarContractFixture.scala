@@ -502,14 +502,14 @@ trait ColumnarContractFixture extends Matchers:
         s"$kind five-step element pipeline",
         fiveSteps,
         narrowInfo(2, layout),
-        Some("Project(Pipeline4(Scan))"),
+        Some("Pipeline5(Scan)"),
         longProbe = probe(fiveSteps),
       ),
       AcceptedCase(
         s"$kind six-step element pipeline",
         sixSteps,
         narrowInfo(2, layout),
-        Some("Pipeline2(Pipeline4(Scan))"),
+        Some("Pipeline6(Scan)"),
         longProbe = probe(sixSteps),
       ),
     )

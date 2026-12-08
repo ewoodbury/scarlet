@@ -54,7 +54,8 @@ class TestColumnKernelProject extends AnyFlatSpec with Matchers with ColumnKerne
     )
     val column = utf8(projected)
 
-    NullableCodec.decodeNullableStrings(projected) shouldBe Seq(Some("A"), Some("n"), None, Some("A"))
+    NullableCodec
+      .decodeNullableStrings(projected) shouldBe Seq(Some("A"), Some("n"), None, Some("A"))
     column.dictionary.toSeq shouldBe Seq("A", "n")
     column.dictionary shouldNot be theSameInstanceAs utf8(input).dictionary
     column.isValid(2) shouldBe false

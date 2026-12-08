@@ -88,7 +88,9 @@ class TestDistinct extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     longProfile(columnar) shouldBe (1, Seq(Long.MinValue, 0L, 1L))
 
     val batch = BatchCodec.nullableLongs(Seq(Some(0L), None, Some(0L), None))
-    val decoded = DistinctKernel.longs(Vector(batch), 4).flatMap(com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableLongs)
+    val decoded = DistinctKernel
+      .longs(Vector(batch), 4)
+      .flatMap(com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableLongs)
     decoded.count(_.isEmpty) shouldBe 1
     decoded.flatten shouldBe Seq(0L)
   }

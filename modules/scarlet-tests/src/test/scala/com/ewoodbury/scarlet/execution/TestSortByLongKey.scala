@@ -601,8 +601,9 @@ class TestSortByLongKey
       parts: Vector[ColumnBatch],
   ): Seq[Seq[(Option[Long], Option[Long])]] =
     parts.map { batch =>
-      com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableIntPairs(batch).map { (key, value) =>
-        (key.map(_.toLong), value.map(_.toLong))
+      com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableIntPairs(batch).map {
+        (key, value) =>
+          (key.map(_.toLong), value.map(_.toLong))
       }
     }
 

@@ -32,9 +32,11 @@ class TestHashPartitioner extends AnyFlatSpec with Matchers {
   }
 
   it should "always return a valid partition for keys with negative hash codes" in {
-    val keys = (-1000 until 1000).map(i => new AnyRef {
-      override def hashCode(): Int = i
-    })
+    val keys = (-1000 until 1000).map(i =>
+      new AnyRef {
+        override def hashCode(): Int = i
+      },
+    )
 
     keys.foreach { key =>
       val partition = partitioner.partition(key, 5)

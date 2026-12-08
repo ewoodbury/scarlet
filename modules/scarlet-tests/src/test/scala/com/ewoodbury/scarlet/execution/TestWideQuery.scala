@@ -105,7 +105,13 @@ class TestWideQuery extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     }
     val planned = DistCollection(
       WideRel.map(source.plan)(rel =>
-        Rel.Project(rel, Vector(Expr.Col(0) -> "a", Expr.Call(ColumnExpr.Mul(0, 1), Vector(Expr.Col(0), Expr.Col(1))) -> "bad")),
+        Rel.Project(
+          rel,
+          Vector(
+            Expr.Col(0) -> "a",
+            Expr.Call(ColumnExpr.Mul(0, 1), Vector(Expr.Col(0), Expr.Col(1))) -> "bad",
+          ),
+        ),
       ),
     )
     ColumnarPlanner.lower(planned.plan).shouldBeEmpty

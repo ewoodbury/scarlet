@@ -513,10 +513,13 @@ class TestFullOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
   }
 
   it should "copy a null value and mark a missing partner absent" in {
-    val probe = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(Seq((Some(1), None), (Some(3), Some(30))))
-    val build = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(Seq((Some(1), Some(100)), (Some(4), Some(40))))
+    val probe = com.ewoodbury.scarlet.columnar.NullableCodec
+      .nullableIntPairs(Seq((Some(1), None), (Some(3), Some(30))))
+    val build = com.ewoodbury.scarlet.columnar.NullableCodec
+      .nullableIntPairs(Seq((Some(1), Some(100)), (Some(4), Some(40))))
     val present = BatchCodec.intPairs(Seq((1, 10), (3, 30)))
-    val nullBuild = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(Seq((Some(1), None), (Some(4), Some(40))))
+    val nullBuild = com.ewoodbury.scarlet.columnar.NullableCodec
+      .nullableIntPairs(Seq((Some(1), None), (Some(4), Some(40))))
     val budget = ScarletConf.get.broadcastBuildBudgetBytes
     val broadcast = ColumnPipeline.broadcastFullOuterJoin(
       Vector(probe),

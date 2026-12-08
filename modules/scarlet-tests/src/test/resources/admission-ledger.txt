@@ -1,24 +1,24 @@
 int source	Scan
 int filter	Filter
-int map	Project
+int map	Pipeline
 long source	Scan
 empty long source	Scan
 long filter	Filter
-long map	Project
+long map	Pipeline
 boolean source	Scan
 empty boolean source	Scan
 boolean filter	Filter
 boolean filter chain	Filter
 double source	Scan
 double filter	Filter
-double map	Project
+double map	Pipeline
 single-precision Float source	Scan
 single-precision Float map	Project
 string source	Scan
 string filter	Filter
-string map	Project
+string map	Pipeline
 dictionary string equality	Filter
-dictionary equality then string map	Project
+dictionary equality then string map	Pipeline
 int pair source	Scan
 empty int pair source	Scan
 long pair source	Scan
@@ -47,8 +47,8 @@ values of string pairs	Column
 mapValues on string-key pairs	MapValue
 string filterKeys	Filter
 string filterValues	Filter
-mapped int keys	Project
-mapped int values	Project
+mapped int keys	Pipeline
+mapped int values	Pipeline
 filtered int mapValues	Filter
 keys of long pairs	Column
 values of long pairs	Column
@@ -225,13 +225,13 @@ string element pipeline length=4 pattern=12	Pipeline
 string element pipeline length=4 pattern=13	Pipeline
 string element pipeline length=4 pattern=14	Pipeline
 string element pipeline length=4 pattern=15	Pipeline
-int five-step element pipeline	Project
+int five-step element pipeline	Pipeline
 int six-step element pipeline	Pipeline
-long five-step element pipeline	Project
+long five-step element pipeline	Pipeline
 long six-step element pipeline	Pipeline
-double five-step element pipeline	Project
+double five-step element pipeline	Pipeline
 double six-step element pipeline	Pipeline
-string five-step element pipeline	Project
+string five-step element pipeline	Pipeline
 string six-step element pipeline	Pipeline
 map above int groupByKey	GroupedDecode
 map above string groupByKey	GroupedDecode

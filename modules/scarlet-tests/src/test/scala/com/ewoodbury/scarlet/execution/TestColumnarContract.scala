@@ -157,11 +157,11 @@ class TestColumnarContract
     Seq(
       AcceptedCase("int source", intSource, narrowInfo(2, layout), Some("Scan")),
       AcceptedCase("int filter", intFilter, narrowInfo(2, layout), Some("Filter(Scan)")),
-      AcceptedCase("int map", intMap, narrowInfo(2, layout), Some("Project(Scan)")),
+      AcceptedCase("int map", intMap, narrowInfo(2, layout), Some("Pipeline1(Scan)")),
       acceptedLong("long source", longSource, narrowInfo(2, layout), Some("Scan")),
       acceptedLong("empty long source", emptyLongSource, narrowInfo(2, layout), Some("Scan")),
       acceptedLong("long filter", longFilter, narrowInfo(2, layout), Some("Filter(Scan)")),
-      acceptedLong("long map", longMap, narrowInfo(2, layout), Some("Project(Scan)")),
+      acceptedLong("long map", longMap, narrowInfo(2, layout), Some("Pipeline1(Scan)")),
       AcceptedCase("boolean source", boolSource, narrowInfo(2, layout), Some("Scan")),
       AcceptedCase("empty boolean source", emptyBoolSource, narrowInfo(2, layout), Some("Scan")),
       AcceptedCase("boolean filter", boolFilter, narrowInfo(2, layout), Some("Filter(Scan)")),
@@ -173,7 +173,7 @@ class TestColumnarContract
       ),
       AcceptedCase("double source", doubleSource, narrowInfo(2, layout), Some("Scan")),
       AcceptedCase("double filter", doubleFilter, narrowInfo(2, layout), Some("Filter(Scan)")),
-      AcceptedCase("double map", doubleMap, narrowInfo(2, layout), Some("Project(Scan)")),
+      AcceptedCase("double map", doubleMap, narrowInfo(2, layout), Some("Pipeline1(Scan)")),
       AcceptedCase(
         "single-precision Float source",
         floatSource,
@@ -193,7 +193,7 @@ class TestColumnarContract
         narrowInfo(2, stringLayout),
         Some("Filter(Scan)"),
       ),
-      AcceptedCase("string map", stringMap, narrowInfo(2, stringLayout), Some("Project(Scan)")),
+      AcceptedCase("string map", stringMap, narrowInfo(2, stringLayout), Some("Pipeline1(Scan)")),
       AcceptedCase(
         "dictionary string equality",
         dictionaryFilter,
@@ -204,7 +204,7 @@ class TestColumnarContract
         "dictionary equality then string map",
         dictionaryMap,
         narrowInfo(2, stringLayout),
-        Some("Project(Filter(Scan))"),
+        Some("Pipeline1(Filter(Scan))"),
       ),
       AcceptedCase("int pair source", pairSource, narrowInfo(2, layout), Some("Scan"), Some(60L)),
       AcceptedCase(
@@ -352,13 +352,13 @@ class TestColumnarContract
         "mapped int keys",
         mappedKeys,
         narrowInfo(2, layout),
-        Some("Project(Key(Scan))"),
+        Some("Pipeline1(Key(Scan))"),
       ),
       AcceptedCase(
         "mapped int values",
         mappedValues,
         narrowInfo(2, layout),
-        Some("Project(Value(Scan))"),
+        Some("Pipeline1(Value(Scan))"),
       ),
       AcceptedCase(
         "filtered int mapValues",

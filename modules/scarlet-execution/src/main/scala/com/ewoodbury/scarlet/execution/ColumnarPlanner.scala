@@ -492,83 +492,81 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
     }
 
   private[execution] def sumInt(plan: Plan[_], op: PhysicalOp): Long =
-    TrailingProject.sum(plan, op).getOrElse(matchedSumInt(plan, op))
-
-  private def matchedSumInt(plan: Plan[_], op: PhysicalOp): Long = (plan, op) match
-    case (Plan.Source(partitions, _), PhysicalOp.Scan(PhysicalOp.Kind.Ints, _)) =>
-      ColumnReduce.sumInt32(SourceEncode.encodeInts(partitions))
-    case (Plan.FilterOp(source, _), PhysicalOp.Filter(child, PhysicalOp.Slot.Element))
-        if isInt(child) =>
-      val keep = PredicatePlan.int32Filter(plan, op)
-      foldMorsels(ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(source, child))) {
-        morsel =>
-          val column = Int32Pipeline.singleInt(morsel.batch)
-          Int32Pipeline.sumFiltered(column, morsel.start, morsel.length, keep)
-      }
-    case (logical, PhysicalOp.Pipeline(child, steps)) if isInt(child) =>
-      val source = below(logical, steps.size)
-      foldMorsels(ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(source, child))) {
-        morsel =>
-          ElementSum.sumInts(morsel, steps)
-      }
-    case (
-          Plan.ValuesOp(Plan.MapValuesOp(source, mapper)),
-          PhysicalOp.Column(PhysicalOp.MapValue(child), 1),
-        ) if child.kind eq PhysicalOp.Kind.Pairs =>
-      // Named erasure boundary. The descriptor check verified the declared `Int => Int` shape
-      // before lowering, so this cast is safe.
-      @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-      val fn = mapper.asInstanceOf[Int => Int]
-      foldSliced(ColumnarInterpreter.pairsOf(ColumnarInterpreter.interpret(source, child))) {
-        batch =>
-          ColumnReduce.sumMappedInt32(batch, ordinal = 1, value => fn(value))
-      }
-    case (
-          Plan.KeysOp(Plan.GroupByKeyOp(_)),
-          PhysicalOp.Column(_: PhysicalOp.CountByKey, 0),
-        ) =>
-      // The child kind is Pairs, but the kernel publishes distinct keys, not pair batches.
-      ColumnReduce.sumInt32(
-        ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(plan, op)),
-      )
-    case (Plan.KeysOp(source), PhysicalOp.Column(child, 0)) =>
-      sumPairColumn(source, child, ordinal = 0)
-    case (Plan.ValuesOp(source), PhysicalOp.Column(child, 1))
-        if child.kind ne PhysicalOp.Kind.StringPairs =>
-      sumPairColumn(source, child, ordinal = 1)
-    case _ =>
-      ColumnReduce.sumInt32(ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(plan, op)))
+    (plan, op) match
+      case (Plan.Source(partitions, _), PhysicalOp.Scan(PhysicalOp.Kind.Ints, _)) =>
+        ColumnReduce.sumInt32(SourceEncode.encodeInts(partitions))
+      case (Plan.FilterOp(source, _), PhysicalOp.Filter(child, PhysicalOp.Slot.Element))
+          if isInt(child) =>
+        val keep = PredicatePlan.int32Filter(plan, op)
+        foldMorsels(ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(source, child))) {
+          morsel =>
+            val column = Int32Pipeline.singleInt(morsel.batch)
+            Int32Pipeline.sumFiltered(column, morsel.start, morsel.length, keep)
+        }
+      case (logical, PhysicalOp.Pipeline(child, steps)) if isInt(child) =>
+        val source = below(logical, steps.size)
+        foldMorsels(ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(source, child))) {
+          morsel =>
+            ElementSum.sumInts(morsel, steps)
+        }
+      case (
+            Plan.ValuesOp(Plan.MapValuesOp(source, mapper)),
+            PhysicalOp.Column(PhysicalOp.MapValue(child), 1),
+          ) if child.kind eq PhysicalOp.Kind.Pairs =>
+        // Named erasure boundary. The descriptor check verified the declared `Int => Int` shape
+        // before lowering, so this cast is safe.
+        @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
+        val fn = mapper.asInstanceOf[Int => Int]
+        foldSliced(ColumnarInterpreter.pairsOf(ColumnarInterpreter.interpret(source, child))) {
+          batch =>
+            ColumnReduce.sumMappedInt32(batch, ordinal = 1, value => fn(value))
+        }
+      case (
+            Plan.KeysOp(Plan.GroupByKeyOp(_)),
+            PhysicalOp.Column(_: PhysicalOp.CountByKey, 0),
+          ) =>
+        // The child kind is Pairs, but the kernel publishes distinct keys, not pair batches.
+        ColumnReduce.sumInt32(
+          ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(plan, op)),
+        )
+      case (Plan.KeysOp(source), PhysicalOp.Column(child, 0)) =>
+        sumPairColumn(source, child, ordinal = 0)
+      case (Plan.ValuesOp(source), PhysicalOp.Column(child, 1))
+          if child.kind ne PhysicalOp.Kind.StringPairs =>
+        sumPairColumn(source, child, ordinal = 1)
+      case _ =>
+        ColumnReduce.sumInt32(
+          ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(plan, op)),
+        )
 
   private[execution] def sumLong(plan: Plan[_], op: PhysicalOp): Long =
-    TrailingProject.sumLong(plan, op).getOrElse(matchedSumLong(plan, op))
-
-  private def matchedSumLong(plan: Plan[_], op: PhysicalOp): Long = (plan, op) match
-    case (Plan.Source(partitions, _), PhysicalOp.Scan(PhysicalOp.Kind.Longs, _)) =>
-      ColumnReduce.sumInt64(SourceEncode.encodeLongs(partitions), 0)
-    case (Plan.FilterOp(source, _), PhysicalOp.Filter(child, PhysicalOp.Slot.Element))
-        if isLong(child) =>
-      val keep = PredicatePlan.int64Filter(plan, op)
-      foldMorsels(ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(source, child))) {
-        morsel =>
-          val column = Int64Pipeline.single(morsel.batch)
-          Int64Pipeline.sum(
-            column,
-            morsel.start,
-            morsel.length,
-            List(Int64Pipeline.Step.Filter(keep)),
-          )
-      }
-    case (logical, PhysicalOp.Pipeline(child, steps)) if isLong(child) =>
-      val source = below(logical, steps.size)
-      foldMorsels(ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(source, child))) {
-        morsel =>
-          ElementSum.sumLongs(morsel, steps)
-      }
-    case _ =>
-      ColumnReduce.sumInt64(
-        ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(plan, op)),
-        0,
-      )
+    (plan, op) match
+      case (Plan.Source(partitions, _), PhysicalOp.Scan(PhysicalOp.Kind.Longs, _)) =>
+        ColumnReduce.sumInt64(SourceEncode.encodeLongs(partitions), 0)
+      case (Plan.FilterOp(source, _), PhysicalOp.Filter(child, PhysicalOp.Slot.Element))
+          if isLong(child) =>
+        val keep = PredicatePlan.int64Filter(plan, op)
+        foldMorsels(ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(source, child))) {
+          morsel =>
+            val column = Int64Pipeline.single(morsel.batch)
+            Int64Pipeline.sum(
+              column,
+              morsel.start,
+              morsel.length,
+              List(Int64Pipeline.Step.Filter(keep)),
+            )
+        }
+      case (logical, PhysicalOp.Pipeline(child, steps)) if isLong(child) =>
+        val source = below(logical, steps.size)
+        foldMorsels(ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(source, child))) {
+          morsel =>
+            ElementSum.sumLongs(morsel, steps)
+        }
+      case _ =>
+        ColumnReduce.sumInt64(
+          ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(plan, op)),
+          0,
+        )
 
   private[execution] def sumDouble(plan: Plan[_], op: PhysicalOp): Double = (plan, op) match
     case (Plan.Source(partitions, _), PhysicalOp.Scan(PhysicalOp.Kind.Floats, _)) =>
@@ -581,12 +579,6 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
       foldDouble(ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(source, child))) {
         batch =>
           Float64Pipeline.sumFiltered(batch, keep)
-      }
-    case (Plan.MapOp(source, mapper), PhysicalOp.Project(child)) if isFloat(child) =>
-      val fn = mapper.asInstanceOf[Double => Double]
-      foldDouble(ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(source, child))) {
-        batch =>
-          Float64Pipeline.sumProjected(batch, value => fn(value))
       }
     case (logical, PhysicalOp.Pipeline(child, steps)) if isFloat(child) =>
       val source = below(logical, steps.size)

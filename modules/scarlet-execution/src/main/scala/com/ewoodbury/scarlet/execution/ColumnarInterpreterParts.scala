@@ -309,32 +309,6 @@ private[execution] trait ColumnarInterpreterParts:
         rejected
 
   protected def project(columns: Columns, mapper: Any): Columns = columns match
-    case Columns.Ints(parts) =>
-      // Named erasure boundary. Lowering already checked the declared `Int => Int` shape.
-      @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-      val fn = mapper.asInstanceOf[Int => Int]
-      Columns.Ints(onEachMorsel(parts) { morsel =>
-        ColumnKernel.projectInt32(
-          morsel.batch,
-          0,
-          morsel.start,
-          morsel.length,
-          value => fn(value),
-        )
-      })
-    case Columns.Longs(parts) =>
-      // Named erasure boundary. Lowering already checked the declared `Long => Long` shape.
-      @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-      val fn = mapper.asInstanceOf[Long => Long]
-      Columns.Longs(onEachMorsel(parts) { morsel =>
-        ColumnKernel.projectInt64(
-          morsel.batch,
-          0,
-          morsel.start,
-          morsel.length,
-          value => fn(value),
-        )
-      })
     case Columns.Floats(parts) => FloatProject.run(parts, mapper)(onEachMorsel)
     case Columns.Strings(parts) =>
       // Named erasure boundary. A declared string map may return another value; `stringResult`
@@ -373,10 +347,11 @@ private[execution] trait ColumnarInterpreterParts:
         LongPairProject.project(morsel.batch, morsel.start, morsel.length, adapted)
       })
     case Columns.StringPairs(parts) => StringPairWalk.project(parts, mapper)
-    case Columns.Bools(_) | Columns.LongCounts(_) | Columns.CountSums(_) |
-        Columns.LongCountSums(_) | Columns.StringCountSums(_) | Columns.LongTriples(_) |
-        Columns.StringTriples(_) | Columns.Outer(_, _) | Columns.GroupedInts(_) |
-        Columns.GroupedStrings(_) | Columns.GroupedLongs(_) | Columns.GroupedIntLongs(_) =>
+    case Columns.Ints(_) | Columns.Longs(_) | Columns.Strings(_) | Columns.Bools(_) |
+        Columns.LongCounts(_) | Columns.CountSums(_) | Columns.LongCountSums(_) |
+        Columns.StringCountSums(_) | Columns.LongTriples(_) | Columns.StringTriples(_) |
+        Columns.Outer(_, _) | Columns.GroupedInts(_) | Columns.GroupedStrings(_) |
+        Columns.GroupedLongs(_) | Columns.GroupedIntLongs(_) =>
       throw new IllegalStateException(
         s"columnar map expects ${elementColumnList(includeBooleans = false)}",
       )
