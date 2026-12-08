@@ -4,22 +4,20 @@ import java.util.concurrent.atomic.AtomicInteger
 
 import scala.annotation.tailrec
 
+import com.ewoodbury.scarlet.core.SortKey
+
 /**
  * Top-N and full sort of int pairs by effective value descending, then effective key ascending.
  *
  * A null value or key orders as zero and stays null. Ties keep input order: the earlier source
- * batch, then the smaller row id. [[take]] is a bounded heap of `limit` rows. When `limit` covers
- * every live row, [[take]] is the full sort. The full sort is two stable [[IntIndexSort]] passes:
- * effective key ascending, then the bitwise-not of the effective value. [[IntIndexSort]] orders
- * signed ints. Bitwise-not is strictly decreasing on those ints, so the second pass is signed
- * value descending, the same compare the heap uses. The sign-bit flip that makes an unsigned radix
- * match `Integer.compare` lives in [[IntIndexSort]], not in `~`.
+ * batch, then the smaller row id. The selected and batch entries are [[WideOrder.sort]] and
+ * [[WideOrder.top]] on those two keys, the same code as a SQL `ORDER BY`.
  *
- * [[takeOwned]] is that heap over fully present int arrays. A stripe aliases the partition arrays
- * and offers each survivor in source order. It does not copy the arrays and it does not build a
- * survivor index. An empty step list keeps every row. Two int-slot steps are the same pair of
- * predicates a folded count applies. Stripes keep their own heaps and merge once, so the cut does
- * not change the winners.
+ * [[takeOwned]] is a bounded heap over fully present int arrays. A stripe aliases the partition
+ * arrays and offers each survivor in source order. It does not copy the arrays and it does not
+ * build a survivor index. An empty step list keeps every row. Two int-slot steps are the same pair
+ * of predicates a folded count applies. Stripes keep their own heaps and merge once, so the cut
+ * does not change the winners.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object IntTopN:
@@ -37,17 +35,12 @@ private[scarlet] object IntTopN:
     batchCalls.set(0)
 
   def takeSelected(selected: Vector[Selected], limit: Int): ColumnBatch =
-    val _ = batchCalls.incrementAndGet()
     require(limit >= 0, s"top-N limit must be non-negative, got $limit")
-    if (limit == 0) then ColumnBatches.emptyIntPairs
-    else
-      val total = liveRows(selected)
-      if (total == 0) then ColumnBatches.emptyIntPairs
-      else if (limit >= total) then sortLive(selected)
-      else heapSelect(selected, limit)
+    ordered(selected.map(pairsOf), Some(limit))
 
   def takeBatches(batches: Vector[ColumnBatch], limit: Int): ColumnBatch =
-    takeSelected(denseSelected(batches), limit)
+    require(limit >= 0, s"top-N limit must be non-negative, got $limit")
+    ordered(batches.map(checked), Some(limit))
 
   /**
    * Top `limit` rows of fully present `parts`, in source order across the vector.
@@ -79,133 +72,58 @@ private[scarlet] object IntTopN:
         merge(heaps, cap)
 
   def sortSelected(selected: Vector[Selected]): Vector[ColumnBatch] =
-    val _ = batchCalls.incrementAndGet()
-    Vector(sortLive(selected))
+    Vector(ordered(selected.map(pairsOf), None))
 
   def sortBatches(batches: Vector[ColumnBatch]): Vector[ColumnBatch] =
-    sortSelected(denseSelected(batches))
+    Vector(ordered(batches.map(checked), None))
 
-  private def denseSelected(batches: Vector[ColumnBatch]): Vector[Selected] =
-    batches.map { batch =>
-      val rows = new Array[Int](batch.length)
-      var row = 0
-      while (row < batch.length) {
-        rows(row) = row
-        row += 1
-      }
-      Selected(batch, rows, batch.length)
-    }
+  private def checked(batch: ColumnBatch): ColumnBatch =
+    val _ = checkedPair(batch)
+    batch
 
-  private def liveRows(selected: Vector[Selected]): Int =
-    val total = selected.iterator.map(_.count.toLong).sum
+  /** The selected rows of one pair batch, copied out in row order. */
+  private def pairsOf(one: Selected): ColumnBatch =
+    val (keys, values) = checkedPair(one.batch)
+    val columns = Vector(keys, values).map(ColumnBatches.gather(_, one.rows, one.count, one.count))
+    new ColumnBatch(one.batch.schema, columns, one.count)
+
+  /**
+   * [[WideOrder]] on value descending, then key ascending, ties in input order. A null orders as
+   * zero: when any pair holds one, the sort reads zero-filled copies appended as columns 2 and 3,
+   * and the output keeps the original columns, nulls and all. `limit` [[None]] is the full sort.
+   */
+  private def ordered(batches: Vector[ColumnBatch], limit: Option[Int]): ColumnBatch =
+    val _ = batchCalls.incrementAndGet()
+    val parts = batches.filter(_.length > 0)
+    val total = parts.foldLeft(0L)(_ + _.length)
     require(total <= Int.MaxValue.toLong, s"int top-N input reached $total rows")
-    total.toInt
-
-  private def sortLive(selected: Vector[Selected]): ColumnBatch =
-    val total = liveRows(selected)
-    if (total == 0) then ColumnBatches.emptyIntPairs
+    if parts.isEmpty || limit.contains(0) then ColumnBatches.emptyIntPairs
     else
-      val keys = new Array[Int](total)
-      val values = new Array[Int](total)
-      val keyWords = Validity.allocate(total)
-      val valueWords = Validity.allocate(total)
-      gather(selected, keys, values, keyWords, valueWords)
-      val order = new Array[Int](total)
+      val zeroed = parts.exists(_.columns.exists(c => !Validity.livePresent(c.validity, c.length)))
+      val views =
+        if !zeroed then parts
+        else
+          parts.map(b =>
+            new ColumnBatch(b.schema ++ b.schema, b.columns ++ b.columns.map(zero), b.length),
+          )
+      val keys =
+        if zeroed then Vector(SortKey(3, true), SortKey(2, false))
+        else Vector(SortKey(1, true), SortKey(0, false))
+      val out = limit match
+        case Some(n) if n < total => WideOrder.top(views, keys, n, 1)
+        case _ => WideOrder.sort(views, keys)
+      if !zeroed then out else new ColumnBatch(out.schema.take(2), out.columns.take(2), out.length)
+
+  /** The column with every null read as zero, all present. */
+  private def zero(column: Column): Column = column match
+    case ints: Int32Column =>
+      val out = new Array[Int](ints.length)
       var row = 0
-      while (row < total) {
-        order(row) = row
+      while row < ints.length do
+        if Validity.isSet(ints.validity.words, row) then out(row) = ints.values(row)
         row += 1
-      }
-      IntIndexSort.sort(keys, keyWords, order)
-      val packed = new Array[Int](total)
-      row = 0
-      while (row < total) {
-        val value = if (Validity.isSet(valueWords, row)) values(row) else 0
-        packed(row) = ~value
-        row += 1
-      }
-      IntIndexSort.sort(packed, Validity.allValid(total).words, order)
-      permute(keys, values, keyWords, valueWords, order)
-
-  private def gather(
-      selected: Vector[Selected],
-      keys: Array[Int],
-      values: Array[Int],
-      keyWords: Array[Long],
-      valueWords: Array[Long],
-  ): Unit =
-    var out = 0
-    val parts = selected.iterator
-    while (parts.hasNext) {
-      val one = parts.next()
-      val (srcKeys, srcValues) = checkedPair(one.batch)
-      val srcKeyWords = srcKeys.validity.words
-      val srcValueWords = srcValues.validity.words
-      var slot = 0
-      while (slot < one.count) {
-        val row = one.rows(slot)
-        if (Validity.isSet(srcKeyWords, row)) then
-          keys(out) = srcKeys.values(row)
-          Validity.setBit(keyWords, out)
-        if (Validity.isSet(srcValueWords, row)) then
-          values(out) = srcValues.values(row)
-          Validity.setBit(valueWords, out)
-        out += 1
-        slot += 1
-      }
-    }
-
-  private def permute(
-      keys: Array[Int],
-      values: Array[Int],
-      keyWords: Array[Long],
-      valueWords: Array[Long],
-      order: Array[Int],
-  ): ColumnBatch =
-    val rows = order.length
-    val outKeys = new Array[Int](rows)
-    val outValues = new Array[Int](rows)
-    val outKeyWords = Validity.allocate(rows)
-    val outValueWords = Validity.allocate(rows)
-    var slot = 0
-    while (slot < rows) {
-      val row = order(slot)
-      if (Validity.isSet(keyWords, row)) then
-        outKeys(slot) = keys(row)
-        Validity.setBit(outKeyWords, slot)
-      if (Validity.isSet(valueWords, row)) then
-        outValues(slot) = values(row)
-        Validity.setBit(outValueWords, slot)
-      slot += 1
-    }
-    RankScatter.pairs(outKeys, outKeyWords, outValues, outValueWords, rows)
-
-  private def heapSelect(selected: Vector[Selected], limit: Int): ColumnBatch =
-    val heap = new Bound(limit)
-    var seq = 0
-    val parts = selected.iterator
-    while (parts.hasNext) {
-      val one = parts.next()
-      val (keys, values) = checkedPair(one.batch)
-      val keyWords = keys.validity.words
-      val valueWords = values.validity.words
-      var slot = 0
-      while (slot < one.count) {
-        val row = one.rows(slot)
-        val keyPresent = Validity.isSet(keyWords, row)
-        val valuePresent = Validity.isSet(valueWords, row)
-        heap.offer(
-          if (keyPresent) keys.values(row) else 0,
-          if (valuePresent) values.values(row) else 0,
-          seq,
-          keyPresent,
-          valuePresent,
-        )
-        seq += 1
-        slot += 1
-      }
-    }
-    heap.toBatch
+      Int32Column.of(out, Validity.allValid(ints.length), ints.length)
+    case other => other
 
   /** Source rows, after the key and value lengths agree. Zero when `parts` is empty. */
   private def ownedRows(parts: Vector[(Array[Int], Array[Int])]): Int =
