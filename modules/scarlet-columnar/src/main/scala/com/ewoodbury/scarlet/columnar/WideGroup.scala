@@ -551,6 +551,7 @@ object WideGroup:
 
     /** Folds `other`'s groups into this table. Int and long measures only. */
     def merge(other: Keys): Keys =
+      require(sides.size == 1 && other.sides.size == 1, "only one-measure tables merge")
       var index = 0
       while (index < other.cap) {
         if (other.used(index)) then
