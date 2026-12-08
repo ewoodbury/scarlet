@@ -198,15 +198,22 @@ private[execution] object ColumnStage:
       key: Int,
       query: QueryContext,
   ): JoinKeyCount.Table =
-    val tasks = batches.filter(_.length > 0).map(batch => Partition(Seq(batch)))
-    val tables = onScheduler(tasks, query) { task =>
-      task.data.iterator.collect { case batch: ColumnBatch => tally(batch, key) }.toSeq
-    }
-    JoinKeyCount.merge(tables.flatMap(_.data).toVector)
+    val live = batches.filter(_.length > 0)
+    // A small side is one table on this thread: tasks and the merge would cost more.
+    if live.iterator.map(_.length.toLong).sum <= PieceRows then
+      JoinKeyCount.ofPresent(live.map(keyColumn(_, key)))
+    else
+      val tasks = live.map(batch => Partition(Seq(batch)))
+      val tables = onScheduler(tasks, query) { task =>
+        task.data.iterator.collect { case batch: ColumnBatch =>
+          JoinKeyCount.ofPresent(Seq(keyColumn(batch, key)))
+        }.toSeq
+      }
+      JoinKeyCount.merge(tables.flatMap(_.data).toVector)
 
-  private def tally(batch: ColumnBatch, key: Int): JoinKeyCount.Table =
+  private def keyColumn(batch: ColumnBatch, key: Int): Int32Column =
     batch.columns.lift(key) match
-      case Some(column: Int32Column) => JoinKeyCount.ofPresent(column)
+      case Some(column: Int32Column) => column
       case _ => throw new IllegalArgumentException(s"join key $key is not an int column")
 
   private def intKey(fields: Vector[ColumnField], ordinal: Int): Boolean =
