@@ -2,7 +2,14 @@ package com.ewoodbury.scarlet.columnar
 
 import java.util.Arrays
 
-import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, GroupShape, Measure, WideAggregate}
+import com.ewoodbury.scarlet.core.{
+  ColumnField,
+  ColumnKind,
+  GroupShape,
+  Measure,
+  TextRule,
+  WideAggregate,
+}
 
 /**
  * Groups one int, long, or string column. A numeric measure emits count, sum, min, and max. A
@@ -28,16 +35,14 @@ object WideGroup:
   ): (Vector[ColumnField], ColumnBatch) =
     val stringMeasure = textKey(fields, measure)
     refuseSecond(fields, measure, stringMeasure, textMin)
-    val built =
-      if stringMeasure then
-        WideGroupStrings.aggregate(batches, fields, key, measure, key2, textMin)
-      else
-        val out = WideAggregate.output(fields, key, measure, key2).getOrElse {
-          throw new IllegalArgumentException(
-            s"columns $key, $key2, and $measure of ${fields.map(_.kind)} do not group",
-          )
-        }
-        (out, table(batches, fields, key, key2, Vector(measure), false, Vector.empty))
+    val out = WideAggregate.output(fields, key, measure, key2, None, textMin).getOrElse {
+      throw new IllegalArgumentException(
+        s"columns $key, $key2, and $measure of ${fields.map(_.kind)} do not group",
+      )
+    }
+    val picks =
+      if stringMeasure then Vector((0, 2), (0, 3)) ++ textMin.map(_ => (1, 2)) else Vector.empty
+    val built = (out, table(batches, fields, key, key2, Vector(measure) ++ textMin, false, picks))
     distinct.fold(built) { ordinal =>
       val full =
         WideAggregate.output(fields, key, measure, key2, Some(ordinal), textMin).getOrElse {
@@ -125,7 +130,12 @@ object WideGroup:
       case _ => None
     for
       key <- keyed
-      if columns.nonEmpty && columns.forall(integral(_).isDefined) && picks.forall(_.isDefined)
+      if columns.nonEmpty && picks.forall(_.isDefined) && columns.forall { at =>
+        integral(at).isDefined || textKey(fields, at) && body.forall {
+          case Measure.Sum(`at`) => false
+          case _ => true
+        }
+      }
       out <- GroupShape.output(fields, keys, measures)
     yield
       val (kinds, present) =
@@ -160,13 +170,14 @@ object WideGroup:
     new ColumnBatch(out.map(_.logicalType), out, slots.length)
 
   private enum Family:
-    case Ints, Longs, Doubles, Floats
+    case Ints, Longs, Doubles, Floats, Strings
 
   private def family(kind: ColumnKind): Family = kind match
     case ColumnKind.Int32 => Family.Ints
     case ColumnKind.Int64 => Family.Longs
     case ColumnKind.Float64 => Family.Doubles
     case ColumnKind.Float32 => Family.Floats
+    case ColumnKind.Utf8 => Family.Strings
     case other => throw new IllegalArgumentException(s"measure $other does not aggregate")
 
   /**
@@ -180,6 +191,7 @@ object WideGroup:
     private val keepLong = familyKind == Family.Longs
     private val keepDouble = familyKind == Family.Doubles
     private val keepFloat = familyKind == Family.Floats
+    private val keepText = familyKind == Family.Strings
     private val longSum = keepInt || keepLong
     private val doubleSum = keepDouble || keepFloat
     private var cap = 16
@@ -196,6 +208,11 @@ object WideGroup:
     private var doubleMax = doubles(keepDouble, cap)
     private var floatMin = floats(keepFloat, cap)
     private var floatMax = floats(keepFloat, cap)
+    private var textMin = texts(keepText, cap)
+    private var textMax = texts(keepText, cap)
+
+    private def texts(keep: Boolean, width: Int): Array[String] =
+      if (keep) then new Array[String](width) else Array.empty[String]
 
     private def ints(keep: Boolean, width: Int): Array[Int] =
       if (keep) then new Array[Int](width) else Array.empty[Int]
@@ -272,6 +289,19 @@ object WideGroup:
                 if (keepPresent) then presents(slot) += 1L
             row += 1
           }
+        case Family.Strings =>
+          val column = WideGroupText.textColumn(batch, ordinal)
+          val words = column.validity.words
+          var row = 0
+          while (row < batch.length) {
+            val slot = slotAt(row)
+            if (slot >= 0) then
+              counts(slot) += 1L
+              if (Validity.isSet(words, row)) then
+                noteText(slot, column.dictionary(column.codes(row)))
+                if (keepPresent) then presents(slot) += 1L
+            row += 1
+          }
 
     def count(slot: Int): Unit = counts(slot) += 1L
 
@@ -317,6 +347,15 @@ object WideGroup:
         if (value > longMax(slot)) then longMax(slot) = value
         longSums(slot) += value
 
+    def noteText(slot: Int, value: String): Unit =
+      if (!seen(slot)) then
+        seen(slot) = true
+        textMin(slot) = value
+        textMax(slot) = value
+      else
+        if (TextRule.compare(value, textMin(slot)) < 0) then textMin(slot) = value
+        if (TextRule.compare(value, textMax(slot)) > 0) then textMax(slot) = value
+
     def noteDouble(slot: Int, value: Double): Unit =
       if (!seen(slot)) then
         seen(slot) = true
@@ -356,6 +395,8 @@ object WideGroup:
       val nextDoubleMax = doubles(keepDouble, next)
       val nextFloatMin = floats(keepFloat, next)
       val nextFloatMax = floats(keepFloat, next)
+      val nextTextMin = texts(keepText, next)
+      val nextTextMax = texts(keepText, next)
       var row = 0
       while (row < oldCap) {
         val at = mapping(row)
@@ -377,6 +418,9 @@ object WideGroup:
           if (keepFloat) then
             nextFloatMin(at) = floatMin(row)
             nextFloatMax(at) = floatMax(row)
+          if (keepText) then
+            nextTextMin(at) = textMin(row)
+            nextTextMax(at) = textMax(row)
         row += 1
       }
       cap = next
@@ -393,6 +437,8 @@ object WideGroup:
       doubleMax = nextDoubleMax
       floatMin = nextFloatMin
       floatMax = nextFloatMax
+      textMin = nextTextMin
+      textMax = nextTextMax
 
     def columns(slots: Array[Int]): IndexedSeq[Column] =
       val rows = slots.length
@@ -430,6 +476,7 @@ object WideGroup:
           val values = new Array[Double](rows)
           copyDouble(slots, doubleSums, values)
           Float64Column.of(values, validity, rows)
+        case Family.Strings => dense(slots, validity, minimum = true)
 
     private def minColumn(slots: Array[Int], validity: Validity): Column =
       dense(slots, validity, minimum = true)
@@ -456,6 +503,11 @@ object WideGroup:
           val values = new Array[Float](rows)
           copyFloat(slots, if (minimum) then floatMin else floatMax, values)
           Float32Column.of(values, validity, rows)
+        case Family.Strings =>
+          val source = if (minimum) then textMin else textMax
+          DictUtf8Column.fromNullable(
+            Vector.tabulate(rows)(row => Option.when(validity.isValid(row))(source(slots(row)))),
+          )
 
     private def copyInt(slots: Array[Int], source: Array[Int], into: Array[Int]): Unit =
       var row = 0
