@@ -82,6 +82,16 @@ object WideGroup:
         throw new IllegalArgumentException("a second string min needs a string column")
     }
 
+  /**
+   * Direct-slot table size for live keys in `[low, high]` over `rows` input rows, or 0 to hash.
+   * The span must stay under `2 * rows + 64` (so the table is no larger than a hash table for the
+   * same rows) and under 2^20 slots.
+   */
+  private def denseCap(low: Long, high: Long, rows: Int): Int =
+    val span = high - low
+    if (rows == 0 || low > high || span < 0L || span >= math.min(2L * rows + 64L, 1L << 20)) then 0
+    else math.max(16, Integer.highestOneBit(span.toInt) << 1)
+
   private def aggregateOne(
       batches: Seq[ColumnBatch],
       fields: Vector[ColumnField],
@@ -348,6 +358,7 @@ object WideGroup:
     private var size = 0
 
     def absorb(batches: Seq[ColumnBatch], key: Int, measure: Int): Unit =
+      densify(batches, key)
       measureKind match
         case ColumnKind.Int32 => absorbInts(batches, key, measure)
         case ColumnKind.Int64 => absorbLongs(batches, key, measure)
@@ -379,10 +390,11 @@ object WideGroup:
         val measureColumn = intColumn(batch, measure)
         var row = 0
         while (row < batch.length) {
-          if (keyColumn.isValid(row)) then
+          if (Validity.isSet(keyColumn.validity.words, row)) then
             val slot = slotOf(keyColumn.values(row))
             measures.count(slot)
-            if (measureColumn.isValid(row)) then measures.noteInt(slot, measureColumn.values(row))
+            if (Validity.isSet(measureColumn.validity.words, row)) then
+              measures.noteInt(slot, measureColumn.values(row))
           row += 1
         }
       }
@@ -393,10 +405,11 @@ object WideGroup:
         val measureColumn = longColumn(batch, measure)
         var row = 0
         while (row < batch.length) {
-          if (keyColumn.isValid(row)) then
+          if (Validity.isSet(keyColumn.validity.words, row)) then
             val slot = slotOf(keyColumn.values(row))
             measures.count(slot)
-            if (measureColumn.isValid(row)) then measures.noteLong(slot, measureColumn.values(row))
+            if (Validity.isSet(measureColumn.validity.words, row)) then
+              measures.noteLong(slot, measureColumn.values(row))
           row += 1
         }
       }
@@ -407,10 +420,10 @@ object WideGroup:
         val measureColumn = doubleColumn(batch, measure)
         var row = 0
         while (row < batch.length) {
-          if (keyColumn.isValid(row)) then
+          if (Validity.isSet(keyColumn.validity.words, row)) then
             val slot = slotOf(keyColumn.values(row))
             measures.count(slot)
-            if (measureColumn.isValid(row)) then
+            if (Validity.isSet(measureColumn.validity.words, row)) then
               measures.noteDouble(slot, measureColumn.values(row))
           row += 1
         }
@@ -422,18 +435,59 @@ object WideGroup:
         val measureColumn = floatColumn(batch, measure)
         var row = 0
         while (row < batch.length) {
-          if (keyColumn.isValid(row)) then
+          if (Validity.isSet(keyColumn.validity.words, row)) then
             val slot = slotOf(keyColumn.values(row))
             measures.count(slot)
-            if (measureColumn.isValid(row)) then
+            if (Validity.isSet(measureColumn.validity.words, row)) then
               measures.noteFloat(slot, measureColumn.values(row))
           row += 1
         }
       }
 
+    private var dense = false
+    private var base = 0L
+
+    /** Switches to direct `key - base` slots when the live key span is narrow (see `denseCap`). */
+    private def densify(batches: Seq[ColumnBatch], key: Int): Unit =
+      var low = Long.MaxValue
+      var high = Long.MinValue
+      val rows = batches.iterator.map(_.length).sum
+      val limit = math.min(2L * rows + 64L, 1L << 20)
+      val each = batches.iterator
+      while (each.hasNext && (low > high || (high - low >= 0L && high - low < limit))) {
+        val batch = each.next()
+        val column = intColumn(batch, key)
+        val words = column.validity.words
+        val values = column.values
+        var row = 0
+        while (row < batch.length) {
+          if (Validity.isSet(words, row)) then
+            val value = values(row).toLong
+            if (value < low) then low = value
+            if (value > high) then high = value
+          row += 1
+        }
+      }
+      val next = if (each.hasNext) then 0 else denseCap(low, high, rows)
+      if (next > 0) then
+        measures.reindex(Array.fill(cap)(-1), cap, next)
+        cap = next
+        keys = new Array[Int](cap)
+        used = new Array[Boolean](cap)
+        base = low
+        dense = true
+
     private def slotOf(key: Int): Int =
-      if ((size + 1) * 10 > cap * 7) then grow()
-      place(key)
+      if (dense) then
+        val at = (key - base).toInt
+        if (!used(at)) then
+          used(at) = true
+          keys(at) = key
+          size += 1
+        at
+      else
+        if ((size + 1) * 10 > cap * 7) then grow()
+        place(key)
 
     private def place(key: Int): Int =
       var index = mix(key) & (cap - 1)
@@ -476,6 +530,7 @@ object WideGroup:
     private var size = 0
 
     def absorb(batches: Seq[ColumnBatch], key: Int, measure: Int): Unit =
+      densify(batches, key)
       measureKind match
         case ColumnKind.Int32 => absorbInts(batches, key, measure)
         case ColumnKind.Int64 => absorbLongs(batches, key, measure)
@@ -507,10 +562,11 @@ object WideGroup:
         val measureColumn = intColumn(batch, measure)
         var row = 0
         while (row < batch.length) {
-          if (keyColumn.isValid(row)) then
+          if (Validity.isSet(keyColumn.validity.words, row)) then
             val slot = slotOf(keyColumn.values(row))
             measures.count(slot)
-            if (measureColumn.isValid(row)) then measures.noteInt(slot, measureColumn.values(row))
+            if (Validity.isSet(measureColumn.validity.words, row)) then
+              measures.noteInt(slot, measureColumn.values(row))
           row += 1
         }
       }
@@ -521,10 +577,11 @@ object WideGroup:
         val measureColumn = longColumn(batch, measure)
         var row = 0
         while (row < batch.length) {
-          if (keyColumn.isValid(row)) then
+          if (Validity.isSet(keyColumn.validity.words, row)) then
             val slot = slotOf(keyColumn.values(row))
             measures.count(slot)
-            if (measureColumn.isValid(row)) then measures.noteLong(slot, measureColumn.values(row))
+            if (Validity.isSet(measureColumn.validity.words, row)) then
+              measures.noteLong(slot, measureColumn.values(row))
           row += 1
         }
       }
@@ -535,10 +592,10 @@ object WideGroup:
         val measureColumn = doubleColumn(batch, measure)
         var row = 0
         while (row < batch.length) {
-          if (keyColumn.isValid(row)) then
+          if (Validity.isSet(keyColumn.validity.words, row)) then
             val slot = slotOf(keyColumn.values(row))
             measures.count(slot)
-            if (measureColumn.isValid(row)) then
+            if (Validity.isSet(measureColumn.validity.words, row)) then
               measures.noteDouble(slot, measureColumn.values(row))
           row += 1
         }
@@ -550,18 +607,59 @@ object WideGroup:
         val measureColumn = floatColumn(batch, measure)
         var row = 0
         while (row < batch.length) {
-          if (keyColumn.isValid(row)) then
+          if (Validity.isSet(keyColumn.validity.words, row)) then
             val slot = slotOf(keyColumn.values(row))
             measures.count(slot)
-            if (measureColumn.isValid(row)) then
+            if (Validity.isSet(measureColumn.validity.words, row)) then
               measures.noteFloat(slot, measureColumn.values(row))
           row += 1
         }
       }
 
+    private var dense = false
+    private var base = 0L
+
+    /** Switches to direct `key - base` slots when the live key span is narrow (see `denseCap`). */
+    private def densify(batches: Seq[ColumnBatch], key: Int): Unit =
+      var low = Long.MaxValue
+      var high = Long.MinValue
+      val rows = batches.iterator.map(_.length).sum
+      val limit = math.min(2L * rows + 64L, 1L << 20)
+      val each = batches.iterator
+      while (each.hasNext && (low > high || (high - low >= 0L && high - low < limit))) {
+        val batch = each.next()
+        val column = longColumn(batch, key)
+        val words = column.validity.words
+        val values = column.values
+        var row = 0
+        while (row < batch.length) {
+          if (Validity.isSet(words, row)) then
+            val value = values(row).toLong
+            if (value < low) then low = value
+            if (value > high) then high = value
+          row += 1
+        }
+      }
+      val next = if (each.hasNext) then 0 else denseCap(low, high, rows)
+      if (next > 0) then
+        measures.reindex(Array.fill(cap)(-1), cap, next)
+        cap = next
+        keys = new Array[Long](cap)
+        used = new Array[Boolean](cap)
+        base = low
+        dense = true
+
     private def slotOf(key: Long): Int =
-      if ((size + 1) * 10 > cap * 7) then grow()
-      place(key)
+      if (dense) then
+        val at = (key - base).toInt
+        if (!used(at)) then
+          used(at) = true
+          keys(at) = key
+          size += 1
+        at
+      else
+        if ((size + 1) * 10 > cap * 7) then grow()
+        place(key)
 
     private def place(key: Long): Int =
       var index = mix(key) & (cap - 1)
