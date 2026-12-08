@@ -70,15 +70,21 @@ private[scarlet] object IntTopN:
           ColumnMetrics.fused()
           best(stripe, prepared, math.min(limit, stripe.length))
         }
-        // Winners in source order, so the index breaks a tie as the source row did.
-        val keys = won.flatMap(_._1).toArray
-        val values = won.flatMap(_._2).toArray
-        val order = (0 until keys.length).sortWith(before(keys, values)).take(limit).toArray
-        val all = Validity.allValid(order.length)
+        // Equal pairs are the same output row, so the packed sort needs no tie on the index.
+        val packed = won.foldLeft(Array.emptyLongArray)(_ ++ _)
+        java.util.Arrays.sort(packed)
+        val kept = math.min(limit, packed.length)
+        val (keys, values) = (new Array[Int](kept), new Array[Int](kept))
+        var slot = 0
+        while slot < kept do
+          values(slot) = ~(packed(slot) >> 32).toInt
+          keys(slot) = packed(slot).toInt ^ Int.MinValue
+          slot += 1
+        val all = Validity.allValid(kept)
         new ColumnBatch(
           ColumnBatches.emptyIntPairs.schema,
-          Vector(keys, values).map(c => Int32Column.of(order.map(c(_)), all, order.length)),
-          order.length,
+          Vector(Int32Column.of(keys, all, kept), Int32Column.of(values, all, kept)),
+          kept,
         )
 
   /** Value descending, then key ascending, then the earlier index. */
@@ -88,41 +94,64 @@ private[scarlet] object IntTopN:
       else if keys(left) != keys(right) then keys(left) < keys(right)
       else left < right
 
-  /** The stripe's `limit` best survivors' keys and values, in row order. */
+  /** The stripe's `limit` best survivors, each packed as in the final sort. */
   private def best(
       stripe: Stripe,
       steps: List[(Int, Int => Boolean)],
       limit: Int,
-  ): (Array[Int], Array[Int]) =
+  ): Array[Long] =
     val keys = stripe.keys
     val values = stripe.values
     val heap = new WideOrder.RowHeap(limit, before(keys, values))
-    val end = stripe.start + stripe.length
-    var row = stripe.start
+    val (from, end) = (stripe.start, stripe.start + stripe.length)
     def slot(ordinal: Int) = if ordinal == 0 then keys else values
-    // One loop per step shape, so each predicate call site sees one function.
+    // One small loop per step shape, so each compiles early and each call site sees one function.
     steps match
-      case Nil =>
-        while row < end do
-          consider(heap, values, row)
-          row += 1
-      case (ordinal, keep) :: Nil =>
-        val column = slot(ordinal)
-        while row < end do
-          if keep(column(row)) then consider(heap, values, row)
-          row += 1
+      case Nil => walkAll(heap, values, from, end)
+      case (ordinal, keep) :: Nil => walkOne(heap, values, from, end, slot(ordinal), keep)
       case (left, keepLeft) :: (right, keepRight) :: Nil =>
-        val one = slot(left)
-        val two = slot(right)
-        while row < end do
-          if keepLeft(one(row)) && keepRight(two(row)) then consider(heap, values, row)
-          row += 1
+        walkTwo(heap, values, from, end, slot(left), keepLeft, slot(right), keepRight)
       case _ =>
+        var row = from
         while row < end do
           if keeps(steps, keys, values, row) then consider(heap, values, row)
           row += 1
-    val rows = heap.kept.sorted
-    (rows.map(keys(_)), rows.map(values(_)))
+    // Value descending, then key ascending, as one signed long.
+    heap.kept.map(row => (~values(row).toLong << 32) | ((keys(row) ^ Int.MinValue) & 0xffffffffL))
+
+  private def walkAll(heap: WideOrder.RowHeap, values: Array[Int], from: Int, end: Int): Unit =
+    var row = from
+    while row < end do
+      consider(heap, values, row)
+      row += 1
+
+  private def walkOne(
+      heap: WideOrder.RowHeap,
+      values: Array[Int],
+      from: Int,
+      end: Int,
+      column: Array[Int],
+      keep: Int => Boolean,
+  ): Unit =
+    var row = from
+    while row < end do
+      if keep(column(row)) then consider(heap, values, row)
+      row += 1
+
+  private def walkTwo(
+      heap: WideOrder.RowHeap,
+      values: Array[Int],
+      from: Int,
+      end: Int,
+      one: Array[Int],
+      keepOne: Int => Boolean,
+      two: Array[Int],
+      keepTwo: Int => Boolean,
+  ): Unit =
+    var row = from
+    while row < end do
+      if keepOne(one(row)) && keepTwo(two(row)) then consider(heap, values, row)
+      row += 1
 
   /**
    * Offers `row` ranked by its value, larger first. A full heap's root rejects most rows on that
