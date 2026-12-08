@@ -26,35 +26,49 @@ object WideGroupPair:
         s"columns $key, $key2, and $measure of ${fields.map(_.kind)} do not group",
       )
     }
-    val table = new PairKeys(fields(measure).kind, fields(key).kind, fields(key2).kind)
-    table.absorb(batches, key, key2, measure)
-    (out, table.emit())
+    val sides = Vector(new WideGroup.Measures(fields(measure).kind))
+    (out, listed(batches, fields, key, key2, Vector(measure), sides, Vector.empty))
+
+  /** Two int or long keys: the columns [[WideGroup.laid]] writes, after both keys. */
+  private[columnar] def listed(
+      batches: Seq[ColumnBatch],
+      fields: Vector[ColumnField],
+      key: Int,
+      key2: Int,
+      ordinals: Vector[Int],
+      sides: Vector[WideGroup.Measures],
+      picks: Vector[(Int, Int)],
+  ): ColumnBatch =
+    val table = new PairKeys(sides, fields(key).kind, fields(key2).kind)
+    table.absorb(batches, key, key2, ordinals)
+    table.emit(picks)
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private final class PairKeys(
-      measureKind: ColumnKind,
+      sides: Vector[WideGroup.Measures],
       leftKind: ColumnKind,
       rightKind: ColumnKind,
   ):
-    private val measures = new WideGroup.Measures(measureKind)
     private var cap = 16
     private var keys0 = new Array[Long](cap)
     private var keys1 = new Array[Long](cap)
     private var used = new Array[Boolean](cap)
     private var size = 0
 
-    def absorb(batches: Seq[ColumnBatch], key: Int, key2: Int, measure: Int): Unit =
+    def absorb(batches: Seq[ColumnBatch], key: Int, key2: Int, ordinals: Vector[Int]): Unit =
       batches.foreach { batch =>
         val left = readKeys(batch, key, leftKind)
         val right = readKeys(batch, key2, rightKind)
-        measures.rows(batch, measure) { row =>
-          if (left.present(row) && right.present(row)) then
-            slotOf(left.values(row), right.values(row))
-          else -1
+        sides.indices.foreach { index =>
+          sides(index).rows(batch, ordinals(index)) { row =>
+            if (left.present(row) && right.present(row)) then
+              slotOf(left.values(row), right.values(row))
+            else -1
+          }
         }
       }
 
-    def emit(): ColumnBatch =
+    def emit(picks: Vector[(Int, Int)]): ColumnBatch =
       val rows = size
       val out0 = new Array[Long](rows)
       val out1 = new Array[Long](rows)
@@ -69,9 +83,8 @@ object WideGroupPair:
           cursor += 1
         index += 1
       }
-      val columns = Vector(keyColumn(leftKind, out0, rows), keyColumn(rightKind, out1, rows)) ++
-        measures.columns(slots)
-      new ColumnBatch(columns.map(_.logicalType), columns, rows)
+      val keys = Vector(keyColumn(leftKind, out0, rows), keyColumn(rightKind, out1, rows))
+      WideGroup.laid(keys, sides, slots, picks)
 
     private def slotOf(left: Long, right: Long): Int =
       if ((size + 1) * 10 > cap * 7) then grow()
@@ -106,7 +119,7 @@ object WideGroupPair:
         if (oldUsed(row)) then mapping(row) = place(old0(row), old1(row))
         row += 1
       }
-      measures.reindex(mapping, oldCap, cap)
+      sides.foreach(_.reindex(mapping, oldCap, cap))
 
     private def mix(left: Long, right: Long): Int =
       val mixed = (left * 0x9e3779b97f4a7c15L) ^ (right * 0xbf58476d1ce4e5b9L)

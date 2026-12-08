@@ -112,9 +112,11 @@ object WideGroup:
       case Measure.Present(at) => Some((columns.indexOf(at), 4))
       case Measure.Distinct(_) => None
     }
+    def groups(ordinal: Int) = textKey(fields, ordinal) || integral(ordinal).isDefined
     val keyed = keys match
-      case Vector(only) if textKey(fields, only) || integral(only).isDefined => Some(Some(only))
-      case Vector() if distinct.isEmpty => Some(None)
+      case Vector(only) if groups(only) => Some(keys)
+      case Vector(first, second) if first != second && groups(first) && groups(second) => Some(keys)
+      case Vector() if distinct.isEmpty => Some(keys)
       case _ => None
     for
       key <- keyed
@@ -123,20 +125,27 @@ object WideGroup:
     yield
       val (kinds, present) =
         (columns.map(fields(_).kind), body.exists(_.isInstanceOf[Measure.Present]))
+      val chosen = picks.flatten
       key match
-        case None =>
+        case Vector() =>
           val sides = kinds.map(new Measures(_, present))
           batches.foreach(b => sides.indices.foreach(i => sides(i).rows(b, columns(i))(_ => 0)))
-          (out, laid(Vector.empty, sides, Array(0), picks.flatten))
-        case Some(at) =>
-          val grouped =
-            if textKey(fields, at) then
-              WideGroupText.listed(batches, at, columns, kinds, present, picks.flatten)
-            else
+          (out, laid(Vector.empty, sides, Array(0), chosen))
+        case _ =>
+          val (at, second) = (key(0), key.lift(1))
+          val text = key.exists(textKey(fields, _))
+          val sides = kinds.map(new Measures(_, present))
+          val grouped = (second, text) match
+            case (None, true) => WideGroupText.listed(batches, at, columns, sides, chosen)
+            case (None, false) =>
               val table = new Keys(integral(at).contains(true), kinds, present)
               table.absorb(batches, at, columns)
-              table.emit(picks.flatten)
-          (out, distinct.fold(grouped)(WideDistinct.attach(grouped, batches, fields, at, None, _)))
+              table.emit(chosen)
+            case (Some(other), true) =>
+              WideGroupText.listedPair(batches, fields, at, other, columns, sides, chosen)
+            case (Some(other), false) =>
+              WideGroupPair.listed(batches, fields, at, other, columns, sides, chosen)
+          (out, distinct.fold(grouped)(WideDistinct.attach(grouped, batches, fields, at, second, _)))
 
   /**
    * Key columns, count, then every measure column, or with `picks` the column each pick names: an
