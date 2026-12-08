@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.columnar
 import java.util.Arrays
 
 import com.ewoodbury.scarlet.columnar.WideGroup.{columnAt, intColumn, longColumn}
-import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, WideAggregate}
+import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 /**
  * Groups when one key is a string.
@@ -14,26 +14,6 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, WideAggregate}
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 object WideGroupText:
-
-  def aggregate(
-      batches: Seq[ColumnBatch],
-      fields: Vector[ColumnField],
-      key: Int,
-      measure: Int,
-      key2: Option[Int],
-  ): (Vector[ColumnField], ColumnBatch) =
-    val out = WideAggregate.output(fields, key, measure, key2).getOrElse {
-      throw new IllegalArgumentException(
-        s"columns $key, $key2, and $measure of ${fields.map(_.kind)} do not group",
-      )
-    }
-    val batch = key2 match
-      case None =>
-        listed(batches, key, Vector(measure), Vector(new WideGroup.Measures(fields(measure).kind)), Vector.empty)
-      case Some(second) =>
-        val sides = Vector(new WideGroup.Measures(fields(measure).kind))
-        listedPair(batches, fields, key, second, Vector(measure), sides, Vector.empty)
-    (out, batch)
 
   /** One string key: the columns [[WideGroup.laid]] writes for `ordinals`, after the key. */
   private[columnar] def listed(

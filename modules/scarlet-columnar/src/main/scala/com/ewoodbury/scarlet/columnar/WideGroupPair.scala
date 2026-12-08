@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.columnar
 import java.util.Arrays
 
 import com.ewoodbury.scarlet.columnar.WideGroup.{intColumn, longColumn}
-import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, WideAggregate}
+import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 /**
  * Groups two int or long columns and aggregates one numeric column.
@@ -13,21 +13,6 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, WideAggregate}
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 object WideGroupPair:
-
-  def aggregate(
-      batches: Seq[ColumnBatch],
-      fields: Vector[ColumnField],
-      key: Int,
-      key2: Int,
-      measure: Int,
-  ): (Vector[ColumnField], ColumnBatch) =
-    val out = WideAggregate.output(fields, key, measure, Some(key2)).getOrElse {
-      throw new IllegalArgumentException(
-        s"columns $key, $key2, and $measure of ${fields.map(_.kind)} do not group",
-      )
-    }
-    val sides = Vector(new WideGroup.Measures(fields(measure).kind))
-    (out, listed(batches, fields, key, key2, Vector(measure), sides, Vector.empty))
 
   /** Two int or long keys: the columns [[WideGroup.laid]] writes, after both keys. */
   private[columnar] def listed(
