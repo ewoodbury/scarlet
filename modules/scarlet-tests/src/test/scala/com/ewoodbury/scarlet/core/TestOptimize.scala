@@ -661,6 +661,21 @@ class TestOptimize extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     Optimize.simplify(rel) shouldBe rel
   }
 
+  "a decimal compare" should "stay above the join, because a rescale can overflow" in {
+    val decimals = Rel.Scan(
+      Schema(
+        Vector(
+          ColumnField("n", ColumnKind.Int32),
+          ColumnField("d", ColumnKind.Decimal(18, 0)),
+          ColumnField("e", ColumnKind.Decimal(18, 2)),
+        ),
+      ),
+    )
+    val joined = Rel.Join(decimals, right, JoinKey(0), JoinKey(0), None, outer = false)
+    val rel = Rel.Compute(joined, ColumnExpr.Compare(CompareOp.Gt, 1, 2), "q")
+    Optimize.simplify(rel) shouldBe rel
+  }
+
   "a compute on the right of a left join" should "stay above the join" in {
     val left = Rel.Join(scan, right, JoinKey(0), JoinKey(0), None, outer = true)
     val rel = Rel.Compute(left, ColumnExpr.IsNull(2), "q")

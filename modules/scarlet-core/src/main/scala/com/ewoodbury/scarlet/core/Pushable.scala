@@ -3,8 +3,9 @@ package com.ewoodbury.scarlet.core
 /**
  * The computes [[Optimize]] may move below a join, where they see rows the join would drop. Only
  * computes that cannot throw qualify: int, long, float, and double add, subtract, and multiply,
- * which wrap or round; a divide by a present nonzero literal; compares other than `LIKE`; `AND`,
- * `OR`, `NOT`; `IS NULL`; `IS TRUE`; and literals. Decimal arithmetic can overflow, so it stays.
+ * which wrap or round; a divide by a present nonzero literal; compares other than `LIKE` and of no
+ * decimal; `AND`, `OR`, `NOT`; `IS NULL`; `IS TRUE`; and literals. Decimal arithmetic can
+ * overflow, so it stays.
  */
 private[core] object Pushable:
 
@@ -40,16 +41,17 @@ private[core] object Pushable:
       case None => false
       case Some(fields) =>
         def plain(o: Int) = fields.lift(o).exists(f => plainKinds.contains(f.kind))
+        def decimal(o: Int) = fields.lift(o).forall(_.kind.isInstanceOf[ColumnKind.Decimal])
         expr match
           case ColumnExpr.Add(l, r) => plain(l) && plain(r)
           case ColumnExpr.Sub(l, r) => plain(l) && plain(r)
           case ColumnExpr.Mul(l, r) => plain(l) && plain(r)
           case ColumnExpr.Div(l, r) =>
             plain(l) && plain(r) && literals.flatMap(_.lift(r)).flatten.exists(nonzero)
+          // A decimal compare rescales, which can overflow.
           case ColumnExpr.Compare(op, l, r) =>
             op != CompareOp.Like && op != CompareOp.Unlike &&
-            ColumnExpr.resultKind(expr, fields).isDefined && fields.isDefinedAt(l) && fields
-              .isDefinedAt(r)
+            ColumnExpr.resultKind(expr, fields).isDefined && !decimal(l) && !decimal(r)
           case _ => ColumnExpr.resultKind(expr, fields).isDefined
 
   /**
