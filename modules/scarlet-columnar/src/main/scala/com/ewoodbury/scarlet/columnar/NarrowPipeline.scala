@@ -392,7 +392,11 @@ object NarrowPipeline:
         if fits && (op < 3 || divisor != 0L) then
           val ((x, xs), (y, ys)) = (fnOf(l), fnOf(r))
           val int = kind == I
-          val fn = if op < 3 then OpFn(op, x, y, int) else DivFn(x, divisor)
+          val fn = op match
+            case 0 => AddFn(x, y, int)
+            case 1 => SubFn(x, y, int)
+            case 2 => MulFn(x, y, int)
+            case _ => DivFn(x, divisor)
           val leaves = (xs ++ ys).distinct
           val out = add(Reg.Tmp(kind, leaves.nonEmpty))
           fused(out) = (fn, leaves)
@@ -933,11 +937,19 @@ object NarrowPipeline:
       x.bind(s)
       y.bind(s)
 
-  /** Add, subtract, or multiply (`op` 0, 1, 2), wrapped to int when `int`. */
-  private final class OpFn(op: Int, x: Fn, y: Fn, int: Boolean) extends BinFn(x, y):
+  private final class AddFn(x: Fn, y: Fn, int: Boolean) extends BinFn(x, y):
     def at(r: Int): Long =
-      val (a, b) = (x.at(r), y.at(r))
-      val v = if op == 0 then a + b else if op == 1 then a - b else a * b
+      val v = x.at(r) + y.at(r)
+      if int then v.toInt.toLong else v
+
+  private final class SubFn(x: Fn, y: Fn, int: Boolean) extends BinFn(x, y):
+    def at(r: Int): Long =
+      val v = x.at(r) - y.at(r)
+      if int then v.toInt.toLong else v
+
+  private final class MulFn(x: Fn, y: Fn, int: Boolean) extends BinFn(x, y):
+    def at(r: Int): Long =
+      val v = x.at(r) * y.at(r)
       if int then v.toInt.toLong else v
 
   /**
