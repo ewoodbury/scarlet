@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.columnar
 
 import java.util.Arrays
 
-import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, WideAggregate}
+import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, GroupShape, Measure, WideAggregate}
 
 /**
  * Groups one int, long, or string column. A numeric measure emits count, sum, min, and max. A
@@ -98,9 +98,45 @@ object WideGroup:
       case ColumnKind.Int64 => false
       case other => throw new IllegalArgumentException(s"group key $other is not int or long")
     val table = new Keys(intKey, fields(measure).kind)
-    table.absorb(batches, key, measure)
+    table.absorb(batches, key, Vector(measure))
     val batch = table.emit()
     (out, batch)
+
+  /**
+   * A list of sums, mins, maxes, and present counts of int or long columns on one int or long key,
+   * on the same table as the one-measure kernel: one accumulator per measure column, filled column
+   * by column. None for any other list, which [[WideGroupList]] folds instead.
+   */
+  def listed(
+      batches: Seq[ColumnBatch],
+      fields: Vector[ColumnField],
+      keys: Vector[Int],
+      measures: Vector[Measure],
+  ): Option[(Vector[ColumnField], ColumnBatch)] =
+    val columns = measures.map(_.source).distinct
+    def integral(ordinal: Int) = fields.lift(ordinal).map(_.kind).collect {
+      case ColumnKind.Int32 => true
+      case ColumnKind.Int64 => false
+    }
+    val picks = measures.map {
+      case Measure.Sum(at) => Some((columns.indexOf(at), 1))
+      case Measure.Min(at) => Some((columns.indexOf(at), 2))
+      case Measure.Max(at) => Some((columns.indexOf(at), 3))
+      case Measure.Present(at) => Some((columns.indexOf(at), 4))
+      case Measure.Distinct(_) => None
+    }
+    for
+      key <- keys match
+        case Vector(only) => Some(only)
+        case _ => None
+      intKey <- integral(key)
+      if columns.nonEmpty && columns.forall(integral(_).isDefined) && picks.forall(_.isDefined)
+      out <- GroupShape.output(fields, keys, measures)
+    yield
+      val present = measures.exists(_.isInstanceOf[Measure.Present])
+      val table = new Keys(intKey, columns.map(fields(_).kind), present)
+      table.absorb(batches, key, columns)
+      (out, table.emit(picks.flatten))
 
   private enum Family:
     case Ints, Longs, Doubles, Floats
@@ -117,7 +153,7 @@ object WideGroup:
    * The other families stay empty, so a grow copies only the arrays that family notes.
    */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private[columnar] final class Measures(kind: ColumnKind):
+  private[columnar] final class Measures(kind: ColumnKind, keepPresent: Boolean = false):
     private val familyKind = family(kind)
     private val keepInt = familyKind == Family.Ints
     private val keepLong = familyKind == Family.Longs
@@ -128,6 +164,7 @@ object WideGroup:
     private var cap = 16
     private var counts = new Array[Long](cap)
     private var seen = new Array[Boolean](cap)
+    private var presents = longs(keepPresent, cap)
     private var longSums = longs(longSum, cap)
     private var doubleSums = doubles(doubleSum, cap)
     private var intMin = ints(keepInt, cap)
@@ -167,7 +204,9 @@ object WideGroup:
             val slot = slotAt(row)
             if (slot >= 0) then
               counts(slot) += 1L
-              if (Validity.isSet(words, row)) then noteInt(slot, values(row))
+              if (Validity.isSet(words, row)) then
+                noteInt(slot, values(row))
+                if (keepPresent) then presents(slot) += 1L
             row += 1
           }
         case Family.Longs =>
@@ -179,7 +218,9 @@ object WideGroup:
             val slot = slotAt(row)
             if (slot >= 0) then
               counts(slot) += 1L
-              if (Validity.isSet(words, row)) then noteLong(slot, values(row))
+              if (Validity.isSet(words, row)) then
+                noteLong(slot, values(row))
+                if (keepPresent) then presents(slot) += 1L
             row += 1
           }
         case Family.Doubles =>
@@ -191,7 +232,9 @@ object WideGroup:
             val slot = slotAt(row)
             if (slot >= 0) then
               counts(slot) += 1L
-              if (Validity.isSet(words, row)) then noteDouble(slot, values(row))
+              if (Validity.isSet(words, row)) then
+                noteDouble(slot, values(row))
+                if (keepPresent) then presents(slot) += 1L
             row += 1
           }
         case Family.Floats =>
@@ -203,7 +246,9 @@ object WideGroup:
             val slot = slotAt(row)
             if (slot >= 0) then
               counts(slot) += 1L
-              if (Validity.isSet(words, row)) then noteFloat(slot, values(row))
+              if (Validity.isSet(words, row)) then
+                noteFloat(slot, values(row))
+                if (keepPresent) then presents(slot) += 1L
             row += 1
           }
 
@@ -220,6 +265,7 @@ object WideGroup:
     def merge(other: Measures, from: Int, into: Int): Unit =
       require(longSum, "only int and long measures merge")
       counts(into) += other.counts(from)
+      if (keepPresent) then presents(into) += other.presents(from)
       if (other.seen(from)) then
         val (low, high) =
           if (keepInt) then (other.intMin(from).toLong, other.intMax(from).toLong)
@@ -278,6 +324,7 @@ object WideGroup:
     def reindex(mapping: Array[Int], oldCap: Int, next: Int): Unit =
       val nextCounts = new Array[Long](next)
       val nextSeen = new Array[Boolean](next)
+      val nextPresents = longs(keepPresent, next)
       val nextLongSums = longs(longSum, next)
       val nextDoubleSums = doubles(doubleSum, next)
       val nextIntMin = ints(keepInt, next)
@@ -294,6 +341,7 @@ object WideGroup:
         if (at >= 0) then
           nextCounts(at) = counts(row)
           nextSeen(at) = seen(row)
+          if (keepPresent) then nextPresents(at) = presents(row)
           if (longSum) then nextLongSums(at) = longSums(row)
           if (doubleSum) then nextDoubleSums(at) = doubleSums(row)
           if (keepInt) then
@@ -313,6 +361,7 @@ object WideGroup:
       cap = next
       counts = nextCounts
       seen = nextSeen
+      presents = nextPresents
       longSums = nextLongSums
       doubleSums = nextDoubleSums
       intMin = nextIntMin
@@ -342,7 +391,12 @@ object WideGroup:
         sumColumn(slots, validity),
         minColumn(slots, validity),
         maxColumn(slots, validity),
-      )
+      ) ++ (if (keepPresent) then Vector(presentColumn(slots)) else Vector.empty)
+
+    private def presentColumn(slots: Array[Int]): Column =
+      val values = new Array[Long](slots.length)
+      copyLong(slots, presents, values)
+      Int64Column.of(values, Validity.allValid(slots.length), slots.length)
 
     private def sumColumn(slots: Array[Int], validity: Validity): Column =
       val rows = slots.length
@@ -418,9 +472,14 @@ object WideGroup:
    * from the start. The direct table is no larger than a probing table for the same rows.
    */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private[scarlet] final class Keys(intKey: Boolean, measureKind: ColumnKind)
-      extends NarrowPipeline.RowSink:
-    private val measures = new Measures(measureKind)
+  private[scarlet] final class Keys(
+      intKey: Boolean,
+      measureKinds: Vector[ColumnKind],
+      keepPresent: Boolean,
+  ) extends NarrowPipeline.RowSink:
+    def this(intKey: Boolean, measureKind: ColumnKind) = this(intKey, Vector(measureKind), false)
+    private val sides = measureKinds.map(new Measures(_, keepPresent))
+    private val measures = sides(0)
     private var cap = 16
     private var keys = new Array[Long](cap)
     private var used = new Array[Boolean](cap)
@@ -428,23 +487,31 @@ object WideGroup:
     private var dense = false
     private var base = 0L
 
-    def absorb(batches: Seq[ColumnBatch], key: Int, measure: Int): Unit =
+    /** Each batch, one measure column after another; `ordinals(i)` feeds accumulator `i`. */
+    def absorb(batches: Seq[ColumnBatch], key: Int, ordinals: Vector[Int]): Unit =
       window(batches.map(batch => (columnAt(batch, key), 0, batch.length)))
       batches.foreach { batch =>
         val words = columnAt(batch, key).validity.words
-        if (intKey) then
-          val ints = intColumn(batch, key).values
-          measures.rows(batch, measure) { row =>
-            if (Validity.isSet(words, row)) then slotOf(ints(row).toLong) else -1
-          }
-        else
-          val longs = longColumn(batch, key).values
-          measures.rows(batch, measure) { row =>
-            if (Validity.isSet(words, row)) then slotOf(longs(row)) else -1
-          }
+        sides.indices.foreach { index =>
+          val side = sides(index)
+          if (intKey) then
+            val ints = intColumn(batch, key).values
+            side.rows(batch, ordinals(index)) { row =>
+              if (Validity.isSet(words, row)) then slotOf(ints(row).toLong) else -1
+            }
+          else
+            val longs = longColumn(batch, key).values
+            side.rows(batch, ordinals(index)) { row =>
+              if (Validity.isSet(words, row)) then slotOf(longs(row)) else -1
+            }
+        }
       }
 
-    def emit(): ColumnBatch =
+    /**
+     * Key, count, then every measure column, or with `picks` the column each pick names: an
+     * accumulator and 1 sum, 2 min, 3 max, or 4 present.
+     */
+    def emit(picks: Vector[(Int, Int)] = Vector.empty): ColumnBatch =
       val rows = size
       val slots = new Array[Int](rows)
       var cursor = 0
@@ -466,7 +533,11 @@ object WideGroup:
       val keyColumn: Column =
         if (intKey) then Int32Column.of(narrow, Validity.allValid(rows), rows)
         else Int64Column.of(wide, Validity.allValid(rows), rows)
-      val columns = keyColumn +: measures.columns(slots)
+      val columns =
+        if picks.isEmpty then keyColumn +: measures.columns(slots)
+        else
+          val built = sides.map(_.columns(slots))
+          (Vector(keyColumn, built(0)(0)) ++ picks.map((side, at) => built(side)(at))).toVector
       new ColumnBatch(columns.map(_.logicalType), columns, rows)
 
     /** A narrow-pass survivor: a null key is dropped and a null value only counts. */
@@ -480,6 +551,7 @@ object WideGroup:
 
     /** Folds `other`'s groups into this table. Int and long measures only. */
     def merge(other: Keys): Keys =
+      require(sides.size == 1 && other.sides.size == 1, "only one-measure tables merge")
       var index = 0
       while (index < other.cap) {
         if (other.used(index)) then
@@ -507,7 +579,7 @@ object WideGroup:
       val span = high - low
       if (low <= high && span >= 0L && span < math.min(rows.toLong + 64L, 1L << 20)) then
         val next = math.max(16, Integer.highestOneBit((span + span / 4L + 16L).toInt) << 1)
-        measures.reindex(Array.fill(cap)(-1), cap, next)
+        sides.foreach(_.reindex(Array.fill(cap)(-1), cap, next))
         cap = next
         keys = new Array[Long](cap)
         used = new Array[Boolean](cap)
@@ -555,7 +627,7 @@ object WideGroup:
         if (oldUsed(row)) then mapping(row) = place(oldKeys(row))
         row += 1
       }
-      measures.reindex(mapping, oldCap, cap)
+      sides.foreach(_.reindex(mapping, oldCap, cap))
 
     private def mix(key: Long): Int =
       val mixed = key * 0x9e3779b97f4a7c15L
