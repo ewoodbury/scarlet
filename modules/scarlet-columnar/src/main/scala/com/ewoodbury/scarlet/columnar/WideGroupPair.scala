@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.columnar
 import java.util.Arrays
 
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, WideAggregate}
+import com.ewoodbury.scarlet.columnar.WideGroup.{intColumn, longColumn}
 
 /**
  * Groups two int or long columns and aggregates one numeric column.
@@ -43,12 +44,19 @@ object WideGroupPair:
     private var size = 0
 
     def absorb(batches: Seq[ColumnBatch], key: Int, key2: Int, measure: Int): Unit =
-      measureKind match
-        case ColumnKind.Int32 => absorbInts(batches, key, key2, measure)
-        case ColumnKind.Int64 => absorbLongs(batches, key, key2, measure)
-        case ColumnKind.Float64 => absorbDoubles(batches, key, key2, measure)
-        case ColumnKind.Float32 => absorbFloats(batches, key, key2, measure)
-        case other => throw new IllegalArgumentException(s"measure $other does not aggregate")
+      batches.foreach { batch =>
+        val left = readKeys(batch, key, leftKind)
+        val right = readKeys(batch, key2, rightKind)
+        measures.bind(batch, measure)
+        var row = 0
+        while (row < batch.length) {
+          if (left.present(row) && right.present(row)) then
+            val slot = slotOf(left.values(row), right.values(row))
+            measures.count(slot)
+            measures.note(slot, row)
+          row += 1
+        }
+      }
 
     def emit(): ColumnBatch =
       val rows = size
@@ -68,66 +76,6 @@ object WideGroupPair:
       val columns = Vector(keyColumn(leftKind, out0, rows), keyColumn(rightKind, out1, rows)) ++
         measures.columns(slots)
       new ColumnBatch(columns.map(_.logicalType), columns, rows)
-
-    private def absorbInts(batches: Seq[ColumnBatch], key: Int, key2: Int, measure: Int): Unit =
-      batches.foreach { batch =>
-        val left = readKeys(batch, key, leftKind)
-        val right = readKeys(batch, key2, rightKind)
-        val values = intColumn(batch, measure)
-        var row = 0
-        while (row < batch.length) {
-          if (left.present(row) && right.present(row)) then
-            val slot = slotOf(left.values(row), right.values(row))
-            measures.count(slot)
-            if (values.isValid(row)) then measures.noteInt(slot, values.values(row))
-          row += 1
-        }
-      }
-
-    private def absorbLongs(batches: Seq[ColumnBatch], key: Int, key2: Int, measure: Int): Unit =
-      batches.foreach { batch =>
-        val left = readKeys(batch, key, leftKind)
-        val right = readKeys(batch, key2, rightKind)
-        val values = longColumn(batch, measure)
-        var row = 0
-        while (row < batch.length) {
-          if (left.present(row) && right.present(row)) then
-            val slot = slotOf(left.values(row), right.values(row))
-            measures.count(slot)
-            if (values.isValid(row)) then measures.noteLong(slot, values.values(row))
-          row += 1
-        }
-      }
-
-    private def absorbDoubles(batches: Seq[ColumnBatch], key: Int, key2: Int, measure: Int): Unit =
-      batches.foreach { batch =>
-        val left = readKeys(batch, key, leftKind)
-        val right = readKeys(batch, key2, rightKind)
-        val values = doubleColumn(batch, measure)
-        var row = 0
-        while (row < batch.length) {
-          if (left.present(row) && right.present(row)) then
-            val slot = slotOf(left.values(row), right.values(row))
-            measures.count(slot)
-            if (values.isValid(row)) then measures.noteDouble(slot, values.values(row))
-          row += 1
-        }
-      }
-
-    private def absorbFloats(batches: Seq[ColumnBatch], key: Int, key2: Int, measure: Int): Unit =
-      batches.foreach { batch =>
-        val left = readKeys(batch, key, leftKind)
-        val right = readKeys(batch, key2, rightKind)
-        val values = floatColumn(batch, measure)
-        var row = 0
-        while (row < batch.length) {
-          if (left.present(row) && right.present(row)) then
-            val slot = slotOf(left.values(row), right.values(row))
-            measures.count(slot)
-            if (values.isValid(row)) then measures.noteFloat(slot, values.values(row))
-          row += 1
-        }
-      }
 
     private def slotOf(left: Long, right: Long): Int =
       if ((size + 1) * 10 > cap * 7) then grow()
@@ -210,38 +158,3 @@ object WideGroupPair:
       Int64Column.of(values, Validity.allValid(rows), rows)
     case other =>
       throw new IllegalArgumentException(s"group key $other is not int or long")
-
-  private def intColumn(batch: ColumnBatch, ordinal: Int): Int32Column =
-    columnAt(batch, ordinal) match
-      case column: Int32Column => column
-      case other =>
-        throw new IllegalStateException(s"column $ordinal is ${other.logicalType}, expected Int32")
-
-  private def longColumn(batch: ColumnBatch, ordinal: Int): Int64Column =
-    columnAt(batch, ordinal) match
-      case column: Int64Column => column
-      case other =>
-        throw new IllegalStateException(s"column $ordinal is ${other.logicalType}, expected Int64")
-
-  private def doubleColumn(batch: ColumnBatch, ordinal: Int): Float64Column =
-    columnAt(batch, ordinal) match
-      case column: Float64Column => column
-      case other =>
-        throw new IllegalStateException(
-          s"column $ordinal is ${other.logicalType}, expected Float64",
-        )
-
-  private def floatColumn(batch: ColumnBatch, ordinal: Int): Float32Column =
-    columnAt(batch, ordinal) match
-      case column: Float32Column => column
-      case other =>
-        throw new IllegalStateException(
-          s"column $ordinal is ${other.logicalType}, expected Float32",
-        )
-
-  private def columnAt(batch: ColumnBatch, ordinal: Int): Column =
-    require(
-      ordinal >= 0 && ordinal < batch.columns.size,
-      s"column $ordinal outside width ${batch.columns.size}",
-    )
-    batch.columns(ordinal)

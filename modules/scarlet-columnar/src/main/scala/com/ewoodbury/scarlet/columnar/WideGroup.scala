@@ -82,17 +82,6 @@ object WideGroup:
         throw new IllegalArgumentException("a second string min needs a string column")
     }
 
-  /**
-   * Direct-slot table size for live keys in `[low, high]` over `rows` input rows, or 0 to hash.
-   * The span must stay under `rows + 64` (so the table is no larger than a hash table for the same
-   * rows) and under 2^20 slots.
-   */
-  private def denseCap(low: Long, high: Long, rows: Int): Int =
-    val span = high - low
-    if (rows == 0 || low > high || span < 0L || span >= math.min(rows.toLong + 64L, 1L << 20))
-    then 0
-    else math.max(16, Integer.highestOneBit(span.toInt) << 1)
-
   private def aggregateOne(
       batches: Seq[ColumnBatch],
       fields: Vector[ColumnField],
@@ -104,17 +93,13 @@ object WideGroup:
         s"columns $key and $measure of ${fields.map(_.kind)} do not group",
       )
     }
-    val batch = fields(key).kind match
-      case ColumnKind.Int32 =>
-        val table = new IntKeys(fields(measure).kind)
-        table.absorb(batches, key, measure)
-        table.emit()
-      case ColumnKind.Int64 =>
-        val table = new LongKeys(fields(measure).kind)
-        table.absorb(batches, key, measure)
-        table.emit()
-      case other =>
-        throw new IllegalArgumentException(s"group key $other is not int or long")
+    val intKey = fields(key).kind match
+      case ColumnKind.Int32 => true
+      case ColumnKind.Int64 => false
+      case other => throw new IllegalArgumentException(s"group key $other is not int or long")
+    val table = new Keys(intKey, fields(measure).kind)
+    table.absorb(batches, key, measure)
+    val batch = table.emit()
     (out, batch)
 
   private enum Family:
@@ -165,6 +150,41 @@ object WideGroup:
 
     private def floats(keep: Boolean, width: Int): Array[Float] =
       if (keep) then new Array[Float](width) else Array.empty[Float]
+
+    private var boundWords = Array.emptyLongArray
+    private var boundInts = Array.emptyIntArray
+    private var boundLongs = Array.emptyLongArray
+    private var boundDoubles = Array.emptyDoubleArray
+    private var boundFloats = Array.emptyFloatArray
+
+    /** Points [[note]] at column `ordinal` of `batch`, which must be of this family. */
+    def bind(batch: ColumnBatch, ordinal: Int): Unit =
+      familyKind match
+        case Family.Ints =>
+          val column = intColumn(batch, ordinal)
+          boundInts = column.values
+          boundWords = column.validity.words
+        case Family.Longs =>
+          val column = longColumn(batch, ordinal)
+          boundLongs = column.values
+          boundWords = column.validity.words
+        case Family.Doubles =>
+          val column = doubleColumn(batch, ordinal)
+          boundDoubles = column.values
+          boundWords = column.validity.words
+        case Family.Floats =>
+          val column = floatColumn(batch, ordinal)
+          boundFloats = column.values
+          boundWords = column.validity.words
+
+    /** Notes row `row` of the bound column into `slot`. A null measure is skipped. */
+    def note(slot: Int, row: Int): Unit =
+      if (Validity.isSet(boundWords, row)) then
+        familyKind match
+          case Family.Ints => noteInt(slot, boundInts(row))
+          case Family.Longs => noteLong(slot, boundLongs(row))
+          case Family.Doubles => noteDouble(slot, boundDoubles(row))
+          case Family.Floats => noteFloat(slot, boundFloats(row))
 
     def count(slot: Int): Unit = counts(slot) += 1L
 
@@ -350,341 +370,87 @@ object WideGroup:
         row += 1
       }
 
+  /**
+   * One int or long key (an int key widens to long) with the measures of each key. A stride-64
+   * sample of the live keys picks the table. When the sampled span is under `rows + 64` and 2^20,
+   * a key takes the direct slot `key - base`; the window has a quarter of slack plus 16 slots, and
+   * the first key outside it rehashes every live key into the probing table. A wider sample probes
+   * from the start. The direct table is no larger than a probing table for the same rows.
+   */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private final class IntKeys(measureKind: ColumnKind):
-    private val measures = new Measures(measureKind)
-    private var cap = 16
-    private var keys = new Array[Int](cap)
-    private var used = new Array[Boolean](cap)
-    private var size = 0
-
-    def absorb(batches: Seq[ColumnBatch], key: Int, measure: Int): Unit =
-      densify(batches, key)
-      measureKind match
-        case ColumnKind.Int32 => absorbInts(batches, key, measure)
-        case ColumnKind.Int64 => absorbLongs(batches, key, measure)
-        case ColumnKind.Float64 => absorbDoubles(batches, key, measure)
-        case ColumnKind.Float32 => absorbFloats(batches, key, measure)
-        case other => throw new IllegalArgumentException(s"measure $other does not aggregate")
-
-    def emit(): ColumnBatch =
-      val rows = size
-      val outKeys = new Array[Int](rows)
-      val slots = new Array[Int](rows)
-      var cursor = 0
-      var index = 0
-      while (index < cap) {
-        if (used(index)) then
-          outKeys(cursor) = keys(index)
-          slots(cursor) = index
-          cursor += 1
-        index += 1
-      }
-      val keyColumn = Int32Column.of(outKeys, Validity.allValid(rows), rows)
-      val rest = measures.columns(slots)
-      val columns = keyColumn +: rest
-      new ColumnBatch(columns.map(_.logicalType), columns, rows)
-
-    private def absorbInts(batches: Seq[ColumnBatch], key: Int, measure: Int): Unit =
-      batches.foreach { batch =>
-        val keyColumn = intColumn(batch, key)
-        val measureColumn = intColumn(batch, measure)
-        var row = 0
-        while (row < batch.length) {
-          if (Validity.isSet(keyColumn.validity.words, row)) then
-            val slot = slotOf(keyColumn.values(row))
-            measures.count(slot)
-            if (Validity.isSet(measureColumn.validity.words, row)) then
-              measures.noteInt(slot, measureColumn.values(row))
-          row += 1
-        }
-      }
-
-    private def absorbLongs(batches: Seq[ColumnBatch], key: Int, measure: Int): Unit =
-      batches.foreach { batch =>
-        val keyColumn = intColumn(batch, key)
-        val measureColumn = longColumn(batch, measure)
-        var row = 0
-        while (row < batch.length) {
-          if (Validity.isSet(keyColumn.validity.words, row)) then
-            val slot = slotOf(keyColumn.values(row))
-            measures.count(slot)
-            if (Validity.isSet(measureColumn.validity.words, row)) then
-              measures.noteLong(slot, measureColumn.values(row))
-          row += 1
-        }
-      }
-
-    private def absorbDoubles(batches: Seq[ColumnBatch], key: Int, measure: Int): Unit =
-      batches.foreach { batch =>
-        val keyColumn = intColumn(batch, key)
-        val measureColumn = doubleColumn(batch, measure)
-        var row = 0
-        while (row < batch.length) {
-          if (Validity.isSet(keyColumn.validity.words, row)) then
-            val slot = slotOf(keyColumn.values(row))
-            measures.count(slot)
-            if (Validity.isSet(measureColumn.validity.words, row)) then
-              measures.noteDouble(slot, measureColumn.values(row))
-          row += 1
-        }
-      }
-
-    private def absorbFloats(batches: Seq[ColumnBatch], key: Int, measure: Int): Unit =
-      batches.foreach { batch =>
-        val keyColumn = intColumn(batch, key)
-        val measureColumn = floatColumn(batch, measure)
-        var row = 0
-        while (row < batch.length) {
-          if (Validity.isSet(keyColumn.validity.words, row)) then
-            val slot = slotOf(keyColumn.values(row))
-            measures.count(slot)
-            if (Validity.isSet(measureColumn.validity.words, row)) then
-              measures.noteFloat(slot, measureColumn.values(row))
-          row += 1
-        }
-      }
-
-    private var dense = false
-    private var base = 0L
-
-    /** False when every 64th live key already spans `limit` or more (a cheap early refusal). */
-    private def sampled(batches: Seq[ColumnBatch], key: Int, limit: Long): Boolean =
-      var low = Long.MaxValue
-      var high = Long.MinValue
-      batches.foreach { batch =>
-        val column = intColumn(batch, key)
-        Range(0, batch.length, 64).foreach { row =>
-          if (column.isValid(row)) then
-            low = math.min(low, column.values(row).toLong)
-            high = math.max(high, column.values(row).toLong)
-        }
-      }
-      low > high || (high - low >= 0L && high - low < limit)
-
-    /** Switches to direct `key - base` slots when the live key span is narrow (see `denseCap`). */
-    private def densify(batches: Seq[ColumnBatch], key: Int): Unit =
-      var low = Long.MaxValue
-      var high = Long.MinValue
-      val rows = batches.iterator.map(_.length).sum
-      val limit = math.min(rows.toLong + 64L, 1L << 20)
-      val each = batches.iterator
-      var narrow = sampled(batches, key, limit)
-      while (each.hasNext && narrow) {
-        val batch = each.next()
-        val column = intColumn(batch, key)
-        val words = column.validity.words
-        val values = column.values
-        var row = 0
-        while (row < batch.length && narrow) {
-          if (Validity.isSet(words, row)) then
-            val value = values(row).toLong
-            if (value < low) then low = value
-            if (value > high) then high = value
-          row += 1
-          if ((row & 255) == 0) then
-            narrow = low > high || (high - low >= 0L && high - low < limit)
-        }
-      }
-      val next = if (narrow) then denseCap(low, high, rows) else 0
-      if (next > 0) then
-        measures.reindex(Array.fill(cap)(-1), cap, next)
-        cap = next
-        keys = new Array[Int](cap)
-        used = new Array[Boolean](cap)
-        base = low
-        dense = true
-
-    private def slotOf(key: Int): Int =
-      if (dense) then
-        val at = (key - base).toInt
-        if (!used(at)) then
-          used(at) = true
-          keys(at) = key
-          size += 1
-        at
-      else
-        if ((size + 1) * 10 > cap * 7) then grow()
-        place(key)
-
-    private def place(key: Int): Int =
-      var index = mix(key) & (cap - 1)
-      while (used(index) && keys(index) != key) {
-        index = (index + 1) & (cap - 1)
-      }
-      if (!used(index)) then
-        used(index) = true
-        keys(index) = key
-        size += 1
-      index
-
-    private def grow(): Unit =
-      val oldCap = cap
-      val oldKeys = keys
-      val oldUsed = used
-      val mapping = new Array[Int](oldCap)
-      Arrays.fill(mapping, -1)
-      cap *= 2
-      keys = new Array[Int](cap)
-      used = new Array[Boolean](cap)
-      size = 0
-      var row = 0
-      while (row < oldCap) {
-        if (oldUsed(row)) then mapping(row) = place(oldKeys(row))
-        row += 1
-      }
-      measures.reindex(mapping, oldCap, cap)
-
-    private def mix(key: Int): Int =
-      val mixed = key * 0x9e3779b9
-      mixed ^ (mixed >>> 16)
-
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private final class LongKeys(measureKind: ColumnKind):
+  private final class Keys(intKey: Boolean, measureKind: ColumnKind):
     private val measures = new Measures(measureKind)
     private var cap = 16
     private var keys = new Array[Long](cap)
     private var used = new Array[Boolean](cap)
     private var size = 0
+    private var dense = false
+    private var base = 0L
 
     def absorb(batches: Seq[ColumnBatch], key: Int, measure: Int): Unit =
-      densify(batches, key)
-      measureKind match
-        case ColumnKind.Int32 => absorbInts(batches, key, measure)
-        case ColumnKind.Int64 => absorbLongs(batches, key, measure)
-        case ColumnKind.Float64 => absorbDoubles(batches, key, measure)
-        case ColumnKind.Float32 => absorbFloats(batches, key, measure)
-        case other => throw new IllegalArgumentException(s"measure $other does not aggregate")
+      window(batches, key)
+      batches.foreach { batch =>
+        val ints = if (intKey) then intColumn(batch, key).values else Array.emptyIntArray
+        val longs = if (intKey) then Array.emptyLongArray else longColumn(batch, key).values
+        val words = columnAt(batch, key).validity.words
+        measures.bind(batch, measure)
+        var row = 0
+        while (row < batch.length) {
+          if (Validity.isSet(words, row)) then
+            val slot = slotOf(if (intKey) then ints(row).toLong else longs(row))
+            measures.count(slot)
+            measures.note(slot, row)
+          row += 1
+        }
+      }
 
     def emit(): ColumnBatch =
       val rows = size
-      val outKeys = new Array[Long](rows)
       val slots = new Array[Int](rows)
       var cursor = 0
       var index = 0
       while (index < cap) {
         if (used(index)) then
-          outKeys(cursor) = keys(index)
           slots(cursor) = index
           cursor += 1
         index += 1
       }
-      val keyColumn = Int64Column.of(outKeys, Validity.allValid(rows), rows)
-      val rest = measures.columns(slots)
-      val columns = keyColumn +: rest
+      val keyColumn: Column =
+        if (intKey) then Int32Column.of(slots.map(keys(_).toInt), Validity.allValid(rows), rows)
+        else Int64Column.of(slots.map(keys(_)), Validity.allValid(rows), rows)
+      val columns = keyColumn +: measures.columns(slots)
       new ColumnBatch(columns.map(_.logicalType), columns, rows)
 
-    private def absorbInts(batches: Seq[ColumnBatch], key: Int, measure: Int): Unit =
-      batches.foreach { batch =>
-        val keyColumn = longColumn(batch, key)
-        val measureColumn = intColumn(batch, measure)
-        var row = 0
-        while (row < batch.length) {
-          if (Validity.isSet(keyColumn.validity.words, row)) then
-            val slot = slotOf(keyColumn.values(row))
-            measures.count(slot)
-            if (Validity.isSet(measureColumn.validity.words, row)) then
-              measures.noteInt(slot, measureColumn.values(row))
-          row += 1
-        }
-      }
-
-    private def absorbLongs(batches: Seq[ColumnBatch], key: Int, measure: Int): Unit =
-      batches.foreach { batch =>
-        val keyColumn = longColumn(batch, key)
-        val measureColumn = longColumn(batch, measure)
-        var row = 0
-        while (row < batch.length) {
-          if (Validity.isSet(keyColumn.validity.words, row)) then
-            val slot = slotOf(keyColumn.values(row))
-            measures.count(slot)
-            if (Validity.isSet(measureColumn.validity.words, row)) then
-              measures.noteLong(slot, measureColumn.values(row))
-          row += 1
-        }
-      }
-
-    private def absorbDoubles(batches: Seq[ColumnBatch], key: Int, measure: Int): Unit =
-      batches.foreach { batch =>
-        val keyColumn = longColumn(batch, key)
-        val measureColumn = doubleColumn(batch, measure)
-        var row = 0
-        while (row < batch.length) {
-          if (Validity.isSet(keyColumn.validity.words, row)) then
-            val slot = slotOf(keyColumn.values(row))
-            measures.count(slot)
-            if (Validity.isSet(measureColumn.validity.words, row)) then
-              measures.noteDouble(slot, measureColumn.values(row))
-          row += 1
-        }
-      }
-
-    private def absorbFloats(batches: Seq[ColumnBatch], key: Int, measure: Int): Unit =
-      batches.foreach { batch =>
-        val keyColumn = longColumn(batch, key)
-        val measureColumn = floatColumn(batch, measure)
-        var row = 0
-        while (row < batch.length) {
-          if (Validity.isSet(keyColumn.validity.words, row)) then
-            val slot = slotOf(keyColumn.values(row))
-            measures.count(slot)
-            if (Validity.isSet(measureColumn.validity.words, row)) then
-              measures.noteFloat(slot, measureColumn.values(row))
-          row += 1
-        }
-      }
-
-    private var dense = false
-    private var base = 0L
-
-    /** False when every 64th live key already spans `limit` or more (a cheap early refusal). */
-    private def sampled(batches: Seq[ColumnBatch], key: Int, limit: Long): Boolean =
+    private def window(batches: Seq[ColumnBatch], key: Int): Unit =
       var low = Long.MaxValue
       var high = Long.MinValue
+      var rows = 0
       batches.foreach { batch =>
-        val column = longColumn(batch, key)
+        val column = columnAt(batch, key)
         Range(0, batch.length, 64).foreach { row =>
           if (column.isValid(row)) then
-            low = math.min(low, column.values(row).toLong)
-            high = math.max(high, column.values(row).toLong)
+            val value =
+              if (intKey) then intColumn(batch, key).values(row).toLong
+              else longColumn(batch, key).values(row)
+            low = math.min(low, value)
+            high = math.max(high, value)
         }
+        rows += batch.length
       }
-      low > high || (high - low >= 0L && high - low < limit)
-
-    /** Switches to direct `key - base` slots when the live key span is narrow (see `denseCap`). */
-    private def densify(batches: Seq[ColumnBatch], key: Int): Unit =
-      var low = Long.MaxValue
-      var high = Long.MinValue
-      val rows = batches.iterator.map(_.length).sum
-      val limit = math.min(rows.toLong + 64L, 1L << 20)
-      val each = batches.iterator
-      var narrow = sampled(batches, key, limit)
-      while (each.hasNext && narrow) {
-        val batch = each.next()
-        val column = longColumn(batch, key)
-        val words = column.validity.words
-        val values = column.values
-        var row = 0
-        while (row < batch.length && narrow) {
-          if (Validity.isSet(words, row)) then
-            val value = values(row).toLong
-            if (value < low) then low = value
-            if (value > high) then high = value
-          row += 1
-          if ((row & 255) == 0) then
-            narrow = low > high || (high - low >= 0L && high - low < limit)
-        }
-      }
-      val next = if (narrow) then denseCap(low, high, rows) else 0
-      if (next > 0) then
+      val span = high - low
+      if (low <= high && span >= 0L && span < math.min(rows.toLong + 64L, 1L << 20)) then
+        val next = math.max(16, Integer.highestOneBit((span + span / 4L + 16L).toInt) << 1)
         measures.reindex(Array.fill(cap)(-1), cap, next)
         cap = next
         keys = new Array[Long](cap)
         used = new Array[Boolean](cap)
-        base = low
+        base = low - (cap - span) / 2L
         dense = true
 
     private def slotOf(key: Long): Int =
+      if (dense && (key - base < 0L || key - base >= cap)) then
+        dense = false
+        grow()
       if (dense) then
         val at = (key - base).toInt
         if (!used(at)) then
@@ -729,19 +495,19 @@ object WideGroup:
       val folded = mixed ^ (mixed >>> 32)
       folded.toInt
 
-  private def intColumn(batch: ColumnBatch, ordinal: Int): Int32Column =
+  private[columnar] def intColumn(batch: ColumnBatch, ordinal: Int): Int32Column =
     columnAt(batch, ordinal) match
       case column: Int32Column => column
       case other =>
         throw new IllegalStateException(s"column $ordinal is ${other.logicalType}, expected Int32")
 
-  private def longColumn(batch: ColumnBatch, ordinal: Int): Int64Column =
+  private[columnar] def longColumn(batch: ColumnBatch, ordinal: Int): Int64Column =
     columnAt(batch, ordinal) match
       case column: Int64Column => column
       case other =>
         throw new IllegalStateException(s"column $ordinal is ${other.logicalType}, expected Int64")
 
-  private def doubleColumn(batch: ColumnBatch, ordinal: Int): Float64Column =
+  private[columnar] def doubleColumn(batch: ColumnBatch, ordinal: Int): Float64Column =
     columnAt(batch, ordinal) match
       case column: Float64Column => column
       case other =>
@@ -749,7 +515,7 @@ object WideGroup:
           s"column $ordinal is ${other.logicalType}, expected Float64",
         )
 
-  private def floatColumn(batch: ColumnBatch, ordinal: Int): Float32Column =
+  private[columnar] def floatColumn(batch: ColumnBatch, ordinal: Int): Float32Column =
     columnAt(batch, ordinal) match
       case column: Float32Column => column
       case other =>
@@ -757,7 +523,7 @@ object WideGroup:
           s"column $ordinal is ${other.logicalType}, expected Float32",
         )
 
-  private def columnAt(batch: ColumnBatch, ordinal: Int): Column =
+  private[columnar] def columnAt(batch: ColumnBatch, ordinal: Int): Column =
     require(
       ordinal >= 0 && ordinal < batch.columns.size,
       s"column $ordinal outside width ${batch.columns.size}",

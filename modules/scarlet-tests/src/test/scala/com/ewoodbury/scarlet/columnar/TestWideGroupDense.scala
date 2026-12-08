@@ -6,10 +6,10 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 /**
- * Int and long group keys take direct `key - low` slots when the live key span is narrow and hash
- * otherwise. Both tables give the same groups: a null key is dropped, and a null measure counts
- * but leaves sum, min, and max alone. Spans that overflow a long, or a single batch that is too
- * wide, hash.
+ * Int and long group keys take direct `key - base` slots when the sampled key span is narrow and
+ * hash otherwise. Both tables give the same groups: a null key is dropped, and a null measure
+ * counts but leaves sum, min, and max alone. Spans that overflow a long, or a single batch that is
+ * too wide, hash.
  */
 final class TestWideGroupDense extends AnyFlatSpec with Matchers:
 
@@ -115,4 +115,13 @@ final class TestWideGroupDense extends AnyFlatSpec with Matchers:
       longKey = false,
     )
     check(Seq(None, None), Seq(Some(1L), Some(2L)), longKey = true)
+  }
+
+  it should "rehash when a key the stride-64 sample skipped falls outside the direct window" in {
+    val keys = Seq.tabulate(300)(row => Some(if (row == 1) then 1000000L else (row % 5).toLong))
+    val values = Seq.tabulate(300)(row => if (row % 7 == 0) then None else Some(row.toLong))
+    check(keys, values, longKey = false)
+    check(keys, values, longKey = true)
+    val low = Seq.tabulate(300)(row => Some(if (row == 3) then -1000000L else (row % 5).toLong))
+    check(low, values, longKey = true)
   }

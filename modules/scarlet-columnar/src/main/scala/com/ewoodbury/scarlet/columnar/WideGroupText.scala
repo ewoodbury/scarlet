@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.columnar
 import java.util.Arrays
 
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, WideAggregate}
+import com.ewoodbury.scarlet.columnar.WideGroup.{columnAt, intColumn, longColumn}
 
 /**
  * Groups when one key is a string.
@@ -47,12 +48,13 @@ object WideGroupText:
     def absorb(batches: Seq[ColumnBatch], key: Int, measure: Int): Unit =
       batches.foreach { batch =>
         val texts = textColumn(batch, key)
+        measures.bind(batch, measure)
         var row = 0
         while row < batch.length do
           if texts.isValid(row) then
             val slot = slotOf(texts.dictionary(texts.codes(row)))
             measures.count(slot)
-            note(measures, measureKind, batch, measure, row, slot)
+            measures.note(slot, row)
           row += 1
       }
 
@@ -121,12 +123,13 @@ object WideGroupText:
       batches.foreach { batch =>
         val left = read(batch, key, leftKind)
         val right = read(batch, key2, rightKind)
+        measures.bind(batch, measure)
         var row = 0
         while row < batch.length do
           if left.present(row) && right.present(row) then
             val slot = slotOf(left.at(row), right.at(row))
             measures.count(slot)
-            note(measures, measureKind, batch, measure, row, slot)
+            measures.note(slot, row)
           row += 1
       }
 
@@ -265,29 +268,6 @@ object WideGroupText:
       case other =>
         throw new IllegalArgumentException(s"group key $other is not int, long, or string")
 
-  private def note(
-      measures: WideGroup.Measures,
-      kind: ColumnKind,
-      batch: ColumnBatch,
-      ordinal: Int,
-      row: Int,
-      slot: Int,
-  ): Unit =
-    kind match
-      case ColumnKind.Int32 =>
-        val column = intColumn(batch, ordinal)
-        if column.isValid(row) then measures.noteInt(slot, column.values(row))
-      case ColumnKind.Int64 =>
-        val column = longColumn(batch, ordinal)
-        if column.isValid(row) then measures.noteLong(slot, column.values(row))
-      case ColumnKind.Float64 =>
-        val column = doubleColumn(batch, ordinal)
-        if column.isValid(row) then measures.noteDouble(slot, column.values(row))
-      case ColumnKind.Float32 =>
-        val column = floatColumn(batch, ordinal)
-        if column.isValid(row) then measures.noteFloat(slot, column.values(row))
-      case other => throw new IllegalArgumentException(s"measure $other does not aggregate")
-
   private def mix(text: String): Int =
     var hash = 0x811c9dc5
     var index = 0
@@ -312,36 +292,3 @@ object WideGroupText:
       case column: DictUtf8Column => column
       case other =>
         throw new IllegalStateException(s"column $ordinal is ${other.logicalType}, expected Utf8")
-
-  private def intColumn(batch: ColumnBatch, ordinal: Int): Int32Column =
-    columnAt(batch, ordinal) match
-      case column: Int32Column => column
-      case other =>
-        throw new IllegalStateException(s"column $ordinal is ${other.logicalType}, expected Int32")
-
-  private def longColumn(batch: ColumnBatch, ordinal: Int): Int64Column =
-    columnAt(batch, ordinal) match
-      case column: Int64Column => column
-      case other =>
-        throw new IllegalStateException(s"column $ordinal is ${other.logicalType}, expected Int64")
-
-  private def doubleColumn(batch: ColumnBatch, ordinal: Int): Float64Column =
-    columnAt(batch, ordinal) match
-      case column: Float64Column => column
-      case other =>
-        throw new IllegalStateException(
-          s"column $ordinal is ${other.logicalType}, expected Float64",
-        )
-
-  private def floatColumn(batch: ColumnBatch, ordinal: Int): Float32Column =
-    columnAt(batch, ordinal) match
-      case column: Float32Column => column
-      case other =>
-        throw new IllegalStateException(
-          s"column $ordinal is ${other.logicalType}, expected Float32",
-        )
-
-  private def columnAt(batch: ColumnBatch, ordinal: Int): Column =
-    batch.columns.lift(ordinal).getOrElse {
-      throw new IllegalArgumentException(s"column $ordinal outside width ${batch.columns.size}")
-    }
