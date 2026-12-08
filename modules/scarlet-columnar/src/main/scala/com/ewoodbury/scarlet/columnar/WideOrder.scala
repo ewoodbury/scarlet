@@ -317,7 +317,14 @@ object WideOrder:
 
   private def orderOfKeys(keys: Array[SortKey]): Array[Int] =
     if keys.length == 1 then orderOfKey(keys(0))
+    else if keyLength(keys(0)) < RadixRows then compareKeyOrder(keys)
     else radixKeys(keys).getOrElse(compareKeyOrder(keys))
+
+  /**
+   * Fewest rows for the multi-key radix. Each of its passes clears and scans 65536 buckets, which
+   * costs more than a compare sort of a top's few winners.
+   */
+  private val RadixRows = 1 << 15
 
   /**
    * Stable int radix passes, last key first, so each pass keeps the order of the keys after it.
