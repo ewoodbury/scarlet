@@ -11,22 +11,7 @@ import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
-import SortMergeOuterFixture.{
-  agree,
-  agreeJoin,
-  bitMarks,
-  canonical,
-  collect,
-  collectCurrent,
-  containsInt,
-  outerRow,
-  pair,
-  sortMergeLeftRows,
-  sortMergeRightRows,
-  source,
-  spreadKeys,
-  validityRows,
-}
+import SortMergeOuterFixture.*
 
 /**
  * Right outer join against the row-path `rightOuterJoin`. The row executor ignores the strategy
