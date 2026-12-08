@@ -48,9 +48,9 @@ private[scarlet] object IntTopN:
    * `steps` empty keeps every row. Otherwise every step is an int key or value slot, applied in
    * order, and a failure stops the row. There is no validity bitmap: a null is not representable
    * on these arrays. Each stripe is one contiguous slice and holds those arrays by reference.
-   * `parallelism` stripes run at once. Each keeps its own heap of `limit` and the heaps merge on
-   * the caller. The sequence number is the row's place in the concatenated source, so a tie still
-   * prefers the earlier row.
+   * `parallelism` stripes run at once. Each keeps its own [[WideOrder.RowHeap]] of `limit`. The
+   * winners line up in source order and one sort cuts them, so a tie still prefers the earlier
+   * row.
    */
   def takeOwned(
       parts: Vector[(Array[Int], Array[Int])],
@@ -96,35 +96,38 @@ private[scarlet] object IntTopN:
   ): (Array[Int], Array[Int]) =
     val keys = stripe.keys
     val values = stripe.values
-    val keep = kept(steps, keys, values)
     val heap = new WideOrder.RowHeap(limit, before(keys, values))
     val end = stripe.start + stripe.length
     var row = stripe.start
-    // Most rows lose to the root on the value alone, so they never reach the heap's compare.
-    while row < end do
-      if keep == null || keep(row) then
-        val root = heap.root
-        if root < 0 || values(row) >= values(root) then heap.offer(row)
-      row += 1
+    def slot(ordinal: Int) = if ordinal == 0 then keys else values
+    // One loop per step shape, so each predicate call site sees one function.
+    steps match
+      case Nil =>
+        while row < end do
+          consider(heap, values, row)
+          row += 1
+      case (ordinal, keep) :: Nil =>
+        val column = slot(ordinal)
+        while row < end do
+          if keep(column(row)) then consider(heap, values, row)
+          row += 1
+      case (left, keepLeft) :: (right, keepRight) :: Nil =>
+        val one = slot(left)
+        val two = slot(right)
+        while row < end do
+          if keepLeft(one(row)) && keepRight(two(row)) then consider(heap, values, row)
+          row += 1
+      case _ =>
+        while row < end do
+          if keeps(steps, keys, values, row) then consider(heap, values, row)
+          row += 1
     val rows = heap.rows.sorted
     (rows.map(keys(_)), rows.map(values(_)))
 
-  /** One row test for the stripe (`null` keeps every row); one or two slots read their arrays. */
-  private def kept(
-      steps: List[(Int, Int => Boolean)],
-      keys: Array[Int],
-      values: Array[Int],
-  ): Int => Boolean =
-    def slot(ordinal: Int) = if ordinal == 0 then keys else values
-    steps match
-      case Nil => null
-      case (ordinal, keep) :: Nil =>
-        val column = slot(ordinal)
-        row => keep(column(row))
-      case (left, keepLeft) :: (right, keepRight) :: Nil =>
-        val (one, two) = (slot(left), slot(right))
-        row => keepLeft(one(row)) && keepRight(two(row))
-      case _ => row => keeps(steps, keys, values, row)
+  /** Most rows lose to the root on the value alone, so they never reach the heap's compare. */
+  private inline def consider(heap: WideOrder.RowHeap, values: Array[Int], row: Int): Unit =
+    val root = heap.root
+    if root < 0 || values(row) >= values(root) then heap.offer(row)
 
   def sortSelected(selected: Vector[Selected]): Vector[ColumnBatch] =
     Vector(ordered(selected.map(pairsOf), None))
@@ -196,15 +199,14 @@ private[scarlet] object IntTopN:
     total.toInt
 
   /**
-   * Contiguous slices, at most `parallelism` per partition. Earlier slices take the extra row. A
-   * stripe's sequence base is the concatenated index of its first row.
+   * Contiguous slices, at most `parallelism` per partition, in source order. Earlier slices take
+   * the extra row.
    */
   private def cut(
       parts: Vector[(Array[Int], Array[Int])],
       parallelism: Int,
   ): Vector[Stripe] =
     val workers = math.max(parallelism, 1)
-    var partBase = 0
     var acc = Vector.empty[Stripe]
     val rows = parts.iterator
     while (rows.hasNext) {
@@ -218,11 +220,10 @@ private[scarlet] object IntTopN:
         var start = 0
         while (piece < pieces) {
           val width = base + (if (piece < extra) then 1 else 0)
-          acc = acc :+ new Stripe(keys, values, start, width, partBase + start)
+          acc = acc :+ new Stripe(keys, values, start, width)
           start += width
           piece += 1
         }
-      partBase += length
     }
     acc
 
@@ -263,7 +264,6 @@ private[scarlet] object IntTopN:
       val values: Array[Int],
       val start: Int,
       val length: Int,
-      val seqBase: Int,
   )
 
   private def checkedPair(batch: ColumnBatch): (Int32Column, Int32Column) =

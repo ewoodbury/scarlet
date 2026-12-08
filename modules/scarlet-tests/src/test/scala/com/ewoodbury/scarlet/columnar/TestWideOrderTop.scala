@@ -28,7 +28,8 @@ final class TestWideOrderTop extends AnyFlatSpec with Matchers:
     (0 until batch.length).toVector.map(row => batch.columns.toVector.map(cell(_, row)))
 
   private val batches: Seq[ColumnBatch] =
-    def opt[A](i: Int, every: Int, value: A): Option[A] = if i % every == 0 then None else Some(value)
+    def opt[A](i: Int, every: Int, value: A): Option[A] =
+      if i % every == 0 then None else Some(value)
     val columns = Vector[Column](
       Int32Column.fromNullable((0 until n).map(i => opt(i, 13, (i * 7919) % 301 - 150))),
       Int64Column.fromNullable((0 until n).map(i => opt(i, 17, (i % 89).toLong << 33))),
@@ -60,4 +61,20 @@ final class TestWideOrderTop extends AnyFlatSpec with Matchers:
     rows(WideOrder.top(batches, keys, n, 4)) shouldBe expected(keys, n)
     rows(WideOrder.top(batches.take(1), keys, Int.MaxValue, 4)) shouldBe
       rows(WideOrder.sort(batches.take(1), keys))
+  }
+
+  it should "sort several fully present int keys by radix as a stable compare sort would" in {
+    val keyed = (0 until 20000).map(i => ((i * 7919) % 37 - 18, (i * 31) % 11, i))
+    val columns = Vector[Column](
+      Int32Column(keyed.map(_._1)),
+      Int64Column(keyed.map(_._2.toLong)),
+      Int32Column(keyed.map(_._3)),
+    )
+    val batch = new ColumnBatch(columns.map(_.logicalType), columns, keyed.length)
+    val parts = ColumnBatches.slice(batch, 3000)
+    val sorted = WideOrder.sort(parts, Vector(SortKey(0, true), SortKey(1, false)))
+    val ids = sorted.columns.lift(2) match
+      case Some(ints: Int32Column) => ints.values.take(sorted.length).toVector
+      case other => fail(s"unexpected $other")
+    ids shouldBe keyed.sortBy(k => (-k._1, k._2, k._3)).map(_._3).toVector
   }
