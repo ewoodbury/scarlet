@@ -104,6 +104,65 @@ enum ColumnExpr:
 
 object ColumnExpr:
 
+  /** `expr` with every operand ordinal `o` replaced by `at(o)`. Literal counts are kept. */
+  def mapOperands(expr: ColumnExpr, at: Int => Int): ColumnExpr = expr match
+    case Add(l, r) => Add(at(l), at(r))
+    case Sub(l, r) => Sub(at(l), at(r))
+    case Mul(l, r) => Mul(at(l), at(r))
+    case Div(l, r) => Div(at(l), at(r))
+    case lit: Lit => lit
+    case Compare(op, l, r) => Compare(op, at(l), at(r))
+    case And(l, r) => And(at(l), at(r))
+    case Or(l, r) => Or(at(l), at(r))
+    case Not(i) => Not(at(i))
+    case Cast(i, to) => Cast(at(i), to)
+    case Len(i) => Len(at(i))
+    case Substr(i, start, units) => Substr(at(i), start, units)
+    case Host(i) => Host(at(i))
+    case Upper(i) => Upper(at(i))
+    case Lower(i) => Lower(at(i))
+    case Trim(i, end, chars) => Trim(at(i), end, chars.map(at))
+    case Concat(l, r, skip) => Concat(at(l), at(r), skip)
+    case ConcatWs(sep, parts) => ConcatWs(at(sep), parts.map(at))
+    case Left(i, count) => Left(at(i), at(count))
+    case Right(i, count) => Right(at(i), at(count))
+    case StartsWith(i, p) => StartsWith(at(i), at(p))
+    case EndsWith(i, p) => EndsWith(at(i), at(p))
+    case Contains(i, p) => Contains(at(i), at(p))
+    case Position(i, p) => Position(at(i), at(p))
+    case Replace(i, f, t) => Replace(at(i), at(f), at(t))
+    case Translate(i, f, t) => Translate(at(i), at(f), at(t))
+    case Ascii(i) => Ascii(at(i))
+    case Chr(i) => Chr(at(i))
+    case SplitPart(i, d, n) => SplitPart(at(i), at(d), at(n))
+    case Repeat(i, count) => Repeat(at(i), at(count))
+    case Reverse(i) => Reverse(at(i))
+    case Lpad(i, w, p) => Lpad(at(i), at(w), at(p))
+    case Rpad(i, w, p) => Rpad(at(i), at(w), at(p))
+    case Minute(i) => Minute(at(i))
+    case TruncMinute(i) => TruncMinute(at(i))
+    case Year(i) => Year(at(i))
+    case Month(i) => Month(at(i))
+    case Day(i) => Day(at(i))
+    case Hour(i) => Hour(at(i))
+    case Second(i) => Second(at(i))
+    case Dow(i) => Dow(at(i))
+    case Doy(i) => Doy(at(i))
+    case Quarter(i) => Quarter(at(i))
+    case Week(i) => Week(at(i))
+    case Isodow(i) => Isodow(at(i))
+    case Isoyear(i) => Isoyear(at(i))
+    case Case(c, t, e) => Case(at(c), t.map(at), e.map(at))
+    case IsNull(i) => IsNull(at(i))
+    case IsTrue(i) => IsTrue(at(i))
+
+  /** Distinct operand ordinals of `expr`, in first-use order. */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  def operands(expr: ColumnExpr): Vector[Int] =
+    var seen = Vector.empty[Int]
+    val _ = mapOperands(expr, o => { if !seen.contains(o) then seen = seen :+ o; o })
+    seen
+
   /** Kind of the column `expr` appends, or [[None]] when `expr` does not apply. */
   def resultKind(expr: ColumnExpr, fields: Vector[ColumnField]): Option[ColumnKind] = expr match
     case ColumnExpr.Add(left, right) => arithmetic(fields, left, right, DecimalRules.addKind)

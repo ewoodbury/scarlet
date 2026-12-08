@@ -36,7 +36,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
       Map("hits" -> ClickBenchSlice.regionHits()),
     )
     shape shouldBe
-      "WideProject(WideLimit(WideSort(WideCompute(WideCompute(WideCompute(WideGroupList(Scan)))))))"
+      "WideProject(WideLimit(WideSort(WideCompute(WideGroupList(Scan)))))"
     sameBag(rows, rowPath)
     rows.length shouldBe 5
     rows.map(row => intAt(row, 0)).toSet shouldBe Set(0, 1, 2, 3, 4)
@@ -125,7 +125,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
       Map("hits" -> ClickBenchSlice.countedUrls()),
     )
     // HAVING count(*) filters a group column, so it sits under the three avg computes.
-    shape shouldBe "WideProject(WideLimit(WideSort(WideCompute(WideCompute(WideCompute(WideFilter1(WideGroupList(WideCompute(WideFilter3(Scan))))))))))"
+    shape shouldBe "WideProject(WideLimit(WideSort(WideCompute(WideFilter1(WideGroupList(WideCompute(WideFilter3(Scan))))))))"
     sameBag(rows, rowPath)
     rows.length shouldBe 8
     val expected = urlAverages(ClickBenchSlice.countedUrls().collect())
@@ -202,7 +202,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
       Vector(Cell.Int32(2013), Cell.Int32(1970)),
       Vector(Cell.Null, Cell.Null),
     )
-    shape shouldBe "WideProject(WideCompute(WideCompute(Scan)))"
+    shape shouldBe "WideCompute(Scan)"
     rows.map(_.cells) shouldBe expected
     rowPath.map(_.cells) shouldBe expected
   }

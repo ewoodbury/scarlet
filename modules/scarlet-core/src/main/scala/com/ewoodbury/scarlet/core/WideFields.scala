@@ -35,15 +35,7 @@ private[scarlet] object WideFields:
     case Rel.Scan(_, _) => None
     case Rel.Filter(input, _, _) => knownRel(input)
     case Rel.Project(input, spec) =>
-      knownRel(input).flatMap { fields =>
-        if spec.forall((ordinal, _) => ordinal >= 0 && ordinal < fields.size) then
-          Some(spec.map((ordinal, name) => fields(ordinal).copy(name = name)))
-        else None
-      }
-    case Rel.Compute(input, expr, name) =>
-      knownRel(input).flatMap { fields =>
-        ColumnExpr.resultKind(expr, fields).map(kind => fields :+ ColumnField(name, kind))
-      }
+      knownRel(input).flatMap(Expr.fields(_, spec))
     case Rel.Join(left, right, _, rightKey, _, _) =>
       joinedRel(knownRel(left), knownRel(right), rightKey.ordinal)
     case Rel.Aggregate(input, keys, measures) =>

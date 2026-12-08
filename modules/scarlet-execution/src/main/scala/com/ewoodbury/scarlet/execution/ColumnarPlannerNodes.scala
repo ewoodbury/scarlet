@@ -347,8 +347,7 @@ private[execution] trait ColumnarPlannerNodes:
     case _: PhysicalOp.IntExtremum =>
       hashed(PhysicalOp.Kind.Pairs)
     case PhysicalOp.WideFilter(child, _, _) => infoOf(child)
-    case PhysicalOp.WideProject(child, _) => infoOf(child)
-    case PhysicalOp.WideCompute(child, _, _) => infoOf(child)
+    case PhysicalOp.WideProject(child, _, _) => infoOf(child)
     case join: PhysicalOp.WideHashJoin =>
       hashColumns(join.leftKey)
     case join: PhysicalOp.WideHashLeftJoin =>

@@ -46,7 +46,7 @@ object BatchFold:
       expr: ColumnExpr,
       cols: Vector[Option[ColumnLiteral]],
   ): Option[ColumnLiteral] =
-    val needed = reads(expr)
+    val needed = ColumnExpr.operands(expr)
     if needed.exists(ordinal => scalarAt(ordinal, cols).isEmpty) then None
     else
       val fields = cols.indices.toVector.map { ordinal =>
@@ -104,55 +104,3 @@ object BatchFold:
       Some(ColumnLiteral.Decimal(precision, scale, value))
     case Cell.Utf8(value) => Some(ColumnLiteral.Utf8(value))
     case Cell.Null | Cell.Float32(_) => None
-
-  private def reads(expr: ColumnExpr): Vector[Int] = expr match
-    case ColumnExpr.Add(left, right) => Vector(left, right)
-    case ColumnExpr.Sub(left, right) => Vector(left, right)
-    case ColumnExpr.Mul(left, right) => Vector(left, right)
-    case ColumnExpr.Div(left, right) => Vector(left, right)
-    case ColumnExpr.Lit(_) => Vector.empty
-    case ColumnExpr.Compare(_, left, right) => Vector(left, right)
-    case ColumnExpr.And(left, right) => Vector(left, right)
-    case ColumnExpr.Or(left, right) => Vector(left, right)
-    case ColumnExpr.Not(input) => Vector(input)
-    case ColumnExpr.Cast(input, _) => Vector(input)
-    case ColumnExpr.Len(input) => Vector(input)
-    case ColumnExpr.Substr(input, _, _) => Vector(input)
-    case ColumnExpr.Host(input) => Vector(input)
-    case ColumnExpr.Upper(input) => Vector(input)
-    case ColumnExpr.Lower(input) => Vector(input)
-    case ColumnExpr.Trim(input, _, chars) => Vector(input) ++ chars.toVector
-    case ColumnExpr.Concat(left, right, _) => Vector(left, right)
-    case ColumnExpr.ConcatWs(sep, parts) => sep +: parts
-    case ColumnExpr.Left(input, count) => Vector(input, count)
-    case ColumnExpr.Right(input, count) => Vector(input, count)
-    case ColumnExpr.StartsWith(input, prefix) => Vector(input, prefix)
-    case ColumnExpr.EndsWith(input, suffix) => Vector(input, suffix)
-    case ColumnExpr.Contains(input, needle) => Vector(input, needle)
-    case ColumnExpr.Position(input, needle) => Vector(input, needle)
-    case ColumnExpr.Replace(input, from, to) => Vector(input, from, to)
-    case ColumnExpr.Translate(input, from, to) => Vector(input, from, to)
-    case ColumnExpr.Ascii(input) => Vector(input)
-    case ColumnExpr.Chr(input) => Vector(input)
-    case ColumnExpr.SplitPart(input, delim, index) => Vector(input, delim, index)
-    case ColumnExpr.Repeat(input, count) => Vector(input, count)
-    case ColumnExpr.Reverse(input) => Vector(input)
-    case ColumnExpr.Lpad(input, width, pad) => Vector(input, width, pad)
-    case ColumnExpr.Rpad(input, width, pad) => Vector(input, width, pad)
-    case ColumnExpr.Minute(input) => Vector(input)
-    case ColumnExpr.TruncMinute(input) => Vector(input)
-    case ColumnExpr.Year(input) => Vector(input)
-    case ColumnExpr.Month(input) => Vector(input)
-    case ColumnExpr.Day(input) => Vector(input)
-    case ColumnExpr.Hour(input) => Vector(input)
-    case ColumnExpr.Second(input) => Vector(input)
-    case ColumnExpr.Dow(input) => Vector(input)
-    case ColumnExpr.Doy(input) => Vector(input)
-    case ColumnExpr.Quarter(input) => Vector(input)
-    case ColumnExpr.Week(input) => Vector(input)
-    case ColumnExpr.Isodow(input) => Vector(input)
-    case ColumnExpr.Isoyear(input) => Vector(input)
-    case ColumnExpr.Case(condition, thenArm, elseArm) =>
-      Vector(condition) ++ thenArm.toVector ++ elseArm.toVector
-    case ColumnExpr.IsNull(input) => Vector(input)
-    case ColumnExpr.IsTrue(input) => Vector(input)

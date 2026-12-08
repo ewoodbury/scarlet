@@ -349,8 +349,7 @@ trait ColumnarContractFixture extends Matchers:
     case PhysicalOp.Filter(child, _) => preservesPartitions(child)
     case PhysicalOp.Project(child) => preservesPartitions(child)
     case PhysicalOp.WideFilter(child, _, _) => preservesPartitions(child)
-    case PhysicalOp.WideProject(child, _) => preservesPartitions(child)
-    case PhysicalOp.WideCompute(child, _, _) => preservesPartitions(child)
+    case PhysicalOp.WideProject(child, _, _) => preservesPartitions(child)
     case PhysicalOp.Pipeline(child, _) => preservesPartitions(child)
     case PhysicalOp.Column(child, _) => preservesPartitions(child)
     case PhysicalOp.MapValue(child) => preservesPartitions(child)
@@ -562,7 +561,7 @@ trait ColumnarContractFixture extends Matchers:
   private def relLabel(rel: Rel): PlanNode = rel match
     case Rel.Scan(_, _) => PlanNode.Source
     case Rel.Filter(_, _, _) => PlanNode.Filter
-    case Rel.Project(_, _) | Rel.Compute(_, _, _) => PlanNode.Map
+    case Rel.Project(_, _) => PlanNode.Map
     case Rel.Join(_, _, _, _, _, _) => PlanNode.Join
     case Rel.Aggregate(_, _, _) => PlanNode.ReduceByKey
     case Rel.Sort(_, _) | Rel.Limit(_, _, _) => PlanNode.SortBy

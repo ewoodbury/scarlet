@@ -183,12 +183,12 @@ private[execution] object Layout:
       join(node.kind, OuterSide.Full)
     case node: PhysicalOp.IntExtremum =>
       columns(node.kind)
-    case _: PhysicalOp.WideFilter | _: PhysicalOp.WideProject | _: PhysicalOp.WideCompute |
-        _: PhysicalOp.WideHashJoin | _: PhysicalOp.WideBroadcastJoin |
-        _: PhysicalOp.WideHashLeftJoin | _: PhysicalOp.WideBroadcastLeftJoin |
-        _: PhysicalOp.WideGroup | _: PhysicalOp.WideGroupList | _: PhysicalOp.WideSort |
-        _: PhysicalOp.WideLimit | _: PhysicalOp.WideDistinct | _: PhysicalOp.WideIntersect |
-        _: PhysicalOp.WideExcept | _: PhysicalOp.WideWindow =>
+    case _: PhysicalOp.WideFilter | _: PhysicalOp.WideProject | _: PhysicalOp.WideHashJoin |
+        _: PhysicalOp.WideBroadcastJoin | _: PhysicalOp.WideHashLeftJoin |
+        _: PhysicalOp.WideBroadcastLeftJoin | _: PhysicalOp.WideGroup |
+        _: PhysicalOp.WideGroupList | _: PhysicalOp.WideSort | _: PhysicalOp.WideLimit |
+        _: PhysicalOp.WideDistinct | _: PhysicalOp.WideIntersect | _: PhysicalOp.WideExcept |
+        _: PhysicalOp.WideWindow =>
       Output.Opaque("wide row")
 
   private def columns(kind: PhysicalOp.Kind): Output =

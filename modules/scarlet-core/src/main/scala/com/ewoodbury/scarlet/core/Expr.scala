@@ -1,0 +1,116 @@
+package com.ewoodbury.scarlet.core
+
+/**
+ * A column expression as a tree over input ordinals. `Call(op, args)` applies `op`, whose operand
+ * ordinals index `args`, so `Call(Add(0, 1), Vector(Col(3), Col(5)))` is column 3 plus column 5.
+ * Kinds and semantics are those of [[ColumnExpr]].
+ */
+enum Expr:
+  case Col(at: Int)
+  case Call(op: ColumnExpr, args: Vector[Expr])
+
+object Expr:
+
+  /** `expr` over input columns as a one-level tree. */
+  def of(expr: ColumnExpr): Expr =
+    val operands = ColumnExpr.operands(expr)
+    Call(ColumnExpr.mapOperands(expr, operands.indexOf), operands.map(Col(_)))
+
+  /** The literal `value`. */
+  def lit(value: ColumnLiteral): Expr = Call(ColumnExpr.Lit(value), Vector.empty)
+
+  /** Every column leaf `o` replaced by `at(o)`. */
+  def substitute(expr: Expr, at: Int => Expr): Expr = expr match
+    case Col(ordinal) => at(ordinal)
+    case Call(op, args) => Call(op, args.map(substitute(_, at)))
+
+  /** Every column leaf moved by `at`, or `None` when one does not map. */
+  def moved(expr: Expr, at: Int => Option[Int]): Option[Expr] = expr match
+    case Col(ordinal) => at(ordinal).map(Col(_))
+    case Call(op, args) =>
+      args
+        .foldLeft(Option(Vector.empty[Expr]))((done, arg) =>
+          done.flatMap(d => moved(arg, at).map(d :+ _)),
+        )
+        .map(Call(op, _))
+
+  /** Input ordinals the tree reads. */
+  def columns(expr: Expr): Set[Int] = expr match
+    case Col(ordinal) => Set(ordinal)
+    case Call(_, args) => args.flatMap(columns).toSet
+
+  /** Kind of `expr` over `fields`, or `None` when some node does not apply. */
+  def kind(expr: Expr, fields: Vector[ColumnField]): Option[ColumnKind] = expr match
+    case Col(ordinal) => fields.lift(ordinal).map(_.kind)
+    case Call(op, args) if args.forall(_.isInstanceOf[Col]) =>
+      leaf(expr).flatMap(ColumnExpr.resultKind(_, fields))
+    case Call(op, args) =>
+      val kinds = args.map(kind(_, fields))
+      if kinds.forall(_.isDefined) then
+        ColumnExpr.resultKind(op, kinds.flatten.map(ColumnField("a", _)))
+      else None
+
+  /** Output fields of `spec` over `input`; a kept column under its own name is the same field. */
+  @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.While"))
+  def fields(
+      input: Vector[ColumnField],
+      spec: Vector[(Expr, String)],
+  ): Option[Vector[ColumnField]] =
+    val out = Vector.newBuilder[ColumnField]
+    val each = spec.iterator
+    var ok = true
+    while ok && each.hasNext do
+      each.next() match
+        case (Col(at), name) if input.isDefinedAt(at) =>
+          val field = input(at)
+          out += (if field.name.equals(name) then field else field.copy(name = name))
+        case (expr, name) =>
+          kind(expr, input).filter(_ => name.nonEmpty) match
+            case Some(found) => out += ColumnField(name, found)
+            case None => ok = false
+    Option.when(ok)(out.result())
+
+  /** A call whose arguments are all columns, as one compute over input ordinals. */
+  def leaf(expr: Expr): Option[ColumnExpr] = expr match
+    case Call(op, args) if args.forall(_.isInstanceOf[Col]) =>
+      Some(ColumnExpr.mapOperands(op, i => args(i) match { case Col(at) => at; case _ => i }))
+    case _ => None
+
+  /** The literal of a literal node. */
+  def literal(expr: Expr): Option[ColumnLiteral] = expr match
+    case Call(ColumnExpr.Lit(value), _) => Some(value)
+    case _ => None
+
+  /**
+   * Three-address computes that append `exprs` to a row of `width` columns. Equal subtrees are
+   * computed once, except that two equal computed expressions each get their own column. Returns
+   * the computes and the ordinal of each expression.
+   */
+  def flatten(exprs: Vector[Expr], width: Int): (Vector[ColumnExpr], Vector[Int]) =
+    exprs.foldLeft((Vector.empty[ColumnExpr], Vector.empty[Int], Map.empty[Expr, Int])) {
+      case ((computes, ordinals, seen), expr) =>
+        val (more, at, known) = place(expr, width, computes, seen)
+        if at >= width && ordinals.contains(at) then
+          (more :+ more(at - width), ordinals :+ (width + more.size), known)
+        else (more, ordinals :+ at, known)
+    } match
+      case (computes, ordinals, _) => (computes, ordinals)
+
+  private def place(
+      expr: Expr,
+      width: Int,
+      computes: Vector[ColumnExpr],
+      seen: Map[Expr, Int],
+  ): (Vector[ColumnExpr], Int, Map[Expr, Int]) = expr match
+    case Col(ordinal) => (computes, ordinal, seen)
+    case call @ Call(op, args) =>
+      seen.get(call) match
+        case Some(at) => (computes, at, seen)
+        case None =>
+          val (done, ats, known) = args.foldLeft((computes, Vector.empty[Int], seen)) {
+            case ((c, a, s), arg) =>
+              val (c2, at, s2) = place(arg, width, c, s)
+              (c2, a :+ at, s2)
+          }
+          val at = width + done.size
+          (done :+ ColumnExpr.mapOperands(op, ats), at, known + (call -> at))

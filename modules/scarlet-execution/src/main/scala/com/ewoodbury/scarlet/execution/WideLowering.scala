@@ -15,14 +15,7 @@ private[execution] object WideLowering:
       schema(partitions)
     case PhysicalOp.WideFilter(child, _, _) =>
       fieldsOf(child)
-    case PhysicalOp.WideProject(child, spec) =>
-      fieldsOf(child).map(fields => spec.map((ordinal, name) => fields(ordinal).copy(name = name)))
-    case PhysicalOp.WideCompute(child, expr, name) =>
-      fieldsOf(child).flatMap { fields =>
-        com.ewoodbury.scarlet.core.ColumnExpr.resultKind(expr, fields).map { kind =>
-          fields :+ com.ewoodbury.scarlet.core.ColumnField(name, kind)
-        }
-      }
+    case PhysicalOp.WideProject(_, _, fields) => Some(fields)
     case PhysicalOp.WideHashJoin(left, right, _, rightKey) =>
       joinedFields(left, right, rightKey)
     case PhysicalOp.WideBroadcastJoin(left, right, _, rightKey) =>

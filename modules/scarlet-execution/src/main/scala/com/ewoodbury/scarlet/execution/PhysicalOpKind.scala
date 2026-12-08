@@ -113,8 +113,7 @@ private[execution] object PhysicalOpKind:
         StringSortMergeRightOuter(_, _) | StringSortMergeFullOuter(_, _) =>
       PhysicalOp.Kind.StringOuter
     case WideFilter(child, _, _) => child.kind
-    case WideProject(child, _) => child.kind
-    case WideCompute(child, _, _) => child.kind
+    case WideProject(child, _, _) => child.kind
     case WideSort(child, _) => child.kind
     case WideLimit(child, _, _) => child.kind
     case WideHashJoin(_, _, _, _) | WideBroadcastJoin(_, _, _, _) | WideHashLeftJoin(_, _, _, _) |
