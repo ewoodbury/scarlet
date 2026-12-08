@@ -89,53 +89,77 @@ object WideOrder:
       lead: SortKey,
       before: (Int, Int) => Boolean,
   ): Array[Int] =
-    // An int or long first key settles most rows against the root without the full compare.
+    // An int or long first key ranks each row, so most rows lose to the root on that alone.
     val (values, present, descending) = lead match
       case SortKey.Number(values, present, descending) => (values, present, descending)
       case _ => (Array.emptyLongArray, Array.emptyBooleanArray, false)
     val fast = values.length == until
-    def beats(row: Int, root: Int): Boolean =
-      if !fast then before(row, root)
-      else if present(row) != present(root) then present(row)
-      else if !present(row) then before(row, root)
-      else
-        val cmp = java.lang.Long.compare(values(row), values(root))
-        if cmp == 0 then before(row, root) else (cmp < 0) != descending
-    // A max-heap on `before`: the root is the worst row kept.
-    val heap = new Array[Int](count)
-    var size = 0
-    def down(start: Int): Unit =
-      var at = start
-      var done = false
-      while !done do
-        val left = at * 2 + 1
-        val right = left + 1
-        var worst = at
-        if left < size && before(heap(worst), heap(left)) then worst = left
-        if right < size && before(heap(worst), heap(right)) then worst = right
-        if worst == at then done = true
-        else
-          val swap = heap(at)
-          heap(at) = heap(worst)
-          heap(worst) = swap
-          at = worst
+    val heap = new RowHeap(count, before)
     var row = 0
     while row < until do
+      val rank =
+        if !fast then 0L
+        else if !present(row) then Long.MaxValue
+        else if descending then ~values(row)
+        else values(row)
+      if !heap.full || rank <= heap.worst then heap.offer(row, rank)
+      row += 1
+    heap.kept
+
+  /**
+   * The `count` best rows offered, in no order. Each row comes with a rank, smaller first, that
+   * agrees with `before` wherever two ranks differ; equal ranks fall to `before`. The ranks sit
+   * next to the kept rows, so most compares read no source column. A max-heap: the root is the
+   * worst row kept. The one bounded heap behind [[top]] and the typed int-pair take.
+   */
+  private[scarlet] final class RowHeap(count: Int, before: (Int, Int) => Boolean):
+    private val rows = new Array[Int](count)
+    private val ranks = new Array[Long](count)
+    private var size = 0
+
+    def full: Boolean = size == count && count > 0
+
+    /** The root's rank. Read it only when [[full]]. */
+    def worst: Long = ranks(0)
+
+    def offer(row: Int, rank: Long): Unit =
       if size < count then
-        heap(size) = row
+        rows(size) = row
+        ranks(size) = rank
         size += 1
         var at = size - 1
-        while at > 0 && before(heap((at - 1) / 2), heap(at)) do
-          val parent = (at - 1) / 2
-          val swap = heap(at)
-          heap(at) = heap(parent)
-          heap(parent) = swap
-          at = parent
-      else if count > 0 && beats(row, heap(0)) then
-        heap(0) = row
-        down(0)
-      row += 1
-    java.util.Arrays.copyOf(heap, size)
+        while at > 0 && worse(at, (at - 1) / 2) do
+          swap(at, (at - 1) / 2)
+          at = (at - 1) / 2
+      else if count > 0 && (rank < ranks(0) || rank == ranks(0) && before(row, rows(0))) then
+        rows(0) = row
+        ranks(0) = rank
+        var at = 0
+        var done = false
+        while !done do
+          val left = at * 2 + 1
+          val right = left + 1
+          var worst = at
+          if left < size && worse(left, worst) then worst = left
+          if right < size && worse(right, worst) then worst = right
+          if worst == at then done = true
+          else
+            swap(at, worst)
+            at = worst
+
+    def kept: Array[Int] = java.util.Arrays.copyOf(rows, size)
+
+    /** Slot `a` holds a worse row than slot `b`. */
+    private def worse(a: Int, b: Int): Boolean =
+      ranks(a) > ranks(b) || ranks(a) == ranks(b) && before(rows(b), rows(a))
+
+    private def swap(a: Int, b: Int): Unit =
+      val row = rows(a)
+      rows(a) = rows(b)
+      rows(b) = row
+      val rank = ranks(a)
+      ranks(a) = ranks(b)
+      ranks(b) = rank
 
   /** Rows `ascending` of the batches read as one, in that order. Only those rows are copied. */
   private def picked(batches: IndexedSeq[ColumnBatch], ascending: Array[Int]): ColumnBatch =
