@@ -17,6 +17,8 @@ package com.ewoodbury.scarlet.core
  * compute moves under a project, and under the join side that owns its operands when it cannot
  * throw, so a filter on a computed join column can reach that side.
  *
+ * A group over a join reads only its key and measure columns, so the join drops the rest.
+ *
  * There is no join reorder and no cost model. Unused group measures stay in place.
  */
 object Optimize:
@@ -103,15 +105,22 @@ object Optimize:
         case other => dropTrueFilter(other, column, compare)
     case Rel.Compute(input, expr, name) =>
       simplify(input) match
-        case Rel.Project(inner, spec) =>
+        // Only over a join, so the compute can go on to a join side. The two projects compose.
+        case Rel.Project(inner, spec) if overJoin(inner) =>
           (width(inner), Pushable.remap(expr, ordinal => spec.lift(ordinal).map(_._1))) match
-            case (Some(innerWidth), Some(moved)) =>
-              simplify(Rel.Project(Rel.Compute(inner, moved, name), spec :+ (innerWidth -> name)))
+            case (Some(innerWidth), Some(moved)) if Pushable.freeName(inner, name) =>
+              val outer = spec :+ (innerWidth -> name)
+              simplify(Rel.Compute(inner, moved, name)) match
+                case Rel.Project(below, innerSpec)
+                    if outer.forall(o => innerSpec.isDefinedAt(o._1)) =>
+                  Rel.Project(below, outer.map((ordinal, label) => innerSpec(ordinal)._1 -> label))
+                case other => Rel.Project(other, outer)
             case _ => foldCompute(Rel.Project(inner, spec), expr, name)
         case join: Rel.Join => pushedCompute(join, expr, name)
         case other => foldCompute(other, expr, name)
     case Rel.Aggregate(input, keys, measures) =>
-      Rel.Aggregate(simplify(input), keys, measures)
+      val simplified = simplify(input)
+      prunedGroup(simplified, keys, measures).getOrElse(Rel.Aggregate(simplified, keys, measures))
     case Rel.Sort(input, keys) =>
       simplify(input) match
         case Rel.Sort(inner, innerKeys) if innerKeys == keys => Rel.Sort(inner, keys)
@@ -197,17 +206,52 @@ object Optimize:
               o => if o < lw then None else rightOrdinal(o - lw, rightKey.ordinal, rw),
             )
         (onLeft, onRight) match
-          case (Some(moved), _) if Pushable.safe(moved, left, literals(left)) =>
+          case (Some(moved), _)
+              if Pushable.safe(moved, left, literals(left)) && Pushable.freeName(left, name) =>
             val pushed =
               Rel.Join(Rel.Compute(left, moved, name), right, leftKey, rightKey, broadcast, outer)
             val spec = fields.indices.map(o => (if o < lw then o else o + 1) -> fields(o).name)
             simplify(Rel.Project(pushed, spec.toVector :+ (lw -> name)))
-          case (_, Some(moved)) if Pushable.safe(moved, right, literals(right)) =>
+          case (_, Some(moved))
+              if Pushable.safe(moved, right, literals(right)) && Pushable.freeName(right, name) =>
             simplify(
               Rel.Join(left, Rel.Compute(right, moved, name), leftKey, rightKey, broadcast, outer),
             )
           case _ => stay
       case _ => stay
+
+  /**
+   * A group over a join, or over a project of one, reads only its keys and measure columns, so a
+   * project of those columns goes under it and can prune the join. Names and order are kept.
+   */
+  private def prunedGroup(input: Rel, keys: Vector[Int], measures: Vector[Measure]): Option[Rel] =
+    val used = (keys ++ measures.map(measureColumn)).distinct.sorted
+    WideFields.knownRel(input) match
+      case Some(fields)
+          if overJoin(input) && used.forall(fields.isDefinedAt) && used.size < fields.size =>
+        val at = used.zipWithIndex.toMap
+        val moved = measures.map {
+          case Measure.Sum(c) => Measure.Sum(at(c))
+          case Measure.Min(c) => Measure.Min(at(c))
+          case Measure.Max(c) => Measure.Max(at(c))
+          case Measure.Distinct(c) => Measure.Distinct(at(c))
+          case Measure.Present(c) => Measure.Present(at(c))
+        }
+        val pruned = simplify(Rel.Project(input, used.map(o => o -> fields(o).name)))
+        Some(Rel.Aggregate(pruned, keys.map(at), moved))
+      case _ => None
+
+  private def overJoin(rel: Rel): Boolean = rel match
+    case _: Rel.Join => true
+    case Rel.Project(input, _) => overJoin(input)
+    case _ => false
+
+  private def measureColumn(measure: Measure): Int = measure match
+    case Measure.Sum(c) => c
+    case Measure.Min(c) => c
+    case Measure.Max(c) => c
+    case Measure.Distinct(c) => c
+    case Measure.Present(c) => c
 
   private def pushedGroup(
       input: Rel,

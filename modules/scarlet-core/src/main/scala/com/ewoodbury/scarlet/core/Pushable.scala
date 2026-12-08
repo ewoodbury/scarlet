@@ -52,6 +52,12 @@ private[core] object Pushable:
               .isDefinedAt(r)
           case _ => ColumnExpr.resultKind(expr, fields).isDefined
 
+  /**
+   * True when `input` has no column named `name`; the stage refuses a compute that repeats one.
+   */
+  def freeName(input: Rel, name: String): Boolean =
+    WideFields.knownRel(input).exists(fields => !fields.exists(_.name == name))
+
   private val plainKinds: Set[ColumnKind] =
     Set(ColumnKind.Int32, ColumnKind.Int64, ColumnKind.Float32, ColumnKind.Float64)
 
