@@ -253,6 +253,24 @@ object EngineParityBench:
         },
       ),
       new Query(
+        "filter-globallist",
+        // ClickBench 2/3/6 shape: one group over every row with a list of measures. The typed arm
+        // collects the survivors, so read its time as a reference only.
+        Arm(
+          "typed",
+          () =>
+            val rows = filtered.collect()
+            val (count, sum) = (rows.size.toLong, rows.iterator.map(_._2.toLong).sum)
+            val (low, high) = (rows.iterator.map(_._2).min, rows.iterator.map(_._1).max)
+            ((count * 31L + sum) * 31L + low) * 31L + high
+          ,
+          filtered.plan,
+        ), {
+          val sql = s"select count(*), sum(v), min(v), max(k) from t where $filterSql"
+          foldArm(sql, tables(sql))
+        },
+      ),
+      new Query(
         "filter-keymod", {
           val modded = CrossEngineShapes.keyMod(filtered)
           Arm("typed", () => CrossEngineShapes.pairChecksum(modded.collect()), modded.plan)
