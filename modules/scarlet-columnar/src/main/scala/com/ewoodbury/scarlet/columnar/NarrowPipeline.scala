@@ -295,6 +295,9 @@ object NarrowPipeline:
     /** Int and long registers not yet written: each one's function and the nullable regs read. */
     private val fused = scala.collection.mutable.Map.empty[Int, (Fn, Vector[Int])]
 
+    /** How each fused register is written if a step reads it: op, its two inputs, the divisor. */
+    private val recipes = scala.collection.mutable.Map.empty[Int, (Int, Int, Int, Long)]
+
     private def fnOf(reg: Int): (Fn, Vector[Int]) = fused.get(reg) match
       case Some(found) => found
       case None =>
@@ -355,7 +358,16 @@ object NarrowPipeline:
 
     private def use(reg: Int): Int =
       read(reg) = true
-      fused.remove(reg).foreach((fn, leaves) => kernels += written(fn, leaves.toArray, reg))
+      // A column write runs the plain vector kernel for that one op, its inputs written first.
+      fused.remove(reg).foreach { (_, _) =>
+        val (op, l, r, divisor) = recipes(reg)
+        val kind = regs(reg).kind
+        val a = widen(l, kind)
+        kernels += (if op < 3 then arithmetic(kind, op, a, widen(r, kind), reg)
+                    else
+                      val (x, leaves) = fnOf(a)
+                      written(DivFn(x, divisor), leaves.toArray, reg))
+      }
       reg
 
     private def filter(slot: Int, kind: Int, op: CompareOp, bits: Long): Unit =
@@ -380,14 +392,11 @@ object NarrowPipeline:
         if fits && (op < 3 || divisor != 0L) then
           val ((x, xs), (y, ys)) = (fnOf(l), fnOf(r))
           val int = kind == I
-          val fn = op match
-            case 0 => AddFn(x, y, int)
-            case 1 => SubFn(x, y, int)
-            case 2 => MulFn(x, y, int)
-            case _ => DivFn(x, divisor)
+          val fn = if op < 3 then OpFn(op, x, y, int) else DivFn(x, divisor)
           val leaves = (xs ++ ys).distinct
           val out = add(Reg.Tmp(kind, leaves.nonEmpty))
           fused(out) = (fn, leaves)
+          recipes(out) = (op, l, r, divisor)
           out
         else
           val (a, b, nulls) = bin(left, right, kind)
@@ -787,7 +796,12 @@ object NarrowPipeline:
       each2(s, a, b, d, r => z(r) = f(x(xo + r), y(yo + r)))
 
   private def arithmetic(kind: Int, op: Int, a: Int, b: Int, d: Int): Kernel = (kind, op) match
-    case (I | L, op) if op < 3 => throw new IllegalStateException("int and long ops are fused")
+    case (I, 0) => ints(a, b, d, _ + _)
+    case (I, 1) => ints(a, b, d, _ - _)
+    case (I, 2) => ints(a, b, d, _ * _)
+    case (L, 0) => longs(a, b, d, _ + _)
+    case (L, 1) => longs(a, b, d, _ - _)
+    case (L, 2) => longs(a, b, d, _ * _)
     case (I, _) => ints(a, b, d, (x, y) => if y == 0 then refuseZero() else x / y)
     case (L, _) => longs(a, b, d, (x, y) => if y == 0L then refuseZero() else x / y)
     case (_, 0) => doubles(a, b, d, _ + _)
@@ -919,19 +933,11 @@ object NarrowPipeline:
       x.bind(s)
       y.bind(s)
 
-  private final class AddFn(x: Fn, y: Fn, int: Boolean) extends BinFn(x, y):
+  /** Add, subtract, or multiply (`op` 0, 1, 2), wrapped to int when `int`. */
+  private final class OpFn(op: Int, x: Fn, y: Fn, int: Boolean) extends BinFn(x, y):
     def at(r: Int): Long =
-      val v = x.at(r) + y.at(r)
-      if int then v.toInt.toLong else v
-
-  private final class SubFn(x: Fn, y: Fn, int: Boolean) extends BinFn(x, y):
-    def at(r: Int): Long =
-      val v = x.at(r) - y.at(r)
-      if int then v.toInt.toLong else v
-
-  private final class MulFn(x: Fn, y: Fn, int: Boolean) extends BinFn(x, y):
-    def at(r: Int): Long =
-      val v = x.at(r) * y.at(r)
+      val (a, b) = (x.at(r), y.at(r))
+      val v = if op == 0 then a + b else if op == 1 then a - b else a * b
       if int then v.toInt.toLong else v
 
   /**

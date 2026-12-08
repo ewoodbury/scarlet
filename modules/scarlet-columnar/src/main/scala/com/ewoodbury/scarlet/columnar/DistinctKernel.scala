@@ -172,36 +172,21 @@ object DistinctKernel:
     val rows = batch.length
     if (partitions == 1) then Vector(batch)
     else
-      val dest = new Array[Int](rows)
+      val dest = Array.tabulate(rows) { row =>
+        if (Validity.isSet(keys.validity.words, row)) then
+          Math.floorMod(java.lang.Long.hashCode(canonicalBits(keys.values(row))), partitions)
+        else 0
+      }
       val counts = new Array[Int](partitions)
-      val values = keys.values
-      val words = keys.validity.words
-      var row = 0
-      while (row < rows) do
-        val part =
-          if (Validity.isSet(words, row)) then
-            Math.floorMod(java.lang.Long.hashCode(canonicalBits(values(row))), partitions)
-          else 0
-        dest(row) = part
-        counts(part) += 1
-        row += 1
-      val outputs = counts.map(count => new Array[Double](count))
-      val outWords = counts.map(count => Validity.allocate(count))
+      dest.foreach(part => counts(part) += 1)
+      val ids = counts.map(count => new Array[Int](count))
       val cursor = new Array[Int](partitions)
-      row = 0
-      while (row < rows) do
-        val part = dest(row)
-        val at = cursor(part)
-        outputs(part)(at) = values(row)
-        if (Validity.isSet(words, row)) then Validity.setBit(outWords(part), at)
-        cursor(part) = at + 1
-        row += 1
+      dest.indices.foreach { row =>
+        ids(dest(row))(cursor(dest(row))) = row
+        cursor(dest(row)) += 1
+      }
       Vector.tabulate(partitions) { part =>
-        val column = Float64Column.of(
-          outputs(part),
-          Validity.fromWords(outWords(part), counts(part)),
-          counts(part),
-        )
+        val column = ColumnBatches.gather(keys, ids(part), counts(part), counts(part))
         new ColumnBatch(batch.schema, Vector(column), counts(part))
       }
 
