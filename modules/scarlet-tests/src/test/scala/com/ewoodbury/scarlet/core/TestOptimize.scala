@@ -679,3 +679,24 @@ class TestOptimize extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         false,
       )
   }
+
+  "a throwing compute over a projected join" should "keep its place" in {
+    val rel = Rel.Compute(
+      Rel.Project(inner, Vector(0 -> "n", 1 -> "m", 2 -> "p")),
+      ColumnExpr.Div(0, 1),
+      "q",
+    )
+    Optimize.simplify(rel) shouldBe rel
+  }
+
+  "a group over an inner join" should "read only its columns through the join" in {
+    val rel = Rel.Aggregate(inner, Vector(0), Vector(Measure.Sum(1)))
+    Optimize.simplify(rel) shouldBe Rel.Aggregate(
+      Rel.Project(
+        Rel.Join(scan, Rel.Project(right, Vector(0 -> "c0")), JoinKey(0), JoinKey(0), None, false),
+        Vector(0 -> "n", 1 -> "m"),
+      ),
+      Vector(0),
+      Vector(Measure.Sum(1)),
+    )
+  }

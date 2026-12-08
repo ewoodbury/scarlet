@@ -114,7 +114,8 @@ object Optimize:
                 case Rel.Project(below, innerSpec)
                     if outer.forall(o => innerSpec.isDefinedAt(o._1)) =>
                   Rel.Project(below, outer.map((ordinal, label) => innerSpec(ordinal)._1 -> label))
-                case other => Rel.Project(other, outer)
+                case join: Rel.Join => Rel.Project(join, outer)
+                case _ => foldCompute(Rel.Project(inner, spec), expr, name)
             case _ => foldCompute(Rel.Project(inner, spec), expr, name)
         case join: Rel.Join => pushedCompute(join, expr, name)
         case other => foldCompute(other, expr, name)
