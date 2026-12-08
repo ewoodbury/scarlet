@@ -81,7 +81,11 @@ object Optimize:
         case other => dropTrueFilter(other, column, compare)
     case Rel.Aggregate(input, keys, measures) =>
       val simplified = simplify(input)
-      prunedGroup(simplified, keys, measures).getOrElse(Rel.Aggregate(simplified, keys, measures))
+      val group =
+        prunedGroup(simplified, keys, measures).getOrElse(
+          Rel.Aggregate(simplified, keys, measures),
+        )
+      JoinedGroup.below(group).getOrElse(group)
     case Rel.Sort(input, keys) =>
       simplify(input) match
         case Rel.Sort(inner, innerKeys) if innerKeys == keys => Rel.Sort(inner, keys)
@@ -377,7 +381,7 @@ object Optimize:
     case Rel.Distinct(input) => literals(input)
     case other => width(other).map(size => Vector.fill(size)(None))
 
-  private def rightOrdinal(joinedIndex: Int, droppedKey: Int, rightWidth: Int): Option[Int] =
+  private[core] def rightOrdinal(joinedIndex: Int, droppedKey: Int, rightWidth: Int): Option[Int] =
     if joinedIndex < 0 || droppedKey < 0 || droppedKey >= rightWidth then None
     else
       val source = if joinedIndex < droppedKey then joinedIndex else joinedIndex + 1

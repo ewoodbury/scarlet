@@ -1,0 +1,77 @@
+package com.ewoodbury.scarlet.execution
+
+import org.scalatest.flatspec.AnyFlatSpec
+import org.scalatest.matchers.should.Matchers
+
+import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+
+/**
+ * A group on an inner join's key groups each side first (`JoinedGroup`). Each case compares the
+ * rows with the same statement grouped on `k + 0`, which the rule does not take, so the staged
+ * join groups the matched pairs. Keys repeat on both sides, some keys and values are null, and
+ * some keys match nothing.
+ */
+class TestSqlJoinGroup extends AnyFlatSpec with Matchers with SqlBatch:
+
+  private val tables = Map(
+    "t" -> DistCollection.ofColumns(
+      Vector(
+        WideInput.nullableInts(
+          "k",
+          Array.tabulate(300)(row => row % 23 - 3),
+          Array.tabulate(300)(row => row % 31 != 0),
+        ),
+        WideInput.nullableInts(
+          "v",
+          Array.tabulate(300)(row => (row * 7919) % 2001 - 1000),
+          Array.tabulate(300)(row => row % 7 != 0),
+        ),
+        WideInput.longs("big", Array.tabulate(300)(row => Long.MaxValue - row.toLong)),
+      ),
+      3,
+    ),
+    "s" -> DistCollection.ofColumns(
+      Vector(
+        WideInput.nullableInts(
+          "k",
+          Array.tabulate(80)(row => row % 17),
+          Array.tabulate(80)(row => row % 13 != 0),
+        ),
+        WideInput.nullableInts(
+          "w",
+          Array.tabulate(80)(row => (row * 31) % 97 - 40),
+          Array.tabulate(80)(row => row % 5 != 0),
+        ),
+      ),
+      2,
+    ),
+  )
+
+  private def rows(sql: String): Vector[String] =
+    Sql.run(sql, tables) match
+      case SqlResult.Rows(found) => found.collect().toVector.map(_.cells.mkString(",")).sorted
+      case SqlResult.Value(_, _) => fail(s"expected rows: $sql")
+
+  private def same(select: String, where: String = ""): Unit =
+    val from = s"from t join s on t.k = s.k $where"
+    val pushed = rows(s"select t.k, $select $from group by t.k")
+    pushed.nonEmpty shouldBe true
+    pushed shouldBe rows(s"select t.k + 0, $select $from group by t.k + 0")
+
+  "a group on the join key" should "match the pair group for sums, min, max, and a present count" in {
+    same("sum(t.v), sum(s.w), min(s.w), max(t.v), count(s.w)")
+  }
+
+  it should "wrap a long sum like the pair sum" in {
+    same("sum(t.big), count(*)")
+  }
+
+  it should "keep filters on both sides" in {
+    same("sum(t.v), max(s.w)", "where t.v >= 0 and s.w < 30")
+  }
+
+  it should "leave a distinct count on the pair group" in {
+    same("count(distinct s.w), sum(t.v)")
+  }

@@ -277,7 +277,7 @@ class TestWideExchangeSpill extends AnyFlatSpec with Matchers with BeforeAndAfte
         off.copy(spillEnabled = true),
       )
       WideExchange.filesWrittenForTest should be > 0L
-      val spilled = WideBatch.decode(WideJoin.combined(parts, fields), fields)
+      val spilled = parts.flatMap(WideBatch.decode(_, fields))
       spilled shouldBe memory
       spilled.map(_.cells) shouldBe memory.map(_.cells)
       val _ = quiet
@@ -307,11 +307,10 @@ class TestWideExchangeSpill extends AnyFlatSpec with Matchers with BeforeAndAfte
         math.max(ScarletConf.get.defaultShufflePartitions, 1),
         ScarletConf.get,
       )
-      val batch = WideJoin.combined(parts, fields)
       val written = WideExchange.filesWrittenForTest
       if (enabled) then written should be > 0L else written shouldBe 0L
       SpillStore.listForTest(dir) shouldBe Vector.empty[Path]
-      WideBatch.decode(batch, fields)
+      parts.flatMap(WideBatch.decode(_, fields))
     }
 
   /** Two batches. Key 2 is null. Value 0 on key 3 is null. Value 0 on key 4 is present. */
