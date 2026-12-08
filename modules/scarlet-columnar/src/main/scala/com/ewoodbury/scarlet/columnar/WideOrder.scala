@@ -175,7 +175,11 @@ object WideOrder:
     /** The root's rank. Read it only when [[full]]. */
     def worst: Long = ranks(0)
 
+    /** Small, so even the first compiled tier inlines the common reject into the caller's loop. */
     def offer(row: Int, rank: Long): Unit =
+      if size < count || count > 0 && rank <= ranks(0) then place(row, rank)
+
+    private def place(row: Int, rank: Long): Unit =
       if size < count then
         rows(size) = row
         ranks(size) = rank
@@ -184,7 +188,7 @@ object WideOrder:
         while at > 0 && worse(at, (at - 1) / 2) do
           swap(at, (at - 1) / 2)
           at = (at - 1) / 2
-      else if count > 0 && (rank < ranks(0) || rank == ranks(0) && before(row, rows(0))) then
+      else if rank < ranks(0) || before(row, rows(0)) then
         rows(0) = row
         ranks(0) = rank
         var at = 0
@@ -201,6 +205,9 @@ object WideOrder:
             at = worst
 
     def kept: Array[Int] = java.util.Arrays.copyOf(rows, size)
+
+    /** The ranks of [[kept]], in the same order. */
+    def ranked: Array[Long] = java.util.Arrays.copyOf(ranks, size)
 
     /** Slot `a` holds a worse row than slot `b`. */
     private def worse(a: Int, b: Int): Boolean =

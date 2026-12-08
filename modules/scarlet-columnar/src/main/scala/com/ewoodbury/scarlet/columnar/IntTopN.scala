@@ -71,7 +71,12 @@ private[scarlet] object IntTopN:
           best(stripe, prepared, math.min(limit, stripe.length))
         }
         // Equal pairs are the same output row, so the packed sort needs no tie on the index.
-        val packed = won.foldLeft(Array.emptyLongArray)(_ ++ _)
+        val packed = new Array[Long](won.foldLeft(0)(_ + _.length))
+        var at = 0
+        won.foreach { part =>
+          System.arraycopy(part, 0, packed, at, part.length)
+          at += part.length
+        }
         java.util.Arrays.sort(packed)
         val kept = math.min(limit, packed.length)
         val (keys, values) = (new Array[Int](kept), new Array[Int](kept))
@@ -87,13 +92,6 @@ private[scarlet] object IntTopN:
           kept,
         )
 
-  /** Value descending, then key ascending, then the earlier index. */
-  private def before(keys: Array[Int], values: Array[Int]): (Int, Int) => Boolean =
-    (left, right) =>
-      if values(left) != values(right) then values(left) > values(right)
-      else if keys(left) != keys(right) then keys(left) < keys(right)
-      else left < right
-
   /** The stripe's `limit` best survivors, each packed as in the final sort. */
   private def best(
       stripe: Stripe,
@@ -102,31 +100,37 @@ private[scarlet] object IntTopN:
   ): Array[Long] =
     val keys = stripe.keys
     val values = stripe.values
-    val heap = new WideOrder.RowHeap(limit, before(keys, values))
+    val heap = new WideOrder.RowHeap(limit, Earlier)
     val (from, end) = (stripe.start, stripe.start + stripe.length)
     def slot(ordinal: Int) = if ordinal == 0 then keys else values
     // One small loop per step shape, so each compiles early and each call site sees one function.
     steps match
-      case Nil => walkAll(heap, values, from, end)
-      case (ordinal, keep) :: Nil => walkOne(heap, values, from, end, slot(ordinal), keep)
+      case Nil => walkAll(heap, keys, values, from, end)
+      case (ordinal, keep) :: Nil => walkOne(heap, keys, values, from, end, slot(ordinal), keep)
       case (left, keepLeft) :: (right, keepRight) :: Nil =>
-        walkTwo(heap, values, from, end, slot(left), keepLeft, slot(right), keepRight)
+        walkTwo(heap, keys, values, from, end, slot(left), keepLeft, slot(right), keepRight)
       case _ =>
         var row = from
         while row < end do
-          if keeps(steps, keys, values, row) then consider(heap, values, row)
+          if keeps(steps, keys, values, row) then consider(heap, keys, values, row)
           row += 1
-    // Value descending, then key ascending, as one signed long.
-    heap.kept.map(row => (~values(row).toLong << 32) | ((keys(row) ^ Int.MinValue) & 0xffffffffL))
+    heap.ranked
 
-  private def walkAll(heap: WideOrder.RowHeap, values: Array[Int], from: Int, end: Int): Unit =
+  private def walkAll(
+      heap: WideOrder.RowHeap,
+      keys: Array[Int],
+      values: Array[Int],
+      from: Int,
+      end: Int,
+  ): Unit =
     var row = from
     while row < end do
-      consider(heap, values, row)
+      consider(heap, keys, values, row)
       row += 1
 
   private def walkOne(
       heap: WideOrder.RowHeap,
+      keys: Array[Int],
       values: Array[Int],
       from: Int,
       end: Int,
@@ -135,11 +139,12 @@ private[scarlet] object IntTopN:
   ): Unit =
     var row = from
     while row < end do
-      if keep(column(row)) then consider(heap, values, row)
+      if keep(column(row)) then consider(heap, keys, values, row)
       row += 1
 
   private def walkTwo(
       heap: WideOrder.RowHeap,
+      keys: Array[Int],
       values: Array[Int],
       from: Int,
       end: Int,
@@ -150,16 +155,23 @@ private[scarlet] object IntTopN:
   ): Unit =
     var row = from
     while row < end do
-      if keepOne(one(row)) && keepTwo(two(row)) then consider(heap, values, row)
+      if keepOne(one(row)) && keepTwo(two(row)) then consider(heap, keys, values, row)
       row += 1
 
   /**
-   * Offers `row` ranked by its value, larger first. Every survivor calls
-   * [[WideOrder.RowHeap.offer]], which turns most away on the rank: that keeps the offer hot
-   * enough to compile early.
+   * Offers `row` ranked by its pair: value descending, then key ascending, as one signed long, so
+   * an equal rank is an equal pair and only the row order breaks it.
    */
-  private inline def consider(heap: WideOrder.RowHeap, values: Array[Int], row: Int): Unit =
-    heap.offer(row, -values(row).toLong)
+  private inline def consider(
+      heap: WideOrder.RowHeap,
+      keys: Array[Int],
+      values: Array[Int],
+      row: Int,
+  ): Unit =
+    heap.offer(row, (~values(row).toLong << 32) | ((keys(row) ^ Int.MinValue) & 0xffffffffL))
+
+  /** Rows arrive in order, so an equal pair keeps the earlier row. */
+  private val Earlier: (Int, Int) => Boolean = (left, right) => left < right
 
   def sortSelected(selected: Vector[Selected]): Vector[ColumnBatch] =
     Vector(ordered(selected.map(pairsOf), None))
