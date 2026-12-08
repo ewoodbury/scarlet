@@ -35,21 +35,9 @@ object DistinctKernel:
   /** Scatter `batches` by value and dedupe each output partition. */
   def ints(batches: Vector[ColumnBatch], partitions: Int): Vector[ColumnBatch] =
     val _ = intsCalls.incrementAndGet()
-    require(partitions > 0, s"partitions must be positive, got $partitions")
-    val buckets = Array.fill(partitions)(Vector.empty[ColumnBatch])
-    batches.foreach { batch =>
-      val scattered = HashExchange.partitionInt32(batch, 0, partitions, carryNullKeys = true)
-      var part = 0
-      while (part < partitions) {
-        buckets(part) = buckets(part) :+ scattered(part)
-        part += 1
-      }
-    }
-    Vector.tabulate(partitions) { part =>
-      val parts = buckets(part).filter(_.length > 0)
-      if (parts.isEmpty) then BatchCodec.ints(Seq.empty)
-      else dedupe(ColumnBatches.concat(parts))
-    }
+    bucketed(batches, partitions, BatchCodec.ints(Seq.empty), dedupe)(
+      HashExchange.partitionInt32(_, 0, partitions, carryNullKeys = true),
+    )
 
   /**
    * Scatter `batches` by string hash, keeping nulls, and dedupe each output partition. An empty
@@ -73,163 +61,88 @@ object DistinctKernel:
    * Scatter `batches` by `Long.hashCode` and dedupe each output partition. A null is one value.
    */
   def longs(batches: Vector[ColumnBatch], partitions: Int): Vector[ColumnBatch] =
-    require(partitions > 0, s"partitions must be positive, got $partitions")
-    val buckets = Array.fill(partitions)(Vector.empty[ColumnBatch])
-    batches.foreach { batch =>
-      val scattered = HashExchange.partitionInt64(batch, 0, partitions, carryNullKeys = true)
-      var part = 0
-      while (part < partitions) do
-        buckets(part) = buckets(part) :+ scattered(part)
-        part += 1
-    }
-    Vector.tabulate(partitions) { part =>
-      val parts = buckets(part).filter(_.length > 0)
-      if (parts.isEmpty) then BatchCodec.longs(Seq.empty)
-      else dedupeLongs(ColumnBatches.concat(parts))
-    }
+    bucketed(batches, partitions, BatchCodec.longs(Seq.empty), dedupeLongs)(
+      HashExchange.partitionInt64(_, 0, partitions, carryNullKeys = true),
+    )
 
   /**
    * Scatter `batches` by the canonical bits of each double and dedupe each output partition.
    * `-0.0` shares `0.0`'s bucket and set slot. Every `NaN` is kept.
    */
   def doubles(batches: Vector[ColumnBatch], partitions: Int): Vector[ColumnBatch] =
+    bucketed(batches, partitions, BatchCodec.float64s(Seq.empty), dedupeDoubles)(
+      scatterDoubles(_, partitions),
+    )
+
+  /** Scatters each batch, then dedupes each bucket's batches as one, or `empty` for none. */
+  private def bucketed(
+      batches: Vector[ColumnBatch],
+      partitions: Int,
+      empty: => ColumnBatch,
+      dedupeOne: ColumnBatch => ColumnBatch,
+  )(scatter: ColumnBatch => Seq[ColumnBatch]): Vector[ColumnBatch] =
     require(partitions > 0, s"partitions must be positive, got $partitions")
     val buckets = Array.fill(partitions)(Vector.empty[ColumnBatch])
     batches.foreach { batch =>
-      val scattered = scatterDoubles(batch, partitions)
-      var part = 0
-      while (part < partitions) do
-        buckets(part) = buckets(part) :+ scattered(part)
-        part += 1
+      val scattered = scatter(batch)
+      buckets.indices.foreach(part => buckets(part) = buckets(part) :+ scattered(part))
     }
-    Vector.tabulate(partitions) { part =>
-      val parts = buckets(part).filter(_.length > 0)
-      if (parts.isEmpty) then BatchCodec.float64s(Seq.empty)
-      else dedupeDoubles(ColumnBatches.concat(parts))
+    buckets.toVector.map { bucket =>
+      val parts = bucket.filter(_.length > 0)
+      if (parts.isEmpty) then empty else dedupeOne(ColumnBatches.concat(parts))
     }
 
   private def dedupe(batch: ColumnBatch): ColumnBatch =
     val keys = ColumnHash.int32At(batch, 0)
-    val values = keys.values
-    val words = keys.validity.words
-    val rows = batch.length
-    val out = new Array[Int](rows)
-    val outWords = new Array[Long]((rows + 63) >>> 6)
-    val table = new IntSet(math.max(4, rows))
-    var hasNull = false
-    var written = 0
-    var row = 0
-    while (row < rows) do
-      if (Validity.isSet(words, row)) then
-        val value = values(row)
-        if (table.add(value)) then
-          out(written) = value
-          Validity.setBit(outWords, written)
-          written += 1
-      else if (!hasNull) then
-        hasNull = true
-        out(written) = 0
-        written += 1
-      row += 1
-    val trimmed = out.slice(0, written)
-    val trimmedWords =
-      if (written == 0) then Validity.allocate(0) else outWords.slice(0, (written + 63) >>> 6)
-    val validity = Validity.fromWords(trimmedWords, written)
-    new ColumnBatch(
-      batch.schema,
-      Vector(Int32Column.of(trimmed, validity, written)),
-      written,
-    )
+    val table = new IntSet(batch.length)
+    firsts(batch, keys, row => table.add(keys.values(row)))
 
   /**
    * One bucket, one dictionary: [[HashExchange.partitionAllUtf8]] concatenates the bucket before
-   * this runs, so a code compare is a string compare. A null is a flag, not a code.
+   * this runs, so a code compare is a string compare.
    */
   private def dedupeStrings(batch: ColumnBatch): ColumnBatch =
     val keys = ColumnKernel.asUtf8(ColumnKernel.columnAt(batch, 0), 0)
-    val codes = keys.codes
-    val words = keys.validity.words
-    val rows = batch.length
-    val out = new Array[Int](rows)
-    val outWords = new Array[Long]((rows + 63) >>> 6)
-    val table = new IntSet(math.max(4, rows))
-    var hasNull = false
-    var written = 0
-    var row = 0
-    while (row < rows) do
-      if (Validity.isSet(words, row)) then
-        val code = codes(row)
-        if (table.add(code)) then
-          out(written) = code
-          Validity.setBit(outWords, written)
-          written += 1
-      else if (!hasNull) then
-        hasNull = true
-        out(written) = 0
-        written += 1
-      row += 1
-    val trimmed = out.slice(0, written)
-    val trimmedWords =
-      if (written == 0) then Validity.allocate(0) else outWords.slice(0, (written + 63) >>> 6)
-    val validity = Validity.fromWords(trimmedWords, written)
-    new ColumnBatch(
-      batch.schema,
-      Vector(DictUtf8Column.of(keys.dictionary, trimmed, validity, written)),
-      written,
-    )
+    val table = new IntSet(batch.length)
+    firsts(batch, keys, row => table.add(keys.codes(row)))
 
   private def dedupeLongs(batch: ColumnBatch): ColumnBatch =
     val keys = ColumnKernel.asInt64(ColumnKernel.columnAt(batch, 0), 0)
-    val values = keys.values
-    val words = keys.validity.words
-    val rows = batch.length
-    val out = new Array[Long](rows)
-    val outWords = new Array[Long]((rows + 63) >>> 6)
-    val table = new LongSet(math.max(4, rows))
-    var hasNull = false
-    var written = 0
-    var row = 0
-    while (row < rows) do
-      if (Validity.isSet(words, row)) then
-        val value = values(row)
-        if (table.add(value)) then
-          out(written) = value
-          Validity.setBit(outWords, written)
-          written += 1
-      else if (!hasNull) then
-        hasNull = true
-        out(written) = 0L
-        written += 1
-      row += 1
-    publishLongs(batch, out, outWords, written)
+    val table = new LongSet(batch.length)
+    firsts(batch, keys, row => table.add(keys.values(row)))
 
   private def dedupeDoubles(batch: ColumnBatch): ColumnBatch =
     val keys = ColumnKernel.asFloat64(ColumnKernel.columnAt(batch, 0), 0)
-    val values = keys.values
-    val words = keys.validity.words
-    val rows = batch.length
-    val out = new Array[Double](rows)
-    val outWords = new Array[Long]((rows + 63) >>> 6)
-    val table = new LongSet(math.max(4, rows))
+    val table = new LongSet(batch.length)
+    firsts(
+      batch,
+      keys,
+      row => java.lang.Double.isNaN(keys.values(row)) || table.add(canonicalBits(keys.values(row))),
+    )
+
+  /**
+   * The first row of each value that `fresh` admits, and the first null row, gathered in row
+   * order. A null is a flag, not a key, and its slot stores the zero of the kind.
+   */
+  private inline def firsts(
+      batch: ColumnBatch,
+      keys: Column,
+      inline fresh: Int => Boolean,
+  ): ColumnBatch =
+    val (rows, words) = (batch.length, keys.validity.words)
+    val kept = new Array[Int](rows)
     var hasNull = false
     var written = 0
     var row = 0
     while (row < rows) do
-      if (Validity.isSet(words, row)) then
-        val value = values(row)
-        val keep =
-          if (java.lang.Double.isNaN(value)) then true
-          else table.add(canonicalBits(value))
-        if (keep) then
-          out(written) = value
-          Validity.setBit(outWords, written)
-          written += 1
-      else if (!hasNull) then
-        hasNull = true
-        out(written) = 0.0
+      val present = Validity.isSet(words, row)
+      if (if present then fresh(row) else !hasNull) then
+        hasNull = hasNull || !present
+        kept(written) = row
         written += 1
       row += 1
-    publishDoubles(batch, out, outWords, written)
+    val column = ColumnBatches.gather(keys, kept, written, written)
+    new ColumnBatch(batch.schema, Vector(column), written)
 
   /**
    * `-0.0` bits are `Long.MinValue`. Scala `==` treats that value as `0.0`, whose bits are `0`.
@@ -243,62 +156,23 @@ object DistinctKernel:
     val rows = batch.length
     if (partitions == 1) then Vector(batch)
     else
-      val dest = new Array[Int](rows)
+      val dest = Array.tabulate(rows) { row =>
+        if (Validity.isSet(keys.validity.words, row)) then
+          Math.floorMod(java.lang.Long.hashCode(canonicalBits(keys.values(row))), partitions)
+        else 0
+      }
       val counts = new Array[Int](partitions)
-      val values = keys.values
-      val words = keys.validity.words
-      var row = 0
-      while (row < rows) do
-        val part =
-          if (Validity.isSet(words, row)) then
-            Math.floorMod(java.lang.Long.hashCode(canonicalBits(values(row))), partitions)
-          else 0
-        dest(row) = part
-        counts(part) += 1
-        row += 1
-      val outputs = counts.map(count => new Array[Double](count))
-      val outWords = counts.map(count => Validity.allocate(count))
+      dest.foreach(part => counts(part) += 1)
+      val ids = counts.map(count => new Array[Int](count))
       val cursor = new Array[Int](partitions)
-      row = 0
-      while (row < rows) do
-        val part = dest(row)
-        val at = cursor(part)
-        outputs(part)(at) = values(row)
-        if (Validity.isSet(words, row)) then Validity.setBit(outWords(part), at)
-        cursor(part) = at + 1
-        row += 1
+      dest.indices.foreach { row =>
+        ids(dest(row))(cursor(dest(row))) = row
+        cursor(dest(row)) += 1
+      }
       Vector.tabulate(partitions) { part =>
-        val column = Float64Column.of(
-          outputs(part),
-          Validity.fromWords(outWords(part), counts(part)),
-          counts(part),
-        )
+        val column = ColumnBatches.gather(keys, ids(part), counts(part), counts(part))
         new ColumnBatch(batch.schema, Vector(column), counts(part))
       }
-
-  private def publishLongs(
-      batch: ColumnBatch,
-      out: Array[Long],
-      outWords: Array[Long],
-      written: Int,
-  ): ColumnBatch =
-    val trimmed = out.slice(0, written)
-    val trimmedWords =
-      if (written == 0) then Validity.allocate(0) else outWords.slice(0, (written + 63) >>> 6)
-    val validity = Validity.fromWords(trimmedWords, written)
-    new ColumnBatch(batch.schema, Vector(Int64Column.of(trimmed, validity, written)), written)
-
-  private def publishDoubles(
-      batch: ColumnBatch,
-      out: Array[Double],
-      outWords: Array[Long],
-      written: Int,
-  ): ColumnBatch =
-    val trimmed = out.slice(0, written)
-    val trimmedWords =
-      if (written == 0) then Validity.allocate(0) else outWords.slice(0, (written + 63) >>> 6)
-    val validity = Validity.fromWords(trimmedWords, written)
-    new ColumnBatch(batch.schema, Vector(Float64Column.of(trimmed, validity, written)), written)
 
   /** Open-addressed int set. A parallel `used` word keeps every int value legal, including 0. */
   private final class IntSet(rows: Int):
