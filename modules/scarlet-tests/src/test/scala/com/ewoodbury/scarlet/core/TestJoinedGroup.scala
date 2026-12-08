@@ -20,14 +20,15 @@ class TestJoinedGroup extends AnyFlatSpec with Matchers:
     case _ => false
 
   "a group on the join key" should "group each side, then join, with the same fields" in {
-    val group = Rel.Aggregate(join(false), Vector(0), Vector(Measure.Sum(1), Measure.Min(2)))
+    val group = Rel.Aggregate(join(false), Vector(0), Vector(Measure.Sum(1), Measure.Min(1), Measure.Present(2)))
     split(group) shouldBe true
     WideFields.knownRel(Optimize.simplify(group)) shouldBe WideFields.knownRel(group)
   }
 
-  it should "keep an outer join, a distinct, a float sum, and another key" in {
+  it should "keep an outer join, a distinct, a float sum or min, and another key" in {
     split(Rel.Aggregate(join(true), Vector(0), Vector(Measure.Sum(1)))) shouldBe false
     split(Rel.Aggregate(join(false), Vector(0), Vector(Measure.Distinct(1)))) shouldBe false
     split(Rel.Aggregate(join(false), Vector(0), Vector(Measure.Sum(2)))) shouldBe false
+    split(Rel.Aggregate(join(false), Vector(0), Vector(Measure.Min(2)))) shouldBe false
     split(Rel.Aggregate(join(false), Vector(1), Vector(Measure.Sum(1)))) shouldBe false
   }

@@ -8,8 +8,9 @@ package com.ewoodbury.scarlet.core
  * count of one side is that side's value times the other side's count, and a min or max is the
  * side's own. A null key drops on both paths. The products are long and wrap like the long sum
  * they replace, so the result is exact. No expression runs on a row it did not run on before,
- * because only columns are grouped. A distinct measure, a sum of a non-integer column, or any key
- * other than the join key keeps the plan, as does a result whose fields differ.
+ * because only columns are grouped. A distinct measure, a sum of a non-integer column, a float min
+ * or max (a NaN result depends on the order rows arrive), or any key other than the join key keeps
+ * the plan, as does a result whose fields differ.
  */
 private[core] object JoinedGroup:
 
@@ -60,7 +61,9 @@ private[core] object JoinedGroup:
 
   private def splits(measure: Measure, kind: ColumnKind): Boolean = measure match
     case Measure.Sum(_) => kind == ColumnKind.Int32 || kind == ColumnKind.Int64
-    case Measure.Min(_) | Measure.Max(_) | Measure.Present(_) => true
+    case Measure.Min(_) | Measure.Max(_) =>
+      kind != ColumnKind.Float64 && kind != ColumnKind.Float32
+    case Measure.Present(_) => true
     case Measure.Distinct(_) => false
 
   private def counted(measure: Measure): Boolean = measure match
