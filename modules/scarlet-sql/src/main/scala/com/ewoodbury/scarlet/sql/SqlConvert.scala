@@ -219,6 +219,8 @@ private object SqlConvert:
           case "max" => (placed, ordinal, kindOf)
           case other => throw new IllegalArgumentException(s"$other is not supported")
         val value = name match
+          case "sum" if joinPlan(frame.rows.plan) =>
+            SqlJoinSum(expr, frame).getOrElse(sumValue(built, column, resultKind))
           case "sum" => sumValue(built, column, resultKind)
           case "min" => extremum(built, column, resultKind, least = true)
           case "max" => extremum(built, column, resultKind, least = false)
