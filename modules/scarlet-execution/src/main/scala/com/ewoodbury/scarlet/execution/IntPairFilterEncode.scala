@@ -49,7 +49,7 @@ private[execution] object IntPairFilterEncode:
       ordinals: Set[Int],
   ): Option[Long] =
     tryTables(leftPlan, leftOp, rightPlan, rightOp, ordinals).map { (built, probed) =>
-      JoinCountTrace.time("product")(JoinKeyCount.multiply(built, probed))
+      JoinKeyCount.multiply(built, probed)
     }
 
   /**
@@ -63,8 +63,8 @@ private[execution] object IntPairFilterEncode:
       rightOp: PhysicalOp,
       ordinals: Set[Int],
   ): Option[(JoinKeyCount.Table, JoinKeyCount.Table)] =
-    val build = JoinCountTrace.labeled("build")(countSide(leftPlan, leftOp, ordinals))
-    val probe = JoinCountTrace.labeled("probe")(countSide(rightPlan, rightOp, ordinals))
+    val build = countSide(leftPlan, leftOp, ordinals)
+    val probe = countSide(rightPlan, rightOp, ordinals)
     (build, probe) match
       case (Some(built), Some(probed)) => Some((built, probed))
       case _ => None
@@ -78,11 +78,7 @@ private[execution] object IntPairFilterEncode:
     else
       op.kind match
         case PhysicalOp.Kind.Pairs =>
-          JoinCountTrace.time("open")(owned(plan, op)).flatMap { parts =>
-            JoinCountTrace.time("classify")(classify(plan, op, ordinals)).map { mode =>
-              accumulate(parts, mode)
-            }
-          }
+          owned(plan, op).flatMap(parts => classify(plan, op, ordinals).map(accumulate(parts, _)))
         case _ => None
 
   private def classify(plan: Plan[_], op: PhysicalOp, ordinals: Set[Int]): Option[Mode] =
@@ -98,19 +94,17 @@ private[execution] object IntPairFilterEncode:
           case _ => None
 
   private def accumulate(parts: Vector[IntPairArrays], mode: Mode): JoinKeyCount.Table =
-    val work = JoinCountTrace.time("setup")(jobs(parts, ColumnarPlanner.batchSize))
+    val work = jobs(parts, ColumnarPlanner.batchSize)
     if (work.isEmpty) then JoinKeyCount.fresh()
     else
       val workers = ColumnarPlanner.parallelism
       val slots = math.min(math.max(workers, 1), work.length)
       val tables = Array.tabulate(slots)(_ => JoinKeyCount.fresh())
-      val _ = JoinCountTrace.time("scan") {
-        MorselScheduler.mapByThread(work, workers) { (id, job) =>
-          fill(job, mode, tables(id))
-          0
-        }
+      val _ = MorselScheduler.mapByThread(work, workers) { (id, job) =>
+        fill(job, mode, tables(id))
+        0
       }
-      JoinCountTrace.time("merge")(JoinKeyCount.merge(tables.toVector))
+      JoinKeyCount.merge(tables.toVector)
 
   private def fill(job: Job, mode: Mode, table: JoinKeyCount.Table): Unit =
     mode match
