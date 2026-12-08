@@ -667,14 +667,14 @@ private[execution] object ColumnStage:
               ) =>
             foldGroup(scan, steps, k, m, query)
           case _ => None
-        val fusedTop = (input, topped(pieces).take(2)) match
-          case (Tree.Scan(scan), Vector(Piece.Narrow(steps), Piece.Top(keys, count)))
+        val fusedTop = (input, topped(pieces)) match
+          case (Tree.Scan(scan), Piece.Narrow(steps) +: (top @ Piece.Top(keys, count)) +: after)
               if count <= FusedTopRows =>
-            topSlices(scan.partitions, steps, keys, count, query)
+            Some((top +: after, topNarrowed(scan.partitions, steps, keys, count, query)))
           case _ => None
         val (rest, started) = (input, pieces.headOption) match
           case _ if folded.isDefined => (pieces.drop(2), folded.getOrElse(Seq.empty))
-          case _ if fusedTop.isDefined => (pieces.drop(2), fusedTop.getOrElse(Seq.empty))
+          case _ if fusedTop.isDefined => fusedTop.getOrElse((Vector.empty, Seq.empty))
           case (Tree.Scan(scan), Some(Piece.Narrow(steps))) =>
             (pieces.drop(1), narrowSlices(scan.partitions, steps, query))
           case (Tree.Scan(scan), _) =>
@@ -764,33 +764,38 @@ private[execution] object ColumnStage:
    * as that partition's slices, in row order, so the partition count does not change.
    */
   /**
-   * A filter and project on a scan under a top: each piece offers its survivors' row ids to a
-   * bounded heap and copies out only its winners, which are then cut once. `None` when a piece's
-   * steps do not run as one pass over batch columns, and the slices run as usual.
-   */
-  /**
-   * Largest top kept per piece by [[topSlices]]; a larger one sorts through [[ColumnSort.top]].
+   * Largest top kept per piece by [[topNarrowed]]; a larger one runs the narrow steps as usual.
    */
   private val FusedTopRows = 1 << 16
 
-  private def topSlices(
+  /**
+   * The narrow run on a scan under a top. A piece whose steps run as one pass over batch columns
+   * with int or long sort keys offers its survivors' row ids to a bounded heap and copies out only
+   * its winners. Any other piece runs its steps as usual. The top above still cuts every piece, so
+   * the winners are the same either way.
+   */
+  private def topNarrowed(
       inputs: Seq[Partition[_]],
       steps: Vector[Step],
       keys: Vector[SortKey],
       count: Int,
       query: QueryContext,
-  ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
-    val pieces = inPieces(inputs, query) { (slice, from, until) =>
-      NarrowPipeline.select(slice.fields, slice.batch, steps, from, until).map {
-        (fields, batch, rows, n) => (fields, WideOrder.topRows(batch, rows, n, keys, count))
-      }
-    }.flatten
-    Option.when(pieces.nonEmpty && pieces.forall(_.isDefined)) {
-      val kept = pieces.flatten
-      val fields = kept.headOption.map(_._1).getOrElse(Vector.empty)
-      val workers = math.max(query.conf.threadPoolSize, 1)
-      ColumnSlices.one(fields, WideOrder.top(kept.map(_._2), keys, count, workers))
-    }
+  ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
+    inPieces(inputs, query) { (slice, from, until) =>
+      NarrowPipeline.select(
+        slice.fields,
+        slice.batch,
+        steps,
+        from,
+        until,
+        WideOrder.direct(_, keys),
+      ) match
+        case Some((fields, batch, rows, n)) =>
+          WideColumnExchange.ColumnSlice(fields, WideOrder.topRows(batch, rows, n, keys, count))
+        case None =>
+          val (fields, batch) = NarrowPipeline.run(slice.fields, slice.batch, steps, from, until)
+          WideColumnExchange.ColumnSlice(fields, batch)
+    }.map(Partition(_))
 
   private def narrowSlices(
       inputs: Seq[Partition[_]],

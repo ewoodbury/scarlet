@@ -93,8 +93,8 @@ object NarrowPipeline:
   /**
    * Survivors of `steps` on rows `[from, until)`, as ascending row ids into `batch`, with the
    * output fields and columns, when one chunked pass runs every step and every output is a batch
-   * column with no outer-join marks. Nothing is copied out. Every step is still evaluated, so
-   * errors match [[run]]. `None` otherwise.
+   * column with no outer-join marks, and `accepts` takes those columns. Nothing is copied out.
+   * Every step is still evaluated, so errors match [[run]]. `None` otherwise.
    */
   def select(
       fields: Vector[ColumnField],
@@ -102,9 +102,13 @@ object NarrowPipeline:
       steps: Vector[Step],
       from: Int,
       until: Int,
+      accepts: ColumnBatch => Boolean,
   ): Option[(Vector[ColumnField], ColumnBatch, Array[Int], Int)] =
-    val plan = Plan(fields, batch, from, until)
-    if steps.nonEmpty && plan.take(steps, 0) == steps.length then plan.selected() else None
+    // A first step that cannot open a pass builds no plan, as in [[run]].
+    if steps.isEmpty || !opens(fields, steps(0)) then None
+    else
+      val plan = Plan(fields, batch, from, until)
+      if plan.take(steps, 0) == steps.length then plan.selected(accepts) else None
 
   /** True when one chunked pass runs every one of `steps`, so [[count]] and [[sum]] apply. */
   def fusesAll(fields: Vector[ColumnField], batch: ColumnBatch, steps: Vector[Step]): Boolean =
@@ -481,7 +485,9 @@ object NarrowPipeline:
           true
         case _ => false
 
-    def selected(): Option[(Vector[ColumnField], ColumnBatch, Array[Int], Int)] =
+    def selected(
+        accepts: ColumnBatch => Boolean,
+    ): Option[(Vector[ColumnField], ColumnBatch, Array[Int], Int)] =
       val columns = slots.map(regs(_)).collect {
         case Reg.Src(column: Int32Column, _, _) if column.absence.isEmpty => column
         case Reg.Src(column: Int64Column, _, _) if column.absence.isEmpty => column
@@ -490,7 +496,8 @@ object NarrowPipeline:
               !column.isInstanceOf[Int64Column] =>
           column
       }
-      Option.when(columns.length == slots.length) {
+      val out = new ColumnBatch(columns.map(_.logicalType), columns, batch.length)
+      Option.when(columns.length == slots.length && accepts(out)) {
         val rows = new Array[Int](until - from)
         val s = state()
         val total = sweep(s) { (base, total) =>
@@ -499,7 +506,7 @@ object NarrowPipeline:
             rows(total + i) = base + (if s.dense then i else s.sel(i))
             i += 1
         }
-        (fields, new ColumnBatch(columns.map(_.logicalType), columns, batch.length), rows, total)
+        (fields, out, rows, total)
       }
 
     private def state(): State =

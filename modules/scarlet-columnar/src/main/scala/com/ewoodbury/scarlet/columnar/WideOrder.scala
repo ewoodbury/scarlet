@@ -67,6 +67,12 @@ object WideOrder:
         .toArray
       limit(Seq(sort(Seq(picked(indexed, kept.sorted)), keys)), count)
 
+  /** True when every key is an int or long column of `batch`, so a top reads it in place. */
+  def direct(batch: ColumnBatch, keys: Vector[OrderBy]): Boolean =
+    keys.forall(key =>
+      batch.columns.lift(key.ordinal).exists(column => onColumn(column, false).isDefined),
+    )
+
   /**
    * The best `count` of rows `rows(0 until n)` of one batch, in input order. `rows` must ascend;
    * `null` is every row. The batch is not sorted and only the winners are copied.
@@ -92,19 +98,18 @@ object WideOrder:
   ): Array[Int] =
     val local = IndexedSeq(batch)
     def keyOf(key: OrderBy) = sortKey(local, key.ordinal, key.descending, batch.length)
-    // Int and long keys compare off the columns. Other keys are copied out on first use.
-    lazy val extracted = keys.map(keyOf).toArray
-    val direct = keys.zipWithIndex.map { (key, at) =>
-      onColumn(columnAt(batch, key.ordinal), key.descending).getOrElse { (left: Int, right: Int) =>
-        keyCompare(extracted(at), left, right)
-      }
-    }.toArray
+    // Int and long keys compare off the columns. Any other key copies every key out once.
+    val direct =
+      keys.flatMap(key => onColumn(columnAt(batch, key.ordinal), key.descending)).toArray
+    val extracted = if direct.length == keys.length then null else keys.map(keyOf).toArray
     def tied(left: Int, right: Int): Boolean =
-      var i = 0
       var cmp = 0
-      while i < direct.length && cmp == 0 do
-        cmp = direct(i)(left, right)
-        i += 1
+      if extracted != null then cmp = compareKeys(extracted, left, right)
+      else
+        var i = 0
+        while i < direct.length && cmp == 0 do
+          cmp = direct(i)(left, right)
+          i += 1
       if cmp != 0 then cmp < 0 else left < right
     val first = lead(columnAt(batch, keys(0).ordinal), keys(0).descending, tied)
     if rows == null then heapTop(n, count, first)
@@ -481,7 +486,7 @@ object WideOrder:
     (keys, scale, present)
 
   /** A missing key sorts after a present key. Descending flips only the present values. */
-  private def placed(
+  private inline def placed(
       leftPresent: Boolean,
       rightPresent: Boolean,
       compare: Int,
