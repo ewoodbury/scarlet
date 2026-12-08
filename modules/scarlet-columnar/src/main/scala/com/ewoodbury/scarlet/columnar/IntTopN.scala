@@ -48,9 +48,9 @@ private[scarlet] object IntTopN:
    * `steps` empty keeps every row. Otherwise every step is an int key or value slot, applied in
    * order, and a failure stops the row. There is no validity bitmap: a null is not representable
    * on these arrays. Each stripe is one contiguous slice and holds those arrays by reference.
-   * `parallelism` stripes run at once. Each keeps its own heap of `limit` and the heaps merge on
-   * the caller. The sequence number is the row's place in the concatenated source, so a tie still
-   * prefers the earlier row.
+   * `parallelism` stripes run at once. Each keeps its own [[WideOrder.RowHeap]] of `limit`. The
+   * winners line up in source order and one sort cuts them, so a tie still prefers the earlier
+   * row.
    */
   def takeOwned(
       parts: Vector[(Array[Int], Array[Int])],
@@ -65,11 +65,113 @@ private[scarlet] object IntTopN:
       val total = ownedRows(parts)
       if (total == 0) then ColumnBatches.emptyIntPairs
       else
-        val cap = math.min(limit, total)
-        val stripes = cut(parts, parallelism)
-        val heaps = Array.tabulate(stripes.length)(_ => new Bound(cap))
-        walkStripes(stripes, steps, heaps, parallelism)
-        merge(heaps, cap)
+        val prepared = prepare(steps)
+        val won = MorselScheduler.map(cut(parts, parallelism), parallelism) { (_, stripe) =>
+          ColumnMetrics.fused()
+          best(stripe, prepared, math.min(limit, stripe.length))
+        }
+        // Equal pairs are the same output row, so the packed sort needs no tie on the index.
+        val packed = new Array[Long](won.foldLeft(0)(_ + _.length))
+        var at = 0
+        won.foreach { part =>
+          System.arraycopy(part, 0, packed, at, part.length)
+          at += part.length
+        }
+        java.util.Arrays.sort(packed)
+        val kept = math.min(limit, packed.length)
+        val (keys, values) = (new Array[Int](kept), new Array[Int](kept))
+        var slot = 0
+        while slot < kept do
+          values(slot) = ~(packed(slot) >> 32).toInt
+          keys(slot) = packed(slot).toInt ^ Int.MinValue
+          slot += 1
+        val all = Validity.allValid(kept)
+        new ColumnBatch(
+          ColumnBatches.emptyIntPairs.schema,
+          Vector(Int32Column.of(keys, all, kept), Int32Column.of(values, all, kept)),
+          kept,
+        )
+
+  /** The stripe's `limit` best survivors, each packed as in the final sort. */
+  private def best(
+      stripe: Stripe,
+      steps: List[(Int, Int => Boolean)],
+      limit: Int,
+  ): Array[Long] =
+    val keys = stripe.keys
+    val values = stripe.values
+    val heap = new WideOrder.RowHeap(limit, Earlier)
+    val (from, end) = (stripe.start, stripe.start + stripe.length)
+    def slot(ordinal: Int) = if ordinal == 0 then keys else values
+    // One small loop per step shape, so each compiles early and each call site sees one function.
+    steps match
+      case Nil => walkAll(heap, keys, values, from, end)
+      case (ordinal, keep) :: Nil => walkOne(heap, keys, values, from, end, slot(ordinal), keep)
+      case (left, keepLeft) :: (right, keepRight) :: Nil =>
+        walkTwo(heap, keys, values, from, end, slot(left), keepLeft, slot(right), keepRight)
+      case _ =>
+        var row = from
+        while row < end do
+          if keeps(steps, keys, values, row) then consider(heap, keys, values, row)
+          row += 1
+    heap.ranked
+
+  private def walkAll(
+      heap: WideOrder.RowHeap,
+      keys: Array[Int],
+      values: Array[Int],
+      from: Int,
+      end: Int,
+  ): Unit =
+    var row = from
+    while row < end do
+      consider(heap, keys, values, row)
+      row += 1
+
+  private def walkOne(
+      heap: WideOrder.RowHeap,
+      keys: Array[Int],
+      values: Array[Int],
+      from: Int,
+      end: Int,
+      column: Array[Int],
+      keep: Int => Boolean,
+  ): Unit =
+    var row = from
+    while row < end do
+      if keep(column(row)) then consider(heap, keys, values, row)
+      row += 1
+
+  private def walkTwo(
+      heap: WideOrder.RowHeap,
+      keys: Array[Int],
+      values: Array[Int],
+      from: Int,
+      end: Int,
+      one: Array[Int],
+      keepOne: Int => Boolean,
+      two: Array[Int],
+      keepTwo: Int => Boolean,
+  ): Unit =
+    var row = from
+    while row < end do
+      if keepOne(one(row)) && keepTwo(two(row)) then consider(heap, keys, values, row)
+      row += 1
+
+  /**
+   * Offers `row` ranked by its pair: value descending, then key ascending, as one signed long, so
+   * an equal rank is an equal pair and only the row order breaks it.
+   */
+  private inline def consider(
+      heap: WideOrder.RowHeap,
+      keys: Array[Int],
+      values: Array[Int],
+      row: Int,
+  ): Unit =
+    heap.offer(row, (~values(row).toLong << 32) | ((keys(row) ^ Int.MinValue) & 0xffffffffL))
+
+  /** Rows arrive in order, so an equal pair keeps the earlier row. */
+  private val Earlier: (Int, Int) => Boolean = (left, right) => left < right
 
   def sortSelected(selected: Vector[Selected]): Vector[ColumnBatch] =
     Vector(ordered(selected.map(pairsOf), None))
@@ -92,7 +194,10 @@ private[scarlet] object IntTopN:
    * zero: when any pair holds one, the sort reads zero-filled copies appended as columns 2 and 3,
    * and the output keeps the original columns, nulls and all. `limit` [[None]] is the full sort.
    */
-  private def ordered(batches: Vector[ColumnBatch], limit: Option[Int]): ColumnBatch =
+  private def ordered(
+      batches: Vector[ColumnBatch],
+      limit: Option[Int],
+  ): ColumnBatch =
     val _ = batchCalls.incrementAndGet()
     val parts = batches.filter(_.length > 0)
     val total = parts.foldLeft(0L)(_ + _.length)
@@ -138,15 +243,14 @@ private[scarlet] object IntTopN:
     total.toInt
 
   /**
-   * Contiguous slices, at most `parallelism` per partition. Earlier slices take the extra row. A
-   * stripe's sequence base is the concatenated index of its first row.
+   * Contiguous slices, at most `parallelism` per partition, in source order. Earlier slices take
+   * the extra row.
    */
   private def cut(
       parts: Vector[(Array[Int], Array[Int])],
       parallelism: Int,
   ): Vector[Stripe] =
     val workers = math.max(parallelism, 1)
-    var partBase = 0
     var acc = Vector.empty[Stripe]
     val rows = parts.iterator
     while (rows.hasNext) {
@@ -160,117 +264,12 @@ private[scarlet] object IntTopN:
         var start = 0
         while (piece < pieces) {
           val width = base + (if (piece < extra) then 1 else 0)
-          acc = acc :+ new Stripe(keys, values, start, width, partBase + start)
+          acc = acc :+ new Stripe(keys, values, start, width)
           start += width
           piece += 1
         }
-      partBase += length
     }
     acc
-
-  /** One fused note per stripe, then that stripe's survivors enter its heap. */
-  private def walkStripes(
-      stripes: Vector[Stripe],
-      steps: List[Selection.Step],
-      heaps: Array[Bound],
-      parallelism: Int,
-  ): Unit =
-    steps match
-      case Nil =>
-        val _ = MorselScheduler.map(stripes, parallelism) { (index, stripe) =>
-          ColumnMetrics.fused()
-          walkAll(stripe, heaps(index))
-        }
-      case Selection.Step.Int32(ordinal, keep) :: Nil =>
-        require(ordinal == 0 || ordinal == 1, s"top-N ordinal $ordinal is not a pair column")
-        val pred = captured(keep)
-        val _ = MorselScheduler.map(stripes, parallelism) { (index, stripe) =>
-          ColumnMetrics.fused()
-          walkOne(stripe, heaps(index), ordinal, pred)
-        }
-      case Selection.Step.Int32(left, leftKeep) :: Selection.Step.Int32(right, rightKeep) :: Nil =>
-        require(left == 0 || left == 1, s"top-N ordinal $left is not a pair column")
-        require(right == 0 || right == 1, s"top-N ordinal $right is not a pair column")
-        val keepLeft = captured(leftKeep)
-        val keepRight = captured(rightKeep)
-        val _ = MorselScheduler.map(stripes, parallelism) { (index, stripe) =>
-          ColumnMetrics.fused()
-          walkTwo(stripe, heaps(index), left, keepLeft, right, keepRight)
-        }
-      case other =>
-        val prepared = prepare(other)
-        val _ = MorselScheduler.map(stripes, parallelism) { (index, stripe) =>
-          ColumnMetrics.fused()
-          walkEach(stripe, heaps(index), prepared)
-        }
-
-  private def walkAll(stripe: Stripe, heap: Bound): Unit =
-    val keys = stripe.keys
-    val values = stripe.values
-    val end = stripe.start + stripe.length
-    var row = stripe.start
-    var seq = stripe.seqBase
-    while (row < end) {
-      heap.offer(keys(row), values(row), seq, true, true)
-      row += 1
-      seq += 1
-    }
-
-  private def walkOne(
-      stripe: Stripe,
-      heap: Bound,
-      ordinal: Int,
-      keep: Int => Boolean,
-  ): Unit =
-    val keys = stripe.keys
-    val values = stripe.values
-    val column = if (ordinal == 0) keys else values
-    val end = stripe.start + stripe.length
-    var row = stripe.start
-    var seq = stripe.seqBase
-    while (row < end) {
-      if (keep(column(row))) then heap.offer(keys(row), values(row), seq, true, true)
-      row += 1
-      seq += 1
-    }
-
-  private def walkTwo(
-      stripe: Stripe,
-      heap: Bound,
-      leftOrdinal: Int,
-      keepLeft: Int => Boolean,
-      rightOrdinal: Int,
-      keepRight: Int => Boolean,
-  ): Unit =
-    val keys = stripe.keys
-    val values = stripe.values
-    val left = if (leftOrdinal == 0) keys else values
-    val right = if (rightOrdinal == 0) keys else values
-    val end = stripe.start + stripe.length
-    var row = stripe.start
-    var seq = stripe.seqBase
-    while (row < end) {
-      if (keepLeft(left(row)) && keepRight(right(row))) then
-        heap.offer(keys(row), values(row), seq, true, true)
-      row += 1
-      seq += 1
-    }
-
-  private def walkEach(
-      stripe: Stripe,
-      heap: Bound,
-      steps: List[(Int, Int => Boolean)],
-  ): Unit =
-    val keys = stripe.keys
-    val values = stripe.values
-    val end = stripe.start + stripe.length
-    var row = stripe.start
-    var seq = stripe.seqBase
-    while (row < end) {
-      if (keeps(steps, keys, values, row)) then heap.offer(keys(row), values(row), seq, true, true)
-      row += 1
-      seq += 1
-    }
 
   @tailrec
   private def keeps(
@@ -303,27 +302,12 @@ private[scarlet] object IntTopN:
         (0, (_: Int) => false)
     }
 
-  private def merge(heaps: Array[Bound], cap: Int): ColumnBatch =
-    if (heaps.length == 1) then finish(heaps(0))
-    else
-      val combined = new Bound(cap)
-      var index = 0
-      while (index < heaps.length) {
-        heaps(index).drainInto(combined)
-        index += 1
-      }
-      finish(combined)
-
-  private def finish(heap: Bound): ColumnBatch =
-    if (heap.isEmpty) then ColumnBatches.emptyIntPairs else heap.toBatch
-
   /** One slice of one partition. `keys` and `values` are the partition arrays, not copies. */
   private final class Stripe(
       val keys: Array[Int],
       val values: Array[Int],
       val start: Int,
       val length: Int,
-      val seqBase: Int,
   )
 
   private def checkedPair(batch: ColumnBatch): (Int32Column, Int32Column) =
@@ -338,180 +322,3 @@ private[scarlet] object IntTopN:
       s"key length ${keys.length}, value length ${values.length}, and batch length ${batch.length} disagree",
     )
     (keys, values)
-
-  /**
-   * Binary heap of the current top-N. Root is the worst winner (smallest value, then largest key,
-   * then largest seq) so a worse candidate is rejected in one compare.
-   */
-  private final class Bound(limit: Int):
-    private val keys = new Array[Int](limit)
-    private val values = new Array[Int](limit)
-    private val seqs = new Array[Int](limit)
-    private val keyPresent = new Array[Boolean](limit)
-    private val valuePresent = new Array[Boolean](limit)
-    private var size = 0
-
-    def offer(
-        key: Int,
-        value: Int,
-        seq: Int,
-        keyOk: Boolean,
-        valueOk: Boolean,
-    ): Unit =
-      if (size < limit) then
-        keys(size) = key
-        values(size) = value
-        seqs(size) = seq
-        keyPresent(size) = keyOk
-        valuePresent(size) = valueOk
-        siftUp(size)
-        size += 1
-      else if (better(value, key, seq, values(0), keys(0), seqs(0))) then
-        keys(0) = key
-        values(0) = value
-        seqs(0) = seq
-        keyPresent(0) = keyOk
-        valuePresent(0) = valueOk
-        siftDown(0)
-
-    def isEmpty: Boolean = size == 0
-
-    /** Offers every occupied slot into `target`. This heap stays as it is. */
-    def drainInto(target: Bound): Unit =
-      var index = 0
-      val rows = size
-      while (index < rows) {
-        target.offer(
-          keys(index),
-          values(index),
-          seqs(index),
-          keyPresent(index),
-          valuePresent(index),
-        )
-        index += 1
-      }
-
-    def toBatch: ColumnBatch =
-      val count = size
-      val outKeys = new Array[Int](count)
-      val outValues = new Array[Int](count)
-      val outKeyWords = Validity.allocate(count)
-      val outValueWords = Validity.allocate(count)
-      var slot = count
-      while (slot > 0) {
-        slot -= 1
-        outKeys(slot) = keys(0)
-        outValues(slot) = values(0)
-        if (keyPresent(0)) then Validity.setBit(outKeyWords, slot)
-        if (valuePresent(0)) then Validity.setBit(outValueWords, slot)
-        popRoot()
-      }
-      RankScatter.pairs(outKeys, outKeyWords, outValues, outValueWords, count)
-
-    private def popRoot(): Unit =
-      size -= 1
-      if (size > 0) then
-        keys(0) = keys(size)
-        values(0) = values(size)
-        seqs(0) = seqs(size)
-        keyPresent(0) = keyPresent(size)
-        valuePresent(0) = valuePresent(size)
-        siftDown(0)
-
-    private def siftUp(start: Int): Unit =
-      var child = start
-      while (child > 0) {
-        val parent = (child - 1) >>> 1
-        if (
-            worse(
-              values(child),
-              keys(child),
-              seqs(child),
-              values(parent),
-              keys(parent),
-              seqs(parent),
-            )
-          )
-        then
-          swap(child, parent)
-          child = parent
-        else child = 0
-      }
-
-    private def siftDown(start: Int): Unit =
-      var parent = start
-      var walking = true
-      while (walking) {
-        val left = (parent << 1) + 1
-        if (left >= size) then walking = false
-        else
-          val right = left + 1
-          val pick =
-            if (
-                right < size && worse(
-                  values(right),
-                  keys(right),
-                  seqs(right),
-                  values(left),
-                  keys(left),
-                  seqs(left),
-                )
-              )
-            then right
-            else left
-          if (
-              worse(
-                values(pick),
-                keys(pick),
-                seqs(pick),
-                values(parent),
-                keys(parent),
-                seqs(parent),
-              )
-            )
-          then
-            swap(pick, parent)
-            parent = pick
-          else walking = false
-      }
-
-    private def swap(left: Int, right: Int): Unit =
-      val key = keys(left)
-      keys(left) = keys(right)
-      keys(right) = key
-      val value = values(left)
-      values(left) = values(right)
-      values(right) = value
-      val seq = seqs(left)
-      seqs(left) = seqs(right)
-      seqs(right) = seq
-      val keyOk = keyPresent(left)
-      keyPresent(left) = keyPresent(right)
-      keyPresent(right) = keyOk
-      val valueOk = valuePresent(left)
-      valuePresent(left) = valuePresent(right)
-      valuePresent(right) = valueOk
-
-    /** True when `a` should appear after `b` in (value DESC, key ASC, seq ASC). */
-    private def worse(
-        aValue: Int,
-        aKey: Int,
-        aSeq: Int,
-        bValue: Int,
-        bKey: Int,
-        bSeq: Int,
-    ): Boolean =
-      if (aValue != bValue) then aValue < bValue
-      else if (aKey != bKey) then aKey > bKey
-      else aSeq > bSeq
-
-    /** True when `a` should appear before `b`. */
-    private def better(
-        aValue: Int,
-        aKey: Int,
-        aSeq: Int,
-        bValue: Int,
-        bKey: Int,
-        bSeq: Int,
-    ): Boolean =
-      worse(bValue, bKey, bSeq, aValue, aKey, aSeq)

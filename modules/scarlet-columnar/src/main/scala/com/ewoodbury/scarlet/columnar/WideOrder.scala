@@ -67,15 +67,13 @@ object WideOrder:
           val lead = keyOf(keys(0))
           // Later keys only break a tie on the lead, so they are read on the first tie.
           lazy val extracted = (lead +: keys.drop(1).map(keyOf)).toArray
-          val rows = heapTop(
-            batch.length,
-            count,
-            lead,
-            (left, right) => {
-              val cmp = compareKeys(extracted, left, right)
-              if cmp != 0 then cmp < 0 else left < right
-            },
-          )
+          def before(left: Int, right: Int): Boolean =
+            val cmp = compareKeys(extracted, left, right)
+            if cmp != 0 then cmp < 0 else left < right
+          // An int or long lead ranks rows in the shared heap; text and others keep main's heap.
+          val rows = lead match
+            case number: SortKey.Number => rankedTop(batch.length, count, number, before)
+            case _ => heapTop(batch.length, count, lead, before)
           rows.map(_ + starts(at))
         }
         .flatten
@@ -136,6 +134,92 @@ object WideOrder:
         down(0)
       row += 1
     java.util.Arrays.copyOf(heap, size)
+
+  /**
+   * [[heapTop]] for an int or long lead: each row's rank is its lead value in the key's direction,
+   * nulls last, so most rows lose to the root on that alone and sift compares read no column.
+   */
+  private def rankedTop(
+      until: Int,
+      count: Int,
+      lead: SortKey.Number,
+      before: (Int, Int) => Boolean,
+  ): Array[Int] =
+    val heap = new RowHeap(count, before)
+    var bar = Long.MaxValue
+    var row = 0
+    while row < until do
+      val rank =
+        if !lead.present(row) then Long.MaxValue
+        else if lead.descending then ~lead.values(row)
+        else lead.values(row)
+      if rank <= bar then
+        heap.offer(row, rank)
+        if heap.full then bar = heap.worst
+      row += 1
+    heap.kept
+
+  /**
+   * The `count` best rows offered, in no order. Each row comes with a rank, smaller first, that
+   * agrees with `before` wherever two ranks differ; equal ranks fall to `before`. The ranks sit
+   * next to the kept rows, so most compares read no source column. A max-heap: the root is the
+   * worst row kept. The one bounded heap behind [[top]] and the typed int-pair take.
+   */
+  private[scarlet] final class RowHeap(count: Int, before: (Int, Int) => Boolean):
+    private val rows = new Array[Int](count)
+    private val ranks = new Array[Long](count)
+    private var size = 0
+
+    def full: Boolean = size == count && count > 0
+
+    /** The root's rank. Read it only when [[full]]. */
+    def worst: Long = ranks(0)
+
+    /** Small, so even the first compiled tier inlines the common reject into the caller's loop. */
+    def offer(row: Int, rank: Long): Unit =
+      if size < count || count > 0 && rank <= ranks(0) then place(row, rank)
+
+    private def place(row: Int, rank: Long): Unit =
+      if size < count then
+        rows(size) = row
+        ranks(size) = rank
+        size += 1
+        var at = size - 1
+        while at > 0 && worse(at, (at - 1) / 2) do
+          swap(at, (at - 1) / 2)
+          at = (at - 1) / 2
+      else if rank < ranks(0) || before(row, rows(0)) then
+        rows(0) = row
+        ranks(0) = rank
+        var at = 0
+        var done = false
+        while !done do
+          val left = at * 2 + 1
+          val right = left + 1
+          var worst = at
+          if left < size && worse(left, worst) then worst = left
+          if right < size && worse(right, worst) then worst = right
+          if worst == at then done = true
+          else
+            swap(at, worst)
+            at = worst
+
+    def kept: Array[Int] = java.util.Arrays.copyOf(rows, size)
+
+    /** The ranks of [[kept]], in the same order. */
+    def ranked: Array[Long] = java.util.Arrays.copyOf(ranks, size)
+
+    /** Slot `a` holds a worse row than slot `b`. */
+    private def worse(a: Int, b: Int): Boolean =
+      ranks(a) > ranks(b) || ranks(a) == ranks(b) && before(rows(b), rows(a))
+
+    private def swap(a: Int, b: Int): Unit =
+      val row = rows(a)
+      rows(a) = rows(b)
+      rows(b) = row
+      val rank = ranks(a)
+      ranks(a) = ranks(b)
+      ranks(b) = rank
 
   /** Rows `ascending` of the batches read as one, in that order. Only those rows are copied. */
   private def picked(batches: IndexedSeq[ColumnBatch], ascending: Array[Int]): ColumnBatch =
