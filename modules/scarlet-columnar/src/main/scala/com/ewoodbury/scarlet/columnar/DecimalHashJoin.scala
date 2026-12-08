@@ -25,27 +25,6 @@ object DecimalHashJoin:
     if (buildKeys.length == 0 || probeKeys.length == 0) then ColumnBatches.emptyLongJoin
     else indexed(buildKeys, buildValues).write(probeKeys, probeValues)
 
-  def prepare(build: HashJoin.JoinSide): PreparedInner =
-    val buildKeys = ColumnHash.decimalAt(build.batch, build.key)
-    val buildValues = ColumnHash.int64At(build.batch, build.value)
-    require(buildKeys.length == buildValues.length, "build key and value columns differ in length")
-    if (buildKeys.length == 0) then new PreparedInner(None)
-    else new PreparedInner(Some(indexed(buildKeys, buildValues)))
-
-  final class PreparedInner private[DecimalHashJoin] (table: Option[BuildTable]):
-    def probe(side: HashJoin.JoinSide): ColumnBatch =
-      val probeKeys = ColumnHash.decimalAt(side.batch, side.key)
-      val probeValues = ColumnHash.int64At(side.batch, side.value)
-      require(
-        probeKeys.length == probeValues.length,
-        "probe key and value columns differ in length",
-      )
-      if (probeKeys.length == 0) then ColumnBatches.emptyLongJoin
-      else
-        table match
-          case Some(built) => built.write(probeKeys, probeValues)
-          case None => ColumnBatches.emptyLongJoin
-
   private def indexed(buildKeys: DecimalColumn, buildValues: Int64Column): BuildTable =
     val table = new BuildTable(buildKeys, buildValues)
     table.insert()

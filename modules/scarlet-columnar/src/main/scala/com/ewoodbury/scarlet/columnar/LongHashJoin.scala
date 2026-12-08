@@ -30,29 +30,6 @@ object LongHashJoin:
     if (buildKeys.length == 0 || probeKeys.length == 0) then ColumnBatches.emptyLongJoin
     else indexed(buildKeys, buildValues).write(probeKeys, probeValues)
 
-  /** Build table shared across later [[PreparedInner.probe]] calls. */
-  def prepare(build: HashJoin.JoinSide): PreparedInner =
-    val buildKeys = ColumnHash.int64At(build.batch, build.key)
-    val buildValues = ColumnHash.int64At(build.batch, build.value)
-    require(buildKeys.length == buildValues.length, "build key and value columns differ in length")
-    if (buildKeys.length == 0) then new PreparedInner(None)
-    else new PreparedInner(Some(indexed(buildKeys, buildValues)))
-
-  /** Read-only inner table. Probe does not rebuild or mutate the table. */
-  final class PreparedInner private[LongHashJoin] (table: Option[BuildTable]):
-    def probe(side: HashJoin.JoinSide): ColumnBatch =
-      val probeKeys = ColumnHash.int64At(side.batch, side.key)
-      val probeValues = ColumnHash.int64At(side.batch, side.value)
-      require(
-        probeKeys.length == probeValues.length,
-        "probe key and value columns differ in length",
-      )
-      if (probeKeys.length == 0) then ColumnBatches.emptyLongJoin
-      else
-        table match
-          case Some(built) => built.write(probeKeys, probeValues)
-          case None => ColumnBatches.emptyLongJoin
-
   /**
    * Retained bytes of the open build table for `rows` live build rows. Each row keeps an 8-byte
    * key, an 8-byte value, and one byte for the validity bitmaps. Each slot keeps an 8-byte key and
