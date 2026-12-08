@@ -37,7 +37,9 @@ private[execution] object ColumnGroup:
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
     run(parts, keys, query) { (batches, fields) =>
       ColumnSpill.group(batches, fields, keys, measures, query) {
-        WideGroupList.aggregate(batches, fields, keys, measures)
+        WideGroup
+          .listed(batches, fields, keys, measures)
+          .getOrElse(WideGroupList.aggregate(batches, fields, keys, measures))
       }
     }
 

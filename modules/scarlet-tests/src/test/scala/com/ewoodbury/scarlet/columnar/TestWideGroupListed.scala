@@ -1,0 +1,79 @@
+package com.ewoodbury.scarlet.columnar
+
+import org.scalatest.flatspec.AnyFlatSpec
+import org.scalatest.matchers.should.Matchers
+
+import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, Measure}
+
+/**
+ * A listed group of int and long sums, mins, maxes, and present counts on one int or long key runs
+ * on the [[WideGroup]] key table and gives the same groups and fields as [[WideGroupList]]: a null
+ * key is dropped, a null measure counts but leaves sum, min, and max alone, and a present count is
+ * zero for a key whose values are all null. Other lists stay on [[WideGroupList]].
+ */
+final class TestWideGroupListed extends AnyFlatSpec with Matchers:
+
+  private def cell(column: Column, row: Int): Option[Long] =
+    if (!column.isValid(row)) then None
+    else
+      column match
+        case c: Int32Column => Some(c.values(row).toLong)
+        case c: Int64Column => Some(c.values(row))
+        case other => fail(s"unexpected $other")
+
+  private def rows(batch: ColumnBatch): Set[Vector[Option[Long]]] =
+    (0 until batch.length).map(row => batch.columns.toVector.map(cell(_, row))).toSet
+
+  private val n = 5000
+  private def ints(f: Int => Int, nulls: Int): Int32Column =
+    Int32Column.fromNullable((0 until n).map(i => if i % nulls == 0 then None else Some(f(i))))
+  private def longs(f: Int => Long, nulls: Int): Int64Column =
+    Int64Column.fromNullable((0 until n).map(i => if i % nulls == 0 then None else Some(f(i))))
+
+  private def batches(longKey: Boolean): Seq[ColumnBatch] =
+    val key: Column = if longKey then longs(i => (i % 97).toLong << 40, 31) else ints(_ % 97, 31)
+    val columns = Vector[Column](
+      key,
+      ints(i => (i * 7919) % 2001 - 1000, 7),
+      longs(i => Long.MaxValue - i, 5),
+      ints(_ => 0, 1),
+    )
+    val all = new ColumnBatch(columns.map(_.logicalType), columns, n)
+    ColumnBatches.slice(all, 2000)
+
+  private def fields(longKey: Boolean) = Vector(
+    ColumnField("k", if longKey then ColumnKind.Int64 else ColumnKind.Int32),
+    ColumnField("v", ColumnKind.Int32),
+    ColumnField("big", ColumnKind.Int64),
+    ColumnField("none", ColumnKind.Int32),
+  )
+
+  "a listed int and long group" should "match the list fold for int and long keys" in {
+    val measures = Vector(
+      Measure.Sum(1),
+      Measure.Present(1),
+      Measure.Min(2),
+      Measure.Max(1),
+      Measure.Sum(2),
+      Measure.Present(2),
+      Measure.Present(3),
+      Measure.Max(3),
+    )
+    Seq(false, true).foreach { longKey =>
+      val input = batches(longKey)
+      val (out, batch) = WideGroup.listed(input, fields(longKey), Vector(0), measures).get
+      val (expectedFields, expected) =
+        WideGroupList.aggregate(input, fields(longKey), Vector(0), measures)
+      out shouldBe expectedFields
+      batch.schema shouldBe expected.schema
+      rows(batch) shouldBe rows(expected)
+    }
+  }
+
+  it should "leave a distinct, a float, two keys, and no measure to the list fold" in {
+    val f = fields(false) :+ ColumnField("d", ColumnKind.Float64)
+    WideGroup.listed(Seq.empty, f, Vector(0), Vector(Measure.Distinct(1))).isEmpty shouldBe true
+    WideGroup.listed(Seq.empty, f, Vector(0), Vector(Measure.Sum(4))).isEmpty shouldBe true
+    WideGroup.listed(Seq.empty, f, Vector(0, 1), Vector(Measure.Sum(2))).isEmpty shouldBe true
+    WideGroup.listed(Seq.empty, f, Vector(0), Vector.empty[Measure]).isEmpty shouldBe true
+  }
