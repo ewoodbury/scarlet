@@ -26,17 +26,18 @@ object WideGroup:
       distinct: Option[Int] = None,
       textMin: Option[Int] = None,
   ): (Vector[ColumnField], ColumnBatch) =
-    val text = textKey(fields, key) || key2.exists(second => textKey(fields, second))
     val stringMeasure = textKey(fields, measure)
     refuseSecond(fields, measure, stringMeasure, textMin)
     val built =
       if stringMeasure then
         WideGroupStrings.aggregate(batches, fields, key, measure, key2, textMin)
-      else if text then WideGroupText.aggregate(batches, fields, key, measure, key2)
       else
-        key2 match
-          case Some(second) => WideGroupPair.aggregate(batches, fields, key, second, measure)
-          case None => aggregateOne(batches, fields, key, measure)
+        val out = WideAggregate.output(fields, key, measure, key2).getOrElse {
+          throw new IllegalArgumentException(
+            s"columns $key, $key2, and $measure of ${fields.map(_.kind)} do not group",
+          )
+        }
+        (out, table(batches, fields, key, key2, Vector(measure), false, Vector.empty))
     distinct.fold(built) { ordinal =>
       val full =
         WideAggregate.output(fields, key, measure, key2, Some(ordinal), textMin).getOrElse {
@@ -65,25 +66,28 @@ object WideGroup:
         throw new IllegalArgumentException("a second string min needs a string column")
     }
 
-  private def aggregateOne(
+  /** One or two keys on their table: the columns [[laid]] writes for `columns`, after the keys. */
+  private def table(
       batches: Seq[ColumnBatch],
       fields: Vector[ColumnField],
-      key: Int,
-      measure: Int,
-  ): (Vector[ColumnField], ColumnBatch) =
-    val out = WideAggregate.output(fields, key, measure).getOrElse {
-      throw new IllegalArgumentException(
-        s"columns $key and $measure of ${fields.map(_.kind)} do not group",
-      )
-    }
-    val intKey = fields(key).kind match
-      case ColumnKind.Int32 => true
-      case ColumnKind.Int64 => false
-      case other => throw new IllegalArgumentException(s"group key $other is not int or long")
-    val table = new Keys(intKey, fields(measure).kind)
-    table.absorb(batches, key, Vector(measure))
-    val batch = table.emit()
-    (out, batch)
+      at: Int,
+      second: Option[Int],
+      columns: Vector[Int],
+      present: Boolean,
+      picks: Vector[(Int, Int)],
+  ): ColumnBatch =
+    val kinds = columns.map(fields(_).kind)
+    val sides = kinds.map(new Measures(_, present))
+    (second, textKey(fields, at) || second.exists(textKey(fields, _))) match
+      case (None, true) => WideGroupText.listed(batches, at, columns, sides, picks)
+      case (None, false) =>
+        val keys = new Keys(fields(at).kind == ColumnKind.Int32, kinds, present)
+        keys.absorb(batches, at, columns)
+        keys.emit(picks)
+      case (Some(other), true) =>
+        WideGroupText.listedPair(batches, fields, at, other, columns, sides, picks)
+      case (Some(other), false) =>
+        WideGroupPair.listed(batches, fields, at, other, columns, sides, picks)
 
   /**
    * A list of sums, mins, maxes, and present counts of int or long columns on one int or long key,
@@ -112,9 +116,12 @@ object WideGroup:
       case Measure.Present(at) => Some((columns.indexOf(at), 4))
       case Measure.Distinct(_) => None
     }
+    def groups(ordinal: Int) = textKey(fields, ordinal) || integral(ordinal).isDefined
     val keyed = keys match
-      case Vector(only) if textKey(fields, only) || integral(only).isDefined => Some(Some(only))
-      case Vector() if distinct.isEmpty => Some(None)
+      case Vector(only) if groups(only) => Some(keys)
+      case Vector(first, second) if first != second && groups(first) && groups(second) =>
+        Some(keys)
+      case Vector() if distinct.isEmpty => Some(keys)
       case _ => None
     for
       key <- keyed
@@ -123,20 +130,19 @@ object WideGroup:
     yield
       val (kinds, present) =
         (columns.map(fields(_).kind), body.exists(_.isInstanceOf[Measure.Present]))
+      val chosen = picks.flatten
       key match
-        case None =>
+        case Vector() =>
           val sides = kinds.map(new Measures(_, present))
           batches.foreach(b => sides.indices.foreach(i => sides(i).rows(b, columns(i))(_ => 0)))
-          (out, laid(Vector.empty, sides, Array(0), picks.flatten))
-        case Some(at) =>
-          val grouped =
-            if textKey(fields, at) then
-              WideGroupText.listed(batches, at, columns, kinds, present, picks.flatten)
-            else
-              val table = new Keys(integral(at).contains(true), kinds, present)
-              table.absorb(batches, at, columns)
-              table.emit(picks.flatten)
-          (out, distinct.fold(grouped)(WideDistinct.attach(grouped, batches, fields, at, None, _)))
+          (out, laid(Vector.empty, sides, Array(0), chosen))
+        case _ =>
+          val (at, second) = (key(0), key.lift(1))
+          val grouped = table(batches, fields, at, second, columns, present, chosen)
+          (
+            out,
+            distinct.fold(grouped)(WideDistinct.attach(grouped, batches, fields, at, second, _)),
+          )
 
   /**
    * Key columns, count, then every measure column, or with `picks` the column each pick names: an

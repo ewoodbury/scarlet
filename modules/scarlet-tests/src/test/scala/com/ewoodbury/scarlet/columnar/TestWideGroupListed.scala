@@ -10,8 +10,8 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, Measure}
  * on the [[WideGroup]] key table and gives the same groups and fields as [[WideGroupList]]: a null
  * key is dropped, a null measure counts but leaves sum, min, and max alone, and a present count is
  * zero for a key whose values are all null. A list with no key is one group on the same
- * accumulators, and a list on one string key uses the string key table. Other lists stay on
- * [[WideGroupList]].
+ * accumulators. A list on one string key, or on two keys, uses the string, pair, or mixed key
+ * table. Other lists stay on [[WideGroupList]].
  */
 final class TestWideGroupListed extends AnyFlatSpec with Matchers:
 
@@ -73,11 +73,11 @@ final class TestWideGroupListed extends AnyFlatSpec with Matchers:
     }
   }
 
-  it should "leave a distinct, a float, two keys, and no measure to the list fold" in {
+  it should "leave a distinct, a float, three keys, and no measure to the list fold" in {
     val f = fields(false) :+ ColumnField("d", ColumnKind.Float64)
     WideGroup.listed(Seq.empty, f, Vector(0), Vector(Measure.Distinct(1))).isEmpty shouldBe true
     WideGroup.listed(Seq.empty, f, Vector(0), Vector(Measure.Sum(4))).isEmpty shouldBe true
-    WideGroup.listed(Seq.empty, f, Vector(0, 1), Vector(Measure.Sum(2))).isEmpty shouldBe true
+    WideGroup.listed(Seq.empty, f, Vector(0, 1, 3), Vector(Measure.Sum(2))).isEmpty shouldBe true
     WideGroup.listed(Seq.empty, f, Vector(0), Vector.empty[Measure]).isEmpty shouldBe true
   }
 
@@ -119,4 +119,25 @@ final class TestWideGroupListed extends AnyFlatSpec with Matchers:
     out shouldBe expectedFields
     batch.schema shouldBe expected.schema
     rows(batch) shouldBe rows(expected)
+  }
+
+  it should "group a list on two keys, int and long or with a string, like the list fold" in {
+    val measures = Vector(Measure.Sum(2), Measure.Present(1), Measure.Max(1))
+    val text = DictUtf8Column.fromNullable(
+      (0 until n).map(i => if i % 23 == 0 then None else Some(s"t${i % 7}")),
+    )
+    val withText = batches(true).zip(
+      ColumnBatches.slice(new ColumnBatch(Vector(text.logicalType), Vector(text), n), 2000),
+    ).map { (batch, extra) =>
+      val columns = batch.columns.toVector ++ extra.columns.toVector
+      new ColumnBatch(columns.map(_.logicalType), columns, batch.length)
+    }
+    val f = fields(true) :+ ColumnField("t", ColumnKind.Utf8)
+    Seq(Vector(0, 3), Vector(4, 0), Vector(4, 3)).foreach { keys =>
+      val (out, batch) = WideGroup.listed(withText, f, keys, measures).get
+      val (expectedFields, expected) = WideGroupList.aggregate(withText, f, keys, measures)
+      out shouldBe expectedFields
+      batch.schema shouldBe expected.schema
+      rows(batch) shouldBe rows(expected)
+    }
   }

@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.columnar
 import java.util.Arrays
 
 import com.ewoodbury.scarlet.columnar.WideGroup.{intColumn, longColumn}
-import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, WideAggregate}
+import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 /**
  * Groups two int or long columns and aggregates one numeric column.
@@ -14,47 +14,46 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, WideAggregate}
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 object WideGroupPair:
 
-  def aggregate(
+  /** Two int or long keys: the columns [[WideGroup.laid]] writes, after both keys. */
+  private[columnar] def listed(
       batches: Seq[ColumnBatch],
       fields: Vector[ColumnField],
       key: Int,
       key2: Int,
-      measure: Int,
-  ): (Vector[ColumnField], ColumnBatch) =
-    val out = WideAggregate.output(fields, key, measure, Some(key2)).getOrElse {
-      throw new IllegalArgumentException(
-        s"columns $key, $key2, and $measure of ${fields.map(_.kind)} do not group",
-      )
-    }
-    val table = new PairKeys(fields(measure).kind, fields(key).kind, fields(key2).kind)
-    table.absorb(batches, key, key2, measure)
-    (out, table.emit())
+      ordinals: Vector[Int],
+      sides: Vector[WideGroup.Measures],
+      picks: Vector[(Int, Int)],
+  ): ColumnBatch =
+    val table = new PairKeys(sides, fields(key).kind, fields(key2).kind)
+    table.absorb(batches, key, key2, ordinals)
+    table.emit(picks)
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private final class PairKeys(
-      measureKind: ColumnKind,
+      sides: Vector[WideGroup.Measures],
       leftKind: ColumnKind,
       rightKind: ColumnKind,
   ):
-    private val measures = new WideGroup.Measures(measureKind)
     private var cap = 16
     private var keys0 = new Array[Long](cap)
     private var keys1 = new Array[Long](cap)
     private var used = new Array[Boolean](cap)
     private var size = 0
 
-    def absorb(batches: Seq[ColumnBatch], key: Int, key2: Int, measure: Int): Unit =
+    def absorb(batches: Seq[ColumnBatch], key: Int, key2: Int, ordinals: Vector[Int]): Unit =
       batches.foreach { batch =>
         val left = readKeys(batch, key, leftKind)
         val right = readKeys(batch, key2, rightKind)
-        measures.rows(batch, measure) { row =>
-          if (left.present(row) && right.present(row)) then
-            slotOf(left.values(row), right.values(row))
-          else -1
+        sides.indices.foreach { index =>
+          sides(index).rows(batch, ordinals(index)) { row =>
+            if (left.present(row) && right.present(row)) then
+              slotOf(left.values(row), right.values(row))
+            else -1
+          }
         }
       }
 
-    def emit(): ColumnBatch =
+    def emit(picks: Vector[(Int, Int)]): ColumnBatch =
       val rows = size
       val out0 = new Array[Long](rows)
       val out1 = new Array[Long](rows)
@@ -69,9 +68,10 @@ object WideGroupPair:
           cursor += 1
         index += 1
       }
-      val columns = Vector(keyColumn(leftKind, out0, rows), keyColumn(rightKind, out1, rows)) ++
-        measures.columns(slots)
-      new ColumnBatch(columns.map(_.logicalType), columns, rows)
+      val none = Array.empty[String]
+      val keys =
+        Vector(keyColumn(leftKind, out0, none, rows), keyColumn(rightKind, out1, none, rows))
+      WideGroup.laid(keys, sides, slots, picks)
 
     private def slotOf(left: Long, right: Long): Int =
       if ((size + 1) * 10 > cap * 7) then grow()
@@ -106,19 +106,35 @@ object WideGroupPair:
         if (oldUsed(row)) then mapping(row) = place(old0(row), old1(row))
         row += 1
       }
-      measures.reindex(mapping, oldCap, cap)
+      sides.foreach(_.reindex(mapping, oldCap, cap))
 
     private def mix(left: Long, right: Long): Int =
       val mixed = (left * 0x9e3779b97f4a7c15L) ^ (right * 0xbf58476d1ce4e5b9L)
       val folded = mixed ^ (mixed >>> 32)
       folded.toInt
 
-  private final class KeyLongs(val values: Array[Long], val present: Array[Boolean])
+  /** One key column of a batch: longs, or strings for a string key, and which rows are set. */
+  private[columnar] final class KeyLongs(
+      val values: Array[Long],
+      val texts: Array[String],
+      val present: Array[Boolean],
+  )
 
-  private def readKeys(batch: ColumnBatch, ordinal: Int, kind: ColumnKind): KeyLongs =
+  private[columnar] def readKeys(batch: ColumnBatch, ordinal: Int, kind: ColumnKind): KeyLongs =
     val values = new Array[Long](batch.length)
+    val texts =
+      if (kind == ColumnKind.Utf8) then new Array[String](batch.length) else Array.empty[String]
     val present = new Array[Boolean](batch.length)
     kind match
+      case ColumnKind.Utf8 =>
+        val column = WideGroupText.textColumn(batch, ordinal)
+        var row = 0
+        while (row < batch.length) {
+          val valid = column.isValid(row)
+          present(row) = valid
+          if (valid) then texts(row) = column.dictionary(column.codes(row))
+          row += 1
+        }
       case ColumnKind.Int32 =>
         val column = intColumn(batch, ordinal)
         var row = 0
@@ -138,10 +154,17 @@ object WideGroupPair:
           row += 1
         }
       case other =>
-        throw new IllegalArgumentException(s"group key $other is not int or long")
-    new KeyLongs(values, present)
+        throw new IllegalArgumentException(s"group key $other is not int, long, or string")
+    new KeyLongs(values, texts, present)
 
-  private def keyColumn(kind: ColumnKind, values: Array[Long], rows: Int): Column = kind match
+  /** All-valid key column of `kind` from the first `rows` longs, or the strings. */
+  private[columnar] def keyColumn(
+      kind: ColumnKind,
+      values: Array[Long],
+      texts: Array[String],
+      rows: Int,
+  ): Column = kind match
+    case ColumnKind.Utf8 => DictUtf8Column.allValid(texts)
     case ColumnKind.Int32 =>
       val ints = new Array[Int](rows)
       var row = 0
@@ -153,4 +176,4 @@ object WideGroupPair:
     case ColumnKind.Int64 =>
       Int64Column.of(values, Validity.allValid(rows), rows)
     case other =>
-      throw new IllegalArgumentException(s"group key $other is not int or long")
+      throw new IllegalArgumentException(s"group key $other is not int, long, or string")
