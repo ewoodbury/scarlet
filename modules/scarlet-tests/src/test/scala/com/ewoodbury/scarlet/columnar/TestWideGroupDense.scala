@@ -125,3 +125,11 @@ final class TestWideGroupDense extends AnyFlatSpec with Matchers:
     val low = Seq.tabulate(300)(row => Some(if (row == 3) then -1000000L else (row % 5).toLong))
     check(low, values, longKey = true)
   }
+
+  it should "keep direct slots correct for narrow long keys at either end of the long range" in {
+    val values = Seq.tabulate(300)(row => if (row % 4 == 0) then None else Some(row.toLong))
+    val atMin = Seq.tabulate(300)(row => Some(Long.MinValue + (row % 6).toLong))
+    check(atMin, values, longKey = true)
+    val atMax = Seq.tabulate(300)(row => Some(Long.MaxValue - (row % 6).toLong))
+    check(atMax, values, longKey = true)
+  }
