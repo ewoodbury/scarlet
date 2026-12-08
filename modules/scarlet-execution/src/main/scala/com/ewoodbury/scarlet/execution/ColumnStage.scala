@@ -72,21 +72,64 @@ private[execution] object ColumnStage:
           leftFields <- ColumnSlices.fieldsOption(leftParts)
           rightFields <- ColumnSlices.fieldsOption(rightParts)
           if intKey(leftFields, leftKey) && intKey(rightFields, rightKey)
-          (a, b) <- JoinSum.columns(steps, ordinal, leftFields.size, rightFields.size)
-          rightAt = if b >= rightKey then b + 1 else b
-          kinds = (leftFields.lift(a).map(_.kind), rightFields.lift(rightAt).map(_.kind))
-          if kinds == (Some(ColumnKind.Int32), Some(ColumnKind.Int32)) ||
-            kinds == (Some(ColumnKind.Int64), Some(ColumnKind.Int64))
-          leftSide = JoinSum.side(ColumnSlices.batches(leftParts), leftKey, a, onTasks(query))
-          rightSide = JoinSum.side(
-            ColumnSlices.batches(rightParts),
+          shape <- JoinSum.shape(steps, ordinal, leftFields.size, rightFields.size, rightKey)
+          total <- sideTotals(
+            leftParts,
+            leftFields,
+            rightParts,
+            rightFields,
+            leftKey,
             rightKey,
-            rightAt,
-            onTasks(query),
+            shape,
+            query,
           )
-          total <- JoinSum.total(leftSide, rightSide, kinds._1.contains(ColumnKind.Int32))
         yield total
       case _ => None
+
+  private def sideTotals(
+      leftParts: Seq[Partition[WideColumnExchange.ColumnSlice]],
+      leftFields: Vector[ColumnField],
+      rightParts: Seq[Partition[WideColumnExchange.ColumnSlice]],
+      rightFields: Vector[ColumnField],
+      leftKey: Int,
+      rightKey: Int,
+      shape: JoinSum.Shape,
+      query: QueryContext,
+  ): Option[Long] =
+    val kinds = (
+      NarrowPipeline.run(leftFields, emptyOf(leftFields), shape.leftSteps)._1.lift(shape.leftAt),
+      NarrowPipeline
+        .run(rightFields, emptyOf(rightFields), shape.rightSteps)
+        ._1
+        .lift(shape.rightAt),
+    ) match
+      case (Some(l), Some(r)) => Some((l.kind, r.kind))
+      case _ => None
+    val int = kinds.contains((ColumnKind.Int32, ColumnKind.Int32)) && shape.wide
+    val long = kinds.contains((ColumnKind.Int64, ColumnKind.Int64))
+    // A side expression runs on every row here, and only on matches in the staged join. Divide
+    // by zero and divide overflow throw. Those sums use the staged batches.
+    try
+      Option.when(int || long)(()).flatMap { _ =>
+        val left = JoinSum.side(
+          ColumnSlices.batches(leftParts),
+          leftFields,
+          shape.leftSteps,
+          leftKey,
+          shape.leftAt,
+          onTasks(query),
+        )
+        val right = JoinSum.side(
+          ColumnSlices.batches(rightParts),
+          rightFields,
+          shape.rightSteps,
+          rightKey,
+          shape.rightAt,
+          onTasks(query),
+        )
+        JoinSum.total(left, right, int)
+      }
+    catch case _: IllegalArgumentException | _: ArithmeticException => None
 
   private def onTasks(query: QueryContext)(batches: Seq[ColumnBatch])(
       f: ColumnBatch => JoinSum.Side,

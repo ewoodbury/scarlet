@@ -94,3 +94,22 @@ class TestSqlJoinSum extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     value("select sum(t.v + s.w) from t join s on t.k = s.k", wide) shouldBe
       pairs((a, b) => a * 4000000000000L + b).toString
   }
+
+  it should "not divide on a left row the join drops" in {
+    val source = Map(
+      "t" -> DistCollection.ofColumns(
+        Vector(
+          WideInput.ints("k", Array(1, 2, 99)),
+          WideInput.ints("v", Array(10, 20, 30)),
+          WideInput.ints("d", Array(2, 5, 0)),
+        ),
+        2,
+      ),
+      "s" -> DistCollection.ofColumns(
+        Vector(WideInput.ints("k", Array(1, 2, 2)), WideInput.ints("w", Array(1, 2, 3))),
+        1,
+      ),
+    )
+    value("select sum(t.v / t.d + s.w) from t join s on t.k = s.k", source) shouldBe
+      (5 + 1 + 4 + 2 + 4 + 3).toString
+  }
