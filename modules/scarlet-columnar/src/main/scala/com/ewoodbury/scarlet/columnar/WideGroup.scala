@@ -113,7 +113,11 @@ object WideGroup:
       case Measure.Distinct(_) => None
     }
     val keyed = keys match
+<<<<<<< HEAD
       case Vector(only) if textKey(fields, only) || integral(only).isDefined => Some(Some(only))
+=======
+      case Vector(only) => integral(only).map(int => Some((only, int)))
+>>>>>>> origin/main
       case Vector() if distinct.isEmpty => Some(None)
       case _ => None
     for
@@ -121,6 +125,7 @@ object WideGroup:
       if columns.nonEmpty && columns.forall(integral(_).isDefined) && picks.forall(_.isDefined)
       out <- GroupShape.output(fields, keys, measures)
     yield
+<<<<<<< HEAD
       val (kinds, present) =
         (columns.map(fields(_).kind), body.exists(_.isInstanceOf[Measure.Present]))
       key match
@@ -152,6 +157,30 @@ object WideGroup:
     val out = keys ++ (if picks.isEmpty then built(0)
                        else built(0)(0) +: picks.map((side, at) => built(side)(at)))
     new ColumnBatch(out.map(_.logicalType), out, slots.length)
+=======
+      val present = body.exists(_.isInstanceOf[Measure.Present])
+      key match
+        case None => (out, global(batches, fields, columns, picks.flatten, present))
+        case Some((at, intKey)) =>
+          val table = new Keys(intKey, columns.map(fields(_).kind), present)
+          table.absorb(batches, at, columns)
+          val grouped = table.emit(picks.flatten)
+          (out, distinct.fold(grouped)(WideDistinct.attach(grouped, batches, fields, at, None, _)))
+
+  /** One group over every row, written as [[Keys.emit]] writes a group past its key. */
+  private def global(
+      batches: Seq[ColumnBatch],
+      fields: Vector[ColumnField],
+      columns: Vector[Int],
+      picks: Vector[(Int, Int)],
+      present: Boolean,
+  ): ColumnBatch =
+    val sides = columns.map(at => new Measures(fields(at).kind, present))
+    batches.foreach(batch => sides.indices.foreach(i => sides(i).rows(batch, columns(i))(_ => 0)))
+    val built = sides.map(_.columns(Array(0)))
+    val out = built(0)(0) +: picks.map((side, at) => built(side)(at))
+    new ColumnBatch(out.map(_.logicalType), out, 1)
+>>>>>>> origin/main
 
   private enum Family:
     case Ints, Longs, Doubles, Floats

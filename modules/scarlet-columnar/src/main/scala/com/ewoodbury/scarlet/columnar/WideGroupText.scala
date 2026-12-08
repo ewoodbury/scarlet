@@ -148,9 +148,8 @@ object WideGroupText:
           slots(cursor) = index
           cursor += 1
         index += 1
-      val columns = Vector(emitKey(leftKind, leftOut), emitKey(rightKind, rightOut)) ++
-        measures.columns(slots)
-      new ColumnBatch(columns.map(_.logicalType), columns, rows)
+      val keys = Vector(emitKey(leftKind, leftOut), emitKey(rightKind, rightOut))
+      WideGroup.laid(keys, Vector(measures), slots, Vector.empty)
 
     private def slotOf(left: Held, right: Held): Int =
       if (size + 1) * 10 > cap * 7 then grow()
