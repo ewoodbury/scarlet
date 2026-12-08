@@ -588,3 +588,45 @@ object ColumnBatches:
     val wordIndex = Validity.wordIndex(bit)
     val shift = Validity.bitOffset(bit)
     words(wordIndex) = words(wordIndex) | (chunk << shift)
+
+  /**
+   * The rows of `column` at `rows`. A null slot stays zero. An all-present source skips the
+   * per-row validity checks and gets an all-valid bitmap.
+   */
+  private[columnar] def gather(column: Column, rows: Array[Int], length: Int): Column =
+    val whole = Validity.livePresent(column.validity, column.length)
+    def live(row: Int): Boolean = whole || column.isValid(rows(row))
+    val validity = if (whole) then Validity.allValid(length) else Validity.pack(length, live)
+    inline def fill(inline put: (Int, Int) => Unit): Unit =
+      var row = 0
+      while (row < length) {
+        if (live(row)) then put(row, rows(row))
+        row += 1
+      }
+    column match
+      case source: Int32Column =>
+        val values = new Array[Int](length)
+        fill((row, at) => values(row) = source.values(at))
+        Int32Column.of(values, validity, length)
+      case source: Int64Column =>
+        val values = new Array[Long](length)
+        fill((row, at) => values(row) = source.values(at))
+        Int64Column.of(values, validity, length)
+      case source: Float64Column =>
+        val values = new Array[Double](length)
+        fill((row, at) => values(row) = source.values(at))
+        Float64Column.of(values, validity, length)
+      case source: Float32Column =>
+        val values = new Array[Float](length)
+        fill((row, at) => values(row) = source.values(at))
+        Float32Column.of(values, validity, length)
+      case source: BoolColumn =>
+        val values = new Array[Byte](length)
+        fill((row, at) => values(row) = source.values(at))
+        BoolColumn.of(values, validity, length)
+      case source: DictUtf8Column =>
+        val codes = new Array[Int](length)
+        fill((row, at) => codes(row) = source.codes(at))
+        DictUtf8Column.of(source.dictionary, codes, validity, length)
+      case source: DecimalColumn =>
+        DecimalColumn.gather(source, rows, length, length)
