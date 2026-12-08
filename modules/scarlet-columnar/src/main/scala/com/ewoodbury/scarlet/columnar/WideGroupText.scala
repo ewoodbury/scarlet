@@ -97,29 +97,37 @@ object WideGroupText:
     private val rowSlots = new WideGroup.RowSlots(sides)
     private val width = kinds.size
     private val text = kinds.map(_ == ColumnKind.Utf8).toArray
-    private val rowNums = new Array[Long](width)
-    private val rowTexts = new Array[String](width)
     private var cap = 16
     private var nums = Array.fill(width)(new Array[Long](cap))
     private var texts = Array.fill(width)(new Array[String](cap))
+    private var hashes = new Array[Int](cap)
     private var used = new Array[Boolean](cap)
     private var size = 0
 
+    /** Hashes a batch one key column at a time (a string hashes once per dictionary entry). */
     def absorb(batches: Seq[ColumnBatch], keys: Vector[Int], ordinals: Vector[Int]): Unit =
       batches.foreach { batch =>
+        val rows = batch.length
         val read = kinds.indices.map(k => WideGroupPair.readKeys(batch, keys(k), kinds(k))).toArray
-        rowSlots.feed(batch, ordinals) { row =>
-          var present = true
-          var k = 0
-          while present && k < width do
-            val side = read(k)
-            present = side.present(row)
-            if present then
-              rowNums(k) = side.values(row)
-              rowTexts(k) = if text(k) then side.texts(row) else ""
-            k += 1
-          if present then slotOf() else -1
-        }
+        val (rowHash, present) = (new Array[Int](rows), Array.fill(rows)(true))
+        var k = 0
+        while k < width do
+          val side = read(k)
+          val dict = if text(k) then Some(textColumn(batch, keys(k))) else None
+          val dictHash = dict.filter(_.dictionary.length <= rows).map(_.dictionary.map(mix))
+          var row = 0
+          while row < rows do
+            if !side.present(row) then present(row) = false
+            else
+              val one = dictHash match
+                case Some(cached) => cached(dict.get.codes(row))
+                case None => if text(k) then mix(side.texts(row)) else mixLong(side.values(row))
+              rowHash(row) = Integer.rotateLeft(rowHash(row), 13) ^ one
+            row += 1
+          k += 1
+        rowSlots.feed(batch, ordinals)(row =>
+          if present(row) then slotOf(read, row, rowHash(row)) else -1,
+        )
       }
 
     def emit(picks: Vector[(Int, Int)]): ColumnBatch =
@@ -131,57 +139,55 @@ object WideGroupText:
       }
       WideGroup.laid(keys, sides, slots, picks)
 
-    private def slotOf(): Int =
+    private def slotOf(read: Array[WideGroupPair.KeyLongs], row: Int, hash: Int): Int =
       if (size + 1) * 10 > cap * 7 then grow()
-      place(rowNums, rowTexts)
-
-    private def place(keyNums: Array[Long], keyTexts: Array[String]): Int =
-      var hash = 0
-      var k = 0
-      while k < width do
-        hash = Integer.rotateLeft(hash, 13) ^ (if text(k) then mix(keyTexts(k))
-                                               else mixLong(keyNums(k)))
-        k += 1
       var index = hash & (cap - 1)
-      while used(index) && !same(index, keyNums, keyTexts) do index = (index + 1) & (cap - 1)
+      while used(index) && !(hashes(index) == hash && same(index, read, row)) do
+        index = (index + 1) & (cap - 1)
       if !used(index) then
         used(index) = true
-        k = 0
+        hashes(index) = hash
+        var k = 0
         while k < width do
-          nums(k)(index) = keyNums(k)
-          texts(k)(index) = keyTexts(k)
+          if text(k) then texts(k)(index) = read(k).texts(row)
+          else nums(k)(index) = read(k).values(row)
           k += 1
         size += 1
       index
 
-    private def same(index: Int, keyNums: Array[Long], keyTexts: Array[String]): Boolean =
+    private def same(index: Int, read: Array[WideGroupPair.KeyLongs], row: Int): Boolean =
       var equal = true
       var k = 0
       while equal && k < width do
         equal =
-          if text(k) then texts(k)(index).equals(keyTexts(k)) else nums(k)(index) == keyNums(k)
+          if text(k) then texts(k)(index).equals(read(k).texts(row))
+          else nums(k)(index) == read(k).values(row)
         k += 1
       equal
 
+    /** Stored keys are distinct, so a grow only moves each one to a free slot of its hash. */
     private def grow(): Unit =
-      val (oldCap, oldUsed, oldNums, oldTexts) = (cap, used, nums, texts)
+      val (oldCap, oldUsed, oldNums, oldTexts, oldHashes) = (cap, used, nums, texts, hashes)
       val mapping = new Array[Int](oldCap)
       Arrays.fill(mapping, -1)
       cap *= 2
       nums = Array.fill(width)(new Array[Long](cap))
       texts = Array.fill(width)(new Array[String](cap))
+      hashes = new Array[Int](cap)
       used = new Array[Boolean](cap)
-      size = 0
-      val (keyNums, keyTexts) = (new Array[Long](width), new Array[String](width))
       var row = 0
       while row < oldCap do
         if oldUsed(row) then
+          var index = oldHashes(row) & (cap - 1)
+          while used(index) do index = (index + 1) & (cap - 1)
+          used(index) = true
+          hashes(index) = oldHashes(row)
           var k = 0
           while k < width do
-            keyNums(k) = oldNums(k)(row)
-            keyTexts(k) = oldTexts(k)(row)
+            nums(k)(index) = oldNums(k)(row)
+            texts(k)(index) = oldTexts(k)(row)
             k += 1
-          mapping(row) = place(keyNums, keyTexts)
+          mapping(row) = index
         row += 1
       rowSlots.reindex(mapping, oldCap, cap)
 
