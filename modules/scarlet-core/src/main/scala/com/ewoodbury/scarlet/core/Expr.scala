@@ -50,6 +50,26 @@ object Expr:
         ColumnExpr.resultKind(op, kinds.flatten.map(ColumnField("a", _)))
       else None
 
+  /** Output fields of `spec` over `input`; a kept column under its own name is the same field. */
+  @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.While"))
+  def fields(
+      input: Vector[ColumnField],
+      spec: Vector[(Expr, String)],
+  ): Option[Vector[ColumnField]] =
+    val out = Vector.newBuilder[ColumnField]
+    val each = spec.iterator
+    var ok = true
+    while ok && each.hasNext do
+      each.next() match
+        case (Col(at), name) if input.isDefinedAt(at) =>
+          val field = input(at)
+          out += (if field.name.equals(name) then field else field.copy(name = name))
+        case (expr, name) =>
+          kind(expr, input) match
+            case Some(found) => out += ColumnField(name, found)
+            case None => ok = false
+    Option.when(ok)(out.result())
+
   /** A call whose arguments are all columns, as one compute over input ordinals. */
   def leaf(expr: Expr): Option[ColumnExpr] = expr match
     case Call(op, args) if args.forall(_.isInstanceOf[Col]) =>
