@@ -800,16 +800,10 @@ enum PhysicalOp:
   case WideFilter(child: PhysicalOp, columnOrdinal: Int, compare: ColumnCompare)
 
   /**
-   * Drop, reorder, or rename columns of a wide row. This does not compute. Output kind is the
-   * child's kind. There is no spill.
+   * Each output column is a child column or an expression tree over child columns. A null input
+   * yields null. Output kind is the child's kind. There is no spill.
    */
-  case WideProject(child: PhysicalOp, spec: Vector[(Int, String)])
-
-  /**
-   * Appends one computed column. The child is a wide scan, filter, project, or compute. A null
-   * input yields null. Output kind is the child's kind. There is no spill.
-   */
-  case WideCompute(child: PhysicalOp, expr: ColumnExpr, name: String)
+  case WideProject(child: PhysicalOp, spec: Vector[(Expr, String)])
 
   /**
    * Inner hash join of two wide rows on one int or long key. The right side is the build. A null

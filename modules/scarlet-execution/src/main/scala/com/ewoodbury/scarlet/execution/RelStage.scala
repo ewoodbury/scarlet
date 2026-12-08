@@ -242,47 +242,15 @@ private[execution] object RelStage:
         Some(PhysicalOp.WideFilter(child, column, compare))
       case _ => None
 
-  private def select(child: PhysicalOp, spec: Vector[(Int, String)]): Option[PhysicalOp] =
-    WideLowering.fieldsOf(child) match
-      case Some(fields) if legal(spec, fields) =>
-        Some(PhysicalOp.WideProject(child, spec))
-      case _ => None
-
-  /**
-   * The computes of `spec`'s trees, each once, then a select of its columns. A compute that is one
-   * output column takes that name when it is free; another is a `$t` temporary. A spec that is
-   * every child column then those computes in order needs no select.
-   */
+  /** A project whose trees apply to the child's columns and whose select is legal. */
   private def project(child: PhysicalOp, spec: Vector[(Expr, String)]): Option[PhysicalOp] =
-    WideLowering.fieldsOf(child).flatMap { fields =>
-      val width = fields.size
-      val (computes, ats) = Expr.flatten(spec.map(_._1), width)
-      val names = computes.indices.foldLeft(fields.map(_.name)) { (taken, k) =>
-        val wanted = spec.indices.find(i => ats(i) == width + k).map(spec(_)._2)
-        taken :+ wanted.filterNot(taken.contains).getOrElse(s"$$t$k")
-      }
-      computes.zipWithIndex
-        .foldLeft(Option(child)) { case (op, (expr, k)) =>
-          op.flatMap(compute(_, expr, names(width + k)))
-        }
-        .flatMap { op =>
-          if ats == names.indices.toVector && spec.map(_._2) == names then Some(op)
-          else select(op, ats.zip(spec.map(_._2)))
-        }
-    }
+    WideLowering
+      .fieldsOf(child)
+      .flatMap(fields => ColumnStage.projectSteps(fields, spec))
+      .map(_ => PhysicalOp.WideProject(child, spec))
 
   private def columnsOf(spec: Vector[(Expr, String)]): Vector[(Int, String)] =
     spec.collect { case (Expr.Col(o), name) => o -> name }
-
-  private def compute(child: PhysicalOp, expr: ColumnExpr, name: String): Option[PhysicalOp] =
-    if name.isEmpty then None
-    else
-      WideLowering.fieldsOf(child) match
-        case Some(fields)
-            if ColumnExpr.resultKind(expr, fields).isDefined &&
-              !fields.exists(field => field.name.equals(name)) =>
-          Some(PhysicalOp.WideCompute(child, expr, name))
-        case _ => None
 
   private def group(
       child: PhysicalOp,
@@ -320,15 +288,6 @@ private[execution] object RelStage:
     (WideLowering.fieldsOf(left), WideLowering.fieldsOf(right)) match
       case (Some(leftFields), Some(rightFields)) => Schema.same(leftFields, rightFields)
       case _ => false
-
-  /** Distinct in-range ordinals; a repeated name is only one the input already repeats. */
-  private def legal(spec: Vector[(Int, String)], fields: Vector[ColumnField]): Boolean =
-    spec.nonEmpty &&
-      spec.forall { (ordinal, name) =>
-        name.nonEmpty && ordinal >= 0 && ordinal < fields.size
-      } &&
-      spec.map(_._1).distinct.size == spec.size &&
-      spec.forall((ordinal, name) => spec.count(_._2 == name) == 1 || fields(ordinal).name == name)
 
   private def sortable(fields: Vector[ColumnField], ordinal: Int): Boolean =
     fields.lift(ordinal).exists { field =>

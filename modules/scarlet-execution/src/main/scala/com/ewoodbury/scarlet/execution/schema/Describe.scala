@@ -122,7 +122,6 @@ private[execution] object Describe:
     case _: PhysicalOp.IntExtremum => KernelChoice.IntExtremum
     case _: PhysicalOp.WideFilter => KernelChoice.Filter
     case _: PhysicalOp.WideProject => KernelChoice.Project
-    case _: PhysicalOp.WideCompute => KernelChoice.Project
     case _: PhysicalOp.WideHashJoin | _: PhysicalOp.WideHashLeftJoin => KernelChoice.HashJoin
     case _: PhysicalOp.WideBroadcastJoin | _: PhysicalOp.WideBroadcastLeftJoin =>
       KernelChoice.BroadcastJoin

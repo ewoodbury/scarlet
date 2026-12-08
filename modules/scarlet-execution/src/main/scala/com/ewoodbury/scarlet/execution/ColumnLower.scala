@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.{ColumnField, GroupShape, JoinKey, Measure, Schema}
+import com.ewoodbury.scarlet.core.{ColumnField, Expr, GroupShape, JoinKey, Measure, Schema}
 
 /**
  * Builds the wide join and group nodes for already-lowered children. [[lowerJoin]] rebuilds the
@@ -47,7 +47,8 @@ object ColumnLower:
         val swapped = emitJoin(right, left, rightKey, leftKey, None, outer = false)
         PhysicalOp.WideProject(
           swapped,
-          restoreSpec(leftFields, rightFields, leftKey.ordinal, rightKey.ordinal),
+          restoreSpec(leftFields, rightFields, leftKey.ordinal, rightKey.ordinal)
+            .map((ordinal, name) => Expr.Col(ordinal) -> name),
         )
       case _ =>
         emitJoin(left, right, leftKey, rightKey, None, outer = false)

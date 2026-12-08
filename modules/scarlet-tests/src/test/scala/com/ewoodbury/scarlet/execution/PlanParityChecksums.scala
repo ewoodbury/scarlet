@@ -26,7 +26,7 @@ private[execution] object PlanParityChecksums:
   val WideFilterShape: String = "WideFilter1(Scan)"
   val WideProjectShape: String = "WideProject(Scan)"
   val TypedComputeShape: String = "Project(Scan)"
-  val WideComputeShape: String = "WideProject(WideCompute(Scan))"
+  val WideComputeShape: String = "WideCompute(Scan)"
   val TypedJoinShape: String = "BroadcastJoin(Scan, Scan)"
   val WideJoinShape: String = "WideBroadcastJoin(Scan,Scan)"
   val TypedGroupShape: String = "CountSum(Exchange(Scan))"

@@ -41,7 +41,7 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with SqlBatch:
       Map("hits" -> ClickBenchSlice.scan()),
     )
     result shouldBe ClickBenchSlice.sumWidthPlus
-    shape shouldBe "WideCompute(WideCompute(WideCompute(Scan)))"
+    shape shouldBe "WideCompute(Scan)"
   }
 
   "a product" should "match query 6" in {
@@ -258,7 +258,7 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with SqlBatch:
       columnar = false,
       tables,
     )
-    minuteShape shouldBe "WideProject(WideCompute(Scan))"
+    minuteShape shouldBe "WideCompute(Scan)"
     minutes.map(_.cells) shouldBe minuteRows.map(_.cells)
     minutes.map(_.cells) shouldBe List(
       Vector(Cell.Int32(59)),
@@ -275,7 +275,7 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with SqlBatch:
       columnar = false,
       tables,
     )
-    truncShape shouldBe "WideProject(WideCompute(Scan))"
+    truncShape shouldBe "WideCompute(Scan)"
     truncated.map(_.cells) shouldBe truncRows.map(_.cells)
     truncated.map(_.cells) shouldBe List(
       Vector(Cell.Int64(-60L)),
@@ -383,7 +383,7 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with SqlBatch:
         |from hits group by ResolutionWidth - 1""".stripMargin
     val (columnar, shape) = listed(sql, columnar = true)
     val (rows, _) = listed(sql, columnar = false)
-    shape shouldBe "WideProject(WideGroup(WideCompute(WideCompute(Scan))))"
+    shape shouldBe "WideProject(WideGroup(WideCompute(Scan)))"
     columnar.length shouldBe 200
     rows.length shouldBe 200
     countFor(columnar, 799) shouldBe 21L
@@ -398,7 +398,7 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with SqlBatch:
     val sql = "select UserID - 1, count(*) from hits group by UserID - 1"
     val (columnar, shape) = listed(sql, columnar = true)
     val (rows, _) = listed(sql, columnar = false)
-    shape shouldBe "WideProject(WideGroup(WideCompute(WideCompute(Scan))))"
+    shape shouldBe "WideProject(WideGroup(WideCompute(Scan)))"
     columnar.length shouldBe 4096
     rows.length shouldBe 4096
     countOnly(columnar) shouldBe ClickBenchSlice.countAll
@@ -823,7 +823,7 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with SqlBatch:
       Map("hits" -> ClickBenchSlice.urls()),
     )
     result shouldBe ClickBenchSlice.urlLengthSum
-    shape shouldBe "WideCompute(WideCompute(Scan))"
+    shape shouldBe "WideCompute(Scan)"
   }
 
   "a string min" should "match query 21" in {
@@ -864,7 +864,7 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with SqlBatch:
       columnar = true,
       Map("hits" -> hits),
     )
-    shape shouldBe "WideProject(WideCompute(Scan))"
+    shape shouldBe "WideCompute(Scan)"
     rows.map(row => row.cells.lift(0)) shouldBe List(
       Some(Cell.Utf8("example.com")),
       Some(Cell.Utf8("bare")),

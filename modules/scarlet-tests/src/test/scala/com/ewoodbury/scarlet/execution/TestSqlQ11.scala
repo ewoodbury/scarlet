@@ -21,7 +21,7 @@ class TestSqlQ11 extends AnyFlatSpec with Matchers with SqlBatch:
     )
     columnar.map(_.cells) shouldBe plain.map(_.cells)
     columnar.map(_.cells) shouldBe expected
-    shape shouldBe "WideProject(WideSort(WideFilter2(WideGroupList(WideProject(WideCompute(WideBroadcastJoin(WideProject(WideBroadcastJoin(Scan,Scan)),WideProject(WideFilter1(Scan)))))))))"
+    shape shouldBe "WideProject(WideSort(WideFilter2(WideGroupList(WideCompute(WideBroadcastJoin(WideProject(WideBroadcastJoin(Scan,Scan)),WideProject(WideFilter1(Scan))))))))"
   }
 
   private def both(

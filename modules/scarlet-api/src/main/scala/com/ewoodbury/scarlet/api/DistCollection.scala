@@ -73,7 +73,9 @@ final case class DistCollection[A](plan: Plan[A]):
       ev: A =:= WideRow,
   ): DistCollection[WideRow] =
     DistCollection(
-      WideRel.map(widePlan)(rel => Rel.Project(rel, spec.map((o, name) => Expr.Col(o) -> name))),
+      WideRel.map(widePlan)(rel =>
+        Optimize.projected(rel, spec.map((o, name) => Expr.Col(o) -> name)),
+      ),
     )
 
   /**

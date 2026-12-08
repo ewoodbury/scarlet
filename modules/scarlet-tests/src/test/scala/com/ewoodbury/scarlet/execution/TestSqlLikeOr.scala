@@ -20,7 +20,7 @@ class TestSqlLikeOr extends AnyFlatSpec with Matchers with SqlBatch:
     )
     val counted = count("select count(*) from books where title like 'a%' or title like 'b%'")
     counted.result shouldBe 3L
-    counted.shape shouldBe filterShape(5, 5)
+    counted.shape shouldBe filterShape(5)
     val exprs = booleanExprs(counted.plan)
     ops(exprs) shouldBe List(CompareOp.Like, CompareOp.Like)
     hasOr(exprs) shouldBe true
@@ -34,7 +34,7 @@ class TestSqlLikeOr extends AnyFlatSpec with Matchers with SqlBatch:
     val counted =
       count("select count(*) from books where title not like 'a%' or title like 'b%'")
     counted.result shouldBe 2L
-    counted.shape shouldBe filterShape(5, 5)
+    counted.shape shouldBe filterShape(5)
     val exprs = booleanExprs(counted.plan)
     ops(exprs).toSet shouldBe Set(CompareOp.Like, CompareOp.Unlike)
     hasNot(exprs) shouldBe false
@@ -50,7 +50,7 @@ class TestSqlLikeOr extends AnyFlatSpec with Matchers with SqlBatch:
       "select count(*) from books where (title like 'a%' and title like '%a') or title like 'o%'",
     )
     counted.result shouldBe 2L
-    counted.shape shouldBe filterShape(8, 8)
+    counted.shape shouldBe filterShape(8)
     val exprs = booleanExprs(counted.plan)
     ops(exprs) shouldBe List(CompareOp.Like, CompareOp.Like, CompareOp.Like)
     hasAnd(exprs) shouldBe true
@@ -64,7 +64,7 @@ class TestSqlLikeOr extends AnyFlatSpec with Matchers with SqlBatch:
     val counted =
       count("select count(*) from books where not (title like 'a%' or title like 'b%')")
     counted.result shouldBe 1L
-    counted.shape shouldBe filterShape(6, 6)
+    counted.shape shouldBe filterShape(6)
     val exprs = booleanExprs(counted.plan)
     ops(exprs) shouldBe List(CompareOp.Like, CompareOp.Like)
     hasOr(exprs) shouldBe true
@@ -82,7 +82,7 @@ class TestSqlLikeOr extends AnyFlatSpec with Matchers with SqlBatch:
     val counted =
       count("select count(*) from books where not (title like 'a%' and title like '%a')")
     counted.result shouldBe 3L
-    counted.shape shouldBe filterShape(6, 6)
+    counted.shape shouldBe filterShape(6)
     val exprs = booleanExprs(counted.plan)
     ops(exprs) shouldBe List(CompareOp.Like, CompareOp.Like)
     hasAnd(exprs) shouldBe true
@@ -228,8 +228,4 @@ class TestSqlLikeOr extends AnyFlatSpec with Matchers with SqlBatch:
       case _ => false
     }
 
-  private def filterShape(ordinal: Int, layers: Int): String =
-    val computes = List.fill(layers)("WideCompute").foldLeft("Scan") { (inner, name) =>
-      s"$name($inner)"
-    }
-    s"WideFilter$ordinal($computes)"
+  private def filterShape(ordinal: Int): String = s"WideFilter$ordinal(WideCompute(Scan))"

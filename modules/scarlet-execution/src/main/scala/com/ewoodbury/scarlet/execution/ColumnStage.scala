@@ -398,10 +398,15 @@ private[execution] object ColumnStage:
       compiled(child).map(tree => chain(tree, Piece.Limit(count, skip)))
     case PhysicalOp.WideFilter(child, ordinal, compare) =>
       compiled(child).map(tree => addStep(tree, Step.Filter(ordinal, compare)))
+    case PhysicalOp.WideProject(child, spec) if spec.forall(_._1.isInstanceOf[Expr.Col]) =>
+      val select = spec.collect { case (Expr.Col(ordinal), name) => ordinal -> name }
+      compiled(child).map(tree => addStep(tree, Step.Project(select)))
     case PhysicalOp.WideProject(child, spec) =>
-      compiled(child).map(tree => addStep(tree, Step.Project(spec)))
-    case PhysicalOp.WideCompute(child, expr, name) =>
-      compiled(child).map(tree => addStep(tree, Step.Compute(expr, name)))
+      for
+        tree <- compiled(child)
+        fields <- WideLowering.fieldsOf(child)
+        steps <- projectSteps(fields, spec)
+      yield steps.foldLeft(tree)(addStep)
     case PhysicalOp.WideGroup(child, key, measure, key2, distinct, textMin, sum2) =>
       compiled(child).map { tree =>
         val used = Vector(key, measure) ++ key2 ++ distinct ++ textMin ++ sum2
@@ -482,6 +487,43 @@ private[execution] object ColumnStage:
               Some((addStep(tree, Step.Project(kept.zip(names))), at))
           case _ => None
       case _ => None
+
+  /**
+   * The narrow steps of a project: each distinct compute of `spec`'s trees once, then a select. A
+   * compute that is one output column takes that name when it is free; another is a `$t`
+   * temporary. A spec that is every input column, then those computes in order, needs no select.
+   * [[None]] when a tree does not apply to `fields` or the select is not legal.
+   */
+  private[execution] def projectSteps(
+      fields: Vector[ColumnField],
+      spec: Vector[(Expr, String)],
+  ): Option[Vector[Step]] =
+    val width = fields.size
+    val (computes, ats) = Expr.flatten(spec.map(_._1), width)
+    val names = computes.indices.foldLeft(fields.map(_.name)) { (taken, k) =>
+      val wanted = spec.indices.find(i => ats(i) == width + k).map(spec(_)._2)
+      taken :+ wanted.filter(name => name.nonEmpty && !taken.contains(name)).getOrElse(s"$$t$k")
+    }
+    val all = computes.indices.foldLeft(Option(fields)) { (acc, k) =>
+      acc.flatMap { known =>
+        ColumnExpr
+          .resultKind(computes(k), known)
+          .map(kind => known :+ ColumnField(names(width + k), kind))
+      }
+    }
+    val select = ats.zip(spec.map(_._2))
+    val whole = ats == names.indices.toVector && spec.map(_._2) == names
+    all.filter(known => whole || legal(select, known)).map { _ =>
+      computes.indices.toVector.map(k => Step.Compute(computes(k), names(width + k))) ++
+        Option.when(!whole)(Step.Project(select))
+    }
+
+  /** Distinct in-range ordinals; a repeated name is only one the input already repeats. */
+  private def legal(spec: Vector[(Int, String)], fields: Vector[ColumnField]): Boolean =
+    spec.nonEmpty &&
+      spec.forall((ordinal, name) => name.nonEmpty && ordinal >= 0 && ordinal < fields.size) &&
+      spec.map(_._1).distinct.size == spec.size &&
+      spec.forall((ordinal, name) => spec.count(_._2 == name) == 1 || fields(ordinal).name == name)
 
   private def chain(tree: Tree, piece: Piece): Tree = tree match
     case Tree.Chain(input, pieces) => Tree.Chain(input, pieces :+ piece)

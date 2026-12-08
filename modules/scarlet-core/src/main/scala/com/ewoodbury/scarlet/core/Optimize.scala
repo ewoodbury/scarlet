@@ -117,8 +117,16 @@ object Optimize:
    */
   def appended(input: Rel, exprs: Vector[(Expr, String)]): Option[Rel] =
     WideFields.knownRel(input).map { fields =>
-      Rel.Project(input, fields.indices.toVector.map(o => Expr.Col(o) -> fields(o).name) ++ exprs)
+      projected(input, fields.indices.toVector.map(o => Expr.Col(o) -> fields(o).name) ++ exprs)
     }
+
+  /**
+   * `Project(input, spec)`, fused by substitution when `input` is a project `spec` reads within.
+   */
+  def projected(input: Rel, spec: Vector[(Expr, String)]): Rel = input match
+    case Rel.Project(inner, under) if spec.forall(o => readsWithin(o._1, under.size)) =>
+      Rel.Project(inner, spec.map((expr, name) => Expr.substitute(expr, under(_)._1) -> name))
+    case _ => Rel.Project(input, spec)
 
   /** True when `spec` reads every column of `input` in order under its own name. */
   private def identity(input: Rel, spec: Vector[(Expr, String)]): Boolean =
