@@ -30,7 +30,7 @@ private[scarlet] object WideFields:
     case _ =>
       None
 
-  private def knownRel(rel: Rel): Option[Vector[ColumnField]] = rel match
+  def knownRel(rel: Rel): Option[Vector[ColumnField]] = rel match
     case Rel.Scan(schema, _) if schema.fields.nonEmpty => Some(schema.fields)
     case Rel.Scan(_, _) => None
     case Rel.Filter(input, _, _) => knownRel(input)

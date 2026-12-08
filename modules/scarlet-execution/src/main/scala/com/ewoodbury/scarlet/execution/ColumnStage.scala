@@ -180,16 +180,41 @@ private[execution] object ColumnStage:
           val rightBatches = ColumnSlices.batches(rightParts)
           if leftBatches.forall(_.length == 0) || rightBatches.forall(_.length == 0) then 0L
           else
-            ColumnPipeline.countInner(
-              keyPairs(leftBatches, leftKey),
-              keyPairs(rightBatches, rightKey),
-              ColumnarPlanner.shuffleWidth,
-              ColumnarPlanner.parallelism,
-              ColumnarPlanner.batchSize,
+            JoinKeyCount.multiply(
+              keyCounts(rightBatches, rightKey, query),
+              keyCounts(leftBatches, leftKey, query),
             )
         }
       case (None, None) => Some(0L)
       case _ => None
+
+  /**
+   * Per-key row counts of int column `key`, one table per batch as tasks on the one scheduler,
+   * then merged. A null key is not counted, as in an inner join. The count of an inner join is the
+   * sum over keys of the two sides' products, so no side is exchanged.
+   */
+  private def keyCounts(
+      batches: Seq[ColumnBatch],
+      key: Int,
+      query: QueryContext,
+  ): JoinKeyCount.Table =
+    val live = batches.filter(_.length > 0)
+    // A small side is one table on this thread: tasks and the merge would cost more.
+    if live.iterator.map(_.length.toLong).sum <= PieceRows then
+      JoinKeyCount.ofPresent(live.map(keyColumn(_, key)))
+    else
+      val tasks = live.map(batch => Partition(Seq(batch)))
+      val tables = onScheduler(tasks, query) { task =>
+        task.data.iterator.collect { case batch: ColumnBatch =>
+          JoinKeyCount.ofPresent(Seq(keyColumn(batch, key)))
+        }.toSeq
+      }
+      JoinKeyCount.merge(tables.flatMap(_.data).toVector)
+
+  private def keyColumn(batch: ColumnBatch, key: Int): Int32Column =
+    batch.columns.lift(key) match
+      case Some(column: Int32Column) => column
+      case _ => throw new IllegalArgumentException(s"join key $key is not an int column")
 
   private def intKey(fields: Vector[ColumnField], ordinal: Int): Boolean =
     fields.lift(ordinal).exists { field =>
@@ -298,25 +323,6 @@ private[execution] object ColumnStage:
     case ColumnExpr.Lit(ColumnLiteral.Float64(value)) => value != 0.0
     case _ => false
 
-  private def keyPairs(batches: Seq[ColumnBatch], key: Int): Vector[ColumnBatch] =
-    batches.iterator
-      .filter(_.length > 0)
-      .map { batch =>
-        val rows = batch.length
-        val keyColumn = batch.columns.lift(key).getOrElse {
-          throw new IllegalArgumentException(
-            s"join key $key outside width ${batch.columns.size}",
-          )
-        }
-        val values = Int32Column.of(new Array[Int](rows), Validity.allValid(rows), rows)
-        new ColumnBatch(
-          Vector(LogicalType.Int32, LogicalType.Int32),
-          Vector(keyColumn, values),
-          rows,
-        )
-      }
-      .toVector
-
   private def stagedTables(
       op: PhysicalOp,
       query: QueryContext,
@@ -397,11 +403,28 @@ private[execution] object ColumnStage:
     case PhysicalOp.WideCompute(child, expr, name) =>
       compiled(child).map(tree => addStep(tree, Step.Compute(expr, name)))
     case PhysicalOp.WideGroup(child, key, measure, key2, distinct, textMin, sum2) =>
-      compiled(child).map(tree =>
-        chain(tree, Piece.Group(key, measure, key2, distinct, textMin, sum2)),
-      )
+      compiled(child).map { tree =>
+        val used = Vector(key, measure) ++ key2 ++ distinct ++ textMin ++ sum2
+        narrowed(child, tree, used) match
+          case Some((kept, at)) =>
+            val group = Piece.Group(
+              at(key),
+              at(measure),
+              key2.map(at),
+              distinct.map(at),
+              textMin.map(at),
+              sum2.map(at),
+            )
+            chain(kept, group)
+          case None => chain(tree, Piece.Group(key, measure, key2, distinct, textMin, sum2))
+      }
     case PhysicalOp.WideGroupList(child, keys, measures) =>
-      compiled(child).map(tree => chain(tree, Piece.GroupList(keys, measures)))
+      compiled(child).map { tree =>
+        narrowed(child, tree, keys ++ measures.map(_.source)) match
+          case Some((kept, at)) =>
+            chain(kept, Piece.GroupList(keys.map(at), measures.map(_.moved(at))))
+          case None => chain(tree, Piece.GroupList(keys, measures))
+      }
     case PhysicalOp.WideSort(child, keys) =>
       compiled(child).map(tree => chain(tree, Piece.Sort(keys)))
     case PhysicalOp.WideHashJoin(left, right, leftKey, rightKey) =>
@@ -422,8 +445,6 @@ private[execution] object ColumnStage:
       compiled(left).flatMap(l => compiled(right).map(r => Tree.Except(l, r, all)))
     case PhysicalOp.WideWindow(child, partitions, keys, calls, frame) =>
       compiled(child).map(tree => Tree.Window(tree, partitions, keys, calls, frame))
-    // Not the default plan. Do not fall through a later catch-all change.
-    case PhysicalOp.Columns(_) => None
     case _ => None
 
   private def joinTree(
@@ -439,6 +460,28 @@ private[execution] object ColumnStage:
         Tree.Join(l, r, leftKey, rightKey, broadcast, outer)
       }
     }
+
+  /**
+   * A group reads only its key and measure columns. When the tree already ends in a narrow pass,
+   * that pass also drops the other columns, so the exchange scatters only what the group reads.
+   */
+  private def narrowed(
+      child: PhysicalOp,
+      tree: Tree,
+      used: Vector[Int],
+  ): Option[(Tree, Int => Int)] =
+    tree match
+      case Tree.Chain(_, pieces) if pieces.lastOption.exists(_.isInstanceOf[Piece.Narrow]) =>
+        WideLowering.fieldsOf(child) match
+          case Some(fields) if used.forall(fields.isDefinedAt) =>
+            val kept = used.distinct.sorted
+            val names = kept.map(fields(_).name)
+            if kept.size == fields.size || names.distinct.size != names.size then None
+            else
+              val at = kept.zipWithIndex.toMap
+              Some((addStep(tree, Step.Project(kept.zip(names))), at))
+          case _ => None
+      case _ => None
 
   private def chain(tree: Tree, piece: Piece): Tree = tree match
     case Tree.Chain(input, pieces) => Tree.Chain(input, pieces :+ piece)

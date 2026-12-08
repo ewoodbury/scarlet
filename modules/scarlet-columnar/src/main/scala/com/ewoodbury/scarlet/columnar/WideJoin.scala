@@ -404,12 +404,13 @@ object WideJoin:
     val columns = Vector.newBuilder[Column]
     var ordinal = 0
     while (ordinal < probe.columns.size) {
-      columns += gather(probe.columns(ordinal), probeAt, rows)
+      columns += ColumnBatches.gather(probe.columns(ordinal), probeAt, rows, rows)
       ordinal += 1
     }
     ordinal = 0
     while (ordinal < build.columns.size) {
-      if (ordinal != buildKey) then columns += gather(build.columns(ordinal), buildAt, rows)
+      if (ordinal != buildKey) then
+        columns += ColumnBatches.gather(build.columns(ordinal), buildAt, rows, rows)
       ordinal += 1
     }
     val out = columns.result()
@@ -458,18 +459,31 @@ object WideJoin:
     val parts = Array.fill(width)(Seq.empty[ColumnBatch])
     batches.foreach { batch =>
       if (batch.length > 0) then
-        val owned = Array.fill(width)(new scala.collection.mutable.ArrayBuffer[Int])
+        // Two passes over unboxed arrays: bucket each row, then place rows by bucket.
+        val of = new Array[Int](batch.length)
+        val counts = new Array[Int](width)
         var row = 0
         while (row < batch.length) {
           if (present(batch, keyOrdinal, row)) then
             val part = bucket(batch, keyOrdinal, kind, row, width)
-            owned(part) += row
+            of(row) = part
+            counts(part) += 1
+          else of(row) = -1
+          row += 1
+        }
+        val owned = Array.tabulate(width)(part => new Array[Int](counts(part)))
+        val filled = new Array[Int](width)
+        row = 0
+        while (row < batch.length) {
+          val part = of(row)
+          if (part >= 0) then
+            owned(part)(filled(part)) = row
+            filled(part) += 1
           row += 1
         }
         var part = 0
         while (part < width) {
-          if (owned(part).nonEmpty) then
-            parts(part) = parts(part) :+ gatherRows(batch, owned(part).toArray)
+          if (counts(part) > 0) then parts(part) = parts(part) :+ gatherRows(batch, owned(part))
           part += 1
         }
     }
@@ -516,7 +530,7 @@ object WideJoin:
       val columns = Vector.newBuilder[Column]
       var ordinal = 0
       while (ordinal < probe.columns.size) {
-        columns += gather(probe.columns(ordinal), chosen, length)
+        columns += ColumnBatches.gather(probe.columns(ordinal), chosen, length, length)
         ordinal += 1
       }
       ordinal = 0
@@ -546,95 +560,9 @@ object WideJoin:
         DecimalColumn.of(source.precision, source.scale, new Array[Long](length), missing, length)
 
   private def gatherRows(batch: ColumnBatch, rows: Array[Int]): ColumnBatch =
-    val columns = batch.columns.map(column => gather(column, rows, rows.length))
+    val columns =
+      batch.columns.map(column => ColumnBatches.gather(column, rows, rows.length, rows.length))
     new ColumnBatch(columns.map(_.logicalType), columns, rows.length)
-
-  private def gather(column: Column, rows: Array[Int], length: Int): Column =
-    val present = new Array[Boolean](length)
-    column match
-      case source: Int32Column =>
-        val values = new Array[Int](length)
-        copyInts(source.values, source, rows, values, present, length)
-        Int32Column.of(values, Validity.pack(length, row => present(row)), length)
-      case source: Int64Column =>
-        val values = new Array[Long](length)
-        var row = 0
-        while (row < length) {
-          val at = rows(row)
-          if (source.isValid(at)) then
-            values(row) = source.values(at)
-            present(row) = true
-          row += 1
-        }
-        Int64Column.of(values, Validity.pack(length, row => present(row)), length)
-      case source: Float64Column =>
-        val values = new Array[Double](length)
-        var row = 0
-        while (row < length) {
-          val at = rows(row)
-          if (source.isValid(at)) then
-            values(row) = source.values(at)
-            present(row) = true
-          row += 1
-        }
-        Float64Column.of(values, Validity.pack(length, row => present(row)), length)
-      case source: Float32Column =>
-        val values = new Array[Float](length)
-        var row = 0
-        while (row < length) {
-          val at = rows(row)
-          if (source.isValid(at)) then
-            values(row) = source.values(at)
-            present(row) = true
-          row += 1
-        }
-        Float32Column.of(values, Validity.pack(length, row => present(row)), length)
-      case source: BoolColumn =>
-        val values = new Array[Byte](length)
-        var row = 0
-        while (row < length) {
-          val at = rows(row)
-          if (source.isValid(at)) then
-            values(row) = source.values(at)
-            present(row) = true
-          row += 1
-        }
-        BoolColumn.of(values, Validity.pack(length, row => present(row)), length)
-      case source: DictUtf8Column =>
-        val codes = new Array[Int](length)
-        var row = 0
-        while (row < length) {
-          val at = rows(row)
-          if (source.isValid(at)) then
-            codes(row) = source.codes(at)
-            present(row) = true
-          row += 1
-        }
-        DictUtf8Column.of(
-          source.dictionary,
-          codes,
-          Validity.pack(length, row => present(row)),
-          length,
-        )
-      case source: DecimalColumn =>
-        DecimalColumn.gather(source, rows, length, length)
-
-  private def copyInts(
-      source: Array[Int],
-      column: Int32Column,
-      rows: Array[Int],
-      dest: Array[Int],
-      present: Array[Boolean],
-      length: Int,
-  ): Unit =
-    var row = 0
-    while (row < length) {
-      val at = rows(row)
-      if (column.isValid(at)) then
-        dest(row) = source(at)
-        present(row) = true
-      row += 1
-    }
 
   private def concat(
       batches: Seq[ColumnBatch],

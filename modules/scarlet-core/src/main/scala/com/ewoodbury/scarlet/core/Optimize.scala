@@ -13,7 +13,11 @@ package com.ewoodbury.scarlet.core
  * under it; a filter stays above a limit. A project over a join keeps only the used columns and
  * the join keys on each side. A compute whose inputs are literals folds to a literal column. A
  * project that does not read a computed column drops that compute, including under a sort or a
- * limit, without moving the project below the sort. A filter that is always true is dropped.
+ * limit, without moving the project below the sort. A filter that is always true is dropped. A
+ * compute moves under a project, and under the join side that owns its operands when it cannot
+ * throw, so a filter on a computed join column can reach that side.
+ *
+ * A group over an inner join reads only its key and measure columns, so the join drops the rest.
  *
  * There is no join reorder and no cost model. Unused group measures stay in place.
  */
@@ -100,9 +104,24 @@ object Optimize:
           )
         case other => dropTrueFilter(other, column, compare)
     case Rel.Compute(input, expr, name) =>
-      foldCompute(simplify(input), expr, name)
+      simplify(input) match
+        // Only over a join, so the compute can go on to a join side. The two projects compose.
+        case Rel.Project(inner, spec) if overJoin(inner) =>
+          (width(inner), Pushable.remap(expr, ordinal => spec.lift(ordinal).map(_._1))) match
+            case (Some(innerWidth), Some(moved)) if Pushable.freeName(inner, name) =>
+              val outer = spec :+ (innerWidth -> name)
+              simplify(Rel.Compute(inner, moved, name)) match
+                case Rel.Project(below, innerSpec)
+                    if outer.forall(o => innerSpec.isDefinedAt(o._1)) =>
+                  Rel.Project(below, outer.map((ordinal, label) => innerSpec(ordinal)._1 -> label))
+                case join: Rel.Join => Rel.Project(join, outer)
+                case _ => foldCompute(Rel.Project(inner, spec), expr, name)
+            case _ => foldCompute(Rel.Project(inner, spec), expr, name)
+        case join: Rel.Join => pushedCompute(join, expr, name)
+        case other => foldCompute(other, expr, name)
     case Rel.Aggregate(input, keys, measures) =>
-      Rel.Aggregate(simplify(input), keys, measures)
+      val simplified = simplify(input)
+      prunedGroup(simplified, keys, measures).getOrElse(Rel.Aggregate(simplified, keys, measures))
     case Rel.Sort(input, keys) =>
       simplify(input) match
         case Rel.Sort(inner, innerKeys) if innerKeys == keys => Rel.Sort(inner, keys)
@@ -168,6 +187,69 @@ object Optimize:
             )
           case None => Rel.Filter(join, column, compare)
       case _ => Rel.Filter(join, column, compare)
+
+  /**
+   * A compute over a join moves to the side that owns every operand when it cannot throw (see
+   * [[Pushable]]), so a filter on it can follow. The right side is used only for an inner join,
+   * because an unmatched left row of an outer join would read a null right side.
+   */
+  private def pushedCompute(join: Rel.Join, expr: ColumnExpr, name: String): Rel =
+    val Rel.Join(left, right, leftKey, rightKey, broadcast, outer) = join
+    val stay = foldCompute(join, expr, name)
+    (width(left), width(right), WideFields.knownRel(join)) match
+      case (Some(lw), Some(rw), Some(fields))
+          if rightKey.ordinal >= 0 && rightKey.ordinal < rw && unique(
+            fields.map(_.name) :+ name,
+          ) =>
+        val onLeft = Pushable.remap(expr, o => Option.when(o >= 0 && o < lw)(o))
+        val onRight =
+          if outer then None
+          else
+            Pushable.remap(
+              expr,
+              o => if o < lw then None else rightOrdinal(o - lw, rightKey.ordinal, rw),
+            )
+        (onLeft, onRight) match
+          case (Some(moved), _)
+              if Pushable.safe(moved, left, literals(left)) && Pushable.freeName(left, name) =>
+            val pushed =
+              Rel.Join(Rel.Compute(left, moved, name), right, leftKey, rightKey, broadcast, outer)
+            val spec = fields.indices.map(o => (if o < lw then o else o + 1) -> fields(o).name)
+            simplify(Rel.Project(pushed, spec.toVector :+ (lw -> name)))
+          case (_, Some(moved))
+              if Pushable.safe(moved, right, literals(right)) && Pushable.freeName(right, name) =>
+            simplify(
+              Rel.Join(left, Rel.Compute(right, moved, name), leftKey, rightKey, broadcast, outer),
+            )
+          case _ => stay
+      case _ => stay
+
+  /**
+   * A group over an inner join, or over a project of one, reads only its keys and measure columns,
+   * so a project of those columns goes under it and can prune the join. Names and order are kept.
+   */
+  private def prunedGroup(input: Rel, keys: Vector[Int], measures: Vector[Measure]): Option[Rel] =
+    val used = (keys ++ measures.map(_.source)).distinct.sorted
+    WideFields.knownRel(input) match
+      case Some(fields)
+          if innerJoin(input) && used.forall(fields.isDefinedAt) && used.size < fields.size &&
+            unique(used.map(fields(_).name)) =>
+        val at = used.zipWithIndex.toMap
+        val pruned = simplify(Rel.Project(input, used.map(o => o -> fields(o).name)))
+        Some(Rel.Aggregate(pruned, keys.map(at), measures.map(_.moved(at))))
+      case _ => None
+
+  private def overJoin(rel: Rel): Boolean = rel match
+    case _: Rel.Join => true
+    case Rel.Project(input, _) => overJoin(input)
+    case _ => false
+
+  private def innerJoin(rel: Rel): Boolean = rel match
+    case join: Rel.Join => !join.outer
+    case Rel.Project(input, _) => innerJoin(input)
+    case _ => false
+
+  private def unique(names: Vector[String]): Boolean = names.distinct.size == names.size
 
   private def pushedGroup(
       input: Rel,

@@ -20,6 +20,21 @@ private[scarlet] object JoinKeyCount:
 
   def fresh(): Table = new Table(4096)
 
+  /** Per-key counts of the present values of `columns`, in one table. */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  def ofPresent(columns: Seq[Int32Column]): Table =
+    val table = fresh()
+    columns.foreach { column =>
+      if Validity.livePresent(column.validity, column.length) then
+        table.addAll(column.values, 0, column.length)
+      else
+        var row = 0
+        while row < column.length do
+          if column.isValid(row) then table.addOne(column.values(row))
+          row += 1
+    }
+    table
+
   /**
    * `build.product(probe)`, and one fused-fold note. The count reads source arrays in place and
    * publishes no batch, so the note is what a metrics sink sees.

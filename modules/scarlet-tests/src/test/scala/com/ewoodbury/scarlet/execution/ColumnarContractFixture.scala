@@ -396,7 +396,7 @@ trait ColumnarContractFixture extends Matchers:
         PhysicalOp.WideGroupList(_, _, _) | PhysicalOp.WideSort(_, _) |
         PhysicalOp.WideLimit(_, _, _) | PhysicalOp.WideDistinct(_) |
         PhysicalOp.WideIntersect(_, _, _) | PhysicalOp.WideExcept(_, _, _) |
-        PhysicalOp.WideWindow(_, _, _, _, _) | PhysicalOp.Columns(_) =>
+        PhysicalOp.WideWindow(_, _, _, _, _) =>
       false
 
   /** A key sort is not partition-preserving, and `tryTake` still runs it. */

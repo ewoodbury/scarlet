@@ -147,4 +147,3 @@ private[execution] object PhysicalOpShape:
     case WideSort(child, _) => s"WideSort(${child.shape})"
     case WideLimit(child, _, skip) =>
       if skip == 0 then s"WideLimit(${child.shape})" else s"WideLimit($skip,${child.shape})"
-    case Columns(op) => op.shape

@@ -134,4 +134,3 @@ private[execution] object Describe:
     case _: PhysicalOp.WideIntersect => KernelChoice.Dedupe
     case _: PhysicalOp.WideExcept => KernelChoice.Dedupe
     case _: PhysicalOp.WideWindow => KernelChoice.SortByLongKey
-    case _: PhysicalOp.Columns => KernelChoice.ColumnOp

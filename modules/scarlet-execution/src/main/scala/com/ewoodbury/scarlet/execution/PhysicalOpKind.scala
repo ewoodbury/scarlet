@@ -117,7 +117,6 @@ private[execution] object PhysicalOpKind:
     case WideCompute(child, _, _) => child.kind
     case WideSort(child, _) => child.kind
     case WideLimit(child, _, _) => child.kind
-    case Columns(_) => PhysicalOp.Kind.Columns
     case WideHashJoin(_, _, _, _) | WideBroadcastJoin(_, _, _, _) | WideHashLeftJoin(_, _, _, _) |
         WideBroadcastLeftJoin(_, _, _, _) | WideGroup(_, _, _, _, _, _, _) |
         WideGroupList(_, _, _) =>

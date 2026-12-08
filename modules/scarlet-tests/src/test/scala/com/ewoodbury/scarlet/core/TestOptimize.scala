@@ -628,3 +628,90 @@ class TestOptimize extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val stacked = Rel.Distinct(Rel.Filter(Rel.Distinct(scan), column = 0, greater))
     Optimize.simplify(stacked) shouldBe Rel.Distinct(Rel.Filter(scan, column = 0, greater))
   }
+
+  private val inner = Rel.Join(scan, right, JoinKey(0), JoinKey(0), None, outer = false)
+  private val three = ColumnExpr.Lit(ColumnLiteral.Int32(3))
+
+  "a filter on a computed left column of a join" should "reach the left side" in {
+    // n / 3 <> 0 over the join: the literal and the divide move left, then the filter follows.
+    val rel = Rel.Filter(
+      Rel.Compute(Rel.Compute(inner, three, "three"), ColumnExpr.Div(0, 3), "q"),
+      column = 4,
+      greater,
+    )
+    val pushed = Optimize.simplify(rel)
+    def joinLeft(r: Rel): Option[Rel] = r match
+      case Rel.Project(input, _) => joinLeft(input)
+      case Rel.Join(l, _, _, _, _, _) => Some(l)
+      case _ => None
+    joinLeft(pushed) shouldBe Some(
+      Rel.Filter(
+        Rel.Compute(Rel.Compute(scan, three, "three"), ColumnExpr.Div(0, 2), "q"),
+        3,
+        greater,
+      ),
+    )
+    WideFields.knownRel(pushed).map(_.map(_.name)) shouldBe Some(
+      Vector("n", "m", "p", "three", "q"),
+    )
+  }
+
+  "a divide by a column" should "stay above the join, because it can throw" in {
+    val rel = Rel.Compute(inner, ColumnExpr.Div(0, 1), "q")
+    Optimize.simplify(rel) shouldBe rel
+  }
+
+  "a decimal compare" should "stay above the join, because a rescale can overflow" in {
+    val decimals = Rel.Scan(
+      Schema(
+        Vector(
+          ColumnField("n", ColumnKind.Int32),
+          ColumnField("d", ColumnKind.Decimal(18, 0)),
+          ColumnField("e", ColumnKind.Decimal(18, 2)),
+        ),
+      ),
+    )
+    val joined = Rel.Join(decimals, right, JoinKey(0), JoinKey(0), None, outer = false)
+    val rel = Rel.Compute(joined, ColumnExpr.Compare(CompareOp.Gt, 1, 2), "q")
+    Optimize.simplify(rel) shouldBe rel
+  }
+
+  "a compute on the right of a left join" should "stay above the join" in {
+    val left = Rel.Join(scan, right, JoinKey(0), JoinKey(0), None, outer = true)
+    val rel = Rel.Compute(left, ColumnExpr.IsNull(2), "q")
+    Optimize.simplify(rel) shouldBe rel
+  }
+
+  "a compute on the right of an inner join" should "move to the right side" in {
+    val rel = Rel.Compute(inner, ColumnExpr.IsNull(2), "q")
+    Optimize.simplify(rel) shouldBe
+      Rel.Join(
+        scan,
+        Rel.Compute(right, ColumnExpr.IsNull(1), "q"),
+        JoinKey(0),
+        JoinKey(0),
+        None,
+        false,
+      )
+  }
+
+  "a throwing compute over a projected join" should "keep its place" in {
+    val rel = Rel.Compute(
+      Rel.Project(inner, Vector(0 -> "n", 1 -> "m", 2 -> "p")),
+      ColumnExpr.Div(0, 1),
+      "q",
+    )
+    Optimize.simplify(rel) shouldBe rel
+  }
+
+  "a group over an inner join" should "read only its columns through the join" in {
+    val rel = Rel.Aggregate(inner, Vector(0), Vector(Measure.Sum(1)))
+    Optimize.simplify(rel) shouldBe Rel.Aggregate(
+      Rel.Project(
+        Rel.Join(scan, Rel.Project(right, Vector(0 -> "c0")), JoinKey(0), JoinKey(0), None, false),
+        Vector(0 -> "n", 1 -> "m"),
+      ),
+      Vector(0),
+      Vector(Measure.Sum(1)),
+    )
+  }

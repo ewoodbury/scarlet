@@ -351,16 +351,6 @@ class TestColumnStage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     }
   }
 
-  "PhysicalOp.Columns" should "be refused by ColumnStage" in {
-    val op = PhysicalOp.Columns(ColumnOp.Scan(Schema(Vector(ColumnField("n", ColumnKind.Int32)))))
-    val query = QueryContext.compatibility
-    ColumnStage.run(op, query) shouldBe Option.empty[Seq[Partition[WideRow]]]
-    val thrown = intercept[IllegalStateException] {
-      ColumnStage.partitions(op, query)
-    }
-    thrown.getMessage shouldBe s"column stage does not accept ${op.shape}"
-  }
-
   "the default path" should "collect the staged rows without a shuffle write" in {
     val saved = ScarletConf.get
     try

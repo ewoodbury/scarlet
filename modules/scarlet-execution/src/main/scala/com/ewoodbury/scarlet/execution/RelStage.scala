@@ -157,6 +157,16 @@ private[execution] object RelStage:
         WidePack.keep(Partition(WidePack.rowsOf(part.data).toVector), spec)
       }
       (projected, rest)
+    // Optimize can move a compute under a join, onto a side that only runs here.
+    case Rel.Compute(input, expr, name) =>
+      val (parts, rest) = run(input, sources, query)
+      if emptyParts(parts) then (Seq(Partition(Vector.empty[WideRow])), rest)
+      else
+        WidePack
+          .fieldsFromParts(parts)
+          .flatMap(fields => compute(columnScan(parts, fields), expr, name)) match
+          case Some(op) => (ColumnStage.partitions(op, query), rest)
+          case None => throw refused(rel)
     case Rel.Sort(input, keys) =>
       val (parts, rest) = run(input, sources, query)
       val fields = WidePack.fieldsFromParts(parts).getOrElse {
@@ -231,17 +241,13 @@ private[execution] object RelStage:
   ): Option[PhysicalOp] =
     WideLowering.fieldsOf(child) match
       case Some(fields) if fields.lift(column).exists(field => compare.allows(field.kind)) =>
-        val kindField = fields(column)
-        ColumnLower.lower(
-          ColumnOp.Filter(ColumnOp.Scan(Schema(Vector(kindField))), column, compare),
-          child,
-        )
+        Some(PhysicalOp.WideFilter(child, column, compare))
       case _ => None
 
   private def project(child: PhysicalOp, spec: Vector[(Int, String)]): Option[PhysicalOp] =
     WideLowering.fieldsOf(child) match
       case Some(fields) if legal(spec, fields) =>
-        ColumnLower.lower(ColumnOp.Project(ColumnOp.Scan(Schema(fields)), spec), child)
+        Some(PhysicalOp.WideProject(child, spec))
       case _ => None
 
   private def compute(child: PhysicalOp, expr: ColumnExpr, name: String): Option[PhysicalOp] =
@@ -251,7 +257,7 @@ private[execution] object RelStage:
         case Some(fields)
             if ColumnExpr.resultKind(expr, fields).isDefined &&
               !fields.exists(field => field.name.equals(name)) =>
-          ColumnLower.lower(ColumnOp.Compute(ColumnOp.Scan(Schema(fields)), expr, name), child)
+          Some(PhysicalOp.WideCompute(child, expr, name))
         case _ => None
 
   private def group(
@@ -268,12 +274,12 @@ private[execution] object RelStage:
   private def sort(child: PhysicalOp, keys: Vector[SortKey]): Option[PhysicalOp] =
     WideLowering.fieldsOf(child) match
       case Some(fields) if keys.nonEmpty && keys.forall(key => sortable(fields, key.ordinal)) =>
-        ColumnLower.lower(ColumnOp.Sort(ColumnOp.Scan(Schema(fields)), keys), child)
+        Some(PhysicalOp.WideSort(child, keys))
       case _ => None
 
   private def limit(child: PhysicalOp, count: Int, skip: Int): Option[PhysicalOp] =
     if count < 0 || skip < 0 then None
-    else ColumnLower.lower(ColumnOp.Limit(ColumnOp.Scan(Schema.empty), count, skip), child)
+    else Some(PhysicalOp.WideLimit(child, count, skip))
 
   private def keysOk(
       left: PhysicalOp,
