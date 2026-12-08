@@ -317,14 +317,39 @@ object WideOrder:
 
   private def orderOfKeys(keys: Array[SortKey]): Array[Int] =
     if keys.length == 1 then orderOfKey(keys(0))
-    else
-      sortIndices(
-        keyLength(keys(0)),
-        new IndexOrder:
-          def before(left: Int, right: Int): Boolean =
-            val cmp = compareKeys(keys, left, right)
-            if cmp != 0 then cmp < 0 else left < right,
-      )
+    else radixKeys(keys).getOrElse(compareKeyOrder(keys))
+
+  /**
+   * Stable int radix passes, last key first, so each pass keeps the order of the keys after it.
+   * [[None]] when a key is not a fully present int, or a long outside int.
+   */
+  private def radixKeys(keys: Array[SortKey]): Option[Array[Int]] =
+    val rows = keyLength(keys(0))
+    val packed = keys.iterator
+      .map {
+        case SortKey.Number(values, present, descending) =>
+          val out = new Array[Int](rows)
+          Option.when(packInts(values, present, descending, out))(out)
+        case _ => None
+      }
+      .takeWhile(_.isDefined)
+      .flatten
+      .toVector
+    Option.when(packed.length == keys.length) {
+      val order = Array.range(0, rows)
+      val words = Validity.allValid(rows).words
+      packed.reverseIterator.foreach(IntIndexSort.sort(_, words, order))
+      order
+    }
+
+  private def compareKeyOrder(keys: Array[SortKey]): Array[Int] =
+    sortIndices(
+      keyLength(keys(0)),
+      new IndexOrder:
+        def before(left: Int, right: Int): Boolean =
+          val cmp = compareKeys(keys, left, right)
+          if cmp != 0 then cmp < 0 else left < right,
+    )
 
   private def compareKeys(keys: Array[SortKey], left: Int, right: Int): Int =
     var i = 0
