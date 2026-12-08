@@ -10,7 +10,8 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, Measure}
  * on the [[WideGroup]] key table and gives the same groups and fields as [[WideGroupList]]: a null
  * key is dropped, a null measure counts but leaves sum, min, and max alone, and a present count is
  * zero for a key whose values are all null. A list with no key is one group on the same
- * accumulators. Other lists stay on [[WideGroupList]].
+ * accumulators, and a list on one string key uses the string key table. Other lists stay on
+ * [[WideGroupList]].
  */
 final class TestWideGroupListed extends AnyFlatSpec with Matchers:
 
@@ -20,6 +21,7 @@ final class TestWideGroupListed extends AnyFlatSpec with Matchers:
       column match
         case c: Int32Column => Some(c.values(row).toLong)
         case c: Int64Column => Some(c.values(row))
+        case c: DictUtf8Column => Some(c.dictionary(c.codes(row)).hashCode.toLong)
         case other => fail(s"unexpected $other")
 
   private def rows(batch: ColumnBatch): Set[Vector[Option[Long]]] =
@@ -99,4 +101,22 @@ final class TestWideGroupListed extends AnyFlatSpec with Matchers:
     }
     val f = fields(false)
     WideGroup.listed(Seq.empty, f, Vector.empty, Vector(Measure.Distinct(1))).isEmpty shouldBe true
+  }
+
+  it should "group a list on one string key like the list fold, a null key dropped" in {
+    val measures = Vector(Measure.Sum(1), Measure.Present(2), Measure.Min(1), Measure.Max(2))
+    val text = DictUtf8Column.fromNullable(
+      (0 until n).map(i => if i % 29 == 0 then None else Some(if i % 41 == 0 then "" else s"k${i % 53}")),
+    )
+    val f = ColumnField("k", ColumnKind.Utf8) +: fields(false).drop(1)
+    val input = batches(false).zip(ColumnBatches.slice(
+      new ColumnBatch(Vector(text.logicalType), Vector(text), n), 2000)).map { (batch, keys) =>
+      val columns = keys.columns.toVector.take(1) ++ batch.columns.toVector.drop(1)
+      new ColumnBatch(columns.map(_.logicalType), columns, batch.length)
+    }
+    val (out, batch) = WideGroup.listed(input, f, Vector(0), measures).get
+    val (expectedFields, expected) = WideGroupList.aggregate(input, f, Vector(0), measures)
+    out shouldBe expectedFields
+    batch.schema shouldBe expected.schema
+    rows(batch) shouldBe rows(expected)
   }

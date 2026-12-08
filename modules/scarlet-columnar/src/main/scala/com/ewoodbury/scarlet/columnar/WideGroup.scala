@@ -113,7 +113,7 @@ object WideGroup:
       case Measure.Distinct(_) => None
     }
     val keyed = keys match
-      case Vector(only) => integral(only).map(int => Some((only, int)))
+      case Vector(only) if textKey(fields, only) || integral(only).isDefined => Some(Some(only))
       case Vector() if distinct.isEmpty => Some(None)
       case _ => None
     for
@@ -121,28 +121,37 @@ object WideGroup:
       if columns.nonEmpty && columns.forall(integral(_).isDefined) && picks.forall(_.isDefined)
       out <- GroupShape.output(fields, keys, measures)
     yield
-      val present = body.exists(_.isInstanceOf[Measure.Present])
+      val (kinds, present) =
+        (columns.map(fields(_).kind), body.exists(_.isInstanceOf[Measure.Present]))
       key match
-        case None => (out, global(batches, fields, columns, picks.flatten, present))
-        case Some((at, intKey)) =>
-          val table = new Keys(intKey, columns.map(fields(_).kind), present)
-          table.absorb(batches, at, columns)
-          val grouped = table.emit(picks.flatten)
+        case None =>
+          val sides = kinds.map(new Measures(_, present))
+          batches.foreach(b => sides.indices.foreach(i => sides(i).rows(b, columns(i))(_ => 0)))
+          (out, laid(Vector.empty, sides, Array(0), picks.flatten))
+        case Some(at) =>
+          val grouped =
+            if textKey(fields, at) then
+              WideGroupText.listed(batches, at, columns, kinds, present, picks.flatten)
+            else
+              val table = new Keys(integral(at).contains(true), kinds, present)
+              table.absorb(batches, at, columns)
+              table.emit(picks.flatten)
           (out, distinct.fold(grouped)(WideDistinct.attach(grouped, batches, fields, at, None, _)))
 
-  /** One group over every row, written as [[Keys.emit]] writes a group past its key. */
-  private def global(
-      batches: Seq[ColumnBatch],
-      fields: Vector[ColumnField],
-      columns: Vector[Int],
+  /**
+   * Key columns, count, then every measure column, or with `picks` the column each pick names: an
+   * accumulator and 1 sum, 2 min, 3 max, or 4 present.
+   */
+  private[columnar] def laid(
+      keys: Vector[Column],
+      sides: Vector[Measures],
+      slots: Array[Int],
       picks: Vector[(Int, Int)],
-      present: Boolean,
   ): ColumnBatch =
-    val sides = columns.map(at => new Measures(fields(at).kind, present))
-    batches.foreach(batch => sides.indices.foreach(i => sides(i).rows(batch, columns(i))(_ => 0)))
-    val built = sides.map(_.columns(Array(0)))
-    val out = built(0)(0) +: picks.map((side, at) => built(side)(at))
-    new ColumnBatch(out.map(_.logicalType), out, 1)
+    val built = sides.map(_.columns(slots))
+    val out = keys ++ (if picks.isEmpty then built(0)
+                       else built(0)(0) +: picks.map((side, at) => built(side)(at)))
+    new ColumnBatch(out.map(_.logicalType), out, slots.length)
 
   private enum Family:
     case Ints, Longs, Doubles, Floats
@@ -513,10 +522,7 @@ object WideGroup:
         }
       }
 
-    /**
-     * Key, count, then every measure column, or with `picks` the column each pick names: an
-     * accumulator and 1 sum, 2 min, 3 max, or 4 present.
-     */
+    /** Key, then the columns [[laid]] writes. */
     def emit(picks: Vector[(Int, Int)] = Vector.empty): ColumnBatch =
       val rows = size
       val slots = new Array[Int](rows)
@@ -539,12 +545,7 @@ object WideGroup:
       val keyColumn: Column =
         if (intKey) then Int32Column.of(narrow, Validity.allValid(rows), rows)
         else Int64Column.of(wide, Validity.allValid(rows), rows)
-      val columns =
-        if picks.isEmpty then keyColumn +: measures.columns(slots)
-        else
-          val built = sides.map(_.columns(slots))
-          (Vector(keyColumn, built(0)(0)) ++ picks.map((side, at) => built(side)(at))).toVector
-      new ColumnBatch(columns.map(_.logicalType), columns, rows)
+      laid(Vector(keyColumn), sides, slots, picks)
 
     /** A narrow-pass survivor: a null key is dropped and a null value only counts. */
     def add(key: Long, keyPresent: Boolean, value: Long, valuePresent: Boolean): Unit =
