@@ -34,7 +34,8 @@ private[execution] object ColumnSort:
 
   /**
    * The first `count` rows of [[run]]. The kept rows are small, so only the key columns are
-   * reserved. When even those would spill, this is [[run]].
+   * reserved. When the count covers every row, or even the keys would spill, this is [[run]], so
+   * the full sort keeps its spill.
    */
   def top(
       parts: Seq[Partition[_]],
@@ -46,7 +47,7 @@ private[execution] object ColumnSort:
     val input = ColumnSlices.batchesOrEmpty(parts, fields)
     val rows = input.iterator.map(_.length.toLong).sum
     val estimate = rows * 9L * keys.size
-    if query.memory.shouldSpill(estimate) then run(parts, keys, query)
+    if rows <= count || query.memory.shouldSpill(estimate) then run(parts, keys, query)
     else
       val workers = math.max(query.conf.threadPoolSize, 1)
       val batch = query.memory.withReservation(estimate) {
