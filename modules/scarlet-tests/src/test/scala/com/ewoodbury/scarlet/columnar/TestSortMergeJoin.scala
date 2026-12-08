@@ -317,7 +317,7 @@ class TestSortMergeJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     BatchCodec.intPairs(rows)
 
   private def nullable(rows: Seq[(Option[Int], Option[Int])]): ColumnBatch =
-    BatchCodec.nullableIntPairs(rows)
+    NullableCodec.nullableIntPairs(rows)
 
   private def presentTriples(
       rows: Seq[(Int, Option[Int], Option[Int])],

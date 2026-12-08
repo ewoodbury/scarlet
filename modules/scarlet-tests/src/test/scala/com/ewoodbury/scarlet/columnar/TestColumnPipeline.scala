@@ -28,9 +28,9 @@ class TestColumnPipeline extends AnyFlatSpec with Matchers:
 
   it should "keep a valued partial beside a null partial, and a null sum when every partial is null" in {
     val batches = Vector(
-      BatchCodec.nullableIntPairs(Seq((Some(1), Some(7)), (Some(2), None))),
-      BatchCodec.nullableIntPairs(Seq((Some(1), None), (Some(2), None), (Some(5), None))),
-      BatchCodec.nullableIntPairs(Seq((Some(5), Some(9)), (Some(3), Some(4)))),
+      NullableCodec.nullableIntPairs(Seq((Some(1), Some(7)), (Some(2), None))),
+      NullableCodec.nullableIntPairs(Seq((Some(1), None), (Some(2), None), (Some(5), None))),
+      NullableCodec.nullableIntPairs(Seq((Some(5), Some(9)), (Some(3), Some(4)))),
     )
 
     val once = sums(runSum(batches, parallelism = 1), requireValues = false)
@@ -41,7 +41,7 @@ class TestColumnPipeline extends AnyFlatSpec with Matchers:
   }
 
   it should "merge a null partial with a valued partial inside one batch" in {
-    val batch = BatchCodec.nullableIntPairs(
+    val batch = NullableCodec.nullableIntPairs(
       Seq(
         (Some(1), Some(7)),
         (Some(2), Some(1)),
@@ -61,8 +61,8 @@ class TestColumnPipeline extends AnyFlatSpec with Matchers:
 
   it should "meet a null partial and a valued partial in one bucket" in {
     val batches = Vector(
-      BatchCodec.nullableIntPairs(Seq((Some(1), None), (Some(2), None))),
-      BatchCodec.nullableIntPairs(Seq((Some(1), Some(7)), (Some(2), None))),
+      NullableCodec.nullableIntPairs(Seq((Some(1), None), (Some(2), None))),
+      NullableCodec.nullableIntPairs(Seq((Some(1), Some(7)), (Some(2), None))),
     )
 
     val once = sums(runSum(batches, parallelism = 1), requireValues = false)
@@ -174,12 +174,12 @@ class TestColumnPipeline extends AnyFlatSpec with Matchers:
 
   it should "drop null keys on either side and preserve a null value" in {
     val build = Vector(
-      BatchCodec.nullableIntPairs(
+      NullableCodec.nullableIntPairs(
         Seq((None, Some(99)), (Some(1), None), (Some(1), Some(10))),
       ),
     )
     val probe = Vector(
-      BatchCodec.nullableIntPairs(Seq((None, Some(7)), (Some(1), Some(100)), (Some(3), None))),
+      NullableCodec.nullableIntPairs(Seq((None, Some(7)), (Some(1), Some(100)), (Some(3), None))),
     )
     val hashed = ColumnPipeline.innerJoin(probe, build, 4, parallelism = 1, batchSize = 8)
     val joined = broadcast(probe, build, parallelism = 1)
@@ -206,10 +206,10 @@ class TestColumnPipeline extends AnyFlatSpec with Matchers:
     probeBuckets.map(_.length) shouldBe explicitOff.map(_.length)
     probeBuckets.map(_.length).sum shouldBe 2
 
-    val nullBuild = Vector(BatchCodec.nullableIntPairs(Seq((None, Some(1)), (None, Some(2)))))
+    val nullBuild = Vector(NullableCodec.nullableIntPairs(Seq((None, Some(1)), (None, Some(2)))))
     val presentProbe = Vector(BatchCodec.intPairs(Seq((1, 3))))
     broadcast(presentProbe, nullBuild, parallelism = 1).map(_.length) shouldBe Seq(0)
-    val nullProbe = Vector(BatchCodec.nullableIntPairs(Seq((None, Some(3)))))
+    val nullProbe = Vector(NullableCodec.nullableIntPairs(Seq((None, Some(3)))))
     broadcast(nullProbe, presentProbe, parallelism = 1).map(_.length) shouldBe Seq(0)
   }
 

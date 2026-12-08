@@ -285,6 +285,54 @@ class TestColumnStage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     }
   }
 
+  "a fused filter then long group" should "match the staged group over the same survivors" in {
+    val rows = 20000
+    val keys = Array.tabulate(rows)(row => (row * 7919L) % 613L - 300L)
+    val keyed = Array.tabulate(rows)(row => row % 11 != 0)
+    val values = Array.tabulate(rows)(row => (row * 31L) % 1000L - 500L)
+    val valued = Array.tabulate(rows)(row => row % 13 != 0)
+    val gate = Array.tabulate(rows)(row => (row * 17) % 100)
+    val kept = (0 until rows).filter(row => gate(row) < 60).toArray
+    val fused = DistCollection
+      .ofColumns(
+        Vector(
+          WideInput.nullableLongs("k", keys, keyed),
+          WideInput.nullableLongs("v", values, valued),
+          WideInput.ints("g", gate),
+        ),
+        3,
+      )
+      .filterColumn(2, ColumnCompare(CompareOp.Lt, ColumnLiteral.Int32(60)))
+      .groupColumns(0, 1)
+    val staged = DistCollection
+      .ofColumns(
+        Vector(
+          WideInput.nullableLongs("k", kept.map(keys), kept.map(keyed)),
+          WideInput.nullableLongs("v", kept.map(values), kept.map(valued)),
+          WideInput.ints("g", kept.map(gate)),
+        ),
+        3,
+      )
+      .groupColumns(0, 1)
+    withShuffleWidth(4) {
+      val expected = bag(stage(staged))
+      expected.size shouldBe 613
+      bag(stage(fused)) shouldBe expected
+    }
+    val saved = ScarletConf.get
+    ScarletConf.set(
+      saved.copy(
+        defaultShufflePartitions = 4,
+        threadPoolSize = 2,
+        spillEnabled = true,
+        spillBudgetBytes = 1024L,
+        columnarExecution = true,
+      ),
+    )
+    try sorted(collected(fused)) shouldBe sorted(collected(staged))
+    finally ScarletConf.set(saved)
+  }
+
   "a group then filter" should "filter the group rows" in {
     withShuffleWidth(4) {
       val big = ColumnCompare(CompareOp.Gt, ColumnLiteral.Int32(1))

@@ -42,9 +42,9 @@ class TestColumnKernelFilter extends AnyFlatSpec with Matchers with ColumnKernel
     val bools = Seq(Some(true), Some(false), None)
 
     val filteredInts = ColumnKernel.filterInt32(BatchCodec.nullableInts(ints), 0, _ >= 0)
-    BatchCodec.decodeNullableInts(filteredInts) shouldBe Seq(Some(0), Some(1))
+    NullableCodec.decodeNullableInts(filteredInts) shouldBe Seq(Some(0), Some(1))
 
-    BatchCodec.decodeNullableLongs(
+    NullableCodec.decodeNullableLongs(
       ColumnKernel.filterInt64(
         BatchCodec.nullableLongs(longs),
         0,
@@ -55,7 +55,7 @@ class TestColumnKernelFilter extends AnyFlatSpec with Matchers with ColumnKernel
       ),
     ) shouldBe Seq(Some(Long.MinValue))
 
-    BatchCodec.decodeNullableFloat64s(
+    NullableCodec.decodeNullableFloat64s(
       ColumnKernel.filterFloat64(
         BatchCodec.nullableFloat64s(floats),
         0,
@@ -63,7 +63,7 @@ class TestColumnKernelFilter extends AnyFlatSpec with Matchers with ColumnKernel
       ),
     ) shouldBe Seq(Some(1.0))
 
-    BatchCodec.decodeNullableBools(
+    NullableCodec.decodeNullableBools(
       ColumnKernel.filterBool(
         BatchCodec.nullableBools(bools),
         0,
@@ -102,7 +102,7 @@ class TestColumnKernelFilter extends AnyFlatSpec with Matchers with ColumnKernel
 
     val filtered = ColumnKernel.filterInt32(batch, 0, _ >= 2)
 
-    BatchCodec.decodeNullableIntPairs(filtered) shouldBe Seq((Some(2), None), (Some(3), Some(8)))
+    NullableCodec.decodeNullableIntPairs(filtered) shouldBe Seq((Some(2), None), (Some(3), Some(8)))
     at(filtered, 1) match
       case column: Int32Column =>
         column.values(0) shouldBe 0
@@ -155,7 +155,7 @@ class TestColumnKernelFilter extends AnyFlatSpec with Matchers with ColumnKernel
     }
 
     val filtered = ColumnKernel.filterInt32(
-      BatchCodec.nullableIntPairs(rows),
+      NullableCodec.nullableIntPairs(rows),
       0,
       value => value % 2 == 0,
     )
@@ -163,7 +163,7 @@ class TestColumnKernelFilter extends AnyFlatSpec with Matchers with ColumnKernel
     val expected = rows.collect {
       case (Some(value), right) if value % 2 == 0 => (Some(value), right)
     }
-    BatchCodec.decodeNullableIntPairs(filtered) shouldBe expected
+    NullableCodec.decodeNullableIntPairs(filtered) shouldBe expected
     filtered.length shouldBe expected.length
   }
 
@@ -214,8 +214,8 @@ class TestColumnKernelFilter extends AnyFlatSpec with Matchers with ColumnKernel
           case None => false,
     )
 
-    BatchCodec.decodeNullableStrings(kept) shouldBe Seq(Some("a"), None, Some("a"))
-    BatchCodec.decodeNullableStrings(dropped) shouldBe Seq(Some("bb"))
+    NullableCodec.decodeNullableStrings(kept) shouldBe Seq(Some("a"), None, Some("a"))
+    NullableCodec.decodeNullableStrings(dropped) shouldBe Seq(Some("bb"))
     utf8(kept).dictionary should be theSameInstanceAs utf8(input).dictionary
     utf8(kept).isValid(1) shouldBe false
     utf8(kept).codes(1) shouldBe 0
@@ -386,7 +386,7 @@ class TestColumnKernelFilter extends AnyFlatSpec with Matchers with ColumnKernel
 
     calls.get() shouldBe 3
     filtered.length shouldBe 2
-    BatchCodec.decodeNullableIntPairs(filtered) shouldBe Seq(
+    NullableCodec.decodeNullableIntPairs(filtered) shouldBe Seq(
       (Some(2), Some(20)),
       (None, Some(30)),
     )
@@ -455,7 +455,7 @@ class TestColumnKernelFilter extends AnyFlatSpec with Matchers with ColumnKernel
     val whole = ColumnKernel.filterInt32(ints, 0, value => value >= 0)
     val ranged = ColumnKernel.filterInt32(ints, 0, 0, ints.length, value => value >= 0)
 
-    BatchCodec.decodeNullableInts(whole) shouldBe Seq(Some(1), Some(4), Some(0))
+    NullableCodec.decodeNullableInts(whole) shouldBe Seq(Some(1), Some(4), Some(0))
     sameIntBatch(whole, ranged)
     int32(ranged).values should not be theSameInstanceAs(int32(ints).values)
     int32(whole).values.length shouldBe ints.length
@@ -471,14 +471,14 @@ class TestColumnKernelFilter extends AnyFlatSpec with Matchers with ColumnKernel
     int32(wholeShort).values.length shouldBe shortened.length
     raw shouldBe Array(1, -2, 8, 99)
 
-    val pairs = BatchCodec.nullableIntPairs(
+    val pairs = NullableCodec.nullableIntPairs(
       Seq((Some(0), Some(1)), (None, Some(9)), (Some(2), None), (Some(3), Some(4))),
     )
     val wholePairs = ColumnKernel.filterInt32(pairs, 0, value => value % 2 == 0)
     val rangedPairs =
       ColumnKernel.filterInt32(pairs, 0, 0, pairs.length, value => value % 2 == 0)
 
-    BatchCodec.decodeNullableIntPairs(wholePairs) shouldBe Seq(
+    NullableCodec.decodeNullableIntPairs(wholePairs) shouldBe Seq(
       (Some(0), Some(1)),
       (Some(2), None),
     )
@@ -493,7 +493,7 @@ class TestColumnKernelFilter extends AnyFlatSpec with Matchers with ColumnKernel
     val rangedLongs =
       ColumnKernel.filterInt64(longBatch, 0, 0, longBatch.length, value => value > 0L)
 
-    BatchCodec.decodeNullableLongs(wholeLongs) shouldBe Seq(Some(1L), Some(4L))
+    NullableCodec.decodeNullableLongs(wholeLongs) shouldBe Seq(Some(1L), Some(4L))
     sameLongBatch(wholeLongs, rangedLongs)
     long64(wholeLongs).values.length shouldBe longBatch.length
   }

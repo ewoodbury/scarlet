@@ -141,10 +141,10 @@ class TestFullOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
   }
 
   it should "record an absence bit on either value" in {
-    val probe = BatchCodec.nullableIntPairs(
+    val probe = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(
       Seq((Some(1), Some(10)), (Some(2), Some(11)), (None, Some(7))),
     )
-    val build = BatchCodec.nullableIntPairs(
+    val build = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(
       Seq((Some(1), Some(100)), (Some(4), Some(40)), (None, Some(99))),
     )
     val parts = ColumnPipeline.broadcastFullOuterJoin(
@@ -202,7 +202,7 @@ class TestFullOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
   }
 
   it should "emit every build row from an empty probe vector" in {
-    val build = BatchCodec.nullableIntPairs(
+    val build = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(
       Seq((Some(1), Some(100)), (None, Some(7)), (Some(4), Some(40))),
     )
     val parts = ColumnPipeline.broadcastFullOuterJoin(
@@ -513,10 +513,10 @@ class TestFullOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
   }
 
   it should "copy a null value and mark a missing partner absent" in {
-    val probe = BatchCodec.nullableIntPairs(Seq((Some(1), None), (Some(3), Some(30))))
-    val build = BatchCodec.nullableIntPairs(Seq((Some(1), Some(100)), (Some(4), Some(40))))
+    val probe = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(Seq((Some(1), None), (Some(3), Some(30))))
+    val build = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(Seq((Some(1), Some(100)), (Some(4), Some(40))))
     val present = BatchCodec.intPairs(Seq((1, 10), (3, 30)))
-    val nullBuild = BatchCodec.nullableIntPairs(Seq((Some(1), None), (Some(4), Some(40))))
+    val nullBuild = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(Seq((Some(1), None), (Some(4), Some(40))))
     val budget = ScarletConf.get.broadcastBuildBudgetBytes
     val broadcast = ColumnPipeline.broadcastFullOuterJoin(
       Vector(probe),
@@ -584,7 +584,7 @@ class TestFullOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
     val probe = Vector(BatchCodec.intPairs(Seq((1, 10))))
     // Three present keys enter the table. The null key is carried beside it.
     val build = Vector(
-      BatchCodec.nullableIntPairs(
+      com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(
         Seq((Some(1), Some(100)), (Some(2), Some(200)), (Some(3), Some(300)), (None, Some(9))),
       ),
     )
@@ -777,10 +777,10 @@ class TestFullOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
     )
     ColumnarPlanner.tryRun(plan).isDefined shouldBe true
     agree(collect(plan, columnar = true), collect(plan, columnar = false))
-    val probe = BatchCodec.nullableIntPairs(
+    val probe = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(
       Seq((Some(1), None), (Some(2), Some(20)), (Some(3), Some(30))),
     )
-    val build = BatchCodec.nullableIntPairs(
+    val build = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(
       Seq((Some(1), Some(100)), (Some(2), None), (Some(4), Some(40))),
     )
     val joined = ColumnPipeline.sortMergeFullOuterJoin(

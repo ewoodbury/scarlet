@@ -319,8 +319,8 @@ class TestSortMergeRuns extends AnyFlatSpec with Matchers with BeforeAndAfterEac
       batchSize: Int,
   ): Vector[ColumnBatch] =
     ColumnPipeline.sortMergeJoin(
-      Vector(BatchCodec.nullableIntPairs(left)),
-      Vector(BatchCodec.nullableIntPairs(right)),
+      Vector(NullableCodec.nullableIntPairs(left)),
+      Vector(NullableCodec.nullableIntPairs(right)),
       numPartitions = 1,
       parallelism = 1,
       batchSize = batchSize,
@@ -341,7 +341,7 @@ class TestSortMergeRuns extends AnyFlatSpec with Matchers with BeforeAndAfterEac
       left: Seq[(Option[Int], Option[Int])],
       right: Seq[(Option[Int], Option[Int])],
   ): ColumnBatch =
-    SortMerge.join(BatchCodec.nullableIntPairs(left), BatchCodec.nullableIntPairs(right))
+    SortMerge.join(NullableCodec.nullableIntPairs(left), NullableCodec.nullableIntPairs(right))
 
   private def rowPairs(left: Seq[(Int, Int)], right: Seq[(Int, Int)]): Seq[(Int, (Int, Int))] =
     val saved = ScarletConf.get

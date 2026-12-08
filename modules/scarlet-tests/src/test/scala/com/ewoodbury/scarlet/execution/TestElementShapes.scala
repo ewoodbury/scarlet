@@ -210,7 +210,7 @@ class TestElementShapes extends AnyFlatSpec with Matchers:
     val expected = reference(rows, shape, intFilters, intMaps)
     val collected = ElementPipeline.ints(morsel, plan)
     collected.length shouldBe expected.length
-    BatchCodec.decodeNullableInts(collected) shouldBe expected
+    com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableInts(collected) shouldBe expected
     ElementSum.sumInts(morsel, plan) shouldBe sumInts(expected)
 
   private def checkFloats(
@@ -223,7 +223,7 @@ class TestElementShapes extends AnyFlatSpec with Matchers:
     val expected = reference(rows, shape, floatFilters, floatMaps)
     val collected = ElementPipeline.floats(morsel, plan)
     collected.length shouldBe expected.length
-    BatchCodec.decodeNullableFloat64s(collected) shouldBe expected
+    com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableFloat64s(collected) shouldBe expected
     ElementSum.sumFloats(sumBatch, plan) shouldBe sumDoubles(expected)
 
   private def checkStrings(
@@ -235,7 +235,7 @@ class TestElementShapes extends AnyFlatSpec with Matchers:
     val expected = reference(rows, shape, stringFilters, stringMaps)
     val collected = ElementPipeline.strings(morsel, plan)
     collected.length shouldBe expected.length
-    BatchCodec.decodeNullableStrings(collected) shouldBe expected
+    com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableStrings(collected) shouldBe expected
 
   private def reference[A](
       rows: Vector[Option[A]],

@@ -83,7 +83,7 @@ class TestShuffledGroupedSum extends AnyFlatSpec with Matchers:
       (Some(1), None),
       (None, None),
     )
-    val batch = BatchCodec.nullableIntPairs(rows)
+    val batch = NullableCodec.nullableIntPairs(rows)
     val indexed = partial(batch)
     val hashed = HashAggregate.sumInt32(batch, 0, 1)
 

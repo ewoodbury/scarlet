@@ -119,7 +119,7 @@ class TestRadixSort extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   it should "radix a selection that skips a null and fall back when that null is live" in {
-    val batch = BatchCodec.nullableIntPairs(
+    val batch = NullableCodec.nullableIntPairs(
       Seq(
         (Some(3), Some(1)),
         (None, Some(9)),
@@ -338,7 +338,7 @@ class TestRadixSort extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       RadixPass.longSortsForTest should be > 0
 
   private def agreeNullableInts(rows: Seq[(Option[Int], Option[Int])]): Unit =
-    val batch = BatchCodec.nullableIntPairs(rows)
+    val batch = NullableCodec.nullableIntPairs(rows)
     RadixPass.resetForTest()
     val parts = RankSplit.sortAndSplit(Vector(batch), partitions = 3, parallelism = 2)
     intCells(parts) shouldBe rows.sortBy(pair => pair._1.getOrElse(0))

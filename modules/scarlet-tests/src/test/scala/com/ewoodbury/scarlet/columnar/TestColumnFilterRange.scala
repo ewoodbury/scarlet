@@ -234,7 +234,7 @@ class TestColumnFilterRange extends AnyFlatSpec with Matchers with ColumnKernelF
 
     calls.get() shouldBe 4
     filtered.length shouldBe 3
-    BatchCodec.decodeNullableStrings(filtered) shouldBe Seq(None, Some(""), Some("in"))
+    NullableCodec.decodeNullableStrings(filtered) shouldBe Seq(None, Some(""), Some("in"))
     val column = utf8(filtered)
     column.dictionary should be theSameInstanceAs dictionary
     column.codes.length shouldBe length
@@ -246,7 +246,7 @@ class TestColumnFilterRange extends AnyFlatSpec with Matchers with ColumnKernelF
     column.codes should not be theSameInstanceAs(codes)
 
     val outside = ColumnKernel.filterUtf8(batch, 0, 0, 3, value => keepText(value))
-    BatchCodec.decodeNullableStrings(outside) shouldBe Seq(None, Some(""))
+    NullableCodec.decodeNullableStrings(outside) shouldBe Seq(None, Some(""))
     utf8(outside).dictionary should be theSameInstanceAs dictionary
   }
 
@@ -323,7 +323,7 @@ class TestColumnFilterRange extends AnyFlatSpec with Matchers with ColumnKernelF
     val whole = ColumnKernel.filterUtf8(batch, 0, value => keepText(value))
     val ranged = ColumnKernel.filterUtf8(batch, 0, 0, batch.length, value => keepText(value))
 
-    BatchCodec.decodeNullableStrings(whole) shouldBe Seq(Some("in"), None, Some(""), Some("in"))
+    NullableCodec.decodeNullableStrings(whole) shouldBe Seq(Some("in"), None, Some(""), Some("in"))
     sameUtf8Batch(whole, ranged)
     utf8(ranged).dictionary should be theSameInstanceAs utf8(batch).dictionary
     utf8(whole).codes.length shouldBe batch.length
@@ -339,7 +339,7 @@ class TestColumnFilterRange extends AnyFlatSpec with Matchers with ColumnKernelF
     val rangedShort =
       ColumnKernel.filterUtf8(shortened, 0, 0, shortened.length, value => keepText(value))
 
-    BatchCodec.decodeNullableStrings(wholeShort) shouldBe Seq(Some("in"), Some(""), Some("in"))
+    NullableCodec.decodeNullableStrings(wholeShort) shouldBe Seq(Some("in"), Some(""), Some("in"))
     sameUtf8Batch(wholeShort, rangedShort)
     utf8(wholeShort).dictionary should be theSameInstanceAs dictionary
     rawCodes shouldBe Array(0, 1, 0, 2)
@@ -546,7 +546,7 @@ class TestColumnFilterRange extends AnyFlatSpec with Matchers with ColumnKernelF
     val whole = ColumnKernel.filterBool(batch, 0, value => value)
     val ranged = ColumnKernel.filterBool(batch, 0, 0, batch.length, value => value)
 
-    BatchCodec.decodeNullableBools(whole) shouldBe Seq(Some(true), Some(true))
+    NullableCodec.decodeNullableBools(whole) shouldBe Seq(Some(true), Some(true))
     sameBoolBatch(whole, ranged)
     boolColumn(ranged).values should not be theSameInstanceAs(boolColumn(batch).values)
     boolColumn(whole).values.length shouldBe batch.length
@@ -822,7 +822,7 @@ class TestColumnFilterRange extends AnyFlatSpec with Matchers with ColumnKernelF
 
     calls.get() shouldBe 3
     mapped.length shouldBe length
-    BatchCodec.decodeNullableStrings(mapped) shouldBe Seq(Some("IN"), Some(""), None)
+    NullableCodec.decodeNullableStrings(mapped) shouldBe Seq(Some("IN"), Some(""), None)
     val column = utf8(mapped)
     column.dictionary shouldNot be theSameInstanceAs dictionary
     column.dictionary.toSeq shouldBe Seq("IN", "")
@@ -878,7 +878,7 @@ class TestColumnFilterRange extends AnyFlatSpec with Matchers with ColumnKernelF
     val whole = ColumnKernel.projectUtf8(batch, 0, mapper)
     val ranged = ColumnKernel.projectUtf8(batch, 0, 0, batch.length, mapper)
 
-    BatchCodec.decodeNullableStrings(whole) shouldBe Seq(
+    NullableCodec.decodeNullableStrings(whole) shouldBe Seq(
       Some("IN"),
       None,
       Some(""),
@@ -904,7 +904,7 @@ class TestColumnFilterRange extends AnyFlatSpec with Matchers with ColumnKernelF
     val wholeShort = ColumnKernel.projectUtf8(shortened, 0, mapper)
     val rangedShort = ColumnKernel.projectUtf8(shortened, 0, 0, shortened.length, mapper)
 
-    BatchCodec.decodeNullableStrings(wholeShort) shouldBe Seq(Some("IN"), Some(""), Some("IN"))
+    NullableCodec.decodeNullableStrings(wholeShort) shouldBe Seq(Some("IN"), Some(""), Some("IN"))
     utf8(rangedShort).dictionary.toSeq shouldBe utf8(wholeShort).dictionary.toSeq
     utf8(wholeShort).codes.toSeq shouldBe utf8(rangedShort).codes.toSeq
     utf8(wholeShort).dictionary shouldNot be theSameInstanceAs dictionary

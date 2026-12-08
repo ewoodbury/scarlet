@@ -130,7 +130,7 @@ class TestDenseGroupedSum extends AnyFlatSpec with Matchers:
       (None, Some(9)),
       (Some(8), Some(2)),
     )
-    val batch = BatchCodec.nullableIntPairs(rows)
+    val batch = NullableCodec.nullableIntPairs(rows)
     val keep: ColumnKernel.Int32Predicate = value => value > 0
     val map: ColumnKernel.Int32Map = value => value
 
@@ -275,59 +275,6 @@ class TestDenseGroupedSum extends AnyFlatSpec with Matchers:
     sums(Vector(table.compact())) shouldBe Map(Int.MaxValue -> Some(4L))
   }
 
-  it should "drop sums from a direct block that rejects its last key" in {
-    val table = new DenseSum.Accumulator
-    val limit = 8
-    val failed = BatchCodec.intPairs(
-      Seq((0, 10), (1, 20), (2, 30), (3, 40), (4, 50), (5, 60), (6, 70), (limit, 80)),
-    )
-    val follow = BatchCodec.intPairs(Seq((0, 1), (1, 1), (6, 1)))
-    table.prepareDirect(limit)
-    table.addDirect(int32(failed, 0), int32(failed, 1), start = 0, end = failed.length) shouldBe
-      false
-    table.abandonDirect()
-    table.prepareDirect(limit)
-    table.addDirect(int32(follow, 0), int32(follow, 1), start = 0, end = follow.length) shouldBe
-      true
-
-    sums(Vector(table.compactDirect())) shouldBe Map(0 -> Some(1L), 1 -> Some(1L), 6 -> Some(1L))
-  }
-
-  it should "write nothing when a later key falls outside the prefix" in {
-    val table = new DenseSum.Accumulator
-    val limit = 8
-    val failed = BatchCodec.intPairs((0 until limit).map(key => (key, 10 + key)) :+ (limit, 80))
-    val follow = BatchCodec.intPairs(Seq((0, 1), (3, 1)))
-    table.prepareDirect(limit)
-    table.addDirect(int32(failed, 0), int32(failed, 1), start = 0, end = failed.length) shouldBe
-      false
-    table.abandonDirect()
-    table.prepareDirect(limit)
-    table.addDirect(int32(follow, 0), int32(follow, 1), start = 0, end = follow.length) shouldBe
-      true
-
-    sums(Vector(table.compactDirect())) shouldBe Map(0 -> Some(1L), 3 -> Some(1L))
-  }
-
-  it should "clear slots written before a direct scan fails" in {
-    val table = new DenseSum.Accumulator
-    val limit = 8
-    val failed = BatchCodec.intPairs(Seq((0, 10), (1, 20), (2, 30), (3, 40)))
-    val follow = BatchCodec.intPairs(Seq((1, 5), (4, 7)))
-    table.prepareDirect(limit)
-    table.failAfter(2)
-    intercept[ArrayIndexOutOfBoundsException] {
-      val _ = table.addDirect(int32(failed, 0), int32(failed, 1), start = 0, end = failed.length)
-    }
-
-    table.touchedSlots should be > 0
-    table.prepareDirect(limit)
-    table.touchedSlots shouldBe 0
-    table.addDirect(int32(follow, 0), int32(follow, 1), start = 0, end = follow.length) shouldBe
-      true
-    sums(Vector(table.compactDirect())) shouldBe Map(1 -> Some(5L), 4 -> Some(7L))
-  }
-
   it should "drop a failed worker scan before the same window is reused" in {
     val failed = BatchCodec.intPairs((0 until 8).map(key => (key, 10 + key)))
     val follow = BatchCodec.intPairs(Seq((7, 1), (0, 2), (3, 4)))
@@ -370,19 +317,6 @@ class TestDenseGroupedSum extends AnyFlatSpec with Matchers:
     val next = BatchCodec.intPairs(Seq((204, 3), (200, 8)))
     table.addTrusted(int32(next, 0), int32(next, 1), start = 0, end = next.length)
     sums(Vector(table.compact())) shouldBe Map(200 -> Some(8L), 204 -> Some(3L))
-  }
-
-  it should "reject a direct scan whose values are not all present" in {
-    val stored = Array(0, 1)
-    val keys = Int32Column.of(stored, Validity.allValid(stored.length), stored.length)
-    val values = Int32Column.of(stored, Validity.pack(stored.length, row => row == 0), stored.length)
-    val table = new DenseSum.Accumulator
-    table.prepareDirect(4)
-
-    intercept[AssertionError] {
-      val _ = table.addDirect(keys, values, start = 0, end = stored.length)
-    }
-    table.touchedSlots shouldBe 0
   }
 
   "failure" should "not carry a rejected direct scan into the next morsel" in {

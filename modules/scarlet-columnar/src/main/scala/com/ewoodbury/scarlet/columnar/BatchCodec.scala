@@ -279,27 +279,6 @@ object BatchCodec extends BatchCodecParts:
   private[scarlet] def intPairsPreservingAbsence(values: Iterable[(Int, Int)]): ColumnBatch =
     IntPairEncode.pairs(values)
 
-  def nullableIntPairs(values: Seq[(Option[Int], Option[Int])]): ColumnBatch =
-    val n = values.size
-    val leftValues = new Array[Int](n)
-    val rightValues = new Array[Int](n)
-    val leftPresent = new Array[Boolean](n)
-    val rightPresent = new Array[Boolean](n)
-    values.iterator.zipWithIndex.foreach { (pair, row) =>
-      pair._1.foreach { value =>
-        leftValues(row) = value
-        leftPresent(row) = true
-      }
-      pair._2.foreach { value =>
-        rightValues(row) = value
-        rightPresent(row) = true
-      }
-    }
-    pairBatch(
-      Int32Column.of(leftValues, Validity.pack(n, row => leftPresent(row)), n),
-      Int32Column.of(rightValues, Validity.pack(n, row => rightPresent(row)), n),
-    )
-
   def decodeInts(batch: ColumnBatch): Seq[Int] = decodeInts(batch, batch.length)
 
   def decodeInts(batch: ColumnBatch, maxRows: Int): Seq[Int] =
@@ -335,12 +314,6 @@ object BatchCodec extends BatchCodecParts:
     val boxed = Array.tabulate[AnyRef](rows)(row => intRef(column, row))
     ArraySeq.unsafeWrapArray(boxed).asInstanceOf[Seq[Int]]
 
-  def decodeNullableInts(batch: ColumnBatch): Seq[Option[Int]] =
-    val column = int32(batch)
-    Seq.tabulate(column.length) { row =>
-      if (column.isValid(row)) Some(column.values(row)) else None
-    }
-
   def decodeLongs(batch: ColumnBatch): Seq[Long] = decodeLongs(batch, batch.length)
 
   /**
@@ -374,12 +347,6 @@ object BatchCodec extends BatchCodecParts:
     Seq.tabulate(rows) { row =>
       require(column.isValid(row), s"null Int64 at row $row")
       column.values(row)
-    }
-
-  def decodeNullableLongs(batch: ColumnBatch): Seq[Option[Long]] =
-    val column = int64(batch)
-    Seq.tabulate(column.length) { row =>
-      if (column.isValid(row)) Some(column.values(row)) else None
     }
 
   def decodeFloat64s(batch: ColumnBatch): Seq[Double] = decodeFloat64s(batch, batch.length)
@@ -419,12 +386,6 @@ object BatchCodec extends BatchCodecParts:
   private def doubleRef(column: Float64Column, row: Int): java.lang.Double =
     if (column.isValid(row)) java.lang.Double.valueOf(column.values(row)) else null
 
-  def decodeNullableFloat64s(batch: ColumnBatch): Seq[Option[Double]] =
-    val column = float64(batch)
-    Seq.tabulate(column.length) { row =>
-      if (column.isValid(row)) Some(column.values(row)) else None
-    }
-
   def decodeBools(batch: ColumnBatch): Seq[Boolean] = decodeBools(batch, batch.length)
 
   def decodeBools(batch: ColumnBatch, maxRows: Int): Seq[Boolean] =
@@ -456,18 +417,6 @@ object BatchCodec extends BatchCodecParts:
     Seq.tabulate(rows) { row =>
       if (column.isValid(row)) then column.dictionary(column.codes(row))
       else stringElement(None)
-    }
-
-  def decodeNullableStrings(batch: ColumnBatch): Seq[Option[String]] =
-    val column = utf8(batch)
-    Seq.tabulate(column.length) { row =>
-      if (column.isValid(row)) Some(column.dictionary(column.codes(row))) else None
-    }
-
-  def decodeNullableBools(batch: ColumnBatch): Seq[Option[Boolean]] =
-    val column = bool(batch)
-    Seq.tabulate(column.length) { row =>
-      if (column.isValid(row)) Some(column.values(row) != 0) else None
     }
 
   /**
@@ -880,11 +829,3 @@ object BatchCodec extends BatchCodecParts:
   @SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.Null"))
   private def presentInt(column: Int32Column, row: Int): Any =
     if (column.isValid(row)) then column.values(row) else null
-
-  def decodeNullableIntPairs(batch: ColumnBatch): Seq[(Option[Int], Option[Int])] =
-    val (left, right) = intPair(batch)
-    Seq.tabulate(batch.length) { row =>
-      val leftValue = if (left.isValid(row)) Some(left.values(row)) else None
-      val rightValue = if (right.isValid(row)) Some(right.values(row)) else None
-      (leftValue, rightValue)
-    }

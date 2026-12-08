@@ -480,8 +480,8 @@ class TestSortByLongKey
     )
     val intParts = RankSplit.sortAndSplit(
       Vector(
-        BatchCodec.nullableIntPairs(rows.take(4)),
-        BatchCodec.nullableIntPairs(rows.drop(4)),
+        com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(rows.take(4)),
+        com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(rows.drop(4)),
       ),
       partitions = 3,
       parallelism = 2,
@@ -601,7 +601,7 @@ class TestSortByLongKey
       parts: Vector[ColumnBatch],
   ): Seq[Seq[(Option[Long], Option[Long])]] =
     parts.map { batch =>
-      BatchCodec.decodeNullableIntPairs(batch).map { (key, value) =>
+      com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableIntPairs(batch).map { (key, value) =>
         (key.map(_.toLong), value.map(_.toLong))
       }
     }

@@ -321,7 +321,7 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(plan, op))
 
   private def decodedTexts(plan: Plan[_]): Seq[Option[String]] =
-    batches(plan).flatMap(BatchCodec.decodeNullableStrings)
+    batches(plan).flatMap(com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableStrings)
 
   private def present(value: String): Option[String] =
     if (BatchCodec.isAbsent(value)) then None else Some(value)

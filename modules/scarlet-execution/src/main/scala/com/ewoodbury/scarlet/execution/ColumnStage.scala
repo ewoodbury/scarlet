@@ -127,8 +127,7 @@ private[execution] object ColumnStage:
       val par = math.max(query.conf.threadPoolSize, 1)
       val split =
         if batch.length == 0 then Vector.empty
-        else if intKey then HashExchange.partitionAll(Vector(batch), 0, width, par)
-        else HashExchange.partitionAllInt64(Vector(batch), 0, width, par)
+        else ColumnGroup.splitByKey(Vector(batch), out, 0, width, par)
       (0 until width).map { index =>
         val bucket = split.lift(index).getOrElse(ColumnSlices.empty(out))
         Partition(Seq(WideColumnExchange.ColumnSlice(out, bucket)))

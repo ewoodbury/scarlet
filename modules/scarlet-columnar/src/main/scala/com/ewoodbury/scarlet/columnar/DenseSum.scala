@@ -36,13 +36,11 @@ import java.util.Arrays
  * pass over the window after the rows are added. An armed failure still records each new group as
  * it is inserted, so a throw leaves those slots on the touched list.
  * [[HashAggregate.releaseSumWorkers]] drops the holder. Each published batch gets a new key array
- * and a new validity bitmap per column. A worker may keep a private copy of the zero-origin keys
- * and copy that into the batch. The private copy is not published. The cache holds one span, the
- * last length requested, so alternating lengths allocate again.
+ * and a new validity bitmap per column.
  *
  * [[Accumulator.compactWindow]] is given slot indexes and adds `minKey`. A zero-origin scan is the
  * case where the slot index is already the key. A shifted window uses the same addition.
- * [[Accumulator.addDirect]] checks that the rows are present, then rejects a key outside the table
+ * [[Accumulator.sumReuse]] checks that the rows are present, then rejects a key outside the table
  * before any slot is written. A failure after that check clears the slots it did write.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
@@ -154,7 +152,6 @@ private[columnar] object DenseSum:
     private var nullSums: Int = 0
     private var minSeen: Int = 0
     private var maxSeen: Int = -1
-    private var identityKeys: Array[Int] = Array.emptyIntArray
     // Groups recorded before the next scan throws. Negative means the scan runs to the end.
     private var failAt: Int = -1
 
@@ -169,12 +166,6 @@ private[columnar] object DenseSum:
         minKey = min
         reset()
 
-    /**
-     * Table for keys in `[0, limit)`. The next call with the same `limit` clears touched slots.
-     */
-    def prepareDirect(limit: Int): Unit =
-      prepare(0, limit)
-
     /** Groups recorded by the current window. Zero after [[prepare]] and [[abandonDirect]]. */
     private[columnar] def touchedSlots: Int = touchedCount
 
@@ -185,24 +176,6 @@ private[columnar] object DenseSum:
     private[columnar] def failAfter(recorded: Int): Unit =
       require(recorded > 0, s"recorded groups must be positive, got $recorded")
       failAt = recorded
-
-    /**
-     * Sums present rows by using the key as the index. Returns `false` when a key is outside
-     * `[0, sums.length)`, before any slot is written. A throw after that check leaves the written
-     * slots in place. [[abandonDirect]] or [[prepare]] of this same window clears them.
-     */
-    def addDirect(keys: Int32Column, values: Int32Column, start: Int, end: Int): Boolean =
-      val width = end - start
-      assert(
-        Validity.rangePresent(keys.validity, start, width) &&
-          Validity.rangePresent(values.validity, start, width),
-        "direct sum requires present keys and values",
-      )
-      val limit = sums.length
-      if (!fitsPrefix(keys.values, start, end, limit)) then false
-      else
-        sumPrefix(keys, values, start, end)
-        true
 
     /**
      * Keys and values are present and every key is in `[0, keyRange)`. Used after [[survey]] has
@@ -385,20 +358,6 @@ private[columnar] object DenseSum:
         throw new ArrayIndexOutOfBoundsException(
           s"direct scan failed after recording $touchedCount slots",
         )
-
-    /**
-     * Ascending keys in `[minSeen, maxSeen]`. The slot index is the key because this follows
-     * [[prepareDirect]].
-     */
-    def compactDirect(): ColumnBatch =
-      failAt = -1
-      require(minKey == 0, "direct compaction requires a zero origin")
-      val rows = touchedCount
-      if (rows == 0) then ColumnBatches.emptyIntLongSum
-      else
-        val span = maxSeen - minSeen + 1
-        if (rows == span) then compactSpan(minSeen, span)
-        else compactWindow(minSeen, maxSeen, rows)
 
     /**
      * Clears the whole window, not only the touched list. Defence in depth: the open sum has no
@@ -718,46 +677,6 @@ private[columnar] object DenseSum:
       }
       System.arraycopy(sums, 0, outSums, 0, rows)
       publish(outKeys, outSums, Array.emptyLongArray, sparse = false, rows)
-
-    /**
-     * Keys are `origin, origin + 1, ...`. The returned array is new. A zero origin may copy an
-     * internal buffer, and that buffer is not published.
-     */
-    private def compactSpan(origin: Int, span: Int): ColumnBatch =
-      val outSums = new Array[Long](span)
-      System.arraycopy(sums, origin, outSums, 0, span)
-      publish(spanKeys(origin, span), outSums, Array.emptyLongArray, sparse = false, rows = span)
-
-    private def spanKeys(origin: Int, span: Int): Array[Int] =
-      val created = new Array[Int](span)
-      if (origin == 0) then System.arraycopy(identity(span), 0, created, 0, span)
-      else
-        val base = origin.toLong
-        var index = 0
-        while (index < span) {
-          created(index) = (base + index.toLong).toInt
-          index += 1
-        }
-      created
-
-    /**
-     * Keys `0, 1, ..., span - 1`. Stays on this worker. Callers copy it before publication.
-     *
-     * Only the last span is cached. A different length allocates again, so alternating lengths
-     * miss. [[BytesPerSlot]] still counts these 4 bytes, because a full span copies one int each.
-     */
-    private def identity(span: Int): Array[Int] =
-      val cached = identityKeys
-      if (cached.length == span) then cached
-      else
-        val created = new Array[Int](span)
-        var index = 0
-        while (index < span) {
-          created(index) = index
-          index += 1
-        }
-        identityKeys = created
-        created
 
     /**
      * `low` and `high` are slot indexes, not keys. The published key is `minKey + index`, which is

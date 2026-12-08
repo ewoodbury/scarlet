@@ -74,7 +74,7 @@ private[execution] object ColumnGroup:
           val (outFields, empty) = fold(batches, fields)
           Vector.fill(width)(Partition(Seq(WideColumnExchange.ColumnSlice(outFields, empty))))
 
-  private def splitByKey(
+  private[execution] def splitByKey(
       batches: Vector[ColumnBatch],
       fields: Vector[ColumnField],
       key: Int,

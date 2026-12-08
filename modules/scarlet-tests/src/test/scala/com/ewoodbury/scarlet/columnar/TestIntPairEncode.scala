@@ -40,7 +40,7 @@ class TestIntPairEncode extends AnyFlatSpec with Matchers with NullIntPair:
     values.values(63) shouldBe 70
     keys.isValid(64) shouldBe true
     values.isValid(64) shouldBe false
-    BatchCodec.decodeNullableIntPairs(batch).lift(64) shouldBe Some(
+    NullableCodec.decodeNullableIntPairs(batch).lift(64) shouldBe Some(
       (Some(64), Option.empty[Int]),
     )
   }
@@ -68,7 +68,7 @@ class TestIntPairEncode extends AnyFlatSpec with Matchers with NullIntPair:
 
     batch.length shouldBe 0
     fullyPresent(batch) shouldBe true
-    BatchCodec.decodeNullableIntPairs(batch) shouldBe Seq.empty[(Option[Int], Option[Int])]
+    NullableCodec.decodeNullableIntPairs(batch) shouldBe Seq.empty[(Option[Int], Option[Int])]
   }
 
   it should "reject a non-int cell with the pair-component message" in {

@@ -46,7 +46,7 @@ class TestPartialCombine extends AnyFlatSpec with Matchers:
   }
 
   it should "merge a null sum with a valued sum inside one batch" in {
-    val batch = BatchCodec.nullableIntPairs(
+    val batch = NullableCodec.nullableIntPairs(
       Seq(
         (Some(1), Some(7)),
         (Some(2), Some(1)),

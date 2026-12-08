@@ -10,7 +10,7 @@ class TestHashExchange extends AnyFlatSpec with Matchers:
     val sliced = ColumnBatches.slice(batch, batchSize = 2)
 
     sliced.map(_.length) shouldBe Seq(2, 2, 1)
-    BatchCodec.decodeNullableInts(ColumnBatches.concat(sliced)) shouldBe Seq(
+    NullableCodec.decodeNullableInts(ColumnBatches.concat(sliced)) shouldBe Seq(
       Some(1),
       None,
       Some(3),
@@ -32,7 +32,7 @@ class TestHashExchange extends AnyFlatSpec with Matchers:
     }
 
     val sliced = ColumnBatches.slice(batch, batchSize = 70)
-    BatchCodec.decodeNullableInts(ColumnBatches.concat(sliced)) shouldBe expected
+    NullableCodec.decodeNullableInts(ColumnBatches.concat(sliced)) shouldBe expected
 
     val short = BatchCodec.nullableInts(expected.take(3))
     val restValues = Array.tabulate(live - 3)(row => row + 3)
@@ -42,7 +42,7 @@ class TestHashExchange extends AnyFlatSpec with Matchers:
       Vector(Int32Column.of(restValues, restValidity, live - 3)),
       live - 3,
     )
-    BatchCodec.decodeNullableInts(ColumnBatches.concat(Vector(short, rest))) shouldBe expected
+    NullableCodec.decodeNullableInts(ColumnBatches.concat(Vector(short, rest))) shouldBe expected
   }
 
   it should "keep a batch that already fits" in {
@@ -100,7 +100,7 @@ class TestHashExchange extends AnyFlatSpec with Matchers:
   }
 
   it should "drop null keys and keep a null value" in {
-    val batch = BatchCodec.nullableIntPairs(
+    val batch = NullableCodec.nullableIntPairs(
       Seq((Some(1), Some(10)), (None, Some(99)), (Some(2), None), (Some(1), Some(12))),
     )
     val parts = HashExchange.partitionInt32(batch, keyOrdinal = 0, numPartitions = 2)
@@ -172,7 +172,7 @@ class TestHashExchange extends AnyFlatSpec with Matchers:
   }
 
   it should "scatter a selection the way a materialized batch partitions" in {
-    val batch = BatchCodec.nullableIntPairs(
+    val batch = NullableCodec.nullableIntPairs(
       Seq(
         (Some(1), Some(10)),
         (None, Some(99)),

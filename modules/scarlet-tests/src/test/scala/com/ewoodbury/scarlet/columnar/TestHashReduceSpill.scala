@@ -259,7 +259,7 @@ object TestHashReduceSpill:
           (key.toInt, value.toInt)
         })
       else
-        BatchCodec.nullableIntPairs(
+        NullableCodec.nullableIntPairs(
           rows.map((key, value) => (key.map(_.toInt), value.map(_.toInt))),
         )
     ,

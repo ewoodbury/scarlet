@@ -41,7 +41,7 @@ class TestGroupedSumKernel extends AnyFlatSpec with Matchers:
   }
 
   it should "omit an all-null group when the next morsel reuses the table on one thread" in {
-    val batch = BatchCodec.nullableIntPairs(
+    val batch = NullableCodec.nullableIntPairs(
       Seq(
         (Some(1), None),
         (Some(1), None),
@@ -133,7 +133,7 @@ class TestGroupedSumKernel extends AnyFlatSpec with Matchers:
   }
 
   "nulls" should "keep a null sum when every value of a key is null" in {
-    val batch = BatchCodec.nullableIntPairs(
+    val batch = NullableCodec.nullableIntPairs(
       Seq(
         (Some(1), None),
         (Some(1), Some(4)),
@@ -150,7 +150,7 @@ class TestGroupedSumKernel extends AnyFlatSpec with Matchers:
   }
 
   it should "drop a null value and a rejected key when the sum filters" in {
-    val batch = BatchCodec.nullableIntPairs(
+    val batch = NullableCodec.nullableIntPairs(
       Seq(
         (Some(1), Some(5)),
         (Some(1), None),
@@ -185,7 +185,7 @@ class TestGroupedSumKernel extends AnyFlatSpec with Matchers:
   }
 
   it should "drop a null value and a rejected key when steps filter" in {
-    val batch = BatchCodec.nullableIntPairs(
+    val batch = NullableCodec.nullableIntPairs(
       Seq(
         (Some(1), Some(5)),
         (Some(1), None),

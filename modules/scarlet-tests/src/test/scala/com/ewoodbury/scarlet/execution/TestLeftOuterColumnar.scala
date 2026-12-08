@@ -141,7 +141,7 @@ class TestLeftOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
   }
 
   it should "record an absence bit on the right value" in {
-    val probe = BatchCodec.nullableIntPairs(
+    val probe = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(
       Seq(
         (Some(1), Some(10)),
         (Some(2), Some(11)),
@@ -149,7 +149,7 @@ class TestLeftOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
         (Some(4), Some(13)),
       ),
     )
-    val build = BatchCodec.nullableIntPairs(Seq((Some(1), Some(100)), (Some(4), Some(7))))
+    val build = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(Seq((Some(1), Some(100)), (Some(4), Some(7))))
     val parts = ColumnPipeline.broadcastLeftOuterJoin(
       Vector(probe),
       Vector(build),
@@ -331,7 +331,7 @@ class TestLeftOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
   }
 
   it should "record an absence bit on the right value after the exchange" in {
-    val probe = BatchCodec.nullableIntPairs(
+    val probe = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(
       Seq(
         (Some(1), Some(10)),
         (Some(2), Some(20)),
@@ -339,7 +339,7 @@ class TestLeftOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
         (Some(4), Some(40)),
       ),
     )
-    val build = BatchCodec.nullableIntPairs(
+    val build = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(
       Seq((Some(1), Some(100)), (None, Some(99)), (Some(8), Some(80))),
     )
     val parts = ColumnPipeline.hashLeftOuterJoin(
@@ -730,7 +730,7 @@ class TestLeftOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
     canonical(collect(emptyProbe, columnar = false)) shouldBe empty
 
   private def nullBitProbe: ColumnBatch =
-    BatchCodec.nullableIntPairs(
+    com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(
       Seq(
         (Some(1), None),
         (Some(2), Some(20)),
@@ -743,7 +743,7 @@ class TestLeftOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
     )
 
   private def nullBitBuild: ColumnBatch =
-    BatchCodec.nullableIntPairs(
+    com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(
       Seq(
         (Some(1), Some(100)),
         (Some(2), None),
@@ -770,16 +770,16 @@ class TestLeftOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
     )
     agree(decodedRight(parts), expectedNullBits)
     if emptySides then
-      val emptyProbe = join(Vector(BatchCodec.nullableIntPairs(Seq.empty)), Vector(nullBitBuild))
+      val emptyProbe = join(Vector(com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(Seq.empty)), Vector(nullBitBuild))
       emptyProbe.map(_.length).sum shouldBe 0
       JoinDigest.fromOuter(decodedRight(emptyProbe)).total shouldBe 0L
       val emptyBuild = join(
         Vector(
-          BatchCodec.nullableIntPairs(
+          com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(
             Seq((Some(1), None), (Some(2), Some(0)), (None, Some(7))),
           ),
         ),
-        Vector(BatchCodec.nullableIntPairs(Seq.empty)),
+        Vector(com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(Seq.empty)),
       )
       emptyBuild.flatMap(bitMarks) should contain theSameElementsAs Seq(
         "key=1 left=null right=absent",

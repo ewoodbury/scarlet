@@ -279,7 +279,7 @@ class TestSelectionJoin
   }
 
   it should "join nothing from an empty selection" in {
-    val batch = BatchCodec.nullableIntPairs(
+    val batch = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(
       Seq((Some(1), None), (Some(2), Some(5))),
     )
     val empty = Selected(batch, Array(0, 1), 0)
@@ -376,7 +376,7 @@ class TestSelectionJoin
   }
 
   "JoinInput" should "read only the selected prefix" in {
-    val batch = BatchCodec.nullableIntPairs(
+    val batch = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(
       Seq((Some(5), Some(50)), (None, Some(10)), (Some(1), Some(20))),
     )
     val selected = Selected(batch, Array(1, 2), 2)
@@ -401,7 +401,7 @@ class TestSelectionJoin
   }
 
   it should "treat a null outside the prefix as present and a selected null as not fully present" in {
-    val batch = BatchCodec.nullableIntPairs(
+    val batch = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(
       Seq((Some(1), None), (Some(2), Some(5)), (None, Some(9))),
     )
     val dropped = Selected(batch, Array(1), 1)
@@ -415,9 +415,9 @@ class TestSelectionJoin
   }
 
   it should "keep a selected null value clear and not absent" in {
-    val build = BatchCodec.nullableIntPairs(Seq((Some(1), None), (Some(2), Some(5))))
+    val build = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(Seq((Some(1), None), (Some(2), Some(5))))
     val selected = Selected(build, Array(0), 1)
-    val probe = BatchCodec.nullableIntPairs(Seq((Some(1), Some(100))))
+    val probe = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(Seq((Some(1), Some(100))))
     val parts = ColumnPipeline.innerJoin(
       JoinInput.Selected(Vector(selected)),
       JoinInput.Dense(Vector(probe)),

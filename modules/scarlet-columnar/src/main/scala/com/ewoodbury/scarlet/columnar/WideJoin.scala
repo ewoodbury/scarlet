@@ -172,25 +172,6 @@ object WideJoin:
     )
 
   /**
-   * Left outer join of already-co-partitioned (or already-gathered) batches. Does not exchange.
-   */
-  def probeLeft(
-      left: Seq[ColumnBatch],
-      right: Seq[ColumnBatch],
-      leftFields: Vector[ColumnField],
-      rightFields: Vector[ColumnField],
-      leftKey: Int,
-      rightKey: Int,
-  ): (Vector[ColumnField], ColumnBatch) =
-    val kind = keyKind(leftFields, rightFields, leftKey, rightKey)
-    val prototype = concat(right, rightFields, Vector.empty, -1)
-    val matched = localLeft(left, right, prototype, leftKey, rightKey, kind)
-    (
-      outputFields(leftFields, rightFields, rightKey),
-      concat(matched, leftFields, rightFields, rightKey),
-    )
-
-  /**
    * Encode the build side and open its hash table once. Later [[PreparedBuild.probe]] calls share
    * that table read-only and do not re-encode the right rows.
    */
