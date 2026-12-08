@@ -11,7 +11,7 @@ class TestExprProject extends AnyFlatSpec with Matchers:
   private val sum = Expr.Call(ColumnExpr.Add(0, 1), Vector(Expr.Col(0), Expr.Col(1)))
 
   "project fields" should "refuse an empty computed name instead of throwing" in {
-    Expr.fields(fields, Vector(sum -> "")) shouldBe None
+    Expr.fields(fields, Vector(sum -> "")) shouldBe Option.empty[Vector[ColumnField]]
   }
 
   it should "keep a column under its own name as the same field" in {
