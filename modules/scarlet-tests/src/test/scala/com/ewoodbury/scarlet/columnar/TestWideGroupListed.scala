@@ -10,12 +10,8 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, Measure}
  * on the [[WideGroup]] key table and gives the same groups and fields as [[WideGroupList]]: a null
  * key is dropped, a null measure counts but leaves sum, min, and max alone, and a present count is
  * zero for a key whose values are all null. A list with no key is one group on the same
-<<<<<<< HEAD
  * accumulators, and a list on one string key uses the string key table. Other lists stay on
  * [[WideGroupList]].
-=======
- * accumulators. Other lists stay on [[WideGroupList]].
->>>>>>> origin/main
  */
 final class TestWideGroupListed extends AnyFlatSpec with Matchers:
 
@@ -106,7 +102,6 @@ final class TestWideGroupListed extends AnyFlatSpec with Matchers:
     val f = fields(false)
     WideGroup.listed(Seq.empty, f, Vector.empty, Vector(Measure.Distinct(1))).isEmpty shouldBe true
   }
-<<<<<<< HEAD
 
   it should "group a list on one string key like the list fold, a null key dropped" in {
     val measures = Vector(Measure.Sum(1), Measure.Present(2), Measure.Min(1), Measure.Max(2))
@@ -125,5 +120,3 @@ final class TestWideGroupListed extends AnyFlatSpec with Matchers:
     batch.schema shouldBe expected.schema
     rows(batch) shouldBe rows(expected)
   }
-=======
->>>>>>> origin/main
