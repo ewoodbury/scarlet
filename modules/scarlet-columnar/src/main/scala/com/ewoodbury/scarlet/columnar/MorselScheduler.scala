@@ -133,8 +133,10 @@ final class MorselScheduler(
             Thread.currentThread.interrupt()
             false
       if !finished then
-        val _ = pool.shutdownNow()
+        // Fail live dispatches before interrupting their workers. Otherwise a worker's
+        // InterruptedException can reach a caller first and replace MorselPoolClosed.
         abortLive()
+        val _ = pool.shutdownNow()
 
   private def dispatch[M, A](
       morsels: Vector[M],

@@ -14,9 +14,20 @@ import com.ewoodbury.scarlet.core.*
  */
 object WideBatch:
 
-  def encode(table: WideColumns): ColumnBatch =
-    val columns = table.columns.map(encodeColumn)
-    new ColumnBatch(columns.map(_.logicalType), columns, table.length)
+  /**
+   * The batch shares the table's value arrays: neither side writes them. The first encode of a
+   * table is kept on it, so a later query over the same partition reads the same batch. The kept
+   * batch adds a validity bitmap per column, a byte per bool row, and a code per string row plus
+   * its dictionary. It lives as long as the table and, like the table, is outside the spill
+   * budget.
+   */
+  def encode(table: WideColumns): ColumnBatch = table.encoded match
+    case batch: ColumnBatch => batch
+    case _ =>
+      val columns = table.columns.map(encodeColumn)
+      val batch = new ColumnBatch(columns.map(_.logicalType), columns, table.length)
+      table.encoded = batch
+      batch
 
   def filter(batch: ColumnBatch, ordinal: Int, compare: ColumnCompare): ColumnBatch =
     val kind = kindOf(batch, ordinal)
@@ -34,14 +45,12 @@ object WideBatch:
       compare: ColumnCompare,
   ): ColumnBatch =
     (kind, compare.literal) match
-      case (ColumnKind.Int32, ColumnLiteral.Int32(constant)) =>
-        ColumnKernel.filterInt32(batch, ordinal, intPredicate(compare.op, constant))
-      case (ColumnKind.Int64, ColumnLiteral.Int64(constant)) =>
-        ColumnKernel.filterInt64(batch, ordinal, longPredicate(compare.op, constant))
-      case (ColumnKind.Float64, ColumnLiteral.Float64(constant)) =>
-        ColumnKernel.filterFloat64(batch, ordinal, doublePredicate(compare.op, constant))
-      case (ColumnKind.Bool, ColumnLiteral.Bool(constant)) =>
-        ColumnKernel.filterBool(batch, ordinal, boolPredicate(compare.op, constant))
+      case (ColumnKind.Int32, _: ColumnLiteral.Int32) |
+          (ColumnKind.Int64, _: ColumnLiteral.Int64) |
+          (ColumnKind.Float64, _: ColumnLiteral.Float64) |
+          (ColumnKind.Bool, _: ColumnLiteral.Bool) =>
+        val fields = batch.schema.map(logical => ColumnField("c", kindOfType(logical))).toVector
+        NarrowPipeline.run(fields, batch, Vector(NarrowPipeline.Step.Filter(ordinal, compare)))._2
       case (ColumnKind.Decimal(_, _), ColumnLiteral.Decimal(precision, scale, constant)) =>
         WideDecimal.filter(batch, ordinal, compare.op, precision, scale, constant)
       case (ColumnKind.Utf8, ColumnLiteral.Utf8(constant)) =>
@@ -79,17 +88,17 @@ object WideBatch:
 
   private def encodeColumn(column: WideColumn): Column = column match
     case int32: WideInt32 =>
-      Int32Column.of(int32.values.clone(), bits(int32), int32.length)
+      Int32Column.of(int32.values, bits(int32), int32.length)
     case int64: WideInt64 =>
       int64.field.kind match
         case ColumnKind.Decimal(precision, scale) =>
-          DecimalColumn.of(precision, scale, int64.values.clone(), bits(int64), int64.length)
+          DecimalColumn.of(precision, scale, int64.values, bits(int64), int64.length)
         case _ =>
-          Int64Column.of(int64.values.clone(), bits(int64), int64.length)
+          Int64Column.of(int64.values, bits(int64), int64.length)
     case float64: WideFloat64 =>
-      Float64Column.of(float64.values.clone(), bits(float64), float64.length)
+      Float64Column.of(float64.values, bits(float64), float64.length)
     case float32: WideFloat32 =>
-      Float32Column.of(float32.values.clone(), bits(float32), float32.length)
+      Float32Column.of(float32.values, bits(float32), float32.length)
     case bool: WideBool =>
       BoolColumn.of(boolBytes(bool), bits(bool), bool.length)
     case utf8: WideUtf8 =>
@@ -177,44 +186,6 @@ object WideBatch:
     case 0 => false
     case other => throw new IllegalArgumentException(s"bool byte $other is not 0 or 1")
 
-  private def intPredicate(op: CompareOp, constant: Int): ColumnKernel.Int32Predicate = op match
-    case CompareOp.Gt => value => value > constant
-    case CompareOp.Ge => value => value >= constant
-    case CompareOp.Lt => value => value < constant
-    case CompareOp.Le => value => value <= constant
-    case CompareOp.Eq => value => value == constant
-    case CompareOp.Ne => value => value != constant
-    case CompareOp.Like | CompareOp.Unlike =>
-      throw new IllegalArgumentException("a pattern is not ordered")
-
-  private def longPredicate(op: CompareOp, constant: Long): ColumnKernel.Int64Predicate = op match
-    case CompareOp.Gt => value => value > constant
-    case CompareOp.Ge => value => value >= constant
-    case CompareOp.Lt => value => value < constant
-    case CompareOp.Le => value => value <= constant
-    case CompareOp.Eq => value => value == constant
-    case CompareOp.Ne => value => value != constant
-    case CompareOp.Like | CompareOp.Unlike =>
-      throw new IllegalArgumentException("a pattern is not ordered")
-
-  private def doublePredicate(op: CompareOp, constant: Double): ColumnKernel.Float64Predicate =
-    op match
-      case CompareOp.Gt => value => value > constant
-      case CompareOp.Ge => value => value >= constant
-      case CompareOp.Lt => value => value < constant
-      case CompareOp.Le => value => value <= constant
-      case CompareOp.Eq => value => value == constant
-      case CompareOp.Ne => value => value != constant
-      case CompareOp.Like | CompareOp.Unlike =>
-        throw new IllegalArgumentException("a pattern is not ordered")
-
-  private def boolPredicate(op: CompareOp, constant: Boolean): ColumnKernel.BoolPredicate =
-    op match
-      case CompareOp.Eq => value => sameBool(value, constant)
-      case CompareOp.Ne => value => !sameBool(value, constant)
-      case _ =>
-        throw new IllegalArgumentException(s"bool compare does not support $op")
-
   /**
    * A null string from an empty cell does not pass. The predicate is how [[filterUtf8]] reports
    * it.
@@ -222,7 +193,3 @@ object WideBatch:
   @SuppressWarnings(Array("org.wartremover.warts.Null", "org.wartremover.warts.Equals"))
   private def textPredicate(op: CompareOp, constant: String): ColumnKernel.Utf8Predicate =
     (value: String) => if value eq null then false else CompareOp.text(op, value, constant)
-
-  private def sameBool(left: Boolean, right: Boolean): Boolean = (left, right) match
-    case (true, true) | (false, false) => true
-    case _ => false

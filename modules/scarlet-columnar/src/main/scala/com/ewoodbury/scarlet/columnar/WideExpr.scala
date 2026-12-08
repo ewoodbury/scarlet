@@ -26,6 +26,8 @@ object WideExpr:
       expr: ColumnExpr,
       name: String,
   ): (Vector[ColumnField], ColumnBatch) =
+    if NarrowPipeline.fuses(fields, expr) then
+      return NarrowPipeline.run(fields, batch, Vector(NarrowPipeline.Step.Compute(expr, name)))
     val kind = ColumnExpr.checked(expr, fields, name)
     val column = build(batch, expr, kind)
     val outFields = fields :+ ColumnField(name, kind)
@@ -47,12 +49,6 @@ object WideExpr:
         literal(value, length)
       case ColumnExpr.Compare(op, left, right) =>
         compare(batch, op, left, right, length)
-      case ColumnExpr.And(left, right) =>
-        bools(batch, left, right, length, and = true)
-      case ColumnExpr.Or(left, right) =>
-        bools(batch, left, right, length, and = false)
-      case ColumnExpr.Not(input) =>
-        negate(batch, input, length)
       case ColumnExpr.Cast(input, to) =>
         cast(at(batch, input), to, length)
       case ColumnExpr.Len(input) =>
@@ -135,6 +131,8 @@ object WideExpr:
         isNull(at(batch, input), length)
       case ColumnExpr.IsTrue(input) =>
         isTrue(at(batch, input), length)
+      case ColumnExpr.And(_, _) | ColumnExpr.Or(_, _) | ColumnExpr.Not(_) =>
+        throw new IllegalStateException(s"$expr is computed by NarrowPipeline")
 
   private def arithmetic(
       batch: ColumnBatch,
@@ -146,14 +144,8 @@ object WideExpr:
       sub: Boolean,
       div: Boolean,
   ): Column = kind match
-    case ColumnKind.Int32 =>
-      int32(at(batch, left), at(batch, right), length, add, sub, div)
-    case ColumnKind.Int64 =>
-      int64(at(batch, left), at(batch, right), length, add, sub, div)
     case ColumnKind.Float32 =>
       float32(at(batch, left), at(batch, right), length, add, sub, div)
-    case ColumnKind.Float64 =>
-      float64(at(batch, left), at(batch, right), length, add, sub, div)
     case ColumnKind.Decimal(_, _) =>
       val op: (Long, Int, Int, Long, Int, Int) => (Long, ColumnKind) =
         if (add) then DecimalRules.add
@@ -169,62 +161,6 @@ object WideExpr:
       )
     case _ =>
       throw new IllegalArgumentException(s"arithmetic result $kind")
-
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private def int32(
-      left: Column,
-      right: Column,
-      length: Int,
-      add: Boolean,
-      sub: Boolean,
-      div: Boolean,
-  ): Column =
-    val lv = ints(left, length)
-    val rv = ints(right, length)
-    val lp = presence(left, length)
-    val rp = presence(right, length)
-    val out = new Array[Int](length)
-    val present = new Array[Boolean](length)
-    var row = 0
-    while (row < length) {
-      if (lp(row) && rp(row)) then
-        present(row) = true
-        out(row) =
-          if (add) then lv(row) + rv(row)
-          else if (sub) then lv(row) - rv(row)
-          else if (div) then divInt(lv(row), rv(row))
-          else lv(row) * rv(row)
-      row += 1
-    }
-    Int32Column.of(out, Validity.packed(present), length)
-
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private def int64(
-      left: Column,
-      right: Column,
-      length: Int,
-      add: Boolean,
-      sub: Boolean,
-      div: Boolean,
-  ): Column =
-    val lv = longs(left, length)
-    val rv = longs(right, length)
-    val lp = presence(left, length)
-    val rp = presence(right, length)
-    val out = new Array[Long](length)
-    val present = new Array[Boolean](length)
-    var row = 0
-    while (row < length) {
-      if (lp(row) && rp(row)) then
-        present(row) = true
-        out(row) =
-          if (add) then lv(row) + rv(row)
-          else if (sub) then lv(row) - rv(row)
-          else if (div) then divLong(lv(row), rv(row))
-          else lv(row) * rv(row)
-      row += 1
-    }
-    Int64Column.of(out, Validity.packed(present), length)
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def float32(
@@ -254,45 +190,8 @@ object WideExpr:
     }
     Float32Column.of(out, Validity.packed(present), length)
 
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private def float64(
-      left: Column,
-      right: Column,
-      length: Int,
-      add: Boolean,
-      sub: Boolean,
-      div: Boolean,
-  ): Column =
-    val lv = doubles(left, length)
-    val rv = doubles(right, length)
-    val lp = presence(left, length)
-    val rp = presence(right, length)
-    val out = new Array[Double](length)
-    val present = new Array[Boolean](length)
-    var row = 0
-    while (row < length) {
-      if (lp(row) && rp(row)) then
-        present(row) = true
-        out(row) =
-          if (add) then lv(row) + rv(row)
-          else if (sub) then lv(row) - rv(row)
-          else if (div) then divDouble(lv(row), rv(row))
-          else lv(row) * rv(row)
-      row += 1
-    }
-    Float64Column.of(out, Validity.packed(present), length)
-
-  private def divInt(left: Int, right: Int): Int =
-    if (right == 0) then refuseZero() else left / right
-
-  private def divLong(left: Long, right: Long): Long =
-    if (right == 0L) then refuseZero() else left / right
-
   private def divFloat(left: Float, right: Float): Float =
     if (right == 0.0f) then refuseZero() else left / right
-
-  private def divDouble(left: Double, right: Double): Double =
-    if (right == 0.0) then refuseZero() else left / right
 
   private def refuseZero(): Nothing =
     throw new IllegalArgumentException("divide by zero")
@@ -339,80 +238,23 @@ object WideExpr:
       case (leftText: DictUtf8Column, rightText: DictUtf8Column) =>
         return WideText.compare(leftText, rightText, op, length)
       case _ => ()
-    val kind =
-      if (decimalFloat(leftColumn, rightColumn)) then ColumnKind.Float64
-      else
-        ColumnExpr
-          .wider(kindOf(leftColumn), kindOf(rightColumn))
-          .getOrElse(throw new IllegalArgumentException(s"$op is not numeric"))
+    val kind = ColumnExpr.wider(kindOf(leftColumn), kindOf(rightColumn))
+    if (!kind.contains(ColumnKind.Float32)) then
+      throw new IllegalArgumentException(s"compare result $kind")
     val out = new Array[Byte](length)
     val present = new Array[Boolean](length)
     val lp = presence(leftColumn, length)
     val rp = presence(rightColumn, length)
-    kind match
-      case ColumnKind.Int32 =>
-        val lv = ints(leftColumn, length)
-        val rv = ints(rightColumn, length)
-        var row = 0
-        while (row < length) {
-          if (lp(row) && rp(row)) then
-            present(row) = true
-            if (relate(op, lv(row), rv(row))) then out(row) = 1.toByte
-          row += 1
-        }
-      case ColumnKind.Int64 =>
-        val lv = longs(leftColumn, length)
-        val rv = longs(rightColumn, length)
-        var row = 0
-        while (row < length) {
-          if (lp(row) && rp(row)) then
-            present(row) = true
-            if (relate(op, lv(row), rv(row))) then out(row) = 1.toByte
-          row += 1
-        }
-      case ColumnKind.Float32 =>
-        val lv = floats(leftColumn, length)
-        val rv = floats(rightColumn, length)
-        var row = 0
-        while (row < length) {
-          if (lp(row) && rp(row)) then
-            present(row) = true
-            if (relate(op, lv(row), rv(row))) then out(row) = 1.toByte
-          row += 1
-        }
-      case ColumnKind.Float64 =>
-        val lv = doubles(leftColumn, length)
-        val rv = doubles(rightColumn, length)
-        var row = 0
-        while (row < length) {
-          if (lp(row) && rp(row)) then
-            present(row) = true
-            if (relate(op, lv(row), rv(row))) then out(row) = 1.toByte
-          row += 1
-        }
-      case _ =>
-        throw new IllegalArgumentException(s"compare result $kind")
+    val lv = floats(leftColumn, length)
+    val rv = floats(rightColumn, length)
+    var row = 0
+    while (row < length) {
+      if (lp(row) && rp(row)) then
+        present(row) = true
+        if (relate(op, lv(row), rv(row))) then out(row) = 1.toByte
+      row += 1
+    }
     BoolColumn.of(out, Validity.packed(present), length)
-
-  private def relate(op: CompareOp, left: Int, right: Int): Boolean = op match
-    case CompareOp.Gt => left > right
-    case CompareOp.Ge => left >= right
-    case CompareOp.Lt => left < right
-    case CompareOp.Le => left <= right
-    case CompareOp.Eq => left == right
-    case CompareOp.Ne => left != right
-    case CompareOp.Like | CompareOp.Unlike =>
-      throw new IllegalArgumentException("a pattern is not ordered")
-
-  private def relate(op: CompareOp, left: Long, right: Long): Boolean = op match
-    case CompareOp.Gt => left > right
-    case CompareOp.Ge => left >= right
-    case CompareOp.Lt => left < right
-    case CompareOp.Le => left <= right
-    case CompareOp.Eq => left == right
-    case CompareOp.Ne => left != right
-    case CompareOp.Like | CompareOp.Unlike =>
-      throw new IllegalArgumentException("a pattern is not ordered")
 
   private def relate(op: CompareOp, left: Float, right: Float): Boolean = op match
     case CompareOp.Gt => left > right
@@ -424,79 +266,10 @@ object WideExpr:
     case CompareOp.Like | CompareOp.Unlike =>
       throw new IllegalArgumentException("a pattern is not ordered")
 
-  private def relate(op: CompareOp, left: Double, right: Double): Boolean = op match
-    case CompareOp.Gt => left > right
-    case CompareOp.Ge => left >= right
-    case CompareOp.Lt => left < right
-    case CompareOp.Le => left <= right
-    case CompareOp.Eq => left == right
-    case CompareOp.Ne => left != right
-    case CompareOp.Like | CompareOp.Unlike =>
-      throw new IllegalArgumentException("a pattern is not ordered")
-
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private def bools(
-      batch: ColumnBatch,
-      left: Int,
-      right: Int,
-      length: Int,
-      and: Boolean,
-  ): Column =
-    val lv = boolBytes(at(batch, left), length)
-    val rv = boolBytes(at(batch, right), length)
-    val lp = presence(at(batch, left), length)
-    val rp = presence(at(batch, right), length)
-    val out = new Array[Byte](length)
-    val present = new Array[Boolean](length)
-    var row = 0
-    while (row < length) {
-      val leftOn = lp(row)
-      val rightOn = rp(row)
-      if (and) then
-        if ((leftOn && !flag(lv(row))) || (rightOn && !flag(rv(row)))) then present(row) = true
-        else if (leftOn && rightOn) then
-          present(row) = true
-          out(row) = 1.toByte
-      else if ((leftOn && flag(lv(row))) || (rightOn && flag(rv(row)))) then
-        present(row) = true
-        out(row) = 1.toByte
-      else if (leftOn && rightOn) then present(row) = true
-      row += 1
-    }
-    BoolColumn.of(out, Validity.packed(present), length)
-
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private def negate(batch: ColumnBatch, input: Int, length: Int): Column =
-    val values = boolBytes(at(batch, input), length)
-    val live = presence(at(batch, input), length)
-    val out = new Array[Byte](length)
-    var row = 0
-    while (row < length) {
-      if (live(row) && !flag(values(row))) then out(row) = 1.toByte
-      row += 1
-    }
-    BoolColumn.of(out, Validity.packed(live), length)
-
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def cast(column: Column, to: ColumnKind, length: Int): Column =
     val live = presence(column, length)
     to match
-      case ColumnKind.Int32 =>
-        val out = new Array[Int](length)
-        var row = 0
-        while (row < length) {
-          if (live(row)) then out(row) = castInt(column, row)
-          row += 1
-        }
-        Int32Column.of(out, Validity.packed(live), length)
-      case ColumnKind.Int64 =>
-        val out = new Array[Long](length)
-        var row = 0
-        while (row < length) {
-          if (live(row)) then out(row) = castLong(column, row)
-          row += 1
-        }
-        Int64Column.of(out, Validity.packed(live), length)
       case ColumnKind.Float32 =>
         val out = new Array[Float](length)
         var row = 0
@@ -505,14 +278,6 @@ object WideExpr:
           row += 1
         }
         Float32Column.of(out, Validity.packed(live), length)
-      case ColumnKind.Float64 =>
-        val out = new Array[Double](length)
-        var row = 0
-        while (row < length) {
-          if (live(row)) then out(row) = castDouble(column, row)
-          row += 1
-        }
-        Float64Column.of(out, Validity.packed(live), length)
       case ColumnKind.Decimal(precision, scale) =>
         WideDecimal.castFrom(column, precision, scale, length)
       case ColumnKind.Utf8 =>
@@ -528,21 +293,6 @@ object WideExpr:
     case values: BoolColumn => (values.values(row) != 0).toString
     case texts: DictUtf8Column => texts.dictionary(texts.codes(row))
     case _ => throw new IllegalArgumentException(s"cannot cast ${column.logicalType} to varchar")
-
-  private def castInt(column: Column, row: Int): Int = column match
-    case values: Int32Column => values.values(row)
-    case values: Int64Column => values.values(row).toInt
-    case values: Float32Column => values.values(row).toInt
-    case values: Float64Column => values.values(row).toInt
-    case _ => throw new IllegalArgumentException(s"cannot cast ${column.logicalType} to int")
-
-  private def castLong(column: Column, row: Int): Long = column match
-    case values: Int32Column => values.values(row).toLong
-    case values: Int64Column => values.values(row)
-    case values: Float32Column => values.values(row).toLong
-    case values: Float64Column => values.values(row).toLong
-    case values: DecimalColumn => DecimalRules.toLong(values.values(row), values.scale)
-    case _ => throw new IllegalArgumentException(s"cannot cast ${column.logicalType} to long")
 
   private def asDecimal(column: Column, length: Int): Column = column match
     case values: DecimalColumn => values
@@ -566,62 +316,12 @@ object WideExpr:
     case _: DecimalColumn => true
     case _ => false
 
-  private def decimalFloat(left: Column, right: Column): Boolean =
-    (isDecimalColumn(left) && isFloatColumn(right)) ||
-      (isDecimalColumn(right) && isFloatColumn(left))
-
-  private def isFloatColumn(column: Column): Boolean = column match
-    case _: Float64Column | _: Float32Column => true
-    case _ => false
-
   private def castFloat(column: Column, row: Int): Float = column match
     case values: Int32Column => values.values(row).toFloat
     case values: Int64Column => values.values(row).toFloat
     case values: Float32Column => values.values(row)
     case values: Float64Column => values.values(row).toFloat
     case _ => throw new IllegalArgumentException(s"cannot cast ${column.logicalType} to float")
-
-  private def castDouble(column: Column, row: Int): Double = column match
-    case values: Int32Column => values.values(row).toDouble
-    case values: Int64Column => values.values(row).toDouble
-    case values: Float32Column => values.values(row).toDouble
-    case values: Float64Column => values.values(row)
-    case values: DecimalColumn => DecimalRules.toDouble(values.values(row), values.scale)
-    case _ => throw new IllegalArgumentException(s"cannot cast ${column.logicalType} to double")
-
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private def ints(column: Column, length: Int): Array[Int] = column match
-    case values: Int32Column =>
-      val out = new Array[Int](length)
-      var row = 0
-      while (row < length) {
-        out(row) = values.values(row)
-        row += 1
-      }
-      out
-    case _ =>
-      throw new IllegalArgumentException(s"expected an int, found ${column.logicalType}")
-
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private def longs(column: Column, length: Int): Array[Long] = column match
-    case values: Int64Column =>
-      val out = new Array[Long](length)
-      var row = 0
-      while (row < length) {
-        out(row) = values.values(row)
-        row += 1
-      }
-      out
-    case values: Int32Column =>
-      val out = new Array[Long](length)
-      var row = 0
-      while (row < length) {
-        out(row) = values.values(row).toLong
-        row += 1
-      }
-      out
-    case _ =>
-      throw new IllegalArgumentException(s"expected an int or long, found ${column.logicalType}")
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def floats(column: Column, length: Int): Array[Float] = column match
@@ -651,64 +351,6 @@ object WideExpr:
       out
     case _ =>
       throw new IllegalArgumentException(s"expected a float input, found ${column.logicalType}")
-
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private def doubles(column: Column, length: Int): Array[Double] = column match
-    case values: Float64Column =>
-      val out = new Array[Double](length)
-      var row = 0
-      while (row < length) {
-        out(row) = values.values(row)
-        row += 1
-      }
-      out
-    case values: Float32Column =>
-      val out = new Array[Double](length)
-      var row = 0
-      while (row < length) {
-        out(row) = values.values(row).toDouble
-        row += 1
-      }
-      out
-    case values: Int64Column =>
-      val out = new Array[Double](length)
-      var row = 0
-      while (row < length) {
-        out(row) = values.values(row).toDouble
-        row += 1
-      }
-      out
-    case values: Int32Column =>
-      val out = new Array[Double](length)
-      var row = 0
-      while (row < length) {
-        out(row) = values.values(row).toDouble
-        row += 1
-      }
-      out
-    case values: DecimalColumn =>
-      val out = new Array[Double](length)
-      var row = 0
-      while (row < length) {
-        out(row) = DecimalRules.toDouble(values.values(row), values.scale)
-        row += 1
-      }
-      out
-    case _ =>
-      throw new IllegalArgumentException(s"expected a numeric input, found ${column.logicalType}")
-
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private def boolBytes(column: Column, length: Int): Array[Byte] = column match
-    case values: BoolColumn =>
-      val out = new Array[Byte](length)
-      var row = 0
-      while (row < length) {
-        out(row) = values.values(row)
-        row += 1
-      }
-      out
-    case _ =>
-      throw new IllegalArgumentException(s"expected a bool, found ${column.logicalType}")
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def isNull(column: Column, length: Int): Column =
@@ -742,11 +384,6 @@ object WideExpr:
       row += 1
     }
     bits
-
-  private def flag(byte: Byte): Boolean = byte match
-    case 1 => true
-    case 0 => false
-    case other => throw new IllegalArgumentException(s"bool byte $other is not 0 or 1")
 
   private def at(batch: ColumnBatch, ordinal: Int): Column =
     require(
