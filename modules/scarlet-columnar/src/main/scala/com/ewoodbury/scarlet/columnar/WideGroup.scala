@@ -521,8 +521,10 @@ object WideGroup:
     out
 
   /**
-   * One key lookup per row for every measure side. With more than one side, the slots of a batch
-   * are found once; a grow of the key table during that pass remaps the slots already found.
+   * One key lookup per row for every measure side of a string-keyed table, where a lookup hashes
+   * and compares strings. With more than one side, the slots of a batch are found once; a grow of
+   * the key table during that pass remaps the slots already found. Int and long tables look up per
+   * side, which measured faster (direct slots and cheap hashes).
    */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private[columnar] final class RowSlots(sides: Vector[Measures]):
@@ -568,7 +570,6 @@ object WideGroup:
     def this(intKey: Boolean, measureKind: ColumnKind) = this(intKey, Vector(measureKind), false)
     private val sides = measureKinds.map(new Measures(_, keepPresent))
     private val measures = sides(0)
-    private val rowSlots = new RowSlots(sides)
     private var cap = 16
     private var keys = new Array[Long](cap)
     private var used = new Array[Boolean](cap)
@@ -581,16 +582,19 @@ object WideGroup:
       window(batches.map(batch => (columnAt(batch, key), 0, batch.length)))
       batches.foreach { batch =>
         val words = columnAt(batch, key).validity.words
-        if (intKey) then
-          val ints = intColumn(batch, key).values
-          rowSlots.feed(batch, ordinals) { row =>
-            if (Validity.isSet(words, row)) then slotOf(ints(row).toLong) else -1
-          }
-        else
-          val longs = longColumn(batch, key).values
-          rowSlots.feed(batch, ordinals) { row =>
-            if (Validity.isSet(words, row)) then slotOf(longs(row)) else -1
-          }
+        sides.indices.foreach { index =>
+          val side = sides(index)
+          if (intKey) then
+            val ints = intColumn(batch, key).values
+            side.rows(batch, ordinals(index)) { row =>
+              if (Validity.isSet(words, row)) then slotOf(ints(row).toLong) else -1
+            }
+          else
+            val longs = longColumn(batch, key).values
+            side.rows(batch, ordinals(index)) { row =>
+              if (Validity.isSet(words, row)) then slotOf(longs(row)) else -1
+            }
+        }
       }
 
     /** Key, then the columns [[laid]] writes. */
@@ -648,7 +652,7 @@ object WideGroup:
       val span = high - low
       if (low <= high && span >= 0L && span < math.min(rows.toLong + 64L, 1L << 20)) then
         val next = math.max(16, Integer.highestOneBit((span + span / 4L + 16L).toInt) << 1)
-        rowSlots.reindex(Array.fill(cap)(-1), cap, next)
+        sides.foreach(_.reindex(Array.fill(cap)(-1), cap, next))
         cap = next
         keys = new Array[Long](cap)
         used = new Array[Boolean](cap)
@@ -696,7 +700,7 @@ object WideGroup:
         if (oldUsed(row)) then mapping(row) = place(oldKeys(row))
         row += 1
       }
-      rowSlots.reindex(mapping, oldCap, cap)
+      sides.foreach(_.reindex(mapping, oldCap, cap))
 
     private def mix(key: Long): Int =
       val mixed = key * 0x9e3779b97f4a7c15L
