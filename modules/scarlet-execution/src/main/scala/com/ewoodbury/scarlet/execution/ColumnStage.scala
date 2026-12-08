@@ -401,6 +401,9 @@ private[execution] object ColumnStage:
     case GroupList(keys: Vector[Int], measures: Vector[Measure])
     case Sort(keys: Vector[SortKey])
 
+    /** A sort cut to its first `count` rows. Built only by [[topped]], never compiled. */
+    case Top(keys: Vector[SortKey], count: Int)
+
   private enum Tree:
     case Scan(scan: PhysicalOp.Scan)
     case Chain(input: Tree, pieces: Vector[Piece])
@@ -620,6 +623,16 @@ private[execution] object ColumnStage:
     case Tree.Chain(input, pieces) => Tree.Chain(input, fuse(pieces, step))
     case other => Tree.Chain(other, Vector(Piece.Narrow(Vector(step))))
 
+  /** A sort right under a limit only needs the first `skip + count` rows. */
+  private def topped(pieces: Vector[Piece]): Vector[Piece] =
+    pieces.foldLeft(Vector.empty[Piece]) { (done, piece) =>
+      (done.lastOption, piece) match
+        case (Some(Piece.Sort(keys)), Piece.Limit(count, skip))
+            if count.toLong + skip < Int.MaxValue =>
+          done.dropRight(1) :+ Piece.Top(keys, count + skip) :+ piece
+        case _ => done :+ piece
+    }
+
   private def fuse(pieces: Vector[Piece], step: Step): Vector[Piece] = pieces.lastOption match
     case Some(Piece.Narrow(steps)) => pieces.dropRight(1) :+ Piece.Narrow(steps :+ step)
     case _ => pieces :+ Piece.Narrow(Vector(step))
@@ -646,8 +659,10 @@ private[execution] object ColumnStage:
             (pieces, narrowSlices(scan.partitions, Vector.empty, query))
           case (other, _) =>
             (pieces, eval(other, query))
-        rest.foldLeft(started) { (parts, piece) =>
+        topped(rest).foldLeft(started) { (parts, piece) =>
           piece match
+            case Piece.Top(keys, count) =>
+              ColumnSort.top(parts, keys, count, query)
             case Piece.Narrow(steps) =>
               query.memory.withReservation(liveBytes(parts)) {
                 narrowSlices(parts, steps, query)

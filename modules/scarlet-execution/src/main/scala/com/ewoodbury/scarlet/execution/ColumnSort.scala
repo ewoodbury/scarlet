@@ -31,3 +31,25 @@ private[execution] object ColumnSort:
       WideOrder.sort(input, keys)
     }
     ColumnSlices.one(fields, batch)
+
+  /**
+   * The first `count` rows of [[run]]. The kept rows are small, so only the key columns are
+   * reserved. When even those would spill, this is [[run]].
+   */
+  def top(
+      parts: Seq[Partition[_]],
+      keys: Vector[SortKey],
+      count: Int,
+      query: QueryContext,
+  ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
+    val fields = ColumnSlices.fields(parts, "wide sort child has no schema")
+    val input = ColumnSlices.batchesOrEmpty(parts, fields)
+    val rows = input.iterator.map(_.length.toLong).sum
+    val estimate = rows * 9L * keys.size
+    if query.memory.shouldSpill(estimate) then run(parts, keys, query)
+    else
+      val workers = math.max(query.conf.threadPoolSize, 1)
+      val batch = query.memory.withReservation(estimate) {
+        WideOrder.top(input, keys, count, workers)
+      }
+      ColumnSlices.one(fields, batch)

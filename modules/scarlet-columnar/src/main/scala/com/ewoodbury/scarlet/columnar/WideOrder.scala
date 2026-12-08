@@ -37,6 +37,109 @@ object WideOrder:
     if total == 0 then atBatch(indexed, 0)
     else gather(indexed, order(indexed, keys, total))
 
+  /**
+   * The first `count` rows of [[sort]], without sorting the rest. Each of up to `parallelism`
+   * index ranges keeps a bounded heap of its `count` best rows under the same compare, input index
+   * last, and the survivors are merged once. Only the winners are gathered, so the other columns
+   * are not copied. A `count` that covers every row is [[sort]].
+   */
+  def top(
+      batches: Seq[ColumnBatch],
+      keys: Vector[OrderBy],
+      count: Int,
+      parallelism: Int,
+  ): ColumnBatch =
+    require(batches.nonEmpty, "sort needs a batch")
+    require(keys.nonEmpty, "sort needs a key")
+    require(count >= 0, "limit must not be negative")
+    val indexed = batches.toIndexedSeq
+    sameWidth(indexed)
+    keys.foreach(key => requireSortable(indexed, key.ordinal))
+    val total = indexed.foldLeft(0)((sum, batch) => sum + batch.length)
+    if count >= total then sort(indexed, keys)
+    else
+      val extracted = keys.map(key => sortKey(indexed, key.ordinal, key.descending, total)).toArray
+      def before(left: Int, right: Int): Boolean =
+        val cmp = compareKeys(extracted, left, right)
+        if cmp != 0 then cmp < 0 else left < right
+      val span = math.max(total / math.max(parallelism, 1) + 1, 1 << 16)
+      val ranges = (0 until total by span).map(start => (start, math.min(start + span, total)))
+      val kept = MorselScheduler
+        .map(ranges.toVector, parallelism) { (_, range) =>
+          heapTop(range._1, range._2, count, before)
+        }
+        .flatten
+        .toArray
+      val winners = sortIndices(kept.length, (left, right) => before(kept(left), kept(right)))
+        .take(count)
+        .map(kept(_))
+      picked(indexed, winners)
+
+  /** Up to `count` best rows of `[from, until)` under `before`, in no order. */
+  private def heapTop(
+      from: Int,
+      until: Int,
+      count: Int,
+      before: (Int, Int) => Boolean,
+  ): Array[Int] =
+    // A max-heap on `before`: the root is the worst row kept.
+    val heap = new Array[Int](count)
+    var size = 0
+    def down(start: Int): Unit =
+      var at = start
+      var done = false
+      while !done do
+        val left = at * 2 + 1
+        val right = left + 1
+        var worst = at
+        if left < size && before(heap(worst), heap(left)) then worst = left
+        if right < size && before(heap(worst), heap(right)) then worst = right
+        if worst == at then done = true
+        else
+          val swap = heap(at)
+          heap(at) = heap(worst)
+          heap(worst) = swap
+          at = worst
+    var row = from
+    while row < until do
+      if size < count then
+        heap(size) = row
+        size += 1
+        var at = size - 1
+        while at > 0 && before(heap((at - 1) / 2), heap(at)) do
+          val parent = (at - 1) / 2
+          val swap = heap(at)
+          heap(at) = heap(parent)
+          heap(parent) = swap
+          at = parent
+      else if count > 0 && before(row, heap(0)) then
+        heap(0) = row
+        down(0)
+      row += 1
+    java.util.Arrays.copyOf(heap, size)
+
+  /** Rows `order` of the batches read as one. Only those rows are copied out of each batch. */
+  private def picked(batches: IndexedSeq[ColumnBatch], order: Array[Int]): ColumnBatch =
+    val ascending = order.sorted
+    val pieces = Vector.newBuilder[ColumnBatch]
+    var start = 0
+    var next = 0
+    batches.foreach { batch =>
+      val end = start + batch.length
+      var stop = next
+      while stop < ascending.length && ascending(stop) < end do stop += 1
+      if stop > next then
+        val rows = ascending.slice(next, stop).map(_ - start)
+        val columns = batch.columns.map(ColumnBatches.gather(_, rows, rows.length, rows.length))
+        pieces += new ColumnBatch(batch.schema, columns, rows.length)
+      next = stop
+      start = end
+    }
+    val small = pieces.result()
+    val placed = order.map(row => java.util.Arrays.binarySearch(ascending, row))
+    if small.isEmpty then gather(batches.take(1), Array.empty[Int])
+    else gather(small, placed)
+
   def limit(batches: Seq[ColumnBatch], count: Int, skip: Int = 0): ColumnBatch =
     require(count >= 0, "limit must not be negative")
     require(skip >= 0, "offset must not be negative")
