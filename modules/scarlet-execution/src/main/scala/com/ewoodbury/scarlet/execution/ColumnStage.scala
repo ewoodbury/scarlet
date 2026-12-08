@@ -398,15 +398,8 @@ private[execution] object ColumnStage:
       compiled(child).map(tree => chain(tree, Piece.Limit(count, skip)))
     case PhysicalOp.WideFilter(child, ordinal, compare) =>
       compiled(child).map(tree => addStep(tree, Step.Filter(ordinal, compare)))
-    case PhysicalOp.WideProject(child, spec, _) if spec.forall(_._1.isInstanceOf[Expr.Col]) =>
-      val select = spec.collect { case (Expr.Col(ordinal), name) => ordinal -> name }
-      compiled(child).map(tree => addStep(tree, Step.Project(select)))
-    case PhysicalOp.WideProject(child, spec, _) =>
-      for
-        tree <- compiled(child)
-        fields <- WideLowering.fieldsOf(child)
-        (steps, _) <- projectSteps(fields, spec)
-      yield steps.foldLeft(tree)(addStep)
+    case PhysicalOp.WideProject(child, steps, _) =>
+      compiled(child).map(tree => steps.foldLeft(tree)(addStep))
     case PhysicalOp.WideGroup(child, key, measure, key2, distinct, textMin, sum2) =>
       compiled(child).map { tree =>
         val used = Vector(key, measure) ++ key2 ++ distinct ++ textMin ++ sum2

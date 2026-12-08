@@ -247,7 +247,7 @@ private[execution] object RelStage:
     WideLowering
       .fieldsOf(child)
       .flatMap(fields => ColumnStage.projectSteps(fields, spec))
-      .map((_, fields) => PhysicalOp.WideProject(child, spec, fields))
+      .map((steps, fields) => PhysicalOp.WideProject(child, steps, fields))
 
   private def columnsOf(spec: Vector[(Expr, String)]): Vector[(Int, String)] =
     spec.collect { case (Expr.Col(o), name) => o -> name }

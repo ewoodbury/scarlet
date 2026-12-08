@@ -133,10 +133,10 @@ private[execution] object PhysicalOpShape:
     case StringSortMergeFullOuter(left, right) =>
       s"StringSortMergeFullOuter(${left.shape}, ${right.shape})"
     case WideFilter(child, columnOrdinal, _) => s"WideFilter$columnOrdinal(${child.shape})"
-    case WideProject(child, spec, _) =>
-      val name =
-        if spec.forall(_._1.isInstanceOf[com.ewoodbury.scarlet.core.Expr.Col]) then "WideProject"
-        else "WideCompute"
+    case WideProject(child, steps, _) =>
+      val computes =
+        steps.exists(_.isInstanceOf[com.ewoodbury.scarlet.columnar.NarrowPipeline.Step.Compute])
+      val name = if computes then "WideCompute" else "WideProject"
       s"$name(${child.shape})"
     case WideHashJoin(left, right, _, _) => s"WideHashJoin(${left.shape},${right.shape})"
     case WideBroadcastJoin(left, right, _, _) =>

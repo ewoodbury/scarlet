@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.{ColumnField, Expr, GroupShape, JoinKey, Measure, Schema}
+import com.ewoodbury.scarlet.core.{ColumnField, GroupShape, JoinKey, Measure, Schema}
 
 /**
  * Builds the wide join and group nodes for already-lowered children. [[lowerJoin]] rebuilds the
@@ -51,7 +51,7 @@ object ColumnLower:
           .fold(emitJoin(left, right, leftKey, rightKey, None, false)) { joined =>
             PhysicalOp.WideProject(
               swapped,
-              spec.map((ordinal, name) => Expr.Col(ordinal) -> name),
+              Vector(com.ewoodbury.scarlet.columnar.NarrowPipeline.Step.Project(spec)),
               spec.map((ordinal, name) => joined(ordinal).copy(name = name)),
             )
           }
