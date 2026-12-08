@@ -507,7 +507,18 @@ private[sql] object SqlGroup:
                 throw new IllegalArgumentException("a group did not emit sum")
       }
       ._1
-    (withRatios, spec)
+    (withRatios, unique(spec))
+
+  /** A repeated output name takes the next free `name2`, `name3`, like a second avg. */
+  private def unique(spec: Vector[(Int, String)]): Vector[(Int, String)] =
+    val names = spec.map(_._2).toSet
+    spec.foldLeft(Vector.empty[(Int, String)]) { case (done, (ordinal, name)) =>
+      val used = done.map(_._2).toSet
+      val free =
+        if !used.contains(name) then name
+        else Iterator.from(2).map(n => s"$name$n").filterNot(c => used(c) || names(c)).next()
+      done :+ (ordinal, free)
+    }
 
   private def averageColumn(
       frame: SqlConvert.Frame,

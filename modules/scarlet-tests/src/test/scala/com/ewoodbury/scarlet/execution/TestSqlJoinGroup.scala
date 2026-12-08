@@ -44,6 +44,11 @@ class TestSqlJoinGroup extends AnyFlatSpec with Matchers with SqlBatch:
           Array.tabulate(80)(row => (row * 31) % 97 - 40),
           Array.tabulate(80)(row => row % 5 != 0),
         ),
+        WideInput.nullableStrings(
+          "name",
+          Array.tabulate(80)(row => s"n${(row * 37) % 19}"),
+          Array.tabulate(80)(row => row % 6 != 0),
+        ),
       ),
       2,
     ),
@@ -74,4 +79,13 @@ class TestSqlJoinGroup extends AnyFlatSpec with Matchers with SqlBatch:
 
   it should "leave a distinct count on the pair group" in {
     same("count(distinct s.w), sum(t.v)")
+  }
+
+  it should "take a string min and max from the right side" in {
+    same("min(s.name), max(s.name), sum(t.v)")
+  }
+
+  it should "count rows beside a present count" in {
+    same("count(*), count(s.w), count(t.v)")
+    rows("select k, count(*), count(v) from t group by k").size shouldBe 23
   }
