@@ -422,8 +422,6 @@ private[execution] object ColumnStage:
       compiled(left).flatMap(l => compiled(right).map(r => Tree.Except(l, r, all)))
     case PhysicalOp.WideWindow(child, partitions, keys, calls, frame) =>
       compiled(child).map(tree => Tree.Window(tree, partitions, keys, calls, frame))
-    // Not the default plan. Do not fall through a later catch-all change.
-    case PhysicalOp.Columns(_) => None
     case _ => None
 
   private def joinTree(

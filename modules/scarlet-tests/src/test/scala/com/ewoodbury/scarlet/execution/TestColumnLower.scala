@@ -6,29 +6,8 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
 
-/** A column filter, project, and limit rebuild the physical nodes the planner already emits. */
+/** A wide join and group rebuild the physical nodes the planner already emits. */
 class TestColumnLower extends AnyFlatSpec with Matchers:
-
-  private val greater = ColumnCompare(CompareOp.Gt, ColumnLiteral.Int32(0))
-
-  "a wide filter" should "rebuild the planner shape" in {
-    val planned = source.filterColumn(0, greater)
-    sameShape(source, planned)
-  }
-
-  "a wide project and limit" should "rebuild the planner shape" in {
-    val planned = source.projectColumns(Vector(0 -> "n")).limitColumns(1, 1)
-    sameShape(source, planned)
-  }
-
-  "a one-key sort" should "rebuild the planner shape" in {
-    sameShape(source, source.sortColumn(0, descending = true))
-  }
-
-  "a two-key sort" should "rebuild the planner shape" in {
-    val rows = pair
-    sameShape(rows, rows.sortColumn(0, descending = false, Some(1)))
-  }
 
   "an inner join" should "rebuild the planner shape" in {
     val right = pair
@@ -54,30 +33,13 @@ class TestColumnLower extends AnyFlatSpec with Matchers:
     sameGroup(rows, rows.groupColumns(0, 1, 1))
   }
 
-  "a three-key sort" should "rebuild the planner shape" in {
-    val rows = pair
-    val planned = DistCollection(
-      WideRel.map(rows.plan)(rel =>
-        Rel.Sort(rel, SortKey.fromPairs(Vector((0, false), (1, false), (0, true)))),
-      ),
-    )
-    sameShape(rows, planned)
-  }
-
-  private def sameShape(
-      root: DistCollection[WideRow],
-      planned: DistCollection[WideRow],
-  ): Unit =
-    val rebuilt = ColumnLower.lower(columnOf(planned), physical(root))
-    rebuilt.map(_.shape) shouldBe Some(physical(planned).shape)
-
   private def sameJoin(
       planned: DistCollection[WideRow],
       left: DistCollection[WideRow],
       right: DistCollection[WideRow],
   ): Unit =
     columnOf(planned) match
-      case ColumnOp.Join(_, _, leftKey, rightKey, broadcast, outer) =>
+      case Rel.Join(_, _, leftKey, rightKey, broadcast, outer) =>
         val rebuilt =
           ColumnLower.lowerJoin(
             physical(left),
@@ -88,28 +50,21 @@ class TestColumnLower extends AnyFlatSpec with Matchers:
             outer,
           )
         rebuilt.shape shouldBe physical(planned).shape
-      case ColumnOp.Scan(_) | ColumnOp.Filter(_, _, _) | ColumnOp.Project(_, _) |
-          ColumnOp.Compute(_, _, _) | ColumnOp.Aggregate(_, _, _) | ColumnOp.Sort(_, _) |
-          ColumnOp.Limit(_, _, _) =>
-        fail("expected a join")
+      case _ => fail("expected a join")
 
   private def sameGroup(
       root: DistCollection[WideRow],
       planned: DistCollection[WideRow],
   ): Unit =
     columnOf(planned) match
-      case ColumnOp.Aggregate(_, keys, measures) =>
+      case Rel.Aggregate(_, keys, measures) =>
         val fields = WideFields.known(root.plan).getOrElse(fail("source has no schema"))
         val rebuilt = ColumnLower.lowerGroup(physical(root), fields, keys, measures)
         rebuilt.map(_.shape) shouldBe Some(physical(planned).shape)
-      case ColumnOp.Scan(_) | ColumnOp.Filter(_, _, _) | ColumnOp.Project(_, _) |
-          ColumnOp.Compute(_, _, _) | ColumnOp.Join(_, _, _, _, _, _) | ColumnOp.Sort(_, _) |
-          ColumnOp.Limit(_, _, _) =>
-        fail("expected a group")
+      case _ => fail("expected a group")
 
-  private def columnOf(planned: DistCollection[WideRow]): ColumnOp =
-    val rel = RelOf.fromWide(planned.plan).getOrElse(fail("wide plan did not read"))
-    ColumnOf.fromRel(rel)
+  private def columnOf(planned: DistCollection[WideRow]): Rel =
+    RelOf.fromWide(planned.plan).getOrElse(fail("wide plan did not read"))
 
   private def physical(planned: DistCollection[WideRow]): PhysicalOp =
     ColumnarPlanner

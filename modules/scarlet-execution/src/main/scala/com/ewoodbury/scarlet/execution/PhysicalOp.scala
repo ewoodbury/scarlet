@@ -868,9 +868,6 @@ enum PhysicalOp:
    */
   case WideLimit(child: PhysicalOp, count: Int, skip: Int = 0)
 
-  /** One [[ColumnOp]]. Not the default wide plan. Output kind is [[PhysicalOp.Kind.Columns]]. */
-  case Columns(op: ColumnOp)
-
   /**
    * Left outer hash join of two wide rows on one int or long key. The right side is the build.
    * Each unmatched left row is kept once. A missing partner is invalid. A stored zero stays
