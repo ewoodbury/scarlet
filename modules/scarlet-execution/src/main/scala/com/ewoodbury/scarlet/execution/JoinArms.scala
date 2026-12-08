@@ -102,7 +102,7 @@ private[execution] object JoinArms:
 
   /**
    * Grouped sum of a triple project over the exchange [[inner]] uses. Match columns are not
-   * written. An over-budget build bucket declines inside [[ProjectedJoinSum.reduce]].
+   * written. An over-budget build bucket declines inside [[JoinProbeAggregate.projectedSum]].
    */
   def projectSum(
       left: Plan[_],
@@ -114,20 +114,12 @@ private[execution] object JoinArms:
       mapper: TripleToIntLong.TripleMap,
   ): Vector[ColumnBatch] =
     val (build, probe, slice) = sides(left, right, leftOp, rightOp, preserveAbsence, ordinals)
-    ProjectedJoinSum.reduce(
-      build,
-      probe,
-      ColumnarPlanner.shuffleWidth,
-      ColumnarPlanner.parallelism,
-      ColumnarPlanner.batchSize,
-      slice,
-      mapper,
-    )
+    JoinProbeAggregate.projectedSum(build, probe, slice, mapper)
 
   /**
    * Grouped count of the join key. There is no user map. Each probe hit offers that key into
    * [[HashCount.partialKeys]]. Match columns are not written. An over-budget build bucket declines
-   * inside [[ProjectedJoinCount.count]].
+   * inside [[JoinProbeAggregate.projectedCount]].
    */
   def projectCount(
       left: Plan[_],
@@ -155,7 +147,7 @@ private[execution] object JoinArms:
    * written. Each probe hit offers its projected key into [[HashCount.partialKeys]]. Those
    * partials are exchanged the way [[HashCount.byKey]] exchanges them. One key or value slot above
    * the project is applied on the probe. An over-budget build bucket declines inside
-   * [[ProjectedJoinCount.count]].
+   * [[JoinProbeAggregate.projectedCount]].
    */
   def projectCount(
       left: Plan[_],
@@ -229,18 +221,7 @@ private[execution] object JoinArms:
       dropNull: Boolean,
   ): Vector[ColumnBatch] =
     val (build, probe, slice) = sides(left, right, leftOp, rightOp, preserveAbsence, ordinals)
-    ProjectedJoinCount.count(
-      build,
-      probe,
-      ColumnarPlanner.shuffleWidth,
-      ColumnarPlanner.parallelism,
-      ColumnarPlanner.batchSize,
-      slice,
-      mapper,
-      keep,
-      dropNull,
-      slot,
-    )
+    JoinProbeAggregate.projectedCount(build, probe, slice, mapper, keep, dropNull, slot)
 
   /** Hits [[projectSum]] would add. Nothing is published. */
   def projectVisit(
@@ -253,15 +234,7 @@ private[execution] object JoinArms:
       mapper: TripleToIntLong.TripleMap,
   ): Unit =
     val (build, probe, slice) = sides(left, right, leftOp, rightOp, preserveAbsence, ordinals)
-    ProjectedJoinSum.visit(
-      build,
-      probe,
-      ColumnarPlanner.shuffleWidth,
-      ColumnarPlanner.parallelism,
-      ColumnarPlanner.batchSize,
-      slice,
-      mapper,
-    )
+    JoinProbeAggregate.projectedVisit(build, probe, slice, mapper)
 
   /**
    * Grouped sum of one join column. The exchange matches [[inner]]. Match columns are not written.
