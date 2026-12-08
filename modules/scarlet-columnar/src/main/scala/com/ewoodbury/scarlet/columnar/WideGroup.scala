@@ -84,12 +84,13 @@ object WideGroup:
 
   /**
    * Direct-slot table size for live keys in `[low, high]` over `rows` input rows, or 0 to hash.
-   * The span must stay under `2 * rows + 64` (so the table is no larger than a hash table for the
-   * same rows) and under 2^20 slots.
+   * The span must stay under `rows + 64` (so the table is no larger than a hash table for the same
+   * rows) and under 2^20 slots.
    */
   private def denseCap(low: Long, high: Long, rows: Int): Int =
     val span = high - low
-    if (rows == 0 || low > high || span < 0L || span >= math.min(2L * rows + 64L, 1L << 20)) then 0
+    if (rows == 0 || low > high || span < 0L || span >= math.min(rows.toLong + 64L, 1L << 20)) then
+      0
     else math.max(16, Integer.highestOneBit(span.toInt) << 1)
 
   private def aggregateOne(
@@ -452,7 +453,7 @@ object WideGroup:
       var low = Long.MaxValue
       var high = Long.MinValue
       val rows = batches.iterator.map(_.length).sum
-      val limit = math.min(2L * rows + 64L, 1L << 20)
+      val limit = math.min(rows.toLong + 64L, 1L << 20)
       val each = batches.iterator
       while (each.hasNext && (low > high || (high - low >= 0L && high - low < limit))) {
         val batch = each.next()
@@ -624,7 +625,7 @@ object WideGroup:
       var low = Long.MaxValue
       var high = Long.MinValue
       val rows = batches.iterator.map(_.length).sum
-      val limit = math.min(2L * rows + 64L, 1L << 20)
+      val limit = math.min(rows.toLong + 64L, 1L << 20)
       val each = batches.iterator
       while (each.hasNext && (low > high || (high - low >= 0L && high - low < limit))) {
         val batch = each.next()
