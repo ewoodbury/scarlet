@@ -264,8 +264,7 @@ class TestSortByIntKey
   }
 
   it should "reject a clear bit on a non-sort int-pair batch" in {
-    val batch = com.ewoodbury.scarlet.columnar.NullableCodec
-      .nullableIntPairs(Seq((None, Some(1)), (Some(0), Some(2))))
+    val batch = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(Seq((None, Some(1)), (Some(0), Some(2))))
     val columns = ColumnarInterpreter.Columns.Pairs(Vector(batch))
     val scan = PhysicalOp.Scan(PhysicalOp.Kind.Pairs, Seq.empty)
     val full = the[ColumnarFallback] thrownBy {
@@ -388,8 +387,7 @@ class TestSortByIntKey
   }
 
   "RankSplit" should "keep cross-partition ties in input order and place ranks by r * partitions / rows" in {
-    val left = com.ewoodbury.scarlet.columnar.NullableCodec
-      .nullableIntPairs(Seq((Some(5), Some(50)), (Some(1), Some(10))))
+    val left = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(Seq((Some(5), Some(50)), (Some(1), Some(10))))
     val right = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(
       Seq((Some(1), Some(11)), (Some(4), Some(40)), (Some(0), Some(0))),
     )
@@ -404,10 +402,8 @@ class TestSortByIntKey
   }
 
   it should "keep a null key null when it ties with zero" in {
-    val first = com.ewoodbury.scarlet.columnar.NullableCodec
-      .nullableIntPairs(Seq((None, Some(1)), (Some(0), Some(2))))
-    val second =
-      com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(Seq((Some(0), Some(3))))
+    val first = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(Seq((None, Some(1)), (Some(0), Some(2))))
+    val second = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(Seq((Some(0), Some(3))))
     val parts = RankSplit.sortAndSplit(Vector(first, second), partitions = 1, parallelism = 1)
     val batch = parts.headOption.getOrElse(fail("expected one partition"))
     val keys = intColumn(batch, 0)

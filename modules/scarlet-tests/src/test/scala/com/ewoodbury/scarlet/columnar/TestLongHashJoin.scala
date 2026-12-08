@@ -20,8 +20,7 @@ class TestLongHashJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEach
   "inner join" should "match the row-path join, including duplicate keys" in {
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
     val buildRows = Seq((1L, 10L), (1L, 11L), (2L, 20L), (-4L, 1L), (Long.MinValue, 7L), (0L, -1L))
-    val probeRows =
-      Seq((1L, 100L), (3L, 30L), (2L, 200L), (1L, 101L), (0L, 5L), (Long.MinValue, 8L))
+    val probeRows = Seq((1L, 100L), (3L, 30L), (2L, 200L), (1L, 101L), (0L, 5L), (Long.MinValue, 8L))
     val fromEngine = DistCollection(buildRows, 4)
       .join(DistCollection(probeRows, 3))
       .collect()
@@ -82,8 +81,7 @@ class TestLongHashJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEach
       (Some(0L), Some(1L)),
       (Some(2L), Some(20L)),
     )
-    val probeRows =
-      Seq((Some(1L), None), (None, Some(7L)), (Some(0L), Some(5L)), (Some(3L), Some(3L)))
+    val probeRows = Seq((Some(1L), None), (None, Some(7L)), (Some(0L), Some(5L)), (Some(3L), Some(3L)))
     val expected: Seq[(Long, Option[Long], Option[Long])] = Seq(
       (1L, None, None),
       (1L, Some(10L), None),
@@ -205,10 +203,7 @@ class TestLongHashJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEach
       (wide, (11L, 200L)),
       (-4L, (20L, 30L)),
     )
-    Math.floorMod(java.lang.Long.hashCode(1L), 4) shouldBe Math.floorMod(
-      java.lang.Long.hashCode(wide),
-      4,
-    )
+    Math.floorMod(java.lang.Long.hashCode(1L), 4) shouldBe Math.floorMod(java.lang.Long.hashCode(wide), 4)
   }
 
   private def join(build: ColumnBatch, probe: ColumnBatch): ColumnBatch =

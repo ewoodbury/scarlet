@@ -149,8 +149,7 @@ class TestLeftOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
         (Some(4), Some(13)),
       ),
     )
-    val build = com.ewoodbury.scarlet.columnar.NullableCodec
-      .nullableIntPairs(Seq((Some(1), Some(100)), (Some(4), Some(7))))
+    val build = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(Seq((Some(1), Some(100)), (Some(4), Some(7))))
     val parts = ColumnPipeline.broadcastLeftOuterJoin(
       Vector(probe),
       Vector(build),
@@ -771,10 +770,7 @@ class TestLeftOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
     )
     agree(decodedRight(parts), expectedNullBits)
     if emptySides then
-      val emptyProbe = join(
-        Vector(com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(Seq.empty)),
-        Vector(nullBitBuild),
-      )
+      val emptyProbe = join(Vector(com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(Seq.empty)), Vector(nullBitBuild))
       emptyProbe.map(_.length).sum shouldBe 0
       JoinDigest.fromOuter(decodedRight(emptyProbe)).total shouldBe 0L
       val emptyBuild = join(

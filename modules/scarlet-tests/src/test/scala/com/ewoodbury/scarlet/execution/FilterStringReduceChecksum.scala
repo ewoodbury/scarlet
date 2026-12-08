@@ -5,8 +5,8 @@ import com.ewoodbury.scarlet.api.DistCollection
 /**
  * Order-independent checksum for the two-filter string `reduceByKey` bench.
  *
- * The key is `(row % 1024).toString`. The filters drop a key whose integer is divisible by 3 and a
- * negative value. The hash sums `(key.hashCode * 31) xor the wrapped value sum` over kept keys.
+ * The key is `(row % 1024).toString`. The filters drop a key whose integer is divisible by 3 and
+ * a negative value. The hash sums `(key.hashCode * 31) xor the wrapped value sum` over kept keys.
  * `reduceByKey` wraps at `Int`, so the local sum uses `Int` addition. Key order does not matter.
  * The source is built once, outside the timer.
  */

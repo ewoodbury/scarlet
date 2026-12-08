@@ -29,8 +29,8 @@ import com.ewoodbury.scarlet.support.Check
  * [[BatchCodec.copiedLongPairs]], the scan's array encode. A null long value is timed with
  * [[BatchCodec.longPairs]], the boxed scan encoder. A null int value is timed with
  * [[BatchCodec.intPairsPreservingAbsence]], and the boxed int-pair scan uses that same encoder.
- * [[com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs]] takes `Option` pairs and is
- * not that path. `groupByKey` still refuses a null value.
+ * [[com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs]] takes `Option` pairs and is not that path. `groupByKey` still
+ * refuses a null value.
  *
  * Spill is enabled for this process only. The `spillEnabled` default stays false, and the spill
  * budget stays the 64 MiB default.

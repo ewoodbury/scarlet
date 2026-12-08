@@ -6,11 +6,12 @@ import com.ewoodbury.scarlet.api.DistCollection
  * The cross-engine shapes that sit beside the original six.
  *
  * `filter-distinct` is `keys.distinct.count`. `filter-twogroup` is `countSumByKey`, the count and
- * the sum. `filter-topn` is `sortByIntValueDesc` on `(v desc, sk asc)` plus `take`.
- * `filter-keymod` maps the key with `mapIntKey` to `k % 100` and then `countByKey`. That typed key
- * map lowers. A generic `(Int, Int)` pair `map` of the same arithmetic lowers as `Project` and
- * then `countByKey`. `keyMod` stays `mapIntKey`. `filter-joinagg` filters both int tables, joins
- * on the key, groups by that key, and sums the left value.
+ * the sum. `filter-topn` is `sortByIntValueDesc` on `(v desc, sk asc)` plus
+ * `take`. `filter-keymod` maps the key with `mapIntKey` to `k % 100` and then `countByKey`. That
+ * typed key map lowers. A generic `(Int, Int)` pair `map` of the same arithmetic lowers as
+ * `Project` and then `countByKey`. `keyMod` stays `mapIntKey`.
+ * `filter-joinagg` filters both int tables, joins on the key, groups by that key, and sums the
+ * left value.
  *
  * The checksum folds output columns left to right with `acc * 31 + field`, then sums those row
  * hashes. One column is the value. Two columns are `a * 31 + b`. Three columns are
@@ -48,8 +49,8 @@ object CrossEngineShapes:
    *
    * The group key is the join key. [[DistCollection.sumJoinLeft]] is the witness: the probe adds
    * the left value and does not write the match columns. A generic `map` to `(Int, Long)` and
-   * `_ + _` is a hash aggregate of that project. The join under the project still writes the match
-   * columns.
+   * `_ + _` is a hash aggregate of that project. The join under the project still writes the
+   * match columns.
    */
   def joinAgg(
       left: DistCollection[(Int, Int)],

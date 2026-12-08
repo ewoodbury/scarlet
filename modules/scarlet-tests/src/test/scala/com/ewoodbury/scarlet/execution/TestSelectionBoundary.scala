@@ -760,8 +760,7 @@ class TestSelectionBoundary
     val nullableBatch = onlyBatch {
       ColumnarInterpreter.interpret(nullable.plan, nullableOp, preserveAbsence = true)
     }
-    val decoded =
-      com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableIntPairs(nullableBatch)
+    val decoded = com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableIntPairs(nullableBatch)
     decoded shouldBe Seq(
       (Some(4), None),
       (Some(0), Some(3)),

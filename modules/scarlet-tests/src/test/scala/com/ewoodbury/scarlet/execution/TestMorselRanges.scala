@@ -11,11 +11,9 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
 
   "an int element map" should "project a range that starts past zero" in {
     val calls = new AtomicInteger
-    val mapped =
-      ElementPipeline.ints(Morsel(sparseBatch, 3, 3), List(projectStep(calls), projectStep(calls)))
+    val mapped = ElementPipeline.ints(Morsel(sparseBatch, 3, 3), List(projectStep(calls), projectStep(calls)))
 
-    com.ewoodbury.scarlet.columnar.NullableCodec
-      .decodeNullableInts(mapped) shouldBe Seq(Some(32), None, Some(52))
+    com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableInts(mapped) shouldBe Seq(Some(32), None, Some(52))
     mapped.length shouldBe 3
     // Two present rows in the range, two maps each. Six present rows sit in the batch.
     calls.get() shouldBe 4
@@ -29,10 +27,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
       List(filterStep(predicates), projectStep(mappers, value => value * 2)),
     )
 
-    com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableInts(mapped) shouldBe Seq(
-      Some(60),
-      Some(100),
-    )
+    com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableInts(mapped) shouldBe Seq(Some(60), Some(100))
     predicates.get() shouldBe 2
     mappers.get() shouldBe 2
   }
@@ -46,10 +41,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
     )
 
     batch.length should be > 2
-    com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableInts(mapped) shouldBe Seq(
-      None,
-      Some(82),
-    )
+    com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableInts(mapped) shouldBe Seq(None, Some(82))
     mapped.length shouldBe 2
     calls.get() shouldBe 2
   }
@@ -62,8 +54,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
     )
 
     mapped.length shouldBe 0
-    com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableInts(mapped) shouldBe Seq
-      .empty[Option[Int]]
+    com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableInts(mapped) shouldBe Seq.empty[Option[Int]]
     calls.get() shouldBe 0
   }
 
@@ -123,10 +114,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
       ),
     )
 
-    com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableInts(mapped) shouldBe Seq(
-      Some(30),
-      Some(50),
-    )
+    com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableInts(mapped) shouldBe Seq(Some(30), Some(50))
     predicates.get() shouldBe 2
     mappers.get() shouldBe 2
     seen.get() shouldBe 0
@@ -139,8 +127,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
       List(projectLongStep(calls), projectLongStep(calls)),
     )
 
-    com.ewoodbury.scarlet.columnar.NullableCodec
-      .decodeNullableLongs(mapped) shouldBe Seq(Some(32L), None, Some(52L))
+    com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableLongs(mapped) shouldBe Seq(Some(32L), None, Some(52L))
     mapped.length shouldBe 3
     // Two present rows in the range, two maps each. Six present rows sit in the batch.
     calls.get() shouldBe 4
@@ -154,10 +141,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
       List(filterLongStep(predicates), projectLongStep(mappers, value => value * 2L)),
     )
 
-    com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableLongs(mapped) shouldBe Seq(
-      Some(60L),
-      Some(100L),
-    )
+    com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableLongs(mapped) shouldBe Seq(Some(60L), Some(100L))
     predicates.get() shouldBe 2
     mappers.get() shouldBe 2
   }
@@ -171,10 +155,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
     )
 
     batch.length should be > 2
-    com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableLongs(mapped) shouldBe Seq(
-      None,
-      Some(82L),
-    )
+    com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableLongs(mapped) shouldBe Seq(None, Some(82L))
     mapped.length shouldBe 2
     calls.get() shouldBe 2
   }
@@ -187,8 +168,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
     )
 
     mapped.length shouldBe 0
-    com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableLongs(mapped) shouldBe Seq
-      .empty[Option[Long]]
+    com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableLongs(mapped) shouldBe Seq.empty[Option[Long]]
     calls.get() shouldBe 0
   }
 
@@ -248,10 +228,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
       ),
     )
 
-    com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableLongs(mapped) shouldBe Seq(
-      Some(30L),
-      Some(50L),
-    )
+    com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableLongs(mapped) shouldBe Seq(Some(30L), Some(50L))
     predicates.get() shouldBe 2
     mappers.get() shouldBe 2
     seen.get() shouldBe 0
@@ -264,8 +241,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
       List(projectFloatStep(calls), projectFloatStep(calls)),
     )
 
-    com.ewoodbury.scarlet.columnar.NullableCodec
-      .decodeNullableFloat64s(mapped) shouldBe Seq(Some(32.0), None, Some(52.0))
+    com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableFloat64s(mapped) shouldBe Seq(Some(32.0), None, Some(52.0))
     mapped.length shouldBe 3
     // Two present rows in the range, two maps each. Six present rows sit in the batch.
     calls.get() shouldBe 4
@@ -279,10 +255,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
       List(filterFloatStep(predicates), projectFloatStep(mappers, value => value * 2.0)),
     )
 
-    com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableFloat64s(mapped) shouldBe Seq(
-      Some(60.0),
-      Some(100.0),
-    )
+    com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableFloat64s(mapped) shouldBe Seq(Some(60.0), Some(100.0))
     predicates.get() shouldBe 2
     mappers.get() shouldBe 2
   }
@@ -296,10 +269,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
     )
 
     batch.length should be > 2
-    com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableFloat64s(mapped) shouldBe Seq(
-      None,
-      Some(82.0),
-    )
+    com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableFloat64s(mapped) shouldBe Seq(None, Some(82.0))
     mapped.length shouldBe 2
     calls.get() shouldBe 2
   }
@@ -312,8 +282,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
     )
 
     mapped.length shouldBe 0
-    com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableFloat64s(mapped) shouldBe Seq
-      .empty[Option[Double]]
+    com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableFloat64s(mapped) shouldBe Seq.empty[Option[Double]]
     calls.get() shouldBe 0
   }
 
@@ -378,10 +347,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
       ),
     )
 
-    com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableFloat64s(mapped) shouldBe Seq(
-      Some(30.0),
-      Some(50.0),
-    )
+    com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableFloat64s(mapped) shouldBe Seq(Some(30.0), Some(50.0))
     predicates.get() shouldBe 2
     mappers.get() shouldBe 2
     seen.get() shouldBe 0
@@ -394,8 +360,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
       List(projectStringStep(calls), projectStringStep(calls)),
     )
 
-    com.ewoodbury.scarlet.columnar.NullableCodec
-      .decodeNullableStrings(mapped) shouldBe Seq(Some("IN"), Some(""), None)
+    com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableStrings(mapped) shouldBe Seq(Some("IN"), Some(""), None)
     mapped.length shouldBe 3
     // "in", the empty string, and the null, twice each. The empty string outside the window is not
     // one of them.
@@ -412,9 +377,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
       List(filterStringStep(predicates), projectStringStep(mappers)),
     )
 
-    com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableStrings(mapped) shouldBe Seq(
-      Some("IN"),
-    )
+    com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableStrings(mapped) shouldBe Seq(Some("IN"))
     // The predicate sees the in-window null and the in-window empty string. The mapper does not.
     predicates.get() shouldBe 3
     mappers.get() shouldBe 1
@@ -431,10 +394,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
     )
 
     batch.length should be > 2
-    com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableStrings(mapped) shouldBe Seq(
-      Some("CC"),
-      None,
-    )
+    com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableStrings(mapped) shouldBe Seq(Some("CC"), None)
     mapped.length shouldBe 2
     calls.get() shouldBe 4
   }
@@ -447,8 +407,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
     )
 
     mapped.length shouldBe 0
-    com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableStrings(mapped) shouldBe Seq
-      .empty[Option[String]]
+    com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableStrings(mapped) shouldBe Seq.empty[Option[String]]
     calls.get() shouldBe 0
   }
 
@@ -503,14 +462,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
       ),
     )
     utf8(filtered).dictionary should be theSameInstanceAs utf8(batch).dictionary
-    com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableStrings(filtered) shouldBe Seq(
-      Some(""),
-      None,
-      Some("in"),
-      Some(""),
-      None,
-      None,
-    )
+    com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableStrings(filtered) shouldBe Seq(Some(""), None, Some("in"), Some(""), None, None)
   }
 
   it should "leave rows outside the range uncalled" in {
@@ -542,9 +494,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
       ),
     )
 
-    com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableStrings(mapped) shouldBe Seq(
-      Some("IN"),
-    )
+    com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableStrings(mapped) shouldBe Seq(Some("IN"))
     predicates.get() shouldBe 3
     mappers.get() shouldBe 1
     seen.get() shouldBe 0

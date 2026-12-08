@@ -415,11 +415,9 @@ class TestSelectionJoin
   }
 
   it should "keep a selected null value clear and not absent" in {
-    val build = com.ewoodbury.scarlet.columnar.NullableCodec
-      .nullableIntPairs(Seq((Some(1), None), (Some(2), Some(5))))
+    val build = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(Seq((Some(1), None), (Some(2), Some(5))))
     val selected = Selected(build, Array(0), 1)
-    val probe =
-      com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(Seq((Some(1), Some(100))))
+    val probe = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(Seq((Some(1), Some(100))))
     val parts = ColumnPipeline.innerJoin(
       JoinInput.Selected(Vector(selected)),
       JoinInput.Dense(Vector(probe)),

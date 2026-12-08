@@ -6,9 +6,8 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 
 class TestLocalKeyValueTransformations extends AnyFlatSpec with Matchers {
-  val toDistCollection: [T] => (seq: Seq[T]) => DistCollection[T] = [T] =>
-    (seq: Seq[T]) => DistCollection(Plan.Source(Seq(Partition(seq))))
-
+  val toDistCollection: [T] => (seq: Seq[T]) => DistCollection[T] = [T] => (seq: Seq[T]) => DistCollection(Plan.Source(Seq(Partition(seq))))
+  
   "Executor" should "execute a simple keys operation" in {
     val source = toDistCollection(Seq(1 -> "one", 2 -> "two"))
     val keys = source.keys
@@ -59,3 +58,5 @@ class TestLocalKeyValueTransformations extends AnyFlatSpec with Matchers {
     result shouldEqual expected
   }
 }
+
+

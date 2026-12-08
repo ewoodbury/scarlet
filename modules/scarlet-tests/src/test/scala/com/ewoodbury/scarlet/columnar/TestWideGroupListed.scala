@@ -77,9 +77,7 @@ final class TestWideGroupListed extends AnyFlatSpec with Matchers:
     val f = fields(false) :+ ColumnField("d", ColumnKind.Float64)
     WideGroup.listed(Seq.empty, f, Vector(0), Vector(Measure.Distinct(1))).isEmpty shouldBe true
     WideGroup.listed(Seq.empty, f, Vector(0), Vector(Measure.Sum(4))).isEmpty shouldBe true
-    WideGroup
-      .listed(Seq.empty, f, Vector(0, 1, 3), Vector(Measure.Sum(2), Measure.Distinct(1)))
-      .isEmpty shouldBe true
+    WideGroup.listed(Seq.empty, f, Vector(0, 1, 3), Vector(Measure.Sum(2), Measure.Distinct(1))).isEmpty shouldBe true
     WideGroup.listed(Seq.empty, f, Vector(0), Vector.empty[Measure]).isEmpty shouldBe true
   }
 
@@ -108,17 +106,14 @@ final class TestWideGroupListed extends AnyFlatSpec with Matchers:
   it should "group a list on one string key like the list fold, a null key dropped" in {
     val measures = Vector(Measure.Sum(1), Measure.Present(2), Measure.Min(1), Measure.Max(2))
     val text = DictUtf8Column.fromNullable(
-      (0 until n).map(i =>
-        if i % 29 == 0 then None else Some(if i % 41 == 0 then "" else s"k${i % 53}"),
-      ),
+      (0 until n).map(i => if i % 29 == 0 then None else Some(if i % 41 == 0 then "" else s"k${i % 53}")),
     )
     val f = ColumnField("k", ColumnKind.Utf8) +: fields(false).drop(1)
-    val input = batches(false)
-      .zip(ColumnBatches.slice(new ColumnBatch(Vector(text.logicalType), Vector(text), n), 2000))
-      .map { (batch, keys) =>
-        val columns = keys.columns.toVector.take(1) ++ batch.columns.toVector.drop(1)
-        new ColumnBatch(columns.map(_.logicalType), columns, batch.length)
-      }
+    val input = batches(false).zip(ColumnBatches.slice(
+      new ColumnBatch(Vector(text.logicalType), Vector(text), n), 2000)).map { (batch, keys) =>
+      val columns = keys.columns.toVector.take(1) ++ batch.columns.toVector.drop(1)
+      new ColumnBatch(columns.map(_.logicalType), columns, batch.length)
+    }
     val (out, batch) = WideGroup.listed(input, f, Vector(0), measures).get
     val (expectedFields, expected) = WideGroupList.aggregate(input, f, Vector(0), measures)
     out shouldBe expectedFields
@@ -131,14 +126,12 @@ final class TestWideGroupListed extends AnyFlatSpec with Matchers:
     val text = DictUtf8Column.fromNullable(
       (0 until n).map(i => if i % 23 == 0 then None else Some(s"t${i % 7}")),
     )
-    val withText = batches(true)
-      .zip(
-        ColumnBatches.slice(new ColumnBatch(Vector(text.logicalType), Vector(text), n), 2000),
-      )
-      .map { (batch, extra) =>
-        val columns = batch.columns.toVector ++ extra.columns.toVector
-        new ColumnBatch(columns.map(_.logicalType), columns, batch.length)
-      }
+    val withText = batches(true).zip(
+      ColumnBatches.slice(new ColumnBatch(Vector(text.logicalType), Vector(text), n), 2000),
+    ).map { (batch, extra) =>
+      val columns = batch.columns.toVector ++ extra.columns.toVector
+      new ColumnBatch(columns.map(_.logicalType), columns, batch.length)
+    }
     val f = fields(true) :+ ColumnField("t", ColumnKind.Utf8)
     Seq(Vector(0, 3), Vector(4, 0), Vector(4, 3)).foreach { keys =>
       val (out, batch) = WideGroup.listed(withText, f, keys, measures).get
@@ -151,18 +144,14 @@ final class TestWideGroupListed extends AnyFlatSpec with Matchers:
 
   it should "keep string mins and maxes on the key tables like the list fold" in {
     val text = DictUtf8Column.fromNullable(
-      (0 until n).map(i =>
-        if i % 11 == 0 then None else Some(if i % 5 == 0 then "" else s"s${i % 97}"),
-      ),
+      (0 until n).map(i => if i % 11 == 0 then None else Some(if i % 5 == 0 then "" else s"s${i % 97}")),
     )
-    val withText = batches(true)
-      .zip(
-        ColumnBatches.slice(new ColumnBatch(Vector(text.logicalType), Vector(text), n), 2000),
-      )
-      .map { (batch, extra) =>
-        val columns = batch.columns.toVector ++ extra.columns.toVector
-        new ColumnBatch(columns.map(_.logicalType), columns, batch.length)
-      }
+    val withText = batches(true).zip(
+      ColumnBatches.slice(new ColumnBatch(Vector(text.logicalType), Vector(text), n), 2000),
+    ).map { (batch, extra) =>
+      val columns = batch.columns.toVector ++ extra.columns.toVector
+      new ColumnBatch(columns.map(_.logicalType), columns, batch.length)
+    }
     val f = fields(true) :+ ColumnField("t", ColumnKind.Utf8)
     val measures = Vector(Measure.Min(4), Measure.Max(4), Measure.Present(4), Measure.Sum(2))
     Seq(Vector(0), Vector(4), Vector(0, 3), Vector.empty[Int]).foreach { keys =>
@@ -176,18 +165,14 @@ final class TestWideGroupListed extends AnyFlatSpec with Matchers:
 
   it should "group a list on three keys, and count only on two or three, like the list fold" in {
     val text = DictUtf8Column.fromNullable(
-      (0 until n).map(i =>
-        if i % 19 == 0 then None else Some(if i % 6 == 0 then "" else s"k${i % 5}"),
-      ),
+      (0 until n).map(i => if i % 19 == 0 then None else Some(if i % 6 == 0 then "" else s"k${i % 5}")),
     )
-    val withText = batches(true)
-      .zip(
-        ColumnBatches.slice(new ColumnBatch(Vector(text.logicalType), Vector(text), n), 2000),
-      )
-      .map { (batch, extra) =>
-        val columns = batch.columns.toVector ++ extra.columns.toVector
-        new ColumnBatch(columns.map(_.logicalType), columns, batch.length)
-      }
+    val withText = batches(true).zip(
+      ColumnBatches.slice(new ColumnBatch(Vector(text.logicalType), Vector(text), n), 2000),
+    ).map { (batch, extra) =>
+      val columns = batch.columns.toVector ++ extra.columns.toVector
+      new ColumnBatch(columns.map(_.logicalType), columns, batch.length)
+    }
     val f = fields(true) :+ ColumnField("t", ColumnKind.Utf8)
     val measures = Vector(Measure.Sum(2), Measure.Present(1), Measure.Min(4))
     Seq(
@@ -203,3 +188,4 @@ final class TestWideGroupListed extends AnyFlatSpec with Matchers:
       rows(batch) shouldBe rows(expected)
     }
   }
+
