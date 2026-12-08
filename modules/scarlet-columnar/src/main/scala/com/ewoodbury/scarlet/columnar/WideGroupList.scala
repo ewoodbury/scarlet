@@ -47,61 +47,7 @@ object WideGroupList:
     }
 
   private def write(fields: Vector[ColumnField], rows: Vector[Vector[Cell]]): ColumnBatch =
-    val columns = fields.zipWithIndex.map { (field, ordinal) =>
-      column(field.kind, rows.map(row => row(ordinal)))
+    val inputs = fields.zipWithIndex.map { (field, ordinal) =>
+      WideInput.ofCells(ColumnField(s"c$ordinal", field.kind), rows.map(row => row(ordinal)))
     }
-    new ColumnBatch(columns.map(_.logicalType), columns, rows.size)
-
-  private def column(kind: ColumnKind, cells: Vector[Cell]): Column = kind match
-    case ColumnKind.Int32 =>
-      Int32Column.fromNullable(cells.map {
-        case Cell.Int32(value) => Some(value)
-        case Cell.Null => None
-        case other => throw new IllegalArgumentException(s"group value $other is not an int")
-      })
-    case ColumnKind.Int64 =>
-      Int64Column.fromNullable(cells.map {
-        case Cell.Int64(value) => Some(value)
-        case Cell.Null => None
-        case other => throw new IllegalArgumentException(s"group value $other is not a long")
-      })
-    case ColumnKind.Float64 =>
-      Float64Column.fromNullable(cells.map {
-        case Cell.Float64(value) => Some(value)
-        case Cell.Null => None
-        case other => throw new IllegalArgumentException(s"group value $other is not a double")
-      })
-    case ColumnKind.Float32 =>
-      Float32Column.fromNullable(cells.map {
-        case Cell.Float32(value) => Some(value)
-        case Cell.Null => None
-        case other => throw new IllegalArgumentException(s"group value $other is not a float")
-      })
-    case ColumnKind.Utf8 =>
-      DictUtf8Column.fromNullable(cells.map {
-        case Cell.Utf8(value) => Some(value)
-        case Cell.Null => None
-        case other => throw new IllegalArgumentException(s"group value $other is not a string")
-      })
-    case ColumnKind.Decimal(precision, scale) =>
-      val length = cells.size
-      val values = new Array[Long](length)
-      val present = new Array[Boolean](length)
-      cells.zipWithIndex.foreach { (cell, row) =>
-        cell match
-          case Cell.Decimal(cellPrecision, cellScale, value)
-              if cellPrecision == precision && cellScale == scale =>
-            present(row) = true
-            values(row) = value
-          case Cell.Null => ()
-          case other =>
-            throw new IllegalArgumentException(s"group value $other is not a decimal")
-      }
-      DecimalColumn.of(
-        precision,
-        scale,
-        values,
-        Validity.pack(length, row => present(row)),
-        length,
-      )
-    case other => throw new IllegalArgumentException(s"group column $other is not supported")
+    WideBatch.encode(WideColumns(inputs))
