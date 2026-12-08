@@ -92,8 +92,11 @@ private[execution] object ColumnStage:
    * groups split by the [[HashExchange]] bucket rule like the staged group. No survivor is copied
    * out or exchanged. Null keys drop and null measures only count, as in [[WideGroup]]. When the
    * staged group could spill (its estimate over every scan row), this is None and the staged path
-   * with its spill twin runs instead.
+   * with its spill twin runs instead. Below [[FoldRows]] scan rows the staged group runs: there
+   * the fixed cost of the pieces and the merge is most of the query.
    */
+  private val FoldRows = 1L << 15
+
   private def foldGroup(
       scan: PhysicalOp.Scan,
       steps: Vector[Step],
@@ -106,7 +109,8 @@ private[execution] object ColumnStage:
     val rows = scan.partitions.iterator.map(_.data.size.toLong).sum
     val estimate = WideGroupSpill.retainedBytes(math.min(rows, Int.MaxValue.toLong).toInt, 2)
     for
-      fields <- scanFields(scan) if fusesAll(scan, steps) && !query.memory.shouldSpill(estimate)
+      fields <- scanFields(scan)
+      if rows >= FoldRows && fusesAll(scan, steps) && !query.memory.shouldSpill(estimate)
       narrowed = NarrowPipeline.run(fields, emptyOf(fields), steps)._1
       keyField <- narrowed.lift(key).filter(wide)
       measureField <- narrowed.lift(measure).filter(wide)

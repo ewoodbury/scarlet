@@ -286,7 +286,7 @@ class TestColumnStage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   "a fused filter then long group" should "match the staged group over the same survivors" in {
-    val rows = 20000
+    val rows = 40000
     val keys = Array.tabulate(rows)(row => (row * 7919L) % 613L - 300L)
     val keyed = Array.tabulate(rows)(row => row % 11 != 0)
     val values = Array.tabulate(rows)(row => (row * 31L) % 1000L - 500L)
