@@ -20,14 +20,17 @@ private[core] object Pushable:
       val kinds = args.map(Expr.kind(_, fields))
       def plain(o: Int) = kinds.lift(o).flatten.exists(plainKinds.contains)
       def decimal(o: Int) = kinds.lift(o).flatten.forall(_.isInstanceOf[ColumnKind.Decimal])
-      def nonzero(o: Int) = args.lift(o).flatMap {
-        case Expr.Col(c) => literals.flatMap(_.lift(c)).flatten
-        case other => Expr.literal(other)
-      }.exists {
-        case ColumnLiteral.Int32(v) => v != 0
-        case ColumnLiteral.Int64(v) => v != 0L
-        case _ => false
-      }
+      def nonzero(o: Int) = args
+        .lift(o)
+        .flatMap {
+          case Expr.Col(c) => literals.flatMap(_.lift(c)).flatten
+          case other => Expr.literal(other)
+        }
+        .exists {
+          case ColumnLiteral.Int32(v) => v != 0
+          case ColumnLiteral.Int64(v) => v != 0L
+          case _ => false
+        }
       val argFields = kinds.zipWithIndex.flatMap((k, i) => k.map(ColumnField(s"a$i", _)))
       val node = op match
         case ColumnExpr.Add(l, r) => plain(l) && plain(r)

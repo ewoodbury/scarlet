@@ -163,7 +163,6 @@ object ColumnExpr:
     val _ = mapOperands(expr, o => { if !seen.contains(o) then seen = seen :+ o; o })
     seen
 
-
   /** Kind of the column `expr` appends, or [[None]] when `expr` does not apply. */
   def resultKind(expr: ColumnExpr, fields: Vector[ColumnField]): Option[ColumnKind] = expr match
     case ColumnExpr.Add(left, right) => arithmetic(fields, left, right, DecimalRules.addKind)

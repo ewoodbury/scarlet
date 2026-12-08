@@ -28,7 +28,11 @@ object Expr:
   def moved(expr: Expr, at: Int => Option[Int]): Option[Expr] = expr match
     case Col(ordinal) => at(ordinal).map(Col(_))
     case Call(op, args) =>
-      args.foldLeft(Option(Vector.empty[Expr]))((done, arg) => done.flatMap(d => moved(arg, at).map(d :+ _))).map(Call(op, _))
+      args
+        .foldLeft(Option(Vector.empty[Expr]))((done, arg) =>
+          done.flatMap(d => moved(arg, at).map(d :+ _)),
+        )
+        .map(Call(op, _))
 
   /** Input ordinals the tree reads. */
   def columns(expr: Expr): Set[Int] = expr match
@@ -52,14 +56,16 @@ object Expr:
 
   /**
    * Three-address computes that append `exprs` to a row of `width` columns. Equal subtrees are
-   * computed once. Returns the computes, each named by its output ordinal, and the ordinal of each
-   * expression.
+   * computed once, except that two equal computed expressions each get their own column. Returns
+   * the computes and the ordinal of each expression.
    */
   def flatten(exprs: Vector[Expr], width: Int): (Vector[ColumnExpr], Vector[Int]) =
     exprs.foldLeft((Vector.empty[ColumnExpr], Vector.empty[Int], Map.empty[Expr, Int])) {
       case ((computes, ordinals, seen), expr) =>
         val (more, at, known) = place(expr, width, computes, seen)
-        (more, ordinals :+ at, known)
+        if at >= width && ordinals.contains(at) then
+          (more :+ more(at - width), ordinals :+ (width + more.size), known)
+        else (more, ordinals :+ at, known)
     } match
       case (computes, ordinals, _) => (computes, ordinals)
 

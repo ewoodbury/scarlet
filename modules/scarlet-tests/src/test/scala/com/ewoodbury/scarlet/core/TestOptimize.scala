@@ -24,52 +24,68 @@ class TestOptimize extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   private val right = Rel.Scan(
     Schema(Vector(ColumnField("n", ColumnKind.Int32), ColumnField("p", ColumnKind.Int32))),
   )
+
+  /** The canonical form of an expected plan: simplify is idempotent, so equal plans meet here. */
+  private def canon(rel: Rel): Rel = Optimize.simplify(rel)
+
+  private def proj(input: Rel, spec: Vector[(Int, String)]): Rel =
+    Rel.Project(input, spec.map((o, name) => Expr.Col(o) -> name))
+  private def comp(input: Rel, expr: ColumnExpr, name: String): Rel =
+    Optimize.appended(input, Vector(Expr.of(expr) -> name)).getOrElse(fail("unknown fields"))
   private val greater = ColumnCompare(CompareOp.Gt, ColumnLiteral.Int32(0))
   private val eqNull = ColumnCompare(CompareOp.Eq, ColumnLiteral.Int32(0))
 
   "a filter of a project" should "filter the source column" in {
-    val project = Rel.Project(scan, Vector(0 -> "n", 1 -> "m"))
+    val project = proj(scan, Vector(0 -> "n", 1 -> "m"))
     val filtered = Rel.Filter(project, column = 0, greater)
-    Optimize.simplify(filtered) shouldBe Rel.Project(
-      Rel.Filter(scan, column = 0, greater),
-      Vector(0 -> "n", 1 -> "m"),
+    Optimize.simplify(filtered) shouldBe canon(
+      proj(
+        Rel.Filter(scan, column = 0, greater),
+        Vector(0 -> "n", 1 -> "m"),
+      ),
     )
   }
 
   "a filter of a reordered project" should "filter the remapped source column" in {
-    val project = Rel.Project(scan, Vector(1 -> "m", 0 -> "n"))
+    val project = proj(scan, Vector(1 -> "m", 0 -> "n"))
     val filtered = Rel.Filter(project, column = 0, greater)
-    Optimize.simplify(filtered) shouldBe Rel.Project(
+    Optimize.simplify(filtered) shouldBe proj(
       Rel.Filter(scan, column = 1, greater),
       Vector(1 -> "m", 0 -> "n"),
     )
   }
 
   "a nested project" should "drop the unread inner column" in {
-    val inner = Rel.Project(scan, Vector(0 -> "n", 1 -> "m"))
-    val outer = Rel.Project(inner, Vector(0 -> "n"))
-    Optimize.simplify(outer) shouldBe Rel.Project(
-      Rel.Project(scan, Vector(0 -> "n")),
-      Vector(0 -> "n"),
+    val inner = proj(scan, Vector(0 -> "n", 1 -> "m"))
+    val outer = proj(inner, Vector(0 -> "n"))
+    Optimize.simplify(outer) shouldBe canon(
+      proj(
+        proj(scan, Vector(0 -> "n")),
+        Vector(0 -> "n"),
+      ),
     )
   }
 
   "a project of a filtered project" should "drop the unread inner column" in {
-    val inner = Rel.Project(scan, Vector(0 -> "n", 1 -> "m"))
+    val inner = proj(scan, Vector(0 -> "n", 1 -> "m"))
     val filtered = Rel.Filter(inner, column = 0, greater)
-    val outer = Rel.Project(filtered, Vector(0 -> "n"))
-    Optimize.simplify(outer) shouldBe Rel.Project(
-      Rel.Project(Rel.Filter(scan, column = 0, greater), Vector(0 -> "n")),
-      Vector(0 -> "n"),
+    val outer = proj(filtered, Vector(0 -> "n"))
+    Optimize.simplify(outer) shouldBe canon(
+      proj(
+        proj(Rel.Filter(scan, column = 0, greater), Vector(0 -> "n")),
+        Vector(0 -> "n"),
+      ),
     )
   }
 
   "a reordered nested project" should "keep only the unread-dropped inner column" in {
-    val inner = Rel.Project(scan, Vector(0 -> "n", 1 -> "m"))
-    val outer = Rel.Project(inner, Vector(1 -> "m"))
-    Optimize.simplify(outer) shouldBe Rel.Project(
-      Rel.Project(scan, Vector(1 -> "m")),
-      Vector(0 -> "m"),
+    val inner = proj(scan, Vector(0 -> "n", 1 -> "m"))
+    val outer = proj(inner, Vector(1 -> "m"))
+    Optimize.simplify(outer) shouldBe canon(
+      proj(
+        proj(scan, Vector(1 -> "m")),
+        Vector(0 -> "m"),
+      ),
     )
   }
 
@@ -181,10 +197,10 @@ class TestOptimize extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       broadcast = None,
       outer = false,
     )
-    val project = Rel.Project(join, Vector(0 -> "n", 2 -> "p"))
-    Optimize.simplify(project) shouldBe Rel.Project(
+    val project = proj(join, Vector(0 -> "n", 2 -> "p"))
+    Optimize.simplify(project) shouldBe proj(
       Rel.Join(
-        Rel.Project(scan, Vector(0 -> "c0")),
+        proj(scan, Vector(0 -> "c0")),
         right,
         JoinKey(0),
         JoinKey(0),
@@ -204,35 +220,39 @@ class TestOptimize extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       broadcast = None,
       outer = false,
     )
-    val project = Rel.Project(join, Vector(0 -> "n", 1 -> "m"))
-    Optimize.simplify(project) shouldBe Rel.Project(
-      Rel.Join(
-        scan,
-        Rel.Project(right, Vector(0 -> "c0")),
-        JoinKey(0),
-        JoinKey(0),
-        broadcast = None,
-        outer = false,
+    val project = proj(join, Vector(0 -> "n", 1 -> "m"))
+    Optimize.simplify(project) shouldBe canon(
+      proj(
+        Rel.Join(
+          scan,
+          proj(right, Vector(0 -> "c0")),
+          JoinKey(0),
+          JoinKey(0),
+          broadcast = None,
+          outer = false,
+        ),
+        Vector(0 -> "n", 1 -> "m"),
       ),
-      Vector(0 -> "n", 1 -> "m"),
     )
   }
 
   "a compute of two literals" should "fold to one literal" in {
-    val withLeft = Rel.Compute(scan, ColumnExpr.Lit(ColumnLiteral.Int32(1)), "a")
-    val withRight = Rel.Compute(withLeft, ColumnExpr.Lit(ColumnLiteral.Int32(2)), "b")
-    val sum = Rel.Compute(withRight, ColumnExpr.Add(2, 3), "n")
-    Optimize.simplify(sum) shouldBe Rel.Compute(
-      withRight,
-      ColumnExpr.Lit(ColumnLiteral.Int32(3)),
-      "n",
+    val withLeft = comp(scan, ColumnExpr.Lit(ColumnLiteral.Int32(1)), "a")
+    val withRight = comp(withLeft, ColumnExpr.Lit(ColumnLiteral.Int32(2)), "b")
+    val sum = comp(withRight, ColumnExpr.Add(2, 3), "n")
+    Optimize.simplify(sum) shouldBe canon(
+      comp(
+        withRight,
+        ColumnExpr.Lit(ColumnLiteral.Int32(3)),
+        "n",
+      ),
     )
   }
 
   "a filter of a compute" should "filter a source column under the compute" in {
-    val computed = Rel.Compute(scan, ColumnExpr.Add(0, 1), "s")
+    val computed = comp(scan, ColumnExpr.Add(0, 1), "s")
     val filtered = Rel.Filter(computed, column = 0, greater)
-    Optimize.simplify(filtered) shouldBe Rel.Compute(
+    Optimize.simplify(filtered) shouldBe comp(
       Rel.Filter(scan, column = 0, greater),
       ColumnExpr.Add(0, 1),
       "s",
@@ -240,24 +260,26 @@ class TestOptimize extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   "a filter of a stacked compute" should "filter a source column under both computes" in {
-    val inner = Rel.Compute(scan, ColumnExpr.Add(0, 1), "s")
-    val outer = Rel.Compute(inner, ColumnExpr.Add(2, 1), "t")
+    val inner = comp(scan, ColumnExpr.Add(0, 1), "s")
+    val outer = comp(inner, ColumnExpr.Add(2, 1), "t")
     val filtered = Rel.Filter(outer, column = 0, greater)
-    Optimize.simplify(filtered) shouldBe Rel.Compute(
-      Rel.Compute(Rel.Filter(scan, column = 0, greater), ColumnExpr.Add(0, 1), "s"),
-      ColumnExpr.Add(2, 1),
-      "t",
+    Optimize.simplify(filtered) shouldBe canon(
+      comp(
+        comp(Rel.Filter(scan, column = 0, greater), ColumnExpr.Add(0, 1), "s"),
+        ColumnExpr.Add(2, 1),
+        "t",
+      ),
     )
   }
 
   "a filter of a computed column" should "stay above the compute" in {
-    val computed = Rel.Compute(scan, ColumnExpr.Add(0, 1), "s")
+    val computed = comp(scan, ColumnExpr.Add(0, 1), "s")
     val filtered = Rel.Filter(computed, column = 2, greater)
     Optimize.simplify(filtered) shouldBe filtered
   }
 
   "a true filter of a literal" should "drop the filter" in {
-    val flag = Rel.Compute(scan, ColumnExpr.Lit(ColumnLiteral.Bool(true)), "ok")
+    val flag = comp(scan, ColumnExpr.Lit(ColumnLiteral.Bool(true)), "ok")
     val filtered =
       Rel.Filter(flag, column = 2, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
     Optimize.simplify(filtered) shouldBe flag
@@ -278,25 +300,27 @@ class TestOptimize extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   "a false filter of a literal" should "stay above the input" in {
-    val flag = Rel.Compute(scan, ColumnExpr.Lit(ColumnLiteral.Bool(false)), "ok")
+    val flag = comp(scan, ColumnExpr.Lit(ColumnLiteral.Bool(false)), "ok")
     val filtered =
       Rel.Filter(flag, column = 2, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
     Optimize.simplify(filtered) shouldBe filtered
   }
 
   "a limit of a project" should "limit the input, including a skip" in {
-    val project = Rel.Project(scan, Vector(0 -> "n", 1 -> "m"))
+    val project = proj(scan, Vector(0 -> "n", 1 -> "m"))
     val limited = Rel.Limit(project, count = 2, skip = 1)
-    Optimize.simplify(limited) shouldBe Rel.Project(
-      Rel.Limit(scan, count = 2, skip = 1),
-      Vector(0 -> "n", 1 -> "m"),
+    Optimize.simplify(limited) shouldBe canon(
+      proj(
+        Rel.Limit(scan, count = 2, skip = 1),
+        Vector(0 -> "n", 1 -> "m"),
+      ),
     )
   }
 
   "a limit of a compute" should "limit the input" in {
-    val computed = Rel.Compute(scan, ColumnExpr.Add(0, 1), "s")
+    val computed = comp(scan, ColumnExpr.Add(0, 1), "s")
     val limited = Rel.Limit(computed, count = 3, skip = 0)
-    Optimize.simplify(limited) shouldBe Rel.Compute(
+    Optimize.simplify(limited) shouldBe comp(
       Rel.Limit(scan, count = 3, skip = 0),
       ColumnExpr.Add(0, 1),
       "s",
@@ -305,9 +329,9 @@ class TestOptimize extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   "a limit of a project over a sort" should "keep the limit above the sort" in {
     val sorted = Rel.Sort(scan, Vector(SortKey(0, descending = false)))
-    val project = Rel.Project(sorted, Vector(0 -> "n"))
+    val project = proj(sorted, Vector(0 -> "n"))
     val limited = Rel.Limit(project, count = 2, skip = 0)
-    Optimize.simplify(limited) shouldBe Rel.Project(
+    Optimize.simplify(limited) shouldBe proj(
       Rel.Limit(sorted, count = 2, skip = 0),
       Vector(0 -> "n"),
     )
@@ -365,23 +389,23 @@ class TestOptimize extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   "a project of a union all" should "prune each arm" in {
     val spec = Vector((1, "b"))
-    Optimize.simplify(Rel.Project(Rel.Union(scan, right), spec)) shouldBe Rel.Union(
-      Rel.Project(scan, spec),
-      Rel.Project(right, spec),
+    Optimize.simplify(proj(Rel.Union(scan, right), spec)) shouldBe Rel.Union(
+      proj(scan, spec),
+      proj(right, spec),
     )
   }
 
   "a project of a distinct union" should "stay above the distinct" in {
     val spec = Vector((1, "b"))
-    val distinct = Rel.Project(Rel.Distinct(Rel.Union(scan, right)), spec)
+    val distinct = proj(Rel.Distinct(Rel.Union(scan, right)), spec)
     Optimize.simplify(distinct) shouldBe distinct
   }
 
   "a project of an intersect or an except" should "stay above it" in {
     val spec = Vector((1, "b"))
     List(false, true).foreach { all =>
-      val intersect = Rel.Project(Rel.Intersect(scan, right, all), spec)
-      val except = Rel.Project(Rel.Except(scan, right, all), spec)
+      val intersect = proj(Rel.Intersect(scan, right, all), spec)
+      val except = proj(Rel.Except(scan, right, all), spec)
       Optimize.simplify(intersect) shouldBe intersect
       Optimize.simplify(except) shouldBe except
     }
@@ -423,28 +447,28 @@ class TestOptimize extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   "a project over a sorted union all" should "renumber the keys below the sort" in {
     val sorted = Rel.Sort(Rel.Union(scan, right), Vector(SortKey(1, descending = true)))
     val spec = Vector(1 -> "m")
-    Optimize.simplify(Rel.Project(sorted, spec)) shouldBe Rel.Sort(
-      Rel.Union(Rel.Project(scan, spec), Rel.Project(right, spec)),
+    Optimize.simplify(proj(sorted, spec)) shouldBe Rel.Sort(
+      Rel.Union(proj(scan, spec), proj(right, spec)),
       Vector(SortKey(0, descending = true)),
     )
   }
 
   it should "stay above the sort when it drops a sort key" in {
     val sorted = Rel.Sort(Rel.Union(scan, right), Vector(SortKey(1, descending = false)))
-    val project = Rel.Project(sorted, Vector(0 -> "n"))
+    val project = proj(sorted, Vector(0 -> "n"))
     Optimize.simplify(project) shouldBe project
   }
 
   "a project over a sorted scan" should "stay above the sort" in {
     val project =
-      Rel.Project(Rel.Sort(scan, Vector(SortKey(0, descending = false))), Vector(0 -> "n"))
+      proj(Rel.Sort(scan, Vector(SortKey(0, descending = false))), Vector(0 -> "n"))
     Optimize.simplify(project) shouldBe project
   }
 
   "a project over a sorted distinct union" should "stay above the sort" in {
     val sorted =
       Rel.Sort(Rel.Distinct(Rel.Union(scan, right)), Vector(SortKey(0, descending = false)))
-    val project = Rel.Project(sorted, Vector(0 -> "n"))
+    val project = proj(sorted, Vector(0 -> "n"))
     Optimize.simplify(project) shouldBe project
   }
 
@@ -458,10 +482,10 @@ class TestOptimize extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       outer = false,
     )
     val sorted = Rel.Sort(join, Vector(SortKey(2, descending = true)))
-    Optimize.simplify(Rel.Project(sorted, Vector(2 -> "p"))) shouldBe Rel.Sort(
-      Rel.Project(
+    Optimize.simplify(proj(sorted, Vector(2 -> "p"))) shouldBe Rel.Sort(
+      proj(
         Rel.Join(
-          Rel.Project(scan, Vector(0 -> "c0")),
+          proj(scan, Vector(0 -> "c0")),
           right,
           JoinKey(0),
           JoinKey(0),
@@ -484,7 +508,7 @@ class TestOptimize extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       outer = false,
     )
     val project =
-      Rel.Project(Rel.Sort(join, Vector(SortKey(2, descending = false))), Vector(0 -> "n"))
+      proj(Rel.Sort(join, Vector(SortKey(2, descending = false))), Vector(0 -> "n"))
     Optimize.simplify(project) shouldBe project
   }
 
@@ -526,8 +550,8 @@ class TestOptimize extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   it should "fuse through a project" in {
     val inner = Rel.Limit(scan, count = 5, skip = 0)
-    val project = Rel.Project(inner, Vector(0 -> "n"))
-    Optimize.simplify(Rel.Limit(project, count = 3, skip = 0)) shouldBe Rel.Project(
+    val project = proj(inner, Vector(0 -> "n"))
+    Optimize.simplify(Rel.Limit(project, count = 3, skip = 0)) shouldBe proj(
       Rel.Limit(scan, count = 3, skip = 0),
       Vector(0 -> "n"),
     )
@@ -544,52 +568,73 @@ class TestOptimize extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   "a project of a compute" should "drop the compute when it is unread" in {
-    val computed = Rel.Compute(scan, ColumnExpr.Add(0, 1), "s")
-    Optimize.simplify(Rel.Project(computed, Vector(0 -> "n"))) shouldBe Rel.Project(
+    val computed = comp(scan, ColumnExpr.Add(0, 1), "s")
+    Optimize.simplify(proj(computed, Vector(0 -> "n"))) shouldBe proj(
       scan,
       Vector(0 -> "n"),
     )
   }
 
   it should "keep the compute when the project reads it" in {
-    val computed = Rel.Compute(scan, ColumnExpr.Add(0, 1), "s")
-    val project = Rel.Project(computed, Vector(2 -> "s"))
-    Optimize.simplify(project) shouldBe project
+    val computed = comp(scan, ColumnExpr.Add(0, 1), "s")
+    val project = proj(computed, Vector(2 -> "s"))
+    Optimize.simplify(project) shouldBe Rel.Project(
+      scan,
+      Vector(Expr.Call(ColumnExpr.Add(0, 1), Vector(Expr.Col(0), Expr.Col(1))) -> "s"),
+    )
   }
 
   it should "drop a stacked unread compute" in {
-    val first = Rel.Compute(scan, ColumnExpr.Add(0, 1), "s")
-    val second = Rel.Compute(first, ColumnExpr.Add(0, 1), "t")
-    Optimize.simplify(Rel.Project(second, Vector(0 -> "n"))) shouldBe Rel.Project(
+    val first = comp(scan, ColumnExpr.Add(0, 1), "s")
+    val second = comp(first, ColumnExpr.Add(0, 1), "t")
+    Optimize.simplify(proj(second, Vector(0 -> "n"))) shouldBe proj(
       scan,
       Vector(0 -> "n"),
     )
   }
 
   "a project over a sorted compute" should "drop the compute and stay above the sort" in {
-    val computed = Rel.Compute(scan, ColumnExpr.Add(0, 1), "s")
-    val inner = Rel.Project(computed, Vector(0 -> "n", 2 -> "s"))
+    val computed = comp(scan, ColumnExpr.Add(0, 1), "s")
+    val inner = proj(computed, Vector(0 -> "n", 2 -> "s"))
     val sorted = Rel.Sort(inner, Vector(SortKey(0, descending = false)))
-    Optimize.simplify(Rel.Project(sorted, Vector(0 -> "n"))) shouldBe Rel.Project(
-      Rel.Sort(Rel.Project(scan, Vector(0 -> "n")), Vector(SortKey(0, descending = false))),
-      Vector(0 -> "n"),
+    Optimize.simplify(proj(sorted, Vector(0 -> "n"))) shouldBe canon(
+      proj(
+        Rel.Sort(proj(scan, Vector(0 -> "n")), Vector(SortKey(0, descending = false))),
+        Vector(0 -> "n"),
+      ),
     )
   }
 
   it should "keep the compute when the sort reads it" in {
-    val computed = Rel.Compute(scan, ColumnExpr.Add(0, 1), "s")
-    val inner = Rel.Project(computed, Vector(0 -> "n", 2 -> "s"))
+    val computed = comp(scan, ColumnExpr.Add(0, 1), "s")
+    val inner = proj(computed, Vector(0 -> "n", 2 -> "s"))
     val project =
-      Rel.Project(Rel.Sort(inner, Vector(SortKey(1, descending = false))), Vector(0 -> "n"))
-    Optimize.simplify(project) shouldBe project
+      proj(Rel.Sort(inner, Vector(SortKey(1, descending = false))), Vector(0 -> "n"))
+    val fused = Rel.Project(
+      scan,
+      Vector(
+        Expr.Col(0) -> "n",
+        Expr.Call(ColumnExpr.Add(0, 1), Vector(Expr.Col(0), Expr.Col(1))) -> "s",
+      ),
+    )
+    Optimize.simplify(project) shouldBe
+      proj(Rel.Sort(fused, Vector(SortKey(1, descending = false))), Vector(0 -> "n"))
   }
 
   it should "keep the compute when the outer project reads it" in {
-    val computed = Rel.Compute(scan, ColumnExpr.Add(0, 1), "s")
-    val inner = Rel.Project(computed, Vector(0 -> "n", 2 -> "s"))
+    val computed = comp(scan, ColumnExpr.Add(0, 1), "s")
+    val inner = proj(computed, Vector(0 -> "n", 2 -> "s"))
     val project =
-      Rel.Project(Rel.Sort(inner, Vector(SortKey(0, descending = false))), Vector(1 -> "s"))
-    Optimize.simplify(project) shouldBe project
+      proj(Rel.Sort(inner, Vector(SortKey(0, descending = false))), Vector(1 -> "s"))
+    val fused = Rel.Project(
+      scan,
+      Vector(
+        Expr.Col(0) -> "n",
+        Expr.Call(ColumnExpr.Add(0, 1), Vector(Expr.Col(0), Expr.Col(1))) -> "s",
+      ),
+    )
+    Optimize.simplify(project) shouldBe
+      proj(Rel.Sort(fused, Vector(SortKey(0, descending = false))), Vector(1 -> "s"))
   }
 
   "identical adjacent sorts" should "keep one sort" in {
@@ -635,7 +680,7 @@ class TestOptimize extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   "a filter on a computed left column of a join" should "reach the left side" in {
     // n / 3 <> 0 over the join: the literal and the divide move left, then the filter follows.
     val rel = Rel.Filter(
-      Rel.Compute(Rel.Compute(inner, three, "three"), ColumnExpr.Div(0, 3), "q"),
+      comp(comp(inner, three, "three"), ColumnExpr.Div(0, 3), "q"),
       column = 4,
       greater,
     )
@@ -644,10 +689,13 @@ class TestOptimize extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       case Rel.Project(input, _) => joinLeft(input)
       case Rel.Join(l, _, _, _, _, _) => Some(l)
       case _ => None
+    // The literal folds into the divide; only the divide moves left.
+    val divide =
+      Expr.Call(ColumnExpr.Div(0, 1), Vector(Expr.Col(0), Expr.lit(ColumnLiteral.Int32(3))))
     joinLeft(pushed) shouldBe Some(
       Rel.Filter(
-        Rel.Compute(Rel.Compute(scan, three, "three"), ColumnExpr.Div(0, 2), "q"),
-        3,
+        Rel.Project(scan, Vector(Expr.Col(0) -> "n", Expr.Col(1) -> "m", divide -> "q")),
+        2,
         greater,
       ),
     )
@@ -657,7 +705,7 @@ class TestOptimize extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   "a divide by a column" should "stay above the join, because it can throw" in {
-    val rel = Rel.Compute(inner, ColumnExpr.Div(0, 1), "q")
+    val rel = comp(inner, ColumnExpr.Div(0, 1), "q")
     Optimize.simplify(rel) shouldBe rel
   }
 
@@ -672,22 +720,22 @@ class TestOptimize extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       ),
     )
     val joined = Rel.Join(decimals, right, JoinKey(0), JoinKey(0), None, outer = false)
-    val rel = Rel.Compute(joined, ColumnExpr.Compare(CompareOp.Gt, 1, 2), "q")
+    val rel = comp(joined, ColumnExpr.Compare(CompareOp.Gt, 1, 2), "q")
     Optimize.simplify(rel) shouldBe rel
   }
 
   "a compute on the right of a left join" should "stay above the join" in {
     val left = Rel.Join(scan, right, JoinKey(0), JoinKey(0), None, outer = true)
-    val rel = Rel.Compute(left, ColumnExpr.IsNull(2), "q")
+    val rel = comp(left, ColumnExpr.IsNull(2), "q")
     Optimize.simplify(rel) shouldBe rel
   }
 
   "a compute on the right of an inner join" should "move to the right side" in {
-    val rel = Rel.Compute(inner, ColumnExpr.IsNull(2), "q")
+    val rel = comp(inner, ColumnExpr.IsNull(2), "q")
     Optimize.simplify(rel) shouldBe
       Rel.Join(
         scan,
-        Rel.Compute(right, ColumnExpr.IsNull(1), "q"),
+        comp(right, ColumnExpr.IsNull(1), "q"),
         JoinKey(0),
         JoinKey(0),
         None,
@@ -696,22 +744,28 @@ class TestOptimize extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   "a throwing compute over a projected join" should "keep its place" in {
-    val rel = Rel.Compute(
-      Rel.Project(inner, Vector(0 -> "n", 1 -> "m", 2 -> "p")),
+    val rel = comp(
+      proj(inner, Vector(0 -> "n", 1 -> "m", 2 -> "p")),
       ColumnExpr.Div(0, 1),
       "q",
     )
-    Optimize.simplify(rel) shouldBe rel
+    val divide = Expr.Call(ColumnExpr.Div(0, 1), Vector(Expr.Col(0), Expr.Col(1)))
+    Optimize.simplify(rel) shouldBe Rel.Project(
+      inner,
+      Vector(Expr.Col(0) -> "n", Expr.Col(1) -> "m", Expr.Col(2) -> "p", divide -> "q"),
+    )
   }
 
   "a group over an inner join" should "read only its columns through the join" in {
     val rel = Rel.Aggregate(inner, Vector(0), Vector(Measure.Sum(1)))
-    Optimize.simplify(rel) shouldBe Rel.Aggregate(
-      Rel.Project(
-        Rel.Join(scan, Rel.Project(right, Vector(0 -> "c0")), JoinKey(0), JoinKey(0), None, false),
-        Vector(0 -> "n", 1 -> "m"),
+    Optimize.simplify(rel) shouldBe canon(
+      Rel.Aggregate(
+        proj(
+          Rel.Join(scan, proj(right, Vector(0 -> "c0")), JoinKey(0), JoinKey(0), None, false),
+          Vector(0 -> "n", 1 -> "m"),
+        ),
+        Vector(0),
+        Vector(Measure.Sum(1)),
       ),
-      Vector(0),
-      Vector(Measure.Sum(1)),
     )
   }

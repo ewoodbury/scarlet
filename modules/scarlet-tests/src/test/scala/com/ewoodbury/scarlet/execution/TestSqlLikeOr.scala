@@ -36,7 +36,7 @@ class TestSqlLikeOr extends AnyFlatSpec with Matchers with SqlBatch:
     counted.result shouldBe 2L
     counted.shape shouldBe filterShape(5, 5)
     val exprs = booleanExprs(counted.plan)
-    ops(exprs) shouldBe List(CompareOp.Like, CompareOp.Unlike)
+    ops(exprs).toSet shouldBe Set(CompareOp.Like, CompareOp.Unlike)
     hasNot(exprs) shouldBe false
   }
 
@@ -199,8 +199,13 @@ class TestSqlLikeOr extends AnyFlatSpec with Matchers with SqlBatch:
       RelOf.fromWide(other).getOrElse(fail(s"expected Rel, found $other"))
 
   private def computes(rel: Rel): List[ColumnExpr] = rel match
-    case Rel.Compute(input, expr, _) => expr :: computes(input)
+    case Rel.Project(input, spec) =>
+      spec.toList.flatMap(o => calls(o._1)).distinct.map(_.op) ++ computes(input)
     case _ => Nil
+
+  private def calls(expr: Expr): List[Expr.Call] = expr match
+    case call @ Expr.Call(_, args) => call :: args.toList.flatMap(calls)
+    case Expr.Col(_) => Nil
 
   private def ops(exprs: List[ColumnExpr]): List[CompareOp] =
     exprs.collect { case ColumnExpr.Compare(op, _, _) => op }

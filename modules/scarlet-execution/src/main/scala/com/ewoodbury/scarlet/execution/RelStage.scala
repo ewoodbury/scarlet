@@ -250,8 +250,8 @@ private[execution] object RelStage:
 
   /**
    * The computes of `spec`'s trees, each once, then a select of its columns. A compute that is one
-   * output column takes that name when it is free; another is a `$t` temporary. A spec that is every
-   * child column then those computes in order needs no select.
+   * output column takes that name when it is free; another is a `$t` temporary. A spec that is
+   * every child column then those computes in order needs no select.
    */
   private def project(child: PhysicalOp, spec: Vector[(Expr, String)]): Option[PhysicalOp] =
     WideLowering.fieldsOf(child).flatMap { fields =>
@@ -321,13 +321,14 @@ private[execution] object RelStage:
       case (Some(leftFields), Some(rightFields)) => Schema.same(leftFields, rightFields)
       case _ => false
 
+  /** Distinct in-range ordinals; a repeated name is only one the input already repeats. */
   private def legal(spec: Vector[(Int, String)], fields: Vector[ColumnField]): Boolean =
     spec.nonEmpty &&
       spec.forall { (ordinal, name) =>
         name.nonEmpty && ordinal >= 0 && ordinal < fields.size
       } &&
       spec.map(_._1).distinct.size == spec.size &&
-      spec.map(_._2).distinct.size == spec.size
+      spec.forall((ordinal, name) => spec.count(_._2 == name) == 1 || fields(ordinal).name == name)
 
   private def sortable(fields: Vector[ColumnField], ordinal: Int): Boolean =
     fields.lift(ordinal).exists { field =>

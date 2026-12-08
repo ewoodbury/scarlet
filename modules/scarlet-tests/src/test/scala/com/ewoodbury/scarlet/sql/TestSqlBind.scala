@@ -159,12 +159,14 @@ class TestSqlBind extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   /** True when a filter on a source column is still above a compute. */
   private def filterOverCompute(rel: Rel): Boolean = rel match
-    case Rel.Filter(Rel.Compute(_, _, _), _, _) => true
+    case Rel.Filter(Rel.Project(_, spec), column, _)
+        if spec.lift(column).exists(_._1.isInstanceOf[Expr.Col]) &&
+          spec.exists(_._1.isInstanceOf[Expr.Call]) =>
+      true
     case Rel.Project(input, _) => filterOverCompute(input)
     case Rel.Filter(input, _, _) => filterOverCompute(input)
     case Rel.Limit(input, _, _) => filterOverCompute(input)
     case Rel.Sort(input, _) => filterOverCompute(input)
-    case Rel.Compute(input, _, _) => filterOverCompute(input)
     case Rel.Aggregate(input, _, _) => filterOverCompute(input)
     case Rel.Join(left, right, _, _, _, _) => filterOverCompute(left) || filterOverCompute(right)
     case Rel.Union(left, right) => filterOverCompute(left) || filterOverCompute(right)
@@ -177,13 +179,12 @@ class TestSqlBind extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   /** True when a nested project still carries an inner column the outer project does not read. */
   private def hasUnreadInnerPair(rel: Rel): Boolean = rel match
     case Rel.Project(Rel.Project(_, inner), outer) =>
-      outer.exists((ordinal, _) => ordinal < 0 || ordinal >= inner.size) ||
-      outer.map((ordinal, _) => ordinal).distinct.size < inner.size
+      val read = outer.flatMap(o => Expr.columns(o._1)).toSet
+      read.exists(ordinal => ordinal < 0 || ordinal >= inner.size) || read.size < inner.size
     case Rel.Project(input, _) => hasUnreadInnerPair(input)
     case Rel.Filter(input, _, _) => hasUnreadInnerPair(input)
     case Rel.Limit(input, _, _) => hasUnreadInnerPair(input)
     case Rel.Sort(input, _) => hasUnreadInnerPair(input)
-    case Rel.Compute(input, _, _) => hasUnreadInnerPair(input)
     case Rel.Aggregate(input, _, _) => hasUnreadInnerPair(input)
     case Rel.Join(left, right, _, _, _, _) => hasUnreadInnerPair(left) || hasUnreadInnerPair(right)
     case Rel.Union(left, right) => hasUnreadInnerPair(left) || hasUnreadInnerPair(right)

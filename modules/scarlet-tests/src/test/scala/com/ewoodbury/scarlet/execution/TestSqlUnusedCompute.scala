@@ -22,14 +22,14 @@ class TestSqlUnusedCompute extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     val sql = "select id from (select id, id + 1 as n from ids) t"
     val shape = same(sql, ints(1, 2, 3))
     shape should not include "WideCompute"
-    shape shouldBe "WideProject(WideProject(Scan))"
+    shape shouldBe "Scan"
   }
 
   it should "drop the unread expression under an order by" in {
     val sql = "select id from (select id, id + 1 as n from ids) t order by id"
     val shape = same(sql, ints(1, 2, 3))
     shape should not include "WideCompute"
-    shape shouldBe "WideProject(WideSort(WideProject(Scan)))"
+    shape shouldBe "WideSort(Scan)"
   }
 
   it should "keep the compute when the order by reads it" in {
