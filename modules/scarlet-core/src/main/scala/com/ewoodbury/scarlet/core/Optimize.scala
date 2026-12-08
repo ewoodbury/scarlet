@@ -17,7 +17,7 @@ package com.ewoodbury.scarlet.core
  * compute moves under a project, and under the join side that owns its operands when it cannot
  * throw, so a filter on a computed join column can reach that side.
  *
- * A group over a join reads only its key and measure columns, so the join drops the rest.
+ * A group over an inner join reads only its key and measure columns, so the join drops the rest.
  *
  * There is no join reorder and no cost model. Unused group measures stay in place.
  */
@@ -196,7 +196,10 @@ object Optimize:
     val Rel.Join(left, right, leftKey, rightKey, broadcast, outer) = join
     val stay = foldCompute(join, expr, name)
     (width(left), width(right), WideFields.knownRel(join)) match
-      case (Some(lw), Some(rw), Some(fields)) if rightKey.ordinal >= 0 && rightKey.ordinal < rw =>
+      case (Some(lw), Some(rw), Some(fields))
+          if rightKey.ordinal >= 0 && rightKey.ordinal < rw && unique(
+            fields.map(_.name) :+ name,
+          ) =>
         val onLeft = Pushable.remap(expr, o => Option.when(o >= 0 && o < lw)(o))
         val onRight =
           if outer then None
@@ -221,14 +224,15 @@ object Optimize:
       case _ => stay
 
   /**
-   * A group over a join, or over a project of one, reads only its keys and measure columns, so a
-   * project of those columns goes under it and can prune the join. Names and order are kept.
+   * A group over an inner join, or over a project of one, reads only its keys and measure columns,
+   * so a project of those columns goes under it and can prune the join. Names and order are kept.
    */
   private def prunedGroup(input: Rel, keys: Vector[Int], measures: Vector[Measure]): Option[Rel] =
     val used = (keys ++ measures.map(measureColumn)).distinct.sorted
     WideFields.knownRel(input) match
       case Some(fields)
-          if overJoin(input) && used.forall(fields.isDefinedAt) && used.size < fields.size =>
+          if innerJoin(input) && used.forall(fields.isDefinedAt) && used.size < fields.size &&
+            unique(used.map(fields(_).name)) =>
         val at = used.zipWithIndex.toMap
         val moved = measures.map {
           case Measure.Sum(c) => Measure.Sum(at(c))
@@ -245,6 +249,13 @@ object Optimize:
     case _: Rel.Join => true
     case Rel.Project(input, _) => overJoin(input)
     case _ => false
+
+  private def innerJoin(rel: Rel): Boolean = rel match
+    case join: Rel.Join => !join.outer
+    case Rel.Project(input, _) => innerJoin(input)
+    case _ => false
+
+  private def unique(names: Vector[String]): Boolean = names.distinct.size == names.size
 
   private def measureColumn(measure: Measure): Int = measure match
     case Measure.Sum(c) => c

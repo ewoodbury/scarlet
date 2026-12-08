@@ -157,6 +157,16 @@ private[execution] object RelStage:
         WidePack.keep(Partition(WidePack.rowsOf(part.data).toVector), spec)
       }
       (projected, rest)
+    // Optimize can move a compute under a join, onto a side that only runs here.
+    case Rel.Compute(input, expr, name) =>
+      val (parts, rest) = run(input, sources, query)
+      if emptyParts(parts) then (Seq(Partition(Vector.empty[WideRow])), rest)
+      else
+        WidePack
+          .fieldsFromParts(parts)
+          .flatMap(fields => compute(columnScan(parts, fields), expr, name)) match
+          case Some(op) => (ColumnStage.partitions(op, query), rest)
+          case None => throw refused(rel)
     case Rel.Sort(input, keys) =>
       val (parts, rest) = run(input, sources, query)
       val fields = WidePack.fieldsFromParts(parts).getOrElse {
