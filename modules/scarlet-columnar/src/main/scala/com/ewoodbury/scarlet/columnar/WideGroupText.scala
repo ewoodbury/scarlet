@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.columnar
 
 import java.util.Arrays
 
-import com.ewoodbury.scarlet.columnar.WideGroup.{columnAt, intColumn, longColumn}
+import com.ewoodbury.scarlet.columnar.WideGroup.columnAt
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 /**
@@ -117,11 +117,18 @@ object WideGroupText:
 
     def absorb(batches: Seq[ColumnBatch], key: Int, key2: Int, ordinals: Vector[Int]): Unit =
       batches.foreach { batch =>
-        val left = read(batch, key, leftKind)
-        val right = read(batch, key2, rightKind)
+        val left = WideGroupPair.readKeys(batch, key, leftKind)
+        val right = WideGroupPair.readKeys(batch, key2, rightKind)
         sides.indices.foreach { index =>
           sides(index).rows(batch, ordinals(index)) { row =>
-            if left.present(row) && right.present(row) then slotOf(left.at(row), right.at(row))
+            if left.present(row) && right.present(row) then
+              val leftStr = if leftText then left.texts(row) else ""
+              slotOf(
+                left.values(row),
+                leftStr,
+                right.values(row),
+                if rightText then right.texts(row) else "",
+              )
             else -1
           }
         }
@@ -130,47 +137,49 @@ object WideGroupText:
     def emit(picks: Vector[(Int, Int)]): ColumnBatch =
       val rows = size
       val slots = new Array[Int](rows)
-      val leftOut = new Array[Held](rows)
-      val rightOut = new Array[Held](rows)
+      val (nums0, nums1) = (new Array[Long](rows), new Array[Long](rows))
+      val (texts0, texts1) = (new Array[String](rows), new Array[String](rows))
       var cursor = 0
       var index = 0
       while index < cap do
         if used(index) then
-          leftOut(cursor) = Held(leftText, num0(index), text0(index), present = true)
-          rightOut(cursor) = Held(rightText, num1(index), text1(index), present = true)
+          nums0(cursor) = num0(index)
+          nums1(cursor) = num1(index)
+          texts0(cursor) = text0(index)
+          texts1(cursor) = text1(index)
           slots(cursor) = index
           cursor += 1
         index += 1
-      val keys = Vector(emitKey(leftKind, leftOut), emitKey(rightKind, rightOut))
+      val keys = Vector(
+        WideGroupPair.keyColumn(leftKind, nums0, texts0, rows),
+        WideGroupPair.keyColumn(rightKind, nums1, texts1, rows),
+      )
       WideGroup.laid(keys, sides, slots, picks)
 
-    private def slotOf(left: Held, right: Held): Int =
+    private def slotOf(leftNum: Long, leftStr: String, rightNum: Long, rightStr: String): Int =
       if (size + 1) * 10 > cap * 7 then grow()
-      place(left, right)
+      place(leftNum, leftStr, rightNum, rightStr)
 
-    private def place(left: Held, right: Held): Int =
-      var index = mixPair(left, right) & (cap - 1)
-      while used(index) && !same(index, left, right) do index = (index + 1) & (cap - 1)
+    private def place(leftNum: Long, leftStr: String, rightNum: Long, rightStr: String): Int =
+      val first = if leftText then mix(leftStr) else mixLong(leftNum)
+      val second = if rightText then mix(rightStr) else mixLong(rightNum)
+      var index = (first ^ Integer.rotateLeft(second, 13)) & (cap - 1)
+      def same(at: Int) =
+        (if leftText then text0(at).equals(leftStr) else num0(at) == leftNum) &&
+          (if rightText then text1(at).equals(rightStr) else num1(at) == rightNum)
+      while used(index) && !same(index) do index = (index + 1) & (cap - 1)
       if !used(index) then
         used(index) = true
-        if leftText then text0(index) = left.text else num0(index) = left.num
-        if rightText then text1(index) = right.text else num1(index) = right.num
+        text0(index) = leftStr
+        num0(index) = leftNum
+        text1(index) = rightStr
+        num1(index) = rightNum
         size += 1
       index
 
-    private def same(index: Int, left: Held, right: Held): Boolean =
-      val leftSame = if leftText then text0(index).equals(left.text) else num0(index) == left.num
-      val rightSame =
-        if rightText then text1(index).equals(right.text) else num1(index) == right.num
-      leftSame && rightSame
-
     private def grow(): Unit =
-      val oldCap = cap
-      val oldText0 = text0
-      val oldText1 = text1
-      val oldNum0 = num0
-      val oldNum1 = num1
-      val oldUsed = used
+      val (oldCap, oldUsed) = (cap, used)
+      val (oldText0, oldText1, oldNum0, oldNum1) = (text0, text1, num0, num1)
       val mapping = new Array[Int](oldCap)
       Arrays.fill(mapping, -1)
       cap *= 2
@@ -183,83 +192,9 @@ object WideGroupText:
       var row = 0
       while row < oldCap do
         if oldUsed(row) then
-          val left = Held(leftText, oldNum0(row), oldText0(row), present = true)
-          val right = Held(rightText, oldNum1(row), oldText1(row), present = true)
-          mapping(row) = place(left, right)
+          mapping(row) = place(oldNum0(row), oldText0(row), oldNum1(row), oldText1(row))
         row += 1
       sides.foreach(_.reindex(mapping, oldCap, cap))
-
-  private final class Held(
-      val textSide: Boolean,
-      val num: Long,
-      val text: String,
-      val present: Boolean,
-  )
-
-  private def read(batch: ColumnBatch, ordinal: Int, kind: ColumnKind): Side =
-    kind match
-      case ColumnKind.Utf8 => readText(batch, ordinal)
-      case ColumnKind.Int32 => readInts(batch, ordinal)
-      case ColumnKind.Int64 => readLongs(batch, ordinal)
-      case other =>
-        throw new IllegalArgumentException(s"group key $other is not int, long, or string")
-
-  private def readText(batch: ColumnBatch, ordinal: Int): Side =
-    val column = textColumn(batch, ordinal)
-    val held = Array.tabulate(batch.length) { row =>
-      if column.isValid(row) then
-        Held(textSide = true, 0L, column.dictionary(column.codes(row)), present = true)
-      else Held(textSide = true, 0L, "", present = false)
-    }
-    new Side(held)
-
-  private def readInts(batch: ColumnBatch, ordinal: Int): Side =
-    val column = intColumn(batch, ordinal)
-    val held = Array.tabulate(batch.length) { row =>
-      if column.isValid(row) then
-        Held(textSide = false, column.values(row).toLong, "", present = true)
-      else Held(textSide = false, 0L, "", present = false)
-    }
-    new Side(held)
-
-  private def readLongs(batch: ColumnBatch, ordinal: Int): Side =
-    val column = longColumn(batch, ordinal)
-    val held = Array.tabulate(batch.length) { row =>
-      if column.isValid(row) then Held(textSide = false, column.values(row), "", present = true)
-      else Held(textSide = false, 0L, "", present = false)
-    }
-    new Side(held)
-
-  private final class Side(val rows: Array[Held]):
-    def present(row: Int): Boolean = rows(row).present
-    def at(row: Int): Held = rows(row)
-
-  private def emitKey(kind: ColumnKind, held: Array[Held]): Column =
-    val rows = held.length
-    kind match
-      case ColumnKind.Utf8 =>
-        val values = new Array[String](rows)
-        var row = 0
-        while row < rows do
-          values(row) = held(row).text
-          row += 1
-        DictUtf8Column.allValid(values)
-      case ColumnKind.Int32 =>
-        val values = new Array[Int](rows)
-        var row = 0
-        while row < rows do
-          values(row) = held(row).num.toInt
-          row += 1
-        Int32Column.of(values, Validity.allValid(rows), rows)
-      case ColumnKind.Int64 =>
-        val values = new Array[Long](rows)
-        var row = 0
-        while row < rows do
-          values(row) = held(row).num
-          row += 1
-        Int64Column.of(values, Validity.allValid(rows), rows)
-      case other =>
-        throw new IllegalArgumentException(s"group key $other is not int, long, or string")
 
   private def mix(text: String): Int =
     var hash = 0x811c9dc5
@@ -270,17 +205,12 @@ object WideGroupText:
       index += 1
     hash
 
-  private def mixPair(left: Held, right: Held): Int =
-    val first = if left.textSide then mix(left.text) else mixLong(left.num)
-    val second = if right.textSide then mix(right.text) else mixLong(right.num)
-    first ^ Integer.rotateLeft(second, 13)
-
   private def mixLong(key: Long): Int =
     val mixed = key * 0x9e3779b97f4a7c15L
     val folded = mixed ^ (mixed >>> 32)
     folded.toInt
 
-  private def textColumn(batch: ColumnBatch, ordinal: Int): DictUtf8Column =
+  private[columnar] def textColumn(batch: ColumnBatch, ordinal: Int): DictUtf8Column =
     columnAt(batch, ordinal) match
       case column: DictUtf8Column => column
       case other =>

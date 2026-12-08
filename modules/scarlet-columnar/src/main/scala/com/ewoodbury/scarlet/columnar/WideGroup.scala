@@ -119,7 +119,8 @@ object WideGroup:
     def groups(ordinal: Int) = textKey(fields, ordinal) || integral(ordinal).isDefined
     val keyed = keys match
       case Vector(only) if groups(only) => Some(keys)
-      case Vector(first, second) if first != second && groups(first) && groups(second) => Some(keys)
+      case Vector(first, second) if first != second && groups(first) && groups(second) =>
+        Some(keys)
       case Vector() if distinct.isEmpty => Some(keys)
       case _ => None
     for
@@ -138,7 +139,10 @@ object WideGroup:
         case _ =>
           val (at, second) = (key(0), key.lift(1))
           val grouped = table(batches, fields, at, second, columns, present, chosen)
-          (out, distinct.fold(grouped)(WideDistinct.attach(grouped, batches, fields, at, second, _)))
+          (
+            out,
+            distinct.fold(grouped)(WideDistinct.attach(grouped, batches, fields, at, second, _)),
+          )
 
   /**
    * Key columns, count, then every measure column, or with `picks` the column each pick names: an

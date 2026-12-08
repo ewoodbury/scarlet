@@ -68,7 +68,9 @@ object WideGroupPair:
           cursor += 1
         index += 1
       }
-      val keys = Vector(keyColumn(leftKind, out0, rows), keyColumn(rightKind, out1, rows))
+      val none = Array.empty[String]
+      val keys =
+        Vector(keyColumn(leftKind, out0, none, rows), keyColumn(rightKind, out1, none, rows))
       WideGroup.laid(keys, sides, slots, picks)
 
     private def slotOf(left: Long, right: Long): Int =
@@ -111,12 +113,28 @@ object WideGroupPair:
       val folded = mixed ^ (mixed >>> 32)
       folded.toInt
 
-  private final class KeyLongs(val values: Array[Long], val present: Array[Boolean])
+  /** One key column of a batch: longs, or strings for a string key, and which rows are set. */
+  private[columnar] final class KeyLongs(
+      val values: Array[Long],
+      val texts: Array[String],
+      val present: Array[Boolean],
+  )
 
-  private def readKeys(batch: ColumnBatch, ordinal: Int, kind: ColumnKind): KeyLongs =
+  private[columnar] def readKeys(batch: ColumnBatch, ordinal: Int, kind: ColumnKind): KeyLongs =
     val values = new Array[Long](batch.length)
+    val texts =
+      if (kind == ColumnKind.Utf8) then new Array[String](batch.length) else Array.empty[String]
     val present = new Array[Boolean](batch.length)
     kind match
+      case ColumnKind.Utf8 =>
+        val column = WideGroupText.textColumn(batch, ordinal)
+        var row = 0
+        while (row < batch.length) {
+          val valid = column.isValid(row)
+          present(row) = valid
+          if (valid) then texts(row) = column.dictionary(column.codes(row))
+          row += 1
+        }
       case ColumnKind.Int32 =>
         val column = intColumn(batch, ordinal)
         var row = 0
@@ -136,10 +154,17 @@ object WideGroupPair:
           row += 1
         }
       case other =>
-        throw new IllegalArgumentException(s"group key $other is not int or long")
-    new KeyLongs(values, present)
+        throw new IllegalArgumentException(s"group key $other is not int, long, or string")
+    new KeyLongs(values, texts, present)
 
-  private def keyColumn(kind: ColumnKind, values: Array[Long], rows: Int): Column = kind match
+  /** All-valid key column of `kind` from the first `rows` longs, or the strings. */
+  private[columnar] def keyColumn(
+      kind: ColumnKind,
+      values: Array[Long],
+      texts: Array[String],
+      rows: Int,
+  ): Column = kind match
+    case ColumnKind.Utf8 => DictUtf8Column.allValid(texts)
     case ColumnKind.Int32 =>
       val ints = new Array[Int](rows)
       var row = 0
@@ -151,4 +176,4 @@ object WideGroupPair:
     case ColumnKind.Int64 =>
       Int64Column.of(values, Validity.allValid(rows), rows)
     case other =>
-      throw new IllegalArgumentException(s"group key $other is not int or long")
+      throw new IllegalArgumentException(s"group key $other is not int, long, or string")
