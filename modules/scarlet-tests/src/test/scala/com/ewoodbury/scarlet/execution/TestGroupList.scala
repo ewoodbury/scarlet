@@ -40,7 +40,7 @@ class TestGroupList extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   "four arithmetic keys" should "match the row fold" in {
     val grouped = widthKeys()
     ColumnarPlanner.lower(grouped.plan).map(_.shape) shouldBe Some(
-      "WideGroupList(WideCompute(Scan))",
+      "WideGroupList(WideCompute(WideCompute(WideCompute(WideCompute(WideCompute(WideCompute(Scan)))))))",
     )
     val rows = both(grouped)
     rows.size shouldBe 200

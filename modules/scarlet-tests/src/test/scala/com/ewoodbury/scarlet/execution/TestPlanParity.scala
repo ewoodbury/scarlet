@@ -74,7 +74,7 @@ class TestPlanParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     agree(Compute, typed, wide, sql)
     pin(typed, SourcePartitions, TypedComputeShape)
     pin(wide, SourcePartitions, WideComputeShape)
-    pin(sql, SourcePartitions, WideComputeShape)
+    pin(sql, SourcePartitions, SqlComputeShape)
   }
 
   "a join" should "agree on values, gather wide and SQL to one partition, and stay columnar" in {

@@ -73,9 +73,7 @@ final case class DistCollection[A](plan: Plan[A]):
       ev: A =:= WideRow,
   ): DistCollection[WideRow] =
     DistCollection(
-      WideRel.map(widePlan)(rel =>
-        Optimize.projected(rel, spec.map((o, name) => Expr.Col(o) -> name)),
-      ),
+      WideRel.map(widePlan)(rel => Rel.Project(rel, spec.map((o, name) => Expr.Col(o) -> name))),
     )
 
   /**
@@ -88,13 +86,13 @@ final case class DistCollection[A](plan: Plan[A]):
    * known.
    */
   def compute(expr: ColumnExpr, name: String)(using ev: A =:= WideRow): DistCollection[WideRow] =
-    WideFields.known(widePlan).foreach(fields => ColumnExpr.checked(expr, fields, name))
+    val fields = WideFields.known(widePlan).getOrElse {
+      throw new IllegalArgumentException("a computed column needs known input columns")
+    }
+    ColumnExpr.checked(expr, fields, name)
+    val kept = fields.indices.toVector.map(o => Expr.Col(o) -> fields(o).name)
     DistCollection(
-      WideRel.map(widePlan) { rel =>
-        Optimize.appended(rel, Vector(Expr.of(expr) -> name)).getOrElse {
-          throw new IllegalArgumentException("a computed column needs known input columns")
-        }
-      },
+      WideRel.map(widePlan)(rel => Rel.Project(rel, kept :+ (Expr.of(expr) -> name))),
     )
 
   /**

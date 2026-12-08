@@ -18,7 +18,11 @@ private[execution] object WideLowering:
     case PhysicalOp.WideProject(child, spec) =>
       fieldsOf(child).flatMap { fields =>
         spec.foldLeft(Option(Vector.empty[ColumnField])) { case (acc, (expr, name)) =>
-          acc.flatMap(out => Expr.kind(expr, fields).map(kind => out :+ ColumnField(name, kind)))
+          acc.flatMap { out =>
+            expr match
+              case Expr.Col(at) => fields.lift(at).map(field => out :+ field.copy(name = name))
+              case call => Expr.kind(call, fields).map(kind => out :+ ColumnField(name, kind))
+          }
         }
       }
     case PhysicalOp.WideHashJoin(left, right, _, rightKey) =>

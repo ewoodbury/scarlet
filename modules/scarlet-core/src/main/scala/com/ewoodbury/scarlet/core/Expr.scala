@@ -43,11 +43,10 @@ object Expr:
   def kind(expr: Expr, fields: Vector[ColumnField]): Option[ColumnKind] = expr match
     case Col(ordinal) => fields.lift(ordinal).map(_.kind)
     case Call(op, args) =>
-      args
-        .foldLeft(Option(Vector.empty[ColumnField]))((done, arg) =>
-          done.flatMap(d => kind(arg, fields).map(k => d :+ ColumnField(s"a${d.size}", k))),
-        )
-        .flatMap(ColumnExpr.resultKind(op, _))
+      val kinds = args.map(kind(_, fields))
+      if kinds.forall(_.isDefined) then
+        ColumnExpr.resultKind(op, kinds.flatten.map(ColumnField("a", _)))
+      else None
 
   /** The literal of a literal node. */
   def literal(expr: Expr): Option[ColumnLiteral] = expr match
