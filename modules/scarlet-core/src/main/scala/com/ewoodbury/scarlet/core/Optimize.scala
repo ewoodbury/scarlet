@@ -23,10 +23,12 @@ package com.ewoodbury.scarlet.core
 object Optimize:
 
   def simplify(rel: Rel): Rel = rel match
+    case Rel.Project(input, outer) if barrier(outer) => Rel.Project(simplify(input), outer)
     case Rel.Project(input, outer) =>
       val spec = outer.map((expr, name) => folded(expr) -> name)
       simplify(input) match
         case same if identity(same, spec) => same
+        case kept @ Rel.Project(_, inner) if barrier(inner) => Rel.Project(kept, spec)
         case Rel.Project(innerInput, inner) if spec.forall(o => readsWithin(o._1, inner.size)) =>
           simplify(
             Rel.Project(innerInput, spec.map((e, n) => Expr.substitute(e, inner(_)._1) -> n)),
@@ -49,6 +51,7 @@ object Optimize:
             case None => Rel.Project(other, spec)
     case Rel.Filter(input, column, compare) =>
       simplify(input) match
+        case kept @ Rel.Project(_, spec) if barrier(spec) => Rel.Filter(kept, column, compare)
         case Rel.Project(inner, spec) =>
           spec.lift(column) match
             case Some((Expr.Col(source), _)) =>
@@ -92,6 +95,7 @@ object Optimize:
         case other => Rel.Sort(other, keys)
     case Rel.Limit(input, count, skip) =>
       simplify(input) match
+        case kept @ Rel.Project(_, spec) if barrier(spec) => Rel.Limit(kept, count, skip)
         case Rel.Project(inner, spec) =>
           simplify(Rel.Project(Rel.Limit(inner, count, skip), spec))
         // Limit(Limit(x, c1, s1), c2, s2) keeps min(c2, max(0, c1 - s2)) rows after s1 + s2.
@@ -131,6 +135,9 @@ object Optimize:
       spec.indices.forall(o => spec(o)._1 == Expr.Col(o) && spec(o)._2 == fields(o).name)
     }
 
+  /** A project holding an [[Expr.Opaque]] closure: no rewrite merges, moves, or prunes it. */
+  private def barrier(spec: Vector[(Expr, String)]): Boolean = spec.exists(o => Expr.opaque(o._1))
+
   private def readsWithin(expr: Expr, size: Int): Boolean =
     Expr.columns(expr).forall(o => o >= 0 && o < size)
 
@@ -149,6 +156,7 @@ object Optimize:
     expr match
       case Expr.Col(o) => cols.lift(o).flatten
       case Expr.Call(op, args) => LiteralFold.expr(op, args.map(valueOf(_, cols)))
+      case _: Expr.Opaque => None
 
   private def pushedJoin(join: Rel.Join, column: Int, compare: ColumnCompare): Rel =
     val Rel.Join(left, right, leftKey, rightKey, broadcast, outer) = join
@@ -348,6 +356,7 @@ object Optimize:
       dropUnreadUnder(inner, needed).map(pruned => Rel.Limit(pruned, count, skip))
     case Rel.Filter(inner, column, compare) =>
       dropUnreadUnder(inner, needed + column).map(pruned => Rel.Filter(pruned, column, compare))
+    case Rel.Project(_, spec) if barrier(spec) => None
     case Rel.Project(inner, spec) =>
       val used = needed.filter(ordinal => ordinal >= 0 && ordinal < spec.size)
       if used.nonEmpty && used.max + 1 < spec.size then
