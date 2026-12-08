@@ -9,9 +9,9 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
- * `sum(left + right)` over an int-key inner join is two per-key table products. Each case checks
- * the SQL value against the pairs written out here: a null key or value drops the pair, a key with
- * no match adds nothing, and an int add that could wrap keeps the per-pair wrap.
+ * `sum(left + right)` over an int-key inner join. Each case checks the SQL value against the pairs
+ * written out here: a null key or value drops the pair, a key with no match adds nothing, an int
+ * add keeps its per-pair wrap, and a divide runs only on rows the join keeps.
  */
 class TestSqlJoinSum extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
