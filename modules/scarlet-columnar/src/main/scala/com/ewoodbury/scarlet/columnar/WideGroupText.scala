@@ -2,8 +2,8 @@ package com.ewoodbury.scarlet.columnar
 
 import java.util.Arrays
 
-import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, WideAggregate}
 import com.ewoodbury.scarlet.columnar.WideGroup.{columnAt, intColumn, longColumn}
+import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, WideAggregate}
 
 /**
  * Groups when one key is a string.
