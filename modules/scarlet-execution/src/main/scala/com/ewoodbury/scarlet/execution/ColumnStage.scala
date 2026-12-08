@@ -166,6 +166,16 @@ private[execution] object ColumnStage:
    * above the distinct does not change the count.
    */
   private def countIntDistinct(tree: Tree, query: QueryContext): Option[Long] = tree match
+    // Narrow steps over a scan: each scan piece filters and dedupes on the scheduler, as a count
+    // does, so only the small per-piece sets meet in the last dedupe.
+    case Tree.Distinct(Tree.Chain(Tree.Scan(scan), Vector(Piece.Narrow(steps))))
+        if fusesAll(scan, steps) =>
+      val pieces = inPieces(scan.partitions, query) { (slice, from, until) =>
+        val out = NarrowPipeline.run(slice.fields, slice.batch, steps, from, until)._2
+        if oneInt32(out) && out.length > 0 then DistinctKernel.ints(Vector(out), 1)
+        else Vector(out)
+      }
+      distinctInts(pieces.flatten.flatten)
     case Tree.Distinct(input) =>
       distinctInts(ColumnSlices.batches(eval(input, query)))
     case Tree.Chain(input, pieces) if keepsRows(pieces) =>

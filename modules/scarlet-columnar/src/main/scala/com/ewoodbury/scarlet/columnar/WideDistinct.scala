@@ -2,6 +2,8 @@ package com.ewoodbury.scarlet.columnar
 
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
+import DistinctKernel.LongSet
+
 /**
  * Exact distinct count of one int, long, or string column.
  *
@@ -16,7 +18,7 @@ object WideDistinct:
   def count(batches: Seq[ColumnBatch], ordinal: Int, kind: ColumnKind): Long =
     kind match
       case ColumnKind.Int32 | ColumnKind.Int64 =>
-        val seen = new LongSet
+        val seen = new LongSet(4)
         batches.foreach(batch => addLongs(seen, batch, ordinal, kind))
         seen.count
       case ColumnKind.Utf8 =>
@@ -91,44 +93,6 @@ object WideDistinct:
       case column: Int64Column => column.values(row)
       case other =>
         throw new IllegalStateException(s"column $ordinal is ${other.logicalType}, expected a key")
-
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private final class LongSet:
-    private var cap = 16
-    private var size = 0
-    private var keys = new Array[Long](cap)
-    private var used = new Array[Boolean](cap)
-
-    def count: Long = size.toLong
-
-    def add(value: Long): Unit =
-      if (size + 1) * 10 > cap * 7 then grow()
-      place(value)
-
-    private def place(value: Long): Unit =
-      var index = mix(value) & (cap - 1)
-      var steps = 0
-      while steps < cap && used(index) && keys(index) != value do
-        index = (index + 1) & (cap - 1)
-        steps += 1
-      if steps >= cap then throw new IllegalStateException("distinct table is full")
-      if !used(index) then
-        used(index) = true
-        keys(index) = value
-        size += 1
-
-    private def grow(): Unit =
-      val oldCap = cap
-      val oldKeys = keys
-      val oldUsed = used
-      cap *= 2
-      keys = new Array[Long](cap)
-      used = new Array[Boolean](cap)
-      size = 0
-      var row = 0
-      while row < oldCap do
-        if oldUsed(row) then place(oldKeys(row))
-        row += 1
 
   @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Null"))
   private final class StringSet:
@@ -311,7 +275,7 @@ object WideDistinct:
         leftChars(index) = leftString
         rightNumber.foreach(value => rightNum(index) = value)
         rightString.foreach(value => rightChars(index) = value)
-        if textual then texts(index) = new StringSet else longs(index) = new LongSet
+        if textual then texts(index) = new StringSet else longs(index) = new LongSet(4)
         size += 1
         index
 

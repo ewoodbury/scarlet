@@ -336,10 +336,13 @@ object DistinctKernel:
       hash ^ (hash >>> 16)
 
   /** Open-addressed long set. A parallel `used` word keeps every long legal, including `0L`. */
-  private final class LongSet(rows: Int):
+  /** Open-addressing long set; [[WideDistinct]] counts with it too. */
+  private[columnar] final class LongSet(rows: Int):
     private var keys = new Array[Long](nextPowerOfTwo(math.max(4, rows)))
     private var used = new Array[Boolean](keys.length)
     private var size = 0
+
+    def count: Long = size.toLong
 
     def add(value: Long): Boolean =
       if (size * 2 >= keys.length) then grow()
