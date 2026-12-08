@@ -14,9 +14,9 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 import ColumnFixture.{batchSize, elementRows, sourcePartitions}
 
 /**
- * Long columnar plans against the row path. Five steps lower to `Pipeline5(Scan)` for five maps,
- * and to `Filter(Pipeline4(Scan))` when the fifth step is a filter. Six steps lower to
- * `Pipeline6(Scan)`. Sum and count walk that chain and do not write it.
+ * Long columnar plans against the row path. Five steps lower to `Pipeline5(Scan)`, including
+ * when the fifth step is a filter. Six steps lower to `Pipeline6(Scan)`. Sum and count walk
+ * that chain and do not write it.
  */
 class TestLongColumnar extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
