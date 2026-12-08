@@ -65,7 +65,7 @@ object Expr:
           val field = input(at)
           out += (if field.name.equals(name) then field else field.copy(name = name))
         case (expr, name) =>
-          kind(expr, input) match
+          kind(expr, input).filter(_ => name.nonEmpty) match
             case Some(found) => out += ColumnField(name, found)
             case None => ok = false
     Option.when(ok)(out.result())

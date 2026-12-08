@@ -515,7 +515,7 @@ private[execution] object ColumnStage:
       val (expr, name) = spec(at)
       val step = Expr
         .leaf(expr)
-        .filter(_ => !known.exists(_.name.equals(name)))
+        .filter(_ => name.nonEmpty && !known.exists(_.name.equals(name)))
         .flatMap(compute => ColumnExpr.resultKind(compute, known).map(compute -> _))
       step match
         case Some((compute, kind)) =>
@@ -533,7 +533,11 @@ private[execution] object ColumnStage:
     val (computes, ats) = Expr.flatten(spec.map(_._1), width)
     val names = computes.indices.foldLeft(fields.map(_.name)) { (taken, k) =>
       val wanted = spec.indices.find(i => ats(i) == width + k).map(spec(_)._2)
-      taken :+ wanted.filter(name => name.nonEmpty && !taken.contains(name)).getOrElse(s"$$t$k")
+      val free = Iterator.from(0).map(n => s"$$t$k" + "$" * n).find(!taken.contains(_))
+      taken :+ wanted
+        .filter(name => name.nonEmpty && !taken.contains(name))
+        .orElse(free)
+        .getOrElse("")
     }
     val all = computes.indices.foldLeft(Option(fields)) { (acc, k) =>
       acc.flatMap { known =>
