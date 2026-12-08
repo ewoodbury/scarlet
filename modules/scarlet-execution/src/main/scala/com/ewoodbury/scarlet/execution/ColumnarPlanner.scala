@@ -505,10 +505,8 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
           val column = Int32Pipeline.singleInt(morsel.batch)
           Int32Pipeline.sumFiltered(column, morsel.start, morsel.length, keep)
       }
-    case (logical, PhysicalOp.Pipeline(child, length)) if isInt(child) =>
-      val (source, steps) = elementSteps(logical, length)
-      if (steps.length < length) then
-        throw new IllegalStateException("pipeline does not match logical element steps")
+    case (logical, PhysicalOp.Pipeline(child, steps)) if isInt(child) =>
+      val source = below(logical, steps.size)
       foldMorsels(ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(source, child))) {
         morsel =>
           ElementSum.sumInts(morsel, steps)
@@ -560,10 +558,8 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
             List(Int64Pipeline.Step.Filter(keep)),
           )
       }
-    case (logical, PhysicalOp.Pipeline(child, length)) if isLong(child) =>
-      val (source, steps) = elementSteps(logical, length)
-      if (steps.length < length) then
-        throw new IllegalStateException("pipeline does not match logical element steps")
+    case (logical, PhysicalOp.Pipeline(child, steps)) if isLong(child) =>
+      val source = below(logical, steps.size)
       foldMorsels(ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(source, child))) {
         morsel =>
           ElementSum.sumLongs(morsel, steps)
@@ -592,10 +588,8 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
         batch =>
           Float64Pipeline.sumProjected(batch, value => fn(value))
       }
-    case (logical, PhysicalOp.Pipeline(child, length)) if isFloat(child) =>
-      val (source, steps) = elementSteps(logical, length)
-      if (steps.length < length) then
-        throw new IllegalStateException("pipeline does not match logical element steps")
+    case (logical, PhysicalOp.Pipeline(child, steps)) if isFloat(child) =>
+      val source = below(logical, steps.size)
       foldDouble(ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(source, child))) {
         batch =>
           ElementSum.sumFloats(batch, steps)

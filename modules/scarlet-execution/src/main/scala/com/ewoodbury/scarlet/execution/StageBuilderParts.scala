@@ -4,7 +4,7 @@ import scala.collection.mutable
 
 import com.ewoodbury.scarlet.core.{Plan, StageId}
 
-import StageBuilder.{BuildContext, ShuffleInput, Side, SourceInput, StageDraft, StageOutput}
+import StageBuilder.*
 
 /**
  * Shuffle-boundary helpers for [[StageBuilder]]. Split out so [[StageBuilder]] can stay under the

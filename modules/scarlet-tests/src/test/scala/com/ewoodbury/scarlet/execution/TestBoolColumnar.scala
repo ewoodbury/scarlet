@@ -130,7 +130,10 @@ class TestBoolColumnar extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     val partitions = source match
       case Plan.Source(stored, _) => stored
       case other => fail(s"expected a source, got $other")
-    val pipeline = PhysicalOp.Pipeline(PhysicalOp.Scan(PhysicalOp.Kind.Bools, partitions), 2)
+    val pipeline = PhysicalOp.Pipeline(
+      PhysicalOp.Scan(PhysicalOp.Kind.Bools, partitions),
+      ColumnarPlanner.elementSteps(plan, 2)._2,
+    )
 
     ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some("Filter(Filter(Scan))")
     ColumnarPlanner.tryRun(plan).isDefined shouldBe true

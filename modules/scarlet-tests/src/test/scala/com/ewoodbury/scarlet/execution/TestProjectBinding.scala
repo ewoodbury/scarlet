@@ -140,7 +140,9 @@ class TestProjectBinding extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     ColumnBinding.chooseCallsForTest should be > 0
     ColumnBinding.asked(child, Operator.Project).shouldBeEmpty
     ColumnBinding.resetChooseCallsForTest()
-    ProjectBinding.pipeline(child, 2).shouldBeEmpty
+    ProjectBinding
+      .pipeline(child, List.fill(2)(ColumnarPlanner.ElementStep.Filter(())))
+      .shouldBeEmpty
     ColumnBinding.chooseCallsForTest should be > 0
     ColumnBinding.asked(child, Operator.Pipeline).shouldBeEmpty
   }

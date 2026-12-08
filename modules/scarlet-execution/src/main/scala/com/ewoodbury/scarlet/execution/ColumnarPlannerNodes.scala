@@ -139,6 +139,9 @@ private[execution] trait ColumnarPlannerNodes:
 
     collect(plan, limit, Nil)
 
+  /** The plan under the outer `count` element steps of `plan`. */
+  private[execution] def below(plan: Plan[_], count: Int): Plan[_] = elementSteps(plan, count)._1
+
   protected def lowerElementSteps(
       child: PhysicalOp,
       steps: List[ElementStep],

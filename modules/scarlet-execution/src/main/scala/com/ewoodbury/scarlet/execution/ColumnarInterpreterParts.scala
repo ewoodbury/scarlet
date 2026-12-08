@@ -274,15 +274,12 @@ private[execution] trait ColumnarInterpreterParts:
   protected def interpretPipeline(
       plan: Plan[_],
       child: PhysicalOp,
-      length: Int,
+      steps: List[ColumnarPlanner.ElementStep],
       selectedPartition: Option[Int],
       preserveAbsence: Boolean,
       ordinals: Set[Int],
   ): Columns =
-    val (source, steps) = ColumnarPlanner.elementSteps(plan, length)
-    if (steps.length < length) then
-      // Lowering uses this same collector, so this only guards a malformed physical tree.
-      throw new IllegalStateException("pipeline does not match logical element steps")
+    val source = ColumnarPlanner.below(plan, steps.size)
     pipeline(
       ColumnarInterpreter.interpretAt(source, child, selectedPartition, preserveAbsence, ordinals),
       steps,

@@ -36,14 +36,14 @@ private[execution] object ProjectBinding:
     tagged(child, Operator.Project, KernelChoice.Project, PhysicalOp.Project(child))
 
   /**
-   * One [[PhysicalOp.Pipeline]] of `length` steps. The tag has to be [[KernelChoice.Pipeline]].
+   * One [[PhysicalOp.Pipeline]] of `steps`. The tag has to be [[KernelChoice.Pipeline]].
    */
-  def pipeline(child: PhysicalOp, length: Int): Option[PhysicalOp] =
+  def pipeline(child: PhysicalOp, steps: List[ColumnarPlanner.ElementStep]): Option[PhysicalOp] =
     tagged(
       child,
       Operator.Pipeline,
       KernelChoice.Pipeline,
-      PhysicalOp.Pipeline(child, length),
+      PhysicalOp.Pipeline(child, steps),
     )
 
   private def tagged(
@@ -103,7 +103,7 @@ private[execution] object ProjectBinding:
             case List(ColumnarPlanner.ElementStep.Project(_)) =>
               project(op)
             case _ =>
-              pipeline(op, group.length)
+              pipeline(op, group)
         }
       }
       chunked.flatMap { built =>

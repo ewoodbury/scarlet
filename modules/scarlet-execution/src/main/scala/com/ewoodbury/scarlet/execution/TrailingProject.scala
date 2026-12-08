@@ -221,6 +221,6 @@ private[execution] object TrailingProject:
   @tailrec
   private def depthFrom(op: PhysicalOp, seen: Int): Int = op match
     case PhysicalOp.Project(child) => depthFrom(child, seen + 1)
-    case PhysicalOp.Pipeline(child, length) => depthFrom(child, seen + length)
+    case PhysicalOp.Pipeline(child, steps) => depthFrom(child, seen + steps.size)
     case PhysicalOp.Filter(child, PhysicalOp.Slot.Element) => depthFrom(child, seen + 1)
     case _ => seen
