@@ -37,19 +37,15 @@ object WideGroup:
         key2 match
           case Some(second) => WideGroupPair.aggregate(batches, fields, key, second, measure)
           case None => aggregateOne(batches, fields, key, measure)
-    val summed = built
-    distinct match
-      case None => summed
-      case Some(ordinal) =>
-        val full = WideAggregate
-          .output(fields, key, measure, key2, Some(ordinal), textMin)
-          .getOrElse {
-            throw new IllegalArgumentException(
-              s"column $ordinal of ${fields.map(_.kind)} is not a distinct count",
-            )
-          }
-        val batch = WideDistinct.attach(summed._2, batches, fields, key, key2, ordinal)
-        (full, batch)
+    distinct.fold(built) { ordinal =>
+      val full =
+        WideAggregate.output(fields, key, measure, key2, Some(ordinal), textMin).getOrElse {
+          throw new IllegalArgumentException(
+            s"column $ordinal of ${fields.map(_.kind)} is not a distinct count",
+          )
+        }
+      (full, WideDistinct.attach(built._2, batches, fields, key, key2, ordinal))
+    }
 
   private def textKey(fields: Vector[ColumnField], ordinal: Int): Boolean =
     ordinal >= 0 && ordinal < fields.size && fields(ordinal).kind == ColumnKind.Utf8
