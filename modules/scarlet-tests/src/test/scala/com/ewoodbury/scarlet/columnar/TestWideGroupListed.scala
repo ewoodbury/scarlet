@@ -73,11 +73,11 @@ final class TestWideGroupListed extends AnyFlatSpec with Matchers:
     }
   }
 
-  it should "leave a distinct, a float, three keys, and no measure to the list fold" in {
+  it should "leave a distinct, a float, three keys with a distinct, and one key with no measure to the list fold" in {
     val f = fields(false) :+ ColumnField("d", ColumnKind.Float64)
     WideGroup.listed(Seq.empty, f, Vector(0), Vector(Measure.Distinct(1))).isEmpty shouldBe true
     WideGroup.listed(Seq.empty, f, Vector(0), Vector(Measure.Sum(4))).isEmpty shouldBe true
-    WideGroup.listed(Seq.empty, f, Vector(0, 1, 3), Vector(Measure.Sum(2))).isEmpty shouldBe true
+    WideGroup.listed(Seq.empty, f, Vector(0, 1, 3), Vector(Measure.Sum(2), Measure.Distinct(1))).isEmpty shouldBe true
     WideGroup.listed(Seq.empty, f, Vector(0), Vector.empty[Measure]).isEmpty shouldBe true
   }
 
@@ -162,3 +162,30 @@ final class TestWideGroupListed extends AnyFlatSpec with Matchers:
     }
     WideGroup.listed(Seq.empty, f, Vector(0), Vector(Measure.Sum(4))).isEmpty shouldBe true
   }
+
+  it should "group a list on three keys, and count only on two or three, like the list fold" in {
+    val text = DictUtf8Column.fromNullable(
+      (0 until n).map(i => if i % 19 == 0 then None else Some(if i % 6 == 0 then "" else s"k${i % 5}")),
+    )
+    val withText = batches(true).zip(
+      ColumnBatches.slice(new ColumnBatch(Vector(text.logicalType), Vector(text), n), 2000),
+    ).map { (batch, extra) =>
+      val columns = batch.columns.toVector ++ extra.columns.toVector
+      new ColumnBatch(columns.map(_.logicalType), columns, batch.length)
+    }
+    val f = fields(true) :+ ColumnField("t", ColumnKind.Utf8)
+    val measures = Vector(Measure.Sum(2), Measure.Present(1), Measure.Min(4))
+    Seq(
+      (Vector(0, 3, 4), measures),
+      (Vector(4, 0, 1), measures),
+      (Vector(0, 3, 4), Vector.empty[Measure]),
+      (Vector(4, 3), Vector.empty[Measure]),
+    ).foreach { (keys, list) =>
+      val (out, batch) = WideGroup.listed(withText, f, keys, list).get
+      val (expectedFields, expected) = WideGroupList.aggregate(withText, f, keys, list)
+      out shouldBe expectedFields
+      batch.schema shouldBe expected.schema
+      rows(batch) shouldBe rows(expected)
+    }
+  }
+
