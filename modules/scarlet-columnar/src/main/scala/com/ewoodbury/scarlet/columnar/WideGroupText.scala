@@ -48,14 +48,9 @@ object WideGroupText:
     def absorb(batches: Seq[ColumnBatch], key: Int, measure: Int): Unit =
       batches.foreach { batch =>
         val texts = textColumn(batch, key)
-        measures.bind(batch, measure)
-        var row = 0
-        while row < batch.length do
-          if texts.isValid(row) then
-            val slot = slotOf(texts.dictionary(texts.codes(row)))
-            measures.count(slot)
-            measures.note(slot, row)
-          row += 1
+        measures.rows(batch, measure) { row =>
+          if texts.isValid(row) then slotOf(texts.dictionary(texts.codes(row))) else -1
+        }
       }
 
     def emit(): ColumnBatch =
@@ -123,14 +118,10 @@ object WideGroupText:
       batches.foreach { batch =>
         val left = read(batch, key, leftKind)
         val right = read(batch, key2, rightKind)
-        measures.bind(batch, measure)
-        var row = 0
-        while row < batch.length do
-          if left.present(row) && right.present(row) then
-            val slot = slotOf(left.at(row), right.at(row))
-            measures.count(slot)
-            measures.note(slot, row)
-          row += 1
+        measures.rows(batch, measure) { row =>
+          if left.present(row) && right.present(row) then slotOf(left.at(row), right.at(row))
+          else -1
+        }
       }
 
     def emit(): ColumnBatch =

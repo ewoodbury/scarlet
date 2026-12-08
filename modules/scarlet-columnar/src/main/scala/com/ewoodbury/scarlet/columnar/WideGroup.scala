@@ -151,40 +151,61 @@ object WideGroup:
     private def floats(keep: Boolean, width: Int): Array[Float] =
       if (keep) then new Array[Float](width) else Array.empty[Float]
 
-    private var boundWords = Array.emptyLongArray
-    private var boundInts = Array.emptyIntArray
-    private var boundLongs = Array.emptyLongArray
-    private var boundDoubles = Array.emptyDoubleArray
-    private var boundFloats = Array.emptyFloatArray
-
-    /** Points [[note]] at column `ordinal` of `batch`, which must be of this family. */
-    def bind(batch: ColumnBatch, ordinal: Int): Unit =
+    /**
+     * Counts each row of `batch` whose `slotAt(row)` is a slot (not `-1`, a null or skipped key)
+     * and notes its measure from column `ordinal`. A null measure counts only. One loop per
+     * family, so the row loop stays monomorphic.
+     */
+    inline def rows(batch: ColumnBatch, ordinal: Int)(inline slotAt: Int => Int): Unit =
       familyKind match
         case Family.Ints =>
           val column = intColumn(batch, ordinal)
-          boundInts = column.values
-          boundWords = column.validity.words
+          val words = column.validity.words
+          val values = column.values
+          var row = 0
+          while (row < batch.length) {
+            val slot = slotAt(row)
+            if (slot >= 0) then
+              counts(slot) += 1L
+              if (Validity.isSet(words, row)) then noteInt(slot, values(row))
+            row += 1
+          }
         case Family.Longs =>
           val column = longColumn(batch, ordinal)
-          boundLongs = column.values
-          boundWords = column.validity.words
+          val words = column.validity.words
+          val values = column.values
+          var row = 0
+          while (row < batch.length) {
+            val slot = slotAt(row)
+            if (slot >= 0) then
+              counts(slot) += 1L
+              if (Validity.isSet(words, row)) then noteLong(slot, values(row))
+            row += 1
+          }
         case Family.Doubles =>
           val column = doubleColumn(batch, ordinal)
-          boundDoubles = column.values
-          boundWords = column.validity.words
+          val words = column.validity.words
+          val values = column.values
+          var row = 0
+          while (row < batch.length) {
+            val slot = slotAt(row)
+            if (slot >= 0) then
+              counts(slot) += 1L
+              if (Validity.isSet(words, row)) then noteDouble(slot, values(row))
+            row += 1
+          }
         case Family.Floats =>
           val column = floatColumn(batch, ordinal)
-          boundFloats = column.values
-          boundWords = column.validity.words
-
-    /** Notes row `row` of the bound column into `slot`. A null measure is skipped. */
-    def note(slot: Int, row: Int): Unit =
-      if (Validity.isSet(boundWords, row)) then
-        familyKind match
-          case Family.Ints => noteInt(slot, boundInts(row))
-          case Family.Longs => noteLong(slot, boundLongs(row))
-          case Family.Doubles => noteDouble(slot, boundDoubles(row))
-          case Family.Floats => noteFloat(slot, boundFloats(row))
+          val words = column.validity.words
+          val values = column.values
+          var row = 0
+          while (row < batch.length) {
+            val slot = slotAt(row)
+            if (slot >= 0) then
+              counts(slot) += 1L
+              if (Validity.isSet(words, row)) then noteFloat(slot, values(row))
+            row += 1
+          }
 
     def count(slot: Int): Unit = counts(slot) += 1L
 
@@ -390,18 +411,17 @@ object WideGroup:
     def absorb(batches: Seq[ColumnBatch], key: Int, measure: Int): Unit =
       window(batches, key)
       batches.foreach { batch =>
-        val ints = if (intKey) then intColumn(batch, key).values else Array.emptyIntArray
-        val longs = if (intKey) then Array.emptyLongArray else longColumn(batch, key).values
         val words = columnAt(batch, key).validity.words
-        measures.bind(batch, measure)
-        var row = 0
-        while (row < batch.length) {
-          if (Validity.isSet(words, row)) then
-            val slot = slotOf(if (intKey) then ints(row).toLong else longs(row))
-            measures.count(slot)
-            measures.note(slot, row)
-          row += 1
-        }
+        if (intKey) then
+          val ints = intColumn(batch, key).values
+          measures.rows(batch, measure) { row =>
+            if (Validity.isSet(words, row)) then slotOf(ints(row).toLong) else -1
+          }
+        else
+          val longs = longColumn(batch, key).values
+          measures.rows(batch, measure) { row =>
+            if (Validity.isSet(words, row)) then slotOf(longs(row)) else -1
+          }
       }
 
     def emit(): ColumnBatch =
@@ -415,9 +435,17 @@ object WideGroup:
           cursor += 1
         index += 1
       }
+      val wide = new Array[Long](rows)
+      val narrow = if (intKey) then new Array[Int](rows) else Array.emptyIntArray
+      var at = 0
+      while (at < rows) {
+        wide(at) = keys(slots(at))
+        if (intKey) then narrow(at) = wide(at).toInt
+        at += 1
+      }
       val keyColumn: Column =
-        if (intKey) then Int32Column.of(slots.map(keys(_).toInt), Validity.allValid(rows), rows)
-        else Int64Column.of(slots.map(keys(_)), Validity.allValid(rows), rows)
+        if (intKey) then Int32Column.of(narrow, Validity.allValid(rows), rows)
+        else Int64Column.of(wide, Validity.allValid(rows), rows)
       val columns = keyColumn +: measures.columns(slots)
       new ColumnBatch(columns.map(_.logicalType), columns, rows)
 

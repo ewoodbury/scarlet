@@ -47,14 +47,10 @@ object WideGroupPair:
       batches.foreach { batch =>
         val left = readKeys(batch, key, leftKind)
         val right = readKeys(batch, key2, rightKind)
-        measures.bind(batch, measure)
-        var row = 0
-        while (row < batch.length) {
+        measures.rows(batch, measure) { row =>
           if (left.present(row) && right.present(row)) then
-            val slot = slotOf(left.values(row), right.values(row))
-            measures.count(slot)
-            measures.note(slot, row)
-          row += 1
+            slotOf(left.values(row), right.values(row))
+          else -1
         }
       }
 
