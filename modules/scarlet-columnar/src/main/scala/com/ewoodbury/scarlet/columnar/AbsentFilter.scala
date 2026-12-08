@@ -17,7 +17,9 @@ private[columnar] object AbsentFilter:
     if chosen.length == 0 then empty(batch)
     else
       val columns =
-        batch.columns.map(source => ColumnBatches.gather(source, chosen, chosen.length)).toVector
+        batch.columns
+          .map(source => ColumnBatches.gather(source, chosen, chosen.length, chosen.length))
+          .toVector
       new ColumnBatch(columns.map(_.logicalType), columns, chosen.length)
 
   private def columnAt(batch: ColumnBatch, ordinal: Int): Column =

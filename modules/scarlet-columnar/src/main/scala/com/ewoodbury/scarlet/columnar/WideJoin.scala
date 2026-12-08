@@ -404,13 +404,13 @@ object WideJoin:
     val columns = Vector.newBuilder[Column]
     var ordinal = 0
     while (ordinal < probe.columns.size) {
-      columns += ColumnBatches.gather(probe.columns(ordinal), probeAt, rows)
+      columns += ColumnBatches.gather(probe.columns(ordinal), probeAt, rows, rows)
       ordinal += 1
     }
     ordinal = 0
     while (ordinal < build.columns.size) {
       if (ordinal != buildKey) then
-        columns += ColumnBatches.gather(build.columns(ordinal), buildAt, rows)
+        columns += ColumnBatches.gather(build.columns(ordinal), buildAt, rows, rows)
       ordinal += 1
     }
     val out = columns.result()
@@ -530,7 +530,7 @@ object WideJoin:
       val columns = Vector.newBuilder[Column]
       var ordinal = 0
       while (ordinal < probe.columns.size) {
-        columns += ColumnBatches.gather(probe.columns(ordinal), chosen, length)
+        columns += ColumnBatches.gather(probe.columns(ordinal), chosen, length, length)
         ordinal += 1
       }
       ordinal = 0
@@ -560,7 +560,8 @@ object WideJoin:
         DecimalColumn.of(source.precision, source.scale, new Array[Long](length), missing, length)
 
   private def gatherRows(batch: ColumnBatch, rows: Array[Int]): ColumnBatch =
-    val columns = batch.columns.map(column => ColumnBatches.gather(column, rows, rows.length))
+    val columns =
+      batch.columns.map(column => ColumnBatches.gather(column, rows, rows.length, rows.length))
     new ColumnBatch(columns.map(_.logicalType), columns, rows.length)
 
   private def concat(

@@ -590,43 +590,55 @@ object ColumnBatches:
     words(wordIndex) = words(wordIndex) | (chunk << shift)
 
   /**
-   * The rows of `column` at `rows`. A null slot stays zero. An all-present source skips the
-   * per-row validity checks and gets an all-valid bitmap.
+   * Rows `rows(0 until count)` of `column`, in that order, in a column of `capacity` slots. A null
+   * slot stays zero and a bool is stored as 0 or 1. An all-present source skips the per-row
+   * validity checks.
    */
-  private[columnar] def gather(column: Column, rows: Array[Int], length: Int): Column =
+  private[columnar] def gather(
+      column: Column,
+      rows: Array[Int],
+      count: Int,
+      capacity: Int,
+  ): Column =
     val whole = Validity.livePresent(column.validity, column.length)
-    def live(row: Int): Boolean = whole || column.isValid(rows(row))
-    val validity = if (whole) then Validity.allValid(length) else Validity.pack(length, live)
+    val src = column.validity.words
+    val dst = if (whole) then Array.emptyLongArray else Validity.allocate(capacity)
     inline def fill(inline put: (Int, Int) => Unit): Unit =
-      var row = 0
-      while (row < length) {
-        if (live(row)) then put(row, rows(row))
-        row += 1
+      var slot = 0
+      while (slot < count) {
+        val row = rows(slot)
+        if (whole) then put(slot, row)
+        else if (Validity.isSet(src, row)) then
+          put(slot, row)
+          Validity.setBit(dst, slot)
+        slot += 1
       }
+    def validity =
+      if (whole) then Validity.prefixValid(capacity, count) else Validity.fromWords(dst, capacity)
     column match
       case source: Int32Column =>
-        val values = new Array[Int](length)
-        fill((row, at) => values(row) = source.values(at))
-        Int32Column.of(values, validity, length)
+        val values = new Array[Int](capacity)
+        fill((slot, row) => values(slot) = source.values(row))
+        Int32Column.of(values, validity, count)
       case source: Int64Column =>
-        val values = new Array[Long](length)
-        fill((row, at) => values(row) = source.values(at))
-        Int64Column.of(values, validity, length)
+        val values = new Array[Long](capacity)
+        fill((slot, row) => values(slot) = source.values(row))
+        Int64Column.of(values, validity, count)
       case source: Float64Column =>
-        val values = new Array[Double](length)
-        fill((row, at) => values(row) = source.values(at))
-        Float64Column.of(values, validity, length)
+        val values = new Array[Double](capacity)
+        fill((slot, row) => values(slot) = source.values(row))
+        Float64Column.of(values, validity, count)
       case source: Float32Column =>
-        val values = new Array[Float](length)
-        fill((row, at) => values(row) = source.values(at))
-        Float32Column.of(values, validity, length)
+        val values = new Array[Float](capacity)
+        fill((slot, row) => values(slot) = source.values(row))
+        Float32Column.of(values, validity, count)
       case source: BoolColumn =>
-        val values = new Array[Byte](length)
-        fill((row, at) => values(row) = source.values(at))
-        BoolColumn.of(values, validity, length)
+        val values = new Array[Byte](capacity)
+        fill((slot, row) => values(slot) = if (source.values(row) != 0) 1.toByte else 0.toByte)
+        BoolColumn.of(values, validity, count)
       case source: DictUtf8Column =>
-        val codes = new Array[Int](length)
-        fill((row, at) => codes(row) = source.codes(at))
-        DictUtf8Column.of(source.dictionary, codes, validity, length)
+        val codes = new Array[Int](capacity)
+        fill((slot, row) => codes(slot) = source.codes(row))
+        DictUtf8Column.of(source.dictionary, codes, validity, count)
       case source: DecimalColumn =>
-        DecimalColumn.gather(source, rows, length, length)
+        DecimalColumn.gather(source, rows, count, capacity)
