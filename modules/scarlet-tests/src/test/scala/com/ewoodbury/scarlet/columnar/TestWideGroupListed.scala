@@ -141,3 +141,24 @@ final class TestWideGroupListed extends AnyFlatSpec with Matchers:
       rows(batch) shouldBe rows(expected)
     }
   }
+
+  it should "keep string mins and maxes on the key tables like the list fold" in {
+    val text = DictUtf8Column.fromNullable(
+      (0 until n).map(i => if i % 11 == 0 then None else Some(if i % 5 == 0 then "" else s"s${i % 97}")),
+    )
+    val withText = batches(true).zip(
+      ColumnBatches.slice(new ColumnBatch(Vector(text.logicalType), Vector(text), n), 2000),
+    ).map { (batch, extra) =>
+      val columns = batch.columns.toVector ++ extra.columns.toVector
+      new ColumnBatch(columns.map(_.logicalType), columns, batch.length)
+    }
+    val f = fields(true) :+ ColumnField("t", ColumnKind.Utf8)
+    val measures = Vector(Measure.Min(4), Measure.Max(4), Measure.Present(4), Measure.Sum(2))
+    Seq(Vector(0), Vector(4), Vector(0, 3), Vector.empty[Int]).foreach { keys =>
+      val (out, batch) = WideGroup.listed(withText, f, keys, measures).get
+      val (expectedFields, expected) = WideGroupList.aggregate(withText, f, keys, measures)
+      out shouldBe expectedFields
+      rows(batch) shouldBe rows(expected)
+    }
+    WideGroup.listed(Seq.empty, f, Vector(0), Vector(Measure.Sum(4))).isEmpty shouldBe true
+  }
