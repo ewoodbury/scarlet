@@ -562,92 +562,47 @@ object WideJoin:
     val columns = batch.columns.map(column => gather(column, rows, rows.length))
     new ColumnBatch(columns.map(_.logicalType), columns, rows.length)
 
+  /**
+   * The rows of `column` at `rows`. A null slot stays zero. An all-present source skips the
+   * per-row validity checks and gets an all-valid bitmap.
+   */
   private def gather(column: Column, rows: Array[Int], length: Int): Column =
-    val present = new Array[Boolean](length)
+    val whole = Validity.livePresent(column.validity, column.length)
+    def live(row: Int): Boolean = whole || column.isValid(rows(row))
+    val validity = if (whole) then Validity.allValid(length) else Validity.pack(length, live)
+    inline def fill(inline put: (Int, Int) => Unit): Unit =
+      var row = 0
+      while (row < length) {
+        if (live(row)) then put(row, rows(row))
+        row += 1
+      }
     column match
       case source: Int32Column =>
         val values = new Array[Int](length)
-        copyInts(source.values, source, rows, values, present, length)
-        Int32Column.of(values, Validity.pack(length, row => present(row)), length)
+        fill((row, at) => values(row) = source.values(at))
+        Int32Column.of(values, validity, length)
       case source: Int64Column =>
         val values = new Array[Long](length)
-        var row = 0
-        while (row < length) {
-          val at = rows(row)
-          if (source.isValid(at)) then
-            values(row) = source.values(at)
-            present(row) = true
-          row += 1
-        }
-        Int64Column.of(values, Validity.pack(length, row => present(row)), length)
+        fill((row, at) => values(row) = source.values(at))
+        Int64Column.of(values, validity, length)
       case source: Float64Column =>
         val values = new Array[Double](length)
-        var row = 0
-        while (row < length) {
-          val at = rows(row)
-          if (source.isValid(at)) then
-            values(row) = source.values(at)
-            present(row) = true
-          row += 1
-        }
-        Float64Column.of(values, Validity.pack(length, row => present(row)), length)
+        fill((row, at) => values(row) = source.values(at))
+        Float64Column.of(values, validity, length)
       case source: Float32Column =>
         val values = new Array[Float](length)
-        var row = 0
-        while (row < length) {
-          val at = rows(row)
-          if (source.isValid(at)) then
-            values(row) = source.values(at)
-            present(row) = true
-          row += 1
-        }
-        Float32Column.of(values, Validity.pack(length, row => present(row)), length)
+        fill((row, at) => values(row) = source.values(at))
+        Float32Column.of(values, validity, length)
       case source: BoolColumn =>
         val values = new Array[Byte](length)
-        var row = 0
-        while (row < length) {
-          val at = rows(row)
-          if (source.isValid(at)) then
-            values(row) = source.values(at)
-            present(row) = true
-          row += 1
-        }
-        BoolColumn.of(values, Validity.pack(length, row => present(row)), length)
+        fill((row, at) => values(row) = source.values(at))
+        BoolColumn.of(values, validity, length)
       case source: DictUtf8Column =>
         val codes = new Array[Int](length)
-        var row = 0
-        while (row < length) {
-          val at = rows(row)
-          if (source.isValid(at)) then
-            codes(row) = source.codes(at)
-            present(row) = true
-          row += 1
-        }
-        DictUtf8Column.of(
-          source.dictionary,
-          codes,
-          Validity.pack(length, row => present(row)),
-          length,
-        )
+        fill((row, at) => codes(row) = source.codes(at))
+        DictUtf8Column.of(source.dictionary, codes, validity, length)
       case source: DecimalColumn =>
         DecimalColumn.gather(source, rows, length, length)
-
-  private def copyInts(
-      source: Array[Int],
-      column: Int32Column,
-      rows: Array[Int],
-      dest: Array[Int],
-      present: Array[Boolean],
-      length: Int,
-  ): Unit =
-    var row = 0
-    while (row < length) {
-      val at = rows(row)
-      if (column.isValid(at)) then
-        dest(row) = source(at)
-        present(row) = true
-      row += 1
-    }
 
   private def concat(
       batches: Seq[ColumnBatch],
