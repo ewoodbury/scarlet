@@ -47,10 +47,53 @@ private[execution] object ColumnStage:
   /** Sum of long column `ordinal` of narrow steps over a scan, by [[NarrowPipeline.sum]]. */
   def sumLong(op: PhysicalOp, ordinal: Int, query: QueryContext): Option[Long] =
     compiled(op).flatMap { tree =>
-      overNarrow(tree, query)((fields, batch, steps, from, until) =>
-        NarrowPipeline.sum(fields, batch, steps, ordinal, from, until),
+      sumIntJoin(tree, ordinal, query).orElse(
+        overNarrow(tree, query)((fields, batch, steps, from, until) =>
+          NarrowPipeline.sum(fields, batch, steps, ordinal, from, until),
+        ),
       )
     }
+
+  /**
+   * Sum of `left + right` over an int-key inner join, one column from each side, without the match
+   * columns. Each pair adds its left value once per right match and its right value once per left
+   * match, so the total is two per-key table products. A null value or key drops the row, as the
+   * pair's sum is null. An int add wraps per pair in the staged join, so int columns run here only
+   * when their value ranges cannot overflow that add. A filter above the join, or any other shape,
+   * is [[None]].
+   */
+  private def sumIntJoin(tree: Tree, ordinal: Int, query: QueryContext): Option[Long] =
+    tree match
+      case Tree.Chain(Tree.Join(left, right, leftKey, rightKey, _, false), pieces) =>
+        for
+          steps <- joinSteps(pieces)
+          leftParts = eval(left, query)
+          rightParts = eval(right, query)
+          leftFields <- ColumnSlices.fieldsOption(leftParts)
+          rightFields <- ColumnSlices.fieldsOption(rightParts)
+          if intKey(leftFields, leftKey) && intKey(rightFields, rightKey)
+          (a, b) <- JoinSum.columns(steps, ordinal, leftFields.size, rightFields.size)
+          rightAt = if b >= rightKey then b + 1 else b
+          kinds = (leftFields.lift(a).map(_.kind), rightFields.lift(rightAt).map(_.kind))
+          if kinds == (Some(ColumnKind.Int32), Some(ColumnKind.Int32)) ||
+            kinds == (Some(ColumnKind.Int64), Some(ColumnKind.Int64))
+          leftSide = JoinSum.side(ColumnSlices.batches(leftParts), leftKey, a, onTasks(query))
+          rightSide = JoinSum.side(
+            ColumnSlices.batches(rightParts),
+            rightKey,
+            rightAt,
+            onTasks(query),
+          )
+          total <- JoinSum.total(leftSide, rightSide, kinds._1.contains(ColumnKind.Int32))
+        yield total
+      case _ => None
+
+  private def onTasks(query: QueryContext)(batches: Seq[ColumnBatch])(
+      f: ColumnBatch => JoinSum.Side,
+  ): Seq[JoinSum.Side] =
+    onScheduler(batches.map(batch => Partition(Seq(batch))), query) { task =>
+      task.data.iterator.collect { case batch: ColumnBatch => f(batch) }.toSeq
+    }.flatMap(_.data)
 
   /** Row count of narrow steps over a scan, as row-range tasks that copy nothing out. */
   private def countNarrow(tree: Tree, query: QueryContext): Option[Long] =
