@@ -412,7 +412,7 @@ object TestHashJoinSpill:
       rows => Vector(BatchCodec.intPairs(rows.map((key, value) => (key.toInt, value.toInt)))),
     nullablePairs = rows =>
       Vector(
-        BatchCodec.nullableIntPairs(
+        NullableCodec.nullableIntPairs(
           rows.map((key, value) => (key.map(_.toInt), value.map(_.toInt))),
         ),
       ),

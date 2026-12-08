@@ -62,10 +62,10 @@ class TestJoinSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   "a build over the budget" should "match the in-memory join and leave no files" in {
     val build = Vector(
-      BatchCodec.nullableIntPairs(
+      NullableCodec.nullableIntPairs(
         Seq((Some(0), Some(10)), (Some(1), Some(11)), (Some(1), None)),
       ),
-      BatchCodec.nullableIntPairs(Seq((Some(2), Some(12)), (Some(3), Some(13)))),
+      NullableCodec.nullableIntPairs(Seq((Some(2), Some(12)), (Some(3), Some(13)))),
     )
     val probe = Vector(
       BatchCodec.intPairs(Seq((0, 100), (1, 101))),
@@ -115,7 +115,7 @@ class TestJoinSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   "null keys" should "produce no rows from either side" in {
     val build = Vector(
-      BatchCodec.nullableIntPairs(
+      NullableCodec.nullableIntPairs(
         Seq(
           (None, Some(1)),
           (Some(1), Some(8)),
@@ -126,7 +126,7 @@ class TestJoinSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       ),
     )
     val probe = Vector(
-      BatchCodec.nullableIntPairs(
+      NullableCodec.nullableIntPairs(
         Seq(
           (None, Some(99)),
           (Some(0), Some(50)),
@@ -152,10 +152,10 @@ class TestJoinSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     }
 
     val nullBuild = Vector(
-      BatchCodec.nullableIntPairs(Seq((None, Some(1)), (None, Some(2)))),
+      NullableCodec.nullableIntPairs(Seq((None, Some(1)), (None, Some(2)))),
     )
     val nullProbe = Vector(
-      BatchCodec.nullableIntPairs(Seq((None, Some(9)), (Some(0), Some(4)))),
+      NullableCodec.nullableIntPairs(Seq((None, Some(9)), (Some(0), Some(4)))),
     )
     val nullBudget = HashJoin.retainedBuildBytes(buildRows(nullBuild)) - 1L
 

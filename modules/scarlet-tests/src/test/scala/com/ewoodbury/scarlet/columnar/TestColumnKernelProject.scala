@@ -15,7 +15,7 @@ class TestColumnKernelProject extends AnyFlatSpec with Matchers with ColumnKerne
 
     val inputInts = BatchCodec.nullableInts(ints)
     val projectedInts = ColumnKernel.projectInt32(inputInts, 0, _ * 10)
-    BatchCodec.decodeNullableInts(projectedInts) shouldBe Seq(Some(20), None, Some(0))
+    NullableCodec.decodeNullableInts(projectedInts) shouldBe Seq(Some(20), None, Some(0))
     at(projectedInts, 0) match
       case column: Int32Column =>
         column.values(1) shouldBe 0
@@ -23,15 +23,15 @@ class TestColumnKernelProject extends AnyFlatSpec with Matchers with ColumnKerne
         column.validity should be theSameInstanceAs at(inputInts, 0).validity
       case other => fail(s"expected Int32, got $other")
 
-    BatchCodec.decodeNullableLongs(
+    NullableCodec.decodeNullableLongs(
       ColumnKernel.projectInt64(BatchCodec.nullableLongs(longs), 0, value => value),
     ) shouldBe longs
-    BatchCodec.decodeNullableFloat64s(
+    NullableCodec.decodeNullableFloat64s(
       ColumnKernel.projectFloat64(BatchCodec.nullableFloat64s(floats), 0, _ * 2.0),
     ) shouldBe Seq(None, Some(3.0))
     val projectedBools =
       ColumnKernel.projectBool(BatchCodec.nullableBools(bools), 0, value => !value)
-    BatchCodec.decodeNullableBools(projectedBools) shouldBe Seq(Some(false), None, Some(true))
+    NullableCodec.decodeNullableBools(projectedBools) shouldBe Seq(Some(false), None, Some(true))
     at(projectedBools, 0) match
       case column: BoolColumn =>
         column.values(0) shouldBe 0.toByte
@@ -54,7 +54,7 @@ class TestColumnKernelProject extends AnyFlatSpec with Matchers with ColumnKerne
     )
     val column = utf8(projected)
 
-    BatchCodec.decodeNullableStrings(projected) shouldBe Seq(Some("A"), Some("n"), None, Some("A"))
+    NullableCodec.decodeNullableStrings(projected) shouldBe Seq(Some("A"), Some("n"), None, Some("A"))
     column.dictionary.toSeq shouldBe Seq("A", "n")
     column.dictionary shouldNot be theSameInstanceAs utf8(input).dictionary
     column.isValid(2) shouldBe false
@@ -73,7 +73,7 @@ class TestColumnKernelProject extends AnyFlatSpec with Matchers with ColumnKerne
         else value + 1,
     )
 
-    BatchCodec.decodeNullableInts(projected) shouldBe Seq(None, Some(4))
+    NullableCodec.decodeNullableInts(projected) shouldBe Seq(None, Some(4))
     at(projected, 0) match
       case out: Int32Column => out.values(0) shouldBe 0
       case other => fail(s"expected Int32, got $other")
@@ -119,7 +119,7 @@ class TestColumnKernelProject extends AnyFlatSpec with Matchers with ColumnKerne
 
     calls.get() shouldBe 2
     mapped.length shouldBe length
-    BatchCodec.decodeNullableLongs(mapped) shouldBe Seq(Some(5L), None, Some(9L))
+    NullableCodec.decodeNullableLongs(mapped) shouldBe Seq(Some(5L), None, Some(9L))
     long64(mapped).values.length shouldBe length
     long64(mapped).validity.capacity shouldBe length
     long64(mapped).values(1) shouldBe 0L
@@ -141,7 +141,7 @@ class TestColumnKernelProject extends AnyFlatSpec with Matchers with ColumnKerne
     )
     nullCalls.get() shouldBe 0
     nullOnly.length shouldBe 1
-    BatchCodec.decodeNullableLongs(nullOnly) shouldBe Seq[Option[Long]](None)
+    NullableCodec.decodeNullableLongs(nullOnly) shouldBe Seq[Option[Long]](None)
     long64(nullOnly).values(0) shouldBe 0L
   }
 
@@ -199,7 +199,7 @@ class TestColumnKernelProject extends AnyFlatSpec with Matchers with ColumnKerne
     val ranged = ColumnKernel.projectInt64(batch, 0, 0, batch.length, mapper)
 
     calls.get() shouldBe 6
-    BatchCodec.decodeNullableLongs(whole) shouldBe Seq(Some(2L), None, Some(-1L), Some(5L))
+    NullableCodec.decodeNullableLongs(whole) shouldBe Seq(Some(2L), None, Some(-1L), Some(5L))
     sameLongBatch(whole, ranged)
     long64(whole).validity should be theSameInstanceAs long64(batch).validity
     long64(ranged).validity should be theSameInstanceAs long64(batch).validity
@@ -259,7 +259,7 @@ class TestColumnKernelProject extends AnyFlatSpec with Matchers with ColumnKerne
 
     predicates.get() shouldBe 4
     mappers.get() shouldBe 4
-    BatchCodec.decodeNullableLongs(piped) shouldBe Seq(Some(8L), Some(16L))
+    NullableCodec.decodeNullableLongs(piped) shouldBe Seq(Some(8L), Some(16L))
     sameLongBatch(piped, stepwise)
     stored shouldBe Array(poison, 1L, poison, 4L, poison, 8L, poison, -3L, 7L)
   }
@@ -336,7 +336,7 @@ class TestColumnKernelProject extends AnyFlatSpec with Matchers with ColumnKerne
 
     calls.get() shouldBe 2
     mapped.length shouldBe length
-    BatchCodec.decodeNullableInts(mapped) shouldBe Seq(Some(5), None, Some(9))
+    NullableCodec.decodeNullableInts(mapped) shouldBe Seq(Some(5), None, Some(9))
     int32(mapped).values.length shouldBe length
     int32(mapped).validity.capacity shouldBe length
     int32(mapped).values(1) shouldBe 0
@@ -358,7 +358,7 @@ class TestColumnKernelProject extends AnyFlatSpec with Matchers with ColumnKerne
     )
     nullCalls.get() shouldBe 0
     nullOnly.length shouldBe 1
-    BatchCodec.decodeNullableInts(nullOnly) shouldBe Seq[Option[Int]](None)
+    NullableCodec.decodeNullableInts(nullOnly) shouldBe Seq[Option[Int]](None)
     int32(nullOnly).values(0) shouldBe 0
   }
 
@@ -416,7 +416,7 @@ class TestColumnKernelProject extends AnyFlatSpec with Matchers with ColumnKerne
     val ranged = ColumnKernel.projectInt32(batch, 0, 0, batch.length, mapper)
 
     calls.get() shouldBe 6
-    BatchCodec.decodeNullableInts(whole) shouldBe Seq(Some(2), None, Some(-1), Some(5))
+    NullableCodec.decodeNullableInts(whole) shouldBe Seq(Some(2), None, Some(-1), Some(5))
     sameIntBatch(whole, ranged)
     int32(whole).validity should be theSameInstanceAs int32(batch).validity
     int32(ranged).validity should be theSameInstanceAs int32(batch).validity

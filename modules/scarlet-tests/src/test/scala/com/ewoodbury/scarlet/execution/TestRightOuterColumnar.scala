@@ -11,22 +11,7 @@ import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
-import SortMergeOuterFixture.{
-  agree,
-  agreeJoin,
-  bitMarks,
-  canonical,
-  collect,
-  collectCurrent,
-  containsInt,
-  outerRow,
-  pair,
-  sortMergeLeftRows,
-  sortMergeRightRows,
-  source,
-  spreadKeys,
-  validityRows,
-}
+import SortMergeOuterFixture.*
 
 /**
  * Right outer join against the row-path `rightOuterJoin`. The row executor ignores the strategy
@@ -518,8 +503,8 @@ class TestRightOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAft
     agree(columnar, collect(plan, columnar = false))
     containsInt(columnar, 30) shouldBe false
     containsInt(columnar, 50) shouldBe true
-    val leftBatch = BatchCodec.nullableIntPairs(Seq((Some(1), None), (Some(3), Some(30))))
-    val rightBatch = BatchCodec.nullableIntPairs(Seq((Some(1), Some(100)), (Some(5), Some(50))))
+    val leftBatch = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(Seq((Some(1), None), (Some(3), Some(30))))
+    val rightBatch = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(Seq((Some(1), Some(100)), (Some(5), Some(50))))
     val joined = ColumnPipeline.sortMergeRightOuterJoin(
       Vector(leftBatch),
       Vector(rightBatch),

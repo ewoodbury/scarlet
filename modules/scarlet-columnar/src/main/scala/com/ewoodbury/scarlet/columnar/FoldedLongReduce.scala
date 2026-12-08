@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.columnar
 
-import java.util.concurrent.atomic.{AtomicInteger, AtomicLong}
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Long `reduceByKey` over a filter stack, without a survivor index.
@@ -33,27 +33,6 @@ private[scarlet] object FoldedLongReduce:
   def resetPartialSetsForTest(): Unit =
     partialSets.set(0)
 
-  private val insertNs = new AtomicLong
-  private val combineNs = new AtomicLong
-  private val exchangeNs = new AtomicLong
-
-  /**
-   * Clears the wall-clock phase counters [[insertNanos]], [[combineNanos]], and [[exchangeNanos]].
-   */
-  private[scarlet] def resetPhaseNanos(): Unit =
-    insertNs.set(0L)
-    combineNs.set(0L)
-    exchangeNs.set(0L)
-
-  /** Wall time of the last [[reduce]] partial fold, in nanoseconds. */
-  private[scarlet] def insertNanos: Long = insertNs.get
-
-  /** Wall time of the last [[reduce]] partial merge, in nanoseconds. */
-  private[scarlet] def combineNanos: Long = combineNs.get
-
-  /** Wall time of the last [[reduce]] exchange and bucket fold, in nanoseconds. */
-  private[scarlet] def exchangeNanos: Long = exchangeNs.get
-
   /**
    * Partial-reduce `batches` by applying `steps` inside each morsel, merge one batch at a time,
    * then exchange. An empty input is `numPartitions` empty long-pair batches and does not count a
@@ -76,23 +55,14 @@ private[scarlet] object FoldedLongReduce:
       try
         val (counts, morsels) = pieces(batches, batchSize)
         val width = math.min(parallelism, morsels.length)
-        val insertStarted = System.nanoTime()
         val partials = partialsOf(morsels, width, steps, op)
-        val combineStarted = System.nanoTime()
         val combined = PartialCombine.mergeMorsels(
           overlapCounts(counts, width),
           partials,
           parallelism,
           batch => LongHashReduce.int64(batch, keyOrdinal = 0, valueOrdinal = 1, op),
         )
-        val exchangeStarted = System.nanoTime()
-        val reduced =
-          LongHashReduce.exchangeReduced(combined, numPartitions, parallelism, batchSize, op)
-        val finished = System.nanoTime()
-        insertNs.set(combineStarted - insertStarted)
-        combineNs.set(exchangeStarted - combineStarted)
-        exchangeNs.set(finished - exchangeStarted)
-        reduced
+        LongHashReduce.exchangeReduced(combined, numPartitions, parallelism, batchSize, op)
       finally LongHashReduce.releaseOversized()
 
   private def longStep(step: Selection.Step): Boolean = step match

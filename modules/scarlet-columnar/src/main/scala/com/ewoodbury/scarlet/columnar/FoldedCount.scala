@@ -43,24 +43,6 @@ import com.ewoodbury.scarlet.core.ScarletConf
 private[scarlet] object FoldedCount:
 
   private val passes = new AtomicInteger
-  private val insertNs = new AtomicLong
-  private val mergeNs = new AtomicLong
-  private val exchangeNs = new AtomicLong
-
-  /** Clears the wall-clock phase counters from the last [[count]] call. */
-  private[scarlet] def resetPhaseNanos(): Unit =
-    insertNs.set(0L)
-    mergeNs.set(0L)
-    exchangeNs.set(0L)
-
-  /** Wall time of the last partial fold, in nanoseconds. One table per stripe segment. */
-  private[scarlet] def insertNanos: Long = insertNs.get
-
-  /** Wall time of the last cross-worker partial merge, in nanoseconds. */
-  private[scarlet] def mergeNanos: Long = mergeNs.get
-
-  /** Wall time of the last key exchange, in nanoseconds. */
-  private[scarlet] def exchangeNanos: Long = exchangeNs.get
 
   /**
    * True when every step is an int key or value slot. Empty, whole-row, and string steps are not.
@@ -277,26 +259,19 @@ private[scarlet] object FoldedCount:
   ): Vector[ColumnBatch] =
     try
       val (counts, morsels) = pieces(batches, batchSize)
-      if (morsels.isEmpty) then
-        recordFold(0L, 0L)
-        exchangeNs.set(0L)
-        Vector.fill(numPartitions)(ColumnBatches.emptyIntPairs)
+      if (morsels.isEmpty) then Vector.fill(numPartitions)(ColumnBatches.emptyIntPairs)
       else
         val width = math.min(parallelism, morsels.length)
-        val insertStarted = System.nanoTime()
         val partials = MorselScheduler
           .map(stripes(morsels, width), width) { (_, pieces) =>
             foldStripe(pieces, steps, mapKey, mapping, above)
           }
           .flatten
-        val mergeStarted = System.nanoTime()
         val groups = overlapCounts(counts, width)
         val combined =
           if (shortEnough(partials)) then
             PartialCombine.mergeOnCaller(groups, partials, HashCount.addCounts)
           else PartialCombine.mergeMorsels(groups, partials, parallelism, HashCount.addCounts)
-        val merged = System.nanoTime()
-        recordFold(mergeStarted - insertStarted, merged - mergeStarted)
         finish(combined, numPartitions, parallelism, batchSize)
     finally
       releaseWorkers()
@@ -350,10 +325,6 @@ private[scarlet] object FoldedCount:
       index = end
     }
     acc
-
-  private def recordFold(insert: Long, merge: Long): Unit =
-    insertNs.set(insert)
-    mergeNs.set(merge)
 
   /**
    * How many stripe partials each input batch owns. A stripe overlaps a batch in at most one run,
@@ -562,18 +533,13 @@ private[scarlet] object FoldedCount:
       parallelism: Int,
       batchSize: Int,
   ): Vector[ColumnBatch] =
-    if (combined.isEmpty) then
-      exchangeNs.set(0L)
-      Vector.fill(numPartitions)(ColumnBatches.emptyIntPairs)
+    if (combined.isEmpty) then Vector.fill(numPartitions)(ColumnBatches.emptyIntPairs)
     else
-      val exchangeStarted = System.nanoTime()
       val onCaller = shortEnough(combined)
       val buckets =
         if (onCaller) then partitionHere(combined, numPartitions)
         else HashExchange.partitionAll(combined, keyOrdinal = 0, numPartitions, parallelism)
-      val exchanged = System.nanoTime()
       val conf = ScarletConf.get
-      exchangeNs.set(exchanged - exchangeStarted)
       if (buckets.exists(bucket => HashCountSpill.exceeds(bucket, conf))) then
         buckets.map(bucket => HashCountSpill.finish(bucket, parallelism, batchSize, conf))
       else if (onCaller) then combineHere(buckets)

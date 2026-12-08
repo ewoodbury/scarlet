@@ -156,7 +156,7 @@ class TestSelectionReduce
   }
 
   "int32Selected" should "ignore a null outside the prefix and keep a null it does scan" in {
-    val batch = BatchCodec.nullableIntPairs(
+    val batch = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(
       Seq((Some(1), None), (Some(2), Some(5)), (None, Some(9))),
     )
     val dropped = Selected(batch, Array(1, 0, 2), 1)
@@ -281,7 +281,7 @@ class TestSelectionReduce
   }
 
   it should "keep a lone null value and drop null keys" in {
-    val batch = BatchCodec.nullableIntPairs(
+    val batch = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(
       Seq((None, Some(4)), (Some(7), None), (None, None)),
     )
     val selected = Selected(batch, Array(0, 1, 2), 3)

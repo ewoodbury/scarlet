@@ -287,11 +287,11 @@ class TestColumnBatch extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val bools = Seq(None, Some(false), Some(true))
     val pairs = Seq((Some(1), None), (None, Some(2)), (None, None))
 
-    BatchCodec.decodeNullableInts(BatchCodec.nullableInts(ints)) shouldBe ints
-    BatchCodec.decodeNullableLongs(BatchCodec.nullableLongs(longs)) shouldBe longs
-    BatchCodec.decodeNullableFloat64s(BatchCodec.nullableFloat64s(floats)) shouldBe floats
-    BatchCodec.decodeNullableBools(BatchCodec.nullableBools(bools)) shouldBe bools
-    BatchCodec.decodeNullableIntPairs(BatchCodec.nullableIntPairs(pairs)) shouldBe pairs
+    NullableCodec.decodeNullableInts(BatchCodec.nullableInts(ints)) shouldBe ints
+    NullableCodec.decodeNullableLongs(BatchCodec.nullableLongs(longs)) shouldBe longs
+    NullableCodec.decodeNullableFloat64s(BatchCodec.nullableFloat64s(floats)) shouldBe floats
+    NullableCodec.decodeNullableBools(BatchCodec.nullableBools(bools)) shouldBe bools
+    NullableCodec.decodeNullableIntPairs(NullableCodec.nullableIntPairs(pairs)) shouldBe pairs
   }
 
   it should "decode join triples and reject a null without turning it into zero" in {
@@ -326,7 +326,7 @@ class TestColumnBatch extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   it should "decode selected int pairs and ignore a null outside that prefix" in {
-    val batch = BatchCodec.nullableIntPairs(
+    val batch = NullableCodec.nullableIntPairs(
       Seq((Some(1), Some(10)), (None, Some(20)), (Some(3), Some(30))),
     )
     val rows = Array(0, 2, 1)
@@ -381,7 +381,7 @@ class TestColumnBatch extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       if (row == 63 || row == 64) None else Some(row)
     }
 
-    val decoded = BatchCodec.decodeNullableInts(BatchCodec.nullableInts(rows))
+    val decoded = NullableCodec.decodeNullableInts(BatchCodec.nullableInts(rows))
 
     decoded shouldBe rows
     decoded.slice(62, 66) shouldBe Seq(Some(62), None, None, Some(65))
@@ -409,7 +409,7 @@ class TestColumnBatch extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val batch = BatchCodec.nullableStrings(rows)
     val column = utf8(batch)
 
-    BatchCodec.decodeNullableStrings(batch) shouldBe rows
+    NullableCodec.decodeNullableStrings(batch) shouldBe rows
     BatchCodec.decodeStrings(batch) shouldBe rows.map(BatchCodec.stringElement)
     column.dictionary.toSeq shouldBe Seq("a", "")
     column.codes(0) shouldBe 0
@@ -424,7 +424,7 @@ class TestColumnBatch extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       if (row == 63 || row == 64) None else Some(if (row % 3 == 0) "a" else s"k$row")
     }
 
-    BatchCodec.decodeNullableStrings(BatchCodec.nullableStrings(rows)) shouldBe rows
+    NullableCodec.decodeNullableStrings(BatchCodec.nullableStrings(rows)) shouldBe rows
   }
 
   it should "share the dictionary across a slice and rebuild it when batches differ" in {
@@ -465,7 +465,7 @@ class TestColumnBatch extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val right = BatchCodec.strings(Seq("c", "a"))
     val merged = ColumnBatches.concat(Vector(left, right))
 
-    BatchCodec.decodeNullableStrings(merged) shouldBe Seq(None, Some("b"), Some("c"), Some("a"))
+    NullableCodec.decodeNullableStrings(merged) shouldBe Seq(None, Some("b"), Some("c"), Some("a"))
     utf8(merged).dictionary.toSeq shouldBe Seq("b", "c", "a")
     utf8(merged).isValid(0) shouldBe false
     utf8(merged).codes(0) shouldBe 0

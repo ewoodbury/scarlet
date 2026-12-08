@@ -161,7 +161,7 @@ class TestSelectionBoundary
     arm()
     val (decoded, batches, visits, _) = footprint {
       val columns = ColumnarInterpreter.interpret(logical, op)
-      BatchCodec.decodeNullableStrings(onlyBatch(columns))
+      com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableStrings(onlyBatch(columns))
     }
     decoded shouldBe Seq(Some("US"), None, Some("US"))
     // Encode, then one kernel publish per hand-built filter.
@@ -256,7 +256,7 @@ class TestSelectionBoundary
     val (decoded, batches, visits, _) = footprint {
       val columns =
         ColumnarInterpreter.interpret(stacked.plan, op, preserveAbsence = true)
-      BatchCodec.decodeNullableIntPairs(onlyBatch(columns))
+      com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableIntPairs(onlyBatch(columns))
     }
     decoded shouldBe Seq((Some(1), None), (Some(0), Some(3)))
     batches shouldBe 2L
@@ -277,7 +277,7 @@ class TestSelectionBoundary
     val (valueRows, valueBatches, _, _) = footprint {
       val columns =
         ColumnarInterpreter.interpret(valued.plan, valueOp, preserveAbsence = true)
-      BatchCodec.decodeNullableIntPairs(onlyBatch(columns))
+      com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableIntPairs(onlyBatch(columns))
     }
     valueRows shouldBe Seq((Some(4), Some(8)), (Some(0), Some(3)))
     valueBatches shouldBe 2L
@@ -295,7 +295,7 @@ class TestSelectionBoundary
     val rowOp = ColumnarPlanner.lower(rowed.plan).getOrElse(fail("expected a pair plan"))
     footprint {
       val columns = ColumnarInterpreter.interpret(rowed.plan, rowOp, preserveAbsence = true)
-      BatchCodec.decodeNullableIntPairs(onlyBatch(columns))
+      com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableIntPairs(onlyBatch(columns))
     }._1 shouldBe Seq((Some(4), Some(8)), (Some(0), Some(3)))
     rowCalls.get() shouldBe 2
   }
@@ -760,7 +760,7 @@ class TestSelectionBoundary
     val nullableBatch = onlyBatch {
       ColumnarInterpreter.interpret(nullable.plan, nullableOp, preserveAbsence = true)
     }
-    val decoded = BatchCodec.decodeNullableIntPairs(nullableBatch)
+    val decoded = com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableIntPairs(nullableBatch)
     decoded shouldBe Seq(
       (Some(4), None),
       (Some(0), Some(3)),

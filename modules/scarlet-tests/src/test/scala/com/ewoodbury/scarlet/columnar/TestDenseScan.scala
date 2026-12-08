@@ -123,7 +123,7 @@ class TestDenseScan extends AnyFlatSpec with Matchers:
   }
 
   it should "drop an all-null batch and call no predicate" in {
-    val batch = BatchCodec.nullableIntPairs(
+    val batch = NullableCodec.nullableIntPairs(
       Seq((None, None), (None, Some(1)), (None, Some(2)), (None, None)),
     )
     val calls = new AtomicInteger
@@ -143,7 +143,7 @@ class TestDenseScan extends AnyFlatSpec with Matchers:
   }
 
   it should "skip a null inside a dense run and still test the present rows once" in {
-    val batch = BatchCodec.nullableIntPairs(
+    val batch = NullableCodec.nullableIntPairs(
       Seq(
         (Some(1), Some(5)),
         (None, Some(9)),
@@ -201,7 +201,7 @@ class TestDenseScan extends AnyFlatSpec with Matchers:
   }
 
   it should "add nothing for a null measure and still count the row" in {
-    val batch = BatchCodec.nullableIntPairs(
+    val batch = NullableCodec.nullableIntPairs(
       Seq((Some(2), None), (Some(4), Some(3)), (Some(1), Some(8)), (Some(6), None)),
     )
     val steps = List(Selection.Step.Int32(0, (key: Int) => key % 2 == 0))
@@ -346,7 +346,7 @@ class TestDenseScan extends AnyFlatSpec with Matchers:
       val value = if (valueHoles.contains(row)) None else Some(values(row))
       (key, value)
     }
-    BatchCodec.nullableIntPairs(rows)
+    NullableCodec.nullableIntPairs(rows)
 
   private def decodedPairs(batch: ColumnBatch): Seq[(Int, Int)] =
     val keys = int32(batch, 0)
@@ -356,7 +356,7 @@ class TestDenseScan extends AnyFlatSpec with Matchers:
     }
 
   private def pairs(rows: Seq[(Option[Int], Option[Int])]): ColumnBatch =
-    BatchCodec.nullableIntPairs(rows)
+    NullableCodec.nullableIntPairs(rows)
 
   private def side(batch: ColumnBatch): HashJoin.JoinSide =
     HashJoin.JoinSide(batch, key = 0, value = 1)

@@ -61,10 +61,10 @@ class TestSpillSum extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   it should "keep an all-null group null and drop a null key" in {
     val batches = Vector(
-      BatchCodec.nullableIntPairs(
+      NullableCodec.nullableIntPairs(
         Seq((None, Some(4)), (Some(7), None), (Some(8), Some(1)), (Some(0), None)),
       ),
-      BatchCodec.nullableIntPairs(Seq((Some(7), None), (Some(8), Some(2)))),
+      NullableCodec.nullableIntPairs(Seq((Some(7), None), (Some(8), Some(2)))),
     )
     val memory = sum(batches)
 

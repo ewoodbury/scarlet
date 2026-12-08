@@ -209,6 +209,25 @@ object WideGroup:
 
     def count(slot: Int): Unit = counts(slot) += 1L
 
+    /** An int or long value as a long. */
+    def noteBits(slot: Int, value: Long): Unit =
+      if (keepInt) then noteInt(slot, value.toInt) else noteLong(slot, value)
+
+    /**
+     * Adds `other`'s slot `from` into `into`. Int and long families only: min and max are noted
+     * and the sum is corrected by the wrapping difference, so it stays exact.
+     */
+    def merge(other: Measures, from: Int, into: Int): Unit =
+      require(longSum, "only int and long measures merge")
+      counts(into) += other.counts(from)
+      if (other.seen(from)) then
+        val (low, high) =
+          if (keepInt) then (other.intMin(from).toLong, other.intMax(from).toLong)
+          else (other.longMin(from), other.longMax(from))
+        noteBits(into, low)
+        noteBits(into, high)
+        longSums(into) += other.longSums(from) - low - high
+
     def noteInt(slot: Int, value: Int): Unit =
       if (!seen(slot)) then
         seen(slot) = true
@@ -399,7 +418,8 @@ object WideGroup:
    * from the start. The direct table is no larger than a probing table for the same rows.
    */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private final class Keys(intKey: Boolean, measureKind: ColumnKind):
+  private[scarlet] final class Keys(intKey: Boolean, measureKind: ColumnKind)
+      extends NarrowPipeline.RowSink:
     private val measures = new Measures(measureKind)
     private var cap = 16
     private var keys = new Array[Long](cap)
@@ -409,7 +429,7 @@ object WideGroup:
     private var base = 0L
 
     def absorb(batches: Seq[ColumnBatch], key: Int, measure: Int): Unit =
-      window(batches, key)
+      window(batches.map(batch => (columnAt(batch, key), 0, batch.length)))
       batches.foreach { batch =>
         val words = columnAt(batch, key).validity.words
         if (intKey) then
@@ -449,21 +469,40 @@ object WideGroup:
       val columns = keyColumn +: measures.columns(slots)
       new ColumnBatch(columns.map(_.logicalType), columns, rows)
 
-    private def window(batches: Seq[ColumnBatch], key: Int): Unit =
+    /** A narrow-pass survivor: a null key is dropped and a null value only counts. */
+    def add(key: Long, keyPresent: Boolean, value: Long, valuePresent: Boolean): Unit =
+      if (keyPresent) then
+        val slot = slotOf(key)
+        measures.count(slot)
+        if (valuePresent) then measures.noteBits(slot, value)
+
+    def keyColumn(column: Column, from: Int, until: Int): Unit = window(Seq((column, from, until)))
+
+    /** Folds `other`'s groups into this table. Int and long measures only. */
+    def merge(other: Keys): Keys =
+      var index = 0
+      while (index < other.cap) {
+        if (other.used(index)) then
+          measures.merge(other.measures, index, slotOf(other.keys(index)))
+        index += 1
+      }
+      this
+
+    private def window(spans: Seq[(Column, Int, Int)]): Unit =
       var low = Long.MaxValue
       var high = Long.MinValue
       var rows = 0
-      batches.foreach { batch =>
-        val column = columnAt(batch, key)
-        Range(0, batch.length, 64).foreach { row =>
+      spans.foreach { (column, from, until) =>
+        Range(from, until, 64).foreach { row =>
           if (column.isValid(row)) then
-            val value =
-              if (intKey) then intColumn(batch, key).values(row).toLong
-              else longColumn(batch, key).values(row)
+            val value = column match
+              case c: Int32Column => c.values(row).toLong
+              case c: Int64Column => c.values(row)
+              case other => throw new IllegalStateException(s"key ${other.logicalType}")
             low = math.min(low, value)
             high = math.max(high, value)
         }
-        rows += batch.length
+        rows += until - from
       }
       val span = high - low
       if (low <= high && span >= 0L && span < math.min(rows.toLong + 64L, 1L << 20)) then

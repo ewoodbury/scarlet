@@ -109,6 +109,31 @@ object NarrowPipeline:
     val plan = Plan(fields, batch, from, until)
     if steps.nonEmpty && plan.take(steps, 0) == steps.length then plan.sum(ordinal) else None
 
+  /** Receives the survivors of a [[fold]]: an int or long key and an int or long value. */
+  trait RowSink:
+    def add(key: Long, keyPresent: Boolean, value: Long, valuePresent: Boolean): Unit
+
+    /** Called once before the pass when the key is an unchanged batch column. */
+    def keyColumn(column: Column, from: Int, until: Int): Unit
+
+  /**
+   * Feeds every survivor's key and value to `sink` in one chunked pass, when [[fusesAll]] holds
+   * and both columns are int or long after the steps. Every step is still evaluated, so errors
+   * match [[run]]. False, with nothing evaluated, otherwise.
+   */
+  def fold(
+      fields: Vector[ColumnField],
+      batch: ColumnBatch,
+      steps: Vector[Step],
+      key: Int,
+      value: Int,
+      from: Int,
+      until: Int,
+      sink: RowSink,
+  ): Boolean =
+    val plan = Plan(fields, batch, from, until)
+    steps.nonEmpty && plan.take(steps, 0) == steps.length && plan.fold(key, value, sink)
+
   /** True when [[run]] evaluates `expr` in a chunked pass rather than through [[WideExpr]]. */
   def fuses(fields: Vector[ColumnField], expr: ColumnExpr): Boolean =
     computable(expr, fields.map(field => code(field.kind)))
@@ -412,6 +437,33 @@ object NarrowPipeline:
         }
         total
       }
+
+    def fold(key: Int, value: Int, sink: RowSink): Boolean =
+      val wide = (reg: Int) => regs(reg).kind == I || regs(reg).kind == L
+      (slots.lift(key).filter(wide), slots.lift(value).filter(wide)) match
+        case (Some(k), Some(v)) =>
+          regs(k) match
+            case Reg.Src(column, _, _) => sink.keyColumn(column, from, until)
+            case _ => ()
+          use(k)
+          use(v)
+          val s = state()
+          sweep(s) { (_, _) =>
+            val (kp, ko, ki, kl) = (s.pres(k), s.off(k), s.ints(k), s.longs(k))
+            val (vp, vo, vi, vl) = (s.pres(v), s.off(v), s.ints(v), s.longs(v))
+            var i = 0
+            while i < s.n do
+              val r = if s.dense then i else s.sel(i)
+              sink.add(
+                if ki != null then ki(ko + r).toLong else kl(ko + r),
+                kp == null || kp(r),
+                if vi != null then vi(vo + r).toLong else vl(vo + r),
+                vp == null || vp(r),
+              )
+              i += 1
+          }
+          true
+        case _ => false
 
     private def state(): State =
       val s = new State(regs.length, math.max(1, math.min(ChunkRows, until - from)))

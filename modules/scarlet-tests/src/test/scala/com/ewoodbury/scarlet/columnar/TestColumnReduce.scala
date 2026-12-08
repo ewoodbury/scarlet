@@ -90,14 +90,14 @@ class TestColumnReduce extends AnyFlatSpec with Matchers:
 
   "sumMappedInt32" should "skip null values and not call the mapper on them" in {
     val rows = Seq((Some(1), Some(3)), (Some(2), None), (Some(4), Some(-1)), (Some(5), None))
-    val batch = BatchCodec.nullableIntPairs(rows)
+    val batch = NullableCodec.nullableIntPairs(rows)
     val calls = new AtomicInteger
     val mapper = new ColumnKernel.Int32Map:
       def apply(value: Int): Int =
         calls.incrementAndGet()
         value * 10
     val summed = ColumnReduce.sumMappedInt32(batch, ordinal = 1, mapper)
-    val present = BatchCodec.decodeNullableIntPairs(batch).flatMap(_._2)
+    val present = NullableCodec.decodeNullableIntPairs(batch).flatMap(_._2)
 
     summed shouldBe present.map(value => (value * 10).toLong).sum
     calls.get() shouldBe present.length

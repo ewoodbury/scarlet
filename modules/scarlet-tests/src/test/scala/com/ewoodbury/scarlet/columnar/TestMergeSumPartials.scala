@@ -187,7 +187,7 @@ class TestMergeSumPartials extends AnyFlatSpec with Matchers:
   }
 
   it should "keep a null sum beside a valued sum when each row is its own morsel" in {
-    val batch = BatchCodec.nullableIntPairs(Seq((Some(1), None), (Some(2), Some(5))))
+    val batch = NullableCodec.nullableIntPairs(Seq((Some(1), None), (Some(2), Some(5))))
     val merged = one(run(Vector(batch), parallelism = 1, batchSize = 1))
 
     keysOf(merged) shouldBe Seq(1, 2)
@@ -222,15 +222,15 @@ class TestMergeSumPartials extends AnyFlatSpec with Matchers:
 
   "determinism" should "repeat per-batch key order and sums at four threads" in {
     val batches = Vector(
-      BatchCodec.nullableIntPairs((0 until 40).map { index =>
+      NullableCodec.nullableIntPairs((0 until 40).map { index =>
         val value = if (index % 5 == 0) None else Some(index)
         (Some(index % 7), value)
       }),
-      BatchCodec.nullableIntPairs((0 until 36).map { index =>
+      NullableCodec.nullableIntPairs((0 until 36).map { index =>
         val value = if (index % 4 == 0) None else Some(index + 3)
         (Some((index * 3) % 5), value)
       }),
-      BatchCodec.nullableIntPairs((0 until 24).map { index =>
+      NullableCodec.nullableIntPairs((0 until 24).map { index =>
         (Some(index % 9), Some(index))
       }),
     )

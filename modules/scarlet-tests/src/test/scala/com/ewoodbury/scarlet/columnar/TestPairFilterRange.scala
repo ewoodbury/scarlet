@@ -83,7 +83,7 @@ class TestPairFilterRange extends AnyFlatSpec with Matchers with ColumnKernelFix
       (Some(3), Some(-1)),
       (Some(4), Some(40)),
     )
-    val batch = BatchCodec.nullableIntPairs(rows)
+    val batch = NullableCodec.nullableIntPairs(rows)
     val keep: PairKernel.IntPairPredicate = (key, value) => key > 0 && value > 0
     val whole = PairKernel.filter(batch, keep)
     val ranged = PairKernel.filter(batch, 0, batch.length, keep)

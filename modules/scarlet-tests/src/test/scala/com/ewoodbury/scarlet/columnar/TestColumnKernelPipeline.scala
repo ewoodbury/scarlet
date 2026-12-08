@@ -16,7 +16,7 @@ class TestColumnKernelPipeline extends AnyFlatSpec with Matchers with ColumnKern
     )
 
     val expected = values.collect { case Some(value) if value > 0 => Some(value * 2) }
-    BatchCodec.decodeNullableInts(batch) shouldBe expected
+    NullableCodec.decodeNullableInts(batch) shouldBe expected
   }
 
   "pipelines" should "fuse filters and projects without invoking functions for nulls" in {
@@ -37,8 +37,8 @@ class TestColumnKernelPipeline extends AnyFlatSpec with Matchers with ColumnKern
         else value + 1,
     )
 
-    BatchCodec.decodeNullableInts(fusedFilter) shouldBe Seq(Some(20), Some(30))
-    BatchCodec.decodeNullableInts(fusedProjects) shouldBe Seq(Some(4), None, Some(5))
+    NullableCodec.decodeNullableInts(fusedFilter) shouldBe Seq(Some(20), Some(30))
+    NullableCodec.decodeNullableInts(fusedProjects) shouldBe Seq(Some(4), None, Some(5))
   }
 
   it should "size compacted int buffers to the live rows" in {
@@ -109,12 +109,12 @@ class TestColumnKernelPipeline extends AnyFlatSpec with Matchers with ColumnKern
       _ * 2.0,
     )
 
-    BatchCodec.decodeNullableFloat64s(fusedFilter) shouldBe
-      BatchCodec.decodeNullableFloat64s(stepwiseFilter)
-    BatchCodec.decodeNullableFloat64s(fusedProject) shouldBe
-      BatchCodec.decodeNullableFloat64s(stepwiseProject)
-    BatchCodec.decodeNullableFloat64s(fusedMaps) shouldBe
-      BatchCodec.decodeNullableFloat64s(stepwiseMaps)
+    NullableCodec.decodeNullableFloat64s(fusedFilter) shouldBe
+      NullableCodec.decodeNullableFloat64s(stepwiseFilter)
+    NullableCodec.decodeNullableFloat64s(fusedProject) shouldBe
+      NullableCodec.decodeNullableFloat64s(stepwiseProject)
+    NullableCodec.decodeNullableFloat64s(fusedMaps) shouldBe
+      NullableCodec.decodeNullableFloat64s(stepwiseMaps)
     float64(fusedMaps).validity should be theSameInstanceAs float64(input).validity
     float64(fusedMaps).values(1) shouldBe 0.0
   }
@@ -178,7 +178,7 @@ class TestColumnKernelPipeline extends AnyFlatSpec with Matchers with ColumnKern
           case Some(_) => false,
     )
 
-    BatchCodec.decodeNullableStrings(fused) shouldBe BatchCodec.decodeNullableStrings(stepwise)
+    NullableCodec.decodeNullableStrings(fused) shouldBe NullableCodec.decodeNullableStrings(stepwise)
     utf8(fused).dictionary should be theSameInstanceAs utf8(input).dictionary
     utf8(fused).isValid(1) shouldBe false
   }
@@ -202,8 +202,8 @@ class TestColumnKernelPipeline extends AnyFlatSpec with Matchers with ColumnKern
         else value.toUpperCase(java.util.Locale.ENGLISH),
     )
 
-    BatchCodec.decodeNullableStrings(fused) shouldBe Seq(Some("bb"))
-    BatchCodec.decodeNullableStrings(projected) shouldBe Seq(Some("A"), Some("BB"))
+    NullableCodec.decodeNullableStrings(fused) shouldBe Seq(Some("bb"))
+    NullableCodec.decodeNullableStrings(projected) shouldBe Seq(Some("A"), Some("BB"))
   }
 
   it should "intern only the strings a projecting pipeline stores" in {
@@ -246,10 +246,10 @@ class TestColumnKernelPipeline extends AnyFlatSpec with Matchers with ColumnKern
       value => Option(value).contains("a"),
     )
 
-    BatchCodec.decodeNullableStrings(fusedMaps) shouldBe
-      BatchCodec.decodeNullableStrings(stepwiseMaps)
+    NullableCodec.decodeNullableStrings(fusedMaps) shouldBe
+      NullableCodec.decodeNullableStrings(stepwiseMaps)
     utf8(fusedMaps).dictionary.toSeq shouldBe utf8(stepwiseMaps).dictionary.toSeq
-    BatchCodec.decodeNullableStrings(fusedDrop) shouldBe Seq(Some("a"), Some("a"))
+    NullableCodec.decodeNullableStrings(fusedDrop) shouldBe Seq(Some("a"), Some("a"))
     utf8(fusedDrop).dictionary.toSeq shouldBe Seq("a")
     utf8(fusedMaps).dictionary shouldNot be theSameInstanceAs utf8(input).dictionary
   }

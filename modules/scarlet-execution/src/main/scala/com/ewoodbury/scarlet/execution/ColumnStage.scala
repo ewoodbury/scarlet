@@ -72,18 +72,71 @@ private[execution] object ColumnStage:
    * empty first partition falls back to the staged path.
    */
   private def fusesAll(scan: PhysicalOp.Scan, steps: Vector[Step]): Boolean =
-    scan.partitions.headOption
-      .flatMap(_.data match
-        case table: WideColumns => Some(table.fields)
-        case data =>
-          data.iterator.collectFirst {
-            case slice: WideColumnExchange.ColumnSlice => slice.fields
-            case row: WideRow => row.fields
-          })
-      .exists { fields =>
-        val empty = WideBatch.encode(WidePack.columns(Vector.empty, fields))
-        NarrowPipeline.fusesAll(fields, empty, steps)
+    scanFields(scan).exists(fields => NarrowPipeline.fusesAll(fields, emptyOf(fields), steps))
+
+  private def scanFields(scan: PhysicalOp.Scan): Option[Vector[ColumnField]] =
+    scan.partitions.headOption.flatMap(_.data match
+      case table: WideColumns => Some(table.fields)
+      case data =>
+        data.iterator.collectFirst {
+          case slice: WideColumnExchange.ColumnSlice => slice.fields
+          case row: WideRow => row.fields
+        })
+
+  private def emptyOf(fields: Vector[ColumnField]): ColumnBatch =
+    WideBatch.encode(WidePack.columns(Vector.empty, fields))
+
+  /**
+   * A group on an int or long key and measure right after the scan's narrow pass folds in that
+   * pass. Each scan piece fills its own key table on the one scheduler, the tables merge, and the
+   * groups split by the [[HashExchange]] bucket rule like the staged group. No survivor is copied
+   * out or exchanged. Null keys drop and null measures only count, as in [[WideGroup]]. When the
+   * staged group could spill (its estimate over every scan row), this is None and the staged path
+   * with its spill twin runs instead. Below [[FoldRows]] scan rows the staged group runs: there
+   * the fixed cost of the pieces and the merge is most of the query.
+   */
+  private val FoldRows = 1L << 15
+
+  private def foldGroup(
+      scan: PhysicalOp.Scan,
+      steps: Vector[Step],
+      key: Int,
+      measure: Int,
+      query: QueryContext,
+  ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
+    val wide = (field: ColumnField) =>
+      field.kind == ColumnKind.Int32 || field.kind == ColumnKind.Int64
+    val rows = scan.partitions.iterator.map(_.data.size.toLong).sum
+    val estimate = WideGroupSpill.retainedBytes(math.min(rows, Int.MaxValue.toLong).toInt, 2)
+    for
+      fields <- scanFields(scan)
+      if rows >= FoldRows && fusesAll(scan, steps) && !query.memory.shouldSpill(estimate)
+      narrowed = NarrowPipeline.run(fields, emptyOf(fields), steps)._1
+      keyField <- narrowed.lift(key).filter(wide)
+      measureField <- narrowed.lift(measure).filter(wide)
+      out <- WideAggregate.output(narrowed, key, measure)
+    yield query.memory.withReservation(estimate) {
+      val intKey = keyField.kind == ColumnKind.Int32
+      val tables = inPieces(scan.partitions, query) { (slice, from, until) =>
+        val table = new WideGroup.Keys(intKey, measureField.kind)
+        if !NarrowPipeline.fold(slice.fields, slice.batch, steps, key, measure, from, until, table)
+        then throw new IllegalStateException("a fused group's narrow pass did not fold")
+        table
+      }.flatten
+      val batch = tables
+        .reduceOption(_.merge(_))
+        .getOrElse(new WideGroup.Keys(intKey, measureField.kind))
+        .emit()
+      val width = math.max(query.conf.defaultShufflePartitions, 1)
+      val par = math.max(query.conf.threadPoolSize, 1)
+      val split =
+        if batch.length == 0 then Vector.empty
+        else ColumnGroup.splitByKey(Vector(batch), out, 0, width, par)
+      (0 until width).map { index =>
+        val bucket = split.lift(index).getOrElse(ColumnSlices.empty(out))
+        Partition(Seq(WideColumnExchange.ColumnSlice(out, bucket)))
       }
+    }
 
   /**
    * Row count of an int inner join without writing the match columns.
@@ -580,7 +633,15 @@ private[execution] object ColumnStage:
     tree match
       case Tree.Scan(scan) => narrowSlices(scan.partitions, Vector.empty, query)
       case Tree.Chain(input, pieces) =>
+        val folded = (input, pieces.take(2)) match
+          case (
+                Tree.Scan(scan),
+                Vector(Piece.Narrow(steps), Piece.Group(k, m, None, None, None, None)),
+              ) =>
+            foldGroup(scan, steps, k, m, query)
+          case _ => None
         val (rest, started) = (input, pieces.headOption) match
+          case _ if folded.isDefined => (pieces.drop(2), folded.getOrElse(Seq.empty))
           case (Tree.Scan(scan), Some(Piece.Narrow(steps))) =>
             (pieces.drop(1), narrowSlices(scan.partitions, steps, query))
           case (Tree.Scan(scan), _) =>

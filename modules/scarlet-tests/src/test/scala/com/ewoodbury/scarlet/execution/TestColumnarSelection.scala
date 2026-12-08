@@ -252,7 +252,7 @@ class TestColumnarSelection extends AnyFlatSpec with Matchers with BeforeAndAfte
   }
 
   it should "skip a null key and a null value without calling the predicate" in {
-    val nullKeys = BatchCodec.nullableIntPairs(
+    val nullKeys = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(
       Seq((None, Some(1)), (Some(2), Some(3)), (Some(-1), Some(4)), (None, Some(5))),
     )
     val keySteps = Seq(Selection.Step.Int32(0, (key: Int) => key > 0))
@@ -270,7 +270,7 @@ class TestColumnarSelection extends AnyFlatSpec with Matchers with BeforeAndAfte
     Selection.count(nullKeys, 0, nullKeys.length, countedKeys.toList)
     keyCalls.get() shouldBe 2
 
-    val nullValues = BatchCodec.nullableIntPairs(
+    val nullValues = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(
       Seq((Some(1), None), (Some(2), Some(0)), (Some(3), Some(4))),
     )
     val valueSteps = Seq(Selection.Step.Int32(1, (value: Int) => value >= 0))
@@ -294,7 +294,7 @@ class TestColumnarSelection extends AnyFlatSpec with Matchers with BeforeAndAfte
   }
 
   it should "require both ordinals for a pair-row step" in {
-    val batch = BatchCodec.nullableIntPairs(
+    val batch = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(
       Seq((None, Some(1)), (Some(4), None), (Some(2), Some(3)), (Some(1), Some(8))),
     )
     val calls = new AtomicInteger
@@ -311,7 +311,7 @@ class TestColumnarSelection extends AnyFlatSpec with Matchers with BeforeAndAfte
   }
 
   it should "count a dense window and a mixed range of the same batch" in {
-    val batch = BatchCodec.nullableIntPairs(
+    val batch = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(
       Seq(
         (Some(2), Some(5)),
         (Some(4), Some(1)),
@@ -388,7 +388,7 @@ class TestColumnarSelection extends AnyFlatSpec with Matchers with BeforeAndAfte
   }
 
   it should "skip a null measure and still fail a null filter slot" in {
-    val nullKeys = BatchCodec.nullableIntPairs(
+    val nullKeys = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(
       Seq((None, Some(1)), (Some(2), Some(3)), (Some(-1), Some(4)), (None, Some(5))),
     )
     val keySteps = Seq(Selection.Step.Int32(0, (key: Int) => key > 0))
@@ -408,7 +408,7 @@ class TestColumnarSelection extends AnyFlatSpec with Matchers with BeforeAndAfte
     Selection.sumInt32(nullKeys, 0, nullKeys.length, countedKeys.toList, 1)
     keyCalls.get() shouldBe 2
 
-    val nullValues = BatchCodec.nullableIntPairs(
+    val nullValues = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(
       Seq((Some(1), None), (Some(2), Some(0)), (Some(3), Some(4))),
     )
     val valueSteps = Seq(Selection.Step.Int32(1, (value: Int) => value >= 0))
@@ -441,7 +441,7 @@ class TestColumnarSelection extends AnyFlatSpec with Matchers with BeforeAndAfte
   }
 
   it should "sum only a pair-row whose two ordinals are present" in {
-    val batch = BatchCodec.nullableIntPairs(
+    val batch = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(
       Seq((None, Some(1)), (Some(4), None), (Some(2), Some(3)), (Some(1), Some(8))),
     )
     val calls = new AtomicInteger
@@ -459,7 +459,7 @@ class TestColumnarSelection extends AnyFlatSpec with Matchers with BeforeAndAfte
   }
 
   it should "sum a dense window and a mixed range of the same batch" in {
-    val batch = BatchCodec.nullableIntPairs(
+    val batch = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(
       Seq(
         (Some(2), Some(5)),
         (Some(4), Some(1)),

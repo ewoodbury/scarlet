@@ -259,7 +259,7 @@ class TestSelection extends AnyFlatSpec with Matchers:
   }
 
   it should "keep a null value beside two key filters and drop a null key without calling" in {
-    val batch = BatchCodec.nullableIntPairs(
+    val batch = NullableCodec.nullableIntPairs(
       Seq(
         (Some(1), None),
         (None, Some(9)),
@@ -293,7 +293,7 @@ class TestSelection extends AnyFlatSpec with Matchers:
 
     firstCalls.get() shouldBe 3
     secondCalls.get() shouldBe 2
-    BatchCodec.decodeNullableIntPairs(selected) shouldBe Seq(
+    NullableCodec.decodeNullableIntPairs(selected) shouldBe Seq(
       (Some(1), None),
       (Some(0), Some(3)),
     )
@@ -359,7 +359,7 @@ class TestSelection extends AnyFlatSpec with Matchers:
       val value = if (row == 64 || row == 66) None else Some(row * 10)
       (key, value)
     }
-    val batch = BatchCodec.nullableIntPairs(pairs)
+    val batch = NullableCodec.nullableIntPairs(pairs)
     val firstCalls = new AtomicInteger
     val secondCalls = new AtomicInteger
     val selected = Selection(
@@ -391,15 +391,15 @@ class TestSelection extends AnyFlatSpec with Matchers:
 
     firstCalls.get() shouldBe 69
     secondCalls.get() shouldBe 35
-    BatchCodec.decodeNullableIntPairs(selected) shouldBe BatchCodec.decodeNullableIntPairs(kernel)
-    val decoded = BatchCodec.decodeNullableIntPairs(selected)
+    NullableCodec.decodeNullableIntPairs(selected) shouldBe NullableCodec.decodeNullableIntPairs(kernel)
+    val decoded = NullableCodec.decodeNullableIntPairs(selected)
     decoded should contain((Some(64), None))
     decoded should contain((Some(66), None))
     decoded.exists(_._1.isEmpty) shouldBe false
   }
 
   it should "not call a value predicate on a null value that a key filter kept" in {
-    val batch = BatchCodec.nullableIntPairs(
+    val batch = NullableCodec.nullableIntPairs(
       Seq(
         (Some(1), None),
         (None, Some(9)),
@@ -434,14 +434,14 @@ class TestSelection extends AnyFlatSpec with Matchers:
 
     keyCalls.get() shouldBe 3
     valueCalls.get() shouldBe 2
-    BatchCodec.decodeNullableIntPairs(selected) shouldBe Seq(
+    NullableCodec.decodeNullableIntPairs(selected) shouldBe Seq(
       (Some(4), Some(8)),
       (Some(0), Some(3)),
     )
   }
 
   it should "not call a row predicate on a null value that a key filter kept" in {
-    val batch = BatchCodec.nullableIntPairs(
+    val batch = NullableCodec.nullableIntPairs(
       Seq((Some(1), None), (Some(4), Some(8)), (Some(0), Some(3))),
     )
     val rowCalls = new AtomicInteger
@@ -460,7 +460,7 @@ class TestSelection extends AnyFlatSpec with Matchers:
     )
 
     rowCalls.get() shouldBe 2
-    BatchCodec.decodeNullableIntPairs(selected) shouldBe Seq(
+    NullableCodec.decodeNullableIntPairs(selected) shouldBe Seq(
       (Some(4), Some(8)),
       (Some(0), Some(3)),
     )
@@ -499,7 +499,7 @@ class TestSelection extends AnyFlatSpec with Matchers:
     firstCalls.get() shouldBe 4
     secondCalls.get() shouldBe 3
     sawAbsent.get() shouldBe 1
-    BatchCodec.decodeNullableStrings(selected) shouldBe Seq(Some("US"), None, Some("US"))
+    NullableCodec.decodeNullableStrings(selected) shouldBe Seq(Some("US"), None, Some("US"))
     out.isValid(0) shouldBe true
     out.isValid(1) shouldBe false
     out.isValid(2) shouldBe true

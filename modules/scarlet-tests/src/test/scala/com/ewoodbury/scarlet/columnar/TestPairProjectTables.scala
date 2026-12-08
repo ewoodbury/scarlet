@@ -54,7 +54,7 @@ class TestPairProjectTables extends AnyFlatSpec with Matchers:
   }
 
   it should "call the function on a null key, a null value, and both" in {
-    val batch = BatchCodec.nullableIntPairs(
+    val batch = NullableCodec.nullableIntPairs(
       Seq(
         (Some(1), Some(10)),
         (None, Some(20)),
