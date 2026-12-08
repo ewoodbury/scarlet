@@ -154,12 +154,12 @@ private[scarlet] object IntTopN:
       row += 1
 
   /**
-   * Offers `row` ranked by its value, larger first. A full heap's root rejects most rows on that
-   * rank alone, before any compare.
+   * Offers `row` ranked by its value, larger first. Every survivor calls
+   * [[WideOrder.RowHeap.offer]], which turns most away on the rank: that keeps the offer hot
+   * enough to compile early.
    */
   private inline def consider(heap: WideOrder.RowHeap, values: Array[Int], row: Int): Unit =
-    val rank = -values(row).toLong
-    if !heap.full || rank <= heap.worst then heap.offer(row, rank)
+    heap.offer(row, -values(row).toLong)
 
   def sortSelected(selected: Vector[Selected]): Vector[ColumnBatch] =
     Vector(ordered(selected.map(pairsOf), None))

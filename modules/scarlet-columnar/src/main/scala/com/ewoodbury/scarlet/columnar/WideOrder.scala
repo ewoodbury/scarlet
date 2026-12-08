@@ -67,15 +67,13 @@ object WideOrder:
           val lead = keyOf(keys(0))
           // Later keys only break a tie on the lead, so they are read on the first tie.
           lazy val extracted = (lead +: keys.drop(1).map(keyOf)).toArray
-          val rows = heapTop(
-            batch.length,
-            count,
-            lead,
-            (left, right) => {
-              val cmp = compareKeys(extracted, left, right)
-              if cmp != 0 then cmp < 0 else left < right
-            },
-          )
+          def before(left: Int, right: Int): Boolean =
+            val cmp = compareKeys(extracted, left, right)
+            if cmp != 0 then cmp < 0 else left < right
+          // An int or long lead ranks rows in the shared heap; text and others keep main's heap.
+          val rows = lead match
+            case number: SortKey.Number => rankedTop(batch.length, count, number, before)
+            case _ => heapTop(batch.length, count, lead, before)
           rows.map(_ + starts(at))
         }
         .flatten
@@ -89,20 +87,75 @@ object WideOrder:
       lead: SortKey,
       before: (Int, Int) => Boolean,
   ): Array[Int] =
-    // An int or long first key ranks each row, so most rows lose to the root on that alone.
+    // An int or long first key settles most rows against the root without the full compare.
     val (values, present, descending) = lead match
       case SortKey.Number(values, present, descending) => (values, present, descending)
       case _ => (Array.emptyLongArray, Array.emptyBooleanArray, false)
     val fast = values.length == until
+    def beats(row: Int, root: Int): Boolean =
+      if !fast then before(row, root)
+      else if present(row) != present(root) then present(row)
+      else if !present(row) then before(row, root)
+      else
+        val cmp = java.lang.Long.compare(values(row), values(root))
+        if cmp == 0 then before(row, root) else (cmp < 0) != descending
+    // A max-heap on `before`: the root is the worst row kept.
+    val heap = new Array[Int](count)
+    var size = 0
+    def down(start: Int): Unit =
+      var at = start
+      var done = false
+      while !done do
+        val left = at * 2 + 1
+        val right = left + 1
+        var worst = at
+        if left < size && before(heap(worst), heap(left)) then worst = left
+        if right < size && before(heap(worst), heap(right)) then worst = right
+        if worst == at then done = true
+        else
+          val swap = heap(at)
+          heap(at) = heap(worst)
+          heap(worst) = swap
+          at = worst
+    var row = 0
+    while row < until do
+      if size < count then
+        heap(size) = row
+        size += 1
+        var at = size - 1
+        while at > 0 && before(heap((at - 1) / 2), heap(at)) do
+          val parent = (at - 1) / 2
+          val swap = heap(at)
+          heap(at) = heap(parent)
+          heap(parent) = swap
+          at = parent
+      else if count > 0 && beats(row, heap(0)) then
+        heap(0) = row
+        down(0)
+      row += 1
+    java.util.Arrays.copyOf(heap, size)
+
+  /**
+   * [[heapTop]] for an int or long lead: each row's rank is its lead value in the key's direction,
+   * nulls last, so most rows lose to the root on that alone and sift compares read no column.
+   */
+  private def rankedTop(
+      until: Int,
+      count: Int,
+      lead: SortKey.Number,
+      before: (Int, Int) => Boolean,
+  ): Array[Int] =
     val heap = new RowHeap(count, before)
+    var bar = Long.MaxValue
     var row = 0
     while row < until do
       val rank =
-        if !fast then 0L
-        else if !present(row) then Long.MaxValue
-        else if descending then ~values(row)
-        else values(row)
-      if !heap.full || rank <= heap.worst then heap.offer(row, rank)
+        if !lead.present(row) then Long.MaxValue
+        else if lead.descending then ~lead.values(row)
+        else lead.values(row)
+      if rank <= bar then
+        heap.offer(row, rank)
+        if heap.full then bar = heap.worst
       row += 1
     heap.kept
 
