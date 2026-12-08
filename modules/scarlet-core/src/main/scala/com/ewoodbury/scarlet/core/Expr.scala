@@ -42,11 +42,19 @@ object Expr:
   /** Kind of `expr` over `fields`, or `None` when some node does not apply. */
   def kind(expr: Expr, fields: Vector[ColumnField]): Option[ColumnKind] = expr match
     case Col(ordinal) => fields.lift(ordinal).map(_.kind)
+    case Call(op, args) if args.forall(_.isInstanceOf[Col]) =>
+      leaf(expr).flatMap(ColumnExpr.resultKind(_, fields))
     case Call(op, args) =>
       val kinds = args.map(kind(_, fields))
       if kinds.forall(_.isDefined) then
         ColumnExpr.resultKind(op, kinds.flatten.map(ColumnField("a", _)))
       else None
+
+  /** A call whose arguments are all columns, as one compute over input ordinals. */
+  def leaf(expr: Expr): Option[ColumnExpr] = expr match
+    case Call(op, args) if args.forall(_.isInstanceOf[Col]) =>
+      Some(ColumnExpr.mapOperands(op, i => args(i) match { case Col(at) => at; case _ => i }))
+    case _ => None
 
   /** The literal of a literal node. */
   def literal(expr: Expr): Option[ColumnLiteral] = expr match

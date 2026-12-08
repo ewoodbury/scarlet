@@ -497,6 +497,36 @@ private[execution] object ColumnStage:
   private[execution] def projectSteps(
       fields: Vector[ColumnField],
       spec: Vector[(Expr, String)],
+  ): Option[Vector[Step]] = appendSteps(fields, spec).orElse(flatSteps(fields, spec))
+
+  /**
+   * The common API shape: every input column in order, then one-level computes under new names.
+   */
+  private def appendSteps(
+      fields: Vector[ColumnField],
+      spec: Vector[(Expr, String)],
+  ): Option[Vector[Step]] =
+    val width = fields.size
+    val names = spec.map(_._2)
+    val kept = spec.size > width && (0 until width).forall { o =>
+      spec(o)._1 == Expr.Col(o) && names(o) == fields(o).name
+    }
+    if !kept || names.distinct.size != names.size then None
+    else
+      spec
+        .drop(width)
+        .foldLeft(Option((fields, Vector.empty[Step]))) { case (acc, (expr, name)) =>
+          for
+            (known, steps) <- acc
+            compute <- Expr.leaf(expr)
+            kind <- ColumnExpr.resultKind(compute, known)
+          yield (known :+ ColumnField(name, kind), steps :+ Step.Compute(compute, name))
+        }
+        .map(_._2)
+
+  private def flatSteps(
+      fields: Vector[ColumnField],
+      spec: Vector[(Expr, String)],
   ): Option[Vector[Step]] =
     val width = fields.size
     val (computes, ats) = Expr.flatten(spec.map(_._1), width)
