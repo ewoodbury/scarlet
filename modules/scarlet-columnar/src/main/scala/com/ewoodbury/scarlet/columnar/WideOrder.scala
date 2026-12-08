@@ -37,6 +37,126 @@ object WideOrder:
     if total == 0 then atBatch(indexed, 0)
     else gather(indexed, order(indexed, keys, total))
 
+  /**
+   * The first `count` rows of [[sort]], without sorting the rest. Each batch keeps a bounded heap
+   * of its `count` best rows under the same compare, input index last, on up to `parallelism`
+   * workers. Only those rows are copied, in input order, and that small batch is [[sort]]ed and
+   * cut, so ties still keep input order. A `count` that covers every row is [[sort]].
+   */
+  def top(
+      batches: Seq[ColumnBatch],
+      keys: Vector[OrderBy],
+      count: Int,
+      parallelism: Int,
+  ): ColumnBatch =
+    require(batches.nonEmpty, "sort needs a batch")
+    require(keys.nonEmpty, "sort needs a key")
+    require(count >= 0, "limit must not be negative")
+    val indexed = batches.toIndexedSeq
+    sameWidth(indexed)
+    keys.foreach(key => requireSortable(indexed, key.ordinal))
+    val total = indexed.foldLeft(0)((sum, batch) => sum + batch.length)
+    if count >= total then sort(indexed, keys)
+    else
+      val starts = indexed.scanLeft(0)(_ + _.length)
+      val kept = MorselScheduler
+        .map(indexed.indices.toVector, parallelism) { (_, at) =>
+          val batch = indexed(at)
+          val local = IndexedSeq(batch)
+          def keyOf(key: OrderBy) = sortKey(local, key.ordinal, key.descending, batch.length)
+          val lead = keyOf(keys(0))
+          // Later keys only break a tie on the lead, so they are read on the first tie.
+          lazy val extracted = (lead +: keys.drop(1).map(keyOf)).toArray
+          val rows = heapTop(
+            batch.length,
+            count,
+            lead,
+            (left, right) => {
+              val cmp = compareKeys(extracted, left, right)
+              if cmp != 0 then cmp < 0 else left < right
+            },
+          )
+          rows.map(_ + starts(at))
+        }
+        .flatten
+        .toArray
+      limit(Seq(sort(Seq(picked(indexed, kept.sorted)), keys)), count)
+
+  /** Up to `count` best rows of `[0, until)` under `before`, in no order. */
+  private def heapTop(
+      until: Int,
+      count: Int,
+      lead: SortKey,
+      before: (Int, Int) => Boolean,
+  ): Array[Int] =
+    // An int or long first key settles most rows against the root without the full compare.
+    val (values, present, descending) = lead match
+      case SortKey.Number(values, present, descending) => (values, present, descending)
+      case _ => (Array.emptyLongArray, Array.emptyBooleanArray, false)
+    val fast = values.length == until
+    def beats(row: Int, root: Int): Boolean =
+      if !fast then before(row, root)
+      else if present(row) != present(root) then present(row)
+      else if !present(row) then before(row, root)
+      else
+        val cmp = java.lang.Long.compare(values(row), values(root))
+        if cmp == 0 then before(row, root) else (cmp < 0) != descending
+    // A max-heap on `before`: the root is the worst row kept.
+    val heap = new Array[Int](count)
+    var size = 0
+    def down(start: Int): Unit =
+      var at = start
+      var done = false
+      while !done do
+        val left = at * 2 + 1
+        val right = left + 1
+        var worst = at
+        if left < size && before(heap(worst), heap(left)) then worst = left
+        if right < size && before(heap(worst), heap(right)) then worst = right
+        if worst == at then done = true
+        else
+          val swap = heap(at)
+          heap(at) = heap(worst)
+          heap(worst) = swap
+          at = worst
+    var row = 0
+    while row < until do
+      if size < count then
+        heap(size) = row
+        size += 1
+        var at = size - 1
+        while at > 0 && before(heap((at - 1) / 2), heap(at)) do
+          val parent = (at - 1) / 2
+          val swap = heap(at)
+          heap(at) = heap(parent)
+          heap(parent) = swap
+          at = parent
+      else if count > 0 && beats(row, heap(0)) then
+        heap(0) = row
+        down(0)
+      row += 1
+    java.util.Arrays.copyOf(heap, size)
+
+  /** Rows `ascending` of the batches read as one, in that order. Only those rows are copied. */
+  private def picked(batches: IndexedSeq[ColumnBatch], ascending: Array[Int]): ColumnBatch =
+    val pieces = Vector.newBuilder[ColumnBatch]
+    var start = 0
+    var next = 0
+    batches.foreach { batch =>
+      val end = start + batch.length
+      var stop = next
+      while stop < ascending.length && ascending(stop) < end do stop += 1
+      if stop > next then
+        val rows = ascending.slice(next, stop).map(_ - start)
+        val columns = batch.columns.map(ColumnBatches.gather(_, rows, rows.length, rows.length))
+        pieces += new ColumnBatch(batch.schema, columns, rows.length)
+      next = stop
+      start = end
+    }
+    val small = pieces.result()
+    if small.isEmpty then gather(batches.take(1), Array.empty[Int])
+    else ColumnBatches.compactDictionaries(ColumnBatches.concat(small))
+
   def limit(batches: Seq[ColumnBatch], count: Int, skip: Int = 0): ColumnBatch =
     require(count >= 0, "limit must not be negative")
     require(skip >= 0, "offset must not be negative")
