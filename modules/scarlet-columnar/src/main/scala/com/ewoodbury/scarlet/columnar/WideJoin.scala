@@ -403,13 +403,7 @@ object WideJoin:
     else
       val total = live.map(_.length.toLong).sum
       require(total <= Int.MaxValue.toLong, s"wide join has $total rows")
-      val rows = total.toInt
-      val width = live.head.columns.size
-      val columns = (0 until width).map { ordinal =>
-        val pieces = live.map(_.columns(ordinal)).toVector
-        append(pieces, rows)
-      }.toVector
-      new ColumnBatch(columns.map(_.logicalType), columns, rows)
+      ColumnBatches.concat(live.toVector)
 
   private def empty(
       leftFields: Vector[ColumnField],
@@ -430,128 +424,6 @@ object WideJoin:
       DictUtf8Column.of(Array.empty[String], Array.emptyIntArray, Validity.allValid(0), 0)
     case ColumnKind.Decimal(precision, scale) =>
       DecimalColumn.of(precision, scale, Array.emptyLongArray, Validity.allValid(0), 0)
-
-  private def append(pieces: Vector[Column], rows: Int): Column =
-    pieces.head match
-      case _: Int32Column =>
-        val values = new Array[Int](rows)
-        val present = new Array[Boolean](rows)
-        fill(pieces, rows, present) { (column, from, at) =>
-          column match
-            case source: Int32Column => values(from) = source.values(at)
-            case other => mismatch(other)
-        }
-        Int32Column.of(values, Validity.pack(rows, row => present(row)), rows)
-      case _: Int64Column =>
-        val values = new Array[Long](rows)
-        val present = new Array[Boolean](rows)
-        fill(pieces, rows, present) { (column, from, at) =>
-          column match
-            case source: Int64Column => values(from) = source.values(at)
-            case other => mismatch(other)
-        }
-        Int64Column.of(values, Validity.pack(rows, row => present(row)), rows)
-      case _: Float64Column =>
-        val values = new Array[Double](rows)
-        val present = new Array[Boolean](rows)
-        fill(pieces, rows, present) { (column, from, at) =>
-          column match
-            case source: Float64Column => values(from) = source.values(at)
-            case other => mismatch(other)
-        }
-        Float64Column.of(values, Validity.pack(rows, row => present(row)), rows)
-      case _: Float32Column =>
-        val values = new Array[Float](rows)
-        val present = new Array[Boolean](rows)
-        fill(pieces, rows, present) { (column, from, at) =>
-          column match
-            case source: Float32Column => values(from) = source.values(at)
-            case other => mismatch(other)
-        }
-        Float32Column.of(values, Validity.pack(rows, row => present(row)), rows)
-      case _: BoolColumn =>
-        val values = new Array[Byte](rows)
-        val present = new Array[Boolean](rows)
-        fill(pieces, rows, present) { (column, from, at) =>
-          column match
-            case source: BoolColumn => values(from) = source.values(at)
-            case other => mismatch(other)
-        }
-        BoolColumn.of(values, Validity.pack(rows, row => present(row)), rows)
-      case first: DecimalColumn =>
-        pieces.foreach {
-          case source: DecimalColumn =>
-            require(
-              source.precision == first.precision && source.scale == first.scale,
-              "wide join cannot concatenate decimals with different precision or scale",
-            )
-          case other =>
-            mismatch(other)
-        }
-        val values = new Array[Long](rows)
-        val present = new Array[Boolean](rows)
-        fill(pieces, rows, present) { (column, from, at) =>
-          column match
-            case source: DecimalColumn => values(from) = source.values(at)
-            case other => mismatch(other)
-        }
-        DecimalColumn.of(
-          first.precision,
-          first.scale,
-          values,
-          Validity.pack(rows, row => present(row)),
-          rows,
-        )
-      case first: DictUtf8Column =>
-        pieces.foreach {
-          case source: DictUtf8Column =>
-            require(
-              sameDictionary(source.dictionary, first.dictionary),
-              "wide join cannot concatenate string columns with different dictionaries",
-            )
-          case other =>
-            mismatch(other)
-        }
-        val codes = new Array[Int](rows)
-        val present = new Array[Boolean](rows)
-        fill(pieces, rows, present) { (column, from, at) =>
-          column match
-            case source: DictUtf8Column => codes(from) = source.codes(at)
-            case other => mismatch(other)
-        }
-        DictUtf8Column.of(first.dictionary, codes, Validity.pack(rows, row => present(row)), rows)
-
-  private def mismatch(column: Column): Nothing =
-    throw new IllegalArgumentException(s"wide join column changed type to ${column.logicalType}")
-
-  private def sameDictionary(left: Array[String], right: Array[String]): Boolean =
-    if (left.length != right.length) then false
-    else
-      var index = 0
-      var same = true
-      while (index < left.length && same) {
-        if (!left(index).equals(right(index))) then same = false
-        index += 1
-      }
-      same
-
-  private def fill(
-      pieces: Vector[Column],
-      rows: Int,
-      present: Array[Boolean],
-  )(copy: (Column, Int, Int) => Unit): Unit =
-    var from = 0
-    pieces.foreach { column =>
-      var row = 0
-      while (row < column.length) {
-        if (column.isValid(row)) then
-          copy(column, from, row)
-          present(from) = true
-        from += 1
-        row += 1
-      }
-    }
-    require(from == rows, s"concatenated $from rows, expected $rows")
 
   private def keyKind(
       leftFields: Vector[ColumnField],
