@@ -14,13 +14,14 @@ private[columnar] object AbsentFilter:
   def keep(batch: ColumnBatch, ordinal: Int): ColumnBatch =
     val column = columnAt(batch, ordinal)
     val chosen = absentRows(column)
-    if chosen.length == 0 then empty(batch)
-    else
-      val columns =
-        batch.columns
-          .map(source => ColumnBatches.gather(source, chosen, chosen.length, chosen.length))
-          .toVector
-      new ColumnBatch(columns.map(_.logicalType), columns, chosen.length)
+    val columns =
+      batch.columns.map(source =>
+        ColumnBatches.gather(source, chosen, chosen.length, chosen.length),
+      )
+    val kept =
+      new ColumnBatch(columns.map(_.logicalType).toVector, columns.toVector, chosen.length)
+    // No row kept: drop the source dictionaries too.
+    if chosen.length == 0 then ColumnBatches.compactDictionaries(kept) else kept
 
   private def columnAt(batch: ColumnBatch, ordinal: Int): Column =
     require(
@@ -41,20 +42,3 @@ private[columnar] object AbsentFilter:
       row += 1
     }
     Arrays.copyOf(keep, written)
-
-  private def empty(batch: ColumnBatch): ColumnBatch =
-    val columns = batch.columns.map(emptyLike).toVector
-    new ColumnBatch(columns.map(_.logicalType), columns, 0)
-
-  private def emptyLike(column: Column): Column =
-    val missing = Validity.allValid(0)
-    column match
-      case _: Int32Column => Int32Column.of(Array.emptyIntArray, missing, 0)
-      case _: Int64Column => Int64Column.of(Array.emptyLongArray, missing, 0)
-      case _: Float64Column => Float64Column.of(Array.emptyDoubleArray, missing, 0)
-      case _: Float32Column => Float32Column.of(Array.emptyFloatArray, missing, 0)
-      case _: BoolColumn => BoolColumn.of(Array.emptyByteArray, missing, 0)
-      case _: DictUtf8Column =>
-        DictUtf8Column.of(Array.empty[String], Array.emptyIntArray, missing, 0)
-      case source: DecimalColumn =>
-        DecimalColumn.of(source.precision, source.scale, Array.emptyLongArray, missing, 0)
