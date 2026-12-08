@@ -24,10 +24,10 @@ private[execution] object WideLowering:
       joinedFields(left, right, rightKey)
     case PhysicalOp.WideBroadcastLeftJoin(left, right, _, rightKey) =>
       joinedFields(left, right, rightKey)
-    case PhysicalOp.WideGroup(child, key, measure, key2, distinct, textMin, sum2) =>
+    case PhysicalOp.WideGroup(child, key, measure, key2, distinct, textMin) =>
       fieldsOf(child).flatMap { fields =>
         com.ewoodbury.scarlet.core.WideAggregate
-          .output(fields, key, measure, key2, distinct, textMin, sum2)
+          .output(fields, key, measure, key2, distinct, textMin)
       }
     case PhysicalOp.WideGroupList(child, keys, measures) =>
       fieldsOf(child).flatMap(fields => GroupShape.output(fields, keys, measures))

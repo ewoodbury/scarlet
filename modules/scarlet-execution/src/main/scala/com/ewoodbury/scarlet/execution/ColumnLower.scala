@@ -119,7 +119,6 @@ object ColumnLower:
             shape.key2,
             shape.distinct,
             shape.textMin,
-            shape.sum2,
           ),
         )
       case None if GroupShape.output(fields, keys, measures).isDefined =>

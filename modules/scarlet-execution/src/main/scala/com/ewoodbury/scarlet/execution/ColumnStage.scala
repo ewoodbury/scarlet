@@ -397,7 +397,6 @@ private[execution] object ColumnStage:
         key2: Option[Int],
         distinct: Option[Int],
         textMin: Option[Int],
-        sum2: Option[Int],
     )
     case GroupList(keys: Vector[Int], measures: Vector[Measure])
     case Sort(keys: Vector[SortKey])
@@ -453,9 +452,9 @@ private[execution] object ColumnStage:
       compiled(child).map(tree => addStep(tree, Step.Filter(ordinal, compare)))
     case PhysicalOp.WideProject(child, steps, _) =>
       compiled(child).map(tree => steps.foldLeft(tree)(addStep))
-    case PhysicalOp.WideGroup(child, key, measure, key2, distinct, textMin, sum2) =>
+    case PhysicalOp.WideGroup(child, key, measure, key2, distinct, textMin) =>
       compiled(child).map { tree =>
-        val used = Vector(key, measure) ++ key2 ++ distinct ++ textMin ++ sum2
+        val used = Vector(key, measure) ++ key2 ++ distinct ++ textMin
         narrowed(child, tree, used) match
           case Some((kept, at)) =>
             val group = Piece.Group(
@@ -464,10 +463,9 @@ private[execution] object ColumnStage:
               key2.map(at),
               distinct.map(at),
               textMin.map(at),
-              sum2.map(at),
             )
             chain(kept, group)
-          case None => chain(tree, Piece.Group(key, measure, key2, distinct, textMin, sum2))
+          case None => chain(tree, Piece.Group(key, measure, key2, distinct, textMin))
       }
     case PhysicalOp.WideGroupList(child, keys, measures) =>
       compiled(child).map { tree =>
@@ -636,7 +634,7 @@ private[execution] object ColumnStage:
         val folded = (input, pieces.take(2)) match
           case (
                 Tree.Scan(scan),
-                Vector(Piece.Narrow(steps), Piece.Group(k, m, None, None, None, None)),
+                Vector(Piece.Narrow(steps), Piece.Group(k, m, None, None, None)),
               ) =>
             foldGroup(scan, steps, k, m, query)
           case _ => None
@@ -659,8 +657,8 @@ private[execution] object ColumnStage:
                 Seq(limitSlices(parts, count, skip))
               }
             // Group and sort already reserve their working set in ColumnSpill.
-            case Piece.Group(key, measure, key2, distinct, textMin, sum2) =>
-              ColumnGroup.classic(parts, key, measure, key2, distinct, textMin, sum2, query)
+            case Piece.Group(key, measure, key2, distinct, textMin) =>
+              ColumnGroup.classic(parts, key, measure, key2, distinct, textMin, query)
             case Piece.GroupList(keys, measures) =>
               ColumnGroup.list(parts, keys, measures, query)
             case Piece.Sort(keys) =>

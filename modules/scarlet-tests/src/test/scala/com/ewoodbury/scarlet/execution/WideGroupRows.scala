@@ -43,7 +43,6 @@ private[execution] object WideGroupRows:
   ): Seq[Partition[WideRow]] =
     GroupShape.kernel(fields, keys, measures) match
       case Some(shape) =>
-        WideAggregate.checkSum(fields, shape.key, shape.measure, shape.key2, shape.sum2)
         val out =
           WideAggregate
             .output(
@@ -53,7 +52,6 @@ private[execution] object WideGroupRows:
               shape.key2,
               shape.distinct,
               shape.textMin,
-              shape.sum2,
             )
             .getOrElse {
               throw new IllegalArgumentException(
@@ -70,7 +68,7 @@ private[execution] object WideGroupRows:
               out,
               shape.distinct,
               shape.textMin,
-              shape.sum2,
+              None,
             )
           case Some(second) =>
             foldTwo(
@@ -82,7 +80,7 @@ private[execution] object WideGroupRows:
               out,
               shape.distinct,
               shape.textMin,
-              shape.sum2,
+              None,
             )
         Seq(Partition(folded))
       case None =>
@@ -90,9 +88,6 @@ private[execution] object WideGroupRows:
           case Some(out) =>
             Seq(Partition(foldList(rows, fields, keys, measures, out)))
           case None =>
-            GroupShape.classic(keys, measures).foreach { shape =>
-              WideAggregate.checkSum(fields, shape.key, shape.measure, shape.key2, shape.sum2)
-            }
             throw new IllegalArgumentException(
               s"columns $keys of ${fields.map(_.kind)} do not group",
             )

@@ -357,7 +357,7 @@ class TestWideGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         2,
       )
       .groupSum(0, 1, 2, 3)
-    ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideGroup(Scan)")
+    ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideGroupList(Scan)")
     cells(both(planned)) shouldBe cellsOf(
       List(
         Vector(
@@ -411,23 +411,17 @@ class TestWideGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   it should "refuse a second sum of a string" in {
-    val planned = DistCollection
-      .ofColumns(
-        Vector(
-          WideInput.ints("k", Array(1)),
-          WideInput.ints("q", Array(1)),
-          WideInput.strings("w", Array("a")),
-          WideInput.longs("u", Array(1L)),
-        ),
-        1,
-      )
-      .groupSum(0, 1, 2, 3)
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
-    val columnar = the[IllegalArgumentException] thrownBy planned.count()
-    columnar.getMessage should include("int or long")
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
-    val rows = the[IllegalArgumentException] thrownBy planned.count()
-    rows.getMessage shouldBe columnar.getMessage
+    val input = DistCollection.ofColumns(
+      Vector(
+        WideInput.ints("k", Array(1)),
+        WideInput.ints("q", Array(1)),
+        WideInput.strings("w", Array("a")),
+        WideInput.longs("u", Array(1L)),
+      ),
+      1,
+    )
+    val refused = the[IllegalArgumentException] thrownBy input.groupSum(0, 1, 2, 3)
+    refused.getMessage should include("int or long")
   }
 
   private def table(key: WideInput, measure: WideInput): DistCollection[WideRow] =

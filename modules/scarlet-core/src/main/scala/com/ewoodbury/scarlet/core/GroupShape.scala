@@ -20,7 +20,6 @@ private[scarlet] object GroupShape:
       key2: Option[Int],
       distinct: Option[Int],
       textMin: Option[Int],
-      sum2: Option[Int],
   )
 
   def output(
@@ -57,15 +56,12 @@ private[scarlet] object GroupShape:
       body match
         case Vector(Measure.Sum(measure), Measure.Min(min), Measure.Max(max))
             if measure == min && measure == max =>
-          Some(Classic(keys(0), measure, keys.lift(1), distinct, None, None))
-        case Vector(Measure.Sum(measure), Measure.Min(min), Measure.Max(max), Measure.Sum(extra))
-            if measure == min && measure == max && extra != measure && keys.size == 1 =>
-          Some(Classic(keys(0), measure, None, distinct, None, Some(extra)))
+          Some(Classic(keys(0), measure, keys.lift(1), distinct, None))
         case Vector(Measure.Min(measure), Measure.Max(max)) if measure == max =>
-          Some(Classic(keys(0), measure, keys.lift(1), distinct, None, None))
+          Some(Classic(keys(0), measure, keys.lift(1), distinct, None))
         case Vector(Measure.Min(measure), Measure.Max(max), Measure.Min(extra))
             if measure == max && extra != measure && keys.size == 1 =>
-          Some(Classic(keys(0), measure, None, distinct, Some(extra), None))
+          Some(Classic(keys(0), measure, None, distinct, Some(extra)))
         case _ => None
 
   private def aggregate(
@@ -79,7 +75,6 @@ private[scarlet] object GroupShape:
       shape.key2,
       shape.distinct,
       shape.textMin,
-      shape.sum2,
     )
 
   private def peel(measures: Vector[Measure]): (Vector[Measure], Option[Int]) =

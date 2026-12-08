@@ -19,13 +19,12 @@ private[execution] object ColumnGroup:
       key2: Option[Int],
       distinct: Option[Int],
       textMin: Option[Int],
-      sum2: Option[Int],
       query: QueryContext,
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
     run(parts, Vector(key), query) { (batches, fields) =>
-      val measures = ColumnSpill.classicMeasures(fields, measure, distinct, textMin, sum2)
+      val measures = ColumnSpill.classicMeasures(fields, measure, distinct, textMin)
       ColumnSpill.group(batches, fields, Vector(key) ++ key2.toVector, measures, query) {
-        WideGroup.aggregate(batches, fields, key, measure, key2, distinct, textMin, sum2)
+        WideGroup.aggregate(batches, fields, key, measure, key2, distinct, textMin)
       }
     }
 

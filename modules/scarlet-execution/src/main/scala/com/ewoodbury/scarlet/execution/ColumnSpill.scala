@@ -79,19 +79,11 @@ private[execution] object ColumnSpill:
       measure: Int,
       distinct: Option[Int],
       textMin: Option[Int],
-      sum2: Option[Int],
   ): Vector[Measure] =
-    val body = (textMin, sum2) match
-      case (Some(text), _) =>
+    val body = textMin match
+      case Some(text) =>
         Vector(Measure.Min(measure), Measure.Max(measure), Measure.Min(text))
-      case (_, Some(extra)) =>
-        Vector(
-          Measure.Sum(measure),
-          Measure.Min(measure),
-          Measure.Max(measure),
-          Measure.Sum(extra),
-        )
-      case _ =>
+      case None =>
         fields.lift(measure).map(_.kind) match
           case Some(ColumnKind.Utf8) =>
             Vector(Measure.Min(measure), Measure.Max(measure))

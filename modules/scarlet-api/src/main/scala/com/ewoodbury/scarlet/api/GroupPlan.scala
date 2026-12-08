@@ -49,6 +49,11 @@ private[api] object GroupPlan:
 
   def sum(plan: Plan[WideRow], key: Int, measure: Int, sum2: Int, distinct: Int): Plan[WideRow] =
     require(sum2 != measure, "a second sum needs another column")
+    WideFields.known(plan).foreach { fields =>
+      val whole = Set(ColumnKind.Int32, ColumnKind.Int64)
+      if !Vector(key, measure, sum2).forall(at => fields.lift(at).exists(f => whole(f.kind))) then
+        throw new IllegalArgumentException("a second sum needs an int or long key and columns")
+    }
     acceptDistinct(plan, key, measure, None, distinct)
     grouped(
       plan,

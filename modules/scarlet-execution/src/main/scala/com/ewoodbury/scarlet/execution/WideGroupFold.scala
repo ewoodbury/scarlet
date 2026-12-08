@@ -43,10 +43,6 @@ private[execution] object WideGroupFold:
       GroupShape.output(fields, keys, measures).isDefined
     then ()
     else
-      GroupShape.classic(keys, measures).foreach { shape =>
-        com.ewoodbury.scarlet.core.WideAggregate
-          .checkSum(fields, shape.key, shape.measure, shape.key2, shape.sum2)
-      }
       throw new IllegalArgumentException(
         s"columns $keys of ${fields.map(_.kind)} do not group",
       )
@@ -69,9 +65,6 @@ private[execution] object WideGroupFold:
       case Some(out) =>
         GroupList.fold(fields, keys, measures, rows.map(_.cells)).map(cells => WideRow(out, cells))
       case None =>
-        GroupShape.classic(keys, measures).foreach { shape =>
-          WideAggregate.checkSum(fields, shape.key, shape.measure, shape.key2, shape.sum2)
-        }
         throw new IllegalArgumentException(
           s"columns $keys of ${fields.map(_.kind)} do not group",
         )
@@ -85,8 +78,6 @@ private[execution] object WideGroupFold:
     if !WidePack.unique(fields) then None
     else
       GroupShape.kernel(fields, keys, measures).map { shape =>
-        com.ewoodbury.scarlet.core.WideAggregate
-          .checkSum(fields, shape.key, shape.measure, shape.key2, shape.sum2)
         val (out, batch) = WideGroup.aggregate(
           Seq(WideBatch.encode(WidePack.toColumns(rows, fields))),
           fields,
@@ -95,7 +86,6 @@ private[execution] object WideGroupFold:
           shape.key2,
           shape.distinct,
           shape.textMin,
-          shape.sum2,
         )
         WideBatch.decode(batch, out)
       }
