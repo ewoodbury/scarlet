@@ -89,8 +89,8 @@ object WideGroup:
    */
   private def denseCap(low: Long, high: Long, rows: Int): Int =
     val span = high - low
-    if (rows == 0 || low > high || span < 0L || span >= math.min(rows.toLong + 64L, 1L << 20)) then
-      0
+    if (rows == 0 || low > high || span < 0L || span >= math.min(rows.toLong + 64L, 1L << 20))
+    then 0
     else math.max(16, Integer.highestOneBit(span.toInt) << 1)
 
   private def aggregateOne(
@@ -448,6 +448,20 @@ object WideGroup:
     private var dense = false
     private var base = 0L
 
+    /** False when every 64th live key already spans `limit` or more (a cheap early refusal). */
+    private def sampled(batches: Seq[ColumnBatch], key: Int, limit: Long): Boolean =
+      var low = Long.MaxValue
+      var high = Long.MinValue
+      batches.foreach { batch =>
+        val column = intColumn(batch, key)
+        Range(0, batch.length, 64).foreach { row =>
+          if (column.isValid(row)) then
+            low = math.min(low, column.values(row).toLong)
+            high = math.max(high, column.values(row).toLong)
+        }
+      }
+      low > high || (high - low >= 0L && high - low < limit)
+
     /** Switches to direct `key - base` slots when the live key span is narrow (see `denseCap`). */
     private def densify(batches: Seq[ColumnBatch], key: Int): Unit =
       var low = Long.MaxValue
@@ -455,21 +469,24 @@ object WideGroup:
       val rows = batches.iterator.map(_.length).sum
       val limit = math.min(rows.toLong + 64L, 1L << 20)
       val each = batches.iterator
-      while (each.hasNext && (low > high || (high - low >= 0L && high - low < limit))) {
+      var narrow = sampled(batches, key, limit)
+      while (each.hasNext && narrow) {
         val batch = each.next()
         val column = intColumn(batch, key)
         val words = column.validity.words
         val values = column.values
         var row = 0
-        while (row < batch.length) {
+        while (row < batch.length && narrow) {
           if (Validity.isSet(words, row)) then
             val value = values(row).toLong
             if (value < low) then low = value
             if (value > high) then high = value
           row += 1
+          if ((row & 255) == 0) then
+            narrow = low > high || (high - low >= 0L && high - low < limit)
         }
       }
-      val next = if (each.hasNext) then 0 else denseCap(low, high, rows)
+      val next = if (narrow) then denseCap(low, high, rows) else 0
       if (next > 0) then
         measures.reindex(Array.fill(cap)(-1), cap, next)
         cap = next
@@ -620,6 +637,20 @@ object WideGroup:
     private var dense = false
     private var base = 0L
 
+    /** False when every 64th live key already spans `limit` or more (a cheap early refusal). */
+    private def sampled(batches: Seq[ColumnBatch], key: Int, limit: Long): Boolean =
+      var low = Long.MaxValue
+      var high = Long.MinValue
+      batches.foreach { batch =>
+        val column = longColumn(batch, key)
+        Range(0, batch.length, 64).foreach { row =>
+          if (column.isValid(row)) then
+            low = math.min(low, column.values(row).toLong)
+            high = math.max(high, column.values(row).toLong)
+        }
+      }
+      low > high || (high - low >= 0L && high - low < limit)
+
     /** Switches to direct `key - base` slots when the live key span is narrow (see `denseCap`). */
     private def densify(batches: Seq[ColumnBatch], key: Int): Unit =
       var low = Long.MaxValue
@@ -627,21 +658,24 @@ object WideGroup:
       val rows = batches.iterator.map(_.length).sum
       val limit = math.min(rows.toLong + 64L, 1L << 20)
       val each = batches.iterator
-      while (each.hasNext && (low > high || (high - low >= 0L && high - low < limit))) {
+      var narrow = sampled(batches, key, limit)
+      while (each.hasNext && narrow) {
         val batch = each.next()
         val column = longColumn(batch, key)
         val words = column.validity.words
         val values = column.values
         var row = 0
-        while (row < batch.length) {
+        while (row < batch.length && narrow) {
           if (Validity.isSet(words, row)) then
             val value = values(row).toLong
             if (value < low) then low = value
             if (value > high) then high = value
           row += 1
+          if ((row & 255) == 0) then
+            narrow = low > high || (high - low >= 0L && high - low < limit)
         }
       }
-      val next = if (each.hasNext) then 0 else denseCap(low, high, rows)
+      val next = if (narrow) then denseCap(low, high, rows) else 0
       if (next > 0) then
         measures.reindex(Array.fill(cap)(-1), cap, next)
         cap = next
