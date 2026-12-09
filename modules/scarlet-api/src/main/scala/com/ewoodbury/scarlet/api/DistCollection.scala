@@ -44,15 +44,15 @@ final case class DistCollection[A](plan: Plan[A]):
    * Transformation: Applies a mapping function lazily. Returns a new DistCollection representing
    * the result of the map. Does not trigger computation.
    */
-  def map[B](f: A => B): DistCollection[B] =
-    DistCollection(Plan.MapOp(this.plan, f))
+  def map[B](f: A => B)(using input: ElemKind[A], output: ElemKind[B]): DistCollection[B] =
+    DistCollection(ElemChain.map(this.plan, f).getOrElse(Plan.MapOp(this.plan, f)))
 
   /**
    * Transformation: Applies a filter predicate lazily. Returns a new DistCollection representing
    * the filtered result. Does not trigger computation.
    */
-  def filter(p: A => Boolean): DistCollection[A] =
-    DistCollection(Plan.FilterOp(this.plan, p))
+  def filter(p: A => Boolean)(using ElemKind[A]): DistCollection[A] =
+    DistCollection(ElemChain.filter(this.plan, p).getOrElse(Plan.FilterOp(this.plan, p)))
 
   /**
    * Filters one wide-row column against a constant. A null in that column is dropped. A compare
