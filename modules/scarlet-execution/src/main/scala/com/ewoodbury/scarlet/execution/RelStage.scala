@@ -45,11 +45,14 @@ private[execution] object RelStage:
       val known = WideFields.known(source)
       if schema.fields.nonEmpty && known.exists(found => !Schema.same(found, schema.fields)) then
         throw new IllegalArgumentException("rel scan schema disagreed")
+      // A wide scan reads a wide source. The type test on a source erases, so the wildcard is not
+      // what keeps an element source out: the classified kind is. A source that reads as anything
+      // but columns is not a wide scan; [[partitions]] sees the [[None]] and runs the node from
+      // rows instead, which is what keeps element data out of a wide decode.
       val op = source match
-        case scan: Plan.Source[WideRow] =>
-          ScanLowering.classify(scan).map { kind =>
-            PhysicalOp.Scan(kind, scan.partitions)
-          }
+        case scan: Plan.Source[?]
+            if ScanLowering.classify(scan).contains(PhysicalOp.Kind.Columns) =>
+          Some(PhysicalOp.Scan(PhysicalOp.Kind.Columns, scan.partitions))
         case _ => None
       (op, sources.drop(1))
     case Rel.Filter(input, column, compare) =>
