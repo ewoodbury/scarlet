@@ -642,8 +642,9 @@ object Plan {
   /**
    * One relational plan and the scans that feed it, in left-to-right order.
    *
-   * This is the wide plan SQL and the column API compile. An empty source list is not executed: a
-   * relational tree with no scans has no rows. Execution lowers [[rel]] straight into the stage.
+   * This is the wide plan SQL and the column API compile, and the typed element chain once its
+   * closures are opaque projects. An empty source list is not executed: a relational tree with no
+   * scans has no rows. Execution lowers [[rel]] straight into the stage.
    */
-  case class RelOp(rel: Rel, sources: Vector[Plan[WideRow]] = Vector.empty) extends Plan[WideRow]
+  case class RelOp[A](rel: Rel, sources: Vector[Plan[?]] = Vector.empty) extends Plan[A]
 }

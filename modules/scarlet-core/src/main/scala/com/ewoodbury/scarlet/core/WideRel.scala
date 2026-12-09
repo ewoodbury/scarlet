@@ -9,7 +9,7 @@ package com.ewoodbury.scarlet.core
  */
 private[scarlet] object WideRel:
 
-  def of(plan: Plan[WideRow]): (Rel, Vector[Plan[WideRow]]) = plan match
+  def of(plan: Plan[WideRow]): (Rel, Vector[Plan[?]]) = plan match
     case Plan.RelOp(rel, sources) => (rel, sources)
     case source: Plan.Source[WideRow] =>
       val schema = WideFields.known(source).map(Schema.apply).getOrElse(Schema.empty)

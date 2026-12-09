@@ -8,7 +8,7 @@ package com.ewoodbury.scarlet.core
  */
 private[scarlet] object WideFields:
 
-  def known(plan: Plan[WideRow]): Option[Vector[ColumnField]] = plan match
+  def known(plan: Plan[?]): Option[Vector[ColumnField]] = plan match
     case Plan.Source(partitions, _) =>
       val tables = partitions.flatMap(_.data match
         case columns: WideColumns => Some(columns.fields)
@@ -66,7 +66,7 @@ private[scarlet] object WideFields:
       })
     case _ => None
 
-  private def sameFields(left: Plan[WideRow], right: Plan[WideRow]): Option[Vector[ColumnField]] =
+  private def sameFields(left: Plan[?], right: Plan[?]): Option[Vector[ColumnField]] =
     (known(left), known(right)) match
       case (Some(leftFields), Some(rightFields)) if Schema.same(leftFields, rightFields) =>
         Some(leftFields)

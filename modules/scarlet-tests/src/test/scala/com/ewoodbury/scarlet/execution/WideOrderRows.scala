@@ -12,7 +12,7 @@ private[execution] object WideOrderRows:
   def sort(plan: Plan[WideRow]): Seq[Partition[WideRow]] = plan match
     case Plan.RelOp(Rel.Sort(input, keys), sources) =>
       val rows =
-        ExecutionService.get.executePartitions(Plan.RelOp(input, sources)).flatMap(_.data).toVector
+        ExecutionService.get.executePartitions(Plan.RelOp[WideRow](input, sources)).flatMap(_.data).toVector
       val sorted = rows.zipWithIndex
         .sortWith { case ((left, leftAt), (right, rightAt)) =>
           val compared = keys.foldLeft(0) { (state, key) =>
@@ -33,7 +33,7 @@ private[execution] object WideOrderRows:
   def limit(plan: Plan[WideRow]): Seq[Partition[WideRow]] = plan match
     case Plan.RelOp(Rel.Limit(input, count, skip), sources) =>
       val rows = ExecutionService.get
-        .executePartitions(Plan.RelOp(input, sources))
+        .executePartitions(Plan.RelOp[WideRow](input, sources))
         .iterator
         .flatMap(_.data.iterator)
         .toVector

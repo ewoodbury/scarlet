@@ -53,7 +53,7 @@ private[execution] trait ColumnarPlannerNodes:
     case Plan.RelOp(rel, sources) if sources.nonEmpty =>
       val (op, rest) = RelStage.physical(rel, sources)
       if rest.nonEmpty then None else op
-    case _: Plan.RelOp => None
+    case _: Plan.RelOp[?] => None
     case source: Plan.Source[_] =>
       ScanLowering.classify(source).map(kind => PhysicalOp.Scan(kind, source.partitions))
     case Plan.FilterKeysOp(source, _) =>

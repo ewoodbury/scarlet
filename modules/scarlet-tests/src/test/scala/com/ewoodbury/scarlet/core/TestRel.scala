@@ -37,7 +37,7 @@ class TestRel extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   "a wrapped scan" should "keep its schema and refuse execution" in {
-    val planned = DistCollection(Plan.RelOp(scan))
+    val planned = DistCollection[WideRow](Plan.RelOp(scan))
     WideFields.known(planned.plan) shouldBe Some(fields)
     an[IllegalArgumentException] should be thrownBy planned.count()
   }
