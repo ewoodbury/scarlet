@@ -5,7 +5,7 @@ package com.ewoodbury.scarlet.core
  */
 object PlanOf:
 
-  def sources(plan: Plan[WideRow]): Vector[Plan[WideRow]] = plan match
+  def sources(plan: Plan[WideRow]): Vector[Plan[?]] = plan match
     case source: Plan.Source[WideRow] => Vector(source)
     case Plan.UnionOp(left, right) => sources(left) ++ sources(right)
     case Plan.DistinctOp(source) => sources(source)

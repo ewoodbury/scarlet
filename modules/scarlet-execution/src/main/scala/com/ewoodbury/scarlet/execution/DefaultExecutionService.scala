@@ -187,7 +187,7 @@ class DefaultExecutionService extends ExecutionService {
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def relPartitions[A](
       rel: Rel,
-      sources: Vector[Plan[WideRow]],
+      sources: Vector[Plan[?]],
       query: QueryContext,
   ): Seq[Partition[A]] =
     RelStage.partitions(rel, sources, query).asInstanceOf[Seq[Partition[A]]]

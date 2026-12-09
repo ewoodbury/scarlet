@@ -13,14 +13,14 @@ private[execution] object RelStage:
 
   def partitions(
       rel: Rel,
-      sources: Vector[Plan[WideRow]],
+      sources: Vector[Plan[?]],
       query: QueryContext,
   ): Seq[Partition[WideRow]] =
     val (parts, rest) = run(rel, sources, query)
     if rest.nonEmpty then throw new IllegalArgumentException("rel left unused sources")
     parts
 
-  def rowCount(rel: Rel, sources: Vector[Plan[WideRow]], query: QueryContext): Long =
+  def rowCount(rel: Rel, sources: Vector[Plan[?]], query: QueryContext): Long =
     val (op, rest) = physical(rel, sources)
     if rest.nonEmpty then throw new IllegalArgumentException("rel left unused sources")
     op match
@@ -36,8 +36,8 @@ private[execution] object RelStage:
    */
   private[execution] def physical(
       rel: Rel,
-      sources: Vector[Plan[WideRow]],
-  ): (Option[PhysicalOp], Vector[Plan[WideRow]]) = rel match
+      sources: Vector[Plan[?]],
+  ): (Option[PhysicalOp], Vector[Plan[?]]) = rel match
     case Rel.Scan(schema, _) =>
       val source = sources.headOption.getOrElse(
         throw new IllegalArgumentException("rel scan has no source"),
@@ -122,9 +122,9 @@ private[execution] object RelStage:
 
   private def run(
       rel: Rel,
-      sources: Vector[Plan[WideRow]],
+      sources: Vector[Plan[?]],
       query: QueryContext,
-  ): (Seq[Partition[WideRow]], Vector[Plan[WideRow]]) =
+  ): (Seq[Partition[WideRow]], Vector[Plan[?]]) =
     val (op, rest) = physical(rel, sources)
     op match
       case Some(lowered) => (ColumnStage.partitions(lowered, query), rest)
@@ -132,14 +132,14 @@ private[execution] object RelStage:
 
   private def fallback(
       rel: Rel,
-      sources: Vector[Plan[WideRow]],
+      sources: Vector[Plan[?]],
       query: QueryContext,
-  ): (Seq[Partition[WideRow]], Vector[Plan[WideRow]]) = rel match
+  ): (Seq[Partition[WideRow]], Vector[Plan[?]]) = rel match
     case Rel.Scan(_, _) =>
       val source = sources.headOption.getOrElse(
         throw new IllegalArgumentException("rel scan has no source"),
       )
-      (execute(source, query), sources.drop(1))
+      (execute(wideSource(source), query), sources.drop(1))
     case Rel.Filter(input, column, compare) =>
       val (parts, rest) = run(input, sources, query)
       val kept = parts.iterator
@@ -319,6 +319,15 @@ private[execution] object RelStage:
     new IllegalArgumentException(
       s"${rel.getClass.getSimpleName} could not be lowered onto ColumnStage",
     )
+
+  /**
+   * The wide source behind a scan. A typed element chain always lowers to a pipeline, so a row
+   * walk only ever gets a wide source; a typed scan that does not lower is refused before this
+   * point.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
+  private def wideSource(source: Plan[?]): Plan[WideRow] =
+    source.asInstanceOf[Plan[WideRow]]
 
   private def execute(plan: Plan[WideRow], query: QueryContext): Seq[Partition[WideRow]] =
     ExecutionService.get match

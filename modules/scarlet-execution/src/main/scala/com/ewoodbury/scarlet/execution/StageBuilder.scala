@@ -888,7 +888,7 @@ object StageBuilder:
         )
         (stageId, None)
 
-      case _: Plan.RelOp =>
+      case _: Plan.RelOp[?] =>
         throw new IllegalArgumentException("Rel is not executed")
     }
   }
