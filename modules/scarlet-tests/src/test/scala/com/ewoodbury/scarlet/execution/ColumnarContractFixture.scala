@@ -560,6 +560,8 @@ trait ColumnarContractFixture extends Matchers:
 
   private def relLabel(rel: Rel): PlanNode = rel match
     case Rel.Scan(_, _) => PlanNode.Source
+    case Rel.ElemScan(_) => PlanNode.Source
+    case Rel.FilterOpaque(_, _) => PlanNode.Filter
     case Rel.Filter(_, _, _) => PlanNode.Filter
     case Rel.Project(_, _) => PlanNode.Map
     case Rel.Join(_, _, _, _, _, _) => PlanNode.Join

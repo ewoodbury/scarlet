@@ -11,7 +11,23 @@ package com.ewoodbury.scarlet.core
  */
 enum Rel:
   case Scan(schema: Schema, rows: Option[Long] = None)
+  /**
+   * A scan of one element kind, read from the source that matches it.
+   *
+   * A typed source carries no schema, so an element chain states its kind here instead: the source
+   * classifies to an element kind or the chain is not lowered. [[Scan]] stays the wide node and
+   * never reads an element source, so the two cannot be confused while a source has no schema.
+   */
+  case ElemScan(rows: Option[Long] = None)
   case Filter(input: Rel, column: Int, compare: ColumnCompare)
+  /**
+   * A filter whose predicate is a typed closure over the input element.
+   *
+   * `fn` is the `A => Boolean` an element chain carries; it is not addressed by column. Execution
+   * lowers it with the element steps, so it is not pushed under a join and is not folded. A chain
+   * that cannot name its element kind is not lowered and does not fall back to a row read.
+   */
+  case FilterOpaque(input: Rel, fn: AnyRef)
   case Project(input: Rel, spec: Vector[(Expr, String)])
   case Join(
       left: Rel,

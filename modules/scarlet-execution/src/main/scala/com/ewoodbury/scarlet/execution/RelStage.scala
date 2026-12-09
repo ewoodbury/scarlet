@@ -55,9 +55,24 @@ private[execution] object RelStage:
           Some(PhysicalOp.Scan(PhysicalOp.Kind.Columns, scan.partitions))
         case _ => None
       (op, sources.drop(1))
+    case Rel.ElemScan(_) =>
+      val source = sources.headOption.getOrElse(
+        throw new IllegalArgumentException("element rel scan has no source"),
+      )
+      val op = source match
+        case scan: Plan.Source[?] =>
+          ScanLowering
+            .classify(scan)
+            .filter(kind => kind != PhysicalOp.Kind.Columns)
+            .map(kind => PhysicalOp.Scan(kind, scan.partitions))
+        case _ => None
+      (op, sources.drop(1))
     case Rel.Filter(input, column, compare) =>
       val (child, rest) = physical(input, sources)
       (child.flatMap(op => filter(op, column, compare)), rest)
+    case Rel.FilterOpaque(input, fn) =>
+      val (child, rest) = physical(input, sources)
+      (child.flatMap(op => filterOpaque(op, fn)), rest)
     case Rel.Project(input, spec) =>
       val (child, rest) = physical(input, sources)
       (child.flatMap(op => project(op, spec)), rest)
@@ -251,6 +266,26 @@ private[execution] object RelStage:
       .fieldsOf(child)
       .flatMap(fields => ColumnStage.projectSteps(fields, spec))
       .map((steps, fields) => PhysicalOp.WideProject(child, steps, fields))
+      .orElse(elementProject(child, spec))
+
+  /**
+   * A filter carried as one typed closure. The element chain owns it, so it never becomes a column
+   * compare and a kind with no element steps is [[scala.None]].
+   */
+  private def filterOpaque(child: PhysicalOp, fn: AnyRef): Option[PhysicalOp] =
+    ColumnarPlanner.elementChain(child, List(ColumnarPlanner.ElementStep.Filter(fn)))
+
+  /**
+   * A project carried as one typed closure over the element itself — the shape an element `map`
+   * emits. A spec that reads any other column, or more than one, is not an element project.
+   */
+  private def elementProject(
+      child: PhysicalOp,
+      spec: Vector[(Expr, String)],
+  ): Option[PhysicalOp] = spec match
+    case Vector((Expr.Opaque(fn, inputs, _, _), _)) if inputs == Vector(Expr.Col(0)) =>
+      ColumnarPlanner.elementChain(child, List(ColumnarPlanner.ElementStep.Project(fn)))
+    case _ => None
 
   private def columnsOf(spec: Vector[(Expr, String)]): Vector[(Int, String)] =
     spec.collect { case (Expr.Col(o), name) => o -> name }

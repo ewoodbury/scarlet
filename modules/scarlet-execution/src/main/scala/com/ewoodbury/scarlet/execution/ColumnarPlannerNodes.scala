@@ -142,6 +142,16 @@ private[execution] trait ColumnarPlannerNodes:
   /** The plan under the outer `count` element steps of `plan`. */
   private[execution] def below(plan: Plan[_], count: Int): Plan[_] = elementSteps(plan, count)._1
 
+  /**
+   * The same element chain a plan of `steps` over `child` lowers to, for callers that carry the
+   * steps in a [[com.ewoodbury.scarlet.core.Rel]] instead of a plan. A kind that has no element
+   * lowering is [[scala.None]].
+   */
+  private[execution] def elementChain(
+      child: PhysicalOp,
+      steps: List[ElementStep],
+  ): Option[PhysicalOp] = lowerElementSteps(child, steps)
+
   protected def lowerElementSteps(
       child: PhysicalOp,
       steps: List[ElementStep],

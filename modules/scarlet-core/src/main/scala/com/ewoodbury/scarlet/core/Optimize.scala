@@ -23,6 +23,9 @@ package com.ewoodbury.scarlet.core
 object Optimize:
 
   def simplify(rel: Rel): Rel = rel match
+    // An element chain has no columns to prune, and its filter is a closure, not a compare.
+    case Rel.ElemScan(_) => rel
+    case Rel.FilterOpaque(input, fn) => Rel.FilterOpaque(simplify(input), fn)
     case Rel.Project(input, outer) if barrier(outer) => Rel.Project(simplify(input), outer)
     case Rel.Project(input, outer) =>
       val spec = outer.map((expr, name) => folded(expr) -> name)
@@ -398,6 +401,8 @@ object Optimize:
 
   private def width(rel: Rel): Option[Int] = rel match
     case Rel.Scan(schema, _) => Some(schema.fields.size)
+    case Rel.ElemScan(_) => None
+    case Rel.FilterOpaque(input, _) => width(input)
     case Rel.Filter(input, _, _) => width(input)
     case Rel.Project(_, spec) => Some(spec.size)
     case Rel.Join(left, right, _, rightKey, _, _) =>
