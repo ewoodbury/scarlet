@@ -61,7 +61,7 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     agreeLong("long pipeline 4", longPipe3.map(_ * 10L), "Pipeline4(Scan)")
     agreeDouble("double pipeline 4", doublePipe3.map(_ * 10.0), "Pipeline4(Scan)")
 
-    agreeInt("five int maps", plus(ints, 5), "Project(Pipeline4(Scan))")
+    agreeInt("five int maps", plus(ints, 5), "Pipeline5(Scan)")
   }
 
   "string folds" should "agree on an empty string, a null cell, and contradicted literals" in {

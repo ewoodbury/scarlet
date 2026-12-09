@@ -49,7 +49,9 @@ class TestLayout extends AnyFlatSpec with Matchers:
     val tripleColumns = columns(LogicalType.Int32, LogicalType.Int32, LogicalType.Int32)
     Layout.known(PhysicalOp.Filter(projected, PhysicalOp.Slot.Key)) shouldBe Layout.AssumedIntLong
     Layout.known(PhysicalOp.Exchange(projected)) shouldBe Layout.AssumedIntLong
-    Layout.known(PhysicalOp.Pipeline(projected, 2)) shouldBe tripleColumns
+    Layout.known(
+      PhysicalOp.Pipeline(projected, List.fill(2)(ColumnarPlanner.ElementStep.Filter(()))),
+    ) shouldBe tripleColumns
     Layout.known(PhysicalOp.Union(projected, longs)) shouldBe tripleColumns
     Layout.known(PhysicalOp.Union(longs, ints)) shouldBe Layout.known(longs)
     Layout.known(PhysicalOp.Dedupe(PhysicalOp.Exchange(projected))) shouldBe tripleColumns

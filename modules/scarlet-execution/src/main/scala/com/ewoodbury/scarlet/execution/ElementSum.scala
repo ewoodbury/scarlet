@@ -95,8 +95,8 @@ private[execution] object ElementSum:
         Int32Pipeline.sumFPPP(column, start, length, pred(a), proj(b), proj(c), proj(d))
       case List(Project(a), Project(b), Project(c), Project(d)) =>
         Int32Pipeline.sumPPPP(column, start, length, proj(a), proj(b), proj(c), proj(d))
-      case _ =>
-        throw new IllegalStateException(s"unsupported ints pipeline of length ${steps.length}")
+      case List(Project(a)) => sumMapped(morsel, a)
+      case _ => sumLonger(morsel, steps)
 
   /**
    * Sum an int chain that `lower` split after four steps. Five projects use the specialized loop.
@@ -281,5 +281,8 @@ private[execution] object ElementSum:
         Float64Pipeline.sumFPPP(batch, pred(a), proj(b), proj(c), proj(d))
       case List(Project(a), Project(b), Project(c), Project(d)) =>
         Float64Pipeline.sumPPPP(batch, proj(a), proj(b), proj(c), proj(d))
+      case List(Project(a)) => Float64Pipeline.sumProjected(batch, proj(a))
       case _ =>
-        throw new IllegalStateException(s"unsupported floats pipeline of length ${steps.length}")
+        ColumnReduce.sumFloat64(
+          Vector(ElementPipeline.floats(Morsel(batch, 0, batch.length), steps)),
+        )

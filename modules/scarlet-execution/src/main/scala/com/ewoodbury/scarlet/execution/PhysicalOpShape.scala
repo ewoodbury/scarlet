@@ -12,7 +12,7 @@ private[execution] object PhysicalOpShape:
     case Scan(_, _) => "Scan"
     case Filter(child, slot) => s"${slot.label}(${child.shape})"
     case Project(child) => s"Project(${child.shape})"
-    case Pipeline(child, length) => s"Pipeline$length(${child.shape})"
+    case Pipeline(child, steps) => s"Pipeline${steps.size}(${child.shape})"
     case Union(left, right) => s"Union(${left.shape}, ${right.shape})"
     case WideDistinct(child) => s"WideDistinct(${child.shape})"
     case WideIntersect(left, right, _) => s"WideIntersect(${left.shape}, ${right.shape})"

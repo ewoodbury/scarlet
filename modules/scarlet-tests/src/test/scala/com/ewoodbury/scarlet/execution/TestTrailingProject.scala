@@ -39,7 +39,7 @@ class TestTrailingProject extends AnyFlatSpec with Matchers with BeforeAndAfterE
 
     armStudy()
     shape(four) shouldBe "Pipeline4(Scan)"
-    shape(five) shouldBe "Project(Pipeline4(Scan))"
+    shape(five) shouldBe "Pipeline5(Scan)"
 
     val fourFoot = measure(four.sum)
     val fiveFoot = measure(five.sum)
@@ -66,7 +66,7 @@ class TestTrailingProject extends AnyFlatSpec with Matchers with BeforeAndAfterE
     val empty = plus(DistCollection.ofInts(Array.empty[Int], sourcePartitions), 5)
 
     armStudy()
-    shape(empty) shouldBe "Project(Pipeline4(Scan))"
+    shape(empty) shouldBe "Pipeline5(Scan)"
     val summed = measure(empty.sum)
 
     summed.result shouldBe 0L
@@ -82,7 +82,7 @@ class TestTrailingProject extends AnyFlatSpec with Matchers with BeforeAndAfterE
     val partials = morselCount(elementRows, sourcePartitions, batchSize)
 
     armStudy()
-    shape(five) shouldBe "Project(Pipeline4(Scan))"
+    shape(five) shouldBe "Pipeline5(Scan)"
     val counted = measure(five.count())
 
     counted.result shouldBe elementRows.toLong
@@ -97,7 +97,7 @@ class TestTrailingProject extends AnyFlatSpec with Matchers with BeforeAndAfterE
     val mapped = DistCollection(Seq(1, 2, 3, 4), 2).map(_ + 1)
 
     armStudy()
-    shape(mapped) shouldBe "Project(Scan)"
+    shape(mapped) shouldBe "Pipeline1(Scan)"
     val counted = measure(mapped.count())
 
     counted.result shouldBe 4L
@@ -127,7 +127,7 @@ class TestTrailingProject extends AnyFlatSpec with Matchers with BeforeAndAfterE
     val partials = morselCount(elementRows, sourcePartitions, batchSize)
 
     armStudy()
-    shape(chained) shouldBe "Pipeline2(Pipeline4(Scan))"
+    shape(chained) shouldBe "Pipeline6(Scan)"
     val summed = measure(chained.sum)
     val counted = measure(chained.count())
 
@@ -152,7 +152,7 @@ class TestTrailingProject extends AnyFlatSpec with Matchers with BeforeAndAfterE
       val partials = morselCount(elementRows, sourcePartitions, batchSize)
 
       armStudy()
-      shape(chained) shouldBe "Pipeline2(Pipeline4(Scan))"
+      shape(chained) shouldBe "Pipeline6(Scan)"
       val summed = measure(chained.sum)
       val counted = measure(chained.count())
 
@@ -203,7 +203,7 @@ class TestTrailingProject extends AnyFlatSpec with Matchers with BeforeAndAfterE
       }
 
     armStudy()
-    shape(chained) shouldBe "Pipeline3(Pipeline4(Scan))"
+    shape(chained) shouldBe "Pipeline7(Scan)"
     val summed = measure(chained.sum)
 
     summed.result shouldBe 78L
@@ -238,7 +238,7 @@ class TestTrailingProject extends AnyFlatSpec with Matchers with BeforeAndAfterE
       }
 
     armStudy()
-    shape(chained) shouldBe "Project(Pipeline4(Scan))"
+    shape(chained) shouldBe "Pipeline5(Scan)"
     val summed = measure(chained.sum)
 
     // 1 -> 2 -> 20 -> 22 -> 220 -> 223. From 2 and 3 the totals are 323 and 423.
@@ -321,7 +321,7 @@ class TestTrailingProject extends AnyFlatSpec with Matchers with BeforeAndAfterE
       .map(_ * 10)
 
     armStudy()
-    shape(chained) shouldBe "Pipeline2(Pipeline4(Scan))"
+    shape(chained) shouldBe "Pipeline6(Scan)"
     val summed = measure(chained.sum)
 
     summed.result shouldBe 2230L
@@ -337,7 +337,7 @@ class TestTrailingProject extends AnyFlatSpec with Matchers with BeforeAndAfterE
       val four = plus(rows, 4)
       val five = plus(rows, 5)
       shape(four) shouldBe s"Pipeline4($base)"
-      shape(five) shouldBe s"Project(Pipeline4($base))"
+      shape(five) shouldBe s"Pipeline5($base)"
       val fourFoot = measure(four.sum)
       val fiveFoot = measure(five.sum)
       val counted = measure(five.count())

@@ -188,8 +188,8 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
       FilterChain.run(logical, physical, selectedPartition, preserveAbsence, ordinals)
     case (Plan.MapOp(source, mapper), PhysicalOp.Project(child)) =>
       project(interpretAt(source, child, selectedPartition, preserveAbsence, ordinals), mapper)
-    case (logical, PhysicalOp.Pipeline(child, length)) =>
-      interpretPipeline(logical, child, length, selectedPartition, preserveAbsence, ordinals)
+    case (logical, PhysicalOp.Pipeline(child, steps)) =>
+      interpretPipeline(logical, child, steps, selectedPartition, preserveAbsence, ordinals)
     case (
           Plan.KeysOp(Plan.GroupByKeyOp(source)),
           PhysicalOp.Column(PhysicalOp.CountByKey(PhysicalOp.Exchange(child)), 0),

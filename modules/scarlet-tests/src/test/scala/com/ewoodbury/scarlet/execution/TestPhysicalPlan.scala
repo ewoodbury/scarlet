@@ -27,7 +27,7 @@ class TestPhysicalPlan
     ()
 
   "an int pipeline" should "fuse four maps into one project loop" in {
-    shape(DistCollection(Seq(1, 2, 3), 1).map(_ + 1)) shouldBe "Project(Scan)"
+    shape(DistCollection(Seq(1, 2, 3), 1).map(_ + 1)) shouldBe "Pipeline1(Scan)"
     val calls = new AtomicInteger
     val mapped = DistCollection(Seq(1, 2, 3), 1)
       .map { value =>
@@ -102,8 +102,8 @@ class TestPhysicalPlan
       .map(_ + 1)
     val six = five.map(_ + 1)
 
-    shape(five) shouldBe "Project(Pipeline4(Scan))"
-    shape(six) shouldBe "Pipeline2(Pipeline4(Scan))"
+    shape(five) shouldBe "Pipeline5(Scan)"
+    shape(six) shouldBe "Pipeline6(Scan)"
     six.collect() shouldBe Seq(7, 8, 9)
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
     six.collect() shouldBe Seq(7, 8, 9)
@@ -117,7 +117,7 @@ class TestPhysicalPlan
       .map(_ * 10)
       .map(_ + 3)
       .map(_ * 10)
-    shape(mapped) shouldBe "Pipeline2(Pipeline4(Scan))"
+    shape(mapped) shouldBe "Pipeline6(Scan)"
     mapped.collect() shouldBe Seq(2230)
   }
 
@@ -127,7 +127,7 @@ class TestPhysicalPlan
 
   "a float pipeline" should "fuse filter and project the way ints do" in {
     val one = DistCollection(Seq(-1.5, 0.0, 2.5), 1).map(_ + 1.0)
-    shape(one) shouldBe "Project(Scan)"
+    shape(one) shouldBe "Pipeline1(Scan)"
     ColumnarPlanner.lower(one.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Floats)
 
     val pipeline = DistCollection(Seq(-1.5, 0.0, 2.5, 4.0), 2).filter(_ > 0.0).map(_ * 10.0)
@@ -140,8 +140,8 @@ class TestPhysicalPlan
       .map(_ + 1.0)
       .map(_ + 1.0)
       .map(_ + 1.0)
-    shape(five) shouldBe "Project(Pipeline4(Scan))"
-    shape(five.map(_ + 1.0)) shouldBe "Pipeline2(Pipeline4(Scan))"
+    shape(five) shouldBe "Pipeline5(Scan)"
+    shape(five.map(_ + 1.0)) shouldBe "Pipeline6(Scan)"
   }
 
   it should "call each function once per row" in {
@@ -196,7 +196,7 @@ class TestPhysicalPlan
       .map(_ * 10.0)
       .map(_ + 3.0)
       .map(_ * 10.0)
-    shape(mapped) shouldBe "Pipeline2(Pipeline4(Scan))"
+    shape(mapped) shouldBe "Pipeline6(Scan)"
     mapped.collect() shouldBe Seq(2230.0)
   }
 
@@ -234,7 +234,7 @@ class TestPhysicalPlan
     shape(pairs.keys) shouldBe "Key(Scan)"
     shape(pairs.values) shouldBe "Value(Scan)"
     shape(pairs.mapValues[Int, Int, Int](_ * 2)) shouldBe "MapValue(Scan)"
-    shape(pairs.values.map(_ + 1)) shouldBe "Project(Value(Scan))"
+    shape(pairs.values.map(_ + 1)) shouldBe "Pipeline1(Value(Scan))"
     ColumnarPlanner.lower(pairs.keys.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Ints)
     ColumnarPlanner.lower(pairs.mapValues[Int, Int, Int](_ * 2).plan).map(_.kind) shouldBe Some(
       PhysicalOp.Kind.Pairs,
@@ -417,7 +417,9 @@ class TestPhysicalPlan
     shape(mapped) shouldBe "Pipeline2(Scan)"
     mapped.collect() shouldBe Seq("B")
     shape(DistCollection(Seq("a", "bb"), 1).filter(_.nonEmpty)) shouldBe "Filter(Scan)"
-    shape(DistCollection(Seq("a"), 1).map(_.toUpperCase(Locale.ENGLISH))) shouldBe "Project(Scan)"
+    shape(
+      DistCollection(Seq("a"), 1).map(_.toUpperCase(Locale.ENGLISH)),
+    ) shouldBe "Pipeline1(Scan)"
   }
 
   it should "skip the rest of the chain when a filter rejects the row" in {
@@ -463,8 +465,8 @@ class TestPhysicalPlan
       .map(_ + "4")
       .map(_ + "5")
     val six = five.map(_ + "6")
-    shape(five) shouldBe "Project(Pipeline4(Scan))"
-    shape(six) shouldBe "Pipeline2(Pipeline4(Scan))"
+    shape(five) shouldBe "Pipeline5(Scan)"
+    shape(six) shouldBe "Pipeline6(Scan)"
     five.collect() shouldBe Seq("a12345", "b12345")
     six.collect() shouldBe Seq("a123456", "b123456")
   }

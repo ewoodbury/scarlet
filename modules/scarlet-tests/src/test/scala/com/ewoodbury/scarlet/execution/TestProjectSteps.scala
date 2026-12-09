@@ -14,7 +14,8 @@ class TestProjectSteps extends AnyFlatSpec with Matchers:
   private val kept = Vector(Expr.Col(0) -> "n", Expr.Col(1) -> "$t0")
 
   "an appended compute" should "refuse an empty name instead of throwing" in {
-    ColumnStage.projectSteps(fields, kept :+ (sum -> "")) shouldBe None
+    ColumnStage.projectSteps(fields, kept :+ (sum -> "")) shouldBe
+      Option.empty[(Vector[ColumnStage.Step], Vector[ColumnField])]
   }
 
   "a temporary" should "not reuse an input column's name" in {

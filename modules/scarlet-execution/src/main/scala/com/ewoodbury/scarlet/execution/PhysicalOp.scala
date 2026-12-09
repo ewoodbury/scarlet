@@ -70,10 +70,10 @@ enum PhysicalOp:
   case MapKey(child: PhysicalOp)
 
   /**
-   * An element pipeline for the outer `length` consecutive logical FilterOp/MapOp nodes.
-   * Interpretation re-derives their kinds and reads their functions from Plan.
+   * An element pipeline of `steps`, the outer consecutive logical FilterOp/MapOp nodes, innermost
+   * first. The node carries their functions, so interpretation does not read them from Plan.
    */
-  case Pipeline(child: PhysicalOp, length: Int)
+  case Pipeline(child: PhysicalOp, steps: List[ColumnarPlanner.ElementStep])
 
   /** Concatenation of two same-kind inputs. Ordering is unknown; both sides are encoded. */
   case Union(left: PhysicalOp, right: PhysicalOp)

@@ -205,7 +205,7 @@ class TestSqlLikeOr extends AnyFlatSpec with Matchers with SqlBatch:
 
   private def calls(expr: Expr): List[Expr.Call] = expr match
     case call @ Expr.Call(_, args) => call :: args.toList.flatMap(calls)
-    case Expr.Col(_) => Nil
+    case Expr.Col(_) | Expr.Opaque(_, _, _, _) => Nil
 
   private def ops(exprs: List[ColumnExpr]): List[CompareOp] =
     exprs.collect { case ColumnExpr.Compare(op, _, _) => op }

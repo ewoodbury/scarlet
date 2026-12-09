@@ -14,6 +14,25 @@ object ElementPipeline:
 
   /** Scans the morsel. The output batch covers only that range. */
   def ints(morsel: Morsel, steps: List[ColumnarPlanner.ElementStep]): ColumnBatch =
+    chunked(morsel, steps)(fusedInts)
+
+  def floats(morsel: Morsel, steps: List[ColumnarPlanner.ElementStep]): ColumnBatch =
+    chunked(morsel, steps)(fusedFloats)
+
+  def strings(morsel: Morsel, steps: List[ColumnarPlanner.ElementStep]): ColumnBatch =
+    chunked(morsel, steps)(fusedStrings)
+
+  /** A chain past four steps runs as fused four-step groups, each over the last group's batch. */
+  private def chunked(morsel: Morsel, steps: List[ColumnarPlanner.ElementStep])(
+      fused: (Morsel, List[ColumnarPlanner.ElementStep]) => ColumnBatch,
+  ): ColumnBatch =
+    if steps.sizeIs <= 4 then fused(morsel, steps)
+    else
+      steps.grouped(4).drop(1).foldLeft(fused(morsel, steps.take(4))) { (batch, group) =>
+        fused(Morsel(batch, 0, batch.length), group)
+      }
+
+  private def fusedInts(morsel: Morsel, steps: List[ColumnarPlanner.ElementStep]): ColumnBatch =
     import ColumnarPlanner.ElementStep.*
 
     def pred(fn: Any): ColumnKernel.Int32Predicate =
@@ -25,6 +44,8 @@ object ElementPipeline:
       value => function(value)
 
     steps match
+      case List(Project(a)) =>
+        ColumnKernel.projectInt32(morsel.batch, 0, morsel.start, morsel.length, proj(a))
       case List(Filter(a), Filter(b)) =>
         Int32Pipeline.FF(morsel, pred(a), pred(b))
       case List(Project(a), Filter(b)) =>
@@ -88,6 +109,16 @@ object ElementPipeline:
   def longs(morsel: Morsel, steps: List[ColumnarPlanner.ElementStep]): ColumnBatch =
     import ColumnarPlanner.ElementStep.*
 
+    steps match
+      case List(Project(fn)) =>
+        // Named erasure boundary. declaredElement required apply$mcJJ$sp before lowering.
+        val mapper = fn.asInstanceOf[Long => Long]
+        ColumnKernel.projectInt64(morsel.batch, 0, morsel.start, morsel.length, v => mapper(v))
+      case _ => longChain(morsel, steps)
+
+  private def longChain(morsel: Morsel, steps: List[ColumnarPlanner.ElementStep]): ColumnBatch =
+    import ColumnarPlanner.ElementStep.*
+
     Int64Pipeline(
       morsel,
       steps.map {
@@ -103,7 +134,7 @@ object ElementPipeline:
     )
 
   /** One fused scan of the morsel. The output batch covers only that range. */
-  def floats(morsel: Morsel, steps: List[ColumnarPlanner.ElementStep]): ColumnBatch =
+  private def fusedFloats(morsel: Morsel, steps: List[ColumnarPlanner.ElementStep]): ColumnBatch =
     import ColumnarPlanner.ElementStep.*
 
     def pred(fn: Any): ColumnKernel.Float64Predicate =
@@ -115,6 +146,8 @@ object ElementPipeline:
       value => function(value)
 
     steps match
+      case List(Project(a)) =>
+        ColumnKernel.projectFloat64(morsel.batch, 0, morsel.start, morsel.length, proj(a))
       case List(Filter(a), Filter(b)) =>
         Float64Pipeline.FF(morsel, pred(a), pred(b))
       case List(Project(a), Filter(b)) =>
@@ -178,7 +211,7 @@ object ElementPipeline:
    * One fused scan of the morsel. A project runs on empty cells and builds a new dictionary. A
    * filter-only chain shares the input dictionary.
    */
-  def strings(morsel: Morsel, steps: List[ColumnarPlanner.ElementStep]): ColumnBatch =
+  private def fusedStrings(morsel: Morsel, steps: List[ColumnarPlanner.ElementStep]): ColumnBatch =
     import ColumnarPlanner.ElementStep.*
 
     def pred(fn: Any): ColumnKernel.Utf8Predicate =
@@ -190,6 +223,8 @@ object ElementPipeline:
       value => ColumnarPlanner.stringResult(function(value))
 
     steps match
+      case List(Project(a)) =>
+        ColumnKernel.projectUtf8(morsel.batch, 0, morsel.start, morsel.length, proj(a))
       case List(Filter(a), Filter(b)) =>
         Utf8Pipeline.FF(morsel, pred(a), pred(b))
       case List(Project(a), Filter(b)) =>

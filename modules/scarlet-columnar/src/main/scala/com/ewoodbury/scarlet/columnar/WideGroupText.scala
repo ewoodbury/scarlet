@@ -53,7 +53,10 @@ object WideGroupText:
             if !side.present(row) then absent(row) = true
             else
               val one = if text(k) then mix(side.texts(row)) else mixLong(side.values(row))
-              rowHash(row) ^= Integer.rotateLeft(one, 13 * k)
+              // 13k wraps at k = 3 (rotations are mod 32), so a fourth key on spreads by an odd
+              // multiply; keys 0..2 keep the two-key and one-key hashes.
+              val spread = if k <= 2 then one else one * (0x9e3779b1 + 2 * k)
+              rowHash(row) ^= Integer.rotateLeft(spread, 13 * k)
             row += 1
           k += 1
         rowSlots.feed(batch, ordinals)(row =>

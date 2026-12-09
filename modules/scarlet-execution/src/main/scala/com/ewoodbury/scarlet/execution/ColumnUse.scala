@@ -57,12 +57,12 @@ private[execution] object ColumnUse:
           PhysicalOp.WideWindow(child, _, _, _, _),
         ) =>
       walk(source, child, parent ++ partitions.toSet ++ keys.map(_.ordinal).toSet)
-    case (logical, PhysicalOp.Pipeline(child, length)) =>
-      val (source, steps) = ColumnarPlanner.elementSteps(logical, length)
-      // elementSteps collects a MapOp with no element-type check, so a pipeline over pairs keeps
-      // every input ordinal. A short step list is a malformed tree and uses the same full width.
-      if (steps.length < length) then fullWidth(op)
-      else walk(source, child, parent union consumedOrdinals(child.kind))
+    case (logical, PhysicalOp.Pipeline(child, steps)) =>
+      walk(
+        ColumnarPlanner.below(logical, steps.size),
+        child,
+        parent union consumedOrdinals(child.kind),
+      )
     case (plan, PhysicalOp.Exchange(child)) =>
       walk(plan, child, parent union Set(0, 1))
     case (Plan.ReduceByKeyOp(source, _), PhysicalOp.HashAggregate(child, _)) =>

@@ -89,6 +89,6 @@ class TestColumnarGroupedSum
       .filterStringEquals("red")
       .map(_.toUpperCase(java.util.Locale.ENGLISH))
       .plan
-    ColumnarPlanner.lower(stringPipeline).map(_.shape) shouldBe Some("Project(Filter(Scan))")
+    ColumnarPlanner.lower(stringPipeline).map(_.shape) shouldBe Some("Pipeline1(Filter(Scan))")
     ColumnarPlanner.tryTake(stringPipeline, 1) shouldBe Some(Seq("RED"))
   }

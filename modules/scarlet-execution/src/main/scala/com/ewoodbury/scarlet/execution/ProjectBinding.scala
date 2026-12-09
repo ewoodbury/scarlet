@@ -36,14 +36,14 @@ private[execution] object ProjectBinding:
     tagged(child, Operator.Project, KernelChoice.Project, PhysicalOp.Project(child))
 
   /**
-   * One [[PhysicalOp.Pipeline]] of `length` steps. The tag has to be [[KernelChoice.Pipeline]].
+   * One [[PhysicalOp.Pipeline]] of `steps`. The tag has to be [[KernelChoice.Pipeline]].
    */
-  def pipeline(child: PhysicalOp, length: Int): Option[PhysicalOp] =
+  def pipeline(child: PhysicalOp, steps: List[ColumnarPlanner.ElementStep]): Option[PhysicalOp] =
     tagged(
       child,
       Operator.Pipeline,
       KernelChoice.Pipeline,
-      PhysicalOp.Pipeline(child, length),
+      PhysicalOp.Pipeline(child, steps),
     )
 
   private def tagged(
@@ -95,17 +95,11 @@ private[execution] object ProjectBinding:
             case _ => true
         case ColumnarPlanner.ElementStep.Project(_) => true
       }
-      val chunked = ordinary.grouped(4).foldLeft(Option(current)) { (parent, group) =>
-        parent.flatMap { op =>
-          group match
-            case List(ColumnarPlanner.ElementStep.Filter(_)) =>
-              Some(PhysicalOp.Filter(op, PhysicalOp.Slot.Element))
-            case List(ColumnarPlanner.ElementStep.Project(_)) =>
-              project(op)
-            case _ =>
-              pipeline(op, group.length)
-        }
-      }
+      val chunked = ordinary match
+        case Nil => Some(current)
+        case List(ColumnarPlanner.ElementStep.Filter(_)) =>
+          Some(PhysicalOp.Filter(current, PhysicalOp.Slot.Element))
+        case run => pipeline(current, run)
       chunked.flatMap { built =>
         rest match
           case ColumnarPlanner.ElementStep.Filter(_) :: tail =>
