@@ -143,14 +143,27 @@ private[execution] trait ColumnarPlannerNodes:
   private[execution] def below(plan: Plan[_], count: Int): Plan[_] = elementSteps(plan, count)._1
 
   /**
-   * The same element chain a plan of `steps` over `child` lowers to, for callers that carry the
-   * steps in a [[com.ewoodbury.scarlet.core.Rel]] instead of a plan. A kind that has no element
-   * lowering is [[scala.None]].
+   * One [[PhysicalOp.Pipeline]] per element chain, for a caller that carries the steps in a
+   * [[com.ewoodbury.scarlet.core.Rel]] instead of a plan.
+   *
+   * A rel chain states one node per step, so appending cannot nest: a step over an existing
+   * pipeline joins it, exactly as [[lowerElementSteps]] folds a stack of plan steps into one op.
+   * Only the kinds [[ColumnarInterpreterParts.pipeline]] runs are admitted; a bool or pair chain
+   * keeps the plan path.
    */
   private[execution] def elementChain(
       child: PhysicalOp,
       steps: List[ElementStep],
-  ): Option[PhysicalOp] = lowerElementSteps(child, steps)
+  ): Option[PhysicalOp] = child match
+    case PhysicalOp.Pipeline(base, existing) => Some(PhysicalOp.Pipeline(base, existing ++ steps))
+    // A bool chain is not an element section; it keeps its own lowering.
+    case _ if child.kind == PhysicalOp.Kind.Bools => lowerElementSteps(child, steps)
+    case _ =>
+      child.kind match
+        case PhysicalOp.Kind.Ints | PhysicalOp.Kind.Longs | PhysicalOp.Kind.Floats |
+            PhysicalOp.Kind.Float32s | PhysicalOp.Kind.Strings =>
+          Some(PhysicalOp.Pipeline(child, steps))
+        case _ => None
 
   protected def lowerElementSteps(
       child: PhysicalOp,

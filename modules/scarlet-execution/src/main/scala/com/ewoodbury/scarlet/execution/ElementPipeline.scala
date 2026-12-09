@@ -44,6 +44,8 @@ object ElementPipeline:
       value => function(value)
 
     steps match
+      case List(Filter(a)) =>
+        ColumnKernel.filterInt32(morsel.batch, 0, morsel.start, morsel.length, pred(a))
       case List(Project(a)) =>
         ColumnKernel.projectInt32(morsel.batch, 0, morsel.start, morsel.length, proj(a))
       case List(Filter(a), Filter(b)) =>
@@ -110,6 +112,10 @@ object ElementPipeline:
     import ColumnarPlanner.ElementStep.*
 
     steps match
+      case List(Filter(fn)) =>
+        // Named erasure boundary. declaredElement required apply$mcJZ$sp before lowering.
+        val keep = fn.asInstanceOf[Long => Boolean]
+        ColumnKernel.filterInt64(morsel.batch, 0, morsel.start, morsel.length, v => keep(v))
       case List(Project(fn)) =>
         // Named erasure boundary. declaredElement required apply$mcJJ$sp before lowering.
         val mapper = fn.asInstanceOf[Long => Long]
@@ -146,6 +152,8 @@ object ElementPipeline:
       value => function(value)
 
     steps match
+      case List(Filter(a)) =>
+        ColumnKernel.filterFloat64(morsel.batch, 0, morsel.start, morsel.length, pred(a))
       case List(Project(a)) =>
         ColumnKernel.projectFloat64(morsel.batch, 0, morsel.start, morsel.length, proj(a))
       case List(Filter(a), Filter(b)) =>
@@ -223,6 +231,8 @@ object ElementPipeline:
       value => ColumnarPlanner.stringResult(function(value))
 
     steps match
+      case List(Filter(a)) =>
+        ColumnKernel.filterUtf8(morsel.batch, 0, morsel.start, morsel.length, pred(a))
       case List(Project(a)) =>
         ColumnKernel.projectUtf8(morsel.batch, 0, morsel.start, morsel.length, proj(a))
       case List(Filter(a), Filter(b)) =>

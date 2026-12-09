@@ -70,9 +70,17 @@ private[execution] object RelStage:
     case Rel.Filter(input, column, compare) =>
       val (child, rest) = physical(input, sources)
       (child.flatMap(op => filter(op, column, compare)), rest)
-    case Rel.FilterOpaque(input, fn) =>
-      val (child, rest) = physical(input, sources)
-      (child.flatMap(op => filterOpaque(op, fn)), rest)
+    // An opaque run is one element chain, so it is lowered once, from the scan up: lowering a
+    // node at a time would emit a one-section pipeline, which no element kernel runs.
+    case rel @ (Rel.FilterOpaque(_, _) | Rel.Project(_, _)) if elementRun(rel).isDefined =>
+      val (base, steps) = elementRun(rel).getOrElse(
+        throw new IllegalArgumentException("an element run has no base"),
+      )
+      val (child, rest) = physical(base, sources)
+      (child.flatMap(op => ColumnarPlanner.elementChain(op, steps)), rest)
+    // A closure filter over anything but an element scan has no element chain to join; the row
+    // path finishes the node.
+    case Rel.FilterOpaque(_, _) => (None, sources)
     case Rel.Project(input, spec) =>
       val (child, rest) = physical(input, sources)
       (child.flatMap(op => project(op, spec)), rest)
@@ -266,26 +274,30 @@ private[execution] object RelStage:
       .fieldsOf(child)
       .flatMap(fields => ColumnStage.projectSteps(fields, spec))
       .map((steps, fields) => PhysicalOp.WideProject(child, steps, fields))
-      .orElse(elementProject(child, spec))
+      // A spec that is one opaque closure over the element itself is not a field project; the
+      // element run arm in `physical` lowers that chain.
 
   /**
-   * A filter carried as one typed closure. The element chain owns it, so it never becomes a column
-   * compare and a kind with no element steps is [[scala.None]].
+   * The element steps a rel node names, innermost first, when the run ends at an element scan.
+   * [[scala.None]] means the node belongs to another stage: a wide source has no element chain,
+   * and a project that reads a column other than the element itself is a column spec.
    */
-  private def filterOpaque(child: PhysicalOp, fn: AnyRef): Option[PhysicalOp] =
-    ColumnarPlanner.elementChain(child, List(ColumnarPlanner.ElementStep.Filter(fn)))
-
-  /**
-   * A project carried as one typed closure over the element itself — the shape an element `map`
-   * emits. A spec that reads any other column, or more than one, is not an element project.
-   */
-  private def elementProject(
-      child: PhysicalOp,
-      spec: Vector[(Expr, String)],
-  ): Option[PhysicalOp] = spec match
-    case Vector((Expr.Opaque(fn, inputs, _, _), _)) if inputs == Vector(Expr.Col(0)) =>
-      ColumnarPlanner.elementChain(child, List(ColumnarPlanner.ElementStep.Project(fn)))
+  private def elementRun(rel: Rel): Option[(Rel, List[ColumnarPlanner.ElementStep])] = rel match
+    case scan: Rel.ElemScan => Some((scan, Nil))
+    case Rel.FilterOpaque(input, fn) =>
+      elementRun(input).map((base, steps) => (base, steps :+ ColumnarPlanner.ElementStep.Filter(fn)))
+    case Rel.Project(input, spec) =>
+      elementStep(spec).flatMap(step =>
+        elementRun(input).map((base, steps) => (base, steps :+ step)),
+      )
     case _ => None
+
+  /** A project carried as one typed closure over the element itself — the shape an element `map` emits. */
+  private def elementStep(spec: Vector[(Expr, String)]): Option[ColumnarPlanner.ElementStep] =
+    spec match
+      case Vector((Expr.Opaque(fn, inputs, _, _), _)) if inputs == Vector(Expr.Col(0)) =>
+        Some(ColumnarPlanner.ElementStep.Project(fn))
+      case _ => None
 
   private def columnsOf(spec: Vector[(Expr, String)]): Vector[(Int, String)] =
     spec.collect { case (Expr.Col(o), name) => o -> name }

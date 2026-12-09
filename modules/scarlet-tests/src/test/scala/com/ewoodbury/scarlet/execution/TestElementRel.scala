@@ -53,7 +53,11 @@ class TestElementRel extends AnyFlatSpec with Matchers:
     val rel = Rel.FilterOpaque(Rel.ElemScan(), even)
     val viaRel = values(lowered(rel).getOrElse(fail("no element filter")))
     val viaPlan = ColumnarPlanner
-      .runLowered[Int](ints, ColumnarPlanner.lower(Plan.FilterOp(ints, even)).get, QueryContext.compatibility)
+      .runLowered[Int](
+        Plan.FilterOp(ints, even),
+        ColumnarPlanner.lower(Plan.FilterOp(ints, even)).get,
+        QueryContext.compatibility,
+      )
       .getOrElse(fail("the plan filter was not lowered"))
       .flatMap(_.data.iterator)
     viaRel shouldBe viaPlan
