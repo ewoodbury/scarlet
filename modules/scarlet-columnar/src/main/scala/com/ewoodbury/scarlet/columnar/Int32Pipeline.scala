@@ -7,17 +7,13 @@ import ColumnKernel.{Int32Map, Int32Predicate}
  *
  * A filter drops a null without calling the predicate. A project skips a null and stores 0. When
  * every row of the scanned range is present, the loop does not test the validity bit. A sum or
- * count reads `[start, start + length)` on the column. The batch entry uses the whole column.
- * [[sumPPPPP]] folds one more map into the sum. [[sumEncoded]] and [[countEncoded]] fold a chain
- * that did not get its own pattern. None of those sums or counts allocate an output column.
- * Collect patterns of length 2–4 are [[Int32Fuse]]. Each collect scans the morsel range.
- * The output batch covers only that range.
+ * count reads `[start, start + length)` on the column. [[sumPPPPP]] folds one more map into the
+ * sum. [[sumEncoded]] and [[countEncoded]] fold a chain that did not get its own pattern. None of
+ * those sums or counts allocate an output column. Collect patterns of length 2–4 are
+ * [[Int32Fuse]]. Each collect scans the morsel range. The output batch covers only that range.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 object Int32Pipeline:
-
-  def sumFF(batch: ColumnBatch, first: Int32Predicate, second: Int32Predicate): Long =
-    sumFF(singleInt(batch), 0, batch.length, first, second)
 
   private[scarlet] def sumFF(
       column: Int32Column,
@@ -32,15 +28,6 @@ object Int32Pipeline:
       length,
       true,
       value => if (first(value) && second(value)) then accepted(value) else 0L,
-    )
-
-  def sumFP(batch: ColumnBatch, first: Int32Predicate, second: Int32Map): Long =
-    sumFP(
-      singleInt(batch),
-      0,
-      batch.length,
-      value => first(value),
-      value => second(value),
     )
 
   /**
@@ -77,9 +64,6 @@ object Int32Pipeline:
       }
     total
 
-  def sumPF(batch: ColumnBatch, first: Int32Map, second: Int32Predicate): Long =
-    sumPF(singleInt(batch), 0, batch.length, first, second)
-
   private[scarlet] def sumPF(
       column: Int32Column,
       start: Int,
@@ -97,9 +81,6 @@ object Int32Pipeline:
         if (second(mapped)) then accepted(mapped) else 0L,
     )
 
-  def sumPP(batch: ColumnBatch, first: Int32Map, second: Int32Map): Long =
-    sumPP(singleInt(batch), 0, batch.length, first, second)
-
   private[scarlet] def sumPP(
       column: Int32Column,
       start: Int,
@@ -107,14 +88,6 @@ object Int32Pipeline:
       first: Int32Map,
       second: Int32Map,
   ): Long = sumInt32(column, start, length, false, value => accepted(second(first(value))))
-
-  def sumFFF(
-      batch: ColumnBatch,
-      first: Int32Predicate,
-      second: Int32Predicate,
-      third: Int32Predicate,
-  ): Long =
-    sumFFF(singleInt(batch), 0, batch.length, first, second, third)
 
   private[scarlet] def sumFFF(
       column: Int32Column,
@@ -132,14 +105,6 @@ object Int32Pipeline:
       value => if (first(value) && second(value) && third(value)) then accepted(value) else 0L,
     )
 
-  def sumFFP(
-      batch: ColumnBatch,
-      first: Int32Predicate,
-      second: Int32Predicate,
-      third: Int32Map,
-  ): Long =
-    sumFFP(singleInt(batch), 0, batch.length, first, second, third)
-
   private[scarlet] def sumFFP(
       column: Int32Column,
       start: Int,
@@ -155,14 +120,6 @@ object Int32Pipeline:
       true,
       value => if (first(value) && second(value)) then accepted(third(value)) else 0L,
     )
-
-  def sumFPF(
-      batch: ColumnBatch,
-      first: Int32Predicate,
-      second: Int32Map,
-      third: Int32Predicate,
-  ): Long =
-    sumFPF(singleInt(batch), 0, batch.length, first, second, third)
 
   private[scarlet] def sumFPF(
       column: Int32Column,
@@ -184,9 +141,6 @@ object Int32Pipeline:
         else 0L,
     )
 
-  def sumFPP(batch: ColumnBatch, first: Int32Predicate, second: Int32Map, third: Int32Map): Long =
-    sumFPP(singleInt(batch), 0, batch.length, first, second, third)
-
   private[scarlet] def sumFPP(
       column: Int32Column,
       start: Int,
@@ -202,14 +156,6 @@ object Int32Pipeline:
       true,
       value => if (first(value)) then accepted(third(second(value))) else 0L,
     )
-
-  def sumPFF(
-      batch: ColumnBatch,
-      first: Int32Map,
-      second: Int32Predicate,
-      third: Int32Predicate,
-  ): Long =
-    sumPFF(singleInt(batch), 0, batch.length, first, second, third)
 
   private[scarlet] def sumPFF(
       column: Int32Column,
@@ -229,9 +175,6 @@ object Int32Pipeline:
         if (second(mapped) && third(mapped)) then accepted(mapped) else 0L,
     )
 
-  def sumPFP(batch: ColumnBatch, first: Int32Map, second: Int32Predicate, third: Int32Map): Long =
-    sumPFP(singleInt(batch), 0, batch.length, first, second, third)
-
   private[scarlet] def sumPFP(
       column: Int32Column,
       start: Int,
@@ -249,9 +192,6 @@ object Int32Pipeline:
         val mapped = first(value)
         if (second(mapped)) then accepted(third(mapped)) else 0L,
     )
-
-  def sumPPF(batch: ColumnBatch, first: Int32Map, second: Int32Map, third: Int32Predicate): Long =
-    sumPPF(singleInt(batch), 0, batch.length, first, second, third)
 
   private[scarlet] def sumPPF(
       column: Int32Column,
@@ -271,9 +211,6 @@ object Int32Pipeline:
         if (third(mapped)) then accepted(mapped) else 0L,
     )
 
-  def sumPPP(batch: ColumnBatch, first: Int32Map, second: Int32Map, third: Int32Map): Long =
-    sumPPP(singleInt(batch), 0, batch.length, first, second, third)
-
   private[scarlet] def sumPPP(
       column: Int32Column,
       start: Int,
@@ -282,15 +219,6 @@ object Int32Pipeline:
       second: Int32Map,
       third: Int32Map,
   ): Long = sumInt32(column, start, length, false, value => accepted(third(second(first(value)))))
-
-  def sumFFFF(
-      batch: ColumnBatch,
-      first: Int32Predicate,
-      second: Int32Predicate,
-      third: Int32Predicate,
-      fourth: Int32Predicate,
-  ): Long =
-    sumFFFF(singleInt(batch), 0, batch.length, first, second, third, fourth)
 
   private[scarlet] def sumFFFF(
       column: Int32Column,
@@ -311,15 +239,6 @@ object Int32Pipeline:
         else 0L,
     )
 
-  def sumFFFP(
-      batch: ColumnBatch,
-      first: Int32Predicate,
-      second: Int32Predicate,
-      third: Int32Predicate,
-      fourth: Int32Map,
-  ): Long =
-    sumFFFP(singleInt(batch), 0, batch.length, first, second, third, fourth)
-
   private[scarlet] def sumFFFP(
       column: Int32Column,
       start: Int,
@@ -337,15 +256,6 @@ object Int32Pipeline:
       value =>
         if (first(value) && second(value) && third(value)) then accepted(fourth(value)) else 0L,
     )
-
-  def sumFFPF(
-      batch: ColumnBatch,
-      first: Int32Predicate,
-      second: Int32Predicate,
-      third: Int32Map,
-      fourth: Int32Predicate,
-  ): Long =
-    sumFFPF(singleInt(batch), 0, batch.length, first, second, third, fourth)
 
   private[scarlet] def sumFFPF(
       column: Int32Column,
@@ -368,15 +278,6 @@ object Int32Pipeline:
         else 0L,
     )
 
-  def sumFFPP(
-      batch: ColumnBatch,
-      first: Int32Predicate,
-      second: Int32Predicate,
-      third: Int32Map,
-      fourth: Int32Map,
-  ): Long =
-    sumFFPP(singleInt(batch), 0, batch.length, first, second, third, fourth)
-
   private[scarlet] def sumFFPP(
       column: Int32Column,
       start: Int,
@@ -393,15 +294,6 @@ object Int32Pipeline:
       true,
       value => if (first(value) && second(value)) then accepted(fourth(third(value))) else 0L,
     )
-
-  def sumFPFF(
-      batch: ColumnBatch,
-      first: Int32Predicate,
-      second: Int32Map,
-      third: Int32Predicate,
-      fourth: Int32Predicate,
-  ): Long =
-    sumFPFF(singleInt(batch), 0, batch.length, first, second, third, fourth)
 
   private[scarlet] def sumFPFF(
       column: Int32Column,
@@ -424,15 +316,6 @@ object Int32Pipeline:
         else 0L,
     )
 
-  def sumFPFP(
-      batch: ColumnBatch,
-      first: Int32Predicate,
-      second: Int32Map,
-      third: Int32Predicate,
-      fourth: Int32Map,
-  ): Long =
-    sumFPFP(singleInt(batch), 0, batch.length, first, second, third, fourth)
-
   private[scarlet] def sumFPFP(
       column: Int32Column,
       start: Int,
@@ -453,15 +336,6 @@ object Int32Pipeline:
           if (third(mapped)) then accepted(fourth(mapped)) else 0L
         else 0L,
     )
-
-  def sumFPPF(
-      batch: ColumnBatch,
-      first: Int32Predicate,
-      second: Int32Map,
-      third: Int32Map,
-      fourth: Int32Predicate,
-  ): Long =
-    sumFPPF(singleInt(batch), 0, batch.length, first, second, third, fourth)
 
   private[scarlet] def sumFPPF(
       column: Int32Column,
@@ -484,15 +358,6 @@ object Int32Pipeline:
         else 0L,
     )
 
-  def sumFPPP(
-      batch: ColumnBatch,
-      first: Int32Predicate,
-      second: Int32Map,
-      third: Int32Map,
-      fourth: Int32Map,
-  ): Long =
-    sumFPPP(singleInt(batch), 0, batch.length, first, second, third, fourth)
-
   private[scarlet] def sumFPPP(
       column: Int32Column,
       start: Int,
@@ -509,15 +374,6 @@ object Int32Pipeline:
       true,
       value => if (first(value)) then accepted(fourth(third(second(value)))) else 0L,
     )
-
-  def sumPFFF(
-      batch: ColumnBatch,
-      first: Int32Map,
-      second: Int32Predicate,
-      third: Int32Predicate,
-      fourth: Int32Predicate,
-  ): Long =
-    sumPFFF(singleInt(batch), 0, batch.length, first, second, third, fourth)
 
   private[scarlet] def sumPFFF(
       column: Int32Column,
@@ -538,15 +394,6 @@ object Int32Pipeline:
         if (second(mapped) && third(mapped) && fourth(mapped)) then accepted(mapped) else 0L,
     )
 
-  def sumPFFP(
-      batch: ColumnBatch,
-      first: Int32Map,
-      second: Int32Predicate,
-      third: Int32Predicate,
-      fourth: Int32Map,
-  ): Long =
-    sumPFFP(singleInt(batch), 0, batch.length, first, second, third, fourth)
-
   private[scarlet] def sumPFFP(
       column: Int32Column,
       start: Int,
@@ -565,15 +412,6 @@ object Int32Pipeline:
         val mapped = first(value)
         if (second(mapped) && third(mapped)) then accepted(fourth(mapped)) else 0L,
     )
-
-  def sumPFPF(
-      batch: ColumnBatch,
-      first: Int32Map,
-      second: Int32Predicate,
-      third: Int32Map,
-      fourth: Int32Predicate,
-  ): Long =
-    sumPFPF(singleInt(batch), 0, batch.length, first, second, third, fourth)
 
   private[scarlet] def sumPFPF(
       column: Int32Column,
@@ -597,15 +435,6 @@ object Int32Pipeline:
         else 0L,
     )
 
-  def sumPFPP(
-      batch: ColumnBatch,
-      first: Int32Map,
-      second: Int32Predicate,
-      third: Int32Map,
-      fourth: Int32Map,
-  ): Long =
-    sumPFPP(singleInt(batch), 0, batch.length, first, second, third, fourth)
-
   private[scarlet] def sumPFPP(
       column: Int32Column,
       start: Int,
@@ -624,15 +453,6 @@ object Int32Pipeline:
         val mapped = first(value)
         if (second(mapped)) then accepted(fourth(third(mapped))) else 0L,
     )
-
-  def sumPPFF(
-      batch: ColumnBatch,
-      first: Int32Map,
-      second: Int32Map,
-      third: Int32Predicate,
-      fourth: Int32Predicate,
-  ): Long =
-    sumPPFF(singleInt(batch), 0, batch.length, first, second, third, fourth)
 
   private[scarlet] def sumPPFF(
       column: Int32Column,
@@ -653,15 +473,6 @@ object Int32Pipeline:
         if (third(mapped) && fourth(mapped)) then accepted(mapped) else 0L,
     )
 
-  def sumPPFP(
-      batch: ColumnBatch,
-      first: Int32Map,
-      second: Int32Map,
-      third: Int32Predicate,
-      fourth: Int32Map,
-  ): Long =
-    sumPPFP(singleInt(batch), 0, batch.length, first, second, third, fourth)
-
   private[scarlet] def sumPPFP(
       column: Int32Column,
       start: Int,
@@ -680,15 +491,6 @@ object Int32Pipeline:
         val mapped = second(first(value))
         if (third(mapped)) then accepted(fourth(mapped)) else 0L,
     )
-
-  def sumPPPF(
-      batch: ColumnBatch,
-      first: Int32Map,
-      second: Int32Map,
-      third: Int32Map,
-      fourth: Int32Predicate,
-  ): Long =
-    sumPPPF(singleInt(batch), 0, batch.length, first, second, third, fourth)
 
   private[scarlet] def sumPPPF(
       column: Int32Column,
@@ -709,15 +511,6 @@ object Int32Pipeline:
         if (fourth(mapped)) then accepted(mapped) else 0L,
     )
 
-  def sumPPPP(
-      batch: ColumnBatch,
-      first: Int32Map,
-      second: Int32Map,
-      third: Int32Map,
-      fourth: Int32Map,
-  ): Long =
-    sumPPPP(singleInt(batch), 0, batch.length, first, second, third, fourth)
-
   private[scarlet] def sumPPPP(
       column: Int32Column,
       start: Int,
@@ -730,16 +523,6 @@ object Int32Pipeline:
     sumInt32(column, start, length, false, value => accepted(fourth(third(second(first(value))))))
 
   /** Five maps in one sum. The fifth map is not written as a column. */
-
-  def sumPPPPP(
-      batch: ColumnBatch,
-      first: Int32Map,
-      second: Int32Map,
-      third: Int32Map,
-      fourth: Int32Map,
-      fifth: Int32Map,
-  ): Long =
-    sumPPPPP(singleInt(batch), 0, batch.length, first, second, third, fourth, fifth)
 
   private[scarlet] def sumPPPPP(
       column: Int32Column,
@@ -759,9 +542,6 @@ object Int32Pipeline:
       value => accepted(fifth(fourth(third(second(first(value)))))),
     )
 
-  def sumFiltered(batch: ColumnBatch, predicate: Int32Predicate): Long =
-    sumFiltered(singleInt(batch), 0, batch.length, predicate)
-
   private[scarlet] def sumFiltered(
       column: Int32Column,
       start: Int,
@@ -775,9 +555,6 @@ object Int32Pipeline:
       true,
       value => if (predicate(value)) then accepted(value) else 0L,
     )
-
-  def sumProjected(batch: ColumnBatch, mapper: Int32Map): Long =
-    sumProjected(singleInt(batch), 0, batch.length, mapper)
 
   private[scarlet] def sumProjected(
       column: Int32Column,
@@ -798,12 +575,8 @@ object Int32Pipeline:
    * kept row is [[encoded]]. `compact` is true when a filter can drop a row. Does not allocate.
    *
    * This is the [[sumInt32]] walk with a runtime `compact` flag. [[sumInt32]] inlines that flag,
-   * which a function value passed in from the planner cannot do. The batch entry scans from row 0.
+   * which a function value passed in from the planner cannot do.
    */
-
-  def sumEncoded(batch: ColumnBatch, compact: Boolean, process: Int => Long): Long =
-    val column = singleInt(batch)
-    sumEncoded(column, 0, column.length, compact, process)
 
   private[scarlet] def sumEncoded(
       column: Int32Column,
@@ -835,16 +608,12 @@ object Int32Pipeline:
   /**
    * Count rows of `process` over `[start, start + length)` without writing them. `compact` counts
    * survivors and drops nulls. A map-only chain returns `length`, which still includes null slots,
-   * after calling `process` on the present ones. The batch entry scans from row 0.
+   * after calling `process` on the present ones.
    *
    * When `compact` is false, `kept` is discarded and the low-bit test does not decide the count.
    * `process` still has to run on every present row: a map-only count calls the mappers for their
    * effects, and dropping that call would skip them.
    */
-
-  def countEncoded(batch: ColumnBatch, compact: Boolean, process: Int => Long): Long =
-    val column = singleInt(batch)
-    countEncoded(column, 0, column.length, compact, process)
 
   private[scarlet] def countEncoded(
       column: Int32Column,

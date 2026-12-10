@@ -155,23 +155,19 @@ private[execution] trait ColumnarPlannerNodes:
    * [[com.ewoodbury.scarlet.core.Rel]] instead of a plan.
    *
    * A rel chain states one node per step, so appending cannot nest: a step over an existing
-   * pipeline joins it, exactly as [[lowerElementSteps]] folds a stack of plan steps into one op.
-   * Only the kinds [[ColumnarInterpreterParts.pipeline]] runs are admitted; a bool or pair chain
-   * keeps the plan path.
+   * pipeline joins it, exactly as [[lowerElementSteps]] folds a stack of plan steps into one op. A
+   * pair chain keeps the plan path. Bools, float32, and the element kinds go to
+   * [[lowerElementSteps]], which keeps one filter as [[PhysicalOp.Filter]].
    */
   private[execution] def elementChain(
       child: PhysicalOp,
       steps: List[ElementStep],
   ): Option[PhysicalOp] = child match
     case PhysicalOp.Pipeline(base, existing) => Some(PhysicalOp.Pipeline(base, existing ++ steps))
-    // A bool chain is not an element section; it keeps its own lowering.
-    case _ if child.kind == PhysicalOp.Kind.Bools => lowerElementSteps(child, steps)
     case _ =>
       child.kind match
         case PhysicalOp.Kind.Ints | PhysicalOp.Kind.Longs | PhysicalOp.Kind.Floats |
-            PhysicalOp.Kind.Float32s | PhysicalOp.Kind.Strings =>
-          // One filter stays [[PhysicalOp.Filter]]. A dictionary string filter splits out. A run
-          // of steps is one pipeline. [[lowerElementSteps]] is that decision.
+            PhysicalOp.Kind.Float32s | PhysicalOp.Kind.Strings | PhysicalOp.Kind.Bools =>
           lowerElementSteps(child, steps)
         case _ => None
 

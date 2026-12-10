@@ -111,20 +111,6 @@ object ElementPipeline:
   def longs(morsel: Morsel, steps: List[ColumnarPlanner.ElementStep]): ColumnBatch =
     import ColumnarPlanner.ElementStep.*
 
-    steps match
-      case List(Filter(fn)) =>
-        // Named erasure boundary. declaredElement required apply$mcZJ$sp before lowering.
-        val keep = fn.asInstanceOf[Long => Boolean]
-        ColumnKernel.filterInt64(morsel.batch, 0, morsel.start, morsel.length, v => keep(v))
-      case List(Project(fn)) =>
-        // Named erasure boundary. declaredElement required apply$mcJJ$sp before lowering.
-        val mapper = fn.asInstanceOf[Long => Long]
-        ColumnKernel.projectInt64(morsel.batch, 0, morsel.start, morsel.length, v => mapper(v))
-      case _ => longChain(morsel, steps)
-
-  private def longChain(morsel: Morsel, steps: List[ColumnarPlanner.ElementStep]): ColumnBatch =
-    import ColumnarPlanner.ElementStep.*
-
     Int64Pipeline(
       morsel,
       steps.map {
