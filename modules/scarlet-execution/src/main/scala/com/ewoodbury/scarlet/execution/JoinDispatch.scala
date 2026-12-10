@@ -214,10 +214,8 @@ private[execution] object JoinDispatch:
             probe.map { batch =>
               LongHashJoin.innerInt64(table, HashJoin.JoinSide(batch, key = 0, value = 1))
             }
-        // innerInt64 writes (key, build value, probe value). The int broadcast kernel writes
-        // (key, probe value, build value), so this swap is the other way around: building the
-        /* right child publishes (key, right, left) and has to be swapped back to (key, left,
-         * right). */
+        // innerInt64 writes (key, build, probe). Building the right child publishes
+        // (key, right, left), so those value columns swap back to (key, left, right).
         val ordered = side match
           case PhysicalOp.BuildSide.Right => ColumnBatches.swapValueColumns(joined)
           case PhysicalOp.BuildSide.Left => joined
