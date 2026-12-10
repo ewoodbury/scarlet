@@ -748,7 +748,7 @@ final case class DistCollection[A](plan: Plan[A]):
   def join[K, V, W](other: DistCollection[(K, W)])(using
       ev: A =:= (K, V),
   ): DistCollection[(K, (V, W))] =
-    DistCollection(Plan.JoinOp(kvPlan, other.plan, None))
+    DistCollection(TypedJoin.plan(kvPlan, other.plan, JoinPlace.Inner, None))
 
   /**
    * Transformation: Left-outer-joins this collection with another by key, requiring a shuffle.
@@ -762,7 +762,7 @@ final case class DistCollection[A](plan: Plan[A]):
   def leftOuterJoin[K, V, W](other: DistCollection[(K, W)])(using
       ev: A =:= (K, V),
   ): DistCollection[(K, (V, Option[W]))] =
-    DistCollection(Plan.LeftOuterJoinOp(kvPlan, other.plan, None))
+    DistCollection(TypedJoin.plan(kvPlan, other.plan, JoinPlace.Left, None))
 
   /**
    * Transformation: Right-outer-joins this collection with another by key, requiring a shuffle.
@@ -776,7 +776,7 @@ final case class DistCollection[A](plan: Plan[A]):
   def rightOuterJoin[K, V, W](other: DistCollection[(K, W)])(using
       ev: A =:= (K, V),
   ): DistCollection[(K, (Option[V], W))] =
-    DistCollection(Plan.RightOuterJoinOp(kvPlan, other.plan, None))
+    DistCollection(TypedJoin.plan(kvPlan, other.plan, JoinPlace.Right, None))
 
   /**
    * Transformation: Full-outer-joins this collection with another by key, requiring a shuffle.
@@ -792,7 +792,7 @@ final case class DistCollection[A](plan: Plan[A]):
   def fullOuterJoin[K, V, W](other: DistCollection[(K, W)])(using
       ev: A =:= (K, V),
   ): DistCollection[(K, (Option[V], Option[W]))] =
-    DistCollection(Plan.FullOuterJoinOp(kvPlan, other.plan, None))
+    DistCollection(TypedJoin.plan(kvPlan, other.plan, JoinPlace.Full, None))
 
   /**
    * Transformation: Joins this collection with another collection by key using shuffle-hash join.
@@ -803,10 +803,11 @@ final case class DistCollection[A](plan: Plan[A]):
       ev: A =:= (K, V),
   ): DistCollection[(K, (V, W))] =
     DistCollection(
-      Plan.JoinOp(
+      TypedJoin.plan(
         kvPlan,
         other.plan,
-        Some(Plan.JoinStrategy.ShuffleHash),
+        JoinPlace.Inner,
+        Some(JoinHint.ShuffleHash),
       ),
     )
 
@@ -819,10 +820,11 @@ final case class DistCollection[A](plan: Plan[A]):
       ev: A =:= (K, V),
   ): DistCollection[(K, (V, W))] =
     DistCollection(
-      Plan.JoinOp(
+      TypedJoin.plan(
         kvPlan,
         other.plan,
-        Some(Plan.JoinStrategy.SortMerge),
+        JoinPlace.Inner,
+        Some(JoinHint.SortMerge),
       ),
     )
 
@@ -836,10 +838,11 @@ final case class DistCollection[A](plan: Plan[A]):
       ev: A =:= (K, V),
   ): DistCollection[(K, (V, W))] =
     DistCollection(
-      Plan.JoinOp(
+      TypedJoin.plan(
         kvPlan,
         other.plan,
-        Some(Plan.JoinStrategy.Broadcast),
+        JoinPlace.Inner,
+        Some(JoinHint.Broadcast),
       ),
     )
 

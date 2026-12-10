@@ -18,7 +18,10 @@ import com.ewoodbury.scarlet.core.*
 private[execution] object WideJoinRows:
 
   def partitions(plan: Plan[WideRow]): Seq[Partition[WideRow]] = plan match
-    case Plan.RelOp(Rel.Join(left, right, leftKey, rightKey, _, false), sources) =>
+    case Plan.RelOp(
+          Rel.Join(left, right, leftKey, rightKey, _, false, JoinPlace.Wide, _),
+          sources,
+        ) =>
       val (leftSources, rightSources) = sources.splitAt(scans(left))
       val (leftFields, leftRows) = materialize(Plan.RelOp(left, leftSources))
       val (rightFields, rightRows) = materialize(Plan.RelOp(right, rightSources))
@@ -39,7 +42,7 @@ private[execution] object WideJoinRows:
     case Rel.Limit(input, _, _) => scans(input)
     case Rel.Distinct(input) => scans(input)
     case Rel.Window(input, _, _, _, _) => scans(input)
-    case Rel.Join(left, right, _, _, _, _) => scans(left) + scans(right)
+    case Rel.Join(left, right, _, _, _, _, _, _) => scans(left) + scans(right)
     case Rel.Union(left, right) => scans(left) + scans(right)
     case Rel.Intersect(left, right, _) => scans(left) + scans(right)
     case Rel.Except(left, right, _) => scans(left) + scans(right)

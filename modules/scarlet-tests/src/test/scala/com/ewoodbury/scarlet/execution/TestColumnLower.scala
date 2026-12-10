@@ -39,7 +39,7 @@ class TestColumnLower extends AnyFlatSpec with Matchers:
       right: DistCollection[WideRow],
   ): Unit =
     columnOf(planned) match
-      case Rel.Join(_, _, leftKey, rightKey, broadcast, outer) =>
+      case Rel.Join(_, _, leftKey, rightKey, broadcast, outer, _, _) =>
         val rebuilt =
           ColumnLower.lowerJoin(
             physical(left),

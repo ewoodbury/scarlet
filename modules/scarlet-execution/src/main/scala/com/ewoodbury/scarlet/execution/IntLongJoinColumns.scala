@@ -125,13 +125,13 @@ private[execution] object IntLongJoinColumns:
       plan: Plan[_],
   ): Option[(Option[Plan.JoinStrategy], Plan[_], Plan[_])] =
     (place, plan) match
-      case (Place.Inner, Plan.JoinOp(left, right, requested)) =>
+      case (Place.Inner, AsJoin(left, right, requested)) =>
         Some((requested, left, right))
-      case (Place.Left, Plan.LeftOuterJoinOp(left, right, requested)) =>
+      case (Place.Left, AsLeftJoin(left, right, requested)) =>
         Some((requested, left, right))
-      case (Place.Right, Plan.RightOuterJoinOp(left, right, requested)) =>
+      case (Place.Right, AsRightJoin(left, right, requested)) =>
         Some((requested, left, right))
-      case (Place.Full, Plan.FullOuterJoinOp(left, right, requested)) =>
+      case (Place.Full, AsFullJoin(left, right, requested)) =>
         Some((requested, left, right))
       case _ => None
 

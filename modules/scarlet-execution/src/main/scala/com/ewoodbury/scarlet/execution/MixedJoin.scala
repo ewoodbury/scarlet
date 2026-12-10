@@ -44,10 +44,10 @@ private[execution] object MixedJoin:
     case Left, Right
 
   private def bound(plan: Plan[_], query: QueryContext): Option[Side] = plan match
-    case Plan.JoinOp(left, right, _) => one(left, right, query)
-    case Plan.LeftOuterJoinOp(left, right, _) => one(left, right, query)
-    case Plan.RightOuterJoinOp(left, right, _) => one(left, right, query)
-    case Plan.FullOuterJoinOp(left, right, _) => one(left, right, query)
+    case AsJoin(left, right, _) => one(left, right, query)
+    case AsLeftJoin(left, right, _) => one(left, right, query)
+    case AsRightJoin(left, right, _) => one(left, right, query)
+    case AsFullJoin(left, right, _) => one(left, right, query)
     case _ => None
 
   private def one(left: Plan[_], right: Plan[_], query: QueryContext): Option[Side] =
@@ -60,10 +60,10 @@ private[execution] object MixedJoin:
       case _ => None
 
   private def child(plan: Plan[_], side: Side): Plan[_] = plan match
-    case Plan.JoinOp(left, right, _) => picked(side, left, right)
-    case Plan.LeftOuterJoinOp(left, right, _) => picked(side, left, right)
-    case Plan.RightOuterJoinOp(left, right, _) => picked(side, left, right)
-    case Plan.FullOuterJoinOp(left, right, _) => picked(side, left, right)
+    case AsJoin(left, right, _) => picked(side, left, right)
+    case AsLeftJoin(left, right, _) => picked(side, left, right)
+    case AsRightJoin(left, right, _) => picked(side, left, right)
+    case AsFullJoin(left, right, _) => picked(side, left, right)
     case _ => throw new IllegalStateException("mixed join has no side")
 
   private def picked(side: Side, left: Plan[_], right: Plan[_]): Plan[_] = side match
@@ -119,13 +119,13 @@ private[execution] object MixedJoin:
     val rows = parts.asInstanceOf[Seq[Partition[(Any, Any)]]]
     val source = Plan.Source(rows)
     val rewritten: Plan[_] = plan match
-      case Plan.JoinOp(left, right, strategy) =>
+      case AsJoin(left, right, strategy) =>
         joined(side, source, left, right, Plan.JoinOp(_, _, strategy))
-      case Plan.LeftOuterJoinOp(left, right, strategy) =>
+      case AsLeftJoin(left, right, strategy) =>
         joined(side, source, left, right, Plan.LeftOuterJoinOp(_, _, strategy))
-      case Plan.RightOuterJoinOp(left, right, strategy) =>
+      case AsRightJoin(left, right, strategy) =>
         joined(side, source, left, right, Plan.RightOuterJoinOp(_, _, strategy))
-      case Plan.FullOuterJoinOp(left, right, strategy) =>
+      case AsFullJoin(left, right, strategy) =>
         joined(side, source, left, right, Plan.FullOuterJoinOp(_, _, strategy))
       case _ => throw new IllegalStateException("mixed join has no side")
     rewritten.asInstanceOf[Plan[A]]

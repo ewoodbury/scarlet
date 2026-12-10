@@ -39,7 +39,7 @@ private[execution] object HintedJoin:
       op: PhysicalOp,
   ): Option[(Plan[_], Plan[_], PhysicalOp, PhysicalOp)] =
     plan match
-      case Plan.JoinOp(left, right, strategy)
+      case AsJoin(left, right, strategy)
           if JoinLowering.acceptsShuffleHash(strategy) ||
             JoinLowering.hintedInnerHashed(strategy) =>
         op match

@@ -564,7 +564,7 @@ trait ColumnarContractFixture extends Matchers:
     case Rel.FilterOpaque(_, _) => PlanNode.Filter
     case Rel.Filter(_, _, _) => PlanNode.Filter
     case Rel.Project(_, _) => PlanNode.Map
-    case Rel.Join(_, _, _, _, _, _) => PlanNode.Join
+    case Rel.Join(_, _, _, _, _, _, _, _) => PlanNode.Join
     case Rel.Aggregate(_, _, _) => PlanNode.ReduceByKey
     case Rel.Sort(_, _) | Rel.Limit(_, _, _) => PlanNode.SortBy
     case Rel.Union(_, _) => PlanNode.Union

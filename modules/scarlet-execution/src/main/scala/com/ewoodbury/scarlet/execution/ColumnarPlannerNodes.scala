@@ -50,6 +50,7 @@ private[execution] trait ColumnarPlannerNodes:
         case _ => None
     case Plan.WindowOp(source, partitions, keys, calls, frame) =>
       lowerChild(source).flatMap(child => WindowLowering(child, partitions, keys, calls, frame))
+    case plan if JoinLowering.isJoin(plan) => JoinLowering.lower(plan, lowerChild)
     case Plan.RelOp(rel, sources) if sources.nonEmpty =>
       val (op, rest) = RelStage.physical(rel, sources)
       if rest.nonEmpty then None else op
@@ -99,7 +100,6 @@ private[execution] trait ColumnarPlannerNodes:
       AggregateBinding.countSum(source, lowerChild)
     case Plan.ExtremumByKeyOp(source, minimum) =>
       AggregateBinding.extremum(source, minimum, lowerChild)
-    case plan if JoinLowering.isJoin(plan) => JoinLowering.lower(plan, lowerChild)
     case Plan.SortByIntKeyOp(source) =>
       SortLowering.lowerInt(source, lowerPlan)
     case Plan.SortByIntValueDescOp(source) =>

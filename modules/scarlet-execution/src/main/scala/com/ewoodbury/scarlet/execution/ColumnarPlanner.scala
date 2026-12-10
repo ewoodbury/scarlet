@@ -794,7 +794,8 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
    * and present it as the result.
    */
   override protected def lowerPlan(plan: Plan[_]): Option[PhysicalOp] =
-    val (base, steps) = elementSteps(plan, Int.MaxValue)
+    val opened = JoinLowering.peel(plan)
+    val (base, steps) = elementSteps(opened, Int.MaxValue)
     steps match
       case Nil => lowerPlanNode(base)
       case List(ElementStep.Filter(_)) =>
