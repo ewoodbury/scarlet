@@ -28,42 +28,6 @@ private[execution] object JoinLowering:
   private[execution] def isTyped(plan: Plan[_]): Boolean = opened(plan).isDefined
 
   /**
-   * Rewrites a typed rel join back to the join op the rest of the planner matches.
-   *
-   * A map, filter, count, or reduce above the join is rebuilt only when its child changes. The
-   * casts restore the erased plans and closures the wrappers already stored.
-   */
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-    ),
-  )
-  private[execution] def peel(plan: Plan[_]): Plan[_] = plan match
-    case typed if isTyped(typed) => legacy(typed)
-    case Plan.MapOp(source, mapper) =>
-      val opened = peel(source)
-      if opened.eq(source) then plan
-      else Plan.MapOp(opened.asInstanceOf[Plan[Any]], mapper.asInstanceOf[Any => Any])
-    case Plan.FilterOp(source, predicate) =>
-      val opened = peel(source)
-      if opened.eq(source) then plan
-      else Plan.FilterOp(opened.asInstanceOf[Plan[Any]], predicate.asInstanceOf[Any => Boolean])
-    case Plan.CountByKeyOp(source) =>
-      val opened = peel(source)
-      if opened.eq(source) then plan
-      else Plan.CountByKeyOp(opened.asInstanceOf[Plan[(Any, Any)]])
-    case Plan.ReduceByKeyOp(source, reduceFunc) =>
-      val opened = peel(source)
-      if opened.eq(source) then plan
-      else
-        Plan.ReduceByKeyOp(
-          opened.asInstanceOf[Plan[(Any, Any)]],
-          reduceFunc.asInstanceOf[(Any, Any) => Any],
-        )
-    case other => other
-
-  /**
    * The join op the row scheduler already runs. A plan that is not a typed rel is unchanged.
    *
    * The sources are the two pair plans the typed API stored. The cast only restores that erasure.
