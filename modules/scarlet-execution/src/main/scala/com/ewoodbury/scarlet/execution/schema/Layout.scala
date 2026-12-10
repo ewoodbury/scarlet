@@ -133,53 +133,34 @@ private[execution] object Layout:
       columns(node.kind)
     case node: PhysicalOp.SortByStringValueDesc =>
       columns(node.kind)
+    // The side follows the outer suffix. The kind stays the node's own kind.
     case node @ (_: PhysicalOp.HashJoin | _: PhysicalOp.SortMergeJoin |
-        _: PhysicalOp.BroadcastJoin) =>
-      join(node.kind, OuterSide.Inner)
-    case node @ (_: PhysicalOp.LongHashJoin | _: PhysicalOp.LongBroadcastJoin |
-        _: PhysicalOp.LongSortMergeJoin) =>
-      join(node.kind, OuterSide.Inner)
-    case node @ (_: PhysicalOp.StringHashJoin | _: PhysicalOp.StringBroadcastJoin |
-        _: PhysicalOp.StringSortMergeJoin) =>
+        _: PhysicalOp.BroadcastJoin | _: PhysicalOp.LongHashJoin |
+        _: PhysicalOp.LongBroadcastJoin | _: PhysicalOp.LongSortMergeJoin |
+        _: PhysicalOp.StringHashJoin | _: PhysicalOp.StringBroadcastJoin |
+        _: PhysicalOp.StringSortMergeJoin | _: PhysicalOp.IntLongHashJoin |
+        _: PhysicalOp.IntLongBroadcastJoin | _: PhysicalOp.IntLongSortMergeJoin) =>
       join(node.kind, OuterSide.Inner)
     case node @ (_: PhysicalOp.HashLeftOuter | _: PhysicalOp.SortMergeLeftOuter |
-        _: PhysicalOp.BroadcastLeftOuter) =>
+        _: PhysicalOp.BroadcastLeftOuter | _: PhysicalOp.LongHashLeftOuter |
+        _: PhysicalOp.LongBroadcastLeftOuter | _: PhysicalOp.LongSortMergeLeftOuter |
+        _: PhysicalOp.StringHashLeftOuter | _: PhysicalOp.StringBroadcastLeftOuter |
+        _: PhysicalOp.StringSortMergeLeftOuter | _: PhysicalOp.IntLongHashLeftOuter |
+        _: PhysicalOp.IntLongBroadcastLeftOuter | _: PhysicalOp.IntLongSortMergeLeftOuter) =>
       join(node.kind, OuterSide.Left)
     case node @ (_: PhysicalOp.HashRightOuter | _: PhysicalOp.SortMergeRightOuter |
-        _: PhysicalOp.BroadcastRightOuter) =>
+        _: PhysicalOp.BroadcastRightOuter | _: PhysicalOp.LongHashRightOuter |
+        _: PhysicalOp.LongBroadcastRightOuter | _: PhysicalOp.LongSortMergeRightOuter |
+        _: PhysicalOp.StringHashRightOuter | _: PhysicalOp.StringBroadcastRightOuter |
+        _: PhysicalOp.StringSortMergeRightOuter | _: PhysicalOp.IntLongHashRightOuter |
+        _: PhysicalOp.IntLongBroadcastRightOuter | _: PhysicalOp.IntLongSortMergeRightOuter) =>
       join(node.kind, OuterSide.Right)
     case node @ (_: PhysicalOp.HashFullOuter | _: PhysicalOp.SortMergeFullOuter |
-        _: PhysicalOp.BroadcastFullOuter) =>
-      join(node.kind, OuterSide.Full)
-    case node @ (_: PhysicalOp.LongHashLeftOuter | _: PhysicalOp.LongBroadcastLeftOuter |
-        _: PhysicalOp.LongSortMergeLeftOuter) =>
-      join(node.kind, OuterSide.Left)
-    case node @ (_: PhysicalOp.LongHashRightOuter | _: PhysicalOp.LongBroadcastRightOuter |
-        _: PhysicalOp.LongSortMergeRightOuter) =>
-      join(node.kind, OuterSide.Right)
-    case node @ (_: PhysicalOp.LongHashFullOuter | _: PhysicalOp.LongBroadcastFullOuter |
-        _: PhysicalOp.LongSortMergeFullOuter) =>
-      join(node.kind, OuterSide.Full)
-    case node @ (_: PhysicalOp.StringHashLeftOuter | _: PhysicalOp.StringBroadcastLeftOuter |
-        _: PhysicalOp.StringSortMergeLeftOuter) =>
-      join(node.kind, OuterSide.Left)
-    case node @ (_: PhysicalOp.StringHashRightOuter | _: PhysicalOp.StringBroadcastRightOuter |
-        _: PhysicalOp.StringSortMergeRightOuter) =>
-      join(node.kind, OuterSide.Right)
-    case node @ (_: PhysicalOp.StringHashFullOuter | _: PhysicalOp.StringBroadcastFullOuter |
-        _: PhysicalOp.StringSortMergeFullOuter) =>
-      join(node.kind, OuterSide.Full)
-    case node @ (_: PhysicalOp.IntLongHashJoin | _: PhysicalOp.IntLongBroadcastJoin |
-        _: PhysicalOp.IntLongSortMergeJoin) =>
-      join(node.kind, OuterSide.Inner)
-    case node @ (_: PhysicalOp.IntLongHashLeftOuter | _: PhysicalOp.IntLongBroadcastLeftOuter |
-        _: PhysicalOp.IntLongSortMergeLeftOuter) =>
-      join(node.kind, OuterSide.Left)
-    case node @ (_: PhysicalOp.IntLongHashRightOuter | _: PhysicalOp.IntLongBroadcastRightOuter |
-        _: PhysicalOp.IntLongSortMergeRightOuter) =>
-      join(node.kind, OuterSide.Right)
-    case node @ (_: PhysicalOp.IntLongHashFullOuter | _: PhysicalOp.IntLongBroadcastFullOuter |
-        _: PhysicalOp.IntLongSortMergeFullOuter) =>
+        _: PhysicalOp.BroadcastFullOuter | _: PhysicalOp.LongHashFullOuter |
+        _: PhysicalOp.LongBroadcastFullOuter | _: PhysicalOp.LongSortMergeFullOuter |
+        _: PhysicalOp.StringHashFullOuter | _: PhysicalOp.StringBroadcastFullOuter |
+        _: PhysicalOp.StringSortMergeFullOuter | _: PhysicalOp.IntLongHashFullOuter |
+        _: PhysicalOp.IntLongBroadcastFullOuter | _: PhysicalOp.IntLongSortMergeFullOuter) =>
       join(node.kind, OuterSide.Full)
     case node: PhysicalOp.IntExtremum =>
       columns(node.kind)
