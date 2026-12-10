@@ -64,7 +64,7 @@ enum WideOpKind:
  * Structured description of a wide operation attached to a shuffle stage. This is the execution
  * dispatch record: StageExecutor executes a shuffle stage by pattern-matching on it.
  */
-sealed trait WideOp
+sealed trait WideOp { def meta: WideOpMeta }
 
 // Concrete wide operation implementations
 final case class GroupByKeyWideOp(meta: SimpleWideOpMeta) extends WideOp
