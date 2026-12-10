@@ -103,10 +103,10 @@ private[execution] object StageBuilderParts:
   }
 
   /**
-   * Builds a side-tagged shuffle stage for an outer join. The strategy hint is recorded and the
-   * row executor does not read it.
+   * Builds a side-tagged shuffle stage for a join. The strategy hint is recorded and the row
+   * executor does not read it.
    */
-  private[execution] def buildOuterJoinStage(
+  private[execution] def buildJoinStage(
       ctx: BuildContext,
       left: Plan[_],
       right: Plan[_],

@@ -780,28 +780,20 @@ object StageBuilder:
         }
 
       case joinOp: Plan.JoinOp[_, _, _] =>
-        val (leftStageId, _) = buildStagesFromPlan(ctx, joinOp.left, builderMap, dependencies)
-        val (rightStageId, _) = buildStagesFromPlan(ctx, joinOp.right, builderMap, dependencies)
-
-        val numPartitions = ctx.query.conf.defaultShufflePartitions
-        val shuffleId = createShuffleStageUnified(
+        StageBuilderParts.buildJoinStage(
           ctx,
-          Seq(leftStageId, rightStageId),
-          JoinWideOp(
-            SimpleWideOpMeta(
-              kind = WideOpKind.Join,
-              numPartitions = numPartitions,
-              joinStrategy = joinOp.joinStrategy,
-              sides = Seq(Side.Left, Side.Right),
-            ),
-          ),
+          joinOp.left,
+          joinOp.right,
+          joinOp.joinStrategy,
+          WideOpKind.Join,
+          JoinWideOp.apply,
+          joinOp,
           builderMap,
           dependencies,
         )
-        (shuffleId, Some(joinOp))
 
       case joinOp: Plan.LeftOuterJoinOp[_, _, _] =>
-        buildOuterJoinStage(
+        StageBuilderParts.buildJoinStage(
           ctx,
           joinOp.left,
           joinOp.right,
@@ -814,7 +806,7 @@ object StageBuilder:
         )
 
       case joinOp: Plan.RightOuterJoinOp[_, _, _] =>
-        buildOuterJoinStage(
+        StageBuilderParts.buildJoinStage(
           ctx,
           joinOp.left,
           joinOp.right,
@@ -827,7 +819,7 @@ object StageBuilder:
         )
 
       case joinOp: Plan.FullOuterJoinOp[_, _, _] =>
-        buildOuterJoinStage(
+        StageBuilderParts.buildJoinStage(
           ctx,
           joinOp.left,
           joinOp.right,
@@ -895,32 +887,6 @@ object StageBuilder:
       dependencies: mutable.Map[StageId, mutable.Set[StageId]],
   ): StageId =
     StageBuilderParts.appendOperation(ctx, sourceStageId, op, builderMap, dependencies)
-
-  /**
-   * Builds a side-tagged shuffle stage for an outer join.
-   */
-  private def buildOuterJoinStage(
-      ctx: BuildContext,
-      left: Plan[_],
-      right: Plan[_],
-      joinStrategy: Option[Plan.JoinStrategy],
-      kind: WideOpKind,
-      wideOp: SimpleWideOpMeta => WideOp,
-      plan: Plan[_],
-      builderMap: mutable.Map[StageId, StageDraft],
-      dependencies: mutable.Map[StageId, mutable.Set[StageId]],
-  ): (StageId, Option[Plan[_]]) =
-    StageBuilderParts.buildOuterJoinStage(
-      ctx,
-      left,
-      right,
-      joinStrategy,
-      kind,
-      wideOp,
-      plan,
-      builderMap,
-      dependencies,
-    )
 
   /**
    * Creates a shuffle stage using the unified builder approach.
