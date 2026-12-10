@@ -13,7 +13,8 @@ package com.ewoodbury.scarlet.columnar
  * Each worker owns one contiguous stripe of the source and folds it into the thread-local
  * [[HashAggregate.GroupTable]] the caller opens. The arrays are aliased for that scan. Nothing
  * here copies them, and [[Selection.applySelected]] is not used. The caller exchanges the
- * published partials.
+ * published partials. [[foldMapped]] is that walk after an int key function. Filters still see the
+ * source key. `mapKey` runs once on each survivor and is not inspected.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[columnar] object OwnedCountSum:
@@ -42,6 +43,34 @@ private[columnar] object OwnedCountSum:
         MorselScheduler.map(bounds(total, width), parallelism) { (_, stripe) =>
           val table = open()
           scan(sources, prefix, stripe.from, stripe.until, prepared, table)
+          publish(table)
+        }
+
+  /**
+   * [[fold]] after an int key function. Filters see the source key and value. `mapKey` runs once
+   * on each survivor. The arrays stay aliased.
+   */
+  def foldMapped(
+      parts: Vector[(Array[Int], Array[Int])],
+      steps: List[Selection.Step],
+      mapKey: Int => Int,
+      parallelism: Int,
+      open: () => HashAggregate.GroupTable,
+      publish: HashAggregate.GroupTable => ColumnBatch,
+  ): Vector[ColumnBatch] =
+    require(parallelism > 0, s"parallelism must be positive, got $parallelism")
+    val prepared = prepare(steps)
+    if (parts.isEmpty) then Vector.empty
+    else
+      val sources = parts.toArray
+      val prefix = prefixOf(sources)
+      val total = prefix(sources.length)
+      if (total == 0L) then Vector.empty
+      else
+        val width = stripeWidth(total, parallelism)
+        MorselScheduler.map(bounds(total, width), parallelism) { (_, stripe) =>
+          val table = open()
+          scanMapped(sources, prefix, stripe.from, stripe.until, prepared, mapKey, table)
           publish(table)
         }
 
@@ -320,6 +349,212 @@ private[columnar] object OwnedCountSum:
       val key = keys(row)
       val value = values(row)
       if (passes(filters, key, value)) then table.observe(table.ensure(key), value)
+      row += 1
+    }
+
+  private def scanMapped(
+      sources: Array[(Array[Int], Array[Int])],
+      prefix: Array[Long],
+      from: Long,
+      until: Long,
+      prepared: Prepared,
+      mapKey: Int => Int,
+      table: HashAggregate.GroupTable,
+  ): Unit =
+    var part = 0
+    while (part < sources.length && prefix(part + 1) <= from) do part += 1
+    var cursor = from
+    while (cursor < until) {
+      require(part < sources.length, "count-sum stripe ran past the source")
+      val partStart = prefix(part)
+      val partEnd = prefix(part + 1)
+      // A zero-length partition sits on the cursor and contributes no row.
+      if (partEnd > cursor) then
+        val localStart = (cursor - partStart).toInt
+        val localEnd = (math.min(until, partEnd) - partStart).toInt
+        if (localEnd > localStart) then
+          val (keys, values) = sources(part)
+          applyMapped(prepared, table, keys, values, localStart, localEnd, mapKey)
+        val next = math.min(until, partEnd)
+        require(next > cursor, "count-sum stripe did not advance")
+        cursor = next
+      part += 1
+    }
+
+  private def applyMapped(
+      prepared: Prepared,
+      table: HashAggregate.GroupTable,
+      keys: Array[Int],
+      values: Array[Int],
+      start: Int,
+      end: Int,
+      mapKey: Int => Int,
+  ): Unit =
+    prepared match
+      case All =>
+        denseMapped(table, keys, values, start, end, mapKey)
+      case filtered: KeyThenValue =>
+        keyThenValueMapped(
+          table,
+          keys,
+          values,
+          start,
+          end,
+          filtered.keepKey,
+          filtered.keepValue,
+          mapKey,
+        )
+      case filtered: ValueThenKey =>
+        valueThenKeyMapped(
+          table,
+          keys,
+          values,
+          start,
+          end,
+          filtered.keepValue,
+          filtered.keepKey,
+          mapKey,
+        )
+      case filtered: KeyOnly =>
+        keyOnlyMapped(table, keys, values, start, end, filtered.keep, mapKey)
+      case filtered: ValueOnly =>
+        valueOnlyMapped(table, keys, values, start, end, filtered.keep, mapKey)
+      case filtered: Two =>
+        twoMapped(
+          table,
+          keys,
+          values,
+          start,
+          end,
+          filtered.leftOrdinal,
+          filtered.keepLeft,
+          filtered.rightOrdinal,
+          filtered.keepRight,
+          mapKey,
+        )
+      case filtered: Slots =>
+        slotsMapped(table, keys, values, start, end, filtered.slots, mapKey)
+
+  private def denseMapped(
+      table: HashAggregate.GroupTable,
+      keys: Array[Int],
+      values: Array[Int],
+      start: Int,
+      end: Int,
+      mapKey: Int => Int,
+  ): Unit =
+    var row = start
+    while (row < end) {
+      table.observe(table.ensure(mapKey(keys(row))), values(row))
+      row += 1
+    }
+
+  private def keyThenValueMapped(
+      table: HashAggregate.GroupTable,
+      keys: Array[Int],
+      values: Array[Int],
+      start: Int,
+      end: Int,
+      keepKey: Int => Boolean,
+      keepValue: Int => Boolean,
+      mapKey: Int => Int,
+  ): Unit =
+    var row = start
+    while (row < end) {
+      val key = keys(row)
+      if (keepKey(key)) then
+        val value = values(row)
+        if (keepValue(value)) then table.observe(table.ensure(mapKey(key)), value)
+      row += 1
+    }
+
+  private def valueThenKeyMapped(
+      table: HashAggregate.GroupTable,
+      keys: Array[Int],
+      values: Array[Int],
+      start: Int,
+      end: Int,
+      keepValue: Int => Boolean,
+      keepKey: Int => Boolean,
+      mapKey: Int => Int,
+  ): Unit =
+    var row = start
+    while (row < end) {
+      val value = values(row)
+      if (keepValue(value)) then
+        val key = keys(row)
+        if (keepKey(key)) then table.observe(table.ensure(mapKey(key)), value)
+      row += 1
+    }
+
+  private def keyOnlyMapped(
+      table: HashAggregate.GroupTable,
+      keys: Array[Int],
+      values: Array[Int],
+      start: Int,
+      end: Int,
+      keep: Int => Boolean,
+      mapKey: Int => Int,
+  ): Unit =
+    var row = start
+    while (row < end) {
+      val key = keys(row)
+      if (keep(key)) then table.observe(table.ensure(mapKey(key)), values(row))
+      row += 1
+    }
+
+  private def valueOnlyMapped(
+      table: HashAggregate.GroupTable,
+      keys: Array[Int],
+      values: Array[Int],
+      start: Int,
+      end: Int,
+      keep: Int => Boolean,
+      mapKey: Int => Int,
+  ): Unit =
+    var row = start
+    while (row < end) {
+      val value = values(row)
+      if (keep(value)) then table.observe(table.ensure(mapKey(keys(row))), value)
+      row += 1
+    }
+
+  private def twoMapped(
+      table: HashAggregate.GroupTable,
+      keys: Array[Int],
+      values: Array[Int],
+      start: Int,
+      end: Int,
+      leftOrdinal: Int,
+      keepLeft: Int => Boolean,
+      rightOrdinal: Int,
+      keepRight: Int => Boolean,
+      mapKey: Int => Int,
+  ): Unit =
+    var row = start
+    while (row < end) {
+      val key = keys(row)
+      val value = values(row)
+      val left = if (leftOrdinal == 0) then key else value
+      val right = if (rightOrdinal == 0) then key else value
+      if (keepLeft(left) && keepRight(right)) then table.observe(table.ensure(mapKey(key)), value)
+      row += 1
+    }
+
+  private def slotsMapped(
+      table: HashAggregate.GroupTable,
+      keys: Array[Int],
+      values: Array[Int],
+      start: Int,
+      end: Int,
+      filters: Array[Slot],
+      mapKey: Int => Int,
+  ): Unit =
+    var row = start
+    while (row < end) {
+      val key = keys(row)
+      val value = values(row)
+      if (passes(filters, key, value)) then table.observe(table.ensure(mapKey(key)), value)
       row += 1
     }
 
