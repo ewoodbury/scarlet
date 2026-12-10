@@ -43,9 +43,9 @@ private[execution] object WideJoinRows:
     case Rel.Distinct(input, _) => scans(input)
     case Rel.Window(input, _, _, _, _) => scans(input)
     case Rel.Join(left, right, _, _, _, _, _, _) => scans(left) + scans(right)
-    case Rel.Union(left, right) => scans(left) + scans(right)
-    case Rel.Intersect(left, right, _) => scans(left) + scans(right)
-    case Rel.Except(left, right, _) => scans(left) + scans(right)
+    case Rel.Union(left, right, _) => scans(left) + scans(right)
+    case Rel.Intersect(left, right, _, _) => scans(left) + scans(right)
+    case Rel.Except(left, right, _, _) => scans(left) + scans(right)
 
   /** Inner join of already-produced rows. Used as the oracle and as the miss-path fallback. */
   private[execution] def joinRows(

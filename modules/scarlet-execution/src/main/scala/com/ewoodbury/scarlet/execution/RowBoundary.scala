@@ -263,6 +263,12 @@ private[execution] object RowBoundary:
       case Plan.RelOp(Rel.Aggregate(_, _, _, Some(_)), Vector(source)) => trusted(source)
       case Plan.RelOp(Rel.Sort(_, _, Some(_)), Vector(source)) => trusted(source)
       case Plan.RelOp(Rel.Distinct(_, Some(_)), Vector(source)) => trusted(source)
+      case Plan.RelOp(
+            Rel.Union(_, _, Some(_)) | Rel.Intersect(_, _, _, Some(_)) |
+            Rel.Except(_, _, _, Some(_)),
+            Vector(left, right),
+          ) =>
+        trusted(left) && trusted(right)
       case Plan.RelOp(rel, sources) => narrowRel(rel) && sources.forall(trusted)
       case _: Plan.LeftOuterJoinOp[?, ?, ?] => false
       case _: Plan.RightOuterJoinOp[?, ?, ?] => false
