@@ -45,13 +45,48 @@ private[scarlet] object TypedDistinct:
   private def wide(source: Plan[?]): Option[Plan[?]] =
     // `Plan` is invariant. The cast only lets the wide reader look; it does not change the node.
     val asWide = source.asInstanceOf[Plan[WideRow]]
-    RelOf.fromWide(asWide).filterNot(elementRel).map { rel =>
+    RelOf.fromWide(asWide).filter(lowerableWide).map { rel =>
       Plan.RelOp(Rel.Distinct(rel), PlanOf.sources(asWide))
     }
 
-  /** An element chain. A wide project does not carry an opaque closure. */
+  /**
+   * An element plan, including a chain and a typed sort, aggregate, join, or distinct. Those are
+   * not wide groups. A wide project does not carry an opaque closure.
+   */
   private def elementRel(rel: Rel): Boolean = rel match
     case Rel.ElemScan(_) => true
     case Rel.FilterOpaque(input, _) => elementRel(input)
+    case Rel.Filter(input, _, _) => elementRel(input)
     case Rel.Project(input, Vector((Expr.Opaque(_, _, _, _), _))) => elementRel(input)
+    case Rel.Project(input, _) => elementRel(input)
+    case Rel.Limit(input, _, _) => elementRel(input)
+    case Rel.Distinct(_, Some(_)) => true
+    case Rel.Sort(_, _, Some(_)) => true
+    case Rel.Aggregate(_, _, _, Some(_)) => true
+    case Rel.Join(_, _, _, _, _, _, place, _) if place != JoinPlace.Wide => true
     case _ => false
+
+  /**
+   * A wide distinct [[RelStage]] can lower. A typed plan, and a filter whose compare the column
+   * stage refuses, stay on the element distinct.
+   */
+  private def lowerableWide(rel: Rel): Boolean =
+    !elementRel(rel) && (rel match
+      case Rel.Scan(_, _) => true
+      case Rel.Project(input, _) => lowerableWide(input)
+      case Rel.Limit(input, _, _) => lowerableWide(input)
+      case Rel.Filter(input, column, compare) =>
+        val allowed = WideFields.knownRel(input).exists { fields =>
+          fields.lift(column).exists(field => compare.allows(field.kind))
+        }
+        allowed && lowerableWide(input)
+      case Rel.Aggregate(input, _, _, None) => lowerableWide(input)
+      case Rel.Sort(input, _, None) => lowerableWide(input)
+      case Rel.Distinct(input, None) => lowerableWide(input)
+      case Rel.Window(input, _, _, _, _) => lowerableWide(input)
+      case Rel.Union(left, right) => lowerableWide(left) && lowerableWide(right)
+      case Rel.Intersect(left, right, _) => lowerableWide(left) && lowerableWide(right)
+      case Rel.Except(left, right, _) => lowerableWide(left) && lowerableWide(right)
+      case Rel.Join(left, right, _, _, _, _, JoinPlace.Wide, _) =>
+        lowerableWide(left) && lowerableWide(right)
+      case _ => false)
