@@ -35,29 +35,19 @@ private[execution] object JoinLowering:
   private[execution] def lower(
       plan: Plan[_],
       lowerChild: Plan[_] => Option[PhysicalOp],
-  ): Option[PhysicalOp] = opened(plan) match
-    case Some(left, right, strategy, place) =>
-      assemble(plan, left, right, strategy, place, lowerChild)
-    case None =>
-      plan match
-        case Plan.JoinOp(left, right, strategy) =>
-          assemble(plan, left, right, strategy, JoinClass.Place.Inner, lowerChild)
-        case Plan.LeftOuterJoinOp(left, right, strategy) =>
-          assemble(plan, left, right, strategy, JoinClass.Place.Left, lowerChild)
-        case Plan.RightOuterJoinOp(left, right, strategy) =>
-          assemble(plan, left, right, strategy, JoinClass.Place.Right, lowerChild)
-        case Plan.FullOuterJoinOp(left, right, strategy) =>
-          assemble(plan, left, right, strategy, JoinClass.Place.Full, lowerChild)
-        case _ => refusePlan(plan)
-
-  /** A typed [[Rel.Join]] is the two source plans, the hint, and the place. */
-  private def opened(
-      plan: Plan[_],
-  ): Option[(Plan[_], Plan[_], Option[Plan.JoinStrategy], JoinClass.Place)] = plan match
+  ): Option[PhysicalOp] = plan match
     case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, hint), Vector(left, right))
         if place != JoinPlace.Wide =>
-      Some((left, right, TypedJoin.strategy(hint), placed(place)))
-    case _ => None
+      assemble(plan, left, right, TypedJoin.strategy(hint), placed(place), lowerChild)
+    case Plan.JoinOp(left, right, strategy) =>
+      assemble(plan, left, right, strategy, JoinClass.Place.Inner, lowerChild)
+    case Plan.LeftOuterJoinOp(left, right, strategy) =>
+      assemble(plan, left, right, strategy, JoinClass.Place.Left, lowerChild)
+    case Plan.RightOuterJoinOp(left, right, strategy) =>
+      assemble(plan, left, right, strategy, JoinClass.Place.Right, lowerChild)
+    case Plan.FullOuterJoinOp(left, right, strategy) =>
+      assemble(plan, left, right, strategy, JoinClass.Place.Full, lowerChild)
+    case _ => refusePlan(plan)
 
   private def placed(place: JoinPlace): JoinClass.Place = place match
     case JoinPlace.Inner => JoinClass.Place.Inner
