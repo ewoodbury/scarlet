@@ -113,7 +113,7 @@ object ElementPipeline:
 
     steps match
       case List(Filter(fn)) =>
-        // Named erasure boundary. declaredElement required apply$mcJZ$sp before lowering.
+        // Named erasure boundary. declaredElement required apply$mcZJ$sp before lowering.
         val keep = fn.asInstanceOf[Long => Boolean]
         ColumnKernel.filterInt64(morsel.batch, 0, morsel.start, morsel.length, v => keep(v))
       case List(Project(fn)) =>

@@ -310,20 +310,6 @@ private[execution] trait ColumnarInterpreterParts:
 
   protected def project(columns: Columns, mapper: Any): Columns = columns match
     case Columns.Floats(parts) => FloatProject.run(parts, mapper)(onEachMorsel)
-    case Columns.Strings(parts) =>
-      // Named erasure boundary. A declared string map may return another value; `stringResult`
-      // turns that into `ColumnarFallback`, which is the named row-path fallback.
-      @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Any"))
-      val fn = mapper.asInstanceOf[String => Any]
-      Columns.Strings(onEachMorsel(parts) { morsel =>
-        ColumnKernel.projectUtf8(
-          morsel.batch,
-          0,
-          morsel.start,
-          morsel.length,
-          value => ColumnarPlanner.stringResult(fn(value)),
-        )
-      })
     case Columns.Triples(parts) =>
       // Named erasure boundary. The adapter returns Any. A type-changing triple throws
       // ColumnarFallback inside the kernel, before the output batch is published, instead of a

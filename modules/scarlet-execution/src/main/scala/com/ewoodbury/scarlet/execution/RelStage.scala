@@ -327,16 +327,22 @@ private[execution] object RelStage:
    * [[scala.None]] means the node belongs to another stage: a wide source has no element chain,
    * and a project that reads a column other than the element itself is a column spec.
    */
-  private def elementRun(rel: Rel): Option[(Rel, List[ColumnarPlanner.ElementStep])] = rel match
-    case scan: Rel.ElemScan => Some((scan, Nil))
+  private def elementRun(rel: Rel): Option[(Rel, List[ColumnarPlanner.ElementStep])] =
+    walk(rel, Nil)
+
+  /**
+   * The walk sees the outer node first. Prepending puts each inner step in front, so the list is
+   * source order when the scan is reached.
+   */
+  private def walk(
+      rel: Rel,
+      steps: List[ColumnarPlanner.ElementStep],
+  ): Option[(Rel, List[ColumnarPlanner.ElementStep])] = rel match
+    case scan: Rel.ElemScan => Some((scan, steps))
     case Rel.FilterOpaque(input, fn) =>
-      elementRun(input).map((base, steps) =>
-        (base, steps :+ ColumnarPlanner.ElementStep.Filter(fn)),
-      )
+      walk(input, ColumnarPlanner.ElementStep.Filter(fn) :: steps)
     case Rel.Project(input, spec) =>
-      elementStep(spec).flatMap(step =>
-        elementRun(input).map((base, steps) => (base, steps :+ step)),
-      )
+      elementStep(spec).flatMap(step => walk(input, step :: steps))
     case _ => None
 
   /**
