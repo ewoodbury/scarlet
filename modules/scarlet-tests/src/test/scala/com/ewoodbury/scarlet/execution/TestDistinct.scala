@@ -54,6 +54,16 @@ class TestDistinct extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       Some("Dedupe(Exchange(Scan))")
   }
 
+  it should "keep one copy when distinct follows another distinct or a typed sort" in {
+    val values = Seq(1, 1, 2, 3, 3, 2)
+    val rows = DistCollection(values, 2)
+    rows.distinct().distinct().collect().toSeq.sorted shouldBe Seq(1, 2, 3)
+    rows.sortBy(identity).distinct().collect().toSeq.sorted shouldBe Seq(1, 2, 3)
+    rows.distinct().distinct().plan match
+      case Plan.RelOp(Rel.Distinct(Rel.ElemScan(_), Some(DistinctKind.Element)), _) => ()
+      case other => fail(s"expected an element distinct, got $other")
+  }
+
   it should "dedupe with one partition and with a prime count" in {
     val values = (1 to 100).map(_ % 7) ++ Seq(0, 0, 0)
     columnar(values, 1) shouldBe Seq(0, 1, 2, 3, 4, 5, 6)
