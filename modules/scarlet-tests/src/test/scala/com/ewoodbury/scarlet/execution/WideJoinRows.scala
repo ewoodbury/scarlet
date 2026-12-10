@@ -40,7 +40,7 @@ private[execution] object WideJoinRows:
     case Rel.Aggregate(input, _, _, _) => scans(input)
     case Rel.Sort(input, _, _) => scans(input)
     case Rel.Limit(input, _, _) => scans(input)
-    case Rel.Distinct(input) => scans(input)
+    case Rel.Distinct(input, _) => scans(input)
     case Rel.Window(input, _, _, _, _) => scans(input)
     case Rel.Join(left, right, _, _, _, _, _, _) => scans(left) + scans(right)
     case Rel.Union(left, right) => scans(left) + scans(right)
