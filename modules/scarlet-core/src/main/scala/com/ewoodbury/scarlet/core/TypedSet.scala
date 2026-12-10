@@ -80,31 +80,7 @@ private[scarlet] object TypedSet:
     val asLeft = left.asInstanceOf[Plan[WideRow]]
     val asRight = right.asInstanceOf[Plan[WideRow]]
     (RelOf.fromWide(asLeft), RelOf.fromWide(asRight)) match
-      case (Some(leftRel), Some(rightRel)) if columnRel(leftRel) && columnRel(rightRel) =>
+      case (Some(leftRel), Some(rightRel))
+          if RelOf.columnTree(leftRel) && RelOf.columnTree(rightRel) =>
         Some(wrap(leftRel, rightRel, PlanOf.sources(asLeft) ++ PlanOf.sources(asRight)))
       case _ => None
-
-  /** A wide SQL tree. A typed kind, a typed join, and an element chain are not. */
-  private def columnRel(rel: Rel): Boolean = rel match
-    case Rel.Scan(_, _) => true
-    case Rel.ElemScan(_) | Rel.FilterOpaque(_, _) => false
-    case Rel.Filter(input, _, _) => columnRel(input)
-    case Rel.Project(input, spec) if spec.exists(pair => Expr.opaque(pair._1)) => false
-    case Rel.Project(input, _) => columnRel(input)
-    case Rel.Join(left, right, _, _, _, _, JoinPlace.Wide, _) =>
-      columnRel(left) && columnRel(right)
-    case _: Rel.Join => false
-    case Rel.Aggregate(input, _, _, None) => columnRel(input)
-    case Rel.Aggregate(_, _, _, Some(_)) => false
-    case Rel.Sort(input, _, None) => columnRel(input)
-    case Rel.Sort(_, _, Some(_)) => false
-    case Rel.Limit(input, _, _) => columnRel(input)
-    case Rel.Distinct(input, None) => columnRel(input)
-    case Rel.Distinct(_, Some(_)) => false
-    case Rel.Union(left, right, None) => columnRel(left) && columnRel(right)
-    case Rel.Union(_, _, Some(_)) => false
-    case Rel.Intersect(left, right, _, None) => columnRel(left) && columnRel(right)
-    case Rel.Intersect(_, _, _, Some(_)) => false
-    case Rel.Except(left, right, _, None) => columnRel(left) && columnRel(right)
-    case Rel.Except(_, _, _, Some(_)) => false
-    case Rel.Window(input, _, _, _, _) => columnRel(input)

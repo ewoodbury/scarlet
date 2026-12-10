@@ -200,8 +200,15 @@ private[execution] object RelStage:
       query: QueryContext,
   ): (Seq[Partition[WideRow]], Vector[Plan[?]]) =
     val (op, rest) = physical(rel, sources)
-    op match
-      case Some(lowered) => (ColumnStage.partitions(lowered, query), rest)
+    // A window with columnar execution off uses the same rank as [[Plan.WindowOp]].
+    val lowered =
+      if query.conf.columnarExecution then op
+      else
+        rel match
+          case Rel.Window(_, _, _, _, _) => None
+          case _ => op
+    lowered match
+      case Some(tree) => (ColumnStage.partitions(tree, query), rest)
       case None => fallback(rel, sources, query)
 
   private def fallback(
@@ -312,6 +319,9 @@ private[execution] object RelStage:
     case Rel.Distinct(_, Some(_)) | Rel.Union(_, _, Some(_)) | Rel.Intersect(_, _, _, Some(_)) |
         Rel.Except(_, _, _, Some(_)) =>
       throw refused(rel)
+    case Rel.Window(input, partitions, keys, calls, frame) =>
+      val (parts, rest) = run(input, sources, query)
+      (WindowRows.rank(parts, partitions, keys, calls, frame), rest)
     case _ =>
       throw refused(rel)
 

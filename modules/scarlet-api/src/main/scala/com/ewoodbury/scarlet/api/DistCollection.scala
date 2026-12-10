@@ -409,7 +409,7 @@ final case class DistCollection[A](plan: Plan[A]):
       calls: Vector[WindowCall],
       frame: WindowFrame,
   )(using ev: A =:= WideRow): DistCollection[WideRow] =
-    DistCollection(Plan.WindowOp(widePlan, partitions, keys, calls, frame))
+    DistCollection(TypedWindow.plan(widePlan, partitions, keys, calls, frame))
 
   /**
    * Transformation: Rebalances data across exactly `numPartitions` partitions (shuffle-based).
