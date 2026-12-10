@@ -186,24 +186,20 @@ private[execution] object JoinLowering:
       hashed(PhysicalOp.Kind.Pairs)
     case _: PhysicalOp.LongHashJoin | _: PhysicalOp.LongSortMergeJoin =>
       hashed(PhysicalOp.Kind.LongPairs)
-    case _: PhysicalOp.StringHashJoin | _: PhysicalOp.StringSortMergeJoin =>
-      hashed(PhysicalOp.Kind.StringTriples)
-    case _: PhysicalOp.IntLongHashJoin | _: PhysicalOp.IntLongSortMergeJoin =>
-      hashed(PhysicalOp.Kind.IntLongTriples)
-    case _: PhysicalOp.IntLongHashLeftOuter | _: PhysicalOp.IntLongHashRightOuter |
+    case op @ (_: PhysicalOp.StringHashJoin | _: PhysicalOp.StringSortMergeJoin |
+        _: PhysicalOp.IntLongHashJoin | _: PhysicalOp.IntLongSortMergeJoin |
+        _: PhysicalOp.IntLongHashLeftOuter | _: PhysicalOp.IntLongHashRightOuter |
         _: PhysicalOp.IntLongHashFullOuter | _: PhysicalOp.IntLongSortMergeLeftOuter |
-        _: PhysicalOp.IntLongSortMergeRightOuter | _: PhysicalOp.IntLongSortMergeFullOuter =>
-      hashed(PhysicalOp.Kind.IntLongOuter)
+        _: PhysicalOp.IntLongSortMergeRightOuter | _: PhysicalOp.IntLongSortMergeFullOuter |
+        _: PhysicalOp.LongHashLeftOuter | _: PhysicalOp.LongHashRightOuter |
+        _: PhysicalOp.LongHashFullOuter | _: PhysicalOp.LongSortMergeLeftOuter |
+        _: PhysicalOp.LongSortMergeRightOuter | _: PhysicalOp.LongSortMergeFullOuter |
+        _: PhysicalOp.StringHashLeftOuter | _: PhysicalOp.StringHashRightOuter |
+        _: PhysicalOp.StringHashFullOuter | _: PhysicalOp.StringSortMergeLeftOuter |
+        _: PhysicalOp.StringSortMergeRightOuter | _: PhysicalOp.StringSortMergeFullOuter) =>
+      hashed(op.kind)
     case PhysicalOp.IntLongBroadcastJoin(left, right, buildSide) =>
       broadcastProbe(left, right, buildSide, PhysicalOp.Kind.IntLongTriples, child, layout)
-    case _: PhysicalOp.LongHashLeftOuter | _: PhysicalOp.LongHashRightOuter |
-        _: PhysicalOp.LongHashFullOuter | _: PhysicalOp.LongSortMergeLeftOuter |
-        _: PhysicalOp.LongSortMergeRightOuter | _: PhysicalOp.LongSortMergeFullOuter =>
-      hashed(PhysicalOp.Kind.LongOuter)
-    case _: PhysicalOp.StringHashLeftOuter | _: PhysicalOp.StringHashRightOuter |
-        _: PhysicalOp.StringHashFullOuter | _: PhysicalOp.StringSortMergeLeftOuter |
-        _: PhysicalOp.StringSortMergeRightOuter | _: PhysicalOp.StringSortMergeFullOuter =>
-      hashed(PhysicalOp.Kind.StringOuter)
     case PhysicalOp.BroadcastJoin(left, right, buildSide) =>
       broadcastProbe(left, right, buildSide, PhysicalOp.Kind.Triples, child, layout)
     case PhysicalOp.LongBroadcastJoin(left, right, buildSide) =>
