@@ -231,7 +231,7 @@ private[execution] object CountByKeyArms:
         case None =>
           scanned(plan, op, selectedPartition, preserveAbsence, ordinals).flatMap {
             (under, batches) =>
-              if (sortDropsNullKey(under, batches)) then None
+              if (KeyedPeel.sortDropsNullKey(under, batches)) then None
               else MappedAboveCount.count(batches, steps, slot, fn, width, workers, batchSize)
           }
     }
@@ -244,7 +244,7 @@ private[execution] object CountByKeyArms:
             case None =>
               scanned(plan, op, selectedPartition, preserveAbsence, ordinals).flatMap {
                 (under, batches) =>
-                  if (sortDropsNullKey(under, batches)) then None
+                  if (KeyedPeel.sortDropsNullKey(under, batches)) then None
                   else FoldedCount.countMapped(batches, steps, fn, width, workers, batchSize)
               }
         }
@@ -257,7 +257,7 @@ private[execution] object CountByKeyArms:
             case None =>
               scanned(plan, op, selectedPartition, preserveAbsence, ordinals).flatMap {
                 (under, batches) =>
-                  if (sortDropsNullKey(under, batches)) then None
+                  if (KeyedPeel.sortDropsNullKey(under, batches)) then None
                   else countEncoded(batches, steps, width, workers, batchSize)
               }
         }
@@ -276,7 +276,7 @@ private[execution] object CountByKeyArms:
     (source, child) match
       case (Plan.MapIntKeyOp(inner, fn), PhysicalOp.MapKey(mapped)) =>
         val (underPlan, underOp) = PredicatePlan.childOf(inner, mapped)
-        if (pastMap(underPlan)) then None
+        if (KeyedPeel.pastMap(underPlan)) then None
         else admitted(inner, mapped, ordinals).map(steps => (underPlan, underOp, steps, fn))
       case _ => None
 
@@ -313,7 +313,7 @@ private[execution] object CountByKeyArms:
       ordinals: Set[Int],
   ): Option[(Plan[_], PhysicalOp, List[Selection.Step], Int => Int, Selection.Step)] =
     val (underPlan, underOp) = PredicatePlan.childOf(inner, mapped)
-    if (pastMap(underPlan)) then None
+    if (KeyedPeel.pastMap(underPlan)) then None
     else
       underSlots(inner, mapped, ordinals).flatMap { steps =>
         oneSlot(source, child, ordinals).map { slot =>
@@ -500,7 +500,6 @@ private[execution] object CountByKeyArms:
       ProjectedLongPairCount.countSelected(parts, adapted, step, width, workers, batchSize)
     }
 
-  /** One long key or value on the projected pair. A row step and a second slot are `None`. */
   /**
    * One key or value slot directly above one string-pair project. The project's input is counted
    * through [[StringPairProject.visitFiltered]]. Filters under the project are interpreted with
@@ -732,7 +731,7 @@ private[execution] object CountByKeyArms:
       child: PhysicalOp,
       ordinals: Set[Int],
   ): Option[(Plan[_], PhysicalOp, List[Selection.Step])] =
-    if (pastMap(underPlan)) then None
+    if (KeyedPeel.pastMap(underPlan)) then None
     else admitted(source, child, ordinals).map(steps => (underPlan, underOp, steps))
 
   private def preserved(
@@ -751,7 +750,8 @@ private[execution] object CountByKeyArms:
   /** One `mapValues` whose child is not itself a map. The function is not read. */
   private def keyPreserving(plan: Plan[_], op: PhysicalOp): Option[(Plan[_], PhysicalOp)] =
     (plan, op) match
-      case (Plan.MapValuesOp(inner, _), PhysicalOp.MapValue(mapped)) if !pastMap(inner) =>
+      case (Plan.MapValuesOp(inner, _), PhysicalOp.MapValue(mapped))
+          if !KeyedPeel.pastMap(inner) =>
         Some((inner, mapped))
       case _ => None
 
@@ -778,7 +778,7 @@ private[execution] object CountByKeyArms:
       ordinals: Set[Int],
   ): Option[(Plan[_], PhysicalOp, List[Selection.Step])] =
     val (deepPlan, deepOp) = PredicatePlan.childOf(basePlan, baseOp)
-    if (pastMap(deepPlan)) then None
+    if (KeyedPeel.pastMap(deepPlan)) then None
     else
       underSteps(basePlan, baseOp, ordinals).map { below =>
         (deepPlan, deepOp, below ++ above)
@@ -818,13 +818,6 @@ private[execution] object CountByKeyArms:
         Selection.Step.StringPair(_) | Selection.Step.IntTriple(_, _) =>
       false
 
-  /** A map under the filters is interpreted by the index path. The steps would see its output. */
-  private def pastMap(plan: Plan[_]): Boolean = plan match
-    case Plan.MapOp(_, _) | Plan.MapValuesOp(_, _) | Plan.MapIntKeyOp(_, _) |
-        Plan.FlatMapOp(_, _) | Plan.FlatMapValuesOp(_, _) | Plan.MapPartitionsOp(_, _) =>
-      true
-    case _ => false
-
   private def scanned(
       plan: Plan[_],
       op: PhysicalOp,
@@ -837,12 +830,3 @@ private[execution] object CountByKeyArms:
         case Columns.Pairs(batches) => Some((op, batches))
         case _ => None
     catch case _: NullPointerException => None
-
-  /**
-   * The pair-row kernel drops a clear key bit. The row path keeps that row, so a sorted batch with
-   * a null key stays on the index path, which falls back before the kernel.
-   */
-  private def sortDropsNullKey(op: PhysicalOp, batches: Vector[ColumnBatch]): Boolean =
-    op match
-      case _: PhysicalOp.SortByIntKey => FoldedCount.absentIntKey(batches)
-      case _ => false

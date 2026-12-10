@@ -48,7 +48,10 @@ private[execution] object AggregateAdmission:
   ): Option[PhysicalOp] =
     plan match
       case Plan.MapIntKeyOp(base, _) =>
-        lowerChild(base).filter(intPairs).filterNot(mappedAlready).map(PhysicalOp.MapKey(_))
+        lowerChild(base)
+          .filter(KeyedPeel.intPairs)
+          .filterNot(mappedAlready)
+          .map(PhysicalOp.MapKey(_))
       case Plan.MapValuesOp(base, function) =>
         lowerChild(base)
           .filter(child => sameType(child.kind, function))
@@ -57,10 +60,6 @@ private[execution] object AggregateAdmission:
             PhysicalOp.MapValue(_)
           }
       case _ => None
-
-  private def intPairs(op: PhysicalOp): Boolean = op.kind match
-    case PhysicalOp.Kind.Pairs => true
-    case _ => false
 
   /**
    * `Int => Int` on int or string pairs, or `Long => Long` on long pairs. `Int => Long` is

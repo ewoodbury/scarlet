@@ -136,7 +136,7 @@ private[execution] object CountSumArms:
     (source, child) match
       case (Plan.MapOp(inner, fn), PhysicalOp.Project(under)) =>
         val (underPlan, _) = PredicatePlan.childOf(inner, under)
-        if (pastMap(underPlan)) then None
+        if (KeyedPeel.pastMap(underPlan)) then None
         else
           slotSteps(inner, under, ordinals) match
             case None => None
@@ -196,16 +196,16 @@ private[execution] object CountSumArms:
       case (
             Plan.FilterKeysOp(Plan.MapOp(inner, fn), _),
             PhysicalOp.Filter(PhysicalOp.Project(under), PhysicalOp.Slot.Key),
-          ) if intPairs(child) =>
+          ) if KeyedPeel.intPairs(child) =>
         Some((inner, under, fn))
       case (
             Plan.FilterValuesOp(Plan.MapOp(inner, fn), _),
             PhysicalOp.Filter(PhysicalOp.Project(under), PhysicalOp.Slot.Value),
-          ) if intPairs(child) =>
+          ) if KeyedPeel.intPairs(child) =>
         Some((inner, under, fn))
       case _ => None
     matched.flatMap { (inner, under, fn) =>
-      if (deeperProject(inner, under)) then None
+      if (KeyedPeel.deeperMap(inner, under)) then None
       else
         KeyedPeel.oneIntSlot(source, child).flatMap { step =>
           slotSteps(inner, under, ordinals).map { steps =>
@@ -240,21 +240,6 @@ private[execution] object CountSumArms:
         }
     }
 
-  /** An int-pair filter. A long or string project is not this arm. */
-  private def intPairs(op: PhysicalOp): Boolean = op.kind match
-    case PhysicalOp.Kind.Pairs => true
-    case _ => false
-
-  /** A second map or another project under the pair map. Filters between them are peeled first. */
-  private def deeperProject(plan: Plan[_], op: PhysicalOp): Boolean =
-    val (underPlan, underOp) = PredicatePlan.childOf(plan, op)
-    val physical = underOp match
-      case PhysicalOp.Project(_) | PhysicalOp.MapKey(_) | PhysicalOp.MapValue(_) |
-          PhysicalOp.Pipeline(_, _) =>
-        true
-      case _ => false
-    pastMap(underPlan) || physical
-
   /**
    * One key or value slot directly above one [[Plan.MapIntKeyOp]]. The map's input is summed, then
    * the slot sees the mapped key or the original value. `None` when a second map sits under the
@@ -278,17 +263,17 @@ private[execution] object CountSumArms:
       case (
             Plan.FilterKeysOp(Plan.MapIntKeyOp(inner, fn), _),
             PhysicalOp.Filter(PhysicalOp.MapKey(mapped), PhysicalOp.Slot.Key),
-          ) if intPairs(child) =>
+          ) if KeyedPeel.intPairs(child) =>
         Some((inner, mapped, fn))
       case (
             Plan.FilterValuesOp(Plan.MapIntKeyOp(inner, fn), _),
             PhysicalOp.Filter(PhysicalOp.MapKey(mapped), PhysicalOp.Slot.Value),
-          ) if intPairs(child) =>
+          ) if KeyedPeel.intPairs(child) =>
         Some((inner, mapped, fn))
       case _ => None
     matched.flatMap { (inner, mapped, fn) =>
       val (underPlan, underOp) = PredicatePlan.childOf(inner, mapped)
-      if (pastMap(underPlan)) then None
+      if (KeyedPeel.pastMap(underPlan)) then None
       else
         KeyedPeel.oneIntSlot(source, child).flatMap { step =>
           slotSteps(inner, mapped, ordinals).flatMap { steps =>
@@ -341,7 +326,7 @@ private[execution] object CountSumArms:
     (source, child) match
       case (Plan.MapIntKeyOp(inner, fn), PhysicalOp.MapKey(mapped)) =>
         val (underPlan, underOp) = PredicatePlan.childOf(inner, mapped)
-        if (pastMap(underPlan)) then None
+        if (KeyedPeel.pastMap(underPlan)) then None
         else
           slotSteps(inner, mapped, ordinals).flatMap { steps =>
             ownedPairs(underPlan, underOp) match
@@ -405,13 +390,6 @@ private[execution] object CountSumArms:
           case Some(steps) if steps.nonEmpty && admits(steps) => Some(steps.toList)
           case _ => None
 
-  /** A map under the filters is interpreted. The steps would see its output. */
-  private def pastMap(plan: Plan[_]): Boolean = plan match
-    case Plan.MapOp(_, _) | Plan.MapValuesOp(_, _) | Plan.MapIntKeyOp(_, _) |
-        Plan.FlatMapOp(_, _) | Plan.FlatMapValuesOp(_, _) | Plan.MapPartitionsOp(_, _) =>
-      true
-    case _ => false
-
   /**
    * Source morsels under the map. A sorted batch with a null key stays on the interpreted path:
    * the pair kernel would drop a row the row path keeps.
@@ -426,14 +404,9 @@ private[execution] object CountSumArms:
     try
       interpretAt(plan, op, selectedPartition, preserveAbsence, ordinals) match
         case Columns.Pairs(batches) =>
-          if (dropsNullKey(op, batches)) then None else Some(batches)
+          if (KeyedPeel.sortDropsNullKey(op, batches)) then None else Some(batches)
         case _ => None
     catch case _: NullPointerException => None
-
-  private def dropsNullKey(op: PhysicalOp, batches: Vector[ColumnBatch]): Boolean =
-    op match
-      case _: PhysicalOp.SortByIntKey => FoldedCount.absentIntKey(batches)
-      case _ => false
 
   private def admits(steps: Vector[Selection.Step]): Boolean =
     steps.forall {

@@ -1,14 +1,15 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.Selection
+import com.ewoodbury.scarlet.columnar.{ColumnBatch, FoldedCount, Selection}
 import com.ewoodbury.scarlet.core.Plan
 
 /**
- * Questions a keyed aggregate asks of a projected pair.
+ * Questions a keyed aggregate asks before it picks a kernel.
  *
- * Count and reduce ask the same questions before they pick a kernel: one key or value slot, a
- * second map under the project, and whether the child is long pairs. The kernel that runs after
- * the peel stays in the arm.
+ * Count, reduce, and count-sum ask the same questions of a projected pair: one key or value slot,
+ * a second map under the project, and whether the child is long pairs or int pairs. Count and
+ * count-sum also ask whether a map sits under the filters, and whether a sorted batch hides a null
+ * key. The kernel that runs after the answer stays in the arm.
  */
 private[execution] object KeyedPeel:
 
@@ -42,19 +43,35 @@ private[execution] object KeyedPeel:
   /** A second map under the project. Filters between the maps are peeled first. */
   def deeperMap(plan: Plan[_], op: PhysicalOp): Boolean =
     val (underPlan, underOp) = PredicatePlan.childOf(plan, op)
-    val planned = underPlan match
-      case Plan.MapOp(_, _) | Plan.MapValuesOp(_, _) | Plan.MapIntKeyOp(_, _) |
-          Plan.FlatMapOp(_, _) | Plan.FlatMapValuesOp(_, _) | Plan.MapPartitionsOp(_, _) =>
-        true
-      case _ => false
     val physical = underOp match
       case PhysicalOp.Project(_) | PhysicalOp.MapKey(_) | PhysicalOp.MapValue(_) |
           PhysicalOp.Pipeline(_, _) =>
         true
       case _ => false
-    planned || physical
+    pastMap(underPlan) || physical
+
+  /** A map under the filters. The steps would see its output. */
+  def pastMap(plan: Plan[_]): Boolean = plan match
+    case Plan.MapOp(_, _) | Plan.MapValuesOp(_, _) | Plan.MapIntKeyOp(_, _) |
+        Plan.FlatMapOp(_, _) | Plan.FlatMapValuesOp(_, _) | Plan.MapPartitionsOp(_, _) =>
+      true
+    case _ => false
+
+  /** Int pairs. A long project and a string project are not this check. */
+  def intPairs(op: PhysicalOp): Boolean = op.kind match
+    case PhysicalOp.Kind.Pairs => true
+    case _ => false
 
   /** Long pairs, including a project and one slot above that project. */
   def longPairs(op: PhysicalOp): Boolean = op.kind match
     case PhysicalOp.Kind.LongPairs => true
     case _ => false
+
+  /**
+   * A sorted int-key batch with a null key. The pair kernel drops that row and the row path keeps
+   * it, so the folded path refuses.
+   */
+  def sortDropsNullKey(op: PhysicalOp, batches: Vector[ColumnBatch]): Boolean =
+    op match
+      case _: PhysicalOp.SortByIntKey => FoldedCount.absentIntKey(batches)
+      case _ => false
