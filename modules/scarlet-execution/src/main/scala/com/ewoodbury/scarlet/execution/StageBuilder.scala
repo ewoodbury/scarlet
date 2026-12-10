@@ -804,34 +804,20 @@ object StageBuilder:
         stageJoin(left, right, TypedJoin.strategy(hint), kind, wideOp)
 
       case op: Plan.JoinOp[_, _, _] =>
-        stageJoin(op.left, op.right, op.joinStrategy, WideOpKind.Join, JoinWideOp.apply)
+        val (kind, wideOp) = joinShape(JoinPlace.Inner)
+        stageJoin(op.left, op.right, op.joinStrategy, kind, wideOp)
 
       case op: Plan.LeftOuterJoinOp[_, _, _] =>
-        stageJoin(
-          op.left,
-          op.right,
-          op.joinStrategy,
-          WideOpKind.LeftOuterJoin,
-          LeftOuterJoinWideOp.apply,
-        )
+        val (kind, wideOp) = joinShape(JoinPlace.Left)
+        stageJoin(op.left, op.right, op.joinStrategy, kind, wideOp)
 
       case op: Plan.RightOuterJoinOp[_, _, _] =>
-        stageJoin(
-          op.left,
-          op.right,
-          op.joinStrategy,
-          WideOpKind.RightOuterJoin,
-          RightOuterJoinWideOp.apply,
-        )
+        val (kind, wideOp) = joinShape(JoinPlace.Right)
+        stageJoin(op.left, op.right, op.joinStrategy, kind, wideOp)
 
       case op: Plan.FullOuterJoinOp[_, _, _] =>
-        stageJoin(
-          op.left,
-          op.right,
-          op.joinStrategy,
-          WideOpKind.FullOuterJoin,
-          FullOuterJoinWideOp.apply,
-        )
+        val (kind, wideOp) = joinShape(JoinPlace.Full)
+        stageJoin(op.left, op.right, op.joinStrategy, kind, wideOp)
 
       case cogroupOp: Plan.CoGroupOp[_, _, _] =>
         val (leftStageId, _) = buildStagesFromPlan(ctx, cogroupOp.left, builderMap, dependencies)
