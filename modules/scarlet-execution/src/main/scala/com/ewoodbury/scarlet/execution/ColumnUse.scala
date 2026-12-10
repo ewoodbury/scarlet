@@ -208,207 +208,56 @@ private[execution] object ColumnUse:
         Plan.RelOp(_, _) =>
       None
 
+  /**
+   * Both inputs of a join. The plan place and the physical place have to agree. A broadcast build
+   * side is not a child, so [[PhysicalOp.children]] is the left side then the right side.
+   */
   private def joinSides(
       plan: Plan[_],
       op: PhysicalOp,
   ): Option[(Plan[_], PhysicalOp, Plan[_], PhysicalOp)] =
-    def pair(left: Plan[_], right: Plan[_], leftOp: PhysicalOp, rightOp: PhysicalOp) =
-      Some((left, leftOp, right, rightOp))
-
-    (plan, op) match
-      case (Plan.JoinOp(left, right, _), PhysicalOp.HashJoin(leftOp, rightOp)) =>
-        pair(left, right, leftOp, rightOp)
-      case (Plan.JoinOp(left, right, _), PhysicalOp.LongHashJoin(leftOp, rightOp)) =>
-        pair(left, right, leftOp, rightOp)
-      case (Plan.JoinOp(left, right, _), PhysicalOp.IntLongHashJoin(leftOp, rightOp)) =>
-        pair(left, right, leftOp, rightOp)
-      case (
-            Plan.LeftOuterJoinOp(left, right, _),
-            PhysicalOp.IntLongHashLeftOuter(leftOp, rightOp),
-          ) =>
-        pair(left, right, leftOp, rightOp)
-      case (
-            Plan.RightOuterJoinOp(left, right, _),
-            PhysicalOp.IntLongHashRightOuter(leftOp, rightOp),
-          ) =>
-        pair(left, right, leftOp, rightOp)
-      case (
-            Plan.FullOuterJoinOp(left, right, _),
-            PhysicalOp.IntLongHashFullOuter(leftOp, rightOp),
-          ) =>
-        pair(left, right, leftOp, rightOp)
-      case (Plan.JoinOp(left, right, _), PhysicalOp.IntLongBroadcastJoin(leftOp, rightOp, _)) =>
-        pair(left, right, leftOp, rightOp)
-      case (
-            Plan.LeftOuterJoinOp(left, right, _),
-            PhysicalOp.IntLongBroadcastLeftOuter(leftOp, rightOp),
-          ) =>
-        pair(left, right, leftOp, rightOp)
-      case (
-            Plan.RightOuterJoinOp(left, right, _),
-            PhysicalOp.IntLongBroadcastRightOuter(leftOp, rightOp),
-          ) =>
-        pair(left, right, leftOp, rightOp)
-      case (
-            Plan.FullOuterJoinOp(left, right, _),
-            PhysicalOp.IntLongBroadcastFullOuter(leftOp, rightOp),
-          ) =>
-        pair(left, right, leftOp, rightOp)
-      case (Plan.JoinOp(left, right, _), PhysicalOp.IntLongSortMergeJoin(leftOp, rightOp)) =>
-        pair(left, right, leftOp, rightOp)
-      case (
-            Plan.LeftOuterJoinOp(left, right, _),
-            PhysicalOp.IntLongSortMergeLeftOuter(leftOp, rightOp),
-          ) =>
-        pair(left, right, leftOp, rightOp)
-      case (
-            Plan.RightOuterJoinOp(left, right, _),
-            PhysicalOp.IntLongSortMergeRightOuter(leftOp, rightOp),
-          ) =>
-        pair(left, right, leftOp, rightOp)
-      case (
-            Plan.FullOuterJoinOp(left, right, _),
-            PhysicalOp.IntLongSortMergeFullOuter(leftOp, rightOp),
-          ) =>
-        pair(left, right, leftOp, rightOp)
-      case (Plan.JoinOp(left, right, _), PhysicalOp.LongSortMergeJoin(leftOp, rightOp)) =>
-        pair(left, right, leftOp, rightOp)
-      case (Plan.JoinOp(left, right, _), PhysicalOp.StringHashJoin(leftOp, rightOp)) =>
-        pair(left, right, leftOp, rightOp)
-      case (Plan.JoinOp(left, right, _), PhysicalOp.StringSortMergeJoin(leftOp, rightOp)) =>
-        pair(left, right, leftOp, rightOp)
-      case (Plan.JoinOp(left, right, _), PhysicalOp.SortMergeJoin(leftOp, rightOp)) =>
-        pair(left, right, leftOp, rightOp)
-      case (Plan.JoinOp(left, right, _), PhysicalOp.BroadcastJoin(leftOp, rightOp, _)) =>
-        pair(left, right, leftOp, rightOp)
-      case (Plan.JoinOp(left, right, _), PhysicalOp.LongBroadcastJoin(leftOp, rightOp, _)) =>
-        pair(left, right, leftOp, rightOp)
-      case (Plan.JoinOp(left, right, _), PhysicalOp.StringBroadcastJoin(leftOp, rightOp, _)) =>
-        pair(left, right, leftOp, rightOp)
-      case (Plan.LeftOuterJoinOp(left, right, _), PhysicalOp.HashLeftOuter(leftOp, rightOp)) =>
-        pair(left, right, leftOp, rightOp)
-      case (
-            Plan.LeftOuterJoinOp(left, right, _),
-            PhysicalOp.BroadcastLeftOuter(leftOp, rightOp),
-          ) =>
-        pair(left, right, leftOp, rightOp)
-      case (
-            Plan.LeftOuterJoinOp(left, right, _),
-            PhysicalOp.SortMergeLeftOuter(leftOp, rightOp),
-          ) =>
-        pair(left, right, leftOp, rightOp)
-      case (Plan.RightOuterJoinOp(left, right, _), PhysicalOp.HashRightOuter(leftOp, rightOp)) =>
-        pair(left, right, leftOp, rightOp)
-      case (
-            Plan.RightOuterJoinOp(left, right, _),
-            PhysicalOp.BroadcastRightOuter(leftOp, rightOp),
-          ) =>
-        pair(left, right, leftOp, rightOp)
-      case (
-            Plan.RightOuterJoinOp(left, right, _),
-            PhysicalOp.SortMergeRightOuter(leftOp, rightOp),
-          ) =>
-        pair(left, right, leftOp, rightOp)
-      case (Plan.FullOuterJoinOp(left, right, _), PhysicalOp.HashFullOuter(leftOp, rightOp)) =>
-        pair(left, right, leftOp, rightOp)
-      case (
-            Plan.FullOuterJoinOp(left, right, _),
-            PhysicalOp.BroadcastFullOuter(leftOp, rightOp),
-          ) =>
-        pair(left, right, leftOp, rightOp)
-      case (
-            Plan.FullOuterJoinOp(left, right, _),
-            PhysicalOp.SortMergeFullOuter(leftOp, rightOp),
-          ) =>
-        pair(left, right, leftOp, rightOp)
-      case (
-            Plan.LeftOuterJoinOp(left, right, _),
-            PhysicalOp.LongHashLeftOuter(leftOp, rightOp),
-          ) =>
-        pair(left, right, leftOp, rightOp)
-      case (
-            Plan.LeftOuterJoinOp(left, right, _),
-            PhysicalOp.LongBroadcastLeftOuter(leftOp, rightOp),
-          ) =>
-        pair(left, right, leftOp, rightOp)
-      case (
-            Plan.LeftOuterJoinOp(left, right, _),
-            PhysicalOp.LongSortMergeLeftOuter(leftOp, rightOp),
-          ) =>
-        pair(left, right, leftOp, rightOp)
-      case (
-            Plan.RightOuterJoinOp(left, right, _),
-            PhysicalOp.LongHashRightOuter(leftOp, rightOp),
-          ) =>
-        pair(left, right, leftOp, rightOp)
-      case (
-            Plan.RightOuterJoinOp(left, right, _),
-            PhysicalOp.LongBroadcastRightOuter(leftOp, rightOp),
-          ) =>
-        pair(left, right, leftOp, rightOp)
-      case (
-            Plan.RightOuterJoinOp(left, right, _),
-            PhysicalOp.LongSortMergeRightOuter(leftOp, rightOp),
-          ) =>
-        pair(left, right, leftOp, rightOp)
-      case (
-            Plan.FullOuterJoinOp(left, right, _),
-            PhysicalOp.LongHashFullOuter(leftOp, rightOp),
-          ) =>
-        pair(left, right, leftOp, rightOp)
-      case (
-            Plan.FullOuterJoinOp(left, right, _),
-            PhysicalOp.LongBroadcastFullOuter(leftOp, rightOp),
-          ) =>
-        pair(left, right, leftOp, rightOp)
-      case (
-            Plan.FullOuterJoinOp(left, right, _),
-            PhysicalOp.LongSortMergeFullOuter(leftOp, rightOp),
-          ) =>
-        pair(left, right, leftOp, rightOp)
-      case (
-            Plan.LeftOuterJoinOp(left, right, _),
-            PhysicalOp.StringHashLeftOuter(leftOp, rightOp),
-          ) =>
-        pair(left, right, leftOp, rightOp)
-      case (
-            Plan.LeftOuterJoinOp(left, right, _),
-            PhysicalOp.StringBroadcastLeftOuter(leftOp, rightOp),
-          ) =>
-        pair(left, right, leftOp, rightOp)
-      case (
-            Plan.LeftOuterJoinOp(left, right, _),
-            PhysicalOp.StringSortMergeLeftOuter(leftOp, rightOp),
-          ) =>
-        pair(left, right, leftOp, rightOp)
-      case (
-            Plan.RightOuterJoinOp(left, right, _),
-            PhysicalOp.StringHashRightOuter(leftOp, rightOp),
-          ) =>
-        pair(left, right, leftOp, rightOp)
-      case (
-            Plan.RightOuterJoinOp(left, right, _),
-            PhysicalOp.StringBroadcastRightOuter(leftOp, rightOp),
-          ) =>
-        pair(left, right, leftOp, rightOp)
-      case (
-            Plan.RightOuterJoinOp(left, right, _),
-            PhysicalOp.StringSortMergeRightOuter(leftOp, rightOp),
-          ) =>
-        pair(left, right, leftOp, rightOp)
-      case (
-            Plan.FullOuterJoinOp(left, right, _),
-            PhysicalOp.StringHashFullOuter(leftOp, rightOp),
-          ) =>
-        pair(left, right, leftOp, rightOp)
-      case (
-            Plan.FullOuterJoinOp(left, right, _),
-            PhysicalOp.StringBroadcastFullOuter(leftOp, rightOp),
-          ) =>
-        pair(left, right, leftOp, rightOp)
-      case (
-            Plan.FullOuterJoinOp(left, right, _),
-            PhysicalOp.StringSortMergeFullOuter(leftOp, rightOp),
-          ) =>
-        pair(left, right, leftOp, rightOp)
+    (planPlace(plan), joinPlace(op), op.children) match
+      case (Some((place, left, right)), Some(found), leftOp :: rightOp :: Nil) if place == found =>
+        Some((left, leftOp, right, rightOp))
       case _ => None
+
+  private enum Place:
+    case Inner, Left, Right, Full
+
+  private def planPlace(plan: Plan[_]): Option[(Place, Plan[_], Plan[_])] = plan match
+    case Plan.JoinOp(left, right, _) => Some((Place.Inner, left, right))
+    case Plan.LeftOuterJoinOp(left, right, _) => Some((Place.Left, left, right))
+    case Plan.RightOuterJoinOp(left, right, _) => Some((Place.Right, left, right))
+    case Plan.FullOuterJoinOp(left, right, _) => Some((Place.Full, left, right))
+    case _ => None
+
+  private def joinPlace(op: PhysicalOp): Option[Place] = op match
+    case _: PhysicalOp.HashJoin | _: PhysicalOp.SortMergeJoin | _: PhysicalOp.BroadcastJoin |
+        _: PhysicalOp.LongHashJoin | _: PhysicalOp.LongSortMergeJoin |
+        _: PhysicalOp.LongBroadcastJoin | _: PhysicalOp.StringHashJoin |
+        _: PhysicalOp.StringSortMergeJoin | _: PhysicalOp.StringBroadcastJoin |
+        _: PhysicalOp.IntLongHashJoin | _: PhysicalOp.IntLongSortMergeJoin |
+        _: PhysicalOp.IntLongBroadcastJoin =>
+      Some(Place.Inner)
+    case _: PhysicalOp.HashLeftOuter | _: PhysicalOp.SortMergeLeftOuter |
+        _: PhysicalOp.BroadcastLeftOuter | _: PhysicalOp.LongHashLeftOuter |
+        _: PhysicalOp.LongSortMergeLeftOuter | _: PhysicalOp.LongBroadcastLeftOuter |
+        _: PhysicalOp.StringHashLeftOuter | _: PhysicalOp.StringSortMergeLeftOuter |
+        _: PhysicalOp.StringBroadcastLeftOuter | _: PhysicalOp.IntLongHashLeftOuter |
+        _: PhysicalOp.IntLongSortMergeLeftOuter | _: PhysicalOp.IntLongBroadcastLeftOuter =>
+      Some(Place.Left)
+    case _: PhysicalOp.HashRightOuter | _: PhysicalOp.SortMergeRightOuter |
+        _: PhysicalOp.BroadcastRightOuter | _: PhysicalOp.LongHashRightOuter |
+        _: PhysicalOp.LongSortMergeRightOuter | _: PhysicalOp.LongBroadcastRightOuter |
+        _: PhysicalOp.StringHashRightOuter | _: PhysicalOp.StringSortMergeRightOuter |
+        _: PhysicalOp.StringBroadcastRightOuter | _: PhysicalOp.IntLongHashRightOuter |
+        _: PhysicalOp.IntLongSortMergeRightOuter | _: PhysicalOp.IntLongBroadcastRightOuter =>
+      Some(Place.Right)
+    case _: PhysicalOp.HashFullOuter | _: PhysicalOp.SortMergeFullOuter |
+        _: PhysicalOp.BroadcastFullOuter | _: PhysicalOp.LongHashFullOuter |
+        _: PhysicalOp.LongSortMergeFullOuter | _: PhysicalOp.LongBroadcastFullOuter |
+        _: PhysicalOp.StringHashFullOuter | _: PhysicalOp.StringSortMergeFullOuter |
+        _: PhysicalOp.StringBroadcastFullOuter | _: PhysicalOp.IntLongHashFullOuter |
+        _: PhysicalOp.IntLongSortMergeFullOuter | _: PhysicalOp.IntLongBroadcastFullOuter =>
+      Some(Place.Full)
+    case _ => None
