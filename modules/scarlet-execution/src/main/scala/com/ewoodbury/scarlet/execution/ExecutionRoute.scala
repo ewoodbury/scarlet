@@ -87,10 +87,10 @@ private[execution] object ExecutionRoute:
    * [[KernelChoice.IntLongProjectSum]] are false. [[PhysicalOp.JoinProbeSum]] is false.
    */
   def decodesAsIntLongSum(plan: Option[Plan[_]], op: PhysicalOp): Boolean =
-    // Collect already expands. A caller that still holds the public rel has to open it here.
+    // Collect already opens the root. A caller that still holds the public rel opens it here.
     val logical = plan match
       case Some(root @ Plan.RelOp(Rel.Aggregate(_, _, _, Some(_)), _)) =>
-        Some(TypedAggregate.expand(root))
+        Some(TypedAggregate.opened(root))
       case other => other
     (logical, op) match
       case (

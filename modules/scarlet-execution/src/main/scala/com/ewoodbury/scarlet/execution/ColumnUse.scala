@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.core.{Plan, TypedAggregate}
 
 /**
  * Ordinals a pair or triple scan has to encode.
@@ -18,7 +18,14 @@ private[execution] object ColumnUse:
   def ordinals(plan: Plan[_], op: PhysicalOp): Set[Int] =
     walk(plan, op, fullWidth(op))
 
-  private def walk(plan: Plan[_], op: PhysicalOp, parent: Set[Int]): Set[Int] = (plan, op) match
+  private def walk(plan: Plan[_], op: PhysicalOp, parent: Set[Int]): Set[Int] =
+    walkAt(TypedAggregate.opened(plan), op, parent)
+
+  private def walkAt(
+      plan: Plan[_],
+      op: PhysicalOp,
+      parent: Set[Int],
+  ): Set[Int] = (plan, op) match
     case (Plan.Source(_, _), _: PhysicalOp.Scan) => parent
     case (Plan.KeysOp(source), PhysicalOp.Column(child, 0)) =>
       walk(source, child, Set(0))

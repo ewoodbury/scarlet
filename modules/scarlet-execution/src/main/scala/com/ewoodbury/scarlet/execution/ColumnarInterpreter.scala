@@ -114,7 +114,7 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
   ): Columns =
     // A whole-row filter or a triple map asks the join to keep null values. A bare join does not,
     // and a slot filter does not: its kernel rejects a clear bit.
-    val expanded = TypedAggregate.expand(plan)
+    val expanded = TypedAggregate.opened(plan)
     val absence = preserveAbsence || op.requestsTripleAbsence
     interpretAt(
       expanded,
@@ -134,7 +134,7 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
       selectedPartition: Option[Int],
       preserveAbsence: Boolean,
       ordinals: Set[Int],
-  ): Columns = (plan, op) match
+  ): Columns = (TypedAggregate.opened(plan), op) match
     case (Plan.UnionOp(leftPlan, rightPlan), PhysicalOp.Union(leftOp, rightOp)) =>
       // A union is not partition-preserving, so take never drives it per partition. If a caller
       // ever passes a selected partition here, both sides would read their own partition i, which
@@ -193,19 +193,33 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
     case (logical, PhysicalOp.Pipeline(child, steps)) =>
       interpretPipeline(logical, child, steps, selectedPartition, preserveAbsence, ordinals)
     case (
-          Plan.KeysOp(Plan.GroupByKeyOp(source)),
-          PhysicalOp.Column(PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey), 0),
+          Plan.KeysOp(grouped),
+          PhysicalOp.Column(
+            agg @ PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey),
+            0,
+          ),
         ) =>
-      // Boundary guard: take refuses an aggregate, so a selector never reaches this arm.
-      // The count node is the typed witness. This arm publishes distinct keys, not counts.
-      require(selectedPartition.isEmpty, "a partition selector cannot run an aggregate")
-      GroupByKeyKeysArms.columns(
-        source,
-        child,
-        selectedPartition,
-        preserveAbsence,
-        ordinals,
-      )
+      TypedAggregate.opened(grouped) match
+        case Plan.GroupByKeyOp(source) =>
+          // Boundary guard: take refuses an aggregate, so a selector never reaches this arm.
+          // The count node is the typed witness. This arm publishes distinct keys, not counts.
+          require(selectedPartition.isEmpty, "a partition selector cannot run an aggregate")
+          GroupByKeyKeysArms.columns(
+            source,
+            child,
+            selectedPartition,
+            preserveAbsence,
+            ordinals,
+          )
+        case other =>
+          pairProjection(
+            other,
+            agg,
+            ordinal = 0,
+            selectedPartition = selectedPartition,
+            preserveAbsence = preserveAbsence,
+            ordinals = ordinals,
+          )
     case (Plan.KeysOp(source), PhysicalOp.Column(child, 0)) =>
       pairProjection(
         source,

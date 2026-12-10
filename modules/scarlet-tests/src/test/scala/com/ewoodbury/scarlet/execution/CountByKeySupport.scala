@@ -27,7 +27,7 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
     ColumnarPlanner.lower(plan) match
       case Some(op) =>
         // The public plan is a typed rel. Lowering and the fold arms still name CountByKeyOp.
-        val expanded = TypedAggregate.expand(plan)
+        val expanded = TypedAggregate.opened(plan)
         (expanded, op) match
           case (
                 Plan.CountByKeyOp(source),
@@ -39,7 +39,7 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
 
   protected def hashCounted(counted: DistCollection[(Int, Int)]): List[(Int, Int)] =
     val plan = counted.plan
-    val expanded = TypedAggregate.expand(plan)
+    val expanded = TypedAggregate.opened(plan)
     val op = ColumnarPlanner.lower(plan).getOrElse(fail("countByKey did not lower"))
     val (source, child) = (expanded, op) match
       case (

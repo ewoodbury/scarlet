@@ -4,7 +4,7 @@ import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.api.DictionaryStringPredicate
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{Plan, ScarletConf, TypedAggregate}
 
 import ColumnarPlanner.ElementStep
 
@@ -61,10 +61,12 @@ private[execution] trait ColumnarPlannerNodes:
       columnFilter(source, PhysicalOp.Slot.Key)
     case Plan.FilterValuesOp(source, _) =>
       columnFilter(source, PhysicalOp.Slot.Value)
-    case Plan.KeysOp(Plan.GroupByKeyOp(source)) =>
-      KeyValueLowering.groupKeys(source, lowerChild)
-    case Plan.KeysOp(source) =>
-      KeyValueLowering.project(source, 0, lowerChild)
+    case Plan.KeysOp(grouped) =>
+      TypedAggregate.opened(grouped) match
+        case Plan.GroupByKeyOp(source) =>
+          KeyValueLowering.groupKeys(source, lowerChild)
+        case source =>
+          KeyValueLowering.project(source, 0, lowerChild)
     case Plan.ValuesOp(source) =>
       KeyValueLowering.project(source, 1, lowerChild)
     case Plan.MapValuesOp(source, mapper) =>

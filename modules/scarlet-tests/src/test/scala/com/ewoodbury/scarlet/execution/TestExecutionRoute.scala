@@ -225,7 +225,7 @@ class TestExecutionRoute
   ): DistCollection[(Int, Long)] =
     left.join(right).map { case (key, pair) => (key, pair._1.toLong) }
 
-  private def reduceSource(plan: Plan[_]): Plan[_] = TypedAggregate.expand(plan) match
+  private def reduceSource(plan: Plan[_]): Plan[_] = TypedAggregate.opened(plan) match
     case Plan.ReduceByKeyOp(source, _) => source
     case other => fail(s"expected reduceByKey, got $other")
 
