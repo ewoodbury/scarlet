@@ -5,7 +5,7 @@ import ColumnKernel.{Int32Map, Int32Predicate}
 /**
  * Writes one int filter/project pattern of length 2–4 over a morsel range.
  *
- * [[Int32Pipeline]] forwards these names. The scan is `[start, start + length)`. The output covers
+ * The scan is `[start, start + length)`. The output covers
  * only that range. A filter drops a null without calling the predicate. A project skips a null and
  * stores 0. When every row of the range is present, the loop does not test the validity bit.
  */
