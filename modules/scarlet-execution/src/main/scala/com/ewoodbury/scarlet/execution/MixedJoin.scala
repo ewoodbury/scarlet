@@ -44,10 +44,7 @@ private[execution] object MixedJoin:
     case Left, Right
 
   private def bound(plan: Plan[_], query: QueryContext): Option[Side] = plan match
-    case AsJoin(left, right, _) => one(left, right, query)
-    case AsLeftJoin(left, right, _) => one(left, right, query)
-    case AsRightJoin(left, right, _) => one(left, right, query)
-    case AsFullJoin(left, right, _) => one(left, right, query)
+    case AsPlaced(_, left, right, _) => one(left, right, query)
     case _ => None
 
   private def one(left: Plan[_], right: Plan[_], query: QueryContext): Option[Side] =
@@ -60,10 +57,7 @@ private[execution] object MixedJoin:
       case _ => None
 
   private def child(plan: Plan[_], side: Side): Plan[_] = plan match
-    case AsJoin(left, right, _) => picked(side, left, right)
-    case AsLeftJoin(left, right, _) => picked(side, left, right)
-    case AsRightJoin(left, right, _) => picked(side, left, right)
-    case AsFullJoin(left, right, _) => picked(side, left, right)
+    case AsPlaced(_, left, right, _) => picked(side, left, right)
     case _ => throw new IllegalStateException("mixed join has no side")
 
   private def picked(side: Side, left: Plan[_], right: Plan[_]): Plan[_] = side match

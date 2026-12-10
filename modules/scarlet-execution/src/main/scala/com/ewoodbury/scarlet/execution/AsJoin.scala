@@ -38,3 +38,19 @@ private[execution] object AsFullJoin:
         Some((left, right, TypedJoin.strategy(hint)))
       case Plan.FullOuterJoinOp(left, right, strategy) => Some((left, right, strategy))
       case _ => None
+
+/** A typed join and the place it names. A wide join does not match. */
+private[execution] object AsPlaced:
+
+  def unapply(
+      plan: Plan[_],
+  ): Option[(JoinClass.Place, Plan[_], Plan[_], Option[Plan.JoinStrategy])] = plan match
+    case AsJoin(left, right, strategy) =>
+      Some((JoinClass.Place.Inner, left, right, strategy))
+    case AsLeftJoin(left, right, strategy) =>
+      Some((JoinClass.Place.Left, left, right, strategy))
+    case AsRightJoin(left, right, strategy) =>
+      Some((JoinClass.Place.Right, left, right, strategy))
+    case AsFullJoin(left, right, strategy) =>
+      Some((JoinClass.Place.Full, left, right, strategy))
+    case _ => None
