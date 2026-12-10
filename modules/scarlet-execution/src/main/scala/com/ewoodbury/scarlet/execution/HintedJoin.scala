@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
+import com.ewoodbury.scarlet.core.Plan
+
 /**
  * The hinted int-inner join that count and reduce rewrite before they build an aggregate.
  *
@@ -27,6 +29,27 @@ private[execution] object HintedJoin:
     case PhysicalOp.BroadcastJoin(left, right, _) =>
       Some(PhysicalOp.HashJoin(exchanged(left), exchanged(right)))
     case _ => None
+
+  /**
+   * Hash join of two exchanges. The or covers every current strategy. A filter above the join is
+   * not this match, and [[MatchCount]] stays on shuffle-hash alone.
+   */
+  def exchangedJoin(
+      plan: Plan[_],
+      op: PhysicalOp,
+  ): Option[(Plan[_], Plan[_], PhysicalOp, PhysicalOp)] =
+    plan match
+      case Plan.JoinOp(left, right, strategy)
+          if JoinLowering.acceptsShuffleHash(strategy) ||
+            JoinLowering.hintedInnerHashed(strategy) =>
+        op match
+          case PhysicalOp.HashJoin(
+                PhysicalOp.Exchange(leftOp),
+                PhysicalOp.Exchange(rightOp),
+              ) =>
+            Some((left, right, leftOp, rightOp))
+          case _ => None
+      case _ => None
 
   /** A sort-merge or broadcast, including one under a filter. The join children are not read. */
   def hintedJoin(op: PhysicalOp): Boolean = op match
