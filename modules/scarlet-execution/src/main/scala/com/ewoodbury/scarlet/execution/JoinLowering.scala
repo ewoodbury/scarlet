@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.{JoinPlace, Plan, Rel, TypedJoin}
+import com.ewoodbury.scarlet.core.{JoinPlace, Plan, Rel}
 import com.ewoodbury.scarlet.execution.schema.{
   ColumnLayout,
   ColumnType,
@@ -36,25 +36,9 @@ private[execution] object JoinLowering:
       plan: Plan[_],
       lowerChild: Plan[_] => Option[PhysicalOp],
   ): Option[PhysicalOp] = plan match
-    case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, hint), Vector(left, right))
-        if place != JoinPlace.Wide =>
-      assemble(plan, left, right, TypedJoin.strategy(hint), placed(place), lowerChild)
-    case Plan.JoinOp(left, right, strategy) =>
-      assemble(plan, left, right, strategy, JoinClass.Place.Inner, lowerChild)
-    case Plan.LeftOuterJoinOp(left, right, strategy) =>
-      assemble(plan, left, right, strategy, JoinClass.Place.Left, lowerChild)
-    case Plan.RightOuterJoinOp(left, right, strategy) =>
-      assemble(plan, left, right, strategy, JoinClass.Place.Right, lowerChild)
-    case Plan.FullOuterJoinOp(left, right, strategy) =>
-      assemble(plan, left, right, strategy, JoinClass.Place.Full, lowerChild)
+    case AsPlaced(place, left, right, strategy) =>
+      assemble(plan, left, right, strategy, place, lowerChild)
     case _ => refusePlan(plan)
-
-  private def placed(place: JoinPlace): JoinClass.Place = place match
-    case JoinPlace.Inner => JoinClass.Place.Inner
-    case JoinPlace.Left => JoinClass.Place.Left
-    case JoinPlace.Right => JoinClass.Place.Right
-    case JoinPlace.Full => JoinClass.Place.Full
-    case JoinPlace.Wide => JoinClass.Place.Inner
 
   /**
    * Both children lowered, and [[JoinClass.choose]] named a class. A missing child keeps that
