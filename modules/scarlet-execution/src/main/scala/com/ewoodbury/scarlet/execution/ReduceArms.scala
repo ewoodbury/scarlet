@@ -197,9 +197,9 @@ private[execution] object ReduceArms:
         Some((inner, under, fn))
       case _ => None
     matched.flatMap { (inner, under, fn) =>
-      if (deeperMap(inner, under)) then None
+      if (KeyedPeel.deeperMap(inner, under)) then None
       else
-        oneIntSlot(source, child).map { step =>
+        KeyedPeel.oneIntSlot(source, child).map { step =>
           val columns =
             try interpretAt(inner, under, selectedPartition, preserveAbsence, ordinals)
             catch
@@ -285,9 +285,9 @@ private[execution] object ReduceArms:
         Some((inner, under, fn))
       case _ => None
     matched.flatMap { (inner, under, fn) =>
-      if (deeperMap(inner, under)) then None
+      if (KeyedPeel.deeperMap(inner, under)) then None
       else
-        oneIntSlot(source, child).map { step =>
+        KeyedPeel.oneIntSlot(source, child).map { step =>
           val adapted = IntPairProject.adapt(fn)
           val columns =
             try interpretAt(inner, under, selectedPartition, preserveAbsence, ordinals)
@@ -312,40 +312,11 @@ private[execution] object ReduceArms:
         }
     }
 
-  /** One int key or value on the projected pair. A row step and a second slot are `None`. */
-  private def oneIntSlot(source: Plan[_], child: PhysicalOp): Option[Selection.Step] =
-    PredicatePlan.compile(source, child).flatMap { compiled =>
-      PredicatePlan.selectionSteps(compiled) match
-        case Some(Vector(step @ Selection.Step.Int32(column, _))) if column == 0 || column == 1 =>
-          Some(step)
-        case _ => None
-    }
-
-  /** A second map under the project. Filters between the maps are peeled first. */
-  private def deeperMap(plan: Plan[_], op: PhysicalOp): Boolean =
-    val (underPlan, underOp) = PredicatePlan.childOf(plan, op)
-    val planned = underPlan match
-      case Plan.MapOp(_, _) | Plan.MapValuesOp(_, _) | Plan.MapIntKeyOp(_, _) |
-          Plan.FlatMapOp(_, _) | Plan.FlatMapValuesOp(_, _) | Plan.MapPartitionsOp(_, _) =>
-        true
-      case _ => false
-    val physical = underOp match
-      case PhysicalOp.Project(_) | PhysicalOp.MapKey(_) | PhysicalOp.MapValue(_) |
-          PhysicalOp.Pipeline(_, _) =>
-        true
-      case _ => false
-    planned || physical
-
   /**
    * An int-pair project. A long project has its own arm. A string project stays on the row arm.
    */
   private def intPairs(op: PhysicalOp): Boolean = op.kind match
     case PhysicalOp.Kind.Pairs => true
-    case _ => false
-
-  /** Long pairs, including a project and one slot above that project. */
-  private def longPairs(op: PhysicalOp): Boolean = op.kind match
-    case PhysicalOp.Kind.LongPairs => true
     case _ => false
 
   /**
@@ -372,18 +343,18 @@ private[execution] object ReduceArms:
       case (
             Plan.FilterKeysOp(Plan.MapOp(inner, fn), _),
             PhysicalOp.Filter(PhysicalOp.Project(under), PhysicalOp.Slot.Key),
-          ) if longPairs(child) =>
+          ) if KeyedPeel.longPairs(child) =>
         Some((inner, under, fn))
       case (
             Plan.FilterValuesOp(Plan.MapOp(inner, fn), _),
             PhysicalOp.Filter(PhysicalOp.Project(under), PhysicalOp.Slot.Value),
-          ) if longPairs(child) =>
+          ) if KeyedPeel.longPairs(child) =>
         Some((inner, under, fn))
       case _ => None
     matched.flatMap { (inner, under, fn) =>
-      if (deeperMap(inner, under)) then None
+      if (KeyedPeel.deeperMap(inner, under)) then None
       else
-        oneLongSlot(source, child).flatMap { step =>
+        KeyedPeel.oneLongSlot(source, child).flatMap { step =>
           // The stack under the project is applied per morsel. Interpreting it first compacts
           // every morsel of a full partition into a partition-sized column.
           val underSteps = PredicatePlan.compile(inner, under) match
@@ -417,15 +388,6 @@ private[execution] object ReduceArms:
         }
     }
 
-  /** One long key or value on the projected pair. A row step and a second slot are `None`. */
-  private def oneLongSlot(source: Plan[_], child: PhysicalOp): Option[Selection.Step] =
-    PredicatePlan.compile(source, child).flatMap { compiled =>
-      PredicatePlan.selectionSteps(compiled) match
-        case Some(Vector(step @ Selection.Step.Int64(column, _))) if column == 0 || column == 1 =>
-          Some(step)
-        case _ => None
-    }
-
   /**
    * One long-pair [[Plan.MapOp]]. The input of the project is interpreted, then each morsel is
    * reduced through [[LongPairProject.visitPairs]]. `None` when this child is not that project. A
@@ -446,7 +408,7 @@ private[execution] object ReduceArms:
       batchSize: Int,
   ): Option[Vector[ColumnBatch]] =
     (source, child) match
-      case (Plan.MapOp(inner, fn), PhysicalOp.Project(under)) if longPairs(child) =>
+      case (Plan.MapOp(inner, fn), PhysicalOp.Project(under)) if KeyedPeel.longPairs(child) =>
         val adapted = LongPairProject.adapt(fn)
         val columns =
           try interpretAt(inner, under, selectedPartition, preserveAbsence, ordinals)
@@ -657,9 +619,9 @@ private[execution] object ReduceArms:
         Some((inner, under, fn))
       case _ => None
     matched.flatMap { (inner, under, fn) =>
-      if (deeperMap(inner, under)) then None
+      if (KeyedPeel.deeperMap(inner, under)) then None
       else
-        oneStringSlot(source, child).map { step =>
+        KeyedPeel.oneStringSlot(source, child).map { step =>
           val adapted = StringPairProject.adapt(fn)
           val columns =
             try interpretAt(inner, under, selectedPartition, preserveAbsence, ordinals)
@@ -680,17 +642,6 @@ private[execution] object ReduceArms:
             case _ =>
               throw new IllegalStateException("pair project reduce expected string pairs")
         }
-    }
-
-  /**
-   * One string key or int value on the projected pair. A row step and a second slot are `None`.
-   */
-  private def oneStringSlot(source: Plan[_], child: PhysicalOp): Option[Selection.Step] =
-    PredicatePlan.compile(source, child).flatMap { compiled =>
-      PredicatePlan.selectionSteps(compiled) match
-        case Some(Vector(step @ Selection.Step.Utf8(0, _))) => Some(step)
-        case Some(Vector(step @ Selection.Step.Int32(1, _))) => Some(step)
-        case _ => None
     }
 
   /**
