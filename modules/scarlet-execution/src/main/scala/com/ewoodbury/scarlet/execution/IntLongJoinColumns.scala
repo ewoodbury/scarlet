@@ -15,54 +15,34 @@ import ColumnarInterpreter.Columns
  */
 private[execution] object IntLongJoinColumns:
 
-  def accepts(plan: Plan[_], op: PhysicalOp): Boolean = (plan, op) match
-    case (Plan.JoinOp(_, _, strategy), _: PhysicalOp.IntLongHashJoin)
-        if JoinLowering.acceptsShuffleHash(strategy) =>
-      true
-    case (Plan.LeftOuterJoinOp(_, _, strategy), _: PhysicalOp.IntLongHashLeftOuter)
-        if JoinLowering.acceptsShuffleHash(strategy) =>
-      true
-    case (Plan.RightOuterJoinOp(_, _, strategy), _: PhysicalOp.IntLongHashRightOuter)
-        if JoinLowering.acceptsShuffleHash(strategy) =>
-      true
-    case (Plan.FullOuterJoinOp(_, _, strategy), _: PhysicalOp.IntLongHashFullOuter)
-        if JoinLowering.acceptsShuffleHash(strategy) =>
-      true
-    case (Plan.JoinOp(_, _, strategy), _: PhysicalOp.IntLongBroadcastJoin)
-        if JoinLowering.acceptsBroadcast(strategy) =>
-      true
-    case (Plan.LeftOuterJoinOp(_, _, strategy), _: PhysicalOp.IntLongBroadcastLeftOuter)
-        if JoinLowering.acceptsBroadcast(strategy) =>
-      true
-    case (Plan.RightOuterJoinOp(_, _, strategy), _: PhysicalOp.IntLongBroadcastRightOuter)
-        if JoinLowering.acceptsBroadcast(strategy) =>
-      true
-    case (Plan.FullOuterJoinOp(_, _, strategy), _: PhysicalOp.IntLongBroadcastFullOuter)
-        if JoinLowering.acceptsBroadcast(strategy) =>
-      true
-    case (Plan.JoinOp(_, _, strategy), _: PhysicalOp.IntLongSortMergeJoin)
-        if JoinLowering.acceptsSortMerge(strategy) =>
-      true
-    case (Plan.LeftOuterJoinOp(_, _, strategy), _: PhysicalOp.IntLongSortMergeLeftOuter)
-        if JoinLowering.acceptsSortMerge(strategy) =>
-      true
-    case (Plan.RightOuterJoinOp(_, _, strategy), _: PhysicalOp.IntLongSortMergeRightOuter)
-        if JoinLowering.acceptsSortMerge(strategy) =>
-      true
-    case (Plan.FullOuterJoinOp(_, _, strategy), _: PhysicalOp.IntLongSortMergeFullOuter)
-        if JoinLowering.acceptsSortMerge(strategy) =>
-      true
-    case _ => false
+  private enum Place:
+    case Inner, Left, Right, Full
 
-  def decodes(op: PhysicalOp): Boolean = op match
-    case _: PhysicalOp.IntLongHashJoin | _: PhysicalOp.IntLongHashLeftOuter |
-        _: PhysicalOp.IntLongHashRightOuter | _: PhysicalOp.IntLongHashFullOuter |
-        _: PhysicalOp.IntLongBroadcastJoin | _: PhysicalOp.IntLongBroadcastLeftOuter |
-        _: PhysicalOp.IntLongBroadcastRightOuter | _: PhysicalOp.IntLongBroadcastFullOuter |
-        _: PhysicalOp.IntLongSortMergeJoin | _: PhysicalOp.IntLongSortMergeLeftOuter |
-        _: PhysicalOp.IntLongSortMergeRightOuter | _: PhysicalOp.IntLongSortMergeFullOuter =>
-      true
-    case _ => false
+  private enum Strategy:
+    case Hash, Broadcast, SortMerge
+
+  private final case class Shaped(
+      place: Place,
+      strategy: Strategy,
+      leftOp: PhysicalOp,
+      rightOp: PhysicalOp,
+      buildSide: Option[PhysicalOp.BuildSide],
+  )
+
+  private type Shuffled =
+    (Vector[ColumnBatch], Vector[ColumnBatch], Int, Int) => Vector[ColumnBatch]
+
+  private type Broadcasted =
+    (Vector[ColumnBatch], Vector[ColumnBatch], Int) => Vector[ColumnBatch]
+
+  def accepts(plan: Plan[_], op: PhysicalOp): Boolean =
+    kind(op).exists { (place, strategy) =>
+      planInputs(place, plan).exists { (requested, _, _) =>
+        strategyAccepts(strategy, requested)
+      }
+    }
+
+  def decodes(op: PhysicalOp): Boolean = kind(op).isDefined
 
   def inner(
       plan: Plan[_],
@@ -72,230 +52,143 @@ private[execution] object IntLongJoinColumns:
       ordinals: Set[Int],
   ): Columns =
     require(selectedPartition.isEmpty, "a partition selector cannot run a join")
-    val (side, parts) = (plan, op) match
-      case (
-            Plan.JoinOp(left, right, _),
-            PhysicalOp.IntLongHashJoin(
-              PhysicalOp.Exchange(leftOp),
-              PhysicalOp.Exchange(rightOp),
-            ),
-          ) =>
-        (
-          None,
-          shuffled(
-            left,
-            leftOp,
-            right,
-            rightOp,
-            preserveAbsence,
-            ordinals,
-            IntLongHashJoin.shuffled,
-          ),
-        )
-      case (
-            Plan.LeftOuterJoinOp(left, right, _),
-            PhysicalOp.IntLongHashLeftOuter(
-              PhysicalOp.Exchange(leftOp),
-              PhysicalOp.Exchange(rightOp),
-            ),
-          ) =>
-        (
-          Some(AbsentSide.Right),
-          shuffled(
-            left,
-            leftOp,
-            right,
-            rightOp,
-            preserveAbsence,
-            ordinals,
-            IntLongHashOuter.hashLeft,
-          ),
-        )
-      case (
-            Plan.RightOuterJoinOp(left, right, _),
-            PhysicalOp.IntLongHashRightOuter(
-              PhysicalOp.Exchange(leftOp),
-              PhysicalOp.Exchange(rightOp),
-            ),
-          ) =>
-        (
-          Some(AbsentSide.Left),
-          shuffled(
-            left,
-            leftOp,
-            right,
-            rightOp,
-            preserveAbsence,
-            ordinals,
-            IntLongHashOuter.hashRight,
-          ),
-        )
-      case (
-            Plan.FullOuterJoinOp(left, right, _),
-            PhysicalOp.IntLongHashFullOuter(
-              PhysicalOp.Exchange(leftOp),
-              PhysicalOp.Exchange(rightOp),
-            ),
-          ) =>
-        (
-          Some(AbsentSide.Both),
-          shuffled(
-            left,
-            leftOp,
-            right,
-            rightOp,
-            preserveAbsence,
-            ordinals,
-            IntLongHashOuter.hashFull,
-          ),
-        )
-      case (
-            Plan.JoinOp(left, right, _),
-            PhysicalOp.IntLongBroadcastJoin(leftOp, rightOp, buildSide),
-          ) =>
-        require(
-          buildSide == PhysicalOp.BuildSide.Right,
-          "int-long broadcast builds the right side",
-        )
-        (
-          None,
-          broadcast(
-            left,
-            leftOp,
-            right,
-            rightOp,
-            preserveAbsence,
-            ordinals,
-            IntLongBroadcast.inner,
-          ),
-        )
-      case (
-            Plan.LeftOuterJoinOp(left, right, _),
-            PhysicalOp.IntLongBroadcastLeftOuter(leftOp, rightOp),
-          ) =>
-        (
-          Some(AbsentSide.Right),
-          broadcast(
-            left,
-            leftOp,
-            right,
-            rightOp,
-            preserveAbsence,
-            ordinals,
-            IntLongBroadcast.leftOuter,
-          ),
-        )
-      case (
-            Plan.RightOuterJoinOp(left, right, _),
-            PhysicalOp.IntLongBroadcastRightOuter(leftOp, rightOp),
-          ) =>
-        (
-          Some(AbsentSide.Left),
-          broadcast(
-            left,
-            leftOp,
-            right,
-            rightOp,
-            preserveAbsence,
-            ordinals,
-            IntLongBroadcast.rightOuter,
-          ),
-        )
-      case (
-            Plan.FullOuterJoinOp(left, right, _),
-            PhysicalOp.IntLongBroadcastFullOuter(leftOp, rightOp),
-          ) =>
-        (
-          Some(AbsentSide.Both),
-          broadcast(
-            left,
-            leftOp,
-            right,
-            rightOp,
-            preserveAbsence,
-            ordinals,
-            IntLongBroadcast.fullOuter,
-          ),
-        )
-      case (
-            Plan.JoinOp(left, right, _),
-            PhysicalOp.IntLongSortMergeJoin(
-              PhysicalOp.Exchange(leftOp),
-              PhysicalOp.Exchange(rightOp),
-            ),
-          ) =>
-        (
-          None,
-          shuffled(
-            left,
-            leftOp,
-            right,
-            rightOp,
-            preserveAbsence,
-            ordinals,
-            IntLongSortMerge.inner,
-          ),
-        )
-      case (
-            Plan.LeftOuterJoinOp(left, right, _),
-            PhysicalOp.IntLongSortMergeLeftOuter(
-              PhysicalOp.Exchange(leftOp),
-              PhysicalOp.Exchange(rightOp),
-            ),
-          ) =>
-        (
-          Some(AbsentSide.Right),
-          shuffled(
-            left,
-            leftOp,
-            right,
-            rightOp,
-            preserveAbsence,
-            ordinals,
-            IntLongSortMerge.leftOuter,
-          ),
-        )
-      case (
-            Plan.RightOuterJoinOp(left, right, _),
-            PhysicalOp.IntLongSortMergeRightOuter(
-              PhysicalOp.Exchange(leftOp),
-              PhysicalOp.Exchange(rightOp),
-            ),
-          ) =>
-        (
-          Some(AbsentSide.Left),
-          shuffled(
-            left,
-            leftOp,
-            right,
-            rightOp,
-            preserveAbsence,
-            ordinals,
-            IntLongSortMerge.rightOuter,
-          ),
-        )
-      case (
-            Plan.FullOuterJoinOp(left, right, _),
-            PhysicalOp.IntLongSortMergeFullOuter(
-              PhysicalOp.Exchange(leftOp),
-              PhysicalOp.Exchange(rightOp),
-            ),
-          ) =>
-        (
-          Some(AbsentSide.Both),
-          shuffled(
-            left,
-            leftOp,
-            right,
-            rightOp,
-            preserveAbsence,
-            ordinals,
-            IntLongSortMerge.fullOuter,
-          ),
-        )
-      case _ =>
+    val shaped = shape(op).getOrElse(
+      throw new IllegalStateException("int-long join expected its lowered children"),
+    )
+    shaped.buildSide.foreach { side =>
+      require(side == PhysicalOp.BuildSide.Right, "int-long broadcast builds the right side")
+    }
+    val (left, right) = planInputs(shaped.place, plan) match
+      case Some((_, leftPlan, rightPlan)) => (leftPlan, rightPlan)
+      case None =>
         throw new IllegalStateException("int-long join expected its lowered children")
-    packed(parts, side)
+    val parts = shaped.strategy match
+      case Strategy.Hash =>
+        shuffled(
+          left,
+          shaped.leftOp,
+          right,
+          shaped.rightOp,
+          preserveAbsence,
+          ordinals,
+          hashKernel(shaped.place),
+        )
+      case Strategy.SortMerge =>
+        shuffled(
+          left,
+          shaped.leftOp,
+          right,
+          shaped.rightOp,
+          preserveAbsence,
+          ordinals,
+          sortKernel(shaped.place),
+        )
+      case Strategy.Broadcast =>
+        broadcast(
+          left,
+          shaped.leftOp,
+          right,
+          shaped.rightOp,
+          preserveAbsence,
+          ordinals,
+          broadcastKernel(shaped.place),
+        )
+    packed(parts, absent(shaped.place))
+
+  /** The twelve int-long joins, without looking at the children. */
+  private def kind(op: PhysicalOp): Option[(Place, Strategy)] = op match
+    case _: PhysicalOp.IntLongHashJoin => Some((Place.Inner, Strategy.Hash))
+    case _: PhysicalOp.IntLongHashLeftOuter => Some((Place.Left, Strategy.Hash))
+    case _: PhysicalOp.IntLongHashRightOuter => Some((Place.Right, Strategy.Hash))
+    case _: PhysicalOp.IntLongHashFullOuter => Some((Place.Full, Strategy.Hash))
+    case _: PhysicalOp.IntLongBroadcastJoin => Some((Place.Inner, Strategy.Broadcast))
+    case _: PhysicalOp.IntLongBroadcastLeftOuter => Some((Place.Left, Strategy.Broadcast))
+    case _: PhysicalOp.IntLongBroadcastRightOuter => Some((Place.Right, Strategy.Broadcast))
+    case _: PhysicalOp.IntLongBroadcastFullOuter => Some((Place.Full, Strategy.Broadcast))
+    case _: PhysicalOp.IntLongSortMergeJoin => Some((Place.Inner, Strategy.SortMerge))
+    case _: PhysicalOp.IntLongSortMergeLeftOuter => Some((Place.Left, Strategy.SortMerge))
+    case _: PhysicalOp.IntLongSortMergeRightOuter => Some((Place.Right, Strategy.SortMerge))
+    case _: PhysicalOp.IntLongSortMergeFullOuter => Some((Place.Full, Strategy.SortMerge))
+    case _ => None
+
+  private def strategyAccepts(
+      strategy: Strategy,
+      requested: Option[Plan.JoinStrategy],
+  ): Boolean =
+    strategy match
+      case Strategy.Hash => JoinLowering.acceptsShuffleHash(requested)
+      case Strategy.Broadcast => JoinLowering.acceptsBroadcast(requested)
+      case Strategy.SortMerge => JoinLowering.acceptsSortMerge(requested)
+
+  private def planInputs(
+      place: Place,
+      plan: Plan[_],
+  ): Option[(Option[Plan.JoinStrategy], Plan[_], Plan[_])] =
+    (place, plan) match
+      case (Place.Inner, Plan.JoinOp(left, right, requested)) =>
+        Some((requested, left, right))
+      case (Place.Left, Plan.LeftOuterJoinOp(left, right, requested)) =>
+        Some((requested, left, right))
+      case (Place.Right, Plan.RightOuterJoinOp(left, right, requested)) =>
+        Some((requested, left, right))
+      case (Place.Full, Plan.FullOuterJoinOp(left, right, requested)) =>
+        Some((requested, left, right))
+      case _ => None
+
+  /** Hash and sort-merge children are exchanges. Broadcast children are not. */
+  private def shape(op: PhysicalOp): Option[Shaped] =
+    import PhysicalOp.Exchange
+    op match
+      case PhysicalOp.IntLongHashJoin(Exchange(left), Exchange(right)) =>
+        Some(Shaped(Place.Inner, Strategy.Hash, left, right, None))
+      case PhysicalOp.IntLongHashLeftOuter(Exchange(left), Exchange(right)) =>
+        Some(Shaped(Place.Left, Strategy.Hash, left, right, None))
+      case PhysicalOp.IntLongHashRightOuter(Exchange(left), Exchange(right)) =>
+        Some(Shaped(Place.Right, Strategy.Hash, left, right, None))
+      case PhysicalOp.IntLongHashFullOuter(Exchange(left), Exchange(right)) =>
+        Some(Shaped(Place.Full, Strategy.Hash, left, right, None))
+      case PhysicalOp.IntLongBroadcastJoin(left, right, buildSide) =>
+        Some(Shaped(Place.Inner, Strategy.Broadcast, left, right, Some(buildSide)))
+      case PhysicalOp.IntLongBroadcastLeftOuter(left, right) =>
+        Some(Shaped(Place.Left, Strategy.Broadcast, left, right, None))
+      case PhysicalOp.IntLongBroadcastRightOuter(left, right) =>
+        Some(Shaped(Place.Right, Strategy.Broadcast, left, right, None))
+      case PhysicalOp.IntLongBroadcastFullOuter(left, right) =>
+        Some(Shaped(Place.Full, Strategy.Broadcast, left, right, None))
+      case PhysicalOp.IntLongSortMergeJoin(Exchange(left), Exchange(right)) =>
+        Some(Shaped(Place.Inner, Strategy.SortMerge, left, right, None))
+      case PhysicalOp.IntLongSortMergeLeftOuter(Exchange(left), Exchange(right)) =>
+        Some(Shaped(Place.Left, Strategy.SortMerge, left, right, None))
+      case PhysicalOp.IntLongSortMergeRightOuter(Exchange(left), Exchange(right)) =>
+        Some(Shaped(Place.Right, Strategy.SortMerge, left, right, None))
+      case PhysicalOp.IntLongSortMergeFullOuter(Exchange(left), Exchange(right)) =>
+        Some(Shaped(Place.Full, Strategy.SortMerge, left, right, None))
+      case _ => None
+
+  private def hashKernel(place: Place): Shuffled = place match
+    case Place.Inner => IntLongHashJoin.shuffled
+    case Place.Left => IntLongHashOuter.hashLeft
+    case Place.Right => IntLongHashOuter.hashRight
+    case Place.Full => IntLongHashOuter.hashFull
+
+  private def sortKernel(place: Place): Shuffled = place match
+    case Place.Inner => IntLongSortMerge.inner
+    case Place.Left => IntLongSortMerge.leftOuter
+    case Place.Right => IntLongSortMerge.rightOuter
+    case Place.Full => IntLongSortMerge.fullOuter
+
+  private def broadcastKernel(place: Place): Broadcasted = place match
+    case Place.Inner => IntLongBroadcast.inner
+    case Place.Left => IntLongBroadcast.leftOuter
+    case Place.Right => IntLongBroadcast.rightOuter
+    case Place.Full => IntLongBroadcast.fullOuter
+
+  /** Left outer marks the right value absent. Right outer marks the left value absent. */
+  private def absent(place: Place): Option[AbsentSide] = place match
+    case Place.Inner => None
+    case Place.Left => Some(AbsentSide.Right)
+    case Place.Right => Some(AbsentSide.Left)
+    case Place.Full => Some(AbsentSide.Both)
 
   def partitions(columns: Columns): Seq[Partition[_]] = columns match
     case Columns.Triples(parts) =>
@@ -351,7 +244,7 @@ private[execution] object IntLongJoinColumns:
       rightOp: PhysicalOp,
       preserveAbsence: Boolean,
       ordinals: Set[Int],
-      kernel: (Vector[ColumnBatch], Vector[ColumnBatch], Int, Int) => Vector[ColumnBatch],
+      kernel: Shuffled,
   ): Vector[ColumnBatch] =
     kernel(
       pairs(left, leftOp, preserveAbsence, ordinals),
@@ -367,7 +260,7 @@ private[execution] object IntLongJoinColumns:
       rightOp: PhysicalOp,
       preserveAbsence: Boolean,
       ordinals: Set[Int],
-      kernel: (Vector[ColumnBatch], Vector[ColumnBatch], Int) => Vector[ColumnBatch],
+      kernel: Broadcasted,
   ): Vector[ColumnBatch] =
     kernel(
       pairs(left, leftOp, preserveAbsence, ordinals),
