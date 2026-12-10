@@ -196,44 +196,30 @@ private[execution] object JoinLowering:
       hashed(PhysicalOp.Kind.IntLongOuter)
     case PhysicalOp.IntLongBroadcastJoin(left, right, buildSide) =>
       broadcastProbe(left, right, buildSide, PhysicalOp.Kind.IntLongTriples, child, layout)
-    case PhysicalOp.IntLongBroadcastLeftOuter(left, _) =>
-      child(left).copy(layout = layout(PhysicalOp.Kind.IntLongOuter))
-    case PhysicalOp.IntLongBroadcastRightOuter(_, right) =>
-      child(right).copy(layout = layout(PhysicalOp.Kind.IntLongOuter))
-    case PhysicalOp.IntLongBroadcastFullOuter(left, _) =>
-      child(left).copy(layout = layout(PhysicalOp.Kind.IntLongOuter))
     case _: PhysicalOp.LongHashLeftOuter | _: PhysicalOp.LongHashRightOuter |
         _: PhysicalOp.LongHashFullOuter | _: PhysicalOp.LongSortMergeLeftOuter |
         _: PhysicalOp.LongSortMergeRightOuter | _: PhysicalOp.LongSortMergeFullOuter =>
       hashed(PhysicalOp.Kind.LongOuter)
-    case PhysicalOp.LongBroadcastLeftOuter(left, _) =>
-      child(left).copy(layout = layout(PhysicalOp.Kind.LongOuter))
-    case PhysicalOp.LongBroadcastRightOuter(_, right) =>
-      child(right).copy(layout = layout(PhysicalOp.Kind.LongOuter))
-    case PhysicalOp.LongBroadcastFullOuter(left, _) =>
-      child(left).copy(layout = layout(PhysicalOp.Kind.LongOuter))
     case _: PhysicalOp.StringHashLeftOuter | _: PhysicalOp.StringHashRightOuter |
         _: PhysicalOp.StringHashFullOuter | _: PhysicalOp.StringSortMergeLeftOuter |
         _: PhysicalOp.StringSortMergeRightOuter | _: PhysicalOp.StringSortMergeFullOuter =>
       hashed(PhysicalOp.Kind.StringOuter)
-    case PhysicalOp.StringBroadcastLeftOuter(left, _) =>
-      child(left).copy(layout = layout(PhysicalOp.Kind.StringOuter))
-    case PhysicalOp.StringBroadcastRightOuter(_, right) =>
-      child(right).copy(layout = layout(PhysicalOp.Kind.StringOuter))
-    case PhysicalOp.StringBroadcastFullOuter(left, _) =>
-      child(left).copy(layout = layout(PhysicalOp.Kind.StringOuter))
     case PhysicalOp.BroadcastJoin(left, right, buildSide) =>
       broadcastProbe(left, right, buildSide, PhysicalOp.Kind.Triples, child, layout)
     case PhysicalOp.LongBroadcastJoin(left, right, buildSide) =>
       broadcastProbe(left, right, buildSide, PhysicalOp.Kind.LongTriples, child, layout)
     case PhysicalOp.StringBroadcastJoin(left, right, buildSide) =>
       broadcastProbe(left, right, buildSide, PhysicalOp.Kind.StringTriples, child, layout)
-    case PhysicalOp.BroadcastLeftOuter(left, _) =>
-      child(left).copy(layout = layout(PhysicalOp.Kind.Triples))
-    case PhysicalOp.BroadcastRightOuter(_, right) =>
-      child(right).copy(layout = layout(PhysicalOp.Kind.Triples))
-    case PhysicalOp.BroadcastFullOuter(left, _) =>
-      child(left).copy(layout = layout(PhysicalOp.Kind.Triples))
+    // Left and full keep the left child's distribution. Right keeps the right child's.
+    // The kind is the broadcast node's own kind.
+    case _: PhysicalOp.BroadcastLeftOuter | _: PhysicalOp.LongBroadcastLeftOuter |
+        _: PhysicalOp.StringBroadcastLeftOuter | _: PhysicalOp.IntLongBroadcastLeftOuter |
+        _: PhysicalOp.BroadcastFullOuter | _: PhysicalOp.LongBroadcastFullOuter |
+        _: PhysicalOp.StringBroadcastFullOuter | _: PhysicalOp.IntLongBroadcastFullOuter =>
+      child(broadcastChild(op, takeRight = false)).copy(layout = layout(op.kind))
+    case _: PhysicalOp.BroadcastRightOuter | _: PhysicalOp.LongBroadcastRightOuter |
+        _: PhysicalOp.StringBroadcastRightOuter | _: PhysicalOp.IntLongBroadcastRightOuter =>
+      child(broadcastChild(op, takeRight = true)).copy(layout = layout(op.kind))
     case other =>
       throw new IllegalStateException(s"${other.shape} is not a join layout")
 
@@ -249,3 +235,11 @@ private[execution] object JoinLowering:
       case PhysicalOp.BuildSide.Right => left
       case PhysicalOp.BuildSide.Left => right
     child(probe).copy(layout = layout(kind))
+
+  /** Left and full broadcast outers read the left child. Right reads the right child. */
+  private def broadcastChild(op: PhysicalOp, takeRight: Boolean): PhysicalOp =
+    op.children match
+      case left :: right :: Nil =>
+        if takeRight then right else left
+      case _ =>
+        throw new IllegalStateException(s"${op.shape} is not a join layout")
