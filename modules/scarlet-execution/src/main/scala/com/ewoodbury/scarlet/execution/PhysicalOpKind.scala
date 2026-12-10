@@ -85,23 +85,16 @@ private[execution] object PhysicalOpKind:
         IntLongBroadcastFullOuter(_, _) | IntLongSortMergeLeftOuter(_, _) |
         IntLongSortMergeRightOuter(_, _) | IntLongSortMergeFullOuter(_, _) =>
       PhysicalOp.Kind.IntLongOuter
-    case HashJoin(_, _) => PhysicalOp.Kind.Triples
+    case HashJoin(_, _) | SortMergeJoin(_, _) | SortMergeLeftOuter(_, _) |
+        SortMergeRightOuter(_, _) | SortMergeFullOuter(_, _) | HashLeftOuter(_, _) |
+        HashRightOuter(_, _) | HashFullOuter(_, _) | BroadcastJoin(_, _, _) |
+        BroadcastLeftOuter(_, _) | BroadcastRightOuter(_, _) | BroadcastFullOuter(_, _) =>
+      PhysicalOp.Kind.Triples
     case JoinProbeSum(_, _, _) => PhysicalOp.Kind.IntLongSums
     case LongHashJoin(_, _) | LongBroadcastJoin(_, _, _) | LongSortMergeJoin(_, _) =>
       PhysicalOp.Kind.LongTriples
     case StringHashJoin(_, _) | StringBroadcastJoin(_, _, _) | StringSortMergeJoin(_, _) =>
       PhysicalOp.Kind.StringTriples
-    case SortMergeJoin(_, _) => PhysicalOp.Kind.Triples
-    case SortMergeLeftOuter(_, _) => PhysicalOp.Kind.Triples
-    case SortMergeRightOuter(_, _) => PhysicalOp.Kind.Triples
-    case SortMergeFullOuter(_, _) => PhysicalOp.Kind.Triples
-    case HashLeftOuter(_, _) => PhysicalOp.Kind.Triples
-    case HashRightOuter(_, _) => PhysicalOp.Kind.Triples
-    case BroadcastJoin(_, _, _) => PhysicalOp.Kind.Triples
-    case BroadcastLeftOuter(_, _) => PhysicalOp.Kind.Triples
-    case BroadcastRightOuter(_, _) => PhysicalOp.Kind.Triples
-    case HashFullOuter(_, _) => PhysicalOp.Kind.Triples
-    case BroadcastFullOuter(_, _) => PhysicalOp.Kind.Triples
     case LongHashLeftOuter(_, _) | LongHashRightOuter(_, _) | LongHashFullOuter(_, _) |
         LongBroadcastLeftOuter(_, _) | LongBroadcastRightOuter(_, _) |
         LongBroadcastFullOuter(_, _) | LongSortMergeLeftOuter(_, _) |
