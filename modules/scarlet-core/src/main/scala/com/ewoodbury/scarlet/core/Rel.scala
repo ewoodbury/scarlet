@@ -11,6 +11,7 @@ package com.ewoodbury.scarlet.core
  */
 enum Rel:
   case Scan(schema: Schema, rows: Option[Long] = None)
+
   /**
    * A scan of one element kind, read from the source that matches it.
    *
@@ -20,6 +21,7 @@ enum Rel:
    */
   case ElemScan(rows: Option[Long] = None)
   case Filter(input: Rel, column: Int, compare: ColumnCompare)
+
   /**
    * A filter whose predicate is a typed closure over the input element.
    *

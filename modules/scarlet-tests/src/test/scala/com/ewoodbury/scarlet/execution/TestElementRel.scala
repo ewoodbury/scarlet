@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.{ColumnKind, Expr, Partition, Plan, Rel, Schema}
+import com.ewoodbury.scarlet.core.*
 
 /**
  * An element chain in [[Rel]] lowers as the chain it names, and agrees with the plan it replaces.
