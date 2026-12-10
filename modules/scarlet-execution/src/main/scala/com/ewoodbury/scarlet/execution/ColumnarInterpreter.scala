@@ -113,19 +113,18 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
   ): Columns =
     // A whole-row filter or a triple map asks the join to keep null values. A bare join does not,
     // and a slot filter does not: its kernel rejects a clear bit.
-    val opened = JoinLowering.peel(plan)
     val absence = preserveAbsence || op.requestsTripleAbsence
     interpretAt(
-      opened,
+      plan,
       op,
       selectedPartition,
       absence,
-      ColumnUse.ordinals(opened, op),
+      ColumnUse.ordinals(plan, op),
     )
 
   /**
    * `ordinals` is the scan demand of the root plan. Recursive calls pass that same set.
-   * Recomputing it on a peeled child would forget a projection or a filter above the peel.
+   * Recomputing it on a child would forget a projection or a filter above the join.
    */
   private[execution] def interpretAt(
       plan: Plan[_],
