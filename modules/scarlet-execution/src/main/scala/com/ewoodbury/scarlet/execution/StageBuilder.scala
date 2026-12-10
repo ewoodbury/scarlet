@@ -875,10 +875,6 @@ object StageBuilder:
 
       case _: Plan.RelOp[?] =>
         throw new IllegalArgumentException("Rel is not executed")
-
-      // Join ops are matched by [[RowJoin]]. The extractor does not prove that to the compiler.
-      case other =>
-        throw new IllegalStateException(s"no stage for ${other.getClass.getSimpleName}")
     }
   }
 
