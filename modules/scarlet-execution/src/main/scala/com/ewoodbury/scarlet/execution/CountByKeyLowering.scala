@@ -76,37 +76,12 @@ private[execution] object CountByKeyLowering:
    */
   private def hashPartitionedProject(child: PhysicalOp): Option[PhysicalOp] = child match
     case PhysicalOp.Project(under) =>
-      hashedUnder(under).map(joined => PhysicalOp.Project(joined))
+      HintedJoin.hashedUnder(under).map(joined => PhysicalOp.Project(joined))
     case PhysicalOp.Filter(PhysicalOp.Project(under), slot) if keyOrValue(slot) =>
-      hashedInner(under).map { joined =>
+      HintedJoin.hashedInner(under).map { joined =>
         PhysicalOp.Filter(PhysicalOp.Project(joined), slot)
       }
     case _ => None
-
-  /** At most one triple filter, then the hinted join. The filter predicate is not read. */
-  private def hashedUnder(op: PhysicalOp): Option[PhysicalOp] = op match
-    case PhysicalOp.Filter(inner, slot) if tripleSlot(slot) =>
-      hashedInner(inner).map(joined => PhysicalOp.Filter(joined, slot))
-    case other => hashedInner(other)
-
-  private def tripleSlot(slot: PhysicalOp.Slot): Boolean = slot match
-    case PhysicalOp.Slot.TripleKey | PhysicalOp.Slot.TripleLeftValue |
-        PhysicalOp.Slot.TripleRightValue | PhysicalOp.Slot.TripleRow =>
-      true
-    case PhysicalOp.Slot.Element | PhysicalOp.Slot.Row | PhysicalOp.Slot.Key |
-        PhysicalOp.Slot.Value =>
-      false
-
-  private def hashedInner(op: PhysicalOp): Option[PhysicalOp] = op match
-    case PhysicalOp.SortMergeJoin(PhysicalOp.Exchange(left), PhysicalOp.Exchange(right)) =>
-      Some(PhysicalOp.HashJoin(PhysicalOp.Exchange(left), PhysicalOp.Exchange(right)))
-    case PhysicalOp.BroadcastJoin(left, right, _) =>
-      Some(PhysicalOp.HashJoin(exchanged(left), exchanged(right)))
-    case _ => None
-
-  private def exchanged(op: PhysicalOp): PhysicalOp = op match
-    case present: PhysicalOp.Exchange => present
-    case other => PhysicalOp.Exchange(other)
 
   /**
    * A triple [[PhysicalOp.Project]] reports `[Int32, Int64]`. Kind stays triples. The function
@@ -118,9 +93,9 @@ private[execution] object CountByKeyLowering:
    * slot, a whole-row filter, and any other filter stay out.
    */
   private def intLongProject(child: PhysicalOp): Boolean = child match
-    case PhysicalOp.Project(under) if hintedJoin(under) => false
+    case PhysicalOp.Project(under) if HintedJoin.hintedJoin(under) => false
     case PhysicalOp.Filter(PhysicalOp.Project(under), slot)
-        if keyOrValue(slot) && !hintedJoin(under) =>
+        if keyOrValue(slot) && !HintedJoin.hintedJoin(under) =>
       true
     case PhysicalOp.Filter(_, _) => false
     case _ =>
@@ -135,9 +110,4 @@ private[execution] object CountByKeyLowering:
 
   private def keyOrValue(slot: PhysicalOp.Slot): Boolean = slot match
     case PhysicalOp.Slot.Key | PhysicalOp.Slot.Value => true
-    case _ => false
-
-  private def hintedJoin(op: PhysicalOp): Boolean = op match
-    case PhysicalOp.SortMergeJoin(_, _) | PhysicalOp.BroadcastJoin(_, _, _) => true
-    case PhysicalOp.Filter(inner, _) => hintedJoin(inner)
     case _ => false
