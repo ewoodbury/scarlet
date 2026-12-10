@@ -500,7 +500,6 @@ private[execution] object CountByKeyArms:
       ProjectedLongPairCount.countSelected(parts, adapted, step, width, workers, batchSize)
     }
 
-  /** One long key or value on the projected pair. A row step and a second slot are `None`. */
   /**
    * One key or value slot directly above one string-pair project. The project's input is counted
    * through [[StringPairProject.visitFiltered]]. Filters under the project are interpreted with
