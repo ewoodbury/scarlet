@@ -137,32 +137,27 @@ private[execution] object IntLongJoinColumns:
 
   /** Hash and sort-merge children are exchanges. Broadcast children are not. */
   private def shape(op: PhysicalOp): Option[Shaped] =
-    import PhysicalOp.Exchange
-    op match
-      case PhysicalOp.IntLongHashJoin(Exchange(left), Exchange(right)) =>
-        Some(Shaped(Place.Inner, Strategy.Hash, left, right, None))
-      case PhysicalOp.IntLongHashLeftOuter(Exchange(left), Exchange(right)) =>
-        Some(Shaped(Place.Left, Strategy.Hash, left, right, None))
-      case PhysicalOp.IntLongHashRightOuter(Exchange(left), Exchange(right)) =>
-        Some(Shaped(Place.Right, Strategy.Hash, left, right, None))
-      case PhysicalOp.IntLongHashFullOuter(Exchange(left), Exchange(right)) =>
-        Some(Shaped(Place.Full, Strategy.Hash, left, right, None))
-      case PhysicalOp.IntLongBroadcastJoin(left, right, buildSide) =>
-        Some(Shaped(Place.Inner, Strategy.Broadcast, left, right, Some(buildSide)))
-      case PhysicalOp.IntLongBroadcastLeftOuter(left, right) =>
-        Some(Shaped(Place.Left, Strategy.Broadcast, left, right, None))
-      case PhysicalOp.IntLongBroadcastRightOuter(left, right) =>
-        Some(Shaped(Place.Right, Strategy.Broadcast, left, right, None))
-      case PhysicalOp.IntLongBroadcastFullOuter(left, right) =>
-        Some(Shaped(Place.Full, Strategy.Broadcast, left, right, None))
-      case PhysicalOp.IntLongSortMergeJoin(Exchange(left), Exchange(right)) =>
-        Some(Shaped(Place.Inner, Strategy.SortMerge, left, right, None))
-      case PhysicalOp.IntLongSortMergeLeftOuter(Exchange(left), Exchange(right)) =>
-        Some(Shaped(Place.Left, Strategy.SortMerge, left, right, None))
-      case PhysicalOp.IntLongSortMergeRightOuter(Exchange(left), Exchange(right)) =>
-        Some(Shaped(Place.Right, Strategy.SortMerge, left, right, None))
-      case PhysicalOp.IntLongSortMergeFullOuter(Exchange(left), Exchange(right)) =>
-        Some(Shaped(Place.Full, Strategy.SortMerge, left, right, None))
+    kind(op).flatMap { (place, strategy) =>
+      opened(op, strategy).map { (left, right, buildSide) =>
+        Shaped(place, strategy, left, right, buildSide)
+      }
+    }
+
+  /** Inner broadcast keeps its build side. Hash and sort-merge unwrap exchanges. */
+  private def opened(
+      op: PhysicalOp,
+      strategy: Strategy,
+  ): Option[(PhysicalOp, PhysicalOp, Option[PhysicalOp.BuildSide])] =
+    op.children match
+      case left :: right :: Nil =>
+        (strategy, left, right, op) match
+          case (Strategy.Broadcast, _, _, PhysicalOp.IntLongBroadcastJoin(_, _, buildSide)) =>
+            Some((left, right, Some(buildSide)))
+          case (Strategy.Broadcast, _, _, _) =>
+            Some((left, right, None))
+          case (_, PhysicalOp.Exchange(l), PhysicalOp.Exchange(r), _) =>
+            Some((l, r, None))
+          case _ => None
       case _ => None
 
   private def hashKernel(place: Place): Shuffled = place match
@@ -207,35 +202,27 @@ private[execution] object IntLongJoinColumns:
     else
       columns match
         case Columns.Triples(parts) =>
-          ColumnarPlanner.takeChunks(
-            limit,
-            parts.iterator.map { batch => (remaining: Int) =>
-              IntLongHashJoin.decode(batch, remaining)
-            },
-          )
+          prefixed(parts, limit, IntLongHashJoin.decode)
         case Columns.Outer(parts, AbsentSide.Right) =>
-          ColumnarPlanner.takeChunks(
-            limit,
-            parts.iterator.map { batch => (remaining: Int) =>
-              IntLongHashOuter.decodeLeft(batch, remaining)
-            },
-          )
+          prefixed(parts, limit, IntLongHashOuter.decodeLeft)
         case Columns.Outer(parts, AbsentSide.Left) =>
-          ColumnarPlanner.takeChunks(
-            limit,
-            parts.iterator.map { batch => (remaining: Int) =>
-              IntLongHashOuter.decodeRight(batch, remaining)
-            },
-          )
+          prefixed(parts, limit, IntLongHashOuter.decodeRight)
         case Columns.Outer(parts, AbsentSide.Both) =>
-          ColumnarPlanner.takeChunks(
-            limit,
-            parts.iterator.map { batch => (remaining: Int) =>
-              IntLongHashOuter.decodeFull(batch, remaining)
-            },
-          )
+          prefixed(parts, limit, IntLongHashOuter.decodeFull)
         case _ =>
           throw new IllegalStateException("int-long join expected triple or outer batches")
+
+  private def prefixed[A](
+      parts: Vector[ColumnBatch],
+      limit: Int,
+      read: (ColumnBatch, Int) => Seq[A],
+  ): Seq[A] =
+    ColumnarPlanner.takeChunks(
+      limit,
+      parts.iterator.map { batch => (remaining: Int) =>
+        read(batch, remaining)
+      },
+    )
 
   private def shuffled(
       left: Plan[_],
