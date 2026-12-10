@@ -176,7 +176,14 @@ object CountSum:
     require(parallelism > 0, s"parallelism must be positive, got $parallelism")
     require(batchSize > 0, s"batch size must be positive, got $batchSize")
     val partials =
-      OwnedProjectedCountSum.fold(parts, steps, mapper, parallelism, () => open(), publish)
+      OwnedCountSum.Projected.foldProjected(
+        parts,
+        steps,
+        mapper,
+        parallelism,
+        () => open(),
+        publish,
+      )
     if (partials.isEmpty) then Vector.fill(numPartitions)(emptyBatch())
     else finish(partials, numPartitions, parallelism)
 
@@ -199,7 +206,7 @@ object CountSum:
     require(parallelism > 0, s"parallelism must be positive, got $parallelism")
     require(batchSize > 0, s"batch size must be positive, got $batchSize")
     val (column, keep) = ProjectedAboveCountSum.slot(above)
-    val partials = OwnedProjectedCountSum.foldAbove(
+    val partials = OwnedCountSum.Projected.foldProjectedAbove(
       parts,
       steps,
       mapper,
