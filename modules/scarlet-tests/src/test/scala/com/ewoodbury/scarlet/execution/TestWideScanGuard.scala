@@ -3,17 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.{
-  ColumnField,
-  ColumnKind,
-  Partition,
-  Plan,
-  Rel,
-  Schema,
-  WideColumns,
-  WideInput,
-  WideRow,
-}
+import com.ewoodbury.scarlet.core.*
 
 /**
  * A wide [[Rel.Scan]] reads a wide source and nothing else.
