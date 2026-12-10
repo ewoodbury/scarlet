@@ -62,7 +62,7 @@ object Optimize:
             case _ => dropTrueFilter(Rel.Project(inner, spec), column, compare)
         case join: Rel.Join =>
           pushedJoin(join, column, compare)
-        case Rel.Aggregate(inner, keys, measures) =>
+        case Rel.Aggregate(inner, keys, measures, None) =>
           pushedGroup(inner, keys, measures, column, compare)
         case Rel.Sort(inner, keys) =>
           simplify(Rel.Sort(Rel.Filter(inner, column, compare), keys))
@@ -85,13 +85,15 @@ object Optimize:
             ),
           )
         case other => dropTrueFilter(other, column, compare)
-    case Rel.Aggregate(input, keys, measures) =>
+    case Rel.Aggregate(input, keys, measures, kind) =>
       val simplified = simplify(input)
-      val group =
-        prunedGroup(simplified, keys, measures).getOrElse(
-          Rel.Aggregate(simplified, keys, measures),
-        )
-      JoinedGroup.below(group).getOrElse(group)
+      if kind.isDefined then Rel.Aggregate(simplified, keys, measures, kind)
+      else
+        val group =
+          prunedGroup(simplified, keys, measures).getOrElse(
+            Rel.Aggregate(simplified, keys, measures, None),
+          )
+        JoinedGroup.below(group).getOrElse(group)
     case Rel.Sort(input, keys) =>
       simplify(input) match
         case Rel.Sort(inner, innerKeys) if innerKeys == keys => Rel.Sort(inner, keys)
@@ -391,7 +393,8 @@ object Optimize:
         if rightKey.ordinal >= 0 && rightKey.ordinal < rightWidth
       yield leftWidth + rightWidth - 1
     case _: Rel.Join => None
-    case Rel.Aggregate(_, keys, measures) => Some(keys.size + 1 + measures.size)
+    case Rel.Aggregate(_, _, _, Some(_)) => None
+    case Rel.Aggregate(_, keys, measures, None) => Some(keys.size + 1 + measures.size)
     case Rel.Sort(input, _) => width(input)
     case Rel.Limit(input, _, _) => width(input)
     case Rel.Union(left, _) => width(left)

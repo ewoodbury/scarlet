@@ -533,7 +533,7 @@ final case class DistCollection[A](plan: Plan[A]):
    * trigger computation.
    */
   def groupByKey[K, V](using ev: A =:= (K, V)): DistCollection[(K, Iterable[V])] =
-    DistCollection(Plan.GroupByKeyOp(kvPlan))
+    DistCollection(TypedAggregate.plan(kvPlan, AggKind.GroupByKey))
 
   /**
    * Transformation: Counts rows per key, requiring a shuffle. A null key is dropped and does not
@@ -542,7 +542,7 @@ final case class DistCollection[A](plan: Plan[A]):
    * wrap `HashReduce` uses. Does not trigger computation.
    */
   def countByKey[K, V](using ev: A =:= (K, V)): DistCollection[(K, Int)] =
-    DistCollection(Plan.CountByKeyOp(kvPlan))
+    DistCollection(TypedAggregate.plan(kvPlan, AggKind.CountByKey))
 
   /**
    * Counts and sums `(Int, Int)` values by key, requiring a shuffle. A null key is dropped. A null
@@ -553,7 +553,7 @@ final case class DistCollection[A](plan: Plan[A]):
    * is, and the planner does not inspect a grouped map.
    */
   def countSumByKey(using ev: A =:= (Int, Int)): DistCollection[(Int, Int, Long)] =
-    DistCollection(Plan.CountSumByKeyOp(kvPlan))
+    DistCollection(TypedAggregate.plan(kvPlan, AggKind.CountSumInt))
 
   /**
    * Minimum `(Int, Int)` value by key, requiring a shuffle. A null key is dropped. A null value is
@@ -564,7 +564,7 @@ final case class DistCollection[A](plan: Plan[A]):
    * [[countSumByKey]] is, and the planner does not inspect a grouped map.
    */
   def minByKey(using ev: A =:= (Int, Int)): DistCollection[(Int, Int)] =
-    DistCollection(Plan.ExtremumByKeyOp(kvPlan, minimum = true))
+    DistCollection(TypedAggregate.plan(kvPlan, AggKind.Extremum(minimum = true)))
 
   /**
    * Maximum `(Int, Int)` value by key, requiring a shuffle. A null key is dropped. A null value is
@@ -575,7 +575,7 @@ final case class DistCollection[A](plan: Plan[A]):
    * [[countSumByKey]] is, and the planner does not inspect a grouped map.
    */
   def maxByKey(using ev: A =:= (Int, Int)): DistCollection[(Int, Int)] =
-    DistCollection(Plan.ExtremumByKeyOp(kvPlan, minimum = false))
+    DistCollection(TypedAggregate.plan(kvPlan, AggKind.Extremum(minimum = false)))
 
   /**
    * Counts and sums `(Long, Long)` values by key, requiring a shuffle. A null key is dropped. A
@@ -586,7 +586,7 @@ final case class DistCollection[A](plan: Plan[A]):
    * is, and the planner does not inspect a grouped map.
    */
   def countSumByLongKey(using ev: A =:= (Long, Long)): DistCollection[(Long, Int, Long)] =
-    DistCollection(Plan.CountSumByLongKeyOp(kvPlan))
+    DistCollection(TypedAggregate.plan(kvPlan, AggKind.CountSumLong))
 
   /**
    * Counts and sums `(String, Int)` values by key, requiring a shuffle. A null key is dropped. An
@@ -598,7 +598,7 @@ final case class DistCollection[A](plan: Plan[A]):
    * is, and the planner does not inspect a grouped map.
    */
   def countSumByStringKey(using ev: A =:= (String, Int)): DistCollection[(String, Int, Long)] =
-    DistCollection(Plan.CountSumByStringKeyOp(kvPlan))
+    DistCollection(TypedAggregate.plan(kvPlan, AggKind.CountSumString))
 
   /**
    * Counts and sums `(Int, Long)` values by key, requiring a shuffle. A null key is dropped. A
@@ -609,7 +609,7 @@ final case class DistCollection[A](plan: Plan[A]):
    * is, and the planner does not inspect a grouped map.
    */
   def countSumByIntLongKey(using ev: A =:= (Int, Long)): DistCollection[(Int, Int, Long)] =
-    DistCollection(Plan.CountSumByIntLongKeyOp(kvPlan))
+    DistCollection(TypedAggregate.plan(kvPlan, AggKind.CountSumIntLong))
 
   /**
    * Transformation: Reduces values by key using the provided function, requiring a shuffle
@@ -621,7 +621,7 @@ final case class DistCollection[A](plan: Plan[A]):
    * change the result. A null key is dropped and is not reduced.
    */
   def reduceByKey[K, V](op: (V, V) => V)(using ev: A =:= (K, V)): DistCollection[(K, V)] =
-    DistCollection(Plan.ReduceByKeyOp(kvPlan, op))
+    DistCollection(TypedAggregate.reduce(kvPlan, op))
 
   /**
    * Transformation: Sorts the collection by the specified key function, requiring a shuffle
@@ -867,10 +867,7 @@ final case class DistCollection[A](plan: Plan[A]):
       ev: A =:= (Int, (Int, Int)),
   ): DistCollection[(Int, Long)] =
     DistCollection(
-      Plan.ReduceByKeyOp(
-        Plan.MapOp(plan, new JoinSumProjection[A](column, ev)),
-        LongSum,
-      ),
+      TypedAggregate.reduce(Plan.MapOp(plan, new JoinSumProjection[A](column, ev)), LongSum),
     )
 
   /**

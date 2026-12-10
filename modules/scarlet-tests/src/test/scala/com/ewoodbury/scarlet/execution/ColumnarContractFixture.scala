@@ -5,7 +5,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.BatchCodec
-import com.ewoodbury.scarlet.core.{Partition, Plan, Rel, ScarletConf}
+import com.ewoodbury.scarlet.core.{AggKind, Partition, Plan, Rel, ScarletConf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -355,12 +355,14 @@ trait ColumnarContractFixture extends Matchers:
     case PhysicalOp.MapValue(child) => preservesPartitions(child)
     case PhysicalOp.IntLongMapValue(child) => preservesPartitions(child)
     case PhysicalOp.MapKey(child) => preservesPartitions(child)
-    case PhysicalOp.Exchange(_) | PhysicalOp.HashAggregate(_, _) |
-        PhysicalOp.LongHashAggregate(_) | PhysicalOp.StringHashAggregate(_) |
-        PhysicalOp.GroupByKey(_) | PhysicalOp.GroupedDecode(_) | PhysicalOp.CountByKey(_) |
-        PhysicalOp.CountSum(_) | PhysicalOp.LongCountSum(_) | PhysicalOp.StringCountSum(_) |
-        PhysicalOp.IntExtremum(_, _) | PhysicalOp.IntLongHashAggregate(_) |
-        PhysicalOp.IntLongCountSum(_) | PhysicalOp.JoinProbeSum(_, _, _) |
+    case PhysicalOp.Exchange(_) | PhysicalOp.Agg(_, AggForm.HashAggregate(_)) |
+        PhysicalOp.Agg(_, AggForm.LongHashAggregate) |
+        PhysicalOp.Agg(_, AggForm.StringHashAggregate) | PhysicalOp.Agg(_, AggForm.GroupByKey) |
+        PhysicalOp.Agg(_, AggForm.GroupedDecode) | PhysicalOp.Agg(_, AggForm.CountByKey) |
+        PhysicalOp.Agg(_, AggForm.CountSum) | PhysicalOp.Agg(_, AggForm.LongCountSum) |
+        PhysicalOp.Agg(_, AggForm.StringCountSum) | PhysicalOp.Agg(_, AggForm.IntExtremum(_)) |
+        PhysicalOp.Agg(_, AggForm.IntLongHashAggregate) |
+        PhysicalOp.Agg(_, AggForm.IntLongCountSum) | PhysicalOp.JoinProbeSum(_, _, _) |
         PhysicalOp.TypedJoin(_, _, _, _) | PhysicalOp.SortByIntKey(_) |
         PhysicalOp.SortByIntValueDesc(_) | PhysicalOp.SortByLongKey(_) |
         PhysicalOp.SortByStringKey(_) | PhysicalOp.SortByLongValueDesc(_) |
@@ -541,7 +543,15 @@ trait ColumnarContractFixture extends Matchers:
     case Rel.Filter(_, _, _) => PlanNode.Filter
     case Rel.Project(_, _) => PlanNode.Map
     case Rel.Join(_, _, _, _, _, _, _, _) => PlanNode.Join
-    case Rel.Aggregate(_, _, _) => PlanNode.ReduceByKey
+    case Rel.Aggregate(_, _, _, None) => PlanNode.ReduceByKey
+    case Rel.Aggregate(_, _, _, Some(kind)) =>
+      kind match
+        case AggKind.GroupByKey => PlanNode.GroupByKey
+        case AggKind.CountByKey => PlanNode.CountByKey
+        case AggKind.ReduceByKey(_) => PlanNode.ReduceByKey
+        case AggKind.CountSumInt | AggKind.CountSumLong | AggKind.CountSumString |
+            AggKind.CountSumIntLong | AggKind.Extremum(_) =>
+          PlanNode.CountSumByKey
     case Rel.Sort(_, _) | Rel.Limit(_, _, _) => PlanNode.SortBy
     case Rel.Union(_, _) => PlanNode.Union
     case Rel.Distinct(_) => PlanNode.Distinct

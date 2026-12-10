@@ -37,7 +37,7 @@ private[execution] object WideJoinRows:
     case Rel.FilterOpaque(input, _) => scans(input)
     case Rel.Filter(input, _, _) => scans(input)
     case Rel.Project(input, _) => scans(input)
-    case Rel.Aggregate(input, _, _) => scans(input)
+    case Rel.Aggregate(input, _, _, _) => scans(input)
     case Rel.Sort(input, _) => scans(input)
     case Rel.Limit(input, _, _) => scans(input)
     case Rel.Distinct(input) => scans(input)

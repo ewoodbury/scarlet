@@ -82,7 +82,7 @@ class TestGroupBinding extends AnyFlatSpec with Matchers with BeforeAndAfterEach
   it should "ask before refusing a column the group does not run" in {
     val rows = Seq[Partition[_]](Partition(Seq(1)))
     val column = PhysicalOp.Scan(PhysicalOp.Kind.Ints, rows)
-    GroupByKeyLowering.apply(column).shouldBeEmpty
+    AggLower.group(column).shouldBeEmpty
     ColumnBinding.chooseCallsForTest should be > 0
   }
 
@@ -91,7 +91,7 @@ class TestGroupBinding extends AnyFlatSpec with Matchers with BeforeAndAfterEach
       PhysicalOp.MapKey(PhysicalOp.Project(PhysicalOp.Scan(PhysicalOp.Kind.Triples, Seq.empty)))
     child.kind shouldBe PhysicalOp.Kind.Pairs
     ColumnBinding.resetChooseCallsForTest()
-    GroupByKeyLowering.apply(child).shouldBeEmpty
+    AggLower.group(child).shouldBeEmpty
     ColumnBinding.chooseCallsForTest should be > 0
     ColumnBinding.asked(child, Operator.GroupByKey).shouldBeEmpty
   }
@@ -113,7 +113,8 @@ class TestGroupBinding extends AnyFlatSpec with Matchers with BeforeAndAfterEach
   }
 
   it should "refuse Kind.Ints when the grouped layout is not a column" in {
-    val child = PhysicalOp.GroupedDecode(PhysicalOp.Scan(PhysicalOp.Kind.Ints, Seq.empty))
+    val child =
+      PhysicalOp.Agg(PhysicalOp.Scan(PhysicalOp.Kind.Ints, Seq.empty), AggForm.GroupedDecode)
     child.kind shouldBe PhysicalOp.Kind.Ints
     Layout.known(child) shouldBe Layout.Grouped
     DistinctLowering.apply(child).shouldBeEmpty
@@ -187,7 +188,7 @@ class TestGroupBinding extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     val lowered = ColumnarPlanner.lower(mapped)
     val root = lowered.getOrElse(fail("map above groupByKey stayed on rows"))
     root match
-      case PhysicalOp.GroupedDecode(_: PhysicalOp.GroupByKey) => ()
+      case PhysicalOp.Agg(PhysicalOp.Agg(_, AggForm.GroupByKey), AggForm.GroupedDecode) => ()
       case _: PhysicalOp.Project => fail("columnar project over GroupedDecode")
       case other => fail(s"expected GroupedDecode, got $other")
     root.shape shouldBe "GroupedDecode(GroupByKey(Exchange(Scan)))"
@@ -220,16 +221,16 @@ class TestGroupBinding extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     ColumnBinding.asked(askedChild(op), operator) shouldBe Some(tag)
 
   private def askedChild(op: PhysicalOp): PhysicalOp = op match
-    case PhysicalOp.GroupByKey(child) => child
+    case PhysicalOp.Agg(child, AggForm.GroupByKey) => child
     case PhysicalOp.Dedupe(child) => child
-    case PhysicalOp.Column(PhysicalOp.CountByKey(child), _) => child
+    case PhysicalOp.Column(PhysicalOp.Agg(child, AggForm.CountByKey), _) => child
     case PhysicalOp.Column(child, _) => child
     case other => fail(s"no asked child in ${other.shape}")
 
   private def opClass(lowered: Option[PhysicalOp], expected: String): String =
     lowered match
-      case Some(_: PhysicalOp.GroupByKey) => "GroupByKey"
+      case Some(PhysicalOp.Agg(_, AggForm.GroupByKey)) => "GroupByKey"
       case Some(_: PhysicalOp.Dedupe) => "Dedupe"
       case Some(_: PhysicalOp.Column) => "Column"
-      case Some(_: PhysicalOp.GroupedDecode) => "GroupedDecode"
+      case Some(PhysicalOp.Agg(_, AggForm.GroupedDecode)) => "GroupedDecode"
       case other => fail(s"expected $expected, got $other")

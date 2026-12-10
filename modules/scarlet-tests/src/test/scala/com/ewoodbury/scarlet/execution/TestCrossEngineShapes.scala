@@ -436,11 +436,11 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
     val scan = PhysicalOp.Scan(PhysicalOp.Kind.Pairs, Seq.empty)
     val bare =
       PhysicalOp.Project(PhysicalOp.TypedJoin(scan, scan, KernelChoice.SortMergeJoin, None))
-    ReduceByKeyLowering.apply(bare, ReducerWitness.NotApplicable).isEmpty shouldBe true
+    AggLower.reduce(bare, ReducerWitness.NotApplicable).isEmpty shouldBe true
     val oneSide = PhysicalOp.Project(
       PhysicalOp.TypedJoin(PhysicalOp.Exchange(scan), scan, KernelChoice.SortMergeJoin, None),
     )
-    ReduceByKeyLowering.apply(oneSide, ReducerWitness.NotApplicable).isEmpty shouldBe true
+    AggLower.reduce(oneSide, ReducerWitness.NotApplicable).isEmpty shouldBe true
     val joined = PhysicalOp.TypedJoin(
       PhysicalOp.Exchange(scan),
       PhysicalOp.Exchange(scan),
@@ -455,10 +455,10 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
     )
     slots.foreach { slot =>
       val between = PhysicalOp.Project(PhysicalOp.Filter(joined, slot))
-      val counted = CountByKeyLowering.apply(between).get.shape
+      val counted = AggLower.count(between).get.shape
       counted should include(s"CountByKey(Exchange(Project(${slot.label}(HashJoin")
       counted should not include "SortMergeJoin"
-      val reduced = ReduceByKeyLowering.apply(between, ReducerWitness.NotApplicable).get.shape
+      val reduced = AggLower.reduce(between, ReducerWitness.NotApplicable).get.shape
       reduced should include(s"HashAggregate(Exchange(Project(${slot.label}(HashJoin")
       reduced should not include "SortMergeJoin"
     }
@@ -469,7 +469,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
         PhysicalOp.Slot.TripleRow,
       ),
     )
-    val broadcastCounted = CountByKeyLowering.apply(broadcast).get.shape
+    val broadcastCounted = AggLower.count(broadcast).get.shape
     broadcastCounted should include("FilterTripleRow(HashJoin")
     broadcastCounted should not include "BroadcastJoin"
     broadcastCounted should not include "SortMergeJoin"
@@ -480,12 +480,12 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
       ),
     )
     val element = PhysicalOp.Project(PhysicalOp.Filter(joined, PhysicalOp.Slot.Row))
-    ReduceByKeyLowering.apply(stacked, ReducerWitness.NotApplicable).isEmpty shouldBe true
-    ReduceByKeyLowering.apply(element, ReducerWitness.NotApplicable).isEmpty shouldBe true
-    CountByKeyLowering.apply(bare).isEmpty shouldBe true
-    CountByKeyLowering.apply(oneSide).isEmpty shouldBe true
-    CountByKeyLowering.apply(stacked).isEmpty shouldBe true
-    CountByKeyLowering.apply(element).isEmpty shouldBe true
+    AggLower.reduce(stacked, ReducerWitness.NotApplicable).isEmpty shouldBe true
+    AggLower.reduce(element, ReducerWitness.NotApplicable).isEmpty shouldBe true
+    AggLower.count(bare).isEmpty shouldBe true
+    AggLower.count(oneSide).isEmpty shouldBe true
+    AggLower.count(stacked).isEmpty shouldBe true
+    AggLower.count(element).isEmpty shouldBe true
   }
 
   "a filtered hinted count" should "hash the survivors from the probe" in {
@@ -599,14 +599,12 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
       KernelChoice.HashJoin,
       None,
     )
-    CountByKeyLowering.apply(hashed).get.shape shouldBe
+    AggLower.count(hashed).get.shape shouldBe
       "CountByKey(HashJoin(Exchange(Scan), Exchange(Scan)))"
-    CountByKeyLowering
-      .apply(PhysicalOp.Filter(hashed, PhysicalOp.Slot.TripleRow))
-      .isEmpty shouldBe true
+    AggLower.count(PhysicalOp.Filter(hashed, PhysicalOp.Slot.TripleRow)).isEmpty shouldBe true
     val oneSide =
       PhysicalOp.TypedJoin(PhysicalOp.Exchange(scan), scan, KernelChoice.SortMergeJoin, None)
-    CountByKeyLowering.apply(oneSide).isEmpty shouldBe true
+    AggLower.count(oneSide).isEmpty shouldBe true
     val longScan = PhysicalOp.Scan(PhysicalOp.Kind.LongPairs, Seq.empty)
     val longJoin = PhysicalOp.TypedJoin(
       PhysicalOp.Exchange(longScan),
@@ -614,7 +612,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
       KernelChoice.LongHashJoin,
       None,
     )
-    CountByKeyLowering.apply(longJoin).isEmpty shouldBe true
+    AggLower.count(longJoin).isEmpty shouldBe true
     val boxed = DistCollection(Seq(1 -> 10, 2 -> 20, 4 -> 1), partitions)
       .join(DistCollection(Seq(1 -> 1, 1 -> 2, 3 -> 9), partitions))
       .countByKey
@@ -649,7 +647,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
     keyedOp.shape should include("CountByKey(Exchange(FilterKey(Project(HashJoin")
     keyedOp.shape should not include "SortMergeJoin"
     keyedOp match
-      case PhysicalOp.CountByKey(PhysicalOp.Exchange(child)) =>
+      case PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey) =>
         child.schema shouldBe PhysicalSchema.IntLong
       case _ => fail(keyedOp.shape)
     ColumnarPlanner.tryRun(keyed.plan).isDefined shouldBe true
@@ -726,19 +724,19 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
       None,
     )
     val slotted = PhysicalOp.Filter(PhysicalOp.Project(hashed), PhysicalOp.Slot.Key)
-    CountByKeyLowering.apply(slotted).map(_.shape) shouldBe Some(
+    AggLower.count(slotted).map(_.shape) shouldBe Some(
       "CountByKey(Exchange(FilterKey(Project(HashJoin(Exchange(Scan), Exchange(Scan))))))",
     )
-    ReduceByKeyLowering.apply(slotted, ReducerWitness.NotApplicable).isEmpty shouldBe true
+    AggLower.reduce(slotted, ReducerWitness.NotApplicable).isEmpty shouldBe true
     val second = PhysicalOp.Filter(slotted, PhysicalOp.Slot.Value)
-    CountByKeyLowering.apply(second).isEmpty shouldBe true
+    AggLower.count(second).isEmpty shouldBe true
     val oneSide = PhysicalOp.Filter(
       PhysicalOp.Project(
         PhysicalOp.TypedJoin(PhysicalOp.Exchange(scan), scan, KernelChoice.SortMergeJoin, None),
       ),
       PhysicalOp.Slot.Key,
     )
-    CountByKeyLowering.apply(oneSide).isEmpty shouldBe true
+    AggLower.count(oneSide).isEmpty shouldBe true
     val calls = new AtomicInteger
     val preds = new AtomicInteger
     val dropped = sortJoined

@@ -91,6 +91,11 @@ class DefaultExecutionService extends ExecutionService {
         .orElse(MixedJoin.partitions(plan, query))
         .getOrElse(runRow(plan, query))
 
+    // A typed aggregate is the old group, count, reduce, or extremum plan. Wide SQL leaves the
+    // kind unset and stays on [[RelStage]].
+    case Plan.RelOp(Rel.Aggregate(_, _, _, Some(_)), _) =>
+      executePartitions(TypedAggregate.expand(plan), query)
+
     case Plan.RelOp(rel, sources) =>
       relPartitions(rel, sources, query)
 
@@ -213,6 +218,8 @@ class DefaultExecutionService extends ExecutionService {
         ColumnarPlanner.tryCount(plan, query).getOrElse(countAfterMiss(plan, query))
       case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _) if place != JoinPlace.Wide =>
         ColumnarPlanner.tryCount(plan, query).getOrElse(countAfterMiss(plan, query))
+      case Plan.RelOp(Rel.Aggregate(_, _, _, Some(_)), _) =>
+        count(TypedAggregate.expand(plan), query)
       case Plan.RelOp(rel, sources) =>
         RelStage.rowCount(rel, sources, query)
       case _ =>
@@ -531,6 +538,8 @@ class DefaultExecutionService extends ExecutionService {
         runRow(plan, query)
       case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _) if place != JoinPlace.Wide =>
         runRow(plan, query)
+      case Plan.RelOp(Rel.Aggregate(_, _, _, Some(_)), _) =>
+        rowPartitions(TypedAggregate.expand(plan), query)
       case Plan.RelOp(rel, sources) if sources.nonEmpty =>
         relPartitions(rel, sources, query)
       case _ => runRow(plan, query)

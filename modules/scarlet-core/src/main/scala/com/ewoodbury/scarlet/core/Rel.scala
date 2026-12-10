@@ -41,7 +41,12 @@ enum Rel:
       place: JoinPlace = JoinPlace.Wide,
       hint: Option[JoinHint] = None,
   )
-  case Aggregate(input: Rel, keys: Vector[Int], measures: Vector[Measure])
+  case Aggregate(
+      input: Rel,
+      keys: Vector[Int],
+      measures: Vector[Measure],
+      kind: Option[AggKind] = None,
+  )
   case Sort(input: Rel, keys: Vector[SortKey])
   case Limit(input: Rel, count: Int, skip: Int)
   case Union(left: Rel, right: Rel)

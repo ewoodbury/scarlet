@@ -16,11 +16,22 @@ import ColumnarInterpreter.{Columns, interpretAt, longPairsOf, pairsOf}
 private[execution] object CountSumColumns:
 
   def accepts(plan: Plan[_], op: PhysicalOp): Boolean = (plan, op) match
-    case (Plan.CountSumByKeyOp(_), PhysicalOp.CountSum(PhysicalOp.Exchange(_))) => true
-    case (Plan.CountSumByLongKeyOp(_), PhysicalOp.LongCountSum(PhysicalOp.Exchange(_))) => true
-    case (Plan.CountSumByStringKeyOp(_), PhysicalOp.StringCountSum(PhysicalOp.Exchange(_))) =>
+    case (Plan.CountSumByKeyOp(_), PhysicalOp.Agg(PhysicalOp.Exchange(_), AggForm.CountSum)) =>
       true
-    case (Plan.CountSumByIntLongKeyOp(_), PhysicalOp.IntLongCountSum(PhysicalOp.Exchange(_))) =>
+    case (
+          Plan.CountSumByLongKeyOp(_),
+          PhysicalOp.Agg(PhysicalOp.Exchange(_), AggForm.LongCountSum),
+        ) =>
+      true
+    case (
+          Plan.CountSumByStringKeyOp(_),
+          PhysicalOp.Agg(PhysicalOp.Exchange(_), AggForm.StringCountSum),
+        ) =>
+      true
+    case (
+          Plan.CountSumByIntLongKeyOp(_),
+          PhysicalOp.Agg(PhysicalOp.Exchange(_), AggForm.IntLongCountSum),
+        ) =>
       true
     case _ => false
 
@@ -33,12 +44,12 @@ private[execution] object CountSumColumns:
   ): Columns = (plan, op) match
     case (
           Plan.CountSumByKeyOp(source),
-          PhysicalOp.CountSum(PhysicalOp.Exchange(child)),
+          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountSum),
         ) =>
       CountSumArms.columns(source, child, selectedPartition, preserveAbsence, ordinals)
     case (
           Plan.CountSumByLongKeyOp(source),
-          PhysicalOp.LongCountSum(PhysicalOp.Exchange(child)),
+          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.LongCountSum),
         ) =>
       published(source, child, selectedPartition, preserveAbsence, ordinals)(
         longPairsOf,
@@ -47,7 +58,7 @@ private[execution] object CountSumColumns:
       )
     case (
           Plan.CountSumByStringKeyOp(source),
-          PhysicalOp.StringCountSum(PhysicalOp.Exchange(child)),
+          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.StringCountSum),
         ) =>
       published(source, child, selectedPartition, preserveAbsence, ordinals)(
         StringPairWalk.batches,
@@ -56,7 +67,7 @@ private[execution] object CountSumColumns:
       )
     case (
           Plan.CountSumByIntLongKeyOp(source),
-          PhysicalOp.IntLongCountSum(PhysicalOp.Exchange(child)),
+          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.IntLongCountSum),
         ) =>
       published(source, child, selectedPartition, preserveAbsence, ordinals)(
         pairsOf,

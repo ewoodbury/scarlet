@@ -12,7 +12,7 @@ import com.ewoodbury.scarlet.execution.PhysicalOp
  * [[scala.None]] is a refusal. Refusal is not a tag. This does not build a
  * [[com.ewoodbury.scarlet.execution.PhysicalOp]]. [[AggregateBinding]] asks it after the peel.
  * [[com.ewoodbury.scarlet.execution.SortLowering]] asks it before building a typed sort.
- * [[com.ewoodbury.scarlet.execution.GroupByKeyLowering]],
+ * [[com.ewoodbury.scarlet.execution.AggLower]],
  * [[com.ewoodbury.scarlet.execution.DistinctLowering]], and
  * [[com.ewoodbury.scarlet.execution.KeyValueLowering]] ask it before building `groupByKey`,
  * `distinct`, `keys`, and `values`. [[com.ewoodbury.scarlet.execution.UnionLowering]] asks it on

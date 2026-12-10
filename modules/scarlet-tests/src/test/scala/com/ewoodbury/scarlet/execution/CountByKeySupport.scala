@@ -6,7 +6,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, TypedAggregate}
 
 /** Checks shared by [[TestCountByKey]]. */
 trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
@@ -26,26 +26,29 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
   protected def foldsOf(plan: Plan[_]): Boolean =
     ColumnarPlanner.lower(plan) match
       case Some(op) =>
-        (plan, op) match
+        // The public plan is a typed rel. Lowering and the fold arms still name CountByKeyOp.
+        val expanded = TypedAggregate.expand(plan)
+        (expanded, op) match
           case (
                 Plan.CountByKeyOp(source),
-                PhysicalOp.CountByKey(PhysicalOp.Exchange(child)),
+                PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey),
               ) =>
-            CountByKeyArms.folds(source, child, ColumnUse.ordinals(plan, op))
+            CountByKeyArms.folds(source, child, ColumnUse.ordinals(expanded, op))
           case _ => false
       case None => false
 
   protected def hashCounted(counted: DistCollection[(Int, Int)]): List[(Int, Int)] =
     val plan = counted.plan
+    val expanded = TypedAggregate.expand(plan)
     val op = ColumnarPlanner.lower(plan).getOrElse(fail("countByKey did not lower"))
-    val (source, child) = (plan, op) match
+    val (source, child) = (expanded, op) match
       case (
             Plan.CountByKeyOp(source),
-            PhysicalOp.CountByKey(PhysicalOp.Exchange(child)),
+            PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey),
           ) =>
         (source, child)
       case _ => fail(s"countByKey lowered to ${op.shape}")
-    val ordinals = ColumnUse.ordinals(plan, op)
+    val ordinals = ColumnUse.ordinals(expanded, op)
     val selected = FilterChain
       .selected(source, child, None, preserveAbsence = false, ordinals)
       .getOrElse(fail("filter stack did not select"))

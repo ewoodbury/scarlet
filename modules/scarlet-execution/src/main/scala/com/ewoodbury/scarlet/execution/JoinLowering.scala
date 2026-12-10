@@ -146,9 +146,9 @@ private[execution] object JoinLowering:
    *
    * Not [[acceptsShuffleHash]], and not its complement: no hint and shuffle-hash stay on that
    * predicate. Collect of these hints still lowers to [[PhysicalOp.SortMergeJoin]] and
-   * [[PhysicalOp.BroadcastJoin]]. [[ReduceByKeyLowering]] and [[CountByKeyLowering]] build the
-   * hash-join node under a triple project. [[JoinAggregateBinding]] builds that same hash join for
-   * an unmapped count, with no project.
+   * [[PhysicalOp.BroadcastJoin]]. [[AggLower.reduce]] and [[AggLower.count]] build the hash-join
+   * node under a triple project. [[JoinAggregateBinding]] builds that same hash join for an
+   * unmapped count, with no project.
    */
   private[execution] def hintedInnerHashed(strategy: Option[Plan.JoinStrategy]): Boolean =
     strategy match

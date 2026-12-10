@@ -65,39 +65,39 @@ private[execution] object ColumnUse:
       )
     case (plan, PhysicalOp.Exchange(child)) =>
       walk(plan, child, parent union Set(0, 1))
-    case (Plan.ReduceByKeyOp(source, _), PhysicalOp.HashAggregate(child, _)) =>
+    case (Plan.ReduceByKeyOp(source, _), PhysicalOp.Agg(child, AggForm.HashAggregate(_))) =>
       walk(source, child, parent union Set(0, 1))
-    case (Plan.ReduceByKeyOp(source, _), PhysicalOp.LongHashAggregate(child)) =>
+    case (Plan.ReduceByKeyOp(source, _), PhysicalOp.Agg(child, AggForm.LongHashAggregate)) =>
       walk(source, child, parent union Set(0, 1))
-    case (Plan.ReduceByKeyOp(source, _), PhysicalOp.StringHashAggregate(child)) =>
+    case (Plan.ReduceByKeyOp(source, _), PhysicalOp.Agg(child, AggForm.StringHashAggregate)) =>
       walk(source, child, parent union Set(0, 1))
-    case (Plan.ReduceByKeyOp(source, _), PhysicalOp.IntLongHashAggregate(child)) =>
+    case (Plan.ReduceByKeyOp(source, _), PhysicalOp.Agg(child, AggForm.IntLongHashAggregate)) =>
       walk(source, child, parent union Set(0, 1))
     case (
           Plan.ReduceByKeyOp(Plan.MapOp(AsJoin(left, right, _), _), _),
           PhysicalOp.JoinProbeSum(leftOp, rightOp, _),
         ) =>
       walk(left, leftOp, Set(0, 1)) union walk(right, rightOp, Set(0, 1))
-    case (Plan.GroupByKeyOp(source), PhysicalOp.GroupByKey(child)) =>
+    case (Plan.GroupByKeyOp(source), PhysicalOp.Agg(child, AggForm.GroupByKey)) =>
       walk(source, child, parent union Set(0, 1))
     case (
           Plan.GroupByKeyOp(source),
-          PhysicalOp.CountByKey(PhysicalOp.Exchange(child)),
+          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey),
         ) =>
       // Keys of the group read the key column only. Skip the exchange's pair demand so a bare
       // scan does not encode values. A value filter below still unions ordinal 1.
       walk(source, child, parent union Set(0))
-    case (Plan.CountByKeyOp(source), PhysicalOp.CountByKey(child)) =>
+    case (Plan.CountByKeyOp(source), PhysicalOp.Agg(child, AggForm.CountByKey)) =>
       walk(source, child, parent union Set(0, 1))
-    case (Plan.CountSumByKeyOp(source), PhysicalOp.CountSum(child)) =>
+    case (Plan.CountSumByKeyOp(source), PhysicalOp.Agg(child, AggForm.CountSum)) =>
       walk(source, child, parent union Set(0, 1))
-    case (Plan.CountSumByLongKeyOp(source), PhysicalOp.LongCountSum(child)) =>
+    case (Plan.CountSumByLongKeyOp(source), PhysicalOp.Agg(child, AggForm.LongCountSum)) =>
       walk(source, child, parent union Set(0, 1))
-    case (Plan.CountSumByStringKeyOp(source), PhysicalOp.StringCountSum(child)) =>
+    case (Plan.CountSumByStringKeyOp(source), PhysicalOp.Agg(child, AggForm.StringCountSum)) =>
       walk(source, child, parent union Set(0, 1))
-    case (Plan.CountSumByIntLongKeyOp(source), PhysicalOp.IntLongCountSum(child)) =>
+    case (Plan.CountSumByIntLongKeyOp(source), PhysicalOp.Agg(child, AggForm.IntLongCountSum)) =>
       walk(source, child, parent union Set(0, 1))
-    case (Plan.ExtremumByKeyOp(source, _), PhysicalOp.IntExtremum(child, _)) =>
+    case (Plan.ExtremumByKeyOp(source, _), PhysicalOp.Agg(child, AggForm.IntExtremum(_))) =>
       walk(source, child, parent union Set(0, 1))
     case (Plan.SortByIntKeyOp(source), PhysicalOp.SortByIntKey(child)) =>
       walk(source, child, parent union Set(0, 1))

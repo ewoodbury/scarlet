@@ -124,7 +124,8 @@ private[execution] object RelStage:
     case Rel.Project(input, spec) =>
       val (child, rest) = physical(input, sources)
       (child.flatMap(op => project(op, spec)), rest)
-    case Rel.Aggregate(input, keys, measures) =>
+    case Rel.Aggregate(_, _, _, Some(_)) => (None, sources)
+    case Rel.Aggregate(input, keys, measures, None) =>
       val (child, rest) = physical(input, sources)
       (child.flatMap(op => group(op, keys, measures)), rest)
     case Rel.Sort(input, keys) =>
@@ -287,7 +288,9 @@ private[execution] object RelStage:
         joined.flatten match
           case Some(op) => (ColumnStage.partitions(op, query), afterRight)
           case None => throw refused(rel)
-    case Rel.Aggregate(input, keys, measures) =>
+    case Rel.Aggregate(_, _, _, Some(_)) =>
+      throw refused(rel)
+    case Rel.Aggregate(input, keys, measures, None) =>
       val (parts, rest) = run(input, sources, query)
       if emptyParts(parts) then (Seq(Partition(Vector.empty[WideRow])), rest)
       else
