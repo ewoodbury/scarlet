@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import scala.collection.mutable
 
-import com.ewoodbury.scarlet.core.{Partition, Plan, StageId}
+import com.ewoodbury.scarlet.core.*
 
 /**
  * Builds stage execution graphs from plans, handling both narrow transformations and shuffle
@@ -322,6 +322,25 @@ object StageBuilder:
       builderMap: mutable.Map[StageId, StageDraft],
       dependencies: mutable.Map[StageId, mutable.Set[StageId]],
   ): (StageId, Option[Plan[_]]) = {
+    def stageJoin(
+        left: Plan[_],
+        right: Plan[_],
+        strategy: Option[Plan.JoinStrategy],
+        kind: WideOpKind,
+        wideOp: SimpleWideOpMeta => WideOp,
+    ): (StageId, Option[Plan[_]]) =
+      StageBuilderParts.buildJoinStage(
+        ctx,
+        left,
+        right,
+        strategy,
+        kind,
+        wideOp,
+        plan,
+        builderMap,
+        dependencies,
+      )
+
     plan match {
       // Base case: data source - don't create a stage yet, let operations chain to it
       case source: Plan.Source[_] =>
@@ -779,64 +798,39 @@ object StageBuilder:
           (shuffleId, Some(coal))
         }
 
-      case typed if JoinLowering.isTyped(typed) =>
-        buildStagesFromPlan(
-          ctx,
-          JoinLowering.legacy(typed).asInstanceOf[Plan[A]],
-          builderMap,
-          dependencies,
-        )
+      case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, hint), Vector(left, right))
+          if place != JoinPlace.Wide =>
+        val (kind, wideOp) = joinShape(place)
+        stageJoin(left, right, TypedJoin.strategy(hint), kind, wideOp)
 
-      case joinOp: Plan.JoinOp[_, _, _] =>
-        StageBuilderParts.buildJoinStage(
-          ctx,
-          joinOp.left,
-          joinOp.right,
-          joinOp.joinStrategy,
-          WideOpKind.Join,
-          JoinWideOp.apply,
-          joinOp,
-          builderMap,
-          dependencies,
-        )
+      case op: Plan.JoinOp[_, _, _] =>
+        stageJoin(op.left, op.right, op.joinStrategy, WideOpKind.Join, JoinWideOp.apply)
 
-      case joinOp: Plan.LeftOuterJoinOp[_, _, _] =>
-        StageBuilderParts.buildJoinStage(
-          ctx,
-          joinOp.left,
-          joinOp.right,
-          joinOp.joinStrategy,
+      case op: Plan.LeftOuterJoinOp[_, _, _] =>
+        stageJoin(
+          op.left,
+          op.right,
+          op.joinStrategy,
           WideOpKind.LeftOuterJoin,
           LeftOuterJoinWideOp.apply,
-          joinOp,
-          builderMap,
-          dependencies,
         )
 
-      case joinOp: Plan.RightOuterJoinOp[_, _, _] =>
-        StageBuilderParts.buildJoinStage(
-          ctx,
-          joinOp.left,
-          joinOp.right,
-          joinOp.joinStrategy,
+      case op: Plan.RightOuterJoinOp[_, _, _] =>
+        stageJoin(
+          op.left,
+          op.right,
+          op.joinStrategy,
           WideOpKind.RightOuterJoin,
           RightOuterJoinWideOp.apply,
-          joinOp,
-          builderMap,
-          dependencies,
         )
 
-      case joinOp: Plan.FullOuterJoinOp[_, _, _] =>
-        StageBuilderParts.buildJoinStage(
-          ctx,
-          joinOp.left,
-          joinOp.right,
-          joinOp.joinStrategy,
+      case op: Plan.FullOuterJoinOp[_, _, _] =>
+        stageJoin(
+          op.left,
+          op.right,
+          op.joinStrategy,
           WideOpKind.FullOuterJoin,
           FullOuterJoinWideOp.apply,
-          joinOp,
-          builderMap,
-          dependencies,
         )
 
       case cogroupOp: Plan.CoGroupOp[_, _, _] =>
@@ -970,3 +964,12 @@ object StageBuilder:
         dependencies,
       )
       (shuffleId, Some(plan))
+
+  /** The wide op for a typed place. [[JoinPlace.Wide]] is a SQL join, not this path. */
+  private def joinShape(place: JoinPlace): (WideOpKind, SimpleWideOpMeta => WideOp) = place match
+    case JoinPlace.Inner => (WideOpKind.Join, JoinWideOp.apply)
+    case JoinPlace.Left => (WideOpKind.LeftOuterJoin, LeftOuterJoinWideOp.apply)
+    case JoinPlace.Right => (WideOpKind.RightOuterJoin, RightOuterJoinWideOp.apply)
+    case JoinPlace.Full => (WideOpKind.FullOuterJoin, FullOuterJoinWideOp.apply)
+    case JoinPlace.Wide =>
+      throw new IllegalArgumentException("typed join is not a wide rel")

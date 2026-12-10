@@ -25,30 +25,6 @@ import com.ewoodbury.scarlet.execution.schema.{
 )
 private[execution] object JoinLowering:
 
-  private[execution] def isTyped(plan: Plan[_]): Boolean = opened(plan).isDefined
-
-  /**
-   * The join op the row scheduler already runs. A plan that is not a typed rel is unchanged.
-   *
-   * The sources are the two pair plans the typed API stored. The cast only restores that erasure.
-   */
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-    ),
-  )
-  private[execution] def legacy(plan: Plan[_]): Plan[_] = opened(plan) match
-    case Some((left, right, strategy, place)) =>
-      val leftPlan = left.asInstanceOf[Plan[(Any, Any)]]
-      val rightPlan = right.asInstanceOf[Plan[(Any, Any)]]
-      place match
-        case JoinClass.Place.Inner => Plan.JoinOp(leftPlan, rightPlan, strategy)
-        case JoinClass.Place.Left => Plan.LeftOuterJoinOp(leftPlan, rightPlan, strategy)
-        case JoinClass.Place.Right => Plan.RightOuterJoinOp(leftPlan, rightPlan, strategy)
-        case JoinClass.Place.Full => Plan.FullOuterJoinOp(leftPlan, rightPlan, strategy)
-    case None => plan
-
   private[execution] def isJoin(plan: Plan[_]): Boolean = plan match
     case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _) if place != JoinPlace.Wide => true
     case _: Plan.JoinOp[_, _, _] | _: Plan.LeftOuterJoinOp[_, _, _] |
