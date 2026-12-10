@@ -52,12 +52,4 @@ private[execution] object JoinAggregateBinding:
   private def hashed(op: PhysicalOp): Option[PhysicalOp] = op match
     case join @ PhysicalOp.HashJoin(PhysicalOp.Exchange(_), PhysicalOp.Exchange(_)) =>
       Some(join)
-    case PhysicalOp.SortMergeJoin(PhysicalOp.Exchange(left), PhysicalOp.Exchange(right)) =>
-      Some(PhysicalOp.HashJoin(PhysicalOp.Exchange(left), PhysicalOp.Exchange(right)))
-    case PhysicalOp.BroadcastJoin(left, right, _) =>
-      Some(PhysicalOp.HashJoin(exchanged(left), exchanged(right)))
-    case _ => None
-
-  private def exchanged(op: PhysicalOp): PhysicalOp = op match
-    case present: PhysicalOp.Exchange => present
-    case other => PhysicalOp.Exchange(other)
+    case other => HintedJoin.hashedInner(other)

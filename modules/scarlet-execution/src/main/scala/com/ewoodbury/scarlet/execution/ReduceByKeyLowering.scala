@@ -70,33 +70,8 @@ private[execution] object ReduceByKeyLowering:
    */
   private def hashPartitionedProject(child: PhysicalOp): Option[PhysicalOp] = child match
     case PhysicalOp.Project(under) =>
-      hashedUnder(under).map(joined => PhysicalOp.Project(joined))
+      HintedJoin.hashedUnder(under).map(joined => PhysicalOp.Project(joined))
     case _ => None
-
-  /** At most one triple filter, then the hinted join. The filter predicate is not read. */
-  private def hashedUnder(op: PhysicalOp): Option[PhysicalOp] = op match
-    case PhysicalOp.Filter(inner, slot) if tripleSlot(slot) =>
-      hashedInner(inner).map(joined => PhysicalOp.Filter(joined, slot))
-    case other => hashedInner(other)
-
-  private def tripleSlot(slot: PhysicalOp.Slot): Boolean = slot match
-    case PhysicalOp.Slot.TripleKey | PhysicalOp.Slot.TripleLeftValue |
-        PhysicalOp.Slot.TripleRightValue | PhysicalOp.Slot.TripleRow =>
-      true
-    case PhysicalOp.Slot.Element | PhysicalOp.Slot.Row | PhysicalOp.Slot.Key |
-        PhysicalOp.Slot.Value =>
-      false
-
-  private def hashedInner(op: PhysicalOp): Option[PhysicalOp] = op match
-    case PhysicalOp.SortMergeJoin(PhysicalOp.Exchange(left), PhysicalOp.Exchange(right)) =>
-      Some(PhysicalOp.HashJoin(PhysicalOp.Exchange(left), PhysicalOp.Exchange(right)))
-    case PhysicalOp.BroadcastJoin(left, right, _) =>
-      Some(PhysicalOp.HashJoin(exchanged(left), exchanged(right)))
-    case _ => None
-
-  private def exchanged(op: PhysicalOp): PhysicalOp = op match
-    case present: PhysicalOp.Exchange => present
-    case other => PhysicalOp.Exchange(other)
 
   /** The widened map itself. A filter above it is not this node. */
   private def intLongMapValue(child: PhysicalOp): Boolean = child match
@@ -113,13 +88,8 @@ private[execution] object ReduceByKeyLowering:
   private def intLongProject(child: PhysicalOp): Boolean = child match
     // [[IntLongReduce]] accepts only a bare project. A filter here would lower into that throw.
     case PhysicalOp.Filter(_, _) => false
-    case PhysicalOp.Project(under) if hintedJoin(under) => false
+    case PhysicalOp.Project(under) if HintedJoin.hintedJoin(under) => false
     case _ =>
       child.kind match
         case PhysicalOp.Kind.Triples => PhysicalSchema.isIntLong(child.schema)
         case _ => false
-
-  private def hintedJoin(op: PhysicalOp): Boolean = op match
-    case PhysicalOp.SortMergeJoin(_, _) | PhysicalOp.BroadcastJoin(_, _, _) => true
-    case PhysicalOp.Filter(inner, _) => hintedJoin(inner)
-    case _ => false
