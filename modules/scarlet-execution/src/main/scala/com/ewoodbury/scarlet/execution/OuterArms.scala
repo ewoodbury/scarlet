@@ -138,11 +138,11 @@ private[execution] object OuterArms:
       plan: Plan[_],
   ): Option[(Option[Plan.JoinStrategy], Plan[_], Plan[_])] =
     (side, plan) match
-      case (Side.Left, Plan.LeftOuterJoinOp(left, right, requested)) =>
+      case (Side.Left, AsLeftJoin(left, right, requested)) =>
         Some((requested, left, right))
-      case (Side.Right, Plan.RightOuterJoinOp(left, right, requested)) =>
+      case (Side.Right, AsRightJoin(left, right, requested)) =>
         Some((requested, left, right))
-      case (Side.Full, Plan.FullOuterJoinOp(left, right, requested)) =>
+      case (Side.Full, AsFullJoin(left, right, requested)) =>
         Some((requested, left, right))
       case _ => None
 

@@ -182,7 +182,10 @@ class TestLongKeyJoin
     )
     val joined = left.join(right)
     joined.plan match
-      case Plan.JoinOp(Plan.Source(_, leftDescriptor), Plan.Source(_, rightDescriptor), _) =>
+      case Plan.RelOp(
+            _,
+            Vector(Plan.Source(_, leftDescriptor), Plan.Source(_, rightDescriptor)),
+          ) =>
         leftDescriptor shouldBe Plan.SourceDescriptor.Unknown
         rightDescriptor shouldBe Plan.SourceDescriptor.Unknown
       case other => fail(s"expected an unknown-descriptor join, got $other")

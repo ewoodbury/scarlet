@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.core.{JoinPlace, Plan, Rel, TypedJoin}
 import com.ewoodbury.scarlet.execution.schema.{
   ColumnLayout,
   ColumnType,
@@ -25,7 +25,68 @@ import com.ewoodbury.scarlet.execution.schema.{
 )
 private[execution] object JoinLowering:
 
+  private[execution] def isTyped(plan: Plan[_]): Boolean = opened(plan).isDefined
+
+  /**
+   * Rewrites a typed rel join back to the join op the rest of the planner matches.
+   *
+   * A map, filter, count, or reduce above the join is rebuilt only when its child changes. The
+   * casts restore the erased plans and closures the wrappers already stored.
+   */
+  @SuppressWarnings(
+    Array(
+      "org.wartremover.warts.Any",
+      "org.wartremover.warts.AsInstanceOf",
+    ),
+  )
+  private[execution] def peel(plan: Plan[_]): Plan[_] = plan match
+    case typed if isTyped(typed) => legacy(typed)
+    case Plan.MapOp(source, mapper) =>
+      val opened = peel(source)
+      if opened.eq(source) then plan
+      else Plan.MapOp(opened.asInstanceOf[Plan[Any]], mapper.asInstanceOf[Any => Any])
+    case Plan.FilterOp(source, predicate) =>
+      val opened = peel(source)
+      if opened.eq(source) then plan
+      else Plan.FilterOp(opened.asInstanceOf[Plan[Any]], predicate.asInstanceOf[Any => Boolean])
+    case Plan.CountByKeyOp(source) =>
+      val opened = peel(source)
+      if opened.eq(source) then plan
+      else Plan.CountByKeyOp(opened.asInstanceOf[Plan[(Any, Any)]])
+    case Plan.ReduceByKeyOp(source, reduceFunc) =>
+      val opened = peel(source)
+      if opened.eq(source) then plan
+      else
+        Plan.ReduceByKeyOp(
+          opened.asInstanceOf[Plan[(Any, Any)]],
+          reduceFunc.asInstanceOf[(Any, Any) => Any],
+        )
+    case other => other
+
+  /**
+   * The join op the row scheduler already runs. A plan that is not a typed rel is unchanged.
+   *
+   * The sources are the two pair plans the typed API stored. The cast only restores that erasure.
+   */
+  @SuppressWarnings(
+    Array(
+      "org.wartremover.warts.Any",
+      "org.wartremover.warts.AsInstanceOf",
+    ),
+  )
+  private[execution] def legacy(plan: Plan[_]): Plan[_] = opened(plan) match
+    case Some((left, right, strategy, place)) =>
+      val leftPlan = left.asInstanceOf[Plan[(Any, Any)]]
+      val rightPlan = right.asInstanceOf[Plan[(Any, Any)]]
+      place match
+        case JoinClass.Place.Inner => Plan.JoinOp(leftPlan, rightPlan, strategy)
+        case JoinClass.Place.Left => Plan.LeftOuterJoinOp(leftPlan, rightPlan, strategy)
+        case JoinClass.Place.Right => Plan.RightOuterJoinOp(leftPlan, rightPlan, strategy)
+        case JoinClass.Place.Full => Plan.FullOuterJoinOp(leftPlan, rightPlan, strategy)
+    case None => plan
+
   private[execution] def isJoin(plan: Plan[_]): Boolean = plan match
+    case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _) if place != JoinPlace.Wide => true
     case _: Plan.JoinOp[_, _, _] | _: Plan.LeftOuterJoinOp[_, _, _] |
         _: Plan.RightOuterJoinOp[_, _, _] | _: Plan.FullOuterJoinOp[_, _, _] =>
       true
@@ -34,16 +95,36 @@ private[execution] object JoinLowering:
   private[execution] def lower(
       plan: Plan[_],
       lowerChild: Plan[_] => Option[PhysicalOp],
-  ): Option[PhysicalOp] = plan match
-    case Plan.JoinOp(left, right, strategy) =>
-      assemble(plan, left, right, strategy, JoinClass.Place.Inner, lowerChild)
-    case Plan.LeftOuterJoinOp(left, right, strategy) =>
-      assemble(plan, left, right, strategy, JoinClass.Place.Left, lowerChild)
-    case Plan.RightOuterJoinOp(left, right, strategy) =>
-      assemble(plan, left, right, strategy, JoinClass.Place.Right, lowerChild)
-    case Plan.FullOuterJoinOp(left, right, strategy) =>
-      assemble(plan, left, right, strategy, JoinClass.Place.Full, lowerChild)
-    case _ => refusePlan(plan)
+  ): Option[PhysicalOp] = opened(plan) match
+    case Some(left, right, strategy, place) =>
+      assemble(plan, left, right, strategy, place, lowerChild)
+    case None =>
+      plan match
+        case Plan.JoinOp(left, right, strategy) =>
+          assemble(plan, left, right, strategy, JoinClass.Place.Inner, lowerChild)
+        case Plan.LeftOuterJoinOp(left, right, strategy) =>
+          assemble(plan, left, right, strategy, JoinClass.Place.Left, lowerChild)
+        case Plan.RightOuterJoinOp(left, right, strategy) =>
+          assemble(plan, left, right, strategy, JoinClass.Place.Right, lowerChild)
+        case Plan.FullOuterJoinOp(left, right, strategy) =>
+          assemble(plan, left, right, strategy, JoinClass.Place.Full, lowerChild)
+        case _ => refusePlan(plan)
+
+  /** A typed [[Rel.Join]] is the two source plans, the hint, and the place. */
+  private def opened(
+      plan: Plan[_],
+  ): Option[(Plan[_], Plan[_], Option[Plan.JoinStrategy], JoinClass.Place)] = plan match
+    case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, hint), Vector(left, right))
+        if place != JoinPlace.Wide =>
+      Some((left, right, TypedJoin.strategy(hint), placed(place)))
+    case _ => None
+
+  private def placed(place: JoinPlace): JoinClass.Place = place match
+    case JoinPlace.Inner => JoinClass.Place.Inner
+    case JoinPlace.Left => JoinClass.Place.Left
+    case JoinPlace.Right => JoinClass.Place.Right
+    case JoinPlace.Full => JoinClass.Place.Full
+    case JoinPlace.Wide => JoinClass.Place.Inner
 
   /**
    * Both children lowered, and [[JoinClass.choose]] named a class. A missing child keeps that

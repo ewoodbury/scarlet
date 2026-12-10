@@ -22,7 +22,7 @@ private[core] object JoinedGroup:
           (Some(join), (o: Int) => spec.lift(o).collect { case (Expr.Col(c), _) => c })
         case _ => (None, (_: Int) => None)
       join.flatMap {
-        case Rel.Join(left, right, leftKey, rightKey, broadcast, false)
+        case Rel.Join(left, right, leftKey, rightKey, broadcast, false, JoinPlace.Wide, _)
             if at(key).contains(leftKey.ordinal) =>
           for
             names <- WideFields.knownRel(group).map(_.map(_.name))

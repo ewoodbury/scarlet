@@ -176,7 +176,7 @@ private[execution] object IntLongCount:
    */
   private def probedJoin(input: Plan[_], inputOp: PhysicalOp): Option[ProbeHit] =
     input match
-      case Plan.FilterOp(Plan.JoinOp(left, right, strategy), predicate)
+      case Plan.FilterOp(AsJoin(left, right, strategy), predicate)
           if JoinLowering.hintedInnerHashed(strategy) =>
         filteredHit(left, right, predicate, inputOp)
       case _ =>

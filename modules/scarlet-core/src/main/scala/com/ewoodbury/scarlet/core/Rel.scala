@@ -38,6 +38,8 @@ enum Rel:
       rightKey: JoinKey,
       broadcast: Option[Boolean],
       outer: Boolean,
+      place: JoinPlace = JoinPlace.Wide,
+      hint: Option[JoinHint] = None,
   )
   case Aggregate(input: Rel, keys: Vector[Int], measures: Vector[Measure])
   case Sort(input: Rel, keys: Vector[SortKey])

@@ -41,7 +41,7 @@ private[execution] object JoinProbeAggregate:
     reduce match
       case LongSum =>
         source match
-          case Plan.MapOp(Plan.JoinOp(left, right, strategy), projection: JoinSumProjection[?])
+          case Plan.MapOp(AsJoin(left, right, strategy), projection: JoinSumProjection[?])
               if admits(strategy) =>
             (lowerChild(left), lowerChild(right)) match
               case (Some(leftOp), Some(rightOp)) if accepts(leftOp) && accepts(rightOp) =>
@@ -117,7 +117,7 @@ private[execution] object JoinProbeAggregate:
   private def batches(plan: Plan[_], op: PhysicalOp): Vector[ColumnBatch] = (plan, op) match
     case (
           Plan.ReduceByKeyOp(
-            Plan.MapOp(Plan.JoinOp(left, right, strategy), projection: JoinSumProjection[?]),
+            Plan.MapOp(AsJoin(left, right, strategy), projection: JoinSumProjection[?]),
             LongSum,
           ),
           PhysicalOp.JoinProbeSum(leftChild, rightChild, measure),

@@ -381,6 +381,9 @@ class TestJoins extends AnyFlatSpec with Matchers {
   }
 
   private def strategyHint(plan: Plan[_]): Option[Plan.JoinStrategy] = plan match {
+    case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, hint), _)
+        if place == JoinPlace.Left || place == JoinPlace.Right || place == JoinPlace.Full =>
+      TypedJoin.strategy(hint)
     case Plan.LeftOuterJoinOp(_, _, strategy) => strategy
     case Plan.RightOuterJoinOp(_, _, strategy) => strategy
     case Plan.FullOuterJoinOp(_, _, strategy) => strategy

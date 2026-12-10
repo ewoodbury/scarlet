@@ -168,7 +168,8 @@ class TestSqlBind extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     case Rel.Limit(input, _, _) => filterOverCompute(input)
     case Rel.Sort(input, _) => filterOverCompute(input)
     case Rel.Aggregate(input, _, _) => filterOverCompute(input)
-    case Rel.Join(left, right, _, _, _, _) => filterOverCompute(left) || filterOverCompute(right)
+    case Rel.Join(left, right, _, _, _, _, _, _) =>
+      filterOverCompute(left) || filterOverCompute(right)
     case Rel.Union(left, right) => filterOverCompute(left) || filterOverCompute(right)
     case Rel.Distinct(input) => filterOverCompute(input)
     case Rel.Intersect(left, right, _) => filterOverCompute(left) || filterOverCompute(right)
@@ -188,7 +189,8 @@ class TestSqlBind extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     case Rel.Limit(input, _, _) => hasUnreadInnerPair(input)
     case Rel.Sort(input, _) => hasUnreadInnerPair(input)
     case Rel.Aggregate(input, _, _) => hasUnreadInnerPair(input)
-    case Rel.Join(left, right, _, _, _, _) => hasUnreadInnerPair(left) || hasUnreadInnerPair(right)
+    case Rel.Join(left, right, _, _, _, _, _, _) =>
+      hasUnreadInnerPair(left) || hasUnreadInnerPair(right)
     case Rel.Union(left, right) => hasUnreadInnerPair(left) || hasUnreadInnerPair(right)
     case Rel.Distinct(input) => hasUnreadInnerPair(input)
     case Rel.Intersect(left, right, _) => hasUnreadInnerPair(left) || hasUnreadInnerPair(right)

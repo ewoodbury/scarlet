@@ -74,7 +74,7 @@ private[execution] object ColumnUse:
     case (Plan.ReduceByKeyOp(source, _), PhysicalOp.IntLongHashAggregate(child)) =>
       walk(source, child, parent union Set(0, 1))
     case (
-          Plan.ReduceByKeyOp(Plan.MapOp(Plan.JoinOp(left, right, _), _), _),
+          Plan.ReduceByKeyOp(Plan.MapOp(AsJoin(left, right, _), _), _),
           PhysicalOp.JoinProbeSum(leftOp, rightOp, _),
         ) =>
       walk(left, leftOp, Set(0, 1)) union walk(right, rightOp, Set(0, 1))
@@ -225,10 +225,10 @@ private[execution] object ColumnUse:
     case Inner, Left, Right, Full
 
   private def planPlace(plan: Plan[_]): Option[(Place, Plan[_], Plan[_])] = plan match
-    case Plan.JoinOp(left, right, _) => Some((Place.Inner, left, right))
-    case Plan.LeftOuterJoinOp(left, right, _) => Some((Place.Left, left, right))
-    case Plan.RightOuterJoinOp(left, right, _) => Some((Place.Right, left, right))
-    case Plan.FullOuterJoinOp(left, right, _) => Some((Place.Full, left, right))
+    case AsJoin(left, right, _) => Some((Place.Inner, left, right))
+    case AsLeftJoin(left, right, _) => Some((Place.Left, left, right))
+    case AsRightJoin(left, right, _) => Some((Place.Right, left, right))
+    case AsFullJoin(left, right, _) => Some((Place.Full, left, right))
     case _ => None
 
   private def joinPlace(op: PhysicalOp): Option[Place] = op match

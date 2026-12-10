@@ -39,8 +39,9 @@ private[scarlet] object WideFields:
     case Rel.Filter(input, _, _) => knownRel(input)
     case Rel.Project(input, spec) =>
       knownRel(input).flatMap(Expr.fields(_, spec))
-    case Rel.Join(left, right, _, rightKey, _, _) =>
+    case Rel.Join(left, right, _, rightKey, _, _, JoinPlace.Wide, _) =>
       joinedRel(knownRel(left), knownRel(right), rightKey.ordinal)
+    case _: Rel.Join => None
     case Rel.Aggregate(input, keys, measures) =>
       knownRel(input).flatMap(fields => GroupShape.output(fields, keys, measures))
     case Rel.Sort(input, _) => knownRel(input)

@@ -779,6 +779,14 @@ object StageBuilder:
           (shuffleId, Some(coal))
         }
 
+      case typed if JoinLowering.isTyped(typed) =>
+        buildStagesFromPlan(
+          ctx,
+          JoinLowering.legacy(typed).asInstanceOf[Plan[A]],
+          builderMap,
+          dependencies,
+        )
+
       case joinOp: Plan.JoinOp[_, _, _] =>
         StageBuilderParts.buildJoinStage(
           ctx,

@@ -148,7 +148,7 @@ class TestIntPairFilterJoin extends AnyFlatSpec with Matchers with BeforeAndAfte
     val op = ColumnarPlanner.lower(plan).getOrElse(fail("join did not lower"))
     (plan, op) match
       case (
-            join @ Plan.JoinOp(left, right, _),
+            join @ AsJoin(left, right, _),
             PhysicalOp.HashJoin(PhysicalOp.Exchange(leftOp), PhysicalOp.Exchange(rightOp)),
           ) =>
         (join, op, left, leftOp, right, rightOp)

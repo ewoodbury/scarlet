@@ -133,7 +133,9 @@ private[execution] object RelStage:
     case Rel.Limit(input, count, skip) =>
       val (child, rest) = physical(input, sources)
       (child.flatMap(op => limit(op, count, skip)), rest)
-    case Rel.Join(left, right, leftKey, rightKey, broadcast, outer) =>
+    case Rel.Join(_, _, _, _, _, _, place, _) if place != JoinPlace.Wide =>
+      (None, sources)
+    case Rel.Join(left, right, leftKey, rightKey, broadcast, outer, _, _) =>
       val (leftOp, afterLeft) = physical(left, sources)
       val (rightOp, afterRight) = physical(right, afterLeft)
       val joined = (leftOp, rightOp) match
@@ -253,7 +255,9 @@ private[execution] object RelStage:
       val (parts, rest) = run(input, sources, query)
       val kept = rowsOf(parts).drop(skip).take(count)
       (Seq(Partition(kept)), rest)
-    case Rel.Join(left, right, leftKey, rightKey, broadcast, outer) =>
+    case Rel.Join(_, _, _, _, _, _, place, _) if place != JoinPlace.Wide =>
+      throw new IllegalArgumentException("typed join is not a wide rel")
+    case Rel.Join(left, right, leftKey, rightKey, broadcast, outer, _, _) =>
       val (leftParts, afterLeft) = run(left, sources, query)
       val (rightParts, afterRight) = run(right, afterLeft, query)
       if !outer && (emptyParts(leftParts) || emptyParts(rightParts)) then

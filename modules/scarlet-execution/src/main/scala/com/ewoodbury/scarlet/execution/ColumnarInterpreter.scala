@@ -113,13 +113,14 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
   ): Columns =
     // A whole-row filter or a triple map asks the join to keep null values. A bare join does not,
     // and a slot filter does not: its kernel rejects a clear bit.
+    val opened = JoinLowering.peel(plan)
     val absence = preserveAbsence || op.requestsTripleAbsence
     interpretAt(
-      plan,
+      opened,
       op,
       selectedPartition,
       absence,
-      ColumnUse.ordinals(plan, op),
+      ColumnUse.ordinals(opened, op),
     )
 
   /**
@@ -299,7 +300,7 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
         case _ =>
           GroupByArms.columns(source, child, selectedPartition, preserveAbsence, ordinals)
     case (
-          Plan.CountByKeyOp(Plan.JoinOp(left, right, strategy)),
+          Plan.CountByKeyOp(AsJoin(left, right, strategy)),
           PhysicalOp.CountByKey(
             PhysicalOp.HashJoin(
               PhysicalOp.Exchange(leftOp),
@@ -345,7 +346,7 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
         ordinals,
       )
     case (
-          Plan.JoinOp(left, right, strategy),
+          AsJoin(left, right, strategy),
           PhysicalOp.HashJoin(PhysicalOp.Exchange(leftOp), PhysicalOp.Exchange(rightOp)),
         )
         if JoinLowering.acceptsShuffleHash(strategy) ||
@@ -354,41 +355,69 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
     case (plan, op) if IntLongJoinColumns.accepts(plan, op) =>
       IntLongJoinColumns.inner(plan, op, selectedPartition, preserveAbsence, ordinals)
     case (
-          Plan.JoinOp(left, right, strategy),
+          AsJoin(left, right, strategy),
           PhysicalOp.LongHashJoin(PhysicalOp.Exchange(leftOp), PhysicalOp.Exchange(rightOp)),
         ) if JoinLowering.acceptsShuffleHash(strategy) =>
       // Boundary guard: take refuses a join, so a selector never reaches this arm.
       require(selectedPartition.isEmpty, "a partition selector cannot run a join")
-      PipelineJoinArms.longInner(
-        left,
-        right,
-        leftOp,
-        rightOp,
-        selectedPartition,
-        preserveAbsence,
-        ordinals,
+      val leftBatches = longPairsOf(
+        interpretAt(left, leftOp, selectedPartition, preserveAbsence, ordinals),
+      )
+      val rightBatches = longPairsOf(
+        interpretAt(right, rightOp, selectedPartition, preserveAbsence, ordinals),
+      )
+      // A clear validity bit is a null value, not an absence bit. The matched row is kept.
+      Columns.LongTriples(
+        ColumnPipeline.longInnerJoin(
+          leftBatches,
+          rightBatches,
+          ColumnarPlanner.shuffleWidth,
+          ColumnarPlanner.parallelism,
+          ColumnarPlanner.batchSize,
+        ),
       )
     case (
-          Plan.JoinOp(left, right, strategy),
+          AsJoin(left, right, strategy),
           PhysicalOp.StringHashJoin(PhysicalOp.Exchange(leftOp), PhysicalOp.Exchange(rightOp)),
         ) if JoinLowering.acceptsShuffleHash(strategy) =>
       // Boundary guard: take refuses a join, so a selector never reaches this arm.
       // A key or value stack on either side keeps the survivor index, including one filter. Both
-      // dense sides stay on the batch exchange.
+      // dense sides stay on the batch exchange. A null key is dropped by the exchange. "" is a
+      // present key. A clear validity bit is a null value, and the matched row is kept. An
+      // over-budget build bucket spills inside the kernel when spill is enabled.
       require(selectedPartition.isEmpty, "a partition selector cannot run a join")
+      val width = ColumnarPlanner.shuffleWidth
+      val workers = ColumnarPlanner.parallelism
+      def picked(plan: Plan[_], child: PhysicalOp): Option[Vector[Selected]] =
+        FilterChain.selected(plan, child, selectedPartition, preserveAbsence, ordinals)
+      def dense(plan: Plan[_], child: PhysicalOp): Vector[ColumnBatch] =
+        StringPairWalk.batches(
+          interpretAt(plan, child, selectedPartition, preserveAbsence, ordinals),
+        )
+      def side(
+          plan: Plan[_],
+          child: PhysicalOp,
+          selected: Option[Vector[Selected]],
+      ): StringHashJoin.StringJoinInput =
+        selected match
+          case Some(parts) => StringHashJoin.StringJoinInput.Selected(parts)
+          case None => StringHashJoin.StringJoinInput.Dense(dense(plan, child))
+      val leftSelected = picked(left, leftOp)
+      val rightSelected = picked(right, rightOp)
       Columns.StringTriples(
-        StringJoinArms.inner(
-          left,
-          right,
-          leftOp,
-          rightOp,
-          selectedPartition,
-          preserveAbsence,
-          ordinals,
-        ),
+        (leftSelected, rightSelected) match
+          case (None, None) =>
+            StringHashJoin.inner(dense(left, leftOp), dense(right, rightOp), width, workers)
+          case _ =>
+            StringHashJoin.inner(
+              side(left, leftOp, leftSelected),
+              side(right, rightOp, rightSelected),
+              width,
+              workers,
+            ),
       )
     case (
-          Plan.JoinOp(left, right, Some(Plan.JoinStrategy.SortMerge)),
+          AsJoin(left, right, Some(Plan.JoinStrategy.SortMerge)),
           PhysicalOp.SortMergeJoin(
             PhysicalOp.Exchange(leftOp),
             PhysicalOp.Exchange(rightOp),
@@ -396,17 +425,17 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
         ) =>
       // Boundary guard: take refuses a join, so a selector never reaches this arm.
       require(selectedPartition.isEmpty, "a partition selector cannot run a join")
-      PipelineJoinArms.sortMergeInner(
-        left,
-        right,
-        leftOp,
-        rightOp,
-        selectedPartition,
-        preserveAbsence,
-        ordinals,
+      Columns.Triples(
+        ColumnPipeline.sortMergeJoin(
+          pairsOf(interpretAt(left, leftOp, selectedPartition, preserveAbsence, ordinals)),
+          pairsOf(interpretAt(right, rightOp, selectedPartition, preserveAbsence, ordinals)),
+          ColumnarPlanner.shuffleWidth,
+          ColumnarPlanner.parallelism,
+          ColumnarPlanner.batchSize,
+        ),
       )
     case (
-          Plan.JoinOp(left, right, Some(Plan.JoinStrategy.SortMerge)),
+          AsJoin(left, right, Some(Plan.JoinStrategy.SortMerge)),
           PhysicalOp.LongSortMergeJoin(
             PhysicalOp.Exchange(leftOp),
             PhysicalOp.Exchange(rightOp),
@@ -414,17 +443,19 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
         ) =>
       // Boundary guard: take refuses a join, so a selector never reaches this arm.
       require(selectedPartition.isEmpty, "a partition selector cannot run a join")
-      PipelineJoinArms.longSortMerge(
-        left,
-        right,
-        leftOp,
-        rightOp,
-        selectedPartition,
-        preserveAbsence,
-        ordinals,
+      // A clear validity bit is a null value, not an absence bit. The matched row is kept.
+      // Over the budget, with spill on, the pipeline throws and writes nothing.
+      Columns.LongTriples(
+        LongOuterPipeline.sortMergeInnerJoin(
+          longPairsOf(interpretAt(left, leftOp, selectedPartition, preserveAbsence, ordinals)),
+          longPairsOf(interpretAt(right, rightOp, selectedPartition, preserveAbsence, ordinals)),
+          ColumnarPlanner.shuffleWidth,
+          ColumnarPlanner.parallelism,
+          ColumnarPlanner.batchSize,
+        ),
       )
     case (
-          Plan.JoinOp(left, right, Some(Plan.JoinStrategy.SortMerge)),
+          AsJoin(left, right, Some(Plan.JoinStrategy.SortMerge)),
           PhysicalOp.StringSortMergeJoin(
             PhysicalOp.Exchange(leftOp),
             PhysicalOp.Exchange(rightOp),
@@ -432,63 +463,128 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
         ) =>
       // Boundary guard: take refuses a join, so a selector never reaches this arm.
       require(selectedPartition.isEmpty, "a partition selector cannot run a join")
-      PipelineJoinArms.stringSortMerge(
-        left,
-        right,
-        leftOp,
-        rightOp,
-        selectedPartition,
-        preserveAbsence,
-        ordinals,
+      // A clear validity bit is a null value, not an absence bit. The matched row is kept.
+      // Over the budget, with spill on, the pipeline throws and writes nothing.
+      Columns.StringTriples(
+        StringOuterPipeline.sortMergeInnerJoin(
+          StringPairWalk.batches(
+            interpretAt(left, leftOp, selectedPartition, preserveAbsence, ordinals),
+          ),
+          StringPairWalk.batches(
+            interpretAt(right, rightOp, selectedPartition, preserveAbsence, ordinals),
+          ),
+          ColumnarPlanner.shuffleWidth,
+          ColumnarPlanner.parallelism,
+          ColumnarPlanner.batchSize,
+        ),
       )
     case (
-          Plan.JoinOp(left, right, None | Some(Plan.JoinStrategy.Broadcast)),
+          AsJoin(left, right, None | Some(Plan.JoinStrategy.Broadcast)),
           PhysicalOp.BroadcastJoin(leftOp, rightOp, buildSide),
         ) =>
       // Boundary guard: take refuses a join, so a selector never reaches this arm.
       require(selectedPartition.isEmpty, "a partition selector cannot run a join")
-      PipelineJoinArms.broadcastInner(
-        left,
-        right,
-        leftOp,
-        rightOp,
-        buildSide,
-        selectedPartition,
-        preserveAbsence,
-        ordinals,
+      val leftBatches = pairsOf(
+        interpretAt(left, leftOp, selectedPartition, preserveAbsence, ordinals),
       )
+      val rightBatches = pairsOf(
+        interpretAt(right, rightOp, selectedPartition, preserveAbsence, ordinals),
+      )
+      val (probe, build) = buildSide match
+        case PhysicalOp.BuildSide.Right => (leftBatches, rightBatches)
+        case PhysicalOp.BuildSide.Left => (rightBatches, leftBatches)
+      val joined = ColumnPipeline.broadcastJoin(
+        probe,
+        build,
+        ColumnarPlanner.parallelism,
+        ColumnarPlanner.activeConf.broadcastBuildBudgetBytes,
+      )
+      // The kernel writes (key, probe value, build value). Building the left child makes that
+      // (key, right, left), so the value columns are swapped back to (key, left, right).
+      val ordered = buildSide match
+        case PhysicalOp.BuildSide.Right => joined
+        case PhysicalOp.BuildSide.Left => ColumnBatches.swapValueColumns(joined)
+      Columns.Triples(ordered)
     case (
-          Plan.JoinOp(left, right, None | Some(Plan.JoinStrategy.Broadcast)),
+          AsJoin(left, right, None | Some(Plan.JoinStrategy.Broadcast)),
           PhysicalOp.LongBroadcastJoin(leftOp, rightOp, buildSide),
         ) =>
       // Boundary guard: take refuses a join, so a selector never reaches this arm.
       require(selectedPartition.isEmpty, "a partition selector cannot run a join")
-      PipelineJoinArms.broadcastInnerLong(
-        left,
-        right,
-        leftOp,
-        rightOp,
-        buildSide,
-        selectedPartition,
-        preserveAbsence,
-        ordinals,
+      val leftBatches = longPairsOf(
+        interpretAt(left, leftOp, selectedPartition, preserveAbsence, ordinals),
       )
+      val rightBatches = longPairsOf(
+        interpretAt(right, rightOp, selectedPartition, preserveAbsence, ordinals),
+      )
+      val (probe, build) = buildSide match
+        case PhysicalOp.BuildSide.Right => (leftBatches, rightBatches)
+        case PhysicalOp.BuildSide.Left => (rightBatches, leftBatches)
+      val joined =
+        if probe.isEmpty then Vector.empty[ColumnBatch]
+        else
+          val rows = build.iterator.map(_.length.toLong).sum
+          if rows > 0L then
+            require(rows <= Int.MaxValue.toLong, s"build side has $rows rows")
+            val count = rows.toInt
+            val estimate = LongHashJoin.retainedBuildBytes(count)
+            val budget = ColumnarPlanner.activeConf.broadcastBuildBudgetBytes
+            if estimate > budget then
+              throw new IllegalStateException(
+                s"broadcast build table retains about $estimate bytes for $count rows, " +
+                  s"above the budget of $budget bytes",
+              )
+          val buildBatch = ColumnBatches.concat(build)
+          val table = HashJoin.JoinSide(buildBatch, key = 0, value = 1)
+          probe.map { batch =>
+            LongHashJoin.innerInt64(table, HashJoin.JoinSide(batch, key = 0, value = 1))
+          }
+      // innerInt64 writes (key, build value, probe value). The int broadcast kernel writes
+      // (key, probe value, build value), so this swap is the other way around: building the
+      // right child publishes (key, right, left) and has to be swapped back to (key, left, right).
+      val ordered = buildSide match
+        case PhysicalOp.BuildSide.Right => ColumnBatches.swapValueColumns(joined)
+        case PhysicalOp.BuildSide.Left => joined
+      Columns.LongTriples(ordered)
     case (
-          Plan.JoinOp(left, right, None | Some(Plan.JoinStrategy.Broadcast)),
+          AsJoin(left, right, None | Some(Plan.JoinStrategy.Broadcast)),
           PhysicalOp.StringBroadcastJoin(leftOp, rightOp, buildSide),
         ) =>
       // Boundary guard: take refuses a join, so a selector never reaches this arm.
       require(selectedPartition.isEmpty, "a partition selector cannot run a join")
-      PipelineJoinArms.broadcastInnerString(
-        left,
-        right,
-        leftOp,
-        rightOp,
-        buildSide,
-        selectedPartition,
-        preserveAbsence,
-        ordinals,
+      val leftBatches = StringPairWalk.batches(
+        interpretAt(left, leftOp, selectedPartition, preserveAbsence, ordinals),
       )
+      val rightBatches = StringPairWalk.batches(
+        interpretAt(right, rightOp, selectedPartition, preserveAbsence, ordinals),
+      )
+      val (probe, build) = buildSide match
+        case PhysicalOp.BuildSide.Right => (leftBatches, rightBatches)
+        case PhysicalOp.BuildSide.Left => (rightBatches, leftBatches)
+      val joined =
+        if probe.isEmpty then Vector.empty[ColumnBatch]
+        else
+          val buildBatch = ColumnBatches.concat(build)
+          val rows = buildBatch.length
+          if rows > 0 then
+            val estimate = StringHashJoinSpill.retainedBytes(
+              rows,
+              StringHashCount.dictionaryEntries(buildBatch),
+              StringHashCount.dictionaryBytes(buildBatch),
+            )
+            val budget = ColumnarPlanner.activeConf.broadcastBuildBudgetBytes
+            if estimate > budget then
+              throw new IllegalStateException(
+                s"broadcast build table retains about $estimate bytes for $rows rows, " +
+                  s"above the budget of $budget bytes",
+              )
+          probe.map(batch => StringHashJoin.joinBucket(buildBatch, batch))
+      // joinBucket writes (key, build value, probe value). Building the right child publishes
+      // (key, right, left), so the value columns are swapped back to (key, left, right).
+      val ordered = buildSide match
+        case PhysicalOp.BuildSide.Right => ColumnBatches.swapValueColumns(joined)
+        case PhysicalOp.BuildSide.Left => joined
+      Columns.StringTriples(ordered)
     case (plan, op) if IntOuterArms.accepts(plan, op) =>
       // Boundary guard: take refuses a join, so a selector never reaches this arm.
       require(selectedPartition.isEmpty, "a partition selector cannot run a join")
