@@ -322,6 +322,25 @@ object StageBuilder:
       builderMap: mutable.Map[StageId, StageDraft],
       dependencies: mutable.Map[StageId, mutable.Set[StageId]],
   ): (StageId, Option[Plan[_]]) = {
+    def stageJoin(
+        left: Plan[_],
+        right: Plan[_],
+        strategy: Option[Plan.JoinStrategy],
+        kind: WideOpKind,
+        wideOp: SimpleWideOpMeta => WideOp,
+    ): (StageId, Option[Plan[_]]) =
+      StageBuilderParts.buildJoinStage(
+        ctx,
+        left,
+        right,
+        strategy,
+        kind,
+        wideOp,
+        plan,
+        builderMap,
+        dependencies,
+      )
+
     plan match {
       // Base case: data source - don't create a stage yet, let operations chain to it
       case source: Plan.Source[_] =>
@@ -779,17 +798,39 @@ object StageBuilder:
           (shuffleId, Some(coal))
         }
 
-      case RowJoin(left, right, strategy, kind, wideOp) =>
-        StageBuilderParts.buildJoinStage(
-          ctx,
-          left,
-          right,
-          strategy,
-          kind,
-          wideOp,
-          plan,
-          builderMap,
-          dependencies,
+      case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, hint), Vector(left, right))
+          if place != JoinPlace.Wide =>
+        val (kind, wideOp) = joinShape(place)
+        stageJoin(left, right, TypedJoin.strategy(hint), kind, wideOp)
+
+      case op: Plan.JoinOp[_, _, _] =>
+        stageJoin(op.left, op.right, op.joinStrategy, WideOpKind.Join, JoinWideOp.apply)
+
+      case op: Plan.LeftOuterJoinOp[_, _, _] =>
+        stageJoin(
+          op.left,
+          op.right,
+          op.joinStrategy,
+          WideOpKind.LeftOuterJoin,
+          LeftOuterJoinWideOp.apply,
+        )
+
+      case op: Plan.RightOuterJoinOp[_, _, _] =>
+        stageJoin(
+          op.left,
+          op.right,
+          op.joinStrategy,
+          WideOpKind.RightOuterJoin,
+          RightOuterJoinWideOp.apply,
+        )
+
+      case op: Plan.FullOuterJoinOp[_, _, _] =>
+        stageJoin(
+          op.left,
+          op.right,
+          op.joinStrategy,
+          WideOpKind.FullOuterJoin,
+          FullOuterJoinWideOp.apply,
         )
 
       case cogroupOp: Plan.CoGroupOp[_, _, _] =>
@@ -834,6 +875,10 @@ object StageBuilder:
 
       case _: Plan.RelOp[?] =>
         throw new IllegalArgumentException("Rel is not executed")
+
+      // Join ops are matched by [[RowJoin]]. The extractor does not prove that to the compiler.
+      case other =>
+        throw new IllegalStateException(s"no stage for ${other.getClass.getSimpleName}")
     }
   }
 
@@ -924,57 +969,11 @@ object StageBuilder:
       )
       (shuffleId, Some(plan))
 
-  /**
-   * A non-wide [[Rel.Join]], or a join op a test still builds. Wide joins stay on [[RelStage]].
-   */
-  private object RowJoin:
-    private type Parts =
-      (
-          Plan[_],
-          Plan[_],
-          Option[Plan.JoinStrategy],
-          WideOpKind,
-          SimpleWideOpMeta => WideOp,
-      )
-
-    def unapply(plan: Plan[_]): Option[Parts] = plan match
-      case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, hint), Vector(left, right))
-          if place != JoinPlace.Wide =>
-        val (kind, wideOp) = shaped(place)
-        Some((left, right, TypedJoin.strategy(hint), kind, wideOp))
-      case op: Plan.JoinOp[_, _, _] =>
-        Some((op.left, op.right, op.joinStrategy, WideOpKind.Join, JoinWideOp.apply))
-      case op: Plan.LeftOuterJoinOp[_, _, _] =>
-        Some(
-          (op.left, op.right, op.joinStrategy, WideOpKind.LeftOuterJoin, LeftOuterJoinWideOp.apply),
-        )
-      case op: Plan.RightOuterJoinOp[_, _, _] =>
-        Some(
-          (
-            op.left,
-            op.right,
-            op.joinStrategy,
-            WideOpKind.RightOuterJoin,
-            RightOuterJoinWideOp.apply,
-          ),
-        )
-      case op: Plan.FullOuterJoinOp[_, _, _] =>
-        Some(
-          (
-            op.left,
-            op.right,
-            op.joinStrategy,
-            WideOpKind.FullOuterJoin,
-            FullOuterJoinWideOp.apply,
-          ),
-        )
-      case _ => None
-
-    /** The guard on [[unapply]] already rejected [[JoinPlace.Wide]]. */
-    private def shaped(place: JoinPlace): (WideOpKind, SimpleWideOpMeta => WideOp) = place match
-      case JoinPlace.Inner => (WideOpKind.Join, JoinWideOp.apply)
-      case JoinPlace.Left => (WideOpKind.LeftOuterJoin, LeftOuterJoinWideOp.apply)
-      case JoinPlace.Right => (WideOpKind.RightOuterJoin, RightOuterJoinWideOp.apply)
-      case JoinPlace.Full => (WideOpKind.FullOuterJoin, FullOuterJoinWideOp.apply)
-      case JoinPlace.Wide =>
-        throw new IllegalArgumentException("typed join is not a wide rel")
+  /** The wide op for a typed place. [[JoinPlace.Wide]] is a SQL join, not this path. */
+  private def joinShape(place: JoinPlace): (WideOpKind, SimpleWideOpMeta => WideOp) = place match
+    case JoinPlace.Inner => (WideOpKind.Join, JoinWideOp.apply)
+    case JoinPlace.Left => (WideOpKind.LeftOuterJoin, LeftOuterJoinWideOp.apply)
+    case JoinPlace.Right => (WideOpKind.RightOuterJoin, RightOuterJoinWideOp.apply)
+    case JoinPlace.Full => (WideOpKind.FullOuterJoin, FullOuterJoinWideOp.apply)
+    case JoinPlace.Wide =>
+      throw new IllegalArgumentException("typed join is not a wide rel")
