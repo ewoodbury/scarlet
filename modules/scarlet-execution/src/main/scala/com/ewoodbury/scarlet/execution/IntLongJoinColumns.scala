@@ -135,30 +135,24 @@ private[execution] object IntLongJoinColumns:
         Some((requested, left, right))
       case _ => None
 
-  /** Hash and sort-merge children are exchanges. Broadcast children are not. */
+  /** Hash and sort-merge unwrap exchanges. Inner broadcast keeps its build side. */
   private def shape(op: PhysicalOp): Option[Shaped] =
     kind(op).flatMap { (place, strategy) =>
-      opened(op, strategy).map { (left, right, buildSide) =>
+      (op.children match
+        case left :: right :: Nil =>
+          (strategy, left, right, op) match
+            case (Strategy.Broadcast, _, _, PhysicalOp.IntLongBroadcastJoin(_, _, buildSide)) =>
+              Some((left, right, Some(buildSide)))
+            case (Strategy.Broadcast, _, _, _) =>
+              Some((left, right, None))
+            case (_, PhysicalOp.Exchange(l), PhysicalOp.Exchange(r), _) =>
+              Some((l, r, None))
+            case _ => None
+        case _ => None
+      ).map { case (left, right, buildSide) =>
         Shaped(place, strategy, left, right, buildSide)
       }
     }
-
-  /** Inner broadcast keeps its build side. Hash and sort-merge unwrap exchanges. */
-  private def opened(
-      op: PhysicalOp,
-      strategy: Strategy,
-  ): Option[(PhysicalOp, PhysicalOp, Option[PhysicalOp.BuildSide])] =
-    op.children match
-      case left :: right :: Nil =>
-        (strategy, left, right, op) match
-          case (Strategy.Broadcast, _, _, PhysicalOp.IntLongBroadcastJoin(_, _, buildSide)) =>
-            Some((left, right, Some(buildSide)))
-          case (Strategy.Broadcast, _, _, _) =>
-            Some((left, right, None))
-          case (_, PhysicalOp.Exchange(l), PhysicalOp.Exchange(r), _) =>
-            Some((l, r, None))
-          case _ => None
-      case _ => None
 
   private def hashKernel(place: Place): Shuffled = place match
     case Place.Inner => IntLongHashJoin.shuffled
