@@ -73,8 +73,8 @@ private[scarlet] object TypedDistinct:
   private def lowerableWide(rel: Rel): Boolean =
     !elementRel(rel) && (rel match
       case Rel.Scan(_, _) => true
-      case Rel.Project(input, spec) if spec.forall(pair => pair._1.isInstanceOf[Expr.Col]) =>
-        lowerableWide(input)
+      case Rel.Project(input, _) => lowerableWide(input)
+      case Rel.Limit(input, _, _) => lowerableWide(input)
       case Rel.Filter(input, column, compare) =>
         val allowed = WideFields.knownRel(input).exists { fields =>
           fields.lift(column).exists(field => compare.allows(field.kind))
@@ -83,7 +83,10 @@ private[scarlet] object TypedDistinct:
       case Rel.Aggregate(input, _, _, None) => lowerableWide(input)
       case Rel.Sort(input, _, None) => lowerableWide(input)
       case Rel.Distinct(input, None) => lowerableWide(input)
+      case Rel.Window(input, _, _, _, _) => lowerableWide(input)
       case Rel.Union(left, right) => lowerableWide(left) && lowerableWide(right)
+      case Rel.Intersect(left, right, _) => lowerableWide(left) && lowerableWide(right)
+      case Rel.Except(left, right, _) => lowerableWide(left) && lowerableWide(right)
       case Rel.Join(left, right, _, _, _, _, JoinPlace.Wide, _) =>
         lowerableWide(left) && lowerableWide(right)
       case _ => false)
