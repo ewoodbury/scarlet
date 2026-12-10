@@ -347,12 +347,9 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
     case (
           Plan.JoinOp(left, right, strategy),
           PhysicalOp.HashJoin(PhysicalOp.Exchange(leftOp), PhysicalOp.Exchange(rightOp)),
-        ) if JoinLowering.acceptsShuffleHash(strategy) =>
-      hashJoinTriples(left, right, leftOp, rightOp, selectedPartition, preserveAbsence, ordinals)
-    case (
-          Plan.JoinOp(left, right, strategy),
-          PhysicalOp.HashJoin(PhysicalOp.Exchange(leftOp), PhysicalOp.Exchange(rightOp)),
-        ) if JoinLowering.hintedInnerHashed(strategy) =>
+        )
+        if JoinLowering.acceptsShuffleHash(strategy) ||
+          JoinLowering.hintedInnerHashed(strategy) =>
       hashJoinTriples(left, right, leftOp, rightOp, selectedPartition, preserveAbsence, ordinals)
     case (plan, op) if IntLongJoinColumns.accepts(plan, op) =>
       IntLongJoinColumns.inner(plan, op, selectedPartition, preserveAbsence, ordinals)
