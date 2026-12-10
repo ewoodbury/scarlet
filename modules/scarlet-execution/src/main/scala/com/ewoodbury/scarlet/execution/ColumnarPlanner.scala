@@ -495,9 +495,9 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
     (plan, op) match
       case (Plan.Source(partitions, _), PhysicalOp.Scan(PhysicalOp.Kind.Ints, _)) =>
         ColumnReduce.sumInt32(SourceEncode.encodeInts(partitions))
-      case (Plan.FilterOp(source, _), PhysicalOp.Filter(child, PhysicalOp.Slot.Element))
-          if isInt(child) =>
+      case (_, PhysicalOp.Filter(child, PhysicalOp.Slot.Element)) if isInt(child) =>
         val keep = PredicatePlan.int32Filter(plan, op)
+        val (source, _) = PredicatePlan.childOf(plan, op)
         foldMorsels(ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(source, child))) {
           morsel =>
             val column = Int32Pipeline.singleInt(morsel.batch)
@@ -543,9 +543,9 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
     (plan, op) match
       case (Plan.Source(partitions, _), PhysicalOp.Scan(PhysicalOp.Kind.Longs, _)) =>
         ColumnReduce.sumInt64(SourceEncode.encodeLongs(partitions), 0)
-      case (Plan.FilterOp(source, _), PhysicalOp.Filter(child, PhysicalOp.Slot.Element))
-          if isLong(child) =>
+      case (_, PhysicalOp.Filter(child, PhysicalOp.Slot.Element)) if isLong(child) =>
         val keep = PredicatePlan.int64Filter(plan, op)
+        val (source, _) = PredicatePlan.childOf(plan, op)
         foldMorsels(ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(source, child))) {
           morsel =>
             val column = Int64Pipeline.single(morsel.batch)
@@ -571,11 +571,9 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
   private[execution] def sumDouble(plan: Plan[_], op: PhysicalOp): Double = (plan, op) match
     case (Plan.Source(partitions, _), PhysicalOp.Scan(PhysicalOp.Kind.Floats, _)) =>
       ColumnReduce.sumFloat64(SourceEncode.encodeFloats(partitions))
-    case (
-          Plan.FilterOp(source, _),
-          PhysicalOp.Filter(child, PhysicalOp.Slot.Element),
-        ) if isFloat(child) =>
+    case (_, PhysicalOp.Filter(child, PhysicalOp.Slot.Element)) if isFloat(child) =>
       val keep = PredicatePlan.float64Filter(plan, op)
+      val (source, _) = PredicatePlan.childOf(plan, op)
       foldDouble(ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(source, child))) {
         batch =>
           Float64Pipeline.sumFiltered(batch, keep)

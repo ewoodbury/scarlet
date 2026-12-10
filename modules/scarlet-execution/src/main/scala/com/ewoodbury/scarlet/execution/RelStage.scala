@@ -11,6 +11,46 @@ import com.ewoodbury.scarlet.core.*
  */
 private[execution] object RelStage:
 
+  /** An element chain: a scan plus closure filters and projects, not a wide tree. */
+  private[execution] def isElement(rel: Rel): Boolean = elementRun(rel).isDefined
+
+  /**
+   * The element chain as map and filter nodes over its one source.
+   *
+   * The wide stage refuses this pipeline. Columnar execution off, and any other miss, runs these
+   * closures on the row scheduler. The casts restore the closures [[ElemChain]] stored.
+   */
+  @SuppressWarnings(
+    Array(
+      "org.wartremover.warts.Any",
+      "org.wartremover.warts.AsInstanceOf",
+      "org.wartremover.warts.Throw",
+    ),
+  )
+  private[execution] def rowPlan[A](rel: Rel, sources: Vector[Plan[?]]): Plan[A] =
+    val source = sources match
+      case Vector(one) => one
+      case _ => throw new IllegalArgumentException("element rel has one source")
+
+    def rebuild(node: Rel, base: Plan[?]): Plan[?] = node match
+      case Rel.ElemScan(_) => base
+      case Rel.FilterOpaque(input, fn) =>
+        Plan.FilterOp(
+          rebuild(input, base).asInstanceOf[Plan[Any]],
+          fn.asInstanceOf[Any => Boolean],
+        )
+      case Rel.Project(input, spec) =>
+        val fn = spec match
+          case Vector((Expr.Opaque(closure, _, _, _), _)) => closure
+          case _ => throw new IllegalArgumentException("element project is not one closure")
+        Plan.MapOp(
+          rebuild(input, base).asInstanceOf[Plan[Any]],
+          fn.asInstanceOf[Any => Any],
+        )
+      case _ => throw new IllegalArgumentException("element rel has a wide node")
+
+    rebuild(rel, source).asInstanceOf[Plan[A]]
+
   def partitions(
       rel: Rel,
       sources: Vector[Plan[?]],
@@ -55,9 +95,32 @@ private[execution] object RelStage:
           Some(PhysicalOp.Scan(PhysicalOp.Kind.Columns, scan.partitions))
         case _ => None
       (op, sources.drop(1))
+    case Rel.ElemScan(_) =>
+      val source = sources.headOption.getOrElse(
+        throw new IllegalArgumentException("element rel scan has no source"),
+      )
+      val op = source match
+        case scan: Plan.Source[?] =>
+          ScanLowering
+            .classify(scan)
+            .filter(kind => kind != PhysicalOp.Kind.Columns)
+            .map(kind => PhysicalOp.Scan(kind, scan.partitions))
+        case _ => None
+      (op, sources.drop(1))
     case Rel.Filter(input, column, compare) =>
       val (child, rest) = physical(input, sources)
       (child.flatMap(op => filter(op, column, compare)), rest)
+    // An opaque run is one element chain, so it is lowered once, from the scan up: lowering a
+    // node at a time would emit a one-section pipeline, which no element kernel runs.
+    case rel @ (Rel.FilterOpaque(_, _) | Rel.Project(_, _)) if elementRun(rel).isDefined =>
+      val (base, steps) = elementRun(rel).getOrElse(
+        throw new IllegalArgumentException("an element run has no base"),
+      )
+      val (child, rest) = physical(base, sources)
+      (child.flatMap(op => ColumnarPlanner.elementChain(op, steps)), rest)
+    // A closure filter over anything but an element scan has no element chain to join; the row
+    // path finishes the node.
+    case Rel.FilterOpaque(_, _) => (None, sources)
     case Rel.Project(input, spec) =>
       val (child, rest) = physical(input, sources)
       (child.flatMap(op => project(op, spec)), rest)
@@ -251,6 +314,41 @@ private[execution] object RelStage:
       .fieldsOf(child)
       .flatMap(fields => ColumnStage.projectSteps(fields, spec))
       .map((steps, fields) => PhysicalOp.WideProject(child, steps, fields))
+    // A spec that is one opaque closure over the element itself is not a field project; the
+    // element run arm in `physical` lowers that chain.
+
+  /**
+   * The element steps a rel node names, innermost first, when the run ends at an element scan.
+   * [[scala.None]] means the node belongs to another stage: a wide source has no element chain,
+   * and a project that reads a column other than the element itself is a column spec.
+   */
+  private def elementRun(rel: Rel): Option[(Rel, List[ColumnarPlanner.ElementStep])] =
+    walk(rel, Nil)
+
+  /**
+   * The walk sees the outer node first. Prepending puts each inner step in front, so the list is
+   * source order when the scan is reached.
+   */
+  private def walk(
+      rel: Rel,
+      steps: List[ColumnarPlanner.ElementStep],
+  ): Option[(Rel, List[ColumnarPlanner.ElementStep])] = rel match
+    case scan: Rel.ElemScan => Some((scan, steps))
+    case Rel.FilterOpaque(input, fn) =>
+      walk(input, ColumnarPlanner.ElementStep.Filter(fn) :: steps)
+    case Rel.Project(input, spec) =>
+      elementStep(spec).flatMap(step => walk(input, step :: steps))
+    case _ => None
+
+  /**
+   * A project carried as one typed closure over the element itself — the shape an element `map`
+   * emits.
+   */
+  private def elementStep(spec: Vector[(Expr, String)]): Option[ColumnarPlanner.ElementStep] =
+    spec match
+      case Vector((Expr.Opaque(fn, inputs, _, _), _)) if inputs == Vector(Expr.Col(0)) =>
+        Some(ColumnarPlanner.ElementStep.Project(fn))
+      case _ => None
 
   private def columnsOf(spec: Vector[(Expr, String)]): Vector[(Int, String)] =
     spec.collect { case (Expr.Col(o), name) => o -> name }

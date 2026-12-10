@@ -78,6 +78,13 @@ class DefaultExecutionService extends ExecutionService {
     case Plan.RelOp(_, sources) if sources.isEmpty =>
       throw new IllegalArgumentException("Rel is not executed")
 
+    // An element chain is the typed map/filter plan. It runs on the element kernels. The wide
+    // stage refuses that pipeline, so this does not call [[relPartitions]].
+    case Plan.RelOp(rel, _) if RelStage.isElement(rel) =>
+      ColumnarPlanner
+        .tryRun(plan, query)
+        .getOrElse(runRow(plan, query))
+
     case Plan.RelOp(rel, sources) =>
       relPartitions(rel, sources, query)
 
@@ -196,6 +203,8 @@ class DefaultExecutionService extends ExecutionService {
     plan match
       case Plan.RelOp(_, sources) if sources.isEmpty =>
         throw new IllegalArgumentException("Rel is not executed")
+      case Plan.RelOp(rel, _) if RelStage.isElement(rel) =>
+        ColumnarPlanner.tryCount(plan, query).getOrElse(countAfterMiss(plan, query))
       case Plan.RelOp(rel, sources) =>
         RelStage.rowCount(rel, sources, query)
       case _ =>
@@ -510,6 +519,8 @@ class DefaultExecutionService extends ExecutionService {
   private def rowPartitions[A](plan: Plan[A], query: QueryContext): Seq[Partition[A]] =
     plan match {
       case source: Plan.Source[A] => source.partitions
+      case Plan.RelOp(rel, _) if RelStage.isElement(rel) =>
+        runRow(plan, query)
       case Plan.RelOp(rel, sources) if sources.nonEmpty =>
         relPartitions(rel, sources, query)
       case _ => runRow(plan, query)

@@ -33,6 +33,9 @@ private[scarlet] object WideFields:
   def knownRel(rel: Rel): Option[Vector[ColumnField]] = rel match
     case Rel.Scan(schema, _) if schema.fields.nonEmpty => Some(schema.fields)
     case Rel.Scan(_, _) => None
+    // An element chain reads one element, not a wide row, so it has no wide fields.
+    case Rel.ElemScan(_) => None
+    case Rel.FilterOpaque(input, _) => knownRel(input)
     case Rel.Filter(input, _, _) => knownRel(input)
     case Rel.Project(input, spec) =>
       knownRel(input).flatMap(Expr.fields(_, spec))

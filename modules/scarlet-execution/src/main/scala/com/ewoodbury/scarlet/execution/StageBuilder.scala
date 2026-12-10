@@ -872,6 +872,10 @@ object StageBuilder:
         )
         (shuffleId, Some(cogroupOp))
 
+      case Plan.RelOp(rel, sources) if sources.nonEmpty && RelStage.isElement(rel) =>
+        // The column stage refuses an element pipeline. The closures are the row plan.
+        buildStagesFromPlan(ctx, RelStage.rowPlan(rel, sources), builderMap, dependencies)
+
       case Plan.RelOp(rel, sources) if sources.nonEmpty =>
         val parts = RelStage.partitions(rel, sources, ctx.query)
         val stageId = ctx.freshId()

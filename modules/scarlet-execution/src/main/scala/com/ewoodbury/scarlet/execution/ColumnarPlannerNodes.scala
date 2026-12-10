@@ -139,8 +139,37 @@ private[execution] trait ColumnarPlannerNodes:
 
     collect(plan, limit, Nil)
 
-  /** The plan under the outer `count` element steps of `plan`. */
-  private[execution] def below(plan: Plan[_], count: Int): Plan[_] = elementSteps(plan, count)._1
+  /**
+   * The plan under the outer `count` element steps of `plan`.
+   *
+   * A rel chain is one node, not `count` map and filter nodes. The steps live on the physical
+   * pipeline, and the source the chain was built over is the scan those steps read.
+   */
+  private[execution] def below(plan: Plan[_], count: Int): Plan[_] = plan match
+    case Plan.RelOp(_, sources) if count > 0 =>
+      sources.headOption.getOrElse(elementSteps(plan, count)._1)
+    case other => elementSteps(other, count)._1
+
+  /**
+   * One [[PhysicalOp.Pipeline]] per element chain, for a caller that carries the steps in a
+   * [[com.ewoodbury.scarlet.core.Rel]] instead of a plan.
+   *
+   * A rel chain states one node per step, so appending cannot nest: a step over an existing
+   * pipeline joins it, exactly as [[lowerElementSteps]] folds a stack of plan steps into one op. A
+   * pair chain keeps the plan path. Bools, float32, and the element kinds go to
+   * [[lowerElementSteps]], which keeps one filter as [[PhysicalOp.Filter]].
+   */
+  private[execution] def elementChain(
+      child: PhysicalOp,
+      steps: List[ElementStep],
+  ): Option[PhysicalOp] = child match
+    case PhysicalOp.Pipeline(base, existing) => Some(PhysicalOp.Pipeline(base, existing ++ steps))
+    case _ =>
+      child.kind match
+        case PhysicalOp.Kind.Ints | PhysicalOp.Kind.Longs | PhysicalOp.Kind.Floats |
+            PhysicalOp.Kind.Float32s | PhysicalOp.Kind.Strings | PhysicalOp.Kind.Bools =>
+          lowerElementSteps(child, steps)
+        case _ => None
 
   protected def lowerElementSteps(
       child: PhysicalOp,
