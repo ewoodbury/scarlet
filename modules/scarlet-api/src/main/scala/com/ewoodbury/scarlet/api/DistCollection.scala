@@ -377,7 +377,7 @@ final case class DistCollection[A](plan: Plan[A]):
    * trigger computation.
    */
   def union(other: DistCollection[A]): DistCollection[A] =
-    DistCollection(Plan.UnionOp(this.plan, other.plan))
+    DistCollection(TypedSet.union(this.plan, other.plan))
 
   /**
    * Transformation: Returns a new DistCollection with left rows that also appear in `other`.
@@ -385,7 +385,7 @@ final case class DistCollection[A](plan: Plan[A]):
    * equal. Does not trigger computation.
    */
   def intersect(other: DistCollection[A], all: Boolean = false): DistCollection[A] =
-    DistCollection(Plan.IntersectOp(this.plan, other.plan, all))
+    DistCollection(TypedSet.intersect(this.plan, other.plan, all))
 
   /**
    * Transformation: Returns a new DistCollection with left rows that do not appear in `other`.
@@ -393,7 +393,7 @@ final case class DistCollection[A](plan: Plan[A]):
    * Does not trigger computation.
    */
   def except(other: DistCollection[A], all: Boolean = false): DistCollection[A] =
-    DistCollection(Plan.ExceptOp(this.plan, other.plan, all))
+    DistCollection(TypedSet.except(this.plan, other.plan, all))
 
   /** Appends one window column per call. Partition keys, then order keys, then the frame. */
   def windowColumns(

@@ -158,7 +158,8 @@ private[execution] object RelStage:
           Some(leftPhysical)
         case _ => None
       (joined, afterRight)
-    case Rel.Union(left, right) =>
+    case Rel.Union(_, _, Some(_)) => (None, sources)
+    case Rel.Union(left, right, None) =>
       val (leftOp, afterLeft) = physical(left, sources)
       val (rightOp, afterRight) = physical(right, afterLeft)
       val union = (leftOp, rightOp) match
@@ -171,7 +172,8 @@ private[execution] object RelStage:
     case Rel.Distinct(input, None) =>
       val (child, rest) = physical(input, sources)
       (child.flatMap(op => DistinctLowering(op)), rest)
-    case Rel.Intersect(left, right, all) =>
+    case Rel.Intersect(_, _, _, Some(_)) => (None, sources)
+    case Rel.Intersect(left, right, all, None) =>
       val (leftOp, afterLeft) = physical(left, sources)
       val (rightOp, afterRight) = physical(right, afterLeft)
       val both = (leftOp, rightOp) match
@@ -179,7 +181,8 @@ private[execution] object RelStage:
           SetOpLowering.intersect(leftPhysical, rightPhysical, all)
         case _ => None
       (both, afterRight)
-    case Rel.Except(left, right, all) =>
+    case Rel.Except(_, _, _, Some(_)) => (None, sources)
+    case Rel.Except(left, right, all, None) =>
       val (leftOp, afterLeft) = physical(left, sources)
       val (rightOp, afterRight) = physical(right, afterLeft)
       val both = (leftOp, rightOp) match
@@ -306,7 +309,8 @@ private[execution] object RelStage:
                 WideGroupFold.refuseIllegal(fields, keys, measures)
                 throw refused(rel)
           case None => throw refused(rel)
-    case Rel.Distinct(_, Some(_)) =>
+    case Rel.Distinct(_, Some(_)) | Rel.Union(_, _, Some(_)) | Rel.Intersect(_, _, _, Some(_)) |
+        Rel.Except(_, _, _, Some(_)) =>
       throw refused(rel)
     case _ =>
       throw refused(rel)

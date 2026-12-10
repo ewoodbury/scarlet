@@ -49,10 +49,15 @@ enum Rel:
   )
   case Sort(input: Rel, keys: Vector[SortKey], kind: Option[SortKind] = None)
   case Limit(input: Rel, count: Int, skip: Int)
-  case Union(left: Rel, right: Rel)
+  case Union(left: Rel, right: Rel, kind: Option[SetKind] = None)
   case Distinct(input: Rel, kind: Option[DistinctKind] = None)
-  case Intersect(left: Rel, right: Rel, all: Boolean = false)
-  case Except(left: Rel, right: Rel, all: Boolean = false)
+  case Intersect(
+      left: Rel,
+      right: Rel,
+      all: Boolean = false,
+      kind: Option[SetKind] = None,
+  )
+  case Except(left: Rel, right: Rel, all: Boolean = false, kind: Option[SetKind] = None)
   case Window(
       input: Rel,
       partitions: Vector[Int],

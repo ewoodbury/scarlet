@@ -170,10 +170,10 @@ class TestSqlBind extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     case Rel.Aggregate(input, _, _, _) => filterOverCompute(input)
     case Rel.Join(left, right, _, _, _, _, _, _) =>
       filterOverCompute(left) || filterOverCompute(right)
-    case Rel.Union(left, right) => filterOverCompute(left) || filterOverCompute(right)
+    case Rel.Union(left, right, _) => filterOverCompute(left) || filterOverCompute(right)
     case Rel.Distinct(input, _) => filterOverCompute(input)
-    case Rel.Intersect(left, right, _) => filterOverCompute(left) || filterOverCompute(right)
-    case Rel.Except(left, right, _) => filterOverCompute(left) || filterOverCompute(right)
+    case Rel.Intersect(left, right, _, _) => filterOverCompute(left) || filterOverCompute(right)
+    case Rel.Except(left, right, _, _) => filterOverCompute(left) || filterOverCompute(right)
     case Rel.Window(input, _, _, _, _) => filterOverCompute(input)
     case Rel.FilterOpaque(input, _) => filterOverCompute(input)
     case Rel.Scan(_, _) => false
@@ -191,10 +191,10 @@ class TestSqlBind extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     case Rel.Aggregate(input, _, _, _) => hasUnreadInnerPair(input)
     case Rel.Join(left, right, _, _, _, _, _, _) =>
       hasUnreadInnerPair(left) || hasUnreadInnerPair(right)
-    case Rel.Union(left, right) => hasUnreadInnerPair(left) || hasUnreadInnerPair(right)
+    case Rel.Union(left, right, _) => hasUnreadInnerPair(left) || hasUnreadInnerPair(right)
     case Rel.Distinct(input, _) => hasUnreadInnerPair(input)
-    case Rel.Intersect(left, right, _) => hasUnreadInnerPair(left) || hasUnreadInnerPair(right)
-    case Rel.Except(left, right, _) => hasUnreadInnerPair(left) || hasUnreadInnerPair(right)
+    case Rel.Intersect(left, right, _, _) => hasUnreadInnerPair(left) || hasUnreadInnerPair(right)
+    case Rel.Except(left, right, _, _) => hasUnreadInnerPair(left) || hasUnreadInnerPair(right)
     case Rel.Window(input, _, _, _, _) => hasUnreadInnerPair(input)
     case Rel.FilterOpaque(input, _) => hasUnreadInnerPair(input)
     case Rel.Scan(_, _) => false

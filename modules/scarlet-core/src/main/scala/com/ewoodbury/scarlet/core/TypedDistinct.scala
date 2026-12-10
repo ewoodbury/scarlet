@@ -50,8 +50,8 @@ private[scarlet] object TypedDistinct:
     }
 
   /**
-   * An element plan, including a chain and a typed sort, aggregate, join, or distinct. Those are
-   * not wide groups. A wide project does not carry an opaque closure.
+   * An element plan, including a chain and a typed sort, aggregate, join, distinct, or set
+   * operation. Those are not wide groups. A wide project does not carry an opaque closure.
    */
   private def elementRel(rel: Rel): Boolean = rel match
     case Rel.ElemScan(_) => true
@@ -64,6 +64,9 @@ private[scarlet] object TypedDistinct:
     case Rel.Sort(_, _, Some(_)) => true
     case Rel.Aggregate(_, _, _, Some(_)) => true
     case Rel.Join(_, _, _, _, _, _, place, _) if place != JoinPlace.Wide => true
+    case Rel.Union(_, _, Some(_)) | Rel.Intersect(_, _, _, Some(_)) |
+        Rel.Except(_, _, _, Some(_)) =>
+      true
     case _ => false
 
   /**
@@ -84,9 +87,9 @@ private[scarlet] object TypedDistinct:
       case Rel.Sort(input, _, None) => lowerableWide(input)
       case Rel.Distinct(input, None) => lowerableWide(input)
       case Rel.Window(input, _, _, _, _) => lowerableWide(input)
-      case Rel.Union(left, right) => lowerableWide(left) && lowerableWide(right)
-      case Rel.Intersect(left, right, _) => lowerableWide(left) && lowerableWide(right)
-      case Rel.Except(left, right, _) => lowerableWide(left) && lowerableWide(right)
+      case Rel.Union(left, right, None) => lowerableWide(left) && lowerableWide(right)
+      case Rel.Intersect(left, right, _, None) => lowerableWide(left) && lowerableWide(right)
+      case Rel.Except(left, right, _, None) => lowerableWide(left) && lowerableWide(right)
       case Rel.Join(left, right, _, _, _, _, JoinPlace.Wide, _) =>
         lowerableWide(left) && lowerableWide(right)
       case _ => false)

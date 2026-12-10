@@ -106,6 +106,15 @@ class DefaultExecutionService extends ExecutionService {
     case Plan.RelOp(Rel.Distinct(_, Some(_)), _) =>
       executePartitions(TypedDistinct.opened(plan), query)
 
+    // A typed set operation is the old element union, intersect, or except. Wide SQL leaves the
+    // kind unset and stays on [[RelStage]].
+    case Plan.RelOp(
+          Rel.Union(_, _, Some(_)) | Rel.Intersect(_, _, _, Some(_)) |
+          Rel.Except(_, _, _, Some(_)),
+          _,
+        ) =>
+      executePartitions(TypedSet.opened(plan), query)
+
     case Plan.RelOp(rel, sources) =>
       relPartitions(rel, sources, query)
 
@@ -234,6 +243,12 @@ class DefaultExecutionService extends ExecutionService {
         count(TypedSort.opened(plan), query)
       case Plan.RelOp(Rel.Distinct(_, Some(_)), _) =>
         count(TypedDistinct.opened(plan), query)
+      case Plan.RelOp(
+            Rel.Union(_, _, Some(_)) | Rel.Intersect(_, _, _, Some(_)) |
+            Rel.Except(_, _, _, Some(_)),
+            _,
+          ) =>
+        count(TypedSet.opened(plan), query)
       case Plan.RelOp(rel, sources) =>
         RelStage.rowCount(rel, sources, query)
       case _ =>
@@ -558,6 +573,12 @@ class DefaultExecutionService extends ExecutionService {
         rowPartitions(TypedSort.opened(plan), query)
       case Plan.RelOp(Rel.Distinct(_, Some(_)), _) =>
         rowPartitions(TypedDistinct.opened(plan), query)
+      case Plan.RelOp(
+            Rel.Union(_, _, Some(_)) | Rel.Intersect(_, _, _, Some(_)) |
+            Rel.Except(_, _, _, Some(_)),
+            _,
+          ) =>
+        rowPartitions(TypedSet.opened(plan), query)
       case Plan.RelOp(rel, sources) if sources.nonEmpty =>
         relPartitions(rel, sources, query)
       case _ => runRow(plan, query)
