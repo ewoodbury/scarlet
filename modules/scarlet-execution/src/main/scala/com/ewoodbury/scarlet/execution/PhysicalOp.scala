@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.LogicalType
-import com.ewoodbury.scarlet.core.{TypedJoin => _, *}
+import com.ewoodbury.scarlet.core.{TypedJoin as _, *}
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
 
 /**

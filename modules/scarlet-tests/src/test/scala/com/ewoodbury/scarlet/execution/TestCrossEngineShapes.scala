@@ -1,5 +1,4 @@
 package com.ewoodbury.scarlet.execution
-import com.ewoodbury.scarlet.execution.schema.KernelChoice
 import java.util.concurrent.atomic.AtomicInteger
 
 import org.scalatest.BeforeAndAfterEach
@@ -10,6 +9,7 @@ import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.ScarletConf
 import com.ewoodbury.scarlet.execution.schema.ColumnBinding.ReducerWitness
+import com.ewoodbury.scarlet.execution.schema.KernelChoice
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 

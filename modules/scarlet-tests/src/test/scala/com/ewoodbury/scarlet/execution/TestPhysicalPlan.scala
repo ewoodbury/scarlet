@@ -1,5 +1,4 @@
 package com.ewoodbury.scarlet.execution
-import com.ewoodbury.scarlet.execution.schema.KernelChoice
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -10,6 +9,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.{BatchCodec, HashJoin, HashReduce, IntPairProject}
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.execution.schema.KernelChoice
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 

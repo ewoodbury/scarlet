@@ -1,18 +1,11 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.execution.schema.KernelChoice
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.columnar.LogicalType
 import com.ewoodbury.scarlet.core.Partition
-import com.ewoodbury.scarlet.execution.schema.{
-  ColumnLayout,
-  ColumnType,
-  Layout,
-  NullPolicy,
-  Output,
-}
+import com.ewoodbury.scarlet.execution.schema.*
 
 /**
  * [[Layout.known]] for constructed nodes. This does not call [[ColumnarPlanner.lower]].

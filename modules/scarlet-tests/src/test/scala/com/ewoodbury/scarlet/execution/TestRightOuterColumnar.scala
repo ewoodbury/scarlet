@@ -1,6 +1,5 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.execution.schema.KernelChoice
 import java.nio.file.Path
 
 import org.scalatest.BeforeAndAfterEach
@@ -10,6 +9,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.execution.schema.KernelChoice
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 import SortMergeOuterFixture.*
