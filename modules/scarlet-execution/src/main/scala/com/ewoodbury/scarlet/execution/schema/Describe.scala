@@ -3,10 +3,10 @@ package com.ewoodbury.scarlet.execution.schema
 import com.ewoodbury.scarlet.core.Plan
 import com.ewoodbury.scarlet.execution.{
   AggForm,
-  SortForm,
   ColumnarPlanner,
   PhysicalOp,
   QueryContext,
+  SortForm,
 }
 
 /**

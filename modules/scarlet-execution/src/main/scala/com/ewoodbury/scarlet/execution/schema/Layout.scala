@@ -1,14 +1,7 @@
 package com.ewoodbury.scarlet.execution.schema
 
 import com.ewoodbury.scarlet.columnar.LogicalType
-import com.ewoodbury.scarlet.execution.{
-  AggForm,
-  SortForm,
-  JoinClass,
-  JoinNode,
-  PhysicalOp,
-  PhysicalSchema,
-}
+import com.ewoodbury.scarlet.execution.*
 
 /**
  * Output columns of a [[PhysicalOp]], beside [[PhysicalOp.schema]].
