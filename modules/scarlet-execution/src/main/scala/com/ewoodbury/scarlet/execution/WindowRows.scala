@@ -24,17 +24,20 @@ private[execution] object WindowRows:
         case columns: WideColumns => columns.iterator
         case other => WidePack.rowsOf(other)
     }.toVector
-    val fields = WidePack
-      .fieldsFromParts(parts)
-      .orElse(rows.headOption.map(_.fields))
-      .getOrElse(throw new IllegalStateException("window has no schema"))
-    val batch = WideWindow.rank(
-      Seq(WideBatch.encode(WidePack.toColumns(rows, fields))),
-      partitions,
-      keys,
-      calls,
-      frame,
-    )
-    val out = fields ++ calls.map(call => WindowFn.fieldOf(call, fields))
-    val decoded = WideBatch.decode(batch, out)
-    Seq(Partition(decoded.asInstanceOf[Seq[A]]))
+    val fields = WidePack.fieldsFromParts(parts).orElse(rows.headOption.map(_.fields))
+    fields match
+      case None if rows.isEmpty =>
+        Seq(Partition(Vector.empty[A]))
+      case None =>
+        throw new IllegalStateException("window has no schema")
+      case Some(known) =>
+        val batch = WideWindow.rank(
+          Seq(WideBatch.encode(WidePack.toColumns(rows, known))),
+          partitions,
+          keys,
+          calls,
+          frame,
+        )
+        val out = known ++ calls.map(call => WindowFn.fieldOf(call, known))
+        val decoded = WideBatch.decode(batch, out)
+        Seq(Partition(decoded.asInstanceOf[Seq[A]]))
