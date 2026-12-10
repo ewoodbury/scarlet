@@ -85,8 +85,11 @@ class DefaultExecutionService extends ExecutionService {
         .tryRun(plan, query)
         .getOrElse(runRow(plan, query))
 
-    case typed @ Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _) if place != JoinPlace.Wide =>
-      executePartitions(openedJoin(typed), query)
+    case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _) if place != JoinPlace.Wide =>
+      ColumnarPlanner
+        .tryRun(plan, query)
+        .orElse(MixedJoin.partitions(plan, query))
+        .getOrElse(runRow(plan, query))
 
     case Plan.RelOp(rel, sources) =>
       relPartitions(rel, sources, query)
@@ -194,14 +197,6 @@ class DefaultExecutionService extends ExecutionService {
   def count[A](plan: Plan[A]): Long =
     runPublic(query => count(plan, query))
 
-  /**
-   * Named erasure boundary. The rel and the rebuilt join op are the same element type. The row
-   * scheduler runs that op, and an outer join still ignores the hint.
-   */
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-  private def openedJoin[A](plan: Plan[A]): Plan[A] =
-    JoinLowering.legacy(plan).asInstanceOf[Plan[A]]
-
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def relPartitions[A](
       rel: Rel,
@@ -216,9 +211,8 @@ class DefaultExecutionService extends ExecutionService {
         throw new IllegalArgumentException("Rel is not executed")
       case Plan.RelOp(rel, _) if RelStage.isElement(rel) =>
         ColumnarPlanner.tryCount(plan, query).getOrElse(countAfterMiss(plan, query))
-      case typed @ Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _)
-          if place != JoinPlace.Wide =>
-        count(openedJoin(typed), query)
+      case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _) if place != JoinPlace.Wide =>
+        ColumnarPlanner.tryCount(plan, query).getOrElse(countAfterMiss(plan, query))
       case Plan.RelOp(rel, sources) =>
         RelStage.rowCount(rel, sources, query)
       case _ =>
