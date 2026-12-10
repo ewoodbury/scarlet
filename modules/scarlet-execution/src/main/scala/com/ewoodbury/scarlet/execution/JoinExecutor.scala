@@ -60,10 +60,10 @@ final class JoinExecutor(query: QueryContext) extends StrictLogging:
 
   /**
    * Execute broadcast-hash join by broadcasting the smaller dataset.
+   *
+   * A tie broadcasts the left side. The probe is local, and `isRightLocal` is true only when that
+   * probe is the right side.
    */
-  @SuppressWarnings(
-    Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Any"),
-  )
   def executeBroadcastHashJoin(
       leftShuffleId: ShuffleId,
       rightShuffleId: ShuffleId,
@@ -71,94 +71,79 @@ final class JoinExecutor(query: QueryContext) extends StrictLogging:
   ): Seq[Partition[_]] = {
     val leftSize = estimateShuffleSize(leftShuffleId)
     val rightSize = estimateShuffleSize(rightShuffleId)
-
     if (leftSize <= rightSize) {
-      // Broadcast left side, iterate over right side
-      val leftData = (0 until numPartitions).flatMap { partitionId =>
-        shuffle.readPartition[Any, Any](leftShuffleId, PartitionId(partitionId)).data
-      }
-      val broadcastId = query.broadcast.broadcast(leftData)
-      val broadcastData = query.broadcast.getBroadcast[(Any, Any)](broadcastId)
-      val broadcastMap = indexByKey(broadcastData)
-      val tasks = (0 until numPartitions).map { partitionId =>
-        val rightLocalData: Seq[(Any, Any)] =
-          shuffle.readPartition[Any, Any](rightShuffleId, PartitionId(partitionId)).data.toSeq
-        Task.BroadcastHashJoinTask[Any, Any, Any](
-          rightLocalData,
-          broadcastMap,
-          isRightLocal = true,
-        )
-      }
-      // Erasure boundary: every task in the submission produces the stage's record type
-      scheduler.submitWithRetry(tasks, query.retryPolicy).asInstanceOf[Seq[Partition[_]]]
+      broadcast(leftShuffleId, rightShuffleId, numPartitions, probeIsRight = true)
     } else {
-      // Broadcast right side, iterate over left side
-      val rightData = (0 until numPartitions).flatMap { partitionId =>
-        shuffle.readPartition[Any, Any](rightShuffleId, PartitionId(partitionId)).data
-      }
-      val broadcastId = query.broadcast.broadcast(rightData)
-      val broadcastData = query.broadcast.getBroadcast[(Any, Any)](broadcastId)
-      val broadcastMap = indexByKey(broadcastData)
-      val tasks = (0 until numPartitions).map { partitionId =>
-        val leftLocalData: Seq[(Any, Any)] =
-          shuffle.readPartition[Any, Any](leftShuffleId, PartitionId(partitionId)).data.toSeq
-        Task.BroadcastHashJoinTask[Any, Any, Any](
-          leftLocalData,
-          broadcastMap,
-          isRightLocal = false,
-        )
-      }
-      // Erasure boundary: every task in the submission produces the stage's record type
-      scheduler.submitWithRetry(tasks, query.retryPolicy).asInstanceOf[Seq[Partition[_]]]
+      broadcast(rightShuffleId, leftShuffleId, numPartitions, probeIsRight = false)
     }
+  }
+
+  /**
+   * Broadcast `buildShuffleId` and probe `probeShuffleId` one partition at a time.
+   *
+   * Named erasure boundary: the shuffle read is `(Any, Any)` and the task result is cast back to
+   * the stage's partition sequence.
+   */
+  @SuppressWarnings(
+    Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Any"),
+  )
+  private def broadcast(
+      buildShuffleId: ShuffleId,
+      probeShuffleId: ShuffleId,
+      numPartitions: Int,
+      probeIsRight: Boolean,
+  ): Seq[Partition[_]] = {
+    val buildData = (0 until numPartitions).flatMap { partitionId =>
+      shuffle.readPartition[Any, Any](buildShuffleId, PartitionId(partitionId)).data
+    }
+    val broadcastId = query.broadcast.broadcast(buildData)
+    val broadcastMap = indexByKey(query.broadcast.getBroadcast[(Any, Any)](broadcastId))
+    val tasks = (0 until numPartitions).map { partitionId =>
+      val probeLocal: Seq[(Any, Any)] =
+        shuffle.readPartition[Any, Any](probeShuffleId, PartitionId(partitionId)).data.toSeq
+      Task.BroadcastHashJoinTask[Any, Any, Any](
+        probeLocal,
+        broadcastMap,
+        isRightLocal = probeIsRight,
+      )
+    }
+    scheduler.submitWithRetry(tasks, query.retryPolicy).asInstanceOf[Seq[Partition[_]]]
   }
 
   /**
    * Execute sort-merge join by sorting both sides before merging.
+   *
+   * The ordering is hash code, not the key. Each partition builds its own.
    */
-  @SuppressWarnings(
-    Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Any"),
-  )
+  @SuppressWarnings(Array("org.wartremover.warts.Any"))
   def executeSortMergeJoin(
       leftShuffleId: ShuffleId,
       rightShuffleId: ShuffleId,
       numPartitions: Int,
-  ): Seq[Partition[_]] = {
-    // For sort-merge join, we need to ensure data is sorted by key within each partition
-    val tasks = (0 until numPartitions).map { partitionId =>
-      val leftData: Seq[(Any, Any)] =
-        shuffle.readPartition[Any, Any](leftShuffleId, PartitionId(partitionId)).data.toSeq
-      val rightData: Seq[(Any, Any)] =
-        shuffle.readPartition[Any, Any](rightShuffleId, PartitionId(partitionId)).data.toSeq
+  ): Seq[Partition[_]] =
+    perPartition(
+      leftShuffleId,
+      rightShuffleId,
+      numPartitions,
+      (leftData, rightData) => {
+        @SuppressWarnings(Array("org.wartremover.warts.Any"))
+        given Ordering[Any] = Ordering.fromLessThan((a, b) => a.hashCode() < b.hashCode())
+        Task.SortMergeJoinTask[Any, Any, Any](leftData, rightData)
+      },
+    )
 
-      // Use Any ordering for simplicity - in production would use proper key ordering
-      @SuppressWarnings(Array("org.wartremover.warts.Any"))
-      given Ordering[Any] = Ordering.fromLessThan((a, b) => a.hashCode() < b.hashCode())
-      Task.SortMergeJoinTask[Any, Any, Any](leftData, rightData)
-    }
-    scheduler.submitWithRetry(tasks, query.retryPolicy).asInstanceOf[Seq[Partition[_]]]
-  }
-
-  /**
-   * Execute shuffle-hash join (the original implementation).
-   */
-  @SuppressWarnings(
-    Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Any"),
-  )
+  /** Execute shuffle-hash join (the original implementation). */
   def executeShuffleHashJoin(
       leftShuffleId: ShuffleId,
       rightShuffleId: ShuffleId,
       numPartitions: Int,
-  ): Seq[Partition[_]] = {
-    val tasks = (0 until numPartitions).map { partitionId =>
-      val l: Seq[(Any, Any)] =
-        shuffle.readPartition[Any, Any](leftShuffleId, PartitionId(partitionId)).data.toSeq
-      val r: Seq[(Any, Any)] =
-        shuffle.readPartition[Any, Any](rightShuffleId, PartitionId(partitionId)).data.toSeq
-      Task.ShuffleHashJoinTask[Any, Any, Any](l, r)
-    }
-    scheduler.submitWithRetry(tasks, query.retryPolicy).asInstanceOf[Seq[Partition[_]]]
-  }
+  ): Seq[Partition[_]] =
+    perPartition(
+      leftShuffleId,
+      rightShuffleId,
+      numPartitions,
+      (leftData, rightData) => Task.ShuffleHashJoinTask[Any, Any, Any](leftData, rightData),
+    )
 
   /**
    * Execute a shuffle-hash left outer join. Each partition groups both sides and keeps unmatched
@@ -169,7 +154,7 @@ final class JoinExecutor(query: QueryContext) extends StrictLogging:
       rightShuffleId: ShuffleId,
       numPartitions: Int,
   ): Seq[Partition[_]] =
-    executeShuffleHashOuterJoin(
+    perPartition(
       leftShuffleId,
       rightShuffleId,
       numPartitions,
@@ -185,7 +170,7 @@ final class JoinExecutor(query: QueryContext) extends StrictLogging:
       rightShuffleId: ShuffleId,
       numPartitions: Int,
   ): Seq[Partition[_]] =
-    executeShuffleHashOuterJoin(
+    perPartition(
       leftShuffleId,
       rightShuffleId,
       numPartitions,
@@ -201,7 +186,7 @@ final class JoinExecutor(query: QueryContext) extends StrictLogging:
       rightShuffleId: ShuffleId,
       numPartitions: Int,
   ): Seq[Partition[_]] =
-    executeShuffleHashOuterJoin(
+    perPartition(
       leftShuffleId,
       rightShuffleId,
       numPartitions,
@@ -209,14 +194,15 @@ final class JoinExecutor(query: QueryContext) extends StrictLogging:
     )
 
   /**
-   * Submit one shuffle-hash outer-join task per co-partitioned pair. The factory chooses left,
-   * right, or full. Named erasure boundary: the shuffle read is `(Any, Any)` and the task result
-   * is cast back to the stage's partition sequence.
+   * Submit one join task per co-partitioned pair. The factory chooses the task.
+   *
+   * Named erasure boundary: the shuffle read is `(Any, Any)` and the task result is cast back to
+   * the stage's partition sequence.
    */
   @SuppressWarnings(
     Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Any"),
   )
-  private def executeShuffleHashOuterJoin[B](
+  private def perPartition[B](
       leftShuffleId: ShuffleId,
       rightShuffleId: ShuffleId,
       numPartitions: Int,
