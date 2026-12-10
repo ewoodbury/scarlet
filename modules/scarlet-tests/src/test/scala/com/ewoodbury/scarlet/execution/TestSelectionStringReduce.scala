@@ -397,7 +397,7 @@ class TestSelectionStringReduce
       case _ => true)
 
   private def selectedOf(plan: Plan[_]): Option[Vector[Selected]] =
-    TypedAggregate.expand(plan) match
+    TypedAggregate.opened(plan) match
       case Plan.ReduceByKeyOp(filterPlan, _) =>
         ColumnarPlanner.lower(plan) match
           case Some(PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.StringHashAggregate)) =>

@@ -246,7 +246,7 @@ class TestOwnedCountByKey
 
   private def hashOrder(counted: DistCollection[(Int, Int)]): List[(Int, Int)] =
     val plan = counted.plan
-    val expanded = TypedAggregate.expand(plan)
+    val expanded = TypedAggregate.opened(plan)
     val op = ColumnarPlanner.lower(plan).getOrElse(fail("countByKey did not lower"))
     val (source, child) = (expanded, op) match
       case (

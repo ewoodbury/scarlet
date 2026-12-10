@@ -118,7 +118,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
   def lower(plan: Plan[_], query: QueryContext): Option[PhysicalOp] =
     inQuery(query) {
       val conf = query.conf
-      val expanded = TypedAggregate.expand(plan)
+      val expanded = TypedAggregate.opened(plan)
       if (!conf.columnarExecution) then None
       else if (!conf.traceLowering) then lowerPlan(expanded)
       else LoweringTrace.traced(expanded)(lowerPlan)
@@ -139,7 +139,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
       query: QueryContext,
   ): Option[Seq[Partition[A]]] =
     inQuery(query) {
-      val expanded = TypedAggregate.expand(plan)
+      val expanded = TypedAggregate.opened(plan)
       accepted(expanded, query) match
         case None => None
         case Some(op) => runLowered(expanded, op, query)
@@ -207,7 +207,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
     inQuery(query) {
       if (n <= 0) then Some(Seq.empty[A])
       else
-        val expanded = TypedAggregate.expand(plan)
+        val expanded = TypedAggregate.opened(plan)
         accepted(expanded, query) match
           case None => None
           case Some(op) if op.kind eq PhysicalOp.Kind.Columns =>
@@ -337,7 +337,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
       query: QueryContext,
   ): Option[Long] =
     inQuery(query) {
-      val expanded = TypedAggregate.expand(plan)
+      val expanded = TypedAggregate.opened(plan)
       accepted(expanded, query).flatMap(op => ColumnarQuery.count(expanded, op))
     }
 
@@ -410,7 +410,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
       query: QueryContext,
   ): Option[Long] =
     inQuery(query) {
-      val expanded = TypedAggregate.expand(plan)
+      val expanded = TypedAggregate.opened(plan)
       accepted(expanded, query).flatMap(op => ColumnarQuery.sumInt(expanded, op))
     }
 
@@ -428,7 +428,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
       query: QueryContext,
   ): Option[Double] =
     inQuery(query) {
-      val expanded = TypedAggregate.expand(plan)
+      val expanded = TypedAggregate.opened(plan)
       accepted(expanded, query).flatMap(op => ColumnarQuery.sumDouble(expanded, op))
     }
 
@@ -444,7 +444,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
       query: QueryContext,
   ): Option[Float] =
     inQuery(query) {
-      val expanded = TypedAggregate.expand(plan)
+      val expanded = TypedAggregate.opened(plan)
       accepted(expanded, query).flatMap(op => ColumnarQuery.sumFloat(expanded, op))
     }
 
@@ -462,7 +462,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
       query: QueryContext,
   ): Option[Long] =
     inQuery(query) {
-      val expanded = TypedAggregate.expand(plan)
+      val expanded = TypedAggregate.opened(plan)
       accepted(expanded, query).flatMap(op => ColumnarQuery.sumLong(expanded, op))
     }
 
@@ -530,13 +530,17 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
             ColumnReduce.sumMappedInt32(batch, ordinal = 1, value => fn(value))
         }
       case (
-            Plan.KeysOp(Plan.GroupByKeyOp(_)),
-            PhysicalOp.Column(PhysicalOp.Agg(_, AggForm.CountByKey), 0),
+            Plan.KeysOp(grouped),
+            PhysicalOp.Column(agg @ PhysicalOp.Agg(_, AggForm.CountByKey), 0),
           ) =>
-        // The child kind is Pairs, but the kernel publishes distinct keys, not pair batches.
-        ColumnReduce.sumInt32(
-          ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(plan, op)),
-        )
+        TypedAggregate.opened(grouped) match
+          case _: Plan.GroupByKeyOp[?, ?] =>
+            // The child kind is Pairs, but the kernel publishes distinct keys, not pair batches.
+            ColumnReduce.sumInt32(
+              ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(plan, op)),
+            )
+          case _ =>
+            sumPairColumn(grouped, agg, ordinal = 0)
       case (Plan.KeysOp(source), PhysicalOp.Column(child, 0)) =>
         sumPairColumn(source, child, ordinal = 0)
       case (Plan.ValuesOp(source), PhysicalOp.Column(child, 1))
@@ -802,7 +806,9 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
    * and present it as the result.
    */
   override protected def lowerPlan(plan: Plan[_]): Option[PhysicalOp] =
-    val (base, steps) = elementSteps(plan, Int.MaxValue)
+    val (peeled, steps) = elementSteps(plan, Int.MaxValue)
+    // A map or filter peels off a typed aggregate and leaves the rel as the base.
+    val base = TypedAggregate.opened(peeled)
     steps match
       case Nil => lowerPlanNode(base)
       case List(ElementStep.Filter(_)) =>
