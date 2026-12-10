@@ -155,7 +155,7 @@ object CountSum:
     require(batchSize > 0, s"batch size must be positive, got $batchSize")
     val _ = byKeyOwnedMappedCalls.incrementAndGet()
     val partials =
-      OwnedMappedCountSum.fold(parts, steps, mapKey, parallelism, () => open(), publish)
+      OwnedCountSum.foldMapped(parts, steps, mapKey, parallelism, () => open(), publish)
     if (partials.isEmpty) then Vector.fill(numPartitions)(emptyBatch())
     else finish(partials, numPartitions, parallelism)
 
