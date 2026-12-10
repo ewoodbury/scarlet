@@ -21,13 +21,13 @@ private[execution] object JoinAggregateBinding:
    * Count through the probe when the binder tags `child` [[KernelChoice.CountThroughProbe]].
    *
    * `child` is the lowered join. The selection on this [[Bound]] is empty: a slot above the join
-   * stays on the child [[CountByKeyLowering]] sees, and this does not drop it.
+   * stays on the child [[AggLower.count]] sees, and this does not drop it.
    */
   def count(child: PhysicalOp): Option[PhysicalOp] =
     val bound = Bound.of(child, Vector.empty, ReducerWitness.NotApplicable)
     choose(bound) match
       case Some(KernelChoice.CountThroughProbe) =>
-        hashed(child).map(PhysicalOp.CountByKey(_))
+        hashed(child).map(PhysicalOp.Agg(_, AggForm.CountByKey))
       case _ => None
 
   /** Tag [[ColumnBinding]] returns for a join [[Bound]]. [[Output.Opaque]] is no tag. */

@@ -57,7 +57,7 @@ class TestColumnLower extends AnyFlatSpec with Matchers:
       planned: DistCollection[WideRow],
   ): Unit =
     columnOf(planned) match
-      case Rel.Aggregate(_, keys, measures) =>
+      case Rel.Aggregate(_, keys, measures, None) =>
         val fields = WideFields.known(root.plan).getOrElse(fail("source has no schema"))
         val rebuilt = ColumnLower.lowerGroup(physical(root), fields, keys, measures)
         rebuilt.map(_.shape) shouldBe Some(physical(planned).shape)

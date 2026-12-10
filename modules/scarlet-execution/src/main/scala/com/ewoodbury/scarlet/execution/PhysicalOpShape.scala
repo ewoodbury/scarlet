@@ -13,6 +13,11 @@ private[execution] object PhysicalOpShape:
     // A typed join prints the kernel name, so pins stay `HashJoin(...)`.
     case TypedJoin(left, right, choice, _) =>
       s"${choice.tag}(${left.shape}, ${right.shape})"
+    case Agg(child, AggForm.IntExtremum(minimum)) =>
+      val which = if minimum then "min" else "max"
+      s"IntExtremum(${child.shape},$which)"
+    case Agg(child, form) =>
+      s"${form.productPrefix}(${child.shape})"
     case _: Union | _: WideIntersect | _: WideExcept =>
       render(op, 2, ", ", "pair shape expected two children")
     case Scan(_, _) => "Scan"
@@ -21,10 +26,8 @@ private[execution] object PhysicalOpShape:
     case _: Project | _: WideDistinct | _: WideWindow | _: Dedupe | _: Exchange | _: MapValue |
         _: IntLongMapValue | _: MapKey | _: SortByIntKey | _: SortByIntValueDesc |
         _: SortByLongKey | _: SortByStringKey | _: SortByLongValueDesc | _: SortByStringValueDesc |
-        _: HashAggregate | _: LongHashAggregate | _: StringHashAggregate | _: GroupByKey |
-        _: GroupedDecode | _: CountByKey | _: CountSum | _: LongCountSum | _: StringCountSum |
-        _: IntLongHashAggregate | _: IntLongCountSum | _: SortByIntLongKey |
-        _: SortByIntLongValueDesc | _: WideGroup | _: WideGroupList | _: WideSort =>
+        _: SortByIntLongKey | _: SortByIntLongValueDesc | _: WideGroup | _: WideGroupList |
+        _: WideSort =>
       render(op, 1, ", ", "unary shape expected one child")
     case Column(child, columnOrdinal) =>
       val label = columnOrdinal match
@@ -32,9 +35,6 @@ private[execution] object PhysicalOpShape:
         case 1 => "Value"
         case other => s"Column$other"
       s"$label(${child.shape})"
-    case IntExtremum(child, minimum) =>
-      val which = if (minimum) then "min" else "max"
-      s"IntExtremum(${child.shape},$which)"
     case JoinProbeSum(left, right, measure) =>
       val side = measure match
         case PhysicalOp.ProbeMeasure.Left => "Left"

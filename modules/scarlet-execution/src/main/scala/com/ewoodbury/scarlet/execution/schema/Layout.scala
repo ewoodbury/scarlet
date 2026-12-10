@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution.schema
 
 import com.ewoodbury.scarlet.columnar.LogicalType
-import com.ewoodbury.scarlet.execution.{JoinClass, JoinNode, PhysicalOp, PhysicalSchema}
+import com.ewoodbury.scarlet.execution.{AggForm, JoinClass, JoinNode, PhysicalOp, PhysicalSchema}
 
 /**
  * Output columns of a [[PhysicalOp]], beside [[PhysicalOp.schema]].
@@ -77,7 +77,7 @@ private[execution] object Layout:
       known(child)
     case PhysicalOp.MapKey(child) =>
       mapKey(child)
-    case _: PhysicalOp.GroupedDecode =>
+    case PhysicalOp.Agg(_, AggForm.GroupedDecode) =>
       Grouped
     case node: PhysicalOp.Pipeline =>
       columns(node.kind)
@@ -93,19 +93,19 @@ private[execution] object Layout:
         case _ => columns(node.kind)
     case PhysicalOp.IntLongMapValue(child) =>
       intLongPairs(child)
-    case _: PhysicalOp.GroupByKey =>
+    case PhysicalOp.Agg(_, AggForm.GroupByKey) =>
       Grouped
-    case node: PhysicalOp.CountByKey =>
+    case node @ PhysicalOp.Agg(_, AggForm.CountByKey) =>
       columns(node.kind)
-    case node: PhysicalOp.CountSum =>
+    case node @ PhysicalOp.Agg(_, AggForm.CountSum) =>
       columns(node.kind)
-    case node: PhysicalOp.LongCountSum =>
+    case node @ PhysicalOp.Agg(_, AggForm.LongCountSum) =>
       columns(node.kind)
-    case node: PhysicalOp.StringCountSum =>
+    case node @ PhysicalOp.Agg(_, AggForm.StringCountSum) =>
       columns(node.kind)
-    case node: PhysicalOp.IntLongCountSum =>
+    case node @ PhysicalOp.Agg(_, AggForm.IntLongCountSum) =>
       columns(node.kind)
-    case _: PhysicalOp.IntLongHashAggregate | _: PhysicalOp.SortByIntLongKey |
+    case PhysicalOp.Agg(_, AggForm.IntLongHashAggregate) | _: PhysicalOp.SortByIntLongKey |
         _: PhysicalOp.SortByIntLongValueDesc =>
       Output.IntLongPairs(
         Vector(
@@ -113,11 +113,11 @@ private[execution] object Layout:
           ColumnLayout(ColumnType.Int64, NullPolicy.Nullable),
         ),
       )
-    case node: PhysicalOp.HashAggregate =>
+    case node @ PhysicalOp.Agg(_, AggForm.HashAggregate(_)) =>
       columns(node.kind)
-    case node: PhysicalOp.LongHashAggregate =>
+    case node @ PhysicalOp.Agg(_, AggForm.LongHashAggregate) =>
       columns(node.kind)
-    case node: PhysicalOp.StringHashAggregate =>
+    case node @ PhysicalOp.Agg(_, AggForm.StringHashAggregate) =>
       columns(node.kind)
     case _: PhysicalOp.JoinProbeSum =>
       ProbeSum
@@ -141,7 +141,7 @@ private[execution] object Layout:
         case JoinClass.Place.Right => OuterSide.Right
         case JoinClass.Place.Full => OuterSide.Full
       join(node.kind, side)
-    case node: PhysicalOp.IntExtremum =>
+    case node @ PhysicalOp.Agg(_, AggForm.IntExtremum(_)) =>
       columns(node.kind)
     case _: PhysicalOp.WideFilter | _: PhysicalOp.WideProject | _: PhysicalOp.WideHashJoin |
         _: PhysicalOp.WideBroadcastJoin | _: PhysicalOp.WideHashLeftJoin |

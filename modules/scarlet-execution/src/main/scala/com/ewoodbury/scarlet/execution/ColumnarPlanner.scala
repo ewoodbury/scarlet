@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan}
+import com.ewoodbury.scarlet.core.{Partition, Plan, TypedAggregate}
 
 /**
  * Lowers typed plans to [[PhysicalOp]] and runs that tree on the columnar kernels.
@@ -118,9 +118,10 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
   def lower(plan: Plan[_], query: QueryContext): Option[PhysicalOp] =
     inQuery(query) {
       val conf = query.conf
+      val expanded = TypedAggregate.expand(plan)
       if (!conf.columnarExecution) then None
-      else if (!conf.traceLowering) then lowerPlan(plan)
-      else LoweringTrace.traced(plan)(lowerPlan)
+      else if (!conf.traceLowering) then lowerPlan(expanded)
+      else LoweringTrace.traced(expanded)(lowerPlan)
     }
 
   /**
@@ -138,9 +139,10 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
       query: QueryContext,
   ): Option[Seq[Partition[A]]] =
     inQuery(query) {
-      accepted(plan, query) match
+      val expanded = TypedAggregate.expand(plan)
+      accepted(expanded, query) match
         case None => None
-        case Some(op) => runLowered(plan, op, query)
+        case Some(op) => runLowered(expanded, op, query)
     }
 
   /**
@@ -162,7 +164,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
   ): Option[Seq[Partition[A]]] =
     try
       val decoded = op match
-        case PhysicalOp.GroupedDecode(child) => GroupedDecode.partitions(plan, child)
+        case PhysicalOp.Agg(child, AggForm.GroupedDecode) => GroupedDecode.partitions(plan, child)
         case sum: PhysicalOp.JoinProbeSum => JoinProbeAggregate.partitions(plan, sum)
         case _ if op.kind eq PhysicalOp.Kind.Columns => ColumnStage.partitions(op, query)
         case _ => decodeAccepted(plan, op)
@@ -205,14 +207,15 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
     inQuery(query) {
       if (n <= 0) then Some(Seq.empty[A])
       else
-        accepted(plan, query) match
+        val expanded = TypedAggregate.expand(plan)
+        accepted(expanded, query) match
           case None => None
           case Some(op) if op.kind eq PhysicalOp.Kind.Columns =>
             // The prefix has the plan's element type.
             ColumnStage.take(op, n, query).map(_.asInstanceOf[Seq[A]])
           case Some(op) =>
             // The prefix has the plan's element type. ColumnarQuery already caught a decline.
-            ColumnarQuery.take(plan, op, n).map(_.asInstanceOf[Seq[A]])
+            ColumnarQuery.take(expanded, op, n).map(_.asInstanceOf[Seq[A]])
     }
 
   private[execution] def takeAccepted(plan: Plan[_], op: PhysicalOp, n: Int): Option[Seq[Any]] =
@@ -334,7 +337,8 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
       query: QueryContext,
   ): Option[Long] =
     inQuery(query) {
-      accepted(plan, query).flatMap(op => ColumnarQuery.count(plan, op))
+      val expanded = TypedAggregate.expand(plan)
+      accepted(expanded, query).flatMap(op => ColumnarQuery.count(expanded, op))
     }
 
   /**
@@ -382,11 +386,11 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
 
   private[execution] def finishedCount(plan: Plan[_], op: PhysicalOp): Option[Long] =
     op match
-      case PhysicalOp.GroupedDecode(child) =>
+      case PhysicalOp.Agg(child, AggForm.GroupedDecode) =>
         Some(GroupedDecode.count(plan, child))
       case sum: PhysicalOp.JoinProbeSum =>
         Some(JoinProbeAggregate.count(plan, sum))
-      case group: PhysicalOp.GroupByKey =>
+      case group @ PhysicalOp.Agg(_, AggForm.GroupByKey) =>
         Some(GroupByKeyCount.of(plan, group))
       case _ if op.kind eq PhysicalOp.Kind.Columns =>
         Some(ColumnStage.rowCount(op, activeQueryContext))
@@ -406,7 +410,8 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
       query: QueryContext,
   ): Option[Long] =
     inQuery(query) {
-      accepted(plan, query).flatMap(op => ColumnarQuery.sumInt(plan, op))
+      val expanded = TypedAggregate.expand(plan)
+      accepted(expanded, query).flatMap(op => ColumnarQuery.sumInt(expanded, op))
     }
 
   /**
@@ -423,7 +428,8 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
       query: QueryContext,
   ): Option[Double] =
     inQuery(query) {
-      accepted(plan, query).flatMap(op => ColumnarQuery.sumDouble(plan, op))
+      val expanded = TypedAggregate.expand(plan)
+      accepted(expanded, query).flatMap(op => ColumnarQuery.sumDouble(expanded, op))
     }
 
   /**
@@ -438,7 +444,8 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
       query: QueryContext,
   ): Option[Float] =
     inQuery(query) {
-      accepted(plan, query).flatMap(op => ColumnarQuery.sumFloat(plan, op))
+      val expanded = TypedAggregate.expand(plan)
+      accepted(expanded, query).flatMap(op => ColumnarQuery.sumFloat(expanded, op))
     }
 
   /**
@@ -455,7 +462,8 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
       query: QueryContext,
   ): Option[Long] =
     inQuery(query) {
-      accepted(plan, query).flatMap(op => ColumnarQuery.sumLong(plan, op))
+      val expanded = TypedAggregate.expand(plan)
+      accepted(expanded, query).flatMap(op => ColumnarQuery.sumLong(expanded, op))
     }
 
   /**
@@ -523,7 +531,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
         }
       case (
             Plan.KeysOp(Plan.GroupByKeyOp(_)),
-            PhysicalOp.Column(_: PhysicalOp.CountByKey, 0),
+            PhysicalOp.Column(PhysicalOp.Agg(_, AggForm.CountByKey), 0),
           ) =>
         // The child kind is Pairs, but the kernel publishes distinct keys, not pair batches.
         ColumnReduce.sumInt32(

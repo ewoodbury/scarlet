@@ -42,7 +42,8 @@ private[scarlet] object WideFields:
     case Rel.Join(left, right, _, rightKey, _, _, JoinPlace.Wide, _) =>
       joinedRel(knownRel(left), knownRel(right), rightKey.ordinal)
     case _: Rel.Join => None
-    case Rel.Aggregate(input, keys, measures) =>
+    case Rel.Aggregate(_, _, _, Some(_)) => None
+    case Rel.Aggregate(input, keys, measures, None) =>
       knownRel(input).flatMap(fields => GroupShape.output(fields, keys, measures))
     case Rel.Sort(input, _) => knownRel(input)
     case Rel.Limit(input, _, _) => knownRel(input)

@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.core.{Plan, TypedAggregate}
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
 
 /**
@@ -114,13 +114,14 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
   ): Columns =
     // A whole-row filter or a triple map asks the join to keep null values. A bare join does not,
     // and a slot filter does not: its kernel rejects a clear bit.
+    val expanded = TypedAggregate.expand(plan)
     val absence = preserveAbsence || op.requestsTripleAbsence
     interpretAt(
-      plan,
+      expanded,
       op,
       selectedPartition,
       absence,
-      ColumnUse.ordinals(plan, op),
+      ColumnUse.ordinals(expanded, op),
     )
 
   /**
@@ -193,7 +194,7 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
       interpretPipeline(logical, child, steps, selectedPartition, preserveAbsence, ordinals)
     case (
           Plan.KeysOp(Plan.GroupByKeyOp(source)),
-          PhysicalOp.Column(PhysicalOp.CountByKey(PhysicalOp.Exchange(child)), 0),
+          PhysicalOp.Column(PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey), 0),
         ) =>
       // Boundary guard: take refuses an aggregate, so a selector never reaches this arm.
       // The count node is the typed witness. This arm publishes distinct keys, not counts.
@@ -243,7 +244,7 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
       )
     case (
           Plan.ReduceByKeyOp(source, reduceFunc),
-          PhysicalOp.HashAggregate(PhysicalOp.Exchange(child), _),
+          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.HashAggregate(_)),
         ) =>
       ExecutionRoute.reduceArm(source, child, reduceFunc) match
         case ExecutionRoute.Arm.IntLongReduce =>
@@ -266,7 +267,7 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
           )
     case (
           Plan.ReduceByKeyOp(source, reduceFunc),
-          PhysicalOp.LongHashAggregate(PhysicalOp.Exchange(child)),
+          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.LongHashAggregate),
         ) =>
       ReduceArms.longByKey(
         source,
@@ -278,7 +279,7 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
       )
     case (
           Plan.ReduceByKeyOp(source, reduceFunc),
-          PhysicalOp.StringHashAggregate(PhysicalOp.Exchange(child)),
+          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.StringHashAggregate),
         ) =>
       ReduceArms.stringByKey(
         source,
@@ -290,7 +291,7 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
       )
     case (
           Plan.GroupByKeyOp(source),
-          PhysicalOp.GroupByKey(PhysicalOp.Exchange(child)),
+          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.GroupByKey),
         ) =>
       // Boundary guard: take refuses a group, so a selector never reaches this arm.
       require(selectedPartition.isEmpty, "a partition selector cannot run an aggregate")
@@ -301,13 +302,14 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
           GroupByArms.columns(source, child, selectedPartition, preserveAbsence, ordinals)
     case (
           Plan.CountByKeyOp(AsJoin(left, right, strategy)),
-          PhysicalOp.CountByKey(
+          PhysicalOp.Agg(
             PhysicalOp.TypedJoin(
               PhysicalOp.Exchange(leftOp),
               PhysicalOp.Exchange(rightOp),
               KernelChoice.HashJoin,
               _,
             ),
+            AggForm.CountByKey,
           ),
         )
         if JoinLowering.acceptsShuffleHash(strategy) ||
@@ -317,7 +319,7 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
       JoinCountByKey.columns(left, right, leftOp, rightOp, preserveAbsence, ordinals)
     case (
           Plan.CountByKeyOp(source),
-          PhysicalOp.CountByKey(PhysicalOp.Exchange(child)),
+          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey),
         ) =>
       ExecutionRoute.countArm(child) match
         case ExecutionRoute.CountArm.IntLong =>
@@ -337,7 +339,7 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
       ExtremumColumns.dispatch(plan, op, selectedPartition, preserveAbsence, ordinals)
     case (
           Plan.ReduceByKeyOp(source, reduceFunc),
-          PhysicalOp.IntLongHashAggregate(PhysicalOp.Exchange(child)),
+          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.IntLongHashAggregate),
         ) =>
       IntLongBinColumns.columns(
         source,

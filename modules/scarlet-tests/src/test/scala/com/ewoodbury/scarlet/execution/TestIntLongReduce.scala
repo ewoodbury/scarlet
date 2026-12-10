@@ -178,7 +178,7 @@ class TestIntLongReduce
       PhysicalOp.Project(PhysicalOp.Scan(PhysicalOp.Kind.Triples, Seq.empty)),
     )
     Layout.known(projected) shouldBe Layout.AssumedIntLong
-    CountSumLowering(projected).shouldBeEmpty
+    AggLower.countSum(projected).shouldBeEmpty
   }
 
   /**

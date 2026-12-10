@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.core.{Plan, Rel, TypedAggregate}
 import com.ewoodbury.scarlet.execution.schema.ColumnBinding.Operator
 import com.ewoodbury.scarlet.execution.schema.{
   ColumnLayout,
@@ -87,10 +87,15 @@ private[execution] object ExecutionRoute:
    * [[KernelChoice.IntLongProjectSum]] are false. [[PhysicalOp.JoinProbeSum]] is false.
    */
   def decodesAsIntLongSum(plan: Option[Plan[_]], op: PhysicalOp): Boolean =
-    (plan, op) match
+    // Collect already expands. A caller that still holds the public rel has to open it here.
+    val logical = plan match
+      case Some(root @ Plan.RelOp(Rel.Aggregate(_, _, _, Some(_)), _)) =>
+        Some(TypedAggregate.expand(root))
+      case other => other
+    (logical, op) match
       case (
             Some(Plan.ReduceByKeyOp(source, reducer)),
-            PhysicalOp.HashAggregate(PhysicalOp.Exchange(child), _),
+            PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.HashAggregate(_)),
           ) =>
         reduceArm(source, child, reducer) match
           case Arm.IntLongReduce => true

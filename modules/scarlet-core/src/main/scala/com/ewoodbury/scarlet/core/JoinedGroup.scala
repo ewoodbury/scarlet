@@ -15,7 +15,7 @@ package com.ewoodbury.scarlet.core
 private[core] object JoinedGroup:
 
   def below(group: Rel): Option[Rel] = group match
-    case Rel.Aggregate(input, Vector(key), measures) =>
+    case Rel.Aggregate(input, Vector(key), measures, None) =>
       val (join, at) = input match
         case join: Rel.Join => (Some(join), (o: Int) => Option(o))
         case Rel.Project(join: Rel.Join, spec) =>

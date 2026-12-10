@@ -45,13 +45,13 @@ private[execution] object PhysicalOpKind:
     case SortByStringKey(_) => PhysicalOp.Kind.StringPairs
     case SortByLongValueDesc(_) => PhysicalOp.Kind.LongPairs
     case SortByStringValueDesc(_) => PhysicalOp.Kind.StringPairs
-    case HashAggregate(_, _) => PhysicalOp.Kind.Pairs
-    case LongHashAggregate(_) => PhysicalOp.Kind.LongPairs
-    case StringHashAggregate(_) => PhysicalOp.Kind.StringPairs
-    case GroupByKey(child)
+    case Agg(_, AggForm.HashAggregate(_)) => PhysicalOp.Kind.Pairs
+    case Agg(_, AggForm.LongHashAggregate) => PhysicalOp.Kind.LongPairs
+    case Agg(_, AggForm.StringHashAggregate) => PhysicalOp.Kind.StringPairs
+    case Agg(child, AggForm.GroupByKey)
         if PhysicalSchema.isIntLong(child.schema) && (child.kind eq PhysicalOp.Kind.Pairs) =>
       PhysicalOp.Kind.GroupedIntLongs
-    case GroupByKey(child) =>
+    case Agg(child, AggForm.GroupByKey) =>
       child.kind match
         case PhysicalOp.Kind.Pairs => PhysicalOp.Kind.GroupedInts
         case PhysicalOp.Kind.StringPairs => PhysicalOp.Kind.GroupedStrings
@@ -60,9 +60,10 @@ private[execution] object PhysicalOpKind:
           throw new IllegalStateException(
             s"groupByKey column is $other, expected int, long, or string pairs",
           )
-    case GroupedDecode(child) => child.kind
-    case CountByKey(TypedJoin(_, _, KernelChoice.HashJoin, _)) => PhysicalOp.Kind.Pairs
-    case CountByKey(child) =>
+    case Agg(child, AggForm.GroupedDecode) => child.kind
+    case Agg(TypedJoin(_, _, KernelChoice.HashJoin, _), AggForm.CountByKey) =>
+      PhysicalOp.Kind.Pairs
+    case Agg(child, AggForm.CountByKey) =>
       if (PhysicalSchema.isIntLong(child.schema)) then PhysicalOp.Kind.Pairs
       else
         child.kind match
@@ -73,12 +74,12 @@ private[execution] object PhysicalOpKind:
             throw new IllegalStateException(
               s"countByKey column is $other, expected int, long, or string pairs",
             )
-    case CountSum(_) => PhysicalOp.Kind.CountSums
-    case IntExtremum(_, _) => PhysicalOp.Kind.Pairs
-    case LongCountSum(_) => PhysicalOp.Kind.LongCountSums
-    case StringCountSum(_) => PhysicalOp.Kind.StringCountSums
-    case IntLongHashAggregate(_) => PhysicalOp.Kind.Pairs
-    case IntLongCountSum(_) => PhysicalOp.Kind.CountSums
+    case Agg(_, AggForm.CountSum) => PhysicalOp.Kind.CountSums
+    case Agg(_, AggForm.IntExtremum(_)) => PhysicalOp.Kind.Pairs
+    case Agg(_, AggForm.LongCountSum) => PhysicalOp.Kind.LongCountSums
+    case Agg(_, AggForm.StringCountSum) => PhysicalOp.Kind.StringCountSums
+    case Agg(_, AggForm.IntLongHashAggregate) => PhysicalOp.Kind.Pairs
+    case Agg(_, AggForm.IntLongCountSum) => PhysicalOp.Kind.CountSums
     case SortByIntLongKey(_) | SortByIntLongValueDesc(_) => PhysicalOp.Kind.Pairs
     case TypedJoin(_, _, choice, _) => JoinNode.outputKind(choice)
     case JoinProbeSum(_, _, _) => PhysicalOp.Kind.IntLongSums

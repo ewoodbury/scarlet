@@ -87,7 +87,7 @@ private[execution] trait ColumnarPlannerNodes:
         .lower(source, reduce, lowerChild)
         .orElse(AggregateBinding.reduce(source, reduce, lowerChild))
     case Plan.GroupByKeyOp(source) =>
-      lowerChild(source).flatMap(GroupByKeyLowering.apply)
+      lowerChild(source).flatMap(AggLower.group)
     case Plan.CountByKeyOp(source) =>
       AggregateBinding.count(source, lowerChild)
     case Plan.CountSumByKeyOp(source) =>
@@ -357,26 +357,27 @@ private[execution] trait ColumnarPlannerNodes:
       SortLowering.info(shuffleWidth, layoutOf(PhysicalOp.Kind.Pairs))
     case _: PhysicalOp.SortByIntLongValueDesc =>
       SortLowering.infoValueDesc(shuffleWidth, layoutOf(PhysicalOp.Kind.Pairs))
-    case _: PhysicalOp.HashAggregate | _: PhysicalOp.LongHashAggregate =>
+    case PhysicalOp.Agg(_, AggForm.HashAggregate(_)) |
+        PhysicalOp.Agg(_, AggForm.LongHashAggregate) =>
       hashed(PhysicalOp.Kind.Pairs)
-    case _: PhysicalOp.StringHashAggregate =>
+    case PhysicalOp.Agg(_, AggForm.StringHashAggregate) =>
       hashed(PhysicalOp.Kind.StringPairs)
-    case group: PhysicalOp.GroupByKey =>
+    case group @ PhysicalOp.Agg(_, AggForm.GroupByKey) =>
       hashed(group.kind)
-    case PhysicalOp.GroupedDecode(child) => infoOf(child)
-    case count: PhysicalOp.CountByKey =>
+    case PhysicalOp.Agg(child, AggForm.GroupedDecode) => infoOf(child)
+    case count @ PhysicalOp.Agg(_, AggForm.CountByKey) =>
       hashed(count.kind)
-    case _: PhysicalOp.CountSum =>
+    case PhysicalOp.Agg(_, AggForm.CountSum) =>
       hashed(PhysicalOp.Kind.CountSums)
-    case _: PhysicalOp.LongCountSum =>
+    case PhysicalOp.Agg(_, AggForm.LongCountSum) =>
       hashed(PhysicalOp.Kind.LongCountSums)
-    case _: PhysicalOp.StringCountSum =>
+    case PhysicalOp.Agg(_, AggForm.StringCountSum) =>
       hashed(PhysicalOp.Kind.StringCountSums)
-    case _: PhysicalOp.IntLongHashAggregate =>
+    case PhysicalOp.Agg(_, AggForm.IntLongHashAggregate) =>
       hashed(PhysicalOp.Kind.Pairs)
-    case _: PhysicalOp.IntLongCountSum =>
+    case PhysicalOp.Agg(_, AggForm.IntLongCountSum) =>
       hashed(PhysicalOp.Kind.CountSums)
-    case _: PhysicalOp.IntExtremum =>
+    case PhysicalOp.Agg(_, AggForm.IntExtremum(_)) =>
       hashed(PhysicalOp.Kind.Pairs)
     case PhysicalOp.WideFilter(child, _, _) => infoOf(child)
     case PhysicalOp.WideProject(child, _, _) => infoOf(child)
