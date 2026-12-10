@@ -207,7 +207,7 @@ private[execution] object CountSumArms:
     matched.flatMap { (inner, under, fn) =>
       if (deeperProject(inner, under)) then None
       else
-        oneIntSlot(source, child).flatMap { step =>
+        KeyedPeel.oneIntSlot(source, child).flatMap { step =>
           slotSteps(inner, under, ordinals).map { steps =>
             val adapted = IntPairProject.adapt(fn)
             ownedPairs(inner, under) match
@@ -255,15 +255,6 @@ private[execution] object CountSumArms:
       case _ => false
     pastMap(underPlan) || physical
 
-  /** One int key or value on the projected pair. A row step and a second slot are `None`. */
-  private def oneIntSlot(source: Plan[_], child: PhysicalOp): Option[Selection.Step] =
-    PredicatePlan.compile(source, child).flatMap { compiled =>
-      PredicatePlan.selectionSteps(compiled) match
-        case Some(Vector(step @ Selection.Step.Int32(column, _))) if column == 0 || column == 1 =>
-          Some(step)
-        case _ => None
-    }
-
   /**
    * One key or value slot directly above one [[Plan.MapIntKeyOp]]. The map's input is summed, then
    * the slot sees the mapped key or the original value. `None` when a second map sits under the
@@ -299,7 +290,7 @@ private[execution] object CountSumArms:
       val (underPlan, underOp) = PredicatePlan.childOf(inner, mapped)
       if (pastMap(underPlan)) then None
       else
-        oneIntSlot(source, child).flatMap { step =>
+        KeyedPeel.oneIntSlot(source, child).flatMap { step =>
           slotSteps(inner, mapped, ordinals).flatMap { steps =>
             ownedPairs(underPlan, underOp) match
               case Some(parts) =>
