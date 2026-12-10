@@ -260,7 +260,7 @@ private object SqlConvert:
     case Rel.Project(input, _) => relationalJoin(input)
     case Rel.Sort(input, _, _) => relationalJoin(input)
     case Rel.Limit(input, _, _) => relationalJoin(input)
-    case Rel.Distinct(input) => relationalJoin(input)
+    case Rel.Distinct(input, _) => relationalJoin(input)
     case _ => false
 
   /** The classic min kernel cannot run a wide join. The global group can. */

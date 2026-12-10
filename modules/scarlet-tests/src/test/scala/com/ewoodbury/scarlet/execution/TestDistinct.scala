@@ -6,7 +6,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.{BatchCodec, DistinctKernel}
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.{DistinctKind, Plan, Rel, ScarletConf, TypedDistinct}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -40,8 +40,17 @@ class TestDistinct extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     // Values 1 and 4 sit in different source partitions, so a per-partition dedupe would keep
     // both copies. Global distinct must return each once.
     val values = Seq(1, 2, 2, 3, 1, 4, 4, 4, 0, -1)
+    val rows = DistCollection(values, 3)
+    rows.distinct().plan match
+      case Plan.RelOp(
+            Rel.Distinct(Rel.ElemScan(_), Some(DistinctKind.Element)),
+            Vector(child),
+          ) =>
+        child shouldBe rows.plan
+      case other => fail(s"expected a typed distinct, got $other")
+    TypedDistinct.opened(rows.distinct().plan) shouldBe a[Plan.DistinctOp[_]]
     columnar(values, 3) shouldBe Seq(-1, 0, 1, 2, 3, 4)
-    ColumnarPlanner.lower(DistCollection(values, 3).distinct().plan).map(_.shape) shouldBe
+    ColumnarPlanner.lower(rows.distinct().plan).map(_.shape) shouldBe
       Some("Dedupe(Exchange(Scan))")
   }
 
@@ -88,7 +97,9 @@ class TestDistinct extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     longProfile(columnar) shouldBe (1, Seq(Long.MinValue, 0L, 1L))
 
     val batch = BatchCodec.nullableLongs(Seq(Some(0L), None, Some(0L), None))
-    val decoded = DistinctKernel.longs(Vector(batch), 4).flatMap(com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableLongs)
+    val decoded = DistinctKernel
+      .longs(Vector(batch), 4)
+      .flatMap(com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableLongs)
     decoded.count(_.isEmpty) shouldBe 1
     decoded.flatten shouldBe Seq(0L)
   }

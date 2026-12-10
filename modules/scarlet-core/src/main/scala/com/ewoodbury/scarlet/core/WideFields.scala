@@ -26,6 +26,7 @@ private[scarlet] object WideFields:
     case Plan.ExceptOp(left, right, _) => sameFields(left, right)
     case Plan.WindowOp(source, _, _, calls, _) =>
       known(source).map(fields => fields ++ calls.map(call => WindowFn.fieldOf(call, fields)))
+    case Plan.RelOp(Rel.Distinct(_, Some(_)), Vector(source)) => known(source)
     case Plan.RelOp(rel, _) => knownRel(rel)
     case _ =>
       None
@@ -48,7 +49,8 @@ private[scarlet] object WideFields:
     case Rel.Sort(_, _, Some(_)) => None
     case Rel.Sort(input, _, None) => knownRel(input)
     case Rel.Limit(input, _, _) => knownRel(input)
-    case Rel.Distinct(input) => knownRel(input)
+    case Rel.Distinct(_, Some(_)) => None
+    case Rel.Distinct(input, None) => knownRel(input)
     case Rel.Union(left, right) => sameRel(left, right)
     case Rel.Intersect(left, right, _) => sameRel(left, right)
     case Rel.Except(left, right, _) => sameRel(left, right)

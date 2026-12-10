@@ -70,7 +70,7 @@ object Optimize:
           simplify(
             Rel.Union(Rel.Filter(left, column, compare), Rel.Filter(right, column, compare)),
           )
-        case Rel.Distinct(inner) =>
+        case Rel.Distinct(inner, None) =>
           simplify(Rel.Distinct(Rel.Filter(inner, column, compare)))
         case Rel.Except(left, right, all) =>
           simplify(
@@ -117,10 +117,13 @@ object Optimize:
       join.copy(left = simplify(join.left), right = simplify(join.right))
     case Rel.Union(left, right) =>
       Rel.Union(simplify(left), simplify(right))
-    case Rel.Distinct(input) =>
-      simplify(input) match
-        case Rel.Distinct(inner) => Rel.Distinct(inner)
-        case other => Rel.Distinct(other)
+    case Rel.Distinct(input, kind) =>
+      val simplified = simplify(input)
+      if kind.isDefined then Rel.Distinct(simplified, kind)
+      else
+        simplified match
+          case Rel.Distinct(inner, None) => Rel.Distinct(inner)
+          case other => Rel.Distinct(other)
     case Rel.Intersect(left, right, all) =>
       Rel.Intersect(simplify(left), simplify(right), all)
     case Rel.Except(left, right, all) =>
@@ -377,7 +380,7 @@ object Optimize:
       literals(input).map(cols => spec.map((expr, _) => valueOf(expr, cols)))
     case Rel.Sort(input, _, _) => literals(input)
     case Rel.Limit(input, _, _) => literals(input)
-    case Rel.Distinct(input) => literals(input)
+    case Rel.Distinct(input, _) => literals(input)
     case other => width(other).map(size => Vector.fill(size)(None))
 
   private[core] def rightOrdinal(joinedIndex: Int, droppedKey: Int, rightWidth: Int): Option[Int] =
@@ -405,7 +408,8 @@ object Optimize:
     case Rel.Sort(_, _, Some(_)) => None
     case Rel.Limit(input, _, _) => width(input)
     case Rel.Union(left, _) => width(left)
-    case Rel.Distinct(input) => width(input)
+    case Rel.Distinct(input, None) => width(input)
+    case Rel.Distinct(_, Some(_)) => None
     case Rel.Intersect(left, _, _) => width(left)
     case Rel.Except(left, _, _) => width(left)
     case Rel.Window(input, _, _, calls, _) => width(input).map(_ + calls.size)

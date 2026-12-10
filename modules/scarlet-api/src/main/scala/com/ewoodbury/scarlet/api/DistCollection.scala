@@ -370,7 +370,7 @@ final case class DistCollection[A](plan: Plan[A]):
    * appears in two partitions is kept once. Does not trigger computation.
    */
   def distinct(): DistCollection[A] =
-    DistCollection(Plan.DistinctOp(this.plan))
+    DistCollection(TypedDistinct.plan(this.plan))
 
   /**
    * Transformation: Returns a new DistCollection with the elements of two collections. Does not
