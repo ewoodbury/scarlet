@@ -38,7 +38,7 @@ private[execution] object JoinClass:
       strategy: Option[Plan.JoinStrategy],
       place: Place,
   ): Option[KernelChoice] =
-    if !pairKind(kind) || !agreed(leftKey, rightKey) then None
+    if !PairKinds.accepts(kind) || !agreed(leftKey, rightKey) then None
     else family(leftKey).map(keyFamily => node(keyFamily, hint(strategy), place))
 
   /** Physical node for a class [[choose]] returned. A non-join tag is [[scala.None]]. */
@@ -196,21 +196,6 @@ private[execution] object JoinClass:
         Some(KernelChoice.IntLongSortMergeRightOuter)
       case (Some(Plan.JoinStrategy.SortMerge), Place.Full) =>
         Some(KernelChoice.IntLongSortMergeFullOuter)
-
-  /** Pair kinds the int, long, and string joins already run. Outer kinds are not pairs. */
-  private def pairKind(kind: PhysicalOp.Kind): Boolean = kind match
-    case PhysicalOp.Kind.Pairs | PhysicalOp.Kind.LongPairs | PhysicalOp.Kind.StringPairs =>
-      true
-    case PhysicalOp.Kind.Ints | PhysicalOp.Kind.Longs | PhysicalOp.Kind.Floats |
-        PhysicalOp.Kind.Bools | PhysicalOp.Kind.Strings | PhysicalOp.Kind.Triples |
-        PhysicalOp.Kind.LongTriples | PhysicalOp.Kind.StringTriples | PhysicalOp.Kind.GroupedInts |
-        PhysicalOp.Kind.GroupedStrings | PhysicalOp.Kind.GroupedLongs | PhysicalOp.Kind.LongOuter |
-        PhysicalOp.Kind.StringOuter | PhysicalOp.Kind.LongCounts | PhysicalOp.Kind.CountSums |
-        PhysicalOp.Kind.LongCountSums | PhysicalOp.Kind.StringCountSums |
-        PhysicalOp.Kind.IntLongSums | PhysicalOp.Kind.GroupedIntLongs |
-        PhysicalOp.Kind.IntLongTriples | PhysicalOp.Kind.IntLongOuter | PhysicalOp.Kind.Float32s |
-        PhysicalOp.Kind.Columns =>
-      false
 
   private def agreed(left: ColumnType, right: ColumnType): Boolean = (left, right) match
     case (ColumnType.Int32, ColumnType.Int32) | (ColumnType.Int64, ColumnType.Int64) |

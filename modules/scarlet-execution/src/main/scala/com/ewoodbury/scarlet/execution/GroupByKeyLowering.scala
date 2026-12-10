@@ -32,7 +32,7 @@ private[execution] object GroupByKeyLowering:
 
   def apply(child: PhysicalOp): Option[PhysicalOp] =
     if intLongValue(child) then Some(PhysicalOp.GroupByKey(PhysicalOp.Exchange(child)))
-    else if tagged(child) && acceptedKind(child) then
+    else if tagged(child) && PairKinds.accepts(child.kind) then
       Some(PhysicalOp.GroupByKey(PhysicalOp.Exchange(child)))
     else
       LoweringTrace.note("GroupByKeyOp", child.kind, "GroupByKeyLowering")
@@ -48,21 +48,3 @@ private[execution] object GroupByKeyLowering:
     ColumnBinding.asked(child, Operator.GroupByKey) match
       case Some(KernelChoice.GroupByKey) => true
       case _ => false
-
-  /**
-   * Int, long, or string pairs. A grouped kind is not this shape. The binder already refuses an
-   * opaque [[PhysicalOp.GroupByKey]].
-   */
-  private def acceptedKind(child: PhysicalOp): Boolean = child.kind match
-    case PhysicalOp.Kind.Pairs | PhysicalOp.Kind.LongPairs | PhysicalOp.Kind.StringPairs =>
-      true
-    case PhysicalOp.Kind.Ints | PhysicalOp.Kind.Longs | PhysicalOp.Kind.Floats |
-        PhysicalOp.Kind.Triples | PhysicalOp.Kind.LongTriples | PhysicalOp.Kind.Strings |
-        PhysicalOp.Kind.Bools | PhysicalOp.Kind.StringTriples | PhysicalOp.Kind.LongCounts |
-        PhysicalOp.Kind.GroupedInts | PhysicalOp.Kind.GroupedStrings |
-        PhysicalOp.Kind.GroupedLongs | PhysicalOp.Kind.LongOuter | PhysicalOp.Kind.StringOuter |
-        PhysicalOp.Kind.CountSums | PhysicalOp.Kind.LongCountSums |
-        PhysicalOp.Kind.StringCountSums | PhysicalOp.Kind.IntLongSums |
-        PhysicalOp.Kind.GroupedIntLongs | PhysicalOp.Kind.IntLongTriples |
-        PhysicalOp.Kind.IntLongOuter | PhysicalOp.Kind.Float32s | PhysicalOp.Kind.Columns =>
-      false
