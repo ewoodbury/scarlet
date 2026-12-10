@@ -171,31 +171,19 @@ private[execution] object JoinClass:
       strategy: Option[Plan.JoinStrategy],
       place: Place,
   ): Option[KernelChoice] =
-    (strategy, place) match
-      case (None | Some(Plan.JoinStrategy.ShuffleHash), Place.Inner) =>
-        Some(KernelChoice.IntLongHashJoin)
-      case (None | Some(Plan.JoinStrategy.ShuffleHash), Place.Left) =>
-        Some(KernelChoice.IntLongHashLeftOuter)
-      case (None | Some(Plan.JoinStrategy.ShuffleHash), Place.Right) =>
-        Some(KernelChoice.IntLongHashRightOuter)
-      case (None | Some(Plan.JoinStrategy.ShuffleHash), Place.Full) =>
-        Some(KernelChoice.IntLongHashFullOuter)
-      case (Some(Plan.JoinStrategy.Broadcast), Place.Inner) =>
-        Some(KernelChoice.IntLongBroadcastJoin)
-      case (Some(Plan.JoinStrategy.Broadcast), Place.Left) =>
-        Some(KernelChoice.IntLongBroadcastLeftOuter)
-      case (Some(Plan.JoinStrategy.Broadcast), Place.Right) =>
-        Some(KernelChoice.IntLongBroadcastRightOuter)
-      case (Some(Plan.JoinStrategy.Broadcast), Place.Full) =>
-        Some(KernelChoice.IntLongBroadcastFullOuter)
-      case (Some(Plan.JoinStrategy.SortMerge), Place.Inner) =>
-        Some(KernelChoice.IntLongSortMergeJoin)
-      case (Some(Plan.JoinStrategy.SortMerge), Place.Left) =>
-        Some(KernelChoice.IntLongSortMergeLeftOuter)
-      case (Some(Plan.JoinStrategy.SortMerge), Place.Right) =>
-        Some(KernelChoice.IntLongSortMergeRightOuter)
-      case (Some(Plan.JoinStrategy.SortMerge), Place.Full) =>
-        Some(KernelChoice.IntLongSortMergeFullOuter)
+    (hint(strategy), place) match
+      case (Hint.Hash, Place.Inner) => Some(KernelChoice.IntLongHashJoin)
+      case (Hint.Hash, Place.Left) => Some(KernelChoice.IntLongHashLeftOuter)
+      case (Hint.Hash, Place.Right) => Some(KernelChoice.IntLongHashRightOuter)
+      case (Hint.Hash, Place.Full) => Some(KernelChoice.IntLongHashFullOuter)
+      case (Hint.Broadcast, Place.Inner) => Some(KernelChoice.IntLongBroadcastJoin)
+      case (Hint.Broadcast, Place.Left) => Some(KernelChoice.IntLongBroadcastLeftOuter)
+      case (Hint.Broadcast, Place.Right) => Some(KernelChoice.IntLongBroadcastRightOuter)
+      case (Hint.Broadcast, Place.Full) => Some(KernelChoice.IntLongBroadcastFullOuter)
+      case (Hint.SortMerge, Place.Inner) => Some(KernelChoice.IntLongSortMergeJoin)
+      case (Hint.SortMerge, Place.Left) => Some(KernelChoice.IntLongSortMergeLeftOuter)
+      case (Hint.SortMerge, Place.Right) => Some(KernelChoice.IntLongSortMergeRightOuter)
+      case (Hint.SortMerge, Place.Full) => Some(KernelChoice.IntLongSortMergeFullOuter)
 
   private def agreed(left: ColumnType, right: ColumnType): Boolean = (left, right) match
     case (ColumnType.Int32, ColumnType.Int32) | (ColumnType.Int64, ColumnType.Int64) |
