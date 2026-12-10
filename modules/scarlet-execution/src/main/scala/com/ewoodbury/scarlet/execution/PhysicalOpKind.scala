@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
+import com.ewoodbury.scarlet.execution.schema.KernelChoice
+
 import PhysicalOp.*
 
 /**
@@ -59,7 +61,7 @@ private[execution] object PhysicalOpKind:
             s"groupByKey column is $other, expected int, long, or string pairs",
           )
     case GroupedDecode(child) => child.kind
-    case CountByKey(PhysicalOp.HashJoin(_, _)) => PhysicalOp.Kind.Pairs
+    case CountByKey(TypedJoin(_, _, KernelChoice.HashJoin, _)) => PhysicalOp.Kind.Pairs
     case CountByKey(child) =>
       if (PhysicalSchema.isIntLong(child.schema)) then PhysicalOp.Kind.Pairs
       else
@@ -78,33 +80,8 @@ private[execution] object PhysicalOpKind:
     case IntLongHashAggregate(_) => PhysicalOp.Kind.Pairs
     case IntLongCountSum(_) => PhysicalOp.Kind.CountSums
     case SortByIntLongKey(_) | SortByIntLongValueDesc(_) => PhysicalOp.Kind.Pairs
-    case IntLongHashJoin(_, _) | IntLongBroadcastJoin(_, _, _) | IntLongSortMergeJoin(_, _) =>
-      PhysicalOp.Kind.IntLongTriples
-    case IntLongHashLeftOuter(_, _) | IntLongHashRightOuter(_, _) | IntLongHashFullOuter(_, _) |
-        IntLongBroadcastLeftOuter(_, _) | IntLongBroadcastRightOuter(_, _) |
-        IntLongBroadcastFullOuter(_, _) | IntLongSortMergeLeftOuter(_, _) |
-        IntLongSortMergeRightOuter(_, _) | IntLongSortMergeFullOuter(_, _) =>
-      PhysicalOp.Kind.IntLongOuter
-    case HashJoin(_, _) | SortMergeJoin(_, _) | SortMergeLeftOuter(_, _) |
-        SortMergeRightOuter(_, _) | SortMergeFullOuter(_, _) | HashLeftOuter(_, _) |
-        HashRightOuter(_, _) | HashFullOuter(_, _) | BroadcastJoin(_, _, _) |
-        BroadcastLeftOuter(_, _) | BroadcastRightOuter(_, _) | BroadcastFullOuter(_, _) =>
-      PhysicalOp.Kind.Triples
+    case TypedJoin(_, _, choice, _) => JoinNode.outputKind(choice)
     case JoinProbeSum(_, _, _) => PhysicalOp.Kind.IntLongSums
-    case LongHashJoin(_, _) | LongBroadcastJoin(_, _, _) | LongSortMergeJoin(_, _) =>
-      PhysicalOp.Kind.LongTriples
-    case StringHashJoin(_, _) | StringBroadcastJoin(_, _, _) | StringSortMergeJoin(_, _) =>
-      PhysicalOp.Kind.StringTriples
-    case LongHashLeftOuter(_, _) | LongHashRightOuter(_, _) | LongHashFullOuter(_, _) |
-        LongBroadcastLeftOuter(_, _) | LongBroadcastRightOuter(_, _) |
-        LongBroadcastFullOuter(_, _) | LongSortMergeLeftOuter(_, _) |
-        LongSortMergeRightOuter(_, _) | LongSortMergeFullOuter(_, _) =>
-      PhysicalOp.Kind.LongOuter
-    case StringHashLeftOuter(_, _) | StringHashRightOuter(_, _) | StringHashFullOuter(_, _) |
-        StringBroadcastLeftOuter(_, _) | StringBroadcastRightOuter(_, _) |
-        StringBroadcastFullOuter(_, _) | StringSortMergeLeftOuter(_, _) |
-        StringSortMergeRightOuter(_, _) | StringSortMergeFullOuter(_, _) =>
-      PhysicalOp.Kind.StringOuter
     case WideFilter(child, _, _) => child.kind
     case WideProject(child, _, _) => child.kind
     case WideSort(child, _) => child.kind

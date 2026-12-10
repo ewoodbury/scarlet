@@ -10,23 +10,10 @@ private[execution] object PhysicalOpShape:
 
   def of(op: PhysicalOp): String = op match
     // The case name and the children, joined by a comma. Wide joins omit the space after it.
-    // One-child ops use the same printer. A different string stays written out below.
-    case _: Union | _: WideIntersect | _: WideExcept | _: IntLongHashJoin |
-        _: IntLongHashLeftOuter | _: IntLongHashRightOuter | _: IntLongHashFullOuter |
-        _: IntLongBroadcastJoin | _: IntLongBroadcastLeftOuter | _: IntLongBroadcastRightOuter |
-        _: IntLongBroadcastFullOuter | _: IntLongSortMergeJoin | _: IntLongSortMergeLeftOuter |
-        _: IntLongSortMergeRightOuter | _: IntLongSortMergeFullOuter | _: HashJoin |
-        _: LongHashJoin | _: LongBroadcastJoin | _: LongSortMergeJoin | _: StringHashJoin |
-        _: StringBroadcastJoin | _: StringSortMergeJoin | _: SortMergeJoin |
-        _: SortMergeLeftOuter | _: SortMergeRightOuter | _: SortMergeFullOuter | _: HashLeftOuter |
-        _: HashRightOuter | _: BroadcastJoin | _: BroadcastLeftOuter | _: BroadcastRightOuter |
-        _: HashFullOuter | _: BroadcastFullOuter | _: LongHashLeftOuter | _: LongHashRightOuter |
-        _: LongHashFullOuter | _: LongBroadcastLeftOuter | _: LongBroadcastRightOuter |
-        _: LongBroadcastFullOuter | _: LongSortMergeLeftOuter | _: LongSortMergeRightOuter |
-        _: LongSortMergeFullOuter | _: StringHashLeftOuter | _: StringHashRightOuter |
-        _: StringHashFullOuter | _: StringBroadcastLeftOuter | _: StringBroadcastRightOuter |
-        _: StringBroadcastFullOuter | _: StringSortMergeLeftOuter | _: StringSortMergeRightOuter |
-        _: StringSortMergeFullOuter =>
+    // A typed join prints the kernel name, so pins stay `HashJoin(...)`.
+    case TypedJoin(left, right, choice, _) =>
+      s"${choice.tag}(${left.shape}, ${right.shape})"
+    case _: Union | _: WideIntersect | _: WideExcept =>
       render(op, 2, ", ", "pair shape expected two children")
     case Scan(_, _) => "Scan"
     case Filter(child, slot) => s"${slot.label}(${child.shape})"

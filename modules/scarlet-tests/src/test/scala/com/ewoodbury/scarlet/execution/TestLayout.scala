@@ -5,13 +5,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.columnar.LogicalType
 import com.ewoodbury.scarlet.core.Partition
-import com.ewoodbury.scarlet.execution.schema.{
-  ColumnLayout,
-  ColumnType,
-  Layout,
-  NullPolicy,
-  Output,
-}
+import com.ewoodbury.scarlet.execution.schema.*
 
 /**
  * [[Layout.known]] for constructed nodes. This does not call [[ColumnarPlanner.lower]].
@@ -127,7 +121,12 @@ class TestLayout extends AnyFlatSpec with Matchers:
       columns(LogicalType.Utf8Dict, LogicalType.Int32)
     Layout.known(PhysicalOp.CountByKey(PhysicalOp.Project(triples))) shouldBe
       columns(LogicalType.Int32, LogicalType.Int32)
-    val join = PhysicalOp.HashJoin(PhysicalOp.Exchange(pairs), PhysicalOp.Exchange(pairs))
+    val join = PhysicalOp.TypedJoin(
+      PhysicalOp.Exchange(pairs),
+      PhysicalOp.Exchange(pairs),
+      KernelChoice.HashJoin,
+      None,
+    )
     Layout.known(PhysicalOp.CountByKey(join)) shouldBe columns(
       LogicalType.Int32,
       LogicalType.Int32,
@@ -169,53 +168,165 @@ class TestLayout extends AnyFlatSpec with Matchers:
     val stringExchanged = PhysicalOp.Exchange(stringPairs)
     val build = PhysicalOp.BuildSide.Right
 
-    Layout.known(PhysicalOp.HashJoin(exchanged, exchanged)) shouldBe intInner
-    Layout.known(PhysicalOp.SortMergeJoin(exchanged, exchanged)) shouldBe intInner
-    Layout.known(PhysicalOp.BroadcastJoin(pairs, pairs, build)) shouldBe intInner
-    Layout.known(PhysicalOp.HashLeftOuter(exchanged, exchanged)) shouldBe intLeft
-    Layout.known(PhysicalOp.SortMergeLeftOuter(exchanged, exchanged)) shouldBe intLeft
-    Layout.known(PhysicalOp.BroadcastLeftOuter(pairs, pairs)) shouldBe intLeft
-    Layout.known(PhysicalOp.HashRightOuter(exchanged, exchanged)) shouldBe intRight
-    Layout.known(PhysicalOp.SortMergeRightOuter(exchanged, exchanged)) shouldBe intRight
-    Layout.known(PhysicalOp.BroadcastRightOuter(pairs, pairs)) shouldBe intRight
-    Layout.known(PhysicalOp.HashFullOuter(exchanged, exchanged)) shouldBe intFull
-    Layout.known(PhysicalOp.SortMergeFullOuter(exchanged, exchanged)) shouldBe intFull
-    Layout.known(PhysicalOp.BroadcastFullOuter(pairs, pairs)) shouldBe intFull
+    Layout.known(
+      PhysicalOp.TypedJoin(exchanged, exchanged, KernelChoice.HashJoin, None),
+    ) shouldBe intInner
+    Layout.known(
+      PhysicalOp.TypedJoin(exchanged, exchanged, KernelChoice.SortMergeJoin, None),
+    ) shouldBe intInner
+    Layout.known(
+      PhysicalOp.TypedJoin(pairs, pairs, KernelChoice.BroadcastJoin, Some(build)),
+    ) shouldBe intInner
+    Layout.known(
+      PhysicalOp.TypedJoin(exchanged, exchanged, KernelChoice.HashLeftOuter, None),
+    ) shouldBe intLeft
+    Layout.known(
+      PhysicalOp.TypedJoin(exchanged, exchanged, KernelChoice.SortMergeLeftOuter, None),
+    ) shouldBe intLeft
+    Layout.known(
+      PhysicalOp.TypedJoin(pairs, pairs, KernelChoice.BroadcastLeftOuter, None),
+    ) shouldBe intLeft
+    Layout.known(
+      PhysicalOp.TypedJoin(exchanged, exchanged, KernelChoice.HashRightOuter, None),
+    ) shouldBe intRight
+    Layout.known(
+      PhysicalOp.TypedJoin(exchanged, exchanged, KernelChoice.SortMergeRightOuter, None),
+    ) shouldBe intRight
+    Layout.known(
+      PhysicalOp.TypedJoin(pairs, pairs, KernelChoice.BroadcastRightOuter, None),
+    ) shouldBe intRight
+    Layout.known(
+      PhysicalOp.TypedJoin(exchanged, exchanged, KernelChoice.HashFullOuter, None),
+    ) shouldBe intFull
+    Layout.known(
+      PhysicalOp.TypedJoin(exchanged, exchanged, KernelChoice.SortMergeFullOuter, None),
+    ) shouldBe intFull
+    Layout.known(
+      PhysicalOp.TypedJoin(pairs, pairs, KernelChoice.BroadcastFullOuter, None),
+    ) shouldBe intFull
 
-    Layout.known(PhysicalOp.LongHashJoin(longExchanged, longExchanged)) shouldBe longInner
-    Layout.known(PhysicalOp.LongBroadcastJoin(longPairs, longPairs, build)) shouldBe longInner
-    Layout.known(PhysicalOp.LongSortMergeJoin(longExchanged, longExchanged)) shouldBe longInner
-    Layout.known(PhysicalOp.LongHashLeftOuter(longExchanged, longExchanged)) shouldBe longLeft
-    Layout.known(PhysicalOp.LongBroadcastLeftOuter(longPairs, longPairs)) shouldBe longLeft
-    Layout.known(PhysicalOp.LongSortMergeLeftOuter(longExchanged, longExchanged)) shouldBe longLeft
-    Layout.known(PhysicalOp.LongHashRightOuter(longExchanged, longExchanged)) shouldBe longRight
-    Layout.known(PhysicalOp.LongBroadcastRightOuter(longPairs, longPairs)) shouldBe longRight
-    Layout.known(PhysicalOp.LongSortMergeRightOuter(longExchanged, longExchanged)) shouldBe
+    Layout.known(
+      PhysicalOp.TypedJoin(longExchanged, longExchanged, KernelChoice.LongHashJoin, None),
+    ) shouldBe longInner
+    Layout.known(
+      PhysicalOp.TypedJoin(longPairs, longPairs, KernelChoice.LongBroadcastJoin, Some(build)),
+    ) shouldBe longInner
+    Layout.known(
+      PhysicalOp.TypedJoin(longExchanged, longExchanged, KernelChoice.LongSortMergeJoin, None),
+    ) shouldBe longInner
+    Layout.known(
+      PhysicalOp.TypedJoin(longExchanged, longExchanged, KernelChoice.LongHashLeftOuter, None),
+    ) shouldBe longLeft
+    Layout.known(
+      PhysicalOp.TypedJoin(longPairs, longPairs, KernelChoice.LongBroadcastLeftOuter, None),
+    ) shouldBe longLeft
+    Layout.known(
+      PhysicalOp.TypedJoin(longExchanged, longExchanged, KernelChoice.LongSortMergeLeftOuter, None),
+    ) shouldBe longLeft
+    Layout.known(
+      PhysicalOp.TypedJoin(longExchanged, longExchanged, KernelChoice.LongHashRightOuter, None),
+    ) shouldBe longRight
+    Layout.known(
+      PhysicalOp.TypedJoin(longPairs, longPairs, KernelChoice.LongBroadcastRightOuter, None),
+    ) shouldBe longRight
+    Layout.known(
+      PhysicalOp.TypedJoin(
+        longExchanged,
+        longExchanged,
+        KernelChoice.LongSortMergeRightOuter,
+        None,
+      ),
+    ) shouldBe
       longRight
-    Layout.known(PhysicalOp.LongHashFullOuter(longExchanged, longExchanged)) shouldBe longFull
-    Layout.known(PhysicalOp.LongBroadcastFullOuter(longPairs, longPairs)) shouldBe longFull
-    Layout.known(PhysicalOp.LongSortMergeFullOuter(longExchanged, longExchanged)) shouldBe longFull
+    Layout.known(
+      PhysicalOp.TypedJoin(longExchanged, longExchanged, KernelChoice.LongHashFullOuter, None),
+    ) shouldBe longFull
+    Layout.known(
+      PhysicalOp.TypedJoin(longPairs, longPairs, KernelChoice.LongBroadcastFullOuter, None),
+    ) shouldBe longFull
+    Layout.known(
+      PhysicalOp.TypedJoin(longExchanged, longExchanged, KernelChoice.LongSortMergeFullOuter, None),
+    ) shouldBe longFull
 
-    Layout.known(PhysicalOp.StringHashJoin(stringExchanged, stringExchanged)) shouldBe stringInner
-    Layout.known(PhysicalOp.StringBroadcastJoin(stringPairs, stringPairs, build)) shouldBe
+    Layout.known(
+      PhysicalOp.TypedJoin(stringExchanged, stringExchanged, KernelChoice.StringHashJoin, None),
+    ) shouldBe stringInner
+    Layout.known(
+      PhysicalOp.TypedJoin(stringPairs, stringPairs, KernelChoice.StringBroadcastJoin, Some(build)),
+    ) shouldBe
       stringInner
-    Layout.known(PhysicalOp.StringSortMergeJoin(stringExchanged, stringExchanged)) shouldBe
+    Layout.known(
+      PhysicalOp.TypedJoin(
+        stringExchanged,
+        stringExchanged,
+        KernelChoice.StringSortMergeJoin,
+        None,
+      ),
+    ) shouldBe
       stringInner
-    Layout.known(PhysicalOp.StringHashLeftOuter(stringExchanged, stringExchanged)) shouldBe
+    Layout.known(
+      PhysicalOp.TypedJoin(
+        stringExchanged,
+        stringExchanged,
+        KernelChoice.StringHashLeftOuter,
+        None,
+      ),
+    ) shouldBe
       stringLeft
-    Layout.known(PhysicalOp.StringBroadcastLeftOuter(stringPairs, stringPairs)) shouldBe stringLeft
-    Layout.known(PhysicalOp.StringSortMergeLeftOuter(stringExchanged, stringExchanged)) shouldBe
+    Layout.known(
+      PhysicalOp.TypedJoin(stringPairs, stringPairs, KernelChoice.StringBroadcastLeftOuter, None),
+    ) shouldBe stringLeft
+    Layout.known(
+      PhysicalOp.TypedJoin(
+        stringExchanged,
+        stringExchanged,
+        KernelChoice.StringSortMergeLeftOuter,
+        None,
+      ),
+    ) shouldBe
       stringLeft
-    Layout.known(PhysicalOp.StringHashRightOuter(stringExchanged, stringExchanged)) shouldBe
+    Layout.known(
+      PhysicalOp.TypedJoin(
+        stringExchanged,
+        stringExchanged,
+        KernelChoice.StringHashRightOuter,
+        None,
+      ),
+    ) shouldBe
       stringRight
-    Layout.known(PhysicalOp.StringBroadcastRightOuter(stringPairs, stringPairs)) shouldBe
+    Layout.known(
+      PhysicalOp.TypedJoin(stringPairs, stringPairs, KernelChoice.StringBroadcastRightOuter, None),
+    ) shouldBe
       stringRight
-    Layout.known(PhysicalOp.StringSortMergeRightOuter(stringExchanged, stringExchanged)) shouldBe
+    Layout.known(
+      PhysicalOp.TypedJoin(
+        stringExchanged,
+        stringExchanged,
+        KernelChoice.StringSortMergeRightOuter,
+        None,
+      ),
+    ) shouldBe
       stringRight
-    Layout.known(PhysicalOp.StringHashFullOuter(stringExchanged, stringExchanged)) shouldBe
+    Layout.known(
+      PhysicalOp.TypedJoin(
+        stringExchanged,
+        stringExchanged,
+        KernelChoice.StringHashFullOuter,
+        None,
+      ),
+    ) shouldBe
       stringFull
-    Layout.known(PhysicalOp.StringBroadcastFullOuter(stringPairs, stringPairs)) shouldBe stringFull
-    Layout.known(PhysicalOp.StringSortMergeFullOuter(stringExchanged, stringExchanged)) shouldBe
+    Layout.known(
+      PhysicalOp.TypedJoin(stringPairs, stringPairs, KernelChoice.StringBroadcastFullOuter, None),
+    ) shouldBe stringFull
+    Layout.known(
+      PhysicalOp.TypedJoin(
+        stringExchanged,
+        stringExchanged,
+        KernelChoice.StringSortMergeFullOuter,
+        None,
+      ),
+    ) shouldBe
       stringFull
   }
 

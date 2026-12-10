@@ -9,6 +9,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.{BatchCodec, HashJoin, HashReduce, IntPairProject}
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.execution.schema.KernelChoice
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -283,16 +284,27 @@ class TestPhysicalPlan
     val plan = left.broadcastJoin(right).plan
     val lowered = ColumnarPlanner.lower(plan).getOrElse(fail("broadcast was refused"))
     val (leftOp, rightOp) = lowered match
-      case PhysicalOp.BroadcastJoin(leftScan, rightScan, PhysicalOp.BuildSide.Right) =>
+      case PhysicalOp.TypedJoin(
+            leftScan,
+            rightScan,
+            KernelChoice.BroadcastJoin,
+            Some(PhysicalOp.BuildSide.Right),
+          ) =>
         (leftScan, rightScan)
       case other => fail(s"planner did not build the right side: $other")
 
     ColumnarPlanner.partitioning(plan).map(_.numPartitions) shouldBe Some(3)
     ColumnarPlanner
-      .infoOf(PhysicalOp.BroadcastJoin(leftOp, rightOp, PhysicalOp.BuildSide.Left))
+      .infoOf(
+        PhysicalOp
+          .TypedJoin(leftOp, rightOp, KernelChoice.BroadcastJoin, Some(PhysicalOp.BuildSide.Left)),
+      )
       .numPartitions shouldBe 1
     ColumnarPlanner
-      .infoOf(PhysicalOp.BroadcastJoin(leftOp, rightOp, PhysicalOp.BuildSide.Right))
+      .infoOf(
+        PhysicalOp
+          .TypedJoin(leftOp, rightOp, KernelChoice.BroadcastJoin, Some(PhysicalOp.BuildSide.Right)),
+      )
       .numPartitions shouldBe 3
 
     val expected = left.shuffleHashJoin(right).collect().toSeq
@@ -492,7 +504,10 @@ class TestPhysicalPlan
       right: PhysicalOp,
       buildSide: PhysicalOp.BuildSide,
   ): BroadcastRows =
-    ColumnarInterpreter.interpret(plan, PhysicalOp.BroadcastJoin(left, right, buildSide)) match
+    ColumnarInterpreter.interpret(
+      plan,
+      PhysicalOp.TypedJoin(left, right, KernelChoice.BroadcastJoin, Some(buildSide)),
+    ) match
       case ColumnarInterpreter.Columns.Triples(parts) =>
         BroadcastRows(parts.flatMap(BatchCodec.decodeIntTriples), parts.length)
       case other => fail(s"broadcast did not return triples: $other")

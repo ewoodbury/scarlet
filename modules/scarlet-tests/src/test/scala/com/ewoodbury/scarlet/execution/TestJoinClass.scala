@@ -176,8 +176,7 @@ class TestJoinClass extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       .flatMap(tag => JoinClass.build(tag, child, child))
       .getOrElse(fail(s"no node for $choice"))
     op match
-      case _: PhysicalOp.LongHashJoin => "LongHashJoin"
-      case _: PhysicalOp.HashJoin => "HashJoin"
+      case PhysicalOp.TypedJoin(_, _, choice, _) => choice.tag
       case other => fail(s"expected a hash join class, got $other")
 
   /**

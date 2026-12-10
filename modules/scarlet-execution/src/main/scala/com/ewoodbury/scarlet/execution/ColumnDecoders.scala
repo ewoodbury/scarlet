@@ -90,15 +90,12 @@ private[execution] object ColumnDecoders:
    */
   def triples(op: PhysicalOp): (ColumnBatch, Int) => Seq[(Int, (Int, Int))] =
     op match
-      case _: PhysicalOp.Project | _: PhysicalOp.HashJoin | _: PhysicalOp.BroadcastJoin |
-          _: PhysicalOp.SortMergeJoin =>
+      case _: PhysicalOp.Project =>
         BatchCodec.decodeIntTriplesPreservingAbsence
-      case _: PhysicalOp.IntLongHashJoin | _: PhysicalOp.IntLongHashLeftOuter |
-          _: PhysicalOp.IntLongHashRightOuter | _: PhysicalOp.IntLongHashFullOuter |
-          _: PhysicalOp.IntLongBroadcastJoin | _: PhysicalOp.IntLongBroadcastLeftOuter |
-          _: PhysicalOp.IntLongBroadcastRightOuter | _: PhysicalOp.IntLongBroadcastFullOuter |
-          _: PhysicalOp.IntLongSortMergeJoin | _: PhysicalOp.IntLongSortMergeLeftOuter |
-          _: PhysicalOp.IntLongSortMergeRightOuter | _: PhysicalOp.IntLongSortMergeFullOuter =>
+      case PhysicalOp.TypedJoin(_, _, choice, _) if JoinNode.intInner(choice) =>
+        BatchCodec.decodeIntTriplesPreservingAbsence
+      case PhysicalOp.TypedJoin(_, _, choice, _)
+          if JoinNode.route(choice)._3 == JoinNode.Family.IntLong =>
         (_, _) =>
           throw new IllegalStateException(
             "int-long join is decoded as int-long columns, not int triples",

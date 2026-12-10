@@ -2,6 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.ColumnReduce
 import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.execution.schema.KernelChoice
 
 /**
  * Scalar count of a finished plan.
@@ -20,7 +21,12 @@ private[execution] object MatchCount:
     (plan, op) match
       case (
             AsJoin(left, right, strategy),
-            PhysicalOp.HashJoin(PhysicalOp.Exchange(leftOp), PhysicalOp.Exchange(rightOp)),
+            PhysicalOp.TypedJoin(
+              PhysicalOp.Exchange(leftOp),
+              PhysicalOp.Exchange(rightOp),
+              KernelChoice.HashJoin,
+              _,
+            ),
           ) if JoinLowering.acceptsShuffleHash(strategy) =>
         Some(
           JoinArms.count(

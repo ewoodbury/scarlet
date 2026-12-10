@@ -7,6 +7,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.execution.schema.KernelChoice
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -424,13 +425,13 @@ class TestStringKeyJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     columnar should contain theSameElementsAs expected
     columnar should contain theSameElementsAs row(joined.collect().toList)
     ColumnarPlanner.lower(joined.plan) match
-      case Some(_: PhysicalOp.StringHashJoin) =>
+      case Some(PhysicalOp.TypedJoin(_, _, KernelChoice.StringHashJoin, _)) =>
         val parts = stringTripleBatches(joined.plan)
         parts.length shouldBe ScarletConf.get.defaultShufflePartitions
         parts.zipWithIndex.foreach { (batch, index) =>
           assertPresent(batch, index, parts.length)
         }
-      case Some(_: PhysicalOp.StringBroadcastJoin) => ()
+      case Some(PhysicalOp.TypedJoin(_, _, KernelChoice.StringBroadcastJoin, _)) => ()
       case other => fail(s"expected a string join, got $other")
 
   private def stringTripleBatches(plan: Plan[_]): Vector[ColumnBatch] =

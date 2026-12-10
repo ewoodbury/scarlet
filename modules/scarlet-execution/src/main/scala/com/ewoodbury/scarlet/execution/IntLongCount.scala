@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.execution
 import com.ewoodbury.scarlet.api.IntJoinTriplePredicate
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.execution.schema.KernelChoice
 
 import ColumnarInterpreter.{Columns, interpretAt}
 
@@ -193,9 +194,11 @@ private[execution] object IntLongCount:
   ): Option[ProbeHit] =
     inputOp match
       case PhysicalOp.Filter(
-            PhysicalOp.HashJoin(
+            PhysicalOp.TypedJoin(
               PhysicalOp.Exchange(leftOp),
               PhysicalOp.Exchange(rightOp),
+              KernelChoice.HashJoin,
+              _,
             ),
             slot,
           ) =>

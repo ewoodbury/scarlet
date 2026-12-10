@@ -9,6 +9,7 @@ import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.ScarletConf
 import com.ewoodbury.scarlet.execution.schema.ColumnBinding.ReducerWitness
+import com.ewoodbury.scarlet.execution.schema.KernelChoice
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -433,15 +434,18 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
     nested.collect().toMap shouldBe rowPairs
     rowPairs shouldBe Map(1 -> (20, 30), 2 -> (20, 10))
     val scan = PhysicalOp.Scan(PhysicalOp.Kind.Pairs, Seq.empty)
-    val bare = PhysicalOp.Project(PhysicalOp.SortMergeJoin(scan, scan))
+    val bare =
+      PhysicalOp.Project(PhysicalOp.TypedJoin(scan, scan, KernelChoice.SortMergeJoin, None))
     ReduceByKeyLowering.apply(bare, ReducerWitness.NotApplicable).isEmpty shouldBe true
     val oneSide = PhysicalOp.Project(
-      PhysicalOp.SortMergeJoin(PhysicalOp.Exchange(scan), scan),
+      PhysicalOp.TypedJoin(PhysicalOp.Exchange(scan), scan, KernelChoice.SortMergeJoin, None),
     )
     ReduceByKeyLowering.apply(oneSide, ReducerWitness.NotApplicable).isEmpty shouldBe true
-    val joined = PhysicalOp.SortMergeJoin(
+    val joined = PhysicalOp.TypedJoin(
       PhysicalOp.Exchange(scan),
       PhysicalOp.Exchange(scan),
+      KernelChoice.SortMergeJoin,
+      None,
     )
     val slots = Seq(
       PhysicalOp.Slot.TripleRow,
@@ -460,7 +464,8 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
     }
     val broadcast = PhysicalOp.Project(
       PhysicalOp.Filter(
-        PhysicalOp.BroadcastJoin(scan, scan, PhysicalOp.BuildSide.Right),
+        PhysicalOp
+          .TypedJoin(scan, scan, KernelChoice.BroadcastJoin, Some(PhysicalOp.BuildSide.Right)),
         PhysicalOp.Slot.TripleRow,
       ),
     )
@@ -588,18 +593,26 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
       .lower(filteredLeft.leftOuterJoin(filteredRight).countByKey.plan)
       .isEmpty shouldBe true
     val scan = PhysicalOp.Scan(PhysicalOp.Kind.Pairs, Seq.empty)
-    val hashed = PhysicalOp.HashJoin(PhysicalOp.Exchange(scan), PhysicalOp.Exchange(scan))
+    val hashed = PhysicalOp.TypedJoin(
+      PhysicalOp.Exchange(scan),
+      PhysicalOp.Exchange(scan),
+      KernelChoice.HashJoin,
+      None,
+    )
     CountByKeyLowering.apply(hashed).get.shape shouldBe
       "CountByKey(HashJoin(Exchange(Scan), Exchange(Scan)))"
     CountByKeyLowering
       .apply(PhysicalOp.Filter(hashed, PhysicalOp.Slot.TripleRow))
       .isEmpty shouldBe true
-    val oneSide = PhysicalOp.SortMergeJoin(PhysicalOp.Exchange(scan), scan)
+    val oneSide =
+      PhysicalOp.TypedJoin(PhysicalOp.Exchange(scan), scan, KernelChoice.SortMergeJoin, None)
     CountByKeyLowering.apply(oneSide).isEmpty shouldBe true
     val longScan = PhysicalOp.Scan(PhysicalOp.Kind.LongPairs, Seq.empty)
-    val longJoin = PhysicalOp.LongHashJoin(
+    val longJoin = PhysicalOp.TypedJoin(
       PhysicalOp.Exchange(longScan),
       PhysicalOp.Exchange(longScan),
+      KernelChoice.LongHashJoin,
+      None,
     )
     CountByKeyLowering.apply(longJoin).isEmpty shouldBe true
     val boxed = DistCollection(Seq(1 -> 10, 2 -> 20, 4 -> 1), partitions)
@@ -706,7 +719,12 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
     val bare = sortJoined.filterKeys((key: Int) => key == 1).countByKey
     ColumnarPlanner.lower(bare.plan).isEmpty shouldBe true
     val scan = PhysicalOp.Scan(PhysicalOp.Kind.Pairs, Seq.empty)
-    val hashed = PhysicalOp.HashJoin(PhysicalOp.Exchange(scan), PhysicalOp.Exchange(scan))
+    val hashed = PhysicalOp.TypedJoin(
+      PhysicalOp.Exchange(scan),
+      PhysicalOp.Exchange(scan),
+      KernelChoice.HashJoin,
+      None,
+    )
     val slotted = PhysicalOp.Filter(PhysicalOp.Project(hashed), PhysicalOp.Slot.Key)
     CountByKeyLowering.apply(slotted).map(_.shape) shouldBe Some(
       "CountByKey(Exchange(FilterKey(Project(HashJoin(Exchange(Scan), Exchange(Scan))))))",
@@ -715,7 +733,9 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
     val second = PhysicalOp.Filter(slotted, PhysicalOp.Slot.Value)
     CountByKeyLowering.apply(second).isEmpty shouldBe true
     val oneSide = PhysicalOp.Filter(
-      PhysicalOp.Project(PhysicalOp.SortMergeJoin(PhysicalOp.Exchange(scan), scan)),
+      PhysicalOp.Project(
+        PhysicalOp.TypedJoin(PhysicalOp.Exchange(scan), scan, KernelChoice.SortMergeJoin, None),
+      ),
       PhysicalOp.Slot.Key,
     )
     CountByKeyLowering.apply(oneSide).isEmpty shouldBe true

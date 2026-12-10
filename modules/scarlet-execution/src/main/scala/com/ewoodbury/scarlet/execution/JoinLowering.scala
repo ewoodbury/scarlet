@@ -166,42 +166,22 @@ private[execution] object JoinLowering:
       layout: PhysicalOp.Kind => Layout,
       hashed: PhysicalOp.Kind => PartitioningInfo,
   ): PartitioningInfo = op match
-    case _: PhysicalOp.HashJoin | _: PhysicalOp.SortMergeJoin | _: PhysicalOp.SortMergeLeftOuter |
-        _: PhysicalOp.SortMergeRightOuter | _: PhysicalOp.SortMergeFullOuter |
-        _: PhysicalOp.HashLeftOuter | _: PhysicalOp.HashRightOuter | _: PhysicalOp.HashFullOuter =>
-      hashed(PhysicalOp.Kind.Pairs)
-    case _: PhysicalOp.LongHashJoin | _: PhysicalOp.LongSortMergeJoin =>
-      hashed(PhysicalOp.Kind.LongPairs)
-    case op @ (_: PhysicalOp.StringHashJoin | _: PhysicalOp.StringSortMergeJoin |
-        _: PhysicalOp.IntLongHashJoin | _: PhysicalOp.IntLongSortMergeJoin |
-        _: PhysicalOp.IntLongHashLeftOuter | _: PhysicalOp.IntLongHashRightOuter |
-        _: PhysicalOp.IntLongHashFullOuter | _: PhysicalOp.IntLongSortMergeLeftOuter |
-        _: PhysicalOp.IntLongSortMergeRightOuter | _: PhysicalOp.IntLongSortMergeFullOuter |
-        _: PhysicalOp.LongHashLeftOuter | _: PhysicalOp.LongHashRightOuter |
-        _: PhysicalOp.LongHashFullOuter | _: PhysicalOp.LongSortMergeLeftOuter |
-        _: PhysicalOp.LongSortMergeRightOuter | _: PhysicalOp.LongSortMergeFullOuter |
-        _: PhysicalOp.StringHashLeftOuter | _: PhysicalOp.StringHashRightOuter |
-        _: PhysicalOp.StringHashFullOuter | _: PhysicalOp.StringSortMergeLeftOuter |
-        _: PhysicalOp.StringSortMergeRightOuter | _: PhysicalOp.StringSortMergeFullOuter) =>
-      hashed(op.kind)
-    case PhysicalOp.IntLongBroadcastJoin(left, right, buildSide) =>
-      broadcastProbe(left, right, buildSide, PhysicalOp.Kind.IntLongTriples, child, layout)
-    case PhysicalOp.BroadcastJoin(left, right, buildSide) =>
-      broadcastProbe(left, right, buildSide, PhysicalOp.Kind.Triples, child, layout)
-    case PhysicalOp.LongBroadcastJoin(left, right, buildSide) =>
-      broadcastProbe(left, right, buildSide, PhysicalOp.Kind.LongTriples, child, layout)
-    case PhysicalOp.StringBroadcastJoin(left, right, buildSide) =>
-      broadcastProbe(left, right, buildSide, PhysicalOp.Kind.StringTriples, child, layout)
-    // Left and full keep the left child's distribution. Right keeps the right child's.
-    // The kind is the broadcast node's own kind.
-    case _: PhysicalOp.BroadcastLeftOuter | _: PhysicalOp.LongBroadcastLeftOuter |
-        _: PhysicalOp.StringBroadcastLeftOuter | _: PhysicalOp.IntLongBroadcastLeftOuter |
-        _: PhysicalOp.BroadcastFullOuter | _: PhysicalOp.LongBroadcastFullOuter |
-        _: PhysicalOp.StringBroadcastFullOuter | _: PhysicalOp.IntLongBroadcastFullOuter =>
-      child(broadcastChild(op, takeRight = false)).copy(layout = layout(op.kind))
-    case _: PhysicalOp.BroadcastRightOuter | _: PhysicalOp.LongBroadcastRightOuter |
-        _: PhysicalOp.StringBroadcastRightOuter | _: PhysicalOp.IntLongBroadcastRightOuter =>
-      child(broadcastChild(op, takeRight = true)).copy(layout = layout(op.kind))
+    case PhysicalOp.TypedJoin(left, right, choice, buildSide) =>
+      JoinNode.publish(choice) match
+        case JoinNode.Publish.HashedPairs => hashed(PhysicalOp.Kind.Pairs)
+        case JoinNode.Publish.HashedLongPairs => hashed(PhysicalOp.Kind.LongPairs)
+        case JoinNode.Publish.HashedOwn => hashed(op.kind)
+        case JoinNode.Publish.BroadcastInner(kind) =>
+          val side = buildSide match
+            case Some(found) => found
+            case None =>
+              throw new IllegalStateException(s"${op.shape} is not a join layout")
+          broadcastProbe(left, right, side, kind, child, layout)
+        // Left and full keep the left child's distribution. Right keeps the right child's.
+        case JoinNode.Publish.KeepLeft =>
+          child(broadcastChild(op, takeRight = false)).copy(layout = layout(op.kind))
+        case JoinNode.Publish.KeepRight =>
+          child(broadcastChild(op, takeRight = true)).copy(layout = layout(op.kind))
     case other =>
       throw new IllegalStateException(s"${other.shape} is not a join layout")
 

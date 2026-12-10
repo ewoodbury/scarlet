@@ -232,32 +232,10 @@ private[execution] object ColumnUse:
     case _ => None
 
   private def joinPlace(op: PhysicalOp): Option[Place] = op match
-    case _: PhysicalOp.HashJoin | _: PhysicalOp.SortMergeJoin | _: PhysicalOp.BroadcastJoin |
-        _: PhysicalOp.LongHashJoin | _: PhysicalOp.LongSortMergeJoin |
-        _: PhysicalOp.LongBroadcastJoin | _: PhysicalOp.StringHashJoin |
-        _: PhysicalOp.StringSortMergeJoin | _: PhysicalOp.StringBroadcastJoin |
-        _: PhysicalOp.IntLongHashJoin | _: PhysicalOp.IntLongSortMergeJoin |
-        _: PhysicalOp.IntLongBroadcastJoin =>
-      Some(Place.Inner)
-    case _: PhysicalOp.HashLeftOuter | _: PhysicalOp.SortMergeLeftOuter |
-        _: PhysicalOp.BroadcastLeftOuter | _: PhysicalOp.LongHashLeftOuter |
-        _: PhysicalOp.LongSortMergeLeftOuter | _: PhysicalOp.LongBroadcastLeftOuter |
-        _: PhysicalOp.StringHashLeftOuter | _: PhysicalOp.StringSortMergeLeftOuter |
-        _: PhysicalOp.StringBroadcastLeftOuter | _: PhysicalOp.IntLongHashLeftOuter |
-        _: PhysicalOp.IntLongSortMergeLeftOuter | _: PhysicalOp.IntLongBroadcastLeftOuter =>
-      Some(Place.Left)
-    case _: PhysicalOp.HashRightOuter | _: PhysicalOp.SortMergeRightOuter |
-        _: PhysicalOp.BroadcastRightOuter | _: PhysicalOp.LongHashRightOuter |
-        _: PhysicalOp.LongSortMergeRightOuter | _: PhysicalOp.LongBroadcastRightOuter |
-        _: PhysicalOp.StringHashRightOuter | _: PhysicalOp.StringSortMergeRightOuter |
-        _: PhysicalOp.StringBroadcastRightOuter | _: PhysicalOp.IntLongHashRightOuter |
-        _: PhysicalOp.IntLongSortMergeRightOuter | _: PhysicalOp.IntLongBroadcastRightOuter =>
-      Some(Place.Right)
-    case _: PhysicalOp.HashFullOuter | _: PhysicalOp.SortMergeFullOuter |
-        _: PhysicalOp.BroadcastFullOuter | _: PhysicalOp.LongHashFullOuter |
-        _: PhysicalOp.LongSortMergeFullOuter | _: PhysicalOp.LongBroadcastFullOuter |
-        _: PhysicalOp.StringHashFullOuter | _: PhysicalOp.StringSortMergeFullOuter |
-        _: PhysicalOp.StringBroadcastFullOuter | _: PhysicalOp.IntLongHashFullOuter |
-        _: PhysicalOp.IntLongSortMergeFullOuter | _: PhysicalOp.IntLongBroadcastFullOuter =>
-      Some(Place.Full)
+    case PhysicalOp.TypedJoin(_, _, choice, _) =>
+      JoinNode.place(choice) match
+        case JoinClass.Place.Inner => Some(Place.Inner)
+        case JoinClass.Place.Left => Some(Place.Left)
+        case JoinClass.Place.Right => Some(Place.Right)
+        case JoinClass.Place.Full => Some(Place.Full)
     case _ => None

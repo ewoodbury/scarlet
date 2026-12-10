@@ -7,6 +7,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.execution.schema.KernelChoice
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 import ColumnPipeline.JoinInput
@@ -149,7 +150,12 @@ class TestIntPairFilterJoin extends AnyFlatSpec with Matchers with BeforeAndAfte
     (plan, op) match
       case (
             join @ AsJoin(left, right, _),
-            PhysicalOp.HashJoin(PhysicalOp.Exchange(leftOp), PhysicalOp.Exchange(rightOp)),
+            PhysicalOp.TypedJoin(
+              PhysicalOp.Exchange(leftOp),
+              PhysicalOp.Exchange(rightOp),
+              KernelChoice.HashJoin,
+              None,
+            ),
           ) =>
         (join, op, left, leftOp, right, rightOp)
       case _ => fail(s"join lowered to ${op.getClass.getName}")

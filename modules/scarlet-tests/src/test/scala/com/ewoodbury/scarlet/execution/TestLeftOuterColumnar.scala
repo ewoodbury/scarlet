@@ -9,6 +9,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.execution.schema.KernelChoice
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 import SortMergeOuterFixture.*
@@ -149,7 +150,8 @@ class TestLeftOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
         (Some(4), Some(13)),
       ),
     )
-    val build = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(Seq((Some(1), Some(100)), (Some(4), Some(7))))
+    val build = com.ewoodbury.scarlet.columnar.NullableCodec
+      .nullableIntPairs(Seq((Some(1), Some(100)), (Some(4), Some(7))))
     val parts = ColumnPipeline.broadcastLeftOuterJoin(
       Vector(probe),
       Vector(build),
@@ -204,13 +206,20 @@ class TestLeftOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
     val right = DistCollection(Seq(1 -> 20, 2 -> 30), 1).plan
     val broadcast = Plan.LeftOuterJoinOp(left, right, Some(Plan.JoinStrategy.Broadcast))
     ColumnarPlanner.lower(broadcast) match
-      case Some(PhysicalOp.BroadcastLeftOuter(_, _)) => succeed
+      case Some(PhysicalOp.TypedJoin(_, _, KernelChoice.BroadcastLeftOuter, None)) => succeed
       case other => fail(s"outer join recorded a build side: $other")
     val hashed = Plan.LeftOuterJoinOp(left, right, Some(Plan.JoinStrategy.ShuffleHash))
     val unhinted = Plan.LeftOuterJoinOp(left, right, None)
     val shuffleShape = "HashLeftOuter(Exchange(Scan), Exchange(Scan))"
     ColumnarPlanner.lower(hashed) match
-      case Some(PhysicalOp.HashLeftOuter(PhysicalOp.Exchange(_), PhysicalOp.Exchange(_))) =>
+      case Some(
+            PhysicalOp.TypedJoin(
+              PhysicalOp.Exchange(_),
+              PhysicalOp.Exchange(_),
+              KernelChoice.HashLeftOuter,
+              None,
+            ),
+          ) =>
         succeed
       case other => fail(s"shuffle left outer did not exchange both sides: $other")
     ColumnarPlanner.lower(unhinted).map(_.shape) shouldBe Some(shuffleShape)
@@ -453,7 +462,7 @@ class TestLeftOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
     val batch = parts.headOption.getOrElse(fail("missing probe batch"))
     batch.length should be > 3
     val scan = PhysicalOp.Scan(PhysicalOp.Kind.Pairs, Seq.empty[Partition[_]])
-    val op = PhysicalOp.BroadcastLeftOuter(scan, scan)
+    val op = PhysicalOp.TypedJoin(scan, scan, KernelChoice.BroadcastLeftOuter, None)
     // Outer rows share one decoder. The limit is what changes between the two calls.
     Seq(1, 3).foreach { limit =>
       ColumnMetrics.withSink(new CountingSink) {
@@ -770,7 +779,10 @@ class TestLeftOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
     )
     agree(decodedRight(parts), expectedNullBits)
     if emptySides then
-      val emptyProbe = join(Vector(com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(Seq.empty)), Vector(nullBitBuild))
+      val emptyProbe = join(
+        Vector(com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(Seq.empty)),
+        Vector(nullBitBuild),
+      )
       emptyProbe.map(_.length).sum shouldBe 0
       JoinDigest.fromOuter(decodedRight(emptyProbe)).total shouldBe 0L
       val emptyBuild = join(

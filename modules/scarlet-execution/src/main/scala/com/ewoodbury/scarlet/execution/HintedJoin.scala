@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.execution.schema.KernelChoice
 
 /**
  * The hinted int-inner join that count and reduce rewrite before they build an aggregate.
@@ -24,10 +25,29 @@ private[execution] object HintedJoin:
    * hash join that is already two exchanges is not this match.
    */
   def hashedInner(op: PhysicalOp): Option[PhysicalOp] = op match
-    case PhysicalOp.SortMergeJoin(PhysicalOp.Exchange(left), PhysicalOp.Exchange(right)) =>
-      Some(PhysicalOp.HashJoin(PhysicalOp.Exchange(left), PhysicalOp.Exchange(right)))
-    case PhysicalOp.BroadcastJoin(left, right, _) =>
-      Some(PhysicalOp.HashJoin(exchanged(left), exchanged(right)))
+    case PhysicalOp.TypedJoin(
+          PhysicalOp.Exchange(left),
+          PhysicalOp.Exchange(right),
+          KernelChoice.SortMergeJoin,
+          _,
+        ) =>
+      Some(
+        PhysicalOp.TypedJoin(
+          PhysicalOp.Exchange(left),
+          PhysicalOp.Exchange(right),
+          KernelChoice.HashJoin,
+          None,
+        ),
+      )
+    case PhysicalOp.TypedJoin(left, right, KernelChoice.BroadcastJoin, _) =>
+      Some(
+        PhysicalOp.TypedJoin(
+          exchanged(left),
+          exchanged(right),
+          KernelChoice.HashJoin,
+          None,
+        ),
+      )
     case _ => None
 
   /**
@@ -43,9 +63,11 @@ private[execution] object HintedJoin:
           if JoinLowering.acceptsShuffleHash(strategy) ||
             JoinLowering.hintedInnerHashed(strategy) =>
         op match
-          case PhysicalOp.HashJoin(
+          case PhysicalOp.TypedJoin(
                 PhysicalOp.Exchange(leftOp),
                 PhysicalOp.Exchange(rightOp),
+                KernelChoice.HashJoin,
+                _,
               ) =>
             Some((left, right, leftOp, rightOp))
           case _ => None
@@ -53,7 +75,9 @@ private[execution] object HintedJoin:
 
   /** A sort-merge or broadcast, including one under a filter. The join children are not read. */
   def hintedJoin(op: PhysicalOp): Boolean = op match
-    case PhysicalOp.SortMergeJoin(_, _) | PhysicalOp.BroadcastJoin(_, _, _) => true
+    case PhysicalOp.TypedJoin(_, _, KernelChoice.SortMergeJoin, _) |
+        PhysicalOp.TypedJoin(_, _, KernelChoice.BroadcastJoin, _) =>
+      true
     case PhysicalOp.Filter(inner, _) => hintedJoin(inner)
     case _ => false
 
