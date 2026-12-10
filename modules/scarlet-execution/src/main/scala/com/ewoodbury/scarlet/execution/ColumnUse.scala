@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.{Plan, TypedAggregate}
+import com.ewoodbury.scarlet.core.{Plan, TypedOpen}
 
 /**
  * Ordinals a pair or triple scan has to encode.
@@ -19,7 +19,7 @@ private[execution] object ColumnUse:
     walk(plan, op, fullWidth(op))
 
   private def walk(plan: Plan[_], op: PhysicalOp, parent: Set[Int]): Set[Int] =
-    walkAt(TypedAggregate.opened(plan), op, parent)
+    walkAt(TypedOpen(plan), op, parent)
 
   private def walkAt(
       plan: Plan[_],
@@ -106,21 +106,33 @@ private[execution] object ColumnUse:
       walk(source, child, parent union Set(0, 1))
     case (Plan.ExtremumByKeyOp(source, _), PhysicalOp.Agg(child, AggForm.IntExtremum(_))) =>
       walk(source, child, parent union Set(0, 1))
-    case (Plan.SortByIntKeyOp(source), PhysicalOp.SortByIntKey(child)) =>
+    case (Plan.SortByIntKeyOp(source), PhysicalOp.Sort(child, SortForm.SortByIntKey)) =>
       walk(source, child, parent union Set(0, 1))
-    case (Plan.SortByIntValueDescOp(source), PhysicalOp.SortByIntValueDesc(child)) =>
+    case (
+          Plan.SortByIntValueDescOp(source),
+          PhysicalOp.Sort(child, SortForm.SortByIntValueDesc),
+        ) =>
       walk(source, child, parent union Set(0, 1))
-    case (Plan.SortByLongKeyOp(source), PhysicalOp.SortByLongKey(child)) =>
+    case (Plan.SortByLongKeyOp(source), PhysicalOp.Sort(child, SortForm.SortByLongKey)) =>
       walk(source, child, parent union Set(0, 1))
-    case (Plan.SortByStringKeyOp(source), PhysicalOp.SortByStringKey(child)) =>
+    case (Plan.SortByStringKeyOp(source), PhysicalOp.Sort(child, SortForm.SortByStringKey)) =>
       walk(source, child, parent union Set(0, 1))
-    case (Plan.SortByLongValueDescOp(source), PhysicalOp.SortByLongValueDesc(child)) =>
+    case (
+          Plan.SortByLongValueDescOp(source),
+          PhysicalOp.Sort(child, SortForm.SortByLongValueDesc),
+        ) =>
       walk(source, child, parent union Set(0, 1))
-    case (Plan.SortByStringValueDescOp(source), PhysicalOp.SortByStringValueDesc(child)) =>
+    case (
+          Plan.SortByStringValueDescOp(source),
+          PhysicalOp.Sort(child, SortForm.SortByStringValueDesc),
+        ) =>
       walk(source, child, parent union Set(0, 1))
-    case (Plan.SortByIntLongKeyOp(source), PhysicalOp.SortByIntLongKey(child)) =>
+    case (Plan.SortByIntLongKeyOp(source), PhysicalOp.Sort(child, SortForm.SortByIntLongKey)) =>
       walk(source, child, parent union Set(0, 1))
-    case (Plan.SortByIntLongValueDescOp(source), PhysicalOp.SortByIntLongValueDesc(child)) =>
+    case (
+          Plan.SortByIntLongValueDescOp(source),
+          PhysicalOp.Sort(child, SortForm.SortByIntLongValueDesc),
+        ) =>
       walk(source, child, parent union Set(0, 1))
     case _ =>
       joinSides(plan, op) match

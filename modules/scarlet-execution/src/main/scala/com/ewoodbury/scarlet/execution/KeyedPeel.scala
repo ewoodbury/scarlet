@@ -73,5 +73,5 @@ private[execution] object KeyedPeel:
    */
   def sortDropsNullKey(op: PhysicalOp, batches: Vector[ColumnBatch]): Boolean =
     op match
-      case _: PhysicalOp.SortByIntKey => FoldedCount.absentIntKey(batches)
+      case PhysicalOp.Sort(_, SortForm.SortByIntKey) => FoldedCount.absentIntKey(batches)
       case _ => false

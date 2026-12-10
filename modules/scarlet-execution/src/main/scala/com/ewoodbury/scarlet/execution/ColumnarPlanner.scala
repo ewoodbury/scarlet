@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan, TypedAggregate}
+import com.ewoodbury.scarlet.core.{Partition, Plan, TypedOpen}
 
 /**
  * Lowers typed plans to [[PhysicalOp]] and runs that tree on the columnar kernels.
@@ -118,7 +118,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
   def lower(plan: Plan[_], query: QueryContext): Option[PhysicalOp] =
     inQuery(query) {
       val conf = query.conf
-      val expanded = TypedAggregate.opened(plan)
+      val expanded = TypedOpen(plan)
       if (!conf.columnarExecution) then None
       else if (!conf.traceLowering) then lowerPlan(expanded)
       else LoweringTrace.traced(expanded)(lowerPlan)
@@ -139,7 +139,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
       query: QueryContext,
   ): Option[Seq[Partition[A]]] =
     inQuery(query) {
-      val expanded = TypedAggregate.opened(plan)
+      val expanded = TypedOpen(plan)
       accepted(expanded, query) match
         case None => None
         case Some(op) => runLowered(expanded, op, query)
@@ -207,7 +207,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
     inQuery(query) {
       if (n <= 0) then Some(Seq.empty[A])
       else
-        val expanded = TypedAggregate.opened(plan)
+        val expanded = TypedOpen(plan)
         accepted(expanded, query) match
           case None => None
           case Some(op) if op.kind eq PhysicalOp.Kind.Columns =>
@@ -220,13 +220,14 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
 
   private[execution] def takeAccepted(plan: Plan[_], op: PhysicalOp, n: Int): Option[Seq[Any]] =
     op match
-      case _: PhysicalOp.SortByIntKey | _: PhysicalOp.SortByLongKey |
-          _: PhysicalOp.SortByStringKey | _: PhysicalOp.SortByLongValueDesc |
-          _: PhysicalOp.SortByStringValueDesc =>
+      case PhysicalOp.Sort(_, SortForm.SortByIntKey) | PhysicalOp.Sort(_, SortForm.SortByLongKey) |
+          PhysicalOp.Sort(_, SortForm.SortByStringKey) |
+          PhysicalOp.Sort(_, SortForm.SortByLongValueDesc) |
+          PhysicalOp.Sort(_, SortForm.SortByStringValueDesc) =>
         Some(
           ColumnarInterpreter.decodePrefixFor(ColumnarInterpreter.interpret(plan, op), n, op),
         )
-      case PhysicalOp.SortByIntValueDesc(child) =>
+      case PhysicalOp.Sort(child, SortForm.SortByIntValueDesc) =>
         plan match
           case Plan.SortByIntValueDescOp(source) =>
             Some(
@@ -337,7 +338,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
       query: QueryContext,
   ): Option[Long] =
     inQuery(query) {
-      val expanded = TypedAggregate.opened(plan)
+      val expanded = TypedOpen(plan)
       accepted(expanded, query).flatMap(op => ColumnarQuery.count(expanded, op))
     }
 
@@ -410,7 +411,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
       query: QueryContext,
   ): Option[Long] =
     inQuery(query) {
-      val expanded = TypedAggregate.opened(plan)
+      val expanded = TypedOpen(plan)
       accepted(expanded, query).flatMap(op => ColumnarQuery.sumInt(expanded, op))
     }
 
@@ -428,7 +429,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
       query: QueryContext,
   ): Option[Double] =
     inQuery(query) {
-      val expanded = TypedAggregate.opened(plan)
+      val expanded = TypedOpen(plan)
       accepted(expanded, query).flatMap(op => ColumnarQuery.sumDouble(expanded, op))
     }
 
@@ -444,7 +445,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
       query: QueryContext,
   ): Option[Float] =
     inQuery(query) {
-      val expanded = TypedAggregate.opened(plan)
+      val expanded = TypedOpen(plan)
       accepted(expanded, query).flatMap(op => ColumnarQuery.sumFloat(expanded, op))
     }
 
@@ -462,7 +463,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
       query: QueryContext,
   ): Option[Long] =
     inQuery(query) {
-      val expanded = TypedAggregate.opened(plan)
+      val expanded = TypedOpen(plan)
       accepted(expanded, query).flatMap(op => ColumnarQuery.sumLong(expanded, op))
     }
 
@@ -533,7 +534,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
             Plan.KeysOp(grouped),
             PhysicalOp.Column(agg @ PhysicalOp.Agg(_, AggForm.CountByKey), 0),
           ) =>
-        TypedAggregate.opened(grouped) match
+        TypedOpen(grouped) match
           case _: Plan.GroupByKeyOp[?, ?] =>
             // The child kind is Pairs, but the kernel publishes distinct keys, not pair batches.
             ColumnReduce.sumInt32(
@@ -807,8 +808,8 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
    */
   override protected def lowerPlan(plan: Plan[_]): Option[PhysicalOp] =
     val (peeled, steps) = elementSteps(plan, Int.MaxValue)
-    // A map or filter peels off a typed aggregate and leaves the rel as the base.
-    val base = TypedAggregate.opened(peeled)
+    // A map or filter peels off a typed aggregate or a typed sort and leaves the rel as the base.
+    val base = TypedOpen(peeled)
     steps match
       case Nil => lowerPlanNode(base)
       case List(ElementStep.Filter(_)) =>

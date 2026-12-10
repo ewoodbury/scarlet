@@ -1,7 +1,13 @@
 package com.ewoodbury.scarlet.execution.schema
 
 import com.ewoodbury.scarlet.core.Plan
-import com.ewoodbury.scarlet.execution.{AggForm, ColumnarPlanner, PhysicalOp, QueryContext}
+import com.ewoodbury.scarlet.execution.{
+  AggForm,
+  SortForm,
+  ColumnarPlanner,
+  PhysicalOp,
+  QueryContext,
+}
 
 /**
  * Tags the root [[ColumnarPlanner.lower]] returns today.
@@ -53,14 +59,14 @@ private[execution] object Describe:
         PhysicalOp.Agg(_, AggForm.StringCountSum) | PhysicalOp.Agg(_, AggForm.IntLongCountSum) =>
       KernelChoice.CountSum
     case _: PhysicalOp.JoinProbeSum => KernelChoice.JoinProbeSum
-    case _: PhysicalOp.SortByIntKey => KernelChoice.SortByIntKey
-    case _: PhysicalOp.SortByIntValueDesc => KernelChoice.SortByIntValueDesc
-    case _: PhysicalOp.SortByLongKey => KernelChoice.SortByLongKey
-    case _: PhysicalOp.SortByStringKey => KernelChoice.SortByStringKey
-    case _: PhysicalOp.SortByLongValueDesc => KernelChoice.SortByLongValueDesc
-    case _: PhysicalOp.SortByStringValueDesc => KernelChoice.SortByStringValueDesc
-    case _: PhysicalOp.SortByIntLongKey => KernelChoice.SortByIntLongKey
-    case _: PhysicalOp.SortByIntLongValueDesc => KernelChoice.SortByIntLongValueDesc
+    case PhysicalOp.Sort(_, SortForm.SortByIntKey) => KernelChoice.SortByIntKey
+    case PhysicalOp.Sort(_, SortForm.SortByIntValueDesc) => KernelChoice.SortByIntValueDesc
+    case PhysicalOp.Sort(_, SortForm.SortByLongKey) => KernelChoice.SortByLongKey
+    case PhysicalOp.Sort(_, SortForm.SortByStringKey) => KernelChoice.SortByStringKey
+    case PhysicalOp.Sort(_, SortForm.SortByLongValueDesc) => KernelChoice.SortByLongValueDesc
+    case PhysicalOp.Sort(_, SortForm.SortByStringValueDesc) => KernelChoice.SortByStringValueDesc
+    case PhysicalOp.Sort(_, SortForm.SortByIntLongKey) => KernelChoice.SortByIntLongKey
+    case PhysicalOp.Sort(_, SortForm.SortByIntLongValueDesc) => KernelChoice.SortByIntLongValueDesc
     case PhysicalOp.Agg(_, AggForm.GroupByKey) => KernelChoice.GroupByKey
     case PhysicalOp.Agg(_, AggForm.GroupedDecode) => KernelChoice.GroupedDecode
     case _: PhysicalOp.Dedupe => KernelChoice.Dedupe

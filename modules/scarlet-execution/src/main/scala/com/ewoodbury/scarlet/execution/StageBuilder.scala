@@ -341,7 +341,7 @@ object StageBuilder:
         dependencies,
       )
 
-    TypedAggregate.opened(plan) match {
+    TypedOpen(plan) match {
       // Base case: data source - don't create a stage yet, let operations chain to it
       case source: Plan.Source[_] =>
         val stageId = ctx.freshId()

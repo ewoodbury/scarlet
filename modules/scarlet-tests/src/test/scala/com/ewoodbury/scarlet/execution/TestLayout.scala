@@ -144,13 +144,13 @@ class TestLayout extends AnyFlatSpec with Matchers:
       Layout.ProbeSum
     Layout.ProbeSum should not be Layout.AssumedIntLong
     probe.schema shouldBe PhysicalSchema.IntLong
-    Layout.known(PhysicalOp.SortByIntKey(pairs)) shouldBe
+    Layout.known(PhysicalOp.Sort(pairs, SortForm.SortByIntKey)) shouldBe
       columns(LogicalType.Int32, LogicalType.Int32)
-    Layout.known(PhysicalOp.SortByIntValueDesc(pairs)) shouldBe
+    Layout.known(PhysicalOp.Sort(pairs, SortForm.SortByIntValueDesc)) shouldBe
       columns(LogicalType.Int32, LogicalType.Int32)
-    Layout.known(PhysicalOp.SortByLongKey(longPairs)) shouldBe
+    Layout.known(PhysicalOp.Sort(longPairs, SortForm.SortByLongKey)) shouldBe
       columns(LogicalType.Int64, LogicalType.Int64)
-    Layout.known(PhysicalOp.SortByStringKey(stringPairs)) shouldBe
+    Layout.known(PhysicalOp.Sort(stringPairs, SortForm.SortByStringKey)) shouldBe
       columns(LogicalType.Utf8Dict, LogicalType.Int32)
     val grouped = PhysicalOp.Agg(PhysicalOp.Exchange(pairs), AggForm.GroupByKey)
     Layout.known(grouped) shouldBe Layout.Grouped

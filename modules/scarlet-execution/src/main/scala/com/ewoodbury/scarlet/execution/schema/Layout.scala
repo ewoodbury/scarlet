@@ -1,7 +1,14 @@
 package com.ewoodbury.scarlet.execution.schema
 
 import com.ewoodbury.scarlet.columnar.LogicalType
-import com.ewoodbury.scarlet.execution.{AggForm, JoinClass, JoinNode, PhysicalOp, PhysicalSchema}
+import com.ewoodbury.scarlet.execution.{
+  AggForm,
+  SortForm,
+  JoinClass,
+  JoinNode,
+  PhysicalOp,
+  PhysicalSchema,
+}
 
 /**
  * Output columns of a [[PhysicalOp]], beside [[PhysicalOp.schema]].
@@ -105,8 +112,9 @@ private[execution] object Layout:
       columns(node.kind)
     case node @ PhysicalOp.Agg(_, AggForm.IntLongCountSum) =>
       columns(node.kind)
-    case PhysicalOp.Agg(_, AggForm.IntLongHashAggregate) | _: PhysicalOp.SortByIntLongKey |
-        _: PhysicalOp.SortByIntLongValueDesc =>
+    case PhysicalOp.Agg(_, AggForm.IntLongHashAggregate) |
+        PhysicalOp.Sort(_, SortForm.SortByIntLongKey) |
+        PhysicalOp.Sort(_, SortForm.SortByIntLongValueDesc) =>
       Output.IntLongPairs(
         Vector(
           ColumnLayout(ColumnType.Int32, NullPolicy.Nullable),
@@ -121,17 +129,17 @@ private[execution] object Layout:
       columns(node.kind)
     case _: PhysicalOp.JoinProbeSum =>
       ProbeSum
-    case node: PhysicalOp.SortByIntKey =>
+    case node @ PhysicalOp.Sort(_, SortForm.SortByIntKey) =>
       columns(node.kind)
-    case node: PhysicalOp.SortByIntValueDesc =>
+    case node @ PhysicalOp.Sort(_, SortForm.SortByIntValueDesc) =>
       columns(node.kind)
-    case node: PhysicalOp.SortByLongKey =>
+    case node @ PhysicalOp.Sort(_, SortForm.SortByLongKey) =>
       columns(node.kind)
-    case node: PhysicalOp.SortByStringKey =>
+    case node @ PhysicalOp.Sort(_, SortForm.SortByStringKey) =>
       columns(node.kind)
-    case node: PhysicalOp.SortByLongValueDesc =>
+    case node @ PhysicalOp.Sort(_, SortForm.SortByLongValueDesc) =>
       columns(node.kind)
-    case node: PhysicalOp.SortByStringValueDesc =>
+    case node @ PhysicalOp.Sort(_, SortForm.SortByStringValueDesc) =>
       columns(node.kind)
     // The side follows the stored choice. The kind stays the node's own kind.
     case node: PhysicalOp.TypedJoin =>

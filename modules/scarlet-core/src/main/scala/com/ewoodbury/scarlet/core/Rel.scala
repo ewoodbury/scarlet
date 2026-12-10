@@ -47,7 +47,7 @@ enum Rel:
       measures: Vector[Measure],
       kind: Option[AggKind] = None,
   )
-  case Sort(input: Rel, keys: Vector[SortKey])
+  case Sort(input: Rel, keys: Vector[SortKey], kind: Option[SortKind] = None)
   case Limit(input: Rel, count: Int, skip: Int)
   case Union(left: Rel, right: Rel)
   case Distinct(input: Rel)

@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Plan, TypedAggregate}
+import com.ewoodbury.scarlet.core.{Plan, TypedOpen}
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
 
 /**
@@ -114,7 +114,7 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
   ): Columns =
     // A whole-row filter or a triple map asks the join to keep null values. A bare join does not,
     // and a slot filter does not: its kernel rejects a clear bit.
-    val expanded = TypedAggregate.opened(plan)
+    val expanded = TypedOpen(plan)
     val absence = preserveAbsence || op.requestsTripleAbsence
     interpretAt(
       expanded,
@@ -134,7 +134,7 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
       selectedPartition: Option[Int],
       preserveAbsence: Boolean,
       ordinals: Set[Int],
-  ): Columns = (TypedAggregate.opened(plan), op) match
+  ): Columns = (TypedOpen(plan), op) match
     case (Plan.UnionOp(leftPlan, rightPlan), PhysicalOp.Union(leftOp, rightOp)) =>
       // A union is not partition-preserving, so take never drives it per partition. If a caller
       // ever passes a selected partition here, both sides would read their own partition i, which
@@ -199,7 +199,7 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
             0,
           ),
         ) =>
-      TypedAggregate.opened(grouped) match
+      TypedOpen(grouped) match
         case Plan.GroupByKeyOp(source) =>
           // Boundary guard: take refuses an aggregate, so a selector never reaches this arm.
           // The count node is the typed witness. This arm publishes distinct keys, not counts.
@@ -374,16 +374,19 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
         preserveAbsence,
         ordinals,
       )
-    case (Plan.SortByIntValueDescOp(source), PhysicalOp.SortByIntValueDesc(child)) =>
+    case (
+          Plan.SortByIntValueDescOp(source),
+          PhysicalOp.Sort(child, SortForm.SortByIntValueDesc),
+        ) =>
       // Boundary guard: take uses the heap arm, so a selector never reaches this collect path.
       require(selectedPartition.isEmpty, "a partition selector cannot run a sort")
       SortArms.sort(source, child, ordinals)
-    case (Plan.SortByIntKeyOp(source), PhysicalOp.SortByIntKey(child)) =>
+    case (Plan.SortByIntKeyOp(source), PhysicalOp.Sort(child, SortForm.SortByIntKey)) =>
       // Boundary guard: take runs the whole sort, so a selector never reaches this arm.
       require(selectedPartition.isEmpty, "a partition selector cannot run a sort")
       // The handoff copies the survivor index, drops those source batches, then radix-sorts.
       SelectedSort.intKey(source, child, ordinals)
-    case (Plan.SortByLongKeyOp(source), PhysicalOp.SortByLongKey(child)) =>
+    case (Plan.SortByLongKeyOp(source), PhysicalOp.Sort(child, SortForm.SortByLongKey)) =>
       // Boundary guard: take runs the whole sort, so a selector never reaches this arm.
       require(selectedPartition.isEmpty, "a partition selector cannot run a sort")
       // The `None` path is a scan or one long-pair project. Those write both columns. One key or
@@ -391,7 +394,7 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
       // is not applied to the scan under the project. RankSplitLong sorts that index and does not
       // call visitKeys.
       SelectedSort.longKey(source, child, ordinals)
-    case (Plan.SortByStringKeyOp(source), PhysicalOp.SortByStringKey(child)) =>
+    case (Plan.SortByStringKeyOp(source), PhysicalOp.Sort(child, SortForm.SortByStringKey)) =>
       // Boundary guard: take runs the whole sort, so a selector never reaches this arm.
       require(selectedPartition.isEmpty, "a partition selector cannot run a sort")
       // String-pair encode keeps a null key. A null key orders as "" and stays null. A filter
@@ -427,7 +430,10 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
           )
           StringRankSplitRuns.sortAndSplit(batches, width, workers, ColumnarPlanner.activeConf)
       Columns.StringPairs(sorted)
-    case (Plan.SortByLongValueDescOp(source), PhysicalOp.SortByLongValueDesc(child)) =>
+    case (
+          Plan.SortByLongValueDescOp(source),
+          PhysicalOp.Sort(child, SortForm.SortByLongValueDesc),
+        ) =>
       require(selectedPartition.isEmpty, "a partition selector cannot run a sort")
       Columns.LongPairs(
         ValueSort.longPairs(
@@ -443,7 +449,10 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
           ColumnarPlanner.shuffleWidth,
         ),
       )
-    case (Plan.SortByStringValueDescOp(source), PhysicalOp.SortByStringValueDesc(child)) =>
+    case (
+          Plan.SortByStringValueDescOp(source),
+          PhysicalOp.Sort(child, SortForm.SortByStringValueDesc),
+        ) =>
       require(selectedPartition.isEmpty, "a partition selector cannot run a sort")
       Columns.StringPairs(
         ValueSort.stringPairs(

@@ -379,11 +379,13 @@ private[execution] object FilterChain:
    */
   private[execution] def refuseNullSortKey(child: PhysicalOp, columns: Columns): Unit =
     val refused = (child, columns) match
-      case (_: PhysicalOp.SortByIntKey, Columns.Pairs(batches)) if batches.exists(nullKey) =>
+      case (PhysicalOp.Sort(_, SortForm.SortByIntKey), Columns.Pairs(batches))
+          if batches.exists(nullKey) =>
         Some("filter over sortByIntKey saw a null key the row path keeps")
-      case (_: PhysicalOp.SortByLongKey, Columns.LongPairs(batches)) if batches.exists(nullKey) =>
+      case (PhysicalOp.Sort(_, SortForm.SortByLongKey), Columns.LongPairs(batches))
+          if batches.exists(nullKey) =>
         Some("filter over sortByLongKey saw a null key the row path keeps")
-      case (_: PhysicalOp.SortByStringKey, Columns.StringPairs(batches))
+      case (PhysicalOp.Sort(_, SortForm.SortByStringKey), Columns.StringPairs(batches))
           if batches.exists(nullKey) =>
         Some("filter over sortByStringKey saw a null key the row path keeps")
       case _ => None

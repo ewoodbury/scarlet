@@ -10,9 +10,12 @@ import com.ewoodbury.scarlet.core.*
 private[execution] object WideOrderRows:
 
   def sort(plan: Plan[WideRow]): Seq[Partition[WideRow]] = plan match
-    case Plan.RelOp(Rel.Sort(input, keys), sources) =>
+    case Plan.RelOp(Rel.Sort(input, keys, None), sources) =>
       val rows =
-        ExecutionService.get.executePartitions(Plan.RelOp[WideRow](input, sources)).flatMap(_.data).toVector
+        ExecutionService.get
+          .executePartitions(Plan.RelOp[WideRow](input, sources))
+          .flatMap(_.data)
+          .toVector
       val sorted = rows.zipWithIndex
         .sortWith { case ((left, leftAt), (right, rightAt)) =>
           val compared = keys.foldLeft(0) { (state, key) =>
