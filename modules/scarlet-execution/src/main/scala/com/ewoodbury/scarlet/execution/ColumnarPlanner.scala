@@ -164,9 +164,6 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
       val decoded = op match
         case PhysicalOp.GroupedDecode(child) => GroupedDecode.partitions(plan, child)
         case sum: PhysicalOp.JoinProbeSum => JoinProbeAggregate.partitions(plan, sum)
-        // A one-step element pipeline is not a wide tree, even when a caller classified the scan
-        // as columns. The interpreter runs it. The wide stage refuses that shape.
-        case pipeline: PhysicalOp.Pipeline => decodeAccepted(plan, pipeline)
         case _ if op.kind eq PhysicalOp.Kind.Columns => ColumnStage.partitions(op, query)
         case _ => decodeAccepted(plan, op)
       Some(decoded.asInstanceOf[Seq[Partition[A]]])

@@ -135,16 +135,20 @@ private[execution] trait ColumnarPlannerNodes:
             collect(source, remaining - 1, ElementStep.Filter(predicate) :: steps)
           case Plan.MapOp(source, mapper) =>
             collect(source, remaining - 1, ElementStep.Project(mapper) :: steps)
-          // The steps of a rel chain live on the physical pipeline. The plan under them is the
-          // source the rel was built over, so the count is consumed in one step.
-          case Plan.RelOp(_, sources) if sources.nonEmpty =>
-            (sources.head, steps)
           case _ => (current, steps)
 
     collect(plan, limit, Nil)
 
-  /** The plan under the outer `count` element steps of `plan`. */
-  private[execution] def below(plan: Plan[_], count: Int): Plan[_] = elementSteps(plan, count)._1
+  /**
+   * The plan under the outer `count` element steps of `plan`.
+   *
+   * A rel chain is one node, not `count` map and filter nodes. The steps live on the physical
+   * pipeline, and the source the chain was built over is the scan those steps read.
+   */
+  private[execution] def below(plan: Plan[_], count: Int): Plan[_] = plan match
+    case Plan.RelOp(_, sources) if count > 0 =>
+      sources.headOption.getOrElse(elementSteps(plan, count)._1)
+    case other => elementSteps(other, count)._1
 
   /**
    * One [[PhysicalOp.Pipeline]] per element chain, for a caller that carries the steps in a
@@ -166,7 +170,9 @@ private[execution] trait ColumnarPlannerNodes:
       child.kind match
         case PhysicalOp.Kind.Ints | PhysicalOp.Kind.Longs | PhysicalOp.Kind.Floats |
             PhysicalOp.Kind.Float32s | PhysicalOp.Kind.Strings =>
-          Some(PhysicalOp.Pipeline(child, steps))
+          // One filter stays [[PhysicalOp.Filter]]. A dictionary string filter splits out. A run
+          // of steps is one pipeline. [[lowerElementSteps]] is that decision.
+          lowerElementSteps(child, steps)
         case _ => None
 
   protected def lowerElementSteps(

@@ -38,9 +38,9 @@ class TestElementRel extends AnyFlatSpec with Matchers:
     rest shouldBe empty
     op
 
-  private def values(op: PhysicalOp): Seq[Int] =
+  private def values(rel: Rel, op: PhysicalOp): Seq[Int] =
     ColumnarPlanner
-      .runLowered[Int](ints, op, QueryContext.compatibility)
+      .runLowered[Int](Plan.RelOp(rel, Vector(ints)), op, QueryContext.compatibility)
       .getOrElse(fail("the element chain was not lowered"))
       .flatMap(_.data.iterator)
 
@@ -51,7 +51,7 @@ class TestElementRel extends AnyFlatSpec with Matchers:
 
   "a closure filter" should "agree with the plan filter it replaces" in {
     val rel = Rel.FilterOpaque(Rel.ElemScan(), even)
-    val viaRel = values(lowered(rel).getOrElse(fail("no element filter")))
+    val viaRel = values(rel, lowered(rel).getOrElse(fail("no element filter")))
     val viaPlan = ColumnarPlanner
       .runLowered[Int](
         Plan.FilterOp(ints, even),
@@ -66,9 +66,13 @@ class TestElementRel extends AnyFlatSpec with Matchers:
 
   "a closure project" should "agree with the plan map it replaces" in {
     val rel = Rel.Project(Rel.ElemScan(), Vector(opaque(plusOne, "v")))
-    val viaRel = values(lowered(rel).getOrElse(fail("no element project")))
+    val viaRel = values(rel, lowered(rel).getOrElse(fail("no element project")))
     val viaPlan = ColumnarPlanner
-      .runLowered[Int](ints, ColumnarPlanner.lower(Plan.MapOp(ints, plusOne)).get, QueryContext.compatibility)
+      .runLowered[Int](
+        ints,
+        ColumnarPlanner.lower(Plan.MapOp(ints, plusOne)).get,
+        QueryContext.compatibility,
+      )
       .getOrElse(fail("the plan map was not lowered"))
       .flatMap(_.data.iterator)
     viaRel shouldBe viaPlan
@@ -77,7 +81,7 @@ class TestElementRel extends AnyFlatSpec with Matchers:
 
   "a filter under a project" should "run as one element chain" in {
     val rel = Rel.Project(Rel.FilterOpaque(Rel.ElemScan(), even), Vector(opaque(plusOne, "v")))
-    values(lowered(rel).getOrElse(fail("no element chain"))) shouldBe Seq(3, 5)
+    values(rel, lowered(rel).getOrElse(fail("no element chain"))) shouldBe Seq(3, 5)
   }
 
   "a wide scan" should "not read an element source" in {
@@ -89,6 +93,7 @@ class TestElementRel extends AnyFlatSpec with Matchers:
   }
 
   "an element project" should "refuse a spec that is not the element itself" in {
-    val spec = Vector((Expr.Opaque(plusOne, Vector(Expr.Col(1)), ColumnKind.Int32, "Int => Int"), "v"))
+    val spec =
+      Vector((Expr.Opaque(plusOne, Vector(Expr.Col(1)), ColumnKind.Int32, "Int => Int"), "v"))
     RelStage.physical(Rel.Project(Rel.ElemScan(), spec), Vector(ints))._1.isEmpty shouldBe true
   }

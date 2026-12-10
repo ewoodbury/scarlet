@@ -6,8 +6,10 @@ package com.ewoodbury.scarlet.core
  * A typed `map` or `filter` only becomes an element chain when the compiler can see the element
  * type and the closure declares the specialised `apply` that goes with it. The source carries no
  * schema, so the kind is stated here, where the closure is still typed. An instance exists only
- * for the five kinds the element kernels run; a pair, a triple or a wide row has none and the
- * collection keeps its [[Plan.MapOp]] and row path.
+ * for int, long, double, and string, the kinds one element pipeline runs. A 32-bit float has a
+ * one-step kernel and stays a [[Plan.MapOp]]: two steps stay on the row path, and a rel would
+ * lower that stack. A pair, a triple, or a wide row has none and the collection keeps its row
+ * path.
  *
  * The witness table lives here rather than in execution because both the plan builder and the
  * planner need it. [[FunctionWitness.declaredSignature]] does the reflection; this names the
@@ -34,7 +36,11 @@ private[scarlet] trait ElemKindLowPriority:
 
 private[scarlet] object ElemKind extends ElemKindLowPriority:
 
-  /** A kind whose closures are specialised on a primitive argument. */
+  /**
+   * A kind whose closures are specialised on a primitive argument.
+   *
+   * The predicate name is the return type, then the argument. `Int => Boolean` is `apply$mcZI$sp`.
+   */
   private def primitive[A](
       kind: ColumnKind,
       argument: Class[?],
@@ -60,9 +66,10 @@ private[scarlet] object ElemKind extends ElemKindLowPriority:
       )
 
   /**
-   * A string element. `String => String` is a plain `apply` with an erasure bridge, so both checks
-   * allow one: a LambdaMetafactory spin declares `apply(String): String` and
-   * `apply(Object): Object`.
+   * A string element. `String => String` is a plain `apply` with an erasure bridge, so the map
+   * check allows one: a LambdaMetafactory spin declares `apply(String): String` and
+   * `apply(Object): Object`. `String` is not a specialised argument, so `String => Boolean`
+   * returns a boxed `java.lang.Boolean`, not a primitive `boolean`.
    */
   private val strings: ElemKind[String] = new ElemKind[String]:
     def column: Option[ColumnKind] = Some(ColumnKind.Utf8)
@@ -79,20 +86,17 @@ private[scarlet] object ElemKind extends ElemKindLowPriority:
         function,
         "apply",
         classOf[String],
-        classOf[Boolean],
+        classOf[java.lang.Boolean],
         allowBridge = true,
       )
 
   given ints: ElemKind[Int] =
-    primitive[Int](ColumnKind.Int32, classOf[Int], "apply$mcII$sp", "apply$mcIZ$sp")
+    primitive[Int](ColumnKind.Int32, classOf[Int], "apply$mcII$sp", "apply$mcZI$sp")
 
   given longs: ElemKind[Long] =
-    primitive[Long](ColumnKind.Int64, classOf[Long], "apply$mcJJ$sp", "apply$mcJZ$sp")
+    primitive[Long](ColumnKind.Int64, classOf[Long], "apply$mcJJ$sp", "apply$mcZJ$sp")
 
   given doubles: ElemKind[Double] =
-    primitive[Double](ColumnKind.Float64, classOf[Double], "apply$mcDD$sp", "apply$mcDZ$sp")
-
-  given floats: ElemKind[Float] =
-    primitive[Float](ColumnKind.Float32, classOf[Float], "apply$mcFF$sp", "apply$mcFZ$sp")
+    primitive[Double](ColumnKind.Float64, classOf[Double], "apply$mcDD$sp", "apply$mcZD$sp")
 
   given string: ElemKind[String] = strings
