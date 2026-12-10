@@ -18,16 +18,15 @@ private[execution] object PhysicalOpShape:
       s"IntExtremum(${child.shape},$which)"
     case Agg(child, form) =>
       s"${form.productPrefix}(${child.shape})"
+    case Sort(child, form) =>
+      s"${form.productPrefix}(${child.shape})"
     case _: Union | _: WideIntersect | _: WideExcept =>
       render(op, 2, ", ", "pair shape expected two children")
     case Scan(_, _) => "Scan"
     case Filter(child, slot) => s"${slot.label}(${child.shape})"
     case Pipeline(child, steps) => s"Pipeline${steps.size}(${child.shape})"
     case _: Project | _: WideDistinct | _: WideWindow | _: Dedupe | _: Exchange | _: MapValue |
-        _: IntLongMapValue | _: MapKey | _: SortByIntKey | _: SortByIntValueDesc |
-        _: SortByLongKey | _: SortByStringKey | _: SortByLongValueDesc | _: SortByStringValueDesc |
-        _: SortByIntLongKey | _: SortByIntLongValueDesc | _: WideGroup | _: WideGroupList |
-        _: WideSort =>
+        _: IntLongMapValue | _: MapKey | _: WideGroup | _: WideGroupList | _: WideSort =>
       render(op, 1, ", ", "unary shape expected one child")
     case Column(child, columnOrdinal) =>
       val label = columnOrdinal match

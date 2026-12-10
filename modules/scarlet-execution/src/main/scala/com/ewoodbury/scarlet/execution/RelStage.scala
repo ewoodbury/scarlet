@@ -128,7 +128,8 @@ private[execution] object RelStage:
     case Rel.Aggregate(input, keys, measures, None) =>
       val (child, rest) = physical(input, sources)
       (child.flatMap(op => group(op, keys, measures)), rest)
-    case Rel.Sort(input, keys) =>
+    case Rel.Sort(_, _, Some(_)) => (None, sources)
+    case Rel.Sort(input, keys, None) =>
       val (child, rest) = physical(input, sources)
       (child.flatMap(op => sort(op, keys)), rest)
     case Rel.Limit(input, count, skip) =>
@@ -234,7 +235,9 @@ private[execution] object RelStage:
           .flatMap(fields => project(columnScan(parts, fields), spec)) match
           case Some(op) => (ColumnStage.partitions(op, query), rest)
           case None => throw refused(rel)
-    case Rel.Sort(input, keys) =>
+    case Rel.Sort(_, _, Some(_)) =>
+      throw refused(rel)
+    case Rel.Sort(input, keys, None) =>
       val (parts, rest) = run(input, sources, query)
       val fields = WidePack.fieldsFromParts(parts).getOrElse {
         throw new IllegalArgumentException("rel sort has no schema")

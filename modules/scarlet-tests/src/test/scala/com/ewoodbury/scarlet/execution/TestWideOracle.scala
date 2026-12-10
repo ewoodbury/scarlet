@@ -94,7 +94,7 @@ class TestWideOracle extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     case Rel.Scan(_, rows) => rows
     case Rel.Project(input, _) => firstScan(input)
     case Rel.Filter(input, _, _) => firstScan(input)
-    case Rel.Sort(input, _) => firstScan(input)
+    case Rel.Sort(input, _, _) => firstScan(input)
     case Rel.Aggregate(input, _, _, _) => firstScan(input)
     case _ => None
 

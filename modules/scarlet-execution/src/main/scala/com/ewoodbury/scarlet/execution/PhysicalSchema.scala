@@ -38,8 +38,9 @@ private[execution] object PhysicalSchema:
       IntLong
     case PhysicalOp.MapValue(child) if IntLongParents.widened(child) =>
       IntLong
-    case PhysicalOp.Agg(_, AggForm.IntLongHashAggregate) | _: PhysicalOp.SortByIntLongKey |
-        _: PhysicalOp.SortByIntLongValueDesc =>
+    case PhysicalOp.Agg(_, AggForm.IntLongHashAggregate) |
+        PhysicalOp.Sort(_, SortForm.SortByIntLongKey) |
+        PhysicalOp.Sort(_, SortForm.SortByIntLongValueDesc) =>
       IntLong
     case other =>
       ofKind(other.kind)

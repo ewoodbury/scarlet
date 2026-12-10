@@ -107,17 +107,17 @@ class TestSortBinding extends BindingSources:
     ColumnBinding.asked(sortChild(lowered), operator) shouldBe Some(tag)
 
   private def sortChild(lowered: Option[PhysicalOp]): PhysicalOp = lowered match
-    case Some(PhysicalOp.SortByIntKey(child)) => child
-    case Some(PhysicalOp.SortByIntValueDesc(child)) => child
-    case Some(PhysicalOp.SortByLongKey(child)) => child
-    case Some(PhysicalOp.SortByStringKey(child)) => child
+    case Some(PhysicalOp.Sort(child, SortForm.SortByIntKey)) => child
+    case Some(PhysicalOp.Sort(child, SortForm.SortByIntValueDesc)) => child
+    case Some(PhysicalOp.Sort(child, SortForm.SortByLongKey)) => child
+    case Some(PhysicalOp.Sort(child, SortForm.SortByStringKey)) => child
     case other => fail(s"expected a sort, got $other")
 
   private def sortClass(lowered: Option[PhysicalOp], name: String): Unit =
     val found = lowered match
-      case Some(_: PhysicalOp.SortByIntKey) => "SortByIntKey"
-      case Some(_: PhysicalOp.SortByIntValueDesc) => "SortByIntValueDesc"
-      case Some(_: PhysicalOp.SortByLongKey) => "SortByLongKey"
-      case Some(_: PhysicalOp.SortByStringKey) => "SortByStringKey"
+      case Some(PhysicalOp.Sort(_, SortForm.SortByIntKey)) => "SortByIntKey"
+      case Some(PhysicalOp.Sort(_, SortForm.SortByIntValueDesc)) => "SortByIntValueDesc"
+      case Some(PhysicalOp.Sort(_, SortForm.SortByLongKey)) => "SortByLongKey"
+      case Some(PhysicalOp.Sort(_, SortForm.SortByStringKey)) => "SortByStringKey"
       case other => fail(s"expected $name, got $other")
     found shouldBe name

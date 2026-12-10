@@ -261,6 +261,7 @@ private[execution] object RowBoundary:
       case Plan.Source(_, descriptor) => numeric(descriptor)
       case _: Plan.JoinOp[?, ?, ?] => false
       case Plan.RelOp(Rel.Aggregate(_, _, _, Some(_)), Vector(source)) => trusted(source)
+      case Plan.RelOp(Rel.Sort(_, _, Some(_)), Vector(source)) => trusted(source)
       case Plan.RelOp(rel, sources) => narrowRel(rel) && sources.forall(trusted)
       case _: Plan.LeftOuterJoinOp[?, ?, ?] => false
       case _: Plan.RightOuterJoinOp[?, ?, ?] => false

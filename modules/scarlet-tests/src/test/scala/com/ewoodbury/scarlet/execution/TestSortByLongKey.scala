@@ -7,7 +7,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{Plan, ScarletConf, TypedSort}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -290,12 +290,12 @@ class TestSortByLongKey
     collect(onStack) shouldBe rowCollect(onStack)
     collect(onStack) shouldBe Seq(3L -> 20L, 4L -> 30L)
     ColumnarPlanner.lower(second.plan).shouldBeEmpty
-    val filteredPlan = byKey.plan match
+    val filteredPlan = TypedSort.opened(byKey.plan) match
       case Plan.SortByLongKeyOp(child) => child
       case _ => fail("expected SortByLongKeyOp")
     val filterOp =
       ColumnarPlanner.lower(byKey.plan).getOrElse(fail("expected a slot sort")) match
-        case PhysicalOp.SortByLongKey(inner) => inner
+        case PhysicalOp.Sort(inner, SortForm.SortByLongKey) => inner
         case _ => fail("expected SortByLongKey")
     // childOf stops at the project, so the index is the projected pairs, not the pre-project scan.
     FilterChain.selected(
@@ -321,12 +321,12 @@ class TestSortByLongKey
     collect(keyedSort) shouldBe Seq(2 -> 10, 3 -> 20, 4 -> 30)
     collect(keyedSort) shouldBe rowCollect(keyedSort)
     collectAt(keyedSort, 1) shouldBe collectAt(keyedSort, 8192)
-    val sortPlan = keyedSort.plan match
+    val sortPlan = TypedSort.opened(keyedSort.plan) match
       case Plan.SortByIntKeyOp(sourcePlan) => sourcePlan
       case _ => fail("expected SortByIntKeyOp")
     val mappedChild =
       ColumnarPlanner.lower(keyedSort.plan).getOrElse(fail("expected a key sort")) match
-        case PhysicalOp.SortByIntKey(child) => child
+        case PhysicalOp.Sort(child, SortForm.SortByIntKey) => child
         case _ => fail("expected SortByIntKey")
     FilterChain
       .selected(
@@ -421,7 +421,10 @@ class TestSortByLongKey
 
   it should "fall back when a filter over the sort sees a null long key" in {
     val batch = longNullable(Seq((None, Some(1)), (Some(2), Some(3))))
-    val sort = PhysicalOp.SortByLongKey(PhysicalOp.Scan(PhysicalOp.Kind.LongPairs, Seq.empty))
+    val sort = PhysicalOp.Sort(
+      PhysicalOp.Scan(PhysicalOp.Kind.LongPairs, Seq.empty),
+      SortForm.SortByLongKey,
+    )
     val thrown = the[ColumnarFallback] thrownBy {
       FilterChain.refuseNullSortKey(sort, ColumnarInterpreter.Columns.LongPairs(Vector(batch)))
     }
@@ -601,8 +604,9 @@ class TestSortByLongKey
       parts: Vector[ColumnBatch],
   ): Seq[Seq[(Option[Long], Option[Long])]] =
     parts.map { batch =>
-      com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableIntPairs(batch).map { (key, value) =>
-        (key.map(_.toLong), value.map(_.toLong))
+      com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableIntPairs(batch).map {
+        (key, value) =>
+          (key.map(_.toLong), value.map(_.toLong))
       }
     }
 

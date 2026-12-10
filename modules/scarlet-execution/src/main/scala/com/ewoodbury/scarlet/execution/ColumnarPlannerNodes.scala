@@ -4,7 +4,7 @@ import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.api.DictionaryStringPredicate
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf, TypedAggregate}
+import com.ewoodbury.scarlet.core.{Plan, ScarletConf, TypedOpen}
 
 import ColumnarPlanner.ElementStep
 
@@ -62,7 +62,7 @@ private[execution] trait ColumnarPlannerNodes:
     case Plan.FilterValuesOp(source, _) =>
       columnFilter(source, PhysicalOp.Slot.Value)
     case Plan.KeysOp(grouped) =>
-      TypedAggregate.opened(grouped) match
+      TypedOpen(grouped) match
         case Plan.GroupByKeyOp(source) =>
           KeyValueLowering.groupKeys(source, lowerChild)
         case source =>
@@ -345,19 +345,19 @@ private[execution] trait ColumnarPlannerNodes:
     case PhysicalOp.MapValue(child) => infoOf(child)
     case PhysicalOp.IntLongMapValue(child) => infoOf(child)
     case PhysicalOp.MapKey(child) => infoOf(child).withoutPairDistribution
-    case _: PhysicalOp.SortByIntKey | _: PhysicalOp.SortByLongKey =>
+    case PhysicalOp.Sort(_, SortForm.SortByIntKey) | PhysicalOp.Sort(_, SortForm.SortByLongKey) =>
       SortLowering.info(shuffleWidth, layoutOf(PhysicalOp.Kind.Pairs))
-    case _: PhysicalOp.SortByIntValueDesc =>
+    case PhysicalOp.Sort(_, SortForm.SortByIntValueDesc) =>
       SortLowering.infoValueDesc(shuffleWidth, layoutOf(PhysicalOp.Kind.Pairs))
-    case _: PhysicalOp.SortByStringKey =>
+    case PhysicalOp.Sort(_, SortForm.SortByStringKey) =>
       SortLowering.info(shuffleWidth, layoutOf(PhysicalOp.Kind.StringPairs))
-    case _: PhysicalOp.SortByLongValueDesc =>
+    case PhysicalOp.Sort(_, SortForm.SortByLongValueDesc) =>
       SortLowering.infoValueDesc(shuffleWidth, layoutOf(PhysicalOp.Kind.LongPairs))
-    case _: PhysicalOp.SortByStringValueDesc =>
+    case PhysicalOp.Sort(_, SortForm.SortByStringValueDesc) =>
       SortLowering.infoValueDesc(shuffleWidth, layoutOf(PhysicalOp.Kind.StringPairs))
-    case _: PhysicalOp.SortByIntLongKey =>
+    case PhysicalOp.Sort(_, SortForm.SortByIntLongKey) =>
       SortLowering.info(shuffleWidth, layoutOf(PhysicalOp.Kind.Pairs))
-    case _: PhysicalOp.SortByIntLongValueDesc =>
+    case PhysicalOp.Sort(_, SortForm.SortByIntLongValueDesc) =>
       SortLowering.infoValueDesc(shuffleWidth, layoutOf(PhysicalOp.Kind.Pairs))
     case PhysicalOp.Agg(_, AggForm.HashAggregate(_)) |
         PhysicalOp.Agg(_, AggForm.LongHashAggregate) =>

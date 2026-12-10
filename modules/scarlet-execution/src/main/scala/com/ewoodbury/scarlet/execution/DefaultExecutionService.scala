@@ -96,6 +96,11 @@ class DefaultExecutionService extends ExecutionService {
     case Plan.RelOp(Rel.Aggregate(_, _, _, Some(_)), _) =>
       executePartitions(TypedAggregate.opened(plan), query)
 
+    // A typed sort is the old key or value sort. Wide SQL leaves the kind unset and stays on
+    // [[RelStage]].
+    case Plan.RelOp(Rel.Sort(_, _, Some(_)), _) =>
+      executePartitions(TypedSort.opened(plan), query)
+
     case Plan.RelOp(rel, sources) =>
       relPartitions(rel, sources, query)
 
@@ -220,6 +225,8 @@ class DefaultExecutionService extends ExecutionService {
         ColumnarPlanner.tryCount(plan, query).getOrElse(countAfterMiss(plan, query))
       case Plan.RelOp(Rel.Aggregate(_, _, _, Some(_)), _) =>
         count(TypedAggregate.opened(plan), query)
+      case Plan.RelOp(Rel.Sort(_, _, Some(_)), _) =>
+        count(TypedSort.opened(plan), query)
       case Plan.RelOp(rel, sources) =>
         RelStage.rowCount(rel, sources, query)
       case _ =>
@@ -540,6 +547,8 @@ class DefaultExecutionService extends ExecutionService {
         runRow(plan, query)
       case Plan.RelOp(Rel.Aggregate(_, _, _, Some(_)), _) =>
         rowPartitions(TypedAggregate.opened(plan), query)
+      case Plan.RelOp(Rel.Sort(_, _, Some(_)), _) =>
+        rowPartitions(TypedSort.opened(plan), query)
       case Plan.RelOp(rel, sources) if sources.nonEmpty =>
         relPartitions(rel, sources, query)
       case _ => runRow(plan, query)

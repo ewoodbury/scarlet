@@ -39,12 +39,12 @@ private[execution] object PhysicalOpKind:
         case _ => PhysicalOp.Kind.Pairs
     case IntLongMapValue(child) => child.kind
     case MapKey(_) => PhysicalOp.Kind.Pairs
-    case SortByIntKey(_) => PhysicalOp.Kind.Pairs
-    case SortByIntValueDesc(_) => PhysicalOp.Kind.Pairs
-    case SortByLongKey(_) => PhysicalOp.Kind.LongPairs
-    case SortByStringKey(_) => PhysicalOp.Kind.StringPairs
-    case SortByLongValueDesc(_) => PhysicalOp.Kind.LongPairs
-    case SortByStringValueDesc(_) => PhysicalOp.Kind.StringPairs
+    case Sort(_, SortForm.SortByIntKey | SortForm.SortByIntValueDesc) =>
+      PhysicalOp.Kind.Pairs
+    case Sort(_, SortForm.SortByLongKey | SortForm.SortByLongValueDesc) =>
+      PhysicalOp.Kind.LongPairs
+    case Sort(_, SortForm.SortByStringKey | SortForm.SortByStringValueDesc) =>
+      PhysicalOp.Kind.StringPairs
     case Agg(_, AggForm.HashAggregate(_)) => PhysicalOp.Kind.Pairs
     case Agg(_, AggForm.LongHashAggregate) => PhysicalOp.Kind.LongPairs
     case Agg(_, AggForm.StringHashAggregate) => PhysicalOp.Kind.StringPairs
@@ -80,7 +80,8 @@ private[execution] object PhysicalOpKind:
     case Agg(_, AggForm.StringCountSum) => PhysicalOp.Kind.StringCountSums
     case Agg(_, AggForm.IntLongHashAggregate) => PhysicalOp.Kind.Pairs
     case Agg(_, AggForm.IntLongCountSum) => PhysicalOp.Kind.CountSums
-    case SortByIntLongKey(_) | SortByIntLongValueDesc(_) => PhysicalOp.Kind.Pairs
+    case Sort(_, SortForm.SortByIntLongKey | SortForm.SortByIntLongValueDesc) =>
+      PhysicalOp.Kind.Pairs
     case TypedJoin(_, _, choice, _) => JoinNode.outputKind(choice)
     case JoinProbeSum(_, _, _) => PhysicalOp.Kind.IntLongSums
     case WideFilter(child, _, _) => child.kind

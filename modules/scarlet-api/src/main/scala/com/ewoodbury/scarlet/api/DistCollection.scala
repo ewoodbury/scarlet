@@ -632,10 +632,10 @@ final case class DistCollection[A](plan: Plan[A]):
     DistCollection(Plan.SortByOp(this.plan, keyFunc, ordering))
 
   /**
-   * Sorts `(Int, Int)` pairs ascending by column 0. Builds [[Plan.SortByIntKeyOp]] from the
-   * key-value plan. Generic [[sortBy]] stays an opaque [[Plan.SortByOp]] and runs on the row path.
-   * A scan of int pairs lowers to a columnar rank split. An int-pair filter, including a stack of
-   * one, sorts the survivor index and does not gather first. One int-pair project, one
+   * Sorts `(Int, Int)` pairs ascending by column 0. Stores [[Rel.Sort]] of kind
+   * [[SortKind.IntKey]]. Generic [[sortBy]] stays an opaque [[Plan.SortByOp]] and runs on the row
+   * path. A scan of int pairs lowers to a columnar rank split. An int-pair filter, including a
+   * stack of one, sorts the survivor index and does not gather first. One int-pair project, one
    * `mapIntKey`, or one `filterKeys` or `filterValues` immediately above that map, on that scan or
    * filter stack lowers too. Neither function is read. A null input key stays null, is not passed
    * to `mapIntKey` or a key predicate, and orders as zero. A second slot, a whole-row filter above
@@ -647,28 +647,28 @@ final case class DistCollection[A](plan: Plan[A]):
    * in-memory split runs and writes nothing.
    */
   def sortByIntKey(using ev: A =:= (Int, Int)): DistCollection[(Int, Int)] =
-    DistCollection(Plan.SortByIntKeyOp(kvPlan))
+    DistCollection(TypedSort.plan(kvPlan, SortKind.IntKey))
 
   /**
-   * Sorts `(Int, Int)` pairs by column 1 descending, then column 0 ascending. Builds
-   * [[Plan.SortByIntValueDescOp]] from the key-value plan. Generic [[sortBy]] stays an opaque
-   * [[Plan.SortByOp]] and runs on the row path. A scan of int pairs, or a filter chain over one,
-   * lowers. One `mapIntKey`, and one `filterKeys` or `filterValues` immediately above it, lower
-   * too. One int-pair project on that scan or filter stack lowers. One int `mapValues` on that
-   * scan or filter stack lowers. Neither function is read. A null value stays null and is not
-   * passed to `mapValues`. `take(n)` is a bounded heap of `n` rows when `n` is below the live row
-   * count, and the full sort when `n` covers every live row. Collect is that same full order. A
-   * second map, a slot above that project or above `mapValues`, a second slot, a whole-row filter,
-   * an aggregate, or a join under the sort stays on the row path. A null value or key orders as
-   * zero and stays null. Ties keep input order.
+   * Sorts `(Int, Int)` pairs by column 1 descending, then column 0 ascending. Stores [[Rel.Sort]]
+   * of kind [[SortKind.IntValueDesc]]. Generic [[sortBy]] stays an opaque [[Plan.SortByOp]] and
+   * runs on the row path. A scan of int pairs, or a filter chain over one, lowers. One
+   * `mapIntKey`, and one `filterKeys` or `filterValues` immediately above it, lower too. One
+   * int-pair project on that scan or filter stack lowers. One int `mapValues` on that scan or
+   * filter stack lowers. Neither function is read. A null value stays null and is not passed to
+   * `mapValues`. `take(n)` is a bounded heap of `n` rows when `n` is below the live row count, and
+   * the full sort when `n` covers every live row. Collect is that same full order. A second map, a
+   * slot above that project or above `mapValues`, a second slot, a whole-row filter, an aggregate,
+   * or a join under the sort stays on the row path. A null value or key orders as zero and stays
+   * null. Ties keep input order.
    */
   def sortByIntValueDesc(using ev: A =:= (Int, Int)): DistCollection[(Int, Int)] =
-    DistCollection(Plan.SortByIntValueDescOp(kvPlan))
+    DistCollection(TypedSort.plan(kvPlan, SortKind.IntValueDesc))
 
   /**
-   * Sorts `(Long, Long)` pairs ascending by column 0. Builds [[Plan.SortByLongKeyOp]] from the
-   * key-value plan. Generic [[sortBy]] stays an opaque [[Plan.SortByOp]] and runs on the row path.
-   * A scan of long pairs, or key and value filters over that scan, lowers to a columnar rank
+   * Sorts `(Long, Long)` pairs ascending by column 0. Stores [[Rel.Sort]] of kind
+   * [[SortKind.LongKey]]. Generic [[sortBy]] stays an opaque [[Plan.SortByOp]] and runs on the row
+   * path. A scan of long pairs, or key and value filters over that scan, lowers to a columnar rank
    * split. Those filters sort the survivor index. A long-pair row filter does the same, including
    * a stack of one. One long-pair project on that scan or filter stack lowers too. One key or
    * value filter immediately above that project lowers too. Neither function is read. `mapValues`,
@@ -682,15 +682,15 @@ final case class DistCollection[A](plan: Plan[A]):
    * and writes nothing.
    */
   def sortByLongKey(using ev: A =:= (Long, Long)): DistCollection[(Long, Long)] =
-    DistCollection(Plan.SortByLongKeyOp(kvPlan))
+    DistCollection(TypedSort.plan(kvPlan, SortKind.LongKey))
 
   /**
-   * Sorts `(String, Int)` pairs ascending by column 0. Builds [[Plan.SortByStringKeyOp]] from the
-   * key-value plan. Generic [[sortBy]] stays an opaque [[Plan.SortByOp]] and runs on the row path.
-   * A scan of string pairs, or key and value filters over that scan, lowers to a columnar rank
-   * split. Those filters sort the survivor index. A whole-row string filter does the same,
-   * including a stack of one. A map, aggregate, or join under the sort stays on the row path, as
-   * does a filter, join, aggregate, or projection above it. A present key orders by
+   * Sorts `(String, Int)` pairs ascending by column 0. Stores [[Rel.Sort]] of kind
+   * [[SortKind.StringKey]]. Generic [[sortBy]] stays an opaque [[Plan.SortByOp]] and runs on the
+   * row path. A scan of string pairs, or key and value filters over that scan, lowers to a
+   * columnar rank split. Those filters sort the survivor index. A whole-row string filter does the
+   * same, including a stack of one. A map, aggregate, or join under the sort stays on the row
+   * path, as does a filter, join, aggregate, or projection above it. A present key orders by
    * `String.compareTo` (UTF-16 code units). A null key orders as `""` and stays null. Ties keep
    * input order. This matches `sortBy(pair => if (pair._1 == null) "" else pair._1)`. Over the
    * budget, with spill on, a survivor index is spilled and dropped rows are not written. A dense
@@ -699,30 +699,30 @@ final case class DistCollection[A](plan: Plan[A]):
    * in-memory split runs and writes nothing.
    */
   def sortByStringKey(using ev: A =:= (String, Int)): DistCollection[(String, Int)] =
-    DistCollection(Plan.SortByStringKeyOp(kvPlan))
+    DistCollection(TypedSort.plan(kvPlan, SortKind.StringKey))
 
   /**
-   * Sorts `(Long, Long)` pairs by column 1 descending, then column 0 ascending. Builds
-   * [[Plan.SortByLongValueDescOp]]. Generic [[sortBy]] stays on the row path. A scan, filters over
-   * that scan, one long-pair project, one key or value filter above that project, or one
-   * `mapValues` on that scan or filter stack lowers. Neither function is read. A second map, a
-   * slot above `mapValues`, a second slot, and a whole-row filter above the project stay on the
-   * row path. A null orders as zero and stays null. Ties keep input order.
+   * Sorts `(Long, Long)` pairs by column 1 descending, then column 0 ascending. Stores
+   * [[Rel.Sort]] of kind [[SortKind.LongValueDesc]]. Generic [[sortBy]] stays on the row path. A
+   * scan, filters over that scan, one long-pair project, one key or value filter above that
+   * project, or one `mapValues` on that scan or filter stack lowers. Neither function is read. A
+   * second map, a slot above `mapValues`, a second slot, and a whole-row filter above the project
+   * stay on the row path. A null orders as zero and stays null. Ties keep input order.
    */
   def sortByLongValueDesc(using ev: A =:= (Long, Long)): DistCollection[(Long, Long)] =
-    DistCollection(Plan.SortByLongValueDescOp(kvPlan))
+    DistCollection(TypedSort.plan(kvPlan, SortKind.LongValueDesc))
 
   /**
-   * Sorts `(String, Int)` pairs by the int value descending, then the string key ascending. Builds
-   * [[Plan.SortByStringValueDescOp]]. Generic [[sortBy]] stays on the row path. A scan, filters
-   * over that scan, one string-pair project, one key or value filter above that project, or one
-   * `mapValues` on that scan or filter stack lowers. Neither function is read. A second map, a
-   * slot above `mapValues`, a second slot, and a whole-row filter above the project stay on the
-   * row path. A present key orders by `String.compareTo`. A null key orders as `""` and stays
-   * null. A null value orders as zero and stays null. Ties keep input order.
+   * Sorts `(String, Int)` pairs by the int value descending, then the string key ascending. Stores
+   * [[Rel.Sort]] of kind [[SortKind.StringValueDesc]]. Generic [[sortBy]] stays on the row path. A
+   * scan, filters over that scan, one string-pair project, one key or value filter above that
+   * project, or one `mapValues` on that scan or filter stack lowers. Neither function is read. A
+   * second map, a slot above `mapValues`, a second slot, and a whole-row filter above the project
+   * stay on the row path. A present key orders by `String.compareTo`. A null key orders as `""`
+   * and stays null. A null value orders as zero and stays null. Ties keep input order.
    */
   def sortByStringValueDesc(using ev: A =:= (String, Int)): DistCollection[(String, Int)] =
-    DistCollection(Plan.SortByStringValueDescOp(kvPlan))
+    DistCollection(TypedSort.plan(kvPlan, SortKind.StringValueDesc))
 
   /**
    * Sorts `(Int, Long)` ascending by the int key. A null key orders as zero and stays null. A null
@@ -730,7 +730,7 @@ final case class DistCollection[A](plan: Plan[A]):
    * Generic [[sortBy]] stays on the row path.
    */
   def sortByIntLongKey(using ev: A =:= (Int, Long)): DistCollection[(Int, Long)] =
-    DistCollection(Plan.SortByIntLongKeyOp(kvPlan))
+    DistCollection(TypedSort.plan(kvPlan, SortKind.IntLongKey))
 
   /**
    * Sorts `(Int, Long)` by the long value descending, then the int key ascending. A null long
@@ -738,7 +738,7 @@ final case class DistCollection[A](plan: Plan[A]):
    * that map stays on the row path. Generic [[sortBy]] stays on the row path.
    */
   def sortByIntLongValueDesc(using ev: A =:= (Int, Long)): DistCollection[(Int, Long)] =
-    DistCollection(Plan.SortByIntLongValueDescOp(kvPlan))
+    DistCollection(TypedSort.plan(kvPlan, SortKind.IntLongValueDesc))
 
   /**
    * Transformation: Joins this collection with another collection by key, requiring a shuffle

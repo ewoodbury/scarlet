@@ -363,24 +363,29 @@ trait ColumnarContractFixture extends Matchers:
         PhysicalOp.Agg(_, AggForm.StringCountSum) | PhysicalOp.Agg(_, AggForm.IntExtremum(_)) |
         PhysicalOp.Agg(_, AggForm.IntLongHashAggregate) |
         PhysicalOp.Agg(_, AggForm.IntLongCountSum) | PhysicalOp.JoinProbeSum(_, _, _) |
-        PhysicalOp.TypedJoin(_, _, _, _) | PhysicalOp.SortByIntKey(_) |
-        PhysicalOp.SortByIntValueDesc(_) | PhysicalOp.SortByLongKey(_) |
-        PhysicalOp.SortByStringKey(_) | PhysicalOp.SortByLongValueDesc(_) |
-        PhysicalOp.SortByStringValueDesc(_) | PhysicalOp.SortByIntLongKey(_) |
-        PhysicalOp.SortByIntLongValueDesc(_) | PhysicalOp.Union(_, _) | PhysicalOp.Dedupe(_) |
-        PhysicalOp.WideHashJoin(_, _, _, _) | PhysicalOp.WideBroadcastJoin(_, _, _, _) |
-        PhysicalOp.WideHashLeftJoin(_, _, _, _) | PhysicalOp.WideBroadcastLeftJoin(_, _, _, _) |
-        PhysicalOp.WideGroup(_, _, _, _, _, _) | PhysicalOp.WideGroupList(_, _, _) |
-        PhysicalOp.WideSort(_, _) | PhysicalOp.WideLimit(_, _, _) | PhysicalOp.WideDistinct(_) |
+        PhysicalOp.TypedJoin(_, _, _, _) | PhysicalOp.Sort(_, SortForm.SortByIntKey) |
+        PhysicalOp.Sort(_, SortForm.SortByIntValueDesc) |
+        PhysicalOp.Sort(_, SortForm.SortByLongKey) | PhysicalOp.Sort(_, SortForm.SortByStringKey) |
+        PhysicalOp.Sort(_, SortForm.SortByLongValueDesc) |
+        PhysicalOp.Sort(_, SortForm.SortByStringValueDesc) |
+        PhysicalOp.Sort(_, SortForm.SortByIntLongKey) |
+        PhysicalOp.Sort(_, SortForm.SortByIntLongValueDesc) | PhysicalOp.Union(_, _) |
+        PhysicalOp.Dedupe(_) | PhysicalOp.WideHashJoin(_, _, _, _) |
+        PhysicalOp.WideBroadcastJoin(_, _, _, _) | PhysicalOp.WideHashLeftJoin(_, _, _, _) |
+        PhysicalOp.WideBroadcastLeftJoin(_, _, _, _) | PhysicalOp.WideGroup(_, _, _, _, _, _) |
+        PhysicalOp.WideGroupList(_, _, _) | PhysicalOp.WideSort(_, _) |
+        PhysicalOp.WideLimit(_, _, _) | PhysicalOp.WideDistinct(_) |
         PhysicalOp.WideIntersect(_, _, _) | PhysicalOp.WideExcept(_, _, _) |
         PhysicalOp.WideWindow(_, _, _, _, _) =>
       false
 
   /** A key sort is not partition-preserving, and `tryTake` still runs it. */
   protected def acceptsTake(op: PhysicalOp): Boolean = op match
-    case _: PhysicalOp.SortByIntKey | _: PhysicalOp.SortByIntValueDesc |
-        _: PhysicalOp.SortByLongKey | _: PhysicalOp.SortByStringKey |
-        _: PhysicalOp.SortByLongValueDesc | _: PhysicalOp.SortByStringValueDesc =>
+    case PhysicalOp.Sort(_, SortForm.SortByIntKey) |
+        PhysicalOp.Sort(_, SortForm.SortByIntValueDesc) |
+        PhysicalOp.Sort(_, SortForm.SortByLongKey) | PhysicalOp.Sort(_, SortForm.SortByStringKey) |
+        PhysicalOp.Sort(_, SortForm.SortByLongValueDesc) |
+        PhysicalOp.Sort(_, SortForm.SortByStringValueDesc) =>
       true
     case other => preservesPartitions(other)
 
@@ -552,7 +557,7 @@ trait ColumnarContractFixture extends Matchers:
         case AggKind.CountSumInt | AggKind.CountSumLong | AggKind.CountSumString |
             AggKind.CountSumIntLong | AggKind.Extremum(_) =>
           PlanNode.CountSumByKey
-    case Rel.Sort(_, _) | Rel.Limit(_, _, _) => PlanNode.SortBy
+    case Rel.Sort(_, _, _) | Rel.Limit(_, _, _) => PlanNode.SortBy
     case Rel.Union(_, _) => PlanNode.Union
     case Rel.Distinct(_) => PlanNode.Distinct
     case Rel.Intersect(_, _, _) => PlanNode.Intersect

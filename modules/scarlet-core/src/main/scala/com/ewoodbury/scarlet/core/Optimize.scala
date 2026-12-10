@@ -43,7 +43,7 @@ object Optimize:
           simplify(Rel.Union(Rel.Project(left, spec), Rel.Project(right, spec)))
         // A project keeps row order, so it can drop below a sort that keeps every sort key. Only
         // do that when it lets the project prune a union all or a join under the sort.
-        case Rel.Sort(inner @ (_: Rel.Union | _: Rel.Join), keys)
+        case Rel.Sort(inner @ (_: Rel.Union | _: Rel.Join), keys, None)
             if keys.forall(key => spec.exists(_._1 == Expr.Col(key.ordinal))) =>
           val moved =
             keys.map(key => key.copy(ordinal = spec.indexWhere(_._1 == Expr.Col(key.ordinal))))
@@ -64,7 +64,7 @@ object Optimize:
           pushedJoin(join, column, compare)
         case Rel.Aggregate(inner, keys, measures, None) =>
           pushedGroup(inner, keys, measures, column, compare)
-        case Rel.Sort(inner, keys) =>
+        case Rel.Sort(inner, keys, None) =>
           simplify(Rel.Sort(Rel.Filter(inner, column, compare), keys))
         case Rel.Union(left, right) =>
           simplify(
@@ -94,10 +94,14 @@ object Optimize:
             Rel.Aggregate(simplified, keys, measures, None),
           )
         JoinedGroup.below(group).getOrElse(group)
-    case Rel.Sort(input, keys) =>
-      simplify(input) match
-        case Rel.Sort(inner, innerKeys) if innerKeys == keys => Rel.Sort(inner, keys)
-        case other => Rel.Sort(other, keys)
+    case Rel.Sort(input, keys, kind) =>
+      val simplified = simplify(input)
+      if kind.isDefined then Rel.Sort(simplified, keys, kind)
+      else
+        simplified match
+          case Rel.Sort(inner, innerKeys, None) if innerKeys == keys =>
+            Rel.Sort(inner, keys, None)
+          case other => Rel.Sort(other, keys, None)
     case Rel.Limit(input, count, skip) =>
       simplify(input) match
         case kept @ Rel.Project(_, spec) if barrier(spec) => Rel.Limit(kept, count, skip)
@@ -334,8 +338,10 @@ object Optimize:
    * trailing suffix is dropped.
    */
   private def dropUnreadUnder(rel: Rel, needed: Set[Int]): Option[Rel] = rel match
-    case Rel.Sort(inner, keys) =>
-      dropUnreadUnder(inner, needed ++ keys.map(_.ordinal)).map(pruned => Rel.Sort(pruned, keys))
+    case Rel.Sort(inner, keys, None) =>
+      dropUnreadUnder(inner, needed ++ keys.map(_.ordinal)).map(pruned =>
+        Rel.Sort(pruned, keys, None),
+      )
     case Rel.Limit(inner, count, skip) =>
       dropUnreadUnder(inner, needed).map(pruned => Rel.Limit(pruned, count, skip))
     case Rel.Filter(inner, column, compare) =>
@@ -369,7 +375,7 @@ object Optimize:
     case Rel.Filter(input, _, _) => literals(input)
     case Rel.Project(input, spec) =>
       literals(input).map(cols => spec.map((expr, _) => valueOf(expr, cols)))
-    case Rel.Sort(input, _) => literals(input)
+    case Rel.Sort(input, _, _) => literals(input)
     case Rel.Limit(input, _, _) => literals(input)
     case Rel.Distinct(input) => literals(input)
     case other => width(other).map(size => Vector.fill(size)(None))
@@ -395,7 +401,8 @@ object Optimize:
     case _: Rel.Join => None
     case Rel.Aggregate(_, _, _, Some(_)) => None
     case Rel.Aggregate(_, keys, measures, None) => Some(keys.size + 1 + measures.size)
-    case Rel.Sort(input, _) => width(input)
+    case Rel.Sort(input, _, None) => width(input)
+    case Rel.Sort(_, _, Some(_)) => None
     case Rel.Limit(input, _, _) => width(input)
     case Rel.Union(left, _) => width(left)
     case Rel.Distinct(input) => width(input)
