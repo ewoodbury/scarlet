@@ -491,120 +491,107 @@ object StageBuilder:
       case _: Plan.IntersectOp[_] | _: Plan.ExceptOp[_] | _: Plan.WindowOp[_] =>
         throw new IllegalStateException("set and window ops run through DefaultExecutionService")
 
-      // Wide transformations (create shuffle boundaries)
+      // Wide transformations (create shuffle boundaries). Keyed aggregates share one attach.
       case groupByKey: Plan.GroupByKeyOp[_, _] =>
-        val (sourceStageId, _) =
-          buildStagesFromPlan(ctx, groupByKey.source, builderMap, dependencies)
-        val src = builderMap(sourceStageId)
-        val defaultN = ctx.query.conf.defaultShufflePartitions
-
-        if (Operation.canBypassShuffle(groupByKey, src.outputPartitioning, ctx.query.conf)) {
-          // Add local groupByKey operation to existing stage since shuffle can be bypassed
-          val resultId = appendOperation(
-            ctx,
-            sourceStageId,
-            GroupByKeyLocalOp[Any, Any]().asInstanceOf[Operation[Any, Any]],
-            builderMap,
-            dependencies,
-          )
-          (resultId, Some(groupByKey))
-        } else {
-          val shuffleId = createShuffleStageUnified(
-            ctx,
-            Seq(sourceStageId),
-            GroupByKeyWideOp(
-              SimpleWideOpMeta(
-                kind = WideOpKind.GroupByKey,
-                numPartitions = defaultN,
-              ),
-            ),
-            builderMap,
-            dependencies,
-          )
-          (shuffleId, Some(groupByKey))
-        }
+        hashKeyed(
+          ctx,
+          groupByKey.source,
+          groupByKey,
+          GroupByKeyLocalOp[Any, Any]().asInstanceOf[Operation[Any, Any]],
+          GroupByKeyWideOp.apply,
+          builderMap,
+          dependencies,
+        )
 
       case countByKey: Plan.CountByKeyOp[_, _] =>
-        val (sourceStageId, _) =
-          buildStagesFromPlan(ctx, countByKey.source, builderMap, dependencies)
-        val src = builderMap(sourceStageId)
-        val defaultN = ctx.query.conf.defaultShufflePartitions
-
-        if (Operation.canBypassShuffle(countByKey, src.outputPartitioning, ctx.query.conf)) {
-          // Add the local count to the existing stage. The upstream hash is already the group key.
-          val resultId = appendOperation(
-            ctx,
-            sourceStageId,
-            CountByKeyLocalOp[Any, Any]().asInstanceOf[Operation[Any, Any]],
-            builderMap,
-            dependencies,
-          )
-          (resultId, Some(countByKey))
-        } else {
-          // No separate wide-op kind. GroupByKey metadata is the key hash, and the stage runs a
-          // count rather than GroupByKeyWideOp, which returns (K, Iterable[V]).
-          val shuffleId = createShuffleStageUnified(
-            ctx,
-            Seq(sourceStageId),
-            CountByKeyWideOp(
-              SimpleWideOpMeta(
-                kind = WideOpKind.GroupByKey,
-                numPartitions = defaultN,
-              ),
-            ),
-            builderMap,
-            dependencies,
-          )
-          (shuffleId, Some(countByKey))
-        }
+        // No separate wide-op kind. GroupByKey metadata is the key hash, and the stage runs a
+        // count rather than GroupByKeyWideOp, which returns (K, Iterable[V]).
+        hashKeyed(
+          ctx,
+          countByKey.source,
+          countByKey,
+          CountByKeyLocalOp[Any, Any]().asInstanceOf[Operation[Any, Any]],
+          CountByKeyWideOp.apply,
+          builderMap,
+          dependencies,
+        )
 
       case countSum: Plan.CountSumByKeyOp =>
-        CountSumStages.attach(ctx, countSum, builderMap, dependencies)
-
-      case extremum: Plan.ExtremumByKeyOp =>
-        ExtremumStages.attach(ctx, extremum, builderMap, dependencies)
+        hashKeyed(
+          ctx,
+          countSum.source,
+          countSum,
+          CountSumByKeyLocalOp().asInstanceOf[Operation[Any, Any]],
+          CountSumByKeyWideOp.apply,
+          builderMap,
+          dependencies,
+        )
 
       case longSum: Plan.CountSumByLongKeyOp =>
-        CountSumStages.attachLong(ctx, longSum, builderMap, dependencies)
+        hashKeyed(
+          ctx,
+          longSum.source,
+          longSum,
+          CountSumByLongKeyLocalOp().asInstanceOf[Operation[Any, Any]],
+          CountSumByLongKeyWideOp.apply,
+          builderMap,
+          dependencies,
+        )
 
       case stringSum: Plan.CountSumByStringKeyOp =>
-        CountSumStages.attachString(ctx, stringSum, builderMap, dependencies)
+        hashKeyed(
+          ctx,
+          stringSum.source,
+          stringSum,
+          CountSumByStringKeyLocalOp().asInstanceOf[Operation[Any, Any]],
+          CountSumByStringKeyWideOp.apply,
+          builderMap,
+          dependencies,
+        )
 
       case intLongSum: Plan.CountSumByIntLongKeyOp =>
-        CountSumStages.attachIntLong(ctx, intLongSum, builderMap, dependencies)
+        hashKeyed(
+          ctx,
+          intLongSum.source,
+          intLongSum,
+          CountSumByIntLongKeyLocalOp().asInstanceOf[Operation[Any, Any]],
+          CountSumByIntLongKeyWideOp.apply,
+          builderMap,
+          dependencies,
+        )
+
+      case extremum: Plan.ExtremumByKeyOp =>
+        attachKeyed(
+          ctx,
+          extremum.source,
+          extremum,
+          ExtremumByKeyLocalOp(extremum.minimum).asInstanceOf[Operation[Any, Any]],
+          partitions =>
+            ExtremumByKeyWideOp(
+              SimpleWideOpMeta(kind = WideOpKind.GroupByKey, numPartitions = partitions),
+              extremum.minimum,
+            ),
+          builderMap,
+          dependencies,
+        )
 
       case reduceByKey: Plan.ReduceByKeyOp[_, _] =>
-        val (sourceStageId, _) =
-          buildStagesFromPlan(ctx, reduceByKey.source, builderMap, dependencies)
-        val src = builderMap(sourceStageId)
-        val defaultN = ctx.query.conf.defaultShufflePartitions
-
-        if (Operation.canBypassShuffle(reduceByKey, src.outputPartitioning, ctx.query.conf)) {
-          // Add local reduceByKey operation to existing stage since shuffle can be bypassed
-          val resultId = appendOperation(
-            ctx,
-            sourceStageId,
-            ReduceByKeyLocalOp[Any, Any](reduceByKey.reduceFunc.asInstanceOf[(Any, Any) => Any])
-              .asInstanceOf[Operation[Any, Any]],
-            builderMap,
-            dependencies,
-          )
-          (resultId, Some(reduceByKey))
-        } else {
-          val shuffleId = createShuffleStageUnified(
-            ctx,
-            Seq(sourceStageId),
+        attachKeyed(
+          ctx,
+          reduceByKey.source,
+          reduceByKey,
+          ReduceByKeyLocalOp[Any, Any](reduceByKey.reduceFunc.asInstanceOf[(Any, Any) => Any])
+            .asInstanceOf[Operation[Any, Any]],
+          partitions =>
             ReduceByKeyWideOp(
               ReduceWideOpMeta(
-                numPartitions = defaultN,
+                numPartitions = partitions,
                 reduceFunc = reduceByKey.reduceFunc,
               ),
             ),
-            builderMap,
-            dependencies,
-          )
-          (shuffleId, Some(reduceByKey))
-        }
+          builderMap,
+          dependencies,
+        )
 
       case sortBy: Plan.SortByOp[_, _] =>
         SortStages.shuffle(
@@ -952,3 +939,60 @@ object StageBuilder:
       builderMap,
       dependencies,
     )
+
+  /**
+   * Row stage for a keyed aggregate whose shuffle hashes by [[WideOpKind.GroupByKey]].
+   *
+   * The wide op is built from that metadata. Reduce and extremum do not use this: reduce carries
+   * its function on [[ReduceWideOpMeta]], and extremum carries the min/max flag on the wide op.
+   */
+  private def hashKeyed(
+      ctx: BuildContext,
+      source: Plan[_],
+      plan: Plan[_],
+      local: Operation[Any, Any],
+      wide: SimpleWideOpMeta => WideOp,
+      builderMap: mutable.Map[StageId, StageDraft],
+      dependencies: mutable.Map[StageId, mutable.Set[StageId]],
+  ): (StageId, Option[Plan[_]]) =
+    attachKeyed(
+      ctx,
+      source,
+      plan,
+      local,
+      partitions =>
+        wide(SimpleWideOpMeta(kind = WideOpKind.GroupByKey, numPartitions = partitions)),
+      builderMap,
+      dependencies,
+    )
+
+  /**
+   * Row stage for a keyed aggregate.
+   *
+   * An upstream hash at the default width appends `local` to the existing stage. Anything else
+   * shuffles with `wide`. Group, count, count-sum, extremum, and reduce share this bypass.
+   */
+  private def attachKeyed(
+      ctx: BuildContext,
+      source: Plan[_],
+      plan: Plan[_],
+      local: Operation[Any, Any],
+      wide: Int => WideOp,
+      builderMap: mutable.Map[StageId, StageDraft],
+      dependencies: mutable.Map[StageId, mutable.Set[StageId]],
+  ): (StageId, Option[Plan[_]]) =
+    val (sourceStageId, _) = buildStagesFromPlan(ctx, source, builderMap, dependencies)
+    val src = builderMap(sourceStageId)
+    val partitions = ctx.query.conf.defaultShufflePartitions
+    if Operation.canBypassShuffle(plan, src.outputPartitioning, ctx.query.conf) then
+      val resultId = appendOperation(ctx, sourceStageId, local, builderMap, dependencies)
+      (resultId, Some(plan))
+    else
+      val shuffleId = createShuffleStageUnified(
+        ctx,
+        Seq(sourceStageId),
+        wide(partitions),
+        builderMap,
+        dependencies,
+      )
+      (shuffleId, Some(plan))
