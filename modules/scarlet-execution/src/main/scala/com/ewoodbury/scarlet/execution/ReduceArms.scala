@@ -150,7 +150,7 @@ private[execution] object ReduceArms:
       batchSize: Int,
   ): Option[Vector[ColumnBatch]] =
     (source, child) match
-      case (Plan.MapIntKeyOp(inner, fn), PhysicalOp.MapKey(under)) if intPairs(child) =>
+      case (Plan.MapIntKeyOp(inner, fn), PhysicalOp.MapKey(under)) if KeyedPeel.intPairs(child) =>
         val columns =
           try interpretAt(inner, under, selectedPartition, preserveAbsence, ordinals)
           catch
@@ -188,12 +188,12 @@ private[execution] object ReduceArms:
       case (
             Plan.FilterKeysOp(Plan.MapIntKeyOp(inner, fn), _),
             PhysicalOp.Filter(PhysicalOp.MapKey(under), PhysicalOp.Slot.Key),
-          ) if intPairs(child) =>
+          ) if KeyedPeel.intPairs(child) =>
         Some((inner, under, fn))
       case (
             Plan.FilterValuesOp(Plan.MapIntKeyOp(inner, fn), _),
             PhysicalOp.Filter(PhysicalOp.MapKey(under), PhysicalOp.Slot.Value),
-          ) if intPairs(child) =>
+          ) if KeyedPeel.intPairs(child) =>
         Some((inner, under, fn))
       case _ => None
     matched.flatMap { (inner, under, fn) =>
@@ -234,7 +234,7 @@ private[execution] object ReduceArms:
       batchSize: Int,
   ): Option[Vector[ColumnBatch]] =
     (source, child) match
-      case (Plan.MapOp(inner, fn), PhysicalOp.Project(under)) if intPairs(child) =>
+      case (Plan.MapOp(inner, fn), PhysicalOp.Project(under)) if KeyedPeel.intPairs(child) =>
         val adapted = IntPairProject.adapt(fn)
         val columns =
           try interpretAt(inner, under, selectedPartition, preserveAbsence, ordinals)
@@ -276,12 +276,12 @@ private[execution] object ReduceArms:
       case (
             Plan.FilterKeysOp(Plan.MapOp(inner, fn), _),
             PhysicalOp.Filter(PhysicalOp.Project(under), PhysicalOp.Slot.Key),
-          ) if intPairs(child) =>
+          ) if KeyedPeel.intPairs(child) =>
         Some((inner, under, fn))
       case (
             Plan.FilterValuesOp(Plan.MapOp(inner, fn), _),
             PhysicalOp.Filter(PhysicalOp.Project(under), PhysicalOp.Slot.Value),
-          ) if intPairs(child) =>
+          ) if KeyedPeel.intPairs(child) =>
         Some((inner, under, fn))
       case _ => None
     matched.flatMap { (inner, under, fn) =>
@@ -311,13 +311,6 @@ private[execution] object ReduceArms:
               throw new IllegalStateException("pair project reduce expected int pairs")
         }
     }
-
-  /**
-   * An int-pair project. A long project has its own arm. A string project stays on the row arm.
-   */
-  private def intPairs(op: PhysicalOp): Boolean = op.kind match
-    case PhysicalOp.Kind.Pairs => true
-    case _ => false
 
   /**
    * One key or value slot directly above one long-pair project. The project's input is
