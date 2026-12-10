@@ -22,6 +22,7 @@ private[execution] object RelStage:
    */
   @SuppressWarnings(
     Array(
+      "org.wartremover.warts.Any",
       "org.wartremover.warts.AsInstanceOf",
       "org.wartremover.warts.Throw",
     ),
@@ -30,31 +31,25 @@ private[execution] object RelStage:
     val source = sources match
       case Vector(one) => one
       case _ => throw new IllegalArgumentException("element rel has one source")
-    rebuild(rel, source).asInstanceOf[Plan[A]]
 
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Throw",
-    ),
-  )
-  private def rebuild(rel: Rel, source: Plan[?]): Plan[?] = rel match
-    case Rel.ElemScan(_) => source
-    case Rel.FilterOpaque(input, fn) =>
-      Plan.FilterOp(
-        rebuild(input, source).asInstanceOf[Plan[Any]],
-        fn.asInstanceOf[Any => Boolean],
-      )
-    case Rel.Project(input, spec) =>
-      val fn = spec match
-        case Vector((Expr.Opaque(closure, _, _, _), _)) => closure
-        case _ => throw new IllegalArgumentException("element project is not one closure")
-      Plan.MapOp(
-        rebuild(input, source).asInstanceOf[Plan[Any]],
-        fn.asInstanceOf[Any => Any],
-      )
-    case _ => throw new IllegalArgumentException("element rel has a wide node")
+    def rebuild(node: Rel, base: Plan[?]): Plan[?] = node match
+      case Rel.ElemScan(_) => base
+      case Rel.FilterOpaque(input, fn) =>
+        Plan.FilterOp(
+          rebuild(input, base).asInstanceOf[Plan[Any]],
+          fn.asInstanceOf[Any => Boolean],
+        )
+      case Rel.Project(input, spec) =>
+        val fn = spec match
+          case Vector((Expr.Opaque(closure, _, _, _), _)) => closure
+          case _ => throw new IllegalArgumentException("element project is not one closure")
+        Plan.MapOp(
+          rebuild(input, base).asInstanceOf[Plan[Any]],
+          fn.asInstanceOf[Any => Any],
+        )
+      case _ => throw new IllegalArgumentException("element rel has a wide node")
+
+    rebuild(rel, source).asInstanceOf[Plan[A]]
 
   def partitions(
       rel: Rel,
