@@ -151,27 +151,7 @@ private[execution] object StageBuilderParts:
   ): StageId = {
     val shuffleStageId = ctx.freshId()
 
-    // Get metadata from the WideOp
-    val meta = wideOp match {
-      case GroupByKeyWideOp(m) => m
-      case CountByKeyWideOp(m) => m
-      case CountSumByKeyWideOp(m) => m
-      case ExtremumByKeyWideOp(m, _) => m
-      case CountSumByLongKeyWideOp(m) => m
-      case CountSumByStringKeyWideOp(m) => m
-      case CountSumByIntLongKeyWideOp(m) => m
-      case ReduceByKeyWideOp(m) => m
-      case SortByWideOp(m) => m
-      case PartitionByWideOp(m) => m
-      case RepartitionWideOp(m) => m
-      case CoalesceWideOp(m) => m
-      case DistinctWideOp(m) => m
-      case JoinWideOp(m) => m
-      case LeftOuterJoinWideOp(m) => m
-      case RightOuterJoinWideOp(m) => m
-      case FullOuterJoinWideOp(m) => m
-      case CoGroupWideOp(m) => m
-    }
+    val meta = wideOp.meta
 
     // Create shuffle input sources based on operation type
     val shuffleInputSources = meta.kind match {
@@ -206,10 +186,8 @@ private[execution] object StageBuilderParts:
           Some(PartitioningInfo.hash(meta.numPartitions))
         case WideOpKind.SortBy =>
           Some(PartitioningInfo.rangeSorted(meta.numPartitions))
-        case WideOpKind.Repartition | WideOpKind.Distinct =>
+        case WideOpKind.Repartition | WideOpKind.Distinct | WideOpKind.Coalesce =>
           // The writer hashes the element. That is not pair-key hash and not round-robin.
-          Some(PartitioningInfo.unknown(meta.numPartitions))
-        case WideOpKind.Coalesce =>
           Some(PartitioningInfo.unknown(meta.numPartitions))
       }
 
