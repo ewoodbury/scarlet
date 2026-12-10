@@ -9,14 +9,34 @@ import PhysicalOp.*
 private[execution] object PhysicalOpShape:
 
   def of(op: PhysicalOp): String = op match
+    // The case name and the two children, with a space after the comma. Wide hash and broadcast
+    // joins omit that space, so they stay below.
+    case _: Union | _: WideIntersect | _: WideExcept | _: IntLongHashJoin |
+        _: IntLongHashLeftOuter | _: IntLongHashRightOuter | _: IntLongHashFullOuter |
+        _: IntLongBroadcastJoin | _: IntLongBroadcastLeftOuter | _: IntLongBroadcastRightOuter |
+        _: IntLongBroadcastFullOuter | _: IntLongSortMergeJoin | _: IntLongSortMergeLeftOuter |
+        _: IntLongSortMergeRightOuter | _: IntLongSortMergeFullOuter | _: HashJoin |
+        _: LongHashJoin | _: LongBroadcastJoin | _: LongSortMergeJoin | _: StringHashJoin |
+        _: StringBroadcastJoin | _: StringSortMergeJoin | _: SortMergeJoin |
+        _: SortMergeLeftOuter | _: SortMergeRightOuter | _: SortMergeFullOuter | _: HashLeftOuter |
+        _: HashRightOuter | _: BroadcastJoin | _: BroadcastLeftOuter | _: BroadcastRightOuter |
+        _: HashFullOuter | _: BroadcastFullOuter | _: LongHashLeftOuter | _: LongHashRightOuter |
+        _: LongHashFullOuter | _: LongBroadcastLeftOuter | _: LongBroadcastRightOuter |
+        _: LongBroadcastFullOuter | _: LongSortMergeLeftOuter | _: LongSortMergeRightOuter |
+        _: LongSortMergeFullOuter | _: StringHashLeftOuter | _: StringHashRightOuter |
+        _: StringHashFullOuter | _: StringBroadcastLeftOuter | _: StringBroadcastRightOuter |
+        _: StringBroadcastFullOuter | _: StringSortMergeLeftOuter | _: StringSortMergeRightOuter |
+        _: StringSortMergeFullOuter =>
+      op.children match
+        case left :: right :: Nil =>
+          s"${op.productPrefix}(${left.shape}, ${right.shape})"
+        case _ =>
+          throw new IllegalStateException("pair shape expected two children")
     case Scan(_, _) => "Scan"
     case Filter(child, slot) => s"${slot.label}(${child.shape})"
     case Project(child) => s"Project(${child.shape})"
     case Pipeline(child, steps) => s"Pipeline${steps.size}(${child.shape})"
-    case Union(left, right) => s"Union(${left.shape}, ${right.shape})"
     case WideDistinct(child) => s"WideDistinct(${child.shape})"
-    case WideIntersect(left, right, _) => s"WideIntersect(${left.shape}, ${right.shape})"
-    case WideExcept(left, right, _) => s"WideExcept(${left.shape}, ${right.shape})"
     case WideWindow(child, _, _, _, _) => s"WideWindow(${child.shape})"
     case Dedupe(child) => s"Dedupe(${child.shape})"
     case Exchange(child) => s"Exchange(${child.shape})"
@@ -51,87 +71,11 @@ private[execution] object PhysicalOpShape:
     case IntLongCountSum(child) => s"IntLongCountSum(${child.shape})"
     case SortByIntLongKey(child) => s"SortByIntLongKey(${child.shape})"
     case SortByIntLongValueDesc(child) => s"SortByIntLongValueDesc(${child.shape})"
-    case IntLongHashJoin(left, right) => s"IntLongHashJoin(${left.shape}, ${right.shape})"
-    case IntLongHashLeftOuter(left, right) =>
-      s"IntLongHashLeftOuter(${left.shape}, ${right.shape})"
-    case IntLongHashRightOuter(left, right) =>
-      s"IntLongHashRightOuter(${left.shape}, ${right.shape})"
-    case IntLongHashFullOuter(left, right) =>
-      s"IntLongHashFullOuter(${left.shape}, ${right.shape})"
-    case IntLongBroadcastJoin(left, right, _) =>
-      s"IntLongBroadcastJoin(${left.shape}, ${right.shape})"
-    case IntLongBroadcastLeftOuter(left, right) =>
-      s"IntLongBroadcastLeftOuter(${left.shape}, ${right.shape})"
-    case IntLongBroadcastRightOuter(left, right) =>
-      s"IntLongBroadcastRightOuter(${left.shape}, ${right.shape})"
-    case IntLongBroadcastFullOuter(left, right) =>
-      s"IntLongBroadcastFullOuter(${left.shape}, ${right.shape})"
-    case IntLongSortMergeJoin(left, right) =>
-      s"IntLongSortMergeJoin(${left.shape}, ${right.shape})"
-    case IntLongSortMergeLeftOuter(left, right) =>
-      s"IntLongSortMergeLeftOuter(${left.shape}, ${right.shape})"
-    case IntLongSortMergeRightOuter(left, right) =>
-      s"IntLongSortMergeRightOuter(${left.shape}, ${right.shape})"
-    case IntLongSortMergeFullOuter(left, right) =>
-      s"IntLongSortMergeFullOuter(${left.shape}, ${right.shape})"
-    case HashJoin(left, right) => s"HashJoin(${left.shape}, ${right.shape})"
     case JoinProbeSum(left, right, measure) =>
       val side = measure match
         case PhysicalOp.ProbeMeasure.Left => "Left"
         case PhysicalOp.ProbeMeasure.Right => "Right"
       s"JoinProbeSum$side(${left.shape}, ${right.shape})"
-    case LongHashJoin(left, right) => s"LongHashJoin(${left.shape}, ${right.shape})"
-    case LongBroadcastJoin(left, right, _) =>
-      s"LongBroadcastJoin(${left.shape}, ${right.shape})"
-    case LongSortMergeJoin(left, right) =>
-      s"LongSortMergeJoin(${left.shape}, ${right.shape})"
-    case StringHashJoin(left, right) => s"StringHashJoin(${left.shape}, ${right.shape})"
-    case StringBroadcastJoin(left, right, _) =>
-      s"StringBroadcastJoin(${left.shape}, ${right.shape})"
-    case StringSortMergeJoin(left, right) =>
-      s"StringSortMergeJoin(${left.shape}, ${right.shape})"
-    case SortMergeJoin(left, right) => s"SortMergeJoin(${left.shape}, ${right.shape})"
-    case SortMergeLeftOuter(left, right) => s"SortMergeLeftOuter(${left.shape}, ${right.shape})"
-    case SortMergeRightOuter(left, right) => s"SortMergeRightOuter(${left.shape}, ${right.shape})"
-    case SortMergeFullOuter(left, right) => s"SortMergeFullOuter(${left.shape}, ${right.shape})"
-    case HashLeftOuter(left, right) => s"HashLeftOuter(${left.shape}, ${right.shape})"
-    case HashRightOuter(left, right) => s"HashRightOuter(${left.shape}, ${right.shape})"
-    case BroadcastJoin(left, right, _) => s"BroadcastJoin(${left.shape}, ${right.shape})"
-    case BroadcastLeftOuter(left, right) => s"BroadcastLeftOuter(${left.shape}, ${right.shape})"
-    case BroadcastRightOuter(left, right) => s"BroadcastRightOuter(${left.shape}, ${right.shape})"
-    case HashFullOuter(left, right) => s"HashFullOuter(${left.shape}, ${right.shape})"
-    case BroadcastFullOuter(left, right) => s"BroadcastFullOuter(${left.shape}, ${right.shape})"
-    case LongHashLeftOuter(left, right) => s"LongHashLeftOuter(${left.shape}, ${right.shape})"
-    case LongHashRightOuter(left, right) => s"LongHashRightOuter(${left.shape}, ${right.shape})"
-    case LongHashFullOuter(left, right) => s"LongHashFullOuter(${left.shape}, ${right.shape})"
-    case LongBroadcastLeftOuter(left, right) =>
-      s"LongBroadcastLeftOuter(${left.shape}, ${right.shape})"
-    case LongBroadcastRightOuter(left, right) =>
-      s"LongBroadcastRightOuter(${left.shape}, ${right.shape})"
-    case LongBroadcastFullOuter(left, right) =>
-      s"LongBroadcastFullOuter(${left.shape}, ${right.shape})"
-    case LongSortMergeLeftOuter(left, right) =>
-      s"LongSortMergeLeftOuter(${left.shape}, ${right.shape})"
-    case LongSortMergeRightOuter(left, right) =>
-      s"LongSortMergeRightOuter(${left.shape}, ${right.shape})"
-    case LongSortMergeFullOuter(left, right) =>
-      s"LongSortMergeFullOuter(${left.shape}, ${right.shape})"
-    case StringHashLeftOuter(left, right) => s"StringHashLeftOuter(${left.shape}, ${right.shape})"
-    case StringHashRightOuter(left, right) =>
-      s"StringHashRightOuter(${left.shape}, ${right.shape})"
-    case StringHashFullOuter(left, right) => s"StringHashFullOuter(${left.shape}, ${right.shape})"
-    case StringBroadcastLeftOuter(left, right) =>
-      s"StringBroadcastLeftOuter(${left.shape}, ${right.shape})"
-    case StringBroadcastRightOuter(left, right) =>
-      s"StringBroadcastRightOuter(${left.shape}, ${right.shape})"
-    case StringBroadcastFullOuter(left, right) =>
-      s"StringBroadcastFullOuter(${left.shape}, ${right.shape})"
-    case StringSortMergeLeftOuter(left, right) =>
-      s"StringSortMergeLeftOuter(${left.shape}, ${right.shape})"
-    case StringSortMergeRightOuter(left, right) =>
-      s"StringSortMergeRightOuter(${left.shape}, ${right.shape})"
-    case StringSortMergeFullOuter(left, right) =>
-      s"StringSortMergeFullOuter(${left.shape}, ${right.shape})"
     case WideFilter(child, columnOrdinal, _) => s"WideFilter$columnOrdinal(${child.shape})"
     case WideProject(child, steps, _) =>
       val computes =
