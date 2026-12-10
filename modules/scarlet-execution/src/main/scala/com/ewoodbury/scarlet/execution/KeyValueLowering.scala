@@ -32,7 +32,7 @@ private[execution] object KeyValueLowering:
       lowerChild: Plan[_] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
     lowerChild(source) match
-      case Some(child) if tagged(child, Operator.Keys) && pairKind(child) =>
+      case Some(child) if tagged(child, Operator.Keys) && PairKinds.accepts(child.kind) =>
         CountByKeyLowering(child) match
           case Some(counted) => Some(PhysicalOp.Column(counted, 0))
           case None =>
@@ -82,22 +82,8 @@ private[execution] object KeyValueLowering:
   private def admits(child: PhysicalOp, ordinal: Int): Boolean =
     if mapped(child, ordinal) then true
     else if MapIntKey.inTree(child) then false
-    else pairKind(child)
+    else PairKinds.accepts(child.kind)
 
   /** Ordinal 0 or 1 of one [[PhysicalOp.MapKey]] or one slot above it. Neither body is read. */
   private def mapped(child: PhysicalOp, ordinal: Int): Boolean =
     (ordinal == 0 || ordinal == 1) && MapIntKey.admitsColumn(child)
-
-  private def pairKind(child: PhysicalOp): Boolean = child.kind match
-    case PhysicalOp.Kind.Pairs | PhysicalOp.Kind.LongPairs | PhysicalOp.Kind.StringPairs =>
-      true
-    case PhysicalOp.Kind.Ints | PhysicalOp.Kind.Longs | PhysicalOp.Kind.Floats |
-        PhysicalOp.Kind.Triples | PhysicalOp.Kind.Strings | PhysicalOp.Kind.Bools |
-        PhysicalOp.Kind.LongCounts | PhysicalOp.Kind.LongTriples | PhysicalOp.Kind.StringTriples |
-        PhysicalOp.Kind.GroupedInts | PhysicalOp.Kind.GroupedStrings |
-        PhysicalOp.Kind.GroupedLongs | PhysicalOp.Kind.LongOuter | PhysicalOp.Kind.StringOuter |
-        PhysicalOp.Kind.CountSums | PhysicalOp.Kind.LongCountSums |
-        PhysicalOp.Kind.StringCountSums | PhysicalOp.Kind.IntLongSums |
-        PhysicalOp.Kind.GroupedIntLongs | PhysicalOp.Kind.IntLongTriples |
-        PhysicalOp.Kind.IntLongOuter | PhysicalOp.Kind.Float32s | PhysicalOp.Kind.Columns =>
-      false
