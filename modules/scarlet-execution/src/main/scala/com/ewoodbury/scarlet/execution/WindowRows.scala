@@ -1,0 +1,40 @@
+package com.ewoodbury.scarlet.execution
+
+import com.ewoodbury.scarlet.columnar.{WideBatch, WideWindow}
+import com.ewoodbury.scarlet.core.*
+
+/**
+ * The row window [[DefaultExecutionService]] runs when a window does not lower.
+ *
+ * Rows are packed and ranked with [[WideWindow.rank]]. A columnar window uses
+ * [[PhysicalOp.WideWindow]] instead. Both paths append one column per call.
+ */
+@SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Any"))
+private[execution] object WindowRows:
+
+  def rank[A](
+      parts: Seq[Partition[A]],
+      partitions: Vector[Int],
+      keys: Vector[SortKey],
+      calls: Vector[WindowCall],
+      frame: WindowFrame,
+  ): Seq[Partition[A]] =
+    val rows = parts.iterator.flatMap { part =>
+      part.data match
+        case columns: WideColumns => columns.iterator
+        case other => WidePack.rowsOf(other)
+    }.toVector
+    val fields = WidePack
+      .fieldsFromParts(parts)
+      .orElse(rows.headOption.map(_.fields))
+      .getOrElse(throw new IllegalStateException("window has no schema"))
+    val batch = WideWindow.rank(
+      Seq(WideBatch.encode(WidePack.toColumns(rows, fields))),
+      partitions,
+      keys,
+      calls,
+      frame,
+    )
+    val out = fields ++ calls.map(call => WindowFn.fieldOf(call, fields))
+    val decoded = WideBatch.decode(batch, out)
+    Seq(Partition(decoded.asInstanceOf[Seq[A]]))

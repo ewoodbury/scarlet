@@ -188,7 +188,6 @@ class DefaultExecutionService extends ExecutionService {
       }
       Seq(Partition(first.toSeq))
 
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Any"))
   private def rowWindow[A](
       source: Plan[A],
       partitions: Vector[Int],
@@ -197,26 +196,7 @@ class DefaultExecutionService extends ExecutionService {
       frame: WindowFrame,
       query: QueryContext,
   ): Seq[Partition[A]] =
-    val parts = executePartitions(source, query)
-    val rows = parts.iterator.flatMap { part =>
-      part.data match
-        case columns: WideColumns => columns.iterator
-        case other => WidePack.rowsOf(other)
-    }.toVector
-    val fields = WidePack
-      .fieldsFromParts(parts)
-      .orElse(rows.headOption.map(_.fields))
-      .getOrElse(throw new IllegalStateException("window has no schema"))
-    val batch = com.ewoodbury.scarlet.columnar.WideWindow.rank(
-      Seq(com.ewoodbury.scarlet.columnar.WideBatch.encode(WidePack.toColumns(rows, fields))),
-      partitions,
-      keys,
-      calls,
-      frame,
-    )
-    val out = fields ++ calls.map(call => WindowFn.fieldOf(call, fields))
-    val decoded = com.ewoodbury.scarlet.columnar.WideBatch.decode(batch, out)
-    Seq(Partition(decoded.asInstanceOf[Seq[A]]))
+    WindowRows.rank(executePartitions(source, query), partitions, keys, calls, frame)
 
   def count[A](plan: Plan[A]): Long =
     runPublic(query => count(plan, query))
