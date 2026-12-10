@@ -318,28 +318,17 @@ private[execution] object JoinArms:
     copied match
       case Some(batches) => Armed(JoinInput.Dense(batches), batches, false)
       case None =>
-        selection(plan, op, selectedPartition, ordinals) match
+        FilterChain.selected(plan, op, selectedPartition, preserveAbsence = true, ordinals) match
           case Some(parts) =>
             Armed(JoinInput.Selected(parts), Vector.empty[ColumnBatch], false)
           case None =>
-            val batches = pairs(plan, op, selectedPartition, preserveAbsence, ordinals)
+            val batches = ColumnarInterpreter.pairsOf(
+              ColumnarInterpreter.interpretAt(
+                plan,
+                op,
+                selectedPartition,
+                preserveAbsence,
+                ordinals,
+              ),
+            )
             Armed(JoinInput.Dense(batches), batches, true)
-
-  private def selection(
-      plan: Plan[_],
-      op: PhysicalOp,
-      selectedPartition: Option[Int],
-      ordinals: Set[Int],
-  ): Option[Vector[Selected]] =
-    FilterChain.selected(plan, op, selectedPartition, preserveAbsence = true, ordinals)
-
-  private def pairs(
-      plan: Plan[_],
-      op: PhysicalOp,
-      selectedPartition: Option[Int],
-      preserveAbsence: Boolean,
-      ordinals: Set[Int],
-  ): Vector[ColumnBatch] =
-    ColumnarInterpreter.pairsOf(
-      ColumnarInterpreter.interpretAt(plan, op, selectedPartition, preserveAbsence, ordinals),
-    )
