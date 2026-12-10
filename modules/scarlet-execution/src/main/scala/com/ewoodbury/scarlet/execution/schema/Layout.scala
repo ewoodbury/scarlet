@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution.schema
 
 import com.ewoodbury.scarlet.columnar.LogicalType
-import com.ewoodbury.scarlet.execution.{PhysicalOp, PhysicalSchema}
+import com.ewoodbury.scarlet.execution.{JoinClass, JoinNode, PhysicalOp, PhysicalSchema}
 
 /**
  * Output columns of a [[PhysicalOp]], beside [[PhysicalOp.schema]].
@@ -133,35 +133,14 @@ private[execution] object Layout:
       columns(node.kind)
     case node: PhysicalOp.SortByStringValueDesc =>
       columns(node.kind)
-    // The side follows the outer suffix. The kind stays the node's own kind.
-    case node @ (_: PhysicalOp.HashJoin | _: PhysicalOp.SortMergeJoin |
-        _: PhysicalOp.BroadcastJoin | _: PhysicalOp.LongHashJoin |
-        _: PhysicalOp.LongBroadcastJoin | _: PhysicalOp.LongSortMergeJoin |
-        _: PhysicalOp.StringHashJoin | _: PhysicalOp.StringBroadcastJoin |
-        _: PhysicalOp.StringSortMergeJoin | _: PhysicalOp.IntLongHashJoin |
-        _: PhysicalOp.IntLongBroadcastJoin | _: PhysicalOp.IntLongSortMergeJoin) =>
-      join(node.kind, OuterSide.Inner)
-    case node @ (_: PhysicalOp.HashLeftOuter | _: PhysicalOp.SortMergeLeftOuter |
-        _: PhysicalOp.BroadcastLeftOuter | _: PhysicalOp.LongHashLeftOuter |
-        _: PhysicalOp.LongBroadcastLeftOuter | _: PhysicalOp.LongSortMergeLeftOuter |
-        _: PhysicalOp.StringHashLeftOuter | _: PhysicalOp.StringBroadcastLeftOuter |
-        _: PhysicalOp.StringSortMergeLeftOuter | _: PhysicalOp.IntLongHashLeftOuter |
-        _: PhysicalOp.IntLongBroadcastLeftOuter | _: PhysicalOp.IntLongSortMergeLeftOuter) =>
-      join(node.kind, OuterSide.Left)
-    case node @ (_: PhysicalOp.HashRightOuter | _: PhysicalOp.SortMergeRightOuter |
-        _: PhysicalOp.BroadcastRightOuter | _: PhysicalOp.LongHashRightOuter |
-        _: PhysicalOp.LongBroadcastRightOuter | _: PhysicalOp.LongSortMergeRightOuter |
-        _: PhysicalOp.StringHashRightOuter | _: PhysicalOp.StringBroadcastRightOuter |
-        _: PhysicalOp.StringSortMergeRightOuter | _: PhysicalOp.IntLongHashRightOuter |
-        _: PhysicalOp.IntLongBroadcastRightOuter | _: PhysicalOp.IntLongSortMergeRightOuter) =>
-      join(node.kind, OuterSide.Right)
-    case node @ (_: PhysicalOp.HashFullOuter | _: PhysicalOp.SortMergeFullOuter |
-        _: PhysicalOp.BroadcastFullOuter | _: PhysicalOp.LongHashFullOuter |
-        _: PhysicalOp.LongBroadcastFullOuter | _: PhysicalOp.LongSortMergeFullOuter |
-        _: PhysicalOp.StringHashFullOuter | _: PhysicalOp.StringBroadcastFullOuter |
-        _: PhysicalOp.StringSortMergeFullOuter | _: PhysicalOp.IntLongHashFullOuter |
-        _: PhysicalOp.IntLongBroadcastFullOuter | _: PhysicalOp.IntLongSortMergeFullOuter) =>
-      join(node.kind, OuterSide.Full)
+    // The side follows the stored choice. The kind stays the node's own kind.
+    case node: PhysicalOp.TypedJoin =>
+      val side = JoinNode.place(node.choice) match
+        case JoinClass.Place.Inner => OuterSide.Inner
+        case JoinClass.Place.Left => OuterSide.Left
+        case JoinClass.Place.Right => OuterSide.Right
+        case JoinClass.Place.Full => OuterSide.Full
+      join(node.kind, side)
     case node: PhysicalOp.IntExtremum =>
       columns(node.kind)
     case _: PhysicalOp.WideFilter | _: PhysicalOp.WideProject | _: PhysicalOp.WideHashJoin |
@@ -267,50 +246,3 @@ private[execution] enum Output:
 
 private enum OuterSide:
   case Inner, Left, Right, Full
-
-/**
- * Named tag for the physical root [[com.ewoodbury.scarlet.execution.ColumnarPlanner.lower]]
- * returns.
- *
- * Hash aggregates are `IntHashAggregate`, `LongHashAggregate`, and `StringHashAggregate`.
- * `IntLongProjectSum` is the tag stored for an int-long aggregate. An `[Int32, Int64]` child does
- * not imply it. `countByKey` of an int hash join, with no extra exchange, is `CountThroughProbe`.
- * Each sort, group, distinct, and join class has its own case. The distinct class is `Dedupe`.
- * Refuse is not a case. [[Describe.describe]] returns [[scala.None]] when lowering refuses the
- * plan.
- */
-private[execution] enum KernelChoice:
-
-  /** Ledger text. The case name, not a generated `toString`. */
-  def tag: String = productPrefix
-
-  case IntHashAggregate, LongHashAggregate, StringHashAggregate
-  case IntLongProjectSum
-  case CountByKey, CountThroughProbe, CountSum
-  case JoinProbeSum
-  case SortByIntKey, SortByIntValueDesc, SortByLongKey, SortByStringKey
-  case GroupByKey, GroupedDecode
-  case Dedupe
-  case HashJoin, BroadcastJoin, SortMergeJoin
-  case HashLeftOuter, HashRightOuter, HashFullOuter
-  case BroadcastLeftOuter, BroadcastRightOuter, BroadcastFullOuter
-  case SortMergeLeftOuter, SortMergeRightOuter, SortMergeFullOuter
-  case LongHashJoin, LongBroadcastJoin, LongSortMergeJoin
-  case LongHashLeftOuter, LongHashRightOuter, LongHashFullOuter
-  case LongBroadcastLeftOuter, LongBroadcastRightOuter, LongBroadcastFullOuter
-  case LongSortMergeLeftOuter, LongSortMergeRightOuter, LongSortMergeFullOuter
-  case StringHashJoin, StringBroadcastJoin, StringSortMergeJoin
-  case StringHashLeftOuter, StringHashRightOuter, StringHashFullOuter
-  case StringBroadcastLeftOuter, StringBroadcastRightOuter, StringBroadcastFullOuter
-  case StringSortMergeLeftOuter, StringSortMergeRightOuter, StringSortMergeFullOuter
-  case Scan, Filter, Project, Column, MapValue, IntLongMapValue, MapKey, Pipeline, Union, Exchange
-  case SortByLongValueDesc, SortByStringValueDesc
-  case IntLongHashAggregate
-  case SortByIntLongKey, SortByIntLongValueDesc
-  case IntLongHashJoin
-  case IntLongHashLeftOuter, IntLongHashRightOuter, IntLongHashFullOuter
-  case IntLongBroadcastJoin
-  case IntLongBroadcastLeftOuter, IntLongBroadcastRightOuter, IntLongBroadcastFullOuter
-  case IntLongSortMergeJoin
-  case IntLongSortMergeLeftOuter, IntLongSortMergeRightOuter, IntLongSortMergeFullOuter
-  case IntExtremum

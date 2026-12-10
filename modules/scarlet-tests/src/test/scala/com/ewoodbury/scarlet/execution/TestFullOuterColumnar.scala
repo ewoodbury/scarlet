@@ -1,5 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
+import com.ewoodbury.scarlet.execution.schema.KernelChoice
 import java.nio.file.Path
 
 import org.scalatest.BeforeAndAfterEach
@@ -513,10 +514,13 @@ class TestFullOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
   }
 
   it should "copy a null value and mark a missing partner absent" in {
-    val probe = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(Seq((Some(1), None), (Some(3), Some(30))))
-    val build = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(Seq((Some(1), Some(100)), (Some(4), Some(40))))
+    val probe = com.ewoodbury.scarlet.columnar.NullableCodec
+      .nullableIntPairs(Seq((Some(1), None), (Some(3), Some(30))))
+    val build = com.ewoodbury.scarlet.columnar.NullableCodec
+      .nullableIntPairs(Seq((Some(1), Some(100)), (Some(4), Some(40))))
     val present = BatchCodec.intPairs(Seq((1, 10), (3, 30)))
-    val nullBuild = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(Seq((Some(1), None), (Some(4), Some(40))))
+    val nullBuild = com.ewoodbury.scarlet.columnar.NullableCodec
+      .nullableIntPairs(Seq((Some(1), None), (Some(4), Some(40))))
     val budget = ScarletConf.get.broadcastBuildBudgetBytes
     val broadcast = ColumnPipeline.broadcastFullOuterJoin(
       Vector(probe),
@@ -625,13 +629,20 @@ class TestFullOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
     ColumnarPlanner.lower(
       Plan.FullOuterJoinOp(left, right, Some(Plan.JoinStrategy.Broadcast)),
     ) match
-      case Some(PhysicalOp.BroadcastFullOuter(_, _)) => succeed
+      case Some(PhysicalOp.TypedJoin(_, _, KernelChoice.BroadcastFullOuter, None)) => succeed
       case other => fail(s"broadcast full outer did not lower: $other")
     val shuffleShape = "HashFullOuter(Exchange(Scan), Exchange(Scan))"
     ColumnarPlanner.lower(
       Plan.FullOuterJoinOp(left, right, Some(Plan.JoinStrategy.ShuffleHash)),
     ) match
-      case Some(PhysicalOp.HashFullOuter(PhysicalOp.Exchange(_), PhysicalOp.Exchange(_))) =>
+      case Some(
+            PhysicalOp.TypedJoin(
+              PhysicalOp.Exchange(_),
+              PhysicalOp.Exchange(_),
+              KernelChoice.HashFullOuter,
+              None,
+            ),
+          ) =>
         succeed
       case other => fail(s"shuffle full outer did not exchange both sides: $other")
     ColumnarPlanner

@@ -1,5 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
+import com.ewoodbury.scarlet.execution.schema.KernelChoice
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -149,7 +150,12 @@ class TestIntPairFilterJoin extends AnyFlatSpec with Matchers with BeforeAndAfte
     (plan, op) match
       case (
             join @ AsJoin(left, right, _),
-            PhysicalOp.HashJoin(PhysicalOp.Exchange(leftOp), PhysicalOp.Exchange(rightOp)),
+            PhysicalOp.TypedJoin(
+              PhysicalOp.Exchange(leftOp),
+              PhysicalOp.Exchange(rightOp),
+              KernelChoice.HashJoin,
+              None,
+            ),
           ) =>
         (join, op, left, leftOp, right, rightOp)
       case _ => fail(s"join lowered to ${op.getClass.getName}")

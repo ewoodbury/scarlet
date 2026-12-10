@@ -50,6 +50,11 @@ private[execution] object JoinAggregateBinding:
    * [[com.ewoodbury.scarlet.execution.schema.NullPolicy.Absence]].
    */
   private def hashed(op: PhysicalOp): Option[PhysicalOp] = op match
-    case join @ PhysicalOp.HashJoin(PhysicalOp.Exchange(_), PhysicalOp.Exchange(_)) =>
+    case join @ PhysicalOp.TypedJoin(
+          PhysicalOp.Exchange(_),
+          PhysicalOp.Exchange(_),
+          KernelChoice.HashJoin,
+          _,
+        ) =>
       Some(join)
     case other => HintedJoin.hashedInner(other)

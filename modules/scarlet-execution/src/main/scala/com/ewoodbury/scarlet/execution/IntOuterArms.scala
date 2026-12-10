@@ -23,31 +23,27 @@ private[execution] object IntOuterArms:
   private enum Strategy:
     case Broadcast, Hash, SortMerge
 
-  private final case class Matched(
-      side: Side,
-      strategy: Strategy,
+  def run(
+      place: JoinClass.Place,
+      how: JoinNode.How,
       left: Plan[_],
       right: Plan[_],
       leftOp: PhysicalOp,
       rightOp: PhysicalOp,
-  )
-
-  def accepts(plan: Plan[_], op: PhysicalOp): Boolean = matched(plan, op).isDefined
-
-  def run(
-      plan: Plan[_],
-      op: PhysicalOp,
-      selectedPartition: Option[Int],
       ordinals: Set[Int],
   ): Columns =
-    val m = matched(plan, op).getOrElse(
-      throw new IllegalStateException(
-        s"physical tree does not match ${plan.getClass.getSimpleName}",
-      ),
-    )
-    val (leftBatches, rightBatches) =
-      sides(m.left, m.right, m.leftOp, m.rightOp, selectedPartition, ordinals)
-    (m.side, m.strategy) match
+    val side = place match
+      case JoinClass.Place.Left => Side.Left
+      case JoinClass.Place.Right => Side.Right
+      case JoinClass.Place.Full => Side.Full
+      case JoinClass.Place.Inner =>
+        throw new IllegalStateException("int outer join expected an outer place")
+    val strategy = how match
+      case JoinNode.How.Broadcast => Strategy.Broadcast
+      case JoinNode.How.Hash => Strategy.Hash
+      case JoinNode.How.SortMerge => Strategy.SortMerge
+    val (leftBatches, rightBatches) = sides(left, right, leftOp, rightOp, None, ordinals)
+    (side, strategy) match
       case (Side.Left, Strategy.Broadcast) => broadcastLeft(leftBatches, rightBatches)
       case (Side.Left, Strategy.Hash) => hashLeft(leftBatches, rightBatches)
       case (Side.Left, Strategy.SortMerge) => sortMergeLeft(leftBatches, rightBatches)
@@ -57,56 +53,6 @@ private[execution] object IntOuterArms:
       case (Side.Full, Strategy.Broadcast) => broadcastFull(leftBatches, rightBatches)
       case (Side.Full, Strategy.Hash) => hashFull(leftBatches, rightBatches)
       case (Side.Full, Strategy.SortMerge) => sortMergeFull(leftBatches, rightBatches)
-
-  private def matched(plan: Plan[_], op: PhysicalOp): Option[Matched] =
-    for
-      (side, strategy, leftOp, rightOp) <- shape(op)
-      (requested, left, right) <- planInputs(side, plan)
-      if strategyAccepts(strategy, requested)
-    yield Matched(side, strategy, left, right, leftOp, rightOp)
-
-  /** Hash and sort-merge children are exchanges. Broadcast children are not. */
-  private def shape(op: PhysicalOp): Option[(Side, Strategy, PhysicalOp, PhysicalOp)] =
-    import PhysicalOp.Exchange
-    op match
-      case PhysicalOp.BroadcastLeftOuter(l, r) =>
-        Some((Side.Left, Strategy.Broadcast, l, r))
-      case PhysicalOp.HashLeftOuter(Exchange(l), Exchange(r)) =>
-        Some((Side.Left, Strategy.Hash, l, r))
-      case PhysicalOp.SortMergeLeftOuter(Exchange(l), Exchange(r)) =>
-        Some((Side.Left, Strategy.SortMerge, l, r))
-      case PhysicalOp.BroadcastRightOuter(l, r) =>
-        Some((Side.Right, Strategy.Broadcast, l, r))
-      case PhysicalOp.HashRightOuter(Exchange(l), Exchange(r)) =>
-        Some((Side.Right, Strategy.Hash, l, r))
-      case PhysicalOp.SortMergeRightOuter(Exchange(l), Exchange(r)) =>
-        Some((Side.Right, Strategy.SortMerge, l, r))
-      case PhysicalOp.BroadcastFullOuter(l, r) =>
-        Some((Side.Full, Strategy.Broadcast, l, r))
-      case PhysicalOp.HashFullOuter(Exchange(l), Exchange(r)) =>
-        Some((Side.Full, Strategy.Hash, l, r))
-      case PhysicalOp.SortMergeFullOuter(Exchange(l), Exchange(r)) =>
-        Some((Side.Full, Strategy.SortMerge, l, r))
-      case _ => None
-
-  private def planInputs(
-      side: Side,
-      plan: Plan[_],
-  ): Option[(Option[Plan.JoinStrategy], Plan[_], Plan[_])] =
-    (side, plan) match
-      case (Side.Left, AsLeftJoin(left, right, requested)) =>
-        Some((requested, left, right))
-      case (Side.Right, AsRightJoin(left, right, requested)) =>
-        Some((requested, left, right))
-      case (Side.Full, AsFullJoin(left, right, requested)) =>
-        Some((requested, left, right))
-      case _ => None
-
-  private def strategyAccepts(strategy: Strategy, requested: Option[Plan.JoinStrategy]): Boolean =
-    strategy match
-      case Strategy.Broadcast => JoinLowering.acceptsBroadcast(requested)
-      case Strategy.Hash => JoinLowering.acceptsShuffleHash(requested)
-      case Strategy.SortMerge => JoinLowering.acceptsSortMerge(requested)
 
   private def sides(
       left: Plan[_],

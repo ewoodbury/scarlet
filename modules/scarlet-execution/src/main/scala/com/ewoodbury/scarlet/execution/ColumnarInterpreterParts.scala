@@ -248,29 +248,6 @@ private[execution] trait ColumnarInterpreterParts:
       },
     )
 
-  /** Hash join of two exchanges. A selector never reaches this arm: take refuses a join. */
-  protected def hashJoinTriples(
-      left: Plan[_],
-      right: Plan[_],
-      leftOp: PhysicalOp,
-      rightOp: PhysicalOp,
-      selectedPartition: Option[Int],
-      preserveAbsence: Boolean,
-      ordinals: Set[Int],
-  ): Columns =
-    require(selectedPartition.isEmpty, "a partition selector cannot run a join")
-    Columns.Triples(
-      JoinArms.inner(
-        left,
-        right,
-        leftOp,
-        rightOp,
-        selectedPartition,
-        preserveAbsence,
-        ordinals,
-      ),
-    )
-
   protected def interpretPipeline(
       plan: Plan[_],
       child: PhysicalOp,

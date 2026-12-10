@@ -1,5 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
+import com.ewoodbury.scarlet.execution.schema.KernelChoice
 import java.nio.file.Path
 
 import org.scalatest.BeforeAndAfterEach
@@ -356,13 +357,20 @@ class TestRightOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAft
     ColumnarPlanner.lower(
       Plan.RightOuterJoinOp(left, right, Some(Plan.JoinStrategy.Broadcast)),
     ) match
-      case Some(PhysicalOp.BroadcastRightOuter(_, _)) => succeed
+      case Some(PhysicalOp.TypedJoin(_, _, KernelChoice.BroadcastRightOuter, None)) => succeed
       case other => fail(s"broadcast right outer did not lower: $other")
     val shuffleShape = "HashRightOuter(Exchange(Scan), Exchange(Scan))"
     ColumnarPlanner.lower(
       Plan.RightOuterJoinOp(left, right, Some(Plan.JoinStrategy.ShuffleHash)),
     ) match
-      case Some(PhysicalOp.HashRightOuter(PhysicalOp.Exchange(_), PhysicalOp.Exchange(_))) =>
+      case Some(
+            PhysicalOp.TypedJoin(
+              PhysicalOp.Exchange(_),
+              PhysicalOp.Exchange(_),
+              KernelChoice.HashRightOuter,
+              None,
+            ),
+          ) =>
         succeed
       case other => fail(s"shuffle right outer did not exchange both sides: $other")
     ColumnarPlanner
@@ -503,8 +511,10 @@ class TestRightOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAft
     agree(columnar, collect(plan, columnar = false))
     containsInt(columnar, 30) shouldBe false
     containsInt(columnar, 50) shouldBe true
-    val leftBatch = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(Seq((Some(1), None), (Some(3), Some(30))))
-    val rightBatch = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(Seq((Some(1), Some(100)), (Some(5), Some(50))))
+    val leftBatch = com.ewoodbury.scarlet.columnar.NullableCodec
+      .nullableIntPairs(Seq((Some(1), None), (Some(3), Some(30))))
+    val rightBatch = com.ewoodbury.scarlet.columnar.NullableCodec
+      .nullableIntPairs(Seq((Some(1), Some(100)), (Some(5), Some(50))))
     val joined = ColumnPipeline.sortMergeRightOuterJoin(
       Vector(leftBatch),
       Vector(rightBatch),
