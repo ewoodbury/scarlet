@@ -135,6 +135,10 @@ private[execution] trait ColumnarPlannerNodes:
             collect(source, remaining - 1, ElementStep.Filter(predicate) :: steps)
           case Plan.MapOp(source, mapper) =>
             collect(source, remaining - 1, ElementStep.Project(mapper) :: steps)
+          // The steps of a rel chain live on the physical pipeline. The plan under them is the
+          // source the rel was built over, so the count is consumed in one step.
+          case Plan.RelOp(_, sources) if sources.nonEmpty =>
+            (sources.head, steps)
           case _ => (current, steps)
 
     collect(plan, limit, Nil)
