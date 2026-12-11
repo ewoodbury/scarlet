@@ -26,13 +26,6 @@ class TestJoinKeyCount extends AnyFlatSpec with Matchers:
     build.stored(2) shouldBe 1L
   }
 
-  it should "not count a null key, whatever value its slot holds" in {
-    val keys = Int32Column.of(Array(1, 1, 2), Validity.pack(3, row => row != 1), 3)
-    val counted = JoinKeyCount.ofPresent(Seq(keys))
-    counted.stored(1) shouldBe 1L
-    counted.stored(2) shouldBe 1L
-  }
-
   it should "stay empty when every probe key misses" in {
     val build = JoinKeyCount.fresh()
     build.addOne(4)

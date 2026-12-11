@@ -29,11 +29,15 @@ class TestSqlJoinSum extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   private val rightValues = Array.tabulate(400)(row => (row * 31) % 97 - 40)
   private val rightValued = Array.tabulate(400)(row => row % 29 != 0)
 
-  private def pairs(f: (Int, Int) => Long): Long =
+  private def pairs(f: (Int, Int) => Long): Long = matched(true, true)(f)
+
+  /** Sum over key matches; a side whose value the expression reads must have it present. */
+  private def matched(readsLeft: Boolean, readsRight: Boolean)(f: (Int, Int) => Long): Long =
     (for
       l <- 0 until rows
       r <- rightKeys.indices
-      if leftKeyed(l) && rightKeyed(r) && leftValued(l) && rightValued(r)
+      if leftKeyed(l) && rightKeyed(r) && (leftValued(l) || !readsLeft)
+      if rightValued(r) || !readsRight
       if leftKeys(l) == rightKeys(r)
     yield f(leftValues(l), rightValues(r))).sum
 
@@ -66,6 +70,68 @@ class TestSqlJoinSum extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       pairs((a, b) => (a * 31 + b).toLong).toString
     value("select sum(s.w + t.v) from s join t on s.k = t.k", source) shouldBe
       pairs((a, b) => (a + b).toLong).toString
+  }
+
+  it should "sum one side's expression once per match on the other side" in {
+    val source = tables(leftValues, rightValues)
+    value("select sum(t.v * 3) from t join s on t.k = s.k", source) shouldBe
+      matched(true, false)((a, _) => (a * 3).toLong).toString
+    value("select sum(s.w) from t join s on t.k = s.k", source) shouldBe
+      matched(false, true)((_, b) => b.toLong).toString
+    value("select count(*) from t join s on t.k = s.k", source) shouldBe
+      matched(false, false)((_, _) => 1L).toString
+  }
+
+  it should "subtract the right side and keep filters on either side" in {
+    val source = tables(leftValues, rightValues)
+    value("select sum(t.v - s.w) from t join s on t.k = s.k", source) shouldBe
+      pairs((a, b) => (a - b).toLong).toString
+    value(
+      "select sum(t.v + s.w) from t join s on t.k = s.k where s.w > 3 and t.v < 100",
+      source,
+    ) shouldBe
+      (for
+        l <- 0 until rows
+        r <- rightKeys.indices
+        if leftKeyed(l) && rightKeyed(r) && leftValued(l) && rightValued(r)
+        if leftKeys(l) == rightKeys(r) && rightValues(r) > 3 && leftValues(l) < 100
+      yield (leftValues(l) + rightValues(r)).toLong).sum.toString
+  }
+
+  it should "sum nothing when a side is empty or nothing matches" in {
+    val none = Array.fill(rows)(false)
+    val source = Map(
+      "t" -> DistCollection.ofColumns(
+        Vector(
+          WideInput.nullableInts("k", leftKeys, none),
+          WideInput.nullableInts("v", leftValues, leftValued),
+        ),
+        3,
+      ),
+      "s" -> tables(leftValues, rightValues)("s"),
+    )
+    value("select sum(t.v * 31 + s.w) from t join s on t.k = s.k", source) shouldBe "0"
+    value(
+      "select sum(t.v * 31 + s.w) from t join s on t.k = s.k where t.v > 5000",
+      tables(leftValues, rightValues),
+    ) shouldBe "0"
+  }
+
+  it should "leave an outer join on the staged rows" in {
+    val source = tables(leftValues, rightValues).updated(
+      "t",
+      DistCollection.ofColumns(
+        Vector(
+          WideInput.ints("k", leftKeys),
+          WideInput.nullableInts("v", leftValues, leftValued),
+        ),
+        3,
+      ),
+    )
+    def hits(l: Int) = rightKeys.indices.count(r => rightKeyed(r) && rightKeys(r) == leftKeys(l))
+    val expected =
+      (0 until rows).filter(leftValued).map(l => leftValues(l) * math.max(hits(l), 1L))
+    value("select sum(t.v) from t left join s on t.k = s.k", source) shouldBe expected.sum.toString
   }
 
   it should "keep the per-pair int wrap when the ranges could overflow" in {
