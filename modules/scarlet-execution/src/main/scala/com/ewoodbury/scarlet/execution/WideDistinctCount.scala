@@ -13,7 +13,12 @@ private[execution] object WideDistinctCount:
 
   def count(plan: Plan[WideRow], ordinal: Int, query: QueryContext): Option[Long] =
     lowered(plan, ordinal, query).map { (op, kind) =>
-      WideDistinct.count(Executor.batches(op, query), ordinal, kind)
+      // A distinct count does not need the distinct rows: count the child column directly.
+      // The child batches are the same values the distinct kernel would read.
+      val input = op match
+        case PhysicalOp.WideDistinct(child) => child
+        case other => other
+      WideDistinct.count(Executor.batches(input, query), ordinal, kind)
     }
 
   private def lowered(
