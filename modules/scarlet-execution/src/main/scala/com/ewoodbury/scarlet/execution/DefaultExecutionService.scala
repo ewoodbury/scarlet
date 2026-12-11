@@ -78,7 +78,7 @@ class DefaultExecutionService extends ExecutionService {
     case Plan.RelOp(_, sources) if sources.isEmpty =>
       throw new IllegalArgumentException("Rel is not executed")
 
-    // An element chain, a picked project, a aggregate, sort, distinct, or union with a typed
+    // An element chain, a picked project, an aggregate, sort, distinct, or union with a typed
     // kind runs on the typed path. Wide SQL leaves the kind unset and stays on [[RelStage]].
     case Plan.RelOp(rel, _) if RelStage.isElement(rel) || typedColumnar(rel) =>
       ColumnarPlanner.tryRun(plan, query).getOrElse(runRow(plan, query))
@@ -509,15 +509,9 @@ class DefaultExecutionService extends ExecutionService {
   private def rowPartitions[A](plan: Plan[A], query: QueryContext): Seq[Partition[A]] =
     plan match {
       case source: Plan.Source[A] => source.partitions
-      case Plan.RelOp(rel, _) if RelStage.isElement(rel) || typedColumnar(rel) =>
+      case Plan.RelOp(rel, _) if RelStage.isElement(rel) || typedColumnar(rel) || typedSet(rel) =>
         runRow(plan, query)
       case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _) if place != JoinPlace.Wide =>
-        runRow(plan, query)
-      case Plan.RelOp(
-            Rel.Union(_, _, Some(_)) | Rel.Intersect(_, _, _, Some(_)) |
-            Rel.Except(_, _, _, Some(_)),
-            _,
-          ) =>
         runRow(plan, query)
       case Plan.RelOp(rel, sources) if sources.nonEmpty =>
         relPartitions(rel, sources, query)
