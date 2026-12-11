@@ -4,7 +4,7 @@ import com.ewoodbury.scarlet.columnar.{WideBatch, WideWindow}
 import com.ewoodbury.scarlet.core.*
 
 /**
- * The row window [[DefaultExecutionService]] runs when a window does not lower.
+ * The row window [[RelStage]] runs when a window does not lower.
  *
  * Rows are packed and ranked with [[WideWindow.rank]]. A columnar window uses
  * [[PhysicalOp.WideWindow]] instead. Both paths append one column per call.

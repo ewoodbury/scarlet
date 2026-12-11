@@ -1,11 +1,12 @@
 package com.ewoodbury.scarlet.core
 
 /**
- * A wide window stored as [[Rel.Window]].
+ * A window stored as [[Rel.Window]].
  *
  * SQL calls [[com.ewoodbury.scarlet.api.DistCollection.windowColumns]]. A wide column child keeps
- * that rel. A typed child stays [[Plan.WindowOp]]: inlining it would make the wide stage refuse
- * the kind. There is no element window, so this node has no kind.
+ * that rel and the child's sources. A child that is not a wide column tree stores [[Rel.ElemScan]]
+ * and the child plan as its one source. [[RelStage]] ranks that plan. Inlining the child rel would
+ * make the wide stage refuse a typed kind. There is no element window, so this node has no kind.
  */
 private[scarlet] object TypedWindow:
 
@@ -22,4 +23,9 @@ private[scarlet] object TypedWindow:
       .map { rel =>
         Plan.RelOp(Rel.Window(rel, partitions, keys, calls, frame), PlanOf.sources(source))
       }
-      .getOrElse(Plan.WindowOp(source, partitions, keys, calls, frame))
+      .getOrElse(
+        Plan.RelOp(
+          Rel.Window(Rel.ElemScan(), partitions, keys, calls, frame),
+          Vector(source),
+        ),
+      )

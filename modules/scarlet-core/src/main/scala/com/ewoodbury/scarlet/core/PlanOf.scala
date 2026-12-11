@@ -7,6 +7,5 @@ object PlanOf:
 
   def sources(plan: Plan[WideRow]): Vector[Plan[?]] = plan match
     case source: Plan.Source[WideRow] => Vector(source)
-    case Plan.WindowOp(source, _, _, _, _) => sources(source)
     case Plan.RelOp(_, sources) => sources
     case _ => throw new IllegalArgumentException("plan has no rel source")

@@ -120,18 +120,6 @@ object Plan {
   case class FlatMapOp[A, B](source: Plan[A], f: A => IterableOnce[B]) extends Plan[B]
 
   /**
-   * Ranking or aggregate window over the source rows. Partition keys, then order keys, then the
-   * input index. Each call appends one column. This is not a Plan.Wide* node.
-   */
-  case class WindowOp[A](
-      source: Plan[A],
-      partitions: Vector[Int],
-      keys: Vector[SortKey],
-      calls: Vector[WindowCall],
-      frame: WindowFrame,
-  ) extends Plan[A]
-
-  /**
    * Represents a keys transformation.
    * @param source
    *   The preceding plan node (producing elements of type (K, V)).

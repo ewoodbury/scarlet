@@ -508,7 +508,6 @@ trait ColumnarContractFixture extends Matchers:
     case Plan.MapIntKeyOp(_, _) => PlanNode.Map
     case Plan.FilterOp(_, _) => PlanNode.Filter
     case Plan.FlatMapOp(_, _) => PlanNode.FlatMap
-    case Plan.WindowOp(_, _, _, _, _) => PlanNode.Window
     case Plan.KeysOp(_) => PlanNode.Keys
     case Plan.ValuesOp(_) => PlanNode.Values
     case Plan.MapValuesOp(_, _) => PlanNode.MapValues

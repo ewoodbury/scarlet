@@ -9,8 +9,8 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
- * Column API windows store a wide child as [[Rel.Window]] and leave a typed child as
- * [[Plan.WindowOp]].
+ * Column API windows store a wide child as [[Rel.Window]] of that rel. A typed child is
+ * [[Rel.Window]] of [[Rel.ElemScan]], with the child plan as the source.
  */
 class TestWindow extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -74,7 +74,7 @@ class TestWindow extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     numbers(windowed) shouldBe Seq((1, 1L), (2, 2L), (2, 3L), (3, 4L))
   }
 
-  it should "keep a window over a typed distinct on Plan.WindowOp" in {
+  it should "keep a window over a typed distinct on Rel.Window" in {
     val rows = ids(Array(1, 1, 2))
     val typed = DistCollection(
       Plan.RelOp[WideRow](
@@ -84,8 +84,9 @@ class TestWindow extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     )
     val windowed = numbered(typed)
     windowed.plan match
-      case Plan.WindowOp(source, _, _, _, _) => source shouldBe typed.plan
-      case other => fail(s"expected Plan.WindowOp, got $other")
+      case Plan.RelOp(Rel.Window(Rel.ElemScan(_), _, _, _, _), Vector(source)) =>
+        source shouldBe typed.plan
+      case other => fail(s"expected Rel.Window of an element scan, got $other")
     numbers(windowed) shouldBe Seq((1, 1L), (2, 2L))
   }
 

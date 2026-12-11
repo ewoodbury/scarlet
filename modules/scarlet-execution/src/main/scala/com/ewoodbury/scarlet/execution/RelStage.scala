@@ -200,7 +200,7 @@ private[execution] object RelStage:
       query: QueryContext,
   ): (Seq[Partition[WideRow]], Vector[Plan[?]]) =
     val (op, rest) = physical(rel, sources)
-    // A window with columnar execution off uses the same rank as [[Plan.WindowOp]].
+    // A window with columnar execution off uses the same rank as a window that does not lower.
     val lowered =
       if query.conf.columnarExecution then op
       else
@@ -319,6 +319,18 @@ private[execution] object RelStage:
     case Rel.Distinct(_, Some(_)) | Rel.Union(_, _, Some(_)) | Rel.Intersect(_, _, _, Some(_)) |
         Rel.Except(_, _, _, Some(_)) =>
       throw refused(rel)
+    case Rel.Window(Rel.ElemScan(_), partitions, keys, calls, frame) =>
+      val source = sources.headOption.getOrElse(
+        throw new IllegalArgumentException("window has no source"),
+      )
+      val ranked = WindowRows.rank(
+        execute(wideSource(source), query),
+        partitions,
+        keys,
+        calls,
+        frame,
+      )
+      (ranked, sources.drop(1))
     case Rel.Window(input, partitions, keys, calls, frame) =>
       val (parts, rest) = run(input, sources, query)
       (WindowRows.rank(parts, partitions, keys, calls, frame), rest)

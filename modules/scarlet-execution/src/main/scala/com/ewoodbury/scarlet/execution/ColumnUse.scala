@@ -74,11 +74,6 @@ private[execution] object ColumnUse:
           PhysicalOp.WideExcept(leftOp, rightOp, _),
         ) =>
       walk(left, leftOp, parent) union walk(right, rightOp, parent)
-    case (
-          Plan.WindowOp(source, partitions, keys, _, _),
-          PhysicalOp.WideWindow(child, _, _, _, _),
-        ) =>
-      walk(source, child, parent ++ partitions.toSet ++ keys.map(_.ordinal).toSet)
     case (logical, PhysicalOp.Pipeline(child, steps)) =>
       walk(
         ColumnarPlanner.below(logical, steps.size),
@@ -181,7 +176,7 @@ private[execution] object ColumnUse:
     case Plan.RepartitionOp(source, _) => Some(source)
     case Plan.CoalesceOp(source, _) => Some(source)
     case Plan.PartitionByOp(source, _) => Some(source)
-    case Plan.WindowOp(source, _, _, _, _) => Some(source)
+    case Plan.RelOp(Rel.Window(Rel.ElemScan(_), _, _, _, _), Vector(source)) => Some(source)
     case Plan.SortByOp(source, _, _) => Some(source)
     case Plan.RelOp(Rel.Sort(_, _, Some(_)), Vector(source)) => Some(source)
     case Plan.Source(_, _) | Plan.CoGroupOp(_, _) | Plan.RelOp(_, _) =>
