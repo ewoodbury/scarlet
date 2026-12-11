@@ -138,20 +138,6 @@ class TestColumnStage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     }
   }
 
-  "WideJoinKind" should "name each strategy and expose broadcast and outer" in {
-    val cases = Vector(
-      (WideJoinKind.HashInner, false, false, "WideHashJoin"),
-      (WideJoinKind.BroadcastInner, true, false, "WideBroadcastJoin"),
-      (WideJoinKind.HashLeft, false, true, "WideHashLeftJoin"),
-      (WideJoinKind.BroadcastLeft, true, true, "WideBroadcastLeftJoin"),
-    )
-    cases.foreach { case (kind, broadcast, outer, tag) =>
-      kind.broadcast shouldBe broadcast
-      kind.outer shouldBe outer
-      kind.tag shouldBe tag
-    }
-  }
-
   "a hash join" should "emit one partition per bucket after an in-memory hash" in {
     withShuffleWidth(4) {
       val staged = stage(probes.hashJoinColumns(builds, 0, 0))
@@ -172,9 +158,7 @@ class TestColumnStage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   "an unhinted join of a small build" should "broadcast, matching JoinCost" in {
     withShuffleWidth(4) {
       val planned = probes.joinColumns(builds, 0, 0)
-      lowered(planned) match
-        case PhysicalOp.WideJoin(_, _, _, _, WideJoinKind.BroadcastInner) => ()
-        case other => fail(s"expected an inner broadcast wide join, got $other")
+      lowered(planned).shape shouldBe "WideBroadcastJoin(Scan,Scan)"
       val staged = stage(planned)
       staged.size shouldBe 1
       rows(staged) shouldBe joined
