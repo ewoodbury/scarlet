@@ -138,6 +138,20 @@ class TestColumnStage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     }
   }
 
+  "WideJoinKind" should "name each strategy and expose broadcast and outer" in {
+    val cases = Vector(
+      (WideJoinKind.HashInner, false, false, "WideHashJoin"),
+      (WideJoinKind.BroadcastInner, true, false, "WideBroadcastJoin"),
+      (WideJoinKind.HashLeft, false, true, "WideHashLeftJoin"),
+      (WideJoinKind.BroadcastLeft, true, true, "WideBroadcastLeftJoin"),
+    )
+    cases.foreach { case (kind, broadcast, outer, tag) =>
+      kind.broadcast shouldBe broadcast
+      kind.outer shouldBe outer
+      kind.tag shouldBe tag
+    }
+  }
+
   "a hash join" should "emit one partition per bucket after an in-memory hash" in {
     withShuffleWidth(4) {
       val staged = stage(probes.hashJoinColumns(builds, 0, 0))

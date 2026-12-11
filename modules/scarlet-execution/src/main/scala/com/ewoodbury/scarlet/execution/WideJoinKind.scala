@@ -5,6 +5,9 @@ package com.ewoodbury.scarlet.execution
  *
  * The physical node is one [[PhysicalOp.WideJoin]]. The tag keeps every pinned shape string, and
  * the two predicates are the only differences the stage and planner read.
+ *
+ * This is top-level rather than a member of `PhysicalOp` because an enum case cannot name a type
+ * declared in the companion object.
  */
 enum WideJoinKind:
   case HashInner, BroadcastInner, HashLeft, BroadcastLeft

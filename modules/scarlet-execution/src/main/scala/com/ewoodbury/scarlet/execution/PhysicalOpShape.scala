@@ -45,13 +45,17 @@ private[execution] object PhysicalOpShape:
         steps.exists(_.isInstanceOf[com.ewoodbury.scarlet.columnar.NarrowPipeline.Step.Compute])
       val name = if computes then "WideCompute" else "WideProject"
       s"$name(${child.shape})"
-    case WideJoin(left, right, _, _, strategy) =>
-      s"${strategy.tag}(${left.shape},${right.shape})"
+    case join @ WideJoin(_, _, _, _, strategy) =>
+      renderNamed(join, strategy.tag, 2, ",", "wide join shape expected two children")
     case WideLimit(child, _, skip) =>
       if skip == 0 then s"WideLimit(${child.shape})" else s"WideLimit($skip,${child.shape})"
 
   /** Case name and exactly `n` children. The separator is part of the pinned shape string. */
   private def render(op: PhysicalOp, n: Int, sep: String, why: String): String =
+    renderNamed(op, op.productPrefix, n, sep, why)
+
+  /** `render` with a name other than the case name, for one generic node with several tags. */
+  private def renderNamed(op: PhysicalOp, name: String, n: Int, sep: String, why: String): String =
     val kids = op.children
     if kids.lengthCompare(n) != 0 then throw new IllegalStateException(why)
-    s"${op.productPrefix}(${kids.map(_.shape).mkString(sep)})"
+    s"$name(${kids.map(_.shape).mkString(sep)})"
