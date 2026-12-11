@@ -72,7 +72,7 @@ enum PhysicalOp:
    * the first left copy. `all` keeps one copy per matching pair or subtracts multiplicities. Nulls
    * in a column compare equal. Output is one partition.
    */
-  case WideSetOp(left: PhysicalOp, right: PhysicalOp, all: Boolean = false, intersect: Boolean)
+  case WideSetOp(left: PhysicalOp, right: PhysicalOp, all: Boolean, intersect: Boolean)
 
   /** Ranking or aggregate window. Output is one partition with one column per call. */
   case WideWindow(

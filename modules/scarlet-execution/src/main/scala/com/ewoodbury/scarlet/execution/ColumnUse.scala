@@ -75,6 +75,7 @@ private[execution] object ColumnUse:
             Rel.Intersect(_, _, _, Some(_)) | Rel.Except(_, _, _, Some(_)),
             Vector(left, right),
           ),
+          // Both set ops walk both sides; the physical kind does not change ordinal demand.
           PhysicalOp.WideSetOp(leftOp, rightOp, _, _),
         ) =>
       walk(left, leftOp, parent) union walk(right, rightOp, parent)
