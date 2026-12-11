@@ -5,7 +5,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, TypedDistinct}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -173,7 +173,7 @@ class TestStringDistinct extends AnyFlatSpec with Matchers with BeforeAndAfterEa
   it should "leave an all-null string source on the row path" in {
     val source = Plan.Source(Seq(Partition(Seq(absent, absent))))
     ColumnarPlanner.lower(source).shouldBeEmpty
-    ColumnarPlanner.lower(Plan.DistinctOp(source)).shouldBeEmpty
+    ColumnarPlanner.lower(TypedDistinct.plan[String](source)).shouldBeEmpty
     ColumnarPlanner.lower(DistCollection(Seq(1L, 1L), 2).distinct().plan).map(_.shape) shouldBe
       Some("Dedupe(Exchange(Scan))")
     ColumnarPlanner

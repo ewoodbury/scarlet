@@ -14,8 +14,6 @@ object RelOf:
       (fromWide(left), fromWide(right)) match
         case (Some(leftRel), Some(rightRel)) => Some(Rel.Union(leftRel, rightRel))
         case _ => None
-    case Plan.DistinctOp(source) =>
-      fromWide(source).map(input => Rel.Distinct(input))
     case Plan.IntersectOp(left, right, all) =>
       (fromWide(left), fromWide(right)) match
         case (Some(leftRel), Some(rightRel)) => Some(Rel.Intersect(leftRel, rightRel, all))

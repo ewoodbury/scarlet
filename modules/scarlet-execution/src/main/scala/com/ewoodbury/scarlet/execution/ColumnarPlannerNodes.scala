@@ -38,7 +38,7 @@ private[execution] trait ColumnarPlannerNodes:
       // A key map can still hold a null key. Union would publish it, and the pair decoder
       // rejects a clear bit. That shape stays on the row path.
       UnionLowering.lower(left, right, lowerChild).filterNot(MapIntKey.inTree)
-    case Plan.DistinctOp(source) =>
+    case Plan.RelOp(Rel.Distinct(_, Some(_)), Vector(source)) =>
       lowerChild(source).flatMap(DistinctLowering.apply)
     case Plan.IntersectOp(left, right, all) =>
       (lowerChild(left), lowerChild(right)) match

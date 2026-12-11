@@ -9,7 +9,7 @@ import com.ewoodbury.scarlet.columnar.{
   Int32Column,
   Selection,
 }
-import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.core.{Plan, Rel}
 
 /**
  * Distinct count of int keys taken from an int-pair filter stack.
@@ -37,7 +37,7 @@ private[execution] object DistinctKeyCount:
   private def stack(plan: Plan[_], op: PhysicalOp): Option[(Plan[_], PhysicalOp)] =
     (plan, op) match
       case (
-            Plan.DistinctOp(Plan.KeysOp(source)),
+            Plan.RelOp(Rel.Distinct(_, Some(_)), Vector(Plan.KeysOp(source))),
             PhysicalOp.Dedupe(PhysicalOp.Exchange(PhysicalOp.Column(child, 0))),
           ) if admits(source, child) =>
         Some((source, child))

@@ -20,7 +20,6 @@ private[scarlet] object WideFields:
           Some(first)
         case _ =>
           None
-    case Plan.DistinctOp(source) => known(source)
     case Plan.UnionOp(left, right) => sameFields(left, right)
     case Plan.IntersectOp(left, right, _) => sameFields(left, right)
     case Plan.ExceptOp(left, right, _) => sameFields(left, right)

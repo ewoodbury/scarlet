@@ -143,9 +143,12 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
         interpretAt(leftPlan, leftOp, selectedPartition, preserveAbsence, ordinals),
         interpretAt(rightPlan, rightOp, selectedPartition, preserveAbsence, ordinals),
       )
-    case (Plan.DistinctOp(source), PhysicalOp.Dedupe(PhysicalOp.Exchange(child))) =>
+    case (
+          Plan.RelOp(Rel.Distinct(_, Some(_)), Vector(source)),
+          PhysicalOp.Dedupe(PhysicalOp.Exchange(child)),
+        ) =>
       DistinctColumns.run(source, child, selectedPartition, preserveAbsence, ordinals)
-    case (_: Plan.DistinctOp[_], _: PhysicalOp.Dedupe) =>
+    case (Plan.RelOp(Rel.Distinct(_, Some(_)), _), _: PhysicalOp.Dedupe) =>
       throw new ColumnarFallback("distinct needs an exchange")
     case (Plan.Source(partitions, _), PhysicalOp.Scan(kind, _)) =>
       val selected = selectPartition(partitions, selectedPartition)

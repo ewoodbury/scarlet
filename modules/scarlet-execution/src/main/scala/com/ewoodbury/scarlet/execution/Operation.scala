@@ -192,7 +192,6 @@ object Operation {
     case Plan.MapOp(_, f) => MapOp(f.asInstanceOf[Any => Any])
     case Plan.FilterOp(_, p) => FilterOp(p.asInstanceOf[Any => Boolean])
     case Plan.FlatMapOp(_, f) => FlatMapOp(f.asInstanceOf[Any => IterableOnce[Any]])
-    case Plan.DistinctOp(_) => DistinctOp[Any]()
     case Plan.KeysOp(_) => KeysOp[Any, Any]().asInstanceOf[Operation[Any, Any]]
     case Plan.ValuesOp(_) => ValuesOp[Any, Any]().asInstanceOf[Operation[Any, Any]]
     case Plan.MapValuesOp(_, f) =>

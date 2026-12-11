@@ -3,7 +3,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, TypedDistinct}
 import com.ewoodbury.scarlet.execution.schema.*
 import com.ewoodbury.scarlet.execution.schema.ColumnBinding.Operator
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -97,7 +97,7 @@ class TestGroupBinding extends AnyFlatSpec with Matchers with BeforeAndAfterEach
   }
 
   "distinct" should "ask the binder for an accepted int column" in {
-    val lowered = ColumnarPlanner.lower(Plan.DistinctOp(ints))
+    val lowered = ColumnarPlanner.lower(TypedDistinct.plan[Int](ints))
     lowered.map(_.shape) shouldBe Some("Dedupe(Exchange(Scan))")
     ColumnBinding.chooseCallsForTest should be > 0
     follows(lowered, Operator.Distinct, KernelChoice.Dedupe)
@@ -105,7 +105,7 @@ class TestGroupBinding extends AnyFlatSpec with Matchers with BeforeAndAfterEach
 
   it should "keep an accepted string distinct" in {
     keeps(
-      Plan.DistinctOp(strings),
+      TypedDistinct.plan[String](strings),
       Operator.Distinct,
       KernelChoice.Dedupe,
       "Dedupe(Exchange(Scan))",

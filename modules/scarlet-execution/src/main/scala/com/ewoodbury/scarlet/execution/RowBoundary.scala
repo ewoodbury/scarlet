@@ -285,7 +285,6 @@ private[execution] object RowBoundary:
       case Plan.MapOp(source, _) => trusted(source)
       case Plan.FilterOp(source, _) => trusted(source)
       case Plan.FlatMapOp(source, _) => trusted(source)
-      case Plan.DistinctOp(source) => trusted(source)
       case Plan.KeysOp(source) => trusted(source)
       case Plan.ValuesOp(source) => trusted(source)
       case Plan.MapValuesOp(source, _) => trusted(source)

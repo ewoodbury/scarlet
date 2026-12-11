@@ -51,9 +51,15 @@ private[execution] object ColumnUse:
       walk(source, child, parent union consumedOrdinals(child.kind))
     case (Plan.UnionOp(left, right), PhysicalOp.Union(leftOp, rightOp)) =>
       walk(left, leftOp, parent) union walk(right, rightOp, parent)
-    case (Plan.DistinctOp(source), PhysicalOp.Dedupe(child)) =>
+    case (
+          Plan.RelOp(Rel.Distinct(_, Some(_)), Vector(source)),
+          PhysicalOp.Dedupe(child),
+        ) =>
       walk(source, child, parent)
-    case (Plan.DistinctOp(source), PhysicalOp.WideDistinct(child)) =>
+    case (
+          Plan.RelOp(Rel.Distinct(_, Some(_)), Vector(source)),
+          PhysicalOp.WideDistinct(child),
+        ) =>
       walk(source, child, parent)
     case (Plan.IntersectOp(left, right, _), PhysicalOp.WideIntersect(leftOp, rightOp, _)) =>
       walk(left, leftOp, parent) union walk(right, rightOp, parent)
@@ -175,7 +181,7 @@ private[execution] object ColumnUse:
     case Plan.FlatMapOp(source, _) => Some(source)
     case Plan.FlatMapValuesOp(source, _) => Some(source)
     case Plan.MapPartitionsOp(source, _) => Some(source)
-    case Plan.DistinctOp(source) => Some(source)
+    case Plan.RelOp(Rel.Distinct(_, Some(_)), Vector(source)) => Some(source)
     case Plan.RepartitionOp(source, _) => Some(source)
     case Plan.CoalesceOp(source, _) => Some(source)
     case Plan.PartitionByOp(source, _) => Some(source)

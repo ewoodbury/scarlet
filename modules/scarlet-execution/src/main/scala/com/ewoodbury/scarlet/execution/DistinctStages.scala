@@ -5,7 +5,7 @@ import scala.collection.mutable
 import com.ewoodbury.scarlet.core.{Plan, StageId}
 
 /**
- * Stage graph for [[Plan.DistinctOp]]. The row path hash-shuffles by the element, then keeps one
+ * Stage graph for a typed Rel.Distinct. The row path hash-shuffles by the element, then keeps one
  * copy in each shuffle partition. There is no bypass: element hash is not pair-key hash, so an
  * upstream [[PartitioningInfo.hash]] does not mean duplicates are already co-located.
  */
@@ -14,12 +14,13 @@ private[execution] object DistinctStages:
 
   def attach(
       ctx: StageBuilder.BuildContext,
-      plan: Plan.DistinctOp[_],
+      plan: Plan[_],
+      source: Plan[_],
       builderMap: mutable.Map[StageId, StageBuilder.StageDraft],
       dependencies: mutable.Map[StageId, mutable.Set[StageId]],
   ): (StageId, Option[Plan[_]]) =
     val (sourceStageId, _) =
-      StageBuilder.buildStagesFromPlan(ctx, plan.source, builderMap, dependencies)
+      StageBuilder.buildStagesFromPlan(ctx, source, builderMap, dependencies)
     val numPartitions = ctx.query.conf.defaultShufflePartitions
     val shuffleId = StageBuilder.createShuffleStageUnified(
       ctx,
