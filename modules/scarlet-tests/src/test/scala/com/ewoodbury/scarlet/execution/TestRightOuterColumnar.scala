@@ -8,7 +8,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{Plan, ScarletConf, TypedJoin}
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -92,7 +92,7 @@ class TestRightOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAft
   it should "follow the right input's partition count" in {
     val left = DistCollection.ofIntPairs(Array(1), Array(10), 2).plan
     val right = DistCollection.ofIntPairs(Array(1, 2), Array(10, 20), 5).plan
-    val plan = Plan.RightOuterJoinOp(left, right, Some(Plan.JoinStrategy.Broadcast))
+    val plan = TypedJoin.rightOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.Broadcast)))
     ColumnarPlanner.partitioning(plan).map(_.distribution) shouldBe Some(Distribution.Unknown(5))
   }
 
@@ -117,7 +117,7 @@ class TestRightOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAft
     val _ = agreeJoin(
       "empty build keeps a null probe value: ",
       broadcastConf,
-      Plan.RightOuterJoinOp(noRows, nullProbe, Some(Plan.JoinStrategy.Broadcast)),
+      TypedJoin.rightOuter(noRows, nullProbe, TypedJoin.hint(Some(Plan.JoinStrategy.Broadcast))),
       broadcastShape,
       None,
       emptyTotal = false,
@@ -125,7 +125,7 @@ class TestRightOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAft
     val _ = agreeJoin(
       "empty probe drops a null build value: ",
       broadcastConf,
-      Plan.RightOuterJoinOp(nullBuild, noRows, Some(Plan.JoinStrategy.Broadcast)),
+      TypedJoin.rightOuter(nullBuild, noRows, TypedJoin.hint(Some(Plan.JoinStrategy.Broadcast))),
       broadcastShape,
       None,
       emptyTotal = true,
@@ -213,7 +213,8 @@ class TestRightOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAft
           ScarletConf.set(shuffledConf)
           leftParts.length should be >= 4
           rightParts.length should be >= 4
-          val plan = Plan.RightOuterJoinOp(source(leftParts), source(rightParts), strategy)
+          val plan =
+            TypedJoin.rightOuter(source(leftParts), source(rightParts), TypedJoin.hint(strategy))
           ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(
             "HashRightOuter(Exchange(Scan), Exchange(Scan))",
           )
@@ -270,7 +271,7 @@ class TestRightOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAft
       val _ = agreeJoin(
         s"$hint empty build keeps a null probe value: ",
         shuffledConf,
-        Plan.RightOuterJoinOp(noRows, nullProbe, strategy),
+        TypedJoin.rightOuter(noRows, nullProbe, TypedJoin.hint(strategy)),
         hashShape,
         None,
         emptyTotal = false,
@@ -278,7 +279,7 @@ class TestRightOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAft
       val _ = agreeJoin(
         s"$hint empty probe drops a null build value: ",
         shuffledConf,
-        Plan.RightOuterJoinOp(nullBuild, noRows, strategy),
+        TypedJoin.rightOuter(nullBuild, noRows, TypedJoin.hint(strategy)),
         hashShape,
         None,
         emptyTotal = true,
@@ -289,10 +290,10 @@ class TestRightOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAft
   it should "publish a null value as a clear bit and a missing partner as absence" in {
     ScarletConf.set(shuffledConf)
     assertNullValueBits(
-      Plan.RightOuterJoinOp(
+      TypedJoin.rightOuter(
         source(nullBitLeft),
         source(nullBitRight),
-        Some(Plan.JoinStrategy.ShuffleHash),
+        TypedJoin.hint(Some(Plan.JoinStrategy.ShuffleHash)),
       ),
       Plan.JoinStrategy.ShuffleHash,
       4,
@@ -355,13 +356,13 @@ class TestRightOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAft
     val left = DistCollection(Seq(1 -> 10), 2).plan
     val right = DistCollection(Seq(1 -> 20, 2 -> 30), 1).plan
     ColumnarPlanner.lower(
-      Plan.RightOuterJoinOp(left, right, Some(Plan.JoinStrategy.Broadcast)),
+      TypedJoin.rightOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.Broadcast))),
     ) match
       case Some(PhysicalOp.TypedJoin(_, _, KernelChoice.BroadcastRightOuter, None)) => succeed
       case other => fail(s"broadcast right outer did not lower: $other")
     val shuffleShape = "HashRightOuter(Exchange(Scan), Exchange(Scan))"
     ColumnarPlanner.lower(
-      Plan.RightOuterJoinOp(left, right, Some(Plan.JoinStrategy.ShuffleHash)),
+      TypedJoin.rightOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.ShuffleHash))),
     ) match
       case Some(
             PhysicalOp.TypedJoin(
@@ -374,13 +375,13 @@ class TestRightOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAft
         succeed
       case other => fail(s"shuffle right outer did not exchange both sides: $other")
     ColumnarPlanner
-      .lower(Plan.RightOuterJoinOp(left, right, None))
+      .lower(TypedJoin.rightOuter(left, right, TypedJoin.hint(None)))
       .map(_.shape) shouldBe Some(shuffleShape)
     ColumnarPlanner
-      .lower(Plan.RightOuterJoinOp(left, right, Some(Plan.JoinStrategy.SortMerge)))
+      .lower(TypedJoin.rightOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge))))
       .map(_.shape) shouldBe Some("SortMergeRightOuter(Exchange(Scan), Exchange(Scan))")
     ColumnarPlanner
-      .lower(Plan.FullOuterJoinOp(left, right, Some(Plan.JoinStrategy.SortMerge)))
+      .lower(TypedJoin.fullOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge))))
       .map(_.shape) shouldBe Some("SortMergeFullOuter(Exchange(Scan), Exchange(Scan))")
   }
 
@@ -394,12 +395,12 @@ class TestRightOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAft
     val plans = Seq(
       (
         "full outer",
-        Plan.FullOuterJoinOp(left, right, Some(Plan.JoinStrategy.ShuffleHash)),
+        TypedJoin.fullOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.ShuffleHash))),
         "HashFullOuter(Exchange(Scan), Exchange(Scan))",
       ),
       (
         "sort-merge right",
-        Plan.RightOuterJoinOp(left, right, Some(Plan.JoinStrategy.SortMerge)),
+        TypedJoin.rightOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge))),
         "SortMergeRightOuter(Exchange(Scan), Exchange(Scan))",
       ),
     )
@@ -416,10 +417,10 @@ class TestRightOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAft
   }
 
   "sort-merge right outer join" should "match the row path in memory and over spilled runs" in {
-    val plan = Plan.RightOuterJoinOp(
+    val plan = TypedJoin.rightOuter(
       source(Seq(sortMergeLeftRows)),
       source(Seq(sortMergeRightRows)),
-      Some(Plan.JoinStrategy.SortMerge),
+      TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge)),
     )
     val budget = SortMergeRuns.retainedBytes(2) + SortMergeRuns.retainedBytes(1)
     SortMergeRuns.retainedBytes(4) + SortMergeRuns.retainedBytes(3) should be > budget
@@ -456,9 +457,12 @@ class TestRightOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAft
     val right = source(Seq(spreadKeys(500, 9)))
     val budget = SortMergeRuns.retainedBytes(1)
     SortMergeRuns.retainedBytes(3) should be > budget
-    val emptyLeft = Plan.RightOuterJoinOp(noRows, right, Some(Plan.JoinStrategy.SortMerge))
-    val emptyRight = Plan.RightOuterJoinOp(left, noRows, Some(Plan.JoinStrategy.SortMerge))
-    val both = Plan.RightOuterJoinOp(noRows, noRows, Some(Plan.JoinStrategy.SortMerge))
+    val emptyLeft =
+      TypedJoin.rightOuter(noRows, right, TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge)))
+    val emptyRight =
+      TypedJoin.rightOuter(left, noRows, TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge)))
+    val both =
+      TypedJoin.rightOuter(noRows, noRows, TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge)))
 
     ScarletConf.set(shuffledConf)
     val kept = canonical(collect(emptyLeft, columnar = true))
@@ -502,7 +506,7 @@ class TestRightOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAft
      * later. */
     val left = source(Seq(Seq(3 -> 30, pair(Some(1), None))))
     val right = source(Seq(Seq(1 -> 100, 5 -> 50)))
-    val plan = Plan.RightOuterJoinOp(left, right, Some(Plan.JoinStrategy.SortMerge))
+    val plan = TypedJoin.rightOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge)))
     ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(
       "SortMergeRightOuter(Exchange(Scan), Exchange(Scan))",
     )
@@ -569,7 +573,8 @@ class TestRightOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAft
   ): Unit =
     cases.foreach { case (label, (leftParts, rightParts)) =>
       val prefix = if hint.isEmpty then s"$label: " else s"$hint $label: "
-      val plan = Plan.RightOuterJoinOp(source(leftParts), source(rightParts), strategy)
+      val plan =
+        TypedJoin.rightOuter(source(leftParts), source(rightParts), TypedJoin.hint(strategy))
       val forbid = if label.contains("dropped null build") then Some(99) else None
       val _ = agreeJoin(prefix, conf, plan, shape, forbid, emptyTotal = false)
     }
@@ -581,20 +586,20 @@ class TestRightOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAft
       leftParts: Seq[Seq[(Int, Int)]],
       rightParts: Seq[Seq[(Int, Int)]],
   ): Plan[(Int, (Option[Int], Int))] =
-    Plan.RightOuterJoinOp(
+    TypedJoin.rightOuter(
       source(leftParts),
       source(rightParts),
-      Some(Plan.JoinStrategy.Broadcast),
+      TypedJoin.hint(Some(Plan.JoinStrategy.Broadcast)),
     )
 
   private def shufflePlan(
       leftParts: Seq[Seq[(Int, Int)]],
       rightParts: Seq[Seq[(Int, Int)]],
   ): Plan[(Int, (Option[Int], Int))] =
-    Plan.RightOuterJoinOp(
+    TypedJoin.rightOuter(
       source(leftParts),
       source(rightParts),
-      Some(Plan.JoinStrategy.ShuffleHash),
+      TypedJoin.hint(Some(Plan.JoinStrategy.ShuffleHash)),
     )
 
   /** Published `(key, left, right)` batches, after the value-column swap. */
@@ -614,8 +619,10 @@ class TestRightOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAft
       strategy: Plan.JoinStrategy,
       shape: String,
   ): Unit =
-    val emptyBuild = Plan.RightOuterJoinOp(noRows.plan, present.plan, Some(strategy))
-    val emptyProbe = Plan.RightOuterJoinOp(present.plan, noRows.plan, Some(strategy))
+    val emptyBuild =
+      TypedJoin.rightOuter(noRows.plan, present.plan, TypedJoin.hint(Some(strategy)))
+    val emptyProbe =
+      TypedJoin.rightOuter(present.plan, noRows.plan, TypedJoin.hint(Some(strategy)))
     ColumnarPlanner.lower(emptyBuild).map(_.shape) shouldBe Some(shape)
     ColumnarPlanner.lower(emptyProbe).map(_.shape) shouldBe Some(shape)
     canonical(collect(emptyBuild, columnar = true)) should contain theSameElementsAs canonical(
@@ -670,7 +677,7 @@ class TestRightOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAft
 
     val noRows =
       DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], emptyPartitions).plan
-    val emptyProbe = Plan.RightOuterJoinOp(
+    val emptyProbe = TypedJoin.rightOuter(
       source(
         Seq(
           Seq(
@@ -681,13 +688,13 @@ class TestRightOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAft
         ),
       ),
       noRows,
-      Some(strategy),
+      TypedJoin.hint(Some(strategy)),
     )
     val emptyProbeParts = published(emptyProbe)._1
     emptyProbeParts.map(_.length).sum shouldBe 0
     JoinDigest.fromOuter(decodedLeft(emptyProbeParts)).total shouldBe 0L
 
-    val emptyBuild = Plan.RightOuterJoinOp(
+    val emptyBuild = TypedJoin.rightOuter(
       noRows,
       source(
         Seq(
@@ -698,7 +705,7 @@ class TestRightOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAft
           ),
         ),
       ),
-      Some(strategy),
+      TypedJoin.hint(Some(strategy)),
     )
     published(emptyBuild)._1.flatMap(bitMarks) should contain theSameElementsAs Seq(
       "key=1 left=absent right=null",

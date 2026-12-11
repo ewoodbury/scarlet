@@ -290,7 +290,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
   it should "build join with two ShuffleInputs with sides" in {
     val left = Plan.MapOp(createSource(), (x: Int) => (x, x * 2))
     val right = Plan.MapOp(createSource(), (x: Int) => (x, x * 3))
-    val plan = Plan.JoinOp(left, right, Some(Plan.JoinStrategy.ShuffleHash))
+    val plan = TypedJoin.inner(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.ShuffleHash)))
 
     val stageGraph = StageBuilder.buildStageGraph(plan)
 
@@ -330,7 +330,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
   it should "assign correct side markers for join operations" in {
     val left = Plan.MapOp(createSource(), (x: Int) => (x, x * 2))
     val right = Plan.MapOp(createSource(), (x: Int) => (x, x * 3))
-    val plan = Plan.JoinOp(left, right, Some(Plan.JoinStrategy.ShuffleHash))
+    val plan = TypedJoin.inner(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.ShuffleHash)))
 
     val stageGraph = StageBuilder.buildStageGraph(plan)
     val finalStage = stageGraph.stages(stageGraph.finalStageId)
@@ -377,7 +377,8 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
     val left = Plan.MapOp(source1, (x: Int) => (x, x * 2))
     val right = Plan.MapOp(source2, (x: Int) => (x, x * 3))
 
-    val joinPlan = Plan.JoinOp(left, right, Some(Plan.JoinStrategy.ShuffleHash))
+    val joinPlan =
+      TypedJoin.inner(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.ShuffleHash)))
     val cogroupPlan = Plan.CoGroupOp(left, right)
 
     // Both operations should create valid stage graphs
@@ -784,7 +785,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
   it should "validate multi-input shuffle stages have proper side markers" in {
     val left = Plan.MapOp(createSource(), (x: Int) => (x, x * 2))
     val right = Plan.MapOp(createSource(), (x: Int) => (x, x * 3))
-    val plan = Plan.JoinOp(left, right, Some(Plan.JoinStrategy.ShuffleHash))
+    val plan = TypedJoin.inner(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.ShuffleHash)))
 
     val stageGraph = StageBuilder.buildStageGraph(plan)
     val finalStage = stageGraph.stages(stageGraph.finalStageId)

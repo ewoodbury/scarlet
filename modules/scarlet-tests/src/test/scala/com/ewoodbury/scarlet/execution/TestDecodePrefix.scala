@@ -5,7 +5,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.{BatchCodec, ColumnBatch, ColumnarFallback}
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, TypedJoin}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -106,7 +106,11 @@ class TestDecodePrefix extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     val probe = DistCollection.ofIntPairs(Array(0, 1, 2, 3), Array(10, 11, 12, 13), 1)
     val build = DistCollection.ofIntPairs(Array(0), Array(100), 1)
     val joined = DistCollection(
-      Plan.LeftOuterJoinOp(probe.plan, build.plan, Some(Plan.JoinStrategy.Broadcast)),
+      TypedJoin.leftOuter(
+        probe.plan,
+        build.plan,
+        TypedJoin.hint(Some(Plan.JoinStrategy.Broadcast)),
+      ),
     )
     ColumnarPlanner.lower(joined.plan).map(_.shape) shouldBe Some("BroadcastLeftOuter(Scan, Scan)")
     // The join is not partition-preserving. Prefix decode of an outer batch is separate.

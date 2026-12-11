@@ -6,7 +6,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, TypedJoin}
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -309,9 +309,12 @@ class TestStringKeyJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     val left = DistCollection(Seq("a" -> 1, "b" -> 2), 4)
     val right = DistCollection(Seq("a" -> 10, "c" -> 3), 4)
     val hint = Some(Plan.JoinStrategy.Broadcast)
-    val leftOuter = DistCollection(Plan.LeftOuterJoinOp(left.plan, right.plan, hint))
-    val rightOuter = DistCollection(Plan.RightOuterJoinOp(left.plan, right.plan, hint))
-    val fullOuter = DistCollection(Plan.FullOuterJoinOp(left.plan, right.plan, hint))
+    val leftOuter =
+      DistCollection(TypedJoin.leftOuter(left.plan, right.plan, TypedJoin.hint(hint)))
+    val rightOuter =
+      DistCollection(TypedJoin.rightOuter(left.plan, right.plan, TypedJoin.hint(hint)))
+    val fullOuter =
+      DistCollection(TypedJoin.fullOuter(left.plan, right.plan, TypedJoin.hint(hint)))
     ColumnarPlanner.lower(leftOuter.plan).map(_.shape) shouldBe Some(
       "StringBroadcastLeftOuter(Scan, Scan)",
     )

@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.core.{Plan, TypedJoin}
 
 /**
  * Join inputs for [[JoinBench]]. Each case is a [[DistCollection]] join. `expectedPairs` is the
@@ -122,7 +122,7 @@ private[execution] object JoinCases:
     outerSpec(
       "left-outer",
       rows,
-      Plan.LeftOuterJoinOp(left.plan, right.plan, None),
+      TypedJoin.leftOuter(left.plan, right.plan, TypedJoin.hint(None)),
       expectedPairs = rows.toLong,
     )
 
@@ -139,7 +139,8 @@ private[execution] object JoinCases:
     outerSpec(
       "right-outer",
       rows,
-      Plan.RightOuterJoinOp(left.plan, right.plan, Some(Plan.JoinStrategy.Broadcast)),
+      TypedJoin
+        .rightOuter(left.plan, right.plan, TypedJoin.hint(Some(Plan.JoinStrategy.Broadcast))),
       expectedPairs = rows.toLong,
     )
 
@@ -153,7 +154,8 @@ private[execution] object JoinCases:
     outerSpec(
       "full-outer",
       rows,
-      Plan.FullOuterJoinOp(left.plan, right.plan, Some(Plan.JoinStrategy.ShuffleHash)),
+      TypedJoin
+        .fullOuter(left.plan, right.plan, TypedJoin.hint(Some(Plan.JoinStrategy.ShuffleHash))),
       expectedPairs = 3L * rows.toLong / 2L,
     )
 
@@ -171,7 +173,7 @@ private[execution] object JoinCases:
     outerSpec(
       "outer-duplicates",
       rows,
-      Plan.LeftOuterJoinOp(left.plan, right.plan, None),
+      TypedJoin.leftOuter(left.plan, right.plan, TypedJoin.hint(None)),
       pairs,
     )
 

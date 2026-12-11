@@ -3,7 +3,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{AggKind, Partition, Plan, TypedAggregate}
+import com.ewoodbury.scarlet.core.{AggKind, Partition, Plan, TypedAggregate, TypedJoin}
 import com.ewoodbury.scarlet.execution.schema.ColumnBinding.{Operator, ReducerWitness}
 import com.ewoodbury.scarlet.execution.schema.{Describe, KernelChoice}
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -33,7 +33,8 @@ class TestAggregateBinding extends AnyFlatSpec with Matchers:
     Seq(Partition(Seq("red" -> 1))),
   )
 
-  private val joined: Plan[(Int, (Int, Int))] = Plan.JoinOp(pairs, rightPairs, None)
+  private val joined: Plan[(Int, (Int, Int))] =
+    TypedJoin.inner(pairs, rightPairs, TypedJoin.hint(None))
   private val projected: Plan[(Int, Long)] = Plan.MapOp(
     joined,
     (row: (Int, (Int, Int))) => (row._1, row._2._1.toLong),

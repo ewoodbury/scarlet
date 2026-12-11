@@ -4,7 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, TypedJoin}
 import com.ewoodbury.scarlet.execution.{ColumnarPlanner, NullIntPair}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -209,9 +209,9 @@ class TestSortMergeJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     val doubles = DistCollection(Seq(1.0 -> 1), 1).sortMergeJoin(DistCollection(Seq(1.0 -> 2), 1))
     val pairs = DistCollection.ofIntPairs(Array(1), Array(2), 1).plan
     val outers = Seq(
-      Plan.LeftOuterJoinOp(pairs, pairs, Some(Plan.JoinStrategy.SortMerge)),
-      Plan.RightOuterJoinOp(pairs, pairs, Some(Plan.JoinStrategy.SortMerge)),
-      Plan.FullOuterJoinOp(pairs, pairs, Some(Plan.JoinStrategy.SortMerge)),
+      TypedJoin.leftOuter(pairs, pairs, TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge))),
+      TypedJoin.rightOuter(pairs, pairs, TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge))),
+      TypedJoin.fullOuter(pairs, pairs, TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge))),
     )
     val shapes = Seq(
       "SortMergeLeftOuter(Exchange(Scan), Exchange(Scan))",
@@ -221,9 +221,15 @@ class TestSortMergeJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     val stringLeft = DistCollection(Seq("a" -> 1), 1).plan
     val stringRight = DistCollection(Seq("a" -> 2), 1).plan
     val stringOuters = Seq(
-      Plan.LeftOuterJoinOp(stringLeft, stringRight, Some(Plan.JoinStrategy.SortMerge)),
-      Plan.RightOuterJoinOp(stringLeft, stringRight, Some(Plan.JoinStrategy.SortMerge)),
-      Plan.FullOuterJoinOp(stringLeft, stringRight, Some(Plan.JoinStrategy.SortMerge)),
+      TypedJoin
+        .leftOuter(stringLeft, stringRight, TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge))),
+      TypedJoin
+        .rightOuter(stringLeft, stringRight, TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge))),
+      TypedJoin.fullOuter(
+        stringLeft,
+        stringRight,
+        TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge)),
+      ),
     )
     val stringShapes = Seq(
       "StringSortMergeLeftOuter(Exchange(Scan), Exchange(Scan))",
@@ -264,9 +270,9 @@ class TestSortMergeJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEac
   private def refuseOuter[K, V, W](left: Plan[(K, V)], right: Plan[(K, W)]): Unit =
     val hinted = Some(Plan.JoinStrategy.SortMerge)
     Seq(
-      Plan.LeftOuterJoinOp(left, right, hinted),
-      Plan.RightOuterJoinOp(left, right, hinted),
-      Plan.FullOuterJoinOp(left, right, hinted),
+      TypedJoin.leftOuter(left, right, TypedJoin.hint(hinted)),
+      TypedJoin.rightOuter(left, right, TypedJoin.hint(hinted)),
+      TypedJoin.fullOuter(left, right, TypedJoin.hint(hinted)),
     ).foreach { outer =>
       ColumnarPlanner.lower(outer).shouldBeEmpty
     }
