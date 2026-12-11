@@ -45,6 +45,11 @@ class TestWindow extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     numbers(numbered(ids(Array(1, 1, 2)))) shouldBe Seq((1, 1L), (1, 2L), (2, 3L))
   }
 
+  it should "return no rows for an empty window when columnar execution is off" in {
+    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
+    numbers(numbered(ids(Array.empty[Int]))) shouldBe Seq.empty[(Int, Long)]
+  }
+
   it should "store a window over a wide distinct as Rel.Window" in {
     val distinct = ids(Array(1, 1, 2)).distinct()
     distinct.plan match
