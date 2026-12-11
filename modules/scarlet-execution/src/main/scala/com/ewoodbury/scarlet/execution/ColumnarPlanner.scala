@@ -318,14 +318,14 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
    * Row count of a columnar plan. `None` means the row path. This does not decode a column.
    * [[PhysicalOp.GroupedDecode]] is the exception: the count is the mapped rows after one decode.
    * [[TrailingProject.count]] folds an int, long, or dictionary-literal string chain without
-   * writing it. A filter stack over an int-pair scan counts the source columns in
-   * [[FusedPairFold]] and does not build a survivor index or a gathered batch. An int-key
-   * `distinct` over that stack counts groups in [[DistinctKeyCount]]. Int, long, and string
-   * `groupByKey` counts occupied groups in [[GroupByKeyCount]] and does not build value lists. A
-   * null key is dropped. Any other accepted plan reads finished batch lengths. A string shape that
-   * is not the literal chain is that second strategy. The catch is the row-path fallback.
-   * [[ColumnarFallback]] is its named form. A user exception, including a [[ClassCastException]]
-   * or [[IllegalArgumentException]] thrown from a lambda, propagates.
+   * writing it. A filter stack over an int-pair scan counts the source columns in the pair fold
+   * and does not build a survivor index or a gathered batch. An int-key `distinct` over that stack
+   * counts groups in [[DistinctKeyCount]]. Int, long, and string `groupByKey` counts occupied
+   * groups in [[GroupByKeyCount]] and does not build value lists. A null key is dropped. Any other
+   * accepted plan reads finished batch lengths. A string shape that is not the literal chain is
+   * that second strategy. The catch is the row-path fallback. [[ColumnarFallback]] is its named
+   * form. A user exception, including a [[ClassCastException]] or [[IllegalArgumentException]]
+   * thrown from a lambda, propagates.
    */
   def tryCount(plan: Plan[_]): Option[Long] =
     tryCount(plan, QueryContext.compatibility)
@@ -376,7 +376,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
     val partitions = PredicatePlan.childOf(plan, op) match
       case (_, PhysicalOp.Scan(PhysicalOp.Kind.Pairs, scanned)) => scanned
       case _ => missingPairCount
-    FusedPairFold.count(partitions, steps, batchSize, parallelism)
+    pairCount(partitions, steps, batchSize, parallelism)
 
   private def missingPairCount: Nothing =
     throw new IllegalStateException("pair filter count lost its scan")
@@ -694,9 +694,9 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
 
   /**
    * Sum one int column of a pair plan. `ordinal` is 0 for keys and 1 for values. A filter stack
-   * over an int-pair scan adds in [[FusedPairFold]] and does not build a survivor index or a
-   * gathered batch. The stack is the one [[countsFilteredPairs]] admits, and only when the encoded
-   * columns include that ordinal. Any other shape still interprets and sums the projected column.
+   * over an int-pair scan adds in the pair fold and does not build a survivor index or a gathered
+   * batch. The stack is the one [[countsFilteredPairs]] admits, and only when the encoded columns
+   * include that ordinal. Any other shape still interprets and sums the projected column.
    */
   private def sumPairColumn(source: Plan[_], child: PhysicalOp, ordinal: Int): Long =
     sumFilteredPairs(source, child, ordinal).getOrElse(
@@ -731,7 +731,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
         partitions <- PredicatePlan.childOf(plan, op) match
           case (_, PhysicalOp.Scan(PhysicalOp.Kind.Pairs, scanned)) => Some(scanned)
           case _ => None
-      yield FusedPairFold.sum(partitions, steps, ordinal, batchSize, parallelism)
+      yield pairSum(partitions, steps, ordinal, batchSize, parallelism)
 
   /**
    * Fold `fn` over morsels of the batches `op` produces. Each batch is cut with [[Morsels.of]] and
@@ -880,3 +880,178 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
 
   private def lowerSteps(base: Plan[_], steps: List[ElementStep]): Option[PhysicalOp] =
     lowerChild(base).flatMap(child => lowerElementSteps(child, steps))
+
+  /** A source cut into the same ranges as [[Morsels]] for the pair fold. */
+  private enum PairPiece:
+    case Owned(keys: Array[Int], values: Array[Int], start: Int, length: Int)
+    case Boxed(rows: Iterable[?])
+
+  private def pairCount(
+      partitions: Seq[Partition[_]],
+      steps: List[Selection.Step],
+      batchSize: Int,
+      parallelism: Int,
+  ): Long =
+    pairFold(partitions, batchSize, parallelism) { (keys, values, start, length) =>
+      PairSourceFold.count(keys, values, start, length, steps)
+    } { rows =>
+      boxedPair(rows, steps, counting = true, measureOrdinal = 0)
+    }
+
+  private def pairSum(
+      partitions: Seq[Partition[_]],
+      steps: List[Selection.Step],
+      measureOrdinal: Int,
+      batchSize: Int,
+      parallelism: Int,
+  ): Long =
+    require(
+      measureOrdinal == 0 || measureOrdinal == 1,
+      s"sum ordinal $measureOrdinal is not a pair column",
+    )
+    pairFold(partitions, batchSize, parallelism) { (keys, values, start, length) =>
+      PairSourceFold.sum(keys, values, start, length, steps, measureOrdinal)
+    } { rows =>
+      boxedPair(rows, steps, counting = false, measureOrdinal = measureOrdinal)
+    }
+
+  private def pairFold(
+      partitions: Seq[Partition[_]],
+      batchSize: Int,
+      parallelism: Int,
+  )(
+      owned: (Array[Int], Array[Int], Int, Int) => Long,
+  )(
+      boxedRows: Iterable[?] => Long,
+  ): Long =
+    val pieces = pairCuts(partitions, batchSize)
+    if (pieces.isEmpty) then 0L
+    else
+      val partials = MorselScheduler.map(pieces, parallelism) { (_, piece) =>
+        piece match
+          case PairPiece.Owned(keys, values, start, length) =>
+            owned(keys, values, start, length)
+          case PairPiece.Boxed(rows) => boxedRows(rows)
+      }
+      partials.foldLeft(0L)(_ + _)
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def pairCuts(
+      partitions: Seq[Partition[_]],
+      batchSize: Int,
+  ): Vector[PairPiece] =
+    partitions.toVector.flatMap { partition =>
+      partition.data match
+        case owned: IntPairArrays =>
+          ColumnBatches.cuts(owned.keys.length, batchSize).map { case (start, length) =>
+            PairPiece.Owned(owned.keys, owned.values, start, length)
+          }
+        case other =>
+          Vector(PairPiece.Boxed(other))
+    }
+
+  @SuppressWarnings(
+    Array(
+      "org.wartremover.warts.Any",
+      "org.wartremover.warts.AsInstanceOf",
+      "org.wartremover.warts.Null",
+      "org.wartremover.warts.Var",
+    ),
+  )
+  private def boxedPair(
+      rows: Iterable[?],
+      steps: List[Selection.Step],
+      counting: Boolean,
+      measureOrdinal: Int,
+  ): Long =
+    require(steps.nonEmpty, "a filter stack needs a predicate")
+    pairRequireSteps(steps)
+    val iterator = PairRow.iterator(rows)
+    var total = 0L
+    while (iterator.hasNext) {
+      val pair = PairRow.read(iterator.next())
+      var keyPresent = false
+      var key = 0
+      var valuePresent = false
+      var value = 0
+      pair.productElement(0) match
+        case null => keyPresent = false
+        case found: Int =>
+          keyPresent = true
+          key = found
+        case other =>
+          pairReject(other, "key")
+      pair.productElement(1) match
+        case null => valuePresent = false
+        case found: Int =>
+          valuePresent = true
+          value = found
+        case other =>
+          pairReject(other, "value")
+      if (pairKeeps(steps, keyPresent, key, valuePresent, value)) then
+        if (counting) then total += 1L
+        else
+          val present = if (measureOrdinal == 0) then keyPresent else valuePresent
+          if (present) then
+            val stored = if (measureOrdinal == 0) then key else value
+            total += stored.toLong
+    }
+    total
+
+  @tailrec
+  private def pairRequireSteps(steps: List[Selection.Step]): Unit =
+    steps match
+      case Nil => ()
+      case Selection.Step.Int32(column, _) :: rest =>
+        require(column == 0 || column == 1, s"count ordinal $column is not a pair column")
+        pairRequireSteps(rest)
+      case Selection.Step.IntPair(_) :: rest =>
+        pairRequireSteps(rest)
+      case _ =>
+        require(false, "count steps are int slots or int pairs")
+
+  @tailrec
+  private def pairKeeps(
+      steps: List[Selection.Step],
+      keyPresent: Boolean,
+      key: Int,
+      valuePresent: Boolean,
+      value: Int,
+  ): Boolean =
+    steps match
+      case Nil => true
+      case step :: rest =>
+        if (pairKeepsStep(step, keyPresent, key, valuePresent, value)) then
+          pairKeeps(rest, keyPresent, key, valuePresent, value)
+        else false
+
+  private def pairKeepsStep(
+      step: Selection.Step,
+      keyPresent: Boolean,
+      key: Int,
+      valuePresent: Boolean,
+      value: Int,
+  ): Boolean =
+    step match
+      case Selection.Step.Int32(0, predicate) => keyPresent && predicate(key)
+      case Selection.Step.Int32(1, predicate) => valuePresent && predicate(value)
+      case Selection.Step.Int32(ordinal, _) =>
+        require(false, s"count ordinal $ordinal is not a pair column")
+        false
+      case Selection.Step.IntPair(predicate) =>
+        keyPresent && valuePresent && predicate(key, value)
+      case Selection.Step.Int64(_, _) | Selection.Step.Float64(_, _) | Selection.Step.Bool(_, _) |
+          Selection.Step.Utf8(_, _) | Selection.Step.IntTriple(_, _) | Selection.Step.LongPair(_) |
+          Selection.Step.StringPair(_) =>
+        require(false, "count steps are int slots or int pairs")
+        false
+
+  @SuppressWarnings(
+    Array(
+      "org.wartremover.warts.Any",
+      "org.wartremover.warts.AsInstanceOf",
+    ),
+  )
+  private def pairReject(found: Any, role: String): Nothing =
+    val name = found.asInstanceOf[AnyRef].getClass.getName
+    throw new ColumnarFallback(s"pair component expected an Int $role, found $name")
