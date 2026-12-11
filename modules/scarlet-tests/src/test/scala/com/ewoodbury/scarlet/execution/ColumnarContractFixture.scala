@@ -374,7 +374,7 @@ trait ColumnarContractFixture extends Matchers:
         PhysicalOp.WideGroup(_, _, _, _, _, _) |
         PhysicalOp.WideGroupList(_, _, _) | PhysicalOp.WideSort(_, _) |
         PhysicalOp.WideLimit(_, _, _) | PhysicalOp.WideDistinct(_) |
-        PhysicalOp.WideIntersect(_, _, _) | PhysicalOp.WideExcept(_, _, _) |
+        PhysicalOp.WideSetOp(_, _, _, _) |
         PhysicalOp.WideWindow(_, _, _, _, _) =>
       false
 

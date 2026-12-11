@@ -495,10 +495,12 @@ private[execution] object ColumnStage:
       compiled(left).flatMap(l => compiled(right).map(r => Tree.Union(l, r)))
     case PhysicalOp.WideDistinct(child) =>
       compiled(child).map(tree => Tree.Distinct(tree))
-    case PhysicalOp.WideIntersect(left, right, all) =>
-      compiled(left).flatMap(l => compiled(right).map(r => Tree.Intersect(l, r, all)))
-    case PhysicalOp.WideExcept(left, right, all) =>
-      compiled(left).flatMap(l => compiled(right).map(r => Tree.Except(l, r, all)))
+    case PhysicalOp.WideSetOp(left, right, all, intersect) =>
+      compiled(left).flatMap(l =>
+        compiled(right).map(r =>
+          if intersect then Tree.Intersect(l, r, all) else Tree.Except(l, r, all),
+        ),
+      )
     case PhysicalOp.WideWindow(child, partitions, keys, calls, frame) =>
       compiled(child).map(tree => Tree.Window(tree, partitions, keys, calls, frame))
     case _ => None

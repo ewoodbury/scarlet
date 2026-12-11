@@ -68,18 +68,11 @@ enum PhysicalOp:
   case WideDistinct(child: PhysicalOp)
 
   /**
-   * Left rows of a wide column tree that also appear on the right. Distinct keeps the first left
-   * copy. `all` keeps one copy per matching pair. Nulls in a column compare equal. Output is one
-   * partition.
+   * Left rows of a wide column tree that also appear on the right, or that do not. Distinct keeps
+   * the first left copy. `all` keeps one copy per matching pair or subtracts multiplicities. Nulls
+   * in a column compare equal. Output is one partition.
    */
-  case WideIntersect(left: PhysicalOp, right: PhysicalOp, all: Boolean = false)
-
-  /**
-   * Left rows of a wide column tree that do not appear on the right. Distinct keeps the first left
-   * copy. `all` subtracts multiplicities. Nulls in a column compare equal. Output is one
-   * partition.
-   */
-  case WideExcept(left: PhysicalOp, right: PhysicalOp, all: Boolean = false)
+  case WideSetOp(left: PhysicalOp, right: PhysicalOp, all: Boolean, intersect: Boolean)
 
   /** Ranking or aggregate window. Output is one partition with one column per call. */
   case WideWindow(

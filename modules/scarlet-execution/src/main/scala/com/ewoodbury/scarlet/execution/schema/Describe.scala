@@ -91,6 +91,5 @@ private[execution] object Describe:
     case _: PhysicalOp.WideSort => KernelChoice.SortByLongKey
     case _: PhysicalOp.WideLimit => KernelChoice.Project
     case _: PhysicalOp.WideDistinct => KernelChoice.Dedupe
-    case _: PhysicalOp.WideIntersect => KernelChoice.Dedupe
-    case _: PhysicalOp.WideExcept => KernelChoice.Dedupe
+    case _: PhysicalOp.WideSetOp => KernelChoice.Dedupe
     case _: PhysicalOp.WideWindow => KernelChoice.SortByLongKey
