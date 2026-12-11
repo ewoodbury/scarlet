@@ -16,13 +16,7 @@ private[execution] object WideLowering:
     case PhysicalOp.WideFilter(child, _, _) =>
       fieldsOf(child)
     case PhysicalOp.WideProject(_, _, fields) => Some(fields)
-    case PhysicalOp.WideHashJoin(left, right, _, rightKey) =>
-      joinedFields(left, right, rightKey)
-    case PhysicalOp.WideBroadcastJoin(left, right, _, rightKey) =>
-      joinedFields(left, right, rightKey)
-    case PhysicalOp.WideHashLeftJoin(left, right, _, rightKey) =>
-      joinedFields(left, right, rightKey)
-    case PhysicalOp.WideBroadcastLeftJoin(left, right, _, rightKey) =>
+    case PhysicalOp.WideJoin(left, right, _, rightKey, _) =>
       joinedFields(left, right, rightKey)
     case PhysicalOp.WideGroup(child, key, measure, key2, distinct, textMin) =>
       fieldsOf(child).flatMap { fields =>

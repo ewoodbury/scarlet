@@ -158,7 +158,9 @@ class TestColumnStage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   "an unhinted join of a small build" should "broadcast, matching JoinCost" in {
     withShuffleWidth(4) {
       val planned = probes.joinColumns(builds, 0, 0)
-      lowered(planned) shouldBe a[PhysicalOp.WideBroadcastJoin]
+      lowered(planned) match
+        case PhysicalOp.WideJoin(_, _, _, _, WideJoinKind.BroadcastInner) => ()
+        case other => fail(s"expected an inner broadcast wide join, got $other")
       val staged = stage(planned)
       staged.size shouldBe 1
       rows(staged) shouldBe joined
