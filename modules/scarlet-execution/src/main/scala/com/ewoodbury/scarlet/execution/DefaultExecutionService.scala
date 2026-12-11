@@ -78,16 +78,9 @@ class DefaultExecutionService extends ExecutionService {
     case Plan.RelOp(_, sources) if sources.isEmpty =>
       throw new IllegalArgumentException("Rel is not executed")
 
-    // An element chain is the typed map/filter plan. It runs on the element kernels. The wide
-    // stage refuses that pipeline, so this does not call [[relPartitions]].
-    case Plan.RelOp(rel, _) if RelStage.isElement(rel) =>
-      ColumnarPlanner
-        .tryRun(plan, query)
-        .getOrElse(runRow(plan, query))
-
-    // A typed keys or values is a picked element project. It runs on the column kernels or the
-    // row scheduler, never on the wide rel stage.
-    case Plan.RelOp(Rel.Project(_, _, Some(_)), _) =>
+    // An element chain, a picked project, an aggregate, sort, distinct, or union with a typed
+    // kind runs on the typed path. Wide SQL leaves the kind unset and stays on [[RelStage]].
+    case Plan.RelOp(rel, _) if RelStage.isElement(rel) || typedColumnar(rel) =>
       ColumnarPlanner.tryRun(plan, query).getOrElse(runRow(plan, query))
 
     case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _) if place != JoinPlace.Wide =>
@@ -95,25 +88,6 @@ class DefaultExecutionService extends ExecutionService {
         .tryRun(plan, query)
         .orElse(MixedJoin.partitions(plan, query))
         .getOrElse(runRow(plan, query))
-
-    // A typed aggregate is the old group, count, reduce, or extremum plan. Wide SQL leaves the
-    // kind unset and stays on [[RelStage]].
-    // A typed aggregate is [[Rel.Aggregate]]. Wide SQL leaves the kind unset.
-    case Plan.RelOp(Rel.Aggregate(_, _, _, Some(_)), _) =>
-      ColumnarPlanner.tryRun(plan, query).getOrElse(runRow(plan, query))
-
-    // A typed sort is [[Rel.Sort]]. Wide SQL leaves the kind unset and stays on [[RelStage]].
-    case Plan.RelOp(Rel.Sort(_, _, Some(_)), _) =>
-      ColumnarPlanner.tryRun(plan, query).getOrElse(runRow(plan, query))
-
-    /* A typed distinct is [[Rel.Distinct]]. Wide SQL leaves the kind unset and stays on
-     * [[RelStage]]. */
-    case Plan.RelOp(Rel.Distinct(_, Some(_)), _) =>
-      ColumnarPlanner.tryRun(plan, query).getOrElse(runRow(plan, query))
-
-    // A typed union is [[Rel.Union]]. Wide SQL leaves the kind unset and stays on [[RelStage]].
-    case Plan.RelOp(Rel.Union(_, _, Some(_)), _) =>
-      ColumnarPlanner.tryRun(plan, query).getOrElse(runRow(plan, query))
 
     case Plan.RelOp(Rel.Intersect(_, _, all, Some(_)), Vector(left, right)) =>
       ColumnarPlanner
@@ -189,6 +163,20 @@ class DefaultExecutionService extends ExecutionService {
   def count[A](plan: Plan[A]): Long =
     runPublic(query => count(plan, query))
 
+  /** A typed aggregate, sort, distinct, union, or picked project. */
+  private def typedColumnar(rel: Rel): Boolean = rel match
+    case Rel.Project(_, _, Some(_)) => true
+    case Rel.Aggregate(_, _, _, Some(_)) => true
+    case Rel.Sort(_, _, Some(_)) => true
+    case Rel.Distinct(_, Some(_)) => true
+    case Rel.Union(_, _, Some(_)) => true
+    case _ => false
+
+  /** A typed set operation, which also counts through the same columnar count. */
+  private def typedSet(rel: Rel): Boolean = rel match
+    case Rel.Intersect(_, _, _, Some(_)) | Rel.Except(_, _, _, Some(_)) => true
+    case _ => false
+
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def relPartitions[A](
       rel: Rel,
@@ -201,23 +189,11 @@ class DefaultExecutionService extends ExecutionService {
     plan match
       case Plan.RelOp(_, sources) if sources.isEmpty =>
         throw new IllegalArgumentException("Rel is not executed")
-      case Plan.RelOp(rel, _) if RelStage.isElement(rel) =>
-        ColumnarPlanner.tryCount(plan, query).getOrElse(countAfterMiss(plan, query))
-      case Plan.RelOp(Rel.Project(_, _, Some(_)), _) =>
+      case Plan.RelOp(rel, _)
+          if RelStage.isElement(rel) || typedColumnar(rel) ||
+            typedSet(rel) =>
         ColumnarPlanner.tryCount(plan, query).getOrElse(countAfterMiss(plan, query))
       case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _) if place != JoinPlace.Wide =>
-        ColumnarPlanner.tryCount(plan, query).getOrElse(countAfterMiss(plan, query))
-      case Plan.RelOp(Rel.Aggregate(_, _, _, Some(_)), _) =>
-        ColumnarPlanner.tryCount(plan, query).getOrElse(countAfterMiss(plan, query))
-      case Plan.RelOp(Rel.Sort(_, _, Some(_)), _) =>
-        ColumnarPlanner.tryCount(plan, query).getOrElse(countAfterMiss(plan, query))
-      case Plan.RelOp(Rel.Distinct(_, Some(_)), _) =>
-        ColumnarPlanner.tryCount(plan, query).getOrElse(countAfterMiss(plan, query))
-      case Plan.RelOp(
-            Rel.Union(_, _, Some(_)) | Rel.Intersect(_, _, _, Some(_)) |
-            Rel.Except(_, _, _, Some(_)),
-            _,
-          ) =>
         ColumnarPlanner.tryCount(plan, query).getOrElse(countAfterMiss(plan, query))
       case Plan.RelOp(rel, sources) =>
         RelStage.rowCount(rel, sources, query)
@@ -533,23 +509,9 @@ class DefaultExecutionService extends ExecutionService {
   private def rowPartitions[A](plan: Plan[A], query: QueryContext): Seq[Partition[A]] =
     plan match {
       case source: Plan.Source[A] => source.partitions
-      case Plan.RelOp(rel, _) if RelStage.isElement(rel) =>
-        runRow(plan, query)
-      case Plan.RelOp(Rel.Project(_, _, Some(_)), _) =>
+      case Plan.RelOp(rel, _) if RelStage.isElement(rel) || typedColumnar(rel) || typedSet(rel) =>
         runRow(plan, query)
       case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _) if place != JoinPlace.Wide =>
-        runRow(plan, query)
-      case Plan.RelOp(Rel.Aggregate(_, _, _, Some(_)), _) =>
-        runRow(plan, query)
-      case Plan.RelOp(Rel.Sort(_, _, Some(_)), _) =>
-        runRow(plan, query)
-      case Plan.RelOp(Rel.Distinct(_, Some(_)), _) =>
-        runRow(plan, query)
-      case Plan.RelOp(
-            Rel.Union(_, _, Some(_)) | Rel.Intersect(_, _, _, Some(_)) |
-            Rel.Except(_, _, _, Some(_)),
-            _,
-          ) =>
         runRow(plan, query)
       case Plan.RelOp(rel, sources) if sources.nonEmpty =>
         relPartitions(rel, sources, query)
