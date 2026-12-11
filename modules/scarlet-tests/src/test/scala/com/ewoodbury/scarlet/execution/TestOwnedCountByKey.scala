@@ -9,7 +9,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf, TypedAggregate}
+import com.ewoodbury.scarlet.core.{AggKind, Plan, Rel, ScarletConf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -246,16 +246,15 @@ class TestOwnedCountByKey
 
   private def hashOrder(counted: DistCollection[(Int, Int)]): List[(Int, Int)] =
     val plan = counted.plan
-    val expanded = TypedAggregate.opened(plan)
     val op = ColumnarPlanner.lower(plan).getOrElse(fail("countByKey did not lower"))
-    val (source, child) = (expanded, op) match
+    val (source, child) = (plan, op) match
       case (
-            Plan.CountByKeyOp(inner),
+            Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.CountByKey)), Vector(inner)),
             PhysicalOp.Agg(PhysicalOp.Exchange(exchangeChild), AggForm.CountByKey),
           ) =>
         (inner, exchangeChild)
       case _ => fail(s"countByKey lowered to ${op.shape}")
-    val ordinals = ColumnUse.ordinals(expanded, op)
+    val ordinals = ColumnUse.ordinals(plan, op)
     val selected = FilterChain
       .selected(source, child, None, preserveAbsence = false, ordinals)
       .getOrElse(fail("filter stack did not select"))

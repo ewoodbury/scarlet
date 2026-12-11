@@ -4,7 +4,7 @@ import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.api.DictionaryStringPredicate
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Plan, Rel, ScarletConf, TypedOpen}
+import com.ewoodbury.scarlet.core.{AggKind, Plan, Rel, ScarletConf}
 
 import ColumnarPlanner.ElementStep
 
@@ -53,6 +53,21 @@ private[execution] trait ColumnarPlannerNodes:
     case plan if JoinLowering.isJoin(plan) => JoinLowering.lower(plan, lowerChild)
     case Plan.RelOp(Rel.Sort(_, _, Some(kind)), Vector(source)) =>
       SortLowering.lowerKind(kind, source, lowerPlan)
+    case Plan.RelOp(Rel.Aggregate(_, _, _, Some(kind)), Vector(source)) =>
+      kind match
+        case AggKind.GroupByKey =>
+          lowerChild(source).flatMap(AggLower.group)
+        case AggKind.CountByKey =>
+          AggregateBinding.count(source, lowerChild)
+        case AggKind.ReduceByKey(fn) =>
+          JoinProbeAggregate
+            .lower(source, fn, lowerChild)
+            .orElse(AggregateBinding.reduce(source, fn, lowerChild))
+        case AggKind.CountSumInt | AggKind.CountSumLong | AggKind.CountSumString |
+            AggKind.CountSumIntLong =>
+          AggregateBinding.countSum(source, lowerChild)
+        case AggKind.Extremum(minimum) =>
+          AggregateBinding.extremum(source, minimum, lowerChild)
     case Plan.RelOp(rel, sources) if sources.nonEmpty =>
       val (op, rest) = RelStage.physical(rel, sources)
       if rest.nonEmpty then None else op
@@ -64,8 +79,8 @@ private[execution] trait ColumnarPlannerNodes:
     case Plan.FilterValuesOp(source, _) =>
       columnFilter(source, PhysicalOp.Slot.Value)
     case Plan.KeysOp(grouped) =>
-      TypedOpen(grouped) match
-        case Plan.GroupByKeyOp(source) =>
+      grouped match
+        case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), Vector(source)) =>
           KeyValueLowering.groupKeys(source, lowerChild)
         case source =>
           KeyValueLowering.project(source, 0, lowerChild)
@@ -86,24 +101,6 @@ private[execution] trait ColumnarPlannerNodes:
             case PhysicalOp.Kind.Pairs => Some(PhysicalOp.MapKey(child))
             case _ => None
       }
-    case Plan.ReduceByKeyOp(source, reduce) =>
-      JoinProbeAggregate
-        .lower(source, reduce, lowerChild)
-        .orElse(AggregateBinding.reduce(source, reduce, lowerChild))
-    case Plan.GroupByKeyOp(source) =>
-      lowerChild(source).flatMap(AggLower.group)
-    case Plan.CountByKeyOp(source) =>
-      AggregateBinding.count(source, lowerChild)
-    case Plan.CountSumByKeyOp(source) =>
-      AggregateBinding.countSum(source, lowerChild)
-    case Plan.CountSumByLongKeyOp(source) =>
-      AggregateBinding.countSum(source, lowerChild)
-    case Plan.CountSumByStringKeyOp(source) =>
-      AggregateBinding.countSum(source, lowerChild)
-    case Plan.CountSumByIntLongKeyOp(source) =>
-      AggregateBinding.countSum(source, lowerChild)
-    case Plan.ExtremumByKeyOp(source, minimum) =>
-      AggregateBinding.extremum(source, minimum, lowerChild)
     case _ => None
 
   private[execution] def elementSteps(

@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.ColumnReduce
-import com.ewoodbury.scarlet.core.{Plan, TypedOpen}
+import com.ewoodbury.scarlet.core.{AggKind, Plan, Rel}
 
 import ColumnarInterpreter.Columns
 
@@ -22,9 +22,9 @@ private[execution] object GroupByKeyCount:
   /** Both pair columns. A value filter stays on ordinal 1. */
   private val ordinals: Set[Int] = Set(0, 1)
 
-  def of(plan: Plan[_], op: PhysicalOp): Long = (TypedOpen(plan), op) match
+  def of(plan: Plan[_], op: PhysicalOp): Long = (plan, op) match
     case (
-          Plan.GroupByKeyOp(source),
+          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), Vector(source)),
           PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.GroupByKey),
         ) =>
       occupied(source, child)
@@ -32,14 +32,13 @@ private[execution] object GroupByKeyCount:
       throw new IllegalStateException("groupByKey count lost its exchange")
 
   private def occupied(source: Plan[_], child: PhysicalOp): Long =
-    val logical = TypedOpen(source)
-    (logical, child) match
+    (source, child) match
       case (Plan.MapValuesOp(input, _), PhysicalOp.IntLongMapValue(under)) =>
         // The lists are not built. The int key under the map is the group count. The function
         // does not run. A null key is dropped.
         CountByKeyArms.groupRows(input, under, ordinals)
       case _ =>
-        occupiedKind(logical, child)
+        occupiedKind(source, child)
 
   private def occupiedKind(source: Plan[_], child: PhysicalOp): Long = child.kind match
     case PhysicalOp.Kind.Pairs =>

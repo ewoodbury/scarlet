@@ -86,7 +86,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
     val kvTestData = Seq(("key1", 1), ("key2", 2))
     val kvPartition = Partition(kvTestData)
     val kvSourcePlan: Plan[(String, Int)] = Plan.Source(Seq(kvPartition))
-    val widePlan = Plan.GroupByKeyOp(kvSourcePlan)
+    val widePlan = TypedAggregate.group(kvSourcePlan)
 
     val stageGraph = StageBuilder.buildStageGraph(widePlan)
     stageGraph.stages should not be empty
@@ -103,7 +103,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
     // First partition by key, then groupByKey - should bypass shuffle in groupByKey
     val partitionByPlan =
       Plan.PartitionByOp(kvSourcePlan, ScarletConf.get.defaultShufflePartitions)
-    val gbkPlan = Plan.GroupByKeyOp(partitionByPlan)
+    val gbkPlan = TypedAggregate.group(partitionByPlan)
 
     // The unified builder should handle this optimization internally
     val stageGraph = StageBuilder.buildStageGraph(gbkPlan)
@@ -182,7 +182,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
       Distribution.Unknown(defaultPartitions),
     )
     val grouped = StageBuilder.buildStageGraph(
-      Plan.GroupByKeyOp(Plan.MapOp(plan, (value: Int) => (value, value))),
+      TypedAggregate.group(Plan.MapOp(plan, (value: Int) => (value, value))),
     )
     val groupedFinal = grouped.stages(grouped.finalStageId)
     groupedFinal.isShuffleStage shouldBe true
@@ -208,7 +208,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
     val source = createSource()
     // Create key-value pairs for groupByKey
     val kvSource = Plan.MapOp(source, (x: Int) => (x % 3, x)) // Group by x mod 3
-    val plan = Plan.GroupByKeyOp(kvSource)
+    val plan = TypedAggregate.group(kvSource)
 
     val stageGraph = StageBuilder.buildStageGraph(plan)
 
@@ -225,7 +225,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
     val source = createSource()
     val kvSource = Plan.MapOp(source, (x: Int) => (x % 3, x)) // Create key-value pairs
     val partitionedSource = Plan.PartitionByOp(kvSource, ScarletConf.get.defaultShufflePartitions)
-    val plan = Plan.GroupByKeyOp(partitionedSource)
+    val plan = TypedAggregate.group(partitionedSource)
 
     val stageGraph = StageBuilder.buildStageGraph(plan)
 
@@ -240,7 +240,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
     val source = createSource()
     val kvSource = Plan.MapOp(source, (x: Int) => (x % 3, x))
     val partitionedSource = Plan.PartitionByOp(kvSource, ScarletConf.get.defaultShufflePartitions)
-    val plan = Plan.ReduceByKeyOp(
+    val plan = TypedAggregate.reduce(
       partitionedSource,
       (a: Int, b: Int) => a + b,
     )
@@ -415,7 +415,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
 
   it should "build nested wide operations (map -> repartition -> reduceByKey)" in {
     val source = createSource()
-    val plan = Plan.ReduceByKeyOp(
+    val plan = TypedAggregate.reduce(
       Plan.RepartitionOp(
         Plan.MapOp(source, (x: Int) => (x % 10, x)),
         5,
@@ -730,7 +730,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
   it should "build a multi-stage graph for a shuffle plan" in {
     val source = createSource()
     val kvSource = Plan.MapOp(source, (x: Int) => (x % 3, x))
-    val plan = Plan.GroupByKeyOp(kvSource)
+    val plan = TypedAggregate.group(kvSource)
 
     val stageGraph = StageBuilder.buildStageGraph(plan)
 
@@ -769,7 +769,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
     // We'll test through the public API and ensure valid graphs are created
     val source = createSource()
     val kvSource = Plan.MapOp(source, (x: Int) => (x % 3, x))
-    val plan = Plan.GroupByKeyOp(kvSource)
+    val plan = TypedAggregate.group(kvSource)
 
     val stageGraph = StageBuilder.buildStageGraph(plan)
 

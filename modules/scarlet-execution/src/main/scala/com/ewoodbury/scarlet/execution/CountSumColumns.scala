@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.{IntLongCountSum, LongCountSum, StringCountSum}
-import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.core.{AggKind, Plan, Rel}
 
 import ColumnarInterpreter.{Columns, interpretAt, longPairsOf, pairsOf}
 
@@ -16,20 +16,23 @@ import ColumnarInterpreter.{Columns, interpretAt, longPairsOf, pairsOf}
 private[execution] object CountSumColumns:
 
   def accepts(plan: Plan[_], op: PhysicalOp): Boolean = (plan, op) match
-    case (Plan.CountSumByKeyOp(_), PhysicalOp.Agg(PhysicalOp.Exchange(_), AggForm.CountSum)) =>
+    case (
+          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.CountSumInt)), _),
+          PhysicalOp.Agg(PhysicalOp.Exchange(_), AggForm.CountSum),
+        ) =>
       true
     case (
-          Plan.CountSumByLongKeyOp(_),
+          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.CountSumLong)), _),
           PhysicalOp.Agg(PhysicalOp.Exchange(_), AggForm.LongCountSum),
         ) =>
       true
     case (
-          Plan.CountSumByStringKeyOp(_),
+          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.CountSumString)), _),
           PhysicalOp.Agg(PhysicalOp.Exchange(_), AggForm.StringCountSum),
         ) =>
       true
     case (
-          Plan.CountSumByIntLongKeyOp(_),
+          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.CountSumIntLong)), _),
           PhysicalOp.Agg(PhysicalOp.Exchange(_), AggForm.IntLongCountSum),
         ) =>
       true
@@ -43,12 +46,12 @@ private[execution] object CountSumColumns:
       ordinals: Set[Int],
   ): Columns = (plan, op) match
     case (
-          Plan.CountSumByKeyOp(source),
+          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.CountSumInt)), Vector(source)),
           PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountSum),
         ) =>
       CountSumArms.columns(source, child, selectedPartition, preserveAbsence, ordinals)
     case (
-          Plan.CountSumByLongKeyOp(source),
+          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.CountSumLong)), Vector(source)),
           PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.LongCountSum),
         ) =>
       published(source, child, selectedPartition, preserveAbsence, ordinals)(
@@ -57,7 +60,7 @@ private[execution] object CountSumColumns:
         Columns.LongCountSums.apply,
       )
     case (
-          Plan.CountSumByStringKeyOp(source),
+          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.CountSumString)), Vector(source)),
           PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.StringCountSum),
         ) =>
       published(source, child, selectedPartition, preserveAbsence, ordinals)(
@@ -66,7 +69,7 @@ private[execution] object CountSumColumns:
         Columns.StringCountSums.apply,
       )
     case (
-          Plan.CountSumByIntLongKeyOp(source),
+          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.CountSumIntLong)), Vector(source)),
           PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.IntLongCountSum),
         ) =>
       published(source, child, selectedPartition, preserveAbsence, ordinals)(

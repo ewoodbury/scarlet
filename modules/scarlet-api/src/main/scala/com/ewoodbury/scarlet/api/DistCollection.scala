@@ -533,7 +533,7 @@ final case class DistCollection[A](plan: Plan[A]):
    * trigger computation.
    */
   def groupByKey[K, V](using ev: A =:= (K, V)): DistCollection[(K, Iterable[V])] =
-    DistCollection(TypedAggregate.plan(kvPlan, AggKind.GroupByKey))
+    DistCollection(TypedAggregate.group(kvPlan))
 
   /**
    * Transformation: Counts rows per key, requiring a shuffle. A null key is dropped and does not
@@ -542,7 +542,7 @@ final case class DistCollection[A](plan: Plan[A]):
    * wrap `HashReduce` uses. Does not trigger computation.
    */
   def countByKey[K, V](using ev: A =:= (K, V)): DistCollection[(K, Int)] =
-    DistCollection(TypedAggregate.plan(kvPlan, AggKind.CountByKey))
+    DistCollection(TypedAggregate.count(kvPlan))
 
   /**
    * Counts and sums `(Int, Int)` values by key, requiring a shuffle. A null key is dropped. A null

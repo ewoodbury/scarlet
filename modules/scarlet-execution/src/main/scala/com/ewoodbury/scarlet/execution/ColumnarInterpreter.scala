@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Plan, Rel, SortKind, TypedOpen}
+import com.ewoodbury.scarlet.core.{AggKind, Plan, Rel, SortKind}
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
 
 /**
@@ -114,14 +114,13 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
   ): Columns =
     // A whole-row filter or a triple map asks the join to keep null values. A bare join does not,
     // and a slot filter does not: its kernel rejects a clear bit.
-    val expanded = TypedOpen(plan)
     val absence = preserveAbsence || op.requestsTripleAbsence
     interpretAt(
-      expanded,
+      plan,
       op,
       selectedPartition,
       absence,
-      ColumnUse.ordinals(expanded, op),
+      ColumnUse.ordinals(plan, op),
     )
 
   /**
@@ -134,7 +133,7 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
       selectedPartition: Option[Int],
       preserveAbsence: Boolean,
       ordinals: Set[Int],
-  ): Columns = (TypedOpen(plan), op) match
+  ): Columns = (plan, op) match
     case (
           Plan.RelOp(Rel.Union(_, _, Some(_)), Vector(leftPlan, rightPlan)),
           PhysicalOp.Union(leftOp, rightOp),
@@ -205,8 +204,8 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
             0,
           ),
         ) =>
-      TypedOpen(grouped) match
-        case Plan.GroupByKeyOp(source) =>
+      grouped match
+        case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), Vector(source)) =>
           // Boundary guard: take refuses an aggregate, so a selector never reaches this arm.
           // The count node is the typed witness. This arm publishes distinct keys, not counts.
           require(selectedPartition.isEmpty, "a partition selector cannot run an aggregate")
@@ -263,9 +262,10 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
         mapper,
       )
     case (
-          Plan.ReduceByKeyOp(source, reduceFunc),
+          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.ReduceByKey(fn))), Vector(source)),
           PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.HashAggregate(_)),
         ) =>
+      val reduceFunc = fn.asInstanceOf[(Any, Any) => Any]
       ExecutionRoute.reduceArm(source, child, reduceFunc) match
         case ExecutionRoute.Arm.IntLongReduce =>
           IntLongReduce.columns(
@@ -286,9 +286,10 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
             ordinals,
           )
     case (
-          Plan.ReduceByKeyOp(source, reduceFunc),
+          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.ReduceByKey(fn))), Vector(source)),
           PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.LongHashAggregate),
         ) =>
+      val reduceFunc = fn.asInstanceOf[(Any, Any) => Any]
       ReduceArms.longByKey(
         source,
         child,
@@ -298,9 +299,10 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
         ordinals,
       )
     case (
-          Plan.ReduceByKeyOp(source, reduceFunc),
+          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.ReduceByKey(fn))), Vector(source)),
           PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.StringHashAggregate),
         ) =>
+      val reduceFunc = fn.asInstanceOf[(Any, Any) => Any]
       ReduceArms.stringByKey(
         source,
         child,
@@ -310,7 +312,7 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
         ordinals,
       )
     case (
-          Plan.GroupByKeyOp(source),
+          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), Vector(source)),
           PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.GroupByKey),
         ) =>
       // Boundary guard: take refuses a group, so a selector never reaches this arm.
@@ -321,7 +323,10 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
         case _ =>
           GroupByArms.columns(source, child, selectedPartition, preserveAbsence, ordinals)
     case (
-          Plan.CountByKeyOp(AsJoin(left, right, strategy)),
+          Plan.RelOp(
+            Rel.Aggregate(_, _, _, Some(AggKind.CountByKey)),
+            Vector(AsJoin(left, right, strategy)),
+          ),
           PhysicalOp.Agg(
             PhysicalOp.TypedJoin(
               PhysicalOp.Exchange(leftOp),
@@ -338,7 +343,7 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
       require(selectedPartition.isEmpty, "a partition selector cannot run an aggregate")
       JoinCountByKey.columns(left, right, leftOp, rightOp, preserveAbsence, ordinals)
     case (
-          Plan.CountByKeyOp(source),
+          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.CountByKey)), Vector(source)),
           PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey),
         ) =>
       ExecutionRoute.countArm(child) match
@@ -358,9 +363,10 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
     case (plan, op) if ExtremumColumns.accepts(plan, op) =>
       ExtremumColumns.dispatch(plan, op, selectedPartition, preserveAbsence, ordinals)
     case (
-          Plan.ReduceByKeyOp(source, reduceFunc),
+          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.ReduceByKey(fn))), Vector(source)),
           PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.IntLongHashAggregate),
         ) =>
+      val reduceFunc = fn.asInstanceOf[(Any, Any) => Any]
       IntLongBinColumns.columns(
         source,
         child,

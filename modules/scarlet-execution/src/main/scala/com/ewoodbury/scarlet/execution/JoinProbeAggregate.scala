@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.api.{JoinSumColumn, JoinSumProjection, LongSum}
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{AggKind, Partition, Plan, Rel, ScarletConf}
 
 import ColumnPipeline.JoinInput
 
@@ -116,9 +116,11 @@ private[execution] object JoinProbeAggregate:
 
   private def batches(plan: Plan[_], op: PhysicalOp): Vector[ColumnBatch] = (plan, op) match
     case (
-          Plan.ReduceByKeyOp(
-            Plan.MapOp(AsJoin(left, right, strategy), projection: JoinSumProjection[?]),
-            LongSum,
+          Plan.RelOp(
+            Rel.Aggregate(_, _, _, Some(AggKind.ReduceByKey(LongSum))),
+            Vector(
+              Plan.MapOp(AsJoin(left, right, strategy), projection: JoinSumProjection[?]),
+            ),
           ),
           PhysicalOp.JoinProbeSum(leftChild, rightChild, measure),
         ) =>

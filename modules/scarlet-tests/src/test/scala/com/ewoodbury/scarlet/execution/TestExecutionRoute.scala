@@ -5,7 +5,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, TypedAggregate}
+import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.schema.{Describe, KernelChoice, Layout}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -115,7 +115,7 @@ class TestExecutionRoute
     val longest = (left: Long, right: Long) => math.max(left, right)
     ExecutionRoute.reduceArm(source, project, longest) shouldBe
       ExecutionRoute.Arm.IntHashAggregate
-    val reduced = Plan.ReduceByKeyOp(source, longest)
+    val reduced = TypedAggregate.reduce(source, longest)
     ExecutionRoute.decodesAsIntLongSum(Some(reduced), aggregate) shouldBe false
     ExecutionRoute.reduceArm(source, project, add) shouldBe ExecutionRoute.Arm.IntLongReduce
     ColumnarPlanner.lower(reduced).shouldBeEmpty
@@ -225,8 +225,9 @@ class TestExecutionRoute
   ): DistCollection[(Int, Long)] =
     left.join(right).map { case (key, pair) => (key, pair._1.toLong) }
 
-  private def reduceSource(plan: Plan[_]): Plan[_] = TypedAggregate.opened(plan) match
-    case Plan.ReduceByKeyOp(source, _) => source
+  private def reduceSource(plan: Plan[_]): Plan[_] = plan match
+    case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.ReduceByKey(_))), Vector(source)) =>
+      source
     case other => fail(s"expected reduceByKey, got $other")
 
   private def exchangeChild(op: PhysicalOp): PhysicalOp = op match

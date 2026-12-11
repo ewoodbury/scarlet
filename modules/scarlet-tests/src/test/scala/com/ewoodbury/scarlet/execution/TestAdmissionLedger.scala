@@ -8,7 +8,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Plan, SortKind, TypedSort}
+import com.ewoodbury.scarlet.core.{Plan, SortKind, TypedAggregate, TypedSort}
 import com.ewoodbury.scarlet.execution.schema.{Describe, KernelChoice}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -102,9 +102,9 @@ class TestAdmissionLedger extends AnyFlatSpec with BeforeAndAfterEach with Colum
       joined,
       (row: (Int, (Int, Int))) => (row._1, row._2._1.toLong),
     )
-    val summed = Plan.ReduceByKeyOp(projected, (left: Long, right: Long) => left + right)
+    val summed = TypedAggregate.reduce(projected, (left: Long, right: Long) => left + right)
     Describe
-      .describe(Plan.CountByKeyOp(joined), QueryContext.compatibility)
+      .describe(TypedAggregate.count(joined), QueryContext.compatibility)
       .map(_.choice) shouldBe Some(
       KernelChoice.CountThroughProbe,
     )

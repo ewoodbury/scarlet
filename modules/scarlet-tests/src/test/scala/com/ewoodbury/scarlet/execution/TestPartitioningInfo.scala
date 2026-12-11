@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, StageId, TypedSet}
+import com.ewoodbury.scarlet.core.*
 
 /**
  * Row-path partitioning metadata: distribution, ordering, and layout.
@@ -55,8 +55,11 @@ class TestPartitioningInfo extends AnyFlatSpec with Matchers:
   }
 
   "keyed shuffles" should "be hash-partitioned on the row key" in {
-    distributionOf(Plan.GroupByKeyOp(pairs(2))) shouldBe Distribution.Hash(shuffleN, rowKey)
-    distributionOf(Plan.ReduceByKeyOp(pairs(2), (a: Int, b: Int) => a + b)) shouldBe
+    distributionOf(TypedAggregate.group(pairs(2))) shouldBe Distribution.Hash(
+      shuffleN,
+      rowKey,
+    )
+    distributionOf(TypedAggregate.reduce(pairs(2), (a: Int, b: Int) => a + b)) shouldBe
       Distribution.Hash(shuffleN, rowKey)
     distributionOf(Plan.PartitionByOp(pairs(2), 6)) shouldBe Distribution.Hash(6, rowKey)
     distributionOf(
@@ -64,7 +67,7 @@ class TestPartitioningInfo extends AnyFlatSpec with Matchers:
     ) shouldBe Distribution.Hash(shuffleN, rowKey)
     distributionOf(Plan.CoGroupOp(pairs(1), pairs(1))) shouldBe Distribution.Hash(shuffleN, rowKey)
 
-    val info = finalStage(Plan.GroupByKeyOp(pairs(2))).outputPartitioning.get
+    val info = finalStage(TypedAggregate.group(pairs(2))).outputPartitioning.get
     info.ordering shouldBe OrderingTag.Unsorted
     info.layout shouldBe Layout.BoxedRows
   }
@@ -131,7 +134,7 @@ class TestPartitioningInfo extends AnyFlatSpec with Matchers:
   }
 
   "shuffle bypass" should "keep hash when groupByKey follows a matching partitionBy" in {
-    val plan = Plan.GroupByKeyOp(Plan.PartitionByOp(pairs(1), shuffleN))
+    val plan = TypedAggregate.group(Plan.PartitionByOp(pairs(1), shuffleN))
     val stage = finalStage(plan)
 
     stage.isShuffleStage shouldBe false
@@ -139,7 +142,7 @@ class TestPartitioningInfo extends AnyFlatSpec with Matchers:
   }
 
   it should "keep hash when reduceByKey follows a matching partitionBy" in {
-    val plan = Plan.ReduceByKeyOp(
+    val plan = TypedAggregate.reduce(
       Plan.PartitionByOp(pairs(1), shuffleN),
       (a: Int, b: Int) => a + b,
     )
@@ -150,7 +153,7 @@ class TestPartitioningInfo extends AnyFlatSpec with Matchers:
   }
 
   it should "still shuffle groupByKey after a range sort" in {
-    val plan = Plan.GroupByKeyOp(
+    val plan = TypedAggregate.group(
       Plan.SortByOp(pairs(2), (kv: (Int, Int)) => kv._1, Ordering.Int),
     )
     val stage = finalStage(plan)

@@ -5,7 +5,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.BatchCodec
-import com.ewoodbury.scarlet.core.{AggKind, Partition, Plan, Rel, ScarletConf}
+import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -135,43 +135,43 @@ trait ColumnarContractFixture extends Matchers:
     Seq(
       AcceptedCase(
         "countByKey of a slot stack above mapIntKey",
-        Plan.CountByKeyOp(intStack),
+        TypedAggregate.count(intStack),
         hashedInfo(layout),
         Some(s"CountByKey(Exchange($intChild))"),
       ),
       AcceptedCase(
         "reduceByKey of a slot stack above mapIntKey",
-        Plan.ReduceByKeyOp(intStack, (left: Int, right: Int) => left + right),
+        TypedAggregate.reduce(intStack, (left: Int, right: Int) => left + right),
         hashedInfo(layout),
         Some(s"HashAggregate(Exchange($intChild))"),
       ),
       AcceptedCase(
         "countSumByKey of a slot stack above mapIntKey",
-        Plan.CountSumByKeyOp(intStack),
+        TypedAggregate.plan[(Int, Int, Long)](intStack, AggKind.CountSumInt),
         hashedInfo(layout),
         Some(s"CountSum(Exchange($intChild))"),
       ),
       AcceptedCase(
         "countByKey of a slot stack above long mapValues",
-        Plan.CountByKeyOp(longStack),
+        TypedAggregate.count(longStack),
         hashedInfo(layout),
         Some(s"CountByKey(Exchange($mappedChild))"),
       ),
       AcceptedCase(
         "reduceByKey of a slot stack above long mapValues",
-        Plan.ReduceByKeyOp(longStack, (left: Long, right: Long) => left + right),
+        TypedAggregate.reduce(longStack, (left: Long, right: Long) => left + right),
         hashedInfo(layout),
         Some(s"LongHashAggregate(Exchange($mappedChild))"),
       ),
       AcceptedCase(
         "countByKey of a slot stack above string mapValues",
-        Plan.CountByKeyOp(stringStack),
+        TypedAggregate.count(stringStack),
         hashedInfo(strings),
         Some(s"CountByKey(Exchange($mappedChild))"),
       ),
       AcceptedCase(
         "reduceByKey of a slot stack above string mapValues",
-        Plan.ReduceByKeyOp(stringStack, (left: Int, right: Int) => left + right),
+        TypedAggregate.reduce(stringStack, (left: Int, right: Int) => left + right),
         hashedInfo(strings),
         Some(s"StringHashAggregate(Exchange($mappedChild))"),
       ),
@@ -204,37 +204,37 @@ trait ColumnarContractFixture extends Matchers:
     Seq(
       AcceptedCase(
         "countByKey of an int hash join",
-        Plan.CountByKeyOp(hash),
+        TypedAggregate.count(hash),
         hashedInfo(layout),
         Some(counted),
       ),
       AcceptedCase(
         "countByKey of an int broadcast join",
-        Plan.CountByKeyOp(broadcast),
+        TypedAggregate.count(broadcast),
         hashedInfo(layout),
         Some(counted),
       ),
       AcceptedCase(
         "countByKey of an int sort-merge join",
-        Plan.CountByKeyOp(merged),
+        TypedAggregate.count(merged),
         hashedInfo(layout),
         Some(counted),
       ),
       AcceptedCase(
         "reduceByKey of a project over an int hash join",
-        Plan.ReduceByKeyOp(project(hash), add),
+        TypedAggregate.reduce(project(hash), add),
         hashedInfo(layout),
         Some(summed),
       ),
       AcceptedCase(
         "reduceByKey of a project over an int broadcast join",
-        Plan.ReduceByKeyOp(project(broadcast), add),
+        TypedAggregate.reduce(project(broadcast), add),
         hashedInfo(layout),
         Some(summed),
       ),
       AcceptedCase(
         "reduceByKey of a project over an int sort-merge join",
-        Plan.ReduceByKeyOp(project(merged), add),
+        TypedAggregate.reduce(project(merged), add),
         hashedInfo(layout),
         Some(summed),
       ),
@@ -515,12 +515,6 @@ trait ColumnarContractFixture extends Matchers:
     case Plan.FilterKeysOp(_, _) => PlanNode.FilterKeys
     case Plan.FilterValuesOp(_, _) => PlanNode.FilterValues
     case Plan.FlatMapValuesOp(_, _) => PlanNode.FlatMapValues
-    case Plan.GroupByKeyOp(_) => PlanNode.GroupByKey
-    case Plan.CountByKeyOp(_) => PlanNode.CountByKey
-    case Plan.CountSumByKeyOp(_) | Plan.CountSumByLongKeyOp(_) | Plan.CountSumByStringKeyOp(_) |
-        Plan.CountSumByIntLongKeyOp(_) | Plan.ExtremumByKeyOp(_, _) =>
-      PlanNode.CountSumByKey
-    case Plan.ReduceByKeyOp(_, _) => PlanNode.ReduceByKey
     case Plan.SortByOp(_, _, _) => PlanNode.SortBy
     case Plan.JoinOp(_, _, _) => PlanNode.Join
     case Plan.LeftOuterJoinOp(_, _, _) => PlanNode.Join

@@ -289,14 +289,6 @@ private[execution] object RowBoundary:
       case Plan.FilterKeysOp(source, _) => trusted(source)
       case Plan.FilterValuesOp(source, _) => trusted(source)
       case Plan.FlatMapValuesOp(source, _) => trusted(source)
-      case Plan.GroupByKeyOp(source) => trusted(source)
-      case Plan.CountByKeyOp(source) => trusted(source)
-      case Plan.CountSumByKeyOp(source) => trusted(source)
-      case Plan.CountSumByLongKeyOp(source) => trusted(source)
-      case Plan.CountSumByStringKeyOp(source) => trusted(source)
-      case Plan.CountSumByIntLongKeyOp(source) => trusted(source)
-      case Plan.ExtremumByKeyOp(source, _) => trusted(source)
-      case Plan.ReduceByKeyOp(source, _) => trusted(source)
       case Plan.SortByOp(source, _, _) => trusted(source)
 
   /** Filter, project, and compute keep the child's nulls. A join or group does not. */
