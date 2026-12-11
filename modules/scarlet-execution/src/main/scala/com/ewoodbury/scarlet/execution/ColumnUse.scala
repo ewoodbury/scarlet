@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.{Plan, TypedOpen}
+import com.ewoodbury.scarlet.core.{Plan, Rel, TypedOpen}
 
 /**
  * Ordinals a pair or triple scan has to encode.
@@ -106,32 +106,9 @@ private[execution] object ColumnUse:
       walk(source, child, parent union Set(0, 1))
     case (Plan.ExtremumByKeyOp(source, _), PhysicalOp.Agg(child, AggForm.IntExtremum(_))) =>
       walk(source, child, parent union Set(0, 1))
-    case (Plan.SortByIntKeyOp(source), PhysicalOp.Sort(child, SortForm.SortByIntKey)) =>
-      walk(source, child, parent union Set(0, 1))
     case (
-          Plan.SortByIntValueDescOp(source),
-          PhysicalOp.Sort(child, SortForm.SortByIntValueDesc),
-        ) =>
-      walk(source, child, parent union Set(0, 1))
-    case (Plan.SortByLongKeyOp(source), PhysicalOp.Sort(child, SortForm.SortByLongKey)) =>
-      walk(source, child, parent union Set(0, 1))
-    case (Plan.SortByStringKeyOp(source), PhysicalOp.Sort(child, SortForm.SortByStringKey)) =>
-      walk(source, child, parent union Set(0, 1))
-    case (
-          Plan.SortByLongValueDescOp(source),
-          PhysicalOp.Sort(child, SortForm.SortByLongValueDesc),
-        ) =>
-      walk(source, child, parent union Set(0, 1))
-    case (
-          Plan.SortByStringValueDescOp(source),
-          PhysicalOp.Sort(child, SortForm.SortByStringValueDesc),
-        ) =>
-      walk(source, child, parent union Set(0, 1))
-    case (Plan.SortByIntLongKeyOp(source), PhysicalOp.Sort(child, SortForm.SortByIntLongKey)) =>
-      walk(source, child, parent union Set(0, 1))
-    case (
-          Plan.SortByIntLongValueDescOp(source),
-          PhysicalOp.Sort(child, SortForm.SortByIntLongValueDesc),
+          Plan.RelOp(Rel.Sort(_, _, Some(_)), Vector(source)),
+          PhysicalOp.Sort(child, _),
         ) =>
       walk(source, child, parent union Set(0, 1))
     case _ =>
@@ -213,14 +190,7 @@ private[execution] object ColumnUse:
     case Plan.WindowOp(source, _, _, _, _) => Some(source)
     case Plan.ReduceByKeyOp(source, _) => Some(source)
     case Plan.SortByOp(source, _, _) => Some(source)
-    case Plan.SortByIntKeyOp(source) => Some(source)
-    case Plan.SortByIntValueDescOp(source) => Some(source)
-    case Plan.SortByLongKeyOp(source) => Some(source)
-    case Plan.SortByStringKeyOp(source) => Some(source)
-    case Plan.SortByLongValueDescOp(source) => Some(source)
-    case Plan.SortByStringValueDescOp(source) => Some(source)
-    case Plan.SortByIntLongKeyOp(source) => Some(source)
-    case Plan.SortByIntLongValueDescOp(source) => Some(source)
+    case Plan.RelOp(Rel.Sort(_, _, Some(_)), Vector(source)) => Some(source)
     case Plan.Source(_, _) | Plan.UnionOp(_, _) | Plan.IntersectOp(_, _, _) |
         Plan.ExceptOp(_, _, _) | Plan.JoinOp(_, _, _) | Plan.LeftOuterJoinOp(_, _, _) |
         Plan.RightOuterJoinOp(_, _, _) | Plan.FullOuterJoinOp(_, _, _) | Plan.CoGroupOp(_, _) |

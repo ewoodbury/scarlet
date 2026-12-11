@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Plan, TypedOpen}
+import com.ewoodbury.scarlet.core.{Plan, Rel, SortKind, TypedOpen}
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
 
 /**
@@ -375,26 +375,36 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
         ordinals,
       )
     case (
-          Plan.SortByIntValueDescOp(source),
+          Plan.RelOp(Rel.Sort(_, _, Some(SortKind.IntValueDesc)), Vector(source)),
           PhysicalOp.Sort(child, SortForm.SortByIntValueDesc),
         ) =>
       // Boundary guard: take uses the heap arm, so a selector never reaches this collect path.
       require(selectedPartition.isEmpty, "a partition selector cannot run a sort")
       SortArms.sort(source, child, ordinals)
-    case (Plan.SortByIntKeyOp(source), PhysicalOp.Sort(child, SortForm.SortByIntKey)) =>
+    case (
+          Plan.RelOp(Rel.Sort(_, _, Some(SortKind.IntKey)), Vector(source)),
+          PhysicalOp.Sort(child, SortForm.SortByIntKey),
+        ) =>
       // Boundary guard: take runs the whole sort, so a selector never reaches this arm.
       require(selectedPartition.isEmpty, "a partition selector cannot run a sort")
       // The handoff copies the survivor index, drops those source batches, then radix-sorts.
-      SelectedSort.intKey(source, child, ordinals)
-    case (Plan.SortByLongKeyOp(source), PhysicalOp.Sort(child, SortForm.SortByLongKey)) =>
+      // `Plan` is invariant. The kind names an int-pair source.
+      SelectedSort.intKey(source.asInstanceOf[Plan[(Int, Int)]], child, ordinals)
+    case (
+          Plan.RelOp(Rel.Sort(_, _, Some(SortKind.LongKey)), Vector(source)),
+          PhysicalOp.Sort(child, SortForm.SortByLongKey),
+        ) =>
       // Boundary guard: take runs the whole sort, so a selector never reaches this arm.
       require(selectedPartition.isEmpty, "a partition selector cannot run a sort")
       // The `None` path is a scan or one long-pair project. Those write both columns. One key or
       // value filter above that project keeps a survivor index of the projected batches. The slot
       // is not applied to the scan under the project. RankSplitLong sorts that index and does not
-      // call visitKeys.
-      SelectedSort.longKey(source, child, ordinals)
-    case (Plan.SortByStringKeyOp(source), PhysicalOp.Sort(child, SortForm.SortByStringKey)) =>
+      // call visitKeys. `Plan` is invariant. The kind names a long-pair source.
+      SelectedSort.longKey(source.asInstanceOf[Plan[(Long, Long)]], child, ordinals)
+    case (
+          Plan.RelOp(Rel.Sort(_, _, Some(SortKind.StringKey)), Vector(source)),
+          PhysicalOp.Sort(child, SortForm.SortByStringKey),
+        ) =>
       // Boundary guard: take runs the whole sort, so a selector never reaches this arm.
       require(selectedPartition.isEmpty, "a partition selector cannot run a sort")
       // String-pair encode keeps a null key. A null key orders as "" and stays null. A filter
@@ -431,7 +441,7 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
           StringRankSplitRuns.sortAndSplit(batches, width, workers, ColumnarPlanner.activeConf)
       Columns.StringPairs(sorted)
     case (
-          Plan.SortByLongValueDescOp(source),
+          Plan.RelOp(Rel.Sort(_, _, Some(SortKind.LongValueDesc)), Vector(source)),
           PhysicalOp.Sort(child, SortForm.SortByLongValueDesc),
         ) =>
       require(selectedPartition.isEmpty, "a partition selector cannot run a sort")
@@ -450,7 +460,7 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
         ),
       )
     case (
-          Plan.SortByStringValueDescOp(source),
+          Plan.RelOp(Rel.Sort(_, _, Some(SortKind.StringValueDesc)), Vector(source)),
           PhysicalOp.Sort(child, SortForm.SortByStringValueDesc),
         ) =>
       require(selectedPartition.isEmpty, "a partition selector cannot run a sort")

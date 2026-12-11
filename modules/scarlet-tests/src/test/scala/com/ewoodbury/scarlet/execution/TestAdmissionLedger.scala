@@ -8,7 +8,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.core.{Plan, SortKind, TypedSort}
 import com.ewoodbury.scarlet.execution.schema.{Describe, KernelChoice}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -117,7 +117,10 @@ class TestAdmissionLedger extends AnyFlatSpec with BeforeAndAfterEach with Colum
       KernelChoice.JoinProbeSum,
     )
     Describe
-      .describe(Plan.SortByIntValueDescOp(pairSource), QueryContext.compatibility)
+      .describe(
+        TypedSort.plan[(Int, Int)](pairSource, SortKind.IntValueDesc),
+        QueryContext.compatibility,
+      )
       .map(_.choice) shouldBe Some(
       KernelChoice.SortByIntValueDesc,
     )

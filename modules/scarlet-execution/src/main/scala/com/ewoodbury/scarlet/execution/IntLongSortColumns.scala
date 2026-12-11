@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.IntLongSort
-import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.core.{Plan, Rel, SortKind}
 
 import ColumnarInterpreter.Columns
 
@@ -15,9 +15,13 @@ private[execution] object IntLongSortColumns:
 
   def accepts(plan: Plan[_], op: PhysicalOp): Boolean =
     (plan, op) match
-      case (Plan.SortByIntLongKeyOp(_), PhysicalOp.Sort(_, SortForm.SortByIntLongKey)) => true
       case (
-            Plan.SortByIntLongValueDescOp(_),
+            Plan.RelOp(Rel.Sort(_, _, Some(SortKind.IntLongKey)), Vector(_)),
+            PhysicalOp.Sort(_, SortForm.SortByIntLongKey),
+          ) =>
+        true
+      case (
+            Plan.RelOp(Rel.Sort(_, _, Some(SortKind.IntLongValueDesc)), Vector(_)),
             PhysicalOp.Sort(_, SortForm.SortByIntLongValueDesc),
           ) =>
         true
@@ -25,10 +29,13 @@ private[execution] object IntLongSortColumns:
 
   def dispatch(plan: Plan[_], op: PhysicalOp, ordinals: Set[Int]): Columns =
     val (source, child) = (plan, op) match
-      case (Plan.SortByIntLongKeyOp(source), PhysicalOp.Sort(child, SortForm.SortByIntLongKey)) =>
+      case (
+            Plan.RelOp(Rel.Sort(_, _, Some(SortKind.IntLongKey)), Vector(source)),
+            PhysicalOp.Sort(child, SortForm.SortByIntLongKey),
+          ) =>
         (source, child)
       case (
-            Plan.SortByIntLongValueDescOp(source),
+            Plan.RelOp(Rel.Sort(_, _, Some(SortKind.IntLongValueDesc)), Vector(source)),
             PhysicalOp.Sort(child, SortForm.SortByIntLongValueDesc),
           ) =>
         (source, child)

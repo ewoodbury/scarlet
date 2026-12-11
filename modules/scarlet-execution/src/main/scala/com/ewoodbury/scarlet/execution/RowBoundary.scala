@@ -302,14 +302,6 @@ private[execution] object RowBoundary:
       case Plan.ExtremumByKeyOp(source, _) => trusted(source)
       case Plan.ReduceByKeyOp(source, _) => trusted(source)
       case Plan.SortByOp(source, _, _) => trusted(source)
-      case Plan.SortByIntKeyOp(source) => trusted(source)
-      case Plan.SortByIntValueDescOp(source) => trusted(source)
-      case Plan.SortByLongKeyOp(source) => trusted(source)
-      case Plan.SortByStringKeyOp(source) => trusted(source)
-      case Plan.SortByLongValueDescOp(source) => trusted(source)
-      case Plan.SortByStringValueDescOp(source) => trusted(source)
-      case Plan.SortByIntLongKeyOp(source) => trusted(source)
-      case Plan.SortByIntLongValueDescOp(source) => trusted(source)
 
   /** Filter, project, and compute keep the child's nulls. A join or group does not. */
   private def narrowRel(rel: Rel): Boolean = rel match

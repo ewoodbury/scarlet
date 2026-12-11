@@ -526,14 +526,6 @@ trait ColumnarContractFixture extends Matchers:
       PlanNode.CountSumByKey
     case Plan.ReduceByKeyOp(_, _) => PlanNode.ReduceByKey
     case Plan.SortByOp(_, _, _) => PlanNode.SortBy
-    // Typed key nodes deliberately share the generic PlanNode.SortBy label.
-    case Plan.SortByIntKeyOp(_) => PlanNode.SortBy
-    case Plan.SortByIntValueDescOp(_) => PlanNode.SortBy
-    case Plan.SortByLongKeyOp(_) => PlanNode.SortBy
-    case Plan.SortByStringKeyOp(_) => PlanNode.SortBy
-    case Plan.SortByLongValueDescOp(_) => PlanNode.SortBy
-    case Plan.SortByStringValueDescOp(_) => PlanNode.SortBy
-    case Plan.SortByIntLongKeyOp(_) | Plan.SortByIntLongValueDescOp(_) => PlanNode.SortBy
     case Plan.JoinOp(_, _, _) => PlanNode.Join
     case Plan.LeftOuterJoinOp(_, _, _) => PlanNode.Join
     case Plan.RightOuterJoinOp(_, _, _) => PlanNode.Join

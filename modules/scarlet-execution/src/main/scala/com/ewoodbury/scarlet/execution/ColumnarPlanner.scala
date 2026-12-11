@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan, TypedOpen}
+import com.ewoodbury.scarlet.core.{Partition, Plan, Rel, SortKind, TypedOpen}
 
 /**
  * Lowers typed plans to [[PhysicalOp]] and runs that tree on the columnar kernels.
@@ -82,17 +82,17 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
    * long or string outer join makes [[tryRun]] return `None`. [[SortLowering]] accepts an int,
    * long, or string key sort of a scan, or of filters over that scan. One int-pair project, or one
    * [[PhysicalOp.MapKey]], on that scan or filter stack, or one key or value filter immediately
-   * above that map, lowers under [[Plan.SortByIntKeyOp]]. The function is not read. A null input
-   * key stays null, is not passed to the key function or a key predicate, and orders as zero.
+   * above that map, lowers under [[SortKind.IntKey]]. The function is not read. A null input key
+   * stays null, is not passed to the key function or a key predicate, and orders as zero.
    * [[com.ewoodbury.scarlet.columnar.RankSplit]] sorts the published pairs. One long-pair project
-   * lowers under [[Plan.SortByLongKeyOp]]. One string-pair project lowers under
-   * [[Plan.SortByStringKeyOp]]. One key or value filter immediately above that int, long, or
-   * string project lowers too. Neither function is read. A second slot or a whole-row filter above
-   * the key map, `mapValues`, a second map, a second slot or a whole-row filter above the long
+   * lowers under [[SortKind.LongKey]]. One string-pair project lowers under
+   * [[SortKind.StringKey]]. One key or value filter immediately above that int, long, or string
+   * project lowers too. Neither function is read. A second slot or a whole-row filter above the
+   * key map, `mapValues`, a second map, a second slot or a whole-row filter above the long
    * project, a second slot, a whole-row filter above the string project, and every other map,
    * aggregate, or join under a sort stay on the row path. One [[PhysicalOp.MapKey]] on a scan or
    * an int-pair filter stack, or one key or value filter immediately above that map, lowers under
-   * [[Plan.SortByIntValueDescOp]]. A second slot and a whole-row filter stay on the row path. One
+   * [[SortKind.IntValueDesc]]. A second slot and a whole-row filter stay on the row path. One
    * filter above an int, long, or string key sort lowers to [[PhysicalOp.Filter]] on
    * [[PhysicalOp.Slot.Row]] around that sort, and only for a fully present key column. The
    * pair-row filter drops a null key while the row path keeps it. The sort is
@@ -229,7 +229,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
         )
       case PhysicalOp.Sort(child, SortForm.SortByIntValueDesc) =>
         plan match
-          case Plan.SortByIntValueDescOp(source) =>
+          case Plan.RelOp(Rel.Sort(_, _, Some(SortKind.IntValueDesc)), Vector(source)) =>
             Some(
               ColumnarInterpreter.decodePrefixFor(
                 ColumnarInterpreter.Columns.Pairs(
@@ -240,7 +240,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
               ),
             )
           case _ =>
-            throw new IllegalStateException("SortByIntValueDesc expected SortByIntValueDescOp")
+            throw new IllegalStateException("SortByIntValueDesc expected a typed value sort")
       case other =>
         PartitionPreserving.of(other).map(count => prefixOf(plan, other, count, n))
 
@@ -826,13 +826,18 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
    * and every non-sort base return `None` or use [[lowerSteps]].
    */
   private def filterOverKeySort(base: Plan[_]): Option[PhysicalOp] = base match
-    case Plan.SortByIntKeyOp(source) if presentSortKey(source, PhysicalOp.Kind.Pairs) =>
-      SortLowering.lowerInt(source, lowerPlan).flatMap(rowFilter)
-    case Plan.SortByLongKeyOp(source) if presentSortKey(source, PhysicalOp.Kind.LongPairs) =>
-      SortLowering.lowerLong(source, lowerPlan).flatMap(rowFilter)
-    case Plan.SortByStringKeyOp(source) if presentSortKey(source, PhysicalOp.Kind.StringPairs) =>
-      SortLowering.lowerString(source, lowerPlan).flatMap(rowFilter)
+    case Plan.RelOp(Rel.Sort(_, _, Some(kind)), Vector(source)) if keySortPresent(kind, source) =>
+      SortLowering.lowerKind(kind, source, lowerPlan).flatMap(rowFilter)
     case _ => None
+
+  /** One row filter is admitted over an int, long, or string key sort with a present key. */
+  private def keySortPresent(kind: SortKind, source: Plan[?]): Boolean = kind match
+    case SortKind.IntKey => presentSortKey(source, PhysicalOp.Kind.Pairs)
+    case SortKind.LongKey => presentSortKey(source, PhysicalOp.Kind.LongPairs)
+    case SortKind.StringKey => presentSortKey(source, PhysicalOp.Kind.StringPairs)
+    case SortKind.IntValueDesc | SortKind.LongValueDesc | SortKind.StringValueDesc |
+        SortKind.IntLongKey | SortKind.IntLongValueDesc =>
+      false
 
   private def rowFilter(sorted: PhysicalOp): Option[PhysicalOp] =
     FilterBinding.fixed(sorted, PhysicalOp.Slot.Row)

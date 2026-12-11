@@ -6,7 +6,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, SortKind, TypedSort}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -110,7 +110,7 @@ class TestSelectionPushdown extends AnyFlatSpec with Matchers with BeforeAndAfte
   "a sort after a key filter" should "demand both columns and sort the survivor index" in {
     val source = pairs()
     val filtered = source.filterKeys((key: Int) => key > 0)
-    val sortPlan = Plan.SortByIntKeyOp(filtered.plan)
+    val sortPlan = TypedSort.plan[(Int, Int)](filtered.plan, SortKind.IntKey)
     arm()
     val sortOp = ColumnarPlanner.lower(sortPlan).getOrElse(fail("expected a sort"))
 

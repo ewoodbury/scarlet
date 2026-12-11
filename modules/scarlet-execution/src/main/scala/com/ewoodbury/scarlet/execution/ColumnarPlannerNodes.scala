@@ -4,7 +4,7 @@ import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.api.DictionaryStringPredicate
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf, TypedOpen}
+import com.ewoodbury.scarlet.core.{Plan, Rel, ScarletConf, TypedOpen}
 
 import ColumnarPlanner.ElementStep
 
@@ -51,6 +51,8 @@ private[execution] trait ColumnarPlannerNodes:
     case Plan.WindowOp(source, partitions, keys, calls, frame) =>
       lowerChild(source).flatMap(child => WindowLowering(child, partitions, keys, calls, frame))
     case plan if JoinLowering.isJoin(plan) => JoinLowering.lower(plan, lowerChild)
+    case Plan.RelOp(Rel.Sort(_, _, Some(kind)), Vector(source)) =>
+      SortLowering.lowerKind(kind, source, lowerPlan)
     case Plan.RelOp(rel, sources) if sources.nonEmpty =>
       val (op, rest) = RelStage.physical(rel, sources)
       if rest.nonEmpty then None else op
@@ -102,22 +104,6 @@ private[execution] trait ColumnarPlannerNodes:
       AggregateBinding.countSum(source, lowerChild)
     case Plan.ExtremumByKeyOp(source, minimum) =>
       AggregateBinding.extremum(source, minimum, lowerChild)
-    case Plan.SortByIntKeyOp(source) =>
-      SortLowering.lowerInt(source, lowerPlan)
-    case Plan.SortByIntValueDescOp(source) =>
-      SortLowering.lowerIntValueDesc(source, lowerPlan)
-    case Plan.SortByLongKeyOp(source) =>
-      SortLowering.lowerLong(source, lowerPlan)
-    case Plan.SortByStringKeyOp(source) =>
-      SortLowering.lowerString(source, lowerPlan)
-    case Plan.SortByLongValueDescOp(source) =>
-      SortLowering.lowerLongValue(source, lowerPlan)
-    case Plan.SortByStringValueDescOp(source) =>
-      SortLowering.lowerStringValue(source, lowerPlan)
-    case Plan.SortByIntLongKeyOp(source) =>
-      SortLowering.lowerIntLongKey(source, lowerPlan)
-    case Plan.SortByIntLongValueDescOp(source) =>
-      SortLowering.lowerIntLongValue(source, lowerPlan)
     case _ => None
 
   private[execution] def elementSteps(

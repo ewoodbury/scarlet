@@ -284,9 +284,8 @@ object StageBuilder:
    *   4. **Wide Transformations (Shuffle Operations)**:
    *      - GroupByKeyOp, CountByKeyOp, ReduceByKeyOp: Supports shuffle bypass optimization when
    *        already partitioned correctly
-   *      - SortByOp, SortByIntKeyOp, SortByIntValueDescOp, SortByLongKeyOp, SortByStringKeyOp,
-   *        SortByLongValueDescOp, SortByStringValueDescOp, PartitionByOp, RepartitionOp,
-   *        CoalesceOp, DistinctOp: Always creates shuffle boundaries
+   *      - SortByOp and a typed Rel.Sort, PartitionByOp, RepartitionOp, CoalesceOp, DistinctOp:
+   *        Always creates shuffle boundaries
    *      - JoinOp, LeftOuterJoinOp, RightOuterJoinOp, FullOuterJoinOp, CoGroupOp: Multi-input wide
    *        operations with side tagging for disambiguation
    *      - Uses WideOp metadata structures for shuffle execution planning
@@ -623,93 +622,96 @@ object StageBuilder:
           dependencies,
         )
 
-      case intSort: Plan.SortByIntKeyOp =>
-        SortStages.shuffle(
-          ctx,
-          intSort.source,
-          (pair: (Int, Int)) => pair._1,
-          Ordering.Int,
-          intSort,
-          builderMap,
-          dependencies,
-        )
-
-      case valueSort: Plan.SortByIntValueDescOp =>
-        SortStages.shuffle(
-          ctx,
-          valueSort.source,
-          (pair: (Int, Int)) => (pair._2, pair._1),
-          Ordering.Tuple2(Ordering.Int.reverse, Ordering.Int),
-          valueSort,
-          builderMap,
-          dependencies,
-        )
-
-      case longSort: Plan.SortByLongKeyOp =>
-        SortStages.shuffle(
-          ctx,
-          longSort.source,
-          (pair: (Long, Long)) => pair._1,
-          Ordering.Long,
-          longSort,
-          builderMap,
-          dependencies,
-        )
-
-      case stringSort: Plan.SortByStringKeyOp =>
-        SortStages.shuffle(
-          ctx,
-          stringSort.source,
-          (pair: (String, Int)) => SortStages.stringKey(pair),
-          Ordering.String,
-          stringSort,
-          builderMap,
-          dependencies,
-        )
-
-      case longValue: Plan.SortByLongValueDescOp =>
-        SortStages.shuffle(
-          ctx,
-          longValue.source,
-          SortStages.longValueKey,
-          Ordering.Tuple2(Ordering.Long.reverse, Ordering.Long),
-          longValue,
-          builderMap,
-          dependencies,
-        )
-
-      case stringValue: Plan.SortByStringValueDescOp =>
-        SortStages.shuffle(
-          ctx,
-          stringValue.source,
-          SortStages.stringValueKey,
-          Ordering.Tuple2(Ordering.Int.reverse, Ordering.String),
-          stringValue,
-          builderMap,
-          dependencies,
-        )
-
-      case intLongKey: Plan.SortByIntLongKeyOp =>
-        SortStages.shuffle(
-          ctx,
-          intLongKey.source,
-          SortStages.intLongKey,
-          Ordering.Int,
-          intLongKey,
-          builderMap,
-          dependencies,
-        )
-
-      case intLongValue: Plan.SortByIntLongValueDescOp =>
-        SortStages.shuffle(
-          ctx,
-          intLongValue.source,
-          SortStages.intLongValueKey,
-          Ordering.Tuple2(Ordering.Long.reverse, Ordering.Int),
-          intLongValue,
-          builderMap,
-          dependencies,
-        )
+      case sort @ Plan.RelOp(Rel.Sort(_, _, Some(kind)), Vector(source)) =>
+        kind match
+          case SortKind.IntKey =>
+            val pairs = source.asInstanceOf[Plan[(Int, Int)]]
+            SortStages.shuffle(
+              ctx,
+              pairs,
+              (pair: (Int, Int)) => pair._1,
+              Ordering.Int,
+              sort,
+              builderMap,
+              dependencies,
+            )
+          case SortKind.IntValueDesc =>
+            val pairs = source.asInstanceOf[Plan[(Int, Int)]]
+            SortStages.shuffle(
+              ctx,
+              pairs,
+              (pair: (Int, Int)) => (pair._2, pair._1),
+              Ordering.Tuple2(Ordering.Int.reverse, Ordering.Int),
+              sort,
+              builderMap,
+              dependencies,
+            )
+          case SortKind.LongKey =>
+            val pairs = source.asInstanceOf[Plan[(Long, Long)]]
+            SortStages.shuffle(
+              ctx,
+              pairs,
+              (pair: (Long, Long)) => pair._1,
+              Ordering.Long,
+              sort,
+              builderMap,
+              dependencies,
+            )
+          case SortKind.StringKey =>
+            val pairs = source.asInstanceOf[Plan[(String, Int)]]
+            SortStages.shuffle(
+              ctx,
+              pairs,
+              SortStages.stringKey,
+              Ordering.String,
+              sort,
+              builderMap,
+              dependencies,
+            )
+          case SortKind.LongValueDesc =>
+            val pairs = source.asInstanceOf[Plan[(Long, Long)]]
+            SortStages.shuffle(
+              ctx,
+              pairs,
+              SortStages.longValueKey,
+              Ordering.Tuple2(Ordering.Long.reverse, Ordering.Long),
+              sort,
+              builderMap,
+              dependencies,
+            )
+          case SortKind.StringValueDesc =>
+            val pairs = source.asInstanceOf[Plan[(String, Int)]]
+            SortStages.shuffle(
+              ctx,
+              pairs,
+              SortStages.stringValueKey,
+              Ordering.Tuple2(Ordering.Int.reverse, Ordering.String),
+              sort,
+              builderMap,
+              dependencies,
+            )
+          case SortKind.IntLongKey =>
+            val pairs = source.asInstanceOf[Plan[(Int, Long)]]
+            SortStages.shuffle(
+              ctx,
+              pairs,
+              SortStages.intLongKey,
+              Ordering.Int,
+              sort,
+              builderMap,
+              dependencies,
+            )
+          case SortKind.IntLongValueDesc =>
+            val pairs = source.asInstanceOf[Plan[(Int, Long)]]
+            SortStages.shuffle(
+              ctx,
+              pairs,
+              SortStages.intLongValueKey,
+              Ordering.Tuple2(Ordering.Long.reverse, Ordering.Int),
+              sort,
+              builderMap,
+              dependencies,
+            )
 
       case pby: Plan.PartitionByOp[_, _] =>
         val (sourceStageId, _) = buildStagesFromPlan(ctx, pby.source, builderMap, dependencies)

@@ -7,7 +7,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf, TypedSort}
+import com.ewoodbury.scarlet.core.{ScarletConf, SortKind, TypedSort}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -65,9 +65,9 @@ class TestMappedValueSort extends AnyFlatSpec with Matchers with BeforeAndAfterE
     collect(under) shouldBe row(under.collect().toSeq)
     under.take(1) shouldBe List(2 -> 31)
 
-    val sortPlan = TypedSort.opened(shifted.plan) match
-      case Plan.SortByIntValueDescOp(sourcePlan) => sourcePlan
-      case _ => fail("expected SortByIntValueDescOp")
+    val sortPlan = TypedSort
+      .child(shifted.plan, SortKind.IntValueDesc)
+      .getOrElse(fail("expected an int value sort"))
     val mapped =
       ColumnarPlanner.lower(shifted.plan).getOrElse(fail("expected a value sort")) match
         case PhysicalOp.Sort(child, SortForm.SortByIntValueDesc) => child
@@ -81,9 +81,9 @@ class TestMappedValueSort extends AnyFlatSpec with Matchers with BeforeAndAfterE
         ColumnUse.ordinals(sortPlan, mapped),
       )
       .shouldBeEmpty
-    val filteredPlan = TypedSort.opened(under.plan) match
-      case Plan.SortByIntValueDescOp(sourcePlan) => sourcePlan
-      case _ => fail("expected SortByIntValueDescOp")
+    val filteredPlan = TypedSort
+      .child(under.plan, SortKind.IntValueDesc)
+      .getOrElse(fail("expected an int value sort"))
     val filteredMap =
       ColumnarPlanner.lower(under.plan).getOrElse(fail("expected a filtered value sort")) match
         case PhysicalOp.Sort(child, SortForm.SortByIntValueDesc) => child
@@ -169,9 +169,9 @@ class TestMappedValueSort extends AnyFlatSpec with Matchers with BeforeAndAfterE
     byValue.take(1) shouldBe List(2 -> 31)
     collectAt(byValue, 1) shouldBe collectAt(byValue, 8192)
 
-    val sortPlan = TypedSort.opened(valueSlot.plan) match
-      case Plan.SortByIntValueDescOp(sourcePlan) => sourcePlan
-      case _ => fail("expected SortByIntValueDescOp")
+    val sortPlan = TypedSort
+      .child(valueSlot.plan, SortKind.IntValueDesc)
+      .getOrElse(fail("expected an int value sort"))
     val filterOp =
       ColumnarPlanner.lower(valueSlot.plan).getOrElse(fail("expected a slot sort")) match
         case PhysicalOp.Sort(child, SortForm.SortByIntValueDesc) => child
