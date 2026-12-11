@@ -282,8 +282,8 @@ object StageBuilder:
    *      - A typed Rel.Union: Creates a new stage that reads from both input stages
    *      - Preserves no partitioning metadata due to input consolidation
    *   4. **Wide Transformations (Shuffle Operations)**:
-   *      - GroupByKeyOp, CountByKeyOp, ReduceByKeyOp: Supports shuffle bypass optimization when
-   *        already partitioned correctly
+   *      - A typed aggregate: Supports shuffle bypass optimization when already partitioned
+   *        correctly
    *      - SortByOp and a typed Rel.Sort, PartitionByOp, RepartitionOp, CoalesceOp, and a typed
    *        Rel.Distinct: Always creates shuffle boundaries
    *      - JoinOp, LeftOuterJoinOp, RightOuterJoinOp, FullOuterJoinOp, CoGroupOp: Multi-input wide
@@ -340,7 +340,7 @@ object StageBuilder:
         dependencies,
       )
 
-    TypedOpen(plan) match {
+    plan match {
       // Base case: data source - don't create a stage yet, let operations chain to it
       case source: Plan.Source[_] =>
         val stageId = ctx.freshId()
@@ -513,106 +513,101 @@ object StageBuilder:
         throw new IllegalStateException("set and window ops run through DefaultExecutionService")
 
       // Wide transformations (create shuffle boundaries). Keyed aggregates share one attach.
-      case groupByKey: Plan.GroupByKeyOp[_, _] =>
-        hashKeyed(
-          ctx,
-          groupByKey.source,
-          groupByKey,
-          GroupByKeyLocalOp[Any, Any]().asInstanceOf[Operation[Any, Any]],
-          GroupByKeyWideOp.apply,
-          builderMap,
-          dependencies,
-        )
-
-      case countByKey: Plan.CountByKeyOp[_, _] =>
-        // No separate wide-op kind. GroupByKey metadata is the key hash, and the stage runs a
-        // count rather than GroupByKeyWideOp, which returns (K, Iterable[V]).
-        hashKeyed(
-          ctx,
-          countByKey.source,
-          countByKey,
-          CountByKeyLocalOp[Any, Any]().asInstanceOf[Operation[Any, Any]],
-          CountByKeyWideOp.apply,
-          builderMap,
-          dependencies,
-        )
-
-      case countSum: Plan.CountSumByKeyOp =>
-        hashKeyed(
-          ctx,
-          countSum.source,
-          countSum,
-          CountSumByKeyLocalOp().asInstanceOf[Operation[Any, Any]],
-          CountSumByKeyWideOp.apply,
-          builderMap,
-          dependencies,
-        )
-
-      case longSum: Plan.CountSumByLongKeyOp =>
-        hashKeyed(
-          ctx,
-          longSum.source,
-          longSum,
-          CountSumByLongKeyLocalOp().asInstanceOf[Operation[Any, Any]],
-          CountSumByLongKeyWideOp.apply,
-          builderMap,
-          dependencies,
-        )
-
-      case stringSum: Plan.CountSumByStringKeyOp =>
-        hashKeyed(
-          ctx,
-          stringSum.source,
-          stringSum,
-          CountSumByStringKeyLocalOp().asInstanceOf[Operation[Any, Any]],
-          CountSumByStringKeyWideOp.apply,
-          builderMap,
-          dependencies,
-        )
-
-      case intLongSum: Plan.CountSumByIntLongKeyOp =>
-        hashKeyed(
-          ctx,
-          intLongSum.source,
-          intLongSum,
-          CountSumByIntLongKeyLocalOp().asInstanceOf[Operation[Any, Any]],
-          CountSumByIntLongKeyWideOp.apply,
-          builderMap,
-          dependencies,
-        )
-
-      case extremum: Plan.ExtremumByKeyOp =>
-        attachKeyed(
-          ctx,
-          extremum.source,
-          extremum,
-          ExtremumByKeyLocalOp(extremum.minimum).asInstanceOf[Operation[Any, Any]],
-          partitions =>
-            ExtremumByKeyWideOp(
-              SimpleWideOpMeta(kind = WideOpKind.GroupByKey, numPartitions = partitions),
-              extremum.minimum,
-            ),
-          builderMap,
-          dependencies,
-        )
-
-      case reduceByKey: Plan.ReduceByKeyOp[_, _] =>
-        attachKeyed(
-          ctx,
-          reduceByKey.source,
-          reduceByKey,
-          ReduceByKeyLocalOp[Any, Any](reduceByKey.reduceFunc.asInstanceOf[(Any, Any) => Any])
-            .asInstanceOf[Operation[Any, Any]],
-          partitions =>
-            ReduceByKeyWideOp(
-              ReduceWideOpMeta(
-                numPartitions = partitions,
-                reduceFunc = reduceByKey.reduceFunc,
-              ),
-            ),
-          builderMap,
-          dependencies,
-        )
+      case agg @ Plan.RelOp(Rel.Aggregate(_, _, _, Some(kind)), Vector(source)) =>
+        kind match
+          case AggKind.GroupByKey =>
+            hashKeyed(
+              ctx,
+              source,
+              agg,
+              GroupByKeyLocalOp[Any, Any]().asInstanceOf[Operation[Any, Any]],
+              GroupByKeyWideOp.apply,
+              builderMap,
+              dependencies,
+            )
+          case AggKind.CountByKey =>
+            // No separate wide-op kind. GroupByKey metadata is the key hash, and the stage runs a
+            // count rather than GroupByKeyWideOp, which returns (K, Iterable[V]).
+            hashKeyed(
+              ctx,
+              source,
+              agg,
+              CountByKeyLocalOp[Any, Any]().asInstanceOf[Operation[Any, Any]],
+              CountByKeyWideOp.apply,
+              builderMap,
+              dependencies,
+            )
+          case AggKind.CountSumInt =>
+            hashKeyed(
+              ctx,
+              source,
+              agg,
+              CountSumByKeyLocalOp().asInstanceOf[Operation[Any, Any]],
+              CountSumByKeyWideOp.apply,
+              builderMap,
+              dependencies,
+            )
+          case AggKind.CountSumLong =>
+            hashKeyed(
+              ctx,
+              source,
+              agg,
+              CountSumByLongKeyLocalOp().asInstanceOf[Operation[Any, Any]],
+              CountSumByLongKeyWideOp.apply,
+              builderMap,
+              dependencies,
+            )
+          case AggKind.CountSumString =>
+            hashKeyed(
+              ctx,
+              source,
+              agg,
+              CountSumByStringKeyLocalOp().asInstanceOf[Operation[Any, Any]],
+              CountSumByStringKeyWideOp.apply,
+              builderMap,
+              dependencies,
+            )
+          case AggKind.CountSumIntLong =>
+            hashKeyed(
+              ctx,
+              source,
+              agg,
+              CountSumByIntLongKeyLocalOp().asInstanceOf[Operation[Any, Any]],
+              CountSumByIntLongKeyWideOp.apply,
+              builderMap,
+              dependencies,
+            )
+          case AggKind.Extremum(minimum) =>
+            attachKeyed(
+              ctx,
+              source,
+              agg,
+              ExtremumByKeyLocalOp(minimum).asInstanceOf[Operation[Any, Any]],
+              partitions =>
+                ExtremumByKeyWideOp(
+                  SimpleWideOpMeta(kind = WideOpKind.GroupByKey, numPartitions = partitions),
+                  minimum,
+                ),
+              builderMap,
+              dependencies,
+            )
+          case AggKind.ReduceByKey(fn) =>
+            val reduceFunc = fn.asInstanceOf[(Any, Any) => Any]
+            attachKeyed(
+              ctx,
+              source,
+              agg,
+              ReduceByKeyLocalOp[Any, Any](reduceFunc).asInstanceOf[Operation[Any, Any]],
+              partitions =>
+                ReduceByKeyWideOp(
+                  ReduceWideOpMeta(
+                    numPartitions = partitions,
+                    reduceFunc = reduceFunc,
+                  ),
+                ),
+              builderMap,
+              dependencies,
+            )
 
       case sortBy: Plan.SortByOp[_, _] =>
         SortStages.shuffle(

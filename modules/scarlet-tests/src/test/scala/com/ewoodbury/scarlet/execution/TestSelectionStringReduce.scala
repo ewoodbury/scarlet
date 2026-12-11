@@ -8,7 +8,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, TypedAggregate}
+import com.ewoodbury.scarlet.core.{AggKind, Partition, Plan, Rel, ScarletConf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -397,8 +397,8 @@ class TestSelectionStringReduce
       case _ => true)
 
   private def selectedOf(plan: Plan[_]): Option[Vector[Selected]] =
-    TypedAggregate.opened(plan) match
-      case Plan.ReduceByKeyOp(filterPlan, _) =>
+    plan match
+      case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.ReduceByKey(_))), Vector(filterPlan)) =>
         ColumnarPlanner.lower(plan) match
           case Some(PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.StringHashAggregate)) =>
             FilterChain.selected(filterPlan, child, None, false, Set(0, 1))

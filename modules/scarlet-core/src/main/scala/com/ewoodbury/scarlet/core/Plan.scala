@@ -216,98 +216,6 @@ object Plan {
   // --- Wide Transformations (require shuffles) ---
 
   /**
-   * Represents a groupByKey transformation that requires shuffling data by key.
-   * @param source
-   *   The preceding plan node (producing elements of type (K, V)).
-   * @tparam K
-   *   The key type.
-   * @tparam V
-   *   The value type.
-   */
-  case class GroupByKeyOp[K, V](source: Plan[(K, V)]) extends Plan[(K, Iterable[V])]
-
-  /**
-   * Counts rows per key. A null key is dropped. A null value still counts; the operator does not
-   * read it. The result is one `(key, count)` pair per distinct key. The count is an `Int` and
-   * wraps on overflow, the same two's-complement wrap `HashReduce` uses.
-   *
-   * @param source
-   *   The preceding plan node (producing elements of type (K, V)).
-   * @tparam K
-   *   The key type.
-   * @tparam V
-   *   The value type. It is not read.
-   */
-  case class CountByKeyOp[K, V](source: Plan[(K, V)]) extends Plan[(K, Int)]
-
-  /**
-   * Counts and sums `(Int, Int)` pairs by key.
-   *
-   * A null key is dropped. A null value increments the count and is not added to the sum. The
-   * count is an `Int` and wraps. The sum is a `Long` and does not wrap at `Int`. One
-   * `(key, count, sum)` row is published per distinct key. This is a typed witness, the way
-   * [[MapIntKeyOp]] is. A generic `groupByKey` followed by `map` stays [[GroupByKeyOp]] and does
-   * not become this node.
-   *
-   * @param source
-   *   The preceding plan node, producing `(Int, Int)` pairs.
-   */
-  case class CountSumByKeyOp(source: Plan[(Int, Int)]) extends Plan[(Int, Int, Long)]
-
-  /**
-   * Counts and sums `(Long, Long)` pairs by key.
-   *
-   * A null key is dropped. A null value increments the count and is not added to the sum. The
-   * count is an `Int` and wraps. The sum is a `Long`. One `(key, count, sum)` row is published per
-   * distinct key. This is a typed witness. A generic `groupByKey` followed by `map` stays
-   * [[GroupByKeyOp]] and does not become this node.
-   *
-   * @param source
-   *   The preceding plan node, producing `(Long, Long)` pairs.
-   */
-  case class CountSumByLongKeyOp(source: Plan[(Long, Long)]) extends Plan[(Long, Int, Long)]
-
-  /**
-   * Counts and sums `(String, Int)` pairs by key.
-   *
-   * A null key is dropped. An empty string is a present key. A null value increments the count and
-   * is not added to the sum. The count is an `Int` and wraps. The sum is a `Long`. One
-   * `(key, count, sum)` row is published per distinct key. This is a typed witness. A generic
-   * `groupByKey` followed by `map` stays [[GroupByKeyOp]] and does not become this node.
-   *
-   * @param source
-   *   The preceding plan node, producing `(String, Int)` pairs.
-   */
-  case class CountSumByStringKeyOp(source: Plan[(String, Int)]) extends Plan[(String, Int, Long)]
-
-  /**
-   * Counts and sums `(Int, Long)` pairs by key.
-   *
-   * A null key is dropped. A null value increments the count and is not added to the sum. The
-   * count is an `Int` and wraps. The sum is a `Long` of the long values. One `(key, count, sum)`
-   * row is published per distinct key. This is a typed witness. A generic `groupByKey` followed by
-   * `map` stays [[GroupByKeyOp]] and does not become this node.
-   *
-   * @param source
-   *   The preceding plan node, producing `(Int, Long)` pairs.
-   */
-  case class CountSumByIntLongKeyOp(source: Plan[(Int, Long)]) extends Plan[(Int, Int, Long)]
-
-  /**
-   * Represents a reduceByKey transformation that requires shuffling data by key.
-   * @param source
-   *   The preceding plan node (producing elements of type (K, V)).
-   * @param reduceFunc
-   *   The reduction function to combine values with the same key.
-   * @tparam K
-   *   The key type.
-   * @tparam V
-   *   The value type.
-   */
-  case class ReduceByKeyOp[K, V](source: Plan[(K, V)], reduceFunc: (V, V) => V)
-      extends Plan[(K, V)]
-
-  /**
    * Represents a sortBy transformation that requires shuffling data for global ordering.
    * @param source
    *   The preceding plan node (producing elements of type A).
@@ -464,21 +372,6 @@ object Plan {
    */
   case class CoGroupOp[K, V, W](left: Plan[(K, V)], right: Plan[(K, W)])
       extends Plan[(K, (Iterable[V], Iterable[W]))]
-
-  /**
-   * Min or max of `(Int, Int)` pairs by key.
-   *
-   * A null key is dropped. A null value is skipped. A key whose values are all null emits no row.
-   * `minimum` selects the min. One `(key, value)` row is published per distinct key that has a
-   * present value. This is a typed witness. A generic `groupByKey` followed by `map` stays
-   * [[GroupByKeyOp]] and does not become this node.
-   *
-   * @param source
-   *   The preceding plan node, producing `(Int, Int)` pairs.
-   * @param minimum
-   *   True for the minimum value, false for the maximum.
-   */
-  case class ExtremumByKeyOp(source: Plan[(Int, Int)], minimum: Boolean) extends Plan[(Int, Int)]
 
   /**
    * One relational plan and the scans that feed it, in left-to-right order.

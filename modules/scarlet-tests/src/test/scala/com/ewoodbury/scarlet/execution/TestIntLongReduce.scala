@@ -6,7 +6,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{ScarletConf, TypedAggregate}
 import com.ewoodbury.scarlet.execution.schema.Layout
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
@@ -77,7 +77,7 @@ class TestIntLongReduce
       .mapValues((value: Int) => value.toLong)
     val filtered = widened.filterValues((value: Long) => value > 0L)
     val intFn = ((left: Int, _: Int) => left).asInstanceOf[(Long, Long) => Long]
-    val ints = Plan.ReduceByKeyOp(widened.plan, intFn)
+    val ints = TypedAggregate.reduce(widened.plan, intFn)
     val kept = filtered.reduceByKey[Int, Long]((left: Long, _: Long) => left)
 
     ColumnarPlanner.lower(ints).shouldBeEmpty

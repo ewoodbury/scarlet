@@ -3,7 +3,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, TypedDistinct}
+import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.schema.*
 import com.ewoodbury.scarlet.execution.schema.ColumnBinding.Operator
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -58,7 +58,7 @@ class TestGroupBinding extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     ()
 
   "groupByKey" should "ask the binder for an accepted int group" in {
-    val lowered = ColumnarPlanner.lower(Plan.GroupByKeyOp(intPairs))
+    val lowered = ColumnarPlanner.lower(TypedAggregate.group(intPairs))
     lowered.map(_.shape) shouldBe Some("GroupByKey(Exchange(Scan))")
     ColumnBinding.chooseCallsForTest should be > 0
     follows(lowered, Operator.GroupByKey, KernelChoice.GroupByKey)
@@ -66,13 +66,13 @@ class TestGroupBinding extends AnyFlatSpec with Matchers with BeforeAndAfterEach
 
   it should "keep the accepted long and string group classes" in {
     keeps(
-      Plan.GroupByKeyOp(longPairs),
+      TypedAggregate.group(longPairs),
       Operator.GroupByKey,
       KernelChoice.GroupByKey,
       "GroupByKey(Exchange(Scan))",
     )
     keeps(
-      Plan.GroupByKeyOp(stringPairs),
+      TypedAggregate.group(stringPairs),
       Operator.GroupByKey,
       KernelChoice.GroupByKey,
       "GroupByKey(Exchange(Scan))",
@@ -145,18 +145,19 @@ class TestGroupBinding extends AnyFlatSpec with Matchers with BeforeAndAfterEach
   }
 
   it should "keep keys of groupByKey on the count witness" in {
-    val lowered = ColumnarPlanner.lower(Plan.KeysOp(Plan.GroupByKeyOp(intPairs)))
+    val lowered =
+      ColumnarPlanner.lower(Plan.KeysOp(TypedAggregate.group(intPairs)))
     lowered.map(_.shape) shouldBe Some("Key(CountByKey(Exchange(Scan)))")
     ColumnBinding.chooseCallsForTest should be > 0
     follows(lowered, Operator.Keys, KernelChoice.Column)
     keeps(
-      Plan.KeysOp(Plan.GroupByKeyOp(longPairs)),
+      Plan.KeysOp(TypedAggregate.group(longPairs)),
       Operator.Keys,
       KernelChoice.Column,
       "Key(CountByKey(Exchange(Scan)))",
     )
     keeps(
-      Plan.KeysOp(Plan.GroupByKeyOp(stringPairs)),
+      Plan.KeysOp(TypedAggregate.group(stringPairs)),
       Operator.Keys,
       KernelChoice.Column,
       "Key(CountByKey(Exchange(Scan)))",
@@ -182,7 +183,7 @@ class TestGroupBinding extends AnyFlatSpec with Matchers with BeforeAndAfterEach
 
   "a map above groupByKey" should "stay GroupedDecode and not a columnar project" in {
     val mapped = Plan.MapOp(
-      Plan.GroupByKeyOp(intPairs),
+      TypedAggregate.group(intPairs),
       (row: (Int, Iterable[Int])) => row._1,
     )
     val lowered = ColumnarPlanner.lower(mapped)
@@ -194,7 +195,9 @@ class TestGroupBinding extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     root.shape shouldBe "GroupedDecode(GroupByKey(Exchange(Scan)))"
     Layout.known(root) shouldBe Layout.Grouped
     ColumnBinding.chooseCallsForTest should be > 0
-    ColumnarPlanner.lower(Plan.ValuesOp(Plan.GroupByKeyOp(intPairs))).shouldBeEmpty
+    ColumnarPlanner
+      .lower(Plan.ValuesOp(TypedAggregate.group(intPairs)))
+      .shouldBeEmpty
   }
 
   private def keeps(

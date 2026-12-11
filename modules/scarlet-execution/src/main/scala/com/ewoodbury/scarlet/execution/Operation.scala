@@ -222,9 +222,7 @@ object Operation {
       conf: com.ewoodbury.scarlet.core.ScarletConf,
   ): Boolean = {
     plan match {
-      case _: Plan.GroupByKeyOp[_, _] | _: Plan.CountByKeyOp[_, _] | _: Plan.ReduceByKeyOp[_, _] |
-          _: Plan.CountSumByKeyOp | _: Plan.CountSumByLongKeyOp | _: Plan.CountSumByStringKeyOp |
-          _: Plan.CountSumByIntLongKeyOp | _: Plan.ExtremumByKeyOp =>
+      case Plan.RelOp(Rel.Aggregate(_, _, _, Some(_)), _) =>
         // Already hash-partitioned at the default shuffle width.
         upstreamPartitioning.exists(_.isHashPartitioned(conf.defaultShufflePartitions))
 

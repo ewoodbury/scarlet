@@ -108,16 +108,16 @@ class TestColumnarContract
     val longValueFilter = Plan.FilterValuesOp(longPairSource, (value: Long) => value > 0L)
     val longPairMap =
       Plan.MapOp(longPairSource, (pair: (Long, Long)) => (pair._1 + 1L, pair._2))
-    val reduced = Plan.ReduceByKeyOp(pairSource, (left: Int, right: Int) => left + right)
-    val reducedAfterFilter = Plan.ReduceByKeyOp(
+    val reduced = TypedAggregate.reduce(pairSource, (left: Int, right: Int) => left + right)
+    val reducedAfterFilter = TypedAggregate.reduce(
       pairValueFilter,
       (left: Int, right: Int) => left + right,
     )
-    val reducedAfterMapValues = Plan.ReduceByKeyOp(
+    val reducedAfterMapValues = TypedAggregate.reduce(
       mapValues,
       (left: Int, right: Int) => left + right,
     )
-    val reducedTwice = Plan.ReduceByKeyOp(
+    val reducedTwice = TypedAggregate.reduce(
       reduced,
       (left: Int, right: Int) => left + right,
     )
@@ -403,61 +403,63 @@ class TestColumnarContract
       ),
       AcceptedCase(
         "groupByKey int",
-        Plan.GroupByKeyOp(pairSource),
+        TypedAggregate.group(pairSource),
         hashedInfo(Layout.GroupedInt(ScarletConf.get.columnarBatchSize)),
         Some("GroupByKey(Exchange(Scan))"),
       ),
       AcceptedCase(
         "keys of int groupByKey",
-        Plan.KeysOp(Plan.GroupByKeyOp(pairSource)),
+        Plan.KeysOp(TypedAggregate.group(pairSource)),
         narrowInfo(ScarletConf.get.defaultShufflePartitions, layout),
         Some("Key(CountByKey(Exchange(Scan)))"),
       ),
       acceptedLong(
         "keys of long groupByKey",
-        Plan.KeysOp(Plan.GroupByKeyOp(longPairSource)),
+        Plan.KeysOp(TypedAggregate.group(longPairSource)),
         narrowInfo(ScarletConf.get.defaultShufflePartitions, layout),
         Some("Key(CountByKey(Exchange(Scan)))"),
       ),
       AcceptedCase(
         "keys of string groupByKey",
-        Plan.KeysOp(Plan.GroupByKeyOp(stringKeySource)),
+        Plan.KeysOp(TypedAggregate.group(stringKeySource)),
         narrowInfo(ScarletConf.get.defaultShufflePartitions, stringLayout),
         Some("Key(CountByKey(Exchange(Scan)))"),
       ),
       AcceptedCase(
         "countByKey int",
-        Plan.CountByKeyOp(pairSource),
+        TypedAggregate.count(pairSource),
         hashedInfo(layout),
         Some("CountByKey(Exchange(Scan))"),
       ),
       AcceptedCase(
         "countSumByKey int",
-        Plan.CountSumByKeyOp(pairSource),
+        TypedAggregate.plan[(Int, Int, Long)](pairSource, AggKind.CountSumInt),
         hashedInfo(layout),
         Some("CountSum(Exchange(Scan))"),
       ),
       AcceptedCase(
         "countByKey of mapIntKey",
-        Plan.CountByKeyOp(mapIntKey),
+        TypedAggregate.count(mapIntKey),
         hashedInfo(layout),
         Some("CountByKey(Exchange(MapKey(Scan)))"),
       ),
       AcceptedCase(
         "countByKey of filterKeys above mapIntKey",
-        Plan.CountByKeyOp(Plan.FilterKeysOp(mapIntKey, (key: Int) => key > 0)),
+        TypedAggregate
+          .plan(Plan.FilterKeysOp(mapIntKey, (key: Int) => key > 0), AggKind.CountByKey),
         hashedInfo(layout),
         Some("CountByKey(Exchange(FilterKey(MapKey(Scan))))"),
       ),
       AcceptedCase(
         "countByKey of filterValues above mapIntKey",
-        Plan.CountByKeyOp(Plan.FilterValuesOp(mapIntKey, (value: Int) => value > 0)),
+        TypedAggregate
+          .plan(Plan.FilterValuesOp(mapIntKey, (value: Int) => value > 0), AggKind.CountByKey),
         hashedInfo(layout),
         Some("CountByKey(Exchange(FilterValue(MapKey(Scan))))"),
       ),
       AcceptedCase(
         "reduceByKey of mapIntKey",
-        Plan.ReduceByKeyOp(mapIntKey, (left: Int, right: Int) => left + right),
+        TypedAggregate.reduce(mapIntKey, (left: Int, right: Int) => left + right),
         hashedInfo(layout),
         Some("HashAggregate(Exchange(MapKey(Scan)))"),
       ),
@@ -470,13 +472,13 @@ class TestColumnarContract
       ),
       AcceptedCase(
         "countByKey of int pair map",
-        Plan.CountByKeyOp(pairMap),
+        TypedAggregate.count(pairMap),
         hashedInfo(layout),
         Some("CountByKey(Exchange(Project(Scan)))"),
       ),
       AcceptedCase(
         "countByKey long",
-        Plan.CountByKeyOp(longPairSource),
+        TypedAggregate.count(longPairSource),
         hashedInfo(layout),
         Some("CountByKey(Exchange(Scan))"),
       ),
@@ -488,13 +490,13 @@ class TestColumnarContract
       ),
       AcceptedCase(
         "countByKey of long pair map",
-        Plan.CountByKeyOp(longPairMap),
+        TypedAggregate.count(longPairMap),
         hashedInfo(layout),
         Some("CountByKey(Exchange(Project(Scan)))"),
       ),
       AcceptedCase(
         "countByKey string",
-        Plan.CountByKeyOp(stringKeySource),
+        TypedAggregate.count(stringKeySource),
         hashedInfo(stringPairLayout),
         Some("CountByKey(Exchange(Scan))"),
       ),
@@ -506,31 +508,31 @@ class TestColumnarContract
       ),
       AcceptedCase(
         "countByKey of string pair map",
-        Plan.CountByKeyOp(stringPairMap),
+        TypedAggregate.count(stringPairMap),
         hashedInfo(stringPairLayout),
         Some("CountByKey(Exchange(Project(Scan)))"),
       ),
       AcceptedCase(
         "groupByKey with string keys",
-        Plan.GroupByKeyOp(stringKeySource),
+        TypedAggregate.group(stringKeySource),
         hashedInfo(Layout.GroupedString(ScarletConf.get.columnarBatchSize)),
         Some("GroupByKey(Exchange(Scan))"),
       ),
       AcceptedCase(
         "groupByKey with long keys",
-        Plan.GroupByKeyOp(longPairSource),
+        TypedAggregate.group(longPairSource),
         hashedInfo(Layout.GroupedLong(ScarletConf.get.columnarBatchSize)),
         Some("GroupByKey(Exchange(Scan))"),
       ),
       AcceptedCase(
         "long reduceByKey",
-        Plan.ReduceByKeyOp(longPairSource, (left: Long, right: Long) => left + right),
+        TypedAggregate.reduce(longPairSource, (left: Long, right: Long) => left + right),
         hashedInfo(layout),
         Some("LongHashAggregate(Exchange(Scan))"),
       ),
       AcceptedCase(
         "reduceByKey with string keys",
-        Plan.ReduceByKeyOp(stringKeySource, (left: Int, right: Int) => left + right),
+        TypedAggregate.reduce(stringKeySource, (left: Int, right: Int) => left + right),
         hashedInfo(stringPairLayout),
         Some("StringHashAggregate(Exchange(Scan))"),
       ),
@@ -590,7 +592,7 @@ class TestColumnarContract
       ),
       AcceptedCase(
         "int mapValues to long reduceByKey",
-        Plan.ReduceByKeyOp(
+        TypedAggregate.reduce(
           Plan.MapValuesOp(pairSource, (value: Int) => value.toLong),
           (left: Long, right: Long) => left + right,
         ),
@@ -817,11 +819,11 @@ class TestColumnarContract
   private def excludedCases: Seq[ExcludedCase] =
     val doubleKeys = Plan.KeysOp(doubleKeySource)
     val doubleValues = Plan.ValuesOp(doubleKeySource)
-    val reduceDoubleKeys = Plan.ReduceByKeyOp(
+    val reduceDoubleKeys = TypedAggregate.reduce(
       doubleKeySource,
       (left: Int, right: Int) => left + right,
     )
-    val groupDoubleKeys = Plan.GroupByKeyOp(doubleKeySource)
+    val groupDoubleKeys = TypedAggregate.group(doubleKeySource)
     val doubleKeyJoin = Plan.JoinOp(doubleKeySource, doubleKeySource, None)
     val stringMapValues = Plan.MapValuesOp(pairSource, (value: Int) => value.toString)
     val doubleMapValues = Plan.MapValuesOp(pairSource, (value: Int) => value.toDouble)

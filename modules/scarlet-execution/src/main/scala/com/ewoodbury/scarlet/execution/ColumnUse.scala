@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.{Plan, Rel, TypedOpen}
+import com.ewoodbury.scarlet.core.{AggKind, Plan, Rel}
 
 /**
  * Ordinals a pair or triple scan has to encode.
@@ -19,7 +19,7 @@ private[execution] object ColumnUse:
     walk(plan, op, fullWidth(op))
 
   private def walk(plan: Plan[_], op: PhysicalOp, parent: Set[Int]): Set[Int] =
-    walkAt(TypedOpen(plan), op, parent)
+    walkAt(plan, op, parent)
 
   private def walkAt(
       plan: Plan[_],
@@ -87,39 +87,25 @@ private[execution] object ColumnUse:
       )
     case (plan, PhysicalOp.Exchange(child)) =>
       walk(plan, child, parent union Set(0, 1))
-    case (Plan.ReduceByKeyOp(source, _), PhysicalOp.Agg(child, AggForm.HashAggregate(_))) =>
-      walk(source, child, parent union Set(0, 1))
-    case (Plan.ReduceByKeyOp(source, _), PhysicalOp.Agg(child, AggForm.LongHashAggregate)) =>
-      walk(source, child, parent union Set(0, 1))
-    case (Plan.ReduceByKeyOp(source, _), PhysicalOp.Agg(child, AggForm.StringHashAggregate)) =>
-      walk(source, child, parent union Set(0, 1))
-    case (Plan.ReduceByKeyOp(source, _), PhysicalOp.Agg(child, AggForm.IntLongHashAggregate)) =>
-      walk(source, child, parent union Set(0, 1))
     case (
-          Plan.ReduceByKeyOp(Plan.MapOp(AsJoin(left, right, _), _), _),
+          Plan.RelOp(
+            Rel.Aggregate(_, _, _, Some(AggKind.ReduceByKey(_))),
+            Vector(Plan.MapOp(AsJoin(left, right, _), _)),
+          ),
           PhysicalOp.JoinProbeSum(leftOp, rightOp, _),
         ) =>
       walk(left, leftOp, Set(0, 1)) union walk(right, rightOp, Set(0, 1))
-    case (Plan.GroupByKeyOp(source), PhysicalOp.Agg(child, AggForm.GroupByKey)) =>
-      walk(source, child, parent union Set(0, 1))
     case (
-          Plan.GroupByKeyOp(source),
+          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), Vector(source)),
           PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey),
         ) =>
       // Keys of the group read the key column only. Skip the exchange's pair demand so a bare
       // scan does not encode values. A value filter below still unions ordinal 1.
       walk(source, child, parent union Set(0))
-    case (Plan.CountByKeyOp(source), PhysicalOp.Agg(child, AggForm.CountByKey)) =>
-      walk(source, child, parent union Set(0, 1))
-    case (Plan.CountSumByKeyOp(source), PhysicalOp.Agg(child, AggForm.CountSum)) =>
-      walk(source, child, parent union Set(0, 1))
-    case (Plan.CountSumByLongKeyOp(source), PhysicalOp.Agg(child, AggForm.LongCountSum)) =>
-      walk(source, child, parent union Set(0, 1))
-    case (Plan.CountSumByStringKeyOp(source), PhysicalOp.Agg(child, AggForm.StringCountSum)) =>
-      walk(source, child, parent union Set(0, 1))
-    case (Plan.CountSumByIntLongKeyOp(source), PhysicalOp.Agg(child, AggForm.IntLongCountSum)) =>
-      walk(source, child, parent union Set(0, 1))
-    case (Plan.ExtremumByKeyOp(source, _), PhysicalOp.Agg(child, AggForm.IntExtremum(_))) =>
+    case (
+          Plan.RelOp(Rel.Aggregate(_, _, _, Some(_)), Vector(source)),
+          PhysicalOp.Agg(child, _),
+        ) =>
       walk(source, child, parent union Set(0, 1))
     case (
           Plan.RelOp(Rel.Sort(_, _, Some(_)), Vector(source)),
@@ -191,19 +177,11 @@ private[execution] object ColumnUse:
     case Plan.FlatMapValuesOp(source, _) => Some(source)
     case Plan.MapPartitionsOp(source, _) => Some(source)
     case Plan.RelOp(Rel.Distinct(_, Some(_)), Vector(source)) => Some(source)
+    case Plan.RelOp(Rel.Aggregate(_, _, _, Some(_)), Vector(source)) => Some(source)
     case Plan.RepartitionOp(source, _) => Some(source)
     case Plan.CoalesceOp(source, _) => Some(source)
     case Plan.PartitionByOp(source, _) => Some(source)
-    case Plan.GroupByKeyOp(source) => Some(source)
-    case Plan.CountByKeyOp(source) => Some(source)
-    case Plan.CountSumByKeyOp(source) => Some(source)
-    case Plan.CountSumByLongKeyOp(source) => Some(source)
-    case Plan.CountSumByStringKeyOp(source) => Some(source)
-    case Plan.CountSumByIntLongKeyOp(source) => Some(source)
-    case Plan.ExtremumByKeyOp(source, _) => Some(source)
-
     case Plan.WindowOp(source, _, _, _, _) => Some(source)
-    case Plan.ReduceByKeyOp(source, _) => Some(source)
     case Plan.SortByOp(source, _, _) => Some(source)
     case Plan.RelOp(Rel.Sort(_, _, Some(_)), Vector(source)) => Some(source)
     case Plan.Source(_, _) | Plan.JoinOp(_, _, _) | Plan.LeftOuterJoinOp(_, _, _) |

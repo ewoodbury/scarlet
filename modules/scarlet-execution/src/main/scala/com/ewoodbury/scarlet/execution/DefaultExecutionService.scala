@@ -93,8 +93,9 @@ class DefaultExecutionService extends ExecutionService {
 
     // A typed aggregate is the old group, count, reduce, or extremum plan. Wide SQL leaves the
     // kind unset and stays on [[RelStage]].
+    // A typed aggregate is [[Rel.Aggregate]]. Wide SQL leaves the kind unset.
     case Plan.RelOp(Rel.Aggregate(_, _, _, Some(_)), _) =>
-      executePartitions(TypedAggregate.opened(plan), query)
+      ColumnarPlanner.tryRun(plan, query).getOrElse(runRow(plan, query))
 
     // A typed sort is [[Rel.Sort]]. Wide SQL leaves the kind unset and stays on [[RelStage]].
     case Plan.RelOp(Rel.Sort(_, _, Some(_)), _) =>
@@ -215,7 +216,7 @@ class DefaultExecutionService extends ExecutionService {
       case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _) if place != JoinPlace.Wide =>
         ColumnarPlanner.tryCount(plan, query).getOrElse(countAfterMiss(plan, query))
       case Plan.RelOp(Rel.Aggregate(_, _, _, Some(_)), _) =>
-        count(TypedAggregate.opened(plan), query)
+        ColumnarPlanner.tryCount(plan, query).getOrElse(countAfterMiss(plan, query))
       case Plan.RelOp(Rel.Sort(_, _, Some(_)), _) =>
         ColumnarPlanner.tryCount(plan, query).getOrElse(countAfterMiss(plan, query))
       case Plan.RelOp(Rel.Distinct(_, Some(_)), _) =>
@@ -545,7 +546,7 @@ class DefaultExecutionService extends ExecutionService {
       case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _) if place != JoinPlace.Wide =>
         runRow(plan, query)
       case Plan.RelOp(Rel.Aggregate(_, _, _, Some(_)), _) =>
-        rowPartitions(TypedAggregate.opened(plan), query)
+        runRow(plan, query)
       case Plan.RelOp(Rel.Sort(_, _, Some(_)), _) =>
         runRow(plan, query)
       case Plan.RelOp(Rel.Distinct(_, Some(_)), _) =>
