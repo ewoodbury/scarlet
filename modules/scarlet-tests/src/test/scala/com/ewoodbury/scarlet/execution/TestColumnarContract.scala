@@ -880,7 +880,7 @@ class TestColumnarContract
       ExcludedCase("except", TypedSet.except[Int](intSource, intSource, false)),
       ExcludedCase(
         "window",
-        Plan.RelOp(
+        Plan.RelOp[Int](
           Rel.Window(
             Rel.ElemScan(),
             Vector.empty,
