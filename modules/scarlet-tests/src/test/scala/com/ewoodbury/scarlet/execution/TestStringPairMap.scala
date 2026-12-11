@@ -7,7 +7,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, TypedSort}
+import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, SortKind, TypedSort}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -281,9 +281,9 @@ class TestStringPairMap
     )
     shown(onStack.collect()) shouldBe Seq("!:3", "a!:1")
     shown(onStack.collect()) shouldBe shown(row(onStack.collect()))
-    val filteredPlan = TypedSort.opened(keyed.plan) match
-      case Plan.SortByStringKeyOp(sourcePlan) => sourcePlan
-      case _ => fail("expected SortByStringKeyOp")
+    val filteredPlan = TypedSort
+      .child(keyed.plan, SortKind.StringKey)
+      .getOrElse(fail("expected a string key sort"))
     val filterOp = ColumnarPlanner.lower(keyed.plan).getOrElse(fail("expected a slot sort")) match
       case PhysicalOp.Sort(inner, SortForm.SortByStringKey) => inner
       case _ => fail("expected SortByStringKey")

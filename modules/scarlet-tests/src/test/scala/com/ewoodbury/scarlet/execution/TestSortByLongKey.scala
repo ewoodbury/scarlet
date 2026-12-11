@@ -7,7 +7,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf, TypedSort}
+import com.ewoodbury.scarlet.core.{Plan, ScarletConf, SortKind, TypedSort}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -290,9 +290,9 @@ class TestSortByLongKey
     collect(onStack) shouldBe rowCollect(onStack)
     collect(onStack) shouldBe Seq(3L -> 20L, 4L -> 30L)
     ColumnarPlanner.lower(second.plan).shouldBeEmpty
-    val filteredPlan = TypedSort.opened(byKey.plan) match
-      case Plan.SortByLongKeyOp(child) => child
-      case _ => fail("expected SortByLongKeyOp")
+    val filteredPlan = TypedSort
+      .child(byKey.plan, SortKind.LongKey)
+      .getOrElse(fail("expected a long key sort"))
     val filterOp =
       ColumnarPlanner.lower(byKey.plan).getOrElse(fail("expected a slot sort")) match
         case PhysicalOp.Sort(inner, SortForm.SortByLongKey) => inner
@@ -321,9 +321,9 @@ class TestSortByLongKey
     collect(keyedSort) shouldBe Seq(2 -> 10, 3 -> 20, 4 -> 30)
     collect(keyedSort) shouldBe rowCollect(keyedSort)
     collectAt(keyedSort, 1) shouldBe collectAt(keyedSort, 8192)
-    val sortPlan = TypedSort.opened(keyedSort.plan) match
-      case Plan.SortByIntKeyOp(sourcePlan) => sourcePlan
-      case _ => fail("expected SortByIntKeyOp")
+    val sortPlan = TypedSort
+      .child(keyedSort.plan, SortKind.IntKey)
+      .getOrElse(fail("expected an int key sort"))
     val mappedChild =
       ColumnarPlanner.lower(keyedSort.plan).getOrElse(fail("expected a key sort")) match
         case PhysicalOp.Sort(child, SortForm.SortByIntKey) => child

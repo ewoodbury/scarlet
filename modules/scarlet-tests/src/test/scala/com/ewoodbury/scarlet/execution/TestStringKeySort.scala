@@ -278,7 +278,6 @@ class TestStringKeySort extends AnyFlatSpec with Matchers with BeforeAndAfterEac
       case Plan.RelOp(Rel.Sort(Rel.ElemScan(_), keys, Some(SortKind.StringKey)), _) =>
         keys shouldBe empty
       case other => fail(s"expected a typed string sort, got $other")
-    TypedSort.opened(sorted.plan) shouldBe a[Plan.SortByStringKeyOp]
     info.distribution shouldBe Distribution.Range(
       ScarletConf.get.defaultShufflePartitions,
       PartitioningInfo.RowKeyOrdinals,

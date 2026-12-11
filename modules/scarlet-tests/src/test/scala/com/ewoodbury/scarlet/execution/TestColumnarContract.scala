@@ -4,7 +4,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf, WindowCall, WindowFn, WindowFrame}
+import com.ewoodbury.scarlet.core.*
 
 /** Executable inventory of the logical shapes selected by the columnar planner. */
 class TestColumnarContract
@@ -244,26 +244,29 @@ class TestColumnarContract
       ),
       AcceptedCase(
         "int sortByIntKey",
-        Plan.SortByIntKeyOp(pairSource),
+        TypedSort.plan[(Int, Int)](pairSource, SortKind.IntKey),
         rangeSortedInfo(layout),
         Some("SortByIntKey(Scan)"),
       ),
       AcceptedCase(
         "filter over sortByIntKey",
-        Plan.FilterOp(Plan.SortByIntKeyOp(pairSource), (pair: (Int, Int)) => pair._2 > 0),
+        Plan.FilterOp(
+          TypedSort.plan[(Int, Int)](pairSource, SortKind.IntKey),
+          (pair: (Int, Int)) => pair._2 > 0,
+        ),
         rangeSortedInfo(layout),
         Some("FilterRow(SortByIntKey(Scan))"),
       ),
       AcceptedCase(
         "long sortByLongKey",
-        Plan.SortByLongKeyOp(longPairSource),
+        TypedSort.plan[(Long, Long)](longPairSource, SortKind.LongKey),
         rangeSortedInfo(layout),
         Some("SortByLongKey(Scan)"),
       ),
       AcceptedCase(
         "filter over sortByLongKey",
         Plan.FilterOp(
-          Plan.SortByLongKeyOp(longPairSource),
+          TypedSort.plan[(Long, Long)](longPairSource, SortKind.LongKey),
           (pair: (Long, Long)) => pair._2 > 0L,
         ),
         rangeSortedInfo(layout),
@@ -271,14 +274,14 @@ class TestColumnarContract
       ),
       AcceptedCase(
         "sortByStringKey of a string-pair scan",
-        Plan.SortByStringKeyOp(stringKeySource),
+        TypedSort.plan[(String, Int)](stringKeySource, SortKind.StringKey),
         rangeSortedInfo(stringPairLayout),
         Some("SortByStringKey(Scan)"),
       ),
       AcceptedCase(
         "filter over sortByStringKey",
         Plan.FilterOp(
-          Plan.SortByStringKeyOp(stringKeySource),
+          TypedSort.plan[(String, Int)](stringKeySource, SortKind.StringKey),
           (pair: (String, Int)) => pair._2 > 0,
         ),
         rangeSortedInfo(stringPairLayout),

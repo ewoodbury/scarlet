@@ -96,10 +96,9 @@ class DefaultExecutionService extends ExecutionService {
     case Plan.RelOp(Rel.Aggregate(_, _, _, Some(_)), _) =>
       executePartitions(TypedAggregate.opened(plan), query)
 
-    // A typed sort is the old key or value sort. Wide SQL leaves the kind unset and stays on
-    // [[RelStage]].
+    // A typed sort is [[Rel.Sort]]. Wide SQL leaves the kind unset and stays on [[RelStage]].
     case Plan.RelOp(Rel.Sort(_, _, Some(_)), _) =>
-      executePartitions(TypedSort.opened(plan), query)
+      ColumnarPlanner.tryRun(plan, query).getOrElse(runRow(plan, query))
 
     // A typed distinct is the old element distinct. Wide SQL leaves the kind unset and stays on
     // [[RelStage]].
@@ -220,7 +219,7 @@ class DefaultExecutionService extends ExecutionService {
       case Plan.RelOp(Rel.Aggregate(_, _, _, Some(_)), _) =>
         count(TypedAggregate.opened(plan), query)
       case Plan.RelOp(Rel.Sort(_, _, Some(_)), _) =>
-        count(TypedSort.opened(plan), query)
+        ColumnarPlanner.tryCount(plan, query).getOrElse(countAfterMiss(plan, query))
       case Plan.RelOp(Rel.Distinct(_, Some(_)), _) =>
         count(TypedDistinct.opened(plan), query)
       case Plan.RelOp(
@@ -550,7 +549,7 @@ class DefaultExecutionService extends ExecutionService {
       case Plan.RelOp(Rel.Aggregate(_, _, _, Some(_)), _) =>
         rowPartitions(TypedAggregate.opened(plan), query)
       case Plan.RelOp(Rel.Sort(_, _, Some(_)), _) =>
-        rowPartitions(TypedSort.opened(plan), query)
+        runRow(plan, query)
       case Plan.RelOp(Rel.Distinct(_, Some(_)), _) =>
         rowPartitions(TypedDistinct.opened(plan), query)
       case Plan.RelOp(

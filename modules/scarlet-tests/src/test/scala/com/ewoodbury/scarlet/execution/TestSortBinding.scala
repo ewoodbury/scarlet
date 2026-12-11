@@ -1,5 +1,5 @@
 package com.ewoodbury.scarlet.execution
-import com.ewoodbury.scarlet.core.{Partition, Plan}
+import com.ewoodbury.scarlet.core.{Partition, Plan, SortKind, TypedSort}
 import com.ewoodbury.scarlet.execution.schema.*
 import com.ewoodbury.scarlet.execution.schema.ColumnBinding.{
   NullAdmission,
@@ -21,25 +21,26 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 class TestSortBinding extends BindingSources:
 
   "SortLowering" should "ask the binder for an accepted int sort" in {
-    val lowered = ColumnarPlanner.lower(Plan.SortByIntKeyOp(intPairs))
+    val lowered = ColumnarPlanner.lower(TypedSort.plan[(Int, Int)](intPairs, SortKind.IntKey))
     lowered.map(_.shape) shouldBe Some("SortByIntKey(Scan)")
     ColumnBinding.chooseCallsForTest should be > 0
     follows(lowered, Operator.SortByIntKey, KernelChoice.SortByIntKey)
   }
 
   it should "keep the accepted long, string, and value-desc classes" in {
-    val intKey = ColumnarPlanner.lower(Plan.SortByIntKeyOp(intPairs))
-    val value = ColumnarPlanner.lower(Plan.SortByIntValueDescOp(intPairs))
+    val intKey = ColumnarPlanner.lower(TypedSort.plan[(Int, Int)](intPairs, SortKind.IntKey))
+    val value =
+      ColumnarPlanner.lower(TypedSort.plan[(Int, Int)](intPairs, SortKind.IntValueDesc))
     follows(intKey, Operator.SortByIntKey, KernelChoice.SortByIntKey)
     follows(value, Operator.SortByIntValueDesc, KernelChoice.SortByIntValueDesc)
     sortChild(intKey).kind shouldBe sortChild(value).kind
     follows(
-      ColumnarPlanner.lower(Plan.SortByLongKeyOp(longPairs)),
+      ColumnarPlanner.lower(TypedSort.plan[(Long, Long)](longPairs, SortKind.LongKey)),
       Operator.SortByLongKey,
       KernelChoice.SortByLongKey,
     )
     follows(
-      ColumnarPlanner.lower(Plan.SortByStringKeyOp(stringPairs)),
+      ColumnarPlanner.lower(TypedSort.plan[(String, Int)](stringPairs, SortKind.StringKey)),
       Operator.SortByStringKey,
       KernelChoice.SortByStringKey,
     )
@@ -73,9 +74,10 @@ class TestSortBinding extends BindingSources:
 
   it should "keep mapValues off an int key sort and on the value sort" in {
     val mapped = Plan.MapValuesOp(intPairs, (value: Int) => value + 1)
-    ColumnarPlanner.lower(Plan.SortByIntKeyOp(mapped)).shouldBeEmpty
+    ColumnarPlanner.lower(TypedSort.plan[(Int, Int)](mapped, SortKind.IntKey)).shouldBeEmpty
     ColumnBinding.chooseCallsForTest should be > 0
-    val valueSort = ColumnarPlanner.lower(Plan.SortByIntValueDescOp(mapped))
+    val valueSort =
+      ColumnarPlanner.lower(TypedSort.plan[(Int, Int)](mapped, SortKind.IntValueDesc))
     sortClass(valueSort, "SortByIntValueDesc")
     valueSort.map(_.shape) shouldBe Some("SortByIntValueDesc(MapValue(Scan))")
   }
