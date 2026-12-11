@@ -284,8 +284,8 @@ object StageBuilder:
    *   4. **Wide Transformations (Shuffle Operations)**:
    *      - GroupByKeyOp, CountByKeyOp, ReduceByKeyOp: Supports shuffle bypass optimization when
    *        already partitioned correctly
-   *      - SortByOp and a typed Rel.Sort, PartitionByOp, RepartitionOp, CoalesceOp, DistinctOp:
-   *        Always creates shuffle boundaries
+   *      - SortByOp and a typed Rel.Sort, PartitionByOp, RepartitionOp, CoalesceOp, and a typed
+   *        Rel.Distinct: Always creates shuffle boundaries
    *      - JoinOp, LeftOuterJoinOp, RightOuterJoinOp, FullOuterJoinOp, CoGroupOp: Multi-input wide
    *        operations with side tagging for disambiguation
    *      - Uses WideOp metadata structures for shuffle execution planning
@@ -393,8 +393,8 @@ object StageBuilder:
         )
         (resultId, Some(plan))
 
-      case distinct: Plan.DistinctOp[_] =>
-        DistinctStages.attach(ctx, distinct, builderMap, dependencies)
+      case distinct @ Plan.RelOp(Rel.Distinct(_, Some(_)), Vector(source)) =>
+        DistinctStages.attach(ctx, distinct, source, builderMap, dependencies)
 
       case Plan.KeysOp(sourcePlan) =>
         val (sourceStageId, _) = buildStagesFromPlan(ctx, sourcePlan, builderMap, dependencies)

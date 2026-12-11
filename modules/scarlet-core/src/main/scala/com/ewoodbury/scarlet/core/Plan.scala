@@ -120,13 +120,6 @@ object Plan {
   case class FlatMapOp[A, B](source: Plan[A], f: A => IterableOnce[B]) extends Plan[B]
 
   /**
-   * Represents a distinct transformation.
-   * @param source
-   *   The preceding plan node (producing elements of type A).
-   */
-  case class DistinctOp[A](source: Plan[A]) extends Plan[A]
-
-  /**
    * Represents a union transformation.
    * @param left
    *   The left preceding plan node (producing elements of type A).

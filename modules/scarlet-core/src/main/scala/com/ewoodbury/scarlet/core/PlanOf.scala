@@ -8,7 +8,6 @@ object PlanOf:
   def sources(plan: Plan[WideRow]): Vector[Plan[?]] = plan match
     case source: Plan.Source[WideRow] => Vector(source)
     case Plan.UnionOp(left, right) => sources(left) ++ sources(right)
-    case Plan.DistinctOp(source) => sources(source)
     case Plan.IntersectOp(left, right, _) => sources(left) ++ sources(right)
     case Plan.ExceptOp(left, right, _) => sources(left) ++ sources(right)
     case Plan.WindowOp(source, _, _, _, _) => sources(source)

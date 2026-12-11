@@ -707,7 +707,7 @@ class TestColumnarContract
       ),
       AcceptedCase(
         "distinct ints",
-        Plan.DistinctOp(intSource),
+        TypedDistinct.plan[Int](intSource),
         PartitioningInfo(
           Distribution.Hash(ScarletConf.get.defaultShufflePartitions, List(0)),
           OrderingTag.Unsorted,
@@ -717,7 +717,7 @@ class TestColumnarContract
       ),
       AcceptedCase(
         "distinct strings",
-        Plan.DistinctOp(stringSource),
+        TypedDistinct.plan[String](stringSource),
         hashedInfo(stringLayout),
         Some("Dedupe(Exchange(Scan))"),
       ),

@@ -100,10 +100,10 @@ class DefaultExecutionService extends ExecutionService {
     case Plan.RelOp(Rel.Sort(_, _, Some(_)), _) =>
       ColumnarPlanner.tryRun(plan, query).getOrElse(runRow(plan, query))
 
-    // A typed distinct is the old element distinct. Wide SQL leaves the kind unset and stays on
-    // [[RelStage]].
+    /* A typed distinct is [[Rel.Distinct]]. Wide SQL leaves the kind unset and stays on
+     * [[RelStage]]. */
     case Plan.RelOp(Rel.Distinct(_, Some(_)), _) =>
-      executePartitions(TypedDistinct.opened(plan), query)
+      ColumnarPlanner.tryRun(plan, query).getOrElse(runRow(plan, query))
 
     // A typed set operation is the old element union, intersect, or except. Wide SQL leaves the
     // kind unset and stays on [[RelStage]].
@@ -221,7 +221,7 @@ class DefaultExecutionService extends ExecutionService {
       case Plan.RelOp(Rel.Sort(_, _, Some(_)), _) =>
         ColumnarPlanner.tryCount(plan, query).getOrElse(countAfterMiss(plan, query))
       case Plan.RelOp(Rel.Distinct(_, Some(_)), _) =>
-        count(TypedDistinct.opened(plan), query)
+        ColumnarPlanner.tryCount(plan, query).getOrElse(countAfterMiss(plan, query))
       case Plan.RelOp(
             Rel.Union(_, _, Some(_)) | Rel.Intersect(_, _, _, Some(_)) |
             Rel.Except(_, _, _, Some(_)),
@@ -551,7 +551,7 @@ class DefaultExecutionService extends ExecutionService {
       case Plan.RelOp(Rel.Sort(_, _, Some(_)), _) =>
         runRow(plan, query)
       case Plan.RelOp(Rel.Distinct(_, Some(_)), _) =>
-        rowPartitions(TypedDistinct.opened(plan), query)
+        runRow(plan, query)
       case Plan.RelOp(
             Rel.Union(_, _, Some(_)) | Rel.Intersect(_, _, _, Some(_)) |
             Rel.Except(_, _, _, Some(_)),

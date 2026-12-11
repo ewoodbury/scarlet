@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, StageId}
+import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, StageId, TypedDistinct}
 import com.ewoodbury.scarlet.support.Check
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -160,7 +160,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
     Plan.Source((0 until numPartitions).map(i => Partition(Seq(i * 10, i * 10 + 1))))
 
   it should "shuffle distinct after a narrow map and filter" in {
-    val plan = Plan.DistinctOp(
+    val plan = TypedDistinct.plan[Int](
       Plan.FilterOp(
         Plan.MapOp(createSource(), (_: Int) * 2),
         (_: Int) > 0,
