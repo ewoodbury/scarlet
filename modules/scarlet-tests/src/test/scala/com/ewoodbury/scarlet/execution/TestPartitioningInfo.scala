@@ -63,7 +63,7 @@ class TestPartitioningInfo extends AnyFlatSpec with Matchers:
       Distribution.Hash(shuffleN, rowKey)
     distributionOf(Plan.PartitionByOp(pairs(2), 6)) shouldBe Distribution.Hash(6, rowKey)
     distributionOf(
-      Plan.JoinOp(pairs(1), pairs(1), Some(Plan.JoinStrategy.ShuffleHash)),
+      TypedJoin.inner(pairs(1), pairs(1), TypedJoin.hint(Some(Plan.JoinStrategy.ShuffleHash))),
     ) shouldBe Distribution.Hash(shuffleN, rowKey)
     distributionOf(Plan.CoGroupOp(pairs(1), pairs(1))) shouldBe Distribution.Hash(shuffleN, rowKey)
 

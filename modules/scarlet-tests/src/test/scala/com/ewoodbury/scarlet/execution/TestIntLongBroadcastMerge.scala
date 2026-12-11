@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.core.{Plan, TypedJoin}
 
 /**
  * Broadcast and sort-merge joins of `mapValues` from `(Int, Int)` to `(Int, Long)`.
@@ -114,21 +114,21 @@ class TestIntLongBroadcastMerge extends IntLongJoinSupport:
       right: DistCollection[(Int, Long)],
       strategy: Plan.JoinStrategy,
   ): Plan[_] =
-    Plan.LeftOuterJoinOp(left.plan, right.plan, Some(strategy))
+    TypedJoin.leftOuter(left.plan, right.plan, TypedJoin.hint(Some(strategy)))
 
   private def rightOuter(
       left: DistCollection[(Int, Long)],
       right: DistCollection[(Int, Long)],
       strategy: Plan.JoinStrategy,
   ): Plan[_] =
-    Plan.RightOuterJoinOp(left.plan, right.plan, Some(strategy))
+    TypedJoin.rightOuter(left.plan, right.plan, TypedJoin.hint(Some(strategy)))
 
   private def fullOuter(
       left: DistCollection[(Int, Long)],
       right: DistCollection[(Int, Long)],
       strategy: Plan.JoinStrategy,
   ): Plan[_] =
-    Plan.FullOuterJoinOp(left.plan, right.plan, Some(strategy))
+    TypedJoin.fullOuter(left.plan, right.plan, TypedJoin.hint(Some(strategy)))
 
   private def same(plan: Plan[_]): Unit =
     // These plans do not share one result type. Collect only needs the plan tree.

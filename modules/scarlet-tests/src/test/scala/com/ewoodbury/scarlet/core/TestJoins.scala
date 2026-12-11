@@ -338,21 +338,21 @@ class TestJoins extends AnyFlatSpec with Matchers {
       (
         "left",
         (l: Plan[(String, Int)], r: Plan[(String, Int)], hint: Option[Plan.JoinStrategy]) =>
-          Plan.LeftOuterJoinOp(l, r, hint),
+          TypedJoin.leftOuter(l, r, TypedJoin.hint(hint)),
         WideOpKind.LeftOuterJoin,
         Seq[Any](leftNull(1), "a" -> (2, Some(3)), leftNull(4)),
       ),
       (
         "right",
         (l: Plan[(String, Int)], r: Plan[(String, Int)], hint: Option[Plan.JoinStrategy]) =>
-          Plan.RightOuterJoinOp(l, r, hint),
+          TypedJoin.rightOuter(l, r, TypedJoin.hint(hint)),
         WideOpKind.RightOuterJoin,
         Seq[Any](rightNull(9), rightNull(8), "a" -> (Some(2), 3)),
       ),
       (
         "full",
         (l: Plan[(String, Int)], r: Plan[(String, Int)], hint: Option[Plan.JoinStrategy]) =>
-          Plan.FullOuterJoinOp(l, r, hint),
+          TypedJoin.fullOuter(l, r, TypedJoin.hint(hint)),
         WideOpKind.FullOuterJoin,
         Seq[Any](
           fullNullLeft(1),
@@ -384,9 +384,6 @@ class TestJoins extends AnyFlatSpec with Matchers {
     case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, hint), _)
         if place == JoinPlace.Left || place == JoinPlace.Right || place == JoinPlace.Full =>
       TypedJoin.strategy(hint)
-    case Plan.LeftOuterJoinOp(_, _, strategy) => strategy
-    case Plan.RightOuterJoinOp(_, _, strategy) => strategy
-    case Plan.FullOuterJoinOp(_, _, strategy) => strategy
     case _ => fail(s"Expected an outer join op, got $plan")
   }
 
@@ -402,6 +399,23 @@ class TestJoins extends AnyFlatSpec with Matchers {
         case op: FullOuterJoinWideOp => op.meta.kind
       }
       .toSet
+
+  it should "join two typed int sorts" in {
+    val left = DistCollection.ofIntPairs(Array(2, 1), Array(20, 10), 2).sortByIntKey
+    val right = DistCollection.ofIntPairs(Array(1, 3), Array(11, 30), 2).sortByIntKey
+    val joined = left.join(right)
+    joined.plan match
+      case Plan.RelOp(
+            Rel.Join(_, _, _, _, _, _, JoinPlace.Inner, _),
+            Vector(
+              Plan.RelOp(Rel.Sort(_, _, Some(SortKind.IntKey)), _),
+              Plan.RelOp(Rel.Sort(_, _, Some(SortKind.IntKey)), _),
+            ),
+          ) =>
+        ()
+      case other => fail(s"expected a join over two typed sorts, got $other")
+    joined.collect().toVector.sortBy(_._1) shouldBe Vector((1, (10, 11)))
+  }
 
   @SuppressWarnings(Array("org.wartremover.warts.Null", "org.wartremover.warts.Equals"))
   private def nullKey(value: Int): (String, Int) = (null: String) -> value

@@ -107,7 +107,7 @@ class TestExecutionRoute
       AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntLongSum),
     )
     val source = Plan.MapOp(
-      Plan.JoinOp(intPairs, intPairs, None),
+      TypedJoin.inner(intPairs, intPairs, TypedJoin.hint(None)),
       (row: (Int, (Int, Int))) => (row._1, row._2._1.toLong),
     )
     Layout.known(project) shouldBe Layout.AssumedIntLong

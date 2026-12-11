@@ -184,9 +184,7 @@ private[execution] object ColumnUse:
     case Plan.WindowOp(source, _, _, _, _) => Some(source)
     case Plan.SortByOp(source, _, _) => Some(source)
     case Plan.RelOp(Rel.Sort(_, _, Some(_)), Vector(source)) => Some(source)
-    case Plan.Source(_, _) | Plan.JoinOp(_, _, _) | Plan.LeftOuterJoinOp(_, _, _) |
-        Plan.RightOuterJoinOp(_, _, _) | Plan.FullOuterJoinOp(_, _, _) | Plan.CoGroupOp(_, _) |
-        Plan.RelOp(_, _) =>
+    case Plan.Source(_, _) | Plan.CoGroupOp(_, _) | Plan.RelOp(_, _) =>
       None
 
   /**

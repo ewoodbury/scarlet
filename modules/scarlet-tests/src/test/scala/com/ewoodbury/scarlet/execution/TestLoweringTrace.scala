@@ -7,7 +7,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{Plan, ScarletConf, TypedJoin}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -58,7 +58,7 @@ class TestLoweringTrace extends AnyFlatSpec with Matchers with BeforeAndAfterEac
 
     val left = DistCollection(Seq("a" -> 1), 1).plan
     val right = DistCollection(Seq("b" -> 2), 1).plan
-    val outer = Plan.LeftOuterJoinOp(left, right, Some(Plan.JoinStrategy.SortMerge))
+    val outer = TypedJoin.leftOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge)))
     val outerLines = withFlag(true)(stderr { val _ = ColumnarPlanner.lower(outer) })
     linesOf(outerLines) shouldBe Vector.empty[String]
     withFlag(true)(ColumnarPlanner.lower(outer)).isDefined shouldBe true

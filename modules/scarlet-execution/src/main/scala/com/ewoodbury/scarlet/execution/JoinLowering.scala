@@ -27,9 +27,6 @@ private[execution] object JoinLowering:
 
   private[execution] def isJoin(plan: Plan[_]): Boolean = plan match
     case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _) if place != JoinPlace.Wide => true
-    case _: Plan.JoinOp[_, _, _] | _: Plan.LeftOuterJoinOp[_, _, _] |
-        _: Plan.RightOuterJoinOp[_, _, _] | _: Plan.FullOuterJoinOp[_, _, _] =>
-      true
     case _ => false
 
   private[execution] def lower(

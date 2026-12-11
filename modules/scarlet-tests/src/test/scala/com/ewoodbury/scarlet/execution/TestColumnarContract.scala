@@ -631,25 +631,41 @@ class TestColumnarContract
       ),
       AcceptedCase(
         "broadcast left outer join",
-        Plan.LeftOuterJoinOp(pairSource, rightPairSource, Some(Plan.JoinStrategy.Broadcast)),
+        TypedJoin.leftOuter(
+          pairSource,
+          rightPairSource,
+          TypedJoin.hint(Some(Plan.JoinStrategy.Broadcast)),
+        ),
         narrowInfo(2, layout),
         Some("BroadcastLeftOuter(Scan, Scan)"),
       ),
       AcceptedCase(
         "shuffle-hash left outer join",
-        Plan.LeftOuterJoinOp(pairSource, rightPairSource, Some(Plan.JoinStrategy.ShuffleHash)),
+        TypedJoin.leftOuter(
+          pairSource,
+          rightPairSource,
+          TypedJoin.hint(Some(Plan.JoinStrategy.ShuffleHash)),
+        ),
         hashedInfo(layout),
         Some("HashLeftOuter(Exchange(Scan), Exchange(Scan))"),
       ),
       AcceptedCase(
         "broadcast right outer join",
-        Plan.RightOuterJoinOp(pairSource, rightPairSource, Some(Plan.JoinStrategy.Broadcast)),
+        TypedJoin.rightOuter(
+          pairSource,
+          rightPairSource,
+          TypedJoin.hint(Some(Plan.JoinStrategy.Broadcast)),
+        ),
         narrowInfo(2, layout),
         Some("BroadcastRightOuter(Scan, Scan)"),
       ),
       AcceptedCase(
         "shuffle-hash right outer join",
-        Plan.RightOuterJoinOp(pairSource, rightPairSource, Some(Plan.JoinStrategy.ShuffleHash)),
+        TypedJoin.rightOuter(
+          pairSource,
+          rightPairSource,
+          TypedJoin.hint(Some(Plan.JoinStrategy.ShuffleHash)),
+        ),
         hashedInfo(layout),
         Some("HashRightOuter(Exchange(Scan), Exchange(Scan))"),
       ),
@@ -661,13 +677,21 @@ class TestColumnarContract
       ),
       AcceptedCase(
         "broadcast full outer join",
-        Plan.FullOuterJoinOp(pairSource, rightPairSource, Some(Plan.JoinStrategy.Broadcast)),
+        TypedJoin.fullOuter(
+          pairSource,
+          rightPairSource,
+          TypedJoin.hint(Some(Plan.JoinStrategy.Broadcast)),
+        ),
         narrowInfo(2, layout),
         Some("BroadcastFullOuter(Scan, Scan)"),
       ),
       AcceptedCase(
         "shuffle-hash full outer join",
-        Plan.FullOuterJoinOp(pairSource, rightPairSource, Some(Plan.JoinStrategy.ShuffleHash)),
+        TypedJoin.fullOuter(
+          pairSource,
+          rightPairSource,
+          TypedJoin.hint(Some(Plan.JoinStrategy.ShuffleHash)),
+        ),
         hashedInfo(layout),
         Some("HashFullOuter(Exchange(Scan), Exchange(Scan))"),
       ),
@@ -679,19 +703,31 @@ class TestColumnarContract
       ),
       AcceptedCase(
         "sort-merge left outer join",
-        Plan.LeftOuterJoinOp(pairSource, rightPairSource, Some(Plan.JoinStrategy.SortMerge)),
+        TypedJoin.leftOuter(
+          pairSource,
+          rightPairSource,
+          TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge)),
+        ),
         hashedInfo(layout),
         Some("SortMergeLeftOuter(Exchange(Scan), Exchange(Scan))"),
       ),
       AcceptedCase(
         "sort-merge right outer join",
-        Plan.RightOuterJoinOp(pairSource, rightPairSource, Some(Plan.JoinStrategy.SortMerge)),
+        TypedJoin.rightOuter(
+          pairSource,
+          rightPairSource,
+          TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge)),
+        ),
         hashedInfo(layout),
         Some("SortMergeRightOuter(Exchange(Scan), Exchange(Scan))"),
       ),
       AcceptedCase(
         "sort-merge full outer join",
-        Plan.FullOuterJoinOp(pairSource, rightPairSource, Some(Plan.JoinStrategy.SortMerge)),
+        TypedJoin.fullOuter(
+          pairSource,
+          rightPairSource,
+          TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge)),
+        ),
         hashedInfo(layout),
         Some("SortMergeFullOuter(Exchange(Scan), Exchange(Scan))"),
       ),
@@ -824,7 +860,7 @@ class TestColumnarContract
       (left: Int, right: Int) => left + right,
     )
     val groupDoubleKeys = TypedAggregate.group(doubleKeySource)
-    val doubleKeyJoin = Plan.JoinOp(doubleKeySource, doubleKeySource, None)
+    val doubleKeyJoin = TypedJoin.inner(doubleKeySource, doubleKeySource, TypedJoin.hint(None))
     val stringMapValues = Plan.MapValuesOp(pairSource, (value: Int) => value.toString)
     val doubleMapValues = Plan.MapValuesOp(pairSource, (value: Int) => value.toDouble)
     val doublePairMapValues = Plan.MapValuesOp(doubleKeySource, (value: Int) => value + 1)

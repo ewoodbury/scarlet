@@ -4,7 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{Plan, ScarletConf, TypedJoin}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -97,10 +97,10 @@ class TestIntLongHashJoin
     shape(left.sortMergeJoin(right)) shouldBe
       "IntLongSortMergeJoin(Exchange(IntLongMapValue(Scan)), Exchange(IntLongMapValue(Scan)))"
     shape(
-      Plan.LeftOuterJoinOp(left.plan, right.plan, Some(Plan.JoinStrategy.Broadcast)),
+      TypedJoin.leftOuter(left.plan, right.plan, TypedJoin.hint(Some(Plan.JoinStrategy.Broadcast))),
     ) shouldBe "IntLongBroadcastLeftOuter(IntLongMapValue(Scan), IntLongMapValue(Scan))"
     shape(
-      Plan.FullOuterJoinOp(left.plan, right.plan, Some(Plan.JoinStrategy.SortMerge)),
+      TypedJoin.fullOuter(left.plan, right.plan, TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge))),
     ) shouldBe
       "IntLongSortMergeFullOuter(Exchange(IntLongMapValue(Scan)), Exchange(IntLongMapValue(Scan)))"
     ColumnarPlanner.lower(left.join(ints).plan).shouldBeEmpty

@@ -8,7 +8,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Plan, SortKind, TypedAggregate, TypedSort}
+import com.ewoodbury.scarlet.core.{Plan, SortKind, TypedAggregate, TypedJoin, TypedSort}
 import com.ewoodbury.scarlet.execution.schema.{Describe, KernelChoice}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -97,7 +97,7 @@ class TestAdmissionLedger extends AnyFlatSpec with BeforeAndAfterEach with Colum
   }
 
   it should "tag the roots that are not the case name, and refuse without a tag" in {
-    val joined = Plan.JoinOp(pairSource, rightPairSource, None)
+    val joined = TypedJoin.inner(pairSource, rightPairSource, TypedJoin.hint(None))
     val projected = Plan.MapOp(
       joined,
       (row: (Int, (Int, Int))) => (row._1, row._2._1.toLong),

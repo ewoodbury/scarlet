@@ -259,7 +259,6 @@ private[execution] object RowBoundary:
   private def trusted(plan: Plan[?]): Boolean =
     plan match
       case Plan.Source(_, descriptor) => numeric(descriptor)
-      case _: Plan.JoinOp[?, ?, ?] => false
       case Plan.RelOp(Rel.Aggregate(_, _, _, Some(_)), Vector(source)) => trusted(source)
       case Plan.RelOp(Rel.Sort(_, _, Some(_)), Vector(source)) => trusted(source)
       case Plan.RelOp(Rel.Distinct(_, Some(_)), Vector(source)) => trusted(source)
@@ -270,9 +269,6 @@ private[execution] object RowBoundary:
           ) =>
         trusted(left) && trusted(right)
       case Plan.RelOp(rel, sources) => narrowRel(rel) && sources.forall(trusted)
-      case _: Plan.LeftOuterJoinOp[?, ?, ?] => false
-      case _: Plan.RightOuterJoinOp[?, ?, ?] => false
-      case _: Plan.FullOuterJoinOp[?, ?, ?] => false
       case _: Plan.MapPartitionsOp[?, ?] => false
       case Plan.WindowOp(source, _, _, _, _) => trusted(source)
       case Plan.CoGroupOp(left, right) => trusted(left) && trusted(right)

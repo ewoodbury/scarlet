@@ -286,8 +286,8 @@ object StageBuilder:
    *        correctly
    *      - SortByOp and a typed Rel.Sort, PartitionByOp, RepartitionOp, CoalesceOp, and a typed
    *        Rel.Distinct: Always creates shuffle boundaries
-   *      - JoinOp, LeftOuterJoinOp, RightOuterJoinOp, FullOuterJoinOp, CoGroupOp: Multi-input wide
-   *        operations with side tagging for disambiguation
+   *      - A typed Rel.Join and CoGroupOp: Multi-input wide operations with side tagging for
+   *        disambiguation
    *      - Uses WideOp metadata structures for shuffle execution planning
    *
    * **Optimization Strategies**:
@@ -802,22 +802,6 @@ object StageBuilder:
           if place != JoinPlace.Wide =>
         val (kind, wideOp) = joinShape(place)
         stageJoin(left, right, TypedJoin.strategy(hint), kind, wideOp)
-
-      case op: Plan.JoinOp[_, _, _] =>
-        val (kind, wideOp) = joinShape(JoinPlace.Inner)
-        stageJoin(op.left, op.right, op.joinStrategy, kind, wideOp)
-
-      case op: Plan.LeftOuterJoinOp[_, _, _] =>
-        val (kind, wideOp) = joinShape(JoinPlace.Left)
-        stageJoin(op.left, op.right, op.joinStrategy, kind, wideOp)
-
-      case op: Plan.RightOuterJoinOp[_, _, _] =>
-        val (kind, wideOp) = joinShape(JoinPlace.Right)
-        stageJoin(op.left, op.right, op.joinStrategy, kind, wideOp)
-
-      case op: Plan.FullOuterJoinOp[_, _, _] =>
-        val (kind, wideOp) = joinShape(JoinPlace.Full)
-        stageJoin(op.left, op.right, op.joinStrategy, kind, wideOp)
 
       case cogroupOp: Plan.CoGroupOp[_, _, _] =>
         val (leftStageId, _) = buildStagesFromPlan(ctx, cogroupOp.left, builderMap, dependencies)

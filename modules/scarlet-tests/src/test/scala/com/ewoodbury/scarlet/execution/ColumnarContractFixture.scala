@@ -184,16 +184,16 @@ trait ColumnarContractFixture extends Matchers:
    */
   protected def joinAdmissionCases: Seq[AcceptedCase] =
     val layout = columnarLayout
-    val hash = Plan.JoinOp(pairSource, rightPairSource, None)
-    val broadcast = Plan.JoinOp(
+    val hash = TypedJoin.inner(pairSource, rightPairSource, TypedJoin.hint(None))
+    val broadcast = TypedJoin.inner(
       pairSource,
       rightPairSource,
-      Some(Plan.JoinStrategy.Broadcast),
+      TypedJoin.hint(Some(Plan.JoinStrategy.Broadcast)),
     )
-    val merged = Plan.JoinOp(
+    val merged = TypedJoin.inner(
       pairSource,
       rightPairSource,
-      Some(Plan.JoinStrategy.SortMerge),
+      TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge)),
     )
     val counted = "CountByKey(HashJoin(Exchange(Scan), Exchange(Scan)))"
     val summed =
@@ -516,10 +516,7 @@ trait ColumnarContractFixture extends Matchers:
     case Plan.FilterValuesOp(_, _) => PlanNode.FilterValues
     case Plan.FlatMapValuesOp(_, _) => PlanNode.FlatMapValues
     case Plan.SortByOp(_, _, _) => PlanNode.SortBy
-    case Plan.JoinOp(_, _, _) => PlanNode.Join
-    case Plan.LeftOuterJoinOp(_, _, _) => PlanNode.Join
-    case Plan.RightOuterJoinOp(_, _, _) => PlanNode.Join
-    case Plan.FullOuterJoinOp(_, _, _) => PlanNode.Join
+
     case Plan.CoGroupOp(_, _) => PlanNode.CoGroup
     case Plan.RelOp(rel, _) => relLabel(rel)
 
