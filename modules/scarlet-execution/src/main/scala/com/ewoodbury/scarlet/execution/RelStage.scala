@@ -39,7 +39,7 @@ private[execution] object RelStage:
           rebuild(input, base).asInstanceOf[Plan[Any]],
           fn.asInstanceOf[Any => Boolean],
         )
-      case Rel.Project(input, spec) =>
+      case Rel.Project(input, spec, None) =>
         val fn = spec match
           case Vector((Expr.Opaque(closure, _, _, _), _)) => closure
           case _ => throw new IllegalArgumentException("element project is not one closure")
@@ -112,7 +112,7 @@ private[execution] object RelStage:
       (child.flatMap(op => filter(op, column, compare)), rest)
     // An opaque run is one element chain, so it is lowered once, from the scan up: lowering a
     // node at a time would emit a one-section pipeline, which no element kernel runs.
-    case rel @ (Rel.FilterOpaque(_, _) | Rel.Project(_, _)) if elementRun(rel).isDefined =>
+    case rel @ (Rel.FilterOpaque(_, _) | Rel.Project(_, _, None)) if elementRun(rel).isDefined =>
       val (base, steps) = elementRun(rel).getOrElse(
         throw new IllegalArgumentException("an element run has no base"),
       )
@@ -121,7 +121,8 @@ private[execution] object RelStage:
     // A closure filter over anything but an element scan has no element chain to join; the row
     // path finishes the node.
     case Rel.FilterOpaque(_, _) => (None, sources)
-    case Rel.Project(input, spec) =>
+    case Rel.Project(_, _, Some(_)) => (None, sources)
+    case Rel.Project(input, spec, None) =>
       val (child, rest) = physical(input, sources)
       (child.flatMap(op => project(op, spec)), rest)
     case Rel.Aggregate(_, _, _, Some(_)) => (None, sources)
@@ -228,7 +229,7 @@ private[execution] object RelStage:
         .filter(row => row.cells.lift(column).exists(compare.matches))
         .toVector
       (Seq(Partition(kept)), rest)
-    case Rel.Project(input, spec) if spec.forall(_._1.isInstanceOf[Expr.Col]) =>
+    case Rel.Project(input, spec, None) if spec.forall(_._1.isInstanceOf[Expr.Col]) =>
       val ordinals = columnsOf(spec)
       WidePack.checked(ordinals)
       val (parts, rest) = run(input, sources, query)
@@ -237,7 +238,7 @@ private[execution] object RelStage:
       }
       (projected, rest)
     // Optimize can move a compute under a join, onto a side that only runs here.
-    case Rel.Project(input, spec) =>
+    case Rel.Project(input, spec, None) =>
       val (parts, rest) = run(input, sources, query)
       if emptyParts(parts) then (Seq(Partition(Vector.empty[WideRow])), rest)
       else
@@ -334,6 +335,10 @@ private[execution] object RelStage:
     case Rel.Window(input, partitions, keys, calls, frame) =>
       val (parts, rest) = run(input, sources, query)
       (WindowRows.rank(parts, partitions, keys, calls, frame), rest)
+    // A picked project is a typed keys or values. It is an element path, so the wide fallback
+    // cannot run it. DefaultExecutionService intercepts it before this point.
+    case Rel.Project(_, _, Some(_)) =>
+      throw new IllegalArgumentException("a picked project is an element path, not a wide rel")
     case _ =>
       throw refused(rel)
 
@@ -375,7 +380,7 @@ private[execution] object RelStage:
     case scan: Rel.ElemScan => Some((scan, steps))
     case Rel.FilterOpaque(input, fn) =>
       walk(input, ColumnarPlanner.ElementStep.Filter(fn) :: steps)
-    case Rel.Project(input, spec) =>
+    case Rel.Project(input, spec, None) =>
       elementStep(spec).flatMap(step => walk(input, step :: steps))
     case _ => None
 

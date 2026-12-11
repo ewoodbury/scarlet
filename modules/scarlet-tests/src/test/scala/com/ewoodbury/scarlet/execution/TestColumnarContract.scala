@@ -91,16 +91,16 @@ class TestColumnarContract
     val pairRowFilter = Plan.FilterOp(pairSource, (pair: (Int, Int)) => pair._2 > 10)
     val pairKeyFilter = Plan.FilterKeysOp(pairSource, (key: Int) => key > 1)
     val pairValueFilter = Plan.FilterValuesOp(pairSource, (value: Int) => value > 10)
-    val keys = Plan.KeysOp(pairSource)
-    val values = Plan.ValuesOp(pairSource)
+    val keys = TypedKeyValue.keys(pairSource)
+    val values = TypedKeyValue.values(pairSource)
     val mapValues = Plan.MapValuesOp(pairSource, (value: Int) => value + 1)
     val mapIntKey = Plan.MapIntKeyOp(pairSource, (key: Int) => key % 100)
     val pairMap = Plan.MapOp(pairSource, (pair: (Int, Int)) => (pair._1 + 1, pair._2 + pair._1))
     val mappedKeys = Plan.MapOp(keys, (key: Int) => key + 1)
     val mappedValues = Plan.MapOp(values, (value: Int) => value + 1)
     val filteredMapValues = Plan.FilterValuesOp(mapValues, (value: Int) => value > 0)
-    val longKeys = Plan.KeysOp(longPairSource)
-    val longValues = Plan.ValuesOp(longPairSource)
+    val longKeys = TypedKeyValue.keys(longPairSource)
+    val longValues = TypedKeyValue.values(longPairSource)
     val longMapValues = Plan.MapValuesOp(longPairSource, (value: Long) => value + 1L)
     val longPairFilter =
       Plan.FilterOp(longPairSource, (pair: (Long, Long)) => pair._1 > 0L)
@@ -148,8 +148,8 @@ class TestColumnarContract
     val stringLayout = utf8Layout
     val stringPairLayout = Layout.StringPair(ScarletConf.get.columnarBatchSize)
     val stringTripleLayout = Layout.StringTriple(ScarletConf.get.columnarBatchSize)
-    val stringKeys = Plan.KeysOp(stringKeySource)
-    val stringValues = Plan.ValuesOp(stringKeySource)
+    val stringKeys = TypedKeyValue.keys(stringKeySource)
+    val stringValues = TypedKeyValue.values(stringKeySource)
     val stringPairMapValues = Plan.MapValuesOp(stringKeySource, (value: Int) => value + 1)
     val stringPairMap =
       Plan.MapOp(stringKeySource, (pair: (String, Int)) => (pair._1 + "!", pair._2))
@@ -299,13 +299,13 @@ class TestColumnarContract
       AcceptedCase("int mapIntKey", mapIntKey, narrowInfo(2, layout), Some("MapKey(Scan)")),
       AcceptedCase(
         "keys of mapIntKey",
-        Plan.KeysOp(mapIntKey),
+        TypedKeyValue.keys(mapIntKey),
         narrowInfo(2, layout),
         Some("Key(MapKey(Scan))"),
       ),
       AcceptedCase(
         "values of mapIntKey",
-        Plan.ValuesOp(mapIntKey),
+        TypedKeyValue.values(mapIntKey),
         narrowInfo(2, layout),
         Some("Value(MapKey(Scan))"),
       ),
@@ -409,19 +409,19 @@ class TestColumnarContract
       ),
       AcceptedCase(
         "keys of int groupByKey",
-        Plan.KeysOp(TypedAggregate.group(pairSource)),
+        TypedKeyValue.keys(TypedAggregate.group(pairSource)),
         narrowInfo(ScarletConf.get.defaultShufflePartitions, layout),
         Some("Key(CountByKey(Exchange(Scan)))"),
       ),
       acceptedLong(
         "keys of long groupByKey",
-        Plan.KeysOp(TypedAggregate.group(longPairSource)),
+        TypedKeyValue.keys(TypedAggregate.group(longPairSource)),
         narrowInfo(ScarletConf.get.defaultShufflePartitions, layout),
         Some("Key(CountByKey(Exchange(Scan)))"),
       ),
       AcceptedCase(
         "keys of string groupByKey",
-        Plan.KeysOp(TypedAggregate.group(stringKeySource)),
+        TypedKeyValue.keys(TypedAggregate.group(stringKeySource)),
         narrowInfo(ScarletConf.get.defaultShufflePartitions, stringLayout),
         Some("Key(CountByKey(Exchange(Scan)))"),
       ),
@@ -853,8 +853,8 @@ class TestColumnarContract
       joinAdmissionCases
 
   private def excludedCases: Seq[ExcludedCase] =
-    val doubleKeys = Plan.KeysOp(doubleKeySource)
-    val doubleValues = Plan.ValuesOp(doubleKeySource)
+    val doubleKeys = TypedKeyValue.keys(doubleKeySource)
+    val doubleValues = TypedKeyValue.values(doubleKeySource)
     val reduceDoubleKeys = TypedAggregate.reduce(
       doubleKeySource,
       (left: Int, right: Int) => left + right,

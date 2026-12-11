@@ -45,8 +45,10 @@ private[scarlet] object TypedDistinct:
     case Rel.ElemScan(_) => true
     case Rel.FilterOpaque(input, _) => elementRel(input)
     case Rel.Filter(input, _, _) => elementRel(input)
-    case Rel.Project(input, Vector((Expr.Opaque(_, _, _, _), _))) => elementRel(input)
-    case Rel.Project(input, _) => elementRel(input)
+    case Rel.Project(input, Vector((Expr.Opaque(_, _, _, _), _)), _) => elementRel(input)
+    // A picked project is the element keys or values node, so it is element even when its input
+    // is a typed child. A wide project keeps the same walk.
+    case Rel.Project(input, _, _) => elementRel(input)
     case Rel.Limit(input, _, _) => elementRel(input)
     case Rel.Distinct(_, Some(_)) => true
     case Rel.Sort(_, _, Some(_)) => true
@@ -64,7 +66,7 @@ private[scarlet] object TypedDistinct:
   private def lowerableWide(rel: Rel): Boolean =
     !elementRel(rel) && (rel match
       case Rel.Scan(_, _) => true
-      case Rel.Project(input, _) => lowerableWide(input)
+      case Rel.Project(input, _, _) => lowerableWide(input)
       case Rel.Limit(input, _, _) => lowerableWide(input)
       case Rel.Filter(input, column, compare) =>
         val allowed = WideFields.knownRel(input).exists { fields =>

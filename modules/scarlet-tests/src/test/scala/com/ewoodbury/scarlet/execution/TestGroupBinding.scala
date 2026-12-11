@@ -122,13 +122,13 @@ class TestGroupBinding extends AnyFlatSpec with Matchers with BeforeAndAfterEach
   }
 
   "keys and values" should "ask the binder and keep Column" in {
-    val keys = ColumnarPlanner.lower(Plan.KeysOp(intPairs))
+    val keys = ColumnarPlanner.lower(TypedKeyValue.keys(intPairs))
     keys.map(_.shape) shouldBe Some("Key(Scan)")
     ColumnBinding.chooseCallsForTest should be > 0
     follows(keys, Operator.Keys, KernelChoice.Column)
 
     ColumnBinding.resetChooseCallsForTest()
-    val values = ColumnarPlanner.lower(Plan.ValuesOp(intPairs))
+    val values = ColumnarPlanner.lower(TypedKeyValue.values(intPairs))
     values.map(_.shape) shouldBe Some("Value(Scan)")
     ColumnBinding.chooseCallsForTest should be > 0
     follows(values, Operator.Values, KernelChoice.Column)
@@ -146,18 +146,18 @@ class TestGroupBinding extends AnyFlatSpec with Matchers with BeforeAndAfterEach
 
   it should "keep keys of groupByKey on the count witness" in {
     val lowered =
-      ColumnarPlanner.lower(Plan.KeysOp(TypedAggregate.group(intPairs)))
+      ColumnarPlanner.lower(TypedKeyValue.keys(TypedAggregate.group(intPairs)))
     lowered.map(_.shape) shouldBe Some("Key(CountByKey(Exchange(Scan)))")
     ColumnBinding.chooseCallsForTest should be > 0
     follows(lowered, Operator.Keys, KernelChoice.Column)
     keeps(
-      Plan.KeysOp(TypedAggregate.group(longPairs)),
+      TypedKeyValue.keys(TypedAggregate.group(longPairs)),
       Operator.Keys,
       KernelChoice.Column,
       "Key(CountByKey(Exchange(Scan)))",
     )
     keeps(
-      Plan.KeysOp(TypedAggregate.group(stringPairs)),
+      TypedKeyValue.keys(TypedAggregate.group(stringPairs)),
       Operator.Keys,
       KernelChoice.Column,
       "Key(CountByKey(Exchange(Scan)))",
@@ -165,16 +165,26 @@ class TestGroupBinding extends AnyFlatSpec with Matchers with BeforeAndAfterEach
   }
 
   it should "keep accepted long, string, and mapIntKey projections" in {
-    keeps(Plan.KeysOp(longPairs), Operator.Keys, KernelChoice.Column, "Key(Scan)")
-    keeps(Plan.ValuesOp(longPairs), Operator.Values, KernelChoice.Column, "Value(Scan)")
-    keeps(Plan.KeysOp(stringPairs), Operator.Keys, KernelChoice.Column, "Key(Scan)")
-    keeps(Plan.ValuesOp(stringPairs), Operator.Values, KernelChoice.Column, "Value(Scan)")
-    keeps(Plan.KeysOp(mapIntKey), Operator.Keys, KernelChoice.Column, "Key(MapKey(Scan))")
-    keeps(Plan.ValuesOp(mapIntKey), Operator.Values, KernelChoice.Column, "Value(MapKey(Scan))")
-    val slotted = Plan.FilterKeysOp(mapIntKey, (key: Int) => key > 0)
-    keeps(Plan.KeysOp(slotted), Operator.Keys, KernelChoice.Column, "Key(FilterKey(MapKey(Scan)))")
+    keeps(TypedKeyValue.keys(longPairs), Operator.Keys, KernelChoice.Column, "Key(Scan)")
+    keeps(TypedKeyValue.values(longPairs), Operator.Values, KernelChoice.Column, "Value(Scan)")
+    keeps(TypedKeyValue.keys(stringPairs), Operator.Keys, KernelChoice.Column, "Key(Scan)")
+    keeps(TypedKeyValue.values(stringPairs), Operator.Values, KernelChoice.Column, "Value(Scan)")
+    keeps(TypedKeyValue.keys(mapIntKey), Operator.Keys, KernelChoice.Column, "Key(MapKey(Scan))")
     keeps(
-      Plan.ValuesOp(slotted),
+      TypedKeyValue.values(mapIntKey),
+      Operator.Values,
+      KernelChoice.Column,
+      "Value(MapKey(Scan))",
+    )
+    val slotted = Plan.FilterKeysOp(mapIntKey, (key: Int) => key > 0)
+    keeps(
+      TypedKeyValue.keys(slotted),
+      Operator.Keys,
+      KernelChoice.Column,
+      "Key(FilterKey(MapKey(Scan)))",
+    )
+    keeps(
+      TypedKeyValue.values(slotted),
       Operator.Values,
       KernelChoice.Column,
       "Value(FilterKey(MapKey(Scan)))",
@@ -196,7 +206,7 @@ class TestGroupBinding extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     Layout.known(root) shouldBe Layout.Grouped
     ColumnBinding.chooseCallsForTest should be > 0
     ColumnarPlanner
-      .lower(Plan.ValuesOp(TypedAggregate.group(intPairs)))
+      .lower(TypedKeyValue.values(TypedAggregate.group(intPairs)))
       .shouldBeEmpty
   }
 

@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.columnar.ColumnKernel
-import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.core.{ColumnPick, Plan, Rel}
 
 /**
  * Count an element chain without writing it.
@@ -49,8 +49,16 @@ private[execution] object TrailingProject:
 
   private def aligned(plan: Plan[_], op: PhysicalOp): Boolean = (plan, op) match
     case (_: Plan.Source[_], PhysicalOp.Scan(PhysicalOp.Kind.Ints, _)) => true
-    case (Plan.KeysOp(_), PhysicalOp.Column(child, 0)) => child.kind eq PhysicalOp.Kind.Pairs
-    case (Plan.ValuesOp(_), PhysicalOp.Column(child, 1)) => child.kind eq PhysicalOp.Kind.Pairs
+    case (
+          Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Key)), _),
+          PhysicalOp.Column(child, 0),
+        ) =>
+      child.kind eq PhysicalOp.Kind.Pairs
+    case (
+          Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Value)), _),
+          PhysicalOp.Column(child, 1),
+        ) =>
+      child.kind eq PhysicalOp.Kind.Pairs
     case _ => false
 
   private def longAligned(plan: Plan[_], op: PhysicalOp): Boolean = (plan, op) match

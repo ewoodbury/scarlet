@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{AggKind, Plan, Rel, SortKind}
+import com.ewoodbury.scarlet.core.{AggKind, ColumnPick, Plan, Rel, SortKind}
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
 
 /**
@@ -198,7 +198,7 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
     case (logical, PhysicalOp.Pipeline(child, steps)) =>
       interpretPipeline(logical, child, steps, selectedPartition, preserveAbsence, ordinals)
     case (
-          Plan.KeysOp(grouped),
+          Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Key)), Vector(grouped)),
           PhysicalOp.Column(
             agg @ PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey),
             0,
@@ -225,7 +225,10 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
             preserveAbsence = preserveAbsence,
             ordinals = ordinals,
           )
-    case (Plan.KeysOp(source), PhysicalOp.Column(child, 0)) =>
+    case (
+          Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Key)), Vector(source)),
+          PhysicalOp.Column(child, 0),
+        ) =>
       pairProjection(
         source,
         child,
@@ -234,7 +237,10 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
         preserveAbsence = preserveAbsence,
         ordinals = ordinals,
       )
-    case (Plan.ValuesOp(source), PhysicalOp.Column(child, 1)) =>
+    case (
+          Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Value)), Vector(source)),
+          PhysicalOp.Column(child, 1),
+        ) =>
       pairProjection(
         source,
         child,

@@ -21,8 +21,9 @@ object RelOf:
     case Rel.Scan(_, _) => true
     case Rel.ElemScan(_) | Rel.FilterOpaque(_, _) => false
     case Rel.Filter(input, _, _) => columnTree(input)
-    case Rel.Project(input, spec) if spec.exists(pair => Expr.opaque(pair._1)) => false
-    case Rel.Project(input, _) => columnTree(input)
+    case Rel.Project(_, _, Some(_)) => false
+    case Rel.Project(input, spec, None) if spec.exists(pair => Expr.opaque(pair._1)) => false
+    case Rel.Project(input, _, None) => columnTree(input)
     case Rel.Join(left, right, _, _, _, _, JoinPlace.Wide, _) =>
       columnTree(left) && columnTree(right)
     case _: Rel.Join => false

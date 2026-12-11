@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.{AggKind, Plan, Rel}
+import com.ewoodbury.scarlet.core.{AggKind, ColumnPick, Plan, Rel}
 
 /**
  * Ordinals a pair or triple scan has to encode.
@@ -27,9 +27,15 @@ private[execution] object ColumnUse:
       parent: Set[Int],
   ): Set[Int] = (plan, op) match
     case (Plan.Source(_, _), _: PhysicalOp.Scan) => parent
-    case (Plan.KeysOp(source), PhysicalOp.Column(child, 0)) =>
+    case (
+          Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Key)), Vector(source)),
+          PhysicalOp.Column(child, 0),
+        ) =>
       walk(source, child, Set(0))
-    case (Plan.ValuesOp(source), PhysicalOp.Column(child, 1)) =>
+    case (
+          Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Value)), Vector(source)),
+          PhysicalOp.Column(child, 1),
+        ) =>
       walk(source, child, Set(1))
     case (_, PhysicalOp.Column(child, ordinal)) =>
       planChild(plan).fold(fullWidth(op))(source => walk(source, child, Set(ordinal)))
@@ -160,8 +166,7 @@ private[execution] object ColumnUse:
       Set(0, 1)
 
   private def planChild(plan: Plan[_]): Option[Plan[_]] = plan match
-    case Plan.KeysOp(source) => Some(source)
-    case Plan.ValuesOp(source) => Some(source)
+    case Plan.RelOp(Rel.Project(_, _, Some(_)), Vector(source)) => Some(source)
     case Plan.FilterOp(source, _) => Some(source)
     case Plan.FilterKeysOp(source, _) => Some(source)
     case Plan.FilterValuesOp(source, _) => Some(source)

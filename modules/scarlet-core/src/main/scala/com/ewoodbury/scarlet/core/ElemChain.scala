@@ -48,7 +48,7 @@ private[scarlet] object ElemChain:
   /** True when every node from `rel` to its source is a step an element chain can carry. */
   private def isChain(rel: Rel): Boolean = rel match
     case Rel.ElemScan(_) => true
-    case Rel.Project(input, _) => isChain(input)
+    case Rel.Project(input, _, None) => isChain(input)
     case Rel.FilterOpaque(input, _) => isChain(input)
     case _ => false
 

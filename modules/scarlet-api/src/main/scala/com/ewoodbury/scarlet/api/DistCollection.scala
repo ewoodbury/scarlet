@@ -439,14 +439,14 @@ final case class DistCollection[A](plan: Plan[A]):
    * DistCollection representing the keys. Does not trigger computation.
    */
   def keys[K, V](using ev: A =:= (K, V)): DistCollection[K] =
-    DistCollection(Plan.KeysOp(kvPlan))
+    DistCollection(TypedKeyValue.keys(kvPlan))
 
   /**
    * Transformation: Extracts the values from the elements in the collection. Returns a new
    * DistCollection representing the values. Does not trigger computation.
    */
   def values[K, V](using ev: A =:= (K, V)): DistCollection[V] =
-    DistCollection(Plan.ValuesOp(kvPlan))
+    DistCollection(TypedKeyValue.values(kvPlan))
 
   /**
    * Transformation: Applies a function to the values of the elements in the collection. Returns a

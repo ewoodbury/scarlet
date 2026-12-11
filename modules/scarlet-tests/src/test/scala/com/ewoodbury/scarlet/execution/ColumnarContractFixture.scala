@@ -508,8 +508,6 @@ trait ColumnarContractFixture extends Matchers:
     case Plan.MapIntKeyOp(_, _) => PlanNode.Map
     case Plan.FilterOp(_, _) => PlanNode.Filter
     case Plan.FlatMapOp(_, _) => PlanNode.FlatMap
-    case Plan.KeysOp(_) => PlanNode.Keys
-    case Plan.ValuesOp(_) => PlanNode.Values
     case Plan.MapValuesOp(_, _) => PlanNode.MapValues
     case Plan.FilterKeysOp(_, _) => PlanNode.FilterKeys
     case Plan.FilterValuesOp(_, _) => PlanNode.FilterValues
@@ -524,7 +522,9 @@ trait ColumnarContractFixture extends Matchers:
     case Rel.ElemScan(_) => PlanNode.Source
     case Rel.FilterOpaque(_, _) => PlanNode.Filter
     case Rel.Filter(_, _, _) => PlanNode.Filter
-    case Rel.Project(_, _) => PlanNode.Map
+    case Rel.Project(_, _, Some(ColumnPick.Key)) => PlanNode.Keys
+    case Rel.Project(_, _, Some(ColumnPick.Value)) => PlanNode.Values
+    case Rel.Project(_, _, None) => PlanNode.Map
     case Rel.Join(_, _, _, _, _, _, _, _) => PlanNode.Join
     case Rel.Aggregate(_, _, _, None) => PlanNode.ReduceByKey
     case Rel.Aggregate(_, _, _, Some(kind)) =>
