@@ -935,7 +935,6 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
       }
       partials.foldLeft(0L)(_ + _)
 
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def pairCuts(
       partitions: Seq[Partition[_]],
       batchSize: Int,
@@ -947,9 +946,16 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
             PairPiece.Owned(owned.keys, owned.values, start, length)
           }
         case other =>
+          // Named erasure boundary. Classification already selected `(Int, Int)` elements.
+          // `productElement` keeps a null component absent.
           Vector(PairPiece.Boxed(other))
     }
 
+  /**
+   * One pass over boxed pairs. `counting` adds one per survivor. Otherwise `measureOrdinal` is
+   * widened before the add. A null component fails a step that reads it and is not passed to that
+   * predicate. A null measure adds nothing.
+   */
   @SuppressWarnings(
     Array(
       "org.wartremover.warts.Any",
