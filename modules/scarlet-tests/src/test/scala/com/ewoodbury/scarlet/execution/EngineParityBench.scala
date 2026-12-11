@@ -13,13 +13,13 @@ import com.ewoodbury.scarlet.support.Check
  *
  * Each row of the output is one [[CrossEngineBench]] query: the typed `DistCollection` plan that
  * bench times (`ColumnarPlanner` / `ColumnarInterpreter`), beside the same work written in SQL
- * over the same values as int or long columns (`ColumnStage`). Both arms read the same arrays,
+ * over the same values as int or long columns (`Executor`). Both arms read the same arrays,
  * filter `k % 3 != 0` and `v >= 0` (the two-filter cell, no nulls), and fold their output into one
  * checksum. A checksum mismatch fails the run.
  *
  * The typed arm uses the [[CrossEngineBench]] action recipe (`count`, `collect` of a small grouped
  * result, [[SortChecksum]] or [[JoinValueSum]] in place). The column arm builds its plan once and
- * times execution: a row count for counts, and an in-place fold of the `ColumnStage` result
+ * times execution: a row count for counts, and an in-place fold of the `Executor` result
  * batches otherwise. A scalar `SUM` statement is bound on every round, because `Sql.run` evaluates
  * it eagerly; `bind_ms` prints that bind on a one-row table so it can be read off. `groupbykey`
  * has no column equivalent (no list aggregate) and is not timed.
@@ -336,7 +336,7 @@ object EngineParityBench:
       "column",
       () =>
         val query = QueryContext.compatibility
-        QueryContext.run(query)(context => ColumnStage.batches(op, context).map(fold).sum)
+        QueryContext.run(query)(context => Executor.batches(op, context).map(fold).sum)
       ,
       rows.plan,
     )

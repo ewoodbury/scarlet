@@ -11,7 +11,7 @@ import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, SpillStore}
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Wide group and wide sort spill on the [[ColumnStage]] path. The miss path (columnar execution
+ * Wide group and wide sort spill on the [[Executor]] path. The miss path (columnar execution
  * off) encodes the child once and finishes on the same kernels as the hit path. Spill off, or a
  * budget the input fits in, writes nothing. Over a tiny budget, with spill on, the group bucket or
  * the sort runs are written through [[SpillStore]], the checksum matches the independent oracles

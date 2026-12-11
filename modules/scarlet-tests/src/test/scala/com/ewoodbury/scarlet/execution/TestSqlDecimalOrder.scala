@@ -7,7 +7,7 @@ import com.ewoodbury.scarlet.core.*
 
 /**
  * Decimal ORDER BY, including three or more keys, and a correlated decimal min-join lower onto
- * ColumnStage. Results match the flag-off optimizer, the row path, and a small DuckDB oracle.
+ * Executor. Results match the flag-off optimizer, the row path, and a small DuckDB oracle.
  * Official pins are not changed.
  */
 class TestSqlDecimalOrder extends AnyFlatSpec with SqlBatch with SqlQueryCheck:

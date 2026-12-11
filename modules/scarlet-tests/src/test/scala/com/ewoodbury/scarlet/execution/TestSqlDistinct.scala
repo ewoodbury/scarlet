@@ -7,7 +7,7 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
- * SQL SELECT DISTINCT of the select list lowers onto ColumnStage through Rel.Distinct. Results
+ * SQL SELECT DISTINCT of the select list lowers onto Executor through Rel.Distinct. Results
  * match optimize off, the row path, and a small DuckDB oracle. DISTINCT ON still names the node.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.IsInstanceOf"))

@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Lowers one [[Rel]] and its scans straight into [[ColumnStage]].
+ * Lowers one [[Rel]] and its scans straight into [[Executor]].
  *
  * There is no wide-plan node between the relation and the physical stage. A compare, sort, or
  * project the stage does not accept is finished from the child's rows. A scan schema that
@@ -64,7 +64,7 @@ private[execution] object RelStage:
     val (op, rest) = physical(rel, sources)
     if rest.nonEmpty then throw new IllegalArgumentException("rel left unused sources")
     op match
-      case Some(lowered) => ColumnStage.rowCount(lowered, query)
+      case Some(lowered) => Executor.rowCount(lowered, query)
       case None =>
         val (parts, leftover) = fallback(rel, sources, query)
         if leftover.nonEmpty then throw new IllegalArgumentException("rel left unused sources")
@@ -209,7 +209,7 @@ private[execution] object RelStage:
           case Rel.Window(_, _, _, _, _) => None
           case _ => op
     lowered match
-      case Some(tree) => (ColumnStage.partitions(tree, query), rest)
+      case Some(tree) => (Executor.partitions(tree, query), rest)
       case None => fallback(rel, sources, query)
 
   private def fallback(
@@ -245,7 +245,7 @@ private[execution] object RelStage:
         WidePack
           .fieldsFromParts(parts)
           .flatMap(fields => project(columnScan(parts, fields), spec)) match
-          case Some(op) => (ColumnStage.partitions(op, query), rest)
+          case Some(op) => (Executor.partitions(op, query), rest)
           case None => throw refused(rel)
     case Rel.Sort(_, _, Some(_)) =>
       throw refused(rel)
@@ -301,7 +301,7 @@ private[execution] object RelStage:
           else None
         }
         joined.flatten match
-          case Some(op) => (ColumnStage.partitions(op, query), afterRight)
+          case Some(op) => (Executor.partitions(op, query), afterRight)
           case None => throw refused(rel)
     case Rel.Aggregate(_, _, _, Some(_)) =>
       throw refused(rel)
@@ -312,7 +312,7 @@ private[execution] object RelStage:
         WidePack.fieldsFromParts(parts) match
           case Some(fields) =>
             ColumnLower.lowerGroup(columnScan(parts, fields), fields, keys, measures) match
-              case Some(grouped) => (ColumnStage.partitions(grouped, query), rest)
+              case Some(grouped) => (Executor.partitions(grouped, query), rest)
               case None =>
                 WideGroupFold.refuseIllegal(fields, keys, measures)
                 throw refused(rel)
@@ -356,7 +356,7 @@ private[execution] object RelStage:
   private def project(child: PhysicalOp, spec: Vector[(Expr, String)]): Option[PhysicalOp] =
     WideLowering
       .fieldsOf(child)
-      .flatMap(fields => ColumnStage.projectSteps(fields, spec))
+      .flatMap(fields => Executor.projectSteps(fields, spec))
       .map((steps, fields) => PhysicalOp.WideProject(child, steps, fields))
     // A spec that is one opaque closure over the element itself is not a field project; the
     // element run arm in `physical` lowers that chain.
@@ -462,7 +462,7 @@ private[execution] object RelStage:
 
   private def refused(rel: Rel): IllegalArgumentException =
     new IllegalArgumentException(
-      s"${rel.getClass.getSimpleName} could not be lowered onto ColumnStage",
+      s"${rel.getClass.getSimpleName} could not be lowered onto Executor",
     )
 
   /**

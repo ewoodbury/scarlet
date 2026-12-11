@@ -9,7 +9,7 @@ import com.ewoodbury.scarlet.core.*
  * on.
  *
  * The attached plan is that [[Rel]] plus its scans. Execution lowers it straight into
- * [[com.ewoodbury.scarlet.execution.ColumnStage]]. A scalar is computed on [[prepare]] so the long
+ * [[com.ewoodbury.scarlet.execution.Executor]]. A scalar is computed on [[prepare]] so the long
  * and the attached plan see the same tree.
  */
 private[sql] object SqlBind:

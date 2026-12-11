@@ -19,7 +19,7 @@ import com.ewoodbury.scarlet.core.*
  * the shuffle. A sort emits one partition without a range shuffle. Rows are decoded only at the
  * action boundary.
  */
-private[execution] object ColumnStage:
+private[execution] object Executor:
 
   export NarrowPipeline.Step
 
@@ -396,7 +396,7 @@ private[execution] object ColumnStage:
     }
 
   private def refuse(op: PhysicalOp): Nothing =
-    throw new IllegalStateException(s"column stage does not accept ${op.shape}")
+    throw new IllegalStateException(s"executor does not accept ${op.shape}")
 
   private enum Piece:
     case Narrow(steps: Vector[Step])

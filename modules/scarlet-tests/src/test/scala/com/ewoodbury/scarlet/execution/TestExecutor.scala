@@ -11,12 +11,12 @@ import com.ewoodbury.scarlet.runtime.local.LocalShuffleService
 import com.ewoodbury.scarlet.support.Check
 
 /**
- * A column stage emits the rows written out by hand below, with the partition count each node
+ * An executor emits the rows written out by hand below, with the partition count each node
  * promises: narrow steps keep the scan partitions; a limit, sort, broadcast join, and global group
  * gather to one; a keyed group and a hash join emit one partition per shuffle bucket. Ordered
  * outputs compare in order; bucketed outputs compare as a bag.
  */
-class TestColumnStage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   override def beforeEach(): Unit =
     super.beforeEach()
@@ -462,7 +462,7 @@ class TestColumnStage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     planned.collect().toVector.map(_.cells)
 
   private def stage(planned: DistCollection[WideRow]): Seq[Partition[WideRow]] =
-    ColumnStage.run(lowered(planned), QueryContext.compatibility).getOrElse(fail("did not stage"))
+    Executor.run(lowered(planned), QueryContext.compatibility).getOrElse(fail("did not stage"))
 
   private def lowered(planned: DistCollection[WideRow]): PhysicalOp =
     ColumnarPlanner

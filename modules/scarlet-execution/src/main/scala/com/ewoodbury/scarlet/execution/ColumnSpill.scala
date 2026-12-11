@@ -4,7 +4,7 @@ import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Invokes the existing [[WideGroupSpill]] / [[WideOrderSpill]] helpers from [[ColumnStage]].
+ * Invokes the existing [[WideGroupSpill]] / [[WideOrderSpill]] helpers from [[Executor]].
  *
  * Those helpers are still built on numbered [[WideRow]]s. This adapter decodes a bucket, calls the
  * helper, and encodes the result back to a column batch. Spill off, or an estimate at or under the
