@@ -146,8 +146,8 @@ private[execution] object Layout:
       columns(node.kind)
     case _: PhysicalOp.WideFilter | _: PhysicalOp.WideProject | _: PhysicalOp.WideJoin |
         _: PhysicalOp.WideGroup | _: PhysicalOp.WideGroupList | _: PhysicalOp.WideSort |
-        _: PhysicalOp.WideLimit | _: PhysicalOp.WideDistinct | _: PhysicalOp.WideIntersect |
-        _: PhysicalOp.WideExcept | _: PhysicalOp.WideWindow =>
+        _: PhysicalOp.WideLimit | _: PhysicalOp.WideDistinct | _: PhysicalOp.WideSetOp |
+        _: PhysicalOp.WideWindow =>
       Output.Opaque("wide row")
 
   private def columns(kind: PhysicalOp.Kind): Output =

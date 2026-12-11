@@ -20,8 +20,11 @@ private[execution] object PhysicalOpShape:
       s"${form.productPrefix}(${child.shape})"
     case Sort(child, form) =>
       s"${form.productPrefix}(${child.shape})"
-    case _: Union | _: WideIntersect | _: WideExcept =>
+    case _: Union =>
       render(op, 2, ", ", "pair shape expected two children")
+    case set @ WideSetOp(_, _, _, intersect) =>
+      require(set.children.size == 2, "wide set shape expected two children")
+      s"${if intersect then "WideIntersect" else "WideExcept"}(${set.left.shape}, ${set.right.shape})"
     case Scan(_, _) => "Scan"
     case Filter(child, slot) => s"${slot.label}(${child.shape})"
     case Pipeline(child, steps) => s"Pipeline${steps.size}(${child.shape})"
