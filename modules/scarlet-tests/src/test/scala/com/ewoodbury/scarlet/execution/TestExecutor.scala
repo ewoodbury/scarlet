@@ -11,7 +11,7 @@ import com.ewoodbury.scarlet.runtime.local.LocalShuffleService
 import com.ewoodbury.scarlet.support.Check
 
 /**
- * A column stage emits the rows written out by hand below, with the partition count each node
+ * An executor emits the rows written out by hand below, with the partition count each node
  * promises: narrow steps keep the scan partitions; a limit, sort, broadcast join, and global group
  * gather to one; a keyed group and a hash join emit one partition per shuffle bucket. Ordered
  * outputs compare in order; bucketed outputs compare as a bag.

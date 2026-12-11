@@ -396,7 +396,7 @@ private[execution] object Executor:
     }
 
   private def refuse(op: PhysicalOp): Nothing =
-    throw new IllegalStateException(s"column stage does not accept ${op.shape}")
+    throw new IllegalStateException(s"executor does not accept ${op.shape}")
 
   private enum Piece:
     case Narrow(steps: Vector[Step])
