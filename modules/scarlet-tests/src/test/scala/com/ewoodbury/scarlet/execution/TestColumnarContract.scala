@@ -701,7 +701,7 @@ class TestColumnarContract
       ),
       AcceptedCase(
         "union",
-        Plan.UnionOp(intSource, intSource),
+        TypedSet.union[Int](intSource, intSource),
         narrowInfo(4, layout),
         Some("Union(Scan, Scan)"),
       ),
@@ -838,8 +838,8 @@ class TestColumnarContract
       ExcludedCase("flatMap", Plan.FlatMapOp(intSource, (value: Int) => List(value, value + 1))),
       ExcludedCase("flatMapValues", Plan.FlatMapValuesOp(pairSource, (value: Int) => List(value))),
       ExcludedCase("cogroup", Plan.CoGroupOp(pairSource, rightPairSource)),
-      ExcludedCase("intersect", Plan.IntersectOp(intSource, intSource)),
-      ExcludedCase("except", Plan.ExceptOp(intSource, intSource)),
+      ExcludedCase("intersect", TypedSet.intersect[Int](intSource, intSource, false)),
+      ExcludedCase("except", TypedSet.except[Int](intSource, intSource, false)),
       ExcludedCase(
         "window",
         Plan.WindowOp(

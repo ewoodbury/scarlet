@@ -20,9 +20,6 @@ private[scarlet] object WideFields:
           Some(first)
         case _ =>
           None
-    case Plan.UnionOp(left, right) => sameFields(left, right)
-    case Plan.IntersectOp(left, right, _) => sameFields(left, right)
-    case Plan.ExceptOp(left, right, _) => sameFields(left, right)
     case Plan.WindowOp(source, _, _, calls, _) =>
       known(source).map(fields => fields ++ calls.map(call => WindowFn.fieldOf(call, fields)))
     case Plan.RelOp(Rel.Distinct(_, Some(_)), Vector(source)) => known(source)

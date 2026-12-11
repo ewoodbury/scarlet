@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 /**
- * Lowering for [[Plan.IntersectOp]] and [[Plan.ExceptOp]].
+ * Lowering for a typed Rel.Intersect and a typed Rel.Except.
  *
  * A wide column tree with a known schema lowers to [[PhysicalOp.WideIntersect]] or
  * [[PhysicalOp.WideExcept]]. Any other kind stays on the row path.

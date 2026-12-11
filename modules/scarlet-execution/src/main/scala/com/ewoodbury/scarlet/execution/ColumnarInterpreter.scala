@@ -135,7 +135,10 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
       preserveAbsence: Boolean,
       ordinals: Set[Int],
   ): Columns = (TypedOpen(plan), op) match
-    case (Plan.UnionOp(leftPlan, rightPlan), PhysicalOp.Union(leftOp, rightOp)) =>
+    case (
+          Plan.RelOp(Rel.Union(_, _, Some(_)), Vector(leftPlan, rightPlan)),
+          PhysicalOp.Union(leftOp, rightOp),
+        ) =>
       // A union is not partition-preserving, so take never drives it per partition. If a caller
       // ever passes a selected partition here, both sides would read their own partition i, which
       // is not a global union partition.

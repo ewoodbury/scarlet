@@ -279,7 +279,7 @@ object StageBuilder:
    *      - Handles: MapOp, FilterOp, FlatMapOp, KeysOp, ValuesOp, MapValuesOp, FilterKeysOp,
    *        FilterValuesOp, FlatMapValuesOp, MapPartitionsOp
    *   3. **Multi-input Operations**:
-   *      - UnionOp: Creates a new stage that reads from both input stages
+   *      - A typed Rel.Union: Creates a new stage that reads from both input stages
    *      - Preserves no partitioning metadata due to input consolidation
    *   4. **Wide Transformations (Shuffle Operations)**:
    *      - GroupByKeyOp, CountByKeyOp, ReduceByKeyOp: Supports shuffle bypass optimization when
@@ -484,7 +484,7 @@ object StageBuilder:
         )
         (resultId, Some(plan))
 
-      case Plan.UnionOp(left, right) =>
+      case union @ Plan.RelOp(Rel.Union(_, _, Some(_)), Vector(left, right)) =>
         val (leftStageId, _) = buildStagesFromPlan(ctx, left, builderMap, dependencies)
         val (rightStageId, _) = buildStagesFromPlan(ctx, right, builderMap, dependencies)
 
@@ -504,9 +504,12 @@ object StageBuilder:
 
         addDependency(dependencies, unionStageId, leftStageId)
         addDependency(dependencies, unionStageId, rightStageId)
-        (unionStageId, Some(plan))
+        (unionStageId, Some(union))
 
-      case _: Plan.IntersectOp[_] | _: Plan.ExceptOp[_] | _: Plan.WindowOp[_] =>
+      case Plan.RelOp(
+            Rel.Intersect(_, _, _, Some(_)) | Rel.Except(_, _, _, Some(_)),
+            _,
+          ) | _: Plan.WindowOp[_] =>
         throw new IllegalStateException("set and window ops run through DefaultExecutionService")
 
       // Wide transformations (create shuffle boundaries). Keyed aggregates share one attach.

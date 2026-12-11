@@ -5,7 +5,7 @@ import com.ewoodbury.scarlet.execution.schema.*
 import com.ewoodbury.scarlet.execution.schema.ColumnBinding.{Operator, ReducerWitness}
 
 /**
- * Lowering and partition info for [[Plan.UnionOp]].
+ * Lowering and partition info for a typed Rel.Union.
  *
  * A union concatenates two inputs that report the same [[Output.Columns]] layout. It keeps no
  * partitioner: the output is an unknown-width concatenation of both sides, in an unsorted columnar

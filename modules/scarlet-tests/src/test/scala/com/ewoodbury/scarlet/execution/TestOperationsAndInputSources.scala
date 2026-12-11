@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, StageId, TypedDistinct}
+import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.support.Check
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -275,7 +275,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
   it should "build union of two independent narrow chains" in {
     val left = Plan.MapOp(createSource(), (_: Int) * 2)
     val right = Plan.FilterOp(createSource(), (_: Int) > 0)
-    val plan = Plan.UnionOp(left, right)
+    val plan = TypedSet.union[Int](left, right)
 
     val stageGraph = StageBuilder.buildStageGraph(plan)
 
@@ -465,7 +465,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
   it should "correctly handle dependencies between stages" in {
     val left = Plan.MapOp(createSource(), (_: Int) * 2)
     val right = Plan.MapOp(createSource(), (_: Int) * 3)
-    val plan = Plan.UnionOp(left, right)
+    val plan = TypedSet.union[Int](left, right)
 
     val stageGraph = StageBuilder.buildStageGraph(plan)
 
@@ -505,7 +505,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
     // Create two different maps on the same source
     val left = Plan.MapOp(source, (_: Int) * 2) // Double each element
     val right = Plan.MapOp(source, (_: Int) * 3) // Triple each element
-    val plan = Plan.UnionOp(left, right)
+    val plan = TypedSet.union[Int](left, right)
 
     val stageGraph = StageBuilder.buildStageGraph(plan)
 
@@ -540,7 +540,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
     val filter1 = Plan.FilterOp(sharedMap, (_: Int) > 0)
     val filter2 = Plan.FilterOp(sharedMap, (_: Int) < 10)
 
-    val plan = Plan.UnionOp(filter1, filter2)
+    val plan = TypedSet.union[Int](filter1, filter2)
 
     val stageGraph = StageBuilder.buildStageGraph(plan)
 
@@ -570,7 +570,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
 
     val left = Plan.MapOp(source1, (_: Int) * 2)
     val right = Plan.MapOp(source2, (_: Int) * 3)
-    val plan = Plan.UnionOp(left, right)
+    val plan = TypedSet.union[Int](left, right)
 
     val stageGraph = StageBuilder.buildStageGraph(plan)
 
@@ -741,7 +741,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
   it should "build a graph with source stages for union plans" in {
     val left = Plan.MapOp(createSource(), (_: Int) * 2)
     val right = Plan.FilterOp(createSource(), (_: Int) > 0)
-    val plan = Plan.UnionOp(left, right)
+    val plan = TypedSet.union[Int](left, right)
 
     val stageGraph = StageBuilder.buildStageGraph(plan)
 
