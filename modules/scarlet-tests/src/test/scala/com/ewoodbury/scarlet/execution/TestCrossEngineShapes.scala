@@ -175,7 +175,8 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
     val taken = ColumnMetrics.withSink(sink)(sorted.take(3))
     taken shouldBe winners
     CrossEngineShapes.pairChecksum(taken) shouldBe 426L
-    sink.batchCount should be > 0L
+    sink.primitiveEncodeCount shouldBe 0L
+    sink.fusedCount should be > 0L
     val saved = ScarletConf.get
     ScarletConf.set(saved.copy(columnarBatchSize = 1))
     try

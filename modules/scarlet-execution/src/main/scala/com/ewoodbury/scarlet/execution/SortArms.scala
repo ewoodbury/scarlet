@@ -6,16 +6,17 @@ import com.ewoodbury.scarlet.core.Plan
 /**
  * Int-pair sort by value descending then key ascending.
  *
- * [[sort]] is the full order for collect. [[take]] is a bounded heap of `n` rows. One int-pair
- * project, one [[PhysicalOp.MapKey]], one key or value filter immediately above that map, or one
- * int [[PhysicalOp.MapValue]], on a scan or a filter stack, has no survivor index.
- * [[FilterChain.selected]] returns `None`, interpret publishes those pairs, and [[IntTopN]] orders
- * the batches. One key or value filter immediately above that project keeps the index when it
- * names the projected rows, and [[IntTopN]] orders those rows. A null input key stays null, is not
- * passed to the key function, and orders as zero. A null value stays null, is not passed to
- * `mapValues`, and orders as zero. Any other child selects, then heaps, and uses the full sort
- * when `n` covers every live row. A null value or key orders as zero and stays null. Ties keep
- * input order.
+ * [[sort]] is the full order for collect. [[take]] is a bounded heap of `n` rows. An owned
+ * int-pair scan, with or without an int-slot filter stack, walks those arrays in
+ * [[OwnedValueTake]] and does not encode them. One int-pair project, one [[PhysicalOp.MapKey]],
+ * one key or value filter immediately above that map, or one int [[PhysicalOp.MapValue]], on a
+ * scan or a filter stack, has no survivor index. [[FilterChain.selected]] returns `None`,
+ * interpret publishes those pairs, and [[IntTopN]] orders the batches. One key or value filter
+ * immediately above that project keeps the index when it names the projected rows, and [[IntTopN]]
+ * orders those rows. A null input key stays null, is not passed to the key function, and orders as
+ * zero. A null value stays null, is not passed to `mapValues`, and orders as zero. Any other child
+ * selects, then heaps, and uses the full sort when `n` covers every live row. A null value or key
+ * orders as zero and stays null. Ties keep input order.
  */
 private[execution] object SortArms:
 
@@ -32,7 +33,9 @@ private[execution] object SortArms:
       ordinals: Set[Int],
       n: Int,
   ): Vector[ColumnBatch] =
-    Vector(prefix(source, child, ordinals, n))
+    OwnedValueTake.take(source, child, ordinals, n) match
+      case Some(batch) => Vector(batch)
+      case None => Vector(prefix(source, child, ordinals, n))
 
   private def sorted(
       source: Plan[_],

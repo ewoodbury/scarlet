@@ -163,9 +163,9 @@ object WideOrder:
    * The `count` best rows offered, in no order. Each row comes with a rank, smaller first, that
    * agrees with `before` wherever two ranks differ; equal ranks fall to `before`. The ranks sit
    * next to the kept rows, so most compares read no source column. A max-heap: the root is the
-   * worst row kept. The bounded heap behind [[top]].
+   * worst row kept. The one bounded heap behind [[top]] and the typed int-pair take.
    */
-  private final class RowHeap(count: Int, before: (Int, Int) => Boolean):
+  private[scarlet] final class RowHeap(count: Int, before: (Int, Int) => Boolean):
     private val rows = new Array[Int](count)
     private val ranks = new Array[Long](count)
     private var size = 0
@@ -205,6 +205,9 @@ object WideOrder:
             at = worst
 
     def kept: Array[Int] = java.util.Arrays.copyOf(rows, size)
+
+    /** The ranks of [[kept]], in the same order. */
+    def ranked: Array[Long] = java.util.Arrays.copyOf(ranks, size)
 
     /** Slot `a` holds a worse row than slot `b`. */
     private def worse(a: Int, b: Int): Boolean =
