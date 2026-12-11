@@ -46,6 +46,8 @@ private[scarlet] object TypedDistinct:
     case Rel.FilterOpaque(input, _) => elementRel(input)
     case Rel.Filter(input, _, _) => elementRel(input)
     case Rel.Project(input, Vector((Expr.Opaque(_, _, _, _), _)), _) => elementRel(input)
+    // A picked project is the element keys or values node, so it is element even when its input
+    // is a typed child. A wide project keeps the same walk.
     case Rel.Project(input, _, _) => elementRel(input)
     case Rel.Limit(input, _, _) => elementRel(input)
     case Rel.Distinct(_, Some(_)) => true

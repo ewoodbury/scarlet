@@ -5,7 +5,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -46,7 +46,23 @@ class TestKeyValueComposition extends AnyFlatSpec with Matchers with BeforeAndAf
 
   it should "collect keys over a typed sort" in {
     bothWays(_.sortByIntKey.keys) shouldBe List(1, 1, 2, 3)
-    bothWays(_.sortByIntKey.values) shouldBe List(10, 11, 20, 30)
+    // Key 1 repeats across partitions, so the values under that tie are not ordered.
+    bothWays(_.sortByIntKey.values).sorted shouldBe List(10, 11, 20, 30)
+  }
+
+  it should "store one picked project over its child plan" in {
+    pairs.keys.plan match
+      case Plan.RelOp(Rel.Project(Rel.ElemScan(_), spec, Some(ColumnPick.Key)), Vector(source)) =>
+        spec shouldBe empty
+        source.isInstanceOf[Plan.Source[?]] shouldBe true
+      case other => fail(s"expected a picked key project, found $other")
+  }
+
+  it should "keep a picked project unchanged under Optimize" in {
+    val picked = Rel.Project(Rel.ElemScan(), Vector.empty, Some(ColumnPick.Key))
+    Optimize.simplify(picked) shouldBe picked
+    val withSpec = Rel.Project(Rel.ElemScan(), Vector(Expr.Col(0) -> "k"), Some(ColumnPick.Key))
+    Optimize.simplify(withSpec) shouldBe withSpec
   }
 
   it should "collect keys over a typed group" in {

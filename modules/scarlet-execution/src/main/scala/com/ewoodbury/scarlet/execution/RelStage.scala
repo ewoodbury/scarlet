@@ -335,6 +335,10 @@ private[execution] object RelStage:
     case Rel.Window(input, partitions, keys, calls, frame) =>
       val (parts, rest) = run(input, sources, query)
       (WindowRows.rank(parts, partitions, keys, calls, frame), rest)
+    // A picked project is a typed keys or values. It is an element path, so the wide fallback
+    // cannot run it. DefaultExecutionService intercepts it before this point.
+    case Rel.Project(_, _, Some(_)) =>
+      throw new IllegalArgumentException("a picked project is an element path, not a wide rel")
     case _ =>
       throw refused(rel)
 

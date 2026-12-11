@@ -58,6 +58,11 @@ finish on rows when the decoded partitions match). Every other refused plan goes
 and `LocalTaskScheduler` submits tasks on a fixed thread pool sized at construction.
 Details of that row scheduler are in `docs/DAGScheduler.md`.
 
+A typed `keys` or `values` is the one element `Rel` that is a project:
+`Rel.Project(Rel.ElemScan(), ..., Some(ColumnPick.Key | Value))` names the pair column and
+stores the child plan as its one source. A picked project is an element node; `RelStage`
+does not lower it, and `Optimize` leaves it unchanged.
+
 ## Wide and SQL path
 
 Wide API methods (`filterColumn`, `compute`, `joinColumns`, `groupColumns`, `sortColumn`,
