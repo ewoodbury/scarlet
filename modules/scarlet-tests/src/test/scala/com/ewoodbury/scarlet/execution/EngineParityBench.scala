@@ -387,7 +387,10 @@ object EngineParityBench:
     median(samples.takeRight(50))
 
   private def opName(plan: Plan[_]): String =
-    ColumnarPlanner.lower(plan).map(_.getClass.getSimpleName).getOrElse("row")
+    ColumnarPlanner.lower(plan).map {
+      case PhysicalOp.WideJoin(_, _, _, _, kind) => kind.tag
+      case op => op.getClass.getSimpleName
+    }.getOrElse("row")
 
   private def median(samples: Vector[Double]): Double =
     val sorted = samples.sorted

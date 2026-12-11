@@ -67,12 +67,12 @@ object ColumnLower:
       outer: Boolean,
   ): PhysicalOp =
     val useBroadcast = broadcast.getOrElse(JoinCost.preferBroadcast(right))
-    if outer && useBroadcast then
-      PhysicalOp.WideBroadcastLeftJoin(left, right, leftKey.ordinal, rightKey.ordinal)
-    else if outer then PhysicalOp.WideHashLeftJoin(left, right, leftKey.ordinal, rightKey.ordinal)
-    else if useBroadcast then
-      PhysicalOp.WideBroadcastJoin(left, right, leftKey.ordinal, rightKey.ordinal)
-    else PhysicalOp.WideHashJoin(left, right, leftKey.ordinal, rightKey.ordinal)
+    val kind = (outer, useBroadcast) match
+      case (true, true) => WideJoinKind.BroadcastLeft
+      case (true, false) => WideJoinKind.HashLeft
+      case (false, true) => WideJoinKind.BroadcastInner
+      case (false, false) => WideJoinKind.HashInner
+    PhysicalOp.WideJoin(left, right, leftKey.ordinal, rightKey.ordinal, kind)
 
   private def sameKeyKind(
       leftFields: Vector[ColumnField],

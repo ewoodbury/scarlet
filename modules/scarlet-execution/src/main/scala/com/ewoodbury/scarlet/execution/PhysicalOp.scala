@@ -215,18 +215,20 @@ enum PhysicalOp:
   )
 
   /**
-   * Inner hash join of two wide rows on one int or long key. The right side is the build. A null
-   * key is dropped. A null payload stays. Output kind is [[PhysicalOp.Kind.Columns]]. There is no
-   * spill.
+   * Wide hash or broadcast join of two wide rows on one int or long key. The right side is the
+   * build: a hash join reads both exchanges, a broadcast join replays the local right side against
+   * every left batch. An inner join keeps matching keys and a null payload stays. A left join
+   * keeps each unmatched left row once and leaves its partner absent; a missing partner is
+   * invalid, and a stored zero stays present. A null key is dropped in both. Hash and broadcast
+   * are the same multiset. Output kind is [[PhysicalOp.Kind.Columns]]. There is no spill.
    */
-  case WideHashJoin(left: PhysicalOp, right: PhysicalOp, leftKey: Int, rightKey: Int)
-
-  /**
-   * Inner broadcast join of two wide rows. The right side is the build and is joined with every
-   * left batch. Nulls follow [[WideHashJoin]]. Output kind is [[PhysicalOp.Kind.Columns]]. There
-   * is no spill.
-   */
-  case WideBroadcastJoin(left: PhysicalOp, right: PhysicalOp, leftKey: Int, rightKey: Int)
+  case WideJoin(
+      left: PhysicalOp,
+      right: PhysicalOp,
+      leftKey: Int,
+      rightKey: Int,
+      strategy: WideJoinKind,
+  )
 
   /**
    * Group one int or long column, or two, and aggregate one numeric column: count, sum, min, and
@@ -269,21 +271,6 @@ enum PhysicalOp:
    * the shape. Output kind is the child's kind. The result is one partition. There is no spill.
    */
   case WideLimit(child: PhysicalOp, count: Int, skip: Int = 0)
-
-  /**
-   * Left outer hash join of two wide rows on one int or long key. The right side is the build.
-   * Each unmatched left row is kept once. A missing partner is invalid. A stored zero stays
-   * present. A null key is dropped. Output kind is [[PhysicalOp.Kind.Columns]]. There is no spill.
-   * Hash and broadcast are the same multiset.
-   */
-  case WideHashLeftJoin(left: PhysicalOp, right: PhysicalOp, leftKey: Int, rightKey: Int)
-
-  /**
-   * Left outer broadcast join of two wide rows. The right side is the build and is joined with
-   * every left batch. Nulls follow [[WideHashLeftJoin]]. Output kind is
-   * [[PhysicalOp.Kind.Columns]]. There is no spill.
-   */
-  case WideBroadcastLeftJoin(left: PhysicalOp, right: PhysicalOp, leftKey: Int, rightKey: Int)
 
 object PhysicalOp:
 

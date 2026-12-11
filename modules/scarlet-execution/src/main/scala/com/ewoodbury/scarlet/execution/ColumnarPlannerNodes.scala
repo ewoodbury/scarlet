@@ -364,12 +364,10 @@ private[execution] trait ColumnarPlannerNodes:
       hashed(PhysicalOp.Kind.Pairs)
     case PhysicalOp.WideFilter(child, _, _) => infoOf(child)
     case PhysicalOp.WideProject(child, _, _) => infoOf(child)
-    case join: PhysicalOp.WideHashJoin =>
-      hashColumns(join.leftKey)
-    case join: PhysicalOp.WideHashLeftJoin =>
-      hashColumns(join.leftKey)
-    case _: PhysicalOp.WideBroadcastJoin | _: PhysicalOp.WideBroadcastLeftJoin =>
-      narrow(Distribution.Unknown(1), layoutOf(PhysicalOp.Kind.Columns))
+    case join: PhysicalOp.WideJoin =>
+      if join.strategy.broadcast then
+        narrow(Distribution.Unknown(1), layoutOf(PhysicalOp.Kind.Columns))
+      else hashColumns(join.leftKey)
     case group: PhysicalOp.WideGroup =>
       hashColumns(group.key)
     case list: PhysicalOp.WideGroupList =>

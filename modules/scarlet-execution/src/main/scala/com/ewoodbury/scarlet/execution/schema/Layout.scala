@@ -144,12 +144,10 @@ private[execution] object Layout:
       join(node.kind, side)
     case node @ PhysicalOp.Agg(_, AggForm.IntExtremum(_)) =>
       columns(node.kind)
-    case _: PhysicalOp.WideFilter | _: PhysicalOp.WideProject | _: PhysicalOp.WideHashJoin |
-        _: PhysicalOp.WideBroadcastJoin | _: PhysicalOp.WideHashLeftJoin |
-        _: PhysicalOp.WideBroadcastLeftJoin | _: PhysicalOp.WideGroup |
-        _: PhysicalOp.WideGroupList | _: PhysicalOp.WideSort | _: PhysicalOp.WideLimit |
-        _: PhysicalOp.WideDistinct | _: PhysicalOp.WideIntersect | _: PhysicalOp.WideExcept |
-        _: PhysicalOp.WideWindow =>
+    case _: PhysicalOp.WideFilter | _: PhysicalOp.WideProject | _: PhysicalOp.WideJoin |
+        _: PhysicalOp.WideGroup | _: PhysicalOp.WideGroupList | _: PhysicalOp.WideSort |
+        _: PhysicalOp.WideLimit | _: PhysicalOp.WideDistinct | _: PhysicalOp.WideIntersect |
+        _: PhysicalOp.WideExcept | _: PhysicalOp.WideWindow =>
       Output.Opaque("wide row")
 
   private def columns(kind: PhysicalOp.Kind): Output =

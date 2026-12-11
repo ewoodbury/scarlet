@@ -84,9 +84,8 @@ private[execution] object Describe:
     case PhysicalOp.Agg(_, AggForm.IntExtremum(_)) => KernelChoice.IntExtremum
     case _: PhysicalOp.WideFilter => KernelChoice.Filter
     case _: PhysicalOp.WideProject => KernelChoice.Project
-    case _: PhysicalOp.WideHashJoin | _: PhysicalOp.WideHashLeftJoin => KernelChoice.HashJoin
-    case _: PhysicalOp.WideBroadcastJoin | _: PhysicalOp.WideBroadcastLeftJoin =>
-      KernelChoice.BroadcastJoin
+    case PhysicalOp.WideJoin(_, _, _, _, strategy) =>
+      if strategy.broadcast then KernelChoice.BroadcastJoin else KernelChoice.HashJoin
     case _: PhysicalOp.WideGroup | _: PhysicalOp.WideGroupList =>
       KernelChoice.IntHashAggregate
     case _: PhysicalOp.WideSort => KernelChoice.SortByLongKey

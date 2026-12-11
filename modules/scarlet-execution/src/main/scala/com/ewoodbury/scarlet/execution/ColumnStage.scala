@@ -489,14 +489,8 @@ private[execution] object ColumnStage:
       }
     case PhysicalOp.WideSort(child, keys) =>
       compiled(child).map(tree => chain(tree, Piece.Sort(keys)))
-    case PhysicalOp.WideHashJoin(left, right, leftKey, rightKey) =>
-      joinTree(left, right, leftKey, rightKey, broadcast = false, outer = false)
-    case PhysicalOp.WideBroadcastJoin(left, right, leftKey, rightKey) =>
-      joinTree(left, right, leftKey, rightKey, broadcast = true, outer = false)
-    case PhysicalOp.WideHashLeftJoin(left, right, leftKey, rightKey) =>
-      joinTree(left, right, leftKey, rightKey, broadcast = false, outer = true)
-    case PhysicalOp.WideBroadcastLeftJoin(left, right, leftKey, rightKey) =>
-      joinTree(left, right, leftKey, rightKey, broadcast = true, outer = true)
+    case PhysicalOp.WideJoin(left, right, leftKey, rightKey, strategy) =>
+      joinTree(left, right, leftKey, rightKey, strategy.broadcast, strategy.outer)
     case PhysicalOp.Union(left, right) =>
       compiled(left).flatMap(l => compiled(right).map(r => Tree.Union(l, r)))
     case PhysicalOp.WideDistinct(child) =>
