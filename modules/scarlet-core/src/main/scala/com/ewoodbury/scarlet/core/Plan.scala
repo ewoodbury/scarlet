@@ -120,20 +120,6 @@ object Plan {
   case class FlatMapOp[A, B](source: Plan[A], f: A => IterableOnce[B]) extends Plan[B]
 
   /**
-   * Represents a keys transformation.
-   * @param source
-   *   The preceding plan node (producing elements of type (K, V)).
-   */
-  case class KeysOp[K, V](source: Plan[(K, V)]) extends Plan[K]
-
-  /**
-   * Represents a values transformation.
-   * @param source
-   *   The preceding plan node (producing elements of type (K, V)).
-   */
-  case class ValuesOp[K, V](source: Plan[(K, V)]) extends Plan[V]
-
-  /**
    * Represents a mapValues transformation.
    * @param source
    *   The preceding plan node (producing elements of type (K, A)).

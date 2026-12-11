@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{AggKind, Partition, Plan, Rel, SortKind}
+import com.ewoodbury.scarlet.core.*
 
 /**
  * Lowers typed plans to [[PhysicalOp]] and runs that tree on the columnar kernels.
@@ -511,7 +511,10 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
             ElementSum.sumInts(morsel, steps)
         }
       case (
-            Plan.ValuesOp(Plan.MapValuesOp(source, mapper)),
+            Plan.RelOp(
+              Rel.Project(_, _, Some(ColumnPick.Value)),
+              Vector(Plan.MapValuesOp(source, mapper)),
+            ),
             PhysicalOp.Column(PhysicalOp.MapValue(child), 1),
           ) if child.kind eq PhysicalOp.Kind.Pairs =>
         // Named erasure boundary. The descriptor check verified the declared `Int => Int` shape
@@ -523,7 +526,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
             ColumnReduce.sumMappedInt32(batch, ordinal = 1, value => fn(value))
         }
       case (
-            Plan.KeysOp(grouped),
+            Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Key)), Vector(grouped)),
             PhysicalOp.Column(agg @ PhysicalOp.Agg(_, AggForm.CountByKey), 0),
           ) =>
         grouped match
@@ -534,10 +537,15 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
             )
           case _ =>
             sumPairColumn(grouped, agg, ordinal = 0)
-      case (Plan.KeysOp(source), PhysicalOp.Column(child, 0)) =>
+      case (
+            Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Key)), Vector(source)),
+            PhysicalOp.Column(child, 0),
+          ) =>
         sumPairColumn(source, child, ordinal = 0)
-      case (Plan.ValuesOp(source), PhysicalOp.Column(child, 1))
-          if child.kind ne PhysicalOp.Kind.StringPairs =>
+      case (
+            Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Value)), Vector(source)),
+            PhysicalOp.Column(child, 1),
+          ) if child.kind ne PhysicalOp.Kind.StringPairs =>
         sumPairColumn(source, child, ordinal = 1)
       case _ =>
         ColumnReduce.sumInt32(

@@ -4,7 +4,7 @@ import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.api.DictionaryStringPredicate
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{AggKind, Plan, Rel, ScarletConf}
+import com.ewoodbury.scarlet.core.{AggKind, ColumnPick, Plan, Rel, ScarletConf}
 
 import ColumnarPlanner.ElementStep
 
@@ -66,6 +66,14 @@ private[execution] trait ColumnarPlannerNodes:
           AggregateBinding.countSum(source, lowerChild)
         case AggKind.Extremum(minimum) =>
           AggregateBinding.extremum(source, minimum, lowerChild)
+    case Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Key)), Vector(grouped)) =>
+      grouped match
+        case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), Vector(source)) =>
+          KeyValueLowering.groupKeys(source, lowerChild)
+        case source =>
+          KeyValueLowering.project(source, 0, lowerChild)
+    case Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Value)), Vector(source)) =>
+      KeyValueLowering.project(source, 1, lowerChild)
     case Plan.RelOp(rel, sources) if sources.nonEmpty =>
       val (op, rest) = RelStage.physical(rel, sources)
       if rest.nonEmpty then None else op
@@ -76,14 +84,6 @@ private[execution] trait ColumnarPlannerNodes:
       columnFilter(source, PhysicalOp.Slot.Key)
     case Plan.FilterValuesOp(source, _) =>
       columnFilter(source, PhysicalOp.Slot.Value)
-    case Plan.KeysOp(grouped) =>
-      grouped match
-        case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), Vector(source)) =>
-          KeyValueLowering.groupKeys(source, lowerChild)
-        case source =>
-          KeyValueLowering.project(source, 0, lowerChild)
-    case Plan.ValuesOp(source) =>
-      KeyValueLowering.project(source, 1, lowerChild)
     case Plan.MapValuesOp(source, mapper) =>
       if (returnsUnboxedInt(mapper)) then mapValue(source, PhysicalOp.Kind.Pairs)
       else if (returnsUnboxedLong(mapper)) then mapValue(source, PhysicalOp.Kind.LongPairs)

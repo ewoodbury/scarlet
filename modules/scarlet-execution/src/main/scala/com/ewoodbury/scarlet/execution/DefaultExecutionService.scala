@@ -85,6 +85,11 @@ class DefaultExecutionService extends ExecutionService {
         .tryRun(plan, query)
         .getOrElse(runRow(plan, query))
 
+    // A typed keys or values is a picked element project. It runs on the column kernels or the
+    // row scheduler, never on the wide rel stage.
+    case Plan.RelOp(Rel.Project(_, _, Some(_)), _) =>
+      ColumnarPlanner.tryRun(plan, query).getOrElse(runRow(plan, query))
+
     case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _) if place != JoinPlace.Wide =>
       ColumnarPlanner
         .tryRun(plan, query)
@@ -197,6 +202,8 @@ class DefaultExecutionService extends ExecutionService {
       case Plan.RelOp(_, sources) if sources.isEmpty =>
         throw new IllegalArgumentException("Rel is not executed")
       case Plan.RelOp(rel, _) if RelStage.isElement(rel) =>
+        ColumnarPlanner.tryCount(plan, query).getOrElse(countAfterMiss(plan, query))
+      case Plan.RelOp(Rel.Project(_, _, Some(_)), _) =>
         ColumnarPlanner.tryCount(plan, query).getOrElse(countAfterMiss(plan, query))
       case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _) if place != JoinPlace.Wide =>
         ColumnarPlanner.tryCount(plan, query).getOrElse(countAfterMiss(plan, query))
@@ -527,6 +534,8 @@ class DefaultExecutionService extends ExecutionService {
     plan match {
       case source: Plan.Source[A] => source.partitions
       case Plan.RelOp(rel, _) if RelStage.isElement(rel) =>
+        runRow(plan, query)
+      case Plan.RelOp(Rel.Project(_, _, Some(_)), _) =>
         runRow(plan, query)
       case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _) if place != JoinPlace.Wide =>
         runRow(plan, query)

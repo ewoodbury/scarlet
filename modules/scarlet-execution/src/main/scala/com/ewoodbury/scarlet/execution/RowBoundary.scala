@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import java.util.concurrent.atomic.AtomicLong
 
-import com.ewoodbury.scarlet.core.{Partition, Plan, Rel}
+import com.ewoodbury.scarlet.core.{ColumnPick, Partition, Plan, Rel}
 
 /**
  * A row parent that keeps a columnar child.
@@ -270,6 +270,10 @@ private[execution] object RowBoundary:
         trusted(left) && trusted(right)
       case Plan.RelOp(Rel.Window(Rel.ElemScan(_), _, _, _, _), Vector(source)) =>
         trusted(source)
+      case Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Key)), Vector(source)) =>
+        trusted(source)
+      case Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Value)), Vector(source)) =>
+        trusted(source)
       case Plan.RelOp(rel, sources) => narrowRel(rel) && sources.forall(trusted)
       case _: Plan.MapPartitionsOp[?, ?] => false
       case Plan.CoGroupOp(left, right) => trusted(left) && trusted(right)
@@ -279,8 +283,6 @@ private[execution] object RowBoundary:
       case Plan.MapOp(source, _) => trusted(source)
       case Plan.FilterOp(source, _) => trusted(source)
       case Plan.FlatMapOp(source, _) => trusted(source)
-      case Plan.KeysOp(source) => trusted(source)
-      case Plan.ValuesOp(source) => trusted(source)
       case Plan.MapValuesOp(source, _) => trusted(source)
       case Plan.MapIntKeyOp(source, _) => trusted(source)
       case Plan.FilterKeysOp(source, _) => trusted(source)
@@ -292,7 +294,7 @@ private[execution] object RowBoundary:
   private def narrowRel(rel: Rel): Boolean = rel match
     case Rel.Scan(_, _) => true
     case Rel.Filter(input, _, _) => narrowRel(input)
-    case Rel.Project(input, _) => narrowRel(input)
+    case Rel.Project(input, _, None) => narrowRel(input)
     case _ => false
 
   private def numeric(descriptor: Plan.SourceDescriptor): Boolean =

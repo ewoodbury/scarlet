@@ -396,27 +396,16 @@ object StageBuilder:
       case distinct @ Plan.RelOp(Rel.Distinct(_, Some(_)), Vector(source)) =>
         DistinctStages.attach(ctx, distinct, source, builderMap, dependencies)
 
-      case Plan.KeysOp(sourcePlan) =>
+      case picked @ Plan.RelOp(Rel.Project(_, _, Some(_)), Vector(sourcePlan)) =>
         val (sourceStageId, _) = buildStagesFromPlan(ctx, sourcePlan, builderMap, dependencies)
         val resultId = appendOperation(
           ctx,
           sourceStageId,
-          Operation.fromPlan(plan),
+          Operation.fromPlan(picked),
           builderMap,
           dependencies,
         )
-        (resultId, Some(plan))
-
-      case Plan.ValuesOp(sourcePlan) =>
-        val (sourceStageId, _) = buildStagesFromPlan(ctx, sourcePlan, builderMap, dependencies)
-        val resultId = appendOperation(
-          ctx,
-          sourceStageId,
-          Operation.fromPlan(plan),
-          builderMap,
-          dependencies,
-        )
-        (resultId, Some(plan))
+        (resultId, Some(picked))
 
       case Plan.MapValuesOp(sourcePlan, _) =>
         val (sourceStageId, _) = buildStagesFromPlan(ctx, sourcePlan, builderMap, dependencies)

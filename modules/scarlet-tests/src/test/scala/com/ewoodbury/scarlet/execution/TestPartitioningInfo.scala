@@ -117,10 +117,10 @@ class TestPartitioningInfo extends AnyFlatSpec with Matchers:
   "narrow key ops" should "drop hash on keys and values and keep it on mapValues" in {
     val partitioned = Plan.PartitionByOp(pairs(1), 4)
 
-    finalStage(Plan.KeysOp(partitioned)).outputPartitioning shouldBe Some(
+    finalStage(TypedKeyValue.keys(partitioned)).outputPartitioning shouldBe Some(
       PartitioningInfo.unknown(4),
     )
-    finalStage(Plan.ValuesOp(partitioned)).outputPartitioning shouldBe Some(
+    finalStage(TypedKeyValue.values(partitioned)).outputPartitioning shouldBe Some(
       PartitioningInfo.unknown(4),
     )
     finalStage(Plan.MapValuesOp(partitioned, (v: Int) => v + 1)).outputPartitioning shouldBe Some(

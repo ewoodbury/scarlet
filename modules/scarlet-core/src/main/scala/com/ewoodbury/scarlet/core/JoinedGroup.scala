@@ -18,7 +18,7 @@ private[core] object JoinedGroup:
     case Rel.Aggregate(input, Vector(key), measures, None) =>
       val (join, at) = input match
         case join: Rel.Join => (Some(join), (o: Int) => Option(o))
-        case Rel.Project(join: Rel.Join, spec) =>
+        case Rel.Project(join: Rel.Join, spec, None) =>
           (Some(join), (o: Int) => spec.lift(o).collect { case (Expr.Col(c), _) => c })
         case _ => (None, (_: Int) => None)
       join.flatMap {

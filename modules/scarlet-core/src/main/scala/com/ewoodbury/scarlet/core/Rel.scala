@@ -30,7 +30,13 @@ enum Rel:
    * that cannot name its element kind is not lowered and does not fall back to a row read.
    */
   case FilterOpaque(input: Rel, fn: AnyRef)
-  case Project(input: Rel, spec: Vector[(Expr, String)])
+
+  /**
+   * A projection. A wide SQL project and an element-chain map leave [[ColumnPick]] unset. A typed
+   * `keys` or `values` stores [[Rel.ElemScan]] and sets the pick; the child plan is the one
+   * source.
+   */
+  case Project(input: Rel, spec: Vector[(Expr, String)], pick: Option[ColumnPick] = None)
   case Join(
       left: Rel,
       right: Rel,

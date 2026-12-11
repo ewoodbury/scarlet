@@ -8,7 +8,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.{BatchCodec, ColumnBatch, ColumnReduce}
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{ColumnPick, Plan, Rel, ScarletConf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -290,8 +290,16 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   private def gatheredSum(plan: Plan[Int]): Long =
     val projected = ColumnarPlanner.lower(plan).getOrElse(fail("expected a columnar plan"))
     val (source, child, ordinal) = (plan, projected) match
-      case (Plan.KeysOp(source), PhysicalOp.Column(child, 0)) => (source, child, 0)
-      case (Plan.ValuesOp(source), PhysicalOp.Column(child, 1)) => (source, child, 1)
+      case (
+            Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Key)), Vector(source)),
+            PhysicalOp.Column(child, 0),
+          ) =>
+        (source, child, 0)
+      case (
+            Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Value)), Vector(source)),
+            PhysicalOp.Column(child, 1),
+          ) =>
+        (source, child, 1)
       case _ => fail(s"expected a pair projection, got $projected")
     val batches = ColumnarInterpreter.pairsOf(
       ColumnarInterpreter.interpret(source, child, None, preserveAbsence = true),

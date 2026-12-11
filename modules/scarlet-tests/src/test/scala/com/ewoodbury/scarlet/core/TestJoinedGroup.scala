@@ -19,6 +19,7 @@ class TestJoinedGroup extends AnyFlatSpec with Matchers:
     case Rel.Project(
           Rel.Join(_: Rel.Aggregate, _: Rel.Aggregate, _, _, _, false, JoinPlace.Wide, _),
           _,
+          None,
         ) =>
       true
     case _ => false

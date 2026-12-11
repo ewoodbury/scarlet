@@ -26,13 +26,18 @@ object Optimize:
     // An element chain has no columns to prune, and its filter is a closure, not a compare.
     case Rel.ElemScan(_) => rel
     case Rel.FilterOpaque(input, fn) => Rel.FilterOpaque(simplify(input), fn)
-    case Rel.Project(input, outer) if barrier(outer) => Rel.Project(simplify(input), outer)
-    case Rel.Project(input, outer) =>
+    // A typed keys or values is an element project. Its pick, not its empty spec, names the
+    // output column, so no wide project rewrite applies.
+    case project @ Rel.Project(_, _, Some(_)) => project
+    case Rel.Project(input, outer, None) if barrier(outer) =>
+      Rel.Project(simplify(input), outer)
+    case Rel.Project(input, outer, None) =>
       val spec = outer.map((expr, name) => folded(expr) -> name)
       simplify(input) match
         case same if identity(same, spec) => same
-        case kept @ Rel.Project(_, inner) if barrier(inner) => Rel.Project(kept, spec)
-        case Rel.Project(innerInput, inner) if spec.forall(o => readsWithin(o._1, inner.size)) =>
+        case kept @ Rel.Project(_, inner, None) if barrier(inner) => Rel.Project(kept, spec)
+        case Rel.Project(innerInput, inner, None)
+            if spec.forall(o => readsWithin(o._1, inner.size)) =>
           simplify(
             Rel.Project(innerInput, spec.map((e, n) => Expr.substitute(e, inner(_)._1) -> n)),
           )
@@ -54,8 +59,9 @@ object Optimize:
             case None => Rel.Project(other, spec)
     case Rel.Filter(input, column, compare) =>
       simplify(input) match
-        case kept @ Rel.Project(_, spec) if barrier(spec) => Rel.Filter(kept, column, compare)
-        case Rel.Project(inner, spec) =>
+        case kept @ Rel.Project(_, spec, None) if barrier(spec) =>
+          Rel.Filter(kept, column, compare)
+        case Rel.Project(inner, spec, None) =>
           spec.lift(column) match
             case Some((Expr.Col(source), _)) =>
               simplify(Rel.Project(Rel.Filter(inner, source, compare), spec))
@@ -104,8 +110,8 @@ object Optimize:
           case other => Rel.Sort(other, keys, None)
     case Rel.Limit(input, count, skip) =>
       simplify(input) match
-        case kept @ Rel.Project(_, spec) if barrier(spec) => Rel.Limit(kept, count, skip)
-        case Rel.Project(inner, spec) =>
+        case kept @ Rel.Project(_, spec, None) if barrier(spec) => Rel.Limit(kept, count, skip)
+        case Rel.Project(inner, spec, None) =>
           simplify(Rel.Project(Rel.Limit(inner, count, skip), spec))
         // Limit(Limit(x, c1, s1), c2, s2) keeps min(c2, max(0, c1 - s2)) rows after s1 + s2.
         // A sort between the two limits is left in place, so a re-sort is not skipped.
@@ -258,7 +264,7 @@ object Optimize:
 
   private def innerJoin(rel: Rel): Boolean = rel match
     case join: Rel.Join => join.place == JoinPlace.Wide && !join.outer
-    case Rel.Project(input, _) => innerJoin(input)
+    case Rel.Project(input, _, None) => innerJoin(input)
     case _ => false
 
   private def unique(names: Vector[String]): Boolean = names.distinct.size == names.size
@@ -278,7 +284,7 @@ object Optimize:
 
   private def prunedJoin(join: Rel.Join, outer: Vector[(Expr, String)]): Rel =
     pushedComputes(join, outer) match
-      case Some(Rel.Project(moved: Rel.Join, spec)) =>
+      case Some(Rel.Project(moved: Rel.Join, spec, None)) =>
         simplify(
           Rel.Project(
             moved.copy(left = simplify(moved.left), right = simplify(moved.right)),
@@ -349,8 +355,8 @@ object Optimize:
       dropUnreadUnder(inner, needed).map(pruned => Rel.Limit(pruned, count, skip))
     case Rel.Filter(inner, column, compare) =>
       dropUnreadUnder(inner, needed + column).map(pruned => Rel.Filter(pruned, column, compare))
-    case Rel.Project(_, spec) if barrier(spec) => None
-    case Rel.Project(inner, spec) =>
+    case Rel.Project(_, spec, None) if barrier(spec) => None
+    case Rel.Project(inner, spec, None) =>
       val used = needed.filter(ordinal => ordinal >= 0 && ordinal < spec.size)
       if used.nonEmpty && used.max + 1 < spec.size then
         Some(simplify(Rel.Project(inner, spec.take(used.max + 1))))
@@ -376,7 +382,7 @@ object Optimize:
   private def literals(rel: Rel): Option[Vector[Option[ColumnLiteral]]] = rel match
     case Rel.Scan(schema, _) => Some(Vector.fill(schema.fields.size)(None))
     case Rel.Filter(input, _, _) => literals(input)
-    case Rel.Project(input, spec) =>
+    case Rel.Project(input, spec, None) =>
       literals(input).map(cols => spec.map((expr, _) => valueOf(expr, cols)))
     case Rel.Sort(input, _, _) => literals(input)
     case Rel.Limit(input, _, _) => literals(input)
@@ -394,7 +400,8 @@ object Optimize:
     case Rel.ElemScan(_) => None
     case Rel.FilterOpaque(input, _) => width(input)
     case Rel.Filter(input, _, _) => width(input)
-    case Rel.Project(_, spec) => Some(spec.size)
+    case Rel.Project(_, _, Some(_)) => None
+    case Rel.Project(_, spec, None) => Some(spec.size)
     case Rel.Join(left, right, _, rightKey, _, _, JoinPlace.Wide, _) =>
       for
         leftWidth <- width(left)

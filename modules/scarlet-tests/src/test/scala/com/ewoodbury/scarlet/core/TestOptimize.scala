@@ -686,7 +686,7 @@ class TestOptimize extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     )
     val pushed = Optimize.simplify(rel)
     def joinLeft(r: Rel): Option[Rel] = r match
-      case Rel.Project(input, _) => joinLeft(input)
+      case Rel.Project(input, _, None) => joinLeft(input)
       case Rel.Join(l, _, _, _, _, _, _, _) => Some(l)
       case _ => None
     // The literal folds into the divide; only the divide moves left.

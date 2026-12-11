@@ -87,12 +87,12 @@ class TestWideOracle extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   private def joinScans(rel: Rel): Option[(Option[Long], Option[Long])] = rel match
     case Rel.Join(Rel.Scan(_, leftRows), Rel.Scan(_, rightRows), _, _, _, _, _, _) =>
       Some((leftRows, rightRows))
-    case Rel.Project(input, _) => joinScans(input)
+    case Rel.Project(input, _, None) => joinScans(input)
     case _ => None
 
   private def firstScan(rel: Rel): Option[Long] = rel match
     case Rel.Scan(_, rows) => rows
-    case Rel.Project(input, _) => firstScan(input)
+    case Rel.Project(input, _, None) => firstScan(input)
     case Rel.Filter(input, _, _) => firstScan(input)
     case Rel.Sort(input, _, _) => firstScan(input)
     case Rel.Aggregate(input, _, _, _) => firstScan(input)
