@@ -400,6 +400,23 @@ class TestJoins extends AnyFlatSpec with Matchers {
       }
       .toSet
 
+  it should "join two typed int sorts" in {
+    val left = DistCollection.ofIntPairs(Array(2, 1), Array(20, 10), 2).sortByIntKey
+    val right = DistCollection.ofIntPairs(Array(1, 3), Array(11, 30), 2).sortByIntKey
+    val joined = left.join(right)
+    joined.plan match
+      case Plan.RelOp(
+            Rel.Join(_, _, _, _, _, _, JoinPlace.Inner, _),
+            Vector(
+              Plan.RelOp(Rel.Sort(_, _, Some(SortKind.IntKey)), _),
+              Plan.RelOp(Rel.Sort(_, _, Some(SortKind.IntKey)), _),
+            ),
+          ) =>
+        ()
+      case other => fail(s"expected a join over two typed sorts, got $other")
+    joined.collect().toVector.sortBy(_._1) shouldBe Vector((1, (10, 11)))
+  }
+
   @SuppressWarnings(Array("org.wartremover.warts.Null", "org.wartremover.warts.Equals"))
   private def nullKey(value: Int): (String, Int) = (null: String) -> value
 
