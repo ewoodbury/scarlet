@@ -10,8 +10,6 @@ object RelOf:
     case Plan.RelOp(rel, _) => Some(rel)
     case Plan.Source(_, _) =>
       WideFields.known(plan).map(fields => Rel.Scan(Schema(fields)))
-    case Plan.WindowOp(source, partitions, keys, calls, frame) =>
-      fromWide(source).map(input => Rel.Window(input, partitions, keys, calls, frame))
     case _ => None
 
   /**

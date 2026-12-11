@@ -880,12 +880,15 @@ class TestColumnarContract
       ExcludedCase("except", TypedSet.except[Int](intSource, intSource, false)),
       ExcludedCase(
         "window",
-        Plan.WindowOp(
-          intSource,
-          Vector.empty,
-          Vector.empty,
-          Vector(WindowCall(WindowFn.RowNumber, "rn")),
-          WindowFrame.wholePartition,
+        Plan.RelOp(
+          Rel.Window(
+            Rel.ElemScan(),
+            Vector.empty,
+            Vector.empty,
+            Vector(WindowCall(WindowFn.RowNumber, "rn")),
+            WindowFrame.wholePartition,
+          ),
+          Vector(intSource),
         ),
       ),
       ExcludedCase("sortBy", Plan.SortByOp(intSource, (value: Int) => value, Ordering.Int)),

@@ -48,8 +48,6 @@ private[execution] trait ColumnarPlannerNodes:
       (lowerChild(left), lowerChild(right)) match
         case (Some(leftOp), Some(rightOp)) => SetOpLowering.except(leftOp, rightOp, all)
         case _ => None
-    case Plan.WindowOp(source, partitions, keys, calls, frame) =>
-      lowerChild(source).flatMap(child => WindowLowering(child, partitions, keys, calls, frame))
     case plan if JoinLowering.isJoin(plan) => JoinLowering.lower(plan, lowerChild)
     case Plan.RelOp(Rel.Sort(_, _, Some(kind)), Vector(source)) =>
       SortLowering.lowerKind(kind, source, lowerPlan)

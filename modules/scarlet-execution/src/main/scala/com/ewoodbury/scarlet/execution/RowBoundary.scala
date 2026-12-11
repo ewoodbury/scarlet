@@ -268,9 +268,10 @@ private[execution] object RowBoundary:
             Vector(left, right),
           ) =>
         trusted(left) && trusted(right)
+      case Plan.RelOp(Rel.Window(Rel.ElemScan(_), _, _, _, _), Vector(source)) =>
+        trusted(source)
       case Plan.RelOp(rel, sources) => narrowRel(rel) && sources.forall(trusted)
       case _: Plan.MapPartitionsOp[?, ?] => false
-      case Plan.WindowOp(source, _, _, _, _) => trusted(source)
       case Plan.CoGroupOp(left, right) => trusted(left) && trusted(right)
       case Plan.RepartitionOp(source, _) => trusted(source)
       case Plan.CoalesceOp(source, _) => trusted(source)

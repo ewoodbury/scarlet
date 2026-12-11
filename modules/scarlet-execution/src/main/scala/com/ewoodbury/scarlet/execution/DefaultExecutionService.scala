@@ -123,11 +123,6 @@ class DefaultExecutionService extends ExecutionService {
     case Plan.RelOp(rel, sources) =>
       relPartitions(rel, sources, query)
 
-    case Plan.WindowOp(source, partitions, keys, calls, frame) =>
-      ColumnarPlanner
-        .tryRun(plan, query)
-        .getOrElse(rowWindow(source, partitions, keys, calls, frame, query))
-
     case _ =>
       ColumnarPlanner
         .tryRun(plan, query)
@@ -185,16 +180,6 @@ class DefaultExecutionService extends ExecutionService {
         }
       }
       Seq(Partition(first.toSeq))
-
-  private def rowWindow[A](
-      source: Plan[A],
-      partitions: Vector[Int],
-      keys: Vector[SortKey],
-      calls: Vector[WindowCall],
-      frame: WindowFrame,
-      query: QueryContext,
-  ): Seq[Partition[A]] =
-    WindowRows.rank(executePartitions(source, query), partitions, keys, calls, frame)
 
   def count[A](plan: Plan[A]): Long =
     runPublic(query => count(plan, query))

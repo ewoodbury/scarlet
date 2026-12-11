@@ -509,8 +509,8 @@ object StageBuilder:
       case Plan.RelOp(
             Rel.Intersect(_, _, _, Some(_)) | Rel.Except(_, _, _, Some(_)),
             _,
-          ) | _: Plan.WindowOp[_] =>
-        throw new IllegalStateException("set and window ops run through DefaultExecutionService")
+          ) =>
+        throw new IllegalStateException("set ops run through DefaultExecutionService")
 
       // Wide transformations (create shuffle boundaries). Keyed aggregates share one attach.
       case agg @ Plan.RelOp(Rel.Aggregate(_, _, _, Some(kind)), Vector(source)) =>

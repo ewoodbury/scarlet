@@ -20,7 +20,7 @@ private[scarlet] object WideFields:
           Some(first)
         case _ =>
           None
-    case Plan.WindowOp(source, _, _, calls, _) =>
+    case Plan.RelOp(Rel.Window(Rel.ElemScan(_), _, _, calls, _), Vector(source)) =>
       known(source).map(fields => fields ++ calls.map(call => WindowFn.fieldOf(call, fields)))
     case Plan.RelOp(Rel.Distinct(_, Some(_)), Vector(source)) => known(source)
     case Plan.RelOp(

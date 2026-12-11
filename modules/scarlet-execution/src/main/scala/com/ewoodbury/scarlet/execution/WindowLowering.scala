@@ -3,10 +3,10 @@ package com.ewoodbury.scarlet.execution
 import com.ewoodbury.scarlet.core.{SortKey, WindowCall, WindowFrame}
 
 /**
- * Lowering for [[com.ewoodbury.scarlet.core.Plan.WindowOp]].
+ * Lowering for [[com.ewoodbury.scarlet.core.Rel.Window]].
  *
  * A wide column tree with a known schema lowers to [[PhysicalOp.WideWindow]]. Any other kind stays
- * on the row path.
+ * on the row path. The trace name stays `WindowOp`.
  */
 private[execution] object WindowLowering:
 
