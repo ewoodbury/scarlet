@@ -1,13 +1,14 @@
 package com.ewoodbury.scarlet.core
 
 /**
- * Opens a typed aggregate or a typed set operation at the root.
+ * Opens a typed aggregate at the root.
  *
- * A typed sort stays [[Rel.Sort]]. A typed distinct stays [[Rel.Distinct]].
+ * A typed sort stays [[Rel.Sort]]. A typed distinct stays [[Rel.Distinct]]. A typed set stays
+ * [[Rel.Union]], [[Rel.Intersect]], or [[Rel.Except]].
  *
- * Each family rewrites only that root. A matcher that looks at a child opens that child.
+ * The aggregate rewrites only that root. A matcher that looks at a child opens that child.
  */
 private[scarlet] object TypedOpen:
 
   def apply[A](plan: Plan[A]): Plan[A] =
-    TypedSet.opened(TypedAggregate.opened(plan))
+    TypedAggregate.opened(plan)

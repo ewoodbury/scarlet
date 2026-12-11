@@ -5,9 +5,7 @@ package com.ewoodbury.scarlet.core
  *
  * The child plans are the rel sources. Each rel input is a placeholder, the same way a typed
  * distinct stores [[Rel.ElemScan]]. Wide SQL leaves the kind unset and stores the wide rels
- * themselves. [[opened]] turns a typed rel into the plan node the row stage and the columnar
- * planner already match. It rewrites only the root. A matcher that looks at a child opens that
- * child. The public plan stays the rel.
+ * themselves. The row stage and the columnar planner match this rel. There is no second plan node.
  */
 @SuppressWarnings(
   Array(
@@ -47,20 +45,6 @@ private[scarlet] object TypedSet:
         right,
       ),
     ).asInstanceOf[Plan[A]]
-
-  /**
-   * The old plan node when `plan` is a typed set operation. Any other node is returned as it is,
-   * children included. Calling this again on the result changes nothing.
-   */
-  def opened[A](plan: Plan[A]): Plan[A] = plan match
-    case Plan.RelOp(Rel.Union(_, _, Some(_)), Vector(left, right)) =>
-      // `Plan` is invariant, and `union` erases the element type. The sources are that element.
-      Plan.UnionOp(left.asInstanceOf[Plan[A]], right.asInstanceOf[Plan[A]])
-    case Plan.RelOp(Rel.Intersect(_, _, all, Some(_)), Vector(left, right)) =>
-      Plan.IntersectOp(left.asInstanceOf[Plan[A]], right.asInstanceOf[Plan[A]], all)
-    case Plan.RelOp(Rel.Except(_, _, all, Some(_)), Vector(left, right)) =>
-      Plan.ExceptOp(left.asInstanceOf[Plan[A]], right.asInstanceOf[Plan[A]], all)
-    case other => other
 
   private def typed(rel: Rel, left: Plan[?], right: Plan[?]): Plan[?] =
     Plan.RelOp(rel, Vector(left, right))

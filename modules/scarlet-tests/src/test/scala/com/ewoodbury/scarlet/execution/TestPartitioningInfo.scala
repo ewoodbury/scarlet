@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, StageId}
+import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, StageId, TypedSet}
 
 /**
  * Row-path partitioning metadata: distribution, ordering, and layout.
@@ -126,7 +126,7 @@ class TestPartitioningInfo extends AnyFlatSpec with Matchers:
   }
 
   "union" should "drop partitioning metadata" in {
-    finalStage(Plan.UnionOp(source(1), source(2))).outputPartitioning shouldBe
+    finalStage(TypedSet.union[Int](source(1), source(2))).outputPartitioning shouldBe
       Option.empty[PartitioningInfo]
   }
 

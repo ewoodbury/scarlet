@@ -5,7 +5,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Plan, Rel, ScarletConf, SetKind, TypedSet}
+import com.ewoodbury.scarlet.core.{Plan, Rel, ScarletConf, SetKind, SortKind}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /** Columnar union: concatenation of two same-kind inputs, duplicates kept. */
@@ -35,7 +35,6 @@ class TestUnion extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         leftPlan shouldBe left.plan
         rightPlan shouldBe right.plan
       case other => fail(s"expected a typed union, got $other")
-    TypedSet.opened(union.plan) shouldBe a[Plan.UnionOp[_]]
 
     union.collect() shouldBe Seq(1, 2, 2, 3)
     ColumnarPlanner.partitioning(union.plan).map(_.numPartitions) shouldBe Some(4)
@@ -85,7 +84,6 @@ class TestUnion extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         leftPlan shouldBe left.plan
         rightPlan shouldBe right.plan
       case other => fail(s"expected a typed intersect, got $other")
-    TypedSet.opened(shared.plan) shouldBe a[Plan.IntersectOp[_]]
     val dropped = left.except(right)
     dropped.plan match
       case Plan.RelOp(
@@ -94,7 +92,6 @@ class TestUnion extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
           ) =>
         ()
       case other => fail(s"expected a typed except, got $other")
-    TypedSet.opened(dropped.plan) shouldBe a[Plan.ExceptOp[_]]
     shared.collect().toSeq.sorted shouldBe Seq(2)
     dropped.collect().toSeq.sorted shouldBe Seq(1)
   }
@@ -125,4 +122,26 @@ class TestUnion extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     union.collect().toSeq.sorted shouldBe Seq(1, 2, 2, 3)
     left.intersect(right).collect().toSeq.sorted shouldBe Seq(2)
     left.except(right).collect().toSeq.sorted shouldBe Seq(1)
+  }
+
+  it should "union two typed int sorts" in {
+    val left = DistCollection.ofIntPairs(Array(2, 1), Array(20, 10), 2)
+    val right = DistCollection.ofIntPairs(Array(0), Array(1), 1)
+    val union = left.sortByIntKey.union(right.sortByIntKey)
+    union.plan match
+      case Plan.RelOp(
+            Rel.Union(Rel.ElemScan(_), Rel.ElemScan(_), Some(SetKind.Element)),
+            Vector(
+              Plan.RelOp(Rel.Sort(_, _, Some(SortKind.IntKey)), _),
+              Plan.RelOp(Rel.Sort(_, _, Some(SortKind.IntKey)), _),
+            ),
+          ) =>
+        ()
+      case other => fail(s"expected a union of typed sorts, got $other")
+    union.collect().toVector.sortBy(_._1) shouldBe left
+      .sortBy(_._1)
+      .union(right.sortBy(_._1))
+      .collect()
+      .toVector
+      .sortBy(_._1)
   }

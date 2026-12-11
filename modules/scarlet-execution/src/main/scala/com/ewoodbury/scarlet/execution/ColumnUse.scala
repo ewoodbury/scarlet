@@ -49,7 +49,10 @@ private[execution] object ColumnUse:
     case (Plan.MapOp(source, _), PhysicalOp.Project(child)) =>
       // The mapper sees the whole input record. An element project reads no pair ordinal.
       walk(source, child, parent union consumedOrdinals(child.kind))
-    case (Plan.UnionOp(left, right), PhysicalOp.Union(leftOp, rightOp)) =>
+    case (
+          Plan.RelOp(Rel.Union(_, _, Some(_)), Vector(left, right)),
+          PhysicalOp.Union(leftOp, rightOp),
+        ) =>
       walk(left, leftOp, parent) union walk(right, rightOp, parent)
     case (
           Plan.RelOp(Rel.Distinct(_, Some(_)), Vector(source)),
@@ -61,9 +64,15 @@ private[execution] object ColumnUse:
           PhysicalOp.WideDistinct(child),
         ) =>
       walk(source, child, parent)
-    case (Plan.IntersectOp(left, right, _), PhysicalOp.WideIntersect(leftOp, rightOp, _)) =>
+    case (
+          Plan.RelOp(Rel.Intersect(_, _, _, Some(_)), Vector(left, right)),
+          PhysicalOp.WideIntersect(leftOp, rightOp, _),
+        ) =>
       walk(left, leftOp, parent) union walk(right, rightOp, parent)
-    case (Plan.ExceptOp(left, right, _), PhysicalOp.WideExcept(leftOp, rightOp, _)) =>
+    case (
+          Plan.RelOp(Rel.Except(_, _, _, Some(_)), Vector(left, right)),
+          PhysicalOp.WideExcept(leftOp, rightOp, _),
+        ) =>
       walk(left, leftOp, parent) union walk(right, rightOp, parent)
     case (
           Plan.WindowOp(source, partitions, keys, _, _),
@@ -197,8 +206,7 @@ private[execution] object ColumnUse:
     case Plan.ReduceByKeyOp(source, _) => Some(source)
     case Plan.SortByOp(source, _, _) => Some(source)
     case Plan.RelOp(Rel.Sort(_, _, Some(_)), Vector(source)) => Some(source)
-    case Plan.Source(_, _) | Plan.UnionOp(_, _) | Plan.IntersectOp(_, _, _) |
-        Plan.ExceptOp(_, _, _) | Plan.JoinOp(_, _, _) | Plan.LeftOuterJoinOp(_, _, _) |
+    case Plan.Source(_, _) | Plan.JoinOp(_, _, _) | Plan.LeftOuterJoinOp(_, _, _) |
         Plan.RightOuterJoinOp(_, _, _) | Plan.FullOuterJoinOp(_, _, _) | Plan.CoGroupOp(_, _) |
         Plan.RelOp(_, _) =>
       None

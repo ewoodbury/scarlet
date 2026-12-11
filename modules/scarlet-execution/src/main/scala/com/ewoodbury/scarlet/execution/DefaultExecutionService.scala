@@ -105,27 +105,22 @@ class DefaultExecutionService extends ExecutionService {
     case Plan.RelOp(Rel.Distinct(_, Some(_)), _) =>
       ColumnarPlanner.tryRun(plan, query).getOrElse(runRow(plan, query))
 
-    // A typed set operation is the old element union, intersect, or except. Wide SQL leaves the
-    // kind unset and stays on [[RelStage]].
-    case Plan.RelOp(
-          Rel.Union(_, _, Some(_)) | Rel.Intersect(_, _, _, Some(_)) |
-          Rel.Except(_, _, _, Some(_)),
-          _,
-        ) =>
-      executePartitions(TypedSet.opened(plan), query)
+    // A typed union is [[Rel.Union]]. Wide SQL leaves the kind unset and stays on [[RelStage]].
+    case Plan.RelOp(Rel.Union(_, _, Some(_)), _) =>
+      ColumnarPlanner.tryRun(plan, query).getOrElse(runRow(plan, query))
 
-    case Plan.RelOp(rel, sources) =>
-      relPartitions(rel, sources, query)
-
-    case Plan.IntersectOp(left, right, all) =>
+    case Plan.RelOp(Rel.Intersect(_, _, all, Some(_)), Vector(left, right)) =>
       ColumnarPlanner
         .tryRun(plan, query)
         .getOrElse(rowSet(left, right, query, present = true, all))
 
-    case Plan.ExceptOp(left, right, all) =>
+    case Plan.RelOp(Rel.Except(_, _, all, Some(_)), Vector(left, right)) =>
       ColumnarPlanner
         .tryRun(plan, query)
         .getOrElse(rowSet(left, right, query, present = false, all))
+
+    case Plan.RelOp(rel, sources) =>
+      relPartitions(rel, sources, query)
 
     case Plan.WindowOp(source, partitions, keys, calls, frame) =>
       ColumnarPlanner
@@ -147,21 +142,24 @@ class DefaultExecutionService extends ExecutionService {
     ),
   )
   private def rowSet[A](
-      left: Plan[A],
-      right: Plan[A],
+      left: Plan[?],
+      right: Plan[?],
       query: QueryContext,
       present: Boolean,
       all: Boolean,
   ): Seq[Partition[A]] =
+    // Plan is invariant. The sources of a typed set are that element's plans.
+    val leftPlan = left.asInstanceOf[Plan[A]]
+    val rightPlan = right.asInstanceOf[Plan[A]]
     if all then
       val remaining = scala.collection.mutable.HashMap.empty[A, Int]
-      executePartitions(right, query).foreach { partition =>
+      executePartitions(rightPlan, query).foreach { partition =>
         partition.data.foreach { row =>
           remaining.update(row, remaining.getOrElse(row, 0) + 1)
         }
       }
       val kept = scala.collection.mutable.ArrayBuffer.empty[A]
-      executePartitions(left, query).foreach { partition =>
+      executePartitions(leftPlan, query).foreach { partition =>
         partition.data.foreach { row =>
           val count = remaining.getOrElse(row, 0)
           if present then
@@ -175,11 +173,11 @@ class DefaultExecutionService extends ExecutionService {
       Seq(Partition(kept.toSeq))
     else
       val rightSeen = scala.collection.mutable.HashSet.empty[A]
-      executePartitions(right, query).foreach { partition =>
+      executePartitions(rightPlan, query).foreach { partition =>
         partition.data.foreach(row => rightSeen.add(row))
       }
       val first = scala.collection.mutable.LinkedHashSet.empty[A]
-      executePartitions(left, query).foreach { partition =>
+      executePartitions(leftPlan, query).foreach { partition =>
         partition.data.foreach { row =>
           if rightSeen.contains(row) == present then first.add(row)
           ()
@@ -227,7 +225,7 @@ class DefaultExecutionService extends ExecutionService {
             Rel.Except(_, _, _, Some(_)),
             _,
           ) =>
-        count(TypedSet.opened(plan), query)
+        ColumnarPlanner.tryCount(plan, query).getOrElse(countAfterMiss(plan, query))
       case Plan.RelOp(rel, sources) =>
         RelStage.rowCount(rel, sources, query)
       case _ =>
@@ -557,7 +555,7 @@ class DefaultExecutionService extends ExecutionService {
             Rel.Except(_, _, _, Some(_)),
             _,
           ) =>
-        rowPartitions(TypedSet.opened(plan), query)
+        runRow(plan, query)
       case Plan.RelOp(rel, sources) if sources.nonEmpty =>
         relPartitions(rel, sources, query)
       case _ => runRow(plan, query)

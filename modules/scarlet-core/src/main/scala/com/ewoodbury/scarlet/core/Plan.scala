@@ -120,27 +120,6 @@ object Plan {
   case class FlatMapOp[A, B](source: Plan[A], f: A => IterableOnce[B]) extends Plan[B]
 
   /**
-   * Represents a union transformation.
-   * @param left
-   *   The left preceding plan node (producing elements of type A).
-   * @param right
-   *   The right preceding plan node (producing elements of type A).
-   */
-  case class UnionOp[A](left: Plan[A], right: Plan[A]) extends Plan[A]
-
-  /**
-   * Left rows that also appear on the right. Distinct keeps the first left copy. `all` keeps one
-   * copy per matching pair. Nulls in a column compare equal.
-   */
-  case class IntersectOp[A](left: Plan[A], right: Plan[A], all: Boolean = false) extends Plan[A]
-
-  /**
-   * Left rows that do not appear on the right. Distinct keeps the first left copy. `all` subtracts
-   * multiplicities. Nulls in a column compare equal.
-   */
-  case class ExceptOp[A](left: Plan[A], right: Plan[A], all: Boolean = false) extends Plan[A]
-
-  /**
    * Ranking or aggregate window over the source rows. Partition keys, then order keys, then the
    * input index. Each call appends one column. This is not a Plan.Wide* node.
    */

@@ -34,17 +34,17 @@ private[execution] trait ColumnarPlannerNodes:
     lowerPlan(plan).filter(SortLowering.acceptsAsChild)
 
   protected def lowerPlanNode(plan: Plan[_]): Option[PhysicalOp] = plan match
-    case Plan.UnionOp(left, right) =>
+    case Plan.RelOp(Rel.Union(_, _, Some(_)), Vector(left, right)) =>
       // A key map can still hold a null key. Union would publish it, and the pair decoder
       // rejects a clear bit. That shape stays on the row path.
       UnionLowering.lower(left, right, lowerChild).filterNot(MapIntKey.inTree)
     case Plan.RelOp(Rel.Distinct(_, Some(_)), Vector(source)) =>
       lowerChild(source).flatMap(DistinctLowering.apply)
-    case Plan.IntersectOp(left, right, all) =>
+    case Plan.RelOp(Rel.Intersect(_, _, all, Some(_)), Vector(left, right)) =>
       (lowerChild(left), lowerChild(right)) match
         case (Some(leftOp), Some(rightOp)) => SetOpLowering.intersect(leftOp, rightOp, all)
         case _ => None
-    case Plan.ExceptOp(left, right, all) =>
+    case Plan.RelOp(Rel.Except(_, _, all, Some(_)), Vector(left, right)) =>
       (lowerChild(left), lowerChild(right)) match
         case (Some(leftOp), Some(rightOp)) => SetOpLowering.except(leftOp, rightOp, all)
         case _ => None
