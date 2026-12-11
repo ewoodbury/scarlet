@@ -9,7 +9,7 @@ import com.ewoodbury.scarlet.core.*
 
 /**
  * A wide group, sort, or join above a typed row op still runs on the miss path: the child is
- * executed as rows in the same job, encoded once, and finished on [[ColumnStage]] with columnar
+ * executed as rows in the same job, encoded once, and finished on [[Executor]] with columnar
  * execution off. Results must match the test oracles.
  */
 class TestWideRowChildStages

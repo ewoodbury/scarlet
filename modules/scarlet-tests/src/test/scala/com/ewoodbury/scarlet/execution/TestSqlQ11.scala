@@ -9,7 +9,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
  * TPC-H 11. Supply cost times available quantity, for Germany, above a fraction of that total. The
- * fraction is a decimal. A France row stays out. The value sort lowers onto ColumnStage.
+ * fraction is a decimal. A France row stays out. The value sort lowers onto Executor.
  */
 class TestSqlQ11 extends AnyFlatSpec with Matchers with SqlBatch:
 

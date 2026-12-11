@@ -7,7 +7,7 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.Sql
 
 /**
- * SQL UNION ALL of compatible selects lowers onto ColumnStage. Results match optimize off, the row
+ * SQL UNION ALL of compatible selects lowers onto Executor. Results match optimize off, the row
  * path, and a small DuckDB oracle. UNION distinct still names the node.
  */
 class TestSqlUnionAll extends AnyFlatSpec with SqlBatch with SqlQueryCheck:

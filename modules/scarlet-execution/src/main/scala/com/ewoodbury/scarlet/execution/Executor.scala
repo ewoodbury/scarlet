@@ -19,7 +19,7 @@ import com.ewoodbury.scarlet.core.*
  * the shuffle. A sort emits one partition without a range shuffle. Rows are decoded only at the
  * action boundary.
  */
-private[execution] object ColumnStage:
+private[execution] object Executor:
 
   export NarrowPipeline.Step
 

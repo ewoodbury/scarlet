@@ -16,7 +16,7 @@ import com.ewoodbury.scarlet.support.Check
  * gather to one; a keyed group and a hash join emit one partition per shuffle bucket. Ordered
  * outputs compare in order; bucketed outputs compare as a bag.
  */
-class TestColumnStage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   override def beforeEach(): Unit =
     super.beforeEach()
@@ -462,7 +462,7 @@ class TestColumnStage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     planned.collect().toVector.map(_.cells)
 
   private def stage(planned: DistCollection[WideRow]): Seq[Partition[WideRow]] =
-    ColumnStage.run(lowered(planned), QueryContext.compatibility).getOrElse(fail("did not stage"))
+    Executor.run(lowered(planned), QueryContext.compatibility).getOrElse(fail("did not stage"))
 
   private def lowered(planned: DistCollection[WideRow]): PhysicalOp =
     ColumnarPlanner

@@ -17,8 +17,8 @@ import com.ewoodbury.scarlet.core.*
  * SELECT DISTINCT projects first, keeps the first copy of each projected row, then orders those
  * columns, then projects away any computed sort key, then limits. DISTINCT ON names the node. A
  * second key may descend, and a tie keeps input order. Three or more keys use the wide sort list,
- * which lowers onto ColumnStage. A float or a decimal key uses that list too. A scalar names the
- * node that asked for a tail, including DISTINCT.
+ * which lowers onto Executor. A float or a decimal key uses that list too. A scalar names the node
+ * that asked for a tail, including DISTINCT.
  */
 private[sql] object SqlFinish:
 
