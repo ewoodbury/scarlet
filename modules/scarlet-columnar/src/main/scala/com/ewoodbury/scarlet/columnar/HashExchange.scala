@@ -25,28 +25,14 @@ object HashExchange:
   ): Vector[ColumnBatch] =
     require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
     val keys = ColumnHash.int32At(batch, keyOrdinal)
-    val rows = batch.length
     // One partition already holds every row. Sharing the batch is safe when null keys are kept,
     // and when there is no null key to drop.
     if (shareWhole(keys, numPartitions, carryNullKeys)) then Vector(batch)
     else
-      val dest = new Array[Int](rows)
-      val counts = new Array[Int](numPartitions)
       val keyValues = keys.values
-      val keyWords = keys.validity.words
-      var row = 0
-      while (row < rows) {
-        if (Validity.isSet(keyWords, row)) then
-          val part = Math.floorMod(keyValues(row), numPartitions)
-          dest(row) = part
-          counts(part) += 1
-        else if (carryNullKeys) then
-          dest(row) = nullKeyPartition
-          counts(nullKeyPartition) += 1
-        else dest(row) = -1
-        row += 1
+      assignParts(batch, keys.validity.words, numPartitions, carryNullKeys) { row =>
+        Math.floorMod(keyValues(row), numPartitions)
       }
-      scatterToBuckets(batch, dest, counts)
 
   /**
    * Split one parent int bucket into `parts` pieces. The formula and null-key rule are in
@@ -62,28 +48,14 @@ object HashExchange:
     require(parentWidth > 0, s"parentWidth must be positive, got $parentWidth")
     require(parts > 0, s"parts must be positive, got $parts")
     val keys = ColumnHash.int32At(batch, keyOrdinal)
-    val rows = batch.length
     // One piece already holds every row. Sharing the batch is safe when null keys are kept,
     // and when there is no null key to drop. The quotient is irrelevant at one piece.
     if (shareWhole(keys, parts, carryNullKeys)) then Vector(batch)
     else
-      val dest = new Array[Int](rows)
-      val counts = new Array[Int](parts)
       val keyValues = keys.values
-      val keyWords = keys.validity.words
-      var row = 0
-      while (row < rows) {
-        if (Validity.isSet(keyWords, row)) then
-          val part = Math.floorMod(Math.floorDiv(keyValues(row), parentWidth), parts)
-          dest(row) = part
-          counts(part) += 1
-        else if (carryNullKeys) then
-          dest(row) = nullKeyPartition
-          counts(nullKeyPartition) += 1
-        else dest(row) = -1
-        row += 1
+      assignParts(batch, keys.validity.words, parts, carryNullKeys) { row =>
+        Math.floorMod(Math.floorDiv(keyValues(row), parentWidth), parts)
       }
-      scatterToBuckets(batch, dest, counts)
 
   /**
    * Partition on an `Int64` key. The bucket is `floorMod(Long.hashCode(key), numPartitions)`,
@@ -97,28 +69,14 @@ object HashExchange:
   ): Vector[ColumnBatch] =
     require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
     val keys = ColumnHash.int64At(batch, keyOrdinal)
-    val rows = batch.length
     // One partition already holds every row. Sharing the batch is safe when null keys are kept,
     // and when there is no null key to drop.
     if (shareWhole(keys, numPartitions, carryNullKeys)) then Vector(batch)
     else
-      val dest = new Array[Int](rows)
-      val counts = new Array[Int](numPartitions)
       val keyValues = keys.values
-      val keyWords = keys.validity.words
-      var row = 0
-      while (row < rows) {
-        if (Validity.isSet(keyWords, row)) then
-          val part = Math.floorMod(java.lang.Long.hashCode(keyValues(row)), numPartitions)
-          dest(row) = part
-          counts(part) += 1
-        else if (carryNullKeys) then
-          dest(row) = nullKeyPartition
-          counts(nullKeyPartition) += 1
-        else dest(row) = -1
-        row += 1
+      assignParts(batch, keys.validity.words, numPartitions, carryNullKeys) { row =>
+        Math.floorMod(java.lang.Long.hashCode(keyValues(row)), numPartitions)
       }
-      scatterToBuckets(batch, dest, counts)
 
   /**
    * Split one parent long bucket into `parts` pieces. The formula and null-key rule are in
@@ -134,29 +92,15 @@ object HashExchange:
     require(parentWidth > 0, s"parentWidth must be positive, got $parentWidth")
     require(parts > 0, s"parts must be positive, got $parts")
     val keys = ColumnHash.int64At(batch, keyOrdinal)
-    val rows = batch.length
     // One piece already holds every row. Sharing the batch is safe when null keys are kept,
     // and when there is no null key to drop. The quotient is irrelevant at one piece.
     if (shareWhole(keys, parts, carryNullKeys)) then Vector(batch)
     else
-      val dest = new Array[Int](rows)
-      val counts = new Array[Int](parts)
       val keyValues = keys.values
-      val keyWords = keys.validity.words
-      var row = 0
-      while (row < rows) {
-        if (Validity.isSet(keyWords, row)) then
-          val hash = java.lang.Long.hashCode(keyValues(row))
-          val part = Math.floorMod(Math.floorDiv(hash, parentWidth), parts)
-          dest(row) = part
-          counts(part) += 1
-        else if (carryNullKeys) then
-          dest(row) = nullKeyPartition
-          counts(nullKeyPartition) += 1
-        else dest(row) = -1
-        row += 1
+      assignParts(batch, keys.validity.words, parts, carryNullKeys) { row =>
+        val hash = java.lang.Long.hashCode(keyValues(row))
+        Math.floorMod(Math.floorDiv(hash, parentWidth), parts)
       }
-      scatterToBuckets(batch, dest, counts)
 
   /**
    * Partition every batch, then concatenate bucket `i` across batches. Bucket order follows
@@ -260,27 +204,13 @@ object HashExchange:
   ): Vector[ColumnBatch] =
     require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
     val keys = ColumnHash.decimalAt(batch, keyOrdinal)
-    val rows = batch.length
     if (shareWhole(keys, numPartitions, carryNullKeys)) then Vector(batch)
     else
-      val dest = new Array[Int](rows)
-      val counts = new Array[Int](numPartitions)
       val keyValues = keys.values
       val keyScale = keys.scale
-      val keyWords = keys.validity.words
-      var row = 0
-      while (row < rows) {
-        if (Validity.isSet(keyWords, row)) then
-          val part = Math.floorMod(DecimalRules.hash(keyValues(row), keyScale), numPartitions)
-          dest(row) = part
-          counts(part) += 1
-        else if (carryNullKeys) then
-          dest(row) = nullKeyPartition
-          counts(nullKeyPartition) += 1
-        else dest(row) = -1
-        row += 1
+      assignParts(batch, keys.validity.words, numPartitions, carryNullKeys) { row =>
+        Math.floorMod(DecimalRules.hash(keyValues(row), keyScale), numPartitions)
       }
-      scatterToBuckets(batch, dest, counts)
 
   /**
    * [[partitionAll]] for a decimal key. Bucket assignment is [[partitionDecimal]].
@@ -331,29 +261,15 @@ object HashExchange:
   ): Vector[ColumnBatch] =
     require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
     val keys = utf8At(batch, keyOrdinal)
-    val rows = batch.length
     // One partition already holds every row. Sharing the batch is safe when null keys are kept,
     // and when there is no null key to drop.
     if (shareWhole(keys, numPartitions, carryNullKeys)) then Vector(batch)
     else
       val hashes = StringHash.hashDictionary(keys.dictionary)
-      val dest = new Array[Int](rows)
-      val counts = new Array[Int](numPartitions)
       val codes = keys.codes
-      val keyWords = keys.validity.words
-      var row = 0
-      while (row < rows) {
-        if (Validity.isSet(keyWords, row)) then
-          val part = Math.floorMod(hashes(codes(row)), numPartitions)
-          dest(row) = part
-          counts(part) += 1
-        else if (carryNullKeys) then
-          dest(row) = nullKeyPartition
-          counts(nullKeyPartition) += 1
-        else dest(row) = -1
-        row += 1
+      assignParts(batch, keys.validity.words, numPartitions, carryNullKeys) { row =>
+        Math.floorMod(hashes(codes(row)), numPartitions)
       }
-      scatterToBuckets(batch, dest, counts)
 
   /**
    * [[partitionAll]] for a dictionary string key. Bucket assignment is [[partitionUtf8]].
@@ -387,30 +303,16 @@ object HashExchange:
     require(parentWidth > 0, s"parentWidth must be positive, got $parentWidth")
     require(parts > 0, s"parts must be positive, got $parts")
     val keys = utf8At(batch, keyOrdinal)
-    val rows = batch.length
     // One piece already holds every row. Sharing the batch is safe when null keys are kept,
     // and when there is no null key to drop. The quotient is irrelevant at one piece.
     if (shareWhole(keys, parts, carryNullKeys)) then Vector(batch)
     else
       val hashes = StringHash.hashDictionary(keys.dictionary)
-      val dest = new Array[Int](rows)
-      val counts = new Array[Int](parts)
       val codes = keys.codes
-      val keyWords = keys.validity.words
-      var row = 0
-      while (row < rows) {
-        if (Validity.isSet(keyWords, row)) then
-          val hash = hashes(codes(row))
-          val part = Math.floorMod(Math.floorDiv(hash, parentWidth), parts)
-          dest(row) = part
-          counts(part) += 1
-        else if (carryNullKeys) then
-          dest(row) = nullKeyPartition
-          counts(nullKeyPartition) += 1
-        else dest(row) = -1
-        row += 1
+      assignParts(batch, keys.validity.words, parts, carryNullKeys) { row =>
+        val hash = hashes(codes(row))
+        Math.floorMod(Math.floorDiv(hash, parentWidth), parts)
       }
-      scatterToBuckets(batch, dest, counts)
 
   /**
    * [[partitionAllUtf8]] for a second split inside a parent bucket. Piece assignment is
@@ -494,6 +396,34 @@ object HashExchange:
 
   private def shareWhole(keys: Column, parts: Int, carryNullKeys: Boolean): Boolean =
     parts == 1 && (carryNullKeys || ColumnHash.fullyPresent(keys))
+
+  /**
+   * Gives each row its part, `partOf(row)` for a set key bit; a null key goes to
+   * `nullKeyPartition` when `carryNullKeys` is set and is dropped otherwise. Then scatters.
+   * Inline, so each caller keeps its own row loop with its own hash.
+   */
+  private inline def assignParts(
+      batch: ColumnBatch,
+      keyWords: Array[Long],
+      parts: Int,
+      carryNullKeys: Boolean,
+  )(inline partOf: Int => Int): Vector[ColumnBatch] =
+    val rows = batch.length
+    val dest = new Array[Int](rows)
+    val counts = new Array[Int](parts)
+    var row = 0
+    while (row < rows) {
+      if (Validity.isSet(keyWords, row)) then
+        val part = partOf(row)
+        dest(row) = part
+        counts(part) += 1
+      else if (carryNullKeys) then
+        dest(row) = nullKeyPartition
+        counts(nullKeyPartition) += 1
+      else dest(row) = -1
+      row += 1
+    }
+    scatterToBuckets(batch, dest, counts)
 
   private def scatterToBuckets(
       batch: ColumnBatch,
