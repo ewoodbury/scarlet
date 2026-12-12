@@ -4,6 +4,8 @@ import java.util.concurrent.atomic.AtomicLong
 
 import com.ewoodbury.scarlet.core.{ColumnPick, Partition, Plan, Rel}
 
+import RowCells.{freeze, sameOrder}
+
 /**
  * A row parent that keeps a columnar child.
  *
@@ -211,43 +213,6 @@ private[execution] object RowBoundary:
     rows.iterator.flatMap { case (key, value) =>
       f(value).iterator.map(out => (key, out))
     }.toVector
-
-  private def sameOrder(decoded: Seq[Partition[_]], rows: Seq[Partition[_]]): Boolean =
-    decoded.lengthCompare(rows.length) == 0 && decoded.zip(rows).forall { (left, right) =>
-      cells(left.data) == cells(right.data)
-    }
-
-  private def cells(rows: Iterable[_]): Vector[Cell] =
-    rows.iterator.map(showCell).toVector
-
-  private def freeze[A](parts: Seq[Partition[A]]): Seq[Partition[A]] =
-    parts.map(part => Partition(part.data.iterator.toVector))
-
-  private enum Cell:
-    case Null
-    case Absent
-    case Wrapped(inner: Cell)
-    case Node(children: Vector[Cell])
-    case Leaf(kind: String, text: String)
-
-  /**
-   * One cell, with a null kept distinct from `0`.
-   *
-   * Named erasure boundary. `productElement` reads a null component without unboxing it. A string
-   * `"null"` is not a null cell.
-   */
-  private def showCell(cell: Any): Cell = cell match
-    case null => Cell.Null
-    case None => Cell.Absent
-    case Some(value) => Cell.Wrapped(showCell(value))
-    case product: Product =>
-      val children = (0 until product.productArity).map { index =>
-        showCell(product.productElement(index))
-      }
-      Cell.Node(children.toVector)
-    case other =>
-      val boxed = other.asInstanceOf[AnyRef]
-      Cell.Leaf(boxed.getClass.getName, String.valueOf(other))
 
   /**
    * A child whose sources are numeric arrays and which is not a join.
