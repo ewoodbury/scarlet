@@ -166,7 +166,7 @@ private[execution] trait ColumnarPlannerNodes:
       // or [[KernelChoice.Pipeline]]. This match does not pick the class.
       ProjectBinding.chain(child, steps)
     case PhysicalOp.Kind.Float32s =>
-      Float32Steps.lower(child, steps)
+      float32Steps(child, steps)
     case PhysicalOp.Kind.Pairs | PhysicalOp.Kind.Triples | PhysicalOp.Kind.LongPairs =>
       steps.foldLeft(Option(child)) { (current, step) =>
         current.flatMap(op => lowerElementStep(op, step))
@@ -479,3 +479,20 @@ private[execution] trait ColumnarPlannerNodes:
     val width = activeConf.defaultShufflePartitions
     require(width > 0, s"shuffle partitions must be positive, got $width")
     width
+
+  /**
+   * One float32 filter or one `Float => Float` map; two or more steps stay on rows.
+   * `ProjectBinding.elementKind` stays false, so this never enters the double pipeline.
+   */
+  private def float32Steps(
+      child: PhysicalOp,
+      steps: List[ColumnarPlanner.ElementStep],
+  ): Option[PhysicalOp] =
+    steps match
+      case List(ColumnarPlanner.ElementStep.Filter(_)) =>
+        FilterBinding.fixed(child, PhysicalOp.Slot.Element)
+      case List(ColumnarPlanner.ElementStep.Project(mapper))
+          if FunctionWitness.declaredElement(child.kind, mapper) =>
+        ProjectBinding.project(child)
+      case _ =>
+        None
