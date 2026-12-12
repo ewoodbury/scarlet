@@ -2,8 +2,6 @@ package com.ewoodbury.scarlet.columnar
 
 import java.util.concurrent.atomic.AtomicInteger
 
-import scala.annotation.tailrec
-
 import com.ewoodbury.scarlet.core.SortKey
 
 /**
@@ -13,11 +11,11 @@ import com.ewoodbury.scarlet.core.SortKey
  * batch, then the smaller row id. The selected and batch entries are [[WideOrder.sort]] and
  * [[WideOrder.top]] on those two keys, the same code as a SQL `ORDER BY`.
  *
- * [[takeOwned]] is a bounded heap over fully present int arrays. A stripe aliases the partition
- * arrays and offers each survivor in source order. It does not copy the arrays and it does not
- * build a survivor index. An empty step list keeps every row. Two int-slot steps are the same pair
- * of predicates a folded count applies. Stripes keep their own heaps and merge once, so the cut
- * does not change the winners.
+ * [[takeOwned]] is a bounded heap over fully present int arrays. A stripe wraps the partition
+ * arrays without copying them and runs the typed int filters as chunk kernels of
+ * [[NarrowPipeline.foldKept]], the pass a fused SQL filter takes, so each survivor reaches a
+ * [[Best]] heap in source order. An empty step list keeps every row. Stripes keep their own heaps
+ * and merge once, so the cut does not change the winners.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 private[scarlet] object IntTopN:
@@ -54,9 +52,8 @@ private[scarlet] object IntTopN:
    * `steps` empty keeps every row. Otherwise every step is an int key or value slot, applied in
    * order, and a failure stops the row. There is no validity bitmap: a null is not representable
    * on these arrays. Each stripe is one contiguous slice and holds those arrays by reference.
-   * `parallelism` stripes run at once. Each keeps its own [[WideOrder.RowHeap]] of `limit`. The
-   * winners line up in source order and one sort cuts them, so a tie still prefers the earlier
-   * row.
+   * `parallelism` stripes run at once. Each keeps its own [[Best]] of `limit`. The winners line up
+   * in source order and one sort cuts them, so a tie still prefers the earlier row.
    */
   def takeOwned(
       parts: Vector[(Array[Int], Array[Int])],
@@ -71,10 +68,18 @@ private[scarlet] object IntTopN:
       val total = ownedRows(parts)
       if (total == 0) then ColumnBatches.emptyIntPairs
       else
-        val prepared = prepare(steps)
+        val keeps = prepare(steps)
         val won = MorselScheduler.map(cut(parts, parallelism), parallelism) { (_, stripe) =>
           ColumnMetrics.fused()
-          best(stripe, prepared, math.min(limit, stripe.length))
+          val best = new Best(math.min(limit, stripe.length))
+          NarrowPipeline.foldKept(
+            stripe.batch,
+            keeps,
+            stripe.start,
+            stripe.start + stripe.length,
+            best,
+          )
+          best.ranked
         }
         packedPairs(won, limit)
 
@@ -105,8 +110,8 @@ private[scarlet] object IntTopN:
     )
 
   /**
-   * The [[takeOwned]] heap fed by a fused narrow pass ([[NarrowPipeline.fold]]): the `limit` best
-   * int pairs it is offered, value descending then key ascending. A null key or value is not
+   * The heap a fused narrow pass feeds ([[NarrowPipeline.fold]], and [[takeOwned]]): the `limit`
+   * best int pairs it is offered, value descending then key ascending. A null key or value is not
    * ranked; it sets [[sawNull]], and the caller then runs a path that orders nulls itself.
    */
   final class Best(limit: Int) extends NarrowPipeline.RowSink:
@@ -124,84 +129,6 @@ private[scarlet] object IntTopN:
     def keyColumn(column: Column, from: Int, until: Int): Unit = ()
 
     def ranked: Array[Long] = heap.ranked
-
-  /** The stripe's `limit` best survivors, each packed as in the final sort. */
-  private def best(
-      stripe: Stripe,
-      steps: List[(Int, Int => Boolean)],
-      limit: Int,
-  ): Array[Long] =
-    val keys = stripe.keys
-    val values = stripe.values
-    val heap = new WideOrder.RowHeap(limit, Earlier)
-    val (from, end) = (stripe.start, stripe.start + stripe.length)
-    def slot(ordinal: Int) = if ordinal == 0 then keys else values
-    // One small loop per step shape, so each compiles early and each call site sees one function.
-    steps match
-      case Nil => walkAll(heap, keys, values, from, end)
-      case (ordinal, keep) :: Nil => walkOne(heap, keys, values, from, end, slot(ordinal), keep)
-      case (left, keepLeft) :: (right, keepRight) :: Nil =>
-        walkTwo(heap, keys, values, from, end, slot(left), keepLeft, slot(right), keepRight)
-      case _ =>
-        var row = from
-        while row < end do
-          if keeps(steps, keys, values, row) then consider(heap, keys, values, row)
-          row += 1
-    heap.ranked
-
-  private def walkAll(
-      heap: WideOrder.RowHeap,
-      keys: Array[Int],
-      values: Array[Int],
-      from: Int,
-      end: Int,
-  ): Unit =
-    var row = from
-    while row < end do
-      consider(heap, keys, values, row)
-      row += 1
-
-  private def walkOne(
-      heap: WideOrder.RowHeap,
-      keys: Array[Int],
-      values: Array[Int],
-      from: Int,
-      end: Int,
-      column: Array[Int],
-      keep: Int => Boolean,
-  ): Unit =
-    var row = from
-    while row < end do
-      if keep(column(row)) then consider(heap, keys, values, row)
-      row += 1
-
-  private def walkTwo(
-      heap: WideOrder.RowHeap,
-      keys: Array[Int],
-      values: Array[Int],
-      from: Int,
-      end: Int,
-      one: Array[Int],
-      keepOne: Int => Boolean,
-      two: Array[Int],
-      keepTwo: Int => Boolean,
-  ): Unit =
-    var row = from
-    while row < end do
-      if keepOne(one(row)) && keepTwo(two(row)) then consider(heap, keys, values, row)
-      row += 1
-
-  /**
-   * Offers `row` ranked by its pair: value descending, then key ascending, as one signed long, so
-   * an equal rank is an equal pair and only the row order breaks it.
-   */
-  private inline def consider(
-      heap: WideOrder.RowHeap,
-      keys: Array[Int],
-      values: Array[Int],
-      row: Int,
-  ): Unit =
-    heap.offer(row, (~values(row).toLong << 32) | ((keys(row) ^ Int.MinValue) & 0xffffffffL))
 
   /** Rows arrive in order, so an equal pair keeps the earlier row. */
   private val Earlier: (Int, Int) => Boolean = (left, right) => left < right
@@ -290,6 +217,10 @@ private[scarlet] object IntTopN:
       val (keys, values) = rows.next()
       val length = keys.length
       if (length > 0) then
+        val all = Validity.allValid(length)
+        val columns =
+          Vector(Int32Column.of(keys, all, length), Int32Column.of(values, all, length))
+        val batch = new ColumnBatch(ColumnBatches.emptyIntPairs.schema, columns, length)
         val pieces = math.min(workers, length)
         val base = length / pieces
         val extra = length % pieces
@@ -297,25 +228,12 @@ private[scarlet] object IntTopN:
         var start = 0
         while (piece < pieces) {
           val width = base + (if (piece < extra) then 1 else 0)
-          acc = acc :+ new Stripe(keys, values, start, width)
+          acc = acc :+ new Stripe(batch, start, width)
           start += width
           piece += 1
         }
     }
     acc
-
-  @tailrec
-  private def keeps(
-      steps: List[(Int, Int => Boolean)],
-      keys: Array[Int],
-      values: Array[Int],
-      row: Int,
-  ): Boolean =
-    steps match
-      case Nil => true
-      case (ordinal, keep) :: rest =>
-        val column = if (ordinal == 0) keys else values
-        keep(column(row)) && keeps(rest, keys, values, row)
 
   /** One function per step, not one per row. A bare trait is wrapped once here. */
   private def captured(predicate: ColumnKernel.Int32Predicate): Int => Boolean =
@@ -335,13 +253,8 @@ private[scarlet] object IntTopN:
         (0, (_: Int) => false)
     }
 
-  /** One slice of one partition. `keys` and `values` are the partition arrays, not copies. */
-  private final class Stripe(
-      val keys: Array[Int],
-      val values: Array[Int],
-      val start: Int,
-      val length: Int,
-  )
+  /** One slice of one partition. `batch` wraps the partition arrays; they are not copied. */
+  private final class Stripe(val batch: ColumnBatch, val start: Int, val length: Int)
 
   private def checkedPair(batch: ColumnBatch): (Int32Column, Int32Column) =
     require(
