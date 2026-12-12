@@ -421,8 +421,8 @@ private[execution] object ColumnarQuery:
   /**
    * The 28 filter/project patterns for one element pipeline. The match is outside the row loop.
    * [[ints]], [[floats]], and [[strings]] fuse up to four steps; longer chains run in four-step
-   * groups. [[longs]] runs the [[Int64Pipeline]] scan. An int or float scan covers only the
-   * morsel range.
+   * groups. [[longs]] runs the [[Int64Pipeline]] scan. An int or float scan covers only the morsel
+   * range.
    */
   def ints(morsel: Morsel, steps: List[ColumnarPlanner.ElementStep]): ColumnBatch =
     chunked(morsel, steps)(fusedInts)
