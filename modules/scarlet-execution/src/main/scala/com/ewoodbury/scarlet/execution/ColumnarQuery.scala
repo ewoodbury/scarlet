@@ -148,10 +148,10 @@ private[execution] object ColumnarQuery:
    * Sum an element chain without writing its output column. The match is outside the row loop. A
    * chain longer than four stays in that fold: five int maps call [[Int32Pipeline.sumPPPPP]], and
    * any other longer int chain walks its steps. [[countLonger]] counts two or more steps the same
-   * way. [[countMapped]] counts one trailing int project. Survivors use
-   * [[Int32Pipeline.encoded]]. [[sumLongs]] unrolls the same arities as the int sums and does not
-   * match a step per row. [[countLongs]] stays one walk. Neither writes the column, including a
-   * chain of five or six steps.
+   * way. [[countMapped]] counts one trailing int project. Survivors use [[Int32Pipeline.encoded]].
+   * [[sumLongs]] unrolls the same arities as the int sums and does not match a step per row.
+   * [[countLongs]] stays one walk. Neither writes the column, including a chain of five or six
+   * steps.
    */
   def sumInts(morsel: Morsel, steps: List[ColumnarPlanner.ElementStep]): Long =
     val column = Int32Pipeline.singleInt(morsel.batch)
