@@ -219,6 +219,49 @@ class TestNarrowPipeline extends AnyFlatSpec with Matchers:
     }
   }
 
+  it should "test an int remainder against zero like Java, either product order, null or not" in {
+    val random = new scala.util.Random(19)
+    val edges =
+      Array(Int.MinValue, Int.MinValue + 1, -6, -1, 0, 1, 6, Int.MaxValue - 1, Int.MaxValue)
+    val values =
+      edges ++ Array.fill(5000)(random.nextInt()) ++ Array.fill(5000)(random.nextInt(99))
+    val present = Array.tabulate(values.length)(row => row % 17 != 5)
+    val source = WideColumns(Vector(WideInput.nullableInts("x", values, present)))
+    for
+      divisor <- Vector(2, -2, 3, -7, 1000, 1 << 30, Int.MinValue, Int.MaxValue)
+      swapped <- Vector(false, true)
+      op <- Vector(CompareOp.Ne, CompareOp.Eq)
+    do
+      val steps = Vector(
+        Step.Compute(ColumnExpr.Lit(ColumnLiteral.Int32(divisor)), "d"), // 1
+        Step.Compute(ColumnExpr.Div(0, 1), "q"), // 2
+        Step.Compute(if swapped then ColumnExpr.Mul(1, 2) else ColumnExpr.Mul(2, 1), "m"), // 3
+        Step.Compute(ColumnExpr.Sub(0, 3), "rem"), // 4
+        Step.Compute(ColumnExpr.Lit(ColumnLiteral.Int32(0)), "z"), // 5
+        Step.Compute(ColumnExpr.Compare(op, 4, 5), "t"), // 6
+      )
+      def pass(r: Int) = (values(r) % divisor == 0) == (op == CompareOp.Eq)
+      val (fields, batch) = NarrowPipeline.run(source.fields, WideBatch.encode(source), steps)
+      WideBatch.decode(batch, fields).map(row => (row.cells(4), row.cells(6))) shouldBe
+        values.indices.toVector.map { r =>
+          if present(r) then (Cell.Int32(values(r) % divisor), Cell.Bool(pass(r)))
+          else (Cell.Null, Cell.Null)
+        }
+      val where = steps :+ Step.Filter(6, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
+      val (keptFields, kept) = NarrowPipeline.run(source.fields, WideBatch.encode(source), where)
+      val survivors = values.indices.filter(r => present(r) && pass(r))
+      WideBatch.decode(kept, keptFields).map(row => (row.cells(0), row.cells(2))) shouldBe
+        survivors.toVector.map(r => (Cell.Int32(values(r)), Cell.Int32(values(r) / divisor)))
+      NarrowPipeline.count(
+        source.fields,
+        WideBatch.encode(source),
+        where,
+        0,
+        values.length,
+      ) shouldBe
+        Some(survivors.length.toLong)
+  }
+
   it should "divide a long by a literal exactly like Java division, and filter on its remainder" in {
     val random = new scala.util.Random(13)
     val edges = Array(Long.MinValue, Long.MinValue + 1, -1L, 0L, 1L, Long.MaxValue, Int.MinValue)
