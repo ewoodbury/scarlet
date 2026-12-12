@@ -141,6 +141,47 @@ private[execution] object Executor:
     }
 
   /**
+   * `order by value desc, key limit count` over two int columns right after the scan's narrow
+   * pass, selecting only those two columns, folds in that pass: each scan piece feeds its
+   * survivors to the typed take heap ([[IntTopN.Best]]) and nothing is copied out. Equal ranks are
+   * equal pairs, so the order matches the staged sort. A null key or value, or fewer than
+   * [[FoldRows]] scan rows, is None and the staged sort and limit run. Without a select above the
+   * limit, the narrow pass itself must end with only those two columns.
+   */
+  private def foldTop(
+      scan: PhysicalOp.Scan,
+      steps: Vector[Step],
+      key: Int,
+      value: Int,
+      count: Int,
+      project: Option[Vector[(Int, String)]],
+      query: QueryContext,
+  ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
+    val rows = scan.partitions.iterator.map(_.data.size.toLong).sum
+    for
+      fields <- scanFields(scan)
+      if count > 0 && rows >= FoldRows && key != value && fusesAll(scan, steps)
+      narrowed = NarrowPipeline.run(fields, emptyOf(fields), steps)._1
+      select = project.getOrElse(narrowed.indices.toVector.map(at => (at, narrowed(at).name)))
+      if select.forall((ordinal, _) => ordinal == key || ordinal == value)
+      if Vector(key, value).forall(narrowed.lift(_).exists(_.kind == ColumnKind.Int32))
+      sinks = inPieces(scan.partitions, query) { (slice, from, until) =>
+        val sink = new IntTopN.Best(math.max(1, math.min(count, until - from)))
+        if !NarrowPipeline.fold(slice.fields, slice.batch, steps, key, value, from, until, sink)
+        then throw new IllegalStateException("a fused top's narrow pass did not fold")
+        sink
+      }.flatten
+      if !sinks.exists(_.sawNull)
+    yield
+      val pairs = IntTopN.packedPairs(sinks.map(_.ranked), count)
+      val out = select.map((ordinal, name) => narrowed(ordinal).copy(name = name))
+      val columns = select.map((ordinal, _) => pairs.columns(if ordinal == key then 0 else 1))
+      ColumnSlices.one(
+        out,
+        new ColumnBatch(out.map(_ => LogicalType.Int32), columns, pairs.length),
+      )
+
+  /**
    * Row count, or the sum of long column `ordinal`, of an int inner join by [[JoinScalar]],
    * without writing the match columns. A project, compute, or sort above a counted join keeps the
    * count. A summed join reads its sides from scans. Any other tree, an outer join, or a moved
@@ -550,15 +591,33 @@ private[execution] object Executor:
     tree match
       case Tree.Scan(scan) => narrowSlices(scan.partitions, Vector.empty, query)
       case Tree.Chain(input, pieces) =>
-        val folded = (input, pieces.take(2)) match
+        // A fold runs the scan's narrow pass and the pieces it names in one pass.
+        val folded = (input, pieces) match
           case (
                 Tree.Scan(scan),
-                Vector(Piece.Narrow(steps), Piece.Group(k, m, None, None, None)),
+                Piece.Narrow(steps) +: Piece.Group(k, m, None, None, None) +: _,
               ) =>
-            foldGroup(scan, steps, k, m, query)
+            foldGroup(scan, steps, k, m, query).map((2, _))
+          case (
+                Tree.Scan(scan),
+                Piece.Narrow(steps) +: Piece.Sort(
+                  Vector(SortKey(value, true), SortKey(key, false)),
+                ) +:
+                Piece.Limit(count, 0) +: after,
+              ) if after.size <= 1 =>
+            val select = after.headOption.map {
+              case Piece.Narrow(Vector(Step.Project(spec))) => Some(spec)
+              case _ => None
+            }
+            if select.contains(None) then None
+            else
+              foldTop(scan, steps, key, value, count, select.flatten, query).map(
+                (3 + after.size, _),
+              )
           case _ => None
         val (rest, started) = (input, pieces.headOption) match
-          case _ if folded.isDefined => (pieces.drop(2), folded.getOrElse(Seq.empty))
+          case _ if folded.isDefined =>
+            folded.fold((pieces, Seq.empty))((used, parts) => (pieces.drop(used), parts))
           case (Tree.Scan(scan), Some(Piece.Narrow(steps))) =>
             (pieces.drop(1), narrowSlices(scan.partitions, steps, query))
           case (Tree.Scan(scan), _) =>

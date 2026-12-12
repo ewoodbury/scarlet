@@ -30,9 +30,15 @@ private[scarlet] object IntTopN:
    */
   private[scarlet] def batchCallsForTest: Int = batchCalls.get
 
-  /** Clears [[batchCallsForTest]]. */
+  /** Clears [[batchCallsForTest]] and [[bestCallsForTest]]. */
   private[scarlet] def resetBatchesForTest(): Unit =
     batchCalls.set(0)
+    bestCalls.set(0)
+
+  private val bestCalls = new AtomicInteger
+
+  /** [[Best]] heaps built since the last [[resetBatchesForTest]]. */
+  private[scarlet] def bestCallsForTest: Int = bestCalls.get
 
   def takeSelected(selected: Vector[Selected], limit: Int): ColumnBatch =
     require(limit >= 0, s"top-N limit must be non-negative, got $limit")
@@ -70,27 +76,54 @@ private[scarlet] object IntTopN:
           ColumnMetrics.fused()
           best(stripe, prepared, math.min(limit, stripe.length))
         }
-        // Equal pairs are the same output row, so the packed sort needs no tie on the index.
-        val packed = new Array[Long](won.foldLeft(0)(_ + _.length))
-        var at = 0
-        won.foreach { part =>
-          System.arraycopy(part, 0, packed, at, part.length)
-          at += part.length
-        }
-        java.util.Arrays.sort(packed)
-        val kept = math.min(limit, packed.length)
-        val (keys, values) = (new Array[Int](kept), new Array[Int](kept))
-        var slot = 0
-        while slot < kept do
-          values(slot) = ~(packed(slot) >> 32).toInt
-          keys(slot) = packed(slot).toInt ^ Int.MinValue
-          slot += 1
-        val all = Validity.allValid(kept)
-        new ColumnBatch(
-          ColumnBatches.emptyIntPairs.schema,
-          Vector(Int32Column.of(keys, all, kept), Int32Column.of(values, all, kept)),
-          kept,
-        )
+        packedPairs(won, limit)
+
+  /**
+   * The `limit` best of the packed winners of every stripe or [[Best]], as `[key, value]` pairs.
+   * Equal pairs are the same output row, so the packed sort needs no tie on the index.
+   */
+  def packedPairs(won: Seq[Array[Long]], limit: Int): ColumnBatch =
+    val packed = new Array[Long](won.foldLeft(0)(_ + _.length))
+    var at = 0
+    won.foreach { part =>
+      System.arraycopy(part, 0, packed, at, part.length)
+      at += part.length
+    }
+    java.util.Arrays.sort(packed)
+    val kept = math.min(limit, packed.length)
+    val (keys, values) = (new Array[Int](kept), new Array[Int](kept))
+    var slot = 0
+    while slot < kept do
+      values(slot) = ~(packed(slot) >> 32).toInt
+      keys(slot) = packed(slot).toInt ^ Int.MinValue
+      slot += 1
+    val all = Validity.allValid(kept)
+    new ColumnBatch(
+      ColumnBatches.emptyIntPairs.schema,
+      Vector(Int32Column.of(keys, all, kept), Int32Column.of(values, all, kept)),
+      kept,
+    )
+
+  /**
+   * The [[takeOwned]] heap fed by a fused narrow pass ([[NarrowPipeline.fold]]): the `limit` best
+   * int pairs it is offered, value descending then key ascending. A null key or value is not
+   * ranked; it sets [[sawNull]], and the caller then runs a path that orders nulls itself.
+   */
+  final class Best(limit: Int) extends NarrowPipeline.RowSink:
+    val _ = bestCalls.incrementAndGet()
+    private val heap = new WideOrder.RowHeap(limit, Earlier)
+    private var row = 0
+    var sawNull = false
+
+    def add(key: Long, keyPresent: Boolean, value: Long, valuePresent: Boolean): Unit =
+      if keyPresent && valuePresent then
+        heap.offer(row, (~value << 32) | ((key.toInt ^ Int.MinValue) & 0xffffffffL))
+        row += 1
+      else sawNull = true
+
+    def keyColumn(column: Column, from: Int, until: Int): Unit = ()
+
+    def ranked: Array[Long] = heap.ranked
 
   /** The stripe's `limit` best survivors, each packed as in the final sort. */
   private def best(
