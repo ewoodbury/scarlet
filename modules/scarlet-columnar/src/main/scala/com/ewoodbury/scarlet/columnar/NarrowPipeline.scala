@@ -314,7 +314,9 @@ object NarrowPipeline:
     /** Int and long registers not yet written: each one's function and the nullable regs read. */
     private val fused = scala.collection.mutable.Map.empty[Int, Leafed]
 
-    /** How each fused register is written if a step reads it: op, its two inputs, the divisor. */
+    /**
+     * How each pending register is written if a step reads it: op, its two inputs, the divisor.
+     */
     private val recipes = scala.collection.mutable.Map.empty[Int, (Int, Int, Int, Long)]
 
     private def fnOf(reg: Int): Leafed = fused.get(reg) match
@@ -325,6 +327,21 @@ object NarrowPipeline:
           case found =>
             val leaf = if found.kind == I then IntsFn(use(reg)) else LongsFn(use(reg))
             (leaf, if found.nullable then Vector(reg) else Vector.empty[Int])
+
+    /** A pending `a - a / b * b` (or `b * (a / b)`) for a literal `b`: `a` and `b`. */
+    private def modulo(reg: Int): Option[(Int, Int)] = recipes.get(reg) match
+      case Some((1, a, m, _)) if regs(reg).kind == I =>
+        val products = recipes.get(m).toSeq.flatMap {
+          case (2, x, y, _) => Seq((x, y), (y, x))
+          case _ => Nil
+        }
+        products.flatMap { (q, b) =>
+          recipes.get(q).collect {
+            case (3, n, _, divisor) if n == a && regs(b) == Reg.Lit(I, divisor) =>
+              (a, divisor.toInt)
+          }
+        }.headOption
+      case _ => None
 
     private def integral(reg: Int): Boolean = regs(reg).kind == I || regs(reg).kind == L
 
@@ -377,12 +394,16 @@ object NarrowPipeline:
 
     private def use(reg: Int): Int =
       read(reg) = true
-      // A column write runs the plain vector kernel for that one op, its inputs written first.
-      fused.remove(reg).foreach { (_, _) =>
-        val (op, l, r, divisor) = recipes(reg)
+      // A pending write runs the plain vector kernel for that one op, its inputs written first;
+      // a modulo is one remainder kernel, its quotient and product left pending.
+      val mod = modulo(reg)
+      recipes.remove(reg).foreach { (op, l, r, divisor) =>
+        fused.remove(reg)
         val kind = regs(reg).kind
         val a = widen(l, kind)
-        kernels += (if op < 3 then arithmetic(kind, op, a, widen(r, kind), reg)
+        kernels += (if mod.nonEmpty then remainder(a, reg, mod.fold(0)(_._2))
+                    else if op < 3 then arithmetic(kind, op, a, widen(r, kind), reg)
+                    else if kind == I then divide(a, widen(r, kind), reg, divisor.toInt)
                     else
                       val (x, leaves) = fnOf(a)
                       written(DivFn(x, divisor), leaves.toArray, reg))
@@ -412,8 +433,13 @@ object NarrowPipeline:
         val divisor = regs(r) match
           case Reg.Lit(I | L, bits) if bits >= 2 || bits <= -2 => bits
           case _ => 0L
-        // Only long ops fuse: an int op stays a column kernel, which beats the per-row function.
-        if kind == L && integral(l) && integral(r) && (op < 3 || divisor != 0L) then
+        // Only long ops fuse: an int op that cannot throw waits for a reader, then is one column
+        // kernel, which beats the per-row function.
+        if kind == I && (op < 3 || divisor != 0L) then
+          val out = add(Reg.Tmp(I, regs(l).nullable || regs(r).nullable))
+          recipes(out) = (op, l, r, divisor)
+          out
+        else if kind == L && integral(l) && integral(r) && (op < 3 || divisor != 0L) then
           val ((x, xs), (y, ys)) = (fnOf(l), fnOf(r))
           val fn = op match
             case 0 => AddFn(x, y)
@@ -428,10 +454,7 @@ object NarrowPipeline:
         else
           val (a, b, nulls) = bin(left, right, kind)
           val out = add(Reg.Tmp(kind, nulls))
-          kernels += (regs(b) match
-            case Reg.Lit(I, bits) if op == 3 && math.abs(bits) >= 2 =>
-              divide(a, b, out, bits.toInt)
-            case _ => arithmetic(kind, op, a, b, out))
+          kernels += arithmetic(kind, op, a, b, out)
           out
       def logic(left: Int, right: Int, and: Boolean) =
         val (a, b) = (use(slots(left)), use(slots(right)))
@@ -843,18 +866,23 @@ object NarrowPipeline:
    * applied after, so the quotient truncates toward zero like `/`.
    */
   private def divide(a: Int, b: Int, d: Int, divisor: Int): Kernel =
+    val (m, k) = magic(divisor)
+    ints(a, b, d, (x, _) => quotient(x, divisor, m, k))
+
+  /** `x % divisor` as `x - x / divisor * divisor`, the quotient by [[divide]]'s multiply-shift. */
+  private def remainder(a: Int, d: Int, divisor: Int): Kernel =
+    val (m, k) = magic(divisor)
+    ints(a, a, d, (x, _) => x - quotient(x, divisor, m, k) * divisor)
+
+  private def magic(divisor: Int): (Long, Int) =
     val magnitude = math.abs(divisor.toLong)
     val k = 31 + 64 - java.lang.Long.numberOfLeadingZeros(magnitude - 1)
-    val m = ((1L << k) + magnitude - 1) / magnitude
-    ints(
-      a,
-      b,
-      d,
-      (x, _) =>
-        val q = ((math.abs(x.toLong) * m) >>> k).toInt
-        val sign = (x ^ divisor) >> 31
-        (q ^ sign) - sign,
-    )
+    (((1L << k) + magnitude - 1) / magnitude, k)
+
+  private inline def quotient(x: Int, divisor: Int, m: Long, k: Int): Int =
+    val q = ((math.abs(x.toLong) * m) >>> k).toInt
+    val sign = (x ^ divisor) >> 31
+    (q ^ sign) - sign
 
   private inline def intTest(a: Int, b: Int, d: Int, inline f: (Int, Int) => Boolean): Kernel =
     s =>
