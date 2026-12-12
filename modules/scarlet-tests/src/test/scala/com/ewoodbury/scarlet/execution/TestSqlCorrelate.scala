@@ -1,7 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
@@ -12,7 +11,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
  * the query fails when the key has two. `IN` and `EXISTS` keep the outer row when one inner row
  * matches. A null selected `IN` key makes `NOT IN` unknown for the outer rows of that key.
  */
-class TestSqlCorrelate extends AnyFlatSpec with Matchers with SqlBatch:
+class TestSqlCorrelate extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   "a correlated scalar" should "keep one value and null for a missing key" in {
     cells(
@@ -33,13 +32,11 @@ class TestSqlCorrelate extends AnyFlatSpec with Matchers with SqlBatch:
   }
 
   "two correlated rows" should "fail the query" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(
-        "select id, (select v from u where u.id = t.id) as v from t",
-        Map("t" -> outer, "u" -> doubled),
-      )
-    }
-    thrown.getMessage should include("more than one row")
+    refused(
+      "select id, (select v from u where u.id = t.id) as v from t",
+      "more than one row",
+      Map("t" -> outer, "u" -> doubled),
+    )
   }
 
   "a correlated in" should "match the selected key after the equality" in {
@@ -125,14 +122,12 @@ class TestSqlCorrelate extends AnyFlatSpec with Matchers with SqlBatch:
   }
 
   "a grouped correlated in" should "stay rejected" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(
-        """select id from t where id in (
+    refused(
+      """select id from t where id in (
           |select n from u where u.g = t.g group by n)""".stripMargin,
-        Map("t" -> outer, "u" -> grouped),
-      )
-    }
-    thrown.getMessage should include("in needs one key")
+      "in needs one key",
+      Map("t" -> outer, "u" -> grouped),
+    )
   }
 
   "a null correlated in key" should "poison only the outer rows of that key" in {
@@ -230,13 +225,11 @@ class TestSqlCorrelate extends AnyFlatSpec with Matchers with SqlBatch:
       Vector(Cell.Int32(1), Cell.Int32(10)),
       Vector(Cell.Int32(2), Cell.Null),
     )
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(
-        "select id, (select v from u where u.key = t.key) as v from t",
-        Map("t" -> decOuter, "u" -> decWide),
-      )
-    }
-    thrown.getMessage should include("same int, long, or decimal")
+    refused(
+      "select id, (select v from u where u.key = t.key) as v from t",
+      "same int, long, or decimal",
+      Map("t" -> decOuter, "u" -> decWide),
+    )
   }
 
   "an uncorrelated scalar over a derived table" should "run once" in {
@@ -252,13 +245,11 @@ class TestSqlCorrelate extends AnyFlatSpec with Matchers with SqlBatch:
   }
 
   "a non-equality correlation" should "stay rejected" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(
-        "select id, (select v from u where u.id > t.id) as v from t",
-        Map("t" -> outer, "u" -> single),
-      )
-    }
-    thrown.getMessage should include("correlated")
+    refused(
+      "select id, (select v from u where u.id > t.id) as v from t",
+      "correlated",
+      Map("t" -> outer, "u" -> single),
+    )
   }
 
   private def outer: DistCollection[WideRow] =

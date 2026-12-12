@@ -7,8 +7,8 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
- * SQL SELECT DISTINCT of the select list lowers onto Executor through Rel.Distinct. Results
- * match optimize off, the row path, and a small DuckDB oracle. DISTINCT ON still names the node.
+ * SQL SELECT DISTINCT of the select list lowers onto Executor through Rel.Distinct. Results match
+ * optimize off, the row path, and a small DuckDB oracle. DISTINCT ON still names the node.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.IsInstanceOf"))
 class TestSqlDistinct extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
@@ -86,17 +86,11 @@ class TestSqlDistinct extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "distinct on" should "name the node" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run("select distinct on (id) id from dups", tables)
-    }
-    thrown.getMessage should include("Distinct")
+    refused("select distinct on (id) id from dups", "Distinct", tables)
   }
 
   "a select distinct ordered by a dropped column" should "name the node" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run("select distinct id from pairs order by name", tables)
-    }
-    thrown.getMessage should include("OrderByElement")
+    refused("select distinct id from pairs order by name", "OrderByElement", tables)
   }
 
   private def counted(

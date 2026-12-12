@@ -130,10 +130,7 @@ class TestSqlCast extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       "select cast(cast(k as double) as varchar) from nums" -> nums,
       "select cast(k as varchar(3)) from nums" -> nums,
     ).foreach { (sql, input) =>
-      val thrown = the[IllegalArgumentException] thrownBy {
-        val _ = Sql.run(sql, input)
-      }
-      thrown.getMessage should include("CastExpression")
+      refused(sql, "CastExpression", input)
     }
   }
 

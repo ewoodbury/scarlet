@@ -1,7 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
@@ -11,7 +10,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
  * An uncorrelated scalar runs once. Zero rows are null. Two or more rows fail the query. It may
  * sit in the select list, on one side of a compare, or as a `BETWEEN` bound.
  */
-class TestSqlScalarQuery extends AnyFlatSpec with Matchers with SqlBatch:
+class TestSqlScalarQuery extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   "a scalar in the select list" should "repeat the one value, including a null outer row" in {
     rows(
@@ -76,10 +75,7 @@ class TestSqlScalarQuery extends AnyFlatSpec with Matchers with SqlBatch:
   }
 
   "two scalar rows" should "fail the query" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run("select (select n from u) as n from t", tables)
-    }
-    thrown.getMessage should include("more than one row")
+    refused("select (select n from u) as n from t", "more than one row", tables)
   }
 
   private def tables: Map[String, DistCollection[WideRow]] =

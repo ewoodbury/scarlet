@@ -1,7 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
@@ -9,7 +8,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 import com.ewoodbury.scarlet.support.Check
 
 /** Searched CASE and a literal IN list, on both paths. */
-class TestSqlCase extends AnyFlatSpec with Matchers with SqlBatch:
+class TestSqlCase extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   "two when arms" should "try the next arm when the first condition is null or false" in {
     val keys = Array(1, 2, 3, 0)
@@ -477,7 +476,4 @@ class TestSqlCase extends AnyFlatSpec with Matchers with SqlBatch:
       tables: Map[String, DistCollection[WideRow]],
       node: String,
   ): Unit =
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(sql, tables)
-    }
-    thrown.getMessage should include(node)
+    refused(sql, node, tables)

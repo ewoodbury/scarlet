@@ -702,10 +702,7 @@ class TestSqlSliceTables extends SqlStringFixture:
       case SqlResult.Value(_, _) => fail(s"expected rows: $sql")
 
   private def substringRefused(sql: String, node: String): Unit =
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(sql, Map("customer" -> substringPhones()))
-    }
-    thrown.getMessage should include(node)
+    refused(sql, node, Map("customer" -> substringPhones()))
 
   private def substringPhones(): DistCollection[WideRow] =
     DistCollection.ofColumns(
