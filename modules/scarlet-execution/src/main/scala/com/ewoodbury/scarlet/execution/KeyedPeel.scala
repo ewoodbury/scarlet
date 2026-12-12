@@ -1,6 +1,12 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.{ColumnBatch, ColumnarFallback, FoldedCount, Selection}
+import com.ewoodbury.scarlet.columnar.{
+  ColumnBatch,
+  ColumnarFallback,
+  FoldedCount,
+  Selected,
+  Selection,
+}
 import com.ewoodbury.scarlet.core.Plan
 
 /**
@@ -16,7 +22,15 @@ private[execution] final case class KeyedIn(
     width: Int,
     workers: Int,
     batchSize: Int,
-)
+):
+
+  /** The slot-filter survivors under the child, as [[FilterChain.selected]] reads them. */
+  def select: Option[Vector[Selected]] =
+    FilterChain.selected(source, child, selectedPartition, preserveAbsence, ordinals)
+
+  /** The child's columns, as [[ColumnarInterpreter.interpretAt]] writes them. */
+  def interpret: ColumnarInterpreter.Columns =
+    ColumnarInterpreter.interpretAt(source, child, selectedPartition, preserveAbsence, ordinals)
 
 private[execution] object KeyedIn:
 

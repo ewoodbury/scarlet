@@ -76,17 +76,11 @@ private[execution] object CountByKeyArms:
             countProjectedLong(in) match
               case Some(projected) => projected
               case None =>
-                FilterChain.selected(
-                  source,
-                  child,
-                  selectedPartition,
-                  preserveAbsence,
-                  ordinals,
-                ) match
+                in.select match
                   case Some(parts) => LongHashCount.byKeySelected(parts, width, workers, batchSize)
                   case None =>
                     val batches = longPairsOf(
-                      interpretAt(source, child, selectedPartition, preserveAbsence, ordinals),
+                      in.interpret,
                     )
                     LongHashCount.byKey(batches, width, workers, batchSize)
         Columns.LongCounts(counted)
@@ -100,18 +94,12 @@ private[execution] object CountByKeyArms:
             countProjectedString(in) match
               case Some(projected) => projected
               case None =>
-                FilterChain.selected(
-                  source,
-                  child,
-                  selectedPartition,
-                  preserveAbsence,
-                  ordinals,
-                ) match
+                in.select match
                   case Some(parts) =>
                     StringHashCount.byKeySelected(parts, width, workers, batchSize)
                   case None =>
                     val batches = StringPairWalk.batches(
-                      interpretAt(source, child, selectedPartition, preserveAbsence, ordinals),
+                      in.interpret,
                     )
                     StringHashCount.byKey(batches, width, workers, batchSize)
         Columns.StringPairs(counted)
@@ -491,14 +479,14 @@ private[execution] object CountByKeyArms:
   private def countedFromBatches(in: KeyedIn): Vector[ColumnBatch] =
     import in.*
     val selectedParts = KeyedPeel.nullPairs("countByKey")(
-      FilterChain.selected(source, child, selectedPartition, preserveAbsence, ordinals),
+      in.select,
     )
     selectedParts match
       case Some(parts) => HashCount.byKeySelected(parts, width, workers, batchSize)
       case None =>
         val batches =
           KeyedPeel.nullPairs("countByKey")(
-            pairsOf(interpretAt(source, child, selectedPartition, preserveAbsence, ordinals)),
+            pairsOf(in.interpret),
           )
         HashCount.byKey(batches, width, workers, batchSize)
 

@@ -69,18 +69,12 @@ private[execution] object ReduceArms:
       .orElse(reduceProjected(in, binOp))
       .orElse(reduceAboveProject(in, binOp))
       .getOrElse {
-        FilterChain.selected(
-          source,
-          child,
-          selectedPartition,
-          preserveAbsence,
-          ordinals,
-        ) match
+        in.select match
           case Some(parts) =>
             HashReduce.byKeySelected(parts, width, workers, batchSize, binOp)
           case None =>
             HashReduce.byKey(
-              pairsOf(interpretAt(source, child, selectedPartition, preserveAbsence, ordinals)),
+              pairsOf(in.interpret),
               width,
               workers,
               batchSize,
@@ -334,19 +328,13 @@ private[execution] object ReduceArms:
       .orElse(reduceProjectedLong(in, binOp))
       .orElse(foldLong(in, binOp))
       .getOrElse {
-        FilterChain.selected(
-          source,
-          child,
-          selectedPartition,
-          preserveAbsence,
-          ordinals,
-        ) match
+        in.select match
           case Some(parts) =>
             LongHashReduce.byKeySelected(parts, width, workers, batchSize, binOp)
           case None =>
             LongHashReduce.byKey(
               longPairsOf(
-                interpretAt(source, child, selectedPartition, preserveAbsence, ordinals),
+                in.interpret,
               ),
               width,
               workers,
@@ -502,13 +490,7 @@ private[execution] object ReduceArms:
     reduced match
       case Some(batches) => Columns.StringPairs(batches)
       case None =>
-        FilterChain.selected(
-          source,
-          child,
-          selectedPartition,
-          preserveAbsence,
-          ordinals,
-        ) match
+        in.select match
           case Some(parts) =>
             StringPairWalk.refuseSelectedNullValues(parts)
             Columns.StringPairs(
