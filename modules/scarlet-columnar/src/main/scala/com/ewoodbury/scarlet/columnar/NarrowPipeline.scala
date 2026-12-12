@@ -311,12 +311,10 @@ object NarrowPipeline:
     /** The last step's compare, as its kernel for an output register and that output. */
     private var tested: Option[(Int => Kernel, Int)] = None
 
-    /** Int and long registers not yet written: each one's function and the nullable regs read. */
+    /** Long registers not yet written: each one's function and the nullable regs read. */
     private val fused = scala.collection.mutable.Map.empty[Int, Leafed]
 
-    /**
-     * How each pending register is written if a step reads it: op, its two inputs, the divisor.
-     */
+    /** How a pending int register is written when read: op, its two inputs, the divisor. */
     private val recipes = scala.collection.mutable.Map.empty[Int, (Int, Int, Int, Long)]
 
     private def fnOf(reg: Int): Leafed = fused.get(reg) match
@@ -394,19 +392,16 @@ object NarrowPipeline:
 
     private def use(reg: Int): Int =
       read(reg) = true
-      // A pending write runs the plain vector kernel for that one op, its inputs written first;
-      // a modulo is one remainder kernel, its quotient and product left pending.
+      // A pending long writes its per-row function. A pending int runs the plain vector kernel for
+      // its one op, inputs written first; a modulo is one remainder kernel, its quotient and
+      // product left pending.
       val mod = modulo(reg)
+      fused.remove(reg).foreach((fn, leaves) => kernels += written(fn, leaves.toArray, reg))
       recipes.remove(reg).foreach { (op, l, r, divisor) =>
-        fused.remove(reg)
-        val kind = regs(reg).kind
-        val a = widen(l, kind)
+        val a = widen(l, I)
         kernels += (if mod.nonEmpty then remainder(a, reg, mod.fold(0)(_._2))
-                    else if op < 3 then arithmetic(kind, op, a, widen(r, kind), reg)
-                    else if kind == I then divide(a, widen(r, kind), reg, divisor.toInt)
-                    else
-                      val (x, leaves) = fnOf(a)
-                      written(DivFn(x, divisor), leaves.toArray, reg))
+                    else if op < 3 then arithmetic(I, op, a, widen(r, I), reg)
+                    else divide(a, widen(r, I), reg, divisor.toInt))
       }
       reg
 
@@ -449,7 +444,6 @@ object NarrowPipeline:
           val leaves = (xs ++ ys).distinct
           val out = add(Reg.Tmp(kind, leaves.nonEmpty))
           fused(out) = (fn, leaves)
-          recipes(out) = (op, l, r, divisor)
           out
         else
           val (a, b, nulls) = bin(left, right, kind)
@@ -849,9 +843,6 @@ object NarrowPipeline:
     case (I, 0) => ints(a, b, d, _ + _)
     case (I, 1) => ints(a, b, d, _ - _)
     case (I, 2) => ints(a, b, d, _ * _)
-    case (L, 0) => longs(a, b, d, _ + _)
-    case (L, 1) => longs(a, b, d, _ - _)
-    case (L, 2) => longs(a, b, d, _ * _)
     case (I, _) => ints(a, b, d, (x, y) => if y == 0 then refuseZero() else x / y)
     case (L, _) => longs(a, b, d, (x, y) => if y == 0L then refuseZero() else x / y)
     case (_, 0) => doubles(a, b, d, _ + _)
