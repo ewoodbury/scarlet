@@ -4,6 +4,44 @@ import com.ewoodbury.scarlet.columnar.{ColumnBatch, ColumnarFallback, FoldedCoun
 import com.ewoodbury.scarlet.core.Plan
 
 /**
+ * One keyed aggregate arm's input: the plan and operator, the take selector, the scan demand, and
+ * the morsel shape. Every count, reduce, and count-sum arm reads the same eight values.
+ */
+private[execution] final case class KeyedIn(
+    source: Plan[_],
+    child: PhysicalOp,
+    selectedPartition: Option[Int],
+    preserveAbsence: Boolean,
+    ordinals: Set[Int],
+    width: Int,
+    workers: Int,
+    batchSize: Int,
+)
+
+private[execution] object KeyedIn:
+
+  /** The arm input with the active query's shuffle width, parallelism, and batch size. */
+  def at(
+      source: Plan[_],
+      child: PhysicalOp,
+      selectedPartition: Option[Int],
+      preserveAbsence: Boolean,
+      ordinals: Set[Int],
+  ): KeyedIn =
+    val width = ColumnarPlanner.shuffleWidth
+    val workers = ColumnarPlanner.parallelism
+    KeyedIn(
+      source,
+      child,
+      selectedPartition,
+      preserveAbsence,
+      ordinals,
+      width,
+      workers,
+      ColumnarPlanner.batchSize,
+    )
+
+/**
  * Questions a keyed aggregate asks before it picks a kernel.
  *
  * Count, reduce, and count-sum ask the same questions of a projected pair: one key or value slot,

@@ -62,74 +62,31 @@ private[execution] object ReduceArms:
     // above that map, an int-pair project, and one int slot above that project each reduce from
     // the input morsels and do not publish. The `None` path interprets any other child.
     val binOp: HashReduce.IntBinOp = (left: Int, right: Int) => op(left, right)
-    val width = ColumnarPlanner.shuffleWidth
-    val workers = ColumnarPlanner.parallelism
-    val batchSize = ColumnarPlanner.batchSize
-    val reduced = reduceAboveMapped(
-      source,
-      child,
-      binOp,
-      selectedPartition,
-      preserveAbsence,
-      ordinals,
-      width,
-      workers,
-      batchSize,
-    ).orElse(
-      reduceMapped(
-        source,
-        child,
-        binOp,
-        selectedPartition,
-        preserveAbsence,
-        ordinals,
-        width,
-        workers,
-        batchSize,
-      ),
-    ).orElse(
-      reduceProjected(
-        source,
-        child,
-        binOp,
-        selectedPartition,
-        preserveAbsence,
-        ordinals,
-        width,
-        workers,
-        batchSize,
-      ),
-    ).orElse(
-      reduceAboveProject(
-        source,
-        child,
-        binOp,
-        selectedPartition,
-        preserveAbsence,
-        ordinals,
-        width,
-        workers,
-        batchSize,
-      ),
-    ).getOrElse {
-      FilterChain.selected(
-        source,
-        child,
-        selectedPartition,
-        preserveAbsence,
-        ordinals,
-      ) match
-        case Some(parts) =>
-          HashReduce.byKeySelected(parts, width, workers, batchSize, binOp)
-        case None =>
-          HashReduce.byKey(
-            pairsOf(interpretAt(source, child, selectedPartition, preserveAbsence, ordinals)),
-            width,
-            workers,
-            batchSize,
-            binOp,
-          )
-    }
+    val in = KeyedIn.at(source, child, selectedPartition, preserveAbsence, ordinals)
+    import in.{batchSize, width, workers}
+    val reduced = reduceAboveMapped(in, binOp)
+      .orElse(reduceMapped(in, binOp))
+      .orElse(reduceProjected(in, binOp))
+      .orElse(reduceAboveProject(in, binOp))
+      .getOrElse {
+        FilterChain.selected(
+          source,
+          child,
+          selectedPartition,
+          preserveAbsence,
+          ordinals,
+        ) match
+          case Some(parts) =>
+            HashReduce.byKeySelected(parts, width, workers, batchSize, binOp)
+          case None =>
+            HashReduce.byKey(
+              pairsOf(interpretAt(source, child, selectedPartition, preserveAbsence, ordinals)),
+              width,
+              workers,
+              batchSize,
+              binOp,
+            )
+      }
     Columns.Pairs(reduced)
 
   /**
@@ -138,17 +95,8 @@ private[execution] object ReduceArms:
    * passed to the witness. A null value stays a null group. [[HashReduce.byKey]] is not called.
    * [[MapIntKey.columns]] is not called.
    */
-  private def reduceMapped(
-      source: Plan[_],
-      child: PhysicalOp,
-      binOp: HashReduce.IntBinOp,
-      selectedPartition: Option[Int],
-      preserveAbsence: Boolean,
-      ordinals: Set[Int],
-      width: Int,
-      workers: Int,
-      batchSize: Int,
-  ): Option[Vector[ColumnBatch]] =
+  private def reduceMapped(in: KeyedIn, binOp: HashReduce.IntBinOp): Option[Vector[ColumnBatch]] =
+    import in.*
     (source, child) match
       case (Plan.MapIntKeyOp(inner, fn), PhysicalOp.MapKey(under)) if KeyedPeel.intPairs(child) =>
         val columns =
@@ -173,16 +121,10 @@ private[execution] object ReduceArms:
    * [[MapIntKey.columns]] is not called.
    */
   private def reduceAboveMapped(
-      source: Plan[_],
-      child: PhysicalOp,
+      in: KeyedIn,
       binOp: HashReduce.IntBinOp,
-      selectedPartition: Option[Int],
-      preserveAbsence: Boolean,
-      ordinals: Set[Int],
-      width: Int,
-      workers: Int,
-      batchSize: Int,
   ): Option[Vector[ColumnBatch]] =
+    import in.*
     val matched = KeyedPeel.underSlot(source, child).collect {
       case (Plan.MapIntKeyOp(inner, fn), PhysicalOp.MapKey(under)) if KeyedPeel.intPairs(child) =>
         (inner, under, fn)
@@ -213,16 +155,10 @@ private[execution] object ReduceArms:
    */
   @SuppressWarnings(Array("org.wartremover.warts.Any"))
   private def reduceProjected(
-      source: Plan[_],
-      child: PhysicalOp,
+      in: KeyedIn,
       binOp: HashReduce.IntBinOp,
-      selectedPartition: Option[Int],
-      preserveAbsence: Boolean,
-      ordinals: Set[Int],
-      width: Int,
-      workers: Int,
-      batchSize: Int,
   ): Option[Vector[ColumnBatch]] =
+    import in.*
     (source, child) match
       case (Plan.MapOp(inner, fn), PhysicalOp.Project(under)) if KeyedPeel.intPairs(child) =>
         val adapted = IntPairProject.adapt(fn)
@@ -251,16 +187,10 @@ private[execution] object ReduceArms:
    */
   @SuppressWarnings(Array("org.wartremover.warts.Any"))
   private def reduceAboveProject(
-      source: Plan[_],
-      child: PhysicalOp,
+      in: KeyedIn,
       binOp: HashReduce.IntBinOp,
-      selectedPartition: Option[Int],
-      preserveAbsence: Boolean,
-      ordinals: Set[Int],
-      width: Int,
-      workers: Int,
-      batchSize: Int,
   ): Option[Vector[ColumnBatch]] =
+    import in.*
     val matched = KeyedPeel.underSlot(source, child).collect {
       case (Plan.MapOp(inner, fn), PhysicalOp.Project(under)) if KeyedPeel.intPairs(child) =>
         (inner, under, fn)
@@ -302,16 +232,10 @@ private[execution] object ReduceArms:
    */
   @SuppressWarnings(Array("org.wartremover.warts.Any"))
   private def reduceAboveProjectedLong(
-      source: Plan[_],
-      child: PhysicalOp,
+      in: KeyedIn,
       binOp: LongHashReduce.LongBinOp,
-      selectedPartition: Option[Int],
-      preserveAbsence: Boolean,
-      ordinals: Set[Int],
-      width: Int,
-      workers: Int,
-      batchSize: Int,
   ): Option[Vector[ColumnBatch]] =
+    import in.*
     val matched = KeyedPeel.underSlot(source, child).collect {
       case (Plan.MapOp(inner, fn), PhysicalOp.Project(under)) if KeyedPeel.longPairs(child) =>
         (inner, under, fn)
@@ -361,16 +285,10 @@ private[execution] object ReduceArms:
    */
   @SuppressWarnings(Array("org.wartremover.warts.Any"))
   private def reduceProjectedLong(
-      source: Plan[_],
-      child: PhysicalOp,
+      in: KeyedIn,
       binOp: LongHashReduce.LongBinOp,
-      selectedPartition: Option[Int],
-      preserveAbsence: Boolean,
-      ordinals: Set[Int],
-      width: Int,
-      workers: Int,
-      batchSize: Int,
   ): Option[Vector[ColumnBatch]] =
+    import in.*
     (source, child) match
       case (Plan.MapOp(inner, fn), PhysicalOp.Project(under)) if KeyedPeel.longPairs(child) =>
         val adapted = LongPairProject.adapt(fn)
@@ -410,62 +328,32 @@ private[execution] object ReduceArms:
     // scan. The same plan function keeps one adapter, so a retained partial table accepts the next
     // collect.
     val binOp = longBinOp(op)
-    val width = ColumnarPlanner.shuffleWidth
-    val workers = ColumnarPlanner.parallelism
-    val batchSize = ColumnarPlanner.batchSize
-    val reduced = reduceAboveProjectedLong(
-      source,
-      child,
-      binOp,
-      selectedPartition,
-      preserveAbsence,
-      ordinals,
-      width,
-      workers,
-      batchSize,
-    ).orElse(
-      reduceProjectedLong(
-        source,
-        child,
-        binOp,
-        selectedPartition,
-        preserveAbsence,
-        ordinals,
-        width,
-        workers,
-        batchSize,
-      ),
-    ).orElse(
-      foldLong(
-        source,
-        child,
-        binOp,
-        selectedPartition,
-        preserveAbsence,
-        ordinals,
-        width,
-        workers,
-        batchSize,
-      ),
-    ).getOrElse {
-      FilterChain.selected(
-        source,
-        child,
-        selectedPartition,
-        preserveAbsence,
-        ordinals,
-      ) match
-        case Some(parts) =>
-          LongHashReduce.byKeySelected(parts, width, workers, batchSize, binOp)
-        case None =>
-          LongHashReduce.byKey(
-            longPairsOf(interpretAt(source, child, selectedPartition, preserveAbsence, ordinals)),
-            width,
-            workers,
-            batchSize,
-            binOp,
-          )
-    }
+    val in = KeyedIn.at(source, child, selectedPartition, preserveAbsence, ordinals)
+    import in.{batchSize, width, workers}
+    val reduced = reduceAboveProjectedLong(in, binOp)
+      .orElse(reduceProjectedLong(in, binOp))
+      .orElse(foldLong(in, binOp))
+      .getOrElse {
+        FilterChain.selected(
+          source,
+          child,
+          selectedPartition,
+          preserveAbsence,
+          ordinals,
+        ) match
+          case Some(parts) =>
+            LongHashReduce.byKeySelected(parts, width, workers, batchSize, binOp)
+          case None =>
+            LongHashReduce.byKey(
+              longPairsOf(
+                interpretAt(source, child, selectedPartition, preserveAbsence, ordinals),
+              ),
+              width,
+              workers,
+              batchSize,
+              binOp,
+            )
+      }
     Columns.LongPairs(reduced)
 
   /**
@@ -475,17 +363,8 @@ private[execution] object ReduceArms:
    * The caller then keeps the index path, which interprets that child itself. An owned long-pair
    * scan is not encoded first.
    */
-  private def foldLong(
-      source: Plan[_],
-      child: PhysicalOp,
-      binOp: LongHashReduce.LongBinOp,
-      selectedPartition: Option[Int],
-      preserveAbsence: Boolean,
-      ordinals: Set[Int],
-      width: Int,
-      workers: Int,
-      batchSize: Int,
-  ): Option[Vector[ColumnBatch]] =
+  private def foldLong(in: KeyedIn, binOp: LongHashReduce.LongBinOp): Option[Vector[ColumnBatch]] =
+    import in.*
     if (FilterChain.twoOrMoreSlotsAboveMapValue(child)) then None
     else
       longSteps(source, child, ordinals).map { steps =>
@@ -559,16 +438,10 @@ private[execution] object ReduceArms:
    */
   @SuppressWarnings(Array("org.wartremover.warts.Any"))
   private def reduceAboveProjectedString(
-      source: Plan[_],
-      child: PhysicalOp,
+      in: KeyedIn,
       op: (Int, Int) => Int,
-      selectedPartition: Option[Int],
-      preserveAbsence: Boolean,
-      ordinals: Set[Int],
-      width: Int,
-      workers: Int,
-      batchSize: Int,
   ): Option[Vector[ColumnBatch]] =
+    import in.*
     val matched = KeyedPeel.underSlot(source, child).collect {
       case (Plan.MapOp(inner, fn), project @ PhysicalOp.Project(under))
           if StringPairSlot.oneProject(project) =>
@@ -622,21 +495,10 @@ private[execution] object ReduceArms:
     // Named erasure boundary. Grouped string-pair reduction declares `(Int, Int) => Int`.
     @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
     val op = reduceFunc.asInstanceOf[(Int, Int) => Int]
-    val width = ColumnarPlanner.shuffleWidth
-    val workers = ColumnarPlanner.parallelism
-    val batchSize = ColumnarPlanner.batchSize
+    val in = KeyedIn.at(source, child, selectedPartition, preserveAbsence, ordinals)
+    import in.{batchSize, width, workers}
     val reduced =
-      reduceAboveProjectedString(
-        source,
-        child,
-        op,
-        selectedPartition,
-        preserveAbsence,
-        ordinals,
-        width,
-        workers,
-        batchSize,
-      )
+      reduceAboveProjectedString(in, op)
     reduced match
       case Some(batches) => Columns.StringPairs(batches)
       case None =>

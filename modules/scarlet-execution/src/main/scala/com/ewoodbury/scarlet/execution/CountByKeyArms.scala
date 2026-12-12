@@ -57,69 +57,23 @@ private[execution] object CountByKeyArms:
   ): Columns =
     // Boundary guard: take refuses an aggregate, so a selector never reaches this arm.
     require(selectedPartition.isEmpty, "a partition selector cannot run an aggregate")
-    val width = ColumnarPlanner.shuffleWidth
-    val workers = ColumnarPlanner.parallelism
-    val batchSize = ColumnarPlanner.batchSize
+    val in = KeyedIn.at(source, child, selectedPartition, preserveAbsence, ordinals)
+    import in.{batchSize, width, workers}
     ExecutionRoute.requirePair(child, "countByKey") match
       case ExecutionRoute.PairArm.IntPairs =>
-        val counted = tryFold(
-          source,
-          child,
-          selectedPartition,
-          preserveAbsence,
-          ordinals,
-          width,
-          workers,
-          batchSize,
-        ) match
+        val counted = tryFold(in) match
           case Some(folded) => folded
           case None =>
-            countProjected(
-              source,
-              child,
-              selectedPartition,
-              preserveAbsence,
-              ordinals,
-              width,
-              workers,
-              batchSize,
-            ) match
+            countProjected(in) match
               case Some(projected) => projected
               case None =>
-                countedFromBatches(
-                  source,
-                  child,
-                  selectedPartition,
-                  preserveAbsence,
-                  ordinals,
-                  width,
-                  workers,
-                  batchSize,
-                )
+                countedFromBatches(in)
         Columns.Pairs(counted)
       case ExecutionRoute.PairArm.LongPairs =>
-        val counted = countAboveProjectedLong(
-          source,
-          child,
-          selectedPartition,
-          preserveAbsence,
-          ordinals,
-          width,
-          workers,
-          batchSize,
-        ) match
+        val counted = countAboveProjectedLong(in) match
           case Some(above) => above
           case None =>
-            countProjectedLong(
-              source,
-              child,
-              selectedPartition,
-              preserveAbsence,
-              ordinals,
-              width,
-              workers,
-              batchSize,
-            ) match
+            countProjectedLong(in) match
               case Some(projected) => projected
               case None =>
                 FilterChain.selected(
@@ -140,28 +94,10 @@ private[execution] object CountByKeyArms:
         // One project on a scan or a filter stack is counted without a pair batch. One key or
         // value slot above that project is counted the same way. A second map still publishes,
         // and byKey hashes those dictionaries. A null int is not a fallback.
-        val counted = countAboveProjectedString(
-          source,
-          child,
-          selectedPartition,
-          preserveAbsence,
-          ordinals,
-          width,
-          workers,
-          batchSize,
-        ) match
+        val counted = countAboveProjectedString(in) match
           case Some(above) => above
           case None =>
-            countProjectedString(
-              source,
-              child,
-              selectedPartition,
-              preserveAbsence,
-              ordinals,
-              width,
-              workers,
-              batchSize,
-            ) match
+            countProjectedString(in) match
               case Some(projected) => projected
               case None =>
                 FilterChain.selected(
@@ -214,16 +150,8 @@ private[execution] object CountByKeyArms:
       child,
     ).nonEmpty
 
-  private def tryFold(
-      source: Plan[_],
-      child: PhysicalOp,
-      selectedPartition: Option[Int],
-      preserveAbsence: Boolean,
-      ordinals: Set[Int],
-      width: Int,
-      workers: Int,
-      batchSize: Int,
-  ): Option[Vector[ColumnBatch]] =
+  private def tryFold(in: KeyedIn): Option[Vector[ColumnBatch]] =
+    import in.*
     val above = mappedAbove(source, child, ordinals).flatMap { (plan, op, steps, fn, slot) =>
       ownedPairs(plan, op) match
         case Some(parts) =>
@@ -331,16 +259,8 @@ private[execution] object CountByKeyArms:
    * is passed to the adapter. The value cell is not stored.
    */
   @SuppressWarnings(Array("org.wartremover.warts.Any"))
-  private def countProjected(
-      source: Plan[_],
-      child: PhysicalOp,
-      selectedPartition: Option[Int],
-      preserveAbsence: Boolean,
-      ordinals: Set[Int],
-      width: Int,
-      workers: Int,
-      batchSize: Int,
-  ): Option[Vector[ColumnBatch]] =
+  private def countProjected(in: KeyedIn): Option[Vector[ColumnBatch]] =
+    import in.*
     pairProject(source, child).map { (inner, under, fn) =>
       val adapted = IntPairProject.adapt(fn)
       val columns =
@@ -365,16 +285,8 @@ private[execution] object CountByKeyArms:
    * [[LongHashCount.byKey]] is not called.
    */
   @SuppressWarnings(Array("org.wartremover.warts.Any"))
-  private def countAboveProjectedLong(
-      source: Plan[_],
-      child: PhysicalOp,
-      selectedPartition: Option[Int],
-      preserveAbsence: Boolean,
-      ordinals: Set[Int],
-      width: Int,
-      workers: Int,
-      batchSize: Int,
-  ): Option[Vector[ColumnBatch]] =
+  private def countAboveProjectedLong(in: KeyedIn): Option[Vector[ColumnBatch]] =
+    import in.*
     val matched = KeyedPeel.underSlot(source, child).collect {
       case (Plan.MapOp(inner, fn), PhysicalOp.Project(under)) if KeyedPeel.longPairs(child) =>
         (inner, under, fn)
@@ -482,16 +394,8 @@ private[execution] object CountByKeyArms:
    * second slot and a second map are `None`.
    */
   @SuppressWarnings(Array("org.wartremover.warts.Any"))
-  private def countAboveProjectedString(
-      source: Plan[_],
-      child: PhysicalOp,
-      selectedPartition: Option[Int],
-      preserveAbsence: Boolean,
-      ordinals: Set[Int],
-      width: Int,
-      workers: Int,
-      batchSize: Int,
-  ): Option[Vector[ColumnBatch]] =
+  private def countAboveProjectedString(in: KeyedIn): Option[Vector[ColumnBatch]] =
+    import in.*
     val matched = KeyedPeel.underSlot(source, child).collect {
       case (Plan.MapOp(inner, fn), project @ PhysicalOp.Project(under))
           if StringPairSlot.oneProject(project) =>
@@ -529,16 +433,8 @@ private[execution] object CountByKeyArms:
    * cell is not stored.
    */
   @SuppressWarnings(Array("org.wartremover.warts.Any"))
-  private def countProjectedString(
-      source: Plan[_],
-      child: PhysicalOp,
-      selectedPartition: Option[Int],
-      preserveAbsence: Boolean,
-      ordinals: Set[Int],
-      width: Int,
-      workers: Int,
-      batchSize: Int,
-  ): Option[Vector[ColumnBatch]] =
+  private def countProjectedString(in: KeyedIn): Option[Vector[ColumnBatch]] =
+    import in.*
     if (!StringPairSlot.oneProject(child)) then None
     else
       pairProject(source, child).map { (inner, under, fn) =>
@@ -561,16 +457,8 @@ private[execution] object CountByKeyArms:
    * stored. [[LongHashCount.byKey]] is not called.
    */
   @SuppressWarnings(Array("org.wartremover.warts.Any"))
-  private def countProjectedLong(
-      source: Plan[_],
-      child: PhysicalOp,
-      selectedPartition: Option[Int],
-      preserveAbsence: Boolean,
-      ordinals: Set[Int],
-      width: Int,
-      workers: Int,
-      batchSize: Int,
-  ): Option[Vector[ColumnBatch]] =
+  private def countProjectedLong(in: KeyedIn): Option[Vector[ColumnBatch]] =
+    import in.*
     pairProject(source, child).map { (inner, under, fn) =>
       val adapted = LongPairProject.adapt(fn)
       val columns =
@@ -600,16 +488,8 @@ private[execution] object CountByKeyArms:
    * not read the value column, so a null value still counts. The catch stays for a null the
    * selection itself throws.
    */
-  private def countedFromBatches(
-      source: Plan[_],
-      child: PhysicalOp,
-      selectedPartition: Option[Int],
-      preserveAbsence: Boolean,
-      ordinals: Set[Int],
-      width: Int,
-      workers: Int,
-      batchSize: Int,
-  ): Vector[ColumnBatch] =
+  private def countedFromBatches(in: KeyedIn): Vector[ColumnBatch] =
+    import in.*
     val selectedParts = KeyedPeel.nullPairs("countByKey")(
       FilterChain.selected(source, child, selectedPartition, preserveAbsence, ordinals),
     )
