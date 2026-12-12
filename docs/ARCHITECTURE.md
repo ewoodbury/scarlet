@@ -400,13 +400,13 @@ priority is in `docs/DAGScheduler.md` ("Shuffle writes between stages") and
 a file that already carries a suppression, next to a comment that says why the cast is safe.
 The files below are that set. A new site needs the same suppression and comment.
 
-- **Planner and interpreter.** `ColumnarPlanner`, `ColumnarInterpreter`, `ExecutionPlanner`,
-  `PredicatePlan`, `FunctionWitness`.
+- **Planner and interpreter.** `ColumnarPlanner`, `ColumnarQuery`, `ColumnarInterpreter`,
+  `ExecutionPlanner`, `PredicatePlan`, `FunctionWitness`.
 - **Stage compiler and executor.** `StageBuilder`, `StageExecutor`, `DAGScheduler`, `Task`,
   `Operation`, `DefaultExecutionService`, `JoinExecutor`.
 - **Shuffle.** `ShuffleHandler`.
 - **Storage.** `LocalShuffleService`, `LocalBroadcastService`.
-- **Element kernels.** `ElementPipeline`, `ElementSum`, `ReduceArms`, `PairKernel`, `IntPairCells`.
+- **Element kernels.** `ElementPipeline`, `ReduceArms`, `PairKernel`, `IntPairCells`.
 - **String-pair walk.** `StringPairWalk`, `StringPairPlan`.
 - **Codec.** `BatchCodec`, `SourceEncode`.
 - **API.** `DistCollection`.
