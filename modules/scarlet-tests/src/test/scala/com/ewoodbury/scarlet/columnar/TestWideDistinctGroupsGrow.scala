@@ -1,0 +1,107 @@
+package com.ewoodbury.scarlet.columnar
+
+import org.scalatest.flatspec.AnyFlatSpec
+import org.scalatest.matchers.should.Matchers
+
+import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
+
+/**
+ * `WideDistinct.Groups.grow` rehashes the per-group distinct sets once the group table passes
+ * 70% of its 16-slot capacity. The current tests keep every distinct under that capacity, so the
+ * rehash never runs. Coverage-gap survey, 2026-12-12.
+ */
+final class TestWideDistinctGroupsGrow extends AnyFlatSpec with Matchers:
+
+  private val groups = 100
+
+  // One hundred groups pass the grow points at the 12th, 23rd, 45th, and 90th group. Each group
+  // sees three distinct values plus one duplicate; group 7 also sees both Int extremes, group 13
+  // a null distinct value that must not count, and group 0 is re-observed after every rehash.
+  private def numericInput: Seq[(Int, Option[Int])] =
+    val core: Seq[(Int, Option[Int])] = (0 until groups).flatMap { g =>
+      Seq(
+        (g, Some(g * 10)),
+        (g, Some(g * 10 + 1)),
+        (g, Some(g * 10 + 2)),
+        (g, Some(g * 10)),
+      )
+    }
+    // Group 7 also sees both Int extremes; group 13 sees a null distinct value that must not
+    // count. Order after the core rows does not change any group's distinct set.
+    val special: Seq[(Int, Option[Int])] =
+      Seq(
+        (7, Some(Int.MinValue)),
+        (7, Some(Int.MaxValue)),
+        (13, None),
+      )
+    (core ++ special) :+ (0, Some(0))
+
+  private def expectedCounts: Map[Int, Long] =
+    (0 until groups).map(g => g -> (if g == 7 then 5L else 3L)).toMap ++ Map(500 -> 0L)
+
+  private val groupedKeys: Seq[Int] = (0 until groups) ++ Seq(50, 500)
+
+  private def countsOf(batch: ColumnBatch): Vector[Long] =
+    batch.columns.lift(1) match
+      case Some(column: Int64Column) => column.values.toVector
+      case other => fail(s"attach published $other")
+
+  private def expected: Vector[Long] = groupedKeys.map(g => expectedCounts(g)).toVector
+
+  "WideDistinct.attach" should "keep numeric group counts across rehashes" in {
+    val rows = numericInput
+    val input = new ColumnBatch(
+      Vector(LogicalType.Int32, LogicalType.Int32),
+      Vector(
+        Int32Column.of(rows.map(_._1).toArray, Validity.allValid(rows.length), rows.length),
+        Int32Column.fromNullable(rows.map(_._2)),
+      ),
+      rows.length,
+    )
+    val grouped = new ColumnBatch(
+      Vector(LogicalType.Int32),
+      Vector(
+        Int32Column.of(
+          groupedKeys.toArray,
+          Validity.allValid(groupedKeys.length),
+          groupedKeys.length,
+        ),
+      ),
+      groupedKeys.length,
+    )
+    val fields = Vector(
+      ColumnField("k", ColumnKind.Int32),
+      ColumnField("d", ColumnKind.Int32),
+    )
+
+    val out = WideDistinct.attach(grouped, Seq(input), fields, key = 0, key2 = None, distinct = 1)
+
+    countsOf(out) shouldBe expected
+  }
+
+  it should "keep text group counts across the same rehashes" in {
+    val rows: Seq[(String, Option[String])] = numericInput.map { case (key, value) =>
+      (s"group-$key", value.map(number => s"value-$number"))
+    }
+    val input = new ColumnBatch(
+      Vector(LogicalType.Utf8Dict, LogicalType.Utf8Dict),
+      Vector(
+        DictUtf8Column.fromIterable(rows.map(_._1)),
+        DictUtf8Column.fromNullable(rows.map(_._2)),
+      ),
+      rows.length,
+    )
+    val grouped = new ColumnBatch(
+      Vector(LogicalType.Utf8Dict),
+      Vector(DictUtf8Column.fromIterable(groupedKeys.map(g => s"group-$g"))),
+      groupedKeys.length,
+    )
+    val fields = Vector(
+      ColumnField("k", ColumnKind.Utf8),
+      ColumnField("d", ColumnKind.Utf8),
+    )
+
+    val out = WideDistinct.attach(grouped, Seq(input), fields, key = 0, key2 = None, distinct = 1)
+
+    countsOf(out) shouldBe expected
+  }
