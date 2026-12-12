@@ -993,7 +993,11 @@ object NarrowPipeline:
     def bind(s: State): Unit = x.bind(s)
     def at(r: Int): Long =
       val v = x.at(r)
-      val q = Math.unsignedMultiplyHigh(math.abs(v), multiplier) >>> shift
+      val a = math.abs(v)
+      // The unsigned high word from the signed one (Java 17 has no unsignedMultiplyHigh).
+      val high = Math.multiplyHigh(a, multiplier) + (if a < 0 then multiplier else 0L) +
+        (if multiplier < 0 then a else 0L)
+      val q = high >>> shift
       val sign = (v ^ divisor) >> 63
       (q ^ sign) - sign
 

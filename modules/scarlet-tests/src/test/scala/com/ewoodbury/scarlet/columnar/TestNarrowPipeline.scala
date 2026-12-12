@@ -256,6 +256,32 @@ class TestNarrowPipeline extends AnyFlatSpec with Matchers:
     }
   }
 
+  it should "divide longs by every in-scope literal like Java, negatives and Long.MinValue too" in {
+    val random = new scala.util.Random(17)
+    val edges = Array(Long.MinValue, Long.MinValue + 1, Long.MaxValue, -1L, 0L, 1L, -2L, 2L)
+    val values = edges ++ Array.fill(300)(random.nextLong()) ++
+      Array.fill(300)(-math.abs(random.nextLong() >> random.nextInt(63)))
+    val small = (2L to 300L).flatMap(d => Vector(d, -d))
+    val powers = (2 to 62).flatMap(b => Vector(1L << b, (1L << b) - 1, (1L << b) + 1))
+    val divisors = small ++ powers.flatMap(d => Vector(d, -d)) ++
+      Vector(Long.MinValue, Long.MinValue + 1, Long.MaxValue, -Long.MaxValue)
+    val source = WideColumns(Vector(WideInput.longs("x", values)))
+    divisors.foreach { divisor =>
+      val (fields, batch) = NarrowPipeline.run(
+        source.fields,
+        WideBatch.encode(source),
+        Vector(
+          Step.Compute(ColumnExpr.Lit(ColumnLiteral.Int64(divisor)), "d"),
+          Step.Compute(ColumnExpr.Div(0, 1), "q"),
+        ),
+      )
+      val got = WideBatch.decode(batch, fields).map(row => row.cells(2))
+      withClue(s"divisor $divisor: ") {
+        got shouldBe values.toVector.map(x => Cell.Int64(x / divisor))
+      }
+    }
+  }
+
   it should "wrap on overflow and cast with Java's conversions" in {
     val ints = Array(Int.MaxValue, Int.MinValue, -1, 0, 46341)
     val longs = Array(Long.MaxValue, Long.MinValue, -1L, 1L << 40, 3_000_000_000L)
