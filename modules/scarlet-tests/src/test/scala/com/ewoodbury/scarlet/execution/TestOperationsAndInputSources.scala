@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, StageId}
+import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.support.Check
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -86,7 +86,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
     val kvTestData = Seq(("key1", 1), ("key2", 2))
     val kvPartition = Partition(kvTestData)
     val kvSourcePlan: Plan[(String, Int)] = Plan.Source(Seq(kvPartition))
-    val widePlan = Plan.GroupByKeyOp(kvSourcePlan)
+    val widePlan = TypedAggregate.group(kvSourcePlan)
 
     val stageGraph = StageBuilder.buildStageGraph(widePlan)
     stageGraph.stages should not be empty
@@ -103,7 +103,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
     // First partition by key, then groupByKey - should bypass shuffle in groupByKey
     val partitionByPlan =
       Plan.PartitionByOp(kvSourcePlan, ScarletConf.get.defaultShufflePartitions)
-    val gbkPlan = Plan.GroupByKeyOp(partitionByPlan)
+    val gbkPlan = TypedAggregate.group(partitionByPlan)
 
     // The unified builder should handle this optimization internally
     val stageGraph = StageBuilder.buildStageGraph(gbkPlan)
@@ -160,7 +160,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
     Plan.Source((0 until numPartitions).map(i => Partition(Seq(i * 10, i * 10 + 1))))
 
   it should "shuffle distinct after a narrow map and filter" in {
-    val plan = Plan.DistinctOp(
+    val plan = TypedDistinct.plan[Int](
       Plan.FilterOp(
         Plan.MapOp(createSource(), (_: Int) * 2),
         (_: Int) > 0,
@@ -182,7 +182,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
       Distribution.Unknown(defaultPartitions),
     )
     val grouped = StageBuilder.buildStageGraph(
-      Plan.GroupByKeyOp(Plan.MapOp(plan, (value: Int) => (value, value))),
+      TypedAggregate.group(Plan.MapOp(plan, (value: Int) => (value, value))),
     )
     val groupedFinal = grouped.stages(grouped.finalStageId)
     groupedFinal.isShuffleStage shouldBe true
@@ -208,7 +208,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
     val source = createSource()
     // Create key-value pairs for groupByKey
     val kvSource = Plan.MapOp(source, (x: Int) => (x % 3, x)) // Group by x mod 3
-    val plan = Plan.GroupByKeyOp(kvSource)
+    val plan = TypedAggregate.group(kvSource)
 
     val stageGraph = StageBuilder.buildStageGraph(plan)
 
@@ -225,7 +225,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
     val source = createSource()
     val kvSource = Plan.MapOp(source, (x: Int) => (x % 3, x)) // Create key-value pairs
     val partitionedSource = Plan.PartitionByOp(kvSource, ScarletConf.get.defaultShufflePartitions)
-    val plan = Plan.GroupByKeyOp(partitionedSource)
+    val plan = TypedAggregate.group(partitionedSource)
 
     val stageGraph = StageBuilder.buildStageGraph(plan)
 
@@ -240,7 +240,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
     val source = createSource()
     val kvSource = Plan.MapOp(source, (x: Int) => (x % 3, x))
     val partitionedSource = Plan.PartitionByOp(kvSource, ScarletConf.get.defaultShufflePartitions)
-    val plan = Plan.ReduceByKeyOp(
+    val plan = TypedAggregate.reduce(
       partitionedSource,
       (a: Int, b: Int) => a + b,
     )
@@ -275,7 +275,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
   it should "build union of two independent narrow chains" in {
     val left = Plan.MapOp(createSource(), (_: Int) * 2)
     val right = Plan.FilterOp(createSource(), (_: Int) > 0)
-    val plan = Plan.UnionOp(left, right)
+    val plan = TypedSet.union[Int](left, right)
 
     val stageGraph = StageBuilder.buildStageGraph(plan)
 
@@ -290,7 +290,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
   it should "build join with two ShuffleInputs with sides" in {
     val left = Plan.MapOp(createSource(), (x: Int) => (x, x * 2))
     val right = Plan.MapOp(createSource(), (x: Int) => (x, x * 3))
-    val plan = Plan.JoinOp(left, right, Some(Plan.JoinStrategy.ShuffleHash))
+    val plan = TypedJoin.inner(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.ShuffleHash)))
 
     val stageGraph = StageBuilder.buildStageGraph(plan)
 
@@ -330,7 +330,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
   it should "assign correct side markers for join operations" in {
     val left = Plan.MapOp(createSource(), (x: Int) => (x, x * 2))
     val right = Plan.MapOp(createSource(), (x: Int) => (x, x * 3))
-    val plan = Plan.JoinOp(left, right, Some(Plan.JoinStrategy.ShuffleHash))
+    val plan = TypedJoin.inner(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.ShuffleHash)))
 
     val stageGraph = StageBuilder.buildStageGraph(plan)
     val finalStage = stageGraph.stages(stageGraph.finalStageId)
@@ -377,7 +377,8 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
     val left = Plan.MapOp(source1, (x: Int) => (x, x * 2))
     val right = Plan.MapOp(source2, (x: Int) => (x, x * 3))
 
-    val joinPlan = Plan.JoinOp(left, right, Some(Plan.JoinStrategy.ShuffleHash))
+    val joinPlan =
+      TypedJoin.inner(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.ShuffleHash)))
     val cogroupPlan = Plan.CoGroupOp(left, right)
 
     // Both operations should create valid stage graphs
@@ -415,7 +416,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
 
   it should "build nested wide operations (map -> repartition -> reduceByKey)" in {
     val source = createSource()
-    val plan = Plan.ReduceByKeyOp(
+    val plan = TypedAggregate.reduce(
       Plan.RepartitionOp(
         Plan.MapOp(source, (x: Int) => (x % 10, x)),
         5,
@@ -465,7 +466,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
   it should "correctly handle dependencies between stages" in {
     val left = Plan.MapOp(createSource(), (_: Int) * 2)
     val right = Plan.MapOp(createSource(), (_: Int) * 3)
-    val plan = Plan.UnionOp(left, right)
+    val plan = TypedSet.union[Int](left, right)
 
     val stageGraph = StageBuilder.buildStageGraph(plan)
 
@@ -505,7 +506,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
     // Create two different maps on the same source
     val left = Plan.MapOp(source, (_: Int) * 2) // Double each element
     val right = Plan.MapOp(source, (_: Int) * 3) // Triple each element
-    val plan = Plan.UnionOp(left, right)
+    val plan = TypedSet.union[Int](left, right)
 
     val stageGraph = StageBuilder.buildStageGraph(plan)
 
@@ -540,7 +541,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
     val filter1 = Plan.FilterOp(sharedMap, (_: Int) > 0)
     val filter2 = Plan.FilterOp(sharedMap, (_: Int) < 10)
 
-    val plan = Plan.UnionOp(filter1, filter2)
+    val plan = TypedSet.union[Int](filter1, filter2)
 
     val stageGraph = StageBuilder.buildStageGraph(plan)
 
@@ -570,7 +571,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
 
     val left = Plan.MapOp(source1, (_: Int) * 2)
     val right = Plan.MapOp(source2, (_: Int) * 3)
-    val plan = Plan.UnionOp(left, right)
+    val plan = TypedSet.union[Int](left, right)
 
     val stageGraph = StageBuilder.buildStageGraph(plan)
 
@@ -730,7 +731,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
   it should "build a multi-stage graph for a shuffle plan" in {
     val source = createSource()
     val kvSource = Plan.MapOp(source, (x: Int) => (x % 3, x))
-    val plan = Plan.GroupByKeyOp(kvSource)
+    val plan = TypedAggregate.group(kvSource)
 
     val stageGraph = StageBuilder.buildStageGraph(plan)
 
@@ -741,7 +742,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
   it should "build a graph with source stages for union plans" in {
     val left = Plan.MapOp(createSource(), (_: Int) * 2)
     val right = Plan.FilterOp(createSource(), (_: Int) > 0)
-    val plan = Plan.UnionOp(left, right)
+    val plan = TypedSet.union[Int](left, right)
 
     val stageGraph = StageBuilder.buildStageGraph(plan)
 
@@ -769,7 +770,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
     // We'll test through the public API and ensure valid graphs are created
     val source = createSource()
     val kvSource = Plan.MapOp(source, (x: Int) => (x % 3, x))
-    val plan = Plan.GroupByKeyOp(kvSource)
+    val plan = TypedAggregate.group(kvSource)
 
     val stageGraph = StageBuilder.buildStageGraph(plan)
 
@@ -784,7 +785,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
   it should "validate multi-input shuffle stages have proper side markers" in {
     val left = Plan.MapOp(createSource(), (x: Int) => (x, x * 2))
     val right = Plan.MapOp(createSource(), (x: Int) => (x, x * 3))
-    val plan = Plan.JoinOp(left, right, Some(Plan.JoinStrategy.ShuffleHash))
+    val plan = TypedJoin.inner(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.ShuffleHash)))
 
     val stageGraph = StageBuilder.buildStageGraph(plan)
     val finalStage = stageGraph.stages(stageGraph.finalStageId)

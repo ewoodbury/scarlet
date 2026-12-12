@@ -19,7 +19,8 @@ class TestStoredAggregateTag extends AnyFlatSpec with Matchers:
     PhysicalOp.Exchange(PhysicalOp.Project(PhysicalOp.Scan(PhysicalOp.Kind.Triples, Seq.empty)))
 
   "a stored IntHash tag" should "describe as IntHashAggregate on an int-long child" in {
-    val aggregate = PhysicalOp.HashAggregate(intLongChild, PhysicalOp.HashAggregateTag.IntHash)
+    val aggregate =
+      PhysicalOp.Agg(intLongChild, AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntHash))
     PhysicalSchema.isIntLongAggregate(aggregate) shouldBe true
     Describe.tag(aggregate) shouldBe KernelChoice.IntHashAggregate
     aggregate.shape shouldBe "HashAggregate(Exchange(Project(Scan)))"
@@ -28,7 +29,7 @@ class TestStoredAggregateTag extends AnyFlatSpec with Matchers:
 
   "a stored IntLongSum tag" should "describe as IntLongProjectSum on the same child" in {
     val aggregate =
-      PhysicalOp.HashAggregate(intLongChild, PhysicalOp.HashAggregateTag.IntLongSum)
+      PhysicalOp.Agg(intLongChild, AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntLongSum))
     PhysicalSchema.isIntLongAggregate(aggregate) shouldBe true
     Describe.tag(aggregate) shouldBe KernelChoice.IntLongProjectSum
     aggregate.shape shouldBe "HashAggregate(Exchange(Project(Scan)))"

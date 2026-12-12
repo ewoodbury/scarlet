@@ -4,7 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{Plan, ScarletConf, TypedAggregate}
 import com.ewoodbury.scarlet.execution.schema.{Describe, KernelChoice}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -73,14 +73,16 @@ class TestAggregateAdmission
     ColumnarPlanner.lower(stacked).map(_.shape) shouldBe Some(
       "FilterKey(FilterValue(IntLongMapValue(Scan)))",
     )
-    ColumnarPlanner.lower(Plan.CountByKeyOp(widened.plan)).map(_.shape) shouldBe Some(
+    ColumnarPlanner
+      .lower(TypedAggregate.count(widened.plan))
+      .map(_.shape) shouldBe Some(
       "CountByKey(Exchange(IntLongMapValue(Scan)))",
     )
-    ColumnarPlanner.lower(Plan.CountByKeyOp(stacked)).shouldBeEmpty
-    ColumnarPlanner.lower(Plan.ReduceByKeyOp(widened.plan, keep)).map(_.shape) shouldBe Some(
+    ColumnarPlanner.lower(TypedAggregate.count(stacked)).shouldBeEmpty
+    ColumnarPlanner.lower(TypedAggregate.reduce(widened.plan, keep)).map(_.shape) shouldBe Some(
       "IntLongHashAggregate(Exchange(IntLongMapValue(Scan)))",
     )
-    ColumnarPlanner.lower(Plan.ReduceByKeyOp(stacked, add)).shouldBeEmpty
+    ColumnarPlanner.lower(TypedAggregate.reduce(stacked, add)).shouldBeEmpty
   }
 
   "a slot stack above long mapValues" should "match the row path" in {

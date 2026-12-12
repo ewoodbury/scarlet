@@ -5,7 +5,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, TypedJoin}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -119,7 +119,7 @@ class TestStringOuterJoin
         Seq(Partition(Seq("" -> 10, "b" -> 20, decomposed -> 4))),
       ),
     )
-    val plan = Plan.FullOuterJoinOp(left.plan, right.plan, None)
+    val plan = TypedJoin.fullOuter(left.plan, right.plan, TypedJoin.hint(None))
     ran(plan) should be > 0
     same(DistCollection(plan))
   }
@@ -279,9 +279,9 @@ class TestStringOuterJoin
       strategy: Option[Plan.JoinStrategy],
   ): Plan[_] =
     side match
-      case "left" => Plan.LeftOuterJoinOp(left.plan, right.plan, strategy)
-      case "right" => Plan.RightOuterJoinOp(left.plan, right.plan, strategy)
-      case "full" => Plan.FullOuterJoinOp(left.plan, right.plan, strategy)
+      case "left" => TypedJoin.leftOuter(left.plan, right.plan, TypedJoin.hint(strategy))
+      case "right" => TypedJoin.rightOuter(left.plan, right.plan, TypedJoin.hint(strategy))
+      case "full" => TypedJoin.fullOuter(left.plan, right.plan, TypedJoin.hint(strategy))
       case other => fail(s"unknown side $other")
 
   private def expectedShape(side: String, strategy: Option[Plan.JoinStrategy]): String =

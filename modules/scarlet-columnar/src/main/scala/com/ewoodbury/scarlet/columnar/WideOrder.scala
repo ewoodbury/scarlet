@@ -11,7 +11,9 @@ import com.ewoodbury.scarlet.core.{DecimalRules, SortKey as OrderBy, TextRule}
  * value is a present int uses the stable radix. A null, or a long that does not fit in an int,
  * stays on the comparison sort. The last key keeps the input index, and a descending key does not
  * reverse that index. The result is one batch. String dictionaries are rebuilt, because codes
- * belong to one batch. String order is [[TextRule.compare]], not dictionary code order.
+ * belong to one batch. String order is [[TextRule.compare]], not dictionary code order. An
+ * ascending sort of int pairs on column 0 with every key present is the typed sortByIntKey kernel
+ * instead (see [[intPairs]]).
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 object WideOrder:
@@ -27,7 +29,9 @@ object WideOrder:
       second.toVector.map(next => OrderBy(next, secondDescending))
     sort(batches, keys)
 
-  def sort(batches: Seq[ColumnBatch], keys: Vector[OrderBy]): ColumnBatch =
+  def sort(batches: Seq[ColumnBatch], keys: Vector[OrderBy]): ColumnBatch = sort(batches, keys, 1)
+
+  def sort(batches: Seq[ColumnBatch], keys: Vector[OrderBy], parallelism: Int): ColumnBatch =
     require(batches.nonEmpty, "sort needs a batch")
     require(keys.nonEmpty, "sort needs a key")
     val indexed = batches.toIndexedSeq
@@ -35,7 +39,28 @@ object WideOrder:
     keys.foreach(key => requireSortable(indexed, key.ordinal))
     val total = indexed.foldLeft(0)((sum, batch) => sum + batch.length)
     if total == 0 then atBatch(indexed, 0)
-    else gather(indexed, order(indexed, keys, total))
+    else
+      intPairs(indexed, keys, parallelism).getOrElse(gather(indexed, order(indexed, keys, total)))
+
+  /**
+   * One ascending key on column 0 of [Int32, Int32] batches whose every live key is present:
+   * [[RankSplit]], the typed sortByIntKey kernel, sorts each batch as one run on up to parallelism
+   * workers and merges the runs into one batch. Its order is (key, batch, row), the same stable
+   * order as the radix here, and it moves the two columns without an index gather. A null value
+   * stays null. RankSplit orders a null key as zero, so a null key stays here.
+   */
+  private def intPairs(
+      batches: IndexedSeq[ColumnBatch],
+      keys: Vector[OrderBy],
+      parallelism: Int,
+  ): Option[ColumnBatch] =
+    val dense = keys == Vector(OrderBy(0, false)) && batches.forall { batch =>
+      batch.schema == RankScatter.pairSchema && (batch.columns.headOption match
+        case Some(ints: Int32Column) => Validity.livePresent(ints.validity, batch.length)
+        case _ => false)
+    }
+    if dense then RankSplit.sortAndSplit(batches.toVector, 1, math.max(parallelism, 1)).headOption
+    else None
 
   /**
    * The first `count` rows of [[sort]], without sorting the rest. Each batch keeps a bounded heap

@@ -11,7 +11,7 @@ row fallback, with type erasure confined to named boundaries. Current routing is
 |---|---|
 | `scarlet-api` | `DistCollection`: the user-facing lazy API. Builds `Plan` trees, triggers actions. |
 | `scarlet-core` | `Plan` ADT, `Rel`, `Plan.RelOp`, `Partition`, `ScarletConf`, `ExecutionService` SPI, IDs, `ColumnExpr`, `WideRow`. |
-| `scarlet-execution` | The compiler and runtime: `StageBuilder`, `Stage`, `Operation`/`WideOp`, `DAGScheduler`, `ExecutionPlanner`, `StageExecutor`, `ShuffleHandler`, `JoinExecutor`, `Task`, `ColumnLower`, `ColumnStage`, `ColumnOp`. |
+| `scarlet-execution` | The compiler and runtime: `StageBuilder`, `Stage`, `Operation`/`WideOp`, `DAGScheduler`, `ExecutionPlanner`, `StageExecutor`, `ShuffleHandler`, `JoinExecutor`, `Task`, `ColumnLower`, `Executor`, `ColumnOp`. |
 | `scarlet-runtime` | Execution SPIs (`TaskScheduler`, `ShuffleService`, `Partitioner`, `BroadcastService`) and local in-memory implementations. |
 | `scarlet-columnar` | Column batches, vector kernels, hash aggregate and join, wide join/group/order kernels, and a local hash exchange. |
 | `scarlet-sql` | SQL frontend: JSqlParser to wide `DistCollection` builders. Depends only on `api`. |
@@ -45,7 +45,7 @@ Execution is synchronous. There is no effect type on the path; Cats Effect was r
 does not compile SQL itself. `DefaultExecutionService` hands a `Plan.RelOp` to
 `RelStage`, which lowers its `Rel` tree through `ColumnLower`. Every wide physical tree (a narrow scan, filter,
 project, compute, and limit tree, a group, a hash or broadcast join, a sort,
-and the set and window nodes) runs on `ColumnStage` / `StageExecutor`, the
+and the set and window nodes) runs on `Executor` / `StageExecutor`, the
 only wide executor; a tree it does not accept is refused. A keyed group and a
 hash join emit one partition per shuffle bucket. The staged keyed group uses
 the `HashExchange` bucket rule in memory and does not hash-exchange through
@@ -64,7 +64,7 @@ DistCollection action or Sql.run
   -> DefaultExecutionService
        executePartitions:
          bare Plan.Source: return its partitions
-         Plan.RelOp: RelStage lowers the Rel tree and runs it on ColumnStage
+         Plan.RelOp: RelStage lowers the Rel tree and runs it on Executor
          ColumnarPlanner.tryRun: lower and interpret an eligible plan
          otherwise DAGScheduler.executePartitions
        take:
@@ -400,13 +400,13 @@ priority is in `docs/DAGScheduler.md` ("Shuffle writes between stages") and
 a file that already carries a suppression, next to a comment that says why the cast is safe.
 The files below are that set. A new site needs the same suppression and comment.
 
-- **Planner and interpreter.** `ColumnarPlanner`, `ColumnarInterpreter`, `ExecutionPlanner`,
-  `PredicatePlan`, `FunctionWitness`.
+- **Planner and interpreter.** `ColumnarPlanner`, `ColumnarQuery`, `ColumnarInterpreter`,
+  `ExecutionPlanner`, `PredicatePlan`, `FunctionWitness`.
 - **Stage compiler and executor.** `StageBuilder`, `StageExecutor`, `DAGScheduler`, `Task`,
   `Operation`, `DefaultExecutionService`, `JoinExecutor`.
 - **Shuffle.** `ShuffleHandler`.
 - **Storage.** `LocalShuffleService`, `LocalBroadcastService`.
-- **Element kernels.** `ElementPipeline`, `ElementSum`, `ReduceArms`, `PairKernel`, `IntPairCells`.
+- **Element kernels.** `ReduceArms`, `PairKernel`, `IntPairCells`.
 - **String-pair walk.** `StringPairWalk`, `StringPairPlan`.
 - **Codec.** `BatchCodec`, `SourceEncode`.
 - **API.** `DistCollection`.

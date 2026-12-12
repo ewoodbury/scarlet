@@ -1,7 +1,13 @@
 package com.ewoodbury.scarlet.execution.schema
 
 import com.ewoodbury.scarlet.core.Plan
-import com.ewoodbury.scarlet.execution.{ColumnarPlanner, PhysicalOp, QueryContext}
+import com.ewoodbury.scarlet.execution.{
+  AggForm,
+  ColumnarPlanner,
+  PhysicalOp,
+  QueryContext,
+  SortForm,
+}
 
 /**
  * Tags the root [[ColumnarPlanner.lower]] returns today.
@@ -36,79 +42,35 @@ private[execution] object Describe:
    * is [[PhysicalOp.Dedupe]].
    */
   private def choice(root: PhysicalOp): KernelChoice = root match
-    case PhysicalOp.HashAggregate(_, tag) =>
+    case PhysicalOp.Agg(_, AggForm.HashAggregate(tag)) =>
       tag match
         case PhysicalOp.HashAggregateTag.IntHash => KernelChoice.IntHashAggregate
         case PhysicalOp.HashAggregateTag.IntLongSum => KernelChoice.IntLongProjectSum
-    case PhysicalOp.CountByKey(PhysicalOp.HashJoin(_, _)) =>
+    case PhysicalOp.Agg(
+          PhysicalOp.TypedJoin(_, _, KernelChoice.HashJoin, _),
+          AggForm.CountByKey,
+        ) =>
       KernelChoice.CountThroughProbe
-    case _: PhysicalOp.LongHashAggregate => KernelChoice.LongHashAggregate
-    case _: PhysicalOp.IntLongHashAggregate => KernelChoice.IntLongHashAggregate
-    case _: PhysicalOp.StringHashAggregate => KernelChoice.StringHashAggregate
-    case _: PhysicalOp.CountByKey => KernelChoice.CountByKey
-    case _: PhysicalOp.CountSum | _: PhysicalOp.LongCountSum | _: PhysicalOp.StringCountSum |
-        _: PhysicalOp.IntLongCountSum =>
+    case PhysicalOp.Agg(_, AggForm.LongHashAggregate) => KernelChoice.LongHashAggregate
+    case PhysicalOp.Agg(_, AggForm.IntLongHashAggregate) => KernelChoice.IntLongHashAggregate
+    case PhysicalOp.Agg(_, AggForm.StringHashAggregate) => KernelChoice.StringHashAggregate
+    case PhysicalOp.Agg(_, AggForm.CountByKey) => KernelChoice.CountByKey
+    case PhysicalOp.Agg(_, AggForm.CountSum) | PhysicalOp.Agg(_, AggForm.LongCountSum) |
+        PhysicalOp.Agg(_, AggForm.StringCountSum) | PhysicalOp.Agg(_, AggForm.IntLongCountSum) =>
       KernelChoice.CountSum
     case _: PhysicalOp.JoinProbeSum => KernelChoice.JoinProbeSum
-    case _: PhysicalOp.SortByIntKey => KernelChoice.SortByIntKey
-    case _: PhysicalOp.SortByIntValueDesc => KernelChoice.SortByIntValueDesc
-    case _: PhysicalOp.SortByLongKey => KernelChoice.SortByLongKey
-    case _: PhysicalOp.SortByStringKey => KernelChoice.SortByStringKey
-    case _: PhysicalOp.SortByLongValueDesc => KernelChoice.SortByLongValueDesc
-    case _: PhysicalOp.SortByStringValueDesc => KernelChoice.SortByStringValueDesc
-    case _: PhysicalOp.SortByIntLongKey => KernelChoice.SortByIntLongKey
-    case _: PhysicalOp.SortByIntLongValueDesc => KernelChoice.SortByIntLongValueDesc
-    case _: PhysicalOp.GroupByKey => KernelChoice.GroupByKey
-    case _: PhysicalOp.GroupedDecode => KernelChoice.GroupedDecode
+    case PhysicalOp.Sort(_, SortForm.SortByIntKey) => KernelChoice.SortByIntKey
+    case PhysicalOp.Sort(_, SortForm.SortByIntValueDesc) => KernelChoice.SortByIntValueDesc
+    case PhysicalOp.Sort(_, SortForm.SortByLongKey) => KernelChoice.SortByLongKey
+    case PhysicalOp.Sort(_, SortForm.SortByStringKey) => KernelChoice.SortByStringKey
+    case PhysicalOp.Sort(_, SortForm.SortByLongValueDesc) => KernelChoice.SortByLongValueDesc
+    case PhysicalOp.Sort(_, SortForm.SortByStringValueDesc) => KernelChoice.SortByStringValueDesc
+    case PhysicalOp.Sort(_, SortForm.SortByIntLongKey) => KernelChoice.SortByIntLongKey
+    case PhysicalOp.Sort(_, SortForm.SortByIntLongValueDesc) => KernelChoice.SortByIntLongValueDesc
+    case PhysicalOp.Agg(_, AggForm.GroupByKey) => KernelChoice.GroupByKey
+    case PhysicalOp.Agg(_, AggForm.GroupedDecode) => KernelChoice.GroupedDecode
     case _: PhysicalOp.Dedupe => KernelChoice.Dedupe
-    case _: PhysicalOp.HashJoin => KernelChoice.HashJoin
-    case _: PhysicalOp.BroadcastJoin => KernelChoice.BroadcastJoin
-    case _: PhysicalOp.SortMergeJoin => KernelChoice.SortMergeJoin
-    case _: PhysicalOp.HashLeftOuter => KernelChoice.HashLeftOuter
-    case _: PhysicalOp.HashRightOuter => KernelChoice.HashRightOuter
-    case _: PhysicalOp.HashFullOuter => KernelChoice.HashFullOuter
-    case _: PhysicalOp.BroadcastLeftOuter => KernelChoice.BroadcastLeftOuter
-    case _: PhysicalOp.BroadcastRightOuter => KernelChoice.BroadcastRightOuter
-    case _: PhysicalOp.BroadcastFullOuter => KernelChoice.BroadcastFullOuter
-    case _: PhysicalOp.SortMergeLeftOuter => KernelChoice.SortMergeLeftOuter
-    case _: PhysicalOp.SortMergeRightOuter => KernelChoice.SortMergeRightOuter
-    case _: PhysicalOp.SortMergeFullOuter => KernelChoice.SortMergeFullOuter
-    case _: PhysicalOp.LongHashJoin => KernelChoice.LongHashJoin
-    case _: PhysicalOp.IntLongHashJoin => KernelChoice.IntLongHashJoin
-    case _: PhysicalOp.IntLongHashLeftOuter => KernelChoice.IntLongHashLeftOuter
-    case _: PhysicalOp.IntLongHashRightOuter => KernelChoice.IntLongHashRightOuter
-    case _: PhysicalOp.IntLongHashFullOuter => KernelChoice.IntLongHashFullOuter
-    case _: PhysicalOp.IntLongBroadcastJoin => KernelChoice.IntLongBroadcastJoin
-    case _: PhysicalOp.IntLongBroadcastLeftOuter => KernelChoice.IntLongBroadcastLeftOuter
-    case _: PhysicalOp.IntLongBroadcastRightOuter => KernelChoice.IntLongBroadcastRightOuter
-    case _: PhysicalOp.IntLongBroadcastFullOuter => KernelChoice.IntLongBroadcastFullOuter
-    case _: PhysicalOp.IntLongSortMergeJoin => KernelChoice.IntLongSortMergeJoin
-    case _: PhysicalOp.IntLongSortMergeLeftOuter => KernelChoice.IntLongSortMergeLeftOuter
-    case _: PhysicalOp.IntLongSortMergeRightOuter => KernelChoice.IntLongSortMergeRightOuter
-    case _: PhysicalOp.IntLongSortMergeFullOuter => KernelChoice.IntLongSortMergeFullOuter
-    case _: PhysicalOp.LongBroadcastJoin => KernelChoice.LongBroadcastJoin
-    case _: PhysicalOp.LongSortMergeJoin => KernelChoice.LongSortMergeJoin
-    case _: PhysicalOp.LongHashLeftOuter => KernelChoice.LongHashLeftOuter
-    case _: PhysicalOp.LongHashRightOuter => KernelChoice.LongHashRightOuter
-    case _: PhysicalOp.LongHashFullOuter => KernelChoice.LongHashFullOuter
-    case _: PhysicalOp.LongBroadcastLeftOuter => KernelChoice.LongBroadcastLeftOuter
-    case _: PhysicalOp.LongBroadcastRightOuter => KernelChoice.LongBroadcastRightOuter
-    case _: PhysicalOp.LongBroadcastFullOuter => KernelChoice.LongBroadcastFullOuter
-    case _: PhysicalOp.LongSortMergeLeftOuter => KernelChoice.LongSortMergeLeftOuter
-    case _: PhysicalOp.LongSortMergeRightOuter => KernelChoice.LongSortMergeRightOuter
-    case _: PhysicalOp.LongSortMergeFullOuter => KernelChoice.LongSortMergeFullOuter
-    case _: PhysicalOp.StringHashJoin => KernelChoice.StringHashJoin
-    case _: PhysicalOp.StringBroadcastJoin => KernelChoice.StringBroadcastJoin
-    case _: PhysicalOp.StringSortMergeJoin => KernelChoice.StringSortMergeJoin
-    case _: PhysicalOp.StringHashLeftOuter => KernelChoice.StringHashLeftOuter
-    case _: PhysicalOp.StringHashRightOuter => KernelChoice.StringHashRightOuter
-    case _: PhysicalOp.StringHashFullOuter => KernelChoice.StringHashFullOuter
-    case _: PhysicalOp.StringBroadcastLeftOuter => KernelChoice.StringBroadcastLeftOuter
-    case _: PhysicalOp.StringBroadcastRightOuter => KernelChoice.StringBroadcastRightOuter
-    case _: PhysicalOp.StringBroadcastFullOuter => KernelChoice.StringBroadcastFullOuter
-    case _: PhysicalOp.StringSortMergeLeftOuter => KernelChoice.StringSortMergeLeftOuter
-    case _: PhysicalOp.StringSortMergeRightOuter => KernelChoice.StringSortMergeRightOuter
-    case _: PhysicalOp.StringSortMergeFullOuter => KernelChoice.StringSortMergeFullOuter
+    case PhysicalOp.TypedJoin(_, _, choice, _) => choice
     case _: PhysicalOp.Scan => KernelChoice.Scan
     case _: PhysicalOp.Filter => KernelChoice.Filter
     case _: PhysicalOp.Project => KernelChoice.Project
@@ -119,17 +81,15 @@ private[execution] object Describe:
     case _: PhysicalOp.Pipeline => KernelChoice.Pipeline
     case _: PhysicalOp.Union => KernelChoice.Union
     case _: PhysicalOp.Exchange => KernelChoice.Exchange
-    case _: PhysicalOp.IntExtremum => KernelChoice.IntExtremum
+    case PhysicalOp.Agg(_, AggForm.IntExtremum(_)) => KernelChoice.IntExtremum
     case _: PhysicalOp.WideFilter => KernelChoice.Filter
     case _: PhysicalOp.WideProject => KernelChoice.Project
-    case _: PhysicalOp.WideHashJoin | _: PhysicalOp.WideHashLeftJoin => KernelChoice.HashJoin
-    case _: PhysicalOp.WideBroadcastJoin | _: PhysicalOp.WideBroadcastLeftJoin =>
-      KernelChoice.BroadcastJoin
+    case PhysicalOp.WideJoin(_, _, _, _, strategy) =>
+      if strategy.broadcast then KernelChoice.BroadcastJoin else KernelChoice.HashJoin
     case _: PhysicalOp.WideGroup | _: PhysicalOp.WideGroupList =>
       KernelChoice.IntHashAggregate
     case _: PhysicalOp.WideSort => KernelChoice.SortByLongKey
     case _: PhysicalOp.WideLimit => KernelChoice.Project
     case _: PhysicalOp.WideDistinct => KernelChoice.Dedupe
-    case _: PhysicalOp.WideIntersect => KernelChoice.Dedupe
-    case _: PhysicalOp.WideExcept => KernelChoice.Dedupe
+    case _: PhysicalOp.WideSetOp => KernelChoice.Dedupe
     case _: PhysicalOp.WideWindow => KernelChoice.SortByLongKey

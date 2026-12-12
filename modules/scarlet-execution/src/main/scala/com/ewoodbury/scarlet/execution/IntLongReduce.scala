@@ -55,7 +55,7 @@ private[execution] object IntLongReduce:
       case (Plan.MapOp(input, mapper), PhysicalOp.Project(inputOp)) =>
         val absence = preserveAbsence || child.requestsTripleAbsence
         val adapted = TripleToIntLong.adapt(mapper)
-        probedJoin(input, inputOp) match
+        HintedJoin.exchangedJoin(input, inputOp) match
           case Some((left, right, leftOp, rightOp)) if addsLongs(reduceFunc) =>
             Columns.Pairs(
               JoinArms.projectSum(left, right, leftOp, rightOp, absence, ordinals, adapted),
@@ -99,24 +99,6 @@ private[execution] object IntLongReduce:
         throw new ColumnarFallback("int-long reduceByKey is the sum")
       case _ =>
         throw new ColumnarFallback("int-long reduceByKey expected a triple project")
-
-  /** Int inner hash join of two exchanges. Sort-merge and broadcast are already rewritten. */
-  private def probedJoin(
-      input: Plan[_],
-      inputOp: PhysicalOp,
-  ): Option[(Plan[_], Plan[_], PhysicalOp, PhysicalOp)] =
-    input match
-      case Plan.JoinOp(left, right, strategy)
-          if JoinLowering.acceptsShuffleHash(strategy) ||
-            JoinLowering.hintedInnerHashed(strategy) =>
-        inputOp match
-          case PhysicalOp.HashJoin(
-                PhysicalOp.Exchange(leftOp),
-                PhysicalOp.Exchange(rightOp),
-              ) =>
-            Some((left, right, leftOp, rightOp))
-          case _ => None
-      case _ => None
 
   private def triplesOf(
       input: Plan[_],

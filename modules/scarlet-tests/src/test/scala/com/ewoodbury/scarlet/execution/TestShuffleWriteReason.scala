@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, StageId}
+import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, StageId, TypedSet}
 
 // Stage fixtures build existential WideOp values the production types erase.
 @SuppressWarnings(Array("org.wartremover.warts.Any"))
@@ -181,7 +181,7 @@ class TestShuffleWriteReason extends AnyFlatSpec with Matchers {
       val source: Plan[Int] = Plan.Source(Seq(Partition(Seq(1, 2, 3))))
       val kv = Plan.MapOp(source, (x: Int) => (x % 3, x))
       val graph = StageBuilder.buildStageGraph(
-        Plan.UnionOp(
+        TypedSet.union[(Int, Int)](
           Plan.PartitionByOp(kv, 8),
           Plan.SortByOp(kv, identity, summon[Ordering[(Int, Int)]]),
         ),

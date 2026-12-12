@@ -6,7 +6,7 @@ import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
 
 /**
- * SQL INTERSECT and EXCEPT of compatible selects lower onto ColumnStage. Results match optimize
+ * SQL INTERSECT and EXCEPT of compatible selects lower onto Executor. Results match optimize
  * off, the row path, and a small DuckDB oracle. INTERSECT ALL and EXCEPT ALL keep or subtract
  * copies by multiplicity, in left order.
  */

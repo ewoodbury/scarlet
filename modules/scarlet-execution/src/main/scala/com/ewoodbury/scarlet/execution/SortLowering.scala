@@ -1,58 +1,58 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.core.{Plan, SortKind}
 import com.ewoodbury.scarlet.execution.schema.ColumnBinding.{Operator, ReducerWitness}
 import com.ewoodbury.scarlet.execution.schema.{Bound, ColumnBinding, KernelChoice, Output}
 
 /**
  * Lowers a typed key sort and reports its layout.
  *
- * [[Plan.SortByIntKeyOp]] lowers when its child is a scan of int pairs, filters over that scan,
- * one int-pair [[PhysicalOp.Project]] on that scan or filter stack, one key or value filter
+ * [[SortKind.IntKey]] lowers when its child is a scan of int pairs, filters over that scan, one
+ * int-pair [[PhysicalOp.Project]] on that scan or filter stack, one key or value filter
  * immediately above that project, one [[PhysicalOp.MapKey]] on that scan or filter stack, or one
- * key or value filter immediately above that map, to [[PhysicalOp.SortByIntKey]]. Neither function
+ * key or value filter immediately above that map, to [[SortForm.SortByIntKey]]. Neither function
  * is read. A null input key stays null, is not passed to the key function or a key predicate, and
  * orders as zero. [[pairMapKeyOnScan]] names that map. [[slotAboveMapKey]] names that filter.
  * [[FilterChain.selected]] returns `None` for it, and [[com.ewoodbury.scarlet.columnar.RankSplit]]
- * sorts the published pairs. [[Plan.SortByIntValueDescOp]] lowers for a scan, filters over that
- * scan, one int-pair [[PhysicalOp.Project]] on that scan or filter stack, one key or value filter
+ * sorts the published pairs. [[SortKind.IntValueDesc]] lowers for a scan, filters over that scan,
+ * one int-pair [[PhysicalOp.Project]] on that scan or filter stack, one key or value filter
  * immediately above that project, one [[PhysicalOp.MapKey]] on that scan or filter stack, one key
  * or value filter immediately above that map, or one int [[PhysicalOp.MapValue]] on that scan or
- * filter stack, to [[PhysicalOp.SortByIntValueDesc]]. [[pairProjectOnScan]] names that project.
+ * filter stack, to [[SortForm.SortByIntValueDesc]]. [[pairProjectOnScan]] names that project.
  * [[intSlotAboveProject]] names the slot above it. [[pairMapKeyOnScan]] names the key map.
  * [[slotAboveMapKey]] names that filter. [[pairMapValueOnScan]] names the value map. Neither
  * function is read. [[com.ewoodbury.scarlet.columnar.IntTopN]] orders the published pairs, value
  * descending then key ascending. One key or value filter immediately above that project keeps the
  * index when it names the projected rows, and [[IntTopN]] orders those rows. A null input key
  * stays null, is not passed to the key function, and orders as zero. A null value stays null, is
- * not passed to `mapValues`, and orders as zero. [[Plan.SortByLongKeyOp]] lowers for a scan of
- * long pairs, filters over that scan, one long-pair [[PhysicalOp.Project]] on that scan or filter
- * stack, or one key or value filter immediately above that project, to
- * [[PhysicalOp.SortByLongKey]]. [[LongPairSlot.oneProject]] names that project. Neither function
- * is read. A bare project publishes both columns and
- * [[com.ewoodbury.scarlet.columnar.RankSplitLong]] sorts those batches. One key or value filter
- * above that project sorts the survivor index of the projected batches. The slot is not applied to
- * the scan under the project. [[com.ewoodbury.scarlet.columnar.RankSplitLong]] sorts that index
- * and does not call `visitKeys`. [[Plan.SortByStringKeyOp]] lowers for a scan of string pairs,
- * filters over that scan, one string-pair [[PhysicalOp.Project]] on that scan or filter stack, or
- * one key or value filter immediately above that project, to [[PhysicalOp.SortByStringKey]].
- * Neither function is read. The sort reads the published batches through
- * [[com.ewoodbury.scarlet.columnar.StringRankSplit]] and does not call `visitKeys`. A second map,
- * a second slot, a whole-row filter above the int project, a second slot or a whole-row filter
- * above the long project, and a second slot or a whole-row filter above the string project stay on
- * the row path. `mapValues` under an int, long, or string key sort stays on the row path. A second
- * map, a slot above that `mapValues`, a second slot, a whole-row filter, and a project under the
- * value-sort key map stay on the row path. A second slot, a whole-row filter, and a second map
- * above [[PhysicalOp.MapKey]] under a key sort stay on the row path. [[PhysicalOp.MapKey]] under a
- * long key sort stays on the row path. [[PhysicalOp.MapValue]] under a long or string key sort
- * stays on the row path. Any other map, aggregate, or join under a sort stays on the row path. A
- * filter above a second project, a map, or a join does not lower. [[acceptsAsChild]] refuses every
- * sort, so a join, aggregate, or projection above a sort stays on the row path. One row filter
- * above an int, long, or string key sort is admitted only for a fully present key column. A slot
- * filter, including a long-pair row filter and a whole-row string filter, sorts the survivor
- * index. Over the budget, with spill on, that index is spilled. A long sort spills through the
- * same budget as an int sort. The physical op stays [[PhysicalOp.SortByLongKey]]. A string sort
- * spills through that same budget. The physical op stays [[PhysicalOp.SortByStringKey]].
+ * not passed to `mapValues`, and orders as zero. [[SortKind.LongKey]] lowers for a scan of long
+ * pairs, filters over that scan, one long-pair [[PhysicalOp.Project]] on that scan or filter
+ * stack, or one key or value filter immediately above that project, to [[SortForm.SortByLongKey]].
+ * [[LongPairSlot.oneProject]] names that project. Neither function is read. A bare project
+ * publishes both columns and [[com.ewoodbury.scarlet.columnar.RankSplitLong]] sorts those batches.
+ * One key or value filter above that project sorts the survivor index of the projected batches.
+ * The slot is not applied to the scan under the project.
+ * [[com.ewoodbury.scarlet.columnar.RankSplitLong]] sorts that index and does not call `visitKeys`.
+ * [[SortKind.StringKey]] lowers for a scan of string pairs, filters over that scan, one
+ * string-pair [[PhysicalOp.Project]] on that scan or filter stack, or one key or value filter
+ * immediately above that project, to [[SortForm.SortByStringKey]]. Neither function is read. The
+ * sort reads the published batches through [[com.ewoodbury.scarlet.columnar.StringRankSplit]] and
+ * does not call `visitKeys`. A second map, a second slot, a whole-row filter above the int
+ * project, a second slot or a whole-row filter above the long project, and a second slot or a
+ * whole-row filter above the string project stay on the row path. `mapValues` under an int, long,
+ * or string key sort stays on the row path. A second map, a slot above that `mapValues`, a second
+ * slot, a whole-row filter, and a project under the value-sort key map stay on the row path. A
+ * second slot, a whole-row filter, and a second map above [[PhysicalOp.MapKey]] under a key sort
+ * stay on the row path. [[PhysicalOp.MapKey]] under a long key sort stays on the row path.
+ * [[PhysicalOp.MapValue]] under a long or string key sort stays on the row path. Any other map,
+ * aggregate, or join under a sort stays on the row path. A filter above a second project, a map,
+ * or a join does not lower. [[acceptsAsChild]] refuses every sort, so a join, aggregate, or
+ * projection above a sort stays on the row path. One row filter above an int, long, or string key
+ * sort is admitted only for a fully present key column. A slot filter, including a long-pair row
+ * filter and a whole-row string filter, sorts the survivor index. Over the budget, with spill on,
+ * that index is spilled. A long sort spills through the same budget as an int sort. The physical
+ * op stays [[SortForm.SortByLongKey]]. A string sort spills through that same budget. The physical
+ * op stays [[SortForm.SortByStringKey]].
  *
  * The sorts share one ordering tag: range distribution on the row key, ascending by effective key.
  * A null int or long key orders as zero and stays null. A null string key orders as `""` and stays
@@ -69,12 +69,41 @@ private[execution] object SortLowering:
 
   /** A parent cannot wrap a sort. The sort itself is lowered by [[ColumnarPlanner.lower]]. */
   def acceptsAsChild(op: PhysicalOp): Boolean = op match
-    case _: PhysicalOp.SortByIntKey | _: PhysicalOp.SortByIntValueDesc |
-        _: PhysicalOp.SortByLongKey | _: PhysicalOp.SortByStringKey |
-        _: PhysicalOp.SortByLongValueDesc | _: PhysicalOp.SortByStringValueDesc |
-        _: PhysicalOp.SortByIntLongKey | _: PhysicalOp.SortByIntLongValueDesc =>
+    case PhysicalOp.Sort(_, SortForm.SortByIntKey) |
+        PhysicalOp.Sort(_, SortForm.SortByIntValueDesc) |
+        PhysicalOp.Sort(_, SortForm.SortByLongKey) | PhysicalOp.Sort(_, SortForm.SortByStringKey) |
+        PhysicalOp.Sort(_, SortForm.SortByLongValueDesc) |
+        PhysicalOp.Sort(_, SortForm.SortByStringValueDesc) |
+        PhysicalOp.Sort(_, SortForm.SortByIntLongKey) |
+        PhysicalOp.Sort(_, SortForm.SortByIntLongValueDesc) =>
       false
     case _ => true
+
+  /**
+   * The eight typed sorts. `kind` names the pair type of `source`. Wide SQL does not call this.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
+  def lowerKind(
+      kind: SortKind,
+      source: Plan[?],
+      lowerPlan: Plan[_] => Option[PhysicalOp],
+  ): Option[PhysicalOp] = kind match
+    case SortKind.IntKey =>
+      lowerInt(source.asInstanceOf[Plan[(Int, Int)]], lowerPlan)
+    case SortKind.IntValueDesc =>
+      lowerIntValueDesc(source.asInstanceOf[Plan[(Int, Int)]], lowerPlan)
+    case SortKind.LongKey =>
+      lowerLong(source.asInstanceOf[Plan[(Long, Long)]], lowerPlan)
+    case SortKind.LongValueDesc =>
+      lowerLongValue(source.asInstanceOf[Plan[(Long, Long)]], lowerPlan)
+    case SortKind.StringKey =>
+      lowerString(source.asInstanceOf[Plan[(String, Int)]], lowerPlan)
+    case SortKind.StringValueDesc =>
+      lowerStringValue(source.asInstanceOf[Plan[(String, Int)]], lowerPlan)
+    case SortKind.IntLongKey =>
+      lowerIntLongKey(source.asInstanceOf[Plan[(Int, Long)]], lowerPlan)
+    case SortKind.IntLongValueDesc =>
+      lowerIntLongValue(source.asInstanceOf[Plan[(Int, Long)]], lowerPlan)
 
   def lowerInt(
       source: Plan[(Int, Int)],
@@ -85,7 +114,7 @@ private[execution] object SortLowering:
       Operator.SortByIntKey,
       "SortByIntKeyOp",
       acceptsIntKeyChild,
-      PhysicalOp.SortByIntKey(_),
+      child => PhysicalOp.Sort(child, SortForm.SortByIntKey),
     )
 
   def lowerIntValueDesc(
@@ -97,7 +126,7 @@ private[execution] object SortLowering:
       Operator.SortByIntValueDesc,
       "SortByIntValueDescOp",
       acceptsValueDescChild,
-      PhysicalOp.SortByIntValueDesc(_),
+      child => PhysicalOp.Sort(child, SortForm.SortByIntValueDesc),
     )
 
   def lowerLong(
@@ -109,7 +138,7 @@ private[execution] object SortLowering:
       Operator.SortByLongKey,
       "SortByLongKeyOp",
       acceptsLongKeyChild,
-      PhysicalOp.SortByLongKey(_),
+      child => PhysicalOp.Sort(child, SortForm.SortByLongKey),
     )
 
   def lowerString(
@@ -121,7 +150,7 @@ private[execution] object SortLowering:
       Operator.SortByStringKey,
       "SortByStringKeyOp",
       acceptsStringKeyChild,
-      PhysicalOp.SortByStringKey(_),
+      child => PhysicalOp.Sort(child, SortForm.SortByStringKey),
     )
 
   def lowerLongValue(
@@ -133,7 +162,7 @@ private[execution] object SortLowering:
       Operator.SortByLongValueDesc,
       "SortByLongValueDescOp",
       acceptsLongValueChild,
-      PhysicalOp.SortByLongValueDesc(_),
+      child => PhysicalOp.Sort(child, SortForm.SortByLongValueDesc),
     )
 
   def lowerStringValue(
@@ -145,7 +174,7 @@ private[execution] object SortLowering:
       Operator.SortByStringValueDesc,
       "SortByStringValueDescOp",
       acceptsStringValueChild,
-      PhysicalOp.SortByStringValueDesc(_),
+      child => PhysicalOp.Sort(child, SortForm.SortByStringValueDesc),
     )
 
   /**
@@ -159,7 +188,7 @@ private[execution] object SortLowering:
       lowerPlan(source),
       "SortByIntLongKeyOp",
       intLongKeyChild,
-      PhysicalOp.SortByIntLongKey(_),
+      child => PhysicalOp.Sort(child, SortForm.SortByIntLongKey),
     )
 
   /** The key-sort child, or one `Long => Long` map of it. A filter above that map stays empty. */
@@ -171,7 +200,7 @@ private[execution] object SortLowering:
       lowerPlan(source),
       "SortByIntLongValueDescOp",
       intLongValueChild,
-      PhysicalOp.SortByIntLongValueDesc(_),
+      child => PhysicalOp.Sort(child, SortForm.SortByIntLongValueDesc),
     )
 
   /** Shape check only. [[Output.IntLongPairs]] is not fed to [[ColumnBinding.choose]]. */

@@ -48,7 +48,10 @@ private[execution] object AggregateAdmission:
   ): Option[PhysicalOp] =
     plan match
       case Plan.MapIntKeyOp(base, _) =>
-        lowerChild(base).filter(intPairs).filterNot(mappedAlready).map(PhysicalOp.MapKey(_))
+        lowerChild(base)
+          .filter(KeyedPeel.intPairs)
+          .filterNot(mappedAlready)
+          .map(PhysicalOp.MapKey(_))
       case Plan.MapValuesOp(base, function) =>
         lowerChild(base)
           .filter(child => sameType(child.kind, function))
@@ -57,10 +60,6 @@ private[execution] object AggregateAdmission:
             PhysicalOp.MapValue(_)
           }
       case _ => None
-
-  private def intPairs(op: PhysicalOp): Boolean = op.kind match
-    case PhysicalOp.Kind.Pairs => true
-    case _ => false
 
   /**
    * `Int => Int` on int or string pairs, or `Long => Long` on long pairs. `Int => Long` is
@@ -126,12 +125,14 @@ private[execution] object AggregateAdmission:
   private def root(tag: KernelChoice, child: PhysicalOp): Option[PhysicalOp] =
     val exchanged = PhysicalOp.Exchange(child)
     val built = tag match
-      case KernelChoice.CountByKey => Some(PhysicalOp.CountByKey(exchanged))
+      case KernelChoice.CountByKey => Some(PhysicalOp.Agg(exchanged, AggForm.CountByKey))
       case KernelChoice.IntHashAggregate =>
-        Some(PhysicalOp.HashAggregate(exchanged, PhysicalOp.HashAggregateTag.IntHash))
-      case KernelChoice.LongHashAggregate => Some(PhysicalOp.LongHashAggregate(exchanged))
-      case KernelChoice.StringHashAggregate => Some(PhysicalOp.StringHashAggregate(exchanged))
-      case KernelChoice.CountSum => Some(PhysicalOp.CountSum(exchanged))
+        Some(PhysicalOp.Agg(exchanged, AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntHash)))
+      case KernelChoice.LongHashAggregate =>
+        Some(PhysicalOp.Agg(exchanged, AggForm.LongHashAggregate))
+      case KernelChoice.StringHashAggregate =>
+        Some(PhysicalOp.Agg(exchanged, AggForm.StringHashAggregate))
+      case KernelChoice.CountSum => Some(PhysicalOp.Agg(exchanged, AggForm.CountSum))
       case _ => None
     built.filter(agrees(_, tag))
 

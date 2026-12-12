@@ -9,7 +9,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{AggKind, Plan, Rel, ScarletConf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -249,8 +249,8 @@ class TestOwnedCountByKey
     val op = ColumnarPlanner.lower(plan).getOrElse(fail("countByKey did not lower"))
     val (source, child) = (plan, op) match
       case (
-            Plan.CountByKeyOp(inner),
-            PhysicalOp.CountByKey(PhysicalOp.Exchange(exchangeChild)),
+            Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.CountByKey)), Vector(inner)),
+            PhysicalOp.Agg(PhysicalOp.Exchange(exchangeChild), AggForm.CountByKey),
           ) =>
         (inner, exchangeChild)
       case _ => fail(s"countByKey lowered to ${op.shape}")

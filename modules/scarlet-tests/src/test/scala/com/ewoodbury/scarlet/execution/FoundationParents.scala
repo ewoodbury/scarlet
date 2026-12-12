@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, TypedAggregate}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -88,7 +88,7 @@ object FoundationParents:
       throw new IllegalStateException(s"$name ran columnar")
 
   private def keptCount(rows: Int): Seq[(Int, Int)] =
-    scheduled(Plan.CountByKeyOp(frozen(rows)))
+    scheduled(TypedAggregate.count(frozen(rows)))
 
   private def keptKey(rows: Int): Seq[(Int, Long)] =
     scheduled(Plan.MapOp(frozen(rows), (pair: (Int, Long)) => (pair._1 + 1, pair._2)))

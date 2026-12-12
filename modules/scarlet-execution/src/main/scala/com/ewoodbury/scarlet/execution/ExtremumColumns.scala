@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.IntExtremum
-import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.core.{AggKind, Plan, Rel}
 
 import ColumnarInterpreter.{Columns, interpretAt, pairsOf}
 
@@ -16,8 +16,8 @@ private[execution] object ExtremumColumns:
 
   def accepts(plan: Plan[_], op: PhysicalOp): Boolean = (plan, op) match
     case (
-          Plan.ExtremumByKeyOp(_, _),
-          PhysicalOp.IntExtremum(PhysicalOp.Exchange(_), _),
+          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.Extremum(_))), _),
+          PhysicalOp.Agg(PhysicalOp.Exchange(_), AggForm.IntExtremum(_)),
         ) =>
       true
     case _ => false
@@ -30,8 +30,8 @@ private[execution] object ExtremumColumns:
       ordinals: Set[Int],
   ): Columns = (plan, op) match
     case (
-          Plan.ExtremumByKeyOp(source, minimum),
-          PhysicalOp.IntExtremum(PhysicalOp.Exchange(child), _),
+          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.Extremum(minimum))), Vector(source)),
+          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.IntExtremum(_)),
         ) =>
       require(selectedPartition.isEmpty, "a partition selector cannot run an aggregate")
       Columns.Pairs(

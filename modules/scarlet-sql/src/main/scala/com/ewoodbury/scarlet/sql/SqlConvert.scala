@@ -255,12 +255,12 @@ private object SqlConvert:
 
   /** True when the relation is a join, or a narrow step above one. A group is not a join. */
   private def relationalJoin(rel: Rel): Boolean = rel match
-    case Rel.Join(_, _, _, _, _, _) => true
+    case Rel.Join(_, _, _, _, _, _, _, _) => true
     case Rel.Filter(input, _, _) => relationalJoin(input)
-    case Rel.Project(input, _) => relationalJoin(input)
-    case Rel.Sort(input, _) => relationalJoin(input)
+    case Rel.Project(input, _, None) => relationalJoin(input)
+    case Rel.Sort(input, _, _) => relationalJoin(input)
     case Rel.Limit(input, _, _) => relationalJoin(input)
-    case Rel.Distinct(input) => relationalJoin(input)
+    case Rel.Distinct(input, _) => relationalJoin(input)
     case _ => false
 
   /** The classic min kernel cannot run a wide join. The global group can. */

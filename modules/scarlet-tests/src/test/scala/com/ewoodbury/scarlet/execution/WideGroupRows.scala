@@ -26,7 +26,7 @@ import com.ewoodbury.scarlet.core.*
 private[execution] object WideGroupRows:
 
   def partitions(plan: Plan[WideRow]): Seq[Partition[WideRow]] = plan match
-    case Plan.RelOp(Rel.Aggregate(input, keys, measures), sources) =>
+    case Plan.RelOp(Rel.Aggregate(input, keys, measures, None), sources) =>
       val (fields, rows) = materialize(Plan.RelOp(input, sources))
       foldRows(rows, fields, keys, measures)
     case other =>

@@ -427,7 +427,8 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with SqlBatch:
     val (rows, _) = listed(sql, columnar = false, tables)
     shape shouldBe "WideProject(WideGroup(WideCompute(Scan)))"
     columnar.map(_.cells) shouldBe rows.map(_.cells)
-    columnar.map(_.cells) shouldBe List(
+    // group output order is not a contract (WideGroup); the rows are
+    columnar.map(_.cells).toSet shouldBe Set(
       Vector(Cell.Int32(1), Cell.Utf8("b"), Cell.Int64(1L)),
       Vector(Cell.Int32(1), Cell.Utf8("a"), Cell.Int64(2L)),
     )

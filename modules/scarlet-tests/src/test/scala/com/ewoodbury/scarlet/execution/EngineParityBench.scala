@@ -13,13 +13,13 @@ import com.ewoodbury.scarlet.support.Check
  *
  * Each row of the output is one [[CrossEngineBench]] query: the typed `DistCollection` plan that
  * bench times (`ColumnarPlanner` / `ColumnarInterpreter`), beside the same work written in SQL
- * over the same values as int or long columns (`ColumnStage`). Both arms read the same arrays,
+ * over the same values as int or long columns (`Executor`). Both arms read the same arrays,
  * filter `k % 3 != 0` and `v >= 0` (the two-filter cell, no nulls), and fold their output into one
  * checksum. A checksum mismatch fails the run.
  *
  * The typed arm uses the [[CrossEngineBench]] action recipe (`count`, `collect` of a small grouped
  * result, [[SortChecksum]] or [[JoinValueSum]] in place). The column arm builds its plan once and
- * times execution: a row count for counts, and an in-place fold of the `ColumnStage` result
+ * times execution: a row count for counts, and an in-place fold of the `Executor` result
  * batches otherwise. A scalar `SUM` statement is bound on every round, because `Sql.run` evaluates
  * it eagerly; `bind_ms` prints that bind on a one-row table so it can be read off. `groupbykey`
  * has no column equivalent (no list aggregate) and is not timed.
@@ -253,6 +253,24 @@ object EngineParityBench:
         },
       ),
       new Query(
+        "filter-globallist",
+        // ClickBench 2/3/6 shape: one group over every row with a list of measures. The typed arm
+        // collects the survivors, so read its time as a reference only.
+        Arm(
+          "typed",
+          () =>
+            val rows = filtered.collect()
+            val (count, sum) = (rows.size.toLong, rows.iterator.map(_._2.toLong).sum)
+            val (low, high) = (rows.iterator.map(_._2).min, rows.iterator.map(_._1).max)
+            ((count * 31L + sum) * 31L + low) * 31L + high
+          ,
+          filtered.plan,
+        ), {
+          val sql = s"select count(*), sum(v), min(v), max(k) from t where $filterSql"
+          foldArm(sql, tables(sql))
+        },
+      ),
+      new Query(
         "filter-keymod", {
           val modded = CrossEngineShapes.keyMod(filtered)
           Arm("typed", () => CrossEngineShapes.pairChecksum(modded.collect()), modded.plan)
@@ -318,7 +336,7 @@ object EngineParityBench:
       "column",
       () =>
         val query = QueryContext.compatibility
-        QueryContext.run(query)(context => ColumnStage.batches(op, context).map(fold).sum)
+        QueryContext.run(query)(context => Executor.batches(op, context).map(fold).sum)
       ,
       rows.plan,
     )
@@ -369,7 +387,10 @@ object EngineParityBench:
     median(samples.takeRight(50))
 
   private def opName(plan: Plan[_]): String =
-    ColumnarPlanner.lower(plan).map(_.getClass.getSimpleName).getOrElse("row")
+    ColumnarPlanner.lower(plan).map {
+      case PhysicalOp.WideJoin(_, _, _, _, kind) => kind.tag
+      case op => op.getClass.getSimpleName
+    }.getOrElse("row")
 
   private def median(samples: Vector[Double]): Double =
     val sorted = samples.sorted

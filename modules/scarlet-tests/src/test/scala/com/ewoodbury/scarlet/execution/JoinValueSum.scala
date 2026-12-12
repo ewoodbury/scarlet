@@ -2,6 +2,7 @@ package com.ewoodbury.scarlet.execution
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.{ColumnBatch, Int32Column}
 import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.execution.schema.KernelChoice
 import com.ewoodbury.scarlet.support.Check
 
 /**
@@ -41,8 +42,13 @@ private[execution] object JoinValueSum:
   private def folded(plan: Plan[_], op: PhysicalOp): Option[Long] =
     (plan, op) match
       case (
-            Plan.JoinOp(left, right, strategy),
-            PhysicalOp.HashJoin(PhysicalOp.Exchange(leftOp), PhysicalOp.Exchange(rightOp)),
+            AsJoin(left, right, strategy),
+            PhysicalOp.TypedJoin(
+              PhysicalOp.Exchange(leftOp),
+              PhysicalOp.Exchange(rightOp),
+              KernelChoice.HashJoin,
+              None,
+            ),
           ) if JoinLowering.acceptsShuffleHash(strategy) =>
         Some(
           JoinArms.sumValuePair(

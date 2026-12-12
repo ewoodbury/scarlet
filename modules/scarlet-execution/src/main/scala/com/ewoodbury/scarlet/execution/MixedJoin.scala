@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.{Partition, Plan}
+import com.ewoodbury.scarlet.core.{JoinPlace, Partition, Plan, TypedJoin}
 
 /**
  * A join whose children are not both lowered.
@@ -44,10 +44,7 @@ private[execution] object MixedJoin:
     case Left, Right
 
   private def bound(plan: Plan[_], query: QueryContext): Option[Side] = plan match
-    case Plan.JoinOp(left, right, _) => one(left, right, query)
-    case Plan.LeftOuterJoinOp(left, right, _) => one(left, right, query)
-    case Plan.RightOuterJoinOp(left, right, _) => one(left, right, query)
-    case Plan.FullOuterJoinOp(left, right, _) => one(left, right, query)
+    case AsPlaced(_, left, right, _) => one(left, right, query)
     case _ => None
 
   private def one(left: Plan[_], right: Plan[_], query: QueryContext): Option[Side] =
@@ -60,10 +57,7 @@ private[execution] object MixedJoin:
       case _ => None
 
   private def child(plan: Plan[_], side: Side): Plan[_] = plan match
-    case Plan.JoinOp(left, right, _) => picked(side, left, right)
-    case Plan.LeftOuterJoinOp(left, right, _) => picked(side, left, right)
-    case Plan.RightOuterJoinOp(left, right, _) => picked(side, left, right)
-    case Plan.FullOuterJoinOp(left, right, _) => picked(side, left, right)
+    case AsPlaced(_, left, right, _) => picked(side, left, right)
     case _ => throw new IllegalStateException("mixed join has no side")
 
   private def picked(side: Side, left: Plan[_], right: Plan[_]): Plan[_] = side match
@@ -119,26 +113,34 @@ private[execution] object MixedJoin:
     val rows = parts.asInstanceOf[Seq[Partition[(Any, Any)]]]
     val source = Plan.Source(rows)
     val rewritten: Plan[_] = plan match
-      case Plan.JoinOp(left, right, strategy) =>
-        joined(side, source, left, right, Plan.JoinOp(_, _, strategy))
-      case Plan.LeftOuterJoinOp(left, right, strategy) =>
-        joined(side, source, left, right, Plan.LeftOuterJoinOp(_, _, strategy))
-      case Plan.RightOuterJoinOp(left, right, strategy) =>
-        joined(side, source, left, right, Plan.RightOuterJoinOp(_, _, strategy))
-      case Plan.FullOuterJoinOp(left, right, strategy) =>
-        joined(side, source, left, right, Plan.FullOuterJoinOp(_, _, strategy))
+      case AsJoin(left, right, strategy) =>
+        placed(side, source, left, right, JoinPlace.Inner, strategy)
+      case AsLeftJoin(left, right, strategy) =>
+        placed(side, source, left, right, JoinPlace.Left, strategy)
+      case AsRightJoin(left, right, strategy) =>
+        placed(side, source, left, right, JoinPlace.Right, strategy)
+      case AsFullJoin(left, right, strategy) =>
+        placed(side, source, left, right, JoinPlace.Full, strategy)
       case _ => throw new IllegalStateException("mixed join has no side")
     rewritten.asInstanceOf[Plan[A]]
 
-  private def joined(
+  private def placed(
       side: Side,
       source: Plan[(Any, Any)],
       left: Plan[_],
       right: Plan[_],
-      build: (Plan[(Any, Any)], Plan[(Any, Any)]) => Plan[_],
+      place: JoinPlace,
+      strategy: Option[Plan.JoinStrategy],
   ): Plan[_] =
     val other = (if side == Side.Left then right else left).asInstanceOf[Plan[(Any, Any)]]
-    if side == Side.Left then build(source, other) else build(other, source)
+    val (probe, build) = if side == Side.Left then (source, other) else (other, source)
+    val hinted = TypedJoin.hint(strategy)
+    place match
+      case JoinPlace.Inner => TypedJoin.inner(probe, build, hinted)
+      case JoinPlace.Left => TypedJoin.leftOuter(probe, build, hinted)
+      case JoinPlace.Right => TypedJoin.rightOuter(probe, build, hinted)
+      case JoinPlace.Full => TypedJoin.fullOuter(probe, build, hinted)
+      case JoinPlace.Wide => throw new IllegalStateException("mixed join is wide")
 
   private def rowPartitions(plan: Plan[_], query: QueryContext): Seq[Partition[_]] =
     runRow(plan, query)

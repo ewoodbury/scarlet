@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.{Partition, Plan}
+import com.ewoodbury.scarlet.core.{AggKind, Partition, Plan, Rel}
 
 /**
  * Decode boundary for one map directly above `groupByKey`.
@@ -22,15 +22,15 @@ private[execution] object GroupedDecode:
 
   /**
    * `GroupedDecode` around a lowered group. Any other base, including a group that does not lower,
-   * stays on the row path. `lowerNode` runs only for a [[Plan.GroupByKeyOp]].
+   * stays on the row path. `lowerNode` runs only for a typed group.
    */
   def lower(
       base: Plan[_],
       lowerNode: Plan[_] => Option[PhysicalOp],
   ): Option[PhysicalOp] = base match
-    case _: Plan.GroupByKeyOp[?, ?] =>
-      lowerNode(base).collect { case group: PhysicalOp.GroupByKey =>
-        PhysicalOp.GroupedDecode(group)
+    case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), _) =>
+      lowerNode(base).collect { case group @ PhysicalOp.Agg(_, AggForm.GroupByKey) =>
+        PhysicalOp.Agg(group, AggForm.GroupedDecode)
       }
     case _ => None
 

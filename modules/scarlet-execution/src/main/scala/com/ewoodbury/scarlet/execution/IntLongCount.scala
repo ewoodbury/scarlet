@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.execution
 import com.ewoodbury.scarlet.api.IntJoinTriplePredicate
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.execution.schema.KernelChoice
 
 import ColumnarInterpreter.{Columns, interpretAt}
 
@@ -176,23 +177,13 @@ private[execution] object IntLongCount:
    */
   private def probedJoin(input: Plan[_], inputOp: PhysicalOp): Option[ProbeHit] =
     input match
-      case Plan.FilterOp(Plan.JoinOp(left, right, strategy), predicate)
+      case Plan.FilterOp(AsJoin(left, right, strategy), predicate)
           if JoinLowering.hintedInnerHashed(strategy) =>
         filteredHit(left, right, predicate, inputOp)
-      case Plan.JoinOp(left, right, strategy)
-          if JoinLowering.acceptsShuffleHash(strategy) ||
-            JoinLowering.hintedInnerHashed(strategy) =>
-        hashHit(left, right, inputOp)
-      case _ => None
-
-  private def hashHit(left: Plan[_], right: Plan[_], inputOp: PhysicalOp): Option[ProbeHit] =
-    inputOp match
-      case PhysicalOp.HashJoin(
-            PhysicalOp.Exchange(leftOp),
-            PhysicalOp.Exchange(rightOp),
-          ) =>
-        Some(ProbeHit(left, right, leftOp, rightOp, None, false))
-      case _ => None
+      case _ =>
+        HintedJoin.exchangedJoin(input, inputOp).map { (left, right, leftOp, rightOp) =>
+          ProbeHit(left, right, leftOp, rightOp, None, false)
+        }
 
   @SuppressWarnings(Array("org.wartremover.warts.Any"))
   private def filteredHit(
@@ -203,9 +194,11 @@ private[execution] object IntLongCount:
   ): Option[ProbeHit] =
     inputOp match
       case PhysicalOp.Filter(
-            PhysicalOp.HashJoin(
+            PhysicalOp.TypedJoin(
               PhysicalOp.Exchange(leftOp),
               PhysicalOp.Exchange(rightOp),
+              KernelChoice.HashJoin,
+              _,
             ),
             slot,
           ) =>

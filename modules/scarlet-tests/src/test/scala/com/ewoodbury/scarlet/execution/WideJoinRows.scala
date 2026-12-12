@@ -18,7 +18,10 @@ import com.ewoodbury.scarlet.core.*
 private[execution] object WideJoinRows:
 
   def partitions(plan: Plan[WideRow]): Seq[Partition[WideRow]] = plan match
-    case Plan.RelOp(Rel.Join(left, right, leftKey, rightKey, _, false), sources) =>
+    case Plan.RelOp(
+          Rel.Join(left, right, leftKey, rightKey, _, false, JoinPlace.Wide, _),
+          sources,
+        ) =>
       val (leftSources, rightSources) = sources.splitAt(scans(left))
       val (leftFields, leftRows) = materialize(Plan.RelOp(left, leftSources))
       val (rightFields, rightRows) = materialize(Plan.RelOp(right, rightSources))
@@ -30,17 +33,20 @@ private[execution] object WideJoinRows:
 
   private def scans(rel: Rel): Int = rel match
     case Rel.Scan(_, _) => 1
+    case Rel.ElemScan(_) => 1
+    case Rel.FilterOpaque(input, _) => scans(input)
     case Rel.Filter(input, _, _) => scans(input)
-    case Rel.Project(input, _) => scans(input)
-    case Rel.Aggregate(input, _, _) => scans(input)
-    case Rel.Sort(input, _) => scans(input)
+    case Rel.Project(input, _, None) => scans(input)
+    case Rel.Project(_, _, Some(_)) => 0
+    case Rel.Aggregate(input, _, _, _) => scans(input)
+    case Rel.Sort(input, _, _) => scans(input)
     case Rel.Limit(input, _, _) => scans(input)
-    case Rel.Distinct(input) => scans(input)
+    case Rel.Distinct(input, _) => scans(input)
     case Rel.Window(input, _, _, _, _) => scans(input)
-    case Rel.Join(left, right, _, _, _, _) => scans(left) + scans(right)
-    case Rel.Union(left, right) => scans(left) + scans(right)
-    case Rel.Intersect(left, right, _) => scans(left) + scans(right)
-    case Rel.Except(left, right, _) => scans(left) + scans(right)
+    case Rel.Join(left, right, _, _, _, _, _, _) => scans(left) + scans(right)
+    case Rel.Union(left, right, _) => scans(left) + scans(right)
+    case Rel.Intersect(left, right, _, _) => scans(left) + scans(right)
+    case Rel.Except(left, right, _, _) => scans(left) + scans(right)
 
   /** Inner join of already-produced rows. Used as the oracle and as the miss-path fallback. */
   private[execution] def joinRows(

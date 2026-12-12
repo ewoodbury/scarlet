@@ -8,7 +8,7 @@ package com.ewoodbury.scarlet.core
  */
 private[scarlet] object WideFields:
 
-  def known(plan: Plan[WideRow]): Option[Vector[ColumnField]] = plan match
+  def known(plan: Plan[?]): Option[Vector[ColumnField]] = plan match
     case Plan.Source(partitions, _) =>
       val tables = partitions.flatMap(_.data match
         case columns: WideColumns => Some(columns.fields)
@@ -20,12 +20,15 @@ private[scarlet] object WideFields:
           Some(first)
         case _ =>
           None
-    case Plan.DistinctOp(source) => known(source)
-    case Plan.UnionOp(left, right) => sameFields(left, right)
-    case Plan.IntersectOp(left, right, _) => sameFields(left, right)
-    case Plan.ExceptOp(left, right, _) => sameFields(left, right)
-    case Plan.WindowOp(source, _, _, calls, _) =>
+    case Plan.RelOp(Rel.Window(Rel.ElemScan(_), _, _, calls, _), Vector(source)) =>
       known(source).map(fields => fields ++ calls.map(call => WindowFn.fieldOf(call, fields)))
+    case Plan.RelOp(Rel.Distinct(_, Some(_)), Vector(source)) => known(source)
+    case Plan.RelOp(
+          Rel.Union(_, _, Some(_)) | Rel.Intersect(_, _, _, Some(_)) |
+          Rel.Except(_, _, _, Some(_)),
+          Vector(left, right),
+        ) =>
+      sameFields(left, right)
     case Plan.RelOp(rel, _) => knownRel(rel)
     case _ =>
       None
@@ -33,19 +36,30 @@ private[scarlet] object WideFields:
   def knownRel(rel: Rel): Option[Vector[ColumnField]] = rel match
     case Rel.Scan(schema, _) if schema.fields.nonEmpty => Some(schema.fields)
     case Rel.Scan(_, _) => None
+    // An element chain reads one element, not a wide row, so it has no wide fields.
+    case Rel.ElemScan(_) => None
+    case Rel.FilterOpaque(input, _) => knownRel(input)
     case Rel.Filter(input, _, _) => knownRel(input)
-    case Rel.Project(input, spec) =>
+    case Rel.Project(_, _, Some(_)) => None
+    case Rel.Project(input, spec, None) =>
       knownRel(input).flatMap(Expr.fields(_, spec))
-    case Rel.Join(left, right, _, rightKey, _, _) =>
+    case Rel.Join(left, right, _, rightKey, _, _, JoinPlace.Wide, _) =>
       joinedRel(knownRel(left), knownRel(right), rightKey.ordinal)
-    case Rel.Aggregate(input, keys, measures) =>
+    case _: Rel.Join => None
+    case Rel.Aggregate(_, _, _, Some(_)) => None
+    case Rel.Aggregate(input, keys, measures, None) =>
       knownRel(input).flatMap(fields => GroupShape.output(fields, keys, measures))
-    case Rel.Sort(input, _) => knownRel(input)
+    case Rel.Sort(_, _, Some(_)) => None
+    case Rel.Sort(input, _, None) => knownRel(input)
     case Rel.Limit(input, _, _) => knownRel(input)
-    case Rel.Distinct(input) => knownRel(input)
-    case Rel.Union(left, right) => sameRel(left, right)
-    case Rel.Intersect(left, right, _) => sameRel(left, right)
-    case Rel.Except(left, right, _) => sameRel(left, right)
+    case Rel.Distinct(_, Some(_)) => None
+    case Rel.Distinct(input, None) => knownRel(input)
+    case Rel.Union(_, _, Some(_)) => None
+    case Rel.Union(left, right, None) => sameRel(left, right)
+    case Rel.Intersect(_, _, _, Some(_)) => None
+    case Rel.Intersect(left, right, _, None) => sameRel(left, right)
+    case Rel.Except(_, _, _, Some(_)) => None
+    case Rel.Except(left, right, _, None) => sameRel(left, right)
     case Rel.Window(input, _, _, calls, _) =>
       knownRel(input).map(fields => fields ++ calls.map(call => WindowFn.fieldOf(call, fields)))
 
@@ -66,7 +80,7 @@ private[scarlet] object WideFields:
       })
     case _ => None
 
-  private def sameFields(left: Plan[WideRow], right: Plan[WideRow]): Option[Vector[ColumnField]] =
+  private def sameFields(left: Plan[?], right: Plan[?]): Option[Vector[ColumnField]] =
     (known(left), known(right)) match
       case (Some(leftFields), Some(rightFields)) if Schema.same(leftFields, rightFields) =>
         Some(leftFields)

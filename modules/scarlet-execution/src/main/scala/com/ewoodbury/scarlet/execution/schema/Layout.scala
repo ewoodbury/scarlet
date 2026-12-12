@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution.schema
 
 import com.ewoodbury.scarlet.columnar.LogicalType
-import com.ewoodbury.scarlet.execution.{PhysicalOp, PhysicalSchema}
+import com.ewoodbury.scarlet.execution.*
 
 /**
  * Output columns of a [[PhysicalOp]], beside [[PhysicalOp.schema]].
@@ -77,7 +77,7 @@ private[execution] object Layout:
       known(child)
     case PhysicalOp.MapKey(child) =>
       mapKey(child)
-    case _: PhysicalOp.GroupedDecode =>
+    case PhysicalOp.Agg(_, AggForm.GroupedDecode) =>
       Grouped
     case node: PhysicalOp.Pipeline =>
       columns(node.kind)
@@ -93,101 +93,60 @@ private[execution] object Layout:
         case _ => columns(node.kind)
     case PhysicalOp.IntLongMapValue(child) =>
       intLongPairs(child)
-    case _: PhysicalOp.GroupByKey =>
+    case PhysicalOp.Agg(_, AggForm.GroupByKey) =>
       Grouped
-    case node: PhysicalOp.CountByKey =>
+    case node @ PhysicalOp.Agg(_, AggForm.CountByKey) =>
       columns(node.kind)
-    case node: PhysicalOp.CountSum =>
+    case node @ PhysicalOp.Agg(_, AggForm.CountSum) =>
       columns(node.kind)
-    case node: PhysicalOp.LongCountSum =>
+    case node @ PhysicalOp.Agg(_, AggForm.LongCountSum) =>
       columns(node.kind)
-    case node: PhysicalOp.StringCountSum =>
+    case node @ PhysicalOp.Agg(_, AggForm.StringCountSum) =>
       columns(node.kind)
-    case node: PhysicalOp.IntLongCountSum =>
+    case node @ PhysicalOp.Agg(_, AggForm.IntLongCountSum) =>
       columns(node.kind)
-    case _: PhysicalOp.IntLongHashAggregate | _: PhysicalOp.SortByIntLongKey |
-        _: PhysicalOp.SortByIntLongValueDesc =>
+    case PhysicalOp.Agg(_, AggForm.IntLongHashAggregate) |
+        PhysicalOp.Sort(_, SortForm.SortByIntLongKey) |
+        PhysicalOp.Sort(_, SortForm.SortByIntLongValueDesc) =>
       Output.IntLongPairs(
         Vector(
           ColumnLayout(ColumnType.Int32, NullPolicy.Nullable),
           ColumnLayout(ColumnType.Int64, NullPolicy.Nullable),
         ),
       )
-    case node: PhysicalOp.HashAggregate =>
+    case node @ PhysicalOp.Agg(_, AggForm.HashAggregate(_)) =>
       columns(node.kind)
-    case node: PhysicalOp.LongHashAggregate =>
+    case node @ PhysicalOp.Agg(_, AggForm.LongHashAggregate) =>
       columns(node.kind)
-    case node: PhysicalOp.StringHashAggregate =>
+    case node @ PhysicalOp.Agg(_, AggForm.StringHashAggregate) =>
       columns(node.kind)
     case _: PhysicalOp.JoinProbeSum =>
       ProbeSum
-    case node: PhysicalOp.SortByIntKey =>
+    case node @ PhysicalOp.Sort(_, SortForm.SortByIntKey) =>
       columns(node.kind)
-    case node: PhysicalOp.SortByIntValueDesc =>
+    case node @ PhysicalOp.Sort(_, SortForm.SortByIntValueDesc) =>
       columns(node.kind)
-    case node: PhysicalOp.SortByLongKey =>
+    case node @ PhysicalOp.Sort(_, SortForm.SortByLongKey) =>
       columns(node.kind)
-    case node: PhysicalOp.SortByStringKey =>
+    case node @ PhysicalOp.Sort(_, SortForm.SortByStringKey) =>
       columns(node.kind)
-    case node: PhysicalOp.SortByLongValueDesc =>
+    case node @ PhysicalOp.Sort(_, SortForm.SortByLongValueDesc) =>
       columns(node.kind)
-    case node: PhysicalOp.SortByStringValueDesc =>
+    case node @ PhysicalOp.Sort(_, SortForm.SortByStringValueDesc) =>
       columns(node.kind)
-    case node @ (_: PhysicalOp.HashJoin | _: PhysicalOp.SortMergeJoin |
-        _: PhysicalOp.BroadcastJoin) =>
-      join(node.kind, OuterSide.Inner)
-    case node @ (_: PhysicalOp.LongHashJoin | _: PhysicalOp.LongBroadcastJoin |
-        _: PhysicalOp.LongSortMergeJoin) =>
-      join(node.kind, OuterSide.Inner)
-    case node @ (_: PhysicalOp.StringHashJoin | _: PhysicalOp.StringBroadcastJoin |
-        _: PhysicalOp.StringSortMergeJoin) =>
-      join(node.kind, OuterSide.Inner)
-    case node @ (_: PhysicalOp.HashLeftOuter | _: PhysicalOp.SortMergeLeftOuter |
-        _: PhysicalOp.BroadcastLeftOuter) =>
-      join(node.kind, OuterSide.Left)
-    case node @ (_: PhysicalOp.HashRightOuter | _: PhysicalOp.SortMergeRightOuter |
-        _: PhysicalOp.BroadcastRightOuter) =>
-      join(node.kind, OuterSide.Right)
-    case node @ (_: PhysicalOp.HashFullOuter | _: PhysicalOp.SortMergeFullOuter |
-        _: PhysicalOp.BroadcastFullOuter) =>
-      join(node.kind, OuterSide.Full)
-    case node @ (_: PhysicalOp.LongHashLeftOuter | _: PhysicalOp.LongBroadcastLeftOuter |
-        _: PhysicalOp.LongSortMergeLeftOuter) =>
-      join(node.kind, OuterSide.Left)
-    case node @ (_: PhysicalOp.LongHashRightOuter | _: PhysicalOp.LongBroadcastRightOuter |
-        _: PhysicalOp.LongSortMergeRightOuter) =>
-      join(node.kind, OuterSide.Right)
-    case node @ (_: PhysicalOp.LongHashFullOuter | _: PhysicalOp.LongBroadcastFullOuter |
-        _: PhysicalOp.LongSortMergeFullOuter) =>
-      join(node.kind, OuterSide.Full)
-    case node @ (_: PhysicalOp.StringHashLeftOuter | _: PhysicalOp.StringBroadcastLeftOuter |
-        _: PhysicalOp.StringSortMergeLeftOuter) =>
-      join(node.kind, OuterSide.Left)
-    case node @ (_: PhysicalOp.StringHashRightOuter | _: PhysicalOp.StringBroadcastRightOuter |
-        _: PhysicalOp.StringSortMergeRightOuter) =>
-      join(node.kind, OuterSide.Right)
-    case node @ (_: PhysicalOp.StringHashFullOuter | _: PhysicalOp.StringBroadcastFullOuter |
-        _: PhysicalOp.StringSortMergeFullOuter) =>
-      join(node.kind, OuterSide.Full)
-    case node @ (_: PhysicalOp.IntLongHashJoin | _: PhysicalOp.IntLongBroadcastJoin |
-        _: PhysicalOp.IntLongSortMergeJoin) =>
-      join(node.kind, OuterSide.Inner)
-    case node @ (_: PhysicalOp.IntLongHashLeftOuter | _: PhysicalOp.IntLongBroadcastLeftOuter |
-        _: PhysicalOp.IntLongSortMergeLeftOuter) =>
-      join(node.kind, OuterSide.Left)
-    case node @ (_: PhysicalOp.IntLongHashRightOuter | _: PhysicalOp.IntLongBroadcastRightOuter |
-        _: PhysicalOp.IntLongSortMergeRightOuter) =>
-      join(node.kind, OuterSide.Right)
-    case node @ (_: PhysicalOp.IntLongHashFullOuter | _: PhysicalOp.IntLongBroadcastFullOuter |
-        _: PhysicalOp.IntLongSortMergeFullOuter) =>
-      join(node.kind, OuterSide.Full)
-    case node: PhysicalOp.IntExtremum =>
+    // The side follows the stored choice. The kind stays the node's own kind.
+    case node: PhysicalOp.TypedJoin =>
+      val side = JoinNode.place(node.choice) match
+        case JoinClass.Place.Inner => OuterSide.Inner
+        case JoinClass.Place.Left => OuterSide.Left
+        case JoinClass.Place.Right => OuterSide.Right
+        case JoinClass.Place.Full => OuterSide.Full
+      join(node.kind, side)
+    case node @ PhysicalOp.Agg(_, AggForm.IntExtremum(_)) =>
       columns(node.kind)
-    case _: PhysicalOp.WideFilter | _: PhysicalOp.WideProject | _: PhysicalOp.WideHashJoin |
-        _: PhysicalOp.WideBroadcastJoin | _: PhysicalOp.WideHashLeftJoin |
-        _: PhysicalOp.WideBroadcastLeftJoin | _: PhysicalOp.WideGroup |
-        _: PhysicalOp.WideGroupList | _: PhysicalOp.WideSort | _: PhysicalOp.WideLimit |
-        _: PhysicalOp.WideDistinct | _: PhysicalOp.WideIntersect | _: PhysicalOp.WideExcept |
+    case _: PhysicalOp.WideFilter | _: PhysicalOp.WideProject | _: PhysicalOp.WideJoin |
+        _: PhysicalOp.WideGroup | _: PhysicalOp.WideGroupList | _: PhysicalOp.WideSort |
+        _: PhysicalOp.WideLimit | _: PhysicalOp.WideDistinct | _: PhysicalOp.WideSetOp |
         _: PhysicalOp.WideWindow =>
       Output.Opaque("wide row")
 
@@ -286,50 +245,3 @@ private[execution] enum Output:
 
 private enum OuterSide:
   case Inner, Left, Right, Full
-
-/**
- * Named tag for the physical root [[com.ewoodbury.scarlet.execution.ColumnarPlanner.lower]]
- * returns.
- *
- * Hash aggregates are `IntHashAggregate`, `LongHashAggregate`, and `StringHashAggregate`.
- * `IntLongProjectSum` is the tag stored for an int-long aggregate. An `[Int32, Int64]` child does
- * not imply it. `countByKey` of an int hash join, with no extra exchange, is `CountThroughProbe`.
- * Each sort, group, distinct, and join class has its own case. The distinct class is `Dedupe`.
- * Refuse is not a case. [[Describe.describe]] returns [[scala.None]] when lowering refuses the
- * plan.
- */
-private[execution] enum KernelChoice:
-
-  /** Ledger text. The case name, not a generated `toString`. */
-  def tag: String = productPrefix
-
-  case IntHashAggregate, LongHashAggregate, StringHashAggregate
-  case IntLongProjectSum
-  case CountByKey, CountThroughProbe, CountSum
-  case JoinProbeSum
-  case SortByIntKey, SortByIntValueDesc, SortByLongKey, SortByStringKey
-  case GroupByKey, GroupedDecode
-  case Dedupe
-  case HashJoin, BroadcastJoin, SortMergeJoin
-  case HashLeftOuter, HashRightOuter, HashFullOuter
-  case BroadcastLeftOuter, BroadcastRightOuter, BroadcastFullOuter
-  case SortMergeLeftOuter, SortMergeRightOuter, SortMergeFullOuter
-  case LongHashJoin, LongBroadcastJoin, LongSortMergeJoin
-  case LongHashLeftOuter, LongHashRightOuter, LongHashFullOuter
-  case LongBroadcastLeftOuter, LongBroadcastRightOuter, LongBroadcastFullOuter
-  case LongSortMergeLeftOuter, LongSortMergeRightOuter, LongSortMergeFullOuter
-  case StringHashJoin, StringBroadcastJoin, StringSortMergeJoin
-  case StringHashLeftOuter, StringHashRightOuter, StringHashFullOuter
-  case StringBroadcastLeftOuter, StringBroadcastRightOuter, StringBroadcastFullOuter
-  case StringSortMergeLeftOuter, StringSortMergeRightOuter, StringSortMergeFullOuter
-  case Scan, Filter, Project, Column, MapValue, IntLongMapValue, MapKey, Pipeline, Union, Exchange
-  case SortByLongValueDesc, SortByStringValueDesc
-  case IntLongHashAggregate
-  case SortByIntLongKey, SortByIntLongValueDesc
-  case IntLongHashJoin
-  case IntLongHashLeftOuter, IntLongHashRightOuter, IntLongHashFullOuter
-  case IntLongBroadcastJoin
-  case IntLongBroadcastLeftOuter, IntLongBroadcastRightOuter, IntLongBroadcastFullOuter
-  case IntLongSortMergeJoin
-  case IntLongSortMergeLeftOuter, IntLongSortMergeRightOuter, IntLongSortMergeFullOuter
-  case IntExtremum

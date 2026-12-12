@@ -7,7 +7,7 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.Sql
 
 /**
- * SQL ranking and running-aggregate windows lower onto ColumnStage. Results match optimize off,
+ * SQL ranking and running-aggregate windows lower onto Executor. Results match optimize off,
  * the row path, and a small DuckDB oracle. Explicit ROWS frames and RANGE frames without a literal
  * offset work for sum, count, and avg. lag, lead, first_value, and last_value lower on the same
  * node. IGNORE NULLS on lag, lead, first_value, and last_value skips null source rows. A frame on

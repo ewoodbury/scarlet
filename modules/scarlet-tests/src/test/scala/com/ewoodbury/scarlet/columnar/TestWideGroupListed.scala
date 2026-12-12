@@ -9,7 +9,9 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, Measure}
  * A listed group of int and long sums, mins, maxes, and present counts on one int or long key runs
  * on the [[WideGroup]] key table and gives the same groups and fields as [[WideGroupList]]: a null
  * key is dropped, a null measure counts but leaves sum, min, and max alone, and a present count is
- * zero for a key whose values are all null. Other lists stay on [[WideGroupList]].
+ * zero for a key whose values are all null. A list with no key is one group on the same
+ * accumulators. A list on one string key, or on two keys, uses the string, pair, or mixed key
+ * table. Other lists stay on [[WideGroupList]].
  */
 final class TestWideGroupListed extends AnyFlatSpec with Matchers:
 
@@ -19,6 +21,7 @@ final class TestWideGroupListed extends AnyFlatSpec with Matchers:
       column match
         case c: Int32Column => Some(c.values(row).toLong)
         case c: Int64Column => Some(c.values(row))
+        case c: DictUtf8Column => Some(c.dictionary(c.codes(row)).hashCode.toLong)
         case other => fail(s"unexpected $other")
 
   private def rows(batch: ColumnBatch): Set[Vector[Option[Long]]] =
@@ -70,10 +73,119 @@ final class TestWideGroupListed extends AnyFlatSpec with Matchers:
     }
   }
 
-  it should "leave a distinct, a float, two keys, and no measure to the list fold" in {
+  it should "leave a distinct, a float, three keys with a distinct, and one key with no measure to the list fold" in {
     val f = fields(false) :+ ColumnField("d", ColumnKind.Float64)
     WideGroup.listed(Seq.empty, f, Vector(0), Vector(Measure.Distinct(1))).isEmpty shouldBe true
     WideGroup.listed(Seq.empty, f, Vector(0), Vector(Measure.Sum(4))).isEmpty shouldBe true
-    WideGroup.listed(Seq.empty, f, Vector(0, 1), Vector(Measure.Sum(2))).isEmpty shouldBe true
+    WideGroup.listed(Seq.empty, f, Vector(0, 1, 3), Vector(Measure.Sum(2), Measure.Distinct(1))).isEmpty shouldBe true
     WideGroup.listed(Seq.empty, f, Vector(0), Vector.empty[Measure]).isEmpty shouldBe true
   }
+
+  it should "fold a global list (no key) into one group like the list fold, empty input too" in {
+    val measures = Vector(
+      Measure.Sum(1),
+      Measure.Present(2),
+      Measure.Min(1),
+      Measure.Max(2),
+      Measure.Present(3),
+      Measure.Max(3),
+    )
+    Seq(batches(false), Seq.empty[ColumnBatch]).foreach { input =>
+      val (out, batch) = WideGroup.listed(input, fields(false), Vector.empty, measures).get
+      val (expectedFields, expected) =
+        WideGroupList.aggregate(input, fields(false), Vector.empty, measures)
+      out shouldBe expectedFields
+      batch.schema shouldBe expected.schema
+      batch.length shouldBe 1
+      rows(batch) shouldBe rows(expected)
+    }
+    val f = fields(false)
+    WideGroup.listed(Seq.empty, f, Vector.empty, Vector(Measure.Distinct(1))).isEmpty shouldBe true
+  }
+
+  it should "group a list on one string key like the list fold, a null key dropped" in {
+    val measures = Vector(Measure.Sum(1), Measure.Present(2), Measure.Min(1), Measure.Max(2))
+    val text = DictUtf8Column.fromNullable(
+      (0 until n).map(i => if i % 29 == 0 then None else Some(if i % 41 == 0 then "" else s"k${i % 53}")),
+    )
+    val f = ColumnField("k", ColumnKind.Utf8) +: fields(false).drop(1)
+    val input = batches(false).zip(ColumnBatches.slice(
+      new ColumnBatch(Vector(text.logicalType), Vector(text), n), 2000)).map { (batch, keys) =>
+      val columns = keys.columns.toVector.take(1) ++ batch.columns.toVector.drop(1)
+      new ColumnBatch(columns.map(_.logicalType), columns, batch.length)
+    }
+    val (out, batch) = WideGroup.listed(input, f, Vector(0), measures).get
+    val (expectedFields, expected) = WideGroupList.aggregate(input, f, Vector(0), measures)
+    out shouldBe expectedFields
+    batch.schema shouldBe expected.schema
+    rows(batch) shouldBe rows(expected)
+  }
+
+  it should "group a list on two keys, int and long or with a string, like the list fold" in {
+    val measures = Vector(Measure.Sum(2), Measure.Present(1), Measure.Max(1))
+    val text = DictUtf8Column.fromNullable(
+      (0 until n).map(i => if i % 23 == 0 then None else Some(s"t${i % 7}")),
+    )
+    val withText = batches(true).zip(
+      ColumnBatches.slice(new ColumnBatch(Vector(text.logicalType), Vector(text), n), 2000),
+    ).map { (batch, extra) =>
+      val columns = batch.columns.toVector ++ extra.columns.toVector
+      new ColumnBatch(columns.map(_.logicalType), columns, batch.length)
+    }
+    val f = fields(true) :+ ColumnField("t", ColumnKind.Utf8)
+    Seq(Vector(0, 3), Vector(4, 0), Vector(4, 3)).foreach { keys =>
+      val (out, batch) = WideGroup.listed(withText, f, keys, measures).get
+      val (expectedFields, expected) = WideGroupList.aggregate(withText, f, keys, measures)
+      out shouldBe expectedFields
+      batch.schema shouldBe expected.schema
+      rows(batch) shouldBe rows(expected)
+    }
+  }
+
+  it should "keep string mins and maxes on the key tables like the list fold" in {
+    val text = DictUtf8Column.fromNullable(
+      (0 until n).map(i => if i % 11 == 0 then None else Some(if i % 5 == 0 then "" else s"s${i % 97}")),
+    )
+    val withText = batches(true).zip(
+      ColumnBatches.slice(new ColumnBatch(Vector(text.logicalType), Vector(text), n), 2000),
+    ).map { (batch, extra) =>
+      val columns = batch.columns.toVector ++ extra.columns.toVector
+      new ColumnBatch(columns.map(_.logicalType), columns, batch.length)
+    }
+    val f = fields(true) :+ ColumnField("t", ColumnKind.Utf8)
+    val measures = Vector(Measure.Min(4), Measure.Max(4), Measure.Present(4), Measure.Sum(2))
+    Seq(Vector(0), Vector(4), Vector(0, 3), Vector.empty[Int]).foreach { keys =>
+      val (out, batch) = WideGroup.listed(withText, f, keys, measures).get
+      val (expectedFields, expected) = WideGroupList.aggregate(withText, f, keys, measures)
+      out shouldBe expectedFields
+      rows(batch) shouldBe rows(expected)
+    }
+    WideGroup.listed(Seq.empty, f, Vector(0), Vector(Measure.Sum(4))).isEmpty shouldBe true
+  }
+
+  it should "group a list on three keys, and count only on two or three, like the list fold" in {
+    val text = DictUtf8Column.fromNullable(
+      (0 until n).map(i => if i % 19 == 0 then None else Some(if i % 6 == 0 then "" else s"k${i % 5}")),
+    )
+    val withText = batches(true).zip(
+      ColumnBatches.slice(new ColumnBatch(Vector(text.logicalType), Vector(text), n), 2000),
+    ).map { (batch, extra) =>
+      val columns = batch.columns.toVector ++ extra.columns.toVector
+      new ColumnBatch(columns.map(_.logicalType), columns, batch.length)
+    }
+    val f = fields(true) :+ ColumnField("t", ColumnKind.Utf8)
+    val measures = Vector(Measure.Sum(2), Measure.Present(1), Measure.Min(4))
+    Seq(
+      (Vector(0, 3, 4), measures),
+      (Vector(4, 0, 1), measures),
+      (Vector(0, 3, 4), Vector.empty[Measure]),
+      (Vector(4, 3), Vector.empty[Measure]),
+    ).foreach { (keys, list) =>
+      val (out, batch) = WideGroup.listed(withText, f, keys, list).get
+      val (expectedFields, expected) = WideGroupList.aggregate(withText, f, keys, list)
+      out shouldBe expectedFields
+      batch.schema shouldBe expected.schema
+      rows(batch) shouldBe rows(expected)
+    }
+  }
+

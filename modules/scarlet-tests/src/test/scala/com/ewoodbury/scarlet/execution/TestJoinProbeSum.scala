@@ -7,7 +7,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, TypedJoin}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -476,4 +476,6 @@ class TestJoinProbeSum
   ): DistCollection[(Int, (Int, Int))] =
     def source(rows: Seq[(Any, Any)]): DistCollection[(Int, Int)] =
       DistCollection(Plan.Source(Seq(Partition(rows))).asInstanceOf[Plan[(Int, Int)]])
-    DistCollection(Plan.JoinOp(source(left).plan, source(right).plan, strategy))
+    DistCollection(
+      TypedJoin.inner(source(left).plan, source(right).plan, TypedJoin.hint(strategy)),
+    )

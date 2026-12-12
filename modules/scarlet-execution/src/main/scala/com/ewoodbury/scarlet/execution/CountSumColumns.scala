@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.{IntLongCountSum, LongCountSum, StringCountSum}
-import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.core.{AggKind, Plan, Rel}
 
 import ColumnarInterpreter.{Columns, interpretAt, longPairsOf, pairsOf}
 
@@ -9,17 +9,32 @@ import ColumnarInterpreter.{Columns, interpretAt, longPairsOf, pairsOf}
  * Count-sum after the child is published.
  *
  * The int path stays in [[CountSumArms]], including the owned fold. Long, string, and int-long
- * read the batches the child already published. A null key is dropped. A null value is counted and
- * not added.
+ * read the batches the child already published, refuse a partition selector, and pass the planner
+ * width, parallelism, and batch size. A null key is dropped. A null value is counted and not
+ * added.
  */
 private[execution] object CountSumColumns:
 
   def accepts(plan: Plan[_], op: PhysicalOp): Boolean = (plan, op) match
-    case (Plan.CountSumByKeyOp(_), PhysicalOp.CountSum(PhysicalOp.Exchange(_))) => true
-    case (Plan.CountSumByLongKeyOp(_), PhysicalOp.LongCountSum(PhysicalOp.Exchange(_))) => true
-    case (Plan.CountSumByStringKeyOp(_), PhysicalOp.StringCountSum(PhysicalOp.Exchange(_))) =>
+    case (
+          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.CountSumInt)), _),
+          PhysicalOp.Agg(PhysicalOp.Exchange(_), AggForm.CountSum),
+        ) =>
       true
-    case (Plan.CountSumByIntLongKeyOp(_), PhysicalOp.IntLongCountSum(PhysicalOp.Exchange(_))) =>
+    case (
+          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.CountSumLong)), _),
+          PhysicalOp.Agg(PhysicalOp.Exchange(_), AggForm.LongCountSum),
+        ) =>
+      true
+    case (
+          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.CountSumString)), _),
+          PhysicalOp.Agg(PhysicalOp.Exchange(_), AggForm.StringCountSum),
+        ) =>
+      true
+    case (
+          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.CountSumIntLong)), _),
+          PhysicalOp.Agg(PhysicalOp.Exchange(_), AggForm.IntLongCountSum),
+        ) =>
       true
     case _ => false
 
@@ -31,75 +46,55 @@ private[execution] object CountSumColumns:
       ordinals: Set[Int],
   ): Columns = (plan, op) match
     case (
-          Plan.CountSumByKeyOp(source),
-          PhysicalOp.CountSum(PhysicalOp.Exchange(child)),
+          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.CountSumInt)), Vector(source)),
+          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountSum),
         ) =>
       CountSumArms.columns(source, child, selectedPartition, preserveAbsence, ordinals)
     case (
-          Plan.CountSumByLongKeyOp(source),
-          PhysicalOp.LongCountSum(PhysicalOp.Exchange(child)),
+          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.CountSumLong)), Vector(source)),
+          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.LongCountSum),
         ) =>
-      longs(source, child, selectedPartition, preserveAbsence, ordinals)
+      published(source, child, selectedPartition, preserveAbsence, ordinals)(
+        longPairsOf,
+        LongCountSum.byKey,
+        Columns.LongCountSums.apply,
+      )
     case (
-          Plan.CountSumByStringKeyOp(source),
-          PhysicalOp.StringCountSum(PhysicalOp.Exchange(child)),
+          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.CountSumString)), Vector(source)),
+          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.StringCountSum),
         ) =>
-      strings(source, child, selectedPartition, preserveAbsence, ordinals)
+      published(source, child, selectedPartition, preserveAbsence, ordinals)(
+        StringPairWalk.batches,
+        StringCountSum.byKey,
+        Columns.StringCountSums.apply,
+      )
     case (
-          Plan.CountSumByIntLongKeyOp(source),
-          PhysicalOp.IntLongCountSum(PhysicalOp.Exchange(child)),
+          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.CountSumIntLong)), Vector(source)),
+          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.IntLongCountSum),
         ) =>
-      intLongs(source, child, selectedPartition, preserveAbsence, ordinals)
+      published(source, child, selectedPartition, preserveAbsence, ordinals)(
+        pairsOf,
+        IntLongCountSum.byKey,
+        Columns.CountSums.apply,
+      )
     case _ =>
       throw new IllegalStateException("count-sum dispatch expected a count-sum aggregate")
 
-  def intLongs(
+  private def published[B](
       source: Plan[_],
       child: PhysicalOp,
       selectedPartition: Option[Int],
       preserveAbsence: Boolean,
       ordinals: Set[Int],
+  )(
+      read: Columns => B,
+      kernel: (B, Int, Int, Int) => B,
+      wrap: B => Columns,
   ): Columns =
     require(selectedPartition.isEmpty, "a partition selector cannot run an aggregate")
-    Columns.CountSums(
-      IntLongCountSum.byKey(
-        pairsOf(interpretAt(source, child, selectedPartition, preserveAbsence, ordinals)),
-        ColumnarPlanner.shuffleWidth,
-        ColumnarPlanner.parallelism,
-        ColumnarPlanner.batchSize,
-      ),
-    )
-
-  def longs(
-      source: Plan[_],
-      child: PhysicalOp,
-      selectedPartition: Option[Int],
-      preserveAbsence: Boolean,
-      ordinals: Set[Int],
-  ): Columns =
-    require(selectedPartition.isEmpty, "a partition selector cannot run an aggregate")
-    Columns.LongCountSums(
-      LongCountSum.byKey(
-        longPairsOf(interpretAt(source, child, selectedPartition, preserveAbsence, ordinals)),
-        ColumnarPlanner.shuffleWidth,
-        ColumnarPlanner.parallelism,
-        ColumnarPlanner.batchSize,
-      ),
-    )
-
-  def strings(
-      source: Plan[_],
-      child: PhysicalOp,
-      selectedPartition: Option[Int],
-      preserveAbsence: Boolean,
-      ordinals: Set[Int],
-  ): Columns =
-    require(selectedPartition.isEmpty, "a partition selector cannot run an aggregate")
-    Columns.StringCountSums(
-      StringCountSum.byKey(
-        StringPairWalk.batches(
-          interpretAt(source, child, selectedPartition, preserveAbsence, ordinals),
-        ),
+    wrap(
+      kernel(
+        read(interpretAt(source, child, selectedPartition, preserveAbsence, ordinals)),
         ColumnarPlanner.shuffleWidth,
         ColumnarPlanner.parallelism,
         ColumnarPlanner.batchSize,

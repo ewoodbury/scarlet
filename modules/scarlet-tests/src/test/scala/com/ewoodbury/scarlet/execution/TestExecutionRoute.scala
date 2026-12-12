@@ -5,7 +5,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.schema.{Describe, KernelChoice, Layout}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -102,12 +102,12 @@ class TestExecutionRoute
   "a non-adding reducer on an int-long project" should "not take the schema route" in {
     val triples = PhysicalOp.Scan(PhysicalOp.Kind.Triples, Seq.empty)
     val project = PhysicalOp.Project(triples)
-    val aggregate = PhysicalOp.HashAggregate(
+    val aggregate = PhysicalOp.Agg(
       PhysicalOp.Exchange(project),
-      PhysicalOp.HashAggregateTag.IntLongSum,
+      AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntLongSum),
     )
     val source = Plan.MapOp(
-      Plan.JoinOp(intPairs, intPairs, None),
+      TypedJoin.inner(intPairs, intPairs, TypedJoin.hint(None)),
       (row: (Int, (Int, Int))) => (row._1, row._2._1.toLong),
     )
     Layout.known(project) shouldBe Layout.AssumedIntLong
@@ -115,7 +115,7 @@ class TestExecutionRoute
     val longest = (left: Long, right: Long) => math.max(left, right)
     ExecutionRoute.reduceArm(source, project, longest) shouldBe
       ExecutionRoute.Arm.IntHashAggregate
-    val reduced = Plan.ReduceByKeyOp(source, longest)
+    val reduced = TypedAggregate.reduce(source, longest)
     ExecutionRoute.decodesAsIntLongSum(Some(reduced), aggregate) shouldBe false
     ExecutionRoute.reduceArm(source, project, add) shouldBe ExecutionRoute.Arm.IntLongReduce
     ColumnarPlanner.lower(reduced).shouldBeEmpty
@@ -135,11 +135,11 @@ class TestExecutionRoute
     val pairs = PhysicalOp.Scan(PhysicalOp.Kind.Pairs, Seq.empty)
     val longs = PhysicalOp.Scan(PhysicalOp.Kind.LongPairs, Seq.empty)
     val text = PhysicalOp.Scan(PhysicalOp.Kind.StringPairs, Seq.empty)
-    val grouped = PhysicalOp.GroupByKey(PhysicalOp.Exchange(pairs))
+    val grouped = PhysicalOp.Agg(PhysicalOp.Exchange(pairs), AggForm.GroupByKey)
     val triples = PhysicalOp.Project(PhysicalOp.Scan(PhysicalOp.Kind.Triples, Seq.empty))
-    val aggregate = PhysicalOp.HashAggregate(
+    val aggregate = PhysicalOp.Agg(
       PhysicalOp.Exchange(triples),
-      PhysicalOp.HashAggregateTag.IntHash,
+      AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntHash),
     )
     ExecutionRoute.pairArm(pairs) shouldBe Some(ExecutionRoute.PairArm.IntPairs)
     ExecutionRoute.pairArm(longs) shouldBe Some(ExecutionRoute.PairArm.LongPairs)
@@ -226,15 +226,16 @@ class TestExecutionRoute
     left.join(right).map { case (key, pair) => (key, pair._1.toLong) }
 
   private def reduceSource(plan: Plan[_]): Plan[_] = plan match
-    case Plan.ReduceByKeyOp(source, _) => source
+    case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.ReduceByKey(_))), Vector(source)) =>
+      source
     case other => fail(s"expected reduceByKey, got $other")
 
   private def exchangeChild(op: PhysicalOp): PhysicalOp = op match
-    case PhysicalOp.HashAggregate(PhysicalOp.Exchange(child), _) => child
+    case PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.HashAggregate(_)) => child
     case other => fail(s"expected a hash aggregate exchange, got ${other.shape}")
 
   private def countChild(op: PhysicalOp): PhysicalOp = op match
-    case PhysicalOp.CountByKey(PhysicalOp.Exchange(child)) => child
+    case PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey) => child
     case other => fail(s"expected a count exchange, got ${other.shape}")
 
   private def published[A](body: => A): A =

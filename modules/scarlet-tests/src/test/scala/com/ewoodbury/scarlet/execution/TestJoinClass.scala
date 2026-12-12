@@ -5,7 +5,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, TypedJoin}
 import com.ewoodbury.scarlet.execution.schema.{ColumnType, KernelChoice}
 
 /**
@@ -132,7 +132,7 @@ class TestJoinClass extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     shape(ints.shuffleHashJoin(ints).plan, "HashJoin(Exchange(Scan), Exchange(Scan))")
     shape(longs.shuffleHashJoin(longs).plan, "LongHashJoin(Exchange(Scan), Exchange(Scan))")
     shape(
-      Plan.JoinOp(strings, strings, None),
+      TypedJoin.inner(strings, strings, TypedJoin.hint(None)),
       "StringHashJoin(Exchange(Scan), Exchange(Scan))",
     )
     shape(longs.broadcastJoin(longs).plan, "LongBroadcastJoin(Scan, Scan)")
@@ -143,27 +143,29 @@ class TestJoinClass extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     shape(ints.leftOuterJoin(ints).plan, "HashLeftOuter(Exchange(Scan), Exchange(Scan))")
     shape(longs.leftOuterJoin(longs).plan, "LongHashLeftOuter(Exchange(Scan), Exchange(Scan))")
     shape(
-      Plan.LeftOuterJoinOp(strings, strings, None),
+      TypedJoin.leftOuter(strings, strings, TypedJoin.hint(None)),
       "StringHashLeftOuter(Exchange(Scan), Exchange(Scan))",
     )
     shape(
-      Plan.LeftOuterJoinOp(ints.plan, ints.plan, Some(Plan.JoinStrategy.Broadcast)),
+      TypedJoin.leftOuter(ints.plan, ints.plan, TypedJoin.hint(Some(Plan.JoinStrategy.Broadcast))),
       "BroadcastLeftOuter(Scan, Scan)",
     )
   }
 
   it should "leave an outer child and a null or double key refused" in {
     val outer = ints.leftOuterJoin(ints).plan
-    ColumnarPlanner.lower(Plan.JoinOp(outer, outer, None)) shouldBe Option.empty[PhysicalOp]
-    ColumnarPlanner.lower(Plan.LeftOuterJoinOp(outer, outer, None)) shouldBe
+    ColumnarPlanner.lower(TypedJoin.inner(outer, outer, TypedJoin.hint(None))) shouldBe Option
+      .empty[PhysicalOp]
+    ColumnarPlanner.lower(TypedJoin.leftOuter(outer, outer, TypedJoin.hint(None))) shouldBe
       Option.empty[PhysicalOp]
     val refused = Plan.Source(Seq(Partition(Seq(nullPair))))
-    ColumnarPlanner.lower(Plan.JoinOp(refused, ints.plan, None)) shouldBe
+    ColumnarPlanner.lower(TypedJoin.inner(refused, ints.plan, TypedJoin.hint(None))) shouldBe
       Option.empty[PhysicalOp]
-    ColumnarPlanner.lower(Plan.LeftOuterJoinOp(refused, ints.plan, None)) shouldBe
+    ColumnarPlanner.lower(TypedJoin.leftOuter(refused, ints.plan, TypedJoin.hint(None))) shouldBe
       Option.empty[PhysicalOp]
-    ColumnarPlanner.lower(Plan.JoinOp(doubles, doubles, None)) shouldBe Option.empty[PhysicalOp]
-    ColumnarPlanner.lower(Plan.LeftOuterJoinOp(doubles, doubles, None)) shouldBe
+    ColumnarPlanner.lower(TypedJoin.inner(doubles, doubles, TypedJoin.hint(None))) shouldBe Option
+      .empty[PhysicalOp]
+    ColumnarPlanner.lower(TypedJoin.leftOuter(doubles, doubles, TypedJoin.hint(None))) shouldBe
       Option.empty[PhysicalOp]
   }
 
@@ -176,8 +178,7 @@ class TestJoinClass extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       .flatMap(tag => JoinClass.build(tag, child, child))
       .getOrElse(fail(s"no node for $choice"))
     op match
-      case _: PhysicalOp.LongHashJoin => "LongHashJoin"
-      case _: PhysicalOp.HashJoin => "HashJoin"
+      case PhysicalOp.TypedJoin(_, _, choice, _) => choice.tag
       case other => fail(s"expected a hash join class, got $other")
 
   /**

@@ -33,7 +33,7 @@ private[execution] object AggregateBinding:
       lowerChild: Plan[_] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
     kept(source, lowerChild, Operator.CountByKey, ReducerWitness.NotApplicable)(
-      CountByKeyLowering.apply,
+      AggLower.count,
     )
 
   /**
@@ -55,14 +55,14 @@ private[execution] object AggregateBinding:
       lowerChild: Plan[_] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
     val seen = witness(reducer)
-    kept(source, lowerChild, Operator.ReduceByKey, seen)(child => ReduceByKeyLowering(child, seen))
+    kept(source, lowerChild, Operator.ReduceByKey, seen)(child => AggLower.reduce(child, seen))
 
   def countSum(
       source: Plan[_],
       lowerChild: Plan[_] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
     kept(source, lowerChild, Operator.CountSumByKey, ReducerWitness.NotApplicable)(
-      CountSumLowering.apply,
+      AggLower.countSum,
     )
 
   /** Int min or max. `minimum` selects the min. Long and string keys are not this method. */
@@ -72,7 +72,7 @@ private[execution] object AggregateBinding:
       lowerChild: Plan[_] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
     kept(source, lowerChild, Operator.ExtremumByKey, ReducerWitness.NotApplicable) { child =>
-      ExtremumLowering(child, minimum)
+      AggLower.extremum(child, minimum)
     }
 
   /**

@@ -27,7 +27,6 @@ class TestMorselScans extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
     ScarletConf.set(originalConf)
     ()
 
-
   "morsel cuts" should "match slice cuts and share the batch" in {
     val rows = 0 until 10
     val batch = BatchCodec.ints(rows)
@@ -210,23 +209,23 @@ class TestMorselScans extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
 
     val mappedCalls = new AtomicInteger
     val projectInt = projectInts(mappedCalls)
-    ElementSum.countMapped(morsel, projectInt) shouldBe 4L
+    ColumnarQuery.countMapped(morsel, projectInt) shouldBe 4L
     mappedCalls.get() shouldBe 3
     mappedCalls.set(0)
-    ElementSum.sumMapped(morsel, projectInt) shouldBe presentSum
+    ColumnarQuery.sumMapped(morsel, projectInt) shouldBe presentSum
     mappedCalls.get() shouldBe 3
 
     val filteredCalls = new AtomicInteger
     val keep = ColumnarPlanner.ElementStep.Filter(keepInts(filteredCalls))
-    ElementSum.countLonger(morsel, List(keep)) shouldBe 3L
+    ColumnarQuery.countLonger(morsel, List(keep)) shouldBe 3L
     filteredCalls.get() shouldBe 3
     filteredCalls.set(0)
-    ElementSum.sumLonger(morsel, List(keep)) shouldBe presentSum
+    ColumnarQuery.sumLonger(morsel, List(keep)) shouldBe presentSum
     filteredCalls.get() shouldBe 3
 
     val projectedCalls = new AtomicInteger
     val hotCalls = new AtomicInteger
-    ElementSum.sumInts(
+    ColumnarQuery.sumInts(
       morsel,
       List(
         ColumnarPlanner.ElementStep.Filter(keepInts(hotCalls)),
@@ -239,18 +238,18 @@ class TestMorselScans extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
     val longMorsel = ranged(longColumn)
     val longCalls = new AtomicInteger
     val project = ColumnarPlanner.ElementStep.Project(projectLongs(longCalls))
-    ElementSum.countLongs(longMorsel, List(project)) shouldBe 4L
+    ColumnarQuery.countLongs(longMorsel, List(project)) shouldBe 4L
     longCalls.get() shouldBe 3
     longCalls.set(0)
-    ElementSum.sumLongs(longMorsel, List(project)) shouldBe presentSum
+    ColumnarQuery.sumLongs(longMorsel, List(project)) shouldBe presentSum
     longCalls.get() shouldBe 3
 
     val predicateCalls = new AtomicInteger
     val predicate = ColumnarPlanner.ElementStep.Filter(keepLongs(predicateCalls))
-    ElementSum.countLongs(longMorsel, List(predicate)) shouldBe 3L
+    ColumnarQuery.countLongs(longMorsel, List(predicate)) shouldBe 3L
     predicateCalls.get() shouldBe 3
     predicateCalls.set(0)
-    ElementSum.sumLongs(longMorsel, List(predicate)) shouldBe presentSum
+    ColumnarQuery.sumLongs(longMorsel, List(predicate)) shouldBe presentSum
     predicateCalls.get() shouldBe 3
   }
 
@@ -295,7 +294,8 @@ class TestMorselScans extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
     collected.result shouldBe Seq.empty[Int]
     collected.visits shouldBe 1L
     floatCollected.visits shouldBe 1L
-    // An empty batch is not sliced. The two float maps fuse into one column, as the int chain does.
+    /* An empty batch is not sliced. The two float maps fuse into one column, as the int chain
+     * does. */
     floatCollected.batches shouldBe collected.batches
   }
 
@@ -393,10 +393,10 @@ class TestMorselScans extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
     third.length should be > width
 
     arm(batchSize = width, threads = 4)
-    val visits = sourceVisits + survivorVisits
-    visits shouldBe 12
-    checkRegroup(sixInts(intSource(partitions)), expected, visits)
-    checkRegroup(sixLongs(longSource(partitions)), expected.map(_.map(_.toLong)), visits)
+    (sourceVisits + survivorVisits) shouldBe 12
+    // One Pipeline runs all six steps inside each source morsel; survivors are not re-cut.
+    checkRegroup(sixInts(intSource(partitions)), expected, sourceVisits)
+    checkRegroup(sixLongs(longSource(partitions)), expected.map(_.map(_.toLong)), sourceVisits)
   }
 
   "the production cut" should "keep its golden shapes" in {

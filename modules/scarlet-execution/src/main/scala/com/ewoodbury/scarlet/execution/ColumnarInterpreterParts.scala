@@ -148,7 +148,7 @@ private[execution] trait ColumnarInterpreterParts:
     if (ExecutionRoute.decodesAsIntLongSum(plan, op)) then intLongSums(columns)
     else if (IntLongMapRun.decodes(op)) then IntLongMapRun.partitions(columns)
     else if (IntLongJoinColumns.decodes(op)) then IntLongJoinColumns.partitions(columns)
-    else if (op.kind eq PhysicalOp.Kind.Float32s) then Float32Decode.partitions(columns, op)
+    else if (op.kind eq PhysicalOp.Kind.Float32s) then float32Partitions(columns, op)
     else
       ColumnDecode.partitions(
         columns,
@@ -173,7 +173,7 @@ private[execution] trait ColumnarInterpreterParts:
   private[execution] def decodePrefixFor(columns: Columns, limit: Int, op: PhysicalOp): Seq[Any] =
     if (IntLongMapRun.decodes(op)) then IntLongMapRun.prefix(columns, limit)
     else if (IntLongJoinColumns.decodes(op)) then IntLongJoinColumns.prefix(columns, limit)
-    else if (op.kind eq PhysicalOp.Kind.Float32s) then Float32Decode.prefix(columns, limit, op)
+    else if (op.kind eq PhysicalOp.Kind.Float32s) then float32Prefix(columns, limit, op)
     else
       decodePrefixWith(
         columns,
@@ -248,41 +248,15 @@ private[execution] trait ColumnarInterpreterParts:
       },
     )
 
-  /** Hash join of two exchanges. A selector never reaches this arm: take refuses a join. */
-  protected def hashJoinTriples(
-      left: Plan[_],
-      right: Plan[_],
-      leftOp: PhysicalOp,
-      rightOp: PhysicalOp,
-      selectedPartition: Option[Int],
-      preserveAbsence: Boolean,
-      ordinals: Set[Int],
-  ): Columns =
-    require(selectedPartition.isEmpty, "a partition selector cannot run a join")
-    Columns.Triples(
-      JoinArms.inner(
-        left,
-        right,
-        leftOp,
-        rightOp,
-        selectedPartition,
-        preserveAbsence,
-        ordinals,
-      ),
-    )
-
   protected def interpretPipeline(
       plan: Plan[_],
       child: PhysicalOp,
-      length: Int,
+      steps: List[ColumnarPlanner.ElementStep],
       selectedPartition: Option[Int],
       preserveAbsence: Boolean,
       ordinals: Set[Int],
   ): Columns =
-    val (source, steps) = ColumnarPlanner.elementSteps(plan, length)
-    if (steps.length < length) then
-      // Lowering uses this same collector, so this only guards a malformed physical tree.
-      throw new IllegalStateException("pipeline does not match logical element steps")
+    val source = ColumnarPlanner.below(plan, steps.size)
     pipeline(
       ColumnarInterpreter.interpretAt(source, child, selectedPartition, preserveAbsence, ordinals),
       steps,
@@ -297,13 +271,13 @@ private[execution] trait ColumnarInterpreterParts:
 
     columns match
       case Columns.Ints(parts) =>
-        Columns.Ints(onEachMorsel(parts)(morsel => ElementPipeline.ints(morsel, steps)))
+        Columns.Ints(onEachMorsel(parts)(morsel => ColumnarQuery.ints(morsel, steps)))
       case Columns.Longs(parts) =>
-        Columns.Longs(onEachMorsel(parts)(morsel => ElementPipeline.longs(morsel, steps)))
+        Columns.Longs(onEachMorsel(parts)(morsel => ColumnarQuery.longs(morsel, steps)))
       case Columns.Floats(parts) =>
-        Columns.Floats(onEachMorsel(parts)(morsel => ElementPipeline.floats(morsel, steps)))
+        Columns.Floats(onEachMorsel(parts)(morsel => ColumnarQuery.floats(morsel, steps)))
       case Columns.Strings(parts) =>
-        Columns.Strings(onEachMorsel(parts)(morsel => ElementPipeline.strings(morsel, steps)))
+        Columns.Strings(onEachMorsel(parts)(morsel => ColumnarQuery.strings(morsel, steps)))
       case Columns.Bools(_) | Columns.Pairs(_) | Columns.LongPairs(_) | Columns.LongCounts(_) |
           Columns.CountSums(_) | Columns.LongCountSums(_) | Columns.StringCountSums(_) |
           Columns.Triples(_) | Columns.LongTriples(_) | Columns.StringPairs(_) |
@@ -312,47 +286,7 @@ private[execution] trait ColumnarInterpreterParts:
         rejected
 
   protected def project(columns: Columns, mapper: Any): Columns = columns match
-    case Columns.Ints(parts) =>
-      // Named erasure boundary. Lowering already checked the declared `Int => Int` shape.
-      @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-      val fn = mapper.asInstanceOf[Int => Int]
-      Columns.Ints(onEachMorsel(parts) { morsel =>
-        ColumnKernel.projectInt32(
-          morsel.batch,
-          0,
-          morsel.start,
-          morsel.length,
-          value => fn(value),
-        )
-      })
-    case Columns.Longs(parts) =>
-      // Named erasure boundary. Lowering already checked the declared `Long => Long` shape.
-      @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-      val fn = mapper.asInstanceOf[Long => Long]
-      Columns.Longs(onEachMorsel(parts) { morsel =>
-        ColumnKernel.projectInt64(
-          morsel.batch,
-          0,
-          morsel.start,
-          morsel.length,
-          value => fn(value),
-        )
-      })
-    case Columns.Floats(parts) => FloatProject.run(parts, mapper)(onEachMorsel)
-    case Columns.Strings(parts) =>
-      // Named erasure boundary. A declared string map may return another value; `stringResult`
-      // turns that into `ColumnarFallback`, which is the named row-path fallback.
-      @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Any"))
-      val fn = mapper.asInstanceOf[String => Any]
-      Columns.Strings(onEachMorsel(parts) { morsel =>
-        ColumnKernel.projectUtf8(
-          morsel.batch,
-          0,
-          morsel.start,
-          morsel.length,
-          value => ColumnarPlanner.stringResult(fn(value)),
-        )
-      })
+    case Columns.Floats(parts) => floatProject(parts, mapper)(onEachMorsel)
     case Columns.Triples(parts) =>
       // Named erasure boundary. The adapter returns Any. A type-changing triple throws
       // ColumnarFallback inside the kernel, before the output batch is published, instead of a
@@ -376,10 +310,11 @@ private[execution] trait ColumnarInterpreterParts:
         LongPairProject.project(morsel.batch, morsel.start, morsel.length, adapted)
       })
     case Columns.StringPairs(parts) => StringPairWalk.project(parts, mapper)
-    case Columns.Bools(_) | Columns.LongCounts(_) | Columns.CountSums(_) |
-        Columns.LongCountSums(_) | Columns.StringCountSums(_) | Columns.LongTriples(_) |
-        Columns.StringTriples(_) | Columns.Outer(_, _) | Columns.GroupedInts(_) |
-        Columns.GroupedStrings(_) | Columns.GroupedLongs(_) | Columns.GroupedIntLongs(_) =>
+    case Columns.Ints(_) | Columns.Longs(_) | Columns.Strings(_) | Columns.Bools(_) |
+        Columns.LongCounts(_) | Columns.CountSums(_) | Columns.LongCountSums(_) |
+        Columns.StringCountSums(_) | Columns.LongTriples(_) | Columns.StringTriples(_) |
+        Columns.Outer(_, _) | Columns.GroupedInts(_) | Columns.GroupedStrings(_) |
+        Columns.GroupedLongs(_) | Columns.GroupedIntLongs(_) =>
       throw new IllegalStateException(
         s"columnar map expects ${elementColumnList(includeBooleans = false)}",
       )
@@ -463,3 +398,54 @@ private[execution] trait ColumnarInterpreterParts:
         Columns.Outer(_, _) | Columns.GroupedInts(_) | Columns.GroupedStrings(_) |
         Columns.GroupedLongs(_) | Columns.GroupedIntLongs(_) =>
       throw new IllegalStateException("columnar op expected long pairs")
+
+  // Named erasure boundary: the declared Float/Float or Double/Double function was checked
+  // before this cast.
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
+  private def floatProject(parts: Vector[ColumnBatch], mapper: Any)(
+      visit: Vector[ColumnBatch] => (Morsel => ColumnBatch) => Vector[ColumnBatch],
+  ): Columns =
+    val float32 = parts.exists(_.schema.headOption.contains(LogicalType.Float32))
+    if (float32) then
+      val fn = mapper.asInstanceOf[Float => Float]
+      Columns.Floats(
+        visit(parts)(morsel =>
+          Float32Kernel.project(morsel.batch, morsel.start, morsel.length, value => fn(value)),
+        ),
+      )
+    else
+      val fn = mapper.asInstanceOf[Double => Double]
+      Columns.Floats(visit(parts) { morsel =>
+        ColumnKernel.projectFloat64(
+          morsel.batch,
+          0,
+          morsel.start,
+          morsel.length,
+          value => fn(value),
+        )
+      })
+
+  private def float32Partitions(columns: Columns, op: PhysicalOp): Seq[Partition[_]] =
+    val preserve = float32Deduped(op)
+    float32Batches(columns).map(batch =>
+      Partition(Float32Codec.decode(batch, batch.length, preserve)),
+    )
+
+  private def float32Prefix(columns: Columns, limit: Int, op: PhysicalOp): Seq[Any] =
+    if (limit <= 0) then Seq.empty[Any]
+    else
+      val preserve = float32Deduped(op)
+      val parts = float32Batches(columns)
+      ColumnarPlanner.takeChunks(
+        limit,
+        parts.iterator.map { batch => (remaining: Int) =>
+          Float32Codec.decode(batch, remaining, preserve)
+        },
+      )
+
+  private def float32Deduped(op: PhysicalOp): Boolean = op match
+    case _: PhysicalOp.Dedupe => true
+    case _ => false
+
+  private def float32Batches(columns: Columns): Vector[ColumnBatch] =
+    ColumnarInterpreter.batchesOf(columns)

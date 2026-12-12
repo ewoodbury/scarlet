@@ -6,7 +6,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.GroupByKey
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{AggKind, Partition, Plan, Rel, ScarletConf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -89,7 +89,7 @@ class TestExtremum extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     onRows(data.minByKey.collect().toMap) shouldBe Map(1 -> 4, 5 -> 1)
     onRows(data.maxByKey.collect().toMap) shouldBe Map(1 -> 5, 5 -> 3)
     data.groupByKey.plan match
-      case Plan.GroupByKeyOp(_) => succeed
+      case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), _) => succeed
       case other => fail(s"groupByKey became $other")
   }
 

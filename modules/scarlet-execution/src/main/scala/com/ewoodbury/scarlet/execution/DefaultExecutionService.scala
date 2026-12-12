@@ -78,23 +78,29 @@ class DefaultExecutionService extends ExecutionService {
     case Plan.RelOp(_, sources) if sources.isEmpty =>
       throw new IllegalArgumentException("Rel is not executed")
 
-    case Plan.RelOp(rel, sources) =>
-      relPartitions(rel, sources, query)
+    // An element chain, a picked project, an aggregate, sort, distinct, or union with a typed
+    // kind runs on the typed path. Wide SQL leaves the kind unset and stays on [[RelStage]].
+    case Plan.RelOp(rel, _) if RelStage.isElement(rel) || typedColumnar(rel) =>
+      ColumnarPlanner.tryRun(plan, query).getOrElse(runRow(plan, query))
 
-    case Plan.IntersectOp(left, right, all) =>
+    case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _) if place != JoinPlace.Wide =>
+      ColumnarPlanner
+        .tryRun(plan, query)
+        .orElse(MixedJoin.partitions(plan, query))
+        .getOrElse(runRow(plan, query))
+
+    case Plan.RelOp(Rel.Intersect(_, _, all, Some(_)), Vector(left, right)) =>
       ColumnarPlanner
         .tryRun(plan, query)
         .getOrElse(rowSet(left, right, query, present = true, all))
 
-    case Plan.ExceptOp(left, right, all) =>
+    case Plan.RelOp(Rel.Except(_, _, all, Some(_)), Vector(left, right)) =>
       ColumnarPlanner
         .tryRun(plan, query)
         .getOrElse(rowSet(left, right, query, present = false, all))
 
-    case Plan.WindowOp(source, partitions, keys, calls, frame) =>
-      ColumnarPlanner
-        .tryRun(plan, query)
-        .getOrElse(rowWindow(source, partitions, keys, calls, frame, query))
+    case Plan.RelOp(rel, sources) =>
+      relPartitions(rel, sources, query)
 
     case _ =>
       ColumnarPlanner
@@ -111,21 +117,24 @@ class DefaultExecutionService extends ExecutionService {
     ),
   )
   private def rowSet[A](
-      left: Plan[A],
-      right: Plan[A],
+      left: Plan[?],
+      right: Plan[?],
       query: QueryContext,
       present: Boolean,
       all: Boolean,
   ): Seq[Partition[A]] =
+    // Plan is invariant. The sources of a typed set are that element's plans.
+    val leftPlan = left.asInstanceOf[Plan[A]]
+    val rightPlan = right.asInstanceOf[Plan[A]]
     if all then
       val remaining = scala.collection.mutable.HashMap.empty[A, Int]
-      executePartitions(right, query).foreach { partition =>
+      executePartitions(rightPlan, query).foreach { partition =>
         partition.data.foreach { row =>
           remaining.update(row, remaining.getOrElse(row, 0) + 1)
         }
       }
       val kept = scala.collection.mutable.ArrayBuffer.empty[A]
-      executePartitions(left, query).foreach { partition =>
+      executePartitions(leftPlan, query).foreach { partition =>
         partition.data.foreach { row =>
           val count = remaining.getOrElse(row, 0)
           if present then
@@ -139,11 +148,11 @@ class DefaultExecutionService extends ExecutionService {
       Seq(Partition(kept.toSeq))
     else
       val rightSeen = scala.collection.mutable.HashSet.empty[A]
-      executePartitions(right, query).foreach { partition =>
+      executePartitions(rightPlan, query).foreach { partition =>
         partition.data.foreach(row => rightSeen.add(row))
       }
       val first = scala.collection.mutable.LinkedHashSet.empty[A]
-      executePartitions(left, query).foreach { partition =>
+      executePartitions(leftPlan, query).foreach { partition =>
         partition.data.foreach { row =>
           if rightSeen.contains(row) == present then first.add(row)
           ()
@@ -151,43 +160,27 @@ class DefaultExecutionService extends ExecutionService {
       }
       Seq(Partition(first.toSeq))
 
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Any"))
-  private def rowWindow[A](
-      source: Plan[A],
-      partitions: Vector[Int],
-      keys: Vector[SortKey],
-      calls: Vector[WindowCall],
-      frame: WindowFrame,
-      query: QueryContext,
-  ): Seq[Partition[A]] =
-    val parts = executePartitions(source, query)
-    val rows = parts.iterator.flatMap { part =>
-      part.data match
-        case columns: WideColumns => columns.iterator
-        case other => WidePack.rowsOf(other)
-    }.toVector
-    val fields = WidePack
-      .fieldsFromParts(parts)
-      .orElse(rows.headOption.map(_.fields))
-      .getOrElse(throw new IllegalStateException("window has no schema"))
-    val batch = com.ewoodbury.scarlet.columnar.WideWindow.rank(
-      Seq(com.ewoodbury.scarlet.columnar.WideBatch.encode(WidePack.toColumns(rows, fields))),
-      partitions,
-      keys,
-      calls,
-      frame,
-    )
-    val out = fields ++ calls.map(call => WindowFn.fieldOf(call, fields))
-    val decoded = com.ewoodbury.scarlet.columnar.WideBatch.decode(batch, out)
-    Seq(Partition(decoded.asInstanceOf[Seq[A]]))
-
   def count[A](plan: Plan[A]): Long =
     runPublic(query => count(plan, query))
+
+  /** A typed aggregate, sort, distinct, union, or picked project. */
+  private def typedColumnar(rel: Rel): Boolean = rel match
+    case Rel.Project(_, _, Some(_)) => true
+    case Rel.Aggregate(_, _, _, Some(_)) => true
+    case Rel.Sort(_, _, Some(_)) => true
+    case Rel.Distinct(_, Some(_)) => true
+    case Rel.Union(_, _, Some(_)) => true
+    case _ => false
+
+  /** A typed set operation, which also counts through the same columnar count. */
+  private def typedSet(rel: Rel): Boolean = rel match
+    case Rel.Intersect(_, _, _, Some(_)) | Rel.Except(_, _, _, Some(_)) => true
+    case _ => false
 
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def relPartitions[A](
       rel: Rel,
-      sources: Vector[Plan[WideRow]],
+      sources: Vector[Plan[?]],
       query: QueryContext,
   ): Seq[Partition[A]] =
     RelStage.partitions(rel, sources, query).asInstanceOf[Seq[Partition[A]]]
@@ -196,6 +189,12 @@ class DefaultExecutionService extends ExecutionService {
     plan match
       case Plan.RelOp(_, sources) if sources.isEmpty =>
         throw new IllegalArgumentException("Rel is not executed")
+      case Plan.RelOp(rel, _)
+          if RelStage.isElement(rel) || typedColumnar(rel) ||
+            typedSet(rel) =>
+        ColumnarPlanner.tryCount(plan, query).getOrElse(countAfterMiss(plan, query))
+      case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _) if place != JoinPlace.Wide =>
+        ColumnarPlanner.tryCount(plan, query).getOrElse(countAfterMiss(plan, query))
       case Plan.RelOp(rel, sources) =>
         RelStage.rowCount(rel, sources, query)
       case _ =>
@@ -510,6 +509,10 @@ class DefaultExecutionService extends ExecutionService {
   private def rowPartitions[A](plan: Plan[A], query: QueryContext): Seq[Partition[A]] =
     plan match {
       case source: Plan.Source[A] => source.partitions
+      case Plan.RelOp(rel, _) if RelStage.isElement(rel) || typedColumnar(rel) || typedSet(rel) =>
+        runRow(plan, query)
+      case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _) if place != JoinPlace.Wide =>
+        runRow(plan, query)
       case Plan.RelOp(rel, sources) if sources.nonEmpty =>
         relPartitions(rel, sources, query)
       case _ => runRow(plan, query)

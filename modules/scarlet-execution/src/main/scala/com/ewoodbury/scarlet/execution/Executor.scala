@@ -19,7 +19,7 @@ import com.ewoodbury.scarlet.core.*
  * the shuffle. A sort emits one partition without a range shuffle. Rows are decoded only at the
  * action boundary.
  */
-private[execution] object ColumnStage:
+private[execution] object Executor:
 
   export NarrowPipeline.Step
 
@@ -36,7 +36,7 @@ private[execution] object ColumnStage:
   def rowCount(op: PhysicalOp, query: QueryContext): Long =
     compiled(op)
       .flatMap { tree =>
-        countIntJoin(tree, query)
+        foldIntJoin(tree, None, query)
           .orElse(countIntDistinct(tree, query))
           .orElse(countNarrow(tree, query))
       }
@@ -47,8 +47,10 @@ private[execution] object ColumnStage:
   /** Sum of long column `ordinal` of narrow steps over a scan, by [[NarrowPipeline.sum]]. */
   def sumLong(op: PhysicalOp, ordinal: Int, query: QueryContext): Option[Long] =
     compiled(op).flatMap { tree =>
-      overNarrow(tree, query)((fields, batch, steps, from, until) =>
-        NarrowPipeline.sum(fields, batch, steps, ordinal, from, until),
+      foldIntJoin(tree, Some(ordinal), query).orElse(
+        overNarrow(tree, query)((fields, batch, steps, from, until) =>
+          NarrowPipeline.sum(fields, batch, steps, ordinal, from, until),
+        ),
       )
     }
 
@@ -139,24 +141,61 @@ private[execution] object ColumnStage:
     }
 
   /**
-   * Row count of an int inner join without writing the match columns.
-   *
-   * A project above the join does not change the count. A filter or compute above it is replayed
-   * on the left input when every ordinal is a left column or a value computed from one. A divide
-   * is replayed only when its divisor is a non-zero literal, so a zero column is still evaluated
-   * only on rows the join keeps. That is the same multiset for an inner join. Any other tree,
-   * including an outer join, is counted from the staged batches.
+   * `order by value desc, key limit count` over two int columns right after the scan's narrow
+   * pass, selecting only those two columns, folds in that pass: each scan piece feeds its
+   * survivors to the typed take heap ([[IntTopN.Best]]) and nothing is copied out. Equal ranks are
+   * equal pairs, so the order matches the staged sort. A null key or value, or fewer than
+   * [[FoldRows]] scan rows, is None and the staged sort and limit run. Without a select above the
+   * limit, the narrow pass itself must end with only those two columns.
    */
-  private def countIntJoin(tree: Tree, query: QueryContext): Option[Long] = tree match
-    case Tree.Join(left, right, leftKey, rightKey, _, false) =>
-      countKeys(left, right, leftKey, rightKey, Vector.empty, query)
-    case Tree.Chain(Tree.Join(left, right, leftKey, rightKey, _, false), pieces) =>
-      joinSteps(pieces).flatMap { steps =>
-        countKeys(left, right, leftKey, rightKey, steps, query)
-      }
-    case Tree.Chain(input, pieces) if keepsRows(pieces) =>
-      countIntJoin(input, query)
-    case _ => None
+  private def foldTop(
+      scan: PhysicalOp.Scan,
+      steps: Vector[Step],
+      key: Int,
+      value: Int,
+      count: Int,
+      project: Option[Vector[(Int, String)]],
+      query: QueryContext,
+  ): Option[Seq[Partition[WideColumnExchange.ColumnSlice]]] =
+    val rows = scan.partitions.iterator.map(_.data.size.toLong).sum
+    for
+      fields <- scanFields(scan)
+      if count > 0 && rows >= FoldRows && key != value && fusesAll(scan, steps)
+      narrowed = NarrowPipeline.run(fields, emptyOf(fields), steps)._1
+      select = project.getOrElse(narrowed.indices.toVector.map(at => (at, narrowed(at).name)))
+      if select.forall((ordinal, _) => ordinal == key || ordinal == value)
+      if Vector(key, value).forall(narrowed.lift(_).exists(_.kind == ColumnKind.Int32))
+      sinks = inPieces(scan.partitions, query) { (slice, from, until) =>
+        val sink = new IntTopN.Best(math.max(1, math.min(count, until - from)))
+        if !NarrowPipeline.fold(slice.fields, slice.batch, steps, key, value, from, until, sink)
+        then throw new IllegalStateException("a fused top's narrow pass did not fold")
+        sink
+      }.flatten
+      if !sinks.exists(_.sawNull)
+    yield
+      val pairs = IntTopN.packedPairs(sinks.map(_.ranked), count)
+      val out = select.map((ordinal, name) => narrowed(ordinal).copy(name = name))
+      val columns = select.map((ordinal, _) => pairs.columns(if ordinal == key then 0 else 1))
+      ColumnSlices.one(
+        out,
+        new ColumnBatch(out.map(_ => LogicalType.Int32), columns, pairs.length),
+      )
+
+  /**
+   * Row count, or the sum of long column `ordinal`, of an int inner join by [[JoinScalar]],
+   * without writing the match columns. A project, compute, or sort above a counted join keeps the
+   * count. A summed join reads its sides from scans. Any other tree, an outer join, or a moved
+   * step that throws uses the staged batches.
+   */
+  private def foldIntJoin(tree: Tree, ordinal: Option[Int], query: QueryContext): Option[Long] =
+    tree match
+      case Tree.Join(left, right, leftKey, rightKey, _, false) =>
+        joinFold(left, right, leftKey, rightKey, Vector.empty, ordinal, query)
+      case Tree.Chain(Tree.Join(left, right, leftKey, rightKey, _, false), pieces) =>
+        joinSteps(pieces).flatMap(joinFold(left, right, leftKey, rightKey, _, ordinal, query))
+      case Tree.Chain(input, pieces) if ordinal.isEmpty && keepsRows(pieces) =>
+        foldIntJoin(input, None, query)
+      case _ => None
 
   /**
    * Distinct count of one int column.
@@ -217,174 +256,61 @@ private[execution] object ColumnStage:
       }
     }
 
-  private def countKeys(
+  private def joinFold(
       left: Tree,
       right: Tree,
       leftKey: Int,
       rightKey: Int,
       steps: Vector[Step],
+      ordinal: Option[Int],
       query: QueryContext,
   ): Option[Long] =
-    val leftParts = eval(left, query)
-    val rightParts = eval(right, query)
-    val leftFields = ColumnSlices.fieldsOption(leftParts)
-    val rightFields = ColumnSlices.fieldsOption(rightParts)
-    (leftFields, rightFields) match
-      case (Some(leftSchema), Some(rightSchema))
-          if intKey(leftSchema, leftKey) && intKey(rightSchema, rightKey) &&
-            rightSchema.nonEmpty =>
-        val outputWidth = leftSchema.size + rightSchema.size - 1
-        // A left compute runs on every left row here, and only on matches in the staged join.
-        // Divide by zero and divide overflow throw. Those counts use the staged batches.
-        val replayed =
-          try replayLeft(ColumnSlices.batches(leftParts), leftSchema, outputWidth, steps)
-          catch case _: IllegalArgumentException | _: ArithmeticException => None
-        replayed.map { leftBatches =>
-          val rightBatches = ColumnSlices.batches(rightParts)
-          if leftBatches.forall(_.length == 0) || rightBatches.forall(_.length == 0) then 0L
-          else
-            JoinKeyCount.multiply(
-              keyCounts(rightBatches, rightKey, query),
-              keyCounts(leftBatches, leftKey, query),
-            )
-        }
-      case (None, None) => Some(0L)
-      case _ => None
+    for
+      (leftIn, leftBelow, leftFields) <- sideInput(left, ordinal.isEmpty, query)
+      (rightIn, rightBelow, rightFields) <- sideInput(right, ordinal.isEmpty, query)
+      if intKey(leftFields, leftKey) && intKey(rightFields, rightKey)
+      fold <- JoinScalar.plan(leftFields, rightFields, leftKey, rightKey, steps, ordinal)
+      total <-
+        try
+          val leftTally = tallied(leftIn, leftBelow, fold.left, query)
+          JoinScalar.total(fold, leftTally, tallied(rightIn, rightBelow, fold.right, query))
+        catch case _: IllegalArgumentException | _: ArithmeticException => None
+    yield total
 
   /**
-   * Per-key row counts of int column `key`, one table per batch as tasks on the one scheduler,
-   * then merged. A null key is not counted, as in an inner join. The count of an inner join is the
-   * sum over keys of the two sides' products, so no side is exchanged.
+   * A join side's input partitions, the narrow steps still to run on them, and the fields after
+   * those steps. A side that is not a scan is evaluated only when `staged` allows it.
    */
-  private def keyCounts(
-      batches: Seq[ColumnBatch],
-      key: Int,
+  private def sideInput(
+      tree: Tree,
+      staged: Boolean,
       query: QueryContext,
-  ): JoinKeyCount.Table =
-    val live = batches.filter(_.length > 0)
-    // A small side is one table on this thread: tasks and the merge would cost more.
-    if live.iterator.map(_.length.toLong).sum <= PieceRows then
-      JoinKeyCount.ofPresent(live.map(keyColumn(_, key)))
-    else
-      val tasks = live.map(batch => Partition(Seq(batch)))
-      val tables = onScheduler(tasks, query) { task =>
-        task.data.iterator.collect { case batch: ColumnBatch =>
-          JoinKeyCount.ofPresent(Seq(keyColumn(batch, key)))
-        }.toSeq
-      }
-      JoinKeyCount.merge(tables.flatMap(_.data).toVector)
+  ): Option[(Seq[Partition[?]], Vector[Step], Vector[ColumnField])] =
+    def scanned(scan: PhysicalOp.Scan, steps: Vector[Step]) = scanFields(scan).map { fields =>
+      (scan.partitions, steps, NarrowPipeline.run(fields, emptyOf(fields), steps)._1)
+    }
+    tree match
+      case Tree.Scan(scan) => scanned(scan, Vector.empty)
+      case Tree.Chain(Tree.Scan(scan), Vector(Piece.Narrow(steps))) => scanned(scan, steps)
+      case _ if staged =>
+        val parts = eval(tree, query)
+        ColumnSlices.fieldsOption(parts).map(fields => (parts, Vector.empty, fields))
+      case _ => None
 
-  private def keyColumn(batch: ColumnBatch, key: Int): Int32Column =
-    batch.columns.lift(key) match
-      case Some(column: Int32Column) => column
-      case _ => throw new IllegalArgumentException(s"join key $key is not an int column")
+  /** One side's per-key totals: each scan piece fills a tally on the one scheduler, then merge. */
+  private def tallied(
+      inputs: Seq[Partition[?]],
+      below: Vector[Step],
+      side: JoinScalar.Side,
+      query: QueryContext,
+  ): JoinScalar.Tally =
+    val steps = below ++ side.steps
+    inPieces(inputs, query)((slice, from, until) =>
+      JoinScalar.tally(slice.fields, slice.batch, steps, side, from, until),
+    ).flatten.reduceOption(_.merge(_)).getOrElse(new JoinScalar.Tally(side.value.isDefined))
 
   private def intKey(fields: Vector[ColumnField], ordinal: Int): Boolean =
-    fields.lift(ordinal).exists { field =>
-      field.kind match
-        case ColumnKind.Int32 => true
-        case _ => false
-    }
-
-  /**
-   * Replays join-output filters and computes on the left batches.
-   *
-   * Appended columns land at the end of the left batch. A project ends the walk. A later filter,
-   * or a column from the right side, returns [[None]].
-   */
-  private def replayLeft(
-      batches: Seq[ColumnBatch],
-      fields: Vector[ColumnField],
-      outputWidth: Int,
-      steps: Vector[Step],
-  ): Option[Seq[ColumnBatch]] =
-    val start = (batches, fields, 0, false, Set.empty[Int])
-    steps
-      .foldLeft(Option(start)) { (acc, step) =>
-        acc.flatMap { (current, localFields, appended, projected, literals) =>
-          step match
-            case Step.Project(_) =>
-              Some((current, localFields, appended, true, literals))
-            case _ if projected => None
-            case Step.Filter(ordinal, compare) =>
-              localOrdinal(ordinal, fields.size, outputWidth, appended).map { at =>
-                (
-                  current.map(batch => WideBatch.filter(batch, at, compare)),
-                  localFields,
-                  appended,
-                  false,
-                  literals,
-                )
-              }
-            case Step.Compute(expr, name) =>
-              moved(expr, fields.size, outputWidth, appended, literals).flatMap { local =>
-                ColumnExpr.resultKind(local, localFields).map { kind =>
-                  val next = current.map { batch =>
-                    WideExpr.append(batch, localFields, local, name)._2
-                  }
-                  val at = fields.size + appended
-                  val safe = if nonZeroLiteral(expr) then literals + at else literals
-                  (
-                    next,
-                    localFields :+ ColumnField(name, kind),
-                    appended + 1,
-                    false,
-                    safe,
-                  )
-                }
-              }
-        }
-      }
-      .map { (current, _, _, _, _) => current }
-
-  private def localOrdinal(
-      ordinal: Int,
-      leftWidth: Int,
-      outputWidth: Int,
-      appended: Int,
-  ): Option[Int] =
-    if ordinal >= 0 && ordinal < leftWidth then Some(ordinal)
-    else if ordinal >= outputWidth && ordinal < outputWidth + appended then
-      Some(leftWidth + (ordinal - outputWidth))
-    else None
-
-  private def moved(
-      expr: ColumnExpr,
-      leftWidth: Int,
-      outputWidth: Int,
-      appended: Int,
-      literals: Set[Int],
-  ): Option[ColumnExpr] =
-    def at(ordinal: Int): Option[Int] = localOrdinal(ordinal, leftWidth, outputWidth, appended)
-    expr match
-      case ColumnExpr.Add(left, right) =>
-        for { one <- at(left); other <- at(right) } yield ColumnExpr.Add(one, other)
-      case ColumnExpr.Sub(left, right) =>
-        for { one <- at(left); other <- at(right) } yield ColumnExpr.Sub(one, other)
-      case ColumnExpr.Mul(left, right) =>
-        for { one <- at(left); other <- at(right) } yield ColumnExpr.Mul(one, other)
-      case ColumnExpr.Div(left, right) =>
-        for {
-          one <- at(left)
-          other <- at(right)
-          if literals.contains(other)
-        } yield ColumnExpr.Div(one, other)
-      case ColumnExpr.Compare(op, left, right) =>
-        for { one <- at(left); other <- at(right) } yield ColumnExpr.Compare(op, one, other)
-      case ColumnExpr.And(left, right) =>
-        for { one <- at(left); other <- at(right) } yield ColumnExpr.And(one, other)
-      case ColumnExpr.Or(left, right) =>
-        for { one <- at(left); other <- at(right) } yield ColumnExpr.Or(one, other)
-      case ColumnExpr.Not(input) => at(input).map(ColumnExpr.Not.apply)
-      case lit: ColumnExpr.Lit => Some(lit)
-      case _ => None
-
-  /** A constant divisor that cannot be zero. A column divisor stays on the staged count. */
-  private def nonZeroLiteral(expr: ColumnExpr): Boolean = expr match
-    case ColumnExpr.Lit(ColumnLiteral.Int32(value)) => value != 0
-    case ColumnExpr.Lit(ColumnLiteral.Int64(value)) => value != 0L
-    case ColumnExpr.Lit(ColumnLiteral.Float64(value)) => value != 0.0
-    case _ => false
+    fields.lift(ordinal).exists(_.kind == ColumnKind.Int32)
 
   private def stagedTables(
       op: PhysicalOp,
@@ -396,7 +322,7 @@ private[execution] object ColumnStage:
     }
 
   private def refuse(op: PhysicalOp): Nothing =
-    throw new IllegalStateException(s"column stage does not accept ${op.shape}")
+    throw new IllegalStateException(s"executor does not accept ${op.shape}")
 
   private enum Piece:
     case Narrow(steps: Vector[Step])
@@ -463,6 +389,21 @@ private[execution] object ColumnStage:
       compiled(child).map(tree => chain(tree, Piece.Limit(count, skip)))
     case PhysicalOp.WideFilter(child, ordinal, compare) =>
       compiled(child).map(tree => addStep(tree, Step.Filter(ordinal, compare)))
+    // A select over a sort keeps only its columns and the keys through the sort, so an int pair
+    // under a SQL compute filter is the rank split, not a three-column radix and gather.
+    case PhysicalOp.WideProject(
+          PhysicalOp.WideSort(child, keys),
+          Vector(Step.Project(select)),
+          _,
+        ) =>
+      compiled(child).map { tree =>
+        narrowed(child, tree, select.map(_._1) ++ keys.map(_.ordinal)) match
+          case Some((kept, at)) =>
+            val sorted =
+              chain(kept, Piece.Sort(keys.map(key => key.copy(ordinal = at(key.ordinal)))))
+            addStep(sorted, Step.Project(select.map((ordinal, name) => (at(ordinal), name))))
+          case None => addStep(chain(tree, Piece.Sort(keys)), Step.Project(select))
+      }
     case PhysicalOp.WideProject(child, steps, _) =>
       compiled(child).map(tree => steps.foldLeft(tree)(addStep))
     case PhysicalOp.WideGroup(child, key, measure, key2, distinct, textMin) =>
@@ -489,22 +430,18 @@ private[execution] object ColumnStage:
       }
     case PhysicalOp.WideSort(child, keys) =>
       compiled(child).map(tree => chain(tree, Piece.Sort(keys)))
-    case PhysicalOp.WideHashJoin(left, right, leftKey, rightKey) =>
-      joinTree(left, right, leftKey, rightKey, broadcast = false, outer = false)
-    case PhysicalOp.WideBroadcastJoin(left, right, leftKey, rightKey) =>
-      joinTree(left, right, leftKey, rightKey, broadcast = true, outer = false)
-    case PhysicalOp.WideHashLeftJoin(left, right, leftKey, rightKey) =>
-      joinTree(left, right, leftKey, rightKey, broadcast = false, outer = true)
-    case PhysicalOp.WideBroadcastLeftJoin(left, right, leftKey, rightKey) =>
-      joinTree(left, right, leftKey, rightKey, broadcast = true, outer = true)
+    case PhysicalOp.WideJoin(left, right, leftKey, rightKey, strategy) =>
+      joinTree(left, right, leftKey, rightKey, strategy.broadcast, strategy.outer)
     case PhysicalOp.Union(left, right) =>
       compiled(left).flatMap(l => compiled(right).map(r => Tree.Union(l, r)))
     case PhysicalOp.WideDistinct(child) =>
       compiled(child).map(tree => Tree.Distinct(tree))
-    case PhysicalOp.WideIntersect(left, right, all) =>
-      compiled(left).flatMap(l => compiled(right).map(r => Tree.Intersect(l, r, all)))
-    case PhysicalOp.WideExcept(left, right, all) =>
-      compiled(left).flatMap(l => compiled(right).map(r => Tree.Except(l, r, all)))
+    case PhysicalOp.WideSetOp(left, right, all, intersect) =>
+      compiled(left).flatMap(l =>
+        compiled(right).map(r =>
+          if intersect then Tree.Intersect(l, r, all) else Tree.Except(l, r, all),
+        ),
+      )
     case PhysicalOp.WideWindow(child, partitions, keys, calls, frame) =>
       compiled(child).map(tree => Tree.Window(tree, partitions, keys, calls, frame))
     case _ => None
@@ -654,15 +591,33 @@ private[execution] object ColumnStage:
     tree match
       case Tree.Scan(scan) => narrowSlices(scan.partitions, Vector.empty, query)
       case Tree.Chain(input, pieces) =>
-        val folded = (input, pieces.take(2)) match
+        // A fold runs the scan's narrow pass and the pieces it names in one pass.
+        val folded = (input, pieces) match
           case (
                 Tree.Scan(scan),
-                Vector(Piece.Narrow(steps), Piece.Group(k, m, None, None, None)),
+                Piece.Narrow(steps) +: Piece.Group(k, m, None, None, None) +: _,
               ) =>
-            foldGroup(scan, steps, k, m, query)
+            foldGroup(scan, steps, k, m, query).map((2, _))
+          case (
+                Tree.Scan(scan),
+                Piece.Narrow(steps) +: Piece.Sort(
+                  Vector(SortKey(value, true), SortKey(key, false)),
+                ) +:
+                Piece.Limit(count, 0) +: after,
+              ) if after.size <= 1 =>
+            val select = after.headOption.map {
+              case Piece.Narrow(Vector(Step.Project(spec))) => Some(spec)
+              case _ => None
+            }
+            if select.contains(None) then None
+            else
+              foldTop(scan, steps, key, value, count, select.flatten, query).map(
+                (3 + after.size, _),
+              )
           case _ => None
         val (rest, started) = (input, pieces.headOption) match
-          case _ if folded.isDefined => (pieces.drop(2), folded.getOrElse(Seq.empty))
+          case _ if folded.isDefined =>
+            folded.fold((pieces, Seq.empty))((used, parts) => (pieces.drop(used), parts))
           case (Tree.Scan(scan), Some(Piece.Narrow(steps))) =>
             (pieces.drop(1), narrowSlices(scan.partitions, steps, query))
           case (Tree.Scan(scan), _) =>

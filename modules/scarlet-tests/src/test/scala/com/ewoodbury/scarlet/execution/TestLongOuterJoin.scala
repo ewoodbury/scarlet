@@ -5,7 +5,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{Plan, ScarletConf, TypedJoin}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -308,9 +308,9 @@ class TestLongOuterJoin
       strategy: Option[Plan.JoinStrategy],
   ): Plan[_] =
     side match
-      case "left" => Plan.LeftOuterJoinOp(left.plan, right.plan, strategy)
-      case "right" => Plan.RightOuterJoinOp(left.plan, right.plan, strategy)
-      case "full" => Plan.FullOuterJoinOp(left.plan, right.plan, strategy)
+      case "left" => TypedJoin.leftOuter(left.plan, right.plan, TypedJoin.hint(strategy))
+      case "right" => TypedJoin.rightOuter(left.plan, right.plan, TypedJoin.hint(strategy))
+      case "full" => TypedJoin.fullOuter(left.plan, right.plan, TypedJoin.hint(strategy))
       case other => fail(s"unknown side $other")
 
   private def expectedShape(side: String, strategy: Option[Plan.JoinStrategy]): String =

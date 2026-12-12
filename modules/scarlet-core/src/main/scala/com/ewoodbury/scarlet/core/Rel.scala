@@ -11,8 +11,32 @@ package com.ewoodbury.scarlet.core
  */
 enum Rel:
   case Scan(schema: Schema, rows: Option[Long] = None)
+
+  /**
+   * A scan of one element kind, read from the source that matches it.
+   *
+   * A typed source carries no schema, so an element chain states its kind here instead: the source
+   * classifies to an element kind or the chain is not lowered. [[Scan]] stays the wide node and
+   * never reads an element source, so the two cannot be confused while a source has no schema.
+   */
+  case ElemScan(rows: Option[Long] = None)
   case Filter(input: Rel, column: Int, compare: ColumnCompare)
-  case Project(input: Rel, spec: Vector[(Expr, String)])
+
+  /**
+   * A filter whose predicate is a typed closure over the input element.
+   *
+   * `fn` is the `A => Boolean` an element chain carries; it is not addressed by column. Execution
+   * lowers it with the element steps, so it is not pushed under a join and is not folded. A chain
+   * that cannot name its element kind is not lowered and does not fall back to a row read.
+   */
+  case FilterOpaque(input: Rel, fn: AnyRef)
+
+  /**
+   * A projection. A wide SQL project and an element-chain map leave [[ColumnPick]] unset. A typed
+   * `keys` or `values` stores [[Rel.ElemScan]] and sets the pick; the child plan is the one
+   * source.
+   */
+  case Project(input: Rel, spec: Vector[(Expr, String)], pick: Option[ColumnPick] = None)
   case Join(
       left: Rel,
       right: Rel,
@@ -20,14 +44,26 @@ enum Rel:
       rightKey: JoinKey,
       broadcast: Option[Boolean],
       outer: Boolean,
+      place: JoinPlace = JoinPlace.Wide,
+      hint: Option[JoinHint] = None,
   )
-  case Aggregate(input: Rel, keys: Vector[Int], measures: Vector[Measure])
-  case Sort(input: Rel, keys: Vector[SortKey])
+  case Aggregate(
+      input: Rel,
+      keys: Vector[Int],
+      measures: Vector[Measure],
+      kind: Option[AggKind] = None,
+  )
+  case Sort(input: Rel, keys: Vector[SortKey], kind: Option[SortKind] = None)
   case Limit(input: Rel, count: Int, skip: Int)
-  case Union(left: Rel, right: Rel)
-  case Distinct(input: Rel)
-  case Intersect(left: Rel, right: Rel, all: Boolean = false)
-  case Except(left: Rel, right: Rel, all: Boolean = false)
+  case Union(left: Rel, right: Rel, kind: Option[SetKind] = None)
+  case Distinct(input: Rel, kind: Option[DistinctKind] = None)
+  case Intersect(
+      left: Rel,
+      right: Rel,
+      all: Boolean = false,
+      kind: Option[SetKind] = None,
+  )
+  case Except(left: Rel, right: Rel, all: Boolean = false, kind: Option[SetKind] = None)
   case Window(
       input: Rel,
       partitions: Vector[Int],

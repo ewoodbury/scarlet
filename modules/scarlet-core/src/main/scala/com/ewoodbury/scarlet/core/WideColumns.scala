@@ -2,6 +2,8 @@ package com.ewoodbury.scarlet.core
 
 import java.util.Arrays
 
+import scala.reflect.ClassTag
+
 /**
  * Owned columns of one wide-row partition.
  *
@@ -80,6 +82,70 @@ sealed trait WideInput:
   private[scarlet] def toColumn: WideColumn
 
 object WideInput:
+
+  /** A column of `cells` of `field`'s kind; a null cell is absent, any other kind refuses. */
+  def ofCells(field: ColumnField, cells: Vector[Cell]): WideInput =
+    val present = Array.ofDim[Boolean](cells.length)
+    def fill[A: ClassTag](read: Cell => Option[A], empty: A): Array[A] =
+      val values = new Array[A](cells.length)
+      cells.iterator.zipWithIndex.foreach { (cell, row) =>
+        read(cell) match
+          case Some(value) =>
+            present(row) = true
+            values(row) = value
+          case None =>
+            cell match
+              case Cell.Null => values(row) = empty
+              case other => refuse(field, other)
+      }
+      values
+
+    field.kind match
+      case ColumnKind.Int32 =>
+        WideInput.nullableInts(field.name, fill(intCell, 0), present)
+      case ColumnKind.Int64 =>
+        WideInput.nullableLongs(field.name, fill(longCell, 0L), present)
+      case ColumnKind.Float64 =>
+        WideInput.nullableDoubles(field.name, fill(doubleCell, 0.0), present)
+      case ColumnKind.Float32 =>
+        WideInput.nullableFloats(field.name, fill(floatCell, 0.0f), present)
+      case ColumnKind.Bool =>
+        WideInput.nullableBools(field.name, fill(boolCell, false), present)
+      case ColumnKind.Utf8 =>
+        WideInput.nullableStrings(field.name, fill(textCell, ""), present)
+      case ColumnKind.Decimal(precision, scale) =>
+        WideInput.nullableDecimals(field.name, precision, scale, fill(decimalCell, 0L), present)
+
+  private def intCell(cell: Cell): Option[Int] = cell match
+    case Cell.Int32(value) => Some(value)
+    case _ => None
+
+  private def longCell(cell: Cell): Option[Long] = cell match
+    case Cell.Int64(value) => Some(value)
+    case _ => None
+
+  private def doubleCell(cell: Cell): Option[Double] = cell match
+    case Cell.Float64(value) => Some(value)
+    case _ => None
+
+  private def floatCell(cell: Cell): Option[Float] = cell match
+    case Cell.Float32(value) => Some(value)
+    case _ => None
+
+  private def boolCell(cell: Cell): Option[Boolean] = cell match
+    case Cell.Bool(value) => Some(value)
+    case _ => None
+
+  private def textCell(cell: Cell): Option[String] = cell match
+    case Cell.Utf8(value) => Some(value)
+    case _ => None
+
+  private def decimalCell(cell: Cell): Option[Long] = cell match
+    case Cell.Decimal(_, _, value) => Some(value)
+    case _ => None
+
+  private def refuse(field: ColumnField, cell: Cell): Nothing =
+    throw new IllegalArgumentException(s"${field.name} is $cell, expected ${field.kind}")
 
   def ints(name: String, values: Array[Int]): WideInput =
     nullableInts(name, values, allPresent(values.length))

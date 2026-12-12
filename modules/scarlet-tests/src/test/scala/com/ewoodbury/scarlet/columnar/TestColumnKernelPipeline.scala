@@ -22,14 +22,14 @@ class TestColumnKernelPipeline extends AnyFlatSpec with Matchers with ColumnKern
   "pipelines" should "fuse filters and projects without invoking functions for nulls" in {
     val column = Int32Column.of(Array(2, 42, 3), Validity.pack(3, row => row != 1), 3)
     val batch = single(column)
-    val fusedFilter = Int32Pipeline.FP(
+    val fusedFilter = Int32Fuse.FP(
       fullMorsel(batch),
       _ > 0,
       value =>
         if (value == 42) then throw new IllegalStateException("mapper saw a null slot")
         else value * 10,
     )
-    val fusedProjects = Int32Pipeline.PP(
+    val fusedProjects = Int32Fuse.PP(
       fullMorsel(batch),
       _ + 1,
       value =>
@@ -43,8 +43,8 @@ class TestColumnKernelPipeline extends AnyFlatSpec with Matchers with ColumnKern
 
   it should "size compacted int buffers to the live rows" in {
     val input = Int32Column.of(Array(1, 2, 3, 99, 100), Validity.allValid(5), length = 3)
-    val first = Int32Pipeline.FP(fullMorsel(single(input)), _ > 1, value => value)
-    val second = Int32Pipeline.FP(fullMorsel(first), _ > 2, _ + 1)
+    val first = Int32Fuse.FP(fullMorsel(single(input)), _ > 1, value => value)
+    val second = Int32Fuse.FP(fullMorsel(first), _ > 2, _ + 1)
 
     BatchCodec.decodeInts(first) shouldBe Seq(2, 3)
     BatchCodec.decodeInts(second) shouldBe Seq(4)
@@ -267,7 +267,7 @@ class TestColumnKernelPipeline extends AnyFlatSpec with Matchers with ColumnKern
       0,
       value => value,
     )
-    an[IllegalArgumentException] should be thrownBy Int32Pipeline.PP(
+    an[IllegalArgumentException] should be thrownBy Int32Fuse.PP(
       fullMorsel(pairs),
       _ + 1,
       _ + 1,

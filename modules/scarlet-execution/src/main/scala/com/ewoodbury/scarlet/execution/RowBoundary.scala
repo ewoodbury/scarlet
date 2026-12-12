@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import java.util.concurrent.atomic.AtomicLong
 
-import com.ewoodbury.scarlet.core.{Partition, Plan, Rel}
+import com.ewoodbury.scarlet.core.{ColumnPick, Partition, Plan, Rel}
 
 /**
  * A row parent that keeps a columnar child.
@@ -259,16 +259,23 @@ private[execution] object RowBoundary:
   private def trusted(plan: Plan[?]): Boolean =
     plan match
       case Plan.Source(_, descriptor) => numeric(descriptor)
-      case _: Plan.JoinOp[?, ?, ?] => false
+      case Plan.RelOp(Rel.Aggregate(_, _, _, Some(_)), Vector(source)) => trusted(source)
+      case Plan.RelOp(Rel.Sort(_, _, Some(_)), Vector(source)) => trusted(source)
+      case Plan.RelOp(Rel.Distinct(_, Some(_)), Vector(source)) => trusted(source)
+      case Plan.RelOp(
+            Rel.Union(_, _, Some(_)) | Rel.Intersect(_, _, _, Some(_)) |
+            Rel.Except(_, _, _, Some(_)),
+            Vector(left, right),
+          ) =>
+        trusted(left) && trusted(right)
+      case Plan.RelOp(Rel.Window(Rel.ElemScan(_), _, _, _, _), Vector(source)) =>
+        trusted(source)
+      case Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Key)), Vector(source)) =>
+        trusted(source)
+      case Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Value)), Vector(source)) =>
+        trusted(source)
       case Plan.RelOp(rel, sources) => narrowRel(rel) && sources.forall(trusted)
-      case _: Plan.LeftOuterJoinOp[?, ?, ?] => false
-      case _: Plan.RightOuterJoinOp[?, ?, ?] => false
-      case _: Plan.FullOuterJoinOp[?, ?, ?] => false
       case _: Plan.MapPartitionsOp[?, ?] => false
-      case Plan.UnionOp(left, right) => trusted(left) && trusted(right)
-      case Plan.IntersectOp(left, right, _) => trusted(left) && trusted(right)
-      case Plan.ExceptOp(left, right, _) => trusted(left) && trusted(right)
-      case Plan.WindowOp(source, _, _, _, _) => trusted(source)
       case Plan.CoGroupOp(left, right) => trusted(left) && trusted(right)
       case Plan.RepartitionOp(source, _) => trusted(source)
       case Plan.CoalesceOp(source, _) => trusted(source)
@@ -276,37 +283,18 @@ private[execution] object RowBoundary:
       case Plan.MapOp(source, _) => trusted(source)
       case Plan.FilterOp(source, _) => trusted(source)
       case Plan.FlatMapOp(source, _) => trusted(source)
-      case Plan.DistinctOp(source) => trusted(source)
-      case Plan.KeysOp(source) => trusted(source)
-      case Plan.ValuesOp(source) => trusted(source)
       case Plan.MapValuesOp(source, _) => trusted(source)
       case Plan.MapIntKeyOp(source, _) => trusted(source)
       case Plan.FilterKeysOp(source, _) => trusted(source)
       case Plan.FilterValuesOp(source, _) => trusted(source)
       case Plan.FlatMapValuesOp(source, _) => trusted(source)
-      case Plan.GroupByKeyOp(source) => trusted(source)
-      case Plan.CountByKeyOp(source) => trusted(source)
-      case Plan.CountSumByKeyOp(source) => trusted(source)
-      case Plan.CountSumByLongKeyOp(source) => trusted(source)
-      case Plan.CountSumByStringKeyOp(source) => trusted(source)
-      case Plan.CountSumByIntLongKeyOp(source) => trusted(source)
-      case Plan.ExtremumByKeyOp(source, _) => trusted(source)
-      case Plan.ReduceByKeyOp(source, _) => trusted(source)
       case Plan.SortByOp(source, _, _) => trusted(source)
-      case Plan.SortByIntKeyOp(source) => trusted(source)
-      case Plan.SortByIntValueDescOp(source) => trusted(source)
-      case Plan.SortByLongKeyOp(source) => trusted(source)
-      case Plan.SortByStringKeyOp(source) => trusted(source)
-      case Plan.SortByLongValueDescOp(source) => trusted(source)
-      case Plan.SortByStringValueDescOp(source) => trusted(source)
-      case Plan.SortByIntLongKeyOp(source) => trusted(source)
-      case Plan.SortByIntLongValueDescOp(source) => trusted(source)
 
   /** Filter, project, and compute keep the child's nulls. A join or group does not. */
   private def narrowRel(rel: Rel): Boolean = rel match
     case Rel.Scan(_, _) => true
     case Rel.Filter(input, _, _) => narrowRel(input)
-    case Rel.Project(input, _) => narrowRel(input)
+    case Rel.Project(input, _, None) => narrowRel(input)
     case _ => false
 
   private def numeric(descriptor: Plan.SourceDescriptor): Boolean =

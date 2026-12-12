@@ -4,7 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, TypedSet}
 import com.ewoodbury.scarlet.execution.schema.*
 import com.ewoodbury.scarlet.execution.schema.ColumnBinding.Operator
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -62,7 +62,8 @@ class TestUnionBinding
   it should "ask the binder before refusing int pairs union long pairs" in {
     val ints = DistCollection.ofIntPairs(Array(1), Array(10), 1).plan
     val longs = DistCollection.ofLongPairs(Array(1L), Array(10L), 1).plan
-    ColumnarPlanner.lower(Plan.UnionOp(ints, erase(longs))) shouldBe Option.empty[PhysicalOp]
+    ColumnarPlanner.lower(TypedSet.union[(Int, Int)](ints, erase(longs))) shouldBe
+      Option.empty[PhysicalOp]
     ColumnBinding.chooseCallsForTest should be > 0
   }
 
@@ -106,7 +107,9 @@ class TestUnionBinding
     val inner = left.join(right).plan
     val outer = left.leftOuterJoin(right).plan
     ColumnBinding.resetChooseCallsForTest()
-    ColumnarPlanner.lower(Plan.UnionOp(inner, erase(outer))) shouldBe Option.empty[PhysicalOp]
+    ColumnarPlanner.lower(
+      TypedSet.union[(Int, (Int, Int))](inner, erase(outer)),
+    ) shouldBe Option.empty[PhysicalOp]
     ColumnBinding.chooseCallsForTest should be > 0
   }
 

@@ -6,7 +6,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{ExecutionService, Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -659,7 +659,7 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach:
   it should "hash-shuffle, and bypass that shuffle when the keys are already hashed" in {
     val pairs = DistCollection.ofIntPairs(Array(1, 1, 2), Array(3, 4, 5), 1).plan
     val width = ScarletConf.get.defaultShufflePartitions
-    val direct = StageBuilder.buildStageGraph(Plan.CountByKeyOp(pairs))
+    val direct = StageBuilder.buildStageGraph(TypedAggregate.count(pairs))
     direct.stages.size shouldBe 2
     val shuffled = direct.stages(direct.finalStageId)
     shuffled.isShuffleStage shouldBe true
@@ -668,10 +668,23 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach:
     )
 
     val bypassed = StageBuilder.buildStageGraph(
-      Plan.CountByKeyOp(Plan.PartitionByOp(pairs, width)),
+      TypedAggregate.count(Plan.PartitionByOp(pairs, width)),
     )
     bypassed.stages.size shouldBe 3
     bypassed.stages(bypassed.finalStageId).isShuffleStage shouldBe false
+  }
+
+  it should "sort a typed countByKey" in {
+    val pairs = DistCollection.ofIntPairs(Array(2, 1, 2), Array(20, 10, 30), 2)
+    val sorted = pairs.countByKey.sortByIntKey
+    sorted.plan match
+      case Plan.RelOp(
+            Rel.Sort(_, _, Some(SortKind.IntKey)),
+            Vector(Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.CountByKey)), _)),
+          ) =>
+        ()
+      case other => fail(s"expected a sort over a typed count, got $other")
+    sorted.collect().toVector.sortBy(_._1) shouldBe Vector((1, 1), (2, 2))
   }
 
   "HashCount" should "sum partial counts instead of counting partial rows" in {

@@ -6,7 +6,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{AggKind, Partition, Plan, Rel, ScarletConf}
 
 /** Checks shared by [[TestCountByKey]]. */
 trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
@@ -26,10 +26,11 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
   protected def foldsOf(plan: Plan[_]): Boolean =
     ColumnarPlanner.lower(plan) match
       case Some(op) =>
+        // The public plan stays Rel.Aggregate. The fold reads that rel.
         (plan, op) match
           case (
-                Plan.CountByKeyOp(source),
-                PhysicalOp.CountByKey(PhysicalOp.Exchange(child)),
+                Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.CountByKey)), Vector(source)),
+                PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey),
               ) =>
             CountByKeyArms.folds(source, child, ColumnUse.ordinals(plan, op))
           case _ => false
@@ -40,8 +41,8 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
     val op = ColumnarPlanner.lower(plan).getOrElse(fail("countByKey did not lower"))
     val (source, child) = (plan, op) match
       case (
-            Plan.CountByKeyOp(source),
-            PhysicalOp.CountByKey(PhysicalOp.Exchange(child)),
+            Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.CountByKey)), Vector(source)),
+            PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey),
           ) =>
         (source, child)
       case _ => fail(s"countByKey lowered to ${op.shape}")

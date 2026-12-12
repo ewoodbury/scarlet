@@ -57,10 +57,10 @@ Kept, with the reason. Do not genericise a hot loop to make this list shorter.
   `createSortMergeJoinTask` (`Task.scala:20`–`:58`): live code constructs the case classes.
   Public surface / no product caller.
 
-- **`ElementPipeline` still matches the same 28 filter/project shapes three times.**
-  `ElementPipeline.scala:28` (int), `:117` (float), `:192` (string). Each arm calls a typed
-  unrolled kernel (`Int32Pipeline.FF`, `Float64Pipeline.FF`, `Utf8Pipeline.FF`, …). Longs
-  already build an `Int64Pipeline.Step` list (`:93`) and do not share that match. Finding:
+- **The element pipeline still matches the same 28 filter/project shapes three times.**
+  `ColumnarQuery.scala:457` (int), `:551` (float), `:630` (string). Each arm calls a typed
+  unrolled kernel (`Int32Fuse.FF`, `Float64Pipeline.FF`, `Utf8Pipeline.FF`, …). Longs
+  already build an `Int64Pipeline.Step` list (`:525`) and do not share that match. Finding:
   longs diverged. Leave the unrolled `FF` / `PPPP` methods. A merged match would still have
   to call 28 typed methods per element type.
 
@@ -104,7 +104,7 @@ JoinBuildBench) split in `c13`.
 | 1154 | `Selection.scala` | Accretion | Survivor index plus count and `sumInt32` |
 | 1151 | `TestSqlConvert.scala` | Accretion | SQL conversion cases |
 | 1144 | `PublishedWalk.scala` | Accretion | Contract walk cases |
-| 1125 | `Int32Pipeline.scala` | Accretion of names | Pattern wrappers; sums share `sumInt32` |
+| 686 | `Int32Pipeline.scala` | Accretion of names | Sums share `sumInt32`; collect is `Int32Fuse` |
 | 1076 | `HashAggregate.scala` | Structural | `GroupTable` owns the slots |
 | 1064 | `TestLeftOuterColumnar.scala` | Accretion | Strategy blocks |
 | 1049 | `TestColumnFilterRange.scala` | Accretion | Same window cases per type |

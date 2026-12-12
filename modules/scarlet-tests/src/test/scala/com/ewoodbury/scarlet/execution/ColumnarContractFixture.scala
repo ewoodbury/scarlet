@@ -5,7 +5,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.BatchCodec
-import com.ewoodbury.scarlet.core.{Partition, Plan, Rel, ScarletConf}
+import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -135,43 +135,43 @@ trait ColumnarContractFixture extends Matchers:
     Seq(
       AcceptedCase(
         "countByKey of a slot stack above mapIntKey",
-        Plan.CountByKeyOp(intStack),
+        TypedAggregate.count(intStack),
         hashedInfo(layout),
         Some(s"CountByKey(Exchange($intChild))"),
       ),
       AcceptedCase(
         "reduceByKey of a slot stack above mapIntKey",
-        Plan.ReduceByKeyOp(intStack, (left: Int, right: Int) => left + right),
+        TypedAggregate.reduce(intStack, (left: Int, right: Int) => left + right),
         hashedInfo(layout),
         Some(s"HashAggregate(Exchange($intChild))"),
       ),
       AcceptedCase(
         "countSumByKey of a slot stack above mapIntKey",
-        Plan.CountSumByKeyOp(intStack),
+        TypedAggregate.plan[(Int, Int, Long)](intStack, AggKind.CountSumInt),
         hashedInfo(layout),
         Some(s"CountSum(Exchange($intChild))"),
       ),
       AcceptedCase(
         "countByKey of a slot stack above long mapValues",
-        Plan.CountByKeyOp(longStack),
+        TypedAggregate.count(longStack),
         hashedInfo(layout),
         Some(s"CountByKey(Exchange($mappedChild))"),
       ),
       AcceptedCase(
         "reduceByKey of a slot stack above long mapValues",
-        Plan.ReduceByKeyOp(longStack, (left: Long, right: Long) => left + right),
+        TypedAggregate.reduce(longStack, (left: Long, right: Long) => left + right),
         hashedInfo(layout),
         Some(s"LongHashAggregate(Exchange($mappedChild))"),
       ),
       AcceptedCase(
         "countByKey of a slot stack above string mapValues",
-        Plan.CountByKeyOp(stringStack),
+        TypedAggregate.count(stringStack),
         hashedInfo(strings),
         Some(s"CountByKey(Exchange($mappedChild))"),
       ),
       AcceptedCase(
         "reduceByKey of a slot stack above string mapValues",
-        Plan.ReduceByKeyOp(stringStack, (left: Int, right: Int) => left + right),
+        TypedAggregate.reduce(stringStack, (left: Int, right: Int) => left + right),
         hashedInfo(strings),
         Some(s"StringHashAggregate(Exchange($mappedChild))"),
       ),
@@ -184,16 +184,16 @@ trait ColumnarContractFixture extends Matchers:
    */
   protected def joinAdmissionCases: Seq[AcceptedCase] =
     val layout = columnarLayout
-    val hash = Plan.JoinOp(pairSource, rightPairSource, None)
-    val broadcast = Plan.JoinOp(
+    val hash = TypedJoin.inner(pairSource, rightPairSource, TypedJoin.hint(None))
+    val broadcast = TypedJoin.inner(
       pairSource,
       rightPairSource,
-      Some(Plan.JoinStrategy.Broadcast),
+      TypedJoin.hint(Some(Plan.JoinStrategy.Broadcast)),
     )
-    val merged = Plan.JoinOp(
+    val merged = TypedJoin.inner(
       pairSource,
       rightPairSource,
-      Some(Plan.JoinStrategy.SortMerge),
+      TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge)),
     )
     val counted = "CountByKey(HashJoin(Exchange(Scan), Exchange(Scan)))"
     val summed =
@@ -204,37 +204,37 @@ trait ColumnarContractFixture extends Matchers:
     Seq(
       AcceptedCase(
         "countByKey of an int hash join",
-        Plan.CountByKeyOp(hash),
+        TypedAggregate.count(hash),
         hashedInfo(layout),
         Some(counted),
       ),
       AcceptedCase(
         "countByKey of an int broadcast join",
-        Plan.CountByKeyOp(broadcast),
+        TypedAggregate.count(broadcast),
         hashedInfo(layout),
         Some(counted),
       ),
       AcceptedCase(
         "countByKey of an int sort-merge join",
-        Plan.CountByKeyOp(merged),
+        TypedAggregate.count(merged),
         hashedInfo(layout),
         Some(counted),
       ),
       AcceptedCase(
         "reduceByKey of a project over an int hash join",
-        Plan.ReduceByKeyOp(project(hash), add),
+        TypedAggregate.reduce(project(hash), add),
         hashedInfo(layout),
         Some(summed),
       ),
       AcceptedCase(
         "reduceByKey of a project over an int broadcast join",
-        Plan.ReduceByKeyOp(project(broadcast), add),
+        TypedAggregate.reduce(project(broadcast), add),
         hashedInfo(layout),
         Some(summed),
       ),
       AcceptedCase(
         "reduceByKey of a project over an int sort-merge join",
-        Plan.ReduceByKeyOp(project(merged), add),
+        TypedAggregate.reduce(project(merged), add),
         hashedInfo(layout),
         Some(summed),
       ),
@@ -355,54 +355,36 @@ trait ColumnarContractFixture extends Matchers:
     case PhysicalOp.MapValue(child) => preservesPartitions(child)
     case PhysicalOp.IntLongMapValue(child) => preservesPartitions(child)
     case PhysicalOp.MapKey(child) => preservesPartitions(child)
-    case PhysicalOp.Exchange(_) | PhysicalOp.HashAggregate(_, _) |
-        PhysicalOp.LongHashAggregate(_) | PhysicalOp.StringHashAggregate(_) |
-        PhysicalOp.GroupByKey(_) | PhysicalOp.GroupedDecode(_) | PhysicalOp.CountByKey(_) |
-        PhysicalOp.CountSum(_) | PhysicalOp.LongCountSum(_) | PhysicalOp.StringCountSum(_) |
-        PhysicalOp.IntExtremum(_, _) | PhysicalOp.IntLongHashAggregate(_) |
-        PhysicalOp.IntLongCountSum(_) | PhysicalOp.JoinProbeSum(_, _, _) |
-        PhysicalOp.HashJoin(_, _) | PhysicalOp.LongHashJoin(_, _) |
-        PhysicalOp.IntLongHashJoin(_, _) | PhysicalOp.IntLongHashLeftOuter(_, _) |
-        PhysicalOp.IntLongHashRightOuter(_, _) | PhysicalOp.IntLongHashFullOuter(_, _) |
-        PhysicalOp.IntLongBroadcastJoin(_, _, _) | PhysicalOp.IntLongBroadcastLeftOuter(_, _) |
-        PhysicalOp.IntLongBroadcastRightOuter(_, _) | PhysicalOp.IntLongBroadcastFullOuter(_, _) |
-        PhysicalOp.IntLongSortMergeJoin(_, _) | PhysicalOp.IntLongSortMergeLeftOuter(_, _) |
-        PhysicalOp.IntLongSortMergeRightOuter(_, _) | PhysicalOp.IntLongSortMergeFullOuter(_, _) |
-        PhysicalOp.LongSortMergeJoin(_, _) | PhysicalOp.StringHashJoin(_, _) |
-        PhysicalOp.StringSortMergeJoin(_, _) | PhysicalOp.SortMergeJoin(_, _) |
-        PhysicalOp.SortMergeLeftOuter(_, _) | PhysicalOp.SortMergeRightOuter(_, _) |
-        PhysicalOp.SortMergeFullOuter(_, _) | PhysicalOp.HashLeftOuter(_, _) |
-        PhysicalOp.HashRightOuter(_, _) | PhysicalOp.HashFullOuter(_, _) |
-        PhysicalOp.BroadcastJoin(_, _, _) | PhysicalOp.LongBroadcastJoin(_, _, _) |
-        PhysicalOp.StringBroadcastJoin(_, _, _) | PhysicalOp.BroadcastLeftOuter(_, _) |
-        PhysicalOp.BroadcastRightOuter(_, _) | PhysicalOp.BroadcastFullOuter(_, _) |
-        PhysicalOp.SortByIntKey(_) | PhysicalOp.SortByIntValueDesc(_) |
-        PhysicalOp.SortByLongKey(_) | PhysicalOp.SortByStringKey(_) |
-        PhysicalOp.SortByLongValueDesc(_) | PhysicalOp.SortByStringValueDesc(_) |
-        PhysicalOp.SortByIntLongKey(_) | PhysicalOp.SortByIntLongValueDesc(_) |
-        PhysicalOp.Union(_, _) | PhysicalOp.Dedupe(_) | PhysicalOp.LongHashLeftOuter(_, _) |
-        PhysicalOp.LongHashRightOuter(_, _) | PhysicalOp.LongHashFullOuter(_, _) |
-        PhysicalOp.LongBroadcastLeftOuter(_, _) | PhysicalOp.LongBroadcastRightOuter(_, _) |
-        PhysicalOp.LongBroadcastFullOuter(_, _) | PhysicalOp.LongSortMergeLeftOuter(_, _) |
-        PhysicalOp.LongSortMergeRightOuter(_, _) | PhysicalOp.LongSortMergeFullOuter(_, _) |
-        PhysicalOp.StringHashLeftOuter(_, _) | PhysicalOp.StringHashRightOuter(_, _) |
-        PhysicalOp.StringHashFullOuter(_, _) | PhysicalOp.StringBroadcastLeftOuter(_, _) |
-        PhysicalOp.StringBroadcastRightOuter(_, _) | PhysicalOp.StringBroadcastFullOuter(_, _) |
-        PhysicalOp.StringSortMergeLeftOuter(_, _) | PhysicalOp.StringSortMergeRightOuter(_, _) |
-        PhysicalOp.StringSortMergeFullOuter(_, _) | PhysicalOp.WideHashJoin(_, _, _, _) |
-        PhysicalOp.WideBroadcastJoin(_, _, _, _) | PhysicalOp.WideHashLeftJoin(_, _, _, _) |
-        PhysicalOp.WideBroadcastLeftJoin(_, _, _, _) | PhysicalOp.WideGroup(_, _, _, _, _, _) |
+    case PhysicalOp.Exchange(_) | PhysicalOp.Agg(_, AggForm.HashAggregate(_)) |
+        PhysicalOp.Agg(_, AggForm.LongHashAggregate) |
+        PhysicalOp.Agg(_, AggForm.StringHashAggregate) | PhysicalOp.Agg(_, AggForm.GroupByKey) |
+        PhysicalOp.Agg(_, AggForm.GroupedDecode) | PhysicalOp.Agg(_, AggForm.CountByKey) |
+        PhysicalOp.Agg(_, AggForm.CountSum) | PhysicalOp.Agg(_, AggForm.LongCountSum) |
+        PhysicalOp.Agg(_, AggForm.StringCountSum) | PhysicalOp.Agg(_, AggForm.IntExtremum(_)) |
+        PhysicalOp.Agg(_, AggForm.IntLongHashAggregate) |
+        PhysicalOp.Agg(_, AggForm.IntLongCountSum) | PhysicalOp.JoinProbeSum(_, _, _) |
+        PhysicalOp.TypedJoin(_, _, _, _) | PhysicalOp.Sort(_, SortForm.SortByIntKey) |
+        PhysicalOp.Sort(_, SortForm.SortByIntValueDesc) |
+        PhysicalOp.Sort(_, SortForm.SortByLongKey) | PhysicalOp.Sort(_, SortForm.SortByStringKey) |
+        PhysicalOp.Sort(_, SortForm.SortByLongValueDesc) |
+        PhysicalOp.Sort(_, SortForm.SortByStringValueDesc) |
+        PhysicalOp.Sort(_, SortForm.SortByIntLongKey) |
+        PhysicalOp.Sort(_, SortForm.SortByIntLongValueDesc) | PhysicalOp.Union(_, _) |
+        PhysicalOp.Dedupe(_) | PhysicalOp.WideJoin(_, _, _, _, _) |
+        PhysicalOp.WideGroup(_, _, _, _, _, _) |
         PhysicalOp.WideGroupList(_, _, _) | PhysicalOp.WideSort(_, _) |
         PhysicalOp.WideLimit(_, _, _) | PhysicalOp.WideDistinct(_) |
-        PhysicalOp.WideIntersect(_, _, _) | PhysicalOp.WideExcept(_, _, _) |
+        PhysicalOp.WideSetOp(_, _, _, _) |
         PhysicalOp.WideWindow(_, _, _, _, _) =>
       false
 
   /** A key sort is not partition-preserving, and `tryTake` still runs it. */
   protected def acceptsTake(op: PhysicalOp): Boolean = op match
-    case _: PhysicalOp.SortByIntKey | _: PhysicalOp.SortByIntValueDesc |
-        _: PhysicalOp.SortByLongKey | _: PhysicalOp.SortByStringKey |
-        _: PhysicalOp.SortByLongValueDesc | _: PhysicalOp.SortByStringValueDesc =>
+    case PhysicalOp.Sort(_, SortForm.SortByIntKey) |
+        PhysicalOp.Sort(_, SortForm.SortByIntValueDesc) |
+        PhysicalOp.Sort(_, SortForm.SortByLongKey) | PhysicalOp.Sort(_, SortForm.SortByStringKey) |
+        PhysicalOp.Sort(_, SortForm.SortByLongValueDesc) |
+        PhysicalOp.Sort(_, SortForm.SortByStringValueDesc) =>
       true
     case other => preservesPartitions(other)
 
@@ -502,14 +484,14 @@ trait ColumnarContractFixture extends Matchers:
         s"$kind five-step element pipeline",
         fiveSteps,
         narrowInfo(2, layout),
-        Some("Project(Pipeline4(Scan))"),
+        Some("Pipeline5(Scan)"),
         longProbe = probe(fiveSteps),
       ),
       AcceptedCase(
         s"$kind six-step element pipeline",
         sixSteps,
         narrowInfo(2, layout),
-        Some("Pipeline2(Pipeline4(Scan))"),
+        Some("Pipeline6(Scan)"),
         longProbe = probe(sixSteps),
       ),
     )
@@ -525,50 +507,38 @@ trait ColumnarContractFixture extends Matchers:
     case Plan.MapIntKeyOp(_, _) => PlanNode.Map
     case Plan.FilterOp(_, _) => PlanNode.Filter
     case Plan.FlatMapOp(_, _) => PlanNode.FlatMap
-    case Plan.DistinctOp(_) => PlanNode.Distinct
-    case Plan.UnionOp(_, _) => PlanNode.Union
-    case Plan.IntersectOp(_, _, _) => PlanNode.Intersect
-    case Plan.ExceptOp(_, _, _) => PlanNode.Except
-    case Plan.WindowOp(_, _, _, _, _) => PlanNode.Window
-    case Plan.KeysOp(_) => PlanNode.Keys
-    case Plan.ValuesOp(_) => PlanNode.Values
     case Plan.MapValuesOp(_, _) => PlanNode.MapValues
     case Plan.FilterKeysOp(_, _) => PlanNode.FilterKeys
     case Plan.FilterValuesOp(_, _) => PlanNode.FilterValues
     case Plan.FlatMapValuesOp(_, _) => PlanNode.FlatMapValues
-    case Plan.GroupByKeyOp(_) => PlanNode.GroupByKey
-    case Plan.CountByKeyOp(_) => PlanNode.CountByKey
-    case Plan.CountSumByKeyOp(_) | Plan.CountSumByLongKeyOp(_) | Plan.CountSumByStringKeyOp(_) |
-        Plan.CountSumByIntLongKeyOp(_) | Plan.ExtremumByKeyOp(_, _) =>
-      PlanNode.CountSumByKey
-    case Plan.ReduceByKeyOp(_, _) => PlanNode.ReduceByKey
     case Plan.SortByOp(_, _, _) => PlanNode.SortBy
-    // Typed key nodes deliberately share the generic PlanNode.SortBy label.
-    case Plan.SortByIntKeyOp(_) => PlanNode.SortBy
-    case Plan.SortByIntValueDescOp(_) => PlanNode.SortBy
-    case Plan.SortByLongKeyOp(_) => PlanNode.SortBy
-    case Plan.SortByStringKeyOp(_) => PlanNode.SortBy
-    case Plan.SortByLongValueDescOp(_) => PlanNode.SortBy
-    case Plan.SortByStringValueDescOp(_) => PlanNode.SortBy
-    case Plan.SortByIntLongKeyOp(_) | Plan.SortByIntLongValueDescOp(_) => PlanNode.SortBy
-    case Plan.JoinOp(_, _, _) => PlanNode.Join
-    case Plan.LeftOuterJoinOp(_, _, _) => PlanNode.Join
-    case Plan.RightOuterJoinOp(_, _, _) => PlanNode.Join
-    case Plan.FullOuterJoinOp(_, _, _) => PlanNode.Join
+
     case Plan.CoGroupOp(_, _) => PlanNode.CoGroup
     case Plan.RelOp(rel, _) => relLabel(rel)
 
   private def relLabel(rel: Rel): PlanNode = rel match
     case Rel.Scan(_, _) => PlanNode.Source
+    case Rel.ElemScan(_) => PlanNode.Source
+    case Rel.FilterOpaque(_, _) => PlanNode.Filter
     case Rel.Filter(_, _, _) => PlanNode.Filter
-    case Rel.Project(_, _) => PlanNode.Map
-    case Rel.Join(_, _, _, _, _, _) => PlanNode.Join
-    case Rel.Aggregate(_, _, _) => PlanNode.ReduceByKey
-    case Rel.Sort(_, _) | Rel.Limit(_, _, _) => PlanNode.SortBy
-    case Rel.Union(_, _) => PlanNode.Union
-    case Rel.Distinct(_) => PlanNode.Distinct
-    case Rel.Intersect(_, _, _) => PlanNode.Intersect
-    case Rel.Except(_, _, _) => PlanNode.Except
+    case Rel.Project(_, _, Some(ColumnPick.Key)) => PlanNode.Keys
+    case Rel.Project(_, _, Some(ColumnPick.Value)) => PlanNode.Values
+    case Rel.Project(_, _, None) => PlanNode.Map
+    case Rel.Join(_, _, _, _, _, _, _, _) => PlanNode.Join
+    case Rel.Aggregate(_, _, _, None) => PlanNode.ReduceByKey
+    case Rel.Aggregate(_, _, _, Some(kind)) =>
+      kind match
+        case AggKind.GroupByKey => PlanNode.GroupByKey
+        case AggKind.CountByKey => PlanNode.CountByKey
+        case AggKind.ReduceByKey(_) => PlanNode.ReduceByKey
+        case AggKind.CountSumInt | AggKind.CountSumLong | AggKind.CountSumString |
+            AggKind.CountSumIntLong | AggKind.Extremum(_) =>
+          PlanNode.CountSumByKey
+    case Rel.Sort(_, _, _) | Rel.Limit(_, _, _) => PlanNode.SortBy
+    case Rel.Union(_, _, _) => PlanNode.Union
+    case Rel.Distinct(_, _) => PlanNode.Distinct
+    case Rel.Intersect(_, _, _, _) => PlanNode.Intersect
+    case Rel.Except(_, _, _, _) => PlanNode.Except
     case Rel.Window(_, _, _, _, _) => PlanNode.Window
 
   /**

@@ -102,7 +102,7 @@ class TestColumnarDecline extends AnyFlatSpec with Matchers with BeforeAndAfterE
       if (value == 2) then throw new ClassCastException("user")
       value + 1
     }
-    ColumnarPlanner.lower(mapped.plan).map(_.shape) shouldBe Some("Project(Scan)")
+    ColumnarPlanner.lower(mapped.plan).map(_.shape) shouldBe Some("Pipeline1(Scan)")
     val thrown = intercept[ClassCastException] {
       mapped.collect()
     }

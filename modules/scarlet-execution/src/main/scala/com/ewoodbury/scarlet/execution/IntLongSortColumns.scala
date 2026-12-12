@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.IntLongSort
-import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.core.{Plan, Rel, SortKind}
 
 import ColumnarInterpreter.Columns
 
@@ -15,17 +15,28 @@ private[execution] object IntLongSortColumns:
 
   def accepts(plan: Plan[_], op: PhysicalOp): Boolean =
     (plan, op) match
-      case (Plan.SortByIntLongKeyOp(_), _: PhysicalOp.SortByIntLongKey) => true
-      case (Plan.SortByIntLongValueDescOp(_), _: PhysicalOp.SortByIntLongValueDesc) => true
+      case (
+            Plan.RelOp(Rel.Sort(_, _, Some(SortKind.IntLongKey)), Vector(_)),
+            PhysicalOp.Sort(_, SortForm.SortByIntLongKey),
+          ) =>
+        true
+      case (
+            Plan.RelOp(Rel.Sort(_, _, Some(SortKind.IntLongValueDesc)), Vector(_)),
+            PhysicalOp.Sort(_, SortForm.SortByIntLongValueDesc),
+          ) =>
+        true
       case _ => false
 
   def dispatch(plan: Plan[_], op: PhysicalOp, ordinals: Set[Int]): Columns =
     val (source, child) = (plan, op) match
-      case (Plan.SortByIntLongKeyOp(source), PhysicalOp.SortByIntLongKey(child)) =>
+      case (
+            Plan.RelOp(Rel.Sort(_, _, Some(SortKind.IntLongKey)), Vector(source)),
+            PhysicalOp.Sort(child, SortForm.SortByIntLongKey),
+          ) =>
         (source, child)
       case (
-            Plan.SortByIntLongValueDescOp(source),
-            PhysicalOp.SortByIntLongValueDesc(child),
+            Plan.RelOp(Rel.Sort(_, _, Some(SortKind.IntLongValueDesc)), Vector(source)),
+            PhysicalOp.Sort(child, SortForm.SortByIntLongValueDesc),
           ) =>
         (source, child)
       case _ =>
@@ -40,7 +51,7 @@ private[execution] object IntLongSortColumns:
       ),
     )
     val sorted = op match
-      case _: PhysicalOp.SortByIntLongKey =>
+      case PhysicalOp.Sort(_, SortForm.SortByIntLongKey) =>
         IntLongSort.byKey(batches, ColumnarPlanner.shuffleWidth)
       case _ =>
         IntLongSort.byValueDesc(batches, ColumnarPlanner.shuffleWidth)

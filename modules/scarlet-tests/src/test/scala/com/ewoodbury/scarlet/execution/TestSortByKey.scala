@@ -5,7 +5,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{Plan, Rel, ScarletConf, SortKind}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -37,8 +37,10 @@ class TestSortByKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val generic = source.sortBy(_._1)
 
     sorted.plan match
-      case Plan.SortByIntKeyOp(child) => child shouldBe source.plan
-      case other => fail(s"expected SortByIntKeyOp, got $other")
+      case Plan.RelOp(Rel.Sort(Rel.ElemScan(_), keys, Some(SortKind.IntKey)), Vector(child)) =>
+        keys shouldBe empty
+        child shouldBe source.plan
+      case other => fail(s"expected a typed int sort, got $other")
     generic.plan shouldBe a[Plan.SortByOp[_, _]]
     assertWideSort(sorted.plan, Ordering.Int)
     ColumnarPlanner.lower(sorted.plan).map(_.shape) shouldBe Some("SortByIntKey(Scan)")
@@ -60,7 +62,10 @@ class TestSortByKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val source = DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], partitions)
     val sorted = source.sortByIntKey
 
-    sorted.plan shouldBe a[Plan.SortByIntKeyOp]
+    sorted.plan match
+      case Plan.RelOp(Rel.Sort(Rel.ElemScan(_), keys, Some(SortKind.IntKey)), _) =>
+        keys shouldBe empty
+      case other => fail(s"expected a typed int sort, got $other")
     collect(sorted) shouldBe Seq.empty[(Int, Int)]
     collect(source.sortBy(_._1)) shouldBe Seq.empty[(Int, Int)]
   }
@@ -74,8 +79,10 @@ class TestSortByKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val generic = source.sortBy(_._1)
 
     sorted.plan match
-      case Plan.SortByLongKeyOp(child) => child shouldBe source.plan
-      case other => fail(s"expected SortByLongKeyOp, got $other")
+      case Plan.RelOp(Rel.Sort(Rel.ElemScan(_), keys, Some(SortKind.LongKey)), Vector(child)) =>
+        keys shouldBe empty
+        child shouldBe source.plan
+      case other => fail(s"expected a typed long sort, got $other")
     generic.plan shouldBe a[Plan.SortByOp[_, _]]
     assertWideSort(sorted.plan, Ordering.Long)
     ColumnarPlanner.lower(sorted.plan).map(_.shape) shouldBe Some("SortByLongKey(Scan)")
@@ -95,7 +102,10 @@ class TestSortByKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val source = DistCollection.ofLongPairs(Array.empty[Long], Array.empty[Long], partitions)
     val sorted = source.sortByLongKey
 
-    sorted.plan shouldBe a[Plan.SortByLongKeyOp]
+    sorted.plan match
+      case Plan.RelOp(Rel.Sort(Rel.ElemScan(_), keys, Some(SortKind.LongKey)), _) =>
+        keys shouldBe empty
+      case other => fail(s"expected a typed long sort, got $other")
     collect(sorted) shouldBe Seq.empty[(Long, Long)]
     collect(source.sortBy(_._1)) shouldBe Seq.empty[(Long, Long)]
   }
@@ -152,6 +162,41 @@ class TestSortByKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     collect(intSource.sortBy(_._1)) shouldBe expectedInts
     collect(longSource.sortByLongKey) shouldBe expectedLongs
     collect(longSource.sortBy(_._1)) shouldBe expectedLongs
+  }
+
+  it should "sort a typed count, a typed distinct, and a typed union" in {
+    val source = DistCollection.ofIntPairs(Array(2, 1, 2, 1), Array(20, 10, 21, 11), partitions)
+    val counted = source.countByKey.sortByIntKey
+    counted.plan match
+      case Plan.RelOp(
+            Rel.Sort(Rel.ElemScan(_), keys, Some(SortKind.IntKey)),
+            Vector(Plan.RelOp(Rel.Aggregate(_, _, _, Some(_)), Vector(child))),
+          ) =>
+        keys shouldBe empty
+        child shouldBe source.plan
+      case other => fail(s"expected a sort over a typed count, got $other")
+    collect(counted) shouldBe collect(source.countByKey.sortBy(_._1))
+
+    val distinct = source.distinct().sortByIntKey
+    distinct.plan match
+      case Plan.RelOp(
+            Rel.Sort(Rel.ElemScan(_), _, Some(SortKind.IntKey)),
+            Vector(Plan.RelOp(Rel.Distinct(_, Some(_)), Vector(child))),
+          ) =>
+        child shouldBe source.plan
+      case other => fail(s"expected a sort over a typed distinct, got $other")
+    collect(distinct) shouldBe collect(source.distinct().sortBy(_._1))
+
+    val right = DistCollection.ofIntPairs(Array(0, 2), Array(1, 9), partitions)
+    val united = source.union(right).sortByIntKey
+    united.plan match
+      case Plan.RelOp(
+            Rel.Sort(Rel.ElemScan(_), _, Some(SortKind.IntKey)),
+            Vector(Plan.RelOp(Rel.Union(_, _, Some(_)), _)),
+          ) =>
+        ()
+      case other => fail(s"expected a sort over a typed union, got $other")
+    collect(united) shouldBe collect(source.union(right).sortBy(_._1))
   }
 
   private def assertWideSort(plan: Plan[_], ordering: Ordering[_]): Unit =

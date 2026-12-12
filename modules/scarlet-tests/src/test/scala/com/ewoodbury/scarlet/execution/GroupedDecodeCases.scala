@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.core.{Plan, TypedAggregate}
 
 /**
  * Contract fixtures for one map directly above int, string, and long `groupByKey`.
@@ -24,17 +24,26 @@ private[execution] object GroupedDecodeCases:
   ): Seq[Fixture] = Seq(
     Fixture(
       "map above int groupByKey",
-      Plan.MapOp(Plan.GroupByKeyOp(pairs), (row: (Int, Iterable[Int])) => row._1),
+      Plan.MapOp(
+        TypedAggregate.group(pairs),
+        (row: (Int, Iterable[Int])) => row._1,
+      ),
       Family.IntGroup,
     ),
     Fixture(
       "map above string groupByKey",
-      Plan.MapOp(Plan.GroupByKeyOp(strings), (row: (String, Iterable[Int])) => row._1),
+      Plan.MapOp(
+        TypedAggregate.group(strings),
+        (row: (String, Iterable[Int])) => row._1,
+      ),
       Family.StringGroup,
     ),
     Fixture(
       "map above long groupByKey",
-      Plan.MapOp(Plan.GroupByKeyOp(longs), (row: (Long, Iterable[Long])) => row._1),
+      Plan.MapOp(
+        TypedAggregate.group(longs),
+        (row: (Long, Iterable[Long])) => row._1,
+      ),
       Family.LongGroup,
     ),
   )

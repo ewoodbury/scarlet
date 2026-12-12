@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
+import com.ewoodbury.scarlet.execution.schema.KernelChoice
+
 import PhysicalOp.*
 
 /**
@@ -15,8 +17,7 @@ private[execution] object PhysicalOpKind:
     case Pipeline(child, _) => child.kind
     case Union(left, _) => left.kind
     case WideDistinct(child) => child.kind
-    case WideIntersect(left, _, _) => left.kind
-    case WideExcept(left, _, _) => left.kind
+    case WideSetOp(left, _, _, _) => left.kind
     case WideWindow(child, _, _, _, _) => child.kind
     case Dedupe(child) => child.kind
     case Exchange(child) => child.kind
@@ -37,19 +38,19 @@ private[execution] object PhysicalOpKind:
         case _ => PhysicalOp.Kind.Pairs
     case IntLongMapValue(child) => child.kind
     case MapKey(_) => PhysicalOp.Kind.Pairs
-    case SortByIntKey(_) => PhysicalOp.Kind.Pairs
-    case SortByIntValueDesc(_) => PhysicalOp.Kind.Pairs
-    case SortByLongKey(_) => PhysicalOp.Kind.LongPairs
-    case SortByStringKey(_) => PhysicalOp.Kind.StringPairs
-    case SortByLongValueDesc(_) => PhysicalOp.Kind.LongPairs
-    case SortByStringValueDesc(_) => PhysicalOp.Kind.StringPairs
-    case HashAggregate(_, _) => PhysicalOp.Kind.Pairs
-    case LongHashAggregate(_) => PhysicalOp.Kind.LongPairs
-    case StringHashAggregate(_) => PhysicalOp.Kind.StringPairs
-    case GroupByKey(child)
+    case Sort(_, SortForm.SortByIntKey | SortForm.SortByIntValueDesc) =>
+      PhysicalOp.Kind.Pairs
+    case Sort(_, SortForm.SortByLongKey | SortForm.SortByLongValueDesc) =>
+      PhysicalOp.Kind.LongPairs
+    case Sort(_, SortForm.SortByStringKey | SortForm.SortByStringValueDesc) =>
+      PhysicalOp.Kind.StringPairs
+    case Agg(_, AggForm.HashAggregate(_)) => PhysicalOp.Kind.Pairs
+    case Agg(_, AggForm.LongHashAggregate) => PhysicalOp.Kind.LongPairs
+    case Agg(_, AggForm.StringHashAggregate) => PhysicalOp.Kind.StringPairs
+    case Agg(child, AggForm.GroupByKey)
         if PhysicalSchema.isIntLong(child.schema) && (child.kind eq PhysicalOp.Kind.Pairs) =>
       PhysicalOp.Kind.GroupedIntLongs
-    case GroupByKey(child) =>
+    case Agg(child, AggForm.GroupByKey) =>
       child.kind match
         case PhysicalOp.Kind.Pairs => PhysicalOp.Kind.GroupedInts
         case PhysicalOp.Kind.StringPairs => PhysicalOp.Kind.GroupedStrings
@@ -58,9 +59,10 @@ private[execution] object PhysicalOpKind:
           throw new IllegalStateException(
             s"groupByKey column is $other, expected int, long, or string pairs",
           )
-    case GroupedDecode(child) => child.kind
-    case CountByKey(PhysicalOp.HashJoin(_, _)) => PhysicalOp.Kind.Pairs
-    case CountByKey(child) =>
+    case Agg(child, AggForm.GroupedDecode) => child.kind
+    case Agg(TypedJoin(_, _, KernelChoice.HashJoin, _), AggForm.CountByKey) =>
+      PhysicalOp.Kind.Pairs
+    case Agg(child, AggForm.CountByKey) =>
       if (PhysicalSchema.isIntLong(child.schema)) then PhysicalOp.Kind.Pairs
       else
         child.kind match
@@ -71,51 +73,19 @@ private[execution] object PhysicalOpKind:
             throw new IllegalStateException(
               s"countByKey column is $other, expected int, long, or string pairs",
             )
-    case CountSum(_) => PhysicalOp.Kind.CountSums
-    case IntExtremum(_, _) => PhysicalOp.Kind.Pairs
-    case LongCountSum(_) => PhysicalOp.Kind.LongCountSums
-    case StringCountSum(_) => PhysicalOp.Kind.StringCountSums
-    case IntLongHashAggregate(_) => PhysicalOp.Kind.Pairs
-    case IntLongCountSum(_) => PhysicalOp.Kind.CountSums
-    case SortByIntLongKey(_) | SortByIntLongValueDesc(_) => PhysicalOp.Kind.Pairs
-    case IntLongHashJoin(_, _) | IntLongBroadcastJoin(_, _, _) | IntLongSortMergeJoin(_, _) =>
-      PhysicalOp.Kind.IntLongTriples
-    case IntLongHashLeftOuter(_, _) | IntLongHashRightOuter(_, _) | IntLongHashFullOuter(_, _) |
-        IntLongBroadcastLeftOuter(_, _) | IntLongBroadcastRightOuter(_, _) |
-        IntLongBroadcastFullOuter(_, _) | IntLongSortMergeLeftOuter(_, _) |
-        IntLongSortMergeRightOuter(_, _) | IntLongSortMergeFullOuter(_, _) =>
-      PhysicalOp.Kind.IntLongOuter
-    case HashJoin(_, _) => PhysicalOp.Kind.Triples
+    case Agg(_, AggForm.CountSum) => PhysicalOp.Kind.CountSums
+    case Agg(_, AggForm.IntExtremum(_)) => PhysicalOp.Kind.Pairs
+    case Agg(_, AggForm.LongCountSum) => PhysicalOp.Kind.LongCountSums
+    case Agg(_, AggForm.StringCountSum) => PhysicalOp.Kind.StringCountSums
+    case Agg(_, AggForm.IntLongHashAggregate) => PhysicalOp.Kind.Pairs
+    case Agg(_, AggForm.IntLongCountSum) => PhysicalOp.Kind.CountSums
+    case Sort(_, SortForm.SortByIntLongKey | SortForm.SortByIntLongValueDesc) =>
+      PhysicalOp.Kind.Pairs
+    case TypedJoin(_, _, choice, _) => JoinNode.outputKind(choice)
     case JoinProbeSum(_, _, _) => PhysicalOp.Kind.IntLongSums
-    case LongHashJoin(_, _) | LongBroadcastJoin(_, _, _) | LongSortMergeJoin(_, _) =>
-      PhysicalOp.Kind.LongTriples
-    case StringHashJoin(_, _) | StringBroadcastJoin(_, _, _) | StringSortMergeJoin(_, _) =>
-      PhysicalOp.Kind.StringTriples
-    case SortMergeJoin(_, _) => PhysicalOp.Kind.Triples
-    case SortMergeLeftOuter(_, _) => PhysicalOp.Kind.Triples
-    case SortMergeRightOuter(_, _) => PhysicalOp.Kind.Triples
-    case SortMergeFullOuter(_, _) => PhysicalOp.Kind.Triples
-    case HashLeftOuter(_, _) => PhysicalOp.Kind.Triples
-    case HashRightOuter(_, _) => PhysicalOp.Kind.Triples
-    case BroadcastJoin(_, _, _) => PhysicalOp.Kind.Triples
-    case BroadcastLeftOuter(_, _) => PhysicalOp.Kind.Triples
-    case BroadcastRightOuter(_, _) => PhysicalOp.Kind.Triples
-    case HashFullOuter(_, _) => PhysicalOp.Kind.Triples
-    case BroadcastFullOuter(_, _) => PhysicalOp.Kind.Triples
-    case LongHashLeftOuter(_, _) | LongHashRightOuter(_, _) | LongHashFullOuter(_, _) |
-        LongBroadcastLeftOuter(_, _) | LongBroadcastRightOuter(_, _) |
-        LongBroadcastFullOuter(_, _) | LongSortMergeLeftOuter(_, _) |
-        LongSortMergeRightOuter(_, _) | LongSortMergeFullOuter(_, _) =>
-      PhysicalOp.Kind.LongOuter
-    case StringHashLeftOuter(_, _) | StringHashRightOuter(_, _) | StringHashFullOuter(_, _) |
-        StringBroadcastLeftOuter(_, _) | StringBroadcastRightOuter(_, _) |
-        StringBroadcastFullOuter(_, _) | StringSortMergeLeftOuter(_, _) |
-        StringSortMergeRightOuter(_, _) | StringSortMergeFullOuter(_, _) =>
-      PhysicalOp.Kind.StringOuter
     case WideFilter(child, _, _) => child.kind
     case WideProject(child, _, _) => child.kind
     case WideSort(child, _) => child.kind
     case WideLimit(child, _, _) => child.kind
-    case WideHashJoin(_, _, _, _) | WideBroadcastJoin(_, _, _, _) | WideHashLeftJoin(_, _, _, _) |
-        WideBroadcastLeftJoin(_, _, _, _) | WideGroup(_, _, _, _, _, _) | WideGroupList(_, _, _) =>
+    case WideJoin(_, _, _, _, _) | WideGroup(_, _, _, _, _, _) | WideGroupList(_, _, _) =>
       PhysicalOp.Kind.Columns

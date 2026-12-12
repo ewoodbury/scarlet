@@ -5,7 +5,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -189,7 +189,10 @@ class TestStringKeySort extends AnyFlatSpec with Matchers with BeforeAndAfterEac
 
   it should "fall back when a filter over the sort sees a null string key" in {
     val batch = BatchCodec.stringIntPairs(Seq(nullKey(1), "a" -> 2))
-    val sort = PhysicalOp.SortByStringKey(PhysicalOp.Scan(PhysicalOp.Kind.StringPairs, Seq.empty))
+    val sort = PhysicalOp.Sort(
+      PhysicalOp.Scan(PhysicalOp.Kind.StringPairs, Seq.empty),
+      SortForm.SortByStringKey,
+    )
     val thrown = the[ColumnarFallback] thrownBy {
       FilterChain.refuseNullSortKey(
         sort,
@@ -271,7 +274,10 @@ class TestStringKeySort extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     val sorted = mixed.sortByStringKey
     val info = ColumnarPlanner.partitioning(sorted.plan).getOrElse(fail("expected a layout"))
 
-    sorted.plan shouldBe a[Plan.SortByStringKeyOp]
+    sorted.plan match
+      case Plan.RelOp(Rel.Sort(Rel.ElemScan(_), keys, Some(SortKind.StringKey)), _) =>
+        keys shouldBe empty
+      case other => fail(s"expected a typed string sort, got $other")
     info.distribution shouldBe Distribution.Range(
       ScarletConf.get.defaultShufflePartitions,
       PartitioningInfo.RowKeyOrdinals,

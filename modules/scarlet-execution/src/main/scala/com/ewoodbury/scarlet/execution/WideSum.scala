@@ -16,9 +16,9 @@ private[execution] object WideSum:
     lowered(plan, ordinal, query).flatMap { (op, kind) =>
       kind match
         case ColumnKind.Int64 =>
-          ColumnStage
+          Executor
             .sumLong(op, ordinal, query)
-            .orElse(Some(ColumnReduce.sumInt64(ColumnStage.batches(op, query).toVector, ordinal)))
+            .orElse(Some(ColumnReduce.sumInt64(Executor.batches(op, query).toVector, ordinal)))
         case _ => None
     }
 
@@ -27,7 +27,7 @@ private[execution] object WideSum:
     lowered(plan, ordinal, query).flatMap { (op, kind) =>
       kind match
         case ColumnKind.Decimal(_, _) =>
-          Some(WideDecimal.sum(ColumnStage.batches(op, query).toVector, ordinal))
+          Some(WideDecimal.sum(Executor.batches(op, query).toVector, ordinal))
         case _ => None
     }
 

@@ -1,0 +1,10 @@
+package com.ewoodbury.scarlet.core
+
+/**
+ * The pair column a typed `keys` or `values` projects.
+ *
+ * A picked [[Rel.Project]] is an element plan: the rel input is [[Rel.ElemScan]] and the child
+ * plan is its one source. A wide SQL project and an element-chain map leave the pick unset.
+ */
+enum ColumnPick:
+  case Key, Value

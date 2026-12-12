@@ -16,6 +16,7 @@ private[core] object Pushable:
       literals: Option[Vector[Option[ColumnLiteral]]],
   ): Boolean = expr match
     case Expr.Col(_) => true
+    case _: Expr.Opaque => false
     case Expr.Call(op, args) =>
       val kinds = args.map(Expr.kind(_, fields))
       def plain(o: Int) = kinds.lift(o).flatten.exists(plainKinds.contains)

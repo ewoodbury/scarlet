@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.core.{JoinPlace, Plan, Rel}
 import com.ewoodbury.scarlet.execution.schema.{
   ColumnLayout,
   ColumnType,
@@ -26,23 +26,15 @@ import com.ewoodbury.scarlet.execution.schema.{
 private[execution] object JoinLowering:
 
   private[execution] def isJoin(plan: Plan[_]): Boolean = plan match
-    case _: Plan.JoinOp[_, _, _] | _: Plan.LeftOuterJoinOp[_, _, _] |
-        _: Plan.RightOuterJoinOp[_, _, _] | _: Plan.FullOuterJoinOp[_, _, _] =>
-      true
+    case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _) if place != JoinPlace.Wide => true
     case _ => false
 
   private[execution] def lower(
       plan: Plan[_],
       lowerChild: Plan[_] => Option[PhysicalOp],
   ): Option[PhysicalOp] = plan match
-    case Plan.JoinOp(left, right, strategy) =>
-      assemble(plan, left, right, strategy, JoinClass.Place.Inner, lowerChild)
-    case Plan.LeftOuterJoinOp(left, right, strategy) =>
-      assemble(plan, left, right, strategy, JoinClass.Place.Left, lowerChild)
-    case Plan.RightOuterJoinOp(left, right, strategy) =>
-      assemble(plan, left, right, strategy, JoinClass.Place.Right, lowerChild)
-    case Plan.FullOuterJoinOp(left, right, strategy) =>
-      assemble(plan, left, right, strategy, JoinClass.Place.Full, lowerChild)
+    case AsPlaced(place, left, right, strategy) =>
+      assemble(plan, left, right, strategy, place, lowerChild)
     case _ => refusePlan(plan)
 
   /**
@@ -59,23 +51,14 @@ private[execution] object JoinLowering:
   ): Option[PhysicalOp] =
     (lowerChild(left), lowerChild(right)) match
       case (Some(leftOp), Some(rightOp)) =>
-        built(leftOp, rightOp, decided(strategy, place, rightOp), place) match
-          case Some(op) => Some(op)
-          case None => refuseKinds(plan, leftOp.kind, rightOp.kind)
+        // An unhinted inner join broadcasts when the right side is small enough. An outer join,
+        // a named hint, and an unknown count keep the strategy the caller passed.
+        val chosen = strategy match
+          case None if place == JoinClass.Place.Inner && JoinCost.preferBroadcast(rightOp) =>
+            Some(Plan.JoinStrategy.Broadcast)
+          case other => other
+        built(leftOp, rightOp, chosen, place).orElse(refuseKinds(plan, leftOp.kind, rightOp.kind))
       case _ => refuseChild(plan)
-
-  /**
-   * An unhinted inner join broadcasts when [[JoinCost]] knows the right side is small enough. An
-   * outer join, a named hint, and an unknown count keep the strategy the caller passed.
-   */
-  private def decided(
-      strategy: Option[Plan.JoinStrategy],
-      place: JoinClass.Place,
-      build: PhysicalOp,
-  ): Option[Plan.JoinStrategy] = strategy match
-    case None if place == JoinClass.Place.Inner && JoinCost.preferBroadcast(build) =>
-      Some(Plan.JoinStrategy.Broadcast)
-    case other => other
 
   /**
    * Class for two children that share a pair kind. The key type is read from each child's columns.
@@ -160,9 +143,9 @@ private[execution] object JoinLowering:
    *
    * Not [[acceptsShuffleHash]], and not its complement: no hint and shuffle-hash stay on that
    * predicate. Collect of these hints still lowers to [[PhysicalOp.SortMergeJoin]] and
-   * [[PhysicalOp.BroadcastJoin]]. [[ReduceByKeyLowering]] and [[CountByKeyLowering]] build the
-   * hash-join node under a triple project. [[JoinAggregateBinding]] builds that same hash join for
-   * an unmapped count, with no project.
+   * [[PhysicalOp.BroadcastJoin]]. [[AggLower.reduce]] and [[AggLower.count]] build the hash-join
+   * node under a triple project. [[JoinAggregateBinding]] builds that same hash join for an
+   * unmapped count, with no project.
    */
   private[execution] def hintedInnerHashed(strategy: Option[Plan.JoinStrategy]): Boolean =
     strategy match
@@ -180,60 +163,22 @@ private[execution] object JoinLowering:
       layout: PhysicalOp.Kind => Layout,
       hashed: PhysicalOp.Kind => PartitioningInfo,
   ): PartitioningInfo = op match
-    case _: PhysicalOp.HashJoin | _: PhysicalOp.SortMergeJoin | _: PhysicalOp.SortMergeLeftOuter |
-        _: PhysicalOp.SortMergeRightOuter | _: PhysicalOp.SortMergeFullOuter |
-        _: PhysicalOp.HashLeftOuter | _: PhysicalOp.HashRightOuter | _: PhysicalOp.HashFullOuter =>
-      hashed(PhysicalOp.Kind.Pairs)
-    case _: PhysicalOp.LongHashJoin | _: PhysicalOp.LongSortMergeJoin =>
-      hashed(PhysicalOp.Kind.LongPairs)
-    case _: PhysicalOp.StringHashJoin | _: PhysicalOp.StringSortMergeJoin =>
-      hashed(PhysicalOp.Kind.StringTriples)
-    case _: PhysicalOp.IntLongHashJoin | _: PhysicalOp.IntLongSortMergeJoin =>
-      hashed(PhysicalOp.Kind.IntLongTriples)
-    case _: PhysicalOp.IntLongHashLeftOuter | _: PhysicalOp.IntLongHashRightOuter |
-        _: PhysicalOp.IntLongHashFullOuter | _: PhysicalOp.IntLongSortMergeLeftOuter |
-        _: PhysicalOp.IntLongSortMergeRightOuter | _: PhysicalOp.IntLongSortMergeFullOuter =>
-      hashed(PhysicalOp.Kind.IntLongOuter)
-    case PhysicalOp.IntLongBroadcastJoin(left, right, buildSide) =>
-      broadcastProbe(left, right, buildSide, PhysicalOp.Kind.IntLongTriples, child, layout)
-    case PhysicalOp.IntLongBroadcastLeftOuter(left, _) =>
-      child(left).copy(layout = layout(PhysicalOp.Kind.IntLongOuter))
-    case PhysicalOp.IntLongBroadcastRightOuter(_, right) =>
-      child(right).copy(layout = layout(PhysicalOp.Kind.IntLongOuter))
-    case PhysicalOp.IntLongBroadcastFullOuter(left, _) =>
-      child(left).copy(layout = layout(PhysicalOp.Kind.IntLongOuter))
-    case _: PhysicalOp.LongHashLeftOuter | _: PhysicalOp.LongHashRightOuter |
-        _: PhysicalOp.LongHashFullOuter | _: PhysicalOp.LongSortMergeLeftOuter |
-        _: PhysicalOp.LongSortMergeRightOuter | _: PhysicalOp.LongSortMergeFullOuter =>
-      hashed(PhysicalOp.Kind.LongOuter)
-    case PhysicalOp.LongBroadcastLeftOuter(left, _) =>
-      child(left).copy(layout = layout(PhysicalOp.Kind.LongOuter))
-    case PhysicalOp.LongBroadcastRightOuter(_, right) =>
-      child(right).copy(layout = layout(PhysicalOp.Kind.LongOuter))
-    case PhysicalOp.LongBroadcastFullOuter(left, _) =>
-      child(left).copy(layout = layout(PhysicalOp.Kind.LongOuter))
-    case _: PhysicalOp.StringHashLeftOuter | _: PhysicalOp.StringHashRightOuter |
-        _: PhysicalOp.StringHashFullOuter | _: PhysicalOp.StringSortMergeLeftOuter |
-        _: PhysicalOp.StringSortMergeRightOuter | _: PhysicalOp.StringSortMergeFullOuter =>
-      hashed(PhysicalOp.Kind.StringOuter)
-    case PhysicalOp.StringBroadcastLeftOuter(left, _) =>
-      child(left).copy(layout = layout(PhysicalOp.Kind.StringOuter))
-    case PhysicalOp.StringBroadcastRightOuter(_, right) =>
-      child(right).copy(layout = layout(PhysicalOp.Kind.StringOuter))
-    case PhysicalOp.StringBroadcastFullOuter(left, _) =>
-      child(left).copy(layout = layout(PhysicalOp.Kind.StringOuter))
-    case PhysicalOp.BroadcastJoin(left, right, buildSide) =>
-      broadcastProbe(left, right, buildSide, PhysicalOp.Kind.Triples, child, layout)
-    case PhysicalOp.LongBroadcastJoin(left, right, buildSide) =>
-      broadcastProbe(left, right, buildSide, PhysicalOp.Kind.LongTriples, child, layout)
-    case PhysicalOp.StringBroadcastJoin(left, right, buildSide) =>
-      broadcastProbe(left, right, buildSide, PhysicalOp.Kind.StringTriples, child, layout)
-    case PhysicalOp.BroadcastLeftOuter(left, _) =>
-      child(left).copy(layout = layout(PhysicalOp.Kind.Triples))
-    case PhysicalOp.BroadcastRightOuter(_, right) =>
-      child(right).copy(layout = layout(PhysicalOp.Kind.Triples))
-    case PhysicalOp.BroadcastFullOuter(left, _) =>
-      child(left).copy(layout = layout(PhysicalOp.Kind.Triples))
+    case PhysicalOp.TypedJoin(left, right, choice, buildSide) =>
+      JoinNode.publish(choice) match
+        case JoinNode.Publish.HashedPairs => hashed(PhysicalOp.Kind.Pairs)
+        case JoinNode.Publish.HashedLongPairs => hashed(PhysicalOp.Kind.LongPairs)
+        case JoinNode.Publish.HashedOwn => hashed(op.kind)
+        case JoinNode.Publish.BroadcastInner(kind) =>
+          val side = buildSide match
+            case Some(found) => found
+            case None =>
+              throw new IllegalStateException(s"${op.shape} is not a join layout")
+          broadcastProbe(left, right, side, kind, child, layout)
+        // Left and full keep the left child's distribution. Right keeps the right child's.
+        case JoinNode.Publish.KeepLeft =>
+          child(broadcastChild(op, takeRight = false)).copy(layout = layout(op.kind))
+        case JoinNode.Publish.KeepRight =>
+          child(broadcastChild(op, takeRight = true)).copy(layout = layout(op.kind))
     case other =>
       throw new IllegalStateException(s"${other.shape} is not a join layout")
 
@@ -249,3 +194,11 @@ private[execution] object JoinLowering:
       case PhysicalOp.BuildSide.Right => left
       case PhysicalOp.BuildSide.Left => right
     child(probe).copy(layout = layout(kind))
+
+  /** Left and full broadcast outers read the left child. Right reads the right child. */
+  private def broadcastChild(op: PhysicalOp, takeRight: Boolean): PhysicalOp =
+    op.children match
+      case left :: right :: Nil =>
+        if takeRight then right else left
+      case _ =>
+        throw new IllegalStateException(s"${op.shape} is not a join layout")

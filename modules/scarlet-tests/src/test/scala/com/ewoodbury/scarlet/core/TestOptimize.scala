@@ -686,8 +686,8 @@ class TestOptimize extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     )
     val pushed = Optimize.simplify(rel)
     def joinLeft(r: Rel): Option[Rel] = r match
-      case Rel.Project(input, _) => joinLeft(input)
-      case Rel.Join(l, _, _, _, _, _) => Some(l)
+      case Rel.Project(input, _, None) => joinLeft(input)
+      case Rel.Join(l, _, _, _, _, _, _, _) => Some(l)
       case _ => None
     // The literal folds into the divide; only the divide moves left.
     val divide =
@@ -768,4 +768,20 @@ class TestOptimize extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         Vector(Measure.Sum(1)),
       ),
     )
+  }
+
+  "an opaque closure" should "be a barrier: no merge, push, limit move, or prune across it" in {
+    val twice: Int => Int = _ * 2
+    val opaque = Expr.Opaque(twice, Vector(Expr.Col(0)), ColumnKind.Int32, "apply$mcII$sp")
+    val fields = Vector(ColumnField("n", ColumnKind.Int32), ColumnField("m", ColumnKind.Int32))
+    val mapped = Rel.Project(scan, Vector(opaque -> "n"))
+    val outer = proj(mapped, Vector(0 -> "a", 0 -> "b"))
+    Optimize.simplify(outer) shouldBe outer
+    val filtered = Rel.Filter(proj(mapped, Vector(0 -> "n")), column = 0, greater)
+    Optimize.simplify(filtered) shouldBe Rel.Filter(mapped, 0, greater)
+    Optimize.simplify(Rel.Limit(mapped, 3, 0)) shouldBe Rel.Limit(mapped, 3, 0)
+    Optimize.simplify(Rel.Filter(mapped, 0, greater)) shouldBe Rel.Filter(mapped, 0, greater)
+    Expr.kind(opaque, fields) shouldBe Some(ColumnKind.Int32)
+    Pushable.safe(opaque, fields, None) shouldBe false
+    Expr.opaque(Expr.Call(ColumnExpr.Add(0, 1), Vector(opaque, Expr.Col(1)))) shouldBe true
   }

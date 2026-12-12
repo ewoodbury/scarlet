@@ -16,11 +16,20 @@ class TestJoinedGroup extends AnyFlatSpec with Matchers:
     Rel.Join(left, right, JoinKey(0), JoinKey(0), None, outer)
 
   private def split(rel: Rel): Boolean = Optimize.simplify(rel) match
-    case Rel.Project(Rel.Join(_: Rel.Aggregate, _: Rel.Aggregate, _, _, _, false), _) => true
+    case Rel.Project(
+          Rel.Join(_: Rel.Aggregate, _: Rel.Aggregate, _, _, _, false, JoinPlace.Wide, _),
+          _,
+          None,
+        ) =>
+      true
     case _ => false
 
   "a group on the join key" should "group each side, then join, with the same fields" in {
-    val group = Rel.Aggregate(join(false), Vector(0), Vector(Measure.Sum(1), Measure.Min(1), Measure.Present(2)))
+    val group = Rel.Aggregate(
+      join(false),
+      Vector(0),
+      Vector(Measure.Sum(1), Measure.Min(1), Measure.Present(2)),
+    )
     split(group) shouldBe true
     WideFields.knownRel(Optimize.simplify(group)) shouldBe WideFields.knownRel(group)
   }

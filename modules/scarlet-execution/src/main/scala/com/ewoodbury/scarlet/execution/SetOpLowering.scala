@@ -1,10 +1,10 @@
 package com.ewoodbury.scarlet.execution
 
 /**
- * Lowering for [[Plan.IntersectOp]] and [[Plan.ExceptOp]].
+ * Lowering for a typed Rel.Intersect and a typed Rel.Except.
  *
- * A wide column tree with a known schema lowers to [[PhysicalOp.WideIntersect]] or
- * [[PhysicalOp.WideExcept]]. Any other kind stays on the row path.
+ * A wide column tree with a known schema lowers to [[PhysicalOp.WideSetOp]]. Any other kind stays
+ * on the row path.
  */
 private[execution] object SetOpLowering:
 
@@ -21,8 +21,7 @@ private[execution] object SetOpLowering:
       all: Boolean,
   ): Option[PhysicalOp] =
     if wideColumns(left) && wideColumns(right) then
-      if intersect then Some(PhysicalOp.WideIntersect(left, right, all))
-      else Some(PhysicalOp.WideExcept(left, right, all))
+      Some(PhysicalOp.WideSetOp(left, right, all, intersect))
     else
       val name = if intersect then "IntersectOp" else "ExceptOp"
       LoweringTrace.note(name, left.kind, right.kind, "SetOpLowering")

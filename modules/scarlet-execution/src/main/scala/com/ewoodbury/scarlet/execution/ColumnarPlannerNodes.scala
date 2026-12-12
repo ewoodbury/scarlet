@@ -4,7 +4,7 @@ import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.api.DictionaryStringPredicate
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{AggKind, ColumnPick, Plan, Rel, ScarletConf}
 
 import ColumnarPlanner.ElementStep
 
@@ -34,38 +34,56 @@ private[execution] trait ColumnarPlannerNodes:
     lowerPlan(plan).filter(SortLowering.acceptsAsChild)
 
   protected def lowerPlanNode(plan: Plan[_]): Option[PhysicalOp] = plan match
-    case Plan.UnionOp(left, right) =>
+    case Plan.RelOp(Rel.Union(_, _, Some(_)), Vector(left, right)) =>
       // A key map can still hold a null key. Union would publish it, and the pair decoder
       // rejects a clear bit. That shape stays on the row path.
       UnionLowering.lower(left, right, lowerChild).filterNot(MapIntKey.inTree)
-    case Plan.DistinctOp(source) =>
+    case Plan.RelOp(Rel.Distinct(_, Some(_)), Vector(source)) =>
       lowerChild(source).flatMap(DistinctLowering.apply)
-    case Plan.IntersectOp(left, right, all) =>
+    case Plan.RelOp(Rel.Intersect(_, _, all, Some(_)), Vector(left, right)) =>
       (lowerChild(left), lowerChild(right)) match
         case (Some(leftOp), Some(rightOp)) => SetOpLowering.intersect(leftOp, rightOp, all)
         case _ => None
-    case Plan.ExceptOp(left, right, all) =>
+    case Plan.RelOp(Rel.Except(_, _, all, Some(_)), Vector(left, right)) =>
       (lowerChild(left), lowerChild(right)) match
         case (Some(leftOp), Some(rightOp)) => SetOpLowering.except(leftOp, rightOp, all)
         case _ => None
-    case Plan.WindowOp(source, partitions, keys, calls, frame) =>
-      lowerChild(source).flatMap(child => WindowLowering(child, partitions, keys, calls, frame))
+    case plan if JoinLowering.isJoin(plan) => JoinLowering.lower(plan, lowerChild)
+    case Plan.RelOp(Rel.Sort(_, _, Some(kind)), Vector(source)) =>
+      SortLowering.lowerKind(kind, source, lowerPlan)
+    case Plan.RelOp(Rel.Aggregate(_, _, _, Some(kind)), Vector(source)) =>
+      kind match
+        case AggKind.GroupByKey =>
+          lowerChild(source).flatMap(AggLower.group)
+        case AggKind.CountByKey =>
+          AggregateBinding.count(source, lowerChild)
+        case AggKind.ReduceByKey(fn) =>
+          JoinProbeAggregate
+            .lower(source, fn, lowerChild)
+            .orElse(AggregateBinding.reduce(source, fn, lowerChild))
+        case AggKind.CountSumInt | AggKind.CountSumLong | AggKind.CountSumString |
+            AggKind.CountSumIntLong =>
+          AggregateBinding.countSum(source, lowerChild)
+        case AggKind.Extremum(minimum) =>
+          AggregateBinding.extremum(source, minimum, lowerChild)
+    case Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Key)), Vector(grouped)) =>
+      grouped match
+        case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), Vector(source)) =>
+          KeyValueLowering.groupKeys(source, lowerChild)
+        case source =>
+          KeyValueLowering.project(source, 0, lowerChild)
+    case Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Value)), Vector(source)) =>
+      KeyValueLowering.project(source, 1, lowerChild)
     case Plan.RelOp(rel, sources) if sources.nonEmpty =>
       val (op, rest) = RelStage.physical(rel, sources)
       if rest.nonEmpty then None else op
-    case _: Plan.RelOp => None
+    case _: Plan.RelOp[?] => None
     case source: Plan.Source[_] =>
       ScanLowering.classify(source).map(kind => PhysicalOp.Scan(kind, source.partitions))
     case Plan.FilterKeysOp(source, _) =>
       columnFilter(source, PhysicalOp.Slot.Key)
     case Plan.FilterValuesOp(source, _) =>
       columnFilter(source, PhysicalOp.Slot.Value)
-    case Plan.KeysOp(Plan.GroupByKeyOp(source)) =>
-      KeyValueLowering.groupKeys(source, lowerChild)
-    case Plan.KeysOp(source) =>
-      KeyValueLowering.project(source, 0, lowerChild)
-    case Plan.ValuesOp(source) =>
-      KeyValueLowering.project(source, 1, lowerChild)
     case Plan.MapValuesOp(source, mapper) =>
       if (returnsUnboxedInt(mapper)) then mapValue(source, PhysicalOp.Kind.Pairs)
       else if (returnsUnboxedLong(mapper)) then mapValue(source, PhysicalOp.Kind.LongPairs)
@@ -81,41 +99,6 @@ private[execution] trait ColumnarPlannerNodes:
             case PhysicalOp.Kind.Pairs => Some(PhysicalOp.MapKey(child))
             case _ => None
       }
-    case Plan.ReduceByKeyOp(source, reduce) =>
-      JoinProbeAggregate
-        .lower(source, reduce, lowerChild)
-        .orElse(AggregateBinding.reduce(source, reduce, lowerChild))
-    case Plan.GroupByKeyOp(source) =>
-      lowerChild(source).flatMap(GroupByKeyLowering.apply)
-    case Plan.CountByKeyOp(source) =>
-      AggregateBinding.count(source, lowerChild)
-    case Plan.CountSumByKeyOp(source) =>
-      AggregateBinding.countSum(source, lowerChild)
-    case Plan.CountSumByLongKeyOp(source) =>
-      AggregateBinding.countSum(source, lowerChild)
-    case Plan.CountSumByStringKeyOp(source) =>
-      AggregateBinding.countSum(source, lowerChild)
-    case Plan.CountSumByIntLongKeyOp(source) =>
-      AggregateBinding.countSum(source, lowerChild)
-    case Plan.ExtremumByKeyOp(source, minimum) =>
-      AggregateBinding.extremum(source, minimum, lowerChild)
-    case plan if JoinLowering.isJoin(plan) => JoinLowering.lower(plan, lowerChild)
-    case Plan.SortByIntKeyOp(source) =>
-      SortLowering.lowerInt(source, lowerPlan)
-    case Plan.SortByIntValueDescOp(source) =>
-      SortLowering.lowerIntValueDesc(source, lowerPlan)
-    case Plan.SortByLongKeyOp(source) =>
-      SortLowering.lowerLong(source, lowerPlan)
-    case Plan.SortByStringKeyOp(source) =>
-      SortLowering.lowerString(source, lowerPlan)
-    case Plan.SortByLongValueDescOp(source) =>
-      SortLowering.lowerLongValue(source, lowerPlan)
-    case Plan.SortByStringValueDescOp(source) =>
-      SortLowering.lowerStringValue(source, lowerPlan)
-    case Plan.SortByIntLongKeyOp(source) =>
-      SortLowering.lowerIntLongKey(source, lowerPlan)
-    case Plan.SortByIntLongValueDescOp(source) =>
-      SortLowering.lowerIntLongValue(source, lowerPlan)
     case _ => None
 
   private[execution] def elementSteps(
@@ -139,6 +122,38 @@ private[execution] trait ColumnarPlannerNodes:
 
     collect(plan, limit, Nil)
 
+  /**
+   * The plan under the outer `count` element steps of `plan`.
+   *
+   * A rel chain is one node, not `count` map and filter nodes. The steps live on the physical
+   * pipeline, and the source the chain was built over is the scan those steps read.
+   */
+  private[execution] def below(plan: Plan[_], count: Int): Plan[_] = plan match
+    case Plan.RelOp(_, sources) if count > 0 =>
+      sources.headOption.getOrElse(elementSteps(plan, count)._1)
+    case other => elementSteps(other, count)._1
+
+  /**
+   * One [[PhysicalOp.Pipeline]] per element chain, for a caller that carries the steps in a
+   * [[com.ewoodbury.scarlet.core.Rel]] instead of a plan.
+   *
+   * A rel chain states one node per step, so appending cannot nest: a step over an existing
+   * pipeline joins it, exactly as [[lowerElementSteps]] folds a stack of plan steps into one op. A
+   * pair chain keeps the plan path. Bools, float32, and the element kinds go to
+   * [[lowerElementSteps]], which keeps one filter as [[PhysicalOp.Filter]].
+   */
+  private[execution] def elementChain(
+      child: PhysicalOp,
+      steps: List[ElementStep],
+  ): Option[PhysicalOp] = child match
+    case PhysicalOp.Pipeline(base, existing) => Some(PhysicalOp.Pipeline(base, existing ++ steps))
+    case _ =>
+      child.kind match
+        case PhysicalOp.Kind.Ints | PhysicalOp.Kind.Longs | PhysicalOp.Kind.Floats |
+            PhysicalOp.Kind.Float32s | PhysicalOp.Kind.Strings | PhysicalOp.Kind.Bools =>
+          lowerElementSteps(child, steps)
+        case _ => None
+
   protected def lowerElementSteps(
       child: PhysicalOp,
       steps: List[ElementStep],
@@ -151,7 +166,7 @@ private[execution] trait ColumnarPlannerNodes:
       // or [[KernelChoice.Pipeline]]. This match does not pick the class.
       ProjectBinding.chain(child, steps)
     case PhysicalOp.Kind.Float32s =>
-      Float32Steps.lower(child, steps)
+      float32Steps(child, steps)
     case PhysicalOp.Kind.Pairs | PhysicalOp.Kind.Triples | PhysicalOp.Kind.LongPairs =>
       steps.foldLeft(Option(child)) { (current, step) =>
         current.flatMap(op => lowerElementStep(op, step))
@@ -311,49 +326,48 @@ private[execution] trait ColumnarPlannerNodes:
     case PhysicalOp.MapValue(child) => infoOf(child)
     case PhysicalOp.IntLongMapValue(child) => infoOf(child)
     case PhysicalOp.MapKey(child) => infoOf(child).withoutPairDistribution
-    case _: PhysicalOp.SortByIntKey | _: PhysicalOp.SortByLongKey =>
+    case PhysicalOp.Sort(_, SortForm.SortByIntKey) | PhysicalOp.Sort(_, SortForm.SortByLongKey) =>
       SortLowering.info(shuffleWidth, layoutOf(PhysicalOp.Kind.Pairs))
-    case _: PhysicalOp.SortByIntValueDesc =>
+    case PhysicalOp.Sort(_, SortForm.SortByIntValueDesc) =>
       SortLowering.infoValueDesc(shuffleWidth, layoutOf(PhysicalOp.Kind.Pairs))
-    case _: PhysicalOp.SortByStringKey =>
+    case PhysicalOp.Sort(_, SortForm.SortByStringKey) =>
       SortLowering.info(shuffleWidth, layoutOf(PhysicalOp.Kind.StringPairs))
-    case _: PhysicalOp.SortByLongValueDesc =>
+    case PhysicalOp.Sort(_, SortForm.SortByLongValueDesc) =>
       SortLowering.infoValueDesc(shuffleWidth, layoutOf(PhysicalOp.Kind.LongPairs))
-    case _: PhysicalOp.SortByStringValueDesc =>
+    case PhysicalOp.Sort(_, SortForm.SortByStringValueDesc) =>
       SortLowering.infoValueDesc(shuffleWidth, layoutOf(PhysicalOp.Kind.StringPairs))
-    case _: PhysicalOp.SortByIntLongKey =>
+    case PhysicalOp.Sort(_, SortForm.SortByIntLongKey) =>
       SortLowering.info(shuffleWidth, layoutOf(PhysicalOp.Kind.Pairs))
-    case _: PhysicalOp.SortByIntLongValueDesc =>
+    case PhysicalOp.Sort(_, SortForm.SortByIntLongValueDesc) =>
       SortLowering.infoValueDesc(shuffleWidth, layoutOf(PhysicalOp.Kind.Pairs))
-    case _: PhysicalOp.HashAggregate | _: PhysicalOp.LongHashAggregate =>
+    case PhysicalOp.Agg(_, AggForm.HashAggregate(_)) |
+        PhysicalOp.Agg(_, AggForm.LongHashAggregate) =>
       hashed(PhysicalOp.Kind.Pairs)
-    case _: PhysicalOp.StringHashAggregate =>
+    case PhysicalOp.Agg(_, AggForm.StringHashAggregate) =>
       hashed(PhysicalOp.Kind.StringPairs)
-    case group: PhysicalOp.GroupByKey =>
+    case group @ PhysicalOp.Agg(_, AggForm.GroupByKey) =>
       hashed(group.kind)
-    case PhysicalOp.GroupedDecode(child) => infoOf(child)
-    case count: PhysicalOp.CountByKey =>
+    case PhysicalOp.Agg(child, AggForm.GroupedDecode) => infoOf(child)
+    case count @ PhysicalOp.Agg(_, AggForm.CountByKey) =>
       hashed(count.kind)
-    case _: PhysicalOp.CountSum =>
+    case PhysicalOp.Agg(_, AggForm.CountSum) =>
       hashed(PhysicalOp.Kind.CountSums)
-    case _: PhysicalOp.LongCountSum =>
+    case PhysicalOp.Agg(_, AggForm.LongCountSum) =>
       hashed(PhysicalOp.Kind.LongCountSums)
-    case _: PhysicalOp.StringCountSum =>
+    case PhysicalOp.Agg(_, AggForm.StringCountSum) =>
       hashed(PhysicalOp.Kind.StringCountSums)
-    case _: PhysicalOp.IntLongHashAggregate =>
+    case PhysicalOp.Agg(_, AggForm.IntLongHashAggregate) =>
       hashed(PhysicalOp.Kind.Pairs)
-    case _: PhysicalOp.IntLongCountSum =>
+    case PhysicalOp.Agg(_, AggForm.IntLongCountSum) =>
       hashed(PhysicalOp.Kind.CountSums)
-    case _: PhysicalOp.IntExtremum =>
+    case PhysicalOp.Agg(_, AggForm.IntExtremum(_)) =>
       hashed(PhysicalOp.Kind.Pairs)
     case PhysicalOp.WideFilter(child, _, _) => infoOf(child)
     case PhysicalOp.WideProject(child, _, _) => infoOf(child)
-    case join: PhysicalOp.WideHashJoin =>
-      hashColumns(join.leftKey)
-    case join: PhysicalOp.WideHashLeftJoin =>
-      hashColumns(join.leftKey)
-    case _: PhysicalOp.WideBroadcastJoin | _: PhysicalOp.WideBroadcastLeftJoin =>
-      narrow(Distribution.Unknown(1), layoutOf(PhysicalOp.Kind.Columns))
+    case join: PhysicalOp.WideJoin =>
+      if join.strategy.broadcast then
+        narrow(Distribution.Unknown(1), layoutOf(PhysicalOp.Kind.Columns))
+      else hashColumns(join.leftKey)
     case group: PhysicalOp.WideGroup =>
       hashColumns(group.key)
     case list: PhysicalOp.WideGroupList =>
@@ -361,7 +375,7 @@ private[execution] trait ColumnarPlannerNodes:
         case Some(key) => hashColumns(key)
         case None => narrow(Distribution.Unknown(1), layoutOf(PhysicalOp.Kind.Columns))
     case _: PhysicalOp.WideSort | _: PhysicalOp.WideLimit | _: PhysicalOp.WideDistinct |
-        _: PhysicalOp.WideIntersect | _: PhysicalOp.WideExcept | _: PhysicalOp.WideWindow =>
+        _: PhysicalOp.WideSetOp | _: PhysicalOp.WideWindow =>
       narrow(Distribution.Unknown(1), layoutOf(PhysicalOp.Kind.Columns))
     case _: PhysicalOp.JoinProbeSum =>
       hashed(PhysicalOp.Kind.IntLongSums)
@@ -465,3 +479,20 @@ private[execution] trait ColumnarPlannerNodes:
     val width = activeConf.defaultShufflePartitions
     require(width > 0, s"shuffle partitions must be positive, got $width")
     width
+
+  /**
+   * One float32 filter or one `Float => Float` map; two or more steps stay on rows.
+   * `ProjectBinding.elementKind` stays false, so this never enters the double pipeline.
+   */
+  private def float32Steps(
+      child: PhysicalOp,
+      steps: List[ColumnarPlanner.ElementStep],
+  ): Option[PhysicalOp] =
+    steps match
+      case List(ColumnarPlanner.ElementStep.Filter(_)) =>
+        FilterBinding.fixed(child, PhysicalOp.Slot.Element)
+      case List(ColumnarPlanner.ElementStep.Project(mapper))
+          if FunctionWitness.declaredElement(child.kind, mapper) =>
+        ProjectBinding.project(child)
+      case _ =>
+        None

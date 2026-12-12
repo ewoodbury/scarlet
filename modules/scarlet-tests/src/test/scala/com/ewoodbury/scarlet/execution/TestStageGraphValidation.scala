@@ -334,7 +334,8 @@ class TestStageGraphValidation extends AnyFlatSpec with Matchers {
     try {
       val source: Plan[(String, Int)] =
         Plan.Source(Seq(Partition(Seq("a" -> 1, "b" -> 2, "a" -> 3))))
-      val plan = Plan.GroupByKeyOp(Plan.MapOp(source, (x: (String, Int)) => x))
+      val plan =
+        TypedAggregate.group(Plan.MapOp(source, (x: (String, Int)) => x))
       val g = StageBuilder.buildStageGraph(plan)
 
       StageBuilder.validateStageGraph(g)

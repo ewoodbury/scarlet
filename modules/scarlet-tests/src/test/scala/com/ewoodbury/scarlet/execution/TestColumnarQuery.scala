@@ -6,7 +6,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink}
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{Plan, Rel, ScarletConf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -55,7 +55,7 @@ class TestColumnarQuery extends AnyFlatSpec with Matchers with BeforeAndAfterEac
   it should "count a hand-built int filter and publish a batch" in {
     val filtered = ints.filter(value => value >= 0)
     filtered.plan match
-      case Plan.FilterOp(source: Plan.Source[_], _) =>
+      case Plan.RelOp(Rel.FilterOpaque(Rel.ElemScan(_), _), Vector(source: Plan.Source[_])) =>
         val hand = PhysicalOp.Filter(
           PhysicalOp.Scan(PhysicalOp.Kind.Ints, source.partitions),
           PhysicalOp.Slot.Element,

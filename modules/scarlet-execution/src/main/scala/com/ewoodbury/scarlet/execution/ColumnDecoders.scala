@@ -38,7 +38,7 @@ private[execution] object ColumnDecoders:
     case _ => false
 
   /**
-   * Int-pair decoder for `op`. [[PhysicalOp.SortByLongKey]] and [[PhysicalOp.SortByStringKey]] are
+   * Int-pair decoder for `op`. [[SortForm.SortByLongKey]] and [[SortForm.SortByStringKey]] are
    * their own arms. Those decoders do not call the returned function, and these arms must not fall
    * through to [[BatchCodec.decodeIntPairs]], which rejects a clear bit. [[MapIntKey.keepsNull]]
    * and an int-pair [[PhysicalOp.Project]] keep a null key or value, so they use the
@@ -52,31 +52,33 @@ private[execution] object ColumnDecoders:
         (batch, rows) => BatchCodec.decodeIntPairsPreservingAbsence(batch, rows)
       case project: PhysicalOp.Project if intPairProject(project) =>
         (batch, rows) => BatchCodec.decodeIntPairsPreservingAbsence(batch, rows)
-      case _: PhysicalOp.HashAggregate =>
+      case PhysicalOp.Agg(_, AggForm.HashAggregate(_)) =>
         (batch, rows) => BatchCodec.decodeIntPairsPreservingAbsence(batch, rows)
-      case _: PhysicalOp.SortByIntKey | _: PhysicalOp.SortByIntValueDesc =>
+      case PhysicalOp.Sort(_, SortForm.SortByIntKey) |
+          PhysicalOp.Sort(_, SortForm.SortByIntValueDesc) =>
         (batch, rows) => BatchCodec.decodeIntPairsPreservingAbsence(batch, rows)
-      case _: PhysicalOp.SortByLongKey =>
+      case PhysicalOp.Sort(_, SortForm.SortByLongKey) =>
         (_, _) =>
           throw new IllegalStateException(
             "SortByLongKey is decoded as long pairs, not int pairs",
           )
-      case _: PhysicalOp.SortByStringKey =>
+      case PhysicalOp.Sort(_, SortForm.SortByStringKey) =>
         (_, _) =>
           throw new IllegalStateException(
             "SortByStringKey is decoded as string pairs, not int pairs",
           )
-      case _: PhysicalOp.SortByLongValueDesc =>
+      case PhysicalOp.Sort(_, SortForm.SortByLongValueDesc) =>
         (_, _) =>
           throw new IllegalStateException(
             "SortByLongValueDesc is decoded as long pairs, not int pairs",
           )
-      case _: PhysicalOp.SortByStringValueDesc =>
+      case PhysicalOp.Sort(_, SortForm.SortByStringValueDesc) =>
         (_, _) =>
           throw new IllegalStateException(
             "SortByStringValueDesc is decoded as string pairs, not int pairs",
           )
-      case _: PhysicalOp.SortByIntLongKey | _: PhysicalOp.SortByIntLongValueDesc =>
+      case PhysicalOp.Sort(_, SortForm.SortByIntLongKey) |
+          PhysicalOp.Sort(_, SortForm.SortByIntLongValueDesc) =>
         (_, _) =>
           throw new IllegalStateException(
             "int-long sort is decoded as int-long pairs, not int pairs",
@@ -90,15 +92,12 @@ private[execution] object ColumnDecoders:
    */
   def triples(op: PhysicalOp): (ColumnBatch, Int) => Seq[(Int, (Int, Int))] =
     op match
-      case _: PhysicalOp.Project | _: PhysicalOp.HashJoin | _: PhysicalOp.BroadcastJoin |
-          _: PhysicalOp.SortMergeJoin =>
+      case _: PhysicalOp.Project =>
         BatchCodec.decodeIntTriplesPreservingAbsence
-      case _: PhysicalOp.IntLongHashJoin | _: PhysicalOp.IntLongHashLeftOuter |
-          _: PhysicalOp.IntLongHashRightOuter | _: PhysicalOp.IntLongHashFullOuter |
-          _: PhysicalOp.IntLongBroadcastJoin | _: PhysicalOp.IntLongBroadcastLeftOuter |
-          _: PhysicalOp.IntLongBroadcastRightOuter | _: PhysicalOp.IntLongBroadcastFullOuter |
-          _: PhysicalOp.IntLongSortMergeJoin | _: PhysicalOp.IntLongSortMergeLeftOuter |
-          _: PhysicalOp.IntLongSortMergeRightOuter | _: PhysicalOp.IntLongSortMergeFullOuter =>
+      case PhysicalOp.TypedJoin(_, _, choice, _) if JoinNode.intInner(choice) =>
+        BatchCodec.decodeIntTriplesPreservingAbsence
+      case PhysicalOp.TypedJoin(_, _, choice, _)
+          if JoinNode.route(choice)._3 == JoinNode.Family.IntLong =>
         (_, _) =>
           throw new IllegalStateException(
             "int-long join is decoded as int-long columns, not int triples",

@@ -1,7 +1,8 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.core.{AggKind, ColumnPick, Plan, Rel, SortKind}
+import com.ewoodbury.scarlet.execution.schema.KernelChoice
 
 /**
  * Runs a lowered [[PhysicalOp]] tree and encodes source partitions into columns.
@@ -124,7 +125,7 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
 
   /**
    * `ordinals` is the scan demand of the root plan. Recursive calls pass that same set.
-   * Recomputing it on a peeled child would forget a projection or a filter above the peel.
+   * Recomputing it on a child would forget a projection or a filter above the join.
    */
   private[execution] def interpretAt(
       plan: Plan[_],
@@ -133,7 +134,10 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
       preserveAbsence: Boolean,
       ordinals: Set[Int],
   ): Columns = (plan, op) match
-    case (Plan.UnionOp(leftPlan, rightPlan), PhysicalOp.Union(leftOp, rightOp)) =>
+    case (
+          Plan.RelOp(Rel.Union(_, _, Some(_)), Vector(leftPlan, rightPlan)),
+          PhysicalOp.Union(leftOp, rightOp),
+        ) =>
       // A union is not partition-preserving, so take never drives it per partition. If a caller
       // ever passes a selected partition here, both sides would read their own partition i, which
       // is not a global union partition.
@@ -141,9 +145,12 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
         interpretAt(leftPlan, leftOp, selectedPartition, preserveAbsence, ordinals),
         interpretAt(rightPlan, rightOp, selectedPartition, preserveAbsence, ordinals),
       )
-    case (Plan.DistinctOp(source), PhysicalOp.Dedupe(PhysicalOp.Exchange(child))) =>
+    case (
+          Plan.RelOp(Rel.Distinct(_, Some(_)), Vector(source)),
+          PhysicalOp.Dedupe(PhysicalOp.Exchange(child)),
+        ) =>
       DistinctColumns.run(source, child, selectedPartition, preserveAbsence, ordinals)
-    case (_: Plan.DistinctOp[_], _: PhysicalOp.Dedupe) =>
+    case (Plan.RelOp(Rel.Distinct(_, Some(_)), _), _: PhysicalOp.Dedupe) =>
       throw new ColumnarFallback("distinct needs an exchange")
     case (Plan.Source(partitions, _), PhysicalOp.Scan(kind, _)) =>
       val selected = selectPartition(partitions, selectedPartition)
@@ -188,23 +195,40 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
       FilterChain.run(logical, physical, selectedPartition, preserveAbsence, ordinals)
     case (Plan.MapOp(source, mapper), PhysicalOp.Project(child)) =>
       project(interpretAt(source, child, selectedPartition, preserveAbsence, ordinals), mapper)
-    case (logical, PhysicalOp.Pipeline(child, length)) =>
-      interpretPipeline(logical, child, length, selectedPartition, preserveAbsence, ordinals)
+    case (logical, PhysicalOp.Pipeline(child, steps)) =>
+      interpretPipeline(logical, child, steps, selectedPartition, preserveAbsence, ordinals)
     case (
-          Plan.KeysOp(Plan.GroupByKeyOp(source)),
-          PhysicalOp.Column(PhysicalOp.CountByKey(PhysicalOp.Exchange(child)), 0),
+          Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Key)), Vector(grouped)),
+          PhysicalOp.Column(
+            agg @ PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey),
+            0,
+          ),
         ) =>
-      // Boundary guard: take refuses an aggregate, so a selector never reaches this arm.
-      // The count node is the typed witness. This arm publishes distinct keys, not counts.
-      require(selectedPartition.isEmpty, "a partition selector cannot run an aggregate")
-      GroupByKeyKeysArms.columns(
-        source,
-        child,
-        selectedPartition,
-        preserveAbsence,
-        ordinals,
-      )
-    case (Plan.KeysOp(source), PhysicalOp.Column(child, 0)) =>
+      grouped match
+        case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), Vector(source)) =>
+          // Boundary guard: take refuses an aggregate, so a selector never reaches this arm.
+          // The count node is the typed witness. This arm publishes distinct keys, not counts.
+          require(selectedPartition.isEmpty, "a partition selector cannot run an aggregate")
+          GroupByKeyKeysArms.columns(
+            source,
+            child,
+            selectedPartition,
+            preserveAbsence,
+            ordinals,
+          )
+        case other =>
+          pairProjection(
+            other,
+            agg,
+            ordinal = 0,
+            selectedPartition = selectedPartition,
+            preserveAbsence = preserveAbsence,
+            ordinals = ordinals,
+          )
+    case (
+          Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Key)), Vector(source)),
+          PhysicalOp.Column(child, 0),
+        ) =>
       pairProjection(
         source,
         child,
@@ -213,7 +237,10 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
         preserveAbsence = preserveAbsence,
         ordinals = ordinals,
       )
-    case (Plan.ValuesOp(source), PhysicalOp.Column(child, 1)) =>
+    case (
+          Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Value)), Vector(source)),
+          PhysicalOp.Column(child, 1),
+        ) =>
       pairProjection(
         source,
         child,
@@ -241,9 +268,10 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
         mapper,
       )
     case (
-          Plan.ReduceByKeyOp(source, reduceFunc),
-          PhysicalOp.HashAggregate(PhysicalOp.Exchange(child), _),
+          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.ReduceByKey(fn))), Vector(source)),
+          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.HashAggregate(_)),
         ) =>
+      val reduceFunc = fn.asInstanceOf[(Any, Any) => Any]
       ExecutionRoute.reduceArm(source, child, reduceFunc) match
         case ExecutionRoute.Arm.IntLongReduce =>
           IntLongReduce.columns(
@@ -264,9 +292,10 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
             ordinals,
           )
     case (
-          Plan.ReduceByKeyOp(source, reduceFunc),
-          PhysicalOp.LongHashAggregate(PhysicalOp.Exchange(child)),
+          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.ReduceByKey(fn))), Vector(source)),
+          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.LongHashAggregate),
         ) =>
+      val reduceFunc = fn.asInstanceOf[(Any, Any) => Any]
       ReduceArms.longByKey(
         source,
         child,
@@ -276,9 +305,10 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
         ordinals,
       )
     case (
-          Plan.ReduceByKeyOp(source, reduceFunc),
-          PhysicalOp.StringHashAggregate(PhysicalOp.Exchange(child)),
+          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.ReduceByKey(fn))), Vector(source)),
+          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.StringHashAggregate),
         ) =>
+      val reduceFunc = fn.asInstanceOf[(Any, Any) => Any]
       ReduceArms.stringByKey(
         source,
         child,
@@ -288,8 +318,8 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
         ordinals,
       )
     case (
-          Plan.GroupByKeyOp(source),
-          PhysicalOp.GroupByKey(PhysicalOp.Exchange(child)),
+          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), Vector(source)),
+          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.GroupByKey),
         ) =>
       // Boundary guard: take refuses a group, so a selector never reaches this arm.
       require(selectedPartition.isEmpty, "a partition selector cannot run an aggregate")
@@ -299,12 +329,18 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
         case _ =>
           GroupByArms.columns(source, child, selectedPartition, preserveAbsence, ordinals)
     case (
-          Plan.CountByKeyOp(Plan.JoinOp(left, right, strategy)),
-          PhysicalOp.CountByKey(
-            PhysicalOp.HashJoin(
+          Plan.RelOp(
+            Rel.Aggregate(_, _, _, Some(AggKind.CountByKey)),
+            Vector(AsJoin(left, right, strategy)),
+          ),
+          PhysicalOp.Agg(
+            PhysicalOp.TypedJoin(
               PhysicalOp.Exchange(leftOp),
               PhysicalOp.Exchange(rightOp),
+              KernelChoice.HashJoin,
+              _,
             ),
+            AggForm.CountByKey,
           ),
         )
         if JoinLowering.acceptsShuffleHash(strategy) ||
@@ -313,8 +349,8 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
       require(selectedPartition.isEmpty, "a partition selector cannot run an aggregate")
       JoinCountByKey.columns(left, right, leftOp, rightOp, preserveAbsence, ordinals)
     case (
-          Plan.CountByKeyOp(source),
-          PhysicalOp.CountByKey(PhysicalOp.Exchange(child)),
+          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.CountByKey)), Vector(source)),
+          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey),
         ) =>
       ExecutionRoute.countArm(child) match
         case ExecutionRoute.CountArm.IntLong =>
@@ -333,9 +369,10 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
     case (plan, op) if ExtremumColumns.accepts(plan, op) =>
       ExtremumColumns.dispatch(plan, op, selectedPartition, preserveAbsence, ordinals)
     case (
-          Plan.ReduceByKeyOp(source, reduceFunc),
-          PhysicalOp.IntLongHashAggregate(PhysicalOp.Exchange(child)),
+          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.ReduceByKey(fn))), Vector(source)),
+          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.IntLongHashAggregate),
         ) =>
+      val reduceFunc = fn.asInstanceOf[(Any, Any) => Any]
       IntLongBinColumns.columns(
         source,
         child,
@@ -344,325 +381,48 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
         preserveAbsence,
         ordinals,
       )
-    case (
-          Plan.JoinOp(left, right, strategy),
-          PhysicalOp.HashJoin(PhysicalOp.Exchange(leftOp), PhysicalOp.Exchange(rightOp)),
-        ) if JoinLowering.acceptsShuffleHash(strategy) =>
-      hashJoinTriples(left, right, leftOp, rightOp, selectedPartition, preserveAbsence, ordinals)
-    case (
-          Plan.JoinOp(left, right, strategy),
-          PhysicalOp.HashJoin(PhysicalOp.Exchange(leftOp), PhysicalOp.Exchange(rightOp)),
-        ) if JoinLowering.hintedInnerHashed(strategy) =>
-      hashJoinTriples(left, right, leftOp, rightOp, selectedPartition, preserveAbsence, ordinals)
-    case (plan, op) if IntLongJoinColumns.accepts(plan, op) =>
-      IntLongJoinColumns.inner(plan, op, selectedPartition, preserveAbsence, ordinals)
-    case (
-          Plan.JoinOp(left, right, strategy),
-          PhysicalOp.LongHashJoin(PhysicalOp.Exchange(leftOp), PhysicalOp.Exchange(rightOp)),
-        ) if JoinLowering.acceptsShuffleHash(strategy) =>
-      // Boundary guard: take refuses a join, so a selector never reaches this arm.
-      require(selectedPartition.isEmpty, "a partition selector cannot run a join")
-      PipelineJoinArms.longInner(
-        left,
-        right,
-        leftOp,
-        rightOp,
-        selectedPartition,
-        preserveAbsence,
-        ordinals,
-      )
-    case (
-          Plan.JoinOp(left, right, strategy),
-          PhysicalOp.StringHashJoin(PhysicalOp.Exchange(leftOp), PhysicalOp.Exchange(rightOp)),
-        ) if JoinLowering.acceptsShuffleHash(strategy) =>
-      // Boundary guard: take refuses a join, so a selector never reaches this arm.
-      // A key or value stack on either side keeps the survivor index, including one filter. Both
-      // dense sides stay on the batch exchange.
-      require(selectedPartition.isEmpty, "a partition selector cannot run a join")
-      Columns.StringTriples(
-        StringJoinArms.inner(
-          left,
-          right,
-          leftOp,
-          rightOp,
-          selectedPartition,
-          preserveAbsence,
-          ordinals,
-        ),
-      )
-    case (
-          Plan.JoinOp(left, right, Some(Plan.JoinStrategy.SortMerge)),
-          PhysicalOp.SortMergeJoin(
-            PhysicalOp.Exchange(leftOp),
-            PhysicalOp.Exchange(rightOp),
-          ),
-        ) =>
-      // Boundary guard: take refuses a join, so a selector never reaches this arm.
-      require(selectedPartition.isEmpty, "a partition selector cannot run a join")
-      PipelineJoinArms.sortMergeInner(
-        left,
-        right,
-        leftOp,
-        rightOp,
-        selectedPartition,
-        preserveAbsence,
-        ordinals,
-      )
-    case (
-          Plan.JoinOp(left, right, Some(Plan.JoinStrategy.SortMerge)),
-          PhysicalOp.LongSortMergeJoin(
-            PhysicalOp.Exchange(leftOp),
-            PhysicalOp.Exchange(rightOp),
-          ),
-        ) =>
-      // Boundary guard: take refuses a join, so a selector never reaches this arm.
-      require(selectedPartition.isEmpty, "a partition selector cannot run a join")
-      PipelineJoinArms.longSortMerge(
-        left,
-        right,
-        leftOp,
-        rightOp,
-        selectedPartition,
-        preserveAbsence,
-        ordinals,
-      )
-    case (
-          Plan.JoinOp(left, right, Some(Plan.JoinStrategy.SortMerge)),
-          PhysicalOp.StringSortMergeJoin(
-            PhysicalOp.Exchange(leftOp),
-            PhysicalOp.Exchange(rightOp),
-          ),
-        ) =>
-      // Boundary guard: take refuses a join, so a selector never reaches this arm.
-      require(selectedPartition.isEmpty, "a partition selector cannot run a join")
-      PipelineJoinArms.stringSortMerge(
-        left,
-        right,
-        leftOp,
-        rightOp,
-        selectedPartition,
-        preserveAbsence,
-        ordinals,
-      )
-    case (
-          Plan.JoinOp(left, right, None | Some(Plan.JoinStrategy.Broadcast)),
-          PhysicalOp.BroadcastJoin(leftOp, rightOp, buildSide),
-        ) =>
-      // Boundary guard: take refuses a join, so a selector never reaches this arm.
-      require(selectedPartition.isEmpty, "a partition selector cannot run a join")
-      PipelineJoinArms.broadcastInner(
-        left,
-        right,
-        leftOp,
-        rightOp,
+    case (plan, PhysicalOp.TypedJoin(leftChild, rightChild, choice, buildSide)) =>
+      JoinDispatch.run(
+        plan,
+        leftChild,
+        rightChild,
+        choice,
         buildSide,
         selectedPartition,
         preserveAbsence,
         ordinals,
       )
     case (
-          Plan.JoinOp(left, right, None | Some(Plan.JoinStrategy.Broadcast)),
-          PhysicalOp.LongBroadcastJoin(leftOp, rightOp, buildSide),
+          Plan.RelOp(Rel.Sort(_, _, Some(SortKind.IntValueDesc)), Vector(source)),
+          PhysicalOp.Sort(child, SortForm.SortByIntValueDesc),
         ) =>
-      // Boundary guard: take refuses a join, so a selector never reaches this arm.
-      require(selectedPartition.isEmpty, "a partition selector cannot run a join")
-      PipelineJoinArms.broadcastInnerLong(
-        left,
-        right,
-        leftOp,
-        rightOp,
-        buildSide,
-        selectedPartition,
-        preserveAbsence,
-        ordinals,
-      )
-    case (
-          Plan.JoinOp(left, right, None | Some(Plan.JoinStrategy.Broadcast)),
-          PhysicalOp.StringBroadcastJoin(leftOp, rightOp, buildSide),
-        ) =>
-      // Boundary guard: take refuses a join, so a selector never reaches this arm.
-      require(selectedPartition.isEmpty, "a partition selector cannot run a join")
-      PipelineJoinArms.broadcastInnerString(
-        left,
-        right,
-        leftOp,
-        rightOp,
-        buildSide,
-        selectedPartition,
-        preserveAbsence,
-        ordinals,
-      )
-    case (
-          Plan.LeftOuterJoinOp(left, right, Some(Plan.JoinStrategy.Broadcast)),
-          PhysicalOp.BroadcastLeftOuter(leftOp, rightOp),
-        ) =>
-      // Boundary guard: take refuses a join, so a selector never reaches this arm.
-      require(selectedPartition.isEmpty, "a partition selector cannot run a join")
-      PipelineJoinArms.broadcastLeft(
-        left,
-        right,
-        leftOp,
-        rightOp,
-        selectedPartition,
-        preserveAbsence,
-        ordinals,
-      )
-    case (
-          Plan.LeftOuterJoinOp(left, right, strategy),
-          PhysicalOp.HashLeftOuter(
-            PhysicalOp.Exchange(leftOp),
-            PhysicalOp.Exchange(rightOp),
-          ),
-        ) if JoinLowering.acceptsShuffleHash(strategy) =>
-      // Boundary guard: take refuses a join, so a selector never reaches this arm.
-      require(selectedPartition.isEmpty, "a partition selector cannot run a join")
-      PipelineJoinArms.hashLeft(
-        left,
-        right,
-        leftOp,
-        rightOp,
-        selectedPartition,
-        preserveAbsence,
-        ordinals,
-      )
-    case (
-          Plan.RightOuterJoinOp(left, right, Some(Plan.JoinStrategy.Broadcast)),
-          PhysicalOp.BroadcastRightOuter(leftOp, rightOp),
-        ) =>
-      // Boundary guard: take refuses a join, so a selector never reaches this arm.
-      require(selectedPartition.isEmpty, "a partition selector cannot run a join")
-      PipelineJoinArms.broadcastRight(
-        left,
-        right,
-        leftOp,
-        rightOp,
-        selectedPartition,
-        preserveAbsence,
-        ordinals,
-      )
-    case (
-          Plan.RightOuterJoinOp(left, right, strategy),
-          PhysicalOp.HashRightOuter(
-            PhysicalOp.Exchange(leftOp),
-            PhysicalOp.Exchange(rightOp),
-          ),
-        ) if JoinLowering.acceptsShuffleHash(strategy) =>
-      // Boundary guard: take refuses a join, so a selector never reaches this arm.
-      require(selectedPartition.isEmpty, "a partition selector cannot run a join")
-      PipelineJoinArms.hashRight(
-        left,
-        right,
-        leftOp,
-        rightOp,
-        selectedPartition,
-        preserveAbsence,
-        ordinals,
-      )
-    case (
-          Plan.FullOuterJoinOp(left, right, Some(Plan.JoinStrategy.Broadcast)),
-          PhysicalOp.BroadcastFullOuter(leftOp, rightOp),
-        ) =>
-      // Boundary guard: take refuses a join, so a selector never reaches this arm.
-      require(selectedPartition.isEmpty, "a partition selector cannot run a join")
-      PipelineJoinArms.broadcastFull(
-        left,
-        right,
-        leftOp,
-        rightOp,
-        selectedPartition,
-        preserveAbsence,
-        ordinals,
-      )
-    case (
-          Plan.FullOuterJoinOp(left, right, strategy),
-          PhysicalOp.HashFullOuter(
-            PhysicalOp.Exchange(leftOp),
-            PhysicalOp.Exchange(rightOp),
-          ),
-        ) if JoinLowering.acceptsShuffleHash(strategy) =>
-      // Boundary guard: take refuses a join, so a selector never reaches this arm.
-      require(selectedPartition.isEmpty, "a partition selector cannot run a join")
-      PipelineJoinArms.hashFull(
-        left,
-        right,
-        leftOp,
-        rightOp,
-        selectedPartition,
-        preserveAbsence,
-        ordinals,
-      )
-    case (
-          Plan.LeftOuterJoinOp(left, right, Some(Plan.JoinStrategy.SortMerge)),
-          PhysicalOp.SortMergeLeftOuter(
-            PhysicalOp.Exchange(leftOp),
-            PhysicalOp.Exchange(rightOp),
-          ),
-        ) =>
-      // Boundary guard: take refuses a join, so a selector never reaches this arm.
-      require(selectedPartition.isEmpty, "a partition selector cannot run a join")
-      PipelineJoinArms.sortMergeLeft(
-        left,
-        right,
-        leftOp,
-        rightOp,
-        selectedPartition,
-        preserveAbsence,
-        ordinals,
-      )
-    case (
-          Plan.RightOuterJoinOp(left, right, Some(Plan.JoinStrategy.SortMerge)),
-          PhysicalOp.SortMergeRightOuter(
-            PhysicalOp.Exchange(leftOp),
-            PhysicalOp.Exchange(rightOp),
-          ),
-        ) =>
-      // Boundary guard: take refuses a join, so a selector never reaches this arm.
-      require(selectedPartition.isEmpty, "a partition selector cannot run a join")
-      PipelineJoinArms.sortMergeRight(
-        left,
-        right,
-        leftOp,
-        rightOp,
-        selectedPartition,
-        preserveAbsence,
-        ordinals,
-      )
-    case (
-          Plan.FullOuterJoinOp(left, right, Some(Plan.JoinStrategy.SortMerge)),
-          PhysicalOp.SortMergeFullOuter(
-            PhysicalOp.Exchange(leftOp),
-            PhysicalOp.Exchange(rightOp),
-          ),
-        ) =>
-      // Boundary guard: take refuses a join, so a selector never reaches this arm.
-      require(selectedPartition.isEmpty, "a partition selector cannot run a join")
-      PipelineJoinArms.sortMergeFull(
-        left,
-        right,
-        leftOp,
-        rightOp,
-        selectedPartition,
-        preserveAbsence,
-        ordinals,
-      )
-    case (Plan.SortByIntValueDescOp(source), PhysicalOp.SortByIntValueDesc(child)) =>
       // Boundary guard: take uses the heap arm, so a selector never reaches this collect path.
       require(selectedPartition.isEmpty, "a partition selector cannot run a sort")
       SortArms.sort(source, child, ordinals)
-    case (Plan.SortByIntKeyOp(source), PhysicalOp.SortByIntKey(child)) =>
+    case (
+          Plan.RelOp(Rel.Sort(_, _, Some(SortKind.IntKey)), Vector(source)),
+          PhysicalOp.Sort(child, SortForm.SortByIntKey),
+        ) =>
       // Boundary guard: take runs the whole sort, so a selector never reaches this arm.
       require(selectedPartition.isEmpty, "a partition selector cannot run a sort")
       // The handoff copies the survivor index, drops those source batches, then radix-sorts.
-      SelectedSort.intKey(source, child, ordinals)
-    case (Plan.SortByLongKeyOp(source), PhysicalOp.SortByLongKey(child)) =>
+      // `Plan` is invariant. The kind names an int-pair source.
+      SelectedSort.intKey(source.asInstanceOf[Plan[(Int, Int)]], child, ordinals)
+    case (
+          Plan.RelOp(Rel.Sort(_, _, Some(SortKind.LongKey)), Vector(source)),
+          PhysicalOp.Sort(child, SortForm.SortByLongKey),
+        ) =>
       // Boundary guard: take runs the whole sort, so a selector never reaches this arm.
       require(selectedPartition.isEmpty, "a partition selector cannot run a sort")
       // The `None` path is a scan or one long-pair project. Those write both columns. One key or
       // value filter above that project keeps a survivor index of the projected batches. The slot
       // is not applied to the scan under the project. RankSplitLong sorts that index and does not
-      // call visitKeys.
-      SelectedSort.longKey(source, child, ordinals)
-    case (Plan.SortByStringKeyOp(source), PhysicalOp.SortByStringKey(child)) =>
+      // call visitKeys. `Plan` is invariant. The kind names a long-pair source.
+      SelectedSort.longKey(source.asInstanceOf[Plan[(Long, Long)]], child, ordinals)
+    case (
+          Plan.RelOp(Rel.Sort(_, _, Some(SortKind.StringKey)), Vector(source)),
+          PhysicalOp.Sort(child, SortForm.SortByStringKey),
+        ) =>
       // Boundary guard: take runs the whole sort, so a selector never reaches this arm.
       require(selectedPartition.isEmpty, "a partition selector cannot run a sort")
       // String-pair encode keeps a null key. A null key orders as "" and stays null. A filter
@@ -698,7 +458,10 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
           )
           StringRankSplitRuns.sortAndSplit(batches, width, workers, ColumnarPlanner.activeConf)
       Columns.StringPairs(sorted)
-    case (Plan.SortByLongValueDescOp(source), PhysicalOp.SortByLongValueDesc(child)) =>
+    case (
+          Plan.RelOp(Rel.Sort(_, _, Some(SortKind.LongValueDesc)), Vector(source)),
+          PhysicalOp.Sort(child, SortForm.SortByLongValueDesc),
+        ) =>
       require(selectedPartition.isEmpty, "a partition selector cannot run a sort")
       Columns.LongPairs(
         ValueSort.longPairs(
@@ -714,7 +477,10 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
           ColumnarPlanner.shuffleWidth,
         ),
       )
-    case (Plan.SortByStringValueDescOp(source), PhysicalOp.SortByStringValueDesc(child)) =>
+    case (
+          Plan.RelOp(Rel.Sort(_, _, Some(SortKind.StringValueDesc)), Vector(source)),
+          PhysicalOp.Sort(child, SortForm.SortByStringValueDesc),
+        ) =>
       require(selectedPartition.isEmpty, "a partition selector cannot run a sort")
       Columns.StringPairs(
         ValueSort.stringPairs(
@@ -733,10 +499,6 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
     case (plan, op) if IntLongSortColumns.accepts(plan, op) =>
       require(selectedPartition.isEmpty, "a partition selector cannot run a sort")
       IntLongSortColumns.dispatch(plan, op, ordinals)
-    case (plan, op) if OuterArms.accepts(plan, op) =>
-      // Boundary guard: take refuses a join, so a selector never reaches this arm.
-      require(selectedPartition.isEmpty, "a partition selector cannot run a join")
-      OuterArms.run(plan, op, selectedPartition, ordinals)
     case _ =>
       throw new IllegalStateException(
         s"physical tree does not match ${plan.getClass.getSimpleName}",

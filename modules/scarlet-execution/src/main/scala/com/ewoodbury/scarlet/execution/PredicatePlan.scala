@@ -4,7 +4,7 @@ import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.api.IntJoinTriplePredicate
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.core.{Plan, Rel}
 
 /**
  * One compiled filter stack.
@@ -299,6 +299,13 @@ private[execution] object PredicatePlan:
   private def one(plan: Plan[_], op: PhysicalOp): Option[(Plan[_], PhysicalOp, Layer)] =
     (plan, op) match
       case (Plan.FilterOp(source, predicate), PhysicalOp.Filter(child, slot)) =>
+        Some((source, child, Layer(predicate, slot)))
+      // A one-filter element rel lowers to one [[PhysicalOp.Filter]]. The closure is on the rel.
+      // The scan under that filter is the rel's source.
+      case (
+            Plan.RelOp(Rel.FilterOpaque(Rel.ElemScan(_), predicate), Vector(source)),
+            PhysicalOp.Filter(child, slot),
+          ) =>
         Some((source, child, Layer(predicate, slot)))
       case (Plan.FilterKeysOp(source, predicate), PhysicalOp.Filter(child, PhysicalOp.Slot.Key)) =>
         Some((source, child, Layer(predicate, PhysicalOp.Slot.Key)))

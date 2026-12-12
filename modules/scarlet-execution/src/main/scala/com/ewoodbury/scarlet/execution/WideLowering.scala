@@ -16,13 +16,7 @@ private[execution] object WideLowering:
     case PhysicalOp.WideFilter(child, _, _) =>
       fieldsOf(child)
     case PhysicalOp.WideProject(_, _, fields) => Some(fields)
-    case PhysicalOp.WideHashJoin(left, right, _, rightKey) =>
-      joinedFields(left, right, rightKey)
-    case PhysicalOp.WideBroadcastJoin(left, right, _, rightKey) =>
-      joinedFields(left, right, rightKey)
-    case PhysicalOp.WideHashLeftJoin(left, right, _, rightKey) =>
-      joinedFields(left, right, rightKey)
-    case PhysicalOp.WideBroadcastLeftJoin(left, right, _, rightKey) =>
+    case PhysicalOp.WideJoin(left, right, _, rightKey, _) =>
       joinedFields(left, right, rightKey)
     case PhysicalOp.WideGroup(child, key, measure, key2, distinct, textMin) =>
       fieldsOf(child).flatMap { fields =>
@@ -34,8 +28,7 @@ private[execution] object WideLowering:
     case PhysicalOp.WideSort(child, _) => fieldsOf(child)
     case PhysicalOp.WideLimit(child, _, _) => fieldsOf(child)
     case PhysicalOp.WideDistinct(child) => fieldsOf(child)
-    case PhysicalOp.WideIntersect(left, right, _) => sameFields(left, right)
-    case PhysicalOp.WideExcept(left, right, _) => sameFields(left, right)
+    case PhysicalOp.WideSetOp(left, right, _, _) => sameFields(left, right)
     case PhysicalOp.WideWindow(child, _, _, calls, _) =>
       fieldsOf(child).map(fields => fields ++ calls.map(call => WindowFn.fieldOf(call, fields)))
     case PhysicalOp.Union(left, right) => sameFields(left, right)

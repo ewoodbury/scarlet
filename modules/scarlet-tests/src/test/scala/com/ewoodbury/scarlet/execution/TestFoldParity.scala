@@ -8,7 +8,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.{BatchCodec, ColumnBatch, ColumnReduce}
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{ColumnPick, Plan, Rel, ScarletConf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -61,7 +61,7 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     agreeLong("long pipeline 4", longPipe3.map(_ * 10L), "Pipeline4(Scan)")
     agreeDouble("double pipeline 4", doublePipe3.map(_ * 10.0), "Pipeline4(Scan)")
 
-    agreeInt("five int maps", plus(ints, 5), "Project(Pipeline4(Scan))")
+    agreeInt("five int maps", plus(ints, 5), "Pipeline5(Scan)")
   }
 
   "string folds" should "agree on an empty string, a null cell, and contradicted literals" in {
@@ -290,8 +290,16 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   private def gatheredSum(plan: Plan[Int]): Long =
     val projected = ColumnarPlanner.lower(plan).getOrElse(fail("expected a columnar plan"))
     val (source, child, ordinal) = (plan, projected) match
-      case (Plan.KeysOp(source), PhysicalOp.Column(child, 0)) => (source, child, 0)
-      case (Plan.ValuesOp(source), PhysicalOp.Column(child, 1)) => (source, child, 1)
+      case (
+            Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Key)), Vector(source)),
+            PhysicalOp.Column(child, 0),
+          ) =>
+        (source, child, 0)
+      case (
+            Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Value)), Vector(source)),
+            PhysicalOp.Column(child, 1),
+          ) =>
+        (source, child, 1)
       case _ => fail(s"expected a pair projection, got $projected")
     val batches = ColumnarInterpreter.pairsOf(
       ColumnarInterpreter.interpret(source, child, None, preserveAbsence = true),

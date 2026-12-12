@@ -199,13 +199,13 @@ class TestSqlLikeOr extends AnyFlatSpec with Matchers with SqlBatch:
       RelOf.fromWide(other).getOrElse(fail(s"expected Rel, found $other"))
 
   private def computes(rel: Rel): List[ColumnExpr] = rel match
-    case Rel.Project(input, spec) =>
+    case Rel.Project(input, spec, None) =>
       spec.toList.flatMap(o => calls(o._1)).distinct.map(_.op) ++ computes(input)
     case _ => Nil
 
   private def calls(expr: Expr): List[Expr.Call] = expr match
     case call @ Expr.Call(_, args) => call :: args.toList.flatMap(calls)
-    case Expr.Col(_) => Nil
+    case Expr.Col(_) | Expr.Opaque(_, _, _, _) => Nil
 
   private def ops(exprs: List[ColumnExpr]): List[CompareOp] =
     exprs.collect { case ColumnExpr.Compare(op, _, _) => op }

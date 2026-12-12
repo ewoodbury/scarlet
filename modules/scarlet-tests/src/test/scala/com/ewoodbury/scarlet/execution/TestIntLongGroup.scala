@@ -49,7 +49,9 @@ class TestIntLongGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     val lowered = ColumnarPlanner.lower(grouped.plan)
     lowered.map(_.shape) shouldBe Some("GroupByKey(Exchange(IntLongMapValue(Scan)))")
     lowered match
-      case Some(PhysicalOp.GroupByKey(PhysicalOp.Exchange(_: PhysicalOp.IntLongMapValue))) =>
+      case Some(
+            PhysicalOp.Agg(PhysicalOp.Exchange(_: PhysicalOp.IntLongMapValue), AggForm.GroupByKey),
+          ) =>
         succeed
       case other => fail(s"expected the int-long group, got $other")
 

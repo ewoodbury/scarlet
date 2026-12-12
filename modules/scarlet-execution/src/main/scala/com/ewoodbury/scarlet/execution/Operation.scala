@@ -64,7 +64,7 @@ enum WideOpKind:
  * Structured description of a wide operation attached to a shuffle stage. This is the execution
  * dispatch record: StageExecutor executes a shuffle stage by pattern-matching on it.
  */
-sealed trait WideOp
+sealed trait WideOp { def meta: WideOpMeta }
 
 // Concrete wide operation implementations
 final case class GroupByKeyWideOp(meta: SimpleWideOpMeta) extends WideOp
@@ -192,9 +192,10 @@ object Operation {
     case Plan.MapOp(_, f) => MapOp(f.asInstanceOf[Any => Any])
     case Plan.FilterOp(_, p) => FilterOp(p.asInstanceOf[Any => Boolean])
     case Plan.FlatMapOp(_, f) => FlatMapOp(f.asInstanceOf[Any => IterableOnce[Any]])
-    case Plan.DistinctOp(_) => DistinctOp[Any]()
-    case Plan.KeysOp(_) => KeysOp[Any, Any]().asInstanceOf[Operation[Any, Any]]
-    case Plan.ValuesOp(_) => ValuesOp[Any, Any]().asInstanceOf[Operation[Any, Any]]
+    case Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Key)), _) =>
+      KeysOp[Any, Any]().asInstanceOf[Operation[Any, Any]]
+    case Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Value)), _) =>
+      ValuesOp[Any, Any]().asInstanceOf[Operation[Any, Any]]
     case Plan.MapValuesOp(_, f) =>
       MapValuesOp[Any, Any, Any](f.asInstanceOf[Any => Any]).asInstanceOf[Operation[Any, Any]]
     case Plan.MapIntKeyOp(_, f) =>
@@ -223,9 +224,7 @@ object Operation {
       conf: com.ewoodbury.scarlet.core.ScarletConf,
   ): Boolean = {
     plan match {
-      case _: Plan.GroupByKeyOp[_, _] | _: Plan.CountByKeyOp[_, _] | _: Plan.ReduceByKeyOp[_, _] |
-          _: Plan.CountSumByKeyOp | _: Plan.CountSumByLongKeyOp | _: Plan.CountSumByStringKeyOp |
-          _: Plan.CountSumByIntLongKeyOp | _: Plan.ExtremumByKeyOp =>
+      case Plan.RelOp(Rel.Aggregate(_, _, _, Some(_)), _) =>
         // Already hash-partitioned at the default shuffle width.
         upstreamPartitioning.exists(_.isHashPartitioned(conf.defaultShufflePartitions))
 

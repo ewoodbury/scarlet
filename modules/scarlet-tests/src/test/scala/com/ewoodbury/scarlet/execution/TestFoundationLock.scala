@@ -49,9 +49,9 @@ class TestFoundationLock extends FoundationPaths:
     found.choice shouldBe KernelChoice.IntLongProjectSum
     found.root.shape shouldBe "HashAggregate(Exchange(IntLongMapValue(Scan)))"
     found.root match
-      case PhysicalOp.HashAggregate(
+      case PhysicalOp.Agg(
             PhysicalOp.Exchange(_: PhysicalOp.IntLongMapValue),
-            PhysicalOp.HashAggregateTag.IntLongSum,
+            AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntLongSum),
           ) =>
         succeed
       case other => fail(s"expected an int-long sum aggregate, got $other")

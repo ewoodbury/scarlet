@@ -72,24 +72,24 @@ class TestProjectBinding extends AnyFlatSpec with Matchers with BeforeAndAfterEa
 
   "ProjectBinding" should "ask the binder for an accepted int map" in {
     val mapped = lower(Plan.MapOp(ints, (value: Int) => value + 1))
-    mapped.map(_.shape) shouldBe Some("Project(Scan)")
+    mapped.map(_.shape) shouldBe Some("Pipeline1(Scan)")
     ColumnBinding.chooseCallsForTest shouldBe 1
-    follows(mapped, Operator.Project, KernelChoice.Project)
+    follows(mapped, Operator.Pipeline, KernelChoice.Pipeline)
   }
 
   it should "ask for a long, double, and string map" in {
     val longMap = lower(Plan.MapOp(longs, (value: Long) => value + 1L))
-    longMap.map(_.shape) shouldBe Some("Project(Scan)")
+    longMap.map(_.shape) shouldBe Some("Pipeline1(Scan)")
     ColumnBinding.chooseCallsForTest shouldBe 1
-    follows(longMap, Operator.Project, KernelChoice.Project)
+    follows(longMap, Operator.Pipeline, KernelChoice.Pipeline)
     val doubleMap = lower(Plan.MapOp(doubles, (value: Double) => value + 1.0))
-    doubleMap.map(_.shape) shouldBe Some("Project(Scan)")
+    doubleMap.map(_.shape) shouldBe Some("Pipeline1(Scan)")
     ColumnBinding.chooseCallsForTest shouldBe 1
-    follows(doubleMap, Operator.Project, KernelChoice.Project)
+    follows(doubleMap, Operator.Pipeline, KernelChoice.Pipeline)
     val stringMap = lower(Plan.MapOp(strings, (value: String) => value + "!"))
-    stringMap.map(_.shape) shouldBe Some("Project(Scan)")
+    stringMap.map(_.shape) shouldBe Some("Pipeline1(Scan)")
     ColumnBinding.chooseCallsForTest shouldBe 1
-    follows(stringMap, Operator.Project, KernelChoice.Project)
+    follows(stringMap, Operator.Pipeline, KernelChoice.Pipeline)
   }
 
   it should "ask for a pipeline of two int maps" in {
@@ -140,7 +140,9 @@ class TestProjectBinding extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     ColumnBinding.chooseCallsForTest should be > 0
     ColumnBinding.asked(child, Operator.Project).shouldBeEmpty
     ColumnBinding.resetChooseCallsForTest()
-    ProjectBinding.pipeline(child, 2).shouldBeEmpty
+    ProjectBinding
+      .pipeline(child, List.fill(2)(ColumnarPlanner.ElementStep.Filter(())))
+      .shouldBeEmpty
     ColumnBinding.chooseCallsForTest should be > 0
     ColumnBinding.asked(child, Operator.Pipeline).shouldBeEmpty
   }

@@ -1,5 +1,5 @@
 package com.ewoodbury.scarlet.execution
-import com.ewoodbury.scarlet.core.{Partition, Plan}
+import com.ewoodbury.scarlet.core.{Partition, Plan, TypedJoin}
 import com.ewoodbury.scarlet.execution.schema.*
 import com.ewoodbury.scarlet.execution.schema.ColumnBinding.{
   NullAdmission,
@@ -42,7 +42,7 @@ class TestFilterBinding extends BindingSources:
   )
 
   private val projected: Plan[(Int, Long)] = Plan.MapOp(
-    Plan.JoinOp(intPairs, rightPairs, None),
+    TypedJoin.inner(intPairs, rightPairs, TypedJoin.hint(None)),
     (row: (Int, (Int, Int))) => (row._1, row._2._1.toLong),
   )
 
@@ -118,7 +118,7 @@ class TestFilterBinding extends BindingSources:
   }
 
   it should "leave filterKeys on an unprojected int join empty" in {
-    val joined = Plan.JoinOp(intPairs, rightPairs, None)
+    val joined = TypedJoin.inner(intPairs, rightPairs, TypedJoin.hint(None))
     val columns = Vector(
       ColumnLayout(ColumnType.Int32, NullPolicy.Nullable),
       ColumnLayout(ColumnType.Int32, NullPolicy.Nullable),

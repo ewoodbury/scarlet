@@ -8,7 +8,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.core.{Plan, SortKind, TypedAggregate, TypedJoin, TypedSort}
 import com.ewoodbury.scarlet.execution.schema.{Describe, KernelChoice}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -97,14 +97,14 @@ class TestAdmissionLedger extends AnyFlatSpec with BeforeAndAfterEach with Colum
   }
 
   it should "tag the roots that are not the case name, and refuse without a tag" in {
-    val joined = Plan.JoinOp(pairSource, rightPairSource, None)
+    val joined = TypedJoin.inner(pairSource, rightPairSource, TypedJoin.hint(None))
     val projected = Plan.MapOp(
       joined,
       (row: (Int, (Int, Int))) => (row._1, row._2._1.toLong),
     )
-    val summed = Plan.ReduceByKeyOp(projected, (left: Long, right: Long) => left + right)
+    val summed = TypedAggregate.reduce(projected, (left: Long, right: Long) => left + right)
     Describe
-      .describe(Plan.CountByKeyOp(joined), QueryContext.compatibility)
+      .describe(TypedAggregate.count(joined), QueryContext.compatibility)
       .map(_.choice) shouldBe Some(
       KernelChoice.CountThroughProbe,
     )
@@ -117,7 +117,10 @@ class TestAdmissionLedger extends AnyFlatSpec with BeforeAndAfterEach with Colum
       KernelChoice.JoinProbeSum,
     )
     Describe
-      .describe(Plan.SortByIntValueDescOp(pairSource), QueryContext.compatibility)
+      .describe(
+        TypedSort.plan[(Int, Int)](pairSource, SortKind.IntValueDesc),
+        QueryContext.compatibility,
+      )
       .map(_.choice) shouldBe Some(
       KernelChoice.SortByIntValueDesc,
     )

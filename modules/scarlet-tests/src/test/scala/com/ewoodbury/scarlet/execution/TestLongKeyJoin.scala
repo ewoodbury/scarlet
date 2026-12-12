@@ -5,7 +5,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{Plan, ScarletConf, TypedJoin}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -182,7 +182,10 @@ class TestLongKeyJoin
     )
     val joined = left.join(right)
     joined.plan match
-      case Plan.JoinOp(Plan.Source(_, leftDescriptor), Plan.Source(_, rightDescriptor), _) =>
+      case Plan.RelOp(
+            _,
+            Vector(Plan.Source(_, leftDescriptor), Plan.Source(_, rightDescriptor)),
+          ) =>
         leftDescriptor shouldBe Plan.SourceDescriptor.Unknown
         rightDescriptor shouldBe Plan.SourceDescriptor.Unknown
       case other => fail(s"expected an unknown-descriptor join, got $other")
@@ -311,9 +314,12 @@ class TestLongKeyJoin
     val left = DistCollection.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 4)
     val right = DistCollection.ofLongPairs(Array(1L, 3L), Array(100L, 30L), 4)
     val hint = Some(Plan.JoinStrategy.Broadcast)
-    val leftOuter = DistCollection(Plan.LeftOuterJoinOp(left.plan, right.plan, hint))
-    val rightOuter = DistCollection(Plan.RightOuterJoinOp(left.plan, right.plan, hint))
-    val fullOuter = DistCollection(Plan.FullOuterJoinOp(left.plan, right.plan, hint))
+    val leftOuter =
+      DistCollection(TypedJoin.leftOuter(left.plan, right.plan, TypedJoin.hint(hint)))
+    val rightOuter =
+      DistCollection(TypedJoin.rightOuter(left.plan, right.plan, TypedJoin.hint(hint)))
+    val fullOuter =
+      DistCollection(TypedJoin.fullOuter(left.plan, right.plan, TypedJoin.hint(hint)))
     ColumnarPlanner.lower(leftOuter.plan).map(_.shape) shouldBe Some(
       "LongBroadcastLeftOuter(Scan, Scan)",
     )

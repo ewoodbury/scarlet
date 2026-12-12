@@ -4,10 +4,16 @@ package com.ewoodbury.scarlet.core
  * A column expression as a tree over input ordinals. `Call(op, args)` applies `op`, whose operand
  * ordinals index `args`, so `Call(Add(0, 1), Vector(Col(3), Col(5)))` is column 3 plus column 5.
  * Kinds and semantics are those of [[ColumnExpr]].
+ *
+ * `Opaque(fn, inputs, kind, witness)` is a typed closure over its inputs, yielding `kind`. It is
+ * built only from a proven specialized signature (`witness`, e.g. `apply$mcII$sp`), so an executor
+ * runs it without boxing. It is a barrier: [[Optimize]] never merges, duplicates, drops, or moves
+ * a row operator across it, so the closure runs once per input row, like the typed row path.
  */
 enum Expr:
   case Col(at: Int)
   case Call(op: ColumnExpr, args: Vector[Expr])
+  case Opaque(fn: AnyRef, inputs: Vector[Expr], kind: ColumnKind, witness: String)
 
 object Expr:
 
@@ -23,21 +29,24 @@ object Expr:
   def substitute(expr: Expr, at: Int => Expr): Expr = expr match
     case Col(ordinal) => at(ordinal)
     case Call(op, args) => Call(op, args.map(substitute(_, at)))
+    case Opaque(fn, inputs, kind, witness) =>
+      Opaque(fn, inputs.map(substitute(_, at)), kind, witness)
 
   /** Every column leaf moved by `at`, or `None` when one does not map. */
-  def moved(expr: Expr, at: Int => Option[Int]): Option[Expr] = expr match
-    case Col(ordinal) => at(ordinal).map(Col(_))
-    case Call(op, args) =>
-      args
-        .foldLeft(Option(Vector.empty[Expr]))((done, arg) =>
-          done.flatMap(d => moved(arg, at).map(d :+ _)),
-        )
-        .map(Call(op, _))
+  def moved(expr: Expr, at: Int => Option[Int]): Option[Expr] =
+    def all(args: Vector[Expr]) = args.foldLeft(Option(Vector.empty[Expr]))((done, arg) =>
+      done.flatMap(d => moved(arg, at).map(d :+ _)),
+    )
+    expr match
+      case Col(ordinal) => at(ordinal).map(Col(_))
+      case Call(op, args) => all(args).map(Call(op, _))
+      case Opaque(fn, inputs, kind, witness) => all(inputs).map(Opaque(fn, _, kind, witness))
 
   /** Input ordinals the tree reads. */
   def columns(expr: Expr): Set[Int] = expr match
     case Col(ordinal) => Set(ordinal)
     case Call(_, args) => args.flatMap(columns).toSet
+    case Opaque(_, inputs, _, _) => inputs.flatMap(columns).toSet
 
   /** Kind of `expr` over `fields`, or `None` when some node does not apply. */
   def kind(expr: Expr, fields: Vector[ColumnField]): Option[ColumnKind] = expr match
@@ -49,6 +58,7 @@ object Expr:
       if kinds.forall(_.isDefined) then
         ColumnExpr.resultKind(op, kinds.flatten.map(ColumnField("a", _)))
       else None
+    case Opaque(_, inputs, out, _) => Option.when(inputs.forall(kind(_, fields).isDefined))(out)
 
   /** Output fields of `spec` over `input`; a kept column under its own name is the same field. */
   @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.While"))
@@ -75,6 +85,12 @@ object Expr:
     case Call(op, args) if args.forall(_.isInstanceOf[Col]) =>
       Some(ColumnExpr.mapOperands(op, i => args(i) match { case Col(at) => at; case _ => i }))
     case _ => None
+
+  /** True when some node of `expr` is an [[Expr.Opaque]] closure. */
+  def opaque(expr: Expr): Boolean = expr match
+    case Col(_) => false
+    case Call(_, args) => args.exists(opaque)
+    case Opaque(_, _, _, _) => true
 
   /** The literal of a literal node. */
   def literal(expr: Expr): Option[ColumnLiteral] = expr match
@@ -114,3 +130,4 @@ object Expr:
           }
           val at = width + done.size
           (done :+ ColumnExpr.mapOperands(op, ats), at, known + (call -> at))
+    case _: Opaque => throw new IllegalArgumentException("an opaque closure has no column compute")

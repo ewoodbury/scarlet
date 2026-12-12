@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.core.{AggKind, Plan, Rel}
 import com.ewoodbury.scarlet.execution.schema.ColumnBinding.Operator
 import com.ewoodbury.scarlet.execution.schema.{
   ColumnLayout,
@@ -89,10 +89,12 @@ private[execution] object ExecutionRoute:
   def decodesAsIntLongSum(plan: Option[Plan[_]], op: PhysicalOp): Boolean =
     (plan, op) match
       case (
-            Some(Plan.ReduceByKeyOp(source, reducer)),
-            PhysicalOp.HashAggregate(PhysicalOp.Exchange(child), _),
+            Some(
+              Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.ReduceByKey(fn))), Vector(source)),
+            ),
+            PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.HashAggregate(_)),
           ) =>
-        reduceArm(source, child, reducer) match
+        reduceArm(source, child, fn) match
           case Arm.IntLongReduce => true
           case Arm.IntHashAggregate => false
       case _ =>

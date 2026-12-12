@@ -38,7 +38,7 @@ private[execution] object JoinClass:
       strategy: Option[Plan.JoinStrategy],
       place: Place,
   ): Option[KernelChoice] =
-    if !pairKind(kind) || !agreed(leftKey, rightKey) then None
+    if !PairKinds.accepts(kind) || !agreed(leftKey, rightKey) then None
     else family(leftKey).map(keyFamily => node(keyFamily, hint(strategy), place))
 
   /** Physical node for a class [[choose]] returned. A non-join tag is [[scala.None]]. */
@@ -47,118 +47,7 @@ private[execution] object JoinClass:
       left: PhysicalOp,
       right: PhysicalOp,
   ): Option[PhysicalOp] =
-    val leftExchange = PhysicalOp.Exchange(left)
-    val rightExchange = PhysicalOp.Exchange(right)
-    choice match
-      case KernelChoice.HashJoin =>
-        Some(PhysicalOp.HashJoin(leftExchange, rightExchange))
-      case KernelChoice.BroadcastJoin =>
-        Some(PhysicalOp.BroadcastJoin(left, right, PhysicalOp.BuildSide.Right))
-      case KernelChoice.SortMergeJoin =>
-        Some(PhysicalOp.SortMergeJoin(leftExchange, rightExchange))
-      case KernelChoice.HashLeftOuter =>
-        Some(PhysicalOp.HashLeftOuter(leftExchange, rightExchange))
-      case KernelChoice.HashRightOuter =>
-        Some(PhysicalOp.HashRightOuter(leftExchange, rightExchange))
-      case KernelChoice.HashFullOuter =>
-        Some(PhysicalOp.HashFullOuter(leftExchange, rightExchange))
-      case KernelChoice.BroadcastLeftOuter =>
-        Some(PhysicalOp.BroadcastLeftOuter(left, right))
-      case KernelChoice.BroadcastRightOuter =>
-        Some(PhysicalOp.BroadcastRightOuter(left, right))
-      case KernelChoice.BroadcastFullOuter =>
-        Some(PhysicalOp.BroadcastFullOuter(left, right))
-      case KernelChoice.SortMergeLeftOuter =>
-        Some(PhysicalOp.SortMergeLeftOuter(leftExchange, rightExchange))
-      case KernelChoice.SortMergeRightOuter =>
-        Some(PhysicalOp.SortMergeRightOuter(leftExchange, rightExchange))
-      case KernelChoice.SortMergeFullOuter =>
-        Some(PhysicalOp.SortMergeFullOuter(leftExchange, rightExchange))
-      case KernelChoice.LongHashJoin =>
-        Some(PhysicalOp.LongHashJoin(leftExchange, rightExchange))
-      case KernelChoice.LongBroadcastJoin =>
-        Some(PhysicalOp.LongBroadcastJoin(left, right, PhysicalOp.BuildSide.Right))
-      case KernelChoice.LongSortMergeJoin =>
-        Some(PhysicalOp.LongSortMergeJoin(leftExchange, rightExchange))
-      case KernelChoice.LongHashLeftOuter =>
-        Some(PhysicalOp.LongHashLeftOuter(leftExchange, rightExchange))
-      case KernelChoice.LongHashRightOuter =>
-        Some(PhysicalOp.LongHashRightOuter(leftExchange, rightExchange))
-      case KernelChoice.LongHashFullOuter =>
-        Some(PhysicalOp.LongHashFullOuter(leftExchange, rightExchange))
-      case KernelChoice.LongBroadcastLeftOuter =>
-        Some(PhysicalOp.LongBroadcastLeftOuter(left, right))
-      case KernelChoice.LongBroadcastRightOuter =>
-        Some(PhysicalOp.LongBroadcastRightOuter(left, right))
-      case KernelChoice.LongBroadcastFullOuter =>
-        Some(PhysicalOp.LongBroadcastFullOuter(left, right))
-      case KernelChoice.LongSortMergeLeftOuter =>
-        Some(PhysicalOp.LongSortMergeLeftOuter(leftExchange, rightExchange))
-      case KernelChoice.LongSortMergeRightOuter =>
-        Some(PhysicalOp.LongSortMergeRightOuter(leftExchange, rightExchange))
-      case KernelChoice.LongSortMergeFullOuter =>
-        Some(PhysicalOp.LongSortMergeFullOuter(leftExchange, rightExchange))
-      case KernelChoice.StringHashJoin =>
-        Some(PhysicalOp.StringHashJoin(leftExchange, rightExchange))
-      case KernelChoice.StringBroadcastJoin =>
-        Some(PhysicalOp.StringBroadcastJoin(left, right, PhysicalOp.BuildSide.Right))
-      case KernelChoice.StringSortMergeJoin =>
-        Some(PhysicalOp.StringSortMergeJoin(leftExchange, rightExchange))
-      case KernelChoice.StringHashLeftOuter =>
-        Some(PhysicalOp.StringHashLeftOuter(leftExchange, rightExchange))
-      case KernelChoice.StringHashRightOuter =>
-        Some(PhysicalOp.StringHashRightOuter(leftExchange, rightExchange))
-      case KernelChoice.StringHashFullOuter =>
-        Some(PhysicalOp.StringHashFullOuter(leftExchange, rightExchange))
-      case KernelChoice.StringBroadcastLeftOuter =>
-        Some(PhysicalOp.StringBroadcastLeftOuter(left, right))
-      case KernelChoice.StringBroadcastRightOuter =>
-        Some(PhysicalOp.StringBroadcastRightOuter(left, right))
-      case KernelChoice.StringBroadcastFullOuter =>
-        Some(PhysicalOp.StringBroadcastFullOuter(left, right))
-      case KernelChoice.StringSortMergeLeftOuter =>
-        Some(PhysicalOp.StringSortMergeLeftOuter(leftExchange, rightExchange))
-      case KernelChoice.StringSortMergeRightOuter =>
-        Some(PhysicalOp.StringSortMergeRightOuter(leftExchange, rightExchange))
-      case KernelChoice.StringSortMergeFullOuter =>
-        Some(PhysicalOp.StringSortMergeFullOuter(leftExchange, rightExchange))
-      case KernelChoice.IntLongHashJoin =>
-        Some(PhysicalOp.IntLongHashJoin(leftExchange, rightExchange))
-      case KernelChoice.IntLongHashLeftOuter =>
-        Some(PhysicalOp.IntLongHashLeftOuter(leftExchange, rightExchange))
-      case KernelChoice.IntLongHashRightOuter =>
-        Some(PhysicalOp.IntLongHashRightOuter(leftExchange, rightExchange))
-      case KernelChoice.IntLongHashFullOuter =>
-        Some(PhysicalOp.IntLongHashFullOuter(leftExchange, rightExchange))
-      case KernelChoice.IntLongBroadcastJoin =>
-        Some(PhysicalOp.IntLongBroadcastJoin(left, right, PhysicalOp.BuildSide.Right))
-      case KernelChoice.IntLongBroadcastLeftOuter =>
-        Some(PhysicalOp.IntLongBroadcastLeftOuter(left, right))
-      case KernelChoice.IntLongBroadcastRightOuter =>
-        Some(PhysicalOp.IntLongBroadcastRightOuter(left, right))
-      case KernelChoice.IntLongBroadcastFullOuter =>
-        Some(PhysicalOp.IntLongBroadcastFullOuter(left, right))
-      case KernelChoice.IntLongSortMergeJoin =>
-        Some(PhysicalOp.IntLongSortMergeJoin(leftExchange, rightExchange))
-      case KernelChoice.IntLongSortMergeLeftOuter =>
-        Some(PhysicalOp.IntLongSortMergeLeftOuter(leftExchange, rightExchange))
-      case KernelChoice.IntLongSortMergeRightOuter =>
-        Some(PhysicalOp.IntLongSortMergeRightOuter(leftExchange, rightExchange))
-      case KernelChoice.IntLongSortMergeFullOuter =>
-        Some(PhysicalOp.IntLongSortMergeFullOuter(leftExchange, rightExchange))
-      case KernelChoice.IntHashAggregate | KernelChoice.LongHashAggregate |
-          KernelChoice.StringHashAggregate | KernelChoice.IntLongProjectSum |
-          KernelChoice.IntLongHashAggregate | KernelChoice.CountByKey |
-          KernelChoice.CountThroughProbe | KernelChoice.CountSum | KernelChoice.IntExtremum |
-          KernelChoice.JoinProbeSum | KernelChoice.SortByIntKey | KernelChoice.SortByIntValueDesc |
-          KernelChoice.SortByLongKey | KernelChoice.SortByStringKey |
-          KernelChoice.SortByLongValueDesc | KernelChoice.SortByStringValueDesc |
-          KernelChoice.SortByIntLongKey | KernelChoice.SortByIntLongValueDesc |
-          KernelChoice.GroupByKey | KernelChoice.GroupedDecode | KernelChoice.Dedupe |
-          KernelChoice.Scan | KernelChoice.Filter | KernelChoice.Project | KernelChoice.Column |
-          KernelChoice.MapValue | KernelChoice.IntLongMapValue | KernelChoice.MapKey |
-          KernelChoice.Pipeline | KernelChoice.Union | KernelChoice.Exchange =>
-        None
+    JoinNode.node(choice, left, right)
 
   /**
    * Join of two int-long pairs. The caller already checked both children.
@@ -171,46 +60,19 @@ private[execution] object JoinClass:
       strategy: Option[Plan.JoinStrategy],
       place: Place,
   ): Option[KernelChoice] =
-    (strategy, place) match
-      case (None | Some(Plan.JoinStrategy.ShuffleHash), Place.Inner) =>
-        Some(KernelChoice.IntLongHashJoin)
-      case (None | Some(Plan.JoinStrategy.ShuffleHash), Place.Left) =>
-        Some(KernelChoice.IntLongHashLeftOuter)
-      case (None | Some(Plan.JoinStrategy.ShuffleHash), Place.Right) =>
-        Some(KernelChoice.IntLongHashRightOuter)
-      case (None | Some(Plan.JoinStrategy.ShuffleHash), Place.Full) =>
-        Some(KernelChoice.IntLongHashFullOuter)
-      case (Some(Plan.JoinStrategy.Broadcast), Place.Inner) =>
-        Some(KernelChoice.IntLongBroadcastJoin)
-      case (Some(Plan.JoinStrategy.Broadcast), Place.Left) =>
-        Some(KernelChoice.IntLongBroadcastLeftOuter)
-      case (Some(Plan.JoinStrategy.Broadcast), Place.Right) =>
-        Some(KernelChoice.IntLongBroadcastRightOuter)
-      case (Some(Plan.JoinStrategy.Broadcast), Place.Full) =>
-        Some(KernelChoice.IntLongBroadcastFullOuter)
-      case (Some(Plan.JoinStrategy.SortMerge), Place.Inner) =>
-        Some(KernelChoice.IntLongSortMergeJoin)
-      case (Some(Plan.JoinStrategy.SortMerge), Place.Left) =>
-        Some(KernelChoice.IntLongSortMergeLeftOuter)
-      case (Some(Plan.JoinStrategy.SortMerge), Place.Right) =>
-        Some(KernelChoice.IntLongSortMergeRightOuter)
-      case (Some(Plan.JoinStrategy.SortMerge), Place.Full) =>
-        Some(KernelChoice.IntLongSortMergeFullOuter)
-
-  /** Pair kinds the int, long, and string joins already run. Outer kinds are not pairs. */
-  private def pairKind(kind: PhysicalOp.Kind): Boolean = kind match
-    case PhysicalOp.Kind.Pairs | PhysicalOp.Kind.LongPairs | PhysicalOp.Kind.StringPairs =>
-      true
-    case PhysicalOp.Kind.Ints | PhysicalOp.Kind.Longs | PhysicalOp.Kind.Floats |
-        PhysicalOp.Kind.Bools | PhysicalOp.Kind.Strings | PhysicalOp.Kind.Triples |
-        PhysicalOp.Kind.LongTriples | PhysicalOp.Kind.StringTriples | PhysicalOp.Kind.GroupedInts |
-        PhysicalOp.Kind.GroupedStrings | PhysicalOp.Kind.GroupedLongs | PhysicalOp.Kind.LongOuter |
-        PhysicalOp.Kind.StringOuter | PhysicalOp.Kind.LongCounts | PhysicalOp.Kind.CountSums |
-        PhysicalOp.Kind.LongCountSums | PhysicalOp.Kind.StringCountSums |
-        PhysicalOp.Kind.IntLongSums | PhysicalOp.Kind.GroupedIntLongs |
-        PhysicalOp.Kind.IntLongTriples | PhysicalOp.Kind.IntLongOuter | PhysicalOp.Kind.Float32s |
-        PhysicalOp.Kind.Columns =>
-      false
+    (hint(strategy), place) match
+      case (Hint.Hash, Place.Inner) => Some(KernelChoice.IntLongHashJoin)
+      case (Hint.Hash, Place.Left) => Some(KernelChoice.IntLongHashLeftOuter)
+      case (Hint.Hash, Place.Right) => Some(KernelChoice.IntLongHashRightOuter)
+      case (Hint.Hash, Place.Full) => Some(KernelChoice.IntLongHashFullOuter)
+      case (Hint.Broadcast, Place.Inner) => Some(KernelChoice.IntLongBroadcastJoin)
+      case (Hint.Broadcast, Place.Left) => Some(KernelChoice.IntLongBroadcastLeftOuter)
+      case (Hint.Broadcast, Place.Right) => Some(KernelChoice.IntLongBroadcastRightOuter)
+      case (Hint.Broadcast, Place.Full) => Some(KernelChoice.IntLongBroadcastFullOuter)
+      case (Hint.SortMerge, Place.Inner) => Some(KernelChoice.IntLongSortMergeJoin)
+      case (Hint.SortMerge, Place.Left) => Some(KernelChoice.IntLongSortMergeLeftOuter)
+      case (Hint.SortMerge, Place.Right) => Some(KernelChoice.IntLongSortMergeRightOuter)
+      case (Hint.SortMerge, Place.Full) => Some(KernelChoice.IntLongSortMergeFullOuter)
 
   private def agreed(left: ColumnType, right: ColumnType): Boolean = (left, right) match
     case (ColumnType.Int32, ColumnType.Int32) | (ColumnType.Int64, ColumnType.Int64) |
