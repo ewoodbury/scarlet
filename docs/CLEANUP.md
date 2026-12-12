@@ -46,6 +46,11 @@ excluded plan is asserted to have no layout. No `ignore` or `pending` suite was 
 - `ColumnarInterpreter.decodePrefix` is deleted. Prefix decode goes through `decodePrefixFor`.
   The outer batch test calls it with `BroadcastLeftOuter`. A clear key bit on an int-pair sort
   stays null there and matches `tryTake` and the row path. `decodeIntPairs` still rejects that bit.
+- B9 keyed and lowering pass (#850, #852 to #854, and the keyed select follow-up): the keyed arms
+  take one `KeyedIn` (source, child, partition, absence, ordinals, width, workers, batch size) that
+  also reads the slot survivors and the interpreted child; `KeyedPeel` holds the slot peel and the
+  null-pair fallback; `StageBuilder` narrows a source in one local `narrow` (952 to 851 lines); the
+  mixed bridges share `RowCells`. `CountByKeyArms` is 650 lines.
 
 ## Ranked remainder
 
@@ -117,7 +122,6 @@ JoinBuildBench) split in `c13`.
 | 976 | `DenseSum.scala` | Structural | Splitting the class splits the slot arrays |
 | 965 | `TestFullOuterColumnar.scala` | Accretion | Strategy blocks |
 | 953 | `TestSelectionBoundary.scala` | Accretion | Publish versus decode per kind |
-| 952 | `StageBuilder.scala` | Structural | One walk of `Plan` |
 | 947 | `SortMergeRuns.scala` | Structural | Cursor and output buffer share the run |
 | 933 | `Float64Pipeline.scala` | Accretion of names | Wrappers around `sumFloat` |
 | 914 | `Int64Pipeline.scala` | Structural | Leave until a sixth arity |
@@ -125,7 +129,7 @@ JoinBuildBench) split in `c13`.
 
 `ColumnarInterpreter` and `ColumnarPlanner` dropped under 900 after earlier splits
 (741 and 879). Next files under the line: `TestCrossEngineShapes.scala` 898,
-`TestColumnarContract.scala` 890, `BatchCodec.scala` 890, `CountByKeyArms.scala` 887,
+`TestColumnarContract.scala` 890, `BatchCodec.scala` 890, `StageBuilder.scala` 851,
 `CrossEngineBench.scala` 860, `TestSelection.scala` 852, `ColumnPipeline.scala` 852,
 `SpillBench.scala` 829, `HashExchange.scala` 784, `TestCountByKey.scala` 772,
 `SortScaleBench.scala` 740, `JoinBench.scala` 712, `JoinBuildFixture.scala` 707,
