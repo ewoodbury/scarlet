@@ -480,7 +480,10 @@ private[execution] trait ColumnarPlannerNodes:
     require(width > 0, s"shuffle partitions must be positive, got $width")
     width
 
-  /** One float32 filter or one `Float => Float` map; two or more steps stay on rows. */
+  /**
+   * One float32 filter or one `Float => Float` map; two or more steps stay on rows.
+   * `ProjectBinding.elementKind` stays false, so this never enters the double pipeline.
+   */
   private def float32Steps(
       child: PhysicalOp,
       steps: List[ColumnarPlanner.ElementStep],

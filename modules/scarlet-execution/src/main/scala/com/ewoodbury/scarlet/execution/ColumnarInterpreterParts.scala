@@ -399,6 +399,8 @@ private[execution] trait ColumnarInterpreterParts:
         Columns.GroupedLongs(_) | Columns.GroupedIntLongs(_) =>
       throw new IllegalStateException("columnar op expected long pairs")
 
+  // Named erasure boundary: the declared Float/Float or Double/Double function was checked
+  // before this cast.
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def floatProject(parts: Vector[ColumnBatch], mapper: Any)(
       visit: Vector[ColumnBatch] => (Morsel => ColumnBatch) => Vector[ColumnBatch],
