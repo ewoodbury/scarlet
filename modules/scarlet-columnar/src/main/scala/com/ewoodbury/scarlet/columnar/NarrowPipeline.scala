@@ -134,6 +134,25 @@ object NarrowPipeline:
     val plan = Plan(fields, batch, from, until)
     steps.nonEmpty && plan.take(steps, 0) == steps.length && plan.fold(key, value, sink)
 
+  /**
+   * [[fold]] of key 0 and value 1 of a null-free int pair batch under opaque int filters, such as
+   * a typed `filterKeys` or `filterValues`. Each `(ordinal, keep)` narrows the chunk selection as
+   * a fused compare does, and the survivors go to `sink`.
+   */
+  def foldKept(
+      batch: ColumnBatch,
+      keeps: List[(Int, Int => Boolean)],
+      from: Int,
+      until: Int,
+      sink: RowSink,
+  ): Unit =
+    val plan = Plan(PairFields, batch, from, until)
+    keeps.foreach(plan.keepInts)
+    val _ = plan.fold(0, 1, sink)
+
+  private val PairFields =
+    Vector(ColumnField("key", ColumnKind.Int32), ColumnField("value", ColumnKind.Int32))
+
   /** True when [[run]] evaluates `expr` in a chunked pass rather than through [[WideExpr]]. */
   def fuses(fields: Vector[ColumnField], expr: ColumnExpr): Boolean =
     computable(expr, fields.map(field => code(field.kind)))
@@ -346,6 +365,12 @@ object NarrowPipeline:
         val want: Byte = if (op == CompareOp.Eq) == (bits == 1L) then 1 else 0
         kernels += keep(use(slot), want)
       else kernels += compare(kind, op, use(slot), add(Reg.Lit(kind, bits)), -1)
+
+    /** Key and value keeps are separate kernel classes, so each call site sees one function. */
+    def keepInts(ordinal: Int, f: Int => Boolean): Unit =
+      filters += 1
+      val a = use(slots(ordinal))
+      kernels += (if ordinal == 0 then kept(a, f) else kept(a, f))
 
     private def compute(expr: ColumnExpr, kind: Int): Int =
       def bin(left: Int, right: Int, as: Int) =
@@ -859,6 +884,11 @@ object NarrowPipeline:
     val (x, xo, z, pa) = (s.bytes(a), s.off(a), s.bytes(d), s.pres(a))
     each1(s, a, r => z(r) = (1 - x(xo + r)).toByte)
     if pa != null then rows(s, r => s.pres(d)(r) = pa(r))
+
+  /** Keeps selected rows of null-free int register `a` that pass `f`. */
+  private inline def kept(a: Int, f: Int => Boolean): Kernel = s =>
+    val (x, xo) = (s.ints(a), s.off(a))
+    narrow(s, r => f(x(xo + r)))
 
   /** Keeps selected rows where `a` is present and equal to `want`. */
   private def keep(a: Int, want: Byte): Kernel = s =>
