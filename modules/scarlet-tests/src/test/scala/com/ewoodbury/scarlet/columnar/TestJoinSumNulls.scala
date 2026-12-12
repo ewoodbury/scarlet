@@ -44,11 +44,23 @@ final class TestJoinSumNulls extends AnyFlatSpec with Matchers:
     val max = Int.MaxValue
     HashJoin.sumValuePair(side(Seq((Some(max), Some(max)))), side(Seq((Some(max), Some(max))))) shouldBe
       max.toLong * 31L + max.toLong
-    // Negative fold: build value -5, probe 7 -> (-5)*31 + 7 = -148, not an int wrap.
+    // The MaxValue case is what pins the long fold: 2147483647 * 32 overflows an Int. The
+    // negative case only pins the sign: (-5) * 31 + 7 = -148.
     HashJoin.sumValuePair(
       side(Seq((Some(-1), Some(-5)))),
       side(Seq((Some(-1), Some(7)))),
     ) shouldBe -148L
+  }
+
+  it should "fold a dense build chain when only the probe side carries nulls" in {
+    val build = side(Seq((Some(1), Some(10)), (Some(1), Some(11)), (Some(2), Some(20))))
+    val probe =
+      side(Seq((Some(1), Some(5)), (Some(1), None), (None, Some(9)), (Some(2), Some(7))))
+
+    // Every build value is present, so the nullable arm takes its dense-chain loop. (1,5):
+    // 21*31 + 5*2 = 661; the null probe value and the null probe key add nothing; (2,7):
+    // 20*31 + 7 = 627.
+    HashJoin.sumValuePair(build, probe) shouldBe 1288L
   }
 
   it should "keep the dense fold unchanged when no null is present" in {

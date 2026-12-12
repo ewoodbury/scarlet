@@ -14,7 +14,7 @@ final class TestWideDistinctGroupsGrow extends AnyFlatSpec with Matchers:
 
   private val groups = 100
 
-  // One hundred groups pass the grow points at the 12th, 24th, 45th, and 90th group. Each group
+  // One hundred groups pass the grow points at the 12th, 23rd, 45th, and 90th group. Each group
   // sees three distinct values plus one duplicate; group 7 also sees both Int extremes, group 13
   // a null distinct value that must not count, and group 0 is re-observed after every rehash.
   private def numericInput: Seq[(Int, Option[Int])] =
