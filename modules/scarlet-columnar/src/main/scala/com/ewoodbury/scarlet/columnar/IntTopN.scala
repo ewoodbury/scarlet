@@ -206,7 +206,7 @@ private[scarlet] object IntTopN:
    * Contiguous slices, at most `parallelism` per partition, in source order. Earlier slices take
    * the extra row.
    */
-  private def cut(
+  private[columnar] def cut(
       parts: Vector[(Array[Int], Array[Int])],
       parallelism: Int,
   ): Vector[Stripe] =
@@ -243,7 +243,7 @@ private[scarlet] object IntTopN:
         val fallback = other
         value => fallback(value)
 
-  private def prepare(steps: List[Selection.Step]): List[(Int, Int => Boolean)] =
+  private[columnar] def prepare(steps: List[Selection.Step]): List[(Int, Int => Boolean)] =
     steps.map {
       case Selection.Step.Int32(ordinal, predicate) =>
         require(ordinal == 0 || ordinal == 1, s"top-N ordinal $ordinal is not a pair column")
@@ -254,7 +254,7 @@ private[scarlet] object IntTopN:
     }
 
   /** One slice of one partition. `batch` wraps the partition arrays; they are not copied. */
-  private final class Stripe(val batch: ColumnBatch, val start: Int, val length: Int)
+  private[columnar] final class Stripe(val batch: ColumnBatch, val start: Int, val length: Int)
 
   private def checkedPair(batch: ColumnBatch): (Int32Column, Int32Column) =
     require(

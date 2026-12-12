@@ -2,6 +2,8 @@ package com.ewoodbury.scarlet.columnar
 
 import java.util.concurrent.atomic.AtomicInteger
 
+import com.ewoodbury.scarlet.core.ColumnKind
+
 /**
  * Count and sum of `Int32` values grouped by an `Int32` key.
  *
@@ -20,11 +22,11 @@ import java.util.concurrent.atomic.AtomicInteger
  * `numPartitions` empty batches of this schema. There is no spill path: a partial is
  * `O(distinct keys)`.
  *
- * [[byKeyOwned]] is that aggregate over fully present arrays. The stripe walk aliases those
- * arrays, applies an int slot stack inside the scan, and observes into the thread-local table. It
- * does not copy either column and it does not build a survivor index. A null key or a null value
- * never reaches that walk. The encoded scans below still drop a null key and count a null value
- * without adding it.
+ * [[byKeyOwned]] is that aggregate over fully present arrays, folded as a SQL fused group is:
+ * [[IntTopN.cut]] slices alias the arrays, the [[NarrowPipeline]] keep pass runs the int slots,
+ * and each slice's survivors fill a [[WideGroup.Keys]] table. A null key or a null value never
+ * reaches that pass. The encoded scans below still drop a null key and count a null value without
+ * adding it.
  *
  * [[byKeyOwnedMapped]] is [[byKeyOwned]] after an int key function. [[byKeyMapped]] is the same
  * aggregate over encoded morsels: a null key is not passed to the function, and a null value is
@@ -118,10 +120,10 @@ object CountSum:
    * [[byKey]] for fully present owned arrays.
    *
    * `steps` may be empty, which observes every row. A non-empty stack is int key and value slots
-   * in source order. One worker stripe folds into one partial, so a repeated key updates the
-   * thread-local table instead of being concatenated across morsels. [[HashExchange.partitionAll]]
-   * still concatenates each shuffle bucket. `batchSize` is the planner morsel width. The stripe is
-   * not cut into those morsels: the table grows with distinct keys, not with the morsel.
+   * in source order. Each stripe folds into one [[WideGroup.Keys]], the table the SQL fused group
+   * uses; the tables merge into one batch of distinct keys, which [[HashExchange.partitionAll]]
+   * splits on the key. `batchSize` is the planner morsel width. The stripe is not cut into those
+   * morsels: the table grows with distinct keys, not with the morsel.
    */
   private[scarlet] def byKeyOwned(
       parts: Vector[(Array[Int], Array[Int])],
@@ -134,9 +136,19 @@ object CountSum:
     require(parallelism > 0, s"parallelism must be positive, got $parallelism")
     require(batchSize > 0, s"batch size must be positive, got $batchSize")
     val _ = byKeyOwnedCalls.incrementAndGet()
-    val partials = OwnedCountSum.fold(parts, steps, parallelism, () => open(), publish)
-    if (partials.isEmpty) then Vector.fill(numPartitions)(emptyBatch())
-    else finish(partials, numPartitions, parallelism)
+    val stripes = IntTopN.cut(parts, parallelism)
+    if (stripes.isEmpty) then Vector.fill(numPartitions)(emptyBatch())
+    else
+      val keeps = IntTopN.prepare(steps)
+      val tables = MorselScheduler.map(stripes, parallelism) { (_, stripe) =>
+        val table = new WideGroup.Keys(true, ColumnKind.Int32)
+        val until = stripe.start + stripe.length
+        NarrowPipeline.foldKept(stripe.batch, keeps, stripe.start, until, table)
+        table
+      }
+      val grouped = tables.reduce(_.merge(_)).emit(Vector((0, 1)))
+      val laid = new ColumnBatch(Schema, grouped.columns, grouped.length)
+      HashExchange.partitionAll(Vector(laid), keyOrdinal = 0, numPartitions, parallelism)
 
   /**
    * [[byKeyOwned]] after an int key function. Filters see the source key. `mapKey` runs once on
