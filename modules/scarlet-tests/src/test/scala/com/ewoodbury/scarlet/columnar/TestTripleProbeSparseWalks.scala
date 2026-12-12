@@ -37,14 +37,17 @@ final class TestTripleProbeSparseWalks extends AnyFlatSpec with Matchers:
     BatchCodec.decodeIntPairs(batch).toMap
 
   "TripleProbeSum.sum" should "skip a null probe key and sum the present hits" in {
-    val build = side(Seq((Some(1), Some(10)), (Some(1), Some(20)), (Some(2), Some(30))))
+    // The key-0 build row is the witness: a null key read as present stores 0, and the hit
+    // would change the sum.
+    val build =
+      side(Seq((Some(1), Some(10)), (Some(1), Some(20)), (Some(2), Some(30)), (Some(0), Some(100))))
     val probe = side(Seq((None, Some(5)), (Some(1), Some(5)), (Some(3), Some(7))))
 
     sumsOf(TripleProbeSum.sum(build, probe, probeSum)) shouldBe Map(1 -> 40L)
   }
 
   it should "match the dense walk when the null row contributes nothing" in {
-    val build = side(Seq((Some(1), Some(10)), (Some(2), Some(30))))
+    val build = side(Seq((Some(1), Some(10)), (Some(2), Some(30)), (Some(0), Some(100))))
     val dense = side(Seq((Some(1), Some(5))))
     val sparse = side(Seq((None, Some(5)), (Some(1), Some(5))))
 
@@ -70,7 +73,9 @@ final class TestTripleProbeSparseWalks extends AnyFlatSpec with Matchers:
   }
 
   "TripleProbeSum.countKept" should "drop a null hit without calling keep when dropNull is set" in {
-    val build = side(Seq((Some(1), Some(10)), (Some(1), None), (Some(2), Some(20))))
+    // The key-0 build row witnesses the null probe key: read as present, it would count.
+    val build =
+      side(Seq((Some(1), Some(10)), (Some(1), None), (Some(2), Some(20)), (Some(0), Some(100))))
     val probe =
       side(Seq((None, Some(5)), (Some(1), Some(5)), (Some(1), None), (Some(2), Some(5))))
     val keeps = Array[Int](0)
@@ -95,7 +100,7 @@ final class TestTripleProbeSparseWalks extends AnyFlatSpec with Matchers:
   }
 
   it should "count a present hit when dropNull is not set and another row is null" in {
-    val build = side(Seq((Some(1), Some(10)), (Some(2), Some(20))))
+    val build = side(Seq((Some(1), Some(10)), (Some(2), Some(20)), (Some(0), Some(100))))
     val probe = side(Seq((None, Some(5)), (Some(1), Some(5))))
     val keep: PairKernel.IntTriplePredicate = (_, _, _) => true
 
