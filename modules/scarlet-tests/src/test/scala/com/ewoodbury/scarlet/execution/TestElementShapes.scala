@@ -208,7 +208,7 @@ class TestElementShapes extends AnyFlatSpec with Matchers:
       plan: List[ElementStep],
   ): Unit =
     val expected = reference(rows, shape, intFilters, intMaps)
-    val collected = ElementPipeline.ints(morsel, plan)
+    val collected = ColumnarQuery.ints(morsel, plan)
     collected.length shouldBe expected.length
     com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableInts(collected) shouldBe expected
     ColumnarQuery.sumInts(morsel, plan) shouldBe sumInts(expected)
@@ -221,7 +221,7 @@ class TestElementShapes extends AnyFlatSpec with Matchers:
       plan: List[ElementStep],
   ): Unit =
     val expected = reference(rows, shape, floatFilters, floatMaps)
-    val collected = ElementPipeline.floats(morsel, plan)
+    val collected = ColumnarQuery.floats(morsel, plan)
     collected.length shouldBe expected.length
     com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableFloat64s(collected) shouldBe expected
     ColumnarQuery.sumFloats(sumBatch, plan) shouldBe sumDoubles(expected)
@@ -233,7 +233,7 @@ class TestElementShapes extends AnyFlatSpec with Matchers:
       plan: List[ElementStep],
   ): Unit =
     val expected = reference(rows, shape, stringFilters, stringMaps)
-    val collected = ElementPipeline.strings(morsel, plan)
+    val collected = ColumnarQuery.strings(morsel, plan)
     collected.length shouldBe expected.length
     com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableStrings(collected) shouldBe expected
 

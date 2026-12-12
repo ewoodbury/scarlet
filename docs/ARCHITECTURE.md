@@ -406,7 +406,7 @@ The files below are that set. A new site needs the same suppression and comment.
   `Operation`, `DefaultExecutionService`, `JoinExecutor`.
 - **Shuffle.** `ShuffleHandler`.
 - **Storage.** `LocalShuffleService`, `LocalBroadcastService`.
-- **Element kernels.** `ElementPipeline`, `ReduceArms`, `PairKernel`, `IntPairCells`.
+- **Element kernels.** `ReduceArms`, `PairKernel`, `IntPairCells`.
 - **String-pair walk.** `StringPairWalk`, `StringPairPlan`.
 - **Codec.** `BatchCodec`, `SourceEncode`.
 - **API.** `DistCollection`.

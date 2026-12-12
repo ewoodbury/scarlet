@@ -271,13 +271,13 @@ private[execution] trait ColumnarInterpreterParts:
 
     columns match
       case Columns.Ints(parts) =>
-        Columns.Ints(onEachMorsel(parts)(morsel => ElementPipeline.ints(morsel, steps)))
+        Columns.Ints(onEachMorsel(parts)(morsel => ColumnarQuery.ints(morsel, steps)))
       case Columns.Longs(parts) =>
-        Columns.Longs(onEachMorsel(parts)(morsel => ElementPipeline.longs(morsel, steps)))
+        Columns.Longs(onEachMorsel(parts)(morsel => ColumnarQuery.longs(morsel, steps)))
       case Columns.Floats(parts) =>
-        Columns.Floats(onEachMorsel(parts)(morsel => ElementPipeline.floats(morsel, steps)))
+        Columns.Floats(onEachMorsel(parts)(morsel => ColumnarQuery.floats(morsel, steps)))
       case Columns.Strings(parts) =>
-        Columns.Strings(onEachMorsel(parts)(morsel => ElementPipeline.strings(morsel, steps)))
+        Columns.Strings(onEachMorsel(parts)(morsel => ColumnarQuery.strings(morsel, steps)))
       case Columns.Bools(_) | Columns.Pairs(_) | Columns.LongPairs(_) | Columns.LongCounts(_) |
           Columns.CountSums(_) | Columns.LongCountSums(_) | Columns.StringCountSums(_) |
           Columns.Triples(_) | Columns.LongTriples(_) | Columns.StringPairs(_) |
