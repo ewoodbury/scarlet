@@ -508,7 +508,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
         val source = below(logical, steps.size)
         foldMorsels(ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(source, child))) {
           morsel =>
-            ElementSum.sumInts(morsel, steps)
+            ColumnarQuery.sumInts(morsel, steps)
         }
       case (
             Plan.RelOp(
@@ -573,7 +573,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
         val source = below(logical, steps.size)
         foldMorsels(ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(source, child))) {
           morsel =>
-            ElementSum.sumLongs(morsel, steps)
+            ColumnarQuery.sumLongs(morsel, steps)
         }
       case _ =>
         ColumnReduce.sumInt64(
@@ -595,7 +595,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
       val source = below(logical, steps.size)
       foldDouble(ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(source, child))) {
         batch =>
-          ElementSum.sumFloats(batch, steps)
+          ColumnarQuery.sumFloats(batch, steps)
       }
     case _ =>
       ColumnReduce.sumFloat64(
