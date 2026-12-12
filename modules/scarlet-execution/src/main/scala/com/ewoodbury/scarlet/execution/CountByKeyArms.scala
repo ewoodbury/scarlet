@@ -291,35 +291,16 @@ private[execution] object CountByKeyArms:
       child: PhysicalOp,
       ordinals: Set[Int],
   ): Option[(Plan[_], PhysicalOp, List[Selection.Step], Int => Int, Selection.Step)] =
-    (source, child) match
-      case (
-            Plan.FilterKeysOp(Plan.MapIntKeyOp(inner, fn), _),
-            PhysicalOp.Filter(PhysicalOp.MapKey(mapped), PhysicalOp.Slot.Key),
-          ) =>
-        aboveOf(inner, mapped, fn, source, child, ordinals)
-      case (
-            Plan.FilterValuesOp(Plan.MapIntKeyOp(inner, fn), _),
-            PhysicalOp.Filter(PhysicalOp.MapKey(mapped), PhysicalOp.Slot.Value),
-          ) =>
-        aboveOf(inner, mapped, fn, source, child, ordinals)
+    KeyedPeel.underSlot(source, child).flatMap {
+      case (Plan.MapIntKeyOp(inner, fn), PhysicalOp.MapKey(mapped)) =>
+        val (underPlan, underOp) = PredicatePlan.childOf(inner, mapped)
+        if (KeyedPeel.pastMap(underPlan)) then None
+        else
+          underSlots(inner, mapped, ordinals).flatMap { steps =>
+            oneSlot(source, child, ordinals).map(slot => (underPlan, underOp, steps, fn, slot))
+          }
       case _ => None
-
-  private def aboveOf(
-      inner: Plan[_],
-      mapped: PhysicalOp,
-      fn: Int => Int,
-      source: Plan[_],
-      child: PhysicalOp,
-      ordinals: Set[Int],
-  ): Option[(Plan[_], PhysicalOp, List[Selection.Step], Int => Int, Selection.Step)] =
-    val (underPlan, underOp) = PredicatePlan.childOf(inner, mapped)
-    if (KeyedPeel.pastMap(underPlan)) then None
-    else
-      underSlots(inner, mapped, ordinals).flatMap { steps =>
-        oneSlot(source, child, ordinals).map { slot =>
-          (underPlan, underOp, steps, fn, slot)
-        }
-      }
+    }
 
   /** Steps under the map. `Some(Nil)` when the child is not a filter. */
   private def underSlots(
@@ -363,10 +344,9 @@ private[execution] object CountByKeyArms:
     pairProject(source, child).map { (inner, under, fn) =>
       val adapted = IntPairProject.adapt(fn)
       val columns =
-        try interpretAt(inner, under, selectedPartition, preserveAbsence, ordinals)
-        catch
-          case _: NullPointerException =>
-            throw new ColumnarFallback("countByKey source has a null pair component")
+        KeyedPeel.nullPairs("countByKey")(
+          interpretAt(inner, under, selectedPartition, preserveAbsence, ordinals),
+        )
       columns match
         case Columns.Pairs(batches) =>
           ProjectedPairCount.count(batches, adapted, width, workers, batchSize)
@@ -395,18 +375,10 @@ private[execution] object CountByKeyArms:
       workers: Int,
       batchSize: Int,
   ): Option[Vector[ColumnBatch]] =
-    val matched = (source, child) match
-      case (
-            Plan.FilterKeysOp(Plan.MapOp(inner, fn), _),
-            PhysicalOp.Filter(PhysicalOp.Project(under), PhysicalOp.Slot.Key),
-          ) if KeyedPeel.longPairs(child) =>
-        Some((inner, under, fn))
-      case (
-            Plan.FilterValuesOp(Plan.MapOp(inner, fn), _),
-            PhysicalOp.Filter(PhysicalOp.Project(under), PhysicalOp.Slot.Value),
-          ) if KeyedPeel.longPairs(child) =>
-        Some((inner, under, fn))
-      case _ => None
+    val matched = KeyedPeel.underSlot(source, child).collect {
+      case (Plan.MapOp(inner, fn), PhysicalOp.Project(under)) if KeyedPeel.longPairs(child) =>
+        (inner, under, fn)
+    }
     matched.flatMap { (inner, under, fn) =>
       if (KeyedPeel.deeperMap(inner, under)) then None
       else
@@ -456,10 +428,9 @@ private[execution] object CountByKeyArms:
       batchSize: Int,
   ): Option[Vector[ColumnBatch]] =
     val columns =
-      try interpretAt(plan, op, selectedPartition, preserveAbsence, ordinals)
-      catch
-        case _: NullPointerException =>
-          throw new ColumnarFallback("countByKey source has a null pair component")
+      KeyedPeel.nullPairs("countByKey")(
+        interpretAt(plan, op, selectedPartition, preserveAbsence, ordinals),
+      )
     columns match
       case Columns.LongPairs(batches) =>
         Some(
@@ -492,10 +463,9 @@ private[execution] object CountByKeyArms:
       batchSize: Int,
   ): Option[Vector[ColumnBatch]] =
     val selected =
-      try FilterChain.selected(plan, op, selectedPartition, preserveAbsence, ordinals)
-      catch
-        case _: NullPointerException =>
-          throw new ColumnarFallback("countByKey source has a null pair component")
+      KeyedPeel.nullPairs("countByKey")(
+        FilterChain.selected(plan, op, selectedPartition, preserveAbsence, ordinals),
+      )
     selected.map { parts =>
       ProjectedLongPairCount.countSelected(parts, adapted, step, width, workers, batchSize)
     }
@@ -522,28 +492,20 @@ private[execution] object CountByKeyArms:
       workers: Int,
       batchSize: Int,
   ): Option[Vector[ColumnBatch]] =
-    val matched = (source, child) match
-      case (
-            Plan.FilterKeysOp(Plan.MapOp(inner, fn), _),
-            PhysicalOp.Filter(project @ PhysicalOp.Project(under), PhysicalOp.Slot.Key),
-          ) if StringPairSlot.oneProject(project) =>
-        Some((inner, under, fn))
-      case (
-            Plan.FilterValuesOp(Plan.MapOp(inner, fn), _),
-            PhysicalOp.Filter(project @ PhysicalOp.Project(under), PhysicalOp.Slot.Value),
-          ) if StringPairSlot.oneProject(project) =>
-        Some((inner, under, fn))
-      case _ => None
+    val matched = KeyedPeel.underSlot(source, child).collect {
+      case (Plan.MapOp(inner, fn), project @ PhysicalOp.Project(under))
+          if StringPairSlot.oneProject(project) =>
+        (inner, under, fn)
+    }
     matched.flatMap { (inner, under, fn) =>
       if (KeyedPeel.deeperMap(inner, under)) then None
       else
         KeyedPeel.oneStringSlot(source, child).map { step =>
           val adapted = StringPairProject.adapt(fn)
           val columns =
-            try interpretAt(inner, under, selectedPartition, preserveAbsence, ordinals)
-            catch
-              case _: NullPointerException =>
-                throw new ColumnarFallback("countByKey source has a null pair component")
+            KeyedPeel.nullPairs("countByKey")(
+              interpretAt(inner, under, selectedPartition, preserveAbsence, ordinals),
+            )
           columns match
             case Columns.StringPairs(batches) =>
               ProjectedStringPairCount.countFiltered(
@@ -582,10 +544,9 @@ private[execution] object CountByKeyArms:
       pairProject(source, child).map { (inner, under, fn) =>
         val adapted = StringPairProject.adapt(fn)
         val columns =
-          try interpretAt(inner, under, selectedPartition, preserveAbsence, ordinals)
-          catch
-            case _: NullPointerException =>
-              throw new ColumnarFallback("countByKey source has a null pair component")
+          KeyedPeel.nullPairs("countByKey")(
+            interpretAt(inner, under, selectedPartition, preserveAbsence, ordinals),
+          )
         columns match
           case Columns.StringPairs(batches) =>
             ProjectedStringPairCount.count(batches, adapted, width, workers, batchSize)
@@ -613,10 +574,9 @@ private[execution] object CountByKeyArms:
     pairProject(source, child).map { (inner, under, fn) =>
       val adapted = LongPairProject.adapt(fn)
       val columns =
-        try interpretAt(inner, under, selectedPartition, preserveAbsence, ordinals)
-        catch
-          case _: NullPointerException =>
-            throw new ColumnarFallback("countByKey source has a null pair component")
+        KeyedPeel.nullPairs("countByKey")(
+          interpretAt(inner, under, selectedPartition, preserveAbsence, ordinals),
+        )
       columns match
         case Columns.LongPairs(batches) =>
           ProjectedLongPairCount.count(batches, adapted, width, workers, batchSize)
@@ -650,26 +610,16 @@ private[execution] object CountByKeyArms:
       workers: Int,
       batchSize: Int,
   ): Vector[ColumnBatch] =
-    val selectedParts =
-      try
-        FilterChain.selected(
-          source,
-          child,
-          selectedPartition,
-          preserveAbsence,
-          ordinals,
-        )
-      catch
-        case _: NullPointerException =>
-          throw new ColumnarFallback("countByKey source has a null pair component")
+    val selectedParts = KeyedPeel.nullPairs("countByKey")(
+      FilterChain.selected(source, child, selectedPartition, preserveAbsence, ordinals),
+    )
     selectedParts match
       case Some(parts) => HashCount.byKeySelected(parts, width, workers, batchSize)
       case None =>
         val batches =
-          try pairsOf(interpretAt(source, child, selectedPartition, preserveAbsence, ordinals))
-          catch
-            case _: NullPointerException =>
-              throw new ColumnarFallback("countByKey source has a null pair component")
+          KeyedPeel.nullPairs("countByKey")(
+            pairsOf(interpretAt(source, child, selectedPartition, preserveAbsence, ordinals)),
+          )
         HashCount.byKey(batches, width, workers, batchSize)
 
   /** Fully present int pairs. Anything else, including one boxed partition, stays on encode. */

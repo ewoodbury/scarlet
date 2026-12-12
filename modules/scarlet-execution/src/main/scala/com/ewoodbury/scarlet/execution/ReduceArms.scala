@@ -152,10 +152,9 @@ private[execution] object ReduceArms:
     (source, child) match
       case (Plan.MapIntKeyOp(inner, fn), PhysicalOp.MapKey(under)) if KeyedPeel.intPairs(child) =>
         val columns =
-          try interpretAt(inner, under, selectedPartition, preserveAbsence, ordinals)
-          catch
-            case _: NullPointerException =>
-              throw new ColumnarFallback("reduceByKey source has a null pair component")
+          KeyedPeel.nullPairs("reduceByKey")(
+            interpretAt(inner, under, selectedPartition, preserveAbsence, ordinals),
+          )
         columns match
           case Columns.Pairs(batches) if batches.nonEmpty =>
             Some(MappedKeyReduce.reduce(batches, fn, width, workers, batchSize, binOp))
@@ -184,27 +183,18 @@ private[execution] object ReduceArms:
       workers: Int,
       batchSize: Int,
   ): Option[Vector[ColumnBatch]] =
-    val matched = (source, child) match
-      case (
-            Plan.FilterKeysOp(Plan.MapIntKeyOp(inner, fn), _),
-            PhysicalOp.Filter(PhysicalOp.MapKey(under), PhysicalOp.Slot.Key),
-          ) if KeyedPeel.intPairs(child) =>
-        Some((inner, under, fn))
-      case (
-            Plan.FilterValuesOp(Plan.MapIntKeyOp(inner, fn), _),
-            PhysicalOp.Filter(PhysicalOp.MapKey(under), PhysicalOp.Slot.Value),
-          ) if KeyedPeel.intPairs(child) =>
-        Some((inner, under, fn))
-      case _ => None
+    val matched = KeyedPeel.underSlot(source, child).collect {
+      case (Plan.MapIntKeyOp(inner, fn), PhysicalOp.MapKey(under)) if KeyedPeel.intPairs(child) =>
+        (inner, under, fn)
+    }
     matched.flatMap { (inner, under, fn) =>
       if (KeyedPeel.deeperMap(inner, under)) then None
       else
         KeyedPeel.oneIntSlot(source, child).map { step =>
           val columns =
-            try interpretAt(inner, under, selectedPartition, preserveAbsence, ordinals)
-            catch
-              case _: NullPointerException =>
-                throw new ColumnarFallback("reduceByKey source has a null pair component")
+            KeyedPeel.nullPairs("reduceByKey")(
+              interpretAt(inner, under, selectedPartition, preserveAbsence, ordinals),
+            )
           columns match
             case Columns.Pairs(batches) if batches.nonEmpty =>
               MappedAboveReduce.reduce(batches, fn, step, width, workers, batchSize, binOp)
@@ -237,10 +227,9 @@ private[execution] object ReduceArms:
       case (Plan.MapOp(inner, fn), PhysicalOp.Project(under)) if KeyedPeel.intPairs(child) =>
         val adapted = IntPairProject.adapt(fn)
         val columns =
-          try interpretAt(inner, under, selectedPartition, preserveAbsence, ordinals)
-          catch
-            case _: NullPointerException =>
-              throw new ColumnarFallback("reduceByKey source has a null pair component")
+          KeyedPeel.nullPairs("reduceByKey")(
+            interpretAt(inner, under, selectedPartition, preserveAbsence, ordinals),
+          )
         columns match
           case Columns.Pairs(batches) if batches.nonEmpty =>
             Some(
@@ -272,28 +261,19 @@ private[execution] object ReduceArms:
       workers: Int,
       batchSize: Int,
   ): Option[Vector[ColumnBatch]] =
-    val matched = (source, child) match
-      case (
-            Plan.FilterKeysOp(Plan.MapOp(inner, fn), _),
-            PhysicalOp.Filter(PhysicalOp.Project(under), PhysicalOp.Slot.Key),
-          ) if KeyedPeel.intPairs(child) =>
-        Some((inner, under, fn))
-      case (
-            Plan.FilterValuesOp(Plan.MapOp(inner, fn), _),
-            PhysicalOp.Filter(PhysicalOp.Project(under), PhysicalOp.Slot.Value),
-          ) if KeyedPeel.intPairs(child) =>
-        Some((inner, under, fn))
-      case _ => None
+    val matched = KeyedPeel.underSlot(source, child).collect {
+      case (Plan.MapOp(inner, fn), PhysicalOp.Project(under)) if KeyedPeel.intPairs(child) =>
+        (inner, under, fn)
+    }
     matched.flatMap { (inner, under, fn) =>
       if (KeyedPeel.deeperMap(inner, under)) then None
       else
         KeyedPeel.oneIntSlot(source, child).map { step =>
           val adapted = IntPairProject.adapt(fn)
           val columns =
-            try interpretAt(inner, under, selectedPartition, preserveAbsence, ordinals)
-            catch
-              case _: NullPointerException =>
-                throw new ColumnarFallback("reduceByKey source has a null pair component")
+            KeyedPeel.nullPairs("reduceByKey")(
+              interpretAt(inner, under, selectedPartition, preserveAbsence, ordinals),
+            )
           columns match
             case Columns.Pairs(batches) if batches.nonEmpty =>
               ProjectedAboveReduce.reduce(
@@ -332,18 +312,10 @@ private[execution] object ReduceArms:
       workers: Int,
       batchSize: Int,
   ): Option[Vector[ColumnBatch]] =
-    val matched = (source, child) match
-      case (
-            Plan.FilterKeysOp(Plan.MapOp(inner, fn), _),
-            PhysicalOp.Filter(PhysicalOp.Project(under), PhysicalOp.Slot.Key),
-          ) if KeyedPeel.longPairs(child) =>
-        Some((inner, under, fn))
-      case (
-            Plan.FilterValuesOp(Plan.MapOp(inner, fn), _),
-            PhysicalOp.Filter(PhysicalOp.Project(under), PhysicalOp.Slot.Value),
-          ) if KeyedPeel.longPairs(child) =>
-        Some((inner, under, fn))
-      case _ => None
+    val matched = KeyedPeel.underSlot(source, child).collect {
+      case (Plan.MapOp(inner, fn), PhysicalOp.Project(under)) if KeyedPeel.longPairs(child) =>
+        (inner, under, fn)
+    }
     matched.flatMap { (inner, under, fn) =>
       if (KeyedPeel.deeperMap(inner, under)) then None
       else
@@ -357,10 +329,9 @@ private[execution] object ReduceArms:
             val (sourcePlan, sourceOp) = PredicatePlan.childOf(inner, under)
             val adapted = LongPairProject.adapt(fn)
             val columns =
-              try interpretAt(sourcePlan, sourceOp, selectedPartition, preserveAbsence, ordinals)
-              catch
-                case _: NullPointerException =>
-                  throw new ColumnarFallback("reduceByKey source has a null pair component")
+              KeyedPeel.nullPairs("reduceByKey")(
+                interpretAt(sourcePlan, sourceOp, selectedPartition, preserveAbsence, ordinals),
+              )
             columns match
               case Columns.LongPairs(batches) if batches.nonEmpty =>
                 ProjectedLongAboveReduce.reduce(
@@ -404,10 +375,9 @@ private[execution] object ReduceArms:
       case (Plan.MapOp(inner, fn), PhysicalOp.Project(under)) if KeyedPeel.longPairs(child) =>
         val adapted = LongPairProject.adapt(fn)
         val columns =
-          try interpretAt(inner, under, selectedPartition, preserveAbsence, ordinals)
-          catch
-            case _: NullPointerException =>
-              throw new ColumnarFallback("reduceByKey source has a null pair component")
+          KeyedPeel.nullPairs("reduceByKey")(
+            interpretAt(inner, under, selectedPartition, preserveAbsence, ordinals),
+          )
         columns match
           case Columns.LongPairs(batches) if batches.nonEmpty =>
             Some(
@@ -599,28 +569,20 @@ private[execution] object ReduceArms:
       workers: Int,
       batchSize: Int,
   ): Option[Vector[ColumnBatch]] =
-    val matched = (source, child) match
-      case (
-            Plan.FilterKeysOp(Plan.MapOp(inner, fn), _),
-            PhysicalOp.Filter(project @ PhysicalOp.Project(under), PhysicalOp.Slot.Key),
-          ) if StringPairSlot.oneProject(project) =>
-        Some((inner, under, fn))
-      case (
-            Plan.FilterValuesOp(Plan.MapOp(inner, fn), _),
-            PhysicalOp.Filter(project @ PhysicalOp.Project(under), PhysicalOp.Slot.Value),
-          ) if StringPairSlot.oneProject(project) =>
-        Some((inner, under, fn))
-      case _ => None
+    val matched = KeyedPeel.underSlot(source, child).collect {
+      case (Plan.MapOp(inner, fn), project @ PhysicalOp.Project(under))
+          if StringPairSlot.oneProject(project) =>
+        (inner, under, fn)
+    }
     matched.flatMap { (inner, under, fn) =>
       if (KeyedPeel.deeperMap(inner, under)) then None
       else
         KeyedPeel.oneStringSlot(source, child).map { step =>
           val adapted = StringPairProject.adapt(fn)
           val columns =
-            try interpretAt(inner, under, selectedPartition, preserveAbsence, ordinals)
-            catch
-              case _: NullPointerException =>
-                throw new ColumnarFallback("reduceByKey source has a null pair component")
+            KeyedPeel.nullPairs("reduceByKey")(
+              interpretAt(inner, under, selectedPartition, preserveAbsence, ordinals),
+            )
           columns match
             case Columns.StringPairs(batches) =>
               ProjectedStringAboveReduce.reduce(

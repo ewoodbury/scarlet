@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.{ColumnBatch, FoldedCount, Selection}
+import com.ewoodbury.scarlet.columnar.{ColumnBatch, ColumnarFallback, FoldedCount, Selection}
 import com.ewoodbury.scarlet.core.Plan
 
 /**
@@ -39,6 +39,22 @@ private[execution] object KeyedPeel:
         case Some(Vector(step @ Selection.Step.Int32(1, _))) => Some(step)
         case _ => None
     }
+
+  /** The plan and operator under one key or value slot filter. The two sides have to agree. */
+  def underSlot(source: Plan[_], child: PhysicalOp): Option[(Plan[_], PhysicalOp)] =
+    (source, child) match
+      case (Plan.FilterKeysOp(plan, _), PhysicalOp.Filter(op, PhysicalOp.Slot.Key)) =>
+        Some((plan, op))
+      case (Plan.FilterValuesOp(plan, _), PhysicalOp.Filter(op, PhysicalOp.Slot.Value)) =>
+        Some((plan, op))
+      case _ => None
+
+  /** Runs body. A null pair component becomes a row-path fallback named for the action. */
+  inline def nullPairs[A](inline action: String)(inline body: A): A =
+    try body
+    catch
+      case _: NullPointerException =>
+        throw new ColumnarFallback(action + " source has a null pair component")
 
   /** A second map under the project. Filters between the maps are peeled first. */
   def deeperMap(plan: Plan[_], op: PhysicalOp): Boolean =
