@@ -125,7 +125,7 @@ object SortMerge:
   private[scarlet] def swapValues(batch: ColumnBatch): ColumnBatch =
     ColumnBatches.swapValueColumns(batch)
 
-  private type SortedSide = SortedPairs[Int]
+  private type SortedSide = SortedPairs[Int, Int]
 
   private val emptySide =
     SortedPairs(Array.emptyIntArray, Array.emptyIntArray, Array.emptyLongArray, 0)
@@ -157,6 +157,8 @@ object SortMerge:
     if (rows == 0) then ColumnBatches.emptyIntJoin
     else
       SortMergeWalk.writeInner(left, right, rows, joinSchema)(Integer.compare, groupEnd)(
+        k => k,
+        Int32Column.of,
         Int32Column.of,
       )
 
@@ -174,7 +176,7 @@ object SortMerge:
     SortMergeWalk.writeOuter(left, right, preserveRight, leftNulls, rightNulls, rows, joinSchema)(
       Integer.compare,
       groupEnd,
-    )(Int32Column.of, Int32Column.withAbsence)
+    )(k => k, Int32Column.of, Int32Column.of, Int32Column.withAbsence)
 
   private def nullKeys(batch: ColumnBatch): NullPairs[Int] =
     val keys = ColumnHash.int32At(batch, 0)

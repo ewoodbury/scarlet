@@ -20,10 +20,13 @@ import scala.reflect.ClassTag
  */
 private[columnar] final class SortMergeWalk private ()
 
-/** One sorted side of a pair sort-merge: present keys in key order with their values. */
-private[columnar] final class SortedPairs[A](
-    val keys: Array[A],
-    val values: Array[A],
+/**
+ * One sorted side of a pair sort-merge: present keys of type K in key order with their values of
+ * type V.
+ */
+private[columnar] final class SortedPairs[K, V](
+    val keys: Array[K],
+    val values: Array[V],
     val valueWords: Array[Long],
     val length: Int,
 )
@@ -104,9 +107,10 @@ private[columnar] object SortMergeWalk:
     val withLeft = addMatches(total, leftNulls, 1)
     if (preserveRight) then addMatches(withLeft, rightNulls, 1) else withLeft
 
-  /* The pair bodies [[SortMerge]] (Int32) and [[LongSortMerge]] (Int64) share. Each kind expands
-   * them */
-  // in its own small methods with its primitive compare, group end and column builders. A side's
+  /* The pair bodies [[SortMerge]] (Int32), [[LongSortMerge]] (Int64) and [[StringSortMerge]]
+   * share.
+   * Each kind expands them */
+  // in its own small methods with its compare, group end and column builders. A side's
   // arrays are read into locals once, so the loops do not re-read the generic fields. They live in
   // this object so a call to addMatches or withNulls needs no inline accessor.
 
@@ -175,15 +179,15 @@ private[columnar] object SortMergeWalk:
       out += 1
     }
 
-  private[columnar] inline def gather[A: ClassTag](
-      keys: Array[A],
-      values: Array[A],
+  private[columnar] inline def gather[K: ClassTag, V: ClassTag](
+      keys: Array[K],
+      values: Array[V],
       valueWords: Array[Long],
       order: Array[Int],
-  ): SortedPairs[A] =
+  ): SortedPairs[K, V] =
     val count = order.length
-    val gatheredKeys = new Array[A](count)
-    val gatheredValues = new Array[A](count)
+    val gatheredKeys = new Array[K](count)
+    val gatheredValues = new Array[V](count)
     val gatheredWords = Validity.allocate(count)
     var out = 0
     while (out < count) {
@@ -236,9 +240,9 @@ private[columnar] object SortMergeWalk:
       Validity.setBit(destWords, at)
 
   /** Rows the inner join writes: the product of each shared equal-key group. */
-  private[columnar] inline def matchCount[A](left: SortedPairs[A], right: SortedPairs[A])(
-      inline cmp: (A, A) => Int,
-      inline end: (Array[A], Int, Int) => Int,
+  private[columnar] inline def matchCount[K, V](left: SortedPairs[K, V], right: SortedPairs[K, V])(
+      inline cmp: (K, K) => Int,
+      inline end: (Array[K], Int, Int) => Int,
   ): Int =
     val leftKeys = left.keys
     val rightKeys = right.keys
@@ -261,13 +265,15 @@ private[columnar] object SortMergeWalk:
    * Writes the `rows` inner-join rows `(key, left, right)`. Each left row of a group is paired
    * with every right row of that group before the next left row. A null value is copied.
    */
-  private[columnar] inline def writeInner[A: ClassTag](
-      left: SortedPairs[A],
-      right: SortedPairs[A],
+  private[columnar] inline def writeInner[K, C: ClassTag, V: ClassTag](
+      left: SortedPairs[K, V],
+      right: SortedPairs[K, V],
       rows: Int,
       schema: Vector[LogicalType],
-  )(inline cmp: (A, A) => Int, inline end: (Array[A], Int, Int) => Int)(
-      inline of: (Array[A], Validity, Int) => Column,
+  )(inline cmp: (K, K) => Int, inline end: (Array[K], Int, Int) => Int)(
+      inline code: K => C,
+      inline keyOf: (Array[C], Validity, Int) => Column,
+      inline of: (Array[V], Validity, Int) => Column,
   ): ColumnBatch =
     val leftKeys = left.keys
     val rightKeys = right.keys
@@ -277,9 +283,9 @@ private[columnar] object SortMergeWalk:
     val rightIn = right.values
     val leftInWords = left.valueWords
     val rightInWords = right.valueWords
-    val keys = new Array[A](rows)
-    val leftValues = new Array[A](rows)
-    val rightValues = new Array[A](rows)
+    val keys = new Array[C](rows)
+    val leftValues = new Array[V](rows)
+    val rightValues = new Array[V](rows)
     val leftWords = Validity.allocate(rows)
     val rightWords = Validity.allocate(rows)
     var filled = 0
@@ -291,7 +297,7 @@ private[columnar] object SortMergeWalk:
       (_, _) => (),
       (_, _) => (),
       (leftAt, leftEnd, rightAt, rightEnd) => {
-        val key = leftKeys(leftAt)
+        val key = code(leftKeys(leftAt))
         var leftRow = leftAt
         while (leftRow < leftEnd) {
           var rightRow = rightAt
@@ -310,7 +316,7 @@ private[columnar] object SortMergeWalk:
     new ColumnBatch(
       schema,
       Vector(
-        of(keys, Validity.allValid(rows), rows),
+        keyOf(keys, Validity.allValid(rows), rows),
         of(leftValues, Validity.fromWords(leftWords, rows), rows),
         of(rightValues, Validity.fromWords(rightWords, rows), rows),
       ),
@@ -318,13 +324,13 @@ private[columnar] object SortMergeWalk:
     )
 
   /** Outer-join row count: every group, matched or not, plus the preserved null keys. */
-  private[columnar] inline def countOuter[A](
-      left: SortedPairs[A],
-      right: SortedPairs[A],
+  private[columnar] inline def countOuter[K, V](
+      left: SortedPairs[K, V],
+      right: SortedPairs[K, V],
       preserveRight: Boolean,
       leftNulls: Int,
       rightNulls: Int,
-  )(inline cmp: (A, A) => Int, inline end: (Array[A], Int, Int) => Int): Int =
+  )(inline cmp: (K, K) => Int, inline end: (Array[K], Int, Int) => Int): Int =
     val leftKeys = left.keys
     val rightKeys = right.keys
     val leftLength = left.length
@@ -346,17 +352,19 @@ private[columnar] object SortMergeWalk:
    * Writes the `rows` outer-join rows. A one-sided row sets the other value's absence bit; a
    * preserved null key is written with a clear key bit. A clear value bit is copied.
    */
-  private[columnar] inline def writeOuter[A: ClassTag](
-      left: SortedPairs[A],
-      right: SortedPairs[A],
+  private[columnar] inline def writeOuter[K, C: ClassTag, V: ClassTag](
+      left: SortedPairs[K, V],
+      right: SortedPairs[K, V],
       preserveRight: Boolean,
-      leftNulls: NullPairs[A],
-      rightNulls: NullPairs[A],
+      leftNulls: NullPairs[V],
+      rightNulls: NullPairs[V],
       rows: Int,
       schema: Vector[LogicalType],
-  )(inline cmp: (A, A) => Int, inline end: (Array[A], Int, Int) => Int)(
-      inline of: (Array[A], Validity, Int) => Column,
-      inline withAbsence: (Array[A], Validity, Validity, Int) => Column,
+  )(inline cmp: (K, K) => Int, inline end: (Array[K], Int, Int) => Int)(
+      inline code: K => C,
+      inline keyOf: (Array[C], Validity, Int) => Column,
+      inline of: (Array[V], Validity, Int) => Column,
+      inline withAbsence: (Array[V], Validity, Validity, Int) => Column,
   ): ColumnBatch =
     val leftKeys = left.keys
     val rightKeys = right.keys
@@ -366,9 +374,9 @@ private[columnar] object SortMergeWalk:
     val rightIn = right.values
     val leftInWords = left.valueWords
     val rightInWords = right.valueWords
-    val keys = new Array[A](rows)
-    val leftValues = new Array[A](rows)
-    val rightValues = new Array[A](rows)
+    val keys = new Array[C](rows)
+    val leftValues = new Array[V](rows)
+    val rightValues = new Array[V](rows)
     val keyWords = Validity.allocate(rows)
     val leftWords = Validity.allocate(rows)
     val rightWords = Validity.allocate(rows)
@@ -377,27 +385,27 @@ private[columnar] object SortMergeWalk:
     var filled = 0
 
     def emitMatched(leftRow: Int, rightRow: Int): Unit =
-      keys(filled) = leftKeys(leftRow)
+      keys(filled) = code(leftKeys(leftRow))
       Validity.setBit(keyWords, filled)
       copyPresent(leftIn, leftInWords, leftRow, leftValues, leftWords, filled)
       copyPresent(rightIn, rightInWords, rightRow, rightValues, rightWords, filled)
       filled += 1
 
     def emitLeftOnly(leftRow: Int): Unit =
-      keys(filled) = leftKeys(leftRow)
+      keys(filled) = code(leftKeys(leftRow))
       Validity.setBit(keyWords, filled)
       copyPresent(leftIn, leftInWords, leftRow, leftValues, leftWords, filled)
       Validity.setBit(rightAbsence, filled)
       filled += 1
 
     def emitRightOnly(rightRow: Int): Unit =
-      keys(filled) = rightKeys(rightRow)
+      keys(filled) = code(rightKeys(rightRow))
       Validity.setBit(keyWords, filled)
       copyPresent(rightIn, rightInWords, rightRow, rightValues, rightWords, filled)
       Validity.setBit(leftAbsence, filled)
       filled += 1
 
-    def emitNull(nulls: NullPairs[A], index: Int, onLeft: Boolean): Unit =
+    def emitNull(nulls: NullPairs[V], index: Int, onLeft: Boolean): Unit =
       val destValues = if (onLeft) then leftValues else rightValues
       val destWords = if (onLeft) then leftWords else rightWords
       val otherAbsence = if (onLeft) then rightAbsence else leftAbsence
@@ -451,7 +459,7 @@ private[columnar] object SortMergeWalk:
     new ColumnBatch(
       schema,
       Vector(
-        of(keys, Validity.fromWords(keyWords, rows), rows),
+        keyOf(keys, Validity.fromWords(keyWords, rows), rows),
         outerValue(leftValues, leftWords, leftAbsence, rows)(of, withAbsence),
         outerValue(rightValues, rightWords, rightAbsence, rows)(of, withAbsence),
       ),

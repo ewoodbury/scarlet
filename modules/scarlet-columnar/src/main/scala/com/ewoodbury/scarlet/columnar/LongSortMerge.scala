@@ -96,7 +96,7 @@ object LongSortMerge:
   private def swapValues(batch: ColumnBatch): ColumnBatch =
     ColumnBatches.swapValueColumns(batch)
 
-  private type SortedSide = SortedPairs[Long]
+  private type SortedSide = SortedPairs[Long, Long]
 
   private val emptySide =
     SortedPairs(Array.emptyLongArray, Array.emptyLongArray, Array.emptyLongArray, 0)
@@ -133,6 +133,8 @@ object LongSortMerge:
     if (rows == 0) then ColumnBatches.emptyLongJoin
     else
       SortMergeWalk.writeInner(left, right, rows, joinSchema)(java.lang.Long.compare, groupEnd)(
+        k => k,
+        Int64Column.of,
         Int64Column.of,
       )
 
@@ -150,7 +152,7 @@ object LongSortMerge:
     SortMergeWalk.writeOuter(left, right, preserveRight, leftNulls, rightNulls, rows, joinSchema)(
       java.lang.Long.compare,
       groupEnd,
-    )(Int64Column.of, Int64Column.withAbsence)
+    )(k => k, Int64Column.of, Int64Column.of, Int64Column.withAbsence)
 
   private def nullKeys(batch: ColumnBatch): NullPairs[Long] =
     val keys = ColumnHash.int64At(batch, 0)
