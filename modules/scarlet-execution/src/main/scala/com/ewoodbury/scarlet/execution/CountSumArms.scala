@@ -156,12 +156,9 @@ private[execution] object CountSumArms:
                   )
                 case None =>
                   val columns =
-                    try interpretAt(inner, under, selectedPartition, preserveAbsence, ordinals)
-                    catch
-                      case _: NullPointerException =>
-                        throw new ColumnarFallback(
-                          "countSumByKey source has a null pair component",
-                        )
+                    KeyedPeel.nullPairs("countSumByKey")(
+                      interpretAt(inner, under, selectedPartition, preserveAbsence, ordinals),
+                    )
                   columns match
                     case Columns.Pairs(batches) =>
                       Some(
@@ -192,18 +189,10 @@ private[execution] object CountSumArms:
       workers: Int,
       batchSize: Int,
   ): Option[Vector[ColumnBatch]] =
-    val matched = (source, child) match
-      case (
-            Plan.FilterKeysOp(Plan.MapOp(inner, fn), _),
-            PhysicalOp.Filter(PhysicalOp.Project(under), PhysicalOp.Slot.Key),
-          ) if KeyedPeel.intPairs(child) =>
-        Some((inner, under, fn))
-      case (
-            Plan.FilterValuesOp(Plan.MapOp(inner, fn), _),
-            PhysicalOp.Filter(PhysicalOp.Project(under), PhysicalOp.Slot.Value),
-          ) if KeyedPeel.intPairs(child) =>
-        Some((inner, under, fn))
-      case _ => None
+    val matched = KeyedPeel.underSlot(source, child).collect {
+      case (Plan.MapOp(inner, fn), PhysicalOp.Project(under)) if KeyedPeel.intPairs(child) =>
+        (inner, under, fn)
+    }
     matched.flatMap { (inner, under, fn) =>
       if (KeyedPeel.deeperMap(inner, under)) then None
       else
@@ -223,12 +212,9 @@ private[execution] object CountSumArms:
                 )
               case None =>
                 val columns =
-                  try interpretAt(inner, under, selectedPartition, preserveAbsence, ordinals)
-                  catch
-                    case _: NullPointerException =>
-                      throw new ColumnarFallback(
-                        "countSumByKey source has a null pair component",
-                      )
+                  KeyedPeel.nullPairs("countSumByKey")(
+                    interpretAt(inner, under, selectedPartition, preserveAbsence, ordinals),
+                  )
                 columns match
                   case Columns.Pairs(batches) =>
                     ProjectedAboveCountSum.sum(batches, adapted, step, width, workers, batchSize)
@@ -259,18 +245,10 @@ private[execution] object CountSumArms:
       workers: Int,
       batchSize: Int,
   ): Option[Vector[ColumnBatch]] =
-    val matched = (source, child) match
-      case (
-            Plan.FilterKeysOp(Plan.MapIntKeyOp(inner, fn), _),
-            PhysicalOp.Filter(PhysicalOp.MapKey(mapped), PhysicalOp.Slot.Key),
-          ) if KeyedPeel.intPairs(child) =>
-        Some((inner, mapped, fn))
-      case (
-            Plan.FilterValuesOp(Plan.MapIntKeyOp(inner, fn), _),
-            PhysicalOp.Filter(PhysicalOp.MapKey(mapped), PhysicalOp.Slot.Value),
-          ) if KeyedPeel.intPairs(child) =>
-        Some((inner, mapped, fn))
-      case _ => None
+    val matched = KeyedPeel.underSlot(source, child).collect {
+      case (Plan.MapIntKeyOp(inner, fn), PhysicalOp.MapKey(mapped)) if KeyedPeel.intPairs(child) =>
+        (inner, mapped, fn)
+    }
     matched.flatMap { (inner, mapped, fn) =>
       val (underPlan, underOp) = PredicatePlan.childOf(inner, mapped)
       if (KeyedPeel.pastMap(underPlan)) then None
