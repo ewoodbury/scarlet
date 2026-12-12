@@ -148,7 +148,7 @@ private[execution] trait ColumnarInterpreterParts:
     if (ExecutionRoute.decodesAsIntLongSum(plan, op)) then intLongSums(columns)
     else if (IntLongMapRun.decodes(op)) then IntLongMapRun.partitions(columns)
     else if (IntLongJoinColumns.decodes(op)) then IntLongJoinColumns.partitions(columns)
-    else if (op.kind eq PhysicalOp.Kind.Float32s) then Float32Decode.partitions(columns, op)
+    else if (op.kind eq PhysicalOp.Kind.Float32s) then float32Partitions(columns, op)
     else
       ColumnDecode.partitions(
         columns,
@@ -173,7 +173,7 @@ private[execution] trait ColumnarInterpreterParts:
   private[execution] def decodePrefixFor(columns: Columns, limit: Int, op: PhysicalOp): Seq[Any] =
     if (IntLongMapRun.decodes(op)) then IntLongMapRun.prefix(columns, limit)
     else if (IntLongJoinColumns.decodes(op)) then IntLongJoinColumns.prefix(columns, limit)
-    else if (op.kind eq PhysicalOp.Kind.Float32s) then Float32Decode.prefix(columns, limit, op)
+    else if (op.kind eq PhysicalOp.Kind.Float32s) then float32Prefix(columns, limit, op)
     else
       decodePrefixWith(
         columns,
@@ -286,7 +286,7 @@ private[execution] trait ColumnarInterpreterParts:
         rejected
 
   protected def project(columns: Columns, mapper: Any): Columns = columns match
-    case Columns.Floats(parts) => FloatProject.run(parts, mapper)(onEachMorsel)
+    case Columns.Floats(parts) => floatProject(parts, mapper)(onEachMorsel)
     case Columns.Triples(parts) =>
       // Named erasure boundary. The adapter returns Any. A type-changing triple throws
       // ColumnarFallback inside the kernel, before the output batch is published, instead of a
@@ -398,3 +398,52 @@ private[execution] trait ColumnarInterpreterParts:
         Columns.Outer(_, _) | Columns.GroupedInts(_) | Columns.GroupedStrings(_) |
         Columns.GroupedLongs(_) | Columns.GroupedIntLongs(_) =>
       throw new IllegalStateException("columnar op expected long pairs")
+
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
+  private def floatProject(parts: Vector[ColumnBatch], mapper: Any)(
+      visit: Vector[ColumnBatch] => (Morsel => ColumnBatch) => Vector[ColumnBatch],
+  ): Columns =
+    val float32 = parts.exists(_.schema.headOption.contains(LogicalType.Float32))
+    if (float32) then
+      val fn = mapper.asInstanceOf[Float => Float]
+      Columns.Floats(
+        visit(parts)(morsel =>
+          Float32Kernel.project(morsel.batch, morsel.start, morsel.length, value => fn(value)),
+        ),
+      )
+    else
+      val fn = mapper.asInstanceOf[Double => Double]
+      Columns.Floats(visit(parts) { morsel =>
+        ColumnKernel.projectFloat64(
+          morsel.batch,
+          0,
+          morsel.start,
+          morsel.length,
+          value => fn(value),
+        )
+      })
+
+  private def float32Partitions(columns: Columns, op: PhysicalOp): Seq[Partition[_]] =
+    val preserve = float32Deduped(op)
+    float32Batches(columns).map(batch =>
+      Partition(Float32Codec.decode(batch, batch.length, preserve)),
+    )
+
+  private def float32Prefix(columns: Columns, limit: Int, op: PhysicalOp): Seq[Any] =
+    if (limit <= 0) then Seq.empty[Any]
+    else
+      val preserve = float32Deduped(op)
+      val parts = float32Batches(columns)
+      ColumnarPlanner.takeChunks(
+        limit,
+        parts.iterator.map { batch => (remaining: Int) =>
+          Float32Codec.decode(batch, remaining, preserve)
+        },
+      )
+
+  private def float32Deduped(op: PhysicalOp): Boolean = op match
+    case _: PhysicalOp.Dedupe => true
+    case _ => false
+
+  private def float32Batches(columns: Columns): Vector[ColumnBatch] =
+    ColumnarInterpreter.batchesOf(columns)

@@ -4,7 +4,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 import scala.annotation.tailrec
 
-import com.ewoodbury.scarlet.columnar.{ColumnKernel, ColumnarFallback}
+import com.ewoodbury.scarlet.columnar.{ColumnKernel, ColumnarFallback, Float32Kernel}
 import com.ewoodbury.scarlet.core.{ColumnPick, Plan, Rel}
 
 /**
@@ -53,7 +53,7 @@ private[execution] object ColumnarQuery:
 
   /** Sum a float32 column. The total is a `Float`. `None` when the tree is not float32. */
   def sumFloat(plan: Plan[_], op: PhysicalOp): Option[Float] =
-    when(op.kind eq PhysicalOp.Kind.Float32s)(Float32Sum.of(plan, op))
+    when(op.kind eq PhysicalOp.Kind.Float32s)(float32Sum(plan, op))
 
   /**
    * First `n` rows. `n <= 0` is empty and does not run. The rows are the prefix the interpreter
@@ -133,3 +133,7 @@ private[execution] object ColumnarQuery:
   private def stringAligned(plan: Plan[_]): Boolean = plan match
     case _: Plan.Source[_] => true
     case _ => false
+
+  /** Sum of a lowered float32 plan. Null slots are skipped. The total is a `Float`. */
+  private def float32Sum(plan: Plan[_], op: PhysicalOp): Float =
+    Float32Kernel.sum(ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(plan, op)))
