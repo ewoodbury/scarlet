@@ -4,7 +4,6 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.Sql
 
 /**
  * SQL UNION ALL of compatible selects lowers onto Executor. Results match optimize off, the row
@@ -113,13 +112,7 @@ class TestSqlUnionAll extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "a union all of different kinds" should "be refused" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(
-        "select id from left_ids union all select name from names",
-        tables ++ names,
-      )
-    }
-    thrown.getMessage should include("kind")
+    refused("select id from left_ids union all select name from names", "kind", tables ++ names)
   }
 
   private def tables: Map[String, DistCollection[WideRow]] =

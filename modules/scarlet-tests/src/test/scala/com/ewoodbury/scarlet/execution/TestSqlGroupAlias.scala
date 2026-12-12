@@ -1,14 +1,13 @@
 package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /** GROUP BY may name one select alias when that name is not a column of the frame. */
-class TestSqlGroupAlias extends AnyFlatSpec with Matchers with SqlBatch:
+class TestSqlGroupAlias extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   "a minute alias" should "match grouping by the extract" in {
     val aliased =
@@ -100,10 +99,7 @@ class TestSqlGroupAlias extends AnyFlatSpec with Matchers with SqlBatch:
   }
 
   "an aggregate alias" should "be refused" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run("select count(*) as c from hits group by c", Map("hits" -> hits()))
-    }
-    thrown.getMessage should include("Function")
+    refused("select count(*) as c from hits group by c", "Function", Map("hits" -> hits()))
   }
 
   "an ordinal" should "stay the select item" in {

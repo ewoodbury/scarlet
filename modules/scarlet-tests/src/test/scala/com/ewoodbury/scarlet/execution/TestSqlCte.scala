@@ -4,7 +4,6 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.Sql
 
 /**
  * SQL WITH clauses bind as named selects. A recursive name is UNION ALL: the seed runs once, and
@@ -86,55 +85,47 @@ class TestSqlCte extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "a recursive union distinct" should "stay rejected" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(
-        """with recursive t as (
+    refused(
+      """with recursive t as (
           |  select id from ids where id = 1
           |  union
           |  select id + 1 as id from t where id < 3
           |)
           |select id from t""".stripMargin,
-        tables,
-      )
-    }
-    thrown.getMessage should include("union all")
+      "union all",
+      tables,
+    )
   }
 
   "two recursive names" should "stay rejected" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(
-        """with recursive a as (select id from ids),
+    refused(
+      """with recursive a as (select id from ids),
           |b as (select id from a union all select id from b)
           |select id from b""".stripMargin,
-        tables,
-      )
-    }
-    thrown.getMessage should include("one name")
+      "one name",
+      tables,
+    )
   }
 
   "a recursive term without its name" should "stay rejected" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(
-        """with recursive t as (
+    refused(
+      """with recursive t as (
           |  select id from ids where id = 1
           |  union all
           |  select id from ids where id = 2
           |)
           |select id from t""".stripMargin,
-        tables,
-      )
-    }
-    thrown.getMessage should include("reference the name")
+      "reference the name",
+      tables,
+    )
   }
 
   "a duplicate cte name" should "be refused" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(
-        "with t as (select id from ids), t as (select id from ids) select id from t",
-        tables,
-      )
-    }
-    thrown.getMessage should include("duplicate CTE name")
+    refused(
+      "with t as (select id from ids), t as (select id from ids) select id from t",
+      "duplicate CTE name",
+      tables,
+    )
   }
 
   private def nullableIds(): DistCollection[WideRow] =

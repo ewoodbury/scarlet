@@ -4,7 +4,6 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.Sql
 
 /**
  * EXTRACT month, day, hour, second, dow, doy, quarter, and ISO week of an int32 day count or an
@@ -149,10 +148,7 @@ class TestSqlExtract extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "extract decade" should "name the node" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run("select extract(decade from ts) from stamps", stamps)
-    }
-    thrown.getMessage should include("ExtractExpression")
+    refused("select extract(decade from ts) from stamps", "ExtractExpression", stamps)
   }
 
   private def calendar: Map[String, DistCollection[WideRow]] =

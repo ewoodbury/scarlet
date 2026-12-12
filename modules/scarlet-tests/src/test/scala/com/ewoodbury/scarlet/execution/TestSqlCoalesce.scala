@@ -5,7 +5,6 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.Sql
 
 /**
  * SQL COALESCE and NULLIF reuse IS NULL and the existing one-WHEN CASE. Results match optimize
@@ -65,10 +64,7 @@ class TestSqlCoalesce extends AnyFlatSpec with Matchers with SqlBatch with SqlQu
   }
 
   "a lone coalesce" should "name the node" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run("select coalesce(q) from nums", nums)
-    }
-    thrown.getMessage should include("Function")
+    refused("select coalesce(q) from nums", "Function", nums)
   }
 
   private def nums: Map[String, DistCollection[WideRow]] =

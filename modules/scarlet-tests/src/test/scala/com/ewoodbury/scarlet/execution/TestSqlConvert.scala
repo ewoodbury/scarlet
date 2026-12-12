@@ -1,7 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
@@ -9,7 +8,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 import com.ewoodbury.scarlet.support.Check
 
 /** Three checksummed statements, plus a group, a boolean filter, and a named refusal. */
-class TestSqlConvert extends AnyFlatSpec with Matchers with SqlBatch:
+class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   "count" should "match query 0" in {
     val (result, shape) = value("select count(*) from hits", Map("hits" -> ClickBenchSlice.scan()))
@@ -133,13 +132,11 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with SqlBatch:
   }
 
   "a repeated join" should "name the table" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(
-        "select count(*) from tiny join tiny on id = id",
-        Map("tiny" -> tiny()),
-      )
-    }
-    thrown.getMessage should include("already joined")
+    refused(
+      "select count(*) from tiny join tiny on id = id",
+      "already joined",
+      Map("tiny" -> tiny()),
+    )
   }
 
   "a sorted group" should "match query 15" in {
@@ -330,13 +327,11 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with SqlBatch:
   }
 
   "a malformed date" should "name the text" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(
-        "select count(*) from hits where EventTime >= '2013-07-32'",
-        Map("hits" -> ClickBenchSlice.events()),
-      )
-    }
-    thrown.getMessage should include("2013-07-32 is not a date")
+    refused(
+      "select count(*) from hits where EventTime >= '2013-07-32'",
+      "2013-07-32 is not a date",
+      Map("hits" -> ClickBenchSlice.events()),
+    )
   }
 
   "a plain string" should "name the node" in {
@@ -368,13 +363,11 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with SqlBatch:
   }
 
   "a malformed date group" should "name the text" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(
-        "select '2013-07-32', count(*) from tiny group by '2013-07-32'",
-        Map("tiny" -> tiny()),
-      )
-    }
-    thrown.getMessage should include("2013-07-32 is not a date")
+    refused(
+      "select '2013-07-32', count(*) from tiny group by '2013-07-32'",
+      "2013-07-32 is not a date",
+      Map("tiny" -> tiny()),
+    )
   }
 
   "an expression group" should "match query 35" in {
@@ -468,13 +461,11 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with SqlBatch:
   }
 
   "a string expression group" should "name the node" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(
-        "select SearchPhrase, count(*) from hits group by length(SearchPhrase)",
-        Map("hits" -> ClickBenchSlice.phrases()),
-      )
-    }
-    thrown.getMessage should include("a grouped select lists the keys")
+    refused(
+      "select SearchPhrase, count(*) from hits group by length(SearchPhrase)",
+      "a grouped select lists the keys",
+      Map("hits" -> ClickBenchSlice.phrases()),
+    )
   }
 
   "a group" should "match query 7" in {
@@ -681,13 +672,11 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with SqlBatch:
 
   "an outer column inside a scalar" should "name the pattern" in {
     val tables = Map("orders" -> TpchSlice.existsOrders(), "lineitem" -> TpchSlice.existsLines())
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(
-        "select count(*) from orders where orderkey = (select max(orders.orderkey) from lineitem)",
-        tables,
-      )
-    }
-    thrown.getMessage should include("correlated")
+    refused(
+      "select count(*) from orders where orderkey = (select max(orders.orderkey) from lineitem)",
+      "correlated",
+      tables,
+    )
   }
 
   "a joined scalar" should "count the inner maximum" in {
@@ -873,13 +862,11 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with SqlBatch:
   }
 
   "a regex replace" should "name the node" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(
-        "select regexp_replace(SearchPhrase, 'a', 'b') from hits",
-        Map("hits" -> phraseHits()),
-      )
-    }
-    thrown.getMessage should include("Function")
+    refused(
+      "select regexp_replace(SearchPhrase, 'a', 'b') from hits",
+      "Function",
+      Map("hits" -> phraseHits()),
+    )
   }
 
   "count distinct" should "match query 4" in {
@@ -947,30 +934,30 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with SqlBatch:
   }
 
   "two distinct counts" should "be refused" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(
-        """select AdvEngineID, count(distinct ResolutionWidth), count(distinct UserID)
+    refused(
+      """select AdvEngineID, count(distinct ResolutionWidth), count(distinct UserID)
           |from hits group by AdvEngineID""".stripMargin,
-        Map("hits" -> ClickBenchSlice.scan()),
-      )
-    }
-    thrown.getMessage should include("a group has one distinct count")
+      "a group has one distinct count",
+      Map("hits" -> ClickBenchSlice.scan()),
+    )
   }
 
   "a float distinct" should "name the kind" in {
     val table = DistCollection.ofColumns(Vector(WideInput.doubles("w", Array(1.0, 2.0))), 2)
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run("select count(distinct w) from t", Map("t" -> table))
-    }
-    thrown.getMessage should include("distinct of Float64 is not supported")
+    refused(
+      "select count(distinct w) from t",
+      "distinct of Float64 is not supported",
+      Map("t" -> table),
+    )
   }
 
   "a bool distinct" should "name the kind" in {
     val table = DistCollection.ofColumns(Vector(WideInput.bools("b", Array(true, false))), 2)
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run("select count(distinct b) from t", Map("t" -> table))
-    }
-    thrown.getMessage should include("distinct of Bool is not supported")
+    refused(
+      "select count(distinct b) from t",
+      "distinct of Bool is not supported",
+      Map("t" -> table),
+    )
   }
 
   "a decimal distinct" should "count each present value" in {
@@ -1080,10 +1067,7 @@ class TestSqlConvert extends AnyFlatSpec with Matchers with SqlBatch:
     }
 
   private def named(sql: String, node: String): Unit =
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(sql, Map("tiny" -> tiny()))
-    }
-    thrown.getMessage should include(node)
+    refused(sql, node, Map("tiny" -> tiny()))
 
   private def countForLong(rows: List[WideRow], key: Long): Long =
     rows

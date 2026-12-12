@@ -1,7 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
@@ -9,7 +8,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 import com.ewoodbury.scarlet.support.Check
 
 /** Correlated aggregates, IN, NOT IN, and NOT EXISTS through both paths. */
-class TestSqlSubquery extends AnyFlatSpec with Matchers with SqlBatch:
+class TestSqlSubquery extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   "the subquery slices" should "match the row fold" in {
     SubquerySlice.failures() shouldBe Nil
@@ -78,15 +77,13 @@ class TestSqlSubquery extends AnyFlatSpec with Matchers with SqlBatch:
   }
 
   "a nested outer column" should "name the pattern" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(
-        """select id from side where id in (
+    refused(
+      """select id from side where id in (
           |select id from keys
           |where id in (select id from other where other.id = side.id))""".stripMargin,
-        Map("side" -> outerIds(), "keys" -> cleanIds(), "other" -> cleanIds()),
-      )
-    }
-    thrown.getMessage should include("nested")
+      "nested",
+      Map("side" -> outerIds(), "keys" -> cleanIds(), "other" -> cleanIds()),
+    )
   }
 
   private val supplyRows: Vector[(Int, Long)] =

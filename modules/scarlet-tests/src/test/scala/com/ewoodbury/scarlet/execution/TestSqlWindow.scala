@@ -4,11 +4,10 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.Sql
 
 /**
- * SQL ranking and running-aggregate windows lower onto Executor. Results match optimize off,
- * the row path, and a small DuckDB oracle. Explicit ROWS frames and RANGE frames without a literal
+ * SQL ranking and running-aggregate windows lower onto Executor. Results match optimize off, the
+ * row path, and a small DuckDB oracle. Explicit ROWS frames and RANGE frames without a literal
  * offset work for sum, count, and avg. lag, lead, first_value, and last_value lower on the same
  * node. IGNORE NULLS on lag, lead, first_value, and last_value skips null source rows. A frame on
  * a ranking function or on lag or lead, a RANGE offset, a non-literal offset, a named window,
@@ -109,13 +108,11 @@ class TestSqlWindow extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "a frame on a ranking window" should "name the node" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(
-        "select k, row_number() over (order by k rows between unbounded preceding and current row) as rn from sales",
-        sales,
-      )
-    }
-    thrown.getMessage should include("AnalyticExpression")
+    refused(
+      "select k, row_number() over (order by k rows between unbounded preceding and current row) as rn from sales",
+      "AnalyticExpression",
+      sales,
+    )
   }
 
   "a named window" should "use the named partition, order, and frame" in {
@@ -146,27 +143,19 @@ class TestSqlWindow extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "an unknown named window" should "name the node" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run("select k, row_number() over w as rn from sales", sales)
-    }
-    thrown.getMessage should include("AnalyticExpression")
+    refused("select k, row_number() over w as rn from sales", "AnalyticExpression", sales)
   }
 
   "a named window with extra clauses" should "name the node" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(
-        "select k, row_number() over (w order by q) as rn from sales window w as (partition by k)",
-        sales,
-      )
-    }
-    thrown.getMessage should include("Encountered unexpected token")
+    refused(
+      "select k, row_number() over (w order by q) as rn from sales window w as (partition by k)",
+      "Encountered unexpected token",
+      sales,
+    )
   }
 
   "rank without order" should "name the node" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run("select k, rank() over () as rk from sales", sales)
-    }
-    thrown.getMessage should include("AnalyticExpression")
+    refused("select k, rank() over () as rk from sales", "AnalyticExpression", sales)
   }
 
   "a running sum" should "include peers with the same order key" in {
@@ -392,23 +381,19 @@ class TestSqlWindow extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "a RANGE offset on two keys" should "name the node" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(
-        "select k, sum(q) over (order by k, q range between 1 preceding and current row) as total from sales",
-        sales,
-      )
-    }
-    thrown.getMessage should include("AnalyticExpression")
+    refused(
+      "select k, sum(q) over (order by k, q range between 1 preceding and current row) as total from sales",
+      "AnalyticExpression",
+      sales,
+    )
   }
 
   "a RANGE offset on a string key" should "name the node" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(
-        "select grp, sum(k) over (order by grp range between 1 preceding and current row) as total from grouped",
-        grouped,
-      )
-    }
-    thrown.getMessage should include("AnalyticExpression")
+    refused(
+      "select grp, sum(k) over (order by grp range between 1 preceding and current row) as total from grouped",
+      "AnalyticExpression",
+      grouped,
+    )
   }
 
   "lag and lead" should "read the adjacent row in the window order" in {
@@ -562,27 +547,27 @@ class TestSqlWindow extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   }
 
   "ignore nulls on sum" should "name the node" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run("select k, sum(q ignore nulls) over (order by k) as total from sales", sales)
-    }
-    thrown.getMessage should include("AnalyticExpression")
+    refused(
+      "select k, sum(q ignore nulls) over (order by k) as total from sales",
+      "AnalyticExpression",
+      sales,
+    )
   }
 
   "a frame on lag" should "name the node" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run(
-        "select k, lag(q) over (order by k rows between unbounded preceding and current row) as prev from sales",
-        sales,
-      )
-    }
-    thrown.getMessage should include("AnalyticExpression")
+    refused(
+      "select k, lag(q) over (order by k rows between unbounded preceding and current row) as prev from sales",
+      "AnalyticExpression",
+      sales,
+    )
   }
 
   "a non-literal lag offset" should "name the node" in {
-    val thrown = the[IllegalArgumentException] thrownBy {
-      val _ = Sql.run("select k, lag(q, k) over (order by k) as prev from sales", sales)
-    }
-    thrown.getMessage should include("AnalyticExpression")
+    refused(
+      "select k, lag(q, k) over (order by k) as prev from sales",
+      "AnalyticExpression",
+      sales,
+    )
   }
 
   private def sales: Map[String, DistCollection[WideRow]] =
