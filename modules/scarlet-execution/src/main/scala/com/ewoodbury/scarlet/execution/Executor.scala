@@ -348,6 +348,21 @@ private[execution] object Executor:
       compiled(child).map(tree => chain(tree, Piece.Limit(count, skip)))
     case PhysicalOp.WideFilter(child, ordinal, compare) =>
       compiled(child).map(tree => addStep(tree, Step.Filter(ordinal, compare)))
+    // A select over a sort keeps only its columns and the keys through the sort, so an int pair
+    // under a SQL compute filter is the rank split, not a three-column radix and gather.
+    case PhysicalOp.WideProject(
+          PhysicalOp.WideSort(child, keys),
+          Vector(Step.Project(select)),
+          _,
+        ) =>
+      compiled(child).map { tree =>
+        narrowed(child, tree, select.map(_._1) ++ keys.map(_.ordinal)) match
+          case Some((kept, at)) =>
+            val sorted =
+              chain(kept, Piece.Sort(keys.map(key => key.copy(ordinal = at(key.ordinal)))))
+            addStep(sorted, Step.Project(select.map((ordinal, name) => (at(ordinal), name))))
+          case None => addStep(chain(tree, Piece.Sort(keys)), Step.Project(select))
+      }
     case PhysicalOp.WideProject(child, steps, _) =>
       compiled(child).map(tree => steps.foldLeft(tree)(addStep))
     case PhysicalOp.WideGroup(child, key, measure, key2, distinct, textMin) =>

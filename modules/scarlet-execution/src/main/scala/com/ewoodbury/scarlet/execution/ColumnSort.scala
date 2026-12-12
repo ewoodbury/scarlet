@@ -22,13 +22,14 @@ private[execution] object ColumnSort:
     val fields = ColumnSlices.fields(parts, "wide sort child has no schema")
     val input = ColumnSlices.batchesOrEmpty(parts, fields)
     val tables = input.map(batch => (fields, batch))
+    val workers = math.max(query.conf.threadPoolSize, 1)
     val batch = ColumnSpill.sort(
       tables,
       fields,
       keys,
       query,
     ) {
-      WideOrder.sort(input, keys)
+      WideOrder.sort(input, keys, workers)
     }
     ColumnSlices.one(fields, batch)
 
