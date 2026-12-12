@@ -13,10 +13,10 @@ private[scarlet] object RankSplit extends RankSplitCore[Int]:
   private val runsForTestCounter = new AtomicInteger(0)
   private val mergesForTestCounter = new AtomicInteger(0)
 
-  /** Non-empty runs in the most recent merge. */
+  /** Non-empty runs in the most recent merge (the final one of a halved sort). */
   private[scarlet] def runsForTest: Int = runsForTestCounter.get
 
-  /** In-memory k-way merges since [[resetForTest]]. One sort is one merge. */
+  /** In-memory merges since [[resetForTest]]. A halved sort counts three. */
   private[scarlet] def mergePassesForTest: Int = mergesForTestCounter.get
 
   /** Clears the run and merge counters. */
