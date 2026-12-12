@@ -58,9 +58,9 @@ Kept, with the reason. Do not genericise a hot loop to make this list shorter.
   Public surface / no product caller.
 
 - **The element pipeline still matches the same 28 filter/project shapes three times.**
-  `ColumnarQuery.scala:446` (int), `:540` (float), `:619` (string). Each arm calls a typed
+  `ColumnarQuery.scala:457` (int), `:551` (float), `:630` (string). Each arm calls a typed
   unrolled kernel (`Int32Fuse.FF`, `Float64Pipeline.FF`, `Utf8Pipeline.FF`, …). Longs
-  already build an `Int64Pipeline.Step` list (`:522`) and do not share that match. Finding:
+  already build an `Int64Pipeline.Step` list (`:525`) and do not share that match. Finding:
   longs diverged. Leave the unrolled `FF` / `PPPP` methods. A merged match would still have
   to call 28 typed methods per element type.
 
