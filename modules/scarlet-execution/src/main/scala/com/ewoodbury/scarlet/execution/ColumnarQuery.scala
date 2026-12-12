@@ -76,7 +76,11 @@ private[execution] object ColumnarQuery:
   private def enter(): Unit =
     val _ = runs.incrementAndGet()
 
-  /** Count an element chain without writing it. */
+  /**
+   * Count an element chain without writing it. An int or long chain is one `Pipeline` over an int
+   * scan, `keys`, `values`, or `mapValues(...).values` (ints), or a long scan; a map-only chain
+   * keeps null slots.
+   */
   private def trailingCount(plan: Plan[_], op: PhysicalOp): Option[Long] = op match
     case PhysicalOp.Pipeline(child, steps) =>
       val base = ColumnarPlanner.below(plan, steps.size)
