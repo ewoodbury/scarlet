@@ -11,7 +11,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
 
   "an int element map" should "project a range that starts past zero" in {
     val calls = new AtomicInteger
-    val mapped = ElementPipeline.ints(Morsel(sparseBatch, 3, 3), List(projectStep(calls), projectStep(calls)))
+    val mapped = ColumnarQuery.ints(Morsel(sparseBatch, 3, 3), List(projectStep(calls), projectStep(calls)))
 
     com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableInts(mapped) shouldBe Seq(Some(32), None, Some(52))
     mapped.length shouldBe 3
@@ -22,7 +22,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
   it should "filter then map a range with nulls before, inside, and after it" in {
     val predicates = new AtomicInteger
     val mappers = new AtomicInteger
-    val mapped = ElementPipeline.ints(
+    val mapped = ColumnarQuery.ints(
       Morsel(sparseBatch, 3, 3),
       List(filterStep(predicates), projectStep(mappers, value => value * 2)),
     )
@@ -35,7 +35,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
   it should "scan a tail shorter than the source batch" in {
     val calls = new AtomicInteger
     val batch = sparseBatch
-    val mapped = ElementPipeline.ints(
+    val mapped = ColumnarQuery.ints(
       Morsel(batch, 7, 2),
       List(projectStep(calls), projectStep(calls)),
     )
@@ -48,7 +48,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
 
   it should "return an empty batch for an empty range and call nothing" in {
     val calls = new AtomicInteger
-    val mapped = ElementPipeline.ints(
+    val mapped = ColumnarQuery.ints(
       Morsel(sparseBatch, 4, 0),
       List(filterStep(calls), projectStep(calls)),
     )
@@ -61,7 +61,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
   it should "match a full-range scan to the whole-batch kernels" in {
     val batch = sparseBatch
     val morsel = Morsel(batch, 0, batch.length)
-    val fusedProjects = ElementPipeline.ints(
+    val fusedProjects = ColumnarQuery.ints(
       morsel,
       List(
         ColumnarPlanner.ElementStep.Project((value: Int) => value + 1),
@@ -75,7 +75,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
     )
     sameIntColumn(fusedProjects, stepwiseProjects)
 
-    val fusedFilter = ElementPipeline.ints(
+    val fusedFilter = ColumnarQuery.ints(
       morsel,
       List(
         ColumnarPlanner.ElementStep.Filter((value: Int) => value > 20),
@@ -106,7 +106,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
         seen.incrementAndGet()
         ()
       value
-    val mapped = ElementPipeline.ints(
+    val mapped = ColumnarQuery.ints(
       Morsel(sparseBatch, 3, 3),
       List(
         ColumnarPlanner.ElementStep.Filter(keep),
@@ -122,7 +122,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
 
   "a long element map" should "project a range that starts past zero" in {
     val calls = new AtomicInteger
-    val mapped = ElementPipeline.longs(
+    val mapped = ColumnarQuery.longs(
       Morsel(sparseLongBatch, 3, 3),
       List(projectLongStep(calls), projectLongStep(calls)),
     )
@@ -136,7 +136,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
   it should "filter then map a range with nulls before, inside, and after it" in {
     val predicates = new AtomicInteger
     val mappers = new AtomicInteger
-    val mapped = ElementPipeline.longs(
+    val mapped = ColumnarQuery.longs(
       Morsel(sparseLongBatch, 3, 3),
       List(filterLongStep(predicates), projectLongStep(mappers, value => value * 2L)),
     )
@@ -149,7 +149,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
   it should "scan a tail shorter than the source batch" in {
     val calls = new AtomicInteger
     val batch = sparseLongBatch
-    val mapped = ElementPipeline.longs(
+    val mapped = ColumnarQuery.longs(
       Morsel(batch, 7, 2),
       List(projectLongStep(calls), projectLongStep(calls)),
     )
@@ -162,7 +162,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
 
   it should "return an empty batch for an empty range and call nothing" in {
     val calls = new AtomicInteger
-    val mapped = ElementPipeline.longs(
+    val mapped = ColumnarQuery.longs(
       Morsel(sparseLongBatch, 4, 0),
       List(filterLongStep(calls), projectLongStep(calls)),
     )
@@ -175,7 +175,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
   it should "match a full-range scan to the whole-batch kernels" in {
     val batch = sparseLongBatch
     val morsel = Morsel(batch, 0, batch.length)
-    val fusedProjects = ElementPipeline.longs(
+    val fusedProjects = ColumnarQuery.longs(
       morsel,
       List(
         ColumnarPlanner.ElementStep.Project((value: Long) => value + 1L),
@@ -189,7 +189,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
     )
     sameLongColumn(fusedProjects, stepwiseProjects)
 
-    val fusedFilter = ElementPipeline.longs(
+    val fusedFilter = ColumnarQuery.longs(
       morsel,
       List(
         ColumnarPlanner.ElementStep.Filter((value: Long) => value > 20L),
@@ -220,7 +220,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
         seen.incrementAndGet()
         ()
       value
-    val mapped = ElementPipeline.longs(
+    val mapped = ColumnarQuery.longs(
       Morsel(sparseLongBatch, 3, 3),
       List(
         ColumnarPlanner.ElementStep.Filter(keep),
@@ -236,7 +236,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
 
   "a float element map" should "project a range that starts past zero" in {
     val calls = new AtomicInteger
-    val mapped = ElementPipeline.floats(
+    val mapped = ColumnarQuery.floats(
       Morsel(sparseFloatBatch, 3, 3),
       List(projectFloatStep(calls), projectFloatStep(calls)),
     )
@@ -250,7 +250,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
   it should "filter then map a range with nulls before, inside, and after it" in {
     val predicates = new AtomicInteger
     val mappers = new AtomicInteger
-    val mapped = ElementPipeline.floats(
+    val mapped = ColumnarQuery.floats(
       Morsel(sparseFloatBatch, 3, 3),
       List(filterFloatStep(predicates), projectFloatStep(mappers, value => value * 2.0)),
     )
@@ -263,7 +263,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
   it should "scan a tail shorter than the source batch" in {
     val calls = new AtomicInteger
     val batch = sparseFloatBatch
-    val mapped = ElementPipeline.floats(
+    val mapped = ColumnarQuery.floats(
       Morsel(batch, 7, 2),
       List(projectFloatStep(calls), projectFloatStep(calls)),
     )
@@ -276,7 +276,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
 
   it should "return an empty batch for an empty range and call nothing" in {
     val calls = new AtomicInteger
-    val mapped = ElementPipeline.floats(
+    val mapped = ColumnarQuery.floats(
       Morsel(sparseFloatBatch, 4, 0),
       List(filterFloatStep(calls), projectFloatStep(calls)),
     )
@@ -290,7 +290,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
     val batch = floatBitsBatch
     val morsel = Morsel(batch, 0, batch.length)
     val keepBits: Double => Double = value => value
-    val fusedProjects = ElementPipeline.floats(
+    val fusedProjects = ColumnarQuery.floats(
       morsel,
       List(
         ColumnarPlanner.ElementStep.Project(keepBits),
@@ -308,7 +308,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
     float64(fusedProjects).isValid(2) shouldBe false
     float64(fusedProjects).validity should be theSameInstanceAs float64(batch).validity
 
-    val fusedFilter = ElementPipeline.floats(
+    val fusedFilter = ColumnarQuery.floats(
       morsel,
       List(
         ColumnarPlanner.ElementStep.Filter((value: Double) => value > 20.0),
@@ -339,7 +339,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
         seen.incrementAndGet()
         ()
       value
-    val mapped = ElementPipeline.floats(
+    val mapped = ColumnarQuery.floats(
       Morsel(sparseFloatBatch, 3, 3),
       List(
         ColumnarPlanner.ElementStep.Filter(keep),
@@ -355,7 +355,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
 
   "a string element map" should "project a range that starts past zero" in {
     val calls = new AtomicInteger
-    val mapped = ElementPipeline.strings(
+    val mapped = ColumnarQuery.strings(
       Morsel(sparseStringBatch, 3, 3),
       List(projectStringStep(calls), projectStringStep(calls)),
     )
@@ -372,7 +372,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
   it should "filter then map a range with nulls and empty cells before, inside, and after it" in {
     val predicates = new AtomicInteger
     val mappers = new AtomicInteger
-    val mapped = ElementPipeline.strings(
+    val mapped = ColumnarQuery.strings(
       Morsel(sparseStringBatch, 3, 3),
       List(filterStringStep(predicates), projectStringStep(mappers)),
     )
@@ -388,7 +388,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
   it should "scan a tail shorter than the source batch" in {
     val calls = new AtomicInteger
     val batch = sparseStringBatch
-    val mapped = ElementPipeline.strings(
+    val mapped = ColumnarQuery.strings(
       Morsel(batch, 6, 2),
       List(projectStringStep(calls), projectStringStep(calls)),
     )
@@ -401,7 +401,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
 
   it should "return an empty batch for an empty range and call nothing" in {
     val calls = new AtomicInteger
-    val mapped = ElementPipeline.strings(
+    val mapped = ColumnarQuery.strings(
       Morsel(sparseStringBatch, 4, 0),
       List(filterStringStep(calls), projectStringStep(calls)),
     )
@@ -417,7 +417,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
     val upper: String => String = value =>
       if (BatchCodec.isAbsent(value)) then BatchCodec.stringElement(None)
       else value.toUpperCase(java.util.Locale.ENGLISH)
-    val piped = ElementPipeline.strings(
+    val piped = ColumnarQuery.strings(
       morsel,
       List(
         ColumnarPlanner.ElementStep.Project(upper),
@@ -454,7 +454,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
       value match
         case "in" | "" => true
         case other => BatchCodec.isAbsent(other)
-    val filtered = ElementPipeline.strings(
+    val filtered = ColumnarQuery.strings(
       morsel,
       List(
         ColumnarPlanner.ElementStep.Filter(keep),
@@ -486,7 +486,7 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
           seen.incrementAndGet()
           BatchCodec.stringElement(None)
         case text => text.toUpperCase(java.util.Locale.ENGLISH)
-    val mapped = ElementPipeline.strings(
+    val mapped = ColumnarQuery.strings(
       Morsel(sparseStringBatch, 3, 3),
       List(
         ColumnarPlanner.ElementStep.Filter(keep),

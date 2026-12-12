@@ -57,10 +57,10 @@ Kept, with the reason. Do not genericise a hot loop to make this list shorter.
   `createSortMergeJoinTask` (`Task.scala:20`–`:58`): live code constructs the case classes.
   Public surface / no product caller.
 
-- **`ElementPipeline` still matches the same 28 filter/project shapes three times.**
-  `ElementPipeline.scala:28` (int), `:117` (float), `:192` (string). Each arm calls a typed
+- **The element pipeline still matches the same 28 filter/project shapes three times.**
+  `ColumnarQuery.scala:446` (int), `:540` (float), `:619` (string). Each arm calls a typed
   unrolled kernel (`Int32Fuse.FF`, `Float64Pipeline.FF`, `Utf8Pipeline.FF`, …). Longs
-  already build an `Int64Pipeline.Step` list (`:93`) and do not share that match. Finding:
+  already build an `Int64Pipeline.Step` list (`:522`) and do not share that match. Finding:
   longs diverged. Leave the unrolled `FF` / `PPPP` methods. A merged match would still have
   to call 28 typed methods per element type.
 
