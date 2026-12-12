@@ -209,23 +209,23 @@ class TestMorselScans extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
 
     val mappedCalls = new AtomicInteger
     val projectInt = projectInts(mappedCalls)
-    ElementSum.countMapped(morsel, projectInt) shouldBe 4L
+    ColumnarQuery.countMapped(morsel, projectInt) shouldBe 4L
     mappedCalls.get() shouldBe 3
     mappedCalls.set(0)
-    ElementSum.sumMapped(morsel, projectInt) shouldBe presentSum
+    ColumnarQuery.sumMapped(morsel, projectInt) shouldBe presentSum
     mappedCalls.get() shouldBe 3
 
     val filteredCalls = new AtomicInteger
     val keep = ColumnarPlanner.ElementStep.Filter(keepInts(filteredCalls))
-    ElementSum.countLonger(morsel, List(keep)) shouldBe 3L
+    ColumnarQuery.countLonger(morsel, List(keep)) shouldBe 3L
     filteredCalls.get() shouldBe 3
     filteredCalls.set(0)
-    ElementSum.sumLonger(morsel, List(keep)) shouldBe presentSum
+    ColumnarQuery.sumLonger(morsel, List(keep)) shouldBe presentSum
     filteredCalls.get() shouldBe 3
 
     val projectedCalls = new AtomicInteger
     val hotCalls = new AtomicInteger
-    ElementSum.sumInts(
+    ColumnarQuery.sumInts(
       morsel,
       List(
         ColumnarPlanner.ElementStep.Filter(keepInts(hotCalls)),
@@ -238,18 +238,18 @@ class TestMorselScans extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
     val longMorsel = ranged(longColumn)
     val longCalls = new AtomicInteger
     val project = ColumnarPlanner.ElementStep.Project(projectLongs(longCalls))
-    ElementSum.countLongs(longMorsel, List(project)) shouldBe 4L
+    ColumnarQuery.countLongs(longMorsel, List(project)) shouldBe 4L
     longCalls.get() shouldBe 3
     longCalls.set(0)
-    ElementSum.sumLongs(longMorsel, List(project)) shouldBe presentSum
+    ColumnarQuery.sumLongs(longMorsel, List(project)) shouldBe presentSum
     longCalls.get() shouldBe 3
 
     val predicateCalls = new AtomicInteger
     val predicate = ColumnarPlanner.ElementStep.Filter(keepLongs(predicateCalls))
-    ElementSum.countLongs(longMorsel, List(predicate)) shouldBe 3L
+    ColumnarQuery.countLongs(longMorsel, List(predicate)) shouldBe 3L
     predicateCalls.get() shouldBe 3
     predicateCalls.set(0)
-    ElementSum.sumLongs(longMorsel, List(predicate)) shouldBe presentSum
+    ColumnarQuery.sumLongs(longMorsel, List(predicate)) shouldBe presentSum
     predicateCalls.get() shouldBe 3
   }
 
