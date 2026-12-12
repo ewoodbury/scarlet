@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
+import java.nio.file.Path
+
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Plan, ScarletConf, TypedJoin}
@@ -22,6 +24,15 @@ enum OuterSide(val label: String, name: String, val absent: AbsentSide):
   ): Plan[?] = this match
     case Left => TypedJoin.leftOuter(preserved, other, TypedJoin.hint(strategy))
     case Right => TypedJoin.rightOuter(other, preserved, TypedJoin.hint(strategy))
+
+  /** The join over (left, right) inputs as written, whichever side it keeps. */
+  def byInputs(
+      left: Plan[(Int, Int)],
+      right: Plan[(Int, Int)],
+      strategy: Option[Plan.JoinStrategy],
+  ): Plan[?] = this match
+    case Left => TypedJoin.leftOuter(left, right, TypedJoin.hint(strategy))
+    case Right => TypedJoin.rightOuter(left, right, TypedJoin.hint(strategy))
 
   def shape(strategy: Plan.JoinStrategy): String = strategy match
     case Plan.JoinStrategy.Broadcast => s"Broadcast${name}Outer(Scan, Scan)"
@@ -46,8 +57,9 @@ enum OuterSide(val label: String, name: String, val absent: AbsentSide):
     case Right => SortMergeOuterFixture.outerRow(key, other, preserved)
 
 /**
- * Broadcast and shuffle-hash cases that the left and right outer suites share. Each case is
- * written once in (preserved, other) order and runs for the suite's [[OuterSide]].
+ * Broadcast, shuffle-hash, and sort-merge cases that the left and right outer suites share. Each
+ * case is written once, in (preserved, other) order where the data is mirrored, and runs for the
+ * suite's [[OuterSide]].
  */
 @SuppressWarnings(Array("org.wartremover.warts.Null"))
 abstract class OneSidedOuterSuite(side: OuterSide) extends OuterColumnarSuite(side.label):
@@ -61,6 +73,11 @@ abstract class OneSidedOuterSuite(side: OuterSide) extends OuterColumnarSuite(si
 
   /** Whether [[assertNullValueBits]] also joins an empty probe and an empty build. */
   protected def emptyBits(strategy: Plan.JoinStrategy): Boolean = true
+
+  /**
+   * The suite's pins on the sort-merge rows of [[sortMergeLeftRows]] and [[sortMergeRightRows]].
+   */
+  protected def assertSortMergeShape(rows: Seq[(Option[Int], Option[Int], Option[Int])]): Unit
 
   for strategy <- Seq(Plan.JoinStrategy.Broadcast, Plan.JoinStrategy.ShuffleHash) do
     val broadcast = strategy == Plan.JoinStrategy.Broadcast
@@ -124,6 +141,114 @@ abstract class OneSidedOuterSuite(side: OuterSide) extends OuterColumnarSuite(si
       ScarletConf.set(conf)
       assertNullValueBits(bitJoin(strategy), emptyBits(strategy))
     }
+
+  private val sortMerge = Some(Plan.JoinStrategy.SortMerge)
+
+  s"sort-merge ${side.label} join" should "match the row path in memory and over spilled runs" in {
+    val plan =
+      side.byInputs(source(Seq(sortMergeLeftRows)), source(Seq(sortMergeRightRows)), sortMerge)
+    val budget = SortMergeRuns.retainedBytes(2) + SortMergeRuns.retainedBytes(1)
+    SortMergeRuns.retainedBytes(4) + SortMergeRuns.retainedBytes(3) should be > budget
+
+    ScarletConf.set(shuffledConf)
+    SortMergeRuns.resetForTest()
+    val lowered =
+      ColumnarPlanner.lower(plan).getOrElse(fail(s"sort-merge ${side.label} did not lower"))
+    lowered.kind shouldBe PhysicalOp.Kind.Triples
+    lowered.shape shouldBe side.shape(Plan.JoinStrategy.SortMerge)
+    val memory = canonical(collect(plan, columnar = true))
+    val row = canonical(collect(plan, columnar = false))
+    memory should contain theSameElementsAs row
+    assertSortMergeShape(memory)
+    ScarletConf.set(shuffledConf)
+    val fromBits = assertOuterBits(plan, side.absent, memory)
+    assertSortMergeShape(fromBits)
+    SortMergeRuns.filesWrittenForTest shouldBe 0L
+
+    val spilled = withSpill(budget) { dir =>
+      val rows = canonical(collectCurrent(plan))
+      assertOuterBits(plan, side.absent, rows)
+      /* 96/32 covers two executions (collectCurrent and assertOuterBits's interpret). 20/8 and 2/0
+       * are single executions. */
+      SortMergeOuterFixture.assertSpill(dir, 96L, 32L)
+      rows
+    }
+    spilled should contain theSameElementsAs memory
+  }
+
+  it should "emit only the preserved side when a side is empty" in {
+    val noRows = DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 4).plan
+    val left = source(Seq(spreadKeys(100, 7)))
+    val right = source(Seq(spreadKeys(500, 9)))
+    val budget = SortMergeRuns.retainedBytes(1)
+    SortMergeRuns.retainedBytes(3) should be > budget
+    val emptyLeft = side.byInputs(noRows, right, sortMerge)
+    val emptyRight = side.byInputs(left, noRows, sortMerge)
+    val both = side.byInputs(noRows, noRows, sortMerge)
+    // An empty preserved input drops everything. An empty other input keeps the preserved rows.
+    val (dropped, kept) = side match
+      case OuterSide.Left => (emptyLeft, emptyRight)
+      case OuterSide.Right => (emptyRight, emptyLeft)
+
+    ScarletConf.set(shuffledConf)
+    canonical(collect(dropped, columnar = true)).isEmpty shouldBe true
+    val keptRows = canonical(collect(kept, columnar = true))
+    keptRows should contain theSameElementsAs canonical(collect(kept, columnar = false))
+    keptRows.count(_._1.isEmpty) shouldBe 1
+    keptRows.forall(row => side.oriented(row)._3.isEmpty) shouldBe true
+    canonical(collect(both, columnar = true)).isEmpty shouldBe true
+
+    val spilledDropped = withSpill(budget) { dir =>
+      val rows = canonical(collectCurrent(dropped))
+      SortMergeOuterFixture.assertSpill(dir, 20L, 8L)
+      rows
+    }
+    spilledDropped.isEmpty shouldBe true
+
+    val spilledKept = withSpill(budget) { dir =>
+      val rows = canonical(collectCurrent(kept))
+      assertOuterBits(kept, side.absent, rows)
+      /* 40/16 covers two executions (collectCurrent and assertOuterBits's interpret). 20/8 and 2/0
+       * are single executions. */
+      SortMergeOuterFixture.assertSpill(dir, 40L, 16L)
+      rows
+    }
+    spilledKept should contain theSameElementsAs keptRows
+
+    val spilledBoth = withSpill(budget) { dir =>
+      val rows = canonical(collectCurrent(both))
+      SortMergeRuns.filesWrittenForTest shouldBe 0L
+      SpillStore.listForTest(dir) shouldBe Vector.empty[Path]
+      assertOuterBits(both, side.absent, Seq.empty)
+      rows
+    }
+    spilledBoth.isEmpty shouldBe true
+  }
+
+  it should "keep a null value columnar and match the row path" in {
+    val noRows = DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 4).plan
+    val sortShape = side.shape(Plan.JoinStrategy.SortMerge)
+    val cases = commonNull ++ Seq(
+      "null key on the preserved side" -> (
+        Seq(Seq(pair(Some(1), Some(10)), pair(None, Some(7)), 0 -> 5)),
+        Seq(Seq(1 -> 100, 0 -> 50)),
+      ),
+      "null key on the build" -> (
+        Seq(Seq(1 -> 10, 0 -> 5)),
+        Seq(Seq(pair(Some(1), Some(100)), pair(None, Some(99)), 0 -> 50)),
+      ),
+    )
+    runCases(shuffledConf, sortShape, sortMerge, cases, "")
+    assertNullSides(noRows, shuffledConf, sortShape, sortMerge, "")
+  }
+
+  it should "publish a null value as a clear bit and a missing partner as absence" in {
+    ScarletConf.set(shuffledConf)
+    assertNullValueBits(
+      bitJoin(Plan.JoinStrategy.SortMerge),
+      emptyBits(Plan.JoinStrategy.SortMerge),
+    )
+  }
 
   /**
    * Each case against the row path through [[agreeJoin]]. A null key on the build side must not
