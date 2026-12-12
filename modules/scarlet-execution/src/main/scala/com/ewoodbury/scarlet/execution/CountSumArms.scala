@@ -53,18 +53,12 @@ private[execution] object CountSumArms:
           .orElse(folded(source, child, ordinals, width, workers, batchSize)) match
           case Some(summed) => summed
           case None =>
-            FilterChain.selected(
-              source,
-              child,
-              selectedPartition,
-              preserveAbsence,
-              ordinals,
-            ) match
+            in.select match
               case Some(parts) => CountSum.byKeySelected(parts, width, workers, batchSize)
               case None =>
                 CountSum.byKey(
                   pairsOf(
-                    interpretAt(source, child, selectedPartition, preserveAbsence, ordinals),
+                    in.interpret,
                   ),
                   width,
                   workers,
