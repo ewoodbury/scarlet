@@ -1,11 +1,10 @@
 package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.Sql
 
 /**
  * EXTRACT month, day, hour, second, dow, doy, quarter, and ISO week of an int32 day count or an
@@ -13,7 +12,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
  * and a small DuckDB oracle. Other extract units still name the node.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.IsInstanceOf"))
-class TestSqlExtract extends AnyFlatSpec with Matchers with SqlBatch:
+class TestSqlExtract extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   "extract month and day of a date" should "read the calendar parts and keep a null" in {
     val sql =
@@ -23,13 +22,8 @@ class TestSqlExtract extends AnyFlatSpec with Matchers with SqlBatch:
       Vector(Cell.Int32(2), Cell.Null, Cell.Null),
       Vector(Cell.Int32(3), Cell.Int32(9), Cell.Int32(17)),
     )
-    val (columnar, shape) = rows(sql, calendar, optimize = true)
-    val (plain, _) = rows(sql, calendar, optimize = false)
-    val (rowPath, _) = rows(sql, calendar, optimize = true, columnar = false)
+    val (columnar, shape) = duckPaths(sql, calendar, dates = Set("d"))
     columnar shouldBe expected
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, calendar, Set("d"))) shouldBe true
     shape should include("WideCompute")
   }
 
@@ -46,12 +40,8 @@ class TestSqlExtract extends AnyFlatSpec with Matchers with SqlBatch:
       Vector(Cell.Int32(2), Cell.Null, Cell.Null, Cell.Int32(12)),
       Vector(Cell.Int32(3), Cell.Int32(9), Cell.Int32(17), Cell.Int32(12)),
     )
-    val (columnar, shape) = rows(sql, stamps, optimize = true)
-    val (plain, _) = rows(sql, stamps, optimize = false)
-    val (rowPath, _) = rows(sql, stamps, optimize = true, columnar = false)
+    val (columnar, shape) = samePaths(sql, stamps)
     columnar shouldBe expected
-    columnar shouldBe plain
-    columnar shouldBe rowPath
     shape should include("WideCompute")
   }
 
@@ -63,13 +53,8 @@ class TestSqlExtract extends AnyFlatSpec with Matchers with SqlBatch:
       Vector(Cell.Int32(2), Cell.Null, Cell.Null),
       Vector(Cell.Int32(3), Cell.Int32(0), Cell.Int32(0)),
     )
-    val (columnar, shape) = rows(sql, calendar, optimize = true)
-    val (plain, _) = rows(sql, calendar, optimize = false)
-    val (rowPath, _) = rows(sql, calendar, optimize = true, columnar = false)
+    val (columnar, shape) = duckPaths(sql, calendar, dates = Set("d"))
     columnar shouldBe expected
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, calendar, Set("d"))) shouldBe true
     shape should include("WideCompute")
   }
 
@@ -86,12 +71,8 @@ class TestSqlExtract extends AnyFlatSpec with Matchers with SqlBatch:
       Vector(Cell.Int32(2), Cell.Null, Cell.Null, Cell.Int32(23)),
       Vector(Cell.Int32(3), Cell.Int32(0), Cell.Int32(0), Cell.Int32(23)),
     )
-    val (columnar, shape) = rows(sql, stamps, optimize = true)
-    val (plain, _) = rows(sql, stamps, optimize = false)
-    val (rowPath, _) = rows(sql, stamps, optimize = true, columnar = false)
+    val (columnar, shape) = samePaths(sql, stamps)
     columnar shouldBe expected
-    columnar shouldBe plain
-    columnar shouldBe rowPath
     shape should include("WideCompute")
   }
 
@@ -109,13 +90,8 @@ class TestSqlExtract extends AnyFlatSpec with Matchers with SqlBatch:
       Vector(Cell.Int32(2), Cell.Null, Cell.Null, Cell.Null, Cell.Null),
       Vector(Cell.Int32(3), Cell.Int32(0), Cell.Int32(260), Cell.Int32(3), Cell.Int32(37)),
     )
-    val (columnar, shape) = rows(sql, calendar, optimize = true)
-    val (plain, _) = rows(sql, calendar, optimize = false)
-    val (rowPath, _) = rows(sql, calendar, optimize = true, columnar = false)
+    val (columnar, shape) = duckPaths(sql, calendar, dates = Set("d"))
     columnar shouldBe expected
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, calendar, Set("d"))) shouldBe true
     shape should include("WideCompute")
   }
 
@@ -132,12 +108,8 @@ class TestSqlExtract extends AnyFlatSpec with Matchers with SqlBatch:
       Vector(Cell.Int32(2), Cell.Null, Cell.Null, Cell.Int32(53)),
       Vector(Cell.Int32(3), Cell.Int32(0), Cell.Int32(37), Cell.Int32(53)),
     )
-    val (columnar, shape) = rows(sql, stamps, optimize = true)
-    val (plain, _) = rows(sql, stamps, optimize = false)
-    val (rowPath, _) = rows(sql, stamps, optimize = true, columnar = false)
+    val (columnar, shape) = samePaths(sql, stamps)
     columnar shouldBe expected
-    columnar shouldBe plain
-    columnar shouldBe rowPath
     shape should include("WideCompute")
   }
 
@@ -153,13 +125,8 @@ class TestSqlExtract extends AnyFlatSpec with Matchers with SqlBatch:
       Vector(Cell.Int32(2), Cell.Null, Cell.Null),
       Vector(Cell.Int32(3), Cell.Int32(7), Cell.Int32(1995)),
     )
-    val (columnar, shape) = rows(sql, calendar, optimize = true)
-    val (plain, _) = rows(sql, calendar, optimize = false)
-    val (rowPath, _) = rows(sql, calendar, optimize = true, columnar = false)
+    val (columnar, shape) = duckPaths(sql, calendar, dates = Set("d"))
     columnar shouldBe expected
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, calendar, Set("d"))) shouldBe true
     shape should include("WideCompute")
   }
 
@@ -176,12 +143,8 @@ class TestSqlExtract extends AnyFlatSpec with Matchers with SqlBatch:
       Vector(Cell.Int32(2), Cell.Null, Cell.Null, Cell.Int32(2020)),
       Vector(Cell.Int32(3), Cell.Int32(7), Cell.Int32(1995), Cell.Int32(2020)),
     )
-    val (columnar, shape) = rows(sql, stamps, optimize = true)
-    val (plain, _) = rows(sql, stamps, optimize = false)
-    val (rowPath, _) = rows(sql, stamps, optimize = true, columnar = false)
+    val (columnar, shape) = samePaths(sql, stamps)
     columnar shouldBe expected
-    columnar shouldBe plain
-    columnar shouldBe rowPath
     shape should include("WideCompute")
   }
 
@@ -191,41 +154,6 @@ class TestSqlExtract extends AnyFlatSpec with Matchers with SqlBatch:
     }
     thrown.getMessage should include("ExtractExpression")
   }
-
-  private def rows(
-      sql: String,
-      input: Map[String, DistCollection[WideRow]],
-      optimize: Boolean,
-      columnar: Boolean = true,
-  ): (List[Vector[Cell]], String) =
-    ScarletConf.set(base.copy(optimize = optimize, columnarExecution = columnar))
-    Sql.run(sql, input) match
-      case SqlResult.Rows(result) =>
-        val lowered = ColumnarPlanner.lower(result.plan).map(_.shape).getOrElse("none")
-        (result.collect().toList.map(_.cells), lowered)
-      case SqlResult.Value(_, _) => fail("expected rows")
-
-  private def sameRows(left: List[Vector[Cell]], right: List[Vector[Cell]]): Boolean =
-    left.sizeCompare(right) == 0 && left.zip(right).forall((a, b) => sameRow(a, b))
-
-  private def sameRow(left: Vector[Cell], right: Vector[Cell]): Boolean =
-    left.sizeCompare(right) == 0 && left.zip(right).forall((a, b) => sameCell(a, b))
-
-  private def sameCell(left: Cell, right: Cell): Boolean = (left, right) match
-    case (Cell.Null, Cell.Null) => true
-    case (Cell.Utf8(a), Cell.Utf8(b)) => a == b
-    case _ =>
-      (numeric(left), numeric(right)) match
-        case (Some(a), Some(b)) => a.compareTo(b) == 0
-        case _ => left == right
-
-  private def numeric(cell: Cell): Option[java.math.BigDecimal] = cell match
-    case Cell.Int32(value) => Some(java.math.BigDecimal.valueOf(value.toLong))
-    case Cell.Int64(value) => Some(java.math.BigDecimal.valueOf(value))
-    case Cell.Float64(value) => Some(java.math.BigDecimal.valueOf(value))
-    case Cell.Float32(value) => Some(java.math.BigDecimal.valueOf(value.toDouble))
-    case Cell.Decimal(_, scale, unscaled) => Some(java.math.BigDecimal.valueOf(unscaled, scale))
-    case _ => None
 
   private def calendar: Map[String, DistCollection[WideRow]] =
     Map(

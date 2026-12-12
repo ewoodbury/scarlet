@@ -7,7 +7,7 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
- * Shared check / rows / refused / sameRows helpers for recent SQL function tests. Per-test tables,
+ * Shared check / path / rows / refused / sameRows helpers for SQL tests. Per-test tables,
  * expected rows, and DuckDB pins stay in each class. [[refusedAtCollect]] is for suites that
  * observe a folded IllegalArgumentException at collect time.
  */
@@ -19,14 +19,7 @@ trait SqlQueryCheck extends Matchers:
       expected: List[Vector[Cell]],
       input: Map[String, DistCollection[WideRow]],
   ): Unit =
-    val (columnar, shape) = rows(sql, input, optimize = true)
-    val (plain, _) = rows(sql, input, optimize = false)
-    val (rowPath, _) = rows(sql, input, optimize = true, columnar = false)
-    columnar shouldBe expected
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, input, Set.empty)) shouldBe true
-    shape should include("WideCompute")
+    agreePaths(sql, expected, input) should include("WideCompute")
 
   /** Runs the four path checks and returns the optimize-on shape. */
   final def agreePaths(
@@ -34,14 +27,37 @@ trait SqlQueryCheck extends Matchers:
       expected: List[Vector[Cell]],
       input: Map[String, DistCollection[WideRow]],
   ): String =
+    val (columnar, shape) = duckPaths(sql, input)
+    columnar shouldBe expected
+    shape
+
+  /**
+   * Optimize on, optimize off, and (unless rowPath is false) the row path agree. Returns the
+   * optimize-on rows and shape.
+   */
+  final def samePaths(
+      sql: String,
+      input: Map[String, DistCollection[WideRow]],
+      rowPath: Boolean = true,
+  ): (List[Vector[Cell]], String) =
     val (columnar, shape) = rows(sql, input, optimize = true)
     val (plain, _) = rows(sql, input, optimize = false)
-    val (rowPath, _) = rows(sql, input, optimize = true, columnar = false)
-    columnar shouldBe expected
     columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, input, Set.empty)) shouldBe true
-    shape
+    if rowPath then
+      val (onRows, _) = rows(sql, input, optimize = true, columnar = false)
+      columnar shouldBe onRows
+    (columnar, shape)
+
+  /** [[samePaths]] plus the DuckDB oracle; dates names the int columns DuckDB reads as dates. */
+  final def duckPaths(
+      sql: String,
+      input: Map[String, DistCollection[WideRow]],
+      rowPath: Boolean = true,
+      dates: Set[String] = Set.empty,
+  ): (List[Vector[Cell]], String) =
+    val (columnar, shape) = samePaths(sql, input, rowPath)
+    sameRows(columnar, DuckConformance.query(sql, input, dates)) shouldBe true
+    (columnar, shape)
 
   final def rows(
       sql: String,

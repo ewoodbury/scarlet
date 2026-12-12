@@ -34,11 +34,8 @@ class TestSqlDistinct extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   "a select distinct that drops a column" should "dedupe the projected list" in {
     val sql = "select distinct id from pairs order by id"
-    val (columnar, shape) = rows(sql, tables, optimize = true)
-    val (plain, _) = rows(sql, tables, optimize = false)
+    val (columnar, shape) = duckPaths(sql, tables, rowPath = false)
     columnar shouldBe List(Vector(Cell.Int32(1)), Vector(Cell.Int32(2)))
-    columnar shouldBe plain
-    sameRows(columnar, DuckConformance.query(sql, tables, Set.empty)) shouldBe true
     shape should include("WideDistinct")
     shape should include("WideProject")
   }
@@ -55,11 +52,8 @@ class TestSqlDistinct extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   "a select distinct of nulls" should "keep one null" in {
     val sql = "select distinct id from nullable_ids order by id"
-    val (columnar, _) = rows(sql, nullable, optimize = true)
-    val (plain, _) = rows(sql, nullable, optimize = false)
+    val (columnar, _) = duckPaths(sql, nullable, rowPath = false)
     columnar shouldBe List(Vector(Cell.Int32(1)), Vector(Cell.Null))
-    columnar shouldBe plain
-    sameRows(columnar, DuckConformance.query(sql, nullable, Set.empty)) shouldBe true
   }
 
   "a select distinct with a limit" should "keep the first ordered rows" in {
@@ -86,11 +80,8 @@ class TestSqlDistinct extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   "a derived select distinct" should "keep each value once" in {
     val sql = "select n from (select distinct id as n from dups) t order by n"
-    val (columnar, shape) = rows(sql, tables, optimize = true)
-    val (plain, _) = rows(sql, tables, optimize = false)
+    val (columnar, shape) = duckPaths(sql, tables, rowPath = false)
     columnar shouldBe List(Vector(Cell.Int32(1)), Vector(Cell.Int32(2)), Vector(Cell.Int32(3)))
-    columnar shouldBe plain
-    sameRows(columnar, DuckConformance.query(sql, tables, Set.empty)) shouldBe true
     shape should include("WideDistinct")
   }
 
