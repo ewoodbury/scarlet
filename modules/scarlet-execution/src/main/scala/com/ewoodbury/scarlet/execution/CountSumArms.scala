@@ -42,54 +42,15 @@ private[execution] object CountSumArms:
       ordinals: Set[Int],
   ): Columns =
     require(selectedPartition.isEmpty, "a partition selector cannot run an aggregate")
-    val width = ColumnarPlanner.shuffleWidth
-    val workers = ColumnarPlanner.parallelism
-    val batchSize = ColumnarPlanner.batchSize
+    val in = KeyedIn.at(source, child, selectedPartition, preserveAbsence, ordinals)
+    import in.{batchSize, width, workers}
     child.kind match
       case PhysicalOp.Kind.Pairs =>
-        val aggregated = foldedProjected(
-          source,
-          child,
-          selectedPartition,
-          preserveAbsence,
-          ordinals,
-          width,
-          workers,
-          batchSize,
-        ).orElse(
-          foldedAbove(
-            source,
-            child,
-            selectedPartition,
-            preserveAbsence,
-            ordinals,
-            width,
-            workers,
-            batchSize,
-          ),
-        ).orElse(
-          foldedMappedAbove(
-            source,
-            child,
-            selectedPartition,
-            preserveAbsence,
-            ordinals,
-            width,
-            workers,
-            batchSize,
-          ),
-        ).orElse(
-          foldedMapped(
-            source,
-            child,
-            selectedPartition,
-            preserveAbsence,
-            ordinals,
-            width,
-            workers,
-            batchSize,
-          ),
-        ).orElse(folded(source, child, ordinals, width, workers, batchSize)) match
+        val aggregated = foldedProjected(in)
+          .orElse(foldedAbove(in))
+          .orElse(foldedMappedAbove(in))
+          .orElse(foldedMapped(in))
+          .orElse(folded(source, child, ordinals, width, workers, batchSize)) match
           case Some(summed) => summed
           case None =>
             FilterChain.selected(
@@ -123,16 +84,8 @@ private[execution] object CountSumArms:
    * and not added. [[CountSum.byKey]] is not called. The function is not inspected.
    */
   @SuppressWarnings(Array("org.wartremover.warts.Any"))
-  private def foldedProjected(
-      source: Plan[_],
-      child: PhysicalOp,
-      selectedPartition: Option[Int],
-      preserveAbsence: Boolean,
-      ordinals: Set[Int],
-      width: Int,
-      workers: Int,
-      batchSize: Int,
-  ): Option[Vector[ColumnBatch]] =
+  private def foldedProjected(in: KeyedIn): Option[Vector[ColumnBatch]] =
+    import in.*
     (source, child) match
       case (Plan.MapOp(inner, fn), PhysicalOp.Project(under)) =>
         val (underPlan, _) = PredicatePlan.childOf(inner, under)
@@ -179,16 +132,8 @@ private[execution] object CountSumArms:
    * keeps the row, and a value predicate is not called on it. [[CountSum.byKey]] is not called.
    */
   @SuppressWarnings(Array("org.wartremover.warts.Any"))
-  private def foldedAbove(
-      source: Plan[_],
-      child: PhysicalOp,
-      selectedPartition: Option[Int],
-      preserveAbsence: Boolean,
-      ordinals: Set[Int],
-      width: Int,
-      workers: Int,
-      batchSize: Int,
-  ): Option[Vector[ColumnBatch]] =
+  private def foldedAbove(in: KeyedIn): Option[Vector[ColumnBatch]] =
+    import in.*
     val matched = KeyedPeel.underSlot(source, child).collect {
       case (Plan.MapOp(inner, fn), PhysicalOp.Project(under)) if KeyedPeel.intPairs(child) =>
         (inner, under, fn)
@@ -235,16 +180,8 @@ private[execution] object CountSumArms:
    * is counted and not added. [[CountSum.byKey]] is not called. [[MapIntKey.columns]] is not
    * called.
    */
-  private def foldedMappedAbove(
-      source: Plan[_],
-      child: PhysicalOp,
-      selectedPartition: Option[Int],
-      preserveAbsence: Boolean,
-      ordinals: Set[Int],
-      width: Int,
-      workers: Int,
-      batchSize: Int,
-  ): Option[Vector[ColumnBatch]] =
+  private def foldedMappedAbove(in: KeyedIn): Option[Vector[ColumnBatch]] =
+    import in.*
     val matched = KeyedPeel.underSlot(source, child).collect {
       case (Plan.MapIntKeyOp(inner, fn), PhysicalOp.MapKey(mapped)) if KeyedPeel.intPairs(child) =>
         (inner, mapped, fn)
@@ -291,16 +228,8 @@ private[execution] object CountSumArms:
    * morsel. `None` when a second map sits under the filters, or when a step is not an int slot.
    * [[CountSum.byKey]] is not called.
    */
-  private def foldedMapped(
-      source: Plan[_],
-      child: PhysicalOp,
-      selectedPartition: Option[Int],
-      preserveAbsence: Boolean,
-      ordinals: Set[Int],
-      width: Int,
-      workers: Int,
-      batchSize: Int,
-  ): Option[Vector[ColumnBatch]] =
+  private def foldedMapped(in: KeyedIn): Option[Vector[ColumnBatch]] =
+    import in.*
     (source, child) match
       case (Plan.MapIntKeyOp(inner, fn), PhysicalOp.MapKey(mapped)) =>
         val (underPlan, underOp) = PredicatePlan.childOf(inner, mapped)
