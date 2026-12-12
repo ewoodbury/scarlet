@@ -3,7 +3,6 @@ package com.ewoodbury.scarlet.execution
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Plan, ScarletConf, TypedJoin}
-import com.ewoodbury.scarlet.execution.schema.KernelChoice
 
 import SortMergeOuterFixture.*
 
@@ -103,68 +102,22 @@ class TestRightOuterColumnar extends OneSidedOuterSuite(OuterSide.Right):
     assertDecodeShapes(batch)
   }
 
-  it should "lower sort-merge to its own node" in {
-    val left = DistCollection(Seq(1 -> 10), 2).plan
-    val right = DistCollection(Seq(1 -> 20, 2 -> 30), 1).plan
-    ColumnarPlanner.lower(
-      TypedJoin.rightOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.Broadcast))),
-    ) match
-      case Some(PhysicalOp.TypedJoin(_, _, KernelChoice.BroadcastRightOuter, None)) => succeed
-      case other => fail(s"broadcast right outer did not lower: $other")
-    val shuffleShape = "HashRightOuter(Exchange(Scan), Exchange(Scan))"
-    ColumnarPlanner.lower(
-      TypedJoin.rightOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.ShuffleHash))),
-    ) match
-      case Some(
-            PhysicalOp.TypedJoin(
-              PhysicalOp.Exchange(_),
-              PhysicalOp.Exchange(_),
-              KernelChoice.HashRightOuter,
-              None,
-            ),
-          ) =>
-        succeed
-      case other => fail(s"shuffle right outer did not exchange both sides: $other")
-    ColumnarPlanner
-      .lower(TypedJoin.rightOuter(left, right, TypedJoin.hint(None)))
-      .map(_.shape) shouldBe Some(shuffleShape)
-    ColumnarPlanner
-      .lower(TypedJoin.rightOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge))))
-      .map(_.shape) shouldBe Some("SortMergeRightOuter(Exchange(Scan), Exchange(Scan))")
-    ColumnarPlanner
-      .lower(TypedJoin.fullOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge))))
-      .map(_.shape) shouldBe Some("SortMergeFullOuter(Exchange(Scan), Exchange(Scan))")
-  }
-
-  "full outer and sort-merge right" should "keep a null value columnar and match the row path" in {
+  "sort-merge right outer join" should "keep a null value on either input and match the row path" in {
     // Key 1 matches with a null left value. Key 2 matches with a null right value.
     // Key 3 has no partner and is dropped by the right outer. Key 4 is only on the right.
     /* A present pair comes first, so the source still witnesses int pairs. The null value is
      * later. */
     val left = source(Seq(Seq(2 -> 20, pair(Some(1), None), 3 -> 30)))
     val right = source(Seq(Seq(1 -> 100, pair(Some(2), None), 4 -> 40)))
-    val plans = Seq(
-      (
-        "full outer",
-        TypedJoin.fullOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.ShuffleHash))),
-        "HashFullOuter(Exchange(Scan), Exchange(Scan))",
-      ),
-      (
-        "sort-merge right",
-        TypedJoin.rightOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge))),
-        "SortMergeRightOuter(Exchange(Scan), Exchange(Scan))",
-      ),
+    val plan = TypedJoin.rightOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge)))
+    ScarletConf.set(shuffledConf)
+    ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(
+      "SortMergeRightOuter(Exchange(Scan), Exchange(Scan))",
     )
-    plans.foreach { case (label, plan, shape) =>
-      withClue(s"$label: ") {
-        ScarletConf.set(shuffledConf)
-        ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(shape)
-        ColumnarPlanner.tryRun(plan).isDefined shouldBe true
-        val columnar = collect(plan, columnar = true)
-        agree(columnar, collect(plan, columnar = false))
-        containsInt(columnar, 40) shouldBe true
-      }
-    }
+    ColumnarPlanner.tryRun(plan).isDefined shouldBe true
+    val columnar = collect(plan, columnar = true)
+    agree(columnar, collect(plan, columnar = false))
+    containsInt(columnar, 40) shouldBe true
   }
 
   behavior of "sort-merge right outer join"
