@@ -15,108 +15,16 @@ import SortMergeOuterFixture.*
  * side is the right input.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Null"))
-class TestRightOuterColumnar extends OuterColumnarSuite("right outer"):
+class TestRightOuterColumnar extends OneSidedOuterSuite(OuterSide.Right):
+  import OneSidedOuterSuite.*
 
-  "broadcast right outer join" should "match the row path for matches and unmatched right rows" in {
-    val cases = Seq(
-      "matches" -> (
-        Seq(Seq(1 -> 10, 2 -> 20)),
-        Seq(Seq(1 -> 100, 2 -> 200)),
-      ),
-      "unmatched right rows" -> (
-        Seq(Seq(1 -> 10, 3 -> 30)),
-        Seq(Seq(1 -> 100, 2 -> 20, 4 -> 40)),
-      ),
-      "duplicate keys" -> (
-        Seq(Seq(1 -> 10, 1 -> 11), Seq(2 -> 20)),
-        Seq(Seq(1 -> 100, 1 -> 101, 2 -> 200)),
-      ),
-      "null right key kept with no left partner" -> (
-        Seq(Seq(pair(Some(1), Some(10)))),
-        Seq(Seq(pair(Some(1), Some(100)), pair(None, Some(7)))),
-      ),
-      "null left key never matches" -> (
-        Seq(Seq(pair(Some(0), Some(5)), pair(None, Some(99)))),
-        Seq(Seq(pair(Some(0), Some(50)), pair(Some(1), Some(100)))),
-      ),
-    )
-    cases.foreach { case (label, (leftParts, rightParts)) =>
-      withClue(s"$label: ") {
-        ScarletConf.set(originalConf.copy(columnarExecution = true))
-        val plan = broadcastPlan(leftParts, rightParts)
-        ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(
-          "BroadcastRightOuter(Scan, Scan)",
-        )
-        val columnar = canonical(collect(plan, columnar = true))
-        val row = canonical(collect(plan, columnar = false))
-        columnar should contain theSameElementsAs row
-        if (label.contains("null right")) then
-          columnar.exists(row =>
-            row._1.isEmpty && row._2.isEmpty && row._3.contains(7),
-          ) shouldBe true
-        if (label.contains("null left")) then
-          columnar.exists(_._3.contains(99)) shouldBe false
-          columnar.exists { row =>
-            row._1.contains(0) && row._2.contains(5) && row._3.contains(50)
-          } shouldBe true
-      }
-    }
-  }
-
-  it should "match the row path when either side is empty" in {
-    assertEmptySides(
-      DistCollection.ofIntPairs(Array(1, 2), Array(10, 20), 2),
-      DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 3),
-      Plan.JoinStrategy.Broadcast,
-      "BroadcastRightOuter(Scan, Scan)",
-    )
-  }
+  behavior of "broadcast right outer join"
 
   it should "follow the right input's partition count" in {
     val left = DistCollection.ofIntPairs(Array(1), Array(10), 2).plan
     val right = DistCollection.ofIntPairs(Array(1, 2), Array(10, 20), 5).plan
     val plan = TypedJoin.rightOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.Broadcast)))
     ColumnarPlanner.partitioning(plan).map(_.distribution) shouldBe Some(Distribution.Unknown(5))
-  }
-
-  it should "keep a null value columnar and match the row path" in {
-    val noRows = DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 1).plan
-    /* A present pair comes first, so the source still witnesses int pairs. The null value is
-     * later. */
-    // The right input is the probe. The left input is the build.
-    val nullProbe = source(
-      Seq(Seq(pair(Some(2), Some(0)), pair(Some(1), None), pair(None, Some(7)))),
-    )
-    val nullBuild = source(Seq(Seq(pair(Some(0), Some(0)), pair(Some(1), None))))
-    val broadcastConf = originalConf.copy(columnarExecution = true)
-    val broadcastShape = "BroadcastRightOuter(Scan, Scan)"
-    runRight(
-      broadcastConf,
-      broadcastShape,
-      Some(Plan.JoinStrategy.Broadcast),
-      rightCommonNull,
-      "",
-    )
-    val _ = agreeJoin(
-      "empty build keeps a null probe value: ",
-      broadcastConf,
-      TypedJoin.rightOuter(noRows, nullProbe, TypedJoin.hint(Some(Plan.JoinStrategy.Broadcast))),
-      broadcastShape,
-      None,
-      emptyTotal = false,
-    )
-    val _ = agreeJoin(
-      "empty probe drops a null build value: ",
-      broadcastConf,
-      TypedJoin.rightOuter(nullBuild, noRows, TypedJoin.hint(Some(Plan.JoinStrategy.Broadcast))),
-      broadcastShape,
-      None,
-      emptyTotal = true,
-    )
-  }
-
-  it should "publish a null value as a clear bit and a missing partner as absence" in {
-    assertNullValueBits(broadcastPlan(nullBitLeft, nullBitRight), Plan.JoinStrategy.Broadcast, 1)
   }
 
   it should "record an absence bit on the left value" in {
@@ -143,145 +51,7 @@ class TestRightOuterColumnar extends OuterColumnarSuite("right outer"):
     rows.exists(_._5) shouldBe false
   }
 
-  "shuffle-hash right outer join" should "match the row path across four partitions" in {
-    val cases = Seq(
-      "matches" -> (
-        Seq(Seq(1 -> 10), Seq(2 -> 20), Seq(3 -> 30), Seq(4 -> 40)),
-        Seq(Seq(1 -> 100, 2 -> 200), Seq.empty[(Int, Int)], Seq(3 -> 300), Seq(4 -> 400)),
-      ),
-      "unmatched right rows" -> (
-        Seq(Seq(1 -> 10), Seq.empty[(Int, Int)], Seq(3 -> 30), Seq.empty[(Int, Int)]),
-        Seq(Seq(1 -> 100), Seq(2 -> 20), Seq(4 -> 40), Seq(6 -> 60)),
-      ),
-      "duplicate keys" -> (
-        Seq(Seq(1 -> 10, 1 -> 11), Seq.empty[(Int, Int)], Seq(2 -> 20), Seq(2 -> 21)),
-        Seq(Seq(1 -> 100, 1 -> 101), Seq(2 -> 200), Seq.empty[(Int, Int)], Seq(1 -> 102)),
-      ),
-      "null right key kept with no left partner" -> (
-        Seq(
-          Seq(pair(Some(1), Some(10))),
-          Seq(pair(None, Some(99))),
-          Seq(pair(Some(5), Some(50))),
-          Seq.empty[(Int, Int)],
-        ),
-        Seq(
-          Seq(pair(Some(1), Some(100))),
-          Seq(pair(None, Some(7))),
-          Seq(pair(Some(3), Some(30))),
-          Seq(pair(Some(1), Some(101))),
-        ),
-      ),
-      "null left key never matches" -> (
-        Seq(
-          Seq(pair(Some(0), Some(5))),
-          Seq(pair(None, Some(99))),
-          Seq.empty[(Int, Int)],
-          Seq(pair(Some(2), Some(20))),
-        ),
-        Seq(
-          Seq(pair(Some(0), Some(50))),
-          Seq(pair(Some(1), Some(100))),
-          Seq.empty[(Int, Int)],
-          Seq(pair(Some(2), Some(200))),
-        ),
-      ),
-    )
-    val hints = Seq(
-      "shuffle-hash" -> Some(Plan.JoinStrategy.ShuffleHash),
-      "absent hint" -> Option.empty[Plan.JoinStrategy],
-    )
-    hints.foreach { case (hint, strategy) =>
-      cases.foreach { case (label, (leftParts, rightParts)) =>
-        withClue(s"$hint $label: ") {
-          ScarletConf.set(shuffledConf)
-          leftParts.length should be >= 4
-          rightParts.length should be >= 4
-          val plan =
-            TypedJoin.rightOuter(source(leftParts), source(rightParts), TypedJoin.hint(strategy))
-          ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(
-            "HashRightOuter(Exchange(Scan), Exchange(Scan))",
-          )
-          val columnar = canonical(collect(plan, columnar = true))
-          val row = canonical(collect(plan, columnar = false))
-          columnar should contain theSameElementsAs row
-          if (label.contains("null right")) then
-            columnar.exists(row =>
-              row._1.isEmpty && row._2.isEmpty && row._3.contains(7),
-            ) shouldBe true
-            columnar.exists(_._2.contains(99)) shouldBe false
-          if (label.contains("null left")) then
-            columnar.exists(_._3.contains(99)) shouldBe false
-            columnar.exists { row =>
-              row._1.contains(0) && row._2.contains(5) && row._3.contains(50)
-            } shouldBe true
-        }
-      }
-    }
-  }
-
-  it should "match the row path when either side is empty" in {
-    ScarletConf.set(shuffledConf)
-    assertEmptySides(
-      DistCollection.ofIntPairs(Array(1, 2, 3, 4), Array(10, 20, 30, 40), 4),
-      DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 4),
-      Plan.JoinStrategy.ShuffleHash,
-      "HashRightOuter(Exchange(Scan), Exchange(Scan))",
-    )
-  }
-
-  it should "keep a null value columnar and match the row path" in {
-    val noRows = DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 4).plan
-    /* A present pair comes first, so the source still witnesses int pairs. The null value is
-     * later. */
-    // The right input is the probe. The left input is the build.
-    val nullProbe = source(
-      Seq(Seq(pair(Some(2), Some(0)), pair(Some(1), None), pair(None, Some(7)))),
-    )
-    val nullBuild = source(Seq(Seq(pair(Some(0), Some(0)), pair(Some(1), None))))
-    val hints = Seq(
-      "shuffle-hash" -> Some(Plan.JoinStrategy.ShuffleHash),
-      "absent hint" -> Option.empty[Plan.JoinStrategy],
-    )
-    val cases = rightCommonNull :+ (
-      "duplicate key with a null probe value" -> (
-        Seq(Seq(1 -> 100, 1 -> 101)),
-        Seq(Seq(1 -> 10, pair(Some(1), None))),
-      )
-    )
-    val hashShape = "HashRightOuter(Exchange(Scan), Exchange(Scan))"
-    hints.foreach { case (hint, strategy) =>
-      runRight(shuffledConf, hashShape, strategy, cases, hint)
-      val _ = agreeJoin(
-        s"$hint empty build keeps a null probe value: ",
-        shuffledConf,
-        TypedJoin.rightOuter(noRows, nullProbe, TypedJoin.hint(strategy)),
-        hashShape,
-        None,
-        emptyTotal = false,
-      )
-      val _ = agreeJoin(
-        s"$hint empty probe drops a null build value: ",
-        shuffledConf,
-        TypedJoin.rightOuter(nullBuild, noRows, TypedJoin.hint(strategy)),
-        hashShape,
-        None,
-        emptyTotal = true,
-      )
-    }
-  }
-
-  it should "publish a null value as a clear bit and a missing partner as absence" in {
-    ScarletConf.set(shuffledConf)
-    assertNullValueBits(
-      TypedJoin.rightOuter(
-        source(nullBitLeft),
-        source(nullBitRight),
-        TypedJoin.hint(Some(Plan.JoinStrategy.ShuffleHash)),
-      ),
-      Plan.JoinStrategy.ShuffleHash,
-      4,
-    )
-  }
+  behavior of "shuffle-hash right outer join"
 
   it should "record an absence bit on the left value after the exchange" in {
     ScarletConf.set(shuffledConf)
@@ -516,51 +286,19 @@ class TestRightOuterColumnar extends OuterColumnarSuite("right outer"):
     SortMerge.rightOuter(leftBatch, rightBatch).length shouldBe 2
   }
 
-  private type Parts = (Seq[Seq[(Int, Int)]], Seq[Seq[(Int, Int)]])
-
-  /** Null-value rows shared by broadcast and shuffle-hash. The right input is the probe. */
-  private def rightCommonNull: Seq[(String, Parts)] =
-    Seq(
-      "null probe value" -> (
-        Seq(Seq(1 -> 100, 2 -> 200)),
-        Seq(Seq(pair(Some(2), Some(20)), pair(Some(1), None))),
-      ),
-      "null build value" -> (
-        Seq(Seq(pair(Some(2), Some(200)), pair(Some(1), None))),
-        Seq(Seq(1 -> 10, 2 -> 20)),
-      ),
-      "missing left partner" -> (
-        Seq(Seq(1 -> 100)),
-        Seq(Seq(1 -> 10, 2 -> 20)),
-      ),
-      "missing partner" -> (
-        Seq(Seq(1 -> 100)),
-        Seq(Seq(1 -> 10, 2 -> 20)),
-      ),
-      "null probe key and dropped null build key" -> (
-        Seq(Seq(pair(Some(1), Some(100)), pair(None, Some(99)), 0 -> 50)),
-        Seq(Seq(pair(Some(1), Some(10)), pair(None, Some(7)), 0 -> 5)),
-      ),
-      "real zero" -> (
-        Seq(Seq(pair(Some(1), Some(0)))),
-        Seq(Seq(pair(Some(1), Some(0)), pair(Some(3), Some(0)))),
-      ),
-    )
-
-  private def runRight(
-      conf: ScarletConf,
-      shape: String,
-      strategy: Option[Plan.JoinStrategy],
-      cases: Seq[(String, Parts)],
-      hint: String,
-  ): Unit =
-    cases.foreach { case (label, (leftParts, rightParts)) =>
-      val prefix = if hint.isEmpty then s"$label: " else s"$hint $label: "
-      val plan =
-        TypedJoin.rightOuter(source(leftParts), source(rightParts), TypedJoin.hint(strategy))
-      val forbid = if label.contains("dropped null build") then Some(99) else None
-      val _ = agreeJoin(prefix, conf, plan, shape, forbid, emptyTotal = false)
-    }
+  override protected def bitJoin(strategy: Plan.JoinStrategy): BitJoin =
+    val width = if strategy == Plan.JoinStrategy.Broadcast then 1 else 4
+    def input(rows: Seq[Row]): Plan[(Int, Int)] =
+      if rows.isEmpty then
+        DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], width).plan
+      else source(Seq(rows.map((key, value) => pair(key, value))))
+    (probe, build) =>
+      val plan = OuterSide.Right.join(input(probe), input(build), Some(strategy))
+      val both = probe.nonEmpty && build.nonEmpty
+      if both then ColumnarPlanner.tryRun(plan).isDefined shouldBe true
+      val (parts, absent) = published(plan)
+      if both then absent shouldBe AbsentSide.Left
+      parts
 
   private def broadcastPlan(
       leftParts: Seq[Seq[(Int, Int)]],
@@ -588,134 +326,6 @@ class TestRightOuterColumnar extends OuterColumnarSuite("right outer"):
     ColumnarInterpreter.interpret(plan, op) match
       case ColumnarInterpreter.Columns.Outer(parts, absent) => (parts, absent)
       case other => fail(s"expected an outer batch, got $other")
-
-  @SuppressWarnings(Array("org.wartremover.warts.Any"))
-  private def decodedLeft(parts: Vector[ColumnBatch]): Seq[Any] =
-    parts.flatMap(batch => BatchCodec.decodeOuter(batch, AbsentSide.Left))
-
-  private def assertEmptySides(
-      present: DistCollection[(Int, Int)],
-      noRows: DistCollection[(Int, Int)],
-      strategy: Plan.JoinStrategy,
-      shape: String,
-  ): Unit =
-    val emptyBuild =
-      TypedJoin.rightOuter(noRows.plan, present.plan, TypedJoin.hint(Some(strategy)))
-    val emptyProbe =
-      TypedJoin.rightOuter(present.plan, noRows.plan, TypedJoin.hint(Some(strategy)))
-    ColumnarPlanner.lower(emptyBuild).map(_.shape) shouldBe Some(shape)
-    ColumnarPlanner.lower(emptyProbe).map(_.shape) shouldBe Some(shape)
-    canonical(collect(emptyBuild, columnar = true)) should contain theSameElementsAs canonical(
-      collect(emptyBuild, columnar = false),
-    )
-    canonical(collect(emptyProbe, columnar = true)) shouldBe empty
-    canonical(collect(emptyProbe, columnar = false)) shouldBe empty
-
-  private def nullBitLeft: Seq[Seq[(Int, Int)]] =
-    Seq(
-      Seq(
-        pair(Some(1), Some(100)),
-        pair(Some(2), None),
-        pair(None, Some(99)),
-        pair(Some(0), Some(0)),
-        pair(Some(4), Some(0)),
-        pair(Some(8), Some(80)),
-      ),
-    )
-
-  private def nullBitRight: Seq[Seq[(Int, Int)]] =
-    Seq(
-      Seq(
-        pair(Some(2), Some(20)),
-        pair(Some(1), None),
-        pair(Some(3), Some(30)),
-        pair(None, Some(7)),
-        pair(Some(0), Some(0)),
-        pair(Some(4), Some(40)),
-        pair(Some(5), Some(0)),
-      ),
-    )
-
-  private def assertNullValueBits(
-      plan: Plan[_],
-      strategy: Plan.JoinStrategy,
-      emptyPartitions: Int,
-  ): Unit =
-    ColumnarPlanner.tryRun(plan).isDefined shouldBe true
-    val (parts, absent) = published(plan)
-    absent shouldBe AbsentSide.Left
-    parts.flatMap(bitMarks) should contain theSameElementsAs Seq(
-      "key=1 left=present:100 right=null",
-      "key=2 left=null right=present:20",
-      "key=3 left=absent right=present:30",
-      "key=null left=absent right=present:7",
-      "key=0 left=present:0 right=present:0",
-      "key=4 left=present:0 right=present:40",
-      "key=5 left=absent right=present:0",
-    )
-    agree(decodedLeft(parts), expectedNullBits)
-
-    val noRows =
-      DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], emptyPartitions).plan
-    val emptyProbe = TypedJoin.rightOuter(
-      source(
-        Seq(
-          Seq(
-            pair(Some(1), Some(100)),
-            pair(Some(2), None),
-            pair(None, Some(99)),
-          ),
-        ),
-      ),
-      noRows,
-      TypedJoin.hint(Some(strategy)),
-    )
-    val emptyProbeParts = published(emptyProbe)._1
-    emptyProbeParts.map(_.length).sum shouldBe 0
-    JoinDigest.fromOuter(decodedLeft(emptyProbeParts)).total shouldBe 0L
-
-    val emptyBuild = TypedJoin.rightOuter(
-      noRows,
-      source(
-        Seq(
-          Seq(
-            pair(Some(2), Some(0)),
-            pair(Some(1), None),
-            pair(None, Some(7)),
-          ),
-        ),
-      ),
-      TypedJoin.hint(Some(strategy)),
-    )
-    published(emptyBuild)._1.flatMap(bitMarks) should contain theSameElementsAs Seq(
-      "key=1 left=absent right=null",
-      "key=2 left=absent right=present:0",
-      "key=null left=absent right=present:7",
-    )
-
-  /**
-   * Hand-built rows for the kernel bit case. A null value is a bare null, which [[JoinDigest]]
-   * classifies the same way as `Some(null)` from [[BatchCodec.optionalInt]]. A missing partner is
-   * `None`. A present `0` stays boxed so it is not that null. Tuple `==` would unbox the null. The
-   * left cell is the optional side.
-   */
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Null",
-    ),
-  )
-  private def expectedNullBits: Seq[Any] =
-    Seq(
-      outerRow(Some(1), Int.box(100), null),
-      outerRow(Some(2), null, Int.box(20)),
-      outerRow(Some(3), None, Int.box(30)),
-      outerRow(None, None, Int.box(7)),
-      outerRow(Some(0), Int.box(0), Int.box(0)),
-      outerRow(Some(4), Int.box(0), Int.box(40)),
-      outerRow(Some(5), None, Int.box(0)),
-    )
 
   /**
    * The same `(key, left, right)` batch decodes as `(Int, Option[Int])` when the right column is
