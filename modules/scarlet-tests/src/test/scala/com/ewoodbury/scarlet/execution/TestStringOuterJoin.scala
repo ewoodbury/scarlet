@@ -1,111 +1,125 @@
 package com.ewoodbury.scarlet.execution
-import org.scalatest.BeforeAndAfterEach
-import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, TypedJoin}
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
-import com.ewoodbury.scarlet.support.Check
-import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
+import com.ewoodbury.scarlet.core.{Partition, Plan, TypedJoin}
 
 /**
- * String outer joins. A null value stays on the row path. A missing partner is an absence bit. A
- * null key is a clear validity bit and is not a dictionary lookup. Order is not part of the
- * contract.
+ * String outer joins. [[KeyedOuterJoinSuite]] registers the shared cases; this suite keeps the
+ * string key data, the string kernels, decoders, and batch builders, and the one case only the
+ * string kind has. A null value stays on the row path. A missing partner is an absence bit. A
+ * null key is a clear validity bit and is not a dictionary lookup.
  */
-class TestStringOuterJoin
-    extends AnyFlatSpec
-    with Matchers
-    with BeforeAndAfterEach
-    with KeyedOuterSupport:
+class TestStringOuterJoin extends KeyedOuterJoinSuite[String, Int]("string"):
 
-  private val originalConf = ScarletConf.get
   private val accent = "é"
   private val decomposed = "e\u0301"
 
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ScarletConf.set(originalConf.copy(columnarExecution = true, defaultShufflePartitions = 4))
-    ScarletRuntime.get.shuffle.clear()
-    StringHashJoinSpill.resetForTest()
-    SortMergeRuns.resetForTest()
+  override protected def resetHashSpill(): Unit = StringHashJoinSpill.resetForTest()
 
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    StringHashJoinSpill.resetForTest()
-    SortMergeRuns.resetForTest()
-    ()
+  override protected def outerKind: PhysicalOp.Kind = PhysicalOp.Kind.StringOuter
+  override protected def triplesKind: PhysicalOp.Kind = PhysicalOp.Kind.StringTriples
+  override protected def shapePrefix: String = "String"
 
-  "string outer join" should "lower all nine ops and refuse take" in {
-    val left = DistCollection(Seq("a" -> 1, "b" -> 2), 4)
-    val right = DistCollection(Seq("a" -> 10, "c" -> 3), 4)
-    val strategies = Seq(
-      None,
-      Some(Plan.JoinStrategy.ShuffleHash),
-      Some(Plan.JoinStrategy.Broadcast),
-      Some(Plan.JoinStrategy.SortMerge),
+  override protected def keyValid(batch: ColumnBatch, row: Int): Boolean =
+    utf8(batch).isValid(row)
+
+  override protected def keyHashAt(batch: ColumnBatch, row: Int): Int =
+    val keys = utf8(batch)
+    StringHash.hash(keys.dictionary(keys.codes(row)))
+
+  override protected def checkKeyRow(side: String, batch: ColumnBatch, row: Int): Unit =
+    val keys = utf8(batch)
+    if (!keys.isValid(row)) then absentValue(side, int32(batch, 1), int32(batch, 2), row)
+
+  override protected def hashSpillFiles(): Long = StringHashJoinSpill.filesWrittenForTest
+  override protected def hashSpillDir(): String = StringHashJoinSpill.lastDirectoryForTest
+
+  override protected def kernelHashLeftOuter(clear: ColumnBatch, present: ColumnBatch): Unit =
+    val _ = StringOuterPipeline.hashLeftOuterJoin(
+      Vector(clear),
+      Vector(present),
+      numPartitions = 2,
+      parallelism = 1,
+      batchSize = 4,
+      buildBudgetBytes = 1024L * 1024L,
     )
-    Seq("left", "right", "full").foreach { side =>
-      strategies.foreach { strategy =>
-        val plan = outerPlan(side, left, right, strategy)
-        val op = ColumnarPlanner.lower(plan).getOrElse(fail(s"$side $strategy did not lower"))
-        op.shape shouldBe expectedShape(side, strategy)
-        op.kind shouldBe PhysicalOp.Kind.StringOuter
-        (Check.same(op.kind, PhysicalOp.Kind.StringTriples)) shouldBe false
-        (Check.same(op.kind, PhysicalOp.Kind.Triples)) shouldBe false
-        ColumnarPlanner.tryTake(plan, 1).shouldBeEmpty
-      }
-    }
-  }
 
-  it should "match the row path for each strategy" in {
-    val left = DistCollection(Seq("a" -> 1, "a" -> 2, "b" -> 3, "z" -> 0), 4)
-    val right = DistCollection(Seq("a" -> 10, "a" -> 11, "c" -> 4), 4)
-    val strategies = Seq(
-      None,
-      Some(Plan.JoinStrategy.ShuffleHash),
-      Some(Plan.JoinStrategy.Broadcast),
-      Some(Plan.JoinStrategy.SortMerge),
+  override protected def kernelBroadcastLeftOuter(
+      probes: Vector[ColumnBatch],
+      build: ColumnBatch,
+      buildBudgetBytes: Long,
+  ): Vector[ColumnBatch] =
+    StringOuterPipeline.broadcastLeftOuterJoin(
+      probes,
+      Vector(build),
+      parallelism = 1,
+      buildBudgetBytes = buildBudgetBytes,
     )
-    Seq("left", "right", "full").foreach { side =>
-      strategies.foreach { strategy =>
-        val plan = outerPlan(side, left, right, strategy)
-        ran(plan) should be > 0
-        same(DistCollection(plan))
-        if (strategy.contains(Plan.JoinStrategy.SortMerge)) then
-          SortMergeRuns.filesWrittenForTest shouldBe 0L
-          SortMergeRuns.lastDirectoryForTest shouldBe ""
-          StringHashJoinSpill.filesWrittenForTest shouldBe 0L
-          StringHashJoinSpill.lastDirectoryForTest shouldBe ""
-      }
-    }
-  }
 
-  it should "keep an empty side on the columnar path" in {
-    val present = DistCollection(Seq("a" -> 1, "b" -> 2), 4)
-    val empty = present.filterKeys((_: String) => false)
-    val strategies = Seq(
-      None,
-      Some(Plan.JoinStrategy.Broadcast),
-      Some(Plan.JoinStrategy.SortMerge),
+  override protected def kernelSortMergeLeftOuter(clear: ColumnBatch, present: ColumnBatch): Unit =
+    val _ = StringSortMerge.leftOuter(clear, present)
+
+  override protected def kernelClear: ColumnBatch = stringPair("a", 0, valuePresent = false)
+  override protected def kernelPresent: ColumnBatch = stringPair("a", 10, valuePresent = true)
+  override protected def kernelEmptyBatch: ColumnBatch =
+    stringPairBatch(Array.empty[String], Array.empty[Int], valuePresent = true)
+
+  @SuppressWarnings(Array("org.wartremover.warts.Any"))
+  override protected def decodeRows(batch: ColumnBatch, absent: AbsentSide): Seq[Any] =
+    StringOuterDecode.decode(batch, absent)
+
+  override protected def assertBudgetMessages(
+      thrown: IllegalStateException,
+      hashedThrow: IllegalStateException,
+  ): Unit =
+    thrown.getMessage should include("string shuffle-hash build piece retains about")
+    thrown.getMessage should include("above the budget of 1 bytes")
+    (thrown.getMessage.contains("broadcast build table retains about")) shouldBe false
+    hashedThrow.getMessage should include("string shuffle-hash build piece retains about")
+
+  override protected def sortMergeSpillText: String = "string outer sort-merge spill"
+
+  override protected def presentPairs: DistCollection[(String, Int)] =
+    DistCollection(Seq("a" -> 1, "b" -> 2), 4)
+  override protected def otherPairs: DistCollection[(String, Int)] =
+    DistCollection(Seq("a" -> 10, "c" -> 3), 4)
+  override protected def rowPathLeft: DistCollection[(String, Int)] =
+    DistCollection(Seq("a" -> 1, "a" -> 2, "b" -> 3, "z" -> 0), 4)
+  override protected def rowPathRight: DistCollection[(String, Int)] =
+    DistCollection(Seq("a" -> 10, "a" -> 11, "c" -> 4), 4)
+  override protected def emptyPairs: DistCollection[(String, Int)] =
+    presentPairs.filterKeys((_: String) => false)
+  override protected def budgetRight: DistCollection[(String, Int)] =
+    DistCollection(Seq("a" -> 10), 4)
+  override protected def nullValueLeft: DistCollection[(String, Int)] =
+    DistCollection(
+      Plan.Source(
+        Seq(Partition(Seq("red" -> 1, erasedNullValue("blue")))),
+      ),
     )
-    Seq("left", "right", "full").foreach { side =>
-      strategies.foreach { strategy =>
+  override protected def nullValueRight: DistCollection[(String, Int)] =
+    DistCollection(
+      Plan.Source(
+        Seq(Partition(Seq("blue" -> 2, erasedNullValue("red")))),
+      ),
+    )
+  override protected def nullKeyLeft: DistCollection[(String, Int)] =
+    DistCollection(
+      Plan.Source(
         Seq(
-          (empty, present),
-          (present, empty),
-          (empty, empty),
-        ).foreach { (left, right) =>
-          val plan = outerPlan(side, left, right, strategy)
-          ColumnarPlanner.tryRun(plan).isDefined shouldBe true
-          same(DistCollection(plan))
-        }
-      }
-    }
-  }
+          Partition(Seq("a" -> 1, nullKey(9), "" -> 2)),
+        ),
+      ),
+    )
+  override protected def nullKeyRight: DistCollection[(String, Int)] =
+    DistCollection(
+      Plan.Source(
+        Seq(
+          Partition(Seq("" -> 20, nullKey(8), "a" -> 10)),
+        ),
+      ),
+    )
 
   it should "match an empty string and keep each accent on its own side" in {
     accent should not be decomposed
@@ -123,192 +137,6 @@ class TestStringOuterJoin
     ran(plan) should be > 0
     same(DistCollection(plan))
   }
-
-  it should "keep a null value on the row path" in {
-    val left = DistCollection(
-      Plan.Source(Seq(Partition(Seq("red" -> 1, erasedNullValue("blue"))))),
-    )
-    val right = DistCollection(
-      Plan.Source(Seq(Partition(Seq("blue" -> 2, erasedNullValue("red"))))),
-    )
-    Seq("left", "right", "full").foreach { side =>
-      val plan = outerPlan(side, left, right, None)
-      val op = ColumnarPlanner.lower(plan).getOrElse(fail(s"$side did not lower"))
-      op.shape shouldBe expectedShape(side, None)
-      val thrown = intercept[ColumnarFallback] {
-        val _ = ColumnarInterpreter.interpret(plan, op)
-      }
-      thrown.getMessage shouldBe s"a null value on a $side outer join stays on the row path"
-      ColumnarPlanner.tryRun(plan).shouldBeEmpty
-      same(DistCollection(plan))
-    }
-  }
-
-  it should "reject a null value in the kernel with IllegalArgumentException" in {
-    val clear = stringPair("a", 0, valuePresent = false)
-    val present = stringPair("a", 10, valuePresent = true)
-    val hash = intercept[IllegalArgumentException] {
-      val _ = StringOuterPipeline.hashLeftOuterJoin(
-        Vector(clear),
-        Vector(present),
-        numPartitions = 2,
-        parallelism = 1,
-        batchSize = 4,
-        buildBudgetBytes = 1024L * 1024L,
-      )
-    }
-    val broadcast = intercept[IllegalArgumentException] {
-      val _ = StringOuterPipeline.broadcastLeftOuterJoin(
-        Vector(clear),
-        Vector(present),
-        parallelism = 1,
-        buildBudgetBytes = 1024L * 1024L,
-      )
-    }
-    val sorted = intercept[IllegalArgumentException] {
-      val _ = StringSortMerge.leftOuter(clear, present)
-    }
-    hash.getMessage should include("fully present")
-    broadcast.getMessage should include("fully present")
-    sorted.getMessage should include("fully present")
-  }
-
-  it should "keep a null key off partition 0's present keys" in {
-    // A present pair is first so the source classifies as `(String, Int)`. Code 0 is `"a"` or
-    // `""`. A clear key bit must not match either of those.
-    val left = DistCollection(
-      Plan.Source(
-        Seq(
-          Partition(Seq("a" -> 1, nullKey(9), "" -> 2)),
-        ),
-      ),
-    )
-    val right = DistCollection(
-      Plan.Source(
-        Seq(
-          Partition(Seq("" -> 20, nullKey(8), "a" -> 10)),
-        ),
-      ),
-    )
-    Seq("left", "right", "full").foreach { side =>
-      val plan = outerPlan(side, left, right, None)
-      ran(plan) should be > 0
-      same(DistCollection(plan))
-      val (parts, absent) = outerColumns(plan, "string")
-      parts.length shouldBe 4
-      parts.zipWithIndex.foreach { (batch, part) =>
-        val keys = utf8(batch)
-        val leftValue = int32(batch, 1)
-        val rightValue = int32(batch, 2)
-        (0 until batch.length).foreach { row =>
-          if (!keys.isValid(row)) then
-            part shouldBe 0
-            absentValue(side, leftValue, rightValue, row)
-          else
-            val key = keys.dictionary(keys.codes(row))
-            Math.floorMod(StringHash.hash(key), parts.length) shouldBe part
-        }
-        assertDecoded(side, batch, absent)
-      }
-    }
-  }
-
-  it should "throw on an over-budget hash build and write no spill file" in {
-    ScarletConf.set(ScarletConf.get.copy(broadcastBuildBudgetBytes = 1L))
-    val left = DistCollection(Seq("a" -> 1, "b" -> 2), 4)
-    val right = DistCollection(Seq("a" -> 10), 4)
-    val plan = outerPlan("left", left, right, Some(Plan.JoinStrategy.Broadcast))
-    val thrown = intercept[IllegalStateException] {
-      val _ = ColumnarPlanner.tryRun(plan)
-    }
-    thrown.getMessage should include("string shuffle-hash build piece retains about")
-    thrown.getMessage should include("above the budget of 1 bytes")
-    (thrown.getMessage.contains("broadcast build table retains about")) shouldBe false
-    StringHashJoinSpill.filesWrittenForTest shouldBe 0L
-    StringHashJoinSpill.lastDirectoryForTest shouldBe ""
-    SortMergeRuns.filesWrittenForTest shouldBe 0L
-    val hashed = outerPlan("left", left, right, Some(Plan.JoinStrategy.ShuffleHash))
-    val hashedThrow = intercept[IllegalStateException] {
-      val _ = ColumnarPlanner.tryRun(hashed)
-    }
-    hashedThrow.getMessage should include("string shuffle-hash build piece retains about")
-    StringHashJoinSpill.filesWrittenForTest shouldBe 0L
-  }
-
-  it should "not open a build table for an empty left probe" in {
-    val build = Vector(stringPair("a", 10, valuePresent = true))
-    val emptyProbe = StringOuterPipeline.broadcastLeftOuterJoin(
-      Vector.empty,
-      build,
-      parallelism = 1,
-      buildBudgetBytes = 1L,
-    )
-    val zero = stringPairBatch(Array.empty[String], Array.empty[Int], valuePresent = true)
-    val zeroProbe = StringOuterPipeline.broadcastLeftOuterJoin(
-      Vector(zero),
-      build,
-      parallelism = 1,
-      buildBudgetBytes = 1L,
-    )
-    emptyProbe shouldBe Vector.empty[ColumnBatch]
-    zeroProbe shouldBe Vector.empty[ColumnBatch]
-  }
-
-  it should "throw on an over-budget sort-merge and write no spill file" in {
-    ScarletConf.set(
-      ScarletConf.get.copy(spillEnabled = true, spillBudgetBytes = 1L, columnarBatchSize = 4),
-    )
-    val left = DistCollection(Seq("a" -> 1, "b" -> 2), 4)
-    val right = DistCollection(Seq("a" -> 10, "c" -> 3), 4)
-    val plan = outerPlan("left", left, right, Some(Plan.JoinStrategy.SortMerge))
-    val thrown = intercept[IllegalStateException] {
-      val _ = ColumnarPlanner.tryRun(plan)
-    }
-    thrown.getMessage should include("string outer sort-merge spill")
-    thrown.getMessage should include("above the budget of 1 bytes")
-    SortMergeRuns.filesWrittenForTest shouldBe 0L
-    SortMergeRuns.lastDirectoryForTest shouldBe ""
-    StringHashJoinSpill.filesWrittenForTest shouldBe 0L
-    StringHashJoinSpill.lastDirectoryForTest shouldBe ""
-  }
-
-  private def outerPlan(
-      side: String,
-      left: DistCollection[(String, Int)],
-      right: DistCollection[(String, Int)],
-      strategy: Option[Plan.JoinStrategy],
-  ): Plan[_] =
-    side match
-      case "left" => TypedJoin.leftOuter(left.plan, right.plan, TypedJoin.hint(strategy))
-      case "right" => TypedJoin.rightOuter(left.plan, right.plan, TypedJoin.hint(strategy))
-      case "full" => TypedJoin.fullOuter(left.plan, right.plan, TypedJoin.hint(strategy))
-      case other => fail(s"unknown side $other")
-
-  private def expectedShape(side: String, strategy: Option[Plan.JoinStrategy]): String =
-    val node = (side, strategy) match
-      case ("left", None | Some(Plan.JoinStrategy.ShuffleHash)) => "StringHashLeftOuter"
-      case ("left", Some(Plan.JoinStrategy.Broadcast)) => "StringBroadcastLeftOuter"
-      case ("left", Some(Plan.JoinStrategy.SortMerge)) => "StringSortMergeLeftOuter"
-      case ("right", None | Some(Plan.JoinStrategy.ShuffleHash)) => "StringHashRightOuter"
-      case ("right", Some(Plan.JoinStrategy.Broadcast)) => "StringBroadcastRightOuter"
-      case ("right", Some(Plan.JoinStrategy.SortMerge)) => "StringSortMergeRightOuter"
-      case ("full", None | Some(Plan.JoinStrategy.ShuffleHash)) => "StringHashFullOuter"
-      case ("full", Some(Plan.JoinStrategy.Broadcast)) => "StringBroadcastFullOuter"
-      case ("full", Some(Plan.JoinStrategy.SortMerge)) => "StringSortMergeFullOuter"
-      case other => fail(s"unknown outer $other")
-    val child =
-      if (strategy.contains(Plan.JoinStrategy.Broadcast)) then "Scan" else "Exchange(Scan)"
-    s"$node($child, $child)"
-
-  @SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.Null"))
-  private def assertDecoded(side: String, batch: ColumnBatch, absent: AbsentSide): Unit =
-    StringOuterDecode.decode(batch, absent).foreach { row =>
-      row match
-        case (null, (_, None)) if Check.same(side, "left") || Check.same(side, "full") => ()
-        case (null, (None, _)) if Check.same(side, "right") || Check.same(side, "full") => ()
-        case (null, _) => fail(s"$side matched a null key: $row")
-        case _ => ()
-    }
 
   private def absentValue(
       side: String,
