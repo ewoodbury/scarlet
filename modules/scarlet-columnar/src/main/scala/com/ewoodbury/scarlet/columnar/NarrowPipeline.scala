@@ -10,8 +10,8 @@ import com.ewoodbury.scarlet.core.*
  * A run of int, long, and double arithmetic and compares, bool `AND`/`OR`/`NOT`, scalar literals,
  * and filters on those kinds is one pass over chunks of [[ChunkRows]] rows. A chunk keeps a
  * selection of chunk rows. A filter narrows the selection and copies no column. A literal is a
- * constant, not a column per row. Int and long add, subtract, multiply, and divide by a literal of
- * magnitude at least 2 build one per-row function, not a scratch column each: a filter on
+ * constant, not a column per row. Long add, subtract, multiply, and divide by a literal of
+ * magnitude at least 2 build one per-row function, not a scratch column each: a filter on a long
  * `k - k / 3 * 3 <> 0` is one test per row with a multiply-shift quotient. That function is
  * written to a column only when a step other than such an op or a compare reads it. A step reads
  * only selected rows, so a divide by a present zero fails on exactly the rows the column-at-a-time
@@ -412,14 +412,13 @@ object NarrowPipeline:
         val divisor = regs(r) match
           case Reg.Lit(I | L, bits) if bits >= 2 || bits <= -2 => bits
           case _ => 0L
-        val fits = (kind == L && integral(l) && integral(r)) ||
-          (kind == I && regs(l).kind == I && regs(r).kind == I)
-        if fits && (op < 3 || divisor != 0L) then
+        // Only long ops fuse: an int op stays a column kernel, which beats the per-row function.
+        if kind == L && integral(l) && integral(r) && (op < 3 || divisor != 0L) then
           val ((x, xs), (y, ys)) = (fnOf(l), fnOf(r))
           val fn = op match
-            case 0 => AddFn(x, y, kind == I)
-            case 1 => SubFn(x, y, kind == I)
-            case 2 => MulFn(x, y, kind == I)
+            case 0 => AddFn(x, y)
+            case 1 => SubFn(x, y)
+            case 2 => MulFn(x, y)
             case _ => DivFn(x, divisor)
           val leaves = (xs ++ ys).distinct
           val out = add(Reg.Tmp(kind, leaves.nonEmpty))
@@ -429,7 +428,10 @@ object NarrowPipeline:
         else
           val (a, b, nulls) = bin(left, right, kind)
           val out = add(Reg.Tmp(kind, nulls))
-          kernels += arithmetic(kind, op, a, b, out)
+          kernels += (regs(b) match
+            case Reg.Lit(I, bits) if op == 3 && math.abs(bits) >= 2 =>
+              divide(a, b, out, bits.toInt)
+            case _ => arithmetic(kind, op, a, b, out))
           out
       def logic(left: Int, right: Int, and: Boolean) =
         val (a, b) = (use(slots(left)), use(slots(right)))
@@ -834,6 +836,26 @@ object NarrowPipeline:
     case (_, 2) => doubles(a, b, d, _ * _)
     case _ => doubles(a, b, d, (x, y) => if y == 0.0 then refuseZero() else x / y)
 
+  /**
+   * `x / divisor` for a fixed int `divisor` with magnitude at least 2, by multiply and shift. With
+   * `k = 31 + ceil(log2 |divisor|)` and `m = ceil(2^k / |divisor|)`, `(|x| * m) >>> k` is
+   * `|x| / |divisor|` for every `|x| <= 2^31`, and the product stays below `2^63`. The sign is
+   * applied after, so the quotient truncates toward zero like `/`.
+   */
+  private def divide(a: Int, b: Int, d: Int, divisor: Int): Kernel =
+    val magnitude = math.abs(divisor.toLong)
+    val k = 31 + 64 - java.lang.Long.numberOfLeadingZeros(magnitude - 1)
+    val m = ((1L << k) + magnitude - 1) / magnitude
+    ints(
+      a,
+      b,
+      d,
+      (x, _) =>
+        val q = ((math.abs(x.toLong) * m) >>> k).toInt
+        val sign = (x ^ divisor) >> 31
+        (q ^ sign) - sign,
+    )
+
   private inline def intTest(a: Int, b: Int, d: Int, inline f: (Int, Int) => Boolean): Kernel =
     s =>
       val (x, xo, y, yo, z) =
@@ -930,10 +952,7 @@ object NarrowPipeline:
     if pa == null then narrow(s, r => x(xo + r) == want)
     else narrow(s, r => pa(r) && x(xo + r) == want)
 
-  /**
-   * An int or long computed per row, as a long: a register, a constant, or an op on two such
-   * values. An int op wraps to int after each step, as the int kernels do.
-   */
+  /** A long computed per row: an int or long register, a constant, or a long op on two such. */
   private abstract class Fn:
     def bind(s: State): Unit
     def at(r: Int): Long
@@ -963,28 +982,21 @@ object NarrowPipeline:
       x.bind(s)
       y.bind(s)
 
-  private final class AddFn(x: Fn, y: Fn, int: Boolean) extends BinFn(x, y):
-    def at(r: Int): Long =
-      val v = x.at(r) + y.at(r)
-      if int then v.toInt.toLong else v
+  private final class AddFn(x: Fn, y: Fn) extends BinFn(x, y):
+    def at(r: Int): Long = x.at(r) + y.at(r)
 
-  private final class SubFn(x: Fn, y: Fn, int: Boolean) extends BinFn(x, y):
-    def at(r: Int): Long =
-      val v = x.at(r) - y.at(r)
-      if int then v.toInt.toLong else v
+  private final class SubFn(x: Fn, y: Fn) extends BinFn(x, y):
+    def at(r: Int): Long = x.at(r) - y.at(r)
 
-  private final class MulFn(x: Fn, y: Fn, int: Boolean) extends BinFn(x, y):
-    def at(r: Int): Long =
-      val v = x.at(r) * y.at(r)
-      if int then v.toInt.toLong else v
+  private final class MulFn(x: Fn, y: Fn) extends BinFn(x, y):
+    def at(r: Int): Long = x.at(r) * y.at(r)
 
   /**
-   * `x / divisor` for a fixed `divisor` with magnitude at least 2, by multiply and shift, for int
-   * and long `x`. With `l = ceil(log2 |divisor|)` and `m = ceil(2^(63 + l) / |divisor|)`, which
-   * fits 64 unsigned bits, the high word of `|x| * m` shifted right by `l - 1` is
-   * `|x| / |divisor|` for every `|x| <= 2^63`. The sign is applied after, so the quotient
-   * truncates toward zero like `/`. An int quotient of an int with that divisor never overflows,
-   * so it needs no wrap.
+   * `x / divisor` for a fixed `divisor` with magnitude at least 2, by multiply and shift, for a
+   * long `x`. With `l = ceil(log2 |divisor|)` and `m = ceil(2^(63 + l) / |divisor|)`, which fits
+   * 64 unsigned bits, the high word of `|x| * m` shifted right by `l - 1` is `|x| / |divisor|` for
+   * every `|x| <= 2^63`. The sign is applied after, so the quotient truncates toward zero like
+   * `/`.
    */
   private final class DivFn(x: Fn, divisor: Long) extends Fn:
     private val magnitude = BigInt(divisor).abs
