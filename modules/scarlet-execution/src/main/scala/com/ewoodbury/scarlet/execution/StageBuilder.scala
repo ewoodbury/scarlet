@@ -340,6 +340,13 @@ object StageBuilder:
         dependencies,
       )
 
+    // A narrow node appends its operation to its source's stage.
+    def narrow(source: Plan[_]): (StageId, Option[Plan[_]]) =
+      val (sourceStageId, _) = buildStagesFromPlan(ctx, source, builderMap, dependencies)
+      val resultId =
+        appendOperation(ctx, sourceStageId, Operation.fromPlan(plan), builderMap, dependencies)
+      (resultId, Some(plan))
+
     plan match {
       // Base case: data source - don't create a stage yet, let operations chain to it
       case source: Plan.Source[_] =>
@@ -360,118 +367,28 @@ object StageBuilder:
         (stageId, Some(source))
 
       // Narrow transformations - accumulate operations or create new stages
-      case Plan.MapOp(sourcePlan, f) =>
-        val (sourceStageId, _) = buildStagesFromPlan(ctx, sourcePlan, builderMap, dependencies)
-        val resultId = appendOperation(
-          ctx,
-          sourceStageId,
-          Operation.fromPlan(plan),
-          builderMap,
-          dependencies,
-        )
-        (resultId, Some(plan))
+      case Plan.MapOp(sourcePlan, _) => narrow(sourcePlan)
 
-      case Plan.FilterOp(sourcePlan, p) =>
-        val (sourceStageId, _) = buildStagesFromPlan(ctx, sourcePlan, builderMap, dependencies)
-        val resultId = appendOperation(
-          ctx,
-          sourceStageId,
-          Operation.fromPlan(plan),
-          builderMap,
-          dependencies,
-        )
-        (resultId, Some(plan))
+      case Plan.FilterOp(sourcePlan, _) => narrow(sourcePlan)
 
-      case Plan.FlatMapOp(sourcePlan, f) =>
-        val (sourceStageId, _) = buildStagesFromPlan(ctx, sourcePlan, builderMap, dependencies)
-        val resultId = appendOperation(
-          ctx,
-          sourceStageId,
-          Operation.fromPlan(plan),
-          builderMap,
-          dependencies,
-        )
-        (resultId, Some(plan))
+      case Plan.FlatMapOp(sourcePlan, _) => narrow(sourcePlan)
 
       case distinct @ Plan.RelOp(Rel.Distinct(_, Some(_)), Vector(source)) =>
         DistinctStages.attach(ctx, distinct, source, builderMap, dependencies)
 
-      case picked @ Plan.RelOp(Rel.Project(_, _, Some(_)), Vector(sourcePlan)) =>
-        val (sourceStageId, _) = buildStagesFromPlan(ctx, sourcePlan, builderMap, dependencies)
-        val resultId = appendOperation(
-          ctx,
-          sourceStageId,
-          Operation.fromPlan(picked),
-          builderMap,
-          dependencies,
-        )
-        (resultId, Some(picked))
+      case Plan.RelOp(Rel.Project(_, _, Some(_)), Vector(sourcePlan)) => narrow(sourcePlan)
 
-      case Plan.MapValuesOp(sourcePlan, _) =>
-        val (sourceStageId, _) = buildStagesFromPlan(ctx, sourcePlan, builderMap, dependencies)
-        val resultId = appendOperation(
-          ctx,
-          sourceStageId,
-          Operation.fromPlan(plan),
-          builderMap,
-          dependencies,
-        )
-        (resultId, Some(plan))
+      case Plan.MapValuesOp(sourcePlan, _) => narrow(sourcePlan)
 
-      case Plan.MapIntKeyOp(sourcePlan, _) =>
-        val (sourceStageId, _) = buildStagesFromPlan(ctx, sourcePlan, builderMap, dependencies)
-        val resultId = appendOperation(
-          ctx,
-          sourceStageId,
-          Operation.fromPlan(plan),
-          builderMap,
-          dependencies,
-        )
-        (resultId, Some(plan))
+      case Plan.MapIntKeyOp(sourcePlan, _) => narrow(sourcePlan)
 
-      case Plan.FilterKeysOp(sourcePlan, _) =>
-        val (sourceStageId, _) = buildStagesFromPlan(ctx, sourcePlan, builderMap, dependencies)
-        val resultId = appendOperation(
-          ctx,
-          sourceStageId,
-          Operation.fromPlan(plan),
-          builderMap,
-          dependencies,
-        )
-        (resultId, Some(plan))
+      case Plan.FilterKeysOp(sourcePlan, _) => narrow(sourcePlan)
 
-      case Plan.FilterValuesOp(sourcePlan, _) =>
-        val (sourceStageId, _) = buildStagesFromPlan(ctx, sourcePlan, builderMap, dependencies)
-        val resultId = appendOperation(
-          ctx,
-          sourceStageId,
-          Operation.fromPlan(plan),
-          builderMap,
-          dependencies,
-        )
-        (resultId, Some(plan))
+      case Plan.FilterValuesOp(sourcePlan, _) => narrow(sourcePlan)
 
-      case Plan.FlatMapValuesOp(sourcePlan, _) =>
-        val (sourceStageId, _) = buildStagesFromPlan(ctx, sourcePlan, builderMap, dependencies)
-        val resultId = appendOperation(
-          ctx,
-          sourceStageId,
-          Operation.fromPlan(plan),
-          builderMap,
-          dependencies,
-        )
-        (resultId, Some(plan))
+      case Plan.FlatMapValuesOp(sourcePlan, _) => narrow(sourcePlan)
 
-      case Plan.MapPartitionsOp(sourcePlan, f) =>
-        val (sourceStageId, _) = buildStagesFromPlan(ctx, sourcePlan, builderMap, dependencies)
-        val resultId = appendOperation(
-          ctx,
-          sourceStageId,
-          Operation.fromPlan(plan),
-          builderMap,
-          dependencies,
-        )
-        (resultId, Some(plan))
+      case Plan.MapPartitionsOp(sourcePlan, _) => narrow(sourcePlan)
 
       case union @ Plan.RelOp(Rel.Union(_, _, Some(_)), Vector(left, right)) =>
         val (leftStageId, _) = buildStagesFromPlan(ctx, left, builderMap, dependencies)

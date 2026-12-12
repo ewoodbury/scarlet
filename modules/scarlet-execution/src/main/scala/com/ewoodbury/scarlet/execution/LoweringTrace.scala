@@ -30,7 +30,7 @@ private[execution] object LoweringTrace:
 
   /** Direct refusal addressed by the plan-node name. The name is a constant. */
   def note(node: String, kind: PhysicalOp.Kind, lowering: String): Unit =
-    if (ColumnarPlanner.activeConf.traceLowering) then record(node, kindName(kind), lowering)
+    if (ColumnarPlanner.activeConf.traceLowering) then record(node, kind.productPrefix, lowering)
 
   /** Two children lowered and their kinds do not make a kernel. */
   def note(
@@ -76,35 +76,7 @@ private[execution] object LoweringTrace:
     slots.get().line = s"lowering refused node=$node kind=$kind lowering=$lowering"
 
   private def pairKind(left: PhysicalOp.Kind, right: PhysicalOp.Kind): String =
-    s"${kindName(left)}/${kindName(right)}"
-
-  private def kindName(kind: PhysicalOp.Kind): String = kind match
-    case PhysicalOp.Kind.Ints => "Ints"
-    case PhysicalOp.Kind.Longs => "Longs"
-    case PhysicalOp.Kind.Floats => "Floats"
-    case PhysicalOp.Kind.Pairs => "Pairs"
-    case PhysicalOp.Kind.Triples => "Triples"
-    case PhysicalOp.Kind.Strings => "Strings"
-    case PhysicalOp.Kind.Bools => "Bools"
-    case PhysicalOp.Kind.LongPairs => "LongPairs"
-    case PhysicalOp.Kind.LongCounts => "LongCounts"
-    case PhysicalOp.Kind.LongTriples => "LongTriples"
-    case PhysicalOp.Kind.StringPairs => "StringPairs"
-    case PhysicalOp.Kind.StringTriples => "StringTriples"
-    case PhysicalOp.Kind.GroupedInts => "GroupedInts"
-    case PhysicalOp.Kind.GroupedStrings => "GroupedStrings"
-    case PhysicalOp.Kind.GroupedLongs => "GroupedLongs"
-    case PhysicalOp.Kind.LongOuter => "LongOuter"
-    case PhysicalOp.Kind.StringOuter => "StringOuter"
-    case PhysicalOp.Kind.CountSums => "CountSums"
-    case PhysicalOp.Kind.LongCountSums => "LongCountSums"
-    case PhysicalOp.Kind.StringCountSums => "StringCountSums"
-    case PhysicalOp.Kind.IntLongSums => "IntLongSums"
-    case PhysicalOp.Kind.GroupedIntLongs => "GroupedIntLongs"
-    case PhysicalOp.Kind.IntLongTriples => "IntLongTriples"
-    case PhysicalOp.Kind.IntLongOuter => "IntLongOuter"
-    case PhysicalOp.Kind.Float32s => "Float32s"
-    case PhysicalOp.Kind.Columns => "Columns"
+    s"${left.productPrefix}/${right.productPrefix}"
 
   private def nodeName(plan: Plan[_]): String = plan match
     case product: Product => product.productPrefix
