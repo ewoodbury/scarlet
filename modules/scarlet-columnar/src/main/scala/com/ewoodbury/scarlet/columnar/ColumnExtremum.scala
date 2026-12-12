@@ -33,193 +33,81 @@ object ColumnExtremum:
   def maxFloat64(batches: Vector[ColumnBatch], ordinal: Int): Double =
     acrossDouble(batches, ordinal, least = false)
 
+  // One method per kind; across and extremum expand into each, so each scan is its own loop over
+  // its own primitive array, and less is that kind's primitive compare.
   private def acrossInt(batches: Vector[ColumnBatch], ordinal: Int, least: Boolean): Int =
-    var best = 0
-    var seen = false
-    var index = 0
-    while (index < batches.length) {
-      val found = extremumInt32(int32(batches(index), ordinal), least)
-      found.foreach { value =>
-        if (!seen || (least && value < best) || (!least && value > best)) then best = value
-        seen = true
-      }
-      index += 1
+    across(batches, least, 0)(_ < _) { batch =>
+      val column = int32(batch, ordinal)
+      extremum(column.values, column.validity, column.length, least, 0)(_ < _)
     }
-    best
 
   private def acrossLong(batches: Vector[ColumnBatch], ordinal: Int, least: Boolean): Long =
-    var best = 0L
-    var seen = false
-    var index = 0
-    while (index < batches.length) {
-      val found = extremumInt64(int64(batches(index), ordinal), least)
-      found.foreach { value =>
-        if (!seen || (least && value < best) || (!least && value > best)) then best = value
-        seen = true
-      }
-      index += 1
+    across(batches, least, 0L)(_ < _) { batch =>
+      val column = int64(batch, ordinal)
+      extremum(column.values, column.validity, column.length, least, 0L)(_ < _)
     }
-    best
 
   private def acrossFloat(batches: Vector[ColumnBatch], ordinal: Int, least: Boolean): Float =
-    var best = 0.0f
-    var seen = false
-    var index = 0
-    while (index < batches.length) {
-      val found = extremumFloat32(float32(batches(index), ordinal), least)
-      found.foreach { value =>
-        if (!seen || (least && value < best) || (!least && value > best)) then best = value
-        seen = true
-      }
-      index += 1
+    across(batches, least, 0.0f)(_ < _) { batch =>
+      val column = float32(batch, ordinal)
+      extremum(column.values, column.validity, column.length, least, 0.0f)(_ < _)
     }
-    best
 
   private def acrossDouble(batches: Vector[ColumnBatch], ordinal: Int, least: Boolean): Double =
-    var best = 0.0
+    across(batches, least, 0.0)(_ < _) { batch =>
+      val column = float64(batch, ordinal)
+      extremum(column.values, column.validity, column.length, least, 0.0)(_ < _)
+    }
+
+  /** The best of each batch's `found` value; `zero` when no batch has one. */
+  private inline def across[A](batches: Vector[ColumnBatch], least: Boolean, zero: A)(
+      inline less: (A, A) => Boolean,
+  )(inline found: ColumnBatch => Option[A]): A =
+    var best = zero
     var seen = false
     var index = 0
     while (index < batches.length) {
-      val found = extremumFloat64(float64(batches(index), ordinal), least)
-      found.foreach { value =>
-        if (!seen || (least && value < best) || (!least && value > best)) then best = value
+      found(batches(index)).foreach { value =>
+        if (!seen || (least && less(value, best)) || (!least && less(best, value))) then
+          best = value
         seen = true
       }
       index += 1
     }
     best
 
-  private def extremumInt32(column: Int32Column, least: Boolean): Option[Int] =
-    val live = column.length
-    val values = column.values
+  /** A fully present column skips the validity test; otherwise each slot checks its bit. */
+  private inline def extremum[A](
+      values: Array[A],
+      validity: Validity,
+      live: Int,
+      least: Boolean,
+      zero: A,
+  )(inline less: (A, A) => Boolean): Option[A] =
     if (live == 0) then None
-    else if (Validity.livePresent(column.validity, live)) then
+    else if (Validity.livePresent(validity, live)) then
       var best = values(0)
       var row = 1
       while (row < live) {
         val value = values(row)
-        if ((least && value < best) || (!least && value > best)) then best = value
+        if ((least && less(value, best)) || (!least && less(best, value))) then best = value
         row += 1
       }
       Some(best)
-    else scanInt32(values, column.validity.words, live, least)
-
-  private def scanInt32(
-      values: Array[Int],
-      words: Array[Long],
-      live: Int,
-      least: Boolean,
-  ): Option[Int] =
-    var best = 0
-    var seen = false
-    var row = 0
-    while (row < live) {
-      if (Validity.isSet(words, row)) then
-        val value = values(row)
-        if (!seen || (least && value < best) || (!least && value > best)) then best = value
-        seen = true
-      row += 1
-    }
-    if (seen) then Some(best) else None
-
-  private def extremumInt64(column: Int64Column, least: Boolean): Option[Long] =
-    val live = column.length
-    val values = column.values
-    if (live == 0) then None
-    else if (Validity.livePresent(column.validity, live)) then
-      var best = values(0)
-      var row = 1
+    else
+      val words = validity.words
+      var best = zero
+      var seen = false
+      var row = 0
       while (row < live) {
-        val value = values(row)
-        if ((least && value < best) || (!least && value > best)) then best = value
+        if (Validity.isSet(words, row)) then
+          val value = values(row)
+          if (!seen || (least && less(value, best)) || (!least && less(best, value))) then
+            best = value
+          seen = true
         row += 1
       }
-      Some(best)
-    else scanInt64(values, column.validity.words, live, least)
-
-  private def scanInt64(
-      values: Array[Long],
-      words: Array[Long],
-      live: Int,
-      least: Boolean,
-  ): Option[Long] =
-    var best = 0L
-    var seen = false
-    var row = 0
-    while (row < live) {
-      if (Validity.isSet(words, row)) then
-        val value = values(row)
-        if (!seen || (least && value < best) || (!least && value > best)) then best = value
-        seen = true
-      row += 1
-    }
-    if (seen) then Some(best) else None
-
-  private def extremumFloat32(column: Float32Column, least: Boolean): Option[Float] =
-    val live = column.length
-    val values = column.values
-    if (live == 0) then None
-    else if (Validity.livePresent(column.validity, live)) then
-      var best = values(0)
-      var row = 1
-      while (row < live) {
-        val value = values(row)
-        if ((least && value < best) || (!least && value > best)) then best = value
-        row += 1
-      }
-      Some(best)
-    else scanFloat32(values, column.validity.words, live, least)
-
-  private def scanFloat32(
-      values: Array[Float],
-      words: Array[Long],
-      live: Int,
-      least: Boolean,
-  ): Option[Float] =
-    var best = 0.0f
-    var seen = false
-    var row = 0
-    while (row < live) {
-      if (Validity.isSet(words, row)) then
-        val value = values(row)
-        if (!seen || (least && value < best) || (!least && value > best)) then best = value
-        seen = true
-      row += 1
-    }
-    if (seen) then Some(best) else None
-
-  private def extremumFloat64(column: Float64Column, least: Boolean): Option[Double] =
-    val live = column.length
-    val values = column.values
-    if (live == 0) then None
-    else if (Validity.livePresent(column.validity, live)) then
-      var best = values(0)
-      var row = 1
-      while (row < live) {
-        val value = values(row)
-        if ((least && value < best) || (!least && value > best)) then best = value
-        row += 1
-      }
-      Some(best)
-    else scanFloat64(values, column.validity.words, live, least)
-
-  private def scanFloat64(
-      values: Array[Double],
-      words: Array[Long],
-      live: Int,
-      least: Boolean,
-  ): Option[Double] =
-    var best = 0.0
-    var seen = false
-    var row = 0
-    while (row < live) {
-      if (Validity.isSet(words, row)) then
-        val value = values(row)
-        if (!seen || (least && value < best) || (!least && value > best)) then best = value
-        seen = true
-      row += 1
-    }
-    if (seen) then Some(best) else None
+      if (seen) then Some(best) else None
 
   private def int32(batch: ColumnBatch, ordinal: Int): Int32Column =
     ColumnKernel.asInt32(ColumnKernel.columnAt(batch, ordinal), ordinal)

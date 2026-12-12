@@ -245,20 +245,76 @@ object GroupByKey:
       values: Int32Column,
       presentKeys: Boolean,
   ): GroupedIntBatch =
-    val rows = keys.length
+    fillInts(
+      keys.values,
+      keys.validity.words,
+      keys.length,
+      values,
+      presentKeys,
+      GroupedIntBatch.empty,
+    ) { (outKeys, offsets, outValues, valueBits) =>
+      val groups = outKeys.length
+      GroupedIntBatch(
+        Int32Column.of(outKeys, Validity.allValid(groups), groups),
+        offsets,
+        outValues,
+        valueBits,
+      )
+    }
+
+  private[columnar] def groupStrings(batch: ColumnBatch): GroupedStringBatch =
+    val keys = utf8At(batch, 0)
+    val values = ColumnHash.int32At(batch, 1)
+    require(keys.length == values.length, "key and value columns differ in length")
+    if (keys.length == 0) then GroupedStringBatch.empty
+    else fillStrings(keys, values, ColumnHash.fullyPresent(keys))
+
+  private def fillStrings(
+      keys: DictUtf8Column,
+      values: Int32Column,
+      presentKeys: Boolean,
+  ): GroupedStringBatch =
+    fillInts(
+      keys.codes,
+      keys.validity.words,
+      keys.length,
+      values,
+      presentKeys,
+      GroupedStringBatch.empty,
+    ) { (outCodes, offsets, outValues, valueBits) =>
+      val groups = outCodes.length
+      GroupedStringBatch(
+        DictUtf8Column.of(keys.dictionary, outCodes, Validity.allValid(groups), groups),
+        offsets,
+        outValues,
+        valueBits,
+      )
+    }
+
+  /**
+   * Groups int keys (an int column's values or a dictionary column's codes) with their int values.
+   * Inline, so the int and string callers each keep their own loops. `wrap` gets the first-seen
+   * keys, the group offsets, the values in group order, and their validity.
+   */
+  private inline def fillInts[B](
+      keyValues: Array[Int],
+      keyWords: Array[Long],
+      rows: Int,
+      values: Int32Column,
+      presentKeys: Boolean,
+      inline empty: B,
+  )(inline wrap: (Array[Int], Array[Int], Array[Int], Validity) => B): B =
     val capacity = ColumnHash.tableSize(rows)
     require(capacity >= 2 * rows, s"group table capacity $capacity is below 2 * $rows")
     val table = new GroupTable(capacity)
-    val keyValues = keys.values
     val valueValues = values.values
-    val keyWords = keys.validity.words
     var row = 0
     while (row < rows) {
       if (presentKeys || Validity.isSet(keyWords, row)) then table.add(keyValues(row))
       row += 1
     }
     val groups = table.groups
-    if (groups == 0) then GroupedIntBatch.empty
+    if (groups == 0) then empty
     else
       noteValueLists(groups)
       val offsets = new Array[Int](groups + 1)
@@ -295,81 +351,7 @@ object GroupByKey:
       val valueBits =
         if (presentValues) then Validity.allValid(cursor)
         else Validity.fromWords(outValueWords, cursor)
-      GroupedIntBatch(
-        Int32Column.of(outKeys, Validity.allValid(groups), groups),
-        offsets,
-        outValues,
-        valueBits,
-      )
-
-  private[columnar] def groupStrings(batch: ColumnBatch): GroupedStringBatch =
-    val keys = utf8At(batch, 0)
-    val values = ColumnHash.int32At(batch, 1)
-    require(keys.length == values.length, "key and value columns differ in length")
-    if (keys.length == 0) then GroupedStringBatch.empty
-    else fillStrings(keys, values, ColumnHash.fullyPresent(keys))
-
-  private def fillStrings(
-      keys: DictUtf8Column,
-      values: Int32Column,
-      presentKeys: Boolean,
-  ): GroupedStringBatch =
-    val rows = keys.length
-    val capacity = ColumnHash.tableSize(rows)
-    require(capacity >= 2 * rows, s"group table capacity $capacity is below 2 * $rows")
-    val table = new GroupTable(capacity)
-    val codes = keys.codes
-    val valueValues = values.values
-    val keyWords = keys.validity.words
-    var row = 0
-    while (row < rows) {
-      if (presentKeys || Validity.isSet(keyWords, row)) then table.add(codes(row))
-      row += 1
-    }
-    val groups = table.groups
-    if (groups == 0) then GroupedStringBatch.empty
-    else
-      noteValueLists(groups)
-      val offsets = new Array[Int](groups + 1)
-      var cursor = 0
-      var group = 0
-      while (group < groups) {
-        offsets(group) = cursor
-        cursor += table.count(group)
-        group += 1
-      }
-      offsets(groups) = cursor
-      val outValues = new Array[Int](cursor)
-      val presentValues = ColumnHash.fullyPresent(values)
-      val valueWords = values.validity.words
-      val outValueWords = if (presentValues) Array.emptyLongArray else Validity.allocate(cursor)
-      val writeAt = Arrays.copyOf(offsets, groups)
-      row = 0
-      while (row < rows) {
-        if (presentKeys || Validity.isSet(keyWords, row)) then
-          val atGroup = table.indexOf(codes(row))
-          val dest = writeAt(atGroup)
-          outValues(dest) = valueValues(row)
-          if (!presentValues && Validity.isSet(valueWords, row)) then
-            Validity.setBit(outValueWords, dest)
-          writeAt(atGroup) = dest + 1
-        row += 1
-      }
-      val outCodes = new Array[Int](groups)
-      group = 0
-      while (group < groups) {
-        outCodes(group) = table.key(group)
-        group += 1
-      }
-      val valueBits =
-        if (presentValues) then Validity.allValid(cursor)
-        else Validity.fromWords(outValueWords, cursor)
-      GroupedStringBatch(
-        DictUtf8Column.of(keys.dictionary, outCodes, Validity.allValid(groups), groups),
-        offsets,
-        outValues,
-        valueBits,
-      )
+      wrap(outKeys, offsets, outValues, valueBits)
 
   private[columnar] def groupLongs(batch: ColumnBatch): GroupedLongBatch =
     val keys = ColumnHash.int64At(batch, 0)
