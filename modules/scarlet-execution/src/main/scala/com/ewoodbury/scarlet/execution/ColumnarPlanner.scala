@@ -317,15 +317,15 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
   /**
    * Row count of a columnar plan. `None` means the row path. This does not decode a column.
    * [[PhysicalOp.GroupedDecode]] is the exception: the count is the mapped rows after one decode.
-   * [[TrailingProject.count]] folds an int, long, or dictionary-literal string chain without
-   * writing it. A filter stack over an int-pair scan counts the source columns in the pair fold
-   * and does not build a survivor index or a gathered batch. An int-key `distinct` over that stack
-   * counts groups in [[DistinctKeyCount]]. Int, long, and string `groupByKey` counts occupied
-   * groups in [[GroupByKeyCount]] and does not build value lists. A null key is dropped. Any other
-   * accepted plan reads finished batch lengths. A string shape that is not the literal chain is
-   * that second strategy. The catch is the row-path fallback. [[ColumnarFallback]] is its named
-   * form. A user exception, including a [[ClassCastException]] or [[IllegalArgumentException]]
-   * thrown from a lambda, propagates.
+   * The trailing count folds an int, long, or dictionary-literal string chain without writing it.
+   * A filter stack over an int-pair scan counts the source columns in the pair fold and does not
+   * build a survivor index or a gathered batch. An int-key `distinct` over that stack counts
+   * groups in [[DistinctKeyCount]]. Int, long, and string `groupByKey` counts occupied groups in
+   * [[GroupByKeyCount]] and does not build value lists. A null key is dropped. Any other accepted
+   * plan reads finished batch lengths. A string shape that is not the literal chain is that second
+   * strategy. The catch is the row-path fallback. [[ColumnarFallback]] is its named form. A user
+   * exception, including a [[ClassCastException]] or [[IllegalArgumentException]] thrown from a
+   * lambda, propagates.
    */
   def tryCount(plan: Plan[_]): Option[Long] =
     tryCount(plan, QueryContext.compatibility)
