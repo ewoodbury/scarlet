@@ -47,8 +47,7 @@ object WideOrder:
    * [[RankSplit]], the typed sortByIntKey kernel, sorts each batch as one run on up to parallelism
    * workers and merges the runs into one batch. Its order is (key, batch, row), the same stable
    * order as the radix here, and it moves the two columns without an index gather. A null value
-   * stays null. RankSplit orders a null key as zero, so a null key stays here. More than two
-   * non-empty runs merge as two halves at once and then those two, not as one heap.
+   * stays null. RankSplit orders a null key as zero, so a null key stays here.
    */
   private def intPairs(
       batches: IndexedSeq[ColumnBatch],
@@ -60,23 +59,8 @@ object WideOrder:
         case Some(ints: Int32Column) => Validity.livePresent(ints.validity, batch.length)
         case _ => false)
     }
-    val runs = batches.toVector.filter(_.length > 0)
-    val workers = math.max(parallelism, 1)
-    if !dense then None
-    else if runs.size <= 2 then RankSplit.sortAndSplit(batches.toVector, 1, workers).headOption
-    else
-      val present = RankSplit.densePairs(runs)
-      def merged(sorted: Vector[ColumnBatch]): ColumnBatch =
-        val rows = RankSplit.rowCount(sorted)
-        val out =
-          if present then RankSplit.mergeDense(sorted, rows, 1)
-          else RankSplit.merge(sorted, rows, 1)
-        out.headOption.getOrElse(RankSplit.emptyPairs)
-      val sorted = MorselScheduler.map(runs, workers) { (_, run) =>
-        if present then RankSplit.sortBatchDense(run) else RankSplit.sortBatch(run)
-      }
-      val (low, high) = sorted.splitAt(sorted.size / 2)
-      Some(merged(MorselScheduler.map(Vector(low, high), workers)((_, half) => merged(half))))
+    if dense then RankSplit.sortAndSplit(batches.toVector, 1, math.max(parallelism, 1)).headOption
+    else None
 
   /**
    * The first `count` rows of [[sort]], without sorting the rest. Each batch keeps a bounded heap

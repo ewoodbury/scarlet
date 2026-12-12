@@ -136,10 +136,27 @@ private[scarlet] abstract class RankSplitCore[K]:
       Vector.fill(partitions)(emptyPairs)
     else if (densePairs(batches)) then
       val sorted = MorselScheduler.map(batches, parallelism)((_, b) => sortBatchDense(b))
-      mergeDense(sorted, rows, partitions)
+      halved(sorted, rows, partitions, parallelism)(mergeDense)
     else
       val sorted = MorselScheduler.map(batches, parallelism)((_, b) => sortBatch(b))
-      merge(sorted, rows, partitions)
+      halved(sorted, rows, partitions, parallelism)(merge)
+
+  /**
+   * More than two non-empty runs on two or more workers merge as two halves at once, each into one
+   * batch, and then those two without the heap. The earlier half holds the earlier runs, so ties
+   * keep (run, row) order. Otherwise one merge.
+   */
+  private def halved(sorted: Vector[ColumnBatch], rows: Int, partitions: Int, parallelism: Int)(
+      merging: (Vector[ColumnBatch], Int, Int) => Vector[ColumnBatch],
+  ): Vector[ColumnBatch] =
+    val live = sorted.filter(_.length > 0)
+    if live.size <= 2 || parallelism < 2 then merging(sorted, rows, partitions)
+    else
+      val (low, high) = live.splitAt(live.size / 2)
+      val halves = MorselScheduler.map(Vector(low, high), parallelism) { (_, half) =>
+        merging(half, rowCount(half), 1).headOption.getOrElse(emptyPairs)
+      }
+      merging(halves, rows, partitions)
 
   final def sortAndSplitSelected(
       selected: Vector[Selected],
@@ -197,7 +214,7 @@ private[scarlet] abstract class RankSplitCore[K]:
         val sorted = MorselScheduler.map(dense.prefixes, dense.parallelism) { (_, prefix) =>
           radixPrefix(prefix)
         }
-        mergeDense(sorted, dense.rows, partitions)
+        halved(sorted, dense.rows, partitions, dense.parallelism)(mergeDense)
       case sparse: RankSplitCore.SparseRun[K] =>
         merge(sparse.runs, sparse.rows, partitions)
 
