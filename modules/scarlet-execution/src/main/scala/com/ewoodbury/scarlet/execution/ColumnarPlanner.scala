@@ -317,7 +317,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
   /**
    * Row count of a columnar plan. `None` means the row path. This does not decode a column.
    * [[PhysicalOp.GroupedDecode]] is the exception: the count is the mapped rows after one decode.
-   * [[TrailingProject.count]] folds an int, long, or dictionary-literal string chain without
+   * The trailing count folds an int, long, or dictionary-literal string chain without
    * writing it. A filter stack over an int-pair scan counts the source columns in the pair fold
    * and does not build a survivor index or a gathered batch. An int-key `distinct` over that stack
    * counts groups in [[DistinctKeyCount]]. Int, long, and string `groupByKey` counts occupied
