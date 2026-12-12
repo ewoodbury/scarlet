@@ -5,6 +5,7 @@ import java.nio.file.Path
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Plan, ScarletConf, TypedJoin}
+import com.ewoodbury.scarlet.execution.schema.KernelChoice
 
 import SortMergeOuterFixture.*
 
@@ -33,6 +34,13 @@ enum OuterSide(val label: String, name: String, val absent: AbsentSide):
   ): Plan[?] = this match
     case Left => TypedJoin.leftOuter(left, right, TypedJoin.hint(strategy))
     case Right => TypedJoin.rightOuter(left, right, TypedJoin.hint(strategy))
+
+  /** The kernel each strategy records. Sort-merge lowers to its own node. */
+  def kernel(strategy: Plan.JoinStrategy): KernelChoice = (this, strategy) match
+    case (Left, Plan.JoinStrategy.Broadcast) => KernelChoice.BroadcastLeftOuter
+    case (Right, Plan.JoinStrategy.Broadcast) => KernelChoice.BroadcastRightOuter
+    case (Left, _) => KernelChoice.HashLeftOuter
+    case (Right, _) => KernelChoice.HashRightOuter
 
   def shape(strategy: Plan.JoinStrategy): String = strategy match
     case Plan.JoinStrategy.Broadcast => s"Broadcast${name}Outer(Scan, Scan)"
@@ -248,6 +256,35 @@ abstract class OneSidedOuterSuite(side: OuterSide) extends OuterColumnarSuite(si
       bitJoin(Plan.JoinStrategy.SortMerge),
       emptyBits(Plan.JoinStrategy.SortMerge),
     )
+  }
+
+  s"${side.label} join lowering" should "record no build side and give each strategy its own node" in {
+    val left = DistCollection(Seq(1 -> 10), 2).plan
+    val right = DistCollection(Seq(1 -> 20, 2 -> 30), 1).plan
+    def lowered(strategy: Option[Plan.JoinStrategy]): Option[PhysicalOp] =
+      ColumnarPlanner.lower(side.byInputs(left, right, strategy))
+    lowered(Some(Plan.JoinStrategy.Broadcast)) match
+      case Some(PhysicalOp.TypedJoin(_, _, kernel, None))
+          if kernel == side.kernel(Plan.JoinStrategy.Broadcast) =>
+        succeed
+      case other => fail(s"broadcast ${side.label} recorded a build side: $other")
+    lowered(Some(Plan.JoinStrategy.ShuffleHash)) match
+      case Some(PhysicalOp.TypedJoin(PhysicalOp.Exchange(_), PhysicalOp.Exchange(_), kernel, None))
+          if kernel == side.kernel(Plan.JoinStrategy.ShuffleHash) =>
+        succeed
+      case other => fail(s"shuffle ${side.label} did not exchange both sides: $other")
+    lowered(None).map(_.shape) shouldBe Some(side.shape(Plan.JoinStrategy.ShuffleHash))
+    val sortMerge = TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge))
+    Seq(
+      TypedJoin.leftOuter(left, right, sortMerge) ->
+        "SortMergeLeftOuter(Exchange(Scan), Exchange(Scan))",
+      TypedJoin.rightOuter(left, right, sortMerge) ->
+        "SortMergeRightOuter(Exchange(Scan), Exchange(Scan))",
+      TypedJoin.fullOuter(left, right, sortMerge) ->
+        "SortMergeFullOuter(Exchange(Scan), Exchange(Scan))",
+    ).foreach { case (plan, shape) =>
+      ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(shape)
+    }
   }
 
   /**

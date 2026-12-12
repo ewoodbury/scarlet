@@ -1,6 +1,5 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, TypedJoin}
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
@@ -88,43 +87,6 @@ class TestLeftOuterColumnar extends OneSidedOuterSuite(OuterSide.Left):
     )
   }
 
-  it should "never record a left build for an outer join" in {
-    val left = DistCollection(Seq(1 -> 10), 2).plan
-    val right = DistCollection(Seq(1 -> 20, 2 -> 30), 1).plan
-    val broadcast =
-      TypedJoin.leftOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.Broadcast)))
-    ColumnarPlanner.lower(broadcast) match
-      case Some(PhysicalOp.TypedJoin(_, _, KernelChoice.BroadcastLeftOuter, None)) => succeed
-      case other => fail(s"outer join recorded a build side: $other")
-    val hashed =
-      TypedJoin.leftOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.ShuffleHash)))
-    val unhinted = TypedJoin.leftOuter(left, right, TypedJoin.hint(None))
-    val shuffleShape = "HashLeftOuter(Exchange(Scan), Exchange(Scan))"
-    ColumnarPlanner.lower(hashed) match
-      case Some(
-            PhysicalOp.TypedJoin(
-              PhysicalOp.Exchange(_),
-              PhysicalOp.Exchange(_),
-              KernelChoice.HashLeftOuter,
-              None,
-            ),
-          ) =>
-        succeed
-      case other => fail(s"shuffle left outer did not exchange both sides: $other")
-    ColumnarPlanner.lower(unhinted).map(_.shape) shouldBe Some(shuffleShape)
-    val sortMerge = Seq(
-      TypedJoin.leftOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge))) ->
-        "SortMergeLeftOuter(Exchange(Scan), Exchange(Scan))",
-      TypedJoin.rightOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge))) ->
-        "SortMergeRightOuter(Exchange(Scan), Exchange(Scan))",
-      TypedJoin.fullOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge))) ->
-        "SortMergeFullOuter(Exchange(Scan), Exchange(Scan))",
-    )
-    sortMerge.foreach { case (plan, shape) =>
-      ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(shape)
-    }
-  }
-
   behavior of "shuffle-hash left outer join"
 
   it should "record an absence bit on the right value after the exchange" in {
@@ -187,26 +149,6 @@ class TestLeftOuterColumnar extends OneSidedOuterSuite(OuterSide.Left):
       (None, Some(7), None),
       (Some(4), Some(40), None),
     )
-  }
-
-  "hash full outer" should "keep a null value columnar and match the row path" in {
-    // Key 1 matches with a null left value. Key 2 matches with a null right value.
-    // Key 3 has no partner. Key 4 is only on the right.
-    /* A present pair comes first, so the source still witnesses int pairs. The null value is
-     * later. */
-    val left = source(Seq(Seq(2 -> 20, pair(Some(1), None), 3 -> 30)))
-    val right = source(Seq(Seq(1 -> 100, pair(Some(2), None), 4 -> 40)))
-    val plan =
-      TypedJoin.fullOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.ShuffleHash)))
-    ScarletConf.set(shuffledConf)
-    ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(
-      "HashFullOuter(Exchange(Scan), Exchange(Scan))",
-    )
-    ColumnarPlanner.tryRun(plan).isDefined shouldBe true
-    val columnar = collect(plan, columnar = true)
-    agree(columnar, collect(plan, columnar = false))
-    containsInt(columnar, 30) shouldBe true
-    containsInt(columnar, 40) shouldBe true
   }
 
   it should "bound each partition build table by the broadcast budget" in {

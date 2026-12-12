@@ -636,6 +636,26 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
       .map(_.shape) shouldBe Some(shuffleShape)
   }
 
+  "shuffle-hash full outer join" should "keep a null value on either input and match the row path" in {
+    // Key 1 matches with a null left value. Key 2 matches with a null right value.
+    // Key 3 has no partner. Key 4 is only on the right.
+    /* A present pair comes first, so the source still witnesses int pairs. The null value is
+     * later. */
+    val left = source(Seq(Seq(2 -> 20, pair(Some(1), None), 3 -> 30)))
+    val right = source(Seq(Seq(1 -> 100, pair(Some(2), None), 4 -> 40)))
+    val plan =
+      TypedJoin.fullOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.ShuffleHash)))
+    ScarletConf.set(shuffledConf)
+    ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(
+      "HashFullOuter(Exchange(Scan), Exchange(Scan))",
+    )
+    ColumnarPlanner.tryRun(plan).isDefined shouldBe true
+    val columnar = collect(plan, columnar = true)
+    agree(columnar, collect(plan, columnar = false))
+    containsInt(columnar, 30) shouldBe true
+    containsInt(columnar, 40) shouldBe true
+  }
+
   "sort-merge full outer join" should "match the row path in memory and over spilled runs" in {
     val plan = TypedJoin.fullOuter(
       source(Seq(sortMergeLeftRows)),
