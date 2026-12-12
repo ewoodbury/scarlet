@@ -2,10 +2,6 @@ package com.ewoodbury.scarlet.execution
 
 import java.nio.file.Path
 
-import org.scalatest.BeforeAndAfterEach
-import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
-
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Plan, ScarletConf, TypedJoin}
@@ -19,19 +15,7 @@ import SortMergeOuterFixture.*
  * and always shuffle-hashes, so turning columnar execution off is the oracle. The probe is the
  * left input. Both values are optional.
  */
-class TestFullOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ScarletConf.set(runningConf)
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    SortMergeRuns.resetForTest()
-    ()
+class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
 
   "broadcast full outer join" should "match the row path" in {
     val cases = Seq(
@@ -922,12 +906,14 @@ class TestFullOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
       case (_, (_: Option[?], _: Option[?])) => succeed
       case other => fail(s"full outer decode shape: $other")
 
-  private def runningConf: ScarletConf =
+  override protected def runningConf: ScarletConf =
     originalConf.copy(
       columnarExecution = true,
       defaultShufflePartitions = 4,
       threadPoolSize = 4,
     )
+
+  override protected def spillConf: ScarletConf = runningConf
 
   private def matchesRow(
       label: String,
@@ -976,13 +962,3 @@ class TestFullOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfte
       (Some(0), Some(200), Some(500)),
     )
     rows.count(_._1.contains(1)) shouldBe 2
-
-  private def assertOuterBits(
-      plan: Plan[_],
-      absent: AbsentSide,
-      expected: Seq[(Option[Int], Option[Int], Option[Int])],
-  ): Seq[(Option[Int], Option[Int], Option[Int])] =
-    SortMergeOuterFixture.assertOuterBits(plan, absent, expected, "full outer")
-
-  private def withSpill[A](budget: Long)(body: Path => A): A =
-    SortMergeOuterFixture.withSpill(runningConf, budget)(body)

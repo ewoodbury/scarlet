@@ -2,15 +2,10 @@ package com.ewoodbury.scarlet.execution
 
 import java.nio.file.Path
 
-import org.scalatest.BeforeAndAfterEach
-import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
-
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Plan, ScarletConf, TypedJoin}
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 import SortMergeOuterFixture.*
 
@@ -20,19 +15,7 @@ import SortMergeOuterFixture.*
  * side is the right input.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Null"))
-class TestRightOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ScarletConf.set(originalConf.copy(columnarExecution = true))
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    SortMergeRuns.resetForTest()
-    ()
+class TestRightOuterColumnar extends OuterColumnarSuite("right outer"):
 
   "broadcast right outer join" should "match the row path for matches and unmatched right rows" in {
     val cases = Seq(
@@ -579,9 +562,6 @@ class TestRightOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAft
       val _ = agreeJoin(prefix, conf, plan, shape, forbid, emptyTotal = false)
     }
 
-  private def shuffledConf: ScarletConf =
-    originalConf.copy(columnarExecution = true, defaultShufflePartitions = 4)
-
   private def broadcastPlan(
       leftParts: Seq[Seq[(Int, Int)]],
       rightParts: Seq[Seq[(Int, Int)]],
@@ -799,13 +779,3 @@ class TestRightOuterColumnar extends AnyFlatSpec with Matchers with BeforeAndAft
       (Some(0), Some(200), Some(500)),
     )
     rows.count(_._1.contains(1)) shouldBe 2
-
-  private def assertOuterBits(
-      plan: Plan[_],
-      absent: AbsentSide,
-      expected: Seq[(Option[Int], Option[Int], Option[Int])],
-  ): Seq[(Option[Int], Option[Int], Option[Int])] =
-    SortMergeOuterFixture.assertOuterBits(plan, absent, expected, "right outer")
-
-  private def withSpill[A](budget: Long)(body: Path => A): A =
-    SortMergeOuterFixture.withSpill(shuffledConf, budget)(body)
