@@ -275,6 +275,7 @@ abstract class KeyedOuterJoinSuite[K, V](joinName: String)
     assertBudgetMessages(thrown, hashedThrow)
     hashSpillFiles() shouldBe 0L
     hashSpillDir() shouldBe ""
+    SortMergeRuns.filesWrittenForTest shouldBe 0L
     hashSpillFiles() shouldBe 0L
   }
 
