@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.columnar
 
 import scala.annotation.static
+import scala.reflect.ClassTag
 
 /**
  * The equal-key group walk [[SortMerge]], [[LongSortMerge]] and [[StringSortMerge]] share over two
@@ -18,6 +19,21 @@ import scala.annotation.static
  * needs no `inline$` accessor.
  */
 private[columnar] final class SortMergeWalk private ()
+
+/** One sorted side of a pair sort-merge: present keys in key order with their values. */
+private[columnar] final class SortedPairs[A](
+    val keys: Array[A],
+    val values: Array[A],
+    val valueWords: Array[Long],
+    val length: Int,
+)
+
+/** Values whose key bit is clear, in input order. The key payload is not kept. */
+private[columnar] final class NullPairs[A](
+    val values: Array[A],
+    val valueWords: Array[Long],
+    val length: Int,
+)
 
 /**
  * `addMatches` and `withNulls` are JVM statics: a call site is one `invokestatic`, which keeps
@@ -87,3 +103,372 @@ private[columnar] object SortMergeWalk:
   @static def withNulls(total: Int, leftNulls: Int, rightNulls: Int, preserveRight: Boolean): Int =
     val withLeft = addMatches(total, leftNulls, 1)
     if (preserveRight) then addMatches(withLeft, rightNulls, 1) else withLeft
+
+  /* The pair bodies [[SortMerge]] (Int32) and [[LongSortMerge]] (Int64) share. Each kind expands
+   * them */
+  // in its own small methods with its primitive compare, group end and column builders. A side's
+  // arrays are read into locals once, so the loops do not re-read the generic fields. They live in
+  // this object so a call to addMatches or withNulls needs no inline accessor.
+
+  /** Rows whose key bit is set, in input order. */
+  private[columnar] def presentOrder(keyWords: Array[Long], rows: Int): Array[Int] =
+    var present = 0
+    var row = 0
+    while (row < rows) {
+      if (Validity.isSet(keyWords, row)) then present += 1
+      row += 1
+    }
+    val order = new Array[Int](present)
+    var at = 0
+    row = 0
+    while (at < present) {
+      if (Validity.isSet(keyWords, row)) then
+        order(at) = row
+        at += 1
+      row += 1
+    }
+    order
+
+  /**
+   * First row after the equal-key group that starts at `start`. The side is sorted, so the group
+   * is a contiguous run. Callers advance to this index. They do not step inside the group.
+   */
+  private[columnar] inline def groupEnd[A](keys: Array[A], start: Int, length: Int)(
+      inline cmp: (A, A) => Int,
+  ): Int =
+    val key = keys(start)
+    var end = start + 1
+    while (end < length && cmp(keys(end), key) == 0) {
+      end += 1
+    }
+    end
+
+  /** One stable merge step of the index sort. `<= 0` keeps the earlier row on equal keys. */
+  private[columnar] inline def mergeIndices[A](
+      keys: Array[A],
+      src: Array[Int],
+      dst: Array[Int],
+      start: Int,
+      mid: Int,
+      end: Int,
+  )(inline cmp: (A, A) => Int): Unit =
+    var left = start
+    var right = mid
+    var out = start
+    while (left < mid && right < end) {
+      if (cmp(keys(src(left)), keys(src(right))) <= 0) then
+        dst(out) = src(left)
+        left += 1
+      else
+        dst(out) = src(right)
+        right += 1
+      out += 1
+    }
+    while (left < mid) {
+      dst(out) = src(left)
+      left += 1
+      out += 1
+    }
+    while (right < end) {
+      dst(out) = src(right)
+      right += 1
+      out += 1
+    }
+
+  private[columnar] inline def gather[A: ClassTag](
+      keys: Array[A],
+      values: Array[A],
+      valueWords: Array[Long],
+      order: Array[Int],
+  ): SortedPairs[A] =
+    val count = order.length
+    val gatheredKeys = new Array[A](count)
+    val gatheredValues = new Array[A](count)
+    val gatheredWords = Validity.allocate(count)
+    var out = 0
+    while (out < count) {
+      val row = order(out)
+      gatheredKeys(out) = keys(row)
+      if (Validity.isSet(valueWords, row)) then
+        gatheredValues(out) = values(row)
+        Validity.setBit(gatheredWords, out)
+      out += 1
+    }
+    SortedPairs(gatheredKeys, gatheredValues, gatheredWords, count)
+
+  /** Null-key values in input order. These rows are not part of the sorted side. */
+  private[columnar] inline def nullValues[A: ClassTag](
+      keyWords: Array[Long],
+      values: Array[A],
+      valueWords: Array[Long],
+      width: Int,
+  ): NullPairs[A] =
+    var count = 0
+    var row = 0
+    while (row < width) {
+      if (!Validity.isSet(keyWords, row)) then count += 1
+      row += 1
+    }
+    val kept = new Array[A](count)
+    val keptWords = Validity.allocate(count)
+    var at = 0
+    row = 0
+    while (at < count) {
+      if (!Validity.isSet(keyWords, row)) then
+        if (Validity.isSet(valueWords, row)) then
+          kept(at) = values(row)
+          Validity.setBit(keptWords, at)
+        at += 1
+      row += 1
+    }
+    NullPairs(kept, keptWords, count)
+
+  private[columnar] inline def copyPresent[A](
+      values: Array[A],
+      words: Array[Long],
+      from: Int,
+      dest: Array[A],
+      destWords: Array[Long],
+      at: Int,
+  ): Unit =
+    if (Validity.isSet(words, from)) then
+      dest(at) = values(from)
+      Validity.setBit(destWords, at)
+
+  /** Rows the inner join writes: the product of each shared equal-key group. */
+  private[columnar] inline def matchCount[A](left: SortedPairs[A], right: SortedPairs[A])(
+      inline cmp: (A, A) => Int,
+      inline end: (Array[A], Int, Int) => Int,
+  ): Int =
+    val leftKeys = left.keys
+    val rightKeys = right.keys
+    val leftLength = left.length
+    val rightLength = right.length
+    var total = 0
+    groups(leftLength, rightLength, tails = false, preserveRight = false)(
+      (l, r) => cmp(leftKeys(l), rightKeys(r)),
+      end(leftKeys, _, leftLength),
+      end(rightKeys, _, rightLength),
+    )(
+      (_, _) => (),
+      (_, _) => (),
+      (leftAt, leftEnd, rightAt, rightEnd) =>
+        total = addMatches(total, leftEnd - leftAt, rightEnd - rightAt),
+    )
+    total
+
+  /**
+   * Writes the `rows` inner-join rows `(key, left, right)`. Each left row of a group is paired
+   * with every right row of that group before the next left row. A null value is copied.
+   */
+  private[columnar] inline def writeInner[A: ClassTag](
+      left: SortedPairs[A],
+      right: SortedPairs[A],
+      rows: Int,
+      schema: Vector[LogicalType],
+  )(inline cmp: (A, A) => Int, inline end: (Array[A], Int, Int) => Int)(
+      inline of: (Array[A], Validity, Int) => Column,
+  ): ColumnBatch =
+    val leftKeys = left.keys
+    val rightKeys = right.keys
+    val leftLength = left.length
+    val rightLength = right.length
+    val leftIn = left.values
+    val rightIn = right.values
+    val leftInWords = left.valueWords
+    val rightInWords = right.valueWords
+    val keys = new Array[A](rows)
+    val leftValues = new Array[A](rows)
+    val rightValues = new Array[A](rows)
+    val leftWords = Validity.allocate(rows)
+    val rightWords = Validity.allocate(rows)
+    var filled = 0
+    groups(leftLength, rightLength, tails = false, preserveRight = false)(
+      (l, r) => cmp(leftKeys(l), rightKeys(r)),
+      end(leftKeys, _, leftLength),
+      end(rightKeys, _, rightLength),
+    )(
+      (_, _) => (),
+      (_, _) => (),
+      (leftAt, leftEnd, rightAt, rightEnd) => {
+        val key = leftKeys(leftAt)
+        var leftRow = leftAt
+        while (leftRow < leftEnd) {
+          var rightRow = rightAt
+          while (rightRow < rightEnd) {
+            keys(filled) = key
+            copyPresent(leftIn, leftInWords, leftRow, leftValues, leftWords, filled)
+            copyPresent(rightIn, rightInWords, rightRow, rightValues, rightWords, filled)
+            filled += 1
+            rightRow += 1
+          }
+          leftRow += 1
+        }
+      },
+    )
+    require(filled == rows, s"sort-merge wrote $filled rows and counted $rows")
+    new ColumnBatch(
+      schema,
+      Vector(
+        of(keys, Validity.allValid(rows), rows),
+        of(leftValues, Validity.fromWords(leftWords, rows), rows),
+        of(rightValues, Validity.fromWords(rightWords, rows), rows),
+      ),
+      rows,
+    )
+
+  /** Outer-join row count: every group, matched or not, plus the preserved null keys. */
+  private[columnar] inline def countOuter[A](
+      left: SortedPairs[A],
+      right: SortedPairs[A],
+      preserveRight: Boolean,
+      leftNulls: Int,
+      rightNulls: Int,
+  )(inline cmp: (A, A) => Int, inline end: (Array[A], Int, Int) => Int): Int =
+    val leftKeys = left.keys
+    val rightKeys = right.keys
+    val leftLength = left.length
+    val rightLength = right.length
+    var total = 0
+    groups(leftLength, rightLength, tails = true, preserveRight)(
+      (l, r) => cmp(leftKeys(l), rightKeys(r)),
+      end(leftKeys, _, leftLength),
+      end(rightKeys, _, rightLength),
+    )(
+      (start, end) => total = addMatches(total, end - start, 1),
+      (start, end) => total = addMatches(total, end - start, 1),
+      (leftAt, leftEnd, rightAt, rightEnd) =>
+        total = addMatches(total, leftEnd - leftAt, rightEnd - rightAt),
+    )
+    withNulls(total, leftNulls, rightNulls, preserveRight)
+
+  /**
+   * Writes the `rows` outer-join rows. A one-sided row sets the other value's absence bit; a
+   * preserved null key is written with a clear key bit. A clear value bit is copied.
+   */
+  private[columnar] inline def writeOuter[A: ClassTag](
+      left: SortedPairs[A],
+      right: SortedPairs[A],
+      preserveRight: Boolean,
+      leftNulls: NullPairs[A],
+      rightNulls: NullPairs[A],
+      rows: Int,
+      schema: Vector[LogicalType],
+  )(inline cmp: (A, A) => Int, inline end: (Array[A], Int, Int) => Int)(
+      inline of: (Array[A], Validity, Int) => Column,
+      inline withAbsence: (Array[A], Validity, Validity, Int) => Column,
+  ): ColumnBatch =
+    val leftKeys = left.keys
+    val rightKeys = right.keys
+    val leftLength = left.length
+    val rightLength = right.length
+    val leftIn = left.values
+    val rightIn = right.values
+    val leftInWords = left.valueWords
+    val rightInWords = right.valueWords
+    val keys = new Array[A](rows)
+    val leftValues = new Array[A](rows)
+    val rightValues = new Array[A](rows)
+    val keyWords = Validity.allocate(rows)
+    val leftWords = Validity.allocate(rows)
+    val rightWords = Validity.allocate(rows)
+    val leftAbsence = Validity.allocate(rows)
+    val rightAbsence = Validity.allocate(rows)
+    var filled = 0
+
+    def emitMatched(leftRow: Int, rightRow: Int): Unit =
+      keys(filled) = leftKeys(leftRow)
+      Validity.setBit(keyWords, filled)
+      copyPresent(leftIn, leftInWords, leftRow, leftValues, leftWords, filled)
+      copyPresent(rightIn, rightInWords, rightRow, rightValues, rightWords, filled)
+      filled += 1
+
+    def emitLeftOnly(leftRow: Int): Unit =
+      keys(filled) = leftKeys(leftRow)
+      Validity.setBit(keyWords, filled)
+      copyPresent(leftIn, leftInWords, leftRow, leftValues, leftWords, filled)
+      Validity.setBit(rightAbsence, filled)
+      filled += 1
+
+    def emitRightOnly(rightRow: Int): Unit =
+      keys(filled) = rightKeys(rightRow)
+      Validity.setBit(keyWords, filled)
+      copyPresent(rightIn, rightInWords, rightRow, rightValues, rightWords, filled)
+      Validity.setBit(leftAbsence, filled)
+      filled += 1
+
+    def emitNull(nulls: NullPairs[A], index: Int, onLeft: Boolean): Unit =
+      val destValues = if (onLeft) then leftValues else rightValues
+      val destWords = if (onLeft) then leftWords else rightWords
+      val otherAbsence = if (onLeft) then rightAbsence else leftAbsence
+      copyPresent(nulls.values, nulls.valueWords, index, destValues, destWords, filled)
+      Validity.setBit(otherAbsence, filled)
+      filled += 1
+
+    groups(leftLength, rightLength, tails = true, preserveRight)(
+      (l, r) => cmp(leftKeys(l), rightKeys(r)),
+      end(leftKeys, _, leftLength),
+      end(rightKeys, _, rightLength),
+    )(
+      (start, end) => {
+        var row = start
+        while (row < end) {
+          emitLeftOnly(row)
+          row += 1
+        }
+      },
+      (start, end) => {
+        var row = start
+        while (row < end) {
+          emitRightOnly(row)
+          row += 1
+        }
+      },
+      (leftAt, leftEnd, rightAt, rightEnd) => {
+        var leftRow = leftAt
+        while (leftRow < leftEnd) {
+          var rightRow = rightAt
+          while (rightRow < rightEnd) {
+            emitMatched(leftRow, rightRow)
+            rightRow += 1
+          }
+          leftRow += 1
+        }
+      },
+    )
+    var nullAt = 0
+    while (nullAt < leftNulls.length) {
+      emitNull(leftNulls, nullAt, onLeft = true)
+      nullAt += 1
+    }
+    if (preserveRight) then
+      nullAt = 0
+      while (nullAt < rightNulls.length) {
+        emitNull(rightNulls, nullAt, onLeft = false)
+        nullAt += 1
+      }
+    require(filled == rows, s"sort-merge wrote $filled rows and counted $rows")
+    new ColumnBatch(
+      schema,
+      Vector(
+        of(keys, Validity.fromWords(keyWords, rows), rows),
+        outerValue(leftValues, leftWords, leftAbsence, rows)(of, withAbsence),
+        outerValue(rightValues, rightWords, rightAbsence, rows)(of, withAbsence),
+      ),
+      rows,
+    )
+
+  /** A value column; it carries the absence words only when some row is absent. */
+  private[columnar] inline def outerValue[A](
+      values: Array[A],
+      words: Array[Long],
+      absence: Array[Long],
+      rows: Int,
+  )(
+      inline of: (Array[A], Validity, Int) => Column,
+      inline withAbsence: (Array[A], Validity, Validity, Int) => Column,
+  ): Column =
+    val validity = Validity.fromWords(words, rows)
+    if (Validity.anySet(absence, rows)) then
+      withAbsence(values, validity, Validity.fromWords(absence, rows), rows)
+    else of(values, validity, rows)

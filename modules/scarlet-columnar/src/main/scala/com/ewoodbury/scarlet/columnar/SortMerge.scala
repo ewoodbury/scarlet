@@ -99,163 +99,6 @@ object SortMerge:
         side.length,
       )
 
-  /**
-   * First row after the equal-key group that starts at `start`. The side is sorted, so the group
-   * is a contiguous run. Callers advance to this index. They do not step inside the group.
-   */
-  private def groupEnd(keys: Array[Int], start: Int, length: Int): Int =
-    val key = keys(start)
-    var end = start + 1
-    while (end < length && keys(end) == key) {
-      end += 1
-    }
-    end
-
-  private def matchCount(left: SortedSide, right: SortedSide): Int =
-    var total = 0
-    SortMergeWalk.groups(left.length, right.length, tails = false, preserveRight = false)(
-      (l, r) => Integer.compare(left.keys(l), right.keys(r)),
-      groupEnd(left.keys, _, left.length),
-      groupEnd(right.keys, _, right.length),
-    )(
-      (_, _) => (),
-      (_, _) => (),
-      (leftAt, leftEnd, rightAt, rightEnd) =>
-        total = SortMergeWalk.addMatches(total, leftEnd - leftAt, rightEnd - rightAt),
-    )
-    total
-
-  private def emit(left: SortedSide, right: SortedSide, rows: Int): ColumnBatch =
-    if (rows == 0) then ColumnBatches.emptyIntJoin
-    else
-      val keys = new Array[Int](rows)
-      val leftValues = new Array[Int](rows)
-      val rightValues = new Array[Int](rows)
-      val leftWords = Validity.allocate(rows)
-      val rightWords = Validity.allocate(rows)
-      var filled = 0
-      SortMergeWalk.groups(left.length, right.length, tails = false, preserveRight = false)(
-        (l, r) => Integer.compare(left.keys(l), right.keys(r)),
-        groupEnd(left.keys, _, left.length),
-        groupEnd(right.keys, _, right.length),
-      )(
-        (_, _) => (),
-        (_, _) => (),
-        (leftAt, leftEnd, rightAt, rightEnd) => {
-          val key = left.keys(leftAt)
-          var leftRow = leftAt
-          while (leftRow < leftEnd) {
-            var rightRow = rightAt
-            while (rightRow < rightEnd) {
-              keys(filled) = key
-              if (Validity.isSet(left.valueWords, leftRow)) then
-                leftValues(filled) = left.values(leftRow)
-                Validity.setBit(leftWords, filled)
-              if (Validity.isSet(right.valueWords, rightRow)) then
-                rightValues(filled) = right.values(rightRow)
-                Validity.setBit(rightWords, filled)
-              filled += 1
-              rightRow += 1
-            }
-            leftRow += 1
-          }
-        },
-      )
-      require(filled == rows, s"sort-merge wrote $filled rows and counted $rows")
-      new ColumnBatch(
-        joinSchema,
-        Vector(
-          Int32Column.of(keys, Validity.allValid(rows), rows),
-          Int32Column.of(leftValues, Validity.fromWords(leftWords, rows), rows),
-          Int32Column.of(rightValues, Validity.fromWords(rightWords, rows), rows),
-        ),
-        rows,
-      )
-
-  private def sortedSide(batch: ColumnBatch): SortedSide =
-    val keys = ColumnHash.int32At(batch, 0)
-    val values = ColumnHash.int32At(batch, 1)
-    require(keys.length == values.length, "key and value columns differ in length")
-    val rows = keys.length
-    val keyWords = keys.validity.words
-    var present = 0
-    var row = 0
-    while (row < rows) {
-      if (Validity.isSet(keyWords, row)) then present += 1
-      row += 1
-    }
-    if (present == 0) then SortedSide.empty
-    else
-      val order = new Array[Int](present)
-      var at = 0
-      row = 0
-      while (row < rows) {
-        if (Validity.isSet(keyWords, row)) then
-          order(at) = row
-          at += 1
-        row += 1
-      }
-      sortIndices(keys.values, order)
-      gather(keys.values, values.values, values.validity.words, order)
-
-  /** Sort `order` by `keys(order(i))`. `order` holds only rows whose key is present. */
-  private def sortIndices(keys: Array[Int], order: Array[Int]): Unit =
-    IndexMerge.sort(order) { (src, dst, start, mid, end) =>
-      mergeIndices(keys, src, dst, start, mid, end)
-    }
-
-  private def mergeIndices(
-      keys: Array[Int],
-      src: Array[Int],
-      dst: Array[Int],
-      start: Int,
-      mid: Int,
-      end: Int,
-  ): Unit =
-    var left = start
-    var right = mid
-    var out = start
-    while (left < mid && right < end) {
-      if (Integer.compare(keys(src(left)), keys(src(right))) <= 0) then
-        dst(out) = src(left)
-        left += 1
-      else
-        dst(out) = src(right)
-        right += 1
-      out += 1
-    }
-    while (left < mid) {
-      dst(out) = src(left)
-      left += 1
-      out += 1
-    }
-    while (right < end) {
-      dst(out) = src(right)
-      right += 1
-      out += 1
-    }
-
-  private def gather(
-      keys: Array[Int],
-      values: Array[Int],
-      valueWords: Array[Long],
-      order: Array[Int],
-  ): SortedSide =
-    val count = order.length
-    val gatheredKeys = new Array[Int](count)
-    val gatheredValues = new Array[Int](count)
-    val gatheredWords = Validity.allocate(count)
-    var out = 0
-    while (out < count) {
-      val row = order(out)
-      gatheredKeys(out) = keys(row)
-      if (Validity.isSet(valueWords, row)) then
-        gatheredValues(out) = values(row)
-        Validity.setBit(gatheredWords, out)
-      out += 1
-    }
-    SortedSide(gatheredKeys, gatheredValues, gatheredWords, count)
-
   /** Left outer when `preserveRight` is false. Full outer when it is true. */
   private def outer(
       left: ColumnBatch,
@@ -267,7 +110,7 @@ object SortMerge:
     val leftSide = sortedSide(left)
     val rightSide = sortedSide(right)
     val leftNulls = nullKeys(left)
-    val rightNulls = if (preserveRight) then nullKeys(right) else NullKeys.empty
+    val rightNulls = if (preserveRight) then nullKeys(right) else noNulls
     val rows = countOuter(
       leftSide,
       rightSide,
@@ -278,207 +121,74 @@ object SortMerge:
     if (rows == 0) then ColumnBatches.emptyIntJoin
     else writeOuter(leftSide, rightSide, preserveRight, leftNulls, rightNulls, rows)
 
-  private def countOuter(
-      left: SortedSide,
-      right: SortedSide,
-      preserveRight: Boolean,
-      leftNulls: Int,
-      rightNulls: Int,
-  ): Int =
-    var total = 0
-    SortMergeWalk.groups(left.length, right.length, tails = true, preserveRight)(
-      (l, r) => Integer.compare(left.keys(l), right.keys(r)),
-      groupEnd(left.keys, _, left.length),
-      groupEnd(right.keys, _, right.length),
-    )(
-      (start, end) => total = SortMergeWalk.addMatches(total, end - start, 1),
-      (start, end) => total = SortMergeWalk.addMatches(total, end - start, 1),
-      (leftAt, leftEnd, rightAt, rightEnd) =>
-        total = SortMergeWalk.addMatches(total, leftEnd - leftAt, rightEnd - rightAt),
-    )
-    SortMergeWalk.withNulls(total, leftNulls, rightNulls, preserveRight)
+  /** Restores `(key, left, right)` after a right outer ran as a left outer on swapped inputs. */
+  private[scarlet] def swapValues(batch: ColumnBatch): ColumnBatch =
+    ColumnBatches.swapValueColumns(batch)
+
+  private type SortedSide = SortedPairs[Int]
+
+  private val emptySide =
+    SortedPairs(Array.emptyIntArray, Array.emptyIntArray, Array.emptyLongArray, 0)
+
+  private val noNulls = NullPairs(Array.emptyIntArray, Array.emptyLongArray, 0)
+
+  private def sortedSide(batch: ColumnBatch): SortedSide =
+    val keys = ColumnHash.int32At(batch, 0)
+    val values = ColumnHash.int32At(batch, 1)
+    require(keys.length == values.length, "key and value columns differ in length")
+    val order = SortMergeWalk.presentOrder(keys.validity.words, keys.length)
+    if (order.length == 0) then emptySide
+    else
+      IndexMerge.sort(order) { (src, dst, start, mid, end) =>
+        SortMergeWalk.mergeIndices(keys.values, src, dst, start, mid, end)(Integer.compare)
+      }
+      gather(keys.values, values.values, values.validity.words, order)
+
+  private def gather(keys: Array[Int], values: Array[Int], words: Array[Long], order: Array[Int]) =
+    SortMergeWalk.gather(keys, values, words, order)
+
+  private def groupEnd(keys: Array[Int], start: Int, length: Int): Int =
+    SortMergeWalk.groupEnd(keys, start, length)(Integer.compare)
+
+  private def matchCount(left: SortedSide, right: SortedSide): Int =
+    SortMergeWalk.matchCount(left, right)(Integer.compare, groupEnd)
+
+  private def emit(left: SortedSide, right: SortedSide, rows: Int): ColumnBatch =
+    if (rows == 0) then ColumnBatches.emptyIntJoin
+    else
+      SortMergeWalk.writeInner(left, right, rows, joinSchema)(Integer.compare, groupEnd)(
+        Int32Column.of,
+      )
+
+  private def countOuter(l: SortedSide, r: SortedSide, both: Boolean, ln: Int, rn: Int): Int =
+    SortMergeWalk.countOuter(l, r, both, ln, rn)(Integer.compare, groupEnd)
 
   private def writeOuter(
       left: SortedSide,
       right: SortedSide,
       preserveRight: Boolean,
-      leftNulls: NullKeys,
-      rightNulls: NullKeys,
+      leftNulls: NullPairs[Int],
+      rightNulls: NullPairs[Int],
       rows: Int,
   ): ColumnBatch =
-    val keys = new Array[Int](rows)
-    val leftValues = new Array[Int](rows)
-    val rightValues = new Array[Int](rows)
-    val keyWords = Validity.allocate(rows)
-    val leftWords = Validity.allocate(rows)
-    val rightWords = Validity.allocate(rows)
-    val leftAbsence = Validity.allocate(rows)
-    val rightAbsence = Validity.allocate(rows)
-    var filled = 0
+    SortMergeWalk.writeOuter(left, right, preserveRight, leftNulls, rightNulls, rows, joinSchema)(
+      Integer.compare,
+      groupEnd,
+    )(Int32Column.of, Int32Column.withAbsence)
 
-    def emitMatched(leftRow: Int, rightRow: Int): Unit =
-      keys(filled) = left.keys(leftRow)
-      Validity.setBit(keyWords, filled)
-      copyPresent(left.values, left.valueWords, leftRow, leftValues, leftWords, filled)
-      copyPresent(right.values, right.valueWords, rightRow, rightValues, rightWords, filled)
-      filled += 1
-
-    def emitLeftOnly(leftRow: Int): Unit =
-      keys(filled) = left.keys(leftRow)
-      Validity.setBit(keyWords, filled)
-      copyPresent(left.values, left.valueWords, leftRow, leftValues, leftWords, filled)
-      Validity.setBit(rightAbsence, filled)
-      filled += 1
-
-    def emitRightOnly(rightRow: Int): Unit =
-      keys(filled) = right.keys(rightRow)
-      Validity.setBit(keyWords, filled)
-      copyPresent(right.values, right.valueWords, rightRow, rightValues, rightWords, filled)
-      Validity.setBit(leftAbsence, filled)
-      filled += 1
-
-    def emitNull(nulls: NullKeys, index: Int, onLeft: Boolean): Unit =
-      val destValues = if (onLeft) then leftValues else rightValues
-      val destWords = if (onLeft) then leftWords else rightWords
-      val otherAbsence = if (onLeft) then rightAbsence else leftAbsence
-      copyPresent(nulls.values, nulls.valueWords, index, destValues, destWords, filled)
-      Validity.setBit(otherAbsence, filled)
-      filled += 1
-
-    SortMergeWalk.groups(left.length, right.length, tails = true, preserveRight)(
-      (l, r) => Integer.compare(left.keys(l), right.keys(r)),
-      groupEnd(left.keys, _, left.length),
-      groupEnd(right.keys, _, right.length),
-    )(
-      (start, end) => {
-        var row = start
-        while (row < end) {
-          emitLeftOnly(row)
-          row += 1
-        }
-      },
-      (start, end) => {
-        var row = start
-        while (row < end) {
-          emitRightOnly(row)
-          row += 1
-        }
-      },
-      (leftAt, leftEnd, rightAt, rightEnd) => {
-        var leftRow = leftAt
-        while (leftRow < leftEnd) {
-          var rightRow = rightAt
-          while (rightRow < rightEnd) {
-            emitMatched(leftRow, rightRow)
-            rightRow += 1
-          }
-          leftRow += 1
-        }
-      },
-    )
-    var nullAt = 0
-    while (nullAt < leftNulls.length) {
-      emitNull(leftNulls, nullAt, onLeft = true)
-      nullAt += 1
-    }
-    if (preserveRight) then
-      nullAt = 0
-      while (nullAt < rightNulls.length) {
-        emitNull(rightNulls, nullAt, onLeft = false)
-        nullAt += 1
-      }
-    require(filled == rows, s"sort-merge wrote $filled rows and counted $rows")
-    new ColumnBatch(
-      joinSchema,
-      Vector(
-        Int32Column.of(keys, Validity.fromWords(keyWords, rows), rows),
-        outerValue(leftValues, leftWords, leftAbsence, rows),
-        outerValue(rightValues, rightWords, rightAbsence, rows),
-      ),
-      rows,
-    )
-
-  private def outerValue(
-      values: Array[Int],
-      words: Array[Long],
-      absence: Array[Long],
-      rows: Int,
-  ): Int32Column =
-    val validity = Validity.fromWords(words, rows)
-    if (Validity.anySet(absence, rows)) then
-      Int32Column.withAbsence(values, validity, Validity.fromWords(absence, rows), rows)
-    else Int32Column.of(values, validity, rows)
-
-  private def copyPresent(
-      values: Array[Int],
-      words: Array[Long],
-      from: Int,
-      dest: Array[Int],
-      destWords: Array[Long],
-      at: Int,
-  ): Unit =
-    if (Validity.isSet(words, from)) then
-      dest(at) = values(from)
-      Validity.setBit(destWords, at)
-
-  /** Null-key values in input order. These rows are not part of [[sortedSide]]. */
-  private def nullKeys(batch: ColumnBatch): NullKeys =
+  private def nullKeys(batch: ColumnBatch): NullPairs[Int] =
     val keys = ColumnHash.int32At(batch, 0)
     val values = ColumnHash.int32At(batch, 1)
     require(keys.length == values.length, "key and value columns differ in length")
-    val keyWords = keys.validity.words
-    val valueWords = values.validity.words
-    val width = keys.length
-    var count = 0
-    var row = 0
-    while (row < width) {
-      if (!Validity.isSet(keyWords, row)) then count += 1
-      row += 1
-    }
-    if (count == 0) then NullKeys.empty
-    else
-      val kept = new Array[Int](count)
-      val keptWords = Validity.allocate(count)
-      var at = 0
-      row = 0
-      while (row < width) {
-        if (!Validity.isSet(keyWords, row)) then
-          if (Validity.isSet(valueWords, row)) then
-            kept(at) = values.values(row)
-            Validity.setBit(keptWords, at)
-          at += 1
-        row += 1
-      }
-      NullKeys(kept, keptWords, count)
-
-  /** Restores `(key, left, right)` after a right outer ran as a left outer on swapped inputs. */
-  private[scarlet] def swapValues(batch: ColumnBatch): ColumnBatch =
-    ColumnBatches.swapValueColumns(batch)
+    SortMergeWalk.nullValues(
+      keys.validity.words,
+      values.values,
+      values.validity.words,
+      keys.length,
+    )
 
   private val pairSchema: Vector[LogicalType] =
     Vector(LogicalType.Int32, LogicalType.Int32)
 
   private val joinSchema: Vector[LogicalType] =
     Vector(LogicalType.Int32, LogicalType.Int32, LogicalType.Int32)
-
-  private final class SortedSide(
-      val keys: Array[Int],
-      val values: Array[Int],
-      val valueWords: Array[Long],
-      val length: Int,
-  )
-
-  private object SortedSide:
-    def empty: SortedSide =
-      SortedSide(Array.emptyIntArray, Array.emptyIntArray, Array.emptyLongArray, 0)
-
-  /** Values whose key bit is clear. The key payload is not kept. */
-  private final class NullKeys(
-      val values: Array[Int],
-      val valueWords: Array[Long],
-      val length: Int,
-  )
-
-  private object NullKeys:
-    def empty: NullKeys =
-      NullKeys(Array.emptyIntArray, Array.emptyLongArray, 0)
