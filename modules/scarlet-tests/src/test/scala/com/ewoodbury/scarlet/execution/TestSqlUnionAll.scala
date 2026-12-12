@@ -27,16 +27,13 @@ class TestSqlUnionAll extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   "a union all of renamed columns" should "use the first arm's names" in {
     val sql = "select id as n from left_ids union all select id from right_ids order by n"
-    val (columnar, shape) = rows(sql, tables, optimize = true)
-    val (plain, _) = rows(sql, tables, optimize = false)
+    val (columnar, shape) = duckPaths(sql, tables, rowPath = false)
     columnar shouldBe List(
       Vector(Cell.Int32(1)),
       Vector(Cell.Int32(2)),
       Vector(Cell.Int32(3)),
       Vector(Cell.Int32(4)),
     )
-    columnar shouldBe plain
-    sameRows(columnar, DuckConformance.query(sql, tables, Set.empty)) shouldBe true
     shape should include("Union")
   }
 
@@ -46,8 +43,7 @@ class TestSqlUnionAll extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
         |union all select id from right_ids
         |union all select id from left_ids
         |order by id""".stripMargin
-    val (columnar, _) = rows(sql, tables, optimize = true)
-    val (plain, _) = rows(sql, tables, optimize = false)
+    val (columnar, _) = duckPaths(sql, tables, rowPath = false)
     columnar shouldBe List(
       Vector(Cell.Int32(1)),
       Vector(Cell.Int32(1)),
@@ -56,8 +52,6 @@ class TestSqlUnionAll extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       Vector(Cell.Int32(3)),
       Vector(Cell.Int32(4)),
     )
-    columnar shouldBe plain
-    sameRows(columnar, DuckConformance.query(sql, tables, Set.empty)) shouldBe true
   }
 
   "a union all with a limit" should "keep the first ordered rows" in {
@@ -72,11 +66,8 @@ class TestSqlUnionAll extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   "a union all with an empty arm" should "keep the other side" in {
     val sql = "select id from left_ids union all select id from empty_ids order by id"
     val input = tables ++ emptyIds
-    val (columnar, shape) = rows(sql, input, optimize = true)
-    val (plain, _) = rows(sql, input, optimize = false)
+    val (columnar, shape) = duckPaths(sql, input, rowPath = false)
     columnar shouldBe List(Vector(Cell.Int32(1)), Vector(Cell.Int32(3)))
-    columnar shouldBe plain
-    sameRows(columnar, DuckConformance.query(sql, input, Set.empty)) shouldBe true
     shape should include("Union")
   }
 
@@ -106,25 +97,19 @@ class TestSqlUnionAll extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   "a union of overlapping arms" should "keep each value once" in {
     val sql = "select id from left_ids union select id from both_ids order by id"
     val input = tables ++ both
-    val (columnar, shape) = rows(sql, input, optimize = true)
-    val (plain, _) = rows(sql, input, optimize = false)
+    val (columnar, shape) = duckPaths(sql, input, rowPath = false)
     columnar shouldBe List(
       Vector(Cell.Int32(1)),
       Vector(Cell.Int32(2)),
       Vector(Cell.Int32(3)),
     )
-    columnar shouldBe plain
-    sameRows(columnar, DuckConformance.query(sql, input, Set.empty)) shouldBe true
     shape should include("WideDistinct")
   }
 
   "a union of nulls" should "keep one null" in {
     val sql = "select id from nullable_ids union select id from nullable_ids order by id"
-    val (columnar, _) = rows(sql, nullable, optimize = true)
-    val (plain, _) = rows(sql, nullable, optimize = false)
+    val (columnar, _) = duckPaths(sql, nullable, rowPath = false)
     columnar shouldBe List(Vector(Cell.Int32(1)), Vector(Cell.Null))
-    columnar shouldBe plain
-    sameRows(columnar, DuckConformance.query(sql, nullable, Set.empty)) shouldBe true
   }
 
   "a union all of different kinds" should "be refused" in {

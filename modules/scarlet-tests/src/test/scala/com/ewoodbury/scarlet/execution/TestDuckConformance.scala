@@ -1,7 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
@@ -13,7 +12,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
  * pins are not changed.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.IsInstanceOf"))
-class TestDuckConformance extends AnyFlatSpec with Matchers with SqlBatch:
+class TestDuckConformance extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   "a folded sum" should "match DuckDB on a literal plus a literal" in {
     agree("select 1 + 2 as n from sales", sales)
@@ -521,29 +520,6 @@ class TestDuckConformance extends AnyFlatSpec with Matchers with SqlBatch:
       case SqlResult.Rows(rows) => rows.collect().toList
       case SqlResult.Value(result, _) =>
         List(WideRow(Vector(ColumnField("n", ColumnKind.Int64)), Vector(Cell.Int64(result))))
-
-  private def sameRows(left: List[Vector[Cell]], right: List[Vector[Cell]]): Boolean =
-    left.sizeCompare(right) == 0 && left.zip(right).forall((a, b) => sameRow(a, b))
-
-  private def sameRow(left: Vector[Cell], right: Vector[Cell]): Boolean =
-    left.sizeCompare(right) == 0 && left.zip(right).forall((a, b) => sameCell(a, b))
-
-  private def sameCell(left: Cell, right: Cell): Boolean = (left, right) match
-    case (Cell.Null, Cell.Null) => true
-    case (Cell.Utf8(a), Cell.Utf8(b)) => a == b
-    case (Cell.Bool(a), Cell.Bool(b)) => a == b
-    case _ =>
-      (numeric(left), numeric(right)) match
-        case (Some(a), Some(b)) => a.compareTo(b) == 0
-        case _ => left == right
-
-  private def numeric(cell: Cell): Option[java.math.BigDecimal] = cell match
-    case Cell.Int32(value) => Some(java.math.BigDecimal.valueOf(value.toLong))
-    case Cell.Int64(value) => Some(java.math.BigDecimal.valueOf(value))
-    case Cell.Float64(value) => Some(java.math.BigDecimal.valueOf(value))
-    case Cell.Float32(value) => Some(java.math.BigDecimal.valueOf(value.toDouble))
-    case Cell.Decimal(_, scale, unscaled) => Some(java.math.BigDecimal.valueOf(unscaled, scale))
-    case _ => None
 
   private def calendar: Map[String, DistCollection[WideRow]] =
     val first = DateRule.parseDay("2020-01-02").getOrElse(sys.error("2020-01-02"))

@@ -24,15 +24,12 @@ class TestSqlDecimalOrder extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   "a descending decimal order" should "put the largest price first" in {
     val sql = "select id, price from items order by price desc, id"
-    val (columnar, shape) = rows(sql, items, optimize = true)
-    val (plain, _) = rows(sql, items, optimize = false)
+    val (columnar, shape) = duckPaths(sql, items, rowPath = false)
     columnar shouldBe List(
       Vector(Cell.Int32(1), Cell.Decimal(4, 2, 100L)),
       Vector(Cell.Int32(3), Cell.Decimal(4, 2, 100L)),
       Vector(Cell.Int32(2), Cell.Decimal(4, 2, 50L)),
     )
-    columnar shouldBe plain
-    sameRows(columnar, DuckConformance.query(sql, items, Set.empty)) shouldBe true
     shape shouldBe "WideSort(Scan)"
   }
 

@@ -20,11 +20,8 @@ class TestSqlIntersect extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   "an intersect of disjoint arms" should "be empty" in {
     val sql = "select id from left_ids intersect select id from right_ids order by id"
-    val (columnar, shape) = rows(sql, tables, optimize = true)
-    val (plain, _) = rows(sql, tables, optimize = false)
+    val (columnar, shape) = duckPaths(sql, tables, rowPath = false)
     columnar shouldBe List.empty[Vector[Cell]]
-    columnar shouldBe plain
-    sameRows(columnar, DuckConformance.query(sql, tables, Set.empty)) shouldBe true
     shape should include("WideIntersect")
   }
 
@@ -41,30 +38,21 @@ class TestSqlIntersect extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   "an except of an empty right" should "keep the distinct left" in {
     val sql = "select id from dups except select id from empty_ids order by id"
-    val (columnar, shape) = rows(sql, tables, optimize = true)
-    val (plain, _) = rows(sql, tables, optimize = false)
+    val (columnar, shape) = duckPaths(sql, tables, rowPath = false)
     columnar shouldBe List(Vector(Cell.Int32(1)), Vector(Cell.Int32(2)), Vector(Cell.Int32(3)))
-    columnar shouldBe plain
-    sameRows(columnar, DuckConformance.query(sql, tables, Set.empty)) shouldBe true
     shape should include("WideExcept")
   }
 
   "an intersect of nulls" should "keep one null" in {
     val sql = "select id from nullable_left intersect select id from nullable_right order by id"
-    val (columnar, _) = rows(sql, nullable, optimize = true)
-    val (plain, _) = rows(sql, nullable, optimize = false)
+    val (columnar, _) = duckPaths(sql, nullable, rowPath = false)
     columnar shouldBe List(Vector(Cell.Int32(1)), Vector(Cell.Null))
-    columnar shouldBe plain
-    sameRows(columnar, DuckConformance.query(sql, nullable, Set.empty)) shouldBe true
   }
 
   "an except of nulls" should "drop a null that appears on the right" in {
     val sql = "select id from nullable_left except select id from nullable_right order by id"
-    val (columnar, _) = rows(sql, nullable, optimize = true)
-    val (plain, _) = rows(sql, nullable, optimize = false)
+    val (columnar, _) = duckPaths(sql, nullable, rowPath = false)
     columnar shouldBe List(Vector(Cell.Int32(3)))
-    columnar shouldBe plain
-    sameRows(columnar, DuckConformance.query(sql, nullable, Set.empty)) shouldBe true
   }
 
   "an intersect with a limit" should "keep the first ordered rows" in {

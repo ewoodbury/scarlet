@@ -1,38 +1,28 @@
 package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.Sql
 
 /**
  * SQL WITH clauses bind as named selects. A recursive name is UNION ALL: the seed runs once, and
  * each step reads only the previous step. Results match optimize off, the row path, and DuckDB.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.IsInstanceOf"))
-class TestSqlCte extends AnyFlatSpec with Matchers with SqlBatch:
+class TestSqlCte extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   "a cte" should "bind the named select" in {
     val sql = "with t as (select id from ids) select id from t order by id"
     val expected = List(Vector(Cell.Int32(1)), Vector(Cell.Int32(2)), Vector(Cell.Int32(3)))
-    val (columnar, _) = rows(sql, tables, optimize = true)
-    val (plain, _) = rows(sql, tables, optimize = false)
-    val (rowPath, _) = rows(sql, tables, optimize = true, columnar = false)
-    columnar shouldBe expected
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, tables, Set.empty)) shouldBe true
+    val _ = agreePaths(sql, expected, tables)
   }
 
   "a filtered cte" should "keep the matching rows" in {
     val sql = "with t as (select id from ids where id > 1) select id from t order by id"
-    val (columnar, _) = rows(sql, tables, optimize = true)
-    val (plain, _) = rows(sql, tables, optimize = false)
+    val (columnar, _) = duckPaths(sql, tables, rowPath = false)
     columnar shouldBe List(Vector(Cell.Int32(2)), Vector(Cell.Int32(3)))
-    columnar shouldBe plain
-    sameRows(columnar, DuckConformance.query(sql, tables, Set.empty)) shouldBe true
   }
 
   "a later cte" should "use an earlier one" in {
@@ -40,20 +30,14 @@ class TestSqlCte extends AnyFlatSpec with Matchers with SqlBatch:
       """with first as (select id from ids where id < 3),
         |     second as (select id from first where id > 1)
         |select id from second order by id""".stripMargin
-    val (columnar, _) = rows(sql, tables, optimize = true)
-    val (plain, _) = rows(sql, tables, optimize = false)
+    val (columnar, _) = duckPaths(sql, tables, rowPath = false)
     columnar shouldBe List(Vector(Cell.Int32(2)))
-    columnar shouldBe plain
-    sameRows(columnar, DuckConformance.query(sql, tables, Set.empty)) shouldBe true
   }
 
   "a cte with column aliases" should "use the listed names" in {
     val sql = "with t(n) as (select id from ids) select n from t order by n"
-    val (columnar, _) = rows(sql, tables, optimize = true)
-    val (plain, _) = rows(sql, tables, optimize = false)
+    val (columnar, _) = duckPaths(sql, tables, rowPath = false)
     columnar shouldBe List(Vector(Cell.Int32(1)), Vector(Cell.Int32(2)), Vector(Cell.Int32(3)))
-    columnar shouldBe plain
-    sameRows(columnar, DuckConformance.query(sql, tables, Set.empty)) shouldBe true
   }
 
   "a cte in a union" should "feed both arms" in {
@@ -63,11 +47,8 @@ class TestSqlCte extends AnyFlatSpec with Matchers with SqlBatch:
         |union all
         |select id from t
         |order by id""".stripMargin
-    val (columnar, shape) = rows(sql, tables, optimize = true)
-    val (plain, _) = rows(sql, tables, optimize = false)
+    val (columnar, shape) = duckPaths(sql, tables, rowPath = false)
     columnar shouldBe List(Vector(Cell.Int32(1)), Vector(Cell.Int32(1)))
-    columnar shouldBe plain
-    sameRows(columnar, DuckConformance.query(sql, tables, Set.empty)) shouldBe true
     shape should include("Union")
   }
 
@@ -155,39 +136,6 @@ class TestSqlCte extends AnyFlatSpec with Matchers with SqlBatch:
     }
     thrown.getMessage should include("duplicate CTE name")
   }
-
-  private def rows(
-      sql: String,
-      input: Map[String, DistCollection[WideRow]],
-      optimize: Boolean,
-      columnar: Boolean = true,
-  ): (List[Vector[Cell]], String) =
-    ScarletConf.set(base.copy(optimize = optimize, columnarExecution = columnar))
-    Sql.run(sql, input) match
-      case SqlResult.Rows(result) =>
-        val lowered = ColumnarPlanner.lower(result.plan).map(_.shape).getOrElse("none")
-        (result.collect().toList.map(_.cells), lowered)
-      case SqlResult.Value(_, _) => fail("expected rows")
-
-  private def sameRows(left: List[Vector[Cell]], right: List[Vector[Cell]]): Boolean =
-    left.sizeCompare(right) == 0 && left.zip(right).forall((a, b) => sameRow(a, b))
-
-  private def sameRow(left: Vector[Cell], right: Vector[Cell]): Boolean =
-    left.sizeCompare(right) == 0 && left.zip(right).forall((a, b) => sameCell(a, b))
-
-  private def sameCell(left: Cell, right: Cell): Boolean = (left, right) match
-    case (Cell.Null, Cell.Null) => true
-    case (Cell.Utf8(a), Cell.Utf8(b)) => a == b
-    case _ =>
-      (numeric(left), numeric(right)) match
-        case (Some(a), Some(b)) => a.compareTo(b) == 0
-        case _ => left == right
-
-  private def numeric(cell: Cell): Option[java.math.BigDecimal] = cell match
-    case Cell.Int32(value) => Some(java.math.BigDecimal.valueOf(value.toLong))
-    case Cell.Int64(value) => Some(java.math.BigDecimal.valueOf(value))
-    case Cell.Decimal(_, scale, unscaled) => Some(java.math.BigDecimal.valueOf(unscaled, scale))
-    case _ => None
 
   private def nullableIds(): DistCollection[WideRow] =
     SqlTables.nullableId

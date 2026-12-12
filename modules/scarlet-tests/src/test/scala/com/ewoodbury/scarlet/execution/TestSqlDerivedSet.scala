@@ -126,11 +126,8 @@ class TestSqlDerivedSet extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     val sql =
       "select v from (select id, v from left_pairs union select id, v from right_pairs) t " +
         "order by v"
-    val (columnar, _) = rows(sql, pairs, optimize = true)
-    val (plain, _) = rows(sql, pairs, optimize = false)
+    val (columnar, _) = duckPaths(sql, pairs, rowPath = false)
     columnar shouldBe List(1, 1, 2, 3).map(v => Vector(Cell.Int32(v)))
-    columnar shouldBe plain
-    sameRows(columnar, DuckConformance.query(sql, pairs, Set.empty)) shouldBe true
   }
 
   "a filter over a derived union" should "dedupe after filtering both arms" in {

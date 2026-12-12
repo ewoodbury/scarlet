@@ -79,11 +79,7 @@ class TestSqlCast extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   "a date literal cast" should "still fold to a day count" in {
     val sql = "select k, cast('2020-01-02' as date) as day from nums order by k"
-    val (columnar, _) = rows(sql, nums, optimize = true)
-    val (plain, _) = rows(sql, nums, optimize = false)
-    val (rowPath, _) = rows(sql, nums, optimize = true, columnar = false)
-    columnar shouldBe plain
-    columnar shouldBe rowPath
+    val (columnar, _) = samePaths(sql, nums)
     val days = columnar.flatMap(_.lift(1)).distinct
     days.size shouldBe 1
     days.headOption match
@@ -122,13 +118,10 @@ class TestSqlCast extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     val sql =
       "select k, cast(null as varchar) as n, cast('hello' as varchar) as h, 7::varchar as s " +
         "from nums order by k"
-    val (columnar, _) = rows(sql, nums, optimize = true)
-    val (plain, _) = rows(sql, nums, optimize = false)
+    val (columnar, _) = duckPaths(sql, nums, rowPath = false)
     columnar shouldBe List(1, 2, 3).map(k =>
       Vector(Cell.Int32(k), Cell.Null, Cell.Utf8("hello"), Cell.Utf8("7")),
     )
-    columnar shouldBe plain
-    sameRows(columnar, DuckConformance.query(sql, nums, Set.empty)) shouldBe true
   }
 
   it should "name the node for a float, a decimal, or a sized varchar" in {

@@ -1,18 +1,16 @@
 package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
  * TPC-H 13: customers ranked by how many orders they placed, after a left outer join that drops
  * comments matching special requests. A customer with no remaining order stays at count zero.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.IsInstanceOf"))
-class TestSqlQ13 extends AnyFlatSpec with Matchers with SqlBatch:
+class TestSqlQ13 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   "query 13" should "rank customers by how many orders they placed" in {
     val expected = List(
@@ -20,46 +18,8 @@ class TestSqlQ13 extends AnyFlatSpec with Matchers with SqlBatch:
       Vector(Cell.Int64(2L), Cell.Int64(2L)),
       Vector(Cell.Int64(1L), Cell.Int64(2L)),
     )
-    val (columnar, shape) = rows(optimize = true)
-    val (plain, _) = rows(optimize = false)
-    val (rowPath, _) = rows(optimize = true, columnar = false)
-    columnar shouldBe expected
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, tables, Set.empty)) shouldBe true
-    shape shouldBe "WideProject(WideSort(WideGroup(WideProject(WideGroupList(WideBroadcastLeftJoin(Scan,WideFilter2(Scan)))))))"
+    agreePaths(sql, expected, tables) shouldBe "WideProject(WideSort(WideGroup(WideProject(WideGroupList(WideBroadcastLeftJoin(Scan,WideFilter2(Scan)))))))"
   }
-
-  private def rows(
-      optimize: Boolean,
-      columnar: Boolean = true,
-  ): (List[Vector[Cell]], String) =
-    ScarletConf.set(base.copy(optimize = optimize, columnarExecution = columnar))
-    Sql.run(sql, tables) match
-      case SqlResult.Rows(result) =>
-        val lowered = ColumnarPlanner.lower(result.plan).map(_.shape).getOrElse("none")
-        (result.collect().toList.map(_.cells), lowered)
-      case SqlResult.Value(_, _) => fail("expected rows")
-
-  private def sameRows(left: List[Vector[Cell]], right: List[Vector[Cell]]): Boolean =
-    left.sizeCompare(right) == 0 && left.zip(right).forall((a, b) => sameRow(a, b))
-
-  private def sameRow(left: Vector[Cell], right: Vector[Cell]): Boolean =
-    left.sizeCompare(right) == 0 && left.zip(right).forall((a, b) => sameCell(a, b))
-
-  private def sameCell(left: Cell, right: Cell): Boolean = (left, right) match
-    case (Cell.Null, Cell.Null) => true
-    case (Cell.Utf8(a), Cell.Utf8(b)) => a == b
-    case _ =>
-      (numeric(left), numeric(right)) match
-        case (Some(a), Some(b)) => a.compareTo(b) == 0
-        case _ => left == right
-
-  private def numeric(cell: Cell): Option[java.math.BigDecimal] = cell match
-    case Cell.Int32(value) => Some(java.math.BigDecimal.valueOf(value.toLong))
-    case Cell.Int64(value) => Some(java.math.BigDecimal.valueOf(value))
-    case Cell.Decimal(_, scale, unscaled) => Some(java.math.BigDecimal.valueOf(unscaled, scale))
-    case _ => None
 
   private def sql: String =
     """select c_count, count(*) as custdist

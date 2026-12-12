@@ -64,12 +64,7 @@ class TestSqlWindow extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   "a descending window" should "order the ranks from the high key" in {
     val sql =
       "select k, row_number() over (order by k desc, q) as rn from sales order by k desc, q, rn"
-    val (columnar, _) = rows(sql, sales, optimize = true)
-    val (plain, _) = rows(sql, sales, optimize = false)
-    val (rowPath, _) = rows(sql, sales, optimize = true, columnar = false)
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, sales, Set.empty)) shouldBe true
+    val (columnar, _) = duckPaths(sql, sales)
     columnar.headOption shouldBe Some(Vector(Cell.Int32(3), Cell.Int64(1)))
   }
 
@@ -83,13 +78,9 @@ class TestSqlWindow extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       Vector(Cell.Utf8("b"), Cell.Null, Cell.Int64(1)),
       Vector(Cell.Null, Cell.Int32(1), Cell.Int64(1)),
     )
-    val (columnar, _) = rows(sql, nullable, optimize = true)
-    val (plain, _) = rows(sql, nullable, optimize = false)
-    val (rowPath, _) = rows(sql, nullable, optimize = true, columnar = false)
+    val (columnar, _) = samePaths(sql, nullable)
     // Window output order is partition keys ascending, then order keys, with nulls last.
     columnar shouldBe expected
-    columnar shouldBe plain
-    columnar shouldBe rowPath
   }
 
   "a window on a split scan" should "see every partition" in {
@@ -110,14 +101,11 @@ class TestSqlWindow extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   "a limited window" should "keep the first ranks after the window" in {
     val sql =
       "select k, row_number() over (order by k, q) as rn from sales order by k, q, rn limit 2"
-    val (columnar, _) = rows(sql, sales, optimize = true)
-    val (plain, _) = rows(sql, sales, optimize = false)
+    val (columnar, _) = duckPaths(sql, sales, rowPath = false)
     columnar shouldBe List(
       Vector(Cell.Int32(1), Cell.Int64(1)),
       Vector(Cell.Int32(1), Cell.Int64(2)),
     )
-    columnar shouldBe plain
-    sameRows(columnar, DuckConformance.query(sql, sales, Set.empty)) shouldBe true
   }
 
   "a frame on a ranking window" should "name the node" in {
@@ -154,13 +142,7 @@ class TestSqlWindow extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
         |from sales
         |window w as (order by k, q rows between 1 preceding and current row)
         |order by k, q""".stripMargin
-    val (columnar, shape) = rows(sql, sales, optimize = true)
-    val (plain, _) = rows(sql, sales, optimize = false)
-    val (rowPath, _) = rows(sql, sales, optimize = true, columnar = false)
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, sales, Set.empty)) shouldBe true
-    shape should include("WideWindow")
+    duckPaths(sql, sales)._2 should include("WideWindow")
   }
 
   "an unknown named window" should "name the node" in {
@@ -221,13 +203,7 @@ class TestSqlWindow extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
         |  avg(q) over (order by k) as mean
         |from nullable_measures
         |order by k""".stripMargin
-    val (columnar, shape) = rows(sql, nullableMeasures, optimize = true)
-    val (plain, _) = rows(sql, nullableMeasures, optimize = false)
-    val (rowPath, _) = rows(sql, nullableMeasures, optimize = true, columnar = false)
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, nullableMeasures, Set.empty)) shouldBe true
-    shape should include("WideWindow")
+    duckPaths(sql, nullableMeasures)._2 should include("WideWindow")
   }
 
   "a decimal running sum and avg" should "keep the source scale on the sum" in {
@@ -235,13 +211,7 @@ class TestSqlWindow extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       """select k, sum(price) over (order by k) as total, avg(price) over (order by k) as mean
         |from prices
         |order by k""".stripMargin
-    val (columnar, shape) = rows(sql, prices, optimize = true)
-    val (plain, _) = rows(sql, prices, optimize = false)
-    val (rowPath, _) = rows(sql, prices, optimize = true, columnar = false)
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, prices, Set.empty)) shouldBe true
-    shape should include("WideWindow")
+    duckPaths(sql, prices)._2 should include("WideWindow")
   }
 
   "an explicit RANGE frame" should "match the default running sum" in {
@@ -401,13 +371,7 @@ class TestSqlWindow extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       """select k, q, sum(q) over (order by k desc range between 1 preceding and current row) as total
         |from sales
         |order by k desc, q""".stripMargin
-    val (columnar, shape) = rows(sql, sales, optimize = true)
-    val (plain, _) = rows(sql, sales, optimize = false)
-    val (rowPath, _) = rows(sql, sales, optimize = true, columnar = false)
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, sales, Set.empty)) shouldBe true
-    shape should include("WideWindow")
+    duckPaths(sql, sales)._2 should include("WideWindow")
   }
 
   "a decimal RANGE offset" should "use a value distance on the decimal key" in {
@@ -415,13 +379,7 @@ class TestSqlWindow extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       """select k, price, sum(price) over (order by price range between 1 preceding and current row) as total
         |from prices
         |order by price, k""".stripMargin
-    val (columnar, shape) = rows(sql, prices, optimize = true)
-    val (plain, _) = rows(sql, prices, optimize = false)
-    val (rowPath, _) = rows(sql, prices, optimize = true, columnar = false)
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, prices, Set.empty)) shouldBe true
-    shape should include("WideWindow")
+    duckPaths(sql, prices)._2 should include("WideWindow")
   }
 
   "first_value over a RANGE offset" should "pick the first row in the value window" in {
@@ -430,13 +388,7 @@ class TestSqlWindow extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
         |  first_value(q) over (order by k range between 1 preceding and current row) as first
         |from sales
         |order by k, q""".stripMargin
-    val (columnar, shape) = rows(sql, sales, optimize = true)
-    val (plain, _) = rows(sql, sales, optimize = false)
-    val (rowPath, _) = rows(sql, sales, optimize = true, columnar = false)
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, sales, Set.empty)) shouldBe true
-    shape should include("WideWindow")
+    duckPaths(sql, sales)._2 should include("WideWindow")
   }
 
   "a RANGE offset on two keys" should "name the node" in {
@@ -544,13 +496,7 @@ class TestSqlWindow extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       """select k, q, lag(q) over (order by k) as prev
         |from nullable_measures
         |order by k, q""".stripMargin
-    val (columnar, shape) = rows(sql, nullableMeasures, optimize = true)
-    val (plain, _) = rows(sql, nullableMeasures, optimize = false)
-    val (rowPath, _) = rows(sql, nullableMeasures, optimize = true, columnar = false)
-    columnar shouldBe plain
-    columnar shouldBe rowPath
-    sameRows(columnar, DuckConformance.query(sql, nullableMeasures, Set.empty)) shouldBe true
-    shape should include("WideWindow")
+    duckPaths(sql, nullableMeasures)._2 should include("WideWindow")
   }
 
   "lag ignore nulls" should "skip null source rows toward the offset" in {

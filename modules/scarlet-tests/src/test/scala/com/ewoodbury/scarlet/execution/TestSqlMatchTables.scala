@@ -41,12 +41,8 @@ class TestSqlMatchTables extends SqlStringFixture:
 
   "a null value" should "be null without asking DuckDB to bind a bare NULL needle" in {
     val sql = "select k, contains(w, NULL) as c from haystacks order by k"
-    val (columnar, _) = rows(sql, containsHaystacks, optimize = true)
-    val (plain, _) = rows(sql, containsHaystacks, optimize = false)
-    val (rowPath, _) = rows(sql, containsHaystacks, optimize = true, columnar = false)
+    val (columnar, _) = samePaths(sql, containsHaystacks)
     columnar.forall(row => row.lift(1).contains(Cell.Null)) shouldBe true
-    columnar shouldBe plain
-    columnar shouldBe rowPath
   }
 
   it should "be null for a typed CAST(NULL AS VARCHAR) needle, matching DuckDB" in {
