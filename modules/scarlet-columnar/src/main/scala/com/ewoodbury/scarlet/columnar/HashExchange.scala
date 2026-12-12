@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.columnar
 
+import scala.reflect.ClassTag
+
 import com.ewoodbury.scarlet.core.DecimalRules
 
 /**
@@ -538,30 +540,6 @@ object HashExchange:
       case utf8: DictUtf8Column => scatterUtf8(utf8, dest, counts)
       case decimal: DecimalColumn => scatterDecimal(decimal, dest, counts)
 
-  private def scatterInt32(
-      column: Int32Column,
-      dest: Array[Int],
-      counts: Array[Int],
-  ): Vector[Column] =
-    val outputs = counts.map(count => new Array[Int](count))
-    val words = counts.map(count => Validity.allocate(count))
-    val cursor = new Array[Int](counts.length)
-    val values = column.values
-    val validity = column.validity.words
-    var row = 0
-    while (row < dest.length) {
-      val part = dest(row)
-      if (part >= 0) then
-        val at = cursor(part)
-        outputs(part)(at) = values(row)
-        if (Validity.isSet(validity, row)) then Validity.setBit(words(part), at)
-        cursor(part) = at + 1
-      row += 1
-    }
-    outputs.indices.map { part =>
-      Int32Column.of(outputs(part), Validity.fromWords(words(part), counts(part)), counts(part))
-    }.toVector
-
   private def scatterSelected(
       column: Column,
       rows: Array[Int],
@@ -575,189 +553,6 @@ object HashExchange:
         throw new IllegalArgumentException(
           s"selection scatter expected Int32, found ${other.logicalType}",
         )
-
-  /** Same builders as [[scatterInt32]]. Each read is `values(rows(slot))`. */
-  private def scatterInt32Selected(
-      column: Int32Column,
-      rows: Array[Int],
-      count: Int,
-      dest: Array[Int],
-      counts: Array[Int],
-  ): Vector[Column] =
-    val outputs = counts.map(count => new Array[Int](count))
-    val words = counts.map(count => Validity.allocate(count))
-    val cursor = new Array[Int](counts.length)
-    val values = column.values
-    val validity = column.validity.words
-    var slot = 0
-    while (slot < count) {
-      val part = dest(slot)
-      if (part >= 0) then
-        val at = cursor(part)
-        val row = rows(slot)
-        outputs(part)(at) = values(row)
-        if (Validity.isSet(validity, row)) then Validity.setBit(words(part), at)
-        cursor(part) = at + 1
-      slot += 1
-    }
-    outputs.indices.map { part =>
-      Int32Column.of(outputs(part), Validity.fromWords(words(part), counts(part)), counts(part))
-    }.toVector
-
-  private def scatterInt64(
-      column: Int64Column,
-      dest: Array[Int],
-      counts: Array[Int],
-  ): Vector[Column] =
-    val outputs = counts.map(count => new Array[Long](count))
-    val words = counts.map(count => Validity.allocate(count))
-    val cursor = new Array[Int](counts.length)
-    val values = column.values
-    val validity = column.validity.words
-    var row = 0
-    while (row < dest.length) {
-      val part = dest(row)
-      if (part >= 0) then
-        val at = cursor(part)
-        outputs(part)(at) = values(row)
-        if (Validity.isSet(validity, row)) then Validity.setBit(words(part), at)
-        cursor(part) = at + 1
-      row += 1
-    }
-    outputs.indices.map { part =>
-      Int64Column.of(outputs(part), Validity.fromWords(words(part), counts(part)), counts(part))
-    }.toVector
-
-  private def scatterDecimal(
-      column: DecimalColumn,
-      dest: Array[Int],
-      counts: Array[Int],
-  ): Vector[Column] =
-    val outputs = counts.map(count => new Array[Long](count))
-    val words = counts.map(count => Validity.allocate(count))
-    val cursor = new Array[Int](counts.length)
-    val values = column.values
-    val validity = column.validity.words
-    var row = 0
-    while (row < dest.length) {
-      val part = dest(row)
-      if (part >= 0) then
-        val at = cursor(part)
-        outputs(part)(at) = values(row)
-        if (Validity.isSet(validity, row)) then Validity.setBit(words(part), at)
-        cursor(part) = at + 1
-      row += 1
-    }
-    outputs.indices.map { part =>
-      DecimalColumn.of(
-        column.precision,
-        column.scale,
-        outputs(part),
-        Validity.fromWords(words(part), counts(part)),
-        counts(part),
-      )
-    }.toVector
-
-  private def scatterFloat64(
-      column: Float64Column,
-      dest: Array[Int],
-      counts: Array[Int],
-  ): Vector[Column] =
-    val outputs = counts.map(count => new Array[Double](count))
-    val words = counts.map(count => Validity.allocate(count))
-    val cursor = new Array[Int](counts.length)
-    val values = column.values
-    val validity = column.validity.words
-    var row = 0
-    while (row < dest.length) {
-      val part = dest(row)
-      if (part >= 0) then
-        val at = cursor(part)
-        outputs(part)(at) = values(row)
-        if (Validity.isSet(validity, row)) then Validity.setBit(words(part), at)
-        cursor(part) = at + 1
-      row += 1
-    }
-    outputs.indices.map { part =>
-      Float64Column.of(outputs(part), Validity.fromWords(words(part), counts(part)), counts(part))
-    }.toVector
-
-  private def scatterFloat32(
-      column: Float32Column,
-      dest: Array[Int],
-      counts: Array[Int],
-  ): Vector[Column] =
-    val outputs = counts.map(count => new Array[Float](count))
-    val words = counts.map(count => Validity.allocate(count))
-    val cursor = new Array[Int](counts.length)
-    val values = column.values
-    val validity = column.validity.words
-    var row = 0
-    while (row < dest.length) {
-      val part = dest(row)
-      if (part >= 0) then
-        val at = cursor(part)
-        outputs(part)(at) = values(row)
-        if (Validity.isSet(validity, row)) then Validity.setBit(words(part), at)
-        cursor(part) = at + 1
-      row += 1
-    }
-    outputs.indices.map { part =>
-      Float32Column.of(outputs(part), Validity.fromWords(words(part), counts(part)), counts(part))
-    }.toVector
-
-  private def scatterBool(
-      column: BoolColumn,
-      dest: Array[Int],
-      counts: Array[Int],
-  ): Vector[Column] =
-    val outputs = counts.map(count => new Array[Byte](count))
-    val words = counts.map(count => Validity.allocate(count))
-    val cursor = new Array[Int](counts.length)
-    val values = column.values
-    val validity = column.validity.words
-    var row = 0
-    while (row < dest.length) {
-      val part = dest(row)
-      if (part >= 0) then
-        val at = cursor(part)
-        outputs(part)(at) = values(row)
-        if (Validity.isSet(validity, row)) then Validity.setBit(words(part), at)
-        cursor(part) = at + 1
-      row += 1
-    }
-    outputs.indices.map { part =>
-      BoolColumn.of(outputs(part), Validity.fromWords(words(part), counts(part)), counts(part))
-    }.toVector
-
-  private def scatterUtf8(
-      column: DictUtf8Column,
-      dest: Array[Int],
-      counts: Array[Int],
-  ): Vector[Column] =
-    val outputs = counts.map(count => new Array[Int](count))
-    val words = counts.map(count => Validity.allocate(count))
-    val cursor = new Array[Int](counts.length)
-    val values = column.codes
-    val validity = column.validity.words
-    var row = 0
-    while (row < dest.length) {
-      val part = dest(row)
-      if (part >= 0) then
-        val at = cursor(part)
-        outputs(part)(at) = values(row)
-        if (Validity.isSet(validity, row)) then Validity.setBit(words(part), at)
-        cursor(part) = at + 1
-      row += 1
-    }
-    outputs.indices.map { part =>
-      DictUtf8Column.of(
-        column.dictionary,
-        outputs(part),
-        Validity.fromWords(words(part), counts(part)),
-        counts(part),
-      )
-    }.toVector
 
   private def scatterSelectedUtf8(
       column: Column,
@@ -774,37 +569,101 @@ object HashExchange:
           s"utf8 selection scatter expected Utf8Dict or Int32, found ${other.logicalType}",
         )
 
-  /**
-   * Same builders as [[scatterUtf8]]. Each read is `codes(rows(slot))`. The dictionary is shared.
-   */
-  private def scatterUtf8Rows(
-      column: DictUtf8Column,
+  // One method per kind keeps one copy loop per JIT unit; scatterValues expands into each.
+  private def scatterInt32(c: Int32Column, dest: Array[Int], counts: Array[Int]): Vector[Column] =
+    scatterValues(c.values, c.validity, dest, counts, dest.length, s => s)(Int32Column.of)
+
+  private def scatterInt64(c: Int64Column, dest: Array[Int], counts: Array[Int]): Vector[Column] =
+    scatterValues(c.values, c.validity, dest, counts, dest.length, s => s)(Int64Column.of)
+
+  private def scatterFloat64(
+      c: Float64Column,
+      dest: Array[Int],
+      counts: Array[Int],
+  ): Vector[Column] =
+    scatterValues(c.values, c.validity, dest, counts, dest.length, s => s)(Float64Column.of)
+
+  private def scatterFloat32(
+      c: Float32Column,
+      dest: Array[Int],
+      counts: Array[Int],
+  ): Vector[Column] =
+    scatterValues(c.values, c.validity, dest, counts, dest.length, s => s)(Float32Column.of)
+
+  private def scatterBool(c: BoolColumn, dest: Array[Int], counts: Array[Int]): Vector[Column] =
+    scatterValues(c.values, c.validity, dest, counts, dest.length, s => s)(BoolColumn.of)
+
+  /** The dictionary is shared. */
+  private def scatterUtf8(
+      c: DictUtf8Column,
+      dest: Array[Int],
+      counts: Array[Int],
+  ): Vector[Column] =
+    scatterValues(c.codes, c.validity, dest, counts, dest.length, s => s)(
+      DictUtf8Column.of(c.dictionary, _, _, _),
+    )
+
+  private def scatterDecimal(
+      c: DecimalColumn,
+      dest: Array[Int],
+      counts: Array[Int],
+  ): Vector[Column] =
+    scatterValues(c.values, c.validity, dest, counts, dest.length, s => s)(
+      DecimalColumn.of(c.precision, c.scale, _, _, _),
+    )
+
+  /** Same builders as [[scatterInt32]]. Each read is `values(rows(slot))`. */
+  private def scatterInt32Selected(
+      c: Int32Column,
       rows: Array[Int],
       count: Int,
       dest: Array[Int],
       counts: Array[Int],
   ): Vector[Column] =
-    val outputs = counts.map(count => new Array[Int](count))
+    scatterValues(c.values, c.validity, dest, counts, count, s => rows(s))(Int32Column.of)
+
+  /**
+   * Same builders as [[scatterUtf8]]. Each read is `codes(rows(slot))`. The dictionary is shared.
+   */
+  private def scatterUtf8Rows(
+      c: DictUtf8Column,
+      rows: Array[Int],
+      count: Int,
+      dest: Array[Int],
+      counts: Array[Int],
+  ): Vector[Column] =
+    scatterValues(c.codes, c.validity, dest, counts, count, s => rows(s))(
+      DictUtf8Column.of(c.dictionary, _, _, _),
+    )
+
+  /**
+   * Copies slot `s`'s value and validity bit, read at row `rowOf(s)`, to the next free index of
+   * part `dest(s)`; a negative part drops the slot. Inline, so each caller gets its own loop over
+   * its own primitive array type.
+   */
+  private inline def scatterValues[A: ClassTag](
+      values: Array[A],
+      validity: Validity,
+      dest: Array[Int],
+      counts: Array[Int],
+      slots: Int,
+      inline rowOf: Int => Int,
+  )(inline build: (Array[A], Validity, Int) => Column): Vector[Column] =
+    val outputs = counts.map(count => new Array[A](count))
     val words = counts.map(count => Validity.allocate(count))
     val cursor = new Array[Int](counts.length)
-    val values = column.codes
-    val validity = column.validity.words
+    val bits = validity.words
     var slot = 0
-    while (slot < count) {
+    while (slot < slots) {
       val part = dest(slot)
       if (part >= 0) then
         val at = cursor(part)
-        val row = rows(slot)
+        val row = rowOf(slot)
         outputs(part)(at) = values(row)
-        if (Validity.isSet(validity, row)) then Validity.setBit(words(part), at)
+        if (Validity.isSet(bits, row)) then Validity.setBit(words(part), at)
         cursor(part) = at + 1
       slot += 1
     }
     outputs.indices.map { part =>
-      DictUtf8Column.of(
-        column.dictionary,
-        outputs(part),
-        Validity.fromWords(words(part), counts(part)),
-        counts(part),
-      )
+      build(outputs(part), Validity.fromWords(words(part), counts(part)), counts(part))
     }.toVector
