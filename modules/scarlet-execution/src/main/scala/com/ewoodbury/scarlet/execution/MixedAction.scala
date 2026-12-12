@@ -2,6 +2,8 @@ package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.core.{Partition, Plan}
 
+import RowCells.{freeze, sameOrder}
+
 /**
  * Partitions for a `mapPartitions` child, and for `take` and `count` after the columnar actions
  * miss.
@@ -73,43 +75,6 @@ private[execution] object MixedAction:
   /** `None` when [[ColumnarPlanner.tryRun]] refuses the plan or rejects a null `Int32` pair. */
   private def decode[A](plan: Plan[A], query: QueryContext): Option[Seq[Partition[A]]] =
     ColumnarPlanner.tryRun(plan, query)
-
-  private def sameOrder(decoded: Seq[Partition[_]], rows: Seq[Partition[_]]): Boolean =
-    decoded.lengthCompare(rows.length) == 0 && decoded.zip(rows).forall { (left, right) =>
-      cells(left.data) == cells(right.data)
-    }
-
-  private def cells(rows: Iterable[_]): Vector[Cell] =
-    rows.iterator.map(showCell).toVector
-
-  private def freeze[A](parts: Seq[Partition[A]]): Seq[Partition[A]] =
-    parts.map(part => Partition(part.data.iterator.toVector))
-
-  private enum Cell:
-    case Null
-    case Absent
-    case Wrapped(inner: Cell)
-    case Node(children: Vector[Cell])
-    case Leaf(kind: String, text: String)
-
-  /**
-   * One cell, with a null kept distinct from `0`.
-   *
-   * Named erasure boundary. `productElement` reads a null component without unboxing it. A string
-   * `"null"` is not a null cell.
-   */
-  private def showCell(cell: Any): Cell = cell match
-    case null => Cell.Null
-    case None => Cell.Absent
-    case Some(value) => Cell.Wrapped(showCell(value))
-    case product: Product =>
-      val children = (0 until product.productArity).map { index =>
-        showCell(product.productElement(index))
-      }
-      Cell.Node(children.toVector)
-    case other =>
-      val boxed = other.asInstanceOf[AnyRef]
-      Cell.Leaf(boxed.getClass.getName, String.valueOf(other))
 
   private def runRow[A](plan: Plan[A], query: QueryContext): Seq[Partition[A]] =
     new DAGScheduler(query).executePartitions(plan)

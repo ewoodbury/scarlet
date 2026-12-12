@@ -2,6 +2,8 @@ package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.core.{JoinPlace, Partition, Plan, TypedJoin}
 
+import RowCells.Cell
+
 /**
  * A join whose children are not both lowered.
  *
@@ -80,30 +82,10 @@ private[execution] object MixedJoin:
   private def counts(parts: Seq[Partition[_]]): Map[Cell, Int] =
     parts.iterator
       .flatMap(_.data.iterator)
-      .map(showCell)
+      .map(RowCells.of)
       .toSeq
       .groupBy(identity)
       .map((cell, rows) => cell -> rows.size)
-
-  private enum Cell:
-    case Null
-    case Absent
-    case Wrapped(inner: Cell)
-    case Node(children: Vector[Cell])
-    case Leaf(kind: String, text: String)
-
-  private def showCell(cell: Any): Cell = cell match
-    case null => Cell.Null
-    case None => Cell.Absent
-    case Some(value) => Cell.Wrapped(showCell(value))
-    case product: Product =>
-      val children = (0 until product.productArity).map { index =>
-        showCell(product.productElement(index))
-      }
-      Cell.Node(children.toVector)
-    case other =>
-      val boxed = other.asInstanceOf[AnyRef]
-      Cell.Leaf(boxed.getClass.getName, String.valueOf(other))
 
   /**
    * Named erasure boundary. The decoded partitions replace one `(K, V)` child. The row executor
