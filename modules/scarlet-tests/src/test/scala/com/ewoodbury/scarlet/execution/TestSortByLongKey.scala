@@ -1,9 +1,7 @@
 package com.ewoodbury.scarlet.execution
 import java.nio.file.Path
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
@@ -19,25 +17,11 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * Spill detail is [[TestRankSplitLongRuns]]. At or under the budget, and whenever spill is off,
  * the in-memory split runs and writes nothing.
  */
-class TestSortByLongKey
-    extends AnyFlatSpec
-    with Matchers
-    with BeforeAndAfterEach
-    with RowPathSupport:
+class TestSortByLongKey extends SortByKeyLifecycle:
 
-  private val originalConf = ScarletConf.get
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ScarletConf.set(originalConf.copy(columnarExecution = true))
-    ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
+  override def resetRuns(): Unit =
     RankSplitRuns.resetForTest()
     RankSplitLongRuns.resetForTest()
-    ()
 
   "sortByLongKey" should "match the row path for distinct, duplicate, and negative keys" in {
     agree(Seq(4L -> 1L, 1L -> 2L, 3L -> 3L, 2L -> 4L))

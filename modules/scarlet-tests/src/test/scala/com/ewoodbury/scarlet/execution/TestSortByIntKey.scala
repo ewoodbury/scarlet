@@ -1,15 +1,12 @@
 package com.ewoodbury.scarlet.execution
 import java.util.concurrent.atomic.AtomicInteger
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
@@ -17,17 +14,9 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * stays null. Ties keep input order. The row path is the comparison for the same plan with
  * columnar execution off.
  */
-class TestSortByIntKey
-    extends AnyFlatSpec
-    with Matchers
-    with BeforeAndAfterEach
-    with RowPathSupport
-    with ConfLifecycle:
+class TestSortByIntKey extends SortByKeyLifecycle:
 
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ScarletConf.set(originalConf.copy(columnarExecution = true))
-    ScarletRuntime.get.shuffle.clear()
+  override def resetRuns(): Unit = ()
 
   "sortByIntKey" should "match the row path for distinct, duplicate, and negative keys" in {
     agree(Seq(4 -> 1, 1 -> 2, 3 -> 3, 2 -> 4))

@@ -2,36 +2,24 @@ package com.ewoodbury.scarlet.execution
 
 import java.nio.file.Path
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
 import com.ewoodbury.scarlet.execution.BatchColumns.int32
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
  * Spilled rank split of an int-pair sort. The in-memory path is [[RankSplit]]. Partition
  * boundaries are that split, not the row executor's. A counter assertion is what shows the spill
  * ran.
  */
-class TestRankSplitRuns
-    extends AnyFlatSpec
-    with Matchers
-    with BeforeAndAfterEach
-    with RankSplitSpillSupport:
+class TestRankSplitRuns extends AnyFlatSpec with RankSplitRunsSupport[Int]:
 
-  private val originalConf = ScarletConf.get
+  override def resetRuns(): Unit = RankSplitRuns.resetForTest()
 
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    RankSplitRuns.resetForTest()
-    ColumnMetrics.restore(NoOpSink)
-    ()
+  override def runsWritten: () => Long = () => RankSplitRuns.filesWrittenForTest
 
   "the trigger" should "charge each non-empty batch and stay off at the budget" in {
     val one = BatchCodec.intPairs(Seq((1, 1)))
@@ -433,16 +421,7 @@ class TestRankSplitRuns
     }
   }
 
-  private def identical(actual: Vector[ColumnBatch], expected: Vector[ColumnBatch]): Unit =
-    actual.length shouldBe expected.length
-    actual.zip(expected).foreach { (left, right) =>
-      left.length shouldBe right.length
-      left.schema shouldBe right.schema
-      columnImage(left, 0) shouldBe columnImage(right, 0)
-      columnImage(left, 1) shouldBe columnImage(right, 1)
-    }
-
-  private def columnImage(batch: ColumnBatch, ordinal: Int): (Seq[Int], Seq[Boolean]) =
+  protected def columnImage(batch: ColumnBatch, ordinal: Int): (Seq[Int], Seq[Boolean]) =
     val column = int32(batch, ordinal)
     val values = (0 until batch.length).map(row => column.values(row))
     val valid = (0 until batch.length).map(row => column.isValid(row))
@@ -463,36 +442,11 @@ class TestRankSplitRuns
       case ColumnarInterpreter.Columns.Pairs(parts) => parts
       case other => fail(s"expected int pairs, got $other")
 
-  private def sortedParts(plan: Plan[(Int, Int)]): Vector[ColumnBatch] =
+  protected def sortedParts(plan: Plan[_]): Vector[ColumnBatch] =
     val lowered = ColumnarPlanner.lower(plan).getOrElse(fail("expected a lowered sort"))
     ColumnarInterpreter.interpret(lowered) match
       case ColumnarInterpreter.Columns.Pairs(parts) => parts
       case other => fail(s"expected int pairs, got $other")
-
-  private def withMemory(plan: Plan[(Int, Int)], shufflePartitions: Int): Vector[ColumnBatch] =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(
-        saved.copy(
-          columnarExecution = true,
-          spillEnabled = false,
-          defaultShufflePartitions = shufflePartitions,
-          threadPoolSize = 1,
-        ),
-      )
-      sortedParts(plan)
-    finally ScarletConf.set(saved)
-
-  private def withMemoryTake(plan: Plan[(Int, Int)], count: Int): Seq[(Int, Int)] =
-    withMemoryTake(
-      plan,
-      count,
-      () => RankSplitRuns.resetForTest(),
-      () => RankSplitRuns.filesWrittenForTest,
-    )
-
-  private def confAt(budget: Long, enabled: Boolean): ScarletConf =
-    confAt(originalConf, budget, enabled)
 
   private def withConf(
       budget: Long,
