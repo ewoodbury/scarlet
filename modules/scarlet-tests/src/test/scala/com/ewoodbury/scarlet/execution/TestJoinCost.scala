@@ -16,9 +16,7 @@ import com.ewoodbury.scarlet.support.Check
  * rule. A wide join uses the same threshold. An unhinted inner join with two known counts puts the
  * smaller side on the right and projects back to the original output.
  */
-class TestJoinCost extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
+class TestJoinCost extends AnyFlatSpec with Matchers with BeforeAndAfterEach with ConfLifecycle:
 
   override def beforeEach(): Unit =
     super.beforeEach()
@@ -33,11 +31,6 @@ class TestJoinCost extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       ),
     )
     ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   "an int join" should "broadcast a small build and hash a build over the threshold" in {
     val left = DistCollection.ofIntPairs(Array(1, 2, 1), Array(10, 20, 11), 2)

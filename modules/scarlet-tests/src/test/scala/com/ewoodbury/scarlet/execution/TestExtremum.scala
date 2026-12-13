@@ -15,9 +15,7 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * A null key is dropped. A null value is skipped. A key whose values are all null emits no row.
  * `groupByKey` is not this operator.
  */
-class TestExtremum extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
+class TestExtremum extends AnyFlatSpec with Matchers with BeforeAndAfterEach with ConfLifecycle:
 
   override def beforeEach(): Unit =
     super.beforeEach()
@@ -33,11 +31,6 @@ class TestExtremum extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     )
     ScarletRuntime.get.shuffle.clear()
     GroupByKey.resetValueListsBuilt()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   "minByKey" should "match the row fold across partitions" in {
     val data = pairs()

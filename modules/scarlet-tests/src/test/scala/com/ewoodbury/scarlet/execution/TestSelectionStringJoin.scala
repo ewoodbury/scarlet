@@ -26,9 +26,9 @@ class TestSelectionStringJoin
     extends AnyFlatSpec
     with Matchers
     with BeforeAndAfterEach
-    with RowPathSupport:
+    with RowPathSupport
+    with ConfLifecycleSink:
 
-  private val originalConf = ScarletConf.get
   private val buildLeft = Seq("a" -> 1, "b" -> 2, "no" -> 3)
   private val buildRight = Seq("a" -> 4, "c" -> -1, "b" -> 6)
   private val probeLeft = Seq("b" -> 10, "no" -> 11, "a" -> 12)
@@ -79,12 +79,6 @@ class TestSelectionStringJoin
       ),
     )
     ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ColumnMetrics.restore(NoOpSink)
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   "a two-filter string inner join" should "match the row path and skip the compact on the build side" in {
     val keyCalls = new AtomicInteger

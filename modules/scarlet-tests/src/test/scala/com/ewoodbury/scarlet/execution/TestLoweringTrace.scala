@@ -8,27 +8,23 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.{Plan, ScarletConf, TypedJoin}
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
  * `SCARLET_TRACE_LOWERING` prints one refusal line and nothing for a plan that lowers. The flag
  * does not change the `lower` / `tryRun` result.
  */
-class TestLoweringTrace extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
+class TestLoweringTrace
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with ConfLifecycle:
 
   private val sortLine =
     "lowering refused node=SortByIntKeyOp kind=Pairs lowering=SortLowering"
 
   private val mapLine =
     "lowering refused node=MapOp kind=none lowering=ColumnarPlanner"
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   "lowering trace" should "print one line for a refused plan and none for a plan that lowers" in {
     val kept = DistCollection(Seq(1, 2, 3, 4), 2).filter(_ > 1).plan

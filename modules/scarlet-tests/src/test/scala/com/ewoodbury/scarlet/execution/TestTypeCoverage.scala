@@ -26,9 +26,12 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * Long rows are `1, 2, 3, 4` and sum to 10, so the matrix does not overflow. Wrapping is asserted
  * beside the matrix and in `TestLongColumnar`.
  */
-class TestTypeCoverage extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestTypeCoverage
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with ConfLifecycle:
 
-  private val originalConf = ScarletConf.get
   private val Partitions = 2
   private val Prefix = 2
   private val intRows = Array(1, 2, 3, 4)
@@ -41,11 +44,6 @@ class TestTypeCoverage extends AnyFlatSpec with Matchers with BeforeAndAfterEach
   override def beforeEach(): Unit =
     super.beforeEach()
     ScarletConf.set(originalConf.copy(columnarExecution = true))
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   "the type coverage matrix" should "run every type and operation against the row path" in {
     val product = for

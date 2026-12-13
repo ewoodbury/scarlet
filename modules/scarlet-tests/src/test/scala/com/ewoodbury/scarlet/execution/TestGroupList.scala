@@ -15,9 +15,7 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * Count stays one column. Values match the row fold. Hit-path collect order is not a contract:
  * output is one partition per shuffle bucket, first-seen only within a bucket.
  */
-class TestGroupList extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
+class TestGroupList extends AnyFlatSpec with Matchers with BeforeAndAfterEach with ConfLifecycle:
 
   override def beforeEach(): Unit =
     super.beforeEach()
@@ -32,11 +30,6 @@ class TestGroupList extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       ),
     )
     ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   "four arithmetic keys" should "match the row fold" in {
     val grouped = widthKeys()

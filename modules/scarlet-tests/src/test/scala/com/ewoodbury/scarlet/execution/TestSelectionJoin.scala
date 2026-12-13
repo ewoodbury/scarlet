@@ -27,9 +27,9 @@ class TestSelectionJoin
     with Matchers
     with BeforeAndAfterEach
     with RowPathSupport
-    with NullIntPair:
+    with NullIntPair
+    with ConfLifecycle:
 
-  private val originalConf = ScarletConf.get
   private val buildKeys = Array(1, 2, -1, 4, Int.MinValue, 1, 2, 1, 4)
   private val buildValues = Array(10, 20, 30, 40, 50, 11, 21, 12, 41)
   private val probeKeys = Array(2, -3, 4, 4, 1)
@@ -73,11 +73,6 @@ class TestSelectionJoin
       ),
     )
     ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   "a two-filter inner join" should "match the row path and skip the compact on the build side" in {
     val keyCalls = new AtomicInteger

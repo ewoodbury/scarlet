@@ -14,9 +14,11 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * Exact distinct count. Repeats, nulls, an empty string, and combining characters keep the count
  * from being a copy of `count`. The batch path and the row path match.
  */
-class TestWideDistinct extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
+class TestWideDistinct
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with ConfLifecycle:
 
   override def beforeEach(): Unit =
     super.beforeEach()
@@ -31,11 +33,6 @@ class TestWideDistinct extends AnyFlatSpec with Matchers with BeforeAndAfterEach
       ),
     )
     ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   "an int column" should "skip nulls and collapse repeats" in {
     val table = DistCollection.ofColumns(

@@ -31,9 +31,8 @@ class TestStringPairMap
     with Matchers
     with BeforeAndAfterEach
     with StringPairAdapters
-    with RowPathSupport:
-
-  private val originalConf = ScarletConf.get
+    with RowPathSupport
+    with ConfLifecycle:
 
   override def beforeEach(): Unit =
     super.beforeEach()
@@ -48,11 +47,6 @@ class TestStringPairMap
     )
     ScarletRuntime.get.shuffle.clear()
     StringPairProject.resetPublishedForTest()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   "a string pair map" should "match the row path on a null key, including the call count" in {
     val source = nullKeySource()

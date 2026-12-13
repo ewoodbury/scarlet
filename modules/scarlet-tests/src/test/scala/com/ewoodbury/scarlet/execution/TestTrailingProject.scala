@@ -7,27 +7,23 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.columnar.{ColumnBatches, ColumnMetrics, CountingSink, NoOpSink}
+import com.ewoodbury.scarlet.columnar.{ColumnBatches, ColumnMetrics, CountingSink}
 import com.ewoodbury.scarlet.core.{Partition, ScarletConf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 import ColumnFixture.{batchSize, elementRows, expectPlus, generate, sourcePartitions}
 
-class TestTrailingProject extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
+class TestTrailingProject
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with ConfLifecycleSink:
 
   // Four `+1` maps over the study generator. Five maps is that total plus one per row.
   private val fourMapSum = 236777139L
   private val fiveMapSum = 237777139L
   private val filteredFiveMapSum = 250179896646L
   private val filteredSurvivors = 500068L
-
-  override def afterEach(): Unit =
-    ColumnMetrics.restore(NoOpSink)
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   "sum" should "fold five int maps without an output column" in {
     val values = generate(elementRows)

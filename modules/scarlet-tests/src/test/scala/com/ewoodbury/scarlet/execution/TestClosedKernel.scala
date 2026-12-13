@@ -14,18 +14,15 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * Each case lowers to a fixed physical shape, and [[ColumnarPlanner.tryRun]] matches the row
  * executor. Nulls and inputs over the in-memory budget are outside this suite.
  */
-class TestClosedKernel extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
+class TestClosedKernel
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with ConfLifecycle:
 
   override def beforeEach(): Unit =
     super.beforeEach()
     ScarletConf.set(originalConf.copy(columnarExecution = true))
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   "the closed kernel" should "filter ints and count the survivors" in {
     val filtered = DistCollection

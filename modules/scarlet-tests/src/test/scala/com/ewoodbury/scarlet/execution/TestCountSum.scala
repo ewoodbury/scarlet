@@ -24,9 +24,13 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * value is counted and not added. Generic `groupByKey.map` stays `GroupedDecode` and still builds
  * value lists. This operator does not.
  */
-class TestCountSum extends AnyFlatSpec with Matchers with BeforeAndAfterEach with RowPathSupport:
+class TestCountSum
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with RowPathSupport
+    with ConfLifecycle:
 
-  private val originalConf = ScarletConf.get
   private val partitions = 2
 
   override def beforeEach(): Unit =
@@ -43,11 +47,6 @@ class TestCountSum extends AnyFlatSpec with Matchers with BeforeAndAfterEach wit
     )
     ScarletRuntime.get.shuffle.clear()
     GroupByKey.resetValueListsBuilt()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   "countSumByKey" should "match the row fold on the filter-twogroup fixture" in {
     val data = twogroup()

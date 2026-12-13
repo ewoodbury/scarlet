@@ -15,9 +15,7 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * Count, sum, min, and max run in one pass. A null key is dropped. A null measure is counted and
  * skipped by sum, min, and max. The plan is not `GroupByKey`. Spill stays off.
  */
-class TestWideGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
+class TestWideGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEach with ConfLifecycle:
 
   override def beforeEach(): Unit =
     super.beforeEach()
@@ -32,11 +30,6 @@ class TestWideGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       ),
     )
     ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   "a wide int group" should "sum a second column without GroupByKey" in {
     val planned = table(

@@ -19,9 +19,8 @@ class TestWideColumnExchange
     extends AnyFlatSpec
     with Matchers
     with WideStageSupport
-    with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
+    with BeforeAndAfterEach
+    with ConfLifecycleNoClear:
 
   override def beforeEach(): Unit =
     super.beforeEach()
@@ -35,10 +34,6 @@ class TestWideColumnExchange
         spillEnabled = false,
       ),
     )
-
-  override def afterEach(): Unit =
-    ScarletConf.set(originalConf)
-    ()
 
   "a column exchange write" should "store column batches and release them with the job" in {
     val before = storedCount

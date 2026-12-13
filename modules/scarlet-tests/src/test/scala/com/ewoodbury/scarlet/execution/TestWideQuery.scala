@@ -14,9 +14,8 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  *
  * A null in either multiplied column contributes nothing. The plan is not a ledger row.
  */
-class TestWideQuery extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestWideQuery extends AnyFlatSpec with Matchers with BeforeAndAfterEach with ConfLifecycle:
 
-  private val originalConf = ScarletConf.get
   private val rows = 4096
 
   override def beforeEach(): Unit =
@@ -32,11 +31,6 @@ class TestWideQuery extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       ),
     )
     ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   "a wide product" should "sum the same longs on both paths" in {
     val planned = DistCollection
@@ -105,7 +99,13 @@ class TestWideQuery extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     }
     val planned = DistCollection(
       WideRel.map(source.plan)(rel =>
-        Rel.Project(rel, Vector(Expr.Col(0) -> "a", Expr.Call(ColumnExpr.Mul(0, 1), Vector(Expr.Col(0), Expr.Col(1))) -> "bad")),
+        Rel.Project(
+          rel,
+          Vector(
+            Expr.Col(0) -> "a",
+            Expr.Call(ColumnExpr.Mul(0, 1), Vector(Expr.Col(0), Expr.Col(1))) -> "bad",
+          ),
+        ),
       ),
     )
     ColumnarPlanner.lower(planned.plan).shouldBeEmpty

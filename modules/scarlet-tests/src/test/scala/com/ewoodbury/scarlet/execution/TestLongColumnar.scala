@@ -6,7 +6,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.columnar.{ColumnBatches, ColumnMetrics, CountingSink, NoOpSink}
+import com.ewoodbury.scarlet.columnar.{ColumnBatches, ColumnMetrics, CountingSink}
 import com.ewoodbury.scarlet.core.ScarletConf
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -14,23 +14,19 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 import ColumnFixture.{batchSize, elementRows, sourcePartitions}
 
 /**
- * Long columnar plans against the row path. Five steps lower to `Pipeline5(Scan)`, including
- * when the fifth step is a filter. Six steps lower to `Pipeline6(Scan)`. Sum and count walk
- * that chain and do not write it.
+ * Long columnar plans against the row path. Five steps lower to `Pipeline5(Scan)`, including when
+ * the fifth step is a filter. Six steps lower to `Pipeline6(Scan)`. Sum and count walk that chain
+ * and do not write it.
  */
-class TestLongColumnar extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
+class TestLongColumnar
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with ConfLifecycleSink:
 
   override def beforeEach(): Unit =
     super.beforeEach()
     ScarletConf.set(originalConf.copy(columnarExecution = true))
-
-  override def afterEach(): Unit =
-    ColumnMetrics.restore(NoOpSink)
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   "long plans" should "match the row path for a million rows, a short array, and an empty array" in {
     check(million, 4)

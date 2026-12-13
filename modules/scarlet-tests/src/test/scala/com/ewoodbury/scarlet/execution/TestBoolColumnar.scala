@@ -14,18 +14,15 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * Boolean columnar plans against the row path. Filters, count, and take are columnar. A map is
  * refused and runs once per element on the row path. Boolean has no sum.
  */
-class TestBoolColumnar extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
+class TestBoolColumnar
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with ConfLifecycle:
 
   override def beforeEach(): Unit =
     super.beforeEach()
     ScarletConf.set(originalConf.copy(columnarExecution = true))
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   "boolean plans" should "match the row path for a short array and an empty array" in {
     check(Array.tabulate(32)(index => (index % 3) != 0), 4)

@@ -7,14 +7,13 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.ScarletConf
 import com.ewoodbury.scarlet.execution.BatchColumns.int32
+import com.ewoodbury.scarlet.execution.ConfLifecycleNoClear
 
-class TestHashJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
-
-  override def afterEach(): Unit =
-    ScarletConf.set(originalConf)
-    ()
+class TestHashJoin
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with ConfLifecycleNoClear:
 
   "inner join" should "match the row-path join, including duplicate keys" in {
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
@@ -79,7 +78,8 @@ class TestHashJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   it should "preserve null values and drop null keys" in {
-    val buildRows = Seq((Some(1), Some(10)), (Some(1), None), (None, Some(99)), (Some(2), Some(20)))
+    val buildRows =
+      Seq((Some(1), Some(10)), (Some(1), None), (None, Some(99)), (Some(2), Some(20)))
     val probeRows = Seq((Some(1), None), (None, Some(7)), (Some(3), Some(3)))
 
     val expected: Seq[(Int, Option[Int], Option[Int])] = Seq(
@@ -114,7 +114,8 @@ class TestHashJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val once = join(pairs(build), pairs(probe))
 
     sorted(once) shouldBe expected
-    inOrder(join(pairs(build), pairs(Seq((Some(0), Some(5)), (Some(0), Some(6)))))).map(_._2) shouldBe
+    inOrder(join(pairs(build), pairs(Seq((Some(0), Some(5)), (Some(0), Some(6))))))
+      .map(_._2) shouldBe
       (9 to 0 by -1).map(Some(_)) ++ (9 to 0 by -1).map(Some(_))
     Seq(0, 1, 2).foreach { ordinal =>
       int32(once, ordinal).values.length shouldBe once.length

@@ -21,9 +21,9 @@ class TestWideStageSpillHeap
     extends AnyFlatSpec
     with Matchers
     with WideStageSupport
-    with BeforeAndAfterEach:
+    with BeforeAndAfterEach
+    with ConfLifecycleNoClear:
 
-  private val originalConf = ScarletConf.get
   private val groupRows: Int = 120000
   private val sortRows: Int = 120000
   private val payloadWidth: Int = 160
@@ -31,10 +31,6 @@ class TestWideStageSpillHeap
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-
-  override def afterEach(): Unit =
-    ScarletConf.set(originalConf)
-    ()
 
   "a wide group of repeated keys with string payloads" should
     "pass under a 128 MB heap with spill on" in {

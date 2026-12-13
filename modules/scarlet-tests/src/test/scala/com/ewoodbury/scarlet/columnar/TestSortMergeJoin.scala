@@ -6,23 +6,21 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, TypedJoin}
 import com.ewoodbury.scarlet.execution.BatchColumns.int32
-import com.ewoodbury.scarlet.execution.{ColumnarPlanner, NullIntPair}
+import com.ewoodbury.scarlet.execution.{ColumnarPlanner, ConfLifecycle, NullIntPair}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /** Inner sort-merge of int pairs against the row path, including the merge order. */
-class TestSortMergeJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEach with NullIntPair:
-
-  private val originalConf = ScarletConf.get
+class TestSortMergeJoin
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with NullIntPair
+    with ConfLifecycle:
 
   override def beforeEach(): Unit =
     super.beforeEach()
     ScarletConf.set(originalConf.copy(columnarExecution = true))
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   "sort-merge" should "match the row path on hits, duplicates, and extreme keys" in {
     agree(

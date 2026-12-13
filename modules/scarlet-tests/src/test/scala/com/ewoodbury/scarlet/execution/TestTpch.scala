@@ -10,9 +10,7 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
 /**
  * TPC-H queries 6, 1, and 3 on generated rows. A checksum that matches only the row path fails.
  */
-class TestTpch extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
+class TestTpch extends AnyFlatSpec with Matchers with BeforeAndAfterEach with ConfLifecycle:
 
   override def beforeEach(): Unit =
     super.beforeEach()
@@ -27,11 +25,6 @@ class TestTpch extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       ),
     )
     ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   "the scale" should "be generated and named" in {
     TpchSlice.lineitemScale shouldBe "rows-4096"

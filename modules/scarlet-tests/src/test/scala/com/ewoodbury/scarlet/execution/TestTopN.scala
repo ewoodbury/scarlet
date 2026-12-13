@@ -14,9 +14,7 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * n past the end, n = 1, n = 0, equal values broken by key ascending, a full tie kept in input
  * order, a null value, a null key, and the signed extremes.
  */
-class TestTopN extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
+class TestTopN extends AnyFlatSpec with Matchers with BeforeAndAfterEach with ConfLifecycle:
 
   override def beforeEach(): Unit =
     super.beforeEach()
@@ -32,16 +30,12 @@ class TestTopN extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     )
     ScarletRuntime.get.shuffle.clear()
 
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
-
   "sortByIntValueDesc" should "lower a scan or a filter stack and refuse a generic sortBy" in {
     val source = DistCollection.ofIntPairs(Array(4, 1, 2), Array(10, 30, 20), 2)
     val sorted = source.sortByIntValueDesc
     ColumnarPlanner.lower(sorted.plan).map(_.shape) shouldBe Some("SortByIntValueDesc(Scan)")
-    ColumnarPlanner.lower(source.filterKeys((key: Int) => key > 0).sortByIntValueDesc.plan)
+    ColumnarPlanner
+      .lower(source.filterKeys((key: Int) => key > 0).sortByIntValueDesc.plan)
       .map(_.shape) shouldBe Some("SortByIntValueDesc(FilterKey(Scan))")
     val generic = source.sortBy(pair => (pair._2, pair._1))(using
       Ordering.Tuple2(Ordering.Int.reverse, Ordering.Int),
