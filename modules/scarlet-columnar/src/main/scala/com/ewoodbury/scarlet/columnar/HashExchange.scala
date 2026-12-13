@@ -339,29 +339,11 @@ object HashExchange:
       numPartitions: Int,
   ): Vector[ColumnBatch] =
     require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
-    val batch = selected.batch
-    val rows = selected.rows
-    val live = selected.count
-    val keys = ColumnHash.int32At(batch, keyOrdinal)
-    val dest = new Array[Int](live)
-    val counts = new Array[Int](numPartitions)
+    val keys = ColumnHash.int32At(selected.batch, keyOrdinal)
     val keyValues = keys.values
-    val keyWords = keys.validity.words
-    var slot = 0
-    while (slot < live) {
-      val row = rows(slot)
-      if (Validity.isSet(keyWords, row)) then
-        val part = Math.floorMod(keyValues(row), numPartitions)
-        dest(slot) = part
-        counts(part) += 1
-      else dest(slot) = -1
-      slot += 1
-    }
-    bucketsFromScattered(
-      batch,
-      batch.columns.map(column => scatterSelected(column, rows, live, dest, counts)).toVector,
-      counts,
-    )
+    assignSelected(selected, keys.validity.words, numPartitions)(row =>
+      Math.floorMod(keyValues(row), numPartitions),
+    )(scatterSelected)
 
   private def partitionSelectedUtf8(
       selected: Selected,
@@ -369,28 +351,31 @@ object HashExchange:
       numPartitions: Int,
   ): Vector[ColumnBatch] =
     require(numPartitions > 0, s"numPartitions must be positive, got $numPartitions")
-    val batch = selected.batch
+    val keys = utf8At(selected.batch, keyOrdinal)
+    val hashes = StringHash.hashDictionary(keys.dictionary)
+    val codes = keys.codes
+    assignSelected(selected, keys.validity.words, numPartitions)(row =>
+      Math.floorMod(hashes(codes(row)), numPartitions),
+    )(scatterSelectedUtf8)
+
+  /** [[assignSlots]] over the live slots of a selection, dropping null keys, then scatters. */
+  private inline def assignSelected(
+      selected: Selected,
+      keyWords: Array[Long],
+      parts: Int,
+  )(inline partOf: Int => Int)(
+      inline scatterColumn: (Column, Array[Int], Int, Array[Int], Array[Int]) => Vector[Column],
+  ): Vector[ColumnBatch] =
     val rows = selected.rows
     val live = selected.count
-    val keys = utf8At(batch, keyOrdinal)
-    val hashes = StringHash.hashDictionary(keys.dictionary)
     val dest = new Array[Int](live)
-    val counts = new Array[Int](numPartitions)
-    val codes = keys.codes
-    val keyWords = keys.validity.words
-    var slot = 0
-    while (slot < live) {
-      val row = rows(slot)
-      if (Validity.isSet(keyWords, row)) then
-        val part = Math.floorMod(hashes(codes(row)), numPartitions)
-        dest(slot) = part
-        counts(part) += 1
-      else dest(slot) = -1
-      slot += 1
-    }
+    val counts = new Array[Int](parts)
+    assignSlots(live, keyWords, dest, counts, false)(rows(_), partOf)
     bucketsFromScattered(
-      batch,
-      batch.columns.map(column => scatterSelectedUtf8(column, rows, live, dest, counts)).toVector,
+      selected.batch,
+      selected.batch.columns
+        .map(column => scatterColumn(column, rows, live, dest, counts))
+        .toVector,
       counts,
     )
 
@@ -398,31 +383,42 @@ object HashExchange:
     parts == 1 && (carryNullKeys || ColumnHash.fullyPresent(keys))
 
   /**
-   * Gives each row its part, `partOf(row)` for a set key bit; a null key goes to
-   * `nullKeyPartition` when `carryNullKeys` is set and is dropped otherwise. Then scatters.
-   * Inline, so each caller keeps its own row loop with its own hash.
+   * Gives each of slots rows its part, partOf(row) for a set key bit, where rowAt(slot) is the row
+   * the slot reads. A null key goes to nullKeyPartition when carryNullKeys is set and is dropped
+   * otherwise. Fills dest and counts for the scatter. Inline, so each caller keeps its own row
+   * loop with its own hash.
    */
+  private inline def assignSlots(
+      slots: Int,
+      keyWords: Array[Long],
+      dest: Array[Int],
+      counts: Array[Int],
+      inline carryNullKeys: Boolean,
+  )(inline rowAt: Int => Int, inline partOf: Int => Int): Unit =
+    var slot = 0
+    while (slot < slots) {
+      val row = rowAt(slot)
+      if (Validity.isSet(keyWords, row)) then
+        val part = partOf(row)
+        dest(slot) = part
+        counts(part) += 1
+      else if (carryNullKeys) then
+        dest(slot) = nullKeyPartition
+        counts(nullKeyPartition) += 1
+      else dest(slot) = -1
+      slot += 1
+    }
+
+  /** [[assignSlots]] over every row of the batch, then scatters. */
   private inline def assignParts(
       batch: ColumnBatch,
       keyWords: Array[Long],
       parts: Int,
       carryNullKeys: Boolean,
   )(inline partOf: Int => Int): Vector[ColumnBatch] =
-    val rows = batch.length
-    val dest = new Array[Int](rows)
+    val dest = new Array[Int](batch.length)
     val counts = new Array[Int](parts)
-    var row = 0
-    while (row < rows) {
-      if (Validity.isSet(keyWords, row)) then
-        val part = partOf(row)
-        dest(row) = part
-        counts(part) += 1
-      else if (carryNullKeys) then
-        dest(row) = nullKeyPartition
-        counts(nullKeyPartition) += 1
-      else dest(row) = -1
-      row += 1
-    }
+    assignSlots(batch.length, keyWords, dest, counts, carryNullKeys)(row => row, partOf)
     scatterToBuckets(batch, dest, counts)
 
   private def scatterToBuckets(
