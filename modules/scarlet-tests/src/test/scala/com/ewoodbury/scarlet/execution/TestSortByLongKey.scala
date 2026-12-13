@@ -303,7 +303,7 @@ class TestSortByLongKey
       filterOp,
       selectedPartition = None,
       preserveAbsence = true,
-      ColumnUse.ordinals(filteredPlan, filterOp),
+      ColumnUse.ordinals(filterOp),
     ) shouldBe defined
     LongPairProject.resetPublishedForTest()
     RankSplitLongRuns.resetForTest()
@@ -334,7 +334,7 @@ class TestSortByLongKey
         mappedChild,
         selectedPartition = None,
         preserveAbsence = true,
-        ColumnUse.ordinals(sortPlan, mappedChild),
+        ColumnUse.ordinals(mappedChild),
       )
       .shouldBeEmpty
     MapIntKey.resetPublishedForTest()

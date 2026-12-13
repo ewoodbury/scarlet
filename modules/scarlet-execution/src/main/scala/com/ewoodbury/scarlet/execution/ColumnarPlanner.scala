@@ -162,7 +162,8 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
   ): Option[Seq[Partition[A]]] =
     try
       val decoded = op match
-        case PhysicalOp.Agg(child, AggForm.GroupedDecode) => GroupedDecode.partitions(plan, child)
+        case PhysicalOp.Agg(child, AggForm.GroupedDecode, _) =>
+          GroupedDecode.partitions(plan, child)
         case sum: PhysicalOp.JoinProbeSum => JoinProbeAggregate.partitions(plan, sum)
         case _ if op.kind eq PhysicalOp.Kind.Columns => Executor.partitions(op, query)
         case _ => decodeAccepted(plan, op)
@@ -176,7 +177,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
       op,
       selectedPartition = None,
       preserveAbsence = false,
-      ordinals = ColumnUse.ordinals(plan, op),
+      ordinals = ColumnUse.ordinals(op),
     ) match
       case Some(parts) =>
         parts.map { selected =>
@@ -230,7 +231,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
             Some(
               ColumnarInterpreter.decodePrefixFor(
                 ColumnarInterpreter.Columns.Pairs(
-                  SortArms.take(source, child, ColumnUse.ordinals(plan, op), n),
+                  SortArms.take(source, child, ColumnUse.ordinals(op), n),
                 ),
                 n,
                 op,
@@ -252,7 +253,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
    * [[ColumnarInterpreter.decodePrefixFor]].
    */
   private def prefixOf(plan: Plan[_], op: PhysicalOp, count: Int, n: Int): Seq[Any] =
-    val ordinals = ColumnUse.ordinals(plan, op)
+    val ordinals = ColumnUse.ordinals(op)
     takeChunks(
       n,
       Iterator.range(0, count).map { index => (remaining: Int) =>
@@ -368,7 +369,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
    */
   private[execution] def countFilteredPairs(plan: Plan[_], op: PhysicalOp): Long =
     val compiled = PredicatePlan.compile(plan, op).getOrElse(missingPairCount)
-    val ordinals = ColumnUse.ordinals(plan, op)
+    val ordinals = ColumnUse.ordinals(op)
     val steps = PredicatePlan
       .selectionSteps(PredicatePlan.encoded(compiled, ordinals))
       .getOrElse(missingPairCount)
@@ -383,11 +384,11 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
 
   private[execution] def finishedCount(plan: Plan[_], op: PhysicalOp): Option[Long] =
     op match
-      case PhysicalOp.Agg(child, AggForm.GroupedDecode) =>
+      case PhysicalOp.Agg(child, AggForm.GroupedDecode, _) =>
         Some(GroupedDecode.count(plan, child))
       case sum: PhysicalOp.JoinProbeSum =>
         Some(JoinProbeAggregate.count(plan, sum))
-      case group @ PhysicalOp.Agg(_, AggForm.GroupByKey) =>
+      case group @ PhysicalOp.Agg(_, AggForm.GroupByKey, _) =>
         Some(GroupByKeyCount.of(plan, group))
       case _ if op.kind eq PhysicalOp.Kind.Columns =>
         Some(Executor.rowCount(op, activeQueryContext))
@@ -527,7 +528,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
         }
       case (
             Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Key)), Vector(grouped)),
-            PhysicalOp.Column(agg @ PhysicalOp.Agg(_, AggForm.CountByKey), 0),
+            PhysicalOp.Column(agg @ PhysicalOp.Agg(_, AggForm.CountByKey, _), 0),
           ) =>
         grouped match
           case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), _) =>
@@ -713,7 +714,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
   private def sumsFilteredPairs(plan: Plan[_], op: PhysicalOp, ordinal: Int): Boolean =
     (ordinal == 0 || ordinal == 1) &&
       countsFilteredPairs(plan, op) &&
-      ColumnUse.ordinals(plan, op).contains(ordinal)
+      ColumnUse.ordinals(op).contains(ordinal)
 
   /**
    * Sums the admitted stack over the source columns. The total is a `Long` and nothing downstream

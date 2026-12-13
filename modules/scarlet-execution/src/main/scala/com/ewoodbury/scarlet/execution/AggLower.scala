@@ -1,5 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
+import com.ewoodbury.scarlet.core.AggKind
 import com.ewoodbury.scarlet.execution.schema.ColumnBinding.{Operator, ReducerWitness}
 import com.ewoodbury.scarlet.execution.schema.{ColumnBinding, KernelChoice, Layout}
 
@@ -37,12 +38,13 @@ private[execution] object AggLower:
    * aggregate tagged [[PhysicalOp.HashAggregateTag.IntLongSum]]. Addition of an int-to-long map
    * stays that sum. Any other `(Long, Long) => Long` is [[AggForm.IntLongHashAggregate]].
    */
-  def reduce(child: PhysicalOp, reducer: ReducerWitness): Option[PhysicalOp] =
+  def reduce(child: PhysicalOp, reducer: ReducerWitness, fn: AnyRef): Option[PhysicalOp] =
+    val kind = AggKind.ReduceByKey(fn)
     reduceHashProject(child) match
-      case Some(projected) => Some(reduceSum(projected))
-      case None if reduceIntLongProject(child) => Some(reduceSum(child))
-      case None if reduceIntLongMap(child) => reduceIntLong(child, reducer)
-      case None => reduceFromTag(child)
+      case Some(projected) => Some(reduceSum(projected, kind))
+      case None if reduceIntLongProject(child) => Some(reduceSum(child, kind))
+      case None if reduceIntLongMap(child) => reduceIntLong(child, reducer, kind)
+      case None => reduceFromTag(child, kind)
 
   /**
    * Int, long, and string `groupByKey`, plus an int-to-long `mapValues`.
@@ -71,7 +73,8 @@ private[execution] object AggLower:
   def extremum(child: PhysicalOp, minimum: Boolean): Option[PhysicalOp] =
     (ColumnBinding.asked(child, Operator.ExtremumByKey), child.kind) match
       case (Some(KernelChoice.IntExtremum), PhysicalOp.Kind.Pairs) =>
-        Some(PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.IntExtremum(minimum)))
+        val form = AggForm.IntExtremum(minimum)
+        Some(PhysicalOp.Agg(PhysicalOp.Exchange(child), form, AggKind.Extremum(minimum)))
       case _ =>
         LoweringTrace.note("ExtremumByKeyOp", child.kind, "ExtremumLowering")
         None
@@ -92,7 +95,7 @@ private[execution] object AggLower:
     Layout.known(child) == Layout.AssumedIntLong
 
   private def countNode(child: PhysicalOp): PhysicalOp =
-    PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey)
+    PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey, AggKind.CountByKey)
 
   private def countHashProject(child: PhysicalOp): Option[PhysicalOp] = child match
     case PhysicalOp.Project(under) =>
@@ -122,30 +125,33 @@ private[execution] object AggLower:
     case PhysicalOp.Slot.Key | PhysicalOp.Slot.Value => true
     case _ => false
 
-  private def reduceIntLong(child: PhysicalOp, reducer: ReducerWitness): Option[PhysicalOp] =
+  private def reduceIntLong(
+      child: PhysicalOp,
+      reducer: ReducerWitness,
+      kind: AggKind,
+  ): Option[PhysicalOp] =
     reducer match
-      case ReducerWitness.AddsLongs => Some(reduceSum(child))
+      case ReducerWitness.AddsLongs => Some(reduceSum(child, kind))
       case ReducerWitness.Other =>
-        Some(PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.IntLongHashAggregate))
+        Some(PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.IntLongHashAggregate, kind))
       case ReducerWitness.NotApplicable | ReducerWitness.NotLongs => None
 
-  private def reduceFromTag(child: PhysicalOp): Option[PhysicalOp] =
-    val exchanged = PhysicalOp.Exchange(child)
-    ColumnBinding.asked(child, Operator.ReduceByKey) match
+  private def reduceFromTag(child: PhysicalOp, kind: AggKind): Option[PhysicalOp] =
+    val form = ColumnBinding.asked(child, Operator.ReduceByKey) match
       case Some(KernelChoice.IntHashAggregate) =>
-        Some(PhysicalOp.Agg(exchanged, AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntHash)))
-      case Some(KernelChoice.LongHashAggregate) =>
-        Some(PhysicalOp.Agg(exchanged, AggForm.LongHashAggregate))
-      case Some(KernelChoice.StringHashAggregate) =>
-        Some(PhysicalOp.Agg(exchanged, AggForm.StringHashAggregate))
+        Some(AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntHash))
+      case Some(KernelChoice.LongHashAggregate) => Some(AggForm.LongHashAggregate)
+      case Some(KernelChoice.StringHashAggregate) => Some(AggForm.StringHashAggregate)
       case _ =>
         LoweringTrace.note("ReduceByKeyOp", child.kind, "ReduceByKeyLowering")
         None
+    form.map(PhysicalOp.Agg(PhysicalOp.Exchange(child), _, kind))
 
-  private def reduceSum(child: PhysicalOp): PhysicalOp =
+  private def reduceSum(child: PhysicalOp, kind: AggKind): PhysicalOp =
     PhysicalOp.Agg(
       PhysicalOp.Exchange(child),
       AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntLongSum),
+      kind,
     )
 
   private def reduceHashProject(child: PhysicalOp): Option[PhysicalOp] = child match
@@ -166,7 +172,7 @@ private[execution] object AggLower:
         case _ => false
 
   private def groupNode(child: PhysicalOp): PhysicalOp =
-    PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.GroupByKey)
+    PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.GroupByKey, AggKind.GroupByKey)
 
   private def groupIntLongValue(child: PhysicalOp): Boolean = child match
     case _: PhysicalOp.IntLongMapValue => true
@@ -178,7 +184,12 @@ private[execution] object AggLower:
       case _ => false
 
   private def countSumNode(child: PhysicalOp, form: AggForm): PhysicalOp =
-    PhysicalOp.Agg(PhysicalOp.Exchange(child), form)
+    val kind = form match
+      case AggForm.LongCountSum => AggKind.CountSumLong
+      case AggForm.StringCountSum => AggKind.CountSumString
+      case AggForm.IntLongCountSum => AggKind.CountSumIntLong
+      case _ => AggKind.CountSumInt
+    PhysicalOp.Agg(PhysicalOp.Exchange(child), form, kind)
 
   private def countSumFromKind(child: PhysicalOp): Option[PhysicalOp] =
     ColumnBinding.asked(child, Operator.CountSumByKey) match

@@ -1,5 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
+import com.ewoodbury.scarlet.core.AggKind
 import com.ewoodbury.scarlet.execution.schema.ColumnBinding.{Operator, ReducerWitness}
 import com.ewoodbury.scarlet.execution.schema.{Bound, ColumnBinding, KernelChoice, Output}
 
@@ -27,7 +28,7 @@ private[execution] object JoinAggregateBinding:
     val bound = Bound.of(child, Vector.empty, ReducerWitness.NotApplicable)
     choose(bound) match
       case Some(KernelChoice.CountThroughProbe) =>
-        hashed(child).map(PhysicalOp.Agg(_, AggForm.CountByKey))
+        hashed(child).map(PhysicalOp.Agg(_, AggForm.CountByKey, AggKind.CountByKey))
       case _ => None
 
   /** Tag [[ColumnBinding]] returns for a join [[Bound]]. [[Output.Opaque]] is no tag. */

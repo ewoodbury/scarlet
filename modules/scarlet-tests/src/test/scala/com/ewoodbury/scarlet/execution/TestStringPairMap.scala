@@ -293,7 +293,7 @@ class TestStringPairMap
         filterOp,
         selectedPartition = None,
         preserveAbsence = true,
-        ColumnUse.ordinals(filteredPlan, filterOp),
+        ColumnUse.ordinals(filterOp),
       )
       .shouldBeEmpty
     val published =

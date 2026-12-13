@@ -52,7 +52,7 @@ private[execution] object ColumnDecoders:
         (batch, rows) => BatchCodec.decodeIntPairsPreservingAbsence(batch, rows)
       case project: PhysicalOp.Project if intPairProject(project) =>
         (batch, rows) => BatchCodec.decodeIntPairsPreservingAbsence(batch, rows)
-      case PhysicalOp.Agg(_, AggForm.HashAggregate(_)) =>
+      case PhysicalOp.Agg(_, AggForm.HashAggregate(_), _) =>
         (batch, rows) => BatchCodec.decodeIntPairsPreservingAbsence(batch, rows)
       case PhysicalOp.Sort(_, SortForm.SortByIntKey) |
           PhysicalOp.Sort(_, SortForm.SortByIntValueDesc) =>

@@ -105,6 +105,7 @@ class TestExecutionRoute
     val aggregate = PhysicalOp.Agg(
       PhysicalOp.Exchange(project),
       AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntLongSum),
+      AggKind.ReduceByKey(add),
     )
     val source = Plan.MapOp(
       TypedJoin.inner(intPairs, intPairs, TypedJoin.hint(None)),
@@ -135,11 +136,13 @@ class TestExecutionRoute
     val pairs = PhysicalOp.Scan(PhysicalOp.Kind.Pairs, Seq.empty)
     val longs = PhysicalOp.Scan(PhysicalOp.Kind.LongPairs, Seq.empty)
     val text = PhysicalOp.Scan(PhysicalOp.Kind.StringPairs, Seq.empty)
-    val grouped = PhysicalOp.Agg(PhysicalOp.Exchange(pairs), AggForm.GroupByKey)
+    val grouped =
+      PhysicalOp.Agg(PhysicalOp.Exchange(pairs), AggForm.GroupByKey, AggKind.GroupByKey)
     val triples = PhysicalOp.Project(PhysicalOp.Scan(PhysicalOp.Kind.Triples, Seq.empty))
     val aggregate = PhysicalOp.Agg(
       PhysicalOp.Exchange(triples),
       AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntHash),
+      AggKind.ReduceByKey(add),
     )
     ExecutionRoute.pairArm(pairs) shouldBe Some(ExecutionRoute.PairArm.IntPairs)
     ExecutionRoute.pairArm(longs) shouldBe Some(ExecutionRoute.PairArm.LongPairs)
@@ -231,11 +234,11 @@ class TestExecutionRoute
     case other => fail(s"expected reduceByKey, got $other")
 
   private def exchangeChild(op: PhysicalOp): PhysicalOp = op match
-    case PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.HashAggregate(_)) => child
+    case PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.HashAggregate(_), _) => child
     case other => fail(s"expected a hash aggregate exchange, got ${other.shape}")
 
   private def countChild(op: PhysicalOp): PhysicalOp = op match
-    case PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey) => child
+    case PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey, _) => child
     case other => fail(s"expected a count exchange, got ${other.shape}")
 
   private def published[A](body: => A): A =

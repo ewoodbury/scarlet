@@ -250,11 +250,11 @@ class TestOwnedCountByKey
     val (source, child) = (plan, op) match
       case (
             Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.CountByKey)), Vector(inner)),
-            PhysicalOp.Agg(PhysicalOp.Exchange(exchangeChild), AggForm.CountByKey),
+            PhysicalOp.Agg(PhysicalOp.Exchange(exchangeChild), AggForm.CountByKey, _),
           ) =>
         (inner, exchangeChild)
       case _ => fail(s"countByKey lowered to ${op.shape}")
-    val ordinals = ColumnUse.ordinals(plan, op)
+    val ordinals = ColumnUse.ordinals(op)
     val selected = FilterChain
       .selected(source, child, None, preserveAbsence = false, ordinals)
       .getOrElse(fail("filter stack did not select"))

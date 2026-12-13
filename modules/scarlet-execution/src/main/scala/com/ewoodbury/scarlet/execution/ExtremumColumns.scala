@@ -17,7 +17,7 @@ private[execution] object ExtremumColumns:
   def accepts(plan: Plan[_], op: PhysicalOp): Boolean = (plan, op) match
     case (
           Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.Extremum(_))), _),
-          PhysicalOp.Agg(PhysicalOp.Exchange(_), AggForm.IntExtremum(_)),
+          PhysicalOp.Agg(PhysicalOp.Exchange(_), AggForm.IntExtremum(_), _),
         ) =>
       true
     case _ => false
@@ -31,7 +31,7 @@ private[execution] object ExtremumColumns:
   ): Columns = (plan, op) match
     case (
           Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.Extremum(minimum))), Vector(source)),
-          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.IntExtremum(_)),
+          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.IntExtremum(_), _),
         ) =>
       require(selectedPartition.isEmpty, "a partition selector cannot run an aggregate")
       Columns.Pairs(

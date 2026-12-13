@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.core.{AggKind, Plan}
 import com.ewoodbury.scarlet.execution.schema.ColumnBinding.Operator
 import com.ewoodbury.scarlet.execution.schema.{ColumnBinding, KernelChoice}
 
@@ -34,8 +34,10 @@ private[execution] object KeyValueLowering:
     lowerChild(source) match
       case Some(child) if tagged(child, Operator.Keys) && PairKinds.accepts(child.kind) =>
         AggLower.count(child) match
-          case Some(counted) => Some(PhysicalOp.Column(counted, 0))
-          case None =>
+          // The count node is the witness; the group kind tells the walks it reads keys only.
+          case Some(PhysicalOp.Agg(input, form, _)) =>
+            Some(PhysicalOp.Column(PhysicalOp.Agg(input, form, AggKind.GroupByKey), 0))
+          case _ =>
             LoweringTrace.note("KeysOp", child.kind, "KeyValueLowering")
             None
       case Some(child) =>

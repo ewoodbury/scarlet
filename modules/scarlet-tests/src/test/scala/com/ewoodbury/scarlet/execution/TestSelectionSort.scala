@@ -378,7 +378,7 @@ class TestSelectionSort extends SelectionSortSupport:
         filterOp,
         selectedPartition = None,
         preserveAbsence = true,
-        ColumnUse.ordinals(filteredPlan, filterOp),
+        ColumnUse.ordinals(filterOp),
       )
       .isDefined shouldBe true
   }
@@ -419,7 +419,7 @@ class TestSelectionSort extends SelectionSortSupport:
         project,
         selectedPartition = None,
         preserveAbsence = true,
-        ColumnUse.ordinals(sortPlan, project),
+        ColumnUse.ordinals(project),
       ) shouldBe Option.empty[Vector[Selected]]
     IntPairProject.resetPublishedForTest()
     IntTopN.resetBatchesForTest()
@@ -481,7 +481,7 @@ class TestSelectionSort extends SelectionSortSupport:
         mapped,
         selectedPartition = None,
         preserveAbsence = true,
-        ColumnUse.ordinals(sortPlan, mapped),
+        ColumnUse.ordinals(mapped),
       ) shouldBe Option.empty[Vector[Selected]]
     MapIntKey.resetPublishedForTest()
     IntTopN.resetBatchesForTest()
@@ -564,7 +564,7 @@ class TestSelectionSort extends SelectionSortSupport:
         mapped,
         selectedPartition = None,
         preserveAbsence = true,
-        ColumnUse.ordinals(sortPlan, mapped),
+        ColumnUse.ordinals(mapped),
       ) shouldBe Option.empty[Vector[Selected]]
     MapIntKey.resetPublishedForTest()
     IntTopN.resetBatchesForTest()
@@ -664,7 +664,7 @@ class TestSelectionSort extends SelectionSortSupport:
         mapped,
         selectedPartition = None,
         preserveAbsence = true,
-        ColumnUse.ordinals(sortPlan, mapped),
+        ColumnUse.ordinals(mapped),
       ) shouldBe Option.empty[Vector[Selected]]
     MapIntKey.resetPublishedForTest()
     RankSplit.resetForTest()

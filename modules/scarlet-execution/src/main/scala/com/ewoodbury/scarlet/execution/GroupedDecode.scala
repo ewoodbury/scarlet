@@ -29,8 +29,8 @@ private[execution] object GroupedDecode:
       lowerNode: Plan[_] => Option[PhysicalOp],
   ): Option[PhysicalOp] = base match
     case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), _) =>
-      lowerNode(base).collect { case group @ PhysicalOp.Agg(_, AggForm.GroupByKey) =>
-        PhysicalOp.Agg(group, AggForm.GroupedDecode)
+      lowerNode(base).collect { case group @ PhysicalOp.Agg(_, AggForm.GroupByKey, _) =>
+        PhysicalOp.Agg(group, AggForm.GroupedDecode, AggKind.GroupByKey)
       }
     case _ => None
 

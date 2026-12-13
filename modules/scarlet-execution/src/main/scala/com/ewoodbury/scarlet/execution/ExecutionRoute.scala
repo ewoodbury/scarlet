@@ -92,7 +92,7 @@ private[execution] object ExecutionRoute:
             Some(
               Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.ReduceByKey(fn))), Vector(source)),
             ),
-            PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.HashAggregate(_)),
+            PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.HashAggregate(_), _),
           ) =>
         reduceArm(source, child, fn) match
           case Arm.IntLongReduce => true

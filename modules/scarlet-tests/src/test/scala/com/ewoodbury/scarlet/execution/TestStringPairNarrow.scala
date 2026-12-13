@@ -302,7 +302,7 @@ class TestStringPairNarrow extends AnyFlatSpec with Matchers with BeforeAndAfter
 
   private def demand[A](collection: DistCollection[A]): Set[Int] =
     val op = ColumnarPlanner.lower(collection.plan).getOrElse(fail("expected a columnar plan"))
-    ColumnUse.ordinals(collection.plan, op)
+    ColumnUse.ordinals(op)
 
   private def schemas[A](collection: DistCollection[A]): Seq[IndexedSeq[LogicalType]] =
     batches(collection).map(_.schema)

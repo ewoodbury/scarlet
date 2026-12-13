@@ -13,10 +13,10 @@ private[execution] object PhysicalOpShape:
     // A typed join prints the kernel name, so pins stay `HashJoin(...)`.
     case TypedJoin(left, right, choice, _) =>
       s"${choice.tag}(${left.shape}, ${right.shape})"
-    case Agg(child, AggForm.IntExtremum(minimum)) =>
+    case Agg(child, AggForm.IntExtremum(minimum), _) =>
       val which = if minimum then "min" else "max"
       s"IntExtremum(${child.shape},$which)"
-    case Agg(child, form) =>
+    case Agg(child, form, _) =>
       s"${form.productPrefix}(${child.shape})"
     case Sort(child, form) =>
       s"${form.productPrefix}(${child.shape})"

@@ -50,7 +50,11 @@ class TestIntLongGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     lowered.map(_.shape) shouldBe Some("GroupByKey(Exchange(IntLongMapValue(Scan)))")
     lowered match
       case Some(
-            PhysicalOp.Agg(PhysicalOp.Exchange(_: PhysicalOp.IntLongMapValue), AggForm.GroupByKey),
+            PhysicalOp.Agg(
+              PhysicalOp.Exchange(_: PhysicalOp.IntLongMapValue),
+              AggForm.GroupByKey,
+              _,
+            ),
           ) =>
         succeed
       case other => fail(s"expected the int-long group, got $other")

@@ -52,6 +52,7 @@ class TestFoundationLock extends FoundationPaths:
       case PhysicalOp.Agg(
             PhysicalOp.Exchange(_: PhysicalOp.IntLongMapValue),
             AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntLongSum),
+            _,
           ) =>
         succeed
       case other => fail(s"expected an int-long sum aggregate, got $other")

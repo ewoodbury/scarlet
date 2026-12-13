@@ -45,8 +45,8 @@ class TestIntPairFilterJoin extends AnyFlatSpec with Matchers with BeforeAndAfte
     val left = filtered(keys, values)
     val right = DistCollection.ofIntPairs(probeKeys, probeValues, 2)
     val joined = left.shuffleHashJoin(right)
-    val (plan, op, leftPlan, leftOp, rightPlan, rightOp) = lowered(joined.plan)
-    val ordinals = ColumnUse.ordinals(plan, op)
+    val (_, op, leftPlan, leftOp, rightPlan, rightOp) = lowered(joined.plan)
+    val ordinals = ColumnUse.ordinals(op)
 
     IntPairFilterEncode.tryBatches(leftPlan, leftOp, ordinals).isDefined shouldBe true
     IntPairFilterEncode.tryBatches(rightPlan, rightOp, ordinals).isEmpty shouldBe true
@@ -118,8 +118,8 @@ class TestIntPairFilterJoin extends AnyFlatSpec with Matchers with BeforeAndAfte
       .filterValues((value: Int) => value >= 0)
     val right = DistCollection.ofIntPairs(Array(1, 1), Array(10, 11), 1)
     val joined = left.shuffleHashJoin(right)
-    val (plan, op, leftPlan, leftOp, rightPlan, rightOp) = lowered(joined.plan)
-    val ordinals = ColumnUse.ordinals(plan, op)
+    val (_, op, leftPlan, leftOp, rightPlan, rightOp) = lowered(joined.plan)
+    val ordinals = ColumnUse.ordinals(op)
 
     IntPairFilterEncode.tryBatches(leftPlan, leftOp, ordinals).isEmpty shouldBe true
     val folded = triples(
@@ -129,8 +129,8 @@ class TestIntPairFilterJoin extends AnyFlatSpec with Matchers with BeforeAndAfte
   }
 
   private def agree(joined: DistCollection[(Int, (Int, Int))]): Unit =
-    val (plan, op, leftPlan, leftOp, rightPlan, rightOp) = lowered(joined.plan)
-    val ordinals = ColumnUse.ordinals(plan, op)
+    val (_, op, leftPlan, leftOp, rightPlan, rightOp) = lowered(joined.plan)
+    val ordinals = ColumnUse.ordinals(op)
     val folded = triples(
       JoinArms.inner(leftPlan, rightPlan, leftOp, rightOp, None, true, ordinals),
     )
