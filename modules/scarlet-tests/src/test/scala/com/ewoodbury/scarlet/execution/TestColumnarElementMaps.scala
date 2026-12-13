@@ -1,6 +1,5 @@
 package com.ewoodbury.scarlet.execution
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.DistCollection
@@ -11,16 +10,8 @@ import com.ewoodbury.scarlet.core.Plan
  */
 class TestColumnarElementMaps
     extends AnyFlatSpec
-    with BeforeAndAfterEach
+    with ContractConfLifecycle
     with ColumnarContractFixture:
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    installContractConf()
-
-  override def afterEach(): Unit =
-    restoreContractConf()
-    ()
 
   "the columnar contract" should "refuse a boolean project after a filter and run the mapper once per survivor" in {
     booleanFilterThenMap.observe()
