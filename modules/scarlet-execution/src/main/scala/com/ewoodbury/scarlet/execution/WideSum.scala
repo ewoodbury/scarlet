@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.{ColumnReduce, WideDecimal}
+import com.ewoodbury.scarlet.columnar.ColumnReduce
 import com.ewoodbury.scarlet.core.{ColumnKind, Plan, WideRow}
 
 /**

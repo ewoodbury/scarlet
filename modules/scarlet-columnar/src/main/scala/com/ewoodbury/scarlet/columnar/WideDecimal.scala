@@ -163,11 +163,6 @@ object WideDecimal:
       DecimalRules.compare(value, valueScale, constant, scale) == 0
     }
 
-  private def refuse(): Nothing =
-    throw new IllegalArgumentException(
-      s"decimal value does not fit precision ${DecimalRules.MaxPrecision}",
-    )
-
   private def decimals(kind: ColumnKind): (Int, Int) = kind match
     case ColumnKind.Decimal(precision, scale) => (precision, scale)
     case other => throw new IllegalArgumentException(s"decimal result $other")

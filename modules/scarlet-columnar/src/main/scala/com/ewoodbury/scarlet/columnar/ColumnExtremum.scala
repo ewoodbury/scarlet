@@ -90,14 +90,3 @@ object ColumnExtremum:
 
   private def int64(batch: ColumnBatch, ordinal: Int): Int64Column =
     ColumnKernel.asInt64(ColumnKernel.columnAt(batch, ordinal), ordinal)
-
-  private def float64(batch: ColumnBatch, ordinal: Int): Float64Column =
-    ColumnKernel.asFloat64(ColumnKernel.columnAt(batch, ordinal), ordinal)
-
-  private def float32(batch: ColumnBatch, ordinal: Int): Float32Column =
-    ColumnKernel.columnAt(batch, ordinal) match
-      case column: Float32Column => column
-      case other =>
-        throw new IllegalArgumentException(
-          s"column $ordinal is ${other.logicalType}, expected Float32",
-        )
