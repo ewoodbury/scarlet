@@ -23,20 +23,16 @@ class TestLongPairFilter
     extends AnyFlatSpec
     with Matchers
     with BeforeAndAfterEach
-    with RowPathSupport:
+    with RowPathSupport
+    with ConfLifecycle:
 
-  private val original = ScarletConf.get
+  private val original = originalConf
   private val aboveIntMax = Int.MaxValue.toLong + 1L
 
   override def beforeEach(): Unit =
     super.beforeEach()
     ScarletConf.set(original.copy(columnarExecution = true, threadPoolSize = 1))
     ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(original)
-    ()
 
   "filterKeys" should "drop a null key, keep a null value, and call the predicate twice" in {
     val calls = new AtomicInteger

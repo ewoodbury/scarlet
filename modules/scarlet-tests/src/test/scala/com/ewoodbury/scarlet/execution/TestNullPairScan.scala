@@ -25,19 +25,15 @@ class TestNullPairScan
     with Matchers
     with BeforeAndAfterEach
     with RowPathSupport
-    with NullIntPair:
+    with NullIntPair
+    with ConfLifecycle:
 
-  private val original = ScarletConf.get
+  private val original = originalConf
 
   override def beforeEach(): Unit =
     super.beforeEach()
     ScarletRuntime.get.shuffle.clear()
     ScarletConf.set(original.copy(columnarExecution = true, threadPoolSize = 1))
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(original)
-    ()
 
   "count" should "include a null value the key filter keeps and publish no batch" in {
     val kept = source.filterKeys((key: Int) => key > 0)

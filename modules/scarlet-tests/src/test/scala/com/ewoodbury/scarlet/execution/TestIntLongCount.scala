@@ -9,7 +9,6 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.ScarletConf
 import com.ewoodbury.scarlet.execution.SuiteFixtures.nullKeys
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
  * `countByKey` after `mapValues` to long hashes the int key. The long value is not read.
@@ -24,19 +23,18 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
     "org.wartremover.warts.Null",
   ),
 )
-class TestIntLongCount extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestIntLongCount
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with ConfLifecycle:
 
-  private val original = ScarletConf.get
+  private val original = originalConf
 
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
     ScarletConf.set(original.copy(columnarExecution = true, threadPoolSize = 1))
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(original)
-    ()
 
   it should "count keys after a value widens to long" in {
     val calls = new AtomicInteger

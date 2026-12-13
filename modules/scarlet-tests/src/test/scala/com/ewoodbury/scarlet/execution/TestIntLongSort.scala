@@ -28,19 +28,15 @@ class TestIntLongSort
     extends AnyFlatSpec
     with Matchers
     with BeforeAndAfterEach
-    with RowPathSupport:
+    with RowPathSupport
+    with ConfLifecycle:
 
-  private val original = ScarletConf.get
+  private val original = originalConf
 
   override def beforeEach(): Unit =
     super.beforeEach()
     ScarletConf.set(original.copy(columnarExecution = true, threadPoolSize = 1))
     ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(original)
-    ()
 
   "sortByIntLongKey" should "order present keys and keep one filter" in {
     val widened = DistCollection

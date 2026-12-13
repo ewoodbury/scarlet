@@ -20,9 +20,13 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * [[StringHashCount.byKey]] and [[StringHashReduce.byKey]] do not move the selected counters. The
  * allowlist pins for these two labels are `byKeySelected`. A blank pin is not that route.
  */
-class TestStringSlotStack extends AnyFlatSpec with BeforeAndAfterEach with SlotStackSupport:
+class TestStringSlotStack
+    extends AnyFlatSpec
+    with BeforeAndAfterEach
+    with SlotStackSupport
+    with ConfLifecycle:
 
-  private val saved = ScarletConf.get
+  private val saved = originalConf
 
   override def beforeEach(): Unit =
     ScarletConf.set(saved.copy(columnarExecution = true))
@@ -31,11 +35,6 @@ class TestStringSlotStack extends AnyFlatSpec with BeforeAndAfterEach with SlotS
     StringHashReduce.resetByKeyForTest()
     HashCount.resetByKeyForTest()
     HashReduce.resetByKeyForTest()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(saved)
-    ()
 
   "countByKey of two slots above string mapValues" should "run byKeySelected" in {
     val counted = stack.countByKey
