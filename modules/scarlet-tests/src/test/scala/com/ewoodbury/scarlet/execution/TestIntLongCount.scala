@@ -7,7 +7,8 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.execution.SuiteFixtures.nullKeys
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -69,22 +70,3 @@ class TestIntLongCount extends AnyFlatSpec with Matchers with BeforeAndAfterEach
       .lower(widened.reduceByKey[Int, Long]((left: Long, _: Long) => left).plan)
       .map(_.shape) shouldBe Some("IntLongHashAggregate(Exchange(IntLongMapValue(Scan)))")
   }
-
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Null",
-    ),
-  )
-  private def nullKeys: DistCollection[(Int, Int)] =
-    def cell(key: Any, value: Int): (Int, Int) =
-      Tuple2(key, Int.box(value)).asInstanceOf[(Int, Int)]
-    DistCollection(
-      Plan.Source(
-        Seq(
-          Partition(Seq(cell(1, 4), cell(null, 9), cell(1, 5))),
-          Partition(Seq(cell(2, 6), cell(null, 8), cell(2, 7))),
-        ),
-      ),
-    )

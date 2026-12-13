@@ -5,7 +5,6 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
  * TPC-H 11. Supply cost times available quantity, for Germany, above a fraction of that total. The
@@ -23,21 +22,6 @@ class TestSqlQ11 extends AnyFlatSpec with Matchers with SqlBatch:
     columnar.map(_.cells) shouldBe expected
     shape shouldBe "WideProject(WideSort(WideFilter2(WideGroupList(WideCompute(WideBroadcastJoin(WideProject(WideBroadcastJoin(Scan,Scan)),WideProject(WideFilter1(Scan))))))))"
   }
-
-  private def both(
-      statement: String,
-      input: Map[String, DistCollection[WideRow]],
-  ): (List[WideRow], List[WideRow], String) =
-    def read(columnar: Boolean): (List[WideRow], String) =
-      ScarletConf.set(base.copy(columnarExecution = columnar))
-      Sql.run(statement, input) match
-        case SqlResult.Rows(rows) =>
-          val lowered = ColumnarPlanner.lower(rows.plan).map(_.shape).getOrElse("none")
-          (rows.collect().toList, lowered)
-        case SqlResult.Value(_, _) => fail("expected rows")
-    val columnar = read(true)
-    val plain = read(false)
-    (columnar._1, plain._1, columnar._2)
 
   private def sql: String =
     """select ps_partkey, sum(ps_supplycost * ps_availqty) as value

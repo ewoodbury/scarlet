@@ -5,7 +5,6 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
  * TPC-H 22. Country codes from the phone, above the average positive balance of those codes, with
@@ -23,21 +22,6 @@ class TestSqlQ22 extends AnyFlatSpec with Matchers with SqlBatch:
     columnar.map(_.cells) shouldBe expected
     shape should not be "none"
   }
-
-  private def both(
-      statement: String,
-      input: Map[String, DistCollection[WideRow]],
-  ): (List[WideRow], List[WideRow], String) =
-    def read(columnar: Boolean): (List[WideRow], String) =
-      ScarletConf.set(base.copy(columnarExecution = columnar))
-      Sql.run(statement, input) match
-        case SqlResult.Rows(rows) =>
-          val lowered = ColumnarPlanner.lower(rows.plan).map(_.shape).getOrElse("none")
-          (rows.collect().toList, lowered)
-        case SqlResult.Value(_, _) => fail("expected rows")
-    val columnar = read(true)
-    val plain = read(false)
-    (columnar._1, plain._1, columnar._2)
 
   private def sql: String =
     """select cntrycode, count(*) as numcust, sum(c_acctbal) as totacctbal

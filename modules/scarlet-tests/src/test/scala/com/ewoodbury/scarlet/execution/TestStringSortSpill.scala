@@ -9,7 +9,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
-import com.ewoodbury.scarlet.execution.SuiteFixtures.deleteTree
+import com.ewoodbury.scarlet.execution.SuiteFixtures.{deleteTree, rowOf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
 
@@ -605,16 +605,6 @@ class TestStringSortSpill extends AnyFlatSpec with Matchers with BeforeAndAfterE
   private def collect[A](collection: DistCollection[A]): List[A] =
     ScarletRuntime.get.shuffle.clear()
     collection.collect().toList
-
-  private def rowOf[A](collection: DistCollection[A]): List[A] =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      collection.collect().toList
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()
 
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   private def nullKey(value: Int): (String, Int) = (null: String) -> value

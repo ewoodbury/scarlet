@@ -370,7 +370,7 @@ class TestSqlDecimal extends AnyFlatSpec with Matchers with SqlBatch:
     columnar.map(_.cells) shouldBe List(Vector(Cell.Int32(4), Cell.Float64(share)))
   }
 
-  private def both(
+  protected override def both(
       sql: String,
       tables: Map[String, DistCollection[WideRow]],
   ): (List[WideRow], List[WideRow], String) =

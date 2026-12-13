@@ -21,7 +21,7 @@ class TestSqlQ6 extends AnyFlatSpec with Matchers with SqlBatch:
     columnar.map(_.cells) shouldBe List(Vector(Cell.Decimal(18, 4, 85000L)))
   }
 
-  private def both(
+  protected override def both(
       statement: String,
       input: Map[String, DistCollection[WideRow]],
   ): (List[WideRow], List[WideRow], String) =

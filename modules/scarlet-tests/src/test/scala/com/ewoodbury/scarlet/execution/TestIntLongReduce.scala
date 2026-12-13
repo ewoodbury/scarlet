@@ -7,6 +7,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.{ScarletConf, TypedAggregate}
+import com.ewoodbury.scarlet.execution.SuiteFixtures.{columnar, pairs}
 import com.ewoodbury.scarlet.execution.schema.Layout
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
@@ -197,18 +198,8 @@ class TestIntLongReduce
   ): Seq[(Int, Long)] =
     columnar(pairs(rows).mapValues((value: Int) => value.toLong).reduceByKey[Int, Long](op))
 
-  private def pairs(rows: Seq[(Int, Int)]): DistCollection[(Int, Int)] =
-    DistCollection(rows, 1)
-
   private def shape(collection: DistCollection[_]): String =
     ColumnarPlanner.lower(collection.plan).map(_.shape).getOrElse("none")
-
-  private def columnar[A](collection: DistCollection[A]): Seq[A] =
-    ColumnarPlanner
-      .tryRun(collection.plan)
-      .getOrElse(fail(s"stayed on the row path: ${collection.plan}"))
-      .flatMap(_.data)
-      .toList
 
   private def triples(collection: DistCollection[(Int, Int, Long)]): Seq[(Int, Int, Long)] =
     columnar(collection)

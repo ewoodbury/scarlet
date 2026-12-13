@@ -8,6 +8,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.execution.SuiteFixtures.rowOf
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -276,16 +277,6 @@ class TestStringPairNarrow extends AnyFlatSpec with Matchers with BeforeAndAfter
     val lowered =
       ColumnarPlanner.tryRun(collection.plan).getOrElse(fail("stayed on the row path"))
     lowered.flatMap(_.data).toList
-
-  private def rowOf[A](collection: DistCollection[A]): Seq[A] =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      collection.collect().toList
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()
 
   private def stayedOnRows[A](collection: DistCollection[A]): Seq[A] =
     ColumnMetrics.withSink(new CountingSink) {
