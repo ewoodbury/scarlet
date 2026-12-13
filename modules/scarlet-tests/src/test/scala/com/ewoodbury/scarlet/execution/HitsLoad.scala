@@ -6,6 +6,15 @@ package com.ewoodbury.scarlet.execution
  * An integer is a long, so a value above `Int32` still loads. A date is a day count. A timestamp
  * is seconds. Text is UTF-8. There is no unsigned type.
  */
+enum LoadKind:
+  case Int64
+  case Utf8
+  case Day
+  case Epoch
+
+/** One file column, in file order. */
+final case class LoadField(name: String, kind: LoadKind)
+
 object HitsLoad:
   val fields: Vector[LoadField] = Vector(
     LoadField("WatchID", LoadKind.Int64),

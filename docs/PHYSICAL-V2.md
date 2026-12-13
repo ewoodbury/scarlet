@@ -135,7 +135,7 @@ Production actions (collect, take, count, sum, and the tryRun-miss path) go thro
   grouped decimal sum and count already exist. Decimal min and max now keep the source
   precision and scale, skip nulls, and are null when nothing was present. A one-key or
   two-key or longer decimal sort lowers onto Executor. SQL UNION ALL of compatible selects lowers onto Executor through the existing union plan. Remaining decimal work is a broader
-  external conformance set; a small DuckDB slice now runs in CI. `LoadKind.Scaled` is a decimal at precision 18.
+  external conformance set; a small DuckDB slice now runs in CI.
   `avg(decimal)` divides the decimal sum by the present count at the existing decimal quotient
   scale. Distinct, group keys, and join keys use the canonical scaled long, so equal values at
   different scales are one group.

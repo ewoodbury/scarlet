@@ -229,10 +229,6 @@ class TestClickStatements extends AnyFlatSpec with Matchers with SqlBatch:
         case LoadKind.Epoch => WideInput.longs(field.name, Array(epoch))
         case LoadKind.Utf8 => WideInput.strings(field.name, Array(textOf(field.name)))
         case LoadKind.Int64 => WideInput.longs(field.name, Array(longOf(field.name)))
-        case LoadKind.Int32 => WideInput.ints(field.name, Array(1))
-        case LoadKind.Float64 => WideInput.doubles(field.name, Array(1.0))
-        case LoadKind.Bool => WideInput.bools(field.name, Array(true))
-        case LoadKind.Scaled(scale) => WideInput.decimals(field.name, 18, scale, Array(1L))
     }
     DistCollection.ofColumns(inputs, 1)
 
