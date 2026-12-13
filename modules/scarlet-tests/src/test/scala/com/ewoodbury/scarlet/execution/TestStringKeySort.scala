@@ -6,6 +6,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.execution.SuiteFixtures.rowOf
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -452,16 +453,6 @@ class TestStringKeySort extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     try
       ScarletConf.set(saved.copy(columnarBatchSize = batch, columnarExecution = true))
       collect(collection)
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()
-
-  private def rowOf[A](collection: DistCollection[A]): List[A] =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      collection.collect().toList
     finally
       ScarletConf.set(saved)
       ScarletRuntime.get.shuffle.clear()

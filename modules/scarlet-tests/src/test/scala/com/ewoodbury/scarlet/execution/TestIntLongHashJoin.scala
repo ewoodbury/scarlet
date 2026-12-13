@@ -5,6 +5,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.{Plan, ScarletConf, TypedJoin}
+import com.ewoodbury.scarlet.execution.SuiteFixtures.{columnar, pairs}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -116,20 +117,10 @@ class TestIntLongHashJoin
   private def widened(keys: Array[Int], values: Array[Int]): DistCollection[(Int, Long)] =
     DistCollection.ofIntPairs(keys, values, 2).mapValues((value: Int) => value.toLong)
 
-  private def pairs(rows: Seq[(Int, Int)]): DistCollection[(Int, Int)] =
-    DistCollection(rows, 1)
-
   private def shape(collection: DistCollection[_]): String = shape(collection.plan)
 
   private def shape(plan: Plan[_]): String =
     ColumnarPlanner.lower(plan).map(_.shape).getOrElse("none")
-
-  private def columnar[A](collection: DistCollection[A]): Seq[A] =
-    ColumnarPlanner
-      .tryRun(collection.plan)
-      .getOrElse(fail(s"stayed on the row path: ${collection.plan}"))
-      .flatMap(_.data)
-      .toList
 
   private def cell(key: java.lang.Integer, value: java.lang.Integer): (Int, Int) =
     Tuple2(key, value).asInstanceOf[(Int, Int)]

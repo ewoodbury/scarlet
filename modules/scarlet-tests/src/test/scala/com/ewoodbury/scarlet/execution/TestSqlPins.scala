@@ -495,7 +495,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
     columnar shouldBe rows
     columnar
 
-  private def both(
+  protected override def both(
       sql: String,
       tables: Map[String, DistCollection[WideRow]],
   ): (List[WideRow], List[WideRow], String) =
