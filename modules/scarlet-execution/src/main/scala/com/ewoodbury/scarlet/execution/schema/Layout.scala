@@ -67,7 +67,7 @@ private[execution] object Layout:
       Output.Opaque("wide row")
     case PhysicalOp.Scan(kind, _) =>
       columns(kind)
-    case PhysicalOp.Filter(child, _) =>
+    case PhysicalOp.Filter(child, _, _) =>
       known(child)
     case PhysicalOp.Exchange(child) =>
       known(child)
@@ -75,7 +75,7 @@ private[execution] object Layout:
       AssumedIntLong
     case PhysicalOp.Project(child) =>
       known(child)
-    case PhysicalOp.MapKey(child) =>
+    case PhysicalOp.MapKey(child, _) =>
       mapKey(child)
     case PhysicalOp.Agg(_, AggForm.GroupedDecode) =>
       Grouped
@@ -91,7 +91,7 @@ private[execution] object Layout:
       known(node.child) match
         case kept: Output.IntLongPairs => kept
         case _ => columns(node.kind)
-    case PhysicalOp.IntLongMapValue(child) =>
+    case PhysicalOp.IntLongMapValue(child, _) =>
       intLongPairs(child)
     case PhysicalOp.Agg(_, AggForm.GroupByKey) =>
       Grouped

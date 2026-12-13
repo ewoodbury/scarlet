@@ -97,18 +97,18 @@ private[execution] object AggLower:
   private def countHashProject(child: PhysicalOp): Option[PhysicalOp] = child match
     case PhysicalOp.Project(under) =>
       HintedJoin.hashedUnder(under).map(joined => PhysicalOp.Project(joined))
-    case PhysicalOp.Filter(PhysicalOp.Project(under), slot) if countKeyOrValue(slot) =>
+    case PhysicalOp.Filter(PhysicalOp.Project(under), slot, predicate) if countKeyOrValue(slot) =>
       HintedJoin.hashedInner(under).map { joined =>
-        PhysicalOp.Filter(PhysicalOp.Project(joined), slot)
+        PhysicalOp.Filter(PhysicalOp.Project(joined), slot, predicate)
       }
     case _ => None
 
   private def countIntLongProject(child: PhysicalOp): Boolean = child match
     case PhysicalOp.Project(under) if HintedJoin.hintedJoin(under) => false
-    case PhysicalOp.Filter(PhysicalOp.Project(under), slot)
+    case PhysicalOp.Filter(PhysicalOp.Project(under), slot, _)
         if countKeyOrValue(slot) && !HintedJoin.hintedJoin(under) =>
       true
-    case PhysicalOp.Filter(_, _) => false
+    case PhysicalOp.Filter(_, _, _) => false
     case _ =>
       child.kind match
         case PhysicalOp.Kind.Triples => PhysicalSchema.isIntLong(child.schema)
@@ -158,7 +158,7 @@ private[execution] object AggLower:
     case _ => false
 
   private def reduceIntLongProject(child: PhysicalOp): Boolean = child match
-    case PhysicalOp.Filter(_, _) => false
+    case PhysicalOp.Filter(_, _, _) => false
     case PhysicalOp.Project(under) if HintedJoin.hintedJoin(under) => false
     case _ =>
       child.kind match

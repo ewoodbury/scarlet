@@ -39,17 +39,17 @@ private[execution] object ColumnUse:
       walk(source, child, Set(1))
     case (_, PhysicalOp.Column(child, ordinal)) =>
       planChild(plan).fold(fullWidth(op))(source => walk(source, child, Set(ordinal)))
-    case (Plan.FilterKeysOp(source, _), PhysicalOp.Filter(child, PhysicalOp.Slot.Key)) =>
+    case (Plan.FilterKeysOp(source, _), PhysicalOp.Filter(child, PhysicalOp.Slot.Key, _)) =>
       walk(source, child, parent union Set(0))
-    case (Plan.FilterValuesOp(source, _), PhysicalOp.Filter(child, PhysicalOp.Slot.Value)) =>
+    case (Plan.FilterValuesOp(source, _), PhysicalOp.Filter(child, PhysicalOp.Slot.Value, _)) =>
       walk(source, child, parent union Set(1))
-    case (Plan.FilterOp(source, _), PhysicalOp.Filter(child, slot)) =>
+    case (Plan.FilterOp(source, _), PhysicalOp.Filter(child, slot, _)) =>
       walk(source, child, parent union slotDemand(slot))
-    case (Plan.MapValuesOp(source, _), PhysicalOp.MapValue(child)) =>
+    case (Plan.MapValuesOp(source, _), PhysicalOp.MapValue(child, _)) =>
       walk(source, child, parent union Set(0, 1))
-    case (Plan.MapValuesOp(source, _), PhysicalOp.IntLongMapValue(child)) =>
+    case (Plan.MapValuesOp(source, _), PhysicalOp.IntLongMapValue(child, _)) =>
       walk(source, child, parent union Set(0, 1))
-    case (Plan.MapIntKeyOp(source, _), PhysicalOp.MapKey(child)) =>
+    case (Plan.MapIntKeyOp(source, _), PhysicalOp.MapKey(child, _)) =>
       // The key is always read. A values-only parent still has to encode column 0.
       walk(source, child, parent union Set(0))
     case (Plan.MapOp(source, _), PhysicalOp.Project(child)) =>

@@ -27,7 +27,7 @@ private[execution] object PhysicalOpShape:
       // These literal names and the comma-space separator are pinned by the SQL shape tests.
       s"${if intersect then "WideIntersect" else "WideExcept"}(${set.left.shape}, ${set.right.shape})"
     case Scan(_, _) => "Scan"
-    case Filter(child, slot) => s"${slot.label}(${child.shape})"
+    case Filter(child, slot, _) => s"${slot.label}(${child.shape})"
     case Pipeline(child, steps) => s"Pipeline${steps.size}(${child.shape})"
     case _: Project | _: WideDistinct | _: WideWindow | _: Dedupe | _: Exchange | _: MapValue |
         _: IntLongMapValue | _: MapKey | _: WideGroup | _: WideGroupList | _: WideSort =>

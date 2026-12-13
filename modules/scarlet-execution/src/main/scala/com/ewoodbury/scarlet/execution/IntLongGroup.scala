@@ -23,7 +23,7 @@ private[execution] object IntLongGroup:
       preserveAbsence: Boolean,
       ordinals: Set[Int],
   ): Columns = (source, child) match
-    case (Plan.MapValuesOp(input, mapper), PhysicalOp.IntLongMapValue(under)) =>
+    case (Plan.MapValuesOp(input, _), PhysicalOp.IntLongMapValue(under, mapper)) =>
       val pairs = ColumnarInterpreter.pairsOf(
         ColumnarInterpreter.interpretAt(input, under, None, preserveAbsence, ordinals),
       )

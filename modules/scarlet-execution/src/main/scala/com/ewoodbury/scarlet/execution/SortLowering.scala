@@ -224,12 +224,12 @@ private[execution] object SortLowering:
    */
   private def intLongKeyChild(op: PhysicalOp): Boolean = op match
     case _: PhysicalOp.IntLongMapValue => true
-    case PhysicalOp.Filter(child, _) => intLongKeyChild(child)
+    case PhysicalOp.Filter(child, _, _) => intLongKeyChild(child)
     case _ => false
 
   /** [[intLongKeyChild]], or one [[PhysicalOp.MapValue]] of that child. */
   private def intLongValueChild(op: PhysicalOp): Boolean = op match
-    case PhysicalOp.MapValue(child) => intLongKeyChild(child)
+    case PhysicalOp.MapValue(child, _) => intLongKeyChild(child)
     case other => intLongKeyChild(other)
 
   /**
@@ -337,7 +337,7 @@ private[execution] object SortLowering:
    * map is [[slotAboveMapKey]], and that slot is a key-sort child.
    */
   private[execution] def pairMapKeyOnScan(op: PhysicalOp): Boolean = op match
-    case PhysicalOp.MapKey(child) if acceptsScanOrFilters(child, PhysicalOp.Kind.Pairs) =>
+    case PhysicalOp.MapKey(child, _) if acceptsScanOrFilters(child, PhysicalOp.Kind.Pairs) =>
       true
     case _ => false
 
@@ -347,7 +347,7 @@ private[execution] object SortLowering:
    * does not index the scan under the map. A slot above the map is not this shape.
    */
   private[execution] def pairMapValueOnScan(op: PhysicalOp): Boolean = op match
-    case PhysicalOp.MapValue(child)
+    case PhysicalOp.MapValue(child, _)
         if (op.kind eq PhysicalOp.Kind.Pairs) &&
           acceptsScanOrFilters(child, PhysicalOp.Kind.Pairs) =>
       true
@@ -358,7 +358,7 @@ private[execution] object SortLowering:
    * whole-row slot, a second slot, and a filter above anything else are not this shape.
    */
   private[execution] def slotAboveMapKey(op: PhysicalOp): Boolean = op match
-    case PhysicalOp.Filter(child, PhysicalOp.Slot.Key | PhysicalOp.Slot.Value) =>
+    case PhysicalOp.Filter(child, PhysicalOp.Slot.Key | PhysicalOp.Slot.Value, _) =>
       pairMapKeyOnScan(child)
     case _ => false
 
@@ -369,7 +369,7 @@ private[execution] object SortLowering:
    * projected rows.
    */
   private def intSlotAboveProject(op: PhysicalOp): Boolean = op match
-    case PhysicalOp.Filter(child, PhysicalOp.Slot.Key | PhysicalOp.Slot.Value) =>
+    case PhysicalOp.Filter(child, PhysicalOp.Slot.Key | PhysicalOp.Slot.Value, _) =>
       pairProjectOnScan(child)
     case _ => false
 
@@ -396,7 +396,7 @@ private[execution] object SortLowering:
 
   /** One long [[PhysicalOp.MapValue]] on a scan or a long-pair filter stack. */
   private def longMapValueOnScan(op: PhysicalOp): Boolean = op match
-    case PhysicalOp.MapValue(child)
+    case PhysicalOp.MapValue(child, _)
         if (op.kind eq PhysicalOp.Kind.LongPairs) &&
           acceptsScanOrFilters(child, PhysicalOp.Kind.LongPairs) =>
       true
@@ -406,7 +406,7 @@ private[execution] object SortLowering:
    * One key or value slot whose child is [[LongPairSlot.oneProject]]. The predicate is not read.
    */
   private def longSlotAboveProject(op: PhysicalOp): Boolean = op match
-    case PhysicalOp.Filter(child, PhysicalOp.Slot.Key | PhysicalOp.Slot.Value) =>
+    case PhysicalOp.Filter(child, PhysicalOp.Slot.Key | PhysicalOp.Slot.Value, _) =>
       LongPairSlot.oneProject(child)
     case _ => false
 
@@ -432,7 +432,7 @@ private[execution] object SortLowering:
 
   /** One string [[PhysicalOp.MapValue]] on a scan or a string-pair filter stack. */
   private def stringMapValueOnScan(op: PhysicalOp): Boolean = op match
-    case PhysicalOp.MapValue(child)
+    case PhysicalOp.MapValue(child, _)
         if (op.kind eq PhysicalOp.Kind.StringPairs) &&
           acceptsScanOrFilters(child, PhysicalOp.Kind.StringPairs) =>
       true
@@ -442,7 +442,7 @@ private[execution] object SortLowering:
    * One key or value slot whose child is [[StringPairSlot.oneProject]]. The predicate is not read.
    */
   private def slotFilterAboveProject(op: PhysicalOp): Boolean = op match
-    case PhysicalOp.Filter(child, PhysicalOp.Slot.Key | PhysicalOp.Slot.Value) =>
+    case PhysicalOp.Filter(child, PhysicalOp.Slot.Key | PhysicalOp.Slot.Value, _) =>
       StringPairSlot.oneProject(child)
     case _ => false
 
@@ -453,7 +453,7 @@ private[execution] object SortLowering:
    */
   private def acceptsScanOrFilters(op: PhysicalOp, kind: PhysicalOp.Kind): Boolean = op match
     case PhysicalOp.Scan(scanned, _) if scanned eq kind => true
-    case PhysicalOp.Filter(child, _) => acceptsScanOrFilters(child, kind)
+    case PhysicalOp.Filter(child, _, _) => acceptsScanOrFilters(child, kind)
     case _ => false
 
   def info(shuffleWidth: Int, layout: Layout): PartitioningInfo =

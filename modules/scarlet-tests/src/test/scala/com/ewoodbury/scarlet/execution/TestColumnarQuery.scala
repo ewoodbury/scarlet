@@ -55,10 +55,11 @@ class TestColumnarQuery extends AnyFlatSpec with Matchers with BeforeAndAfterEac
   it should "count a hand-built int filter and publish a batch" in {
     val filtered = ints.filter(value => value >= 0)
     filtered.plan match
-      case Plan.RelOp(Rel.FilterOpaque(Rel.ElemScan(_), _), Vector(source: Plan.Source[_])) =>
+      case Plan.RelOp(Rel.FilterOpaque(Rel.ElemScan(_), keep), Vector(source: Plan.Source[_])) =>
         val hand = PhysicalOp.Filter(
           PhysicalOp.Scan(PhysicalOp.Kind.Ints, source.partitions),
           PhysicalOp.Slot.Element,
+          keep,
         )
         ColumnarPlanner.lower(filtered.plan) shouldBe Some(hand)
         val sink = new CountingSink

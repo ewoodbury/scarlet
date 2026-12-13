@@ -18,7 +18,7 @@ private[execution] object BoolPipeline:
   ): Option[PhysicalOp] =
     steps.foldLeft(Option(child)) { (current, step) =>
       step match
-        case ColumnarPlanner.ElementStep.Filter(_) =>
-          current.map(op => PhysicalOp.Filter(op, PhysicalOp.Slot.Element))
+        case ColumnarPlanner.ElementStep.Filter(predicate) =>
+          current.map(op => PhysicalOp.Filter(op, PhysicalOp.Slot.Element, predicate))
         case ColumnarPlanner.ElementStep.Project(_) => None
     }

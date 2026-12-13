@@ -153,9 +153,9 @@ private[execution] object AggregateBinding:
   private final case class Peeled(op: PhysicalOp, selection: Vector[Selection.Step])
 
   private def slotPrefix(plan: Plan[_], op: PhysicalOp): Boolean = (plan, op) match
-    case (Plan.FilterKeysOp(_, _), PhysicalOp.Filter(_, PhysicalOp.Slot.Key)) => true
-    case (Plan.FilterValuesOp(_, _), PhysicalOp.Filter(_, PhysicalOp.Slot.Value)) => true
-    case (Plan.FilterOp(_, _), PhysicalOp.Filter(_, _)) => true
+    case (Plan.FilterKeysOp(_, _), PhysicalOp.Filter(_, PhysicalOp.Slot.Key, _)) => true
+    case (Plan.FilterValuesOp(_, _), PhysicalOp.Filter(_, PhysicalOp.Slot.Value, _)) => true
+    case (Plan.FilterOp(_, _), PhysicalOp.Filter(_, _, _)) => true
     case _ => false
 
   /** Steps for the filter prefix. A cast the compiler rejects is no steps, not a failed lower. */

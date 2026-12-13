@@ -16,8 +16,8 @@ private[execution] object HintedJoin:
 
   /** At most one triple filter, then the hinted join. The filter predicate is not read. */
   def hashedUnder(op: PhysicalOp): Option[PhysicalOp] = op match
-    case PhysicalOp.Filter(inner, slot) if tripleSlot(slot) =>
-      hashedInner(inner).map(joined => PhysicalOp.Filter(joined, slot))
+    case PhysicalOp.Filter(inner, slot, predicate) if tripleSlot(slot) =>
+      hashedInner(inner).map(joined => PhysicalOp.Filter(joined, slot, predicate))
     case other => hashedInner(other)
 
   /**
@@ -78,7 +78,7 @@ private[execution] object HintedJoin:
     case PhysicalOp.TypedJoin(_, _, KernelChoice.SortMergeJoin, _) |
         PhysicalOp.TypedJoin(_, _, KernelChoice.BroadcastJoin, _) =>
       true
-    case PhysicalOp.Filter(inner, _) => hintedJoin(inner)
+    case PhysicalOp.Filter(inner, _, _) => hintedJoin(inner)
     case _ => false
 
   private def tripleSlot(slot: PhysicalOp.Slot): Boolean = slot match

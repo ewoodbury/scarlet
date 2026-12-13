@@ -12,7 +12,7 @@ private[execution] object PhysicalOpKind:
 
   def of(op: PhysicalOp): PhysicalOp.Kind = op match
     case Scan(sourceKind, _) => sourceKind
-    case Filter(child, _) => child.kind
+    case Filter(child, _, _) => child.kind
     case Project(child) => child.kind
     case Pipeline(child, _) => child.kind
     case Union(left, _) => left.kind
@@ -31,13 +31,13 @@ private[execution] object PhysicalOpKind:
           case PhysicalOp.Kind.StringPairs if ordinal == 0 => PhysicalOp.Kind.Strings
           case PhysicalOp.Kind.StringPairs => PhysicalOp.Kind.Ints
           case _ => PhysicalOp.Kind.Ints
-    case MapValue(child) =>
+    case MapValue(child, _) =>
       child.kind match
         case PhysicalOp.Kind.LongPairs => PhysicalOp.Kind.LongPairs
         case PhysicalOp.Kind.StringPairs => PhysicalOp.Kind.StringPairs
         case _ => PhysicalOp.Kind.Pairs
-    case IntLongMapValue(child) => child.kind
-    case MapKey(_) => PhysicalOp.Kind.Pairs
+    case IntLongMapValue(child, _) => child.kind
+    case MapKey(_, _) => PhysicalOp.Kind.Pairs
     case Sort(_, SortForm.SortByIntKey | SortForm.SortByIntValueDesc) =>
       PhysicalOp.Kind.Pairs
     case Sort(_, SortForm.SortByLongKey | SortForm.SortByLongValueDesc) =>

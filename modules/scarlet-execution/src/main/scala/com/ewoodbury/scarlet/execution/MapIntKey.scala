@@ -49,8 +49,8 @@ private[execution] object MapIntKey:
    */
   def admitsColumn(op: PhysicalOp): Boolean = op match
     case _: PhysicalOp.MapKey => true
-    case PhysicalOp.Filter(_: PhysicalOp.MapKey, PhysicalOp.Slot.Key) => true
-    case PhysicalOp.Filter(_: PhysicalOp.MapKey, PhysicalOp.Slot.Value) => true
+    case PhysicalOp.Filter(_: PhysicalOp.MapKey, PhysicalOp.Slot.Key, _) => true
+    case PhysicalOp.Filter(_: PhysicalOp.MapKey, PhysicalOp.Slot.Value, _) => true
     case _ => false
 
   /**
@@ -58,7 +58,7 @@ private[execution] object MapIntKey:
    * the filtered key. Consecutive key maps, with no filter between them, are false.
    */
   def filtered(op: PhysicalOp): Boolean = op match
-    case PhysicalOp.Filter(child, _) => inTree(child) || filtered(child)
+    case PhysicalOp.Filter(child, _, _) => inTree(child) || filtered(child)
     case other => other.children.exists(filtered)
 
   /**
@@ -67,7 +67,7 @@ private[execution] object MapIntKey:
    */
   def keepsNull(op: PhysicalOp): Boolean = op match
     case _: PhysicalOp.MapKey => true
-    case PhysicalOp.Filter(child, _) => inTree(child)
+    case PhysicalOp.Filter(child, _, _) => inTree(child)
     case _ => false
 
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))

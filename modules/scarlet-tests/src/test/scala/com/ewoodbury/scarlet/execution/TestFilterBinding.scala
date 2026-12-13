@@ -83,12 +83,12 @@ class TestFilterBinding extends BindingSources:
 
   it should "not build a filter from Kind.Pairs when the binder returns None" in {
     val triples = PhysicalOp.Scan(PhysicalOp.Kind.Triples, Seq.empty)
-    val child = PhysicalOp.MapKey(PhysicalOp.Project(triples))
+    val child = PhysicalOp.MapKey(PhysicalOp.Project(triples), identity[Int])
     child.kind shouldBe PhysicalOp.Kind.Pairs
     Layout.known(child) shouldBe Layout.AssumedIntLong
     PhysicalSchema.isIntLongProject(child) shouldBe false
     ColumnBinding.resetChooseCallsForTest()
-    FilterBinding.slot(child, PhysicalOp.Slot.Key).shouldBeEmpty
+    FilterBinding.slot(child, PhysicalOp.Slot.Key, (_: Int) => true).shouldBeEmpty
     ColumnBinding.chooseCallsForTest should be > 0
     ColumnBinding.asked(child, Operator.FilterKeys).shouldBeEmpty
   }
@@ -171,7 +171,7 @@ class TestFilterBinding extends BindingSources:
     ColumnarPlanner.lower(plan)
 
   private def filterChild(lowered: Option[PhysicalOp]): PhysicalOp = lowered match
-    case Some(PhysicalOp.Filter(child, _)) => child
+    case Some(PhysicalOp.Filter(child, _, _)) => child
     case other => fail(s"expected a filter, got $other")
 
   private def className(lowered: Option[PhysicalOp]): String = lowered match

@@ -24,7 +24,7 @@ private[execution] object MapValueBinding:
    * [[Layout.AssumedIntLong]]. A kind match that never asks leaves
    * [[ColumnBinding.chooseCallsForTest]] at zero.
    */
-  def value(child: PhysicalOp): Option[PhysicalOp] =
+  def value(child: PhysicalOp, fn: AnyRef): Option[PhysicalOp] =
     if (ColumnBinding.asked(child, Operator.MapValues).contains(KernelChoice.MapValue)) then
-      Some(PhysicalOp.MapValue(child))
+      Some(PhysicalOp.MapValue(child, fn))
     else None

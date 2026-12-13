@@ -115,7 +115,7 @@ private[execution] object ColumnarQuery:
   @tailrec
   private def literalBase(op: PhysicalOp, seen: Int): Option[(PhysicalOp, Int)] = op match
     case scan @ PhysicalOp.Scan(PhysicalOp.Kind.Strings, _) => Some((scan, seen))
-    case PhysicalOp.Filter(child, PhysicalOp.Slot.Element) => literalBase(child, seen + 1)
+    case PhysicalOp.Filter(child, PhysicalOp.Slot.Element, _) => literalBase(child, seen + 1)
     case _ => None
 
   private def aligned(plan: Plan[_], op: PhysicalOp): Boolean = (plan, op) match

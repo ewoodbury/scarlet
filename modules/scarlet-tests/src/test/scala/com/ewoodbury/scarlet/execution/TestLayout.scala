@@ -41,10 +41,12 @@ class TestLayout extends AnyFlatSpec with Matchers:
   it should "copy a filter and an exchange, and report kind elsewhere" in {
     val projected = PhysicalOp.Project(triples)
     val tripleColumns = columns(LogicalType.Int32, LogicalType.Int32, LogicalType.Int32)
-    Layout.known(PhysicalOp.Filter(projected, PhysicalOp.Slot.Key)) shouldBe Layout.AssumedIntLong
+    Layout.known(
+      PhysicalOp.Filter(projected, PhysicalOp.Slot.Key, (_: Any) => true),
+    ) shouldBe Layout.AssumedIntLong
     Layout.known(PhysicalOp.Exchange(projected)) shouldBe Layout.AssumedIntLong
     Layout.known(
-      PhysicalOp.Pipeline(projected, List.fill(2)(ColumnarPlanner.ElementStep.Filter(()))),
+      PhysicalOp.Pipeline(projected, List.fill(2)(ColumnarPlanner.ElementStep.Filter((_: Any) => true))),
     ) shouldBe tripleColumns
     Layout.known(PhysicalOp.Union(projected, longs)) shouldBe tripleColumns
     Layout.known(PhysicalOp.Union(longs, ints)) shouldBe Layout.known(longs)
@@ -61,21 +63,27 @@ class TestLayout extends AnyFlatSpec with Matchers:
   }
 
   it should "rewrite a map key to int and copy the value" in {
-    Layout.known(PhysicalOp.MapKey(pairs)) shouldBe columns(LogicalType.Int32, LogicalType.Int32)
-    val projected = PhysicalOp.MapKey(PhysicalOp.Project(triples))
+    Layout.known(PhysicalOp.MapKey(pairs, identity[Int])) shouldBe columns(
+      LogicalType.Int32,
+      LogicalType.Int32,
+    )
+    val projected = PhysicalOp.MapKey(PhysicalOp.Project(triples), identity[Int])
     Layout.known(projected) shouldBe columns(LogicalType.Int32, LogicalType.Int64)
   }
 
   it should "copy the kind a map value already reports" in {
-    Layout.known(PhysicalOp.MapValue(pairs)) shouldBe columns(LogicalType.Int32, LogicalType.Int32)
-    Layout.known(PhysicalOp.MapValue(longPairs)) shouldBe
+    Layout.known(PhysicalOp.MapValue(pairs, identity[Int])) shouldBe columns(
+      LogicalType.Int32,
+      LogicalType.Int32,
+    )
+    Layout.known(PhysicalOp.MapValue(longPairs, identity[Int])) shouldBe
       columns(LogicalType.Int64, LogicalType.Int64)
-    Layout.known(PhysicalOp.MapValue(stringPairs)) shouldBe
+    Layout.known(PhysicalOp.MapValue(stringPairs, identity[Int])) shouldBe
       columns(LogicalType.Utf8Dict, LogicalType.Int32)
   }
 
   it should "name both columns of an int value widened to long" in {
-    val widened = PhysicalOp.IntLongMapValue(pairs)
+    val widened = PhysicalOp.IntLongMapValue(pairs, (v: Int) => v.toLong)
     widened.schema shouldBe PhysicalSchema.IntLong
     widened.kind shouldBe PhysicalOp.Kind.Pairs
     Layout.known(widened) match

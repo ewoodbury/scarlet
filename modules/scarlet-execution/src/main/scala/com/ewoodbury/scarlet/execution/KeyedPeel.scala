@@ -95,9 +95,9 @@ private[execution] object KeyedPeel:
   /** The plan and operator under one key or value slot filter. The two sides have to agree. */
   def underSlot(source: Plan[_], child: PhysicalOp): Option[(Plan[_], PhysicalOp)] =
     (source, child) match
-      case (Plan.FilterKeysOp(plan, _), PhysicalOp.Filter(op, PhysicalOp.Slot.Key)) =>
+      case (Plan.FilterKeysOp(plan, _), PhysicalOp.Filter(op, PhysicalOp.Slot.Key, _)) =>
         Some((plan, op))
-      case (Plan.FilterValuesOp(plan, _), PhysicalOp.Filter(op, PhysicalOp.Slot.Value)) =>
+      case (Plan.FilterValuesOp(plan, _), PhysicalOp.Filter(op, PhysicalOp.Slot.Value, _)) =>
         Some((plan, op))
       case _ => None
 
@@ -112,7 +112,7 @@ private[execution] object KeyedPeel:
   def deeperMap(plan: Plan[_], op: PhysicalOp): Boolean =
     val (underPlan, underOp) = PredicatePlan.childOf(plan, op)
     val physical = underOp match
-      case PhysicalOp.Project(_) | PhysicalOp.MapKey(_) | PhysicalOp.MapValue(_) |
+      case PhysicalOp.Project(_) | PhysicalOp.MapKey(_, _) | PhysicalOp.MapValue(_, _) |
           PhysicalOp.Pipeline(_, _) =>
         true
       case _ => false

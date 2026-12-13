@@ -253,12 +253,12 @@ private[execution] object PredicatePlan:
     case _ => missingFilter
 
   private def pairStack(plan: Plan[_]): PhysicalOp = plan match
-    case Plan.FilterOp(source, _) =>
-      PhysicalOp.Filter(pairStackChild(source), PhysicalOp.Slot.Row)
-    case Plan.FilterKeysOp(source, _) =>
-      PhysicalOp.Filter(pairStackChild(source), PhysicalOp.Slot.Key)
-    case Plan.FilterValuesOp(source, _) =>
-      PhysicalOp.Filter(pairStackChild(source), PhysicalOp.Slot.Value)
+    case Plan.FilterOp(source, keep) =>
+      PhysicalOp.Filter(pairStackChild(source), PhysicalOp.Slot.Row, keep)
+    case Plan.FilterKeysOp(source, keep) =>
+      PhysicalOp.Filter(pairStackChild(source), PhysicalOp.Slot.Key, keep)
+    case Plan.FilterValuesOp(source, keep) =>
+      PhysicalOp.Filter(pairStackChild(source), PhysicalOp.Slot.Value, keep)
     case _ => missingStack
 
   private def pairStackChild(plan: Plan[_]): PhysicalOp = plan match
@@ -297,23 +297,21 @@ private[execution] object PredicatePlan:
     loop(plan, op, Nil)
 
   private def one(plan: Plan[_], op: PhysicalOp): Option[(Plan[_], PhysicalOp, Layer)] =
-    (plan, op) match
-      case (Plan.FilterOp(source, predicate), PhysicalOp.Filter(child, slot)) =>
-        Some((source, child, Layer(predicate, slot)))
-      // A one-filter element rel lowers to one [[PhysicalOp.Filter]]. The closure is on the rel.
-      // The scan under that filter is the rel's source.
-      case (
-            Plan.RelOp(Rel.FilterOpaque(Rel.ElemScan(_), predicate), Vector(source)),
-            PhysicalOp.Filter(child, slot),
-          ) =>
-        Some((source, child, Layer(predicate, slot)))
-      case (Plan.FilterKeysOp(source, predicate), PhysicalOp.Filter(child, PhysicalOp.Slot.Key)) =>
-        Some((source, child, Layer(predicate, PhysicalOp.Slot.Key)))
-      case (
-            Plan.FilterValuesOp(source, predicate),
-            PhysicalOp.Filter(child, PhysicalOp.Slot.Value),
-          ) =>
-        Some((source, child, Layer(predicate, PhysicalOp.Slot.Value)))
+    op match
+      case PhysicalOp.Filter(child, slot, predicate) =>
+        filterSource(plan, slot).map(source => (source, child, Layer(predicate, slot)))
+      case _ => None
+
+  /**
+   * The logical input of the filter that lowered to a [[PhysicalOp.Filter]] on that slot. The node
+   * carries the predicate. A one-filter element rel lowers to one filter over the rel's source.
+   */
+  private[execution] def filterSource(plan: Plan[_], slot: PhysicalOp.Slot): Option[Plan[_]] =
+    (plan, slot) match
+      case (Plan.FilterOp(source, _), _) => Some(source)
+      case (Plan.RelOp(Rel.FilterOpaque(Rel.ElemScan(_), _), Vector(source)), _) => Some(source)
+      case (Plan.FilterKeysOp(source, _), PhysicalOp.Slot.Key) => Some(source)
+      case (Plan.FilterValuesOp(source, _), PhysicalOp.Slot.Value) => Some(source)
       case _ => None
 
   private def toAtom(kind: PhysicalOp.Kind, layer: Layer, strict: Boolean): Atom =

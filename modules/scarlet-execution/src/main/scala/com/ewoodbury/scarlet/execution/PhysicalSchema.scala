@@ -28,7 +28,7 @@ private[execution] object PhysicalSchema:
   def of(op: PhysicalOp): IndexedSeq[LogicalType] = op match
     case PhysicalOp.Project(child) if isTriples(child) =>
       IntLong
-    case PhysicalOp.Filter(child, _) =>
+    case PhysicalOp.Filter(child, _, _) =>
       of(child)
     case PhysicalOp.Exchange(child) =>
       of(child)
@@ -36,7 +36,7 @@ private[execution] object PhysicalSchema:
       IntLong
     case _: PhysicalOp.IntLongMapValue =>
       IntLong
-    case PhysicalOp.MapValue(child) if IntLongParents.widened(child) =>
+    case PhysicalOp.MapValue(child, _) if IntLongParents.widened(child) =>
       IntLong
     case PhysicalOp.Agg(_, AggForm.IntLongHashAggregate) |
         PhysicalOp.Sort(_, SortForm.SortByIntLongKey) |
