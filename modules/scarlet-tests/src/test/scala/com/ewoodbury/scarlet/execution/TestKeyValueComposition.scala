@@ -18,17 +18,16 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  */
 /** A null string key is covered; the wart is intentional in this test. */
 @SuppressWarnings(Array("org.wartremover.warts.Null"))
-class TestKeyValueComposition extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestKeyValueComposition
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with ConfLifecycle:
 
-  private val saved = ScarletConf.get
+  private val saved = originalConf
 
   override def beforeEach(): Unit =
     ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(saved)
-    ()
 
   private def pairs: DistCollection[(Int, Int)] =
     DistCollection.ofIntPairs(Array(3, 1, 2, 1), Array(30, 10, 20, 11), 2)

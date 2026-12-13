@@ -17,9 +17,13 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * The oracle is `values.toSet`. Order is unspecified. `count` is the global cardinality.
  * [[Stage.distinct]] is only the local step; the row scheduler hash-shuffles before it.
  */
-class TestStringDistinct extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestStringDistinct
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with ConfLifecycle:
 
-  private val original = ScarletConf.get
+  private val original = originalConf
   private val accent = "é"
   private val emoji = "😀"
   private val absent: String = BatchCodec.stringElement(None)
@@ -35,11 +39,6 @@ class TestStringDistinct extends AnyFlatSpec with Matchers with BeforeAndAfterEa
       ),
     )
     ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(original)
-    ()
 
   "string distinct" should "keep one copy of a string that appears in two dictionaries" in {
     val left = Seq("", accent, emoji, "red", "", accent, absent)

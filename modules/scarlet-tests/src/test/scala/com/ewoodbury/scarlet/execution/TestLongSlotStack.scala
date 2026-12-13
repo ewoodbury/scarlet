@@ -16,9 +16,13 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * blank allowlist pin does not name this route. The pins for these two labels are `byKeySelected`.
  * A checksum with a blank pin is not that route. The join labels that are blank stay blank.
  */
-class TestLongSlotStack extends AnyFlatSpec with BeforeAndAfterEach with SlotStackSupport:
+class TestLongSlotStack
+    extends AnyFlatSpec
+    with BeforeAndAfterEach
+    with SlotStackSupport
+    with ConfLifecycle:
 
-  private val saved = ScarletConf.get
+  private val saved = originalConf
 
   override def beforeEach(): Unit =
     ScarletConf.set(saved.copy(columnarExecution = true))
@@ -29,11 +33,6 @@ class TestLongSlotStack extends AnyFlatSpec with BeforeAndAfterEach with SlotSta
     HashReduce.resetByKeyForTest()
     StringHashCount.resetByKeyForTest()
     StringHashReduce.resetByKeyForTest()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(saved)
-    ()
 
   "countByKey of two slots above long mapValues" should "run byKeySelected" in {
     val counted = stack.countByKey

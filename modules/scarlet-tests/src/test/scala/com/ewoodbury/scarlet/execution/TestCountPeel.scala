@@ -18,19 +18,14 @@ import com.ewoodbury.scarlet.runtime.local.LocalShuffleService
  * runs once per row, and a filter still drops rows. `partitionBy` keeps a null key.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Null"))
-class TestCountPeel extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestCountPeel extends AnyFlatSpec with Matchers with BeforeAndAfterEach with ConfLifecycle:
 
-  private val original = ScarletConf.get
+  private val original = originalConf
 
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
     ScarletConf.set(original.copy(columnarExecution = true, threadPoolSize = 1))
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(original)
-    ()
 
   it should "count a repartition without writing a shuffle" in {
     ScarletRuntime.get.shuffle.clear()

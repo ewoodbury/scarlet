@@ -29,18 +29,14 @@ class TestJoinAdmission
     extends AnyFlatSpec
     with Matchers
     with BeforeAndAfterEach
-    with RowPathSupport:
+    with RowPathSupport
+    with ConfLifecycle:
 
-  private val saved = ScarletConf.get
+  private val saved = originalConf
 
   override def beforeEach(): Unit =
     ScarletConf.set(saved.copy(columnarExecution = true))
     ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(saved)
-    ()
 
   "a hash, broadcast, or sort-merge join" should "report three columns on its Bound" in {
     val left = pairs(Array(1, 2), Array(10, 20))

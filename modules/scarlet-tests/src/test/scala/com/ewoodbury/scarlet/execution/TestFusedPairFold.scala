@@ -23,9 +23,13 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * behind both paths using the same cuts.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-class TestFusedPairFold extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestFusedPairFold
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with ConfLifecycle:
 
-  private val original = ScarletConf.get
+  private val original = originalConf
   private val countChecksum = 333036L
   private val sumChecksum = 166553391274L
 
@@ -33,11 +37,6 @@ class TestFusedPairFold extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     super.beforeEach()
     ScarletRuntime.get.shuffle.clear()
     arm(batch = 8, threads = 1)
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(original)
-    ()
 
   "an empty owned partition" should "count and sum zero without calling the predicate" in {
     val calls = new AtomicInteger

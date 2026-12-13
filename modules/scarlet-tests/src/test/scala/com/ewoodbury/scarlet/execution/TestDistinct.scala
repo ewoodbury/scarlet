@@ -7,7 +7,6 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.{BatchCodec, DistinctKernel}
 import com.ewoodbury.scarlet.core.{DistinctKind, Plan, Rel, ScarletConf, SortKind}
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
  * Distinct keeps one copy of each value across partitions.
@@ -19,19 +18,14 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * matching `==` on a primitive `Double`.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Null"))
-class TestDistinct extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestDistinct extends AnyFlatSpec with Matchers with BeforeAndAfterEach with ConfLifecycle:
 
-  private val original = ScarletConf.get
+  private val original = originalConf
 
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
     ScarletConf.set(original.copy(columnarExecution = true, threadPoolSize = 1))
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(original)
-    ()
 
   private def columnar(values: Seq[Int], partitions: Int): Seq[Int] =
     DistCollection(values, partitions).distinct().collect().toSeq.sorted

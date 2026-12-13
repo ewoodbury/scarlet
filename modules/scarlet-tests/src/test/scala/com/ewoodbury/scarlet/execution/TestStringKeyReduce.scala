@@ -24,9 +24,10 @@ class TestStringKeyReduce
     extends AnyFlatSpec
     with Matchers
     with BeforeAndAfterEach
-    with RowPathSupport:
+    with RowPathSupport
+    with ConfLifecycle:
 
-  private val original = ScarletConf.get
+  private val original = originalConf
   private val accent = "é"
   private val decomposed = "e\u0301"
   private val emoji = "😀"
@@ -42,11 +43,6 @@ class TestStringKeyReduce
       ),
     )
     ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(original)
-    ()
 
   "reduceByKey" should "match the row path for string keys from two dictionaries" in {
     val leftDictionary = dictionaryOf(leftRows)

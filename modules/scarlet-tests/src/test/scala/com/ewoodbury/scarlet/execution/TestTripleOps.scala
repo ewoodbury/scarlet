@@ -23,19 +23,19 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * match the row path.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Any"))
-class TestTripleOps extends AnyFlatSpec with Matchers with BeforeAndAfterEach with RowPathSupport:
+class TestTripleOps
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with RowPathSupport
+    with ConfLifecycle:
 
-  private val original = ScarletConf.get
+  private val original = originalConf
 
   override def beforeEach(): Unit =
     super.beforeEach()
     ScarletConf.set(original.copy(columnarExecution = true, threadPoolSize = 1))
     ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(original)
-    ()
 
   "filter" should "match the row path for present rows, including a present zero" in {
     val joined = presentJoin

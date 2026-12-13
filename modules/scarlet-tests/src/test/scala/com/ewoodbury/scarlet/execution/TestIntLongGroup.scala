@@ -25,19 +25,18 @@ import com.ewoodbury.scarlet.support.Check
     "org.wartremover.warts.Null",
   ),
 )
-class TestIntLongGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestIntLongGroup
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with ConfLifecycle:
 
-  private val original = ScarletConf.get
+  private val original = originalConf
 
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
     ScarletConf.set(original.copy(columnarExecution = true, threadPoolSize = 1))
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(original)
-    ()
 
   it should "group long values by an int key" in {
     val calls = new AtomicInteger

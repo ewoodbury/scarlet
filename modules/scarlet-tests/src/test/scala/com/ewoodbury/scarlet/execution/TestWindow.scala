@@ -6,25 +6,19 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
  * Column API windows store a wide child as [[Rel.Window]] of that rel. A typed child is
  * [[Rel.Window]] of [[Rel.ElemScan]], with the child plan as the source.
  */
-class TestWindow extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestWindow extends AnyFlatSpec with Matchers with BeforeAndAfterEach with ConfLifecycle:
 
-  private val original = ScarletConf.get
+  private val original = originalConf
 
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
     ScarletConf.set(original.copy(columnarExecution = true, threadPoolSize = 1))
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(original)
-    ()
 
   "windowColumns" should "store a wide scan as Rel.Window and number the rows" in {
     val windowed = numbered(ids(Array(1, 1, 2)))
