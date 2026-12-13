@@ -9,7 +9,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
-import com.ewoodbury.scarlet.execution.SuiteFixtures.columnar
+import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -477,8 +477,6 @@ class TestTripleOps
     actual should contain theSameElementsAs row(chained.collect().toSeq)
     ColumnarPlanner.lower(chained.plan) shouldBe defined
   }
-
-  private def intRef(value: Int): java.lang.Integer = java.lang.Integer.valueOf(value)
 
   private def shows(rows: Seq[(Int, (Int, Int))]): Seq[String] =
     rows.map(show).sorted

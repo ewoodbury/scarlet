@@ -6,7 +6,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.execution.SuiteFixtures.{nullKey, rowOf}
+import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -459,16 +459,6 @@ class TestStringKeySort
   private def effective(key: String): String = key match
     case null => ""
     case text => text
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def isNullKey(key: String): Boolean = key match
-    case null => true
-    case _ => false
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def isEmptyKey(key: String): Boolean = key match
-    case null => false
-    case text => text.isEmpty
 
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   private def blankKey(key: String): Boolean = key match

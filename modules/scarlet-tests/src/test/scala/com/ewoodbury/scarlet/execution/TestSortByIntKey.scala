@@ -613,12 +613,3 @@ class TestSortByIntKey
     pair.productElement(ordinal) match
       case key: java.lang.Integer => key.intValue()
       case other => fail(s"expected an int component, found $other")
-
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
-  private def intPair(key: java.lang.Integer, value: java.lang.Integer): (Int, Int) =
-    Tuple2(key, value).asInstanceOf[(Int, Int)]
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def noInt: java.lang.Integer = null
-
-  private def boxedInt(value: Int): java.lang.Integer = java.lang.Integer.valueOf(value)

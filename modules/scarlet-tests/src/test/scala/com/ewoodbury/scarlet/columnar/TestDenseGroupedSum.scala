@@ -4,6 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.execution.BatchColumns.{int32, int64}
+import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 
 /**
  * Direct-index grouped sum against the hash fallback.
@@ -218,8 +219,8 @@ class TestDenseGroupedSum extends AnyFlatSpec with Matchers:
       Vector(PairStep.MapPair((key, value) => (key, value))),
     )
 
-    keysOf(only(kept)) shouldBe Seq(1, 3, 5)
-    keysOf(only(mapped)) shouldBe Seq(5, 1, 3)
+    keysOf(onlyBatch(kept)) shouldBe Seq(1, 3, 5)
+    keysOf(onlyBatch(mapped)) shouldBe Seq(5, 1, 3)
     sums(kept) shouldBe Map(1 -> Some(2L), 3 -> Some(4L), 5 -> Some(1L))
     sums(mapped) shouldBe sums(kept)
   }
@@ -528,22 +529,3 @@ class TestDenseGroupedSum extends AnyFlatSpec with Matchers:
       steps = Vector.empty[PairStep],
     )
     morsels
-
-  private def only(batches: Vector[ColumnBatch]): ColumnBatch =
-    batches match
-      case Vector(batch) => batch
-      case other => fail(s"expected one batch, got ${other.length}")
-
-  private def sums(batches: Vector[ColumnBatch]): Map[Int, Option[Long]] =
-    batches.flatMap { batch =>
-      val keys = int32(batch, 0)
-      val values = int64(batch, 1)
-      (0 until batch.length).map { row =>
-        val value = if (values.isValid(row)) Some(values.values(row)) else None
-        keys.values(row) -> value
-      }
-    }.toMap
-
-  private def keysOf(batch: ColumnBatch): Seq[Int] =
-    val keys = int32(batch, 0)
-    (0 until batch.length).map(row => keys.values(row))

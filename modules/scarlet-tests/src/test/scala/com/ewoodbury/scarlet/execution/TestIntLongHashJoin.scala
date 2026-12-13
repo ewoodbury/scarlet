@@ -120,8 +120,6 @@ class TestIntLongHashJoin
 
   private def absentInt: java.lang.Integer = null
 
-  private def intRef(value: Int): java.lang.Integer = java.lang.Integer.valueOf(value)
-
   private def view(rows: Seq[Any]): Seq[(Option[Int], Option[Long], Option[Long])] =
     rows
       .map { row =>
