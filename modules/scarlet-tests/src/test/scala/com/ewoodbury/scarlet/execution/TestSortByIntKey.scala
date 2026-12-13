@@ -8,6 +8,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -607,11 +608,6 @@ class TestSortByIntKey
 
   private def effectiveKey(pair: (Int, Int)): Int =
     if (present(pair, 0)) storedInt(pair, 0) else 0
-
-  private def present(pair: (Int, Int), ordinal: Int): Boolean =
-    pair.productElement(ordinal) match
-      case _: java.lang.Integer => true
-      case _ => false
 
   private def storedInt(pair: (Int, Int), ordinal: Int): Int =
     pair.productElement(ordinal) match

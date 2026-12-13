@@ -11,7 +11,7 @@ import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.columnar.ColumnPipeline.JoinInput
 import com.ewoodbury.scarlet.core.ScarletConf
 import com.ewoodbury.scarlet.execution.BatchColumns.int32
-import com.ewoodbury.scarlet.execution.SuiteFixtures.published
+import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -448,9 +448,6 @@ class TestSelectionJoin
 
   private def keepBuild(source: DistCollection[(Int, Int)]): DistCollection[(Int, Int)] =
     source.filterKeys((key: Int) => key > 0).filterValues((value: Int) => value > 20)
-
-  private def shape(data: DistCollection[_]): String =
-    ColumnarPlanner.lower(data.plan).map(_.shape).getOrElse(fail("expected a columnar plan"))
 
   /**
    * The dense baseline compacts the filter, then slices and joins. The selection collect skips

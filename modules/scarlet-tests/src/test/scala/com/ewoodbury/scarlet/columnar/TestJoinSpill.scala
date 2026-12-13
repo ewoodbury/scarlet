@@ -8,7 +8,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.core.ScarletConf
 import com.ewoodbury.scarlet.execution.BatchColumns.int32
-import com.ewoodbury.scarlet.execution.SuiteFixtures.deleteTree
+import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 
 class TestJoinSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -238,9 +238,6 @@ class TestJoinSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         (keys.values(row), cell(probe, row), cell(build, row))
       }
     }
-
-  private def cell(column: Int32Column, row: Int): Option[Int] =
-    if (column.isValid(row)) then Some(column.values(row)) else None
 
   private def withConf(
       budget: Long,

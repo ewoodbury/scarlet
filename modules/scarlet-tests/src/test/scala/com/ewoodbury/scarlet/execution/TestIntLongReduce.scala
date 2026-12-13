@@ -7,7 +7,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.{ScarletConf, TypedAggregate}
-import com.ewoodbury.scarlet.execution.SuiteFixtures.{columnar, pairs}
+import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.execution.schema.Layout
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
@@ -205,9 +205,6 @@ class TestIntLongReduce
 
   private def byTriple(rows: Seq[(Int, Int, Long)]): Seq[(Int, Int, Long)] =
     rows.sortBy(_._1)
-
-  private def cell(key: java.lang.Integer, value: java.lang.Integer): (Int, Int) =
-    Tuple2(key, value).asInstanceOf[(Int, Int)]
 
   private def absentInt: java.lang.Integer = null
 

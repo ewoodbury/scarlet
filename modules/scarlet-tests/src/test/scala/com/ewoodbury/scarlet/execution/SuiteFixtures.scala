@@ -5,7 +5,7 @@ import java.nio.file.{Files, Path}
 import org.scalatest.Assertions
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, SpillStore}
+import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, Int32Column, SpillStore}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -49,6 +49,25 @@ object SuiteFixtures extends Assertions:
    */
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   def nullKey(value: Int): (String, Int) = (null: String) -> value
+
+  /** The optimize-on shape string of a collection lowered to a columnar plan. */
+  def shape(data: DistCollection[_]): String =
+    ColumnarPlanner.lower(data.plan).map(_.shape).getOrElse(fail("expected a columnar plan"))
+
+  /** Whether the pair's element at `ordinal` is a boxed Integer, i.e., present. */
+  def present(pair: (Int, Int), ordinal: Int): Boolean =
+    pair.productElement(ordinal) match
+      case _: java.lang.Integer => true
+      case _ => false
+
+  /** One cell of an Int32 column as an Option. */
+  def cell(column: Int32Column, row: Int): Option[Int] =
+    if (column.isValid(row)) then Some(column.values(row)) else None
+
+  /** A boxed Integer pair as an unboxed (Int, Int). */
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
+  def cell(key: java.lang.Integer, value: java.lang.Integer): (Int, Int) =
+    Tuple2(key, value).asInstanceOf[(Int, Int)]
 
   def columnar[A](collection: DistCollection[A]): Seq[A] =
     val ran = ColumnarPlanner
