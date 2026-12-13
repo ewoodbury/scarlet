@@ -165,40 +165,6 @@ class TestDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     kept.map(row => Check.first(row.cells)) shouldBe List(Cell.Decimal(4, 2, 250L))
   }
 
-  "an ungrouped decimal sum" should "match a row fold and skip nulls" in {
-    val values = Array.tabulate(rows)(row => (row % 1000).toLong)
-    val present = Array.tabulate(rows)(row => row != 7)
-    val expected = values.indices.foldLeft(0L) { (total, row) =>
-      if (present(row)) then total + values(row) else total
-    }
-    val planned = DistCollection.ofColumns(
-      Vector(WideInput.nullableDecimals("a", 4, 0, values, present)),
-      4,
-    )
-    sameSum(planned, 0, expected)
-  }
-
-  it should "return zero for an empty column" in {
-    val planned = DistCollection.ofColumns(
-      Vector(WideInput.decimals("a", 4, 2, Array.emptyLongArray)),
-      1,
-    )
-    sameSum(planned, 0, 0L)
-  }
-
-  it should "refuse a total that needs a 19th digit" in {
-    val values = Array(600000000000000000L, 600000000000000000L)
-    val planned = DistCollection.ofColumns(
-      Vector(WideInput.decimals("a", 18, 0, values)),
-      1,
-    )
-    val columnar = the[IllegalArgumentException] thrownBy planned.sumDecimalColumn(0)
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
-    val rowsThrown = the[IllegalArgumentException] thrownBy planned.sumDecimalColumn(0)
-    columnar.getMessage shouldBe "decimal value does not fit precision 18"
-    rowsThrown.getMessage shouldBe "decimal value does not fit precision 18"
-  }
-
   "an ungrouped decimal min" should "skip nulls" in {
     val values = Array.tabulate(rows)(row => (row % 1000).toLong - 20L)
     val present = Array.tabulate(rows)(row => row != 7)
@@ -647,13 +613,6 @@ class TestDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   private def computed(table: WideColumns, expr: ColumnExpr, name: String): Vector[WideRow] =
     val (fields, batch) = WideExpr.append(WideBatch.encode(table), table.fields, expr, name)
     WideBatch.decode(batch, fields)
-
-  private def sameSum(planned: DistCollection[WideRow], ordinal: Int, expected: Long): Unit =
-    val columnar = planned.sumDecimalColumn(ordinal)
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
-    val folded = planned.sumDecimalColumn(ordinal)
-    columnar shouldBe expected
-    folded shouldBe expected
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def extremes(values: Array[Long], present: Array[Boolean]): (Long, Long) =

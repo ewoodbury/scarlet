@@ -39,12 +39,6 @@ trait ExecutionService {
   def sumWideLong(plan: Plan[WideRow], ordinal: Int): Long
 
   /**
-   * Sums one decimal column of a wide row. A null slot contributes nothing. The unscaled total
-   * refuses when it needs a 19th digit. Empty input returns zero.
-   */
-  def sumWideDecimal(plan: Plan[WideRow], ordinal: Int): Long
-
-  /**
    * Minimum of one int column of a wide row. A null slot contributes nothing. An empty column, or
    * a column of only nulls, returns zero.
    */
@@ -58,18 +52,6 @@ trait ExecutionService {
 
   /** Maximum of one long column. The empty rule matches [[minWideInt]]. */
   def maxWideLong(plan: Plan[WideRow], ordinal: Int): Long
-
-  /** Minimum of one float column. The empty rule matches [[minWideInt]]. */
-  def minWideFloat(plan: Plan[WideRow], ordinal: Int): Float
-
-  /** Maximum of one float column. The empty rule matches [[minWideInt]]. */
-  def maxWideFloat(plan: Plan[WideRow], ordinal: Int): Float
-
-  /** Minimum of one double column. The empty rule matches [[minWideInt]]. */
-  def minWideDouble(plan: Plan[WideRow], ordinal: Int): Double
-
-  /** Maximum of one double column. The empty rule matches [[minWideInt]]. */
-  def maxWideDouble(plan: Plan[WideRow], ordinal: Int): Double
 
   /**
    * Exact distinct count of one int, long, or string column. A null slot contributes nothing. An
@@ -143,12 +125,6 @@ object ExecutionService {
       )
     }
 
-    def sumWideDecimal(plan: Plan[WideRow], ordinal: Int): Long = {
-      throw new UnsupportedOperationException(
-        "No execution service registered. Please ensure the execution module is properly initialized.",
-      )
-    }
-
     def minWideInt(plan: Plan[WideRow], ordinal: Int): Int = {
       throw new UnsupportedOperationException(
         "No execution service registered. Please ensure the execution module is properly initialized.",
@@ -168,30 +144,6 @@ object ExecutionService {
     }
 
     def maxWideLong(plan: Plan[WideRow], ordinal: Int): Long = {
-      throw new UnsupportedOperationException(
-        "No execution service registered. Please ensure the execution module is properly initialized.",
-      )
-    }
-
-    def minWideFloat(plan: Plan[WideRow], ordinal: Int): Float = {
-      throw new UnsupportedOperationException(
-        "No execution service registered. Please ensure the execution module is properly initialized.",
-      )
-    }
-
-    def maxWideFloat(plan: Plan[WideRow], ordinal: Int): Float = {
-      throw new UnsupportedOperationException(
-        "No execution service registered. Please ensure the execution module is properly initialized.",
-      )
-    }
-
-    def minWideDouble(plan: Plan[WideRow], ordinal: Int): Double = {
-      throw new UnsupportedOperationException(
-        "No execution service registered. Please ensure the execution module is properly initialized.",
-      )
-    }
-
-    def maxWideDouble(plan: Plan[WideRow], ordinal: Int): Double = {
       throw new UnsupportedOperationException(
         "No execution service registered. Please ensure the execution module is properly initialized.",
       )

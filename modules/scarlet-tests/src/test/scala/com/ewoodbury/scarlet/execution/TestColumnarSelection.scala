@@ -657,13 +657,13 @@ class TestColumnarSelection extends AnyFlatSpec with Matchers with BeforeAndAfte
 
   it should "filter string equality by dictionary code and match the scalar result" in {
     val values = texts(Some("US"), None, Some("CA"), Some("US"), Some("MX"))
-    val actual = columnar(DistCollection(values, 2).filterStringEquals("US"))
+    val actual = columnar(DistCollection(values, 2).filterStringIn("US"))
 
     assertUtf8(actual, 2)
     actual.collect() shouldBe row(DistCollection(values, 2).filter(Check.same(_, "US")).collect())
     actual.collect() shouldBe texts(Some("US"), Some("US"))
 
-    val missing = columnar(DistCollection(values, 2).filterStringEquals("GB"))
+    val missing = columnar(DistCollection(values, 2).filterStringIn("GB"))
     assertUtf8(missing, 2)
     missing.collect() shouldBe row(DistCollection(values, 2).filter(Check.same(_, "GB")).collect())
     missing.collect() shouldBe empty
@@ -711,7 +711,7 @@ class TestColumnarSelection extends AnyFlatSpec with Matchers with BeforeAndAfte
     // Layout is read with columnar execution enabled. `same` leaves the row path selected.
     columnar(assertUtf8(source.filterStringIn(eight*), 2))
     same(source.filterStringIn(), _ => false)
-    same(source.filterStringEquals(text(None)), BatchCodec.isAbsent)
+    same(source.filterStringIn(text(None)), BatchCodec.isAbsent)
     same(source.filterStringIn(eight*), value => eight.contains(value))
     same(source.filterStringIn(nine*), value => nine.contains(value))
     same(

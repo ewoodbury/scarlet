@@ -84,10 +84,10 @@ class TestColumnarContract
     val stringMap =
       Plan.MapOp(stringSource, (value: String) => value.toUpperCase(java.util.Locale.ENGLISH))
     val dictionaryMap = DistCollection(stringSource)
-      .filterStringEquals("red")
+      .filterStringIn("red")
       .map(_.toUpperCase(java.util.Locale.ENGLISH))
       .plan
-    val dictionaryFilter = DistCollection(stringSource).filterStringEquals("red").plan
+    val dictionaryFilter = DistCollection(stringSource).filterStringIn("red").plan
     val pairRowFilter = Plan.FilterOp(pairSource, (pair: (Int, Int)) => pair._2 > 10)
     val pairKeyFilter = Plan.FilterKeysOp(pairSource, (key: Int) => key > 1)
     val pairValueFilter = Plan.FilterValuesOp(pairSource, (value: Int) => value > 10)

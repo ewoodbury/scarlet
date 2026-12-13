@@ -249,40 +249,12 @@ class DefaultExecutionService extends ExecutionService {
       }
     }
 
-  def sumWideDecimal(plan: Plan[WideRow], ordinal: Int): Long =
-    runPublic { query =>
-      WideSum.decimalColumn(plan, ordinal, query).getOrElse {
-        rowPartitions(plan, query).foldLeft(0L) { (total, partition) =>
-          partition.data.foldLeft(total)((acc, row) => addDecimalCell(acc, row, ordinal))
-        }
-      }
-    }
-
   private def addLongCell(total: Long, row: WideRow, ordinal: Int): Long =
     row.cells(ordinal) match
       case Cell.Int64(value) => total + value
       case Cell.Null => total
       case other =>
         throw new IllegalArgumentException(s"column $ordinal is $other, expected a long")
-
-  private def addDecimalCell(total: Long, row: WideRow, ordinal: Int): Long =
-    row.cells(ordinal) match
-      case Cell.Decimal(_, _, value) =>
-        val sum =
-          try Math.addExact(total, value)
-          catch
-            case _: ArithmeticException =>
-              throw new IllegalArgumentException(
-                s"decimal value does not fit precision ${DecimalRules.MaxPrecision}",
-              )
-        if (!DecimalRules.fits(sum, DecimalRules.MaxPrecision)) then
-          throw new IllegalArgumentException(
-            s"decimal value does not fit precision ${DecimalRules.MaxPrecision}",
-          )
-        sum
-      case Cell.Null => total
-      case other =>
-        throw new IllegalArgumentException(s"column $ordinal is $other, expected a decimal")
 
   def minWideInt(plan: Plan[WideRow], ordinal: Int): Int =
     runPublic(query =>
@@ -302,26 +274,6 @@ class DefaultExecutionService extends ExecutionService {
   def maxWideLong(plan: Plan[WideRow], ordinal: Int): Long =
     runPublic(query =>
       WideExtremum.maxLong(plan, ordinal, query).getOrElse(longs(plan, ordinal, false, query)),
-    )
-
-  def minWideFloat(plan: Plan[WideRow], ordinal: Int): Float =
-    runPublic(query =>
-      WideExtremum.minFloat(plan, ordinal, query).getOrElse(floats(plan, ordinal, true, query)),
-    )
-
-  def maxWideFloat(plan: Plan[WideRow], ordinal: Int): Float =
-    runPublic(query =>
-      WideExtremum.maxFloat(plan, ordinal, query).getOrElse(floats(plan, ordinal, false, query)),
-    )
-
-  def minWideDouble(plan: Plan[WideRow], ordinal: Int): Double =
-    runPublic(query =>
-      WideExtremum.minDouble(plan, ordinal, query).getOrElse(doubles(plan, ordinal, true, query)),
-    )
-
-  def maxWideDouble(plan: Plan[WideRow], ordinal: Int): Double =
-    runPublic(query =>
-      WideExtremum.maxDouble(plan, ordinal, query).getOrElse(doubles(plan, ordinal, false, query)),
     )
 
   def countWideDistinct(plan: Plan[WideRow], ordinal: Int): Long =
@@ -362,26 +314,6 @@ class DefaultExecutionService extends ExecutionService {
   private def longs(plan: Plan[WideRow], ordinal: Int, least: Boolean, query: QueryContext): Long =
     extremum(longPartitions(plan, query), ordinal, least, 0L, "a long") { case Cell.Int64(value) =>
       value
-    }(_ < _)
-
-  private def floats(
-      plan: Plan[WideRow],
-      ordinal: Int,
-      least: Boolean,
-      query: QueryContext,
-  ): Float =
-    extremum(rowPartitions(plan, query), ordinal, least, 0.0f, "a float") {
-      case Cell.Float32(value) => value
-    }(_ < _)
-
-  private def doubles(
-      plan: Plan[WideRow],
-      ordinal: Int,
-      least: Boolean,
-      query: QueryContext,
-  ): Double =
-    extremum(rowPartitions(plan, query), ordinal, least, 0.0, "a double") {
-      case Cell.Float64(value) => value
     }(_ < _)
 
   /**

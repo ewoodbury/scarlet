@@ -68,7 +68,7 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val rows = texts()
     val source = DistCollection(rows, 1)
 
-    agreeTexts("empty string", source.filterStringEquals(""), Seq("", ""))
+    agreeTexts("empty string", source.filterStringIn(""), Seq("", ""))
     val calls = new AtomicInteger
     val absent = new AtomicInteger
     val general = source.filter { (value: String) =>
@@ -88,11 +88,11 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
     agreeCount(
       "contradicted dictionary groups",
-      source.filterStringEquals("US").filterStringEquals("CA"),
+      source.filterStringIn("US").filterStringIn("CA"),
       "Filter(Filter(Scan))",
     )
     ColumnarPlanner.tryCount(
-      source.filterStringEquals("US").filterStringEquals("CA").plan,
+      source.filterStringIn("US").filterStringIn("CA").plan,
     ) shouldBe
       Some(0L)
   }

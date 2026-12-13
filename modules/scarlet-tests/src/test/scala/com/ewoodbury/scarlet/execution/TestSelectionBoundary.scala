@@ -79,7 +79,7 @@ class TestSelectionBoundary
 
   "dictionary literals" should "publish one batch per equals filter and count without that chain" in {
     val source = DistCollection(Seq("US", "CA", "US", "GB"), 1)
-    val stacked = source.filterStringEquals("US").filterStringEquals("US")
+    val stacked = source.filterStringIn("US").filterStringIn("US")
 
     shape(stacked.plan) shouldBe "Filter(Filter(Scan))"
     val expected = row(stacked.collect())
@@ -104,7 +104,7 @@ class TestSelectionBoundary
         if (BatchCodec.isAbsent(value)) then sawAbsent.incrementAndGet()
         BatchCodec.isAbsent(value) || isUs(value)
       }
-      .filterStringEquals("US")
+      .filterStringIn("US")
 
     shape(stacked.plan) shouldBe "Filter(Filter(Scan))"
     val expected = row(stacked.collect())
@@ -124,7 +124,7 @@ class TestSelectionBoundary
     val calls = new AtomicInteger
     val sawAbsent = new AtomicInteger
     val stacked = DistCollection(stringsWithNull(), 1)
-      .filterStringEquals("US")
+      .filterStringIn("US")
       .filter { (value: String) =>
         calls.incrementAndGet()
         if (BatchCodec.isAbsent(value)) then sawAbsent.incrementAndGet()
@@ -511,7 +511,7 @@ class TestSelectionBoundary
   "take" should "decode only the requested prefix of a filter stack" in {
     val stacked = DistCollection(stringsWithNull(), 1)
       .filter((value: String) => BatchCodec.isAbsent(value) || value.nonEmpty)
-      .filterStringEquals("US")
+      .filterStringIn("US")
 
     shape(stacked.plan) shouldBe "Filter(Filter(Scan))"
     val expectedPrefix = row(stacked.take(1))
@@ -709,7 +709,7 @@ class TestSelectionBoundary
   it should "publish a second kernel pass for a string stack across morsels" in {
     val rows = dictionaryRows()
     val partitions = 2
-    val once = DistCollection(rows, partitions).filterStringEquals("US")
+    val once = DistCollection(rows, partitions).filterStringIn("US")
     val stacked = once.filterStringIn("US", "FR")
     val expected = row(stacked.collect().toList)
     val onceExpected = row(once.collect().toList)
@@ -794,7 +794,7 @@ class TestSelectionBoundary
     assertSurvivorsValid(triples.plan)
 
     val texts = DistCollection(dictionaryRows(), 2)
-      .filterStringEquals("US")
+      .filterStringIn("US")
       .filterStringIn("US", "FR")
     val textExpected = row(texts.collect().toList)
     wide()

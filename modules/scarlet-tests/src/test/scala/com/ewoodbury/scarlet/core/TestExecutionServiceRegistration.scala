@@ -69,8 +69,6 @@ class TestExecutionServiceRegistration extends AnyFlatSpec with Matchers with Be
 
     def sumWideLong(plan: Plan[WideRow], ordinal: Int): Long = 0L
 
-    def sumWideDecimal(plan: Plan[WideRow], ordinal: Int): Long = 0L
-
     def minWideInt(plan: Plan[WideRow], ordinal: Int): Int = 0
 
     def maxWideInt(plan: Plan[WideRow], ordinal: Int): Int = 0
@@ -78,14 +76,6 @@ class TestExecutionServiceRegistration extends AnyFlatSpec with Matchers with Be
     def minWideLong(plan: Plan[WideRow], ordinal: Int): Long = 0L
 
     def maxWideLong(plan: Plan[WideRow], ordinal: Int): Long = 0L
-
-    def minWideFloat(plan: Plan[WideRow], ordinal: Int): Float = 0.0f
-
-    def maxWideFloat(plan: Plan[WideRow], ordinal: Int): Float = 0.0f
-
-    def minWideDouble(plan: Plan[WideRow], ordinal: Int): Double = 0.0
-
-    def maxWideDouble(plan: Plan[WideRow], ordinal: Int): Double = 0.0
 
     def countWideDistinct(plan: Plan[WideRow], ordinal: Int): Long = 0L
 

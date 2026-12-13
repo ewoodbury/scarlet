@@ -191,8 +191,8 @@ class TestSelectionPushdown extends AnyFlatSpec with Matchers with BeforeAndAfte
 
   "a string filter stack" should "publish one batch per filter and skip Selection" in {
     val stacked = DistCollection(Seq("US", "CA", "US"), 1)
-      .filterStringEquals("US")
-      .filterStringEquals("US")
+      .filterStringIn("US")
+      .filterStringIn("US")
 
     shape(stacked.plan) shouldBe "Filter(Filter(Scan))"
     val expected = row(stacked.collect().toList)
