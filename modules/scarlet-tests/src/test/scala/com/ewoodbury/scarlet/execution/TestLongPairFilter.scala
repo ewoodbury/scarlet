@@ -2,7 +2,6 @@ package com.ewoodbury.scarlet.execution
 
 import java.util.concurrent.atomic.AtomicInteger
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -22,17 +21,10 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
 class TestLongPairFilter
     extends AnyFlatSpec
     with Matchers
-    with BeforeAndAfterEach
     with RowPathSupport
-    with ConfLifecycle:
+    with IntLongPairSupport:
 
-  private val original = originalConf
   private val aboveIntMax = Int.MaxValue.toLong + 1L
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ScarletConf.set(original.copy(columnarExecution = true, threadPoolSize = 1))
-    ScarletRuntime.get.shuffle.clear()
 
   "filterKeys" should "drop a null key, keep a null value, and call the predicate twice" in {
     val calls = new AtomicInteger
@@ -522,35 +514,6 @@ class TestLongPairFilter
 
   private def assertEmpty(collection: DistCollection[_]): Unit =
     ColumnarPlanner.lower(collection.plan) shouldBe Option.empty[PhysicalOp]
-
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Equals",
-      "org.wartremover.warts.Null",
-    ),
-  )
-  private def component(row: (Long, Long), ordinal: Int): Any =
-    row.productElement(ordinal)
-
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Equals",
-      "org.wartremover.warts.Null",
-    ),
-  )
-  private def absentRef(value: Any): Boolean =
-    value.asInstanceOf[AnyRef] eq null
-
-  private def longComponent(row: (Long, Long), ordinal: Int): Long = component(row, ordinal) match
-    case value: Long => value
-    case _ => fail(s"expected a present long at ordinal $ordinal")
-
-  private def pairAt(values: Seq[(Long, Long)], index: Int): (Long, Long) =
-    values.iterator.drop(index).next()
 
   /** Both batch widths, and neither the project nor [[LongHashCount.byKey]] publishes. */
   private def unpublished(collection: DistCollection[(Long, Int)]): Map[Long, Int] =

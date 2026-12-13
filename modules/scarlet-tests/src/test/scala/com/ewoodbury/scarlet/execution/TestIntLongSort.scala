@@ -1,12 +1,9 @@
 package com.ewoodbury.scarlet.execution
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.ScarletConf
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
@@ -27,16 +24,8 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 class TestIntLongSort
     extends AnyFlatSpec
     with Matchers
-    with BeforeAndAfterEach
     with RowPathSupport
-    with ConfLifecycle:
-
-  private val original = originalConf
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ScarletConf.set(original.copy(columnarExecution = true, threadPoolSize = 1))
-    ScarletRuntime.get.shuffle.clear()
+    with IntLongPairSupport:
 
   "sortByIntLongKey" should "order present keys and keep one filter" in {
     val widened = DistCollection
@@ -113,8 +102,6 @@ class TestIntLongSort
       (Some(2), Some(-1L)),
     )
   }
-
-  private def absentInt: java.lang.Integer = null
 
   private def cells(rows: Seq[(Int, Long)]): Seq[(Option[Int], Option[Long])] =
     rows.map { row =>

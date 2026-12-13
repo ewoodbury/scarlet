@@ -1,14 +1,12 @@
 package com.ewoodbury.scarlet.execution
 import java.util.concurrent.atomic.AtomicInteger
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.ScarletConf
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -24,16 +22,8 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 class TestIntLongKeys
     extends AnyFlatSpec
     with Matchers
-    with BeforeAndAfterEach
     with RowPathSupport
-    with ConfLifecycle:
-
-  private val original = originalConf
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ScarletConf.set(original.copy(columnarExecution = true, threadPoolSize = 1))
-    ScarletRuntime.get.shuffle.clear()
+    with IntLongPairSupport:
 
   "keys and values" should "keep a null component of the widening" in {
     val widened = nullPairs.mapValues((value: Int) => value.toLong)
@@ -183,17 +173,6 @@ class TestIntLongKeys
   )
   private def component[A](values: Seq[A], index: Int): Any =
     values.iterator.drop(index).next().asInstanceOf[AnyRef]
-
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Null",
-      "org.wartremover.warts.Product",
-    ),
-  )
-  private def pairComponent(values: Seq[(Int, Long)], index: Int, ordinal: Int): Any =
-    values.iterator.drop(index).next().asInstanceOf[Product].productElement(ordinal)
 
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
   private def absent(value: Any): Boolean =
