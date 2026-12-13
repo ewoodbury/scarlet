@@ -3,6 +3,7 @@ import org.scalatest.BeforeAndAfterEach
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.execution.SuiteFixtures.{longRef, pair}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -174,14 +175,8 @@ class TestLongStringValueSort extends TypedCaseSuite with BeforeAndAfterEach wit
       3,
     )
 
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
-  private def pair(key: java.lang.Long, value: java.lang.Long): (Long, Long) =
-    Tuple2(key, value).asInstanceOf[(Long, Long)]
-
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   private def absentLong: java.lang.Long = null
-
-  private def longRef(value: Long): java.lang.Long = java.lang.Long.valueOf(value)
 
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
   private def stringPair(key: String, value: java.lang.Integer): (String, Int) =

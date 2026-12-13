@@ -9,7 +9,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, LogicalType}
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
-import com.ewoodbury.scarlet.execution.SuiteFixtures.columnar
+import com.ewoodbury.scarlet.execution.SuiteFixtures.{absent, columnar, longRef, pair}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -277,15 +277,6 @@ class TestLongPairOps
         threadPoolSize = threads,
       ),
     )
-
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
-  private def pair(key: java.lang.Long, value: java.lang.Long): (Long, Long) =
-    Tuple2(key, value).asInstanceOf[(Long, Long)]
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def absent: java.lang.Long = null
-
-  private def longRef(value: Long): java.lang.Long = java.lang.Long.valueOf(value)
 
   @SuppressWarnings(
     Array(

@@ -5,6 +5,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.execution.SqlFixtures.columns
 import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
@@ -164,6 +165,3 @@ class TestOfficialClick extends AnyFlatSpec with Matchers with SqlBatch:
         if columnar then shape should not be "none"
         result.collect().toList.map(_.cells)
       case SqlResult.Value(_, _) => fail(s"expected rows: $sql")
-
-  private def columns(inputs: WideInput*): DistCollection[WideRow] =
-    DistCollection.ofColumns(inputs.toVector, 1)

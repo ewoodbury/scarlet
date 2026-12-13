@@ -4,6 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.execution.SqlFixtures.ints
 
 /**
  * A project over a sort of a join moves below the sort when it keeps every sort key, then prunes
@@ -14,9 +15,6 @@ class TestSqlProjectSortJoin extends AnyFlatSpec with SqlBatch with SqlQueryChec
 
   private def same(sql: String, expected: List[Vector[Cell]]): String =
     agreePaths(sql, expected, tables)
-
-  private def ints(values: Int*): List[Vector[Cell]] =
-    values.toList.map(v => Vector(Cell.Int32(v)))
 
   // lefts: (1,10) (2,20) (3,30)   rights: (1,30) (1,10) (2,20)
   "a project over a sorted join" should "keep the sort above a pruned join" in {

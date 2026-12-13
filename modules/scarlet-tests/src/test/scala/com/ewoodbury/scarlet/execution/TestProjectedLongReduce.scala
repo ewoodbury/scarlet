@@ -9,6 +9,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.execution.SuiteFixtures.{absent, longRef, pair}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -588,12 +589,3 @@ class TestProjectedLongReduce
     def cell(key: Long, value: Any): (Long, Long) =
       Tuple2(Long.box(key), value).asInstanceOf[(Long, Long)]
     DistCollection(Plan.Source(Seq(Partition(Seq(cell(4L, longRef(4L)), cell(1L, null))))))
-
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
-  private def pair(key: java.lang.Long, value: java.lang.Long): (Long, Long) =
-    Tuple2(key, value).asInstanceOf[(Long, Long)]
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def absent: java.lang.Long = null
-
-  private def longRef(value: Long): java.lang.Long = java.lang.Long.valueOf(value)

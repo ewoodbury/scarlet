@@ -4,12 +4,13 @@ import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Partition, Plan, TypedJoin}
 import com.ewoodbury.scarlet.execution.BatchColumns.int32
+import com.ewoodbury.scarlet.execution.SuiteFixtures.nullKey
 
 /**
  * String outer joins. [[KeyedOuterJoinSuite]] registers the shared cases; this suite keeps the
  * string key data, the string kernels, decoders, and batch builders, and the one case only the
- * string kind has. A null value stays on the row path. A missing partner is an absence bit. A
- * null key is a clear validity bit and is not a dictionary lookup.
+ * string kind has. A null value stays on the row path. A missing partner is an absence bit. A null
+ * key is a clear validity bit and is not a dictionary lookup.
  */
 class TestStringOuterJoin extends KeyedOuterJoinSuite[String, Int]("string"):
 
@@ -185,9 +186,6 @@ class TestStringOuterJoin extends KeyedOuterJoinSuite[String, Int]("string"):
       Vector(keyColumn, valueColumn),
       width,
     )
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def nullKey(value: Int): (String, Int) = (null: String) -> value
 
   @SuppressWarnings(
     Array(

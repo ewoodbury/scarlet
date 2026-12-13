@@ -5,6 +5,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.execution.SqlFixtures.columns
 import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /** TPC-H 2 joins supplier before partsupp, then compares the European minimum. */
@@ -77,6 +78,3 @@ class TestSqlQ2 extends AnyFlatSpec with Matchers with SqlBatch:
         WideInput.strings("r_name", Array("EUROPE", "ASIA")),
       ),
     )
-
-  private def columns(inputs: WideInput*): DistCollection[WideRow] =
-    DistCollection.ofColumns(inputs.toVector, 1)

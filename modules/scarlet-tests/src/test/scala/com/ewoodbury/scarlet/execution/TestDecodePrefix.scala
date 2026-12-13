@@ -6,6 +6,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.{BatchCodec, ColumnBatch, ColumnarFallback}
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, TypedJoin}
+import com.ewoodbury.scarlet.execution.SuiteFixtures.nullKey
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -248,9 +249,6 @@ class TestDecodePrefix
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
   private def longPair(key: java.lang.Long, value: java.lang.Long): (Long, Long) =
     Tuple2(key, value).asInstanceOf[(Long, Long)]
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def nullKey(value: Int): (String, Int) = (null: String) -> value
 
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   private def noInt: java.lang.Integer = null

@@ -5,6 +5,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.execution.SqlFixtures.columns
 
 /**
  * TPC-H 11. Supply cost times available quantity, for Germany, above a fraction of that total. The
@@ -55,6 +56,3 @@ class TestSqlQ11 extends AnyFlatSpec with Matchers with SqlBatch:
         WideInput.strings("n_name", Array("GERMANY", "FRANCE")),
       ),
     )
-
-  private def columns(inputs: WideInput*): DistCollection[WideRow] =
-    DistCollection.ofColumns(inputs.toVector, 1)

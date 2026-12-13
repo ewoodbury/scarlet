@@ -6,6 +6,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, TypedDistinct}
+import com.ewoodbury.scarlet.execution.SuiteFixtures.nullKey
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -206,9 +207,6 @@ class TestStringDistinct extends AnyFlatSpec with Matchers with BeforeAndAfterEa
 
   private def isEmpty(text: String): Boolean =
     !BatchCodec.isAbsent(text) && text.isEmpty
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def nullKey(value: Int): (String, Int) = (null: String) -> value
 
   private def withWidth(width: Int)(body: => Unit): Unit =
     val saved = ScarletConf.get

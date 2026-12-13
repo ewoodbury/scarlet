@@ -9,10 +9,8 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.ColumnPipeline.JoinInput
 import com.ewoodbury.scarlet.core.ScarletConf
-import com.ewoodbury.scarlet.execution.{
-  ColumnarPlanner,
-  TypedActs
-}
+import com.ewoodbury.scarlet.execution.{ColumnarPlanner, TypedActs}
+import com.ewoodbury.scarlet.execution.SuiteFixtures.{absent, longRef, pair}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -499,12 +497,3 @@ object TestHashJoinSpill:
   )
 
   val kinds: Seq[Kind] = Seq(IntKind, LongKind)
-
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
-  private def pair(key: java.lang.Long, value: java.lang.Long): (Long, Long) =
-    Tuple2(key, value).asInstanceOf[(Long, Long)]
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def absent: java.lang.Long = null
-
-  private def longRef(value: Long): java.lang.Long = java.lang.Long.valueOf(value)
