@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import java.util.concurrent.atomic.AtomicLong
 
-import com.ewoodbury.scarlet.core.{ColumnPick, JoinPlace, Partition, Plan, Rel, TypedJoin}
+import com.ewoodbury.scarlet.core.*
 
 /**
  * The one row/column boundary: a row operator over a columnar child.
