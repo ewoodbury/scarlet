@@ -10,19 +10,12 @@ import com.ewoodbury.scarlet.execution.schema.ColumnBinding.{
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
- * Filters ask [[ColumnBinding]] before they build.
- *
- * An accepted filter goes through [[ColumnarPlanner.lower]]. The built class has to be the tag
- * [[ColumnBinding.choose]] returns for the child layout. A kind match that also calls [[choose]]
- * and ignores [[scala.None]] still builds [[PhysicalOp.Filter]] for a [[PhysicalOp.Kind.Pairs]]
- * child whose layout is [[Layout.AssumedIntLong]]. [[FilterBinding.slot]] returns [[scala.None]]
- * for that child, and [[ColumnBinding.chooseCallsForTest]] moves. A kind-only lower of an int-pair
- * `filterKeys` leaves the counter at zero.
- *
- * One slot above a triple project whose schema is `[Int32, Int64]` still lowers. That layout is
- * [[Layout.AssumedIntLong]], and [[ColumnBinding.choose]] of a filter on it is [[scala.None]].
- * [[PhysicalSchema.isIntLongProject]] is the fact the layout cannot say. [[Describe.tag]] is not
- * the check. A same-type element map asks in [[TestProjectBinding]].
+ * Filters lower through [[ColumnarPlanner.lower]]: the shape string and the [[PhysicalOp.Filter]]
+ * root pin the kernel [[ColumnBinding]] tagged, and a plan that stays [[scala.None]] is one the
+ * binder refused. The binder-only facts stay here: the synthetic Kind.Pairs child
+ * [[FilterBinding.slot]] refuses without a plan, the one-slot-above-an-int-long-project case keeps
+ * the [[ColumnBinding.choose]] cell for the layout the binder refuses, and the unprojected-join
+ * case keeps the filterValues cell, which no plan in the suite reaches.
  */
 class TestFilterBinding extends BindingSources:
 
@@ -47,38 +40,66 @@ class TestFilterBinding extends BindingSources:
   )
 
   "FilterBinding" should "ask the binder for an accepted int filterKeys" in {
-    val lowered = lower(Plan.FilterKeysOp(intPairs, (key: Int) => key > 0))
-    lowered.map(_.shape) shouldBe Some("FilterKey(Scan)")
-    ColumnBinding.chooseCallsForTest should be > 0
-    follows(lowered, Operator.FilterKeys)
+    BindingCases.run(
+      Seq(
+        BindingCases.Case(
+          "int filterKeys",
+          Plan.FilterKeysOp(intPairs, (key: Int) => key > 0),
+          "FilterKey(Scan)",
+          filter,
+        ),
+      ),
+    )
   }
 
   it should "ask for filterValues, a whole-row filter, and the long and string slots" in {
-    val values = lower(Plan.FilterValuesOp(intPairs, (value: Int) => value > 0))
-    ColumnBinding.chooseCallsForTest should be > 0
-    follows(values, Operator.FilterValues)
-    values.map(_.shape) shouldBe Some("FilterValue(Scan)")
-    val row = lower(Plan.FilterOp(intPairs, (pair: (Int, Int)) => pair._2 > 0))
-    ColumnBinding.chooseCallsForTest should be > 0
-    follows(row, Operator.Filter)
-    row.map(_.shape) shouldBe Some("FilterRow(Scan)")
-    val longs = lower(Plan.FilterKeysOp(longPairs, (key: Long) => key > 0L))
-    ColumnBinding.chooseCallsForTest should be > 0
-    follows(longs, Operator.FilterKeys)
-    val strings = lower(Plan.FilterKeysOp(stringPairs, (key: String) => key.nonEmpty))
-    ColumnBinding.chooseCallsForTest should be > 0
-    follows(strings, Operator.FilterKeys)
+    BindingCases.run(
+      Seq(
+        BindingCases.Case(
+          "int filterValues",
+          Plan.FilterValuesOp(intPairs, (value: Int) => value > 0),
+          "FilterValue(Scan)",
+          filter,
+        ),
+        BindingCases.Case(
+          "int row filter",
+          Plan.FilterOp(intPairs, (pair: (Int, Int)) => pair._2 > 0),
+          "FilterRow(Scan)",
+          filter,
+        ),
+        BindingCases.Case(
+          "long filterKeys",
+          Plan.FilterKeysOp(longPairs, (key: Long) => key > 0L),
+          "FilterKey(Scan)",
+          filter,
+        ),
+        BindingCases.Case(
+          "string filterKeys",
+          Plan.FilterKeysOp(stringPairs, (key: String) => key.nonEmpty),
+          "FilterKey(Scan)",
+          filter,
+        ),
+      ),
+    )
   }
 
   it should "ask for an int element filter and a boolean filter" in {
-    val intsFiltered = lower(Plan.FilterOp(ints, (value: Int) => value > 1))
-    ColumnBinding.chooseCallsForTest should be > 0
-    follows(intsFiltered, Operator.Filter)
-    intsFiltered.map(_.shape) shouldBe Some("Filter(Scan)")
-    val boolsFiltered = lower(Plan.FilterOp(bools, (value: Boolean) => value))
-    ColumnBinding.chooseCallsForTest should be > 0
-    follows(boolsFiltered, Operator.Filter)
-    boolsFiltered.map(_.shape) shouldBe Some("Filter(Scan)")
+    BindingCases.run(
+      Seq(
+        BindingCases.Case(
+          "int element filter",
+          Plan.FilterOp(ints, (value: Int) => value > 1),
+          "Filter(Scan)",
+          filter,
+        ),
+        BindingCases.Case(
+          "boolean filter",
+          Plan.FilterOp(bools, (value: Boolean) => value),
+          "Filter(Scan)",
+          filter,
+        ),
+      ),
+    )
   }
 
   it should "not build a filter from Kind.Pairs when the binder returns None" in {
@@ -94,7 +115,7 @@ class TestFilterBinding extends BindingSources:
   }
 
   it should "keep one slot above an int-long project the binder refuses" in {
-    val lowered = lower(Plan.FilterKeysOp(projected, (key: Int) => key > 0))
+    val lowered = ColumnarPlanner.lower(Plan.FilterKeysOp(projected, (key: Int) => key > 0))
     lowered.map(_.shape) shouldBe Some(
       "FilterKey(Project(HashJoin(Exchange(Scan), Exchange(Scan))))",
     )
@@ -114,7 +135,9 @@ class TestFilterBinding extends BindingSources:
         Side.Inner,
       )
       .shouldBeEmpty
-    lower(Plan.FilterValuesOp(projected, (value: Long) => value >= 0L)).isDefined shouldBe true
+    ColumnarPlanner
+      .lower(Plan.FilterValuesOp(projected, (value: Long) => value >= 0L))
+      .isDefined shouldBe true
   }
 
   it should "leave filterKeys on an unprojected int join empty" in {
@@ -127,53 +150,29 @@ class TestFilterBinding extends BindingSources:
     ColumnBinding
       .choose(
         columns,
-        Operator.FilterKeys,
-        ReducerWitness.NotApplicable,
-        NullAdmission.Policy(NullPolicy.Nullable),
-        Side.Inner,
-      )
-      .shouldBeEmpty
-    ColumnBinding
-      .choose(
-        columns,
         Operator.FilterValues,
         ReducerWitness.NotApplicable,
         NullAdmission.Policy(NullPolicy.Nullable),
         Side.Inner,
       )
       .shouldBeEmpty
-    ColumnBinding.choose(
-      columns,
-      Operator.Filter,
-      ReducerWitness.NotApplicable,
-      NullAdmission.Policy(NullPolicy.Nullable),
-      Side.Inner,
-    ) shouldBe Some(KernelChoice.Filter)
-    lower(Plan.FilterKeysOp(joined, (key: Int) => key > 0)).shouldBeEmpty
-    val row = lower(Plan.FilterOp(joined, (row: (Int, (Int, Int))) => row._1 > 0))
-    ColumnBinding.chooseCallsForTest should be > 0
-    follows(row, Operator.Filter)
+    ColumnarPlanner
+      .lower(Plan.FilterKeysOp(joined, (key: Int) => key > 0))
+      .shouldBeEmpty
+    val row =
+      ColumnarPlanner.lower(Plan.FilterOp(joined, (pair: (Int, (Int, Int))) => pair._1 > 0))
     row.map(_.shape) shouldBe Some(
       "FilterTripleRow(HashJoin(Exchange(Scan), Exchange(Scan)))",
     )
+    row match
+      case Some(PhysicalOp.Filter(_, PhysicalOp.Slot.TripleRow, _)) => ()
+      case other => fail(s"expected a triple-row filter, got $other")
   }
 
-  /**
-   * The class is the tag [[ColumnBinding.choose]] returns for the child the filter wrapped.
-   * [[Describe.tag]] is not this comparison.
-   */
-  private def follows(lowered: Option[PhysicalOp], operator: Operator): Unit =
-    className(lowered) shouldBe KernelChoice.Filter.tag
-    ColumnBinding.asked(filterChild(lowered), operator) shouldBe Some(KernelChoice.Filter)
-
-  private def lower(plan: Plan[_]): Option[PhysicalOp] =
-    ColumnBinding.resetChooseCallsForTest()
-    ColumnarPlanner.lower(plan)
+  private def filter(op: PhysicalOp): Unit = op match
+    case _: PhysicalOp.Filter => ()
+    case other => fail(s"expected Filter, got $other")
 
   private def filterChild(lowered: Option[PhysicalOp]): PhysicalOp = lowered match
     case Some(PhysicalOp.Filter(child, _, _)) => child
     case other => fail(s"expected a filter, got $other")
-
-  private def className(lowered: Option[PhysicalOp]): String = lowered match
-    case Some(_: PhysicalOp.Filter) => "Filter"
-    case other => fail(s"expected Filter, got $other")

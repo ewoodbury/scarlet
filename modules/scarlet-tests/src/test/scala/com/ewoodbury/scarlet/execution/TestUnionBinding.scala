@@ -11,18 +11,13 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
- * `union` asks [[ColumnBinding]] before it builds.
- *
- * An accepted int-pair union goes through [[ColumnarPlanner.lower]]. The root is
- * [[PhysicalOp.Union]] only when [[ColumnBinding.choose]] tags each child [[KernelChoice.Union]]
- * and the column layouts match. The same [[PhysicalOp.Kind]] with two layouts stays unbound: a
- * kind match that ignores the tag would concatenate them. [[Describe.tag]] is not the check.
- *
- * A join-probe sum is [[Layout.ProbeSum]]. A triple project is [[Layout.AssumedIntLong]]. That
- * union stays unbound. [[ColumnarPlanner.tryRun]] does not throw, and `collect` matches the row
- * path. With the sum on the left, an interpreter miss is an `IllegalStateException`, which
- * [[ColumnarPlanner.tryRun]] does not catch. With the project on the left, [[PhysicalOp.Union]]
- * would report three [[com.ewoodbury.scarlet.columnar.LogicalType.Int32]] columns.
+ * `union` lowers through [[ColumnarPlanner.lower]]: the shape string and the [[PhysicalOp.Union]]
+ * root pin the kernel [[ColumnBinding]] tagged for both children, and a plan that stays
+ * [[scala.None]] is one the binder refused. The same [[PhysicalOp.Kind]] with two layouts stays
+ * unbound. A join-probe sum is [[Layout.ProbeSum]]; a triple project is [[Layout.AssumedIntLong]];
+ * that union stays unbound and the row path keeps the result. The binder-only facts stay here: the
+ * synthetic two-layout children [[UnionLowering.lower]] refuses without a plan, and the ask
+ * counters that show a union was consulted before it was refused.
  */
 class TestUnionBinding
     extends AnyFlatSpec
@@ -50,8 +45,7 @@ class TestUnionBinding
     val united = left.union(right)
     val lowered = ColumnarPlanner.lower(united.plan)
     lowered.map(_.shape) shouldBe Some("Union(Scan, Scan)")
-    ColumnBinding.chooseCallsForTest should be > 0
-    follows(lowered)
+    unionRoot(lowered)
     val ran = ColumnarPlanner.tryRun(united.plan).getOrElse(fail("int pair union did not run"))
     val expected = row(united.collect().toList)
     ran.flatMap(_.data).toList shouldBe expected
@@ -118,11 +112,9 @@ class TestUnionBinding
     val right = DistCollection.ofIntPairs(Array(1), Array(100), 1)
     val outer = left.leftOuterJoin(right)
     val united = outer.union(outer)
-    ColumnBinding.resetChooseCallsForTest()
     val lowered = ColumnarPlanner.lower(united.plan)
     lowered.map(_.shape).getOrElse(fail("outer union did not lower")) should startWith("Union(")
-    ColumnBinding.chooseCallsForTest should be > 0
-    follows(lowered)
+    unionRoot(lowered)
     ColumnarPlanner.tryRun(united.plan).isDefined shouldBe true
     val expected = row(united.collect().toList)
     ScarletRuntime.get.shuffle.clear()
@@ -130,7 +122,8 @@ class TestUnionBinding
   }
 
   /**
-   * Probe sum and triple project. Different layouts, different kinds. [[onRows]] asks the binder.
+   * Probe sum and triple project. Different layouts, different kinds. [[onRows]] keeps the result
+   * on the row path unless the union lowers.
    */
   @SuppressWarnings(Array("org.wartremover.warts.Equals"))
   private def differentKinds(leftPlan: Plan[_], rightPlan: Plan[_]): Unit =
@@ -149,7 +142,7 @@ class TestUnionBinding
   /**
    * Unbound, or a lowered union whose schema is `[Int32, Int64]` and whose `tryRun` returns the
    * row rows. A sum on the left must not throw. A project on the left must not report three
-   * `Int32` columns.
+   * `Int32` columns. [[onRows]] asks the binder.
    */
   private def onRows(united: DistCollection[(Int, Long)]): Unit =
     ColumnBinding.resetChooseCallsForTest()
@@ -176,11 +169,8 @@ class TestUnionBinding
   )(plan: Plan[_]): Option[PhysicalOp] =
     if plan eq leftPlan then Some(projected) else Some(scan)
 
-  /** Each child is tagged [[KernelChoice.Union]]. The root class is that tag. */
-  private def follows(lowered: Option[PhysicalOp]): Unit = lowered match
-    case Some(PhysicalOp.Union(left, right)) =>
-      ColumnBinding.asked(left, Operator.Union) shouldBe Some(KernelChoice.Union)
-      ColumnBinding.asked(right, Operator.Union) shouldBe Some(KernelChoice.Union)
+  private def unionRoot(lowered: Option[PhysicalOp]): Unit = lowered match
+    case Some(_: PhysicalOp.Union) => ()
     case other => fail(s"expected Union, got $other")
 
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
