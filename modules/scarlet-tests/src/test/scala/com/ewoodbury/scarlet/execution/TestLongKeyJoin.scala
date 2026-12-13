@@ -1,61 +1,37 @@
 package com.ewoodbury.scarlet.execution
-import org.scalatest.BeforeAndAfterEach
-import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf, TypedJoin}
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
+import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
-class TestLongKeyJoin
-    extends AnyFlatSpec
-    with Matchers
-    with BeforeAndAfterEach
-    with RowPathSupport:
+/**
+ * Long inner key join. [[KeyedJoinSuite]] registers the six shared cases; this suite keeps the
+ * cases only the long kind has, its key data, and its batch builders.
+ */
+class TestLongKeyJoin extends KeyedJoinSuite[Long, Long]("long"):
 
-  private val originalConf = ScarletConf.get
   private val wide = 1L << 32
   private val tripleSchema = Vector(LogicalType.Int64, LogicalType.Int64, LogicalType.Int64)
 
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ScarletConf.set(originalConf.copy(columnarExecution = true, defaultShufflePartitions = 4))
-    ScarletRuntime.get.shuffle.clear()
+  override protected def shapePrefix: String = "Long"
+  override protected def outerKind: PhysicalOp.Kind = PhysicalOp.Kind.LongOuter
+  override protected def resetHashSpill(): Unit = LongHashJoinSpill.resetForTest()
+  override protected def hashSpillFiles(): Long = LongHashJoinSpill.filesWrittenForTest
+  override protected def innerSmLabel: String = "long inner"
 
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
-
-  "long inner join" should "match the row path when either side is empty" in {
+  it should "match the row path when either side is empty" in {
     val empty = DistCollection.ofLongPairs(Array.empty[Long], Array.empty[Long], 4)
     val present = DistCollection.ofLongPairs(Array(1L, -4L, Long.MinValue), Array(2L, 5L, 7L), 4)
     val noRows = Seq.empty[(Long, (Long, Long))]
-
     agree(empty.join(present), noRows)
     agree(present.join(empty), noRows)
     agree(empty.join(empty), noRows)
     agree(empty.shuffleHashJoin(present), noRows)
   }
 
-  it should "emit the cartesian product of duplicate keys" in {
-    val left = DistCollection.ofLongPairs(Array(1L, 1L, 2L), Array(10L, 11L, 20L), 4)
-    val right = DistCollection.ofLongPairs(Array(1L, 1L, 3L), Array(100L, 101L, 30L), 4)
-    val expected = Seq(
-      (1L, (10L, 100L)),
-      (1L, (10L, 101L)),
-      (1L, (11L, 100L)),
-      (1L, (11L, 101L)),
-    )
-
-    agree(left.join(right), expected)
-    agree(left.shuffleHashJoin(right), expected)
-  }
-
+  // The first row is a present pair, so classification witnesses `(Long, Long)` before any null.
   it should "drop a null key on each side" in {
-    // The first row is a present pair, so classification witnesses `(Long, Long)` before any null.
     val left = DistCollection(
       Seq(
         pair(longRef(1L), longRef(10L)),
@@ -73,14 +49,12 @@ class TestLongKeyJoin
       4,
     )
     val expected = Seq((1L, (10L, 100L)), (4L, (40L, 8L)))
-
     agree(left.join(right), expected)
   }
 
   it should "drop a key present on only one side" in {
     val left = DistCollection.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 4)
     val right = DistCollection.ofLongPairs(Array(1L, 3L), Array(100L, 30L), 4)
-
     agree(left.join(right), Seq((1L, (10L, 100L))))
   }
 
@@ -100,10 +74,9 @@ class TestLongKeyJoin
       (-4L, (2L, 20L)),
       (-1L, (3L, 30L)),
     )
-
     val joined = left.shuffleHashJoin(right)
     agree(joined, expected)
-    val parts = longTripleBatches(joined.plan)
+    val parts = tripleBatches(joined.plan)
     parts.length shouldBe 4
     parts.zipWithIndex.foreach { (batch, index) =>
       assertPresent(batch)
@@ -124,10 +97,9 @@ class TestLongKeyJoin
       (wide, (11L, 200L)),
       (wide, (11L, 201L)),
     )
-
     val joined = left.shuffleHashJoin(right)
     agree(joined, expected)
-    val parts = longTripleBatches(joined.plan)
+    val parts = tripleBatches(joined.plan)
     parts.length shouldBe 4
     val home = Math.floorMod(java.lang.Long.hashCode(1L), 4)
     val matched = parts.lift(home).getOrElse(fail("missing partition"))
@@ -148,7 +120,6 @@ class TestLongKeyJoin
       OrderingTag.Unsorted,
       layout,
     )
-
     ColumnarPlanner.partitioning(hinted.plan) shouldBe Some(info)
     ColumnarPlanner.lower(joined.plan).map(_.shape) shouldBe Some(
       "LongBroadcastJoin(Scan, Scan)",
@@ -160,12 +131,12 @@ class TestLongKeyJoin
     ColumnarPlanner.tryTake(joined.plan, 1).shouldBeEmpty
     ColumnarPlanner.tryTake(hinted.plan, 1).shouldBeEmpty
     joined.take(1) shouldBe row(joined.take(1))
-    longTripleBatches(joined.plan).foreach(assertPresent)
+    tripleBatches(joined.plan).foreach(assertPresent)
   }
 
+  // The first row of each source is a present pair, so classification witnesses (Long, Long).
+  // Each null value is a later row and shares its key with the other side.
   it should "keep a matched null value" in {
-    // The first row of each source is a present pair, so classification witnesses (Long, Long).
-    // Each null value is a later row and shares its key with the other side.
     val left = DistCollection(
       Seq(
         pair(longRef(1L), longRef(10L)),
@@ -202,196 +173,105 @@ class TestLongKeyJoin
     collected should contain theSameElementsAs row(joined.collect().toList)
   }
 
-  it should "match the row path for an explicit broadcast hint" in {
-    Seq(1, 4).foreach { width =>
-      val empty = DistCollection.ofLongPairs(Array.empty[Long], Array.empty[Long], width)
-      val present =
-        DistCollection.ofLongPairs(Array(1L, -4L, Long.MinValue), Array(2L, 5L, 7L), width)
-      val noRows = Seq.empty[(Long, (Long, Long))]
-      broadcastAgrees(empty.broadcastJoin(present), noRows, width)
-      broadcastAgrees(present.broadcastJoin(empty), noRows, width)
-      broadcastAgrees(empty.broadcastJoin(empty), noRows, width)
+  // --- shared-case data ------------------------------------------------------------------
 
-      val left = DistCollection.ofLongPairs(Array(1L, 1L, 2L), Array(10L, 11L, 20L), width)
-      val right = DistCollection.ofLongPairs(Array(1L, 1L, 3L), Array(100L, 101L, 30L), width)
-      val duplicates = Seq(
-        (1L, (10L, 100L)),
-        (1L, (10L, 101L)),
-        (1L, (11L, 100L)),
-        (1L, (11L, 101L)),
-      )
-      broadcastAgrees(left.broadcastJoin(right), duplicates, width)
+  override protected def duplicateLeft: DistCollection[(Long, Long)] =
+    DistCollection.ofLongPairs(Array(1L, 1L, 2L), Array(10L, 11L, 20L), 4)
+  override protected def duplicateRight: DistCollection[(Long, Long)] =
+    DistCollection.ofLongPairs(Array(1L, 1L, 3L), Array(100L, 101L, 30L), 4)
+  override protected def duplicateExpected: Iterable[Product] =
+    Seq(
+      (1L, (10L, 100L)),
+      (1L, (10L, 101L)),
+      (1L, (11L, 100L)),
+      (1L, (11L, 101L)),
+    )
 
-      val nullKeysLeft = DistCollection(
-        Seq(
-          pair(longRef(1L), longRef(10L)),
-          pair(absent, longRef(99L)),
-          pair(longRef(4L), longRef(40L)),
-        ),
-        width,
-      )
-      val nullKeysRight = DistCollection(
-        Seq(
-          pair(longRef(1L), longRef(100L)),
-          pair(absent, longRef(7L)),
-          pair(longRef(4L), longRef(8L)),
-        ),
-        width,
-      )
-      broadcastAgrees(
-        nullKeysLeft.broadcastJoin(nullKeysRight),
-        Seq((1L, (10L, 100L)), (4L, (40L, 8L))),
-        width,
-      )
+  override protected def broadcastEmptyPairs(width: Int): DistCollection[(Long, Long)] =
+    DistCollection.ofLongPairs(Array.empty[Long], Array.empty[Long], width)
+  override protected def broadcastPresentPairs(width: Int): DistCollection[(Long, Long)] =
+    DistCollection.ofLongPairs(Array(1L, -4L, Long.MinValue), Array(2L, 5L, 7L), width)
+  override protected def broadcastDuplicatesLeft(width: Int): DistCollection[(Long, Long)] =
+    DistCollection.ofLongPairs(Array(1L, 1L, 2L), Array(10L, 11L, 20L), width)
+  override protected def broadcastDuplicatesRight(width: Int): DistCollection[(Long, Long)] =
+    DistCollection.ofLongPairs(Array(1L, 1L, 3L), Array(100L, 101L, 30L), width)
+  override protected def broadcastDuplicatesExpected: Iterable[Product] = duplicateExpected
+  override protected def broadcastNullKeysLeft(width: Int): DistCollection[(Long, Long)] =
+    DistCollection(
+      Seq(
+        pair(longRef(1L), longRef(10L)),
+        pair(absent, longRef(99L)),
+        pair(longRef(4L), longRef(40L)),
+      ),
+      width,
+    )
+  override protected def broadcastNullKeysRight(width: Int): DistCollection[(Long, Long)] =
+    DistCollection(
+      Seq(
+        pair(longRef(1L), longRef(100L)),
+        pair(absent, longRef(7L)),
+        pair(longRef(4L), longRef(8L)),
+      ),
+      width,
+    )
+  override protected def broadcastNullKeysExpected: Iterable[Product] =
+    Seq((1L, (10L, 100L)), (4L, (40L, 8L)))
 
-      val nullValuesLeft = DistCollection(
-        Seq(
-          pair(longRef(1L), longRef(10L)),
-          pair(longRef(2L), absent),
-        ),
-        width,
-      )
-      val nullValuesRight = DistCollection(
-        Seq(
-          pair(longRef(2L), longRef(20L)),
-          pair(longRef(1L), absent),
-        ),
-        width,
-      )
-      val nullValues = Seq(
-        (1L, pair(longRef(10L), absent)),
-        (2L, pair(absent, longRef(20L))),
-      )
-      val joined = nullValuesLeft.broadcastJoin(nullValuesRight)
-      val collected = joined.collect().toList
-      collected should contain theSameElementsAs nullValues
-      collected should contain theSameElementsAs row(joined.collect().toList)
-      longTripleBatches(joined.plan).length shouldBe width
-    }
-  }
+  override protected def broadcastNullValues(width: Int): Unit =
+    val nullValuesLeft = DistCollection(
+      Seq(
+        pair(longRef(1L), longRef(10L)),
+        pair(longRef(2L), absent),
+      ),
+      width,
+    )
+    val nullValuesRight = DistCollection(
+      Seq(
+        pair(longRef(2L), longRef(20L)),
+        pair(longRef(1L), absent),
+      ),
+      width,
+    )
+    val nullValues = Seq(
+      (1L, pair(longRef(10L), absent)),
+      (2L, pair(absent, longRef(20L))),
+    )
+    val joined = nullValuesLeft.broadcastJoin(nullValuesRight)
+    val collected = joined.collect().toList
+    collected should contain theSameElementsAs nullValues
+    collected should contain theSameElementsAs row(joined.collect().toList)
+    tripleBatches(joined.plan).length shouldBe width
 
-  it should "lower an explicit broadcast hint to a scan join and an absent hint to a shuffle" in {
-    val left = DistCollection.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 4)
-    val right = DistCollection.ofLongPairs(Array(1L, 3L), Array(100L, 30L), 4)
-    val broadcast = left.broadcastJoin(right)
-    val plain = left.join(right)
+  override protected def lowerLeft: DistCollection[(Long, Long)] =
+    DistCollection.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 4)
+  override protected def lowerRight: DistCollection[(Long, Long)] =
+    DistCollection.ofLongPairs(Array(1L, 3L), Array(100L, 30L), 4)
 
-    ColumnarPlanner.lower(broadcast.plan).map(_.shape) shouldBe Some(
-      "LongBroadcastJoin(Scan, Scan)",
-    )
-    ColumnarPlanner.lower(plain.plan).map(_.shape) shouldBe Some(
-      "LongBroadcastJoin(Scan, Scan)",
-    )
-    val lowered =
-      ColumnarPlanner.lower(broadcast.plan).getOrElse(fail("broadcast was refused"))
-    lowered.shape should not include "Exchange"
-    PartitionPreserving.of(lowered) shouldBe Option.empty[Int]
-    ColumnarPlanner.tryTake(broadcast.plan, 1).shouldBeEmpty
-  }
+  override protected def budgetLeft: DistCollection[(Long, Long)] =
+    DistCollection.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 1)
+  override protected def budgetRight: DistCollection[(Long, Long)] =
+    DistCollection.ofLongPairs(Array(1L, 1L, 3L), Array(100L, 101L, 30L), 1)
+  override protected def budgetEstimate: (Int, Long) = (3, LongHashJoin.retainedBuildBytes(3))
 
-  it should "fail an over-budget broadcast build without a columnar fallback or a spill file" in {
-    val left = DistCollection.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 1)
-    val right = DistCollection.ofLongPairs(Array(1L, 1L, 3L), Array(100L, 101L, 30L), 1)
-    val rows = 3
-    val estimate = LongHashJoin.retainedBuildBytes(rows)
-    estimate should be > 1L
-    LongHashJoinSpill.resetForTest()
-    ScarletConf.set(ScarletConf.get.copy(broadcastBuildBudgetBytes = estimate - 1L))
-    val plan = left.broadcastJoin(right).plan
-    val thrown = intercept[IllegalStateException] {
-      val _ = ColumnarPlanner.tryRun(plan)
-    }
-    thrown should not be a[ColumnarFallback]
-    thrown.getMessage shouldBe
-      s"broadcast build table retains about $estimate bytes for $rows rows, " +
-      s"above the budget of ${estimate - 1L} bytes"
-    LongHashJoinSpill.filesWrittenForTest shouldBe 0L
-    an[IllegalStateException] should be thrownBy left.broadcastJoin(right).collect()
-    LongHashJoinSpill.filesWrittenForTest shouldBe 0L
-  }
+  override protected def hashOuterLeft: DistCollection[(Long, Long)] =
+    DistCollection.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 4)
+  override protected def hashOuterRight: DistCollection[(Long, Long)] =
+    DistCollection.ofLongPairs(Array(1L, 3L), Array(100L, 30L), 4)
 
-  it should "keep a broadcast hint on a long outer join on the same nodes" in {
-    val left = DistCollection.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 4)
-    val right = DistCollection.ofLongPairs(Array(1L, 3L), Array(100L, 30L), 4)
-    val hint = Some(Plan.JoinStrategy.Broadcast)
-    val leftOuter =
-      DistCollection(TypedJoin.leftOuter(left.plan, right.plan, TypedJoin.hint(hint)))
-    val rightOuter =
-      DistCollection(TypedJoin.rightOuter(left.plan, right.plan, TypedJoin.hint(hint)))
-    val fullOuter =
-      DistCollection(TypedJoin.fullOuter(left.plan, right.plan, TypedJoin.hint(hint)))
-    ColumnarPlanner.lower(leftOuter.plan).map(_.shape) shouldBe Some(
-      "LongBroadcastLeftOuter(Scan, Scan)",
-    )
-    ColumnarPlanner.lower(rightOuter.plan).map(_.shape) shouldBe Some(
-      "LongBroadcastRightOuter(Scan, Scan)",
-    )
-    ColumnarPlanner.lower(fullOuter.plan).map(_.shape) shouldBe Some(
-      "LongBroadcastFullOuter(Scan, Scan)",
-    )
-    leftOuter.collect().toList should contain theSameElementsAs row(leftOuter.collect().toList)
-    rightOuter.collect().toList should contain theSameElementsAs row(rightOuter.collect().toList)
-    fullOuter.collect().toList should contain theSameElementsAs row(fullOuter.collect().toList)
-  }
+  // --- agree hooks and helpers ------------------------------------------------------------
 
-  it should "lower long inner sort-merge and keep an unhinted outer join on the hash node" in {
-    val left = DistCollection.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 4)
-    val right = DistCollection.ofLongPairs(Array(1L, 3L), Array(100L, 30L), 4)
-    ColumnarPlanner.lower(left.sortMergeJoin(right).plan).map(_.shape) shouldBe Some(
-      "LongSortMergeJoin(Exchange(Scan), Exchange(Scan))",
-    )
-    ColumnarPlanner.lower(left.join(right).plan).map(_.shape) shouldBe Some(
-      "LongBroadcastJoin(Scan, Scan)",
-    )
-    ColumnarPlanner.lower(left.broadcastJoin(right).plan).map(_.shape) shouldBe Some(
-      "LongBroadcastJoin(Scan, Scan)",
-    )
-    ColumnarPlanner.lower(left.shuffleHashJoin(right).plan).map(_.shape) shouldBe Some(
-      "LongHashJoin(Exchange(Scan), Exchange(Scan))",
-    )
-    val leftOuter = left.leftOuterJoin(right)
-    val rightOuter = left.rightOuterJoin(right)
-    val fullOuter = left.fullOuterJoin(right)
-    ColumnarPlanner.lower(leftOuter.plan).map(_.shape) shouldBe Some(
-      "LongHashLeftOuter(Exchange(Scan), Exchange(Scan))",
-    )
-    ColumnarPlanner.lower(rightOuter.plan).map(_.shape) shouldBe Some(
-      "LongHashRightOuter(Exchange(Scan), Exchange(Scan))",
-    )
-    ColumnarPlanner.lower(fullOuter.plan).map(_.shape) shouldBe Some(
-      "LongHashFullOuter(Exchange(Scan), Exchange(Scan))",
-    )
-    ColumnarPlanner.lower(leftOuter.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.LongOuter)
-    ColumnarPlanner.tryRun(leftOuter.plan).isDefined shouldBe true
-    ColumnarPlanner.tryRun(rightOuter.plan).isDefined shouldBe true
-    ColumnarPlanner.tryRun(fullOuter.plan).isDefined shouldBe true
-    leftOuter.collect().toList should contain theSameElementsAs row(leftOuter.collect().toList)
-    rightOuter.collect().toList should contain theSameElementsAs row(rightOuter.collect().toList)
-    fullOuter.collect().toList should contain theSameElementsAs row(fullOuter.collect().toList)
-  }
-
-  private def broadcastAgrees(
-      joined: DistCollection[(Long, (Long, Long))],
-      expected: Seq[(Long, (Long, Long))],
-      width: Int,
+  override protected def agree(
+      joined: DistCollection[Row],
+      expected: Iterable[Product],
   ): Unit =
     val columnar = joined.collect().toList
     columnar should contain theSameElementsAs expected
     columnar should contain theSameElementsAs row(joined.collect().toList)
-    longTripleBatches(joined.plan).length shouldBe width
-
-  private def agree(
-      joined: DistCollection[(Long, (Long, Long))],
-      expected: Seq[(Long, (Long, Long))],
-  ): Unit =
-    val columnar = joined.collect().toList
-    columnar should contain theSameElementsAs expected
-    columnar should contain theSameElementsAs row(joined.collect().toList)
-    val parts = longTripleBatches(joined.plan)
+    val parts = tripleBatches(joined.plan)
     parts.length shouldBe 4
     parts.foreach(assertPresent)
 
-  private def longTripleBatches(plan: Plan[_]): Vector[ColumnBatch] =
+  override protected def tripleBatches(plan: Plan[_]): Vector[ColumnBatch] =
     val lowered =
       ColumnarPlanner.lower(plan).getOrElse(fail(s"expected a lowered plan, got $plan"))
     ColumnarInterpreter.interpret(plan, lowered) match
