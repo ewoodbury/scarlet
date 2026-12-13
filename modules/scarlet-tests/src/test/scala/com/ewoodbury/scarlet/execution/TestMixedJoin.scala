@@ -160,8 +160,6 @@ class TestMixedJoin
   private def others: DistCollection[(Int, Int)] =
     DistCollection.ofIntPairs(Array(1, 3), Array(100, 300), 2)
 
-  private def keep(row: (Int, Int)): Seq[(Int, Int)] = Seq(row)
-
   private def none(row: (Int, Int)): Seq[(Int, Int)] =
     val _ = row
     Seq.empty[(Int, Int)]
