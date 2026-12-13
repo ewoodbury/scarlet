@@ -78,7 +78,7 @@ class TestColumnarActions extends AnyFlatSpec with Matchers with BeforeAndAfterE
     def pairs = DistCollection(Seq(1 -> 10, 2 -> 20, 3 -> 30, 4 -> 40), 2)
       .filterValues[Int, Int](_ >= 20)
     def strings = DistCollection(Seq("red", "blue", "red", "green"), 2)
-      .filterStringEquals("red")
+      .filterStringIn("red")
       .map(_.toUpperCase(java.util.Locale.ENGLISH))
 
     val expectedPairs = row(pairs.take(2))
@@ -133,16 +133,16 @@ class TestColumnarActions extends AnyFlatSpec with Matchers with BeforeAndAfterE
     val rows = stringsWithNull()
 
     def source = DistCollection(rows, 1)
-    def single = source.filterStringEquals("US")
+    def single = source.filterStringIn("US")
     def several = source.filterStringIn("US", "CA", "MX")
     def absent = source.filterStringIn("US", "ZZ")
-    def nothing = source.filterStringEquals("ZZ")
+    def nothing = source.filterStringIn("ZZ")
     def everything = source.filterStringIn("US", "CA", "GB")
-    def contradicted = source.filterStringEquals("US").filterStringEquals("CA")
-    def left = source.filterStringEquals("US").filterStringIn("CA", "US")
-    def right = source.filterStringIn("US", "CA").filterStringEquals("US")
-    def blocked = source.filter(keepsLongOrNull).filterStringEquals("US")
-    def mapped = source.filterStringEquals("US").map((value: String) => value)
+    def contradicted = source.filterStringIn("US").filterStringIn("CA")
+    def left = source.filterStringIn("US").filterStringIn("CA", "US")
+    def right = source.filterStringIn("US", "CA").filterStringIn("US")
+    def blocked = source.filter(keepsLongOrNull).filterStringIn("US")
+    def mapped = source.filterStringIn("US").map((value: String) => value)
 
     sameCount(single)
     sameCount(several)
@@ -158,7 +158,7 @@ class TestColumnarActions extends AnyFlatSpec with Matchers with BeforeAndAfterE
     sameCount(mapped)
 
     val hits = new AtomicInteger
-    val counted = source.filterStringEquals("US").map { (value: String) =>
+    val counted = source.filterStringIn("US").map { (value: String) =>
       hits.incrementAndGet()
       value
     }
@@ -176,12 +176,12 @@ class TestColumnarActions extends AnyFlatSpec with Matchers with BeforeAndAfterE
       ColumnMetrics.batchCount shouldBe 1L
     }
 
-    val empty = DistCollection.ofStrings(Array.empty[String], 3).filterStringEquals("US")
+    val empty = DistCollection.ofStrings(Array.empty[String], 3).filterStringIn("US")
     empty.count() shouldBe 0L
     ColumnarPlanner.tryCount(empty.plan) shouldBe Some(0L)
     ColumnarPlanner.partitioning(empty.plan).isDefined shouldBe true
 
-    val gapped = DistCollection.ofStrings(Array("a", "b", "a"), 4).filterStringEquals("a")
+    val gapped = DistCollection.ofStrings(Array("a", "b", "a"), 4).filterStringIn("a")
     gapped.count() shouldBe 2L
     ColumnarPlanner.tryCount(gapped.plan) shouldBe Some(2L)
   }
@@ -191,7 +191,7 @@ class TestColumnarActions extends AnyFlatSpec with Matchers with BeforeAndAfterE
       originalConf.copy(columnarExecution = true, columnarBatchSize = 16, threadPoolSize = 1),
     )
     ColumnMetrics.withSink(new CountingSink) {
-      val filtered = DistCollection(Seq("US", "CA", "US"), 1).filterStringEquals("US").collect()
+      val filtered = DistCollection(Seq("US", "CA", "US"), 1).filterStringIn("US").collect()
       filtered shouldBe Seq("US", "US")
       ColumnMetrics.batchCount shouldBe 2L
       ColumnMetrics.visitCount shouldBe 1L

@@ -21,18 +21,6 @@ object ColumnExtremum:
   def maxInt64(batches: Vector[ColumnBatch], ordinal: Int): Long =
     acrossLong(batches, ordinal, least = false)
 
-  def minFloat32(batches: Vector[ColumnBatch], ordinal: Int): Float =
-    acrossFloat(batches, ordinal, least = true)
-
-  def maxFloat32(batches: Vector[ColumnBatch], ordinal: Int): Float =
-    acrossFloat(batches, ordinal, least = false)
-
-  def minFloat64(batches: Vector[ColumnBatch], ordinal: Int): Double =
-    acrossDouble(batches, ordinal, least = true)
-
-  def maxFloat64(batches: Vector[ColumnBatch], ordinal: Int): Double =
-    acrossDouble(batches, ordinal, least = false)
-
   // One method per kind; across and extremum expand into each, so each scan is its own loop over
   // its own primitive array, and less is that kind's primitive compare.
   private def acrossInt(batches: Vector[ColumnBatch], ordinal: Int, least: Boolean): Int =
@@ -45,18 +33,6 @@ object ColumnExtremum:
     across(batches, least, 0L)(_ < _) { batch =>
       val column = int64(batch, ordinal)
       extremum(column.values, column.validity, column.length, least, 0L)(_ < _)
-    }
-
-  private def acrossFloat(batches: Vector[ColumnBatch], ordinal: Int, least: Boolean): Float =
-    across(batches, least, 0.0f)(_ < _) { batch =>
-      val column = float32(batch, ordinal)
-      extremum(column.values, column.validity, column.length, least, 0.0f)(_ < _)
-    }
-
-  private def acrossDouble(batches: Vector[ColumnBatch], ordinal: Int, least: Boolean): Double =
-    across(batches, least, 0.0)(_ < _) { batch =>
-      val column = float64(batch, ordinal)
-      extremum(column.values, column.validity, column.length, least, 0.0)(_ < _)
     }
 
   /** The best of each batch's `found` value; `zero` when no batch has one. */
@@ -114,14 +90,3 @@ object ColumnExtremum:
 
   private def int64(batch: ColumnBatch, ordinal: Int): Int64Column =
     ColumnKernel.asInt64(ColumnKernel.columnAt(batch, ordinal), ordinal)
-
-  private def float64(batch: ColumnBatch, ordinal: Int): Float64Column =
-    ColumnKernel.asFloat64(ColumnKernel.columnAt(batch, ordinal), ordinal)
-
-  private def float32(batch: ColumnBatch, ordinal: Int): Float32Column =
-    ColumnKernel.columnAt(batch, ordinal) match
-      case column: Float32Column => column
-      case other =>
-        throw new IllegalArgumentException(
-          s"column $ordinal is ${other.logicalType}, expected Float32",
-        )

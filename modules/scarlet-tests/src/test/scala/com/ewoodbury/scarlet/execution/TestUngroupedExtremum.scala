@@ -95,30 +95,6 @@ class TestUngroupedExtremum extends AnyFlatSpec with Matchers with BeforeAndAfte
     agreeLong(table, Long.MinValue, Long.MaxValue)
   }
 
-  "a float column" should "skip a null and match the fold" in {
-    val count = 3000
-    val values = Array.tabulate(count)(index => (index % 50).toFloat - 20.5f)
-    val present = Array.tabulate(count)(index => index != 7)
-    val table = floats(values, present)
-    val least = foldFloat(values, present, least = true)
-    val greatest = foldFloat(values, present, least = false)
-    WideExtremum.minFloat(table.plan, 0, QueryContext.compatibility) shouldBe Some(least)
-    WideExtremum.maxFloat(table.plan, 0, QueryContext.compatibility) shouldBe Some(greatest)
-    agreeFloat(table, least, greatest)
-  }
-
-  "a double column" should "skip a null and match the fold" in {
-    val count = 3000
-    val values = Array.tabulate(count)(index => (index % 50).toDouble - 20.5)
-    val present = Array.tabulate(count)(index => index != 7)
-    val table = doubles(values, present)
-    val least = foldDouble(values, present, least = true)
-    val greatest = foldDouble(values, present, least = false)
-    WideExtremum.minDouble(table.plan, 0, QueryContext.compatibility) shouldBe Some(least)
-    WideExtremum.maxDouble(table.plan, 0, QueryContext.compatibility) shouldBe Some(greatest)
-    agreeDouble(table, least, greatest)
-  }
-
   "the wrong kind" should "stay off the int kernel" in {
     val table = DistCollection.ofColumns(Vector(WideInput.longs("n", Array(1L, -2L))), 1)
     WideExtremum.minInt(table.plan, 0, QueryContext.compatibility).shouldBeEmpty
@@ -133,12 +109,6 @@ class TestUngroupedExtremum extends AnyFlatSpec with Matchers with BeforeAndAfte
 
   private def longs(values: Array[Long], present: Array[Boolean]): DistCollection[WideRow] =
     DistCollection.ofColumns(Vector(WideInput.nullableLongs("n", values, present)), 4)
-
-  private def floats(values: Array[Float], present: Array[Boolean]): DistCollection[WideRow] =
-    DistCollection.ofColumns(Vector(WideInput.nullableFloats("n", values, present)), 4)
-
-  private def doubles(values: Array[Double], present: Array[Boolean]): DistCollection[WideRow] =
-    DistCollection.ofColumns(Vector(WideInput.nullableDoubles("n", values, present)), 4)
 
   private def agreeInt(table: DistCollection[WideRow], least: Int, greatest: Int): Unit =
     val (minColumnar, minRows) = both(table.minIntColumn(0))
@@ -156,22 +126,6 @@ class TestUngroupedExtremum extends AnyFlatSpec with Matchers with BeforeAndAfte
     maxColumnar shouldBe greatest
     maxRows shouldBe greatest
 
-  private def agreeFloat(table: DistCollection[WideRow], least: Float, greatest: Float): Unit =
-    val (minColumnar, minRows) = both(table.minFloatColumn(0))
-    val (maxColumnar, maxRows) = both(table.maxFloatColumn(0))
-    minColumnar shouldBe least
-    minRows shouldBe least
-    maxColumnar shouldBe greatest
-    maxRows shouldBe greatest
-
-  private def agreeDouble(table: DistCollection[WideRow], least: Double, greatest: Double): Unit =
-    val (minColumnar, minRows) = both(table.minDoubleColumn(0))
-    val (maxColumnar, maxRows) = both(table.maxDoubleColumn(0))
-    minColumnar shouldBe least
-    minRows shouldBe least
-    maxColumnar shouldBe greatest
-    maxRows shouldBe greatest
-
   private def both[A](run: => A): (A, A) =
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
     val columnar = run
@@ -182,20 +136,6 @@ class TestUngroupedExtremum extends AnyFlatSpec with Matchers with BeforeAndAfte
   private def foldInt(values: Array[Int], present: Array[Boolean], least: Boolean): Int =
     values.indices
       .foldLeft((0, false)) { (state, index) =>
-        keep(state, present(index), values(index), least)
-      }
-      ._1
-
-  private def foldFloat(values: Array[Float], present: Array[Boolean], least: Boolean): Float =
-    values.indices
-      .foldLeft((0.0f, false)) { (state, index) =>
-        keep(state, present(index), values(index), least)
-      }
-      ._1
-
-  private def foldDouble(values: Array[Double], present: Array[Boolean], least: Boolean): Double =
-    values.indices
-      .foldLeft((0.0, false)) { (state, index) =>
         keep(state, present(index), values(index), least)
       }
       ._1

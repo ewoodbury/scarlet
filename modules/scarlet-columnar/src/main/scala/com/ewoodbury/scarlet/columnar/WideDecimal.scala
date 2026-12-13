@@ -92,20 +92,6 @@ object WideDecimal:
         )
     DecimalColumn.of(precision, scale, out, Validity.packed(present), length)
 
-  /** Sum of one decimal column. Nulls contribute nothing. Empty input returns zero. */
-  @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  def sum(batches: Vector[ColumnBatch], ordinal: Int): Long =
-    var total = 0L
-    batches.foreach { batch =>
-      val column = decimal(columnAt(batch, ordinal))
-      var row = 0
-      while (row < column.length) {
-        if (column.isValid(row)) then total = add(total, column.values(row))
-        row += 1
-      }
-    }
-    total
-
   /**
    * Keeps rows whose decimal column passes `op` against `constant`. A null does not pass. Other
    * columns are copied in survivor order.
@@ -176,18 +162,6 @@ object WideDecimal:
     constants.exists { constant =>
       DecimalRules.compare(value, valueScale, constant, scale) == 0
     }
-
-  private def add(total: Long, value: Long): Long =
-    val sum =
-      try Math.addExact(total, value)
-      catch case _: ArithmeticException => refuse()
-    if (!DecimalRules.fits(sum, DecimalRules.MaxPrecision)) then refuse()
-    sum
-
-  private def refuse(): Nothing =
-    throw new IllegalArgumentException(
-      s"decimal value does not fit precision ${DecimalRules.MaxPrecision}",
-    )
 
   private def decimals(kind: ColumnKind): (Int, Int) = kind match
     case ColumnKind.Decimal(precision, scale) => (precision, scale)

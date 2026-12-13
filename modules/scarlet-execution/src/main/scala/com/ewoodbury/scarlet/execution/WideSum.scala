@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.{ColumnReduce, WideDecimal}
+import com.ewoodbury.scarlet.columnar.ColumnReduce
 import com.ewoodbury.scarlet.core.{ColumnKind, Plan, WideRow}
 
 /**
@@ -19,15 +19,6 @@ private[execution] object WideSum:
           Executor
             .sumLong(op, ordinal, query)
             .orElse(Some(ColumnReduce.sumInt64(Executor.batches(op, query).toVector, ordinal)))
-        case _ => None
-    }
-
-  /** Ungrouped decimal sum. [[None]] when the plan does not lower or the column is not decimal. */
-  def decimalColumn(plan: Plan[WideRow], ordinal: Int, query: QueryContext): Option[Long] =
-    lowered(plan, ordinal, query).flatMap { (op, kind) =>
-      kind match
-        case ColumnKind.Decimal(_, _) =>
-          Some(WideDecimal.sum(Executor.batches(op, query).toVector, ordinal))
         case _ => None
     }
 

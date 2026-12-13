@@ -86,7 +86,7 @@ class TestColumnarGroupedSum
     ColumnarPlanner.tryTake(pairFilter, 1) shouldBe Some(Seq(2 -> 20))
 
     val stringPipeline = DistCollection(stringSource)
-      .filterStringEquals("red")
+      .filterStringIn("red")
       .map(_.toUpperCase(java.util.Locale.ENGLISH))
       .plan
     ColumnarPlanner.lower(stringPipeline).map(_.shape) shouldBe Some("Pipeline1(Filter(Scan))")

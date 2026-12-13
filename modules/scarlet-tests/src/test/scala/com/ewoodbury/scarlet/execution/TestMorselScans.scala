@@ -108,7 +108,7 @@ class TestMorselScans extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
     val floats = DistCollection.ofDoubles(values.map(_.toDouble), 1).filter(_ > 0.0)
     val texts = values.map(value => if (value > 0) "k" else "x")
     val strings = DistCollection.ofStrings(texts, 1).filter(_.startsWith("k"))
-    val dictionary = DistCollection.ofStrings(texts, 1).filterStringEquals("k")
+    val dictionary = DistCollection.ofStrings(texts, 1).filterStringIn("k")
     val bools = DistCollection.ofBools(values.map(_ > 0), 1).filter(identity)
     val floatMaps = DistCollection.ofDoubles(values.map(_.toDouble), 1).map(value => value)
 
@@ -153,7 +153,7 @@ class TestMorselScans extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
     val longs = DistCollection.ofLongs(Array.empty[Long], 1).filter(_ > 0L)
     val floats = DistCollection.ofDoubles(Array.empty[Double], 1).filter(_ > 0.0)
     val strings = DistCollection.ofStrings(Array.empty[String], 1).filter(_ => true)
-    val dictionary = DistCollection.ofStrings(Array.empty[String], 1).filterStringEquals("k")
+    val dictionary = DistCollection.ofStrings(Array.empty[String], 1).filterStringIn("k")
     val bools = DistCollection.ofBools(Array.empty[Boolean], 1).filter(identity)
 
     arm(batchSize = 4)

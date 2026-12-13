@@ -31,26 +31,6 @@ private[execution] object WideExtremum:
       ColumnExtremum.maxInt64(rows, ordinal),
     )
 
-  def minFloat(plan: Plan[WideRow], ordinal: Int, query: QueryContext): Option[Float] =
-    batches(plan, ordinal, ColumnKind.Float32, query).map(rows =>
-      ColumnExtremum.minFloat32(rows, ordinal),
-    )
-
-  def maxFloat(plan: Plan[WideRow], ordinal: Int, query: QueryContext): Option[Float] =
-    batches(plan, ordinal, ColumnKind.Float32, query).map(rows =>
-      ColumnExtremum.maxFloat32(rows, ordinal),
-    )
-
-  def minDouble(plan: Plan[WideRow], ordinal: Int, query: QueryContext): Option[Double] =
-    batches(plan, ordinal, ColumnKind.Float64, query).map(rows =>
-      ColumnExtremum.minFloat64(rows, ordinal),
-    )
-
-  def maxDouble(plan: Plan[WideRow], ordinal: Int, query: QueryContext): Option[Double] =
-    batches(plan, ordinal, ColumnKind.Float64, query).map(rows =>
-      ColumnExtremum.maxFloat64(rows, ordinal),
-    )
-
   private def batches(
       plan: Plan[WideRow],
       ordinal: Int,

@@ -73,7 +73,7 @@ for the run and shut down at the end. This is not a fresh-JVM isolation.
 | `int-chain` | `Pipeline4(Scan)` | four `map(_ + 1)` calls, then `sum`, on `ofInts` |
 | `long-chain` | `Pipeline4(Scan)` | four `map(_ + 1L)` calls, then `sum`, on `ofLongs` |
 | `double` | `Filter(Scan)` | `ofDoubles.filter(_ > 0.0).sum` |
-| `string` | `Filter(Scan)` | dictionary `filterStringEquals("k42")`, then `count`, on `ofStrings` |
+| `string` | `Filter(Scan)` | dictionary `filterStringIn("k42")`, then `count`, on `ofStrings` |
 | `boolean` | `Filter(Scan)` | `ofBools.filter(identity)`, then `count` |
 | `int-sort-key` | `SortByIntKey(Scan)` | `ofIntPairs` sorted by key, then a checksum of the key/value sequence |
 | `long-sort-key` | `SortByLongKey(Scan)` | the same pairs widened to long, sorted by key, then the same checksum |
