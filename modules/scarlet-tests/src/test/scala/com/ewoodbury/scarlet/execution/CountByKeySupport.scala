@@ -30,7 +30,7 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
         (plan, op) match
           case (
                 Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.CountByKey)), Vector(source)),
-                PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey),
+                PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey, _),
               ) =>
             CountByKeyArms.folds(source, child, ColumnUse.ordinals(plan, op))
           case _ => false
@@ -42,7 +42,7 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
     val (source, child) = (plan, op) match
       case (
             Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.CountByKey)), Vector(source)),
-            PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey),
+            PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey, _),
           ) =>
         (source, child)
       case _ => fail(s"countByKey lowered to ${op.shape}")

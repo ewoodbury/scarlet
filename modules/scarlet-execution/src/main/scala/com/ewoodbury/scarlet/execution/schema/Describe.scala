@@ -42,21 +42,23 @@ private[execution] object Describe:
    * is [[PhysicalOp.Dedupe]].
    */
   private def choice(root: PhysicalOp): KernelChoice = root match
-    case PhysicalOp.Agg(_, AggForm.HashAggregate(tag)) =>
+    case PhysicalOp.Agg(_, AggForm.HashAggregate(tag), _) =>
       tag match
         case PhysicalOp.HashAggregateTag.IntHash => KernelChoice.IntHashAggregate
         case PhysicalOp.HashAggregateTag.IntLongSum => KernelChoice.IntLongProjectSum
     case PhysicalOp.Agg(
           PhysicalOp.TypedJoin(_, _, KernelChoice.HashJoin, _),
           AggForm.CountByKey,
+          _,
         ) =>
       KernelChoice.CountThroughProbe
-    case PhysicalOp.Agg(_, AggForm.LongHashAggregate) => KernelChoice.LongHashAggregate
-    case PhysicalOp.Agg(_, AggForm.IntLongHashAggregate) => KernelChoice.IntLongHashAggregate
-    case PhysicalOp.Agg(_, AggForm.StringHashAggregate) => KernelChoice.StringHashAggregate
-    case PhysicalOp.Agg(_, AggForm.CountByKey) => KernelChoice.CountByKey
-    case PhysicalOp.Agg(_, AggForm.CountSum) | PhysicalOp.Agg(_, AggForm.LongCountSum) |
-        PhysicalOp.Agg(_, AggForm.StringCountSum) | PhysicalOp.Agg(_, AggForm.IntLongCountSum) =>
+    case PhysicalOp.Agg(_, AggForm.LongHashAggregate, _) => KernelChoice.LongHashAggregate
+    case PhysicalOp.Agg(_, AggForm.IntLongHashAggregate, _) => KernelChoice.IntLongHashAggregate
+    case PhysicalOp.Agg(_, AggForm.StringHashAggregate, _) => KernelChoice.StringHashAggregate
+    case PhysicalOp.Agg(_, AggForm.CountByKey, _) => KernelChoice.CountByKey
+    case PhysicalOp.Agg(_, AggForm.CountSum, _) | PhysicalOp.Agg(_, AggForm.LongCountSum, _) |
+        PhysicalOp.Agg(_, AggForm.StringCountSum, _) |
+        PhysicalOp.Agg(_, AggForm.IntLongCountSum, _) =>
       KernelChoice.CountSum
     case _: PhysicalOp.JoinProbeSum => KernelChoice.JoinProbeSum
     case PhysicalOp.Sort(_, SortForm.SortByIntKey) => KernelChoice.SortByIntKey
@@ -67,8 +69,8 @@ private[execution] object Describe:
     case PhysicalOp.Sort(_, SortForm.SortByStringValueDesc) => KernelChoice.SortByStringValueDesc
     case PhysicalOp.Sort(_, SortForm.SortByIntLongKey) => KernelChoice.SortByIntLongKey
     case PhysicalOp.Sort(_, SortForm.SortByIntLongValueDesc) => KernelChoice.SortByIntLongValueDesc
-    case PhysicalOp.Agg(_, AggForm.GroupByKey) => KernelChoice.GroupByKey
-    case PhysicalOp.Agg(_, AggForm.GroupedDecode) => KernelChoice.GroupedDecode
+    case PhysicalOp.Agg(_, AggForm.GroupByKey, _) => KernelChoice.GroupByKey
+    case PhysicalOp.Agg(_, AggForm.GroupedDecode, _) => KernelChoice.GroupedDecode
     case _: PhysicalOp.Dedupe => KernelChoice.Dedupe
     case PhysicalOp.TypedJoin(_, _, choice, _) => choice
     case _: PhysicalOp.Scan => KernelChoice.Scan
@@ -81,7 +83,7 @@ private[execution] object Describe:
     case _: PhysicalOp.Pipeline => KernelChoice.Pipeline
     case _: PhysicalOp.Union => KernelChoice.Union
     case _: PhysicalOp.Exchange => KernelChoice.Exchange
-    case PhysicalOp.Agg(_, AggForm.IntExtremum(_)) => KernelChoice.IntExtremum
+    case PhysicalOp.Agg(_, AggForm.IntExtremum(_), _) => KernelChoice.IntExtremum
     case _: PhysicalOp.WideFilter => KernelChoice.Filter
     case _: PhysicalOp.WideProject => KernelChoice.Project
     case PhysicalOp.WideJoin(_, _, _, _, strategy) =>

@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.columnar.ColumnarFallback
-import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.core.{AggKind, Plan}
 import com.ewoodbury.scarlet.execution.schema.ColumnBinding.{Operator, ReducerWitness}
 import com.ewoodbury.scarlet.execution.schema.{Describe, KernelChoice}
 
@@ -27,6 +27,7 @@ private[execution] object AggregateAdmission:
       lowerChild: Plan[_] => Option[PhysicalOp],
       operator: Operator,
       reducer: ReducerWitness,
+      kind: AggKind,
   ): Option[PhysicalOp] =
     val (slots, under) = peel(source, Nil)
     if (slots.length < MinimumStack) then None
@@ -34,7 +35,8 @@ private[execution] object AggregateAdmission:
       mapped(under, lowerChild).flatMap { mappedOp =>
         val filtered = stack(slots, mappedOp)
         if (!compiles(source, filtered)) then None
-        else AggregateBinding.choiceOf(mappedOp, operator, reducer).flatMap(root(_, filtered))
+        else
+          AggregateBinding.choiceOf(mappedOp, operator, reducer).flatMap(root(_, filtered, kind))
       }
 
   /**
@@ -124,19 +126,16 @@ private[execution] object AggregateAdmission:
    * including [[KernelChoice.CountThroughProbe]] and [[KernelChoice.IntLongProjectSum]], is empty.
    * [[Describe.tag]] reports the tag stored on the node. The child schema does not rename it.
    */
-  private def root(tag: KernelChoice, child: PhysicalOp): Option[PhysicalOp] =
-    val exchanged = PhysicalOp.Exchange(child)
-    val built = tag match
-      case KernelChoice.CountByKey => Some(PhysicalOp.Agg(exchanged, AggForm.CountByKey))
+  private def root(tag: KernelChoice, child: PhysicalOp, kind: AggKind): Option[PhysicalOp] =
+    val form = tag match
+      case KernelChoice.CountByKey => Some(AggForm.CountByKey)
       case KernelChoice.IntHashAggregate =>
-        Some(PhysicalOp.Agg(exchanged, AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntHash)))
-      case KernelChoice.LongHashAggregate =>
-        Some(PhysicalOp.Agg(exchanged, AggForm.LongHashAggregate))
-      case KernelChoice.StringHashAggregate =>
-        Some(PhysicalOp.Agg(exchanged, AggForm.StringHashAggregate))
-      case KernelChoice.CountSum => Some(PhysicalOp.Agg(exchanged, AggForm.CountSum))
+        Some(AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntHash))
+      case KernelChoice.LongHashAggregate => Some(AggForm.LongHashAggregate)
+      case KernelChoice.StringHashAggregate => Some(AggForm.StringHashAggregate)
+      case KernelChoice.CountSum => Some(AggForm.CountSum)
       case _ => None
-    built.filter(agrees(_, tag))
+    form.map(PhysicalOp.Agg(PhysicalOp.Exchange(child), _, kind)).filter(agrees(_, tag))
 
   @SuppressWarnings(Array("org.wartremover.warts.Equals"))
   private def agrees(op: PhysicalOp, tag: KernelChoice): Boolean =

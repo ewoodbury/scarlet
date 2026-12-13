@@ -25,7 +25,7 @@ private[execution] object GroupByKeyCount:
   def of(plan: Plan[_], op: PhysicalOp): Long = (plan, op) match
     case (
           Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), Vector(source)),
-          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.GroupByKey),
+          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.GroupByKey, _),
         ) =>
       occupied(source, child)
     case _ =>

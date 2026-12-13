@@ -18,22 +18,22 @@ private[execution] object CountSumColumns:
   def accepts(plan: Plan[_], op: PhysicalOp): Boolean = (plan, op) match
     case (
           Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.CountSumInt)), _),
-          PhysicalOp.Agg(PhysicalOp.Exchange(_), AggForm.CountSum),
+          PhysicalOp.Agg(PhysicalOp.Exchange(_), AggForm.CountSum, _),
         ) =>
       true
     case (
           Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.CountSumLong)), _),
-          PhysicalOp.Agg(PhysicalOp.Exchange(_), AggForm.LongCountSum),
+          PhysicalOp.Agg(PhysicalOp.Exchange(_), AggForm.LongCountSum, _),
         ) =>
       true
     case (
           Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.CountSumString)), _),
-          PhysicalOp.Agg(PhysicalOp.Exchange(_), AggForm.StringCountSum),
+          PhysicalOp.Agg(PhysicalOp.Exchange(_), AggForm.StringCountSum, _),
         ) =>
       true
     case (
           Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.CountSumIntLong)), _),
-          PhysicalOp.Agg(PhysicalOp.Exchange(_), AggForm.IntLongCountSum),
+          PhysicalOp.Agg(PhysicalOp.Exchange(_), AggForm.IntLongCountSum, _),
         ) =>
       true
     case _ => false
@@ -47,12 +47,12 @@ private[execution] object CountSumColumns:
   ): Columns = (plan, op) match
     case (
           Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.CountSumInt)), Vector(source)),
-          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountSum),
+          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountSum, _),
         ) =>
       CountSumArms.columns(source, child, selectedPartition, preserveAbsence, ordinals)
     case (
           Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.CountSumLong)), Vector(source)),
-          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.LongCountSum),
+          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.LongCountSum, _),
         ) =>
       published(source, child, selectedPartition, preserveAbsence, ordinals)(
         longPairsOf,
@@ -61,7 +61,7 @@ private[execution] object CountSumColumns:
       )
     case (
           Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.CountSumString)), Vector(source)),
-          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.StringCountSum),
+          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.StringCountSum, _),
         ) =>
       published(source, child, selectedPartition, preserveAbsence, ordinals)(
         StringPairWalk.batches,
@@ -70,7 +70,7 @@ private[execution] object CountSumColumns:
       )
     case (
           Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.CountSumIntLong)), Vector(source)),
-          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.IntLongCountSum),
+          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.IntLongCountSum, _),
         ) =>
       published(source, child, selectedPartition, preserveAbsence, ordinals)(
         pairsOf,

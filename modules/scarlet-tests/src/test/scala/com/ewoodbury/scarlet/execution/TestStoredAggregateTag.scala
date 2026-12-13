@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
+import com.ewoodbury.scarlet.core.AggKind
 import com.ewoodbury.scarlet.execution.schema.{Describe, KernelChoice}
 
 /**
@@ -15,12 +16,18 @@ import com.ewoodbury.scarlet.execution.schema.{Describe, KernelChoice}
  */
 class TestStoredAggregateTag extends AnyFlatSpec with Matchers:
 
+  private val add: (Int, Int) => Int = _ + _
+
   private def intLongChild: PhysicalOp =
     PhysicalOp.Exchange(PhysicalOp.Project(PhysicalOp.Scan(PhysicalOp.Kind.Triples, Seq.empty)))
 
   "a stored IntHash tag" should "describe as IntHashAggregate on an int-long child" in {
     val aggregate =
-      PhysicalOp.Agg(intLongChild, AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntHash))
+      PhysicalOp.Agg(
+        intLongChild,
+        AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntHash),
+        AggKind.ReduceByKey(add),
+      )
     PhysicalSchema.isIntLongAggregate(aggregate) shouldBe true
     Describe.tag(aggregate) shouldBe KernelChoice.IntHashAggregate
     aggregate.shape shouldBe "HashAggregate(Exchange(Project(Scan)))"
@@ -29,7 +36,11 @@ class TestStoredAggregateTag extends AnyFlatSpec with Matchers:
 
   "a stored IntLongSum tag" should "describe as IntLongProjectSum on the same child" in {
     val aggregate =
-      PhysicalOp.Agg(intLongChild, AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntLongSum))
+      PhysicalOp.Agg(
+        intLongChild,
+        AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntLongSum),
+        AggKind.ReduceByKey(add),
+      )
     PhysicalSchema.isIntLongAggregate(aggregate) shouldBe true
     Describe.tag(aggregate) shouldBe KernelChoice.IntLongProjectSum
     aggregate.shape shouldBe "HashAggregate(Exchange(Project(Scan)))"

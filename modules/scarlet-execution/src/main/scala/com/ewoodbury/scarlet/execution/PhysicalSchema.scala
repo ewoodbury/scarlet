@@ -32,13 +32,13 @@ private[execution] object PhysicalSchema:
       of(child)
     case PhysicalOp.Exchange(child) =>
       of(child)
-    case PhysicalOp.Agg(child, AggForm.HashAggregate(_)) if isIntLong(of(child)) =>
+    case PhysicalOp.Agg(child, AggForm.HashAggregate(_), _) if isIntLong(of(child)) =>
       IntLong
     case _: PhysicalOp.IntLongMapValue =>
       IntLong
     case PhysicalOp.MapValue(child, _) if IntLongParents.widened(child) =>
       IntLong
-    case PhysicalOp.Agg(_, AggForm.IntLongHashAggregate) |
+    case PhysicalOp.Agg(_, AggForm.IntLongHashAggregate, _) |
         PhysicalOp.Sort(_, SortForm.SortByIntLongKey) |
         PhysicalOp.Sort(_, SortForm.SortByIntLongValueDesc) =>
       IntLong
@@ -53,7 +53,7 @@ private[execution] object PhysicalSchema:
    * [[isIntLong]] on the output schema.
    */
   def isIntLongAggregate(op: PhysicalOp): Boolean = op match
-    case PhysicalOp.Agg(child, AggForm.HashAggregate(_)) if isIntLong(of(child)) => true
+    case PhysicalOp.Agg(child, AggForm.HashAggregate(_), _) if isIntLong(of(child)) => true
     case _ => false
 
   private def isTriples(op: PhysicalOp): Boolean = op.kind match

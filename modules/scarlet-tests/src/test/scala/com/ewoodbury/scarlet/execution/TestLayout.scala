@@ -4,7 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.columnar.LogicalType
-import com.ewoodbury.scarlet.core.Partition
+import com.ewoodbury.scarlet.core.{AggKind, Partition}
 import com.ewoodbury.scarlet.execution.schema.*
 
 /**
@@ -12,6 +12,8 @@ import com.ewoodbury.scarlet.execution.schema.*
  * [[PhysicalOp.schema]] stays the admission schema.
  */
 class TestLayout extends AnyFlatSpec with Matchers:
+
+  private val add: (Int, Int) => Int = _ + _
 
   private val empty: Seq[Partition[_]] = Seq.empty
 
@@ -46,7 +48,10 @@ class TestLayout extends AnyFlatSpec with Matchers:
     ) shouldBe Layout.AssumedIntLong
     Layout.known(PhysicalOp.Exchange(projected)) shouldBe Layout.AssumedIntLong
     Layout.known(
-      PhysicalOp.Pipeline(projected, List.fill(2)(ColumnarPlanner.ElementStep.Filter((_: Any) => true))),
+      PhysicalOp.Pipeline(
+        projected,
+        List.fill(2)(ColumnarPlanner.ElementStep.Filter((_: Any) => true)),
+      ),
     ) shouldBe tripleColumns
     Layout.known(PhysicalOp.Union(projected, longs)) shouldBe tripleColumns
     Layout.known(PhysicalOp.Union(longs, ints)) shouldBe Layout.known(longs)
@@ -108,6 +113,7 @@ class TestLayout extends AnyFlatSpec with Matchers:
     val summed = PhysicalOp.Agg(
       PhysicalOp.Project(triples),
       AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntLongSum),
+      AggKind.ReduceByKey(add),
     )
     Layout.known(summed) shouldBe columns(LogicalType.Int32, LogicalType.Int32)
     summed.schema shouldBe PhysicalSchema.IntLong
@@ -115,26 +121,45 @@ class TestLayout extends AnyFlatSpec with Matchers:
       PhysicalOp.Agg(
         PhysicalOp.Exchange(pairs),
         AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntHash),
+        AggKind.ReduceByKey(add),
       ),
     ) shouldBe
       columns(LogicalType.Int32, LogicalType.Int32)
     Layout.known(
-      PhysicalOp.Agg(PhysicalOp.Exchange(longPairs), AggForm.LongHashAggregate),
+      PhysicalOp.Agg(
+        PhysicalOp.Exchange(longPairs),
+        AggForm.LongHashAggregate,
+        AggKind.ReduceByKey(add),
+      ),
     ) shouldBe
       columns(LogicalType.Int64, LogicalType.Int64)
     Layout.known(
-      PhysicalOp.Agg(PhysicalOp.Exchange(stringPairs), AggForm.StringHashAggregate),
+      PhysicalOp.Agg(
+        PhysicalOp.Exchange(stringPairs),
+        AggForm.StringHashAggregate,
+        AggKind.ReduceByKey(add),
+      ),
     ) shouldBe
       columns(LogicalType.Utf8Dict, LogicalType.Int32)
-    Layout.known(PhysicalOp.Agg(PhysicalOp.Exchange(pairs), AggForm.CountSum)) shouldBe
+    Layout.known(
+      PhysicalOp.Agg(PhysicalOp.Exchange(pairs), AggForm.CountSum, AggKind.CountSumInt),
+    ) shouldBe
       columns(LogicalType.Int32, LogicalType.Int64, LogicalType.Int64)
-    Layout.known(PhysicalOp.Agg(PhysicalOp.Exchange(pairs), AggForm.CountByKey)) shouldBe
+    Layout.known(
+      PhysicalOp.Agg(PhysicalOp.Exchange(pairs), AggForm.CountByKey, AggKind.CountByKey),
+    ) shouldBe
       columns(LogicalType.Int32, LogicalType.Int32)
-    Layout.known(PhysicalOp.Agg(PhysicalOp.Exchange(longPairs), AggForm.CountByKey)) shouldBe
+    Layout.known(
+      PhysicalOp.Agg(PhysicalOp.Exchange(longPairs), AggForm.CountByKey, AggKind.CountByKey),
+    ) shouldBe
       columns(LogicalType.Int64, LogicalType.Int32)
-    Layout.known(PhysicalOp.Agg(PhysicalOp.Exchange(stringPairs), AggForm.CountByKey)) shouldBe
+    Layout.known(
+      PhysicalOp.Agg(PhysicalOp.Exchange(stringPairs), AggForm.CountByKey, AggKind.CountByKey),
+    ) shouldBe
       columns(LogicalType.Utf8Dict, LogicalType.Int32)
-    Layout.known(PhysicalOp.Agg(PhysicalOp.Project(triples), AggForm.CountByKey)) shouldBe
+    Layout.known(
+      PhysicalOp.Agg(PhysicalOp.Project(triples), AggForm.CountByKey, AggKind.CountByKey),
+    ) shouldBe
       columns(LogicalType.Int32, LogicalType.Int32)
     val join = PhysicalOp.TypedJoin(
       PhysicalOp.Exchange(pairs),
@@ -142,7 +167,7 @@ class TestLayout extends AnyFlatSpec with Matchers:
       KernelChoice.HashJoin,
       None,
     )
-    Layout.known(PhysicalOp.Agg(join, AggForm.CountByKey)) shouldBe columns(
+    Layout.known(PhysicalOp.Agg(join, AggForm.CountByKey, AggKind.CountByKey)) shouldBe columns(
       LogicalType.Int32,
       LogicalType.Int32,
     )
@@ -160,21 +185,27 @@ class TestLayout extends AnyFlatSpec with Matchers:
       columns(LogicalType.Int64, LogicalType.Int64)
     Layout.known(PhysicalOp.Sort(stringPairs, SortForm.SortByStringKey)) shouldBe
       columns(LogicalType.Utf8Dict, LogicalType.Int32)
-    val grouped = PhysicalOp.Agg(PhysicalOp.Exchange(pairs), AggForm.GroupByKey)
+    val grouped =
+      PhysicalOp.Agg(PhysicalOp.Exchange(pairs), AggForm.GroupByKey, AggKind.GroupByKey)
     Layout.known(grouped) shouldBe Layout.Grouped
     Layout.Grouped shouldBe Output.Opaque("grouped values")
     Layout.known(grouped) should not be Layout.known(pairs)
-    val longGrouped = PhysicalOp.Agg(PhysicalOp.Exchange(longPairs), AggForm.GroupByKey)
+    val longGrouped =
+      PhysicalOp.Agg(PhysicalOp.Exchange(longPairs), AggForm.GroupByKey, AggKind.GroupByKey)
     Layout.known(longGrouped) shouldBe Layout.Grouped
     Layout.known(longGrouped) should not be Layout.known(longPairs)
-    val stringGrouped = PhysicalOp.Agg(PhysicalOp.Exchange(stringPairs), AggForm.GroupByKey)
+    val stringGrouped =
+      PhysicalOp.Agg(PhysicalOp.Exchange(stringPairs), AggForm.GroupByKey, AggKind.GroupByKey)
     Layout.known(stringGrouped) shouldBe Layout.Grouped
     Layout.known(stringGrouped) should not be Layout.known(stringPairs)
   }
 
   it should "treat grouped decode as opaque" in {
-    val grouped = PhysicalOp.Agg(PhysicalOp.Exchange(pairs), AggForm.GroupByKey)
-    Layout.known(PhysicalOp.Agg(grouped, AggForm.GroupedDecode)) shouldBe Layout.Grouped
+    val grouped =
+      PhysicalOp.Agg(PhysicalOp.Exchange(pairs), AggForm.GroupByKey, AggKind.GroupByKey)
+    Layout.known(
+      PhysicalOp.Agg(grouped, AggForm.GroupedDecode, AggKind.GroupByKey),
+    ) shouldBe Layout.Grouped
   }
 
   it should "mark the missing side of an outer join absent" in {

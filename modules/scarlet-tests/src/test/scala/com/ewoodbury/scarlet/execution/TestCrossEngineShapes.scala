@@ -22,6 +22,8 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  */
 class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
+  private val add: (Int, Int) => Int = _ + _
+
   private val originalConf = ScarletConf.get
 
   private def joinSides: (DistCollection[(Int, Int)], DistCollection[(Int, Int)]) =
@@ -436,11 +438,11 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
     val scan = PhysicalOp.Scan(PhysicalOp.Kind.Pairs, Seq.empty)
     val bare =
       PhysicalOp.Project(PhysicalOp.TypedJoin(scan, scan, KernelChoice.SortMergeJoin, None))
-    AggLower.reduce(bare, ReducerWitness.NotApplicable).isEmpty shouldBe true
+    AggLower.reduce(bare, ReducerWitness.NotApplicable, add).isEmpty shouldBe true
     val oneSide = PhysicalOp.Project(
       PhysicalOp.TypedJoin(PhysicalOp.Exchange(scan), scan, KernelChoice.SortMergeJoin, None),
     )
-    AggLower.reduce(oneSide, ReducerWitness.NotApplicable).isEmpty shouldBe true
+    AggLower.reduce(oneSide, ReducerWitness.NotApplicable, add).isEmpty shouldBe true
     val joined = PhysicalOp.TypedJoin(
       PhysicalOp.Exchange(scan),
       PhysicalOp.Exchange(scan),
@@ -458,7 +460,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
       val counted = AggLower.count(between).get.shape
       counted should include(s"CountByKey(Exchange(Project(${slot.label}(HashJoin")
       counted should not include "SortMergeJoin"
-      val reduced = AggLower.reduce(between, ReducerWitness.NotApplicable).get.shape
+      val reduced = AggLower.reduce(between, ReducerWitness.NotApplicable, add).get.shape
       reduced should include(s"HashAggregate(Exchange(Project(${slot.label}(HashJoin")
       reduced should not include "SortMergeJoin"
     }
@@ -483,8 +485,8 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
     )
     val element =
       PhysicalOp.Project(PhysicalOp.Filter(joined, PhysicalOp.Slot.Row, (_: Any) => true))
-    AggLower.reduce(stacked, ReducerWitness.NotApplicable).isEmpty shouldBe true
-    AggLower.reduce(element, ReducerWitness.NotApplicable).isEmpty shouldBe true
+    AggLower.reduce(stacked, ReducerWitness.NotApplicable, add).isEmpty shouldBe true
+    AggLower.reduce(element, ReducerWitness.NotApplicable, add).isEmpty shouldBe true
     AggLower.count(bare).isEmpty shouldBe true
     AggLower.count(oneSide).isEmpty shouldBe true
     AggLower.count(stacked).isEmpty shouldBe true
@@ -652,7 +654,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
     keyedOp.shape should include("CountByKey(Exchange(FilterKey(Project(HashJoin")
     keyedOp.shape should not include "SortMergeJoin"
     keyedOp match
-      case PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey) =>
+      case PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey, _) =>
         child.schema shouldBe PhysicalSchema.IntLong
       case _ => fail(keyedOp.shape)
     ColumnarPlanner.tryRun(keyed.plan).isDefined shouldBe true
@@ -733,7 +735,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
     AggLower.count(slotted).map(_.shape) shouldBe Some(
       "CountByKey(Exchange(FilterKey(Project(HashJoin(Exchange(Scan), Exchange(Scan))))))",
     )
-    AggLower.reduce(slotted, ReducerWitness.NotApplicable).isEmpty shouldBe true
+    AggLower.reduce(slotted, ReducerWitness.NotApplicable, add).isEmpty shouldBe true
     val second = PhysicalOp.Filter(slotted, PhysicalOp.Slot.Value, (_: Any) => true)
     AggLower.count(second).isEmpty shouldBe true
     val oneSide = PhysicalOp.Filter(

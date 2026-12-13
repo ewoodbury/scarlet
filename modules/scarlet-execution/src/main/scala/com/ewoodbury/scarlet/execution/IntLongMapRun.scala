@@ -20,7 +20,7 @@ private[execution] object IntLongMapRun:
    */
   def decodes(op: PhysicalOp): Boolean =
     IntLongParents.widened(op) || (op match
-      case PhysicalOp.Agg(_, AggForm.IntLongHashAggregate) |
+      case PhysicalOp.Agg(_, AggForm.IntLongHashAggregate, _) |
           PhysicalOp.Sort(_, SortForm.SortByIntLongKey) |
           PhysicalOp.Sort(_, SortForm.SortByIntLongValueDesc) =>
         true

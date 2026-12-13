@@ -162,7 +162,8 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
   ): Option[Seq[Partition[A]]] =
     try
       val decoded = op match
-        case PhysicalOp.Agg(child, AggForm.GroupedDecode) => GroupedDecode.partitions(plan, child)
+        case PhysicalOp.Agg(child, AggForm.GroupedDecode, _) =>
+          GroupedDecode.partitions(plan, child)
         case sum: PhysicalOp.JoinProbeSum => JoinProbeAggregate.partitions(plan, sum)
         case _ if op.kind eq PhysicalOp.Kind.Columns => Executor.partitions(op, query)
         case _ => decodeAccepted(plan, op)
@@ -383,11 +384,11 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
 
   private[execution] def finishedCount(plan: Plan[_], op: PhysicalOp): Option[Long] =
     op match
-      case PhysicalOp.Agg(child, AggForm.GroupedDecode) =>
+      case PhysicalOp.Agg(child, AggForm.GroupedDecode, _) =>
         Some(GroupedDecode.count(plan, child))
       case sum: PhysicalOp.JoinProbeSum =>
         Some(JoinProbeAggregate.count(plan, sum))
-      case group @ PhysicalOp.Agg(_, AggForm.GroupByKey) =>
+      case group @ PhysicalOp.Agg(_, AggForm.GroupByKey, _) =>
         Some(GroupByKeyCount.of(plan, group))
       case _ if op.kind eq PhysicalOp.Kind.Columns =>
         Some(Executor.rowCount(op, activeQueryContext))
@@ -527,7 +528,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
         }
       case (
             Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Key)), Vector(grouped)),
-            PhysicalOp.Column(agg @ PhysicalOp.Agg(_, AggForm.CountByKey), 0),
+            PhysicalOp.Column(agg @ PhysicalOp.Agg(_, AggForm.CountByKey, _), 0),
           ) =>
         grouped match
           case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), _) =>

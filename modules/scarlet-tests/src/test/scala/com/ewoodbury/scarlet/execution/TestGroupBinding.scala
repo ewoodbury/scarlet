@@ -117,7 +117,11 @@ class TestGroupBinding extends AnyFlatSpec with Matchers with BeforeAndAfterEach
 
   it should "refuse Kind.Ints when the grouped layout is not a column" in {
     val child =
-      PhysicalOp.Agg(PhysicalOp.Scan(PhysicalOp.Kind.Ints, Seq.empty), AggForm.GroupedDecode)
+      PhysicalOp.Agg(
+        PhysicalOp.Scan(PhysicalOp.Kind.Ints, Seq.empty),
+        AggForm.GroupedDecode,
+        AggKind.GroupByKey,
+      )
     child.kind shouldBe PhysicalOp.Kind.Ints
     Layout.known(child) shouldBe Layout.Grouped
     DistinctLowering.apply(child).shouldBeEmpty
@@ -205,7 +209,7 @@ class TestGroupBinding extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     val lowered = ColumnarPlanner.lower(mapped)
     val root = lowered.getOrElse(fail("map above groupByKey stayed on rows"))
     root match
-      case PhysicalOp.Agg(PhysicalOp.Agg(_, AggForm.GroupByKey), AggForm.GroupedDecode) => ()
+      case PhysicalOp.Agg(PhysicalOp.Agg(_, AggForm.GroupByKey, _), AggForm.GroupedDecode, _) => ()
       case _: PhysicalOp.Project => fail("columnar project over GroupedDecode")
       case other => fail(s"expected GroupedDecode, got $other")
     root.shape shouldBe "GroupedDecode(GroupByKey(Exchange(Scan)))"
@@ -240,16 +244,16 @@ class TestGroupBinding extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     ColumnBinding.asked(askedChild(op), operator) shouldBe Some(tag)
 
   private def askedChild(op: PhysicalOp): PhysicalOp = op match
-    case PhysicalOp.Agg(child, AggForm.GroupByKey) => child
+    case PhysicalOp.Agg(child, AggForm.GroupByKey, _) => child
     case PhysicalOp.Dedupe(child) => child
-    case PhysicalOp.Column(PhysicalOp.Agg(child, AggForm.CountByKey), _) => child
+    case PhysicalOp.Column(PhysicalOp.Agg(child, AggForm.CountByKey, _), _) => child
     case PhysicalOp.Column(child, _) => child
     case other => fail(s"no asked child in ${other.shape}")
 
   private def opClass(lowered: Option[PhysicalOp], expected: String): String =
     lowered match
-      case Some(PhysicalOp.Agg(_, AggForm.GroupByKey)) => "GroupByKey"
+      case Some(PhysicalOp.Agg(_, AggForm.GroupByKey, _)) => "GroupByKey"
       case Some(_: PhysicalOp.Dedupe) => "Dedupe"
       case Some(_: PhysicalOp.Column) => "Column"
-      case Some(PhysicalOp.Agg(_, AggForm.GroupedDecode)) => "GroupedDecode"
+      case Some(PhysicalOp.Agg(_, AggForm.GroupedDecode, _)) => "GroupedDecode"
       case other => fail(s"expected $expected, got $other")

@@ -89,10 +89,11 @@ enum PhysicalOp:
   case Exchange(child: PhysicalOp)
 
   /**
-   * One typed aggregate. [[AggForm]] names the kernel. The shape printer uses that name. Wide SQL
-   * groups stay [[WideGroup]] and [[WideGroupList]].
+   * One typed aggregate. [[AggForm]] names the kernel. The shape printer uses that name. The kind
+   * is the logical aggregate, reduce function included; the keys of a groupByKey are a count form
+   * with the group kind. Wide SQL groups stay [[WideGroup]] and [[WideGroupList]].
    */
-  case Agg(child: PhysicalOp, form: AggForm)
+  case Agg(child: PhysicalOp, form: AggForm, aggKind: AggKind)
 
   /**
    * One typed join. [[com.ewoodbury.scarlet.execution.schema.KernelChoice]] names the kernel: key

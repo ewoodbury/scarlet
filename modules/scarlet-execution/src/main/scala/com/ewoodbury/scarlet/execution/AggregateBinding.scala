@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.{ColumnarFallback, Selection}
-import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.core.{AggKind, Plan}
 import com.ewoodbury.scarlet.execution.schema.*
 import com.ewoodbury.scarlet.execution.schema.ColumnBinding.{Operator, ReducerWitness}
 
@@ -32,7 +32,13 @@ private[execution] object AggregateBinding:
       source: Plan[_],
       lowerChild: Plan[_] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
-    kept(source, lowerChild, Operator.CountByKey, ReducerWitness.NotApplicable)(
+    kept(
+      source,
+      lowerChild,
+      Operator.CountByKey,
+      ReducerWitness.NotApplicable,
+      AggKind.CountByKey,
+    )(
       AggLower.count,
     )
 
@@ -51,17 +57,20 @@ private[execution] object AggregateBinding:
   )
   def reduce(
       source: Plan[_],
-      reducer: Any,
+      reducer: AnyRef,
       lowerChild: Plan[_] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
     val seen = witness(reducer)
-    kept(source, lowerChild, Operator.ReduceByKey, seen)(child => AggLower.reduce(child, seen))
+    kept(source, lowerChild, Operator.ReduceByKey, seen, AggKind.ReduceByKey(reducer)) { child =>
+      AggLower.reduce(child, seen, reducer)
+    }
 
   def countSum(
       source: Plan[_],
+      kind: AggKind,
       lowerChild: Plan[_] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
-    kept(source, lowerChild, Operator.CountSumByKey, ReducerWitness.NotApplicable)(
+    kept(source, lowerChild, Operator.CountSumByKey, ReducerWitness.NotApplicable, kind)(
       AggLower.countSum,
     )
 
@@ -71,7 +80,8 @@ private[execution] object AggregateBinding:
       minimum: Boolean,
       lowerChild: Plan[_] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
-    kept(source, lowerChild, Operator.ExtremumByKey, ReducerWitness.NotApplicable) { child =>
+    val kind = AggKind.Extremum(minimum)
+    kept(source, lowerChild, Operator.ExtremumByKey, ReducerWitness.NotApplicable, kind) { child =>
       AggLower.extremum(child, minimum)
     }
 
@@ -103,6 +113,7 @@ private[execution] object AggregateBinding:
       lowerChild: Plan[_] => Option[PhysicalOp],
       operator: Operator,
       reducer: ReducerWitness,
+      kind: AggKind,
   )(todayOf: PhysicalOp => Option[PhysicalOp]): Option[PhysicalOp] =
     val today = lowerChild(source) match
       case None => None
@@ -112,7 +123,7 @@ private[execution] object AggregateBinding:
           case None => existing
           case Some(peeled) =>
             reconcile(ask(peeled.op, operator, reducer, peeled.selection), existing)
-    today.orElse(AggregateAdmission.admit(source, lowerChild, operator, reducer))
+    today.orElse(AggregateAdmission.admit(source, lowerChild, operator, reducer, kind))
 
   /**
    * Today's root when [[Describe.tag]] is the binder's tag.

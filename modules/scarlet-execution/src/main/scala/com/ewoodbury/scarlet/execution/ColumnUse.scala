@@ -15,8 +15,51 @@ import com.ewoodbury.scarlet.core.{AggKind, ColumnPick, Plan, Rel}
 private[execution] object ColumnUse:
 
   /** Ordinals to encode at the scan. `0` is the key, `1` the value, `2` the right join value. */
+  @SuppressWarnings(Array("org.wartremover.warts.Throw", "org.wartremover.warts.Equals"))
   def ordinals(plan: Plan[_], op: PhysicalOp): Set[Int] =
-    walk(plan, op, fullWidth(op))
+    // B7e-4a commit 1 only: the op walk must equal the plan walk on every plan the suite runs.
+    val byPlan = walk(plan, op, fullWidth(op))
+    val byOp = ordinals(op)
+    if byPlan != byOp then
+      val message = s"ColumnUse drift on ${op.shape}: plan $byPlan, op $byOp"
+      System.err.println(message)
+      throw new AssertionError(message)
+    byPlan
+
+  /** Ordinals to encode at the scan, read from the physical tree alone. */
+  def ordinals(op: PhysicalOp): Set[Int] = demand(op, fullWidth(op))
+
+  private def demand(op: PhysicalOp, parent: Set[Int]): Set[Int] = op match
+    case _: PhysicalOp.Scan => parent
+    case PhysicalOp.Column(child, ordinal) => demand(child, Set(ordinal))
+    case PhysicalOp.Filter(child, slot, _) => demand(child, parent union slotDemand(slot))
+    case PhysicalOp.MapValue(child, _) => demand(child, parent union Set(0, 1))
+    case PhysicalOp.IntLongMapValue(child, _) => demand(child, parent union Set(0, 1))
+    // The key is always read. A values-only parent still has to encode column 0.
+    case PhysicalOp.MapKey(child, _) => demand(child, parent union Set(0))
+    // The mapper sees the whole input record. An element project reads no pair ordinal.
+    case PhysicalOp.Project(child) => demand(child, parent union consumedOrdinals(child.kind))
+    case PhysicalOp.Pipeline(child, _) => demand(child, parent union consumedOrdinals(child.kind))
+    case PhysicalOp.Union(left, right) => demand(left, parent) union demand(right, parent)
+    // Both set ops walk both sides; the physical kind does not change ordinal demand.
+    case PhysicalOp.WideSetOp(left, right, _, _) =>
+      demand(left, parent) union demand(right, parent)
+    case PhysicalOp.Dedupe(child) => demand(child, parent)
+    case PhysicalOp.WideDistinct(child) => demand(child, parent)
+    case PhysicalOp.Exchange(child) => demand(child, parent union Set(0, 1))
+    // Keys of a group read the key column only. Skip the exchange's pair demand so a bare scan
+    // does not encode values. A value filter below still unions ordinal 1.
+    case PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey, AggKind.GroupByKey) =>
+      demand(child, parent union Set(0))
+    case PhysicalOp.Agg(child, _, _) => demand(child, parent union Set(0, 1))
+    case PhysicalOp.Sort(child, _) => demand(child, parent union Set(0, 1))
+    // A join reads both columns of each pair input. A triple slot above the join does not replace
+    // that demand with the slot's ordinal. A broadcast build side is not a child.
+    case PhysicalOp.TypedJoin(left, right, _, _) =>
+      demand(left, Set(0, 1)) union demand(right, Set(0, 1))
+    case PhysicalOp.JoinProbeSum(left, right, _) =>
+      demand(left, Set(0, 1)) union demand(right, Set(0, 1))
+    case _ => fullWidth(op)
 
   private def walk(plan: Plan[_], op: PhysicalOp, parent: Set[Int]): Set[Int] =
     walkAt(plan, op, parent)
@@ -97,14 +140,14 @@ private[execution] object ColumnUse:
       walk(left, leftOp, Set(0, 1)) union walk(right, rightOp, Set(0, 1))
     case (
           Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), Vector(source)),
-          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey),
+          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey, _),
         ) =>
       // Keys of the group read the key column only. Skip the exchange's pair demand so a bare
       // scan does not encode values. A value filter below still unions ordinal 1.
       walk(source, child, parent union Set(0))
     case (
           Plan.RelOp(Rel.Aggregate(_, _, _, Some(_)), Vector(source)),
-          PhysicalOp.Agg(child, _),
+          PhysicalOp.Agg(child, _, _),
         ) =>
       walk(source, child, parent union Set(0, 1))
     case (

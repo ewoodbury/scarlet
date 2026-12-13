@@ -355,14 +355,15 @@ trait ColumnarContractFixture extends Matchers:
     case PhysicalOp.MapValue(child, _) => preservesPartitions(child)
     case PhysicalOp.IntLongMapValue(child, _) => preservesPartitions(child)
     case PhysicalOp.MapKey(child, _) => preservesPartitions(child)
-    case PhysicalOp.Exchange(_) | PhysicalOp.Agg(_, AggForm.HashAggregate(_)) |
-        PhysicalOp.Agg(_, AggForm.LongHashAggregate) |
-        PhysicalOp.Agg(_, AggForm.StringHashAggregate) | PhysicalOp.Agg(_, AggForm.GroupByKey) |
-        PhysicalOp.Agg(_, AggForm.GroupedDecode) | PhysicalOp.Agg(_, AggForm.CountByKey) |
-        PhysicalOp.Agg(_, AggForm.CountSum) | PhysicalOp.Agg(_, AggForm.LongCountSum) |
-        PhysicalOp.Agg(_, AggForm.StringCountSum) | PhysicalOp.Agg(_, AggForm.IntExtremum(_)) |
-        PhysicalOp.Agg(_, AggForm.IntLongHashAggregate) |
-        PhysicalOp.Agg(_, AggForm.IntLongCountSum) | PhysicalOp.JoinProbeSum(_, _, _) |
+    case PhysicalOp.Exchange(_) | PhysicalOp.Agg(_, AggForm.HashAggregate(_), _) |
+        PhysicalOp.Agg(_, AggForm.LongHashAggregate, _) |
+        PhysicalOp.Agg(_, AggForm.StringHashAggregate, _) |
+        PhysicalOp.Agg(_, AggForm.GroupByKey, _) | PhysicalOp.Agg(_, AggForm.GroupedDecode, _) |
+        PhysicalOp.Agg(_, AggForm.CountByKey, _) | PhysicalOp.Agg(_, AggForm.CountSum, _) |
+        PhysicalOp.Agg(_, AggForm.LongCountSum, _) | PhysicalOp.Agg(_, AggForm.StringCountSum, _) |
+        PhysicalOp.Agg(_, AggForm.IntExtremum(_), _) |
+        PhysicalOp.Agg(_, AggForm.IntLongHashAggregate, _) |
+        PhysicalOp.Agg(_, AggForm.IntLongCountSum, _) | PhysicalOp.JoinProbeSum(_, _, _) |
         PhysicalOp.TypedJoin(_, _, _, _) | PhysicalOp.Sort(_, SortForm.SortByIntKey) |
         PhysicalOp.Sort(_, SortForm.SortByIntValueDesc) |
         PhysicalOp.Sort(_, SortForm.SortByLongKey) | PhysicalOp.Sort(_, SortForm.SortByStringKey) |

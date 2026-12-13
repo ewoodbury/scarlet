@@ -250,7 +250,7 @@ class TestOwnedCountByKey
     val (source, child) = (plan, op) match
       case (
             Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.CountByKey)), Vector(inner)),
-            PhysicalOp.Agg(PhysicalOp.Exchange(exchangeChild), AggForm.CountByKey),
+            PhysicalOp.Agg(PhysicalOp.Exchange(exchangeChild), AggForm.CountByKey, _),
           ) =>
         (inner, exchangeChild)
       case _ => fail(s"countByKey lowered to ${op.shape}")

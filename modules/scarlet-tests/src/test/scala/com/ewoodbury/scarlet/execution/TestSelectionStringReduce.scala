@@ -400,7 +400,7 @@ class TestSelectionStringReduce
     plan match
       case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.ReduceByKey(_))), Vector(filterPlan)) =>
         ColumnarPlanner.lower(plan) match
-          case Some(PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.StringHashAggregate)) =>
+          case Some(PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.StringHashAggregate, _)) =>
             FilterChain.selected(filterPlan, child, None, false, Set(0, 1))
           case _ => fail("expected a string hash aggregate")
       case _ => fail("expected reduceByKey")
