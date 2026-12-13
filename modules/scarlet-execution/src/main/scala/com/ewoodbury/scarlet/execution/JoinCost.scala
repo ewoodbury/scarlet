@@ -8,8 +8,8 @@ package com.ewoodbury.scarlet.execution
  * stays a hash join. A wide filter, project, or compute over a scan still uses that scan's stored
  * count as an upper bound. A typed filter, an aggregate, and any other operator stay unknown. This
  * does not sample and does not estimate a predicate. The build side is the right child, the same
- * side [[JoinClass]] broadcasts. An unhinted inner join with two known counts puts the smaller
- * side on the right in [[ColumnLower]] and projects back, so the source order in the plan stays.
+ * side [[PlanJoin]] broadcasts. An unhinted inner join with two known counts puts the smaller side
+ * on the right in [[ColumnLower]] and projects back, so the source order in the plan stays.
  */
 private[execution] object JoinCost:
 

@@ -32,7 +32,7 @@ private[execution] object OuterArms:
 
   def run(
       family: JoinNode.Family,
-      place: JoinClass.Place,
+      place: PlanJoin.Place,
       how: JoinNode.How,
       leftOp: PhysicalOp,
       rightOp: PhysicalOp,
@@ -45,10 +45,10 @@ private[execution] object OuterArms:
       case JoinNode.Family.IntPairs | JoinNode.Family.IntLong =>
         throw new IllegalStateException("long or string outer join expected")
     val side = place match
-      case JoinClass.Place.Left => Side.Left
-      case JoinClass.Place.Right => Side.Right
-      case JoinClass.Place.Full => Side.Full
-      case JoinClass.Place.Inner =>
+      case PlanJoin.Place.Left => Side.Left
+      case PlanJoin.Place.Right => Side.Right
+      case PlanJoin.Place.Full => Side.Full
+      case PlanJoin.Place.Inner =>
         throw new IllegalStateException("outer join expected an outer place")
     val strategy = how match
       case JoinNode.How.Broadcast => Strategy.Broadcast

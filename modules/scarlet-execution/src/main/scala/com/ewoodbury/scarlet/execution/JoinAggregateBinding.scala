@@ -59,4 +59,4 @@ private[execution] object JoinAggregateBinding:
           _,
         ) =>
       Some(join)
-    case other => HintedJoin.hashedInner(other)
+    case other => PlanJoin.hashedInner(other)

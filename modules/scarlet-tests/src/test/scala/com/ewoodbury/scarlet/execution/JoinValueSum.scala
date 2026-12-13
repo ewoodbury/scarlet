@@ -47,7 +47,7 @@ private[execution] object JoinValueSum:
             KernelChoice.HashJoin,
             None,
             hint,
-          ) if JoinLowering.acceptsShuffleHash(hint) =>
+          ) if PlanJoin.acceptsShuffleHash(hint) =>
         Some(
           JoinArms.sumValuePair(
             leftOp,

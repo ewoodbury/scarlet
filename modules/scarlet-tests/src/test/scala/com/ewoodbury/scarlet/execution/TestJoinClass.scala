@@ -11,7 +11,7 @@ import com.ewoodbury.scarlet.execution.schema.{ColumnType, KernelChoice}
 /**
  * The join class is the key [[ColumnType]] on the two children, plus the strategy hint.
  *
- * [[JoinClass.choose]] with key [[ColumnType.Int64]] and [[PhysicalOp.Kind.Pairs]] is the long
+ * [[PlanJoin.choose]] with key [[ColumnType.Int64]] and [[PhysicalOp.Kind.Pairs]] is the long
  * class. A choice that reads [[PhysicalOp.Kind]] alone returns the int class. A real long-pair
  * join still lowers to [[PhysicalOp.LongHashJoin]]. A real int-pair join still lowers to
  * [[PhysicalOp.HashJoin]]. An outer child and a null source [[ScanLowering]] refuses stay
@@ -42,12 +42,12 @@ class TestJoinClass extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     super.afterEach()
 
   "JoinClass" should "read an Int64 key as the long class when the kind is pairs" in {
-    val chosen = JoinClass.choose(
+    val chosen = PlanJoin.choose(
       ColumnType.Int64,
       ColumnType.Int64,
       PhysicalOp.Kind.Pairs,
       None,
-      JoinClass.Place.Inner,
+      PlanJoin.Place.Inner,
     )
     chosen shouldBe Some(KernelChoice.LongHashJoin)
     val child = PhysicalOp.Scan(PhysicalOp.Kind.Pairs, Seq.empty[Partition[_]])
@@ -55,74 +55,74 @@ class TestJoinClass extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   it should "keep the strategy hint inside the key family" in {
-    JoinClass.choose(
+    PlanJoin.choose(
       ColumnType.Int64,
       ColumnType.Int64,
       PhysicalOp.Kind.Pairs,
       Some(Plan.JoinStrategy.Broadcast),
-      JoinClass.Place.Inner,
+      PlanJoin.Place.Inner,
     ) shouldBe Some(KernelChoice.LongBroadcastJoin)
-    JoinClass.choose(
+    PlanJoin.choose(
       ColumnType.Int64,
       ColumnType.Int64,
       PhysicalOp.Kind.Pairs,
       Some(Plan.JoinStrategy.SortMerge),
-      JoinClass.Place.Left,
+      PlanJoin.Place.Left,
     ) shouldBe Some(KernelChoice.LongSortMergeLeftOuter)
-    JoinClass.choose(
+    PlanJoin.choose(
       ColumnType.Int64,
       ColumnType.Int64,
       PhysicalOp.Kind.Pairs,
       Some(Plan.JoinStrategy.ShuffleHash),
-      JoinClass.Place.Inner,
+      PlanJoin.Place.Inner,
     ) shouldBe Some(KernelChoice.LongHashJoin)
   }
 
   it should "read an Int32 key as the int class and a string key as the string class" in {
-    JoinClass.choose(
+    PlanJoin.choose(
       ColumnType.Int32,
       ColumnType.Int32,
       PhysicalOp.Kind.LongPairs,
       None,
-      JoinClass.Place.Inner,
+      PlanJoin.Place.Inner,
     ) shouldBe Some(KernelChoice.HashJoin)
-    JoinClass.choose(
+    PlanJoin.choose(
       ColumnType.Utf8Dict,
       ColumnType.Utf8Dict,
       PhysicalOp.Kind.Pairs,
       None,
-      JoinClass.Place.Inner,
+      PlanJoin.Place.Inner,
     ) shouldBe Some(KernelChoice.StringHashJoin)
   }
 
   it should "refuse disagreeing keys, a non-pair kind, and a key with no join class" in {
-    JoinClass.choose(
+    PlanJoin.choose(
       ColumnType.Int32,
       ColumnType.Int64,
       PhysicalOp.Kind.Pairs,
       None,
-      JoinClass.Place.Inner,
+      PlanJoin.Place.Inner,
     ) shouldBe Option.empty[KernelChoice]
-    JoinClass.choose(
+    PlanJoin.choose(
       ColumnType.Int64,
       ColumnType.Int64,
       PhysicalOp.Kind.LongOuter,
       None,
-      JoinClass.Place.Inner,
+      PlanJoin.Place.Inner,
     ) shouldBe Option.empty[KernelChoice]
-    JoinClass.choose(
+    PlanJoin.choose(
       ColumnType.Int32,
       ColumnType.Int32,
       PhysicalOp.Kind.Triples,
       None,
-      JoinClass.Place.Inner,
+      PlanJoin.Place.Inner,
     ) shouldBe Option.empty[KernelChoice]
-    JoinClass.choose(
+    PlanJoin.choose(
       ColumnType.Float64,
       ColumnType.Float64,
       PhysicalOp.Kind.Pairs,
       None,
-      JoinClass.Place.Inner,
+      PlanJoin.Place.Inner,
     ) shouldBe Option.empty[KernelChoice]
   }
 
@@ -175,7 +175,7 @@ class TestJoinClass extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   private def built(choice: Option[KernelChoice], child: PhysicalOp): String =
     val op = choice
-      .flatMap(tag => JoinClass.build(tag, child, child, None))
+      .flatMap(tag => PlanJoin.build(tag, child, child, None))
       .getOrElse(fail(s"no node for $choice"))
     op match
       case PhysicalOp.TypedJoin(_, _, choice, _, _) => choice.tag

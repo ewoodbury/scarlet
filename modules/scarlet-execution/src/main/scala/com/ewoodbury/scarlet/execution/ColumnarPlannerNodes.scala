@@ -43,7 +43,7 @@ private[execution] trait ColumnarPlannerNodes:
       (lowerChild(left), lowerChild(right)) match
         case (Some(leftOp), Some(rightOp)) => SetOpLowering.except(leftOp, rightOp, all)
         case _ => None
-    case plan if JoinLowering.isJoin(plan) => JoinLowering.lower(plan, lowerChild)
+    case plan if PlanJoin.isJoin(plan) => PlanJoin.lower(plan, lowerChild)
     case Plan.RelOp(Rel.Sort(_, _, Some(kind)), Vector(source)) =>
       SortLowering.lowerKind(kind, source, lowerPlan)
     case Plan.RelOp(Rel.Aggregate(_, _, _, Some(kind)), Vector(source)) =>
@@ -145,7 +145,7 @@ private[execution] trait ColumnarPlannerNodes:
     case PhysicalOp.Scan(kind, partitions) =>
       narrow(Distribution.Unknown(partitions.length), layoutOf(kind))
     case join =>
-      JoinLowering.info(join, infoOf, layoutOf, hashed)
+      PlanJoin.info(join, infoOf, layoutOf, hashed)
 
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   private[execution] def stringResult(value: Any): String = value match

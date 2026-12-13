@@ -178,12 +178,12 @@ private[execution] object IntLongCount:
             ),
             slot,
             predicate,
-          ) if JoinLowering.hintedInnerHashed(hint) =>
+          ) if PlanJoin.hintedInnerHashed(hint) =>
         tripleKeep(predicate, slot).map { kept =>
           ProbeHit(leftOp, rightOp, Some(kept.predicate), kept.dropNull)
         }
       case _ =>
-        HintedJoin.exchangedJoin(inputOp).map { (leftOp, rightOp) =>
+        PlanJoin.exchangedJoin(inputOp).map { (leftOp, rightOp) =>
           ProbeHit(leftOp, rightOp, None, false)
         }
 

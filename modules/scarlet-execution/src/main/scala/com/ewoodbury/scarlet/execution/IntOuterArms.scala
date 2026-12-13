@@ -23,17 +23,17 @@ private[execution] object IntOuterArms:
     case Broadcast, Hash, SortMerge
 
   def run(
-      place: JoinClass.Place,
+      place: PlanJoin.Place,
       how: JoinNode.How,
       leftOp: PhysicalOp,
       rightOp: PhysicalOp,
       ordinals: Set[Int],
   ): Columns =
     val side = place match
-      case JoinClass.Place.Left => Side.Left
-      case JoinClass.Place.Right => Side.Right
-      case JoinClass.Place.Full => Side.Full
-      case JoinClass.Place.Inner =>
+      case PlanJoin.Place.Left => Side.Left
+      case PlanJoin.Place.Right => Side.Right
+      case PlanJoin.Place.Full => Side.Full
+      case PlanJoin.Place.Inner =>
         throw new IllegalStateException("int outer join expected an outer place")
     val strategy = how match
       case JoinNode.How.Broadcast => Strategy.Broadcast

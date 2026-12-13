@@ -6,7 +6,7 @@ import com.ewoodbury.scarlet.execution.schema.KernelChoice
 /**
  * One physical node for every typed join class.
  *
- * [[JoinClass.node]] chooses the [[KernelChoice]]. This object builds that choice as
+ * [[PlanJoin.node]] chooses the [[KernelChoice]]. This object builds that choice as
  * [[PhysicalOp.TypedJoin]] and reads it back. Hash and sort-merge wrap both children in
  * [[PhysicalOp.Exchange]]. Broadcast leaves them unwrapped. An inner broadcast records
  * [[PhysicalOp.BuildSide.Right]]. The interpreter uses the stored choice. It does not ask
@@ -24,9 +24,9 @@ private[execution] object JoinNode:
     case Hash, Broadcast, SortMerge
 
   /**
-   * What [[JoinLowering.info]] publishes. Shuffled int joins publish pair distribution. Shuffled
-   * long inners publish long-pair distribution. Other shuffled joins publish their own kind. An
-   * inner broadcast keeps the probe side. A left or full broadcast keeps the left child. A right
+   * What [[PlanJoin.info]] publishes. Shuffled int joins publish pair distribution. Shuffled long
+   * inners publish long-pair distribution. Other shuffled joins publish their own kind. An inner
+   * broadcast keeps the probe side. A left or full broadcast keeps the left child. A right
    * broadcast keeps the right child.
    */
   private[execution] enum Publish:
@@ -53,18 +53,18 @@ private[execution] object JoinNode:
       Some(PhysicalOp.TypedJoin(wrappedLeft, wrappedRight, choice, side, hint))
 
   /** Place stored on the choice. A non-join tag throws. */
-  private[execution] def place(choice: KernelChoice): JoinClass.Place = route(choice)._1
+  private[execution] def place(choice: KernelChoice): PlanJoin.Place = route(choice)._1
 
   /** Output kind of a typed join. A non-join tag throws. */
   private[execution] def outputKind(choice: KernelChoice): PhysicalOp.Kind =
     val (side, _, family) = route(choice)
     (family, side) match
       case (Family.IntPairs, _) => PhysicalOp.Kind.Triples
-      case (Family.IntLong, JoinClass.Place.Inner) => PhysicalOp.Kind.IntLongTriples
+      case (Family.IntLong, PlanJoin.Place.Inner) => PhysicalOp.Kind.IntLongTriples
       case (Family.IntLong, _) => PhysicalOp.Kind.IntLongOuter
-      case (Family.LongPairs, JoinClass.Place.Inner) => PhysicalOp.Kind.LongTriples
+      case (Family.LongPairs, PlanJoin.Place.Inner) => PhysicalOp.Kind.LongTriples
       case (Family.LongPairs, _) => PhysicalOp.Kind.LongOuter
-      case (Family.StringPairs, JoinClass.Place.Inner) => PhysicalOp.Kind.StringTriples
+      case (Family.StringPairs, PlanJoin.Place.Inner) => PhysicalOp.Kind.StringTriples
       case (Family.StringPairs, _) => PhysicalOp.Kind.StringOuter
 
   /** Int inner hash, broadcast, or sort-merge. Outers and other families are not. */
@@ -77,12 +77,12 @@ private[execution] object JoinNode:
     val (side, how, family) = route(choice)
     (how, family, side) match
       case (How.Hash | How.SortMerge, Family.IntPairs, _) => Publish.HashedPairs
-      case (How.Hash | How.SortMerge, Family.LongPairs, JoinClass.Place.Inner) =>
+      case (How.Hash | How.SortMerge, Family.LongPairs, PlanJoin.Place.Inner) =>
         Publish.HashedLongPairs
       case (How.Hash | How.SortMerge, _, _) => Publish.HashedOwn
-      case (How.Broadcast, _, JoinClass.Place.Inner) => Publish.BroadcastInner(outputKind(choice))
-      case (How.Broadcast, _, JoinClass.Place.Right) => Publish.KeepRight
-      case (How.Broadcast, _, JoinClass.Place.Left | JoinClass.Place.Full) => Publish.KeepLeft
+      case (How.Broadcast, _, PlanJoin.Place.Inner) => Publish.BroadcastInner(outputKind(choice))
+      case (How.Broadcast, _, PlanJoin.Place.Right) => Publish.KeepRight
+      case (How.Broadcast, _, PlanJoin.Place.Left | PlanJoin.Place.Full) => Publish.KeepLeft
 
   /**
    * Whether the plan hint may run this choice.
@@ -100,99 +100,99 @@ private[execution] object JoinNode:
     val (side, how, family) = route(choice)
     (choice, how) match
       case (KernelChoice.HashJoin, _) =>
-        JoinLowering.acceptsShuffleHash(requested) || JoinLowering.hintedInnerHashed(requested)
-      case (_, How.Hash) => JoinLowering.acceptsShuffleHash(requested)
-      case (_, How.SortMerge) => JoinLowering.acceptsSortMerge(requested)
-      case (_, How.Broadcast) if side == JoinClass.Place.Inner && family != Family.IntLong =>
+        PlanJoin.acceptsShuffleHash(requested) || PlanJoin.hintedInnerHashed(requested)
+      case (_, How.Hash) => PlanJoin.acceptsShuffleHash(requested)
+      case (_, How.SortMerge) => PlanJoin.acceptsSortMerge(requested)
+      case (_, How.Broadcast) if side == PlanJoin.Place.Inner && family != Family.IntLong =>
         requested match
           case None | Some(Plan.JoinStrategy.Broadcast) => true
           case Some(Plan.JoinStrategy.ShuffleHash) | Some(Plan.JoinStrategy.SortMerge) => false
-      case (_, How.Broadcast) => JoinLowering.acceptsBroadcast(requested)
+      case (_, How.Broadcast) => PlanJoin.acceptsBroadcast(requested)
 
   /** Place, strategy, and key family. A non-join tag throws. */
-  private[execution] def route(choice: KernelChoice): (JoinClass.Place, How, Family) =
+  private[execution] def route(choice: KernelChoice): (PlanJoin.Place, How, Family) =
     choice match
-      case KernelChoice.HashJoin => (JoinClass.Place.Inner, How.Hash, Family.IntPairs)
-      case KernelChoice.BroadcastJoin => (JoinClass.Place.Inner, How.Broadcast, Family.IntPairs)
-      case KernelChoice.SortMergeJoin => (JoinClass.Place.Inner, How.SortMerge, Family.IntPairs)
-      case KernelChoice.HashLeftOuter => (JoinClass.Place.Left, How.Hash, Family.IntPairs)
-      case KernelChoice.HashRightOuter => (JoinClass.Place.Right, How.Hash, Family.IntPairs)
-      case KernelChoice.HashFullOuter => (JoinClass.Place.Full, How.Hash, Family.IntPairs)
+      case KernelChoice.HashJoin => (PlanJoin.Place.Inner, How.Hash, Family.IntPairs)
+      case KernelChoice.BroadcastJoin => (PlanJoin.Place.Inner, How.Broadcast, Family.IntPairs)
+      case KernelChoice.SortMergeJoin => (PlanJoin.Place.Inner, How.SortMerge, Family.IntPairs)
+      case KernelChoice.HashLeftOuter => (PlanJoin.Place.Left, How.Hash, Family.IntPairs)
+      case KernelChoice.HashRightOuter => (PlanJoin.Place.Right, How.Hash, Family.IntPairs)
+      case KernelChoice.HashFullOuter => (PlanJoin.Place.Full, How.Hash, Family.IntPairs)
       case KernelChoice.BroadcastLeftOuter =>
-        (JoinClass.Place.Left, How.Broadcast, Family.IntPairs)
+        (PlanJoin.Place.Left, How.Broadcast, Family.IntPairs)
       case KernelChoice.BroadcastRightOuter =>
-        (JoinClass.Place.Right, How.Broadcast, Family.IntPairs)
+        (PlanJoin.Place.Right, How.Broadcast, Family.IntPairs)
       case KernelChoice.BroadcastFullOuter =>
-        (JoinClass.Place.Full, How.Broadcast, Family.IntPairs)
+        (PlanJoin.Place.Full, How.Broadcast, Family.IntPairs)
       case KernelChoice.SortMergeLeftOuter =>
-        (JoinClass.Place.Left, How.SortMerge, Family.IntPairs)
+        (PlanJoin.Place.Left, How.SortMerge, Family.IntPairs)
       case KernelChoice.SortMergeRightOuter =>
-        (JoinClass.Place.Right, How.SortMerge, Family.IntPairs)
+        (PlanJoin.Place.Right, How.SortMerge, Family.IntPairs)
       case KernelChoice.SortMergeFullOuter =>
-        (JoinClass.Place.Full, How.SortMerge, Family.IntPairs)
-      case KernelChoice.LongHashJoin => (JoinClass.Place.Inner, How.Hash, Family.LongPairs)
+        (PlanJoin.Place.Full, How.SortMerge, Family.IntPairs)
+      case KernelChoice.LongHashJoin => (PlanJoin.Place.Inner, How.Hash, Family.LongPairs)
       case KernelChoice.LongBroadcastJoin =>
-        (JoinClass.Place.Inner, How.Broadcast, Family.LongPairs)
+        (PlanJoin.Place.Inner, How.Broadcast, Family.LongPairs)
       case KernelChoice.LongSortMergeJoin =>
-        (JoinClass.Place.Inner, How.SortMerge, Family.LongPairs)
-      case KernelChoice.LongHashLeftOuter => (JoinClass.Place.Left, How.Hash, Family.LongPairs)
-      case KernelChoice.LongHashRightOuter => (JoinClass.Place.Right, How.Hash, Family.LongPairs)
-      case KernelChoice.LongHashFullOuter => (JoinClass.Place.Full, How.Hash, Family.LongPairs)
+        (PlanJoin.Place.Inner, How.SortMerge, Family.LongPairs)
+      case KernelChoice.LongHashLeftOuter => (PlanJoin.Place.Left, How.Hash, Family.LongPairs)
+      case KernelChoice.LongHashRightOuter => (PlanJoin.Place.Right, How.Hash, Family.LongPairs)
+      case KernelChoice.LongHashFullOuter => (PlanJoin.Place.Full, How.Hash, Family.LongPairs)
       case KernelChoice.LongBroadcastLeftOuter =>
-        (JoinClass.Place.Left, How.Broadcast, Family.LongPairs)
+        (PlanJoin.Place.Left, How.Broadcast, Family.LongPairs)
       case KernelChoice.LongBroadcastRightOuter =>
-        (JoinClass.Place.Right, How.Broadcast, Family.LongPairs)
+        (PlanJoin.Place.Right, How.Broadcast, Family.LongPairs)
       case KernelChoice.LongBroadcastFullOuter =>
-        (JoinClass.Place.Full, How.Broadcast, Family.LongPairs)
+        (PlanJoin.Place.Full, How.Broadcast, Family.LongPairs)
       case KernelChoice.LongSortMergeLeftOuter =>
-        (JoinClass.Place.Left, How.SortMerge, Family.LongPairs)
+        (PlanJoin.Place.Left, How.SortMerge, Family.LongPairs)
       case KernelChoice.LongSortMergeRightOuter =>
-        (JoinClass.Place.Right, How.SortMerge, Family.LongPairs)
+        (PlanJoin.Place.Right, How.SortMerge, Family.LongPairs)
       case KernelChoice.LongSortMergeFullOuter =>
-        (JoinClass.Place.Full, How.SortMerge, Family.LongPairs)
-      case KernelChoice.StringHashJoin => (JoinClass.Place.Inner, How.Hash, Family.StringPairs)
+        (PlanJoin.Place.Full, How.SortMerge, Family.LongPairs)
+      case KernelChoice.StringHashJoin => (PlanJoin.Place.Inner, How.Hash, Family.StringPairs)
       case KernelChoice.StringBroadcastJoin =>
-        (JoinClass.Place.Inner, How.Broadcast, Family.StringPairs)
+        (PlanJoin.Place.Inner, How.Broadcast, Family.StringPairs)
       case KernelChoice.StringSortMergeJoin =>
-        (JoinClass.Place.Inner, How.SortMerge, Family.StringPairs)
+        (PlanJoin.Place.Inner, How.SortMerge, Family.StringPairs)
       case KernelChoice.StringHashLeftOuter =>
-        (JoinClass.Place.Left, How.Hash, Family.StringPairs)
+        (PlanJoin.Place.Left, How.Hash, Family.StringPairs)
       case KernelChoice.StringHashRightOuter =>
-        (JoinClass.Place.Right, How.Hash, Family.StringPairs)
+        (PlanJoin.Place.Right, How.Hash, Family.StringPairs)
       case KernelChoice.StringHashFullOuter =>
-        (JoinClass.Place.Full, How.Hash, Family.StringPairs)
+        (PlanJoin.Place.Full, How.Hash, Family.StringPairs)
       case KernelChoice.StringBroadcastLeftOuter =>
-        (JoinClass.Place.Left, How.Broadcast, Family.StringPairs)
+        (PlanJoin.Place.Left, How.Broadcast, Family.StringPairs)
       case KernelChoice.StringBroadcastRightOuter =>
-        (JoinClass.Place.Right, How.Broadcast, Family.StringPairs)
+        (PlanJoin.Place.Right, How.Broadcast, Family.StringPairs)
       case KernelChoice.StringBroadcastFullOuter =>
-        (JoinClass.Place.Full, How.Broadcast, Family.StringPairs)
+        (PlanJoin.Place.Full, How.Broadcast, Family.StringPairs)
       case KernelChoice.StringSortMergeLeftOuter =>
-        (JoinClass.Place.Left, How.SortMerge, Family.StringPairs)
+        (PlanJoin.Place.Left, How.SortMerge, Family.StringPairs)
       case KernelChoice.StringSortMergeRightOuter =>
-        (JoinClass.Place.Right, How.SortMerge, Family.StringPairs)
+        (PlanJoin.Place.Right, How.SortMerge, Family.StringPairs)
       case KernelChoice.StringSortMergeFullOuter =>
-        (JoinClass.Place.Full, How.SortMerge, Family.StringPairs)
-      case KernelChoice.IntLongHashJoin => (JoinClass.Place.Inner, How.Hash, Family.IntLong)
+        (PlanJoin.Place.Full, How.SortMerge, Family.StringPairs)
+      case KernelChoice.IntLongHashJoin => (PlanJoin.Place.Inner, How.Hash, Family.IntLong)
       case KernelChoice.IntLongBroadcastJoin =>
-        (JoinClass.Place.Inner, How.Broadcast, Family.IntLong)
+        (PlanJoin.Place.Inner, How.Broadcast, Family.IntLong)
       case KernelChoice.IntLongSortMergeJoin =>
-        (JoinClass.Place.Inner, How.SortMerge, Family.IntLong)
-      case KernelChoice.IntLongHashLeftOuter => (JoinClass.Place.Left, How.Hash, Family.IntLong)
-      case KernelChoice.IntLongHashRightOuter => (JoinClass.Place.Right, How.Hash, Family.IntLong)
-      case KernelChoice.IntLongHashFullOuter => (JoinClass.Place.Full, How.Hash, Family.IntLong)
+        (PlanJoin.Place.Inner, How.SortMerge, Family.IntLong)
+      case KernelChoice.IntLongHashLeftOuter => (PlanJoin.Place.Left, How.Hash, Family.IntLong)
+      case KernelChoice.IntLongHashRightOuter => (PlanJoin.Place.Right, How.Hash, Family.IntLong)
+      case KernelChoice.IntLongHashFullOuter => (PlanJoin.Place.Full, How.Hash, Family.IntLong)
       case KernelChoice.IntLongBroadcastLeftOuter =>
-        (JoinClass.Place.Left, How.Broadcast, Family.IntLong)
+        (PlanJoin.Place.Left, How.Broadcast, Family.IntLong)
       case KernelChoice.IntLongBroadcastRightOuter =>
-        (JoinClass.Place.Right, How.Broadcast, Family.IntLong)
+        (PlanJoin.Place.Right, How.Broadcast, Family.IntLong)
       case KernelChoice.IntLongBroadcastFullOuter =>
-        (JoinClass.Place.Full, How.Broadcast, Family.IntLong)
+        (PlanJoin.Place.Full, How.Broadcast, Family.IntLong)
       case KernelChoice.IntLongSortMergeLeftOuter =>
-        (JoinClass.Place.Left, How.SortMerge, Family.IntLong)
+        (PlanJoin.Place.Left, How.SortMerge, Family.IntLong)
       case KernelChoice.IntLongSortMergeRightOuter =>
-        (JoinClass.Place.Right, How.SortMerge, Family.IntLong)
+        (PlanJoin.Place.Right, How.SortMerge, Family.IntLong)
       case KernelChoice.IntLongSortMergeFullOuter =>
-        (JoinClass.Place.Full, How.SortMerge, Family.IntLong)
+        (PlanJoin.Place.Full, How.SortMerge, Family.IntLong)
       case KernelChoice.IntHashAggregate | KernelChoice.LongHashAggregate |
           KernelChoice.StringHashAggregate | KernelChoice.IntLongProjectSum |
           KernelChoice.IntLongHashAggregate | KernelChoice.CountByKey |
@@ -251,4 +251,4 @@ private[execution] object JoinNode:
 
   private def innerBroadcast(choice: KernelChoice): Boolean =
     val (side, how, _) = route(choice)
-    how == How.Broadcast && side == JoinClass.Place.Inner
+    how == How.Broadcast && side == PlanJoin.Place.Inner

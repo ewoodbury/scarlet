@@ -137,10 +137,10 @@ private[execution] object Layout:
     // The side follows the stored choice. The kind stays the node's own kind.
     case node: PhysicalOp.TypedJoin =>
       val side = JoinNode.place(node.choice) match
-        case JoinClass.Place.Inner => OuterSide.Inner
-        case JoinClass.Place.Left => OuterSide.Left
-        case JoinClass.Place.Right => OuterSide.Right
-        case JoinClass.Place.Full => OuterSide.Full
+        case PlanJoin.Place.Inner => OuterSide.Inner
+        case PlanJoin.Place.Left => OuterSide.Left
+        case PlanJoin.Place.Right => OuterSide.Right
+        case PlanJoin.Place.Full => OuterSide.Full
       join(node.kind, side)
     case node @ PhysicalOp.Agg(_, AggForm.IntExtremum(_), _) =>
       columns(node.kind)
