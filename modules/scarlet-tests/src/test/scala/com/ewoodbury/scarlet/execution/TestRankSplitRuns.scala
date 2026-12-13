@@ -10,6 +10,7 @@ import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
 import com.ewoodbury.scarlet.execution.BatchColumns.int32
+import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -513,11 +514,6 @@ class TestRankSplitRuns
       maxFiles,
       after = () => RankSplitRuns.resetForTest(),
     )(body)
-
-  private def present(pair: (Int, Int), ordinal: Int): Boolean =
-    pair.productElement(ordinal) match
-      case _: java.lang.Integer => true
-      case _ => false
 
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
   private def intPair(key: java.lang.Integer, value: java.lang.Integer): (Int, Int) =

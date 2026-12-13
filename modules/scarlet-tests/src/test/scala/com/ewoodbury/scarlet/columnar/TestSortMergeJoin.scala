@@ -7,6 +7,7 @@ import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, TypedJoin}
 import com.ewoodbury.scarlet.execution.BatchColumns.int32
 import com.ewoodbury.scarlet.execution.{ColumnarPlanner, ConfLifecycle, NullIntPair, TypedActs}
+import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -340,9 +341,6 @@ class TestSortMergeJoin
     (0 until batch.length).map { row =>
       (keys.values(row), cell(left, row), cell(right, row))
     }
-
-  private def cell(column: Int32Column, row: Int): Option[Int] =
-    if (column.isValid(row)) then Some(column.values(row)) else None
 
   private def nonDecreasing(parts: Seq[Partition[(Int, (Int, Int))]]): Unit =
     parts.foreach { part =>

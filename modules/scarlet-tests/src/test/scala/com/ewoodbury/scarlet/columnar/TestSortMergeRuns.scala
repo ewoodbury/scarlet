@@ -9,7 +9,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.ScarletConf
 import com.ewoodbury.scarlet.execution.BatchColumns.int32
-import com.ewoodbury.scarlet.execution.SuiteFixtures.deleteTree
+import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /** Spilled sorted runs for one sort-merge partition, against stage 1 and the row path. */
@@ -368,9 +368,6 @@ class TestSortMergeRuns extends AnyFlatSpec with Matchers with BeforeAndAfterEac
         (keys.values(row), cell(left, row), cell(right, row))
       }
     }
-
-  private def cell(column: Int32Column, row: Int): Option[Int] =
-    if (column.isValid(row)) then Some(column.values(row)) else None
 
   private def confAt(budget: Long, enabled: Boolean): ScarletConf =
     originalConf.copy(spillEnabled = enabled, spillBudgetBytes = budget)
