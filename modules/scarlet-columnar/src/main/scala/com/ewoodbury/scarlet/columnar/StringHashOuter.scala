@@ -211,104 +211,50 @@ object StringHashOuter:
         preserveProbe: Boolean,
         matched: Option[Array[Long]],
     ): ColumnBatch =
-      var outCapacity = math.max(16, probeKeys.length)
-      var filled = 0
-      var outCodes = new Array[Int](outCapacity)
-      var outProbe = new Array[Int](outCapacity)
-      var outBuild = new Array[Int](outCapacity)
-      var keyWords = Validity.allocate(outCapacity)
-      var probeWords = Validity.allocate(outCapacity)
-      var buildWords = Validity.allocate(outCapacity)
-      var buildAbsence =
-        if (preserveProbe) then Some(Validity.allocate(outCapacity)) else None
+      var outCodes = Array.emptyIntArray
+      var outProbe = Array.emptyIntArray
+      var outBuild = Array.emptyIntArray
       val probeValueValues = probeValues.values
-      val probeValueWords = probeValues.validity.words
       val probeCodes = probeKeys.codes
       val probeDictionary = probeKeys.dictionary
       val probeKeyWords = probeKeys.validity.words
-      val probeRows = probeKeys.length
-
-      def grow(): Unit =
-        outCapacity = ColumnHash.doubled(outCapacity)
-        outCodes = Arrays.copyOf(outCodes, outCapacity)
-        outProbe = Arrays.copyOf(outProbe, outCapacity)
-        outBuild = Arrays.copyOf(outBuild, outCapacity)
-        keyWords = Validity.growWords(keyWords, outCapacity)
-        probeWords = Validity.growWords(probeWords, outCapacity)
-        buildWords = Validity.growWords(buildWords, outCapacity)
-        buildAbsence = buildAbsence.map(bits => Validity.growWords(bits, outCapacity))
-
-      def append(
-          code: Int,
-          keyPresent: Boolean,
-          probeValue: Int,
-          probePresent: Boolean,
-          buildValue: Int,
-          buildPresent: Boolean,
-      ): Unit =
-        if (filled == outCapacity) then grow()
-        outCodes(filled) = code
-        if (keyPresent) then Validity.setBit(keyWords, filled)
-        if (probePresent) then
-          outProbe(filled) = probeValue
-          Validity.setBit(probeWords, filled)
-        if (buildPresent) then
-          outBuild(filled) = buildValue
-          Validity.setBit(buildWords, filled)
-        filled += 1
-
-      def appendUnmatched(probeRow: Int): Unit =
-        val keyPresent = Validity.isSet(probeKeyWords, probeRow)
-        append(
-          if (keyPresent) then probeCodes(probeRow) else 0,
-          keyPresent,
-          probeValueValues(probeRow),
-          Validity.isSet(probeValueWords, probeRow),
-          0,
-          false,
-        )
-        buildAbsence.foreach(bits => Validity.setBit(bits, filled - 1))
-
-      var row = 0
-      while (row < probeRows) {
-        if (!Validity.isSet(probeKeyWords, row)) then
-          if (preserveProbe) then appendUnmatched(row)
-        else if (rows == 0) then
-          if (preserveProbe) then appendUnmatched(row)
-        else
-          val id = lookup(probeDictionary(probeCodes(row)))
-          if (id < 0) then
-            if (preserveProbe) then appendUnmatched(row)
-          else
-            var buildRow = head(id)
-            while (buildRow != -1) {
-              val buildPresent = Validity.isSet(buildValueWords, buildRow)
-              append(
-                probeCodes(row),
-                true,
-                probeValueValues(row),
-                Validity.isSet(probeValueWords, row),
-                if (buildPresent) then buildValues(buildRow) else 0,
-                buildPresent,
-              )
-              matched.foreach(bits => Validity.setBit(bits, buildRow))
-              buildRow = next(buildRow)
-            }
-        row += 1
-      }
-      if (filled == 0) then ColumnBatches.emptyStringJoin
+      val out = HashOuterGen.probeRows(
+        probeKeyWords,
+        probeValues.validity.words,
+        buildValueWords,
+        probeKeys.length,
+        rows,
+        preserveProbe,
+        matched,
+        next,
+        head = probeRow =>
+          val id = lookup(probeDictionary(probeCodes(probeRow)))
+          if (id < 0) then -1 else head(id)
+        ,
+        alloc = capacity =>
+          outCodes = Arrays.copyOf(outCodes, capacity)
+          outProbe = Arrays.copyOf(outProbe, capacity)
+          outBuild = Arrays.copyOf(outBuild, capacity)
+        ,
+        put = (at, probeRow, probePresent, buildRow, buildPresent) =>
+          outCodes(at) =
+            if (Validity.isSet(probeKeyWords, probeRow)) then probeCodes(probeRow) else 0
+          if (probePresent) then outProbe(at) = probeValueValues(probeRow)
+          if (buildPresent) then outBuild(at) = buildValues(buildRow),
+      )
+      if (out.filled == 0) then ColumnBatches.emptyStringJoin
       else
         publishProbe(
           probeDictionary,
           outCodes,
           outProbe,
           outBuild,
-          probeWords,
-          buildWords,
-          outCapacity,
-          filled,
-          keyWords,
-          buildAbsence,
+          out.probeWords,
+          out.buildWords,
+          out.capacity,
+          out.filled,
+          out.keyWords,
+          out.secondAbsence,
         )
 
     private def writeUnmatched(matched: Array[Long], clear: Int): ColumnBatch =
@@ -316,34 +262,27 @@ object StringHashOuter:
       val outCodes = new Array[Int](clear)
       val outProbe = new Array[Int](clear)
       val outBuild = new Array[Int](clear)
-      val keyWords = Validity.allocate(clear)
-      val probeWords = Validity.allocate(clear)
-      val buildWords = Validity.allocate(clear)
-      val probeAbsence = Validity.allocate(clear)
-      var filled = 0
-      var row = 0
-      while (row < rows) {
-        if (presentUnmatched(row, matched)) then
-          outCodes(filled) = words.intern(buildTexts(row))
-          Validity.setBit(keyWords, filled)
-          if (Validity.isSet(buildValueWords, row)) then
-            outBuild(filled) = buildValues(row)
-            Validity.setBit(buildWords, filled)
-          Validity.setBit(probeAbsence, filled)
-          filled += 1
-        row += 1
-      }
+      val out = HashOuterGen.unmatchedRows(
+        rows,
+        clear,
+        buildKeyWords,
+        buildValueWords,
+        matched,
+        (at, row, present) =>
+          outCodes(at) = words.intern(buildTexts(row))
+          if (present) then outBuild(at) = buildValues(row),
+      )
       publishFresh(
         words.toArray,
         outCodes,
         outProbe,
         outBuild,
-        probeWords,
-        buildWords,
+        out.probeWords,
+        out.buildWords,
         clear,
-        filled,
-        keyWords,
-        firstAbsence = Some(probeAbsence),
+        out.filled,
+        out.keyWords,
+        firstAbsence = out.firstAbsence,
       )
 
   private object StringBuild:
