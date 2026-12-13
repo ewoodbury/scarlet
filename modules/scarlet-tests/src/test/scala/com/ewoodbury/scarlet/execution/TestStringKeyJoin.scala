@@ -289,7 +289,7 @@ class TestStringKeyJoin extends KeyedJoinSuite[String, Int]("string"):
   override protected def budgetEstimate: (Int, Long) =
     val rightOp =
       ColumnarPlanner.lower(budgetRight.plan).getOrElse(fail("right scan did not lower"))
-    val batches = ColumnarInterpreter.interpret(budgetRight.plan, rightOp) match
+    val batches = ColumnarInterpreter.interpret(rightOp) match
       case ColumnarInterpreter.Columns.StringPairs(parts) => parts
       case other => fail(s"expected string pairs, got $other")
     val buildBatch = ColumnBatches.concat(batches)
