@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.ColumnReduce
-import com.ewoodbury.scarlet.core.{AggKind, Plan, Rel}
+import com.ewoodbury.scarlet.core.AggKind
 
 import ColumnarInterpreter.Columns
 
@@ -22,29 +22,26 @@ private[execution] object GroupByKeyCount:
   /** Both pair columns. A value filter stays on ordinal 1. */
   private val ordinals: Set[Int] = Set(0, 1)
 
-  def of(plan: Plan[_], op: PhysicalOp): Long = (plan, op) match
-    case (
-          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), Vector(source)),
-          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.GroupByKey, _),
-        ) =>
-      occupied(source, child)
+  def of(op: PhysicalOp): Long = op match
+    case PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.GroupByKey, AggKind.GroupByKey) =>
+      occupied(child)
     case _ =>
       throw new IllegalStateException("groupByKey count lost its exchange")
 
-  private def occupied(source: Plan[_], child: PhysicalOp): Long =
-    (source, child) match
-      case (Plan.MapValuesOp(input, _), PhysicalOp.IntLongMapValue(under, _)) =>
+  private def occupied(child: PhysicalOp): Long =
+    child match
+      case PhysicalOp.IntLongMapValue(under, _) =>
         // The lists are not built. The int key under the map is the group count. The function
         // does not run. A null key is dropped.
-        CountByKeyArms.groupRows(input, under, ordinals)
+        CountByKeyArms.groupRows(under, ordinals)
       case _ =>
-        occupiedKind(source, child)
+        occupiedKind(child)
 
-  private def occupiedKind(source: Plan[_], child: PhysicalOp): Long = child.kind match
+  private def occupiedKind(child: PhysicalOp): Long = child.kind match
     case PhysicalOp.Kind.Pairs =>
-      CountByKeyArms.groupRows(source, child, ordinals)
+      CountByKeyArms.groupRows(child, ordinals)
     case PhysicalOp.Kind.LongPairs | PhysicalOp.Kind.StringPairs =>
-      rows(CountByKeyArms.columns(source, child, None, false, ordinals))
+      rows(CountByKeyArms.columns(child, None, false, ordinals))
     case other =>
       throw new IllegalStateException(
         s"groupByKey count expected int, long, or string pairs, found $other",

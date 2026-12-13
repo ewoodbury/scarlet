@@ -12,7 +12,7 @@ private[execution] object LongPairSlot:
 
   /** One [[PhysicalOp.Project]] whose child is a long-pair scan or filter stack. */
   def oneProject(op: PhysicalOp): Boolean = op match
-    case PhysicalOp.Project(child)
+    case PhysicalOp.Project(child, _)
         if (op.kind eq PhysicalOp.Kind.LongPairs) && scanOrFilters(child) =>
       true
     case _ => false
@@ -22,7 +22,7 @@ private[execution] object LongPairSlot:
     isProject(op) || op.children.exists(containsProject)
 
   private def isProject(op: PhysicalOp): Boolean = op match
-    case PhysicalOp.Project(_) if op.kind eq PhysicalOp.Kind.LongPairs => true
+    case PhysicalOp.Project(_, _) if op.kind eq PhysicalOp.Kind.LongPairs => true
     case _ => false
 
   /** A scan of long pairs, or filters over that scan. A project stops the walk. */

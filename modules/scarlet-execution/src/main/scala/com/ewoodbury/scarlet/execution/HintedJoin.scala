@@ -1,6 +1,5 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.Plan
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
 
 /**
@@ -30,6 +29,7 @@ private[execution] object HintedJoin:
           PhysicalOp.Exchange(right),
           KernelChoice.SortMergeJoin,
           _,
+          hint,
         ) =>
       Some(
         PhysicalOp.TypedJoin(
@@ -37,15 +37,17 @@ private[execution] object HintedJoin:
           PhysicalOp.Exchange(right),
           KernelChoice.HashJoin,
           None,
+          hint,
         ),
       )
-    case PhysicalOp.TypedJoin(left, right, KernelChoice.BroadcastJoin, _) =>
+    case PhysicalOp.TypedJoin(left, right, KernelChoice.BroadcastJoin, _, hint) =>
       Some(
         PhysicalOp.TypedJoin(
           exchanged(left),
           exchanged(right),
           KernelChoice.HashJoin,
           None,
+          hint,
         ),
       )
     case _ => None
@@ -54,29 +56,21 @@ private[execution] object HintedJoin:
    * Hash join of two exchanges. The or covers every current strategy. A filter above the join is
    * not this match, and [[MatchCount]] stays on shuffle-hash alone.
    */
-  def exchangedJoin(
-      plan: Plan[_],
-      op: PhysicalOp,
-  ): Option[(Plan[_], Plan[_], PhysicalOp, PhysicalOp)] =
-    plan match
-      case AsJoin(left, right, strategy)
-          if JoinLowering.acceptsShuffleHash(strategy) ||
-            JoinLowering.hintedInnerHashed(strategy) =>
-        op match
-          case PhysicalOp.TypedJoin(
-                PhysicalOp.Exchange(leftOp),
-                PhysicalOp.Exchange(rightOp),
-                KernelChoice.HashJoin,
-                _,
-              ) =>
-            Some((left, right, leftOp, rightOp))
-          case _ => None
-      case _ => None
+  def exchangedJoin(op: PhysicalOp): Option[(PhysicalOp, PhysicalOp)] = op match
+    case PhysicalOp.TypedJoin(
+          PhysicalOp.Exchange(leftOp),
+          PhysicalOp.Exchange(rightOp),
+          KernelChoice.HashJoin,
+          _,
+          _,
+        ) =>
+      Some((leftOp, rightOp))
+    case _ => None
 
   /** A sort-merge or broadcast, including one under a filter. The join children are not read. */
   def hintedJoin(op: PhysicalOp): Boolean = op match
-    case PhysicalOp.TypedJoin(_, _, KernelChoice.SortMergeJoin, _) |
-        PhysicalOp.TypedJoin(_, _, KernelChoice.BroadcastJoin, _) =>
+    case PhysicalOp.TypedJoin(_, _, KernelChoice.SortMergeJoin, _, _) |
+        PhysicalOp.TypedJoin(_, _, KernelChoice.BroadcastJoin, _, _) =>
       true
     case PhysicalOp.Filter(inner, _, _) => hintedJoin(inner)
     case _ => false

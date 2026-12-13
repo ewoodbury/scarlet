@@ -264,13 +264,14 @@ abstract class OneSidedOuterSuite(side: OuterSide) extends OuterColumnarSuite(si
     def lowered(strategy: Option[Plan.JoinStrategy]): Option[PhysicalOp] =
       ColumnarPlanner.lower(side.byInputs(left, right, strategy))
     lowered(Some(Plan.JoinStrategy.Broadcast)) match
-      case Some(PhysicalOp.TypedJoin(_, _, kernel, None))
+      case Some(PhysicalOp.TypedJoin(_, _, kernel, None, _))
           if kernel == side.kernel(Plan.JoinStrategy.Broadcast) =>
         succeed
       case other => fail(s"broadcast ${side.label} recorded a build side: $other")
     lowered(Some(Plan.JoinStrategy.ShuffleHash)) match
-      case Some(PhysicalOp.TypedJoin(PhysicalOp.Exchange(_), PhysicalOp.Exchange(_), kernel, None))
-          if kernel == side.kernel(Plan.JoinStrategy.ShuffleHash) =>
+      case Some(
+            PhysicalOp.TypedJoin(PhysicalOp.Exchange(_), PhysicalOp.Exchange(_), kernel, None, _),
+          ) if kernel == side.kernel(Plan.JoinStrategy.ShuffleHash) =>
         succeed
       case other => fail(s"shuffle ${side.label} did not exchange both sides: $other")
     lowered(None).map(_.shape) shouldBe Some(side.shape(Plan.JoinStrategy.ShuffleHash))

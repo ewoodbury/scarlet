@@ -32,8 +32,8 @@ private[execution] object ProjectBinding:
    * [[Layout.AssumedIntLong]] is [[scala.None]]. A kind match that builds the class anyway fails
    * this, and a kind match that never asks leaves [[ColumnBinding.chooseCallsForTest]] at zero.
    */
-  def project(child: PhysicalOp): Option[PhysicalOp] =
-    tagged(child, Operator.Project, KernelChoice.Project, PhysicalOp.Project(child))
+  def project(child: PhysicalOp, fn: AnyRef): Option[PhysicalOp] =
+    tagged(child, Operator.Project, KernelChoice.Project, PhysicalOp.Project(child, fn))
 
   /**
    * One [[PhysicalOp.Pipeline]] of `steps`. The tag has to be [[KernelChoice.Pipeline]].

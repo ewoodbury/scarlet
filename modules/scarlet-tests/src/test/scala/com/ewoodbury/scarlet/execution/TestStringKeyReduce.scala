@@ -278,7 +278,7 @@ class TestStringKeyReduce
   private def stringPairs(plan: Plan[_]): Vector[ColumnBatch] =
     val lowered =
       ColumnarPlanner.lower(plan).getOrElse(fail("expected a lowered plan"))
-    ColumnarInterpreter.interpret(plan, lowered) match
+    ColumnarInterpreter.interpret(lowered) match
       case ColumnarInterpreter.Columns.StringPairs(parts) => parts
       case other => fail(s"expected string pairs, got $other")
 

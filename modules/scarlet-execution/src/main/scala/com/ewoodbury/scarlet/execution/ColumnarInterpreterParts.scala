@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan}
+import com.ewoodbury.scarlet.core.Partition
 
 import ColumnarInterpreter.Columns
 
@@ -15,7 +15,6 @@ import ColumnarInterpreter.Columns
 )
 private[execution] trait ColumnarInterpreterParts:
   protected def pairProjection(
-      source: Plan[_],
       child: PhysicalOp,
       ordinal: Int,
       selectedPartition: Option[Int],
@@ -23,10 +22,9 @@ private[execution] trait ColumnarInterpreterParts:
       ordinals: Set[Int],
   ): Columns =
     if (IntLongParents.widened(child)) then
-      IntLongParents.project(source, child, ordinal, selectedPartition, preserveAbsence, ordinals)
+      IntLongParents.project(child, ordinal, selectedPartition, preserveAbsence, ordinals)
     else
       val projected = ColumnarInterpreter.interpretAt(
-        source,
         child,
         selectedPartition,
         preserveAbsence,
@@ -110,10 +108,10 @@ private[execution] trait ColumnarInterpreterParts:
         Columns.GroupedIntLongs(_) =>
       throw new IllegalStateException("grouped batches are not column batches")
 
-  protected def selectPartition[A](
-      partitions: Seq[Partition[A]],
+  protected def selectPartition[P](
+      partitions: Seq[P],
       selectedPartition: Option[Int],
-  ): Seq[Partition[A]] = selectedPartition match
+  ): Seq[P] = selectedPartition match
     case None => partitions
     case Some(index) => partitions.slice(index, index + 1)
 
@@ -126,26 +124,17 @@ private[execution] trait ColumnarInterpreterParts:
    * int-long group keeps a null value.
    */
   private[execution] def decodeFor(columns: Columns, op: PhysicalOp): Seq[Partition[_]] =
-    decodeRouted(columns, op, None)
+    decodeRouted(columns, op)
 
-  /** [[decodeFor]] using the binder's tag for this `plan`. */
-  private[execution] def decodeFor(
-      columns: Columns,
-      op: PhysicalOp,
-      plan: Plan[_],
-  ): Seq[Partition[_]] =
-    decodeRouted(columns, op, Some(plan))
-
-  /** Interpret `plan` and decode it with the binder's tag. */
-  private[execution] def decodeLowered(plan: Plan[_], op: PhysicalOp): Seq[Partition[_]] =
-    decodeFor(ColumnarInterpreter.interpret(plan, op), op, plan)
+  /** Interpret `op` and decode it with the binder's tag. */
+  private[execution] def decodeLowered(op: PhysicalOp): Seq[Partition[_]] =
+    decodeFor(ColumnarInterpreter.interpret(op), op)
 
   protected def decodeRouted(
       columns: Columns,
       op: PhysicalOp,
-      plan: Option[Plan[_]],
   ): Seq[Partition[_]] =
-    if (ExecutionRoute.decodesAsIntLongSum(plan, op)) then intLongSums(columns)
+    if (ExecutionRoute.decodesAsIntLongSum(op)) then intLongSums(columns)
     else if (IntLongMapRun.decodes(op)) then IntLongMapRun.partitions(columns)
     else if (IntLongJoinColumns.decodes(op)) then IntLongJoinColumns.partitions(columns)
     else if (op.kind eq PhysicalOp.Kind.Float32s) then float32Partitions(columns, op)
@@ -249,16 +238,14 @@ private[execution] trait ColumnarInterpreterParts:
     )
 
   protected def interpretPipeline(
-      plan: Plan[_],
       child: PhysicalOp,
       steps: List[ColumnarPlanner.ElementStep],
       selectedPartition: Option[Int],
       preserveAbsence: Boolean,
       ordinals: Set[Int],
   ): Columns =
-    val source = ColumnarPlanner.below(plan, steps.size)
     pipeline(
-      ColumnarInterpreter.interpretAt(source, child, selectedPartition, preserveAbsence, ordinals),
+      ColumnarInterpreter.interpretAt(child, selectedPartition, preserveAbsence, ordinals),
       steps,
     )
 

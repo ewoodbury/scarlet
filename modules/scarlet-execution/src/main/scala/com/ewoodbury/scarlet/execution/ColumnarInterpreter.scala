@@ -1,15 +1,15 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{AggKind, ColumnPick, Plan, Rel, SortKind}
+import com.ewoodbury.scarlet.core.AggKind
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
 
 /**
  * Runs a lowered [[PhysicalOp]] tree and encodes source partitions into columns.
  *
  * Named erasure boundary, shared with [[ColumnarPlanner]]. [[ColumnarPlanner.lower]] chooses the
- * tree and does not call user functions. [[interpret]] walks that same logical plan and applies
- * the operator recorded on each physical node. A mismatch throws `IllegalStateException`, which
+ * tree and does not call user functions. [[interpret]] walks that tree and applies the operator
+ * recorded on each node. An op with no arm throws `IllegalStateException`, which
  * [[ColumnarPlanner.tryRun]] does not turn into a row-path fallback. A broadcast build table above
  * `broadcastBuildBudgetBytes` throws `IllegalStateException` the same way: both inputs are already
  * evaluated, and the budget covers that table only. A partition selector on an aggregate, a join,
@@ -107,7 +107,6 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
     case GroupedIntLongs(parts: Vector[GroupedIntLongBatch])
 
   private[execution] def interpret(
-      plan: Plan[_],
       op: PhysicalOp,
       selectedPartition: Option[Int] = None,
       preserveAbsence: Boolean = false,
@@ -116,7 +115,6 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
     // and a slot filter does not: its kernel rejects a clear bit.
     val absence = preserveAbsence || op.requestsTripleAbsence
     interpretAt(
-      plan,
       op,
       selectedPartition,
       absence,
@@ -124,35 +122,28 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
     )
 
   /**
-   * `ordinals` is the scan demand of the root plan. Recursive calls pass that same set.
-   * Recomputing it on a child would forget a projection or a filter above the join.
+   * `ordinals` is the scan demand of the root op. Recursive calls pass that same set. Recomputing
+   * it on a child would forget a projection or a filter above the join.
    */
   private[execution] def interpretAt(
-      plan: Plan[_],
       op: PhysicalOp,
       selectedPartition: Option[Int],
       preserveAbsence: Boolean,
       ordinals: Set[Int],
-  ): Columns = (plan, op) match
-    case (
-          Plan.RelOp(Rel.Union(_, _, Some(_)), Vector(leftPlan, rightPlan)),
-          PhysicalOp.Union(leftOp, rightOp),
-        ) =>
+  ): Columns = op match
+    case PhysicalOp.Union(leftOp, rightOp) =>
       // A union is not partition-preserving, so take never drives it per partition. If a caller
       // ever passes a selected partition here, both sides would read their own partition i, which
       // is not a global union partition.
       ColumnsConcat(
-        interpretAt(leftPlan, leftOp, selectedPartition, preserveAbsence, ordinals),
-        interpretAt(rightPlan, rightOp, selectedPartition, preserveAbsence, ordinals),
+        interpretAt(leftOp, selectedPartition, preserveAbsence, ordinals),
+        interpretAt(rightOp, selectedPartition, preserveAbsence, ordinals),
       )
-    case (
-          Plan.RelOp(Rel.Distinct(_, Some(_)), Vector(source)),
-          PhysicalOp.Dedupe(PhysicalOp.Exchange(child)),
-        ) =>
-      DistinctColumns.run(source, child, selectedPartition, preserveAbsence, ordinals)
-    case (Plan.RelOp(Rel.Distinct(_, Some(_)), _), _: PhysicalOp.Dedupe) =>
+    case PhysicalOp.Dedupe(PhysicalOp.Exchange(child)) =>
+      DistinctColumns.run(child, selectedPartition, preserveAbsence, ordinals)
+    case _: PhysicalOp.Dedupe =>
       throw new ColumnarFallback("distinct needs an exchange")
-    case (Plan.Source(partitions, _), PhysicalOp.Scan(kind, _)) =>
+    case PhysicalOp.Scan(kind, partitions) =>
       val selected = selectPartition(partitions, selectedPartition)
       kind match
         case PhysicalOp.Kind.Ints => Columns.Ints(SourceEncode.encodeInts(selected))
@@ -181,102 +172,86 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
             PhysicalOp.Kind.IntLongTriples | PhysicalOp.Kind.IntLongOuter |
             PhysicalOp.Kind.Columns =>
           throw new IllegalStateException(
-            s"physical tree does not match ${plan.getClass.getSimpleName}",
+            s"no interpreter arm for ${op.shape}",
           )
     // A string-pair filter is not [[FilterChain.accepts]]. A key or value stack stays in
     // [[StringPairWalk]]. A whole-row string stack is one selection pass there. A long-pair stack
     // of two or more atoms is one selection pass in [[FilterChain.run]]. A lone long-pair filter
     // still chains. A sort reads [[FilterChain.selected]], which does not compact.
-    // `accepts` walks the logical plan, so it runs only for a filter node.
-    case (logical, physical @ PhysicalOp.Filter(child, _, _))
-        if ExecutionRoute.stringPairs(child) =>
-      StringPairWalk.filter(logical, physical, selectedPartition, preserveAbsence, ordinals)
-    case (logical, physical)
-        if physical.isInstanceOf[PhysicalOp.Filter] && FilterChain.accepts(logical, physical) =>
-      FilterChain.run(logical, physical, selectedPartition, preserveAbsence, ordinals)
-    case (Plan.MapOp(source, mapper), PhysicalOp.Project(child)) =>
-      project(interpretAt(source, child, selectedPartition, preserveAbsence, ordinals), mapper)
-    case (logical, PhysicalOp.Pipeline(child, steps)) =>
-      interpretPipeline(logical, child, steps, selectedPartition, preserveAbsence, ordinals)
-    case (
-          Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Key)), Vector(grouped)),
-          PhysicalOp.Column(
-            agg @ PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey, _),
-            0,
-          ),
+    case physical @ PhysicalOp.Filter(child, _, _) if ExecutionRoute.stringPairs(child) =>
+      StringPairWalk.filter(physical, selectedPartition, preserveAbsence, ordinals)
+    case physical: PhysicalOp.Filter if FilterChain.accepts(physical) =>
+      FilterChain.run(physical, selectedPartition, preserveAbsence, ordinals)
+    case PhysicalOp.Project(child, mapper) =>
+      project(interpretAt(child, selectedPartition, preserveAbsence, ordinals), mapper)
+    case PhysicalOp.Pipeline(child, steps) =>
+      interpretPipeline(child, steps, selectedPartition, preserveAbsence, ordinals)
+    case PhysicalOp.Column(
+          agg @ PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey, _),
+          0,
         ) =>
-      grouped match
-        case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), Vector(source)) =>
+      agg match
+        case PhysicalOp.Agg(_, _, AggKind.GroupByKey) =>
           // Boundary guard: take refuses an aggregate, so a selector never reaches this arm.
           // The count node is the typed witness. This arm publishes distinct keys, not counts.
           require(selectedPartition.isEmpty, "a partition selector cannot run an aggregate")
           GroupByKeyKeysArms.columns(
-            source,
             child,
             selectedPartition,
             preserveAbsence,
             ordinals,
           )
-        case other =>
+        case _ =>
           pairProjection(
-            other,
             agg,
             ordinal = 0,
             selectedPartition = selectedPartition,
             preserveAbsence = preserveAbsence,
             ordinals = ordinals,
           )
-    case (
-          Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Key)), Vector(source)),
-          PhysicalOp.Column(child, 0),
-        ) =>
+    case PhysicalOp.Column(child, 0) =>
       pairProjection(
-        source,
         child,
         ordinal = 0,
         selectedPartition = selectedPartition,
         preserveAbsence = preserveAbsence,
         ordinals = ordinals,
       )
-    case (
-          Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Value)), Vector(source)),
-          PhysicalOp.Column(child, 1),
-        ) =>
+    case PhysicalOp.Column(child, 1) =>
       pairProjection(
-        source,
         child,
         ordinal = 1,
         selectedPartition = selectedPartition,
         preserveAbsence = preserveAbsence,
         ordinals = ordinals,
       )
-    case (Plan.MapValuesOp(source, _), PhysicalOp.MapValue(child, mapper)) =>
-      val input = interpretAt(source, child, selectedPartition, preserveAbsence, ordinals)
+    case PhysicalOp.MapValue(child, mapper) =>
+      val input = interpretAt(child, selectedPartition, preserveAbsence, ordinals)
       if (IntLongParents.widened(child)) then IntLongParents.mapLong(input, mapper)
       else
         ExecutionRoute.mapValueArm(child) match
           case ExecutionRoute.MapValueArm.LongValues => mapLongValues(input, mapper)
           case ExecutionRoute.MapValueArm.StringValues => StringPairWalk.mapValues(input, mapper)
           case ExecutionRoute.MapValueArm.IntValues => mapIntValues(input, mapper)
-    case (Plan.MapValuesOp(source, _), PhysicalOp.IntLongMapValue(child, mapper)) =>
+    case PhysicalOp.IntLongMapValue(child, mapper) =>
       IntLongMapRun.columns(
-        interpretAt(source, child, selectedPartition, preserveAbsence, ordinals),
+        interpretAt(child, selectedPartition, preserveAbsence, ordinals),
         mapper,
       )
-    case (Plan.MapIntKeyOp(source, _), PhysicalOp.MapKey(child, mapper)) =>
+    case PhysicalOp.MapKey(child, mapper) =>
       MapIntKey.columns(
-        interpretAt(source, child, selectedPartition, preserveAbsence, ordinals),
+        interpretAt(child, selectedPartition, preserveAbsence, ordinals),
         mapper,
       )
-    case (
-          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.ReduceByKey(fn))), Vector(source)),
-          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.HashAggregate(_), _),
+    case PhysicalOp.Agg(
+          PhysicalOp.Exchange(child),
+          AggForm.HashAggregate(_),
+          AggKind.ReduceByKey(fn),
         ) =>
       val reduceFunc = fn.asInstanceOf[(Any, Any) => Any]
-      ExecutionRoute.reduceArm(source, child, reduceFunc) match
+      ExecutionRoute.reduceArm(child, reduceFunc) match
         case ExecutionRoute.Arm.IntLongReduce =>
           IntLongReduce.columns(
-            source,
             child,
             reduceFunc,
             selectedPartition,
@@ -285,79 +260,65 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
           )
         case ExecutionRoute.Arm.IntHashAggregate =>
           ReduceArms.intByKey(
-            source,
             child,
             reduceFunc,
             selectedPartition,
             preserveAbsence,
             ordinals,
           )
-    case (
-          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.ReduceByKey(fn))), Vector(source)),
-          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.LongHashAggregate, _),
+    case PhysicalOp.Agg(
+          PhysicalOp.Exchange(child),
+          AggForm.LongHashAggregate,
+          AggKind.ReduceByKey(fn),
         ) =>
       val reduceFunc = fn.asInstanceOf[(Any, Any) => Any]
       ReduceArms.longByKey(
-        source,
         child,
         reduceFunc,
         selectedPartition,
         preserveAbsence,
         ordinals,
       )
-    case (
-          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.ReduceByKey(fn))), Vector(source)),
-          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.StringHashAggregate, _),
+    case PhysicalOp.Agg(
+          PhysicalOp.Exchange(child),
+          AggForm.StringHashAggregate,
+          AggKind.ReduceByKey(fn),
         ) =>
       val reduceFunc = fn.asInstanceOf[(Any, Any) => Any]
       ReduceArms.stringByKey(
-        source,
         child,
         reduceFunc,
         selectedPartition,
         preserveAbsence,
         ordinals,
       )
-    case (
-          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), Vector(source)),
-          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.GroupByKey, _),
-        ) =>
+    case PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.GroupByKey, AggKind.GroupByKey) =>
       // Boundary guard: take refuses a group, so a selector never reaches this arm.
       require(selectedPartition.isEmpty, "a partition selector cannot run an aggregate")
       child match
         case _: PhysicalOp.IntLongMapValue =>
-          IntLongGroup.columns(source, child, preserveAbsence, ordinals)
+          IntLongGroup.columns(child, preserveAbsence, ordinals)
         case _ =>
-          GroupByArms.columns(source, child, selectedPartition, preserveAbsence, ordinals)
-    case (
-          Plan.RelOp(
-            Rel.Aggregate(_, _, _, Some(AggKind.CountByKey)),
-            Vector(AsJoin(left, right, strategy)),
-          ),
-          PhysicalOp.Agg(
-            PhysicalOp.TypedJoin(
-              PhysicalOp.Exchange(leftOp),
-              PhysicalOp.Exchange(rightOp),
-              KernelChoice.HashJoin,
-              _,
-            ),
-            AggForm.CountByKey,
+          GroupByArms.columns(child, selectedPartition, preserveAbsence, ordinals)
+    case PhysicalOp.Agg(
+          PhysicalOp.TypedJoin(
+            PhysicalOp.Exchange(leftOp),
+            PhysicalOp.Exchange(rightOp),
+            KernelChoice.HashJoin,
+            _,
             _,
           ),
-        )
-        if JoinLowering.acceptsShuffleHash(strategy) ||
-          JoinLowering.hintedInnerHashed(strategy) =>
+          AggForm.CountByKey,
+          AggKind.CountByKey,
+        ) =>
+      // Every hint that lowers to a hash join of two exchanges runs here.
       // The sides are already exchanged. There is no user project, so the count is the join key.
       require(selectedPartition.isEmpty, "a partition selector cannot run an aggregate")
-      JoinCountByKey.columns(left, right, leftOp, rightOp, preserveAbsence, ordinals)
-    case (
-          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.CountByKey)), Vector(source)),
-          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey, _),
-        ) =>
+      JoinCountByKey.columns(leftOp, rightOp, preserveAbsence, ordinals)
+    case PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey, AggKind.CountByKey) =>
       ExecutionRoute.countArm(child) match
         case ExecutionRoute.CountArm.IntLong =>
           IntLongCount.columns(
-            source,
             child,
             selectedPartition,
             preserveAbsence,
@@ -365,66 +326,53 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
           )
         case ExecutionRoute.CountArm.IntPairs | ExecutionRoute.CountArm.LongPairs |
             ExecutionRoute.CountArm.StringPairs =>
-          CountByKeyArms.columns(source, child, selectedPartition, preserveAbsence, ordinals)
-    case (plan, op) if CountSumColumns.accepts(plan, op) =>
-      CountSumColumns.dispatch(plan, op, selectedPartition, preserveAbsence, ordinals)
-    case (plan, op) if ExtremumColumns.accepts(plan, op) =>
-      ExtremumColumns.dispatch(plan, op, selectedPartition, preserveAbsence, ordinals)
-    case (
-          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.ReduceByKey(fn))), Vector(source)),
-          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.IntLongHashAggregate, _),
+          CountByKeyArms.columns(child, selectedPartition, preserveAbsence, ordinals)
+    case op if CountSumColumns.accepts(op) =>
+      CountSumColumns.dispatch(op, selectedPartition, preserveAbsence, ordinals)
+    case op if ExtremumColumns.accepts(op) =>
+      ExtremumColumns.dispatch(op, selectedPartition, preserveAbsence, ordinals)
+    case PhysicalOp.Agg(
+          PhysicalOp.Exchange(child),
+          AggForm.IntLongHashAggregate,
+          AggKind.ReduceByKey(fn),
         ) =>
       val reduceFunc = fn.asInstanceOf[(Any, Any) => Any]
       IntLongBinColumns.columns(
-        source,
         child,
         reduceFunc,
         selectedPartition,
         preserveAbsence,
         ordinals,
       )
-    case (plan, PhysicalOp.TypedJoin(leftChild, rightChild, choice, buildSide)) =>
+    case PhysicalOp.TypedJoin(leftChild, rightChild, choice, buildSide, hint) =>
       JoinDispatch.run(
-        plan,
         leftChild,
         rightChild,
         choice,
         buildSide,
+        hint,
         selectedPartition,
         preserveAbsence,
         ordinals,
       )
-    case (
-          Plan.RelOp(Rel.Sort(_, _, Some(SortKind.IntValueDesc)), Vector(source)),
-          PhysicalOp.Sort(child, SortForm.SortByIntValueDesc),
-        ) =>
+    case PhysicalOp.Sort(child, SortForm.SortByIntValueDesc) =>
       // Boundary guard: take uses the heap arm, so a selector never reaches this collect path.
       require(selectedPartition.isEmpty, "a partition selector cannot run a sort")
-      SortArms.sort(source, child, ordinals)
-    case (
-          Plan.RelOp(Rel.Sort(_, _, Some(SortKind.IntKey)), Vector(source)),
-          PhysicalOp.Sort(child, SortForm.SortByIntKey),
-        ) =>
+      SortArms.sort(child, ordinals)
+    case PhysicalOp.Sort(child, SortForm.SortByIntKey) =>
       // Boundary guard: take runs the whole sort, so a selector never reaches this arm.
       require(selectedPartition.isEmpty, "a partition selector cannot run a sort")
       // The handoff copies the survivor index, drops those source batches, then radix-sorts.
-      // `Plan` is invariant. The kind names an int-pair source.
-      SelectedSort.intKey(source.asInstanceOf[Plan[(Int, Int)]], child, ordinals)
-    case (
-          Plan.RelOp(Rel.Sort(_, _, Some(SortKind.LongKey)), Vector(source)),
-          PhysicalOp.Sort(child, SortForm.SortByLongKey),
-        ) =>
+      SelectedSort.intKey(child, ordinals)
+    case PhysicalOp.Sort(child, SortForm.SortByLongKey) =>
       // Boundary guard: take runs the whole sort, so a selector never reaches this arm.
       require(selectedPartition.isEmpty, "a partition selector cannot run a sort")
       // The `None` path is a scan or one long-pair project. Those write both columns. One key or
       // value filter above that project keeps a survivor index of the projected batches. The slot
       // is not applied to the scan under the project. RankSplitLong sorts that index and does not
-      // call visitKeys. `Plan` is invariant. The kind names a long-pair source.
-      SelectedSort.longKey(source.asInstanceOf[Plan[(Long, Long)]], child, ordinals)
-    case (
-          Plan.RelOp(Rel.Sort(_, _, Some(SortKind.StringKey)), Vector(source)),
-          PhysicalOp.Sort(child, SortForm.SortByStringKey),
-        ) =>
+      // call visitKeys.
+      SelectedSort.longKey(child, ordinals)
+    case PhysicalOp.Sort(child, SortForm.SortByStringKey) =>
       // Boundary guard: take runs the whole sort, so a selector never reaches this arm.
       require(selectedPartition.isEmpty, "a partition selector cannot run a sort")
       // String-pair encode keeps a null key. A null key orders as "" and stays null. A filter
@@ -435,7 +383,6 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
       val width = ColumnarPlanner.shuffleWidth
       val workers = ColumnarPlanner.parallelism
       val sorted = FilterChain.selected(
-        source,
         child,
         selectedPartition = None,
         preserveAbsence = true,
@@ -451,7 +398,6 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
         case None =>
           val batches = StringPairWalk.batches(
             interpretAt(
-              source,
               child,
               selectedPartition = None,
               preserveAbsence = true,
@@ -460,16 +406,12 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
           )
           StringRankSplitRuns.sortAndSplit(batches, width, workers, ColumnarPlanner.activeConf)
       Columns.StringPairs(sorted)
-    case (
-          Plan.RelOp(Rel.Sort(_, _, Some(SortKind.LongValueDesc)), Vector(source)),
-          PhysicalOp.Sort(child, SortForm.SortByLongValueDesc),
-        ) =>
+    case PhysicalOp.Sort(child, SortForm.SortByLongValueDesc) =>
       require(selectedPartition.isEmpty, "a partition selector cannot run a sort")
       Columns.LongPairs(
         ValueSort.longPairs(
           longPairsOf(
             interpretAt(
-              source,
               child,
               selectedPartition = None,
               preserveAbsence = true,
@@ -479,16 +421,12 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
           ColumnarPlanner.shuffleWidth,
         ),
       )
-    case (
-          Plan.RelOp(Rel.Sort(_, _, Some(SortKind.StringValueDesc)), Vector(source)),
-          PhysicalOp.Sort(child, SortForm.SortByStringValueDesc),
-        ) =>
+    case PhysicalOp.Sort(child, SortForm.SortByStringValueDesc) =>
       require(selectedPartition.isEmpty, "a partition selector cannot run a sort")
       Columns.StringPairs(
         ValueSort.stringPairs(
           StringPairWalk.batches(
             interpretAt(
-              source,
               child,
               selectedPartition = None,
               preserveAbsence = true,
@@ -498,10 +436,10 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
           ColumnarPlanner.shuffleWidth,
         ),
       )
-    case (plan, op) if IntLongSortColumns.accepts(plan, op) =>
+    case op if IntLongSortColumns.accepts(op) =>
       require(selectedPartition.isEmpty, "a partition selector cannot run a sort")
-      IntLongSortColumns.dispatch(plan, op, ordinals)
+      IntLongSortColumns.dispatch(op, ordinals)
     case _ =>
       throw new IllegalStateException(
-        s"physical tree does not match ${plan.getClass.getSimpleName}",
+        s"no interpreter arm for ${op.shape}",
       )

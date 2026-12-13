@@ -280,14 +280,14 @@ class TestLongPairReduce
     val reduced = filtered.reduceByKey[Long, Long](_ + _)
     val encode = published {
       val scan = ColumnarPlanner.lower(source.plan).getOrElse(fail("expected a long-pair scan"))
-      ColumnarInterpreter.interpret(source.plan, scan)
+      ColumnarInterpreter.interpret(scan)
     }
     val selectedCount = published(reduced.collect())
     val (afterFilter, dense) = ColumnMetrics.withSink(new CountingSink) {
       val op = ColumnarPlanner
         .lower(filtered.plan)
         .getOrElse(fail("expected a long-pair filter plan"))
-      val columns = ColumnarInterpreter.interpret(filtered.plan, op)
+      val columns = ColumnarInterpreter.interpret(op)
       val mid = ColumnMetrics.batchCount
       val _ = LongHashReduce.byKey(
         ColumnarInterpreter.longPairsOf(columns),
@@ -435,7 +435,7 @@ class TestLongPairReduce
   private def longPairBatches(plan: Plan[_]): Vector[ColumnBatch] =
     val lowered =
       ColumnarPlanner.lower(plan).getOrElse(fail(s"expected a lowered plan, got $plan"))
-    ColumnarInterpreter.interpret(plan, lowered) match
+    ColumnarInterpreter.interpret(lowered) match
       case ColumnarInterpreter.Columns.LongPairs(parts) => parts
       case other => fail(s"expected long pairs, got $other")
 

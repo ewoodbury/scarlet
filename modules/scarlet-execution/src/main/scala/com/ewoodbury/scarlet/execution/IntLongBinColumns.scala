@@ -1,7 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.IntLongBinReduce
-import com.ewoodbury.scarlet.core.Plan
 
 import ColumnarInterpreter.{Columns, interpretAt, pairsOf}
 
@@ -14,7 +13,6 @@ import ColumnarInterpreter.{Columns, interpretAt, pairsOf}
 private[execution] object IntLongBinColumns:
 
   def columns(
-      source: Plan[_],
       child: PhysicalOp,
       reduceFunc: Any,
       selectedPartition: Option[Int],
@@ -29,7 +27,7 @@ private[execution] object IntLongBinColumns:
       def apply(left: Long, right: Long): Long = fn(left, right)
     Columns.Pairs(
       IntLongBinReduce.byKey(
-        pairsOf(interpretAt(source, child, selectedPartition, preserveAbsence, ordinals)),
+        pairsOf(interpretAt(child, selectedPartition, preserveAbsence, ordinals)),
         ColumnarPlanner.shuffleWidth,
         ColumnarPlanner.parallelism,
         ColumnarPlanner.batchSize,

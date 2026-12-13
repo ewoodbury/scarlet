@@ -8,7 +8,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.{BatchCodec, ColumnBatch, ColumnReduce}
-import com.ewoodbury.scarlet.core.{ColumnPick, Plan, Rel, ScarletConf}
+import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -289,20 +289,12 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
    */
   private def gatheredSum(plan: Plan[Int]): Long =
     val projected = ColumnarPlanner.lower(plan).getOrElse(fail("expected a columnar plan"))
-    val (source, child, ordinal) = (plan, projected) match
-      case (
-            Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Key)), Vector(source)),
-            PhysicalOp.Column(child, 0),
-          ) =>
-        (source, child, 0)
-      case (
-            Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Value)), Vector(source)),
-            PhysicalOp.Column(child, 1),
-          ) =>
-        (source, child, 1)
+    val (child, ordinal) = projected match
+      case PhysicalOp.Column(child, 0) => (child, 0)
+      case PhysicalOp.Column(child, 1) => (child, 1)
       case _ => fail(s"expected a pair projection, got $projected")
     val batches = ColumnarInterpreter.pairsOf(
-      ColumnarInterpreter.interpret(source, child, None, preserveAbsence = true),
+      ColumnarInterpreter.interpret(child, None, preserveAbsence = true),
     )
     batches.foldLeft(0L)((total, batch) => total + ColumnReduce.sumInt32At(batch, ordinal))
 
@@ -326,7 +318,7 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   private def batches(plan: Plan[_]): Vector[ColumnBatch] =
     val op = ColumnarPlanner.lower(plan).getOrElse(fail("expected a columnar plan"))
-    ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(plan, op))
+    ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(op))
 
   private def decodedTexts(plan: Plan[_]): Seq[Option[String]] =
     batches(plan).flatMap(com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableStrings)

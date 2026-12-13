@@ -241,7 +241,7 @@ class TestColumnarSelection extends AnyFlatSpec with Matchers with BeforeAndAfte
     val filtered = DistCollection(Seq(1 -> 10, 2 -> 3), 1).filterValues[Int, Int](_ > 5)
     val op = ColumnarPlanner.lower(filtered.plan).getOrElse(fail("value filter did not lower"))
     val compiled =
-      PredicatePlan.compile(filtered.plan, op).getOrElse(fail("stack did not compile"))
+      PredicatePlan.compile(op).getOrElse(fail("stack did not compile"))
     val wide = PredicatePlan.selectionSteps(compiled).getOrElse(fail("no wide steps"))
     val narrow = PredicatePlan
       .selectionSteps(PredicatePlan.encoded(compiled, Set(1)))
@@ -829,7 +829,7 @@ class TestColumnarSelection extends AnyFlatSpec with Matchers with BeforeAndAfte
 
   private def indexOf(plan: Plan[_]): Vector[Selected] =
     val op = ColumnarPlanner.lower(plan).getOrElse(fail("filter did not lower"))
-    FilterChain.selected(plan, op, None, false, Set(0, 1)).getOrElse(fail("no survivor index"))
+    FilterChain.selected(op, None, false, Set(0, 1)).getOrElse(fail("no survivor index"))
 
   private def columnar[A](body: => A): A =
     ScarletRuntime.get.shuffle.clear()

@@ -98,17 +98,18 @@ private[execution] object AggLower:
     PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey, AggKind.CountByKey)
 
   private def countHashProject(child: PhysicalOp): Option[PhysicalOp] = child match
-    case PhysicalOp.Project(under) =>
-      HintedJoin.hashedUnder(under).map(joined => PhysicalOp.Project(joined))
-    case PhysicalOp.Filter(PhysicalOp.Project(under), slot, predicate) if countKeyOrValue(slot) =>
+    case PhysicalOp.Project(under, fn) =>
+      HintedJoin.hashedUnder(under).map(joined => PhysicalOp.Project(joined, fn))
+    case PhysicalOp.Filter(PhysicalOp.Project(under, fn), slot, predicate)
+        if countKeyOrValue(slot) =>
       HintedJoin.hashedInner(under).map { joined =>
-        PhysicalOp.Filter(PhysicalOp.Project(joined), slot, predicate)
+        PhysicalOp.Filter(PhysicalOp.Project(joined, fn), slot, predicate)
       }
     case _ => None
 
   private def countIntLongProject(child: PhysicalOp): Boolean = child match
-    case PhysicalOp.Project(under) if HintedJoin.hintedJoin(under) => false
-    case PhysicalOp.Filter(PhysicalOp.Project(under), slot, _)
+    case PhysicalOp.Project(under, _) if HintedJoin.hintedJoin(under) => false
+    case PhysicalOp.Filter(PhysicalOp.Project(under, _), slot, _)
         if countKeyOrValue(slot) && !HintedJoin.hintedJoin(under) =>
       true
     case PhysicalOp.Filter(_, _, _) => false
@@ -155,8 +156,8 @@ private[execution] object AggLower:
     )
 
   private def reduceHashProject(child: PhysicalOp): Option[PhysicalOp] = child match
-    case PhysicalOp.Project(under) =>
-      HintedJoin.hashedUnder(under).map(joined => PhysicalOp.Project(joined))
+    case PhysicalOp.Project(under, fn) =>
+      HintedJoin.hashedUnder(under).map(joined => PhysicalOp.Project(joined, fn))
     case _ => None
 
   private def reduceIntLongMap(child: PhysicalOp): Boolean = child match
@@ -165,7 +166,7 @@ private[execution] object AggLower:
 
   private def reduceIntLongProject(child: PhysicalOp): Boolean = child match
     case PhysicalOp.Filter(_, _, _) => false
-    case PhysicalOp.Project(under) if HintedJoin.hintedJoin(under) => false
+    case PhysicalOp.Project(under, _) if HintedJoin.hintedJoin(under) => false
     case _ =>
       child.kind match
         case PhysicalOp.Kind.Triples => PhysicalSchema.isIntLong(child.schema)

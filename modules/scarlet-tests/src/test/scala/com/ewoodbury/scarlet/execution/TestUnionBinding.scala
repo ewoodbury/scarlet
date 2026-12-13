@@ -71,7 +71,7 @@ class TestUnionBinding
     val leftPlan = Plan.Source(Seq.empty[Partition[Int]], Plan.SourceDescriptor.Pairs)
     val rightPlan = Plan.Source(Seq.empty[Partition[Int]], Plan.SourceDescriptor.Ints)
     val triples = PhysicalOp.Scan(PhysicalOp.Kind.Triples, Seq.empty)
-    val projected = PhysicalOp.Project(triples)
+    val projected = PhysicalOp.Project(triples, (row: Int) => row)
     val scan = PhysicalOp.Scan(PhysicalOp.Kind.Triples, Seq.empty)
     projected.kind shouldBe scan.kind
     Layout.known(projected) shouldBe Layout.AssumedIntLong

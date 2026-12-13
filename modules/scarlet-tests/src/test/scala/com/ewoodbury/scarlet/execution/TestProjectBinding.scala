@@ -131,12 +131,12 @@ class TestProjectBinding extends AnyFlatSpec with Matchers with BeforeAndAfterEa
 
   it should "not build a project from Kind.Pairs when the binder returns None" in {
     val triples = PhysicalOp.Scan(PhysicalOp.Kind.Triples, Seq.empty)
-    val child = PhysicalOp.MapKey(PhysicalOp.Project(triples), identity[Int])
+    val child = PhysicalOp.MapKey(PhysicalOp.Project(triples, (row: Int) => row), identity[Int])
     child.kind shouldBe PhysicalOp.Kind.Pairs
     Layout.known(child) shouldBe Layout.AssumedIntLong
     PhysicalSchema.isIntLongProject(child) shouldBe false
     ColumnBinding.resetChooseCallsForTest()
-    ProjectBinding.project(child).shouldBeEmpty
+    ProjectBinding.project(child, (row: Int) => row).shouldBeEmpty
     ColumnBinding.chooseCallsForTest should be > 0
     ColumnBinding.asked(child, Operator.Project).shouldBeEmpty
     ColumnBinding.resetChooseCallsForTest()
@@ -171,7 +171,7 @@ class TestProjectBinding extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     ColumnarPlanner.lower(plan)
 
   private def childOf(lowered: Option[PhysicalOp]): PhysicalOp = lowered match
-    case Some(PhysicalOp.Project(child)) => child
+    case Some(PhysicalOp.Project(child, _)) => child
     case Some(PhysicalOp.Pipeline(child, _)) => child
     case other => fail(s"expected a project or a pipeline, got $other")
 

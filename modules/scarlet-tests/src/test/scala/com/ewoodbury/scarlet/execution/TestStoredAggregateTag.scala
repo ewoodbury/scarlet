@@ -19,7 +19,7 @@ class TestStoredAggregateTag extends AnyFlatSpec with Matchers:
   private val add: (Int, Int) => Int = _ + _
 
   private def intLongChild: PhysicalOp =
-    PhysicalOp.Exchange(PhysicalOp.Project(PhysicalOp.Scan(PhysicalOp.Kind.Triples, Seq.empty)))
+    PhysicalOp.Exchange(PhysicalOp.Project(PhysicalOp.Scan(PhysicalOp.Kind.Triples, Seq.empty), (row: Int) => row))
 
   "a stored IntHash tag" should "describe as IntHashAggregate on an int-long child" in {
     val aggregate =

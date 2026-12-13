@@ -267,7 +267,7 @@ class TestLongPairOps
     val op =
       ColumnarPlanner.lower(collection.plan).getOrElse(fail("projection stayed on the row path"))
     ColumnUse.ordinals(op) shouldBe ordinals
-    val columns = ColumnarInterpreter.interpret(collection.plan, op)
+    val columns = ColumnarInterpreter.interpret(op)
     ColumnarInterpreter.batchesOf(columns).foreach { batch =>
       batch.columns.length shouldBe 1
       batch.schema shouldBe Vector(LogicalType.Int64)

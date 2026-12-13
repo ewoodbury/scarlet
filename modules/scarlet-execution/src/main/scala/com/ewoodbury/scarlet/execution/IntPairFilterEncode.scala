@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{IntPairArrays, Partition, Plan}
+import com.ewoodbury.scarlet.core.{IntPairArrays, Partition}
 
 /**
  * Copies an owned int-pair scan and applies its slot filters in that copy.
@@ -19,7 +19,6 @@ private[execution] object IntPairFilterEncode:
    * Dense survivor batches, one per source partition, or `None` when this encode does not apply.
    */
   def tryBatches(
-      plan: Plan[_],
       op: PhysicalOp,
       ordinals: Set[Int],
   ): Option[Vector[ColumnBatch]] =
@@ -27,10 +26,10 @@ private[execution] object IntPairFilterEncode:
     else
       op.kind match
         case PhysicalOp.Kind.Pairs =>
-          slotsOf(plan, op, ordinals) match
+          slotsOf(op, ordinals) match
             case None => None
             case Some(slots) =>
-              owned(plan, op).map { parts =>
+              owned(op).map { parts =>
                 encode(parts, gate(slots))
               }
         case _ => None
@@ -42,13 +41,11 @@ private[execution] object IntPairFilterEncode:
    * [[tryTables]] is those tables before [[JoinKeyCount.multiply]] sums them.
    */
   def tryCount(
-      leftPlan: Plan[_],
       leftOp: PhysicalOp,
-      rightPlan: Plan[_],
       rightOp: PhysicalOp,
       ordinals: Set[Int],
   ): Option[Long] =
-    tryTables(leftPlan, leftOp, rightPlan, rightOp, ordinals).map { (built, probed) =>
+    tryTables(leftOp, rightOp, ordinals).map { (built, probed) =>
       JoinKeyCount.multiply(built, probed)
     }
 
@@ -57,20 +54,17 @@ private[execution] object IntPairFilterEncode:
    * refuses. The tables are not summed.
    */
   def tryTables(
-      leftPlan: Plan[_],
       leftOp: PhysicalOp,
-      rightPlan: Plan[_],
       rightOp: PhysicalOp,
       ordinals: Set[Int],
   ): Option[(JoinKeyCount.Table, JoinKeyCount.Table)] =
-    val build = countSide(leftPlan, leftOp, ordinals)
-    val probe = countSide(rightPlan, rightOp, ordinals)
+    val build = countSide(leftOp, ordinals)
+    val probe = countSide(rightOp, ordinals)
     (build, probe) match
       case (Some(built), Some(probed)) => Some((built, probed))
       case _ => None
 
   private def countSide(
-      plan: Plan[_],
       op: PhysicalOp,
       ordinals: Set[Int],
   ): Option[JoinKeyCount.Table] =
@@ -78,14 +72,14 @@ private[execution] object IntPairFilterEncode:
     else
       op.kind match
         case PhysicalOp.Kind.Pairs =>
-          owned(plan, op).flatMap(parts => classify(plan, op, ordinals).map(accumulate(parts, _)))
+          owned(op).flatMap(parts => classify(op, ordinals).map(accumulate(parts, _)))
         case _ => None
 
-  private def classify(plan: Plan[_], op: PhysicalOp, ordinals: Set[Int]): Option[Mode] =
-    PredicatePlan.compile(plan, op) match
+  private def classify(op: PhysicalOp, ordinals: Set[Int]): Option[Mode] =
+    PredicatePlan.compile(op) match
       case None =>
-        (plan, op) match
-          case (_: Plan.Source[_], PhysicalOp.Scan(PhysicalOp.Kind.Pairs, _)) => Some(Mode.All)
+        op match
+          case PhysicalOp.Scan(PhysicalOp.Kind.Pairs, _) => Some(Mode.All)
           case _ => None
       case Some(compiled) =>
         PredicatePlan.selectionSteps(PredicatePlan.encoded(compiled, ordinals)) match
@@ -147,11 +141,10 @@ private[execution] object IntPairFilterEncode:
     case Filtered(gate: Gate)
 
   private def slotsOf(
-      plan: Plan[_],
       op: PhysicalOp,
       ordinals: Set[Int],
   ): Option[Array[Slot]] =
-    PredicatePlan.compile(plan, op) match
+    PredicatePlan.compile(op) match
       case None => None
       case Some(compiled) =>
         PredicatePlan.selectionSteps(PredicatePlan.encoded(compiled, ordinals)) match
@@ -180,8 +173,8 @@ private[execution] object IntPairFilterEncode:
         val fallback = other
         (value: Int) => fallback(value)
 
-  private def owned(plan: Plan[_], op: PhysicalOp): Option[Vector[IntPairArrays]] =
-    val (_, child) = PredicatePlan.childOf(plan, op)
+  private def owned(op: PhysicalOp): Option[Vector[IntPairArrays]] =
+    val child = PredicatePlan.childOf(op)
     child match
       case PhysicalOp.Scan(PhysicalOp.Kind.Pairs, partitions) if partitions.nonEmpty =>
         takeOwned(partitions)

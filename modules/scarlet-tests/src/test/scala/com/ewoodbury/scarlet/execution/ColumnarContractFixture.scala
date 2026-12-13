@@ -347,7 +347,7 @@ trait ColumnarContractFixture extends Matchers:
   protected def preservesPartitions(op: PhysicalOp): Boolean = op match
     case PhysicalOp.Scan(_, _) => true
     case PhysicalOp.Filter(child, _, _) => preservesPartitions(child)
-    case PhysicalOp.Project(child) => preservesPartitions(child)
+    case PhysicalOp.Project(child, _) => preservesPartitions(child)
     case PhysicalOp.WideFilter(child, _, _) => preservesPartitions(child)
     case PhysicalOp.WideProject(child, _, _) => preservesPartitions(child)
     case PhysicalOp.Pipeline(child, _) => preservesPartitions(child)
@@ -364,7 +364,7 @@ trait ColumnarContractFixture extends Matchers:
         PhysicalOp.Agg(_, AggForm.IntExtremum(_), _) |
         PhysicalOp.Agg(_, AggForm.IntLongHashAggregate, _) |
         PhysicalOp.Agg(_, AggForm.IntLongCountSum, _) | PhysicalOp.JoinProbeSum(_, _, _) |
-        PhysicalOp.TypedJoin(_, _, _, _) | PhysicalOp.Sort(_, SortForm.SortByIntKey) |
+        PhysicalOp.TypedJoin(_, _, _, _, _) | PhysicalOp.Sort(_, SortForm.SortByIntKey) |
         PhysicalOp.Sort(_, SortForm.SortByIntValueDesc) |
         PhysicalOp.Sort(_, SortForm.SortByLongKey) | PhysicalOp.Sort(_, SortForm.SortByStringKey) |
         PhysicalOp.Sort(_, SortForm.SortByLongValueDesc) |

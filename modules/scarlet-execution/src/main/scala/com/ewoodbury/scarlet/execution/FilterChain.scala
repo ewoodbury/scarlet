@@ -3,7 +3,6 @@ package com.ewoodbury.scarlet.execution
 import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.Plan
 
 import ColumnarInterpreter.Columns
 import PredicatePlan.{Atom, Compiled}
@@ -36,30 +35,27 @@ import PredicatePlan.{Atom, Compiled}
 @SuppressWarnings(Array("org.wartremover.warts.Throw"))
 private[execution] object FilterChain:
 
-  def accepts(plan: Plan[_], op: PhysicalOp): Boolean =
-    (op.kind ne PhysicalOp.Kind.StringPairs) && PredicatePlan.accepts(plan, op)
+  def accepts(op: PhysicalOp): Boolean =
+    (op.kind ne PhysicalOp.Kind.StringPairs) && PredicatePlan.accepts(op)
 
   def run(
-      plan: Plan[_],
       op: PhysicalOp,
       selectedPartition: Option[Int],
       preserveAbsence: Boolean,
       ordinals: Set[Int],
   ): Columns =
     if (IntLongParents.widened(op)) then
-      IntLongParents.filter(plan, op, selectedPartition, preserveAbsence, ordinals)
-    else runCompiled(plan, op, selectedPartition, preserveAbsence, ordinals)
+      IntLongParents.filter(op, selectedPartition, preserveAbsence, ordinals)
+    else runCompiled(op, selectedPartition, preserveAbsence, ordinals)
 
   private def runCompiled(
-      plan: Plan[_],
       op: PhysicalOp,
       selectedPartition: Option[Int],
       preserveAbsence: Boolean,
       ordinals: Set[Int],
   ): Columns =
-    val (source, child) = PredicatePlan.childOf(plan, op)
+    val child = PredicatePlan.childOf(op)
     val columns = ColumnarInterpreter.interpretAt(
-      source,
       child,
       selectedPartition,
       preserveAbsence,
@@ -74,7 +70,7 @@ private[execution] object FilterChain:
           Columns.StringCountSums(_) | Columns.LongTriples(_) | Columns.StringTriples(_) |
           Columns.GroupedInts(_) | Columns.GroupedStrings(_) | Columns.GroupedLongs(_) |
           Columns.GroupedIntLongs(_) =>
-        PredicatePlan.unsupported(opening(plan, op))
+        PredicatePlan.unsupported(opening(op))
       // An outer batch is a triple with an absent side. This must stay an IllegalStateException:
       // the planner catches only ColumnarFallback as a row-path fallback, and a CCE or ISE is not
       // one of those declines. The row path would unbox the absent side and throw a null pointer.
@@ -83,7 +79,7 @@ private[execution] object FilterChain:
       case Columns.Ints(_) | Columns.Longs(_) | Columns.Floats(_) | Columns.Strings(_) |
           Columns.Bools(_) | Columns.Pairs(_) | Columns.LongPairs(_) | Columns.Triples(_) |
           Columns.StringPairs(_) =>
-        val compiled = PredicatePlan.compile(plan, op).getOrElse(missing)
+        val compiled = PredicatePlan.compile(op).getOrElse(missing)
         applyCompiled(presentSlotStack(columns, compiled), compiled, ordinals)
 
   /**
@@ -96,7 +92,6 @@ private[execution] object FilterChain:
    * reads both columns and is not moved to ordinal 0.
    */
   def selected(
-      plan: Plan[_],
       op: PhysicalOp,
       selectedPartition: Option[Int],
       preserveAbsence: Boolean,
@@ -132,7 +127,7 @@ private[execution] object FilterChain:
     // [[SortLowering.pairProjectOnScan]] or [[SortLowering.pairMapValueOnScan]].
     // An int-long filter is not an int-pair index. Collect decodes the widened batches.
     if (IntLongParents.widened(op) || declinesIndexed(op)) then None
-    else selectIndexed(plan, op, selectedPartition, preserveAbsence, ordinals)
+    else selectIndexed(op, selectedPartition, preserveAbsence, ordinals)
 
   /**
    * One [[PhysicalOp.MapKey]], or one key or value slot directly above it, plus the string and
@@ -192,7 +187,6 @@ private[execution] object FilterChain:
         false
 
   private def selectIndexed(
-      plan: Plan[_],
       op: PhysicalOp,
       selectedPartition: Option[Int],
       preserveAbsence: Boolean,
@@ -201,7 +195,7 @@ private[execution] object FilterChain:
     op.kind match
       case PhysicalOp.Kind.Pairs | PhysicalOp.Kind.LongPairs | PhysicalOp.Kind.Triples |
           PhysicalOp.Kind.StringPairs =>
-        PredicatePlan.compile(plan, op) match
+        PredicatePlan.compile(op) match
           case Some(compiled) if PredicatePlan.selectionSteps(compiled).nonEmpty =>
             val steps =
               PredicatePlan
@@ -209,9 +203,8 @@ private[execution] object FilterChain:
                 .getOrElse(
                   missing,
                 )
-            val (source, child) = PredicatePlan.childOf(plan, op)
+            val child = PredicatePlan.childOf(op)
             val columns = ColumnarInterpreter.interpretAt(
-              source,
               child,
               selectedPartition,
               preserveAbsence,
@@ -419,8 +412,8 @@ private[execution] object FilterChain:
           !dense
       case None => true
 
-  private def opening(plan: Plan[_], op: PhysicalOp): PhysicalOp.Slot =
-    PredicatePlan.openingSlot(plan, op).getOrElse(missing)
+  private def opening(op: PhysicalOp): PhysicalOp.Slot =
+    PredicatePlan.openingSlot(op).getOrElse(missing)
 
   private def missing: Nothing =
     throw new IllegalStateException("filter stack has no predicate")

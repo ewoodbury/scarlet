@@ -57,7 +57,9 @@ private[execution] object JoinLowering:
           case None if place == JoinClass.Place.Inner && JoinCost.preferBroadcast(rightOp) =>
             Some(Plan.JoinStrategy.Broadcast)
           case other => other
-        built(leftOp, rightOp, chosen, place).orElse(refuseKinds(plan, leftOp.kind, rightOp.kind))
+        built(leftOp, rightOp, chosen, strategy, place).orElse(
+          refuseKinds(plan, leftOp.kind, rightOp.kind),
+        )
       case _ => refuseChild(plan)
 
   /**
@@ -68,18 +70,19 @@ private[execution] object JoinLowering:
       left: PhysicalOp,
       right: PhysicalOp,
       strategy: Option[Plan.JoinStrategy],
+      hint: Option[Plan.JoinStrategy],
       place: JoinClass.Place,
   ): Option[PhysicalOp] =
     if (intLongPairs(left) && intLongPairs(right)) then
       JoinClass
         .intLongInner(strategy, place)
-        .flatMap(choice => JoinClass.build(choice, left, right))
+        .flatMap(choice => JoinClass.build(choice, left, right, hint))
     else
       (keyOf(left), keyOf(right)) match
         case (Some(leftKey), Some(rightKey)) if samePair(left.kind, right.kind) =>
           JoinClass
             .choose(leftKey, rightKey, left.kind, strategy, place)
-            .flatMap(choice => JoinClass.build(choice, left, right))
+            .flatMap(choice => JoinClass.build(choice, left, right, hint))
         case _ => None
 
   /** The widening, including a filter or a `Long => Long` map of it. Not a triple project. */
@@ -163,7 +166,7 @@ private[execution] object JoinLowering:
       layout: PhysicalOp.Kind => Layout,
       hashed: PhysicalOp.Kind => PartitioningInfo,
   ): PartitioningInfo = op match
-    case PhysicalOp.TypedJoin(left, right, choice, buildSide) =>
+    case PhysicalOp.TypedJoin(left, right, choice, buildSide, _) =>
       JoinNode.publish(choice) match
         case JoinNode.Publish.HashedPairs => hashed(PhysicalOp.Kind.Pairs)
         case JoinNode.Publish.HashedLongPairs => hashed(PhysicalOp.Kind.LongPairs)

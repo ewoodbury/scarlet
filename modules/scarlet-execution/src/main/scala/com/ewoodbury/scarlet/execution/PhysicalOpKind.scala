@@ -13,7 +13,7 @@ private[execution] object PhysicalOpKind:
   def of(op: PhysicalOp): PhysicalOp.Kind = op match
     case Scan(sourceKind, _) => sourceKind
     case Filter(child, _, _) => child.kind
-    case Project(child) => child.kind
+    case Project(child, _) => child.kind
     case Pipeline(child, _) => child.kind
     case Union(left, _) => left.kind
     case WideDistinct(child) => child.kind
@@ -60,7 +60,7 @@ private[execution] object PhysicalOpKind:
             s"groupByKey column is $other, expected int, long, or string pairs",
           )
     case Agg(child, AggForm.GroupedDecode, _) => child.kind
-    case Agg(TypedJoin(_, _, KernelChoice.HashJoin, _), AggForm.CountByKey, _) =>
+    case Agg(TypedJoin(_, _, KernelChoice.HashJoin, _, _), AggForm.CountByKey, _) =>
       PhysicalOp.Kind.Pairs
     case Agg(child, AggForm.CountByKey, _) =>
       if (PhysicalSchema.isIntLong(child.schema)) then PhysicalOp.Kind.Pairs
@@ -81,7 +81,7 @@ private[execution] object PhysicalOpKind:
     case Agg(_, AggForm.IntLongCountSum, _) => PhysicalOp.Kind.CountSums
     case Sort(_, SortForm.SortByIntLongKey | SortForm.SortByIntLongValueDesc) =>
       PhysicalOp.Kind.Pairs
-    case TypedJoin(_, _, choice, _) => JoinNode.outputKind(choice)
+    case TypedJoin(_, _, choice, _, _) => JoinNode.outputKind(choice)
     case JoinProbeSum(_, _, _) => PhysicalOp.Kind.IntLongSums
     case WideFilter(child, _, _) => child.kind
     case WideProject(child, _, _) => child.kind

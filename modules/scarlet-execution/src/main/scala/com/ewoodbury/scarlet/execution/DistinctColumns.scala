@@ -6,7 +6,6 @@ import com.ewoodbury.scarlet.columnar.{
   DistinctKernel,
   Float32Distinct,
 }
-import com.ewoodbury.scarlet.core.Plan
 
 /**
  * Runs a lowered `distinct`.
@@ -19,7 +18,6 @@ import com.ewoodbury.scarlet.core.Plan
 private[execution] object DistinctColumns:
 
   def run(
-      source: Plan[_],
       child: PhysicalOp,
       selectedPartition: Option[Int],
       preserveAbsence: Boolean,
@@ -27,7 +25,7 @@ private[execution] object DistinctColumns:
   ): ColumnarInterpreter.Columns =
     if (selectedPartition.nonEmpty) then
       throw new ColumnarFallback("a partition selector cannot run a distinct")
-    val batches = input(source, child, preserveAbsence, ordinals)
+    val batches = input(child, preserveAbsence, ordinals)
     val width = ColumnarPlanner.shuffleWidth
     ExecutionRoute.distinctArm(child) match
       case ExecutionRoute.DistinctArm.Ints =>
@@ -42,19 +40,18 @@ private[execution] object DistinctColumns:
         ColumnarInterpreter.Columns.Strings(DistinctKernel.strings(batches, width))
 
   private def input(
-      source: Plan[_],
       child: PhysicalOp,
       preserveAbsence: Boolean,
       ordinals: Set[Int],
   ): Vector[ColumnBatch] =
-    (source, child) match
-      case (Plan.Source(partitions, _), PhysicalOp.Scan(PhysicalOp.Kind.Longs, _)) =>
+    child match
+      case PhysicalOp.Scan(PhysicalOp.Kind.Longs, partitions) =>
         SourceEncode.encodeNullableLongs(partitions)
-      case (Plan.Source(partitions, _), PhysicalOp.Scan(PhysicalOp.Kind.Floats, _)) =>
+      case PhysicalOp.Scan(PhysicalOp.Kind.Floats, partitions) =>
         SourceEncode.encodeNullableDoubles(partitions)
-      case (Plan.Source(partitions, _), PhysicalOp.Scan(PhysicalOp.Kind.Float32s, _)) =>
+      case PhysicalOp.Scan(PhysicalOp.Kind.Float32s, partitions) =>
         SourceEncode.encodeNullableFloat32s(partitions)
       case _ =>
         ColumnarInterpreter.batchesOf(
-          ColumnarInterpreter.interpretAt(source, child, None, preserveAbsence, ordinals),
+          ColumnarInterpreter.interpretAt(child, None, preserveAbsence, ordinals),
         )

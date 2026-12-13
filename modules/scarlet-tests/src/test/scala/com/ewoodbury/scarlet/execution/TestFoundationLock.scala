@@ -156,7 +156,7 @@ class TestFoundationLock extends FoundationPaths:
 
   "IntLongMapBinding on a mapped triple project" should "ask and return none" in {
     val triples = PhysicalOp.Scan(PhysicalOp.Kind.Triples, Seq.empty)
-    val child = PhysicalOp.MapKey(PhysicalOp.Project(triples), identity[Int])
+    val child = PhysicalOp.MapKey(PhysicalOp.Project(triples, (row: Int) => row), identity[Int])
     child.kind shouldBe PhysicalOp.Kind.Pairs
     Layout.known(child) shouldBe Layout.AssumedIntLong
     ColumnBinding.resetChooseCallsForTest()

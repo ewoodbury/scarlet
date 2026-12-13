@@ -480,7 +480,7 @@ class TestSelectionStringJoin
 
   private def selectionOf(plan: Plan[_]): Option[Vector[Selected]] =
     ColumnarPlanner.lower(plan) match
-      case Some(op) => FilterChain.selected(plan, op, None, false, Set(0, 1))
+      case Some(op) => FilterChain.selected(op, None, false, Set(0, 1))
       case None => fail("expected a columnar plan")
 
   /**
@@ -521,7 +521,7 @@ class TestSelectionStringJoin
 
   private def stringBatches(data: DistCollection[(String, Int)]): Vector[ColumnBatch] =
     val op = ColumnarPlanner.lower(data.plan).getOrElse(fail("expected a string-pair plan"))
-    StringPairWalk.batches(ColumnarInterpreter.interpret(data.plan, op))
+    StringPairWalk.batches(ColumnarInterpreter.interpret(op))
 
   private def triples(batches: Vector[ColumnBatch]): Seq[(String, (Int, Int))] =
     batches.filter(_.length > 0).flatMap(batch => BatchCodec.decodeStringJoin(batch))

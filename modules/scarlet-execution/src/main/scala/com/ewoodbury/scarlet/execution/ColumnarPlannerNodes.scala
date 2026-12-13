@@ -196,7 +196,7 @@ private[execution] trait ColumnarPlannerNodes:
         FilterBinding.fixed(child, PhysicalOp.Slot.Row, predicate)
       case ElementStep.Project(mapper)
           if returnsIntPair(mapper) && !StringPairSlot.filterCoversProject(child) =>
-        Some(PhysicalOp.Project(child))
+        Some(PhysicalOp.Project(child, mapper))
       case ElementStep.Project(_) => None
 
   protected def lowerElementStep(child: PhysicalOp, step: ElementStep): Option[PhysicalOp] =
@@ -213,11 +213,11 @@ private[execution] trait ColumnarPlannerNodes:
         case ElementStep.Project(mapper) =>
           child.kind match
             case PhysicalOp.Kind.Triples if child.isInnerTriple =>
-              Some(PhysicalOp.Project(child))
+              Some(PhysicalOp.Project(child, mapper))
             case PhysicalOp.Kind.Pairs if returnsIntPair(mapper) =>
-              Some(PhysicalOp.Project(child))
+              Some(PhysicalOp.Project(child, mapper))
             case PhysicalOp.Kind.LongPairs if returnsIntPair(mapper) =>
-              Some(PhysicalOp.Project(child))
+              Some(PhysicalOp.Project(child, mapper))
             case _ => None
 
   protected val MaxDictionaryStringLiterals = 8
@@ -321,7 +321,7 @@ private[execution] trait ColumnarPlannerNodes:
 
   private[execution] def infoOf(op: PhysicalOp): PartitioningInfo = op match
     case PhysicalOp.Filter(child, _, _) => infoOf(child)
-    case PhysicalOp.Project(child) => infoOf(child)
+    case PhysicalOp.Project(child, _) => infoOf(child)
     case PhysicalOp.Pipeline(child, _) => infoOf(child)
     case union: PhysicalOp.Union =>
       UnionLowering.info(union, infoOf, layoutOf(op.kind))
@@ -498,6 +498,6 @@ private[execution] trait ColumnarPlannerNodes:
         FilterBinding.fixed(child, PhysicalOp.Slot.Element, predicate)
       case List(ColumnarPlanner.ElementStep.Project(mapper))
           if FunctionWitness.declaredElement(child.kind, mapper) =>
-        ProjectBinding.project(child)
+        ProjectBinding.project(child, mapper)
       case _ =>
         None

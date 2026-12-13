@@ -4,7 +4,7 @@ import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.api.IntJoinTriplePredicate
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Plan, Rel}
+import com.ewoodbury.scarlet.core.Plan
 
 /**
  * One compiled filter stack.
@@ -59,8 +59,8 @@ private[execution] object PredicatePlan:
   final case class Compiled(atoms: Vector[Atom])
 
   /** `None` when `op` is not a filter stack. A mistyped predicate throws instead. */
-  def compile(plan: Plan[_], op: PhysicalOp): Option[Compiled] =
-    val found = layers(plan, op)
+  def compile(op: PhysicalOp): Option[Compiled] =
+    val found = layers(op)
     if (found.isEmpty) then None
     else
       // A lone element filter keeps the old cast-only path: the cast succeeds and the kernel
@@ -186,33 +186,29 @@ private[execution] object PredicatePlan:
    * It is not interpreted. The returned plan is [[childOf]]'s source.
    */
   private[execution] def pairKeeps(plan: Plan[_]): (Plan[_], Vector[PairStep]) =
-    val op = pairStack(plan)
-    val compiled = compile(plan, op).getOrElse(missingStack)
-    val steps = pairSteps(compiled).getOrElse(missingStack)
-    val (child, _) = childOf(plan, op)
-    (child, steps)
+    val compiled = compile(pairStack(plan)).getOrElse(missingStack)
+    (filterBase(plan), pairSteps(compiled).getOrElse(missingStack))
 
   /**
    * The atom of the filter this arm matched, which is the outermost one. A stack below it is
    * interpreted by the fold's own `interpret(source, child)` call, so it is not applied here.
    */
-  private[execution] def int32Filter(plan: Plan[_], op: PhysicalOp): ColumnKernel.Int32Predicate =
-    outerAtom(plan, op) match
+  private[execution] def int32Filter(op: PhysicalOp): ColumnKernel.Int32Predicate =
+    outerAtom(op) match
       case Atom.Int32(_, keep) => keep
       case _ => missingFilter
 
   /** The outermost atom. A mistyped predicate throws [[ColumnarFallback]] from [[compile]]. */
-  private[execution] def int64Filter(plan: Plan[_], op: PhysicalOp): ColumnKernel.Int64Predicate =
-    outerAtom(plan, op) match
+  private[execution] def int64Filter(op: PhysicalOp): ColumnKernel.Int64Predicate =
+    outerAtom(op) match
       case Atom.Int64(_, keep) => keep
       case _ => missingFilter
 
   /** The outermost atom. A mistyped predicate throws [[ColumnarFallback]] from [[compile]]. */
   private[execution] def float64Filter(
-      plan: Plan[_],
       op: PhysicalOp,
   ): ColumnKernel.Float64Predicate =
-    outerAtom(plan, op) match
+    outerAtom(op) match
       case Atom.Float64(_, keep) => keep
       case _ => missingFilter
 
@@ -226,45 +222,47 @@ private[execution] object PredicatePlan:
     }
     gathered.filter(_.nonEmpty)
 
-  def accepts(plan: Plan[_], op: PhysicalOp): Boolean = one(plan, op).isDefined
+  def accepts(op: PhysicalOp): Boolean = one(op).isDefined
 
   /**
-   * Plan and operator under the filter stack. A plan that is not a filter is returned as itself.
+   * Operator under the filter stack. An operator that is not a filter is returned as itself.
    */
-  def childOf(plan: Plan[_], op: PhysicalOp): (Plan[_], PhysicalOp) =
+  def childOf(op: PhysicalOp): PhysicalOp =
     @tailrec
-    def loop(currentPlan: Plan[_], currentOp: PhysicalOp): (Plan[_], PhysicalOp) =
-      one(currentPlan, currentOp) match
-        case Some((source, child, _)) => loop(source, child)
-        case None => (currentPlan, currentOp)
+    def loop(currentOp: PhysicalOp): PhysicalOp =
+      one(currentOp) match
+        case Some((child, _)) => loop(child)
+        case None => currentOp
 
-    loop(plan, op)
+    loop(op)
 
   /** Slot of the filter nearest the source. `None` when there is no filter. */
-  def openingSlot(plan: Plan[_], op: PhysicalOp): Option[PhysicalOp.Slot] =
-    layers(plan, op).headOption.map(_.slot)
+  def openingSlot(op: PhysicalOp): Option[PhysicalOp.Slot] =
+    layers(op).headOption.map(_.slot)
 
   /** [[ColumnarFallback]] for a batch this stack does not compact. The slot picks the message. */
   def unsupported(slot: PhysicalOp.Slot): Nothing =
     throw new ColumnarFallback(slotMessage(slot))
 
-  private def outerAtom(plan: Plan[_], op: PhysicalOp): Atom = compile(plan, op) match
+  private def outerAtom(op: PhysicalOp): Atom = compile(op) match
     case Some(Compiled(atoms)) if atoms.nonEmpty => atoms.last
     case _ => missingFilter
 
   private def pairStack(plan: Plan[_]): PhysicalOp = plan match
     case Plan.FilterOp(source, keep) =>
-      PhysicalOp.Filter(pairStackChild(source), PhysicalOp.Slot.Row, keep)
+      PhysicalOp.Filter(pairStack(source), PhysicalOp.Slot.Row, keep)
     case Plan.FilterKeysOp(source, keep) =>
-      PhysicalOp.Filter(pairStackChild(source), PhysicalOp.Slot.Key, keep)
+      PhysicalOp.Filter(pairStack(source), PhysicalOp.Slot.Key, keep)
     case Plan.FilterValuesOp(source, keep) =>
-      PhysicalOp.Filter(pairStackChild(source), PhysicalOp.Slot.Value, keep)
-    case _ => missingStack
-
-  private def pairStackChild(plan: Plan[_]): PhysicalOp = plan match
-    case Plan.FilterOp(_, _) | Plan.FilterKeysOp(_, _) | Plan.FilterValuesOp(_, _) =>
-      pairStack(plan)
+      PhysicalOp.Filter(pairStack(source), PhysicalOp.Slot.Value, keep)
     case _ => PhysicalOp.Scan(PhysicalOp.Kind.Pairs, Seq.empty)
+
+  @tailrec
+  private def filterBase(plan: Plan[_]): Plan[_] = plan match
+    case Plan.FilterOp(source, _) => filterBase(source)
+    case Plan.FilterKeysOp(source, _) => filterBase(source)
+    case Plan.FilterValuesOp(source, _) => filterBase(source)
+    case _ => plan
 
   // Both are fallback signals: the planner catches ColumnarFallback and returns None, which
   // sends the plan to the row path.
@@ -287,31 +285,18 @@ private[execution] object PredicatePlan:
 
   private final case class Layer(predicate: Any, slot: PhysicalOp.Slot)
 
-  private def layers(plan: Plan[_], op: PhysicalOp): List[Layer] =
+  private def layers(op: PhysicalOp): List[Layer] =
     @tailrec
-    def loop(currentPlan: Plan[_], currentOp: PhysicalOp, acc: List[Layer]): List[Layer] =
-      one(currentPlan, currentOp) match
-        case Some((source, child, layer)) => loop(source, child, layer :: acc)
+    def loop(currentOp: PhysicalOp, acc: List[Layer]): List[Layer] =
+      one(currentOp) match
+        case Some((child, layer)) => loop(child, layer :: acc)
         case None => acc
 
-    loop(plan, op, Nil)
+    loop(op, Nil)
 
-  private def one(plan: Plan[_], op: PhysicalOp): Option[(Plan[_], PhysicalOp, Layer)] =
+  private def one(op: PhysicalOp): Option[(PhysicalOp, Layer)] =
     op match
-      case PhysicalOp.Filter(child, slot, predicate) =>
-        filterSource(plan, slot).map(source => (source, child, Layer(predicate, slot)))
-      case _ => None
-
-  /**
-   * The logical input of the filter that lowered to a [[PhysicalOp.Filter]] on that slot. The node
-   * carries the predicate. A one-filter element rel lowers to one filter over the rel's source.
-   */
-  private[execution] def filterSource(plan: Plan[_], slot: PhysicalOp.Slot): Option[Plan[_]] =
-    (plan, slot) match
-      case (Plan.FilterOp(source, _), _) => Some(source)
-      case (Plan.RelOp(Rel.FilterOpaque(Rel.ElemScan(_), _), Vector(source)), _) => Some(source)
-      case (Plan.FilterKeysOp(source, _), PhysicalOp.Slot.Key) => Some(source)
-      case (Plan.FilterValuesOp(source, _), PhysicalOp.Slot.Value) => Some(source)
+      case PhysicalOp.Filter(child, slot, predicate) => Some((child, Layer(predicate, slot)))
       case _ => None
 
   private def toAtom(kind: PhysicalOp.Kind, layer: Layer, strict: Boolean): Atom =

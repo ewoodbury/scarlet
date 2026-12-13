@@ -8,7 +8,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{AggKind, Partition, Plan, Rel, ScarletConf}
+import com.ewoodbury.scarlet.core.{AggKind, Partition, Plan, ScarletConf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -83,12 +83,12 @@ class TestSelectionStringReduce
 
     val encode = published {
       val scan = ColumnarPlanner.lower(rows.plan).getOrElse(fail("expected a string-pair scan"))
-      ColumnarInterpreter.interpret(rows.plan, scan)
+      ColumnarInterpreter.interpret(scan)
     }
     val selectedCount = published(reduced.collect())
     val (afterFilter, dense) = ColumnMetrics.withSink(new CountingSink) {
       val op = ColumnarPlanner.lower(filtered.plan).getOrElse(fail("expected a string filter"))
-      val columns = ColumnarInterpreter.interpret(filtered.plan, op)
+      val columns = ColumnarInterpreter.interpret(op)
       val mid = ColumnMetrics.batchCount
       val _ = StringHashReduce.byKey(
         StringPairWalk.batches(columns),
@@ -397,13 +397,16 @@ class TestSelectionStringReduce
       case _ => true)
 
   private def selectedOf(plan: Plan[_]): Option[Vector[Selected]] =
-    plan match
-      case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.ReduceByKey(_))), Vector(filterPlan)) =>
-        ColumnarPlanner.lower(plan) match
-          case Some(PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.StringHashAggregate, _)) =>
-            FilterChain.selected(filterPlan, child, None, false, Set(0, 1))
-          case _ => fail("expected a string hash aggregate")
-      case _ => fail("expected reduceByKey")
+    ColumnarPlanner.lower(plan) match
+      case Some(
+            PhysicalOp.Agg(
+              PhysicalOp.Exchange(child),
+              AggForm.StringHashAggregate,
+              AggKind.ReduceByKey(_),
+            ),
+          ) =>
+        FilterChain.selected(child, None, false, Set(0, 1))
+      case _ => fail("expected a string reduceByKey hash aggregate")
 
   private def sums(batches: Vector[ColumnBatch]): Map[String, Int] =
     batches.flatMap(batch => BatchCodec.decodeStringPairs(batch)).toMap

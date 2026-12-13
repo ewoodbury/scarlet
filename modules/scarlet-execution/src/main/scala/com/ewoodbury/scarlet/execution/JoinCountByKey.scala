@@ -1,7 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.Plan
 
 import ColumnarInterpreter.Columns
 
@@ -17,20 +16,16 @@ import ColumnarInterpreter.Columns
 private[execution] object JoinCountByKey:
 
   def columns(
-      left: Plan[_],
-      right: Plan[_],
       leftOp: PhysicalOp,
       rightOp: PhysicalOp,
       preserveAbsence: Boolean,
       ordinals: Set[Int],
   ): Columns =
-    IntPairFilterEncode.tryTables(left, leftOp, right, rightOp, ordinals) match
+    IntPairFilterEncode.tryTables(leftOp, rightOp, ordinals) match
       case Some((build, probe)) => Columns.Pairs(Vector(pairs(build, probe)))
       case None =>
         Columns.Pairs(
           JoinArms.projectCount(
-            left,
-            right,
             leftOp,
             rightOp,
             preserveAbsence,

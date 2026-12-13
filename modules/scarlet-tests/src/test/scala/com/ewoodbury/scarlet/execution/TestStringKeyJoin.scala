@@ -289,7 +289,7 @@ class TestStringKeyJoin extends KeyedJoinSuite[String, Int]("string"):
   override protected def budgetEstimate: (Int, Long) =
     val rightOp =
       ColumnarPlanner.lower(budgetRight.plan).getOrElse(fail("right scan did not lower"))
-    val batches = ColumnarInterpreter.interpret(budgetRight.plan, rightOp) match
+    val batches = ColumnarInterpreter.interpret(rightOp) match
       case ColumnarInterpreter.Columns.StringPairs(parts) => parts
       case other => fail(s"expected string pairs, got $other")
     val buildBatch = ColumnBatches.concat(batches)
@@ -313,19 +313,19 @@ class TestStringKeyJoin extends KeyedJoinSuite[String, Int]("string"):
     columnar should contain theSameElementsAs expected
     columnar should contain theSameElementsAs row(joined.collect().toList)
     ColumnarPlanner.lower(joined.plan) match
-      case Some(PhysicalOp.TypedJoin(_, _, KernelChoice.StringHashJoin, _)) =>
+      case Some(PhysicalOp.TypedJoin(_, _, KernelChoice.StringHashJoin, _, _)) =>
         val parts = tripleBatches(joined.plan)
         parts.length shouldBe ScarletConf.get.defaultShufflePartitions
         parts.zipWithIndex.foreach { (batch, index) =>
           assertPresent(batch, index, parts.length)
         }
-      case Some(PhysicalOp.TypedJoin(_, _, KernelChoice.StringBroadcastJoin, _)) => ()
+      case Some(PhysicalOp.TypedJoin(_, _, KernelChoice.StringBroadcastJoin, _, _)) => ()
       case other => fail(s"expected a string join, got $other")
 
   override protected def tripleBatches(plan: Plan[_]): Vector[ColumnBatch] =
     val lowered =
       ColumnarPlanner.lower(plan).getOrElse(fail(s"expected a lowered plan, got $plan"))
-    ColumnarInterpreter.interpret(plan, lowered) match
+    ColumnarInterpreter.interpret(lowered) match
       case ColumnarInterpreter.Columns.StringTriples(parts) => parts
       case other => fail(s"expected string triples, got $other")
 

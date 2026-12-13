@@ -178,7 +178,7 @@ class TestPairFilterScans extends AnyFlatSpec with Matchers with BeforeAndAfterE
   private def interpreted(collection: DistCollection[_]): Footprint[Unit] =
     measure {
       val op = ColumnarPlanner.lower(collection.plan).getOrElse(fail("expected a columnar plan"))
-      val _ = ColumnarInterpreter.interpret(collection.plan, op)
+      val _ = ColumnarInterpreter.interpret(op)
     }
 
   private def measure[A](body: => A): Footprint[A] =

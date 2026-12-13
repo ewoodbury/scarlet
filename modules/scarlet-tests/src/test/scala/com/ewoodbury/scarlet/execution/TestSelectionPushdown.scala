@@ -121,7 +121,7 @@ class TestSelectionPushdown extends AnyFlatSpec with Matchers with BeforeAndAfte
       Vector(2, 2)
 
     arm()
-    val columns = ColumnarInterpreter.interpret(sortPlan, sortOp)
+    val columns = ColumnarInterpreter.interpret(sortOp)
     ColumnarInterpreter.batchesOf(columns).foreach { batch =>
       batch.columns.length shouldBe 2
     }
@@ -177,7 +177,10 @@ class TestSelectionPushdown extends AnyFlatSpec with Matchers with BeforeAndAfte
       .keys
     val scan = pairScan(source)
     val op = PhysicalOp.Column(
-      PhysicalOp.Project(PhysicalOp.Filter(scan, PhysicalOp.Slot.Key, (_: Any) => true)),
+      PhysicalOp.Project(
+        PhysicalOp.Filter(scan, PhysicalOp.Slot.Key, (_: Any) => true),
+        (row: Int) => row,
+      ),
       0,
     )
 
@@ -213,7 +216,7 @@ class TestSelectionPushdown extends AnyFlatSpec with Matchers with BeforeAndAfte
 
   /** `keys` or `values` above `Project` of the pair scan. The pair map lowers to that shape. */
   private def projectedMap(source: DistCollection[_], ordinal: Int): PhysicalOp =
-    PhysicalOp.Column(PhysicalOp.Project(pairScan(source)), ordinal)
+    PhysicalOp.Column(PhysicalOp.Project(pairScan(source), (row: Int) => row), ordinal)
 
   private def pairScan(source: DistCollection[_]): PhysicalOp =
     PhysicalOp.Scan(PhysicalOp.Kind.Pairs, partitionsOf(source))
@@ -226,7 +229,6 @@ class TestSelectionPushdown extends AnyFlatSpec with Matchers with BeforeAndAfte
       case source: Plan.Source[_] =>
         ColumnarInterpreter.batchesOf(
           ColumnarInterpreter.interpretAt(
-            source,
             PhysicalOp.Scan(PhysicalOp.Kind.Pairs, source.partitions),
             None,
             false,

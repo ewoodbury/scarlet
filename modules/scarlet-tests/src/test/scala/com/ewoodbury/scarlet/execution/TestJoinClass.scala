@@ -175,10 +175,10 @@ class TestJoinClass extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   private def built(choice: Option[KernelChoice], child: PhysicalOp): String =
     val op = choice
-      .flatMap(tag => JoinClass.build(tag, child, child))
+      .flatMap(tag => JoinClass.build(tag, child, child, None))
       .getOrElse(fail(s"no node for $choice"))
     op match
-      case PhysicalOp.TypedJoin(_, _, choice, _) => choice.tag
+      case PhysicalOp.TypedJoin(_, _, choice, _, _) => choice.tag
       case other => fail(s"expected a hash join class, got $other")
 
   /**

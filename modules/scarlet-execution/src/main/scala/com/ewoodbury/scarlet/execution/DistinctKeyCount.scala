@@ -9,7 +9,6 @@ import com.ewoodbury.scarlet.columnar.{
   Int32Column,
   Selection,
 }
-import com.ewoodbury.scarlet.core.{ColumnPick, Plan, Rel}
 
 /**
  * Distinct count of int keys taken from an int-pair filter stack.
@@ -27,29 +26,23 @@ private[execution] object DistinctKeyCount:
 
   private val ordinals: Set[Int] = Set(0, 1)
 
-  def of(plan: Plan[_], op: PhysicalOp): Option[Long] =
-    stack(plan, op) match
+  def of(op: PhysicalOp): Option[Long] =
+    stack(op) match
       case None => None
-      case Some((source, child)) =>
-        try Some(counted(source, child))
+      case Some(child) =>
+        try Some(counted(child))
         catch case _: ClosedKernelRefusal => None
 
-  private def stack(plan: Plan[_], op: PhysicalOp): Option[(Plan[_], PhysicalOp)] =
-    (plan, op) match
-      case (
-            Plan.RelOp(
-              Rel.Distinct(_, Some(_)),
-              Vector(Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Key)), Vector(source))),
-            ),
-            PhysicalOp.Dedupe(PhysicalOp.Exchange(PhysicalOp.Column(child, 0))),
-          ) if admits(source, child) =>
-        Some((source, child))
+  private def stack(op: PhysicalOp): Option[PhysicalOp] =
+    op match
+      case PhysicalOp.Dedupe(PhysicalOp.Exchange(PhysicalOp.Column(child, 0))) if admits(child) =>
+        Some(child)
       case _ =>
         None
 
-  private def admits(source: Plan[_], child: PhysicalOp): Boolean =
+  private def admits(child: PhysicalOp): Boolean =
     child.kind match
-      case PhysicalOp.Kind.Pairs => pairStack(source, child)
+      case PhysicalOp.Kind.Pairs => pairStack(child)
       case PhysicalOp.Kind.Ints | PhysicalOp.Kind.Longs | PhysicalOp.Kind.Floats |
           PhysicalOp.Kind.Strings | PhysicalOp.Kind.Bools | PhysicalOp.Kind.Triples |
           PhysicalOp.Kind.LongPairs | PhysicalOp.Kind.LongCounts | PhysicalOp.Kind.LongTriples |
@@ -62,13 +55,13 @@ private[execution] object DistinctKeyCount:
           PhysicalOp.Kind.IntLongOuter | PhysicalOp.Kind.Float32s | PhysicalOp.Kind.Columns =>
         false
 
-  private def pairStack(source: Plan[_], child: PhysicalOp): Boolean =
-    PredicatePlan.compile(source, child) match
+  private def pairStack(child: PhysicalOp): Boolean =
+    PredicatePlan.compile(child) match
       case Some(compiled) =>
         PredicatePlan.selectionSteps(compiled) match
           case Some(steps) if steps.nonEmpty && steps.forall(pairSlot) =>
-            PredicatePlan.childOf(source, child) match
-              case (_, PhysicalOp.Scan(PhysicalOp.Kind.Pairs, _)) => true
+            PredicatePlan.childOf(child) match
+              case PhysicalOp.Scan(PhysicalOp.Kind.Pairs, _) => true
               case _ => false
           case _ =>
             false
@@ -82,17 +75,17 @@ private[execution] object DistinctKeyCount:
         Selection.Step.IntTriple(_, _) =>
       false
 
-  private def counted(source: Plan[_], child: PhysicalOp): Long =
-    CountByKeyArms.groupRows(source, child, ordinals) + nullKey(source, child)
+  private def counted(child: PhysicalOp): Long =
+    CountByKeyArms.groupRows(child, ordinals) + nullKey(child)
 
   /** One when a survivor key is null. A key step, a row step, or an owned scan has none. */
-  private def nullKey(source: Plan[_], child: PhysicalOp): Long =
-    if (readsKey(source, child) || ownedScan(source, child)) then 0L
-    else if (survivorNull(source, child)) then 1L
+  private def nullKey(child: PhysicalOp): Long =
+    if (readsKey(child) || ownedScan(child)) then 0L
+    else if (survivorNull(child)) then 1L
     else 0L
 
-  private def readsKey(source: Plan[_], child: PhysicalOp): Boolean =
-    PredicatePlan.compile(source, child) match
+  private def readsKey(child: PhysicalOp): Boolean =
+    PredicatePlan.compile(child) match
       case Some(compiled) =>
         PredicatePlan.selectionSteps(compiled) match
           case Some(steps) => steps.exists(keyStep)
@@ -108,11 +101,11 @@ private[execution] object DistinctKeyCount:
         Selection.Step.IntTriple(_, _) =>
       false
 
-  private def ownedScan(source: Plan[_], child: PhysicalOp): Boolean =
+  private def ownedScan(child: PhysicalOp): Boolean =
     import com.ewoodbury.scarlet.core.IntPairArrays
 
-    PredicatePlan.childOf(source, child) match
-      case (Plan.Source(partitions, _), PhysicalOp.Scan(PhysicalOp.Kind.Pairs, _)) =>
+    PredicatePlan.childOf(child) match
+      case PhysicalOp.Scan(PhysicalOp.Kind.Pairs, partitions) =>
         partitions.forall { partition =>
           partition.data match
             case _: IntPairArrays => true
@@ -121,8 +114,8 @@ private[execution] object DistinctKeyCount:
       case _ =>
         false
 
-  private def survivorNull(source: Plan[_], child: PhysicalOp): Boolean =
-    ColumnarInterpreter.interpretAt(source, child, None, false, ordinals) match
+  private def survivorNull(child: PhysicalOp): Boolean =
+    ColumnarInterpreter.interpretAt(child, None, false, ordinals) match
       case ColumnarInterpreter.Columns.Pairs(batches) => batches.exists(nullKeyBatch)
       case _ => false
 

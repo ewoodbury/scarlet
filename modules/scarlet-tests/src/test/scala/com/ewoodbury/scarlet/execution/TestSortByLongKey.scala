@@ -7,7 +7,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf, SortKind, TypedSort}
+import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -261,7 +261,7 @@ class TestSortByLongKey
     val project =
       ColumnarPlanner.lower(projected.plan).getOrElse(fail("expected a long-pair project"))
     val batches = ColumnarInterpreter.longPairsOf(
-      ColumnarInterpreter.interpret(projected.plan, project),
+      ColumnarInterpreter.interpret(project),
     )
     val direct = RankSplitLong.sortAndSplit(
       batches,
@@ -290,16 +290,12 @@ class TestSortByLongKey
     collect(onStack) shouldBe rowCollect(onStack)
     collect(onStack) shouldBe Seq(3L -> 20L, 4L -> 30L)
     ColumnarPlanner.lower(second.plan).shouldBeEmpty
-    val filteredPlan = TypedSort
-      .child(byKey.plan, SortKind.LongKey)
-      .getOrElse(fail("expected a long key sort"))
     val filterOp =
       ColumnarPlanner.lower(byKey.plan).getOrElse(fail("expected a slot sort")) match
         case PhysicalOp.Sort(inner, SortForm.SortByLongKey) => inner
         case _ => fail("expected SortByLongKey")
     // childOf stops at the project, so the index is the projected pairs, not the pre-project scan.
     FilterChain.selected(
-      filteredPlan,
       filterOp,
       selectedPartition = None,
       preserveAbsence = true,
@@ -321,16 +317,12 @@ class TestSortByLongKey
     collect(keyedSort) shouldBe Seq(2 -> 10, 3 -> 20, 4 -> 30)
     collect(keyedSort) shouldBe rowCollect(keyedSort)
     collectAt(keyedSort, 1) shouldBe collectAt(keyedSort, 8192)
-    val sortPlan = TypedSort
-      .child(keyedSort.plan, SortKind.IntKey)
-      .getOrElse(fail("expected an int key sort"))
     val mappedChild =
       ColumnarPlanner.lower(keyedSort.plan).getOrElse(fail("expected a key sort")) match
         case PhysicalOp.Sort(child, SortForm.SortByIntKey) => child
         case _ => fail("expected SortByIntKey")
     FilterChain
       .selected(
-        sortPlan,
         mappedChild,
         selectedPartition = None,
         preserveAbsence = true,
@@ -355,7 +347,7 @@ class TestSortByLongKey
     ColumnarPlanner.lower(bad.plan).map(_.shape) shouldBe Some("SortByLongKey(Project(Scan))")
     val lowered = ColumnarPlanner.lower(bad.plan).getOrElse(fail("expected a project sort"))
     val thrown = the[ColumnarFallback] thrownBy {
-      val _ = ColumnarInterpreter.interpret(bad.plan, lowered)
+      val _ = ColumnarInterpreter.interpret(lowered)
     }
     thrown.getMessage should startWith("pair map did not stay (Long, Long)")
     ColumnarPlanner.tryRun(bad.plan).shouldBeEmpty
@@ -679,7 +671,7 @@ class TestSortByLongKey
 
   private def sortedParts(plan: Plan[(Long, Long)]): Vector[ColumnBatch] =
     val lowered = ColumnarPlanner.lower(plan).getOrElse(fail("expected a lowered sort"))
-    ColumnarInterpreter.interpret(plan, lowered) match
+    ColumnarInterpreter.interpret(lowered) match
       case ColumnarInterpreter.Columns.LongPairs(parts) => parts
       case other => fail(s"expected long pairs, got $other")
 

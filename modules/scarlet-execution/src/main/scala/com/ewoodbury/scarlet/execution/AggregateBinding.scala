@@ -92,12 +92,11 @@ private[execution] object AggregateBinding:
    * not compile. This does not build a [[PhysicalOp]].
    */
   private[execution] def choiceFor(
-      source: Plan[_],
       child: PhysicalOp,
       operator: Operator,
       reducer: ReducerWitness,
   ): Option[KernelChoice] =
-    bindable(source, child).flatMap { peeled =>
+    bindable(child).flatMap { peeled =>
       ask(peeled.op, operator, reducer, peeled.selection)
     }
 
@@ -119,7 +118,7 @@ private[execution] object AggregateBinding:
       case None => None
       case Some(child) =>
         val existing = todayOf(child)
-        bindable(source, child) match
+        bindable(child) match
           case None => existing
           case Some(peeled) =>
             reconcile(ask(peeled.op, operator, reducer, peeled.selection), existing)
@@ -151,27 +150,20 @@ private[execution] object AggregateBinding:
    * No prefix returns `child`. A prefix whose steps are missing returns [[scala.None]]: the filter
    * stays on today's arm, and the child under it is not bound.
    */
-  private def bindable(source: Plan[_], child: PhysicalOp): Option[Peeled] =
-    if (!slotPrefix(source, child)) then Some(Peeled(child, Vector.empty))
-    else
-      steps(source, child) match
+  private def bindable(child: PhysicalOp): Option[Peeled] = child match
+    case _: PhysicalOp.Filter =>
+      steps(child) match
         case Some(compiled) if compiled.nonEmpty =>
-          val (_, under) = PredicatePlan.childOf(source, child)
-          Some(Peeled(under, compiled))
+          Some(Peeled(PredicatePlan.childOf(child), compiled))
         case _ => None
+    case _ => Some(Peeled(child, Vector.empty))
 
   /** Child under a compiled slot prefix. `selection` is empty when the child had no prefix. */
   private final case class Peeled(op: PhysicalOp, selection: Vector[Selection.Step])
 
-  private def slotPrefix(plan: Plan[_], op: PhysicalOp): Boolean = (plan, op) match
-    case (Plan.FilterKeysOp(_, _), PhysicalOp.Filter(_, PhysicalOp.Slot.Key, _)) => true
-    case (Plan.FilterValuesOp(_, _), PhysicalOp.Filter(_, PhysicalOp.Slot.Value, _)) => true
-    case (Plan.FilterOp(_, _), PhysicalOp.Filter(_, _, _)) => true
-    case _ => false
-
   /** Steps for the filter prefix. A cast the compiler rejects is no steps, not a failed lower. */
-  private def steps(plan: Plan[_], op: PhysicalOp): Option[Vector[Selection.Step]] =
-    try PredicatePlan.compile(plan, op).flatMap(PredicatePlan.selectionSteps)
+  private def steps(op: PhysicalOp): Option[Vector[Selection.Step]] =
+    try PredicatePlan.compile(op).flatMap(PredicatePlan.selectionSteps)
     catch
       case _: ColumnarFallback => None
       case _: ClassCastException => None

@@ -29,7 +29,7 @@ private[execution] object ColumnUse:
     // The key is always read. A values-only parent still has to encode column 0.
     case PhysicalOp.MapKey(child, _) => demand(child, parent union Set(0))
     // The mapper sees the whole input record. An element project reads no pair ordinal.
-    case PhysicalOp.Project(child) => demand(child, parent union consumedOrdinals(child.kind))
+    case PhysicalOp.Project(child, _) => demand(child, parent union consumedOrdinals(child.kind))
     case PhysicalOp.Pipeline(child, _) => demand(child, parent union consumedOrdinals(child.kind))
     case PhysicalOp.Union(left, right) => demand(left, parent) union demand(right, parent)
     // Both set ops walk both sides; the physical kind does not change ordinal demand.
@@ -46,7 +46,7 @@ private[execution] object ColumnUse:
     case PhysicalOp.Sort(child, _) => demand(child, parent union Set(0, 1))
     // A join reads both columns of each pair input. A triple slot above the join does not replace
     // that demand with the slot's ordinal. A broadcast build side is not a child.
-    case PhysicalOp.TypedJoin(left, right, _, _) =>
+    case PhysicalOp.TypedJoin(left, right, _, _, _) =>
       demand(left, Set(0, 1)) union demand(right, Set(0, 1))
     case PhysicalOp.JoinProbeSum(left, right, _) =>
       demand(left, Set(0, 1)) union demand(right, Set(0, 1))

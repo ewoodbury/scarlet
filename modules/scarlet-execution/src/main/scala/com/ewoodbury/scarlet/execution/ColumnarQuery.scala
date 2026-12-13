@@ -38,8 +38,8 @@ private[execution] object ColumnarQuery:
     try
       trailingCount(plan, op)
         .orElse(
-          Option.when(ColumnarPlanner.countsFilteredPairs(plan, op))(
-            ColumnarPlanner.countFilteredPairs(plan, op),
+          Option.when(ColumnarPlanner.countsFilteredPairs(op))(
+            ColumnarPlanner.countFilteredPairs(op),
           ),
         )
         .orElse(ColumnarPlanner.finishedCount(plan, op))
@@ -58,8 +58,8 @@ private[execution] object ColumnarQuery:
     when(ColumnarPlanner.isFloat(op))(ColumnarPlanner.sumDouble(plan, op))
 
   /** Sum a float32 column. The total is a `Float`. `None` when the tree is not float32. */
-  def sumFloat(plan: Plan[_], op: PhysicalOp): Option[Float] =
-    when(op.kind eq PhysicalOp.Kind.Float32s)(float32Sum(plan, op))
+  def sumFloat(op: PhysicalOp): Option[Float] =
+    when(op.kind eq PhysicalOp.Kind.Float32s)(float32Sum(op))
 
   /**
    * First `n` rows. `n <= 0` is empty and does not run. The rows are the prefix the interpreter
@@ -91,9 +91,9 @@ private[execution] object ColumnarQuery:
     case PhysicalOp.Pipeline(child, steps) =>
       val base = ColumnarPlanner.below(plan, steps.size)
       if aligned(base, child) then
-        Some(ColumnarPlanner.foldInterpreted(base, child)(countLonger(_, steps)))
+        Some(ColumnarPlanner.foldInterpreted(child)(countLonger(_, steps)))
       else if longAligned(base, child) then
-        Some(ColumnarPlanner.foldInterpreted(base, child)(countLongs(_, steps)))
+        Some(ColumnarPlanner.foldInterpreted(child)(countLongs(_, steps)))
       else None
     case _ => countLiteralStrings(plan, op)
 
@@ -104,11 +104,11 @@ private[execution] object ColumnarQuery:
   private def countLiteralStrings(plan: Plan[_], op: PhysicalOp): Option[Long] =
     literalBase(op, 0).flatMap { (baseOp, depth) =>
       val (basePlan, steps) = ColumnarPlanner.elementSteps(plan, Int.MaxValue)
-      val groups = PredicatePlan.compile(plan, op).flatMap { compiled =>
+      val groups = PredicatePlan.compile(op).flatMap { compiled =>
         if compiled.atoms.length == depth then PredicatePlan.literalGroups(compiled) else None
       }
       groups.filter(_ => depth == steps.length && stringAligned(basePlan)).map { found =>
-        ColumnarPlanner.foldWholeBatches(basePlan, baseOp)(ColumnKernel.countByGroups(_, 0, found))
+        ColumnarPlanner.foldWholeBatches(baseOp)(ColumnKernel.countByGroups(_, 0, found))
       }
     }
 
@@ -141,8 +141,8 @@ private[execution] object ColumnarQuery:
     case _ => false
 
   /** Sum of a lowered float32 plan. Null slots are skipped. The total is a `Float`. */
-  private def float32Sum(plan: Plan[_], op: PhysicalOp): Float =
-    Float32Kernel.sum(ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(plan, op)))
+  private def float32Sum(op: PhysicalOp): Float =
+    Float32Kernel.sum(ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(op)))
 
   /**
    * Sum an element chain without writing its output column. The match is outside the row loop. A

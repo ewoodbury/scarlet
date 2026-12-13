@@ -128,7 +128,7 @@ class TestStringSortMergeJoin extends KeyedSortMergeJoinSuite[String, Int]("stri
   override protected def tripleBatches(plan: Plan[_]): Vector[ColumnBatch] =
     val lowered =
       ColumnarPlanner.lower(plan).getOrElse(fail(s"expected a lowered plan, got $plan"))
-    ColumnarInterpreter.interpret(plan, lowered) match
+    ColumnarInterpreter.interpret(lowered) match
       case ColumnarInterpreter.Columns.StringTriples(parts) => parts
       case other => fail(s"expected string triples, got $other")
 

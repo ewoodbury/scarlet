@@ -1,7 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.{GroupByKey, IntLongMap}
-import com.ewoodbury.scarlet.core.Plan
 
 import ColumnarInterpreter.Columns
 
@@ -18,14 +17,13 @@ import ColumnarInterpreter.Columns
 private[execution] object IntLongGroup:
 
   def columns(
-      source: Plan[_],
       child: PhysicalOp,
       preserveAbsence: Boolean,
       ordinals: Set[Int],
-  ): Columns = (source, child) match
-    case (Plan.MapValuesOp(input, _), PhysicalOp.IntLongMapValue(under, mapper)) =>
+  ): Columns = child match
+    case PhysicalOp.IntLongMapValue(under, mapper) =>
       val pairs = ColumnarInterpreter.pairsOf(
-        ColumnarInterpreter.interpretAt(input, under, None, preserveAbsence, ordinals),
+        ColumnarInterpreter.interpretAt(under, None, preserveAbsence, ordinals),
       )
       val fn = longValue(mapper)
       val widened = pairs.map(batch => IntLongMap.widen(batch, 0, batch.length, fn))

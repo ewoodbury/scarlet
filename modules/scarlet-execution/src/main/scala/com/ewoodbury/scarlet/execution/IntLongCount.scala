@@ -2,7 +2,6 @@ package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.api.IntJoinTriplePredicate
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.Plan
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
 
 import ColumnarInterpreter.{Columns, interpretAt}
@@ -34,7 +33,6 @@ import ColumnarInterpreter.{Columns, interpretAt}
 private[execution] object IntLongCount:
 
   def columns(
-      source: Plan[_],
       child: PhysicalOp,
       selectedPartition: Option[Int],
       preserveAbsence: Boolean,
@@ -43,30 +41,29 @@ private[execution] object IntLongCount:
     require(selectedPartition.isEmpty, "a partition selector cannot run an aggregate")
     // The long value is unread, so this is the int-pair count of the child. The function does
     // not run. A triple project stays on the match below.
-    widenedKeys(source, child) match
-      case Some((input, under)) =>
-        CountByKeyArms.columns(input, under, selectedPartition, preserveAbsence, ordinals)
+    widenedKeys(child) match
+      case Some(under) =>
+        CountByKeyArms.columns(under, selectedPartition, preserveAbsence, ordinals)
       case None =>
-        countedProject(source, child, selectedPartition, preserveAbsence, ordinals)
+        countedProject(child, selectedPartition, preserveAbsence, ordinals)
 
-  private def widenedKeys(source: Plan[_], child: PhysicalOp): Option[(Plan[_], PhysicalOp)] =
-    (source, child) match
-      case (Plan.MapValuesOp(input, _), PhysicalOp.IntLongMapValue(under, _)) =>
-        Some((input, under))
+  private def widenedKeys(child: PhysicalOp): Option[PhysicalOp] =
+    child match
+      case PhysicalOp.IntLongMapValue(under, _) =>
+        Some(under)
       case _ => None
 
   private def countedProject(
-      source: Plan[_],
       child: PhysicalOp,
       selectedPartition: Option[Int],
       preserveAbsence: Boolean,
       ordinals: Set[Int],
   ): Columns =
-    matched(source, child) match
+    matched(child) match
       case Some(found) =>
         val absence = preserveAbsence || found.project.requestsTripleAbsence
         val adapted = TripleToIntLong.adapt(found.mapper)
-        probedJoin(found.input, found.inputOp) match
+        probedJoin(found.inputOp) match
           case Some(hit) =>
             Columns.Pairs(counted(hit, absence, ordinals, adapted, found.slot))
           case None if found.slot.isEmpty =>
@@ -75,7 +72,6 @@ private[execution] object IntLongCount:
                 project(
                   tripleBatches(
                     interpretAt(
-                      found.input,
                       found.inputOp,
                       selectedPartition,
                       absence,
@@ -95,36 +91,35 @@ private[execution] object IntLongCount:
         throw new ColumnarFallback("int-long countByKey expected a triple project")
 
   private final case class Counted(
-      input: Plan[_],
       inputOp: PhysicalOp,
       mapper: Any,
       project: PhysicalOp.Project,
       slot: Option[TripleToIntLong.IntLongSlot],
   )
 
-  private def matched(source: Plan[_], child: PhysicalOp): Option[Counted] = (source, child) match
-    case (Plan.MapOp(input, mapper), project @ PhysicalOp.Project(inputOp)) =>
-      Some(Counted(input, inputOp, mapper, project, None))
-    case (
-          Plan.FilterKeysOp(Plan.MapOp(input, mapper), predicate),
-          PhysicalOp.Filter(project @ PhysicalOp.Project(inputOp), PhysicalOp.Slot.Key, _),
+  private def matched(child: PhysicalOp): Option[Counted] = child match
+    case project @ PhysicalOp.Project(inputOp, mapper) =>
+      Some(Counted(inputOp, mapper, project, None))
+    case PhysicalOp.Filter(
+          project @ PhysicalOp.Project(inputOp, mapper),
+          PhysicalOp.Slot.Key,
+          predicate,
         ) =>
       Some(
         Counted(
-          input,
           inputOp,
           mapper,
           project,
           Some(TripleToIntLong.IntLongSlot.Key(predicate.asInstanceOf[Int => Boolean])),
         ),
       )
-    case (
-          Plan.FilterValuesOp(Plan.MapOp(input, mapper), predicate),
-          PhysicalOp.Filter(project @ PhysicalOp.Project(inputOp), PhysicalOp.Slot.Value, _),
+    case PhysicalOp.Filter(
+          project @ PhysicalOp.Project(inputOp, mapper),
+          PhysicalOp.Slot.Value,
+          predicate,
         ) =>
       Some(
         Counted(
-          input,
           inputOp,
           mapper,
           project,
@@ -146,8 +141,6 @@ private[execution] object IntLongCount:
         throw new ColumnarFallback("int-long countByKey applies one filter")
       case Some(predicate) =>
         JoinArms.projectCount(
-          hit.left,
-          hit.right,
           hit.leftOp,
           hit.rightOp,
           absence,
@@ -158,8 +151,6 @@ private[execution] object IntLongCount:
         )
       case None =>
         JoinArms.projectCount(
-          hit.left,
-          hit.right,
           hit.leftOp,
           hit.rightOp,
           absence,
@@ -175,23 +166,7 @@ private[execution] object IntLongCount:
    * interprets the child. The predicate body is not read: the slot selects the column, and a
    * whole-row filter is called as a triple. A second filter is not this shape.
    */
-  private def probedJoin(input: Plan[_], inputOp: PhysicalOp): Option[ProbeHit] =
-    input match
-      case Plan.FilterOp(AsJoin(left, right, strategy), predicate)
-          if JoinLowering.hintedInnerHashed(strategy) =>
-        filteredHit(left, right, predicate, inputOp)
-      case _ =>
-        HintedJoin.exchangedJoin(input, inputOp).map { (left, right, leftOp, rightOp) =>
-          ProbeHit(left, right, leftOp, rightOp, None, false)
-        }
-
-  @SuppressWarnings(Array("org.wartremover.warts.Any"))
-  private def filteredHit(
-      left: Plan[_],
-      right: Plan[_],
-      predicate: Any,
-      inputOp: PhysicalOp,
-  ): Option[ProbeHit] =
+  private def probedJoin(inputOp: PhysicalOp): Option[ProbeHit] =
     inputOp match
       case PhysicalOp.Filter(
             PhysicalOp.TypedJoin(
@@ -199,18 +174,20 @@ private[execution] object IntLongCount:
               PhysicalOp.Exchange(rightOp),
               KernelChoice.HashJoin,
               _,
+              hint,
             ),
             slot,
-            _,
-          ) =>
+            predicate,
+          ) if JoinLowering.hintedInnerHashed(hint) =>
         tripleKeep(predicate, slot).map { kept =>
-          ProbeHit(left, right, leftOp, rightOp, Some(kept.predicate), kept.dropNull)
+          ProbeHit(leftOp, rightOp, Some(kept.predicate), kept.dropNull)
         }
-      case _ => None
+      case _ =>
+        HintedJoin.exchangedJoin(inputOp).map { (leftOp, rightOp) =>
+          ProbeHit(leftOp, rightOp, None, false)
+        }
 
   private final case class ProbeHit(
-      left: Plan[_],
-      right: Plan[_],
       leftOp: PhysicalOp,
       rightOp: PhysicalOp,
       keep: Option[PairKernel.IntTriplePredicate],

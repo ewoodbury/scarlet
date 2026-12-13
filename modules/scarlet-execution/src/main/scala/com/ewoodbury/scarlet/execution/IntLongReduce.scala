@@ -9,7 +9,6 @@ import com.ewoodbury.scarlet.columnar.{
   TripleIntLongSum,
   TripleToIntLong,
 }
-import com.ewoodbury.scarlet.core.Plan
 
 import ColumnarInterpreter.{Columns, interpretAt}
 
@@ -42,7 +41,6 @@ private[execution] object IntLongReduce:
     columnsCalls.set(0)
 
   def columns(
-      source: Plan[_],
       child: PhysicalOp,
       reduceFunc: Any,
       selectedPartition: Option[Int],
@@ -51,22 +49,22 @@ private[execution] object IntLongReduce:
   ): Columns =
     val _ = columnsCalls.incrementAndGet()
     require(selectedPartition.isEmpty, "a partition selector cannot run an aggregate")
-    (source, child) match
-      case (Plan.MapOp(input, mapper), PhysicalOp.Project(inputOp)) =>
+    child match
+      case PhysicalOp.Project(inputOp, mapper) =>
         val absence = preserveAbsence || child.requestsTripleAbsence
         val adapted = TripleToIntLong.adapt(mapper)
-        HintedJoin.exchangedJoin(input, inputOp) match
-          case Some((left, right, leftOp, rightOp)) if addsLongs(reduceFunc) =>
+        HintedJoin.exchangedJoin(inputOp) match
+          case Some((leftOp, rightOp)) if addsLongs(reduceFunc) =>
             Columns.Pairs(
-              JoinArms.projectSum(left, right, leftOp, rightOp, absence, ordinals, adapted),
+              JoinArms.projectSum(leftOp, rightOp, absence, ordinals, adapted),
             )
-          case Some((left, right, leftOp, rightOp)) =>
-            JoinArms.projectVisit(left, right, leftOp, rightOp, absence, ordinals, adapted)
+          case Some((leftOp, rightOp)) =>
+            JoinArms.projectVisit(leftOp, rightOp, absence, ordinals, adapted)
             throw new ColumnarFallback("int-long reduceByKey is the sum")
           case None if addsLongs(reduceFunc) =>
             Columns.Pairs(
               TripleIntLongSum.reduce(
-                triplesOf(input, inputOp, selectedPartition, absence, ordinals),
+                triplesOf(inputOp, selectedPartition, absence, ordinals),
                 ColumnarPlanner.shuffleWidth,
                 ColumnarPlanner.parallelism,
                 ColumnarPlanner.batchSize,
@@ -75,19 +73,18 @@ private[execution] object IntLongReduce:
             )
           case None =>
             TripleIntLongSum.projectAll(
-              triplesOf(input, inputOp, selectedPartition, absence, ordinals),
+              triplesOf(inputOp, selectedPartition, absence, ordinals),
               ColumnarPlanner.parallelism,
               ColumnarPlanner.batchSize,
               adapted,
             )
             throw new ColumnarFallback("int-long reduceByKey is the sum")
-      case (Plan.MapValuesOp(input, _), PhysicalOp.IntLongMapValue(inputOp, mapper))
-          if addsLongs(reduceFunc) =>
+      case PhysicalOp.IntLongMapValue(inputOp, mapper) if addsLongs(reduceFunc) =>
         // The scan under the map. Interpreting the map node would run the function twice.
         Columns.Pairs(
           IntLongMap.reduce(
             ColumnarInterpreter.pairsOf(
-              interpretAt(input, inputOp, selectedPartition, preserveAbsence, ordinals),
+              interpretAt(inputOp, selectedPartition, preserveAbsence, ordinals),
             ),
             ColumnarPlanner.shuffleWidth,
             ColumnarPlanner.parallelism,
@@ -95,19 +92,18 @@ private[execution] object IntLongReduce:
             longValue(mapper),
           ),
         )
-      case (_: Plan.MapValuesOp[?, ?, ?], _: PhysicalOp.IntLongMapValue) =>
+      case _: PhysicalOp.IntLongMapValue =>
         throw new ColumnarFallback("int-long reduceByKey is the sum")
       case _ =>
         throw new ColumnarFallback("int-long reduceByKey expected a triple project")
 
   private def triplesOf(
-      input: Plan[_],
       inputOp: PhysicalOp,
       selectedPartition: Option[Int],
       absence: Boolean,
       ordinals: Set[Int],
   ): Vector[ColumnBatch] =
-    tripleBatches(interpretAt(input, inputOp, selectedPartition, absence, ordinals))
+    tripleBatches(interpretAt(inputOp, selectedPartition, absence, ordinals))
 
   private def tripleBatches(columns: Columns): Vector[ColumnBatch] =
     columns match

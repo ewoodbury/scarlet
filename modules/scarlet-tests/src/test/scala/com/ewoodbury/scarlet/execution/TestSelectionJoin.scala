@@ -415,9 +415,11 @@ class TestSelectionJoin
   }
 
   it should "keep a selected null value clear and not absent" in {
-    val build = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(Seq((Some(1), None), (Some(2), Some(5))))
+    val build = com.ewoodbury.scarlet.columnar.NullableCodec
+      .nullableIntPairs(Seq((Some(1), None), (Some(2), Some(5))))
     val selected = Selected(build, Array(0), 1)
-    val probe = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(Seq((Some(1), Some(100))))
+    val probe =
+      com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(Seq((Some(1), Some(100))))
     val parts = ColumnPipeline.innerJoin(
       JoinInput.Selected(Vector(selected)),
       JoinInput.Dense(Vector(probe)),
@@ -492,7 +494,7 @@ class TestSelectionJoin
 
   private def pairBatches(data: DistCollection[(Int, Int)]): Vector[ColumnBatch] =
     val op = ColumnarPlanner.lower(data.plan).getOrElse(fail("expected a pair plan"))
-    ColumnarInterpreter.pairsOf(ColumnarInterpreter.interpret(data.plan, op))
+    ColumnarInterpreter.pairsOf(ColumnarInterpreter.interpret(op))
 
   private def triples(batches: Vector[ColumnBatch]): Seq[(Int, (Int, Int))] =
     batches.filter(_.length > 0).flatMap(batch => BatchCodec.decodeIntTriples(batch))

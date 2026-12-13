@@ -89,7 +89,7 @@ class TestGroupBinding extends AnyFlatSpec with Matchers with BeforeAndAfterEach
   it should "refuse Kind.Pairs when the binder does not tag a group" in {
     val child =
       PhysicalOp.MapKey(
-        PhysicalOp.Project(PhysicalOp.Scan(PhysicalOp.Kind.Triples, Seq.empty)),
+        PhysicalOp.Project(PhysicalOp.Scan(PhysicalOp.Kind.Triples, Seq.empty), (row: Int) => row),
         identity[Int],
       )
     child.kind shouldBe PhysicalOp.Kind.Pairs
@@ -144,7 +144,7 @@ class TestGroupBinding extends AnyFlatSpec with Matchers with BeforeAndAfterEach
   it should "refuse keys of Kind.Pairs when the binder does not tag a column" in {
     val child =
       PhysicalOp.MapKey(
-        PhysicalOp.Project(PhysicalOp.Scan(PhysicalOp.Kind.Triples, Seq.empty)),
+        PhysicalOp.Project(PhysicalOp.Scan(PhysicalOp.Kind.Triples, Seq.empty), (row: Int) => row),
         identity[Int],
       )
     child.kind shouldBe PhysicalOp.Kind.Pairs

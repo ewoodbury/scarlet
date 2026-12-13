@@ -47,7 +47,6 @@ class TestAggregateBinding extends AnyFlatSpec with Matchers:
     val plan = TypedAggregate.count(pairs)
     val child = lowered(pairs)
     AggregateBinding.choiceFor(
-      pairs,
       child,
       Operator.CountByKey,
       ReducerWitness.NotApplicable,
@@ -63,7 +62,6 @@ class TestAggregateBinding extends AnyFlatSpec with Matchers:
     val filtered = Plan.FilterKeysOp(pairs, (key: Int) => key > 0)
     val plan = TypedAggregate.count(filtered)
     AggregateBinding.choiceFor(
-      filtered,
       lowered(filtered),
       Operator.CountByKey,
       ReducerWitness.NotApplicable,
@@ -75,7 +73,6 @@ class TestAggregateBinding extends AnyFlatSpec with Matchers:
     val plan = TypedAggregate.count(keyAboveProject)
     AggregateBinding
       .choiceFor(
-        keyAboveProject,
         lowered(keyAboveProject),
         Operator.CountByKey,
         ReducerWitness.NotApplicable,
@@ -95,14 +92,12 @@ class TestAggregateBinding extends AnyFlatSpec with Matchers:
     val plan = TypedAggregate.count(joined)
     val child = lowered(joined)
     AggregateBinding.choiceFor(
-      joined,
       child,
       Operator.CountByKey,
       ReducerWitness.NotApplicable,
     ) shouldBe Some(KernelChoice.CountThroughProbe)
     AggregateBinding
       .choiceFor(
-        joined,
         child,
         Operator.ReduceByKey,
         ReducerWitness.AddsLongs,
@@ -116,14 +111,12 @@ class TestAggregateBinding extends AnyFlatSpec with Matchers:
   "reduceByKey" should "tag an int-long project only when the reducer adds longs" in {
     val child = lowered(projected)
     AggregateBinding.choiceFor(
-      projected,
       child,
       Operator.ReduceByKey,
       ReducerWitness.AddsLongs,
     ) shouldBe Some(KernelChoice.IntLongProjectSum)
     AggregateBinding
       .choiceFor(
-        projected,
         child,
         Operator.ReduceByKey,
         ReducerWitness.Other,
@@ -140,7 +133,6 @@ class TestAggregateBinding extends AnyFlatSpec with Matchers:
   it should "refuse a key filter over an int-long project" in {
     AggregateBinding
       .choiceFor(
-        keyAboveProject,
         lowered(keyAboveProject),
         Operator.ReduceByKey,
         ReducerWitness.AddsLongs,
@@ -182,7 +174,6 @@ class TestAggregateBinding extends AnyFlatSpec with Matchers:
   "countSumByKey" should "keep today's int root" in {
     val plan = TypedAggregate.plan[(Int, Int, Long)](pairs, AggKind.CountSumInt)
     AggregateBinding.choiceFor(
-      pairs,
       lowered(pairs),
       Operator.CountSumByKey,
       ReducerWitness.NotApplicable,

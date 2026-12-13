@@ -166,14 +166,13 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
           GroupedDecode.partitions(plan, child)
         case sum: PhysicalOp.JoinProbeSum => JoinProbeAggregate.partitions(plan, sum)
         case _ if op.kind eq PhysicalOp.Kind.Columns => Executor.partitions(op, query)
-        case _ => decodeAccepted(plan, op)
+        case _ => decodeAccepted(op)
       Some(decoded.asInstanceOf[Seq[Partition[A]]])
     catch case _: ColumnarFallback => None
 
   /** Decode an accepted tree that is not a grouped map. Selection stacks are not gathered. */
-  private def decodeAccepted(plan: Plan[_], op: PhysicalOp): Seq[Partition[_]] =
+  private def decodeAccepted(op: PhysicalOp): Seq[Partition[_]] =
     FilterChain.selected(
-      plan,
       op,
       selectedPartition = None,
       preserveAbsence = false,
@@ -184,7 +183,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
           Partition(decodeSelected(selected, selected.count, op))
         }
       case None =>
-        ColumnarInterpreter.decodeLowered(plan, op)
+        ColumnarInterpreter.decodeLowered(op)
 
   /**
    * Run an accepted plan until its first `n` results are available. Partition-preserving plans
@@ -223,15 +222,15 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
           PhysicalOp.Sort(_, SortForm.SortByLongValueDesc) |
           PhysicalOp.Sort(_, SortForm.SortByStringValueDesc) =>
         Some(
-          ColumnarInterpreter.decodePrefixFor(ColumnarInterpreter.interpret(plan, op), n, op),
+          ColumnarInterpreter.decodePrefixFor(ColumnarInterpreter.interpret(op), n, op),
         )
       case PhysicalOp.Sort(child, SortForm.SortByIntValueDesc) =>
         plan match
-          case Plan.RelOp(Rel.Sort(_, _, Some(SortKind.IntValueDesc)), Vector(source)) =>
+          case Plan.RelOp(Rel.Sort(_, _, Some(SortKind.IntValueDesc)), Vector(_)) =>
             Some(
               ColumnarInterpreter.decodePrefixFor(
                 ColumnarInterpreter.Columns.Pairs(
-                  SortArms.take(source, child, ColumnUse.ordinals(op), n),
+                  SortArms.take(child, ColumnUse.ordinals(op), n),
                 ),
                 n,
                 op,
@@ -240,7 +239,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
           case _ =>
             throw new IllegalStateException("SortByIntValueDesc expected a typed value sort")
       case other =>
-        PartitionPreserving.of(other).map(count => prefixOf(plan, other, count, n))
+        PartitionPreserving.of(other).map(count => prefixOf(other, count, n))
 
   /**
    * First `n` values in partition order. Decoding stops once `n` values are in hand, and every
@@ -252,13 +251,12 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
    * rows, so the rest of the index is not read and the stack is not gathered. Any other plan uses
    * [[ColumnarInterpreter.decodePrefixFor]].
    */
-  private def prefixOf(plan: Plan[_], op: PhysicalOp, count: Int, n: Int): Seq[Any] =
+  private def prefixOf(op: PhysicalOp, count: Int, n: Int): Seq[Any] =
     val ordinals = ColumnUse.ordinals(op)
     takeChunks(
       n,
       Iterator.range(0, count).map { index => (remaining: Int) =>
         FilterChain.selected(
-          plan,
           op,
           Some(index),
           preserveAbsence = false,
@@ -267,7 +265,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
           case Some(parts) => prefixSelected(parts, op, remaining)
           case None =>
             ColumnarInterpreter.decodePrefixFor(
-              ColumnarInterpreter.interpret(plan, op, Some(index)),
+              ColumnarInterpreter.interpret(op, Some(index)),
               remaining,
               op,
             )
@@ -345,10 +343,10 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
    * of one. An empty stack, a long or string pair, a triple, and a stack reached through a map are
    * false, and [[finishedCount]] runs them.
    */
-  private[execution] def countsFilteredPairs(plan: Plan[_], op: PhysicalOp): Boolean =
-    PredicatePlan.childOf(plan, op) match
-      case (_, PhysicalOp.Scan(PhysicalOp.Kind.Pairs, _)) =>
-        PredicatePlan.compile(plan, op).flatMap(PredicatePlan.selectionSteps) match
+  private[execution] def countsFilteredPairs(op: PhysicalOp): Boolean =
+    PredicatePlan.childOf(op) match
+      case PhysicalOp.Scan(PhysicalOp.Kind.Pairs, _) =>
+        PredicatePlan.compile(op).flatMap(PredicatePlan.selectionSteps) match
           case Some(steps) => steps.forall(pairCountStep)
           case None => false
       case _ => false
@@ -367,15 +365,15 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
    * no-op while the pair filter still demands both columns, so the steps stay on those logical
    * ordinals.
    */
-  private[execution] def countFilteredPairs(plan: Plan[_], op: PhysicalOp): Long =
-    val compiled = PredicatePlan.compile(plan, op).getOrElse(missingPairCount)
+  private[execution] def countFilteredPairs(op: PhysicalOp): Long =
+    val compiled = PredicatePlan.compile(op).getOrElse(missingPairCount)
     val ordinals = ColumnUse.ordinals(op)
     val steps = PredicatePlan
       .selectionSteps(PredicatePlan.encoded(compiled, ordinals))
       .getOrElse(missingPairCount)
       .toList
-    val partitions = PredicatePlan.childOf(plan, op) match
-      case (_, PhysicalOp.Scan(PhysicalOp.Kind.Pairs, scanned)) => scanned
+    val partitions = PredicatePlan.childOf(op) match
+      case PhysicalOp.Scan(PhysicalOp.Kind.Pairs, scanned) => scanned
       case _ => missingPairCount
     pairCount(partitions, steps, batchSize, parallelism)
 
@@ -389,7 +387,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
       case sum: PhysicalOp.JoinProbeSum =>
         Some(JoinProbeAggregate.count(plan, sum))
       case group @ PhysicalOp.Agg(_, AggForm.GroupByKey, _) =>
-        Some(GroupByKeyCount.of(plan, group))
+        Some(GroupByKeyCount.of(group))
       case _ if op.kind eq PhysicalOp.Kind.Columns =>
         Some(Executor.rowCount(op, activeQueryContext))
       case _ =>
@@ -440,7 +438,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
       query: QueryContext,
   ): Option[Float] =
     inQuery(query) {
-      accepted(plan, query).flatMap(op => ColumnarQuery.sumFloat(plan, op))
+      accepted(plan, query).flatMap(op => ColumnarQuery.sumFloat(op))
     }
 
   /**
@@ -495,19 +493,17 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
 
   private[execution] def sumInt(plan: Plan[_], op: PhysicalOp): Long =
     (plan, op) match
-      case (Plan.Source(partitions, _), PhysicalOp.Scan(PhysicalOp.Kind.Ints, _)) =>
+      case (Plan.Source(_, _), PhysicalOp.Scan(PhysicalOp.Kind.Ints, partitions)) =>
         ColumnReduce.sumInt32(SourceEncode.encodeInts(partitions))
       case (_, PhysicalOp.Filter(child, PhysicalOp.Slot.Element, _)) if isInt(child) =>
-        val keep = PredicatePlan.int32Filter(plan, op)
-        val (source, _) = PredicatePlan.childOf(plan, op)
-        foldMorsels(ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(source, child))) {
+        val keep = PredicatePlan.int32Filter(op)
+        foldMorsels(ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(child))) {
           morsel =>
             val column = Int32Pipeline.singleInt(morsel.batch)
             Int32Pipeline.sumFiltered(column, morsel.start, morsel.length, keep)
         }
-      case (logical, PhysicalOp.Pipeline(child, steps)) if isInt(child) =>
-        val source = below(logical, steps.size)
-        foldMorsels(ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(source, child))) {
+      case (_, PhysicalOp.Pipeline(child, steps)) if isInt(child) =>
+        foldMorsels(ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(child))) {
           morsel =>
             ColumnarQuery.sumInts(morsel, steps)
         }
@@ -522,9 +518,8 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
         // before lowering, so this cast is safe.
         @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
         val fn = mapper.asInstanceOf[Int => Int]
-        foldSliced(ColumnarInterpreter.pairsOf(ColumnarInterpreter.interpret(source, child))) {
-          batch =>
-            ColumnReduce.sumMappedInt32(batch, ordinal = 1, value => fn(value))
+        foldSliced(ColumnarInterpreter.pairsOf(ColumnarInterpreter.interpret(child))) { batch =>
+          ColumnReduce.sumMappedInt32(batch, ordinal = 1, value => fn(value))
         }
       case (
             Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Key)), Vector(grouped)),
@@ -534,33 +529,32 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
           case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), _) =>
             // The child kind is Pairs, but the kernel publishes distinct keys, not pair batches.
             ColumnReduce.sumInt32(
-              ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(plan, op)),
+              ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(op)),
             )
           case _ =>
-            sumPairColumn(grouped, agg, ordinal = 0)
+            sumPairColumn(agg, ordinal = 0)
       case (
-            Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Key)), Vector(source)),
+            Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Key)), Vector(_)),
             PhysicalOp.Column(child, 0),
           ) =>
-        sumPairColumn(source, child, ordinal = 0)
+        sumPairColumn(child, ordinal = 0)
       case (
-            Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Value)), Vector(source)),
+            Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Value)), Vector(_)),
             PhysicalOp.Column(child, 1),
           ) if child.kind ne PhysicalOp.Kind.StringPairs =>
-        sumPairColumn(source, child, ordinal = 1)
+        sumPairColumn(child, ordinal = 1)
       case _ =>
         ColumnReduce.sumInt32(
-          ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(plan, op)),
+          ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(op)),
         )
 
   private[execution] def sumLong(plan: Plan[_], op: PhysicalOp): Long =
     (plan, op) match
-      case (Plan.Source(partitions, _), PhysicalOp.Scan(PhysicalOp.Kind.Longs, _)) =>
+      case (Plan.Source(_, _), PhysicalOp.Scan(PhysicalOp.Kind.Longs, partitions)) =>
         ColumnReduce.sumInt64(SourceEncode.encodeLongs(partitions), 0)
       case (_, PhysicalOp.Filter(child, PhysicalOp.Slot.Element, _)) if isLong(child) =>
-        val keep = PredicatePlan.int64Filter(plan, op)
-        val (source, _) = PredicatePlan.childOf(plan, op)
-        foldMorsels(ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(source, child))) {
+        val keep = PredicatePlan.int64Filter(op)
+        foldMorsels(ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(child))) {
           morsel =>
             val column = Int64Pipeline.single(morsel.batch)
             Int64Pipeline.sum(
@@ -570,37 +564,32 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
               List(Int64Pipeline.Step.Filter(keep)),
             )
         }
-      case (logical, PhysicalOp.Pipeline(child, steps)) if isLong(child) =>
-        val source = below(logical, steps.size)
-        foldMorsels(ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(source, child))) {
+      case (_, PhysicalOp.Pipeline(child, steps)) if isLong(child) =>
+        foldMorsels(ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(child))) {
           morsel =>
             ColumnarQuery.sumLongs(morsel, steps)
         }
       case _ =>
         ColumnReduce.sumInt64(
-          ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(plan, op)),
+          ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(op)),
           0,
         )
 
   private[execution] def sumDouble(plan: Plan[_], op: PhysicalOp): Double = (plan, op) match
-    case (Plan.Source(partitions, _), PhysicalOp.Scan(PhysicalOp.Kind.Floats, _)) =>
+    case (Plan.Source(_, _), PhysicalOp.Scan(PhysicalOp.Kind.Floats, partitions)) =>
       ColumnReduce.sumFloat64(SourceEncode.encodeFloats(partitions))
     case (_, PhysicalOp.Filter(child, PhysicalOp.Slot.Element, _)) if isFloat(child) =>
-      val keep = PredicatePlan.float64Filter(plan, op)
-      val (source, _) = PredicatePlan.childOf(plan, op)
-      foldDouble(ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(source, child))) {
-        batch =>
-          Float64Pipeline.sumFiltered(batch, keep)
+      val keep = PredicatePlan.float64Filter(op)
+      foldDouble(ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(child))) { batch =>
+        Float64Pipeline.sumFiltered(batch, keep)
       }
-    case (logical, PhysicalOp.Pipeline(child, steps)) if isFloat(child) =>
-      val source = below(logical, steps.size)
-      foldDouble(ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(source, child))) {
-        batch =>
-          ColumnarQuery.sumFloats(batch, steps)
+    case (_, PhysicalOp.Pipeline(child, steps)) if isFloat(child) =>
+      foldDouble(ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(child))) { batch =>
+        ColumnarQuery.sumFloats(batch, steps)
       }
     case _ =>
       ColumnReduce.sumFloat64(
-        ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(plan, op)),
+        ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(op)),
       )
 
   /**
@@ -699,11 +688,10 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
    * batch. The stack is the one [[countsFilteredPairs]] admits, and only when the encoded columns
    * include that ordinal. Any other shape still interprets and sums the projected column.
    */
-  private def sumPairColumn(source: Plan[_], child: PhysicalOp, ordinal: Int): Long =
-    sumFilteredPairs(source, child, ordinal).getOrElse(
-      foldSliced(ColumnarInterpreter.pairsOf(ColumnarInterpreter.interpret(source, child))) {
-        batch =>
-          ColumnReduce.sumInt32At(batch, ordinal)
+  private def sumPairColumn(child: PhysicalOp, ordinal: Int): Long =
+    sumFilteredPairs(child, ordinal).getOrElse(
+      foldSliced(ColumnarInterpreter.pairsOf(ColumnarInterpreter.interpret(child))) { batch =>
+        ColumnReduce.sumInt32At(batch, ordinal)
       },
     )
 
@@ -711,9 +699,9 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
    * True when [[countsFilteredPairs]] admits `plan` and `ordinal` is the projected pair column.
    * Keys are ordinal 0 and values are ordinal 1.
    */
-  private def sumsFilteredPairs(plan: Plan[_], op: PhysicalOp, ordinal: Int): Boolean =
+  private def sumsFilteredPairs(op: PhysicalOp, ordinal: Int): Boolean =
     (ordinal == 0 || ordinal == 1) &&
-      countsFilteredPairs(plan, op) &&
+      countsFilteredPairs(op) &&
       ColumnUse.ordinals(op).contains(ordinal)
 
   /**
@@ -723,14 +711,14 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
    * ordinals of the two source columns. A shape that admission rejects returns `None`, so the
    * caller falls back rather than throwing.
    */
-  private def sumFilteredPairs(plan: Plan[_], op: PhysicalOp, ordinal: Int): Option[Long] =
-    if (!sumsFilteredPairs(plan, op, ordinal)) then None
+  private def sumFilteredPairs(op: PhysicalOp, ordinal: Int): Option[Long] =
+    if (!sumsFilteredPairs(op, ordinal)) then None
     else
       for
-        compiled <- PredicatePlan.compile(plan, op)
+        compiled <- PredicatePlan.compile(op)
         steps <- PredicatePlan.selectionSteps(compiled).map(_.toList)
-        partitions <- PredicatePlan.childOf(plan, op) match
-          case (_, PhysicalOp.Scan(PhysicalOp.Kind.Pairs, scanned)) => Some(scanned)
+        partitions <- PredicatePlan.childOf(op) match
+          case PhysicalOp.Scan(PhysicalOp.Kind.Pairs, scanned) => Some(scanned)
           case _ => None
       yield pairSum(partitions, steps, ordinal, batchSize, parallelism)
 
@@ -739,29 +727,23 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
    * those morsels run on the scheduler, one visit each. An empty batch is one zero-length morsel.
    * A kernel that must see the whole batch uses [[foldWholeBatches]].
    */
-  private[execution] def foldInterpreted(
-      plan: Plan[_],
-      op: PhysicalOp,
-  )(fn: Morsel => Long): Long =
-    foldMorsels(batchesFor(plan, op))(fn)
+  private[execution] def foldInterpreted(op: PhysicalOp)(fn: Morsel => Long): Long =
+    foldMorsels(batchesFor(op))(fn)
 
   /**
    * Fold `fn` over the batches `op` produces, on the caller. The kernel sees each whole batch and
    * must handle any length, including zero. Nothing is cut into morsels. `fn` runs once per batch,
    * including an empty batch.
    */
-  private[execution] def foldWholeBatches(
-      plan: Plan[_],
-      op: PhysicalOp,
-  )(fn: ColumnBatch => Long): Long =
-    batchesFor(plan, op).foldLeft(0L)((total, batch) => total + fn(batch))
+  private[execution] def foldWholeBatches(op: PhysicalOp)(fn: ColumnBatch => Long): Long =
+    batchesFor(op).foldLeft(0L)((total, batch) => total + fn(batch))
 
   /**
    * The batches `op` produces. Both fold entry points interpret through here, so they cannot
    * drift.
    */
-  private def batchesFor(plan: Plan[_], op: PhysicalOp): Vector[ColumnBatch] =
-    ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(plan, op))
+  private def batchesFor(op: PhysicalOp): Vector[ColumnBatch] =
+    ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(op))
 
   /** Int and long element folds. Each morsel shares its batch. */
   private def foldMorsels(parts: Vector[ColumnBatch])(fn: Morsel => Long): Long =
