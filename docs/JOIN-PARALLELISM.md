@@ -81,8 +81,8 @@ published action (`7955dca`, `sjc-gpu-01`) is 110.700 ms / 593.811 MB, 1.99x beh
 
 The writer is `JoinWrite.writeGrouped`. Longest chain 5184. Each probe partition is 2560
 rows, under `JoinWrite.MaxProbeRows` (65536), and the key and value columns are
-live-present, so `JoinPhaseOps.write` takes the grouped arm. That helper copies the branch
-in `HashJoin.innerInt32`. `HashJoin`, `JoinWrite`, and `MatchCount` are unchanged.
+live-present, so the study's write helper (since deleted) took the grouped arm, the same branch
+as `HashJoin.innerInt32`. `HashJoin`, `JoinWrite`, and `MatchCount` are unchanged.
 
 One JVM is the split. Warmup 80, rounds 30, four threads. `taskset -c 0,2,4,6` binds CPUs
 0,2 on this host (CPUs 0–3). Heap is `-Xmx4g`. `-Xmx10g` was killed here (7.7 GiB, no

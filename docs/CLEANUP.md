@@ -31,13 +31,11 @@ excluded plan is asserted to have no layout. No `ignore` or `pending` suite was 
   and the contract table (`docs/ARCHITECTURE.md`). The arithmetic changelog that still opened
   with "205 accepted, for 240" is gone. Shuffle-write priority is documented once, in
   `docs/DAGScheduler.md`.
-- `JoinBuildFixture.tableSize` and `mix` call `ColumnHash`. `ColumnHash` is `private[scarlet]`
-  so the bench cannot drift from `TestHashAggregate`.
 - `ColumnHash.denseRange` is the mask walk that lived in `Selection` and `FoldedCount`.
 - `OrderedRunHeapString` is the string run heap. `StringRankSplit` and `StringRankSplitRuns`
   no longer carry a local copy.
-- `AllocProbe` is one test-helper class. Query, join, sort, count-by-key, cross-engine, and
-  join-build benches use it. Join-build keeps a 20 µs watch interval; the others use 50 µs.
+- `AllocProbe` is one test-helper class. Query, join, sort, count-by-key, and cross-engine
+  benches use it.
 - `AGENTS.md` matches the toolchain: CI JDK 25 (Temurin, current LTS), Scala 3.10.1, sbt
   launcher 1.10.11, JDK 17-safe APIs. `.github/copilot-instructions.md` points at `AGENTS.md`.
 - `docs/CROSS-ENGINE.md` lead table is the 2026-11-17 pinned run at `50591f6`. The 2026-11-16
@@ -88,10 +86,6 @@ Kept, with the reason. Do not genericise a hot loop to make this list shorter.
   `SortMergeRuns.scala:940`. `Validity.growWords` is `Arrays.copyOf` of the word array.
   Finding: different function.
 
-- **`JoinBuildFixture.doubled` uses `refuse`.** `JoinBuildFixture.scala:466`.
-  `ColumnHash.doubled` throws `IllegalStateException` with a join-output message. Bench
-  error path.
-
 - **`IntTopN` heap is a top-N sift, not a run heap.** `IntTopN.scala:232`. Different.
 
 ## Files over 900 lines
@@ -132,7 +126,7 @@ JoinBuildBench) split in `c13`.
 `TestColumnarContract.scala` 890, `BatchCodec.scala` 890, `StageBuilder.scala` 851,
 `CrossEngineBench.scala` 860, `TestSelection.scala` 852, `ColumnPipeline.scala` 852,
 `SpillBench.scala` 829, `HashExchange.scala` 784, `TestCountByKey.scala` 772,
-`SortScaleBench.scala` 740, `JoinBench.scala` 712, `JoinBuildFixture.scala` 707,
+`SortScaleBench.scala` 740, `JoinBench.scala` 712,
 `StringRankSplitRuns.scala` 663.
 
 ## Specialization, not debt
