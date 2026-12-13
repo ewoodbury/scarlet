@@ -12,7 +12,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
  * TPC-H 6 revenue. Discount and price are scaled longs. The window is 1994, and the discount band
  * is 0.05 through 0.07. A quantity of 24 stays out.
  */
-class TestSqlQ6 extends AnyFlatSpec with Matchers with SqlBatch:
+class TestSqlQ6 extends AnyFlatSpec with Matchers with TpchQuerySuite:
 
   "query 6" should "sum price times discount inside the band" in {
     val (columnar, plain, shape) = both(sql, tables)
@@ -37,7 +37,7 @@ class TestSqlQ6 extends AnyFlatSpec with Matchers with SqlBatch:
     val plain = read(false)
     (columnar._1, plain._1, columnar._2)
 
-  private def sql: String =
+  protected def sql: String =
     """select sum(l_extendedprice * l_discount) as revenue
       |from lineitem
       |where l_shipdate >= date '1994-01-01'
@@ -45,7 +45,7 @@ class TestSqlQ6 extends AnyFlatSpec with Matchers with SqlBatch:
       |and l_discount between 0.06 - 0.01 and 0.06 + 0.01
       |and l_quantity < 24""".stripMargin
 
-  private def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, DistCollection[WideRow]] =
     val inside = dayOf("1994-06-01")
     val edge = dayOf("1995-01-01")
     Map(

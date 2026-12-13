@@ -6,13 +6,12 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SqlFixtures.columns
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
  * TPC-H 16 counts distinct suppliers of parts that survive the brand, type, and size filters. A
  * complaining supplier stays out. The comma join connects partsupp to part.
  */
-class TestSqlQ16 extends AnyFlatSpec with Matchers with SqlBatch:
+class TestSqlQ16 extends AnyFlatSpec with Matchers with TpchQuerySuite:
 
   "query 16" should "count suppliers that are not complained about" in {
     val columnar = cells(columnar = true)
@@ -24,13 +23,7 @@ class TestSqlQ16 extends AnyFlatSpec with Matchers with SqlBatch:
     )
   }
 
-  private def cells(columnar: Boolean): List[Vector[Cell]] =
-    ScarletConf.set(base.copy(columnarExecution = columnar))
-    Sql.run(sql, tables) match
-      case SqlResult.Rows(result) => result.collect().toList.map(_.cells)
-      case SqlResult.Value(_, _) => fail("expected rows")
-
-  private def sql: String =
+  protected def sql: String =
     """select p_brand, p_type, p_size, count(distinct ps_suppkey) as supplier_cnt
       |from partsupp, part
       |where p_partkey = ps_partkey
@@ -44,7 +37,7 @@ class TestSqlQ16 extends AnyFlatSpec with Matchers with SqlBatch:
       |group by p_brand, p_type, p_size
       |order by supplier_cnt desc, p_brand, p_type, p_size""".stripMargin
 
-  private def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, DistCollection[WideRow]] =
     Map(
       "part" -> columns(
         WideInput.ints("p_partkey", Array(1, 2, 3, 4, 5)),

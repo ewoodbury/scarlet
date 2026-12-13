@@ -13,7 +13,7 @@ import com.ewoodbury.scarlet.execution.SuiteFixtures.dayOf
  * 1995. A brass row and an October shipment stay in the denominator only when the window includes
  * them. Here the October row is out, so the ratio is 50.
  */
-class TestSqlQ14 extends AnyFlatSpec with Matchers with SqlBatch:
+class TestSqlQ14 extends AnyFlatSpec with Matchers with TpchQuerySuite:
 
   "query 14" should "report the September promo share" in {
     val (columnar, plain, shape) = both(sql, tables)
@@ -23,7 +23,7 @@ class TestSqlQ14 extends AnyFlatSpec with Matchers with SqlBatch:
     shape should not be "none"
   }
 
-  private def sql: String =
+  protected def sql: String =
     """select 100.00 * sum(case when p_type like 'PROMO%'
       |then l_extendedprice * (1 - l_discount) else 0 end)
       |/ sum(l_extendedprice) as promo_revenue
@@ -32,7 +32,7 @@ class TestSqlQ14 extends AnyFlatSpec with Matchers with SqlBatch:
       |and l_shipdate >= date '1995-09-01'
       |and l_shipdate < date '1995-09-01' + interval '1' month""".stripMargin
 
-  private def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, DistCollection[WideRow]] =
     val september = dayOf("1995-09-15")
     val october = dayOf("1995-10-01")
     Map(

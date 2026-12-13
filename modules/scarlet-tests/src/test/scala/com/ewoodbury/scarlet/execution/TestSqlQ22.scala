@@ -11,7 +11,7 @@ import com.ewoodbury.scarlet.core.*
  * no orders. A zero balance stays out of the average. A code outside the list stays out. The one
  * buyer of code 13 stays out.
  */
-class TestSqlQ22 extends AnyFlatSpec with Matchers with SqlBatch:
+class TestSqlQ22 extends AnyFlatSpec with Matchers with TpchQuerySuite:
 
   "query 22" should "count the country above the average" in {
     val (columnar, plain, shape) = both(sql, tables)
@@ -23,7 +23,7 @@ class TestSqlQ22 extends AnyFlatSpec with Matchers with SqlBatch:
     shape should not be "none"
   }
 
-  private def sql: String =
+  protected def sql: String =
     """select cntrycode, count(*) as numcust, sum(c_acctbal) as totacctbal
       |from (
       |  select substring(c_phone from 1 for 2) as cntrycode, c_acctbal
@@ -41,7 +41,7 @@ class TestSqlQ22 extends AnyFlatSpec with Matchers with SqlBatch:
       |group by cntrycode
       |order by cntrycode""".stripMargin
 
-  private def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, DistCollection[WideRow]] =
     Map(
       "customer" -> columns(
         WideInput.ints("c_custkey", Array(1, 2, 3, 4, 5)),

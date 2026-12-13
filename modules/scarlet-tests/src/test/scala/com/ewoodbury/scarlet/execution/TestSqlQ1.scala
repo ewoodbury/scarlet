@@ -7,13 +7,12 @@ import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SqlFixtures.columns
 import com.ewoodbury.scarlet.execution.SuiteFixtures.dayOf
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
  * TPC-H 1 pricing summary. Discount is zero on the kept rows, so the price sums match. The ship
  * past the 90-day cutoff stays out.
  */
-class TestSqlQ1 extends AnyFlatSpec with Matchers with SqlBatch:
+class TestSqlQ1 extends AnyFlatSpec with Matchers with TpchQuerySuite:
 
   "query 1" should "summarize price inside the ship window" in {
     val columnar = cells(columnar = true)
@@ -47,13 +46,7 @@ class TestSqlQ1 extends AnyFlatSpec with Matchers with SqlBatch:
     )
   }
 
-  private def cells(columnar: Boolean): List[Vector[Cell]] =
-    ScarletConf.set(base.copy(columnarExecution = columnar))
-    Sql.run(sql, tables) match
-      case SqlResult.Rows(result) => result.collect().toList.map(_.cells)
-      case SqlResult.Value(_, _) => fail("expected rows")
-
-  private def sql: String =
+  protected def sql: String =
     """select l_returnflag, l_linestatus,
       |sum(l_quantity) as sum_qty,
       |sum(l_extendedprice) as sum_base_price,
@@ -68,7 +61,7 @@ class TestSqlQ1 extends AnyFlatSpec with Matchers with SqlBatch:
       |group by l_returnflag, l_linestatus
       |order by l_returnflag, l_linestatus""".stripMargin
 
-  private def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, DistCollection[WideRow]] =
     val cutoff = DateRule.minusDays(dayOf("1998-12-01"), 90)
     Map(
       "lineitem" -> columns(
