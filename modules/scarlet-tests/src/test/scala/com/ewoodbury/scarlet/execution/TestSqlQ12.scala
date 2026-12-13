@@ -7,12 +7,11 @@ import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SqlFixtures.columns
 import com.ewoodbury.scarlet.execution.SuiteFixtures.dayOf
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
  * TPC-H 12 ship modes. Mail is urgent. Ship is not. A late receipt and a truck stay out.
  */
-class TestSqlQ12 extends AnyFlatSpec with Matchers with SqlBatch:
+class TestSqlQ12 extends AnyFlatSpec with Matchers with TpchQuerySuite:
 
   "query 12" should "count urgent lines by ship mode" in {
     val columnar = cells(columnar = true)
@@ -24,13 +23,7 @@ class TestSqlQ12 extends AnyFlatSpec with Matchers with SqlBatch:
     )
   }
 
-  private def cells(columnar: Boolean): List[Vector[Cell]] =
-    ScarletConf.set(base.copy(columnarExecution = columnar))
-    Sql.run(sql, tables) match
-      case SqlResult.Rows(result) => result.collect().toList.map(_.cells)
-      case SqlResult.Value(_, _) => fail("expected rows")
-
-  private def sql: String =
+  protected def sql: String =
     """select l_shipmode,
       |sum(case when o_orderpriority = '1-URGENT'
       |or o_orderpriority = '2-HIGH' then 1 else 0 end) as high_line_count,
@@ -46,7 +39,7 @@ class TestSqlQ12 extends AnyFlatSpec with Matchers with SqlBatch:
       |group by l_shipmode
       |order by l_shipmode""".stripMargin
 
-  private def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, DistCollection[WideRow]] =
     val ship = dayOf("1994-06-01")
     val commit = ship + 1
     val receipt = ship + 2

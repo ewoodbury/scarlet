@@ -11,7 +11,7 @@ import com.ewoodbury.scarlet.execution.SqlFixtures.columns
  * comments matching special requests. A customer with no remaining order stays at count zero.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.IsInstanceOf"))
-class TestSqlQ13 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
+class TestSqlQ13 extends AnyFlatSpec with TpchQuerySuite with SqlQueryCheck:
 
   "query 13" should "rank customers by how many orders they placed" in {
     val expected = List(
@@ -26,7 +26,7 @@ class TestSqlQ13 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     ) shouldBe "WideProject(WideSort(WideGroup(WideProject(WideGroupList(WideBroadcastLeftJoin(Scan,WideFilter2(Scan)))))))"
   }
 
-  private def sql: String =
+  protected def sql: String =
     """select c_count, count(*) as custdist
       |from (
       |  select c_custkey, count(o_orderkey) as c_count
@@ -37,7 +37,7 @@ class TestSqlQ13 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       |group by c_count
       |order by custdist desc, c_count desc""".stripMargin
 
-  private def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, DistCollection[WideRow]] =
     Map(
       "customer" -> columns(WideInput.ints("c_custkey", Array(1, 2, 3, 4, 5, 6, 7))),
       "orders" -> columns(
