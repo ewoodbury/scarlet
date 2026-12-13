@@ -495,7 +495,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
 
   private[execution] def sumInt(plan: Plan[_], op: PhysicalOp): Long =
     (plan, op) match
-      case (Plan.Source(partitions, _), PhysicalOp.Scan(PhysicalOp.Kind.Ints, _)) =>
+      case (Plan.Source(_, _), PhysicalOp.Scan(PhysicalOp.Kind.Ints, partitions)) =>
         ColumnReduce.sumInt32(SourceEncode.encodeInts(partitions))
       case (_, PhysicalOp.Filter(child, PhysicalOp.Slot.Element, _)) if isInt(child) =>
         val keep = PredicatePlan.int32Filter(plan, op)
@@ -555,7 +555,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
 
   private[execution] def sumLong(plan: Plan[_], op: PhysicalOp): Long =
     (plan, op) match
-      case (Plan.Source(partitions, _), PhysicalOp.Scan(PhysicalOp.Kind.Longs, _)) =>
+      case (Plan.Source(_, _), PhysicalOp.Scan(PhysicalOp.Kind.Longs, partitions)) =>
         ColumnReduce.sumInt64(SourceEncode.encodeLongs(partitions), 0)
       case (_, PhysicalOp.Filter(child, PhysicalOp.Slot.Element, _)) if isLong(child) =>
         val keep = PredicatePlan.int64Filter(plan, op)
@@ -583,7 +583,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
         )
 
   private[execution] def sumDouble(plan: Plan[_], op: PhysicalOp): Double = (plan, op) match
-    case (Plan.Source(partitions, _), PhysicalOp.Scan(PhysicalOp.Kind.Floats, _)) =>
+    case (Plan.Source(_, _), PhysicalOp.Scan(PhysicalOp.Kind.Floats, partitions)) =>
       ColumnReduce.sumFloat64(SourceEncode.encodeFloats(partitions))
     case (_, PhysicalOp.Filter(child, PhysicalOp.Slot.Element, _)) if isFloat(child) =>
       val keep = PredicatePlan.float64Filter(plan, op)

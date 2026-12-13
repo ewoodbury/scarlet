@@ -60,7 +60,7 @@ private[execution] object SortArms:
       op: PhysicalOp,
   ): Option[Vector[(Array[Int], Array[Int])]] =
     PredicatePlan.childOf(plan, op) match
-      case (Plan.Source(partitions, _), PhysicalOp.Scan(PhysicalOp.Kind.Pairs, _)) =>
+      case (Plan.Source(_, _), PhysicalOp.Scan(PhysicalOp.Kind.Pairs, partitions)) =>
         val found = partitions.map { partition =>
           partition.data match
             case pairs: IntPairArrays => Some((pairs.keys, pairs.values))

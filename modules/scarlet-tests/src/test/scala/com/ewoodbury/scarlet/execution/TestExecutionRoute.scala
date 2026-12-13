@@ -101,11 +101,12 @@ class TestExecutionRoute
 
   "a non-adding reducer on an int-long project" should "not take the schema route" in {
     val triples = PhysicalOp.Scan(PhysicalOp.Kind.Triples, Seq.empty)
+    val longest = (left: Long, right: Long) => math.max(left, right)
     val project = PhysicalOp.Project(triples, (row: Int) => row)
     val aggregate = PhysicalOp.Agg(
       PhysicalOp.Exchange(project),
       AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntLongSum),
-      AggKind.ReduceByKey(add),
+      AggKind.ReduceByKey(longest),
     )
     val source = Plan.MapOp(
       TypedJoin.inner(intPairs, intPairs, TypedJoin.hint(None)),
@@ -113,7 +114,6 @@ class TestExecutionRoute
     )
     Layout.known(project) shouldBe Layout.AssumedIntLong
     PhysicalSchema.isIntLongAggregate(aggregate) shouldBe true
-    val longest = (left: Long, right: Long) => math.max(left, right)
     ExecutionRoute.reduceArm(source, project, longest) shouldBe
       ExecutionRoute.Arm.IntHashAggregate
     val reduced = TypedAggregate.reduce(source, longest)
@@ -138,7 +138,8 @@ class TestExecutionRoute
     val text = PhysicalOp.Scan(PhysicalOp.Kind.StringPairs, Seq.empty)
     val grouped =
       PhysicalOp.Agg(PhysicalOp.Exchange(pairs), AggForm.GroupByKey, AggKind.GroupByKey)
-    val triples = PhysicalOp.Project(PhysicalOp.Scan(PhysicalOp.Kind.Triples, Seq.empty), (row: Int) => row)
+    val triples =
+      PhysicalOp.Project(PhysicalOp.Scan(PhysicalOp.Kind.Triples, Seq.empty), (row: Int) => row)
     val aggregate = PhysicalOp.Agg(
       PhysicalOp.Exchange(triples),
       AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntHash),

@@ -20,15 +20,15 @@ private[execution] object MatchCount:
   private def joinMatches(plan: Plan[_], op: PhysicalOp): Option[Long] =
     (plan, op) match
       case (
-            AsJoin(left, right, strategy),
+            AsJoin(left, right, _),
             PhysicalOp.TypedJoin(
               PhysicalOp.Exchange(leftOp),
               PhysicalOp.Exchange(rightOp),
               KernelChoice.HashJoin,
               _,
-              _,
+              hint,
             ),
-          ) if JoinLowering.acceptsShuffleHash(strategy) =>
+          ) if JoinLowering.acceptsShuffleHash(hint) =>
         Some(
           JoinArms.count(
             left,

@@ -276,7 +276,7 @@ private[execution] object CountByKeyArms:
   private def countAboveProjectedLong(in: KeyedIn): Option[Vector[ColumnBatch]] =
     import in.*
     val matched = KeyedPeel.underSlot(source, child).collect {
-      case (Plan.MapOp(inner, fn), PhysicalOp.Project(under, _)) if KeyedPeel.longPairs(child) =>
+      case (Plan.MapOp(inner, _), PhysicalOp.Project(under, fn)) if KeyedPeel.longPairs(child) =>
         (inner, under, fn)
     }
     matched.flatMap { (inner, under, fn) =>
@@ -385,7 +385,7 @@ private[execution] object CountByKeyArms:
   private def countAboveProjectedString(in: KeyedIn): Option[Vector[ColumnBatch]] =
     import in.*
     val matched = KeyedPeel.underSlot(source, child).collect {
-      case (Plan.MapOp(inner, fn), project @ PhysicalOp.Project(under, _))
+      case (Plan.MapOp(inner, _), project @ PhysicalOp.Project(under, fn))
           if StringPairSlot.oneProject(project) =>
         (inner, under, fn)
     }
@@ -467,7 +467,7 @@ private[execution] object CountByKeyArms:
       child: PhysicalOp,
   ): Option[(Plan[_], PhysicalOp, Any)] =
     (source, child) match
-      case (Plan.MapOp(inner, fn), PhysicalOp.Project(under, _)) => Some((inner, under, fn))
+      case (Plan.MapOp(inner, _), PhysicalOp.Project(under, fn)) => Some((inner, under, fn))
       case _ => None
 
   /**
@@ -498,7 +498,7 @@ private[execution] object CountByKeyArms:
     import com.ewoodbury.scarlet.core.IntPairArrays
 
     (plan, op) match
-      case (Plan.Source(partitions, _), PhysicalOp.Scan(PhysicalOp.Kind.Pairs, _)) =>
+      case (Plan.Source(_, _), PhysicalOp.Scan(PhysicalOp.Kind.Pairs, partitions)) =>
         val owned = partitions.map { partition =>
           partition.data match
             case pairs: IntPairArrays => Some((pairs.keys, pairs.values))

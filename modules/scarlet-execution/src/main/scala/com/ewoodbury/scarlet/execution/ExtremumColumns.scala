@@ -30,8 +30,8 @@ private[execution] object ExtremumColumns:
       ordinals: Set[Int],
   ): Columns = (plan, op) match
     case (
-          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.Extremum(minimum))), Vector(source)),
-          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.IntExtremum(_), _),
+          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.Extremum(_))), Vector(source)),
+          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.IntExtremum(minimum), _),
         ) =>
       require(selectedPartition.isEmpty, "a partition selector cannot run an aggregate")
       Columns.Pairs(

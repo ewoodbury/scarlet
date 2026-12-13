@@ -112,7 +112,7 @@ private[execution] object DistinctKeyCount:
     import com.ewoodbury.scarlet.core.IntPairArrays
 
     PredicatePlan.childOf(source, child) match
-      case (Plan.Source(partitions, _), PhysicalOp.Scan(PhysicalOp.Kind.Pairs, _)) =>
+      case (Plan.Source(_, _), PhysicalOp.Scan(PhysicalOp.Kind.Pairs, partitions)) =>
         partitions.forall { partition =>
           partition.data match
             case _: IntPairArrays => true

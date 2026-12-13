@@ -48,11 +48,11 @@ private[execution] object DistinctColumns:
       ordinals: Set[Int],
   ): Vector[ColumnBatch] =
     (source, child) match
-      case (Plan.Source(partitions, _), PhysicalOp.Scan(PhysicalOp.Kind.Longs, _)) =>
+      case (Plan.Source(_, _), PhysicalOp.Scan(PhysicalOp.Kind.Longs, partitions)) =>
         SourceEncode.encodeNullableLongs(partitions)
-      case (Plan.Source(partitions, _), PhysicalOp.Scan(PhysicalOp.Kind.Floats, _)) =>
+      case (Plan.Source(_, _), PhysicalOp.Scan(PhysicalOp.Kind.Floats, partitions)) =>
         SourceEncode.encodeNullableDoubles(partitions)
-      case (Plan.Source(partitions, _), PhysicalOp.Scan(PhysicalOp.Kind.Float32s, _)) =>
+      case (Plan.Source(_, _), PhysicalOp.Scan(PhysicalOp.Kind.Float32s, partitions)) =>
         SourceEncode.encodeNullableFloat32s(partitions)
       case _ =>
         ColumnarInterpreter.batchesOf(

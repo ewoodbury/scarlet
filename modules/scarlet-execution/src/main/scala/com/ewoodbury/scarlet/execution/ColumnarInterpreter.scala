@@ -152,7 +152,7 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
       DistinctColumns.run(source, child, selectedPartition, preserveAbsence, ordinals)
     case (Plan.RelOp(Rel.Distinct(_, Some(_)), _), _: PhysicalOp.Dedupe) =>
       throw new ColumnarFallback("distinct needs an exchange")
-    case (Plan.Source(partitions, _), PhysicalOp.Scan(kind, _)) =>
+    case (Plan.Source(_, _), PhysicalOp.Scan(kind, partitions)) =>
       val selected = selectPartition(partitions, selectedPartition)
       kind match
         case PhysicalOp.Kind.Ints => Columns.Ints(SourceEncode.encodeInts(selected))
@@ -194,7 +194,7 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
     case (logical, physical)
         if physical.isInstanceOf[PhysicalOp.Filter] && FilterChain.accepts(logical, physical) =>
       FilterChain.run(logical, physical, selectedPartition, preserveAbsence, ordinals)
-    case (Plan.MapOp(source, mapper), PhysicalOp.Project(child, _)) =>
+    case (Plan.MapOp(source, _), PhysicalOp.Project(child, mapper)) =>
       project(interpretAt(source, child, selectedPartition, preserveAbsence, ordinals), mapper)
     case (logical, PhysicalOp.Pipeline(child, steps)) =>
       interpretPipeline(logical, child, steps, selectedPartition, preserveAbsence, ordinals)
@@ -269,8 +269,12 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
         mapper,
       )
     case (
-          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.ReduceByKey(fn))), Vector(source)),
-          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.HashAggregate(_), _),
+          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.ReduceByKey(_))), Vector(source)),
+          PhysicalOp.Agg(
+            PhysicalOp.Exchange(child),
+            AggForm.HashAggregate(_),
+            AggKind.ReduceByKey(fn),
+          ),
         ) =>
       val reduceFunc = fn.asInstanceOf[(Any, Any) => Any]
       ExecutionRoute.reduceArm(source, child, reduceFunc) match
@@ -293,8 +297,12 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
             ordinals,
           )
     case (
-          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.ReduceByKey(fn))), Vector(source)),
-          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.LongHashAggregate, _),
+          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.ReduceByKey(_))), Vector(source)),
+          PhysicalOp.Agg(
+            PhysicalOp.Exchange(child),
+            AggForm.LongHashAggregate,
+            AggKind.ReduceByKey(fn),
+          ),
         ) =>
       val reduceFunc = fn.asInstanceOf[(Any, Any) => Any]
       ReduceArms.longByKey(
@@ -306,8 +314,12 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
         ordinals,
       )
     case (
-          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.ReduceByKey(fn))), Vector(source)),
-          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.StringHashAggregate, _),
+          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.ReduceByKey(_))), Vector(source)),
+          PhysicalOp.Agg(
+            PhysicalOp.Exchange(child),
+            AggForm.StringHashAggregate,
+            AggKind.ReduceByKey(fn),
+          ),
         ) =>
       val reduceFunc = fn.asInstanceOf[(Any, Any) => Any]
       ReduceArms.stringByKey(
@@ -332,7 +344,7 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
     case (
           Plan.RelOp(
             Rel.Aggregate(_, _, _, Some(AggKind.CountByKey)),
-            Vector(AsJoin(left, right, strategy)),
+            Vector(AsJoin(left, right, _)),
           ),
           PhysicalOp.Agg(
             PhysicalOp.TypedJoin(
@@ -345,9 +357,8 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
             AggForm.CountByKey,
             _,
           ),
-        )
-        if JoinLowering.acceptsShuffleHash(strategy) ||
-          JoinLowering.hintedInnerHashed(strategy) =>
+        ) =>
+      // Every hint that lowers to a hash join of two exchanges runs here.
       // The sides are already exchanged. There is no user project, so the count is the join key.
       require(selectedPartition.isEmpty, "a partition selector cannot run an aggregate")
       JoinCountByKey.columns(left, right, leftOp, rightOp, preserveAbsence, ordinals)
@@ -372,8 +383,12 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
     case (plan, op) if ExtremumColumns.accepts(plan, op) =>
       ExtremumColumns.dispatch(plan, op, selectedPartition, preserveAbsence, ordinals)
     case (
-          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.ReduceByKey(fn))), Vector(source)),
-          PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.IntLongHashAggregate, _),
+          Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.ReduceByKey(_))), Vector(source)),
+          PhysicalOp.Agg(
+            PhysicalOp.Exchange(child),
+            AggForm.IntLongHashAggregate,
+            AggKind.ReduceByKey(fn),
+          ),
         ) =>
       val reduceFunc = fn.asInstanceOf[(Any, Any) => Any]
       IntLongBinColumns.columns(

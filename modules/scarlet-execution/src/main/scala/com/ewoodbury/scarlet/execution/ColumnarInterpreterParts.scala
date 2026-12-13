@@ -110,10 +110,10 @@ private[execution] trait ColumnarInterpreterParts:
         Columns.GroupedIntLongs(_) =>
       throw new IllegalStateException("grouped batches are not column batches")
 
-  protected def selectPartition[A](
-      partitions: Seq[Partition[A]],
+  protected def selectPartition[P](
+      partitions: Seq[P],
       selectedPartition: Option[Int],
-  ): Seq[Partition[A]] = selectedPartition match
+  ): Seq[P] = selectedPartition match
     case None => partitions
     case Some(index) => partitions.slice(index, index + 1)
 
