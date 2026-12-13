@@ -25,7 +25,11 @@ private[execution] object ExtremumColumns:
       preserveAbsence: Boolean,
       ordinals: Set[Int],
   ): Columns = op match
-    case PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.IntExtremum(minimum), AggKind.Extremum(_)) =>
+    case PhysicalOp.Agg(
+          PhysicalOp.Exchange(child),
+          AggForm.IntExtremum(minimum),
+          AggKind.Extremum(_),
+        ) =>
       require(selectedPartition.isEmpty, "a partition selector cannot run an aggregate")
       Columns.Pairs(
         IntExtremum.byKey(

@@ -27,7 +27,11 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
     ColumnarPlanner.lower(plan) match
       case Some(op) =>
         op match
-          case PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey, AggKind.CountByKey) =>
+          case PhysicalOp.Agg(
+                PhysicalOp.Exchange(child),
+                AggForm.CountByKey,
+                AggKind.CountByKey,
+              ) =>
             CountByKeyArms.folds(child, ColumnUse.ordinals(op))
           case _ => false
       case None => false

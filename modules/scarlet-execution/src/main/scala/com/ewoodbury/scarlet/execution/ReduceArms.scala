@@ -90,8 +90,7 @@ private[execution] object ReduceArms:
   private def reduceMapped(in: KeyedIn, binOp: HashReduce.IntBinOp): Option[Vector[ColumnBatch]] =
     import in.*
     child match
-      case PhysicalOp.MapKey(under, fn)
-          if KeyedPeel.intPairs(child) =>
+      case PhysicalOp.MapKey(under, fn) if KeyedPeel.intPairs(child) =>
         val columns =
           KeyedPeel.nullPairs("reduceByKey")(
             interpretAt(under, selectedPartition, preserveAbsence, ordinals),
@@ -119,8 +118,7 @@ private[execution] object ReduceArms:
   ): Option[Vector[ColumnBatch]] =
     import in.*
     val matched = KeyedPeel.underSlot(child).collect {
-      case PhysicalOp.MapKey(under, fn)
-          if KeyedPeel.intPairs(child) =>
+      case PhysicalOp.MapKey(under, fn) if KeyedPeel.intPairs(child) =>
         (under, fn)
     }
     matched.flatMap { (under, fn) =>
@@ -428,8 +426,7 @@ private[execution] object ReduceArms:
   ): Option[Vector[ColumnBatch]] =
     import in.*
     val matched = KeyedPeel.underSlot(child).collect {
-      case project @ PhysicalOp.Project(under, fn)
-          if StringPairSlot.oneProject(project) =>
+      case project @ PhysicalOp.Project(under, fn) if StringPairSlot.oneProject(project) =>
         (under, fn)
     }
     matched.flatMap { (under, fn) =>

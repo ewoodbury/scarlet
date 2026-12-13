@@ -518,9 +518,8 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
         // before lowering, so this cast is safe.
         @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
         val fn = mapper.asInstanceOf[Int => Int]
-        foldSliced(ColumnarInterpreter.pairsOf(ColumnarInterpreter.interpret(child))) {
-          batch =>
-            ColumnReduce.sumMappedInt32(batch, ordinal = 1, value => fn(value))
+        foldSliced(ColumnarInterpreter.pairsOf(ColumnarInterpreter.interpret(child))) { batch =>
+          ColumnReduce.sumMappedInt32(batch, ordinal = 1, value => fn(value))
         }
       case (
             Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Key)), Vector(grouped)),
@@ -581,14 +580,12 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
       ColumnReduce.sumFloat64(SourceEncode.encodeFloats(partitions))
     case (_, PhysicalOp.Filter(child, PhysicalOp.Slot.Element, _)) if isFloat(child) =>
       val keep = PredicatePlan.float64Filter(op)
-      foldDouble(ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(child))) {
-        batch =>
-          Float64Pipeline.sumFiltered(batch, keep)
+      foldDouble(ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(child))) { batch =>
+        Float64Pipeline.sumFiltered(batch, keep)
       }
     case (_, PhysicalOp.Pipeline(child, steps)) if isFloat(child) =>
-      foldDouble(ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(child))) {
-        batch =>
-          ColumnarQuery.sumFloats(batch, steps)
+      foldDouble(ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(child))) { batch =>
+        ColumnarQuery.sumFloats(batch, steps)
       }
     case _ =>
       ColumnReduce.sumFloat64(
@@ -693,9 +690,8 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
    */
   private def sumPairColumn(child: PhysicalOp, ordinal: Int): Long =
     sumFilteredPairs(child, ordinal).getOrElse(
-      foldSliced(ColumnarInterpreter.pairsOf(ColumnarInterpreter.interpret(child))) {
-        batch =>
-          ColumnReduce.sumInt32At(batch, ordinal)
+      foldSliced(ColumnarInterpreter.pairsOf(ColumnarInterpreter.interpret(child))) { batch =>
+        ColumnReduce.sumInt32At(batch, ordinal)
       },
     )
 

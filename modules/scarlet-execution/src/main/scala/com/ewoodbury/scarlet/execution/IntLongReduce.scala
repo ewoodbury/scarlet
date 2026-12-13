@@ -79,8 +79,7 @@ private[execution] object IntLongReduce:
               adapted,
             )
             throw new ColumnarFallback("int-long reduceByKey is the sum")
-      case PhysicalOp.IntLongMapValue(inputOp, mapper)
-          if addsLongs(reduceFunc) =>
+      case PhysicalOp.IntLongMapValue(inputOp, mapper) if addsLongs(reduceFunc) =>
         // The scan under the map. Interpreting the map node would run the function twice.
         Columns.Pairs(
           IntLongMap.reduce(

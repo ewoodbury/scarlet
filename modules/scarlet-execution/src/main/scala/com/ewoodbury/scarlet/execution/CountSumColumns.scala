@@ -22,7 +22,11 @@ private[execution] object CountSumColumns:
       true
     case PhysicalOp.Agg(PhysicalOp.Exchange(_), AggForm.StringCountSum, AggKind.CountSumString) =>
       true
-    case PhysicalOp.Agg(PhysicalOp.Exchange(_), AggForm.IntLongCountSum, AggKind.CountSumIntLong) =>
+    case PhysicalOp.Agg(
+          PhysicalOp.Exchange(_),
+          AggForm.IntLongCountSum,
+          AggKind.CountSumIntLong,
+        ) =>
       true
     case _ => false
 
@@ -40,13 +44,21 @@ private[execution] object CountSumColumns:
         LongCountSum.byKey,
         Columns.LongCountSums.apply,
       )
-    case PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.StringCountSum, AggKind.CountSumString) =>
+    case PhysicalOp.Agg(
+          PhysicalOp.Exchange(child),
+          AggForm.StringCountSum,
+          AggKind.CountSumString,
+        ) =>
       published(child, selectedPartition, preserveAbsence, ordinals)(
         StringPairWalk.batches,
         StringCountSum.byKey,
         Columns.StringCountSums.apply,
       )
-    case PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.IntLongCountSum, AggKind.CountSumIntLong) =>
+    case PhysicalOp.Agg(
+          PhysicalOp.Exchange(child),
+          AggForm.IntLongCountSum,
+          AggKind.CountSumIntLong,
+        ) =>
       published(child, selectedPartition, preserveAbsence, ordinals)(
         pairsOf,
         IntLongCountSum.byKey,

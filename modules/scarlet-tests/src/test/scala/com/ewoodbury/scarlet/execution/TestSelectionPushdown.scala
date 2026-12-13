@@ -177,7 +177,10 @@ class TestSelectionPushdown extends AnyFlatSpec with Matchers with BeforeAndAfte
       .keys
     val scan = pairScan(source)
     val op = PhysicalOp.Column(
-      PhysicalOp.Project(PhysicalOp.Filter(scan, PhysicalOp.Slot.Key, (_: Any) => true), (row: Int) => row),
+      PhysicalOp.Project(
+        PhysicalOp.Filter(scan, PhysicalOp.Slot.Key, (_: Any) => true),
+        (row: Int) => row,
+      ),
       0,
     )
 

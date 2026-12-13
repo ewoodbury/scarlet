@@ -170,11 +170,13 @@ class TestRankSplitRuns
 
   "null keys and null values" should "survive a spill, including a duplicate key across the cut" in {
     val batches = Vector(
-      com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(Seq((Some(1), Some(10)), (None, Some(1)))),
+      com.ewoodbury.scarlet.columnar.NullableCodec
+        .nullableIntPairs(Seq((Some(1), Some(10)), (None, Some(1)))),
       com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(Seq((Some(1), None))),
       com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(Seq((Some(0), Some(2)))),
       com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(Seq((Some(1), Some(11)))),
-      com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(Seq((Some(Int.MinValue), Some(7)), (Some(Int.MaxValue), None))),
+      com.ewoodbury.scarlet.columnar.NullableCodec
+        .nullableIntPairs(Seq((Some(Int.MinValue), Some(7)), (Some(Int.MaxValue), None))),
     )
     val memory = RankSplit.sortAndSplit(batches, partitions = 2, parallelism = 1)
 

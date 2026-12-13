@@ -176,8 +176,7 @@ private[execution] object CountSumArms:
   private def foldedMappedAbove(in: KeyedIn): Option[Vector[ColumnBatch]] =
     import in.*
     val matched = KeyedPeel.underSlot(child).collect {
-      case PhysicalOp.MapKey(mapped, fn)
-          if KeyedPeel.intPairs(child) =>
+      case PhysicalOp.MapKey(mapped, fn) if KeyedPeel.intPairs(child) =>
         (mapped, fn)
     }
     matched.flatMap { (mapped, fn) =>
@@ -200,17 +199,16 @@ private[execution] object CountSumArms:
                   ),
                 )
               case None =>
-                encoded(underOp, selectedPartition, preserveAbsence, ordinals).map {
-                  batches =>
-                    CountSum.byKeyMappedAbove(
-                      batches,
-                      steps,
-                      fn,
-                      step,
-                      width,
-                      workers,
-                      batchSize,
-                    )
+                encoded(underOp, selectedPartition, preserveAbsence, ordinals).map { batches =>
+                  CountSum.byKeyMappedAbove(
+                    batches,
+                    steps,
+                    fn,
+                    step,
+                    width,
+                    workers,
+                    batchSize,
+                  )
                 }
           }
         }
@@ -234,9 +232,8 @@ private[execution] object CountSumArms:
               case Some(parts) =>
                 Some(CountSum.byKeyOwnedMapped(parts, steps, fn, width, workers, batchSize))
               case None =>
-                encoded(underOp, selectedPartition, preserveAbsence, ordinals).map {
-                  batches =>
-                    CountSum.byKeyMapped(batches, steps, fn, width, workers, batchSize)
+                encoded(underOp, selectedPartition, preserveAbsence, ordinals).map { batches =>
+                  CountSum.byKeyMapped(batches, steps, fn, width, workers, batchSize)
                 }
           }
       case _ => None

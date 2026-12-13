@@ -140,10 +140,9 @@ private[execution] object CountByKeyArms:
         case Some(parts) =>
           MappedAboveCount.countOwned(parts, steps, slot, fn, width, workers, batchSize)
         case None =>
-          scanned(op, selectedPartition, preserveAbsence, ordinals).flatMap {
-            (under, batches) =>
-              if (KeyedPeel.sortDropsNullKey(under, batches)) then None
-              else MappedAboveCount.count(batches, steps, slot, fn, width, workers, batchSize)
+          scanned(op, selectedPartition, preserveAbsence, ordinals).flatMap { (under, batches) =>
+            if (KeyedPeel.sortDropsNullKey(under, batches)) then None
+            else MappedAboveCount.count(batches, steps, slot, fn, width, workers, batchSize)
           }
     }
     above
@@ -372,8 +371,7 @@ private[execution] object CountByKeyArms:
   private def countAboveProjectedString(in: KeyedIn): Option[Vector[ColumnBatch]] =
     import in.*
     val matched = KeyedPeel.underSlot(child).collect {
-      case project @ PhysicalOp.Project(under, fn)
-          if StringPairSlot.oneProject(project) =>
+      case project @ PhysicalOp.Project(under, fn) if StringPairSlot.oneProject(project) =>
         (under, fn)
     }
     matched.flatMap { (under, fn) =>
