@@ -57,7 +57,7 @@ enum PhysicalOp:
    * An element pipeline of `steps`, the outer consecutive logical FilterOp/MapOp nodes, innermost
    * first. The node carries their functions, so interpretation does not read them from Plan.
    */
-  case Pipeline(child: PhysicalOp, steps: List[ColumnarPlanner.ElementStep])
+  case Pipeline(child: PhysicalOp, steps: List[PlanNarrow.ElementStep])
 
   /** Concatenation of two same-kind inputs. Ordering is unknown; both sides are encoded. */
   case Union(left: PhysicalOp, right: PhysicalOp)

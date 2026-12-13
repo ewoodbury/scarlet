@@ -384,7 +384,7 @@ private[execution] object PredicatePlan:
     Atom.Bool(ordinal, adapted)
 
   private def stringAtom(ordinal: Int, predicate: Any, strict: Boolean): Atom =
-    ColumnarPlanner.dictionaryStringLiterals(predicate) match
+    PlanNarrow.dictionaryStringLiterals(predicate) match
       case Some(literals) => Atom.Utf8Literals(ordinal, Vector(literals))
       case None =>
         // Asymmetry with the primitive atoms is deliberate: a primitive-specialized `apply`

@@ -90,8 +90,7 @@ private[execution] object RelStage:
       // but columns is not a wide scan; [[partitions]] sees the [[None]] and runs the node from
       // rows instead, which is what keeps element data out of a wide decode.
       val op = source match
-        case scan: Plan.Source[?]
-            if ScanLowering.classify(scan).contains(PhysicalOp.Kind.Columns) =>
+        case scan: Plan.Source[?] if PlanNarrow.classify(scan).contains(PhysicalOp.Kind.Columns) =>
           Some(PhysicalOp.Scan(PhysicalOp.Kind.Columns, scan.partitions))
         case _ => None
       (op, sources.drop(1))
@@ -101,7 +100,7 @@ private[execution] object RelStage:
       )
       val op = source match
         case scan: Plan.Source[?] =>
-          ScanLowering
+          PlanNarrow
             .classify(scan)
             .filter(kind => kind != PhysicalOp.Kind.Columns)
             .map(kind => PhysicalOp.Scan(kind, scan.partitions))
@@ -117,7 +116,7 @@ private[execution] object RelStage:
         throw new IllegalArgumentException("an element run has no base"),
       )
       val (child, rest) = physical(base, sources)
-      (child.flatMap(op => ColumnarPlanner.elementChain(op, steps)), rest)
+      (child.flatMap(op => PlanNarrow.elementChain(op, steps)), rest)
     // A closure filter over anything but an element scan has no element chain to join; the row
     // path finishes the node.
     case Rel.FilterOpaque(_, _) => (None, sources)
@@ -366,7 +365,7 @@ private[execution] object RelStage:
    * [[scala.None]] means the node belongs to another stage: a wide source has no element chain,
    * and a project that reads a column other than the element itself is a column spec.
    */
-  private def elementRun(rel: Rel): Option[(Rel, List[ColumnarPlanner.ElementStep])] =
+  private def elementRun(rel: Rel): Option[(Rel, List[PlanNarrow.ElementStep])] =
     walk(rel, Nil)
 
   /**
@@ -375,11 +374,11 @@ private[execution] object RelStage:
    */
   private def walk(
       rel: Rel,
-      steps: List[ColumnarPlanner.ElementStep],
-  ): Option[(Rel, List[ColumnarPlanner.ElementStep])] = rel match
+      steps: List[PlanNarrow.ElementStep],
+  ): Option[(Rel, List[PlanNarrow.ElementStep])] = rel match
     case scan: Rel.ElemScan => Some((scan, steps))
     case Rel.FilterOpaque(input, fn) =>
-      walk(input, ColumnarPlanner.ElementStep.Filter(fn) :: steps)
+      walk(input, PlanNarrow.ElementStep.Filter(fn) :: steps)
     case Rel.Project(input, spec, None) =>
       elementStep(spec).flatMap(step => walk(input, step :: steps))
     case _ => None
@@ -388,10 +387,10 @@ private[execution] object RelStage:
    * A project carried as one typed closure over the element itself — the shape an element `map`
    * emits.
    */
-  private def elementStep(spec: Vector[(Expr, String)]): Option[ColumnarPlanner.ElementStep] =
+  private def elementStep(spec: Vector[(Expr, String)]): Option[PlanNarrow.ElementStep] =
     spec match
       case Vector((Expr.Opaque(fn, inputs, _, _), _)) if inputs == Vector(Expr.Col(0)) =>
-        Some(ColumnarPlanner.ElementStep.Project(fn))
+        Some(PlanNarrow.ElementStep.Project(fn))
       case _ => None
 
   private def columnsOf(spec: Vector[(Expr, String)]): Vector[(Int, String)] =

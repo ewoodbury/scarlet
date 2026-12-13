@@ -50,11 +50,11 @@ trait MorselFixture extends Matchers with Assertions:
   protected def projectStep(
       calls: AtomicInteger,
       fn: Int => Int = value => value + 1,
-  ): ColumnarPlanner.ElementStep =
-    ColumnarPlanner.ElementStep.Project(countMap(calls, fn))
+  ): PlanNarrow.ElementStep =
+    PlanNarrow.ElementStep.Project(countMap(calls, fn))
 
-  protected def filterStep(calls: AtomicInteger): ColumnarPlanner.ElementStep =
-    ColumnarPlanner.ElementStep.Filter(keepInts(calls))
+  protected def filterStep(calls: AtomicInteger): PlanNarrow.ElementStep =
+    PlanNarrow.ElementStep.Filter(keepInts(calls))
 
   protected def countMap(calls: AtomicInteger, fn: Int => Int): Int => Int =
     value =>
@@ -160,11 +160,11 @@ trait MorselFixture extends Matchers with Assertions:
   protected def projectFloatStep(
       calls: AtomicInteger,
       fn: Double => Double = value => value + 1.0,
-  ): ColumnarPlanner.ElementStep =
-    ColumnarPlanner.ElementStep.Project(countFloatMap(calls, fn))
+  ): PlanNarrow.ElementStep =
+    PlanNarrow.ElementStep.Project(countFloatMap(calls, fn))
 
-  protected def filterFloatStep(calls: AtomicInteger): ColumnarPlanner.ElementStep =
-    ColumnarPlanner.ElementStep.Filter(keepFloats(calls))
+  protected def filterFloatStep(calls: AtomicInteger): PlanNarrow.ElementStep =
+    PlanNarrow.ElementStep.Filter(keepFloats(calls))
 
   protected def countFloatMap(calls: AtomicInteger, fn: Double => Double): Double => Double =
     value =>
@@ -180,11 +180,11 @@ trait MorselFixture extends Matchers with Assertions:
         throw new IllegalStateException("float filter saw a null slot")
       value > 0.0
 
-  protected def projectStringStep(calls: AtomicInteger): ColumnarPlanner.ElementStep =
-    ColumnarPlanner.ElementStep.Project(countStringMap(calls))
+  protected def projectStringStep(calls: AtomicInteger): PlanNarrow.ElementStep =
+    PlanNarrow.ElementStep.Project(countStringMap(calls))
 
-  protected def filterStringStep(calls: AtomicInteger): ColumnarPlanner.ElementStep =
-    ColumnarPlanner.ElementStep.Filter(keepStrings(calls))
+  protected def filterStringStep(calls: AtomicInteger): PlanNarrow.ElementStep =
+    PlanNarrow.ElementStep.Filter(keepStrings(calls))
 
   protected def countStringMap(calls: AtomicInteger): String => String =
     value =>
@@ -215,11 +215,11 @@ trait MorselFixture extends Matchers with Assertions:
   protected def projectLongStep(
       calls: AtomicInteger,
       fn: Long => Long = value => value + 1L,
-  ): ColumnarPlanner.ElementStep =
-    ColumnarPlanner.ElementStep.Project(countLongMap(calls, fn))
+  ): PlanNarrow.ElementStep =
+    PlanNarrow.ElementStep.Project(countLongMap(calls, fn))
 
-  protected def filterLongStep(calls: AtomicInteger): ColumnarPlanner.ElementStep =
-    ColumnarPlanner.ElementStep.Filter(keepLongs(calls))
+  protected def filterLongStep(calls: AtomicInteger): PlanNarrow.ElementStep =
+    PlanNarrow.ElementStep.Filter(keepLongs(calls))
 
   protected def countLongMap(calls: AtomicInteger, fn: Long => Long): Long => Long =
     value =>

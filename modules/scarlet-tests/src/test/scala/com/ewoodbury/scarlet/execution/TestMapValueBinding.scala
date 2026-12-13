@@ -88,11 +88,11 @@ class TestMapValueBinding extends BindingSources:
     Layout.known(child) shouldBe Layout.AssumedIntLong
     PhysicalSchema.isIntLongProject(child) shouldBe false
     ColumnBinding.resetChooseCallsForTest()
-    MapValueBinding.value(child, identity[Int]).shouldBeEmpty
+    PlanNarrow.mapValue(child, identity[Int]).shouldBeEmpty
     ColumnBinding.chooseCallsForTest should be > 0
     ColumnBinding.asked(child, Operator.MapValues).shouldBeEmpty
     ColumnBinding.resetChooseCallsForTest()
-    IntLongMapBinding.value(child, (v: Int) => v.toLong).shouldBeEmpty
+    PlanNarrow.intLongMapValue(child, (v: Int) => v.toLong).shouldBeEmpty
     ColumnBinding.chooseCallsForTest should be > 0
     ColumnBinding.asked(child, Operator.IntLongMapValue).shouldBeEmpty
   }
