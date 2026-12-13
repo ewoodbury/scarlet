@@ -11,7 +11,7 @@ import ColumnarInterpreter.{Columns, interpretAt, longPairsOf, pairsOf}
  *
  * The plan place has to equal [[JoinNode.place]]. The plan hint has to pass [[JoinNode.accepts]].
  * Hash and sort-merge children are exchanges. Broadcast children are the lowered sides. The kernel
- * is the one [[JoinClass]] stored. This does not call [[JoinCost.preferBroadcast]].
+ * is the one [[PlanJoin]] stored. This does not call [[JoinCost.preferBroadcast]].
  */
 private[execution] object JoinDispatch:
 
@@ -31,7 +31,7 @@ private[execution] object JoinDispatch:
         require(selectedPartition.isEmpty, "a partition selector cannot run a join")
         val (leftOp, rightOp) = lowered(family, how, leftChild, rightChild)
         family match
-          case JoinNode.Family.IntPairs if place == JoinClass.Place.Inner =>
+          case JoinNode.Family.IntPairs if place == PlanJoin.Place.Inner =>
             intInner(how, buildSide, leftOp, rightOp, preserveAbsence, ordinals)
           case JoinNode.Family.IntPairs =>
             IntOuterArms.run(place, how, leftOp, rightOp, ordinals)
@@ -45,7 +45,7 @@ private[execution] object JoinDispatch:
               preserveAbsence,
               ordinals,
             )
-          case JoinNode.Family.LongPairs if place == JoinClass.Place.Inner =>
+          case JoinNode.Family.LongPairs if place == PlanJoin.Place.Inner =>
             longInner(
               how,
               buildSide,
@@ -55,7 +55,7 @@ private[execution] object JoinDispatch:
               preserveAbsence,
               ordinals,
             )
-          case JoinNode.Family.StringPairs if place == JoinClass.Place.Inner =>
+          case JoinNode.Family.StringPairs if place == PlanJoin.Place.Inner =>
             stringInner(
               how,
               buildSide,

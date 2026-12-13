@@ -35,7 +35,7 @@ private[execution] object IntLongJoinColumns:
     case _ => false
 
   def columns(
-      place: JoinClass.Place,
+      place: PlanJoin.Place,
       how: JoinNode.How,
       buildSide: Option[PhysicalOp.BuildSide],
       leftOp: PhysicalOp,
@@ -47,10 +47,10 @@ private[execution] object IntLongJoinColumns:
       require(side == PhysicalOp.BuildSide.Right, "int-long broadcast builds the right side")
     }
     val local = place match
-      case JoinClass.Place.Inner => Place.Inner
-      case JoinClass.Place.Left => Place.Left
-      case JoinClass.Place.Right => Place.Right
-      case JoinClass.Place.Full => Place.Full
+      case PlanJoin.Place.Inner => Place.Inner
+      case PlanJoin.Place.Left => Place.Left
+      case PlanJoin.Place.Right => Place.Right
+      case PlanJoin.Place.Full => Place.Full
     val strategy = how match
       case JoinNode.How.Hash => Strategy.Hash
       case JoinNode.How.Broadcast => Strategy.Broadcast

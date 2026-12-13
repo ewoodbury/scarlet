@@ -53,7 +53,7 @@ private[execution] object IntLongReduce:
       case PhysicalOp.Project(inputOp, mapper) =>
         val absence = preserveAbsence || child.requestsTripleAbsence
         val adapted = TripleToIntLong.adapt(mapper)
-        HintedJoin.exchangedJoin(inputOp) match
+        PlanJoin.exchangedJoin(inputOp) match
           case Some((leftOp, rightOp)) if addsLongs(reduceFunc) =>
             Columns.Pairs(
               JoinArms.projectSum(leftOp, rightOp, absence, ordinals, adapted),

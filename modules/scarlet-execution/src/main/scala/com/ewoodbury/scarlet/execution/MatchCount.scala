@@ -28,7 +28,7 @@ private[execution] object MatchCount:
               _,
               hint,
             ),
-          ) if JoinLowering.acceptsShuffleHash(hint) =>
+          ) if PlanJoin.acceptsShuffleHash(hint) =>
         Some(
           JoinArms.count(
             leftOp,

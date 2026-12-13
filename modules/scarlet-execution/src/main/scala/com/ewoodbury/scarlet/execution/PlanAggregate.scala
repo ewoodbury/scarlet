@@ -304,18 +304,18 @@ private[execution] object PlanAggregate:
 
   private def countHashProject(child: PhysicalOp): Option[PhysicalOp] = child match
     case PhysicalOp.Project(under, fn) =>
-      HintedJoin.hashedUnder(under).map(joined => PhysicalOp.Project(joined, fn))
+      PlanJoin.hashedUnder(under).map(joined => PhysicalOp.Project(joined, fn))
     case PhysicalOp.Filter(PhysicalOp.Project(under, fn), slot, predicate)
         if countKeyOrValue(slot) =>
-      HintedJoin.hashedInner(under).map { joined =>
+      PlanJoin.hashedInner(under).map { joined =>
         PhysicalOp.Filter(PhysicalOp.Project(joined, fn), slot, predicate)
       }
     case _ => None
 
   private def countIntLongProject(child: PhysicalOp): Boolean = child match
-    case PhysicalOp.Project(under, _) if HintedJoin.hintedJoin(under) => false
+    case PhysicalOp.Project(under, _) if PlanJoin.hintedJoin(under) => false
     case PhysicalOp.Filter(PhysicalOp.Project(under, _), slot, _)
-        if countKeyOrValue(slot) && !HintedJoin.hintedJoin(under) =>
+        if countKeyOrValue(slot) && !PlanJoin.hintedJoin(under) =>
       true
     case PhysicalOp.Filter(_, _, _) => false
     case _ => triplesIntLong(child)
@@ -359,12 +359,12 @@ private[execution] object PlanAggregate:
 
   private def reduceHashProject(child: PhysicalOp): Option[PhysicalOp] = child match
     case PhysicalOp.Project(under, fn) =>
-      HintedJoin.hashedUnder(under).map(joined => PhysicalOp.Project(joined, fn))
+      PlanJoin.hashedUnder(under).map(joined => PhysicalOp.Project(joined, fn))
     case _ => None
 
   private def reduceIntLongProject(child: PhysicalOp): Boolean = child match
     case PhysicalOp.Filter(_, _, _) => false
-    case PhysicalOp.Project(under, _) if HintedJoin.hintedJoin(under) => false
+    case PhysicalOp.Project(under, _) if PlanJoin.hintedJoin(under) => false
     case _ => triplesIntLong(child)
 
   private def triplesIntLong(child: PhysicalOp): Boolean = child.kind match

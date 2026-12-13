@@ -40,13 +40,13 @@ private[execution] object AsPlaced:
 
   def unapply(
       plan: Plan[_],
-  ): Option[(JoinClass.Place, Plan[_], Plan[_], Option[Plan.JoinStrategy])] = plan match
+  ): Option[(PlanJoin.Place, Plan[_], Plan[_], Option[Plan.JoinStrategy])] = plan match
     case AsJoin(left, right, strategy) =>
-      Some((JoinClass.Place.Inner, left, right, strategy))
+      Some((PlanJoin.Place.Inner, left, right, strategy))
     case AsLeftJoin(left, right, strategy) =>
-      Some((JoinClass.Place.Left, left, right, strategy))
+      Some((PlanJoin.Place.Left, left, right, strategy))
     case AsRightJoin(left, right, strategy) =>
-      Some((JoinClass.Place.Right, left, right, strategy))
+      Some((PlanJoin.Place.Right, left, right, strategy))
     case AsFullJoin(left, right, strategy) =>
-      Some((JoinClass.Place.Full, left, right, strategy))
+      Some((PlanJoin.Place.Full, left, right, strategy))
     case _ => None
