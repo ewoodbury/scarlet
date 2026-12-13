@@ -9,6 +9,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, LogicalType}
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.execution.SuiteFixtures.columnar
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -252,12 +253,6 @@ class TestLongPairOps
       partitions: Int = 1,
   ): DistCollection[(Long, Long)] =
     DistCollection(pairs, partitions)
-
-  private def columnar[A](collection: DistCollection[A]): Seq[A] =
-    val ran = ColumnarPlanner
-      .tryRun(collection.plan)
-      .getOrElse(fail(s"stayed on the row path: ${collection.plan}"))
-    ran.flatMap(_.data).toList
 
   private def assertOneColumn(
       collection: DistCollection[Long],

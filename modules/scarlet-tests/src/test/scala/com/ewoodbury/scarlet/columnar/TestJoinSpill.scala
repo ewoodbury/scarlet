@@ -7,6 +7,8 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.execution.BatchColumns.int32
+import com.ewoodbury.scarlet.execution.SuiteFixtures.deleteTree
 
 class TestJoinSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -240,11 +242,6 @@ class TestJoinSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   private def cell(column: Int32Column, row: Int): Option[Int] =
     if (column.isValid(row)) then Some(column.values(row)) else None
 
-  private def int32(batch: ColumnBatch, ordinal: Int): Int32Column =
-    batch.columns.lift(ordinal) match
-      case Some(column: Int32Column) => column
-      case other => fail(s"expected Int32 at $ordinal, got $other")
-
   private def withConf(
       budget: Long,
       batchSize: Int = originalConf.columnarBatchSize,
@@ -268,12 +265,6 @@ class TestJoinSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       ScarletConf.set(originalConf)
       JoinSpill.resetForTest()
       deleteTree(dir)
-
-  private def deleteTree(dir: Path): Unit =
-    SpillStore.listForTest(dir).foreach { path =>
-      val _ = Files.deleteIfExists(path)
-    }
-    val _ = Files.deleteIfExists(dir)
 
   "an empty probe" should "write no file even when the build is over budget" in {
     val build = Vector(BatchCodec.intPairs((0 until 50).map(key => (key, key + 1))))

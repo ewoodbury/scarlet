@@ -7,6 +7,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.execution.SuiteFixtures.columnar
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -172,12 +173,6 @@ class TestIntLongKeys
       ),
       1,
     )
-
-  private def columnar[A](collection: DistCollection[A]): Seq[A] =
-    val ran = ColumnarPlanner
-      .tryRun(collection.plan)
-      .getOrElse(fail(s"stayed on the row path: ${collection.plan}"))
-    ran.flatMap(_.data).toList
 
   private def shape(collection: DistCollection[_]): String =
     ColumnarPlanner.lower(collection.plan).map(_.shape).getOrElse("none")

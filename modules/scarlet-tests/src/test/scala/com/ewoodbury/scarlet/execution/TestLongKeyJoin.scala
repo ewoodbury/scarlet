@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.execution
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.execution.BatchColumns.int64
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
@@ -286,11 +287,6 @@ class TestLongKeyJoin extends KeyedJoinSuite[Long, Long]("long"):
       val column = int64(batch, ordinal)
       (0 until batch.length).foreach(row => column.isValid(row) shouldBe true)
     }
-
-  private def int64(batch: ColumnBatch, ordinal: Int): Int64Column =
-    batch.columns.lift(ordinal) match
-      case Some(column: Int64Column) => column
-      case other => fail(s"expected Int64 at $ordinal, got $other")
 
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
   private def pair(key: java.lang.Long, value: java.lang.Long): (Long, Long) =

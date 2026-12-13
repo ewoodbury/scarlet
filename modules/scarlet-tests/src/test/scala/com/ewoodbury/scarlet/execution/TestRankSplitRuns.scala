@@ -9,6 +9,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.execution.BatchColumns.int32
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -454,11 +455,6 @@ class TestRankSplitRuns
       val value = if (values.isValid(row)) then Some(values.values(row)) else None
       (key, value)
     }
-
-  private def int32(batch: ColumnBatch, ordinal: Int): Int32Column =
-    batch.columns.lift(ordinal) match
-      case Some(column: Int32Column) => column
-      case other => fail(s"expected Int32 at $ordinal, got $other")
 
   private def sourcePairs(plan: Plan[(Int, Int)]): Vector[ColumnBatch] =
     val lowered = ColumnarPlanner.lower(plan).getOrElse(fail("expected a lowered source"))

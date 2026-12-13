@@ -3,6 +3,8 @@ package com.ewoodbury.scarlet.columnar
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
+import com.ewoodbury.scarlet.execution.BatchColumns.{int32, int64}
+
 class TestHashExchange extends AnyFlatSpec with Matchers:
 
   "slice and concat" should "round-trip nulls across a short piece" in {
@@ -354,16 +356,6 @@ class TestHashExchange extends AnyFlatSpec with Matchers:
       val value = if (values.isValid(row)) Some(values.values(row)) else None
       (keys.values(row), value)
     }
-
-  private def int32(batch: ColumnBatch, ordinal: Int): Int32Column =
-    batch.columns.lift(ordinal) match
-      case Some(column: Int32Column) => column
-      case other => fail(s"expected Int32 at $ordinal, got $other")
-
-  private def int64(batch: ColumnBatch, ordinal: Int): Int64Column =
-    batch.columns.lift(ordinal) match
-      case Some(column: Int64Column) => column
-      case other => fail(s"expected Int64 at $ordinal, got $other")
 
   private def float64(batch: ColumnBatch, ordinal: Int): Float64Column =
     batch.columns.lift(ordinal) match

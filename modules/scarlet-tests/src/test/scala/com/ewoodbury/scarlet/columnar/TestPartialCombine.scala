@@ -3,6 +3,8 @@ package com.ewoodbury.scarlet.columnar
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
+import com.ewoodbury.scarlet.execution.BatchColumns.{int32, int64}
+
 class TestPartialCombine extends AnyFlatSpec with Matchers:
 
   private val plus: HashReduce.IntBinOp = (left, right) => left + right
@@ -170,13 +172,3 @@ class TestPartialCombine extends AnyFlatSpec with Matchers:
         keys.values(row) -> value
       }
     }.toMap
-
-  private def int32(batch: ColumnBatch, ordinal: Int): Int32Column =
-    batch.columns.lift(ordinal) match
-      case Some(column: Int32Column) => column
-      case other => fail(s"expected Int32 at $ordinal, got $other")
-
-  private def int64(batch: ColumnBatch, ordinal: Int): Int64Column =
-    batch.columns.lift(ordinal) match
-      case Some(column: Int64Column) => column
-      case other => fail(s"expected Int64 at $ordinal, got $other")

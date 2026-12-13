@@ -6,6 +6,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{ExecutionService, Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.execution.SuiteFixtures.published
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -516,12 +517,6 @@ class TestGroupByKeyColumnar
 
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   private def nullText(value: Int): (String, Int) = (null: String) -> value
-
-  private def published[A](body: => A): Long =
-    ColumnMetrics.withSink(new CountingSink) {
-      val _ = body
-      ColumnMetrics.batchCount
-    }
 
   private val longKeys = Array(1L, 2L, -1L, 4L, Long.MinValue, 1L, 2L, 1L, 4L)
   private val longPayloads = Array(10L, 20L, 30L, 40L, 50L, 11L, 21L, 12L, 41L)

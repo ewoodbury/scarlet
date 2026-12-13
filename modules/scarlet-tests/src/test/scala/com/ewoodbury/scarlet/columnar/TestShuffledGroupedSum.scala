@@ -5,6 +5,8 @@ import scala.util.Random
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
+import com.ewoodbury.scarlet.execution.BatchColumns.{int32, int64}
+
 /**
  * Shuffled and boundary inputs for the direct-index grouped sum.
  *
@@ -168,16 +170,6 @@ class TestShuffledGroupedSum extends AnyFlatSpec with Matchers:
   private def keysOf(batch: ColumnBatch): Seq[Int] =
     val keys = int32(batch, 0)
     (0 until batch.length).map(row => keys.values(row))
-
-  private def int32(batch: ColumnBatch, ordinal: Int): Int32Column =
-    batch.columns.lift(ordinal) match
-      case Some(column: Int32Column) => column
-      case other => fail(s"expected Int32 at $ordinal, got $other")
-
-  private def int64(batch: ColumnBatch, ordinal: Int): Int64Column =
-    batch.columns.lift(ordinal) match
-      case Some(column: Int64Column) => column
-      case other => fail(s"expected Int64 at $ordinal, got $other")
 
   private def shuffle(values: Array[Int], seed: Long): Unit =
     val random = new Random(seed)

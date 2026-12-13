@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.execution
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Partition, Plan, TypedJoin}
+import com.ewoodbury.scarlet.execution.BatchColumns.int32
 
 /**
  * String outer joins. [[KeyedOuterJoinSuite]] registers the shared cases; this suite keeps the
@@ -162,11 +163,6 @@ class TestStringOuterJoin extends KeyedOuterJoinSuite[String, Int]("string"):
   private def utf8(batch: ColumnBatch): DictUtf8Column = batch.columns.headOption match
     case Some(column: DictUtf8Column) => column
     case other => fail(s"expected a dictionary key, found $other")
-
-  private def int32(batch: ColumnBatch, ordinal: Int): Int32Column =
-    batch.columns.lift(ordinal) match
-      case Some(column: Int32Column) => column
-      case other => fail(s"expected Int32 at $ordinal, got $other")
 
   private def stringPair(key: String, value: Int, valuePresent: Boolean): ColumnBatch =
     stringPairBatch(Array(key), Array(value), valuePresent)

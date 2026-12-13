@@ -6,6 +6,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.execution.BatchColumns.int32
 
 class TestHashJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -375,8 +376,3 @@ class TestHashJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       val probeValue = if (probeValues.isValid(row)) Some(probeValues.values(row)) else None
       (keys.values(row), buildValue, probeValue)
     }
-
-  private def int32(batch: ColumnBatch, ordinal: Int): Int32Column =
-    batch.columns.lift(ordinal) match
-      case Some(column: Int32Column) => column
-      case other => fail(s"expected Int32 at $ordinal, got $other")

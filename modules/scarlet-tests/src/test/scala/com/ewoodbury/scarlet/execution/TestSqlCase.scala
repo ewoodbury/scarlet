@@ -4,6 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.execution.SuiteFixtures.dayOf
 import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 import com.ewoodbury.scarlet.support.Check
 
@@ -271,10 +272,6 @@ class TestSqlCase extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def inYear(day: Int): Boolean =
     day >= dayOf("1994-01-01") && day < dayOf("1995-01-01")
-
-  private def dayOf(text: String): Int = DateRule.parseDay(text) match
-    case Some(day) => day
-    case None => fail(s"$text is not a date")
 
   private def keptMode(mode: String): Boolean =
     Check.same(mode, "MAIL") || Check.same(mode, "SHIP")

@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.execution
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.execution.BatchColumns.int64
 import com.ewoodbury.scarlet.support.Check
 
 /**
@@ -174,11 +175,6 @@ class TestLongOuterJoin extends KeyedOuterJoinSuite[Long, Long]("long"):
     }
     // Right outer drops an unmatched left row, so a null key on the left is not preserved.
     if (Check.same(side, "full")) then nullKey shouldBe true else nullKey shouldBe false
-
-  private def int64(batch: ColumnBatch, ordinal: Int): Int64Column =
-    batch.columns.lift(ordinal) match
-      case Some(column: Int64Column) => column
-      case other => fail(s"expected Int64 at $ordinal, got $other")
 
   private def pairBatch(
       keys: Array[Long],

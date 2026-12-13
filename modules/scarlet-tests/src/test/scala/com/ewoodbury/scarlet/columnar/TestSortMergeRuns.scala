@@ -8,6 +8,8 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.execution.BatchColumns.int32
+import com.ewoodbury.scarlet.execution.SuiteFixtures.deleteTree
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /** Spilled sorted runs for one sort-merge partition, against stage 1 and the row path. */
@@ -370,11 +372,6 @@ class TestSortMergeRuns extends AnyFlatSpec with Matchers with BeforeAndAfterEac
   private def cell(column: Int32Column, row: Int): Option[Int] =
     if (column.isValid(row)) then Some(column.values(row)) else None
 
-  private def int32(batch: ColumnBatch, ordinal: Int): Int32Column =
-    batch.columns.lift(ordinal) match
-      case Some(column: Int32Column) => column
-      case other => fail(s"expected Int32 at $ordinal, got $other")
-
   private def confAt(budget: Long, enabled: Boolean): ScarletConf =
     originalConf.copy(spillEnabled = enabled, spillBudgetBytes = budget)
 
@@ -404,12 +401,6 @@ class TestSortMergeRuns extends AnyFlatSpec with Matchers with BeforeAndAfterEac
       ScarletConf.set(originalConf)
       SortMergeRuns.resetForTest()
       deleteTree(dir)
-
-  private def deleteTree(dir: Path): Unit =
-    SpillStore.listForTest(dir).foreach { path =>
-      val _ = Files.deleteIfExists(path)
-    }
-    val _ = Files.deleteIfExists(dir)
 
   "a merge with more runs than the file cap allows at once" should "delete each pass's input" in {
     val left = (0 until 16).map(row => row -> (row + 1))

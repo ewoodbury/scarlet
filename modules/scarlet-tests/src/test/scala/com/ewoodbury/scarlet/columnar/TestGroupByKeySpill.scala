@@ -7,6 +7,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.execution.SuiteFixtures.row
 import com.ewoodbury.scarlet.execution.{ColumnarPlanner, ExecutionModuleSupport}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
@@ -246,16 +247,6 @@ class TestGroupByKeySpill extends AnyFlatSpec with Matchers with BeforeAndAfterE
 
   private def valuesByKey[K, V](rows: Iterable[(K, Iterable[V])]): Map[K, Seq[V]] =
     rows.map { case (key, values) => key -> values.toSeq }.toMap
-
-  private def row[A](body: => A): A =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()
 
   private def withConf[A](
       kind: Kind,

@@ -9,6 +9,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.execution.SuiteFixtures.deleteTree
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
 
@@ -669,9 +670,3 @@ class TestStringSortSpill extends AnyFlatSpec with Matchers with BeforeAndAfterE
       RankSplitRuns.resetForTest()
       RankSplitLongRuns.resetForTest()
       deleteTree(dir)
-
-  private def deleteTree(dir: Path): Unit =
-    SpillStore.listForTest(dir).foreach { path =>
-      val _ = Files.deleteIfExists(path)
-    }
-    val _ = Files.deleteIfExists(dir)

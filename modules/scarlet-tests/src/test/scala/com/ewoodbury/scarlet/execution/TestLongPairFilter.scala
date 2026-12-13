@@ -9,6 +9,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.{LongHashCount, LongPairProject, Selection}
 import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.execution.SuiteFixtures.columnar
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -516,12 +517,6 @@ class TestLongPairFilter
       ),
       1,
     )
-
-  private def columnar[A](collection: DistCollection[A]): Seq[A] =
-    val ran = ColumnarPlanner
-      .tryRun(collection.plan)
-      .getOrElse(fail(s"stayed on the row path: ${collection.plan}"))
-    ran.flatMap(_.data).toList
 
   private def assertColumnar(collection: DistCollection[_], shape: String): Unit =
     ColumnarPlanner.lower(collection.plan).map(_.shape) shouldBe Some(shape)

@@ -4,6 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.execution.SuiteFixtures.dayOf
 import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
@@ -669,7 +670,3 @@ class TestDuckConformance extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
         2,
       ),
     )
-
-  private def dayOf(text: String): Int = DateRule.parseDay(text) match
-    case Some(day) => day
-    case None => fail(s"$text is not a date")
