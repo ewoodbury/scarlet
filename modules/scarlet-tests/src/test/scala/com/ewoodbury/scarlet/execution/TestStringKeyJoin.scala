@@ -1,54 +1,29 @@
 package com.ewoodbury.scarlet.execution
 
-import org.scalatest.BeforeAndAfterEach
-import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
-
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, TypedJoin}
+import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
  * Columnar inner shuffle-hash join of `(String, Int)` with `(String, Int)`.
  *
- * The row path is the oracle. The two sides keep independent dictionaries and match by string
- * equality. A null key is dropped. `""` matches `""`. A null value stays a clear validity bit. An
- * explicit broadcast hint lowers to `StringBroadcastJoin`. An explicit sort-merge hint lowers to
- * `StringSortMergeJoin`. Outer joins lower. A key or value filter is applied before the probe, so
- * this hint reads dense batches.
+ * [[KeyedJoinSuite]] registers the six shared cases; this suite keeps the cases only the string
+ * kind has, its key data, and its batch builders. The row path is the oracle. The two sides keep
+ * independent dictionaries and match by string equality. A null key is dropped. `""` matches `""`.
+ * A null value stays a clear validity bit.
  */
-class TestStringKeyJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestStringKeyJoin extends KeyedJoinSuite[String, Int]("string"):
 
-  private val originalConf = ScarletConf.get
   private val accent = "é"
   private val decomposed = "e\u0301"
   private val tripleSchema = Vector(LogicalType.Utf8Dict, LogicalType.Int32, LogicalType.Int32)
 
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ScarletConf.set(originalConf.copy(columnarExecution = true, defaultShufflePartitions = 4))
-    ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
-
-  "string inner join" should "emit the cartesian product of duplicate keys" in {
-    val left = DistCollection(Seq("a" -> 1, "a" -> 2, "b" -> 3), 2)
-    val right = DistCollection(Seq("a" -> 10, "a" -> 11, "c" -> 4), 2)
-    val expected = Seq(
-      "a" -> ((1, 10)),
-      "a" -> ((1, 11)),
-      "a" -> ((2, 10)),
-      "a" -> ((2, 11)),
-    )
-
-    agree(left.join(right), expected)
-    agree(left.shuffleHashJoin(right), expected)
-  }
+  override protected def shapePrefix: String = "String"
+  override protected def outerKind: PhysicalOp.Kind = PhysicalOp.Kind.StringOuter
+  override protected def resetHashSpill(): Unit = StringHashJoinSpill.resetForTest()
+  override protected def hashSpillFiles(): Long = StringHashJoinSpill.filesWrittenForTest
+  override protected def innerSmLabel: String = "inner"
 
   it should "concatenate a union of two string joins" in {
     val left = DistCollection(Seq("a" -> 1, "b" -> 2), 2)
@@ -68,7 +43,6 @@ class TestStringKeyJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     // `""` and a null key both hash to 0. Only the present empty string matches.
     val left = DistCollection(Seq("" -> 1, nullKey(9), "red" -> 2), 2)
     val right = DistCollection(Seq("" -> 10, nullKey(8), "blue" -> 3), 2)
-
     agree(left.join(right), Seq("" -> ((1, 10))))
   }
 
@@ -89,7 +63,6 @@ class TestStringKeyJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEac
         ),
       ),
     )
-
     agree(left.join(right), Seq("b" -> ((1, 20)), "a" -> ((2, 10)), "a" -> ((3, 10))))
   }
 
@@ -123,7 +96,6 @@ class TestStringKeyJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     val crossed = DistCollection(Seq(accent -> 1), 1).join(
       DistCollection(Seq(decomposed -> 10), 1),
     )
-
     agree(both, Seq(accent -> ((1, 10)), decomposed -> ((2, 20))))
     agree(crossed, Seq.empty)
   }
@@ -188,185 +160,6 @@ class TestStringKeyJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     agree(byValue, Seq("a" -> ((1, 5))))
   }
 
-  it should "match the row path for an explicit broadcast hint" in {
-    Seq(1, 4).foreach { width =>
-      // An empty iterable has no witness and stays on the row path. A filter that keeps nothing
-      // is an empty side that still lowers.
-      val present = DistCollection(Seq("a" -> 2, "b" -> 5, "" -> 7), width)
-      val empty = present.filterKeys((_: String) => false)
-      val noRows = Seq.empty[(String, (Int, Int))]
-      broadcastAgrees(empty.broadcastJoin(present), noRows, width)
-      broadcastAgrees(present.broadcastJoin(empty), noRows, width)
-      broadcastAgrees(empty.broadcastJoin(empty), noRows, width)
-
-      val left = DistCollection(Seq("a" -> 10, "a" -> 11, "b" -> 20), width)
-      val right = DistCollection(Seq("a" -> 100, "a" -> 101, "c" -> 30), width)
-      val duplicates = Seq(
-        "a" -> ((10, 100)),
-        "a" -> ((10, 101)),
-        "a" -> ((11, 100)),
-        "a" -> ((11, 101)),
-      )
-      broadcastAgrees(left.broadcastJoin(right), duplicates, width)
-
-      val nullKeysLeft = DistCollection(Seq("a" -> 10, nullKey(99), "d" -> 40), width)
-      val nullKeysRight = DistCollection(Seq("a" -> 100, nullKey(7), "d" -> 8), width)
-      broadcastAgrees(
-        nullKeysLeft.broadcastJoin(nullKeysRight),
-        Seq("a" -> ((10, 100)), "d" -> ((40, 8))),
-        width,
-      )
-
-      broadcastAgrees(
-        DistCollection(Seq("" -> 1, nullKey(9)), width).broadcastJoin(
-          DistCollection(Seq("" -> 10, nullKey(8)), width),
-        ),
-        Seq("" -> ((1, 10))),
-        width,
-      )
-      accent should not be decomposed
-      broadcastAgrees(
-        DistCollection(Seq(accent -> 1), width).broadcastJoin(
-          DistCollection(Seq(decomposed -> 10), width),
-        ),
-        Seq.empty,
-        width,
-      )
-      broadcastAgrees(
-        DistCollection(Seq(accent -> 1, decomposed -> 2), width).broadcastJoin(
-          DistCollection(Seq(accent -> 10, decomposed -> 20), width),
-        ),
-        Seq(accent -> ((1, 10)), decomposed -> ((2, 20))),
-        width,
-      )
-
-      val nullValuesLeft = DistCollection(
-        Plan.Source(Seq(Partition(Seq("red" -> 10, erasedNullValue("blue"))))),
-      )
-      val nullValuesRight = DistCollection(
-        Plan.Source(Seq(Partition(Seq(erasedNullValue("red"), "blue" -> 20)))),
-      )
-      val joined = nullValuesLeft.broadcastJoin(nullValuesRight)
-      val collected = joined.collect().toList
-      val nullValues = Seq("red,10,null", "blue,null,20")
-      shown(collected) should contain theSameElementsAs nullValues
-      shown(collected) should contain theSameElementsAs shown(row(joined.collect().toList))
-      stringTripleBatches(joined.plan).length shouldBe 1
-    }
-  }
-
-  it should "lower an explicit broadcast hint to a scan join and an absent hint to a shuffle" in {
-    val left = DistCollection(Seq("a" -> 1, "b" -> 2), 4)
-    val right = DistCollection(Seq("a" -> 10, "c" -> 3), 4)
-    val broadcast = left.broadcastJoin(right)
-    val plain = left.join(right)
-
-    ColumnarPlanner.lower(broadcast.plan).map(_.shape) shouldBe Some(
-      "StringBroadcastJoin(Scan, Scan)",
-    )
-    ColumnarPlanner.lower(plain.plan).map(_.shape) shouldBe Some(
-      "StringBroadcastJoin(Scan, Scan)",
-    )
-    val lowered =
-      ColumnarPlanner.lower(broadcast.plan).getOrElse(fail("broadcast was refused"))
-    lowered.shape should not include "Exchange"
-    PartitionPreserving.of(lowered) shouldBe Option.empty[Int]
-    ColumnarPlanner.tryTake(broadcast.plan, 1) shouldBe Option.empty[Seq[(String, (Int, Int))]]
-  }
-
-  it should "fail an over-budget broadcast build without a columnar fallback or a spill file" in {
-    val left = DistCollection(Seq("a" -> 10, "b" -> 20), 1)
-    val right = DistCollection(Seq("a" -> 100, "a" -> 101, "c" -> 30), 1)
-    val rightOp =
-      ColumnarPlanner.lower(right.plan).getOrElse(fail("right scan did not lower"))
-    val batches = ColumnarInterpreter.interpret(right.plan, rightOp) match
-      case ColumnarInterpreter.Columns.StringPairs(parts) => parts
-      case other => fail(s"expected string pairs, got $other")
-    val buildBatch = ColumnBatches.concat(batches)
-    val rows = buildBatch.length
-    val estimate = StringHashJoinSpill.retainedBytes(
-      rows,
-      StringHashCount.dictionaryEntries(buildBatch),
-      StringHashCount.dictionaryBytes(buildBatch),
-    )
-    estimate should be > 1L
-    StringHashJoinSpill.resetForTest()
-    ScarletConf.set(ScarletConf.get.copy(broadcastBuildBudgetBytes = estimate - 1L))
-    val plan = left.broadcastJoin(right).plan
-    val thrown = intercept[IllegalStateException] {
-      val _ = ColumnarPlanner.tryRun(plan)
-    }
-    thrown should not be a[ColumnarFallback]
-    thrown.getMessage shouldBe
-      s"broadcast build table retains about $estimate bytes for $rows rows, " +
-      s"above the budget of ${estimate - 1L} bytes"
-    StringHashJoinSpill.filesWrittenForTest shouldBe 0L
-    an[IllegalStateException] should be thrownBy left.broadcastJoin(right).collect()
-    StringHashJoinSpill.filesWrittenForTest shouldBe 0L
-  }
-
-  it should "keep a broadcast hint on a string outer join on the same nodes" in {
-    val left = DistCollection(Seq("a" -> 1, "b" -> 2), 4)
-    val right = DistCollection(Seq("a" -> 10, "c" -> 3), 4)
-    val hint = Some(Plan.JoinStrategy.Broadcast)
-    val leftOuter =
-      DistCollection(TypedJoin.leftOuter(left.plan, right.plan, TypedJoin.hint(hint)))
-    val rightOuter =
-      DistCollection(TypedJoin.rightOuter(left.plan, right.plan, TypedJoin.hint(hint)))
-    val fullOuter =
-      DistCollection(TypedJoin.fullOuter(left.plan, right.plan, TypedJoin.hint(hint)))
-    ColumnarPlanner.lower(leftOuter.plan).map(_.shape) shouldBe Some(
-      "StringBroadcastLeftOuter(Scan, Scan)",
-    )
-    ColumnarPlanner.lower(rightOuter.plan).map(_.shape) shouldBe Some(
-      "StringBroadcastRightOuter(Scan, Scan)",
-    )
-    ColumnarPlanner.lower(fullOuter.plan).map(_.shape) shouldBe Some(
-      "StringBroadcastFullOuter(Scan, Scan)",
-    )
-    leftOuter.collect().toList should contain theSameElementsAs row(leftOuter.collect().toList)
-    rightOuter.collect().toList should contain theSameElementsAs row(rightOuter.collect().toList)
-    fullOuter.collect().toList should contain theSameElementsAs row(fullOuter.collect().toList)
-  }
-
-  it should "lower inner sort-merge and keep an unhinted outer join on the hash node" in {
-    val left = DistCollection(Seq("a" -> 1, "b" -> 2), 2)
-    val right = DistCollection(Seq("a" -> 10, "c" -> 3), 2)
-
-    ColumnarPlanner.lower(left.sortMergeJoin(right).plan).map(_.shape) shouldBe Some(
-      "StringSortMergeJoin(Exchange(Scan), Exchange(Scan))",
-    )
-    ColumnarPlanner.lower(left.join(right).plan).map(_.shape) shouldBe Some(
-      "StringBroadcastJoin(Scan, Scan)",
-    )
-    ColumnarPlanner.lower(left.shuffleHashJoin(right).plan).map(_.shape) shouldBe Some(
-      "StringHashJoin(Exchange(Scan), Exchange(Scan))",
-    )
-    ColumnarPlanner.lower(left.broadcastJoin(right).plan).map(_.shape) shouldBe Some(
-      "StringBroadcastJoin(Scan, Scan)",
-    )
-
-    val leftOuter = left.leftOuterJoin(right)
-    val rightOuter = left.rightOuterJoin(right)
-    val fullOuter = left.fullOuterJoin(right)
-    ColumnarPlanner.lower(leftOuter.plan).map(_.shape) shouldBe Some(
-      "StringHashLeftOuter(Exchange(Scan), Exchange(Scan))",
-    )
-    ColumnarPlanner.lower(rightOuter.plan).map(_.shape) shouldBe Some(
-      "StringHashRightOuter(Exchange(Scan), Exchange(Scan))",
-    )
-    ColumnarPlanner.lower(fullOuter.plan).map(_.shape) shouldBe Some(
-      "StringHashFullOuter(Exchange(Scan), Exchange(Scan))",
-    )
-    ColumnarPlanner.lower(leftOuter.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.StringOuter)
-    leftOuter.collect().toList should contain theSameElementsAs row(leftOuter.collect().toList)
-    rightOuter.collect().toList should contain theSameElementsAs row(rightOuter.collect().toList)
-    fullOuter.collect().toList should contain theSameElementsAs row(fullOuter.collect().toList)
-    ColumnarPlanner.tryRun(leftOuter.plan).isDefined shouldBe true
-    ColumnarPlanner.tryRun(rightOuter.plan).isDefined shouldBe true
-    ColumnarPlanner.tryRun(fullOuter.plan).isDefined shouldBe true
-  }
-
   it should "keep keys, values, and a filter above the join on the row path" in {
     val joined = DistCollection(Seq("a" -> 1, "b" -> 2), 2).join(DistCollection(Seq("a" -> 10), 1))
     val keys = joined.keys
@@ -410,26 +203,118 @@ class TestStringKeyJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     )
   }
 
-  private def broadcastAgrees(
-      joined: DistCollection[(String, (Int, Int))],
-      expected: Seq[(String, (Int, Int))],
-      width: Int,
-  ): Unit =
-    val columnar = joined.collect().toList
-    columnar should contain theSameElementsAs expected
-    columnar should contain theSameElementsAs row(joined.collect().toList)
-    stringTripleBatches(joined.plan).length shouldBe width
+  // --- shared-case data ------------------------------------------------------------------
 
-  private def agree(
-      joined: DistCollection[(String, (Int, Int))],
-      expected: Seq[(String, (Int, Int))],
-  ): Unit =
+  override protected def duplicateLeft: DistCollection[(String, Int)] =
+    DistCollection(Seq("a" -> 1, "a" -> 2, "b" -> 3), 2)
+  override protected def duplicateRight: DistCollection[(String, Int)] =
+    DistCollection(Seq("a" -> 10, "a" -> 11, "c" -> 4), 2)
+  override protected def duplicateExpected: Iterable[Product] =
+    Seq(
+      "a" -> ((1, 10)),
+      "a" -> ((1, 11)),
+      "a" -> ((2, 10)),
+      "a" -> ((2, 11)),
+    )
+
+  override protected def broadcastEmptyPairs(width: Int): DistCollection[(String, Int)] =
+    broadcastPresentPairs(width).filterKeys((_: String) => false)
+  override protected def broadcastPresentPairs(width: Int): DistCollection[(String, Int)] =
+    DistCollection(Seq("a" -> 2, "b" -> 5, "" -> 7), width)
+  override protected def broadcastDuplicatesLeft(width: Int): DistCollection[(String, Int)] =
+    DistCollection(Seq("a" -> 10, "a" -> 11, "b" -> 20), width)
+  override protected def broadcastDuplicatesRight(width: Int): DistCollection[(String, Int)] =
+    DistCollection(Seq("a" -> 100, "a" -> 101, "c" -> 30), width)
+  override protected def broadcastDuplicatesExpected: Iterable[Product] =
+    Seq(
+      "a" -> ((10, 100)),
+      "a" -> ((10, 101)),
+      "a" -> ((11, 100)),
+      "a" -> ((11, 101)),
+    )
+  override protected def broadcastNullKeysLeft(width: Int): DistCollection[(String, Int)] =
+    DistCollection(Seq("a" -> 10, nullKey(99), "d" -> 40), width)
+  override protected def broadcastNullKeysRight(width: Int): DistCollection[(String, Int)] =
+    DistCollection(Seq("a" -> 100, nullKey(7), "d" -> 8), width)
+  override protected def broadcastNullKeysExpected: Iterable[Product] =
+    Seq("a" -> ((10, 100)), "d" -> ((40, 8)))
+
+  override protected def extraBroadcastGroups(width: Int): Unit =
+    broadcastAgrees(
+      DistCollection(Seq("" -> 1, nullKey(9)), width).broadcastJoin(
+        DistCollection(Seq("" -> 10, nullKey(8)), width),
+      ),
+      Seq("" -> ((1, 10))),
+      width,
+    )
+    accent should not be decomposed
+    broadcastAgrees(
+      DistCollection(Seq(accent -> 1), width).broadcastJoin(
+        DistCollection(Seq(decomposed -> 10), width),
+      ),
+      Seq.empty,
+      width,
+    )
+    broadcastAgrees(
+      DistCollection(Seq(accent -> 1, decomposed -> 2), width).broadcastJoin(
+        DistCollection(Seq(accent -> 10, decomposed -> 20), width),
+      ),
+      Seq(accent -> ((1, 10)), decomposed -> ((2, 20))),
+      width,
+    )
+
+  override protected def broadcastNullValues(width: Int): Unit =
+    val nullValuesLeft = DistCollection(
+      Plan.Source(Seq(Partition(Seq("red" -> 10, erasedNullValue("blue"))))),
+    )
+    val nullValuesRight = DistCollection(
+      Plan.Source(Seq(Partition(Seq(erasedNullValue("red"), "blue" -> 20)))),
+    )
+    val joined = nullValuesLeft.broadcastJoin(nullValuesRight)
+    val collected = joined.collect().toList
+    val nullValues = Seq("red,10,null", "blue,null,20")
+    shown(collected) should contain theSameElementsAs nullValues
+    shown(collected) should contain theSameElementsAs shown(row(joined.collect().toList))
+    tripleBatches(joined.plan).length shouldBe 1
+
+  override protected def lowerLeft: DistCollection[(String, Int)] =
+    DistCollection(Seq("a" -> 1, "b" -> 2), 4)
+  override protected def lowerRight: DistCollection[(String, Int)] =
+    DistCollection(Seq("a" -> 10, "c" -> 3), 4)
+
+  override protected def budgetLeft: DistCollection[(String, Int)] =
+    DistCollection(Seq("a" -> 10, "b" -> 20), 1)
+  override protected def budgetRight: DistCollection[(String, Int)] =
+    DistCollection(Seq("a" -> 100, "a" -> 101, "c" -> 30), 1)
+  override protected def budgetEstimate: (Int, Long) =
+    val rightOp =
+      ColumnarPlanner.lower(budgetRight.plan).getOrElse(fail("right scan did not lower"))
+    val batches = ColumnarInterpreter.interpret(budgetRight.plan, rightOp) match
+      case ColumnarInterpreter.Columns.StringPairs(parts) => parts
+      case other => fail(s"expected string pairs, got $other")
+    val buildBatch = ColumnBatches.concat(batches)
+    val rows = buildBatch.length
+    val estimate = StringHashJoinSpill.retainedBytes(
+      rows,
+      StringHashCount.dictionaryEntries(buildBatch),
+      StringHashCount.dictionaryBytes(buildBatch),
+    )
+    (rows, estimate)
+
+  override protected def hashOuterLeft: DistCollection[(String, Int)] =
+    DistCollection(Seq("a" -> 1, "b" -> 2), 2)
+  override protected def hashOuterRight: DistCollection[(String, Int)] =
+    DistCollection(Seq("a" -> 10, "c" -> 3), 2)
+
+  // --- agree hooks and helpers ------------------------------------------------------------
+
+  override protected def agree(joined: DistCollection[Row], expected: Iterable[Product]): Unit =
     val columnar = joined.collect().toList
     columnar should contain theSameElementsAs expected
     columnar should contain theSameElementsAs row(joined.collect().toList)
     ColumnarPlanner.lower(joined.plan) match
       case Some(PhysicalOp.TypedJoin(_, _, KernelChoice.StringHashJoin, _)) =>
-        val parts = stringTripleBatches(joined.plan)
+        val parts = tripleBatches(joined.plan)
         parts.length shouldBe ScarletConf.get.defaultShufflePartitions
         parts.zipWithIndex.foreach { (batch, index) =>
           assertPresent(batch, index, parts.length)
@@ -437,7 +322,7 @@ class TestStringKeyJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEac
       case Some(PhysicalOp.TypedJoin(_, _, KernelChoice.StringBroadcastJoin, _)) => ()
       case other => fail(s"expected a string join, got $other")
 
-  private def stringTripleBatches(plan: Plan[_]): Vector[ColumnBatch] =
+  override protected def tripleBatches(plan: Plan[_]): Vector[ColumnBatch] =
     val lowered =
       ColumnarPlanner.lower(plan).getOrElse(fail(s"expected a lowered plan, got $plan"))
     ColumnarInterpreter.interpret(plan, lowered) match
@@ -528,13 +413,3 @@ class TestStringKeyJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEac
         }
         .mkString(",")
     }
-
-  private def row[A](body: => A): A =
-    val saved = ScarletConf.get
-    try
-      ScarletConf.set(saved.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(saved)
-      ScarletRuntime.get.shuffle.clear()
