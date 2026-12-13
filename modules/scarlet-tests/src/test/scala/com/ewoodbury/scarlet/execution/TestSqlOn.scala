@@ -8,7 +8,7 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.Sql
 
 /** A one-sided join conjunct filters that side before the join. */
-class TestSqlOn extends AnyFlatSpec with Matchers with SqlBatch with SqlCells:
+class TestSqlOn extends AnyFlatSpec with Matchers with SqlBatch with SqlFixtureCells:
 
   "a right filter" should "keep an unmatched left row" in {
     run(
@@ -85,13 +85,7 @@ class TestSqlOn extends AnyFlatSpec with Matchers with SqlBatch with SqlCells:
   }
 
   /** Columnar and row. The statement's order is the assertion. */
-  private def run(sql: String): List[Vector[Cell]] =
-    val columnar = cells(sql, columnar = true, tables)
-    val plain = cells(sql, columnar = false, tables)
-    columnar shouldBe plain
-    columnar
-
-  private def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, DistCollection[WideRow]] =
     Map(
       "customer" -> SqlTables.ints("id", Array(1, 2, 3)),
       "orders" -> DistCollection.ofColumns(

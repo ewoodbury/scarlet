@@ -10,10 +10,7 @@ import com.ewoodbury.scarlet.core.*
  * binding applies to a set operation.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals"))
-class TestSqlLimitAll extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
-
-  private def same(sql: String, expected: List[Vector[Cell]]): String =
-    agreePaths(sql, expected, tables)
+class TestSqlLimitAll extends AnyFlatSpec with SqlBatch with SqlFixtureCheck:
 
   private val ids = List(1, 2, 3, 4).map(id => Vector(Cell.Int32(id)))
   private val lastTwo = List(3, 4).map(id => Vector(Cell.Int32(id)))
@@ -43,7 +40,7 @@ class TestSqlLimitAll extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     same(sql, lastTwo) shouldBe "WideLimit(2,WideSort(WideDistinct(Union(Scan, Scan))))"
   }
 
-  private def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, DistCollection[WideRow]] =
     Map(
       "t" -> SqlTables.ints("id", Array(1, 2, 3, 4)),
     )

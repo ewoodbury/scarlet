@@ -6,10 +6,10 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SqlFixtures.columns
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.Sql
 
 /** A table alias is the qualifier. Two copies of one table keep their own columns. */
-class TestSqlAlias extends AnyFlatSpec with Matchers with SqlBatch:
+class TestSqlAlias extends AnyFlatSpec with Matchers with SqlBatch with SqlCells:
 
   "an alias" should "name the input in the join" in {
     val sql =
@@ -80,29 +80,6 @@ class TestSqlAlias extends AnyFlatSpec with Matchers with SqlBatch:
     }
     failed.getMessage should include("Alias")
   }
-
-  /** Columnar and row. The statement's order is the assertion. */
-  private def run(
-      sql: String,
-      tables: Map[String, DistCollection[WideRow]],
-  ): List[Vector[Cell]] =
-    val columnar = cells(sql, tables, columnar = true)
-    val plain = cells(sql, tables, columnar = false)
-    columnar shouldBe plain
-    columnar
-
-  private def cells(
-      sql: String,
-      tables: Map[String, DistCollection[WideRow]],
-      columnar: Boolean,
-  ): List[Vector[Cell]] =
-    ScarletConf.set(base.copy(columnarExecution = columnar))
-    Sql.run(sql, tables) match
-      case SqlResult.Rows(result) =>
-        val shape = ColumnarPlanner.lower(result.plan).map(_.shape).getOrElse("none")
-        if columnar then shape should not be "none"
-        result.collect().toList.map(_.cells)
-      case SqlResult.Value(_, _) => fail(s"expected rows: $sql")
 
   private def lines: Map[String, DistCollection[WideRow]] =
     Map(

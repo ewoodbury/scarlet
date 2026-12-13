@@ -10,10 +10,7 @@ import com.ewoodbury.scarlet.core.*
  * call. A non-key column in the select list stays refused.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals"))
-class TestSqlGroupLength extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
-
-  private def same(sql: String, expected: List[Vector[Cell]]): String =
-    agreePaths(sql, expected, tables)
+class TestSqlGroupLength extends AnyFlatSpec with SqlBatch with SqlFixtureCheck:
 
   "length as a group key" should "group by the selected call" in {
     val sql = "select length(s) as n, count(*) as c from t group by length(s) order by n"
@@ -30,7 +27,7 @@ class TestSqlGroupLength extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     Vector(Cell.Int32(3), Cell.Int64(1L)),
   )
 
-  private def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, DistCollection[WideRow]] =
     Map(
       "t" -> DistCollection.ofColumns(
         Vector(WideInput.strings("s", Array("a", "b", "cat"))),
