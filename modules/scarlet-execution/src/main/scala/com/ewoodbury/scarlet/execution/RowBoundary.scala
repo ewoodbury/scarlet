@@ -2,27 +2,33 @@ package com.ewoodbury.scarlet.execution
 
 import java.util.concurrent.atomic.AtomicLong
 
-import com.ewoodbury.scarlet.core.{ColumnPick, Partition, Plan, Rel}
-
-import RowCells.{freeze, sameOrder}
+import com.ewoodbury.scarlet.core.{ColumnPick, JoinPlace, Partition, Plan, Rel, TypedJoin}
 
 /**
- * A row parent that keeps a columnar child.
+ * The one row/column boundary: a row operator over a columnar child.
  *
  * This is not a kernel and it does not build a [[PhysicalOp]]. Decode is
  * [[ColumnarPlanner.tryRun]] of the child. A `null Int32` pair is a [[ColumnarFallback]], so
- * `tryRun` returns `None`. A user [[IllegalArgumentException]] from a lambda propagates. A numeric
- * array source has no null cell, so a successful decode is kept without running that child again.
- * A boxed source, a string source, or a join still compares the decode with the row executor, in
- * order. A disagreement is [[scala.None]], and the caller runs the original plan on rows. This
- * does not wrap that plan in another operator. `flatMapValues` uses the same decode. Untyped
- * `sortBy` sorts the kept partitions with the row scheduler. Typed sorts stay on their kernels.
- * `cogroup` decodes each child on its own and runs the row cogroup. One disagreement runs the
- * original plan on rows. A refused `map` or `mapValues` uses this same decode. A plan
- * [[ColumnarPlanner.tryRun]] accepts never reaches it. [[MixedAction]] and [[MixedJoin]] stay on
- * their own paths.
+ * `tryRun` returns `None`. A user [[IllegalArgumentException]] from a lambda propagates. There are
+ * three entry families, and they share the decode, the row compare and [[RowCells]]:
  *
- * [[childOracleRunsForTest]] counts the row-child compare. A numeric array child must not
+ *   - Decoded child (`flatMap`, `flatMapValues`, `sortBy`, `map`, `mapValues`, `cogroup`): a
+ *     numeric array source has no null cell, so a successful decode is kept without running that
+ *     child again. A boxed source, a string source, or a join still compares the decode with the
+ *     row executor, in order. A disagreement is [[scala.None]], and the caller runs the original
+ *     plan on rows. Untyped `sortBy` sorts the kept partitions with the row scheduler; typed sorts
+ *     stay on their kernels. `cogroup` decodes each child on its own. A refused `map` or
+ *     `mapValues` uses this decode only after `tryRun` refused the whole map.
+ *   - [[joinOneSide]]: a join where exactly one child lowers. That side is decoded and the join
+ *     runs on the row executor. There is no hash join of one columnar side and one row side. A
+ *     side whose decoded multiset differs from the row executor's is [[scala.None]].
+ *   - [[afterMiss]] and [[tail]]: `mapPartitions`, and `take`/`count` after the columnar actions
+ *     miss. The plan is split here rather than wrapped in `MapPartitionsOp`: the wrapper does not
+ *     lower, and a row run of it publishes no child batch. A bare source is the stored rows and is
+ *     not decoded. A non-source child is kept only when every decoded partition equals the row
+ *     executor's partition, in order; otherwise it runs on rows.
+ *
+ * [[childOracleRunsForTest]] counts the decoded-child compare. A numeric array child must not
  * increment it. A boxed child that still decodes must. That compare runs the child twice: once on
  * the columnar path and once on the row executor.
  */
@@ -58,11 +64,7 @@ private[execution] object RowBoundary:
   ): Option[Seq[Partition[B]]] =
     matched(source, query).map(parts => parts.map(part => Partition(applyOnce(part.data, f))))
 
-  /**
-   * `flatMapValues` over a child whose decoded partitions match the row executor.
-   *
-   * The value function runs on the decoded pairs. This is the same decode as [[flatMap]].
-   */
+  /** `flatMapValues` over a decoded child. The value function runs on the decoded pairs. */
   def flatMapValues[K, V, B](
       source: Plan[(K, V)],
       f: V => IterableOnce[B],
@@ -71,10 +73,8 @@ private[execution] object RowBoundary:
     matched(source, query).map(parts => parts.map(part => Partition(applyValues(part.data, f))))
 
   /**
-   * Untyped `sortBy` over a child whose decoded partitions match the row executor.
-   *
-   * The row scheduler sorts a source of those partitions, so the order is the row `sortBy` order.
-   * This does not call [[SortLowering]] and it does not add a sort kernel.
+   * Untyped `sortBy` over a decoded child. The row scheduler sorts a source of those partitions,
+   * so the order is the row `sortBy` order. This does not call [[SortLowering]].
    */
   def sortBy[A, B](
       source: Plan[A],
@@ -86,12 +86,7 @@ private[execution] object RowBoundary:
       runRow(Plan.SortByOp(Plan.Source(parts), keyFunc, ordering), query)
     }
 
-  /**
-   * `map` over a child whose decoded partitions match the row executor.
-   *
-   * The caller asks [[ColumnarPlanner.tryRun]] on the whole map first. This runs only when that
-   * returns [[scala.None]].
-   */
+  /** `map` over a decoded child, after [[ColumnarPlanner.tryRun]] refused the whole map. */
   def map[A, B](
       source: Plan[A],
       f: A => B,
@@ -99,12 +94,7 @@ private[execution] object RowBoundary:
   ): Option[Seq[Partition[B]]] =
     matched(source, query).map(parts => parts.map(part => Partition(applyMap(part.data, f))))
 
-  /**
-   * `mapValues` over a child whose decoded partitions match the row executor.
-   *
-   * The value function runs on the decoded pairs. This is the same decode as [[map]]. The caller
-   * asks [[ColumnarPlanner.tryRun]] on the whole map first.
-   */
+  /** `mapValues` over a decoded child. The value function runs on the decoded pairs. */
   def mapValues[K, V, B](
       source: Plan[(K, V)],
       f: V => B,
@@ -133,20 +123,67 @@ private[execution] object RowBoundary:
         Some(runRow(Plan.CoGroupOp(asPlan(leftSide), asPlan(rightSide)), query))
 
   /**
-   * Decoded partitions.
-   *
-   * A numeric array child is kept. Anything else is kept only when it matches the row executor.
-   * [[scala.None]] is a refused decode, a null pair the decoder rejects, or a different row.
+   * A join whose children are not both lowered. Exactly one child lowers; that side is decoded,
+   * checked as a multiset against the row executor, and the join runs on rows over those rows.
+   * [[scala.None]] when neither or both sides lower, the decode is refused, or the multiset
+   * differs (a lowered `filterKeys` can drop a null the row executor keeps). A present-key side
+   * still publishes its batches before the row join.
+   */
+  def joinOneSide[A](plan: Plan[A], query: QueryContext): Option[Seq[Partition[A]]] =
+    oneSide(plan, query).flatMap { (side, part) =>
+      decode(part, query) match
+        case Some(decoded) if sameRows(decoded, part, query) =>
+          Some(runRow(rewrite(plan, side, decoded), query))
+        case _ => None
+    }
+
+  /** Output partitions of `plan` when `tryTake` or `tryCount` has already missed. */
+  def afterMiss[A](plan: Plan[A], query: QueryContext): Seq[Partition[A]] = plan match
+    case source: Plan.Source[A] => source.partitions
+    case Plan.MapPartitionsOp(inner, f) => tail(inner, f, query)
+    case other => RowCells.freeze(joinOneSide(other, query).getOrElse(runRow(other, query)))
+
+  /**
+   * One `mapPartitions` over its child's partitions. The child runs on its own, so a bound child
+   * has published its batches and a refused child has published none. The function then runs once
+   * per partition, the same way [[Stage.mapPartitions]] does. A nested tail is split again.
+   */
+  def tail[A, B](
+      source: Plan[A],
+      f: Iterator[A] => Iterator[B],
+      query: QueryContext,
+  ): Seq[Partition[B]] =
+    tailChild(source, query).map(part => Partition(IterUtil.iterableOf(f(part.data.iterator))))
+
+  private def tailChild[A](plan: Plan[A], query: QueryContext): Seq[Partition[A]] = plan match
+    case source: Plan.Source[A] => source.partitions
+    case Plan.MapPartitionsOp(inner, f) => tail(inner, f, query)
+    case other =>
+      decode(other, query) match
+        case None => RowCells.freeze(joinOneSide(other, query).getOrElse(runRow(other, query)))
+        case Some(decoded) =>
+          val columns = RowCells.freeze(decoded)
+          val rows = RowCells.freeze(runRow(other, query))
+          if RowCells.sameOrder(columns, rows) then columns else rows
+
+  /**
+   * Decoded partitions. A numeric array child is kept. Anything else is kept only when it matches
+   * the row executor. [[scala.None]] is a refused decode, a rejected null pair, or a different
+   * row.
    */
   private def matched[A](source: Plan[A], query: QueryContext): Option[Seq[Partition[A]]] =
-    decode(source, query) match
-      case None => None
-      case Some(decoded) if trusted(source) => Some(freeze(decoded))
-      case Some(decoded) =>
-        noteChildOracle()
-        val columns = freeze(decoded)
-        val rows = freeze(runRow(source, query))
-        if sameOrder(columns, rows) then Some(columns) else None
+    decode(source, query).flatMap(checked(source, _, query))
+
+  private def checked[A](
+      plan: Plan[A],
+      decoded: Seq[Partition[A]],
+      query: QueryContext,
+  ): Option[Seq[Partition[A]]] =
+    val columns = RowCells.freeze(decoded)
+    if trusted(plan) then Some(columns)
+    else
+      noteChildOracle()
+      Option.when(RowCells.sameOrder(columns, RowCells.freeze(runRow(plan, query))))(columns)
 
   /** [[scala.None]] when [[ColumnarPlanner.tryRun]] refuses the plan or rejects a null pair. */
   private def decode[A](plan: Plan[A], query: QueryContext): Option[Seq[Partition[A]]] =
@@ -158,21 +195,11 @@ private[execution] object RowBoundary:
     case Kept(plan: Plan[A])
     case Disagree[B]() extends Child[B]
 
-  /**
-   * A matching decode, the original plan when the child does not lower, or a disagreement.
-   *
-   * A refused `tryRun`, including a `null Int32` pair, keeps the plan. A user exception from a
-   * lambda propagates.
-   */
+  /** A matching decode, the original plan when the child does not lower, or a disagreement. */
   private def childOf[A](plan: Plan[A], query: QueryContext): Child[A] =
-    ColumnarPlanner.tryRun(plan, query) match
+    decode(plan, query) match
       case None => Child.Kept(plan)
-      case Some(parts) if trusted(plan) => Child.Ready(freeze(parts))
-      case Some(parts) =>
-        noteChildOracle()
-        val columns = freeze(parts)
-        val rows = freeze(runRow(plan, query))
-        if sameOrder(columns, rows) then Child.Ready(columns) else Child.Disagree()
+      case Some(parts) => checked(plan, parts, query).fold(Child.Disagree[A]())(Child.Ready(_))
 
   private def ready[A](side: Child[A]): Boolean = side match
     case Child.Ready(_) => true
@@ -183,6 +210,72 @@ private[execution] object RowBoundary:
     case Child.Kept(plan) => plan
     case Child.Disagree() =>
       throw new IllegalStateException("a disagreement does not build a cogroup child")
+
+  private enum Side:
+    case Left, Right
+
+  /** The one lowered side of a placed join, or [[scala.None]]. */
+  private def oneSide(plan: Plan[_], query: QueryContext): Option[(Side, Plan[_])] = plan match
+    case AsPlaced(_, left, right, _) =>
+      (
+        ColumnarPlanner.lower(left, query).isDefined,
+        ColumnarPlanner.lower(right, query).isDefined,
+      ) match
+        case (true, false) => Some((Side.Left, left))
+        case (false, true) => Some((Side.Right, right))
+        case _ => None
+    case _ => None
+
+  /**
+   * True when the decoded multiset is the multiset the row executor produces. A null key is not
+   * the same row as key `0`, and a string `"null"` is not a null cell.
+   */
+  private def sameRows(decoded: Seq[Partition[_]], plan: Plan[_], query: QueryContext): Boolean =
+    counts(decoded) == counts(runRow(plan, query))
+
+  private def counts(parts: Seq[Partition[_]]): Map[RowCells.Cell, Int] =
+    parts.iterator
+      .flatMap(_.data.iterator)
+      .map(RowCells.of)
+      .toSeq
+      .groupBy(identity)
+      .map((cell, rows) => cell -> rows.size)
+
+  /**
+   * Named erasure boundary. The decoded partitions replace one `(K, V)` child. The row executor
+   * reads those rows; the static join type is the caller's.
+   */
+  private def rewrite[A](plan: Plan[A], side: Side, parts: Seq[Partition[_]]): Plan[A] =
+    val source = Plan.Source(parts.asInstanceOf[Seq[Partition[(Any, Any)]]])
+    val rewritten: Plan[_] = plan match
+      case AsJoin(left, right, strategy) =>
+        placed(side, source, left, right, JoinPlace.Inner, strategy)
+      case AsLeftJoin(left, right, strategy) =>
+        placed(side, source, left, right, JoinPlace.Left, strategy)
+      case AsRightJoin(left, right, strategy) =>
+        placed(side, source, left, right, JoinPlace.Right, strategy)
+      case AsFullJoin(left, right, strategy) =>
+        placed(side, source, left, right, JoinPlace.Full, strategy)
+      case _ => throw new IllegalStateException("mixed join has no side")
+    rewritten.asInstanceOf[Plan[A]]
+
+  private def placed(
+      side: Side,
+      source: Plan[(Any, Any)],
+      left: Plan[_],
+      right: Plan[_],
+      place: JoinPlace,
+      strategy: Option[Plan.JoinStrategy],
+  ): Plan[_] =
+    val other = (if side == Side.Left then right else left).asInstanceOf[Plan[(Any, Any)]]
+    val (probe, build) = if side == Side.Left then (source, other) else (other, source)
+    val hinted = TypedJoin.hint(strategy)
+    place match
+      case JoinPlace.Inner => TypedJoin.inner(probe, build, hinted)
+      case JoinPlace.Left => TypedJoin.leftOuter(probe, build, hinted)
+      case JoinPlace.Right => TypedJoin.rightOuter(probe, build, hinted)
+      case JoinPlace.Full => TypedJoin.fullOuter(probe, build, hinted)
+      case JoinPlace.Wide => throw new IllegalStateException("mixed join is wide")
 
   private def applyOnce[A, B](rows: Iterable[A], f: A => IterableOnce[B]): Vector[B] =
     rows.iterator.flatMap(row => f(row).iterator).toVector

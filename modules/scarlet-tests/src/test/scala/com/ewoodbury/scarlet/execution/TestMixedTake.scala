@@ -19,7 +19,7 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * `sortBy` publish nothing. A lowered `filterKeys` or `filterValues` drops a null the row
  * predicate unboxes to `0`. [[ColumnarPlanner.tryRun]] of an int `mapValues` over a null key
  * throws. Either child under the tail still returns the row prefix. A one-sided join whose lowered
- * side disagrees makes [[MixedJoin.partitions]] return `None`. [[Describe]] is not the route. A
+ * side disagrees makes [[RowBoundary.joinOneSide]] return `None`. [[Describe]] is not the route. A
  * checksum is not the prefix.
  */
 class TestMixedTake
@@ -162,7 +162,7 @@ class TestMixedTake
   "a present one-sided join" should "publish the lowered side" in {
     val joined = left.join(right.flatMap(keep))
     ColumnarPlanner.lower(joined.plan) shouldBe Option.empty[PhysicalOp]
-    MixedJoin.partitions(joined.plan, QueryContext.compatibility).isDefined shouldBe true
+    RowBoundary.joinOneSide(joined.plan, QueryContext.compatibility).isDefined shouldBe true
     HashJoin.resetKernelCallsForTest()
     val counted = observeCount(joined)
     HashJoin.kernelCallsForTest shouldBe 0
@@ -180,7 +180,7 @@ class TestMixedTake
   "a null one-sided join" should "follow MixedJoin returning None" in {
     val partner = right.flatMap(keep)
     val joined = partner.fullOuterJoin(nullKey)
-    MixedJoin.partitions(joined.plan, QueryContext.compatibility).isDefined shouldBe false
+    RowBoundary.joinOneSide(joined.plan, QueryContext.compatibility).isDefined shouldBe false
     HashJoin.resetKernelCallsForTest()
     val counted = observeCount(joined)
     HashJoin.kernelCallsForTest shouldBe 0

@@ -195,8 +195,8 @@ class TestQueryContext extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     ColumnarPlanner.lower(right.plan).isDefined shouldBe false
     val joinPlan = left.join(right).plan
     val cogroupPlan = left.cogroup(right).plan
-    MixedJoin
-      .partitions(joinPlan, QueryContext.of(ScarletConf.get, ScarletRuntime.get))
+    RowBoundary
+      .joinOneSide(joinPlan, QueryContext.of(ScarletConf.get, ScarletRuntime.get))
       .isDefined shouldBe true
     val query = QueryContext.of(
       ScarletConf.get.copy(defaultShufflePartitions = 7),
