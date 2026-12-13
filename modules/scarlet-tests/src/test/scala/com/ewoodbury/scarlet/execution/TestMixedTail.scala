@@ -18,7 +18,11 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * publish a batch. `countByKey` of an `Int => Long` `mapValues` lowers the same way, and that tail
  * keeps the count batch. `take` is not this shape.
  */
-class TestMixedTail extends AnyFlatSpec with Matchers with BeforeAndAfterEach with RowPathSupport:
+class TestMixedTail
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with MixedPairSupport:
 
   private val saved = ScarletConf.get
 
@@ -32,7 +36,7 @@ class TestMixedTail extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
     ()
 
   "countByKey under mapPartitions" should "publish the count batch and match rows" in {
-    val counted = pairs.countByKey
+    val counted = mixedPairs.countByKey
     val tailed = bump(counted)
     Describe.describe(tailed.plan, QueryContext.compatibility) shouldBe Option
       .empty[Describe.Described]
@@ -61,7 +65,7 @@ class TestMixedTail extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
   }
 
   "countByKey of Int => Long under mapPartitions" should "publish the count batch and match rows" in {
-    val counted = pairs.mapValues[Int, Int, Long]((value: Int) => value.toLong).countByKey
+    val counted = mixedPairs.mapValues[Int, Int, Long]((value: Int) => value.toLong).countByKey
     val tailed = bump(counted)
     Describe.describe(tailed.plan, QueryContext.compatibility) shouldBe Option
       .empty[Describe.Described]
@@ -96,6 +100,3 @@ class TestMixedTail extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
     counts.mapPartitions { (rows: Iterator[(Int, Int)]) =>
       rows.map { case (key, count) => (key, count + 1) }
     }
-
-  private def pairs: DistCollection[(Int, Int)] =
-    DistCollection.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 2)

@@ -25,7 +25,11 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * lowers. A null key under that refused map is [[scala.None]]. Unboxing that null to `0` and
  * calling it a match is not this test.
  */
-class TestRowBoundary extends AnyFlatSpec with Matchers with BeforeAndAfterEach with NullIntPair:
+class TestRowBoundary
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with MixedPairSupport:
 
   private val saved = ScarletConf.get
 
@@ -39,7 +43,7 @@ class TestRowBoundary extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
     ()
 
   "an int scan under flatMap" should "publish the scan and match the row flatMap" in {
-    val scanned = DistCollection.ofInts(Array(1, 2, 3, 4), 2)
+    val scanned = scanInts
     val mapped = scanned.flatMap((n: Int) => Seq(n, n + 10))
     Describe.describe(mapped.plan, QueryContext.compatibility) shouldBe Option
       .empty[Describe.Described]
@@ -59,7 +63,7 @@ class TestRowBoundary extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
   }
 
   "a null key on filterKeys under flatMap" should "stay on the row plan" in {
-    val scanned = DistCollection(Seq((1, 10), erased(None, Some(20)), (2, 30)), 1)
+    val scanned = nullKey
     val mapped = scanned.filterKeys((key: Int) => key >= 0).flatMap(keep)
     refuse(mapped)
     val found = show(collect(mapped))
@@ -68,7 +72,7 @@ class TestRowBoundary extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
   }
 
   "a null value on filterValues under flatMap" should "stay on the row plan" in {
-    val scanned = DistCollection(Seq((1, 10), erased(Some(2), None), (3, 30)), 1)
+    val scanned = nullValue
     val mapped = scanned.filterValues((value: Int) => value >= 0).flatMap(keep)
     refuse(mapped)
     val found = show(collect(mapped))
@@ -77,7 +81,7 @@ class TestRowBoundary extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
   }
 
   "an int-pair scan under flatMapValues" should "publish the scan and match the row function" in {
-    val scanned = DistCollection.ofIntPairs(Array(1, 2, 3, 4), Array(10, 20, 30, 40), 2)
+    val scanned = scanPairs
     val mapped = scanned.flatMapValues((value: Int) => Seq(value, value + 1))
     Describe.describe(mapped.plan, QueryContext.compatibility) shouldBe Option
       .empty[Describe.Described]
@@ -97,7 +101,7 @@ class TestRowBoundary extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
   }
 
   "a null value on filterValues under flatMapValues" should "stay on the row plan" in {
-    val scanned = DistCollection(Seq((1, 10), erased(Some(2), None), (3, 30)), 1)
+    val scanned = nullValue
     val mapped =
       scanned.filterValues((value: Int) => value >= 0).flatMapValues((value: Int) => Seq(value))
     Describe.describe(mapped.plan, QueryContext.compatibility) shouldBe Option
@@ -110,7 +114,7 @@ class TestRowBoundary extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
   }
 
   "an int scan under sortBy" should "publish the scan and match the row order" in {
-    val scanned = DistCollection.ofInts(Array(3, 1, 4, 2), 2)
+    val scanned = unsortedInts
     val sorted = scanned.sortBy((n: Int) => n)
     Describe.describe(sorted.plan, QueryContext.compatibility) shouldBe Option
       .empty[Describe.Described]
@@ -133,7 +137,7 @@ class TestRowBoundary extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
   }
 
   "a null key on filterKeys under sortBy" should "stay on the row plan" in {
-    val scanned = DistCollection(Seq((1, 10), erased(None, Some(20)), (2, 30)), 1)
+    val scanned = nullKey
     val sorted =
       scanned.filterKeys((key: Int) => key >= 0).sortBy((pair: (Int, Int)) => pair._1)
     Describe.describe(sorted.plan, QueryContext.compatibility) shouldBe Option
@@ -148,8 +152,8 @@ class TestRowBoundary extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
   }
 
   "two int-pair scans under cogroup" should "publish both scans and match the row groups" in {
-    val left = DistCollection.ofIntPairs(Array(1, 2), Array(10, 20), 1)
-    val right = DistCollection.ofIntPairs(Array(2, 3), Array(30, 40), 1)
+    val left = pairScan
+    val right = latePairs
     val grouped = left.cogroup(right)
     Describe.describe(grouped.plan, QueryContext.compatibility) shouldBe Option
       .empty[Describe.Described]
@@ -168,7 +172,7 @@ class TestRowBoundary extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
       grouped.collect().toSeq
     }
     sink.batchCount should be >= 2L
-    intGroups(found) shouldBe Map(
+    groupValues(found) shouldBe Map(
       1 -> (Seq(10), Seq.empty[Int]),
       2 -> (Seq(20), Seq(30)),
       3 -> (Seq.empty[Int], Seq(40)),
@@ -177,8 +181,7 @@ class TestRowBoundary extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
   }
 
   "a null key on one cogroup side" should "refuse the whole cogroup" in {
-    val left = DistCollection(Seq((1, 10), erased(None, Some(20)), (2, 30)), 1)
-      .filterKeys((key: Int) => key >= 0)
+    val left = nullKey.filterKeys((key: Int) => key >= 0)
     val right = DistCollection.ofIntPairs(Array(1), Array(40), 1)
     val grouped = left.cogroup(right)
     Describe.describe(grouped.plan, QueryContext.compatibility) shouldBe Option
@@ -191,7 +194,7 @@ class TestRowBoundary extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
   }
 
   "a scan beside a row map under cogroup" should "publish the scan and match the row groups" in {
-    val left = DistCollection.ofIntPairs(Array(1, 2), Array(10, 20), 1)
+    val left = pairScan
     val right =
       DistCollection.ofIntPairs(Array(2), Array(7), 1).mapValues((value: Int) => value.toString)
     val grouped = left.cogroup(right)
@@ -210,7 +213,7 @@ class TestRowBoundary extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
       grouped.collect().toSeq
     }
     sink.batchCount should be > 0L
-    stringGroups(found) shouldBe Map(
+    groupValues(found) shouldBe Map(
       1 -> (Seq(10), Seq.empty[String]),
       2 -> (Seq(20), Seq("7")),
     )
@@ -218,7 +221,7 @@ class TestRowBoundary extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
   }
 
   "an int-pair scan under mapValues to string" should "publish the scan and match the row map" in {
-    val scanned = DistCollection.ofIntPairs(Array(1, 2, 3, 4), Array(10, 20, 30, 40), 2)
+    val scanned = scanPairs
     val mapped = scanned.mapValues((value: Int) => value.toString)
     Describe.describe(mapped.plan, QueryContext.compatibility) shouldBe Option
       .empty[Describe.Described]
@@ -240,7 +243,7 @@ class TestRowBoundary extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
   }
 
   "an int scan under map to string" should "publish the scan and match the row map" in {
-    val scanned = DistCollection.ofInts(Array(1, 2, 3, 4), 2)
+    val scanned = scanInts
     val mapped = scanned.map((n: Int) => n.toString)
     Describe.describe(mapped.plan, QueryContext.compatibility) shouldBe Option
       .empty[Describe.Described]
@@ -262,7 +265,7 @@ class TestRowBoundary extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
   }
 
   "an int mapValues" should "still lower as MapValue" in {
-    val scanned = DistCollection.ofIntPairs(Array(1, 2), Array(10, 20), 1)
+    val scanned = pairScan
     val mapped = scanned.mapValues((value: Int) => value + 1)
     ColumnarPlanner.lower(mapped.plan).isDefined shouldBe true
     Describe.describe(mapped.plan, QueryContext.compatibility).map(_.choice) shouldBe Some(
@@ -271,7 +274,7 @@ class TestRowBoundary extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
   }
 
   "a null key on filterKeys under mapValues to string" should "stay on the row plan" in {
-    val scanned = DistCollection(Seq((1, 10), erased(None, Some(20)), (2, 30)), 1)
+    val scanned = nullKey
     val mapped =
       scanned.filterKeys((key: Int) => key >= 0).mapValues((value: Int) => value.toString)
     Describe.describe(mapped.plan, QueryContext.compatibility) shouldBe Option
@@ -285,16 +288,9 @@ class TestRowBoundary extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
     found.exists(_.contains("null")) shouldBe true
   }
 
-  private def intGroups(
-      rows: Seq[(Int, (Iterable[Int], Iterable[Int]))],
-  ): Map[Int, (Seq[Int], Seq[Int])] =
-    rows.map { case (key, (leftVals, rightVals)) =>
-      key -> (leftVals.toSeq, rightVals.toSeq)
-    }.toMap
-
-  private def stringGroups(
-      rows: Seq[(Int, (Iterable[Int], Iterable[String]))],
-  ): Map[Int, (Seq[Int], Seq[String])] =
+  private def groupValues[A](
+      rows: Seq[(Int, (Iterable[Int], Iterable[A]))],
+  ): Map[Int, (Seq[Int], Seq[A])] =
     rows.map { case (key, (leftVals, rightVals)) =>
       key -> (leftVals.toSeq, rightVals.toSeq)
     }.toMap
@@ -306,36 +302,3 @@ class TestRowBoundary extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
       case Plan.FlatMapOp(source, f) =>
         RowBoundary.flatMap(source, f, QueryContext.compatibility).shouldBeEmpty
       case other => fail(s"expected flatMap, got $other")
-
-  private def keep(row: (Int, Int)): Seq[(Int, Int)] = Seq(row)
-
-  private def collect[A](mapped: DistCollection[A]): Seq[A] =
-    ScarletRuntime.get.shuffle.clear()
-    mapped.collect().toSeq
-
-  private def show(rows: Seq[(Int, Int)]): Seq[String] = rows.map(showCell)
-
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.Null",
-      "org.wartremover.warts.Product",
-    ),
-  )
-  private def showCell(row: Product): String =
-    val cells = (0 until row.productArity).map { index =>
-      row.productElement(index) match
-        case null => "null"
-        case other => String.valueOf(other)
-    }
-    cells.mkString("[", ",", "]")
-
-  private def row[A](body: => A): A =
-    val current = ScarletConf.get
-    try
-      ScarletConf.set(current.copy(columnarExecution = false))
-      ScarletRuntime.get.shuffle.clear()
-      body
-    finally
-      ScarletConf.set(current)
-      ScarletRuntime.get.shuffle.clear()

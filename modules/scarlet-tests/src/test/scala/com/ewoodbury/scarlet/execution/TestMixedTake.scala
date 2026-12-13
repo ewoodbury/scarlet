@@ -42,7 +42,7 @@ class TestMixedTake
     ()
 
   "sortByIntKey" should "take the tryTake prefix" in {
-    val sorted = pairs.sortByIntKey
+    val sorted = mixedPairs.sortByIntKey
     val full = ColumnarPlanner.tryTake(sorted.plan, 4).getOrElse(fail("sort did not take"))
     full.length shouldBe 4
     val small = decoded(sorted, 2)
@@ -54,7 +54,7 @@ class TestMixedTake
   }
 
   "countByKey" should "count through tryCount" in {
-    val counted = pairs.countByKey
+    val counted = mixedPairs.countByKey
     val expected = ColumnarPlanner.tryCount(counted.plan).getOrElse(fail("count did not bind"))
     val seen = observeCount(counted)
     seen.count shouldBe expected
@@ -62,7 +62,7 @@ class TestMixedTake
   }
 
   "mapPartitions over countByKey" should "count the tail and take a short prefix" in {
-    val counted = pairs.countByKey
+    val counted = mixedPairs.countByKey
     val doubled = twice(counted)
     ColumnarPlanner.lower(doubled.plan) shouldBe Option.empty[PhysicalOp]
     ColumnarPlanner.tryCount(doubled.plan) shouldBe Option.empty[Long]
@@ -98,7 +98,7 @@ class TestMixedTake
   }
 
   "flatMap over countByKey" should "publish no column batch" in {
-    val flat = pairs.countByKey.flatMap((row: (Int, Int)) => Seq(row))
+    val flat = mixedPairs.countByKey.flatMap((row: (Int, Int)) => Seq(row))
     ColumnarPlanner.lower(flat.plan) shouldBe Option.empty[PhysicalOp]
     val counted = observeCount(flat)
     counted.count shouldBe row(flat.count())
@@ -110,7 +110,7 @@ class TestMixedTake
   }
 
   "untyped sortBy over countByKey" should "publish no column batch" in {
-    val sorted = pairs.countByKey.sortBy((row: (Int, Int)) => row._1)
+    val sorted = mixedPairs.countByKey.sortBy((row: (Int, Int)) => row._1)
     ColumnarPlanner.lower(sorted.plan) shouldBe Option.empty[PhysicalOp]
     val counted = observeCount(sorted)
     counted.count shouldBe row(sorted.count())
@@ -160,7 +160,7 @@ class TestMixedTake
   }
 
   "a present one-sided join" should "publish the lowered side" in {
-    val joined = left.join(right.flatMap(keep))
+    val joined = mixedPairs.join(right.flatMap(keep))
     ColumnarPlanner.lower(joined.plan) shouldBe Option.empty[PhysicalOp]
     RowBoundary.joinOneSide(joined.plan, QueryContext.compatibility).isDefined shouldBe true
     HashJoin.resetKernelCallsForTest()
@@ -220,12 +220,6 @@ class TestMixedTake
     seen.rows.exists(_.contains("null")) shouldBe true
     outcome
 
-  private def pairs: DistCollection[(Int, Int)] =
-    DistCollection.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 2)
-
-  private def left: DistCollection[(Int, Int)] =
-    DistCollection.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 2)
-
   private def right: DistCollection[(Int, Int)] =
     DistCollection.ofIntPairs(Array(1, 2, 1), Array(100, 200, 300), 2)
 
@@ -236,8 +230,6 @@ class TestMixedTake
     values.mapPartitions { (rows: Iterator[(Int, Int)]) =>
       rows.flatMap { case (key, count) => Iterator((key, count), (key, count + 100)) }
     }
-
-  private def keep(row: (Int, Int)): Seq[(Int, Int)] = Seq(row)
 
   private def decoded(sorted: DistCollection[(Int, Int)], n: Int): Taken =
     val sink = new CountingSink

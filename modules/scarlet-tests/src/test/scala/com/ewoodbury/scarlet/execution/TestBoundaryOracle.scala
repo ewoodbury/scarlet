@@ -22,8 +22,7 @@ class TestBoundaryOracle
     extends AnyFlatSpec
     with Matchers
     with BeforeAndAfterEach
-    with RowPathSupport
-    with NullIntPair:
+    with MixedPairSupport:
 
   private val saved = ScarletConf.get
 
@@ -38,7 +37,7 @@ class TestBoundaryOracle
     ()
 
   "an int-pair scan under mapValues to string" should "skip the row child" in {
-    val scanned = DistCollection.ofIntPairs(Array(1, 2, 3, 4), Array(10, 20, 30, 40), 2)
+    val scanned = scanPairs
     val mapped = scanned.mapValues[Int, Int, String]((value: Int) => value.toString)
     ColumnarPlanner.lower(mapped.plan).isDefined shouldBe false
     val sink = new CountingSink
@@ -52,43 +51,39 @@ class TestBoundaryOracle
   }
 
   "an int scan under flatMap" should "skip the row child" in {
-    val mapped = DistCollection.ofInts(Array(1, 2, 3, 4), 2).flatMap((n: Int) => Seq(n, n + 10))
+    val mapped = scanInts.flatMap((n: Int) => Seq(n, n + 10))
     ColumnarPlanner.lower(mapped.plan).isDefined shouldBe false
     kept(mapped, 1L)
   }
 
   "an int-pair scan under flatMapValues" should "skip the row child" in {
-    val mapped = DistCollection
-      .ofIntPairs(Array(1, 2, 3, 4), Array(10, 20, 30, 40), 2)
-      .flatMapValues((value: Int) => Seq(value, value + 1))
+    val mapped = scanPairs.flatMapValues((value: Int) => Seq(value, value + 1))
     ColumnarPlanner.lower(mapped.plan).isDefined shouldBe false
     kept(mapped, 1L)
   }
 
   "an int scan under sortBy" should "skip the row child" in {
-    val sorted = DistCollection.ofInts(Array(3, 1, 4, 2), 2).sortBy((n: Int) => n)
+    val sorted = unsortedInts.sortBy((n: Int) => n)
     ColumnarPlanner.lower(sorted.plan).isDefined shouldBe false
     kept(sorted, 1L) shouldBe Seq(1, 2, 3, 4)
   }
 
   "two int-pair scans under cogroup" should "skip both row children" in {
-    val left = DistCollection.ofIntPairs(Array(1, 2), Array(10, 20), 1)
-    val right = DistCollection.ofIntPairs(Array(2, 3), Array(30, 40), 1)
+    val left = pairScan
+    val right = latePairs
     val grouped = left.cogroup(right)
     ColumnarPlanner.lower(grouped.plan).isDefined shouldBe false
     kept(grouped, 2L)
   }
 
   "an int scan under map to long" should "skip the row child and stay unlowered" in {
-    val mapped = DistCollection.ofInts(Array(1, 2, 3, 4), 2).map((value: Int) => value.toLong)
+    val mapped = scanInts.map((value: Int) => value.toLong)
     ColumnarPlanner.lower(mapped.plan).isDefined shouldBe false
     kept(mapped, 1L)
   }
 
   "an int mapValues to long" should "stay on its kernel and off the boundary" in {
-    val mapped = DistCollection
-      .ofIntPairs(Array(1, 2), Array(10, 20), 1)
-      .mapValues[Int, Int, Long]((value: Int) => value.toLong)
+    val mapped = pairScan.mapValues[Int, Int, Long]((value: Int) => value.toLong)
     ColumnarPlanner.lower(mapped.plan).isDefined shouldBe true
     Describe.describe(mapped.plan, QueryContext.compatibility).map(_.choice) shouldBe Some(
       KernelChoice.IntLongMapValue,
@@ -99,7 +94,7 @@ class TestBoundaryOracle
   }
 
   "a null key under mapValues to string" should "still compare the child and fall back" in {
-    val scanned = DistCollection(Seq((1, 10), erased(None, Some(20)), (2, 30)), 1)
+    val scanned = nullKey
     val mapped =
       scanned
         .filterKeys((key: Int) => key >= 0)
@@ -109,8 +104,8 @@ class TestBoundaryOracle
         RowBoundary.mapValues(source, f, QueryContext.compatibility).shouldBeEmpty
       case other => fail(s"expected mapValues, got $other")
     RowBoundary.childOracleRunsForTest should be > 0L
-    val found = collectShown(mapped)
-    found shouldBe row(collectShown(mapped))
+    val found = show(mapped.collect().toSeq)
+    found shouldBe row(show(mapped.collect().toSeq))
     found.exists(_.contains("null")) shouldBe true
   }
 
@@ -131,14 +126,3 @@ class TestBoundaryOracle
     rowSink.batchCount shouldBe 0L
     found shouldBe again
     found
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null", "org.wartremover.warts.Product"))
-  private def collectShown(data: DistCollection[(Int, String)]): Seq[String] =
-    data.collect().toSeq.map { pair =>
-      val cells = (0 until pair.productArity).map { index =>
-        pair.productElement(index) match
-          case null => "null"
-          case other => String.valueOf(other)
-      }
-      cells.mkString("[", ",", "]")
-    }
