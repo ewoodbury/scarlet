@@ -114,14 +114,14 @@ class TestJoinAdmission
     val right = pairs(Array(1, 2), Array(100, 200))
     val joined = left.join(right).plan
     val child = lowered(joined)
-    AggregateBinding
+    PlanAggregate
       .choiceFor(
         child,
         Operator.ReduceByKey,
         ReducerWitness.AddsLongs,
       )
       .shouldBeEmpty
-    AggregateBinding.choiceFor(
+    PlanAggregate.choiceFor(
       child,
       Operator.CountByKey,
       ReducerWitness.NotApplicable,
@@ -150,7 +150,7 @@ class TestJoinAdmission
       )
       .shouldBeEmpty
     ColumnarPlanner.lower(outer.countByKey.plan).shouldBeEmpty
-    AggregateBinding
+    PlanAggregate
       .choiceFor(
         bound.op,
         Operator.CountByKey,

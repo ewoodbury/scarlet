@@ -54,7 +54,7 @@ class TestAggregateBinding extends AnyFlatSpec with Matchers:
   }
 
   it should "keep a key filter over an int-long project on today's count" in {
-    AggregateBinding
+    PlanAggregate
       .choiceFor(
         lowered(keyAboveProject),
         Operator.CountByKey,
@@ -74,7 +74,7 @@ class TestAggregateBinding extends AnyFlatSpec with Matchers:
   it should "tag count-through-probe from the join binder" in {
     val plan = TypedAggregate.count(joined)
     val child = lowered(joined)
-    AggregateBinding
+    PlanAggregate
       .choiceFor(
         child,
         Operator.ReduceByKey,

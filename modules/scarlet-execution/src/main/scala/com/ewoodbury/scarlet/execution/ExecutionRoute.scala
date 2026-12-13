@@ -68,10 +68,10 @@ private[execution] object ExecutionRoute:
    * `child` is the lowered child under the exchange, not the [[PhysicalOp.HashAggregate]] node.
    */
   def reduceArm(child: PhysicalOp, reducer: Any): Arm =
-    AggregateBinding.choiceFor(
+    PlanAggregate.choiceFor(
       child,
       Operator.ReduceByKey,
-      AggregateBinding.witnessOf(reducer),
+      PlanAggregate.witnessOf(reducer),
     ) match
       case Some(KernelChoice.IntLongProjectSum) => Arm.IntLongReduce
       case Some(KernelChoice.IntHashAggregate) => Arm.IntHashAggregate
