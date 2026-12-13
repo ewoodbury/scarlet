@@ -322,7 +322,7 @@ private[execution] object SortLowering:
    * the scan under the project.
    */
   private[execution] def pairProjectOnScan(op: PhysicalOp): Boolean = op match
-    case PhysicalOp.Project(child)
+    case PhysicalOp.Project(child, _)
         if (op.kind eq PhysicalOp.Kind.Pairs) &&
           acceptsScanOrFilters(child, PhysicalOp.Kind.Pairs) =>
       true

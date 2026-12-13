@@ -175,7 +175,7 @@ class TestIntLongReduce
     val ints = DistCollection.ofIntPairs(Array(1, 1, 2), Array(10, 20, 5), 1).countSumByKey
     shape(ints) shouldBe "CountSum(Exchange(Scan))"
     val projected = PhysicalOp.MapKey(
-      PhysicalOp.Project(PhysicalOp.Scan(PhysicalOp.Kind.Triples, Seq.empty)),
+      PhysicalOp.Project(PhysicalOp.Scan(PhysicalOp.Kind.Triples, Seq.empty), (row: Int) => row),
       identity[Int],
     )
     Layout.known(projected) shouldBe Layout.AssumedIntLong

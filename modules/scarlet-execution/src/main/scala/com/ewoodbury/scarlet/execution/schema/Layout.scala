@@ -71,9 +71,9 @@ private[execution] object Layout:
       known(child)
     case PhysicalOp.Exchange(child) =>
       known(child)
-    case PhysicalOp.Project(child) if triples(child) =>
+    case PhysicalOp.Project(child, _) if triples(child) =>
       AssumedIntLong
-    case PhysicalOp.Project(child) =>
+    case PhysicalOp.Project(child, _) =>
       known(child)
     case PhysicalOp.MapKey(child, _) =>
       mapKey(child)

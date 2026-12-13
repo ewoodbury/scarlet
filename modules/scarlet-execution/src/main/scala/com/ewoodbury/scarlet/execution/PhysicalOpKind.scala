@@ -13,7 +13,7 @@ private[execution] object PhysicalOpKind:
   def of(op: PhysicalOp): PhysicalOp.Kind = op match
     case Scan(sourceKind, _) => sourceKind
     case Filter(child, _, _) => child.kind
-    case Project(child) => child.kind
+    case Project(child, _) => child.kind
     case Pipeline(child, _) => child.kind
     case Union(left, _) => left.kind
     case WideDistinct(child) => child.kind

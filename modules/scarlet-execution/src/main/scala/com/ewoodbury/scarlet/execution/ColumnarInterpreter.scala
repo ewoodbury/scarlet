@@ -194,7 +194,7 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
     case (logical, physical)
         if physical.isInstanceOf[PhysicalOp.Filter] && FilterChain.accepts(logical, physical) =>
       FilterChain.run(logical, physical, selectedPartition, preserveAbsence, ordinals)
-    case (Plan.MapOp(source, mapper), PhysicalOp.Project(child)) =>
+    case (Plan.MapOp(source, mapper), PhysicalOp.Project(child, _)) =>
       project(interpretAt(source, child, selectedPartition, preserveAbsence, ordinals), mapper)
     case (logical, PhysicalOp.Pipeline(child, steps)) =>
       interpretPipeline(logical, child, steps, selectedPartition, preserveAbsence, ordinals)

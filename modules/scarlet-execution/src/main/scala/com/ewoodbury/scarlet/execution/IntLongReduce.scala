@@ -52,7 +52,7 @@ private[execution] object IntLongReduce:
     val _ = columnsCalls.incrementAndGet()
     require(selectedPartition.isEmpty, "a partition selector cannot run an aggregate")
     (source, child) match
-      case (Plan.MapOp(input, mapper), PhysicalOp.Project(inputOp)) =>
+      case (Plan.MapOp(input, mapper), PhysicalOp.Project(inputOp, _)) =>
         val absence = preserveAbsence || child.requestsTripleAbsence
         val adapted = TripleToIntLong.adapt(mapper)
         HintedJoin.exchangedJoin(input, inputOp) match

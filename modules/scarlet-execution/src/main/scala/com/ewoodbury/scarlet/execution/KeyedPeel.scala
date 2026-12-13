@@ -112,7 +112,7 @@ private[execution] object KeyedPeel:
   def deeperMap(plan: Plan[_], op: PhysicalOp): Boolean =
     val (underPlan, underOp) = PredicatePlan.childOf(plan, op)
     val physical = underOp match
-      case PhysicalOp.Project(_) | PhysicalOp.MapKey(_, _) | PhysicalOp.MapValue(_, _) |
+      case PhysicalOp.Project(_, _) | PhysicalOp.MapKey(_, _) | PhysicalOp.MapValue(_, _) |
           PhysicalOp.Pipeline(_, _) =>
         true
       case _ => false

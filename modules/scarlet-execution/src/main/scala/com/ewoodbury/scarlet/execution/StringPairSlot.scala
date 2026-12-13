@@ -17,7 +17,7 @@ private[execution] object StringPairSlot:
 
   /** One [[PhysicalOp.Project]] whose child is a string-pair scan or filter stack. */
   def oneProject(op: PhysicalOp): Boolean = op match
-    case PhysicalOp.Project(child)
+    case PhysicalOp.Project(child, _)
         if (op.kind eq PhysicalOp.Kind.StringPairs) && scanOrFilters(child) =>
       true
     case _ => false
@@ -32,7 +32,7 @@ private[execution] object StringPairSlot:
     case _ => false
 
   private def isProject(op: PhysicalOp): Boolean = op match
-    case PhysicalOp.Project(_) if op.kind eq PhysicalOp.Kind.StringPairs => true
+    case PhysicalOp.Project(_, _) if op.kind eq PhysicalOp.Kind.StringPairs => true
     case _ => false
 
   /** A scan of string pairs, or filters over that scan. A project stops the walk. */

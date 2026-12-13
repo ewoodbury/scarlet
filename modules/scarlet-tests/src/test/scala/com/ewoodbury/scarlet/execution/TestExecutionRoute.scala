@@ -101,7 +101,7 @@ class TestExecutionRoute
 
   "a non-adding reducer on an int-long project" should "not take the schema route" in {
     val triples = PhysicalOp.Scan(PhysicalOp.Kind.Triples, Seq.empty)
-    val project = PhysicalOp.Project(triples)
+    val project = PhysicalOp.Project(triples, (row: Int) => row)
     val aggregate = PhysicalOp.Agg(
       PhysicalOp.Exchange(project),
       AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntLongSum),
@@ -138,7 +138,7 @@ class TestExecutionRoute
     val text = PhysicalOp.Scan(PhysicalOp.Kind.StringPairs, Seq.empty)
     val grouped =
       PhysicalOp.Agg(PhysicalOp.Exchange(pairs), AggForm.GroupByKey, AggKind.GroupByKey)
-    val triples = PhysicalOp.Project(PhysicalOp.Scan(PhysicalOp.Kind.Triples, Seq.empty))
+    val triples = PhysicalOp.Project(PhysicalOp.Scan(PhysicalOp.Kind.Triples, Seq.empty), (row: Int) => row)
     val aggregate = PhysicalOp.Agg(
       PhysicalOp.Exchange(triples),
       AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntHash),

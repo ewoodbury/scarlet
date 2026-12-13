@@ -156,7 +156,7 @@ private[execution] object ReduceArms:
   ): Option[Vector[ColumnBatch]] =
     import in.*
     (source, child) match
-      case (Plan.MapOp(inner, fn), PhysicalOp.Project(under)) if KeyedPeel.intPairs(child) =>
+      case (Plan.MapOp(inner, fn), PhysicalOp.Project(under, _)) if KeyedPeel.intPairs(child) =>
         val adapted = IntPairProject.adapt(fn)
         val columns =
           KeyedPeel.nullPairs("reduceByKey")(
@@ -188,7 +188,7 @@ private[execution] object ReduceArms:
   ): Option[Vector[ColumnBatch]] =
     import in.*
     val matched = KeyedPeel.underSlot(source, child).collect {
-      case (Plan.MapOp(inner, fn), PhysicalOp.Project(under)) if KeyedPeel.intPairs(child) =>
+      case (Plan.MapOp(inner, fn), PhysicalOp.Project(under, _)) if KeyedPeel.intPairs(child) =>
         (inner, under, fn)
     }
     matched.flatMap { (inner, under, fn) =>
@@ -233,7 +233,7 @@ private[execution] object ReduceArms:
   ): Option[Vector[ColumnBatch]] =
     import in.*
     val matched = KeyedPeel.underSlot(source, child).collect {
-      case (Plan.MapOp(inner, fn), PhysicalOp.Project(under)) if KeyedPeel.longPairs(child) =>
+      case (Plan.MapOp(inner, fn), PhysicalOp.Project(under, _)) if KeyedPeel.longPairs(child) =>
         (inner, under, fn)
     }
     matched.flatMap { (inner, under, fn) =>
@@ -286,7 +286,7 @@ private[execution] object ReduceArms:
   ): Option[Vector[ColumnBatch]] =
     import in.*
     (source, child) match
-      case (Plan.MapOp(inner, fn), PhysicalOp.Project(under)) if KeyedPeel.longPairs(child) =>
+      case (Plan.MapOp(inner, fn), PhysicalOp.Project(under, _)) if KeyedPeel.longPairs(child) =>
         val adapted = LongPairProject.adapt(fn)
         val columns =
           KeyedPeel.nullPairs("reduceByKey")(
@@ -433,7 +433,7 @@ private[execution] object ReduceArms:
   ): Option[Vector[ColumnBatch]] =
     import in.*
     val matched = KeyedPeel.underSlot(source, child).collect {
-      case (Plan.MapOp(inner, fn), project @ PhysicalOp.Project(under))
+      case (Plan.MapOp(inner, fn), project @ PhysicalOp.Project(under, _))
           if StringPairSlot.oneProject(project) =>
         (inner, under, fn)
     }

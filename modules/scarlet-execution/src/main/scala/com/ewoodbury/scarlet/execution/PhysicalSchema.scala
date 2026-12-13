@@ -22,11 +22,11 @@ private[execution] object PhysicalSchema:
 
   /** A triple [[PhysicalOp.Project]]. Its schema is [[IntLong]]. A filter of one is not. */
   def isIntLongProject(op: PhysicalOp): Boolean = op match
-    case PhysicalOp.Project(_) if isIntLong(of(op)) => true
+    case PhysicalOp.Project(_, _) if isIntLong(of(op)) => true
     case _ => false
 
   def of(op: PhysicalOp): IndexedSeq[LogicalType] = op match
-    case PhysicalOp.Project(child) if isTriples(child) =>
+    case PhysicalOp.Project(child, _) if isTriples(child) =>
       IntLong
     case PhysicalOp.Filter(child, _, _) =>
       of(child)

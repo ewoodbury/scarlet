@@ -103,11 +103,11 @@ private[execution] object IntLongCount:
   )
 
   private def matched(source: Plan[_], child: PhysicalOp): Option[Counted] = (source, child) match
-    case (Plan.MapOp(input, mapper), project @ PhysicalOp.Project(inputOp)) =>
+    case (Plan.MapOp(input, mapper), project @ PhysicalOp.Project(inputOp, _)) =>
       Some(Counted(input, inputOp, mapper, project, None))
     case (
           Plan.FilterKeysOp(Plan.MapOp(input, mapper), predicate),
-          PhysicalOp.Filter(project @ PhysicalOp.Project(inputOp), PhysicalOp.Slot.Key, _),
+          PhysicalOp.Filter(project @ PhysicalOp.Project(inputOp, _), PhysicalOp.Slot.Key, _),
         ) =>
       Some(
         Counted(
@@ -120,7 +120,7 @@ private[execution] object IntLongCount:
       )
     case (
           Plan.FilterValuesOp(Plan.MapOp(input, mapper), predicate),
-          PhysicalOp.Filter(project @ PhysicalOp.Project(inputOp), PhysicalOp.Slot.Value, _),
+          PhysicalOp.Filter(project @ PhysicalOp.Project(inputOp, _), PhysicalOp.Slot.Value, _),
         ) =>
       Some(
         Counted(

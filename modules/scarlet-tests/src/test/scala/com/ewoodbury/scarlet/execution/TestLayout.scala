@@ -41,7 +41,7 @@ class TestLayout extends AnyFlatSpec with Matchers:
   }
 
   it should "copy a filter and an exchange, and report kind elsewhere" in {
-    val projected = PhysicalOp.Project(triples)
+    val projected = PhysicalOp.Project(triples, (row: Int) => row)
     val tripleColumns = columns(LogicalType.Int32, LogicalType.Int32, LogicalType.Int32)
     Layout.known(
       PhysicalOp.Filter(projected, PhysicalOp.Slot.Key, (_: Any) => true),
@@ -60,11 +60,11 @@ class TestLayout extends AnyFlatSpec with Matchers:
   }
 
   it should "assume int-long for a triple project and keep schema unchanged" in {
-    val projected = PhysicalOp.Project(triples)
+    val projected = PhysicalOp.Project(triples, (row: Int) => row)
     Layout.known(projected) shouldBe Layout.AssumedIntLong
     projected.schema shouldBe PhysicalSchema.IntLong
-    Layout.known(PhysicalOp.Project(pairs)) shouldBe Layout.known(pairs)
-    PhysicalOp.Project(pairs).schema shouldBe PhysicalSchema.ofKind(PhysicalOp.Kind.Pairs)
+    Layout.known(PhysicalOp.Project(pairs, (row: Int) => row)) shouldBe Layout.known(pairs)
+    PhysicalOp.Project(pairs, (row: Int) => row).schema shouldBe PhysicalSchema.ofKind(PhysicalOp.Kind.Pairs)
   }
 
   it should "rewrite a map key to int and copy the value" in {
@@ -72,7 +72,7 @@ class TestLayout extends AnyFlatSpec with Matchers:
       LogicalType.Int32,
       LogicalType.Int32,
     )
-    val projected = PhysicalOp.MapKey(PhysicalOp.Project(triples), identity[Int])
+    val projected = PhysicalOp.MapKey(PhysicalOp.Project(triples, (row: Int) => row), identity[Int])
     Layout.known(projected) shouldBe columns(LogicalType.Int32, LogicalType.Int64)
   }
 
@@ -100,7 +100,7 @@ class TestLayout extends AnyFlatSpec with Matchers:
       case other => fail(s"expected int-long pairs, got $other")
     Layout.known(widened) should not be Layout.AssumedIntLong
     Layout.known(widened) should not be Layout.ProbeSum
-    Layout.known(PhysicalOp.Project(triples)) shouldBe Layout.AssumedIntLong
+    Layout.known(PhysicalOp.Project(triples, (row: Int) => row)) shouldBe Layout.AssumedIntLong
   }
 
   it should "project one column" in {
@@ -111,7 +111,7 @@ class TestLayout extends AnyFlatSpec with Matchers:
 
   it should "report aggregates and sorts from their kind" in {
     val summed = PhysicalOp.Agg(
-      PhysicalOp.Project(triples),
+      PhysicalOp.Project(triples, (row: Int) => row),
       AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntLongSum),
       AggKind.ReduceByKey(add),
     )
@@ -158,7 +158,7 @@ class TestLayout extends AnyFlatSpec with Matchers:
     ) shouldBe
       columns(LogicalType.Utf8Dict, LogicalType.Int32)
     Layout.known(
-      PhysicalOp.Agg(PhysicalOp.Project(triples), AggForm.CountByKey, AggKind.CountByKey),
+      PhysicalOp.Agg(PhysicalOp.Project(triples, (row: Int) => row), AggForm.CountByKey, AggKind.CountByKey),
     ) shouldBe
       columns(LogicalType.Int32, LogicalType.Int32)
     val join = PhysicalOp.TypedJoin(
