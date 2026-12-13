@@ -49,26 +49,26 @@ private[execution] trait ColumnarPlannerNodes:
     case Plan.RelOp(Rel.Aggregate(_, _, _, Some(kind)), Vector(source)) =>
       kind match
         case AggKind.GroupByKey =>
-          lowerChild(source).flatMap(AggLower.group)
+          lowerChild(source).flatMap(PlanAggregate.group)
         case AggKind.CountByKey =>
-          AggregateBinding.count(source, lowerChild)
+          PlanAggregate.planCount(source, lowerChild)
         case AggKind.ReduceByKey(fn) =>
           JoinProbeAggregate
             .lower(source, fn, lowerChild)
-            .orElse(AggregateBinding.reduce(source, fn, lowerChild))
+            .orElse(PlanAggregate.planReduce(source, fn, lowerChild))
         case AggKind.CountSumInt | AggKind.CountSumLong | AggKind.CountSumString |
             AggKind.CountSumIntLong =>
-          AggregateBinding.countSum(source, kind, lowerChild)
+          PlanAggregate.planCountSum(source, kind, lowerChild)
         case AggKind.Extremum(minimum) =>
-          AggregateBinding.extremum(source, minimum, lowerChild)
+          PlanAggregate.planExtremum(source, minimum, lowerChild)
     case Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Key)), Vector(grouped)) =>
       grouped match
         case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), Vector(source)) =>
-          KeyValueLowering.groupKeys(source, lowerChild)
+          PlanAggregate.groupKeys(source, lowerChild)
         case source =>
-          KeyValueLowering.project(source, 0, lowerChild)
+          PlanAggregate.project(source, 0, lowerChild)
     case Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Value)), Vector(source)) =>
-      KeyValueLowering.project(source, 1, lowerChild)
+      PlanAggregate.project(source, 1, lowerChild)
     case Plan.RelOp(rel, sources) if sources.nonEmpty =>
       val (op, rest) = RelStage.physical(rel, sources)
       if rest.nonEmpty then None else op

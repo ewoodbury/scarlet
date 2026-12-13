@@ -180,7 +180,7 @@ class TestIntLongReduce
       identity[Int],
     )
     Layout.known(projected) shouldBe Layout.AssumedIntLong
-    AggLower.countSum(projected).shouldBeEmpty
+    PlanAggregate.countSum(projected).shouldBeEmpty
   }
 
   /**
