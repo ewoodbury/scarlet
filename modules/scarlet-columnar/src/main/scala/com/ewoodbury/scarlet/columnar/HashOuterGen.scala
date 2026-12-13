@@ -52,40 +52,51 @@ private[columnar] object HashOuterGen:
     var keyWords = Validity.allocate(capacity)
     var probeWords = Validity.allocate(capacity)
     var buildWords = Validity.allocate(capacity)
-    var buildAbsence = if (preserveProbe) then Some(Validity.allocate(capacity)) else None
+    var buildAbsence =
+      if (preserveProbe) then Validity.allocate(capacity) else Array.emptyLongArray
     alloc(capacity)
-
-    def emit(probeRow: Int, buildRow: Int): Unit =
-      if (filled == capacity) then
-        capacity = ColumnHash.doubled(capacity)
-        alloc(capacity)
-        keyWords = Validity.growWords(keyWords, capacity)
-        probeWords = Validity.growWords(probeWords, capacity)
-        buildWords = Validity.growWords(buildWords, capacity)
-        buildAbsence = buildAbsence.map(bits => Validity.growWords(bits, capacity))
-      val probePresent = Validity.isSet(probeValueWords, probeRow)
-      val buildPresent = buildRow >= 0 && Validity.isSet(buildValueWords, buildRow)
-      put(filled, probeRow, probePresent, buildRow, buildPresent)
-      if (Validity.isSet(probeKeyWords, probeRow)) then Validity.setBit(keyWords, filled)
-      if (probePresent) then Validity.setBit(probeWords, filled)
-      if (buildPresent) then Validity.setBit(buildWords, filled)
-      if (buildRow < 0) then buildAbsence.foreach(bits => Validity.setBit(bits, filled))
-      filled += 1
 
     var row = 0
     while (row < probeCount) {
       var buildRow =
         if (Validity.isSet(probeKeyWords, row) && buildCount > 0) then head(row) else -1
-      if (buildRow < 0) then if (preserveProbe) then emit(row, -1)
-      while (buildRow != -1) {
-        emit(row, buildRow)
-        // One plain store per emitted pair. `matched` is not shared.
-        matched.foreach(bits => Validity.setBit(bits, buildRow))
-        buildRow = next(buildRow)
+      // An unmatched probe row is emitted once (when preserved); a match walks its chain.
+      var more = buildRow >= 0 || preserveProbe
+      while (more) {
+        if (filled == capacity) then
+          capacity = ColumnHash.doubled(capacity)
+          alloc(capacity)
+          keyWords = Validity.growWords(keyWords, capacity)
+          probeWords = Validity.growWords(probeWords, capacity)
+          buildWords = Validity.growWords(buildWords, capacity)
+          if (preserveProbe) then buildAbsence = Validity.growWords(buildAbsence, capacity)
+        val probePresent = Validity.isSet(probeValueWords, row)
+        val buildPresent = buildRow >= 0 && Validity.isSet(buildValueWords, buildRow)
+        put(filled, row, probePresent, buildRow, buildPresent)
+        if (Validity.isSet(probeKeyWords, row)) then Validity.setBit(keyWords, filled)
+        if (probePresent) then Validity.setBit(probeWords, filled)
+        if (buildPresent) then Validity.setBit(buildWords, filled)
+        if (buildRow < 0) then
+          if (preserveProbe) then Validity.setBit(buildAbsence, filled)
+        else
+          matched match
+            case Some(bits) => Validity.setBit(bits, buildRow)
+            case None => ()
+          buildRow = next(buildRow)
+        filled += 1
+        more = buildRow >= 0
       }
       row += 1
     }
-    new Rows(capacity, filled, keyWords, probeWords, buildWords, None, buildAbsence)
+    new Rows(
+      capacity,
+      filled,
+      keyWords,
+      probeWords,
+      buildWords,
+      None,
+      if (preserveProbe) then Some(buildAbsence) else None,
+    )
 
   /**
    * One output row per build row that has a present key and no bit in `matched`, in table order,
