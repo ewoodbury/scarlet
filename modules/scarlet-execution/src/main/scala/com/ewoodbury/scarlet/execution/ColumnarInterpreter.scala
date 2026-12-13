@@ -122,8 +122,8 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
     )
 
   /**
-   * `ordinals` is the scan demand of the root op. Recursive calls pass that same set.
-   * Recomputing it on a child would forget a projection or a filter above the join.
+   * `ordinals` is the scan demand of the root op. Recursive calls pass that same set. Recomputing
+   * it on a child would forget a projection or a filter above the join.
    */
   private[execution] def interpretAt(
       op: PhysicalOp,
