@@ -1,11 +1,9 @@
 package com.ewoodbury.scarlet.execution
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -15,7 +13,7 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * A null in the predicate column is dropped. A null in a kept column stays. A compare the closed
  * set does not name stays on the row path. This shape is not one of the admission ledger rows.
  */
-class TestWideRow extends AnyFlatSpec with Matchers with BeforeAndAfterEach with ConfLifecycle:
+class TestWideRow extends AnyFlatSpec with Matchers with WideSuiteSupport:
 
   private val greater = ColumnCompare(CompareOp.Gt, ColumnLiteral.Int32(1))
   private val fields = Vector(
@@ -31,20 +29,6 @@ class TestWideRow extends AnyFlatSpec with Matchers with BeforeAndAfterEach with
     ColumnField("n", ColumnKind.Int32),
     ColumnField("k", ColumnKind.Int64),
   )
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(
-      originalConf.copy(
-        columnarExecution = true,
-        columnarBatchSize = 8192,
-        threadPoolSize = 2,
-        defaultShufflePartitions = 4,
-        spillEnabled = false,
-      ),
-    )
-    ScarletRuntime.get.shuffle.clear()
 
   "a wide row" should "filter an int column and drop another" in {
     val planned = source.filterColumn(0, greater).projectColumns(Vector((0, "n"), (2, "amount")))
