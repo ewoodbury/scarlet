@@ -3,8 +3,8 @@ package com.ewoodbury.scarlet.execution
 import com.ewoodbury.scarlet.core.Partition
 
 /**
- * Row cells for comparing a columnar decode with the row executor's rows. [[MixedAction]],
- * [[MixedJoin]], and [[RowBoundary]] share this one compare.
+ * Row cells for comparing a columnar decode with the row executor's rows. Every [[RowBoundary]]
+ * entry shares this one compare.
  */
 @SuppressWarnings(
   Array(

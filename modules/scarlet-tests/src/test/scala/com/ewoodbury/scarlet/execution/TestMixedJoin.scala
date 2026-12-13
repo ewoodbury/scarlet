@@ -15,9 +15,9 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * The lowered side publishes a batch and [[HashJoin]] does not run. A whole-plan row rerun matches
  * the rows and publishes nothing. A null key or null value on the lowered side has to collect the
  * same rows as the row join: [[ColumnarPlanner.tryRun]] returns `None` on a null `Int32` pair, and
- * a lowered `filterKeys` drops a null the row predicate would unbox. [[MixedJoin]] returns `None`
- * for that side. Outer joins keep unmatched keys that sit on the `flatMap` side, including a
- * `flatMap` that emits nothing and one that emits two rows.
+ * a lowered `filterKeys` drops a null the row predicate would unbox. [[RowBoundary.joinOneSide]]
+ * returns `None` for that side. Outer joins keep unmatched keys that sit on the `flatMap` side,
+ * including a `flatMap` that emits nothing and one that emits two rows.
  */
 class TestMixedJoin
     extends AnyFlatSpec
@@ -98,12 +98,12 @@ class TestMixedJoin
     ColumnarPlanner.tryRun(nullKey.plan).shouldBeEmpty
     val partner = others.flatMap(keep)
     val inner = nullKey.join(partner)
-    MixedJoin.partitions(inner.plan, QueryContext.compatibility).shouldBeEmpty
+    RowBoundary.joinOneSide(inner.plan, QueryContext.compatibility).shouldBeEmpty
     val innerRows = agree(inner, published = false)
     innerRows.exists(_.contains("null")) shouldBe false
 
     val full = partner.fullOuterJoin(nullKey)
-    MixedJoin.partitions(full.plan, QueryContext.compatibility).shouldBeEmpty
+    RowBoundary.joinOneSide(full.plan, QueryContext.compatibility).shouldBeEmpty
     val fullRows = agree(full, published = false)
     fullRows.exists(_.contains("null")) shouldBe true
   }
@@ -111,7 +111,7 @@ class TestMixedJoin
   "a null value on the columnar side" should "fall back and match the row join" in {
     ColumnarPlanner.tryRun(nullValue.plan).shouldBeEmpty
     val joined = DistCollection.ofIntPairs(Array(2), Array(200), 1).flatMap(keep).join(nullValue)
-    MixedJoin.partitions(joined.plan, QueryContext.compatibility).shouldBeEmpty
+    RowBoundary.joinOneSide(joined.plan, QueryContext.compatibility).shouldBeEmpty
     val rows = agree(joined, published = false)
     rows.exists(_.contains("null")) shouldBe true
   }
@@ -119,7 +119,7 @@ class TestMixedJoin
   "filterKeys of a null key" should "keep the key the row predicate unboxes" in {
     val filtered = nullKey.filterKeys((key: Int) => key >= 0)
     val joined = others.flatMap(keep).rightOuterJoin(filtered)
-    MixedJoin.partitions(joined.plan, QueryContext.compatibility).shouldBeEmpty
+    RowBoundary.joinOneSide(joined.plan, QueryContext.compatibility).shouldBeEmpty
     val rows = agree(joined, published = false)
     rows.exists(_.contains("null")) shouldBe true
   }
@@ -127,21 +127,21 @@ class TestMixedJoin
   "filterKeys of a null value" should "keep the value the row join keeps" in {
     val filtered = nullValue.filterKeys((key: Int) => key >= 0)
     val joined = DistCollection.ofIntPairs(Array(2), Array(200), 1).flatMap(keep).join(filtered)
-    MixedJoin.partitions(joined.plan, QueryContext.compatibility).shouldBeEmpty
+    RowBoundary.joinOneSide(joined.plan, QueryContext.compatibility).shouldBeEmpty
     val rows = agree(joined, published = false)
     rows.exists(_.contains("null")) shouldBe true
   }
 
   "two flatMap sides" should "stay on the row executor" in {
     val joined = pairs.flatMap(keep).join(others.flatMap(twice))
-    MixedJoin.partitions(joined.plan, QueryContext.compatibility).shouldBeEmpty
+    RowBoundary.joinOneSide(joined.plan, QueryContext.compatibility).shouldBeEmpty
     agree(joined, published = false)
   }
 
   private def agree[A](joined: DistCollection[A], published: Boolean): Seq[String] =
     if published then
       ScarletRuntime.get.shuffle.clear()
-      MixedJoin.partitions(joined.plan, QueryContext.compatibility).isDefined shouldBe true
+      RowBoundary.joinOneSide(joined.plan, QueryContext.compatibility).isDefined shouldBe true
     HashJoin.resetKernelCallsForTest()
     val sink = new CountingSink
     val found = ColumnMetrics.withSink(sink) {

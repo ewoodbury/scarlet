@@ -49,7 +49,7 @@ class DefaultExecutionService extends ExecutionService {
       s.partitions
 
     case Plan.MapPartitionsOp(source, f) =>
-      MixedAction.tail(source, f, query)
+      RowBoundary.tail(source, f, query)
 
     case Plan.FlatMapOp(source, f) =>
       RowBoundary.flatMap(source, f, query).getOrElse(runRow(plan, query))
@@ -86,7 +86,7 @@ class DefaultExecutionService extends ExecutionService {
     case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _) if place != JoinPlace.Wide =>
       ColumnarPlanner
         .tryRun(plan, query)
-        .orElse(MixedJoin.partitions(plan, query))
+        .orElse(RowBoundary.joinOneSide(plan, query))
         .getOrElse(runRow(plan, query))
 
     case Plan.RelOp(Rel.Intersect(_, _, all, Some(_)), Vector(left, right)) =>
@@ -105,7 +105,7 @@ class DefaultExecutionService extends ExecutionService {
     case _ =>
       ColumnarPlanner
         .tryRun(plan, query)
-        .orElse(MixedJoin.partitions(plan, query))
+        .orElse(RowBoundary.joinOneSide(plan, query))
         .getOrElse(runRow(plan, query))
   }
 
@@ -210,8 +210,8 @@ class DefaultExecutionService extends ExecutionService {
     widthChild(plan) match
       case Some(child) => count(child, query)
       case None =>
-        MixedAction
-          .partitions(plan, query)
+        RowBoundary
+          .afterMiss(plan, query)
           .foldLeft(0L)((total, partition) => total + partition.data.size)
 
   private def widthChild(plan: Plan[_]): Option[Plan[_]] =
@@ -460,7 +460,7 @@ class DefaultExecutionService extends ExecutionService {
         ColumnarPlanner.tryTake(plan, n, query).getOrElse {
           // First `n` rows of the split plan. Wrapping `it.take(n)` around `plan` first makes the
           // root opaque, and the row scheduler then publishes no child batch.
-          MixedAction.partitions(plan, query).iterator.flatMap(_.data.iterator).take(n).toSeq
+          RowBoundary.afterMiss(plan, query).iterator.flatMap(_.data.iterator).take(n).toSeq
         }
       }
 }
