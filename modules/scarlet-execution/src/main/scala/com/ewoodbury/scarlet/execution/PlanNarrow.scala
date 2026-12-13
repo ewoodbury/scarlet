@@ -284,7 +284,7 @@ private[execution] object PlanNarrow:
   /**
    * A whole-row string filter, or one `(String, Int) => (String, Int)` project. A whole-row filter
    * above a string-pair project stays on the row path. A project above a slot filter on that
-   * project stays there too. [[SortLowering.lowerString]] admits one such project under the sort.
+   * project stays there too. [[PlanSort.lowerString]] admits one such project under the sort.
    */
   private def lowerStringRow(child: PhysicalOp, step: ElementStep): Option[PhysicalOp] =
     step match

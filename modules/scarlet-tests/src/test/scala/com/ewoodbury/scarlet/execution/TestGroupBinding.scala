@@ -11,7 +11,7 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * [[PhysicalOp.Column]]) pin the kernel [[ColumnBinding]] tagged, and a plan that stays
  * [[scala.None]] is one the binder refused. A map above the group stays [[AggForm.GroupedDecode]];
  * it is not a columnar project over that decode. The binder-only facts stay here: the synthetic
- * column, Kind.Pairs, and Kind.Ints children [[PlanAggregate.group]], [[DistinctLowering.apply]], and
+ * column, Kind.Pairs, and Kind.Ints children [[PlanAggregate.group]], [[PlanSort.apply]], and
  * [[PlanAggregate.project]] refuse without a plan.
  */
 class TestGroupBinding extends BindingSources:
@@ -116,7 +116,7 @@ class TestGroupBinding extends BindingSources:
       )
     child.kind shouldBe PhysicalOp.Kind.Ints
     Layout.known(child) shouldBe Layout.Grouped
-    DistinctLowering.apply(child).shouldBeEmpty
+    PlanSort.apply(child).shouldBeEmpty
     ColumnBinding.asked(child, Operator.Distinct).shouldBeEmpty
   }
 

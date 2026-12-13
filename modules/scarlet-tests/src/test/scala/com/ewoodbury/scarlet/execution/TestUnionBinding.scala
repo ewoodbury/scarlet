@@ -16,8 +16,8 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * [[scala.None]] is one the binder refused. The same [[PhysicalOp.Kind]] with two layouts stays
  * unbound. A join-probe sum is [[Layout.ProbeSum]]; a triple project is [[Layout.AssumedIntLong]];
  * that union stays unbound and the row path keeps the result. The binder-only facts stay here: the
- * synthetic two-layout children [[UnionLowering.lower]] refuses without a plan, and the ask
- * counters that show a union was consulted before it was refused.
+ * synthetic two-layout children [[PlanSort.lower]] refuses without a plan, and the ask counters
+ * that show a union was consulted before it was refused.
  */
 class TestUnionBinding
     extends AnyFlatSpec
@@ -71,7 +71,7 @@ class TestUnionBinding
     Layout.known(projected) shouldBe Layout.AssumedIntLong
     Layout.known(scan) should not be Layout.known(projected)
     ColumnBinding.resetChooseCallsForTest()
-    UnionLowering
+    PlanSort
       .lower(
         leftPlan,
         rightPlan,
@@ -160,7 +160,7 @@ class TestUnionBinding
     ScarletRuntime.get.shuffle.clear()
     united.collect().toList should contain theSameElementsAs expected
 
-  /** The callback sees the same left plan object [[UnionLowering.lower]] was given. */
+  /** The callback sees the same left plan object [[PlanSort.lower]] was given. */
   @SuppressWarnings(Array("org.wartremover.warts.Equals"))
   private def childFor(
       leftPlan: Plan[_],

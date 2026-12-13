@@ -20,32 +20,32 @@ private[execution] trait ColumnarPlannerNodes:
   protected def lowerPlan(plan: Plan[_]): Option[PhysicalOp]
 
   /**
-   * Lower `plan` when a parent can wrap it. [[SortLowering.acceptsAsChild]] refuses a sort, so
-   * this does not wrap one. [[filterOverKeySort]] is the exception for one filter over an int,
-   * long, or string key sort, and only when that key column is fully present. A join, aggregate,
-   * or projection above a sort stays on the row path.
+   * Lower `plan` when a parent can wrap it. [[PlanSort.acceptsAsChild]] refuses a sort, so this
+   * does not wrap one. [[filterOverKeySort]] is the exception for one filter over an int, long, or
+   * string key sort, and only when that key column is fully present. A join, aggregate, or
+   * projection above a sort stays on the row path.
    */
   protected def lowerChild(plan: Plan[_]): Option[PhysicalOp] =
-    lowerPlan(plan).filter(SortLowering.acceptsAsChild)
+    lowerPlan(plan).filter(PlanSort.acceptsAsChild)
 
   protected def lowerPlanNode(plan: Plan[_]): Option[PhysicalOp] = plan match
     case Plan.RelOp(Rel.Union(_, _, Some(_)), Vector(left, right)) =>
       // A key map can still hold a null key. Union would publish it, and the pair decoder
       // rejects a clear bit. That shape stays on the row path.
-      UnionLowering.lower(left, right, lowerChild).filterNot(MapIntKey.inTree)
+      PlanSort.lower(left, right, lowerChild).filterNot(MapIntKey.inTree)
     case Plan.RelOp(Rel.Distinct(_, Some(_)), Vector(source)) =>
-      lowerChild(source).flatMap(DistinctLowering.apply)
+      lowerChild(source).flatMap(PlanSort.apply)
     case Plan.RelOp(Rel.Intersect(_, _, all, Some(_)), Vector(left, right)) =>
       (lowerChild(left), lowerChild(right)) match
-        case (Some(leftOp), Some(rightOp)) => SetOpLowering.intersect(leftOp, rightOp, all)
+        case (Some(leftOp), Some(rightOp)) => PlanSort.intersect(leftOp, rightOp, all)
         case _ => None
     case Plan.RelOp(Rel.Except(_, _, all, Some(_)), Vector(left, right)) =>
       (lowerChild(left), lowerChild(right)) match
-        case (Some(leftOp), Some(rightOp)) => SetOpLowering.except(leftOp, rightOp, all)
+        case (Some(leftOp), Some(rightOp)) => PlanSort.except(leftOp, rightOp, all)
         case _ => None
     case plan if PlanJoin.isJoin(plan) => PlanJoin.lower(plan, lowerChild)
     case Plan.RelOp(Rel.Sort(_, _, Some(kind)), Vector(source)) =>
-      SortLowering.lowerKind(kind, source, lowerPlan)
+      PlanSort.lowerKind(kind, source, lowerPlan)
     case Plan.RelOp(Rel.Aggregate(_, _, _, Some(kind)), Vector(source)) =>
       kind match
         case AggKind.GroupByKey =>
@@ -80,7 +80,7 @@ private[execution] trait ColumnarPlannerNodes:
     case PhysicalOp.Project(child, _) => infoOf(child)
     case PhysicalOp.Pipeline(child, _) => infoOf(child)
     case union: PhysicalOp.Union =>
-      UnionLowering.info(union, infoOf, layoutOf(op.kind))
+      PlanSort.info(union, infoOf, layoutOf(op.kind))
     case PhysicalOp.Dedupe(_) => hashed(op.kind)
     case column @ PhysicalOp.Column(child, _) =>
       infoOf(child).withoutPairDistribution.copy(layout = layoutOf(column.kind))
@@ -88,19 +88,19 @@ private[execution] trait ColumnarPlannerNodes:
     case PhysicalOp.IntLongMapValue(child, _) => infoOf(child)
     case PhysicalOp.MapKey(child, _) => infoOf(child).withoutPairDistribution
     case PhysicalOp.Sort(_, SortForm.SortByIntKey) | PhysicalOp.Sort(_, SortForm.SortByLongKey) =>
-      SortLowering.info(shuffleWidth, layoutOf(PhysicalOp.Kind.Pairs))
+      PlanSort.info(shuffleWidth, layoutOf(PhysicalOp.Kind.Pairs))
     case PhysicalOp.Sort(_, SortForm.SortByIntValueDesc) =>
-      SortLowering.infoValueDesc(shuffleWidth, layoutOf(PhysicalOp.Kind.Pairs))
+      PlanSort.infoValueDesc(shuffleWidth, layoutOf(PhysicalOp.Kind.Pairs))
     case PhysicalOp.Sort(_, SortForm.SortByStringKey) =>
-      SortLowering.info(shuffleWidth, layoutOf(PhysicalOp.Kind.StringPairs))
+      PlanSort.info(shuffleWidth, layoutOf(PhysicalOp.Kind.StringPairs))
     case PhysicalOp.Sort(_, SortForm.SortByLongValueDesc) =>
-      SortLowering.infoValueDesc(shuffleWidth, layoutOf(PhysicalOp.Kind.LongPairs))
+      PlanSort.infoValueDesc(shuffleWidth, layoutOf(PhysicalOp.Kind.LongPairs))
     case PhysicalOp.Sort(_, SortForm.SortByStringValueDesc) =>
-      SortLowering.infoValueDesc(shuffleWidth, layoutOf(PhysicalOp.Kind.StringPairs))
+      PlanSort.infoValueDesc(shuffleWidth, layoutOf(PhysicalOp.Kind.StringPairs))
     case PhysicalOp.Sort(_, SortForm.SortByIntLongKey) =>
-      SortLowering.info(shuffleWidth, layoutOf(PhysicalOp.Kind.Pairs))
+      PlanSort.info(shuffleWidth, layoutOf(PhysicalOp.Kind.Pairs))
     case PhysicalOp.Sort(_, SortForm.SortByIntLongValueDesc) =>
-      SortLowering.infoValueDesc(shuffleWidth, layoutOf(PhysicalOp.Kind.Pairs))
+      PlanSort.infoValueDesc(shuffleWidth, layoutOf(PhysicalOp.Kind.Pairs))
     case PhysicalOp.Agg(_, AggForm.HashAggregate(_), _) |
         PhysicalOp.Agg(_, AggForm.LongHashAggregate, _) =>
       hashed(PhysicalOp.Kind.Pairs)
