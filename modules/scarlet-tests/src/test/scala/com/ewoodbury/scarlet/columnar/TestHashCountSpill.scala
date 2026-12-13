@@ -2,11 +2,11 @@ package com.ewoodbury.scarlet.columnar
 
 import java.nio.file.{Files, Path}
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.execution.SpillSuiteSupport
 
 /**
  * Int and long `countByKey` spill, one table row per kind. Counts are compared as maps. A budget
@@ -14,19 +14,10 @@ import com.ewoodbury.scarlet.core.ScarletConf
  * nine-key fold is not. Each kind's estimate is a literal byte count, never the estimate under
  * test. The string kind has its own suite.
  */
-class TestHashCountSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestHashCountSpill extends AnyFlatSpec with Matchers with SpillSuiteSupport:
 
   import TestHashCountSpill.*
 
-  private val originalConf = ScarletConf.get
-
-  /** Rows whose estimate fits in the tight budget. One more row does not. */
-  private val fittingRows = 8
-
-  /** Partial rows that force a post-exchange bucket over the tight budget. */
-  private val spillingRows = 9
-
-  private val hotCopies = 4
   private val hotRows = spillingRows * hotCopies
   private val survivorRows = spillingRows * 2
   private val keptKey = 1L

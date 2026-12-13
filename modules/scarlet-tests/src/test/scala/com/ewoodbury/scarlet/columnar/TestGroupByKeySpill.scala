@@ -1,14 +1,13 @@
 package com.ewoodbury.scarlet.columnar
 import java.nio.file.{Files, Path}
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.ScarletConf
 import com.ewoodbury.scarlet.execution.SuiteFixtures.row
-import com.ewoodbury.scarlet.execution.{ColumnarPlanner, ExecutionModuleSupport}
+import com.ewoodbury.scarlet.execution.{ColumnarPlanner, ExecutionModuleSupport, SpillSuiteSupport}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
 
@@ -18,14 +17,9 @@ import com.ewoodbury.scarlet.support.Check
  * in input order. Each kind's estimate is a literal byte count (4-byte vs 8-byte keys), never the
  * estimate under test. The string kind has its own suite.
  */
-class TestGroupByKeySpill extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestGroupByKeySpill extends AnyFlatSpec with Matchers with SpillSuiteSupport:
 
   import TestGroupByKeySpill.*
-
-  private val originalConf = ScarletConf.get
-  private val morselRows = 4
-  private val spillingRows = 9
-
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()

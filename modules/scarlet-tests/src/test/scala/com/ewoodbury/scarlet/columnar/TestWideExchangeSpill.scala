@@ -1,11 +1,11 @@
 package com.ewoodbury.scarlet.columnar
 import java.nio.file.{Files, Path}
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.execution.SpillSuiteSupport
 import com.ewoodbury.scarlet.support.Check
 
 /**
@@ -15,9 +15,7 @@ import com.ewoodbury.scarlet.support.Check
  * default configuration writes nothing. Float, float32, bool, and decimal columns use the same
  * store.
  */
-class TestWideExchangeSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
+class TestWideExchangeSpill extends AnyFlatSpec with Matchers with SpillSuiteSupport:
 
   override def afterEach(): Unit =
     ScarletConf.set(originalConf)

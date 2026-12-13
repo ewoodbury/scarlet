@@ -2,17 +2,15 @@ package com.ewoodbury.scarlet.columnar
 
 import java.nio.file.{Files, Path}
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.core.ScarletConf
 import com.ewoodbury.scarlet.execution.BatchColumns.int32
+import com.ewoodbury.scarlet.execution.SpillSuiteSupport
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 
-class TestJoinSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
+class TestJoinSpill extends AnyFlatSpec with Matchers with SpillSuiteSupport:
 
   override def afterEach(): Unit =
     ScarletConf.set(originalConf)

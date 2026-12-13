@@ -2,7 +2,6 @@ package com.ewoodbury.scarlet.execution
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -21,13 +20,7 @@ import com.ewoodbury.scarlet.support.Check
  * A present key orders by `String.compareTo` (UTF-16 code units). A null key orders as `""` and
  * stays null. `""` stays present. A null value stays null.
  */
-class TestStringSortSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
-  private val accent = "é"
-  private val decomposed = "e\u0301"
-  private val emoji = "😀"
-
+class TestStringSortSpill extends AnyFlatSpec with Matchers with SpillSuiteSupport:
   override def afterEach(): Unit =
     ScarletRuntime.get.shuffle.clear()
     ScarletConf.set(originalConf)

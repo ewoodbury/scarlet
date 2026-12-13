@@ -2,25 +2,21 @@ package com.ewoodbury.scarlet.columnar
 
 import java.nio.file.{Files, Path}
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.execution.BatchColumns.column
+import com.ewoodbury.scarlet.execution.SpillSuiteSupport
 
 /**
  * Int and long `reduceByKey` spill (sum), one table row per kind. Each kind's retained-bytes
  * estimate is a literal byte count, never the estimate under test. The string kind has its own
  * suite.
  */
-class TestHashReduceSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestHashReduceSpill extends AnyFlatSpec with Matchers with SpillSuiteSupport:
 
   import TestHashReduceSpill.*
-
-  private val originalConf = ScarletConf.get
-
-  /** 32 keys, each contributed by both passes, so the one-partition bucket has 64 rows. */
-  private val twoPassRows = 64
 
   override def afterEach(): Unit =
     ScarletConf.set(originalConf)
@@ -235,14 +231,6 @@ object TestHashReduceSpill:
         .getOrElse(
           throw new IllegalArgumentException(s"no literal estimate for $rows rows"),
         )
-
-  private def column[C](batch: ColumnBatch, ordinal: Int)(pick: PartialFunction[Column, C]): C =
-    batch.columns
-      .lift(ordinal)
-      .collect(pick)
-      .getOrElse(
-        throw new IllegalArgumentException(s"unexpected column at $ordinal: ${batch.columns}"),
-      )
 
   private val intPlus: HashReduce.IntBinOp = (left, right) => left + right
   private val longPlus: LongHashReduce.LongBinOp = (left, right) => left + right

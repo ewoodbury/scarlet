@@ -2,7 +2,6 @@ package com.ewoodbury.scarlet.columnar
 
 import java.nio.file.{Files, Path}
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -10,7 +9,9 @@ import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.ColumnPipeline.JoinInput
 import com.ewoodbury.scarlet.core.ScarletConf
 import com.ewoodbury.scarlet.execution.{ColumnarPlanner, TypedActs}
+import com.ewoodbury.scarlet.execution.BatchColumns.column
 import com.ewoodbury.scarlet.execution.SuiteFixtures.{absent, longRef, pair}
+import com.ewoodbury.scarlet.execution.{ColumnarPlanner, SpillSuiteSupport}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -18,11 +19,9 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * literal byte count, never the estimate under test. Kind-only cases follow the table. The string
  * kind has its own suite.
  */
-class TestHashJoinSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestHashJoinSpill extends AnyFlatSpec with Matchers with SpillSuiteSupport:
 
   import TestHashJoinSpill.*
-
-  private val originalConf = ScarletConf.get
 
   override def afterEach(): Unit =
     ScarletConf.set(originalConf)
@@ -378,14 +377,6 @@ object TestHashJoinSpill:
     finally
       ScarletConf.set(saved)
       ScarletRuntime.get.shuffle.clear()
-
-  private def column[C](batch: ColumnBatch, ordinal: Int)(pick: PartialFunction[Column, C]): C =
-    batch.columns
-      .lift(ordinal)
-      .collect(pick)
-      .getOrElse(
-        throw new IllegalArgumentException(s"unexpected column at $ordinal: ${batch.columns}"),
-      )
 
   private def joinedRows[K](rows: Seq[(K, (K, K))], widen: K => Long): Seq[Triple] =
     rows.map { case (key, (left, right)) => (widen(key), Some(widen(left)), Some(widen(right))) }
