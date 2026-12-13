@@ -177,7 +177,8 @@ private[execution] object CountSumArms:
   private def foldedMappedAbove(in: KeyedIn): Option[Vector[ColumnBatch]] =
     import in.*
     val matched = KeyedPeel.underSlot(source, child).collect {
-      case (Plan.MapIntKeyOp(inner, fn), PhysicalOp.MapKey(mapped)) if KeyedPeel.intPairs(child) =>
+      case (Plan.MapIntKeyOp(inner, _), PhysicalOp.MapKey(mapped, fn))
+          if KeyedPeel.intPairs(child) =>
         (inner, mapped, fn)
     }
     matched.flatMap { (inner, mapped, fn) =>
@@ -225,7 +226,7 @@ private[execution] object CountSumArms:
   private def foldedMapped(in: KeyedIn): Option[Vector[ColumnBatch]] =
     import in.*
     (source, child) match
-      case (Plan.MapIntKeyOp(inner, fn), PhysicalOp.MapKey(mapped)) =>
+      case (Plan.MapIntKeyOp(inner, _), PhysicalOp.MapKey(mapped, fn)) =>
         val (underPlan, underOp) = PredicatePlan.childOf(inner, mapped)
         if (KeyedPeel.pastMap(underPlan)) then None
         else

@@ -47,17 +47,17 @@ private[execution] object AggregateAdmission:
       lowerChild: Plan[_] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
     plan match
-      case Plan.MapIntKeyOp(base, _) =>
+      case Plan.MapIntKeyOp(base, fn) =>
         lowerChild(base)
           .filter(KeyedPeel.intPairs)
           .filterNot(mappedAlready)
-          .map(PhysicalOp.MapKey(_))
+          .map(PhysicalOp.MapKey(_, fn))
       case Plan.MapValuesOp(base, function) =>
         lowerChild(base)
           .filter(child => sameType(child.kind, function))
           .filterNot(mappedAlready)
           .map {
-            PhysicalOp.MapValue(_)
+            PhysicalOp.MapValue(_, function)
           }
       case _ => None
 
@@ -92,19 +92,21 @@ private[execution] object AggregateAdmission:
   @tailrec
   private def peel(
       plan: Plan[_],
-      slots: List[PhysicalOp.Slot],
-  ): (List[PhysicalOp.Slot], Plan[_]) =
+      slots: List[(PhysicalOp.Slot, AnyRef)],
+  ): (List[(PhysicalOp.Slot, AnyRef)], Plan[_]) =
     plan match
-      case Plan.FilterKeysOp(source, _) =>
-        peel(source, PhysicalOp.Slot.Key :: slots)
-      case Plan.FilterValuesOp(source, _) =>
-        peel(source, PhysicalOp.Slot.Value :: slots)
+      case Plan.FilterKeysOp(source, keep) =>
+        peel(source, (PhysicalOp.Slot.Key, keep) :: slots)
+      case Plan.FilterValuesOp(source, keep) =>
+        peel(source, (PhysicalOp.Slot.Value, keep) :: slots)
       case other =>
         (slots.reverse, other)
 
   /** Outer filter is the head of `slots`. */
-  private def stack(slots: List[PhysicalOp.Slot], child: PhysicalOp): PhysicalOp =
-    slots.foldRight(child)((slot, current) => PhysicalOp.Filter(current, slot))
+  private def stack(slots: List[(PhysicalOp.Slot, AnyRef)], child: PhysicalOp): PhysicalOp =
+    slots.foldRight(child) { case ((slot, keep), current) =>
+      PhysicalOp.Filter(current, slot, keep)
+    }
 
   /**
    * Steps for the slot stack. Missing steps, or a cast the compiler rejects, is no root: the

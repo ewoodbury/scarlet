@@ -190,7 +190,7 @@ private[execution] object CountByKeyArms:
       ordinals: Set[Int],
   ): Option[(Plan[_], PhysicalOp, List[Selection.Step], Int => Int)] =
     (source, child) match
-      case (Plan.MapIntKeyOp(inner, fn), PhysicalOp.MapKey(mapped)) =>
+      case (Plan.MapIntKeyOp(inner, _), PhysicalOp.MapKey(mapped, fn)) =>
         val (underPlan, underOp) = PredicatePlan.childOf(inner, mapped)
         if (KeyedPeel.pastMap(underPlan)) then None
         else admitted(inner, mapped, ordinals).map(steps => (underPlan, underOp, steps, fn))
@@ -208,7 +208,7 @@ private[execution] object CountByKeyArms:
       ordinals: Set[Int],
   ): Option[(Plan[_], PhysicalOp, List[Selection.Step], Int => Int, Selection.Step)] =
     KeyedPeel.underSlot(source, child).flatMap {
-      case (Plan.MapIntKeyOp(inner, fn), PhysicalOp.MapKey(mapped)) =>
+      case (Plan.MapIntKeyOp(inner, _), PhysicalOp.MapKey(mapped, fn)) =>
         val (underPlan, underOp) = PredicatePlan.childOf(inner, mapped)
         if (KeyedPeel.pastMap(underPlan)) then None
         else
@@ -568,7 +568,7 @@ private[execution] object CountByKeyArms:
   /** One `mapValues` whose child is not itself a map. The function is not read. */
   private def keyPreserving(plan: Plan[_], op: PhysicalOp): Option[(Plan[_], PhysicalOp)] =
     (plan, op) match
-      case (Plan.MapValuesOp(inner, _), PhysicalOp.MapValue(mapped))
+      case (Plan.MapValuesOp(inner, _), PhysicalOp.MapValue(mapped, _))
           if !KeyedPeel.pastMap(inner) =>
         Some((inner, mapped))
       case _ => None

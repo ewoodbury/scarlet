@@ -176,6 +176,7 @@ class TestIntLongReduce
     shape(ints) shouldBe "CountSum(Exchange(Scan))"
     val projected = PhysicalOp.MapKey(
       PhysicalOp.Project(PhysicalOp.Scan(PhysicalOp.Kind.Triples, Seq.empty)),
+      identity[Int],
     )
     Layout.known(projected) shouldBe Layout.AssumedIntLong
     AggLower.countSum(projected).shouldBeEmpty

@@ -454,7 +454,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
       PhysicalOp.Slot.TripleRightValue,
     )
     slots.foreach { slot =>
-      val between = PhysicalOp.Project(PhysicalOp.Filter(joined, slot))
+      val between = PhysicalOp.Project(PhysicalOp.Filter(joined, slot, (_: Any) => true))
       val counted = AggLower.count(between).get.shape
       counted should include(s"CountByKey(Exchange(Project(${slot.label}(HashJoin")
       counted should not include "SortMergeJoin"
@@ -467,6 +467,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
         PhysicalOp
           .TypedJoin(scan, scan, KernelChoice.BroadcastJoin, Some(PhysicalOp.BuildSide.Right)),
         PhysicalOp.Slot.TripleRow,
+        (_: Any) => true,
       ),
     )
     val broadcastCounted = AggLower.count(broadcast).get.shape
@@ -475,11 +476,13 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
     broadcastCounted should not include "SortMergeJoin"
     val stacked = PhysicalOp.Project(
       PhysicalOp.Filter(
-        PhysicalOp.Filter(joined, PhysicalOp.Slot.TripleLeftValue),
+        PhysicalOp.Filter(joined, PhysicalOp.Slot.TripleLeftValue, (_: Any) => true),
         PhysicalOp.Slot.TripleRow,
+        (_: Any) => true,
       ),
     )
-    val element = PhysicalOp.Project(PhysicalOp.Filter(joined, PhysicalOp.Slot.Row))
+    val element =
+      PhysicalOp.Project(PhysicalOp.Filter(joined, PhysicalOp.Slot.Row, (_: Any) => true))
     AggLower.reduce(stacked, ReducerWitness.NotApplicable).isEmpty shouldBe true
     AggLower.reduce(element, ReducerWitness.NotApplicable).isEmpty shouldBe true
     AggLower.count(bare).isEmpty shouldBe true
@@ -601,7 +604,9 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
     )
     AggLower.count(hashed).get.shape shouldBe
       "CountByKey(HashJoin(Exchange(Scan), Exchange(Scan)))"
-    AggLower.count(PhysicalOp.Filter(hashed, PhysicalOp.Slot.TripleRow)).isEmpty shouldBe true
+    AggLower
+      .count(PhysicalOp.Filter(hashed, PhysicalOp.Slot.TripleRow, (_: Any) => true))
+      .isEmpty shouldBe true
     val oneSide =
       PhysicalOp.TypedJoin(PhysicalOp.Exchange(scan), scan, KernelChoice.SortMergeJoin, None)
     AggLower.count(oneSide).isEmpty shouldBe true
@@ -723,18 +728,20 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
       KernelChoice.HashJoin,
       None,
     )
-    val slotted = PhysicalOp.Filter(PhysicalOp.Project(hashed), PhysicalOp.Slot.Key)
+    val slotted =
+      PhysicalOp.Filter(PhysicalOp.Project(hashed), PhysicalOp.Slot.Key, (_: Any) => true)
     AggLower.count(slotted).map(_.shape) shouldBe Some(
       "CountByKey(Exchange(FilterKey(Project(HashJoin(Exchange(Scan), Exchange(Scan))))))",
     )
     AggLower.reduce(slotted, ReducerWitness.NotApplicable).isEmpty shouldBe true
-    val second = PhysicalOp.Filter(slotted, PhysicalOp.Slot.Value)
+    val second = PhysicalOp.Filter(slotted, PhysicalOp.Slot.Value, (_: Any) => true)
     AggLower.count(second).isEmpty shouldBe true
     val oneSide = PhysicalOp.Filter(
       PhysicalOp.Project(
         PhysicalOp.TypedJoin(PhysicalOp.Exchange(scan), scan, KernelChoice.SortMergeJoin, None),
       ),
       PhysicalOp.Slot.Key,
+      (_: Any) => true,
     )
     AggLower.count(oneSide).isEmpty shouldBe true
     val calls = new AtomicInteger

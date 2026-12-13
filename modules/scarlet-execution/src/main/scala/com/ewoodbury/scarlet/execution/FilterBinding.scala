@@ -22,19 +22,20 @@ import com.ewoodbury.scarlet.execution.schema.{ColumnBinding, KernelChoice}
 private[execution] object FilterBinding:
 
   /** Key or value slot after the slot-above guards. */
-  def slot(child: PhysicalOp, which: PhysicalOp.Slot): Option[PhysicalOp] =
+  def slot(child: PhysicalOp, which: PhysicalOp.Slot, predicate: AnyRef): Option[PhysicalOp] =
     if (PhysicalSchema.isIntLongProject(child) || IntLongParents.widened(child)) then
-      Some(PhysicalOp.Filter(child, which))
-    else build(child, parent(which), Some(which))
+      Some(PhysicalOp.Filter(child, which, predicate))
+    else build(child, parent(which), Some(which), predicate)
 
   /** Whole-row filter. The slot is the one this child already uses. */
-  def row(child: PhysicalOp, predicate: Any): Option[PhysicalOp] =
-    if (IntLongParents.widened(child)) then Some(PhysicalOp.Filter(child, PhysicalOp.Slot.Row))
-    else build(child, Operator.Filter, rowSlot(child, predicate))
+  def row(child: PhysicalOp, predicate: AnyRef): Option[PhysicalOp] =
+    if (IntLongParents.widened(child)) then
+      Some(PhysicalOp.Filter(child, PhysicalOp.Slot.Row, predicate))
+    else build(child, Operator.Filter, rowSlot(child, predicate), predicate)
 
   /** A filter whose slot is already chosen. A sort row filter and a string row filter use this. */
-  def fixed(child: PhysicalOp, which: PhysicalOp.Slot): Option[PhysicalOp] =
-    build(child, Operator.Filter, Some(which))
+  def fixed(child: PhysicalOp, which: PhysicalOp.Slot, predicate: AnyRef): Option[PhysicalOp] =
+    build(child, Operator.Filter, Some(which), predicate)
 
   /**
    * True when an element chain may keep today's builder.
@@ -61,8 +62,10 @@ private[execution] object FilterBinding:
       child: PhysicalOp,
       operator: Operator,
       which: Option[PhysicalOp.Slot],
+      predicate: AnyRef,
   ): Option[PhysicalOp] = which match
-    case Some(chosen) if admits(child, operator) => Some(PhysicalOp.Filter(child, chosen))
+    case Some(chosen) if admits(child, operator) =>
+      Some(PhysicalOp.Filter(child, chosen, predicate))
     case _ => None
 
   private def admits(child: PhysicalOp, operator: Operator): Boolean =

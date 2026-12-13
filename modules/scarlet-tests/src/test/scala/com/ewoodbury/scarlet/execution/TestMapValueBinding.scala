@@ -96,16 +96,16 @@ class TestMapValueBinding extends BindingSources:
 
   it should "not build a map value from Kind.Pairs when the binder returns None" in {
     val triples = PhysicalOp.Scan(PhysicalOp.Kind.Triples, Seq.empty)
-    val child = PhysicalOp.MapKey(PhysicalOp.Project(triples))
+    val child = PhysicalOp.MapKey(PhysicalOp.Project(triples), identity[Int])
     child.kind shouldBe PhysicalOp.Kind.Pairs
     Layout.known(child) shouldBe Layout.AssumedIntLong
     PhysicalSchema.isIntLongProject(child) shouldBe false
     ColumnBinding.resetChooseCallsForTest()
-    MapValueBinding.value(child).shouldBeEmpty
+    MapValueBinding.value(child, identity[Int]).shouldBeEmpty
     ColumnBinding.chooseCallsForTest should be > 0
     ColumnBinding.asked(child, Operator.MapValues).shouldBeEmpty
     ColumnBinding.resetChooseCallsForTest()
-    IntLongMapBinding.value(child).shouldBeEmpty
+    IntLongMapBinding.value(child, (v: Int) => v.toLong).shouldBeEmpty
     ColumnBinding.chooseCallsForTest should be > 0
     ColumnBinding.asked(child, Operator.IntLongMapValue).shouldBeEmpty
   }
@@ -124,7 +124,7 @@ class TestMapValueBinding extends BindingSources:
     ColumnarPlanner.lower(plan)
 
   private def childOf(lowered: Option[PhysicalOp]): PhysicalOp = lowered match
-    case Some(PhysicalOp.MapValue(child)) => child
+    case Some(PhysicalOp.MapValue(child, _)) => child
     case other => fail(s"expected a map value, got $other")
 
   private def className(lowered: Option[PhysicalOp], expected: String = "MapValue"): String =

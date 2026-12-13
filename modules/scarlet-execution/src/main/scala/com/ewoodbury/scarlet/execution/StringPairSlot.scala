@@ -28,7 +28,7 @@ private[execution] object StringPairSlot:
 
   /** A filter whose child tree holds a string-pair project. */
   def filterCoversProject(op: PhysicalOp): Boolean = op match
-    case PhysicalOp.Filter(child, _) => containsProject(child)
+    case PhysicalOp.Filter(child, _, _) => containsProject(child)
     case _ => false
 
   private def isProject(op: PhysicalOp): Boolean = op match
@@ -38,5 +38,5 @@ private[execution] object StringPairSlot:
   /** A scan of string pairs, or filters over that scan. A project stops the walk. */
   private def scanOrFilters(op: PhysicalOp): Boolean = op match
     case PhysicalOp.Scan(scanned, _) if scanned eq PhysicalOp.Kind.StringPairs => true
-    case PhysicalOp.Filter(child, _) => scanOrFilters(child)
+    case PhysicalOp.Filter(child, _, _) => scanOrFilters(child)
     case _ => false

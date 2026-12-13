@@ -34,8 +34,8 @@ private[execution] object IntLongParents:
   /** The widening, or a filter or long `mapValues` stacked on it. */
   def widened(op: PhysicalOp): Boolean = op match
     case _: PhysicalOp.IntLongMapValue => true
-    case PhysicalOp.Filter(child, _) => widened(child)
-    case PhysicalOp.MapValue(child) => widened(child)
+    case PhysicalOp.Filter(child, _, _) => widened(child)
+    case PhysicalOp.MapValue(child, _) => widened(child)
     case _ => false
 
   /** One column of the widened batches. Ordinal 0 is the int key. Ordinal 1 is the long value. */
@@ -136,16 +136,17 @@ private[execution] object IntLongParents:
       plan: Plan[_],
       op: PhysicalOp,
   ): Option[(Plan[_], PhysicalOp, Step)] =
-    (plan, op) match
-      case (Plan.FilterKeysOp(source, predicate), PhysicalOp.Filter(child, PhysicalOp.Slot.Key)) =>
-        Some((source, child, Step.Key(predicate.asInstanceOf[Int => Boolean])))
-      case (
-            Plan.FilterValuesOp(source, predicate),
-            PhysicalOp.Filter(child, PhysicalOp.Slot.Value),
-          ) =>
-        Some((source, child, Step.Value(predicate.asInstanceOf[Long => Boolean])))
-      case (Plan.FilterOp(source, predicate), PhysicalOp.Filter(child, PhysicalOp.Slot.Row)) =>
-        Some((source, child, Step.Row(predicate.asInstanceOf[((Int, Long)) => Boolean])))
+    op match
+      case PhysicalOp.Filter(child, slot, keep) =>
+        val step = slot match
+          case PhysicalOp.Slot.Key => Some(Step.Key(keep.asInstanceOf[Int => Boolean]))
+          case PhysicalOp.Slot.Value => Some(Step.Value(keep.asInstanceOf[Long => Boolean]))
+          case PhysicalOp.Slot.Row => Some(Step.Row(keep.asInstanceOf[((Int, Long)) => Boolean]))
+          case _ => None
+        for
+          s <- step
+          source <- PredicatePlan.filterSource(plan, slot)
+        yield (source, child, s)
       case _ => None
 
   private def applySteps(

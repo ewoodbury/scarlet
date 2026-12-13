@@ -161,9 +161,9 @@ private[execution] object FilterChain:
   @tailrec
   private def twoSlotsAboveMap(op: PhysicalOp, depth: Int): Boolean =
     op match
-      case PhysicalOp.Filter(child, PhysicalOp.Slot.Key) =>
+      case PhysicalOp.Filter(child, PhysicalOp.Slot.Key, _) =>
         twoSlotsAboveMap(child, depth + 1)
-      case PhysicalOp.Filter(child, PhysicalOp.Slot.Value) =>
+      case PhysicalOp.Filter(child, PhysicalOp.Slot.Value, _) =>
         twoSlotsAboveMap(child, depth + 1)
       case _: PhysicalOp.MapKey =>
         depth >= 2
@@ -182,9 +182,9 @@ private[execution] object FilterChain:
   @tailrec
   private def twoSlotsAboveMapValue(op: PhysicalOp, depth: Int): Boolean =
     op match
-      case PhysicalOp.Filter(child, PhysicalOp.Slot.Key) =>
+      case PhysicalOp.Filter(child, PhysicalOp.Slot.Key, _) =>
         twoSlotsAboveMapValue(child, depth + 1)
-      case PhysicalOp.Filter(child, PhysicalOp.Slot.Value) =>
+      case PhysicalOp.Filter(child, PhysicalOp.Slot.Value, _) =>
         twoSlotsAboveMapValue(child, depth + 1)
       case _: PhysicalOp.MapValue =>
         depth >= 2

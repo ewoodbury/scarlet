@@ -103,34 +103,25 @@ private[execution] object StringPairWalk:
       ordinals: Set[Int],
   ): Columns =
     op match
-      case PhysicalOp.Filter(child, _) =>
+      case PhysicalOp.Filter(child, slot, predicate) =>
         PredicatePlan.compile(plan, op) match
           case Some(compiled) if compiled.atoms.exists(isStringRow) =>
             selectRows(plan, op, compiled, selectedPartition, preserveAbsence, ordinals)
           case _ =>
-            filterSlot(plan, child, selectedPartition, preserveAbsence, ordinals)
+            val input = ColumnarInterpreter.interpretAt(
+              sourceOf(plan),
+              child,
+              selectedPartition,
+              preserveAbsence,
+              ordinals,
+            )
+            FilterChain.refuseNullSortKey(child, input)
+            val filtered = ColumnarInterpreter.onEachMorsel(batches(input)) { morsel =>
+              applyFilter(slot, predicate, morsel.batch, morsel.start, morsel.length)
+            }
+            Columns.StringPairs(filtered)
       case _ =>
         throw new IllegalStateException("string pair filter expected a key or a value")
-
-  private def filterSlot(
-      plan: Plan[_],
-      child: PhysicalOp,
-      selectedPartition: Option[Int],
-      preserveAbsence: Boolean,
-      ordinals: Set[Int],
-  ): Columns =
-    val input = ColumnarInterpreter.interpretAt(
-      sourceOf(plan),
-      child,
-      selectedPartition,
-      preserveAbsence,
-      ordinals,
-    )
-    FilterChain.refuseNullSortKey(child, input)
-    val filtered = ColumnarInterpreter.onEachMorsel(batches(input)) { morsel =>
-      applyFilter(plan, morsel.batch, morsel.start, morsel.length)
-    }
-    Columns.StringPairs(filtered)
 
   /** One pass over the source under a stack that contains a whole-row atom. */
   private def selectRows(
@@ -232,16 +223,17 @@ private[execution] object StringPairWalk:
       throw new IllegalStateException("string pair filter expected a key or a value")
 
   private def applyFilter(
-      plan: Plan[_],
+      slot: PhysicalOp.Slot,
+      predicate: Any,
       batch: ColumnBatch,
       start: Int,
       length: Int,
   ): ColumnBatch =
-    plan match
-      case Plan.FilterKeysOp(_, predicate) =>
+    slot match
+      case PhysicalOp.Slot.Key =>
         val keep = stringPredicate(predicate)
         ColumnKernel.filterUtf8(batch, 0, start, length, value => keep(value))
-      case Plan.FilterValuesOp(_, predicate) =>
+      case PhysicalOp.Slot.Value =>
         val keep = intPredicate(predicate)
         val ordinal = valueOrdinal(batch)
         ColumnKernel.filterInt32(batch, ordinal, start, length, value => keep(value))

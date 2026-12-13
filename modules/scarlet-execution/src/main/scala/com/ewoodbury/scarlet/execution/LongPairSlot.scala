@@ -28,5 +28,5 @@ private[execution] object LongPairSlot:
   /** A scan of long pairs, or filters over that scan. A project stops the walk. */
   private def scanOrFilters(op: PhysicalOp): Boolean = op match
     case PhysicalOp.Scan(scanned, _) if scanned eq PhysicalOp.Kind.LongPairs => true
-    case PhysicalOp.Filter(child, _) => scanOrFilters(child)
+    case PhysicalOp.Filter(child, _, _) => scanOrFilters(child)
     case _ => false

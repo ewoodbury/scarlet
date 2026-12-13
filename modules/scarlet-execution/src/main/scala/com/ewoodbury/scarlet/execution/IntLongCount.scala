@@ -51,7 +51,7 @@ private[execution] object IntLongCount:
 
   private def widenedKeys(source: Plan[_], child: PhysicalOp): Option[(Plan[_], PhysicalOp)] =
     (source, child) match
-      case (Plan.MapValuesOp(input, _), PhysicalOp.IntLongMapValue(under)) =>
+      case (Plan.MapValuesOp(input, _), PhysicalOp.IntLongMapValue(under, _)) =>
         Some((input, under))
       case _ => None
 
@@ -107,7 +107,7 @@ private[execution] object IntLongCount:
       Some(Counted(input, inputOp, mapper, project, None))
     case (
           Plan.FilterKeysOp(Plan.MapOp(input, mapper), predicate),
-          PhysicalOp.Filter(project @ PhysicalOp.Project(inputOp), PhysicalOp.Slot.Key),
+          PhysicalOp.Filter(project @ PhysicalOp.Project(inputOp), PhysicalOp.Slot.Key, _),
         ) =>
       Some(
         Counted(
@@ -120,7 +120,7 @@ private[execution] object IntLongCount:
       )
     case (
           Plan.FilterValuesOp(Plan.MapOp(input, mapper), predicate),
-          PhysicalOp.Filter(project @ PhysicalOp.Project(inputOp), PhysicalOp.Slot.Value),
+          PhysicalOp.Filter(project @ PhysicalOp.Project(inputOp), PhysicalOp.Slot.Value, _),
         ) =>
       Some(
         Counted(
@@ -201,6 +201,7 @@ private[execution] object IntLongCount:
               _,
             ),
             slot,
+            _,
           ) =>
         tripleKeep(predicate, slot).map { kept =>
           ProbeHit(left, right, leftOp, rightOp, Some(kept.predicate), kept.dropNull)

@@ -80,23 +80,23 @@ private[execution] trait ColumnarPlannerNodes:
     case _: Plan.RelOp[?] => None
     case source: Plan.Source[_] =>
       ScanLowering.classify(source).map(kind => PhysicalOp.Scan(kind, source.partitions))
-    case Plan.FilterKeysOp(source, _) =>
-      columnFilter(source, PhysicalOp.Slot.Key)
-    case Plan.FilterValuesOp(source, _) =>
-      columnFilter(source, PhysicalOp.Slot.Value)
+    case Plan.FilterKeysOp(source, predicate) =>
+      columnFilter(source, PhysicalOp.Slot.Key, predicate)
+    case Plan.FilterValuesOp(source, predicate) =>
+      columnFilter(source, PhysicalOp.Slot.Value, predicate)
     case Plan.MapValuesOp(source, mapper) =>
-      if (returnsUnboxedInt(mapper)) then mapValue(source, PhysicalOp.Kind.Pairs)
-      else if (returnsUnboxedLong(mapper)) then mapValue(source, PhysicalOp.Kind.LongPairs)
-      else if (FunctionWitness.declaredIntToLong(mapper)) then intLongMapValue(source)
+      if (returnsUnboxedInt(mapper)) then mapValue(source, PhysicalOp.Kind.Pairs, mapper)
+      else if (returnsUnboxedLong(mapper)) then mapValue(source, PhysicalOp.Kind.LongPairs, mapper)
+      else if (FunctionWitness.declaredIntToLong(mapper)) then intLongMapValue(source, mapper)
       else None
-    case Plan.MapIntKeyOp(source, _) =>
+    case Plan.MapIntKeyOp(source, fn) =>
       lowerChild(source).flatMap { child =>
         // A second key map above a slot filter would publish the filtered key. Two maps with
         // no filter between them still lower. An int-to-long value is not an int pair.
         if (MapIntKey.filtered(child) || intLongMapped(child)) then None
         else
           child.kind match
-            case PhysicalOp.Kind.Pairs => Some(PhysicalOp.MapKey(child))
+            case PhysicalOp.Kind.Pairs => Some(PhysicalOp.MapKey(child, fn))
             case _ => None
       }
     case _ => None
@@ -192,7 +192,8 @@ private[execution] trait ColumnarPlannerNodes:
   protected def lowerStringRow(child: PhysicalOp, step: ElementStep): Option[PhysicalOp] =
     step match
       case ElementStep.Filter(_) if StringPairSlot.containsProject(child) => None
-      case ElementStep.Filter(_) => FilterBinding.fixed(child, PhysicalOp.Slot.Row)
+      case ElementStep.Filter(predicate) =>
+        FilterBinding.fixed(child, PhysicalOp.Slot.Row, predicate)
       case ElementStep.Project(mapper)
           if returnsIntPair(mapper) && !StringPairSlot.filterCoversProject(child) =>
         Some(PhysicalOp.Project(child))
@@ -241,12 +242,12 @@ private[execution] trait ColumnarPlannerNodes:
    * Int value to long value. The kind check runs before the ask, so a string pair and a long pair
    * leave [[ColumnBinding.chooseCallsForTest]] at zero. [[MapIntKey.inTree]] refuses first.
    */
-  protected def intLongMapValue(source: Plan[_]): Option[PhysicalOp] =
+  protected def intLongMapValue(source: Plan[_], fn: AnyRef): Option[PhysicalOp] =
     lowerChild(source).flatMap { child =>
       if (MapIntKey.inTree(child)) then None
       else
         child.kind match
-          case PhysicalOp.Kind.Pairs => IntLongMapBinding.value(child)
+          case PhysicalOp.Kind.Pairs => IntLongMapBinding.value(child, fn)
           case _ => None
     }
 
@@ -257,7 +258,7 @@ private[execution] trait ColumnarPlannerNodes:
   protected def intLongMapped(op: PhysicalOp): Boolean =
     IntLongParents.widened(op)
 
-  protected def mapValue(source: Plan[_], kind: PhysicalOp.Kind): Option[PhysicalOp] =
+  protected def mapValue(source: Plan[_], kind: PhysicalOp.Kind, fn: AnyRef): Option[PhysicalOp] =
     lowerChild(source).flatMap { child =>
       // mapValues keeps a null key. The pair decoder of that parent rejects the clear bit.
       if (MapIntKey.inTree(child)) then None
@@ -266,13 +267,13 @@ private[execution] trait ColumnarPlannerNodes:
         // This match does not build the class.
         (child.kind, kind) match
           case (PhysicalOp.Kind.Pairs | PhysicalOp.Kind.StringPairs, PhysicalOp.Kind.Pairs) =>
-            MapValueBinding.value(child)
+            MapValueBinding.value(child, fn)
           case (PhysicalOp.Kind.LongPairs, PhysicalOp.Kind.LongPairs) =>
-            MapValueBinding.value(child)
+            MapValueBinding.value(child, fn)
           // [[ColumnBinding.asked]] stays [[scala.None]] for this layout, so the long map is not
           // a binder tag. The value column is already `Int64`.
           case (_, PhysicalOp.Kind.LongPairs) if IntLongParents.widened(child) =>
-            Some(PhysicalOp.MapValue(child))
+            Some(PhysicalOp.MapValue(child, fn))
           case _ => None
     }
 
@@ -296,7 +297,11 @@ private[execution] trait ColumnarPlannerNodes:
   protected def returnsUnboxedLong(function: Any): Boolean =
     FunctionWitness.declaredElement(PhysicalOp.Kind.Longs, function)
 
-  protected def columnFilter(source: Plan[_], slot: PhysicalOp.Slot): Option[PhysicalOp] =
+  protected def columnFilter(
+      source: Plan[_],
+      slot: PhysicalOp.Slot,
+      predicate: AnyRef,
+  ): Option[PhysicalOp] =
     lowerChild(source).flatMap { child =>
       // One key or value slot above one int key map, one string-pair project, or one long-pair
       // project. The predicate is not read. Every other child asks [[FilterBinding]]. One slot
@@ -305,17 +310,17 @@ private[execution] trait ColumnarPlannerNodes:
           MapIntKey.slotAbove(child, slot) || StringPairSlot.oneProject(child) ||
           LongPairSlot.oneProject(child)
         )
-      then Some(PhysicalOp.Filter(child, slot))
+      then Some(PhysicalOp.Filter(child, slot, predicate))
       else if (
           MapIntKey.inTree(child) || LongPairSlot.containsProject(child) ||
           StringPairSlot.containsProject(child)
         )
       then None
-      else FilterBinding.slot(child, slot)
+      else FilterBinding.slot(child, slot, predicate)
     }
 
   private[execution] def infoOf(op: PhysicalOp): PartitioningInfo = op match
-    case PhysicalOp.Filter(child, _) => infoOf(child)
+    case PhysicalOp.Filter(child, _, _) => infoOf(child)
     case PhysicalOp.Project(child) => infoOf(child)
     case PhysicalOp.Pipeline(child, _) => infoOf(child)
     case union: PhysicalOp.Union =>
@@ -323,9 +328,9 @@ private[execution] trait ColumnarPlannerNodes:
     case PhysicalOp.Dedupe(_) => hashed(op.kind)
     case column @ PhysicalOp.Column(child, _) =>
       infoOf(child).withoutPairDistribution.copy(layout = layoutOf(column.kind))
-    case PhysicalOp.MapValue(child) => infoOf(child)
-    case PhysicalOp.IntLongMapValue(child) => infoOf(child)
-    case PhysicalOp.MapKey(child) => infoOf(child).withoutPairDistribution
+    case PhysicalOp.MapValue(child, _) => infoOf(child)
+    case PhysicalOp.IntLongMapValue(child, _) => infoOf(child)
+    case PhysicalOp.MapKey(child, _) => infoOf(child).withoutPairDistribution
     case PhysicalOp.Sort(_, SortForm.SortByIntKey) | PhysicalOp.Sort(_, SortForm.SortByLongKey) =>
       SortLowering.info(shuffleWidth, layoutOf(PhysicalOp.Kind.Pairs))
     case PhysicalOp.Sort(_, SortForm.SortByIntValueDesc) =>
@@ -489,8 +494,8 @@ private[execution] trait ColumnarPlannerNodes:
       steps: List[ColumnarPlanner.ElementStep],
   ): Option[PhysicalOp] =
     steps match
-      case List(ColumnarPlanner.ElementStep.Filter(_)) =>
-        FilterBinding.fixed(child, PhysicalOp.Slot.Element)
+      case List(ColumnarPlanner.ElementStep.Filter(predicate)) =>
+        FilterBinding.fixed(child, PhysicalOp.Slot.Element, predicate)
       case List(ColumnarPlanner.ElementStep.Project(mapper))
           if FunctionWitness.declaredElement(child.kind, mapper) =>
         ProjectBinding.project(child)

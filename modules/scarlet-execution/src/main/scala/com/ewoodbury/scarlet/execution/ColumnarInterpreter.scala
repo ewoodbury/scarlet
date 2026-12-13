@@ -188,7 +188,8 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
     // of two or more atoms is one selection pass in [[FilterChain.run]]. A lone long-pair filter
     // still chains. A sort reads [[FilterChain.selected]], which does not compact.
     // `accepts` walks the logical plan, so it runs only for a filter node.
-    case (logical, physical @ PhysicalOp.Filter(child, _)) if ExecutionRoute.stringPairs(child) =>
+    case (logical, physical @ PhysicalOp.Filter(child, _, _))
+        if ExecutionRoute.stringPairs(child) =>
       StringPairWalk.filter(logical, physical, selectedPartition, preserveAbsence, ordinals)
     case (logical, physical)
         if physical.isInstanceOf[PhysicalOp.Filter] && FilterChain.accepts(logical, physical) =>
@@ -249,7 +250,7 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
         preserveAbsence = preserveAbsence,
         ordinals = ordinals,
       )
-    case (Plan.MapValuesOp(source, mapper), PhysicalOp.MapValue(child)) =>
+    case (Plan.MapValuesOp(source, _), PhysicalOp.MapValue(child, mapper)) =>
       val input = interpretAt(source, child, selectedPartition, preserveAbsence, ordinals)
       if (IntLongParents.widened(child)) then IntLongParents.mapLong(input, mapper)
       else
@@ -257,12 +258,12 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
           case ExecutionRoute.MapValueArm.LongValues => mapLongValues(input, mapper)
           case ExecutionRoute.MapValueArm.StringValues => StringPairWalk.mapValues(input, mapper)
           case ExecutionRoute.MapValueArm.IntValues => mapIntValues(input, mapper)
-    case (Plan.MapValuesOp(source, mapper), PhysicalOp.IntLongMapValue(child)) =>
+    case (Plan.MapValuesOp(source, _), PhysicalOp.IntLongMapValue(child, mapper)) =>
       IntLongMapRun.columns(
         interpretAt(source, child, selectedPartition, preserveAbsence, ordinals),
         mapper,
       )
-    case (Plan.MapIntKeyOp(source, mapper), PhysicalOp.MapKey(child)) =>
+    case (Plan.MapIntKeyOp(source, _), PhysicalOp.MapKey(child, mapper)) =>
       MapIntKey.columns(
         interpretAt(source, child, selectedPartition, preserveAbsence, ordinals),
         mapper,

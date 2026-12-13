@@ -33,7 +33,7 @@ private[execution] object GroupByKeyCount:
 
   private def occupied(source: Plan[_], child: PhysicalOp): Long =
     (source, child) match
-      case (Plan.MapValuesOp(input, _), PhysicalOp.IntLongMapValue(under)) =>
+      case (Plan.MapValuesOp(input, _), PhysicalOp.IntLongMapValue(under, _)) =>
         // The lists are not built. The int key under the map is the group count. The function
         // does not run. A null key is dropped.
         CountByKeyArms.groupRows(input, under, ordinals)

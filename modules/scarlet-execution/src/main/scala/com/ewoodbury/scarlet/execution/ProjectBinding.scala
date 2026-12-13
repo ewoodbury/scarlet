@@ -97,13 +97,13 @@ private[execution] object ProjectBinding:
       }
       val chunked = ordinary match
         case Nil => Some(current)
-        case List(ColumnarPlanner.ElementStep.Filter(_)) =>
-          Some(PhysicalOp.Filter(current, PhysicalOp.Slot.Element))
+        case List(ColumnarPlanner.ElementStep.Filter(predicate)) =>
+          Some(PhysicalOp.Filter(current, PhysicalOp.Slot.Element, predicate))
         case run => pipeline(current, run)
       chunked.flatMap { built =>
         rest match
-          case ColumnarPlanner.ElementStep.Filter(_) :: tail =>
-            lower(PhysicalOp.Filter(built, PhysicalOp.Slot.Element), tail)
+          case ColumnarPlanner.ElementStep.Filter(predicate) :: tail =>
+            lower(PhysicalOp.Filter(built, PhysicalOp.Slot.Element, predicate), tail)
           case Nil => Some(built)
           case _ =>
             throw new IllegalStateException("only a dictionary string filter splits a pipeline")

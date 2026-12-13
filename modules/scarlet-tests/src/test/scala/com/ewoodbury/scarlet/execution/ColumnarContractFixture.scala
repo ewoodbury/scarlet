@@ -346,15 +346,15 @@ trait ColumnarContractFixture extends Matchers:
 
   protected def preservesPartitions(op: PhysicalOp): Boolean = op match
     case PhysicalOp.Scan(_, _) => true
-    case PhysicalOp.Filter(child, _) => preservesPartitions(child)
+    case PhysicalOp.Filter(child, _, _) => preservesPartitions(child)
     case PhysicalOp.Project(child) => preservesPartitions(child)
     case PhysicalOp.WideFilter(child, _, _) => preservesPartitions(child)
     case PhysicalOp.WideProject(child, _, _) => preservesPartitions(child)
     case PhysicalOp.Pipeline(child, _) => preservesPartitions(child)
     case PhysicalOp.Column(child, _) => preservesPartitions(child)
-    case PhysicalOp.MapValue(child) => preservesPartitions(child)
-    case PhysicalOp.IntLongMapValue(child) => preservesPartitions(child)
-    case PhysicalOp.MapKey(child) => preservesPartitions(child)
+    case PhysicalOp.MapValue(child, _) => preservesPartitions(child)
+    case PhysicalOp.IntLongMapValue(child, _) => preservesPartitions(child)
+    case PhysicalOp.MapKey(child, _) => preservesPartitions(child)
     case PhysicalOp.Exchange(_) | PhysicalOp.Agg(_, AggForm.HashAggregate(_)) |
         PhysicalOp.Agg(_, AggForm.LongHashAggregate) |
         PhysicalOp.Agg(_, AggForm.StringHashAggregate) | PhysicalOp.Agg(_, AggForm.GroupByKey) |
@@ -371,11 +371,9 @@ trait ColumnarContractFixture extends Matchers:
         PhysicalOp.Sort(_, SortForm.SortByIntLongKey) |
         PhysicalOp.Sort(_, SortForm.SortByIntLongValueDesc) | PhysicalOp.Union(_, _) |
         PhysicalOp.Dedupe(_) | PhysicalOp.WideJoin(_, _, _, _, _) |
-        PhysicalOp.WideGroup(_, _, _, _, _, _) |
-        PhysicalOp.WideGroupList(_, _, _) | PhysicalOp.WideSort(_, _) |
-        PhysicalOp.WideLimit(_, _, _) | PhysicalOp.WideDistinct(_) |
-        PhysicalOp.WideSetOp(_, _, _, _) |
-        PhysicalOp.WideWindow(_, _, _, _, _) =>
+        PhysicalOp.WideGroup(_, _, _, _, _, _) | PhysicalOp.WideGroupList(_, _, _) |
+        PhysicalOp.WideSort(_, _) | PhysicalOp.WideLimit(_, _, _) | PhysicalOp.WideDistinct(_) |
+        PhysicalOp.WideSetOp(_, _, _, _) | PhysicalOp.WideWindow(_, _, _, _, _) =>
       false
 
   /** A key sort is not partition-preserving, and `tryTake` still runs it. */

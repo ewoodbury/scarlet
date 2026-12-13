@@ -7,24 +7,25 @@ import com.ewoodbury.scarlet.execution.schema.KernelChoice
 /**
  * One columnar operator, lowered from a logical [[com.ewoodbury.scarlet.core.Plan]].
  *
- * User functions stay on the logical plan, so lowering and interpretation have to agree node for
- * node. A straight int, long, float, or string filter/project chain can be one
- * [[PhysicalOp.Pipeline]] node. A boolean filter chain is one [[PhysicalOp.Filter]] per step.
- * Other filters and projects remain one node per step. [[PhysicalOp.Project]] and `Pipeline` keep
- * the child kind. [[PhysicalOp.Column]] narrows an int or long pair to one column and shares its
- * arrays. [[PhysicalOp.MapValue]] rewrites an int or long value and keeps the pair.
- * [[AggForm.GroupedDecode]] is one map directly above [[AggForm.GroupByKey]]. The function stays
- * on the logical plan. Execution decodes the grouped batch once and applies it to each
- * `(K, Iterable[V])`. [[PhysicalOp.Exchange]] sits under [[PhysicalOp.Agg]] and on each side of a
- * shuffled [[PhysicalOp.TypedJoin]]. Those kernels perform the shuffle. Interpreting the boundary
- * on its own does not. A broadcast [[PhysicalOp.TypedJoin]] has no exchange.
- * [[PhysicalOp.BuildSide]] chooses which child of an inner broadcast join is built. The planner
- * records the right child. Hash and broadcast do not spill. Sort-merge runs in memory and throws
- * instead of spilling.
+ * A narrow node carries its user function: [[PhysicalOp.Filter]] its predicate,
+ * [[PhysicalOp.MapValue]], [[PhysicalOp.IntLongMapValue]] and [[PhysicalOp.MapKey]] their mapper.
+ * Shapes do not print them. Other user functions stay on the logical plan. A straight int, long,
+ * float, or string filter/project chain can be one [[PhysicalOp.Pipeline]] node. A boolean filter
+ * chain is one [[PhysicalOp.Filter]] per step. Other filters and projects remain one node per
+ * step. [[PhysicalOp.Project]] and `Pipeline` keep the child kind. [[PhysicalOp.Column]] narrows
+ * an int or long pair to one column and shares its arrays. [[PhysicalOp.MapValue]] rewrites an int
+ * or long value and keeps the pair. [[AggForm.GroupedDecode]] is one map directly above
+ * [[AggForm.GroupByKey]]. The function stays on the logical plan. Execution decodes the grouped
+ * batch once and applies it to each `(K, Iterable[V])`. [[PhysicalOp.Exchange]] sits under
+ * [[PhysicalOp.Agg]] and on each side of a shuffled [[PhysicalOp.TypedJoin]]. Those kernels
+ * perform the shuffle. Interpreting the boundary on its own does not. A broadcast
+ * [[PhysicalOp.TypedJoin]] has no exchange. [[PhysicalOp.BuildSide]] chooses which child of an
+ * inner broadcast join is built. The planner records the right child. Hash and broadcast do not
+ * spill. Sort-merge runs in memory and throws instead of spilling.
  */
 enum PhysicalOp:
   case Scan(sourceKind: PhysicalOp.Kind, partitions: Seq[Partition[_]])
-  case Filter(child: PhysicalOp, slot: PhysicalOp.Slot)
+  case Filter(child: PhysicalOp, slot: PhysicalOp.Slot, predicate: AnyRef)
   case Project(child: PhysicalOp)
 
   /**
@@ -38,19 +39,19 @@ enum PhysicalOp:
    * `mapValues` whose new value is an unboxed int or long. Kind stays the pair kind, including
    * [[PhysicalOp.Kind.StringPairs]].
    */
-  case MapValue(child: PhysicalOp)
+  case MapValue(child: PhysicalOp, fn: AnyRef)
 
   /**
    * `mapValues` whose int value becomes a long. Kind stays the child's kind. The schema is
    * `[Int32, Int64]`. That layout is not the triple-project assumption.
    */
-  case IntLongMapValue(child: PhysicalOp)
+  case IntLongMapValue(child: PhysicalOp, fn: AnyRef)
 
   /**
    * `mapIntKey` rewrites column 0. Kind stays [[PhysicalOp.Kind.Pairs]]. A null key stays null and
    * the function is not called. The plan node is the witness. The function is not inspected.
    */
-  case MapKey(child: PhysicalOp)
+  case MapKey(child: PhysicalOp, fn: Int => Int)
 
   /**
    * An element pipeline of `steps`, the outer consecutive logical FilterOp/MapOp nodes, innermost
@@ -163,7 +164,7 @@ enum PhysicalOp:
    */
   def isInnerTriple: Boolean = this match
     case TypedJoin(_, _, choice, _) if JoinNode.intInner(choice) => true
-    case Filter(child, _) => child.isInnerTriple
+    case Filter(child, _, _) => child.isInnerTriple
     case Project(child) => child.isInnerTriple
     case _ => false
 
@@ -173,7 +174,7 @@ enum PhysicalOp:
    */
   def keepsTripleAbsence: Boolean = this match
     case TypedJoin(_, _, choice, _) if JoinNode.intInner(choice) => true
-    case Filter(child, PhysicalOp.Slot.TripleRow) => child.keepsTripleAbsence
+    case Filter(child, PhysicalOp.Slot.TripleRow, _) => child.keepsTripleAbsence
     case Project(child) => child.keepsTripleAbsence
     case _ => false
 
@@ -183,7 +184,7 @@ enum PhysicalOp:
    */
   def requestsTripleAbsence: Boolean = this match
     case Project(child) => child.keepsTripleAbsence
-    case Filter(child, PhysicalOp.Slot.TripleRow) => child.keepsTripleAbsence
+    case Filter(child, PhysicalOp.Slot.TripleRow, _) => child.keepsTripleAbsence
     case _ => false
 
   /** Operator nesting, without data. */

@@ -496,7 +496,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
     (plan, op) match
       case (Plan.Source(partitions, _), PhysicalOp.Scan(PhysicalOp.Kind.Ints, _)) =>
         ColumnReduce.sumInt32(SourceEncode.encodeInts(partitions))
-      case (_, PhysicalOp.Filter(child, PhysicalOp.Slot.Element)) if isInt(child) =>
+      case (_, PhysicalOp.Filter(child, PhysicalOp.Slot.Element, _)) if isInt(child) =>
         val keep = PredicatePlan.int32Filter(plan, op)
         val (source, _) = PredicatePlan.childOf(plan, op)
         foldMorsels(ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(source, child))) {
@@ -513,9 +513,9 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
       case (
             Plan.RelOp(
               Rel.Project(_, _, Some(ColumnPick.Value)),
-              Vector(Plan.MapValuesOp(source, mapper)),
+              Vector(Plan.MapValuesOp(source, _)),
             ),
-            PhysicalOp.Column(PhysicalOp.MapValue(child), 1),
+            PhysicalOp.Column(PhysicalOp.MapValue(child, mapper), 1),
           ) if child.kind eq PhysicalOp.Kind.Pairs =>
         // Named erasure boundary. The descriptor check verified the declared `Int => Int` shape
         // before lowering, so this cast is safe.
@@ -556,7 +556,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
     (plan, op) match
       case (Plan.Source(partitions, _), PhysicalOp.Scan(PhysicalOp.Kind.Longs, _)) =>
         ColumnReduce.sumInt64(SourceEncode.encodeLongs(partitions), 0)
-      case (_, PhysicalOp.Filter(child, PhysicalOp.Slot.Element)) if isLong(child) =>
+      case (_, PhysicalOp.Filter(child, PhysicalOp.Slot.Element, _)) if isLong(child) =>
         val keep = PredicatePlan.int64Filter(plan, op)
         val (source, _) = PredicatePlan.childOf(plan, op)
         foldMorsels(ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(source, child))) {
@@ -584,7 +584,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
   private[execution] def sumDouble(plan: Plan[_], op: PhysicalOp): Double = (plan, op) match
     case (Plan.Source(partitions, _), PhysicalOp.Scan(PhysicalOp.Kind.Floats, _)) =>
       ColumnReduce.sumFloat64(SourceEncode.encodeFloats(partitions))
-    case (_, PhysicalOp.Filter(child, PhysicalOp.Slot.Element)) if isFloat(child) =>
+    case (_, PhysicalOp.Filter(child, PhysicalOp.Slot.Element, _)) if isFloat(child) =>
       val keep = PredicatePlan.float64Filter(plan, op)
       val (source, _) = PredicatePlan.childOf(plan, op)
       foldDouble(ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(source, child))) {
@@ -790,8 +790,8 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
       partials.foldLeft(0.0)(_ + _)
 
   private[execution] enum ElementStep:
-    case Filter(predicate: Any)
-    case Project(mapper: Any)
+    case Filter(predicate: AnyRef)
+    case Project(mapper: AnyRef)
 
   private def accepted(
       plan: Plan[_],
@@ -811,8 +811,8 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
     // A map or filter peels off a typed aggregate or a typed sort and leaves the rel as the base.
     steps match
       case Nil => lowerPlanNode(peeled)
-      case List(ElementStep.Filter(_)) =>
-        filterOverKeySort(peeled).orElse(lowerSteps(peeled, steps))
+      case List(ElementStep.Filter(predicate)) =>
+        filterOverKeySort(peeled, predicate).orElse(lowerSteps(peeled, steps))
       case List(ElementStep.Project(_)) =>
         GroupedDecode.lower(peeled, lowerPlanNode).orElse(lowerSteps(peeled, steps))
       case _ => lowerSteps(peeled, steps)
@@ -824,9 +824,11 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
    * [[SortLowering.lowerString]], not [[lowerChild]]. A null key, a stack of two, a slot filter,
    * and every non-sort base return `None` or use [[lowerSteps]].
    */
-  private def filterOverKeySort(base: Plan[_]): Option[PhysicalOp] = base match
+  private def filterOverKeySort(base: Plan[_], predicate: AnyRef): Option[PhysicalOp] = base match
     case Plan.RelOp(Rel.Sort(_, _, Some(kind)), Vector(source)) if keySortPresent(kind, source) =>
-      SortLowering.lowerKind(kind, source, lowerPlan).flatMap(rowFilter)
+      SortLowering
+        .lowerKind(kind, source, lowerPlan)
+        .flatMap(FilterBinding.fixed(_, PhysicalOp.Slot.Row, predicate))
     case _ => None
 
   /** One row filter is admitted over an int, long, or string key sort with a present key. */
@@ -837,9 +839,6 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
     case SortKind.IntValueDesc | SortKind.LongValueDesc | SortKind.StringValueDesc |
         SortKind.IntLongKey | SortKind.IntLongValueDesc =>
       false
-
-  private def rowFilter(sorted: PhysicalOp): Option[PhysicalOp] =
-    FilterBinding.fixed(sorted, PhysicalOp.Slot.Row)
 
   /**
    * True when every pair under `plan` has a present key of `kind`. A filter does not invent a key,

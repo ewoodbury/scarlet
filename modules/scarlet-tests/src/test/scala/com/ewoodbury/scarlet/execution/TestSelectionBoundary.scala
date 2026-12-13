@@ -154,10 +154,7 @@ class TestSelectionBoundary
     shape(logical) shouldBe "Pipeline2(Scan)"
 
     val scan = ColumnarPlanner.lower(source.plan).getOrElse(fail("expected a string scan"))
-    val op = PhysicalOp.Filter(
-      PhysicalOp.Filter(scan, PhysicalOp.Slot.Element),
-      PhysicalOp.Slot.Element,
-    )
+    val op = handStack(logical, scan)
     arm()
     val (decoded, batches, visits, _) = footprint {
       val columns = ColumnarInterpreter.interpret(logical, op)
@@ -537,10 +534,7 @@ class TestSelectionBoundary
     )
     arm()
     val scan = ColumnarPlanner.lower(source.plan).getOrElse(fail("expected an int scan"))
-    val op = PhysicalOp.Filter(
-      PhysicalOp.Filter(scan, PhysicalOp.Slot.Element),
-      PhysicalOp.Slot.Element,
-    )
+    val op = handStack(logical, scan)
     val (collected, batches, visits, _) = footprint {
       ColumnarPlanner
         .runLowered(logical, op, QueryContext.compatibility)
@@ -570,10 +564,7 @@ class TestSelectionBoundary
     )
     arm()
     val scan = ColumnarPlanner.lower(source.plan).getOrElse(fail("expected an int scan"))
-    val op = PhysicalOp.Filter(
-      PhysicalOp.Filter(scan, PhysicalOp.Slot.Element),
-      PhysicalOp.Slot.Element,
-    )
+    val op = handStack(logical, scan)
     ColumnarPlanner.runLowered(logical, op, QueryContext.compatibility).shouldBeEmpty
     calls.get() shouldBe 0
   }
@@ -604,10 +595,7 @@ class TestSelectionBoundary
       },
     )
     val scan = ColumnarPlanner.lower(source.plan).getOrElse(fail("expected a long scan"))
-    val op = PhysicalOp.Filter(
-      PhysicalOp.Filter(scan, PhysicalOp.Slot.Element),
-      PhysicalOp.Slot.Element,
-    )
+    val op = handStack(logical, scan)
     arm()
     val (collected, batches, visits, _) = footprint {
       ColumnarPlanner
@@ -760,7 +748,8 @@ class TestSelectionBoundary
     val nullableBatch = onlyBatch {
       ColumnarInterpreter.interpret(nullable.plan, nullableOp, preserveAbsence = true)
     }
-    val decoded = com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableIntPairs(nullableBatch)
+    val decoded =
+      com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableIntPairs(nullableBatch)
     decoded shouldBe Seq(
       (Some(4), None),
       (Some(0), Some(3)),
@@ -914,6 +903,12 @@ class TestSelectionBoundary
 
   private def keepsAbsentOrUs(value: String): Boolean =
     BatchCodec.isAbsent(value) || isUs(value)
+
+  /** One element filter node per logical filter, each carrying that filter's predicate. */
+  private def handStack(logical: Plan[_], scan: PhysicalOp): PhysicalOp = logical match
+    case Plan.FilterOp(source, keep) =>
+      PhysicalOp.Filter(handStack(source, scan), PhysicalOp.Slot.Element, keep)
+    case _ => scan
 
   private def isUs(value: String): Boolean =
     !BatchCodec.isAbsent(value) && Check.same(value, "US")

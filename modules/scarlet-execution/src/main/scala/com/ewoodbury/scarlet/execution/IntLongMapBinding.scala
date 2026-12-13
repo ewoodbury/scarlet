@@ -24,7 +24,8 @@ private[execution] object IntLongMapBinding:
    * [[scala.None]] still builds for a [[PhysicalOp.Kind.Pairs]] child whose layout is
    * [[Layout.AssumedIntLong]]. This returns [[scala.None]] for that child, and the counter moves.
    */
-  def value(child: PhysicalOp): Option[PhysicalOp] =
+  def value(child: PhysicalOp, fn: AnyRef): Option[PhysicalOp] =
     val asked = ColumnBinding.asked(child, Operator.IntLongMapValue)
-    if (asked.contains(KernelChoice.IntLongMapValue)) then Some(PhysicalOp.IntLongMapValue(child))
+    if (asked.contains(KernelChoice.IntLongMapValue)) then
+      Some(PhysicalOp.IntLongMapValue(child, fn))
     else None
