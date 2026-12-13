@@ -11,10 +11,7 @@ import com.ewoodbury.scarlet.core.*
  * and DuckDB.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals"))
-class TestSqlDerivedSet extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
-
-  private def same(sql: String, expected: List[Vector[Cell]]): String =
-    agreePaths(sql, expected, tables)
+class TestSqlDerivedSet extends AnyFlatSpec with SqlBatch with SqlFixtureCheck:
 
   private def ids(values: Int*): List[Vector[Cell]] = values.toList.map(v => Vector(Cell.Int32(v)))
 
@@ -220,7 +217,7 @@ class TestSqlDerivedSet extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     )
 
   // dups: 1,1,2,2,2,3,3   others: 1,2,2,4,1
-  private def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, DistCollection[WideRow]] =
     Map(
       "dups" -> SqlTables.ints("id", Array(1, 1, 2, 2, 2, 3, 3)),
       "others" -> SqlTables.ints("id", Array(1, 2, 2, 4, 1)),

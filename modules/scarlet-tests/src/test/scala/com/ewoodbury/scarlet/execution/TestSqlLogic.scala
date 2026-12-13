@@ -5,7 +5,6 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
  * `AND` and `OR` as a where predicate, a searched case, a having predicate, `IN`, `NOT BETWEEN`,
@@ -15,7 +14,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
  * A null predicate drops the row. A null case condition is not true, and the else arm is not
  * chosen: the result stays null.
  */
-class TestSqlLogic extends AnyFlatSpec with Matchers with SqlBatch:
+class TestSqlLogic extends AnyFlatSpec with Matchers with SqlBatch with SqlCells:
 
   "where" should "keep a row only because true or null is true" in {
     run("select id from t where flag = 1 or v = 1 order by id", tables) shouldBe List(
@@ -203,23 +202,3 @@ class TestSqlLogic extends AnyFlatSpec with Matchers with SqlBatch:
         1,
       ),
     )
-
-  /** Columnar and row. The statement's order is the assertion. */
-  private def run(sql: String, input: Map[String, DistCollection[WideRow]]): List[Vector[Cell]] =
-    val columnar = cells(sql, input, columnar = true)
-    val plain = cells(sql, input, columnar = false)
-    columnar shouldBe plain
-    columnar
-
-  private def cells(
-      sql: String,
-      input: Map[String, DistCollection[WideRow]],
-      columnar: Boolean,
-  ): List[Vector[Cell]] =
-    ScarletConf.set(base.copy(columnarExecution = columnar))
-    Sql.run(sql, input) match
-      case SqlResult.Rows(result) =>
-        val shape = ColumnarPlanner.lower(result.plan).map(_.shape).getOrElse("none")
-        if columnar then shape should not be "none"
-        result.collect().toList.map(_.cells)
-      case SqlResult.Value(_, _) => fail(s"expected rows: $sql")

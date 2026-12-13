@@ -12,10 +12,7 @@ import com.ewoodbury.scarlet.execution.SqlFixtures.ints
  * Rows match optimize off, the row path, and DuckDB.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals"))
-class TestSqlFetch extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
-
-  private def same(sql: String, expected: List[Vector[Cell]]): String =
-    agreePaths(sql, expected, tables)
+class TestSqlFetch extends AnyFlatSpec with SqlBatch with SqlFixtureCheck:
 
   // ids 1..8
   "a fetch first" should "keep the first rows under one limit" in {
@@ -112,7 +109,7 @@ class TestSqlFetch extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     same(sql, ints(2, 3)) should include("WideLimit(WideSort(WideExcept(")
   }
 
-  private def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, DistCollection[WideRow]] =
     Map(
       "ids" -> SqlTables.ints("id", Array(1, 2, 3, 4, 5, 6, 7, 8)),
       "dups" -> SqlTables.ints("id", Array(1, 1, 2, 2, 2, 3, 3)),

@@ -10,10 +10,7 @@ import com.ewoodbury.scarlet.core.*
  * total; ALL keeps both copies.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals"))
-class TestSqlSetScalar extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
-
-  private def same(sql: String, expected: List[Vector[Cell]]): String =
-    agreePaths(sql, expected, tables)
+class TestSqlSetScalar extends AnyFlatSpec with SqlBatch with SqlFixtureCheck:
 
   "a union of counts" should "keep one copy of the total" in {
     same("select count(*) from t union select count(*) from t", List(Vector(Cell.Int64(4L))))
@@ -41,7 +38,7 @@ class TestSqlSetScalar extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     same("select count(*) from t except select count(*) from dups", List(Vector(Cell.Int64(4L))))
   }
 
-  private def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, DistCollection[WideRow]] =
     Map(
       "t" -> SqlTables.ints("id", Array(1, 2, 3, 4)),
       "dups" -> SqlTables.ints("id", Array(1, 1, 2, 2, 2, 3, 3)),

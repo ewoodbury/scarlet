@@ -10,10 +10,7 @@ import com.ewoodbury.scarlet.core.*
  * both ends. A null on any side matches neither side.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals"))
-class TestSqlBetweenExpr extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
-
-  private def same(sql: String, expected: List[Vector[Cell]]): String =
-    agreePaths(sql, expected, tables)
+class TestSqlBetweenExpr extends AnyFlatSpec with SqlBatch with SqlFixtureCheck:
 
   // ids 0,1,2,3,4. `2 BETWEEN id AND 3` is `id <= 2 AND 2 <= 3` → 0,1,2
   "a literal between a column and a literal" should "keep both ends" in {
@@ -39,7 +36,7 @@ class TestSqlBetweenExpr extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
   private def ints(values: Int*): List[Vector[Cell]] =
     values.toList.map(id => Vector(Cell.Int32(id)))
 
-  private def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, DistCollection[WideRow]] =
     Map(
       "t" -> DistCollection.ofColumns(
         Vector(WideInput.ints("id", Array(0, 1, 2, 3, 4))),
