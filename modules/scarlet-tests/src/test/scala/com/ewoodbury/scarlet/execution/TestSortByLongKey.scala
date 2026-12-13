@@ -8,6 +8,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -718,15 +719,6 @@ class TestSortByLongKey
     finally
       ScarletConf.set(saved)
       ScarletRuntime.get.shuffle.clear()
-
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
-  private def longPair(key: java.lang.Long, value: java.lang.Long): (Long, Long) =
-    Tuple2(key, value).asInstanceOf[(Long, Long)]
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def noLong: java.lang.Long = null
-
-  private def boxedLong(value: Long): java.lang.Long = java.lang.Long.valueOf(value)
 
   /** Copies both cells, including a null. `productElement` does not unbox. */
   @SuppressWarnings(

@@ -5,8 +5,9 @@ import java.nio.file.{Files, Path}
 import org.scalatest.Assertions
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, Int32Column, SpillStore}
+import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.execution.BatchColumns.{int32, int64}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /** Small helpers that many suites used to copy: dates, batch counts, spill dirs, row-path runs. */
@@ -68,6 +69,85 @@ object SuiteFixtures extends Assertions:
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   def cell(key: java.lang.Integer, value: java.lang.Integer): (Int, Int) =
     Tuple2(key, value).asInstanceOf[(Int, Int)]
+
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
+  def intPair(key: java.lang.Integer, value: java.lang.Integer): (Int, Int) =
+    Tuple2(key, value).asInstanceOf[(Int, Int)]
+
+  def boxedInt(value: Int): java.lang.Integer = java.lang.Integer.valueOf(value)
+
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
+  def longPair(key: java.lang.Long, value: java.lang.Long): (Long, Long) =
+    Tuple2(key, value).asInstanceOf[(Long, Long)]
+
+  def boxedLong(value: Long): java.lang.Long = java.lang.Long.valueOf(value)
+
+  @SuppressWarnings(Array("org.wartremover.warts.Null"))
+  def noInt: java.lang.Integer = null
+
+  @SuppressWarnings(Array("org.wartremover.warts.Null"))
+  def noLong: java.lang.Long = null
+
+  @SuppressWarnings(Array("org.wartremover.warts.Null"))
+  def absentInt: java.lang.Integer = null
+
+  @SuppressWarnings(Array("org.wartremover.warts.Null"))
+  def absentLong: java.lang.Long = null
+
+  def intRef(value: Int): java.lang.Integer = java.lang.Integer.valueOf(value)
+
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
+  def erasedNullValue(key: String): (String, Int) =
+    Tuple2[String, Integer](key, null).asInstanceOf[(String, Int)]
+
+  def cellsOf(rows: List[Vector[Cell]]): List[Vector[Cell]] =
+    rows.sortBy(_.toString)
+
+  def keysOf(batch: ColumnBatch): Seq[Int] =
+    val keys = int32(batch, 0)
+    (0 until batch.length).map(row => keys.values(row))
+
+  def utf8(batch: ColumnBatch): DictUtf8Column =
+    batch.columns.lift(0) match
+      case Some(column: DictUtf8Column) => column
+      case other => fail(s"expected Utf8Dict, got $other")
+
+  @SuppressWarnings(Array("org.wartremover.warts.Null"))
+  def isNullKey(key: String): Boolean = key match
+    case null => true
+    case _ => false
+
+  @SuppressWarnings(Array("org.wartremover.warts.Null"))
+  def isEmptyKey(key: String): Boolean = key match
+    case null => false
+    case text => text.isEmpty
+
+  def sums(batches: Vector[ColumnBatch]): Map[Int, Option[Long]] =
+    batches.flatMap { batch =>
+      val keys = int32(batch, 0)
+      val values = int64(batch, 1)
+      (0 until batch.length).map { row =>
+        val value = if (values.isValid(row)) Some(values.values(row)) else None
+        keys.values(row) -> value
+      }
+    }.toMap
+
+  def onlyBatch(batches: Vector[ColumnBatch]): ColumnBatch =
+    batches match
+      case Vector(batch) => batch
+      case other => fail(s"expected one batch, got ${other.length}")
+
+  def tiny(): DistCollection[WideRow] =
+    DistCollection.ofColumns(Vector(WideInput.ints("id", Array(1, 2, 3, 4))), 2)
+
+  def dictionaryOf(rows: Seq[(String, Int)]): Seq[String] =
+    BatchCodec.stringIntPairs(rows).columns.toList match
+      case (column: DictUtf8Column) :: _ => column.dictionary.toSeq
+      case other => fail(s"expected a dictionary, found $other")
+
+  /** The shape string of a lowered collection, or "none" when it stays on the row path. */
+  def shapeOrNone(collection: DistCollection[_]): String =
+    ColumnarPlanner.lower(collection.plan).map(_.shape).getOrElse("none")
 
   def columnar[A](collection: DistCollection[A]): Seq[A] =
     val ran = TypedActs

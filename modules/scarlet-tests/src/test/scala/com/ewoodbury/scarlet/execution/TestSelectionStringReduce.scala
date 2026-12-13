@@ -9,7 +9,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{AggKind, Partition, Plan, ScarletConf}
-import com.ewoodbury.scarlet.execution.SuiteFixtures.{nullKey, published}
+import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -416,11 +416,6 @@ class TestSelectionStringReduce
       Vector(keys, values),
       keys.length,
     )
-
-  private def dictionaryOf(rows: Seq[(String, Int)]): Seq[String] =
-    BatchCodec.stringIntPairs(rows).columns.toList match
-      case (column: DictUtf8Column) :: _ => column.dictionary.toSeq
-      case other => fail(s"expected a dictionary, found $other")
 
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   private def absent: String = null

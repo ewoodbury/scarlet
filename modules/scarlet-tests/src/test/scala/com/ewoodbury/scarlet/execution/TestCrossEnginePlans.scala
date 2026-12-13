@@ -6,6 +6,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 
 /**
  * Plan shapes for the six cross-engine queries. A few dozen rows, no actions, and no timing.
@@ -164,23 +165,3 @@ class TestCrossEnginePlans
     val keyed = data.filterKeys((key: Long) => key % 3 != 0)
     if (filters == 1) then keyed
     else keyed.filterValues((value: Long) => value >= 0)
-
-  /** Named erasure boundary. `Tuple2` keeps a null `Integer`; `(Int, Int)` would unbox it. */
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
-  private def intPair(key: java.lang.Integer, value: java.lang.Integer): (Int, Int) =
-    Tuple2(key, value).asInstanceOf[(Int, Int)]
-
-  /** Named erasure boundary. `Tuple2` keeps a null `Long`; `(Long, Long)` would unbox it. */
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
-  private def longPair(key: java.lang.Long, value: java.lang.Long): (Long, Long) =
-    Tuple2(key, value).asInstanceOf[(Long, Long)]
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def absentInt: java.lang.Integer = null
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def absentLong: java.lang.Long = null
-
-  private def boxedInt(value: Int): java.lang.Integer = java.lang.Integer.valueOf(value)
-
-  private def boxedLong(value: Long): java.lang.Long = java.lang.Long.valueOf(value)

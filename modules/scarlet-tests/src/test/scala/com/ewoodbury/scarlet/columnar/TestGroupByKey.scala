@@ -2,6 +2,7 @@ package com.ewoodbury.scarlet.columnar
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
+import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.support.Check
 
 class TestGroupByKey extends AnyFlatSpec with Matchers:
@@ -347,11 +348,6 @@ class TestGroupByKey extends AnyFlatSpec with Matchers:
 
   private def stringRows(batch: GroupedStringBatch): Seq[(String, Seq[Int])] =
     batch.rows.map { case (key, values) => (key, values.toSeq) }
-
-  private def dictionaryOf(rows: Seq[(String, Int)]): Seq[String] =
-    BatchCodec.stringIntPairs(rows).columns.toList match
-      case (column: DictUtf8Column) :: _ => column.dictionary.toSeq
-      case other => fail(s"expected a dictionary, found $other")
 
   private def stringBatch(
       texts: Seq[String],

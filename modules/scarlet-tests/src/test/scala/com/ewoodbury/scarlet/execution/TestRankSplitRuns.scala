@@ -514,12 +514,3 @@ class TestRankSplitRuns
       maxFiles,
       after = () => RankSplitRuns.resetForTest(),
     )(body)
-
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
-  private def intPair(key: java.lang.Integer, value: java.lang.Integer): (Int, Int) =
-    Tuple2(key, value).asInstanceOf[(Int, Int)]
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def noInt: java.lang.Integer = null
-
-  private def boxedInt(value: Int): java.lang.Integer = java.lang.Integer.valueOf(value)

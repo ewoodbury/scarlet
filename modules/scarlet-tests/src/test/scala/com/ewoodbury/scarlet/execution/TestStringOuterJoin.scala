@@ -4,7 +4,7 @@ import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Partition, Plan, TypedJoin}
 import com.ewoodbury.scarlet.execution.BatchColumns.int32
-import com.ewoodbury.scarlet.execution.SuiteFixtures.nullKey
+import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 
 /**
  * String outer joins. [[KeyedOuterJoinSuite]] registers the shared cases; this suite keeps the
@@ -186,12 +186,3 @@ class TestStringOuterJoin extends KeyedOuterJoinSuite[String, Int]("string"):
       Vector(keyColumn, valueColumn),
       width,
     )
-
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Null",
-    ),
-  )
-  private def erasedNullValue(key: String): (String, Int) =
-    Tuple2[String, Integer](key, null).asInstanceOf[(String, Int)]

@@ -7,12 +7,8 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
-import com.ewoodbury.scarlet.execution.SuiteFixtures.row
-import com.ewoodbury.scarlet.execution.{
-  ColumnarPlanner,
-  ExecutionModuleSupport,
-  TypedActs
-}
+import com.ewoodbury.scarlet.execution.{ColumnarPlanner, ExecutionModuleSupport, TypedActs}
+import com.ewoodbury.scarlet.execution.SuiteFixtures.{*, row}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
 
@@ -279,15 +275,6 @@ class TestStringGroupByKeySpill extends AnyFlatSpec with Matchers with BeforeAnd
 
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   private def nullText(value: Int): (String, Int) = (null: String) -> value
-
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Null",
-    ),
-  )
-  private def erasedNullValue(key: String): (String, Int) =
-    Tuple2[String, Integer](key, null).asInstanceOf[(String, Int)]
 
   private def withConf[A](
       enabled: Boolean,

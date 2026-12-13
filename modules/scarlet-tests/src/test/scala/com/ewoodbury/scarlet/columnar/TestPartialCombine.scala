@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.columnar
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.execution.BatchColumns.{int32, int64}
+import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 
 class TestPartialCombine extends AnyFlatSpec with Matchers:
 
@@ -162,13 +162,3 @@ class TestPartialCombine extends AnyFlatSpec with Matchers:
 
   private def pairs(batches: Vector[ColumnBatch]): Map[Int, Int] =
     batches.flatMap(batch => BatchCodec.decodeIntPairs(batch)).toMap
-
-  private def sums(batches: Vector[ColumnBatch]): Map[Int, Option[Long]] =
-    batches.flatMap { batch =>
-      val keys = int32(batch, 0)
-      val values = int64(batch, 1)
-      (0 until batch.length).map { row =>
-        val value = if (values.isValid(row)) Some(values.values(row)) else None
-        keys.values(row) -> value
-      }
-    }.toMap

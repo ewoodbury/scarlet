@@ -6,6 +6,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.{Plan, Rel, ScarletConf, SortKind}
+import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -211,21 +212,3 @@ class TestSortByKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
   private def collect[A](collection: DistCollection[A]): Seq[A] =
     ScarletRuntime.get.shuffle.clear()
     collection.collect().toSeq
-
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
-  private def intPair(key: java.lang.Integer, value: java.lang.Integer): (Int, Int) =
-    Tuple2(key, value).asInstanceOf[(Int, Int)]
-
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
-  private def longPair(key: java.lang.Long, value: java.lang.Long): (Long, Long) =
-    Tuple2(key, value).asInstanceOf[(Long, Long)]
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def noInt: java.lang.Integer = null
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def noLong: java.lang.Long = null
-
-  private def boxedInt(value: Int): java.lang.Integer = java.lang.Integer.valueOf(value)
-
-  private def boxedLong(value: Long): java.lang.Long = java.lang.Long.valueOf(value)

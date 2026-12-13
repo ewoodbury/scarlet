@@ -218,10 +218,6 @@ class TestMappedValueSort extends AnyFlatSpec with Matchers with BeforeAndAfterE
       String.valueOf(product.productElement(0)) + ":" + String.valueOf(product.productElement(1))
     }
 
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
-  private def intPair(key: java.lang.Integer, value: java.lang.Integer): (Int, Int) =
-    Tuple2(key, value).asInstanceOf[(Int, Int)]
-
   /** Copies both cells, including a null. `productElement` does not unbox. */
   @SuppressWarnings(
     Array(
@@ -233,8 +229,3 @@ class TestMappedValueSort extends AnyFlatSpec with Matchers with BeforeAndAfterE
   private def copyPair(pair: (Int, Int)): (Int, Int) =
     val product = pair.asInstanceOf[Product]
     Tuple2(product.productElement(0), product.productElement(1)).asInstanceOf[(Int, Int)]
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def noInt: java.lang.Integer = null
-
-  private def boxedInt(value: Int): java.lang.Integer = java.lang.Integer.valueOf(value)

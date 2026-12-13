@@ -7,6 +7,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.core.{DoubleArrays, IntArrays, IntPairArrays, LongPairArrays}
+import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 
 class TestColumnBatch extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -564,8 +565,3 @@ class TestColumnBatch extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   private def longPair(batch: ColumnBatch): (Int64Column, Int64Column) = batch.columns match
     case Seq(keys: Int64Column, values: Int64Column) => (keys, values)
     case other => fail(s"expected two Int64 columns, got $other")
-
-  private def utf8(batch: ColumnBatch): DictUtf8Column =
-    batch.columns.lift(0) match
-      case Some(column: DictUtf8Column) => column
-      case other => fail(s"expected Utf8Dict, got $other")

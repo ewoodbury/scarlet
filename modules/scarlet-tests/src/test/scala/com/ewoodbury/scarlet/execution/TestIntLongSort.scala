@@ -45,8 +45,8 @@ class TestIntLongSort
     val sorted = widened.sortByIntLongKey
     val filtered = widened.filterValues((value: Long) => value > 5L).sortByIntLongKey
 
-    shape(sorted) shouldBe "SortByIntLongKey(IntLongMapValue(Scan))"
-    shape(filtered) shouldBe "SortByIntLongKey(FilterValue(IntLongMapValue(Scan)))"
+    shapeOrNone(sorted) shouldBe "SortByIntLongKey(IntLongMapValue(Scan))"
+    shapeOrNone(filtered) shouldBe "SortByIntLongKey(FilterValue(IntLongMapValue(Scan)))"
     columnar(sorted) shouldBe row(sorted.collect().toList)
     columnar(filtered) shouldBe row(filtered.collect().toList)
   }
@@ -61,7 +61,7 @@ class TestIntLongSort
       ),
     ).mapValues((value: Int) => value.toLong).sortByIntLongKey
 
-    shape(sorted) shouldBe "SortByIntLongKey(IntLongMapValue(Scan))"
+    shapeOrNone(sorted) shouldBe "SortByIntLongKey(IntLongMapValue(Scan))"
     cells(columnar(sorted)) shouldBe Seq(
       (Some(-3), Some(1L)),
       (None, Some(4L)),
@@ -90,8 +90,8 @@ class TestIntLongSort
       .filterValues((value: Long) => value > 0L)
       .sortByIntLongValueDesc
 
-    shape(sorted) shouldBe "SortByIntLongValueDesc(IntLongMapValue(Scan))"
-    shape(mapped) shouldBe "SortByIntLongValueDesc(MapValue(IntLongMapValue(Scan)))"
+    shapeOrNone(sorted) shouldBe "SortByIntLongValueDesc(IntLongMapValue(Scan))"
+    shapeOrNone(mapped) shouldBe "SortByIntLongValueDesc(MapValue(IntLongMapValue(Scan)))"
     ColumnarPlanner.lower(above.plan).shouldBeEmpty
     columnar(sorted) shouldBe row(sorted.collect().toList)
     columnar(mapped) shouldBe row(mapped.collect().toList)
@@ -106,7 +106,7 @@ class TestIntLongSort
       ),
     ).mapValues((value: Int) => value.toLong).sortByIntLongValueDesc
 
-    shape(sorted) shouldBe "SortByIntLongValueDesc(IntLongMapValue(Scan))"
+    shapeOrNone(sorted) shouldBe "SortByIntLongValueDesc(IntLongMapValue(Scan))"
     cells(columnar(sorted)) shouldBe Seq(
       (Some(1), Some(5L)),
       (Some(4), None),
@@ -114,12 +114,7 @@ class TestIntLongSort
     )
   }
 
-  private def shape(collection: DistCollection[_]): String =
-    ColumnarPlanner.lower(collection.plan).map(_.shape).getOrElse("none")
-
   private def absentInt: java.lang.Integer = null
-
-  private def intRef(value: Int): java.lang.Integer = java.lang.Integer.valueOf(value)
 
   private def cells(rows: Seq[(Int, Long)]): Seq[(Option[Int], Option[Long])] =
     rows.map { row =>

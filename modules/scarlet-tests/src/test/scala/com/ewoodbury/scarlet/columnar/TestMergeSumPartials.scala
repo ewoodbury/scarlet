@@ -6,6 +6,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.execution.BatchColumns.{int32, int64}
+import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 
 class TestMergeSumPartials extends AnyFlatSpec with Matchers:
 
@@ -86,7 +87,8 @@ class TestMergeSumPartials extends AnyFlatSpec with Matchers:
 
     val dense = partial(Seq((Some(10), Some(7))))
     val nullOnly = partial(Seq((Some(10), None), (Some(11), None)))
-    val mixed = HashAggregate.mergeSumPartials(Vector(dense, nullOnly), keyOrdinal = 0, valueOrdinal = 1)
+    val mixed =
+      HashAggregate.mergeSumPartials(Vector(dense, nullOnly), keyOrdinal = 0, valueOrdinal = 1)
 
     fullyPresent(dense) shouldBe true
     fullyPresent(nullOnly) shouldBe false
@@ -165,7 +167,8 @@ class TestMergeSumPartials extends AnyFlatSpec with Matchers:
     val batch = BatchCodec.intPairs(rows)
     HashAggregate.releaseSumWorkers()
     try
-      val summed = HashAggregate.sumRange(int32(batch, 0), int32(batch, 1), start = 0, length = batch.length)
+      val summed =
+        HashAggregate.sumRange(int32(batch, 0), int32(batch, 1), start = 0, length = batch.length)
       HashAggregate.sumWorkerCapacity shouldBe HashAggregate.SumTableStart
       sums(summed) shouldBe Map(
         0 -> Some(3L),
@@ -373,7 +376,3 @@ class TestMergeSumPartials extends AnyFlatSpec with Matchers:
       val value = if (values.isValid(row)) Some(values.values(row)) else None
       keys.values(row) -> value
     }.toMap
-
-  private def keysOf(batch: ColumnBatch): Seq[Int] =
-    val keys = int32(batch, 0)
-    (0 until batch.length).map(row => keys.values(row))
