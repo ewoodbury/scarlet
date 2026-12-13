@@ -14,9 +14,11 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * A null key is dropped. A null value is counted and not added. An empty string is a present key.
  * Zero stays a key and a value. Generic `groupByKey.map` does not lower to these nodes.
  */
-class TestLongStringCountSum extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
+class TestLongStringCountSum
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with ConfLifecycle:
 
   override def beforeEach(): Unit =
     super.beforeEach()
@@ -31,11 +33,6 @@ class TestLongStringCountSum extends AnyFlatSpec with Matchers with BeforeAndAft
       ),
     )
     ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   "countSumByLongKey" should "fold an owned scan, including zero and a negative key" in {
     val data = DistCollection.ofLongPairs(

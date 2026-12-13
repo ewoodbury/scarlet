@@ -3,24 +3,18 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.columnar.{ColumnMetrics, NoOpSink}
 import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
  * Proves the join harness oracle and the bookkeeping around it. The full sizes stay in
  * [[JoinBench]] and are not executed here.
  */
-class TestJoinBench extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
-
-  override def afterEach(): Unit =
-    ColumnMetrics.restore(NoOpSink)
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
+class TestJoinBench
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with ConfLifecycleSink:
 
   "the digest" should "ignore row order and keep a null key out of key 0" in {
     val forward = Seq(

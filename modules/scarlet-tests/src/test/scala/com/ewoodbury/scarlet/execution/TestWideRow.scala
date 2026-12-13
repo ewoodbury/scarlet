@@ -15,9 +15,8 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * A null in the predicate column is dropped. A null in a kept column stays. A compare the closed
  * set does not name stays on the row path. This shape is not one of the admission ledger rows.
  */
-class TestWideRow extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestWideRow extends AnyFlatSpec with Matchers with BeforeAndAfterEach with ConfLifecycle:
 
-  private val originalConf = ScarletConf.get
   private val greater = ColumnCompare(CompareOp.Gt, ColumnLiteral.Int32(1))
   private val fields = Vector(
     ColumnField("n", ColumnKind.Int32),
@@ -46,11 +45,6 @@ class TestWideRow extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       ),
     )
     ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   "a wide row" should "filter an int column and drop another" in {
     val planned = source.filterColumn(0, greater).projectColumns(Vector((0, "n"), (2, "amount")))

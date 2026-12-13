@@ -6,7 +6,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.ScarletConf
-import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
+import com.ewoodbury.scarlet.execution.{ConfLifecycle, ExecutionModuleSupport}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -17,12 +17,15 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * million row case is one worker and 682 keys. Its direct table has to stay under the span cap.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-class TestLongReduceScale extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestLongReduceScale
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with ConfLifecycle:
 
   private val groups = 1024
   private val batchSize = 8192
   private val scales = List(1000000, 10000000)
-  private val originalConf = ScarletConf.get
   private val keepAll: ColumnKernel.Int64Predicate = _ => true
   private val keepKey: ColumnKernel.Int64Predicate = key => key % 3L != 0L
   private val keepValue: ColumnKernel.Int64Predicate = value => value >= 0L
@@ -46,11 +49,6 @@ class TestLongReduceScale extends AnyFlatSpec with Matchers with BeforeAndAfterE
     ScarletRuntime.get.shuffle.clear()
     DirectLongReduce.resetPeakForTest()
     LongHashReduce.resetReuseForTest()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   "reduceByKey" should "match the filtered checksum at 1e6 and 1e7 rows" in {
     assertFiltered(1000000, 166564205407L)

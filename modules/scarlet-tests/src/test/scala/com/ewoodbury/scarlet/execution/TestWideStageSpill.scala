@@ -11,29 +11,25 @@ import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, SpillStore}
 import com.ewoodbury.scarlet.core.*
 
 /**
- * Wide group and wide sort spill on the [[Executor]] path. The miss path (columnar execution
- * off) encodes the child once and finishes on the same kernels as the hit path. Spill off, or a
- * budget the input fits in, writes nothing. Over a tiny budget, with spill on, the group bucket or
- * the sort runs are written through [[SpillStore]], the checksum matches the independent oracles
- * as a bag for groups and in order for sorts, and job cleanup leaves no files. File and byte
- * counts come from [[ColumnMetrics]] on a [[CountingSink]].
+ * Wide group and wide sort spill on the [[Executor]] path. The miss path (columnar execution off)
+ * encodes the child once and finishes on the same kernels as the hit path. Spill off, or a budget
+ * the input fits in, writes nothing. Over a tiny budget, with spill on, the group bucket or the
+ * sort runs are written through [[SpillStore]], the checksum matches the independent oracles as a
+ * bag for groups and in order for sorts, and job cleanup leaves no files. File and byte counts
+ * come from [[ColumnMetrics]] on a [[CountingSink]].
  */
 class TestWideStageSpill
     extends AnyFlatSpec
     with Matchers
     with WideStageSupport
-    with BeforeAndAfterEach:
+    with BeforeAndAfterEach
+    with ConfLifecycleNoClear:
 
-  private val originalConf = ScarletConf.get
   private val repeatedRows: Int = 100000
 
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-
-  override def afterEach(): Unit =
-    ScarletConf.set(originalConf)
-    ()
 
   "the default config" should "leave spill off" in {
     ScarletConf().spillEnabled shouldBe false

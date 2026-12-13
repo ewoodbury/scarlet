@@ -19,20 +19,17 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * path, because those decoders are shared. An outer join is not in `tryTake`.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Any"))
-class TestDecodePrefix extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
+class TestDecodePrefix
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with ConfLifecycle:
 
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
     ScarletConf.set(originalConf.copy(columnarExecution = true))
     ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   "decodePrefixFor" should "match tryTake and the row path for each take-eligible kind" in {
     agree("ints", DistCollection.ofInts(Array(10, 20, 30, 40, 50), 3))

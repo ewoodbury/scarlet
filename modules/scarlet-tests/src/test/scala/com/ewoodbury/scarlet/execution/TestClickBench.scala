@@ -11,9 +11,7 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
 /**
  * ClickBench slice on generated columns. A checksum that matches only the row path fails here.
  */
-class TestClickBench extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
+class TestClickBench extends AnyFlatSpec with Matchers with BeforeAndAfterEach with ConfLifecycle:
 
   override def beforeEach(): Unit =
     super.beforeEach()
@@ -28,11 +26,6 @@ class TestClickBench extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       ),
     )
     ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   "the note" should "name every ClickBench query" in {
     val lines = ClickBenchSlice.note

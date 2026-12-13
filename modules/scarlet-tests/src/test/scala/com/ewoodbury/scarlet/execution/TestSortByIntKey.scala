@@ -20,19 +20,13 @@ class TestSortByIntKey
     extends AnyFlatSpec
     with Matchers
     with BeforeAndAfterEach
-    with RowPathSupport:
-
-  private val originalConf = ScarletConf.get
+    with RowPathSupport
+    with ConfLifecycle:
 
   override def beforeEach(): Unit =
     super.beforeEach()
     ScarletConf.set(originalConf.copy(columnarExecution = true))
     ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   "sortByIntKey" should "match the row path for distinct, duplicate, and negative keys" in {
     agree(Seq(4 -> 1, 1 -> 2, 3 -> 3, 2 -> 4))

@@ -20,11 +20,13 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * `filter-joinagg`, which also keeps right values below 50 and then sums by the join key. The
  * generic value sort still declines; `sortByIntValueDesc` lowers.
  */
-class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestCrossEngineShapes
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with ConfLifecycle:
 
   private val add: (Int, Int) => Int = _ + _
-
-  private val originalConf = ScarletConf.get
 
   private def joinSides: (DistCollection[(Int, Int)], DistCollection[(Int, Int)]) =
     (
@@ -59,11 +61,6 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
       ),
     )
     ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   "filter-distinct" should "count the surviving keys" in {
     val data = filtered(groupKeys, groupValues)

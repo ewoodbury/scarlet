@@ -27,9 +27,8 @@ class TestProjectedSlotReduce
     extends AnyFlatSpec
     with Matchers
     with BeforeAndAfterEach
-    with IntPairSources:
-
-  private val originalConf = ScarletConf.get
+    with IntPairSources
+    with ConfLifecycle:
 
   override def beforeEach(): Unit =
     super.beforeEach()
@@ -38,11 +37,6 @@ class TestProjectedSlotReduce
     IntPairProject.resetPublishedForTest()
     HashReduce.resetByKeyForTest()
     MapIntKey.resetPublishedForTest()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   it should "reduce filterKeys above an int pair map without publishing" in {
     val source = pairs()

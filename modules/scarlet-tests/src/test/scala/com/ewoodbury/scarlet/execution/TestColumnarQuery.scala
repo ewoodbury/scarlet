@@ -7,26 +7,23 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink}
 import com.ewoodbury.scarlet.core.{Plan, Rel, ScarletConf}
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
  * Count, sum, and take go through [[ColumnarQuery]]. A hand-built int filter tree counts the
  * published batches. A refused plan still counts on rows and does not enter that object.
  */
-class TestColumnarQuery extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestColumnarQuery
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with ConfLifecycle:
 
-  private val originalConf = ScarletConf.get
   private val rows = Array.tabulate(64)(index => index - 8)
 
   override def beforeEach(): Unit =
     super.beforeEach()
     ScarletConf.set(originalConf.copy(columnarExecution = true, spillEnabled = false))
     ColumnarQuery.resetForTest()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   "columnar actions" should "count and sum a filtered int column through the entry" in {
     val filtered = ints.filter(value => value >= 0)

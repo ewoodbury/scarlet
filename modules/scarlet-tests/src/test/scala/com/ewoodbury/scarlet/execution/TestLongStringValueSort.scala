@@ -13,9 +13,7 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * are avoided so the sampled row partitioner and the rank split must agree. A `decline` row pins
  * no lowering and still checks its rows on both paths.
  */
-class TestLongStringValueSort extends TypedCaseSuite with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
+class TestLongStringValueSort extends TypedCaseSuite with BeforeAndAfterEach with ConfLifecycle:
 
   override def beforeEach(): Unit =
     super.beforeEach()
@@ -30,11 +28,6 @@ class TestLongStringValueSort extends TypedCaseSuite with BeforeAndAfterEach:
       ),
     )
     ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   private def owned = DistCollection.ofLongPairs(
     Array(5L, 1L, 3L, 8L, 2L, 0L, 7L, 4L, 6L, 9L),

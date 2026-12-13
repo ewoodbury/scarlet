@@ -5,7 +5,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.columnar.{ColumnBatches, ColumnMetrics, CountingSink, NoOpSink}
+import com.ewoodbury.scarlet.columnar.{ColumnBatches, ColumnMetrics, CountingSink}
 import com.ewoodbury.scarlet.core.ScarletConf
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -16,16 +16,13 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * per morsel and one regroup when a partition is split. Copying each slice would publish one extra
  * batch per visit, and that batch count rejects it.
  */
-class TestPairFilterScans extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestPairFilterScans
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with ConfLifecycleSink:
 
-  private val originalConf = ScarletConf.get
   private val batchSize = 4
-
-  override def afterEach(): Unit =
-    ColumnMetrics.restore(NoOpSink)
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   "a pair filter" should "visit each morsel and publish no slice batch" in {
     val rows = 10

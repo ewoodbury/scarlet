@@ -13,9 +13,11 @@ import com.ewoodbury.scarlet.support.Check
  * A null cell does not pass. A null literal is refused. Order and `LIKE` use the string, not the
  * dictionary code.
  */
-class TestStringFilter extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
+class TestStringFilter
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with ConfLifecycleNoClear:
 
   override def beforeEach(): Unit =
     super.beforeEach()
@@ -29,10 +31,6 @@ class TestStringFilter extends AnyFlatSpec with Matchers with BeforeAndAfterEach
         spillEnabled = false,
       ),
     )
-
-  override def afterEach(): Unit =
-    ScarletConf.set(originalConf)
-    ()
 
   private val phrases = WideInput.nullableStrings(
     "phrase",

@@ -16,9 +16,7 @@ import com.ewoodbury.scarlet.support.Check
  * Dictionary codes are per batch, so a min taken from codes would keep the first string. The batch
  * path and the row path both compare JVM strings. `"é"` and `"e\u0301"` stay distinct.
  */
-class TestStringText extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
+class TestStringText extends AnyFlatSpec with Matchers with BeforeAndAfterEach with ConfLifecycle:
 
   override def beforeEach(): Unit =
     super.beforeEach()
@@ -33,11 +31,6 @@ class TestStringText extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       ),
     )
     ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   "a string min" should "order strings that share a dictionary code" in {
     val planned = DistCollection
