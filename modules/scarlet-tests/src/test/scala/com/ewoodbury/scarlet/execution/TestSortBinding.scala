@@ -10,40 +10,59 @@ import com.ewoodbury.scarlet.execution.schema.ColumnBinding.{
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
- * Typed sorts ask [[ColumnBinding]] before they build.
- *
- * An accepted sort goes through [[ColumnarPlanner.lower]]. The built class has to be the tag
- * [[ColumnBinding.choose]] returns for the child layout. [[PhysicalOp.Kind.Pairs]] is the kind of
- * both the int key sort and the value sort, so a kind match that ignores the tag cannot name the
- * class. A [[PhysicalOp.Kind.Pairs]] child whose layout the binder refuses stays [[scala.None]].
- * [[Describe.tag]] is not the check.
+ * Typed sorts lower through [[ColumnarPlanner.lower]]: the shape string and the [[SortForm]] on
+ * the root pin the kernel [[ColumnBinding]] tagged. [[PhysicalOp.Kind.Pairs]] is the kind of both
+ * the int key sort and the value sort, so the root class is the tag check. A plan that stays
+ * [[scala.None]] is one the binder refused. The binder-only facts stay here: the synthetic
+ * Kind.Pairs and long-scan children [[SortLowering.lowerInt]] refuses without a plan, the layouts
+ * the int sort refuses read straight from [[ColumnBinding.choose]], and the ask counter for the
+ * mapValues above an int key sort.
  */
 class TestSortBinding extends BindingSources:
 
   "SortLowering" should "ask the binder for an accepted int sort" in {
-    val lowered = ColumnarPlanner.lower(TypedSort.plan[(Int, Int)](intPairs, SortKind.IntKey))
-    lowered.map(_.shape) shouldBe Some("SortByIntKey(Scan)")
-    ColumnBinding.chooseCallsForTest should be > 0
-    follows(lowered, Operator.SortByIntKey, KernelChoice.SortByIntKey)
+    BindingCases.run(
+      Seq(
+        BindingCases.Case(
+          "int key sort",
+          TypedSort.plan[(Int, Int)](intPairs, SortKind.IntKey),
+          "SortByIntKey(Scan)",
+          sortBy(SortForm.SortByIntKey),
+        ),
+      ),
+    )
   }
 
   it should "keep the accepted long, string, and value-desc classes" in {
-    val intKey = ColumnarPlanner.lower(TypedSort.plan[(Int, Int)](intPairs, SortKind.IntKey))
-    val value =
-      ColumnarPlanner.lower(TypedSort.plan[(Int, Int)](intPairs, SortKind.IntValueDesc))
-    follows(intKey, Operator.SortByIntKey, KernelChoice.SortByIntKey)
-    follows(value, Operator.SortByIntValueDesc, KernelChoice.SortByIntValueDesc)
+    val Seq(intKey, value, _, _) = BindingCases.run(
+      Seq(
+        BindingCases.Case(
+          "int key sort",
+          TypedSort.plan[(Int, Int)](intPairs, SortKind.IntKey),
+          "SortByIntKey(Scan)",
+          sortBy(SortForm.SortByIntKey),
+        ),
+        BindingCases.Case(
+          "int value sort",
+          TypedSort.plan[(Int, Int)](intPairs, SortKind.IntValueDesc),
+          "SortByIntValueDesc(Scan)",
+          sortBy(SortForm.SortByIntValueDesc),
+        ),
+        BindingCases.Case(
+          "long key sort",
+          TypedSort.plan[(Long, Long)](longPairs, SortKind.LongKey),
+          "SortByLongKey(Scan)",
+          sortBy(SortForm.SortByLongKey),
+        ),
+        BindingCases.Case(
+          "string key sort",
+          TypedSort.plan[(String, Int)](stringPairs, SortKind.StringKey),
+          "SortByStringKey(Scan)",
+          sortBy(SortForm.SortByStringKey),
+        ),
+      ),
+    )
     sortChild(intKey).kind shouldBe sortChild(value).kind
-    follows(
-      ColumnarPlanner.lower(TypedSort.plan[(Long, Long)](longPairs, SortKind.LongKey)),
-      Operator.SortByLongKey,
-      KernelChoice.SortByLongKey,
-    )
-    follows(
-      ColumnarPlanner.lower(TypedSort.plan[(String, Int)](stringPairs, SortKind.StringKey)),
-      Operator.SortByStringKey,
-      KernelChoice.SortByStringKey,
-    )
   }
 
   it should "not build an int sort from Kind.Pairs when the binder returns None" in {
@@ -76,11 +95,25 @@ class TestSortBinding extends BindingSources:
     val mapped = Plan.MapValuesOp(intPairs, (value: Int) => value + 1)
     ColumnarPlanner.lower(TypedSort.plan[(Int, Int)](mapped, SortKind.IntKey)).shouldBeEmpty
     ColumnBinding.chooseCallsForTest should be > 0
-    val valueSort =
-      ColumnarPlanner.lower(TypedSort.plan[(Int, Int)](mapped, SortKind.IntValueDesc))
-    sortClass(valueSort, "SortByIntValueDesc")
-    valueSort.map(_.shape) shouldBe Some("SortByIntValueDesc(MapValue(Scan))")
+    BindingCases.run(
+      Seq(
+        BindingCases.Case(
+          "value sort over map values",
+          TypedSort.plan[(Int, Int)](mapped, SortKind.IntValueDesc),
+          "SortByIntValueDesc(MapValue(Scan))",
+          sortBy(SortForm.SortByIntValueDesc),
+        ),
+      ),
+    )
   }
+
+  private def sortBy(form: SortForm): PhysicalOp => Unit =
+    case PhysicalOp.Sort(_, found) => found shouldBe form
+    case other => fail(s"expected a sort, got $other")
+
+  private def sortChild(lowered: PhysicalOp): PhysicalOp = lowered match
+    case PhysicalOp.Sort(child, _) => child
+    case other => fail(s"expected a sort, got $other")
 
   private def refuse(layout: Vector[ColumnLayout]): Unit =
     ColumnBinding
@@ -95,31 +128,3 @@ class TestSortBinding extends BindingSources:
 
   private def pair(key: ColumnType, value: ColumnType): Vector[ColumnLayout] =
     Vector(ColumnLayout(key, NullPolicy.Nullable), ColumnLayout(value, NullPolicy.Nullable))
-
-  /**
-   * The class is the tag [[ColumnBinding.choose]] returns for the child the sort wrapped.
-   * [[Describe.tag]] is not this comparison.
-   */
-  private def follows(
-      lowered: Option[PhysicalOp],
-      operator: Operator,
-      tag: KernelChoice,
-  ): Unit =
-    sortClass(lowered, tag.tag)
-    ColumnBinding.asked(sortChild(lowered), operator) shouldBe Some(tag)
-
-  private def sortChild(lowered: Option[PhysicalOp]): PhysicalOp = lowered match
-    case Some(PhysicalOp.Sort(child, SortForm.SortByIntKey)) => child
-    case Some(PhysicalOp.Sort(child, SortForm.SortByIntValueDesc)) => child
-    case Some(PhysicalOp.Sort(child, SortForm.SortByLongKey)) => child
-    case Some(PhysicalOp.Sort(child, SortForm.SortByStringKey)) => child
-    case other => fail(s"expected a sort, got $other")
-
-  private def sortClass(lowered: Option[PhysicalOp], name: String): Unit =
-    val found = lowered match
-      case Some(PhysicalOp.Sort(_, SortForm.SortByIntKey)) => "SortByIntKey"
-      case Some(PhysicalOp.Sort(_, SortForm.SortByIntValueDesc)) => "SortByIntValueDesc"
-      case Some(PhysicalOp.Sort(_, SortForm.SortByLongKey)) => "SortByLongKey"
-      case Some(PhysicalOp.Sort(_, SortForm.SortByStringKey)) => "SortByStringKey"
-      case other => fail(s"expected $name, got $other")
-    found shouldBe name

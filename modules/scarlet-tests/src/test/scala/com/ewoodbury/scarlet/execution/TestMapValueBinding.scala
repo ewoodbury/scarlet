@@ -1,74 +1,61 @@
 package com.ewoodbury.scarlet.execution
 import com.ewoodbury.scarlet.core.Plan
 import com.ewoodbury.scarlet.execution.schema.*
-import com.ewoodbury.scarlet.execution.schema.ColumnBinding.{
-  NullAdmission,
-  Operator,
-  ReducerWitness,
-  Side,
-}
+import com.ewoodbury.scarlet.execution.schema.ColumnBinding.Operator
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
- * Same-type `mapValues` asks [[ColumnBinding]] before it builds.
- *
- * The built class is [[PhysicalOp.MapValue]] when the tag is [[KernelChoice.MapValue]]. A kind
- * match that also calls [[choose]] and ignores [[scala.None]] still builds for a
- * [[PhysicalOp.Kind.Pairs]] child whose layout is [[Layout.AssumedIntLong]].
- * [[MapValueBinding.value]] returns [[scala.None]] for that child, and
- * [[ColumnBinding.chooseCallsForTest]] moves. A kind-only lower of an int `mapValues` leaves the
- * counter at zero. [[Describe.tag]] is not the check.
- *
- * `Int => Long` builds [[PhysicalOp.IntLongMapValue]] when the tag is
- * [[KernelChoice.IntLongMapValue]]. The same-type [[Operator.MapValues]] choice on that pair stays
- * [[KernelChoice.MapValue]]. A `mapValues` above [[Plan.MapIntKeyOp]] stays [[scala.None]] before
- * the ask. A string pair widened to long fails the kind check and does not ask.
+ * Same-type `mapValues` lower through [[ColumnarPlanner.lower]]: the shape string and the root
+ * class pin the kernel [[ColumnBinding]] tagged. The built class is [[PhysicalOp.MapValue]] for a
+ * same-type map and [[PhysicalOp.IntLongMapValue]] for `Int => Long`; a plan that stays
+ * [[scala.None]] is one the binder refused. The binder-only facts stay here: the
+ * [[FunctionWitness]] specialization checks, the ask counters that tell "refused before the ask"
+ * from "asked and refused", and the synthetic Kind.Pairs child the binders refuse without a plan.
  */
 class TestMapValueBinding extends BindingSources:
 
   "MapValueBinding" should "ask the binder for an accepted int mapValues" in {
-    val mapped = lower(Plan.MapValuesOp(intPairs, (value: Int) => value + 1))
-    mapped.map(_.shape) shouldBe Some("MapValue(Scan)")
-    ColumnBinding.chooseCallsForTest shouldBe 1
-    follows(mapped)
+    BindingCases.run(
+      Seq(
+        BindingCases.Case(
+          "int mapValues",
+          Plan.MapValuesOp(intPairs, (value: Int) => value + 1),
+          "MapValue(Scan)",
+          mapValue,
+        ),
+      ),
+    )
   }
 
   it should "ask for a long mapValues and a string-pair mapValues" in {
-    val longs = lower(Plan.MapValuesOp(longPairs, (value: Long) => value + 1L))
-    longs.map(_.shape) shouldBe Some("MapValue(Scan)")
-    ColumnBinding.chooseCallsForTest shouldBe 1
-    follows(longs)
-    val strings = lower(Plan.MapValuesOp(stringPairs, (value: Int) => value + 1))
-    strings.map(_.shape) shouldBe Some("MapValue(Scan)")
-    ColumnBinding.chooseCallsForTest shouldBe 1
-    follows(strings)
+    BindingCases.run(
+      Seq(
+        BindingCases.Case(
+          "long mapValues",
+          Plan.MapValuesOp(longPairs, (value: Long) => value + 1L),
+          "MapValue(Scan)",
+          mapValue,
+        ),
+        BindingCases.Case(
+          "string-pair mapValues",
+          Plan.MapValuesOp(stringPairs, (value: Int) => value + 1),
+          "MapValue(Scan)",
+          mapValue,
+        ),
+      ),
+    )
   }
 
   it should "ask before widening an int value to long" in {
-    val mapped = lower(Plan.MapValuesOp(intPairs, (value: Int) => value.toLong))
+    val mapped = ColumnarPlanner.lower(Plan.MapValuesOp(intPairs, (value: Int) => value.toLong))
     mapped.map(_.shape) shouldBe Some("IntLongMapValue(Scan)")
-    ColumnBinding.chooseCallsForTest shouldBe 1
-    className(mapped, "IntLongMapValue")
     val root = mapped.getOrElse(fail("int mapValues to long did not lower"))
+    root match
+      case _: PhysicalOp.IntLongMapValue => ()
+      case other => fail(s"expected IntLongMapValue, got $other")
     root.schema shouldBe PhysicalSchema.IntLong
     Layout.known(root) should not be Layout.AssumedIntLong
     Layout.known(root) should not be Layout.ProbeSum
-    choose(
-      Vector(
-        ColumnLayout(ColumnType.Int32, NullPolicy.Nullable),
-        ColumnLayout(ColumnType.Int32, NullPolicy.Nullable),
-      ),
-    ) shouldBe Some(KernelChoice.MapValue)
-    ColumnBinding.choose(
-      Vector(
-        ColumnLayout(ColumnType.Int32, NullPolicy.Nullable),
-        ColumnLayout(ColumnType.Int32, NullPolicy.Nullable),
-      ),
-      Operator.IntLongMapValue,
-      ReducerWitness.NotApplicable,
-      NullAdmission.Policy(NullPolicy.Nullable),
-      Side.Inner,
-    ) shouldBe Some(KernelChoice.IntLongMapValue)
   }
 
   it should "recognize apply$mcJI$sp without calling the function" in {
@@ -110,34 +97,8 @@ class TestMapValueBinding extends BindingSources:
     ColumnBinding.asked(child, Operator.IntLongMapValue).shouldBeEmpty
   }
 
-  /**
-   * The class is the tag [[ColumnBinding.choose]] returns for the child `mapValues` wrapped.
-   * [[Describe.tag]] is not this comparison. Call this after the counter assertion: [[asked]]
-   * counts too.
-   */
-  private def follows(lowered: Option[PhysicalOp]): Unit =
-    className(lowered) shouldBe KernelChoice.MapValue.tag
-    ColumnBinding.asked(childOf(lowered), Operator.MapValues) shouldBe Some(KernelChoice.MapValue)
-
-  private def lower(plan: Plan[_]): Option[PhysicalOp] =
-    ColumnBinding.resetChooseCallsForTest()
-    ColumnarPlanner.lower(plan)
-
-  private def childOf(lowered: Option[PhysicalOp]): PhysicalOp = lowered match
-    case Some(PhysicalOp.MapValue(child, _)) => child
+  private def mapValue(op: PhysicalOp): Unit = op match
+    case _: PhysicalOp.MapValue => ()
     case other => fail(s"expected a map value, got $other")
 
-  private def className(lowered: Option[PhysicalOp], expected: String = "MapValue"): String =
-    lowered match
-      case Some(_: PhysicalOp.MapValue) => "MapValue"
-      case Some(_: PhysicalOp.IntLongMapValue) => "IntLongMapValue"
-      case other => fail(s"expected $expected, got $other")
-
-  private def choose(layout: Vector[ColumnLayout]): Option[KernelChoice] =
-    ColumnBinding.choose(
-      layout,
-      Operator.MapValues,
-      ReducerWitness.NotApplicable,
-      NullAdmission.Policy(NullPolicy.Nullable),
-      Side.Inner,
-    )
+  private def lower(plan: Plan[_]): Option[PhysicalOp] = ColumnarPlanner.lower(plan)

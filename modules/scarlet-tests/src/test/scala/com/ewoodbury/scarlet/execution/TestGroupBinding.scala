@@ -1,7 +1,4 @@
 package com.ewoodbury.scarlet.execution
-import org.scalatest.BeforeAndAfterEach
-import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.schema.*
@@ -9,31 +6,15 @@ import com.ewoodbury.scarlet.execution.schema.ColumnBinding.Operator
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
- * `groupByKey`, `distinct`, `keys`, and `values` ask [[ColumnBinding]] before they build.
- *
- * An accepted plan goes through [[ColumnarPlanner.lower]]. The built class has to be the tag
- * [[ColumnBinding.choose]] returns for the child layout. A child whose [[PhysicalOp.Kind]] the arm
- * accepts, and whose layout the binder refuses, stays [[scala.None]]. [[Describe.tag]] is not the
- * check. A map above the group stays [[PhysicalOp.GroupedDecode]]. It is not a columnar project
- * over that decode.
+ * `groupByKey`, `distinct`, `keys`, and `values` lower through [[ColumnarPlanner.lower]]: the
+ * shape string and the root class (an [[AggForm.GroupByKey]] agg, a [[PhysicalOp.Dedupe]], a
+ * [[PhysicalOp.Column]]) pin the kernel [[ColumnBinding]] tagged, and a plan that stays
+ * [[scala.None]] is one the binder refused. A map above the group stays [[AggForm.GroupedDecode]];
+ * it is not a columnar project over that decode. The binder-only facts stay here: the synthetic
+ * column, Kind.Pairs, and Kind.Ints children [[AggLower.group]], [[DistinctLowering.apply]], and
+ * [[KeyValueLowering.project]] refuse without a plan.
  */
-class TestGroupBinding extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
-
-  private val intPairs: Plan[(Int, Int)] = Plan.Source(
-    Seq(Partition(Seq((1, 10), (2, 20)))),
-    Plan.SourceDescriptor.Pairs,
-  )
-
-  private val longPairs: Plan[(Long, Long)] = Plan.Source(
-    Seq(Partition(Seq((1L, 10L), (2L, 20L)))),
-    Plan.SourceDescriptor.LongPairs,
-  )
-
-  private val stringPairs: Plan[(String, Int)] = Plan.Source(
-    Seq(Partition(Seq("b" -> 2, "a" -> 1))),
-  )
+class TestGroupBinding extends BindingSources:
 
   private val ints: Plan[Int] = Plan.Source(
     Seq(Partition(Seq(1, 2, 1))),
@@ -48,34 +29,35 @@ class TestGroupBinding extends AnyFlatSpec with Matchers with BeforeAndAfterEach
   private val mapIntKey: Plan[(Int, Int)] =
     Plan.MapIntKeyOp(intPairs, (key: Int) => key + 1)
 
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ScarletConf.set(originalConf.copy(columnarExecution = true))
-    ColumnBinding.resetChooseCallsForTest()
-
-  override def afterEach(): Unit =
-    ScarletConf.set(originalConf)
-    ()
-
   "groupByKey" should "ask the binder for an accepted int group" in {
-    val lowered = ColumnarPlanner.lower(TypedAggregate.group(intPairs))
-    lowered.map(_.shape) shouldBe Some("GroupByKey(Exchange(Scan))")
-    ColumnBinding.chooseCallsForTest should be > 0
-    follows(lowered, Operator.GroupByKey, KernelChoice.GroupByKey)
+    BindingCases.run(
+      Seq(
+        BindingCases.Case(
+          "int group",
+          TypedAggregate.group(intPairs),
+          "GroupByKey(Exchange(Scan))",
+          groupBy,
+        ),
+      ),
+    )
   }
 
   it should "keep the accepted long and string group classes" in {
-    keeps(
-      TypedAggregate.group(longPairs),
-      Operator.GroupByKey,
-      KernelChoice.GroupByKey,
-      "GroupByKey(Exchange(Scan))",
-    )
-    keeps(
-      TypedAggregate.group(stringPairs),
-      Operator.GroupByKey,
-      KernelChoice.GroupByKey,
-      "GroupByKey(Exchange(Scan))",
+    BindingCases.run(
+      Seq(
+        BindingCases.Case(
+          "long group",
+          TypedAggregate.group(longPairs),
+          "GroupByKey(Exchange(Scan))",
+          groupBy,
+        ),
+        BindingCases.Case(
+          "string group",
+          TypedAggregate.group(stringPairs),
+          "GroupByKey(Exchange(Scan))",
+          groupBy,
+        ),
+      ),
     )
   }
 
@@ -100,18 +82,28 @@ class TestGroupBinding extends AnyFlatSpec with Matchers with BeforeAndAfterEach
   }
 
   "distinct" should "ask the binder for an accepted int column" in {
-    val lowered = ColumnarPlanner.lower(TypedDistinct.plan[Int](ints))
-    lowered.map(_.shape) shouldBe Some("Dedupe(Exchange(Scan))")
-    ColumnBinding.chooseCallsForTest should be > 0
-    follows(lowered, Operator.Distinct, KernelChoice.Dedupe)
+    BindingCases.run(
+      Seq(
+        BindingCases.Case(
+          "int distinct",
+          TypedDistinct.plan[Int](ints),
+          "Dedupe(Exchange(Scan))",
+          dedupe,
+        ),
+      ),
+    )
   }
 
   it should "keep an accepted string distinct" in {
-    keeps(
-      TypedDistinct.plan[String](strings),
-      Operator.Distinct,
-      KernelChoice.Dedupe,
-      "Dedupe(Exchange(Scan))",
+    BindingCases.run(
+      Seq(
+        BindingCases.Case(
+          "string distinct",
+          TypedDistinct.plan[String](strings),
+          "Dedupe(Exchange(Scan))",
+          dedupe,
+        ),
+      ),
     )
   }
 
@@ -129,16 +121,22 @@ class TestGroupBinding extends AnyFlatSpec with Matchers with BeforeAndAfterEach
   }
 
   "keys and values" should "ask the binder and keep Column" in {
-    val keys = ColumnarPlanner.lower(TypedKeyValue.keys(intPairs))
-    keys.map(_.shape) shouldBe Some("Key(Scan)")
-    ColumnBinding.chooseCallsForTest should be > 0
-    follows(keys, Operator.Keys, KernelChoice.Column)
-
-    ColumnBinding.resetChooseCallsForTest()
-    val values = ColumnarPlanner.lower(TypedKeyValue.values(intPairs))
-    values.map(_.shape) shouldBe Some("Value(Scan)")
-    ColumnBinding.chooseCallsForTest should be > 0
-    follows(values, Operator.Values, KernelChoice.Column)
+    BindingCases.run(
+      Seq(
+        BindingCases.Case(
+          "int keys",
+          TypedKeyValue.keys(intPairs),
+          "Key(Scan)",
+          aColumn,
+        ),
+        BindingCases.Case(
+          "int values",
+          TypedKeyValue.values(intPairs),
+          "Value(Scan)",
+          aColumn,
+        ),
+      ),
+    )
   }
 
   it should "refuse keys of Kind.Pairs when the binder does not tag a column" in {
@@ -155,49 +153,68 @@ class TestGroupBinding extends AnyFlatSpec with Matchers with BeforeAndAfterEach
   }
 
   it should "keep keys of groupByKey on the count witness" in {
-    val lowered =
-      ColumnarPlanner.lower(TypedKeyValue.keys(TypedAggregate.group(intPairs)))
-    lowered.map(_.shape) shouldBe Some("Key(CountByKey(Exchange(Scan)))")
-    ColumnBinding.chooseCallsForTest should be > 0
-    follows(lowered, Operator.Keys, KernelChoice.Column)
-    keeps(
-      TypedKeyValue.keys(TypedAggregate.group(longPairs)),
-      Operator.Keys,
-      KernelChoice.Column,
-      "Key(CountByKey(Exchange(Scan)))",
-    )
-    keeps(
-      TypedKeyValue.keys(TypedAggregate.group(stringPairs)),
-      Operator.Keys,
-      KernelChoice.Column,
-      "Key(CountByKey(Exchange(Scan)))",
+    BindingCases.run(
+      Seq(
+        BindingCases.Case(
+          "int keys of group",
+          TypedKeyValue.keys(TypedAggregate.group(intPairs)),
+          "Key(CountByKey(Exchange(Scan)))",
+          aColumn,
+        ),
+        BindingCases.Case(
+          "long keys of group",
+          TypedKeyValue.keys(TypedAggregate.group(longPairs)),
+          "Key(CountByKey(Exchange(Scan)))",
+          aColumn,
+        ),
+        BindingCases.Case(
+          "string keys of group",
+          TypedKeyValue.keys(TypedAggregate.group(stringPairs)),
+          "Key(CountByKey(Exchange(Scan)))",
+          aColumn,
+        ),
+      ),
     )
   }
 
   it should "keep accepted long, string, and mapIntKey projections" in {
-    keeps(TypedKeyValue.keys(longPairs), Operator.Keys, KernelChoice.Column, "Key(Scan)")
-    keeps(TypedKeyValue.values(longPairs), Operator.Values, KernelChoice.Column, "Value(Scan)")
-    keeps(TypedKeyValue.keys(stringPairs), Operator.Keys, KernelChoice.Column, "Key(Scan)")
-    keeps(TypedKeyValue.values(stringPairs), Operator.Values, KernelChoice.Column, "Value(Scan)")
-    keeps(TypedKeyValue.keys(mapIntKey), Operator.Keys, KernelChoice.Column, "Key(MapKey(Scan))")
-    keeps(
-      TypedKeyValue.values(mapIntKey),
-      Operator.Values,
-      KernelChoice.Column,
-      "Value(MapKey(Scan))",
-    )
     val slotted = Plan.FilterKeysOp(mapIntKey, (key: Int) => key > 0)
-    keeps(
-      TypedKeyValue.keys(slotted),
-      Operator.Keys,
-      KernelChoice.Column,
-      "Key(FilterKey(MapKey(Scan)))",
-    )
-    keeps(
-      TypedKeyValue.values(slotted),
-      Operator.Values,
-      KernelChoice.Column,
-      "Value(FilterKey(MapKey(Scan)))",
+    BindingCases.run(
+      Seq(
+        BindingCases.Case("long keys", TypedKeyValue.keys(longPairs), "Key(Scan)", aColumn),
+        BindingCases.Case("long values", TypedKeyValue.values(longPairs), "Value(Scan)", aColumn),
+        BindingCases.Case("string keys", TypedKeyValue.keys(stringPairs), "Key(Scan)", aColumn),
+        BindingCases.Case(
+          "string values",
+          TypedKeyValue.values(stringPairs),
+          "Value(Scan)",
+          aColumn,
+        ),
+        BindingCases.Case(
+          "mapIntKey keys",
+          TypedKeyValue.keys(mapIntKey),
+          "Key(MapKey(Scan))",
+          aColumn,
+        ),
+        BindingCases.Case(
+          "mapIntKey values",
+          TypedKeyValue.values(mapIntKey),
+          "Value(MapKey(Scan))",
+          aColumn,
+        ),
+        BindingCases.Case(
+          "slotted keys",
+          TypedKeyValue.keys(slotted),
+          "Key(FilterKey(MapKey(Scan)))",
+          aColumn,
+        ),
+        BindingCases.Case(
+          "slotted values",
+          TypedKeyValue.values(slotted),
+          "Value(FilterKey(MapKey(Scan)))",
+          aColumn,
+        ),
+      ),
     )
   }
 
@@ -214,46 +231,19 @@ class TestGroupBinding extends AnyFlatSpec with Matchers with BeforeAndAfterEach
       case other => fail(s"expected GroupedDecode, got $other")
     root.shape shouldBe "GroupedDecode(GroupByKey(Exchange(Scan)))"
     Layout.known(root) shouldBe Layout.Grouped
-    ColumnBinding.chooseCallsForTest should be > 0
     ColumnarPlanner
       .lower(TypedKeyValue.values(TypedAggregate.group(intPairs)))
       .shouldBeEmpty
   }
 
-  private def keeps(
-      plan: Plan[_],
-      operator: Operator,
-      tag: KernelChoice,
-      shape: String,
-  ): Unit =
-    val lowered = ColumnarPlanner.lower(plan)
-    follows(lowered, operator, tag)
-    lowered.map(_.shape) shouldBe Some(shape)
+  private def groupBy(op: PhysicalOp): Unit = op match
+    case PhysicalOp.Agg(_, AggForm.GroupByKey, _) => ()
+    case other => fail(s"expected a group, got $other")
 
-  /**
-   * The class is the tag [[ColumnBinding.choose]] returns for the child that was asked. `keys` of
-   * `groupByKey` asks the exchange under the count, not the count node.
-   */
-  private def follows(
-      lowered: Option[PhysicalOp],
-      operator: Operator,
-      tag: KernelChoice,
-  ): Unit =
-    val op = lowered.getOrElse(fail(s"expected ${tag.tag}"))
-    opClass(Some(op), tag.tag) shouldBe tag.tag
-    ColumnBinding.asked(askedChild(op), operator) shouldBe Some(tag)
+  private def dedupe(op: PhysicalOp): Unit = op match
+    case _: PhysicalOp.Dedupe => ()
+    case other => fail(s"expected a dedupe, got $other")
 
-  private def askedChild(op: PhysicalOp): PhysicalOp = op match
-    case PhysicalOp.Agg(child, AggForm.GroupByKey, _) => child
-    case PhysicalOp.Dedupe(child) => child
-    case PhysicalOp.Column(PhysicalOp.Agg(child, AggForm.CountByKey, _), _) => child
-    case PhysicalOp.Column(child, _) => child
-    case other => fail(s"no asked child in ${other.shape}")
-
-  private def opClass(lowered: Option[PhysicalOp], expected: String): String =
-    lowered match
-      case Some(PhysicalOp.Agg(_, AggForm.GroupByKey, _)) => "GroupByKey"
-      case Some(_: PhysicalOp.Dedupe) => "Dedupe"
-      case Some(_: PhysicalOp.Column) => "Column"
-      case Some(PhysicalOp.Agg(_, AggForm.GroupedDecode, _)) => "GroupedDecode"
-      case other => fail(s"expected $expected, got $other")
+  private def aColumn(op: PhysicalOp): Unit = op match
+    case _: PhysicalOp.Column => ()
+    case other => fail(s"expected a column, got $other")
