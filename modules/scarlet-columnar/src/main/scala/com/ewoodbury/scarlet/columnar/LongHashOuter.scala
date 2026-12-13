@@ -188,143 +188,74 @@ object LongHashOuter:
         preserveProbe: Boolean,
         matched: Option[Array[Long]],
     ): ColumnBatch =
-      var outCapacity = math.max(16, probeKeys.length)
-      var filled = 0
-      var outKeys = new Array[Long](outCapacity)
-      var outProbe = new Array[Long](outCapacity)
-      var outBuild = new Array[Long](outCapacity)
-      var keyWords = Validity.allocate(outCapacity)
-      var probeWords = Validity.allocate(outCapacity)
-      var buildWords = Validity.allocate(outCapacity)
-      var buildAbsence =
-        if (preserveProbe) then Some(Validity.allocate(outCapacity)) else None
-      val probeValueValues = probeValues.values
-      val probeValueWords = probeValues.validity.words
+      var outKeys = Array.emptyLongArray
+      var outProbe = Array.emptyLongArray
+      var outBuild = Array.emptyLongArray
       val probeKeyValues = probeKeys.values
-      val probeKeyWords = probeKeys.validity.words
-      val probeRows = probeKeys.length
-
-      def grow(): Unit =
-        outCapacity = ColumnHash.doubled(outCapacity)
-        outKeys = Arrays.copyOf(outKeys, outCapacity)
-        outProbe = Arrays.copyOf(outProbe, outCapacity)
-        outBuild = Arrays.copyOf(outBuild, outCapacity)
-        keyWords = Validity.growWords(keyWords, outCapacity)
-        probeWords = Validity.growWords(probeWords, outCapacity)
-        buildWords = Validity.growWords(buildWords, outCapacity)
-        buildAbsence = buildAbsence.map(bits => Validity.growWords(bits, outCapacity))
-
-      def append(
-          key: Long,
-          keyPresent: Boolean,
-          probeValue: Long,
-          probePresent: Boolean,
-          buildValue: Long,
-          buildPresent: Boolean,
-      ): Unit =
-        if (filled == outCapacity) then grow()
-        outKeys(filled) = key
-        if (keyPresent) then Validity.setBit(keyWords, filled)
-        if (probePresent) then
-          outProbe(filled) = probeValue
-          Validity.setBit(probeWords, filled)
-        if (buildPresent) then
-          outBuild(filled) = buildValue
-          Validity.setBit(buildWords, filled)
-        filled += 1
-
-      def appendUnmatched(probeRow: Int): Unit =
-        append(
-          probeKeyValues(probeRow),
-          Validity.isSet(probeKeyWords, probeRow),
-          probeValueValues(probeRow),
-          Validity.isSet(probeValueWords, probeRow),
-          0L,
-          false,
-        )
-        buildAbsence.foreach(bits => Validity.setBit(bits, filled - 1))
-
-      var row = 0
-      while (row < probeRows) {
-        if (!Validity.isSet(probeKeyWords, row)) then
-          if (preserveProbe) then appendUnmatched(row)
-        else if (rows == 0) then
-          if (preserveProbe) then appendUnmatched(row)
-        else
-          val key = probeKeyValues(row)
+      val probeValueValues = probeValues.values
+      val out = HashOuterGen.probeRows(
+        probeKeys.validity.words,
+        probeValues.validity.words,
+        buildValueWords,
+        probeKeys.length,
+        rows,
+        preserveProbe,
+        matched,
+        next,
+        head = probeRow =>
+          val key = probeKeyValues(probeRow)
           var slot = slotOf(key)
-          var resolved = false
-          while (!resolved) {
-            if (head(slot) == -1) then
-              if (preserveProbe) then appendUnmatched(row)
-              resolved = true
-            else if (slotKey(slot) == key) then
-              var buildRow = head(slot)
-              while (buildRow != -1) {
-                val buildPresent = Validity.isSet(buildValueWords, buildRow)
-                append(
-                  buildKeys(buildRow),
-                  true,
-                  probeValueValues(row),
-                  Validity.isSet(probeValueWords, row),
-                  if (buildPresent) then buildValues(buildRow) else 0L,
-                  buildPresent,
-                )
-                // One plain store per emitted pair. `matched` is not shared.
-                matched.foreach(bits => Validity.setBit(bits, buildRow))
-                buildRow = next(buildRow)
-              }
-              resolved = true
-            else slot = (slot + 1) & mask
-          }
-        row += 1
-      }
-      if (filled == 0) then ColumnBatches.emptyLongJoin
+          while (head(slot) != -1 && slotKey(slot) != key) slot = (slot + 1) & mask
+          head(slot)
+        ,
+        alloc = capacity =>
+          outKeys = Arrays.copyOf(outKeys, capacity)
+          outProbe = Arrays.copyOf(outProbe, capacity)
+          outBuild = Arrays.copyOf(outBuild, capacity)
+        ,
+        put = (at, probeRow, probePresent, buildRow, buildPresent) =>
+          outKeys(at) = probeKeyValues(probeRow)
+          if (probePresent) then outProbe(at) = probeValueValues(probeRow)
+          if (buildPresent) then outBuild(at) = buildValues(buildRow),
+      )
+      if (out.filled == 0) then ColumnBatches.emptyLongJoin
       else
         publish(
           outKeys,
           outProbe,
           outBuild,
-          probeWords,
-          buildWords,
-          outCapacity,
-          filled,
-          keyWords,
-          secondAbsence = buildAbsence,
+          out.probeWords,
+          out.buildWords,
+          out.capacity,
+          out.filled,
+          out.keyWords,
+          secondAbsence = out.secondAbsence,
         )
 
     private def writeUnmatched(matched: Array[Long], clear: Int): ColumnBatch =
       val outKeys = new Array[Long](clear)
       val outProbe = new Array[Long](clear)
       val outBuild = new Array[Long](clear)
-      val keyWords = Validity.allocate(clear)
-      val probeWords = Validity.allocate(clear)
-      val buildWords = Validity.allocate(clear)
-      val probeAbsence = Validity.allocate(clear)
-      var filled = 0
-      var row = 0
-      while (row < rows) {
-        if (presentUnmatched(row, matched)) then
-          outKeys(filled) = buildKeys(row)
-          Validity.setBit(keyWords, filled)
-          if (Validity.isSet(buildValueWords, row)) then
-            outBuild(filled) = buildValues(row)
-            Validity.setBit(buildWords, filled)
-          // The probe value is the missing side. The build value stays present.
-          Validity.setBit(probeAbsence, filled)
-          filled += 1
-        row += 1
-      }
+      val out = HashOuterGen.unmatchedRows(
+        rows,
+        clear,
+        buildKeyWords,
+        buildValueWords,
+        matched,
+        (at, row, present) =>
+          outKeys(at) = buildKeys(row)
+          if (present) then outBuild(at) = buildValues(row),
+      )
       publish(
         outKeys,
         outProbe,
         outBuild,
-        probeWords,
-        buildWords,
+        out.probeWords,
+        out.buildWords,
         clear,
-        filled,
-        keyWords,
-        firstAbsence = Some(probeAbsence),
+        out.filled,
+        out.keyWords,
+        firstAbsence = out.firstAbsence,
       )
 
   private object LongBuild:
