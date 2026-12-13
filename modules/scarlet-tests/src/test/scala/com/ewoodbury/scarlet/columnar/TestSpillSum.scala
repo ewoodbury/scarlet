@@ -2,16 +2,14 @@ package com.ewoodbury.scarlet.columnar
 
 import java.nio.file.{Files, Path}
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.core.ScarletConf
 import com.ewoodbury.scarlet.execution.BatchColumns.{int32, int64}
+import com.ewoodbury.scarlet.execution.SpillSuiteSupport
 
-class TestSpillSum extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
+class TestSpillSum extends AnyFlatSpec with Matchers with SpillSuiteSupport:
 
   override def afterEach(): Unit =
     ScarletConf.set(originalConf)
@@ -151,8 +149,6 @@ class TestSpillSum extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   }
 
   /** 32 keys, each contributed by both passes, so the one-partition bucket has 64 rows. */
-  private val twoPassRows = 64
-
   private def pairRows: Seq[(Int, Int)] =
     (0 until 32).map(key => key -> (key + 1)) ++ (0 until 32).map(key => key -> 1)
 

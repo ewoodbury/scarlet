@@ -2,11 +2,11 @@ package com.ewoodbury.scarlet.columnar
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.execution.SpillSuiteSupport
 import com.ewoodbury.scarlet.support.Check
 
 /**
@@ -14,18 +14,9 @@ import com.ewoodbury.scarlet.support.Check
  * of a nine-entry dictionary, and not nine, is the boundary: a hot-key piece is sliced under it,
  * and a nine-key fold is not.
  */
-class TestStringHashCountSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
-
-  /** Rows whose estimate fits in [[tightBudget]] when the dictionary has nine one-byte entries. */
-  private val fittingRows = 8
-
-  /** Partial rows that force a post-exchange bucket over [[tightBudget]]. */
-  private val spillingRows = 9
+class TestStringHashCountSpill extends AnyFlatSpec with Matchers with SpillSuiteSupport:
 
   private val hotKey = "k"
-  private val hotCopies = 4
   private val keptKey = "k"
   private val droppedKey = "d"
 

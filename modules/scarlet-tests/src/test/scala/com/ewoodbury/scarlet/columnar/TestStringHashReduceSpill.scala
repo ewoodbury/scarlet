@@ -1,23 +1,16 @@
 package com.ewoodbury.scarlet.columnar
-import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.execution.SpillSuiteSupport
 import com.ewoodbury.scarlet.execution.SuiteFixtures.nullKey
 import com.ewoodbury.scarlet.support.Check
 
-class TestStringHashReduceSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
+class TestStringHashReduceSpill extends AnyFlatSpec with Matchers with SpillSuiteSupport:
   private val plus: (Int, Int) => Int = (left, right) => left + right
-  private val accent = "é"
-  private val decomposed = "e\u0301"
-  private val emoji = "😀"
-
   override def afterEach(): Unit =
     ScarletConf.set(originalConf)
     StringHashReduceSpill.resetForTest()
@@ -245,8 +238,6 @@ class TestStringHashReduceSpill extends AnyFlatSpec with Matchers with BeforeAnd
   }
 
   /** 32 keys, each contributed by both passes, so the one-partition bucket has 64 rows. */
-  private val twoPassRows = 64
-
   private def pairRows: Seq[(String, Int)] =
     (0 until 32).map(key => key.toString -> (key + 1)) ++ (0 until 32).map(key =>
       key.toString -> 1,
@@ -324,9 +315,6 @@ class TestStringHashReduceSpill extends AnyFlatSpec with Matchers with BeforeAnd
 
   private def dictionaryBytes(batch: ColumnBatch): Long =
     utf8(batch).dictionary.iterator.map(entry => utf8Length(entry)).sum
-
-  private def utf8Length(text: String): Long =
-    text.getBytes(StandardCharsets.UTF_8).length.toLong
 
   private def utf8(batch: ColumnBatch): DictUtf8Column =
     batch.columns.headOption match
