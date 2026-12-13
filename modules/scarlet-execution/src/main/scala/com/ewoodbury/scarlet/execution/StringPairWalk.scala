@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import scala.collection.immutable.ArraySeq
 
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan}
+import com.ewoodbury.scarlet.core.Partition
 
 import ColumnarInterpreter.Columns
 
@@ -96,7 +96,6 @@ private[execution] object StringPairWalk:
     )
 
   def filter(
-      plan: Plan[_],
       op: PhysicalOp,
       selectedPartition: Option[Int],
       preserveAbsence: Boolean,
@@ -104,12 +103,11 @@ private[execution] object StringPairWalk:
   ): Columns =
     op match
       case PhysicalOp.Filter(child, slot, predicate) =>
-        PredicatePlan.compile(plan, op) match
+        PredicatePlan.compile(op) match
           case Some(compiled) if compiled.atoms.exists(isStringRow) =>
-            selectRows(plan, op, compiled, selectedPartition, preserveAbsence, ordinals)
+            selectRows(op, compiled, selectedPartition, preserveAbsence, ordinals)
           case _ =>
             val input = ColumnarInterpreter.interpretAt(
-              sourceOf(plan),
               child,
               selectedPartition,
               preserveAbsence,
@@ -125,7 +123,6 @@ private[execution] object StringPairWalk:
 
   /** One pass over the source under a stack that contains a whole-row atom. */
   private def selectRows(
-      plan: Plan[_],
       op: PhysicalOp,
       compiled: PredicatePlan.Compiled,
       selectedPartition: Option[Int],
@@ -135,9 +132,8 @@ private[execution] object StringPairWalk:
     val steps = PredicatePlan
       .selectionSteps(PredicatePlan.encoded(compiled, ordinals))
       .getOrElse(missingRows)
-    val (source, child) = PredicatePlan.childOf(plan, op)
+    val child = PredicatePlan.childOf(op)
     val input = ColumnarInterpreter.interpretAt(
-      source,
       child,
       selectedPartition,
       preserveAbsence,
@@ -215,12 +211,6 @@ private[execution] object StringPairWalk:
   private def intMapper(mapper: Any): Int => Int =
     // Lowering checked `Int => Int` through `returnsUnboxedInt`, which witnesses Kind.Ints.
     mapper.asInstanceOf[Int => Int]
-
-  private def sourceOf(plan: Plan[_]): Plan[_] = plan match
-    case Plan.FilterKeysOp(source, _) => source
-    case Plan.FilterValuesOp(source, _) => source
-    case _ =>
-      throw new IllegalStateException("string pair filter expected a key or a value")
 
   private def applyFilter(
       slot: PhysicalOp.Slot,

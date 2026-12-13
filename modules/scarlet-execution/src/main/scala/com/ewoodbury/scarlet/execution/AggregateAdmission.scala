@@ -34,7 +34,7 @@ private[execution] object AggregateAdmission:
     else
       mapped(under, lowerChild).flatMap { mappedOp =>
         val filtered = stack(slots, mappedOp)
-        if (!compiles(source, filtered)) then None
+        if (!compiles(filtered)) then None
         else
           AggregateBinding.choiceOf(mappedOp, operator, reducer).flatMap(root(_, filtered, kind))
       }
@@ -114,8 +114,8 @@ private[execution] object AggregateAdmission:
    * Steps for the slot stack. Missing steps, or a cast the compiler rejects, is no root: the
    * predicate is not dropped.
    */
-  private def compiles(plan: Plan[_], op: PhysicalOp): Boolean =
-    try PredicatePlan.compile(plan, op).flatMap(PredicatePlan.selectionSteps).exists(_.nonEmpty)
+  private def compiles(op: PhysicalOp): Boolean =
+    try PredicatePlan.compile(op).flatMap(PredicatePlan.selectionSteps).exists(_.nonEmpty)
     catch
       case _: ColumnarFallback => false
       case _: ClassCastException => false

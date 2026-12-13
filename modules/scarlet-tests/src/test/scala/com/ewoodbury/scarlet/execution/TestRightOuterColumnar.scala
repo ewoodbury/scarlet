@@ -193,7 +193,7 @@ class TestRightOuterColumnar extends OneSidedOuterSuite(OuterSide.Right):
   /** Published `(key, left, right)` batches, after the value-column swap. */
   private def published(plan: Plan[_]): (Vector[ColumnBatch], AbsentSide) =
     val op = ColumnarPlanner.lower(plan).getOrElse(fail("right outer did not lower"))
-    ColumnarInterpreter.interpret(plan, op) match
+    ColumnarInterpreter.interpret(op) match
       case ColumnarInterpreter.Columns.Outer(parts, absent) => (parts, absent)
       case other => fail(s"expected an outer batch, got $other")
 

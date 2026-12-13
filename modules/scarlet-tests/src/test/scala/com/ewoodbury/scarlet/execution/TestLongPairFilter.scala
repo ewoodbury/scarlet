@@ -116,7 +116,7 @@ class TestLongPairFilter
       .filterKeys[Long, Long]((key: Long) => key < 10L)
     val op = ColumnarPlanner.lower(filtered.plan).getOrElse(fail("two key filters did not lower"))
     val compiled =
-      PredicatePlan.compile(filtered.plan, op).getOrElse(fail("stack did not compile"))
+      PredicatePlan.compile(op).getOrElse(fail("stack did not compile"))
     val steps =
       PredicatePlan.selectionSteps(compiled).getOrElse(fail("long key filters have no steps"))
 
@@ -125,7 +125,7 @@ class TestLongPairFilter
       case Selection.Step.Int64(ordinal, _) => ordinal shouldBe 0
       case other => fail(s"expected an Int64 key step, got $other")
     }
-    FilterChain.selected(filtered.plan, op, None, false, Set(0, 1)) shouldBe defined
+    FilterChain.selected(op, None, false, Set(0, 1)) shouldBe defined
 
     val got = columnar(filtered)
     got.length shouldBe 2
@@ -143,7 +143,7 @@ class TestLongPairFilter
 
     val once = nullable.filterKeys[Long, Long]((key: Long) => key >= 0L)
     val onceOp = ColumnarPlanner.lower(once.plan).getOrElse(fail("one key filter did not lower"))
-    FilterChain.selected(once.plan, onceOp, None, false, Set(0, 1)) shouldBe defined
+    FilterChain.selected(onceOp, None, false, Set(0, 1)) shouldBe defined
     val onceRows = columnar(once)
     onceRows.length shouldBe 2
     longComponent(pairAt(onceRows, 0), 0) shouldBe 0L
@@ -164,14 +164,14 @@ class TestLongPairFilter
     val rowOp = ColumnarPlanner.lower(rows.plan).getOrElse(fail("row filters did not lower"))
     val rowSteps = PredicatePlan
       .selectionSteps(
-        PredicatePlan.compile(rows.plan, rowOp).getOrElse(fail("row filters did not compile")),
+        PredicatePlan.compile(rowOp).getOrElse(fail("row filters did not compile")),
       )
       .getOrElse(fail("row filters have no steps"))
 
     rowSteps match
       case Vector(Selection.Step.LongPair(_), Selection.Step.LongPair(_)) => ()
       case other => fail(s"expected two long-pair row steps, got $other")
-    FilterChain.selected(rows.plan, rowOp, None, false, Set(0, 1)) shouldBe defined
+    FilterChain.selected(rowOp, None, false, Set(0, 1)) shouldBe defined
     calls.set(0)
     val kept = columnar(rows)
     // The null key and the null value stay dropped. The present (0, 1) stays present.
@@ -187,7 +187,7 @@ class TestLongPairFilter
     val filtered = source.filter((pair: (Long, Long)) => pair._1 >= 0L)
     val op = ColumnarPlanner.lower(filtered.plan).getOrElse(fail("row filter did not lower"))
     val compiled =
-      PredicatePlan.compile(filtered.plan, op).getOrElse(fail("row filter did not compile"))
+      PredicatePlan.compile(op).getOrElse(fail("row filter did not compile"))
     val steps =
       PredicatePlan.selectionSteps(compiled).getOrElse(fail("row filter has no steps"))
 
@@ -197,7 +197,7 @@ class TestLongPairFilter
     PredicatePlan.encoded(compiled, Set(0)).atoms match
       case Vector(PredicatePlan.Atom.LongPairRow(_)) => ()
       case other => fail(s"a whole-row step must stay a row step, got $other")
-    FilterChain.selected(filtered.plan, op, None, false, Set(0, 1)) shouldBe defined
+    FilterChain.selected(op, None, false, Set(0, 1)) shouldBe defined
     columnar(filtered) shouldBe row(filtered.collect().toList)
     filtered.count() shouldBe row(filtered.count())
     assertColumnar(filtered, "FilterRow(Scan)")
@@ -212,7 +212,7 @@ class TestLongPairFilter
     val op = ColumnarPlanner.lower(filtered.plan).getOrElse(fail("mixed filters did not lower"))
     val steps = PredicatePlan
       .selectionSteps(
-        PredicatePlan.compile(filtered.plan, op).getOrElse(fail("mixed filters did not compile")),
+        PredicatePlan.compile(op).getOrElse(fail("mixed filters did not compile")),
       )
       .getOrElse(fail("mixed filters have no steps"))
 
@@ -225,7 +225,7 @@ class TestLongPairFilter
         keyOrdinal shouldBe 0
         valueOrdinal shouldBe 1
       case other => fail(s"expected one long-pair step vector, got $other")
-    FilterChain.selected(filtered.plan, op, None, false, Set(0, 1)) shouldBe defined
+    FilterChain.selected(op, None, false, Set(0, 1)) shouldBe defined
     columnar(filtered) shouldBe row(filtered.collect().toList)
     filtered.count() shouldBe row(filtered.count())
     assertColumnar(filtered, "FilterValue(FilterKey(FilterRow(Scan)))")

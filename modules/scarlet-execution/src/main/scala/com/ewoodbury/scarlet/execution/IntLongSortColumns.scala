@@ -1,7 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.IntLongSort
-import com.ewoodbury.scarlet.core.{Plan, Rel, SortKind}
 
 import ColumnarInterpreter.Columns
 
@@ -13,37 +12,22 @@ import ColumnarInterpreter.Columns
  */
 private[execution] object IntLongSortColumns:
 
-  def accepts(plan: Plan[_], op: PhysicalOp): Boolean =
-    (plan, op) match
-      case (
-            Plan.RelOp(Rel.Sort(_, _, Some(SortKind.IntLongKey)), Vector(_)),
-            PhysicalOp.Sort(_, SortForm.SortByIntLongKey),
-          ) =>
+  def accepts(op: PhysicalOp): Boolean =
+    op match
+      case PhysicalOp.Sort(_, SortForm.SortByIntLongKey) =>
         true
-      case (
-            Plan.RelOp(Rel.Sort(_, _, Some(SortKind.IntLongValueDesc)), Vector(_)),
-            PhysicalOp.Sort(_, SortForm.SortByIntLongValueDesc),
-          ) =>
+      case PhysicalOp.Sort(_, SortForm.SortByIntLongValueDesc) =>
         true
       case _ => false
 
-  def dispatch(plan: Plan[_], op: PhysicalOp, ordinals: Set[Int]): Columns =
-    val (source, child) = (plan, op) match
-      case (
-            Plan.RelOp(Rel.Sort(_, _, Some(SortKind.IntLongKey)), Vector(source)),
-            PhysicalOp.Sort(child, SortForm.SortByIntLongKey),
-          ) =>
-        (source, child)
-      case (
-            Plan.RelOp(Rel.Sort(_, _, Some(SortKind.IntLongValueDesc)), Vector(source)),
-            PhysicalOp.Sort(child, SortForm.SortByIntLongValueDesc),
-          ) =>
-        (source, child)
+  def dispatch(op: PhysicalOp, ordinals: Set[Int]): Columns =
+    val child = op match
+      case PhysicalOp.Sort(child, SortForm.SortByIntLongKey | SortForm.SortByIntLongValueDesc) =>
+        child
       case _ =>
         throw new IllegalStateException("int-long sort expected its own plan")
     val batches = ColumnarInterpreter.pairsOf(
       ColumnarInterpreter.interpretAt(
-        source,
         child,
         selectedPartition = None,
         preserveAbsence = true,

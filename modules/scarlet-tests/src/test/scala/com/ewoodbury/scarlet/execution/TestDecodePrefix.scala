@@ -87,7 +87,7 @@ class TestDecodePrefix extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     presentLong(at(row, 1), 0) shouldBe true
     storedLong(at(row, 1), 0) shouldBe 0L
     val op = ColumnarPlanner.lower(sorted.plan).getOrElse(fail("long sort did not lower"))
-    val columns = interpreted(sorted.plan, op)
+    val columns = interpreted(op)
     val live = firstLive(columns)
     val kept = BatchCodec.decodeLongPairs(live, 1)
     presentLong(at(kept, 0), 0) shouldBe false
@@ -122,7 +122,7 @@ class TestDecodePrefix extends AnyFlatSpec with Matchers with BeforeAndAfterEach
 
   private def agree[A](label: String, collection: DistCollection[A]): Unit =
     val op = ColumnarPlanner.lower(collection.plan).getOrElse(fail(s"$label did not lower"))
-    val columns = interpreted(collection.plan, op)
+    val columns = interpreted(op)
     Seq(1, 3).foreach { n =>
       val decoded = ColumnarInterpreter.decodePrefixFor(columns, n, op)
       ScarletRuntime.get.shuffle.clear()
@@ -139,15 +139,15 @@ class TestDecodePrefix extends AnyFlatSpec with Matchers with BeforeAndAfterEach
   /** The decoder `decodePrefix` hardcoded. A clear bit in the first sorted row is an error. */
   private def rejectStrictPairs(sorted: DistCollection[(Int, Int)]): Unit =
     val op = ColumnarPlanner.lower(sorted.plan).getOrElse(fail("int sort did not lower"))
-    val live = firstLive(interpreted(sorted.plan, op))
+    val live = firstLive(interpreted(op))
     val rejected = the[ColumnarFallback] thrownBy {
       BatchCodec.decodeIntPairs(live, 1)
     }
     rejected.getMessage should include("null Int32 pair at row 0")
 
-  private def interpreted(plan: Plan[_], op: PhysicalOp): ColumnarInterpreter.Columns =
+  private def interpreted(op: PhysicalOp): ColumnarInterpreter.Columns =
     ScarletRuntime.get.shuffle.clear()
-    ColumnarInterpreter.interpret(plan, op)
+    ColumnarInterpreter.interpret(op)
 
   private def firstLive(columns: ColumnarInterpreter.Columns): ColumnBatch =
     columns match

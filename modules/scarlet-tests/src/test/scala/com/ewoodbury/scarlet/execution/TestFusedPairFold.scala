@@ -468,17 +468,17 @@ class TestFusedPairFold extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     visits
 
   private def twoPassCount(filtered: DistCollection[(Int, Int)]): Long =
-    val (plan, op) = lowered(filtered.plan)
-    val steps = countSteps(plan, op)
-    val batches = SourceEncode.encodePairs(pairScan(plan, op), ColumnUse.ordinals(op))
+    val op = lowered(filtered.plan)
+    val steps = countSteps(op)
+    val batches = SourceEncode.encodePairs(pairScan(op), ColumnUse.ordinals(op))
     foldEncoded(batches) { morsel =>
       Selection.count(morsel.batch, morsel.start, morsel.length, steps)
     }
 
   private def twoPassSum(filtered: DistCollection[(Int, Int)], ordinal: Int): Long =
-    val (plan, op) = lowered(filtered.plan)
-    val steps = sumSteps(plan, op)
-    val batches = SourceEncode.encodeGroupedPairs(pairScan(plan, op))
+    val op = lowered(filtered.plan)
+    val steps = sumSteps(op)
+    val batches = SourceEncode.encodeGroupedPairs(pairScan(op))
     foldEncoded(batches) { morsel =>
       Selection.sumInt32(morsel.batch, morsel.start, morsel.length, steps, ordinal)
     }
@@ -493,29 +493,28 @@ class TestFusedPairFold extends AnyFlatSpec with Matchers with BeforeAndAfterEac
         MorselScheduler.map(morsels, ColumnarPlanner.parallelism)((_, morsel) => fn(morsel))
       partials.foldLeft(0L)(_ + _)
 
-  private def lowered(plan: Plan[_]): (Plan[_], PhysicalOp) =
-    val op = ColumnarPlanner.lower(plan).getOrElse(fail(s"lower refused $plan"))
-    (plan, op)
+  private def lowered(plan: Plan[_]): PhysicalOp =
+    ColumnarPlanner.lower(plan).getOrElse(fail(s"lower refused $plan"))
 
-  private def countSteps(plan: Plan[_], op: PhysicalOp): List[Selection.Step] =
+  private def countSteps(op: PhysicalOp): List[Selection.Step] =
     val compiled =
-      PredicatePlan.compile(plan, op).getOrElse(fail("count filters did not compile"))
+      PredicatePlan.compile(op).getOrElse(fail("count filters did not compile"))
     PredicatePlan
       .selectionSteps(PredicatePlan.encoded(compiled, ColumnUse.ordinals(op)))
       .getOrElse(fail("count filters did not become steps"))
       .toList
 
-  private def sumSteps(plan: Plan[_], op: PhysicalOp): List[Selection.Step] =
-    val compiled = PredicatePlan.compile(plan, op).getOrElse(fail("sum filters did not compile"))
+  private def sumSteps(op: PhysicalOp): List[Selection.Step] =
+    val compiled = PredicatePlan.compile(op).getOrElse(fail("sum filters did not compile"))
     PredicatePlan
       .selectionSteps(compiled)
       .getOrElse(fail("sum filters did not become steps"))
       .toList
 
-  private def pairScan(plan: Plan[_], op: PhysicalOp): Seq[Partition[_]] =
-    PredicatePlan.childOf(plan, op) match
-      case (_, PhysicalOp.Scan(PhysicalOp.Kind.Pairs, partitions)) => partitions
-      case (_, other) => fail(s"expected a pair scan, found ${other.shape}")
+  private def pairScan(op: PhysicalOp): Seq[Partition[_]] =
+    PredicatePlan.childOf(op) match
+      case PhysicalOp.Scan(PhysicalOp.Kind.Pairs, partitions) => partitions
+      case other => fail(s"expected a pair scan, found ${other.shape}")
 
   private def lcgValues(count: Int): Array[Int] =
     val generated = new Array[Int](count)

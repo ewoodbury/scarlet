@@ -106,7 +106,7 @@ object OuterJoinBench:
       while round < warmup + rounds do
         ScarletRuntime.get.shuffle.clear()
         val start = System.nanoTime()
-        val published = ColumnarInterpreter.interpret(plan, op) match
+        val published = ColumnarInterpreter.interpret(op) match
           case ColumnarInterpreter.Columns.Outer(parts, _) =>
             parts.iterator.map(_.length.toLong).sum
           case other => throw new IllegalStateException(s"outer-$kind-$side gave $other")

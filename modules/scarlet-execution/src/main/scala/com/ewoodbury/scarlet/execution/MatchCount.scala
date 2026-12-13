@@ -15,12 +15,12 @@ import com.ewoodbury.scarlet.execution.schema.KernelChoice
 private[execution] object MatchCount:
 
   def of(plan: Plan[_], op: PhysicalOp): Long =
-    joinMatches(plan, op).orElse(DistinctKeyCount.of(plan, op)).getOrElse(published(plan, op))
+    joinMatches(plan, op).orElse(DistinctKeyCount.of(op)).getOrElse(published(op))
 
   private def joinMatches(plan: Plan[_], op: PhysicalOp): Option[Long] =
     (plan, op) match
       case (
-            AsJoin(left, right, _),
+            AsJoin(_, _, _),
             PhysicalOp.TypedJoin(
               PhysicalOp.Exchange(leftOp),
               PhysicalOp.Exchange(rightOp),
@@ -31,8 +31,6 @@ private[execution] object MatchCount:
           ) if JoinLowering.acceptsShuffleHash(hint) =>
         Some(
           JoinArms.count(
-            left,
-            right,
             leftOp,
             rightOp,
             None,
@@ -43,7 +41,7 @@ private[execution] object MatchCount:
       case _ =>
         None
 
-  private def published(plan: Plan[_], op: PhysicalOp): Long =
+  private def published(op: PhysicalOp): Long =
     ColumnReduce.count(
-      ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(plan, op)),
+      ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(op)),
     )

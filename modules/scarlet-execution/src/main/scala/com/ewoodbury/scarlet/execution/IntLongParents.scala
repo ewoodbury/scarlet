@@ -3,7 +3,6 @@ package com.ewoodbury.scarlet.execution
 import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.columnar.{ColumnBatch, ColumnBatches, ColumnKernel, IntLongRow}
-import com.ewoodbury.scarlet.core.Plan
 
 import ColumnarInterpreter.Columns
 
@@ -40,7 +39,6 @@ private[execution] object IntLongParents:
 
   /** One column of the widened batches. Ordinal 0 is the int key. Ordinal 1 is the long value. */
   def project(
-      source: Plan[_],
       child: PhysicalOp,
       ordinal: Int,
       selectedPartition: Option[Int],
@@ -48,7 +46,7 @@ private[execution] object IntLongParents:
       ordinals: Set[Int],
   ): Columns =
     val projected =
-      ColumnarInterpreter.interpretAt(source, child, selectedPartition, preserveAbsence, ordinals)
+      ColumnarInterpreter.interpretAt(child, selectedPartition, preserveAbsence, ordinals)
     val parts = ColumnarInterpreter.pairsOf(projected).map { batch =>
       ColumnBatches.takeColumn(batch, encodedIndex(batch, ordinal))
     }
@@ -79,18 +77,16 @@ private[execution] object IntLongParents:
    * when either bit is clear.
    */
   def filter(
-      plan: Plan[_],
       op: PhysicalOp,
       selectedPartition: Option[Int],
       preserveAbsence: Boolean,
       ordinals: Set[Int],
   ): Columns =
-    val (source, child, steps) = peel(plan, op)
+    val (child, steps) = peel(op)
     if (steps.isEmpty) then throw new IllegalStateException("int-long filter has no predicate")
     else
       val input =
         ColumnarInterpreter.interpretAt(
-          source,
           child,
           selectedPartition,
           preserveAbsence,
@@ -116,26 +112,20 @@ private[execution] object IntLongParents:
 
   /** Innermost predicate first. A node that is not a filter of this widening stops the walk. */
   private def peel(
-      plan: Plan[_],
       op: PhysicalOp,
-  ): (Plan[_], PhysicalOp, Vector[Step]) =
+  ): (PhysicalOp, Vector[Step]) =
     @tailrec
-    def loop(
-        currentPlan: Plan[_],
-        currentOp: PhysicalOp,
-        acc: List[Step],
-    ): (Plan[_], PhysicalOp, List[Step]) =
-      split(currentPlan, currentOp) match
-        case Some((source, child, step)) => loop(source, child, step :: acc)
-        case None => (currentPlan, currentOp, acc)
+    def loop(currentOp: PhysicalOp, acc: List[Step]): (PhysicalOp, List[Step]) =
+      split(currentOp) match
+        case Some((child, step)) => loop(child, step :: acc)
+        case None => (currentOp, acc)
 
-    val (source, child, steps) = loop(plan, op, Nil)
-    (source, child, steps.toVector)
+    val (child, steps) = loop(op, Nil)
+    (child, steps.toVector)
 
   private def split(
-      plan: Plan[_],
       op: PhysicalOp,
-  ): Option[(Plan[_], PhysicalOp, Step)] =
+  ): Option[(PhysicalOp, Step)] =
     op match
       case PhysicalOp.Filter(child, slot, keep) =>
         val step = slot match
@@ -143,10 +133,7 @@ private[execution] object IntLongParents:
           case PhysicalOp.Slot.Value => Some(Step.Value(keep.asInstanceOf[Long => Boolean]))
           case PhysicalOp.Slot.Row => Some(Step.Row(keep.asInstanceOf[((Int, Long)) => Boolean]))
           case _ => None
-        for
-          s <- step
-          source <- PredicatePlan.filterSource(plan, slot)
-        yield (source, child, s)
+        step.map(s => (child, s))
       case _ => None
 
   private def applySteps(

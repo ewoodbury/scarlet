@@ -58,9 +58,9 @@ class TestExecutionRoute
       .getOrElse(fail("sum did not lower"))
     described.choice shouldBe KernelChoice.IntLongProjectSum
     val child = exchangeChild(described.root)
-    ExecutionRoute.reduceArm(reduceSource(summed.plan), child, add) shouldBe
+    ExecutionRoute.reduceArm(child, add) shouldBe
       ExecutionRoute.Arm.IntLongReduce
-    ExecutionRoute.decodesAsIntLongSum(Some(summed.plan), described.root) shouldBe true
+    ExecutionRoute.decodesAsIntLongSum(described.root) shouldBe true
     val columnar = published(summed.collect().toMap)
     IntLongReduce.columnsCallsForTest should be > 0
     columnar shouldBe row(summed.collect().toMap)
@@ -72,10 +72,9 @@ class TestExecutionRoute
       .describe(reduced.plan, QueryContext.compatibility)
       .getOrElse(fail("reduce did not lower"))
     described.choice shouldBe KernelChoice.IntHashAggregate
-    val source = reduceSource(reduced.plan)
-    ExecutionRoute.reduceArm(source, exchangeChild(described.root), intAdd) shouldBe
+    ExecutionRoute.reduceArm(exchangeChild(described.root), intAdd) shouldBe
       ExecutionRoute.Arm.IntHashAggregate
-    ExecutionRoute.decodesAsIntLongSum(Some(reduced.plan), described.root) shouldBe false
+    ExecutionRoute.decodesAsIntLongSum(described.root) shouldBe false
     val columnar = published(reduced.collect().toMap)
     IntLongReduce.columnsCallsForTest shouldBe 0
     HashReduce.byKeyCallsForTest should be > 0
@@ -93,7 +92,7 @@ class TestExecutionRoute
     Layout.known(described.root) shouldBe Layout.ProbeSum
     Layout.known(described.root) should not be Layout.AssumedIntLong
     PhysicalSchema.isIntLongAggregate(described.root) shouldBe false
-    ExecutionRoute.decodesAsIntLongSum(Some(summed.plan), described.root) shouldBe false
+    ExecutionRoute.decodesAsIntLongSum(described.root) shouldBe false
     val columnar = published(summed.collect().toMap)
     IntLongReduce.columnsCallsForTest shouldBe 0
     columnar shouldBe row(summed.collect().toMap)
@@ -114,16 +113,16 @@ class TestExecutionRoute
     )
     Layout.known(project) shouldBe Layout.AssumedIntLong
     PhysicalSchema.isIntLongAggregate(aggregate) shouldBe true
-    ExecutionRoute.reduceArm(source, project, longest) shouldBe
+    ExecutionRoute.reduceArm(project, longest) shouldBe
       ExecutionRoute.Arm.IntHashAggregate
     val reduced = TypedAggregate.reduce(source, longest)
-    ExecutionRoute.decodesAsIntLongSum(Some(reduced), aggregate) shouldBe false
-    ExecutionRoute.reduceArm(source, project, add) shouldBe ExecutionRoute.Arm.IntLongReduce
+    ExecutionRoute.decodesAsIntLongSum(aggregate) shouldBe false
+    ExecutionRoute.reduceArm(project, add) shouldBe ExecutionRoute.Arm.IntLongReduce
     ColumnarPlanner.lower(reduced).shouldBeEmpty
     // This node lowers to nothing, so collect never reaches it. interpret still must not use the
     // schema test: that test is true here, and it would enter IntLongReduce before declining.
     IntLongReduce.resetColumnsForTest()
-    try ColumnarInterpreter.interpret(reduced, aggregate)
+    try ColumnarInterpreter.interpret(aggregate)
     catch case _: RuntimeException => ()
     IntLongReduce.columnsCallsForTest shouldBe 0
   }
@@ -228,11 +227,6 @@ class TestExecutionRoute
       right: DistCollection[(Int, Int)],
   ): DistCollection[(Int, Long)] =
     left.join(right).map { case (key, pair) => (key, pair._1.toLong) }
-
-  private def reduceSource(plan: Plan[_]): Plan[_] = plan match
-    case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.ReduceByKey(_))), Vector(source)) =>
-      source
-    case other => fail(s"expected reduceByKey, got $other")
 
   private def exchangeChild(op: PhysicalOp): PhysicalOp = op match
     case PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.HashAggregate(_), _) => child

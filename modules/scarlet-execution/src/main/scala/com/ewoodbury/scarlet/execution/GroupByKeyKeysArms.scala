@@ -1,7 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.{GroupByKeyKeys, Selected}
-import com.ewoodbury.scarlet.core.Plan
 
 import ColumnarInterpreter.Columns
 
@@ -15,7 +14,6 @@ import ColumnarInterpreter.Columns
 private[execution] object GroupByKeyKeysArms:
 
   def columns(
-      source: Plan[_],
       child: PhysicalOp,
       selectedPartition: Option[Int],
       preserveAbsence: Boolean,
@@ -24,7 +22,6 @@ private[execution] object GroupByKeyKeysArms:
     val width = ColumnarPlanner.shuffleWidth
     val workers = ColumnarPlanner.parallelism
     FilterChain.selected(
-      source,
       child,
       selectedPartition,
       preserveAbsence,
@@ -32,7 +29,7 @@ private[execution] object GroupByKeyKeysArms:
     ) match
       case Some(parts) => selectedColumns(child, parts, width, workers)
       case None =>
-        denseColumns(source, child, selectedPartition, preserveAbsence, ordinals, width, workers)
+        denseColumns(child, selectedPartition, preserveAbsence, ordinals, width, workers)
 
   private def selectedColumns(
       child: PhysicalOp,
@@ -48,7 +45,6 @@ private[execution] object GroupByKeyKeysArms:
       Columns.Strings(GroupByKeyKeys.stringsSelected(parts, width, workers))
 
   private def denseColumns(
-      source: Plan[_],
       child: PhysicalOp,
       selectedPartition: Option[Int],
       preserveAbsence: Boolean,
@@ -57,7 +53,6 @@ private[execution] object GroupByKeyKeysArms:
       workers: Int,
   ): Columns =
     val input = ColumnarInterpreter.interpretAt(
-      source,
       child,
       selectedPartition,
       preserveAbsence,

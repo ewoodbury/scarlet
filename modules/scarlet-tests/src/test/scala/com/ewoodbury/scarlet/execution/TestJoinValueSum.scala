@@ -115,7 +115,7 @@ class TestJoinValueSum
 
   private def interpreted(joined: DistCollection[(Int, (Int, Int))]) =
     val op = ColumnarPlanner.lower(joined.plan).getOrElse(fail("join did not lower"))
-    ColumnarInterpreter.interpret(joined.plan, op) match
+    ColumnarInterpreter.interpret(op) match
       case ColumnarInterpreter.Columns.Triples(parts) => parts
       case other => fail(s"join published $other")
 

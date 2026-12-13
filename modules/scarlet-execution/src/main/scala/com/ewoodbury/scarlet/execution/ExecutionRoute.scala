@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.{AggKind, Plan, Rel}
+import com.ewoodbury.scarlet.core.AggKind
 import com.ewoodbury.scarlet.execution.schema.ColumnBinding.Operator
 import com.ewoodbury.scarlet.execution.schema.{
   ColumnLayout,
@@ -67,9 +67,8 @@ private[execution] object ExecutionRoute:
    *
    * `child` is the lowered child under the exchange, not the [[PhysicalOp.HashAggregate]] node.
    */
-  def reduceArm(source: Plan[_], child: PhysicalOp, reducer: Any): Arm =
+  def reduceArm(child: PhysicalOp, reducer: Any): Arm =
     AggregateBinding.choiceFor(
-      source,
       child,
       Operator.ReduceByKey,
       AggregateBinding.witnessOf(reducer),
@@ -83,22 +82,17 @@ private[execution] object ExecutionRoute:
   /**
    * True when collect should decode this root as an int-long sum.
    *
-   * Missing `plan`, a non-reduce root, and a hash aggregate the binder did not tag
-   * [[KernelChoice.IntLongProjectSum]] are false. [[PhysicalOp.JoinProbeSum]] is false.
+   * A non-reduce root, and a hash aggregate the binder did not tag
+   * [[KernelChoice.IntLongProjectSum]], are false. [[PhysicalOp.JoinProbeSum]] is false.
    */
-  def decodesAsIntLongSum(plan: Option[Plan[_]], op: PhysicalOp): Boolean =
-    (plan, op) match
-      case (
-            Some(
-              Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.ReduceByKey(fn))), Vector(source)),
-            ),
-            PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.HashAggregate(_), _),
-          ) =>
-        reduceArm(source, child, fn) match
-          case Arm.IntLongReduce => true
-          case Arm.IntHashAggregate => false
-      case _ =>
-        false
+  def decodesAsIntLongSum(op: PhysicalOp): Boolean = op match
+    case PhysicalOp.Agg(
+          PhysicalOp.Exchange(child),
+          AggForm.HashAggregate(_),
+          AggKind.ReduceByKey(fn),
+        ) =>
+      reduceArm(child, fn) == Arm.IntLongReduce
+    case _ => false
 
   /**
    * Pair family of `child`, or [[scala.None]] when the columns are not an int, long, or string

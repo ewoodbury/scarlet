@@ -578,13 +578,13 @@ class TestStringSortSpill extends AnyFlatSpec with Matchers with BeforeAndAfterE
 
   private def sourcePairs(plan: Plan[(String, Int)]): Vector[ColumnBatch] =
     val lowered = ColumnarPlanner.lower(plan).getOrElse(fail("expected a lowered source"))
-    ColumnarInterpreter.interpret(plan, lowered) match
+    ColumnarInterpreter.interpret(lowered) match
       case ColumnarInterpreter.Columns.StringPairs(parts) => parts
       case other => fail(s"expected string pairs, got $other")
 
   private def sortedParts(plan: Plan[(String, Int)]): Vector[ColumnBatch] =
     val lowered = ColumnarPlanner.lower(plan).getOrElse(fail("expected a lowered sort"))
-    ColumnarInterpreter.interpret(plan, lowered) match
+    ColumnarInterpreter.interpret(lowered) match
       case ColumnarInterpreter.Columns.StringPairs(parts) => parts
       case other => fail(s"expected string pairs, got $other")
 

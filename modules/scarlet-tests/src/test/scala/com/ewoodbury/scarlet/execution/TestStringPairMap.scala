@@ -7,7 +7,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, SortKind, TypedSort}
+import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -281,15 +281,11 @@ class TestStringPairMap
     )
     shown(onStack.collect()) shouldBe Seq("!:3", "a!:1")
     shown(onStack.collect()) shouldBe shown(row(onStack.collect()))
-    val filteredPlan = TypedSort
-      .child(keyed.plan, SortKind.StringKey)
-      .getOrElse(fail("expected a string key sort"))
     val filterOp = ColumnarPlanner.lower(keyed.plan).getOrElse(fail("expected a slot sort")) match
       case PhysicalOp.Sort(inner, SortForm.SortByStringKey) => inner
       case _ => fail("expected SortByStringKey")
     FilterChain
       .selected(
-        filteredPlan,
         filterOp,
         selectedPartition = None,
         preserveAbsence = true,
@@ -297,7 +293,7 @@ class TestStringPairMap
       )
       .shouldBeEmpty
     val published =
-      StringPairWalk.batches(ColumnarInterpreter.interpret(filteredPlan, filterOp))
+      StringPairWalk.batches(ColumnarInterpreter.interpret(filterOp))
     val ranked = StringRankSplit.sortAndSplit(
       published,
       ColumnarPlanner.shuffleWidth,
@@ -338,7 +334,7 @@ class TestStringPairMap
     ColumnarPlanner.lower(bad.plan).map(_.shape) shouldBe Some("SortByStringKey(Project(Scan))")
     val lowered = ColumnarPlanner.lower(bad.plan).getOrElse(fail("expected a project sort"))
     a[ColumnarFallback] should be thrownBy {
-      val _ = ColumnarInterpreter.interpret(bad.plan, lowered)
+      val _ = ColumnarInterpreter.interpret(lowered)
     }
     ColumnarPlanner.tryRun(bad.plan).shouldBeEmpty
   }

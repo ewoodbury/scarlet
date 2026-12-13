@@ -166,7 +166,7 @@ class TestStringDistinct extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     PartitionPreserving.of(lowered) shouldBe Option.empty[Int]
     ColumnarPlanner.tryTake(plan, 1).shouldBeEmpty
     an[ColumnarFallback] should be thrownBy {
-      ColumnarInterpreter.interpret(plan, lowered, Some(0))
+      ColumnarInterpreter.interpret(lowered, Some(0))
     }
   }
 
@@ -192,7 +192,7 @@ class TestStringDistinct extends AnyFlatSpec with Matchers with BeforeAndAfterEa
 
   private def stringBatches(plan: Plan[_]): Vector[ColumnBatch] =
     val lowered = ColumnarPlanner.lower(plan).getOrElse(fail("expected a lowered plan"))
-    ColumnarInterpreter.interpret(plan, lowered) match
+    ColumnarInterpreter.interpret(lowered) match
       case ColumnarInterpreter.Columns.Strings(parts) => parts
       case other => fail(s"expected strings, got $other")
 

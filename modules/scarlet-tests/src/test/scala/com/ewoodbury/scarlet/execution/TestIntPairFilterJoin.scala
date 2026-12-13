@@ -45,14 +45,14 @@ class TestIntPairFilterJoin extends AnyFlatSpec with Matchers with BeforeAndAfte
     val left = filtered(keys, values)
     val right = DistCollection.ofIntPairs(probeKeys, probeValues, 2)
     val joined = left.shuffleHashJoin(right)
-    val (_, op, leftPlan, leftOp, rightPlan, rightOp) = lowered(joined.plan)
+    val (op, leftOp, rightOp) = lowered(joined.plan)
     val ordinals = ColumnUse.ordinals(op)
 
-    IntPairFilterEncode.tryBatches(leftPlan, leftOp, ordinals).isDefined shouldBe true
-    IntPairFilterEncode.tryBatches(rightPlan, rightOp, ordinals).isEmpty shouldBe true
+    IntPairFilterEncode.tryBatches(leftOp, ordinals).isDefined shouldBe true
+    IntPairFilterEncode.tryBatches(rightOp, ordinals).isEmpty shouldBe true
 
-    val folded = JoinArms.inner(leftPlan, rightPlan, leftOp, rightOp, None, false, ordinals)
-    val indexed = legacy(leftPlan, rightPlan, leftOp, rightOp, ordinals)
+    val folded = JoinArms.inner(leftOp, rightOp, None, false, ordinals)
+    val indexed = legacy(leftOp, rightOp, ordinals)
     val foldedRows = triples(folded)
     val indexedRows = triples(indexed)
 
@@ -61,7 +61,7 @@ class TestIntPairFilterJoin extends AnyFlatSpec with Matchers with BeforeAndAfte
     foldedRows.exists { case (_, _, probe) => probe == 11 } shouldBe false
     foldedRows.count { case (key, _, _) => key == 1 } shouldBe 6
     foldedRows.count { case (key, _, _) => key == 4 } shouldBe 1
-    JoinArms.count(leftPlan, rightPlan, leftOp, rightOp, None, false, ordinals) shouldBe
+    JoinArms.count(leftOp, rightOp, None, false, ordinals) shouldBe
       indexedRows.length.toLong
     joined.collect().toVector shouldBe foldedRows.map { case (key, build, probe) =>
       (key, (build, probe))
@@ -118,23 +118,23 @@ class TestIntPairFilterJoin extends AnyFlatSpec with Matchers with BeforeAndAfte
       .filterValues((value: Int) => value >= 0)
     val right = DistCollection.ofIntPairs(Array(1, 1), Array(10, 11), 1)
     val joined = left.shuffleHashJoin(right)
-    val (_, op, leftPlan, leftOp, rightPlan, rightOp) = lowered(joined.plan)
+    val (op, leftOp, rightOp) = lowered(joined.plan)
     val ordinals = ColumnUse.ordinals(op)
 
-    IntPairFilterEncode.tryBatches(leftPlan, leftOp, ordinals).isEmpty shouldBe true
+    IntPairFilterEncode.tryBatches(leftOp, ordinals).isEmpty shouldBe true
     val folded = triples(
-      JoinArms.inner(leftPlan, rightPlan, leftOp, rightOp, None, true, ordinals),
+      JoinArms.inner(leftOp, rightOp, None, true, ordinals),
     )
-    folded shouldBe triples(legacy(leftPlan, rightPlan, leftOp, rightOp, ordinals))
+    folded shouldBe triples(legacy(leftOp, rightOp, ordinals))
   }
 
   private def agree(joined: DistCollection[(Int, (Int, Int))]): Unit =
-    val (_, op, leftPlan, leftOp, rightPlan, rightOp) = lowered(joined.plan)
+    val (op, leftOp, rightOp) = lowered(joined.plan)
     val ordinals = ColumnUse.ordinals(op)
     val folded = triples(
-      JoinArms.inner(leftPlan, rightPlan, leftOp, rightOp, None, true, ordinals),
+      JoinArms.inner(leftOp, rightOp, None, true, ordinals),
     )
-    folded shouldBe triples(legacy(leftPlan, rightPlan, leftOp, rightOp, ordinals))
+    folded shouldBe triples(legacy(leftOp, rightOp, ordinals))
     joined.count() shouldBe folded.length.toLong
 
   private def filtered(keys: Array[Int], values: Array[Int]): DistCollection[(Int, Int)] =
@@ -143,28 +143,21 @@ class TestIntPairFilterJoin extends AnyFlatSpec with Matchers with BeforeAndAfte
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)
 
-  private def lowered(
-      plan: Plan[_],
-  ): (Plan[_], PhysicalOp, Plan[_], PhysicalOp, Plan[_], PhysicalOp) =
+  private def lowered(plan: Plan[_]): (PhysicalOp, PhysicalOp, PhysicalOp) =
     val op = ColumnarPlanner.lower(plan).getOrElse(fail("join did not lower"))
-    (plan, op) match
-      case (
-            join @ AsJoin(left, right, _),
-            PhysicalOp.TypedJoin(
-              PhysicalOp.Exchange(leftOp),
-              PhysicalOp.Exchange(rightOp),
-              KernelChoice.HashJoin,
-              None,
-              _,
-            ),
+    op match
+      case PhysicalOp.TypedJoin(
+            PhysicalOp.Exchange(leftOp),
+            PhysicalOp.Exchange(rightOp),
+            KernelChoice.HashJoin,
+            None,
+            _,
           ) =>
-        (join, op, left, leftOp, right, rightOp)
+        (op, leftOp, rightOp)
       case _ => fail(s"join lowered to ${op.getClass.getName}")
 
   /** The index path [[JoinArms]] used before the owned copy. */
   private def legacy(
-      left: Plan[_],
-      right: Plan[_],
       leftOp: PhysicalOp,
       rightOp: PhysicalOp,
       ordinals: Set[Int],
@@ -172,38 +165,37 @@ class TestIntPairFilterJoin extends AnyFlatSpec with Matchers with BeforeAndAfte
     val width = ColumnarPlanner.shuffleWidth
     val workers = ColumnarPlanner.parallelism
     val batchSize = ColumnarPlanner.batchSize
-    val leftSelected = FilterChain.selected(left, leftOp, None, true, ordinals)
-    val rightSelected = FilterChain.selected(right, rightOp, None, true, ordinals)
+    val leftSelected = FilterChain.selected(leftOp, None, true, ordinals)
+    val rightSelected = FilterChain.selected(rightOp, None, true, ordinals)
     (leftSelected, rightSelected) match
       case (None, None) =>
         ColumnPipeline.innerJoin(
-          pairs(left, leftOp, ordinals),
-          pairs(right, rightOp, ordinals),
+          pairs(leftOp, ordinals),
+          pairs(rightOp, ordinals),
           width,
           workers,
           batchSize,
         )
       case _ =>
         ColumnPipeline.innerJoin(
-          legacyInput(left, leftOp, leftSelected, ordinals),
-          legacyInput(right, rightOp, rightSelected, ordinals),
+          legacyInput(leftOp, leftSelected, ordinals),
+          legacyInput(rightOp, rightSelected, ordinals),
           width,
           workers,
         )
 
   private def legacyInput(
-      plan: Plan[_],
       op: PhysicalOp,
       selected: Option[Vector[com.ewoodbury.scarlet.columnar.Selected]],
       ordinals: Set[Int],
   ): JoinInput =
     selected match
       case Some(parts) => JoinInput.Selected(parts)
-      case None => JoinInput.Dense(pairs(plan, op, ordinals))
+      case None => JoinInput.Dense(pairs(op, ordinals))
 
-  private def pairs(plan: Plan[_], op: PhysicalOp, ordinals: Set[Int]): Vector[ColumnBatch] =
+  private def pairs(op: PhysicalOp, ordinals: Set[Int]): Vector[ColumnBatch] =
     ColumnarInterpreter.pairsOf(
-      ColumnarInterpreter.interpretAt(plan, op, None, true, ordinals),
+      ColumnarInterpreter.interpretAt(op, None, true, ordinals),
     )
 
   private def triples(batches: Vector[ColumnBatch]): Vector[(Int, Int, Int)] =

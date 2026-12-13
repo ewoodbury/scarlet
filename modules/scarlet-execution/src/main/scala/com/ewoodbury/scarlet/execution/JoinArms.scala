@@ -3,7 +3,6 @@ package com.ewoodbury.scarlet.execution
 import scala.annotation.unused
 
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.Plan
 
 import ColumnPipeline.JoinInput
 
@@ -30,8 +29,6 @@ import ColumnPipeline.JoinInput
 private[execution] object JoinArms:
 
   def inner(
-      left: Plan[_],
-      right: Plan[_],
       leftOp: PhysicalOp,
       rightOp: PhysicalOp,
       selectedPartition: Option[Int],
@@ -41,8 +38,8 @@ private[execution] object JoinArms:
     val width = ColumnarPlanner.shuffleWidth
     val workers = ColumnarPlanner.parallelism
     val batchSize = ColumnarPlanner.batchSize
-    val build = arm(left, leftOp, selectedPartition, preserveAbsence, ordinals)
-    val probe = arm(right, rightOp, selectedPartition, preserveAbsence, ordinals)
+    val build = arm(leftOp, selectedPartition, preserveAbsence, ordinals)
+    val probe = arm(rightOp, selectedPartition, preserveAbsence, ordinals)
     if (build.slice && probe.slice) then
       ColumnPipeline.innerJoin(build.batches, probe.batches, width, workers, batchSize)
     else ColumnPipeline.innerJoin(build.input, probe.input, width, workers)
@@ -54,8 +51,6 @@ private[execution] object JoinArms:
    * one partition still exchanges and sums chain lengths.
    */
   def count(
-      left: Plan[_],
-      right: Plan[_],
       leftOp: PhysicalOp,
       rightOp: PhysicalOp,
       selectedPartition: Option[Int],
@@ -64,15 +59,15 @@ private[execution] object JoinArms:
   ): Long =
     val multiplied =
       if (selectedPartition.nonEmpty) then None
-      else IntPairFilterEncode.tryCount(left, leftOp, right, rightOp, ordinals)
+      else IntPairFilterEncode.tryCount(leftOp, rightOp, ordinals)
     multiplied match
       case Some(total) => total
       case None =>
         val width = ColumnarPlanner.shuffleWidth
         val workers = ColumnarPlanner.parallelism
         val batchSize = ColumnarPlanner.batchSize
-        val build = arm(left, leftOp, selectedPartition, preserveAbsence, ordinals)
-        val probe = arm(right, rightOp, selectedPartition, preserveAbsence, ordinals)
+        val build = arm(leftOp, selectedPartition, preserveAbsence, ordinals)
+        val probe = arm(rightOp, selectedPartition, preserveAbsence, ordinals)
         if (build.slice && probe.slice) then
           ColumnPipeline.countInner(build.batches, probe.batches, width, workers, batchSize)
         else ColumnPipeline.countInner(build.input, probe.input, width, workers)
@@ -83,8 +78,6 @@ private[execution] object JoinArms:
    * arm of [[count]], including a selected side and a slice.
    */
   def sumValuePair(
-      left: Plan[_],
-      right: Plan[_],
       leftOp: PhysicalOp,
       rightOp: PhysicalOp,
       selectedPartition: Option[Int],
@@ -94,8 +87,8 @@ private[execution] object JoinArms:
     val width = ColumnarPlanner.shuffleWidth
     val workers = ColumnarPlanner.parallelism
     val batchSize = ColumnarPlanner.batchSize
-    val build = arm(left, leftOp, selectedPartition, preserveAbsence, ordinals)
-    val probe = arm(right, rightOp, selectedPartition, preserveAbsence, ordinals)
+    val build = arm(leftOp, selectedPartition, preserveAbsence, ordinals)
+    val probe = arm(rightOp, selectedPartition, preserveAbsence, ordinals)
     if (build.slice && probe.slice) then
       ColumnPipeline.sumValuePair(build.batches, probe.batches, width, workers, batchSize)
     else ColumnPipeline.sumValuePair(build.input, probe.input, width, workers)
@@ -105,15 +98,13 @@ private[execution] object JoinArms:
    * written. An over-budget build bucket declines inside [[JoinProbeAggregate.projectedSum]].
    */
   def projectSum(
-      left: Plan[_],
-      right: Plan[_],
       leftOp: PhysicalOp,
       rightOp: PhysicalOp,
       preserveAbsence: Boolean,
       ordinals: Set[Int],
       mapper: TripleToIntLong.TripleMap,
   ): Vector[ColumnBatch] =
-    val (build, probe, slice) = sides(left, right, leftOp, rightOp, preserveAbsence, ordinals)
+    val (build, probe, slice) = sides(leftOp, rightOp, preserveAbsence, ordinals)
     JoinProbeAggregate.projectedSum(build, probe, slice, mapper)
 
   /**
@@ -122,16 +113,12 @@ private[execution] object JoinArms:
    * inside [[JoinProbeAggregate.projectedCount]].
    */
   def projectCount(
-      left: Plan[_],
-      right: Plan[_],
       leftOp: PhysicalOp,
       rightOp: PhysicalOp,
       preserveAbsence: Boolean,
       ordinals: Set[Int],
   ): Vector[ColumnBatch] =
     projectCounted(
-      left,
-      right,
       leftOp,
       rightOp,
       preserveAbsence,
@@ -150,8 +137,6 @@ private[execution] object JoinArms:
    * [[JoinProbeAggregate.projectedCount]].
    */
   def projectCount(
-      left: Plan[_],
-      right: Plan[_],
       leftOp: PhysicalOp,
       rightOp: PhysicalOp,
       preserveAbsence: Boolean,
@@ -160,8 +145,6 @@ private[execution] object JoinArms:
       slot: Option[TripleToIntLong.IntLongSlot] = None,
   ): Vector[ColumnBatch] =
     projectCounted(
-      left,
-      right,
       leftOp,
       rightOp,
       preserveAbsence,
@@ -178,8 +161,6 @@ private[execution] object JoinArms:
    * that null. Match columns are not written.
    */
   def projectCount(
-      left: Plan[_],
-      right: Plan[_],
       leftOp: PhysicalOp,
       rightOp: PhysicalOp,
       preserveAbsence: Boolean,
@@ -189,8 +170,6 @@ private[execution] object JoinArms:
       dropNull: Boolean,
   ): Vector[ColumnBatch] =
     projectCounted(
-      left,
-      right,
       leftOp,
       rightOp,
       preserveAbsence,
@@ -209,8 +188,6 @@ private[execution] object JoinArms:
     def apply(key: Int, @unused left: Int, @unused right: Int): Any = (key, 0L)
 
   private def projectCounted(
-      left: Plan[_],
-      right: Plan[_],
       leftOp: PhysicalOp,
       rightOp: PhysicalOp,
       preserveAbsence: Boolean,
@@ -220,20 +197,18 @@ private[execution] object JoinArms:
       keep: Option[PairKernel.IntTriplePredicate],
       dropNull: Boolean,
   ): Vector[ColumnBatch] =
-    val (build, probe, slice) = sides(left, right, leftOp, rightOp, preserveAbsence, ordinals)
+    val (build, probe, slice) = sides(leftOp, rightOp, preserveAbsence, ordinals)
     JoinProbeAggregate.projectedCount(build, probe, slice, mapper, keep, dropNull, slot)
 
   /** Hits [[projectSum]] would add. Nothing is published. */
   def projectVisit(
-      left: Plan[_],
-      right: Plan[_],
       leftOp: PhysicalOp,
       rightOp: PhysicalOp,
       preserveAbsence: Boolean,
       ordinals: Set[Int],
       mapper: TripleToIntLong.TripleMap,
   ): Unit =
-    val (build, probe, slice) = sides(left, right, leftOp, rightOp, preserveAbsence, ordinals)
+    val (build, probe, slice) = sides(leftOp, rightOp, preserveAbsence, ordinals)
     JoinProbeAggregate.projectedVisit(build, probe, slice, mapper)
 
   /**
@@ -241,8 +216,6 @@ private[execution] object JoinArms:
    * An over-budget build bucket declines inside [[ColumnPipeline.sumInner]].
    */
   def sum(
-      left: Plan[_],
-      right: Plan[_],
       leftOp: PhysicalOp,
       rightOp: PhysicalOp,
       measure: JoinProbeSum.Measure,
@@ -251,8 +224,8 @@ private[execution] object JoinArms:
     val width = ColumnarPlanner.shuffleWidth
     val workers = ColumnarPlanner.parallelism
     val batchSize = ColumnarPlanner.batchSize
-    val build = arm(left, leftOp, None, false, ordinals)
-    val probe = arm(right, rightOp, None, false, ordinals)
+    val build = arm(leftOp, None, false, ordinals)
+    val probe = arm(rightOp, None, false, ordinals)
     if (build.slice && probe.slice) then
       ColumnPipeline.sumInner(build.batches, probe.batches, width, workers, batchSize, measure)
     else ColumnPipeline.sumInner(build.input, probe.input, width, workers, measure)
@@ -265,15 +238,13 @@ private[execution] object JoinArms:
    * columns are not written.
    */
   def broadcastSum(
-      left: Plan[_],
-      right: Plan[_],
       leftOp: PhysicalOp,
       rightOp: PhysicalOp,
       measure: JoinProbeSum.Measure,
       ordinals: Set[Int],
   ): Vector[ColumnBatch] =
-    val build = dense(arm(left, leftOp, None, false, ordinals))
-    val probe = dense(arm(right, rightOp, None, false, ordinals))
+    val build = dense(arm(leftOp, None, false, ordinals))
+    val probe = dense(arm(rightOp, None, false, ordinals))
     Vector(
       JoinProbeSum.sumBroadcast(
         build,
@@ -284,15 +255,13 @@ private[execution] object JoinArms:
     )
 
   private def sides(
-      left: Plan[_],
-      right: Plan[_],
       leftOp: PhysicalOp,
       rightOp: PhysicalOp,
       preserveAbsence: Boolean,
       ordinals: Set[Int],
   ): (JoinInput, JoinInput, Boolean) =
-    val build = arm(left, leftOp, None, preserveAbsence, ordinals)
-    val probe = arm(right, rightOp, None, preserveAbsence, ordinals)
+    val build = arm(leftOp, None, preserveAbsence, ordinals)
+    val probe = arm(rightOp, None, preserveAbsence, ordinals)
     (build.input, probe.input, build.slice && probe.slice)
 
   private def dense(armed: Armed): Vector[ColumnBatch] = armed.input match
@@ -306,7 +275,6 @@ private[execution] object JoinArms:
   )
 
   private def arm(
-      plan: Plan[_],
       op: PhysicalOp,
       selectedPartition: Option[Int],
       preserveAbsence: Boolean,
@@ -314,17 +282,16 @@ private[execution] object JoinArms:
   ): Armed =
     val copied =
       if (selectedPartition.nonEmpty) then None
-      else IntPairFilterEncode.tryBatches(plan, op, ordinals)
+      else IntPairFilterEncode.tryBatches(op, ordinals)
     copied match
       case Some(batches) => Armed(JoinInput.Dense(batches), batches, false)
       case None =>
-        FilterChain.selected(plan, op, selectedPartition, preserveAbsence = true, ordinals) match
+        FilterChain.selected(op, selectedPartition, preserveAbsence = true, ordinals) match
           case Some(parts) =>
             Armed(JoinInput.Selected(parts), Vector.empty[ColumnBatch], false)
           case None =>
             val batches = ColumnarInterpreter.pairsOf(
               ColumnarInterpreter.interpretAt(
-                plan,
                 op,
                 selectedPartition,
                 preserveAbsence,

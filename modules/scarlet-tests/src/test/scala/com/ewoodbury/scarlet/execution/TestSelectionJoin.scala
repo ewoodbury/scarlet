@@ -492,7 +492,7 @@ class TestSelectionJoin
 
   private def pairBatches(data: DistCollection[(Int, Int)]): Vector[ColumnBatch] =
     val op = ColumnarPlanner.lower(data.plan).getOrElse(fail("expected a pair plan"))
-    ColumnarInterpreter.pairsOf(ColumnarInterpreter.interpret(data.plan, op))
+    ColumnarInterpreter.pairsOf(ColumnarInterpreter.interpret(op))
 
   private def triples(batches: Vector[ColumnBatch]): Seq[(Int, (Int, Int))] =
     batches.filter(_.length > 0).flatMap(batch => BatchCodec.decodeIntTriples(batch))

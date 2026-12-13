@@ -121,7 +121,7 @@ class TestSelectionPushdown extends AnyFlatSpec with Matchers with BeforeAndAfte
       Vector(2, 2)
 
     arm()
-    val columns = ColumnarInterpreter.interpret(sortPlan, sortOp)
+    val columns = ColumnarInterpreter.interpret(sortOp)
     ColumnarInterpreter.batchesOf(columns).foreach { batch =>
       batch.columns.length shouldBe 2
     }
@@ -226,7 +226,6 @@ class TestSelectionPushdown extends AnyFlatSpec with Matchers with BeforeAndAfte
       case source: Plan.Source[_] =>
         ColumnarInterpreter.batchesOf(
           ColumnarInterpreter.interpretAt(
-            source,
             PhysicalOp.Scan(PhysicalOp.Kind.Pairs, source.partitions),
             None,
             false,

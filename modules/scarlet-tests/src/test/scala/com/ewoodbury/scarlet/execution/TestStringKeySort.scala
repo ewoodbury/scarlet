@@ -240,7 +240,7 @@ class TestStringKeySort extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     val project =
       ColumnarPlanner.lower(projected.plan).getOrElse(fail("expected a string-pair project"))
     val batches =
-      StringPairWalk.batches(ColumnarInterpreter.interpret(projected.plan, project))
+      StringPairWalk.batches(ColumnarInterpreter.interpret(project))
     val direct = StringRankSplit.sortAndSplit(
       batches,
       ColumnarPlanner.shuffleWidth,
@@ -395,7 +395,7 @@ class TestStringKeySort extends AnyFlatSpec with Matchers with BeforeAndAfterEac
 
   private def sortedParts(plan: Plan[(String, Int)]): Vector[ColumnBatch] =
     val lowered = ColumnarPlanner.lower(plan).getOrElse(fail("expected a lowered sort"))
-    ColumnarInterpreter.interpret(plan, lowered) match
+    ColumnarInterpreter.interpret(lowered) match
       case ColumnarInterpreter.Columns.StringPairs(parts) => parts
       case other => fail(s"expected string pairs, got $other")
 

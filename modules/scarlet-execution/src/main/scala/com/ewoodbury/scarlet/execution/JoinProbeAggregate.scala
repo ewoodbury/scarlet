@@ -119,7 +119,7 @@ private[execution] object JoinProbeAggregate:
           Plan.RelOp(
             Rel.Aggregate(_, _, _, Some(AggKind.ReduceByKey(LongSum))),
             Vector(
-              Plan.MapOp(AsJoin(left, right, strategy), projection: JoinSumProjection[?]),
+              Plan.MapOp(AsJoin(_, _, strategy), projection: JoinSumProjection[?]),
             ),
           ),
           PhysicalOp.JoinProbeSum(leftChild, rightChild, measure),
@@ -129,10 +129,10 @@ private[execution] object JoinProbeAggregate:
       (strategy, leftChild, rightChild) match
         case (Some(Plan.JoinStrategy.Broadcast), leftOp, rightOp)
             if bare(leftOp) && bare(rightOp) =>
-          JoinArms.broadcastSum(left, right, leftOp, rightOp, kernel, ordinals)
+          JoinArms.broadcastSum(leftOp, rightOp, kernel, ordinals)
         case (shuffled, PhysicalOp.Exchange(leftOp), PhysicalOp.Exchange(rightOp))
             if admitsShuffled(shuffled) =>
-          JoinArms.sum(left, right, leftOp, rightOp, kernel, ordinals)
+          JoinArms.sum(leftOp, rightOp, kernel, ordinals)
         case _ =>
           throw new IllegalStateException("join probe sum is a witnessed reduce over an int join")
     case _ =>

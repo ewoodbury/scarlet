@@ -6,7 +6,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{AggKind, Partition, Plan, Rel, ScarletConf}
+import com.ewoodbury.scarlet.core.{AggKind, Partition, Plan, ScarletConf}
 
 /** Checks shared by [[TestCountByKey]]. */
 trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
@@ -26,29 +26,22 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
   protected def foldsOf(plan: Plan[_]): Boolean =
     ColumnarPlanner.lower(plan) match
       case Some(op) =>
-        // The public plan stays Rel.Aggregate. The fold reads that rel.
-        (plan, op) match
-          case (
-                Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.CountByKey)), Vector(source)),
-                PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey, _),
-              ) =>
-            CountByKeyArms.folds(source, child, ColumnUse.ordinals(op))
+        op match
+          case PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey, AggKind.CountByKey) =>
+            CountByKeyArms.folds(child, ColumnUse.ordinals(op))
           case _ => false
       case None => false
 
   protected def hashCounted(counted: DistCollection[(Int, Int)]): List[(Int, Int)] =
     val plan = counted.plan
     val op = ColumnarPlanner.lower(plan).getOrElse(fail("countByKey did not lower"))
-    val (source, child) = (plan, op) match
-      case (
-            Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.CountByKey)), Vector(source)),
-            PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey, _),
-          ) =>
-        (source, child)
+    val child = op match
+      case PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey, AggKind.CountByKey) =>
+        child
       case _ => fail(s"countByKey lowered to ${op.shape}")
     val ordinals = ColumnUse.ordinals(op)
     val selected = FilterChain
-      .selected(source, child, None, preserveAbsence = false, ordinals)
+      .selected(child, None, preserveAbsence = false, ordinals)
       .getOrElse(fail("filter stack did not select"))
     val conf = ScarletConf.get
     decoded(
@@ -265,7 +258,7 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
   protected def lateNullKept(): Boolean =
     val plan = lateNullSource().plan
     val op = ColumnarPlanner.lower(plan).getOrElse(fail("late-null source did not lower"))
-    ColumnarInterpreter.pairsOf(ColumnarInterpreter.interpret(plan, op)).exists { batch =>
+    ColumnarInterpreter.pairsOf(ColumnarInterpreter.interpret(op)).exists { batch =>
       val values = batch.columns.lift(1) match
         case Some(column: Int32Column) => column
         case other => fail(s"expected an Int32 value column, got $other")

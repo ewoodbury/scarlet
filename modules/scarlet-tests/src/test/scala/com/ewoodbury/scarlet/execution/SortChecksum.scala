@@ -28,7 +28,7 @@ private[execution] object SortChecksum:
       ColumnarPlanner.lower(sorted.plan) match
         case None => None
         case Some(op) =>
-          sum(ColumnarInterpreter.interpret(sorted.plan, op))
+          sum(ColumnarInterpreter.interpret(op))
 
   private def sum(columns: ColumnarInterpreter.Columns): Option[Long] =
     columns match

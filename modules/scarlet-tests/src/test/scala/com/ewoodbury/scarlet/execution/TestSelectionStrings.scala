@@ -69,10 +69,10 @@ class TestSelectionStrings
     keyCalls.get() shouldBe 8
     valueCalls.get() shouldBe 7
     val encode = published {
-      ColumnarInterpreter.interpret(source.plan, lowered(source.plan))
+      ColumnarInterpreter.interpret(lowered(source.plan))
     }
     val compacting = published {
-      ColumnarInterpreter.interpret(stacked.plan, lowered(stacked.plan))
+      ColumnarInterpreter.interpret(lowered(stacked.plan))
     }
     val compactPublishes = compacting - encode
     compactPublishes should be > 0L
@@ -88,7 +88,7 @@ class TestSelectionStrings
     keyCalls.get() shouldBe 4
     valueCalls.get() shouldBe 3
     val encodeOne = published {
-      ColumnarInterpreter.interpret(source.plan, lowered(source.plan), Some(0))
+      ColumnarInterpreter.interpret(lowered(source.plan), Some(0))
     }
     prefixBatches shouldBe encodeOne
 
@@ -101,7 +101,7 @@ class TestSelectionStrings
     keyCalls.get() shouldBe 0
 
     FilterChain
-      .selected(stacked.plan, lowered(stacked.plan), None, false, Set(0, 1))
+      .selected(lowered(stacked.plan), None, false, Set(0, 1))
       .isDefined shouldBe true
   }
 
@@ -119,10 +119,10 @@ class TestSelectionStrings
     collected shouldBe expected
     collected shouldBe List("" -> 1, "red" -> 5, "" -> 8)
     val encode = published {
-      ColumnarInterpreter.interpret(source.plan, lowered(source.plan))
+      ColumnarInterpreter.interpret(lowered(source.plan))
     }
     val compacting = published {
-      ColumnarInterpreter.interpret(stacked.plan, lowered(stacked.plan))
+      ColumnarInterpreter.interpret(lowered(stacked.plan))
     }
     val compactPublishes = compacting - encode
     compactPublishes should be > 0L
@@ -148,11 +148,11 @@ class TestSelectionStrings
     valueCalls.get() shouldBe 7
 
     val encode = published {
-      ColumnarInterpreter.interpret(source.plan, lowered(source.plan))
+      ColumnarInterpreter.interpret(lowered(source.plan))
     }
     val selected = published(grouped.collect())
     val (afterFilter, dense) = ColumnMetrics.withSink(new CountingSink) {
-      val columns = ColumnarInterpreter.interpret(stacked.plan, lowered(stacked.plan))
+      val columns = ColumnarInterpreter.interpret(lowered(stacked.plan))
       val mid = ColumnMetrics.batchCount
       val _ = GroupByKey.strings(
         StringPairWalk.batches(columns),
@@ -251,7 +251,6 @@ class TestSelectionStrings
     shape(bare.plan) shouldBe "GroupByKey(Exchange(Scan))"
     shape(once.plan) shouldBe "FilterValue(Scan)"
     FilterChain.selected(
-      single.plan,
       lowered(single.plan),
       None,
       false,
@@ -259,7 +258,6 @@ class TestSelectionStrings
     ) shouldBe defined
     FilterChain
       .selected(
-        mapped.plan,
         lowered(mapped.plan),
         None,
         false,
@@ -268,21 +266,20 @@ class TestSelectionStrings
       .shouldBeEmpty
     FilterChain
       .selected(
-        source.plan,
         lowered(source.plan),
         None,
         false,
         Set(0, 1),
       )
       .shouldBeEmpty
-    FilterChain.selected(once.plan, lowered(once.plan), None, false, Set(0, 1)) shouldBe defined
+    FilterChain.selected(lowered(once.plan), None, false, Set(0, 1)) shouldBe defined
 
     val encode = published {
-      ColumnarInterpreter.interpret(source.plan, lowered(source.plan))
+      ColumnarInterpreter.interpret(lowered(source.plan))
     }
     val singleBatches = footprint(single.collect().toList)._2
     val singleDense = published {
-      ColumnarInterpreter.interpret(single.plan, lowered(single.plan))
+      ColumnarInterpreter.interpret(lowered(single.plan))
     }
     val singleCompact = singleDense - encode
     singleCompact should be > 0L
@@ -291,21 +288,21 @@ class TestSelectionStrings
 
     val mappedBatches = footprint(mapped.collect().toList)._2
     val mappedDense = published {
-      ColumnarInterpreter.interpret(mapped.plan, lowered(mapped.plan))
+      ColumnarInterpreter.interpret(lowered(mapped.plan))
     }
     mappedBatches shouldBe mappedDense
     mapped.collect().toList shouldBe row(mapped.collect().toList)
 
     val bareBatches = published(bare.collect())
     val bareDense = published {
-      val columns = ColumnarInterpreter.interpret(source.plan, lowered(source.plan))
+      val columns = ColumnarInterpreter.interpret(lowered(source.plan))
       GroupByKey.strings(StringPairWalk.batches(columns), width, workers)
     }
     (bareDense - bareBatches) shouldBe 0L
 
     val onceBatches = published(groupedOnce.collect())
     val (afterFilter, onceDense) = ColumnMetrics.withSink(new CountingSink) {
-      val columns = ColumnarInterpreter.interpret(once.plan, lowered(once.plan))
+      val columns = ColumnarInterpreter.interpret(lowered(once.plan))
       val mid = ColumnMetrics.batchCount
       val _ = GroupByKey.strings(StringPairWalk.batches(columns), width, workers)
       (mid, ColumnMetrics.batchCount)
@@ -329,9 +326,9 @@ class TestSelectionStrings
     val onceOp = lowered(once.plan)
     val twiceOp = lowered(twice.plan)
     val onceCompiled =
-      PredicatePlan.compile(once.plan, onceOp).getOrElse(fail("one row filter did not compile"))
+      PredicatePlan.compile(onceOp).getOrElse(fail("one row filter did not compile"))
     val twiceCompiled =
-      PredicatePlan.compile(twice.plan, twiceOp).getOrElse(fail("two row filters did not compile"))
+      PredicatePlan.compile(twiceOp).getOrElse(fail("two row filters did not compile"))
 
     shape(once.plan) shouldBe "FilterRow(Scan)"
     shape(twice.plan) shouldBe "FilterRow(FilterRow(Scan))"
@@ -345,8 +342,8 @@ class TestSelectionStrings
       case Vector(PredicatePlan.Atom.StringRow(_), PredicatePlan.Atom.StringRow(_)) => ()
       case other => fail(s"a whole-row step must stay a row step, got $other")
     calls.get() shouldBe 0
-    FilterChain.selected(once.plan, onceOp, None, false, Set(0, 1)) shouldBe defined
-    FilterChain.selected(twice.plan, twiceOp, None, false, Set(0, 1)) shouldBe defined
+    FilterChain.selected(onceOp, None, false, Set(0, 1)) shouldBe defined
+    FilterChain.selected(twiceOp, None, false, Set(0, 1)) shouldBe defined
 
     calls.set(0)
     val onceGot = once.collect().toList
@@ -376,7 +373,7 @@ class TestSelectionStrings
     val op = lowered(filtered.plan)
     val steps = PredicatePlan
       .selectionSteps(
-        PredicatePlan.compile(filtered.plan, op).getOrElse(fail("accent filter did not compile")),
+        PredicatePlan.compile(op).getOrElse(fail("accent filter did not compile")),
       )
       .getOrElse(fail("accent filter has no steps"))
 
@@ -420,7 +417,7 @@ class TestSelectionStrings
       .filterKeys((key: String) => keeps(key))
     val op = lowered(filtered.plan)
     val compiled =
-      PredicatePlan.compile(filtered.plan, op).getOrElse(fail("mixed stack did not compile"))
+      PredicatePlan.compile(op).getOrElse(fail("mixed stack did not compile"))
     val steps =
       PredicatePlan.selectionSteps(compiled).getOrElse(fail("mixed stack has no steps"))
 
@@ -441,7 +438,7 @@ class TestSelectionStrings
           ) =>
         ordinal shouldBe 1
       case other => fail(s"a whole-row step must keep the value ordinal, got $other")
-    FilterChain.selected(filtered.plan, op, None, false, Set(0, 1)) shouldBe defined
+    FilterChain.selected(op, None, false, Set(0, 1)) shouldBe defined
     filtered.collect().toList shouldBe row(filtered.collect().toList)
     filtered.count() shouldBe row(filtered.count())
   }

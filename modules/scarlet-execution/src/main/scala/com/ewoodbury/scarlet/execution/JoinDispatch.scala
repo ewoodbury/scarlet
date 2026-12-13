@@ -16,33 +16,30 @@ import ColumnarInterpreter.{Columns, interpretAt, longPairsOf, pairsOf}
 private[execution] object JoinDispatch:
 
   def run(
-      plan: Plan[_],
       leftChild: PhysicalOp,
       rightChild: PhysicalOp,
       choice: KernelChoice,
       buildSide: Option[PhysicalOp.BuildSide],
+      hint: Option[Plan.JoinStrategy],
       selectedPartition: Option[Int],
       preserveAbsence: Boolean,
       ordinals: Set[Int],
   ): Columns =
     val (place, how, family) = JoinNode.route(choice)
-    plan match
-      case AsPlaced(found, left, right, requested)
-          if found == place && JoinNode.accepts(choice, requested) =>
+    hint match
+      case requested if JoinNode.accepts(choice, requested) =>
         require(selectedPartition.isEmpty, "a partition selector cannot run a join")
-        val (leftOp, rightOp) = lowered(plan, family, how, leftChild, rightChild)
+        val (leftOp, rightOp) = lowered(family, how, leftChild, rightChild)
         family match
           case JoinNode.Family.IntPairs if place == JoinClass.Place.Inner =>
-            intInner(how, buildSide, left, right, leftOp, rightOp, preserveAbsence, ordinals)
+            intInner(how, buildSide, leftOp, rightOp, preserveAbsence, ordinals)
           case JoinNode.Family.IntPairs =>
-            IntOuterArms.run(place, how, left, right, leftOp, rightOp, ordinals)
+            IntOuterArms.run(place, how, leftOp, rightOp, ordinals)
           case JoinNode.Family.IntLong =>
             IntLongJoinColumns.columns(
               place,
               how,
               buildSide,
-              left,
-              right,
               leftOp,
               rightOp,
               preserveAbsence,
@@ -52,8 +49,6 @@ private[execution] object JoinDispatch:
             longInner(
               how,
               buildSide,
-              left,
-              right,
               leftOp,
               rightOp,
               selectedPartition,
@@ -64,8 +59,6 @@ private[execution] object JoinDispatch:
             stringInner(
               how,
               buildSide,
-              left,
-              right,
               leftOp,
               rightOp,
               selectedPartition,
@@ -77,18 +70,15 @@ private[execution] object JoinDispatch:
               family,
               place,
               how,
-              left,
-              right,
               leftOp,
               rightOp,
               selectedPartition,
               ordinals,
             )
       case _ =>
-        refuse(plan)
+        refuse()
 
   private def lowered(
-      plan: Plan[_],
       family: JoinNode.Family,
       how: JoinNode.How,
       left: PhysicalOp,
@@ -100,13 +90,11 @@ private[execution] object JoinDispatch:
         case (PhysicalOp.Exchange(leftOp), PhysicalOp.Exchange(rightOp)) => (leftOp, rightOp)
         case _ if family == JoinNode.Family.IntLong =>
           throw new IllegalStateException("int-long join expected its lowered children")
-        case _ => refuse(plan)
+        case _ => refuse()
 
   private def intInner(
       how: JoinNode.How,
       buildSide: Option[PhysicalOp.BuildSide],
-      left: Plan[_],
-      right: Plan[_],
       leftOp: PhysicalOp,
       rightOp: PhysicalOp,
       preserveAbsence: Boolean,
@@ -114,13 +102,13 @@ private[execution] object JoinDispatch:
   ): Columns = how match
     case JoinNode.How.Hash =>
       Columns.Triples(
-        JoinArms.inner(left, right, leftOp, rightOp, None, preserveAbsence, ordinals),
+        JoinArms.inner(leftOp, rightOp, None, preserveAbsence, ordinals),
       )
     case JoinNode.How.SortMerge =>
       Columns.Triples(
         ColumnPipeline.sortMergeJoin(
-          pairsOf(interpretAt(left, leftOp, None, preserveAbsence, ordinals)),
-          pairsOf(interpretAt(right, rightOp, None, preserveAbsence, ordinals)),
+          pairsOf(interpretAt(leftOp, None, preserveAbsence, ordinals)),
+          pairsOf(interpretAt(rightOp, None, preserveAbsence, ordinals)),
           ColumnarPlanner.shuffleWidth,
           ColumnarPlanner.parallelism,
           ColumnarPlanner.batchSize,
@@ -130,8 +118,8 @@ private[execution] object JoinDispatch:
       val side = buildSide match
         case Some(found) => found
         case None => throw new IllegalStateException("broadcast join expected a build side")
-      val leftBatches = pairsOf(interpretAt(left, leftOp, None, preserveAbsence, ordinals))
-      val rightBatches = pairsOf(interpretAt(right, rightOp, None, preserveAbsence, ordinals))
+      val leftBatches = pairsOf(interpretAt(leftOp, None, preserveAbsence, ordinals))
+      val rightBatches = pairsOf(interpretAt(rightOp, None, preserveAbsence, ordinals))
       val (probe, build) = side match
         case PhysicalOp.BuildSide.Right => (leftBatches, rightBatches)
         case PhysicalOp.BuildSide.Left => (rightBatches, leftBatches)
@@ -151,8 +139,6 @@ private[execution] object JoinDispatch:
   private def longInner(
       how: JoinNode.How,
       buildSide: Option[PhysicalOp.BuildSide],
-      left: Plan[_],
-      right: Plan[_],
       leftOp: PhysicalOp,
       rightOp: PhysicalOp,
       selectedPartition: Option[Int],
@@ -160,10 +146,10 @@ private[execution] object JoinDispatch:
       ordinals: Set[Int],
   ): Columns =
     val leftBatches = longPairsOf(
-      interpretAt(left, leftOp, selectedPartition, preserveAbsence, ordinals),
+      interpretAt(leftOp, selectedPartition, preserveAbsence, ordinals),
     )
     val rightBatches =
-      longPairsOf(interpretAt(right, rightOp, selectedPartition, preserveAbsence, ordinals))
+      longPairsOf(interpretAt(rightOp, selectedPartition, preserveAbsence, ordinals))
     how match
       case JoinNode.How.Hash =>
         // A clear validity bit is a null value, not an absence bit. The matched row is kept.
@@ -224,8 +210,6 @@ private[execution] object JoinDispatch:
   private def stringInner(
       how: JoinNode.How,
       buildSide: Option[PhysicalOp.BuildSide],
-      left: Plan[_],
-      right: Plan[_],
       leftOp: PhysicalOp,
       rightOp: PhysicalOp,
       selectedPartition: Option[Int],
@@ -239,29 +223,28 @@ private[execution] object JoinDispatch:
       // over-budget build bucket spills inside the kernel when spill is enabled.
       val width = ColumnarPlanner.shuffleWidth
       val workers = ColumnarPlanner.parallelism
-      def picked(plan: Plan[_], child: PhysicalOp): Option[Vector[Selected]] =
-        FilterChain.selected(plan, child, selectedPartition, preserveAbsence, ordinals)
-      def dense(plan: Plan[_], child: PhysicalOp): Vector[ColumnBatch] =
+      def picked(child: PhysicalOp): Option[Vector[Selected]] =
+        FilterChain.selected(child, selectedPartition, preserveAbsence, ordinals)
+      def dense(child: PhysicalOp): Vector[ColumnBatch] =
         StringPairWalk.batches(
-          interpretAt(plan, child, selectedPartition, preserveAbsence, ordinals),
+          interpretAt(child, selectedPartition, preserveAbsence, ordinals),
         )
       def side(
-          plan: Plan[_],
           child: PhysicalOp,
           selected: Option[Vector[Selected]],
       ): StringHashJoin.StringJoinInput = selected match
         case Some(parts) => StringHashJoin.StringJoinInput.Selected(parts)
-        case None => StringHashJoin.StringJoinInput.Dense(dense(plan, child))
-      val leftSelected = picked(left, leftOp)
-      val rightSelected = picked(right, rightOp)
+        case None => StringHashJoin.StringJoinInput.Dense(dense(child))
+      val leftSelected = picked(leftOp)
+      val rightSelected = picked(rightOp)
       Columns.StringTriples(
         (leftSelected, rightSelected) match
           case (None, None) =>
-            StringHashJoin.inner(dense(left, leftOp), dense(right, rightOp), width, workers)
+            StringHashJoin.inner(dense(leftOp), dense(rightOp), width, workers)
           case _ =>
             StringHashJoin.inner(
-              side(left, leftOp, leftSelected),
-              side(right, rightOp, rightSelected),
+              side(leftOp, leftSelected),
+              side(rightOp, rightSelected),
               width,
               workers,
             ),
@@ -272,10 +255,10 @@ private[execution] object JoinDispatch:
       Columns.StringTriples(
         StringOuterPipeline.sortMergeInnerJoin(
           StringPairWalk.batches(
-            interpretAt(left, leftOp, selectedPartition, preserveAbsence, ordinals),
+            interpretAt(leftOp, selectedPartition, preserveAbsence, ordinals),
           ),
           StringPairWalk.batches(
-            interpretAt(right, rightOp, selectedPartition, preserveAbsence, ordinals),
+            interpretAt(rightOp, selectedPartition, preserveAbsence, ordinals),
           ),
           ColumnarPlanner.shuffleWidth,
           ColumnarPlanner.parallelism,
@@ -288,11 +271,11 @@ private[execution] object JoinDispatch:
         case None => throw new IllegalStateException("broadcast join expected a build side")
       val leftBatches =
         StringPairWalk.batches(
-          interpretAt(left, leftOp, selectedPartition, preserveAbsence, ordinals),
+          interpretAt(leftOp, selectedPartition, preserveAbsence, ordinals),
         )
       val rightBatches =
         StringPairWalk.batches(
-          interpretAt(right, rightOp, selectedPartition, preserveAbsence, ordinals),
+          interpretAt(rightOp, selectedPartition, preserveAbsence, ordinals),
         )
       val (probe, build) = side match
         case PhysicalOp.BuildSide.Right => (leftBatches, rightBatches)
@@ -322,7 +305,5 @@ private[execution] object JoinDispatch:
         case PhysicalOp.BuildSide.Left => joined
       Columns.StringTriples(ordered)
 
-  private def refuse(plan: Plan[_]): Nothing =
-    throw new IllegalStateException(
-      s"physical tree does not match ${plan.getClass.getSimpleName}",
-    )
+  private def refuse(): Nothing =
+    throw new IllegalStateException("join hint does not admit the stored join class")

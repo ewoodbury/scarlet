@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.{ColumnBatch, IntTopN, Selected, Selection}
-import com.ewoodbury.scarlet.core.{IntPairArrays, Plan}
+import com.ewoodbury.scarlet.core.IntPairArrays
 
 /**
  * Int-pair sort by value descending then key ascending.
@@ -21,28 +21,25 @@ import com.ewoodbury.scarlet.core.{IntPairArrays, Plan}
 private[execution] object SortArms:
 
   def sort(
-      source: Plan[_],
       child: PhysicalOp,
       ordinals: Set[Int],
   ): ColumnarInterpreter.Columns =
-    ColumnarInterpreter.Columns.Pairs(sorted(source, child, ordinals))
+    ColumnarInterpreter.Columns.Pairs(sorted(child, ordinals))
 
   def take(
-      source: Plan[_],
       child: PhysicalOp,
       ordinals: Set[Int],
       n: Int,
   ): Vector[ColumnBatch] =
-    ownedTake(source, child, ordinals, n) match
+    ownedTake(child, ordinals, n) match
       case Some(batch) => Vector(batch)
-      case None => Vector(prefix(source, child, ordinals, n))
+      case None => Vector(prefix(child, ordinals, n))
 
   /**
    * Take over a dense owned int-pair scan or an int-slot filter stack on it. A boxed partition, a
    * row predicate, a map, and a long or string sort return None and stay on the encoded heap.
    */
   private def ownedTake(
-      source: Plan[_],
       child: PhysicalOp,
       ordinals: Set[Int],
       n: Int,
@@ -50,17 +47,16 @@ private[execution] object SortArms:
     if (!ordinals.contains(0) || !ordinals.contains(1)) then None
     else
       for
-        parts <- owned(source, child)
-        stack <- ownedSteps(source, child)
+        parts <- owned(child)
+        stack <- ownedSteps(child)
       yield IntTopN.takeOwned(parts, stack, n, ColumnarPlanner.parallelism)
 
   /** Fully present int pairs under the filter stack; one boxed partition returns None. */
   private def owned(
-      plan: Plan[_],
       op: PhysicalOp,
   ): Option[Vector[(Array[Int], Array[Int])]] =
-    PredicatePlan.childOf(plan, op) match
-      case (Plan.Source(_, _), PhysicalOp.Scan(PhysicalOp.Kind.Pairs, partitions)) =>
+    PredicatePlan.childOf(op) match
+      case PhysicalOp.Scan(PhysicalOp.Kind.Pairs, partitions) =>
         val found = partitions.map { partition =>
           partition.data match
             case pairs: IntPairArrays => Some((pairs.keys, pairs.values))
@@ -71,13 +67,12 @@ private[execution] object SortArms:
 
   /** Slot steps in source order, or Nil for a dense pair scan. */
   private def ownedSteps(
-      plan: Plan[_],
       op: PhysicalOp,
   ): Option[List[Selection.Step]] =
-    PredicatePlan.compile(plan, op) match
+    PredicatePlan.compile(op) match
       case None =>
-        (plan, op) match
-          case (_: Plan.Source[_], PhysicalOp.Scan(PhysicalOp.Kind.Pairs, _)) => Some(Nil)
+        op match
+          case PhysicalOp.Scan(PhysicalOp.Kind.Pairs, _) => Some(Nil)
           case _ => None
       case Some(compiled) =>
         PredicatePlan.selectionSteps(compiled).flatMap { found =>
@@ -92,31 +87,27 @@ private[execution] object SortArms:
       false
 
   private def sorted(
-      source: Plan[_],
       child: PhysicalOp,
       ordinals: Set[Int],
   ): Vector[ColumnBatch] =
-    survivors(source, child, ordinals) match
+    survivors(child, ordinals) match
       case Left(batches) => IntTopN.sortBatches(batches)
       case Right(selected) => IntTopN.sortSelected(selected)
 
   private def prefix(
-      source: Plan[_],
       child: PhysicalOp,
       ordinals: Set[Int],
       n: Int,
   ): ColumnBatch =
-    survivors(source, child, ordinals) match
+    survivors(child, ordinals) match
       case Left(batches) => IntTopN.takeBatches(batches, n)
       case Right(selected) => IntTopN.takeSelected(selected, n)
 
   private def survivors(
-      source: Plan[_],
       child: PhysicalOp,
       ordinals: Set[Int],
   ): Either[Vector[ColumnBatch], Vector[Selected]] =
     val selected = FilterChain.selected(
-      source,
       child,
       selectedPartition = None,
       preserveAbsence = true,
@@ -129,7 +120,6 @@ private[execution] object SortArms:
         Left[Vector[ColumnBatch], Vector[Selected]](
           pairBatches(
             ColumnarInterpreter.interpretAt(
-              source,
               child,
               selectedPartition = None,
               preserveAbsence = true,

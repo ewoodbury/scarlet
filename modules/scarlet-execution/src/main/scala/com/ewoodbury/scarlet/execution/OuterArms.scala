@@ -1,7 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.Plan
 
 import ColumnarInterpreter.{Columns, interpretAt, longPairsOf}
 
@@ -35,8 +34,6 @@ private[execution] object OuterArms:
       family: JoinNode.Family,
       place: JoinClass.Place,
       how: JoinNode.How,
-      left: Plan[_],
-      right: Plan[_],
       leftOp: PhysicalOp,
       rightOp: PhysicalOp,
       selectedPartition: Option[Int],
@@ -58,8 +55,8 @@ private[execution] object OuterArms:
       case JoinNode.How.Hash => Strategy.Hash
       case JoinNode.How.SortMerge => Strategy.SortMerge
     val pipeline = kind.pipeline
-    val leftBatches = pairs(kind, left, leftOp, selectedPartition, ordinals)
-    val rightBatches = pairs(kind, right, rightOp, selectedPartition, ordinals)
+    val leftBatches = pairs(kind, leftOp, selectedPartition, ordinals)
+    val rightBatches = pairs(kind, rightOp, selectedPartition, ordinals)
     val present =
       pipeline.valuesFullyPresent(leftBatches) && pipeline.valuesFullyPresent(rightBatches)
     if (!present) then
@@ -89,12 +86,11 @@ private[execution] object OuterArms:
 
   private def pairs(
       kind: Kind,
-      plan: Plan[_],
       op: PhysicalOp,
       selectedPartition: Option[Int],
       ordinals: Set[Int],
   ): Vector[ColumnBatch] =
-    kind.pairsOf(interpretAt(plan, op, selectedPartition, preserveAbsence = true, ordinals))
+    kind.pairsOf(interpretAt(op, selectedPartition, preserveAbsence = true, ordinals))
 
   private def leftJoin(
       pipeline: OuterPipeline,

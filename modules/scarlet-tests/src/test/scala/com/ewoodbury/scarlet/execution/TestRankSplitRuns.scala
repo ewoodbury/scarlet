@@ -460,13 +460,13 @@ class TestRankSplitRuns
 
   private def sourcePairs(plan: Plan[(Int, Int)]): Vector[ColumnBatch] =
     val lowered = ColumnarPlanner.lower(plan).getOrElse(fail("expected a lowered source"))
-    ColumnarInterpreter.interpret(plan, lowered) match
+    ColumnarInterpreter.interpret(lowered) match
       case ColumnarInterpreter.Columns.Pairs(parts) => parts
       case other => fail(s"expected int pairs, got $other")
 
   private def sortedParts(plan: Plan[(Int, Int)]): Vector[ColumnBatch] =
     val lowered = ColumnarPlanner.lower(plan).getOrElse(fail("expected a lowered sort"))
-    ColumnarInterpreter.interpret(plan, lowered) match
+    ColumnarInterpreter.interpret(lowered) match
       case ColumnarInterpreter.Columns.Pairs(parts) => parts
       case other => fail(s"expected int pairs, got $other")
 

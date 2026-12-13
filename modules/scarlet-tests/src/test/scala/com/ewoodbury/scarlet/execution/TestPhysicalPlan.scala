@@ -253,7 +253,7 @@ class TestPhysicalPlan
     ColumnarPlanner.tryTake(sortMerge.plan, 1).shouldBeEmpty
     val lowered = ColumnarPlanner.lower(sortMerge.plan).getOrElse(fail("sort-merge was refused"))
     intercept[IllegalArgumentException] {
-      ColumnarInterpreter.interpret(sortMerge.plan, lowered, Some(0))
+      ColumnarInterpreter.interpret(lowered, Some(0))
     }.getMessage should include("a partition selector cannot run a join")
     sortMerge.collect() should contain theSameElementsAs probe.shuffleHashJoin(build).collect()
 
@@ -321,8 +321,8 @@ class TestPhysicalPlan
       .numPartitions shouldBe 3
 
     val expected = left.shuffleHashJoin(right).collect().toSeq
-    val builtRight = broadcastRows(plan, leftOp, rightOp, PhysicalOp.BuildSide.Right)
-    val builtLeft = broadcastRows(plan, leftOp, rightOp, PhysicalOp.BuildSide.Left)
+    val builtRight = broadcastRows(leftOp, rightOp, PhysicalOp.BuildSide.Right)
+    val builtLeft = broadcastRows(leftOp, rightOp, PhysicalOp.BuildSide.Left)
     builtRight.rows should contain theSameElementsAs expected
     builtLeft.rows should contain theSameElementsAs builtRight.rows
     builtRight.partitions shouldBe 3
@@ -512,13 +512,11 @@ class TestPhysicalPlan
   }
 
   private def broadcastRows(
-      plan: Plan[_],
       left: PhysicalOp,
       right: PhysicalOp,
       buildSide: PhysicalOp.BuildSide,
   ): BroadcastRows =
     ColumnarInterpreter.interpret(
-      plan,
       PhysicalOp.TypedJoin(left, right, KernelChoice.BroadcastJoin, Some(buildSide), None),
     ) match
       case ColumnarInterpreter.Columns.Triples(parts) =>

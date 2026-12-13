@@ -1,7 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.Plan
 
 /**
  * Selected rank split for an int or long key sort.
@@ -30,14 +29,12 @@ private[execution] object SelectedSort:
    * index, so that path does not spill the index.
    */
   def intKey(
-      source: Plan[(Int, Int)],
       child: PhysicalOp,
       ordinals: Set[Int],
   ): ColumnarInterpreter.Columns =
     val width = ColumnarPlanner.shuffleWidth
     val workers = ColumnarPlanner.parallelism
     var selectedOpt = FilterChain.selected(
-      source,
       child,
       selectedPartition = None,
       preserveAbsence = true,
@@ -47,7 +44,6 @@ private[execution] object SelectedSort:
       if selectedOpt.isEmpty then
         val batches = ColumnarInterpreter.pairsOf(
           ColumnarInterpreter.interpretAt(
-            source,
             child,
             selectedPartition = None,
             preserveAbsence = true,
@@ -78,14 +74,12 @@ private[execution] object SelectedSort:
    * symmetry with the int sort. It does not change the long encode.
    */
   def longKey(
-      source: Plan[(Long, Long)],
       child: PhysicalOp,
       ordinals: Set[Int],
   ): ColumnarInterpreter.Columns =
     val width = ColumnarPlanner.shuffleWidth
     val workers = ColumnarPlanner.parallelism
     var selectedOpt = FilterChain.selected(
-      source,
       child,
       selectedPartition = None,
       preserveAbsence = true,
@@ -95,7 +89,6 @@ private[execution] object SelectedSort:
       if selectedOpt.isEmpty then
         val batches = ColumnarInterpreter.longPairsOf(
           ColumnarInterpreter.interpretAt(
-            source,
             child,
             selectedPartition = None,
             preserveAbsence = true,

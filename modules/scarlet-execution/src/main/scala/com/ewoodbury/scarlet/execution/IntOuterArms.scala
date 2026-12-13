@@ -1,7 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.Plan
 
 import ColumnarInterpreter.{Columns, interpretAt, pairsOf}
 
@@ -26,8 +25,6 @@ private[execution] object IntOuterArms:
   def run(
       place: JoinClass.Place,
       how: JoinNode.How,
-      left: Plan[_],
-      right: Plan[_],
       leftOp: PhysicalOp,
       rightOp: PhysicalOp,
       ordinals: Set[Int],
@@ -42,7 +39,7 @@ private[execution] object IntOuterArms:
       case JoinNode.How.Broadcast => Strategy.Broadcast
       case JoinNode.How.Hash => Strategy.Hash
       case JoinNode.How.SortMerge => Strategy.SortMerge
-    val (leftBatches, rightBatches) = sides(left, right, leftOp, rightOp, None, ordinals)
+    val (leftBatches, rightBatches) = sides(leftOp, rightOp, None, ordinals)
     (side, strategy) match
       case (Side.Left, Strategy.Broadcast) => broadcastLeft(leftBatches, rightBatches)
       case (Side.Left, Strategy.Hash) => hashLeft(leftBatches, rightBatches)
@@ -55,17 +52,15 @@ private[execution] object IntOuterArms:
       case (Side.Full, Strategy.SortMerge) => sortMergeFull(leftBatches, rightBatches)
 
   private def sides(
-      left: Plan[_],
-      right: Plan[_],
       leftOp: PhysicalOp,
       rightOp: PhysicalOp,
       selectedPartition: Option[Int],
       ordinals: Set[Int],
   ): (Vector[ColumnBatch], Vector[ColumnBatch]) =
     val leftBatches =
-      pairsOf(interpretAt(left, leftOp, selectedPartition, preserveAbsence = true, ordinals))
+      pairsOf(interpretAt(leftOp, selectedPartition, preserveAbsence = true, ordinals))
     val rightBatches =
-      pairsOf(interpretAt(right, rightOp, selectedPartition, preserveAbsence = true, ordinals))
+      pairsOf(interpretAt(rightOp, selectedPartition, preserveAbsence = true, ordinals))
     (leftBatches, rightBatches)
 
   private def broadcastLeft(probe: Vector[ColumnBatch], build: Vector[ColumnBatch]): Columns =

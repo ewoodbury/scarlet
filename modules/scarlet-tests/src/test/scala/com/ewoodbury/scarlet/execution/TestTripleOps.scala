@@ -223,7 +223,7 @@ class TestTripleOps extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
     kernel.getMessage should include("java.lang.Long")
 
     val caught = intercept[ColumnarFallback] {
-      ColumnarInterpreter.interpret(plan, lowered)
+      ColumnarInterpreter.interpret(lowered)
     }
     caught.getMessage should include("triple map did not stay (Int, (Int, Int))")
     caught.getMessage should include("java.lang.Long")

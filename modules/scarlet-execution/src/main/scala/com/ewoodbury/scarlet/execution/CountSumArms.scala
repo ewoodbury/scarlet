@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{IntPairArrays, Plan}
+import com.ewoodbury.scarlet.core.IntPairArrays
 
 import ColumnarInterpreter.{Columns, interpretAt, pairsOf}
 
@@ -35,14 +35,13 @@ import ColumnarInterpreter.{Columns, interpretAt, pairsOf}
 private[execution] object CountSumArms:
 
   def columns(
-      source: Plan[_],
       child: PhysicalOp,
       selectedPartition: Option[Int],
       preserveAbsence: Boolean,
       ordinals: Set[Int],
   ): Columns =
     require(selectedPartition.isEmpty, "a partition selector cannot run an aggregate")
-    val in = KeyedIn.at(source, child, selectedPartition, preserveAbsence, ordinals)
+    val in = KeyedIn.at(child, selectedPartition, preserveAbsence, ordinals)
     import in.{batchSize, width, workers}
     child.kind match
       case PhysicalOp.Kind.Pairs =>
@@ -50,7 +49,7 @@ private[execution] object CountSumArms:
           .orElse(foldedAbove(in))
           .orElse(foldedMappedAbove(in))
           .orElse(foldedMapped(in))
-          .orElse(folded(source, child, ordinals, width, workers, batchSize)) match
+          .orElse(folded(child, ordinals, width, workers, batchSize)) match
           case Some(summed) => summed
           case None =>
             in.select match
@@ -80,16 +79,16 @@ private[execution] object CountSumArms:
   @SuppressWarnings(Array("org.wartremover.warts.Any"))
   private def foldedProjected(in: KeyedIn): Option[Vector[ColumnBatch]] =
     import in.*
-    (source, child) match
-      case (Plan.MapOp(inner, _), PhysicalOp.Project(under, fn)) =>
-        val (underPlan, _) = PredicatePlan.childOf(inner, under)
-        if (KeyedPeel.pastMap(underPlan)) then None
+    child match
+      case PhysicalOp.Project(under, fn) =>
+        val underOp = PredicatePlan.childOf(under)
+        if (KeyedPeel.pastMap(underOp)) then None
         else
-          slotSteps(inner, under, ordinals) match
+          slotSteps(under, ordinals) match
             case None => None
             case Some(steps) =>
               val adapted = IntPairProject.adapt(fn)
-              ownedPairs(inner, under) match
+              ownedPairs(under) match
                 case Some(parts) =>
                   Some(
                     CountSum.byKeyOwnedProjected(
@@ -104,7 +103,7 @@ private[execution] object CountSumArms:
                 case None =>
                   val columns =
                     KeyedPeel.nullPairs("countSumByKey")(
-                      interpretAt(inner, under, selectedPartition, preserveAbsence, ordinals),
+                      interpretAt(under, selectedPartition, preserveAbsence, ordinals),
                     )
                   columns match
                     case Columns.Pairs(batches) =>
@@ -128,17 +127,17 @@ private[execution] object CountSumArms:
   @SuppressWarnings(Array("org.wartremover.warts.Any"))
   private def foldedAbove(in: KeyedIn): Option[Vector[ColumnBatch]] =
     import in.*
-    val matched = KeyedPeel.underSlot(source, child).collect {
-      case (Plan.MapOp(inner, _), PhysicalOp.Project(under, fn)) if KeyedPeel.intPairs(child) =>
-        (inner, under, fn)
+    val matched = KeyedPeel.underSlot(child).collect {
+      case PhysicalOp.Project(under, fn) if KeyedPeel.intPairs(child) =>
+        (under, fn)
     }
-    matched.flatMap { (inner, under, fn) =>
-      if (KeyedPeel.deeperMap(inner, under)) then None
+    matched.flatMap { (under, fn) =>
+      if (KeyedPeel.deeperMap(under)) then None
       else
-        KeyedPeel.oneIntSlot(source, child).flatMap { step =>
-          slotSteps(inner, under, ordinals).map { steps =>
+        KeyedPeel.oneIntSlot(child).flatMap { step =>
+          slotSteps(under, ordinals).map { steps =>
             val adapted = IntPairProject.adapt(fn)
-            ownedPairs(inner, under) match
+            ownedPairs(under) match
               case Some(parts) =>
                 CountSum.byKeyOwnedAbove(
                   parts,
@@ -152,7 +151,7 @@ private[execution] object CountSumArms:
               case None =>
                 val columns =
                   KeyedPeel.nullPairs("countSumByKey")(
-                    interpretAt(inner, under, selectedPartition, preserveAbsence, ordinals),
+                    interpretAt(under, selectedPartition, preserveAbsence, ordinals),
                   )
                 columns match
                   case Columns.Pairs(batches) =>
@@ -176,18 +175,18 @@ private[execution] object CountSumArms:
    */
   private def foldedMappedAbove(in: KeyedIn): Option[Vector[ColumnBatch]] =
     import in.*
-    val matched = KeyedPeel.underSlot(source, child).collect {
-      case (Plan.MapIntKeyOp(inner, _), PhysicalOp.MapKey(mapped, fn))
+    val matched = KeyedPeel.underSlot(child).collect {
+      case PhysicalOp.MapKey(mapped, fn)
           if KeyedPeel.intPairs(child) =>
-        (inner, mapped, fn)
+        (mapped, fn)
     }
-    matched.flatMap { (inner, mapped, fn) =>
-      val (underPlan, underOp) = PredicatePlan.childOf(inner, mapped)
-      if (KeyedPeel.pastMap(underPlan)) then None
+    matched.flatMap { (mapped, fn) =>
+      val underOp = PredicatePlan.childOf(mapped)
+      if (KeyedPeel.pastMap(underOp)) then None
       else
-        KeyedPeel.oneIntSlot(source, child).flatMap { step =>
-          slotSteps(inner, mapped, ordinals).flatMap { steps =>
-            ownedPairs(underPlan, underOp) match
+        KeyedPeel.oneIntSlot(child).flatMap { step =>
+          slotSteps(mapped, ordinals).flatMap { steps =>
+            ownedPairs(underOp) match
               case Some(parts) =>
                 Some(
                   CountSum.byKeyOwnedMappedAbove(
@@ -201,7 +200,7 @@ private[execution] object CountSumArms:
                   ),
                 )
               case None =>
-                encoded(underPlan, underOp, selectedPartition, preserveAbsence, ordinals).map {
+                encoded(underOp, selectedPartition, preserveAbsence, ordinals).map {
                   batches =>
                     CountSum.byKeyMappedAbove(
                       batches,
@@ -225,17 +224,17 @@ private[execution] object CountSumArms:
    */
   private def foldedMapped(in: KeyedIn): Option[Vector[ColumnBatch]] =
     import in.*
-    (source, child) match
-      case (Plan.MapIntKeyOp(inner, _), PhysicalOp.MapKey(mapped, fn)) =>
-        val (underPlan, underOp) = PredicatePlan.childOf(inner, mapped)
-        if (KeyedPeel.pastMap(underPlan)) then None
+    child match
+      case PhysicalOp.MapKey(mapped, fn) =>
+        val underOp = PredicatePlan.childOf(mapped)
+        if (KeyedPeel.pastMap(underOp)) then None
         else
-          slotSteps(inner, mapped, ordinals).flatMap { steps =>
-            ownedPairs(underPlan, underOp) match
+          slotSteps(mapped, ordinals).flatMap { steps =>
+            ownedPairs(underOp) match
               case Some(parts) =>
                 Some(CountSum.byKeyOwnedMapped(parts, steps, fn, width, workers, batchSize))
               case None =>
-                encoded(underPlan, underOp, selectedPartition, preserveAbsence, ordinals).map {
+                encoded(underOp, selectedPartition, preserveAbsence, ordinals).map {
                   batches =>
                     CountSum.byKeyMapped(batches, steps, fn, width, workers, batchSize)
                 }
@@ -247,25 +246,23 @@ private[execution] object CountSumArms:
    * survivor index in place. A whole-row step, a non-pair atom, and a boxed partition are `None`.
    */
   private def folded(
-      source: Plan[_],
       child: PhysicalOp,
       ordinals: Set[Int],
       width: Int,
       workers: Int,
       batchSize: Int,
   ): Option[Vector[ColumnBatch]] =
-    ownedPairs(source, child).flatMap { parts =>
-      slotSteps(source, child, ordinals).map { steps =>
+    ownedPairs(child).flatMap { parts =>
+      slotSteps(child, ordinals).map { steps =>
         CountSum.byKeyOwned(parts, steps, width, workers, batchSize)
       }
     }
 
   /** Fully present int pairs. Anything else, including one boxed partition, stays on encode. */
   private def ownedPairs(
-      plan: Plan[_],
       op: PhysicalOp,
   ): Option[Vector[(Array[Int], Array[Int])]] =
-    val (_, under) = PredicatePlan.childOf(plan, op)
+    val under = PredicatePlan.childOf(op)
     under match
       case PhysicalOp.Scan(PhysicalOp.Kind.Pairs, partitions) =>
         partitions.foldLeft(Option(Vector.empty[(Array[Int], Array[Int])])) { (acc, partition) =>
@@ -281,11 +278,10 @@ private[execution] object CountSumArms:
    * step is not an int slot, including a whole-row predicate.
    */
   private def slotSteps(
-      source: Plan[_],
       child: PhysicalOp,
       ordinals: Set[Int],
   ): Option[List[Selection.Step]] =
-    PredicatePlan.compile(source, child) match
+    PredicatePlan.compile(child) match
       case None => Some(Nil)
       case Some(compiled) =>
         PredicatePlan.selectionSteps(PredicatePlan.encoded(compiled, ordinals)) match
@@ -297,14 +293,13 @@ private[execution] object CountSumArms:
    * the pair kernel would drop a row the row path keeps.
    */
   private def encoded(
-      plan: Plan[_],
       op: PhysicalOp,
       selectedPartition: Option[Int],
       preserveAbsence: Boolean,
       ordinals: Set[Int],
   ): Option[Vector[ColumnBatch]] =
     try
-      interpretAt(plan, op, selectedPartition, preserveAbsence, ordinals) match
+      interpretAt(op, selectedPartition, preserveAbsence, ordinals) match
         case Columns.Pairs(batches) =>
           if (KeyedPeel.sortDropsNullKey(op, batches)) then None else Some(batches)
         case _ => None

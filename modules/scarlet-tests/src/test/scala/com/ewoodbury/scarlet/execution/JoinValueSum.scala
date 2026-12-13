@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.{ColumnBatch, Int32Column}
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.ScarletConf
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
 import com.ewoodbury.scarlet.support.Check
 
@@ -34,27 +34,22 @@ private[execution] object JoinValueSum:
       ColumnarPlanner.lower(joined.plan) match
         case None => None
         case Some(op) =>
-          folded(joined.plan, op).orElse(
-            summed(ColumnarInterpreter.interpret(joined.plan, op)),
+          folded(op).orElse(
+            summed(ColumnarInterpreter.interpret(op)),
           )
 
   /** In-probe fold for the shuffle-hash inner join. Other shapes keep the written columns. */
-  private def folded(plan: Plan[_], op: PhysicalOp): Option[Long] =
-    (plan, op) match
-      case (
-            AsJoin(left, right, strategy),
-            PhysicalOp.TypedJoin(
-              PhysicalOp.Exchange(leftOp),
-              PhysicalOp.Exchange(rightOp),
-              KernelChoice.HashJoin,
-              None,
-              _,
-            ),
-          ) if JoinLowering.acceptsShuffleHash(strategy) =>
+  private def folded(op: PhysicalOp): Option[Long] =
+    op match
+      case PhysicalOp.TypedJoin(
+            PhysicalOp.Exchange(leftOp),
+            PhysicalOp.Exchange(rightOp),
+            KernelChoice.HashJoin,
+            None,
+            hint,
+          ) if JoinLowering.acceptsShuffleHash(hint) =>
         Some(
           JoinArms.sumValuePair(
-            left,
-            right,
             leftOp,
             rightOp,
             None,

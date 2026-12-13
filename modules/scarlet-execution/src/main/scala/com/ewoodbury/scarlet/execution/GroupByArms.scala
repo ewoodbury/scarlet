@@ -1,7 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.GroupByKey
-import com.ewoodbury.scarlet.core.Plan
 
 import ColumnarInterpreter.Columns
 
@@ -18,7 +17,6 @@ import ColumnarInterpreter.Columns
 private[execution] object GroupByArms:
 
   def columns(
-      source: Plan[_],
       child: PhysicalOp,
       selectedPartition: Option[Int],
       preserveAbsence: Boolean,
@@ -29,7 +27,6 @@ private[execution] object GroupByArms:
     ExecutionRoute.requirePair(child, "groupByKey") match
       case ExecutionRoute.PairArm.IntPairs =>
         FilterChain.selected(
-          source,
           child,
           selectedPartition,
           preserveAbsence,
@@ -40,7 +37,6 @@ private[execution] object GroupByArms:
           case None =>
             val pairs = ColumnarInterpreter.pairsOf(
               ColumnarInterpreter.interpretAt(
-                source,
                 child,
                 selectedPartition,
                 preserveAbsence,
@@ -50,7 +46,6 @@ private[execution] object GroupByArms:
             Columns.GroupedInts(GroupByKey.int32(pairs, width, workers))
       case ExecutionRoute.PairArm.StringPairs =>
         FilterChain.selected(
-          source,
           child,
           selectedPartition,
           preserveAbsence,
@@ -60,7 +55,6 @@ private[execution] object GroupByArms:
             Columns.GroupedStrings(GroupByKey.stringsSelected(parts, width, workers))
           case None =>
             val input = ColumnarInterpreter.interpretAt(
-              source,
               child,
               selectedPartition,
               preserveAbsence,
@@ -70,7 +64,6 @@ private[execution] object GroupByArms:
             Columns.GroupedStrings(GroupByKey.strings(batches, width, workers))
       case ExecutionRoute.PairArm.LongPairs =>
         val input = ColumnarInterpreter.interpretAt(
-          source,
           child,
           selectedPartition,
           preserveAbsence,

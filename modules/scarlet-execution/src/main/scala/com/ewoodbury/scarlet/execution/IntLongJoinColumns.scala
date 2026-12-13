@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan}
+import com.ewoodbury.scarlet.core.Partition
 
 import ColumnarInterpreter.Columns
 
@@ -38,8 +38,6 @@ private[execution] object IntLongJoinColumns:
       place: JoinClass.Place,
       how: JoinNode.How,
       buildSide: Option[PhysicalOp.BuildSide],
-      left: Plan[_],
-      right: Plan[_],
       leftOp: PhysicalOp,
       rightOp: PhysicalOp,
       preserveAbsence: Boolean,
@@ -59,11 +57,11 @@ private[execution] object IntLongJoinColumns:
       case JoinNode.How.SortMerge => Strategy.SortMerge
     val parts = strategy match
       case Strategy.Hash =>
-        shuffled(left, leftOp, right, rightOp, preserveAbsence, ordinals, hashKernel(local))
+        shuffled(leftOp, rightOp, preserveAbsence, ordinals, hashKernel(local))
       case Strategy.SortMerge =>
-        shuffled(left, leftOp, right, rightOp, preserveAbsence, ordinals, sortKernel(local))
+        shuffled(leftOp, rightOp, preserveAbsence, ordinals, sortKernel(local))
       case Strategy.Broadcast =>
-        broadcast(left, leftOp, right, rightOp, preserveAbsence, ordinals, broadcastKernel(local))
+        broadcast(leftOp, rightOp, preserveAbsence, ordinals, broadcastKernel(local))
     packed(parts, absent(local))
 
   private def hashKernel(place: Place): Shuffled = place match
@@ -131,33 +129,29 @@ private[execution] object IntLongJoinColumns:
     )
 
   private def shuffled(
-      left: Plan[_],
       leftOp: PhysicalOp,
-      right: Plan[_],
       rightOp: PhysicalOp,
       preserveAbsence: Boolean,
       ordinals: Set[Int],
       kernel: Shuffled,
   ): Vector[ColumnBatch] =
     kernel(
-      pairs(left, leftOp, preserveAbsence, ordinals),
-      pairs(right, rightOp, preserveAbsence, ordinals),
+      pairs(leftOp, preserveAbsence, ordinals),
+      pairs(rightOp, preserveAbsence, ordinals),
       ColumnarPlanner.shuffleWidth,
       ColumnarPlanner.parallelism,
     )
 
   private def broadcast(
-      left: Plan[_],
       leftOp: PhysicalOp,
-      right: Plan[_],
       rightOp: PhysicalOp,
       preserveAbsence: Boolean,
       ordinals: Set[Int],
       kernel: Broadcasted,
   ): Vector[ColumnBatch] =
     kernel(
-      pairs(left, leftOp, preserveAbsence, ordinals),
-      pairs(right, rightOp, preserveAbsence, ordinals),
+      pairs(leftOp, preserveAbsence, ordinals),
+      pairs(rightOp, preserveAbsence, ordinals),
       ColumnarPlanner.parallelism,
     )
 
@@ -166,14 +160,12 @@ private[execution] object IntLongJoinColumns:
     case Some(absent) => Columns.Outer(parts, absent)
 
   private def pairs(
-      plan: Plan[_],
       op: PhysicalOp,
       preserveAbsence: Boolean,
       ordinals: Set[Int],
   ): Vector[ColumnBatch] =
     ColumnarInterpreter.pairsOf(
       ColumnarInterpreter.interpretAt(
-        plan,
         op,
         selectedPartition = None,
         preserveAbsence,
