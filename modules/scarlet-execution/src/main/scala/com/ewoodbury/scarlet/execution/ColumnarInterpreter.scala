@@ -8,8 +8,8 @@ import com.ewoodbury.scarlet.execution.schema.KernelChoice
  * Runs a lowered [[PhysicalOp]] tree and encodes source partitions into columns.
  *
  * Named erasure boundary, shared with [[ColumnarPlanner]]. [[ColumnarPlanner.lower]] chooses the
- * tree and does not call user functions. [[interpret]] walks that same logical plan and applies
- * the operator recorded on each physical node. A mismatch throws `IllegalStateException`, which
+ * tree and does not call user functions. [[interpret]] walks that tree and applies the operator
+ * recorded on each node. An op with no arm throws `IllegalStateException`, which
  * [[ColumnarPlanner.tryRun]] does not turn into a row-path fallback. A broadcast build table above
  * `broadcastBuildBudgetBytes` throws `IllegalStateException` the same way: both inputs are already
  * evaluated, and the budget covers that table only. A partition selector on an aggregate, a join,
@@ -122,7 +122,7 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
     )
 
   /**
-   * `ordinals` is the scan demand of the root plan. Recursive calls pass that same set.
+   * `ordinals` is the scan demand of the root op. Recursive calls pass that same set.
    * Recomputing it on a child would forget a projection or a filter above the join.
    */
   private[execution] def interpretAt(
@@ -178,10 +178,9 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
     // [[StringPairWalk]]. A whole-row string stack is one selection pass there. A long-pair stack
     // of two or more atoms is one selection pass in [[FilterChain.run]]. A lone long-pair filter
     // still chains. A sort reads [[FilterChain.selected]], which does not compact.
-    // `accepts` walks the logical plan, so it runs only for a filter node.
     case physical @ PhysicalOp.Filter(child, _, _) if ExecutionRoute.stringPairs(child) =>
       StringPairWalk.filter(physical, selectedPartition, preserveAbsence, ordinals)
-    case physical if physical.isInstanceOf[PhysicalOp.Filter] && FilterChain.accepts(physical) =>
+    case physical: PhysicalOp.Filter if FilterChain.accepts(physical) =>
       FilterChain.run(physical, selectedPartition, preserveAbsence, ordinals)
     case PhysicalOp.Project(child, mapper) =>
       project(interpretAt(child, selectedPartition, preserveAbsence, ordinals), mapper)
@@ -364,7 +363,6 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
       // Boundary guard: take runs the whole sort, so a selector never reaches this arm.
       require(selectedPartition.isEmpty, "a partition selector cannot run a sort")
       // The handoff copies the survivor index, drops those source batches, then radix-sorts.
-      // `Plan` is invariant. The kind names an int-pair source.
       SelectedSort.intKey(child, ordinals)
     case PhysicalOp.Sort(child, SortForm.SortByLongKey) =>
       // Boundary guard: take runs the whole sort, so a selector never reaches this arm.
@@ -372,7 +370,7 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
       // The `None` path is a scan or one long-pair project. Those write both columns. One key or
       // value filter above that project keeps a survivor index of the projected batches. The slot
       // is not applied to the scan under the project. RankSplitLong sorts that index and does not
-      // call visitKeys. `Plan` is invariant. The kind names a long-pair source.
+      // call visitKeys.
       SelectedSort.longKey(child, ordinals)
     case PhysicalOp.Sort(child, SortForm.SortByStringKey) =>
       // Boundary guard: take runs the whole sort, so a selector never reaches this arm.
