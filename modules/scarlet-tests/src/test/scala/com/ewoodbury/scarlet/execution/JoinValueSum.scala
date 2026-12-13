@@ -48,6 +48,7 @@ private[execution] object JoinValueSum:
               PhysicalOp.Exchange(rightOp),
               KernelChoice.HashJoin,
               None,
+              _,
             ),
           ) if JoinLowering.acceptsShuffleHash(strategy) =>
         Some(

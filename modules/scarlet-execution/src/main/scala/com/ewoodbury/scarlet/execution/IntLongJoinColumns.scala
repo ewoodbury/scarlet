@@ -28,7 +28,7 @@ private[execution] object IntLongJoinColumns:
     (Vector[ColumnBatch], Vector[ColumnBatch], Int) => Vector[ColumnBatch]
 
   def decodes(op: PhysicalOp): Boolean = op match
-    case PhysicalOp.TypedJoin(_, _, choice, _) =>
+    case PhysicalOp.TypedJoin(_, _, choice, _, _) =>
       JoinNode.route(choice) match
         case (_, _, JoinNode.Family.IntLong) => true
         case _ => false

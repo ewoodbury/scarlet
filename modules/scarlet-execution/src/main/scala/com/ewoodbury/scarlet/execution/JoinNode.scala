@@ -42,6 +42,7 @@ private[execution] object JoinNode:
       choice: KernelChoice,
       left: PhysicalOp,
       right: PhysicalOp,
+      hint: Option[Plan.JoinStrategy],
   ): Option[PhysicalOp] =
     if !joins(choice) then None
     else
@@ -49,7 +50,7 @@ private[execution] object JoinNode:
         if broadcast(choice) then (left, right)
         else (PhysicalOp.Exchange(left), PhysicalOp.Exchange(right))
       val side = if innerBroadcast(choice) then Some(PhysicalOp.BuildSide.Right) else None
-      Some(PhysicalOp.TypedJoin(wrappedLeft, wrappedRight, choice, side))
+      Some(PhysicalOp.TypedJoin(wrappedLeft, wrappedRight, choice, side, hint))
 
   /** Place stored on the choice. A non-join tag throws. */
   private[execution] def place(choice: KernelChoice): JoinClass.Place = route(choice)._1

@@ -113,6 +113,7 @@ enum PhysicalOp:
       right: PhysicalOp,
       choice: KernelChoice,
       buildSide: Option[PhysicalOp.BuildSide],
+      hint: Option[Plan.JoinStrategy],
   )
 
   /**
@@ -164,7 +165,7 @@ enum PhysicalOp:
    * an absent side, so a whole-row filter or a map on it stays on the row path.
    */
   def isInnerTriple: Boolean = this match
-    case TypedJoin(_, _, choice, _) if JoinNode.intInner(choice) => true
+    case TypedJoin(_, _, choice, _, _) if JoinNode.intInner(choice) => true
     case Filter(child, _, _) => child.isInnerTriple
     case Project(child, _) => child.isInnerTriple
     case _ => false
@@ -174,7 +175,7 @@ enum PhysicalOp:
    * bit. A slot filter does not: its kernel rejects a null component.
    */
   def keepsTripleAbsence: Boolean = this match
-    case TypedJoin(_, _, choice, _) if JoinNode.intInner(choice) => true
+    case TypedJoin(_, _, choice, _, _) if JoinNode.intInner(choice) => true
     case Filter(child, PhysicalOp.Slot.TripleRow, _) => child.keepsTripleAbsence
     case Project(child, _) => child.keepsTripleAbsence
     case _ => false

@@ -615,7 +615,7 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
     ColumnarPlanner.lower(
       TypedJoin.fullOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.Broadcast))),
     ) match
-      case Some(PhysicalOp.TypedJoin(_, _, KernelChoice.BroadcastFullOuter, None)) => succeed
+      case Some(PhysicalOp.TypedJoin(_, _, KernelChoice.BroadcastFullOuter, None, _)) => succeed
       case other => fail(s"broadcast full outer did not lower: $other")
     val shuffleShape = "HashFullOuter(Exchange(Scan), Exchange(Scan))"
     ColumnarPlanner.lower(
@@ -627,6 +627,7 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
               PhysicalOp.Exchange(_),
               KernelChoice.HashFullOuter,
               None,
+              _,
             ),
           ) =>
         succeed

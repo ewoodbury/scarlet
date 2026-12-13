@@ -56,6 +56,7 @@ private[execution] object JoinAggregateBinding:
           PhysicalOp.Exchange(_),
           KernelChoice.HashJoin,
           _,
+          _,
         ) =>
       Some(join)
     case other => HintedJoin.hashedInner(other)

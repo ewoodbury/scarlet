@@ -26,6 +26,7 @@ private[execution] object MatchCount:
               PhysicalOp.Exchange(rightOp),
               KernelChoice.HashJoin,
               _,
+              _,
             ),
           ) if JoinLowering.acceptsShuffleHash(strategy) =>
         Some(

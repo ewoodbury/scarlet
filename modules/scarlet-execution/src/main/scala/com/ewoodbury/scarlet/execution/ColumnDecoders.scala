@@ -94,9 +94,9 @@ private[execution] object ColumnDecoders:
     op match
       case _: PhysicalOp.Project =>
         BatchCodec.decodeIntTriplesPreservingAbsence
-      case PhysicalOp.TypedJoin(_, _, choice, _) if JoinNode.intInner(choice) =>
+      case PhysicalOp.TypedJoin(_, _, choice, _, _) if JoinNode.intInner(choice) =>
         BatchCodec.decodeIntTriplesPreservingAbsence
-      case PhysicalOp.TypedJoin(_, _, choice, _)
+      case PhysicalOp.TypedJoin(_, _, choice, _, _)
           if JoinNode.route(choice)._3 == JoinNode.Family.IntLong =>
         (_, _) =>
           throw new IllegalStateException(

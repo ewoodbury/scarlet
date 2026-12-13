@@ -46,7 +46,7 @@ private[execution] object ColumnUse:
     case PhysicalOp.Sort(child, _) => demand(child, parent union Set(0, 1))
     // A join reads both columns of each pair input. A triple slot above the join does not replace
     // that demand with the slot's ordinal. A broadcast build side is not a child.
-    case PhysicalOp.TypedJoin(left, right, _, _) =>
+    case PhysicalOp.TypedJoin(left, right, _, _, _) =>
       demand(left, Set(0, 1)) union demand(right, Set(0, 1))
     case PhysicalOp.JoinProbeSum(left, right, _) =>
       demand(left, Set(0, 1)) union demand(right, Set(0, 1))

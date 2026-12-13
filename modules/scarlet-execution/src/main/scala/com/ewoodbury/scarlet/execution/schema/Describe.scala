@@ -47,7 +47,7 @@ private[execution] object Describe:
         case PhysicalOp.HashAggregateTag.IntHash => KernelChoice.IntHashAggregate
         case PhysicalOp.HashAggregateTag.IntLongSum => KernelChoice.IntLongProjectSum
     case PhysicalOp.Agg(
-          PhysicalOp.TypedJoin(_, _, KernelChoice.HashJoin, _),
+          PhysicalOp.TypedJoin(_, _, KernelChoice.HashJoin, _, _),
           AggForm.CountByKey,
           _,
         ) =>
@@ -72,7 +72,7 @@ private[execution] object Describe:
     case PhysicalOp.Agg(_, AggForm.GroupByKey, _) => KernelChoice.GroupByKey
     case PhysicalOp.Agg(_, AggForm.GroupedDecode, _) => KernelChoice.GroupedDecode
     case _: PhysicalOp.Dedupe => KernelChoice.Dedupe
-    case PhysicalOp.TypedJoin(_, _, choice, _) => choice
+    case PhysicalOp.TypedJoin(_, _, choice, _, _) => choice
     case _: PhysicalOp.Scan => KernelChoice.Scan
     case _: PhysicalOp.Filter => KernelChoice.Filter
     case _: PhysicalOp.Project => KernelChoice.Project

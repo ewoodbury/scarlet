@@ -155,6 +155,7 @@ class TestIntPairFilterJoin extends AnyFlatSpec with Matchers with BeforeAndAfte
               PhysicalOp.Exchange(rightOp),
               KernelChoice.HashJoin,
               None,
+              _,
             ),
           ) =>
         (join, op, left, leftOp, right, rightOp)

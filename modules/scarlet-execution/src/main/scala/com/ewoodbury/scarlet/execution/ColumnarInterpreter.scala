@@ -340,6 +340,7 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
               PhysicalOp.Exchange(rightOp),
               KernelChoice.HashJoin,
               _,
+              _,
             ),
             AggForm.CountByKey,
             _,
@@ -383,7 +384,7 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
         preserveAbsence,
         ordinals,
       )
-    case (plan, PhysicalOp.TypedJoin(leftChild, rightChild, choice, buildSide)) =>
+    case (plan, PhysicalOp.TypedJoin(leftChild, rightChild, choice, buildSide, _)) =>
       JoinDispatch.run(
         plan,
         leftChild,

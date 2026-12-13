@@ -313,13 +313,13 @@ class TestStringKeyJoin extends KeyedJoinSuite[String, Int]("string"):
     columnar should contain theSameElementsAs expected
     columnar should contain theSameElementsAs row(joined.collect().toList)
     ColumnarPlanner.lower(joined.plan) match
-      case Some(PhysicalOp.TypedJoin(_, _, KernelChoice.StringHashJoin, _)) =>
+      case Some(PhysicalOp.TypedJoin(_, _, KernelChoice.StringHashJoin, _, _)) =>
         val parts = tripleBatches(joined.plan)
         parts.length shouldBe ScarletConf.get.defaultShufflePartitions
         parts.zipWithIndex.foreach { (batch, index) =>
           assertPresent(batch, index, parts.length)
         }
-      case Some(PhysicalOp.TypedJoin(_, _, KernelChoice.StringBroadcastJoin, _)) => ()
+      case Some(PhysicalOp.TypedJoin(_, _, KernelChoice.StringBroadcastJoin, _, _)) => ()
       case other => fail(s"expected a string join, got $other")
 
   override protected def tripleBatches(plan: Plan[_]): Vector[ColumnBatch] =

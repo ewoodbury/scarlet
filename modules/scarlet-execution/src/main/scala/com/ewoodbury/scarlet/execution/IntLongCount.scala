@@ -199,6 +199,7 @@ private[execution] object IntLongCount:
               PhysicalOp.Exchange(rightOp),
               KernelChoice.HashJoin,
               _,
+              _,
             ),
             slot,
             _,

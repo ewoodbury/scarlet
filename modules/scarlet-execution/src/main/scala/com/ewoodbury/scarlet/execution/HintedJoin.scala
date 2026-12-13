@@ -30,6 +30,7 @@ private[execution] object HintedJoin:
           PhysicalOp.Exchange(right),
           KernelChoice.SortMergeJoin,
           _,
+          hint,
         ) =>
       Some(
         PhysicalOp.TypedJoin(
@@ -37,15 +38,17 @@ private[execution] object HintedJoin:
           PhysicalOp.Exchange(right),
           KernelChoice.HashJoin,
           None,
+          hint,
         ),
       )
-    case PhysicalOp.TypedJoin(left, right, KernelChoice.BroadcastJoin, _) =>
+    case PhysicalOp.TypedJoin(left, right, KernelChoice.BroadcastJoin, _, hint) =>
       Some(
         PhysicalOp.TypedJoin(
           exchanged(left),
           exchanged(right),
           KernelChoice.HashJoin,
           None,
+          hint,
         ),
       )
     case _ => None
@@ -68,6 +71,7 @@ private[execution] object HintedJoin:
                 PhysicalOp.Exchange(rightOp),
                 KernelChoice.HashJoin,
                 _,
+                _,
               ) =>
             Some((left, right, leftOp, rightOp))
           case _ => None
@@ -75,8 +79,8 @@ private[execution] object HintedJoin:
 
   /** A sort-merge or broadcast, including one under a filter. The join children are not read. */
   def hintedJoin(op: PhysicalOp): Boolean = op match
-    case PhysicalOp.TypedJoin(_, _, KernelChoice.SortMergeJoin, _) |
-        PhysicalOp.TypedJoin(_, _, KernelChoice.BroadcastJoin, _) =>
+    case PhysicalOp.TypedJoin(_, _, KernelChoice.SortMergeJoin, _, _) |
+        PhysicalOp.TypedJoin(_, _, KernelChoice.BroadcastJoin, _, _) =>
       true
     case PhysicalOp.Filter(inner, _, _) => hintedJoin(inner)
     case _ => false

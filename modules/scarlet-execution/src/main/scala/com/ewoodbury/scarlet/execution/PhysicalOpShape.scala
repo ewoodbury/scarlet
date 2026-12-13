@@ -11,7 +11,7 @@ private[execution] object PhysicalOpShape:
   def of(op: PhysicalOp): String = op match
     // The case name and the children, joined by a comma. Wide joins omit the space after it.
     // A typed join prints the kernel name, so pins stay `HashJoin(...)`.
-    case TypedJoin(left, right, choice, _) =>
+    case TypedJoin(left, right, choice, _, _) =>
       s"${choice.tag}(${left.shape}, ${right.shape})"
     case Agg(child, AggForm.IntExtremum(minimum), _) =>
       val which = if minimum then "min" else "max"

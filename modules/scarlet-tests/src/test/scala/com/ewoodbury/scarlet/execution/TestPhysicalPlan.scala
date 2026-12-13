@@ -289,6 +289,7 @@ class TestPhysicalPlan
             rightScan,
             KernelChoice.BroadcastJoin,
             Some(PhysicalOp.BuildSide.Right),
+            _,
           ) =>
         (leftScan, rightScan)
       case other => fail(s"planner did not build the right side: $other")
@@ -297,13 +298,25 @@ class TestPhysicalPlan
     ColumnarPlanner
       .infoOf(
         PhysicalOp
-          .TypedJoin(leftOp, rightOp, KernelChoice.BroadcastJoin, Some(PhysicalOp.BuildSide.Left)),
+          .TypedJoin(
+            leftOp,
+            rightOp,
+            KernelChoice.BroadcastJoin,
+            Some(PhysicalOp.BuildSide.Left),
+            None,
+          ),
       )
       .numPartitions shouldBe 1
     ColumnarPlanner
       .infoOf(
         PhysicalOp
-          .TypedJoin(leftOp, rightOp, KernelChoice.BroadcastJoin, Some(PhysicalOp.BuildSide.Right)),
+          .TypedJoin(
+            leftOp,
+            rightOp,
+            KernelChoice.BroadcastJoin,
+            Some(PhysicalOp.BuildSide.Right),
+            None,
+          ),
       )
       .numPartitions shouldBe 3
 
@@ -506,7 +519,7 @@ class TestPhysicalPlan
   ): BroadcastRows =
     ColumnarInterpreter.interpret(
       plan,
-      PhysicalOp.TypedJoin(left, right, KernelChoice.BroadcastJoin, Some(buildSide)),
+      PhysicalOp.TypedJoin(left, right, KernelChoice.BroadcastJoin, Some(buildSide), None),
     ) match
       case ColumnarInterpreter.Columns.Triples(parts) =>
         BroadcastRows(parts.flatMap(BatchCodec.decodeIntTriples), parts.length)

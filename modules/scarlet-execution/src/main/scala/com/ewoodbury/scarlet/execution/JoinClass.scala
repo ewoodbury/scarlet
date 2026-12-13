@@ -46,8 +46,9 @@ private[execution] object JoinClass:
       choice: KernelChoice,
       left: PhysicalOp,
       right: PhysicalOp,
+      hint: Option[Plan.JoinStrategy],
   ): Option[PhysicalOp] =
-    JoinNode.node(choice, left, right)
+    JoinNode.node(choice, left, right, hint)
 
   /**
    * Join of two int-long pairs. The caller already checked both children.
