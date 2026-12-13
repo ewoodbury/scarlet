@@ -81,8 +81,8 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
    * the shuffle-hash op. On a right outer join the left input is the build and the right input is
    * the probe. A null value on an int shuffle-hash, broadcast, or sort-merge outer join, left,
    * right, or full, stays a clear validity bit and [[tryRun]] keeps the row. A null value on a
-   * long or string outer join makes [[tryRun]] return `None`. [[SortLowering]] accepts an int,
-   * long, or string key sort of a scan, or of filters over that scan. One int-pair project, or one
+   * long or string outer join makes [[tryRun]] return `None`. [[PlanSort]] accepts an int, long,
+   * or string key sort of a scan, or of filters over that scan. One int-pair project, or one
    * [[PhysicalOp.MapKey]], on that scan or filter stack, or one key or value filter immediately
    * above that map, lowers under [[SortKind.IntKey]]. The function is not read. A null input key
    * stays null, is not passed to the key function or a key predicate, and orders as zero.
@@ -98,9 +98,9 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
    * filter above an int, long, or string key sort lowers to [[PhysicalOp.Filter]] on
    * [[PhysicalOp.Slot.Row]] around that sort, and only for a fully present key column. The
    * pair-row filter drops a null key while the row path keeps it. The sort is
-   * [[SortLowering.lowerInt]], [[SortLowering.lowerLong]], or [[SortLowering.lowerString]], not
-   * [[lowerChild]]. [[SortLowering.acceptsAsChild]] stays false, so a null key, a second filter, a
-   * key or value filter above the sort, and every other parent stay on the row path. A slot filter
+   * [[PlanSort.lowerInt]], [[PlanSort.lowerLong]], or [[PlanSort.lowerString]], not
+   * [[lowerChild]]. [[PlanSort.acceptsAsChild]] stays false, so a null key, a second filter, a key
+   * or value filter above the sort, and every other parent stay on the row path. A slot filter
    * sorts the survivor index. Over the budget, with spill on, that index is spilled. A long-pair
    * row filter and a whole-row string filter sort that index too. A long sort spills when
    * `spillEnabled` is on and the retained estimate exceeds `spillBudgetBytes`. The physical op
@@ -801,13 +801,13 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
   /**
    * One row filter whose base is an int, long, or string key sort. The shape is admitted only for
    * a fully present key column, because the pair-row filter drops a null key while the row path
-   * keeps it. The sort is [[SortLowering.lowerInt]], [[SortLowering.lowerLong]], or
-   * [[SortLowering.lowerString]], not [[lowerChild]]. A null key, a stack of two, a slot filter,
-   * and every non-sort base return `None` or use [[lowerSteps]].
+   * keeps it. The sort is [[PlanSort.lowerInt]], [[PlanSort.lowerLong]], or
+   * [[PlanSort.lowerString]], not [[lowerChild]]. A null key, a stack of two, a slot filter, and
+   * every non-sort base return `None` or use [[lowerSteps]].
    */
   private def filterOverKeySort(base: Plan[_], predicate: AnyRef): Option[PhysicalOp] = base match
     case Plan.RelOp(Rel.Sort(_, _, Some(kind)), Vector(source)) if keySortPresent(kind, source) =>
-      SortLowering
+      PlanSort
         .lowerKind(kind, source, lowerPlan)
         .flatMap(PlanNarrow.fixedFilter(_, PhysicalOp.Slot.Row, predicate))
     case _ => None

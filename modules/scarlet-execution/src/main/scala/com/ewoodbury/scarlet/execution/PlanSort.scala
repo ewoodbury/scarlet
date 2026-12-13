@@ -1,10 +1,17 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.{Plan, SortKind}
+import com.ewoodbury.scarlet.core.{Plan, SortKey, SortKind, WindowCall, WindowFrame}
+import com.ewoodbury.scarlet.execution.schema.*
 import com.ewoodbury.scarlet.execution.schema.ColumnBinding.{Operator, ReducerWitness}
-import com.ewoodbury.scarlet.execution.schema.{Bound, ColumnBinding, KernelChoice, Output}
 
 /**
+ * The sort, set, and window planner: one entry point for the typed key sorts and their partition
+ * info, typed union, distinct, intersect and except, and window lowering. Each node asks
+ * [[com.ewoodbury.scarlet.execution.schema.ColumnBinding]] for its kernel here, as the separate
+ * lowerings it replaces did, and the trace names keep those objects' names. The families follow in
+ * order: sort, union, distinct, set operations, window.
+ *
+ * ===Sort===
  * Lowers a typed key sort and reports its layout.
  *
  * [[SortKind.IntKey]] lowers when its child is a scan of int pairs, filters over that scan, one
@@ -64,8 +71,44 @@ import com.ewoodbury.scarlet.execution.schema.{Bound, ColumnBinding, KernelChoic
  * the sort already accepts still builds the same [[PhysicalOp]] class. The shape checks stay: a
  * second map, a second slot, and a whole-row filter are not a different layout, and they stay on
  * the row path. [[com.ewoodbury.scarlet.execution.schema.Describe.tag]] is not this decision.
+ * ===Union===
+ * Lowering and partition info for a typed Rel.Union.
+ *
+ * A union concatenates two inputs that report the same [[Output.Columns]] layout. It keeps no
+ * partitioner: the output is an unknown-width concatenation of both sides, in an unsorted columnar
+ * layout. [[ColumnBinding.choose]] is asked on each child before that comparison.
+ * [[com.ewoodbury.scarlet.execution.schema.Describe.tag]] is not this decision.
+ *
+ * The kind check stays. [[PhysicalOp.Union.kind]] is the left child, and [[PhysicalSchema.of]]
+ * reads that kind. [[PhysicalOp.JoinProbeSum]] is [[Layout.ProbeSum]], not
+ * [[Layout.AssumedIntLong]], so a probe sum and a triple project do not share a layout. Two probe
+ * sums still do. Binding them would publish [[PhysicalOp.Kind.IntLongSums]]. The union interpreter
+ * does not run that node, and the failure is not a
+ * [[com.ewoodbury.scarlet.columnar.ColumnarFallback]], so the row path would not run. A grouped
+ * batch is not a column batch. Those shapes stay on the row path.
+ * ===Distinct===
+ * Lowers `distinct` of an int, long, double, float, or string column.
+ *
+ * The child is an exchange, and the kernel performs the shuffle. [[PhysicalOp.Kind.Ints]],
+ * [[PhysicalOp.Kind.Longs]], [[PhysicalOp.Kind.Floats]], [[PhysicalOp.Kind.Float32s]], and
+ * [[PhysicalOp.Kind.Strings]] lower to [[PhysicalOp.Dedupe]]. Every other kind stays on the row
+ * path.
+ *
+ * [[apply]] asks [[ColumnBinding]] before it builds. [[scala.None]] from the binder stays
+ * [[scala.None]]. The kind check stays, so a column type the binder does not tag is not the only
+ * refusal. [[com.ewoodbury.scarlet.execution.schema.Describe.tag]] is not this decision.
+ * ===Set operations===
+ * Lowering for a typed Rel.Intersect and a typed Rel.Except.
+ *
+ * A wide column tree with a known schema lowers to [[PhysicalOp.WideSetOp]]. Any other kind stays
+ * on the row path.
+ * ===Window===
+ * Lowering for [[com.ewoodbury.scarlet.core.Rel.Window]].
+ *
+ * A wide column tree with a known schema lowers to [[PhysicalOp.WideWindow]]. Any other kind stays
+ * on the row path. The trace name stays `WindowOp`.
  */
-private[execution] object SortLowering:
+private[execution] object PlanSort:
 
   /** A parent cannot wrap a sort. The sort itself is lowered by [[ColumnarPlanner.lower]]. */
   def acceptsAsChild(op: PhysicalOp): Boolean = op match
@@ -470,3 +513,178 @@ private[execution] object SortLowering:
       OrderingTag.Sorted(Seq(1, 0), Seq(false, true)),
       layout,
     )
+
+  def lower(
+      left: Plan[_],
+      right: Plan[_],
+      lowerChild: Plan[_] => Option[PhysicalOp],
+  ): Option[PhysicalOp] =
+    (lowerChild(left), lowerChild(right)) match
+      case (Some(leftOp), Some(rightOp)) if binds(leftOp, rightOp) =>
+        Some(PhysicalOp.Union(leftOp, rightOp))
+      case (Some(leftOp), Some(rightOp)) =>
+        LoweringTrace.note("UnionOp", leftOp.kind, rightOp.kind, "UnionLowering")
+        None
+      case _ =>
+        LoweringTrace.noteIfEmpty("UnionOp", "UnionLowering")
+        None
+
+  /**
+   * Same column layout, and a kind [[ColumnsConcat]] can append.
+   *
+   * [[agreed]] asks the binder even when the kinds differ, so a mixed pair is not refused before
+   * [[ColumnBinding.choose]].
+   */
+  private def binds(left: PhysicalOp, right: PhysicalOp): Boolean =
+    wideColumns(left, right) || (agreed(left, right) && executable(left, right))
+
+  /**
+   * Two wide column trees with the same schema. The typed union binder does not tag
+   * [[PhysicalOp.Kind.Columns]], and [[concatenable]] still refuses that kind.
+   */
+  private def wideColumns(left: PhysicalOp, right: PhysicalOp): Boolean =
+    (left.kind, right.kind) match
+      case (PhysicalOp.Kind.Columns, PhysicalOp.Kind.Columns) =>
+        (WideLowering.fieldsOf(left), WideLowering.fieldsOf(right)) match
+          case (Some(leftFields), Some(rightFields)) =>
+            com.ewoodbury.scarlet.core.Schema.same(leftFields, rightFields)
+          case _ => false
+      case _ => false
+
+  /**
+   * Both children are [[Output.Columns]], the tags are [[KernelChoice.Union]], and the columns
+   * match.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Equals"))
+  private def agreed(left: PhysicalOp, right: PhysicalOp): Boolean =
+    (columnsOf(left), columnsOf(right)) match
+      case (Some(leftColumns), Some(rightColumns)) =>
+        tagged(left, leftColumns) && tagged(right, rightColumns) && leftColumns == rightColumns
+      case _ =>
+        false
+
+  /**
+   * [[ColumnBinding.choose]] on `columns`. An opaque child does not reach this call. The reducer
+   * witness is not a union input.
+   */
+  private def tagged(op: PhysicalOp, columns: Vector[ColumnLayout]): Boolean =
+    val bound = Bound.of(op, Vector.empty, ReducerWitness.NotApplicable)
+    ColumnBinding.choose(
+      columns,
+      Operator.Union,
+      ReducerWitness.NotApplicable,
+      Bound.nulls(bound),
+      Bound.side(bound),
+    ) match
+      case Some(KernelChoice.Union) => true
+      case _ => false
+
+  private def columnsOf(op: PhysicalOp): Option[Vector[ColumnLayout]] = Layout.known(op) match
+    case Output.Columns(columns) => Some(columns)
+    case Output.IntLongPairs(_) | Output.Opaque(_) => None
+
+  /**
+   * Same kind, and a batch [[ColumnsConcat]] can append.
+   *
+   * Grouped kinds are not column batches. [[PhysicalOp.Kind.IntLongSums]] is only
+   * [[PhysicalOp.JoinProbeSum]], which the union interpreter does not run.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Equals"))
+  private def executable(left: PhysicalOp, right: PhysicalOp): Boolean =
+    left.kind == right.kind && concatenable(left.kind)
+
+  private def concatenable(kind: PhysicalOp.Kind): Boolean = kind match
+    case PhysicalOp.Kind.GroupedInts | PhysicalOp.Kind.GroupedStrings |
+        PhysicalOp.Kind.GroupedLongs | PhysicalOp.Kind.IntLongSums |
+        PhysicalOp.Kind.GroupedIntLongs | PhysicalOp.Kind.IntLongTriples |
+        PhysicalOp.Kind.IntLongOuter | PhysicalOp.Kind.Columns =>
+      false
+    case PhysicalOp.Kind.Ints | PhysicalOp.Kind.Longs | PhysicalOp.Kind.Floats |
+        PhysicalOp.Kind.Float32s | PhysicalOp.Kind.Bools | PhysicalOp.Kind.Strings |
+        PhysicalOp.Kind.Pairs | PhysicalOp.Kind.LongPairs | PhysicalOp.Kind.StringPairs |
+        PhysicalOp.Kind.Triples | PhysicalOp.Kind.LongTriples | PhysicalOp.Kind.StringTriples |
+        PhysicalOp.Kind.LongCounts | PhysicalOp.Kind.LongOuter | PhysicalOp.Kind.StringOuter |
+        PhysicalOp.Kind.CountSums | PhysicalOp.Kind.LongCountSums |
+        PhysicalOp.Kind.StringCountSums =>
+      true
+
+  def info(
+      op: PhysicalOp.Union,
+      infoOf: PhysicalOp => PartitioningInfo,
+      layout: Layout,
+  ): PartitioningInfo =
+    PartitioningInfo(
+      Distribution.Unknown(infoOf(op.left).numPartitions + infoOf(op.right).numPartitions),
+      OrderingTag.Unsorted,
+      layout,
+    )
+
+  def apply(child: PhysicalOp): Option[PhysicalOp] =
+    if wideColumns(child) then Some(PhysicalOp.WideDistinct(child))
+    else if tagged(child) && acceptedKind(child) then
+      Some(PhysicalOp.Dedupe(PhysicalOp.Exchange(child)))
+    else
+      LoweringTrace.note("DistinctOp", child.kind, "DistinctLowering")
+      None
+
+  /**
+   * A wide column tree with a known schema. The typed distinct binder does not tag
+   * [[PhysicalOp.Kind.Columns]].
+   */
+
+  /** Binder tag for this distinct, or false when the layout is one distinct refuses. */
+  private def tagged(child: PhysicalOp): Boolean =
+    ColumnBinding.asked(child, Operator.Distinct) match
+      case Some(KernelChoice.Dedupe) => true
+      case _ => false
+
+  /** An int, long, double, or string column. A pair or a bool is not this shape. */
+  private def acceptedKind(child: PhysicalOp): Boolean = child.kind match
+    case PhysicalOp.Kind.Ints | PhysicalOp.Kind.Longs | PhysicalOp.Kind.Floats |
+        PhysicalOp.Kind.Strings | PhysicalOp.Kind.Float32s =>
+      true
+    case PhysicalOp.Kind.Pairs | PhysicalOp.Kind.Triples | PhysicalOp.Kind.Bools |
+        PhysicalOp.Kind.LongPairs | PhysicalOp.Kind.LongCounts | PhysicalOp.Kind.LongTriples |
+        PhysicalOp.Kind.StringPairs | PhysicalOp.Kind.StringTriples | PhysicalOp.Kind.GroupedInts |
+        PhysicalOp.Kind.GroupedStrings | PhysicalOp.Kind.GroupedLongs | PhysicalOp.Kind.LongOuter |
+        PhysicalOp.Kind.StringOuter | PhysicalOp.Kind.CountSums | PhysicalOp.Kind.LongCountSums |
+        PhysicalOp.Kind.StringCountSums | PhysicalOp.Kind.IntLongSums |
+        PhysicalOp.Kind.GroupedIntLongs | PhysicalOp.Kind.IntLongTriples |
+        PhysicalOp.Kind.IntLongOuter | PhysicalOp.Kind.Columns =>
+      false
+
+  def intersect(left: PhysicalOp, right: PhysicalOp, all: Boolean): Option[PhysicalOp] =
+    lower(left, right, intersect = true, all)
+
+  def except(left: PhysicalOp, right: PhysicalOp, all: Boolean): Option[PhysicalOp] =
+    lower(left, right, intersect = false, all)
+
+  private def lower(
+      left: PhysicalOp,
+      right: PhysicalOp,
+      intersect: Boolean,
+      all: Boolean,
+  ): Option[PhysicalOp] =
+    if wideColumns(left) && wideColumns(right) then
+      Some(PhysicalOp.WideSetOp(left, right, all, intersect))
+    else
+      val name = if intersect then "IntersectOp" else "ExceptOp"
+      LoweringTrace.note(name, left.kind, right.kind, "SetOpLowering")
+      None
+
+  private def wideColumns(op: PhysicalOp): Boolean = op.kind match
+    case PhysicalOp.Kind.Columns => WideLowering.fieldsOf(op).isDefined
+    case _ => false
+
+  def apply(
+      child: PhysicalOp,
+      partitions: Vector[Int],
+      keys: Vector[SortKey],
+      calls: Vector[WindowCall],
+      frame: WindowFrame,
+  ): Option[PhysicalOp] =
+    if wideColumns(child) && calls.nonEmpty then
+      Some(PhysicalOp.WideWindow(child, partitions, keys, calls, frame))
+    else
+      LoweringTrace.note("WindowOp", child.kind, "WindowLowering")
+      None

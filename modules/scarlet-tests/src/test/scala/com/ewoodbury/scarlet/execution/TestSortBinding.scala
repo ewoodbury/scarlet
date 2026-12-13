@@ -14,8 +14,8 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * the root pin the kernel [[ColumnBinding]] tagged. [[PhysicalOp.Kind.Pairs]] is the kind of both
  * the int key sort and the value sort, so the root class is the tag check. A plan that stays
  * [[scala.None]] is one the binder refused. The binder-only facts stay here: the synthetic
- * Kind.Pairs and long-scan children [[SortLowering.lowerInt]] refuses without a plan, the layouts
- * the int sort refuses read straight from [[ColumnBinding.choose]], and the ask counter for the
+ * Kind.Pairs and long-scan children [[PlanSort.lowerInt]] refuses without a plan, the layouts the
+ * int sort refuses read straight from [[ColumnBinding.choose]], and the ask counter for the
  * mapValues above an int key sort.
  */
 class TestSortBinding extends BindingSources:
@@ -71,7 +71,7 @@ class TestSortBinding extends BindingSources:
     child.kind shouldBe PhysicalOp.Kind.Pairs
     Layout.known(child) shouldBe Layout.AssumedIntLong
     ColumnBinding.resetChooseCallsForTest()
-    SortLowering.lowerInt(intPairs, _ => Some(child)).shouldBeEmpty
+    PlanSort.lowerInt(intPairs, _ => Some(child)).shouldBeEmpty
     ColumnBinding.chooseCallsForTest should be > 0
     ColumnBinding.asked(child, Operator.SortByIntKey).shouldBeEmpty
   }
@@ -87,7 +87,7 @@ class TestSortBinding extends BindingSources:
     ColumnBinding.resetChooseCallsForTest()
     val rows = Seq[Partition[_]](Partition(Seq(1L -> 2L)))
     val longScan = PhysicalOp.Scan(PhysicalOp.Kind.LongPairs, rows)
-    SortLowering.lowerInt(intPairs, _ => Some(longScan)).shouldBeEmpty
+    PlanSort.lowerInt(intPairs, _ => Some(longScan)).shouldBeEmpty
     ColumnBinding.chooseCallsForTest should be > 0
   }
 

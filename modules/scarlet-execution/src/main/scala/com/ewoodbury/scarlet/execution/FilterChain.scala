@@ -124,7 +124,7 @@ private[execution] object FilterChain:
     // `mapValues` on a scan or a filter stack is the same decline: the index would name scan rows
     // under the map. Interpret publishes the mapped pairs. A null value stays null, is not passed
     // to `mapValues`, and orders as zero. A slot above that project or that map is not
-    // [[SortLowering.pairProjectOnScan]] or [[SortLowering.pairMapValueOnScan]].
+    // [[PlanSort.pairProjectOnScan]] or [[PlanSort.pairMapValueOnScan]].
     // An int-long filter is not an int-pair index. Collect decodes the widened batches.
     if (IntLongParents.widened(op) || declinesIndexed(op)) then None
     else selectIndexed(op, selectedPartition, preserveAbsence, ordinals)
@@ -139,7 +139,7 @@ private[execution] object FilterChain:
    */
   private def declinesIndexed(op: PhysicalOp): Boolean =
     mapKeyDecline(op) || stringProjectDecline(op) ||
-      SortLowering.pairProjectOnScan(op) || SortLowering.pairMapValueOnScan(op)
+      PlanSort.pairProjectOnScan(op) || PlanSort.pairMapValueOnScan(op)
 
   /** [[MapIntKey.inTree]] except a stack of two or more slots above one map. */
   private def mapKeyDecline(op: PhysicalOp): Boolean =

@@ -171,14 +171,14 @@ private[execution] object RelStage:
     case Rel.Distinct(_, Some(_)) => (None, sources)
     case Rel.Distinct(input, None) =>
       val (child, rest) = physical(input, sources)
-      (child.flatMap(op => DistinctLowering(op)), rest)
+      (child.flatMap(op => PlanSort(op)), rest)
     case Rel.Intersect(_, _, _, Some(_)) => (None, sources)
     case Rel.Intersect(left, right, all, None) =>
       val (leftOp, afterLeft) = physical(left, sources)
       val (rightOp, afterRight) = physical(right, afterLeft)
       val both = (leftOp, rightOp) match
         case (Some(leftPhysical), Some(rightPhysical)) =>
-          SetOpLowering.intersect(leftPhysical, rightPhysical, all)
+          PlanSort.intersect(leftPhysical, rightPhysical, all)
         case _ => None
       (both, afterRight)
     case Rel.Except(_, _, _, Some(_)) => (None, sources)
@@ -187,12 +187,12 @@ private[execution] object RelStage:
       val (rightOp, afterRight) = physical(right, afterLeft)
       val both = (leftOp, rightOp) match
         case (Some(leftPhysical), Some(rightPhysical)) =>
-          SetOpLowering.except(leftPhysical, rightPhysical, all)
+          PlanSort.except(leftPhysical, rightPhysical, all)
         case _ => None
       (both, afterRight)
     case Rel.Window(input, partitions, keys, calls, frame) =>
       val (child, rest) = physical(input, sources)
-      (child.flatMap(op => WindowLowering(op, partitions, keys, calls, frame)), rest)
+      (child.flatMap(op => PlanSort(op, partitions, keys, calls, frame)), rest)
 
   private def run(
       rel: Rel,

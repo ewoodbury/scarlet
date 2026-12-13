@@ -74,7 +74,7 @@ private[execution] object RowBoundary:
 
   /**
    * Untyped `sortBy` over a decoded child. The row scheduler sorts a source of those partitions,
-   * so the order is the row `sortBy` order. This does not call [[SortLowering]].
+   * so the order is the row `sortBy` order. This does not call [[PlanSort]].
    */
   def sortBy[A, B](
       source: Plan[A],
