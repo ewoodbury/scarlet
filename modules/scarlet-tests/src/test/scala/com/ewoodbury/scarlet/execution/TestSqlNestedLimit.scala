@@ -4,6 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.execution.SqlFixtures.ints
 
 /**
  * Adjacent LIMIT / OFFSET clauses fuse into one skip and one count. A sort between two limits
@@ -14,9 +15,6 @@ class TestSqlNestedLimit extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def same(sql: String, expected: List[Vector[Cell]]): String =
     agreePaths(sql, expected, tables)
-
-  private def ints(values: Int*): List[Vector[Cell]] =
-    values.toList.map(v => Vector(Cell.Int32(v)))
 
   // ids 1..8
   "a limit over a derived limit" should "keep the tighter count under one limit" in {

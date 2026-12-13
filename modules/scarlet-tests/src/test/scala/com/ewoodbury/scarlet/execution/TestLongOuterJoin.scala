@@ -4,6 +4,7 @@ import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.Plan
 import com.ewoodbury.scarlet.execution.BatchColumns.int64
+import com.ewoodbury.scarlet.execution.SuiteFixtures.{absent, longRef, pair}
 import com.ewoodbury.scarlet.support.Check
 
 /**
@@ -189,12 +190,3 @@ class TestLongOuterJoin extends KeyedOuterJoinSuite[Long, Long]("long"):
       Vector(keyColumn, valueColumn),
       keys.length,
     )
-
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
-  private def pair(key: java.lang.Long, value: java.lang.Long): (Long, Long) =
-    Tuple2(key, value).asInstanceOf[(Long, Long)]
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def absent: java.lang.Long = null
-
-  private def longRef(value: Long): java.lang.Long = java.lang.Long.valueOf(value)

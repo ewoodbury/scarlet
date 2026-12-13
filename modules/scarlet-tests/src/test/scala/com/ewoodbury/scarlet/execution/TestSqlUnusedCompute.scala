@@ -4,6 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.execution.SqlFixtures.ints
 
 /**
  * A derived select that computes a column the outer query does not read drops that compute. Rows
@@ -14,9 +15,6 @@ class TestSqlUnusedCompute extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def same(sql: String, expected: List[Vector[Cell]]): String =
     agreePaths(sql, expected, tables)
-
-  private def ints(values: Int*): List[Vector[Cell]] =
-    values.toList.map(v => Vector(Cell.Int32(v)))
 
   "a project over a derived compute" should "drop the unread expression" in {
     val sql = "select id from (select id, id + 1 as n from ids) t"

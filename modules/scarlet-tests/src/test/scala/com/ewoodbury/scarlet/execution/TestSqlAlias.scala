@@ -5,6 +5,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.execution.SqlFixtures.columns
 import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /** A table alias is the qualifier. Two copies of one table keep their own columns. */
@@ -126,6 +127,3 @@ class TestSqlAlias extends AnyFlatSpec with Matchers with SqlBatch:
 
   private def parts: Map[String, DistCollection[WideRow]] =
     Map("part" -> columns(WideInput.ints("partkey", Array(1, 2))))
-
-  private def columns(inputs: WideInput*): DistCollection[WideRow] =
-    DistCollection.ofColumns(inputs.toVector, 1)

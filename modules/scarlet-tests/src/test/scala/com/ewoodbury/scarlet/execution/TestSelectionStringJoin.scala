@@ -11,7 +11,7 @@ import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.columnar.StringHashJoin.StringJoinInput
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
 import com.ewoodbury.scarlet.execution.BatchColumns.int32
-import com.ewoodbury.scarlet.execution.SuiteFixtures.published
+import com.ewoodbury.scarlet.execution.SuiteFixtures.{nullKey, published}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -540,9 +540,6 @@ class TestSelectionStringJoin
       Vector(keys, values),
       keys.length,
     )
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def nullKey(value: Int): (String, Int) = (null: String) -> value
 
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   private def absent: String = null

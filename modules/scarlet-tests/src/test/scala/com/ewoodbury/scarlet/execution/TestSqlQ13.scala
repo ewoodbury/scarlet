@@ -4,6 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.execution.SqlFixtures.columns
 
 /**
  * TPC-H 13: customers ranked by how many orders they placed, after a left outer join that drops
@@ -18,7 +19,11 @@ class TestSqlQ13 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       Vector(Cell.Int64(2L), Cell.Int64(2L)),
       Vector(Cell.Int64(1L), Cell.Int64(2L)),
     )
-    agreePaths(sql, expected, tables) shouldBe "WideProject(WideSort(WideGroup(WideProject(WideGroupList(WideBroadcastLeftJoin(Scan,WideFilter2(Scan)))))))"
+    agreePaths(
+      sql,
+      expected,
+      tables,
+    ) shouldBe "WideProject(WideSort(WideGroup(WideProject(WideGroupList(WideBroadcastLeftJoin(Scan,WideFilter2(Scan)))))))"
   }
 
   private def sql: String =
@@ -55,6 +60,3 @@ class TestSqlQ13 extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
         ),
       ),
     )
-
-  private def columns(inputs: WideInput*): DistCollection[WideRow] =
-    DistCollection.ofColumns(inputs.toVector, 1)

@@ -31,6 +31,25 @@ object SuiteFixtures extends Assertions:
   def cells(rows: Seq[WideRow]): List[Vector[Cell]] =
     rows.map(_.cells).toList.sortBy(_.toString)
 
+  /** Boxed-key helpers for the Long-pair suites. */
+  @SuppressWarnings(Array("org.wartremover.warts.Null"))
+  def absent: java.lang.Long = null
+
+  def longRef(value: Long): java.lang.Long = java.lang.Long.valueOf(value)
+
+  @SuppressWarnings(
+    Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"),
+  )
+  def pair(key: java.lang.Long, value: java.lang.Long): (Long, Long) =
+    Tuple2(key, value).asInstanceOf[(Long, Long)]
+
+  /**
+   * A null-keyed string pair for one value. Distinct from [[MixedPairSupport.nullKey]], the
+   * nullary fixture that builds an (Int, Int) source collection.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Null"))
+  def nullKey(value: Int): (String, Int) = (null: String) -> value
+
   def columnar[A](collection: DistCollection[A]): Seq[A] =
     val ran = ColumnarPlanner
       .tryRun(collection.plan)

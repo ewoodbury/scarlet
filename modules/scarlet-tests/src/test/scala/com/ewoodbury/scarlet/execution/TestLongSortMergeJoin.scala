@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.execution
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.execution.SuiteFixtures.{absent, longRef, pair}
 
 /**
  * Long inner sort-merge against the row path. [[KeyedSortMergeJoinSuite]] registers the shared
@@ -124,12 +125,3 @@ class TestLongSortMergeJoin extends KeyedSortMergeJoinSuite[Long, Long]("long"):
       Vector(keyColumn, valueColumn),
       keys.length,
     )
-
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
-  private def pair(key: java.lang.Long, value: java.lang.Long): (Long, Long) =
-    Tuple2(key, value).asInstanceOf[(Long, Long)]
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def absent: java.lang.Long = null
-
-  private def longRef(value: Long): java.lang.Long = java.lang.Long.valueOf(value)

@@ -4,6 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.execution.SqlFixtures.ints
 
 /**
  * ORDER BY of an arithmetic expression computes the key, sorts, then drops the extra column. A
@@ -15,9 +16,6 @@ class TestSqlOrderExpr extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def same(sql: String, expected: List[Vector[Cell]]): String =
     agreePaths(sql, expected, tables)
-
-  private def ints(values: Int*): List[Vector[Cell]] =
-    values.toList.map(v => Vector(Cell.Int32(v)))
 
   // t: (1,30) (2,10) (3,20)
   "an ordered expression" should "sort by the computed key and drop it" in {

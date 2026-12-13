@@ -6,7 +6,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.execution.SuiteFixtures.rowOf
+import com.ewoodbury.scarlet.execution.SuiteFixtures.{nullKey, rowOf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -454,9 +454,6 @@ class TestStringKeySort
     finally
       ScarletConf.set(saved)
       ScarletRuntime.get.shuffle.clear()
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def nullKey(value: Int): (String, Int) = (null: String) -> value
 
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   private def effective(key: String): String = key match

@@ -6,6 +6,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.execution.SuiteFixtures.{absent, longRef, pair}
 
 class TestLongHashReduce extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -322,15 +323,6 @@ class TestLongHashReduce extends AnyFlatSpec with Matchers with BeforeAndAfterEa
       rows.length,
     )
 
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
-  private def pair(key: java.lang.Long, value: java.lang.Long): (Long, Long) =
-    Tuple2(key, value).asInstanceOf[(Long, Long)]
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def absent: java.lang.Long = null
-
-  private def longRef(value: Long): java.lang.Long = java.lang.Long.valueOf(value)
-
   @SuppressWarnings(
     Array(
       "org.wartremover.warts.Any",
@@ -350,6 +342,7 @@ class TestLongHashReduce extends AnyFlatSpec with Matchers with BeforeAndAfterEa
       valueColumn.isValid(index) shouldBe !valueMissing(row)
     }
 
-  private def int64(batch: ColumnBatch, ordinal: Int): Int64Column = batch.columns.lift(ordinal) match
-    case Some(column: Int64Column) => column
-    case other => fail(s"expected Int64 at $ordinal, got $other")
+  private def int64(batch: ColumnBatch, ordinal: Int): Int64Column =
+    batch.columns.lift(ordinal) match
+      case Some(column: Int64Column) => column
+      case other => fail(s"expected Int64 at $ordinal, got $other")

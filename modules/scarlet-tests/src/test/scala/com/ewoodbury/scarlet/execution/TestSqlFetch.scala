@@ -4,6 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.execution.SqlFixtures.ints
 
 /**
  * FETCH FIRST / NEXT n ROW[S] ONLY is a limit, including after UNION [ALL], INTERSECT [ALL], and
@@ -15,9 +16,6 @@ class TestSqlFetch extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
 
   private def same(sql: String, expected: List[Vector[Cell]]): String =
     agreePaths(sql, expected, tables)
-
-  private def ints(values: Int*): List[Vector[Cell]] =
-    values.toList.map(v => Vector(Cell.Int32(v)))
 
   // ids 1..8
   "a fetch first" should "keep the first rows under one limit" in {

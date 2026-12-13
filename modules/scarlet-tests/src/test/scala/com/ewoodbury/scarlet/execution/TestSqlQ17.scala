@@ -5,6 +5,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.execution.SqlFixtures.columns
 
 /**
  * TPC-H 17. Yearly average is the small-quantity price divided by 7. The cutoff is 0.2 times the
@@ -44,6 +45,3 @@ class TestSqlQ17 extends AnyFlatSpec with Matchers with SqlBatch:
         WideInput.decimals("l_extendedprice", 15, 2, Array(7000L, 8000L, 99900L)),
       ),
     )
-
-  private def columns(inputs: WideInput*): DistCollection[WideRow] =
-    DistCollection.ofColumns(inputs.toVector, 1)

@@ -2,6 +2,7 @@ package com.ewoodbury.scarlet.columnar
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
+import com.ewoodbury.scarlet.execution.SuiteFixtures.nullKey
 import com.ewoodbury.scarlet.support.Check
 
 /** Round trip of a UTF-8 dictionary key and an int value. */
@@ -110,9 +111,6 @@ class TestStringPairCodec extends AnyFlatSpec with Matchers:
       Vector(keys, values),
       length,
     )
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def nullKey(value: Int): (String, Int) = (null: String) -> value
 
   @SuppressWarnings(
     Array(

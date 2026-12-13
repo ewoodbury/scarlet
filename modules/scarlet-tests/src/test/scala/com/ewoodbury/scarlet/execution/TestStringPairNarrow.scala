@@ -8,7 +8,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
-import com.ewoodbury.scarlet.execution.SuiteFixtures.rowOf
+import com.ewoodbury.scarlet.execution.SuiteFixtures.{nullKey, rowOf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -310,9 +310,6 @@ class TestStringPairNarrow extends AnyFlatSpec with Matchers with BeforeAndAfter
   private def dictionary(batch: ColumnBatch): Array[String] = batch.columns.toList match
     case (column: DictUtf8Column) :: _ => column.dictionary
     case _ => fail(s"expected a dictionary, found ${batch.schema}")
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def nullKey(value: Int): (String, Int) = (null: String) -> value
 
   @SuppressWarnings(
     Array(

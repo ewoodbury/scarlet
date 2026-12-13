@@ -8,7 +8,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.columnar.StringHashJoin.StringJoinInput
 import com.ewoodbury.scarlet.core.ScarletConf
-import com.ewoodbury.scarlet.execution.SuiteFixtures.deleteTree
+import com.ewoodbury.scarlet.execution.SuiteFixtures.{deleteTree, nullKey}
 import com.ewoodbury.scarlet.support.Check
 
 class TestStringHashJoinSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
@@ -469,6 +469,3 @@ class TestStringHashJoinSpill extends AnyFlatSpec with Matchers with BeforeAndAf
 
   private def utf8Length(text: String): Long =
     text.getBytes(StandardCharsets.UTF_8).length.toLong
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def nullKey(value: Int): (String, Int) = (null: String) -> value
