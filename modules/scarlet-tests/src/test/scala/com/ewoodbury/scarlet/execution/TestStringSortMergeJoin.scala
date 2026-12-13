@@ -1,61 +1,41 @@
 package com.ewoodbury.scarlet.execution
-import org.scalatest.BeforeAndAfterEach
-import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
-import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
+import com.ewoodbury.scarlet.core.{Partition, Plan}
 
 /**
- * String inner sort-merge against the row path.
- *
- * [[JoinDigest.fromString]] compares the multiset. A direct kernel check pins match order. The
- * over-budget case throws and writes no spill file.
+ * String inner sort-merge against the row path. [[KeyedSortMergeJoinSuite]] registers the shared
+ * cases; this suite keeps the string key data, the string kernel, the decoders, the batch builder,
+ * and the one case only the string kind has.
  */
-class TestStringSortMergeJoin extends AnyFlatSpec with BeforeAndAfterEach with SortMergeRow:
+class TestStringSortMergeJoin extends KeyedSortMergeJoinSuite[String, Int]("string"):
 
-  private val originalConf = ScarletConf.get
-  private val shape = "StringSortMergeJoin(Exchange(Scan), Exchange(Scan))"
   private val accent = "é"
   private val decomposed = "e\u0301"
 
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ScarletConf.set(originalConf.copy(columnarExecution = true, defaultShufflePartitions = 4))
-    ScarletRuntime.get.shuffle.clear()
-    StringHashJoinSpill.resetForTest()
-    SortMergeRuns.resetForTest()
+  override protected def resetHashSpill(): Unit = StringHashJoinSpill.resetForTest()
+  override protected def hashSpillFiles(): Long = StringHashJoinSpill.filesWrittenForTest
+  override protected def hashSpillDir(): String = StringHashJoinSpill.lastDirectoryForTest
 
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    StringHashJoinSpill.resetForTest()
-    SortMergeRuns.resetForTest()
-    ()
+  override protected def shapePrefix: String = "String"
+  override protected def triplesKind: PhysicalOp.Kind = PhysicalOp.Kind.StringTriples
 
-  "string inner sort-merge" should "match the row path when either side is empty" in {
-    Seq(1, 4).foreach { width =>
-      val present = DistCollection(Seq("a" -> 1, "b" -> 2), width)
-      val empty = present.filterKeys((_: String) => false)
-      val noRows = Seq.empty[(String, (Int, Int))]
-      val filtered = "Exchange(FilterKey(Scan))"
-      val scan = "Exchange(Scan)"
-      agree(empty.sortMergeJoin(present), noRows, width, s"StringSortMergeJoin($filtered, $scan)")
-      agree(present.sortMergeJoin(empty), noRows, width, s"StringSortMergeJoin($scan, $filtered)")
-      agree(
-        empty.sortMergeJoin(empty),
-        noRows,
-        width,
-        s"StringSortMergeJoin($filtered, $filtered)",
-      )
-    }
-  }
+  override protected def emptyPairs(width: Int): DistCollection[(String, Int)] =
+    presentPairs(width).filterKeys((_: String) => false)
+  override protected def presentPairs(width: Int): DistCollection[(String, Int)] =
+    DistCollection(Seq("a" -> 1, "b" -> 2), width)
 
-  it should "emit duplicate keys in match order and keep a null value" in {
-    // Left "a" is dictionary code 1. Right "a" is code 0. The match is the decoded string.
-    // The last row of each side is a null key and must not match "".
+  override protected def emptyCaseShapes: Seq[String] =
+    Seq(
+      "StringSortMergeJoin(Exchange(FilterKey(Scan)), Exchange(Scan))",
+      "StringSortMergeJoin(Exchange(Scan), Exchange(FilterKey(Scan)))",
+      "StringSortMergeJoin(Exchange(FilterKey(Scan)), Exchange(FilterKey(Scan)))",
+    )
+
+  // Left "a" is dictionary code 1. Right "a" is code 0. The match is the decoded string.
+  // The last row of each side is a null key and must not match "".
+  override protected def assertDuplicateOrder(): Unit =
     val left = batch(
       Array("b", "a", ""),
       Array(0, 1, 2, 1, 0),
@@ -78,48 +58,43 @@ class TestStringSortMergeJoin extends AnyFlatSpec with BeforeAndAfterEach with S
       "a,null,100",
       "a,null,null",
     )
-  }
 
-  it should "drop a null key and agree with the row path" in {
-    Seq(1, 4).foreach { width =>
-      val left = pairs(
-        Seq(
-          erased("a", intRef(10)),
-          erased(absentKey, intRef(99)),
-          erased("", intRef(7)),
-          erased("d", intRef(40)),
-        ),
-        width,
-      )
-      val right = pairs(
-        Seq(
-          erased("a", intRef(100)),
-          erased(absentKey, intRef(7)),
-          erased("", intRef(8)),
-          erased("d", absent),
-        ),
-        width,
-      )
-      val expected = Seq(
-        pair("", pair(intRef(7), intRef(8))),
-        pair("a", pair(intRef(10), intRef(100))),
-        pair("d", pair(intRef(40), absent)),
-      )
-      agree(left.sortMergeJoin(right), expected, width, shape)
-    }
-  }
+  override protected def nullKeyLeft(width: Int): DistCollection[(String, Int)] =
+    pairs(
+      Seq(
+        erased("a", intRef(10)),
+        erased(absentKey, intRef(99)),
+        erased("", intRef(7)),
+        erased("d", intRef(40)),
+      ),
+      width,
+    )
+  override protected def nullKeyRight(width: Int): DistCollection[(String, Int)] =
+    pairs(
+      Seq(
+        erased("a", intRef(100)),
+        erased(absentKey, intRef(7)),
+        erased("", intRef(8)),
+        erased("d", absent),
+      ),
+      width,
+    )
+  override protected def nullKeyExpected: Iterable[Product] =
+    Seq(
+      pair("", pair(intRef(7), intRef(8))),
+      pair("a", pair(intRef(10), intRef(100))),
+      pair("d", pair(intRef(40), absent)),
+    )
 
-  it should "match a key present ten times on one side" in {
-    Seq(1, 4).foreach { width =>
-      val left = DistCollection(Seq.tabulate(10)(index => "k" -> index) :+ ("z" -> 90), width)
-      val right = DistCollection(Seq("k" -> 100, "k" -> 101, "m" -> 80), width)
-      val expected = for
-        leftValue <- 0 until 10
-        rightValue <- Seq(100, 101)
-      yield "k" -> ((leftValue, rightValue))
-      agree(left.sortMergeJoin(right), expected, width, shape)
-    }
-  }
+  override protected def tenTimesLeft(width: Int): DistCollection[(String, Int)] =
+    DistCollection(Seq.tabulate(10)(index => "k" -> index) :+ ("z" -> 90), width)
+  override protected def tenTimesRight(width: Int): DistCollection[(String, Int)] =
+    DistCollection(Seq("k" -> 100, "k" -> 101, "m" -> 80), width)
+  override protected def tenTimesExpected: Iterable[Product] =
+    for
+      leftValue <- 0 until 10
+      rightValue <- Seq(100, 101)
+    yield "k" -> ((leftValue, rightValue))
 
   it should "match an empty string and keep an accent distinct from its decomposition" in {
     accent should not be decomposed
@@ -135,69 +110,22 @@ class TestStringSortMergeJoin extends AnyFlatSpec with BeforeAndAfterEach with S
     }
   }
 
-  it should "lower to StringSortMergeJoin and leave hash and broadcast on their nodes" in {
-    val left = DistCollection(Seq("a" -> 1, "b" -> 2), 4)
-    val right = DistCollection(Seq("a" -> 10, "c" -> 3), 4)
-    ColumnarPlanner.lower(left.sortMergeJoin(right).plan).map(_.shape) shouldBe Some(shape)
-    ColumnarPlanner.lower(left.sortMergeJoin(right).plan).map(_.kind) shouldBe Some(
-      PhysicalOp.Kind.StringTriples,
-    )
-    ColumnarPlanner.lower(left.join(right).plan).map(_.shape) shouldBe Some(
-      "StringBroadcastJoin(Scan, Scan)",
-    )
-    ColumnarPlanner.lower(left.shuffleHashJoin(right).plan).map(_.shape) shouldBe Some(
-      "StringHashJoin(Exchange(Scan), Exchange(Scan))",
-    )
-    ColumnarPlanner.lower(left.broadcastJoin(right).plan).map(_.shape) shouldBe Some(
-      "StringBroadcastJoin(Scan, Scan)",
-    )
-    ColumnarPlanner.tryTake(left.sortMergeJoin(right).plan, 1).shouldBeEmpty
-  }
+  override protected def lowerLeft: DistCollection[(String, Int)] =
+    DistCollection(Seq("a" -> 1, "b" -> 2), 4)
+  override protected def lowerRight: DistCollection[(String, Int)] =
+    DistCollection(Seq("a" -> 10, "c" -> 3), 4)
 
-  it should "throw on an over-budget sort-merge and write no spill file" in {
-    ScarletConf.set(
-      ScarletConf.get.copy(spillEnabled = true, spillBudgetBytes = 1L, columnarBatchSize = 4),
-    )
-    val left = DistCollection(Seq("a" -> 1, "b" -> 2), 4)
-    val right = DistCollection(Seq("a" -> 10, "c" -> 3), 4)
-    val plan = left.sortMergeJoin(right).plan
-    val thrown = intercept[IllegalStateException] {
-      val _ = ColumnarPlanner.tryRun(plan)
-    }
-    thrown should not be a[ColumnarFallback]
-    thrown.getMessage should include("string inner sort-merge spill retains about")
-    thrown.getMessage should include("above the budget of 1 bytes")
-    SortMergeRuns.filesWrittenForTest shouldBe 0L
-    SortMergeRuns.lastDirectoryForTest shouldBe ""
-    StringHashJoinSpill.filesWrittenForTest shouldBe 0L
-    StringHashJoinSpill.lastDirectoryForTest shouldBe ""
-    val collected = intercept[IllegalStateException] {
-      val _ = left.sortMergeJoin(right).collect()
-    }
-    collected should not be a[ColumnarFallback]
-    SortMergeRuns.filesWrittenForTest shouldBe 0L
-    StringHashJoinSpill.filesWrittenForTest shouldBe 0L
-  }
-
-  private def agree(
-      joined: DistCollection[(String, (Int, Int))],
-      expected: Iterable[Product],
-      width: Int,
-      expectedShape: String,
-  ): Unit =
-    ScarletConf.set(ScarletConf.get.copy(defaultShufflePartitions = width))
-    val columnar = joined.collect().toList
-    val rowRows = row(joined.collect().toList)
+  override protected def agreeValues(columnar: List[Row], expected: Iterable[Product]): Unit =
     shown(columnar) should contain theSameElementsAs shown(expected)
+
+  override protected def assertDigestsAgree(columnar: List[Row], rowRows: List[Row]): Unit =
     val left = JoinDigest.fromString(columnar)
     val right = JoinDigest.fromString(rowRows)
     withClue(JoinDigest.difference(left, right)) {
       JoinDigest.agrees(left, right) shouldBe true
     }
-    ColumnarPlanner.lower(joined.plan).map(_.shape) shouldBe Some(expectedShape)
-    stringTripleBatches(joined.plan).length shouldBe width
 
-  private def stringTripleBatches(plan: Plan[_]): Vector[ColumnBatch] =
+  override protected def tripleBatches(plan: Plan[_]): Vector[ColumnBatch] =
     val lowered =
       ColumnarPlanner.lower(plan).getOrElse(fail(s"expected a lowered plan, got $plan"))
     ColumnarInterpreter.interpret(plan, lowered) match
