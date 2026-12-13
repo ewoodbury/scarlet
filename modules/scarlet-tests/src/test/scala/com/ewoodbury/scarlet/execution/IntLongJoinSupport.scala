@@ -1,15 +1,20 @@
 package com.ewoodbury.scarlet.execution
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
+import org.scalatest.{
+  Assertions,
+  BeforeAndAfterEach,
+  Suite
+}
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
- * Shared int-to-long join helpers for the broadcast/sort-merge and hash-outer suites.
+ * Shared int-to-long join helpers for the broadcast/sort-merge and hash-outer suites, plus the
+ * family lifecycle and pair-null probes shared by the IntLong and pair-operator twins.
  *
  * A null key does not match. The preserved side keeps it, and the other value is absent. A null
  * long stays null and is not a missing partner.
@@ -110,3 +115,45 @@ trait IntLongJoinSupport
     case LongCell.Missing => (0, 0L)
     case LongCell.NullLong => (1, 0L)
     case LongCell.Value(n) => (2, n)
+
+/**
+ * Lifecycle and pair-null probes shared by the IntLong and pair-operator twin suites.
+ *
+ * The lifecycle is the family's columnar conf over the snapshot conf, with the shuffle cleared
+ * before each test. The probes read boxed pair components without assuming a present key or value:
+ * a null key stays null and a null value stays null.
+ */
+@SuppressWarnings(
+  Array(
+    "org.wartremover.warts.AsInstanceOf",
+    "org.wartremover.warts.Null",
+    "org.wartremover.warts.Product",
+    "org.wartremover.warts.Any",
+  ),
+)
+trait IntLongPairSupport extends ConfLifecycle with Assertions:
+  this: Suite =>
+
+  override def beforeEach(): Unit =
+    super.beforeEach()
+    ScarletConf.set(originalConf.copy(columnarExecution = true, threadPoolSize = 1))
+    ScarletRuntime.get.shuffle.clear()
+
+  protected def absentInt: java.lang.Integer = null
+
+  protected def absentRef(value: Any): Boolean =
+    value.asInstanceOf[AnyRef] eq null
+
+  protected def component(row: (Long, Long), ordinal: Int): Any =
+    row.productElement(ordinal)
+
+  protected def longComponent(row: (Long, Long), ordinal: Int): Long =
+    component(row, ordinal) match
+      case value: Long => value
+      case _ => fail(s"expected a present long at ordinal $ordinal")
+
+  protected def pairAt(values: Seq[(Long, Long)], index: Int): (Long, Long) =
+    values.iterator.drop(index).next()
+
+  protected def pairComponent(values: Seq[(Int, Long)], index: Int, ordinal: Int): Any =
+    values.iterator.drop(index).next().asInstanceOf[Product].productElement(ordinal)
