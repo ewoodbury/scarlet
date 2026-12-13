@@ -116,8 +116,8 @@ class TestSelectionPushdown extends AnyFlatSpec with Matchers with BeforeAndAfte
 
     // One filter sorts the survivor index. The demand walk still keeps both ordinals.
     sortOp.shape shouldBe "SortByIntKey(FilterKey(Scan))"
-    ColumnUse.ordinals(sortPlan, sortOp) shouldBe Set(0, 1)
-    encodedPairs(source, ColumnUse.ordinals(sortPlan, sortOp)).map(_.columns.length) shouldBe
+    ColumnUse.ordinals(sortOp) shouldBe Set(0, 1)
+    encodedPairs(source, ColumnUse.ordinals(sortOp)).map(_.columns.length) shouldBe
       Vector(2, 2)
 
     arm()
@@ -148,7 +148,7 @@ class TestSelectionPushdown extends AnyFlatSpec with Matchers with BeforeAndAfte
   "map then keys" should "encode both ordinals and match the row path" in {
     val source = pairs()
     val queried = source.map((pair: (Int, Int)) => (pair._1 + pair._2, pair._2)).keys
-    val ordinals = ColumnUse.ordinals(queried.plan, projectedMap(source, 0))
+    val ordinals = ColumnUse.ordinals(projectedMap(source, 0))
 
     encodedPairs(source, ordinals).map(_.columns.length) shouldBe Vector(2, 2)
     arm()
@@ -160,7 +160,7 @@ class TestSelectionPushdown extends AnyFlatSpec with Matchers with BeforeAndAfte
   "map then values" should "encode both ordinals and match the row path" in {
     val source = pairs()
     val queried = source.map((pair: (Int, Int)) => (pair._1 + pair._2, pair._2)).values
-    val ordinals = ColumnUse.ordinals(queried.plan, projectedMap(source, 1))
+    val ordinals = ColumnUse.ordinals(projectedMap(source, 1))
 
     encodedPairs(source, ordinals).map(_.columns.length) shouldBe Vector(2, 2)
     arm()
@@ -181,7 +181,7 @@ class TestSelectionPushdown extends AnyFlatSpec with Matchers with BeforeAndAfte
       0,
     )
 
-    encodedPairs(source, ColumnUse.ordinals(queried.plan, op)).map(_.columns.length) shouldBe
+    encodedPairs(source, ColumnUse.ordinals(op)).map(_.columns.length) shouldBe
       Vector(2, 2)
     arm()
     val collected = queried.collect().toList
@@ -209,7 +209,7 @@ class TestSelectionPushdown extends AnyFlatSpec with Matchers with BeforeAndAfte
 
   private def demanded(plan: Plan[_]): Set[Int] =
     val op = ColumnarPlanner.lower(plan).getOrElse(fail("expected a columnar plan"))
-    ColumnUse.ordinals(plan, op)
+    ColumnUse.ordinals(op)
 
   /** `keys` or `values` above `Project` of the pair scan. The pair map lowers to that shape. */
   private def projectedMap(source: DistCollection[_], ordinal: Int): PhysicalOp =

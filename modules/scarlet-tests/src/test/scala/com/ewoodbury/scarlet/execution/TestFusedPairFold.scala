@@ -470,7 +470,7 @@ class TestFusedPairFold extends AnyFlatSpec with Matchers with BeforeAndAfterEac
   private def twoPassCount(filtered: DistCollection[(Int, Int)]): Long =
     val (plan, op) = lowered(filtered.plan)
     val steps = countSteps(plan, op)
-    val batches = SourceEncode.encodePairs(pairScan(plan, op), ColumnUse.ordinals(plan, op))
+    val batches = SourceEncode.encodePairs(pairScan(plan, op), ColumnUse.ordinals(op))
     foldEncoded(batches) { morsel =>
       Selection.count(morsel.batch, morsel.start, morsel.length, steps)
     }
@@ -501,7 +501,7 @@ class TestFusedPairFold extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     val compiled =
       PredicatePlan.compile(plan, op).getOrElse(fail("count filters did not compile"))
     PredicatePlan
-      .selectionSteps(PredicatePlan.encoded(compiled, ColumnUse.ordinals(plan, op)))
+      .selectionSteps(PredicatePlan.encoded(compiled, ColumnUse.ordinals(op)))
       .getOrElse(fail("count filters did not become steps"))
       .toList
 

@@ -120,7 +120,7 @@ private[execution] object ColumnarInterpreter extends ColumnarInterpreterParts:
       op,
       selectedPartition,
       absence,
-      ColumnUse.ordinals(plan, op),
+      ColumnUse.ordinals(op),
     )
 
   /**

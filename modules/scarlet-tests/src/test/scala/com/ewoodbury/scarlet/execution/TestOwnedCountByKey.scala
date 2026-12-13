@@ -254,7 +254,7 @@ class TestOwnedCountByKey
           ) =>
         (inner, exchangeChild)
       case _ => fail(s"countByKey lowered to ${op.shape}")
-    val ordinals = ColumnUse.ordinals(plan, op)
+    val ordinals = ColumnUse.ordinals(op)
     val selected = FilterChain
       .selected(source, child, None, preserveAbsence = false, ordinals)
       .getOrElse(fail("filter stack did not select"))

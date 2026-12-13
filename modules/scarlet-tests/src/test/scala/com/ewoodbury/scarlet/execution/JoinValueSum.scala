@@ -58,7 +58,7 @@ private[execution] object JoinValueSum:
             rightOp,
             None,
             op.requestsTripleAbsence,
-            ColumnUse.ordinals(plan, op),
+            ColumnUse.ordinals(op),
           ),
         )
       case _ =>

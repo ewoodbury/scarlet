@@ -125,7 +125,7 @@ private[execution] object JoinProbeAggregate:
           PhysicalOp.JoinProbeSum(leftChild, rightChild, measure),
         ) =>
       val kernel = kernelOf(projection, measure)
-      val ordinals = ColumnUse.ordinals(plan, op)
+      val ordinals = ColumnUse.ordinals(op)
       (strategy, leftChild, rightChild) match
         case (Some(Plan.JoinStrategy.Broadcast), leftOp, rightOp)
             if bare(leftOp) && bare(rightOp) =>

@@ -36,7 +36,7 @@ private[execution] object MatchCount:
             rightOp,
             None,
             op.requestsTripleAbsence,
-            ColumnUse.ordinals(plan, op),
+            ColumnUse.ordinals(op),
           ),
         )
       case _ =>

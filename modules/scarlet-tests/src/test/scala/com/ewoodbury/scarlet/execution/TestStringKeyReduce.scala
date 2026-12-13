@@ -290,7 +290,7 @@ class TestStringKeyReduce
 
   private def demand[A](collection: DistCollection[A]): Set[Int] =
     val op = ColumnarPlanner.lower(collection.plan).getOrElse(fail("expected a columnar plan"))
-    ColumnUse.ordinals(collection.plan, op)
+    ColumnUse.ordinals(op)
 
   private def dictionaryOf(rows: Seq[(String, Int)]): Seq[String] =
     BatchCodec.stringIntPairs(rows).columns.toList match

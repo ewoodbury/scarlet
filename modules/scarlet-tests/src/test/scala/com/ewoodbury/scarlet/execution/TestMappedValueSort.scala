@@ -78,7 +78,7 @@ class TestMappedValueSort extends AnyFlatSpec with Matchers with BeforeAndAfterE
         mapped,
         selectedPartition = None,
         preserveAbsence = true,
-        ColumnUse.ordinals(sortPlan, mapped),
+        ColumnUse.ordinals(mapped),
       )
       .shouldBeEmpty
     val filteredPlan = TypedSort
@@ -94,7 +94,7 @@ class TestMappedValueSort extends AnyFlatSpec with Matchers with BeforeAndAfterE
         filteredMap,
         selectedPartition = None,
         preserveAbsence = true,
-        ColumnUse.ordinals(filteredPlan, filteredMap),
+        ColumnUse.ordinals(filteredMap),
       )
       .shouldBeEmpty
     IntTopN.resetBatchesForTest()
@@ -182,7 +182,7 @@ class TestMappedValueSort extends AnyFlatSpec with Matchers with BeforeAndAfterE
         filterOp,
         selectedPartition = None,
         preserveAbsence = true,
-        ColumnUse.ordinals(sortPlan, filterOp),
+        ColumnUse.ordinals(filterOp),
       )
       .isDefined shouldBe true
     IntPairProject.resetPublishedForTest()
