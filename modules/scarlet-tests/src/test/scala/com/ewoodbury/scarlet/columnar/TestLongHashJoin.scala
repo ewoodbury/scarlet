@@ -6,6 +6,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.execution.BatchColumns.int64
 
 class TestLongHashJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -236,8 +237,3 @@ class TestLongHashJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEach
       val probeValue = if (probeValues.isValid(row)) Some(probeValues.values(row)) else None
       (keys.values(row), buildValue, probeValue)
     }
-
-  private def int64(batch: ColumnBatch, ordinal: Int): Int64Column =
-    batch.columns.lift(ordinal) match
-      case Some(column: Int64Column) => column
-      case other => fail(s"expected Int64 at $ordinal, got $other")

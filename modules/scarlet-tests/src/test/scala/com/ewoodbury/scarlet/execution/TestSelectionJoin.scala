@@ -10,6 +10,8 @@ import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.columnar.ColumnPipeline.JoinInput
 import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.execution.BatchColumns.int32
+import com.ewoodbury.scarlet.execution.SuiteFixtures.published
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -498,17 +500,6 @@ class TestSelectionJoin
 
   private def triples(batches: Vector[ColumnBatch]): Seq[(Int, (Int, Int))] =
     batches.filter(_.length > 0).flatMap(batch => BatchCodec.decodeIntTriples(batch))
-
-  private def int32(batch: ColumnBatch, ordinal: Int): Int32Column =
-    batch.columns.lift(ordinal) match
-      case Some(column: Int32Column) => column
-      case other => fail(s"expected Int32 at $ordinal, got $other")
-
-  private def published[A](body: => A): Long =
-    ColumnMetrics.withSink(new CountingSink) {
-      val _ = body
-      ColumnMetrics.batchCount
-    }
 
   /**
    * Named erasure boundary. A join row may hold a null value. `productElement` reads it without

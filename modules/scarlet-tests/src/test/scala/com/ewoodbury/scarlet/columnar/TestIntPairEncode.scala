@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.columnar
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
+import com.ewoodbury.scarlet.execution.BatchColumns.int32
 import com.ewoodbury.scarlet.execution.NullIntPair
 
 /** Boxed int-pair encode. A null is a hole. [[BatchCodec.intPairs]] still unboxes. */
@@ -140,11 +141,6 @@ class TestIntPairEncode extends AnyFlatSpec with Matchers with NullIntPair:
 
   private def fullyPresent(batch: ColumnBatch): Boolean =
     batch.columns.forall(column => (0 until column.length).forall(column.isValid))
-
-  private def int32(batch: ColumnBatch, ordinal: Int): Int32Column =
-    batch.columns.lift(ordinal) match
-      case Some(column: Int32Column) => column
-      case other => fail(s"expected Int32 at $ordinal, got $other")
 
   /** Named erasure boundary. The value cell is a `String`, not an `Int`. */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))

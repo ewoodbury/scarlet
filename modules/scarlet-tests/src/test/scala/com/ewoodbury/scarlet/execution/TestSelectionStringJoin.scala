@@ -10,6 +10,8 @@ import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.columnar.StringHashJoin.StringJoinInput
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.execution.BatchColumns.int32
+import com.ewoodbury.scarlet.execution.SuiteFixtures.published
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -530,11 +532,6 @@ class TestSelectionStringJoin
     case (column: DictUtf8Column) :: _ => column
     case other => fail(s"expected a dictionary key, found $other")
 
-  private def int32(batch: ColumnBatch, ordinal: Int): Int32Column =
-    batch.columns.lift(ordinal) match
-      case Some(column: Int32Column) => column
-      case other => fail(s"expected Int32 at $ordinal, got $other")
-
   @SuppressWarnings(Array("org.wartremover.warts.Equals"))
   private def rowOf(keys: DictUtf8Column, text: String): Int =
     (0 until keys.length)
@@ -549,12 +546,6 @@ class TestSelectionStringJoin
       Vector(keys, values),
       keys.length,
     )
-
-  private def published[A](body: => A): Long =
-    ColumnMetrics.withSink(new CountingSink) {
-      val _ = body
-      ColumnMetrics.batchCount
-    }
 
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   private def nullKey(value: Int): (String, Int) = (null: String) -> value

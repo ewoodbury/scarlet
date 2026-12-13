@@ -5,6 +5,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, TypedJoin}
+import com.ewoodbury.scarlet.execution.BatchColumns.int32
 import com.ewoodbury.scarlet.execution.{ColumnarPlanner, NullIntPair}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -344,11 +345,6 @@ class TestSortMergeJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEac
 
   private def cell(column: Int32Column, row: Int): Option[Int] =
     if (column.isValid(row)) then Some(column.values(row)) else None
-
-  private def int32(batch: ColumnBatch, ordinal: Int): Int32Column =
-    batch.columns.lift(ordinal) match
-      case Some(column: Int32Column) => column
-      case other => fail(s"expected Int32 at $ordinal, got $other")
 
   private def nonDecreasing(parts: Seq[Partition[(Int, (Int, Int))]]): Unit =
     parts.foreach { part =>

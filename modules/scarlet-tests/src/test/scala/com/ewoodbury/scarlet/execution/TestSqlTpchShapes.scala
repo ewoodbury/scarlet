@@ -5,6 +5,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.execution.SuiteFixtures.dayOf
 import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
@@ -64,10 +65,6 @@ class TestSqlTpchShapes extends AnyFlatSpec with Matchers with SqlBatch:
     Sql.run(sql, tables) match
       case SqlResult.Rows(result) => result.collect().toList.map(_.cells)
       case SqlResult.Value(_, _) => fail(s"expected rows: $sql")
-
-  private def dayOf(text: String): Int = DateRule.parseDay(text) match
-    case Some(day) => day
-    case None => fail(s"$text is not a date")
 
   private def query4: String =
     """select o_orderpriority, count(*) as order_count

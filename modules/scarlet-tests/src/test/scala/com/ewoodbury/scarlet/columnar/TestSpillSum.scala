@@ -7,6 +7,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.execution.BatchColumns.{int32, int64}
 
 class TestSpillSum extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -209,16 +210,6 @@ class TestSpillSum extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         val _ = Files.deleteIfExists(path)
       }
       val _ = Files.deleteIfExists(dir)
-
-  private def int32(batch: ColumnBatch, ordinal: Int): Int32Column =
-    batch.columns.lift(ordinal) match
-      case Some(column: Int32Column) => column
-      case other => fail(s"expected Int32 at $ordinal, got $other")
-
-  private def int64(batch: ColumnBatch, ordinal: Int): Int64Column =
-    batch.columns.lift(ordinal) match
-      case Some(column: Int64Column) => column
-      case other => fail(s"expected Int64 at $ordinal, got $other")
 
   "spill disabled" should "ignore a tiny budget and write no files" in {
     val batches = twoPasses

@@ -6,6 +6,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.execution.BatchColumns.{int32, int64}
 
 class TestHashAggregate extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -309,13 +310,3 @@ class TestHashAggregate extends AnyFlatSpec with Matchers with BeforeAndAfterEac
       val value = if (values.isValid(row)) Some(values.values(row)) else None
       key -> value
     }.toMap
-
-  private def int32(batch: ColumnBatch, ordinal: Int): Int32Column =
-    batch.columns.lift(ordinal) match
-      case Some(column: Int32Column) => column
-      case other => fail(s"expected Int32 at $ordinal, got $other")
-
-  private def int64(batch: ColumnBatch, ordinal: Int): Int64Column =
-    batch.columns.lift(ordinal) match
-      case Some(column: Int64Column) => column
-      case other => fail(s"expected Int64 at $ordinal, got $other")

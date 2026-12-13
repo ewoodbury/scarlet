@@ -9,6 +9,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{ExecutionService, ScarletConf}
+import com.ewoodbury.scarlet.execution.SuiteFixtures.published
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -378,9 +379,3 @@ class TestSelectionReduce
     case null => None
     case value: Int => Some(value)
     case other => fail(s"expected an int cell, found $other")
-
-  private def published[A](body: => A): Long =
-    ColumnMetrics.withSink(new CountingSink) {
-      val _ = body
-      ColumnMetrics.batchCount
-    }

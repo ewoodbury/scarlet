@@ -5,6 +5,8 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
+import com.ewoodbury.scarlet.execution.BatchColumns.int32
+
 /**
  * The all-valid scan and the bit-testing scan keep the same rows.
  *
@@ -390,8 +392,3 @@ class TestDenseScan extends AnyFlatSpec with Matchers:
       val probeValue = if (probeValues.isValid(row)) Some(probeValues.values(row)) else None
       (keys.values(row), buildValue, probeValue)
     }
-
-  private def int32(batch: ColumnBatch, ordinal: Int): Int32Column =
-    batch.columns.lift(ordinal) match
-      case Some(column: Int32Column) => column
-      case other => fail(s"expected Int32 at $ordinal, got $other")

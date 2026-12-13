@@ -8,6 +8,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.execution.SuiteFixtures.columnar
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -89,12 +90,6 @@ class TestRandomizedNarrow extends AnyFlatSpec with Matchers with BeforeAndAfter
 
   private def groupedInts(rows: Seq[(Int, Iterable[Int])]): Map[Int, List[Int]] =
     rows.map { case (key, values) => key -> values.toList.sorted }.toMap
-
-  private def columnar[A](collection: DistCollection[A]): Seq[A] =
-    val ran = ColumnarPlanner
-      .tryRun(collection.plan)
-      .getOrElse(fail(s"stayed on the row path: ${collection.plan}"))
-    ran.flatMap(_.data).toList
 
   private def rowLong(body: => Long): Long =
     val saved = ScarletConf.get

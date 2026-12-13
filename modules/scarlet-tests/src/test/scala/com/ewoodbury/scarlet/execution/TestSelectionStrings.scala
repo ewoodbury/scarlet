@@ -8,6 +8,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.{DictionaryStringPredicate, DistCollection}
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.execution.SuiteFixtures.published
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -483,12 +484,6 @@ class TestSelectionStrings
     ColumnMetrics.withSink(new CountingSink) {
       val value = body
       (value, ColumnMetrics.batchCount, ColumnMetrics.decodedValueCount)
-    }
-
-  private def published[A](body: => A): Long =
-    ColumnMetrics.withSink(new CountingSink) {
-      val _ = body
-      ColumnMetrics.batchCount
     }
 
   private def groupedStrings(rows: Iterable[(String, Iterable[Int])]): Map[String, Seq[Int]] =

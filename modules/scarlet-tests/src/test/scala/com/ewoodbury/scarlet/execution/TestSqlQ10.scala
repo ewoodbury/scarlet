@@ -5,6 +5,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.execution.SuiteFixtures.dayOf
 import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
@@ -97,10 +98,6 @@ class TestSqlQ10 extends AnyFlatSpec with Matchers with SqlBatch:
         WideInput.strings("n_name", Array("FRANCE")),
       ),
     )
-
-  private def dayOf(text: String): Int = DateRule.parseDay(text) match
-    case Some(day) => day
-    case None => fail(s"$text is not a date")
 
   private def columns(inputs: WideInput*): DistCollection[WideRow] =
     DistCollection.ofColumns(inputs.toVector, 1)
