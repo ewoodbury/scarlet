@@ -14,11 +14,11 @@ private[execution] object BoolPipeline:
 
   def lower(
       child: PhysicalOp,
-      steps: List[ColumnarPlanner.ElementStep],
+      steps: List[PlanNarrow.ElementStep],
   ): Option[PhysicalOp] =
     steps.foldLeft(Option(child)) { (current, step) =>
       step match
-        case ColumnarPlanner.ElementStep.Filter(predicate) =>
+        case PlanNarrow.ElementStep.Filter(predicate) =>
           current.map(op => PhysicalOp.Filter(op, PhysicalOp.Slot.Element, predicate))
-        case ColumnarPlanner.ElementStep.Project(_) => None
+        case PlanNarrow.ElementStep.Project(_) => None
     }

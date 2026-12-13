@@ -89,7 +89,7 @@ private[execution] object ColumnarQuery:
    */
   private def trailingCount(plan: Plan[_], op: PhysicalOp): Option[Long] = op match
     case PhysicalOp.Pipeline(child, steps) =>
-      val base = ColumnarPlanner.below(plan, steps.size)
+      val base = PlanNarrow.below(plan, steps.size)
       if aligned(base, child) then
         Some(ColumnarPlanner.foldInterpreted(child)(countLonger(_, steps)))
       else if longAligned(base, child) then
@@ -103,7 +103,7 @@ private[execution] object ColumnarQuery:
    */
   private def countLiteralStrings(plan: Plan[_], op: PhysicalOp): Option[Long] =
     literalBase(op, 0).flatMap { (baseOp, depth) =>
-      val (basePlan, steps) = ColumnarPlanner.elementSteps(plan, Int.MaxValue)
+      val (basePlan, steps) = PlanNarrow.elementSteps(plan, Int.MaxValue)
       val groups = PredicatePlan.compile(op).flatMap { compiled =>
         if compiled.atoms.length == depth then PredicatePlan.literalGroups(compiled) else None
       }
@@ -153,11 +153,11 @@ private[execution] object ColumnarQuery:
    * [[countLongs]] stays one walk. Neither writes the column, including a chain of five or six
    * steps.
    */
-  def sumInts(morsel: Morsel, steps: List[ColumnarPlanner.ElementStep]): Long =
+  def sumInts(morsel: Morsel, steps: List[PlanNarrow.ElementStep]): Long =
     val column = Int32Pipeline.singleInt(morsel.batch)
     val start = morsel.start
     val length = morsel.length
-    import ColumnarPlanner.ElementStep.*
+    import PlanNarrow.ElementStep.*
 
     def pred(fn: Any): ColumnKernel.Int32Predicate =
       val function = fn.asInstanceOf[Int => Boolean]
@@ -233,11 +233,11 @@ private[execution] object ColumnarQuery:
    * Sum an int chain that `lower` split after four steps. Five projects use the specialized loop.
    * Any other chain, including a filter among the steps, walks the steps and does not write.
    */
-  def sumLonger(morsel: Morsel, steps: List[ColumnarPlanner.ElementStep]): Long =
+  def sumLonger(morsel: Morsel, steps: List[PlanNarrow.ElementStep]): Long =
     val column = Int32Pipeline.singleInt(morsel.batch)
     val start = morsel.start
     val length = morsel.length
-    import ColumnarPlanner.ElementStep.*
+    import PlanNarrow.ElementStep.*
 
     steps match
       case List(Project(a), Project(b), Project(c), Project(d), Project(e)) =>
@@ -256,7 +256,7 @@ private[execution] object ColumnarQuery:
    * Count without writing the chain, including two to four steps. A filter drops rows. A map-only
    * chain keeps null slots.
    */
-  def countLonger(morsel: Morsel, steps: List[ColumnarPlanner.ElementStep]): Long =
+  def countLonger(morsel: Morsel, steps: List[PlanNarrow.ElementStep]): Long =
     val column = Int32Pipeline.singleInt(morsel.batch)
     val start = morsel.start
     val length = morsel.length
@@ -296,18 +296,18 @@ private[execution] object ColumnarQuery:
     val function = fn.asInstanceOf[Int => Int]
     value => function(value)
 
-  private def hasFilter(steps: List[ColumnarPlanner.ElementStep]): Boolean =
+  private def hasFilter(steps: List[PlanNarrow.ElementStep]): Boolean =
     steps.exists {
-      case ColumnarPlanner.ElementStep.Filter(_) => true
-      case ColumnarPlanner.ElementStep.Project(_) => false
+      case PlanNarrow.ElementStep.Filter(_) => true
+      case PlanNarrow.ElementStep.Project(_) => false
     }
 
-  private def compile(steps: List[ColumnarPlanner.ElementStep]): List[Int => Long] =
+  private def compile(steps: List[PlanNarrow.ElementStep]): List[Int => Long] =
     steps.map {
-      case ColumnarPlanner.ElementStep.Filter(fn) =>
+      case PlanNarrow.ElementStep.Filter(fn) =>
         val predicate = fn.asInstanceOf[Int => Boolean]
         (value: Int) => if (predicate(value)) then Int32Pipeline.encoded(value) else 0L
-      case ColumnarPlanner.ElementStep.Project(fn) =>
+      case PlanNarrow.ElementStep.Project(fn) =>
         val mapper = fn.asInstanceOf[Int => Int]
         (value: Int) => Int32Pipeline.encoded(mapper(value))
     }
@@ -322,30 +322,30 @@ private[execution] object ColumnarQuery:
         else runSteps(rest, (encoded >> 1).toInt)
 
   /** Wrapping long sum. Does not write the chain. Specialized lengths unroll; the rest walk. */
-  def sumLongs(morsel: Morsel, steps: List[ColumnarPlanner.ElementStep]): Long =
+  def sumLongs(morsel: Morsel, steps: List[PlanNarrow.ElementStep]): Long =
     val column = Int64Pipeline.single(morsel.batch)
     Int64Pipeline.sum(column, morsel.start, morsel.length, longSteps(steps))
 
   /** Long count without writing the chain. A map-only chain keeps null slots. */
-  def countLongs(morsel: Morsel, steps: List[ColumnarPlanner.ElementStep]): Long =
+  def countLongs(morsel: Morsel, steps: List[PlanNarrow.ElementStep]): Long =
     val column = Int64Pipeline.single(morsel.batch)
     Int64Pipeline.count(column, morsel.start, morsel.length, longSteps(steps))
 
-  private def longSteps(steps: List[ColumnarPlanner.ElementStep]): List[Int64Pipeline.Step] =
+  private def longSteps(steps: List[PlanNarrow.ElementStep]): List[Int64Pipeline.Step] =
     steps.map {
-      case ColumnarPlanner.ElementStep.Filter(fn) =>
+      case PlanNarrow.ElementStep.Filter(fn) =>
         // Named erasure boundary. A long filter is a runtime cast. A mistyped predicate throws
         // ClassCastException when the action runs, and that exception propagates.
         val predicate = fn.asInstanceOf[Long => Boolean]
         Int64Pipeline.Step.Filter(value => predicate(value))
-      case ColumnarPlanner.ElementStep.Project(fn) =>
+      case PlanNarrow.ElementStep.Project(fn) =>
         // Named erasure boundary. declaredElement required apply$mcJJ$sp before this plan lowered.
         val mapper = fn.asInstanceOf[Long => Long]
         Int64Pipeline.Step.Project(value => mapper(value))
     }
 
-  def sumFloats(batch: ColumnBatch, steps: List[ColumnarPlanner.ElementStep]): Double =
-    import ColumnarPlanner.ElementStep.*
+  def sumFloats(batch: ColumnBatch, steps: List[PlanNarrow.ElementStep]): Double =
+    import PlanNarrow.ElementStep.*
 
     def pred(fn: Any): ColumnKernel.Float64Predicate =
       val function = fn.asInstanceOf[Double => Boolean]
@@ -424,18 +424,18 @@ private[execution] object ColumnarQuery:
    * groups. [[longs]] runs the [[Int64Pipeline]] scan. An int or float scan covers only the morsel
    * range.
    */
-  def ints(morsel: Morsel, steps: List[ColumnarPlanner.ElementStep]): ColumnBatch =
+  def ints(morsel: Morsel, steps: List[PlanNarrow.ElementStep]): ColumnBatch =
     chunked(morsel, steps)(fusedInts)
 
-  def floats(morsel: Morsel, steps: List[ColumnarPlanner.ElementStep]): ColumnBatch =
+  def floats(morsel: Morsel, steps: List[PlanNarrow.ElementStep]): ColumnBatch =
     chunked(morsel, steps)(fusedFloats)
 
-  def strings(morsel: Morsel, steps: List[ColumnarPlanner.ElementStep]): ColumnBatch =
+  def strings(morsel: Morsel, steps: List[PlanNarrow.ElementStep]): ColumnBatch =
     chunked(morsel, steps)(fusedStrings)
 
   /** A chain past four steps runs as fused four-step groups, each over the last group's batch. */
-  private def chunked(morsel: Morsel, steps: List[ColumnarPlanner.ElementStep])(
-      fused: (Morsel, List[ColumnarPlanner.ElementStep]) => ColumnBatch,
+  private def chunked(morsel: Morsel, steps: List[PlanNarrow.ElementStep])(
+      fused: (Morsel, List[PlanNarrow.ElementStep]) => ColumnBatch,
   ): ColumnBatch =
     if steps.sizeIs <= 4 then fused(morsel, steps)
     else
@@ -443,8 +443,8 @@ private[execution] object ColumnarQuery:
         fused(Morsel(batch, 0, batch.length), group)
       }
 
-  private def fusedInts(morsel: Morsel, steps: List[ColumnarPlanner.ElementStep]): ColumnBatch =
-    import ColumnarPlanner.ElementStep.*
+  private def fusedInts(morsel: Morsel, steps: List[PlanNarrow.ElementStep]): ColumnBatch =
+    import PlanNarrow.ElementStep.*
 
     def pred(fn: Any): ColumnKernel.Int32Predicate =
       val function = fn.asInstanceOf[Int => Boolean]
@@ -519,8 +519,8 @@ private[execution] object ColumnarQuery:
         throw new IllegalStateException(s"unsupported ints pipeline of length ${steps.length}")
 
   /** Scans the morsel. The first step reads that range. Later steps read the owned batch. */
-  def longs(morsel: Morsel, steps: List[ColumnarPlanner.ElementStep]): ColumnBatch =
-    import ColumnarPlanner.ElementStep.*
+  def longs(morsel: Morsel, steps: List[PlanNarrow.ElementStep]): ColumnBatch =
+    import PlanNarrow.ElementStep.*
 
     Int64Pipeline(
       morsel,
@@ -537,8 +537,8 @@ private[execution] object ColumnarQuery:
     )
 
   /** One fused scan of the morsel. The output batch covers only that range. */
-  private def fusedFloats(morsel: Morsel, steps: List[ColumnarPlanner.ElementStep]): ColumnBatch =
-    import ColumnarPlanner.ElementStep.*
+  private def fusedFloats(morsel: Morsel, steps: List[PlanNarrow.ElementStep]): ColumnBatch =
+    import PlanNarrow.ElementStep.*
 
     def pred(fn: Any): ColumnKernel.Float64Predicate =
       val function = fn.asInstanceOf[Double => Boolean]
@@ -616,8 +616,8 @@ private[execution] object ColumnarQuery:
    * One fused scan of the morsel. A project runs on empty cells and builds a new dictionary. A
    * filter-only chain shares the input dictionary.
    */
-  private def fusedStrings(morsel: Morsel, steps: List[ColumnarPlanner.ElementStep]): ColumnBatch =
-    import ColumnarPlanner.ElementStep.*
+  private def fusedStrings(morsel: Morsel, steps: List[PlanNarrow.ElementStep]): ColumnBatch =
+    import PlanNarrow.ElementStep.*
 
     def pred(fn: Any): ColumnKernel.Utf8Predicate =
       val function = fn.asInstanceOf[String => Boolean]

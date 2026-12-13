@@ -216,7 +216,7 @@ class TestMorselScans extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
     mappedCalls.get() shouldBe 3
 
     val filteredCalls = new AtomicInteger
-    val keep = ColumnarPlanner.ElementStep.Filter(keepInts(filteredCalls))
+    val keep = PlanNarrow.ElementStep.Filter(keepInts(filteredCalls))
     ColumnarQuery.countLonger(morsel, List(keep)) shouldBe 3L
     filteredCalls.get() shouldBe 3
     filteredCalls.set(0)
@@ -228,8 +228,8 @@ class TestMorselScans extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
     ColumnarQuery.sumInts(
       morsel,
       List(
-        ColumnarPlanner.ElementStep.Filter(keepInts(hotCalls)),
-        ColumnarPlanner.ElementStep.Project(projectInts(projectedCalls)),
+        PlanNarrow.ElementStep.Filter(keepInts(hotCalls)),
+        PlanNarrow.ElementStep.Project(projectInts(projectedCalls)),
       ),
     ) shouldBe presentSum
     hotCalls.get() shouldBe 3
@@ -237,7 +237,7 @@ class TestMorselScans extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
 
     val longMorsel = ranged(longColumn)
     val longCalls = new AtomicInteger
-    val project = ColumnarPlanner.ElementStep.Project(projectLongs(longCalls))
+    val project = PlanNarrow.ElementStep.Project(projectLongs(longCalls))
     ColumnarQuery.countLongs(longMorsel, List(project)) shouldBe 4L
     longCalls.get() shouldBe 3
     longCalls.set(0)
@@ -245,7 +245,7 @@ class TestMorselScans extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
     longCalls.get() shouldBe 3
 
     val predicateCalls = new AtomicInteger
-    val predicate = ColumnarPlanner.ElementStep.Filter(keepLongs(predicateCalls))
+    val predicate = PlanNarrow.ElementStep.Filter(keepLongs(predicateCalls))
     ColumnarQuery.countLongs(longMorsel, List(predicate)) shouldBe 3L
     predicateCalls.get() shouldBe 3
     predicateCalls.set(0)

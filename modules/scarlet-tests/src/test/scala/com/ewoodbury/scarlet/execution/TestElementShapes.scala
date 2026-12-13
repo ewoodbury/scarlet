@@ -4,7 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.execution.ColumnarPlanner.ElementStep
+import com.ewoodbury.scarlet.execution.PlanNarrow.ElementStep
 
 /**
  * The int, float, and string pipelines, and the int and float sums, each match the same

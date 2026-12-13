@@ -139,12 +139,12 @@ class TestProjectBinding extends BindingSources:
     Layout.known(child) shouldBe Layout.AssumedIntLong
     PhysicalSchema.isIntLongProject(child) shouldBe false
     ColumnBinding.resetChooseCallsForTest()
-    ProjectBinding.project(child, (row: Int) => row).shouldBeEmpty
+    PlanNarrow.project(child, (row: Int) => row).shouldBeEmpty
     ColumnBinding.chooseCallsForTest should be > 0
     ColumnBinding.asked(child, Operator.Project).shouldBeEmpty
     ColumnBinding.resetChooseCallsForTest()
-    ProjectBinding
-      .pipeline(child, List.fill(2)(ColumnarPlanner.ElementStep.Filter((_: Any) => true)))
+    PlanNarrow
+      .pipeline(child, List.fill(2)(PlanNarrow.ElementStep.Filter((_: Any) => true)))
       .shouldBeEmpty
     ColumnBinding.chooseCallsForTest should be > 0
     ColumnBinding.asked(child, Operator.Pipeline).shouldBeEmpty

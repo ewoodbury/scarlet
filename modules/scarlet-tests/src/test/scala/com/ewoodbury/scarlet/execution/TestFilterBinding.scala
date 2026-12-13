@@ -109,7 +109,7 @@ class TestFilterBinding extends BindingSources:
     Layout.known(child) shouldBe Layout.AssumedIntLong
     PhysicalSchema.isIntLongProject(child) shouldBe false
     ColumnBinding.resetChooseCallsForTest()
-    FilterBinding.slot(child, PhysicalOp.Slot.Key, (_: Int) => true).shouldBeEmpty
+    PlanNarrow.slotFilter(child, PhysicalOp.Slot.Key, (_: Int) => true).shouldBeEmpty
     ColumnBinding.chooseCallsForTest should be > 0
     ColumnBinding.asked(child, Operator.FilterKeys).shouldBeEmpty
   }

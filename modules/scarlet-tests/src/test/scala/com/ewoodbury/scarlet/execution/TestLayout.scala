@@ -50,7 +50,7 @@ class TestLayout extends AnyFlatSpec with Matchers:
     Layout.known(
       PhysicalOp.Pipeline(
         projected,
-        List.fill(2)(ColumnarPlanner.ElementStep.Filter((_: Any) => true)),
+        List.fill(2)(PlanNarrow.ElementStep.Filter((_: Any) => true)),
       ),
     ) shouldBe tripleColumns
     Layout.known(PhysicalOp.Union(projected, longs)) shouldBe tripleColumns

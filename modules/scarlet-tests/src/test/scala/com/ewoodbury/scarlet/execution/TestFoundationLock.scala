@@ -160,6 +160,6 @@ class TestFoundationLock extends FoundationPaths:
     child.kind shouldBe PhysicalOp.Kind.Pairs
     Layout.known(child) shouldBe Layout.AssumedIntLong
     ColumnBinding.resetChooseCallsForTest()
-    IntLongMapBinding.value(child, (v: Int) => v.toLong).shouldBeEmpty
+    PlanNarrow.intLongMapValue(child, (v: Int) => v.toLong).shouldBeEmpty
     ColumnBinding.chooseCallsForTest should be > 0
   }

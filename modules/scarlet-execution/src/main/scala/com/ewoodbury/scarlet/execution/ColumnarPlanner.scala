@@ -5,6 +5,8 @@ import scala.annotation.tailrec
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.*
 
+import PlanNarrow.ElementStep
+
 /**
  * Lowers typed plans to [[PhysicalOp]] and runs that tree on the columnar kernels.
  *
@@ -646,13 +648,13 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
     GroupedSumPeel.of(plan, query)
 
   /**
-   * True when grouped sum can read `source` as int pairs. [[ScanLowering.classify]] requires two
+   * True when grouped sum can read `source` as int pairs. [[PlanNarrow.classify]] requires two
    * `Int` cells, so a leading null is not a pair and the encode never runs. A 2-tuple whose cells
    * are `Int` or null is still a pair. The boxed scan keeps that null absent for grouped sum and
    * for the other actions that encode the same source.
    */
   private[execution] def groupedPairSource(source: Plan.Source[_]): Boolean =
-    ScanLowering.classify(source).contains(PhysicalOp.Kind.Pairs) || nullablePairWitness(source)
+    PlanNarrow.classify(source).contains(PhysicalOp.Kind.Pairs) || nullablePairWitness(source)
 
   private def nullablePairWitness(source: Plan.Source[_]): Boolean =
     val values = source.partitions.iterator.flatMap(_.data.iterator)
@@ -772,10 +774,6 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
       val partials = MorselScheduler.map(parts, parallelism)((_, part) => fn(part))
       partials.foldLeft(0.0)(_ + _)
 
-  private[execution] enum ElementStep:
-    case Filter(predicate: AnyRef)
-    case Project(mapper: AnyRef)
-
   private def accepted(
       plan: Plan[_],
       query: QueryContext,
@@ -790,7 +788,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
    * and present it as the result.
    */
   override protected def lowerPlan(plan: Plan[_]): Option[PhysicalOp] =
-    val (peeled, steps) = elementSteps(plan, Int.MaxValue)
+    val (peeled, steps) = PlanNarrow.elementSteps(plan, Int.MaxValue)
     // A map or filter peels off a typed aggregate or a typed sort and leaves the rel as the base.
     steps match
       case Nil => lowerPlanNode(peeled)
@@ -811,7 +809,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
     case Plan.RelOp(Rel.Sort(_, _, Some(kind)), Vector(source)) if keySortPresent(kind, source) =>
       SortLowering
         .lowerKind(kind, source, lowerPlan)
-        .flatMap(FilterBinding.fixed(_, PhysicalOp.Slot.Row, predicate))
+        .flatMap(PlanNarrow.fixedFilter(_, PhysicalOp.Slot.Row, predicate))
     case _ => None
 
   /** One row filter is admitted over an int, long, or string key sort with a present key. */
@@ -831,7 +829,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
    */
   private def presentSortKey(plan: Plan[_], kind: PhysicalOp.Kind): Boolean = plan match
     case source: Plan.Source[_] =>
-      if (!ScanLowering.classify(source).contains(kind)) then false
+      if (!PlanNarrow.classify(source).contains(kind)) then false
       else presentSourceKey(source, kind)
     case Plan.FilterOp(child, _) => presentSortKey(child, kind)
     case Plan.FilterKeysOp(child, _) => presentSortKey(child, kind)
@@ -861,7 +859,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
     case _ => false
 
   private def lowerSteps(base: Plan[_], steps: List[ElementStep]): Option[PhysicalOp] =
-    lowerChild(base).flatMap(child => lowerElementSteps(child, steps))
+    lowerChild(base).flatMap(child => PlanNarrow.lowerElementSteps(child, steps))
 
   /** A source cut into the same ranges as [[Morsels]] for the pair fold. */
   private enum PairPiece:

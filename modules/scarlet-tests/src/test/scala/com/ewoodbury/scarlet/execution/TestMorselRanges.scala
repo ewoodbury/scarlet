@@ -64,8 +64,8 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
     val fusedProjects = ColumnarQuery.ints(
       morsel,
       List(
-        ColumnarPlanner.ElementStep.Project((value: Int) => value + 1),
-        ColumnarPlanner.ElementStep.Project((value: Int) => value * 2),
+        PlanNarrow.ElementStep.Project((value: Int) => value + 1),
+        PlanNarrow.ElementStep.Project((value: Int) => value * 2),
       ),
     )
     val stepwiseProjects = ColumnKernel.projectInt32(
@@ -78,8 +78,8 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
     val fusedFilter = ColumnarQuery.ints(
       morsel,
       List(
-        ColumnarPlanner.ElementStep.Filter((value: Int) => value > 20),
-        ColumnarPlanner.ElementStep.Project((value: Int) => value * 2),
+        PlanNarrow.ElementStep.Filter((value: Int) => value > 20),
+        PlanNarrow.ElementStep.Project((value: Int) => value * 2),
       ),
     )
     val stepwiseFilter = ColumnKernel.projectInt32(
@@ -109,8 +109,8 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
     val mapped = ColumnarQuery.ints(
       Morsel(sparseBatch, 3, 3),
       List(
-        ColumnarPlanner.ElementStep.Filter(keep),
-        ColumnarPlanner.ElementStep.Project(project),
+        PlanNarrow.ElementStep.Filter(keep),
+        PlanNarrow.ElementStep.Project(project),
       ),
     )
 
@@ -178,8 +178,8 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
     val fusedProjects = ColumnarQuery.longs(
       morsel,
       List(
-        ColumnarPlanner.ElementStep.Project((value: Long) => value + 1L),
-        ColumnarPlanner.ElementStep.Project((value: Long) => value * 2L),
+        PlanNarrow.ElementStep.Project((value: Long) => value + 1L),
+        PlanNarrow.ElementStep.Project((value: Long) => value * 2L),
       ),
     )
     val stepwiseProjects = ColumnKernel.projectInt64(
@@ -192,8 +192,8 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
     val fusedFilter = ColumnarQuery.longs(
       morsel,
       List(
-        ColumnarPlanner.ElementStep.Filter((value: Long) => value > 20L),
-        ColumnarPlanner.ElementStep.Project((value: Long) => value * 2L),
+        PlanNarrow.ElementStep.Filter((value: Long) => value > 20L),
+        PlanNarrow.ElementStep.Project((value: Long) => value * 2L),
       ),
     )
     val stepwiseFilter = ColumnKernel.projectInt64(
@@ -223,8 +223,8 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
     val mapped = ColumnarQuery.longs(
       Morsel(sparseLongBatch, 3, 3),
       List(
-        ColumnarPlanner.ElementStep.Filter(keep),
-        ColumnarPlanner.ElementStep.Project(project),
+        PlanNarrow.ElementStep.Filter(keep),
+        PlanNarrow.ElementStep.Project(project),
       ),
     )
 
@@ -293,8 +293,8 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
     val fusedProjects = ColumnarQuery.floats(
       morsel,
       List(
-        ColumnarPlanner.ElementStep.Project(keepBits),
-        ColumnarPlanner.ElementStep.Project(keepBits),
+        PlanNarrow.ElementStep.Project(keepBits),
+        PlanNarrow.ElementStep.Project(keepBits),
       ),
     )
     val stepwiseProjects = ColumnKernel.projectFloat64(
@@ -311,8 +311,8 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
     val fusedFilter = ColumnarQuery.floats(
       morsel,
       List(
-        ColumnarPlanner.ElementStep.Filter((value: Double) => value > 20.0),
-        ColumnarPlanner.ElementStep.Project((value: Double) => value * 2.0),
+        PlanNarrow.ElementStep.Filter((value: Double) => value > 20.0),
+        PlanNarrow.ElementStep.Project((value: Double) => value * 2.0),
       ),
     )
     val stepwiseFilter = ColumnKernel.projectFloat64(
@@ -342,8 +342,8 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
     val mapped = ColumnarQuery.floats(
       Morsel(sparseFloatBatch, 3, 3),
       List(
-        ColumnarPlanner.ElementStep.Filter(keep),
-        ColumnarPlanner.ElementStep.Project(project),
+        PlanNarrow.ElementStep.Filter(keep),
+        PlanNarrow.ElementStep.Project(project),
       ),
     )
 
@@ -420,8 +420,8 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
     val piped = ColumnarQuery.strings(
       morsel,
       List(
-        ColumnarPlanner.ElementStep.Project(upper),
-        ColumnarPlanner.ElementStep.Project(upper),
+        PlanNarrow.ElementStep.Project(upper),
+        PlanNarrow.ElementStep.Project(upper),
       ),
     )
     val stepwise = ColumnKernel.projectUtf8(
@@ -457,8 +457,8 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
     val filtered = ColumnarQuery.strings(
       morsel,
       List(
-        ColumnarPlanner.ElementStep.Filter(keep),
-        ColumnarPlanner.ElementStep.Filter(keep),
+        PlanNarrow.ElementStep.Filter(keep),
+        PlanNarrow.ElementStep.Filter(keep),
       ),
     )
     utf8(filtered).dictionary should be theSameInstanceAs utf8(batch).dictionary
@@ -489,8 +489,8 @@ class TestMorselRanges extends AnyFlatSpec with Matchers with MorselFixture:
     val mapped = ColumnarQuery.strings(
       Morsel(sparseStringBatch, 3, 3),
       List(
-        ColumnarPlanner.ElementStep.Filter(keep),
-        ColumnarPlanner.ElementStep.Project(project),
+        PlanNarrow.ElementStep.Filter(keep),
+        PlanNarrow.ElementStep.Project(project),
       ),
     )
 

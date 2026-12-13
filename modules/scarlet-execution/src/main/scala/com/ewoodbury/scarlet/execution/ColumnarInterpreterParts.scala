@@ -239,7 +239,7 @@ private[execution] trait ColumnarInterpreterParts:
 
   protected def interpretPipeline(
       child: PhysicalOp,
-      steps: List[ColumnarPlanner.ElementStep],
+      steps: List[PlanNarrow.ElementStep],
       selectedPartition: Option[Int],
       preserveAbsence: Boolean,
       ordinals: Set[Int],
@@ -251,7 +251,7 @@ private[execution] trait ColumnarInterpreterParts:
 
   private def pipeline(
       columns: Columns,
-      steps: List[ColumnarPlanner.ElementStep],
+      steps: List[PlanNarrow.ElementStep],
   ): Columns =
     def rejected: Nothing =
       throw new IllegalStateException("pipeline expects an int, long, float, or string column")
