@@ -1,12 +1,10 @@
 package com.ewoodbury.scarlet.execution
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
@@ -15,21 +13,7 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * Count, sum, min, and max run in one pass. A null key is dropped. A null measure is counted and
  * skipped by sum, min, and max. The plan is not `GroupByKey`. Spill stays off.
  */
-class TestWideGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEach with ConfLifecycle:
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(
-      originalConf.copy(
-        columnarExecution = true,
-        columnarBatchSize = 8192,
-        threadPoolSize = 2,
-        defaultShufflePartitions = 4,
-        spillEnabled = false,
-      ),
-    )
-    ScarletRuntime.get.shuffle.clear()
+class TestWideGroup extends AnyFlatSpec with Matchers with WideSuiteSupport:
 
   "a wide int group" should "sum a second column without GroupByKey" in {
     val planned = table(
@@ -420,11 +404,3 @@ class TestWideGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
 
   private def table(key: WideInput, measure: WideInput): DistCollection[WideRow] =
     DistCollection.ofColumns(Vector(key, measure), 2)
-
-  private def both(planned: DistCollection[WideRow]): List[WideRow] =
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
-    val columnar = planned.collect().toList
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
-    val rows = planned.collect().toList
-    cells(columnar) shouldBe cells(rows)
-    columnar

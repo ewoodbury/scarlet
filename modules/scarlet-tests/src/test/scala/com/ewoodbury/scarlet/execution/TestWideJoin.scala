@@ -1,5 +1,4 @@
 package com.ewoodbury.scarlet.execution
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -7,7 +6,6 @@ import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.HashJoin
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
@@ -16,21 +14,7 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * The right side is the build. A null key is dropped. A null payload stays. Hash and broadcast
  * name the same multiset. The plan is not a ledger row. Spill stays off.
  */
-class TestWideJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEach with ConfLifecycle:
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(
-      originalConf.copy(
-        columnarExecution = true,
-        columnarBatchSize = 8192,
-        threadPoolSize = 2,
-        defaultShufflePartitions = 4,
-        spillEnabled = false,
-      ),
-    )
-    ScarletRuntime.get.shuffle.clear()
+class TestWideJoin extends AnyFlatSpec with Matchers with WideSuiteSupport:
 
   "a wide int join" should "match across partitions and keep a null payload" in {
     val left = side(
@@ -284,11 +268,3 @@ class TestWideJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEach wit
 
   private def side(key: WideInput, payload: WideInput): DistCollection[WideRow] =
     DistCollection.ofColumns(Vector(key, payload), 2)
-
-  private def both(planned: DistCollection[WideRow]): List[WideRow] =
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
-    val columnar = planned.collect().toList
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
-    val rows = planned.collect().toList
-    cells(columnar) shouldBe cells(rows)
-    columnar
