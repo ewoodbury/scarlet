@@ -12,40 +12,40 @@ import RunNarrow.{longPairsOf, pairsOf}
  * An int-pair stack of key and value slot atoms is counted by [[FoldedCount]]: the predicates run
  * inside the key scan and no survivor index is built. An owned int-pair scan is hashed from those
  * arrays. The encoded copy remains for a boxed row, a null, a sort, and a budget miss. One
- * [[Plan.MapValuesOp]] above that source is skipped when its child is not a map: the keys are
- * unchanged, so the scan reads the source key column and does not run the value function.
- * [[Plan.MapIntKeyOp]] changes the key. Int-slot filters under that one map are counted from the
- * source: the function runs once on each present survivor and is not inspected. A null key is
- * dropped and is not passed in. One key or value slot above that map is applied after the
- * function. A key slot sees the mapped key and is not called on a null. A value slot sees the
- * original value. The mapped pair batch is not published. A [[Plan.MapOp]] that is a pair
- * [[PhysicalOp.Project]] is counted from that project's input morsels. The interpreter's adapter
- * runs on every row, including a null key, and only the projected key is stored. The pair batch is
- * not published. The function is not inspected. A filter above an int project, a flatMap, and a
- * mapPartitions stay on the interpreted path. A long-pair [[PhysicalOp.Project]] uses
- * [[LongPairProject]] the same way and does not publish the pair batch. One key or value slot
- * above that long project is counted from the project's input: filters under the project stay a
- * survivor index, and the slot is applied to the projected key. A null projected value still
- * counts. A second slot, a whole-row filter above the project, and a second map stay interpreted.
- * [[LongHashCount.byKey]] counts a long scan or filter and does not see that project or that slot.
- * Two or more key or value slots above one long `mapValues` call [[LongHashCount.byKeySelected]].
- * [[LongHashCount.byKey]] does not run for that stack. One string-pair [[PhysicalOp.Project]] on a
- * scan or a string-pair filter stack is counted from that project's input. The adapter runs on
- * every row, including a null key, and only a present projected key is stored. Each partial owns
- * its dictionary. The pair batch is not published, and [[StringHashCount.byKey]] is not called.
- * The function is not inspected. A null projected value still counts. One key or value slot above
- * that project is counted from the project's input. The adapter runs on every row, including a
- * null key. The slot is applied to the projected pair. A null projected key is dropped and the key
- * predicate is not called. A null projected value still counts when the slot keeps the key, and a
- * value predicate is not called on it. The pair batch is not published, and
- * [[StringHashCount.byKey]] is not called. A second map stays on the published path. A second slot
- * above the project does not lower. Two or more slots above one string `mapValues` call
- * [[StringHashCount.byKeySelected]]. No filters, a whole-row or string step, a non-int slot, and a
- * null component the encoder throws on stay on the old path. That path partial-counts survivor
- * ids, including one row, key, or value filter. A scan and a non-pair child stay on the dense
- * count. The value column is not read on that path, so a null value still counts. A long count
- * publishes [[Columns.LongCounts]]. A string count publishes [[Columns.StringPairs]]. The stored
- * count is an `Int`. A null string key is dropped and `""` is kept.
+ * `mapValues` above that source is skipped when its child is not a map: the keys are unchanged, so
+ * the scan reads the source key column and does not run the value function. [[Plan.MapIntKeyOp]]
+ * changes the key. Int-slot filters under that one map are counted from the source: the function
+ * runs once on each present survivor and is not inspected. A null key is dropped and is not passed
+ * in. One key or value slot above that map is applied after the function. A key slot sees the
+ * mapped key and is not called on a null. A value slot sees the original value. The mapped pair
+ * batch is not published. A [[Plan.MapOp]] that is a pair [[PhysicalOp.Project]] is counted from
+ * that project's input morsels. The interpreter's adapter runs on every row, including a null key,
+ * and only the projected key is stored. The pair batch is not published. The function is not
+ * inspected. A filter above an int project, a flatMap, and a mapPartitions stay on the interpreted
+ * path. A long-pair [[PhysicalOp.Project]] uses [[LongPairProject]] the same way and does not
+ * publish the pair batch. One key or value slot above that long project is counted from the
+ * project's input: filters under the project stay a survivor index, and the slot is applied to the
+ * projected key. A null projected value still counts. A second slot, a whole-row filter above the
+ * project, and a second map stay interpreted. [[LongHashCount.byKey]] counts a long scan or filter
+ * and does not see that project or that slot. Two or more key or value slots above one long
+ * `mapValues` call [[LongHashCount.byKeySelected]]. [[LongHashCount.byKey]] does not run for that
+ * stack. One string-pair [[PhysicalOp.Project]] on a scan or a string-pair filter stack is counted
+ * from that project's input. The adapter runs on every row, including a null key, and only a
+ * present projected key is stored. Each partial owns its dictionary. The pair batch is not
+ * published, and [[StringHashCount.byKey]] is not called. The function is not inspected. A null
+ * projected value still counts. One key or value slot above that project is counted from the
+ * project's input. The adapter runs on every row, including a null key. The slot is applied to the
+ * projected pair. A null projected key is dropped and the key predicate is not called. A null
+ * projected value still counts when the slot keeps the key, and a value predicate is not called on
+ * it. The pair batch is not published, and [[StringHashCount.byKey]] is not called. A second map
+ * stays on the published path. A second slot above the project does not lower. Two or more slots
+ * above one string `mapValues` call [[StringHashCount.byKeySelected]]. No filters, a whole-row or
+ * string step, a non-int slot, and a null component the encoder throws on stay on the old path.
+ * That path partial-counts survivor ids, including one row, key, or value filter. A scan and a
+ * non-pair child stay on the dense count. The value column is not read on that path, so a null
+ * value still counts. A long count publishes [[Columns.LongCounts]]. A string count publishes
+ * [[Columns.StringPairs]]. The stored count is an `Int`. A null string key is dropped and `""` is
+ * kept.
  */
 private[execution] object RunCount:
 
@@ -121,9 +121,9 @@ private[execution] object RunCount:
 
   /**
    * True when [[tryFold]] has a source scan, or a pair project is counted without its batch. That
-   * is a non-empty int slot stack whose child is not a map, one [[Plan.MapValuesOp]] whose child
-   * is not a map, one [[Plan.MapIntKeyOp]] whose filters are int slots and whose child is not a
-   * map, or one pair [[Plan.MapOp]]. A value or row filter above the value map, a second map under
+   * is a non-empty int slot stack whose child is not a map, one `mapValues` whose child is not a
+   * map, one [[Plan.MapIntKeyOp]] whose filters are int slots and whose child is not a map, or one
+   * pair [[Plan.MapOp]]. A value or row filter above the value map, a second map under
    * [[Plan.MapIntKeyOp]], and a dense scan with no map are false. Budget, a null sort key, and a
    * null the encoder throws are decided in [[columns]], which returns to the index path.
    */
@@ -514,8 +514,8 @@ private[execution] object RunCount:
 
   /**
    * Plan under the filters, the physical child to scan, and the steps that apply to that scan. One
-   * [[Plan.MapValuesOp]] is removed when its child is not a map and every filter above it is an
-   * int key slot. The steps under the map stay, in source order, ahead of those key slots.
+   * A `mapValues` is removed when its child is not a map and every filter above it is an int key
+   * slot. The steps under the map stay, in source order, ahead of those key slots.
    */
   private def foldTarget(
       child: PhysicalOp,

@@ -422,7 +422,7 @@ final case class DistCollection[A](plan: Plan[A]):
    * new DistCollection representing the result of the map. Does not trigger computation.
    */
   def mapValues[K, V, B](f: V => B)(using ev: A =:= (K, V)): DistCollection[(K, B)] =
-    DistCollection(Plan.MapValuesOp(kvPlan, f))
+    DistCollection(TypedKeyValue.mapValues(kvPlan, f))
 
   /**
    * Maps the key of an `(Int, Int)` pair. A null key stays null and `f` is not called. The value

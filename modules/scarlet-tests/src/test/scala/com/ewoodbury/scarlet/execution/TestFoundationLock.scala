@@ -3,7 +3,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink}
-import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.core.{ColumnPick, Expr, Partition, Plan, Rel}
 import com.ewoodbury.scarlet.execution.schema.*
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -12,8 +12,8 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  *
  * The [[PhysicalOp]] class and the stored form name the kernel. A collect that matches the row
  * path is not enough: a kind match can build [[PhysicalOp.IntLongMapValue]] without
- * [[PlanInfo.choose]], and a widened plan can publish no batch. The row collect is a real run
- * with columnar execution off.
+ * [[PlanInfo.choose]], and a widened plan can publish no batch. The row collect is a real run with
+ * columnar execution off.
  */
 class TestFoundationLock extends FoundationPaths:
 
@@ -89,8 +89,11 @@ class TestFoundationLock extends FoundationPaths:
     val mapped = intPairs.mapValues((value: Int) => value.toString)
     PhysicalPlanner.lower(mapped.plan).shouldBeEmpty
     mapped.plan match
-      case Plan.MapValuesOp(source, f) =>
-        RowBoundary.mapValues(source, f, QueryContext.compatibility).isDefined shouldBe true
+      case Plan.RelOp(
+            Rel.Project(_, Vector((Expr.Opaque(f, _, _, _), _)), Some(ColumnPick.Value)),
+            Vector(source),
+          ) =>
+        rowMapValues(source, f).isDefined shouldBe true
       case other => fail(s"expected mapValues, got $other")
     val rows = columnar {
       ColumnMetrics.withSink(new CountingSink) {
@@ -159,3 +162,20 @@ class TestFoundationLock extends FoundationPaths:
     PlanNarrow.intLongMapValue(child, (v: Int) => v.toLong).shouldBeEmpty
     PlanInfo.chooseCallsForTest should be > 0
   }
+
+  /**
+   * The row boundary's read of a `mapValues` plan. Plan is invariant, and the rel spec stores the
+   * closure as [[scala.AnyRef]], so the source and the closure cross a named erasure boundary:
+   * [[RowBoundary.mapValues]] applies the closure to the decoded pairs, as it always has.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
+  private def rowMapValues(
+      source: Plan[?],
+      fn: AnyRef,
+  ): Option[Seq[Partition[?]]] =
+    RowBoundary
+      .mapValues(
+        source.asInstanceOf[Plan[(Any, Any)]],
+        fn.asInstanceOf[Any => Any],
+        QueryContext.compatibility,
+      )

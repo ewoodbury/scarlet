@@ -245,10 +245,10 @@ private[execution] object RunAction:
       case (
             Plan.RelOp(
               Rel.Project(_, _, Some(ColumnPick.Value)),
-              Vector(Plan.MapValuesOp(source, _)),
+              Vector(Plan.RelOp(Rel.Project(_, spec, Some(ColumnPick.Value)), Vector(_))),
             ),
             PhysicalOp.Column(PhysicalOp.MapValue(child, mapper), 1),
-          ) if child.kind eq PhysicalOp.Kind.Pairs =>
+          ) if spec.nonEmpty && (child.kind eq PhysicalOp.Kind.Pairs) =>
         // Named erasure boundary. The descriptor check verified the declared `Int => Int` shape
         // before lowering, so this cast is safe.
         @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
@@ -274,9 +274,9 @@ private[execution] object RunAction:
           ) =>
         sumPairColumn(child, ordinal = 0)
       case (
-            Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Value)), Vector(_)),
+            Plan.RelOp(Rel.Project(_, spec, Some(ColumnPick.Value)), Vector(_)),
             PhysicalOp.Column(child, 1),
-          ) if child.kind ne PhysicalOp.Kind.StringPairs =>
+          ) if spec.isEmpty && (child.kind ne PhysicalOp.Kind.StringPairs) =>
         sumPairColumn(child, ordinal = 1)
       case _ =>
         ColumnReduce.sumInt32(

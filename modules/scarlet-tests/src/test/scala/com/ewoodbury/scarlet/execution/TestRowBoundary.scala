@@ -5,7 +5,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink}
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -219,8 +219,11 @@ class TestRowBoundary
     PhysicalPlanner.lower(mapped.plan).isDefined shouldBe false
     PhysicalPlanner.lower(scanned.plan).isDefined shouldBe true
     mapped.plan match
-      case Plan.MapValuesOp(source, f) =>
-        RowBoundary.mapValues(source, f, QueryContext.compatibility).isDefined shouldBe true
+      case Plan.RelOp(
+            Rel.Project(_, Vector((Expr.Opaque(f, _, _, _), _)), Some(ColumnPick.Value)),
+            Vector(source),
+          ) =>
+        rowMapValues(source, f).isDefined shouldBe true
       case other => fail(s"expected mapValues, got $other")
 
     val sink = new CountingSink
@@ -268,8 +271,11 @@ class TestRowBoundary
       scanned.filterKeys((key: Int) => key >= 0).mapValues((value: Int) => value.toString)
     PhysicalPlanner.lower(mapped.plan, QueryContext.compatibility).isEmpty shouldBe true
     mapped.plan match
-      case Plan.MapValuesOp(source, f) =>
-        RowBoundary.mapValues(source, f, QueryContext.compatibility).shouldBeEmpty
+      case Plan.RelOp(
+            Rel.Project(_, Vector((Expr.Opaque(f, _, _, _), _)), Some(ColumnPick.Value)),
+            Vector(source),
+          ) =>
+        rowMapValues(source, f).shouldBeEmpty
       case other => fail(s"expected mapValues, got $other")
     val found = collect(mapped).map(showCell)
     found shouldBe row(collect(mapped).map(showCell))
@@ -289,3 +295,20 @@ class TestRowBoundary
       case Plan.FlatMapOp(source, f) =>
         RowBoundary.flatMap(source, f, QueryContext.compatibility).shouldBeEmpty
       case other => fail(s"expected flatMap, got $other")
+
+  /**
+   * The row boundary's read of a `mapValues` plan. Plan is invariant, and the rel spec stores the
+   * closure as [[scala.AnyRef]], so the source and the closure cross a named erasure boundary:
+   * [[RowBoundary.mapValues]] applies the closure to the decoded pairs, as it always has.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
+  private def rowMapValues(
+      source: Plan[?],
+      fn: AnyRef,
+  ): Option[Seq[Partition[?]]] =
+    RowBoundary
+      .mapValues(
+        source.asInstanceOf[Plan[(Any, Any)]],
+        fn.asInstanceOf[Any => Any],
+        QueryContext.compatibility,
+      )

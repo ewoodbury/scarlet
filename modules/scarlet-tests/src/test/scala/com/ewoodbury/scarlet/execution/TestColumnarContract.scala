@@ -85,7 +85,7 @@ class TestColumnarContract
       TypedKeyValue.filterSlot(pairSource, ColumnPick.Value, (value: Int) => value > 10)
     val keys = TypedKeyValue.keys(pairSource)
     val values = TypedKeyValue.values(pairSource)
-    val mapValues = Plan.MapValuesOp(pairSource, (value: Int) => value + 1)
+    val mapValues = TypedKeyValue.mapValues(pairSource, (value: Int) => value + 1)
     val mapIntKey = Plan.MapIntKeyOp(pairSource, (key: Int) => key % 100)
     val pairMap = Plan.MapOp(pairSource, (pair: (Int, Int)) => (pair._1 + 1, pair._2 + pair._1))
     val mappedKeys = Plan.MapOp(keys, (key: Int) => key + 1)
@@ -94,7 +94,7 @@ class TestColumnarContract
       TypedKeyValue.filterSlot(mapValues, ColumnPick.Value, (value: Int) => value > 0)
     val longKeys = TypedKeyValue.keys(longPairSource)
     val longValues = TypedKeyValue.values(longPairSource)
-    val longMapValues = Plan.MapValuesOp(longPairSource, (value: Long) => value + 1L)
+    val longMapValues = TypedKeyValue.mapValues(longPairSource, (value: Long) => value + 1L)
     val longPairFilter =
       Plan.FilterOp(longPairSource, (pair: (Long, Long)) => pair._1 > 0L)
     val longKeyFilter =
@@ -145,7 +145,7 @@ class TestColumnarContract
     val stringTripleLayout = Layout.StringTriple(ScarletConf.get.columnarBatchSize)
     val stringKeys = TypedKeyValue.keys(stringKeySource)
     val stringValues = TypedKeyValue.values(stringKeySource)
-    val stringPairMapValues = Plan.MapValuesOp(stringKeySource, (value: Int) => value + 1)
+    val stringPairMapValues = TypedKeyValue.mapValues(stringKeySource, (value: Int) => value + 1)
     val stringPairMap =
       Plan.MapOp(stringKeySource, (pair: (String, Int)) => (pair._1 + "!", pair._2))
 
@@ -287,7 +287,7 @@ class TestColumnarContract
       AcceptedCase("int mapValues", mapValues, narrowInfo(2, layout), Some("MapValue(Scan)")),
       AcceptedCase(
         "int mapValues to long",
-        Plan.MapValuesOp(pairSource, (value: Int) => value.toLong),
+        TypedKeyValue.mapValues(pairSource, (value: Int) => value.toLong),
         narrowInfo(2, layout),
         Some("IntLongMapValue(Scan)"),
       ),
@@ -594,7 +594,7 @@ class TestColumnarContract
       AcceptedCase(
         "int mapValues to long reduceByKey",
         TypedAggregate.reduce(
-          Plan.MapValuesOp(pairSource, (value: Int) => value.toLong),
+          TypedKeyValue.mapValues(pairSource, (value: Int) => value.toLong),
           (left: Long, right: Long) => left + right,
         ),
         hashedInfo(layout),
@@ -862,9 +862,9 @@ class TestColumnarContract
     )
     val groupDoubleKeys = TypedAggregate.group(doubleKeySource)
     val doubleKeyJoin = TypedJoin.inner(doubleKeySource, doubleKeySource, TypedJoin.hint(None))
-    val stringMapValues = Plan.MapValuesOp(pairSource, (value: Int) => value.toString)
-    val doubleMapValues = Plan.MapValuesOp(pairSource, (value: Int) => value.toDouble)
-    val doublePairMapValues = Plan.MapValuesOp(doubleKeySource, (value: Int) => value + 1)
+    val stringMapValues = TypedKeyValue.mapValues(pairSource, (value: Int) => value.toString)
+    val doubleMapValues = TypedKeyValue.mapValues(pairSource, (value: Int) => value.toDouble)
+    val doublePairMapValues = TypedKeyValue.mapValues(doubleKeySource, (value: Int) => value + 1)
 
     Seq(
       ExcludedCase(

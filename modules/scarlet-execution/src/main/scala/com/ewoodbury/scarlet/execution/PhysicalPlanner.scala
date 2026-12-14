@@ -545,6 +545,11 @@ object PhysicalPlanner:
           PlanAggregate.planExtremum(source, minimum, lowerChild)
     case Plan.RelOp(Rel.FilterOpaque(_, predicate, Some(pick)), Vector(source)) =>
       lowerChild(source).flatMap(op => PlanNarrow.slotFilter(op, pick, predicate))
+    case Plan.RelOp(
+          Rel.Project(_, Vector((Expr.Opaque(fn, _, _, _), _)), Some(ColumnPick.Value)),
+          Vector(source),
+        ) =>
+      PlanNarrow.mapValuesPlan(source, lowerChild, fn)
     case Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Key)), Vector(grouped)) =>
       grouped match
         case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), Vector(source)) =>

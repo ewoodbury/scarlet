@@ -1,5 +1,6 @@
 package com.ewoodbury.scarlet.execution
-import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.core.{ColumnPick, Expr, Plan, Rel, TypedKeyValue}
 import com.ewoodbury.scarlet.execution.PlanInfo.Operator
 import com.ewoodbury.scarlet.execution.schema.*
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -19,7 +20,7 @@ class TestMapValueBinding extends BindingSources:
       Seq(
         BindingCases.Case(
           "int mapValues",
-          Plan.MapValuesOp(intPairs, (value: Int) => value + 1),
+          TypedKeyValue.mapValues(intPairs, (value: Int) => value + 1),
           "MapValue(Scan)",
           mapValue,
         ),
@@ -27,18 +28,42 @@ class TestMapValueBinding extends BindingSources:
     )
   }
 
+  it should "store mapValues as an opaque value project with the closure in the spec" in {
+    val pairs = DistCollection.ofIntPairs(Array(1, 2), Array(10, 20), 1)
+    val increment = (value: Int) => value + 1
+    pairs.mapValues(increment).plan match
+      case Plan.RelOp(
+            Rel.Project(
+              Rel.ElemScan(_),
+              Vector((Expr.Opaque(stored, _, _, _), _)),
+              Some(ColumnPick.Value),
+            ),
+            Vector(source),
+          ) =>
+        stored should be theSameInstanceAs increment
+        source shouldBe pairs.plan
+      case other => fail(s"expected an opaque value project, got $other")
+    pairs.values.plan match
+      case Plan.RelOp(Rel.Project(_, spec, Some(ColumnPick.Value)), _) =>
+        spec shouldBe empty
+      case other => fail(s"expected values with an empty spec, got $other")
+    DistCollection.ofInts(Array(1, 2, 3), 1).map((value: Int) => value + 1).plan match
+      case Plan.RelOp(Rel.Project(_, _, None), _) => ()
+      case other => fail(s"expected an element map without a pick, got $other")
+  }
+
   it should "ask for a long mapValues and a string-pair mapValues" in {
     BindingCases.run(
       Seq(
         BindingCases.Case(
           "long mapValues",
-          Plan.MapValuesOp(longPairs, (value: Long) => value + 1L),
+          TypedKeyValue.mapValues(longPairs, (value: Long) => value + 1L),
           "MapValue(Scan)",
           mapValue,
         ),
         BindingCases.Case(
           "string-pair mapValues",
-          Plan.MapValuesOp(stringPairs, (value: Int) => value + 1),
+          TypedKeyValue.mapValues(stringPairs, (value: Int) => value + 1),
           "MapValue(Scan)",
           mapValue,
         ),
@@ -47,7 +72,8 @@ class TestMapValueBinding extends BindingSources:
   }
 
   it should "ask before widening an int value to long" in {
-    val mapped = PhysicalPlanner.lower(Plan.MapValuesOp(intPairs, (value: Int) => value.toLong))
+    val mapped =
+      PhysicalPlanner.lower(TypedKeyValue.mapValues(intPairs, (value: Int) => value.toLong))
     mapped.map(_.shape) shouldBe Some("IntLongMapValue(Scan)")
     val root = mapped.getOrElse(fail("int mapValues to long did not lower"))
     root match
@@ -69,15 +95,15 @@ class TestMapValueBinding extends BindingSources:
   }
 
   it should "leave a string pair widened to long unasked" in {
-    lower(Plan.MapValuesOp(stringPairs, (value: Int) => value.toLong)).shouldBeEmpty
+    lower(TypedKeyValue.mapValues(stringPairs, (value: Int) => value.toLong)).shouldBeEmpty
     PlanInfo.chooseCallsForTest shouldBe 0
   }
 
   it should "leave mapValues above an int key map unasked" in {
     val keyed = Plan.MapIntKeyOp(intPairs, (key: Int) => key + 1)
-    lower(Plan.MapValuesOp(keyed, (value: Int) => value + 1)).shouldBeEmpty
+    lower(TypedKeyValue.mapValues(keyed, (value: Int) => value + 1)).shouldBeEmpty
     PlanInfo.chooseCallsForTest shouldBe 0
-    lower(Plan.MapValuesOp(keyed, (value: Int) => value.toLong)).shouldBeEmpty
+    lower(TypedKeyValue.mapValues(keyed, (value: Int) => value.toLong)).shouldBeEmpty
     PlanInfo.chooseCallsForTest shouldBe 0
   }
 
