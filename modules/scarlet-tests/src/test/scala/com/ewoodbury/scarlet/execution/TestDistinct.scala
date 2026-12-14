@@ -1,6 +1,4 @@
 package com.ewoodbury.scarlet.execution
-
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -18,14 +16,7 @@ import com.ewoodbury.scarlet.core.{DistinctKind, Plan, Rel, ScarletConf, SortKin
  * matching `==` on a primitive `Double`.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Null"))
-class TestDistinct extends AnyFlatSpec with Matchers with BeforeAndAfterEach with ConfLifecycle:
-
-  private val original = originalConf
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(original.copy(columnarExecution = true, threadPoolSize = 1))
+class TestDistinct extends AnyFlatSpec with Matchers with SingleThreadColumnarLifecycle:
 
   private def columnar(values: Seq[Int], partitions: Int): Seq[Int] =
     DistCollection(values, partitions).distinct().collect().toSeq.sorted

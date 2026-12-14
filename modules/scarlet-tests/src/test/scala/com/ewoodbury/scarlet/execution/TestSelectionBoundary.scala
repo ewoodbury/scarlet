@@ -1,7 +1,6 @@
 package com.ewoodbury.scarlet.execution
 import java.util.concurrent.atomic.AtomicInteger
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -23,16 +22,8 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 class TestSelectionBoundary
     extends AnyFlatSpec
     with Matchers
-    with BeforeAndAfterEach
+    with SelectionSinkLifecycle
     with NullIntPair:
-
-  private val original = ScarletConf.get
-
-  override def afterEach(): Unit =
-    ColumnMetrics.restore(NoOpSink)
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(original)
-    ()
 
   "a boolean stack" should "publish one batch per filter and call the second predicate on every survivor" in {
     val rows = Seq(true, false, true)

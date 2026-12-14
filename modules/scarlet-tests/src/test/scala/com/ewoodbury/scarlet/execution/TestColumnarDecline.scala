@@ -2,16 +2,13 @@ package com.ewoodbury.scarlet.execution
 
 import java.util.concurrent.atomic.AtomicInteger
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.{
   ClosedKernelRefusal,
-  ColumnMetrics,
   ColumnarFallback,
-  NoOpSink,
 }
 import com.ewoodbury.scarlet.core.{ScarletConf, WideInput}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -29,9 +26,7 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
     "org.wartremover.warts.Null",
   ),
 )
-class TestColumnarDecline extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val original = ScarletConf.get
+class TestColumnarDecline extends AnyFlatSpec with Matchers with SelectionSinkLifecycle:
 
   override def beforeEach(): Unit =
     super.beforeEach()
@@ -46,12 +41,6 @@ class TestColumnarDecline extends AnyFlatSpec with Matchers with BeforeAndAfterE
       ),
     )
     ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ColumnMetrics.restore(NoOpSink)
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(original)
-    ()
 
   "ColumnarFallback" should "not be a ClassCastException" in {
     classOf[ClassCastException].isAssignableFrom(classOf[ColumnarFallback]) shouldBe false

@@ -1,7 +1,6 @@
 package com.ewoodbury.scarlet.execution
 import java.util.concurrent.atomic.AtomicInteger
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -23,10 +22,8 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 class TestSelectionStrings
     extends AnyFlatSpec
     with Matchers
-    with BeforeAndAfterEach
+    with SelectionSinkLifecycle
     with RowPathSupport:
-
-  private val original = ScarletConf.get
 
   override def beforeEach(): Unit =
     super.beforeEach()
@@ -40,12 +37,6 @@ class TestSelectionStrings
       ),
     )
     ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ColumnMetrics.restore(NoOpSink)
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(original)
-    ()
 
   "a two-filter string-pair stack" should "collect and take the survivor index in one pass" in {
     val keyCalls = new AtomicInteger

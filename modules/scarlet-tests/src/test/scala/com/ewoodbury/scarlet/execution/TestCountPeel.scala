@@ -2,12 +2,10 @@ package com.ewoodbury.scarlet.execution
 
 import java.util.concurrent.atomic.AtomicInteger
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.ScarletConf
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.local.LocalShuffleService
 
@@ -18,14 +16,7 @@ import com.ewoodbury.scarlet.runtime.local.LocalShuffleService
  * runs once per row, and a filter still drops rows. `partitionBy` keeps a null key.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Null"))
-class TestCountPeel extends AnyFlatSpec with Matchers with BeforeAndAfterEach with ConfLifecycle:
-
-  private val original = originalConf
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(original.copy(columnarExecution = true, threadPoolSize = 1))
+class TestCountPeel extends AnyFlatSpec with Matchers with SingleThreadColumnarLifecycle:
 
   it should "count a repartition without writing a shuffle" in {
     ScarletRuntime.get.shuffle.clear()

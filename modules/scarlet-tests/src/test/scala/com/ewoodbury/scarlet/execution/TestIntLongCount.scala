@@ -2,12 +2,10 @@ package com.ewoodbury.scarlet.execution
 
 import java.util.concurrent.atomic.AtomicInteger
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.ScarletConf
 import com.ewoodbury.scarlet.execution.SuiteFixtures.nullKeys
 
 /**
@@ -23,18 +21,7 @@ import com.ewoodbury.scarlet.execution.SuiteFixtures.nullKeys
     "org.wartremover.warts.Null",
   ),
 )
-class TestIntLongCount
-    extends AnyFlatSpec
-    with Matchers
-    with BeforeAndAfterEach
-    with ConfLifecycle:
-
-  private val original = originalConf
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(original.copy(columnarExecution = true, threadPoolSize = 1))
+class TestIntLongCount extends AnyFlatSpec with Matchers with SingleThreadColumnarLifecycle:
 
   it should "count keys after a value widens to long" in {
     val calls = new AtomicInteger

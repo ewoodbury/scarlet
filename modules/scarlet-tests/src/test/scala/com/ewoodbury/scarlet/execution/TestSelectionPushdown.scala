@@ -1,6 +1,4 @@
 package com.ewoodbury.scarlet.execution
-
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -13,16 +11,9 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * Column pruning at pair encode. A key projection encodes one `Int32` column. A filter that reads
  * the other ordinal keeps both. Grouped sum, sort, and join stay on both columns.
  */
-class TestSelectionPushdown extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestSelectionPushdown extends AnyFlatSpec with Matchers with SelectionSinkLifecycle:
 
-  private val original = ScarletConf.get
   private val parts = 2
-
-  override def afterEach(): Unit =
-    ColumnMetrics.restore(NoOpSink)
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(original)
-    ()
 
   "key filters then keys" should "encode one column and match the row path" in {
     val source = pairs()

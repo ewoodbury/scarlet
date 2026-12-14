@@ -3,7 +3,6 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -65,8 +64,3 @@ class TestSqlIsNull extends AnyFlatSpec with Matchers with SqlBatch with SqlQuer
     val expected = List(Vector(Cell.Int32(1)), Vector(Cell.Int32(3)))
     val _ = agreePaths(sql, expected, nums)
   }
-
-  private def nums: Map[String, DistCollection[WideRow]] =
-    Map(
-      "nums" -> SqlTables.numsKq,
-    )
