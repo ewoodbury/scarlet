@@ -625,7 +625,7 @@ private[execution] object ColumnarQuery:
 
     def proj(fn: Any): ColumnKernel.Utf8Map =
       val function = fn.asInstanceOf[String => Any]
-      value => ColumnarPlanner.stringResult(function(value))
+      value => PlanInfo.stringResult(function(value))
 
     steps match
       case List(Filter(a)) =>
