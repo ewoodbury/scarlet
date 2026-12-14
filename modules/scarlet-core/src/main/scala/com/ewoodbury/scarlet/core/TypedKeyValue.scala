@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.core
 
 /**
- * A typed `keys`, `values`, `filterKeys`, or `filterValues` stored as [[Rel]]. * The picks are
+ * A typed `keys`, `values`, `filterKeys`, or `filterValues` stored as [[Rel]]. The picks are
  * [[Rel.Project]]; the slot filters are [[Rel.FilterOpaque]].
  *
  * The child plan is the rel source. The rel input is a placeholder, the same way a typed sort
