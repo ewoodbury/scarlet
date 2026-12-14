@@ -58,8 +58,8 @@ private[execution] object RunCount:
     require(selectedPartition.isEmpty, "a partition selector cannot run an aggregate")
     val in = KeyedIn.at(child, selectedPartition, preserveAbsence, ordinals)
     import in.{batchSize, width, workers}
-    ExecutionRoute.requirePair(child, "countByKey") match
-      case ExecutionRoute.PairArm.IntPairs =>
+    KindTable.requirePair(child, "countByKey") match
+      case KindTable.PairArm.IntPairs =>
         val counted = tryFold(in) match
           case Some(folded) => folded
           case None =>
@@ -68,7 +68,7 @@ private[execution] object RunCount:
               case None =>
                 countedFromBatches(in)
         Columns.Pairs(counted)
-      case ExecutionRoute.PairArm.LongPairs =>
+      case KindTable.PairArm.LongPairs =>
         val counted = countAboveProjectedLong(in) match
           case Some(above) => above
           case None =>
@@ -83,7 +83,7 @@ private[execution] object RunCount:
                     )
                     LongHashCount.byKey(batches, width, workers, batchSize)
         Columns.LongCounts(counted)
-      case ExecutionRoute.PairArm.StringPairs =>
+      case KindTable.PairArm.StringPairs =>
         // One project on a scan or a filter stack is counted without a pair batch. One key or
         // value slot above that project is counted the same way. A second map still publishes,
         // and byKey hashes those dictionaries. A null int is not a fallback.

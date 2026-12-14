@@ -1,21 +1,21 @@
 package com.ewoodbury.scarlet.execution.schema
 
 import com.ewoodbury.scarlet.columnar.Selection
-import com.ewoodbury.scarlet.execution.PhysicalOp
 import com.ewoodbury.scarlet.execution.schema.ColumnBinding.{NullAdmission, ReducerWitness, Side}
+import com.ewoodbury.scarlet.execution.{KindTable, PhysicalOp}
 
 /**
  * One node a parent reads.
  *
- * `output` is [[Layout.known]] of `op`. It is not an input to
- * [[com.ewoodbury.scarlet.execution.PhysicalSchema]] or to `op.schema`. `kernel` is
- * [[Describe.tag]] of `op`. `selection` is the compiled slot steps, or empty. `reducer` is the
- * witness for this node, or [[ReducerWitness.NotApplicable]].
+ * `output` is [[KindTable.known]] of `op`. It is not an input to
+ * [[com.ewoodbury.scarlet.execution.KindTable]] or to `op.schema`. `kernel` is [[Describe.tag]] of
+ * `op`. `selection` is the compiled slot steps, or empty. `reducer` is the witness for this node,
+ * or [[ReducerWitness.NotApplicable]].
  *
  * A hash, broadcast, or sort-merge join reports three columns: key, left, and right. An outer join
  * marks the missing value [[NullPolicy.Absence]]. A triple [[PhysicalOp.Project]] reports
- * [[Layout.AssumedIntLong]], which is the aggregate's `(Int32, Int64)` input. That project is not
- * the join.
+ * [[KindTable.AssumedIntLong]], which is the aggregate's `(Int32, Int64)` input. That project is
+ * not the join.
  */
 private[execution] final case class Bound(
     op: PhysicalOp,
@@ -33,7 +33,7 @@ private[execution] object Bound:
       selection: Vector[Selection.Step],
       reducer: ReducerWitness,
   ): Bound =
-    Bound(op, Layout.known(op), Describe.tag(op), selection, reducer)
+    Bound(op, KindTable.known(op), Describe.tag(op), selection, reducer)
 
   /**
    * Null policy stored on `bound`.

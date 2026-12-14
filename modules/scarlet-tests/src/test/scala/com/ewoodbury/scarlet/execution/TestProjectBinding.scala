@@ -136,8 +136,8 @@ class TestProjectBinding extends BindingSources:
     val triples = PhysicalOp.Scan(PhysicalOp.Kind.Triples, Seq.empty)
     val child = PhysicalOp.MapKey(PhysicalOp.Project(triples, (row: Int) => row), identity[Int])
     child.kind shouldBe PhysicalOp.Kind.Pairs
-    Layout.known(child) shouldBe Layout.AssumedIntLong
-    PhysicalSchema.isIntLongProject(child) shouldBe false
+    KindTable.known(child) shouldBe KindTable.AssumedIntLong
+    KindTable.isIntLongProject(child) shouldBe false
     ColumnBinding.resetChooseCallsForTest()
     PlanNarrow.project(child, (row: Int) => row).shouldBeEmpty
     ColumnBinding.chooseCallsForTest should be > 0

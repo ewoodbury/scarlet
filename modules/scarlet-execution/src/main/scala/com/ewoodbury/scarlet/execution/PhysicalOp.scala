@@ -152,13 +152,13 @@ enum PhysicalOp:
   def children: List[PhysicalOp] =
     this.productIterator.collect { case child: PhysicalOp => child }.toList
 
-  def kind: PhysicalOp.Kind = PhysicalOpKind.of(this)
+  def kind: PhysicalOp.Kind = KindTable.kindOf(this)
 
   /**
    * Output columns. [[kind]] stays the admission enum. A [[Project]] whose child kind is
    * [[PhysicalOp.Kind.Triples]] reports `[Int32, Int64]`.
    */
-  def schema: IndexedSeq[LogicalType] = PhysicalSchema.of(this)
+  def schema: IndexedSeq[LogicalType] = KindTable.schemaOf(this)
 
   /**
    * An int inner join, or a filter or project stacked on one. An outer join is a triple batch with

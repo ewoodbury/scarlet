@@ -10,7 +10,7 @@ import com.ewoodbury.scarlet.execution.schema.*
  * Pins a value filter under the int-to-long widening.
  *
  * An int-pair scan, a value filter that keeps positive values, then `mapValues` to long, lowers to
- * `IntLongMapValue(FilterValue(Scan))`. The stored op class names the kernel, and [[Layout.known]]
+ * `IntLongMapValue(FilterValue(Scan))`. The stored op class names the kernel, and [[KindTable.known]]
  * is [[Output.IntLongPairs]]. The widening asks [[ColumnBinding.choose]] on the filter child. The
  * collect publishes a batch and matches the row collect. A value filter and a whole-row filter
  * above that chain lower, and so do the same filters above the map with no filter under it. The
@@ -28,10 +28,10 @@ class TestFoundationChain extends FoundationPaths:
     root match
       case _: PhysicalOp.IntLongMapValue => succeed
       case other => fail(s"expected IntLongMapValue, got $other")
-    Layout.known(root) match
+    KindTable.known(root) match
       case _: Output.IntLongPairs => succeed
       case other => fail(s"expected Output.IntLongPairs, got $other")
-    Layout.known(root) should not be Layout.AssumedIntLong
+    KindTable.known(root) should not be KindTable.AssumedIntLong
     ColumnBinding.chooseCallsForTest should be > 0
     val rows = columnar {
       ColumnMetrics.withSink(new CountingSink) {

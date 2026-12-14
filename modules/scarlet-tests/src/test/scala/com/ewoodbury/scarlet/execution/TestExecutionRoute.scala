@@ -6,7 +6,6 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.execution.schema.Layout
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -14,11 +13,11 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * The execution route is the binder tag for a hash aggregate and the child layout for a pair.
  *
  * [[KernelChoice.IntLongProjectSum]] is the only tag that runs [[IntLongReduce]]. The route reads
- * the tag stored on the hash aggregate. [[PhysicalSchema.isIntLongAggregate]] is the schema fact
+ * the tag stored on the hash aggregate. [[KindTable.isIntLongAggregate]] is the schema fact
  * and is not that label. A projected join sum publishes a batch. [[KernelChoice.JoinProbeSum]]
- * reports [[Layout.ProbeSum]], not [[Layout.AssumedIntLong]], and does not enter
- * [[IntLongReduce]]. A count of that project is [[ExecutionRoute.CountArm.IntLong]] because
- * [[ExecutionRoute.countArm]] still calls [[PhysicalSchema.isIntLong]]. Long and string counts
+ * reports [[KindTable.ProbeSum]], not [[KindTable.AssumedIntLong]], and does not enter
+ * [[IntLongReduce]]. A count of that project is [[KindTable.CountArm.IntLong]] because
+ * [[KindTable.countArm]] still calls [[KindTable.isIntLong]]. Long and string counts
  * publish through their own kernels. A pass that maps every other tag to the old match is not this
  * test.
  */
@@ -61,9 +60,9 @@ class TestExecutionRoute
         succeed
       case other => fail(s"expected an int-long sum aggregate, got $other")
     val child = exchangeChild(root)
-    ExecutionRoute.reduceArm(child, add) shouldBe
-      ExecutionRoute.Arm.IntLongReduce
-    ExecutionRoute.decodesAsIntLongSum(root) shouldBe true
+    KindTable.reduceArm(child, add) shouldBe
+      KindTable.Arm.IntLongReduce
+    KindTable.decodesAsIntLongSum(root) shouldBe true
     val columnar = published(summed.collect().toMap)
     IntLongReduce.columnsCallsForTest should be > 0
     columnar shouldBe row(summed.collect().toMap)
@@ -78,9 +77,9 @@ class TestExecutionRoute
       case PhysicalOp.Agg(_, AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntHash), _) =>
         succeed
       case other => fail(s"expected an int hash aggregate, got $other")
-    ExecutionRoute.reduceArm(exchangeChild(root), intAdd) shouldBe
-      ExecutionRoute.Arm.IntHashAggregate
-    ExecutionRoute.decodesAsIntLongSum(root) shouldBe false
+    KindTable.reduceArm(exchangeChild(root), intAdd) shouldBe
+      KindTable.Arm.IntHashAggregate
+    KindTable.decodesAsIntLongSum(root) shouldBe false
     val columnar = published(reduced.collect().toMap)
     IntLongReduce.columnsCallsForTest shouldBe 0
     HashReduce.byKeyCallsForTest should be > 0
@@ -97,10 +96,10 @@ class TestExecutionRoute
     root match
       case _: PhysicalOp.JoinProbeSum => succeed
       case other => fail(s"expected a probe sum, got $other")
-    Layout.known(root) shouldBe Layout.ProbeSum
-    Layout.known(root) should not be Layout.AssumedIntLong
-    PhysicalSchema.isIntLongAggregate(root) shouldBe false
-    ExecutionRoute.decodesAsIntLongSum(root) shouldBe false
+    KindTable.known(root) shouldBe KindTable.ProbeSum
+    KindTable.known(root) should not be KindTable.AssumedIntLong
+    KindTable.isIntLongAggregate(root) shouldBe false
+    KindTable.decodesAsIntLongSum(root) shouldBe false
     val columnar = published(summed.collect().toMap)
     IntLongReduce.columnsCallsForTest shouldBe 0
     columnar shouldBe row(summed.collect().toMap)
@@ -119,13 +118,13 @@ class TestExecutionRoute
       TypedJoin.inner(intPairs, intPairs, TypedJoin.hint(None)),
       (row: (Int, (Int, Int))) => (row._1, row._2._1.toLong),
     )
-    Layout.known(project) shouldBe Layout.AssumedIntLong
-    PhysicalSchema.isIntLongAggregate(aggregate) shouldBe true
-    ExecutionRoute.reduceArm(project, longest) shouldBe
-      ExecutionRoute.Arm.IntHashAggregate
+    KindTable.known(project) shouldBe KindTable.AssumedIntLong
+    KindTable.isIntLongAggregate(aggregate) shouldBe true
+    KindTable.reduceArm(project, longest) shouldBe
+      KindTable.Arm.IntHashAggregate
     val reduced = TypedAggregate.reduce(source, longest)
-    ExecutionRoute.decodesAsIntLongSum(aggregate) shouldBe false
-    ExecutionRoute.reduceArm(project, add) shouldBe ExecutionRoute.Arm.IntLongReduce
+    KindTable.decodesAsIntLongSum(aggregate) shouldBe false
+    KindTable.reduceArm(project, add) shouldBe KindTable.Arm.IntLongReduce
     ColumnarPlanner.lower(reduced).shouldBeEmpty
     // This node lowers to nothing, so collect never reaches it. interpret still must not use the
     // schema test: that test is true here, and it would enter IntLongReduce before declining.
@@ -152,27 +151,27 @@ class TestExecutionRoute
       AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntHash),
       AggKind.ReduceByKey(add),
     )
-    ExecutionRoute.pairArm(pairs) shouldBe Some(ExecutionRoute.PairArm.IntPairs)
-    ExecutionRoute.pairArm(longs) shouldBe Some(ExecutionRoute.PairArm.LongPairs)
-    ExecutionRoute.pairArm(text) shouldBe Some(ExecutionRoute.PairArm.StringPairs)
-    ExecutionRoute.pairArm(grouped).shouldBeEmpty
-    ExecutionRoute.pairArm(triples).shouldBeEmpty
-    Layout.known(grouped) shouldBe Layout.Grouped
-    ExecutionRoute.distinctArm(ints) shouldBe ExecutionRoute.DistinctArm.Ints
-    ExecutionRoute.distinctArm(longColumn) shouldBe ExecutionRoute.DistinctArm.Longs
-    ExecutionRoute.distinctArm(doubles) shouldBe ExecutionRoute.DistinctArm.Doubles
-    ExecutionRoute.distinctArm(strings) shouldBe ExecutionRoute.DistinctArm.Strings
-    ExecutionRoute.mapValueArm(pairs) shouldBe ExecutionRoute.MapValueArm.IntValues
-    ExecutionRoute.mapValueArm(longs) shouldBe ExecutionRoute.MapValueArm.LongValues
-    ExecutionRoute.mapValueArm(text) shouldBe ExecutionRoute.MapValueArm.StringValues
-    ExecutionRoute.stringPairs(text) shouldBe true
-    ExecutionRoute.stringPairs(pairs) shouldBe false
-    ExecutionRoute.countArm(pairs) shouldBe ExecutionRoute.CountArm.IntPairs
-    ExecutionRoute.countArm(longs) shouldBe ExecutionRoute.CountArm.LongPairs
-    ExecutionRoute.countArm(text) shouldBe ExecutionRoute.CountArm.StringPairs
-    ExecutionRoute.countArm(triples) shouldBe ExecutionRoute.CountArm.IntLong
-    Layout.known(aggregate) should not be Layout.AssumedIntLong
-    ExecutionRoute.countArm(aggregate) shouldBe ExecutionRoute.CountArm.IntLong
+    KindTable.pairArm(pairs) shouldBe Some(KindTable.PairArm.IntPairs)
+    KindTable.pairArm(longs) shouldBe Some(KindTable.PairArm.LongPairs)
+    KindTable.pairArm(text) shouldBe Some(KindTable.PairArm.StringPairs)
+    KindTable.pairArm(grouped).shouldBeEmpty
+    KindTable.pairArm(triples).shouldBeEmpty
+    KindTable.known(grouped) shouldBe KindTable.Grouped
+    KindTable.distinctArm(ints) shouldBe KindTable.DistinctArm.Ints
+    KindTable.distinctArm(longColumn) shouldBe KindTable.DistinctArm.Longs
+    KindTable.distinctArm(doubles) shouldBe KindTable.DistinctArm.Doubles
+    KindTable.distinctArm(strings) shouldBe KindTable.DistinctArm.Strings
+    KindTable.mapValueArm(pairs) shouldBe KindTable.MapValueArm.IntValues
+    KindTable.mapValueArm(longs) shouldBe KindTable.MapValueArm.LongValues
+    KindTable.mapValueArm(text) shouldBe KindTable.MapValueArm.StringValues
+    KindTable.stringPairs(text) shouldBe true
+    KindTable.stringPairs(pairs) shouldBe false
+    KindTable.countArm(pairs) shouldBe KindTable.CountArm.IntPairs
+    KindTable.countArm(longs) shouldBe KindTable.CountArm.LongPairs
+    KindTable.countArm(text) shouldBe KindTable.CountArm.StringPairs
+    KindTable.countArm(triples) shouldBe KindTable.CountArm.IntLong
+    KindTable.known(aggregate) should not be KindTable.AssumedIntLong
+    KindTable.countArm(aggregate) shouldBe KindTable.CountArm.IntLong
   }
 
   "a long count" should "run the long kernel" in {
@@ -180,7 +179,7 @@ class TestExecutionRoute
     val root = ColumnarPlanner
       .lower(counted.plan, QueryContext.compatibility)
       .getOrElse(fail("long count did not lower"))
-    ExecutionRoute.countArm(countChild(root)) shouldBe ExecutionRoute.CountArm.LongPairs
+    KindTable.countArm(countChild(root)) shouldBe KindTable.CountArm.LongPairs
     val columnar = published(counted.collect().toMap)
     LongHashCount.byKeyCallsForTest should be > 0
     HashCount.byKeyCallsForTest shouldBe 0
@@ -193,8 +192,8 @@ class TestExecutionRoute
     val root = ColumnarPlanner
       .lower(counted.plan, QueryContext.compatibility)
       .getOrElse(fail("string count did not lower"))
-    ExecutionRoute.countArm(countChild(root)) shouldBe
-      ExecutionRoute.CountArm.StringPairs
+    KindTable.countArm(countChild(root)) shouldBe
+      KindTable.CountArm.StringPairs
     val columnar = published(counted.collect().toMap)
     StringHashCount.byKeyCallsForTest should be > 0
     LongHashCount.byKeyCallsForTest shouldBe 0
@@ -209,7 +208,7 @@ class TestExecutionRoute
     val root = ColumnarPlanner
       .lower(counted.plan, QueryContext.compatibility)
       .getOrElse(fail("count did not lower"))
-    ExecutionRoute.countArm(countChild(root)) shouldBe ExecutionRoute.CountArm.IntLong
+    KindTable.countArm(countChild(root)) shouldBe KindTable.CountArm.IntLong
     val columnar = published(counted.collect().toMap)
     HashCount.byKeyCallsForTest shouldBe 0
     LongHashCount.byKeyCallsForTest shouldBe 0
