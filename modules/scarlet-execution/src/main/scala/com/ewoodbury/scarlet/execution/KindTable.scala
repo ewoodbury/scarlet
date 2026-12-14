@@ -95,7 +95,6 @@ private[execution] object KindTable:
       PhysicalOp.Kind.Pairs
     case TypedJoin(_, _, choice, _, _) => JoinNode.outputKind(choice)
     case JoinProbeSum(_, _, _) => PhysicalOp.Kind.IntLongSums
-    case JoinAggBridge(_, _) => PhysicalOp.Kind.IntLongSums
     case WideFilter(child, _, _) => child.kind
     case WideProject(child, _, _) => child.kind
     case WideSort(child, _) => child.kind
@@ -292,8 +291,6 @@ private[execution] object KindTable:
     case node @ PhysicalOp.Agg(_, AggForm.StringHashAggregate, _) =>
       columns(node.kind)
     case _: PhysicalOp.JoinProbeSum =>
-      ProbeSum
-    case _: PhysicalOp.JoinAggBridge =>
       ProbeSum
     case node @ PhysicalOp.Sort(_, SortForm.SortByIntKey) =>
       columns(node.kind)

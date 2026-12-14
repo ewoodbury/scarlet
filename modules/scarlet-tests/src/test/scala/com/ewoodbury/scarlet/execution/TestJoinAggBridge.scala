@@ -13,7 +13,6 @@ import com.ewoodbury.scarlet.api.{
 }
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
-import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
  * The joinagg bridge rewrite (B10 row 4): the typed join-then-sum as the wide `JoinedGroup` form.
@@ -21,9 +20,8 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * The rewrite is a pure plan function behind `ScarletConf.joinAggBridge`, off by default. These
  * tests pin the rewritten tree before and after `Optimize.simplify`, every guard's `None`, the
  * semantics against a per-key oracle, and that lowering still produces `JoinProbeSum` with the
- * flag at its default. With the flag on, the lowering bridge runs the rewritten tree: these tests
- * pin the marker op, the side plans it carries, the null-freedom witness on a hand-built `Pairs`
- * source, and the flag-on results and counts against the flag-off ones.
+ * flag at its default. The typed call is never executed through the rewrite; the lowering bridge
+ * is a later change.
  */
 class TestJoinAggBridge extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
@@ -90,9 +88,9 @@ class TestJoinAggBridge extends AnyFlatSpec with Matchers with BeforeAndAfterEac
   it should "return None for each join hint" in {
     val left = pairs(Array(1), Array(10))
     val right = pairs(Array(1), Array(3))
-    JoinAggBridge.rewrite(left.shuffleHashJoin(right).sumJoinLeft.plan).shouldBeEmpty
-    JoinAggBridge.rewrite(left.sortMergeJoin(right).sumJoinLeft.plan).shouldBeEmpty
-    JoinAggBridge.rewrite(left.broadcastJoin(right).sumJoinLeft.plan).shouldBeEmpty
+    JoinAggBridge.rewrite(left.shuffleHashJoin(right).sumJoinLeft.plan) shouldBe None
+    JoinAggBridge.rewrite(left.sortMergeJoin(right).sumJoinLeft.plan) shouldBe None
+    JoinAggBridge.rewrite(left.broadcastJoin(right).sumJoinLeft.plan) shouldBe None
   }
 
   it should "return None for an outer join" in {
@@ -111,7 +109,7 @@ class TestJoinAggBridge extends AnyFlatSpec with Matchers with BeforeAndAfterEac
         .Aggregate(Rel.ElemScan(), Vector.empty, Vector.empty, Some(AggKind.ReduceByKey(LongSum))),
       Vector(Plan.MapOp(outerJoin, projection)),
     )
-    JoinAggBridge.rewrite(aggregate).shouldBeEmpty
+    JoinAggBridge.rewrite(aggregate) shouldBe None
   }
 
   it should "return None for a null-capable side" in {
@@ -119,9 +117,9 @@ class TestJoinAggBridge extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     val nullKey = boxedPairs(Seq(cell(1, 4), cell(null, 9)))
     val nullValue = boxedPairs(Seq(cell(1, 4), cell(2, null)))
     val right = pairs(Array(1, 2), Array(3, 4))
-    JoinAggBridge.rewrite(nullKey.join(right).sumJoinLeft.plan).shouldBeEmpty
-    JoinAggBridge.rewrite(present.join(nullKey).sumJoinLeft.plan).shouldBeEmpty
-    JoinAggBridge.rewrite(nullValue.join(right).sumJoinLeft.plan).shouldBeEmpty
+    JoinAggBridge.rewrite(nullKey.join(right).sumJoinLeft.plan) shouldBe None
+    JoinAggBridge.rewrite(present.join(nullKey).sumJoinLeft.plan) shouldBe None
+    JoinAggBridge.rewrite(nullValue.join(right).sumJoinLeft.plan) shouldBe None
     // An all-present boxed source still rewrites.
     rewrittenIs(present.join(right).sumJoinLeft.plan, wideGroup(measured = 1))
   }
@@ -139,7 +137,7 @@ class TestJoinAggBridge extends AnyFlatSpec with Matchers with BeforeAndAfterEac
       ),
       Vector(mapOp),
     )
-    JoinAggBridge.rewrite(other).shouldBeEmpty
+    JoinAggBridge.rewrite(other) shouldBe None
   }
 
   it should "return None for a generic map instead of JoinSumProjection" in {
@@ -154,7 +152,7 @@ class TestJoinAggBridge extends AnyFlatSpec with Matchers with BeforeAndAfterEac
         .Aggregate(Rel.ElemScan(), Vector.empty, Vector.empty, Some(AggKind.ReduceByKey(LongSum))),
       Vector(generic),
     )
-    JoinAggBridge.rewrite(aggregate).shouldBeEmpty
+    JoinAggBridge.rewrite(aggregate) shouldBe None
   }
 
   it should "return None for long or string pairs" in {
@@ -162,8 +160,8 @@ class TestJoinAggBridge extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     val longSides = boxedPairs(Seq((1L, 4L), (2L, 5L)))
     val stringSides = boxedPairs(Seq(("a", 4), ("b", 5)))
     // A LongPairs descriptor is not int pairs; unknown sources are checked row by row.
-    JoinAggBridge.rewrite(longSides.join(right).sumJoinLeft.plan).shouldBeEmpty
-    JoinAggBridge.rewrite(stringSides.join(right).sumJoinLeft.plan).shouldBeEmpty
+    JoinAggBridge.rewrite(longSides.join(right).sumJoinLeft.plan) shouldBe None
+    JoinAggBridge.rewrite(stringSides.join(right).sumJoinLeft.plan) shouldBe None
   }
 
   // --- equivalence ---------------------------------------------------------------------
@@ -215,194 +213,6 @@ class TestJoinAggBridge extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     )
   }
 
-  // --- flag on: the bridge runs ----------------------------------------------------------
-
-  it should "run both sum joins through the bridge and match the oracle" in {
-    val leftRows = Seq((7, 100), (7, -100), (7, 5), (7, 6), (1, 10), (1, 20), (2, 30), (3, -5))
-    val rightRows = Seq(
-      (7, 1),
-      (7, 2),
-      (7, 3),
-      (7, -1),
-      (7, 0),
-      (1, 3),
-      (2, 4),
-      (2, -4),
-      (9, 8),
-    )
-    val left = pairsFrom(leftRows)
-    val right = pairsFrom(rightRows)
-    val offLeft = left.join(right).sumJoinLeft.collect().toMap
-    val offRight = left.join(right).sumJoinRight.collect().toMap
-    val offLeftCount = left.join(right).sumJoinLeft.count()
-    val offRightCount = left.join(right).sumJoinRight.count()
-    withBridgeOn {
-      left.join(right).sumJoinLeft.collect().toMap shouldBe oracle(
-        leftRows,
-        rightRows,
-        measureLeft = true,
-      )
-      left.join(right).sumJoinRight.collect().toMap shouldBe oracle(
-        leftRows,
-        rightRows,
-        measureLeft = false,
-      )
-      left.join(right).sumJoinLeft.collect().toMap shouldBe offLeft
-      left.join(right).sumJoinRight.collect().toMap shouldBe offRight
-      left.join(right).sumJoinLeft.count() shouldBe offLeftCount
-      left.join(right).sumJoinRight.count() shouldBe offRightCount
-      offLeftCount shouldBe oracle(leftRows, rightRows, measureLeft = true).size.toLong
-    }
-  }
-
-  it should "run an empty side through the bridge and return no groups" in {
-    val left = pairsFrom(Seq((1, 5), (2, 6)))
-    val right = pairsFrom(Seq.empty[(Int, Int)])
-    withBridgeOn {
-      left.join(right).sumJoinLeft.collect() shouldBe empty
-      left.join(right).sumJoinRight.collect() shouldBe empty
-      left.join(right).sumJoinLeft.count() shouldBe 0L
-    }
-  }
-
-  it should "run the filtered CrossEngineShapes.joinAgg sides through the bridge" in {
-    val keys = (0 until 64).map(index => index % 16).toArray
-    val left = pairs(keys, (0 until 64).map(index => index * 2).toArray)
-    val right = pairs(keys, (0 until 64).map(index => 60 - index).toArray)
-    for filters <- Seq(1, 2) do
-      val off = CrossEngineShapes.joinAgg(left, right, filters).collect().toMap
-      val offCount = CrossEngineShapes.joinAgg(left, right, filters).count()
-      withBridgeOn {
-        CrossEngineShapes.joinAgg(left, right, filters).collect().toMap shouldBe off
-        CrossEngineShapes.joinAgg(left, right, filters).count() shouldBe offCount
-      }
-    // A filter on one side only.
-    val keyedLeft = left.filterKeys((key: Int) => key % 3 != 0)
-    val offOne = keyedLeft.join(right).sumJoinLeft.collect().toMap
-    withBridgeOn {
-      keyedLeft.join(right).sumJoinLeft.collect().toMap shouldBe offOne
-      keyedLeft.join(right).sumJoinLeft.count() shouldBe offOne.size.toLong
-    }
-  }
-
-  it should "keep a null-capable side on today's route with the flag on" in {
-    val right = pairs(Array(1, 2), Array(3, 4))
-    val nullKey = boxedPairs(Seq(cell(1, 4), cell(null, 9)))
-    val nullValue = boxedPairs(Seq(cell(1, 4), cell(2, null)))
-    val present = boxedPairs(Seq(cell(1, 4), cell(2, 5)))
-    val colls = Seq(
-      nullKey.join(right).sumJoinLeft,
-      nullValue.join(right).sumJoinLeft,
-      present.join(nullValue).sumJoinRight,
-    )
-    for coll <- colls do
-      val off = coll.collect().toMap
-      withBridgeOn {
-        PhysicalPlanner
-          .lower(coll.plan)
-          .map(_.shape)
-          .exists(_.startsWith("JoinProbeSum")) shouldBe true
-        coll.collect().toMap shouldBe off
-      }
-  }
-
-  it should "decline a hand-built Pairs source with a null and run an all-present one" in {
-    val right = pairs(Array(1, 2), Array(3, 4))
-    val nullKey = pairsDeclared(Seq(cell(1, 4), cell(null, 9)))
-    val nullValue = pairsDeclared(Seq(cell(1, 4), cell(2, null)))
-    val present = pairsDeclared(Seq(cell(1, 4), cell(2, 5)))
-    JoinAggBridge.rewrite(nullKey.join(right).sumJoinLeft.plan).shouldBeEmpty
-    JoinAggBridge.rewrite(nullValue.join(right).sumJoinLeft.plan).shouldBeEmpty
-    JoinAggBridge.rewrite(present.join(right).sumJoinLeft.plan).isDefined shouldBe true
-    val offNullKey = nullKey.join(right).sumJoinLeft.collect().toMap
-    val offNullValue = nullValue.join(right).sumJoinLeft.collect().toMap
-    withBridgeOn {
-      nullKey.join(right).sumJoinLeft.collect().toMap shouldBe offNullKey
-      nullValue.join(right).sumJoinLeft.collect().toMap shouldBe offNullValue
-      PhysicalPlanner
-        .lower(present.join(right).sumJoinLeft.plan)
-        .map(_.shape)
-        .exists(_.startsWith("JoinAggBridge")) shouldBe true
-      present.join(right).sumJoinLeft.collect().toMap shouldBe oracle(
-        Seq((1, 4), (2, 5)),
-        Seq((1, 3), (2, 4)),
-        measureLeft = true,
-      )
-    }
-  }
-
-  it should "keep hinted shapes on JoinProbeSum with the flag on" in {
-    val left = pairs(Array(1, 2), Array(10, 20))
-    val right = pairs(Array(1, 2), Array(3, 4))
-    val colls = Seq(
-      left.shuffleHashJoin(right).sumJoinLeft,
-      left.sortMergeJoin(right).sumJoinLeft,
-      left.broadcastJoin(right).sumJoinLeft,
-    )
-    for coll <- colls do
-      val offShape = PhysicalPlanner.lower(coll.plan).map(_.shape)
-      val off = coll.collect().toMap
-      withBridgeOn {
-        PhysicalPlanner.lower(coll.plan).map(_.shape) shouldBe offShape
-        coll.collect().toMap shouldBe off
-      }
-  }
-
-  it should "keep long, string, and other-reducer shapes on today's lowering with the flag on" in {
-    val right = pairs(Array(1), Array(3))
-    val longSides = boxedPairs(Seq((1L, 4L), (2L, 5L)))
-    val stringSides = boxedPairs(Seq(("a", 4), ("b", 5)))
-    val left = pairs(Array(1), Array(10))
-    val mapOp = sumJoinMapOp(left.join(right).sumJoinLeft)
-    val otherReducer = Plan.RelOp[(Int, Long)](
-      Rel.Aggregate(
-        Rel.ElemScan(),
-        Vector.empty,
-        Vector.empty,
-        Some(AggKind.ReduceByKey((a: Long, b: Long) => a - b)),
-      ),
-      Vector(mapOp),
-    )
-    val shapes = Seq(
-      longSides.join(right).sumJoinLeft.plan,
-      stringSides.join(right).sumJoinLeft.plan,
-      otherReducer,
-    )
-    for plan <- shapes do
-      val offShape = PhysicalPlanner.lower(plan).map(_.shape)
-      withBridgeOn {
-        PhysicalPlanner.lower(plan).map(_.shape) shouldBe offShape
-      }
-  }
-
-  it should "lower to the bridge marker carrying the simplified tree and the side plans" in {
-    val left = pairs(Array(1, 2), Array(10, 20))
-    val right = pairs(Array(1, 2), Array(3, 4))
-    val coll = left.join(right).sumJoinLeft
-    withBridgeOn {
-      PhysicalPlanner.lower(coll.plan) match
-        case Some(op @ PhysicalOp.JoinAggBridge(rel, sides)) =>
-          op.shape shouldBe "JoinAggBridge"
-          rel match
-            case Rel.Project(
-                  Rel.Join(_: Rel.Aggregate, _: Rel.Aggregate, _, _, _, false, _, _),
-                  _,
-                  None,
-                ) =>
-              ()
-            case other => fail(s"the marker does not carry the JoinedGroup form: $other")
-          sides shouldBe Vector(left.plan, right.plan)
-        case other => fail(s"the flag-on lowering is not the bridge marker: $other")
-      // The typed action completes on columns: a fallback to rows would be `None` here.
-      Executor
-        .act(coll.plan, QueryContext.compatibility, Executor.TypedAction.Collect[(Int, Long)]())
-        .isDefined shouldBe true
-      Executor
-        .act(coll.plan, QueryContext.compatibility, Executor.TypedAction.Count)
-        .isDefined shouldBe true
-    }
-  }
-
   // --- lowering is untouched -----------------------------------------------------------
 
   it should "leave lowering on JoinProbeSum with the flag at its default" in {
@@ -420,37 +230,7 @@ class TestJoinAggBridge extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     PhysicalPlanner.lower(CrossEngineShapes.joinAgg(left, right, 2).plan).isDefined shouldBe true
   }
 
-  it should "leave every bridge shape on JoinProbeSum with the flag off" in {
-    ScarletConf.get.joinAggBridge shouldBe false
-    val left = pairs(Array(1, 2), Array(10, 20))
-    val right = pairs(Array(1, 2), Array(3, 4))
-    val present = boxedPairs(Seq(cell(1, 4), cell(2, 5)))
-    val declared = pairsDeclared(Seq(cell(1, 4), cell(2, 5)))
-    val colls = Seq(
-      left.join(right).sumJoinLeft,
-      left.join(right).sumJoinRight,
-      left.filterKeys((key: Int) => key > 0).join(right).sumJoinLeft,
-      CrossEngineShapes.joinAgg(left, right, 1),
-      CrossEngineShapes.joinAgg(left, right, 2),
-      left.shuffleHashJoin(right).sumJoinLeft,
-      present.join(right).sumJoinLeft,
-      declared.join(right).sumJoinLeft,
-    )
-    for coll <- colls do
-      PhysicalPlanner
-        .lower(coll.plan)
-        .map(_.shape)
-        .exists(_.startsWith("JoinProbeSum")) shouldBe true
-  }
-
   // --- helpers -------------------------------------------------------------------------
-
-  /** Runs `body` with the joinagg bridge flag on, then restores the current conf. */
-  private def withBridgeOn(body: => Unit): Unit =
-    val current = ScarletConf.get
-    ScarletConf.set(current.copy(joinAggBridge = true))
-    try body
-    finally ScarletConf.set(current)
 
   /**
    * The wide tree the bridge must produce: a group by the join key summing the measured column.
@@ -525,21 +305,3 @@ class TestJoinAggBridge extends AnyFlatSpec with Matchers with BeforeAndAfterEac
   )
   private def boxedPairs(rows: Seq[(Any, Any)]): DistCollection[(Int, Int)] =
     DistCollection(Plan.Source(Seq(Partition(rows))).asInstanceOf[Plan[(Int, Int)]])
-
-  /**
-   * A hand-built source that claims the `Pairs` descriptor without owning the arrays. The cast
-   * only reaches the typed DistCollection surface; the rows stay boxed `(Any, Any)` tuples.
-   */
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Null",
-    ),
-  )
-  private def pairsDeclared(rows: Seq[(Any, Any)]): DistCollection[(Int, Int)] =
-    DistCollection(
-      Plan
-        .Source(Seq(Partition(rows)), Plan.SourceDescriptor.Pairs)
-        .asInstanceOf[Plan[(Int, Int)]],
-    )
