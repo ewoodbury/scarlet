@@ -32,8 +32,8 @@ private[execution] object RunAggregate:
           AggKind.ReduceByKey(fn),
         ) =>
       val reduceFunc = fn.asInstanceOf[(Any, Any) => Any]
-      ExecutionRoute.reduceArm(child, reduceFunc) match
-        case ExecutionRoute.Arm.IntLongReduce =>
+      KindTable.reduceArm(child, reduceFunc) match
+        case KindTable.Arm.IntLongReduce =>
           IntLongReduce.columns(
             child,
             reduceFunc,
@@ -41,7 +41,7 @@ private[execution] object RunAggregate:
             preserveAbsence,
             ordinals,
           )
-        case ExecutionRoute.Arm.IntHashAggregate =>
+        case KindTable.Arm.IntHashAggregate =>
           RunAggregate.intByKey(
             child,
             reduceFunc,
@@ -99,16 +99,16 @@ private[execution] object RunAggregate:
       require(selectedPartition.isEmpty, "a partition selector cannot run an aggregate")
       JoinCountByKey.columns(leftOp, rightOp, preserveAbsence, ordinals)
     case PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey, AggKind.CountByKey) =>
-      ExecutionRoute.countArm(child) match
-        case ExecutionRoute.CountArm.IntLong =>
+      KindTable.countArm(child) match
+        case KindTable.CountArm.IntLong =>
           IntLongCount.columns(
             child,
             selectedPartition,
             preserveAbsence,
             ordinals,
           )
-        case ExecutionRoute.CountArm.IntPairs | ExecutionRoute.CountArm.LongPairs |
-            ExecutionRoute.CountArm.StringPairs =>
+        case KindTable.CountArm.IntPairs | KindTable.CountArm.LongPairs |
+            KindTable.CountArm.StringPairs =>
           RunCount.columns(child, selectedPartition, preserveAbsence, ordinals)
     case op if CountSumColumns.accepts(op) =>
       CountSumColumns.dispatch(op, selectedPartition, preserveAbsence, ordinals)
@@ -648,8 +648,8 @@ private[execution] object RunAggregate:
   ): Columns =
     val width = ColumnarPlanner.shuffleWidth
     val workers = ColumnarPlanner.parallelism
-    ExecutionRoute.requirePair(child, "groupByKey") match
-      case ExecutionRoute.PairArm.IntPairs =>
+    KindTable.requirePair(child, "groupByKey") match
+      case KindTable.PairArm.IntPairs =>
         FilterChain.selected(
           child,
           selectedPartition,
@@ -668,7 +668,7 @@ private[execution] object RunAggregate:
               ),
             )
             Columns.GroupedInts(GroupByKey.int32(pairs, width, workers))
-      case ExecutionRoute.PairArm.StringPairs =>
+      case KindTable.PairArm.StringPairs =>
         FilterChain.selected(
           child,
           selectedPartition,
@@ -686,7 +686,7 @@ private[execution] object RunAggregate:
             )
             val batches = StringPairWalk.batches(input)
             Columns.GroupedStrings(GroupByKey.strings(batches, width, workers))
-      case ExecutionRoute.PairArm.LongPairs =>
+      case KindTable.PairArm.LongPairs =>
         val input = Executor.interpretAt(
           child,
           selectedPartition,
@@ -729,11 +729,11 @@ private[execution] object RunAggregate:
       width: Int,
       workers: Int,
   ): Columns = arm(child) match
-    case ExecutionRoute.PairArm.IntPairs =>
+    case KindTable.PairArm.IntPairs =>
       Columns.Ints(GroupByKeyKeys.int32Selected(parts, width, workers))
-    case ExecutionRoute.PairArm.LongPairs =>
+    case KindTable.PairArm.LongPairs =>
       Columns.Longs(GroupByKeyKeys.int64Selected(parts, width, workers))
-    case ExecutionRoute.PairArm.StringPairs =>
+    case KindTable.PairArm.StringPairs =>
       Columns.Strings(GroupByKeyKeys.stringsSelected(parts, width, workers))
 
   private def denseColumns(
@@ -751,22 +751,22 @@ private[execution] object RunAggregate:
       ordinals,
     )
     arm(child) match
-      case ExecutionRoute.PairArm.IntPairs =>
+      case KindTable.PairArm.IntPairs =>
         Columns.Ints(
           GroupByKeyKeys.int32(RunNarrow.pairsOf(input), width, workers),
         )
-      case ExecutionRoute.PairArm.LongPairs =>
+      case KindTable.PairArm.LongPairs =>
         Columns.Longs(
           GroupByKeyKeys.int64(RunNarrow.longPairsOf(input), width, workers),
         )
-      case ExecutionRoute.PairArm.StringPairs =>
+      case KindTable.PairArm.StringPairs =>
         Columns.Strings(
           GroupByKeyKeys.strings(StringPairWalk.batches(input), width, workers),
         )
 
   /** Pair family. A layout that is not an int, long, or string pair fails the action. */
-  private def arm(child: PhysicalOp): ExecutionRoute.PairArm =
-    ExecutionRoute
+  private def arm(child: PhysicalOp): KindTable.PairArm =
+    KindTable
       .pairArm(child)
       .getOrElse(
         throw new IllegalArgumentException(

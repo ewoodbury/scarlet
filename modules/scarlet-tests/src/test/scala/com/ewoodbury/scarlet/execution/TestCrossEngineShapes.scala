@@ -672,7 +672,7 @@ class TestCrossEngineShapes
     keyedOp.shape should not include "SortMergeJoin"
     keyedOp match
       case PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey, _) =>
-        child.schema shouldBe PhysicalSchema.IntLong
+        child.schema shouldBe KindTable.IntLong
       case _ => fail(keyedOp.shape)
     TypedActs.tryRun(keyed.plan).isDefined shouldBe true
     Task.resetSortMergeJoinRunsForTest()

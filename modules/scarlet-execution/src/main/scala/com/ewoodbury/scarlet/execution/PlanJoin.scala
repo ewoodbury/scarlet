@@ -1,8 +1,8 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.core.{AggKind, JoinPlace, Plan, Rel}
+import com.ewoodbury.scarlet.execution.schema.*
 import com.ewoodbury.scarlet.execution.schema.ColumnBinding.{Operator, ReducerWitness}
-import com.ewoodbury.scarlet.execution.schema.{Layout as Columns, *}
 
 /**
  * The join planner: class choice from the key column types and the strategy hint, the join node
@@ -74,12 +74,12 @@ private[execution] object PlanJoin:
         case _ => None
 
   /** The widening, including a filter or a `Long => Long` map of it. Not a triple project. */
-  private def intLongPairs(op: PhysicalOp): Boolean = Columns.known(op) match
+  private def intLongPairs(op: PhysicalOp): Boolean = KindTable.known(op) match
     case Output.IntLongPairs(_) => true
     case Output.Columns(_) | Output.Opaque(_) => false
 
   /** First column, when every column is present or nullable. Absence is an outer partner. */
-  private def keyOf(op: PhysicalOp): Option[ColumnType] = Columns.known(op) match
+  private def keyOf(op: PhysicalOp): Option[ColumnType] = KindTable.known(op) match
     case Output.Columns(key +: rest) if !absent(key) && !rest.exists(absent) =>
       Some(key.columnType)
     case Output.Columns(_) | Output.IntLongPairs(_) | Output.Opaque(_) => None

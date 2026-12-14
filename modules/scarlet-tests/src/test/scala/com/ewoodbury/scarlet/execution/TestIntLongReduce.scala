@@ -7,7 +7,6 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.TypedAggregate
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
-import com.ewoodbury.scarlet.execution.schema.Layout
 import com.ewoodbury.scarlet.support.Check
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -165,7 +164,7 @@ class TestIntLongReduce
       PhysicalOp.Project(PhysicalOp.Scan(PhysicalOp.Kind.Triples, Seq.empty), (row: Int) => row),
       identity[Int],
     )
-    Layout.known(projected) shouldBe Layout.AssumedIntLong
+    KindTable.known(projected) shouldBe KindTable.AssumedIntLong
     PlanAggregate.countSum(projected).shouldBeEmpty
   }
 

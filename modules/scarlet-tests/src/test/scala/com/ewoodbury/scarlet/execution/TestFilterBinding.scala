@@ -106,8 +106,8 @@ class TestFilterBinding extends BindingSources:
     val triples = PhysicalOp.Scan(PhysicalOp.Kind.Triples, Seq.empty)
     val child = PhysicalOp.MapKey(PhysicalOp.Project(triples, (row: Int) => row), identity[Int])
     child.kind shouldBe PhysicalOp.Kind.Pairs
-    Layout.known(child) shouldBe Layout.AssumedIntLong
-    PhysicalSchema.isIntLongProject(child) shouldBe false
+    KindTable.known(child) shouldBe KindTable.AssumedIntLong
+    KindTable.isIntLongProject(child) shouldBe false
     ColumnBinding.resetChooseCallsForTest()
     PlanNarrow.slotFilter(child, PhysicalOp.Slot.Key, (_: Int) => true).shouldBeEmpty
     ColumnBinding.chooseCallsForTest should be > 0
@@ -120,9 +120,9 @@ class TestFilterBinding extends BindingSources:
       "FilterKey(Project(HashJoin(Exchange(Scan), Exchange(Scan))))",
     )
     val child = filterChild(lowered)
-    PhysicalSchema.isIntLongProject(child) shouldBe true
-    Layout.known(child) shouldBe Layout.AssumedIntLong
-    val columns = Layout.AssumedIntLong match
+    KindTable.isIntLongProject(child) shouldBe true
+    KindTable.known(child) shouldBe KindTable.AssumedIntLong
+    val columns = KindTable.AssumedIntLong match
       case Output.Columns(found) => found
       case Output.IntLongPairs(_) => fail("int-long map values are not AssumedIntLong")
       case Output.Opaque(reason) => fail(reason)

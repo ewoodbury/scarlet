@@ -79,11 +79,11 @@ import com.ewoodbury.scarlet.execution.schema.ColumnBinding.{Operator, ReducerWi
  * layout. [[ColumnBinding.choose]] is asked on each child before that comparison.
  * [[com.ewoodbury.scarlet.execution.schema.Describe.tag]] is not this decision.
  *
- * The kind check stays. [[PhysicalOp.Union.kind]] is the left child, and [[PhysicalSchema.of]]
- * reads that kind. [[PhysicalOp.JoinProbeSum]] is [[Layout.ProbeSum]], not
- * [[Layout.AssumedIntLong]], so a probe sum and a triple project do not share a layout. Two probe
- * sums still do. Binding them would publish [[PhysicalOp.Kind.IntLongSums]]. The union interpreter
- * does not run that node, and the failure is not a
+ * The kind check stays. [[PhysicalOp.Union.kind]] is the left child, and [[KindTable.schemaOf]]
+ * reads that kind. [[PhysicalOp.JoinProbeSum]] is [[KindTable.ProbeSum]], not
+ * [[KindTable.AssumedIntLong]], so a probe sum and a triple project do not share a layout. Two
+ * probe sums still do. Binding them would publish [[PhysicalOp.Kind.IntLongSums]]. The union
+ * interpreter does not run that node, and the failure is not a
  * [[com.ewoodbury.scarlet.columnar.ColumnarFallback]], so the row path would not run. A grouped
  * batch is not a column batch. Those shapes stay on the row path.
  * ===Distinct===
@@ -579,7 +579,7 @@ private[execution] object PlanSort:
       case Some(KernelChoice.Union) => true
       case _ => false
 
-  private def columnsOf(op: PhysicalOp): Option[Vector[ColumnLayout]] = Layout.known(op) match
+  private def columnsOf(op: PhysicalOp): Option[Vector[ColumnLayout]] = KindTable.known(op) match
     case Output.Columns(columns) => Some(columns)
     case Output.IntLongPairs(_) | Output.Opaque(_) => None
 

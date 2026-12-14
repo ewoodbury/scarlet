@@ -69,7 +69,7 @@ class TestSortBinding extends BindingSources:
     val triples = PhysicalOp.Scan(PhysicalOp.Kind.Triples, Seq.empty)
     val child = PhysicalOp.MapKey(PhysicalOp.Project(triples, (row: Int) => row), identity[Int])
     child.kind shouldBe PhysicalOp.Kind.Pairs
-    Layout.known(child) shouldBe Layout.AssumedIntLong
+    KindTable.known(child) shouldBe KindTable.AssumedIntLong
     ColumnBinding.resetChooseCallsForTest()
     PlanSort.lowerInt(intPairs, _ => Some(child)).shouldBeEmpty
     ColumnBinding.chooseCallsForTest should be > 0
@@ -78,7 +78,7 @@ class TestSortBinding extends BindingSources:
 
   it should "return None for a layout the int sort refuses" in {
     refuse(pair(ColumnType.Int64, ColumnType.Int64))
-    val assumed = Layout.AssumedIntLong match
+    val assumed = KindTable.AssumedIntLong match
       case Output.Columns(columns) => columns
       case Output.IntLongPairs(_) => fail("int-long map values are not an int sort")
       case Output.Opaque(reason) => fail(reason)

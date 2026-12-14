@@ -466,7 +466,7 @@ private[execution] object PlanNarrow:
       which: PhysicalOp.Slot,
       predicate: AnyRef,
   ): Option[PhysicalOp] =
-    if (PhysicalSchema.isIntLongProject(child) || IntLongParents.widened(child)) then
+    if (KindTable.isIntLongProject(child) || IntLongParents.widened(child)) then
       Some(PhysicalOp.Filter(child, which, predicate))
     else
       val operator = which match

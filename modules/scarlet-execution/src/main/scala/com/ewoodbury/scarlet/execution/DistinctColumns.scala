@@ -26,16 +26,16 @@ private[execution] object DistinctColumns:
       throw new ColumnarFallback("a partition selector cannot run a distinct")
     val batches = input(child, preserveAbsence, ordinals)
     val width = ColumnarPlanner.shuffleWidth
-    ExecutionRoute.distinctArm(child) match
-      case ExecutionRoute.DistinctArm.Ints =>
+    KindTable.distinctArm(child) match
+      case KindTable.DistinctArm.Ints =>
         Executor.Columns.Ints(DistinctKernel.ints(batches, width))
-      case ExecutionRoute.DistinctArm.Longs =>
+      case KindTable.DistinctArm.Longs =>
         Executor.Columns.Longs(DistinctKernel.longs(batches, width))
-      case ExecutionRoute.DistinctArm.Doubles =>
+      case KindTable.DistinctArm.Doubles =>
         Executor.Columns.Floats(DistinctKernel.doubles(batches, width))
-      case ExecutionRoute.DistinctArm.Float32s =>
+      case KindTable.DistinctArm.Float32s =>
         Executor.Columns.Floats(Float32Distinct(batches, width))
-      case ExecutionRoute.DistinctArm.Strings =>
+      case KindTable.DistinctArm.Strings =>
         Executor.Columns.Strings(DistinctKernel.strings(batches, width))
 
   private def input(

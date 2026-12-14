@@ -183,7 +183,7 @@ private[execution] object PlanAggregate:
    * counts and sums the long. Long addition is a sum. Any other `(Long, Long) => Long` is the
    * int-long hash reduce. Every other operator is [[scala.None]]. Routing these columns through
    * [[ColumnBinding.choose]] would also tag a count, because they compare equal to
-   * [[Layout.AssumedIntLong]].
+   * [[KindTable.AssumedIntLong]].
    */
   private def intLongMap(operator: Operator, reducer: ReducerWitness): Option[KernelChoice] =
     (operator, reducer) match
@@ -227,7 +227,7 @@ private[execution] object PlanAggregate:
    * that join, stays in place. One key or value filter immediately above the project is kept. A
    * second filter stays on the row path. An int inner hash, broadcast, or sort-merge join is
    * [[PlanJoin.countThroughProbe]]: a count of a hash join, with no extra exchange and no inserted
-   * project. [[Layout.AssumedIntLong]] is not the pair arm.
+   * project. [[KindTable.AssumedIntLong]] is not the pair arm.
    */
   def count(child: PhysicalOp): Option[PhysicalOp] =
     countHashProject(child) match
@@ -297,7 +297,7 @@ private[execution] object PlanAggregate:
 
   @SuppressWarnings(Array("org.wartremover.warts.Equals"))
   private def countAssumedIntLong(child: PhysicalOp): Boolean =
-    Layout.known(child) == Layout.AssumedIntLong
+    KindTable.known(child) == KindTable.AssumedIntLong
 
   private def countNode(child: PhysicalOp): PhysicalOp =
     PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey, AggKind.CountByKey)
@@ -368,7 +368,7 @@ private[execution] object PlanAggregate:
     case _ => triplesIntLong(child)
 
   private def triplesIntLong(child: PhysicalOp): Boolean = child.kind match
-    case PhysicalOp.Kind.Triples => PhysicalSchema.isIntLong(child.schema)
+    case PhysicalOp.Kind.Triples => KindTable.isIntLong(child.schema)
     case _ => false
 
   private def groupNode(child: PhysicalOp): PhysicalOp =

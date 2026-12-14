@@ -53,9 +53,9 @@ class TestMapValueBinding extends BindingSources:
     root match
       case _: PhysicalOp.IntLongMapValue => ()
       case other => fail(s"expected IntLongMapValue, got $other")
-    root.schema shouldBe PhysicalSchema.IntLong
-    Layout.known(root) should not be Layout.AssumedIntLong
-    Layout.known(root) should not be Layout.ProbeSum
+    root.schema shouldBe KindTable.IntLong
+    KindTable.known(root) should not be KindTable.AssumedIntLong
+    KindTable.known(root) should not be KindTable.ProbeSum
   }
 
   it should "recognize apply$mcJI$sp without calling the function" in {
@@ -85,8 +85,8 @@ class TestMapValueBinding extends BindingSources:
     val triples = PhysicalOp.Scan(PhysicalOp.Kind.Triples, Seq.empty)
     val child = PhysicalOp.MapKey(PhysicalOp.Project(triples, (row: Int) => row), identity[Int])
     child.kind shouldBe PhysicalOp.Kind.Pairs
-    Layout.known(child) shouldBe Layout.AssumedIntLong
-    PhysicalSchema.isIntLongProject(child) shouldBe false
+    KindTable.known(child) shouldBe KindTable.AssumedIntLong
+    KindTable.isIntLongProject(child) shouldBe false
     ColumnBinding.resetChooseCallsForTest()
     PlanNarrow.mapValue(child, identity[Int]).shouldBeEmpty
     ColumnBinding.chooseCallsForTest should be > 0

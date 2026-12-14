@@ -14,7 +14,7 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * `union` lowers through [[ColumnarPlanner.lower]]: the shape string and the [[PhysicalOp.Union]]
  * root pin the kernel [[ColumnBinding]] tagged for both children, and a plan that stays
  * [[scala.None]] is one the binder refused. The same [[PhysicalOp.Kind]] with two layouts stays
- * unbound. A join-probe sum is [[Layout.ProbeSum]]; a triple project is [[Layout.AssumedIntLong]];
+ * unbound. A join-probe sum is [[KindTable.ProbeSum]]; a triple project is [[KindTable.AssumedIntLong]];
  * that union stays unbound and the row path keeps the result. The binder-only facts stay here: the
  * synthetic two-layout children [[PlanSort.lower]] refuses without a plan, and the ask counters
  * that show a union was consulted before it was refused.
@@ -68,8 +68,8 @@ class TestUnionBinding
     val projected = PhysicalOp.Project(triples, (row: Int) => row)
     val scan = PhysicalOp.Scan(PhysicalOp.Kind.Triples, Seq.empty)
     projected.kind shouldBe scan.kind
-    Layout.known(projected) shouldBe Layout.AssumedIntLong
-    Layout.known(scan) should not be Layout.known(projected)
+    KindTable.known(projected) shouldBe KindTable.AssumedIntLong
+    KindTable.known(scan) should not be KindTable.known(projected)
     ColumnBinding.resetChooseCallsForTest()
     PlanSort
       .lower(
@@ -135,8 +135,8 @@ class TestUnionBinding
     right match
       case _: PhysicalOp.Project => ()
       case other => fail(s"expected Project, got $other")
-    Layout.known(left) shouldBe Layout.ProbeSum
-    Layout.known(right) shouldBe Layout.AssumedIntLong
+    KindTable.known(left) shouldBe KindTable.ProbeSum
+    KindTable.known(right) shouldBe KindTable.AssumedIntLong
     left.kind == right.kind shouldBe false
 
   /**
@@ -151,7 +151,7 @@ class TestUnionBinding
     val expected = row(united.collect().toList)
     lowered match
       case Some(op) =>
-        PhysicalSchema.of(op) shouldBe PhysicalSchema.IntLong
+        KindTable.schemaOf(op) shouldBe KindTable.IntLong
         val ran = TypedActs.tryRun(united.plan).getOrElse(fail("lowered union did not run"))
         ran.flatMap(_.data).toList should contain theSameElementsAs expected
       case None =>

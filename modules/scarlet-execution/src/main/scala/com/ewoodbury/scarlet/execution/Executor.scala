@@ -250,7 +250,7 @@ private[execution] object Executor:
     // [[StringPairWalk]]. A whole-row string stack is one selection pass there. A long-pair stack
     // of two or more atoms is one selection pass in [[FilterChain.run]]. A lone long-pair filter
     // still chains. A sort reads [[FilterChain.selected]], which does not compact.
-    case physical @ PhysicalOp.Filter(child, _, _) if ExecutionRoute.stringPairs(child) =>
+    case physical @ PhysicalOp.Filter(child, _, _) if KindTable.stringPairs(child) =>
       StringPairWalk.filter(physical, selectedPartition, preserveAbsence, ordinals)
     case physical: PhysicalOp.Filter if FilterChain.accepts(physical) =>
       FilterChain.run(physical, selectedPartition, preserveAbsence, ordinals)
@@ -301,10 +301,10 @@ private[execution] object Executor:
       val input = interpretAt(child, selectedPartition, preserveAbsence, ordinals)
       if (IntLongParents.widened(child)) then IntLongParents.mapLong(input, mapper)
       else
-        ExecutionRoute.mapValueArm(child) match
-          case ExecutionRoute.MapValueArm.LongValues => RunNarrow.mapLongValues(input, mapper)
-          case ExecutionRoute.MapValueArm.StringValues => StringPairWalk.mapValues(input, mapper)
-          case ExecutionRoute.MapValueArm.IntValues => RunNarrow.mapIntValues(input, mapper)
+        KindTable.mapValueArm(child) match
+          case KindTable.MapValueArm.LongValues => RunNarrow.mapLongValues(input, mapper)
+          case KindTable.MapValueArm.StringValues => StringPairWalk.mapValues(input, mapper)
+          case KindTable.MapValueArm.IntValues => RunNarrow.mapIntValues(input, mapper)
     case PhysicalOp.IntLongMapValue(child, mapper) =>
       IntLongMapRun.columns(
         interpretAt(child, selectedPartition, preserveAbsence, ordinals),

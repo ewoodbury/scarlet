@@ -11,8 +11,8 @@ import Executor.Columns
  *
  * [[ColumnBinding.asked]] does not call [[ColumnBinding.choose]] on
  * [[com.ewoodbury.scarlet.execution.schema.Output.IntLongPairs]]. Those columns match
- * [[com.ewoodbury.scarlet.execution.schema.Layout.AssumedIntLong]] when both are nullable, and
- * feeding them to [[choose]] would tag a count or a project sum. Keys and values are
+ * [[com.ewoodbury.scarlet.execution.KindTable.AssumedIntLong]] when both are nullable, and feeding
+ * them to [[choose]] would tag a count or a project sum. Keys and values are
  * [[com.ewoodbury.scarlet.execution.schema.KernelChoice.Column]] from that short path. A filter
  * and a long map are built here, not from a binder tag.
  *

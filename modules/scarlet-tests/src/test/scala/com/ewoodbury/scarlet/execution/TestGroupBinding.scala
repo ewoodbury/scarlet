@@ -115,7 +115,7 @@ class TestGroupBinding extends BindingSources:
         AggKind.GroupByKey,
       )
     child.kind shouldBe PhysicalOp.Kind.Ints
-    Layout.known(child) shouldBe Layout.Grouped
+    KindTable.known(child) shouldBe KindTable.Grouped
     PlanSort.apply(child).shouldBeEmpty
     ColumnBinding.asked(child, Operator.Distinct).shouldBeEmpty
   }
@@ -230,7 +230,7 @@ class TestGroupBinding extends BindingSources:
       case _: PhysicalOp.Project => fail("columnar project over GroupedDecode")
       case other => fail(s"expected GroupedDecode, got $other")
     root.shape shouldBe "GroupedDecode(GroupByKey(Exchange(Scan)))"
-    Layout.known(root) shouldBe Layout.Grouped
+    KindTable.known(root) shouldBe KindTable.Grouped
     ColumnarPlanner
       .lower(TypedKeyValue.values(TypedAggregate.group(intPairs)))
       .shouldBeEmpty

@@ -18,7 +18,7 @@ import ColumnBinding.{NullAdmission, Operator, ReducerWitness, Side}
  */
 class TestColumnBinding extends AnyFlatSpec with Matchers:
 
-  private val assumedIntLong: Vector[ColumnLayout] = Layout.AssumedIntLong match
+  private val assumedIntLong: Vector[ColumnLayout] = KindTable.AssumedIntLong match
     case Output.Columns(columns) => columns
     case Output.IntLongPairs(_) =>
       throw new IllegalStateException("AssumedIntLong is not an int-long map value")
@@ -82,7 +82,7 @@ class TestColumnBinding extends AnyFlatSpec with Matchers:
   ): Vector[ColumnLayout] =
     Vector(ColumnLayout(key, policy), ColumnLayout(value, policy))
 
-  /** Int inner join: key, left, and right. Not [[Layout.AssumedIntLong]]. */
+  /** Int inner join: key, left, and right. Not [[KindTable.AssumedIntLong]]. */
   private def joinColumns(policy: NullPolicy): Vector[ColumnLayout] =
     Vector(
       ColumnLayout(ColumnType.Int32, policy),

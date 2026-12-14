@@ -48,13 +48,13 @@ class TestJoinAdmission
     threeInts(broadcast, KernelChoice.BroadcastJoin)
     threeInts(merged, KernelChoice.SortMergeJoin)
     val joinOp = hash.op
-    PhysicalSchema.of(joinOp) shouldBe Vector(
+    KindTable.schemaOf(joinOp) shouldBe Vector(
       LogicalType.Int32,
       LogicalType.Int32,
       LogicalType.Int32,
     )
-    PhysicalSchema.isIntLong(PhysicalSchema.of(joinOp)) shouldBe false
-    PhysicalSchema.isIntLongAggregate(joinOp) shouldBe false
+    KindTable.isIntLong(KindTable.schemaOf(joinOp)) shouldBe false
+    KindTable.isIntLongAggregate(joinOp) shouldBe false
   }
 
   "countByKey over a join" should "count through the probe and match the row checksum" in {
@@ -90,7 +90,7 @@ class TestJoinAdmission
     val right = pairs(Array(1, 2, 3), Array(100, 200, 300))
     val joined = left.join(right)
     val projected = joined.map { case (key, pair) => (key, pair._1.toLong) }
-    Layout.known(lowered(projected.plan)) shouldBe Layout.AssumedIntLong
+    KindTable.known(lowered(projected.plan)) shouldBe KindTable.AssumedIntLong
     val summed = projected.reduceByKey((leftSum: Long, rightSum: Long) => leftSum + rightSum)
     val root = published(summed.plan)
     root match
@@ -210,7 +210,7 @@ class TestJoinAdmission
         left.nullPolicy shouldBe NullPolicy.Nullable
         right.nullPolicy shouldBe NullPolicy.Nullable
       case other => fail(s"join bound was $other")
-    bound.output should not be Layout.AssumedIntLong
+    bound.output should not be KindTable.AssumedIntLong
 
   /**
    * The lowered root and a published batch. A row checksum still matches after

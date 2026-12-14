@@ -138,10 +138,10 @@ private[execution] object RunNarrow:
 
   /** The pair batches `child` produced. A wrong column type is a planner bug, not a fallback. */
   private[execution] def pairBatches(child: PhysicalOp, columns: Columns): Vector[ColumnBatch] =
-    ExecutionRoute.pairArm(child) match
-      case Some(ExecutionRoute.PairArm.LongPairs) => longPairsOf(columns)
-      case Some(ExecutionRoute.PairArm.IntPairs) => pairsOf(columns)
-      case Some(ExecutionRoute.PairArm.StringPairs) => StringPairWalk.batches(columns)
+    KindTable.pairArm(child) match
+      case Some(KindTable.PairArm.LongPairs) => longPairsOf(columns)
+      case Some(KindTable.PairArm.IntPairs) => pairsOf(columns)
+      case Some(KindTable.PairArm.StringPairs) => StringPairWalk.batches(columns)
       case None =>
         throw new IllegalStateException("columnar projection expected a pair")
 
@@ -240,7 +240,7 @@ private[execution] object RunNarrow:
       columns: Columns,
       op: PhysicalOp,
   ): Seq[Partition[_]] =
-    if (ExecutionRoute.decodesAsIntLongSum(op)) then intLongSums(columns)
+    if (KindTable.decodesAsIntLongSum(op)) then intLongSums(columns)
     else if (IntLongMapRun.decodes(op)) then IntLongMapRun.partitions(columns)
     else if (IntLongJoinColumns.decodes(op)) then IntLongJoinColumns.partitions(columns)
     else if (op.kind eq PhysicalOp.Kind.Float32s) then float32Partitions(columns, op)

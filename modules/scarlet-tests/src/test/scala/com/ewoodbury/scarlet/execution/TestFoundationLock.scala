@@ -25,11 +25,11 @@ class TestFoundationLock extends FoundationPaths:
     root match
       case _: PhysicalOp.IntLongMapValue => succeed
       case other => fail(s"expected IntLongMapValue, got $other")
-    Layout.known(root) match
+    KindTable.known(root) match
       case _: Output.IntLongPairs => succeed
       case other => fail(s"expected Output.IntLongPairs, got $other")
-    Layout.known(root) should not be Layout.AssumedIntLong
-    Layout.known(root) should not be Layout.ProbeSum
+    KindTable.known(root) should not be KindTable.AssumedIntLong
+    KindTable.known(root) should not be KindTable.ProbeSum
     ColumnBinding.chooseCallsForTest should be > 0
     val rows = columnar {
       ColumnMetrics.withSink(new CountingSink) {
@@ -154,7 +154,7 @@ class TestFoundationLock extends FoundationPaths:
     val triples = PhysicalOp.Scan(PhysicalOp.Kind.Triples, Seq.empty)
     val child = PhysicalOp.MapKey(PhysicalOp.Project(triples, (row: Int) => row), identity[Int])
     child.kind shouldBe PhysicalOp.Kind.Pairs
-    Layout.known(child) shouldBe Layout.AssumedIntLong
+    KindTable.known(child) shouldBe KindTable.AssumedIntLong
     ColumnBinding.resetChooseCallsForTest()
     PlanNarrow.intLongMapValue(child, (v: Int) => v.toLong).shouldBeEmpty
     ColumnBinding.chooseCallsForTest should be > 0

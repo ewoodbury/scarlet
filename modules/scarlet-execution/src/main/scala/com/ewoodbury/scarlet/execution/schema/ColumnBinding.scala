@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution.schema
 
 import java.util.concurrent.atomic.AtomicInteger
 
-import com.ewoodbury.scarlet.execution.PhysicalOp
+import com.ewoodbury.scarlet.execution.{KindTable, PhysicalOp}
 
 /**
  * Chooses a [[KernelChoice]] for one parent.
@@ -28,13 +28,13 @@ import com.ewoodbury.scarlet.execution.PhysicalOp
  * rows. [[Side.Outer]] and [[NullPolicy.Absence]] are an outer join, and these aggregates refuse
  * it before a tag is chosen. A generic tuple map is not accepted. An `Int => Long` `mapValues`
  * does not ask [[Operator.MapValues]]. [[Operator.IntLongMapValue]] is that widening on an int
- * pair. [[Layout.AssumedIntLong]] with either operator is [[scala.None]], including when the
+ * pair. [[KindTable.AssumedIntLong]] with either operator is [[scala.None]], including when the
  * reducer adds longs.
  *
  * An int inner join is three [[ColumnType.Int32]] columns, `(key, left, right)`. `countByKey` on
- * that layout is [[KernelChoice.CountThroughProbe]]. The join is not [[Layout.AssumedIntLong]].
+ * that layout is [[KernelChoice.CountThroughProbe]]. The join is not [[KindTable.AssumedIntLong]].
  * `reduceByKey` on those three columns is [[scala.None]], including when the witness adds longs.
- * [[Layout.AssumedIntLong]] is the project above the join. `countByKey` of it is
+ * [[KindTable.AssumedIntLong]] is the project above the join. `countByKey` of it is
  * [[KernelChoice.CountByKey]]. It is [[KernelChoice.IntLongProjectSum]] only for
  * [[ReducerWitness.AddsLongs]].
  */
@@ -57,8 +57,8 @@ private[execution] object ColumnBinding:
    * [[Operator.TupleMap]] is a generic tuple `map`. It is not accepted. [[Operator.MapValues]] is
    * a same-type `mapValues`. Int, long, and string pairs tag [[KernelChoice.MapValue]].
    * [[Operator.IntLongMapValue]] widens an int value to long and tags
-   * [[KernelChoice.IntLongMapValue]] on an int pair. [[Layout.AssumedIntLong]] is [[scala.None]]
-   * for both map operators. The four sort cases are the typed sorts.
+   * [[KernelChoice.IntLongMapValue]] on an int pair. [[KindTable.AssumedIntLong]] is
+   * [[scala.None]] for both map operators. The four sort cases are the typed sorts.
    * [[com.ewoodbury.scarlet.execution.SortLowering]] asks before it builds one.
    * [[Operator.GroupByKey]], [[Operator.Distinct]], [[Operator.Keys]], and [[Operator.Values]] are
    * the group family. [[Operator.Keys]] and [[Operator.Values]] both tag [[KernelChoice.Column]].
@@ -69,7 +69,7 @@ private[execution] object ColumnBinding:
    * filter parents. Each one tags [[KernelChoice.Filter]] on a layout that parent already runs.
    * [[Operator.Project]] and [[Operator.Pipeline]] are a same-type element map. One column of int,
    * long, double, or string tags [[KernelChoice.Project]] or [[KernelChoice.Pipeline]]. A boolean
-   * column, a pair, and [[Layout.AssumedIntLong]] are [[scala.None]].
+   * column, a pair, and [[KindTable.AssumedIntLong]] are [[scala.None]].
    */
   enum Operator:
     case CountByKey, ReduceByKey, CountSumByKey, MapValues, IntLongMapValue, TupleMap
@@ -132,7 +132,7 @@ private[execution] object ColumnBinding:
    * [[choose]] on the columns of `child`.
    *
    * An opaque child is [[scala.None]] and does not call [[choose]]. [[Output.IntLongPairs]] does
-   * not call [[choose]] either: those columns equal [[Layout.AssumedIntLong]] when both are
+   * not call [[choose]] either: those columns equal [[KindTable.AssumedIntLong]] when both are
    * nullable, and feeding them here would tag a count or a project sum. Keys and values of that
    * widening are [[KernelChoice.Column]]. `countSumByKey` is [[KernelChoice.CountSum]]. Every
    * other operator on it stays [[scala.None]]. [[AggregateBinding]] asks the triple-project layout
@@ -160,8 +160,8 @@ private[execution] object ColumnBinding:
   /**
    * Parents that have no tag, an outer side, or a null policy the kernels do not run.
    *
-   * [[Operator.MapValues]] on [[Layout.AssumedIntLong]] is [[scala.None]] in [[intLong]], so it is
-   * not [[KernelChoice.IntLongProjectSum]]. A generic tuple map is not a parent this binder
+   * [[Operator.MapValues]] on [[KindTable.AssumedIntLong]] is [[scala.None]] in [[intLong]], so it
+   * is not [[KernelChoice.IntLongProjectSum]]. A generic tuple map is not a parent this binder
    * accepts, so no tag is built for it.
    */
   private def declined(
@@ -200,7 +200,7 @@ private[execution] object ColumnBinding:
 
   /**
    * Pair layouts the kernels already run, `countByKey` or long addition on
-   * [[Layout.AssumedIntLong]], or [[KernelChoice.CountThroughProbe]] on an int inner join.
+   * [[KindTable.AssumedIntLong]], or [[KernelChoice.CountThroughProbe]] on an int inner join.
    *
    * The join arm is three columns. It is not the two-column project above that join.
    */
@@ -211,7 +211,7 @@ private[execution] object ColumnBinding:
   ): Option[KernelChoice] =
     // A whole-row filter on three int columns is [[KernelChoice.Filter]], not a count through
     // the probe. `filterKeys` and `filterValues` on that layout are [[scala.None]]: an
-    // unprojected join is not a pair slot. [[Layout.AssumedIntLong]] still goes to [[intLong]]
+    // unprojected join is not a pair slot. [[KindTable.AssumedIntLong]] still goes to [[intLong]]
     // first, so a filter there is [[scala.None]]. The one slot above that project is kept
     // outside this match. A same-type element map is [[KernelChoice.Project]] or
     // [[KernelChoice.Pipeline]] on one int, long, double, or string column. A float map is
@@ -240,7 +240,7 @@ private[execution] object ColumnBinding:
    * `filterValues` on three int columns are [[scala.None]], so an unprojected join does not grow a
    * key or value slot. A whole-row filter is not declined for [[NullPolicy.Absence]]: an outer int
    * join already lowers one named column, and that kernel fails closed. Those two slot parents
-   * still refuse that column. [[Layout.AssumedIntLong]] does not reach this match.
+   * still refuse that column. [[KindTable.AssumedIntLong]] does not reach this match.
    */
   private def filterChoice(
       layout: Vector[ColumnLayout],
@@ -276,7 +276,7 @@ private[execution] object ColumnBinding:
   /**
    * One int, long, double, or string column. A boolean column stays [[scala.None]]: there is no
    * specialized boolean apply. A pair and three int columns are not this map.
-   * [[Layout.AssumedIntLong]] does not reach this match.
+   * [[KindTable.AssumedIntLong]] does not reach this match.
    */
   private def projectChoice(
       layout: Vector[ColumnLayout],
@@ -329,9 +329,10 @@ private[execution] object ColumnBinding:
         Operator.Union | Operator.ExtremumByKey =>
       None
 
-  private def assumedIntLong(layout: Vector[ColumnLayout]): Boolean = Layout.AssumedIntLong match
-    case Output.Columns(columns) => sameColumns(layout, columns)
-    case Output.IntLongPairs(_) | Output.Opaque(_) => false
+  private def assumedIntLong(layout: Vector[ColumnLayout]): Boolean =
+    KindTable.AssumedIntLong match
+      case Output.Columns(columns) => sameColumns(layout, columns)
+      case Output.IntLongPairs(_) | Output.Opaque(_) => false
 
   private def sameColumns(left: Vector[ColumnLayout], right: Vector[ColumnLayout]): Boolean =
     (left, right) match
@@ -382,7 +383,7 @@ private[execution] object ColumnBinding:
    * `mapValues` kernels already accept. A sort, group, key, value, or `mapValues` on another pair
    * is [[scala.None]]. `distinct` is one [[ColumnType.Int32]], [[ColumnType.Int64]],
    * [[ColumnType.Float64]], or [[ColumnType.Utf8Dict]] column. [[NullPolicy.Absence]] never
-   * reaches this match. [[Layout.AssumedIntLong]] does not reach this match.
+   * reaches this match. [[KindTable.AssumedIntLong]] does not reach this match.
    */
   private def pair(types: Vector[ColumnType], operator: Operator): Option[KernelChoice] =
     (types, operator) match
