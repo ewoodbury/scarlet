@@ -130,10 +130,10 @@ abstract class KeyedJoinSuite[K, V](joinName: String)
     val broadcastShape = s"${shapePrefix}BroadcastJoin(Scan, Scan)"
     val broadcast = lowerLeft.broadcastJoin(lowerRight)
     val plain = lowerLeft.join(lowerRight)
-    ColumnarPlanner.lower(broadcast.plan).map(_.shape) shouldBe Some(broadcastShape)
-    ColumnarPlanner.lower(plain.plan).map(_.shape) shouldBe Some(broadcastShape)
+    PhysicalPlanner.lower(broadcast.plan).map(_.shape) shouldBe Some(broadcastShape)
+    PhysicalPlanner.lower(plain.plan).map(_.shape) shouldBe Some(broadcastShape)
     val lowered =
-      ColumnarPlanner.lower(broadcast.plan).getOrElse(fail("broadcast was refused"))
+      PhysicalPlanner.lower(broadcast.plan).getOrElse(fail("broadcast was refused"))
     lowered.shape should not include "Exchange"
     PartitionPreserving.of(lowered) shouldBe Option.empty[Int]
     TypedActs.tryTake(broadcast.plan, 1).shouldBeEmpty
@@ -167,11 +167,11 @@ abstract class KeyedJoinSuite[K, V](joinName: String)
       DistCollection(TypedJoin.rightOuter(lowerLeft.plan, lowerRight.plan, TypedJoin.hint(hint)))
     val fullOuter =
       DistCollection(TypedJoin.fullOuter(lowerLeft.plan, lowerRight.plan, TypedJoin.hint(hint)))
-    ColumnarPlanner.lower(leftOuter.plan).map(_.shape) shouldBe
+    PhysicalPlanner.lower(leftOuter.plan).map(_.shape) shouldBe
       Some(s"${shapePrefix}BroadcastLeftOuter(Scan, Scan)")
-    ColumnarPlanner.lower(rightOuter.plan).map(_.shape) shouldBe
+    PhysicalPlanner.lower(rightOuter.plan).map(_.shape) shouldBe
       Some(s"${shapePrefix}BroadcastRightOuter(Scan, Scan)")
-    ColumnarPlanner.lower(fullOuter.plan).map(_.shape) shouldBe
+    PhysicalPlanner.lower(fullOuter.plan).map(_.shape) shouldBe
       Some(s"${shapePrefix}BroadcastFullOuter(Scan, Scan)")
     leftOuter.collect().toList should contain theSameElementsAs row(leftOuter.collect().toList)
     rightOuter.collect().toList should contain theSameElementsAs row(rightOuter.collect().toList)
@@ -179,24 +179,24 @@ abstract class KeyedJoinSuite[K, V](joinName: String)
   }
 
   it should s"lower $innerSmLabel sort-merge and keep an unhinted outer join on the hash node" in {
-    ColumnarPlanner.lower(hashOuterLeft.sortMergeJoin(hashOuterRight).plan).map(_.shape) shouldBe
+    PhysicalPlanner.lower(hashOuterLeft.sortMergeJoin(hashOuterRight).plan).map(_.shape) shouldBe
       Some(s"${shapePrefix}SortMergeJoin(Exchange(Scan), Exchange(Scan))")
-    ColumnarPlanner.lower(hashOuterLeft.join(hashOuterRight).plan).map(_.shape) shouldBe
+    PhysicalPlanner.lower(hashOuterLeft.join(hashOuterRight).plan).map(_.shape) shouldBe
       Some(s"${shapePrefix}BroadcastJoin(Scan, Scan)")
-    ColumnarPlanner.lower(hashOuterLeft.broadcastJoin(hashOuterRight).plan).map(_.shape) shouldBe
+    PhysicalPlanner.lower(hashOuterLeft.broadcastJoin(hashOuterRight).plan).map(_.shape) shouldBe
       Some(s"${shapePrefix}BroadcastJoin(Scan, Scan)")
-    ColumnarPlanner.lower(hashOuterLeft.shuffleHashJoin(hashOuterRight).plan).map(_.shape) shouldBe
+    PhysicalPlanner.lower(hashOuterLeft.shuffleHashJoin(hashOuterRight).plan).map(_.shape) shouldBe
       Some(s"${shapePrefix}HashJoin(Exchange(Scan), Exchange(Scan))")
     val leftOuter = hashOuterLeft.leftOuterJoin(hashOuterRight)
     val rightOuter = hashOuterLeft.rightOuterJoin(hashOuterRight)
     val fullOuter = hashOuterLeft.fullOuterJoin(hashOuterRight)
-    ColumnarPlanner.lower(leftOuter.plan).map(_.shape) shouldBe
+    PhysicalPlanner.lower(leftOuter.plan).map(_.shape) shouldBe
       Some(s"${shapePrefix}HashLeftOuter(Exchange(Scan), Exchange(Scan))")
-    ColumnarPlanner.lower(rightOuter.plan).map(_.shape) shouldBe
+    PhysicalPlanner.lower(rightOuter.plan).map(_.shape) shouldBe
       Some(s"${shapePrefix}HashRightOuter(Exchange(Scan), Exchange(Scan))")
-    ColumnarPlanner.lower(fullOuter.plan).map(_.shape) shouldBe
+    PhysicalPlanner.lower(fullOuter.plan).map(_.shape) shouldBe
       Some(s"${shapePrefix}HashFullOuter(Exchange(Scan), Exchange(Scan))")
-    ColumnarPlanner.lower(leftOuter.plan).map(_.kind) shouldBe Some(outerKind)
+    PhysicalPlanner.lower(leftOuter.plan).map(_.kind) shouldBe Some(outerKind)
     TypedActs.tryRun(leftOuter.plan).isDefined shouldBe true
     TypedActs.tryRun(rightOuter.plan).isDefined shouldBe true
     TypedActs.tryRun(fullOuter.plan).isDefined shouldBe true

@@ -388,7 +388,7 @@ class TestSelectionStrings
     val filtered = input.filter { (row: (String, Int)) =>
       BatchCodec.isAbsent(row._1) || Check.same(row._1, "a") || Check.same(row._1, "")
     }
-    val op = ColumnarPlanner.lower(filtered.plan).getOrElse(fail("null int filter did not lower"))
+    val op = PhysicalPlanner.lower(filtered.plan).getOrElse(fail("null int filter did not lower"))
     op.shape shouldBe "FilterRow(Scan)"
     val got = filtered.collect().toList
 
@@ -462,10 +462,10 @@ class TestSelectionStrings
     BatchCodec.isAbsent(key) || !Check.same(key, "no")
 
   private def shape(plan: Plan[_]): String =
-    ColumnarPlanner.lower(plan).map(_.shape).getOrElse(fail("expected a columnar plan"))
+    PhysicalPlanner.lower(plan).map(_.shape).getOrElse(fail("expected a columnar plan"))
 
   private def lowered(plan: Plan[_]): PhysicalOp =
-    ColumnarPlanner.lower(plan).getOrElse(fail("expected a columnar plan"))
+    PhysicalPlanner.lower(plan).getOrElse(fail("expected a columnar plan"))
 
   private def width: Int = ScarletConf.get.defaultShufflePartitions
 

@@ -465,7 +465,7 @@ class TestExecutor extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     Executor.run(lowered(planned), QueryContext.compatibility).getOrElse(fail("did not stage"))
 
   private def lowered(planned: DistCollection[WideRow]): PhysicalOp =
-    ColumnarPlanner
+    PhysicalPlanner
       .lower(planned.plan, QueryContext.compatibility)
       .getOrElse(fail("did not lower"))
 

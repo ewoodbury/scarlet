@@ -1,7 +1,7 @@
 package com.ewoodbury.scarlet.execution.schema
 
 /**
- * Named tag for the physical root [[com.ewoodbury.scarlet.execution.ColumnarPlanner.lower]]
+ * Named tag for the physical root [[com.ewoodbury.scarlet.execution.PhysicalPlanner.lower]]
  * returns.
  *
  * Hash aggregates are `IntHashAggregate`, `LongHashAggregate`, and `StringHashAggregate`.

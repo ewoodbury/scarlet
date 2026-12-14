@@ -7,7 +7,7 @@ import com.ewoodbury.scarlet.core.{Partition, Plan}
 /**
  * The source plans the binding suites repeated, and the plan-and-expected-shape runner the shared
  * positive cases use. A suite runs the cases that belonged to it once, so every case still runs in
- * every suite that originally had it. [[run]] asserts through [[ColumnarPlanner.lower]]: the shape
+ * every suite that originally had it. [[run]] asserts through [[PhysicalPlanner.lower]]: the shape
  * string and the root class, which is the tag the binder returned for that plan. The binder-only
  * facts (the ask counters, the asked records, the synthetic-child refusals) stay in their suites.
  */
@@ -33,7 +33,7 @@ object BindingCases extends Matchers:
   /** Asserts every case's shape and root class, then returns the lowered roots. */
   def run(cases: Seq[Case]): Seq[PhysicalOp] =
     cases.map { testCase =>
-      val lowered = ColumnarPlanner.lower(testCase.plan)
+      val lowered = PhysicalPlanner.lower(testCase.plan)
       withClue(s"${testCase.label}: ") {
         lowered.map(_.shape) shouldBe Some(testCase.shape)
       }

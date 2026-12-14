@@ -144,7 +144,7 @@ class TestSqlOrder extends AnyFlatSpec with Matchers with SqlBatch:
     ScarletConf.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, source) match
       case SqlResult.Rows(result) =>
-        val shape = ColumnarPlanner.lower(result.plan).map(_.shape)
+        val shape = PhysicalPlanner.lower(result.plan).map(_.shape)
         if requireShape then shape.isDefined shouldBe true
         result.collect().toList.map(_.cells)
       case SqlResult.Value(_, _) => fail(s"expected rows: $sql")

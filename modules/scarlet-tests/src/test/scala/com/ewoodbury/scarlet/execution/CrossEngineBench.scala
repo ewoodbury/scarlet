@@ -17,7 +17,7 @@ import com.ewoodbury.scarlet.support.Check
  * Each query builds its own input and drops it before the next query starts. `encode_ms` times one
  * encode of that input before warmup and is not subtracted from the action. The action timer still
  * includes the scan encode. A columnar action that publishes no column batch and folds nothing
- * fails the process. When [[ColumnarPlanner]] declines a plan, the arm is `row`. That is not a
+ * fails the process. When [[PhysicalPlanner]] declines a plan, the arm is `row`. That is not a
  * measurement. The run fails unless the shape is listed in [[rowArms]] with a reason. An
  * allowlisted decline is not timed: `batches` and `fused` say `row`, and one execution supplies
  * the checksum. `CROSS_TIME_ROW=true` times that listed decline with the same warmup, rounds, and
@@ -85,7 +85,7 @@ object CrossEngineBench:
   /**
    * Scored shapes that still report `row`.
    *
-   * An entry is debt. `reason` says why [[ColumnarPlanner]] declines that shape, and it is not
+   * An entry is debt. `reason` says why [[PhysicalPlanner]] declines that shape, and it is not
    * optional. [[TestCrossEngineRowDebt]] fails once any harness cell of the shape lowers, so the
    * entry has to come off. A shape that reports `row` and is absent here fails the run. One name
    * covers every `(filters, nulls)` cell the harness builds. A name that is `row` for one cell and
@@ -481,7 +481,7 @@ object CrossEngineBench:
     armOf(scoredPlan(name, rows, filters, nulls))
 
   /**
-   * One refusal line, outside the timer. [[ColumnarPlanner.lower]] prints it when the flag is on
+   * One refusal line, outside the timer. [[PhysicalPlanner.lower]] prints it when the flag is on
    * and the plan stays empty. A plan that lowers prints nothing. The flag is off again before
    * warmup.
    */
@@ -489,17 +489,17 @@ object CrossEngineBench:
     val saved = ScarletConf.get
     ScarletConf.set(saved.copy(traceLowering = true))
     try
-      val _ = ColumnarPlanner.lower(plan)
+      val _ = PhysicalPlanner.lower(plan)
     finally ScarletConf.set(saved)
 
   /**
-   * Physical shape when [[ColumnarPlanner]] accepts `plan`. `None` is the row path, including a
+   * Physical shape when [[PhysicalPlanner]] accepts `plan`. `None` is the row path, including a
    * lowered tree whose layout is invalid. This does not run the plan.
    */
   private[execution] def armOf(plan: Plan[_]): Option[String] =
-    ColumnarPlanner.partitioning(plan) match
+    PhysicalPlanner.partitioning(plan) match
       case None => None
-      case Some(_) => ColumnarPlanner.lower(plan).map(_.shape)
+      case Some(_) => PhysicalPlanner.lower(plan).map(_.shape)
 
   /**
    * One execution, for the checksum. The timed loop stays off: a row-path p50 is not a columnar

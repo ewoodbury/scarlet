@@ -106,7 +106,7 @@ abstract class OneSidedOuterSuite(side: OuterSide) extends OuterColumnarSuite(si
               rowCase.preserved.length should be >= 4
               rowCase.other.length should be >= 4
             val plan = side.join(source(rowCase.preserved), source(rowCase.other), chosen)
-            ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(shape)
+            PhysicalPlanner.lower(plan).map(_.shape) shouldBe Some(shape)
             val columnar = canonical(collect(plan, columnar = true))
             columnar should contain theSameElementsAs canonical(collect(plan, columnar = false))
             rowCase.check(columnar.map(side.oriented))
@@ -161,7 +161,7 @@ abstract class OneSidedOuterSuite(side: OuterSide) extends OuterColumnarSuite(si
     ScarletConf.set(shuffledConf)
     SortMergeRuns.resetForTest()
     val lowered =
-      ColumnarPlanner.lower(plan).getOrElse(fail(s"sort-merge ${side.label} did not lower"))
+      PhysicalPlanner.lower(plan).getOrElse(fail(s"sort-merge ${side.label} did not lower"))
     lowered.kind shouldBe PhysicalOp.Kind.Triples
     lowered.shape shouldBe side.shape(Plan.JoinStrategy.SortMerge)
     val memory = canonical(collect(plan, columnar = true))
@@ -262,7 +262,7 @@ abstract class OneSidedOuterSuite(side: OuterSide) extends OuterColumnarSuite(si
     val left = DistCollection(Seq(1 -> 10), 2).plan
     val right = DistCollection(Seq(1 -> 20, 2 -> 30), 1).plan
     def lowered(strategy: Option[Plan.JoinStrategy]): Option[PhysicalOp] =
-      ColumnarPlanner.lower(side.byInputs(left, right, strategy))
+      PhysicalPlanner.lower(side.byInputs(left, right, strategy))
     lowered(Some(Plan.JoinStrategy.Broadcast)) match
       case Some(PhysicalOp.TypedJoin(_, _, kernel, None, _))
           if kernel == side.kernel(Plan.JoinStrategy.Broadcast) =>
@@ -284,7 +284,7 @@ abstract class OneSidedOuterSuite(side: OuterSide) extends OuterColumnarSuite(si
       TypedJoin.fullOuter(left, right, sortMerge) ->
         "SortMergeFullOuter(Exchange(Scan), Exchange(Scan))",
     ).foreach { case (plan, shape) =>
-      ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(shape)
+      PhysicalPlanner.lower(plan).map(_.shape) shouldBe Some(shape)
     }
   }
 
@@ -347,8 +347,8 @@ abstract class OneSidedOuterSuite(side: OuterSide) extends OuterColumnarSuite(si
   ): Unit =
     val emptyBuild = side.join(present, noRows, Some(strategy))
     val emptyProbe = side.join(noRows, present, Some(strategy))
-    ColumnarPlanner.lower(emptyBuild).map(_.shape) shouldBe Some(side.shape(strategy))
-    ColumnarPlanner.lower(emptyProbe).map(_.shape) shouldBe Some(side.shape(strategy))
+    PhysicalPlanner.lower(emptyBuild).map(_.shape) shouldBe Some(side.shape(strategy))
+    PhysicalPlanner.lower(emptyProbe).map(_.shape) shouldBe Some(side.shape(strategy))
     canonical(collect(emptyBuild, columnar = true)) should contain theSameElementsAs canonical(
       collect(emptyBuild, columnar = false),
     )

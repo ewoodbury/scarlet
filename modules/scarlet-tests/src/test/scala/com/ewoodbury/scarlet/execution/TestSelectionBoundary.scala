@@ -145,7 +145,7 @@ class TestSelectionBoundary
     )
     shape(logical) shouldBe "Pipeline2(Scan)"
 
-    val scan = ColumnarPlanner.lower(source.plan).getOrElse(fail("expected a string scan"))
+    val scan = PhysicalPlanner.lower(source.plan).getOrElse(fail("expected a string scan"))
     val op = handStack(logical, scan)
     arm()
     val (decoded, batches, visits, _) = footprint {
@@ -241,7 +241,7 @@ class TestSelectionBoundary
     shape(stacked.plan) shouldBe "FilterKey(FilterKey(Scan))"
 
     arm()
-    val op = ColumnarPlanner.lower(stacked.plan).getOrElse(fail("expected a pair plan"))
+    val op = PhysicalPlanner.lower(stacked.plan).getOrElse(fail("expected a pair plan"))
     val (decoded, batches, visits, _) = footprint {
       val columns =
         Executor.interpret(op, preserveAbsence = true)
@@ -262,7 +262,7 @@ class TestSelectionBoundary
         value > 0
       }
     shape(valued.plan) shouldBe "FilterValue(FilterKey(Scan))"
-    val valueOp = ColumnarPlanner.lower(valued.plan).getOrElse(fail("expected a pair plan"))
+    val valueOp = PhysicalPlanner.lower(valued.plan).getOrElse(fail("expected a pair plan"))
     val (valueRows, valueBatches, _, _) = footprint {
       val columns =
         Executor.interpret(valueOp, preserveAbsence = true)
@@ -281,7 +281,7 @@ class TestSelectionBoundary
         key < 10
       }
     shape(rowed.plan) shouldBe "FilterRow(FilterKey(Scan))"
-    val rowOp = ColumnarPlanner.lower(rowed.plan).getOrElse(fail("expected a pair plan"))
+    val rowOp = PhysicalPlanner.lower(rowed.plan).getOrElse(fail("expected a pair plan"))
     footprint {
       val columns = Executor.interpret(rowOp, preserveAbsence = true)
       com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableIntPairs(onlyBatch(columns))
@@ -353,11 +353,11 @@ class TestSelectionBoundary
     valueCalls.get() shouldBe 3
 
     val encode = published {
-      val scan = ColumnarPlanner.lower(source.plan).getOrElse(fail("expected a pair scan"))
+      val scan = PhysicalPlanner.lower(source.plan).getOrElse(fail("expected a pair scan"))
       val _ = Executor.interpret(scan)
     }
     val compacting = published {
-      val op = ColumnarPlanner.lower(stacked.plan).getOrElse(fail("expected a pair filter"))
+      val op = PhysicalPlanner.lower(stacked.plan).getOrElse(fail("expected a pair filter"))
       val _ = Executor.interpret(op)
     }
     val compactPublishes = compacting - encode
@@ -398,7 +398,7 @@ class TestSelectionBoundary
     droppedTakeDecoded shouldBe 0L
     droppedTakeBatches shouldBe encode
     val rejectedCompact = published {
-      val op = ColumnarPlanner.lower(rejected.plan).getOrElse(fail("expected a pair filter"))
+      val op = PhysicalPlanner.lower(rejected.plan).getOrElse(fail("expected a pair filter"))
       val _ = Executor.interpret(op)
     }
     (rejectedCompact - droppedBatches) shouldBe (rejectedCompact - encode)
@@ -406,7 +406,7 @@ class TestSelectionBoundary
     val single = source.filterKeys((key: Int) => key > 1)
     val singleBatches = footprint(single.collect().toList)._2
     val singleInterpret = published {
-      val op = ColumnarPlanner.lower(single.plan).getOrElse(fail("expected a pair filter"))
+      val op = PhysicalPlanner.lower(single.plan).getOrElse(fail("expected a pair filter"))
       val _ = Executor.interpret(op)
     }
     val singleCompact = singleInterpret - encode
@@ -423,12 +423,12 @@ class TestSelectionBoundary
     val projected = source.keys
     val projectedBatches = footprint(projected.collect().toList)._2
     val projectedInterpret = published {
-      val op = ColumnarPlanner.lower(projected.plan).getOrElse(fail("expected keys"))
+      val op = PhysicalPlanner.lower(projected.plan).getOrElse(fail("expected keys"))
       val _ = Executor.interpret(op)
     }
     projectedBatches shouldBe projectedInterpret
     val projectedOnce = published {
-      val op = ColumnarPlanner.lower(projected.plan).getOrElse(fail("expected keys"))
+      val op = PhysicalPlanner.lower(projected.plan).getOrElse(fail("expected keys"))
       val _ = Executor.interpret(op, Some(0))
     }
     val (projectedPrefix, projectedPrefixBatches, _, projectedDecoded) =
@@ -439,7 +439,7 @@ class TestSelectionBoundary
 
     val (scanPrefix, scanPrefixBatches, _, scanDecoded) = footprint(source.take(1))
     val scanOnce = published {
-      val scan = ColumnarPlanner.lower(source.plan).getOrElse(fail("expected a pair scan"))
+      val scan = PhysicalPlanner.lower(source.plan).getOrElse(fail("expected a pair scan"))
       val _ = Executor.interpret(scan, Some(0))
     }
     scanPrefix shouldBe List((1, 10))
@@ -470,7 +470,7 @@ class TestSelectionBoundary
     batches shouldBe joinedBatches
     onePartition()
     val compacting = ColumnMetrics.withSink(new CountingSink) {
-      val op = ColumnarPlanner.lower(stacked.plan).getOrElse(fail("expected a triple filter"))
+      val op = PhysicalPlanner.lower(stacked.plan).getOrElse(fail("expected a triple filter"))
       val _ = Executor.interpret(op)
       ColumnMetrics.batchCount
     }
@@ -525,10 +525,10 @@ class TestSelectionBoundary
       (value: Int) => value != 0,
     )
     arm()
-    val scan = ColumnarPlanner.lower(source.plan).getOrElse(fail("expected an int scan"))
+    val scan = PhysicalPlanner.lower(source.plan).getOrElse(fail("expected an int scan"))
     val op = handStack(logical, scan)
     val (collected, batches, visits, _) = footprint {
-      ColumnarPlanner
+      RunAction
         .runLowered(logical, op, QueryContext.compatibility)
         .getOrElse(fail("hand-built stack did not run"))
         .flatMap(_.data)
@@ -555,9 +555,9 @@ class TestSelectionBoundary
       illTypedInt((value: Long) => value > 0L),
     )
     arm()
-    val scan = ColumnarPlanner.lower(source.plan).getOrElse(fail("expected an int scan"))
+    val scan = PhysicalPlanner.lower(source.plan).getOrElse(fail("expected an int scan"))
     val op = handStack(logical, scan)
-    ColumnarPlanner.runLowered(logical, op, QueryContext.compatibility).shouldBeEmpty
+    RunAction.runLowered(logical, op, QueryContext.compatibility).shouldBeEmpty
     calls.get() shouldBe 0
   }
 
@@ -586,11 +586,11 @@ class TestSelectionBoundary
         value == 0L
       },
     )
-    val scan = ColumnarPlanner.lower(source.plan).getOrElse(fail("expected a long scan"))
+    val scan = PhysicalPlanner.lower(source.plan).getOrElse(fail("expected a long scan"))
     val op = handStack(logical, scan)
     arm()
     val (collected, batches, visits, _) = footprint {
-      ColumnarPlanner
+      RunAction
         .runLowered(logical, op, QueryContext.compatibility)
         .getOrElse(fail("hand-built stack did not run"))
         .flatMap(_.data)
@@ -626,7 +626,7 @@ class TestSelectionBoundary
     }
     val stacked = source.filter(keep).filter(keep)
     arm()
-    val lowered = ColumnarPlanner
+    val lowered = PhysicalPlanner
       .lower(stacked.plan)
       .getOrElse(fail("long-pair filter stack stayed on the row path"))
     lowered.shape shouldBe "FilterRow(FilterRow(Scan))"
@@ -651,15 +651,15 @@ class TestSelectionBoundary
     arm()
     val source = DistCollection(Seq(1 -> 4, 2 -> 5), 1)
     val stayed = source.map { case (key, value) => (key + 1, value) }
-    ColumnarPlanner.lower(stayed.plan).map(_.shape) shouldBe Some("Project(Scan)")
+    PhysicalPlanner.lower(stayed.plan).map(_.shape) shouldBe Some("Project(Scan)")
     TypedActs.tryGroupedSum(stayed.plan) shouldBe Some(9L)
 
     val widened = source.map { case (key, value) => (key.toLong, value) }
-    ColumnarPlanner.lower(widened.plan).map(_.shape) shouldBe Some("Project(Scan)")
+    PhysicalPlanner.lower(widened.plan).map(_.shape) shouldBe Some("Project(Scan)")
     TypedActs.tryRun(widened.plan).shouldBeEmpty
     TypedActs.tryGroupedSum(widened.plan).shouldBeEmpty
     val batch = BatchCodec.intPairs(Seq((1, 4), (2, 5)))
-    val (_, steps) = ColumnarPlanner.peelPairOps(widened.plan)
+    val (_, steps) = PhysicalPlanner.peelPairOps(widened.plan)
     val thrown = intercept[ColumnarFallback] {
       HashAggregate.sumInt32(batch, 0, 1, steps.toVector)
     }
@@ -676,9 +676,9 @@ class TestSelectionBoundary
       def keep(value: Int): Boolean = value > 0
       def apply(row: (Int, (Int, Option[Int]))): Boolean = keep(row._1)
     val filtered = DistCollection(Plan.FilterOp(joined.plan, predicate))
-    val lowered = ColumnarPlanner.lower(filtered.plan).getOrElse(fail("expected a lowered filter"))
+    val lowered = PhysicalPlanner.lower(filtered.plan).getOrElse(fail("expected a lowered filter"))
     val thrown = intercept[IllegalStateException] {
-      ColumnarPlanner.runLowered(filtered.plan, lowered, QueryContext.compatibility)
+      RunAction.runLowered(filtered.plan, lowered, QueryContext.compatibility)
     }
     thrown.getClass shouldBe classOf[IllegalStateException]
     intercept[IllegalStateException] {
@@ -736,7 +736,7 @@ class TestSelectionBoundary
       .filterKeys((key: Int) => key % 2 == 0)
       .filterKeys((key: Int) => key >= 0)
     wide()
-    val nullableOp = ColumnarPlanner.lower(nullable.plan).getOrElse(fail("expected a pair plan"))
+    val nullableOp = PhysicalPlanner.lower(nullable.plan).getOrElse(fail("expected a pair plan"))
     val nullableBatch = onlyBatch {
       Executor.interpret(nullableOp, preserveAbsence = true)
     }
@@ -831,7 +831,7 @@ class TestSelectionBoundary
       ScarletRuntime.get.shuffle.clear()
 
   private def assertSurvivorsValid(plan: Plan[_]): Unit =
-    val op = ColumnarPlanner.lower(plan).getOrElse(fail("expected a columnar plan"))
+    val op = PhysicalPlanner.lower(plan).getOrElse(fail("expected a columnar plan"))
     RunNarrow.batchesOf(Executor.interpret(op)).foreach { batch =>
       (0 until batch.length).foreach { row =>
         batch.columns.foreach(column => column.isValid(row) shouldBe true)
@@ -858,7 +858,7 @@ class TestSelectionBoundary
 
   private def shape(plan: Plan[_]): String =
     arm()
-    ColumnarPlanner.lower(plan).map(_.shape).getOrElse(fail("expected a columnar plan"))
+    PhysicalPlanner.lower(plan).map(_.shape).getOrElse(fail("expected a columnar plan"))
 
   private def arm(): Unit =
     ScarletRuntime.get.shuffle.clear()

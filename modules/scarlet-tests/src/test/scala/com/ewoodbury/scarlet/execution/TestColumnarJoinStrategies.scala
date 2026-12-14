@@ -24,8 +24,8 @@ class TestColumnarJoinStrategies
       1 -> ((11, 101)),
     )
 
-    ColumnarPlanner.partitioning(sortMerge).map(_.layout) shouldBe Some(columnarLayout)
-    ColumnarPlanner.lower(sortMerge).map(_.shape) shouldBe Some(
+    PhysicalPlanner.partitioning(sortMerge).map(_.layout) shouldBe Some(columnarLayout)
+    PhysicalPlanner.lower(sortMerge).map(_.shape) shouldBe Some(
       "SortMergeJoin(Exchange(Scan), Exchange(Scan))",
     )
     TypedActs.tryRun(sortMerge) shouldBe defined
@@ -33,20 +33,20 @@ class TestColumnarJoinStrategies
     collected(sortMerge) should contain theSameElementsAs rowResult(sortMerge)
     rowResult(sortMerge) should contain theSameElementsAs expected
 
-    ColumnarPlanner.partitioning(broadcast).map(_.layout) shouldBe Some(columnarLayout)
-    ColumnarPlanner.lower(broadcast).map(_.shape) shouldBe Some("BroadcastJoin(Scan, Scan)")
+    PhysicalPlanner.partitioning(broadcast).map(_.layout) shouldBe Some(columnarLayout)
+    PhysicalPlanner.lower(broadcast).map(_.shape) shouldBe Some("BroadcastJoin(Scan, Scan)")
     TypedActs.tryRun(broadcast) shouldBe defined
     collected(broadcast) should contain theSameElementsAs rowResult(broadcast)
     rowResult(broadcast) should contain theSameElementsAs expected
 
-    ColumnarPlanner.partitioning(plain).map(_.layout) shouldBe Some(columnarLayout)
-    ColumnarPlanner.lower(plain).map(_.shape) shouldBe Some("BroadcastJoin(Scan, Scan)")
+    PhysicalPlanner.partitioning(plain).map(_.layout) shouldBe Some(columnarLayout)
+    PhysicalPlanner.lower(plain).map(_.shape) shouldBe Some("BroadcastJoin(Scan, Scan)")
     TypedActs.tryRun(plain) shouldBe defined
     collected(plain) should contain theSameElementsAs rowResult(plain)
     rowResult(plain) should contain theSameElementsAs expected
 
-    ColumnarPlanner.partitioning(hashed).map(_.layout) shouldBe Some(columnarLayout)
-    ColumnarPlanner.lower(hashed).map(_.shape) shouldBe Some(
+    PhysicalPlanner.partitioning(hashed).map(_.layout) shouldBe Some(columnarLayout)
+    PhysicalPlanner.lower(hashed).map(_.shape) shouldBe Some(
       "HashJoin(Exchange(Scan), Exchange(Scan))",
     )
     TypedActs.tryRun(hashed) shouldBe defined

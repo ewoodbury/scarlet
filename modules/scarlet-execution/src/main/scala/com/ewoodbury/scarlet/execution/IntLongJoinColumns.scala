@@ -121,7 +121,7 @@ private[execution] object IntLongJoinColumns:
       limit: Int,
       read: (ColumnBatch, Int) => Seq[A],
   ): Seq[A] =
-    ColumnarPlanner.takeChunks(
+    RunAction.takeChunks(
       limit,
       parts.iterator.map { batch => (remaining: Int) =>
         read(batch, remaining)
@@ -138,8 +138,8 @@ private[execution] object IntLongJoinColumns:
     kernel(
       pairs(leftOp, preserveAbsence, ordinals),
       pairs(rightOp, preserveAbsence, ordinals),
-      ColumnarPlanner.shuffleWidth,
-      ColumnarPlanner.parallelism,
+      PhysicalPlanner.shuffleWidth,
+      PhysicalPlanner.parallelism,
     )
 
   private def broadcast(
@@ -152,7 +152,7 @@ private[execution] object IntLongJoinColumns:
     kernel(
       pairs(leftOp, preserveAbsence, ordinals),
       pairs(rightOp, preserveAbsence, ordinals),
-      ColumnarPlanner.parallelism,
+      PhysicalPlanner.parallelism,
     )
 
   private def packed(parts: Vector[ColumnBatch], side: Option[AbsentSide]): Columns = side match

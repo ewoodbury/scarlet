@@ -16,7 +16,7 @@ DistCollection action or Sql.run
         v
 DefaultExecutionService
         |
-        +-- ColumnarPlanner.tryRun
+        +-- PhysicalPlanner.tryRun
         |     typed plans  -> Executor.interpret (RunNarrow/RunAggregate/RunSort arms)
         |     wide plans   -> ColumnLower builds PhysicalOp.Wide* nodes;
         |                      Executor / StageExecutor, the only wide
@@ -44,7 +44,7 @@ SQL is a frontend. `Sql.run` parses a statement in `scarlet-sql` (JSqlParser) an
 
 A typed `DistCollection` builds specialized `Plan` nodes (filters, maps, pair joins,
 `reduceByKey`, typed sorts, and the rest). `DefaultExecutionService` asks
-`ColumnarPlanner.tryRun`. On a hit, `ColumnarPlanner.lower` produces a `PhysicalOp` tree
+`PhysicalPlanner.tryRun`. On a hit, `PhysicalPlanner.lower` produces a `PhysicalOp` tree
 and `Executor` runs typed kernels in `scarlet-columnar`. Narrow work is fused
 when the contract allows it. Parallelism on this path uses `MorselScheduler`, a
 process-wide lazy `ForkJoinPool` that is not shut down.
@@ -60,7 +60,7 @@ Details of that row scheduler are in `docs/DAGScheduler.md`.
 
 A typed `keys` or `values` is the one element `Rel` that is a project:
 `Rel.Project(Rel.ElemScan(), ..., Some(ColumnPick.Key | Value))` names the pair column and
-stores the child plan as its one source. A picked project is an element node; `RelStage`
+stores the child plan as its one source. A picked project is an element node; `PhysicalPlanner`
 does not lower it, and `Optimize` leaves it unchanged.
 
 ## Wide and SQL path
@@ -69,7 +69,7 @@ Wide API methods (`filterColumn`, `compute`, `joinColumns`, `groupColumns`, `sor
 `limitColumns`, and the rest) build one `Plan.RelOp` holding a `Rel` tree. SQL reaches the
 same nodes.
 
-`DefaultExecutionService` hands a `Plan.RelOp` to `RelStage`, which lowers it
+`DefaultExecutionService` hands a `Plan.RelOp` to `PhysicalPlanner`, which lowers it
 through `ColumnLower` to the `PhysicalOp.Wide*` nodes the executor runs. When
 lowering succeeds, `Executor` runs a narrow scan, filter, project,
 compute, and limit tree, a group, a join, and a sort as stages of column
@@ -102,7 +102,7 @@ of those misses, `DefaultExecutionService` and `MixedAction` run each row-only c
 in the same job, encode those rows to columns once, and finish the remaining wide
 operators on `Executor.partitions` — the same kernels as the hit path. `columnarExecution` being
 off does not block this path: `Executor` is called directly, not through
-`ColumnarPlanner.tryRun`. A lowerable child is reused without a row round-trip, so
+`PhysicalPlanner.tryRun`. A lowerable child is reused without a row round-trip, so
 a `Filter(Group(Map))` tree becomes one `Executor` call after the `Map` is encoded.
 When spill is on and a group bucket or a sort estimate is over budget, `ColumnSpill`
 decodes that input to numbered rows, calls `WideGroupSpill.fold` or
@@ -157,7 +157,7 @@ refused.
 ## Decline vs ClassCastException
 
 `ColumnarFallback` is a dedicated `RuntimeException`, not a `ClassCastException`
-(`ColumnarFallback.scala`). `ColumnarPlanner.tryRun`, `tryCount`, `tryTake`, and
+(`ColumnarFallback.scala`). `PhysicalPlanner.tryRun`, `tryCount`, `tryTake`, and
 `tryGroupedSum` catch only `ColumnarFallback` and return `None`, which
 `DefaultExecutionService` treats as a row-path retry. `RowBoundary`, `MixedJoin`, and
 `MixedAction` also rely on that `None`; they do not catch `IllegalArgumentException`.
@@ -210,21 +210,21 @@ facts, not the v2 contract.
 live view of the conf spill fields, the installed metrics sink, a job id, and the conf-built
 retry policy. `DefaultExecutionService` allocates one context per public action and passes
 it into the columnar try-paths, mixed and row-boundary fallbacks, and the row
-`DAGScheduler`. Public no-context overloads remain on `ColumnarPlanner.lower` / `try*`,
+`DAGScheduler`. Public no-context overloads remain on `PhysicalPlanner.lower` / `try*`,
 `StageBuilder.buildStageGraph`, and the `ExecutionService` methods; internal
 `private[execution]` entry points require an explicit context.
 
 An explicit context is honored for:
 
-- `columnarExecution` on `ColumnarPlanner.lower` / `try*`, `WideSum`, `WideDistinctCount`,
+- `columnarExecution` on `PhysicalPlanner.lower` / `try*`, `WideSum`, `WideDistinctCount`,
   `WideExtremum`, and `GroupedSumPeel`
 - `defaultShufflePartitions` on `StageBuilder` and its stage helpers (row distinct, reduce,
   sort, count-sum, extremum, and shuffle write width), on `ShuffleHandler`, and on the
-  columnar exchange width (`ColumnarPlanner.shuffleWidth`) for a distinct, reduce, join, or
+  columnar exchange width (`PhysicalPlanner.shuffleWidth`) for a distinct, reduce, join, or
   other exchange entered through `lower` / `try*` with that context. A mixed join or cogroup
   that falls back to rows uses the same context, so its partition count matches that width.
 - `broadcastJoinThreshold` and `enableSortMergeJoin` on `JoinExecutor`
-- `columnarBatchSize` and `threadPoolSize` on `ColumnarPlanner.batchSize` and
+- `columnarBatchSize` and `threadPoolSize` on `PhysicalPlanner.batchSize` and
   `parallelism` during that same `lower` / `try*` scope, including `layoutOf`
 
 A compatibility default remains so DistCollection, `Sql.run`, and the public

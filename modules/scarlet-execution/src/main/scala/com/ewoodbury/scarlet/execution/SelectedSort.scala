@@ -32,8 +32,8 @@ private[execution] object SelectedSort:
       child: PhysicalOp,
       ordinals: Set[Int],
   ): Executor.Columns =
-    val width = ColumnarPlanner.shuffleWidth
-    val workers = ColumnarPlanner.parallelism
+    val width = PhysicalPlanner.shuffleWidth
+    val workers = PhysicalPlanner.parallelism
     var selectedOpt = FilterChain.selected(
       child,
       selectedPartition = None,
@@ -50,8 +50,8 @@ private[execution] object SelectedSort:
             ordinals,
           ),
         )
-        RankSplitRuns.sortAndSplit(batches, width, workers, ColumnarPlanner.activeConf)
-      else if RankSplitRuns.fitsSelected(selectedOpt, ColumnarPlanner.activeConf) then
+        RankSplitRuns.sortAndSplit(batches, width, workers, PhysicalPlanner.activeConf)
+      else if RankSplitRuns.fitsSelected(selectedOpt, PhysicalPlanner.activeConf) then
         val staged = RankSplit.stageSelected(selectedOpt, workers)
         selectedOpt = None
         RankSplit.finishSelected(staged, width)
@@ -60,7 +60,7 @@ private[execution] object SelectedSort:
           selectedOpt.getOrElse(noSelection),
           width,
           workers,
-          ColumnarPlanner.activeConf,
+          PhysicalPlanner.activeConf,
         )
     Executor.Columns.Pairs(sorted)
 
@@ -77,8 +77,8 @@ private[execution] object SelectedSort:
       child: PhysicalOp,
       ordinals: Set[Int],
   ): Executor.Columns =
-    val width = ColumnarPlanner.shuffleWidth
-    val workers = ColumnarPlanner.parallelism
+    val width = PhysicalPlanner.shuffleWidth
+    val workers = PhysicalPlanner.parallelism
     var selectedOpt = FilterChain.selected(
       child,
       selectedPartition = None,
@@ -95,8 +95,8 @@ private[execution] object SelectedSort:
             ordinals,
           ),
         )
-        RankSplitLongRuns.sortAndSplit(batches, width, workers, ColumnarPlanner.activeConf)
-      else if RankSplitLongRuns.fitsSelected(selectedOpt, ColumnarPlanner.activeConf) then
+        RankSplitLongRuns.sortAndSplit(batches, width, workers, PhysicalPlanner.activeConf)
+      else if RankSplitLongRuns.fitsSelected(selectedOpt, PhysicalPlanner.activeConf) then
         val staged = RankSplitLong.stageSelected(selectedOpt, workers)
         selectedOpt = None
         RankSplitLong.finishSelected(staged, width)
@@ -105,7 +105,7 @@ private[execution] object SelectedSort:
           selectedOpt.getOrElse(noSelection),
           width,
           workers,
-          ColumnarPlanner.activeConf,
+          PhysicalPlanner.activeConf,
         )
     Executor.Columns.LongPairs(sorted)
 

@@ -121,7 +121,7 @@ JoinBuildBench) split in `c13`.
 | 914 | `Int64Pipeline.scala` | Structural | Leave until a sixth arity |
 | 907 | `TestColumnarSelection.scala` | Accretion | Selection cases |
 
-`ColumnarInterpreter` and `ColumnarPlanner` dropped under 900 after earlier splits
+`ColumnarInterpreter` and `PhysicalPlanner` dropped under 900 after earlier splits
 (741 and 879). Next files under the line: `TestCrossEngineShapes.scala` 898,
 `TestColumnarContract.scala` 890, `BatchCodec.scala` 890, `StageBuilder.scala` 851,
 `CrossEngineBench.scala` 860, `TestSelection.scala` 852, `ColumnPipeline.scala` 852,

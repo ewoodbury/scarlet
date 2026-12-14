@@ -11,7 +11,7 @@ import com.ewoodbury.scarlet.execution.schema.*
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
- * Same-type element maps lower through [[ColumnarPlanner.lower]]: one map builds
+ * Same-type element maps lower through [[PhysicalPlanner.lower]]: one map builds
  * [[PhysicalOp.Pipeline]] or [[PhysicalOp.Project]] with the shape the [[PlanInfo]] tag
  * named, and a plan that stays [[scala.None]] is one the binder or the function witness refused.
  * The binder-only facts stay here: the layout cells [[PlanInfo.choose]] answers for an
@@ -119,14 +119,14 @@ class TestProjectBinding extends BindingSources:
   }
 
   it should "leave an int value widened to long unasked" in {
-    ColumnarPlanner.lower(Plan.MapOp(ints, (value: Int) => value.toLong)).shouldBeEmpty
+    PhysicalPlanner.lower(Plan.MapOp(ints, (value: Int) => value.toLong)).shouldBeEmpty
     PlanInfo.chooseCallsForTest shouldBe 0
     choose(Vector(ColumnLayout(ColumnType.Int32, NullPolicy.Nullable)), Operator.Project) shouldBe
       Some(KernelChoice.Project)
   }
 
   it should "leave a boolean map empty" in {
-    ColumnarPlanner.lower(Plan.MapOp(bools, (value: Boolean) => !value)).shouldBeEmpty
+    PhysicalPlanner.lower(Plan.MapOp(bools, (value: Boolean) => !value)).shouldBeEmpty
     val column = Vector(ColumnLayout(ColumnType.Bool, NullPolicy.Nullable))
     choose(column, Operator.Project).shouldBeEmpty
     choose(column, Operator.Pipeline).shouldBeEmpty
@@ -151,7 +151,7 @@ class TestProjectBinding extends BindingSources:
   }
 
   it should "keep an int-pair project off this ask" in {
-    val mapped = ColumnarPlanner.lower(Plan.MapOp(intPairs, (row: (Int, Int)) => row))
+    val mapped = PhysicalPlanner.lower(Plan.MapOp(intPairs, (row: (Int, Int)) => row))
     mapped.map(_.shape) shouldBe Some("Project(Scan)")
     mapped match
       case Some(_: PhysicalOp.Project) => ()

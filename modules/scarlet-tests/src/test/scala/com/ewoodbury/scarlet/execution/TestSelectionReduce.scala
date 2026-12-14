@@ -46,7 +46,7 @@ class TestSelectionReduce
       }
     val reduced = filtered.reduceByKey[Int, Int](_ + _)
 
-    ColumnarPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
       "HashAggregate(Exchange(FilterValue(FilterKey(Scan))))",
     )
     val found = reduced.collect().toMap
@@ -58,19 +58,19 @@ class TestSelectionReduce
     found shouldBe row(reduced.collect().toMap)
 
     val encode = published {
-      val scan = ColumnarPlanner.lower(source.plan).getOrElse(fail("expected a pair scan"))
+      val scan = PhysicalPlanner.lower(source.plan).getOrElse(fail("expected a pair scan"))
       Executor.interpret(scan)
     }
     val selectedCount = published(reduced.collect())
     val (afterFilter, dense) = ColumnMetrics.withSink(new CountingSink) {
-      val op = ColumnarPlanner.lower(filtered.plan).getOrElse(fail("expected a pair filter plan"))
+      val op = PhysicalPlanner.lower(filtered.plan).getOrElse(fail("expected a pair filter plan"))
       val columns = Executor.interpret(op)
       val mid = ColumnMetrics.batchCount
       val _ = HashReduce.byKey(
         RunNarrow.pairsOf(columns),
-        ColumnarPlanner.shuffleWidth,
-        ColumnarPlanner.parallelism,
-        ColumnarPlanner.batchSize,
+        PhysicalPlanner.shuffleWidth,
+        PhysicalPlanner.parallelism,
+        PhysicalPlanner.batchSize,
         plus,
       )
       (mid, ColumnMetrics.batchCount)
@@ -129,7 +129,7 @@ class TestSelectionReduce
       .reduceByKey[Int, Int](_ + _)
     val parts = ExecutionService.get.executePartitions(reduced.plan)
 
-    ColumnarPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
       "HashAggregate(Exchange(FilterValue(FilterKey(Scan))))",
     )
     parts.size shouldBe ScarletConf.get.defaultShufflePartitions

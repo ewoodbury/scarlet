@@ -24,7 +24,7 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
     countsOf(found) shouldBe countsOf(row(counted.collect()))
 
   protected def foldsOf(plan: Plan[_]): Boolean =
-    ColumnarPlanner.lower(plan) match
+    PhysicalPlanner.lower(plan) match
       case Some(op) =>
         op match
           case PhysicalOp.Agg(
@@ -38,7 +38,7 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
 
   protected def hashCounted(counted: DistCollection[(Int, Int)]): List[(Int, Int)] =
     val plan = counted.plan
-    val op = ColumnarPlanner.lower(plan).getOrElse(fail("countByKey did not lower"))
+    val op = PhysicalPlanner.lower(plan).getOrElse(fail("countByKey did not lower"))
     val child = op match
       case PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey, AggKind.CountByKey) =>
         child
@@ -167,10 +167,10 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
       expected: Map[String, Int],
   ): Unit =
     val counted = source.countByKey
-    val lowered = ColumnarPlanner.lower(counted.plan)
+    val lowered = PhysicalPlanner.lower(counted.plan)
     lowered.map(_.shape) shouldBe Some("CountByKey(Exchange(Scan))")
     lowered.map(_.kind) shouldBe Some(PhysicalOp.Kind.StringPairs)
-    ColumnarPlanner.partitioning(counted.plan).map(_.layout) shouldBe Some(
+    PhysicalPlanner.partitioning(counted.plan).map(_.layout) shouldBe Some(
       Layout.StringPair(ScarletConf.get.columnarBatchSize),
     )
     val found = countsOf(counted.collect())
@@ -179,10 +179,10 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
 
   protected def assertLong(source: DistCollection[(Long, Long)], expected: Map[Long, Int]): Unit =
     val counted = source.countByKey
-    val lowered = ColumnarPlanner.lower(counted.plan)
+    val lowered = PhysicalPlanner.lower(counted.plan)
     lowered.map(_.shape) shouldBe Some("CountByKey(Exchange(Scan))")
     lowered.map(_.kind) shouldBe Some(PhysicalOp.Kind.LongCounts)
-    ColumnarPlanner.partitioning(counted.plan).map(_.layout) shouldBe Some(
+    PhysicalPlanner.partitioning(counted.plan).map(_.layout) shouldBe Some(
       Layout.Columnar(ScarletConf.get.columnarBatchSize),
     )
     val found = counted.collect().toList
@@ -191,8 +191,8 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
     countsOf(found) shouldBe countsOf(row(counted.collect()))
 
   protected def assertColumnar(plan: Plan[_], shape: String): Unit =
-    ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(shape)
-    ColumnarPlanner.partitioning(plan).map(_.layout) shouldBe Some(
+    PhysicalPlanner.lower(plan).map(_.shape) shouldBe Some(shape)
+    PhysicalPlanner.partitioning(plan).map(_.layout) shouldBe Some(
       Layout.Columnar(ScarletConf.get.columnarBatchSize),
     )
 
@@ -232,7 +232,7 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
   protected def lateNullCounts(): Map[Int, Int] =
     require(lateNullKept(), "late-null source unboxed the null value")
     val counted = lateNullSource().countByKey
-    require(ColumnarPlanner.lower(counted.plan).nonEmpty, "late-null source did not lower")
+    require(PhysicalPlanner.lower(counted.plan).nonEmpty, "late-null source did not lower")
     require(TypedActs.tryRun(counted.plan).nonEmpty, "late-null count left the column path")
     counted.collect().map { case (key, value) => (key.asInstanceOf[Int], value) }.toMap
 
@@ -250,7 +250,7 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
         case _ => false
     }.countByKey
     require(
-      ColumnarPlanner.lower(counted.plan).nonEmpty,
+      PhysicalPlanner.lower(counted.plan).nonEmpty,
       "one-filter late-null source did not lower",
     )
     require(
@@ -261,7 +261,7 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
 
   protected def lateNullKept(): Boolean =
     val plan = lateNullSource().plan
-    val op = ColumnarPlanner.lower(plan).getOrElse(fail("late-null source did not lower"))
+    val op = PhysicalPlanner.lower(plan).getOrElse(fail("late-null source did not lower"))
     RunNarrow.pairsOf(Executor.interpret(op)).exists { batch =>
       val values = batch.columns.lift(1) match
         case Some(column: Int32Column) => column

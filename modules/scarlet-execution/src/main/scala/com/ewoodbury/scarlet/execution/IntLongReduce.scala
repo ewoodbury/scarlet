@@ -65,17 +65,17 @@ private[execution] object IntLongReduce:
             Columns.Pairs(
               TripleIntLongSum.reduce(
                 triplesOf(inputOp, selectedPartition, absence, ordinals),
-                ColumnarPlanner.shuffleWidth,
-                ColumnarPlanner.parallelism,
-                ColumnarPlanner.batchSize,
+                PhysicalPlanner.shuffleWidth,
+                PhysicalPlanner.parallelism,
+                PhysicalPlanner.batchSize,
                 adapted,
               ),
             )
           case None =>
             TripleIntLongSum.projectAll(
               triplesOf(inputOp, selectedPartition, absence, ordinals),
-              ColumnarPlanner.parallelism,
-              ColumnarPlanner.batchSize,
+              PhysicalPlanner.parallelism,
+              PhysicalPlanner.batchSize,
               adapted,
             )
             throw new ColumnarFallback("int-long reduceByKey is the sum")
@@ -86,9 +86,9 @@ private[execution] object IntLongReduce:
             RunNarrow.pairsOf(
               interpretAt(inputOp, selectedPartition, preserveAbsence, ordinals),
             ),
-            ColumnarPlanner.shuffleWidth,
-            ColumnarPlanner.parallelism,
-            ColumnarPlanner.batchSize,
+            PhysicalPlanner.shuffleWidth,
+            PhysicalPlanner.parallelism,
+            PhysicalPlanner.batchSize,
             longValue(mapper),
           ),
         )

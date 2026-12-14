@@ -64,7 +64,7 @@ class TestSelectionStringReduce
     val rightDictionary = dictionaryOf(rightRows)
 
     leftDictionary.indexOf("") should not be rightDictionary.indexOf("")
-    ColumnarPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
       "StringHashAggregate(Exchange(FilterValue(FilterKey(Scan))))",
     )
     val found = reduced.collect().toMap
@@ -77,19 +77,19 @@ class TestSelectionStringReduce
     selectedOf(reduced.plan).isDefined shouldBe true
 
     val encode = published {
-      val scan = ColumnarPlanner.lower(rows.plan).getOrElse(fail("expected a string-pair scan"))
+      val scan = PhysicalPlanner.lower(rows.plan).getOrElse(fail("expected a string-pair scan"))
       Executor.interpret(scan)
     }
     val selectedCount = published(reduced.collect())
     val (afterFilter, dense) = ColumnMetrics.withSink(new CountingSink) {
-      val op = ColumnarPlanner.lower(filtered.plan).getOrElse(fail("expected a string filter"))
+      val op = PhysicalPlanner.lower(filtered.plan).getOrElse(fail("expected a string filter"))
       val columns = Executor.interpret(op)
       val mid = ColumnMetrics.batchCount
       val _ = StringHashReduce.byKey(
         StringPairWalk.batches(columns),
-        ColumnarPlanner.shuffleWidth,
-        ColumnarPlanner.parallelism,
-        ColumnarPlanner.batchSize,
+        PhysicalPlanner.shuffleWidth,
+        PhysicalPlanner.parallelism,
+        PhysicalPlanner.batchSize,
         plus,
       )
       (mid, ColumnMetrics.batchCount)
@@ -392,7 +392,7 @@ class TestSelectionStringReduce
       case _ => true)
 
   private def selectedOf(plan: Plan[_]): Option[Vector[Selected]] =
-    ColumnarPlanner.lower(plan) match
+    PhysicalPlanner.lower(plan) match
       case Some(
             PhysicalOp.Agg(
               PhysicalOp.Exchange(child),

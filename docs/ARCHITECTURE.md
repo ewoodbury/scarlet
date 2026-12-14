@@ -29,7 +29,7 @@ Two vocabularies, separated at the module level:
   `DistCollection` transformations only prepend nodes; nothing runs until an action.
 - **Physical** (`scarlet-execution`): `StageGraph` — stages, dependencies, shuffle boundaries.
   Narrow operations are fused into stages; wide operations become shuffle stages carrying a
-  structured `WideOp` record. `ColumnarPlanner` builds and interprets a separate `PhysicalOp`
+  structured `WideOp` record. `PhysicalPlanner` builds and interprets a separate `PhysicalOp`
   tree for eligible plans; selection and fusion are documented under "Columnar completion
   contract" below, and declared-apply and boolean-pipeline details in `FunctionWitness` and
   `BoolPipeline`.
@@ -43,7 +43,7 @@ Execution is synchronous. There is no effect type on the path; Cats Effect was r
 
 `Sql.run` is a frontend onto the same service: it builds wide `DistCollection` plans and
 does not compile SQL itself. `DefaultExecutionService` hands a `Plan.RelOp` to
-`RelStage`, which lowers its `Rel` tree through `ColumnLower`. Every wide physical tree (a narrow scan, filter,
+`PhysicalPlanner`, which lowers its `Rel` tree through `ColumnLower`. Every wide physical tree (a narrow scan, filter,
 project, compute, and limit tree, a group, a hash or broadcast join, a sort,
 and the set and window nodes) runs on `Executor` / `StageExecutor`, the
 only wide executor; a tree it does not accept is refused. A keyed group and a
@@ -64,11 +64,11 @@ DistCollection action or Sql.run
   -> DefaultExecutionService
        executePartitions:
          bare Plan.Source: return its partitions
-         Plan.RelOp: RelStage lowers the Rel tree and runs it on Executor
-         ColumnarPlanner.tryRun: lower and interpret an eligible plan
+         Plan.RelOp: PhysicalPlanner lowers the Rel tree and runs it on Executor
+         PhysicalPlanner.tryRun: lower and interpret an eligible plan
          otherwise DAGScheduler.executePartitions
        take:
-         ColumnarPlanner.tryTake: scan eligible partitions in order and decode their prefixes
+         PhysicalPlanner.tryTake: scan eligible partitions in order and decode their prefixes
          otherwise row path
             -> StageBuilder.buildStageGraph
             -> TopologicalSort
@@ -240,7 +240,7 @@ The remaining exclusions are listed with the contract fixtures below.
 descriptor.
 
 Fused `groupedSum` is action-level. It is not a `Plan` node and not a `PhysicalOp`.
-`ColumnarPlanner.groupedSumPeel` is the structural peel label of the pair steps that scan walks.
+`PhysicalPlanner.groupedSumPeel` is the structural peel label of the pair steps that scan walks.
 It is not an action shape. A typed int-pair source's label is `GroupedSum(Scan)`. A preceding
 row, key, or value filter, or a pair map, wraps that scan in source order with `FilterRow`,
 `FilterKey`, `FilterValue`, or `MapPair`. Examples are `GroupedSum(FilterValue(Scan))`,
@@ -374,7 +374,7 @@ as wide plans.
   group. Bypass reads distribution, not layout: keyed ops require `Distribution.Hash` at the
   target width; `repartition` skips a shuffle for any other distribution with that width.
 - `PartitioningInfo` is distribution, ordering, and layout. The row path emits `Layout.BoxedRows`;
-  columnar layouts are reported by `ColumnarPlanner.partitioning`. `None` means the row path.
+  columnar layouts are reported by `PhysicalPlanner.partitioning`. `None` means the row path.
   Sources are `Unknown(width)`. Keyed shuffles are `Hash`. `sortBy` is `Range` plus `Sorted`;
   `map`, `flatMap`, and `mapPartitions` drop both. A repartition or coalesce shuffle is also
   `Unknown`: the writer hashes the element, which is not pair-key hash and not round-robin. A
@@ -400,7 +400,7 @@ priority is in `docs/DAGScheduler.md` ("Shuffle writes between stages") and
 a file that already carries a suppression, next to a comment that says why the cast is safe.
 The files below are that set. A new site needs the same suppression and comment.
 
-- **Planner and interpreter.** `ColumnarPlanner`, `ColumnarQuery`, `Executor` with `RunNarrow`/`RunAggregate`/`RunSort`,
+- **Planner and interpreter.** `PhysicalPlanner`, `ColumnarQuery`, `Executor` with `RunNarrow`/`RunAggregate`/`RunSort`,
   `ExecutionPlanner`, `PredicatePlan`, `FunctionWitness`.
 - **Stage compiler and executor.** `StageBuilder`, `StageExecutor`, `DAGScheduler`, `Task`,
   `Operation`, `DefaultExecutionService`, `JoinExecutor`.
@@ -434,7 +434,7 @@ removed: it could not safely reconstruct arbitrary user functions. Retry is hone
 ### Columnar fallback
 
 `SCARLET_TRACE_LOWERING=1` sets `ScarletConf.traceLowering`. The flag is off by default. A plan
-`ColumnarPlanner.lower` refuses then prints one stderr line,
+`PhysicalPlanner.lower` refuses then prints one stderr line,
 `lowering refused node=<plan> kind=<kind> lowering=<object>`. The line names the plan node, the
 physical kind when a lowering has one, and the lowering that returned `None`. A sort of an int
 `reduceByKey` prints `lowering refused node=SortByIntKeyOp kind=Pairs lowering=SortLowering`. A

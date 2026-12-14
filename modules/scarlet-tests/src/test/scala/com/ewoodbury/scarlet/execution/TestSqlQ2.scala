@@ -25,7 +25,7 @@ class TestSqlQ2 extends AnyFlatSpec with Matchers with TpchQuerySuite:
     ScarletConf.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
       case SqlResult.Rows(result) =>
-        val lowered = ColumnarPlanner.lower(result.plan).map(_.shape).getOrElse("none")
+        val lowered = PhysicalPlanner.lower(result.plan).map(_.shape).getOrElse("none")
         (result.collect().toList.map(_.cells), lowered)
       case SqlResult.Value(_, _) => fail("expected rows")
 

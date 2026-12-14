@@ -5,7 +5,7 @@ import com.ewoodbury.scarlet.core.FunctionWitness as Witness
 /**
  * Declared-apply witness for an element function, keyed by execution kind.
  *
- * [[ColumnarPlanner]] uses [[declaredElement]] when a project or `mapValues` must declare the
+ * [[PhysicalPlanner]] uses [[declaredElement]] when a project or `mapValues` must declare the
  * column's signature. The signature table is the execution side of
  * [[com.ewoodbury.scarlet.core.FunctionWitness]]: `Int => Int` is `apply$mcII$sp`, `Long => Long`
  * is `apply$mcJJ$sp`, `Double => Double` is `apply$mcDD$sp`, `Float => Float` is `apply$mcFF$sp`,

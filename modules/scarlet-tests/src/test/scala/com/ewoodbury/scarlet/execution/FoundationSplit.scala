@@ -75,7 +75,7 @@ object FoundationSplit:
       case "element-widen" =>
         val child = ints(rows)
         val data = child.map(value => value.toLong)
-        if ColumnarPlanner.lower(data.plan).isDefined then
+        if PhysicalPlanner.lower(data.plan).isDefined then
           throw new IllegalStateException("element-widen lowered")
         watched(
           name,

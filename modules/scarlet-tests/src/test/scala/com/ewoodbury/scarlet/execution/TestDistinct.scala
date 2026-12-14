@@ -34,7 +34,7 @@ class TestDistinct extends AnyFlatSpec with Matchers with SingleThreadColumnarLi
         child shouldBe rows.plan
       case other => fail(s"expected a typed distinct, got $other")
     columnar(values, 3) shouldBe Seq(-1, 0, 1, 2, 3, 4)
-    ColumnarPlanner.lower(rows.distinct().plan).map(_.shape) shouldBe
+    PhysicalPlanner.lower(rows.distinct().plan).map(_.shape) shouldBe
       Some("Dedupe(Exchange(Scan))")
   }
 
@@ -80,7 +80,7 @@ class TestDistinct extends AnyFlatSpec with Matchers with SingleThreadColumnarLi
   }
 
   it should "refuse take as not partition-preserving" in {
-    val lowered = ColumnarPlanner.lower(DistCollection(Seq(1, 2, 2), 2).distinct().plan).get
+    val lowered = PhysicalPlanner.lower(DistCollection(Seq(1, 2, 2), 2).distinct().plan).get
     lowered.shape shouldBe "Dedupe(Exchange(Scan))"
     PartitionPreserving.of(lowered) shouldBe Option.empty[Int]
   }
@@ -159,7 +159,7 @@ class TestDistinct extends AnyFlatSpec with Matchers with SingleThreadColumnarLi
    */
   it should "drop a duplicate that lands in another partition" in {
     val bools = DistCollection.ofBools(Array(true, false, true, false), 2)
-    assert(ColumnarPlanner.lower(bools.distinct().plan).isEmpty)
+    assert(PhysicalPlanner.lower(bools.distinct().plan).isEmpty)
     bools.distinct().count() shouldBe 2L
     val graph = StageBuilder.buildStageGraph(bools.distinct().plan)
     val shuffle = graph.stages(graph.finalStageId)

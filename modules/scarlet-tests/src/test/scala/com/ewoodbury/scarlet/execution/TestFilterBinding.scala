@@ -10,7 +10,7 @@ import com.ewoodbury.scarlet.execution.schema.*
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
- * Filters lower through [[ColumnarPlanner.lower]]: the shape string and the [[PhysicalOp.Filter]]
+ * Filters lower through [[PhysicalPlanner.lower]]: the shape string and the [[PhysicalOp.Filter]]
  * root pin the kernel [[PlanInfo]] tagged, and a plan that stays [[scala.None]] is one the
  * binder refused. The binder-only facts stay here: the synthetic Kind.Pairs child
  * [[FilterBinding.slot]] refuses without a plan, the one-slot-above-an-int-long-project case keeps
@@ -115,7 +115,7 @@ class TestFilterBinding extends BindingSources:
   }
 
   it should "keep one slot above an int-long project the binder refuses" in {
-    val lowered = ColumnarPlanner.lower(Plan.FilterKeysOp(projected, (key: Int) => key > 0))
+    val lowered = PhysicalPlanner.lower(Plan.FilterKeysOp(projected, (key: Int) => key > 0))
     lowered.map(_.shape) shouldBe Some(
       "FilterKey(Project(HashJoin(Exchange(Scan), Exchange(Scan))))",
     )
@@ -135,7 +135,7 @@ class TestFilterBinding extends BindingSources:
         Side.Inner,
       )
       .shouldBeEmpty
-    ColumnarPlanner
+    PhysicalPlanner
       .lower(Plan.FilterValuesOp(projected, (value: Long) => value >= 0L))
       .isDefined shouldBe true
   }
@@ -156,11 +156,11 @@ class TestFilterBinding extends BindingSources:
         Side.Inner,
       )
       .shouldBeEmpty
-    ColumnarPlanner
+    PhysicalPlanner
       .lower(Plan.FilterKeysOp(joined, (key: Int) => key > 0))
       .shouldBeEmpty
     val row =
-      ColumnarPlanner.lower(Plan.FilterOp(joined, (pair: (Int, (Int, Int))) => pair._1 > 0))
+      PhysicalPlanner.lower(Plan.FilterOp(joined, (pair: (Int, (Int, Int))) => pair._1 > 0))
     row.map(_.shape) shouldBe Some(
       "FilterTripleRow(HashJoin(Exchange(Scan), Exchange(Scan)))",
     )

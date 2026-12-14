@@ -53,7 +53,7 @@ trait TypedCaseSuite extends AnyFlatSpec with Matchers with RowPathSupport:
     columnarConf {
       typed.shape.foreach { shape =>
         withClue("lowered shape: ")(
-          ColumnarPlanner.lower(typed.build().plan).map(_.shape) shouldBe shape,
+          PhysicalPlanner.lower(typed.build().plan).map(_.shape) shouldBe shape,
         )
       }
       val readers = typed.probes.map { (name, _) =>

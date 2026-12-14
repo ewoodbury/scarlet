@@ -64,10 +64,10 @@ class TestMixedTake
   "mapPartitions over countByKey" should "count the tail and take a short prefix" in {
     val counted = mixedPairs.countByKey
     val doubled = twice(counted)
-    ColumnarPlanner.lower(doubled.plan) shouldBe Option.empty[PhysicalOp]
+    PhysicalPlanner.lower(doubled.plan) shouldBe Option.empty[PhysicalOp]
     TypedActs.tryCount(doubled.plan) shouldBe Option.empty[Long]
     TypedActs.tryCount(counted.plan) shouldBe Some(3L)
-    ColumnarPlanner.lower(counted.plan).isDefined shouldBe true
+    PhysicalPlanner.lower(counted.plan).isDefined shouldBe true
 
     val child = new CountingSink
     val childRan = ColumnMetrics.withSink(child) {
@@ -99,7 +99,7 @@ class TestMixedTake
 
   "flatMap over countByKey" should "publish no column batch" in {
     val flat = mixedPairs.countByKey.flatMap((row: (Int, Int)) => Seq(row))
-    ColumnarPlanner.lower(flat.plan) shouldBe Option.empty[PhysicalOp]
+    PhysicalPlanner.lower(flat.plan) shouldBe Option.empty[PhysicalOp]
     val counted = observeCount(flat)
     counted.count shouldBe row(flat.count())
     counted.batches shouldBe 0L
@@ -111,7 +111,7 @@ class TestMixedTake
 
   "untyped sortBy over countByKey" should "publish no column batch" in {
     val sorted = mixedPairs.countByKey.sortBy((row: (Int, Int)) => row._1)
-    ColumnarPlanner.lower(sorted.plan) shouldBe Option.empty[PhysicalOp]
+    PhysicalPlanner.lower(sorted.plan) shouldBe Option.empty[PhysicalOp]
     val counted = observeCount(sorted)
     counted.count shouldBe row(sorted.count())
     counted.batches shouldBe 0L
@@ -161,7 +161,7 @@ class TestMixedTake
 
   "a present one-sided join" should "publish the lowered side" in {
     val joined = mixedPairs.join(right.flatMap(keep))
-    ColumnarPlanner.lower(joined.plan) shouldBe Option.empty[PhysicalOp]
+    PhysicalPlanner.lower(joined.plan) shouldBe Option.empty[PhysicalOp]
     RowBoundary.joinOneSide(joined.plan, QueryContext.compatibility).isDefined shouldBe true
     HashJoin.resetKernelCallsForTest()
     val counted = observeCount(joined)

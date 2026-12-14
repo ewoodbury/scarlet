@@ -56,7 +56,7 @@ object SortMergeOuterFixture extends Assertions with Matchers:
       expected: Seq[(Option[Int], Option[Int], Option[Int])],
       label: String,
   ): Seq[(Option[Int], Option[Int], Option[Int])] =
-    val op = ColumnarPlanner.lower(plan).getOrElse(fail(s"$label did not lower"))
+    val op = PhysicalPlanner.lower(plan).getOrElse(fail(s"$label did not lower"))
     val (parts, side) = Executor.interpret(op) match
       case Executor.Columns.Outer(batches, found) => (batches, found)
       case other => fail(s"expected an outer batch, got $other")
@@ -217,7 +217,7 @@ object SortMergeOuterFixture extends Assertions with Matchers:
   ): org.scalatest.Assertion =
     withClue(clue) {
       ScarletConf.set(conf)
-      ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(shape)
+      PhysicalPlanner.lower(plan).map(_.shape) shouldBe Some(shape)
       TypedActs.tryRun(plan).isDefined shouldBe true
       val columnar = collect(plan, columnar = true)
       val row = collect(plan, columnar = false)

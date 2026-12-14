@@ -41,7 +41,7 @@ trait SqlBatch extends BeforeAndAfterEach:
       ScarletConf.set(base.copy(columnarExecution = columnar))
       Sql.run(statement, input) match
         case SqlResult.Rows(rows) =>
-          val lowered = ColumnarPlanner.lower(rows.plan).map(_.shape).getOrElse("none")
+          val lowered = PhysicalPlanner.lower(rows.plan).map(_.shape).getOrElse("none")
           (rows.collect().toList, lowered)
         case SqlResult.Value(_, _) => fail("expected rows")
     val columnar = read(true)

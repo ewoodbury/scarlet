@@ -58,7 +58,7 @@ class TestColumnarQuery
           PhysicalOp.Slot.Element,
           keep,
         )
-        ColumnarPlanner.lower(filtered.plan) shouldBe Some(hand)
+        PhysicalPlanner.lower(filtered.plan) shouldBe Some(hand)
         val sink = new CountingSink
         val previous = ColumnMetrics.install(sink)
         val counted =

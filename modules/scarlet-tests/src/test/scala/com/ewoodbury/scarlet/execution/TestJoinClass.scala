@@ -154,23 +154,23 @@ class TestJoinClass extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   it should "leave an outer child and a null or double key refused" in {
     val outer = ints.leftOuterJoin(ints).plan
-    ColumnarPlanner.lower(TypedJoin.inner(outer, outer, TypedJoin.hint(None))) shouldBe Option
+    PhysicalPlanner.lower(TypedJoin.inner(outer, outer, TypedJoin.hint(None))) shouldBe Option
       .empty[PhysicalOp]
-    ColumnarPlanner.lower(TypedJoin.leftOuter(outer, outer, TypedJoin.hint(None))) shouldBe
+    PhysicalPlanner.lower(TypedJoin.leftOuter(outer, outer, TypedJoin.hint(None))) shouldBe
       Option.empty[PhysicalOp]
     val refused = Plan.Source(Seq(Partition(Seq(nullPair))))
-    ColumnarPlanner.lower(TypedJoin.inner(refused, ints.plan, TypedJoin.hint(None))) shouldBe
+    PhysicalPlanner.lower(TypedJoin.inner(refused, ints.plan, TypedJoin.hint(None))) shouldBe
       Option.empty[PhysicalOp]
-    ColumnarPlanner.lower(TypedJoin.leftOuter(refused, ints.plan, TypedJoin.hint(None))) shouldBe
+    PhysicalPlanner.lower(TypedJoin.leftOuter(refused, ints.plan, TypedJoin.hint(None))) shouldBe
       Option.empty[PhysicalOp]
-    ColumnarPlanner.lower(TypedJoin.inner(doubles, doubles, TypedJoin.hint(None))) shouldBe Option
+    PhysicalPlanner.lower(TypedJoin.inner(doubles, doubles, TypedJoin.hint(None))) shouldBe Option
       .empty[PhysicalOp]
-    ColumnarPlanner.lower(TypedJoin.leftOuter(doubles, doubles, TypedJoin.hint(None))) shouldBe
+    PhysicalPlanner.lower(TypedJoin.leftOuter(doubles, doubles, TypedJoin.hint(None))) shouldBe
       Option.empty[PhysicalOp]
   }
 
   private def shape(plan: Plan[_], expected: String): Unit =
-    val lowered = ColumnarPlanner.lower(plan).getOrElse(fail(s"$expected did not lower"))
+    val lowered = PhysicalPlanner.lower(plan).getOrElse(fail(s"$expected did not lower"))
     lowered.shape shouldBe expected
 
   private def built(choice: Option[KernelChoice], child: PhysicalOp): String =

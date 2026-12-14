@@ -63,16 +63,16 @@ class TestGroupedDecode
     val grouped = source.groupByKey
     val mapped = grouped.map { case (key, values) => (key, values.toSeq) }
 
-    ColumnarPlanner.lower(mapped.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(mapped.plan).map(_.shape) shouldBe Some(
       "GroupedDecode(GroupByKey(Exchange(Scan)))",
     )
-    ColumnarPlanner.partitioning(mapped.plan).map(_.layout) shouldBe Some(
+    PhysicalPlanner.partitioning(mapped.plan).map(_.layout) shouldBe Some(
       Layout.GroupedInt(ScarletConf.get.columnarBatchSize),
     )
-    ColumnarPlanner.lower(grouped.keys.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(grouped.keys.plan).map(_.shape) shouldBe Some(
       "Key(CountByKey(Exchange(Scan)))",
     )
-    ColumnarPlanner.lower(grouped.values.plan).shouldBeEmpty
+    PhysicalPlanner.lower(grouped.values.plan).shouldBeEmpty
     TypedActs.tryTake(grouped.plan, 1).shouldBeEmpty
     TypedActs.tryTake(mapped.plan, 1).shouldBeEmpty
     val found = mapped.collect().toMap
@@ -101,7 +101,7 @@ class TestGroupedDecode
     }.groupByKey
     val mapped = grouped.map { case (key, values) => (key, values.toSeq) }
 
-    ColumnarPlanner.lower(mapped.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(mapped.plan).map(_.shape) shouldBe Some(
       "GroupedDecode(GroupByKey(Exchange(FilterKey(Scan))))",
     )
     GroupByKey.resetValueListsBuilt()
@@ -121,7 +121,7 @@ class TestGroupedDecode
     val source = DistCollection(Seq("a" -> 1, nullKey(9), "a" -> 2, "b" -> 3), 2)
     val mapped = source.groupByKey.map { case (key, values) => (key, values.toSeq) }
 
-    ColumnarPlanner.lower(mapped.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(mapped.plan).map(_.shape) shouldBe Some(
       "GroupedDecode(GroupByKey(Exchange(Scan)))",
     )
     assertKeys(source.groupByKey.keys)
@@ -144,7 +144,7 @@ class TestGroupedDecode
     val grouped = source.groupByKey
     val mapped = grouped.map { case (key, values) => (key, values.sum) }
 
-    ColumnarPlanner.lower(mapped.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(mapped.plan).map(_.shape) shouldBe Some(
       "GroupedDecode(GroupByKey(Exchange(Scan)))",
     )
     assertKeys(grouped.keys)
@@ -160,7 +160,7 @@ class TestGroupedDecode
       .map { case (key, values) => (key, values.sum) }
       .map { case (key, total) => key + total }
 
-    ColumnarPlanner.lower(twice.plan).shouldBeEmpty
+    PhysicalPlanner.lower(twice.plan).shouldBeEmpty
     twice.collect().toSeq should contain theSameElementsAs Seq(10)
     twice.collect().toSeq should contain theSameElementsAs row(twice.collect().toSeq)
   }
@@ -172,7 +172,7 @@ class TestGroupedDecode
       .map { case (key, values) => (key, values.sum) }
       .filter { case (_, total) => total > 0 }
 
-    ColumnarPlanner.lower(filtered.plan).shouldBeEmpty
+    PhysicalPlanner.lower(filtered.plan).shouldBeEmpty
     filtered.collect().toMap shouldBe row(filtered.collect().toMap)
   }
 
@@ -182,7 +182,7 @@ class TestGroupedDecode
       .sortByIntKey
       .map { case (key, value) => (key, value + 1) }
 
-    ColumnarPlanner.lower(mapped.plan).shouldBeEmpty
+    PhysicalPlanner.lower(mapped.plan).shouldBeEmpty
     mapped.collect().toSeq shouldBe row(mapped.collect().toSeq)
   }
 
@@ -191,7 +191,7 @@ class TestGroupedDecode
     val right = DistCollection.ofIntPairs(Array(1, 2), Array(100, 200), 2)
     val mapped = left.join(right).map { case (key, pair) => (key, (pair._1, pair._2)) }
 
-    ColumnarPlanner.lower(mapped.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(mapped.plan).map(_.shape) shouldBe Some(
       "Project(BroadcastJoin(Scan, Scan))",
     )
     mapped.collect().toMap shouldBe row(mapped.collect().toMap)
@@ -202,13 +202,13 @@ class TestGroupedDecode
     val right = DistCollection.ofLongPairs(Array(1L, 2L), Array(100L, 200L), 2)
     val mapped = left.join(right).map { case (key, pair) => (key, pair._1 + pair._2) }
 
-    ColumnarPlanner.lower(mapped.plan).shouldBeEmpty
+    PhysicalPlanner.lower(mapped.plan).shouldBeEmpty
     mapped.collect().toMap shouldBe row(mapped.collect().toMap)
   }
 
   /** Shape, per-partition sequence, and concatenation. Columnar `keys` builds no value lists. */
   private def assertKeys[A](keys: DistCollection[A]): Unit =
-    ColumnarPlanner.lower(keys.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(keys.plan).map(_.shape) shouldBe Some(
       "Key(CountByKey(Exchange(Scan)))",
     )
     GroupByKey.resetValueListsBuilt()

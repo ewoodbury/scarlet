@@ -97,7 +97,7 @@ object OuterJoinBench:
         case "left" => TypedJoin.leftOuter(left.plan, right.plan, hint)
         case "right" => TypedJoin.rightOuter(left.plan, right.plan, hint)
         case _ => TypedJoin.fullOuter(left.plan, right.plan, hint)
-      val op = ColumnarPlanner
+      val op = PhysicalPlanner
         .lower(plan)
         .getOrElse(throw new IllegalStateException(s"outer-$kind-$side did not lower"))
       val samples = new Array[Long](rounds)

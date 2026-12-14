@@ -167,7 +167,7 @@ class TestClosedKernel
     DistCollection(Plan.Source(Seq(Partition(left), Partition(right))))
 
   private def lowered[A](plan: Plan[A], expectedShape: String): Seq[A] =
-    ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(expectedShape)
+    PhysicalPlanner.lower(plan).map(_.shape) shouldBe Some(expectedShape)
     decoded(plan)
 
   private def decoded[A](plan: Plan[A]): Seq[A] =

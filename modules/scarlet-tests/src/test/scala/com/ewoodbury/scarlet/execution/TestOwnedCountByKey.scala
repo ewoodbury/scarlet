@@ -240,7 +240,7 @@ class TestOwnedCountByKey
 
   private def hashOrder(counted: DistCollection[(Int, Int)]): List[(Int, Int)] =
     val plan = counted.plan
-    val op = ColumnarPlanner.lower(plan).getOrElse(fail("countByKey did not lower"))
+    val op = PhysicalPlanner.lower(plan).getOrElse(fail("countByKey did not lower"))
     val child = op match
       case PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey, AggKind.CountByKey) =>
         child

@@ -41,7 +41,7 @@ class TestJoinCost extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
     shape(left.countByKey.plan) shouldBe "CountByKey(Exchange(Scan))"
     shape(left.leftOuterJoin(right).plan) shouldBe "HashLeftOuter(Exchange(Scan), Exchange(Scan))"
     val filtered = right.filter((pair: (Int, Int)) => pair._2 > 0)
-    val filteredShape = ColumnarPlanner.lower(left.join(filtered).plan).map(_.shape)
+    val filteredShape = PhysicalPlanner.lower(left.join(filtered).plan).map(_.shape)
     filteredShape.forall(_.startsWith("HashJoin(")) shouldBe true
   }
 
@@ -91,7 +91,7 @@ class TestJoinCost extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
     )
 
   private def shape(plan: Plan[_]): String =
-    ColumnarPlanner.lower(plan).map(_.shape).getOrElse(fail(s"did not lower $plan"))
+    PhysicalPlanner.lower(plan).map(_.shape).getOrElse(fail(s"did not lower $plan"))
 
   private def rows(joined: DistCollection[WideRow]): List[String] =
     joined.collect().map(Check.text(_)).toList.sorted

@@ -36,7 +36,7 @@ class TestAggregateAdmission
       .filterKeys((key: Int) => key > 1)
       .mapIntKey((key: Int) => key + 1)
       .reduceByKey[Int, Int](_ + _)
-    val root = ColumnarPlanner
+    val root = PhysicalPlanner
       .lower(reduced.plan, QueryContext.compatibility)
       .getOrElse(fail("reduce did not lower"))
     root match
@@ -68,19 +68,19 @@ class TestAggregateAdmission
         succeed
       case other => fail(s"expected an int-long sum aggregate, got $other")
     reduced.collect().toMap shouldBe row(reduced.collect().toMap)
-    ColumnarPlanner.lower(stacked).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(stacked).map(_.shape) shouldBe Some(
       "FilterKey(FilterValue(IntLongMapValue(Scan)))",
     )
-    ColumnarPlanner
+    PhysicalPlanner
       .lower(TypedAggregate.count(widened.plan))
       .map(_.shape) shouldBe Some(
       "CountByKey(Exchange(IntLongMapValue(Scan)))",
     )
-    ColumnarPlanner.lower(TypedAggregate.count(stacked)).shouldBeEmpty
-    ColumnarPlanner.lower(TypedAggregate.reduce(widened.plan, keep)).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(TypedAggregate.count(stacked)).shouldBeEmpty
+    PhysicalPlanner.lower(TypedAggregate.reduce(widened.plan, keep)).map(_.shape) shouldBe Some(
       "IntLongHashAggregate(Exchange(IntLongMapValue(Scan)))",
     )
-    ColumnarPlanner.lower(TypedAggregate.reduce(stacked, add)).shouldBeEmpty
+    PhysicalPlanner.lower(TypedAggregate.reduce(stacked, add)).shouldBeEmpty
   }
 
   "a slot stack above long mapValues" should "match the row path" in {
@@ -130,7 +130,7 @@ class TestAggregateAdmission
    * [[ColumnarFallback]].
    */
   private def published(plan: Plan[_], shape: String): PhysicalOp =
-    val root = ColumnarPlanner
+    val root = PhysicalPlanner
       .lower(plan, QueryContext.compatibility)
       .getOrElse(fail("aggregate did not lower"))
     root.shape shouldBe shape

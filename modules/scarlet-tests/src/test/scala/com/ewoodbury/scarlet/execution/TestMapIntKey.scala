@@ -37,11 +37,11 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
   "mapIntKey" should "lower a key change, and a generic pair map should lower beside it" in {
     val mapped = present.mapIntKey(key => key % 100)
     val counted = mapped.countByKey
-    ColumnarPlanner.lower(counted.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(counted.plan).map(_.shape) shouldBe Some(
       "CountByKey(Exchange(MapKey(Scan)))",
     )
     val opaque = present.map { case (key, value) => (key % 100, value) }.countByKey
-    ColumnarPlanner.lower(opaque.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(opaque.plan).map(_.shape) shouldBe Some(
       "CountByKey(Exchange(Project(Scan)))",
     )
     counts(run(columnar = true)(opaque.collect())) shouldBe counts(
@@ -139,7 +139,7 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
 
   it should "compose two key maps" in {
     val mapped = present.mapIntKey(_ + 1).mapIntKey(_ * 2)
-    ColumnarPlanner.lower(mapped.plan).map(_.shape) shouldBe Some("MapKey(MapKey(Scan))")
+    PhysicalPlanner.lower(mapped.plan).map(_.shape) shouldBe Some("MapKey(MapKey(Scan))")
     fingerprint(run(columnar = true)(mapped.collect())) shouldBe fingerprint(
       run(columnar = false)(mapped.collect()),
     )
@@ -147,50 +147,50 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
 
   it should "lower one slot filter above a key map, and keys and values of that map" in {
     val mapped = nullable.mapIntKey(key => key + 1)
-    ColumnarPlanner.lower(mapped.filterKeys((key: Int) => key > 0).plan).map(_.shape) shouldBe
+    PhysicalPlanner.lower(mapped.filterKeys((key: Int) => key > 0).plan).map(_.shape) shouldBe
       Some("FilterKey(MapKey(Scan))")
-    ColumnarPlanner
+    PhysicalPlanner
       .lower(mapped.filterValues((value: Int) => value >= 0).plan)
       .map(_.shape) shouldBe
       Some("FilterValue(MapKey(Scan))")
-    ColumnarPlanner.lower(mapped.keys.plan).map(_.shape) shouldBe Some("Key(MapKey(Scan))")
-    ColumnarPlanner.lower(mapped.values.plan).map(_.shape) shouldBe Some("Value(MapKey(Scan))")
-    ColumnarPlanner.lower(mapped.filterKeys((key: Int) => key > 0).keys.plan).map(_.shape) shouldBe
+    PhysicalPlanner.lower(mapped.keys.plan).map(_.shape) shouldBe Some("Key(MapKey(Scan))")
+    PhysicalPlanner.lower(mapped.values.plan).map(_.shape) shouldBe Some("Value(MapKey(Scan))")
+    PhysicalPlanner.lower(mapped.filterKeys((key: Int) => key > 0).keys.plan).map(_.shape) shouldBe
       Some("Key(FilterKey(MapKey(Scan)))")
-    ColumnarPlanner
+    PhysicalPlanner
       .lower(mapped.filterKeys((key: Int) => key > 0).values.plan)
       .map(_.shape) shouldBe
       Some("Value(FilterKey(MapKey(Scan)))")
-    ColumnarPlanner
+    PhysicalPlanner
       .lower(mapped.filterValues((value: Int) => value >= 0).keys.plan)
       .map(_.shape) shouldBe
       Some("Key(FilterValue(MapKey(Scan)))")
-    ColumnarPlanner
+    PhysicalPlanner
       .lower(mapped.filterValues((value: Int) => value >= 0).values.plan)
       .map(_.shape) shouldBe
       Some("Value(FilterValue(MapKey(Scan)))")
-    ColumnarPlanner.lower(mapped.mapValues((value: Int) => value + 1).plan).shouldBeEmpty
-    ColumnarPlanner
+    PhysicalPlanner.lower(mapped.mapValues((value: Int) => value + 1).plan).shouldBeEmpty
+    PhysicalPlanner
       .lower(mapped.filterKeys((key: Int) => key > 0).mapIntKey(_ + 1).plan)
       .shouldBeEmpty
-    ColumnarPlanner.lower(mapped.filter { case (key, _) => key > 0 }.plan).shouldBeEmpty
-    ColumnarPlanner.lower(mapped.filter { case (key, _) => key > 0 }.keys.plan).shouldBeEmpty
-    ColumnarPlanner
+    PhysicalPlanner.lower(mapped.filter { case (key, _) => key > 0 }.plan).shouldBeEmpty
+    PhysicalPlanner.lower(mapped.filter { case (key, _) => key > 0 }.keys.plan).shouldBeEmpty
+    PhysicalPlanner
       .lower(
         mapped.filterKeys((key: Int) => key > 0).filterValues((value: Int) => value > 0).plan,
       )
       .shouldBeEmpty
-    ColumnarPlanner
+    PhysicalPlanner
       .lower(
         mapped.filterKeys((key: Int) => key > 0).filterValues((value: Int) => value > 0).keys.plan,
       )
       .shouldBeEmpty
-    ColumnarPlanner
+    PhysicalPlanner
       .lower(
         mapped.mapValues((value: Int) => value + 1).keys.plan,
       )
       .shouldBeEmpty
-    ColumnarPlanner
+    PhysicalPlanner
       .lower(
         mapped.filterKeys((key: Int) => key > 0).union(mapped).plan,
       )
@@ -202,8 +202,8 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
     val filtered = pairs.mapIntKey(_ + 1).filterKeys((key: Int) => key > 2)
     val keyed = filtered.keys
     val valued = filtered.values
-    ColumnarPlanner.lower(keyed.plan).map(_.shape) shouldBe Some("Key(FilterKey(MapKey(Scan)))")
-    ColumnarPlanner.lower(valued.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(keyed.plan).map(_.shape) shouldBe Some("Key(FilterKey(MapKey(Scan)))")
+    PhysicalPlanner.lower(valued.plan).map(_.shape) shouldBe Some(
       "Value(FilterKey(MapKey(Scan)))",
     )
     TypedActs.tryCount(keyed.plan) shouldBe Some(2L)
@@ -282,7 +282,7 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
 
     // A present pair witnesses the scan. The null value is the next cell, so it stays a clear bit.
     val nulls = nullThenValue.mapIntKey(_ * 2).filterKeys((key: Int) => key > 0).values
-    ColumnarPlanner.lower(nulls.plan).map(_.shape) shouldBe Some("Value(FilterKey(MapKey(Scan)))")
+    PhysicalPlanner.lower(nulls.plan).map(_.shape) shouldBe Some("Value(FilterKey(MapKey(Scan)))")
     val nullText = keyText(run(columnar = true)(nulls.collect()))
     nullText shouldBe keyText(run(columnar = false)(nulls.collect()))
     nullText shouldBe Seq("4", "null")
@@ -382,7 +382,7 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
       .mapIntKey(_ + 1)
       .filterKeys((key: Int) => key > 2)
       .countByKey
-    ColumnarPlanner.lower(counted.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(counted.plan).map(_.shape) shouldBe Some(
       "CountByKey(Exchange(FilterKey(MapKey(Scan))))",
     )
     val at = (size: Int) => {
@@ -475,7 +475,7 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
       .partitionBy(width)
       .mapIntKey(key => key % 2)
       .countByKey
-    ColumnarPlanner.lower(counted.plan).shouldBeEmpty
+    PhysicalPlanner.lower(counted.plan).shouldBeEmpty
 
     def check(): Unit =
       val rows = counted.collect()
@@ -516,7 +516,7 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
       key + 1
     }
     val reduced = mapped.reduceByKey[Int, Int](_ + _)
-    ColumnarPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
       "HashAggregate(Exchange(MapKey(Scan)))",
     )
     calls.set(0)
@@ -537,7 +537,7 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
     val source = DistCollection.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 1)
     val mapped = source.mapIntKey(_ + 1)
     val changed = mapped.reduceByKey[Int, Int](_ + _)
-    ColumnarPlanner.lower(changed.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(changed.plan).map(_.shape) shouldBe Some(
       "HashAggregate(Exchange(MapKey(Scan)))",
     )
     val expected = Map(2 -> 40, 3 -> 20, 4 -> 40)
@@ -594,7 +594,7 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
         key % 100
       }
       .reduceByKey[Int, Int](_ + _)
-    ColumnarPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
       "HashAggregate(Exchange(MapKey(FilterValue(FilterKey(Scan)))))",
     )
     calls.set(0)

@@ -27,7 +27,7 @@ class TestSqlCountDistinctExpr extends AnyFlatSpec with SqlBatch with SqlFixture
     ScarletConf.set(base.copy(optimize = optimize, columnarExecution = columnar))
     Sql.run(sql, tables) match
       case SqlResult.Value(result, plan) =>
-        (result, ColumnarPlanner.lower(plan).map(_.shape).getOrElse("none"))
+        (result, PhysicalPlanner.lower(plan).map(_.shape).getOrElse("none"))
       case SqlResult.Rows(_) => fail(s"expected a value: $sql")
 
   // dups: 1,1,2,2,2,3,3

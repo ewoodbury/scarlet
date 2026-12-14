@@ -29,9 +29,9 @@ private[execution] object IntLongBinColumns:
     Columns.Pairs(
       IntLongBinReduce.byKey(
         pairsOf(interpretAt(child, selectedPartition, preserveAbsence, ordinals)),
-        ColumnarPlanner.shuffleWidth,
-        ColumnarPlanner.parallelism,
-        ColumnarPlanner.batchSize,
+        PhysicalPlanner.shuffleWidth,
+        PhysicalPlanner.parallelism,
+        PhysicalPlanner.batchSize,
         op,
       ),
     )

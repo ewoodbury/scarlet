@@ -75,7 +75,7 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
   it should "drop null keys on both engines" in {
     val source = DistCollection(Plan.Source(Seq(Partition(Seq(nullKey(1), nullKey(2))))))
     val counted = source.countByKey
-    ColumnarPlanner.lower(counted.plan).shouldBeEmpty
+    PhysicalPlanner.lower(counted.plan).shouldBeEmpty
     countsOf(counted.collect()) shouldBe Map.empty[String, Int]
     countsOf(row(counted.collect())) shouldBe Map.empty[String, Int]
   }
@@ -85,7 +85,7 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
       Plan.Source(Seq(Partition(Seq(nullValue(1), (1, "kept"), nullValue(2))))),
     )
     val counted = source.countByKey
-    ColumnarPlanner.lower(counted.plan).shouldBeEmpty
+    PhysicalPlanner.lower(counted.plan).shouldBeEmpty
     countsOf(counted.collect()) shouldBe Map(1 -> 2, 2 -> 1)
     countsOf(row(counted.collect())) shouldBe Map(1 -> 2, 2 -> 1)
   }
@@ -303,7 +303,7 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
   it should "count an int pair map without publishing the pair batch" in {
     val source = DistCollection.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 4)
     val changed = source.map((pair: (Int, Int)) => (pair._1 + 1, pair._2)).countByKey
-    ColumnarPlanner.lower(changed.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(changed.plan).map(_.shape) shouldBe Some(
       "CountByKey(Exchange(Project(Scan)))",
     )
     foldsOf(changed.plan) shouldBe true
@@ -329,7 +329,7 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
 
     // The plan node is MapOp. A function that keeps the key is still counted here.
     val sameKey = source.map((pair: (Int, Int)) => (pair._1, pair._2 + 1)).countByKey
-    ColumnarPlanner.lower(sameKey.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(sameKey.plan).map(_.shape) shouldBe Some(
       "CountByKey(Exchange(Project(Scan)))",
     )
     foldsOf(sameKey.plan) shouldBe true
@@ -364,27 +364,27 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
     valueCalls.get shouldBe 2
 
     val keyed = source.mapIntKey((key: Int) => key % 100).countByKey
-    ColumnarPlanner.lower(keyed.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(keyed.plan).map(_.shape) shouldBe Some(
       "CountByKey(Exchange(MapKey(Scan)))",
     )
     val filteredKey = source
       .filterKeys((key: Int) => key > 0)
       .mapIntKey((key: Int) => key + 1)
       .countByKey
-    ColumnarPlanner.lower(filteredKey.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(filteredKey.plan).map(_.shape) shouldBe Some(
       "CountByKey(Exchange(MapKey(FilterKey(Scan))))",
     )
     foldsOf(filteredKey.plan) shouldBe true
 
     val longPairs = DistCollection.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 1)
-    ColumnarPlanner
+    PhysicalPlanner
       .lower(longPairs.map((pair: (Long, Long)) => (pair._1, pair._2)).plan)
       .map(_.shape) shouldBe Some("Project(Scan)")
     val strings = DistCollection(Seq("a" -> 1, "b" -> 2), 1)
     val identity = strings.map((pair: (String, Int)) => (pair._1, pair._2))
-    ColumnarPlanner.lower(identity.plan).map(_.shape) shouldBe Some("Project(Scan)")
+    PhysicalPlanner.lower(identity.plan).map(_.shape) shouldBe Some("Project(Scan)")
     val remapped = strings.map((pair: (String, Int)) => (pair._1 + "!", pair._2)).countByKey
-    ColumnarPlanner.lower(remapped.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(remapped.plan).map(_.shape) shouldBe Some(
       "CountByKey(Exchange(Project(Scan)))",
     )
   }
@@ -393,8 +393,8 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
     val source = DistCollection.ofLongPairs(Array(1L, 2L, 1L, 3L), Array(10L, 20L, 30L, 40L), 1)
     val mapped = source.map((pair: (Long, Long)) => (pair._1 + 1L, pair._2))
     val changed = mapped.countByKey
-    ColumnarPlanner.lower(mapped.plan).map(_.shape) shouldBe Some("Project(Scan)")
-    ColumnarPlanner.lower(changed.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(mapped.plan).map(_.shape) shouldBe Some("Project(Scan)")
+    PhysicalPlanner.lower(changed.plan).map(_.shape) shouldBe Some(
       "CountByKey(Exchange(Project(Scan)))",
     )
     val atBatch = (size: Int) => {
@@ -448,7 +448,7 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
     valueCalls.get shouldBe 2
 
     val widened = source.map((pair: (Long, Long)) => (pair._1.toInt, pair._2))
-    ColumnarPlanner.lower(widened.plan).map(_.shape) shouldBe Some("Project(Scan)")
+    PhysicalPlanner.lower(widened.plan).map(_.shape) shouldBe Some("Project(Scan)")
     TypedActs.tryRun(widened.plan).shouldBeEmpty
   }
 
@@ -588,7 +588,7 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
       .filterKeys((key: String) => !Check.same(key, "b"))
       .filterValues((value: Int) => value > 0)
       .countByKey
-    val lowered = ColumnarPlanner.lower(counted.plan)
+    val lowered = PhysicalPlanner.lower(counted.plan)
     lowered.map(_.shape) shouldBe Some("CountByKey(Exchange(FilterValue(FilterKey(Scan))))")
     lowered.map(_.kind) shouldBe Some(PhysicalOp.Kind.StringPairs)
     val found = countsOf(counted.collect())
@@ -628,7 +628,7 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
       .filterKeys((key: Long) => key > 0L)
       .filterValues((value: Long) => value >= 0L)
       .countByKey
-    val lowered = ColumnarPlanner.lower(counted.plan)
+    val lowered = PhysicalPlanner.lower(counted.plan)
     lowered.map(_.kind) shouldBe Some(PhysicalOp.Kind.LongCounts)
     val found = counted.collect().toList
     found should contain theSameElementsAs row(counted.collect().toList)
@@ -641,7 +641,7 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
       Map.empty,
     )
     val wide = DistCollection.ofLongPairs(Array.empty[Long], Array.empty[Long], 4).countByKey
-    val lowered = ColumnarPlanner.lower(wide.plan)
+    val lowered = PhysicalPlanner.lower(wide.plan)
     lowered.map(_.kind) shouldBe Some(PhysicalOp.Kind.LongCounts)
     val parts = ExecutionService.get.executePartitions(wide.plan)
     parts.size shouldBe ScarletConf.get.defaultShufflePartitions

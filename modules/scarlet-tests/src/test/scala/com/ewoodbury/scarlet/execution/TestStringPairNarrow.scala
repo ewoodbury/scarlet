@@ -146,17 +146,17 @@ class TestStringPairNarrow extends AnyFlatSpec with Matchers with SelectionSinkL
     val empty = pairs(Seq.empty)
     val decoded = columnar(nullValue)
 
-    ColumnarPlanner.lower(leading.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.StringPairs)
+    PhysicalPlanner.lower(leading.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.StringPairs)
     columnar(leading) shouldBe Seq(nullKey(1), "red" -> 2)
-    ColumnarPlanner.lower(nullValue.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.StringPairs)
+    PhysicalPlanner.lower(nullValue.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.StringPairs)
     decoded.length shouldBe 2
     Check.first(decoded) shouldBe ("red" -> 1)
     keyOf(Check.at(decoded, 1)) shouldBe "blue"
     absentValue(Check.at(decoded, 1)) shouldBe true
-    ColumnarPlanner.lower(bothNull.plan).shouldBeEmpty
-    ColumnarPlanner.lower(onlyNull.plan).shouldBeEmpty
+    PhysicalPlanner.lower(bothNull.plan).shouldBeEmpty
+    PhysicalPlanner.lower(onlyNull.plan).shouldBeEmpty
     stayedOnRows(onlyNull) shouldBe Seq(nullKey(1), nullKey(2))
-    ColumnarPlanner.lower(empty.plan).shouldBeEmpty
+    PhysicalPlanner.lower(empty.plan).shouldBeEmpty
   }
 
   it should "decline a value projection that kept a null int" in {
@@ -167,10 +167,10 @@ class TestStringPairNarrow extends AnyFlatSpec with Matchers with SelectionSinkL
     val mapped = rows.mapValues((value: Int) => value + 1).values
     val kept = rows.filterKeys(notBlue).values
 
-    ColumnarPlanner.lower(direct.plan).map(_.shape) shouldBe Some("Value(Scan)")
-    ColumnarPlanner.lower(byKey.plan).map(_.shape) shouldBe Some("Value(FilterKey(Scan))")
-    ColumnarPlanner.lower(byRow.plan).map(_.shape) shouldBe Some("Value(FilterRow(Scan))")
-    ColumnarPlanner.lower(mapped.plan).map(_.shape) shouldBe Some("Value(MapValue(Scan))")
+    PhysicalPlanner.lower(direct.plan).map(_.shape) shouldBe Some("Value(Scan)")
+    PhysicalPlanner.lower(byKey.plan).map(_.shape) shouldBe Some("Value(FilterKey(Scan))")
+    PhysicalPlanner.lower(byRow.plan).map(_.shape) shouldBe Some("Value(FilterRow(Scan))")
+    PhysicalPlanner.lower(mapped.plan).map(_.shape) shouldBe Some("Value(MapValue(Scan))")
     TypedActs.tryRun(direct.plan).shouldBeEmpty
     TypedActs.tryRun(byKey.plan).shouldBeEmpty
     TypedActs.tryRun(byRow.plan).shouldBeEmpty
@@ -188,32 +188,32 @@ class TestStringPairNarrow extends AnyFlatSpec with Matchers with SelectionSinkL
     demand(presentValues) shouldBe Set(1)
     columnar(presentValues) shouldBe rowOf(presentValues)
     demand(dropped) shouldBe Set(1)
-    ColumnarPlanner.lower(dropped.plan).map(_.shape) shouldBe Some("Value(FilterValue(Scan))")
+    PhysicalPlanner.lower(dropped.plan).map(_.shape) shouldBe Some("Value(FilterValue(Scan))")
     columnar(dropped) shouldBe Seq(1, 4)
   }
 
   it should "leave a two-field case class on the row path" in {
     val labels = DistCollection(Seq(Label("red", 1), Label("blue", 2)), 1)
 
-    ColumnarPlanner.lower(labels.plan).shouldBeEmpty
+    PhysicalPlanner.lower(labels.plan).shouldBeEmpty
   }
 
   it should "lower reduceByKey, groupByKey, and an inner join, and keep distinct and a string mapValues on the row path" in {
     val rows = source
     val grouped = rows.groupByKey
-    ColumnarPlanner
+    PhysicalPlanner
       .lower(rows.reduceByKey((left: Int, right: Int) => left + right).plan)
       .map(
         _.shape,
       ) shouldBe Some("StringHashAggregate(Exchange(Scan))")
-    ColumnarPlanner.lower(grouped.plan).map(_.shape) shouldBe Some("GroupByKey(Exchange(Scan))")
+    PhysicalPlanner.lower(grouped.plan).map(_.shape) shouldBe Some("GroupByKey(Exchange(Scan))")
     valuesByKey(columnar(grouped)) shouldBe valuesByKey(rowOf(grouped))
-    ColumnarPlanner.lower(rows.distinct().plan).shouldBeEmpty
-    ColumnarPlanner.lower(rows.join(rows).plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(rows.distinct().plan).shouldBeEmpty
+    PhysicalPlanner.lower(rows.join(rows).plan).map(_.shape) shouldBe Some(
       "StringHashJoin(Exchange(Scan), Exchange(Scan))",
     )
-    ColumnarPlanner.lower(rows.mapValues((value: Int) => value.toString).plan).shouldBeEmpty
-    ColumnarPlanner.groupedSumPeel(rows.filterKeys(isRed).plan).shouldBeEmpty
+    PhysicalPlanner.lower(rows.mapValues((value: Int) => value.toString).plan).shouldBeEmpty
+    PhysicalPlanner.groupedSumPeel(rows.filterKeys(isRed).plan).shouldBeEmpty
     TypedActs.tryGroupedSum(rows.filterKeys(isRed).plan).shouldBeEmpty
   }
 
@@ -278,13 +278,13 @@ class TestStringPairNarrow extends AnyFlatSpec with Matchers with SelectionSinkL
     }
 
   private def layout[A](collection: DistCollection[A]): Layout =
-    ColumnarPlanner
+    PhysicalPlanner
       .partitioning(collection.plan)
       .getOrElse(fail("expected a columnar plan"))
       .layout
 
   private def demand[A](collection: DistCollection[A]): Set[Int] =
-    val op = ColumnarPlanner.lower(collection.plan).getOrElse(fail("expected a columnar plan"))
+    val op = PhysicalPlanner.lower(collection.plan).getOrElse(fail("expected a columnar plan"))
     ColumnUse.ordinals(op)
 
   private def schemas[A](collection: DistCollection[A]): Seq[IndexedSeq[LogicalType]] =
@@ -296,7 +296,7 @@ class TestStringPairNarrow extends AnyFlatSpec with Matchers with SelectionSinkL
     2
 
   private def batches[A](collection: DistCollection[A]): Vector[ColumnBatch] =
-    val op = ColumnarPlanner.lower(collection.plan).getOrElse(fail("expected a columnar plan"))
+    val op = PhysicalPlanner.lower(collection.plan).getOrElse(fail("expected a columnar plan"))
     RunNarrow.batchesOf(Executor.interpret(op))
 
   private def dictionary(batch: ColumnBatch): Array[String] = batch.columns.toList match

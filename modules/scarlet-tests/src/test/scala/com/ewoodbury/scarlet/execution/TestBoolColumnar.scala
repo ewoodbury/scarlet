@@ -69,7 +69,7 @@ class TestBoolColumnar
 
   it should "classify an empty source from its descriptor" in {
     val empty = DistCollection.ofBools(Array.empty[Boolean], 2)
-    ColumnarPlanner.lower(empty.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Bools)
+    PhysicalPlanner.lower(empty.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Bools)
     empty.plan match
       case Plan.Source(_, descriptor) => descriptor shouldBe Plan.SourceDescriptor.Bools
       case other => fail(s"expected a source, got $other")
@@ -101,12 +101,12 @@ class TestBoolColumnar
     val second = java.lang.Boolean.FALSE
     first.getClass shouldBe classOf[java.lang.Boolean]
     val boxed = DistCollection(Seq(first, second), 1)
-    ColumnarPlanner.lower(boxed.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Bools)
+    PhysicalPlanner.lower(boxed.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Bools)
     agree(boxed.collect().toVector) shouldBe Vector(first, second)
     agree(boxed.count()) shouldBe 2L
 
     val bools = DistCollection(Seq(true, false), 1)
-    ColumnarPlanner.lower(bools.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Bools)
+    PhysicalPlanner.lower(bools.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Bools)
     agree(bools.filter(value => value).count()) shouldBe 1L
   }
 
@@ -132,11 +132,11 @@ class TestBoolColumnar
       PlanNarrow.elementSteps(plan, 2)._2,
     )
 
-    ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some("Filter(Filter(Scan))")
+    PhysicalPlanner.lower(plan).map(_.shape) shouldBe Some("Filter(Filter(Scan))")
     TypedActs.tryRun(plan).isDefined shouldBe true
 
     val thrown = the[IllegalStateException] thrownBy {
-      ColumnarPlanner.runLowered(plan, pipeline, QueryContext.compatibility)
+      RunAction.runLowered(plan, pipeline, QueryContext.compatibility)
     }
     thrown.getMessage shouldBe "pipeline expects an int, long, float, or string column"
   }
@@ -168,7 +168,7 @@ class TestBoolColumnar
     ()
 
   private def assertColumnar(plan: Plan[_]): Unit =
-    ColumnarPlanner.partitioning(plan).isDefined shouldBe true
+    PhysicalPlanner.partitioning(plan).isDefined shouldBe true
     TypedActs.tryRun(plan).isDefined shouldBe true
     TypedActs.tryCount(plan).isDefined shouldBe true
     TypedActs.tryTake(plan, 1).isDefined shouldBe true
@@ -177,7 +177,7 @@ class TestBoolColumnar
     TypedActs.trySumDouble(plan) shouldBe Option.empty[Double]
 
   private def assertRow(plan: Plan[_]): Unit =
-    ColumnarPlanner.partitioning(plan).isDefined shouldBe false
+    PhysicalPlanner.partitioning(plan).isDefined shouldBe false
     TypedActs.tryRun(plan).isDefined shouldBe false
     TypedActs.tryCount(plan).isDefined shouldBe false
     TypedActs.tryTake(plan, 1).isDefined shouldBe false
@@ -196,7 +196,7 @@ class TestBoolColumnar
       mapper(value)
     }
 
-    ColumnarPlanner.partitioning(mapped.plan) shouldBe Option.empty[PartitioningInfo]
+    PhysicalPlanner.partitioning(mapped.plan) shouldBe Option.empty[PartitioningInfo]
     TypedActs.tryRun(mapped.plan) shouldBe Option.empty[Seq[Partition[B]]]
     TypedActs.tryCount(mapped.plan) shouldBe Option.empty[Long]
     TypedActs.tryTake(mapped.plan, 1) shouldBe Option.empty[Seq[B]]
@@ -212,7 +212,7 @@ class TestBoolColumnar
     hits.get() shouldBe values.length
 
   private def shape(collection: DistCollection[?]): String =
-    ColumnarPlanner.lower(collection.plan).map(_.shape).getOrElse(fail("boolean plan was refused"))
+    PhysicalPlanner.lower(collection.plan).map(_.shape).getOrElse(fail("boolean plan was refused"))
 
   private def million: Array[Boolean] =
     Array.tabulate(1000000)(index => (index % 3) != 0)

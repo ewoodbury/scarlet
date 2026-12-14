@@ -7,7 +7,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.ScarletConf
 import com.ewoodbury.scarlet.execution.SuiteFixtures.row
-import com.ewoodbury.scarlet.execution.{ColumnarPlanner, ExecutionModuleSupport, SpillSuiteSupport}
+import com.ewoodbury.scarlet.execution.{ExecutionModuleSupport, PhysicalPlanner, SpillSuiteSupport}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
 
@@ -190,7 +190,7 @@ class TestGroupByKeySpill extends AnyFlatSpec with Matchers with SpillSuiteSuppo
         val (found, batches) = ColumnMetrics.withSink(new CountingSink) {
           valuesByKey(grouped.collect()) -> ColumnMetrics.batchCount
         }
-        ColumnarPlanner.lower(grouped.plan).map(_.shape) shouldBe Some(
+        PhysicalPlanner.lower(grouped.plan).map(_.shape) shouldBe Some(
           "GroupByKey(Exchange(Scan))",
         )
         batches should be > 0L
@@ -214,7 +214,7 @@ class TestGroupByKeySpill extends AnyFlatSpec with Matchers with SpillSuiteSuppo
         val (found, batches) = ColumnMetrics.withSink(new CountingSink) {
           valuesByKey(filtered.collect()) -> ColumnMetrics.batchCount
         }
-        val shape = ColumnarPlanner.lower(filtered.plan).map(_.shape).getOrElse(fail("row path"))
+        val shape = PhysicalPlanner.lower(filtered.plan).map(_.shape).getOrElse(fail("row path"))
         shape shouldBe "GroupByKey(Exchange(FilterValue(FilterKey(Scan))))"
         batches should be > 0L
         found shouldBe valuesByKey(row(filtered.collect()))

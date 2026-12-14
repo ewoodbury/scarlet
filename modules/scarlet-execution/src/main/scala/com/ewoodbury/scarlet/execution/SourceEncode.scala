@@ -244,7 +244,7 @@ private[execution] object SourceEncode:
    */
   private def encodeLongPairPartitions(partitions: Seq[Partition[_]]): Vector[ColumnBatch] =
     val parts = partitions.toVector
-    val workers = ColumnarPlanner.parallelism
+    val workers = PhysicalPlanner.parallelism
     if (parts.length <= 1 || workers <= 1) then parts.map(encodeOneLongPartition)
     else MorselScheduler.map(parts, workers)((_, partition) => encodeOneLongPartition(partition))
 

@@ -106,7 +106,7 @@ class TestCrossEnginePlans
 
   private def expect(label: String, plan: Plan[_], expected: String): Unit =
     withClue(label) {
-      ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(expected)
+      PhysicalPlanner.lower(plan).map(_.shape) shouldBe Some(expected)
     }
 
   private def present(name: String, filters: Int): Plan[_] = name match

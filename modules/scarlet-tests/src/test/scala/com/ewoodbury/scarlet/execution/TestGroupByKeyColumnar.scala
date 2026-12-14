@@ -96,17 +96,17 @@ class TestGroupByKeyColumnar
     val filtered = source.filterValues((value: Int) => value > 10).groupByKey
     val grouped = source.groupByKey
 
-    ColumnarPlanner.lower(filtered.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(filtered.plan).map(_.shape) shouldBe Some(
       "GroupByKey(Exchange(FilterValue(Scan)))",
     )
     valuesByKey(filtered.collect()) shouldBe valuesByKey(row(filtered.collect()))
     valuesByKey(filtered.collect())(1) shouldBe Seq(11, 12)
-    ColumnarPlanner.lower(grouped.keys.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(grouped.keys.plan).map(_.shape) shouldBe Some(
       "Key(CountByKey(Exchange(Scan)))",
     )
-    ColumnarPlanner.partitioning(grouped.values.plan).shouldBeEmpty
-    ColumnarPlanner.lower(grouped.values.plan).shouldBeEmpty
-    ColumnarPlanner
+    PhysicalPlanner.partitioning(grouped.values.plan).shouldBeEmpty
+    PhysicalPlanner.lower(grouped.values.plan).shouldBeEmpty
+    PhysicalPlanner
       .lower(grouped.map((row: (Int, Iterable[Int])) => row._1).plan)
       .map(_.shape) shouldBe Some("GroupedDecode(GroupByKey(Exchange(Scan)))")
     TypedActs.tryTake(grouped.plan, 1).shouldBeEmpty
@@ -120,7 +120,7 @@ class TestGroupByKeyColumnar
       .filterValues((value: Int) => value > 20)
     val grouped = filtered.groupByKey
 
-    ColumnarPlanner.lower(grouped.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(grouped.plan).map(_.shape) shouldBe Some(
       "GroupByKey(Exchange(FilterValue(FilterKey(Scan))))",
     )
     valuesByKey(grouped.collect()) shouldBe valuesByKey(row(grouped.collect()))
@@ -129,12 +129,12 @@ class TestGroupByKeyColumnar
     // A bare scan collect stays on the row path, so it publishes nothing. The encode baseline is
     // the columnar scan both groupByKey paths start from.
     val encode = published {
-      val scan = ColumnarPlanner.lower(source.plan).getOrElse(fail("expected a pair scan"))
+      val scan = PhysicalPlanner.lower(source.plan).getOrElse(fail("expected a pair scan"))
       Executor.interpret(scan)
     }
     val selected = published(grouped.collect())
     val (afterFilter, dense) = ColumnMetrics.withSink(new CountingSink) {
-      val op = ColumnarPlanner.lower(filtered.plan).getOrElse(fail("expected a pair filter plan"))
+      val op = PhysicalPlanner.lower(filtered.plan).getOrElse(fail("expected a pair filter plan"))
       val columns = Executor.interpret(op)
       val mid = ColumnMetrics.batchCount
       val _ = GroupByKey.int32(
@@ -174,7 +174,7 @@ class TestGroupByKeyColumnar
     val right = DistCollection.ofIntPairs(Array(1, 3), Array(11, 30), 2).groupByKey
     val union = left.union(right)
 
-    ColumnarPlanner.lower(union.plan).shouldBeEmpty
+    PhysicalPlanner.lower(union.plan).shouldBeEmpty
     valuesByKey(union.collect()) shouldBe valuesByKey(row(union.collect()))
   }
 
@@ -183,7 +183,7 @@ class TestGroupByKeyColumnar
     val grouped = source.groupByKey
     val found = stringValues(grouped.collect())
 
-    ColumnarPlanner.partitioning(grouped.plan).map(_.layout) shouldBe Some(
+    PhysicalPlanner.partitioning(grouped.plan).map(_.layout) shouldBe Some(
       Layout.GroupedString(ScarletConf.get.columnarBatchSize),
     )
     source.count() shouldBe 12L
@@ -239,7 +239,7 @@ class TestGroupByKeyColumnar
     val grouped = DistCollection(Seq.empty[(String, Int)], 2).groupByKey
     val parts = ExecutionService.get.executePartitions(grouped.plan)
 
-    ColumnarPlanner.lower(grouped.plan).shouldBeEmpty
+    PhysicalPlanner.lower(grouped.plan).shouldBeEmpty
     parts.size shouldBe ScarletConf.get.defaultShufflePartitions
     parts.foreach(_.data shouldBe empty)
     grouped.collect() shouldBe empty
@@ -251,7 +251,7 @@ class TestGroupByKeyColumnar
     val grouped = stringSource.filterValues((value: Int) => value < 0).groupByKey
     val parts = ExecutionService.get.executePartitions(grouped.plan)
 
-    ColumnarPlanner.lower(grouped.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(grouped.plan).map(_.shape) shouldBe Some(
       "GroupByKey(Exchange(FilterValue(Scan)))",
     )
     parts.size shouldBe ScarletConf.get.defaultShufflePartitions
@@ -265,7 +265,7 @@ class TestGroupByKeyColumnar
     val filtered = stringSource.filterValues((value: Int) => value > 4).groupByKey
     val grouped = stringSource.groupByKey
 
-    ColumnarPlanner.lower(filtered.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(filtered.plan).map(_.shape) shouldBe Some(
       "GroupByKey(Exchange(FilterValue(Scan)))",
     )
     stringValues(filtered.collect()) shouldBe stringValues(row(filtered.collect()))
@@ -276,12 +276,12 @@ class TestGroupByKeyColumnar
       emoji -> Seq(7),
       "red" -> Seq(5, 6),
     )
-    ColumnarPlanner.lower(grouped.keys.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(grouped.keys.plan).map(_.shape) shouldBe Some(
       "Key(CountByKey(Exchange(Scan)))",
     )
     assertKeysMatch(grouped.keys)
-    ColumnarPlanner.lower(grouped.values.plan).shouldBeEmpty
-    ColumnarPlanner
+    PhysicalPlanner.lower(grouped.values.plan).shouldBeEmpty
+    PhysicalPlanner
       .lower(grouped.map((row: (String, Iterable[Int])) => row._1).plan)
       .map(_.shape) shouldBe Some("GroupedDecode(GroupByKey(Exchange(Scan)))")
     TypedActs.tryTake(grouped.plan, 1).shouldBeEmpty
@@ -293,7 +293,7 @@ class TestGroupByKeyColumnar
     val right = DistCollection(Seq("a" -> 3, "c" -> 4), 2).groupByKey
     val union = left.union(right)
 
-    ColumnarPlanner.lower(union.plan).shouldBeEmpty
+    PhysicalPlanner.lower(union.plan).shouldBeEmpty
     stringValues(union.collect()) shouldBe stringValues(row(union.collect()))
   }
 
@@ -302,7 +302,7 @@ class TestGroupByKeyColumnar
     val grouped = source.groupByKey
     val found = longByKey(grouped.collect())
 
-    ColumnarPlanner.partitioning(grouped.plan).map(_.layout) shouldBe Some(
+    PhysicalPlanner.partitioning(grouped.plan).map(_.layout) shouldBe Some(
       Layout.GroupedLong(ScarletConf.get.columnarBatchSize),
     )
     source.count() shouldBe 9L
@@ -425,25 +425,25 @@ class TestGroupByKeyColumnar
     val valued = source.filterValues[Long, Long](_ > 10L).groupByKey
     val grouped = source.groupByKey
 
-    ColumnarPlanner.lower(filtered.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(filtered.plan).map(_.shape) shouldBe Some(
       "GroupByKey(Exchange(FilterRow(Scan)))",
     )
     longByKey(filtered.collect()) shouldBe longByKey(row(filtered.collect()))
     longByKey(filtered.collect())(1L) shouldBe Seq(11L, 12L)
-    ColumnarPlanner.lower(keyed.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(keyed.plan).map(_.shape) shouldBe Some(
       "GroupByKey(Exchange(FilterKey(Scan)))",
     )
-    ColumnarPlanner.lower(valued.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(valued.plan).map(_.shape) shouldBe Some(
       "GroupByKey(Exchange(FilterValue(Scan)))",
     )
     longByKey(keyed.collect()) shouldBe longByKey(row(keyed.collect()))
     longByKey(valued.collect()) shouldBe longByKey(row(valued.collect()))
-    ColumnarPlanner.lower(grouped.keys.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(grouped.keys.plan).map(_.shape) shouldBe Some(
       "Key(CountByKey(Exchange(Scan)))",
     )
     assertKeysMatch(grouped.keys)
-    ColumnarPlanner.lower(grouped.values.plan).shouldBeEmpty
-    ColumnarPlanner
+    PhysicalPlanner.lower(grouped.values.plan).shouldBeEmpty
+    PhysicalPlanner
       .lower(grouped.map((row: (Long, Iterable[Long])) => row._1).plan)
       .map(_.shape) shouldBe Some("GroupedDecode(GroupByKey(Exchange(Scan)))")
     TypedActs.tryTake(grouped.plan, 1).shouldBeEmpty
@@ -455,14 +455,14 @@ class TestGroupByKeyColumnar
     val right = DistCollection.ofLongPairs(Array(1L, 3L), Array(11L, 30L), 2).groupByKey
     val union = left.union(right)
 
-    ColumnarPlanner.lower(union.plan).shouldBeEmpty
+    PhysicalPlanner.lower(union.plan).shouldBeEmpty
     longByKey(union.collect()) shouldBe longByKey(row(union.collect()))
   }
 
   it should "refuse grouped batches as column batches" in {
     val source = DistCollection.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 2)
     val grouped = source.groupByKey
-    val op = ColumnarPlanner.lower(grouped.plan).getOrElse(fail("expected long groupByKey"))
+    val op = PhysicalPlanner.lower(grouped.plan).getOrElse(fail("expected long groupByKey"))
     val columns = Executor.interpret(op)
     val refused = the[IllegalStateException] thrownBy RunNarrow.batchesOf(columns)
 
@@ -609,7 +609,7 @@ class TestGroupByKeyColumnar
     )
     val grouped = source.groupByKey
 
-    ColumnarPlanner.lower(grouped.plan).map(_.shape) shouldBe Some("GroupByKey(Exchange(Scan))")
+    PhysicalPlanner.lower(grouped.plan).map(_.shape) shouldBe Some("GroupByKey(Exchange(Scan))")
     GroupByKey.resetValueListsBuilt()
     grouped.count() shouldBe 3L
     TypedActs.tryCount(grouped.plan) shouldBe Some(3L)

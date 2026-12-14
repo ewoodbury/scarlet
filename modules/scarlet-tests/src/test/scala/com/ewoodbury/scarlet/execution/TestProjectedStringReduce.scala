@@ -48,7 +48,7 @@ class TestProjectedStringReduce
     val mapped = source.map((pair: (String, Int)) => (pair._1 + "!", pair._2))
     val reduced =
       mapped.filterKeys((key: String) => !Check.same(key, "!")).reduceByKey[String, Int](_ + _)
-    ColumnarPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
       "StringHashAggregate(Exchange(FilterKey(Project(Scan))))",
     )
     val expected = Map("a!" -> 3, "b!" -> 3)
@@ -65,7 +65,7 @@ class TestProjectedStringReduce
     shown(projected) shouldBe Seq("a!:1", "a!:2", "b!:3")
 
     val byValue = mapped.filterValues((value: Int) => value > 1).reduceByKey[String, Int](_ + _)
-    ColumnarPlanner.lower(byValue.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(byValue.plan).map(_.shape) shouldBe Some(
       "StringHashAggregate(Exchange(FilterValue(Project(Scan))))",
     )
     val valueSums = atBatch(byValue, 8192)
@@ -80,7 +80,7 @@ class TestProjectedStringReduce
       .map(shiftNullKey(calls))
       .filterKeys((key: String) => !Check.same(key, "!"))
       .reduceByKey[String, Int](_ + _)
-    ColumnarPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
       "StringHashAggregate(Exchange(FilterKey(Project(Scan))))",
     )
     val nullAt = (size: Int) => {
@@ -162,7 +162,7 @@ class TestProjectedStringReduce
       .map(keepNull(calls))
       .filterKeys((key: String) => !Check.same(key, "!"))
       .reduceByKey[String, Int](_ + _)
-    ColumnarPlanner.lower(kept.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(kept.plan).map(_.shape) shouldBe Some(
       "StringHashAggregate(Exchange(FilterKey(Project(Scan))))",
     )
     calls.set(0)
@@ -198,7 +198,7 @@ class TestProjectedStringReduce
         value > 0
       }
       .reduceByKey[String, Int](_ + _)
-    ColumnarPlanner.lower(byValue.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(byValue.plan).map(_.shape) shouldBe Some(
       "StringHashAggregate(Exchange(FilterValue(Project(Scan))))",
     )
     preds.set(0)
@@ -231,7 +231,7 @@ class TestProjectedStringReduce
     val reduced = sample()
       .map((pair: (String, Int)) => (pair._1 + "!", pair._2))
       .reduceByKey[String, Int](_ + _)
-    ColumnarPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
       "StringHashAggregate(Exchange(Project(Scan)))",
     )
     val found = reduced.collect().toMap
@@ -245,29 +245,29 @@ class TestProjectedStringReduce
     val source = sample()
     val mapped = source.map((pair: (String, Int)) => (pair._1 + "!", pair._2))
     val once = mapped.filterKeys((key: String) => !Check.same(key, "!"))
-    ColumnarPlanner.lower(once.filterValues((value: Int) => value > 0).plan).shouldBeEmpty
-    ColumnarPlanner
+    PhysicalPlanner.lower(once.filterValues((value: Int) => value > 0).plan).shouldBeEmpty
+    PhysicalPlanner
       .lower(
         mapped.filter((pair: (String, Int)) => pair._2 > 0).plan,
       )
       .shouldBeEmpty
     val nested = mapped.map((pair: (String, Int)) => (pair._1 + "?", pair._2))
-    ColumnarPlanner
+    PhysicalPlanner
       .lower(
         nested.filterKeys((key: String) => !Check.same(key, "!")).plan,
       )
       .shouldBeEmpty
-    ColumnarPlanner
+    PhysicalPlanner
       .lower(
         once.filterValues((value: Int) => value > 0).reduceByKey[String, Int](_ + _).plan,
       )
       .shouldBeEmpty
-    ColumnarPlanner
+    PhysicalPlanner
       .lower(
         mapped.filter((pair: (String, Int)) => pair._2 > 0).reduceByKey[String, Int](_ + _).plan,
       )
       .shouldBeEmpty
-    ColumnarPlanner
+    PhysicalPlanner
       .lower(
         nested
           .filterKeys((key: String) => !Check.same(key, "!"))
@@ -283,7 +283,7 @@ class TestProjectedStringReduce
       .map((pair: (String, Int)) => (pair._1 + "!", pair._2))
       .filterValues((value: Int) => value > 1)
       .reduceByKey[String, Int](_ + _)
-    ColumnarPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
       "StringHashAggregate(Exchange(FilterValue(Project(FilterKey(Scan)))))",
     )
     val found = atBatch(reduced, 8192)

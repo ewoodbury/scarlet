@@ -28,7 +28,7 @@ class TestColumnUseOp
     ScarletConf.set(originalConf.copy(columnarExecution = true))
 
   private def demand(plan: Plan[_]): (String, Set[Int]) =
-    val op = ColumnarPlanner.lower(plan).getOrElse(fail(s"stayed on rows: $plan"))
+    val op = PhysicalPlanner.lower(plan).getOrElse(fail(s"stayed on rows: $plan"))
     (op.shape, ColumnUse.ordinals(op))
 
   "keys of groupByKey" should "encode the key column only" in {

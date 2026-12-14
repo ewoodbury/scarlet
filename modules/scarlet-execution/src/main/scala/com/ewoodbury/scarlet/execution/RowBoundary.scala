@@ -218,8 +218,8 @@ private[execution] object RowBoundary:
   private def oneSide(plan: Plan[_], query: QueryContext): Option[(Side, Plan[_])] = plan match
     case AsPlaced(_, left, right, _) =>
       (
-        ColumnarPlanner.lower(left, query).isDefined,
-        ColumnarPlanner.lower(right, query).isDefined,
+        PhysicalPlanner.lower(left, query).isDefined,
+        PhysicalPlanner.lower(right, query).isDefined,
       ) match
         case (true, false) => Some((Side.Left, left))
         case (false, true) => Some((Side.Right, right))

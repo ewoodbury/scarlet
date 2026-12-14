@@ -60,8 +60,8 @@ private[scarlet] object TypedDistinct:
     case _ => false
 
   /**
-   * A wide distinct [[RelStage]] can lower. A typed plan, and a filter whose compare the column
-   * stage refuses, stay on the element distinct.
+   * A wide distinct [[PhysicalPlanner]] can lower. A typed plan, and a filter whose compare the
+   * column stage refuses, stay on the element distinct.
    */
   private def lowerableWide(rel: Rel): Boolean =
     !elementRel(rel) && (rel match

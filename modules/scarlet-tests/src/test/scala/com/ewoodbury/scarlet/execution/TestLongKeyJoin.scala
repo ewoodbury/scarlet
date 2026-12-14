@@ -122,14 +122,14 @@ class TestLongKeyJoin extends KeyedJoinSuite[Long, Long]("long"):
       OrderingTag.Unsorted,
       layout,
     )
-    ColumnarPlanner.partitioning(hinted.plan) shouldBe Some(info)
-    ColumnarPlanner.lower(joined.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.partitioning(hinted.plan) shouldBe Some(info)
+    PhysicalPlanner.lower(joined.plan).map(_.shape) shouldBe Some(
       "LongBroadcastJoin(Scan, Scan)",
     )
-    ColumnarPlanner.lower(hinted.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(hinted.plan).map(_.shape) shouldBe Some(
       "LongHashJoin(Exchange(Scan), Exchange(Scan))",
     )
-    ColumnarPlanner.lower(joined.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.LongTriples)
+    PhysicalPlanner.lower(joined.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.LongTriples)
     TypedActs.tryTake(joined.plan, 1).shouldBeEmpty
     TypedActs.tryTake(hinted.plan, 1).shouldBeEmpty
     joined.take(1) shouldBe row(joined.take(1))
@@ -162,7 +162,7 @@ class TestLongKeyJoin extends KeyedJoinSuite[Long, Long]("long"):
         leftDescriptor shouldBe Plan.SourceDescriptor.Unknown
         rightDescriptor shouldBe Plan.SourceDescriptor.Unknown
       case other => fail(s"expected an unknown-descriptor join, got $other")
-    ColumnarPlanner.lower(joined.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(joined.plan).map(_.shape) shouldBe Some(
       "LongBroadcastJoin(Scan, Scan)",
     )
     TypedActs.tryRun(joined.plan).isDefined shouldBe true
@@ -275,7 +275,7 @@ class TestLongKeyJoin extends KeyedJoinSuite[Long, Long]("long"):
 
   override protected def tripleBatches(plan: Plan[_]): Vector[ColumnBatch] =
     val lowered =
-      ColumnarPlanner.lower(plan).getOrElse(fail(s"expected a lowered plan, got $plan"))
+      PhysicalPlanner.lower(plan).getOrElse(fail(s"expected a lowered plan, got $plan"))
     Executor.interpret(lowered) match
       case Executor.Columns.LongTriples(parts) => parts
       case other => fail(s"expected long triples, got $other")

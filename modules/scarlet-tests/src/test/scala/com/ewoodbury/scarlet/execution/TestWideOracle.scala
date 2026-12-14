@@ -75,7 +75,7 @@ class TestWideOracle extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       case Plan.RelOp(rel, _) => joinScans(rel)
       case _ => None
     recorded shouldBe Some((Some(1L), Some(3L)))
-    ColumnarPlanner.lower(left.joinColumns(right, 0, 0).plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(left.joinColumns(right, 0, 0).plan).map(_.shape) shouldBe Some(
       "WideProject(WideBroadcastJoin(Scan,Scan))",
     )
   }

@@ -31,7 +31,7 @@ class TestIntLongCount extends AnyFlatSpec with Matchers with SingleThreadColumn
     }
     val rows = DistCollection.ofIntPairs(Array(1, 1, 2), Array(10, 20, 30), 2)
     val counted = rows.mapValues(widen).countByKey
-    ColumnarPlanner.lower(counted.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(counted.plan).map(_.shape) shouldBe Some(
       "CountByKey(Exchange(IntLongMapValue(Scan)))",
     )
     calls.set(0)
@@ -44,14 +44,14 @@ class TestIntLongCount extends AnyFlatSpec with Matchers with SingleThreadColumn
     calls.get() shouldBe 0
 
     val widened = rows.mapValues(widen)
-    ColumnarPlanner
+    PhysicalPlanner
       .lower(widened.filterValues((value: Long) => value > 0L).plan)
       .map(_.shape) shouldBe
       Some("FilterValue(IntLongMapValue(Scan))")
-    ColumnarPlanner.lower(widened.groupByKey.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(widened.groupByKey.plan).map(_.shape) shouldBe Some(
       "GroupByKey(Exchange(IntLongMapValue(Scan)))",
     )
-    ColumnarPlanner
+    PhysicalPlanner
       .lower(widened.reduceByKey[Int, Long]((left: Long, _: Long) => left).plan)
       .map(_.shape) shouldBe Some("IntLongHashAggregate(Exchange(IntLongMapValue(Scan)))")
   }

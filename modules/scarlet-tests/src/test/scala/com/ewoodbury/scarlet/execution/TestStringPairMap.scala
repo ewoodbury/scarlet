@@ -57,7 +57,7 @@ class TestStringPairMap
     columnarCalls shouldBe rowCalls
     columnarCalls shouldBe 5
     val counted = source.map(shiftNullKey(new AtomicInteger)).countByKey
-    ColumnarPlanner.lower(counted.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(counted.plan).map(_.shape) shouldBe Some(
       "CountByKey(Exchange(Project(Scan)))",
     )
   }
@@ -130,54 +130,54 @@ class TestStringPairMap
   it should "lower one slot above the project, sort that project, and refuse a second slot and a second map" in {
     val source = DistCollection(Seq("a" -> 1, "b" -> 2, "" -> 3), 1)
     val mapped = source.map((pair: (String, Int)) => (pair._1 + "!", pair._2))
-    ColumnarPlanner
+    PhysicalPlanner
       .lower(
         mapped.filter((pair: (String, Int)) => pair._2 > 0).plan,
       )
       .shouldBeEmpty
     val byKey = mapped.filterKeys((key: String) => key.nonEmpty)
     val byValue = mapped.filterValues((value: Int) => value > 0)
-    ColumnarPlanner.lower(byKey.plan).map(_.shape) shouldBe Some("FilterKey(Project(Scan))")
-    ColumnarPlanner.lower(byValue.plan).map(_.shape) shouldBe Some("FilterValue(Project(Scan))")
-    ColumnarPlanner.lower(mapped.sortByStringKey.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(byKey.plan).map(_.shape) shouldBe Some("FilterKey(Project(Scan))")
+    PhysicalPlanner.lower(byValue.plan).map(_.shape) shouldBe Some("FilterValue(Project(Scan))")
+    PhysicalPlanner.lower(mapped.sortByStringKey.plan).map(_.shape) shouldBe Some(
       "SortByStringKey(Project(Scan))",
     )
-    ColumnarPlanner
+    PhysicalPlanner
       .lower(
         mapped.filter((pair: (String, Int)) => pair._2 > 0).countByKey.plan,
       )
       .shouldBeEmpty
-    ColumnarPlanner
+    PhysicalPlanner
       .lower(
         byKey.filterKeys((key: String) => !Check.same(key, "x")).plan,
       )
       .shouldBeEmpty
-    ColumnarPlanner
+    PhysicalPlanner
       .lower(
         byKey.filterKeys((key: String) => !Check.same(key, "x")).countByKey.plan,
       )
       .shouldBeEmpty
-    ColumnarPlanner
+    PhysicalPlanner
       .lower(
         byValue.filterKeys((key: String) => key.nonEmpty).plan,
       )
       .shouldBeEmpty
-    ColumnarPlanner
+    PhysicalPlanner
       .lower(
         byKey.map((pair: (String, Int)) => (pair._1 + "?", pair._2)).plan,
       )
       .shouldBeEmpty
     val twice = mapped.map((pair: (String, Int)) => (pair._1 + "?", pair._2))
-    ColumnarPlanner.lower(twice.filterKeys((key: String) => key.nonEmpty).plan).shouldBeEmpty
+    PhysicalPlanner.lower(twice.filterKeys((key: String) => key.nonEmpty).plan).shouldBeEmpty
     val stacked = source
       .filterKeys((key: String) => !Check.same(key, "b"))
       .map((pair: (String, Int)) => (pair._1 + "!", pair._2))
       .filterKeys((key: String) => !Check.same(key, "!"))
-    ColumnarPlanner.lower(stacked.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(stacked.plan).map(_.shape) shouldBe Some(
       "FilterKey(Project(FilterKey(Scan)))",
     )
     val stackedCount = stacked.countByKey
-    ColumnarPlanner.lower(stackedCount.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(stackedCount.plan).map(_.shape) shouldBe Some(
       "CountByKey(Exchange(FilterKey(Project(FilterKey(Scan)))))",
     )
     StringPairProject.resetPublishedForTest()
@@ -191,7 +191,7 @@ class TestStringPairMap
     val source = DistCollection(Seq("b" -> 2, "a" -> 1, "" -> 3), 1)
     val mapped = source.map((pair: (String, Int)) => (pair._1 + "!", pair._2))
     val sorted = mapped.sortByStringKey
-    ColumnarPlanner.lower(sorted.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(sorted.plan).map(_.shape) shouldBe Some(
       "SortByStringKey(Project(Scan))",
     )
     shown(sorted.collect()) shouldBe Seq("!:3", "a!:1", "b!:2")
@@ -220,7 +220,7 @@ class TestStringPairMap
       .filterKeys((key: String) => !Check.same(key, "b"))
       .map((pair: (String, Int)) => (pair._1 + "!", pair._2))
       .sortByStringKey
-    ColumnarPlanner.lower(under.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(under.plan).map(_.shape) shouldBe Some(
       "SortByStringKey(Project(FilterKey(Scan)))",
     )
     shown(under.collect()) shouldBe Seq("!:3", "a!:1")
@@ -229,13 +229,13 @@ class TestStringPairMap
       .filter((pair: (String, Int)) => !Check.same(pair._1, "b"))
       .map((pair: (String, Int)) => (pair._1 + "!", pair._2))
       .sortByStringKey
-    ColumnarPlanner.lower(rowUnder.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(rowUnder.plan).map(_.shape) shouldBe Some(
       "SortByStringKey(Project(FilterRow(Scan)))",
     )
     shown(rowUnder.collect()) shouldBe shown(row(rowUnder.collect()))
 
     val keyed = mapped.filterKeys((key: String) => key.nonEmpty).sortByStringKey
-    ColumnarPlanner.lower(keyed.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(keyed.plan).map(_.shape) shouldBe Some(
       "SortByStringKey(FilterKey(Project(Scan)))",
     )
     // "" maps to "!". "!" is non-empty, so the slot keeps it and the empty key stays present.
@@ -243,7 +243,7 @@ class TestStringPairMap
     shown(keyed.collect()) shouldBe shown(row(keyed.collect()))
     shownAt(keyed, 1) shouldBe shownAt(keyed, 8192)
     val valued = mapped.filterValues((value: Int) => value > 1).sortByStringKey
-    ColumnarPlanner.lower(valued.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(valued.plan).map(_.shape) shouldBe Some(
       "SortByStringKey(FilterValue(Project(Scan)))",
     )
     shown(valued.collect()) shouldBe Seq("!:3", "b!:2")
@@ -253,7 +253,7 @@ class TestStringPairMap
       .map((pair: (String, Int)) => (pair._1, pair._2))
       .filterKeys((_: String) => true)
       .sortByStringKey
-    ColumnarPlanner.lower(keptNull.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(keptNull.plan).map(_.shape) shouldBe Some(
       "SortByStringKey(FilterKey(Project(Scan)))",
     )
     shown(keptNull.collect()) shouldBe Seq("null:1", ":3", "null:4", "b:2")
@@ -270,12 +270,12 @@ class TestStringPairMap
       .map((pair: (String, Int)) => (pair._1 + "!", pair._2))
       .filterKeys((key: String) => key.nonEmpty)
       .sortByStringKey
-    ColumnarPlanner.lower(onStack.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(onStack.plan).map(_.shape) shouldBe Some(
       "SortByStringKey(FilterKey(Project(FilterKey(Scan))))",
     )
     shown(onStack.collect()) shouldBe Seq("!:3", "a!:1")
     shown(onStack.collect()) shouldBe shown(row(onStack.collect()))
-    val filterOp = ColumnarPlanner.lower(keyed.plan).getOrElse(fail("expected a slot sort")) match
+    val filterOp = PhysicalPlanner.lower(keyed.plan).getOrElse(fail("expected a slot sort")) match
       case PhysicalOp.Sort(inner, SortForm.SortByStringKey) => inner
       case _ => fail("expected SortByStringKey")
     FilterChain
@@ -290,8 +290,8 @@ class TestStringPairMap
       StringPairWalk.batches(Executor.interpret(filterOp))
     val ranked = StringRankSplit.sortAndSplit(
       published,
-      ColumnarPlanner.shuffleWidth,
-      ColumnarPlanner.parallelism,
+      PhysicalPlanner.shuffleWidth,
+      PhysicalPlanner.parallelism,
     )
     shown(ranked.flatMap(batch => BatchCodec.decodeStringPairs(batch))) shouldBe shown(
       keyed.collect(),
@@ -305,28 +305,28 @@ class TestStringPairMap
       .filterKeys((key: String) => key.nonEmpty)
       .filterValues((value: Int) => value > 0)
       .sortByStringKey
-    ColumnarPlanner.lower(secondSlot.plan).shouldBeEmpty
+    PhysicalPlanner.lower(secondSlot.plan).shouldBeEmpty
     val byIntValue = DistCollection(Seq(1 -> 2, 3 -> 4), 1)
       .map((pair: (Int, Int)) => (pair._1, pair._2))
       .sortByIntValueDesc
-    ColumnarPlanner.lower(byIntValue.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(byIntValue.plan).map(_.shape) shouldBe Some(
       "SortByIntValueDesc(Project(Scan))",
     )
-    ColumnarPlanner
+    PhysicalPlanner
       .lower(
         mapped.filter((pair: (String, Int)) => pair._2 > 0).sortByStringKey.plan,
       )
       .shouldBeEmpty
     val twice = mapped.map((pair: (String, Int)) => (pair._1 + "?", pair._2))
-    ColumnarPlanner.lower(twice.sortByStringKey.plan).shouldBeEmpty
-    ColumnarPlanner
+    PhysicalPlanner.lower(twice.sortByStringKey.plan).shouldBeEmpty
+    PhysicalPlanner
       .lower(
         source.mapValues((value: Int) => value + 1).sortByStringKey.plan,
       )
       .shouldBeEmpty
     val bad = source.map(widen).sortByStringKey
-    ColumnarPlanner.lower(bad.plan).map(_.shape) shouldBe Some("SortByStringKey(Project(Scan))")
-    val lowered = ColumnarPlanner.lower(bad.plan).getOrElse(fail("expected a project sort"))
+    PhysicalPlanner.lower(bad.plan).map(_.shape) shouldBe Some("SortByStringKey(Project(Scan))")
+    val lowered = PhysicalPlanner.lower(bad.plan).getOrElse(fail("expected a project sort"))
     a[ColumnarFallback] should be thrownBy {
       val _ = Executor.interpret(lowered)
     }
@@ -339,7 +339,7 @@ class TestStringPairMap
       .map((pair: (String, Int)) => (pair._1 + "!", pair._2))
       .filterKeys((key: String) => !Check.same(key, "!"))
       .countByKey
-    ColumnarPlanner.lower(counted.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(counted.plan).map(_.shape) shouldBe Some(
       "CountByKey(Exchange(FilterKey(Project(Scan))))",
     )
     val expected = Map("a!" -> 2, "b!" -> 1)
@@ -360,7 +360,7 @@ class TestStringPairMap
       .map((pair: (String, Int)) => (pair._1 + "!", pair._2))
       .filterValues((value: Int) => value > 1)
       .countByKey
-    ColumnarPlanner.lower(byValue.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(byValue.plan).map(_.shape) shouldBe Some(
       "CountByKey(Exchange(FilterValue(Project(Scan))))",
     )
     val valueExpected = Map("a!" -> 1, "b!" -> 1, "!" -> 1)
@@ -427,7 +427,7 @@ class TestStringPairMap
       .map((pair: (String, Int)) => (pair._1 + "!", pair._2))
       .filterValues((value: Int) => value > 1)
       .countByKey
-    ColumnarPlanner.lower(counted.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(counted.plan).map(_.shape) shouldBe Some(
       "CountByKey(Exchange(FilterValue(Project(Scan))))",
     )
     val expected = Map("a!" -> 1, "b!" -> 1, "!" -> 1)
@@ -452,7 +452,7 @@ class TestStringPairMap
     val keyed = source
       .filterKeys((key: String) => !Check.same(key, "b"))
       .map((pair: (String, Int)) => (pair._1 + "!", pair._2 + 1))
-    ColumnarPlanner.lower(keyed.plan).map(_.shape) shouldBe Some("Project(FilterKey(Scan))")
+    PhysicalPlanner.lower(keyed.plan).map(_.shape) shouldBe Some("Project(FilterKey(Scan))")
     shown(keyed.collect()) shouldBe Seq("a!:2", "!:4")
   }
 
@@ -461,20 +461,20 @@ class TestStringPairMap
     val twice = source
       .map((pair: (String, Int)) => (pair._1 + "!", pair._2))
       .map((pair: (String, Int)) => (pair._1 + "?", pair._2 + 1))
-    ColumnarPlanner.lower(twice.plan).map(_.shape) shouldBe Some("Project(Project(Scan))")
+    PhysicalPlanner.lower(twice.plan).map(_.shape) shouldBe Some("Project(Project(Scan))")
     shown(twice.collect()) shouldBe Seq("a!?:2", "b!?:3")
     val countedTwice = twice.countByKey
     StringPairProject.resetPublishedForTest()
     countsOf(countedTwice.collect()) shouldBe Map("a!?" -> 1, "b!?" -> 1)
     StringPairProject.publishedForTest should be > 1
     val scalars = source.map((pair: (String, Int)) => pair._2)
-    ColumnarPlanner.lower(scalars.plan).shouldBeEmpty
+    PhysicalPlanner.lower(scalars.plan).shouldBeEmpty
   }
 
   it should "lower a type-changing pair map and decline it at runtime" in {
     val source = DistCollection(Seq("aa" -> 1, "b" -> 2), 1)
     val widened = source.map((pair: (String, Int)) => (pair._1.length, pair._2))
-    ColumnarPlanner.lower(widened.plan).map(_.shape) shouldBe Some("Project(Scan)")
+    PhysicalPlanner.lower(widened.plan).map(_.shape) shouldBe Some("Project(Scan)")
     TypedActs.tryRun(widened.plan).shouldBeEmpty
     widened.collect().toList shouldBe row(widened.collect().toList)
   }

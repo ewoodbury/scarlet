@@ -96,17 +96,17 @@ class TestCountSum
 
   it should "fold a dense owned scan and a single slot without encoding" in {
     val dense = DistCollection.ofIntPairs(Array(1, 2, 1), Array(4, -3, 5), partitions)
-    ColumnarPlanner.lower(dense.countSumByKey.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(dense.countSumByKey.plan).map(_.shape) shouldBe Some(
       "CountSum(Exchange(Scan))",
     )
     owned(dense.countSumByKey) shouldBe Map(1 -> (2, 9L), 2 -> (1, -3L))
     val keyed = dense.filterKeys((key: Int) => key % 2 != 0)
-    ColumnarPlanner.lower(keyed.countSumByKey.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(keyed.countSumByKey.plan).map(_.shape) shouldBe Some(
       "CountSum(Exchange(FilterKey(Scan)))",
     )
     owned(keyed.countSumByKey) shouldBe Map(1 -> (2, 9L))
     val valued = dense.filterValues((value: Int) => value >= 0)
-    ColumnarPlanner.lower(valued.countSumByKey.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(valued.countSumByKey.plan).map(_.shape) shouldBe Some(
       "CountSum(Exchange(FilterValue(Scan)))",
     )
     owned(valued.countSumByKey) shouldBe Map(1 -> (2, 9L))
@@ -119,7 +119,7 @@ class TestCountSum
       Partition(IntPairArrays.fromOwned(Array(2), Array(7))),
     )
     val data = DistCollection(Plan.Source(parts, Plan.SourceDescriptor.Pairs))
-    ColumnarPlanner.lower(data.countSumByKey.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(data.countSumByKey.plan).map(_.shape) shouldBe Some(
       "CountSum(Exchange(Scan))",
     )
     owned(data.countSumByKey) shouldBe Map(1 -> (2, 9L), 2 -> (1, 7L))
@@ -129,7 +129,7 @@ class TestCountSum
     val data = DistCollection
       .ofIntPairs(fixtureKeys, fixtureValues, partitions)
       .filter((pair: (Int, Int)) => pair._1 % 3 != 0 && pair._2 >= 0)
-    ColumnarPlanner.lower(data.countSumByKey.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(data.countSumByKey.plan).map(_.shape) shouldBe Some(
       "CountSum(Exchange(FilterRow(Scan)))",
     )
     val rows = ColumnMetrics.withSink(new CountingSink) {
@@ -146,7 +146,7 @@ class TestCountSum
       .ofIntPairs(Array(1, 2, 1), Array(4, 5, 6), partitions)
       .filterKeys((key: Int) => key % 3 != 0)
     val mapped = data.groupByKey.map { case (key, grouped) => (key, grouped.size) }
-    ColumnarPlanner.lower(mapped.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(mapped.plan).map(_.shape) shouldBe Some(
       "GroupedDecode(GroupByKey(Exchange(FilterKey(Scan))))",
     )
   }
@@ -154,7 +154,7 @@ class TestCountSum
   it should "fold mapIntKey without publishing the pair batch" in {
     val data = DistCollection.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), partitions)
     val counted = data.mapIntKey((key: Int) => key + 1).countSumByKey
-    ColumnarPlanner.lower(counted.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(counted.plan).map(_.shape) shouldBe Some(
       "CountSum(Exchange(MapKey(Scan)))",
     )
     val atBatch = (size: Int) => {
@@ -185,7 +185,7 @@ class TestCountSum
   it should "fold a pair project without publishing the pair batch" in {
     val data = DistCollection.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), partitions)
     val counted = data.map { case (key, value) => (key + 1, value) }.countSumByKey
-    ColumnarPlanner.lower(counted.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(counted.plan).map(_.shape) shouldBe Some(
       "CountSum(Exchange(Project(Scan)))",
     )
     val atBatch = (size: Int) => {
@@ -220,7 +220,7 @@ class TestCountSum
       .filterValues((value: Int) => value >= 0)
       .map { case (key, value) => (key % 100, value) }
       .countSumByKey
-    ColumnarPlanner.lower(counted.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(counted.plan).map(_.shape) shouldBe Some(
       "CountSum(Exchange(Project(FilterValue(FilterKey(Scan)))))",
     )
     val atBatch = (size: Int) => {
@@ -249,7 +249,7 @@ class TestCountSum
       .map { case (key, value) => (key + 1, value) }
       .map { case (key, value) => (key * 2, value) }
       .countSumByKey
-    ColumnarPlanner.lower(twice.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(twice.plan).map(_.shape) shouldBe Some(
       "CountSum(Exchange(Project(Project(Scan))))",
     )
     IntPairProject.resetPublishedForTest()
@@ -264,7 +264,7 @@ class TestCountSum
       .filter((pair: (Int, Int)) => pair._1 % 2 != 0 && pair._2 > 0)
       .map { case (key, value) => (key + 1, value) }
       .countSumByKey
-    ColumnarPlanner.lower(whole.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(whole.plan).map(_.shape) shouldBe Some(
       "CountSum(Exchange(Project(FilterRow(Scan))))",
     )
     IntPairProject.resetPublishedForTest()
@@ -330,7 +330,7 @@ class TestCountSum
         key % 100
       }
       .countSumByKey
-    ColumnarPlanner.lower(counted.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(counted.plan).map(_.shape) shouldBe Some(
       "CountSum(Exchange(MapKey(FilterValue(FilterKey(Scan)))))",
     )
     calls.set(0)
@@ -350,7 +350,7 @@ class TestCountSum
       .filterKeys((key: Int) => key % 3 != 0)
       .mapIntKey((key: Int) => key + 1)
       .countSumByKey
-    ColumnarPlanner.lower(valueFirst.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(valueFirst.plan).map(_.shape) shouldBe Some(
       "CountSum(Exchange(MapKey(FilterKey(FilterValue(Scan)))))",
     )
     pairs(valueFirst.collect()) shouldBe Map(2 -> (1, 10L), 5 -> (1, 0L))
@@ -408,7 +408,7 @@ class TestCountSum
     val data = DistCollection.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), partitions)
     val twice =
       data.mapIntKey((key: Int) => key + 1).mapIntKey((key: Int) => key * 2).countSumByKey
-    ColumnarPlanner.lower(twice.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(twice.plan).map(_.shape) shouldBe Some(
       "CountSum(Exchange(MapKey(MapKey(Scan))))",
     )
     MapIntKey.resetPublishedForTest()
@@ -423,7 +423,7 @@ class TestCountSum
       .filter((pair: (Int, Int)) => pair._1 % 2 != 0 && pair._2 > 0)
       .mapIntKey((key: Int) => key + 1)
       .countSumByKey
-    ColumnarPlanner.lower(whole.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(whole.plan).map(_.shape) shouldBe Some(
       "CountSum(Exchange(MapKey(FilterRow(Scan))))",
     )
     MapIntKey.resetPublishedForTest()
@@ -438,7 +438,7 @@ class TestCountSum
   it should "count a null value and drop a null key, on both paths" in {
     val data = nullPairs()
     val counted = data.countSumByKey
-    ColumnarPlanner.lower(counted.plan).map(_.shape) shouldBe Some("CountSum(Exchange(Scan))")
+    PhysicalPlanner.lower(counted.plan).map(_.shape) shouldBe Some("CountSum(Exchange(Scan))")
     val columnar = pairs(counted.collect())
     val onRows = row(pairs(data.countSumByKey.collect()))
     val expected = Map(

@@ -814,7 +814,7 @@ object ClickBenchSlice:
       case None => Some(s"$name did not lower")
 
   private def shaped(name: String, plan: Plan[WideRow], shape: String): Option[String] =
-    ColumnarPlanner.lower(plan).map(_.shape) match
+    PhysicalPlanner.lower(plan).map(_.shape) match
       case Some(found) if Check.same(found, shape) => None
       case Some(found) => Some(s"$name shape $found expected $shape")
       case None => Some(s"$name did not lower")

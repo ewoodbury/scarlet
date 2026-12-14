@@ -23,7 +23,7 @@ private[execution] object WideDistinctCount:
   ): Option[(PhysicalOp, ColumnKind)] =
     if (!query.conf.columnarExecution) then None
     else
-      ColumnarPlanner.lower(plan, query).flatMap { op =>
+      PhysicalPlanner.lower(plan, query).flatMap { op =>
         if (op.kind eq PhysicalOp.Kind.Columns) then
           WideLowering.fieldsOf(op).flatMap { fields =>
             if (ordinal >= 0 && ordinal < fields.size) then

@@ -27,7 +27,7 @@ class TestWideGroup extends AnyFlatSpec with Matchers with WideSuiteSupport:
     planned.plan match
       case Plan.RelOp(_: Rel.Aggregate, _) => succeed
       case other => fail(s"plan was $other")
-    ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideGroup(Scan)")
+    PhysicalPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideGroup(Scan)")
     planned.count() shouldBe 3L
     val fields = Vector(
       ColumnField("k", ColumnKind.Int32),
@@ -156,7 +156,7 @@ class TestWideGroup extends AnyFlatSpec with Matchers with WideSuiteSupport:
       WideInput.ints("q", Array(9, 3, 4)),
     ).filterColumn(0, ColumnCompare(CompareOp.Gt, ColumnLiteral.Int32(0)))
       .groupColumns(0, 1)
-    ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideGroup(WideFilter0(Scan))")
+    PhysicalPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideGroup(WideFilter0(Scan))")
     cells(both(planned)) shouldBe cellsOf(
       List(
         Vector(Cell.Int32(1), Cell.Int64(1L), Cell.Int64(3L), Cell.Int32(3), Cell.Int32(3)),
@@ -170,14 +170,14 @@ class TestWideGroup extends AnyFlatSpec with Matchers with WideSuiteSupport:
       WideInput.ints("k", Array.emptyIntArray),
       WideInput.ints("q", Array.emptyIntArray),
     ).groupColumns(0, 1)
-    ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideGroup(Scan)")
+    PhysicalPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideGroup(Scan)")
     both(planned) shouldBe List.empty[WideRow]
   }
 
   it should "refuse a bool measure" in {
     val bools = table(WideInput.ints("k", Array(1)), WideInput.bools("q", Array(true)))
       .groupColumns(0, 1)
-    ColumnarPlanner.lower(bools.plan).shouldBeEmpty
+    PhysicalPlanner.lower(bools.plan).shouldBeEmpty
     an[IllegalArgumentException] should be thrownBy bools.collect()
   }
 
@@ -191,7 +191,7 @@ class TestWideGroup extends AnyFlatSpec with Matchers with WideSuiteSupport:
         2,
       )
       .groupColumns(0, 1)
-    ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideGroup(Scan)")
+    PhysicalPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideGroup(Scan)")
     cells(both(planned)) shouldBe cellsOf(
       List(
         Vector(Cell.Utf8("a"), Cell.Int64(2L), Cell.Int64(11L), Cell.Int32(1), Cell.Int32(10)),
@@ -335,7 +335,7 @@ class TestWideGroup extends AnyFlatSpec with Matchers with WideSuiteSupport:
         2,
       )
       .groupSum(0, 1, 2, 3)
-    ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideGroupList(Scan)")
+    PhysicalPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideGroupList(Scan)")
     cells(both(planned)) shouldBe cellsOf(
       List(
         Vector(

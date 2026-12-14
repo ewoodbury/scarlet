@@ -38,8 +38,8 @@ class TestSortByKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
       case other => fail(s"expected a typed int sort, got $other")
     generic.plan shouldBe a[Plan.SortByOp[_, _]]
     assertWideSort(sorted.plan, Ordering.Int)
-    ColumnarPlanner.lower(sorted.plan).map(_.shape) shouldBe Some("SortByIntKey(Scan)")
-    val info = ColumnarPlanner.partitioning(sorted.plan).getOrElse(fail("expected a layout"))
+    PhysicalPlanner.lower(sorted.plan).map(_.shape) shouldBe Some("SortByIntKey(Scan)")
+    val info = PhysicalPlanner.partitioning(sorted.plan).getOrElse(fail("expected a layout"))
     info.distribution shouldBe Distribution.Range(
       ScarletConf.get.defaultShufflePartitions,
       PartitioningInfo.RowKeyOrdinals,
@@ -80,8 +80,8 @@ class TestSortByKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
       case other => fail(s"expected a typed long sort, got $other")
     generic.plan shouldBe a[Plan.SortByOp[_, _]]
     assertWideSort(sorted.plan, Ordering.Long)
-    ColumnarPlanner.lower(sorted.plan).map(_.shape) shouldBe Some("SortByLongKey(Scan)")
-    val info = ColumnarPlanner.partitioning(sorted.plan).getOrElse(fail("expected a layout"))
+    PhysicalPlanner.lower(sorted.plan).map(_.shape) shouldBe Some("SortByLongKey(Scan)")
+    val info = PhysicalPlanner.partitioning(sorted.plan).getOrElse(fail("expected a layout"))
     info.distribution shouldBe Distribution.Range(
       ScarletConf.get.defaultShufflePartitions,
       PartitioningInfo.RowKeyOrdinals,

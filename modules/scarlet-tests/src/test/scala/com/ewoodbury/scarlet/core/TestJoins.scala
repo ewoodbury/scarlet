@@ -318,7 +318,7 @@ class TestJoins extends AnyFlatSpec with Matchers {
         val saved = ScarletConf.get
         try {
           ScarletConf.set(saved.copy(columnarExecution = true))
-          ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(shape)
+          PhysicalPlanner.lower(plan).map(_.shape) shouldBe Some(shape)
         } finally ScarletConf.set(saved)
       }
     }

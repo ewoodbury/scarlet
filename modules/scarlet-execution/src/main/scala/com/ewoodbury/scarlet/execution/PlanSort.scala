@@ -110,7 +110,7 @@ import com.ewoodbury.scarlet.execution.schema.*
  */
 private[execution] object PlanSort:
 
-  /** A parent cannot wrap a sort. The sort itself is lowered by [[ColumnarPlanner.lower]]. */
+  /** A parent cannot wrap a sort. The sort itself is lowered by [[PhysicalPlanner.lower]]. */
   def acceptsAsChild(op: PhysicalOp): Boolean = op match
     case PhysicalOp.Sort(_, SortForm.SortByIntKey) |
         PhysicalOp.Sort(_, SortForm.SortByIntValueDesc) |

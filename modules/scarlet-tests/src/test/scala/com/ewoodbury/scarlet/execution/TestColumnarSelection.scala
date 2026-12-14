@@ -58,7 +58,7 @@ class TestColumnarSelection
     )
     val filtered = Plan.FilterOp(source, (value: Int) => value > 0)
     val info =
-      ColumnarPlanner.partitioning(filtered).getOrElse(fail("empty partitions hid the ints"))
+      PhysicalPlanner.partitioning(filtered).getOrElse(fail("empty partitions hid the ints"))
     info.distribution shouldBe Distribution.Unknown(3)
     info.layout shouldBe Layout.Columnar(ScarletConf.get.columnarBatchSize)
     DistCollection(filtered).collect() shouldBe Seq(4, 5)
@@ -97,7 +97,7 @@ class TestColumnarSelection
       ScarletConf.get.defaultShufflePartitions,
       PartitioningInfo.RowKeyOrdinals,
     )
-    ColumnarPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
       "StringHashAggregate(Exchange(Scan))",
     )
 
@@ -105,7 +105,7 @@ class TestColumnarSelection
     joined.collect().toSeq should contain theSameElementsAs Seq("a" -> ((1, 10)))
     val joinedInfo = infoOf(joined).getOrElse(fail("string join stayed on the row path"))
     joinedInfo.layout shouldBe Layout.StringTriple(ScarletConf.get.columnarBatchSize)
-    ColumnarPlanner.lower(joined.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(joined.plan).map(_.shape) shouldBe Some(
       "StringBroadcastJoin(Scan, Scan)",
     )
   }
@@ -220,9 +220,9 @@ class TestColumnarSelection
     TypedActs.tryCount(both.plan) shouldBe Some(rowLong(both.count()))
     TypedActs.tryCount(keys.plan) shouldBe Some(rowLong(keys.count()))
     TypedActs.tryCount(rows.plan) shouldBe Some(rowLong(rows.count()))
-    ColumnarPlanner.lower(both.plan).map(_.shape) shouldBe Some("FilterValue(FilterKey(Scan))")
-    ColumnarPlanner.lower(keys.plan).map(_.shape) shouldBe Some("FilterKey(Scan)")
-    ColumnarPlanner.lower(rows.plan).map(_.shape) shouldBe Some("FilterRow(Scan)")
+    PhysicalPlanner.lower(both.plan).map(_.shape) shouldBe Some("FilterValue(FilterKey(Scan))")
+    PhysicalPlanner.lower(keys.plan).map(_.shape) shouldBe Some("FilterKey(Scan)")
+    PhysicalPlanner.lower(rows.plan).map(_.shape) shouldBe Some("FilterRow(Scan)")
   }
 
   it should "count an empty partition as zero and keep the other partition" in {
@@ -235,7 +235,7 @@ class TestColumnarSelection
 
   it should "rewrite a one-column value ordinal to index 0" in {
     val filtered = DistCollection(Seq(1 -> 10, 2 -> 3), 1).filterValues[Int, Int](_ > 5)
-    val op = ColumnarPlanner.lower(filtered.plan).getOrElse(fail("value filter did not lower"))
+    val op = PhysicalPlanner.lower(filtered.plan).getOrElse(fail("value filter did not lower"))
     val compiled =
       PredicatePlan.compile(op).getOrElse(fail("stack did not compile"))
     val wide = PredicatePlan.selectionSteps(compiled).getOrElse(fail("no wide steps"))
@@ -364,7 +364,7 @@ class TestColumnarSelection
     rows.keys.sum shouldBe rowLong(rows.keys.sum)
     TypedActs.trySumInt(both.values.plan) shouldBe Some(rowLong(both.values.sum))
     TypedActs.trySumInt(both.keys.plan) shouldBe Some(rowLong(both.keys.sum))
-    ColumnarPlanner.lower(both.values.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(both.values.plan).map(_.shape) shouldBe Some(
       "Value(FilterValue(FilterKey(Scan)))",
     )
   }
@@ -824,7 +824,7 @@ class TestColumnarSelection
       ScarletRuntime.get.shuffle.clear()
 
   private def indexOf(plan: Plan[_]): Vector[Selected] =
-    val op = ColumnarPlanner.lower(plan).getOrElse(fail("filter did not lower"))
+    val op = PhysicalPlanner.lower(plan).getOrElse(fail("filter did not lower"))
     FilterChain.selected(op, None, false, Set(0, 1)).getOrElse(fail("no survivor index"))
 
   private def columnar[A](body: => A): A =
@@ -841,7 +841,7 @@ class TestColumnarSelection
     ExecutionService.get.executePartitions(collection.plan)
 
   private def infoOf[A](collection: DistCollection[A]): Option[PartitioningInfo] =
-    ColumnarPlanner.partitioning(collection.plan)
+    PhysicalPlanner.partitioning(collection.plan)
 
   private def assertUtf8[A](collection: DistCollection[A], width: Int): PartitioningInfo =
     val info = PartitioningInfo(

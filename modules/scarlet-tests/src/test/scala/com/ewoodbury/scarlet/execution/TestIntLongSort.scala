@@ -65,7 +65,7 @@ class TestIntLongSort
       .mapValues((value: Int) => value.toLong)
     val mapped = widened.mapValues((value: Long) => value + 1L).sortByIntLongKey
 
-    ColumnarPlanner.lower(mapped.plan).shouldBeEmpty
+    PhysicalPlanner.lower(mapped.plan).shouldBeEmpty
   }
 
   "sortByIntLongValueDesc" should "order the long, then the int, and match present rows" in {
@@ -81,7 +81,7 @@ class TestIntLongSort
 
     shapeOrNone(sorted) shouldBe "SortByIntLongValueDesc(IntLongMapValue(Scan))"
     shapeOrNone(mapped) shouldBe "SortByIntLongValueDesc(MapValue(IntLongMapValue(Scan)))"
-    ColumnarPlanner.lower(above.plan).shouldBeEmpty
+    PhysicalPlanner.lower(above.plan).shouldBeEmpty
     columnar(sorted) shouldBe row(sorted.collect().toList)
     columnar(mapped) shouldBe row(mapped.collect().toList)
   }

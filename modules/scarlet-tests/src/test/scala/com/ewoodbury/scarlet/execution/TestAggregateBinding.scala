@@ -9,7 +9,7 @@ import com.ewoodbury.scarlet.execution.schema.KernelChoice
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
- * The three aggregate parents lower through [[ColumnarPlanner.lower]]: the root shape and the
+ * The three aggregate parents lower through [[PhysicalPlanner.lower]]: the root shape and the
  * stored form pin the kernel [[AggregateBinding]] chose, and a plan that stays [[scala.None]] is
  * one the binder refused. A slot filter is peeled only when selection steps exist; `countByKey`
  * keeps today's root, which still holds the filter. Two binder-only facts stay: the key filter
@@ -67,7 +67,7 @@ class TestAggregateBinding extends AnyFlatSpec with Matchers:
   it should "refuse a slot stack above an int-long project" in {
     val values = Plan.FilterValuesOp(projected, (value: Long) => value >= 0L)
     val stacked = Plan.FilterKeysOp(values, (key: Int) => key > 0)
-    ColumnarPlanner.lower(TypedAggregate.count(stacked)).shouldBeEmpty
+    PhysicalPlanner.lower(TypedAggregate.count(stacked)).shouldBeEmpty
   }
 
   it should "tag count-through-probe from the join binder" in {
@@ -101,11 +101,11 @@ class TestAggregateBinding extends AnyFlatSpec with Matchers:
         succeed
       case other => fail(s"expected an int-long sum aggregate, got $other")
     val longest = (left: Long, right: Long) => math.max(left, right)
-    ColumnarPlanner.lower(TypedAggregate.reduce(projected, longest)).shouldBeEmpty
+    PhysicalPlanner.lower(TypedAggregate.reduce(projected, longest)).shouldBeEmpty
   }
 
   it should "refuse a key filter over an int-long project" in {
-    ColumnarPlanner.lower(TypedAggregate.reduce(keyAboveProject, addLongs)).shouldBeEmpty
+    PhysicalPlanner.lower(TypedAggregate.reduce(keyAboveProject, addLongs)).shouldBeEmpty
   }
 
   it should "keep a filtered int reduce and a probe sum" in {
@@ -123,7 +123,7 @@ class TestAggregateBinding extends AnyFlatSpec with Matchers:
     val mapped = Plan.MapIntKeyOp(pairs, (key: Int) => key + 1)
     val once = Plan.FilterKeysOp(mapped, (key: Int) => key > 0)
     val twice = Plan.FilterKeysOp(once, (key: Int) => key < 10)
-    ColumnarPlanner.lower(twice).shouldBeEmpty
+    PhysicalPlanner.lower(twice).shouldBeEmpty
     val counted = lowered(TypedAggregate.count(twice))
     counted.shape shouldBe "CountByKey(Exchange(FilterKey(FilterKey(MapKey(Scan)))))"
     val reduced = lowered(
@@ -160,4 +160,4 @@ class TestAggregateBinding extends AnyFlatSpec with Matchers:
   }
 
   private def lowered(plan: Plan[_]): PhysicalOp =
-    ColumnarPlanner.lower(plan).getOrElse(fail(s"expected a root for $plan"))
+    PhysicalPlanner.lower(plan).getOrElse(fail(s"expected a root for $plan"))

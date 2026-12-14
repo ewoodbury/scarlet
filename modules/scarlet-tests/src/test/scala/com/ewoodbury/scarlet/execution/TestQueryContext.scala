@@ -98,7 +98,7 @@ class TestQueryContext
       Vector(WideInput.ints("k", Array(2, 3)), WideInput.longs("p", Array(7L, 8L))),
       1,
     )
-    val op = ColumnarPlanner.lower(left.hashJoinColumns(right, 0, 0).plan).getOrElse {
+    val op = PhysicalPlanner.lower(left.hashJoinColumns(right, 0, 0).plan).getOrElse {
       fail("expected the hash join to lower")
     }
     WideExchange.resetForTest()
@@ -119,15 +119,15 @@ class TestQueryContext
       val _ = Files.deleteIfExists(dir)
   }
 
-  "ColumnarPlanner.lower" should "honor an explicit context's columnarExecution flag" in {
+  "PhysicalPlanner.lower" should "honor an explicit context's columnarExecution flag" in {
     ScarletConf.set(original.copy(columnarExecution = true))
     val plan = DistCollection(Seq(1, 2, 3), 1).map(_ + 1).plan
-    ColumnarPlanner.lower(plan).isDefined shouldBe true
+    PhysicalPlanner.lower(plan).isDefined shouldBe true
     val query = QueryContext.of(original.copy(columnarExecution = false), ScarletRuntime.get)
-    ColumnarPlanner.lower(plan, query) shouldBe Option.empty[PhysicalOp]
+    PhysicalPlanner.lower(plan, query) shouldBe Option.empty[PhysicalOp]
     TypedActs.tryRun(plan, query) shouldBe Option.empty[Seq[Partition[Int]]]
     // The process-global flag is still on, so the no-context overload is unchanged.
-    ColumnarPlanner.lower(plan).isDefined shouldBe true
+    PhysicalPlanner.lower(plan).isDefined shouldBe true
   }
 
   "StageBuilder" should "use defaultShufflePartitions from the explicit context" in {
@@ -190,8 +190,8 @@ class TestQueryContext
     ScarletConf.set(original.copy(columnarExecution = true, defaultShufflePartitions = 4))
     val left = DistCollection(Seq((1, 10), (2, 20), (3, 30)), 2)
     val right = DistCollection(Seq((1, "a"), (2, "b"), (3, "c")), 2)
-    ColumnarPlanner.lower(left.plan).isDefined shouldBe true
-    ColumnarPlanner.lower(right.plan).isDefined shouldBe false
+    PhysicalPlanner.lower(left.plan).isDefined shouldBe true
+    PhysicalPlanner.lower(right.plan).isDefined shouldBe false
     val joinPlan = left.join(right).plan
     val cogroupPlan = left.cogroup(right).plan
     RowBoundary
@@ -286,7 +286,7 @@ class TestQueryContext
     attempts.get() shouldBe 1
   }
 
-  "ColumnarPlanner.lower" should "use JoinCost's broadcast threshold from the query conf" in {
+  "PhysicalPlanner.lower" should "use JoinCost's broadcast threshold from the query conf" in {
     ScarletConf.set(
       original.copy(
         columnarExecution = true,
@@ -297,15 +297,15 @@ class TestQueryContext
     val left = DistCollection.ofIntPairs(Array(1, 2), Array(10, 20), 2)
     val right = DistCollection.ofIntPairs(Array(1, 3), Array(100, 30), 1)
     val plan = left.join(right).plan
-    ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(plan).map(_.shape) shouldBe Some(
       "HashJoin(Exchange(Scan), Exchange(Scan))",
     )
     val query = QueryContext.of(
       ScarletConf.get.copy(broadcastJoinThreshold = 1000L),
       ScarletRuntime.get,
     )
-    ColumnarPlanner.lower(plan, query).map(_.shape) shouldBe Some("BroadcastJoin(Scan, Scan)")
-    ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(plan, query).map(_.shape) shouldBe Some("BroadcastJoin(Scan, Scan)")
+    PhysicalPlanner.lower(plan).map(_.shape) shouldBe Some(
       "HashJoin(Exchange(Scan), Exchange(Scan))",
     )
   }
@@ -320,18 +320,18 @@ class TestQueryContext
     val tracing = QueryContext.of(ScarletConf.get.copy(traceLowering = true), ScarletRuntime.get)
     val quiet = QueryContext.of(ScarletConf.get, ScarletRuntime.get)
     linesOf(stderr {
-      val _ = ColumnarPlanner.lower(refused, tracing)
+      val _ = PhysicalPlanner.lower(refused, tracing)
     }) shouldBe Vector(sortLine)
     linesOf(stderr {
-      val _ = ColumnarPlanner.lower(refused, quiet)
-      val _ = ColumnarPlanner.lower(refused)
+      val _ = PhysicalPlanner.lower(refused, quiet)
+      val _ = PhysicalPlanner.lower(refused)
     }) shouldBe Vector.empty[String]
     ScarletConf.set(original.copy(columnarExecution = true, traceLowering = true))
     linesOf(stderr {
-      val _ = ColumnarPlanner.lower(refused, quiet)
+      val _ = PhysicalPlanner.lower(refused, quiet)
     }) shouldBe Vector.empty[String]
     linesOf(stderr {
-      val _ = ColumnarPlanner.lower(refused)
+      val _ = PhysicalPlanner.lower(refused)
     }) shouldBe Vector(sortLine)
   }
 

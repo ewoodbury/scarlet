@@ -39,8 +39,8 @@ private[execution] object KeyedIn:
       preserveAbsence: Boolean,
       ordinals: Set[Int],
   ): KeyedIn =
-    val width = ColumnarPlanner.shuffleWidth
-    val workers = ColumnarPlanner.parallelism
+    val width = PhysicalPlanner.shuffleWidth
+    val workers = PhysicalPlanner.parallelism
     KeyedIn(
       child,
       selectedPartition,
@@ -48,7 +48,7 @@ private[execution] object KeyedIn:
       ordinals,
       width,
       workers,
-      ColumnarPlanner.batchSize,
+      PhysicalPlanner.batchSize,
     )
 
 /**

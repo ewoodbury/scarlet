@@ -17,7 +17,7 @@ private[execution] object JoinCost:
    * True when `build` is a scan, or a row-preserving wrapper over one, at or under the threshold.
    */
   def preferBroadcast(build: PhysicalOp): Boolean = knownRows(build) match
-    case Some(rows) => rows <= ColumnarPlanner.activeConf.broadcastJoinThreshold
+    case Some(rows) => rows <= PhysicalPlanner.activeConf.broadcastJoinThreshold
     case None => false
 
   /**

@@ -51,8 +51,8 @@ private[execution] object RunSort:
       // one key or value filter above that project. Those write both columns. StringRankSplit
       // sorts the published batches and does not call visitKeys. StringRankSplitRuns spills the
       // survivor index when the budget says so. Take decodes.
-      val width = ColumnarPlanner.shuffleWidth
-      val workers = ColumnarPlanner.parallelism
+      val width = PhysicalPlanner.shuffleWidth
+      val workers = PhysicalPlanner.parallelism
       val sorted = FilterChain.selected(
         child,
         selectedPartition = None,
@@ -64,7 +64,7 @@ private[execution] object RunSort:
             parts,
             width,
             workers,
-            ColumnarPlanner.activeConf,
+            PhysicalPlanner.activeConf,
           )
         case None =>
           val batches = StringPairWalk.batches(
@@ -75,7 +75,7 @@ private[execution] object RunSort:
               ordinals,
             ),
           )
-          StringRankSplitRuns.sortAndSplit(batches, width, workers, ColumnarPlanner.activeConf)
+          StringRankSplitRuns.sortAndSplit(batches, width, workers, PhysicalPlanner.activeConf)
       Columns.StringPairs(sorted)
     case PhysicalOp.Sort(child, SortForm.SortByLongValueDesc) =>
       require(selectedPartition.isEmpty, "a partition selector cannot run a sort")
@@ -89,7 +89,7 @@ private[execution] object RunSort:
               ordinals,
             ),
           ),
-          ColumnarPlanner.shuffleWidth,
+          PhysicalPlanner.shuffleWidth,
         ),
       )
     case PhysicalOp.Sort(child, SortForm.SortByStringValueDesc) =>
@@ -104,7 +104,7 @@ private[execution] object RunSort:
               ordinals,
             ),
           ),
-          ColumnarPlanner.shuffleWidth,
+          PhysicalPlanner.shuffleWidth,
         ),
       )
     case op if IntLongSortColumns.accepts(op) =>
@@ -144,7 +144,7 @@ private[execution] object RunSort:
       for
         parts <- owned(child)
         stack <- ownedSteps(child)
-      yield IntTopN.takeOwned(parts, stack, n, ColumnarPlanner.parallelism)
+      yield IntTopN.takeOwned(parts, stack, n, PhysicalPlanner.parallelism)
 
   /** Fully present int pairs under the filter stack; one boxed partition returns None. */
   private def owned(

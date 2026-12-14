@@ -77,7 +77,7 @@ class TestSortByIntKey extends SortByKeyLifecycle:
       .mapIntKey((key: Int) => key + 1)
       .sortByIntKey
 
-    ColumnarPlanner.lower(sorted.plan).map(_.shape) shouldBe Some("SortByIntKey(MapKey(Scan))")
+    PhysicalPlanner.lower(sorted.plan).map(_.shape) shouldBe Some("SortByIntKey(MapKey(Scan))")
     calls.set(0)
     val found = collect(sorted)
     calls.get() shouldBe 3
@@ -85,7 +85,7 @@ class TestSortByIntKey extends SortByKeyLifecycle:
     effectiveKeys(found) shouldBe effectiveKeys(found).sorted
     found.exists(pair => !present(pair, 0)) shouldBe true
     found.exists(pair => !present(pair, 1)) shouldBe true
-    ColumnarPlanner.lower(onStack.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(onStack.plan).map(_.shape) shouldBe Some(
       "SortByIntKey(MapKey(FilterValue(FilterKey(Scan))))",
     )
     collect(onStack) shouldBe Seq(3 -> 20, 4 -> 30)
@@ -125,7 +125,7 @@ class TestSortByIntKey extends SortByKeyLifecycle:
     }.filterValues((value: Int) => value > 0)
       .sortByIntKey
 
-    ColumnarPlanner.lower(byKey.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(byKey.plan).map(_.shape) shouldBe Some(
       "SortByIntKey(FilterKey(MapKey(Scan)))",
     )
     calls.set(0)
@@ -142,7 +142,7 @@ class TestSortByIntKey extends SortByKeyLifecycle:
     pred.set(0)
     keyed shouldBe rowCollect(byKey)
     calls.get() shouldBe 3
-    ColumnarPlanner.lower(byValue.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(byValue.plan).map(_.shape) shouldBe Some(
       "SortByIntKey(FilterValue(MapKey(Scan)))",
     )
     calls.set(0)
@@ -199,7 +199,7 @@ class TestSortByIntKey extends SortByKeyLifecycle:
   it should "report range distribution, ascending order, and SortByIntKey(Scan)" in {
     val source = DistCollection.ofIntPairs(Array(3, 1, 2), Array(30, 10, 20), 2)
     val sorted = source.sortByIntKey
-    val info = ColumnarPlanner.partitioning(sorted.plan).getOrElse(fail("expected a layout"))
+    val info = PhysicalPlanner.partitioning(sorted.plan).getOrElse(fail("expected a layout"))
 
     info.distribution shouldBe Distribution.Range(
       ScarletConf.get.defaultShufflePartitions,
@@ -207,7 +207,7 @@ class TestSortByIntKey extends SortByKeyLifecycle:
     )
     info.ordering shouldBe OrderingTag.Sorted(PartitioningInfo.RowKeyOrdinals, Seq(true))
     info.layout shouldBe Layout.Columnar(ScarletConf.get.columnarBatchSize)
-    ColumnarPlanner.lower(sorted.plan).map(_.shape) shouldBe Some("SortByIntKey(Scan)")
+    PhysicalPlanner.lower(sorted.plan).map(_.shape) shouldBe Some("SortByIntKey(Scan)")
   }
 
   it should "decode the same prefix as the row path, including zero and past the end" in {
@@ -287,14 +287,14 @@ class TestSortByIntKey extends SortByKeyLifecycle:
     val above = source.sortByIntKey.filter((pair: (Int, Int)) => pair._2 != 20)
     val below = source.filter((pair: (Int, Int)) => pair._1 > 0).sortByIntKey
 
-    ColumnarPlanner.lower(above.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(above.plan).map(_.shape) shouldBe Some(
       "FilterRow(SortByIntKey(Scan))",
     )
     TypedActs.tryTake(above.plan, 1).shouldBeEmpty
     collect(above) shouldBe rowCollect(above)
     collect(above) shouldBe Seq(1 -> 10, 2 -> 21, 3 -> 30)
     // One row filter under the sort still sorts the survivor index.
-    ColumnarPlanner.lower(below.plan).map(_.shape) shouldBe Some("SortByIntKey(FilterRow(Scan))")
+    PhysicalPlanner.lower(below.plan).map(_.shape) shouldBe Some("SortByIntKey(FilterRow(Scan))")
     collect(below) shouldBe rowCollect(below)
   }
 
@@ -310,8 +310,8 @@ class TestSortByIntKey extends SortByKeyLifecycle:
     val row = rowCollect(filtered)
     val keptNull = row.lift(1).getOrElse(fail("missing null-key row"))
 
-    ColumnarPlanner.lower(filtered.plan).shouldBeEmpty
-    ColumnarPlanner.partitioning(filtered.plan).shouldBeEmpty
+    PhysicalPlanner.lower(filtered.plan).shouldBeEmpty
+    PhysicalPlanner.partitioning(filtered.plan).shouldBeEmpty
     collect(filtered) shouldBe row
     row shouldBe Seq(
       intPair(boxedInt(-4), boxedInt(1)),
@@ -332,28 +332,28 @@ class TestSortByIntKey extends SortByKeyLifecycle:
       .filter((pair: (Int, Int)) => pair._2 != 20)
       .filter((pair: (Int, Int)) => pair._1 > 0)
 
-    ColumnarPlanner.lower(mapped.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(mapped.plan).map(_.shape) shouldBe Some(
       "SortByIntKey(Project(Scan))",
     )
     collect(mapped) shouldBe collect(sorted)
     collect(mapped) shouldBe rowCollect(mapped)
-    ColumnarPlanner.partitioning(rewritten.plan) shouldBe Option.empty[PartitioningInfo]
-    ColumnarPlanner.partitioning(sorted.keys.plan) shouldBe Option.empty[PartitioningInfo]
-    ColumnarPlanner.partitioning(sorted.values.plan) shouldBe Option.empty[PartitioningInfo]
-    ColumnarPlanner.partitioning(
+    PhysicalPlanner.partitioning(rewritten.plan) shouldBe Option.empty[PartitioningInfo]
+    PhysicalPlanner.partitioning(sorted.keys.plan) shouldBe Option.empty[PartitioningInfo]
+    PhysicalPlanner.partitioning(sorted.values.plan) shouldBe Option.empty[PartitioningInfo]
+    PhysicalPlanner.partitioning(
       sorted.reduceByKey((left: Int, right: Int) => left + right).plan,
     ) shouldBe Option.empty[PartitioningInfo]
-    ColumnarPlanner.partitioning(sorted.join(source).plan) shouldBe Option.empty[PartitioningInfo]
-    ColumnarPlanner.partitioning(sorted.groupByKey[Int, Int].plan) shouldBe
+    PhysicalPlanner.partitioning(sorted.join(source).plan) shouldBe Option.empty[PartitioningInfo]
+    PhysicalPlanner.partitioning(sorted.groupByKey[Int, Int].plan) shouldBe
       Option.empty[PartitioningInfo]
-    ColumnarPlanner.partitioning(sorted.mapValues((value: Int) => value + 1).plan) shouldBe
+    PhysicalPlanner.partitioning(sorted.mapValues((value: Int) => value + 1).plan) shouldBe
       Option.empty[PartitioningInfo]
-    ColumnarPlanner.partitioning(sorted.filterKeys[Int, Int]((key: Int) => key > 0).plan) shouldBe
+    PhysicalPlanner.partitioning(sorted.filterKeys[Int, Int]((key: Int) => key > 0).plan) shouldBe
       Option.empty[PartitioningInfo]
-    ColumnarPlanner.partitioning(
+    PhysicalPlanner.partitioning(
       sorted.filterValues[Int, Int]((value: Int) => value > 0).plan,
     ) shouldBe Option.empty[PartitioningInfo]
-    ColumnarPlanner.partitioning(twice.plan) shouldBe Option.empty[PartitioningInfo]
+    PhysicalPlanner.partitioning(twice.plan) shouldBe Option.empty[PartitioningInfo]
   }
 
   it should "write no spill file for a filter that drops rows over an in-budget sort" in {
@@ -568,7 +568,7 @@ class TestSortByIntKey extends SortByKeyLifecycle:
     }
 
   private def sortedParts(plan: Plan[(Int, Int)]): Vector[ColumnBatch] =
-    val lowered = ColumnarPlanner.lower(plan).getOrElse(fail("expected a lowered sort"))
+    val lowered = PhysicalPlanner.lower(plan).getOrElse(fail("expected a lowered sort"))
     Executor.interpret(lowered) match
       case Executor.Columns.Pairs(parts) => parts
       case other => fail(s"expected int pairs, got $other")

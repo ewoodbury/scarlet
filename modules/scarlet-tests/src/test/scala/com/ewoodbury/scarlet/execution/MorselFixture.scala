@@ -246,7 +246,7 @@ trait MorselFixture extends Matchers with Assertions:
       expected: Seq[Seq[A]],
       visits: Int,
   ): Unit =
-    ColumnarPlanner.lower(collection.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(collection.plan).map(_.shape) shouldBe Some(
       "Pipeline6(Scan)",
     )
     val ran = TypedActs.tryRun(collection.plan).getOrElse(fail("chain was refused"))

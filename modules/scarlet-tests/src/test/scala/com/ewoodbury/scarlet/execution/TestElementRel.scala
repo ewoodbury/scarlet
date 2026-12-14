@@ -24,20 +24,20 @@ class TestElementRel extends AnyFlatSpec with Matchers:
     (Expr.Opaque(fn, Vector(Expr.Col(0)), ColumnKind.Int32, "Int => Int"), "v")
 
   private def physical(rel: Rel, source: Plan[?] = ints): Option[PhysicalOp] =
-    val (op, rest) = RelStage.physical(rel, Vector(source))
+    val (op, rest) = PhysicalPlanner.physical(rel, Vector(source))
     rest shouldBe empty
     op
 
   private def run(rel: Rel): Seq[Int] =
     val op = physical(rel).getOrElse(fail("no element chain"))
-    ColumnarPlanner
+    RunAction
       .runLowered[Int](Plan.RelOp(rel, Vector(ints)), op, QueryContext.compatibility)
       .getOrElse(fail("the element chain was not lowered"))
       .flatMap(_.data.iterator)
 
   private def planRun(logical: Plan[Int], built: Plan[Int]): Seq[Int] =
-    ColumnarPlanner
-      .runLowered[Int](logical, ColumnarPlanner.lower(built).get, QueryContext.compatibility)
+    RunAction
+      .runLowered[Int](logical, PhysicalPlanner.lower(built).get, QueryContext.compatibility)
       .getOrElse(fail("the plan was not lowered"))
       .flatMap(_.data.iterator)
 

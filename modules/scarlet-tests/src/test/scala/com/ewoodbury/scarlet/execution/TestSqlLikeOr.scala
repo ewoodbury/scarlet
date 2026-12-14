@@ -145,7 +145,7 @@ class TestSqlLikeOr extends AnyFlatSpec with Matchers with SqlBatch:
     ScarletConf.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
       case SqlResult.Rows(rows) =>
-        val shape = ColumnarPlanner.lower(rows.plan).map(_.shape).getOrElse("none")
+        val shape = PhysicalPlanner.lower(rows.plan).map(_.shape).getOrElse("none")
         if columnar then shape should not be "none"
         rows.collect().toList.map(_.cells)
       case SqlResult.Value(_, _) => fail(s"expected rows: $sql")
@@ -160,7 +160,7 @@ class TestSqlLikeOr extends AnyFlatSpec with Matchers with SqlBatch:
     ScarletConf.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
       case SqlResult.Value(result, plan) =>
-        val shape = ColumnarPlanner.lower(plan).map(_.shape).getOrElse("none")
+        val shape = PhysicalPlanner.lower(plan).map(_.shape).getOrElse("none")
         if columnar then shape should not be "none"
         Counted(result, shape, plan)
       case SqlResult.Rows(_) => fail(s"expected a value: $sql")

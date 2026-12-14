@@ -42,8 +42,8 @@ class TestLongPairOps
     absentRef(slot(valued, 3)) shouldBe true
     absentRef(slot(valued, 4)) shouldBe true
     keyed.count(_ == 1L) shouldBe 2
-    ColumnarPlanner.lower(source.keys.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Longs)
-    ColumnarPlanner.lower(source.values.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Longs)
+    PhysicalPlanner.lower(source.keys.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Longs)
+    PhysicalPlanner.lower(source.values.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Longs)
   }
 
   they should "match the row path for an empty partition" in {
@@ -72,7 +72,7 @@ class TestLongPairOps
 
     got shouldBe row(filtered.collect().toList)
     got shouldBe Seq(pair(longRef(1L), longRef(10L)), pair(longRef(1L), longRef(10L)))
-    ColumnarPlanner.lower(filtered.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.LongPairs)
+    PhysicalPlanner.lower(filtered.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.LongPairs)
   }
 
   it should "drop a null component without calling the predicate, even when the predicate accepts zero" in {
@@ -125,7 +125,7 @@ class TestLongPairOps
     val nullKey = pairAt(got, 1)
     absentRef(component(nullKey, 0)) shouldBe true
     longComponent(nullKey, 1) shouldBe 8L
-    ColumnarPlanner.lower(mapped.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.LongPairs)
+    PhysicalPlanner.lower(mapped.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.LongPairs)
   }
 
   it should "call the mapper once per present value and skip a null value" in {
@@ -206,8 +206,8 @@ class TestLongPairOps
     val keyed = source.filterKeys[Long, Long](_ > 0L)
     val valued = source.filterValues[Long, Long](_ > 0L)
 
-    ColumnarPlanner.lower(keyed.plan).map(_.shape) shouldBe Some("FilterKey(Scan)")
-    ColumnarPlanner.lower(valued.plan).map(_.shape) shouldBe Some("FilterValue(Scan)")
+    PhysicalPlanner.lower(keyed.plan).map(_.shape) shouldBe Some("FilterKey(Scan)")
+    PhysicalPlanner.lower(valued.plan).map(_.shape) shouldBe Some("FilterValue(Scan)")
     columnar(keyed) shouldBe row(keyed.collect().toList)
     columnar(valued) shouldBe row(valued.collect().toList)
   }
@@ -248,7 +248,7 @@ class TestLongPairOps
       expected: Seq[Long],
   ): Unit =
     val op =
-      ColumnarPlanner.lower(collection.plan).getOrElse(fail("projection stayed on the row path"))
+      PhysicalPlanner.lower(collection.plan).getOrElse(fail("projection stayed on the row path"))
     ColumnUse.ordinals(op) shouldBe ordinals
     val columns = Executor.interpret(op)
     RunNarrow.batchesOf(columns).foreach { batch =>

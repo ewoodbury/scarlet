@@ -46,7 +46,7 @@ private[execution] object IntLongMapRun:
     else
       columns match
         case Columns.Pairs(parts) =>
-          ColumnarPlanner.takeChunks(
+          RunAction.takeChunks(
             limit,
             parts.iterator.map { batch => (remaining: Int) =>
               decode(batch, remaining)

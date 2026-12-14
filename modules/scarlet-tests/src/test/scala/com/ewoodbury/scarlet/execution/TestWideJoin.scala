@@ -45,8 +45,8 @@ class TestWideJoin extends AnyFlatSpec with Matchers with WideSuiteSupport:
     )
     val hashed = left.hashJoinColumns(right, 0, 0)
     val broadcast = left.broadcastJoinColumns(right, 0, 0)
-    ColumnarPlanner.lower(hashed.plan).map(_.shape) shouldBe Some("WideHashJoin(Scan,Scan)")
-    ColumnarPlanner.lower(broadcast.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(hashed.plan).map(_.shape) shouldBe Some("WideHashJoin(Scan,Scan)")
+    PhysicalPlanner.lower(broadcast.plan).map(_.shape) shouldBe Some(
       "WideBroadcastJoin(Scan,Scan)",
     )
     hashed.count() shouldBe expected.size.toLong
@@ -146,8 +146,8 @@ class TestWideJoin extends AnyFlatSpec with Matchers with WideSuiteSupport:
     )
     val hashed = left.hashLeftJoinColumns(right, 0, 0)
     val broadcast = left.broadcastLeftJoinColumns(right, 0, 0)
-    ColumnarPlanner.lower(hashed.plan).map(_.shape) shouldBe Some("WideHashLeftJoin(Scan,Scan)")
-    ColumnarPlanner.lower(broadcast.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(hashed.plan).map(_.shape) shouldBe Some("WideHashLeftJoin(Scan,Scan)")
+    PhysicalPlanner.lower(broadcast.plan).map(_.shape) shouldBe Some(
       "WideBroadcastLeftJoin(Scan,Scan)",
     )
     cells(both(hashed)) shouldBe cellsOf(expected)
@@ -188,7 +188,7 @@ class TestWideJoin extends AnyFlatSpec with Matchers with WideSuiteSupport:
       left
         .joinColumns(right, 0, 0)
         .filterColumn(1, ColumnCompare(CompareOp.Gt, ColumnLiteral.Int32(1)))
-    ColumnarPlanner.lower(planned.plan).shouldBeEmpty
+    PhysicalPlanner.lower(planned.plan).shouldBeEmpty
     both(planned) shouldBe List.empty[WideRow]
   }
 
@@ -196,10 +196,10 @@ class TestWideJoin extends AnyFlatSpec with Matchers with WideSuiteSupport:
     val joined = overlapping.hashJoinColumns(overlapRight, 0, 0)
     val projected = joined.projectColumns(Vector((0, "k"), (1, "left_v"), (2, "right_v")))
     val limited = joined.limitColumns(1)
-    ColumnarPlanner.lower(projected.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(projected.plan).map(_.shape) shouldBe Some(
       "WideProject(WideHashJoin(Scan,Scan))",
     )
-    ColumnarPlanner.lower(limited.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(limited.plan).map(_.shape) shouldBe Some(
       "WideLimit(WideHashJoin(Scan,Scan))",
     )
     cells(both(projected)) shouldBe cellsOf(
@@ -219,10 +219,10 @@ class TestWideJoin extends AnyFlatSpec with Matchers with WideSuiteSupport:
       ),
     )
     val planned = sorted.filterColumn(0, ColumnCompare(CompareOp.Gt, ColumnLiteral.Int32(0)))
-    ColumnarPlanner.lower(sorted.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(sorted.plan).map(_.shape) shouldBe Some(
       "WideSort(WideHashJoin(Scan,Scan))",
     )
-    ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(planned.plan).map(_.shape) shouldBe Some(
       "WideFilter0(WideSort(WideHashJoin(Scan,Scan)))",
     )
     val rows = both(planned)
@@ -239,7 +239,7 @@ class TestWideJoin extends AnyFlatSpec with Matchers with WideSuiteSupport:
     val left = side(WideInput.strings("k", Array("a")), WideInput.ints("q", Array(1)))
     val right = side(WideInput.strings("k", Array("a")), WideInput.ints("q", Array(2)))
     val joined = left.joinColumns(right, 0, 0)
-    ColumnarPlanner.lower(joined.plan).shouldBeEmpty
+    PhysicalPlanner.lower(joined.plan).shouldBeEmpty
     an[IllegalArgumentException] should be thrownBy joined.collect()
   }
 
@@ -247,7 +247,7 @@ class TestWideJoin extends AnyFlatSpec with Matchers with WideSuiteSupport:
     val left = side(WideInput.ints("k", Array(1)), WideInput.ints("q", Array(1)))
     val right = side(WideInput.longs("k", Array(1L)), WideInput.ints("q", Array(2)))
     val joined = left.joinColumns(right, 0, 0)
-    ColumnarPlanner.lower(joined.plan).shouldBeEmpty
+    PhysicalPlanner.lower(joined.plan).shouldBeEmpty
     an[IllegalArgumentException] should be thrownBy joined.collect()
   }
 

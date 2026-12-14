@@ -53,7 +53,7 @@ object SuiteFixtures extends Assertions:
 
   /** The optimize-on shape string of a collection lowered to a columnar plan. */
   def shape(data: DistCollection[_]): String =
-    ColumnarPlanner.lower(data.plan).map(_.shape).getOrElse(fail("expected a columnar plan"))
+    PhysicalPlanner.lower(data.plan).map(_.shape).getOrElse(fail("expected a columnar plan"))
 
   /** Whether the pair's element at `ordinal` is a boxed Integer, i.e., present. */
   def present(pair: (Int, Int), ordinal: Int): Boolean =
@@ -147,7 +147,7 @@ object SuiteFixtures extends Assertions:
 
   /** The shape string of a lowered collection, or "none" when it stays on the row path. */
   def shapeOrNone(collection: DistCollection[_]): String =
-    ColumnarPlanner.lower(collection.plan).map(_.shape).getOrElse("none")
+    PhysicalPlanner.lower(collection.plan).map(_.shape).getOrElse("none")
 
   def columnar[A](collection: DistCollection[A]): Seq[A] =
     val ran = TypedActs

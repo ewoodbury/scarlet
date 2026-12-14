@@ -89,7 +89,7 @@ class TestSqlIntModulo extends AnyFlatSpec with Matchers with SqlBatch:
     ScarletConf.set(base.copy(columnarExecution = true))
     Sql.run(sql, source) match
       case SqlResult.Rows(result) =>
-        ColumnarPlanner.lower(result.plan).isDefined shouldBe true
+        PhysicalPlanner.lower(result.plan).isDefined shouldBe true
         val sink = new CountingSink
         val rows = ColumnMetrics.withSink(sink) {
           result.collect().toList.map(_.cells)

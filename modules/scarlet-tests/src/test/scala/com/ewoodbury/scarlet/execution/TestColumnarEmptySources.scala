@@ -22,19 +22,19 @@ class TestColumnarEmptySources
 
     val emptyLongs = DistCollection.ofLongs(Array.empty[Long], 2)
     val emptyBools = DistCollection.ofBools(Array.empty[Boolean], 2)
-    ColumnarPlanner.partitioning(emptyInts.plan).map(_.layout) shouldBe Some(columnarLayout)
+    PhysicalPlanner.partitioning(emptyInts.plan).map(_.layout) shouldBe Some(columnarLayout)
     emptyInts.sum shouldBe 0L
     emptyInts.count() shouldBe 0L
-    ColumnarPlanner.partitioning(emptyLongs.plan).map(_.layout) shouldBe Some(columnarLayout)
-    ColumnarPlanner.lower(emptyLongs.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Longs)
+    PhysicalPlanner.partitioning(emptyLongs.plan).map(_.layout) shouldBe Some(columnarLayout)
+    PhysicalPlanner.lower(emptyLongs.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Longs)
     emptyLongs.sum shouldBe 0L
     emptyLongs.count() shouldBe 0L
-    ColumnarPlanner.partitioning(emptyBools.plan).map(_.layout) shouldBe Some(columnarLayout)
-    ColumnarPlanner.lower(emptyBools.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Bools)
+    PhysicalPlanner.partitioning(emptyBools.plan).map(_.layout) shouldBe Some(columnarLayout)
+    PhysicalPlanner.lower(emptyBools.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Bools)
     emptyBools.count() shouldBe 0L
-    ColumnarPlanner.partitioning(emptyDoubles.plan).map(_.layout) shouldBe Some(columnarLayout)
+    PhysicalPlanner.partitioning(emptyDoubles.plan).map(_.layout) shouldBe Some(columnarLayout)
     emptyDoubles.sum shouldBe 0.0
-    ColumnarPlanner.partitioning(emptyStringCollection.plan).map(_.layout) shouldBe Some(
+    PhysicalPlanner.partitioning(emptyStringCollection.plan).map(_.layout) shouldBe Some(
       utf8Layout,
     )
 
@@ -56,7 +56,7 @@ class TestColumnarEmptySources
       Plan.SourceDescriptor.Pairs,
     )
 
-    ColumnarPlanner.partitioning(wrongDescriptor) shouldBe Option.empty[PartitioningInfo]
-    ColumnarPlanner.lower(wrongDescriptor) shouldBe Option.empty[PhysicalOp]
+    PhysicalPlanner.partitioning(wrongDescriptor) shouldBe Option.empty[PartitioningInfo]
+    PhysicalPlanner.lower(wrongDescriptor) shouldBe Option.empty[PhysicalOp]
     DistCollection(wrongDescriptor).sum shouldBe 3L
   }

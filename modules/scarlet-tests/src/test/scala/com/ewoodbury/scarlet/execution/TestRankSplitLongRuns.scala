@@ -79,7 +79,7 @@ class TestRankSplitLongRuns extends AnyFlatSpec with RankSplitRunsSupport[Long]:
       RankSplitLongRuns.lastDirectoryForTest shouldBe ""
       RankSplitRuns.filesWrittenForTest shouldBe 0L
       SpillStore.listForTest(dir) shouldBe Vector.empty[Path]
-      ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some("SortByLongKey(Scan)")
+      PhysicalPlanner.lower(plan).map(_.shape) shouldBe Some("SortByLongKey(Scan)")
     }
   }
 
@@ -100,7 +100,7 @@ class TestRankSplitLongRuns extends AnyFlatSpec with RankSplitRunsSupport[Long]:
       RankSplitLongRuns.mergePassesForTest shouldBe 1L
       Path.of(RankSplitLongRuns.lastDirectoryForTest) shouldBe dir
       SpillStore.listForTest(dir) shouldBe Vector.empty[Path]
-      ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some("SortByLongKey(Scan)")
+      PhysicalPlanner.lower(plan).map(_.shape) shouldBe Some("SortByLongKey(Scan)")
       RankSplitRuns.filesWrittenForTest shouldBe 0L
 
       RankSplitLongRuns.resetForTest()
@@ -508,13 +508,13 @@ class TestRankSplitLongRuns extends AnyFlatSpec with RankSplitRunsSupport[Long]:
     )
 
   private def sourcePairs(plan: Plan[(Long, Long)]): Vector[ColumnBatch] =
-    val lowered = ColumnarPlanner.lower(plan).getOrElse(fail("expected a lowered source"))
+    val lowered = PhysicalPlanner.lower(plan).getOrElse(fail("expected a lowered source"))
     Executor.interpret(lowered) match
       case Executor.Columns.LongPairs(parts) => parts
       case other => fail(s"expected long pairs, got $other")
 
   protected def sortedParts(plan: Plan[_]): Vector[ColumnBatch] =
-    val lowered = ColumnarPlanner.lower(plan).getOrElse(fail("expected a lowered sort"))
+    val lowered = PhysicalPlanner.lower(plan).getOrElse(fail("expected a lowered sort"))
     Executor.interpret(lowered) match
       case Executor.Columns.LongPairs(parts) => parts
       case other => fail(s"expected long pairs, got $other")

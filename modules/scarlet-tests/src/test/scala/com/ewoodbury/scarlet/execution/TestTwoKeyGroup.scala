@@ -177,7 +177,7 @@ class TestTwoKeyGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
         1,
       )
       .groupColumns(0, 1, 2)
-    ColumnarPlanner.lower(table.plan).shouldBeEmpty
+    PhysicalPlanner.lower(table.plan).shouldBeEmpty
     an[IllegalArgumentException] should be thrownBy table.collect()
   }
 

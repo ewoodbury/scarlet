@@ -7,7 +7,7 @@ import com.ewoodbury.scarlet.core.*
 
 /**
  * Bridges the API to the execution engine. A bare source returns its partitions. Plans that
- * [[ColumnarPlanner]] accepts run on the columnar kernels. A `mapPartitions` tail runs that child
+ * [[PhysicalPlanner]] accepts run on the columnar kernels. A `mapPartitions` tail runs that child
  * first, then the row function. A `flatMap` keeps a decoded child only when those partitions equal
  * the row executor's, in order, and then runs the flat-map function. `flatMapValues` uses that
  * same decode and runs the value function. It does not grow a second decoder. An untyped `sortBy`
@@ -79,8 +79,9 @@ class DefaultExecutionService extends ExecutionService {
       throw new IllegalArgumentException("Rel is not executed")
 
     // An element chain, a picked project, an aggregate, sort, distinct, or union with a typed
-    // kind runs on the typed path. Wide SQL leaves the kind unset and stays on [[RelStage]].
-    case Plan.RelOp(rel, _) if RelStage.isElement(rel) || typedColumnar(rel) =>
+    /* kind runs on the typed path. Wide SQL leaves the kind unset and stays on
+     * [[PhysicalPlanner]]. */
+    case Plan.RelOp(rel, _) if PhysicalPlanner.isElement(rel) || typedColumnar(rel) =>
       Executor.act(plan, query, Executor.TypedAction.Collect()).getOrElse(runRow(plan, query))
 
     case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _) if place != JoinPlace.Wide =>
@@ -183,14 +184,14 @@ class DefaultExecutionService extends ExecutionService {
       sources: Vector[Plan[?]],
       query: QueryContext,
   ): Seq[Partition[A]] =
-    RelStage.partitions(rel, sources, query).asInstanceOf[Seq[Partition[A]]]
+    PhysicalPlanner.partitions(rel, sources, query).asInstanceOf[Seq[Partition[A]]]
 
   private def count[A](plan: Plan[A], query: QueryContext): Long =
     plan match
       case Plan.RelOp(_, sources) if sources.isEmpty =>
         throw new IllegalArgumentException("Rel is not executed")
       case Plan.RelOp(rel, _)
-          if RelStage.isElement(rel) || typedColumnar(rel) ||
+          if PhysicalPlanner.isElement(rel) || typedColumnar(rel) ||
             typedSet(rel) =>
         Executor
           .act(plan, query, Executor.TypedAction.Count)
@@ -200,7 +201,7 @@ class DefaultExecutionService extends ExecutionService {
           .act(plan, query, Executor.TypedAction.Count)
           .getOrElse(countAfterMiss(plan, query))
       case Plan.RelOp(rel, sources) =>
-        RelStage.rowCount(rel, sources, query)
+        PhysicalPlanner.rowCount(rel, sources, query)
       case _ =>
         Executor
           .act(plan, query, Executor.TypedAction.Count)
@@ -381,9 +382,9 @@ class DefaultExecutionService extends ExecutionService {
    * first, and its pairs are folded the same way.
    */
   private def groupedSumOnRows(plan: Plan[(Int, Int)], query: QueryContext): Long =
-    val (base, steps) = ColumnarPlanner.peelPairOps(plan)
+    val (base, steps) = PhysicalPlanner.peelPairOps(plan)
     base match
-      case source: Plan.Source[_] if ColumnarPlanner.groupedPairSource(source) =>
+      case source: Plan.Source[_] if PhysicalPlanner.groupedPairSource(source) =>
         foldPartitions(source.partitions, steps)
       case _ =>
         foldPartitions(rowPartitions(plan, query), Nil)
@@ -449,7 +450,8 @@ class DefaultExecutionService extends ExecutionService {
   private def rowPartitions[A](plan: Plan[A], query: QueryContext): Seq[Partition[A]] =
     plan match {
       case source: Plan.Source[A] => source.partitions
-      case Plan.RelOp(rel, _) if RelStage.isElement(rel) || typedColumnar(rel) || typedSet(rel) =>
+      case Plan.RelOp(rel, _)
+          if PhysicalPlanner.isElement(rel) || typedColumnar(rel) || typedSet(rel) =>
         runRow(plan, query)
       case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _) if place != JoinPlace.Wide =>
         runRow(plan, query)

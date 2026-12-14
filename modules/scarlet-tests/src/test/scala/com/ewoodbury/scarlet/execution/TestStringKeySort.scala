@@ -88,7 +88,7 @@ class TestStringKeySort
 
   it should "leave an empty source on the row path and split empty batches in the kernel" in {
     val empty = DistCollection(Seq.empty[(String, Int)], 4).sortByStringKey
-    ColumnarPlanner.lower(empty.plan).shouldBeEmpty
+    PhysicalPlanner.lower(empty.plan).shouldBeEmpty
     collect(empty) shouldBe List.empty[(String, Int)]
     rowOf(empty) shouldBe List.empty[(String, Int)]
 
@@ -173,14 +173,14 @@ class TestStringKeySort
       twice,
     )
 
-    ColumnarPlanner.lower(above.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(above.plan).map(_.shape) shouldBe Some(
       "FilterRow(SortByStringKey(Scan))",
     )
     TypedActs.tryTake(above.plan, 1).shouldBeEmpty
     collect(above) shouldBe rowOf(above)
     collect(above) shouldBe Seq("" -> 4, "a" -> 3, "b" -> 2)
     stayed.foreach { collection =>
-      ColumnarPlanner.lower(collection.plan).shouldBeEmpty
+      PhysicalPlanner.lower(collection.plan).shouldBeEmpty
       collect(collection) shouldBe rowOf(collection)
     }
     collect(sorted.values) shouldBe Seq(5, 6, 12, 13, 2, 8, 14, 1, 3, 9, 10, 4, 7, 11)
@@ -216,10 +216,10 @@ class TestStringKeySort
       .filter((pair: (String, Int)) => pair._2 != 1)
       .sortByStringKey
 
-    ColumnarPlanner.lower(filtered.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(filtered.plan).map(_.shape) shouldBe Some(
       "SortByStringKey(FilterRow(Scan))",
     )
-    ColumnarPlanner.lower(mapped.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(mapped.plan).map(_.shape) shouldBe Some(
       "SortByStringKey(Project(Scan))",
     )
     collect(filtered) shouldBe rowOf(filtered)
@@ -237,17 +237,17 @@ class TestStringKeySort
     StringRankSplitRuns.filesWrittenForTest shouldBe 0L
     val projected = mixed.map(identity)
     val project =
-      ColumnarPlanner.lower(projected.plan).getOrElse(fail("expected a string-pair project"))
+      PhysicalPlanner.lower(projected.plan).getOrElse(fail("expected a string-pair project"))
     val batches =
       StringPairWalk.batches(Executor.interpret(project))
     val direct = StringRankSplit.sortAndSplit(
       batches,
-      ColumnarPlanner.shuffleWidth,
-      ColumnarPlanner.parallelism,
+      PhysicalPlanner.shuffleWidth,
+      PhysicalPlanner.parallelism,
     )
     direct.flatMap(batch => BatchCodec.decodeStringPairs(batch)) shouldBe again
-    ColumnarPlanner.lower(twice.plan).shouldBeEmpty
-    ColumnarPlanner.lower(above.plan).shouldBeEmpty
+    PhysicalPlanner.lower(twice.plan).shouldBeEmpty
+    PhysicalPlanner.lower(above.plan).shouldBeEmpty
     collect(twice) shouldBe rowOf(twice)
     collect(above) shouldBe rowOf(above)
   }
@@ -258,20 +258,20 @@ class TestStringKeySort
     val above = scan.filterKeys(blankKey)
     val underMap = mixed.mapValues((value: Int) => value + 1).filterKeys(blankKey)
 
-    ColumnarPlanner.lower(scan.plan).map(_.shape) shouldBe Some("SortByStringKey(Scan)")
-    ColumnarPlanner.lower(sorted.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(scan.plan).map(_.shape) shouldBe Some("SortByStringKey(Scan)")
+    PhysicalPlanner.lower(sorted.plan).map(_.shape) shouldBe Some(
       "SortByStringKey(FilterKey(Scan))",
     )
     collect(sorted) shouldBe rowOf(sorted)
-    ColumnarPlanner.lower(above.plan).shouldBeEmpty
+    PhysicalPlanner.lower(above.plan).shouldBeEmpty
     collect(above) shouldBe rowOf(above)
-    ColumnarPlanner.lower(underMap.plan).map(_.shape) shouldBe Some("FilterKey(MapValue(Scan))")
-    ColumnarPlanner.lower(underMap.sortByStringKey.plan).shouldBeEmpty
+    PhysicalPlanner.lower(underMap.plan).map(_.shape) shouldBe Some("FilterKey(MapValue(Scan))")
+    PhysicalPlanner.lower(underMap.sortByStringKey.plan).shouldBeEmpty
   }
 
   it should "report range distribution, ascending order, and SortByStringKey(Scan)" in {
     val sorted = mixed.sortByStringKey
-    val info = ColumnarPlanner.partitioning(sorted.plan).getOrElse(fail("expected a layout"))
+    val info = PhysicalPlanner.partitioning(sorted.plan).getOrElse(fail("expected a layout"))
 
     sorted.plan match
       case Plan.RelOp(Rel.Sort(Rel.ElemScan(_), keys, Some(SortKind.StringKey)), _) =>
@@ -283,8 +283,8 @@ class TestStringKeySort
     )
     info.ordering shouldBe OrderingTag.Sorted(PartitioningInfo.RowKeyOrdinals, Seq(true))
     info.layout shouldBe Layout.StringPair(ScarletConf.get.columnarBatchSize)
-    ColumnarPlanner.lower(sorted.plan).map(_.shape) shouldBe Some("SortByStringKey(Scan)")
-    ColumnarPlanner.lower(sorted.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.StringPairs)
+    PhysicalPlanner.lower(sorted.plan).map(_.shape) shouldBe Some("SortByStringKey(Scan)")
+    PhysicalPlanner.lower(sorted.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.StringPairs)
   }
 
   it should "agree when the kernel runs on one worker or several" in {
@@ -393,7 +393,7 @@ class TestStringKeySort
     }
 
   private def sortedParts(plan: Plan[(String, Int)]): Vector[ColumnBatch] =
-    val lowered = ColumnarPlanner.lower(plan).getOrElse(fail("expected a lowered sort"))
+    val lowered = PhysicalPlanner.lower(plan).getOrElse(fail("expected a lowered sort"))
     Executor.interpret(lowered) match
       case Executor.Columns.StringPairs(parts) => parts
       case other => fail(s"expected string pairs, got $other")

@@ -88,10 +88,10 @@ private[execution] object IntPairFilterEncode:
           case _ => None
 
   private def accumulate(parts: Vector[IntPairArrays], mode: Mode): JoinKeyCount.Table =
-    val work = jobs(parts, ColumnarPlanner.batchSize)
+    val work = jobs(parts, PhysicalPlanner.batchSize)
     if (work.isEmpty) then JoinKeyCount.fresh()
     else
-      val workers = ColumnarPlanner.parallelism
+      val workers = PhysicalPlanner.parallelism
       val slots = math.min(math.max(workers, 1), work.length)
       val tables = Array.tabulate(slots)(_ => JoinKeyCount.fresh())
       val _ = MorselScheduler.mapByThread(work, workers) { (id, job) =>
@@ -201,8 +201,8 @@ private[execution] object IntPairFilterEncode:
     else new Generic(slots)
 
   private def encode(parts: Vector[IntPairArrays], gate: Gate): Vector[ColumnBatch] =
-    val batchSize = ColumnarPlanner.batchSize
-    val workers = ColumnarPlanner.parallelism
+    val batchSize = PhysicalPlanner.batchSize
+    val workers = PhysicalPlanner.parallelism
     val work = jobs(parts, batchSize)
     val chunks = MorselScheduler.map(work, workers)((_, job) => filter(job, gate))
     stitch(parts.length, chunks)

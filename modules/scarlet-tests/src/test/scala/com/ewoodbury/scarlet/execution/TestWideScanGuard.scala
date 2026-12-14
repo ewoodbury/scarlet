@@ -21,7 +21,7 @@ class TestWideScanGuard extends AnyFlatSpec with Matchers:
     Plan.Source[WideRow](Seq(Partition(table)), Plan.SourceDescriptor.Columns)
 
   private def lowered(schema: Schema, source: Plan[?]): Option[PhysicalOp] =
-    val (op, rest) = RelStage.physical(Rel.Scan(schema), Vector(source))
+    val (op, rest) = PhysicalPlanner.physical(Rel.Scan(schema), Vector(source))
     rest shouldBe empty
     op
 

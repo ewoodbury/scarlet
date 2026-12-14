@@ -271,8 +271,8 @@ class TestTrailingProject
 
     armStudy()
     ColumnMetrics.withSink(new CountingSink) {
-      ColumnarPlanner.lower(chained.plan) shouldBe Option.empty[PhysicalOp]
-      ColumnarPlanner.partitioning(chained.plan) shouldBe Option.empty[PartitioningInfo]
+      PhysicalPlanner.lower(chained.plan) shouldBe Option.empty[PhysicalOp]
+      PhysicalPlanner.partitioning(chained.plan) shouldBe Option.empty[PartitioningInfo]
       TypedActs.tryRun(chained.plan) shouldBe Option.empty[Seq[Partition[Long]]]
       TypedActs.tryCount(chained.plan) shouldBe Option.empty[Long]
       TypedActs.trySumInt(chained.plan) shouldBe Option.empty[Long]
@@ -421,7 +421,7 @@ class TestTrailingProject
     finally ScarletConf.set(saved)
 
   private def shape[A](collection: DistCollection[A]): String =
-    ColumnarPlanner
+    PhysicalPlanner
       .lower(collection.plan)
       .map(_.shape)
       .getOrElse(fail("plan stayed on the row path"))

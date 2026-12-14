@@ -6,7 +6,7 @@ import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.Plan
 import com.ewoodbury.scarlet.execution.schema.*
 
-import ColumnarPlanner.{batchSize, shuffleWidth}
+import PhysicalPlanner.{batchSize, shuffleWidth}
 
 /**
  * Facts every family planner shares: partitioning and layout of a planned [[PhysicalOp]] (read by
@@ -465,14 +465,14 @@ private[execution] object PlanInfo:
   final case class Described(root: PhysicalOp, choice: KernelChoice)
 
   def describe(plan: Plan[_], query: QueryContext): Option[Described] =
-    ColumnarPlanner.lower(plan, query).map { root =>
+    PhysicalPlanner.lower(plan, query).map { root =>
       Described(root, rootChoice(root))
     }
 
   /**
    * Tag an already lowered root.
    *
-   * Same match as [[describe]]. Does not call [[ColumnarPlanner.lower]], so a parent can compare a
+   * Same match as [[describe]]. Does not call [[PhysicalPlanner.lower]], so a parent can compare a
    * binder tag while it is itself inside that lower.
    */
   private[execution] def tag(root: PhysicalOp): KernelChoice = rootChoice(root)

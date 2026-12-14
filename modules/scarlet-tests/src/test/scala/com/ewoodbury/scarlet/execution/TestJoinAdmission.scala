@@ -107,14 +107,14 @@ class TestJoinAdmission
     checksum shouldBe CrossEngineShapes.sumChecksum(row(summed.collect()))
     val longest =
       projected.reduceByKey((leftSum: Long, rightSum: Long) => math.max(leftSum, rightSum))
-    ColumnarPlanner.lower(longest.plan).shouldBeEmpty
+    PhysicalPlanner.lower(longest.plan).shouldBeEmpty
     longest.collect().toMap shouldBe row(longest.collect().toMap)
     val nested = joined
       .map { case (key, pair) => (key, pair) }
       .reduceByKey((leftPair: (Int, Int), rightPair: (Int, Int)) =>
         (leftPair._1 + rightPair._1, leftPair._2 + rightPair._2),
       )
-    ColumnarPlanner.lower(nested.plan).shouldBeEmpty
+    PhysicalPlanner.lower(nested.plan).shouldBeEmpty
     nested.collect().toMap shouldBe row(nested.collect().toMap)
   }
 
@@ -149,7 +149,7 @@ class TestJoinAdmission
       case Output.IntLongPairs(_) => fail("int-long map values are not join columns")
       case Output.Opaque(reason) => fail(reason)
     columns.exists(absent) shouldBe true
-    ColumnarPlanner.lower(outer.countByKey.plan).shouldBeEmpty
+    PhysicalPlanner.lower(outer.countByKey.plan).shouldBeEmpty
     PlanAggregate
       .choiceFor(
         bound.op,
@@ -162,9 +162,9 @@ class TestJoinAdmission
   "a source ScanLowering refuses" should "not count through a join" in {
     val refused = DistCollection(Plan.Source(Seq(Partition(Seq(nullPair)))))
     val right = pairs(Array(1), Array(10))
-    ColumnarPlanner.lower(refused.plan).shouldBeEmpty
-    ColumnarPlanner.lower(refused.join(right).plan).shouldBeEmpty
-    ColumnarPlanner.lower(refused.join(right).countByKey.plan).shouldBeEmpty
+    PhysicalPlanner.lower(refused.plan).shouldBeEmpty
+    PhysicalPlanner.lower(refused.join(right).plan).shouldBeEmpty
+    PhysicalPlanner.lower(refused.join(right).countByKey.plan).shouldBeEmpty
   }
 
   "sumJoinLeft" should "stay JoinProbeSum" in {
@@ -187,7 +187,7 @@ class TestJoinAdmission
     PlanInfo.Bound.of(lowered(plan), Vector.empty, ReducerWitness.NotApplicable)
 
   private def lowered(plan: Plan[_]): PhysicalOp =
-    ColumnarPlanner.lower(plan).getOrElse(fail(s"expected a root for $plan"))
+    PhysicalPlanner.lower(plan).getOrElse(fail(s"expected a root for $plan"))
 
   private def threeInts(bound: Bound, kernel: KernelChoice): Unit =
     bound.kernel shouldBe kernel

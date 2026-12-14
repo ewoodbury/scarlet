@@ -1,7 +1,7 @@
 # DAG Scheduler
 
 The `DAGScheduler` is the row path only, after the planner declines. A plan that
-`ColumnarPlanner.tryRun` does not accept is compiled into a stage graph and executed through it.
+`PhysicalPlanner.tryRun` does not accept is compiled into a stage graph and executed through it.
 
 ## Responsibilities
 

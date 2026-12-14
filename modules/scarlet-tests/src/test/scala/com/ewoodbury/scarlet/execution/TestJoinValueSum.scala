@@ -43,7 +43,7 @@ class TestJoinValueSum
 
   "filter-joinsum" should "sum the written value pair and match the row path" in {
     val joined = crossJoin(4096)
-    ColumnarPlanner.lower(joined.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(joined.plan).map(_.shape) shouldBe Some(
       "HashJoin(Exchange(FilterValue(FilterKey(Scan))), Exchange(Scan))",
     )
 
@@ -114,7 +114,7 @@ class TestJoinValueSum
   }
 
   private def interpreted(joined: DistCollection[(Int, (Int, Int))]) =
-    val op = ColumnarPlanner.lower(joined.plan).getOrElse(fail("join did not lower"))
+    val op = PhysicalPlanner.lower(joined.plan).getOrElse(fail("join did not lower"))
     Executor.interpret(op) match
       case Executor.Columns.Triples(parts) => parts
       case other => fail(s"join published $other")

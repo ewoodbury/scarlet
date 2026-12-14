@@ -23,7 +23,7 @@ class TestLongStringCountSum extends AnyFlatSpec with Matchers with ColumnarExec
       Array(4L, 1L, 5L, 3L, -1L),
       3,
     )
-    ColumnarPlanner.lower(data.countSumByLongKey.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(data.countSumByLongKey.plan).map(_.shape) shouldBe Some(
       "LongCountSum(Exchange(Scan))",
     )
     agrees(data.countSumByLongKey) shouldBe Map(
@@ -45,7 +45,7 @@ class TestLongStringCountSum extends AnyFlatSpec with Matchers with ColumnarExec
       ),
       3,
     )
-    ColumnarPlanner.lower(data.countSumByLongKey.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(data.countSumByLongKey.plan).map(_.shape) shouldBe Some(
       "LongCountSum(Exchange(Scan))",
     )
     agrees(data.countSumByLongKey) shouldBe Map(
@@ -57,7 +57,7 @@ class TestLongStringCountSum extends AnyFlatSpec with Matchers with ColumnarExec
 
   "countSumByStringKey" should "keep an empty string and skip a null value" in {
     val data = stringSource()
-    ColumnarPlanner.lower(data.countSumByStringKey.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(data.countSumByStringKey.plan).map(_.shape) shouldBe Some(
       "StringCountSum(Exchange(Scan))",
     )
     agrees(data.countSumByStringKey) shouldBe Map(
@@ -69,7 +69,7 @@ class TestLongStringCountSum extends AnyFlatSpec with Matchers with ColumnarExec
 
   "countSumByKey" should "still lower an owned int pair scan" in {
     val data = DistCollection.ofIntPairs(Array(1, 1, 2), Array(4, 5, 3), 2)
-    ColumnarPlanner.lower(data.countSumByKey.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(data.countSumByKey.plan).map(_.shape) shouldBe Some(
       "CountSum(Exchange(Scan))",
     )
   }
@@ -82,7 +82,7 @@ class TestLongStringCountSum extends AnyFlatSpec with Matchers with ColumnarExec
       }
       (row._1, folded._1, folded._2)
     }
-    ColumnarPlanner.lower(mapped.plan).map(_.shape) match
+    PhysicalPlanner.lower(mapped.plan).map(_.shape) match
       case Some(shape) => shape.contains("LongCountSum") shouldBe false
       case None => succeed
   }

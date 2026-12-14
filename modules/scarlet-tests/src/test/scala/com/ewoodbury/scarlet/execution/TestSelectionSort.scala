@@ -256,12 +256,12 @@ class TestSelectionSort extends SelectionSortSupport:
     shape(sorted) shouldBe "SortByIntKey(Scan)"
     collect(sorted) shouldBe row(sorted.collect().toSeq)
     val direct = published {
-      val scan = ColumnarPlanner.lower(source.plan).getOrElse(fail("expected a scan"))
+      val scan = PhysicalPlanner.lower(source.plan).getOrElse(fail("expected a scan"))
       val batches = RunNarrow.pairsOf(Executor.interpret(scan))
       RankSplitRuns.sortAndSplit(
         batches,
-        ColumnarPlanner.shuffleWidth,
-        ColumnarPlanner.parallelism,
+        PhysicalPlanner.shuffleWidth,
+        PhysicalPlanner.parallelism,
         ScarletConf.get,
       )
     }
@@ -366,7 +366,7 @@ class TestSelectionSort extends SelectionSortSupport:
     again shouldBe Seq(3 -> 20, 4 -> 30)
     IntPairProject.publishedForTest should be > 0
     RankSplit.mergePassesForTest should be > 0
-    val filterOp = ColumnarPlanner.lower(keyed.plan).getOrElse(fail("expected a slot sort")) match
+    val filterOp = PhysicalPlanner.lower(keyed.plan).getOrElse(fail("expected a slot sort")) match
       case PhysicalOp.Sort(inner, SortForm.SortByIntKey) => inner
       case _ => fail("expected SortByIntKey")
     FilterChain
@@ -403,7 +403,7 @@ class TestSelectionSort extends SelectionSortSupport:
     under.take(1) shouldBe List(2 -> 31)
 
     val project =
-      ColumnarPlanner.lower(shifted.plan).getOrElse(fail("expected a value sort")) match
+      PhysicalPlanner.lower(shifted.plan).getOrElse(fail("expected a value sort")) match
         case PhysicalOp.Sort(child, SortForm.SortByIntValueDesc) => child
         case _ => fail("expected SortByIntValueDesc")
     FilterChain
@@ -461,7 +461,7 @@ class TestSelectionSort extends SelectionSortSupport:
     under.take(1) shouldBe List(3 -> 30)
 
     val mapped =
-      ColumnarPlanner.lower(keyedDesc.plan).getOrElse(fail("expected a value sort")) match
+      PhysicalPlanner.lower(keyedDesc.plan).getOrElse(fail("expected a value sort")) match
         case PhysicalOp.Sort(child, SortForm.SortByIntValueDesc) => child
         case _ => fail("expected SortByIntValueDesc")
     FilterChain
@@ -540,7 +540,7 @@ class TestSelectionSort extends SelectionSortSupport:
     collect(under) shouldBe row(under.collect().toSeq)
 
     val mapped =
-      ColumnarPlanner.lower(slotAboveMap.plan).getOrElse(fail("expected a value sort")) match
+      PhysicalPlanner.lower(slotAboveMap.plan).getOrElse(fail("expected a value sort")) match
         case PhysicalOp.Sort(child, SortForm.SortByIntValueDesc) => child
         case _ => fail("expected SortByIntValueDesc")
     FilterChain
@@ -636,7 +636,7 @@ class TestSelectionSort extends SelectionSortSupport:
     collect(under) shouldBe row(under.collect().toSeq)
 
     val mapped =
-      ColumnarPlanner.lower(mappedKey.plan).getOrElse(fail("expected a key sort")) match
+      PhysicalPlanner.lower(mappedKey.plan).getOrElse(fail("expected a key sort")) match
         case PhysicalOp.Sort(child, SortForm.SortByIntKey) => child
         case _ => fail("expected SortByIntKey")
     FilterChain

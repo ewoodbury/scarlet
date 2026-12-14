@@ -33,7 +33,7 @@ class TestStringKeyJoin extends KeyedJoinSuite[String, Int]("string"):
     val expected = Seq("a" -> ((1, 10)), "b" -> ((2, 20)))
     val union = joined.union(joined)
 
-    ColumnarPlanner.lower(union.plan).map(_.shape).getOrElse(fail("union did not lower")) should
+    PhysicalPlanner.lower(union.plan).map(_.shape).getOrElse(fail("union did not lower")) should
       startWith("Union(")
     val columnar = union.collect().toList
     columnar should contain theSameElementsAs expected ++ expected
@@ -108,10 +108,10 @@ class TestStringKeyJoin extends KeyedJoinSuite[String, Int]("string"):
     val emptyProbe = present.join(other.filterKeys((_: String) => false))
     val unmatched = present.join(DistCollection(Seq("c" -> 3, "d" -> 4), 2))
 
-    ColumnarPlanner.lower(emptyBuild.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(emptyBuild.plan).map(_.shape) shouldBe Some(
       "StringBroadcastJoin(FilterKey(Scan), Scan)",
     )
-    ColumnarPlanner.lower(emptyProbe.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(emptyProbe.plan).map(_.shape) shouldBe Some(
       "StringHashJoin(Exchange(Scan), Exchange(FilterKey(Scan)))",
     )
     agree(emptyBuild, Seq.empty)
@@ -151,10 +151,10 @@ class TestStringKeyJoin extends KeyedJoinSuite[String, Int]("string"):
       .filterValues((value: Int) => value > 0)
       .join(DistCollection(Seq("a" -> 5), 1))
 
-    ColumnarPlanner.lower(joined.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(joined.plan).map(_.shape) shouldBe Some(
       "StringHashJoin(Exchange(FilterKey(Scan)), Exchange(MapValue(Scan)))",
     )
-    ColumnarPlanner.lower(byValue.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(byValue.plan).map(_.shape) shouldBe Some(
       "StringBroadcastJoin(FilterValue(Scan), Scan)",
     )
     agree(joined, Seq("a" -> ((1, 11)), "a" -> ((3, 11))))
@@ -167,9 +167,9 @@ class TestStringKeyJoin extends KeyedJoinSuite[String, Int]("string"):
     val values = joined.values
     val filtered = joined.filter { case (_, (left, _)) => left > 0 }
 
-    ColumnarPlanner.lower(keys.plan) shouldBe Option.empty[PhysicalOp]
-    ColumnarPlanner.lower(values.plan) shouldBe Option.empty[PhysicalOp]
-    ColumnarPlanner.lower(filtered.plan) shouldBe Option.empty[PhysicalOp]
+    PhysicalPlanner.lower(keys.plan) shouldBe Option.empty[PhysicalOp]
+    PhysicalPlanner.lower(values.plan) shouldBe Option.empty[PhysicalOp]
+    PhysicalPlanner.lower(filtered.plan) shouldBe Option.empty[PhysicalOp]
     keys.collect().toList should contain theSameElementsAs row(keys.collect().toList)
     values.collect().toList should contain theSameElementsAs row(values.collect().toList)
     filtered.collect().toList should contain theSameElementsAs row(filtered.collect().toList)
@@ -180,7 +180,7 @@ class TestStringKeyJoin extends KeyedJoinSuite[String, Int]("string"):
       Plan.Source(Seq(Partition(Seq("red" -> 1, erasedNullValue("red"))))),
     )
     val joined = source.join(DistCollection(Seq("red" -> 2), 1))
-    ColumnarPlanner.lower(joined.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(joined.plan).map(_.shape) shouldBe Some(
       "StringBroadcastJoin(Scan, Scan)",
     )
     TypedActs.tryRun(joined.plan).isDefined shouldBe true
@@ -289,7 +289,7 @@ class TestStringKeyJoin extends KeyedJoinSuite[String, Int]("string"):
     DistCollection(Seq("a" -> 100, "a" -> 101, "c" -> 30), 1)
   override protected def budgetEstimate: (Int, Long) =
     val rightOp =
-      ColumnarPlanner.lower(budgetRight.plan).getOrElse(fail("right scan did not lower"))
+      PhysicalPlanner.lower(budgetRight.plan).getOrElse(fail("right scan did not lower"))
     val batches = Executor.interpret(rightOp) match
       case Executor.Columns.StringPairs(parts) => parts
       case other => fail(s"expected string pairs, got $other")
@@ -313,7 +313,7 @@ class TestStringKeyJoin extends KeyedJoinSuite[String, Int]("string"):
     val columnar = joined.collect().toList
     columnar should contain theSameElementsAs expected
     columnar should contain theSameElementsAs row(joined.collect().toList)
-    ColumnarPlanner.lower(joined.plan) match
+    PhysicalPlanner.lower(joined.plan) match
       case Some(PhysicalOp.TypedJoin(_, _, KernelChoice.StringHashJoin, _, _)) =>
         val parts = tripleBatches(joined.plan)
         parts.length shouldBe ScarletConf.get.defaultShufflePartitions
@@ -325,7 +325,7 @@ class TestStringKeyJoin extends KeyedJoinSuite[String, Int]("string"):
 
   override protected def tripleBatches(plan: Plan[_]): Vector[ColumnBatch] =
     val lowered =
-      ColumnarPlanner.lower(plan).getOrElse(fail(s"expected a lowered plan, got $plan"))
+      PhysicalPlanner.lower(plan).getOrElse(fail(s"expected a lowered plan, got $plan"))
     Executor.interpret(lowered) match
       case Executor.Columns.StringTriples(parts) => parts
       case other => fail(s"expected string triples, got $other")

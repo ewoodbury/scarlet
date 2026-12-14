@@ -43,12 +43,12 @@ private[execution] object Executor:
    */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   def act[R](plan: Plan[_], query: QueryContext, action: TypedAction[R]): Option[R] =
-    ColumnarPlanner.inQuery[Option[R]](query) {
+    PhysicalPlanner.inQuery[Option[R]](query) {
       action match
-        case TypedAction.GroupedSum => ColumnarPlanner.groupedSum(plan, query)
+        case TypedAction.GroupedSum => RunAction.groupedSum(plan, query)
         case TypedAction.Take(n) if n <= 0 => Some(Seq.empty[Any]).asInstanceOf[Option[R]]
         case other =>
-          ColumnarPlanner.accepted(plan, query).flatMap(op => finish[R](plan, op, query, other))
+          PhysicalPlanner.accepted(plan, query).flatMap(op => finish[R](plan, op, query, other))
     }
 
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
@@ -59,13 +59,13 @@ private[execution] object Executor:
       action: TypedAction[R],
   ): Option[R] =
     val done: Option[Any] = action match
-      case TypedAction.Collect() => ColumnarPlanner.runLowered(plan, op, query)
+      case TypedAction.Collect() => RunAction.runLowered(plan, op, query)
       case TypedAction.Count => count(plan, op)
-      case TypedAction.SumInt => when(ColumnarPlanner.isInt(op))(ColumnarPlanner.sumInt(plan, op))
+      case TypedAction.SumInt => when(RunAction.isInt(op))(RunAction.sumInt(plan, op))
       case TypedAction.SumLong =>
-        when(ColumnarPlanner.isLong(op))(ColumnarPlanner.sumLong(plan, op))
+        when(RunAction.isLong(op))(RunAction.sumLong(plan, op))
       case TypedAction.SumDouble =>
-        when(ColumnarPlanner.isFloat(op))(ColumnarPlanner.sumDouble(plan, op))
+        when(RunAction.isFloat(op))(RunAction.sumDouble(plan, op))
       case TypedAction.SumFloat =>
         // A float32 total is a `Float`. Null slots are skipped.
         when(op.kind eq PhysicalOp.Kind.Float32s)(
@@ -75,7 +75,7 @@ private[execution] object Executor:
       case TypedAction.Take(n) =>
         // The rows are the prefix [[interpret]] already returns, not a second decoder.
         enter()
-        try ColumnarPlanner.takeAccepted(plan, op, n)
+        try RunAction.takeAccepted(plan, op, n)
         catch case _: ColumnarFallback => None
       case TypedAction.GroupedSum => None
     done.asInstanceOf[Option[R]]
@@ -95,11 +95,11 @@ private[execution] object Executor:
       RunNarrow
         .trailingCount(plan, op)
         .orElse(
-          Option.when(ColumnarPlanner.countsFilteredPairs(op))(
-            ColumnarPlanner.countFilteredPairs(op),
+          Option.when(RunAction.countsFilteredPairs(op))(
+            RunAction.countFilteredPairs(op),
           ),
         )
-        .orElse(ColumnarPlanner.finishedCount(plan, op))
+        .orElse(RunAction.finishedCount(plan, op))
     catch case _: ColumnarFallback => None
 
   /** `value` when `matches`; a [[ColumnarFallback]] is [[scala.None]]. */
@@ -181,7 +181,7 @@ private[execution] object Executor:
   /**
    * Runs a lowered [[PhysicalOp]] tree and encodes source partitions into columns.
    *
-   * Named erasure boundary, shared with [[ColumnarPlanner]]. [[ColumnarPlanner.lower]] chooses the
+   * Named erasure boundary, shared with [[PhysicalPlanner]]. [[PhysicalPlanner.lower]] chooses the
    * tree and does not call user functions. [[interpret]] walks that tree and applies the operator
    * recorded on each node. An op with no arm throws `IllegalStateException`, which
    * [[Executor.act]] does not turn into a row-path fallback. A broadcast build table above

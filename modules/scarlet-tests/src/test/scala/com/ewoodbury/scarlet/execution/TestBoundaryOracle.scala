@@ -38,7 +38,7 @@ class TestBoundaryOracle
   "an int-pair scan under mapValues to string" should "skip the row child" in {
     val scanned = scanPairs
     val mapped = scanned.mapValues[Int, Int, String]((value: Int) => value.toString)
-    ColumnarPlanner.lower(mapped.plan).isDefined shouldBe false
+    PhysicalPlanner.lower(mapped.plan).isDefined shouldBe false
     val sink = new CountingSink
     val found = ColumnMetrics.withSink(sink) {
       ScarletRuntime.get.shuffle.clear()
@@ -51,19 +51,19 @@ class TestBoundaryOracle
 
   "an int scan under flatMap" should "skip the row child" in {
     val mapped = scanInts.flatMap((n: Int) => Seq(n, n + 10))
-    ColumnarPlanner.lower(mapped.plan).isDefined shouldBe false
+    PhysicalPlanner.lower(mapped.plan).isDefined shouldBe false
     kept(mapped, 1L)
   }
 
   "an int-pair scan under flatMapValues" should "skip the row child" in {
     val mapped = scanPairs.flatMapValues((value: Int) => Seq(value, value + 1))
-    ColumnarPlanner.lower(mapped.plan).isDefined shouldBe false
+    PhysicalPlanner.lower(mapped.plan).isDefined shouldBe false
     kept(mapped, 1L)
   }
 
   "an int scan under sortBy" should "skip the row child" in {
     val sorted = unsortedInts.sortBy((n: Int) => n)
-    ColumnarPlanner.lower(sorted.plan).isDefined shouldBe false
+    PhysicalPlanner.lower(sorted.plan).isDefined shouldBe false
     kept(sorted, 1L) shouldBe Seq(1, 2, 3, 4)
   }
 
@@ -71,19 +71,19 @@ class TestBoundaryOracle
     val left = pairScan
     val right = latePairs
     val grouped = left.cogroup(right)
-    ColumnarPlanner.lower(grouped.plan).isDefined shouldBe false
+    PhysicalPlanner.lower(grouped.plan).isDefined shouldBe false
     kept(grouped, 2L)
   }
 
   "an int scan under map to long" should "skip the row child and stay unlowered" in {
     val mapped = scanInts.map((value: Int) => value.toLong)
-    ColumnarPlanner.lower(mapped.plan).isDefined shouldBe false
+    PhysicalPlanner.lower(mapped.plan).isDefined shouldBe false
     kept(mapped, 1L)
   }
 
   "an int mapValues to long" should "stay on its kernel and off the boundary" in {
     val mapped = pairScan.mapValues[Int, Int, Long]((value: Int) => value.toLong)
-    ColumnarPlanner.lower(mapped.plan) match
+    PhysicalPlanner.lower(mapped.plan) match
       case Some(_: PhysicalOp.IntLongMapValue) => succeed
       case other => fail(s"expected an IntLongMapValue root, got $other")
     val found = mapped.collect().toSeq

@@ -8,8 +8,8 @@ import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.execution.{
-  ColumnarPlanner,
   ExecutionModuleSupport,
+  PhysicalPlanner,
   SpillSuiteSupport,
   TypedActs,
 }
@@ -151,7 +151,7 @@ class TestStringGroupByKeySpill extends AnyFlatSpec with Matchers with SpillSuit
     )
     val grouped = source.groupByKey
     withConf(enabled = true, budget = 1L, partitions = 1) { dir =>
-      ColumnarPlanner.lower(grouped.plan).map(_.shape) shouldBe Some(
+      PhysicalPlanner.lower(grouped.plan).map(_.shape) shouldBe Some(
         "GroupByKey(Exchange(Scan))",
       )
       val refused = the[IllegalArgumentException] thrownBy {
@@ -200,7 +200,7 @@ class TestStringGroupByKeySpill extends AnyFlatSpec with Matchers with SpillSuit
         val collected = valuesByKey(filtered.collect())
         collected -> ColumnMetrics.batchCount
       }
-      val shape = ColumnarPlanner.lower(filtered.plan).map(_.shape).getOrElse(fail("row path"))
+      val shape = PhysicalPlanner.lower(filtered.plan).map(_.shape).getOrElse(fail("row path"))
       shape shouldBe "GroupByKey(Exchange(FilterValue(FilterKey(Scan))))"
       batches should be > 0L
       found shouldBe valuesByKey(row(filtered.collect()))

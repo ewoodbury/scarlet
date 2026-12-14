@@ -134,15 +134,15 @@ class TestIntLongKeys
       .mapValues((value: Int) => value.toLong)
     val filtered = widened.filterValues((value: Long) => value > 0L)
 
-    ColumnarPlanner.lower(widened.mapValues((value: Long) => value.toInt).plan).shouldBeEmpty
-    ColumnarPlanner
+    PhysicalPlanner.lower(widened.mapValues((value: Long) => value.toInt).plan).shouldBeEmpty
+    PhysicalPlanner
       .lower(
         widened.mapValues((value: Long) => value.toDouble).plan,
       )
       .shouldBeEmpty
-    ColumnarPlanner.lower(filtered.countByKey.plan).shouldBeEmpty
-    ColumnarPlanner.lower(filtered.groupByKey.plan).shouldBeEmpty
-    ColumnarPlanner
+    PhysicalPlanner.lower(filtered.countByKey.plan).shouldBeEmpty
+    PhysicalPlanner.lower(filtered.groupByKey.plan).shouldBeEmpty
+    PhysicalPlanner
       .lower(
         widened.reduceByKey[Int, Long]((left: Long, _: Long) => left).plan,
       )

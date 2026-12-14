@@ -183,7 +183,7 @@ class TestTypeCoverage
     summed shouldBe 35L
     pairs.groupedSum shouldBe summed
     TypedActs.tryGroupedSum(pairs.plan) shouldBe Some(summed)
-    ColumnarPlanner.partitioning(pairs.plan).isDefined shouldBe true
+    PhysicalPlanner.partitioning(pairs.plan).isDefined shouldBe true
     TypedActs.trySumInt(pairs.plan) shouldBe Option.empty[Long]
     TypedActs.trySumLong(pairs.plan) shouldBe Option.empty[Long]
     TypedActs.trySumDouble(pairs.plan) shouldBe Option.empty[Double]
@@ -193,8 +193,8 @@ class TestTypeCoverage
     refuse(mixed.plan)
 
     val longPairs = DistCollection(Seq((1L, 10L), (1L, 5L)), Partitions)
-    ColumnarPlanner.lower(longPairs.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.LongPairs)
-    ColumnarPlanner.partitioning(longPairs.plan).isDefined shouldBe true
+    PhysicalPlanner.lower(longPairs.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.LongPairs)
+    PhysicalPlanner.partitioning(longPairs.plan).isDefined shouldBe true
     TypedActs.tryRun(longPairs.plan).isDefined shouldBe true
     TypedActs.tryCount(longPairs.plan) shouldBe Some(2L)
     TypedActs.trySumInt(longPairs.plan) shouldBe Option.empty[Long]
@@ -214,10 +214,10 @@ class TestTypeCoverage
       grouped.collect().map { case (key, values) => key -> values.toSeq }.toMap,
     )
     val joined = keyed.join(keyed)
-    ColumnarPlanner.lower(joined.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(joined.plan).map(_.shape) shouldBe Some(
       "StringBroadcastJoin(Scan, Scan)",
     )
-    ColumnarPlanner.partitioning(joined.plan).map(_.layout) shouldBe Some(
+    PhysicalPlanner.partitioning(joined.plan).map(_.layout) shouldBe Some(
       Layout.StringTriple(ScarletConf.get.columnarBatchSize),
     )
     val columnar = joined.collect().toList
@@ -228,8 +228,8 @@ class TestTypeCoverage
   "ofStrings" should "select an empty array and leave an empty iterable unknown" in {
     val owned = DistCollection.ofStrings(Array.empty[String], 3)
     descriptor(owned) shouldBe Plan.SourceDescriptor.Strings
-    ColumnarPlanner.partitioning(owned.plan).isDefined shouldBe true
-    ColumnarPlanner.lower(owned.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Strings)
+    PhysicalPlanner.partitioning(owned.plan).isDefined shouldBe true
+    PhysicalPlanner.lower(owned.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Strings)
     owned.collect().toVector shouldBe Vector.empty[String]
     owned.count() shouldBe 0L
     owned.take(Prefix) shouldBe Nil
@@ -245,12 +245,12 @@ class TestTypeCoverage
 
     val present = DistCollection(Seq("a", "bb"), Partitions)
     descriptor(present) shouldBe Plan.SourceDescriptor.Unknown
-    ColumnarPlanner.lower(present.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Strings)
+    PhysicalPlanner.lower(present.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Strings)
     present.collect().toVector shouldBe Vector("a", "bb")
 
     val emptyIterable = DistCollection(Seq.empty[String], 3)
     descriptor(emptyIterable) shouldBe Plan.SourceDescriptor.Unknown
-    ColumnarPlanner.partitioning(emptyIterable.plan).isDefined shouldBe false
+    PhysicalPlanner.partitioning(emptyIterable.plan).isDefined shouldBe false
     emptyIterable.collect().toVector shouldBe Vector.empty[String]
     emptyIterable.count() shouldBe 0L
     rowPath(emptyIterable.count()) shouldBe 0L
@@ -567,7 +567,7 @@ class TestTypeCoverage
     collection.count() shouldBe rowCount
     collection.take(Prefix) shouldBe rowTake
 
-    ColumnarPlanner.partitioning(plan).isDefined shouldBe gates.partitioning
+    PhysicalPlanner.partitioning(plan).isDefined shouldBe gates.partitioning
     TypedActs.tryRun(plan).map(flat) shouldBe Option.when(gates.run)(rowValues)
     TypedActs.tryCount(plan) shouldBe Option.when(gates.count)(rowCount)
     sumInt.isDefined shouldBe gates.sumInt
@@ -583,7 +583,7 @@ class TestTypeCoverage
     parts.iterator.flatMap(part => part.data.iterator).toVector
 
   private def refuse(plan: Plan[_]): Unit =
-    ColumnarPlanner.partitioning(plan).isDefined shouldBe false
+    PhysicalPlanner.partitioning(plan).isDefined shouldBe false
     TypedActs.tryRun(plan).isDefined shouldBe false
     TypedActs.tryCount(plan).isDefined shouldBe false
     TypedActs.trySumInt(plan).isDefined shouldBe false

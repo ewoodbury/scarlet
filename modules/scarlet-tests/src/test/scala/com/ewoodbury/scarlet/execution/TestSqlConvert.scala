@@ -86,7 +86,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     )
     val hand = orders.joinColumns(lines, 0, 0)
     val handCount = hand.count()
-    val handShape = ColumnarPlanner.lower(hand.plan).map(_.shape).getOrElse("none")
+    val handShape = PhysicalPlanner.lower(hand.plan).map(_.shape).getOrElse("none")
     val (result, shape) = value(
       "select count(*) from orders join lines on orders.id = lines.rid",
       Map("orders" -> orders, "lines" -> lines),
@@ -119,7 +119,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     )
     val hand = customer.joinColumns(orders, 0, 1).joinColumns(lines, 2, 0)
     val handCount = hand.count()
-    val handShape = ColumnarPlanner.lower(hand.plan).map(_.shape).getOrElse("none")
+    val handShape = PhysicalPlanner.lower(hand.plan).map(_.shape).getOrElse("none")
     val tables = Map("customer" -> customer, "orders" -> orders, "lines" -> lines)
     val (result, shape) = value(
       """select count(*) from customer
@@ -569,7 +569,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     )
     val hand = customers.leftJoinColumns(orders, 0, 1)
     val handCount = hand.count()
-    val handShape = ColumnarPlanner.lower(hand.plan).map(_.shape).getOrElse("none")
+    val handShape = PhysicalPlanner.lower(hand.plan).map(_.shape).getOrElse("none")
     val tables = Map("customer" -> customers, "orders" -> orders)
     val (result, shape) = value(
       "select count(*) from customer left join orders on customer.custkey = orders.custkey",
@@ -994,7 +994,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     ScarletConf.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
       case SqlResult.Value(result, plan) =>
-        val shape = ColumnarPlanner.lower(plan).map(_.shape).getOrElse("none")
+        val shape = PhysicalPlanner.lower(plan).map(_.shape).getOrElse("none")
         if columnar then shape should not be "none"
         (result, shape)
       case SqlResult.Rows(_) => fail(s"expected a value: $sql")
@@ -1008,7 +1008,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       ScarletConf.set(base.copy(columnarExecution = columnar))
       Sql.run(sql, tables) match
         case SqlResult.Rows(rows) =>
-          val shape = ColumnarPlanner.lower(rows.plan).map(_.shape).getOrElse("none")
+          val shape = PhysicalPlanner.lower(rows.plan).map(_.shape).getOrElse("none")
           if columnar then shape should not be "none"
           (mix(rows.collect()), shape)
         case SqlResult.Value(_, _) => fail(s"expected rows: $sql")
@@ -1025,7 +1025,7 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     ScarletConf.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
       case SqlResult.Rows(rows) =>
-        val shape = ColumnarPlanner.lower(rows.plan).map(_.shape).getOrElse("none")
+        val shape = PhysicalPlanner.lower(rows.plan).map(_.shape).getOrElse("none")
         if columnar then shape should not be "none"
         (rows.collect().toList, shape)
       case SqlResult.Value(_, _) => fail(s"expected rows: $sql")

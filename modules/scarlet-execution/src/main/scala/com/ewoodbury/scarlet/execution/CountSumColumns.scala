@@ -82,8 +82,8 @@ private[execution] object CountSumColumns:
     wrap(
       kernel(
         read(interpretAt(child, selectedPartition, preserveAbsence, ordinals)),
-        ColumnarPlanner.shuffleWidth,
-        ColumnarPlanner.parallelism,
-        ColumnarPlanner.batchSize,
+        PhysicalPlanner.shuffleWidth,
+        PhysicalPlanner.parallelism,
+        PhysicalPlanner.batchSize,
       ),
     )

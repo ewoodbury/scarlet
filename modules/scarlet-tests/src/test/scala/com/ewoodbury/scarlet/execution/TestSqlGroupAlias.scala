@@ -126,7 +126,7 @@ class TestSqlGroupAlias extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     ScarletConf.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
       case SqlResult.Rows(result) =>
-        val shape = ColumnarPlanner.lower(result.plan).map(_.shape).getOrElse("none")
+        val shape = PhysicalPlanner.lower(result.plan).map(_.shape).getOrElse("none")
         if columnar then shape should not be "none"
         result.collect().toList.map(_.cells).sortBy(keyOf)
       case SqlResult.Value(_, _) => fail(s"expected rows: $sql")

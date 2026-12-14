@@ -32,7 +32,7 @@ class TestWideSort
 
   "a null key" should "order after every present value and stay null" in {
     val planned = numbers.sortColumn(0, descending = false)
-    ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideSort(Scan)")
+    PhysicalPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideSort(Scan)")
     both(planned) shouldBe List(
       Vector(Cell.Int32(-1), Cell.Int32(2)),
       Vector(Cell.Int32(0), Cell.Int32(3)),
@@ -90,7 +90,7 @@ class TestWideSort
 
   "uneven counts" should "sort by the count" in {
     val planned = counts.groupColumns(0, 1).sortColumn(1, descending = true)
-    ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideSort(WideGroup(Scan))")
+    PhysicalPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideSort(WideGroup(Scan))")
     both(planned) shouldBe List(
       Vector(Cell.Int32(1), Cell.Int64(3L), Cell.Int64(30L), Cell.Int32(10), Cell.Int32(10)),
       Vector(Cell.Int32(2), Cell.Int64(2L), Cell.Int64(8L), Cell.Int32(4), Cell.Int32(4)),
@@ -107,7 +107,7 @@ class TestWideSort
     val planned = DistCollection
       .ofColumns(Vector(WideInput.strings("s", Array("b", "a", "b"))), 1)
       .sortColumn(0, descending = false)
-    ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideSort(Scan)")
+    PhysicalPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideSort(Scan)")
     both(planned) shouldBe List(
       Vector(Cell.Utf8("a")),
       Vector(Cell.Utf8("b")),
@@ -171,7 +171,7 @@ class TestWideSort
         2,
       )
       .sortColumn(0, descending = false, Some(1))
-    ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideSort(Scan)")
+    PhysicalPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideSort(Scan)")
     both(planned) shouldBe List(
       Vector(Cell.Int32(0), Cell.Int32(0)),
       Vector(Cell.Int32(0), Cell.Int32(0)),
@@ -246,7 +246,7 @@ class TestWideSort
         Rel.Sort(rel, SortKey.fromPairs(Vector((0, false), (1, true)))),
       ),
     )
-    ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideSort(Scan)")
+    PhysicalPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideSort(Scan)")
     both(planned) shouldBe List(
       Vector(Cell.Int32(0), Cell.Utf8("a")),
       Vector(Cell.Int32(1), Cell.Utf8("b")),
@@ -266,7 +266,7 @@ class TestWideSort
       DistCollection(
         WideRel.map(source.plan)(rel => Rel.Sort(rel, SortKey.fromPairs(Vector((0, false))))),
       )
-    ColumnarPlanner.lower(ascending.plan).map(_.shape) shouldBe Some("WideSort(Scan)")
+    PhysicalPlanner.lower(ascending.plan).map(_.shape) shouldBe Some("WideSort(Scan)")
     both(ascending) shouldBe List(
       Vector(Cell.Float64(-1.0)),
       Vector(Cell.Float64(0.0)),
@@ -294,7 +294,7 @@ class TestWideSort
       DistCollection(
         WideRel.map(source.plan)(rel => Rel.Sort(rel, SortKey.fromPairs(Vector((0, false))))),
       )
-    ColumnarPlanner.lower(ascending.plan).map(_.shape) shouldBe Some("WideSort(Scan)")
+    PhysicalPlanner.lower(ascending.plan).map(_.shape) shouldBe Some("WideSort(Scan)")
     both(ascending) shouldBe List(
       Vector(Cell.Decimal(4, 2, -100L)),
       Vector(Cell.Decimal(4, 2, 0L)),
@@ -324,7 +324,7 @@ class TestWideSort
         Rel.Sort(rel, SortKey.fromPairs(Vector((0, true), (1, false)))),
       ),
     )
-    ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideSort(Scan)")
+    PhysicalPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideSort(Scan)")
     both(planned) shouldBe List(
       Vector(Cell.Decimal(4, 2, 100L), Cell.Utf8("a")),
       Vector(Cell.Decimal(4, 2, 100L), Cell.Utf8("b")),
@@ -346,7 +346,7 @@ class TestWideSort
         Rel.Sort(rel, SortKey.fromPairs(Vector((0, true), (1, false), (2, true)))),
       ),
     )
-    ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideSort(Scan)")
+    PhysicalPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideSort(Scan)")
     both(planned) shouldBe List(
       Vector(Cell.Decimal(4, 2, 100L), Cell.Utf8("a"), Cell.Int32(2)),
       Vector(Cell.Decimal(4, 2, 100L), Cell.Utf8("a"), Cell.Int32(1)),

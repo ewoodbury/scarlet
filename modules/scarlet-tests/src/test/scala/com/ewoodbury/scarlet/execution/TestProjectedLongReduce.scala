@@ -40,7 +40,7 @@ class TestProjectedLongReduce
     val source = DistCollection.ofLongPairs(Array(1L, 2L, 1L, 3L), Array(10L, 20L, 30L, 40L), 1)
     val mapped = source.map((pair: (Long, Long)) => (pair._1 + 1L, pair._2))
     val changed = mapped.reduceByKey[Long, Long](_ + _)
-    ColumnarPlanner.lower(changed.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(changed.plan).map(_.shape) shouldBe Some(
       "LongHashAggregate(Exchange(Project(Scan)))",
     )
     val expected = Map(2L -> 40L, 3L -> 20L, 4L -> 40L)
@@ -126,7 +126,7 @@ class TestProjectedLongReduce
   it should "count byKey when the long pairs are already published" in {
     val source = DistCollection.ofLongPairs(Array(1L, 2L, 1L, 3L), Array(10L, 20L, 30L, 40L), 1)
     val plain = source.reduceByKey[Long, Long](_ + _)
-    ColumnarPlanner.lower(plain.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(plain.plan).map(_.shape) shouldBe Some(
       "LongHashAggregate(Exchange(Scan))",
     )
     plain.collect().toMap shouldBe Map(1L -> 40L, 2L -> 20L, 3L -> 40L)
@@ -138,7 +138,7 @@ class TestProjectedLongReduce
     val source = DistCollection.ofLongPairs(Array(1L, 2L, 1L, 3L), Array(10L, 20L, 30L, 40L), 1)
     val calls = new AtomicInteger
     val reduced = source.map(dropLongKey(calls, dropped = 2L)).reduceByKey[Long, Long](_ + _)
-    ColumnarPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
       "LongHashAggregate(Exchange(Project(Scan)))",
     )
     val atBatch = (size: Int) => {
@@ -164,7 +164,7 @@ class TestProjectedLongReduce
     val source = DistCollection.ofLongPairs(Array(1L, 2L, 1L, 3L), Array(10L, 20L, 30L, 40L), 1)
     val mapped = source.map((pair: (Long, Long)) => (pair._1 + 1L, pair._2))
     val reduced = mapped.filterKeys((key: Long) => key > 2L).reduceByKey[Long, Long](_ + _)
-    ColumnarPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
       "LongHashAggregate(Exchange(FilterKey(Project(Scan))))",
     )
     val expected = Map(3L -> 20L, 4L -> 40L)
@@ -196,7 +196,7 @@ class TestProjectedLongReduce
     projected.toList.sorted shouldBe List((3L, 20L), (4L, 40L))
 
     val byValue = mapped.filterValues((value: Long) => value >= 20L).reduceByKey[Long, Long](_ + _)
-    ColumnarPlanner.lower(byValue.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(byValue.plan).map(_.shape) shouldBe Some(
       "LongHashAggregate(Exchange(FilterValue(Project(Scan))))",
     )
     val valueAt = (size: Int) => {
@@ -221,7 +221,7 @@ class TestProjectedLongReduce
       .map(shiftNullLongKey(calls, nullKey = 7L))
       .filterKeys((key: Long) => key > 0L)
       .reduceByKey[Long, Long](_ + _)
-    ColumnarPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
       "LongHashAggregate(Exchange(FilterKey(Project(Scan))))",
     )
     val nullAt = (size: Int) => {
@@ -416,20 +416,20 @@ class TestProjectedLongReduce
     val source = DistCollection.ofLongPairs(Array(1L, 2L, 1L, 3L), Array(10L, 20L, 30L, 40L), 1)
     val mapped = source.map((pair: (Long, Long)) => (pair._1 + 1L, pair._2))
     val once = mapped.filterKeys((key: Long) => key > 2L)
-    ColumnarPlanner.lower(once.filterValues((value: Long) => value >= 20L).plan) shouldBe
+    PhysicalPlanner.lower(once.filterValues((value: Long) => value >= 20L).plan) shouldBe
       Option.empty[PhysicalOp]
-    ColumnarPlanner.lower(mapped.filter((pair: (Long, Long)) => pair._1 > 0L).plan) shouldBe
+    PhysicalPlanner.lower(mapped.filter((pair: (Long, Long)) => pair._1 > 0L).plan) shouldBe
       Option.empty[PhysicalOp]
     val nested = mapped.map((pair: (Long, Long)) => (pair._1, pair._2))
-    ColumnarPlanner.lower(nested.filterKeys((key: Long) => key > 0L).plan) shouldBe
+    PhysicalPlanner.lower(nested.filterKeys((key: Long) => key > 0L).plan) shouldBe
       Option.empty[PhysicalOp]
-    ColumnarPlanner.lower(
+    PhysicalPlanner.lower(
       once.filterValues((value: Long) => value >= 20L).reduceByKey[Long, Long](_ + _).plan,
     ) shouldBe Option.empty[PhysicalOp]
-    ColumnarPlanner.lower(
+    PhysicalPlanner.lower(
       mapped.filter((pair: (Long, Long)) => pair._1 > 0L).reduceByKey[Long, Long](_ + _).plan,
     ) shouldBe Option.empty[PhysicalOp]
-    ColumnarPlanner.lower(
+    PhysicalPlanner.lower(
       nested.filterKeys((key: Long) => key > 0L).reduceByKey[Long, Long](_ + _).plan,
     ) shouldBe Option.empty[PhysicalOp]
   }
@@ -442,7 +442,7 @@ class TestProjectedLongReduce
       .map((pair: (Long, Long)) => (pair._1 + 1L, pair._2))
       .filterKeys((key: Long) => key < 50L)
       .reduceByKey[Long, Long](_ + _)
-    ColumnarPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
       "LongHashAggregate(Exchange(FilterKey(Project(FilterValue(FilterKey(Scan))))))",
     )
     val found = reduced.collect().toMap
@@ -459,7 +459,7 @@ class TestProjectedLongReduce
       .filterValues((value: Long) => value >= 0L)
       .map((pair: (Long, Long)) => (pair._1 + 1L, pair._2))
       .reduceByKey[Long, Long](_ + _)
-    ColumnarPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
       "LongHashAggregate(Exchange(Project(FilterValue(FilterKey(Scan)))))",
     )
     val found = reduced.collect().toMap
@@ -481,7 +481,7 @@ class TestProjectedLongReduce
     val rows = DistCollection(input, 1)
     val combine = (left: Long, right: Long) => left + right + 1L
     val reduced = rows.map(keepNulls).reduceByKey[Long, Long](combine)
-    ColumnarPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
       "LongHashAggregate(Exchange(Project(Scan)))",
     )
     val columnar = reduced.collect().toList

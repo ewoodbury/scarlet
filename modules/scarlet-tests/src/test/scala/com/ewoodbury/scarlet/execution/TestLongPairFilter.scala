@@ -103,7 +103,7 @@ class TestLongPairFilter
     val filtered = nullable
       .filterKeys[Long, Long]((key: Long) => key >= 0L)
       .filterKeys[Long, Long]((key: Long) => key < 10L)
-    val op = ColumnarPlanner.lower(filtered.plan).getOrElse(fail("two key filters did not lower"))
+    val op = PhysicalPlanner.lower(filtered.plan).getOrElse(fail("two key filters did not lower"))
     val compiled =
       PredicatePlan.compile(op).getOrElse(fail("stack did not compile"))
     val steps =
@@ -131,7 +131,7 @@ class TestLongPairFilter
     absentRef(component(pairAt(taken, 1), 1)) shouldBe true
 
     val once = nullable.filterKeys[Long, Long]((key: Long) => key >= 0L)
-    val onceOp = ColumnarPlanner.lower(once.plan).getOrElse(fail("one key filter did not lower"))
+    val onceOp = PhysicalPlanner.lower(once.plan).getOrElse(fail("one key filter did not lower"))
     FilterChain.selected(onceOp, None, false, Set(0, 1)) shouldBe defined
     val onceRows = columnar(once)
     onceRows.length shouldBe 2
@@ -150,7 +150,7 @@ class TestLongPairFilter
         calls.incrementAndGet()
         true
       }
-    val rowOp = ColumnarPlanner.lower(rows.plan).getOrElse(fail("row filters did not lower"))
+    val rowOp = PhysicalPlanner.lower(rows.plan).getOrElse(fail("row filters did not lower"))
     val rowSteps = PredicatePlan
       .selectionSteps(
         PredicatePlan.compile(rowOp).getOrElse(fail("row filters did not compile")),
@@ -174,7 +174,7 @@ class TestLongPairFilter
   "a whole-row filter" should "lower to FilterRow(Scan)" in {
     val source = DistCollection.ofLongPairs(Array(-1L, 2L, 0L), Array(5L, -6L, 7L), 1)
     val filtered = source.filter((pair: (Long, Long)) => pair._1 >= 0L)
-    val op = ColumnarPlanner.lower(filtered.plan).getOrElse(fail("row filter did not lower"))
+    val op = PhysicalPlanner.lower(filtered.plan).getOrElse(fail("row filter did not lower"))
     val compiled =
       PredicatePlan.compile(op).getOrElse(fail("row filter did not compile"))
     val steps =
@@ -198,7 +198,7 @@ class TestLongPairFilter
       .filter((pair: (Long, Long)) => pair._2 > 0L)
       .filterKeys[Long, Long](_ >= 0L)
       .filterValues[Long, Long](_ < 10L)
-    val op = ColumnarPlanner.lower(filtered.plan).getOrElse(fail("mixed filters did not lower"))
+    val op = PhysicalPlanner.lower(filtered.plan).getOrElse(fail("mixed filters did not lower"))
     val steps = PredicatePlan
       .selectionSteps(
         PredicatePlan.compile(op).getOrElse(fail("mixed filters did not compile")),
@@ -255,7 +255,7 @@ class TestLongPairFilter
     )
     assertEmpty(sorted.filterKeys[Long, Long](_ > 0L))
     assertEmpty(joined.filterKeys[Long, (Long, Long)]((key: Long) => key > 0L))
-    ColumnarPlanner.lower(joined.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(joined.plan).map(_.shape) shouldBe Some(
       "LongBroadcastJoin(Scan, Scan)",
     )
     assertColumnar(mapped, "Project(Scan)")
@@ -267,10 +267,10 @@ class TestLongPairFilter
     val keyed = mapped.filterKeys[Long, Long]((key: Long) => key > 2L).countByKey
     val valued = mapped.filterValues[Long, Long]((value: Long) => value >= 20L).countByKey
 
-    ColumnarPlanner.lower(keyed.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(keyed.plan).map(_.shape) shouldBe Some(
       "CountByKey(Exchange(FilterKey(Project(Scan))))",
     )
-    ColumnarPlanner.lower(valued.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(valued.plan).map(_.shape) shouldBe Some(
       "CountByKey(Exchange(FilterValue(Project(Scan))))",
     )
     val keyCounts = unpublished(keyed)
@@ -287,7 +287,7 @@ class TestLongPairFilter
       .map((pair: (Long, Long)) => (pair._1 + 1L, pair._2))
       .filterKeys[Long, Long]((key: Long) => key < 50L)
       .countByKey
-    ColumnarPlanner.lower(stacked.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(stacked.plan).map(_.shape) shouldBe Some(
       "CountByKey(Exchange(FilterKey(Project(FilterValue(FilterKey(Scan))))))",
     )
     val stackedCounts = unpublished(stacked)
@@ -299,24 +299,24 @@ class TestLongPairFilter
       .map((pair: (Long, Long)) => (pair._1 + 1L, pair._2))
       .filterKeys[Long, Long]((key: Long) => key > 2L)
       .countByKey
-    ColumnarPlanner.lower(rowThenSlot.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(rowThenSlot.plan).map(_.shape) shouldBe Some(
       "CountByKey(Exchange(FilterKey(Project(FilterRow(Scan)))))",
     )
     val rowCounts = unpublished(rowThenSlot)
     rowCounts shouldBe Map(3L -> 1, 4L -> 1)
     rowCounts shouldBe row(rowThenSlot.collect().toMap)
 
-    ColumnarPlanner.lower(
+    PhysicalPlanner.lower(
       mapped
         .filterKeys[Long, Long]((key: Long) => key > 2L)
         .filterValues[Long, Long]((value: Long) => value >= 20L)
         .countByKey
         .plan,
     ) shouldBe Option.empty[PhysicalOp]
-    ColumnarPlanner.lower(
+    PhysicalPlanner.lower(
       mapped.filter((pair: (Long, Long)) => pair._1 > 0L).countByKey.plan,
     ) shouldBe Option.empty[PhysicalOp]
-    ColumnarPlanner.lower(
+    PhysicalPlanner.lower(
       mapped
         .map((pair: (Long, Long)) => (pair._1, pair._2))
         .filterKeys[Long, Long]((key: Long) => key > 0L)
@@ -324,9 +324,9 @@ class TestLongPairFilter
         .plan,
     ) shouldBe Option.empty[PhysicalOp]
     val sorted = source.sortByLongKey
-    ColumnarPlanner.lower(sorted.filterKeys[Long, Long](_ > 0L).countByKey.plan) shouldBe
+    PhysicalPlanner.lower(sorted.filterKeys[Long, Long](_ > 0L).countByKey.plan) shouldBe
       Option.empty[PhysicalOp]
-    ColumnarPlanner.lower(
+    PhysicalPlanner.lower(
       sorted
         .map((pair: (Long, Long)) => (pair._1 + 1L, pair._2))
         .filterKeys[Long, Long]((key: Long) => key > 0L)
@@ -339,7 +339,7 @@ class TestLongPairFilter
     val calls = new AtomicInteger
     val shifted = nullKeyRows().map(shiftNullKey(calls, nullKey = 7L))
     val keyed = shifted.filterKeys[Long, Long]((key: Long) => key > 0L).countByKey
-    ColumnarPlanner.lower(keyed.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(keyed.plan).map(_.shape) shouldBe Some(
       "CountByKey(Exchange(FilterKey(Project(Scan))))",
     )
     val nullAt = (size: Int) => {
@@ -385,7 +385,7 @@ class TestLongPairFilter
         value >= 0L
       }
       .countByKey
-    ColumnarPlanner.lower(counted.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(counted.plan).map(_.shape) shouldBe Some(
       "CountByKey(Exchange(FilterValue(Project(Scan))))",
     )
     calls.set(0)
@@ -507,13 +507,13 @@ class TestLongPairFilter
     )
 
   private def assertColumnar(collection: DistCollection[_], shape: String): Unit =
-    ColumnarPlanner.lower(collection.plan).map(_.shape) shouldBe Some(shape)
-    ColumnarPlanner.partitioning(collection.plan).map(_.layout) shouldBe Some(
+    PhysicalPlanner.lower(collection.plan).map(_.shape) shouldBe Some(shape)
+    PhysicalPlanner.partitioning(collection.plan).map(_.layout) shouldBe Some(
       Layout.Columnar(ScarletConf.get.columnarBatchSize),
     )
 
   private def assertEmpty(collection: DistCollection[_]): Unit =
-    ColumnarPlanner.lower(collection.plan) shouldBe Option.empty[PhysicalOp]
+    PhysicalPlanner.lower(collection.plan) shouldBe Option.empty[PhysicalOp]
 
   /** Both batch widths, and neither the project nor [[LongHashCount.byKey]] publishes. */
   private def unpublished(collection: DistCollection[(Long, Int)]): Map[Long, Int] =

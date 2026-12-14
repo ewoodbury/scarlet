@@ -104,7 +104,7 @@ class TestStringDistinct
 
   it should "return empty for empty input, including one partition and a prime width" in {
     val emptySource = DistCollection.ofStrings(Array.empty[String], 3)
-    ColumnarPlanner.lower(emptySource.distinct().plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(emptySource.distinct().plan).map(_.shape) shouldBe Some(
       "Dedupe(Exchange(Scan))",
     )
     emptySource.distinct().collect() shouldBe empty
@@ -139,10 +139,10 @@ class TestStringDistinct
       ),
     )
     val distinct = rows.keys.distinct()
-    ColumnarPlanner.lower(distinct.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(distinct.plan).map(_.shape) shouldBe Some(
       "Dedupe(Exchange(Key(Scan)))",
     )
-    ColumnarPlanner.partitioning(distinct.plan).map(_.layout) shouldBe Some(
+    PhysicalPlanner.partitioning(distinct.plan).map(_.layout) shouldBe Some(
       Layout.Utf8Dict(ScarletConf.get.columnarBatchSize),
     )
     expect(distinct, Seq("", absent, accent, emoji))
@@ -153,7 +153,7 @@ class TestStringDistinct
     val distinct = DistCollection(values, 2)
       .filter((text: String) => !Check.same(text, "green"))
       .distinct()
-    ColumnarPlanner.lower(distinct.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(distinct.plan).map(_.shape) shouldBe Some(
       "Dedupe(Exchange(Filter(Scan)))",
     )
     expect(distinct, Seq("red", "blue"))
@@ -161,7 +161,7 @@ class TestStringDistinct
 
   it should "refuse take because distinct is not partition-preserving" in {
     val plan = DistCollection(Seq("a", "a", "b"), 2).distinct().plan
-    val lowered = ColumnarPlanner.lower(plan).getOrElse(fail("distinct stayed on rows"))
+    val lowered = PhysicalPlanner.lower(plan).getOrElse(fail("distinct stayed on rows"))
     lowered.shape shouldBe "Dedupe(Exchange(Scan))"
     PartitionPreserving.of(lowered) shouldBe Option.empty[Int]
     TypedActs.tryTake(plan, 1).shouldBeEmpty
@@ -172,11 +172,11 @@ class TestStringDistinct
 
   it should "leave an all-null string source on the row path" in {
     val source = Plan.Source(Seq(Partition(Seq(absent, absent))))
-    ColumnarPlanner.lower(source).shouldBeEmpty
-    ColumnarPlanner.lower(TypedDistinct.plan[String](source)).shouldBeEmpty
-    ColumnarPlanner.lower(DistCollection(Seq(1L, 1L), 2).distinct().plan).map(_.shape) shouldBe
+    PhysicalPlanner.lower(source).shouldBeEmpty
+    PhysicalPlanner.lower(TypedDistinct.plan[String](source)).shouldBeEmpty
+    PhysicalPlanner.lower(DistCollection(Seq(1L, 1L), 2).distinct().plan).map(_.shape) shouldBe
       Some("Dedupe(Exchange(Scan))")
-    ColumnarPlanner
+    PhysicalPlanner
       .lower(DistCollection.ofBools(Array(true, true), 2).distinct().plan)
       .shouldBeEmpty
   }
@@ -191,7 +191,7 @@ class TestStringDistinct
     distinct.count() shouldBe values.toSet.size.toLong
 
   private def stringBatches(plan: Plan[_]): Vector[ColumnBatch] =
-    val lowered = ColumnarPlanner.lower(plan).getOrElse(fail("expected a lowered plan"))
+    val lowered = PhysicalPlanner.lower(plan).getOrElse(fail("expected a lowered plan"))
     Executor.interpret(lowered) match
       case Executor.Columns.Strings(parts) => parts
       case other => fail(s"expected strings, got $other")
