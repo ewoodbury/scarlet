@@ -771,7 +771,7 @@ object ClickBenchSlice:
     else None
 
   private def counted(name: String, plan: Plan[WideRow], expected: Long): Option[String] =
-    TypedActs.tryCount(plan) match
+    Executor.act(plan, QueryContext.compatibility, Executor.TypedAction.Count) match
       case Some(value) if value == expected => None
       case Some(value) => Some(s"$name columnar count $value expected $expected")
       case None => Some(s"$name did not lower")
