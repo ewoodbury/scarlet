@@ -133,6 +133,18 @@ enum PhysicalOp:
   case JoinProbeSum(left: PhysicalOp, right: PhysicalOp, measure: PhysicalOp.ProbeMeasure)
 
   /**
+   * A typed join-then-sum that runs as the wide `JoinedGroup` form behind
+   * [[com.ewoodbury.scarlet.core.ScarletConf.joinAggBridge]]. `rel` is `Optimize.simplify` of the
+   * bridge's rewritten tree: a project of a join of two per-side aggregates with output columns
+   * `(k, count, sum)`. `sides` are the two side plans, filters included. The action runs each side
+   * plan, encodes its int-pair partitions as a two-column `(k, v)` wide source, runs `rel` over
+   * the two sources, and decodes the key column and the `sum` column as `(Int, Long)` rows. A
+   * count is the number of groups. Output kind is [[PhysicalOp.Kind.IntLongSums]] and the decoded
+   * rows are the published pairs; the wide tree itself is not a child of this node.
+   */
+  case JoinAggBridge(rel: Rel, sides: Vector[Plan[?]])
+
+  /**
    * A typed sort. The kernel is [[SortForm]]. The shape string is that form's name and the child.
    * A wide SQL sort is [[WideSort]], not this node.
    */

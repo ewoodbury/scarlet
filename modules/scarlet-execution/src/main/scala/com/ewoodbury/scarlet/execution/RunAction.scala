@@ -43,6 +43,7 @@ private[execution] object RunAction:
         case PhysicalOp.Agg(child, AggForm.GroupedDecode, _) =>
           GroupedDecode.partitions(plan, child)
         case sum: PhysicalOp.JoinProbeSum => JoinProbeAggregate.partitions(plan, sum)
+        case bridge: PhysicalOp.JoinAggBridge => JoinAggBridgeRun.partitions(bridge, query)
         case _ if op.kind eq PhysicalOp.Kind.Columns => Executor.partitions(op, query)
         case _ => decodeAccepted(op)
       Some(decoded.asInstanceOf[Seq[Partition[A]]])
@@ -210,6 +211,8 @@ private[execution] object RunAction:
         Some(GroupedDecode.count(plan, child))
       case sum: PhysicalOp.JoinProbeSum =>
         Some(JoinProbeAggregate.count(plan, sum))
+      case bridge: PhysicalOp.JoinAggBridge =>
+        Some(JoinAggBridgeRun.count(bridge, activeQueryContext))
       case group @ PhysicalOp.Agg(_, AggForm.GroupByKey, _) =>
         Some(GroupByKeyCount.of(group))
       case _ if op.kind eq PhysicalOp.Kind.Columns =>
