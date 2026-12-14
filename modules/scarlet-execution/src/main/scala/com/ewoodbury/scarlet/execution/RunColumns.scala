@@ -3,13 +3,7 @@ package com.ewoodbury.scarlet.execution
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.*
 
-import Executor.{
-  Columns,
-  Piece,
-  Tree,
-  eval,
-  inPieces
-}
+import Executor.{Columns, Piece, Tree, eval, inPieces}
 import NarrowPipeline.Step
 
 /**
