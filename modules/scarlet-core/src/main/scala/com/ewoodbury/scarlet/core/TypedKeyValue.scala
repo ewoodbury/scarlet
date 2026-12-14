@@ -1,8 +1,8 @@
 package com.ewoodbury.scarlet.core
 
 /**
- * A typed `keys`, `values`, `filterKeys`, or `filterValues` stored as [[Rel]]. The picks are
- * [[Rel.Project]]; the slot filters are [[Rel.FilterOpaque]].
+ * A typed `keys`, `values`, `mapValues`, `filterKeys`, or `filterValues` stored as [[Rel]]. The
+ * picks are [[Rel.Project]]; the slot filters are [[Rel.FilterOpaque]].
  *
  * The child plan is the rel source. The rel input is a placeholder, the same way a typed sort
  * stores [[Rel.ElemScan]]. Wide SQL projects leave the pick unset. The row stage and the columnar
@@ -15,6 +15,21 @@ private[scarlet] object TypedKeyValue:
 
   def values[K, V](source: Plan[(K, V)]): Plan[V] =
     pick(source, ColumnPick.Value)
+
+  /**
+   * A `mapValues`: an opaque value project. The non-empty spec holds the closure, which tells it
+   * apart from `values`, whose spec is empty. The stored [[ColumnKind]] is a placeholder nothing
+   * reads: lowering asks [[FunctionWitness]] on the closure, as it did on the old plan node.
+   */
+  def mapValues[K, V, B](source: Plan[(K, V)], f: V => B): Plan[(K, B)] =
+    Plan.RelOp(
+      Rel.Project(
+        Rel.ElemScan(),
+        Vector(Expr.Opaque(f, Vector(Expr.Col(0)), ColumnKind.Int32, "apply") -> "value"),
+        Some(ColumnPick.Value),
+      ),
+      Vector(source),
+    )
 
   /** A `filterKeys` or `filterValues`: one slot filter over the pair source, the pick named. */
   def filterSlot[K, V](source: Plan[(K, V)], pick: ColumnPick, p: AnyRef): Plan[(K, V)] =

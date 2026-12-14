@@ -68,11 +68,16 @@ class DefaultExecutionService extends ExecutionService {
         .act(plan, query, Executor.TypedAction.Collect())
         .getOrElse(RowBoundary.map(source, f, query).getOrElse(runRow(plan, query)))
 
-    case Plan.MapValuesOp(source, mapFunction) =>
+    case Plan.RelOp(
+          Rel.Project(_, Vector((Expr.Opaque(mapFunction, _, _, _), _)), Some(ColumnPick.Value)),
+          Vector(source),
+        ) =>
+      // A `mapValues` keeps the pair distribution. Executor first, then the decoded-child row
+      // path, then the row plan — the three steps the old plan node took.
       Executor
         .act(plan, query, Executor.TypedAction.Collect())
         .getOrElse(
-          RowBoundary.mapValues(source, mapFunction, query).getOrElse(runRow(plan, query)),
+          mapValuesDecoded[A](source, mapFunction, query).getOrElse(runRow(plan, query)),
         )
 
     case Plan.RelOp(_, sources) if sources.isEmpty =>
@@ -109,6 +114,24 @@ class DefaultExecutionService extends ExecutionService {
         .orElse(RowBoundary.joinOneSide(plan, query))
         .getOrElse(runRow(plan, query))
   }
+
+  /**
+   * A `mapValues` over a decoded child, the row fallback of the old plan node. Plan is invariant;
+   * the source produces the pairs of this result's element.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
+  private def mapValuesDecoded[A](
+      source: Plan[?],
+      fn: AnyRef,
+      query: QueryContext,
+  ): Option[Seq[Partition[A]]] =
+    RowBoundary
+      .mapValues(
+        source.asInstanceOf[Plan[(Any, Any)]],
+        fn.asInstanceOf[Any => Any],
+        query,
+      )
+      .map(_.map(part => part.asInstanceOf[Partition[A]]))
 
   @SuppressWarnings(
     Array(

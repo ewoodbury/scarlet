@@ -123,7 +123,9 @@ class TestPartitioningInfo extends AnyFlatSpec with Matchers:
     finalStage(TypedKeyValue.values(partitioned)).outputPartitioning shouldBe Some(
       PartitioningInfo.unknown(4),
     )
-    finalStage(Plan.MapValuesOp(partitioned, (v: Int) => v + 1)).outputPartitioning shouldBe Some(
+    finalStage(
+      TypedKeyValue.mapValues(partitioned, (v: Int) => v + 1),
+    ).outputPartitioning shouldBe Some(
       PartitioningInfo.hash(4),
     )
   }

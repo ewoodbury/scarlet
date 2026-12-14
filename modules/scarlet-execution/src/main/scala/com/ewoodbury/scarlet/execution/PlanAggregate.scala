@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.columnar.{ColumnarFallback, Selection}
-import com.ewoodbury.scarlet.core.{AggKind, ColumnPick, Plan, Rel}
+import com.ewoodbury.scarlet.core.{AggKind, ColumnPick, Expr, Plan, Rel}
 import com.ewoodbury.scarlet.execution.PlanInfo.{Operator, ReducerWitness}
 import com.ewoodbury.scarlet.execution.schema.*
 
@@ -428,7 +428,7 @@ private[execution] object PlanAggregate:
 
   /**
    * One map whose child lowered and does not already hold a map. The base plan is not interpreted.
-   * A second [[Plan.MapIntKeyOp]] or [[Plan.MapValuesOp]] stays empty.
+   * A second [[Plan.MapIntKeyOp]] or a second `mapValues` stays empty.
    */
   @SuppressWarnings(Array("org.wartremover.warts.Any"))
   private def mapped(
@@ -441,7 +441,10 @@ private[execution] object PlanAggregate:
           .filter(KeyedPeel.intPairs)
           .filterNot(mappedAlready)
           .map(PhysicalOp.MapKey(_, fn))
-      case Plan.MapValuesOp(base, function) =>
+      case Plan.RelOp(
+            Rel.Project(_, Vector((Expr.Opaque(function, _, _, _), _)), Some(ColumnPick.Value)),
+            Vector(base),
+          ) =>
         lowerChild(base)
           .filter(child => sameType(child.kind, function))
           .filterNot(mappedAlready)

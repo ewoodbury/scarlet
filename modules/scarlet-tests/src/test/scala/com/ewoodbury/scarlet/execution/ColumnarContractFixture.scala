@@ -117,7 +117,7 @@ trait ColumnarContractFixture extends Matchers:
       longPairSource,
       (pair: (Long, Long)) => (pair._1 + 1L, pair._2),
     )
-    val longMapped = Plan.MapValuesOp(longProjected, (value: Long) => value + 1L)
+    val longMapped = TypedKeyValue.mapValues(longProjected, (value: Long) => value + 1L)
     val longStack = TypedKeyValue.filterSlot(
       TypedKeyValue.filterSlot(longMapped, ColumnPick.Key, (key: Long) => key > 0L),
       ColumnPick.Value,
@@ -127,7 +127,7 @@ trait ColumnarContractFixture extends Matchers:
       stringKeySource,
       (pair: (String, Int)) => (pair._1, pair._2 + 1),
     )
-    val stringMapped = Plan.MapValuesOp(stringProjected, (value: Int) => value + 1)
+    val stringMapped = TypedKeyValue.mapValues(stringProjected, (value: Int) => value + 1)
     val stringStack = TypedKeyValue.filterSlot(
       TypedKeyValue.filterSlot(stringMapped, ColumnPick.Key, (key: String) => key.nonEmpty),
       ColumnPick.Value,
@@ -509,7 +509,8 @@ trait ColumnarContractFixture extends Matchers:
     case Plan.MapIntKeyOp(_, _) => PlanNode.Map
     case Plan.FilterOp(_, _) => PlanNode.Filter
     case Plan.FlatMapOp(_, _) => PlanNode.FlatMap
-    case Plan.MapValuesOp(_, _) => PlanNode.MapValues
+    case Plan.RelOp(Rel.Project(_, spec, Some(ColumnPick.Value)), _) if spec.nonEmpty =>
+      PlanNode.MapValues
     case Plan.RelOp(Rel.FilterOpaque(_, _, Some(ColumnPick.Key)), _) => PlanNode.FilterKeys
     case Plan.RelOp(Rel.FilterOpaque(_, _, Some(ColumnPick.Value)), _) => PlanNode.FilterValues
     case Plan.FlatMapValuesOp(_, _) => PlanNode.FlatMapValues

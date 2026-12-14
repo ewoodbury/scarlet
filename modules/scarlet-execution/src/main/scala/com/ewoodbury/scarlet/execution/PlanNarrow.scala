@@ -30,8 +30,6 @@ private[execution] object PlanNarrow:
     plan match
       case source: Plan.Source[_] =>
         classify(source).map(kind => PhysicalOp.Scan(kind, source.partitions))
-      case Plan.MapValuesOp(source, mapper) if mapsValue(mapper) =>
-        lowerChild(source).flatMap(mapValues(_, mapper))
       case Plan.MapIntKeyOp(source, fn) =>
         lowerChild(source).flatMap { child =>
           // A second key map above a slot filter would publish the filtered key. Two maps with
@@ -367,6 +365,19 @@ private[execution] object PlanNarrow:
 
   private def returnsIntPair(function: Any): Boolean =
     FunctionWitness.declaredElement(PhysicalOp.Kind.Pairs, function)
+
+  /**
+   * The plan-level entry for a `mapValues` slot map. The witness guard runs before the lower, as
+   * the old plan-node case guard did, so a refused function leaves [[PlanInfo.chooseCallsForTest]]
+   * at zero.
+   */
+  private[execution] def mapValuesPlan(
+      source: Plan[?],
+      lowerChild: Plan[?] => Option[PhysicalOp],
+      fn: AnyRef,
+  ): Option[PhysicalOp] =
+    if mapsValue(fn) then lowerChild(source).flatMap(mapValues(_, fn))
+    else None
 
   /** A one-slot filter above a key map or a single project stays; other projects refuse. */
   private[execution] def slotFilter(

@@ -1,22 +1,17 @@
 package com.ewoodbury.scarlet.execution
-import com.ewoodbury.scarlet.core.{Partition, Plan, SortKind, TypedSort}
-import com.ewoodbury.scarlet.execution.PlanInfo.{
-  NullAdmission,
-  Operator,
-  ReducerWitness,
-  Side,
-}
+import com.ewoodbury.scarlet.core.{Partition, SortKind, TypedKeyValue, TypedSort}
+import com.ewoodbury.scarlet.execution.PlanInfo.{NullAdmission, Operator, ReducerWitness, Side}
 import com.ewoodbury.scarlet.execution.schema.*
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
  * Typed sorts lower through [[PhysicalPlanner.lower]]: the shape string and the [[SortForm]] on
- * the root pin the kernel [[PlanInfo]] tagged. [[PhysicalOp.Kind.Pairs]] is the kind of both
- * the int key sort and the value sort, so the root class is the tag check. A plan that stays
+ * the root pin the kernel [[PlanInfo]] tagged. [[PhysicalOp.Kind.Pairs]] is the kind of both the
+ * int key sort and the value sort, so the root class is the tag check. A plan that stays
  * [[scala.None]] is one the binder refused. The binder-only facts stay here: the synthetic
  * Kind.Pairs and long-scan children [[PlanSort.lowerInt]] refuses without a plan, the layouts the
- * int sort refuses read straight from [[PlanInfo.choose]], and the ask counter for the
- * mapValues above an int key sort.
+ * int sort refuses read straight from [[PlanInfo.choose]], and the ask counter for the mapValues
+ * above an int key sort.
  */
 class TestSortBinding extends BindingSources:
 
@@ -92,7 +87,7 @@ class TestSortBinding extends BindingSources:
   }
 
   it should "keep mapValues off an int key sort and on the value sort" in {
-    val mapped = Plan.MapValuesOp(intPairs, (value: Int) => value + 1)
+    val mapped = TypedKeyValue.mapValues(intPairs, (value: Int) => value + 1)
     PhysicalPlanner.lower(TypedSort.plan[(Int, Int)](mapped, SortKind.IntKey)).shouldBeEmpty
     PlanInfo.chooseCallsForTest should be > 0
     BindingCases.run(

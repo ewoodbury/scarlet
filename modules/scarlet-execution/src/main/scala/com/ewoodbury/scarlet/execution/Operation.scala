@@ -194,10 +194,13 @@ object Operation {
     case Plan.FlatMapOp(_, f) => FlatMapOp(f.asInstanceOf[Any => IterableOnce[Any]])
     case Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Key)), _) =>
       KeysOp[Any, Any]().asInstanceOf[Operation[Any, Any]]
+    case Plan.RelOp(
+          Rel.Project(_, Vector((Expr.Opaque(f, _, _, _), _)), Some(ColumnPick.Value)),
+          _,
+        ) =>
+      MapValuesOp[Any, Any, Any](f.asInstanceOf[Any => Any]).asInstanceOf[Operation[Any, Any]]
     case Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Value)), _) =>
       ValuesOp[Any, Any]().asInstanceOf[Operation[Any, Any]]
-    case Plan.MapValuesOp(_, f) =>
-      MapValuesOp[Any, Any, Any](f.asInstanceOf[Any => Any]).asInstanceOf[Operation[Any, Any]]
     case Plan.MapIntKeyOp(_, f) =>
       MapIntKeyOp(f).asInstanceOf[Operation[Any, Any]]
     case Plan.RelOp(Rel.FilterOpaque(_, p, Some(ColumnPick.Key)), _) =>

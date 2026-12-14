@@ -120,21 +120,6 @@ object Plan {
   case class FlatMapOp[A, B](source: Plan[A], f: A => IterableOnce[B]) extends Plan[B]
 
   /**
-   * Represents a mapValues transformation.
-   * @param source
-   *   The preceding plan node (producing elements of type (K, A)).
-   * @param mapFunction
-   *   The mapping function from A to B.
-   * @tparam K
-   *   The key type.
-   * @tparam V
-   *   The value type of the source plan.
-   * @tparam B
-   *   The type of elements in the resulting DistCollection.
-   */
-  case class MapValuesOp[K, V, B](source: Plan[(K, V)], mapFunction: V => B) extends Plan[(K, B)]
-
-  /**
    * Maps an int key and keeps the value.
    *
    * A null key stays null and `mapFunction` is not called. The node is the witness that the
