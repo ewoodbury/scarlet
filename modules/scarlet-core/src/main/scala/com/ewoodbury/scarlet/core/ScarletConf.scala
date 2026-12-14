@@ -29,13 +29,6 @@ final case class ScarletConf(
      * join.
      */
     enableSortMergeJoin: Boolean = true,
-    /**
-     * When true, the typed join-then-sum (`sumJoinLeft`/`sumJoinRight`) may be rewritten to the
-     * wide `JoinedGroup` form. Off by default, so that shape keeps its `JoinProbeSum` route. The
-     * rewrite itself is a plan function (see `JoinAggBridge`); no lowering or execution reads this
-     * flag yet.
-     */
-    joinAggBridge: Boolean = false,
 
     // === Fault Tolerance Configuration ===
     /** Maximum number of retries for failed tasks */
