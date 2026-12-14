@@ -353,7 +353,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
     ScarletConf.set(base.copy(columnarExecution = true))
     Sql.run("select count(id) from tiny", tables) match
       case SqlResult.Value(_, plan) =>
-        ColumnarPlanner.lower(plan) should not be Option.empty[String]
+        PhysicalPlanner.lower(plan) should not be Option.empty[String]
       case SqlResult.Rows(_) => fail("expected a value")
     val measured = DistCollection.ofColumns(
       Vector(
@@ -504,7 +504,7 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
       ScarletConf.set(base.copy(columnarExecution = columnar))
       Sql.run(sql, tables) match
         case SqlResult.Rows(rows) =>
-          val shape = ColumnarPlanner.lower(rows.plan).map(_.shape).getOrElse("none")
+          val shape = PhysicalPlanner.lower(rows.plan).map(_.shape).getOrElse("none")
           if columnar then shape should not be "none"
           (rows.collect().toList, shape)
         case SqlResult.Value(_, _) => fail(s"expected rows: $sql")

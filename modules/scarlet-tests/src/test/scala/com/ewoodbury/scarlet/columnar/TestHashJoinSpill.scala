@@ -10,7 +10,7 @@ import com.ewoodbury.scarlet.columnar.ColumnPipeline.JoinInput
 import com.ewoodbury.scarlet.core.ScarletConf
 import com.ewoodbury.scarlet.execution.BatchColumns.column
 import com.ewoodbury.scarlet.execution.SuiteFixtures.{absent, longRef, pair}
-import com.ewoodbury.scarlet.execution.{ColumnarPlanner, SpillSuiteSupport, TypedActs}
+import com.ewoodbury.scarlet.execution.{PhysicalPlanner, SpillSuiteSupport, TypedActs}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -286,7 +286,7 @@ class TestHashJoinSpill extends AnyFlatSpec with Matchers with SpillSuiteSupport
       val right =
         DistCollection(Seq(pair(longRef(0L), longRef(7L)), pair(longRef(4L), longRef(8L))), width)
       val joined = left.shuffleHashJoin(right)
-      ColumnarPlanner.lower(joined.plan).map(_.shape) shouldBe Some(
+      PhysicalPlanner.lower(joined.plan).map(_.shape) shouldBe Some(
         "LongHashJoin(Exchange(Scan), Exchange(Scan))",
       )
       TypedActs.tryRun(joined.plan).isDefined shouldBe true

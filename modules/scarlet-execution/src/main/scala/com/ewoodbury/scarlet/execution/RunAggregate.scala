@@ -646,8 +646,8 @@ private[execution] object RunAggregate:
       preserveAbsence: Boolean,
       ordinals: Set[Int],
   ): Columns =
-    val width = ColumnarPlanner.shuffleWidth
-    val workers = ColumnarPlanner.parallelism
+    val width = PhysicalPlanner.shuffleWidth
+    val workers = PhysicalPlanner.parallelism
     KindTable.requirePair(child, "groupByKey") match
       case KindTable.PairArm.IntPairs =>
         FilterChain.selected(
@@ -711,8 +711,8 @@ private[execution] object RunAggregate:
       preserveAbsence: Boolean,
       ordinals: Set[Int],
   ): Columns =
-    val width = ColumnarPlanner.shuffleWidth
-    val workers = ColumnarPlanner.parallelism
+    val width = PhysicalPlanner.shuffleWidth
+    val workers = PhysicalPlanner.parallelism
     FilterChain.selected(
       child,
       selectedPartition,

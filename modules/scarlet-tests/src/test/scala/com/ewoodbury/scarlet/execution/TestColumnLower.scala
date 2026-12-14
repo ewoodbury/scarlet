@@ -67,7 +67,7 @@ class TestColumnLower extends AnyFlatSpec with Matchers:
     RelOf.fromWide(planned.plan).getOrElse(fail("wide plan did not read"))
 
   private def physical(planned: DistCollection[WideRow]): PhysicalOp =
-    ColumnarPlanner
+    PhysicalPlanner
       .lower(planned.plan, QueryContext.compatibility)
       .getOrElse(fail("did not lower"))
 

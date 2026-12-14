@@ -263,7 +263,7 @@ trait ColumnarContractFixture extends Matchers:
       "boolean filter then map",
       mapped,
       () => {
-        ColumnarPlanner.partitioning(mapped) shouldBe Option.empty[PartitioningInfo]
+        PhysicalPlanner.partitioning(mapped) shouldBe Option.empty[PartitioningInfo]
         TypedActs.tryRun(mapped) shouldBe Option.empty[Seq[Partition[Boolean]]]
         hits.get() shouldBe 0
         DistCollection(mapped).collect() shouldBe expected
@@ -287,9 +287,9 @@ trait ColumnarContractFixture extends Matchers:
       accepted: Boolean,
       groupedSum: Option[Long],
   ): Unit =
-    val lowered = ColumnarPlanner.lower(plan)
+    val lowered = PhysicalPlanner.lower(plan)
     lowered.isDefined shouldBe accepted
-    ColumnarPlanner.partitioning(plan).isDefined shouldBe accepted
+    PhysicalPlanner.partitioning(plan).isDefined shouldBe accepted
     TypedActs.tryRun(plan).isDefined shouldBe accepted
     TypedActs.tryCount(plan).isDefined shouldBe accepted
     TypedActs.trySumInt(plan).isDefined shouldBe lowered.exists(sumsInts)
@@ -299,7 +299,7 @@ trait ColumnarContractFixture extends Matchers:
     if (accepted) then
       val peel = expectedGroupedPeel(plan)
       TypedActs.tryGroupedSum(plan) shouldBe groupedSum
-      ColumnarPlanner.groupedSumPeel(plan) shouldBe peel
+      PhysicalPlanner.groupedSumPeel(plan) shouldBe peel
       groupedSum.isDefined shouldBe peel.isDefined
     else
       groupedSum.shouldBeEmpty
@@ -388,8 +388,8 @@ trait ColumnarContractFixture extends Matchers:
     case other => preservesPartitions(other)
 
   protected def assertRowPath[A](plan: Plan[A]): Unit =
-    ColumnarPlanner.partitioning(plan) shouldBe Option.empty[PartitioningInfo]
-    ColumnarPlanner.lower(plan) shouldBe Option.empty[PhysicalOp]
+    PhysicalPlanner.partitioning(plan) shouldBe Option.empty[PartitioningInfo]
+    PhysicalPlanner.lower(plan) shouldBe Option.empty[PhysicalOp]
     TypedActs.tryRun(plan).shouldBeEmpty
     TypedActs.tryCount(plan).shouldBeEmpty
     TypedActs.trySumInt(plan).shouldBeEmpty
@@ -544,7 +544,7 @@ trait ColumnarContractFixture extends Matchers:
    * Structural peel label of an accepted grouped sum. A grouped int-pair source, including an
    * empty typed source, is `GroupedSum(Scan)`. A row, key, or value filter wraps that scan. A pair
    * map wraps that peel as `MapPair` only when the child peels. Any other accepted plan is `None`.
-   * Eligibility is [[ColumnarPlanner.groupedPairSource]], so any grouped int-pair source is
+   * Eligibility is [[PhysicalPlanner.groupedPairSource]], so any grouped int-pair source is
    * included, not one particular source value.
    */
   protected def expectedGroupedPeel(plan: Plan[_]): Option[String] =
@@ -553,7 +553,7 @@ trait ColumnarContractFixture extends Matchers:
       case Plan.FilterKeysOp(source, _) => body(source).map(inner => s"FilterKey($inner)")
       case Plan.FilterValuesOp(source, _) => body(source).map(inner => s"FilterValue($inner)")
       case Plan.MapOp(source, _) => body(source).map(inner => s"MapPair($inner)")
-      case source: Plan.Source[_] if ColumnarPlanner.groupedPairSource(source) => Some("Scan")
+      case source: Plan.Source[_] if PhysicalPlanner.groupedPairSource(source) => Some("Scan")
       case _ => None
 
     body(plan).map(inner => s"GroupedSum($inner)")

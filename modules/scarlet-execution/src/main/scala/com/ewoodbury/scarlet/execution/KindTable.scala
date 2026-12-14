@@ -231,7 +231,7 @@ private[execution] object KindTable:
       ),
     )
 
-  /** What `op` already determines. Does not call [[ColumnarPlanner.lower]]. */
+  /** What `op` already determines. Does not call [[PhysicalPlanner.lower]]. */
   def known(op: PhysicalOp): Output = op match
     case PhysicalOp.Scan(PhysicalOp.Kind.Columns, _) =>
       Output.Opaque("wide row")

@@ -480,7 +480,7 @@ class TestProjectedSlotReduce
       .mapIntKey((key: Int) => key + 1)
       .filter((pair: (Int, Int)) => pair._1 > 2 && pair._2 >= 20)
       .reduceByKey[Int, Int](_ + _)
-    ColumnarPlanner.lower(whole.plan).shouldBeEmpty
+    PhysicalPlanner.lower(whole.plan).shouldBeEmpty
     whole.collect().toMap shouldBe row(whole.collect().toMap)
   }
 
@@ -499,7 +499,7 @@ class TestProjectedSlotReduce
     found
 
   private def shape(collection: DistCollection[_]): String =
-    ColumnarPlanner
+    PhysicalPlanner
       .lower(collection.plan)
       .map(_.shape)
       .getOrElse(fail("plan stayed on the row path"))

@@ -81,9 +81,9 @@ class TestColumnarActions
 
     columnar(pairs.take(2)) shouldBe expectedPairs
     columnar(strings.take(1)) shouldBe expectedStrings
-    columnar(ColumnarPlanner.partitioning(pairs.plan).map(_.layout)) shouldBe
+    columnar(PhysicalPlanner.partitioning(pairs.plan).map(_.layout)) shouldBe
       Some(Layout.Columnar(ScarletConf.get.columnarBatchSize))
-    columnar(ColumnarPlanner.partitioning(strings.plan).map(_.layout)) shouldBe
+    columnar(PhysicalPlanner.partitioning(strings.plan).map(_.layout)) shouldBe
       Some(Layout.Utf8Dict(ScarletConf.get.columnarBatchSize))
   }
 
@@ -160,7 +160,7 @@ class TestColumnarActions
     counted.count() shouldBe 3L
     hits.get() shouldBe 3
 
-    ColumnarPlanner.partitioning(single.plan).isDefined shouldBe true
+    PhysicalPlanner.partitioning(single.plan).isDefined shouldBe true
     TypedActs.tryCount(single.plan) shouldBe Some(3L)
     TypedActs.tryCount(several.plan) shouldBe Some(4L)
     TypedActs.tryCount(nothing.plan) shouldBe Some(0L)
@@ -174,7 +174,7 @@ class TestColumnarActions
     val empty = DistCollection.ofStrings(Array.empty[String], 3).filterStringIn("US")
     empty.count() shouldBe 0L
     TypedActs.tryCount(empty.plan) shouldBe Some(0L)
-    ColumnarPlanner.partitioning(empty.plan).isDefined shouldBe true
+    PhysicalPlanner.partitioning(empty.plan).isDefined shouldBe true
 
     val gapped = DistCollection.ofStrings(Array("a", "b", "a"), 4).filterStringIn("a")
     gapped.count() shouldBe 2L
@@ -267,11 +267,11 @@ class TestColumnarActions
         value.toString
       }
 
-    ColumnarPlanner.partitioning(direct.plan).shouldBeEmpty
-    ColumnarPlanner.partitioning(pairs.plan).shouldBeEmpty
-    ColumnarPlanner.partitioning(filtered.plan).shouldBeEmpty
-    ColumnarPlanner.partitioning(lengths.plan).shouldBeEmpty
-    ColumnarPlanner.partitioning(chain.plan).shouldBeEmpty
+    PhysicalPlanner.partitioning(direct.plan).shouldBeEmpty
+    PhysicalPlanner.partitioning(pairs.plan).shouldBeEmpty
+    PhysicalPlanner.partitioning(filtered.plan).shouldBeEmpty
+    PhysicalPlanner.partitioning(lengths.plan).shouldBeEmpty
+    PhysicalPlanner.partitioning(chain.plan).shouldBeEmpty
     TypedActs.tryRun(direct.plan).shouldBeEmpty
     TypedActs.tryRun(chain.plan).shouldBeEmpty
     directHits.get() shouldBe 0
@@ -384,7 +384,7 @@ class TestColumnarActions
 
     columnar(empty.groupedSum) shouldBe 0L
     row(empty.groupedSum) shouldBe 0L
-    columnar(ColumnarPlanner.partitioning(empty.plan).shouldBeEmpty)
+    columnar(PhysicalPlanner.partitioning(empty.plan).shouldBeEmpty)
   }
 
   it should "return zero when filterValues keeps no rows" in {
@@ -424,15 +424,15 @@ class TestColumnarActions
     }
 
     hits.set(0)
-    columnar(ColumnarPlanner.partitioning(mapped.plan))
+    columnar(PhysicalPlanner.partitioning(mapped.plan))
     hits.get() shouldBe 0
     val expected = row(mapped.groupedSum)
     hits.set(0)
     columnar(mapped.groupedSum) shouldBe expected
     hits.get() shouldBe rows.length
-    columnar(ColumnarPlanner.lower(mapped.plan).map(_.shape) shouldBe Some("Project(Scan)"))
+    columnar(PhysicalPlanner.lower(mapped.plan).map(_.shape) shouldBe Some("Project(Scan)"))
     columnar(
-      ColumnarPlanner.groupedSumPeel(mapped.plan) shouldBe Some("GroupedSum(MapPair(Scan))"),
+      PhysicalPlanner.groupedSumPeel(mapped.plan) shouldBe Some("GroupedSum(MapPair(Scan))"),
     )
     columnar(mapped.groupedSum) shouldBe 41L
   }
@@ -459,10 +459,10 @@ class TestColumnarActions
     filters.get() shouldBe rows.length
     maps.get() shouldBe 2
     columnar(
-      ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some("Project(FilterRow(Scan))"),
+      PhysicalPlanner.lower(planned.plan).map(_.shape) shouldBe Some("Project(FilterRow(Scan))"),
     )
     columnar(
-      ColumnarPlanner.groupedSumPeel(planned.plan) shouldBe Some(
+      PhysicalPlanner.groupedSumPeel(planned.plan) shouldBe Some(
         "GroupedSum(MapPair(FilterRow(Scan)))",
       ),
     )
@@ -538,7 +538,7 @@ class TestColumnarActions
     }
 
     columnar(expanded.groupedSum) shouldBe row(expanded.groupedSum)
-    columnar(ColumnarPlanner.partitioning(expanded.plan).shouldBeEmpty)
+    columnar(PhysicalPlanner.partitioning(expanded.plan).shouldBeEmpty)
   }
 
   it should "fold every group sum" in {
@@ -794,7 +794,7 @@ class TestColumnarActions
     val expected = row(summed)
     calls.getAndSet(0)
     armColumnar()
-    ColumnarPlanner.partitioning(rows.plan)
+    PhysicalPlanner.partitioning(rows.plan)
     calls.get() shouldBe 0
     ColumnMetrics.withSink(new CountingSink) {
       summed shouldBe expected
@@ -834,7 +834,7 @@ class TestColumnarActions
         DistCollection.ofIntPairs(Array(1), Array(10), 1).mapValues[Int, Int, Any](overloaded)
 
       armColumnar()
-      ColumnarPlanner.partitioning(mapped.plan).shouldBeEmpty
+      PhysicalPlanner.partitioning(mapped.plan).shouldBeEmpty
       mapped.collect().toList shouldBe List((1, "nope"))
       columnar(mapped.collect().toList) shouldBe row(mapped.collect().toList)
     }
@@ -850,9 +850,9 @@ class TestColumnarActions
     def widened = DistCollection.ofIntPairs(keys, values, 2).mapValues[Int, Int, Long](_.toLong)
 
     armColumnar()
-    ColumnarPlanner.partitioning(strings.plan).shouldBeEmpty
-    ColumnarPlanner.partitioning(widened.plan).isDefined shouldBe true
-    val root = ColumnarPlanner
+    PhysicalPlanner.partitioning(strings.plan).shouldBeEmpty
+    PhysicalPlanner.partitioning(widened.plan).isDefined shouldBe true
+    val root = PhysicalPlanner
       .lower(widened.plan, QueryContext.compatibility)
       .getOrElse(fail("mapValues to long did not lower"))
     root.shape shouldBe "IntLongMapValue(Scan)"
@@ -924,7 +924,7 @@ class TestColumnarActions
     )
 
   private def assertColumnar[A](collection: DistCollection[A], width: Int): Unit =
-    ColumnarPlanner.partitioning(collection.plan) shouldBe Some(
+    PhysicalPlanner.partitioning(collection.plan) shouldBe Some(
       PartitioningInfo(
         Distribution.Unknown(width),
         OrderingTag.Unsorted,
@@ -962,7 +962,7 @@ class TestColumnarActions
 
   private def assertNarrow[A](collection: DistCollection[A], width: Int): Unit =
     val info =
-      ColumnarPlanner.partitioning(collection.plan).getOrElse(fail("expected a columnar plan"))
+      PhysicalPlanner.partitioning(collection.plan).getOrElse(fail("expected a columnar plan"))
     info.distribution shouldBe Distribution.Unknown(width)
     info.ordering shouldBe OrderingTag.Unsorted
     info.layout shouldBe Layout.Columnar(ScarletConf.get.columnarBatchSize)

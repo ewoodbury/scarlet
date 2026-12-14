@@ -119,9 +119,9 @@ private[execution] object RunJoin:
         ColumnPipeline.sortMergeJoin(
           pairsOf(interpretAt(leftOp, None, preserveAbsence, ordinals)),
           pairsOf(interpretAt(rightOp, None, preserveAbsence, ordinals)),
-          ColumnarPlanner.shuffleWidth,
-          ColumnarPlanner.parallelism,
-          ColumnarPlanner.batchSize,
+          PhysicalPlanner.shuffleWidth,
+          PhysicalPlanner.parallelism,
+          PhysicalPlanner.batchSize,
         ),
       )
     case JoinNode.How.Broadcast =>
@@ -136,8 +136,8 @@ private[execution] object RunJoin:
       val joined = ColumnPipeline.broadcastJoin(
         probe,
         build,
-        ColumnarPlanner.parallelism,
-        ColumnarPlanner.activeConf.broadcastBuildBudgetBytes,
+        PhysicalPlanner.parallelism,
+        PhysicalPlanner.activeConf.broadcastBuildBudgetBytes,
       )
       // The kernel writes (key, probe value, build value). Building the left child makes that
       // (key, right, left), so the value columns are swapped back to (key, left, right).
@@ -167,9 +167,9 @@ private[execution] object RunJoin:
           ColumnPipeline.longInnerJoin(
             leftBatches,
             rightBatches,
-            ColumnarPlanner.shuffleWidth,
-            ColumnarPlanner.parallelism,
-            ColumnarPlanner.batchSize,
+            PhysicalPlanner.shuffleWidth,
+            PhysicalPlanner.parallelism,
+            PhysicalPlanner.batchSize,
           ),
         )
       case JoinNode.How.SortMerge =>
@@ -179,9 +179,9 @@ private[execution] object RunJoin:
           LongOuterPipeline.sortMergeInnerJoin(
             leftBatches,
             rightBatches,
-            ColumnarPlanner.shuffleWidth,
-            ColumnarPlanner.parallelism,
-            ColumnarPlanner.batchSize,
+            PhysicalPlanner.shuffleWidth,
+            PhysicalPlanner.parallelism,
+            PhysicalPlanner.batchSize,
           ),
         )
       case JoinNode.How.Broadcast =>
@@ -199,7 +199,7 @@ private[execution] object RunJoin:
               require(rows <= Int.MaxValue.toLong, s"build side has $rows rows")
               val count = rows.toInt
               val estimate = LongHashJoin.retainedBuildBytes(count)
-              val budget = ColumnarPlanner.activeConf.broadcastBuildBudgetBytes
+              val budget = PhysicalPlanner.activeConf.broadcastBuildBudgetBytes
               if estimate > budget then
                 throw new IllegalStateException(
                   s"broadcast build table retains about $estimate bytes for $count rows, " +
@@ -231,8 +231,8 @@ private[execution] object RunJoin:
       // dense sides stay on the batch exchange. A null key is dropped by the exchange. "" is a
       // present key. A clear validity bit is a null value, and the matched row is kept. An
       // over-budget build bucket spills inside the kernel when spill is enabled.
-      val width = ColumnarPlanner.shuffleWidth
-      val workers = ColumnarPlanner.parallelism
+      val width = PhysicalPlanner.shuffleWidth
+      val workers = PhysicalPlanner.parallelism
       def picked(child: PhysicalOp): Option[Vector[Selected]] =
         FilterChain.selected(child, selectedPartition, preserveAbsence, ordinals)
       def dense(child: PhysicalOp): Vector[ColumnBatch] =
@@ -270,9 +270,9 @@ private[execution] object RunJoin:
           StringPairWalk.batches(
             interpretAt(rightOp, selectedPartition, preserveAbsence, ordinals),
           ),
-          ColumnarPlanner.shuffleWidth,
-          ColumnarPlanner.parallelism,
-          ColumnarPlanner.batchSize,
+          PhysicalPlanner.shuffleWidth,
+          PhysicalPlanner.parallelism,
+          PhysicalPlanner.batchSize,
         ),
       )
     case JoinNode.How.Broadcast =>
@@ -301,7 +301,7 @@ private[execution] object RunJoin:
               StringHashCount.dictionaryEntries(buildBatch),
               StringHashCount.dictionaryBytes(buildBatch),
             )
-            val budget = ColumnarPlanner.activeConf.broadcastBuildBudgetBytes
+            val budget = PhysicalPlanner.activeConf.broadcastBuildBudgetBytes
             if estimate > budget then
               throw new IllegalStateException(
                 s"broadcast build table retains about $estimate bytes for $rows rows, " +
@@ -346,9 +346,9 @@ private[execution] object RunJoin:
       preserveAbsence: Boolean,
       ordinals: Set[Int],
   ): Vector[ColumnBatch] =
-    val width = ColumnarPlanner.shuffleWidth
-    val workers = ColumnarPlanner.parallelism
-    val batchSize = ColumnarPlanner.batchSize
+    val width = PhysicalPlanner.shuffleWidth
+    val workers = PhysicalPlanner.parallelism
+    val batchSize = PhysicalPlanner.batchSize
     val build = arm(leftOp, selectedPartition, preserveAbsence, ordinals)
     val probe = arm(rightOp, selectedPartition, preserveAbsence, ordinals)
     if (build.slice && probe.slice) then
@@ -374,9 +374,9 @@ private[execution] object RunJoin:
     multiplied match
       case Some(total) => total
       case None =>
-        val width = ColumnarPlanner.shuffleWidth
-        val workers = ColumnarPlanner.parallelism
-        val batchSize = ColumnarPlanner.batchSize
+        val width = PhysicalPlanner.shuffleWidth
+        val workers = PhysicalPlanner.parallelism
+        val batchSize = PhysicalPlanner.batchSize
         val build = arm(leftOp, selectedPartition, preserveAbsence, ordinals)
         val probe = arm(rightOp, selectedPartition, preserveAbsence, ordinals)
         if (build.slice && probe.slice) then
@@ -395,9 +395,9 @@ private[execution] object RunJoin:
       preserveAbsence: Boolean,
       ordinals: Set[Int],
   ): Long =
-    val width = ColumnarPlanner.shuffleWidth
-    val workers = ColumnarPlanner.parallelism
-    val batchSize = ColumnarPlanner.batchSize
+    val width = PhysicalPlanner.shuffleWidth
+    val workers = PhysicalPlanner.parallelism
+    val batchSize = PhysicalPlanner.batchSize
     val build = arm(leftOp, selectedPartition, preserveAbsence, ordinals)
     val probe = arm(rightOp, selectedPartition, preserveAbsence, ordinals)
     if (build.slice && probe.slice) then
@@ -532,9 +532,9 @@ private[execution] object RunJoin:
       measure: JoinProbeSum.Measure,
       ordinals: Set[Int],
   ): Vector[ColumnBatch] =
-    val width = ColumnarPlanner.shuffleWidth
-    val workers = ColumnarPlanner.parallelism
-    val batchSize = ColumnarPlanner.batchSize
+    val width = PhysicalPlanner.shuffleWidth
+    val workers = PhysicalPlanner.parallelism
+    val batchSize = PhysicalPlanner.batchSize
     val build = arm(leftOp, None, false, ordinals)
     val probe = arm(rightOp, None, false, ordinals)
     if (build.slice && probe.slice) then
@@ -560,7 +560,7 @@ private[execution] object RunJoin:
       JoinProbeSum.sumBroadcast(
         build,
         probe,
-        ColumnarPlanner.activeConf.broadcastBuildBudgetBytes,
+        PhysicalPlanner.activeConf.broadcastBuildBudgetBytes,
         measure,
       ),
     )
@@ -678,9 +678,9 @@ private[execution] object RunJoin:
         val joined = pipeline.sortMergeRightOuterJoin(
           leftBatches,
           rightBatches,
-          ColumnarPlanner.shuffleWidth,
-          ColumnarPlanner.parallelism,
-          ColumnarPlanner.batchSize,
+          PhysicalPlanner.shuffleWidth,
+          PhysicalPlanner.parallelism,
+          PhysicalPlanner.batchSize,
         )
         Columns.Outer(joined, AbsentSide.Left)
       case (Side.Right, found) =>
@@ -704,26 +704,26 @@ private[execution] object RunJoin:
       probe: Vector[ColumnBatch],
       build: Vector[ColumnBatch],
   ): Vector[ColumnBatch] =
-    val budget = ColumnarPlanner.activeConf.broadcastBuildBudgetBytes
+    val budget = PhysicalPlanner.activeConf.broadcastBuildBudgetBytes
     strategy match
       case Strategy.Broadcast =>
-        pipeline.broadcastLeftOuterJoin(probe, build, ColumnarPlanner.parallelism, budget)
+        pipeline.broadcastLeftOuterJoin(probe, build, PhysicalPlanner.parallelism, budget)
       case Strategy.Hash =>
         pipeline.hashLeftOuterJoin(
           probe,
           build,
-          ColumnarPlanner.shuffleWidth,
-          ColumnarPlanner.parallelism,
-          ColumnarPlanner.batchSize,
+          PhysicalPlanner.shuffleWidth,
+          PhysicalPlanner.parallelism,
+          PhysicalPlanner.batchSize,
           budget,
         )
       case Strategy.SortMerge =>
         pipeline.sortMergeLeftOuterJoin(
           probe,
           build,
-          ColumnarPlanner.shuffleWidth,
-          ColumnarPlanner.parallelism,
-          ColumnarPlanner.batchSize,
+          PhysicalPlanner.shuffleWidth,
+          PhysicalPlanner.parallelism,
+          PhysicalPlanner.batchSize,
         )
 
   /** The probe is the left input, so the kernel batch is already `(key, left, right)`. */
@@ -733,26 +733,26 @@ private[execution] object RunJoin:
       probe: Vector[ColumnBatch],
       build: Vector[ColumnBatch],
   ): Vector[ColumnBatch] =
-    val budget = ColumnarPlanner.activeConf.broadcastBuildBudgetBytes
+    val budget = PhysicalPlanner.activeConf.broadcastBuildBudgetBytes
     strategy match
       case Strategy.Broadcast =>
-        pipeline.broadcastFullOuterJoin(probe, build, ColumnarPlanner.parallelism, budget)
+        pipeline.broadcastFullOuterJoin(probe, build, PhysicalPlanner.parallelism, budget)
       case Strategy.Hash =>
         pipeline.hashFullOuterJoin(
           probe,
           build,
-          ColumnarPlanner.shuffleWidth,
-          ColumnarPlanner.parallelism,
-          ColumnarPlanner.batchSize,
+          PhysicalPlanner.shuffleWidth,
+          PhysicalPlanner.parallelism,
+          PhysicalPlanner.batchSize,
           budget,
         )
       case Strategy.SortMerge =>
         pipeline.sortMergeFullOuterJoin(
           probe,
           build,
-          ColumnarPlanner.shuffleWidth,
-          ColumnarPlanner.parallelism,
-          ColumnarPlanner.batchSize,
+          PhysicalPlanner.shuffleWidth,
+          PhysicalPlanner.parallelism,
+          PhysicalPlanner.batchSize,
         )
 
   /**
@@ -816,8 +816,8 @@ private[execution] object RunJoin:
     val joined = ColumnPipeline.broadcastOuterKeepNull(
       probe,
       build,
-      ColumnarPlanner.parallelism,
-      ColumnarPlanner.activeConf.broadcastBuildBudgetBytes,
+      PhysicalPlanner.parallelism,
+      PhysicalPlanner.activeConf.broadcastBuildBudgetBytes,
     )
     Columns.Outer(joined, AbsentSide.Right)
 
@@ -831,10 +831,10 @@ private[execution] object RunJoin:
     val joined = ColumnPipeline.hashLeftOuterJoin(
       probe,
       build,
-      ColumnarPlanner.shuffleWidth,
-      ColumnarPlanner.parallelism,
-      ColumnarPlanner.batchSize,
-      ColumnarPlanner.activeConf.broadcastBuildBudgetBytes,
+      PhysicalPlanner.shuffleWidth,
+      PhysicalPlanner.parallelism,
+      PhysicalPlanner.batchSize,
+      PhysicalPlanner.activeConf.broadcastBuildBudgetBytes,
     )
     Columns.Outer(joined, AbsentSide.Right)
 
@@ -852,8 +852,8 @@ private[execution] object RunJoin:
       ColumnPipeline.broadcastOuterKeepNull(
         probeBatches,
         buildBatches,
-        ColumnarPlanner.parallelism,
-        ColumnarPlanner.activeConf.broadcastBuildBudgetBytes,
+        PhysicalPlanner.parallelism,
+        PhysicalPlanner.activeConf.broadcastBuildBudgetBytes,
       )
     }
 
@@ -871,10 +871,10 @@ private[execution] object RunJoin:
       ColumnPipeline.hashLeftOuterJoin(
         probeBatches,
         buildBatches,
-        ColumnarPlanner.shuffleWidth,
-        ColumnarPlanner.parallelism,
-        ColumnarPlanner.batchSize,
-        ColumnarPlanner.activeConf.broadcastBuildBudgetBytes,
+        PhysicalPlanner.shuffleWidth,
+        PhysicalPlanner.parallelism,
+        PhysicalPlanner.batchSize,
+        PhysicalPlanner.activeConf.broadcastBuildBudgetBytes,
       )
     }
 
@@ -887,8 +887,8 @@ private[execution] object RunJoin:
       ColumnPipeline.broadcastFullOuterJoin(
         probeBatches,
         buildBatches,
-        ColumnarPlanner.parallelism,
-        ColumnarPlanner.activeConf.broadcastBuildBudgetBytes,
+        PhysicalPlanner.parallelism,
+        PhysicalPlanner.activeConf.broadcastBuildBudgetBytes,
       )
     }
 
@@ -902,10 +902,10 @@ private[execution] object RunJoin:
       ColumnPipeline.hashFullOuterJoin(
         probeBatches,
         buildBatches,
-        ColumnarPlanner.shuffleWidth,
-        ColumnarPlanner.parallelism,
-        ColumnarPlanner.batchSize,
-        ColumnarPlanner.activeConf.broadcastBuildBudgetBytes,
+        PhysicalPlanner.shuffleWidth,
+        PhysicalPlanner.parallelism,
+        PhysicalPlanner.batchSize,
+        PhysicalPlanner.activeConf.broadcastBuildBudgetBytes,
       )
     }
 
@@ -919,9 +919,9 @@ private[execution] object RunJoin:
       ColumnPipeline.sortMergeLeftOuterJoin(
         probe,
         build,
-        ColumnarPlanner.shuffleWidth,
-        ColumnarPlanner.parallelism,
-        ColumnarPlanner.batchSize,
+        PhysicalPlanner.shuffleWidth,
+        PhysicalPlanner.parallelism,
+        PhysicalPlanner.batchSize,
       ),
       AbsentSide.Right,
     )
@@ -937,9 +937,9 @@ private[execution] object RunJoin:
       ColumnPipeline.sortMergeRightOuterJoin(
         leftBatches,
         rightBatches,
-        ColumnarPlanner.shuffleWidth,
-        ColumnarPlanner.parallelism,
-        ColumnarPlanner.batchSize,
+        PhysicalPlanner.shuffleWidth,
+        PhysicalPlanner.parallelism,
+        PhysicalPlanner.batchSize,
       ),
       AbsentSide.Left,
     )
@@ -953,9 +953,9 @@ private[execution] object RunJoin:
       ColumnPipeline.sortMergeFullOuterJoin(
         probeBatches,
         buildBatches,
-        ColumnarPlanner.shuffleWidth,
-        ColumnarPlanner.parallelism,
-        ColumnarPlanner.batchSize,
+        PhysicalPlanner.shuffleWidth,
+        PhysicalPlanner.parallelism,
+        PhysicalPlanner.batchSize,
       )
     }
 

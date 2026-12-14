@@ -16,7 +16,7 @@ class TestGroupList extends AnyFlatSpec with Matchers with ColumnarExecLifecycle
 
   "four arithmetic keys" should "match the row fold" in {
     val grouped = widthKeys()
-    ColumnarPlanner.lower(grouped.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(grouped.plan).map(_.shape) shouldBe Some(
       "WideGroupList(WideCompute(WideCompute(WideCompute(WideCompute(WideCompute(WideCompute(Scan)))))))",
     )
     val rows = both(grouped)
@@ -34,7 +34,7 @@ class TestGroupList extends AnyFlatSpec with Matchers with ColumnarExecLifecycle
 
   "two keys and two sums" should "skip a null measure and a null key" in {
     val grouped = twoSums()
-    ColumnarPlanner.lower(grouped.plan).map(_.shape) shouldBe Some("WideGroupList(Scan)")
+    PhysicalPlanner.lower(grouped.plan).map(_.shape) shouldBe Some("WideGroupList(Scan)")
     cells(both(grouped)) shouldBe cellsOf(
       List(
         Vector(Cell.Int32(1), Cell.Int32(10), Cell.Int64(3L), Cell.Int64(9L), Cell.Int64(10L)),
@@ -53,7 +53,7 @@ class TestGroupList extends AnyFlatSpec with Matchers with ColumnarExecLifecycle
         1,
       )
       .groupColumns(Vector(0), Vector(Measure.Min(1), Measure.Max(1)))
-    ColumnarPlanner.lower(grouped.plan).map(_.shape) shouldBe Some("WideGroupList(Scan)")
+    PhysicalPlanner.lower(grouped.plan).map(_.shape) shouldBe Some("WideGroupList(Scan)")
     cells(both(grouped)) shouldBe cellsOf(
       List(
         Vector(Cell.Int32(2), Cell.Int64(2L), Cell.Int32(3), Cell.Int32(5)),
@@ -115,7 +115,7 @@ class TestGroupList extends AnyFlatSpec with Matchers with ColumnarExecLifecycle
         1,
       )
       .groupColumns(Vector(0), Vector(Measure.Sum(2)))
-    ColumnarPlanner.lower(grouped.plan).map(_.shape) shouldBe Some("WideGroupList(Scan)")
+    PhysicalPlanner.lower(grouped.plan).map(_.shape) shouldBe Some("WideGroupList(Scan)")
     cells(both(grouped)) shouldBe cellsOf(
       List(
         Vector(Cell.Int32(1), Cell.Int64(2L), Cell.Int64(7L)),
@@ -126,7 +126,7 @@ class TestGroupList extends AnyFlatSpec with Matchers with ColumnarExecLifecycle
 
   "ninety sums" should "add the literal on one group" in {
     val grouped = ninety()
-    ColumnarPlanner.lower(grouped.plan).map(_.shape).get should startWith("WideGroupList(")
+    PhysicalPlanner.lower(grouped.plan).map(_.shape).get should startWith("WideGroupList(")
     val row = both(grouped)
     row.size shouldBe 1
     val only = row.lift(0).getOrElse(fail("expected one group"))

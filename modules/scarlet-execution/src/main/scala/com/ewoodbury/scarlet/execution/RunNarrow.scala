@@ -68,9 +68,9 @@ private[execution] object RunNarrow:
     case PhysicalOp.Pipeline(child, steps) =>
       val base = PlanNarrow.below(plan, steps.size)
       if aligned(base, child) then
-        Some(ColumnarPlanner.foldInterpreted(child)(ColumnarQuery.countLonger(_, steps)))
+        Some(RunAction.foldInterpreted(child)(ColumnarQuery.countLonger(_, steps)))
       else if longAligned(base, child) then
-        Some(ColumnarPlanner.foldInterpreted(child)(ColumnarQuery.countLongs(_, steps)))
+        Some(RunAction.foldInterpreted(child)(ColumnarQuery.countLongs(_, steps)))
       else None
     case _ => countLiteralStrings(plan, op)
 
@@ -85,7 +85,7 @@ private[execution] object RunNarrow:
         if compiled.atoms.length == depth then PredicatePlan.literalGroups(compiled) else None
       }
       groups.filter(_ => depth == steps.length && stringAligned(basePlan)).map { found =>
-        ColumnarPlanner.foldWholeBatches(baseOp)(ColumnKernel.countByGroups(_, 0, found))
+        RunAction.foldWholeBatches(baseOp)(ColumnKernel.countByGroups(_, 0, found))
       }
     }
 
@@ -336,7 +336,7 @@ private[execution] object RunNarrow:
       limit: Int,
       decode: (ColumnBatch, Int) => Seq[A],
   ): Seq[Any] =
-    ColumnarPlanner.takeChunks(
+    RunAction.takeChunks(
       limit,
       parts.iterator.map { batch => (remaining: Int) =>
         decode(batch, remaining)
@@ -456,7 +456,7 @@ private[execution] object RunNarrow:
     else
       val cut = parts.map(cuts)
       val mapped =
-        MorselScheduler.map(cut.flatten, ColumnarPlanner.parallelism)((_, piece) => fn(piece))
+        MorselScheduler.map(cut.flatten, PhysicalPlanner.parallelism)((_, piece) => fn(piece))
       regroup(cut.map(_.length), mapped)
 
   /**
@@ -466,7 +466,7 @@ private[execution] object RunNarrow:
   private[execution] def onEachMorsel(
       parts: Vector[ColumnBatch],
   )(fn: Morsel => ColumnBatch): Vector[ColumnBatch] =
-    fanOut(parts)(part => Morsels.of(part, ColumnarPlanner.batchSize))(fn)
+    fanOut(parts)(part => Morsels.of(part, PhysicalPlanner.batchSize))(fn)
 
   private[execution] def regroup(
       counts: Vector[Int],
@@ -529,7 +529,7 @@ private[execution] object RunNarrow:
     else
       val preserve = float32Deduped(op)
       val parts = float32Batches(columns)
-      ColumnarPlanner.takeChunks(
+      RunAction.takeChunks(
         limit,
         parts.iterator.map { batch => (remaining: Int) =>
           Float32Codec.decode(batch, remaining, preserve)

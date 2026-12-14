@@ -25,7 +25,7 @@ private[execution] object DistinctColumns:
     if (selectedPartition.nonEmpty) then
       throw new ColumnarFallback("a partition selector cannot run a distinct")
     val batches = input(child, preserveAbsence, ordinals)
-    val width = ColumnarPlanner.shuffleWidth
+    val width = PhysicalPlanner.shuffleWidth
     KindTable.distinctArm(child) match
       case KindTable.DistinctArm.Ints =>
         Executor.Columns.Ints(DistinctKernel.ints(batches, width))

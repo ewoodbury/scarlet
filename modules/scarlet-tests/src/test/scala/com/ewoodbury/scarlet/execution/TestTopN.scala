@@ -20,14 +20,14 @@ class TestTopN extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
   "sortByIntValueDesc" should "lower a scan or a filter stack and refuse a generic sortBy" in {
     val source = DistCollection.ofIntPairs(Array(4, 1, 2), Array(10, 30, 20), 2)
     val sorted = source.sortByIntValueDesc
-    ColumnarPlanner.lower(sorted.plan).map(_.shape) shouldBe Some("SortByIntValueDesc(Scan)")
-    ColumnarPlanner
+    PhysicalPlanner.lower(sorted.plan).map(_.shape) shouldBe Some("SortByIntValueDesc(Scan)")
+    PhysicalPlanner
       .lower(source.filterKeys((key: Int) => key > 0).sortByIntValueDesc.plan)
       .map(_.shape) shouldBe Some("SortByIntValueDesc(FilterKey(Scan))")
     val generic = source.sortBy(pair => (pair._2, pair._1))(using
       Ordering.Tuple2(Ordering.Int.reverse, Ordering.Int),
     )
-    ColumnarPlanner.lower(generic.plan).isEmpty shouldBe true
+    PhysicalPlanner.lower(generic.plan).isEmpty shouldBe true
     generic.plan shouldBe a[Plan.SortByOp[_, _]]
   }
 

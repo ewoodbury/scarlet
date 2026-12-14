@@ -52,7 +52,7 @@ class TestExecutionRoute
     val left = pairs(Array(1, 2, 1), Array(10, 20, 30))
     val right = pairs(Array(1, 2, 3), Array(100, 200, 300))
     val summed = project(left, right).reduceByKey(add)
-    val root = ColumnarPlanner
+    val root = PhysicalPlanner
       .lower(summed.plan, QueryContext.compatibility)
       .getOrElse(fail("sum did not lower"))
     root match
@@ -70,7 +70,7 @@ class TestExecutionRoute
 
   "an int pair reduce" should "stay off IntLongReduce" in {
     val reduced = pairs(Array(1, 2, 1), Array(10, 20, 30)).reduceByKey(intAdd)
-    val root = ColumnarPlanner
+    val root = PhysicalPlanner
       .lower(reduced.plan, QueryContext.compatibility)
       .getOrElse(fail("reduce did not lower"))
     root match
@@ -90,7 +90,7 @@ class TestExecutionRoute
     val left = pairs(Array(1, 2), Array(10, 20))
     val right = pairs(Array(1, 2), Array(100, 200))
     val summed = left.join(right).sumJoinLeft
-    val root = ColumnarPlanner
+    val root = PhysicalPlanner
       .lower(summed.plan, QueryContext.compatibility)
       .getOrElse(fail("probe sum did not lower"))
     root match
@@ -125,7 +125,7 @@ class TestExecutionRoute
     val reduced = TypedAggregate.reduce(source, longest)
     KindTable.decodesAsIntLongSum(aggregate) shouldBe false
     KindTable.reduceArm(project, add) shouldBe KindTable.Arm.IntLongReduce
-    ColumnarPlanner.lower(reduced).shouldBeEmpty
+    PhysicalPlanner.lower(reduced).shouldBeEmpty
     // This node lowers to nothing, so collect never reaches it. interpret still must not use the
     // schema test: that test is true here, and it would enter IntLongReduce before declining.
     IntLongReduce.resetColumnsForTest()
@@ -176,7 +176,7 @@ class TestExecutionRoute
 
   "a long count" should "run the long kernel" in {
     val counted = DistCollection.ofLongPairs(Array(1L, 2L, 1L), Array(10L, 20L, 30L), 2).countByKey
-    val root = ColumnarPlanner
+    val root = PhysicalPlanner
       .lower(counted.plan, QueryContext.compatibility)
       .getOrElse(fail("long count did not lower"))
     KindTable.countArm(countChild(root)) shouldBe KindTable.CountArm.LongPairs
@@ -189,7 +189,7 @@ class TestExecutionRoute
 
   "a string count" should "run the string kernel" in {
     val counted = DistCollection(Seq("a" -> 1, "b" -> 2, "a" -> 3), 2).countByKey
-    val root = ColumnarPlanner
+    val root = PhysicalPlanner
       .lower(counted.plan, QueryContext.compatibility)
       .getOrElse(fail("string count did not lower"))
     KindTable.countArm(countChild(root)) shouldBe
@@ -205,7 +205,7 @@ class TestExecutionRoute
     val left = pairs(Array(1, 2, 1), Array(10, 20, 30))
     val right = pairs(Array(1, 2, 3), Array(100, 200, 300))
     val counted = project(left, right).countByKey
-    val root = ColumnarPlanner
+    val root = PhysicalPlanner
       .lower(counted.plan, QueryContext.compatibility)
       .getOrElse(fail("count did not lower"))
     KindTable.countArm(countChild(root)) shouldBe KindTable.CountArm.IntLong

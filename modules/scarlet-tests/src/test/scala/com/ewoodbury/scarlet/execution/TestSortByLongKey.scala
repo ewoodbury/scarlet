@@ -104,7 +104,7 @@ class TestSortByLongKey extends SortByKeyLifecycle:
   it should "report range distribution, ascending order, and SortByLongKey(Scan)" in {
     val source = DistCollection.ofLongPairs(Array(3L, 1L, 2L), Array(30L, 10L, 20L), 2)
     val sorted = source.sortByLongKey
-    val info = ColumnarPlanner.partitioning(sorted.plan).getOrElse(fail("expected a layout"))
+    val info = PhysicalPlanner.partitioning(sorted.plan).getOrElse(fail("expected a layout"))
 
     info.distribution shouldBe Distribution.Range(
       ScarletConf.get.defaultShufflePartitions,
@@ -112,8 +112,8 @@ class TestSortByLongKey extends SortByKeyLifecycle:
     )
     info.ordering shouldBe OrderingTag.Sorted(PartitioningInfo.RowKeyOrdinals, Seq(true))
     info.layout shouldBe Layout.Columnar(ScarletConf.get.columnarBatchSize)
-    ColumnarPlanner.lower(sorted.plan).map(_.shape) shouldBe Some("SortByLongKey(Scan)")
-    ColumnarPlanner.lower(sorted.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.LongPairs)
+    PhysicalPlanner.lower(sorted.plan).map(_.shape) shouldBe Some("SortByLongKey(Scan)")
+    PhysicalPlanner.lower(sorted.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.LongPairs)
   }
 
   it should "decode the same prefix as the row path, including zero and past the end" in {
@@ -162,33 +162,33 @@ class TestSortByLongKey extends SortByKeyLifecycle:
     val twice = above.filter((pair: (Long, Long)) => pair._1 > 0L)
     val byValue = source.sortByLongKey.filterValues[Long, Long]((value: Long) => value > 0L)
 
-    ColumnarPlanner.lower(above.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(above.plan).map(_.shape) shouldBe Some(
       "FilterRow(SortByLongKey(Scan))",
     )
     TypedActs.tryTake(above.plan, 1).shouldBeEmpty
     collect(above) shouldBe rowCollect(above)
     collect(above) shouldBe Seq(1L -> 10L, 2L -> 21L, 3L -> 30L)
     // A long-pair row filter under the sort still sorts the survivor index.
-    ColumnarPlanner.lower(below.plan).map(_.shape) shouldBe Some("SortByLongKey(FilterRow(Scan))")
+    PhysicalPlanner.lower(below.plan).map(_.shape) shouldBe Some("SortByLongKey(FilterRow(Scan))")
     collect(below) shouldBe rowCollect(below)
-    ColumnarPlanner.lower(twice.plan).shouldBeEmpty
+    PhysicalPlanner.lower(twice.plan).shouldBeEmpty
     collect(twice) shouldBe rowCollect(twice)
-    ColumnarPlanner.lower(byValue.plan).shouldBeEmpty
+    PhysicalPlanner.lower(byValue.plan).shouldBeEmpty
     collect(byValue) shouldBe rowCollect(byValue)
-    ColumnarPlanner.lower(mapped.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(mapped.plan).map(_.shape) shouldBe Some(
       "SortByLongKey(Project(Scan))",
     )
     collect(mapped) shouldBe collect(source.sortByLongKey)
     collect(mapped) shouldBe rowCollect(mapped)
-    ColumnarPlanner.partitioning(rewritten.plan) shouldBe Option.empty[PartitioningInfo]
-    ColumnarPlanner.partitioning(source.sortByLongKey.keys.plan) shouldBe
+    PhysicalPlanner.partitioning(rewritten.plan) shouldBe Option.empty[PartitioningInfo]
+    PhysicalPlanner.partitioning(source.sortByLongKey.keys.plan) shouldBe
       Option.empty[PartitioningInfo]
-    ColumnarPlanner.partitioning(source.sortByLongKey.values.plan) shouldBe
+    PhysicalPlanner.partitioning(source.sortByLongKey.values.plan) shouldBe
       Option.empty[PartitioningInfo]
-    ColumnarPlanner.partitioning(
+    PhysicalPlanner.partitioning(
       source.sortByLongKey.reduceByKey((left: Long, right: Long) => left + right).plan,
     ) shouldBe Option.empty[PartitioningInfo]
-    ColumnarPlanner.partitioning(source.sortByLongKey.join(source).plan) shouldBe
+    PhysicalPlanner.partitioning(source.sortByLongKey.join(source).plan) shouldBe
       Option.empty[PartitioningInfo]
   }
 
@@ -227,11 +227,11 @@ class TestSortByLongKey extends SortByKeyLifecycle:
     val byDesc = ints.map((pair: (Int, Int)) => (pair._1, pair._2)).sortByIntValueDesc
     val bad = source.map(stringKey).sortByLongKey
 
-    ColumnarPlanner.lower(shifted.plan).map(_.shape) shouldBe Some("SortByLongKey(Project(Scan))")
+    PhysicalPlanner.lower(shifted.plan).map(_.shape) shouldBe Some("SortByLongKey(Project(Scan))")
     collect(shifted) shouldBe Seq(2L -> 10L, 3L -> 20L, 4L -> 30L)
     collect(shifted) shouldBe rowCollect(shifted)
     collectAt(shifted, 1) shouldBe collectAt(shifted, 8192)
-    ColumnarPlanner.lower(under.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(under.plan).map(_.shape) shouldBe Some(
       "SortByLongKey(Project(FilterKey(Scan)))",
     )
     collect(under) shouldBe rowCollect(under)
@@ -244,39 +244,39 @@ class TestSortByLongKey extends SortByKeyLifecycle:
     RankSplitLongRuns.filesWrittenForTest shouldBe 0L
     val projected = source.map(identity)
     val project =
-      ColumnarPlanner.lower(projected.plan).getOrElse(fail("expected a long-pair project"))
+      PhysicalPlanner.lower(projected.plan).getOrElse(fail("expected a long-pair project"))
     val batches = RunNarrow.longPairsOf(
       Executor.interpret(project),
     )
     val direct = RankSplitLong.sortAndSplit(
       batches,
-      ColumnarPlanner.shuffleWidth,
-      ColumnarPlanner.parallelism,
+      PhysicalPlanner.shuffleWidth,
+      PhysicalPlanner.parallelism,
     )
     direct.flatMap(batch => BatchCodec.decodeLongPairs(batch)) shouldBe again
-    ColumnarPlanner.lower(twice.plan).map(_.shape) shouldBe Some("Project(Project(Scan))")
-    ColumnarPlanner.lower(twice.sortByLongKey.plan).shouldBeEmpty
-    ColumnarPlanner.lower(byKey.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(twice.plan).map(_.shape) shouldBe Some("Project(Project(Scan))")
+    PhysicalPlanner.lower(twice.sortByLongKey.plan).shouldBeEmpty
+    PhysicalPlanner.lower(byKey.plan).map(_.shape) shouldBe Some(
       "SortByLongKey(FilterKey(Project(Scan)))",
     )
     collect(byKey) shouldBe Seq(3L -> 20L, 4L -> 30L)
     collect(byKey) shouldBe rowCollect(byKey)
     collectAt(byKey, 1) shouldBe collectAt(byKey, 8192)
-    ColumnarPlanner.lower(byValue.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(byValue.plan).map(_.shape) shouldBe Some(
       "SortByLongKey(FilterValue(Project(Scan)))",
     )
     // Value 10 is not greater than 10, so the mapped (2, 10) drops.
     collect(byValue) shouldBe Seq(3L -> 20L, 4L -> 30L)
     collect(byValue) shouldBe rowCollect(byValue)
     collectAt(byValue, 1) shouldBe collectAt(byValue, 8192)
-    ColumnarPlanner.lower(onStack.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(onStack.plan).map(_.shape) shouldBe Some(
       "SortByLongKey(FilterKey(Project(FilterKey(Scan))))",
     )
     collect(onStack) shouldBe rowCollect(onStack)
     collect(onStack) shouldBe Seq(3L -> 20L, 4L -> 30L)
-    ColumnarPlanner.lower(second.plan).shouldBeEmpty
+    PhysicalPlanner.lower(second.plan).shouldBeEmpty
     val filterOp =
-      ColumnarPlanner.lower(byKey.plan).getOrElse(fail("expected a slot sort")) match
+      PhysicalPlanner.lower(byKey.plan).getOrElse(fail("expected a slot sort")) match
         case PhysicalOp.Sort(inner, SortForm.SortByLongKey) => inner
         case _ => fail("expected SortByLongKey")
     // childOf stops at the project, so the index is the projected pairs, not the pre-project scan.
@@ -292,18 +292,18 @@ class TestSortByLongKey extends SortByKeyLifecycle:
     publishedSort shouldBe Seq(3L -> 20L, 4L -> 30L)
     LongPairProject.publishedForTest should be > 0
     RankSplitLongRuns.filesWrittenForTest shouldBe 0L
-    ColumnarPlanner.lower(above.plan).shouldBeEmpty
-    ColumnarPlanner.lower(values.plan).shouldBeEmpty
-    ColumnarPlanner.lower(keyed.plan).map(_.shape) shouldBe Some("MapKey(Scan)")
+    PhysicalPlanner.lower(above.plan).shouldBeEmpty
+    PhysicalPlanner.lower(values.plan).shouldBeEmpty
+    PhysicalPlanner.lower(keyed.plan).map(_.shape) shouldBe Some("MapKey(Scan)")
     val keyedSort = keyed.sortByIntKey
-    ColumnarPlanner.lower(keyedSort.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(keyedSort.plan).map(_.shape) shouldBe Some(
       "SortByIntKey(MapKey(Scan))",
     )
     collect(keyedSort) shouldBe Seq(2 -> 10, 3 -> 20, 4 -> 30)
     collect(keyedSort) shouldBe rowCollect(keyedSort)
     collectAt(keyedSort, 1) shouldBe collectAt(keyedSort, 8192)
     val mappedChild =
-      ColumnarPlanner.lower(keyedSort.plan).getOrElse(fail("expected a key sort")) match
+      PhysicalPlanner.lower(keyedSort.plan).getOrElse(fail("expected a key sort")) match
         case PhysicalOp.Sort(child, SortForm.SortByIntKey) => child
         case _ => fail("expected SortByIntKey")
     FilterChain
@@ -319,7 +319,7 @@ class TestSortByLongKey extends SortByKeyLifecycle:
     collect(keyedSort) shouldBe Seq(2 -> 10, 3 -> 20, 4 -> 30)
     MapIntKey.publishedForTest should be > 0
     RankSplit.mergePassesForTest should be > 0
-    ColumnarPlanner.lower(byDesc.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(byDesc.plan).map(_.shape) shouldBe Some(
       "SortByIntValueDesc(Project(Scan))",
     )
     collect(twice.sortByLongKey) shouldBe rowCollect(twice.sortByLongKey)
@@ -329,8 +329,8 @@ class TestSortByLongKey extends SortByKeyLifecycle:
     collect(above) shouldBe rowCollect(above)
     collect(byDesc) shouldBe rowCollect(byDesc)
     collect(keyedSort) shouldBe rowCollect(keyedSort)
-    ColumnarPlanner.lower(bad.plan).map(_.shape) shouldBe Some("SortByLongKey(Project(Scan))")
-    val lowered = ColumnarPlanner.lower(bad.plan).getOrElse(fail("expected a project sort"))
+    PhysicalPlanner.lower(bad.plan).map(_.shape) shouldBe Some("SortByLongKey(Project(Scan))")
+    val lowered = PhysicalPlanner.lower(bad.plan).getOrElse(fail("expected a project sort"))
     val thrown = the[ColumnarFallback] thrownBy {
       val _ = Executor.interpret(lowered)
     }
@@ -350,7 +350,7 @@ class TestSortByLongKey extends SortByKeyLifecycle:
     val mapped = source.map(copyPair).sortByLongKey
     val plain = source.sortByLongKey
 
-    ColumnarPlanner.lower(mapped.plan).map(_.shape) shouldBe Some("SortByLongKey(Project(Scan))")
+    PhysicalPlanner.lower(mapped.plan).map(_.shape) shouldBe Some("SortByLongKey(Project(Scan))")
     val found = collect(mapped)
     shown(found) shouldBe shown(collect(plain))
     shown(found) shouldBe shown(rowCollect(mapped))
@@ -362,7 +362,7 @@ class TestSortByLongKey extends SortByKeyLifecycle:
       .map(copyPair)
       .filterValues[Long, Long]((value: Long) => value > 0L)
       .sortByLongKey
-    ColumnarPlanner.lower(kept.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(kept.plan).map(_.shape) shouldBe Some(
       "SortByLongKey(FilterValue(Project(Scan)))",
     )
     val keptRows = collect(kept)
@@ -384,8 +384,8 @@ class TestSortByLongKey extends SortByKeyLifecycle:
     val row = rowCollect(filtered)
     val keptNull = row.lift(1).getOrElse(fail("missing null-key row"))
 
-    ColumnarPlanner.lower(filtered.plan).shouldBeEmpty
-    ColumnarPlanner.partitioning(filtered.plan).shouldBeEmpty
+    PhysicalPlanner.lower(filtered.plan).shouldBeEmpty
+    PhysicalPlanner.partitioning(filtered.plan).shouldBeEmpty
     collect(filtered) shouldBe row
     row shouldBe Seq(
       longPair(boxedLong(-4L), boxedLong(1L)),
@@ -421,13 +421,13 @@ class TestSortByLongKey extends SortByKeyLifecycle:
       .mapValues((value: Long) => value + 1L)
       .filterKeys[Long, Long]((key: Long) => key > 1L)
 
-    ColumnarPlanner.lower(scan.plan).map(_.shape) shouldBe Some("SortByLongKey(Scan)")
-    ColumnarPlanner.lower(sorted.plan).map(_.shape) shouldBe Some("SortByLongKey(FilterKey(Scan))")
+    PhysicalPlanner.lower(scan.plan).map(_.shape) shouldBe Some("SortByLongKey(Scan)")
+    PhysicalPlanner.lower(sorted.plan).map(_.shape) shouldBe Some("SortByLongKey(FilterKey(Scan))")
     collect(sorted) shouldBe rowCollect(sorted)
-    ColumnarPlanner.lower(above.plan) shouldBe Option.empty[PhysicalOp]
+    PhysicalPlanner.lower(above.plan) shouldBe Option.empty[PhysicalOp]
     collect(above) shouldBe rowCollect(above)
-    ColumnarPlanner.lower(underMap.plan).map(_.shape) shouldBe Some("FilterKey(MapValue(Scan))")
-    ColumnarPlanner.lower(underMap.sortByLongKey.plan) shouldBe Option.empty[PhysicalOp]
+    PhysicalPlanner.lower(underMap.plan).map(_.shape) shouldBe Some("FilterKey(MapValue(Scan))")
+    PhysicalPlanner.lower(underMap.sortByLongKey.plan) shouldBe Option.empty[PhysicalOp]
   }
 
   it should "spill when the budget is exhausted, match the row path, and write nothing on the int path" in {
@@ -438,7 +438,7 @@ class TestSortByLongKey extends SortByKeyLifecycle:
       val sorted = source.sortByLongKey
 
       collect(sorted) shouldBe rowCollect(sorted)
-      ColumnarPlanner.lower(sorted.plan).map(_.shape) shouldBe Some("SortByLongKey(Scan)")
+      PhysicalPlanner.lower(sorted.plan).map(_.shape) shouldBe Some("SortByLongKey(Scan)")
       // Two source partitions and one merge. The int counter stays at zero.
       RankSplitLongRuns.filesWrittenForTest shouldBe 3L
       RankSplitLongRuns.mergePassesForTest shouldBe 1L
@@ -655,7 +655,7 @@ class TestSortByLongKey extends SortByKeyLifecycle:
     }
 
   private def sortedParts(plan: Plan[(Long, Long)]): Vector[ColumnBatch] =
-    val lowered = ColumnarPlanner.lower(plan).getOrElse(fail("expected a lowered sort"))
+    val lowered = PhysicalPlanner.lower(plan).getOrElse(fail("expected a lowered sort"))
     Executor.interpret(lowered) match
       case Executor.Columns.LongPairs(parts) => parts
       case other => fail(s"expected long pairs, got $other")

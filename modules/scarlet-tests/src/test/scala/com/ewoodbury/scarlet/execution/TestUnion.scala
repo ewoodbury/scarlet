@@ -22,7 +22,7 @@ class TestUnion extends AnyFlatSpec with Matchers with SingleThreadColumnarLifec
       case other => fail(s"expected a typed union, got $other")
 
     union.collect() shouldBe Seq(1, 2, 2, 3)
-    ColumnarPlanner.partitioning(union.plan).map(_.numPartitions) shouldBe Some(4)
+    PhysicalPlanner.partitioning(union.plan).map(_.numPartitions) shouldBe Some(4)
   }
 
   it should "match the row path when both sides are empty" in {
@@ -33,7 +33,7 @@ class TestUnion extends AnyFlatSpec with Matchers with SingleThreadColumnarLifec
     union.collect() shouldBe empty
     /* An empty int source has no witness, so classification refuses it and the union stays on
      * rows. */
-    ColumnarPlanner.lower(union.plan) shouldBe Option.empty[PhysicalOp]
+    PhysicalPlanner.lower(union.plan) shouldBe Option.empty[PhysicalOp]
   }
 
   it should "concatenate pair inputs" in {
@@ -49,7 +49,7 @@ class TestUnion extends AnyFlatSpec with Matchers with SingleThreadColumnarLifec
       DistCollection(Seq.empty[(Int, Int)], 2).union(DistCollection(Seq.empty[(Int, Int)], 1))
     union.collect() shouldBe empty
     // An empty pair source has no witness either, so the union stays on the row path.
-    ColumnarPlanner.lower(union.plan) shouldBe Option.empty[PhysicalOp]
+    PhysicalPlanner.lower(union.plan) shouldBe Option.empty[PhysicalOp]
   }
 
   it should "publish an element intersect and except as rels" in {

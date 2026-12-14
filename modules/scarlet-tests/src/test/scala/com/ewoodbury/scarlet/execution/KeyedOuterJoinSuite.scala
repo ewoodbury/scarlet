@@ -108,7 +108,7 @@ abstract class KeyedOuterJoinSuite[K, V](joinName: String)
     joined.collect().toList should contain theSameElementsAs row(joined.collect().toList)
 
   protected def outerColumns(plan: Plan[_], label: String): (Vector[ColumnBatch], AbsentSide) =
-    val op = ColumnarPlanner.lower(plan).getOrElse(fail(s"expected a $label outer plan"))
+    val op = PhysicalPlanner.lower(plan).getOrElse(fail(s"expected a $label outer plan"))
     Executor.interpret(op) match
       case Executor.Columns.Outer(parts, absent) => (parts, absent)
       case other => fail(s"expected outer columns, got $other")
@@ -161,7 +161,7 @@ abstract class KeyedOuterJoinSuite[K, V](joinName: String)
     Seq("left", "right", "full").foreach { side =>
       strategies.foreach { strategy =>
         val plan = outerPlan(side, presentPairs, otherPairs, strategy)
-        val op = ColumnarPlanner.lower(plan).getOrElse(fail(s"$side $strategy did not lower"))
+        val op = PhysicalPlanner.lower(plan).getOrElse(fail(s"$side $strategy did not lower"))
         op.shape shouldBe expectedShape(side, strategy)
         op.kind shouldBe outerKind
         (Check.same(op.kind, triplesKind)) shouldBe false
@@ -216,7 +216,7 @@ abstract class KeyedOuterJoinSuite[K, V](joinName: String)
   it should "keep a null value on the row path" in {
     Seq("left", "right", "full").foreach { side =>
       val plan = outerPlan(side, nullValueLeft, nullValueRight, None)
-      val op = ColumnarPlanner.lower(plan).getOrElse(fail(s"$side did not lower"))
+      val op = PhysicalPlanner.lower(plan).getOrElse(fail(s"$side did not lower"))
       op.shape shouldBe expectedShape(side, None)
       val thrown = intercept[ColumnarFallback] {
         val _ = Executor.interpret(op)

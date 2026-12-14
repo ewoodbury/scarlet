@@ -28,23 +28,23 @@ class TestColumnarContract
         case Some(probe) => probe().toList.map(detail => s"${expected.label}: $detail")
     }
     accepted.count(_.longProbe.isDefined) shouldBe accepted.count { expected =>
-      ColumnarPlanner.lower(expected.plan).exists(sumsLongs)
+      PhysicalPlanner.lower(expected.plan).exists(sumsLongs)
     }
     mismatches shouldBe empty
     covered.map(planNode).toSet shouldBe PlanNode.values.toSet
     // A refused plan has no layout. Acceptance is lower plus a valid layout.
     covered.count { plan =>
-      ColumnarPlanner.lower(plan).isEmpty && ColumnarPlanner.partitioning(plan).isDefined
+      PhysicalPlanner.lower(plan).isEmpty && PhysicalPlanner.partitioning(plan).isDefined
     } shouldBe 0
     accepted.foreach { expected =>
       withClue(s"${expected.label} (${planNode(expected.plan)}): ") {
-        ColumnarPlanner.partitioning(expected.plan) shouldBe Some(expected.info)
-        ColumnarPlanner.lower(expected.plan).map(_.shape) shouldBe expected.physicalShape
+        PhysicalPlanner.partitioning(expected.plan) shouldBe Some(expected.info)
+        PhysicalPlanner.lower(expected.plan).map(_.shape) shouldBe expected.physicalShape
       }
     }
     excluded.foreach { expected =>
       withClue(s"${expected.label} (${planNode(expected.plan)}): ") {
-        ColumnarPlanner.partitioning(expected.plan) shouldBe Option.empty[PartitioningInfo]
+        PhysicalPlanner.partitioning(expected.plan) shouldBe Option.empty[PartitioningInfo]
       }
     }
   }

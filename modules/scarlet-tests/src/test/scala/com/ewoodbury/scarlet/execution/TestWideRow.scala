@@ -32,7 +32,7 @@ class TestWideRow extends AnyFlatSpec with Matchers with WideSuiteSupport:
 
   "a wide row" should "filter an int column and drop another" in {
     val planned = source.filterColumn(0, greater).projectColumns(Vector((0, "n"), (2, "amount")))
-    ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(planned.plan).map(_.shape) shouldBe Some(
       "WideProject(WideFilter0(Scan))",
     )
     same(
@@ -57,7 +57,7 @@ class TestWideRow extends AnyFlatSpec with Matchers with WideSuiteSupport:
 
   it should "rerun a compare the set does not name" in {
     val planned = source.filterColumn(2, ColumnCompare(CompareOp.Gt, ColumnLiteral.Int32(1)))
-    ColumnarPlanner.lower(planned.plan).shouldBeEmpty
+    PhysicalPlanner.lower(planned.plan).shouldBeEmpty
     same(planned, List.empty[WideRow])
   }
 
@@ -67,7 +67,7 @@ class TestWideRow extends AnyFlatSpec with Matchers with WideSuiteSupport:
         case Cell.Int32(value) => value > 1
         case _ => false
     }
-    ColumnarPlanner.lower(planned.plan).shouldBeEmpty
+    PhysicalPlanner.lower(planned.plan).shouldBeEmpty
     planned.plan match
       case _: Plan.FilterOp[?] => succeed
       case other => fail(s"expected a row filter, found $other")

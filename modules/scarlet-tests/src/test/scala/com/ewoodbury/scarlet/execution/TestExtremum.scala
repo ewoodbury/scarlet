@@ -35,7 +35,7 @@ class TestExtremum extends AnyFlatSpec with Matchers with BeforeAndAfterEach wit
   "minByKey" should "match the row fold across partitions" in {
     val data = pairs()
     GroupByKey.resetValueListsBuilt()
-    ColumnarPlanner.lower(data.minByKey.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(data.minByKey.plan).map(_.shape) shouldBe Some(
       "IntExtremum(Exchange(Scan),min)",
     )
     data.minByKey.collect().toMap shouldBe Map(1 -> 3, 2 -> -4, 3 -> 0)
@@ -45,7 +45,7 @@ class TestExtremum extends AnyFlatSpec with Matchers with BeforeAndAfterEach wit
 
   "maxByKey" should "match the row fold across partitions" in {
     val data = pairs()
-    ColumnarPlanner.lower(data.maxByKey.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(data.maxByKey.plan).map(_.shape) shouldBe Some(
       "IntExtremum(Exchange(Scan),max)",
     )
     data.maxByKey.collect().toMap shouldBe Map(1 -> 9, 2 -> 8, 3 -> 0)

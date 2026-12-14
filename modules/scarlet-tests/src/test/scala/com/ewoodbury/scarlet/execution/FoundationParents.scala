@@ -50,7 +50,7 @@ object FoundationParents:
     name match
       case "filter-above" =>
         val data = filtered(rows)
-        if ColumnarPlanner.lower(data.plan).isEmpty then
+        if PhysicalPlanner.lower(data.plan).isEmpty then
           throw new IllegalStateException(s"$name stayed on rows")
         val lowered = TypedActs
           .tryRun(data.plan)
@@ -59,7 +59,7 @@ object FoundationParents:
         watched(name, sumOrdered(collect(data)), sumOrdered(kept))
       case "count-above" =>
         val data = counted(rows)
-        if ColumnarPlanner.lower(data.plan).isEmpty then
+        if PhysicalPlanner.lower(data.plan).isEmpty then
           throw new IllegalStateException(s"$name stayed on rows")
         watched(name, sumCounts(collect(data)), sumCounts(keptCount(rows)))
       case "key-above" =>
@@ -68,7 +68,7 @@ object FoundationParents:
         watched(name, sumOrdered(collect(data)), sumOrdered(keptKey(rows)))
       case "reduce-other" =>
         val data = reduced(rows)
-        if ColumnarPlanner.lower(data.plan).isEmpty then
+        if PhysicalPlanner.lower(data.plan).isEmpty then
           throw new IllegalStateException(s"$name stayed on rows")
         val lowered = TypedActs
           .tryRun(data.plan)
@@ -83,7 +83,7 @@ object FoundationParents:
 
   /** The whole parent does not run columnar. The widening child does lower. */
   private def refuse(name: String, plan: Plan[?]): Unit =
-    if ColumnarPlanner.lower(plan).isDefined then throw new IllegalStateException(s"$name lowered")
+    if PhysicalPlanner.lower(plan).isDefined then throw new IllegalStateException(s"$name lowered")
     if TypedActs.tryRun(plan).isDefined then
       throw new IllegalStateException(s"$name ran columnar")
 
@@ -122,7 +122,7 @@ object FoundationParents:
 
   private def widened(rows: Int): DistCollection[(Int, Long)] =
     val data = intPairs(rows).mapValues[Int, Int, Long]((value: Int) => value.toLong)
-    if ColumnarPlanner.lower(data.plan).isEmpty then
+    if PhysicalPlanner.lower(data.plan).isEmpty then
       throw new IllegalStateException("widening child did not lower")
     data
 

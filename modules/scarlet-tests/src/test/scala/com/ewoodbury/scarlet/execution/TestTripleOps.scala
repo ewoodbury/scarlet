@@ -42,7 +42,7 @@ class TestTripleOps
     val filtered = joined.filter((row: (Int, (Int, Int))) => row._2._1 > 0 && row._2._2 >= 0)
 
     shows(columnar(filtered)) shouldBe shows(row(filtered.collect().toList))
-    ColumnarPlanner.lower(filtered.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(filtered.plan).map(_.shape) shouldBe Some(
       "FilterTripleRow(BroadcastJoin(Scan, Scan))",
     )
   }
@@ -107,7 +107,7 @@ class TestTripleOps
     val got = shows(columnar(mapped))
     calls.get() shouldBe 8
     got shouldBe shows(row(mapped.collect().toList))
-    ColumnarPlanner.lower(mapped.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(mapped.plan).map(_.shape) shouldBe Some(
       "Project(BroadcastJoin(Scan, Scan))",
     )
   }
@@ -209,7 +209,7 @@ class TestTripleOps
     )
     val expected = row(DistCollection(plan).collect().toList)
     val lowered =
-      ColumnarPlanner.lower(plan).getOrElse(fail("type-changing map was refused by lower"))
+      PhysicalPlanner.lower(plan).getOrElse(fail("type-changing map was refused by lower"))
     lowered.shape shouldBe "Project(BroadcastJoin(Scan, Scan))"
 
     val input = denseRow
@@ -238,7 +238,7 @@ class TestTripleOps
       .filter((row: (Int, (Int, Int))) => row._2._1 > 20)
       .filter((row: (Int, (Int, Int))) => row._2._2 < 700)
 
-    ColumnarPlanner.lower(filtered.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(filtered.plan).map(_.shape) shouldBe Some(
       "FilterTripleRow(FilterTripleRow(BroadcastJoin(Scan, Scan)))",
     )
     shows(columnar(filtered)) shouldBe shows(row(filtered.collect().toList))
@@ -292,7 +292,7 @@ class TestTripleOps
   "a slot filter" should "keep rejecting a null component instead of preserving it" in {
     val keyed = nullableJoin.filterJoinKey(_ >= 0)
 
-    ColumnarPlanner.lower(keyed.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(keyed.plan).map(_.shape) shouldBe Some(
       "FilterTripleKey(BroadcastJoin(Scan, Scan))",
     )
     val got = shows(columnar(keyed))
@@ -313,9 +313,9 @@ class TestTripleOps
       .join(DistCollection.ofLongPairs(Array(1L), Array(100L), 1))
     val longMap = longJoin.map((row: (Long, (Long, Long))) => (row._1, (row._2._1, row._2._2)))
 
-    ColumnarPlanner.lower(outerFilter.plan) shouldBe Option.empty[PhysicalOp]
-    ColumnarPlanner.lower(outerMap.plan) shouldBe Option.empty[PhysicalOp]
-    ColumnarPlanner.lower(longMap.plan) shouldBe Option.empty[PhysicalOp]
+    PhysicalPlanner.lower(outerFilter.plan) shouldBe Option.empty[PhysicalOp]
+    PhysicalPlanner.lower(outerMap.plan) shouldBe Option.empty[PhysicalOp]
+    PhysicalPlanner.lower(longMap.plan) shouldBe Option.empty[PhysicalOp]
     outerFilter.collect().toList shouldBe row(outerFilter.collect().toList)
   }
 
@@ -475,7 +475,7 @@ class TestTripleOps
       .filter { case (_, (left, right)) => left + right > 15 }
     val actual = chained.collect().toSeq
     actual should contain theSameElementsAs row(chained.collect().toSeq)
-    ColumnarPlanner.lower(chained.plan) shouldBe defined
+    PhysicalPlanner.lower(chained.plan) shouldBe defined
   }
 
   private def shows(rows: Seq[(Int, (Int, Int))]): Seq[String] =

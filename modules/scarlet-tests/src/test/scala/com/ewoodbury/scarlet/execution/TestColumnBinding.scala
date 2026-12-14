@@ -13,7 +13,7 @@ import PlanInfo.{NullAdmission, Operator, ReducerWitness, Side}
  *
  * `Present` and `Nullable` are the policies the pair kernels already accept. A refused scan is
  * passed in as [[NullAdmission.Refused]]. That row keeps a normal nullable layout, so the refusal
- * is not read off the columns. This does not call [[ColumnarPlanner.lower]] and does not classify
+ * is not read off the columns. This does not call [[PhysicalPlanner.lower]] and does not classify
  * a source.
  */
 class TestColumnBinding extends AnyFlatSpec with Matchers:

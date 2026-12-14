@@ -100,7 +100,7 @@ abstract class KeyedSortMergeJoinSuite[K, V](joinName: String)
     val rowRows = row(joined.collect().toList)
     agreeValues(columnar, expected)
     assertDigestsAgree(columnar, rowRows)
-    ColumnarPlanner.lower(joined.plan).map(_.shape) shouldBe Some(expectedShape)
+    PhysicalPlanner.lower(joined.plan).map(_.shape) shouldBe Some(expectedShape)
     tripleBatches(joined.plan).length shouldBe width
 
   // --- shared cases --------------------------------------------------------------------
@@ -147,11 +147,11 @@ abstract class KeyedSortMergeJoinSuite[K, V](joinName: String)
     val right = lowerRight
     val broadcastShape = s"${shapePrefix}BroadcastJoin(Scan, Scan)"
     val hashShape = s"${shapePrefix}HashJoin(Exchange(Scan), Exchange(Scan))"
-    ColumnarPlanner.lower(left.sortMergeJoin(right).plan).map(_.shape) shouldBe Some(shape)
-    ColumnarPlanner.lower(left.sortMergeJoin(right).plan).map(_.kind) shouldBe Some(triplesKind)
-    ColumnarPlanner.lower(left.join(right).plan).map(_.shape) shouldBe Some(broadcastShape)
-    ColumnarPlanner.lower(left.shuffleHashJoin(right).plan).map(_.shape) shouldBe Some(hashShape)
-    ColumnarPlanner.lower(left.broadcastJoin(right).plan).map(_.shape) shouldBe
+    PhysicalPlanner.lower(left.sortMergeJoin(right).plan).map(_.shape) shouldBe Some(shape)
+    PhysicalPlanner.lower(left.sortMergeJoin(right).plan).map(_.kind) shouldBe Some(triplesKind)
+    PhysicalPlanner.lower(left.join(right).plan).map(_.shape) shouldBe Some(broadcastShape)
+    PhysicalPlanner.lower(left.shuffleHashJoin(right).plan).map(_.shape) shouldBe Some(hashShape)
+    PhysicalPlanner.lower(left.broadcastJoin(right).plan).map(_.shape) shouldBe
       Some(broadcastShape)
     TypedActs.tryTake(left.sortMergeJoin(right).plan, 1).shouldBeEmpty
   }

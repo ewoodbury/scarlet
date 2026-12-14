@@ -45,7 +45,7 @@ trait SelectionSortSupport extends AnyFlatSpec with Matchers with BeforeAndAfter
     source.filterKeys((_: Int) => true).filterValues((_: Int) => true)
 
   protected def shape(data: DistCollection[_]): String =
-    ColumnarPlanner.lower(data.plan).map(_.shape).getOrElse(fail("expected a columnar plan"))
+    PhysicalPlanner.lower(data.plan).map(_.shape).getOrElse(fail("expected a columnar plan"))
 
   protected def assertFewerBatches(
       sorted: DistCollection[(Int, Int)],
@@ -66,7 +66,7 @@ trait SelectionSortSupport extends AnyFlatSpec with Matchers with BeforeAndAfter
       source: DistCollection[(Int, Int)],
   ): (Long, Long, Long) =
     val encode = published {
-      val scan = ColumnarPlanner.lower(source.plan).getOrElse(fail("expected a scan"))
+      val scan = PhysicalPlanner.lower(source.plan).getOrElse(fail("expected a scan"))
       Executor.interpret(scan)
     }
     val selectedCount = published {
@@ -74,13 +74,13 @@ trait SelectionSortSupport extends AnyFlatSpec with Matchers with BeforeAndAfter
       sorted.collect()
     }
     val (afterFilter, dense) = ColumnMetrics.withSink(new CountingSink) {
-      val op = ColumnarPlanner.lower(filtered.plan).getOrElse(fail("expected a filter"))
+      val op = PhysicalPlanner.lower(filtered.plan).getOrElse(fail("expected a filter"))
       val columns = Executor.interpret(op)
       val mid = ColumnMetrics.batchCount
       val _ = RankSplitRuns.sortAndSplit(
         RunNarrow.pairsOf(columns),
-        ColumnarPlanner.shuffleWidth,
-        ColumnarPlanner.parallelism,
+        PhysicalPlanner.shuffleWidth,
+        PhysicalPlanner.parallelism,
         ScarletConf.get,
       )
       (mid, ColumnMetrics.batchCount)
@@ -88,17 +88,17 @@ trait SelectionSortSupport extends AnyFlatSpec with Matchers with BeforeAndAfter
     (afterFilter - encode, dense, selectedCount)
 
   protected def denseSorted(filtered: DistCollection[(Int, Int)]): Vector[ColumnBatch] =
-    val op = ColumnarPlanner.lower(filtered.plan).getOrElse(fail("expected a filter"))
+    val op = PhysicalPlanner.lower(filtered.plan).getOrElse(fail("expected a filter"))
     val batches = RunNarrow.pairsOf(Executor.interpret(op))
     RankSplitRuns.sortAndSplit(
       batches,
-      ColumnarPlanner.shuffleWidth,
-      ColumnarPlanner.parallelism,
+      PhysicalPlanner.shuffleWidth,
+      PhysicalPlanner.parallelism,
       ScarletConf.get,
     )
 
   protected def sortedParts(plan: Plan[(Int, Int)]): Vector[ColumnBatch] =
-    val lowered = ColumnarPlanner.lower(plan).getOrElse(fail("expected a lowered sort"))
+    val lowered = PhysicalPlanner.lower(plan).getOrElse(fail("expected a lowered sort"))
     Executor.interpret(lowered) match
       case Executor.Columns.Pairs(parts) => parts
       case other => fail(s"expected int pairs, got $other")

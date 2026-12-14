@@ -73,7 +73,7 @@ trait SqlQueryCheck extends Matchers:
     ScarletConf.set(ScarletConf.get.copy(optimize = optimize, columnarExecution = columnar))
     Sql.run(sql, input) match
       case SqlResult.Rows(result) =>
-        val lowered = ColumnarPlanner.lower(result.plan).map(_.shape).getOrElse("none")
+        val lowered = PhysicalPlanner.lower(result.plan).map(_.shape).getOrElse("none")
         (result.collect().toList.map(_.cells), lowered)
       case SqlResult.Value(_, _) => fail("expected rows")
 

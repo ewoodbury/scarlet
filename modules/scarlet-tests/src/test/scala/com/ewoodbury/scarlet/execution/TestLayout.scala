@@ -8,7 +8,7 @@ import com.ewoodbury.scarlet.core.{AggKind, Partition}
 import com.ewoodbury.scarlet.execution.schema.*
 
 /**
- * [[KindTable.known]] for constructed nodes. This does not call [[ColumnarPlanner.lower]].
+ * [[KindTable.known]] for constructed nodes. This does not call [[PhysicalPlanner.lower]].
  * [[PhysicalOp.schema]] stays the admission schema.
  */
 class TestLayout extends AnyFlatSpec with Matchers:

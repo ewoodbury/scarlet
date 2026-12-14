@@ -21,7 +21,7 @@ class TestWindow extends AnyFlatSpec with Matchers with SingleThreadColumnarLife
         calls.map(_.fn) shouldBe Vector(WindowFn.RowNumber)
       case other => fail(s"expected Rel.Window, got $other")
     numbers(windowed) shouldBe Seq((1, 1L), (1, 2L), (2, 3L))
-    val shape = ColumnarPlanner.lower(windowed.plan).map(_.shape).getOrElse("none")
+    val shape = PhysicalPlanner.lower(windowed.plan).map(_.shape).getOrElse("none")
     shape should include("WideWindow")
   }
 

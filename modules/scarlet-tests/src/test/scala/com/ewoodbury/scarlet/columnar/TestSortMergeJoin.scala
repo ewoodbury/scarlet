@@ -7,7 +7,7 @@ import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, TypedJoin}
 import com.ewoodbury.scarlet.execution.BatchColumns.int32
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
-import com.ewoodbury.scarlet.execution.{ColumnarPlanner, ConfLifecycle, NullIntPair, TypedActs}
+import com.ewoodbury.scarlet.execution.{ConfLifecycle, NullIntPair, PhysicalPlanner, TypedActs}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -47,7 +47,7 @@ class TestSortMergeJoin
     val present = DistCollection.ofIntPairs(Array(1, -4), Array(2, 5), 2)
     val noRows = Seq.empty[(Int, (Int, Int))]
 
-    ColumnarPlanner.lower(emptyPairs.sortMergeJoin(present).plan) shouldBe defined
+    PhysicalPlanner.lower(emptyPairs.sortMergeJoin(present).plan) shouldBe defined
     collect(emptyPairs.sortMergeJoin(present)) shouldBe noRows
     collect(present.sortMergeJoin(emptyPairs)) shouldBe noRows
     collect(emptyPairs.sortMergeJoin(emptyPairs)) shouldBe noRows
@@ -237,32 +237,32 @@ class TestSortMergeJoin
       "StringSortMergeFullOuter(Exchange(Scan), Exchange(Scan))",
     )
 
-    ColumnarPlanner.lower(strings.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(strings.plan).map(_.shape) shouldBe Some(
       "StringSortMergeJoin(Exchange(Scan), Exchange(Scan))",
     )
-    ColumnarPlanner.lower(doubles.plan).shouldBeEmpty
+    PhysicalPlanner.lower(doubles.plan).shouldBeEmpty
     stringOuters.zip(stringShapes).foreach { (plan, shape) =>
-      ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(shape)
+      PhysicalPlanner.lower(plan).map(_.shape) shouldBe Some(shape)
     }
     refuseOuter(
       DistCollection(Seq(1.0 -> 1), 1).plan,
       DistCollection(Seq(1.0 -> 2), 1).plan,
     )
     outers.zip(shapes).foreach { (plan, shape) =>
-      ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(shape)
+      PhysicalPlanner.lower(plan).map(_.shape) shouldBe Some(shape)
     }
     TypedActs.tryTake(strings.plan, 1).shouldBeEmpty
     val hinted = DistCollection
       .ofIntPairs(Array(1), Array(2), 1)
       .sortMergeJoin(DistCollection.ofIntPairs(Array(1), Array(3), 1))
     TypedActs.tryTake(hinted.plan, 1).shouldBeEmpty
-    ColumnarPlanner.lower(hinted.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(hinted.plan).map(_.shape) shouldBe Some(
       "SortMergeJoin(Exchange(Scan), Exchange(Scan))",
     )
     val plain = DistCollection
       .ofIntPairs(Array(1), Array(2), 1)
       .join(DistCollection.ofIntPairs(Array(1), Array(3), 1))
-    ColumnarPlanner.lower(plain.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(plain.plan).map(_.shape) shouldBe Some(
       "BroadcastJoin(Scan, Scan)",
     )
   }
@@ -274,7 +274,7 @@ class TestSortMergeJoin
       TypedJoin.rightOuter(left, right, TypedJoin.hint(hinted)),
       TypedJoin.fullOuter(left, right, TypedJoin.hint(hinted)),
     ).foreach { outer =>
-      ColumnarPlanner.lower(outer).shouldBeEmpty
+      PhysicalPlanner.lower(outer).shouldBeEmpty
     }
 
   private def agree(left: Seq[(Int, Int)], right: Seq[(Int, Int)], parts: Int): Unit =

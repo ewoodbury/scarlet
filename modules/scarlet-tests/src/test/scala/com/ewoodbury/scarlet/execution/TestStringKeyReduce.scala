@@ -70,10 +70,10 @@ class TestStringKeyReduce
     hasNullKey(summed.keys) shouldBe false
     StringHash.hash("") shouldBe 0
 
-    ColumnarPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
       "StringHashAggregate(Exchange(Scan))",
     )
-    val info = ColumnarPlanner.partitioning(reduced.plan).getOrElse(fail("reduce stayed on rows"))
+    val info = PhysicalPlanner.partitioning(reduced.plan).getOrElse(fail("reduce stayed on rows"))
     info.layout shouldBe Layout.StringPair(ScarletConf.get.columnarBatchSize)
     info.distribution shouldBe Distribution.Hash(
       ScarletConf.get.defaultShufflePartitions,
@@ -109,13 +109,13 @@ class TestStringKeyReduce
     val named = reduced.filterKeys(keepNamed)
     val summed = grouped((left, right) => left + right).flatten.toMap
 
-    ColumnarPlanner.lower(keyed.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(keyed.plan).map(_.shape) shouldBe Some(
       "Key(StringHashAggregate(Exchange(Scan)))",
     )
-    ColumnarPlanner.lower(valued.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(valued.plan).map(_.shape) shouldBe Some(
       "Value(StringHashAggregate(Exchange(Scan)))",
     )
-    ColumnarPlanner.lower(named.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(named.plan).map(_.shape) shouldBe Some(
       "FilterKey(StringHashAggregate(Exchange(Scan)))",
     )
     layout(keyed) shouldBe Layout.Utf8Dict(ScarletConf.get.columnarBatchSize)
@@ -147,25 +147,25 @@ class TestStringKeyReduce
       Plan.Source(Seq(Partition(Seq(erasedNullValue("blue"), "red" -> 1)))),
     )
 
-    ColumnarPlanner
+    PhysicalPlanner
       .lower(
         longs.reduceByKey[String, Long]((left, right) => left + right).plan,
       )
       .shouldBeEmpty
-    ColumnarPlanner.lower(grouped.plan).map(_.shape) shouldBe Some("GroupByKey(Exchange(Scan))")
+    PhysicalPlanner.lower(grouped.plan).map(_.shape) shouldBe Some("GroupByKey(Exchange(Scan))")
     grouped.collect().map { case (key, values) => key -> values.toSeq }.toMap shouldBe row(
       grouped.collect().map { case (key, values) => key -> values.toSeq }.toMap,
     )
-    ColumnarPlanner.lower(rows.join(rows).plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(rows.join(rows).plan).map(_.shape) shouldBe Some(
       "StringHashJoin(Exchange(Scan), Exchange(Scan))",
     )
     val reduced = nullValue.reduceByKey[String, Int](_ + _)
     val nullGrouped = nullValue.groupByKey
-    ColumnarPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
       "StringHashAggregate(Exchange(Scan))",
     )
     TypedActs.tryRun(reduced.plan).shouldBeEmpty
-    ColumnarPlanner.lower(nullGrouped.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(nullGrouped.plan).map(_.shape) shouldBe Some(
       "GroupByKey(Exchange(Scan))",
     )
     val found = stringGroups(nullGrouped.collect())
@@ -274,19 +274,19 @@ class TestStringKeyReduce
 
   private def stringPairs(plan: Plan[_]): Vector[ColumnBatch] =
     val lowered =
-      ColumnarPlanner.lower(plan).getOrElse(fail("expected a lowered plan"))
+      PhysicalPlanner.lower(plan).getOrElse(fail("expected a lowered plan"))
     Executor.interpret(lowered) match
       case Executor.Columns.StringPairs(parts) => parts
       case other => fail(s"expected string pairs, got $other")
 
   private def layout[A](collection: DistCollection[A]): Layout =
-    ColumnarPlanner
+    PhysicalPlanner
       .partitioning(collection.plan)
       .getOrElse(fail("expected a columnar plan"))
       .layout
 
   private def demand[A](collection: DistCollection[A]): Set[Int] =
-    val op = ColumnarPlanner.lower(collection.plan).getOrElse(fail("expected a columnar plan"))
+    val op = PhysicalPlanner.lower(collection.plan).getOrElse(fail("expected a columnar plan"))
     ColumnUse.ordinals(op)
 
   @SuppressWarnings(Array("org.wartremover.warts.Null"))

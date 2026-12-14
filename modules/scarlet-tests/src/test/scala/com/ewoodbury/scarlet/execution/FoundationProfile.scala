@@ -110,7 +110,7 @@ object FoundationProfile:
         Observed(name, sumInts(columnarRows), sumInts(rowRows), columnarBatches, rowBatches)
       case "element-widen" =>
         val data = ints(rows).map(value => value.toLong)
-        if ColumnarPlanner.lower(data.plan).isDefined then
+        if PhysicalPlanner.lower(data.plan).isDefined then
           throw new IllegalStateException("element-widen lowered")
         val (columnarRows, columnarBatches) = collectLongs(columnar = true, data)
         val (rowRows, rowBatches) = collectLongs(columnar = false, data)

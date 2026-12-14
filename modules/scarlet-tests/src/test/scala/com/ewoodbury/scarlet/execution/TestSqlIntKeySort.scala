@@ -96,6 +96,6 @@ class TestSqlIntKeySort extends AnyFlatSpec with Matchers with SqlBatch:
     ScarletConf.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, source) match
       case SqlResult.Rows(result) =>
-        if columnar then ColumnarPlanner.lower(result.plan).isDefined shouldBe true
+        if columnar then PhysicalPlanner.lower(result.plan).isDefined shouldBe true
         result.collect().toList.map(_.cells)
       case SqlResult.Value(_, _) => fail(s"expected rows: $sql")

@@ -52,7 +52,7 @@ trait IntLongJoinSupport
     DistCollection(rows, 1)
 
   protected def shape(plan: Plan[_]): String =
-    ColumnarPlanner.lower(plan).map(_.shape).getOrElse("none")
+    PhysicalPlanner.lower(plan).map(_.shape).getOrElse("none")
 
   protected def shape(collection: DistCollection[_]): String =
     shape(collection.plan)

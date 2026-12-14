@@ -29,9 +29,9 @@ private[execution] object JoinValueSum:
   /** Columnar sum. `None` keeps the collected recipe. */
   private def arrays(joined: DistCollection[(Int, (Int, Int))]): Option[Long] =
     if (!ScarletConf.get.columnarExecution) then None
-    else if (ColumnarPlanner.partitioning(joined.plan).isEmpty) then None
+    else if (PhysicalPlanner.partitioning(joined.plan).isEmpty) then None
     else
-      ColumnarPlanner.lower(joined.plan) match
+      PhysicalPlanner.lower(joined.plan) match
         case None => None
         case Some(op) =>
           folded(op).orElse(

@@ -488,7 +488,7 @@ class TestProjectedSlotCountSum
       .mapIntKey((key: Int) => key + 1)
       .filter((pair: (Int, Int)) => pair._1 > 2 && pair._2 >= 20)
       .countSumByKey
-    ColumnarPlanner.lower(rowFilter.plan).shouldBeEmpty
+    PhysicalPlanner.lower(rowFilter.plan).shouldBeEmpty
     rowFilter.collect().map { case (key, count, sum) => key -> (count, sum) }.toMap shouldBe
       row(groups(rowFilter))
   }
@@ -560,7 +560,7 @@ class TestProjectedSlotCountSum
     counted.collect().map { case (key, count, sum) => key -> (count, sum) }.toMap
 
   private def shape(collection: DistCollection[_]): String =
-    ColumnarPlanner
+    PhysicalPlanner
       .lower(collection.plan)
       .map(_.shape)
       .getOrElse(fail("plan stayed on the row path"))

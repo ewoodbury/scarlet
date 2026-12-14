@@ -210,7 +210,7 @@ object SubquerySlice:
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
       case SqlResult.Rows(found) =>
-        if columnar && ColumnarPlanner.lower(found.plan).isEmpty then
+        if columnar && PhysicalPlanner.lower(found.plan).isEmpty then
           throw new IllegalArgumentException(s"$name did not lower")
         found.collect().toVector.map(intOf).sorted
       case SqlResult.Value(_, _) =>

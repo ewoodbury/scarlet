@@ -44,8 +44,8 @@ class TestRowBoundary
   "an int scan under flatMap" should "publish the scan and match the row flatMap" in {
     val scanned = scanInts
     val mapped = scanned.flatMap((n: Int) => Seq(n, n + 10))
-    ColumnarPlanner.lower(mapped.plan, QueryContext.compatibility).isEmpty shouldBe true
-    ColumnarPlanner.lower(scanned.plan).isDefined shouldBe true
+    PhysicalPlanner.lower(mapped.plan, QueryContext.compatibility).isEmpty shouldBe true
+    PhysicalPlanner.lower(scanned.plan).isDefined shouldBe true
     mapped.plan match
       case Plan.FlatMapOp(source, f) =>
         RowBoundary.flatMap(source, f, QueryContext.compatibility).isDefined shouldBe true
@@ -81,8 +81,8 @@ class TestRowBoundary
   "an int-pair scan under flatMapValues" should "publish the scan and match the row function" in {
     val scanned = scanPairs
     val mapped = scanned.flatMapValues((value: Int) => Seq(value, value + 1))
-    ColumnarPlanner.lower(mapped.plan, QueryContext.compatibility).isEmpty shouldBe true
-    ColumnarPlanner.lower(scanned.plan).isDefined shouldBe true
+    PhysicalPlanner.lower(mapped.plan, QueryContext.compatibility).isEmpty shouldBe true
+    PhysicalPlanner.lower(scanned.plan).isDefined shouldBe true
     mapped.plan match
       case Plan.FlatMapValuesOp(source, f) =>
         RowBoundary.flatMapValues(source, f, QueryContext.compatibility).isDefined shouldBe true
@@ -101,7 +101,7 @@ class TestRowBoundary
     val scanned = nullValue
     val mapped =
       scanned.filterValues((value: Int) => value >= 0).flatMapValues((value: Int) => Seq(value))
-    ColumnarPlanner.lower(mapped.plan, QueryContext.compatibility).isEmpty shouldBe true
+    PhysicalPlanner.lower(mapped.plan, QueryContext.compatibility).isEmpty shouldBe true
     mapped.plan match
       case Plan.FlatMapValuesOp(source, f) =>
         RowBoundary.flatMapValues(source, f, QueryContext.compatibility).shouldBeEmpty
@@ -112,8 +112,8 @@ class TestRowBoundary
   "an int scan under sortBy" should "publish the scan and match the row order" in {
     val scanned = unsortedInts
     val sorted = scanned.sortBy((n: Int) => n)
-    ColumnarPlanner.lower(sorted.plan, QueryContext.compatibility).isEmpty shouldBe true
-    ColumnarPlanner.lower(scanned.plan).isDefined shouldBe true
+    PhysicalPlanner.lower(sorted.plan, QueryContext.compatibility).isEmpty shouldBe true
+    PhysicalPlanner.lower(scanned.plan).isDefined shouldBe true
     sorted.plan match
       case Plan.SortByOp(source, keyFunc, ordering) =>
         RowBoundary
@@ -135,7 +135,7 @@ class TestRowBoundary
     val scanned = nullKey
     val sorted =
       scanned.filterKeys((key: Int) => key >= 0).sortBy((pair: (Int, Int)) => pair._1)
-    ColumnarPlanner.lower(sorted.plan, QueryContext.compatibility).isEmpty shouldBe true
+    PhysicalPlanner.lower(sorted.plan, QueryContext.compatibility).isEmpty shouldBe true
     sorted.plan match
       case Plan.SortByOp(source, keyFunc, ordering) =>
         RowBoundary.sortBy(source, keyFunc, ordering, QueryContext.compatibility).shouldBeEmpty
@@ -149,9 +149,9 @@ class TestRowBoundary
     val left = pairScan
     val right = latePairs
     val grouped = left.cogroup(right)
-    ColumnarPlanner.lower(grouped.plan, QueryContext.compatibility).isEmpty shouldBe true
-    ColumnarPlanner.lower(left.plan).isDefined shouldBe true
-    ColumnarPlanner.lower(right.plan).isDefined shouldBe true
+    PhysicalPlanner.lower(grouped.plan, QueryContext.compatibility).isEmpty shouldBe true
+    PhysicalPlanner.lower(left.plan).isDefined shouldBe true
+    PhysicalPlanner.lower(right.plan).isDefined shouldBe true
     grouped.plan match
       case Plan.CoGroupOp(leftPlan, rightPlan) =>
         RowBoundary
@@ -177,7 +177,7 @@ class TestRowBoundary
     val left = nullKey.filterKeys((key: Int) => key >= 0)
     val right = DistCollection.ofIntPairs(Array(1), Array(40), 1)
     val grouped = left.cogroup(right)
-    ColumnarPlanner.lower(grouped.plan, QueryContext.compatibility).isEmpty shouldBe true
+    PhysicalPlanner.lower(grouped.plan, QueryContext.compatibility).isEmpty shouldBe true
     grouped.plan match
       case Plan.CoGroupOp(leftPlan, rightPlan) =>
         RowBoundary.cogroup(leftPlan, rightPlan, QueryContext.compatibility).shouldBeEmpty
@@ -190,8 +190,8 @@ class TestRowBoundary
     val right =
       DistCollection.ofIntPairs(Array(2), Array(7), 1).mapValues((value: Int) => value.toString)
     val grouped = left.cogroup(right)
-    ColumnarPlanner.lower(left.plan).isDefined shouldBe true
-    ColumnarPlanner.lower(right.plan).isDefined shouldBe false
+    PhysicalPlanner.lower(left.plan).isDefined shouldBe true
+    PhysicalPlanner.lower(right.plan).isDefined shouldBe false
     grouped.plan match
       case Plan.CoGroupOp(leftPlan, rightPlan) =>
         RowBoundary
@@ -215,9 +215,9 @@ class TestRowBoundary
   "an int-pair scan under mapValues to string" should "publish the scan and match the row map" in {
     val scanned = scanPairs
     val mapped = scanned.mapValues((value: Int) => value.toString)
-    ColumnarPlanner.lower(mapped.plan, QueryContext.compatibility).isEmpty shouldBe true
-    ColumnarPlanner.lower(mapped.plan).isDefined shouldBe false
-    ColumnarPlanner.lower(scanned.plan).isDefined shouldBe true
+    PhysicalPlanner.lower(mapped.plan, QueryContext.compatibility).isEmpty shouldBe true
+    PhysicalPlanner.lower(mapped.plan).isDefined shouldBe false
+    PhysicalPlanner.lower(scanned.plan).isDefined shouldBe true
     mapped.plan match
       case Plan.MapValuesOp(source, f) =>
         RowBoundary.mapValues(source, f, QueryContext.compatibility).isDefined shouldBe true
@@ -236,9 +236,9 @@ class TestRowBoundary
   "an int scan under map to string" should "publish the scan and match the row map" in {
     val scanned = scanInts
     val mapped = scanned.map((n: Int) => n.toString)
-    ColumnarPlanner.lower(mapped.plan, QueryContext.compatibility).isEmpty shouldBe true
-    ColumnarPlanner.lower(mapped.plan).isDefined shouldBe false
-    ColumnarPlanner.lower(scanned.plan).isDefined shouldBe true
+    PhysicalPlanner.lower(mapped.plan, QueryContext.compatibility).isEmpty shouldBe true
+    PhysicalPlanner.lower(mapped.plan).isDefined shouldBe false
+    PhysicalPlanner.lower(scanned.plan).isDefined shouldBe true
     mapped.plan match
       case Plan.MapOp(source, f) =>
         RowBoundary.map(source, f, QueryContext.compatibility).isDefined shouldBe true
@@ -257,7 +257,7 @@ class TestRowBoundary
   "an int mapValues" should "still lower as MapValue" in {
     val scanned = pairScan
     val mapped = scanned.mapValues((value: Int) => value + 1)
-    ColumnarPlanner.lower(mapped.plan) match
+    PhysicalPlanner.lower(mapped.plan) match
       case Some(_: PhysicalOp.MapValue) => succeed
       case other => fail(s"expected a MapValue root, got $other")
   }
@@ -266,7 +266,7 @@ class TestRowBoundary
     val scanned = nullKey
     val mapped =
       scanned.filterKeys((key: Int) => key >= 0).mapValues((value: Int) => value.toString)
-    ColumnarPlanner.lower(mapped.plan, QueryContext.compatibility).isEmpty shouldBe true
+    PhysicalPlanner.lower(mapped.plan, QueryContext.compatibility).isEmpty shouldBe true
     mapped.plan match
       case Plan.MapValuesOp(source, f) =>
         RowBoundary.mapValues(source, f, QueryContext.compatibility).shouldBeEmpty
@@ -284,7 +284,7 @@ class TestRowBoundary
     }.toMap
 
   private def refuse(mapped: DistCollection[(Int, Int)]): Unit =
-    ColumnarPlanner.lower(mapped.plan, QueryContext.compatibility).isEmpty shouldBe true
+    PhysicalPlanner.lower(mapped.plan, QueryContext.compatibility).isEmpty shouldBe true
     mapped.plan match
       case Plan.FlatMapOp(source, f) =>
         RowBoundary.flatMap(source, f, QueryContext.compatibility).shouldBeEmpty

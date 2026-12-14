@@ -42,7 +42,7 @@ class TestStringText extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
         2,
       )
       .groupColumns(0, 1)
-    ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideGroup(Scan)")
+    PhysicalPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideGroup(Scan)")
     cells(both(planned)) shouldBe cellsOf(
       List(Vector(Cell.Utf8("k"), Cell.Int64(2L), Cell.Utf8("a"), Cell.Utf8("b"))),
     )
@@ -137,7 +137,7 @@ class TestStringText extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
         2,
       )
       .groupStringMin(0, 1, 2, 3)
-    ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideGroup(Scan)")
+    PhysicalPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideGroup(Scan)")
     cells(both(planned)) shouldBe cellsOf(
       List(
         Vector(
@@ -232,7 +232,7 @@ class TestStringText extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
         2,
       )
       .compute(ColumnExpr.Len(0), "n")
-    ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideCompute(Scan)")
+    PhysicalPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideCompute(Scan)")
     cells(both(planned)) shouldBe cellsOf(
       List(
         Vector(Cell.Utf8("é"), Cell.Int32(1)),
@@ -270,7 +270,7 @@ class TestStringText extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
         2,
       )
       .compute(ColumnExpr.Host(0), "k")
-    ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideCompute(Scan)")
+    PhysicalPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideCompute(Scan)")
     cells(both(planned)) shouldBe cellsOf(
       List(
         Vector(Cell.Utf8("https://www.example.com/a"), Cell.Utf8("example.com")),

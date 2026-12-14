@@ -158,7 +158,7 @@ class TestSqlSubquery extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     ScarletConf.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
       case SqlResult.Value(result, plan) =>
-        if columnar then ColumnarPlanner.lower(plan).isEmpty shouldBe false
+        if columnar then PhysicalPlanner.lower(plan).isEmpty shouldBe false
         result
       case SqlResult.Rows(_) => fail(s"expected a value: $sql")
 
@@ -170,7 +170,7 @@ class TestSqlSubquery extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     ScarletConf.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
       case SqlResult.Rows(found) =>
-        if columnar then ColumnarPlanner.lower(found.plan).isEmpty shouldBe false
+        if columnar then PhysicalPlanner.lower(found.plan).isEmpty shouldBe false
         found.collect().toVector.map(intOf).sorted
       case SqlResult.Value(_, _) => fail(s"expected rows: $sql")
 

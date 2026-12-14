@@ -5,8 +5,9 @@ import com.ewoodbury.scarlet.core.*
 /**
  * Schema of a wide physical operator.
  *
- * Filter, project, compute, join, group, sort, and limit are lowered by [[RelStage]]. This object
- * only answers the column list those physical nodes publish, and whether two join keys agree.
+ * Filter, project, compute, join, group, sort, and limit are lowered by [[PhysicalPlanner]]. This
+ * object only answers the column list those physical nodes publish, and whether two join keys
+ * agree.
  */
 private[execution] object WideLowering:
 

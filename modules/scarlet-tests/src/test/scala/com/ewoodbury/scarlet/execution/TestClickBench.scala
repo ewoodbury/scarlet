@@ -37,14 +37,14 @@ class TestClickBench extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
 
   "query 0" should "count every generated row on the columnar path" in {
     val planned = ClickBenchSlice.scan()
-    ColumnarPlanner.lower(planned.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Columns)
+    PhysicalPlanner.lower(planned.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Columns)
     TypedActs.tryCount(planned.plan) shouldBe Some(ClickBenchSlice.countAll)
     sameCount(planned, ClickBenchSlice.countAll)
   }
 
   "query 1" should "drop a zero AdvEngineID" in {
     val planned = ClickBenchSlice.filtered()
-    ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideFilter0(Scan)")
+    PhysicalPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideFilter0(Scan)")
     TypedActs.tryCount(planned.plan) shouldBe Some(ClickBenchSlice.countAdv)
     sameCount(planned, ClickBenchSlice.countAdv)
   }
@@ -52,7 +52,7 @@ class TestClickBench extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
   "query 2" should "sum the cast int columns" in {
     val adv = ClickBenchSlice.advAsLong()
     val width = ClickBenchSlice.widthAsLong()
-    ColumnarPlanner.lower(adv.plan).map(_.shape) shouldBe Some("WideCompute(Scan)")
+    PhysicalPlanner.lower(adv.plan).map(_.shape) shouldBe Some("WideCompute(Scan)")
     WideSum.longColumn(adv.plan, 3, QueryContext.compatibility) shouldBe Some(
       ClickBenchSlice.sumAdv,
     )
@@ -106,7 +106,7 @@ class TestClickBench extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
 
   "query 8" should "count distinct widths inside each AdvEngineID" in {
     val planned = ClickBenchSlice.groupedDistinct()
-    ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideGroup(Scan)")
+    PhysicalPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideGroup(Scan)")
     TypedActs.tryCount(planned.plan) shouldBe Some(ClickBenchSlice.distinctGroups)
     val columnar = collect(planned)
     columnar.length shouldBe 8
@@ -126,7 +126,7 @@ class TestClickBench extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
 
   "query 7" should "group AdvEngineID without building lists" in {
     val planned = ClickBenchSlice.grouped()
-    ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(planned.plan).map(_.shape) shouldBe Some(
       "WideGroup(WideFilter0(Scan))",
     )
     TypedActs.tryCount(planned.plan) shouldBe Some(ClickBenchSlice.groups)

@@ -11,7 +11,7 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
- * `union` lowers through [[ColumnarPlanner.lower]]: the shape string and the [[PhysicalOp.Union]]
+ * `union` lowers through [[PhysicalPlanner.lower]]: the shape string and the [[PhysicalOp.Union]]
  * root pin the kernel [[PlanInfo]] tagged for both children, and a plan that stays
  * [[scala.None]] is one the binder refused. The same [[PhysicalOp.Kind]] with two layouts stays
  * unbound. A join-probe sum is [[KindTable.ProbeSum]]; a triple project is [[KindTable.AssumedIntLong]];
@@ -43,7 +43,7 @@ class TestUnionBinding
     val left = DistCollection.ofIntPairs(Array(1, 2), Array(10, 20), 1)
     val right = DistCollection.ofIntPairs(Array(2, 3), Array(20, 30), 1)
     val united = left.union(right)
-    val lowered = ColumnarPlanner.lower(united.plan)
+    val lowered = PhysicalPlanner.lower(united.plan)
     lowered.map(_.shape) shouldBe Some("Union(Scan, Scan)")
     unionRoot(lowered)
     val ran = TypedActs.tryRun(united.plan).getOrElse(fail("int pair union did not run"))
@@ -56,7 +56,7 @@ class TestUnionBinding
   it should "ask the binder before refusing int pairs union long pairs" in {
     val ints = DistCollection.ofIntPairs(Array(1), Array(10), 1).plan
     val longs = DistCollection.ofLongPairs(Array(1L), Array(10L), 1).plan
-    ColumnarPlanner.lower(TypedSet.union[(Int, Int)](ints, erase(longs))) shouldBe
+    PhysicalPlanner.lower(TypedSet.union[(Int, Int)](ints, erase(longs))) shouldBe
       Option.empty[PhysicalOp]
     PlanInfo.chooseCallsForTest should be > 0
   }
@@ -101,7 +101,7 @@ class TestUnionBinding
     val inner = left.join(right).plan
     val outer = left.leftOuterJoin(right).plan
     PlanInfo.resetChooseCallsForTest()
-    ColumnarPlanner.lower(
+    PhysicalPlanner.lower(
       TypedSet.union[(Int, (Int, Int))](inner, erase(outer)),
     ) shouldBe Option.empty[PhysicalOp]
     PlanInfo.chooseCallsForTest should be > 0
@@ -112,7 +112,7 @@ class TestUnionBinding
     val right = DistCollection.ofIntPairs(Array(1), Array(100), 1)
     val outer = left.leftOuterJoin(right)
     val united = outer.union(outer)
-    val lowered = ColumnarPlanner.lower(united.plan)
+    val lowered = PhysicalPlanner.lower(united.plan)
     lowered.map(_.shape).getOrElse(fail("outer union did not lower")) should startWith("Union(")
     unionRoot(lowered)
     TypedActs.tryRun(united.plan).isDefined shouldBe true
@@ -127,8 +127,8 @@ class TestUnionBinding
    */
   @SuppressWarnings(Array("org.wartremover.warts.Equals"))
   private def differentKinds(leftPlan: Plan[_], rightPlan: Plan[_]): Unit =
-    val left = ColumnarPlanner.lower(leftPlan).getOrElse(fail("left child did not lower"))
-    val right = ColumnarPlanner.lower(rightPlan).getOrElse(fail("right child did not lower"))
+    val left = PhysicalPlanner.lower(leftPlan).getOrElse(fail("left child did not lower"))
+    val right = PhysicalPlanner.lower(rightPlan).getOrElse(fail("right child did not lower"))
     left match
       case _: PhysicalOp.JoinProbeSum => ()
       case other => fail(s"expected JoinProbeSum, got $other")
@@ -146,7 +146,7 @@ class TestUnionBinding
    */
   private def onRows(united: DistCollection[(Int, Long)]): Unit =
     PlanInfo.resetChooseCallsForTest()
-    val lowered = ColumnarPlanner.lower(united.plan)
+    val lowered = PhysicalPlanner.lower(united.plan)
     PlanInfo.chooseCallsForTest should be > 0
     val expected = row(united.collect().toList)
     lowered match

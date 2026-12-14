@@ -119,5 +119,5 @@ object JoinBench:
     val saved = ScarletConf.get
     try
       ScarletConf.set(saved.copy(columnarExecution = true))
-      ColumnarPlanner.lower(spec.plan).map(_.shape)
+      PhysicalPlanner.lower(spec.plan).map(_.shape)
     finally ScarletConf.set(saved)

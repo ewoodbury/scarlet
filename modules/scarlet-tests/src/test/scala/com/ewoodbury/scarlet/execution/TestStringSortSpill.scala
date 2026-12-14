@@ -102,7 +102,7 @@ class TestStringSortSpill extends AnyFlatSpec with Matchers with SpillSuiteSuppo
       StringRankSplitRuns.filesWrittenForTest shouldBe 0L
       StringRankSplitRuns.lastDirectoryForTest shouldBe ""
       SpillStore.listForTest(dir) shouldBe Vector.empty[Path]
-      ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some("SortByStringKey(Scan)")
+      PhysicalPlanner.lower(plan).map(_.shape) shouldBe Some("SortByStringKey(Scan)")
     }
   }
 
@@ -126,7 +126,7 @@ class TestStringSortSpill extends AnyFlatSpec with Matchers with SpillSuiteSuppo
       RankSplitRuns.filesWrittenForTest shouldBe 0L
       RankSplitLongRuns.filesWrittenForTest shouldBe 0L
       SpillStore.listForTest(dir) shouldBe Vector.empty[Path]
-      ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some("SortByStringKey(Scan)")
+      PhysicalPlanner.lower(plan).map(_.shape) shouldBe Some("SortByStringKey(Scan)")
 
       StringRankSplitRuns.resetForTest()
       collect(source.sortByStringKey) shouldBe rowOf(source.sortByStringKey)
@@ -571,13 +571,13 @@ class TestStringSortSpill extends AnyFlatSpec with Matchers with SpillSuiteSuppo
     DistCollection(Plan.Source(Seq(Partition(left), Partition(right))))
 
   private def sourcePairs(plan: Plan[(String, Int)]): Vector[ColumnBatch] =
-    val lowered = ColumnarPlanner.lower(plan).getOrElse(fail("expected a lowered source"))
+    val lowered = PhysicalPlanner.lower(plan).getOrElse(fail("expected a lowered source"))
     Executor.interpret(lowered) match
       case Executor.Columns.StringPairs(parts) => parts
       case other => fail(s"expected string pairs, got $other")
 
   private def sortedParts(plan: Plan[(String, Int)]): Vector[ColumnBatch] =
-    val lowered = ColumnarPlanner.lower(plan).getOrElse(fail("expected a lowered sort"))
+    val lowered = PhysicalPlanner.lower(plan).getOrElse(fail("expected a lowered sort"))
     Executor.interpret(lowered) match
       case Executor.Columns.StringPairs(parts) => parts
       case other => fail(s"expected string pairs, got $other")

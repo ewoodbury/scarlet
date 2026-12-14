@@ -80,9 +80,9 @@ private[execution] object IntLongCount:
                   ),
                   adapted,
                 ),
-                ColumnarPlanner.shuffleWidth,
-                ColumnarPlanner.parallelism,
-                ColumnarPlanner.batchSize,
+                PhysicalPlanner.shuffleWidth,
+                PhysicalPlanner.parallelism,
+                PhysicalPlanner.batchSize,
               ),
             )
           case None =>
@@ -238,8 +238,8 @@ private[execution] object IntLongCount:
       batches: Vector[ColumnBatch],
       mapper: TripleToIntLong.TripleMap,
   ): Vector[ColumnBatch] =
-    val groups = batches.map(batch => Morsels.of(batch, ColumnarPlanner.batchSize))
-    MorselScheduler.map(groups.flatten, ColumnarPlanner.parallelism) { (_, morsel) =>
+    val groups = batches.map(batch => Morsels.of(batch, PhysicalPlanner.batchSize))
+    MorselScheduler.map(groups.flatten, PhysicalPlanner.parallelism) { (_, morsel) =>
       TripleToIntLong.project(morsel.batch, morsel.start, morsel.length, mapper)
     }
 

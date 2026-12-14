@@ -75,7 +75,7 @@ private[execution] object PlanParity:
     ColumnMetrics.withSink(sink) {
       val parts = ExecutionService.get.executePartitions(collection.plan)
       val cells = parts.iterator.flatMap(_.data.iterator).map(cellsOf).toSeq
-      val shape = ColumnarPlanner.lower(collection.plan).map(_.shape).getOrElse("none")
+      val shape = PhysicalPlanner.lower(collection.plan).map(_.shape).getOrElse("none")
       ParityRun(
         checksum = checksumCells(cells, ordered),
         partitions = parts.size,

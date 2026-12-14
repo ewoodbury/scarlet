@@ -37,7 +37,7 @@ trait FoundationPaths
     intPairs.mapValues[Int, Int, Long]((value: Int) => value.toLong)
 
   protected def lowered(plan: Plan[_]): PhysicalOp =
-    ColumnarPlanner.lower(plan, QueryContext.compatibility).getOrElse(fail("plan did not lower"))
+    PhysicalPlanner.lower(plan, QueryContext.compatibility).getOrElse(fail("plan did not lower"))
 
   /** Columnar execution on for one collect, then the previous conf. */
   protected def columnar[A](body: => A): A =

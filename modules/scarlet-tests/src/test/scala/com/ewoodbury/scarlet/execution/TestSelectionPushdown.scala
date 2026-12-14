@@ -103,7 +103,7 @@ class TestSelectionPushdown extends AnyFlatSpec with Matchers with SelectionSink
     val filtered = source.filterKeys((key: Int) => key > 0)
     val sortPlan = TypedSort.plan[(Int, Int)](filtered.plan, SortKind.IntKey)
     arm()
-    val sortOp = ColumnarPlanner.lower(sortPlan).getOrElse(fail("expected a sort"))
+    val sortOp = PhysicalPlanner.lower(sortPlan).getOrElse(fail("expected a sort"))
 
     // One filter sorts the survivor index. The demand walk still keeps both ordinals.
     sortOp.shape shouldBe "SortByIntKey(FilterKey(Scan))"
@@ -202,7 +202,7 @@ class TestSelectionPushdown extends AnyFlatSpec with Matchers with SelectionSink
     DistCollection.ofIntPairs(Array(1, 2, 3, 4), Array(10, 20, 30, 40), parts)
 
   private def demanded(plan: Plan[_]): Set[Int] =
-    val op = ColumnarPlanner.lower(plan).getOrElse(fail("expected a columnar plan"))
+    val op = PhysicalPlanner.lower(plan).getOrElse(fail("expected a columnar plan"))
     ColumnUse.ordinals(op)
 
   /** `keys` or `values` above `Project` of the pair scan. The pair map lowers to that shape. */
@@ -267,7 +267,7 @@ class TestSelectionPushdown extends AnyFlatSpec with Matchers with SelectionSink
 
   private def shape(plan: Plan[_]): String =
     arm()
-    ColumnarPlanner.lower(plan).map(_.shape).getOrElse(fail("expected a columnar plan"))
+    PhysicalPlanner.lower(plan).map(_.shape).getOrElse(fail("expected a columnar plan"))
 
   private def arm(): Unit =
     ScarletRuntime.get.shuffle.clear()

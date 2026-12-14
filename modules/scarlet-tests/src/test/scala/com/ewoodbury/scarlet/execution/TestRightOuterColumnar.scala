@@ -21,7 +21,7 @@ class TestRightOuterColumnar extends OneSidedOuterSuite(OuterSide.Right):
     val left = DistCollection.ofIntPairs(Array(1), Array(10), 2).plan
     val right = DistCollection.ofIntPairs(Array(1, 2), Array(10, 20), 5).plan
     val plan = TypedJoin.rightOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.Broadcast)))
-    ColumnarPlanner.partitioning(plan).map(_.distribution) shouldBe Some(Distribution.Unknown(5))
+    PhysicalPlanner.partitioning(plan).map(_.distribution) shouldBe Some(Distribution.Unknown(5))
   }
 
   it should "record an absence bit on the left value" in {
@@ -111,7 +111,7 @@ class TestRightOuterColumnar extends OneSidedOuterSuite(OuterSide.Right):
     val right = source(Seq(Seq(1 -> 100, pair(Some(2), None), 4 -> 40)))
     val plan = TypedJoin.rightOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge)))
     ScarletConf.set(shuffledConf)
-    ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(plan).map(_.shape) shouldBe Some(
       "SortMergeRightOuter(Exchange(Scan), Exchange(Scan))",
     )
     TypedActs.tryRun(plan).isDefined shouldBe true
@@ -130,7 +130,7 @@ class TestRightOuterColumnar extends OneSidedOuterSuite(OuterSide.Right):
     val left = source(Seq(Seq(3 -> 30, pair(Some(1), None))))
     val right = source(Seq(Seq(1 -> 100, 5 -> 50)))
     val plan = TypedJoin.rightOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge)))
-    ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(plan).map(_.shape) shouldBe Some(
       "SortMergeRightOuter(Exchange(Scan), Exchange(Scan))",
     )
     TypedActs.tryRun(plan).isDefined shouldBe true
@@ -192,7 +192,7 @@ class TestRightOuterColumnar extends OneSidedOuterSuite(OuterSide.Right):
 
   /** Published `(key, left, right)` batches, after the value-column swap. */
   private def published(plan: Plan[_]): (Vector[ColumnBatch], AbsentSide) =
-    val op = ColumnarPlanner.lower(plan).getOrElse(fail("right outer did not lower"))
+    val op = PhysicalPlanner.lower(plan).getOrElse(fail("right outer did not lower"))
     Executor.interpret(op) match
       case Executor.Columns.Outer(parts, absent) => (parts, absent)
       case other => fail(s"expected an outer batch, got $other")

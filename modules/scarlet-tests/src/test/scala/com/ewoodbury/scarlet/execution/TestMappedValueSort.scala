@@ -67,7 +67,7 @@ class TestMappedValueSort extends AnyFlatSpec with Matchers with BeforeAndAfterE
     under.take(1) shouldBe List(2 -> 31)
 
     val mapped =
-      ColumnarPlanner.lower(shifted.plan).getOrElse(fail("expected a value sort")) match
+      PhysicalPlanner.lower(shifted.plan).getOrElse(fail("expected a value sort")) match
         case PhysicalOp.Sort(child, SortForm.SortByIntValueDesc) => child
         case _ => fail("expected SortByIntValueDesc")
     FilterChain
@@ -79,7 +79,7 @@ class TestMappedValueSort extends AnyFlatSpec with Matchers with BeforeAndAfterE
       )
       .shouldBeEmpty
     val filteredMap =
-      ColumnarPlanner.lower(under.plan).getOrElse(fail("expected a filtered value sort")) match
+      PhysicalPlanner.lower(under.plan).getOrElse(fail("expected a filtered value sort")) match
         case PhysicalOp.Sort(child, SortForm.SortByIntValueDesc) => child
         case _ => fail("expected SortByIntValueDesc")
     FilterChain
@@ -163,7 +163,7 @@ class TestMappedValueSort extends AnyFlatSpec with Matchers with BeforeAndAfterE
     collectAt(byValue, 1) shouldBe collectAt(byValue, 8192)
 
     val filterOp =
-      ColumnarPlanner.lower(valueSlot.plan).getOrElse(fail("expected a slot sort")) match
+      PhysicalPlanner.lower(valueSlot.plan).getOrElse(fail("expected a slot sort")) match
         case PhysicalOp.Sort(child, SortForm.SortByIntValueDesc) => child
         case _ => fail("expected SortByIntValueDesc")
     FilterChain

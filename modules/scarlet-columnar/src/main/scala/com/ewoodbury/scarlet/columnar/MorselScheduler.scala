@@ -305,7 +305,7 @@ object MorselScheduler:
 
   /**
    * Runs `body` with `executor` as the target of [[map]] / [[mapByThread]]. Nested calls restore
-   * the previous executor. Used by [[com.ewoodbury.scarlet.execution.ColumnarPlanner]] so kernel
+   * the previous executor. Used by [[com.ewoodbury.scarlet.execution.PhysicalPlanner]] so kernel
    * call sites that still name this object use the query's pool.
    */
   @SuppressWarnings(Array("org.wartremover.warts.Null", "org.wartremover.warts.Equals"))

@@ -55,7 +55,7 @@ class TestDecodePrefix
     // Present (1, 10) is first so the scan classifies as int pairs. The null orders as key 0
     // and is the first sorted row, ahead of the present 0.
     val sorted = intKeySort
-    ColumnarPlanner.lower(sorted.plan).map(_.shape) shouldBe Some("SortByIntKey(Scan)")
+    PhysicalPlanner.lower(sorted.plan).map(_.shape) shouldBe Some("SortByIntKey(Scan)")
     val row = rowTake(sorted, 3)
     presentInt(at(row, 0), 0) shouldBe false
     storedInt(at(row, 0), 1) shouldBe 5
@@ -68,7 +68,7 @@ class TestDecodePrefix
 
   it should "keep a null key on a value-desc sort that the strict pair decoder rejects" in {
     val sorted = valueDesc
-    ColumnarPlanner.lower(sorted.plan).map(_.shape) shouldBe Some("SortByIntValueDesc(Scan)")
+    PhysicalPlanner.lower(sorted.plan).map(_.shape) shouldBe Some("SortByIntValueDesc(Scan)")
     val row = rowTake(sorted, 1)
     presentInt(at(row, 0), 0) shouldBe false
     storedInt(at(row, 0), 1) shouldBe 9
@@ -78,13 +78,13 @@ class TestDecodePrefix
 
   it should "keep a clear bit on a long-pair sort" in {
     val sorted = longSort
-    ColumnarPlanner.lower(sorted.plan).map(_.shape) shouldBe Some("SortByLongKey(Scan)")
+    PhysicalPlanner.lower(sorted.plan).map(_.shape) shouldBe Some("SortByLongKey(Scan)")
     val row = rowTake(sorted, 3)
     presentLong(at(row, 0), 0) shouldBe false
     storedLong(at(row, 0), 1) shouldBe 5L
     presentLong(at(row, 1), 0) shouldBe true
     storedLong(at(row, 1), 0) shouldBe 0L
-    val op = ColumnarPlanner.lower(sorted.plan).getOrElse(fail("long sort did not lower"))
+    val op = PhysicalPlanner.lower(sorted.plan).getOrElse(fail("long sort did not lower"))
     val columns = interpreted(op)
     val live = firstLive(columns)
     val kept = BatchCodec.decodeLongPairs(live, 1)
@@ -94,7 +94,7 @@ class TestDecodePrefix
 
   it should "keep a null string key on a string-pair sort" in {
     val sorted = stringSort
-    ColumnarPlanner.lower(sorted.plan).map(_.shape) shouldBe Some("SortByStringKey(Scan)")
+    PhysicalPlanner.lower(sorted.plan).map(_.shape) shouldBe Some("SortByStringKey(Scan)")
     val row = rowTake(sorted, 1)
     absentString(at(row, 0)) shouldBe true
     agree("string pairs", sorted)
@@ -110,7 +110,7 @@ class TestDecodePrefix
         TypedJoin.hint(Some(Plan.JoinStrategy.Broadcast)),
       ),
     )
-    ColumnarPlanner.lower(joined.plan).map(_.shape) shouldBe Some("BroadcastLeftOuter(Scan, Scan)")
+    PhysicalPlanner.lower(joined.plan).map(_.shape) shouldBe Some("BroadcastLeftOuter(Scan, Scan)")
     // The join is not partition-preserving. Prefix decode of an outer batch is separate.
     TypedActs.tryTake(joined.plan, 1).shouldBeEmpty
     TypedActs.tryTake(joined.plan, 3).shouldBeEmpty
@@ -119,7 +119,7 @@ class TestDecodePrefix
   }
 
   private def agree[A](label: String, collection: DistCollection[A]): Unit =
-    val op = ColumnarPlanner.lower(collection.plan).getOrElse(fail(s"$label did not lower"))
+    val op = PhysicalPlanner.lower(collection.plan).getOrElse(fail(s"$label did not lower"))
     val columns = interpreted(op)
     Seq(1, 3).foreach { n =>
       val decoded = RunNarrow.decodePrefixFor(columns, n, op)
@@ -136,7 +136,7 @@ class TestDecodePrefix
 
   /** The decoder `decodePrefix` hardcoded. A clear bit in the first sorted row is an error. */
   private def rejectStrictPairs(sorted: DistCollection[(Int, Int)]): Unit =
-    val op = ColumnarPlanner.lower(sorted.plan).getOrElse(fail("int sort did not lower"))
+    val op = PhysicalPlanner.lower(sorted.plan).getOrElse(fail("int sort did not lower"))
     val live = firstLive(interpreted(op))
     val rejected = the[ColumnarFallback] thrownBy {
       BatchCodec.decodeIntPairs(live, 1)

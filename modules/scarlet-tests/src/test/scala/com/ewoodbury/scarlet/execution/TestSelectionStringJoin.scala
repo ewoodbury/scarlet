@@ -333,7 +333,7 @@ class TestSelectionStringJoin
       Plan.Source(Seq(Partition(Seq("red" -> 1, erasedNullValue("red"), "red" -> 2)))),
     )
     val joined = source.filterKeys((_: String) => true).join(DistCollection(Seq("red" -> 3), 1))
-    val op = ColumnarPlanner.lower(joined.plan).getOrElse(fail("null value join did not lower"))
+    val op = PhysicalPlanner.lower(joined.plan).getOrElse(fail("null value join did not lower"))
 
     op.shape should include("StringBroadcastJoin")
     TypedActs.tryRun(joined.plan).isDefined shouldBe true
@@ -472,7 +472,7 @@ class TestSelectionStringJoin
     BatchCodec.isAbsent(key) || keepKey(key)
 
   private def selectionOf(plan: Plan[_]): Option[Vector[Selected]] =
-    ColumnarPlanner.lower(plan) match
+    PhysicalPlanner.lower(plan) match
       case Some(op) => FilterChain.selected(op, None, false, Set(0, 1))
       case None => fail("expected a columnar plan")
 
@@ -502,8 +502,8 @@ class TestSelectionStringJoin
       val _ = StringHashJoin.inner(
         buildBatches,
         probeBatches,
-        ColumnarPlanner.shuffleWidth,
-        ColumnarPlanner.parallelism,
+        PhysicalPlanner.shuffleWidth,
+        PhysicalPlanner.parallelism,
       )
       (mid, ColumnMetrics.batchCount)
     }
@@ -513,7 +513,7 @@ class TestSelectionStringJoin
     (dense - selectedCount) shouldBe compactPublishes
 
   private def stringBatches(data: DistCollection[(String, Int)]): Vector[ColumnBatch] =
-    val op = ColumnarPlanner.lower(data.plan).getOrElse(fail("expected a string-pair plan"))
+    val op = PhysicalPlanner.lower(data.plan).getOrElse(fail("expected a string-pair plan"))
     StringPairWalk.batches(Executor.interpret(op))
 
   private def triples(batches: Vector[ColumnBatch]): Seq[(String, (Int, Int))] =

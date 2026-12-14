@@ -12,7 +12,7 @@ import com.ewoodbury.scarlet.support.Check
  * Typed engine versus column engine, one query at a time. Not a test, and not part of `make test`.
  *
  * Each row of the output is one [[CrossEngineBench]] query: the typed `DistCollection` plan that
- * bench times (`ColumnarPlanner` / `Executor`), beside the same work written in SQL
+ * bench times (`PhysicalPlanner` / `Executor`), beside the same work written in SQL
  * over the same values as int or long columns (`Executor`). Both arms read the same arrays,
  * filter `k % 3 != 0` and `v >= 0` (the two-filter cell, no nulls), and fold their output into one
  * checksum. A checksum mismatch fails the run.
@@ -329,7 +329,7 @@ object EngineParityBench:
   /** In-place fold of the staged result: `acc * 31 + field` per row, summed over rows. */
   private def foldArm(sql: String, tables: Map[String, DistCollection[WideRow]]): Arm =
     val rows = rowsOf(sql, tables)
-    val op = ColumnarPlanner
+    val op = PhysicalPlanner
       .lower(rows.plan)
       .getOrElse(throw new IllegalStateException(s"column arm did not lower: $sql"))
     Arm(
@@ -387,7 +387,7 @@ object EngineParityBench:
     median(samples.takeRight(50))
 
   private def opName(plan: Plan[_]): String =
-    ColumnarPlanner.lower(plan).map {
+    PhysicalPlanner.lower(plan).map {
       case PhysicalOp.WideJoin(_, _, _, _, kind) => kind.tag
       case op => op.getClass.getSimpleName
     }.getOrElse("row")

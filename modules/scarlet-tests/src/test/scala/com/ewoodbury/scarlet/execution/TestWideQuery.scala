@@ -27,7 +27,7 @@ class TestWideQuery extends AnyFlatSpec with Matchers with WideSuiteSupport:
         2,
       )
       .compute(ColumnExpr.Mul(0, 1), "revenue")
-    ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideCompute(Scan)")
+    PhysicalPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideCompute(Scan)")
     same(planned, 2, 30L)
     val kept = List(
       WideRow(
@@ -64,7 +64,7 @@ class TestWideQuery extends AnyFlatSpec with Matchers with WideSuiteSupport:
       else sum
     }
     val planned = lineitem(price, pricePresent, discount, discountPresent, quantity, ship)
-    ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(planned.plan).map(_.shape) shouldBe Some(
       "WideCompute(WideFilter2(WideFilter1(WideFilter1(WideFilter0(WideFilter0(Scan))))))",
     )
     same(planned, 4, expected)
@@ -92,7 +92,7 @@ class TestWideQuery extends AnyFlatSpec with Matchers with WideSuiteSupport:
         ),
       ),
     )
-    ColumnarPlanner.lower(planned.plan).shouldBeEmpty
+    PhysicalPlanner.lower(planned.plan).shouldBeEmpty
   }
 
   private def lineitem(

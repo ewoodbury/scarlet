@@ -287,8 +287,8 @@ private[execution] object FilterChain:
       parts: Vector[ColumnBatch],
       steps: Vector[Selection.Step],
   ): Vector[Selected] =
-    val cuts = parts.map(part => Morsels.of(part, ColumnarPlanner.batchSize))
-    val flat = MorselScheduler.map(cuts.flatten, ColumnarPlanner.parallelism) { (_, morsel) =>
+    val cuts = parts.map(part => Morsels.of(part, PhysicalPlanner.batchSize))
+    val flat = MorselScheduler.map(cuts.flatten, PhysicalPlanner.parallelism) { (_, morsel) =>
       Selection.applySelected(morsel.batch, morsel.start, morsel.length, steps)
     }
     val consumed = (flat, Vector.empty[Vector[Selected]])
@@ -365,7 +365,7 @@ private[execution] object FilterChain:
 
   /**
    * The pair-row kernel drops a clear key bit and does not call the predicate. The row path keeps
-   * that row. [[ColumnarPlanner]] admits one filter over an int, long, or string key sort only
+   * that row. [[PhysicalPlanner]] admits one filter over an int, long, or string key sort only
    * when the key column is fully present. A sorted batch that still arrives with a clear key bit
    * falls back here, before that kernel, so the result is not short. [[StringPairWalk]] calls this
    * on its interpret path. The message names the sort.

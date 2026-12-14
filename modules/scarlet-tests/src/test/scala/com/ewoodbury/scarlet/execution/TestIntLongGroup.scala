@@ -34,7 +34,7 @@ class TestIntLongGroup extends AnyFlatSpec with Matchers with SingleThreadColumn
     }
     val rows = DistCollection.ofIntPairs(Array(1, 1, 2), Array(0, 20, 30), 2)
     val grouped = rows.mapValues(widen).groupByKey
-    val lowered = ColumnarPlanner.lower(grouped.plan)
+    val lowered = PhysicalPlanner.lower(grouped.plan)
     lowered.map(_.shape) shouldBe Some("GroupByKey(Exchange(IntLongMapValue(Scan)))")
     lowered match
       case Some(
@@ -73,7 +73,7 @@ class TestIntLongGroup extends AnyFlatSpec with Matchers with SingleThreadColumn
     // `Int` to `0`, so this collect is not compared to that action. The columnar list keeps the
     // null and does not call the function on it. `0L` would be a present value.
     val keptNull = nullValue.mapValues(widen).groupByKey
-    ColumnarPlanner.lower(keptNull.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(keptNull.plan).map(_.shape) shouldBe Some(
       "GroupByKey(Exchange(IntLongMapValue(Scan)))",
     )
     calls.set(0)
@@ -82,11 +82,11 @@ class TestIntLongGroup extends AnyFlatSpec with Matchers with SingleThreadColumn
     show(kept) shouldBe Seq((1, List("4", "null")))
 
     val widened = rows.mapValues(widen)
-    ColumnarPlanner
+    PhysicalPlanner
       .lower(widened.filterValues((value: Long) => value > 0L).plan)
       .map(_.shape) shouldBe
       Some("FilterValue(IntLongMapValue(Scan))")
-    ColumnarPlanner
+    PhysicalPlanner
       .lower(widened.reduceByKey[Int, Long]((left: Long, _: Long) => left).plan)
       .map(_.shape) shouldBe Some("IntLongHashAggregate(Exchange(IntLongMapValue(Scan)))")
   }

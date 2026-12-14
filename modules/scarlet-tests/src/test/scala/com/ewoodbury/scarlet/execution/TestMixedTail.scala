@@ -12,7 +12,7 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
 /**
  * `countByKey` under `mapPartitions` keeps the count batch.
  *
- * The tail does not lower. [[ColumnarPlanner.lower]] has no root for it, and the tag is not the
+ * The tail does not lower. [[PhysicalPlanner.lower]] has no root for it, and the tag is not the
  * route. A whole-plan row rerun matches the checksum and publishes nothing. The bound child has to
  * publish a batch. `countByKey` of an `Int => Long` `mapValues` lowers the same way, and that tail
  * keeps the count batch. `take` is not this shape.
@@ -37,9 +37,9 @@ class TestMixedTail
   "countByKey under mapPartitions" should "publish the count batch and match rows" in {
     val counted = mixedPairs.countByKey
     val tailed = bump(counted)
-    ColumnarPlanner.lower(tailed.plan, QueryContext.compatibility).isEmpty shouldBe true
-    ColumnarPlanner.lower(tailed.plan) shouldBe Option.empty[PhysicalOp]
-    ColumnarPlanner.lower(counted.plan).isDefined shouldBe true
+    PhysicalPlanner.lower(tailed.plan, QueryContext.compatibility).isEmpty shouldBe true
+    PhysicalPlanner.lower(tailed.plan) shouldBe Option.empty[PhysicalOp]
+    PhysicalPlanner.lower(counted.plan).isDefined shouldBe true
 
     val child = new CountingSink
     val childRan = ColumnMetrics.withSink(child) {
@@ -65,11 +65,11 @@ class TestMixedTail
   "countByKey of Int => Long under mapPartitions" should "publish the count batch and match rows" in {
     val counted = mixedPairs.mapValues[Int, Int, Long]((value: Int) => value.toLong).countByKey
     val tailed = bump(counted)
-    ColumnarPlanner.lower(tailed.plan, QueryContext.compatibility).isEmpty shouldBe true
-    ColumnarPlanner.lower(counted.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(tailed.plan, QueryContext.compatibility).isEmpty shouldBe true
+    PhysicalPlanner.lower(counted.plan).map(_.shape) shouldBe Some(
       "CountByKey(Exchange(IntLongMapValue(Scan)))",
     )
-    ColumnarPlanner.lower(tailed.plan) shouldBe Option.empty[PhysicalOp]
+    PhysicalPlanner.lower(tailed.plan) shouldBe Option.empty[PhysicalOp]
 
     val child = new CountingSink
     val childRan = ColumnMetrics.withSink(child) {

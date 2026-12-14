@@ -21,9 +21,9 @@ class TestFoundationChain extends FoundationPaths:
   "a value filter under the widening" should "choose IntLongMapValue and publish a batch" in {
     val mapped = filteredWidened
     PlanInfo.resetChooseCallsForTest()
-    val root = ColumnarPlanner
+    val root = PhysicalPlanner
       .lower(mapped.plan)
-      .getOrElse(fail("ColumnarPlanner.lower returned None"))
+      .getOrElse(fail("PhysicalPlanner.lower returned None"))
     root.shape shouldBe "IntLongMapValue(FilterValue(Scan))"
     root match
       case _: PhysicalOp.IntLongMapValue => succeed
@@ -46,18 +46,18 @@ class TestFoundationChain extends FoundationPaths:
   "a filter above the widened map" should "lower above the map and above the filtered map" in {
     val byValue = widened.filterValues((value: Long) => value > 0L)
     val byRow = widened.filter((pair: (Int, Long)) => pair._2 > 0L)
-    ColumnarPlanner.lower(byValue.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(byValue.plan).map(_.shape) shouldBe Some(
       "FilterValue(IntLongMapValue(Scan))",
     )
-    ColumnarPlanner.lower(byRow.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(byRow.plan).map(_.shape) shouldBe Some(
       "FilterRow(IntLongMapValue(Scan))",
     )
     val pinnedByValue = filteredWidened.filterValues((value: Long) => value > 0L)
     val pinnedByRow = filteredWidened.filter((pair: (Int, Long)) => pair._2 > 0L)
-    ColumnarPlanner.lower(pinnedByValue.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(pinnedByValue.plan).map(_.shape) shouldBe Some(
       "FilterValue(IntLongMapValue(FilterValue(Scan)))",
     )
-    ColumnarPlanner.lower(pinnedByRow.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(pinnedByRow.plan).map(_.shape) shouldBe Some(
       "FilterRow(IntLongMapValue(FilterValue(Scan)))",
     )
   }

@@ -144,9 +144,9 @@ private[execution] object PlanJoin:
       case None | Some(Plan.JoinStrategy.ShuffleHash) => false
 
   /**
-   * Layout of a join. Aggregates, scans, and exchanges stay in [[ColumnarPlanner.infoOf]]. A
+   * Layout of a join. Aggregates, scans, and exchanges stay in [[PhysicalPlanner.infoOf]]. A
    * broadcast join keeps the probe side's distribution and replaces the layout. Moved here so
-   * [[ColumnarPlanner]] stays inside its line cap.
+   * [[PhysicalPlanner]] stays inside its line cap.
    */
   private[execution] def info(
       op: PhysicalOp,

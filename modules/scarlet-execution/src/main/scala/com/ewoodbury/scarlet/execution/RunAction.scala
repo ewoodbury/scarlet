@@ -5,13 +5,11 @@ import scala.annotation.tailrec
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.*
 
-import PlanNarrow.ElementStep
+import PhysicalPlanner.*
 
 /**
- * Lowers typed plans to [[PhysicalOp]] and runs that tree on the columnar kernels.
- *
- * Selection, fusion, which joins lower, and the fallback contract are documented in
- * `docs/ARCHITECTURE.md`.
+ * [[Executor]] run file for the typed actions over a lowered tree: decode, take, count, sum, and
+ * grouped sum. [[PhysicalPlanner]] lowers the tree.
  */
 @SuppressWarnings(
   Array(
@@ -21,216 +19,12 @@ import PlanNarrow.ElementStep
     "org.wartremover.warts.Null",
   ),
 )
-object ColumnarPlanner:
+private[execution] object RunAction:
 
   /**
-   * Lower `plan` when a parent can wrap it. [[PlanSort.acceptsAsChild]] refuses a sort, so this
-   * does not wrap one. [[filterOverKeySort]] is the exception for one filter over an int, long, or
-   * string key sort, and only when that key column is fully present. A join, aggregate, or
-   * projection above a sort stays on the row path.
-   */
-  private def lowerChild(plan: Plan[_]): Option[PhysicalOp] =
-    lowerPlan(plan).filter(PlanSort.acceptsAsChild)
-
-  private def lowerPlanNode(plan: Plan[_]): Option[PhysicalOp] = plan match
-    case Plan.RelOp(Rel.Union(_, _, Some(_)), Vector(left, right)) =>
-      // A key map can still hold a null key. Union would publish it, and the pair decoder
-      // rejects a clear bit. That shape stays on the row path.
-      PlanSort.lower(left, right, lowerChild).filterNot(MapIntKey.inTree)
-    case Plan.RelOp(Rel.Distinct(_, Some(_)), Vector(source)) =>
-      lowerChild(source).flatMap(PlanSort.apply)
-    case Plan.RelOp(Rel.Intersect(_, _, all, Some(_)), Vector(left, right)) =>
-      (lowerChild(left), lowerChild(right)) match
-        case (Some(leftOp), Some(rightOp)) => PlanSort.intersect(leftOp, rightOp, all)
-        case _ => None
-    case Plan.RelOp(Rel.Except(_, _, all, Some(_)), Vector(left, right)) =>
-      (lowerChild(left), lowerChild(right)) match
-        case (Some(leftOp), Some(rightOp)) => PlanSort.except(leftOp, rightOp, all)
-        case _ => None
-    case plan if PlanJoin.isJoin(plan) => PlanJoin.lower(plan, lowerChild)
-    case Plan.RelOp(Rel.Sort(_, _, Some(kind)), Vector(source)) =>
-      PlanSort.lowerKind(kind, source, lowerPlan)
-    case Plan.RelOp(Rel.Aggregate(_, _, _, Some(kind)), Vector(source)) =>
-      kind match
-        case AggKind.GroupByKey =>
-          lowerChild(source).flatMap(PlanAggregate.group)
-        case AggKind.CountByKey =>
-          PlanAggregate.planCount(source, lowerChild)
-        case AggKind.ReduceByKey(fn) =>
-          JoinProbeAggregate
-            .lower(source, fn, lowerChild)
-            .orElse(PlanAggregate.planReduce(source, fn, lowerChild))
-        case AggKind.CountSumInt | AggKind.CountSumLong | AggKind.CountSumString |
-            AggKind.CountSumIntLong =>
-          PlanAggregate.planCountSum(source, kind, lowerChild)
-        case AggKind.Extremum(minimum) =>
-          PlanAggregate.planExtremum(source, minimum, lowerChild)
-    case Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Key)), Vector(grouped)) =>
-      grouped match
-        case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), Vector(source)) =>
-          PlanAggregate.groupKeys(source, lowerChild)
-        case source =>
-          PlanAggregate.project(source, 0, lowerChild)
-    case Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Value)), Vector(source)) =>
-      PlanAggregate.project(source, 1, lowerChild)
-    case Plan.RelOp(rel, sources) if sources.nonEmpty =>
-      val (op, rest) = RelStage.physical(rel, sources)
-      if rest.nonEmpty then None else op
-    case _: Plan.RelOp[?] => None
-    case other => PlanNarrow.lower(other, lowerChild)
-
-  /**
-   * Runs `body` with `query` visible to [[batchSize]], [[parallelism]], and [[shuffleWidth]], and
-   * with [[MorselScheduler]] object methods bound to [[QueryContext.morsels]]. Layout and kernel
-   * helpers still take `Plan => Option[PhysicalOp]`, so the active query is scoped here rather
-   * than added to that function type. Nested calls restore the previous query and executor.
-   * Outside this scope those helpers read `ScarletConf.get`, and morsel work uses the process
-   * compatibility pool, which is what tests and benches that call them directly expect.
-   */
-  private[execution] def inQuery[A](query: QueryContext)(body: => A): A =
-    MorselScheduler.using(query.morsels) {
-      val previous = activeQuery.get()
-      activeQuery.set(query)
-      try QueryContext.withMetrics(query)(body)
-      finally
-        if previous == null then activeQuery.remove() else activeQuery.set(previous)
-    }
-
-  private val activeQuery = new ThreadLocal[QueryContext]
-
-  private[execution] def activeQueryContext: QueryContext =
-    val query = activeQuery.get()
-    if query == null then QueryContext.compatibility else query
-
-  private[execution] def activeConf: ScarletConf =
-    activeQueryContext.conf
-
-  private[execution] def batchSize: Int =
-    val size = activeConf.columnarBatchSize
-    require(size > 0, s"columnar batch size must be positive, got $size")
-    size
-
-  private[execution] def parallelism: Int =
-    val workers = activeConf.threadPoolSize
-    require(workers > 0, s"thread pool size must be positive, got $workers")
-    workers
-
-  /**
-   * Shuffle width of the query currently inside [[ColumnarPlanner.lower]] or a try-path. Outside
-   * that scope this is `ScarletConf.get.defaultShufflePartitions`.
-   */
-  private[execution] def shuffleWidth: Int =
-    val width = activeConf.defaultShufflePartitions
-    require(width > 0, s"shuffle partitions must be positive, got $width")
-    width
-
-  /**
-   * Layout of an accepted plan, without running it. A plan is accepted when [[lower]] returns a
-   * physical tree and that tree's layout is valid. `None` means the plan is not accepted, which is
-   * the row path. There is no second layout source. A string filter or map reports
-   * [[Layout.Utf8Dict]]. An int, long, boolean, double, or int-pair plan reports
-   * [[Layout.Columnar]]. A long-pair plan reports that layout too. An `(Int, Int)` pair map whose
-   * function declares `apply(Tuple2): Tuple2` is accepted and stays [[PhysicalOp.Kind.Pairs]]. A
-   * `(Long, Long)` map with that witness is a project and stays [[PhysicalOp.Kind.LongPairs]]. A
-   * `(String, Int)` map with that witness is a project and stays [[PhysicalOp.Kind.StringPairs]].
-   * The child kind selects the cell. One key or value filter above one string-pair project, on a
-   * scan or a string-pair filter stack, lowers. The same slot above one long-pair project, on a
-   * scan or a long-pair filter stack, lowers. A second slot, a whole-row filter, and a second map
-   * stay `None`. Erasure also accepts `(Long, Int)`; the int-pair kernel declines that cell, a
-   * long-pair project declines a cell that is not a long, and a string-pair project declines a
-   * cell that is not a string or an int.
-   */
-  def partitioning[A](plan: Plan[A]): Option[PartitioningInfo] =
-    partitioning(plan, QueryContext.compatibility)
-
-  def partitioning[A](
-      plan: Plan[A],
-      query: QueryContext,
-  ): Option[PartitioningInfo] =
-    inQuery(query) {
-      accepted(plan, query).map(PlanInfo.infoOf)
-    }
-
-  /**
-   * The physical tree for `plan`, without running it. `None` means the row path, including an
-   * element chain whose project does not declare the column's type. An int join lowers when its
-   * hint is absent, shuffle-hash, or broadcast. A `(Long, Long)` inner join lowers for an absent
-   * hint or a shuffle-hash hint to [[PhysicalOp.LongHashJoin]], for an explicit broadcast hint to
-   * [[PhysicalOp.LongBroadcastJoin]], and for an explicit sort-merge hint to
-   * [[PhysicalOp.LongSortMergeJoin]]. The broadcast node builds the right side and probes the left
-   * in place. A null key is dropped. A null value stays a clear validity bit and [[tryRun]] keeps
-   * the matched row. It is not an absence bit. An over-budget broadcast build throws. The
-   * sort-merge node runs in memory. With spill on, a partition whose present-key estimate is above
-   * `spillBudgetBytes` throws and writes nothing. A long outer join lowers for an absent hint,
-   * shuffle-hash, broadcast, or sort-merge. A `(String, Int)` inner join lowers for an absent or
-   * shuffle-hash hint to [[PhysicalOp.StringHashJoin]], and for broadcast to
-   * [[PhysicalOp.StringBroadcastJoin]]. That node builds the right side and probes the left in
-   * place. A null key is dropped. A null value stays a clear validity bit and [[tryRun]] keeps the
-   * matched row. It is not an absence bit. A shuffle-hash key or value filter scatters the
-   * survivor index and does not compact. An over-budget shuffle bucket spills when `spillEnabled`
-   * is on. The estimate includes the dictionary. An over-budget broadcast build throws and writes
-   * nothing. An explicit sort-merge hint lowers to [[PhysicalOp.StringSortMergeJoin]]. Both sides
-   * are exchanged on `String.hashCode`. A null key is dropped. Comparison is `String.compareTo` on
-   * the dictionary-decoded key. The join runs in memory. With spill on, a partition whose
-   * present-key estimate, including the dictionary, is above `spillBudgetBytes` throws and writes
-   * nothing. String outer joins lower for an absent hint, shuffle-hash, broadcast, or sort-merge.
-   * Hash and broadcast do not spill. Sort-merge throws instead of spilling. Layout is
-   * [[Layout.StringTriple]]. An explicit sort-merge hint on int pairs lowers to
-   * [[PhysicalOp.SortMergeJoin]]. The same hint on long pairs lowers to
-   * [[PhysicalOp.LongSortMergeJoin]]. A left, right, or full outer sort-merge hint lowers to the
-   * matching node. Any other sort-merge returns `None`. A left, right, or full outer join on int
-   * pairs lowers for a broadcast, shuffle-hash, absent, or sort-merge hint. An absent hint uses
-   * the shuffle-hash op. On a right outer join the left input is the build and the right input is
-   * the probe. A null value on an int shuffle-hash, broadcast, or sort-merge outer join, left,
-   * right, or full, stays a clear validity bit and [[tryRun]] keeps the row. A null value on a
-   * long or string outer join makes [[tryRun]] return `None`. [[PlanSort]] accepts an int, long,
-   * or string key sort of a scan, or of filters over that scan. One int-pair project, or one
-   * [[PhysicalOp.MapKey]], on that scan or filter stack, or one key or value filter immediately
-   * above that map, lowers under [[SortKind.IntKey]]. The function is not read. A null input key
-   * stays null, is not passed to the key function or a key predicate, and orders as zero.
-   * [[com.ewoodbury.scarlet.columnar.RankSplit]] sorts the published pairs. One long-pair project
-   * lowers under [[SortKind.LongKey]]. One string-pair project lowers under
-   * [[SortKind.StringKey]]. One key or value filter immediately above that int, long, or string
-   * project lowers too. Neither function is read. A second slot or a whole-row filter above the
-   * key map, `mapValues`, a second map, a second slot or a whole-row filter above the long
-   * project, a second slot, a whole-row filter above the string project, and every other map,
-   * aggregate, or join under a sort stay on the row path. One [[PhysicalOp.MapKey]] on a scan or
-   * an int-pair filter stack, or one key or value filter immediately above that map, lowers under
-   * [[SortKind.IntValueDesc]]. A second slot and a whole-row filter stay on the row path. One
-   * filter above an int, long, or string key sort lowers to [[PhysicalOp.Filter]] on
-   * [[PhysicalOp.Slot.Row]] around that sort, and only for a fully present key column. The
-   * pair-row filter drops a null key while the row path keeps it. The sort is
-   * [[PlanSort.lowerInt]], [[PlanSort.lowerLong]], or [[PlanSort.lowerString]], not
-   * [[lowerChild]]. [[PlanSort.acceptsAsChild]] stays false, so a null key, a second filter, a key
-   * or value filter above the sort, and every other parent stay on the row path. A slot filter
-   * sorts the survivor index. Over the budget, with spill on, that index is spilled. A long-pair
-   * row filter and a whole-row string filter sort that index too. A long sort spills when
-   * `spillEnabled` is on and the retained estimate exceeds `spillBudgetBytes`. The physical op
-   * stays `SortByLongKey`. A string sort spills on that same budget. The physical op stays
-   * `SortByStringKey`. At or under the budget, and whenever spill is off, the split stays in
-   * memory and writes nothing. One map directly above an int, string, or long `groupByKey` lowers
-   * to [[PhysicalOp.GroupedDecode]]. The group runs once. [[RunNarrow.decodeFor]] yields
-   * `(K, Iterable[V])` and the logical function runs on those rows. The function is not inspected.
-   * `values`, `take`, a second map, and a filter above that map stay on the row path. Int, long,
-   * and string `keys` stay a distinct-key scan. [[partitioning]] and [[tryRun]] follow a refusal.
-   * They also drop a lowered tree whose layout is invalid. `ScarletConf.traceLowering` prints one
-   * line when this returns `None`. The flag is off by default, and the line is not built then.
-   */
-  def lower(plan: Plan[_]): Option[PhysicalOp] =
-    lower(plan, QueryContext.compatibility)
-
-  def lower(plan: Plan[_], query: QueryContext): Option[PhysicalOp] =
-    inQuery(query) {
-      val conf = query.conf
-      if (!conf.columnarExecution) then None
-      else if (!conf.traceLowering) then lowerPlan(plan)
-      else LoweringTrace.traced(plan)(lowerPlan)
-    }
-
-  /**
-   * Decode a tree [[lower]] would hand to [[tryRun]]. The catch is the row-path fallback.
-   * [[ColumnarFallback]] is its named form. Any other failure, including a boolean column in the
-   * element pipeline, propagates.
+   * Decode a tree [[PhysicalPlanner.lower]] would hand to [[tryRun]]. The catch is the row-path
+   * fallback. [[ColumnarFallback]] is its named form. Any other failure, including a boolean
+   * column in the element pipeline, propagates.
    *
    * A pair, long-pair, triple, or string-pair stack whose selection steps are defined decodes
    * [[FilterChain.selected]], including a stack of one, and does not gather. That call interprets
@@ -531,28 +325,6 @@ object ColumnarPlanner:
         RunNarrow.batchesOf(Executor.interpret(op)),
       )
 
-  /**
-   * Pair filters and pair maps above `base`, in source order. A filter prefix is
-   * [[PredicatePlan.pairKeeps]]: one [[PredicatePlan.compile]], then [[PredicatePlan.pairSteps]].
-   * The map arm is cast here and called later, during the aggregate scan. A function that is not
-   * `(Int, Int)` throws [[ColumnarFallback]] when the scan unboxes it. [[lower]] does not use this
-   * peel.
-   */
-  private[execution] def peelPairOps(plan: Plan[_]): (Plan[_], List[PairStep]) =
-    @tailrec
-    def collect(current: Plan[_], steps: List[PairStep]): (Plan[_], List[PairStep]) =
-      current match
-        case Plan.FilterOp(_, _) | Plan.FilterKeysOp(_, _) | Plan.FilterValuesOp(_, _) =>
-          val (child, kept) = PredicatePlan.pairKeeps(current)
-          collect(child, kept.toList ++ steps)
-        case Plan.MapOp(source, mapper) =>
-          val project = mapper.asInstanceOf[((Int, Int)) => (Int, Int)]
-          val step = PairStep.MapPair((key, value) => project((key, value)))
-          collect(source, step :: steps)
-        case _ => (current, steps)
-
-    collect(plan, Nil)
-
   private def runGroupedSum(source: Plan.Source[_], steps: List[PairStep]): Option[Long] =
     if (!groupedPairSource(source)) then None
     else
@@ -568,46 +340,6 @@ object ColumnarPlanner:
         steps = steps.toVector,
       )
       Some(ColumnReduce.sumInt64(grouped, ordinal = 1))
-
-  /**
-   * Structural peel label of the pair steps above a grouped int-pair source. Not an action shape,
-   * not a [[com.ewoodbury.scarlet.core.Plan]] node, and not a [[PhysicalOp]]. `None` means the
-   * plan is not that peel: columnar execution is off, or the base is not a grouped pair source. An
-   * int-pair source is `GroupedSum(Scan)`. Pair filters and a pair map wrap it, in source order,
-   * as `FilterRow`, `FilterKey`, `FilterValue`, or `MapPair`. [[tryGroupedSum]] runs a map that
-   * stays `(Int, Int)`. A type-changing pair map keeps this peel label, and its run returns
-   * `None`.
-   */
-  def groupedSumPeel(plan: Plan[_]): Option[String] =
-    groupedSumPeel(plan, QueryContext.compatibility)
-
-  def groupedSumPeel(plan: Plan[_], query: QueryContext): Option[String] =
-    GroupedSumPeel.of(plan, query)
-
-  /**
-   * True when grouped sum can read `source` as int pairs. [[PlanNarrow.classify]] requires two
-   * `Int` cells, so a leading null is not a pair and the encode never runs. A 2-tuple whose cells
-   * are `Int` or null is still a pair. The boxed scan keeps that null absent for grouped sum and
-   * for the other actions that encode the same source.
-   */
-  private[execution] def groupedPairSource(source: Plan.Source[_]): Boolean =
-    PlanNarrow.classify(source).contains(PhysicalOp.Kind.Pairs) || nullablePairWitness(source)
-
-  private def nullablePairWitness(source: Plan.Source[_]): Boolean =
-    val values = source.partitions.iterator.flatMap(_.data.iterator)
-    source.descriptor match
-      case Plan.SourceDescriptor.Unknown =>
-        values.nextOption().exists(IntPairCells.isNullablePair)
-      case Plan.SourceDescriptor.Pairs =>
-        values.nextOption() match
-          case None => false
-          case Some(first) =>
-            IntPairCells.isNullablePair(first) && values.forall(IntPairCells.isNullablePair)
-      case Plan.SourceDescriptor.Ints | Plan.SourceDescriptor.Longs |
-          Plan.SourceDescriptor.Doubles | Plan.SourceDescriptor.Bools |
-          Plan.SourceDescriptor.Strings | Plan.SourceDescriptor.LongPairs |
-          Plan.SourceDescriptor.Float32s | Plan.SourceDescriptor.Columns =>
-        false
 
   private[execution] def isInt(op: PhysicalOp): Boolean = op.kind match
     case PhysicalOp.Kind.Ints => true
@@ -710,93 +442,6 @@ object ColumnarPlanner:
       // would not match a scan of the whole column.
       val partials = MorselScheduler.map(parts, parallelism)((_, part) => fn(part))
       partials.foldLeft(0.0)(_ + _)
-
-  private[execution] def accepted(
-      plan: Plan[_],
-      query: QueryContext,
-  ): Option[PhysicalOp] =
-    lower(plan, query).filter(op => PlanInfo.infoOf(op).invalidReason.isEmpty)
-
-  /**
-   * Partition count when `op` keeps input order and the input partition count. `None` is an
-   * exchange, aggregate, join, or key sort. A sort's output width is the shuffle width, so take
-   * runs the whole sort instead of reading one input partition. A `(Long, Long)` scan keeps its
-   * partitions, and `take` decodes that prefix. `take` must not read one partition of a wide op
-   * and present it as the result.
-   */
-  private def lowerPlan(plan: Plan[_]): Option[PhysicalOp] =
-    val (peeled, steps) = PlanNarrow.elementSteps(plan, Int.MaxValue)
-    // A map or filter peels off a typed aggregate or a typed sort and leaves the rel as the base.
-    steps match
-      case Nil => lowerPlanNode(peeled)
-      case List(ElementStep.Filter(predicate)) =>
-        filterOverKeySort(peeled, predicate).orElse(lowerSteps(peeled, steps))
-      case List(ElementStep.Project(_)) =>
-        GroupedDecode.lower(peeled, lowerPlanNode).orElse(lowerSteps(peeled, steps))
-      case _ => lowerSteps(peeled, steps)
-
-  /**
-   * One row filter whose base is an int, long, or string key sort. The shape is admitted only for
-   * a fully present key column, because the pair-row filter drops a null key while the row path
-   * keeps it. The sort is [[PlanSort.lowerInt]], [[PlanSort.lowerLong]], or
-   * [[PlanSort.lowerString]], not [[lowerChild]]. A null key, a stack of two, a slot filter, and
-   * every non-sort base return `None` or use [[lowerSteps]].
-   */
-  private def filterOverKeySort(base: Plan[_], predicate: AnyRef): Option[PhysicalOp] = base match
-    case Plan.RelOp(Rel.Sort(_, _, Some(kind)), Vector(source)) if keySortPresent(kind, source) =>
-      PlanSort
-        .lowerKind(kind, source, lowerPlan)
-        .flatMap(PlanNarrow.fixedFilter(_, PhysicalOp.Slot.Row, predicate))
-    case _ => None
-
-  /** One row filter is admitted over an int, long, or string key sort with a present key. */
-  private def keySortPresent(kind: SortKind, source: Plan[?]): Boolean = kind match
-    case SortKind.IntKey => presentSortKey(source, PhysicalOp.Kind.Pairs)
-    case SortKind.LongKey => presentSortKey(source, PhysicalOp.Kind.LongPairs)
-    case SortKind.StringKey => presentSortKey(source, PhysicalOp.Kind.StringPairs)
-    case SortKind.IntValueDesc | SortKind.LongValueDesc | SortKind.StringValueDesc |
-        SortKind.IntLongKey | SortKind.IntLongValueDesc =>
-      false
-
-  /**
-   * True when every pair under `plan` has a present key of `kind`. A filter does not invent a key,
-   * so the scan is the witness. An owned int-pair or long-pair array has no null. An unknown scan
-   * is checked row by row, the same walk as [[nullablePairWitness]] on the strict side. A string
-   * pair has no owned descriptor. A null key is false. A map under the sort is false.
-   */
-  private def presentSortKey(plan: Plan[_], kind: PhysicalOp.Kind): Boolean = plan match
-    case source: Plan.Source[_] =>
-      if (!PlanNarrow.classify(source).contains(kind)) then false
-      else presentSourceKey(source, kind)
-    case Plan.FilterOp(child, _) => presentSortKey(child, kind)
-    case Plan.FilterKeysOp(child, _) => presentSortKey(child, kind)
-    case Plan.FilterValuesOp(child, _) => presentSortKey(child, kind)
-    case _ => false
-
-  private def presentSourceKey(source: Plan.Source[_], kind: PhysicalOp.Kind): Boolean =
-    (kind, source.descriptor) match
-      case (PhysicalOp.Kind.Pairs, Plan.SourceDescriptor.Pairs) => true
-      case (PhysicalOp.Kind.LongPairs, Plan.SourceDescriptor.LongPairs) => true
-      case (_, Plan.SourceDescriptor.Unknown) =>
-        source.partitions.iterator.flatMap(_.data.iterator).forall(presentKeyRow(_, kind))
-      case _ => false
-
-  private def presentKeyRow(row: Any, kind: PhysicalOp.Kind): Boolean = kind match
-    case PhysicalOp.Kind.Pairs => IntPairCells.presentKey(row)
-    case PhysicalOp.Kind.LongPairs => presentLongKey(row)
-    case PhysicalOp.Kind.StringPairs => StringPairPlan.presentKey(row)
-    case _ => false
-
-  /** True when the key cell is a `Long`. A null key, or a non-pair, is false. */
-  private def presentLongKey(row: Any): Boolean = row match
-    case pair: Tuple2[?, ?] =>
-      pair.productElement(0) match
-        case _: Long => true
-        case _ => false
-    case _ => false
-
-  private def lowerSteps(base: Plan[_], steps: List[ElementStep]): Option[PhysicalOp] =
-    lowerChild(base).flatMap(child => PlanNarrow.lowerElementSteps(child, steps))
 
   /** A source cut into the same ranges as [[Morsels]] for the pair fold. */
   private enum PairPiece:

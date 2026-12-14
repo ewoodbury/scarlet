@@ -87,7 +87,7 @@ class TestFoundationLock extends FoundationPaths:
 
   "an int-pair mapValues to string" should "keep the row boundary and publish a batch" in {
     val mapped = intPairs.mapValues((value: Int) => value.toString)
-    ColumnarPlanner.lower(mapped.plan).shouldBeEmpty
+    PhysicalPlanner.lower(mapped.plan).shouldBeEmpty
     mapped.plan match
       case Plan.MapValuesOp(source, f) =>
         RowBoundary.mapValues(source, f, QueryContext.compatibility).isDefined shouldBe true
@@ -105,30 +105,30 @@ class TestFoundationLock extends FoundationPaths:
   "an element map from int to long" should "stay empty and not ask the binder" in {
     val mapped = DistCollection.ofInts(Array(1, 2, 3, 4), 2).map((value: Int) => value.toLong)
     PlanInfo.resetChooseCallsForTest()
-    ColumnarPlanner.lower(mapped.plan).shouldBeEmpty
+    PhysicalPlanner.lower(mapped.plan).shouldBeEmpty
     PlanInfo.chooseCallsForTest shouldBe 0
   }
 
   "a filter above the widened map" should "lower a value filter and a row filter" in {
     val byValue = widened.filterValues((value: Long) => value > 0L)
     val byRow = widened.filter((pair: (Int, Long)) => pair._2 > 0L)
-    ColumnarPlanner.lower(byValue.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(byValue.plan).map(_.shape) shouldBe Some(
       "FilterValue(IntLongMapValue(Scan))",
     )
-    ColumnarPlanner.lower(byRow.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(byRow.plan).map(_.shape) shouldBe Some(
       "FilterRow(IntLongMapValue(Scan))",
     )
   }
 
   "countByKey of the widened map" should "count the int keys" in {
-    ColumnarPlanner.lower(widened.countByKey.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(widened.countByKey.plan).map(_.shape) shouldBe Some(
       "CountByKey(Exchange(IntLongMapValue(Scan)))",
     )
   }
 
   "reduceByKey that keeps the left long" should "lower the int-long hash aggregate" in {
     val kept = widened.reduceByKey[Int, Long]((left: Long, _: Long) => left)
-    ColumnarPlanner.lower(kept.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(kept.plan).map(_.shape) shouldBe Some(
       "IntLongHashAggregate(Exchange(IntLongMapValue(Scan)))",
     )
   }

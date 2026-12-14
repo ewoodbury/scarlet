@@ -36,7 +36,7 @@ private[execution] object IntLongSortColumns:
     )
     val sorted = op match
       case PhysicalOp.Sort(_, SortForm.SortByIntLongKey) =>
-        IntLongSort.byKey(batches, ColumnarPlanner.shuffleWidth)
+        IntLongSort.byKey(batches, PhysicalPlanner.shuffleWidth)
       case _ =>
-        IntLongSort.byValueDesc(batches, ColumnarPlanner.shuffleWidth)
+        IntLongSort.byValueDesc(batches, PhysicalPlanner.shuffleWidth)
     Columns.Pairs(sorted)

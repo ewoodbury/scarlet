@@ -94,7 +94,7 @@ class TestLongColumnar
 
   it should "classify an empty source from its descriptor" in {
     val empty = DistCollection.ofLongs(Array.empty[Long], 2)
-    ColumnarPlanner.lower(empty.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Longs)
+    PhysicalPlanner.lower(empty.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Longs)
     agree(empty.sum) shouldBe 0L
     agree(empty.count()) shouldBe 0L
     agree(empty.take(4)) shouldBe List.empty[Long]
@@ -124,12 +124,12 @@ class TestLongColumnar
     val second = java.lang.Long.valueOf(-1L)
     first.getClass shouldBe classOf[java.lang.Long]
     val boxed = DistCollection(Seq(first, second), 1)
-    ColumnarPlanner.lower(boxed.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Longs)
+    PhysicalPlanner.lower(boxed.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Longs)
     agree(boxed.collect().toVector) shouldBe Vector(first, second)
     agree(boxed.count()) shouldBe 2L
 
     val longs = DistCollection(Seq(8L, -1L), 1)
-    ColumnarPlanner.lower(longs.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Longs)
+    PhysicalPlanner.lower(longs.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Longs)
     agree(longs.filter(_ > 0L).map(_ + 1L).sum) shouldBe 9L
   }
 
@@ -140,7 +140,7 @@ class TestLongColumnar
       value.toInt
     }
 
-    ColumnarPlanner.partitioning(mapped.plan).shouldBeEmpty
+    PhysicalPlanner.partitioning(mapped.plan).shouldBeEmpty
     TypedActs.tryRun(mapped.plan).shouldBeEmpty
     TypedActs.tryCount(mapped.plan).shouldBeEmpty
     TypedActs.trySumLong(mapped.plan).shouldBeEmpty
@@ -214,7 +214,7 @@ class TestLongColumnar
     (0 until steps).foldLeft(source)((current, _) => current.map(_ + 1L))
 
   private def shape(collection: DistCollection[?]): String =
-    ColumnarPlanner.lower(collection.plan).map(_.shape).getOrElse(fail("long plan was refused"))
+    PhysicalPlanner.lower(collection.plan).map(_.shape).getOrElse(fail("long plan was refused"))
 
   private def million: Array[Long] =
     Array.tabulate(1000000)(index => index.toLong - 500000L)

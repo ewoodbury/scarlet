@@ -25,7 +25,7 @@ class TestFloat32 extends AnyFlatSpec with Matchers with SingleThreadColumnarLif
       case Plan.Source(_, descriptor) =>
         descriptor shouldBe Plan.SourceDescriptor.Float32s
       case other => fail(s"expected a source, got $other")
-    ColumnarPlanner.lower(owned.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Float32s)
+    PhysicalPlanner.lower(owned.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Float32s)
     owned.count() shouldBe 3L
     owned.count() shouldBe row(owned.count())
     owned.collect().toVector shouldBe Vector(1.0f, 2.0f, 3.0f)
@@ -37,7 +37,7 @@ class TestFloat32 extends AnyFlatSpec with Matchers with SingleThreadColumnarLif
       case Plan.Source(_, descriptor) =>
         descriptor shouldBe Plan.SourceDescriptor.Unknown
       case other => fail(s"expected a source, got $other")
-    ColumnarPlanner.lower(plain.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Float32s)
+    PhysicalPlanner.lower(plain.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Float32s)
     plain.collect().toVector shouldBe Vector(1.0f, 2.0f)
   }
 
@@ -47,7 +47,7 @@ class TestFloat32 extends AnyFlatSpec with Matchers with SingleThreadColumnarLif
       Seq[java.lang.Float](absent, java.lang.Float.valueOf(1.0f)),
       1,
     )
-    ColumnarPlanner.lower(leading.plan).shouldBeEmpty
+    PhysicalPlanner.lower(leading.plan).shouldBeEmpty
   }
 
   "one float32 filter" should "keep the same values as the row path" in {
@@ -71,7 +71,7 @@ class TestFloat32 extends AnyFlatSpec with Matchers with SingleThreadColumnarLif
       val _ = calls.incrementAndGet()
       value + 1.0f
     }
-    ColumnarPlanner.partitioning(mapped.plan).isDefined shouldBe true
+    PhysicalPlanner.partitioning(mapped.plan).isDefined shouldBe true
     calls.get() shouldBe 0
     mapped.count() shouldBe 4L
     calls.get() shouldBe 4

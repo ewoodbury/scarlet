@@ -6,7 +6,7 @@ This session ran on the container, not on `sjc-gpu-01`. Four CPUs, 7.7 GiB, Open
 
 ## What lowers
 
-`ColumnarPlanner.lower` of the aggregate is empty. `partitioning` is empty. `tryRun` returns in a fraction of a millisecond and runs no kernel. The harness then takes the row DAG (`DefaultExecutionService.executePartitions`). `batches`, `fused`, and `arm` are `row`.
+`PhysicalPlanner.lower` of the aggregate is empty. `partitioning` is empty. `tryRun` returns in a fraction of a millisecond and runs no kernel. The harness then takes the row DAG (`DefaultExecutionService.executePartitions`). `batches`, `fused`, and `arm` are `row`.
 
 The prefixes that do lower, quoted from `PhysicalOp.shape` with `columnarExecution` on and two filters:
 

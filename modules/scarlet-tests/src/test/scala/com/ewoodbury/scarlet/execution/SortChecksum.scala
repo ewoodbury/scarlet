@@ -23,9 +23,9 @@ private[execution] object SortChecksum:
   /** Columnar sum, when every live key and value is present. `None` keeps the collected recipe. */
   private def arrays(sorted: DistCollection[(Int, Int)]): Option[Long] =
     if (!ScarletConf.get.columnarExecution) then None
-    else if (ColumnarPlanner.partitioning(sorted.plan).isEmpty) then None
+    else if (PhysicalPlanner.partitioning(sorted.plan).isEmpty) then None
     else
-      ColumnarPlanner.lower(sorted.plan) match
+      PhysicalPlanner.lower(sorted.plan) match
         case None => None
         case Some(op) =>
           sum(Executor.interpret(op))

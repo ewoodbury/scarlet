@@ -30,8 +30,8 @@ private[execution] object IntLongGroup:
       Columns.GroupedIntLongs(
         GroupByKey.intLong(
           widened,
-          ColumnarPlanner.shuffleWidth,
-          ColumnarPlanner.parallelism,
+          PhysicalPlanner.shuffleWidth,
+          PhysicalPlanner.parallelism,
         ),
       )
     case _ =>

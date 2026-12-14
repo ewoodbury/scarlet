@@ -36,8 +36,8 @@ private[execution] object ExtremumColumns:
         IntExtremum.byKey(
           pairsOf(interpretAt(child, selectedPartition, preserveAbsence, ordinals)),
           minimum,
-          ColumnarPlanner.shuffleWidth,
-          ColumnarPlanner.parallelism,
+          PhysicalPlanner.shuffleWidth,
+          PhysicalPlanner.parallelism,
         ),
       )
     case _ =>

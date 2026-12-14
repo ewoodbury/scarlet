@@ -122,7 +122,7 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
     val left = DistCollection.ofIntPairs(Array(1, 2), Array(10, 20), 5).plan
     val right = DistCollection.ofIntPairs(Array(1), Array(10), 2).plan
     val plan = TypedJoin.fullOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.Broadcast)))
-    ColumnarPlanner.partitioning(plan).map(_.distribution) shouldBe Some(Distribution.Unknown(5))
+    PhysicalPlanner.partitioning(plan).map(_.distribution) shouldBe Some(Distribution.Unknown(5))
   }
 
   it should "record an absence bit on either value" in {
@@ -268,7 +268,7 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
     )
     Seq(nullProbe, nullBuild).foreach { plan =>
       ScarletConf.set(runningConf)
-      ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some("BroadcastFullOuter(Scan, Scan)")
+      PhysicalPlanner.lower(plan).map(_.shape) shouldBe Some("BroadcastFullOuter(Scan, Scan)")
       TypedActs.tryRun(plan).isDefined shouldBe true
       agree(collect(plan, columnar = true), collect(plan, columnar = false))
     }
@@ -383,7 +383,7 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
       withClue(s"$hint: ") {
         val plan =
           TypedJoin.fullOuter(source(leftParts), source(rightParts), TypedJoin.hint(strategy))
-        ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(
+        PhysicalPlanner.lower(plan).map(_.shape) shouldBe Some(
           "HashFullOuter(Exchange(Scan), Exchange(Scan))",
         )
         val rows = canonical(collect(plan, columnar = true))
@@ -490,7 +490,7 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
     )
     Seq(nullProbe, nullBuild).foreach { plan =>
       ScarletConf.set(runningConf)
-      ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(
+      PhysicalPlanner.lower(plan).map(_.shape) shouldBe Some(
         "HashFullOuter(Exchange(Scan), Exchange(Scan))",
       )
       TypedActs.tryRun(plan).isDefined shouldBe true
@@ -607,18 +607,18 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
     val right = DistCollection(Seq(1 -> 20, 2 -> 30), 1).plan
     val sortMerge =
       TypedJoin.fullOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge)))
-    ColumnarPlanner.lower(sortMerge).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(sortMerge).map(_.shape) shouldBe Some(
       "SortMergeFullOuter(Exchange(Scan), Exchange(Scan))",
     )
     sameRows(collect(sortMerge, columnar = true), collect(sortMerge, columnar = false))
     ScarletConf.set(runningConf)
-    ColumnarPlanner.lower(
+    PhysicalPlanner.lower(
       TypedJoin.fullOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.Broadcast))),
     ) match
       case Some(PhysicalOp.TypedJoin(_, _, KernelChoice.BroadcastFullOuter, None, _)) => succeed
       case other => fail(s"broadcast full outer did not lower: $other")
     val shuffleShape = "HashFullOuter(Exchange(Scan), Exchange(Scan))"
-    ColumnarPlanner.lower(
+    PhysicalPlanner.lower(
       TypedJoin.fullOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.ShuffleHash))),
     ) match
       case Some(
@@ -632,7 +632,7 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
           ) =>
         succeed
       case other => fail(s"shuffle full outer did not exchange both sides: $other")
-    ColumnarPlanner
+    PhysicalPlanner
       .lower(TypedJoin.fullOuter(left, right, TypedJoin.hint(None)))
       .map(_.shape) shouldBe Some(shuffleShape)
   }
@@ -647,7 +647,7 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
     val plan =
       TypedJoin.fullOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.ShuffleHash)))
     ScarletConf.set(shuffledConf)
-    ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(plan).map(_.shape) shouldBe Some(
       "HashFullOuter(Exchange(Scan), Exchange(Scan))",
     )
     TypedActs.tryRun(plan).isDefined shouldBe true
@@ -669,7 +669,7 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
     ScarletConf.set(runningConf)
     SortMergeRuns.resetForTest()
     val lowered =
-      ColumnarPlanner.lower(plan).getOrElse(fail("sort-merge full outer did not lower"))
+      PhysicalPlanner.lower(plan).getOrElse(fail("sort-merge full outer did not lower"))
     lowered.kind shouldBe PhysicalOp.Kind.Triples
     lowered.shape shouldBe "SortMergeFullOuter(Exchange(Scan), Exchange(Scan))"
     val memory = canonical(collect(plan, columnar = true))
@@ -793,7 +793,7 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
     val left = source(Seq(Seq(2 -> 20, pair(Some(1), None), 3 -> 30)))
     val right = source(Seq(Seq(1 -> 100, pair(Some(2), None), 4 -> 40)))
     val plan = TypedJoin.fullOuter(left, right, TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge)))
-    ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(plan).map(_.shape) shouldBe Some(
       "SortMergeFullOuter(Exchange(Scan), Exchange(Scan))",
     )
     TypedActs.tryRun(plan).isDefined shouldBe true
@@ -952,7 +952,7 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
           "HashFullOuter(Exchange(Scan), Exchange(Scan))"
         case Some(Plan.JoinStrategy.SortMerge) =>
           "SortMergeFullOuter(Exchange(Scan), Exchange(Scan))"
-      ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(shape)
+      PhysicalPlanner.lower(plan).map(_.shape) shouldBe Some(shape)
       val columnar = canonical(collect(plan, columnar = true))
       columnar should contain theSameElementsAs canonical(collect(plan, columnar = false))
       columnar
@@ -960,7 +960,7 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
 
   private def published(plan: Plan[_]): (Vector[ColumnBatch], AbsentSide) =
     ScarletConf.set(runningConf)
-    val op = ColumnarPlanner.lower(plan).getOrElse(fail("full outer did not lower"))
+    val op = PhysicalPlanner.lower(plan).getOrElse(fail("full outer did not lower"))
     Executor.interpret(op) match
       case Executor.Columns.Outer(parts, absent) => (parts, absent)
       case other => fail(s"expected an outer batch, got $other")

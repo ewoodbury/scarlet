@@ -40,7 +40,7 @@ class TestMixedJoin
 
   "two lowered sides" should "run the hash-join kernel" in {
     val joined = pairs.join(others)
-    ColumnarPlanner.lower(joined.plan).isDefined shouldBe true
+    PhysicalPlanner.lower(joined.plan).isDefined shouldBe true
     HashJoin.resetKernelCallsForTest()
     joined.collect()
     HashJoin.kernelCallsForTest should be > 0
@@ -48,19 +48,19 @@ class TestMixedJoin
 
   "an inner join with flatMap on the right" should "publish the left batches and match rows" in {
     val joined = pairs.join(others.flatMap(keep))
-    ColumnarPlanner.lower(joined.plan) shouldBe Option.empty[PhysicalOp]
+    PhysicalPlanner.lower(joined.plan) shouldBe Option.empty[PhysicalOp]
     agree(joined, published = true)
   }
 
   "an inner join with flatMap on the left" should "publish the right batches and match rows" in {
     val joined = pairs.flatMap(keep).join(others)
-    ColumnarPlanner.lower(joined.plan) shouldBe Option.empty[PhysicalOp]
+    PhysicalPlanner.lower(joined.plan) shouldBe Option.empty[PhysicalOp]
     agree(joined, published = true)
   }
 
   "a filtered present side" should "publish its batches and match the row join" in {
     val joined = pairs.filterKeys((key: Int) => key > 0).join(others.flatMap(twice))
-    ColumnarPlanner.lower(joined.plan) shouldBe Option.empty[PhysicalOp]
+    PhysicalPlanner.lower(joined.plan) shouldBe Option.empty[PhysicalOp]
     agree(joined, published = true)
   }
 

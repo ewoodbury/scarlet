@@ -55,7 +55,7 @@ silent refactor.
 
 **QueryContext.** A query owns its `ScarletConf`, scheduler, shuffle, broadcast, memory
 budget, metrics, and job id. The type now lives in `scarlet-execution`. Entry points
-(`DefaultExecutionService`, `ColumnarPlanner` try-paths, `DAGScheduler` / `StageBuilder`,
+(`DefaultExecutionService`, `PhysicalPlanner` try-paths, `DAGScheduler` / `StageBuilder`,
 `Executor`, and `QueryContext.mapMorsels`) accept a context. DistCollection, `Sql.run`, and
 the public `ExecutionService` methods are unchanged: they use
 `QueryContext.compatibility`, which reads process-global `ScarletConf` live and resolves
@@ -88,7 +88,7 @@ are not inspected into `Expr`.
 ## Staging
 
 Wide operators run on `Executor` for both hits and misses. When
-`ColumnarPlanner.tryRun` misses (or `columnarExecution` is off), the miss path
+`PhysicalPlanner.tryRun` misses (or `columnarExecution` is off), the miss path
 encodes the row child once and finishes on those same kernels, so a keyed hash
 join or group still emits one partition per shuffle bucket. A plan that cannot
 lower is refused; there is no Option B stage DAG. When `spillEnabled` is on and

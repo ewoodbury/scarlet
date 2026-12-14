@@ -110,7 +110,7 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
     agreeGrouped("filterValues", source.filterValues[Int, Int](_ > 4))
 
     val mapped = source.map { case (key, value) => (key + 1, value + key) }
-    ColumnarPlanner.lower(mapped.plan).map(_.shape) shouldBe Some("Project(Scan)")
+    PhysicalPlanner.lower(mapped.plan).map(_.shape) shouldBe Some("Project(Scan)")
     val ran = TypedActs.tryRun(mapped.plan).getOrElse(fail("pair map did not run"))
     ran.flatMap(_.data).toList shouldBe row(mapped.collect()).toList
     agreeGrouped("pair map", mapped)
@@ -204,7 +204,7 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
 
   private def agreeInt(label: String, collection: DistCollection[Int], shape: String): Unit =
     withClue(s"$label: ") {
-      ColumnarPlanner.lower(collection.plan).map(_.shape) shouldBe Some(shape)
+      PhysicalPlanner.lower(collection.plan).map(_.shape) shouldBe Some(shape)
       val expectedSum = row(collection.sum)
       val expectedCount = row(collection.count())
       TypedActs.trySumInt(collection.plan) shouldBe Some(expectedSum)
@@ -215,7 +215,7 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
 
   private def agreeLong(label: String, collection: DistCollection[Long], shape: String): Unit =
     withClue(s"$label: ") {
-      ColumnarPlanner.lower(collection.plan).map(_.shape) shouldBe Some(shape)
+      PhysicalPlanner.lower(collection.plan).map(_.shape) shouldBe Some(shape)
       val expectedSum = row(collection.sum)
       val expectedCount = row(collection.count())
       TypedActs.trySumLong(collection.plan) shouldBe Some(expectedSum)
@@ -230,7 +230,7 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
       shape: String,
   ): Unit =
     withClue(s"$label: ") {
-      ColumnarPlanner.lower(collection.plan).map(_.shape) shouldBe Some(shape)
+      PhysicalPlanner.lower(collection.plan).map(_.shape) shouldBe Some(shape)
       val expectedSum = row(collection.sum)
       val expectedCount = row(collection.count())
       TypedActs.trySumDouble(collection.plan) shouldBe Some(expectedSum)
@@ -241,7 +241,7 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
 
   private def agreeCount(label: String, collection: DistCollection[_], shape: String): Unit =
     withClue(s"$label: ") {
-      ColumnarPlanner.lower(collection.plan).map(_.shape) shouldBe Some(shape)
+      PhysicalPlanner.lower(collection.plan).map(_.shape) shouldBe Some(shape)
       val expected = row(collection.count())
       TypedActs.tryCount(collection.plan) shouldBe Some(expected)
       counted(collection.plan) shouldBe expected
@@ -283,7 +283,7 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
    * keeps a null slot absent. The row action would unbox it.
    */
   private def gatheredSum(plan: Plan[Int]): Long =
-    val projected = ColumnarPlanner.lower(plan).getOrElse(fail("expected a columnar plan"))
+    val projected = PhysicalPlanner.lower(plan).getOrElse(fail("expected a columnar plan"))
     val (child, ordinal) = projected match
       case PhysicalOp.Column(child, 0) => (child, 0)
       case PhysicalOp.Column(child, 1) => (child, 1)
@@ -312,7 +312,7 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
     ColumnReduce.count(batches(plan))
 
   private def batches(plan: Plan[_]): Vector[ColumnBatch] =
-    val op = ColumnarPlanner.lower(plan).getOrElse(fail("expected a columnar plan"))
+    val op = PhysicalPlanner.lower(plan).getOrElse(fail("expected a columnar plan"))
     RunNarrow.batchesOf(Executor.interpret(op))
 
   private def decodedTexts(plan: Plan[_]): Seq[Option[String]] =

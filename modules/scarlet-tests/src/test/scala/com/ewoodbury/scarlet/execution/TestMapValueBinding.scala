@@ -5,7 +5,7 @@ import com.ewoodbury.scarlet.execution.schema.*
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
- * Same-type `mapValues` lower through [[ColumnarPlanner.lower]]: the shape string and the root
+ * Same-type `mapValues` lower through [[PhysicalPlanner.lower]]: the shape string and the root
  * class pin the kernel [[PlanInfo]] tagged. The built class is [[PhysicalOp.MapValue]] for a
  * same-type map and [[PhysicalOp.IntLongMapValue]] for `Int => Long`; a plan that stays
  * [[scala.None]] is one the binder refused. The binder-only facts stay here: the
@@ -47,7 +47,7 @@ class TestMapValueBinding extends BindingSources:
   }
 
   it should "ask before widening an int value to long" in {
-    val mapped = ColumnarPlanner.lower(Plan.MapValuesOp(intPairs, (value: Int) => value.toLong))
+    val mapped = PhysicalPlanner.lower(Plan.MapValuesOp(intPairs, (value: Int) => value.toLong))
     mapped.map(_.shape) shouldBe Some("IntLongMapValue(Scan)")
     val root = mapped.getOrElse(fail("int mapValues to long did not lower"))
     root match
@@ -101,4 +101,4 @@ class TestMapValueBinding extends BindingSources:
     case _: PhysicalOp.MapValue => ()
     case other => fail(s"expected a map value, got $other")
 
-  private def lower(plan: Plan[_]): Option[PhysicalOp] = ColumnarPlanner.lower(plan)
+  private def lower(plan: Plan[_]): Option[PhysicalOp] = PhysicalPlanner.lower(plan)

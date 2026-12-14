@@ -80,7 +80,7 @@ private[execution] object PublishedWalkCheck:
     ScarletConf.set(saved.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
       case SqlResult.Value(result, plan) =>
-        if columnar && ColumnarPlanner.lower(plan).isEmpty then
+        if columnar && PhysicalPlanner.lower(plan).isEmpty then
           throw new IllegalArgumentException(s"$id did not lower")
         result
       case SqlResult.Rows(_) => throw new IllegalArgumentException(s"$id expected a value")
@@ -95,7 +95,7 @@ private[execution] object PublishedWalkCheck:
     ScarletConf.set(saved.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
       case SqlResult.Rows(found) =>
-        if columnar && ColumnarPlanner.lower(found.plan).isEmpty then
+        if columnar && PhysicalPlanner.lower(found.plan).isEmpty then
           throw new IllegalArgumentException(s"$id did not lower")
         found.collect().toVector.map(_.cells)
       case SqlResult.Value(_, _) => throw new IllegalArgumentException(s"$id expected rows")

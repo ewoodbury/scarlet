@@ -123,7 +123,7 @@ class TestPhysicalPlan
   "a float pipeline" should "fuse filter and project the way ints do" in {
     val one = DistCollection(Seq(-1.5, 0.0, 2.5), 1).map(_ + 1.0)
     shape(one) shouldBe "Pipeline1(Scan)"
-    ColumnarPlanner.lower(one.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Floats)
+    PhysicalPlanner.lower(one.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Floats)
 
     val pipeline = DistCollection(Seq(-1.5, 0.0, 2.5, 4.0), 2).filter(_ > 0.0).map(_ * 10.0)
     shape(pipeline) shouldBe "Pipeline2(Scan)"
@@ -205,7 +205,7 @@ class TestPhysicalPlan
 
   it should "leave a 32-bit float on the row path" in {
     val mapped = DistCollection(Seq(1.0f, 2.0f), 1).map(_ + 1.0f).map(_ + 1.0f)
-    ColumnarPlanner.lower(mapped.plan) shouldBe rowPath
+    PhysicalPlanner.lower(mapped.plan) shouldBe rowPath
     mapped.collect() shouldBe Seq(3.0f, 4.0f)
   }
 
@@ -230,11 +230,11 @@ class TestPhysicalPlan
     shape(pairs.values) shouldBe "Value(Scan)"
     shape(pairs.mapValues[Int, Int, Int](_ * 2)) shouldBe "MapValue(Scan)"
     shape(pairs.values.map(_ + 1)) shouldBe "Pipeline1(Value(Scan))"
-    ColumnarPlanner.lower(pairs.keys.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Ints)
-    ColumnarPlanner.lower(pairs.mapValues[Int, Int, Int](_ * 2).plan).map(_.kind) shouldBe Some(
+    PhysicalPlanner.lower(pairs.keys.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Ints)
+    PhysicalPlanner.lower(pairs.mapValues[Int, Int, Int](_ * 2).plan).map(_.kind) shouldBe Some(
       PhysicalOp.Kind.Pairs,
     )
-    ColumnarPlanner.lower(pairs.mapValues[Int, Int, String](_.toString).plan) shouldBe rowPath
+    PhysicalPlanner.lower(pairs.mapValues[Int, Int, String](_.toString).plan) shouldBe rowPath
   }
 
   it should "broadcast the right side, keep one batch per probe partition, and sort-merge int pairs" in {
@@ -245,7 +245,7 @@ class TestPhysicalPlan
     val sortMerge = probe.sortMergeJoin(build)
     shape(sortMerge) shouldBe "SortMergeJoin(Exchange(Scan), Exchange(Scan))"
     TypedActs.tryTake(sortMerge.plan, 1).shouldBeEmpty
-    val lowered = ColumnarPlanner.lower(sortMerge.plan).getOrElse(fail("sort-merge was refused"))
+    val lowered = PhysicalPlanner.lower(sortMerge.plan).getOrElse(fail("sort-merge was refused"))
     intercept[IllegalArgumentException] {
       Executor.interpret(lowered, Some(0))
     }.getMessage should include("a partition selector cannot run a join")
@@ -276,7 +276,7 @@ class TestPhysicalPlan
     val left = DistCollection(Seq(1 -> 10, 1 -> 11, 2 -> 20), 3)
     val right = DistCollection(Seq(1 -> 100, 1 -> 101, 3 -> 30), 1)
     val plan = left.broadcastJoin(right).plan
-    val lowered = ColumnarPlanner.lower(plan).getOrElse(fail("broadcast was refused"))
+    val lowered = PhysicalPlanner.lower(plan).getOrElse(fail("broadcast was refused"))
     val (leftOp, rightOp) = lowered match
       case PhysicalOp.TypedJoin(
             leftScan,
@@ -288,7 +288,7 @@ class TestPhysicalPlan
         (leftScan, rightScan)
       case other => fail(s"planner did not build the right side: $other")
 
-    ColumnarPlanner.partitioning(plan).map(_.numPartitions) shouldBe Some(3)
+    PhysicalPlanner.partitioning(plan).map(_.numPartitions) shouldBe Some(3)
     PlanInfo
       .infoOf(
         PhysicalOp
@@ -425,7 +425,7 @@ class TestPhysicalPlan
     val counted = DistCollection(Seq(1, 1, 2), 1)
       .map(value => (value, 1))
       .reduceByKey[Int, Int](_ + _)
-    ColumnarPlanner.lower(counted.plan) shouldBe rowPath
+    PhysicalPlanner.lower(counted.plan) shouldBe rowPath
     counted.collect().toMap shouldBe Map(1 -> 2, 2 -> 1)
   }
 
@@ -501,7 +501,7 @@ class TestPhysicalPlan
   "lowering" should "be empty when columnar execution is off" in {
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
     val mapped = DistCollection(Seq(1, 2), 1).map(_ + 1)
-    ColumnarPlanner.lower(mapped.plan) shouldBe rowPath
+    PhysicalPlanner.lower(mapped.plan) shouldBe rowPath
     mapped.collect() shouldBe Seq(2, 3)
   }
 
@@ -522,7 +522,7 @@ class TestPhysicalPlan
   private val rowPath = Option.empty[PhysicalOp]
 
   private def shape[A](collection: DistCollection[A]): String =
-    ColumnarPlanner
+    PhysicalPlanner
       .lower(collection.plan)
       .map(_.shape)
       .getOrElse(fail("plan stayed on the row path"))

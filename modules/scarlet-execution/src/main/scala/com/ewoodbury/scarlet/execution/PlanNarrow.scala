@@ -25,7 +25,7 @@ private[execution] object PlanNarrow:
     case Filter(predicate: AnyRef)
     case Project(mapper: AnyRef)
 
-  /** Narrow node cases of [[ColumnarPlanner]]: scans, slot filters, value and key maps. */
+  /** Narrow node cases of [[PhysicalPlanner]]: scans, slot filters, value and key maps. */
   def lower(plan: Plan[_], lowerChild: Plan[_] => Option[PhysicalOp]): Option[PhysicalOp] =
     plan match
       case source: Plan.Source[_] =>
@@ -171,7 +171,7 @@ private[execution] object PlanNarrow:
    * pairs, including a null int. A leading null key keeps looking until a present string key. A
    * leading null component does not witness [[PhysicalOp.Kind.Pairs]] or
    * [[PhysicalOp.Kind.LongPairs]]. A later null on a witnessed boxed int pair stays absent.
-   * Grouped sum also accepts a leading null; see [[ColumnarPlanner.groupedPairSource]].
+   * Grouped sum also accepts a leading null; see [[PhysicalPlanner.groupedPairSource]].
    */
   private def classifyValue(value: Any, rest: Iterator[Any]): Option[PhysicalOp.Kind] =
     Option(value) match

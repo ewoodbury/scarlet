@@ -461,9 +461,9 @@ class TestSelectionJoin
       val _ = ColumnPipeline.innerJoin(
         buildBatches,
         probeBatches,
-        ColumnarPlanner.shuffleWidth,
-        ColumnarPlanner.parallelism,
-        ColumnarPlanner.batchSize,
+        PhysicalPlanner.shuffleWidth,
+        PhysicalPlanner.parallelism,
+        PhysicalPlanner.batchSize,
       )
       (mid, ColumnMetrics.batchCount)
     }
@@ -473,7 +473,7 @@ class TestSelectionJoin
     (dense - selectedCount) shouldBe compactPublishes
 
   private def pairBatches(data: DistCollection[(Int, Int)]): Vector[ColumnBatch] =
-    val op = ColumnarPlanner.lower(data.plan).getOrElse(fail("expected a pair plan"))
+    val op = PhysicalPlanner.lower(data.plan).getOrElse(fail("expected a pair plan"))
     RunNarrow.pairsOf(Executor.interpret(op))
 
   private def triples(batches: Vector[ColumnBatch]): Seq[(Int, (Int, Int))] =

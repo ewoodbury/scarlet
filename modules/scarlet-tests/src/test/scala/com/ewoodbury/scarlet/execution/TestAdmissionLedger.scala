@@ -46,7 +46,7 @@ class TestAdmissionLedger extends AnyFlatSpec with BeforeAndAfterEach with Colum
   "the admission ledger" should "record every accepted label and its root tag" in {
     val cases = new TestColumnarContract().acceptedCases
     val rows = cases.map { item =>
-      ColumnarPlanner.lower(item.plan, QueryContext.compatibility) match
+      PhysicalPlanner.lower(item.plan, QueryContext.compatibility) match
         case Some(root) => item.label -> PlanInfo.tag(root).tag
         case None => fail(s"${item.label} has no kernel tag")
     }
@@ -103,7 +103,7 @@ class TestAdmissionLedger extends AnyFlatSpec with BeforeAndAfterEach with Colum
       (row: (Int, (Int, Int))) => (row._1, row._2._1.toLong),
     )
     val summed = TypedAggregate.reduce(projected, (left: Long, right: Long) => left + right)
-    ColumnarPlanner.lower(TypedAggregate.count(joined), QueryContext.compatibility) match
+    PhysicalPlanner.lower(TypedAggregate.count(joined), QueryContext.compatibility) match
       case Some(
             PhysicalOp.Agg(
               PhysicalOp.TypedJoin(_, _, KernelChoice.HashJoin, _, _),
@@ -113,28 +113,28 @@ class TestAdmissionLedger extends AnyFlatSpec with BeforeAndAfterEach with Colum
           ) =>
         succeed
       case other => fail(s"expected count-through-probe, got $other")
-    ColumnarPlanner.lower(summed, QueryContext.compatibility) match
+    PhysicalPlanner.lower(summed, QueryContext.compatibility) match
       case Some(
             PhysicalOp.Agg(_, AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntLongSum), _),
           ) =>
         succeed
       case other => fail(s"expected an int-long sum aggregate, got $other")
-    ColumnarPlanner.lower(
+    PhysicalPlanner.lower(
       DistCollection(joined).sumJoinLeft.plan,
       QueryContext.compatibility,
     ) match
       case Some(_: PhysicalOp.JoinProbeSum) => succeed
       case other => fail(s"expected a probe sum, got $other")
-    ColumnarPlanner.lower(
+    PhysicalPlanner.lower(
       TypedSort.plan[(Int, Int)](pairSource, SortKind.IntValueDesc),
       QueryContext.compatibility,
     ) match
       case Some(PhysicalOp.Sort(_, SortForm.SortByIntValueDesc)) => succeed
       case other => fail(s"expected sort by int value desc, got $other")
-    ColumnarPlanner.lower(intSource, QueryContext.compatibility) match
+    PhysicalPlanner.lower(intSource, QueryContext.compatibility) match
       case Some(_: PhysicalOp.Scan) => succeed
       case other => fail(s"expected a Scan root, got $other")
-    ColumnarPlanner
+    PhysicalPlanner
       .lower(
         Plan.FlatMapOp(intSource, (value: Int) => List(value)),
         QueryContext.compatibility,

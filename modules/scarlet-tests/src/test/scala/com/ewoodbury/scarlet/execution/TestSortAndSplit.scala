@@ -93,12 +93,12 @@ class TestSortAndSplit extends SelectionSortSupport:
       "strings.sortByIntKey" -> strings.sortByIntKey,
       "strings.sortByIntValueDesc" -> strings.sortByIntValueDesc,
     )
-    declined.foreach((id, data) => withClue(id)(ColumnarPlanner.lower(data.plan).shouldBeEmpty))
-    ColumnarPlanner.lower(twice.plan).map(_.shape) shouldBe Some("Project(Project(Scan))")
-    ColumnarPlanner.lower(longs.plan).map(_.shape) shouldBe Some("Project(Scan)")
-    ColumnarPlanner.lower(strings.plan).map(_.shape) shouldBe Some("Project(Scan)")
+    declined.foreach((id, data) => withClue(id)(PhysicalPlanner.lower(data.plan).shouldBeEmpty))
+    PhysicalPlanner.lower(twice.plan).map(_.shape) shouldBe Some("Project(Project(Scan))")
+    PhysicalPlanner.lower(longs.plan).map(_.shape) shouldBe Some("Project(Scan)")
+    PhysicalPlanner.lower(strings.plan).map(_.shape) shouldBe Some("Project(Scan)")
     shape(bad) shouldBe "SortByIntKey(Project(Scan))"
-    val lowered = ColumnarPlanner.lower(bad.plan).getOrElse(fail("expected a project sort"))
+    val lowered = PhysicalPlanner.lower(bad.plan).getOrElse(fail("expected a project sort"))
     a[ColumnarFallback] should be thrownBy {
       val _ = Executor.interpret(lowered)
     }

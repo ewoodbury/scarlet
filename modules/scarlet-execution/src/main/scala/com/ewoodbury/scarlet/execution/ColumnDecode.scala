@@ -10,7 +10,7 @@ import Executor.Columns
  *
  * [[Executor]] keeps the route. This object only reads the columns the route already chose. A long
  * join decodes to `(Long, (Long, Long))` and a string join to `(String, (Int, Int))`.
- * [[ColumnarPlanner.runLowered]] casts that sequence to the plan's element type.
+ * [[RunAction.runLowered]] casts that sequence to the plan's element type.
  */
 // Outer rows do not share one element type, so that decoder is Seq[Any].
 @SuppressWarnings(Array("org.wartremover.warts.Any"))

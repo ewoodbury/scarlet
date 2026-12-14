@@ -90,7 +90,7 @@ class TestIntLongHashJoin
       TypedJoin.fullOuter(left.plan, right.plan, TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge))),
     ) shouldBe
       "IntLongSortMergeFullOuter(Exchange(IntLongMapValue(Scan)), Exchange(IntLongMapValue(Scan)))"
-    ColumnarPlanner.lower(left.join(ints).plan).shouldBeEmpty
+    PhysicalPlanner.lower(left.join(ints).plan).shouldBeEmpty
     shape(ints.join(other)) shouldBe "BroadcastJoin(Scan, Scan)"
     shape(ints.broadcastJoin(other)) shouldBe "BroadcastJoin(Scan, Scan)"
     shape(ints.sortMergeJoin(other)) shouldBe "SortMergeJoin(Exchange(Scan), Exchange(Scan))"
@@ -106,7 +106,7 @@ class TestIntLongHashJoin
   private def shape(collection: DistCollection[_]): String = shape(collection.plan)
 
   private def shape(plan: Plan[_]): String =
-    ColumnarPlanner.lower(plan).map(_.shape).getOrElse("none")
+    PhysicalPlanner.lower(plan).map(_.shape).getOrElse("none")
 
   private def view(rows: Seq[Any]): Seq[(Option[Int], Option[Long], Option[Long])] =
     rows

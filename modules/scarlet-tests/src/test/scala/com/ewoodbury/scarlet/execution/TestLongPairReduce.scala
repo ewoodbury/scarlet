@@ -44,7 +44,7 @@ class TestLongPairReduce
       (7L, 14L),
       (1L, 9L),
     )
-    ColumnarPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
       "LongHashAggregate(Exchange(Scan))",
     )
     TypedActs.tryTake(reduced.plan, 1).shouldBeEmpty
@@ -261,7 +261,7 @@ class TestLongPairReduce
       pair(longRef(4L), longRef(6L)),
     )
 
-    ColumnarPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
       "LongHashAggregate(Exchange(FilterKey(FilterKey(Scan))))",
     )
     columnar should contain theSameElementsAs literal
@@ -276,21 +276,21 @@ class TestLongPairReduce
     val filtered = keepKeys(source)
     val reduced = filtered.reduceByKey[Long, Long](_ + _)
     val encode = published {
-      val scan = ColumnarPlanner.lower(source.plan).getOrElse(fail("expected a long-pair scan"))
+      val scan = PhysicalPlanner.lower(source.plan).getOrElse(fail("expected a long-pair scan"))
       Executor.interpret(scan)
     }
     val selectedCount = published(reduced.collect())
     val (afterFilter, dense) = ColumnMetrics.withSink(new CountingSink) {
-      val op = ColumnarPlanner
+      val op = PhysicalPlanner
         .lower(filtered.plan)
         .getOrElse(fail("expected a long-pair filter plan"))
       val columns = Executor.interpret(op)
       val mid = ColumnMetrics.batchCount
       val _ = LongHashReduce.byKey(
         RunNarrow.longPairsOf(columns),
-        ColumnarPlanner.shuffleWidth,
-        ColumnarPlanner.parallelism,
-        ColumnarPlanner.batchSize,
+        PhysicalPlanner.shuffleWidth,
+        PhysicalPlanner.parallelism,
+        PhysicalPlanner.batchSize,
         (left, right) => left + right,
       )
       (mid, ColumnMetrics.batchCount)
@@ -398,10 +398,10 @@ class TestLongPairReduce
     val mapped = rows.mapValues[Long, Long, Long](_ + 1L)
     val filtered = rows.filter { case (key, _) => key < 0L }
 
-    ColumnarPlanner.lower(keyed.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Longs)
-    ColumnarPlanner.lower(valued.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Longs)
-    ColumnarPlanner.lower(mapped.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.LongPairs)
-    ColumnarPlanner.lower(filtered.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.LongPairs)
+    PhysicalPlanner.lower(keyed.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Longs)
+    PhysicalPlanner.lower(valued.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.Longs)
+    PhysicalPlanner.lower(mapped.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.LongPairs)
+    PhysicalPlanner.lower(filtered.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.LongPairs)
     keyed.collect().toList shouldBe row(keyed.collect().toList)
     valued.collect().toList shouldBe row(valued.collect().toList)
     mapped.collect().toList shouldBe row(mapped.collect().toList)
@@ -431,7 +431,7 @@ class TestLongPairReduce
 
   private def longPairBatches(plan: Plan[_]): Vector[ColumnBatch] =
     val lowered =
-      ColumnarPlanner.lower(plan).getOrElse(fail(s"expected a lowered plan, got $plan"))
+      PhysicalPlanner.lower(plan).getOrElse(fail(s"expected a lowered plan, got $plan"))
     Executor.interpret(lowered) match
       case Executor.Columns.LongPairs(parts) => parts
       case other => fail(s"expected long pairs, got $other")

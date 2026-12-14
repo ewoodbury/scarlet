@@ -48,7 +48,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
   "filter-distinct" should "count the surviving keys" in {
     val data = filtered(groupKeys, groupValues)
     val distinct = CrossEngineShapes.distinct(data)
-    ColumnarPlanner.lower(distinct.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(distinct.plan).map(_.shape) shouldBe Some(
       "Dedupe(Exchange(Key(FilterValue(FilterKey(Scan)))))",
     )
     distinct.count() shouldBe 4L
@@ -84,7 +84,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
     )
     val data = DistCollection(rows, partitions)
     val byValue = data.filterValues((value: Int) => value >= 0).keys.distinct()
-    ColumnarPlanner.lower(byValue.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(byValue.plan).map(_.shape) shouldBe Some(
       "Dedupe(Exchange(Key(FilterValue(Scan))))",
     )
     byValue.count() shouldBe 4L
@@ -104,7 +104,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
       .filterValues((value: Int) => value >= 0)
       .keys
       .distinct()
-    ColumnarPlanner.lower(both.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(both.plan).map(_.shape) shouldBe Some(
       "Dedupe(Exchange(Key(FilterValue(FilterKey(Scan)))))",
     )
     both.count() shouldBe 2L
@@ -119,7 +119,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
   "filter-twogroup" should "return the count and the sum of each surviving key" in {
     val data = filtered(groupKeys, groupValues)
     val grouped = CrossEngineShapes.twoGroup(data)
-    ColumnarPlanner.lower(grouped.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(grouped.plan).map(_.shape) shouldBe Some(
       "CountSum(Exchange(FilterValue(FilterKey(Scan))))",
     )
     val rows = grouped.collect()
@@ -135,7 +135,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
   "filter-keymod" should "count rows by key modulo 100" in {
     val data = filtered(groupKeys, groupValues)
     val counted = CrossEngineShapes.keyMod(data)
-    ColumnarPlanner.lower(counted.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(counted.plan).map(_.shape) shouldBe Some(
       "CountByKey(Exchange(MapKey(FilterValue(FilterKey(Scan)))))",
     )
     counted.collect().toMap shouldBe Map(1 -> 1, 2 -> 1, 4 -> 1, 5 -> 1)
@@ -145,7 +145,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
   "filter-topn" should "keep the first rows in value order" in {
     val data = filtered(topKeys, topValues)
     val sorted = CrossEngineShapes.sorted(data)
-    ColumnarPlanner.lower(sorted.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(sorted.plan).map(_.shape) shouldBe Some(
       "SortByIntValueDesc(FilterValue(FilterKey(Scan)))",
     )
     // The winning rows sit past index 2 in their source partition. A limit applied before
@@ -181,19 +181,19 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
           .filterValues((value: Int) => value < 50),
       )
 
-    ColumnarPlanner.lower(aggregated.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(aggregated.plan).map(_.shape) shouldBe Some(
       "JoinProbeSumLeft(Exchange(FilterValue(FilterKey(Scan))), Exchange(FilterValue(FilterKey(Scan))))",
     )
-    ColumnarPlanner.partitioning(aggregated.plan).isDefined shouldBe true
+    PhysicalPlanner.partitioning(aggregated.plan).isDefined shouldBe true
     TypedActs.tryRun(aggregated.plan).isDefined shouldBe true
-    ColumnarPlanner.lower(joined.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(joined.plan).map(_.shape) shouldBe Some(
       "HashJoin(Exchange(FilterValue(FilterKey(Scan))), Exchange(FilterValue(FilterKey(Scan))))",
     )
     JoinWriteRuns.resetRunsForTest()
     joined.collect().iterator.hasNext shouldBe true
     JoinWriteRuns.runsForTest should be > 0L
     val projected = joined.map { case (key, (leftValue, _)) => (key, leftValue.toLong) }
-    val projectedOp = ColumnarPlanner.lower(projected.plan).get
+    val projectedOp = PhysicalPlanner.lower(projected.plan).get
     projectedOp.shape shouldBe (
       "Project(" +
         "HashJoin(Exchange(FilterValue(FilterKey(Scan))), Exchange(FilterValue(FilterKey(Scan))))" +
@@ -203,7 +203,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
     projectedOp.schema shouldBe Vector(LogicalType.Int32, LogicalType.Int64)
     TypedActs.tryRun(projected.plan).isEmpty shouldBe true
     val generic = projected.reduceByKey((left: Long, right: Long) => left + right)
-    val genericOp = ColumnarPlanner.lower(generic.plan).get
+    val genericOp = PhysicalPlanner.lower(generic.plan).get
     genericOp.shape should startWith("HashAggregate(Exchange(Project(")
     genericOp.shape should not include "SortMergeJoin"
     genericOp.schema shouldBe Vector(LogicalType.Int32, LogicalType.Int64)
@@ -221,7 +221,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
       JoinWriteRuns.runsForTest shouldBe 0L
     finally ScarletConf.set(ScarletConf.get.copy(columnarBatchSize = 8192))
     val counted = projected.countByKey
-    val countedOp = ColumnarPlanner.lower(counted.plan).get
+    val countedOp = PhysicalPlanner.lower(counted.plan).get
     countedOp.shape should include("CountByKey(Exchange(Project(HashJoin")
     countedOp.shape should not include "SortMergeJoin"
     countedOp.shape should not include "JoinProbeSum"
@@ -250,7 +250,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
     val countedChanged = joined.map { case (key, (leftValue, _)) =>
       (leftValue, key.toLong)
     }.countByKey
-    ColumnarPlanner.lower(countedChanged.plan).map(_.shape).get should include(
+    PhysicalPlanner.lower(countedChanged.plan).map(_.shape).get should include(
       "CountByKey(Exchange(Project(",
     )
     JoinWriteRuns.resetRunsForTest()
@@ -261,7 +261,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
     val changed = joined
       .map { case (key, (leftValue, _)) => (leftValue, key.toLong) }
       .reduceByKey((left: Long, right: Long) => left + right)
-    val changedShape = ColumnarPlanner.lower(changed.plan).map(_.shape).get
+    val changedShape = PhysicalPlanner.lower(changed.plan).map(_.shape).get
     changedShape should include("HashAggregate(Exchange(Project(")
     JoinWriteRuns.resetRunsForTest()
     changed.collect().toMap shouldBe Map(10 -> 2L, 20 -> 2L)
@@ -271,13 +271,13 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
       .reduceByKey((left: (Int, Int), right: (Int, Int)) =>
         (left._1 + right._1, left._2 + right._2),
       )
-    ColumnarPlanner.lower(nested.plan).shouldBeEmpty
+    PhysicalPlanner.lower(nested.plan).shouldBeEmpty
     TypedActs.tryRun(nested.plan).isEmpty shouldBe true
     val nestedCount = joined.map { case (key, pair) => (key, pair) }.countByKey
-    ColumnarPlanner.lower(nestedCount.plan).isDefined shouldBe true
+    PhysicalPlanner.lower(nestedCount.plan).isDefined shouldBe true
     TypedActs.tryRun(nestedCount.plan).isEmpty shouldBe true
     val countDeclined = intercept[ColumnarFallback] {
-      Executor.interpret(ColumnarPlanner.lower(nestedCount.plan).get)
+      Executor.interpret(PhysicalPlanner.lower(nestedCount.plan).get)
     }
     countDeclined.getMessage should include("(Int, Long)")
     val columnarOn = ScarletConf.get
@@ -299,11 +299,11 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value < 50)
     val sortJoined = filteredLeft.sortMergeJoin(filteredRight)
-    ColumnarPlanner.lower(sortJoined.plan).map(_.shape).get should include("SortMergeJoin")
+    PhysicalPlanner.lower(sortJoined.plan).map(_.shape).get should include("SortMergeJoin")
     val sortSum = sortJoined
       .map { case (key, (leftValue, _)) => (key, leftValue.toLong) }
       .reduceByKey((left: Long, right: Long) => left + right)
-    val sortOp = ColumnarPlanner.lower(sortSum.plan).get
+    val sortOp = PhysicalPlanner.lower(sortSum.plan).get
     sortOp.shape should startWith("HashAggregate(Exchange(Project(")
     sortOp.shape should include("HashJoin")
     sortOp.shape should not include "SortMergeJoin"
@@ -331,7 +331,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
     val sortCount = sortJoined.map { case (key, (leftValue, _)) =>
       (key, leftValue.toLong)
     }.countByKey
-    val sortCountOp = ColumnarPlanner.lower(sortCount.plan).get
+    val sortCountOp = PhysicalPlanner.lower(sortCount.plan).get
     sortCountOp.shape should include("CountByKey(Exchange(Project(HashJoin")
     sortCountOp.shape should not include "SortMergeJoin"
     sortCountOp.shape should not include "JoinProbeSum"
@@ -357,18 +357,18 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
     val changed = sortJoined
       .map { case (key, (leftValue, _)) => (leftValue, key.toLong) }
       .reduceByKey((left: Long, right: Long) => left + right)
-    ColumnarPlanner.lower(changed.plan).map(_.shape).get should include(
+    PhysicalPlanner.lower(changed.plan).map(_.shape).get should include(
       "HashAggregate(Exchange(Project(",
     )
     JoinWriteRuns.resetRunsForTest()
     changed.collect().toMap shouldBe Map(10 -> 2L, 20 -> 2L)
     JoinWriteRuns.runsForTest shouldBe 0L
     val broadcastJoined = filteredLeft.broadcastJoin(filteredRight)
-    ColumnarPlanner.lower(broadcastJoined.plan).map(_.shape).get should include("BroadcastJoin")
+    PhysicalPlanner.lower(broadcastJoined.plan).map(_.shape).get should include("BroadcastJoin")
     val broadcastSum = broadcastJoined
       .map { case (key, (leftValue, _)) => (key, leftValue.toLong) }
       .reduceByKey((left: Long, right: Long) => left + right)
-    val broadcastShape = ColumnarPlanner.lower(broadcastSum.plan).map(_.shape).get
+    val broadcastShape = PhysicalPlanner.lower(broadcastSum.plan).map(_.shape).get
     broadcastShape should startWith("HashAggregate(Exchange(Project(")
     broadcastShape should not include "BroadcastJoin"
     JoinWriteRuns.resetRunsForTest()
@@ -377,7 +377,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
     val broadcastCount = broadcastJoined.map { case (key, (leftValue, _)) =>
       (key, leftValue.toLong)
     }.countByKey
-    val broadcastCountShape = ColumnarPlanner.lower(broadcastCount.plan).map(_.shape).get
+    val broadcastCountShape = PhysicalPlanner.lower(broadcastCount.plan).map(_.shape).get
     broadcastCountShape should include("CountByKey(Exchange(Project(HashJoin")
     broadcastCountShape should not include "BroadcastJoin"
     broadcastCountShape should not include "SortMergeJoin"
@@ -407,7 +407,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
       .reduceByKey((left: (Int, Int), right: (Int, Int)) =>
         (left._1 + right._1, left._2 + right._2),
       )
-    ColumnarPlanner.lower(nested.plan).shouldBeEmpty
+    PhysicalPlanner.lower(nested.plan).shouldBeEmpty
     TypedActs.tryRun(nested.plan).isEmpty shouldBe true
     val savedNested = ScarletConf.get
     ScarletConf.set(savedNested.copy(columnarExecution = false))
@@ -546,7 +546,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
       .filter { case (key, _) => key > 0 }
       .map { case (key, (leftValue, _)) => (key, leftValue.toLong) }
       .countByKey
-    ColumnarPlanner.lower(twice.plan).isEmpty shouldBe true
+    PhysicalPlanner.lower(twice.plan).isEmpty shouldBe true
     val saved = ScarletConf.get
     ScarletConf.set(saved.copy(columnarExecution = false))
     val rowTwice = twice.collect().toMap
@@ -557,7 +557,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
       .filter { case (_, (leftValue, _)) => leftValue > 10 }
       .map { case (key, (leftValue, _)) => (key, leftValue.toLong) }
       .reduceByKey((left: Long, right: Long) => left + right)
-    val reduceShape = ColumnarPlanner.lower(reduced.plan).get.shape
+    val reduceShape = PhysicalPlanner.lower(reduced.plan).get.shape
     reduceShape should include("HashAggregate(Exchange(Project(Filter")
     reduceShape should include("HashJoin")
     reduceShape should not include "SortMergeJoin"
@@ -588,11 +588,11 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
       .join(filteredRight)
       .filter { case (key, _) => key > 0 }
       .countByKey
-    ColumnarPlanner.lower(above.plan).isEmpty shouldBe true
+    PhysicalPlanner.lower(above.plan).isEmpty shouldBe true
     val longLeft = DistCollection.ofLongPairs(Array(1L, 2L), Array(10L, 20L), partitions)
     val longRight = DistCollection.ofLongPairs(Array(1L), Array(3L), partitions)
-    ColumnarPlanner.lower(longLeft.join(longRight).countByKey.plan).isEmpty shouldBe true
-    ColumnarPlanner
+    PhysicalPlanner.lower(longLeft.join(longRight).countByKey.plan).isEmpty shouldBe true
+    PhysicalPlanner
       .lower(filteredLeft.leftOuterJoin(filteredRight).countByKey.plan)
       .isEmpty shouldBe true
     val scan = PhysicalOp.Scan(PhysicalOp.Kind.Pairs, Seq.empty)
@@ -623,7 +623,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
     val boxed = DistCollection(Seq(1 -> 10, 2 -> 20, 4 -> 1), partitions)
       .join(DistCollection(Seq(1 -> 1, 1 -> 2, 3 -> 9), partitions))
       .countByKey
-    val boxedShape = ColumnarPlanner.lower(boxed.plan).get.shape
+    val boxedShape = PhysicalPlanner.lower(boxed.plan).get.shape
     boxedShape should include("CountByKey(HashJoin(")
     boxedShape should not include "Project"
     JoinWriteRuns.resetRunsForTest()
@@ -650,7 +650,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
     val sortJoined = filteredLeft.sortMergeJoin(filteredRight)
     val projected = sortJoined.map { case (key, (leftValue, _)) => (key, leftValue.toLong) }
     val keyed = projected.filterKeys((key: Int) => key == 1).countByKey
-    val keyedOp = ColumnarPlanner.lower(keyed.plan).get
+    val keyedOp = PhysicalPlanner.lower(keyed.plan).get
     keyedOp.shape should include("CountByKey(Exchange(FilterKey(Project(HashJoin")
     keyedOp.shape should not include "SortMergeJoin"
     keyedOp match
@@ -681,7 +681,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
     ScarletConf.set(savedRow)
     counts shouldBe rowCounts
     val valued = projected.filterValues((value: Long) => value > 10L).countByKey
-    val valuedOp = ColumnarPlanner.lower(valued.plan).get
+    val valuedOp = PhysicalPlanner.lower(valued.plan).get
     valuedOp.shape should include("CountByKey(Exchange(FilterValue(Project(HashJoin")
     valuedOp.shape should not include "SortMergeJoin"
     JoinWriteRuns.resetRunsForTest()
@@ -704,7 +704,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
       .map { case (key, (leftValue, _)) => (key, leftValue.toLong) }
       .filterKeys((key: Int) => key == 1)
       .countByKey
-    val broadcastShape = ColumnarPlanner.lower(broadcastKeyed.plan).map(_.shape).get
+    val broadcastShape = PhysicalPlanner.lower(broadcastKeyed.plan).map(_.shape).get
     broadcastShape should include("CountByKey(Exchange(FilterKey(Project(HashJoin")
     broadcastShape should not include "BroadcastJoin"
     broadcastShape should not include "SortMergeJoin"
@@ -714,15 +714,15 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
     val reduced = projected
       .filterKeys((key: Int) => key == 1)
       .reduceByKey((left: Long, right: Long) => left + right)
-    ColumnarPlanner.lower(reduced.plan).isEmpty shouldBe true
+    PhysicalPlanner.lower(reduced.plan).isEmpty shouldBe true
     reduced.collect().toMap shouldBe Map(1 -> 20L)
     val twice = projected
       .filterKeys((key: Int) => key == 1)
       .filterValues((value: Long) => value > 0L)
       .countByKey
-    ColumnarPlanner.lower(twice.plan).isEmpty shouldBe true
+    PhysicalPlanner.lower(twice.plan).isEmpty shouldBe true
     val bare = sortJoined.filterKeys((key: Int) => key == 1).countByKey
-    ColumnarPlanner.lower(bare.plan).isEmpty shouldBe true
+    PhysicalPlanner.lower(bare.plan).isEmpty shouldBe true
     val scan = PhysicalOp.Scan(PhysicalOp.Kind.Pairs, Seq.empty)
     val hashed = PhysicalOp.TypedJoin(
       PhysicalOp.Exchange(scan),
@@ -784,13 +784,13 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
         Ordering.Tuple2(Ordering.Int.reverse, Ordering.Int),
       )
       .plan
-    ColumnarPlanner.lower(plan).isEmpty shouldBe true
-    ColumnarPlanner.partitioning(plan).isEmpty shouldBe true
+    PhysicalPlanner.lower(plan).isEmpty shouldBe true
+    PhysicalPlanner.partitioning(plan).isEmpty shouldBe true
     TypedActs.tryRun(plan).isEmpty shouldBe true
   }
 
   private def assertUnmappedCount(counted: DistCollection[(Int, Int)]): Unit =
-    val shape = ColumnarPlanner.lower(counted.plan).get.shape
+    val shape = PhysicalPlanner.lower(counted.plan).get.shape
     shape should include("CountByKey(HashJoin(")
     shape should not include "Project"
     shape should not include "SortMergeJoin"
@@ -827,7 +827,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
       counted: DistCollection[(Int, Int)],
       expected: Map[Int, Int],
   ): Unit =
-    val shape = ColumnarPlanner.lower(counted.plan).get.shape
+    val shape = PhysicalPlanner.lower(counted.plan).get.shape
     shape should include("CountByKey(Exchange(Project(Filter")
     shape should include("HashJoin")
     shape should not include "SortMergeJoin"

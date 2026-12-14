@@ -99,7 +99,7 @@ class TestWideDistinct extends AnyFlatSpec with Matchers with WideSuiteSupport:
         2,
       )
       .groupDistinct(0, 1, 2)
-    ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideGroup(Scan)")
+    PhysicalPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideGroup(Scan)")
     cells(both(planned)) shouldBe cellsOf(
       List(
         Vector(
@@ -267,7 +267,7 @@ class TestWideDistinct extends AnyFlatSpec with Matchers with WideSuiteSupport:
         2,
       )
       .groupDistinct(0, 1, 2, 3)
-    ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideGroup(Scan)")
+    PhysicalPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideGroup(Scan)")
     cells(both(planned)) shouldBe cellsOf(
       List(
         Vector(

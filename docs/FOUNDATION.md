@@ -32,7 +32,7 @@ The six-row table was accurate and misleading at the same time.
 
 ## Kind-based refusal
 
-`ColumnarPlanner.tryRun` returns `Option[Seq[Partition]]`. The caller runs the row DAG on
+`PhysicalPlanner.tryRun` returns `Option[Seq[Partition]]`. The caller runs the row DAG on
 `None`: the whole plan, or nothing. Admission is a kind test.
 
 An unhinted int join lowers to `HashJoin`, kind `Triples`. A `map` above it keeps kind `Triples`

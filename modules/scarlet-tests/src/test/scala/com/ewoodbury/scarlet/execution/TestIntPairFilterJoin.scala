@@ -144,7 +144,7 @@ class TestIntPairFilterJoin extends AnyFlatSpec with Matchers with BeforeAndAfte
       .filterValues((value: Int) => value >= 0)
 
   private def lowered(plan: Plan[_]): (PhysicalOp, PhysicalOp, PhysicalOp) =
-    val op = ColumnarPlanner.lower(plan).getOrElse(fail("join did not lower"))
+    val op = PhysicalPlanner.lower(plan).getOrElse(fail("join did not lower"))
     op match
       case PhysicalOp.TypedJoin(
             PhysicalOp.Exchange(leftOp),
@@ -162,9 +162,9 @@ class TestIntPairFilterJoin extends AnyFlatSpec with Matchers with BeforeAndAfte
       rightOp: PhysicalOp,
       ordinals: Set[Int],
   ): Vector[ColumnBatch] =
-    val width = ColumnarPlanner.shuffleWidth
-    val workers = ColumnarPlanner.parallelism
-    val batchSize = ColumnarPlanner.batchSize
+    val width = PhysicalPlanner.shuffleWidth
+    val workers = PhysicalPlanner.parallelism
+    val batchSize = PhysicalPlanner.batchSize
     val leftSelected = FilterChain.selected(leftOp, None, true, ordinals)
     val rightSelected = FilterChain.selected(rightOp, None, true, ordinals)
     (leftSelected, rightSelected) match

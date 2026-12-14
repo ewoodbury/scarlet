@@ -66,8 +66,8 @@ class TestIntLongReduce
     val ints = TypedAggregate.reduce(widened.plan, intFn)
     val kept = filtered.reduceByKey[Int, Long]((left: Long, _: Long) => left)
 
-    ColumnarPlanner.lower(ints).shouldBeEmpty
-    ColumnarPlanner.lower(kept.plan).shouldBeEmpty
+    PhysicalPlanner.lower(ints).shouldBeEmpty
+    PhysicalPlanner.lower(kept.plan).shouldBeEmpty
   }
 
   "null components" should "drop a null key and unbox a null value" in {

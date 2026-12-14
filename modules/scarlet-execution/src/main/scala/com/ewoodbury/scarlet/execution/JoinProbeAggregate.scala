@@ -164,10 +164,10 @@ private[execution] object JoinProbeAggregate:
       mapper: TripleToIntLong.TripleMap,
   ): Vector[ColumnBatch] =
     val (builds, probes) = buckets(build, probe, slice, "sum")
-    val partials = MorselScheduler.map(probes, ColumnarPlanner.parallelism) { (part, batch) =>
+    val partials = MorselScheduler.map(probes, PhysicalPlanner.parallelism) { (part, batch) =>
       TripleProbeSum.sum(side(ColumnBatches.bucketAt(builds, part)), side(batch), mapper)
     }
-    TripleIntLongSum.exchange(partials, ColumnarPlanner.shuffleWidth, ColumnarPlanner.parallelism)
+    TripleIntLongSum.exchange(partials, PhysicalPlanner.shuffleWidth, PhysicalPlanner.parallelism)
 
   /**
    * Hits [[projectedSum]] would add, so a non-addition reducer can name a cell. Nothing is kept.
@@ -179,7 +179,7 @@ private[execution] object JoinProbeAggregate:
       mapper: TripleToIntLong.TripleMap,
   ): Unit =
     val (builds, probes) = buckets(build, probe, slice, "sum")
-    val _ = MorselScheduler.map(probes, ColumnarPlanner.parallelism) { (part, batch) =>
+    val _ = MorselScheduler.map(probes, PhysicalPlanner.parallelism) { (part, batch) =>
       TripleProbeSum.visit(side(ColumnBatches.bucketAt(builds, part)), side(batch), mapper)
     }
 
@@ -203,7 +203,7 @@ private[execution] object JoinProbeAggregate:
       throw new ColumnarFallback("a projected join count applies one filter")
     try
       val (builds, probes) = buckets(build, probe, slice, "count")
-      val partials = MorselScheduler.map(probes, ColumnarPlanner.parallelism) { (part, batch) =>
+      val partials = MorselScheduler.map(probes, PhysicalPlanner.parallelism) { (part, batch) =>
         val buildSide = side(ColumnBatches.bucketAt(builds, part))
         keep match
           case Some(predicate) =>
@@ -212,9 +212,9 @@ private[execution] object JoinProbeAggregate:
       }
       HashCount.exchange(
         partials,
-        ColumnarPlanner.shuffleWidth,
-        ColumnarPlanner.parallelism,
-        ColumnarPlanner.batchSize,
+        PhysicalPlanner.shuffleWidth,
+        PhysicalPlanner.parallelism,
+        PhysicalPlanner.batchSize,
       )
     finally HashCount.releaseWorkers()
 
@@ -234,14 +234,14 @@ private[execution] object JoinProbeAggregate:
     (builds, probes)
 
   private def exchange(input: JoinInput, slice: Boolean): Vector[ColumnBatch] =
-    val width = ColumnarPlanner.shuffleWidth
-    val workers = ColumnarPlanner.parallelism
+    val width = PhysicalPlanner.shuffleWidth
+    val workers = PhysicalPlanner.parallelism
     input match
       case JoinInput.Dense(batches) if batches.isEmpty =>
         Vector.fill(width)(ColumnBatches.emptyIntPairs)
       case JoinInput.Dense(batches) =>
         val parts =
-          if slice then ColumnBatches.sliceAll(batches, ColumnarPlanner.batchSize) else batches
+          if slice then ColumnBatches.sliceAll(batches, PhysicalPlanner.batchSize) else batches
         HashExchange.partitionAll(parts, keyOrdinal = 0, width, workers)
       case JoinInput.Selected(parts) if parts.isEmpty =>
         Vector.fill(width)(ColumnBatches.emptyIntPairs)

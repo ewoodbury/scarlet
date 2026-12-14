@@ -6,7 +6,7 @@ import com.ewoodbury.scarlet.execution.schema.*
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
- * `groupByKey`, `distinct`, `keys`, and `values` lower through [[ColumnarPlanner.lower]]: the
+ * `groupByKey`, `distinct`, `keys`, and `values` lower through [[PhysicalPlanner.lower]]: the
  * shape string and the root class (an [[AggForm.GroupByKey]] agg, a [[PhysicalOp.Dedupe]], a
  * [[PhysicalOp.Column]]) pin the kernel [[PlanInfo]] tagged, and a plan that stays
  * [[scala.None]] is one the binder refused. A map above the group stays [[AggForm.GroupedDecode]];
@@ -223,7 +223,7 @@ class TestGroupBinding extends BindingSources:
       TypedAggregate.group(intPairs),
       (row: (Int, Iterable[Int])) => row._1,
     )
-    val lowered = ColumnarPlanner.lower(mapped)
+    val lowered = PhysicalPlanner.lower(mapped)
     val root = lowered.getOrElse(fail("map above groupByKey stayed on rows"))
     root match
       case PhysicalOp.Agg(PhysicalOp.Agg(_, AggForm.GroupByKey, _), AggForm.GroupedDecode, _) => ()
@@ -231,7 +231,7 @@ class TestGroupBinding extends BindingSources:
       case other => fail(s"expected GroupedDecode, got $other")
     root.shape shouldBe "GroupedDecode(GroupByKey(Exchange(Scan)))"
     KindTable.known(root) shouldBe KindTable.Grouped
-    ColumnarPlanner
+    PhysicalPlanner
       .lower(TypedKeyValue.values(TypedAggregate.group(intPairs)))
       .shouldBeEmpty
   }

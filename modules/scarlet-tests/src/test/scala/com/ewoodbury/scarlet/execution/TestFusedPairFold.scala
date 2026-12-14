@@ -487,13 +487,13 @@ class TestFusedPairFold
   ): Long =
     if (batches.isEmpty) then 0L
     else
-      val morsels = batches.flatMap(batch => Morsels.of(batch, ColumnarPlanner.batchSize))
+      val morsels = batches.flatMap(batch => Morsels.of(batch, PhysicalPlanner.batchSize))
       val partials =
-        MorselScheduler.map(morsels, ColumnarPlanner.parallelism)((_, morsel) => fn(morsel))
+        MorselScheduler.map(morsels, PhysicalPlanner.parallelism)((_, morsel) => fn(morsel))
       partials.foldLeft(0L)(_ + _)
 
   private def lowered(plan: Plan[_]): PhysicalOp =
-    ColumnarPlanner.lower(plan).getOrElse(fail(s"lower refused $plan"))
+    PhysicalPlanner.lower(plan).getOrElse(fail(s"lower refused $plan"))
 
   private def countSteps(op: PhysicalOp): List[Selection.Step] =
     val compiled =

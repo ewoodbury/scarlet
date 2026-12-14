@@ -56,7 +56,7 @@ class TestColumnarDecline extends AnyFlatSpec with Matchers with SelectionSinkLi
       if (value == 2) then throw new ClassCastException("user")
       value > 0
     }
-    ColumnarPlanner.lower(filtered.plan).map(_.shape) shouldBe Some("Filter(Scan)")
+    PhysicalPlanner.lower(filtered.plan).map(_.shape) shouldBe Some("Filter(Scan)")
     val thrown = intercept[ClassCastException] {
       filtered.collect()
     }
@@ -91,7 +91,7 @@ class TestColumnarDecline extends AnyFlatSpec with Matchers with SelectionSinkLi
       if (value == 2) then throw new ClassCastException("user")
       value + 1
     }
-    ColumnarPlanner.lower(mapped.plan).map(_.shape) shouldBe Some("Pipeline1(Scan)")
+    PhysicalPlanner.lower(mapped.plan).map(_.shape) shouldBe Some("Pipeline1(Scan)")
     val thrown = intercept[ClassCastException] {
       mapped.collect()
     }
@@ -134,7 +134,7 @@ class TestColumnarDecline extends AnyFlatSpec with Matchers with SelectionSinkLi
   it should "still decline a type-changing pair map from tryGroupedSum" in {
     val source = DistCollection(Seq(1 -> 4, 2 -> 5), 1)
     val widened = source.map { case (key, value) => (key.toLong, value) }
-    ColumnarPlanner.lower(widened.plan).map(_.shape) shouldBe Some("Project(Scan)")
+    PhysicalPlanner.lower(widened.plan).map(_.shape) shouldBe Some("Project(Scan)")
     TypedActs.tryRun(widened.plan).shouldBeEmpty
     TypedActs.tryGroupedSum(widened.plan).shouldBeEmpty
     widened.collect() shouldBe Seq((1L, 4), (2L, 5))
@@ -146,7 +146,7 @@ class TestColumnarDecline extends AnyFlatSpec with Matchers with SelectionSinkLi
     val rows = Seq[Any](1, "a", 3)
     val expected = Seq[Any](1, "a", 3)
     val filtered = DistCollection(rows, 1).filter((_: Any) => true)
-    ColumnarPlanner.lower(filtered.plan).map(_.shape) shouldBe Some("Filter(Scan)")
+    PhysicalPlanner.lower(filtered.plan).map(_.shape) shouldBe Some("Filter(Scan)")
     TypedActs.tryRun(filtered.plan).shouldBeEmpty
     TypedActs.tryCount(filtered.plan).shouldBeEmpty
     TypedActs.tryTake(filtered.plan, 3).shouldBeEmpty
@@ -159,7 +159,7 @@ class TestColumnarDecline extends AnyFlatSpec with Matchers with SelectionSinkLi
   "a mixed-type source" should "fall back for each scalar kind and action" in {
     def check[A](rows: Seq[A], expected: Seq[A]): Unit =
       val filtered = DistCollection(rows, 1).filter((_: A) => true)
-      ColumnarPlanner.lower(filtered.plan).isDefined shouldBe true
+      PhysicalPlanner.lower(filtered.plan).isDefined shouldBe true
       TypedActs.tryRun(filtered.plan).shouldBeEmpty
       filtered.collect() shouldBe expected
       filtered.count() shouldBe expected.size.toLong
@@ -177,7 +177,7 @@ class TestColumnarDecline extends AnyFlatSpec with Matchers with SelectionSinkLi
   it should "fall back for mixed int pairs" in {
     val rows = Seq[Any]((1, 2), (3L, 4L))
     val filtered = DistCollection(rows, 1).filter((_: Any) => true)
-    ColumnarPlanner.lower(filtered.plan).isDefined shouldBe true
+    PhysicalPlanner.lower(filtered.plan).isDefined shouldBe true
     TypedActs.tryRun(filtered.plan).shouldBeEmpty
     filtered.collect() shouldBe rows
     val stringKey = Seq[Any]((1, 2), ("x", 4))
@@ -187,7 +187,7 @@ class TestColumnarDecline extends AnyFlatSpec with Matchers with SelectionSinkLi
   it should "fall back when a later pair row is not a Tuple2" in {
     def check(rows: Seq[Any]): Unit =
       val filtered = DistCollection(rows, 1).filter((_: Any) => true)
-      ColumnarPlanner.lower(filtered.plan).isDefined shouldBe true
+      PhysicalPlanner.lower(filtered.plan).isDefined shouldBe true
       TypedActs.tryRun(filtered.plan).shouldBeEmpty
       TypedActs.tryCount(filtered.plan).shouldBeEmpty
       TypedActs.tryTake(filtered.plan, rows.size).shouldBeEmpty
@@ -203,7 +203,7 @@ class TestColumnarDecline extends AnyFlatSpec with Matchers with SelectionSinkLi
   it should "fall back when a later pair row is a non-Tuple2 Product2" in {
     def check(rows: Seq[Any]): Unit =
       val filtered = DistCollection(rows, 1).filter((_: Any) => true)
-      ColumnarPlanner.lower(filtered.plan).isDefined shouldBe true
+      PhysicalPlanner.lower(filtered.plan).isDefined shouldBe true
       TypedActs.tryRun(filtered.plan).shouldBeEmpty
       TypedActs.tryCount(filtered.plan).shouldBeEmpty
       TypedActs.tryTake(filtered.plan, rows.size).shouldBeEmpty
@@ -218,13 +218,13 @@ class TestColumnarDecline extends AnyFlatSpec with Matchers with SelectionSinkLi
   it should "decline a later null in an int or long source and keep the null" in {
     val ints = Seq[Any](1, null, 3)
     val intFiltered = DistCollection(ints, 1).filter((_: Any) => true)
-    ColumnarPlanner.lower(intFiltered.plan).isDefined shouldBe true
+    PhysicalPlanner.lower(intFiltered.plan).isDefined shouldBe true
     TypedActs.tryRun(intFiltered.plan).shouldBeEmpty
     intFiltered.collect() shouldBe ints
 
     val longs = Seq[Any](1L, null)
     val longFiltered = DistCollection(longs, 1).filter((_: Any) => true)
-    ColumnarPlanner.lower(longFiltered.plan).isDefined shouldBe true
+    PhysicalPlanner.lower(longFiltered.plan).isDefined shouldBe true
     TypedActs.tryRun(longFiltered.plan).shouldBeEmpty
     longFiltered.collect() shouldBe longs
   }
@@ -252,7 +252,7 @@ class TestColumnarDecline extends AnyFlatSpec with Matchers with SelectionSinkLi
       true
     }
     val right = DistCollection(Seq(1 -> 9, 3 -> 9), 1).flatMap(pair => Seq(pair))
-    ColumnarPlanner.lower(left.join(right).plan).shouldBeEmpty
+    PhysicalPlanner.lower(left.join(right).plan).shouldBeEmpty
     val thrown = intercept[IllegalArgumentException] {
       left.join(right).collect()
     }

@@ -109,7 +109,7 @@ class TestSqlScalarQuery extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     ScarletConf.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, input) match
       case SqlResult.Rows(found) =>
-        val shape = ColumnarPlanner.lower(found.plan).map(_.shape).getOrElse("none")
+        val shape = PhysicalPlanner.lower(found.plan).map(_.shape).getOrElse("none")
         if columnar then shape should not be "none"
         found.collect().toList.map(_.cells)
       case SqlResult.Value(_, _) => fail(s"expected rows: $sql")

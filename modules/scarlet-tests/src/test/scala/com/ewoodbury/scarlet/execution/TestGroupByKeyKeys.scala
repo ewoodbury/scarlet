@@ -50,7 +50,7 @@ class TestGroupByKeyKeys
     val source = DistCollection.ofIntPairs(Array(5, 5, 1, 5, 6), Array(1, 2, 3, 4, 5), 1)
     val keys = source.groupByKey.keys
 
-    ColumnarPlanner.lower(keys.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(keys.plan).map(_.shape) shouldBe Some(
       "Key(CountByKey(Exchange(Scan)))",
     )
     assertSameOrder(keys)
@@ -99,7 +99,7 @@ class TestGroupByKeyKeys
     val source = nullKeySource()
     val keys = source.groupByKey.keys
 
-    ColumnarPlanner.lower(keys.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(keys.plan).map(_.shape) shouldBe Some(
       "Key(CountByKey(Exchange(Scan)))",
     )
     assertSameOrder(keys)
@@ -110,7 +110,7 @@ class TestGroupByKeyKeys
     val grouped = source.filterValues((value: Int) => value > 2).groupByKey
     val keys = grouped.keys
 
-    ColumnarPlanner.lower(keys.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(keys.plan).map(_.shape) shouldBe Some(
       "Key(CountByKey(Exchange(FilterValue(Scan))))",
     )
     GroupByKey.resetValueListsBuilt()
@@ -123,13 +123,13 @@ class TestGroupByKeyKeys
     val grouped = DistCollection.ofIntPairs(Array(5, 1, 5), Array(1, 2, 3), 2).groupByKey
     val mapped = grouped.map((row: (Int, Iterable[Int])) => row._1)
 
-    ColumnarPlanner.partitioning(grouped.values.plan).shouldBeEmpty
-    ColumnarPlanner.lower(grouped.values.plan).shouldBeEmpty
+    PhysicalPlanner.partitioning(grouped.values.plan).shouldBeEmpty
+    PhysicalPlanner.lower(grouped.values.plan).shouldBeEmpty
     TypedActs.tryTake(grouped.plan, 1).shouldBeEmpty
-    ColumnarPlanner.lower(mapped.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(mapped.plan).map(_.shape) shouldBe Some(
       "GroupedDecode(GroupByKey(Exchange(Scan)))",
     )
-    ColumnarPlanner.partitioning(mapped.plan).map(_.layout) shouldBe Some(
+    PhysicalPlanner.partitioning(mapped.plan).map(_.layout) shouldBe Some(
       Layout.GroupedInt(ScarletConf.get.columnarBatchSize),
     )
   }
@@ -155,7 +155,7 @@ class TestGroupByKeyKeys
       DistCollection.ofLongPairs(Array(5L, 5L, 1L, 5L, 6L), Array(1L, 2L, 3L, 4L, 5L), 1)
     val keys = source.groupByKey.keys
 
-    ColumnarPlanner.lower(keys.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(keys.plan).map(_.shape) shouldBe Some(
       "Key(CountByKey(Exchange(Scan)))",
     )
     assertSameOrder(keys)
@@ -197,7 +197,7 @@ class TestGroupByKeyKeys
     val source = DistCollection.ofLongPairs(Array(5L, 1L, 5L, 2L), Array(1L, 30L, 3L, 4L), 2)
     val keys = source.filterValues((value: Long) => value > 2L).groupByKey.keys
 
-    ColumnarPlanner.lower(keys.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(keys.plan).map(_.shape) shouldBe Some(
       "Key(CountByKey(Exchange(FilterValue(Scan))))",
     )
     GroupByKey.resetValueListsBuilt()
@@ -231,7 +231,7 @@ class TestGroupByKeyKeys
     )
     val keys = source.groupByKey.keys
 
-    ColumnarPlanner.lower(keys.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(keys.plan).map(_.shape) shouldBe Some(
       "Key(CountByKey(Exchange(Scan)))",
     )
     assertSameOrder(keys)
@@ -252,7 +252,7 @@ class TestGroupByKeyKeys
     val source = DistCollection(Seq("red" -> 1, "blue" -> 4, "red" -> 2, "" -> 9), 2)
     val keys = source.filterValues((value: Int) => value > 2).groupByKey.keys
 
-    ColumnarPlanner.lower(keys.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(keys.plan).map(_.shape) shouldBe Some(
       "Key(CountByKey(Exchange(FilterValue(Scan))))",
     )
     GroupByKey.resetValueListsBuilt()
@@ -311,7 +311,7 @@ class TestGroupByKeyKeys
     )
     val keys = source.groupByKey.keys
 
-    ColumnarPlanner.lower(keys.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(keys.plan).map(_.shape) shouldBe Some(
       "Key(CountByKey(Exchange(Scan)))",
     )
     assertSameOrder(keys)
@@ -342,7 +342,7 @@ class TestGroupByKeyKeys
     )
     val keys = source.groupByKey.keys
 
-    ColumnarPlanner.lower(keys.plan).map(_.shape) shouldBe Some(
+    PhysicalPlanner.lower(keys.plan).map(_.shape) shouldBe Some(
       "Key(CountByKey(Exchange(Scan)))",
     )
     assertSameOrder(keys)
