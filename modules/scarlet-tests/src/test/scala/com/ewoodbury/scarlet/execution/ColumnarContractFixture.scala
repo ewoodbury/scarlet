@@ -367,7 +367,8 @@ trait ColumnarContractFixture extends Matchers:
         PhysicalOp.Agg(_, AggForm.IntExtremum(_), _) |
         PhysicalOp.Agg(_, AggForm.IntLongHashAggregate, _) |
         PhysicalOp.Agg(_, AggForm.IntLongCountSum, _) | PhysicalOp.JoinProbeSum(_, _, _) |
-        PhysicalOp.TypedJoin(_, _, _, _, _) | PhysicalOp.Sort(_, SortForm.SortByIntKey) |
+        PhysicalOp.JoinAggBridge(_, _) | PhysicalOp.TypedJoin(_, _, _, _, _) |
+        PhysicalOp.Sort(_, SortForm.SortByIntKey) |
         PhysicalOp.Sort(_, SortForm.SortByIntValueDesc) |
         PhysicalOp.Sort(_, SortForm.SortByLongKey) | PhysicalOp.Sort(_, SortForm.SortByStringKey) |
         PhysicalOp.Sort(_, SortForm.SortByLongValueDesc) |
