@@ -13,6 +13,7 @@ import com.ewoodbury.scarlet.api.{
 }
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
+import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
  * The joinagg bridge rewrite (B10 row 4): the typed join-then-sum as the wide `JoinedGroup` form.
@@ -89,9 +90,9 @@ class TestJoinAggBridge extends AnyFlatSpec with Matchers with BeforeAndAfterEac
   it should "return None for each join hint" in {
     val left = pairs(Array(1), Array(10))
     val right = pairs(Array(1), Array(3))
-    JoinAggBridge.rewrite(left.shuffleHashJoin(right).sumJoinLeft.plan) shouldBe None
-    JoinAggBridge.rewrite(left.sortMergeJoin(right).sumJoinLeft.plan) shouldBe None
-    JoinAggBridge.rewrite(left.broadcastJoin(right).sumJoinLeft.plan) shouldBe None
+    JoinAggBridge.rewrite(left.shuffleHashJoin(right).sumJoinLeft.plan).shouldBeEmpty
+    JoinAggBridge.rewrite(left.sortMergeJoin(right).sumJoinLeft.plan).shouldBeEmpty
+    JoinAggBridge.rewrite(left.broadcastJoin(right).sumJoinLeft.plan).shouldBeEmpty
   }
 
   it should "return None for an outer join" in {
@@ -110,7 +111,7 @@ class TestJoinAggBridge extends AnyFlatSpec with Matchers with BeforeAndAfterEac
         .Aggregate(Rel.ElemScan(), Vector.empty, Vector.empty, Some(AggKind.ReduceByKey(LongSum))),
       Vector(Plan.MapOp(outerJoin, projection)),
     )
-    JoinAggBridge.rewrite(aggregate) shouldBe None
+    JoinAggBridge.rewrite(aggregate).shouldBeEmpty
   }
 
   it should "return None for a null-capable side" in {
@@ -118,9 +119,9 @@ class TestJoinAggBridge extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     val nullKey = boxedPairs(Seq(cell(1, 4), cell(null, 9)))
     val nullValue = boxedPairs(Seq(cell(1, 4), cell(2, null)))
     val right = pairs(Array(1, 2), Array(3, 4))
-    JoinAggBridge.rewrite(nullKey.join(right).sumJoinLeft.plan) shouldBe None
-    JoinAggBridge.rewrite(present.join(nullKey).sumJoinLeft.plan) shouldBe None
-    JoinAggBridge.rewrite(nullValue.join(right).sumJoinLeft.plan) shouldBe None
+    JoinAggBridge.rewrite(nullKey.join(right).sumJoinLeft.plan).shouldBeEmpty
+    JoinAggBridge.rewrite(present.join(nullKey).sumJoinLeft.plan).shouldBeEmpty
+    JoinAggBridge.rewrite(nullValue.join(right).sumJoinLeft.plan).shouldBeEmpty
     // An all-present boxed source still rewrites.
     rewrittenIs(present.join(right).sumJoinLeft.plan, wideGroup(measured = 1))
   }
@@ -138,7 +139,7 @@ class TestJoinAggBridge extends AnyFlatSpec with Matchers with BeforeAndAfterEac
       ),
       Vector(mapOp),
     )
-    JoinAggBridge.rewrite(other) shouldBe None
+    JoinAggBridge.rewrite(other).shouldBeEmpty
   }
 
   it should "return None for a generic map instead of JoinSumProjection" in {
@@ -153,7 +154,7 @@ class TestJoinAggBridge extends AnyFlatSpec with Matchers with BeforeAndAfterEac
         .Aggregate(Rel.ElemScan(), Vector.empty, Vector.empty, Some(AggKind.ReduceByKey(LongSum))),
       Vector(generic),
     )
-    JoinAggBridge.rewrite(aggregate) shouldBe None
+    JoinAggBridge.rewrite(aggregate).shouldBeEmpty
   }
 
   it should "return None for long or string pairs" in {
@@ -161,8 +162,8 @@ class TestJoinAggBridge extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     val longSides = boxedPairs(Seq((1L, 4L), (2L, 5L)))
     val stringSides = boxedPairs(Seq(("a", 4), ("b", 5)))
     // A LongPairs descriptor is not int pairs; unknown sources are checked row by row.
-    JoinAggBridge.rewrite(longSides.join(right).sumJoinLeft.plan) shouldBe None
-    JoinAggBridge.rewrite(stringSides.join(right).sumJoinLeft.plan) shouldBe None
+    JoinAggBridge.rewrite(longSides.join(right).sumJoinLeft.plan).shouldBeEmpty
+    JoinAggBridge.rewrite(stringSides.join(right).sumJoinLeft.plan).shouldBeEmpty
   }
 
   // --- equivalence ---------------------------------------------------------------------
@@ -310,8 +311,8 @@ class TestJoinAggBridge extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     val nullKey = pairsDeclared(Seq(cell(1, 4), cell(null, 9)))
     val nullValue = pairsDeclared(Seq(cell(1, 4), cell(2, null)))
     val present = pairsDeclared(Seq(cell(1, 4), cell(2, 5)))
-    JoinAggBridge.rewrite(nullKey.join(right).sumJoinLeft.plan) shouldBe None
-    JoinAggBridge.rewrite(nullValue.join(right).sumJoinLeft.plan) shouldBe None
+    JoinAggBridge.rewrite(nullKey.join(right).sumJoinLeft.plan).shouldBeEmpty
+    JoinAggBridge.rewrite(nullValue.join(right).sumJoinLeft.plan).shouldBeEmpty
     JoinAggBridge.rewrite(present.join(right).sumJoinLeft.plan).isDefined shouldBe true
     val offNullKey = nullKey.join(right).sumJoinLeft.collect().toMap
     val offNullValue = nullValue.join(right).sumJoinLeft.collect().toMap
