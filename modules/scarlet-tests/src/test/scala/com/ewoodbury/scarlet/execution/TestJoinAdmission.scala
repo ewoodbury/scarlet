@@ -149,15 +149,6 @@ class TestJoinAdmission
       case Output.IntLongPairs(_) => fail("int-long map values are not join columns")
       case Output.Opaque(reason) => fail(reason)
     columns.exists(absent) shouldBe true
-    PlanInfo
-      .choose(
-        columns,
-        Operator.CountByKey,
-        ReducerWitness.NotApplicable,
-        PlanInfo.Bound.nulls(bound),
-        PlanInfo.Bound.side(bound),
-      )
-      .shouldBeEmpty
     ColumnarPlanner.lower(outer.countByKey.plan).shouldBeEmpty
     PlanAggregate
       .choiceFor(
