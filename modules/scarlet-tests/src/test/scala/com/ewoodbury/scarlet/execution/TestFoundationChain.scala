@@ -10,11 +10,11 @@ import com.ewoodbury.scarlet.execution.schema.*
  * Pins a value filter under the int-to-long widening.
  *
  * An int-pair scan, a value filter that keeps positive values, then `mapValues` to long, lowers to
- * `IntLongMapValue(FilterValue(Scan))`. [[Describe.choice]] is [[KernelChoice.IntLongMapValue]]
- * and [[Layout.known]] is [[Output.IntLongPairs]]. The widening asks [[ColumnBinding.choose]] on
- * the filter child. The collect publishes a batch and matches the row collect. A value filter and
- * a whole-row filter above that chain lower, and so do the same filters above the map with no
- * filter under it. The shape comparison is the whole string.
+ * `IntLongMapValue(FilterValue(Scan))`. The stored op class names the kernel, and [[Layout.known]]
+ * is [[Output.IntLongPairs]]. The widening asks [[ColumnBinding.choose]] on the filter child. The
+ * collect publishes a batch and matches the row collect. A value filter and a whole-row filter
+ * above that chain lower, and so do the same filters above the map with no filter under it. The
+ * shape comparison is the whole string.
  */
 class TestFoundationChain extends FoundationPaths:
 
@@ -28,7 +28,6 @@ class TestFoundationChain extends FoundationPaths:
     root match
       case _: PhysicalOp.IntLongMapValue => succeed
       case other => fail(s"expected IntLongMapValue, got $other")
-    describe(mapped.plan).choice shouldBe KernelChoice.IntLongMapValue
     Layout.known(root) match
       case _: Output.IntLongPairs => succeed
       case other => fail(s"expected Output.IntLongPairs, got $other")

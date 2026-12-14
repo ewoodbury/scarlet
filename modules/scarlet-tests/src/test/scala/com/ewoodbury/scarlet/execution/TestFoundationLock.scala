@@ -10,27 +10,26 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 /**
  * Pins the finished foundation contract.
  *
- * [[Describe.choice]] and the [[PhysicalOp]] class name the kernel. A collect that matches the row
+ * The [[PhysicalOp]] class and the stored form name the kernel. A collect that matches the row
  * path is not enough: a kind match can build [[PhysicalOp.IntLongMapValue]] without
- * [[ColumnBinding.choose]], and a widened plan can publish no batch. [[Describe.tag]] is not the
- * check. The row collect is a real run with columnar execution off.
+ * [[ColumnBinding.choose]], and a widened plan can publish no batch. The row collect is a real run
+ * with columnar execution off.
  */
 class TestFoundationLock extends FoundationPaths:
 
   "an int-pair mapValues to long" should "choose IntLongMapValue and publish a batch" in {
     val mapped = widened
     ColumnBinding.resetChooseCallsForTest()
-    val found = describe(mapped.plan)
-    found.choice shouldBe KernelChoice.IntLongMapValue
-    found.root.shape shouldBe "IntLongMapValue(Scan)"
-    found.root match
+    val root = lowered(mapped.plan)
+    root.shape shouldBe "IntLongMapValue(Scan)"
+    root match
       case _: PhysicalOp.IntLongMapValue => succeed
       case other => fail(s"expected IntLongMapValue, got $other")
-    Layout.known(found.root) match
+    Layout.known(root) match
       case _: Output.IntLongPairs => succeed
       case other => fail(s"expected Output.IntLongPairs, got $other")
-    Layout.known(found.root) should not be Layout.AssumedIntLong
-    Layout.known(found.root) should not be Layout.ProbeSum
+    Layout.known(root) should not be Layout.AssumedIntLong
+    Layout.known(root) should not be Layout.ProbeSum
     ColumnBinding.chooseCallsForTest should be > 0
     val rows = columnar {
       ColumnMetrics.withSink(new CountingSink) {
@@ -45,10 +44,9 @@ class TestFoundationLock extends FoundationPaths:
   "reduceByKey of that widened map" should "choose IntLongProjectSum and publish a batch" in {
     val reduced =
       widened.reduceByKey[Int, Long]((left: Long, right: Long) => left + right)
-    val found = describe(reduced.plan)
-    found.choice shouldBe KernelChoice.IntLongProjectSum
-    found.root.shape shouldBe "HashAggregate(Exchange(IntLongMapValue(Scan)))"
-    found.root match
+    val root = lowered(reduced.plan)
+    root.shape shouldBe "HashAggregate(Exchange(IntLongMapValue(Scan)))"
+    root match
       case PhysicalOp.Agg(
             PhysicalOp.Exchange(_: PhysicalOp.IntLongMapValue),
             AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntLongSum),
@@ -69,9 +67,8 @@ class TestFoundationLock extends FoundationPaths:
   "an int-pair mapValues that stays int" should "choose MapValue and ask the binder" in {
     val mapped = intPairs.mapValues((value: Int) => value + 1)
     ColumnBinding.resetChooseCallsForTest()
-    val found = describe(mapped.plan)
-    found.choice shouldBe KernelChoice.MapValue
-    found.root match
+    val root = lowered(mapped.plan)
+    root match
       case _: PhysicalOp.MapValue => succeed
       case other => fail(s"expected MapValue, got $other")
     ColumnBinding.chooseCallsForTest should be > 0
@@ -81,9 +78,8 @@ class TestFoundationLock extends FoundationPaths:
     val mapped = DistCollection
       .ofLongPairs(Array(1L, 2L, 3L, 4L), Array(10L, 20L, 30L, 40L), 2)
       .mapValues((value: Long) => value + 1L)
-    val found = describe(mapped.plan)
-    found.choice shouldBe KernelChoice.MapValue
-    found.root match
+    val root = lowered(mapped.plan)
+    root match
       case _: PhysicalOp.IntLongMapValue => fail("long mapValues lowered as IntLongMapValue")
       case _: PhysicalOp.MapValue => succeed
       case other => fail(s"expected MapValue, got $other")

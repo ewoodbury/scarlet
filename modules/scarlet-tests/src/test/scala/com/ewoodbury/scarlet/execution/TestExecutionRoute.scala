@@ -6,21 +6,21 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.execution.schema.{Describe, KernelChoice, Layout}
+import com.ewoodbury.scarlet.execution.schema.Layout
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
  * The execution route is the binder tag for a hash aggregate and the child layout for a pair.
  *
- * [[KernelChoice.IntLongProjectSum]] is the only tag that runs [[IntLongReduce]]. [[Describe]]
- * reads the tag stored on the hash aggregate. [[PhysicalSchema.isIntLongAggregate]] is the schema
- * fact and is not that label. A projected join sum publishes a batch.
- * [[KernelChoice.JoinProbeSum]] reports [[Layout.ProbeSum]], not [[Layout.AssumedIntLong]], and
- * does not enter [[IntLongReduce]]. A count of that project is [[ExecutionRoute.CountArm.IntLong]]
- * because [[ExecutionRoute.countArm]] still calls [[PhysicalSchema.isIntLong]]. Long and string
- * counts publish through their own kernels. A pass that maps every other tag to the old match is
- * not this test.
+ * [[KernelChoice.IntLongProjectSum]] is the only tag that runs [[IntLongReduce]]. The route reads
+ * the tag stored on the hash aggregate. [[PhysicalSchema.isIntLongAggregate]] is the schema fact
+ * and is not that label. A projected join sum publishes a batch. [[KernelChoice.JoinProbeSum]]
+ * reports [[Layout.ProbeSum]], not [[Layout.AssumedIntLong]], and does not enter
+ * [[IntLongReduce]]. A count of that project is [[ExecutionRoute.CountArm.IntLong]] because
+ * [[ExecutionRoute.countArm]] still calls [[PhysicalSchema.isIntLong]]. Long and string counts
+ * publish through their own kernels. A pass that maps every other tag to the old match is not this
+ * test.
  */
 class TestExecutionRoute
     extends AnyFlatSpec
@@ -53,14 +53,17 @@ class TestExecutionRoute
     val left = pairs(Array(1, 2, 1), Array(10, 20, 30))
     val right = pairs(Array(1, 2, 3), Array(100, 200, 300))
     val summed = project(left, right).reduceByKey(add)
-    val described = Describe
-      .describe(summed.plan, QueryContext.compatibility)
+    val root = ColumnarPlanner
+      .lower(summed.plan, QueryContext.compatibility)
       .getOrElse(fail("sum did not lower"))
-    described.choice shouldBe KernelChoice.IntLongProjectSum
-    val child = exchangeChild(described.root)
+    root match
+      case PhysicalOp.Agg(_, AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntLongSum), _) =>
+        succeed
+      case other => fail(s"expected an int-long sum aggregate, got $other")
+    val child = exchangeChild(root)
     ExecutionRoute.reduceArm(child, add) shouldBe
       ExecutionRoute.Arm.IntLongReduce
-    ExecutionRoute.decodesAsIntLongSum(described.root) shouldBe true
+    ExecutionRoute.decodesAsIntLongSum(root) shouldBe true
     val columnar = published(summed.collect().toMap)
     IntLongReduce.columnsCallsForTest should be > 0
     columnar shouldBe row(summed.collect().toMap)
@@ -68,13 +71,16 @@ class TestExecutionRoute
 
   "an int pair reduce" should "stay off IntLongReduce" in {
     val reduced = pairs(Array(1, 2, 1), Array(10, 20, 30)).reduceByKey(intAdd)
-    val described = Describe
-      .describe(reduced.plan, QueryContext.compatibility)
+    val root = ColumnarPlanner
+      .lower(reduced.plan, QueryContext.compatibility)
       .getOrElse(fail("reduce did not lower"))
-    described.choice shouldBe KernelChoice.IntHashAggregate
-    ExecutionRoute.reduceArm(exchangeChild(described.root), intAdd) shouldBe
+    root match
+      case PhysicalOp.Agg(_, AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntHash), _) =>
+        succeed
+      case other => fail(s"expected an int hash aggregate, got $other")
+    ExecutionRoute.reduceArm(exchangeChild(root), intAdd) shouldBe
       ExecutionRoute.Arm.IntHashAggregate
-    ExecutionRoute.decodesAsIntLongSum(described.root) shouldBe false
+    ExecutionRoute.decodesAsIntLongSum(root) shouldBe false
     val columnar = published(reduced.collect().toMap)
     IntLongReduce.columnsCallsForTest shouldBe 0
     HashReduce.byKeyCallsForTest should be > 0
@@ -85,14 +91,16 @@ class TestExecutionRoute
     val left = pairs(Array(1, 2), Array(10, 20))
     val right = pairs(Array(1, 2), Array(100, 200))
     val summed = left.join(right).sumJoinLeft
-    val described = Describe
-      .describe(summed.plan, QueryContext.compatibility)
+    val root = ColumnarPlanner
+      .lower(summed.plan, QueryContext.compatibility)
       .getOrElse(fail("probe sum did not lower"))
-    described.choice shouldBe KernelChoice.JoinProbeSum
-    Layout.known(described.root) shouldBe Layout.ProbeSum
-    Layout.known(described.root) should not be Layout.AssumedIntLong
-    PhysicalSchema.isIntLongAggregate(described.root) shouldBe false
-    ExecutionRoute.decodesAsIntLongSum(described.root) shouldBe false
+    root match
+      case _: PhysicalOp.JoinProbeSum => succeed
+      case other => fail(s"expected a probe sum, got $other")
+    Layout.known(root) shouldBe Layout.ProbeSum
+    Layout.known(root) should not be Layout.AssumedIntLong
+    PhysicalSchema.isIntLongAggregate(root) shouldBe false
+    ExecutionRoute.decodesAsIntLongSum(root) shouldBe false
     val columnar = published(summed.collect().toMap)
     IntLongReduce.columnsCallsForTest shouldBe 0
     columnar shouldBe row(summed.collect().toMap)
@@ -169,11 +177,10 @@ class TestExecutionRoute
 
   "a long count" should "run the long kernel" in {
     val counted = DistCollection.ofLongPairs(Array(1L, 2L, 1L), Array(10L, 20L, 30L), 2).countByKey
-    val described = Describe
-      .describe(counted.plan, QueryContext.compatibility)
+    val root = ColumnarPlanner
+      .lower(counted.plan, QueryContext.compatibility)
       .getOrElse(fail("long count did not lower"))
-    described.choice shouldBe KernelChoice.CountByKey
-    ExecutionRoute.countArm(countChild(described.root)) shouldBe ExecutionRoute.CountArm.LongPairs
+    ExecutionRoute.countArm(countChild(root)) shouldBe ExecutionRoute.CountArm.LongPairs
     val columnar = published(counted.collect().toMap)
     LongHashCount.byKeyCallsForTest should be > 0
     HashCount.byKeyCallsForTest shouldBe 0
@@ -183,11 +190,10 @@ class TestExecutionRoute
 
   "a string count" should "run the string kernel" in {
     val counted = DistCollection(Seq("a" -> 1, "b" -> 2, "a" -> 3), 2).countByKey
-    val described = Describe
-      .describe(counted.plan, QueryContext.compatibility)
+    val root = ColumnarPlanner
+      .lower(counted.plan, QueryContext.compatibility)
       .getOrElse(fail("string count did not lower"))
-    described.choice shouldBe KernelChoice.CountByKey
-    ExecutionRoute.countArm(countChild(described.root)) shouldBe
+    ExecutionRoute.countArm(countChild(root)) shouldBe
       ExecutionRoute.CountArm.StringPairs
     val columnar = published(counted.collect().toMap)
     StringHashCount.byKeyCallsForTest should be > 0
@@ -200,11 +206,10 @@ class TestExecutionRoute
     val left = pairs(Array(1, 2, 1), Array(10, 20, 30))
     val right = pairs(Array(1, 2, 3), Array(100, 200, 300))
     val counted = project(left, right).countByKey
-    val described = Describe
-      .describe(counted.plan, QueryContext.compatibility)
+    val root = ColumnarPlanner
+      .lower(counted.plan, QueryContext.compatibility)
       .getOrElse(fail("count did not lower"))
-    described.choice shouldBe KernelChoice.CountByKey
-    ExecutionRoute.countArm(countChild(described.root)) shouldBe ExecutionRoute.CountArm.IntLong
+    ExecutionRoute.countArm(countChild(root)) shouldBe ExecutionRoute.CountArm.IntLong
     val columnar = published(counted.collect().toMap)
     HashCount.byKeyCallsForTest shouldBe 0
     LongHashCount.byKeyCallsForTest shouldBe 0
