@@ -17,7 +17,7 @@ DistCollection action or Sql.run
 DefaultExecutionService
         |
         +-- PhysicalPlanner.tryRun
-        |     typed plans  -> Executor.interpret (RunNarrow/RunAggregate/RunSort arms)
+        |     typed plans  -> Executor.interpret (RunNarrow/RunAggregate/RunJoin/RunSort arms)
         |     wide plans   -> ColumnLower builds PhysicalOp.Wide* nodes;
         |                      Executor / StageExecutor, the only wide
         |                      executor; a tree it does not accept is refused.
@@ -44,8 +44,11 @@ SQL is a frontend. `Sql.run` parses a statement in `scarlet-sql` (JSqlParser) an
 
 A typed `DistCollection` builds specialized `Plan` nodes (filters, maps, pair joins,
 `reduceByKey`, typed sorts, and the rest). `DefaultExecutionService` asks
-`PhysicalPlanner.tryRun`. On a hit, `PhysicalPlanner.lower` produces a `PhysicalOp` tree
-and `Executor` runs typed kernels in `scarlet-columnar`. Narrow work is fused
+`PhysicalPlanner.tryRun`. On a hit, `PhysicalPlanner.lower` produces a `PhysicalOp` tree —
+the decision rows live in the family planners `PlanNarrow`, `PlanJoin`, `PlanAggregate`, and
+`PlanSort`, on the shared binder core `PlanInfo` — and `Executor` runs typed kernels in
+`scarlet-columnar` through `RunNarrow`, `RunAggregate`, `RunJoin`, `RunSort`, and `RunAction`
+(`RunCount` serves the count kernels). Narrow work is fused
 when the contract allows it. Parallelism on this path uses `MorselScheduler`, a
 process-wide lazy `ForkJoinPool` that is not shut down.
 
