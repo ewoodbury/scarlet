@@ -5,6 +5,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
@@ -591,9 +592,6 @@ class TestSqlPins extends AnyFlatSpec with Matchers with SqlBatch:
   private def textAt(row: WideRow, ordinal: Int): String = row.cells.lift(ordinal) match
     case Some(Cell.Utf8(value)) => value
     case _ => fail(s"missing text at $ordinal")
-
-  private def tiny(): DistCollection[WideRow] =
-    DistCollection.ofColumns(Vector(WideInput.ints("id", Array(1, 2, 3, 4))), 2)
 
   private def dayOf(text: String): Int =
     DateRule.parseDay(text) match

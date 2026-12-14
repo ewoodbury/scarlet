@@ -4,19 +4,14 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.execution.SqlFixtures.ints
 
 /**
  * A derived select that computes a column the outer query does not read drops that compute. Rows
  * match optimize off, the row path, and DuckDB.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals"))
-class TestSqlUnusedCompute extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
-
-  private def same(sql: String, expected: List[Vector[Cell]]): String =
-    agreePaths(sql, expected, tables)
-
-  private def ints(values: Int*): List[Vector[Cell]] =
-    values.toList.map(v => Vector(Cell.Int32(v)))
+class TestSqlUnusedCompute extends AnyFlatSpec with SqlBatch with SqlFixtureCheck:
 
   "a project over a derived compute" should "drop the unread expression" in {
     val sql = "select id from (select id, id + 1 as n from ids) t"
@@ -42,7 +37,7 @@ class TestSqlUnusedCompute extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     same(sql, ints(2, 3, 4)) should include("WideCompute")
   }
 
-  private def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, DistCollection[WideRow]] =
     Map(
       "ids" -> SqlTables.ints("id", Array(1, 2, 3)),
     )

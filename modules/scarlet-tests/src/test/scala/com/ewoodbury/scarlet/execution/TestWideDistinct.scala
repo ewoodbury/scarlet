@@ -1,38 +1,22 @@
 package com.ewoodbury.scarlet.execution
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.execution.SuiteFixtures.cells
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
+import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
  * Exact distinct count. Repeats, nulls, an empty string, and combining characters keep the count
  * from being a copy of `count`. The batch path and the row path match.
  */
-class TestWideDistinct
-    extends AnyFlatSpec
-    with Matchers
-    with BeforeAndAfterEach
-    with ConfLifecycle:
+class TestWideDistinct extends AnyFlatSpec with Matchers with WideSuiteSupport:
 
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(
-      originalConf.copy(
-        columnarExecution = true,
-        columnarBatchSize = 64,
-        threadPoolSize = 2,
-        defaultShufflePartitions = 2,
-        spillEnabled = false,
-      ),
-    )
-    ScarletRuntime.get.shuffle.clear()
+  override protected def wideBatchSize: Int = 64
+
+  override protected def widePartitions: Int = 2
 
   "an int column" should "skip nulls and collapse repeats" in {
     val table = DistCollection.ofColumns(
@@ -371,14 +355,3 @@ class TestWideDistinct
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
     WideDistinctCount.count(table.plan, ordinal, QueryContext.compatibility).shouldBeEmpty
     table.countDistinctColumn(ordinal) shouldBe expected
-
-  private def both(planned: DistCollection[WideRow]): List[WideRow] =
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = true))
-    val columnar = planned.collect().toList
-    ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
-    val rows = planned.collect().toList
-    cells(columnar) shouldBe cells(rows)
-    columnar
-
-  private def cellsOf(rows: List[Vector[Cell]]): List[Vector[Cell]] =
-    rows.sortBy(_.toString)

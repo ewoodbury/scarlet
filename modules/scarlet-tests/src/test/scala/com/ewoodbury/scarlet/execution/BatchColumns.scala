@@ -2,10 +2,18 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.Assertions
 
-import com.ewoodbury.scarlet.columnar.{ColumnBatch, Int32Column, Int64Column}
+import com.ewoodbury.scarlet.columnar.{Column, ColumnBatch, Int32Column, Int64Column}
 
 /** Typed column accessors shared by the columnar and execution suites. */
 object BatchColumns extends Assertions:
+
+  def column[C](batch: ColumnBatch, ordinal: Int)(pick: PartialFunction[Column, C]): C =
+    batch.columns
+      .lift(ordinal)
+      .collect(pick)
+      .getOrElse(
+        throw new IllegalArgumentException(s"unexpected column at $ordinal: ${batch.columns}"),
+      )
 
   def int32(batch: ColumnBatch, ordinal: Int): Int32Column =
     batch.columns.lift(ordinal) match

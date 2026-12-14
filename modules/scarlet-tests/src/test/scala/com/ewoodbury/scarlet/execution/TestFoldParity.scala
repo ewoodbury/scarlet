@@ -19,19 +19,14 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * columnar sum. A null on the other ordinal drops the row before the key predicate. That is not
  * the survivor count `Selection` would publish for the same key filter.
  */
-class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach with ConfLifecycle:
 
-  private val original = ScarletConf.get
+  private val original = originalConf
 
   override def beforeEach(): Unit =
     super.beforeEach()
     ScarletRuntime.get.shuffle.clear()
     ScarletConf.set(running)
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(original)
-    ()
 
   "numeric folds" should "match the row action and interpret" in {
     val ints = DistCollection(Seq(1, -2, 3, 0, 4), 2)

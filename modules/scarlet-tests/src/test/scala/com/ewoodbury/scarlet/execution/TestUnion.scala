@@ -6,22 +6,16 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.{Plan, Rel, ScarletConf, SetKind, SortKind}
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /** Columnar union: concatenation of two same-kind inputs, duplicates kept. */
-class TestUnion extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestUnion extends AnyFlatSpec with Matchers with BeforeAndAfterEach with ConfLifecycle:
 
-  private val original = ScarletConf.get
+  private val original = originalConf
 
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
     ScarletConf.set(original.copy(columnarExecution = true, threadPoolSize = 1))
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(original)
-    ()
 
   "a union" should "concatenate both sides and keep duplicates" in {
     val left = DistCollection(Seq(1, 2), 2)

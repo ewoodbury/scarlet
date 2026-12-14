@@ -20,9 +20,13 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * fast generator that keeps the two layouts honest while the column representation changes.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Any"))
-class TestRandomizedNarrow extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestRandomizedNarrow
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with ConfLifecycle:
 
-  private val original = ScarletConf.get
+  private val original = originalConf
   private val seeds = 1 to 40
   private val stringPool = Array("a", "bb", "ccc", "dddd", "eee", "")
 
@@ -30,11 +34,6 @@ class TestRandomizedNarrow extends AnyFlatSpec with Matchers with BeforeAndAfter
     super.beforeEach()
     ScarletConf.set(original.copy(columnarExecution = true, threadPoolSize = 2))
     ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(original)
-    ()
 
   "narrow ops" should "agree with the row path for every seed" in {
     seeds.foreach { seed =>

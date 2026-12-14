@@ -5,13 +5,14 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.execution.SqlFixtures.columns
 import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
  * TPC-H 19 sums three brand branches. The part equality sits in every arm of the OR, so the comma
  * join uses it and the arms stay the filter. A truck shipment stays out. The revenue is 57.
  */
-class TestSqlQ19 extends AnyFlatSpec with Matchers with SqlBatch:
+class TestSqlQ19 extends AnyFlatSpec with Matchers with TpchQuerySuite:
 
   "query 19" should "sum the three delivered branches" in {
     value(sql) shouldBe 57L
@@ -36,7 +37,7 @@ class TestSqlQ19 extends AnyFlatSpec with Matchers with SqlBatch:
       case SqlResult.Value(result, _) => result
       case SqlResult.Rows(_) => fail("expected a value")
 
-  private def sql: String =
+  protected def sql: String =
     """select sum(l_extendedprice * (1 - l_discount)) as revenue
       |from lineitem, part
       |where (
@@ -73,7 +74,7 @@ class TestSqlQ19 extends AnyFlatSpec with Matchers with SqlBatch:
       |where (p_partkey = l_partkey and p_brand = 'Brand#12')
       |or (p_size = 1 and p_brand = 'Brand#23')""".stripMargin
 
-  private def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, DistCollection[WideRow]] =
     Map(
       "part" -> columns(
         WideInput.ints("p_partkey", Array(1, 2, 3)),
@@ -98,6 +99,3 @@ class TestSqlQ19 extends AnyFlatSpec with Matchers with SqlBatch:
         ),
       ),
     )
-
-  private def columns(inputs: WideInput*): DistCollection[WideRow] =
-    DistCollection.ofColumns(inputs.toVector, 1)

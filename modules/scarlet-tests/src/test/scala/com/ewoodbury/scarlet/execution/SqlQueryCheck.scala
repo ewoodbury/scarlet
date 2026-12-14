@@ -7,9 +7,9 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
- * Shared check / path / rows / refused / sameRows helpers for SQL tests. Per-test tables,
- * expected rows, and DuckDB pins stay in each class. [[refusedAtCollect]] is for suites that
- * observe a folded IllegalArgumentException at collect time.
+ * Shared check / path / rows / refused / sameRows helpers for SQL tests. Per-test tables, expected
+ * rows, and DuckDB pins stay in each class. [[refusedAtCollect]] is for suites that observe a
+ * folded IllegalArgumentException at collect time.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.IsInstanceOf"))
 trait SqlQueryCheck extends Matchers:
@@ -119,3 +119,16 @@ trait SqlQueryCheck extends Matchers:
     case Cell.Float32(value) => Some(java.math.BigDecimal.valueOf(value.toDouble))
     case Cell.Decimal(_, scale, unscaled) => Some(java.math.BigDecimal.valueOf(unscaled, scale))
     case _ => None
+
+/**
+ * SQL suites with one pinned fixture: the family's repeated `same` read over the suite's own
+ * tables. Suites keep their tables, expected rows, and DuckDB pins; only the wrapper moves.
+ */
+trait SqlFixtureCheck extends SqlQueryCheck:
+
+  /** The suite's pinned input fixture. */
+  protected def tables: Map[String, DistCollection[WideRow]]
+
+  /** [[SqlQueryCheck.agreePaths]] over the suite's tables. */
+  protected def same(sql: String, expected: List[Vector[Cell]]): String =
+    agreePaths(sql, expected, tables)

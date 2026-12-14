@@ -2,14 +2,13 @@ package com.ewoodbury.scarlet.execution
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
-import com.ewoodbury.scarlet.execution.SuiteFixtures.{deleteTree, rowOf}
+import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
 
@@ -21,13 +20,7 @@ import com.ewoodbury.scarlet.support.Check
  * A present key orders by `String.compareTo` (UTF-16 code units). A null key orders as `""` and
  * stays null. `""` stays present. A null value stays null.
  */
-class TestStringSortSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
-  private val accent = "é"
-  private val decomposed = "e\u0301"
-  private val emoji = "😀"
-
+class TestStringSortSpill extends AnyFlatSpec with Matchers with SpillSuiteSupport:
   override def afterEach(): Unit =
     ScarletRuntime.get.shuffle.clear()
     ScarletConf.set(originalConf)
@@ -592,11 +585,6 @@ class TestStringSortSpill extends AnyFlatSpec with Matchers with BeforeAndAfterE
   private def at(values: Vector[ColumnBatch], index: Int): ColumnBatch =
     values.lift(index).getOrElse(fail(s"missing index $index"))
 
-  private def utf8(batch: ColumnBatch): DictUtf8Column =
-    batch.columns.lift(0) match
-      case Some(column: DictUtf8Column) => column
-      case other => fail(s"expected Utf8Dict, got $other")
-
   private def int32(batch: ColumnBatch): Int32Column =
     batch.columns.lift(1) match
       case Some(column: Int32Column) => column
@@ -607,22 +595,9 @@ class TestStringSortSpill extends AnyFlatSpec with Matchers with BeforeAndAfterE
     collection.collect().toList
 
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def nullKey(value: Int): (String, Int) = (null: String) -> value
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
   private def effective(key: String): String = key match
     case null => ""
     case text => text
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def isNullKey(key: String): Boolean = key match
-    case null => true
-    case _ => false
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def isEmptyKey(key: String): Boolean = key match
-    case null => false
-    case text => text.isEmpty
 
   private def confAt(budget: Long, enabled: Boolean): ScarletConf =
     originalConf.copy(spillEnabled = enabled, spillBudgetBytes = budget)

@@ -2,15 +2,13 @@ package com.ewoodbury.scarlet.execution
 
 import java.util.concurrent.atomic.AtomicInteger
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, LogicalType}
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
-import com.ewoodbury.scarlet.execution.SuiteFixtures.columnar
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
+import com.ewoodbury.scarlet.execution.SuiteFixtures.{absent, columnar, longRef, pair}
 
 /**
  * Columnar `filter`, `keys`, `values`, and `mapValues` on `(Long, Long)`.
@@ -23,20 +21,10 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
 class TestLongPairOps
     extends AnyFlatSpec
     with Matchers
-    with BeforeAndAfterEach
-    with RowPathSupport:
+    with RowPathSupport
+    with IntLongPairSupport:
 
-  private val original = ScarletConf.get
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ScarletConf.set(original.copy(columnarExecution = true, threadPoolSize = 1))
-    ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(original)
-    ()
+  private val original = originalConf
 
   "keys and values" should "match the row path for nulls, a present zero, and duplicate keys" in {
     val source = rows(mixed)
@@ -279,46 +267,12 @@ class TestLongPairOps
     )
 
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
-  private def pair(key: java.lang.Long, value: java.lang.Long): (Long, Long) =
-    Tuple2(key, value).asInstanceOf[(Long, Long)]
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def absent: java.lang.Long = null
-
-  private def longRef(value: Long): java.lang.Long = java.lang.Long.valueOf(value)
-
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Equals",
-      "org.wartremover.warts.Null",
-    ),
-  )
-  private def component(row: (Long, Long), ordinal: Int): Any =
-    row.productElement(ordinal)
-
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Equals",
-      "org.wartremover.warts.Null",
-    ),
-  )
-  private def absentRef(value: Any): Boolean =
-    value.asInstanceOf[AnyRef] eq null
-
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
   private def slot(values: Seq[Long], index: Int): AnyRef =
     values.asInstanceOf[Seq[AnyRef]].iterator.drop(index).next()
 
   private def longAt(values: Seq[Long], index: Int): Long = slot(values, index) match
     case value: java.lang.Long => value.longValue
     case _ => fail(s"expected a present long at $index")
-
-  private def pairAt(values: Seq[(Long, Long)], index: Int): (Long, Long) =
-    values.iterator.drop(index).next()
 
   /**
    * First row is a real pair so classification can witness long pairs. The second row is a
@@ -337,8 +291,3 @@ class TestLongPairOps
         Plan.SourceDescriptor.Unknown,
       ),
     )
-
-  private def longComponent(row: (Long, Long), ordinal: Int): Long =
-    component(row, ordinal) match
-      case value: Long => value
-      case _ => fail(s"expected a present long at ordinal $ordinal")

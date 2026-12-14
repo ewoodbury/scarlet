@@ -5,13 +5,13 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.execution.SqlFixtures.columns
 import com.ewoodbury.scarlet.execution.SuiteFixtures.dayOf
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
  * TPC-H 10 returns the revenue of returned parts in one quarter. The sum sits between group keys.
  */
-class TestSqlQ10 extends AnyFlatSpec with Matchers with SqlBatch:
+class TestSqlQ10 extends AnyFlatSpec with Matchers with TpchQuerySuite:
 
   "query 10" should "rank returned revenue inside the quarter" in {
     val columnar = cells(columnar = true)
@@ -41,13 +41,7 @@ class TestSqlQ10 extends AnyFlatSpec with Matchers with SqlBatch:
     )
   }
 
-  private def cells(columnar: Boolean): List[Vector[Cell]] =
-    ScarletConf.set(base.copy(columnarExecution = columnar))
-    Sql.run(sql, tables) match
-      case SqlResult.Rows(result) => result.collect().toList.map(_.cells)
-      case SqlResult.Value(_, _) => fail("expected rows")
-
-  private def sql: String =
+  protected def sql: String =
     """select c_custkey, c_name,
       |sum(l_extendedprice * (1 - l_discount)) as revenue,
       |c_acctbal, n_name, c_address, c_phone, c_comment
@@ -62,7 +56,7 @@ class TestSqlQ10 extends AnyFlatSpec with Matchers with SqlBatch:
       |order by revenue desc
       |limit 20""".stripMargin
 
-  private def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, DistCollection[WideRow]] =
     Map(
       "customer" -> columns(
         WideInput.ints("c_custkey", Array(1, 2)),
@@ -98,6 +92,3 @@ class TestSqlQ10 extends AnyFlatSpec with Matchers with SqlBatch:
         WideInput.strings("n_name", Array("FRANCE")),
       ),
     )
-
-  private def columns(inputs: WideInput*): DistCollection[WideRow] =
-    DistCollection.ofColumns(inputs.toVector, 1)

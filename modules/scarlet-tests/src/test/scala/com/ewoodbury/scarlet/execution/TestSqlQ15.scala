@@ -5,15 +5,15 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.execution.SqlFixtures.columns
 import com.ewoodbury.scarlet.execution.SuiteFixtures.dayOf
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
  * TPC-H 15, with the view written out twice. The quarter is three months from the first of
  * January. Supplier 10's revenue is 50, which is the maximum. April and the previous December stay
  * out.
  */
-class TestSqlQ15 extends AnyFlatSpec with Matchers with SqlBatch:
+class TestSqlQ15 extends AnyFlatSpec with Matchers with TpchQuerySuite:
 
   "query 15" should "keep the supplier with the greatest quarter revenue" in {
     val columnar = cells(columnar = true)
@@ -30,13 +30,7 @@ class TestSqlQ15 extends AnyFlatSpec with Matchers with SqlBatch:
     )
   }
 
-  private def cells(columnar: Boolean): List[Vector[Cell]] =
-    ScarletConf.set(base.copy(columnarExecution = columnar))
-    Sql.run(sql, tables) match
-      case SqlResult.Rows(result) => result.collect().toList.map(_.cells)
-      case SqlResult.Value(_, _) => fail("expected rows")
-
-  private def sql: String =
+  protected def sql: String =
     """select s_suppkey, s_name, s_address, s_phone, total_revenue
       |from supplier, (
       |  select l_suppkey as supplier_no,
@@ -60,7 +54,7 @@ class TestSqlQ15 extends AnyFlatSpec with Matchers with SqlBatch:
       |)
       |order by s_suppkey""".stripMargin
 
-  private def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, DistCollection[WideRow]] =
     Map(
       "supplier" -> columns(
         WideInput.ints("s_suppkey", Array(10, 11, 12)),
@@ -84,6 +78,3 @@ class TestSqlQ15 extends AnyFlatSpec with Matchers with SqlBatch:
         WideInput.ints("l_discount", Array(0, 0, 0, 0, 0)),
       ),
     )
-
-  private def columns(inputs: WideInput*): DistCollection[WideRow] =
-    DistCollection.ofColumns(inputs.toVector, 1)

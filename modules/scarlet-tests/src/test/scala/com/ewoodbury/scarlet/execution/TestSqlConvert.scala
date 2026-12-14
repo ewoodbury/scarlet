@@ -4,6 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 import com.ewoodbury.scarlet.support.Check
 
@@ -1121,9 +1122,6 @@ class TestSqlConvert extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
       ),
       TpchSlice.partitions,
     )
-
-  private def tiny(): DistCollection[WideRow] =
-    DistCollection.ofColumns(Vector(WideInput.ints("id", Array(1, 2, 3, 4))), 2)
 
   private def dayOf(text: String): Int =
     DateRule.parseDay(text) match

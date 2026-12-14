@@ -1,12 +1,10 @@
 package com.ewoodbury.scarlet.execution
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf, TypedJoin}
-import com.ewoodbury.scarlet.execution.SuiteFixtures.{columnar, pairs}
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
+import com.ewoodbury.scarlet.core.{Plan, TypedJoin}
+import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
@@ -26,20 +24,8 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 class TestIntLongHashJoin
     extends AnyFlatSpec
     with Matchers
-    with BeforeAndAfterEach
-    with RowPathSupport:
-
-  private val original = ScarletConf.get
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ScarletConf.set(original.copy(columnarExecution = true, threadPoolSize = 1))
-    ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(original)
-    ()
+    with RowPathSupport
+    with IntLongPairSupport:
 
   "join" should "match the row join for present longs and one filter" in {
     val left = widened(Array(1, 2, 4), Array(10, 20, 40))
@@ -121,13 +107,6 @@ class TestIntLongHashJoin
 
   private def shape(plan: Plan[_]): String =
     ColumnarPlanner.lower(plan).map(_.shape).getOrElse("none")
-
-  private def cell(key: java.lang.Integer, value: java.lang.Integer): (Int, Int) =
-    Tuple2(key, value).asInstanceOf[(Int, Int)]
-
-  private def absentInt: java.lang.Integer = null
-
-  private def intRef(value: Int): java.lang.Integer = java.lang.Integer.valueOf(value)
 
   private def view(rows: Seq[Any]): Seq[(Option[Int], Option[Long], Option[Long])] =
     rows

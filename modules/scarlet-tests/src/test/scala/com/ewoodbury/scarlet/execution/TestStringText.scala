@@ -6,7 +6,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.execution.SuiteFixtures.cells
+import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
 
@@ -430,6 +430,3 @@ class TestStringText extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
     val rows = planned.collect().toList
     cells(columnar) shouldBe cells(rows)
     columnar
-
-  private def cellsOf(rows: List[Vector[Cell]]): List[Vector[Cell]] =
-    rows.sortBy(_.toString)

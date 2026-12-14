@@ -5,6 +5,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.execution.SqlFixtures.columns
 import com.ewoodbury.scarlet.execution.SuiteFixtures.dayOf
 
 /**
@@ -12,7 +13,7 @@ import com.ewoodbury.scarlet.execution.SuiteFixtures.dayOf
  * shipments. The half is per part and supplier. France, brass, a short stock, and a 1995 shipment
  * stay out.
  */
-class TestSqlQ20 extends AnyFlatSpec with Matchers with SqlBatch:
+class TestSqlQ20 extends AnyFlatSpec with Matchers with TpchQuerySuite:
 
   "query 20" should "list the Canadian forest suppliers" in {
     val (columnar, plain, shape) = both(sql, tables)
@@ -25,7 +26,7 @@ class TestSqlQ20 extends AnyFlatSpec with Matchers with SqlBatch:
     shape should not be "none"
   }
 
-  private def sql: String =
+  protected def sql: String =
     """select s_name, s_address
       |from supplier, nation
       |where s_suppkey in (
@@ -42,7 +43,7 @@ class TestSqlQ20 extends AnyFlatSpec with Matchers with SqlBatch:
       |and n_name = 'CANADA'
       |order by s_name""".stripMargin
 
-  private def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, DistCollection[WideRow]] =
     val inside = dayOf("1994-06-01")
     val outside = dayOf("1995-01-01")
     Map(
@@ -77,6 +78,3 @@ class TestSqlQ20 extends AnyFlatSpec with Matchers with SqlBatch:
         WideInput.ints("l_shipdate", Array(inside, outside, inside, inside, inside, inside)),
       ),
     )
-
-  private def columns(inputs: WideInput*): DistCollection[WideRow] =
-    DistCollection.ofColumns(inputs.toVector, 1)

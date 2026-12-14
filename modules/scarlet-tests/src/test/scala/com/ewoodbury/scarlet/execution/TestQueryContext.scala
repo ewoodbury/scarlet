@@ -21,19 +21,18 @@ import com.ewoodbury.scarlet.runtime.local.LocalBroadcastService
  * code still reads only the process globals, or if the compatibility default snapshots conf or
  * runtime instead of reading them live.
  */
-class TestQueryContext extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestQueryContext
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with ConfLifecycle:
 
-  private val original = ScarletConf.get
+  private val original = originalConf
 
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
     ScarletConf.set(original)
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(original)
-    ()
 
   "QueryContext.compatibility" should "read ScarletConf live, not as a snapshot" in {
     val query = QueryContext.compatibility

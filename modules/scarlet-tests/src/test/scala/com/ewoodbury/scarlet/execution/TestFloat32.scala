@@ -7,7 +7,6 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
@@ -18,19 +17,14 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * that null. `-0.0f` shares `0.0f`. Every `NaN` stays.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Null"))
-class TestFloat32 extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestFloat32 extends AnyFlatSpec with Matchers with BeforeAndAfterEach with ConfLifecycle:
 
-  private val original = ScarletConf.get
+  private val original = originalConf
 
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
     ScarletConf.set(original.copy(columnarExecution = true, threadPoolSize = 1))
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(original)
-    ()
 
   "a float32 scan" should "classify an owned array and agree with the row count" in {
     val values = Array(1.0f, 2.0f, 3.0f)

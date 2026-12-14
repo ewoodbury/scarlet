@@ -5,10 +5,10 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+import com.ewoodbury.scarlet.sql.Sql
 
 /** Grouped `count(column)` counts non-null values. `count(*)` still counts rows. */
-class TestSqlPresent extends AnyFlatSpec with Matchers with SqlBatch:
+class TestSqlPresent extends AnyFlatSpec with Matchers with SqlBatch with SqlCells:
 
   "an empty string" should "count, and a null should not" in {
     val tables = Map(
@@ -64,26 +64,6 @@ class TestSqlPresent extends AnyFlatSpec with Matchers with SqlBatch:
     }
     failed.getMessage should include("Bool")
   }
-
-  /** Columnar and row. The statement's order is the assertion. */
-  private def run(sql: String, tables: Map[String, DistCollection[WideRow]]): List[Vector[Cell]] =
-    val columnar = cells(sql, tables, columnar = true)
-    val plain = cells(sql, tables, columnar = false)
-    columnar shouldBe plain
-    columnar
-
-  private def cells(
-      sql: String,
-      tables: Map[String, DistCollection[WideRow]],
-      columnar: Boolean,
-  ): List[Vector[Cell]] =
-    ScarletConf.set(base.copy(columnarExecution = columnar))
-    Sql.run(sql, tables) match
-      case SqlResult.Rows(result) =>
-        val shape = ColumnarPlanner.lower(result.plan).map(_.shape).getOrElse("none")
-        if columnar then shape should not be "none"
-        result.collect().toList.map(_.cells)
-      case SqlResult.Value(_, _) => fail(s"expected rows: $sql")
 
   private def measured(): DistCollection[WideRow] =
     DistCollection.ofColumns(

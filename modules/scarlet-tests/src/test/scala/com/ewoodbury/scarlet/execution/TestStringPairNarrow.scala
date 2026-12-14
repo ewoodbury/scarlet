@@ -8,7 +8,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
-import com.ewoodbury.scarlet.execution.SuiteFixtures.rowOf
+import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -311,18 +311,6 @@ class TestStringPairNarrow extends AnyFlatSpec with Matchers with BeforeAndAfter
     case (column: DictUtf8Column) :: _ => column.dictionary
     case _ => fail(s"expected a dictionary, found ${batch.schema}")
 
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def nullKey(value: Int): (String, Int) = (null: String) -> value
-
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Null",
-    ),
-  )
-  private def erasedNullValue(key: String): (String, Int) =
-    Tuple2[String, Integer](key, null).asInstanceOf[(String, Int)]
-
   @SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.Null"))
   private def keyOf(row: (String, Int)): String = row.productElement(0) match
     case value: String => value
@@ -348,18 +336,8 @@ class TestStringPairNarrow extends AnyFlatSpec with Matchers with BeforeAndAfter
     Tuple2[String, Integer](null, null).asInstanceOf[(String, Int)]
 
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def isNullKey(key: String): Boolean = key match
-    case null => true
-    case _ => false
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
   private def absentOrEmpty(key: String): Boolean = key match
     case null => true
-    case text => text.isEmpty
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def isEmptyKey(key: String): Boolean = key match
-    case null => false
     case text => text.isEmpty
 
   @SuppressWarnings(Array("org.wartremover.warts.Null"))

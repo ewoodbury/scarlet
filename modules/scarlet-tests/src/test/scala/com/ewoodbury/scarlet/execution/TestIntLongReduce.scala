@@ -1,15 +1,13 @@
 package com.ewoodbury.scarlet.execution
 import java.util.concurrent.atomic.AtomicInteger
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{ScarletConf, TypedAggregate}
-import com.ewoodbury.scarlet.execution.SuiteFixtures.{columnar, pairs}
+import com.ewoodbury.scarlet.core.TypedAggregate
+import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.execution.schema.Layout
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -31,20 +29,8 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 class TestIntLongReduce
     extends AnyFlatSpec
     with Matchers
-    with BeforeAndAfterEach
-    with RowPathSupport:
-
-  private val original = ScarletConf.get
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ScarletConf.set(original.copy(columnarExecution = true, threadPoolSize = 1))
-    ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(original)
-    ()
+    with RowPathSupport
+    with IntLongPairSupport:
 
   "long addition" should "stay a sum and match the row path" in {
     val widened = DistCollection
@@ -52,7 +38,7 @@ class TestIntLongReduce
       .mapValues((value: Int) => value.toLong)
     val added = widened.reduceByKey[Int, Long]((left: Long, right: Long) => left + right)
 
-    shape(added) shouldBe "HashAggregate(Exchange(IntLongMapValue(Scan)))"
+    shapeOrNone(added) shouldBe "HashAggregate(Exchange(IntLongMapValue(Scan)))"
     byKey(columnar(added)) shouldBe byKey(row(added.collect().toList))
   }
 
@@ -66,7 +52,7 @@ class TestIntLongReduce
       left
     }
 
-    shape(kept) shouldBe "IntLongHashAggregate(Exchange(IntLongMapValue(Scan)))"
+    shapeOrNone(kept) shouldBe "IntLongHashAggregate(Exchange(IntLongMapValue(Scan)))"
     val found = columnar(kept)
     calls.get() shouldBe 2
     byKey(found) shouldBe byKey(row(kept.collect().toList))
@@ -135,11 +121,11 @@ class TestIntLongReduce
     val filtered = widened.filterValues((value: Long) => value > 0L)
     val mapped = widened.mapValues((value: Long) => value + 1L)
 
-    shape(widened.countSumByIntLongKey) shouldBe
+    shapeOrNone(widened.countSumByIntLongKey) shouldBe
       "IntLongCountSum(Exchange(IntLongMapValue(Scan)))"
-    shape(filtered.countSumByIntLongKey) shouldBe
+    shapeOrNone(filtered.countSumByIntLongKey) shouldBe
       "IntLongCountSum(Exchange(FilterValue(IntLongMapValue(Scan))))"
-    shape(mapped.countSumByIntLongKey) shouldBe
+    shapeOrNone(mapped.countSumByIntLongKey) shouldBe
       "IntLongCountSum(Exchange(MapValue(IntLongMapValue(Scan))))"
   }
 
@@ -174,7 +160,7 @@ class TestIntLongReduce
 
   "other count sums" should "stay off the int-long kernel" in {
     val ints = DistCollection.ofIntPairs(Array(1, 1, 2), Array(10, 20, 5), 1).countSumByKey
-    shape(ints) shouldBe "CountSum(Exchange(Scan))"
+    shapeOrNone(ints) shouldBe "CountSum(Exchange(Scan))"
     val projected = PhysicalOp.MapKey(
       PhysicalOp.Project(PhysicalOp.Scan(PhysicalOp.Kind.Triples, Seq.empty), (row: Int) => row),
       identity[Int],
@@ -198,9 +184,6 @@ class TestIntLongReduce
   ): Seq[(Int, Long)] =
     columnar(pairs(rows).mapValues((value: Int) => value.toLong).reduceByKey[Int, Long](op))
 
-  private def shape(collection: DistCollection[_]): String =
-    ColumnarPlanner.lower(collection.plan).map(_.shape).getOrElse("none")
-
   private def triples(collection: DistCollection[(Int, Int, Long)]): Seq[(Int, Int, Long)] =
     columnar(collection)
 
@@ -209,24 +192,6 @@ class TestIntLongReduce
 
   private def byTriple(rows: Seq[(Int, Int, Long)]): Seq[(Int, Int, Long)] =
     rows.sortBy(_._1)
-
-  private def cell(key: java.lang.Integer, value: java.lang.Integer): (Int, Int) =
-    Tuple2(key, value).asInstanceOf[(Int, Int)]
-
-  private def absentInt: java.lang.Integer = null
-
-  private def intRef(value: Int): java.lang.Integer = java.lang.Integer.valueOf(value)
-
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Null",
-      "org.wartremover.warts.Product",
-    ),
-  )
-  private def pairComponent(values: Seq[(Int, Long)], index: Int, ordinal: Int): Any =
-    values.iterator.drop(index).next().asInstanceOf[Product].productElement(ordinal)
 
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
   private def absent(value: Any): Boolean =

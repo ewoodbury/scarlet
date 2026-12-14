@@ -6,6 +6,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.ScarletConf
+import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -134,17 +135,5 @@ class TestLongStringCountSum
     Map.from(rows.iterator.map(row => (row._1, (row._2, row._3))))
 
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
-  private def pair(key: java.lang.Long, value: java.lang.Long): (Long, Long) =
-    Tuple2(key, value).asInstanceOf[(Long, Long)]
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def absentLong: java.lang.Long = null
-
-  private def longRef(value: Long): java.lang.Long = java.lang.Long.valueOf(value)
-
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
   private def stringPair(key: String, value: java.lang.Integer): (String, Int) =
     Tuple2(key, value).asInstanceOf[(String, Int)]
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def absentInt: java.lang.Integer = null

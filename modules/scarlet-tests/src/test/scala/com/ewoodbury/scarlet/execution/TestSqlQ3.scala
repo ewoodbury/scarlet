@@ -5,14 +5,14 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.execution.SqlFixtures.columns
 import com.ewoodbury.scarlet.execution.SuiteFixtures.dayOf
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
  * TPC-H 3 groups by the lineitem order key after the comma join drops that right key. Revenue sits
  * between the order key and the order date. Building orders before the cutoff, shipped after it.
  */
-class TestSqlQ3 extends AnyFlatSpec with Matchers with SqlBatch:
+class TestSqlQ3 extends AnyFlatSpec with Matchers with TpchQuerySuite:
 
   "query 3" should "rank building orders by revenue" in {
     val columnar = cells(columnar = true)
@@ -24,13 +24,7 @@ class TestSqlQ3 extends AnyFlatSpec with Matchers with SqlBatch:
     )
   }
 
-  private def cells(columnar: Boolean): List[Vector[Cell]] =
-    ScarletConf.set(base.copy(columnarExecution = columnar))
-    Sql.run(sql, tables) match
-      case SqlResult.Rows(result) => result.collect().toList.map(_.cells)
-      case SqlResult.Value(_, _) => fail("expected rows")
-
-  private def sql: String =
+  protected def sql: String =
     """select l_orderkey,
       |sum(l_extendedprice * (1 - l_discount)) as revenue,
       |o_orderdate, o_shippriority
@@ -44,7 +38,7 @@ class TestSqlQ3 extends AnyFlatSpec with Matchers with SqlBatch:
       |order by revenue desc, o_orderdate
       |limit 10""".stripMargin
 
-  private def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, DistCollection[WideRow]] =
     Map(
       "customer" -> columns(
         WideInput.ints("c_custkey", Array(1, 2)),
@@ -81,6 +75,3 @@ class TestSqlQ3 extends AnyFlatSpec with Matchers with SqlBatch:
         WideInput.ints("l_discount", Array(0, 0, 0, 0, 0, 0)),
       ),
     )
-
-  private def columns(inputs: WideInput*): DistCollection[WideRow] =
-    DistCollection.ofColumns(inputs.toVector, 1)

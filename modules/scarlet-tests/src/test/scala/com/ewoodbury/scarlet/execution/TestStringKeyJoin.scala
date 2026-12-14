@@ -3,6 +3,7 @@ package com.ewoodbury.scarlet.execution
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
 
 /**
@@ -357,18 +358,6 @@ class TestStringKeyJoin extends KeyedJoinSuite[String, Int]("string"):
   private def keep(key: String, dropped: String): Boolean = key match
     case found if found == dropped => false
     case _ => true
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def nullKey(value: Int): (String, Int) = (null: String) -> value
-
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Null",
-    ),
-  )
-  private def erasedNullValue(key: String): (String, Int) =
-    Tuple2[String, Integer](key, null).asInstanceOf[(String, Int)]
 
   private def keptNull(parts: Vector[ColumnBatch], nullOnLeft: Boolean): Unit =
     parts.length shouldBe 1

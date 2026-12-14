@@ -5,14 +5,15 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.execution.SqlFixtures.columns
 import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /** TPC-H 2 joins supplier before partsupp, then compares the European minimum. */
-class TestSqlQ2 extends AnyFlatSpec with Matchers with SqlBatch:
+class TestSqlQ2 extends AnyFlatSpec with Matchers with TpchQuerySuite:
 
   "query 2" should "keep the European minimum brass part" in {
-    val (columnar, shape) = cells(columnar = true)
-    val (plain, _) = cells(columnar = false)
+    val (columnar, shape) = cellsWithShape(columnar = true)
+    val (plain, _) = cellsWithShape(columnar = false)
     columnar shouldBe plain
     columnar shouldBe List(
       Vector(Cell.Decimal(15, 2, 10000L), Cell.Utf8("FRANCE"), Cell.Utf8("A"), Cell.Int32(1)),
@@ -20,7 +21,7 @@ class TestSqlQ2 extends AnyFlatSpec with Matchers with SqlBatch:
     shape should include("WideSort")
   }
 
-  private def cells(columnar: Boolean): (List[Vector[Cell]], String) =
+  private def cellsWithShape(columnar: Boolean): (List[Vector[Cell]], String) =
     ScarletConf.set(base.copy(columnarExecution = columnar))
     Sql.run(sql, tables) match
       case SqlResult.Rows(result) =>
@@ -28,7 +29,7 @@ class TestSqlQ2 extends AnyFlatSpec with Matchers with SqlBatch:
         (result.collect().toList.map(_.cells), lowered)
       case SqlResult.Value(_, _) => fail("expected rows")
 
-  private def sql: String =
+  protected def sql: String =
     """select s_acctbal, n_name, s_name, p_partkey
       |from part, supplier, partsupp, nation, region
       |where p_partkey = ps_partkey
@@ -49,7 +50,7 @@ class TestSqlQ2 extends AnyFlatSpec with Matchers with SqlBatch:
       |)
       |order by s_acctbal desc, n_name, s_name, p_partkey""".stripMargin
 
-  private def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, DistCollection[WideRow]] =
     Map(
       "part" -> columns(
         WideInput.ints("p_partkey", Array(1, 2, 3)),
@@ -77,6 +78,3 @@ class TestSqlQ2 extends AnyFlatSpec with Matchers with SqlBatch:
         WideInput.strings("r_name", Array("EUROPE", "ASIA")),
       ),
     )
-
-  private def columns(inputs: WideInput*): DistCollection[WideRow] =
-    DistCollection.ofColumns(inputs.toVector, 1)

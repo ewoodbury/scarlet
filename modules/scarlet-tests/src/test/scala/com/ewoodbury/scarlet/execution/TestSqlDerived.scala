@@ -8,7 +8,7 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.Sql
 
 /** A parenthesized FROM item is its own select. The alias is the table name. */
-class TestSqlDerived extends AnyFlatSpec with Matchers with SqlBatch with SqlCells:
+class TestSqlDerived extends AnyFlatSpec with Matchers with SqlBatch with SqlFixtureCells:
 
   "a derived table" should "filter before the outer query" in {
     run(
@@ -66,13 +66,7 @@ class TestSqlDerived extends AnyFlatSpec with Matchers with SqlBatch with SqlCel
   }
 
   /** Columnar and row. The statement's order is the assertion. */
-  private def run(sql: String): List[Vector[Cell]] =
-    val columnar = cells(sql, columnar = true, tables)
-    val plain = cells(sql, columnar = false, tables)
-    columnar shouldBe plain
-    columnar
-
-  private def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, DistCollection[WideRow]] =
     Map(
       "customer" -> DistCollection.ofColumns(
         Vector(WideInput.ints("c_custkey", Array(1, 2, 3))),

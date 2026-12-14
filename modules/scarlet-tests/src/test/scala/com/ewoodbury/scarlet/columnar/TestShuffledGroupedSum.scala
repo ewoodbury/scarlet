@@ -6,6 +6,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.execution.BatchColumns.{int32, int64}
+import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 
 /**
  * Shuffled and boundary inputs for the direct-index grouped sum.
@@ -135,8 +136,8 @@ class TestShuffledGroupedSum extends AnyFlatSpec with Matchers:
       steps = Vector.empty[PairStep],
     )
 
-    sums(only(merged)) shouldBe sums(HashAggregate.sumInt32(batch, 0, 1))
-    keysOf(only(merged)) shouldBe Seq(0, 1, 2, 3)
+    sums(onlyBatch(merged)) shouldBe sums(HashAggregate.sumInt32(batch, 0, 1))
+    keysOf(onlyBatch(merged)) shouldBe Seq(0, 1, 2, 3)
     HashAggregate.mergeSumTableCapacity should be < ColumnHash.tableSize(rows)
     HashAggregate.mergeSumTableCapacity shouldBe ColumnHash.tableSize(8)
   }
@@ -154,11 +155,6 @@ class TestShuffledGroupedSum extends AnyFlatSpec with Matchers:
       case Vector(onlyBatch) => onlyBatch
       case other => fail(s"expected one partial, got ${other.length}")
 
-  private def only(batches: Vector[ColumnBatch]): ColumnBatch =
-    batches match
-      case Vector(batch) => batch
-      case other => fail(s"expected one batch, got ${other.length}")
-
   private def sums(batch: ColumnBatch): Map[Int, Option[Long]] =
     val keys = int32(batch, 0)
     val values = int64(batch, 1)
@@ -166,10 +162,6 @@ class TestShuffledGroupedSum extends AnyFlatSpec with Matchers:
       val value = if (values.isValid(row)) Some(values.values(row)) else None
       keys.values(row) -> value
     }.toMap
-
-  private def keysOf(batch: ColumnBatch): Seq[Int] =
-    val keys = int32(batch, 0)
-    (0 until batch.length).map(row => keys.values(row))
 
   private def shuffle(values: Array[Int], seed: Long): Unit =
     val random = new Random(seed)

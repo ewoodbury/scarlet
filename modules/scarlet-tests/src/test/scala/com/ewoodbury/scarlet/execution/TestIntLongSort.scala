@@ -1,12 +1,9 @@
 package com.ewoodbury.scarlet.execution
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.ScarletConf
-import com.ewoodbury.scarlet.execution.SuiteFixtures.{columnar, pairs}
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
+import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
@@ -27,20 +24,8 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 class TestIntLongSort
     extends AnyFlatSpec
     with Matchers
-    with BeforeAndAfterEach
-    with RowPathSupport:
-
-  private val original = ScarletConf.get
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ScarletConf.set(original.copy(columnarExecution = true, threadPoolSize = 1))
-    ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(original)
-    ()
+    with RowPathSupport
+    with IntLongPairSupport:
 
   "sortByIntLongKey" should "order present keys and keep one filter" in {
     val widened = DistCollection
@@ -49,8 +34,8 @@ class TestIntLongSort
     val sorted = widened.sortByIntLongKey
     val filtered = widened.filterValues((value: Long) => value > 5L).sortByIntLongKey
 
-    shape(sorted) shouldBe "SortByIntLongKey(IntLongMapValue(Scan))"
-    shape(filtered) shouldBe "SortByIntLongKey(FilterValue(IntLongMapValue(Scan)))"
+    shapeOrNone(sorted) shouldBe "SortByIntLongKey(IntLongMapValue(Scan))"
+    shapeOrNone(filtered) shouldBe "SortByIntLongKey(FilterValue(IntLongMapValue(Scan)))"
     columnar(sorted) shouldBe row(sorted.collect().toList)
     columnar(filtered) shouldBe row(filtered.collect().toList)
   }
@@ -65,7 +50,7 @@ class TestIntLongSort
       ),
     ).mapValues((value: Int) => value.toLong).sortByIntLongKey
 
-    shape(sorted) shouldBe "SortByIntLongKey(IntLongMapValue(Scan))"
+    shapeOrNone(sorted) shouldBe "SortByIntLongKey(IntLongMapValue(Scan))"
     cells(columnar(sorted)) shouldBe Seq(
       (Some(-3), Some(1L)),
       (None, Some(4L)),
@@ -94,8 +79,8 @@ class TestIntLongSort
       .filterValues((value: Long) => value > 0L)
       .sortByIntLongValueDesc
 
-    shape(sorted) shouldBe "SortByIntLongValueDesc(IntLongMapValue(Scan))"
-    shape(mapped) shouldBe "SortByIntLongValueDesc(MapValue(IntLongMapValue(Scan)))"
+    shapeOrNone(sorted) shouldBe "SortByIntLongValueDesc(IntLongMapValue(Scan))"
+    shapeOrNone(mapped) shouldBe "SortByIntLongValueDesc(MapValue(IntLongMapValue(Scan)))"
     ColumnarPlanner.lower(above.plan).shouldBeEmpty
     columnar(sorted) shouldBe row(sorted.collect().toList)
     columnar(mapped) shouldBe row(mapped.collect().toList)
@@ -110,23 +95,13 @@ class TestIntLongSort
       ),
     ).mapValues((value: Int) => value.toLong).sortByIntLongValueDesc
 
-    shape(sorted) shouldBe "SortByIntLongValueDesc(IntLongMapValue(Scan))"
+    shapeOrNone(sorted) shouldBe "SortByIntLongValueDesc(IntLongMapValue(Scan))"
     cells(columnar(sorted)) shouldBe Seq(
       (Some(1), Some(5L)),
       (Some(4), None),
       (Some(2), Some(-1L)),
     )
   }
-
-  private def shape(collection: DistCollection[_]): String =
-    ColumnarPlanner.lower(collection.plan).map(_.shape).getOrElse("none")
-
-  private def cell(key: java.lang.Integer, value: java.lang.Integer): (Int, Int) =
-    Tuple2(key, value).asInstanceOf[(Int, Int)]
-
-  private def absentInt: java.lang.Integer = null
-
-  private def intRef(value: Int): java.lang.Integer = java.lang.Integer.valueOf(value)
 
   private def cells(rows: Seq[(Int, Long)]): Seq[(Option[Int], Option[Long])] =
     rows.map { row =>

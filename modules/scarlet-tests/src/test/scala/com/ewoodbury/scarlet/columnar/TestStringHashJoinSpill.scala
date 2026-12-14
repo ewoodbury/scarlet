@@ -1,24 +1,18 @@
 package com.ewoodbury.scarlet.columnar
-import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.columnar.StringHashJoin.StringJoinInput
 import com.ewoodbury.scarlet.core.ScarletConf
-import com.ewoodbury.scarlet.execution.SuiteFixtures.deleteTree
+import com.ewoodbury.scarlet.execution.SpillSuiteSupport
+import com.ewoodbury.scarlet.execution.SuiteFixtures.{deleteTree, nullKey}
 import com.ewoodbury.scarlet.support.Check
 
-class TestStringHashJoinSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
+class TestStringHashJoinSpill extends AnyFlatSpec with Matchers with SpillSuiteSupport:
   private val width = 4
   private val half = 32
-  private val accent = "é"
-  private val decomposed = "e\u0301"
-
   override def afterEach(): Unit =
     ScarletConf.set(originalConf)
     StringHashJoinSpill.resetForTest()
@@ -466,9 +460,3 @@ class TestStringHashJoinSpill extends AnyFlatSpec with Matchers with BeforeAndAf
       ScarletConf.set(originalConf)
       StringHashJoinSpill.resetForTest()
       deleteTree(dir)
-
-  private def utf8Length(text: String): Long =
-    text.getBytes(StandardCharsets.UTF_8).length.toLong
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def nullKey(value: Int): (String, Int) = (null: String) -> value

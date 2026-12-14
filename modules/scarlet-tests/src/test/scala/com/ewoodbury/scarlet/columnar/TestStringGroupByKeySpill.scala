@@ -1,17 +1,17 @@
 package com.ewoodbury.scarlet.columnar
 import java.nio.file.{Files, Path}
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
-import com.ewoodbury.scarlet.execution.SuiteFixtures.row
+import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.execution.{
   ColumnarPlanner,
   ExecutionModuleSupport,
-  TypedActs
+  SpillSuiteSupport,
+  TypedActs,
 }
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
@@ -20,13 +20,7 @@ import com.ewoodbury.scarlet.support.Check
  * String `groupByKey` spill. The estimate charges dictionary bytes, including an entry no row
  * uses. Groups merge by string equality.
  */
-class TestStringGroupByKeySpill extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
-  private val morselRows = 4
-  private val accent = "é"
-  private val decomposed = "e\u0301"
-
+class TestStringGroupByKeySpill extends AnyFlatSpec with Matchers with SpillSuiteSupport:
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
@@ -279,15 +273,6 @@ class TestStringGroupByKeySpill extends AnyFlatSpec with Matchers with BeforeAnd
 
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   private def nullText(value: Int): (String, Int) = (null: String) -> value
-
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Null",
-    ),
-  )
-  private def erasedNullValue(key: String): (String, Int) =
-    Tuple2[String, Integer](key, null).asInstanceOf[(String, Int)]
 
   private def withConf[A](
       enabled: Boolean,

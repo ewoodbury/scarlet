@@ -9,7 +9,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
-import com.ewoodbury.scarlet.execution.SuiteFixtures.columnar
+import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -23,19 +23,19 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * match the row path.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Any"))
-class TestTripleOps extends AnyFlatSpec with Matchers with BeforeAndAfterEach with RowPathSupport:
+class TestTripleOps
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with RowPathSupport
+    with ConfLifecycle:
 
-  private val original = ScarletConf.get
+  private val original = originalConf
 
   override def beforeEach(): Unit =
     super.beforeEach()
     ScarletConf.set(original.copy(columnarExecution = true, threadPoolSize = 1))
     ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(original)
-    ()
 
   "filter" should "match the row path for present rows, including a present zero" in {
     val joined = presentJoin
@@ -477,8 +477,6 @@ class TestTripleOps extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
     actual should contain theSameElementsAs row(chained.collect().toSeq)
     ColumnarPlanner.lower(chained.plan) shouldBe defined
   }
-
-  private def intRef(value: Int): java.lang.Integer = java.lang.Integer.valueOf(value)
 
   private def shows(rows: Seq[(Int, (Int, Int))]): Seq[String] =
     rows.map(show).sorted

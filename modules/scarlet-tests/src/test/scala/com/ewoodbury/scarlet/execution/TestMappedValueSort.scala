@@ -8,7 +8,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.ScarletConf
-import com.ewoodbury.scarlet.execution.SuiteFixtures.row
+import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -198,9 +198,6 @@ class TestMappedValueSort extends AnyFlatSpec with Matchers with BeforeAndAfterE
     shown(collectAt(nulls, 1)) shouldBe shown(collectAt(nulls, 8192))
   }
 
-  private def shape(data: DistCollection[_]): String =
-    ColumnarPlanner.lower(data.plan).map(_.shape).getOrElse(fail("expected a columnar plan"))
-
   private def collect(data: DistCollection[(Int, Int)]): Seq[(Int, Int)] =
     ScarletRuntime.get.shuffle.clear()
     data.collect().toSeq
@@ -221,15 +218,6 @@ class TestMappedValueSort extends AnyFlatSpec with Matchers with BeforeAndAfterE
       String.valueOf(product.productElement(0)) + ":" + String.valueOf(product.productElement(1))
     }
 
-  private def present(pair: (Int, Int), ordinal: Int): Boolean =
-    pair.productElement(ordinal) match
-      case _: java.lang.Integer => true
-      case _ => false
-
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
-  private def intPair(key: java.lang.Integer, value: java.lang.Integer): (Int, Int) =
-    Tuple2(key, value).asInstanceOf[(Int, Int)]
-
   /** Copies both cells, including a null. `productElement` does not unbox. */
   @SuppressWarnings(
     Array(
@@ -241,8 +229,3 @@ class TestMappedValueSort extends AnyFlatSpec with Matchers with BeforeAndAfterE
   private def copyPair(pair: (Int, Int)): (Int, Int) =
     val product = pair.asInstanceOf[Product]
     Tuple2(product.productElement(0), product.productElement(1)).asInstanceOf[(Int, Int)]
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def noInt: java.lang.Integer = null
-
-  private def boxedInt(value: Int): java.lang.Integer = java.lang.Integer.valueOf(value)

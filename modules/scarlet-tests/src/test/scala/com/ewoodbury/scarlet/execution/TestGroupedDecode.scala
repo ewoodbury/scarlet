@@ -8,6 +8,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.GroupByKey
 import com.ewoodbury.scarlet.core.{ExecutionService, Plan, ScarletConf}
+import com.ewoodbury.scarlet.execution.SuiteFixtures.nullKey
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -204,9 +205,6 @@ class TestGroupedDecode
     ColumnarPlanner.lower(mapped.plan).shouldBeEmpty
     mapped.collect().toMap shouldBe row(mapped.collect().toMap)
   }
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def nullKey(value: Int): (String, Int) = (null: String) -> value
 
   /** Shape, per-partition sequence, and concatenation. Columnar `keys` builds no value lists. */
   private def assertKeys[A](keys: DistCollection[A]): Unit =

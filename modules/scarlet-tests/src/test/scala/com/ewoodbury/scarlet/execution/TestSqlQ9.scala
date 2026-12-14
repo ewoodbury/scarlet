@@ -5,14 +5,14 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.execution.SqlFixtures.columns
 import com.ewoodbury.scarlet.execution.SuiteFixtures.dayOf
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
  * TPC-H 9 joins supplier before lineitem. The green part's profit is price minus cost times
  * quantity, grouped by nation and year, with the later year first.
  */
-class TestSqlQ9 extends AnyFlatSpec with Matchers with SqlBatch:
+class TestSqlQ9 extends AnyFlatSpec with Matchers with TpchQuerySuite:
 
   "query 9" should "profit the green part by nation and year" in {
     val columnar = cells(columnar = true)
@@ -24,13 +24,7 @@ class TestSqlQ9 extends AnyFlatSpec with Matchers with SqlBatch:
     )
   }
 
-  private def cells(columnar: Boolean): List[Vector[Cell]] =
-    ScarletConf.set(base.copy(columnarExecution = columnar))
-    Sql.run(sql, tables) match
-      case SqlResult.Rows(result) => result.collect().toList.map(_.cells)
-      case SqlResult.Value(_, _) => fail("expected rows")
-
-  private def sql: String =
+  protected def sql: String =
     """select nation, o_year, sum(amount) as sum_profit
       |from (
       |  select n_name as nation,
@@ -48,7 +42,7 @@ class TestSqlQ9 extends AnyFlatSpec with Matchers with SqlBatch:
       |group by nation, o_year
       |order by nation, o_year desc""".stripMargin
 
-  private def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, DistCollection[WideRow]] =
     Map(
       "part" -> columns(
         WideInput.ints("p_partkey", Array(1, 2)),
@@ -80,6 +74,3 @@ class TestSqlQ9 extends AnyFlatSpec with Matchers with SqlBatch:
         WideInput.strings("n_name", Array("BRAZIL")),
       ),
     )
-
-  private def columns(inputs: WideInput*): DistCollection[WideRow] =
-    DistCollection.ofColumns(inputs.toVector, 1)

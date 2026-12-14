@@ -21,9 +21,10 @@ class TestSlotStackFused
     extends AnyFlatSpec
     with Matchers
     with BeforeAndAfterEach
-    with RowPathSupport:
+    with RowPathSupport
+    with ConfLifecycle:
 
-  private val saved = ScarletConf.get
+  private val saved = originalConf
 
   override def beforeEach(): Unit =
     ScarletConf.set(saved.copy(columnarExecution = true))
@@ -32,11 +33,6 @@ class TestSlotStackFused
     HashReduce.resetByKeyForTest()
     CountSum.resetByKeyForTest()
     FoldedCount.resetPassesForTest()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(saved)
-    ()
 
   "countByKey of two slots above mapIntKey" should "run byKeySelected" in {
     val counted = stack.countByKey

@@ -5,14 +5,14 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.execution.SqlFixtures.columns
 import com.ewoodbury.scarlet.execution.SuiteFixtures.dayOf
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
  * TPC-H 8 market share. Supplier waits behind lineitem. America keeps Brazil 10 of 40 in 1995, and
  * the only 1996 row. Asia, brass, and 1994 stay out.
  */
-class TestSqlQ8 extends AnyFlatSpec with Matchers with SqlBatch:
+class TestSqlQ8 extends AnyFlatSpec with Matchers with TpchQuerySuite:
 
   "query 8" should "divide Brazil volume by the year" in {
     val columnar = cells(columnar = true)
@@ -24,13 +24,7 @@ class TestSqlQ8 extends AnyFlatSpec with Matchers with SqlBatch:
     )
   }
 
-  private def cells(columnar: Boolean): List[Vector[Cell]] =
-    ScarletConf.set(base.copy(columnarExecution = columnar))
-    Sql.run(sql, tables) match
-      case SqlResult.Rows(result) => result.collect().toList.map(_.cells)
-      case SqlResult.Value(_, _) => fail("expected rows")
-
-  private def sql: String =
+  protected def sql: String =
     """select o_year,
       |sum(case when nation = 'BRAZIL' then volume else 0 end) / sum(volume) as mkt_share
       |from (
@@ -52,7 +46,7 @@ class TestSqlQ8 extends AnyFlatSpec with Matchers with SqlBatch:
       |group by o_year
       |order by o_year""".stripMargin
 
-  private def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, DistCollection[WideRow]] =
     Map(
       "part" -> columns(
         WideInput.ints("p_partkey", Array(1, 2)),
@@ -98,6 +92,3 @@ class TestSqlQ8 extends AnyFlatSpec with Matchers with SqlBatch:
         WideInput.strings("r_name", Array("AMERICA", "ASIA")),
       ),
     )
-
-  private def columns(inputs: WideInput*): DistCollection[WideRow] =
-    DistCollection.ofColumns(inputs.toVector, 1)

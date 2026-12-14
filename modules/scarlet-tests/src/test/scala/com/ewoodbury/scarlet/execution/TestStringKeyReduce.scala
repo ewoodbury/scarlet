@@ -6,6 +6,7 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.local.HashPartitioner
 import com.ewoodbury.scarlet.support.Check
@@ -23,9 +24,10 @@ class TestStringKeyReduce
     extends AnyFlatSpec
     with Matchers
     with BeforeAndAfterEach
-    with RowPathSupport:
+    with RowPathSupport
+    with ConfLifecycle:
 
-  private val original = ScarletConf.get
+  private val original = originalConf
   private val accent = "é"
   private val decomposed = "e\u0301"
   private val emoji = "😀"
@@ -41,11 +43,6 @@ class TestStringKeyReduce
       ),
     )
     ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(original)
-    ()
 
   "reduceByKey" should "match the row path for string keys from two dictionaries" in {
     val leftDictionary = dictionaryOf(leftRows)
@@ -291,23 +288,6 @@ class TestStringKeyReduce
   private def demand[A](collection: DistCollection[A]): Set[Int] =
     val op = ColumnarPlanner.lower(collection.plan).getOrElse(fail("expected a columnar plan"))
     ColumnUse.ordinals(op)
-
-  private def dictionaryOf(rows: Seq[(String, Int)]): Seq[String] =
-    BatchCodec.stringIntPairs(rows).columns.toList match
-      case (column: DictUtf8Column) :: _ => column.dictionary.toSeq
-      case other => fail(s"expected a dictionary, found $other")
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def nullKey(value: Int): (String, Int) = (null: String) -> value
-
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Null",
-    ),
-  )
-  private def erasedNullValue(key: String): (String, Int) =
-    Tuple2[String, Integer](key, null).asInstanceOf[(String, Int)]
 
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   private def hasNullKey(keys: Iterable[String]): Boolean =

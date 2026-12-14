@@ -1,6 +1,5 @@
 package com.ewoodbury.scarlet.execution
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.DistCollection
@@ -9,16 +8,8 @@ import com.ewoodbury.scarlet.core.*
 /** Executable inventory of the logical shapes selected by the columnar planner. */
 class TestColumnarContract
     extends AnyFlatSpec
-    with BeforeAndAfterEach
+    with ContractConfLifecycle
     with ColumnarContractFixture:
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    installContractConf()
-
-  override def afterEach(): Unit =
-    restoreContractConf()
-    ()
 
   "the columnar contract" should "cover every Plan case and pin accepted layouts and shapes" in {
     val accepted = acceptedCases

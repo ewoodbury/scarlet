@@ -6,6 +6,7 @@ import java.util.zip.CRC32
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
+import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.support.Check
 
 final class TestSpillStore extends AnyFunSuite with Matchers:
@@ -75,11 +76,6 @@ final class TestSpillStore extends AnyFunSuite with Matchers:
       Vector(column, ints),
       keys.length,
     )
-
-  private def utf8(batch: ColumnBatch): DictUtf8Column =
-    batch.columns.lift(0) match
-      case Some(column: DictUtf8Column) => column
-      case other => fail(s"expected Utf8Dict, got $other")
 
   private def int32(batch: ColumnBatch): Int32Column =
     batch.columns.lift(1) match

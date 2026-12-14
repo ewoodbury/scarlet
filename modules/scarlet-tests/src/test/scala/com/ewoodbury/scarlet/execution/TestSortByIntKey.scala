@@ -1,14 +1,12 @@
 package com.ewoodbury.scarlet.execution
 import java.util.concurrent.atomic.AtomicInteger
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
+import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
@@ -16,17 +14,9 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * stays null. Ties keep input order. The row path is the comparison for the same plan with
  * columnar execution off.
  */
-class TestSortByIntKey
-    extends AnyFlatSpec
-    with Matchers
-    with BeforeAndAfterEach
-    with RowPathSupport
-    with ConfLifecycle:
+class TestSortByIntKey extends SortByKeyLifecycle:
 
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ScarletConf.set(originalConf.copy(columnarExecution = true))
-    ScarletRuntime.get.shuffle.clear()
+  override def resetRuns(): Unit = ()
 
   "sortByIntKey" should "match the row path for distinct, duplicate, and negative keys" in {
     agree(Seq(4 -> 1, 1 -> 2, 3 -> 3, 2 -> 4))
@@ -608,21 +598,7 @@ class TestSortByIntKey
   private def effectiveKey(pair: (Int, Int)): Int =
     if (present(pair, 0)) storedInt(pair, 0) else 0
 
-  private def present(pair: (Int, Int), ordinal: Int): Boolean =
-    pair.productElement(ordinal) match
-      case _: java.lang.Integer => true
-      case _ => false
-
   private def storedInt(pair: (Int, Int), ordinal: Int): Int =
     pair.productElement(ordinal) match
       case key: java.lang.Integer => key.intValue()
       case other => fail(s"expected an int component, found $other")
-
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
-  private def intPair(key: java.lang.Integer, value: java.lang.Integer): (Int, Int) =
-    Tuple2(key, value).asInstanceOf[(Int, Int)]
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def noInt: java.lang.Integer = null
-
-  private def boxedInt(value: Int): java.lang.Integer = java.lang.Integer.valueOf(value)

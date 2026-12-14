@@ -1,14 +1,12 @@
 package com.ewoodbury.scarlet.execution
 import java.util.concurrent.atomic.AtomicInteger
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.ScarletConf
-import com.ewoodbury.scarlet.execution.SuiteFixtures.columnar
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
+import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.support.Check
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -24,20 +22,8 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 class TestIntLongKeys
     extends AnyFlatSpec
     with Matchers
-    with BeforeAndAfterEach
-    with RowPathSupport:
-
-  private val original = ScarletConf.get
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ScarletConf.set(original.copy(columnarExecution = true, threadPoolSize = 1))
-    ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(original)
-    ()
+    with RowPathSupport
+    with IntLongPairSupport:
 
   "keys and values" should "keep a null component of the widening" in {
     val widened = nullPairs.mapValues((value: Int) => value.toLong)
@@ -51,8 +37,8 @@ class TestIntLongKeys
     longComponent(values, 0) shouldBe 4L
     absent(component(values, 1)) shouldBe true
     longComponent(values, 2) shouldBe 7L
-    shape(widened.keys) shouldBe "Key(IntLongMapValue(Scan))"
-    shape(widened.values) shouldBe "Value(IntLongMapValue(Scan))"
+    shapeOrNone(widened.keys) shouldBe "Key(IntLongMapValue(Scan))"
+    shapeOrNone(widened.values) shouldBe "Value(IntLongMapValue(Scan))"
   }
 
   "present rows" should "match the row path for keys, values, filters, and a long map" in {
@@ -69,10 +55,10 @@ class TestIntLongKeys
     columnar(valued) shouldBe row(valued.collect().toList)
     columnar(rowFilter) shouldBe row(rowFilter.collect().toList)
     columnar(mapped) shouldBe row(mapped.collect().toList)
-    shape(keyed) shouldBe "FilterKey(IntLongMapValue(Scan))"
-    shape(valued) shouldBe "FilterValue(IntLongMapValue(Scan))"
-    shape(rowFilter) shouldBe "FilterRow(IntLongMapValue(Scan))"
-    shape(mapped) shouldBe "MapValue(IntLongMapValue(Scan))"
+    shapeOrNone(keyed) shouldBe "FilterKey(IntLongMapValue(Scan))"
+    shapeOrNone(valued) shouldBe "FilterValue(IntLongMapValue(Scan))"
+    shapeOrNone(rowFilter) shouldBe "FilterRow(IntLongMapValue(Scan))"
+    shapeOrNone(mapped) shouldBe "MapValue(IntLongMapValue(Scan))"
   }
 
   "filterValues" should "drop a null long, keep a null key, and call the predicate twice" in {
@@ -91,7 +77,7 @@ class TestIntLongKeys
     absent(pairComponent(got, 1, 0)) shouldBe true
     longComponentPair(got, 1) shouldBe 7L
     calls.get() shouldBe 2
-    shape(filtered) shouldBe "FilterValue(IntLongMapValue(Scan))"
+    shapeOrNone(filtered) shouldBe "FilterValue(IntLongMapValue(Scan))"
   }
 
   "filterKeys" should "drop a null key, keep a null long, and call the predicate twice" in {
@@ -108,7 +94,7 @@ class TestIntLongKeys
     intComponentPair(got, 1) shouldBe 2
     absent(pairComponent(got, 1, 1)) shouldBe true
     calls.get() shouldBe 2
-    shape(filtered) shouldBe "FilterKey(IntLongMapValue(Scan))"
+    shapeOrNone(filtered) shouldBe "FilterKey(IntLongMapValue(Scan))"
   }
 
   "a row filter" should "drop a null component without calling the predicate" in {
@@ -139,7 +125,7 @@ class TestIntLongKeys
     absent(pairComponent(got, 1, 1)) shouldBe true
     longComponentPair(got, 2) shouldBe 8L
     calls.get() shouldBe 2
-    shape(mapped) shouldBe "MapValue(IntLongMapValue(Scan))"
+    shapeOrNone(mapped) shouldBe "MapValue(IntLongMapValue(Scan))"
   }
 
   "other parents" should "stay empty" in {
@@ -174,17 +160,9 @@ class TestIntLongKeys
       1,
     )
 
-  private def shape(collection: DistCollection[_]): String =
-    ColumnarPlanner.lower(collection.plan).map(_.shape).getOrElse("none")
-
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
   private def pair(key: java.lang.Integer, value: java.lang.Integer): (Int, Int) =
     Tuple2(key, value).asInstanceOf[(Int, Int)]
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def absentInt: java.lang.Integer = null
-
-  private def intRef(value: Int): java.lang.Integer = java.lang.Integer.valueOf(value)
 
   @SuppressWarnings(
     Array(
@@ -195,17 +173,6 @@ class TestIntLongKeys
   )
   private def component[A](values: Seq[A], index: Int): Any =
     values.iterator.drop(index).next().asInstanceOf[AnyRef]
-
-  @SuppressWarnings(
-    Array(
-      "org.wartremover.warts.Any",
-      "org.wartremover.warts.AsInstanceOf",
-      "org.wartremover.warts.Null",
-      "org.wartremover.warts.Product",
-    ),
-  )
-  private def pairComponent(values: Seq[(Int, Long)], index: Int, ordinal: Int): Any =
-    values.iterator.drop(index).next().asInstanceOf[Product].productElement(ordinal)
 
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
   private def absent(value: Any): Boolean =

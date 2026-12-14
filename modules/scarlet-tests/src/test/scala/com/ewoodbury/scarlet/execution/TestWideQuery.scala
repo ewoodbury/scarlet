@@ -1,11 +1,9 @@
 package com.ewoodbury.scarlet.execution
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -14,23 +12,9 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  *
  * A null in either multiplied column contributes nothing. The plan is not a ledger row.
  */
-class TestWideQuery extends AnyFlatSpec with Matchers with BeforeAndAfterEach with ConfLifecycle:
+class TestWideQuery extends AnyFlatSpec with Matchers with WideSuiteSupport:
 
   private val rows = 4096
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(
-      originalConf.copy(
-        columnarExecution = true,
-        columnarBatchSize = 8192,
-        threadPoolSize = 2,
-        defaultShufflePartitions = 4,
-        spillEnabled = false,
-      ),
-    )
-    ScarletRuntime.get.shuffle.clear()
 
   "a wide product" should "sum the same longs on both paths" in {
     val planned = DistCollection

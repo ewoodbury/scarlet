@@ -1,6 +1,5 @@
 package com.ewoodbury.scarlet.execution
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.DistCollection
@@ -9,16 +8,8 @@ import com.ewoodbury.scarlet.core.{Partition, Plan}
 /** Empty typed sources keep a descriptor; a disagreeing descriptor is refused. */
 class TestColumnarEmptySources
     extends AnyFlatSpec
-    with BeforeAndAfterEach
+    with ContractConfLifecycle
     with ColumnarContractFixture:
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    installContractConf()
-
-  override def afterEach(): Unit =
-    restoreContractConf()
-    ()
 
   "the columnar contract" should "use source descriptors for empty primitive sources without changing empty results" in {
     val emptyInts = DistCollection.ofInts(Array.empty[Int], 2)

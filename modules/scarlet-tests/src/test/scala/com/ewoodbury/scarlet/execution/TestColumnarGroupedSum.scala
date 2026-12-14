@@ -1,5 +1,4 @@
 package com.ewoodbury.scarlet.execution
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.DistCollection
@@ -9,16 +8,8 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 /** Grouped-sum fusion and bounded take, outside the fixture lists. */
 class TestColumnarGroupedSum
     extends AnyFlatSpec
-    with BeforeAndAfterEach
+    with ContractConfLifecycle
     with ColumnarContractFixture:
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    installContractConf()
-
-  override def afterEach(): Unit =
-    restoreContractConf()
-    ()
 
   "the columnar contract" should "keep fused grouped sum action-level and bounded take on its accepted physical shape" in {
     // A pair map that stays (Int, Int) lowers. tryGroupedSum still fuses that map. The peel label

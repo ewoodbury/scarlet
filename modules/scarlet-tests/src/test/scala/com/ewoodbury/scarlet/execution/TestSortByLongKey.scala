@@ -1,13 +1,12 @@
 package com.ewoodbury.scarlet.execution
 import java.nio.file.Path
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
-import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
+import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -18,25 +17,11 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * Spill detail is [[TestRankSplitLongRuns]]. At or under the budget, and whenever spill is off,
  * the in-memory split runs and writes nothing.
  */
-class TestSortByLongKey
-    extends AnyFlatSpec
-    with Matchers
-    with BeforeAndAfterEach
-    with RowPathSupport:
+class TestSortByLongKey extends SortByKeyLifecycle:
 
-  private val originalConf = ScarletConf.get
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ScarletConf.set(originalConf.copy(columnarExecution = true))
-    ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
+  override def resetRuns(): Unit =
     RankSplitRuns.resetForTest()
     RankSplitLongRuns.resetForTest()
-    ()
 
   "sortByLongKey" should "match the row path for distinct, duplicate, and negative keys" in {
     agree(Seq(4L -> 1L, 1L -> 2L, 3L -> 3L, 2L -> 4L))
@@ -718,15 +703,6 @@ class TestSortByLongKey
     finally
       ScarletConf.set(saved)
       ScarletRuntime.get.shuffle.clear()
-
-  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Null"))
-  private def longPair(key: java.lang.Long, value: java.lang.Long): (Long, Long) =
-    Tuple2(key, value).asInstanceOf[(Long, Long)]
-
-  @SuppressWarnings(Array("org.wartremover.warts.Null"))
-  private def noLong: java.lang.Long = null
-
-  private def boxedLong(value: Long): java.lang.Long = java.lang.Long.valueOf(value)
 
   /** Copies both cells, including a null. `productElement` does not unbox. */
   @SuppressWarnings(

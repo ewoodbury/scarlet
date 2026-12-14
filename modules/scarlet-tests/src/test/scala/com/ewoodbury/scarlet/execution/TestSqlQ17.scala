@@ -5,12 +5,13 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.execution.SqlFixtures.columns
 
 /**
  * TPC-H 17. Yearly average is the small-quantity price divided by 7. The cutoff is 0.2 times the
  * average quantity of that part. A large line of the same part, and another brand, stay out.
  */
-class TestSqlQ17 extends AnyFlatSpec with Matchers with SqlBatch:
+class TestSqlQ17 extends AnyFlatSpec with Matchers with TpchQuerySuite:
 
   "query 17" should "divide the small brand price by seven" in {
     val (columnar, plain, shape) = both(sql, tables)
@@ -20,7 +21,7 @@ class TestSqlQ17 extends AnyFlatSpec with Matchers with SqlBatch:
     shape should not be "none"
   }
 
-  private def sql: String =
+  protected def sql: String =
     """select sum(l_extendedprice) / 7.0 as avg_yearly
       |from lineitem, part
       |where p_partkey = l_partkey
@@ -31,7 +32,7 @@ class TestSqlQ17 extends AnyFlatSpec with Matchers with SqlBatch:
       |  from lineitem
       |  where l_partkey = p_partkey)""".stripMargin
 
-  private def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, DistCollection[WideRow]] =
     Map(
       "part" -> columns(
         WideInput.ints("p_partkey", Array(1, 2)),
@@ -44,6 +45,3 @@ class TestSqlQ17 extends AnyFlatSpec with Matchers with SqlBatch:
         WideInput.decimals("l_extendedprice", 15, 2, Array(7000L, 8000L, 99900L)),
       ),
     )
-
-  private def columns(inputs: WideInput*): DistCollection[WideRow] =
-    DistCollection.ofColumns(inputs.toVector, 1)

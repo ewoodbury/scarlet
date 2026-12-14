@@ -8,7 +8,7 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.Sql
 
 /** A correlated min may join. A shared table name stays on the inner side. */
-class TestSqlMinJoin extends AnyFlatSpec with Matchers with SqlBatch with SqlCells:
+class TestSqlMinJoin extends AnyFlatSpec with Matchers with SqlBatch with SqlFixtureCells:
 
   "a joined min" should "keep each outer row at the inner minimum" in {
     run(minSql) shouldBe List(
@@ -76,13 +76,7 @@ class TestSqlMinJoin extends AnyFlatSpec with Matchers with SqlBatch with SqlCel
       |)""".stripMargin
 
   /** Columnar and row. The statement's order is the assertion. */
-  private def run(sql: String): List[Vector[Cell]] =
-    val columnar = cells(sql, columnar = true, tables)
-    val plain = cells(sql, columnar = false, tables)
-    columnar shouldBe plain
-    columnar
-
-  private def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, DistCollection[WideRow]] =
     Map(
       "part" -> SqlTables.ints("partkey", Array(1, 2)),
       "partsupp" -> DistCollection.ofColumns(

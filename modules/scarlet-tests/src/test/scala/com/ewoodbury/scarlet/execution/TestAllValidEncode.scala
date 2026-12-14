@@ -7,6 +7,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{BoolArrays, Partition, StringArrays}
+import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 
 /** Owned string and boolean encode against the iterable encoders. */
 class TestAllValidEncode extends AnyFlatSpec with Matchers:
@@ -58,11 +59,11 @@ class TestAllValidEncode extends AnyFlatSpec with Matchers:
     val absent = BatchCodec.stringElement(None)
     val iterable = DictUtf8Column.fromIterable(Seq("a", absent, ""))
     val nullable = DictUtf8Column.fromNullable(Seq(Some("a"), None, Some("")))
-    val boxed = utf8(only(SourceEncode.encodeStrings(Seq(Partition(Seq("a", absent, ""))))))
+    val boxed = utf8(onlyBatch(SourceEncode.encodeStrings(Seq(Partition(Seq("a", absent, ""))))))
     sameAbsent(iterable)
     sameAbsent(nullable)
     sameAbsent(boxed)
-    val decoded = only(SourceEncode.encodeStrings(Seq(Partition(Seq("a", absent, "")))))
+    val decoded = onlyBatch(SourceEncode.encodeStrings(Seq(Partition(Seq("a", absent, "")))))
     BatchCodec.decodeStrings(decoded) shouldBe Seq("a", absent, "")
   }
 
@@ -89,15 +90,17 @@ class TestAllValidEncode extends AnyFlatSpec with Matchers:
     utf8(batch).dictionary.toSeq shouldBe owned.dictionary.toSeq
     BatchCodec.decodeStrings(batch) shouldBe values.toSeq
 
-    val fromOwned = utf8(only(SourceEncode.encodeStrings(Seq(Partition(StringArrays(values))))))
-    val fromBoxed = utf8(only(SourceEncode.encodeStrings(Seq(Partition(values.toVector)))))
+    val fromOwned = utf8(
+      onlyBatch(SourceEncode.encodeStrings(Seq(Partition(StringArrays(values))))),
+    )
+    val fromBoxed = utf8(onlyBatch(SourceEncode.encodeStrings(Seq(Partition(values.toVector)))))
     fromOwned.codes.toSeq shouldBe owned.codes.toSeq
     fromOwned.dictionary.toSeq shouldBe owned.dictionary.toSeq
     fromOwned.validity.words.toSeq shouldBe owned.validity.words.toSeq
     fromBoxed.codes.toSeq shouldBe owned.codes.toSeq
     fromBoxed.dictionary.toSeq shouldBe owned.dictionary.toSeq
     fromBoxed.validity.words.toSeq shouldBe owned.validity.words.toSeq
-    val decoded = only(SourceEncode.encodeStrings(Seq(Partition(StringArrays(values)))))
+    val decoded = onlyBatch(SourceEncode.encodeStrings(Seq(Partition(StringArrays(values)))))
     BatchCodec.decodeStrings(decoded) shouldBe values.toSeq
 
   private def sameAbsent(column: DictUtf8Column): Unit =
@@ -119,15 +122,10 @@ class TestAllValidEncode extends AnyFlatSpec with Matchers:
     boxed.validity.words.toSeq shouldBe owned.validity.words.toSeq
     wrapped.validity.words.toSeq shouldBe owned.validity.words.toSeq
     BatchCodec.decodeBools(BatchCodec.copiedBools(values)) shouldBe values.toSeq
-    val encoded = only(SourceEncode.encodeBools(Seq(Partition(BoolArrays(values)))))
+    val encoded = onlyBatch(SourceEncode.encodeBools(Seq(Partition(BoolArrays(values)))))
     BatchCodec.decodeBools(encoded) shouldBe values.toSeq
     boolColumn(encoded).values.toSeq shouldBe expected
     boolColumn(encoded).validity.words.toSeq shouldBe owned.validity.words.toSeq
-
-  private def only(batches: Vector[ColumnBatch]): ColumnBatch =
-    batches match
-      case Vector(batch) => batch
-      case other => fail(s"expected one batch, got ${other.length}")
 
   private def utf8(batch: ColumnBatch): DictUtf8Column =
     batch.columns match

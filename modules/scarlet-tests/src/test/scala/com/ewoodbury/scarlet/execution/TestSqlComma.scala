@@ -8,7 +8,7 @@ import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.sql.Sql
 
 /** A comma join uses one where-clause equality and drops that right key. */
-class TestSqlComma extends AnyFlatSpec with Matchers with SqlBatch with SqlCells:
+class TestSqlComma extends AnyFlatSpec with Matchers with SqlBatch with SqlFixtureCells:
 
   "a comma join" should "keep the European parts" in {
     run(
@@ -67,13 +67,7 @@ class TestSqlComma extends AnyFlatSpec with Matchers with SqlBatch with SqlCells
   }
 
   /** Columnar and row. The statement's order is the assertion. */
-  private def run(sql: String): List[Vector[Cell]] =
-    val columnar = cells(sql, columnar = true, tables)
-    val plain = cells(sql, columnar = false, tables)
-    columnar shouldBe plain
-    columnar
-
-  private def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, DistCollection[WideRow]] =
     Map(
       "part" -> DistCollection.ofColumns(
         Vector(

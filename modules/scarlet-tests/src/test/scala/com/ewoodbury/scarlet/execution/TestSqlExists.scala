@@ -5,10 +5,9 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /** One exists inequality keeps each matching outer row, including a repeated copy. */
-class TestSqlExists extends AnyFlatSpec with Matchers with SqlBatch:
+class TestSqlExists extends AnyFlatSpec with Matchers with SqlBatch with SqlFixtureCells:
 
   "an exists inequality" should "keep a line with another supplier" in {
     run(existsSql) shouldBe List(
@@ -126,32 +125,7 @@ class TestSqlExists extends AnyFlatSpec with Matchers with SqlBatch:
       |and lineitem.receipt > lineitem.commit)
       |order by id""".stripMargin
 
-  /** Both paths. The statement's order is the assertion. */
-  private def run(sql: String): List[Vector[Cell]] = run(sql, tables)
-
-  private def run(
-      sql: String,
-      input: Map[String, DistCollection[WideRow]],
-  ): List[Vector[Cell]] =
-    val columnar = cells(sql, input, columnar = true)
-    val plainRows = cells(sql, input, columnar = false)
-    columnar shouldBe plainRows
-    columnar
-
-  private def cells(
-      sql: String,
-      input: Map[String, DistCollection[WideRow]],
-      columnar: Boolean,
-  ): List[Vector[Cell]] =
-    ScarletConf.set(base.copy(columnarExecution = columnar))
-    Sql.run(sql, input) match
-      case SqlResult.Rows(result) =>
-        val shape = ColumnarPlanner.lower(result.plan).map(_.shape).getOrElse("none")
-        if columnar then shape should not be "none"
-        result.collect().toList.map(_.cells)
-      case SqlResult.Value(_, _) => fail(s"expected rows: $sql")
-
-  private def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, DistCollection[WideRow]] =
     Map(
       "outerline" -> DistCollection.ofColumns(
         Vector(

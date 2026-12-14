@@ -1,5 +1,4 @@
 package com.ewoodbury.scarlet.execution
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.DistCollection
@@ -8,16 +7,8 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 /** Sort-merge, broadcast, and hash inner joins on the same pairs. */
 class TestColumnarJoinStrategies
     extends AnyFlatSpec
-    with BeforeAndAfterEach
+    with ContractConfLifecycle
     with ColumnarContractFixture:
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    installContractConf()
-
-  override def afterEach(): Unit =
-    restoreContractConf()
-    ()
 
   "the columnar contract" should "run sort-merge on the columnar path and broadcast beside it" in {
     val left = DistCollection(Seq(1 -> 10, 1 -> 11, 2 -> 20), 2)

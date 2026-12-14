@@ -24,20 +24,15 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * a second map above that filter, and a whole-row filter stay empty. `partitionBy` then this map
  * drops the hash, so `countByKey` is one global row per new key.
  */
-class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach with ConfLifecycle:
 
-  private val original = ScarletConf.get
+  private val original = originalConf
 
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
     ScarletRuntime.get.shuffle.clear()
     ScarletConf.set(original.copy(columnarExecution = true, threadPoolSize = 1))
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(original)
-    ()
 
   "mapIntKey" should "lower a key change, and a generic pair map should lower beside it" in {
     val mapped = present.mapIntKey(key => key % 100)

@@ -11,10 +11,7 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
  * scalar values match optimize off, the row path, and DuckDB.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals"))
-class TestSqlCountDistinctExpr extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
-
-  private def same(sql: String, expected: List[Vector[Cell]]): String =
-    agreePaths(sql, expected, tables)
+class TestSqlCountDistinctExpr extends AnyFlatSpec with SqlBatch with SqlFixtureCheck:
 
   private def sameValue(sql: String, expected: Long): String =
     val (columnar, shape) = value(sql, optimize = true)
@@ -52,7 +49,7 @@ class TestSqlCountDistinctExpr extends AnyFlatSpec with SqlBatch with SqlQueryCh
     same(sql, expected) should include("WideCompute")
   }
 
-  private def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, DistCollection[WideRow]] =
     Map(
       "dups" -> SqlTables.ints("id", Array(1, 1, 2, 2, 2, 3, 3)),
       "nullable_ids" -> DistCollection.ofColumns(

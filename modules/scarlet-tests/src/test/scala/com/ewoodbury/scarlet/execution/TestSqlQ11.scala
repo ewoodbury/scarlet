@@ -5,12 +5,13 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.execution.SqlFixtures.columns
 
 /**
  * TPC-H 11. Supply cost times available quantity, for Germany, above a fraction of that total. The
  * fraction is a decimal. A France row stays out. The value sort lowers onto Executor.
  */
-class TestSqlQ11 extends AnyFlatSpec with Matchers with SqlBatch:
+class TestSqlQ11 extends AnyFlatSpec with Matchers with TpchQuerySuite:
 
   "query 11" should "keep the German parts above the fraction" in {
     val (columnar, plain, shape) = both(sql, tables)
@@ -23,7 +24,7 @@ class TestSqlQ11 extends AnyFlatSpec with Matchers with SqlBatch:
     shape shouldBe "WideProject(WideSort(WideFilter2(WideGroupList(WideCompute(WideBroadcastJoin(WideProject(WideBroadcastJoin(Scan,Scan)),WideProject(WideFilter1(Scan))))))))"
   }
 
-  private def sql: String =
+  protected def sql: String =
     """select ps_partkey, sum(ps_supplycost * ps_availqty) as value
       |from partsupp, supplier, nation
       |where ps_suppkey = s_suppkey
@@ -38,7 +39,7 @@ class TestSqlQ11 extends AnyFlatSpec with Matchers with SqlBatch:
       |  and n_name = 'GERMANY')
       |order by value desc""".stripMargin
 
-  private def tables: Map[String, DistCollection[WideRow]] =
+  protected def tables: Map[String, DistCollection[WideRow]] =
     Map(
       "partsupp" -> columns(
         WideInput.ints("ps_partkey", Array(1, 2, 1)),
@@ -55,6 +56,3 @@ class TestSqlQ11 extends AnyFlatSpec with Matchers with SqlBatch:
         WideInput.strings("n_name", Array("GERMANY", "FRANCE")),
       ),
     )
-
-  private def columns(inputs: WideInput*): DistCollection[WideRow] =
-    DistCollection.ofColumns(inputs.toVector, 1)
