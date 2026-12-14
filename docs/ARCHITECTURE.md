@@ -29,9 +29,11 @@ Two vocabularies, separated at the module level:
   `DistCollection` transformations only prepend nodes; nothing runs until an action.
 - **Physical** (`scarlet-execution`): `StageGraph` — stages, dependencies, shuffle boundaries.
   Narrow operations are fused into stages; wide operations become shuffle stages carrying a
-  structured `WideOp` record. `PhysicalPlanner` builds and interprets a separate `PhysicalOp`
-  tree for eligible plans; selection and fusion are documented under "Columnar completion
-  contract" below, and declared-apply and boolean-pipeline details in `FunctionWitness` and
+  structured `WideOp` record. `PhysicalPlanner` is the one planner: it lowers an eligible plan
+  to a separate `PhysicalOp` tree through the family planners `PlanNarrow`, `PlanJoin`,
+  `PlanAggregate`, and `PlanSort` on the shared binder core `PlanInfo`, and `Executor`
+  interprets that tree through the `Run*` files. Selection and fusion are documented under
+  "Columnar completion contract" below, and declared-apply and boolean-pipeline details in `FunctionWitness` and
   `BoolPipeline`.
 
 The rule: `Plan` is legal in the compiler (`StageBuilder` reads it to compile), illegal in the
