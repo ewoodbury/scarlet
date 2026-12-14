@@ -226,7 +226,7 @@ private[execution] object PlanAggregate:
    * One filter of the triple row, the triple key, or either triple value, between the project and
    * that join, stays in place. One key or value filter immediately above the project is kept. A
    * second filter stays on the row path. An int inner hash, broadcast, or sort-merge join is
-   * [[JoinAggregateBinding]]: a count of a hash join, with no extra exchange and no inserted
+   * [[PlanJoin.countThroughProbe]]: a count of a hash join, with no extra exchange and no inserted
    * project. [[Layout.AssumedIntLong]] is not the pair arm.
    */
   def count(child: PhysicalOp): Option[PhysicalOp] =
@@ -234,7 +234,7 @@ private[execution] object PlanAggregate:
       case Some(projected) => Some(countNode(projected))
       case None if countIntLongProject(child) => Some(countNode(child))
       case None if intLongValue(child) => Some(countNode(child))
-      case None => JoinAggregateBinding.count(child).orElse(countFromTag(child))
+      case None => PlanJoin.countThroughProbe(child).orElse(countFromTag(child))
 
   /**
    * `reduceByKey` for the pair layouts the columnar kernels accept.

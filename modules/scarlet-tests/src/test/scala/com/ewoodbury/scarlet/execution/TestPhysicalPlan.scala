@@ -295,7 +295,7 @@ class TestPhysicalPlan
       case other => fail(s"planner did not build the right side: $other")
 
     ColumnarPlanner.partitioning(plan).map(_.numPartitions) shouldBe Some(3)
-    ColumnarPlanner
+    PlanInfo
       .infoOf(
         PhysicalOp
           .TypedJoin(
@@ -307,7 +307,7 @@ class TestPhysicalPlan
           ),
       )
       .numPartitions shouldBe 1
-    ColumnarPlanner
+    PlanInfo
       .infoOf(
         PhysicalOp
           .TypedJoin(

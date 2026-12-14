@@ -18,9 +18,111 @@ import PlanNarrow.ElementStep
     "org.wartremover.warts.Any",
     "org.wartremover.warts.AsInstanceOf",
     "org.wartremover.warts.Throw",
+    "org.wartremover.warts.Null",
   ),
 )
-object ColumnarPlanner extends ColumnarPlannerNodes:
+object ColumnarPlanner:
+
+  /**
+   * Lower `plan` when a parent can wrap it. [[PlanSort.acceptsAsChild]] refuses a sort, so this
+   * does not wrap one. [[filterOverKeySort]] is the exception for one filter over an int, long, or
+   * string key sort, and only when that key column is fully present. A join, aggregate, or
+   * projection above a sort stays on the row path.
+   */
+  private def lowerChild(plan: Plan[_]): Option[PhysicalOp] =
+    lowerPlan(plan).filter(PlanSort.acceptsAsChild)
+
+  private def lowerPlanNode(plan: Plan[_]): Option[PhysicalOp] = plan match
+    case Plan.RelOp(Rel.Union(_, _, Some(_)), Vector(left, right)) =>
+      // A key map can still hold a null key. Union would publish it, and the pair decoder
+      // rejects a clear bit. That shape stays on the row path.
+      PlanSort.lower(left, right, lowerChild).filterNot(MapIntKey.inTree)
+    case Plan.RelOp(Rel.Distinct(_, Some(_)), Vector(source)) =>
+      lowerChild(source).flatMap(PlanSort.apply)
+    case Plan.RelOp(Rel.Intersect(_, _, all, Some(_)), Vector(left, right)) =>
+      (lowerChild(left), lowerChild(right)) match
+        case (Some(leftOp), Some(rightOp)) => PlanSort.intersect(leftOp, rightOp, all)
+        case _ => None
+    case Plan.RelOp(Rel.Except(_, _, all, Some(_)), Vector(left, right)) =>
+      (lowerChild(left), lowerChild(right)) match
+        case (Some(leftOp), Some(rightOp)) => PlanSort.except(leftOp, rightOp, all)
+        case _ => None
+    case plan if PlanJoin.isJoin(plan) => PlanJoin.lower(plan, lowerChild)
+    case Plan.RelOp(Rel.Sort(_, _, Some(kind)), Vector(source)) =>
+      PlanSort.lowerKind(kind, source, lowerPlan)
+    case Plan.RelOp(Rel.Aggregate(_, _, _, Some(kind)), Vector(source)) =>
+      kind match
+        case AggKind.GroupByKey =>
+          lowerChild(source).flatMap(PlanAggregate.group)
+        case AggKind.CountByKey =>
+          PlanAggregate.planCount(source, lowerChild)
+        case AggKind.ReduceByKey(fn) =>
+          JoinProbeAggregate
+            .lower(source, fn, lowerChild)
+            .orElse(PlanAggregate.planReduce(source, fn, lowerChild))
+        case AggKind.CountSumInt | AggKind.CountSumLong | AggKind.CountSumString |
+            AggKind.CountSumIntLong =>
+          PlanAggregate.planCountSum(source, kind, lowerChild)
+        case AggKind.Extremum(minimum) =>
+          PlanAggregate.planExtremum(source, minimum, lowerChild)
+    case Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Key)), Vector(grouped)) =>
+      grouped match
+        case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), Vector(source)) =>
+          PlanAggregate.groupKeys(source, lowerChild)
+        case source =>
+          PlanAggregate.project(source, 0, lowerChild)
+    case Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Value)), Vector(source)) =>
+      PlanAggregate.project(source, 1, lowerChild)
+    case Plan.RelOp(rel, sources) if sources.nonEmpty =>
+      val (op, rest) = RelStage.physical(rel, sources)
+      if rest.nonEmpty then None else op
+    case _: Plan.RelOp[?] => None
+    case other => PlanNarrow.lower(other, lowerChild)
+
+  /**
+   * Runs `body` with `query` visible to [[batchSize]], [[parallelism]], and [[shuffleWidth]], and
+   * with [[MorselScheduler]] object methods bound to [[QueryContext.morsels]]. Layout and kernel
+   * helpers still take `Plan => Option[PhysicalOp]`, so the active query is scoped here rather
+   * than added to that function type. Nested calls restore the previous query and executor.
+   * Outside this scope those helpers read `ScarletConf.get`, and morsel work uses the process
+   * compatibility pool, which is what tests and benches that call them directly expect.
+   */
+  private[execution] def inQuery[A](query: QueryContext)(body: => A): A =
+    MorselScheduler.using(query.morsels) {
+      val previous = activeQuery.get()
+      activeQuery.set(query)
+      try QueryContext.withMetrics(query)(body)
+      finally
+        if previous == null then activeQuery.remove() else activeQuery.set(previous)
+    }
+
+  private val activeQuery = new ThreadLocal[QueryContext]
+
+  private[execution] def activeQueryContext: QueryContext =
+    val query = activeQuery.get()
+    if query == null then QueryContext.compatibility else query
+
+  private[execution] def activeConf: ScarletConf =
+    activeQueryContext.conf
+
+  private[execution] def batchSize: Int =
+    val size = activeConf.columnarBatchSize
+    require(size > 0, s"columnar batch size must be positive, got $size")
+    size
+
+  private[execution] def parallelism: Int =
+    val workers = activeConf.threadPoolSize
+    require(workers > 0, s"thread pool size must be positive, got $workers")
+    workers
+
+  /**
+   * Shuffle width of the query currently inside [[ColumnarPlanner.lower]] or a try-path. Outside
+   * that scope this is `ScarletConf.get.defaultShufflePartitions`.
+   */
+  private[execution] def shuffleWidth: Int =
+    val width = activeConf.defaultShufflePartitions
+    require(width > 0, s"shuffle partitions must be positive, got $width")
+    width
 
   /**
    * Layout of an accepted plan, without running it. A plan is accepted when [[lower]] returns a
@@ -46,7 +148,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
       query: QueryContext,
   ): Option[PartitioningInfo] =
     inQuery(query) {
-      accepted(plan, query).map(infoOf)
+      accepted(plan, query).map(PlanInfo.infoOf)
     }
 
   /**
@@ -778,7 +880,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
       plan: Plan[_],
       query: QueryContext,
   ): Option[PhysicalOp] =
-    lower(plan, query).filter(op => infoOf(op).invalidReason.isEmpty)
+    lower(plan, query).filter(op => PlanInfo.infoOf(op).invalidReason.isEmpty)
 
   /**
    * Partition count when `op` keeps input order and the input partition count. `None` is an
@@ -787,7 +889,7 @@ object ColumnarPlanner extends ColumnarPlannerNodes:
    * partitions, and `take` decodes that prefix. `take` must not read one partition of a wide op
    * and present it as the result.
    */
-  override protected def lowerPlan(plan: Plan[_]): Option[PhysicalOp] =
+  private def lowerPlan(plan: Plan[_]): Option[PhysicalOp] =
     val (peeled, steps) = PlanNarrow.elementSteps(plan, Int.MaxValue)
     // A map or filter peels off a typed aggregate or a typed sort and leaves the rel as the base.
     steps match

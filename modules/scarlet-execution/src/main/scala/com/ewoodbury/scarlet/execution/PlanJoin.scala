@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.core.{JoinPlace, Plan, Rel}
+import com.ewoodbury.scarlet.core.{AggKind, JoinPlace, Plan, Rel}
+import com.ewoodbury.scarlet.execution.schema.ColumnBinding.{Operator, ReducerWitness}
 import com.ewoodbury.scarlet.execution.schema.{Layout as Columns, *}
 
 /**
@@ -134,8 +135,8 @@ private[execution] object PlanJoin:
    * Not [[acceptsShuffleHash]], and not its complement: no hint and shuffle-hash stay on that
    * predicate. Collect of these hints still lowers to [[PhysicalOp.SortMergeJoin]] and
    * [[PhysicalOp.BroadcastJoin]]. [[PlanAggregate.reduce]] and [[PlanAggregate.count]] build the
-   * hash-join node under a triple project. [[JoinAggregateBinding]] builds that same hash join for
-   * an unmapped count, with no project.
+   * hash-join node under a triple project. [[countThroughProbe]] builds that same hash join for an
+   * unmapped count, with no project.
    */
   private[execution] def hintedInnerHashed(strategy: Option[Plan.JoinStrategy]): Boolean =
     strategy match
@@ -391,3 +392,48 @@ private[execution] object PlanJoin:
   private def exchanged(op: PhysicalOp): PhysicalOp = op match
     case present: PhysicalOp.Exchange => present
     case other => PhysicalOp.Exchange(other)
+
+  // Count through a probe (formerly JoinAggregateBinding).
+
+  /**
+   * Count through the probe when the binder tags `child` [[KernelChoice.CountThroughProbe]].
+   *
+   * `child` is the lowered join. The selection on this [[Bound]] is empty: a slot above the join
+   * stays on the child [[PlanAggregate.count]] sees, and this does not drop it.
+   */
+  def countThroughProbe(child: PhysicalOp): Option[PhysicalOp] =
+    val bound = Bound.of(child, Vector.empty, ReducerWitness.NotApplicable)
+    probeChoice(bound) match
+      case Some(KernelChoice.CountThroughProbe) =>
+        probeHashed(child).map(PhysicalOp.Agg(_, AggForm.CountByKey, AggKind.CountByKey))
+      case _ => None
+
+  /** Tag [[ColumnBinding]] returns for a join [[Bound]]. [[Output.Opaque]] is no tag. */
+  private def probeChoice(bound: Bound): Option[KernelChoice] = bound.output match
+    case Output.Columns(columns) =>
+      ColumnBinding.choose(
+        columns,
+        Operator.CountByKey,
+        bound.reducer,
+        Bound.nulls(bound),
+        Bound.side(bound),
+      )
+    case Output.IntLongPairs(_) | Output.Opaque(_) => None
+
+  /**
+   * An int inner hash join of two exchanges, or a hinted sort-merge or broadcast rewritten to one.
+   *
+   * A filter above the join does not match, so the predicate is not dropped. One side that is not
+   * an exchange does not match. Outer classes do not match; the binder already refused them from
+   * [[com.ewoodbury.scarlet.execution.schema.NullPolicy.Absence]].
+   */
+  private def probeHashed(op: PhysicalOp): Option[PhysicalOp] = op match
+    case join @ PhysicalOp.TypedJoin(
+          PhysicalOp.Exchange(_),
+          PhysicalOp.Exchange(_),
+          KernelChoice.HashJoin,
+          _,
+          _,
+        ) =>
+      Some(join)
+    case other => hashedInner(other)
