@@ -3,7 +3,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{AggKind, Partition, Plan, TypedAggregate, TypedJoin}
+import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.PlanInfo.{Operator, ReducerWitness}
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -37,7 +37,7 @@ class TestAggregateBinding extends AnyFlatSpec with Matchers:
     (row: (Int, (Int, Int))) => (row._1, row._2._1.toLong),
   )
   private val keyAboveProject: Plan[(Int, Long)] =
-    Plan.FilterKeysOp(projected, (key: Int) => key > 0)
+    TypedKeyValue.filterSlot(projected, ColumnPick.Key, (key: Int) => key > 0)
   private val addLongs: (Long, Long) => Long = (left, right) => left + right
 
   "countByKey" should "keep today's root when the binder tag matches" in {
@@ -47,7 +47,7 @@ class TestAggregateBinding extends AnyFlatSpec with Matchers:
   }
 
   it should "keep a compiled key filter on today's count" in {
-    val filtered = Plan.FilterKeysOp(pairs, (key: Int) => key > 0)
+    val filtered = TypedKeyValue.filterSlot(pairs, ColumnPick.Key, (key: Int) => key > 0)
     val plan = TypedAggregate.count(filtered)
     lowered(plan).shape shouldBe "CountByKey(Exchange(FilterKey(Scan)))"
   }
@@ -65,8 +65,9 @@ class TestAggregateBinding extends AnyFlatSpec with Matchers:
   }
 
   it should "refuse a slot stack above an int-long project" in {
-    val values = Plan.FilterValuesOp(projected, (value: Long) => value >= 0L)
-    val stacked = Plan.FilterKeysOp(values, (key: Int) => key > 0)
+    val values =
+      TypedKeyValue.filterSlot(projected, ColumnPick.Value, (value: Long) => value >= 0L)
+    val stacked = TypedKeyValue.filterSlot(values, ColumnPick.Key, (key: Int) => key > 0)
     PhysicalPlanner.lower(TypedAggregate.count(stacked)).shouldBeEmpty
   }
 
@@ -110,7 +111,7 @@ class TestAggregateBinding extends AnyFlatSpec with Matchers:
 
   it should "keep a filtered int reduce and a probe sum" in {
     val filtered = TypedAggregate.reduce(
-      Plan.FilterValuesOp(pairs, (value: Int) => value > 0),
+      TypedKeyValue.filterSlot(pairs, ColumnPick.Value, (value: Int) => value > 0),
       (left: Int, right: Int) => left + right,
     )
     lowered(filtered).shape shouldBe "HashAggregate(Exchange(FilterValue(Scan)))"
@@ -121,8 +122,8 @@ class TestAggregateBinding extends AnyFlatSpec with Matchers:
 
   it should "admit a slot stack above mapIntKey and leave the filter plan empty" in {
     val mapped = Plan.MapIntKeyOp(pairs, (key: Int) => key + 1)
-    val once = Plan.FilterKeysOp(mapped, (key: Int) => key > 0)
-    val twice = Plan.FilterKeysOp(once, (key: Int) => key < 10)
+    val once = TypedKeyValue.filterSlot(mapped, ColumnPick.Key, (key: Int) => key > 0)
+    val twice = TypedKeyValue.filterSlot(once, ColumnPick.Key, (key: Int) => key < 10)
     PhysicalPlanner.lower(twice).shouldBeEmpty
     val counted = lowered(TypedAggregate.count(twice))
     counted.shape shouldBe "CountByKey(Exchange(FilterKey(FilterKey(MapKey(Scan)))))"

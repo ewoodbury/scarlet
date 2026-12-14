@@ -1,21 +1,17 @@
 package com.ewoodbury.scarlet.execution
-import com.ewoodbury.scarlet.core.{Partition, Plan, TypedJoin}
-import com.ewoodbury.scarlet.execution.PlanInfo.{
-  NullAdmission,
-  Operator,
-  ReducerWitness,
-  Side,
-}
+import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.execution.PlanInfo.{NullAdmission, Operator, ReducerWitness, Side}
 import com.ewoodbury.scarlet.execution.schema.*
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
  * Filters lower through [[PhysicalPlanner.lower]]: the shape string and the [[PhysicalOp.Filter]]
- * root pin the kernel [[PlanInfo]] tagged, and a plan that stays [[scala.None]] is one the
- * binder refused. The binder-only facts stay here: the synthetic Kind.Pairs child
- * [[FilterBinding.slot]] refuses without a plan, the one-slot-above-an-int-long-project case keeps
- * the [[PlanInfo.choose]] cell for the layout the binder refuses, and the unprojected-join
- * case keeps the filterValues cell, which no plan in the suite reaches.
+ * root pin the kernel [[PlanInfo]] tagged, and a plan that stays [[scala.None]] is one the binder
+ * refused. The binder-only facts stay here: the synthetic Kind.Pairs child [[FilterBinding.slot]]
+ * refuses without a plan, the one-slot-above-an-int-long-project case keeps the
+ * [[PlanInfo.choose]] cell for the layout the binder refuses, and the unprojected-join case keeps
+ * the filterValues cell, which no plan in the suite reaches.
  */
 class TestFilterBinding extends BindingSources:
 
@@ -44,7 +40,7 @@ class TestFilterBinding extends BindingSources:
       Seq(
         BindingCases.Case(
           "int filterKeys",
-          Plan.FilterKeysOp(intPairs, (key: Int) => key > 0),
+          TypedKeyValue.filterSlot(intPairs, ColumnPick.Key, (key: Int) => key > 0),
           "FilterKey(Scan)",
           filter,
         ),
@@ -57,7 +53,7 @@ class TestFilterBinding extends BindingSources:
       Seq(
         BindingCases.Case(
           "int filterValues",
-          Plan.FilterValuesOp(intPairs, (value: Int) => value > 0),
+          TypedKeyValue.filterSlot(intPairs, ColumnPick.Value, (value: Int) => value > 0),
           "FilterValue(Scan)",
           filter,
         ),
@@ -69,13 +65,13 @@ class TestFilterBinding extends BindingSources:
         ),
         BindingCases.Case(
           "long filterKeys",
-          Plan.FilterKeysOp(longPairs, (key: Long) => key > 0L),
+          TypedKeyValue.filterSlot(longPairs, ColumnPick.Key, (key: Long) => key > 0L),
           "FilterKey(Scan)",
           filter,
         ),
         BindingCases.Case(
           "string filterKeys",
-          Plan.FilterKeysOp(stringPairs, (key: String) => key.nonEmpty),
+          TypedKeyValue.filterSlot(stringPairs, ColumnPick.Key, (key: String) => key.nonEmpty),
           "FilterKey(Scan)",
           filter,
         ),
@@ -115,7 +111,9 @@ class TestFilterBinding extends BindingSources:
   }
 
   it should "keep one slot above an int-long project the binder refuses" in {
-    val lowered = PhysicalPlanner.lower(Plan.FilterKeysOp(projected, (key: Int) => key > 0))
+    val lowered = PhysicalPlanner.lower(
+      TypedKeyValue.filterSlot(projected, ColumnPick.Key, (key: Int) => key > 0),
+    )
     lowered.map(_.shape) shouldBe Some(
       "FilterKey(Project(HashJoin(Exchange(Scan), Exchange(Scan))))",
     )
@@ -136,7 +134,7 @@ class TestFilterBinding extends BindingSources:
       )
       .shouldBeEmpty
     PhysicalPlanner
-      .lower(Plan.FilterValuesOp(projected, (value: Long) => value >= 0L))
+      .lower(TypedKeyValue.filterSlot(projected, ColumnPick.Value, (value: Long) => value >= 0L))
       .isDefined shouldBe true
   }
 
@@ -157,7 +155,7 @@ class TestFilterBinding extends BindingSources:
       )
       .shouldBeEmpty
     PhysicalPlanner
-      .lower(Plan.FilterKeysOp(joined, (key: Int) => key > 0))
+      .lower(TypedKeyValue.filterSlot(joined, ColumnPick.Key, (key: Int) => key > 0))
       .shouldBeEmpty
     val row =
       PhysicalPlanner.lower(Plan.FilterOp(joined, (pair: (Int, (Int, Int))) => pair._1 > 0))
@@ -167,6 +165,27 @@ class TestFilterBinding extends BindingSources:
     row match
       case Some(PhysicalOp.Filter(_, PhysicalOp.Slot.TripleRow, _)) => ()
       case other => fail(s"expected a triple-row filter, got $other")
+  }
+
+  "FilterBinding" should "store filterKeys and filterValues as Rel slot filters" in {
+    val pairs = DistCollection.ofIntPairs(Array(1, 2), Array(10, 20), 1)
+    pairs.filterKeys((key: Int) => key > 0).plan match
+      case Plan.RelOp(
+            Rel.FilterOpaque(Rel.ElemScan(_), _, Some(ColumnPick.Key)),
+            Vector(source),
+          ) =>
+        source shouldBe pairs.plan
+      case other => fail(s"expected a key slot filter, got $other")
+    pairs.filterValues((value: Int) => value > 0).plan match
+      case Plan.RelOp(
+            Rel.FilterOpaque(Rel.ElemScan(_), _, Some(ColumnPick.Value)),
+            Vector(source),
+          ) =>
+        source shouldBe pairs.plan
+      case other => fail(s"expected a value slot filter, got $other")
+    DistCollection.ofInts(Array(1, 2, 3), 1).filter((value: Int) => value > 1).plan match
+      case Plan.RelOp(Rel.FilterOpaque(Rel.ElemScan(_), _, None), _) => ()
+      case other => fail(s"expected an element filter without a pick, got $other")
   }
 
   private def filter(op: PhysicalOp): Unit = op match

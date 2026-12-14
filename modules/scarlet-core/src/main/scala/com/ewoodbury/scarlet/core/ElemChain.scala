@@ -49,7 +49,7 @@ private[scarlet] object ElemChain:
   private def isChain(rel: Rel): Boolean = rel match
     case Rel.ElemScan(_) => true
     case Rel.Project(input, _, None) => isChain(input)
-    case Rel.FilterOpaque(input, _) => isChain(input)
+    case Rel.FilterOpaque(input, _, None) => isChain(input)
     case _ => false
 
   private def opaque(fn: AnyRef, kind: ColumnKind): Expr =

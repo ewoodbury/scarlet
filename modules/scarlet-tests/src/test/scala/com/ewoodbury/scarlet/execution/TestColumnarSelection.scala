@@ -7,7 +7,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.{DictionaryStringPredicate, DistCollection}
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{ExecutionService, Partition, Plan, ScarletConf, TypedKeyValue}
+import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
 
@@ -227,7 +227,7 @@ class TestColumnarSelection
 
   it should "count an empty partition as zero and keep the other partition" in {
     val source = emptyPairSource
-    val filtered = Plan.FilterKeysOp(source, (key: Int) => key > 1)
+    val filtered = TypedKeyValue.filterSlot(source, ColumnPick.Key, (key: Int) => key > 1)
     DistCollection(filtered).count() shouldBe 1L
     TypedActs.tryCount(filtered) shouldBe Some(1L)
     TypedActs.tryCount(filtered) shouldBe Some(rowLong(DistCollection(filtered).count()))
@@ -371,7 +371,7 @@ class TestColumnarSelection
 
   it should "sum an empty partition as zero and keep the other partition" in {
     val source = emptyPairSource
-    val filtered = Plan.FilterKeysOp(source, (key: Int) => key > 1)
+    val filtered = TypedKeyValue.filterSlot(source, ColumnPick.Key, (key: Int) => key > 1)
     val values = TypedKeyValue.values(filtered)
     val keys = TypedKeyValue.keys(filtered)
 

@@ -8,10 +8,10 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 /**
  * `groupByKey`, `distinct`, `keys`, and `values` lower through [[PhysicalPlanner.lower]]: the
  * shape string and the root class (an [[AggForm.GroupByKey]] agg, a [[PhysicalOp.Dedupe]], a
- * [[PhysicalOp.Column]]) pin the kernel [[PlanInfo]] tagged, and a plan that stays
- * [[scala.None]] is one the binder refused. A map above the group stays [[AggForm.GroupedDecode]];
- * it is not a columnar project over that decode. The binder-only facts stay here: the synthetic
- * column, Kind.Pairs, and Kind.Ints children [[PlanAggregate.group]], [[PlanSort.apply]], and
+ * [[PhysicalOp.Column]]) pin the kernel [[PlanInfo]] tagged, and a plan that stays [[scala.None]]
+ * is one the binder refused. A map above the group stays [[AggForm.GroupedDecode]]; it is not a
+ * columnar project over that decode. The binder-only facts stay here: the synthetic column,
+ * Kind.Pairs, and Kind.Ints children [[PlanAggregate.group]], [[PlanSort.apply]], and
  * [[PlanAggregate.project]] refuse without a plan.
  */
 class TestGroupBinding extends BindingSources:
@@ -178,7 +178,7 @@ class TestGroupBinding extends BindingSources:
   }
 
   it should "keep accepted long, string, and mapIntKey projections" in {
-    val slotted = Plan.FilterKeysOp(mapIntKey, (key: Int) => key > 0)
+    val slotted = TypedKeyValue.filterSlot(mapIntKey, ColumnPick.Key, (key: Int) => key > 0)
     BindingCases.run(
       Seq(
         BindingCases.Case("long keys", TypedKeyValue.keys(longPairs), "Key(Scan)", aColumn),

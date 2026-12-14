@@ -4,7 +4,7 @@ import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.api.IntJoinTriplePredicate
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.core.{ColumnPick, Plan, Rel}
 
 /**
  * One compiled filter stack.
@@ -251,17 +251,16 @@ private[execution] object PredicatePlan:
   private def pairStack(plan: Plan[_]): PhysicalOp = plan match
     case Plan.FilterOp(source, keep) =>
       PhysicalOp.Filter(pairStack(source), PhysicalOp.Slot.Row, keep)
-    case Plan.FilterKeysOp(source, keep) =>
+    case Plan.RelOp(Rel.FilterOpaque(_, keep, Some(ColumnPick.Key)), Vector(source)) =>
       PhysicalOp.Filter(pairStack(source), PhysicalOp.Slot.Key, keep)
-    case Plan.FilterValuesOp(source, keep) =>
+    case Plan.RelOp(Rel.FilterOpaque(_, keep, Some(ColumnPick.Value)), Vector(source)) =>
       PhysicalOp.Filter(pairStack(source), PhysicalOp.Slot.Value, keep)
     case _ => PhysicalOp.Scan(PhysicalOp.Kind.Pairs, Seq.empty)
 
   @tailrec
   private def filterBase(plan: Plan[_]): Plan[_] = plan match
     case Plan.FilterOp(source, _) => filterBase(source)
-    case Plan.FilterKeysOp(source, _) => filterBase(source)
-    case Plan.FilterValuesOp(source, _) => filterBase(source)
+    case Plan.RelOp(Rel.FilterOpaque(_, _, Some(_)), Vector(source)) => filterBase(source)
     case _ => plan
 
   // Both are fallback signals: the planner catches ColumnarFallback and returns None, which

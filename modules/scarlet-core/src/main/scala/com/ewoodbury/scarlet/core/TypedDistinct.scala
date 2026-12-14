@@ -43,7 +43,7 @@ private[scarlet] object TypedDistinct:
    */
   private def elementRel(rel: Rel): Boolean = rel match
     case Rel.ElemScan(_) => true
-    case Rel.FilterOpaque(input, _) => elementRel(input)
+    case Rel.FilterOpaque(input, _, None) => elementRel(input)
     case Rel.Filter(input, _, _) => elementRel(input)
     case Rel.Project(input, Vector((Expr.Opaque(_, _, _, _), _)), _) => elementRel(input)
     // A picked project is the element keys or values node, so it is element even when its input

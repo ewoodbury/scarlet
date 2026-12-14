@@ -438,14 +438,14 @@ final case class DistCollection[A](plan: Plan[A]):
    * DistCollection representing the filtered result. Does not trigger computation.
    */
   def filterKeys[K, V](p: K => Boolean)(using ev: A =:= (K, V)): DistCollection[(K, V)] =
-    DistCollection(Plan.FilterKeysOp(kvPlan, p))
+    DistCollection(TypedKeyValue.filterSlot(kvPlan, ColumnPick.Key, p))
 
   /**
    * Transformation: Filters the elements of the collection by the values. Returns a new
    * DistCollection representing the filtered result. Does not trigger computation.
    */
   def filterValues[K, V](p: V => Boolean)(using ev: A =:= (K, V)): DistCollection[(K, V)] =
-    DistCollection(Plan.FilterValuesOp(kvPlan, p))
+    DistCollection(TypedKeyValue.filterSlot(kvPlan, ColumnPick.Value, p))
 
   /**
    * Filters an int join result by its key. This explicit form can filter the three join columns

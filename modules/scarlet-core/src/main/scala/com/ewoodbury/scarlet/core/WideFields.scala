@@ -38,7 +38,7 @@ private[scarlet] object WideFields:
     case Rel.Scan(_, _) => None
     // An element chain reads one element, not a wide row, so it has no wide fields.
     case Rel.ElemScan(_) => None
-    case Rel.FilterOpaque(input, _) => knownRel(input)
+    case Rel.FilterOpaque(input, _, _) => knownRel(input)
     case Rel.Filter(input, _, _) => knownRel(input)
     case Rel.Project(_, _, Some(_)) => None
     case Rel.Project(input, spec, None) =>

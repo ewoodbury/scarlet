@@ -19,7 +19,7 @@ object RelOf:
    */
   def columnTree(rel: Rel): Boolean = rel match
     case Rel.Scan(_, _) => true
-    case Rel.ElemScan(_) | Rel.FilterOpaque(_, _) => false
+    case Rel.ElemScan(_) | Rel.FilterOpaque(_, _, _) => false
     case Rel.Filter(input, _, _) => columnTree(input)
     case Rel.Project(_, _, Some(_)) => false
     case Rel.Project(input, spec, None) if spec.exists(pair => Expr.opaque(pair._1)) => false

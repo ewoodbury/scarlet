@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.columnar.{ColumnarFallback, Selection}
-import com.ewoodbury.scarlet.core.{AggKind, Plan}
+import com.ewoodbury.scarlet.core.{AggKind, ColumnPick, Plan, Rel}
 import com.ewoodbury.scarlet.execution.PlanInfo.{Operator, ReducerWitness}
 import com.ewoodbury.scarlet.execution.schema.*
 
@@ -484,9 +484,9 @@ private[execution] object PlanAggregate:
       slots: List[(PhysicalOp.Slot, AnyRef)],
   ): (List[(PhysicalOp.Slot, AnyRef)], Plan[_]) =
     plan match
-      case Plan.FilterKeysOp(source, keep) =>
+      case Plan.RelOp(Rel.FilterOpaque(_, keep, Some(ColumnPick.Key)), Vector(source)) =>
         peel(source, (PhysicalOp.Slot.Key, keep) :: slots)
-      case Plan.FilterValuesOp(source, keep) =>
+      case Plan.RelOp(Rel.FilterOpaque(_, keep, Some(ColumnPick.Value)), Vector(source)) =>
         peel(source, (PhysicalOp.Slot.Value, keep) :: slots)
       case other =>
         (slots.reverse, other)

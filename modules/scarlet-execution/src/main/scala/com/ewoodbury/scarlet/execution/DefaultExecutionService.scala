@@ -164,9 +164,10 @@ class DefaultExecutionService extends ExecutionService {
   def count[A](plan: Plan[A]): Long =
     runPublic(query => count(plan, query))
 
-  /** A typed aggregate, sort, distinct, union, or picked project. */
+  /** A typed aggregate, sort, distinct, union, picked project, or slot filter. */
   private def typedColumnar(rel: Rel): Boolean = rel match
     case Rel.Project(_, _, Some(_)) => true
+    case Rel.FilterOpaque(_, _, Some(_)) => true
     case Rel.Aggregate(_, _, _, Some(_)) => true
     case Rel.Sort(_, _, Some(_)) => true
     case Rel.Distinct(_, Some(_)) => true

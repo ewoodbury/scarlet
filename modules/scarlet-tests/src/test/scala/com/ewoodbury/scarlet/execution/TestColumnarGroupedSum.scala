@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.core.{ColumnPick, Plan, TypedKeyValue}
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /** Grouped-sum fusion and bounded take, outside the fixture lists. */
@@ -55,10 +55,11 @@ class TestColumnarGroupedSum
     DistCollection(emptyPairSource).groupedSum shouldBe 0L
     DistCollection(emptyPairSource).collect() shouldBe empty
     DistCollection(emptyPairSource).take(3) shouldBe empty
-    val keyFilter = Plan.FilterKeysOp(pairSource, (key: Int) => key > 1)
+    val keyFilter = TypedKeyValue.filterSlot(pairSource, ColumnPick.Key, (key: Int) => key > 1)
     TypedActs.tryGroupedSum(keyFilter) shouldBe Some(50L)
     PhysicalPlanner.groupedSumPeel(keyFilter) shouldBe Some("GroupedSum(FilterKey(Scan))")
-    val valueFilter = Plan.FilterValuesOp(pairSource, (value: Int) => value > 10)
+    val valueFilter =
+      TypedKeyValue.filterSlot(pairSource, ColumnPick.Value, (value: Int) => value > 10)
     TypedActs.tryGroupedSum(valueFilter) shouldBe Some(50L)
     PhysicalPlanner.groupedSumPeel(valueFilter) shouldBe Some("GroupedSum(FilterValue(Scan))")
     val rowFilter = Plan.FilterOp(pairSource, (pair: (Int, Int)) => pair._1 > 1)
@@ -72,7 +73,8 @@ class TestColumnarGroupedSum
     PhysicalPlanner.lower(intPipeline).map(_.shape) shouldBe Some("Pipeline2(Scan)")
     TypedActs.tryTake(intPipeline, 2) shouldBe Some(Seq(20, 40))
 
-    val pairFilter = Plan.FilterValuesOp(pairSource, (value: Int) => value > 10)
+    val pairFilter =
+      TypedKeyValue.filterSlot(pairSource, ColumnPick.Value, (value: Int) => value > 10)
     PhysicalPlanner.lower(pairFilter).map(_.shape) shouldBe Some("FilterValue(Scan)")
     TypedActs.tryTake(pairFilter, 1) shouldBe Some(Seq(2 -> 20))
 

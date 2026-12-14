@@ -287,25 +287,24 @@ private[execution] object RunAggregate:
    * aliased and not copied, and no survivor index is built. One [[Plan.MapIntKeyOp]] over that
    * source is summed the same way: the function runs once on each present survivor and is not
    * inspected, and the pair batch is not published. A null key is not passed in. Encoded morsels
-   * under that one map, including a null value, observe into the same table. One
-   * [[Plan.FilterKeysOp]] or [[Plan.FilterValuesOp]] directly above that map applies the slot
-   * after the key function and still does not publish. A null input key is not passed to the
-   * function or to a key predicate. A value predicate still sees that row. A null mapped key is
-   * dropped. A null value that the slot keeps is counted and not added. A second map under the key
-   * map stays on the published path. One pair [[Plan.MapOp]] whose filters are int slots, or
-   * absent, is summed from that project's input morsels. The interpreter's adapter runs on every
-   * row, including a null key and a null value, and is not inspected. A null projected key is
-   * dropped. A null projected value is counted and not added. The pair batch is not published, and
-   * [[CountSum.byKey]] is not called. One [[Plan.FilterKeysOp]] or [[Plan.FilterValuesOp]]
-   * directly above that project applies the slot to the projected pair and still does not publish.
-   * A key predicate is not called on a null projected key. A value predicate is not called on a
-   * null projected value. A key slot that keeps a present key counts a null value and does not add
-   * it. A second slot, a whole-row filter, a second map, and a long or string slot stay on the
-   * published path. A whole-row step, a non-int slot, a boxed row the encoder throws on, and any
-   * other pair child are interpreted, then aggregated. That path partial-aggregates survivor ids,
-   * including a stack of one, and [[CountSum.byKey]] sees the published pairs. A null key is
-   * dropped. A null value is counted and not added. The exchange sees dense partials of
-   * `(key, count, sum)`.
+   * under that one map, including a null value, observe into the same table. One a `filterKeys` or
+   * `filterValues` directly above that map applies the slot after the key function and still does
+   * not publish. A null input key is not passed to the function or to a key predicate. A value
+   * predicate still sees that row. A null mapped key is dropped. A null value that the slot keeps
+   * is counted and not added. A second map under the key map stays on the published path. One pair
+   * [[Plan.MapOp]] whose filters are int slots, or absent, is summed from that project's input
+   * morsels. The interpreter's adapter runs on every row, including a null key and a null value,
+   * and is not inspected. A null projected key is dropped. A null projected value is counted and
+   * not added. The pair batch is not published, and [[CountSum.byKey]] is not called. One a
+   * `filterKeys` or `filterValues` directly above that project applies the slot to the projected
+   * pair and still does not publish. A key predicate is not called on a null projected key. A
+   * value predicate is not called on a null projected value. A key slot that keeps a present key
+   * counts a null value and does not add it. A second slot, a whole-row filter, a second map, and
+   * a long or string slot stay on the published path. A whole-row step, a non-int slot, a boxed
+   * row the encoder throws on, and any other pair child are interpreted, then aggregated. That
+   * path partial-aggregates survivor ids, including a stack of one, and [[CountSum.byKey]] sees
+   * the published pairs. A null key is dropped. A null value is counted and not added. The
+   * exchange sees dense partials of `(key, count, sum)`.
    */
 
   def countSumColumns(
