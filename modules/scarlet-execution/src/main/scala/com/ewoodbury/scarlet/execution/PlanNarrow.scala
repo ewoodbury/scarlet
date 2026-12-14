@@ -4,13 +4,13 @@ import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.api.{DictionaryStringPredicate, IntJoinTriplePredicate}
 import com.ewoodbury.scarlet.core.{Partition, Plan, Schema, WideColumns}
-import com.ewoodbury.scarlet.execution.schema.ColumnBinding.Operator
-import com.ewoodbury.scarlet.execution.schema.{ColumnBinding, KernelChoice}
+import com.ewoodbury.scarlet.execution.PlanInfo.Operator
+import com.ewoodbury.scarlet.execution.schema.*
 
 /**
  * The planner for scans and narrow ops: source classification, element chains, pair slot filters
- * and value maps. Each narrow node asks [[ColumnBinding]] for its kernel here; the binders that
- * used to ask (project, filter, map value, int-to-long map value) are folded in.
+ * and value maps. Each narrow node asks [[PlanInfo]] for its kernel here; the binders that used to
+ * ask (project, filter, map value, int-to-long map value) are folded in.
  */
 @SuppressWarnings(
   Array(
@@ -343,7 +343,7 @@ private[execution] object PlanNarrow:
   /**
    * An int map over an int or string pair, a long map over a long pair or a widened int-long
    * project, and an int-to-long map over an int pair. The kind check runs before the ask, so a
-   * refused kind leaves [[ColumnBinding.chooseCallsForTest]] at zero. [[MapIntKey.inTree]] refuses
+   * refused kind leaves [[PlanInfo.chooseCallsForTest]] at zero. [[MapIntKey.inTree]] refuses
    * first.
    */
   private def mapValues(child: PhysicalOp, fn: AnyRef): Option[PhysicalOp] =
@@ -406,7 +406,7 @@ private[execution] object PlanNarrow:
   private def asked(child: PhysicalOp, operator: Operator, tag: KernelChoice)(
       built: => PhysicalOp,
   ): Option[PhysicalOp] =
-    Option.when(ColumnBinding.asked(child, operator).contains(tag))(built)
+    Option.when(PlanInfo.asked(child, operator).contains(tag))(built)
 
   /**
    * An int, long, double, or string element chain whose maps are declared for the kind. A chain
@@ -494,7 +494,7 @@ private[execution] object PlanNarrow:
       case ElementStep.Filter(_) => true
       case ElementStep.Project(_) => false
     }
-    !filters || ColumnBinding.asked(child, Operator.Filter).contains(KernelChoice.Filter)
+    !filters || PlanInfo.asked(child, Operator.Filter).contains(KernelChoice.Filter)
 
   private def filterAsked(
       child: PhysicalOp,
@@ -519,3 +519,99 @@ private[execution] object PlanNarrow:
           case _ => None
         recognized.orElse(Option.when(child.isInnerTriple)(PhysicalOp.Slot.TripleRow))
       case _ => None
+
+  // Binder table rows for this family, asked through [[PlanInfo.choose]].
+  /** `filter`, `filterKeys`, and `filterValues`. Each one builds [[KernelChoice.Filter]]. */
+  private[execution] def filterParent(operator: Operator): Boolean = operator match
+    case Operator.Filter | Operator.FilterKeys | Operator.FilterValues => true
+    case Operator.CountByKey | Operator.ReduceByKey | Operator.CountSumByKey | Operator.MapValues |
+        Operator.IntLongMapValue | Operator.TupleMap | Operator.SortByIntKey |
+        Operator.SortByIntValueDesc | Operator.SortByLongKey | Operator.SortByStringKey |
+        Operator.SortByLongValueDesc | Operator.SortByStringValueDesc | Operator.GroupByKey |
+        Operator.Distinct | Operator.Keys | Operator.Values | Operator.Project |
+        Operator.Pipeline | Operator.Union | Operator.ExtremumByKey =>
+      false
+
+  /**
+   * Layouts a filter already runs: int, long, and string pairs, one int, long, double, string, or
+   * boolean column, and three int columns for a whole-row filter only. `filterKeys` and
+   * `filterValues` on three int columns are [[scala.None]], so an unprojected join does not grow a
+   * key or value slot. A whole-row filter is not declined for [[NullPolicy.Absence]]: an outer int
+   * join already lowers one named column, and that kernel fails closed. Those two slot parents
+   * still refuse that column. [[KindTable.AssumedIntLong]] does not reach this match.
+   */
+  private[execution] def filterChoice(
+      layout: Vector[ColumnLayout],
+      operator: Operator,
+  ): Option[KernelChoice] =
+    if (filterLayout(layout.map(_.columnType), operator)) then Some(KernelChoice.Filter) else None
+
+  private[execution] def filterLayout(types: Vector[ColumnType], operator: Operator): Boolean =
+    types match
+      case Vector(ColumnType.Int32, ColumnType.Int32) => true
+      case Vector(ColumnType.Int64, ColumnType.Int64) => true
+      case Vector(ColumnType.Utf8Dict, ColumnType.Int32) => true
+      case Vector(ColumnType.Int32, ColumnType.Int32, ColumnType.Int32) => wholeRow(operator)
+      case Vector(ColumnType.Int32) => true
+      case Vector(ColumnType.Int64) => true
+      case Vector(ColumnType.Float64) => true
+      case Vector(ColumnType.Float32) => true
+      case Vector(ColumnType.Utf8Dict) => true
+      case Vector(ColumnType.Bool) => true
+      case _ => false
+
+  /** A whole-row filter. A key or value slot on three int columns is not this parent. */
+  private[execution] def wholeRow(operator: Operator): Boolean = operator match
+    case Operator.Filter => true
+    case _ => false
+
+  /**
+   * A same-type element map. [[Operator.Project]] is one step. [[Operator.Pipeline]] is a group.
+   */
+  private[execution] def projectParent(operator: Operator): Boolean = operator match
+    case Operator.Project | Operator.Pipeline => true
+    case _ => false
+
+  /**
+   * One int, long, double, or string column. A boolean column stays [[scala.None]]: there is no
+   * specialized boolean apply. A pair and three int columns are not this map.
+   * [[KindTable.AssumedIntLong]] does not reach this match.
+   */
+  private[execution] def projectChoice(
+      layout: Vector[ColumnLayout],
+      operator: Operator,
+  ): Option[KernelChoice] =
+    if (projectLayout(layout.map(_.columnType))) then projectTag(operator) else None
+
+  private[execution] def projectLayout(types: Vector[ColumnType]): Boolean = types match
+    case Vector(ColumnType.Int32) => true
+    case Vector(ColumnType.Int64) => true
+    case Vector(ColumnType.Float64) => true
+    case Vector(ColumnType.Float32) => true
+    case Vector(ColumnType.Utf8Dict) => true
+    case _ => false
+
+  private[execution] def projectTag(operator: Operator): Option[KernelChoice] = operator match
+    case Operator.Project => Some(KernelChoice.Project)
+    case Operator.Pipeline => Some(KernelChoice.Pipeline)
+    case _ => None
+
+  /**
+   * Same-type and int-to-long `mapValues` on a pair. First match over disjoint `(types, operator)`
+   * pairs; any other pair is [[scala.None]].
+   */
+  private[execution] def pairNarrow(
+      types: Vector[ColumnType],
+      operator: Operator,
+  ): Option[KernelChoice] =
+    (types, operator) match
+      case (Vector(ColumnType.Int32, ColumnType.Int32), Operator.MapValues) =>
+        Some(KernelChoice.MapValue)
+      case (Vector(ColumnType.Int64, ColumnType.Int64), Operator.MapValues) =>
+        Some(KernelChoice.MapValue)
+      case (Vector(ColumnType.Utf8Dict, ColumnType.Int32), Operator.MapValues) =>
+        Some(KernelChoice.MapValue)
+      case (Vector(ColumnType.Int32, ColumnType.Int32), Operator.IntLongMapValue) =>
+        Some(KernelChoice.IntLongMapValue)
+      case _ =>
+        None

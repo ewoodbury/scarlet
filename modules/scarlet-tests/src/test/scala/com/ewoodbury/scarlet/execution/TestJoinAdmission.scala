@@ -6,18 +6,19 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.{LogicalType, Selection}
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
-import com.ewoodbury.scarlet.execution.schema.*
-import com.ewoodbury.scarlet.execution.schema.ColumnBinding.{
+import com.ewoodbury.scarlet.execution.PlanInfo.{
+  Bound,
   NullAdmission,
   Operator,
   ReducerWitness,
   Side,
 }
+import com.ewoodbury.scarlet.execution.schema.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
- * Joins feed [[ColumnBinding]].
+ * Joins feed [[PlanInfo]].
  *
  * A hash, broadcast, or sort-merge join reports three columns on its [[Bound]]. `countByKey` of
  * that join is [[KernelChoice.CountThroughProbe]] and matches the row checksum. `reduceByKey` that
@@ -141,20 +142,20 @@ class TestJoinAdmission
     val right = pairs(Array(1), Array(100))
     val outer = left.leftOuterJoin(right)
     val bound = boundOf(outer.plan)
-    Bound.nulls(bound) shouldBe NullAdmission.Policy(NullPolicy.Absence)
-    Bound.side(bound) shouldBe Side.Outer
+    PlanInfo.Bound.nulls(bound) shouldBe NullAdmission.Policy(NullPolicy.Absence)
+    PlanInfo.Bound.side(bound) shouldBe Side.Outer
     val columns = bound.output match
       case Output.Columns(found) => found
       case Output.IntLongPairs(_) => fail("int-long map values are not join columns")
       case Output.Opaque(reason) => fail(reason)
     columns.exists(absent) shouldBe true
-    ColumnBinding
+    PlanInfo
       .choose(
         columns,
         Operator.CountByKey,
         ReducerWitness.NotApplicable,
-        Bound.nulls(bound),
-        Bound.side(bound),
+        PlanInfo.Bound.nulls(bound),
+        PlanInfo.Bound.side(bound),
       )
       .shouldBeEmpty
     ColumnarPlanner.lower(outer.countByKey.plan).shouldBeEmpty
@@ -192,7 +193,7 @@ class TestJoinAdmission
     DistCollection.ofIntPairs(keys, values, 2)
 
   private def boundOf(plan: Plan[_]): Bound =
-    Bound.of(lowered(plan), Vector.empty, ReducerWitness.NotApplicable)
+    PlanInfo.Bound.of(lowered(plan), Vector.empty, ReducerWitness.NotApplicable)
 
   private def lowered(plan: Plan[_]): PhysicalOp =
     ColumnarPlanner.lower(plan).getOrElse(fail(s"expected a root for $plan"))

@@ -4,7 +4,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.{AggKind, Partition, Plan, TypedAggregate, TypedJoin}
-import com.ewoodbury.scarlet.execution.schema.ColumnBinding.{Operator, ReducerWitness}
+import com.ewoodbury.scarlet.execution.PlanInfo.{Operator, ReducerWitness}
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 

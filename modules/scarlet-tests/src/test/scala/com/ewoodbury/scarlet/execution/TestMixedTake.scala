@@ -19,7 +19,7 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * `sortBy` publish nothing. A lowered `filterKeys` or `filterValues` drops a null the row
  * predicate unboxes to `0`. [[TypedActs.tryRun]] of an int `mapValues` over a null key
  * throws. Either child under the tail still returns the row prefix. A one-sided join whose lowered
- * side disagrees makes [[RowBoundary.joinOneSide]] return `None`. [[Describe]] is not the route. A
+ * side disagrees makes [[RowBoundary.joinOneSide]] return `None`. [[PlanInfo]] is not the route. A
  * checksum is not the prefix.
  */
 class TestMixedTake

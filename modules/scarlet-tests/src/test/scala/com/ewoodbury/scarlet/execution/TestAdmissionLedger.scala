@@ -9,13 +9,13 @@ import org.scalatest.flatspec.AnyFlatSpec
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Plan, SortKind, TypedAggregate, TypedJoin, TypedSort}
-import com.ewoodbury.scarlet.execution.schema.{Describe, KernelChoice}
+import com.ewoodbury.scarlet.execution.schema.KernelChoice
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
  * Admission ledger for [[TestColumnarContract.acceptedCases]].
  *
- * Each accepted label is recorded with the root [[KernelChoice]] from [[Describe.tag]] on the
+ * Each accepted label is recorded with the root [[KernelChoice]] from [[PlanInfo.tag]] on the
  * lowered root. The golden file is `admission-ledger.txt`, one label and one tag separated by a
  * tab. A new label is added to that file in the same change. An addition, a removal, or a changed
  * root fails. `admission-allowlist.txt` pins the fused entry of a label that is already in the
@@ -47,7 +47,7 @@ class TestAdmissionLedger extends AnyFlatSpec with BeforeAndAfterEach with Colum
     val cases = new TestColumnarContract().acceptedCases
     val rows = cases.map { item =>
       ColumnarPlanner.lower(item.plan, QueryContext.compatibility) match
-        case Some(root) => item.label -> Describe.tag(root).tag
+        case Some(root) => item.label -> PlanInfo.tag(root).tag
         case None => fail(s"${item.label} has no kernel tag")
     }
     val duplicate = rows.map(_._1).diff(rows.map(_._1).distinct)

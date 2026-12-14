@@ -4,7 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.core.AggKind
-import com.ewoodbury.scarlet.execution.schema.{Describe, KernelChoice}
+import com.ewoodbury.scarlet.execution.schema.KernelChoice
 
 /**
  * The stored tag is the ledger label.
@@ -29,7 +29,7 @@ class TestStoredAggregateTag extends AnyFlatSpec with Matchers:
         AggKind.ReduceByKey(add),
       )
     KindTable.isIntLongAggregate(aggregate) shouldBe true
-    Describe.tag(aggregate) shouldBe KernelChoice.IntHashAggregate
+    PlanInfo.tag(aggregate) shouldBe KernelChoice.IntHashAggregate
     aggregate.shape shouldBe "HashAggregate(Exchange(Project(Scan)))"
     KindTable.countArm(aggregate) shouldBe KindTable.CountArm.IntLong
   }
@@ -42,6 +42,6 @@ class TestStoredAggregateTag extends AnyFlatSpec with Matchers:
         AggKind.ReduceByKey(add),
       )
     KindTable.isIntLongAggregate(aggregate) shouldBe true
-    Describe.tag(aggregate) shouldBe KernelChoice.IntLongProjectSum
+    PlanInfo.tag(aggregate) shouldBe KernelChoice.IntLongProjectSum
     aggregate.shape shouldBe "HashAggregate(Exchange(Project(Scan)))"
   }

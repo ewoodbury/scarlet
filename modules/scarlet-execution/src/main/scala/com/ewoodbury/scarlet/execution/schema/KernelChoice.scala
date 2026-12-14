@@ -8,7 +8,7 @@ package com.ewoodbury.scarlet.execution.schema
  * `IntLongProjectSum` is the tag stored for an int-long aggregate. An `[Int32, Int64]` child does
  * not imply it. `countByKey` of an int hash join, with no extra exchange, is `CountThroughProbe`.
  * Each sort, group, distinct, and join class has its own case. The distinct class is `Dedupe`.
- * Refuse is not a case. [[Describe.describe]] returns [[scala.None]] when lowering refuses the
+ * Refuse is not a case. [[PlanInfo.describe]] returns [[scala.None]] when lowering refuses the
  * plan.
  */
 private[execution] enum KernelChoice:

@@ -1,14 +1,14 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.execution.PlanInfo.Operator
 import com.ewoodbury.scarlet.execution.schema.*
-import com.ewoodbury.scarlet.execution.schema.ColumnBinding.Operator
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
  * `groupByKey`, `distinct`, `keys`, and `values` lower through [[ColumnarPlanner.lower]]: the
  * shape string and the root class (an [[AggForm.GroupByKey]] agg, a [[PhysicalOp.Dedupe]], a
- * [[PhysicalOp.Column]]) pin the kernel [[ColumnBinding]] tagged, and a plan that stays
+ * [[PhysicalOp.Column]]) pin the kernel [[PlanInfo]] tagged, and a plan that stays
  * [[scala.None]] is one the binder refused. A map above the group stays [[AggForm.GroupedDecode]];
  * it is not a columnar project over that decode. The binder-only facts stay here: the synthetic
  * column, Kind.Pairs, and Kind.Ints children [[PlanAggregate.group]], [[PlanSort.apply]], and
@@ -65,7 +65,7 @@ class TestGroupBinding extends BindingSources:
     val rows = Seq[Partition[_]](Partition(Seq(1)))
     val column = PhysicalOp.Scan(PhysicalOp.Kind.Ints, rows)
     PlanAggregate.group(column).shouldBeEmpty
-    ColumnBinding.chooseCallsForTest should be > 0
+    PlanInfo.chooseCallsForTest should be > 0
   }
 
   it should "refuse Kind.Pairs when the binder does not tag a group" in {
@@ -75,10 +75,10 @@ class TestGroupBinding extends BindingSources:
         identity[Int],
       )
     child.kind shouldBe PhysicalOp.Kind.Pairs
-    ColumnBinding.resetChooseCallsForTest()
+    PlanInfo.resetChooseCallsForTest()
     PlanAggregate.group(child).shouldBeEmpty
-    ColumnBinding.chooseCallsForTest should be > 0
-    ColumnBinding.asked(child, Operator.GroupByKey).shouldBeEmpty
+    PlanInfo.chooseCallsForTest should be > 0
+    PlanInfo.asked(child, Operator.GroupByKey).shouldBeEmpty
   }
 
   "distinct" should "ask the binder for an accepted int column" in {
@@ -117,7 +117,7 @@ class TestGroupBinding extends BindingSources:
     child.kind shouldBe PhysicalOp.Kind.Ints
     KindTable.known(child) shouldBe KindTable.Grouped
     PlanSort.apply(child).shouldBeEmpty
-    ColumnBinding.asked(child, Operator.Distinct).shouldBeEmpty
+    PlanInfo.asked(child, Operator.Distinct).shouldBeEmpty
   }
 
   "keys and values" should "ask the binder and keep Column" in {
@@ -146,10 +146,10 @@ class TestGroupBinding extends BindingSources:
         identity[Int],
       )
     child.kind shouldBe PhysicalOp.Kind.Pairs
-    ColumnBinding.resetChooseCallsForTest()
+    PlanInfo.resetChooseCallsForTest()
     PlanAggregate.project(intPairs, 0, _ => Some(child)).shouldBeEmpty
-    ColumnBinding.chooseCallsForTest should be > 0
-    ColumnBinding.asked(child, Operator.Keys).shouldBeEmpty
+    PlanInfo.chooseCallsForTest should be > 0
+    PlanInfo.asked(child, Operator.Keys).shouldBeEmpty
   }
 
   it should "keep keys of groupByKey on the count witness" in {

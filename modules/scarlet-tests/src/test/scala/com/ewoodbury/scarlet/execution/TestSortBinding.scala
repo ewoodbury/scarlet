@@ -1,21 +1,21 @@
 package com.ewoodbury.scarlet.execution
 import com.ewoodbury.scarlet.core.{Partition, Plan, SortKind, TypedSort}
-import com.ewoodbury.scarlet.execution.schema.*
-import com.ewoodbury.scarlet.execution.schema.ColumnBinding.{
+import com.ewoodbury.scarlet.execution.PlanInfo.{
   NullAdmission,
   Operator,
   ReducerWitness,
   Side,
 }
+import com.ewoodbury.scarlet.execution.schema.*
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
  * Typed sorts lower through [[ColumnarPlanner.lower]]: the shape string and the [[SortForm]] on
- * the root pin the kernel [[ColumnBinding]] tagged. [[PhysicalOp.Kind.Pairs]] is the kind of both
+ * the root pin the kernel [[PlanInfo]] tagged. [[PhysicalOp.Kind.Pairs]] is the kind of both
  * the int key sort and the value sort, so the root class is the tag check. A plan that stays
  * [[scala.None]] is one the binder refused. The binder-only facts stay here: the synthetic
  * Kind.Pairs and long-scan children [[PlanSort.lowerInt]] refuses without a plan, the layouts the
- * int sort refuses read straight from [[ColumnBinding.choose]], and the ask counter for the
+ * int sort refuses read straight from [[PlanInfo.choose]], and the ask counter for the
  * mapValues above an int key sort.
  */
 class TestSortBinding extends BindingSources:
@@ -70,10 +70,10 @@ class TestSortBinding extends BindingSources:
     val child = PhysicalOp.MapKey(PhysicalOp.Project(triples, (row: Int) => row), identity[Int])
     child.kind shouldBe PhysicalOp.Kind.Pairs
     KindTable.known(child) shouldBe KindTable.AssumedIntLong
-    ColumnBinding.resetChooseCallsForTest()
+    PlanInfo.resetChooseCallsForTest()
     PlanSort.lowerInt(intPairs, _ => Some(child)).shouldBeEmpty
-    ColumnBinding.chooseCallsForTest should be > 0
-    ColumnBinding.asked(child, Operator.SortByIntKey).shouldBeEmpty
+    PlanInfo.chooseCallsForTest should be > 0
+    PlanInfo.asked(child, Operator.SortByIntKey).shouldBeEmpty
   }
 
   it should "return None for a layout the int sort refuses" in {
@@ -84,17 +84,17 @@ class TestSortBinding extends BindingSources:
       case Output.Opaque(reason) => fail(reason)
     refuse(assumed)
 
-    ColumnBinding.resetChooseCallsForTest()
+    PlanInfo.resetChooseCallsForTest()
     val rows = Seq[Partition[_]](Partition(Seq(1L -> 2L)))
     val longScan = PhysicalOp.Scan(PhysicalOp.Kind.LongPairs, rows)
     PlanSort.lowerInt(intPairs, _ => Some(longScan)).shouldBeEmpty
-    ColumnBinding.chooseCallsForTest should be > 0
+    PlanInfo.chooseCallsForTest should be > 0
   }
 
   it should "keep mapValues off an int key sort and on the value sort" in {
     val mapped = Plan.MapValuesOp(intPairs, (value: Int) => value + 1)
     ColumnarPlanner.lower(TypedSort.plan[(Int, Int)](mapped, SortKind.IntKey)).shouldBeEmpty
-    ColumnBinding.chooseCallsForTest should be > 0
+    PlanInfo.chooseCallsForTest should be > 0
     BindingCases.run(
       Seq(
         BindingCases.Case(
@@ -116,7 +116,7 @@ class TestSortBinding extends BindingSources:
     case other => fail(s"expected a sort, got $other")
 
   private def refuse(layout: Vector[ColumnLayout]): Unit =
-    ColumnBinding
+    PlanInfo
       .choose(
         layout,
         Operator.SortByIntKey,

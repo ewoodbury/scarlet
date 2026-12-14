@@ -1,20 +1,20 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.core.{Partition, Plan}
-import com.ewoodbury.scarlet.execution.schema.*
-import com.ewoodbury.scarlet.execution.schema.ColumnBinding.{
+import com.ewoodbury.scarlet.execution.PlanInfo.{
   NullAdmission,
   Operator,
   ReducerWitness,
   Side,
 }
+import com.ewoodbury.scarlet.execution.schema.*
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
  * Same-type element maps lower through [[ColumnarPlanner.lower]]: one map builds
- * [[PhysicalOp.Pipeline]] or [[PhysicalOp.Project]] with the shape the [[ColumnBinding]] tag
+ * [[PhysicalOp.Pipeline]] or [[PhysicalOp.Project]] with the shape the [[PlanInfo]] tag
  * named, and a plan that stays [[scala.None]] is one the binder or the function witness refused.
- * The binder-only facts stay here: the layout cells [[ColumnBinding.choose]] answers for an
+ * The binder-only facts stay here: the layout cells [[PlanInfo.choose]] answers for an
  * [[scala.None]] map, which no plan shows, the ask counters that tell "refused before the ask"
  * from "asked and refused", and the synthetic Kind.Pairs child the project binder refuses without
  * a plan.
@@ -120,7 +120,7 @@ class TestProjectBinding extends BindingSources:
 
   it should "leave an int value widened to long unasked" in {
     ColumnarPlanner.lower(Plan.MapOp(ints, (value: Int) => value.toLong)).shouldBeEmpty
-    ColumnBinding.chooseCallsForTest shouldBe 0
+    PlanInfo.chooseCallsForTest shouldBe 0
     choose(Vector(ColumnLayout(ColumnType.Int32, NullPolicy.Nullable)), Operator.Project) shouldBe
       Some(KernelChoice.Project)
   }
@@ -138,16 +138,16 @@ class TestProjectBinding extends BindingSources:
     child.kind shouldBe PhysicalOp.Kind.Pairs
     KindTable.known(child) shouldBe KindTable.AssumedIntLong
     KindTable.isIntLongProject(child) shouldBe false
-    ColumnBinding.resetChooseCallsForTest()
+    PlanInfo.resetChooseCallsForTest()
     PlanNarrow.project(child, (row: Int) => row).shouldBeEmpty
-    ColumnBinding.chooseCallsForTest should be > 0
-    ColumnBinding.asked(child, Operator.Project).shouldBeEmpty
-    ColumnBinding.resetChooseCallsForTest()
+    PlanInfo.chooseCallsForTest should be > 0
+    PlanInfo.asked(child, Operator.Project).shouldBeEmpty
+    PlanInfo.resetChooseCallsForTest()
     PlanNarrow
       .pipeline(child, List.fill(2)(PlanNarrow.ElementStep.Filter((_: Any) => true)))
       .shouldBeEmpty
-    ColumnBinding.chooseCallsForTest should be > 0
-    ColumnBinding.asked(child, Operator.Pipeline).shouldBeEmpty
+    PlanInfo.chooseCallsForTest should be > 0
+    PlanInfo.asked(child, Operator.Pipeline).shouldBeEmpty
   }
 
   it should "keep an int-pair project off this ask" in {
@@ -156,7 +156,7 @@ class TestProjectBinding extends BindingSources:
     mapped match
       case Some(_: PhysicalOp.Project) => ()
       case other => fail(s"expected a project, got $other")
-    ColumnBinding.chooseCallsForTest shouldBe 0
+    PlanInfo.chooseCallsForTest shouldBe 0
   }
 
   private def pipeline(op: PhysicalOp): Unit = op match
@@ -167,7 +167,7 @@ class TestProjectBinding extends BindingSources:
       layout: Vector[ColumnLayout],
       operator: Operator,
   ): Option[KernelChoice] =
-    ColumnBinding.choose(
+    PlanInfo.choose(
       layout,
       operator,
       ReducerWitness.NotApplicable,

@@ -1,20 +1,20 @@
 package com.ewoodbury.scarlet.execution
 import com.ewoodbury.scarlet.core.{Partition, Plan, TypedJoin}
-import com.ewoodbury.scarlet.execution.schema.*
-import com.ewoodbury.scarlet.execution.schema.ColumnBinding.{
+import com.ewoodbury.scarlet.execution.PlanInfo.{
   NullAdmission,
   Operator,
   ReducerWitness,
   Side,
 }
+import com.ewoodbury.scarlet.execution.schema.*
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
  * Filters lower through [[ColumnarPlanner.lower]]: the shape string and the [[PhysicalOp.Filter]]
- * root pin the kernel [[ColumnBinding]] tagged, and a plan that stays [[scala.None]] is one the
+ * root pin the kernel [[PlanInfo]] tagged, and a plan that stays [[scala.None]] is one the
  * binder refused. The binder-only facts stay here: the synthetic Kind.Pairs child
  * [[FilterBinding.slot]] refuses without a plan, the one-slot-above-an-int-long-project case keeps
- * the [[ColumnBinding.choose]] cell for the layout the binder refuses, and the unprojected-join
+ * the [[PlanInfo.choose]] cell for the layout the binder refuses, and the unprojected-join
  * case keeps the filterValues cell, which no plan in the suite reaches.
  */
 class TestFilterBinding extends BindingSources:
@@ -108,10 +108,10 @@ class TestFilterBinding extends BindingSources:
     child.kind shouldBe PhysicalOp.Kind.Pairs
     KindTable.known(child) shouldBe KindTable.AssumedIntLong
     KindTable.isIntLongProject(child) shouldBe false
-    ColumnBinding.resetChooseCallsForTest()
+    PlanInfo.resetChooseCallsForTest()
     PlanNarrow.slotFilter(child, PhysicalOp.Slot.Key, (_: Int) => true).shouldBeEmpty
-    ColumnBinding.chooseCallsForTest should be > 0
-    ColumnBinding.asked(child, Operator.FilterKeys).shouldBeEmpty
+    PlanInfo.chooseCallsForTest should be > 0
+    PlanInfo.asked(child, Operator.FilterKeys).shouldBeEmpty
   }
 
   it should "keep one slot above an int-long project the binder refuses" in {
@@ -126,7 +126,7 @@ class TestFilterBinding extends BindingSources:
       case Output.Columns(found) => found
       case Output.IntLongPairs(_) => fail("int-long map values are not AssumedIntLong")
       case Output.Opaque(reason) => fail(reason)
-    ColumnBinding
+    PlanInfo
       .choose(
         columns,
         Operator.FilterKeys,
@@ -147,7 +147,7 @@ class TestFilterBinding extends BindingSources:
       ColumnLayout(ColumnType.Int32, NullPolicy.Nullable),
       ColumnLayout(ColumnType.Int32, NullPolicy.Nullable),
     )
-    ColumnBinding
+    PlanInfo
       .choose(
         columns,
         Operator.FilterValues,

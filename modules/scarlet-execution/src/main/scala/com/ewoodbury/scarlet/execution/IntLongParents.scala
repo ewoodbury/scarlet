@@ -9,7 +9,7 @@ import Executor.Columns
 /**
  * Keys, values, filters, and `Long => Long` `mapValues` of an int-to-long widening.
  *
- * [[ColumnBinding.asked]] does not call [[ColumnBinding.choose]] on
+ * [[PlanInfo.asked]] does not call [[PlanInfo.choose]] on
  * [[com.ewoodbury.scarlet.execution.schema.Output.IntLongPairs]]. Those columns match
  * [[com.ewoodbury.scarlet.execution.KindTable.AssumedIntLong]] when both are nullable, and feeding
  * them to [[choose]] would tag a count or a project sum. Keys and values are

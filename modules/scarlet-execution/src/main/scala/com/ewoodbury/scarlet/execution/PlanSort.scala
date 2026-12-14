@@ -1,15 +1,15 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.core.{Plan, SortKey, SortKind, WindowCall, WindowFrame}
+import com.ewoodbury.scarlet.execution.PlanInfo.{Operator, ReducerWitness}
 import com.ewoodbury.scarlet.execution.schema.*
-import com.ewoodbury.scarlet.execution.schema.ColumnBinding.{Operator, ReducerWitness}
 
 /**
  * The sort, set, and window planner: one entry point for the typed key sorts and their partition
  * info, typed union, distinct, intersect and except, and window lowering. Each node asks
- * [[com.ewoodbury.scarlet.execution.schema.ColumnBinding]] for its kernel here, as the separate
- * lowerings it replaces did, and the trace names keep those objects' names. The families follow in
- * order: sort, union, distinct, set operations, window.
+ * [[PlanInfo]] for its kernel here, as the separate lowerings it replaces did, and the trace names
+ * keep those objects' names. The families follow in order: sort, union, distinct, set operations,
+ * window.
  *
  * ===Sort===
  * Lowers a typed key sort and reports its layout.
@@ -66,18 +66,18 @@ import com.ewoodbury.scarlet.execution.schema.ColumnBinding.{Operator, ReducerWi
  * null. The caller supplies the columnar layout. Int pairs and long pairs use the same layout
  * today. String pairs use [[Layout.StringPair]].
  *
- * Each lower asks [[com.ewoodbury.scarlet.execution.schema.ColumnBinding]] on the child layout
- * before it builds the sort. [[scala.None]] from the binder is [[scala.None]] from lower. A layout
- * the sort already accepts still builds the same [[PhysicalOp]] class. The shape checks stay: a
- * second map, a second slot, and a whole-row filter are not a different layout, and they stay on
- * the row path. [[com.ewoodbury.scarlet.execution.schema.Describe.tag]] is not this decision.
+ * Each lower asks [[PlanInfo]] on the child layout before it builds the sort. [[scala.None]] from
+ * the binder is [[scala.None]] from lower. A layout the sort already accepts still builds the same
+ * [[PhysicalOp]] class. The shape checks stay: a second map, a second slot, and a whole-row filter
+ * are not a different layout, and they stay on the row path.
+ * [[com.ewoodbury.scarlet.execution.schema.PlanInfo.tag]] is not this decision.
  * ===Union===
  * Lowering and partition info for a typed Rel.Union.
  *
  * A union concatenates two inputs that report the same [[Output.Columns]] layout. It keeps no
  * partitioner: the output is an unknown-width concatenation of both sides, in an unsorted columnar
- * layout. [[ColumnBinding.choose]] is asked on each child before that comparison.
- * [[com.ewoodbury.scarlet.execution.schema.Describe.tag]] is not this decision.
+ * layout. [[PlanInfo.choose]] is asked on each child before that comparison.
+ * [[com.ewoodbury.scarlet.execution.schema.PlanInfo.tag]] is not this decision.
  *
  * The kind check stays. [[PhysicalOp.Union.kind]] is the left child, and [[KindTable.schemaOf]]
  * reads that kind. [[PhysicalOp.JoinProbeSum]] is [[KindTable.ProbeSum]], not
@@ -94,9 +94,9 @@ import com.ewoodbury.scarlet.execution.schema.ColumnBinding.{Operator, ReducerWi
  * [[PhysicalOp.Kind.Strings]] lower to [[PhysicalOp.Dedupe]]. Every other kind stays on the row
  * path.
  *
- * [[apply]] asks [[ColumnBinding]] before it builds. [[scala.None]] from the binder stays
+ * [[apply]] asks [[PlanInfo]] before it builds. [[scala.None]] from the binder stays
  * [[scala.None]]. The kind check stays, so a column type the binder does not tag is not the only
- * refusal. [[com.ewoodbury.scarlet.execution.schema.Describe.tag]] is not this decision.
+ * refusal. [[com.ewoodbury.scarlet.execution.schema.PlanInfo.tag]] is not this decision.
  * ===Set operations===
  * Lowering for a typed Rel.Intersect and a typed Rel.Except.
  *
@@ -246,7 +246,7 @@ private[execution] object PlanSort:
       child => PhysicalOp.Sort(child, SortForm.SortByIntLongValueDesc),
     )
 
-  /** Shape check only. [[Output.IntLongPairs]] is not fed to [[ColumnBinding.choose]]. */
+  /** Shape check only. [[Output.IntLongPairs]] is not fed to [[PlanInfo.choose]]. */
   private def lowerWidened(
       lowered: Option[PhysicalOp],
       node: String,
@@ -276,9 +276,9 @@ private[execution] object PlanSort:
     case other => intLongKeyChild(other)
 
   /**
-   * Ask [[ColumnBinding]] before building. [[scala.None]] from the binder stays [[scala.None]]. A
-   * tag the sort accepts still has to pass the shape check, which refuses a second map, a second
-   * slot, and a whole-row filter. Those shapes share a layout with a scan the sort already runs.
+   * Ask [[PlanInfo]] before building. [[scala.None]] from the binder stays [[scala.None]]. A tag
+   * the sort accepts still has to pass the shape check, which refuses a second map, a second slot,
+   * and a whole-row filter. Those shapes share a layout with a scan the sort already runs.
    */
   private def lowerKeyed(
       lowered: Option[PhysicalOp],
@@ -304,19 +304,19 @@ private[execution] object PlanSort:
       case None => false
 
   /**
-   * [[ColumnBinding.choose]] on the child columns. An opaque child is [[scala.None]] and does not
-   * call [[ColumnBinding.choose]]. The reducer witness is not a sort input.
+   * [[PlanInfo.choose]] on the child columns. An opaque child is [[scala.None]] and does not call
+   * [[PlanInfo.choose]]. The reducer witness is not a sort input.
    */
   private def asked(child: PhysicalOp, operator: Operator): Option[KernelChoice] =
-    val bound = Bound.of(child, Vector.empty, ReducerWitness.NotApplicable)
+    val bound = PlanInfo.Bound.of(child, Vector.empty, ReducerWitness.NotApplicable)
     bound.output match
       case Output.Columns(columns) =>
-        ColumnBinding.choose(
+        PlanInfo.choose(
           columns,
           operator,
           ReducerWitness.NotApplicable,
-          Bound.nulls(bound),
-          Bound.side(bound),
+          PlanInfo.Bound.nulls(bound),
+          PlanInfo.Bound.side(bound),
         )
       case Output.IntLongPairs(_) | Output.Opaque(_) => None
 
@@ -533,7 +533,7 @@ private[execution] object PlanSort:
    * Same column layout, and a kind [[ColumnsConcat]] can append.
    *
    * [[agreed]] asks the binder even when the kinds differ, so a mixed pair is not refused before
-   * [[ColumnBinding.choose]].
+   * [[PlanInfo.choose]].
    */
   private def binds(left: PhysicalOp, right: PhysicalOp): Boolean =
     wideColumns(left, right) || (agreed(left, right) && executable(left, right))
@@ -564,17 +564,17 @@ private[execution] object PlanSort:
         false
 
   /**
-   * [[ColumnBinding.choose]] on `columns`. An opaque child does not reach this call. The reducer
+   * [[PlanInfo.choose]] on `columns`. An opaque child does not reach this call. The reducer
    * witness is not a union input.
    */
   private def tagged(op: PhysicalOp, columns: Vector[ColumnLayout]): Boolean =
-    val bound = Bound.of(op, Vector.empty, ReducerWitness.NotApplicable)
-    ColumnBinding.choose(
+    val bound = PlanInfo.Bound.of(op, Vector.empty, ReducerWitness.NotApplicable)
+    PlanInfo.choose(
       columns,
       Operator.Union,
       ReducerWitness.NotApplicable,
-      Bound.nulls(bound),
-      Bound.side(bound),
+      PlanInfo.Bound.nulls(bound),
+      PlanInfo.Bound.side(bound),
     ) match
       case Some(KernelChoice.Union) => true
       case _ => false
@@ -634,7 +634,7 @@ private[execution] object PlanSort:
 
   /** Binder tag for this distinct, or false when the layout is one distinct refuses. */
   private def tagged(child: PhysicalOp): Boolean =
-    ColumnBinding.asked(child, Operator.Distinct) match
+    PlanInfo.asked(child, Operator.Distinct) match
       case Some(KernelChoice.Dedupe) => true
       case _ => false
 
@@ -688,3 +688,38 @@ private[execution] object PlanSort:
     else
       LoweringTrace.note("WindowOp", child.kind, "WindowLowering")
       None
+
+  // Binder table rows for this family, asked through [[PlanInfo.choose]].
+  /**
+   * Typed sorts on a pair and `distinct` of one column. First match over disjoint
+   * `(types, operator)` pairs; any other pair is [[scala.None]].
+   */
+  private[execution] def pairSort(
+      types: Vector[ColumnType],
+      operator: Operator,
+  ): Option[KernelChoice] =
+    (types, operator) match
+      case (Vector(ColumnType.Int32, ColumnType.Int32), Operator.SortByIntKey) =>
+        Some(KernelChoice.SortByIntKey)
+      case (Vector(ColumnType.Int32, ColumnType.Int32), Operator.SortByIntValueDesc) =>
+        Some(KernelChoice.SortByIntValueDesc)
+      case (Vector(ColumnType.Int64, ColumnType.Int64), Operator.SortByLongKey) =>
+        Some(KernelChoice.SortByLongKey)
+      case (Vector(ColumnType.Int64, ColumnType.Int64), Operator.SortByLongValueDesc) =>
+        Some(KernelChoice.SortByLongValueDesc)
+      case (Vector(ColumnType.Utf8Dict, ColumnType.Int32), Operator.SortByStringKey) =>
+        Some(KernelChoice.SortByStringKey)
+      case (Vector(ColumnType.Utf8Dict, ColumnType.Int32), Operator.SortByStringValueDesc) =>
+        Some(KernelChoice.SortByStringValueDesc)
+      case (Vector(ColumnType.Int32), Operator.Distinct) =>
+        Some(KernelChoice.Dedupe)
+      case (Vector(ColumnType.Int64), Operator.Distinct) =>
+        Some(KernelChoice.Dedupe)
+      case (Vector(ColumnType.Float64), Operator.Distinct) =>
+        Some(KernelChoice.Dedupe)
+      case (Vector(ColumnType.Float32), Operator.Distinct) =>
+        Some(KernelChoice.Dedupe)
+      case (Vector(ColumnType.Utf8Dict), Operator.Distinct) =>
+        Some(KernelChoice.Dedupe)
+      case _ =>
+        None
