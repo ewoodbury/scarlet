@@ -14,9 +14,8 @@ import com.ewoodbury.scarlet.support.Check
  * ungrouped or grouped min and max, a distinct count, and a decimal group key match a row fold. A
  * 19th digit refuses. A null input stays null.
  */
-class TestDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach with ConfLifecycle:
 
-  private val originalConf = ScarletConf.get
   private val rows = 4096
 
   override def beforeEach(): Unit =
@@ -32,11 +31,6 @@ class TestDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       ),
     )
     ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   "decimal arithmetic" should "add different scales and keep a null" in {
     val table = WideColumns(

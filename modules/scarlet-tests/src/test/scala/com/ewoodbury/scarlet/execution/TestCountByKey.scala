@@ -15,9 +15,7 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * Row and columnar `countByKey`. Equality is by key, because the two engines do not share
  * first-seen order. A null key is dropped. A null value still counts.
  */
-class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
+class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with ConfLifecycle:
 
   override def beforeEach(): Unit =
     super.beforeEach()
@@ -32,11 +30,6 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach:
     )
     ScarletRuntime.get.shuffle.clear()
     FoldedCount.resetPassesForTest()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   "countByKey" should "match the row path for an empty source" in {
     assertInt(DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 1), Map.empty)

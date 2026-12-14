@@ -14,19 +14,15 @@ import com.ewoodbury.scarlet.support.Check
 /**
  * Pins which plans select the columnar kernels, and that the row path still owns everything else.
  */
-class TestColumnarSelection extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
+class TestColumnarSelection
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with ConfLifecycleSink:
 
   override def beforeEach(): Unit =
     super.beforeEach()
     ExecutionModuleSupport.initialize()
-
-  override def afterEach(): Unit =
-    ColumnMetrics.restore(NoOpSink)
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   "int filter" should "keep input order, partition count, and a columnar layout" in {
     val filtered = DistCollection(Seq(1, 2, 3, 4, 5), 2).filter(_ % 2 == 0)

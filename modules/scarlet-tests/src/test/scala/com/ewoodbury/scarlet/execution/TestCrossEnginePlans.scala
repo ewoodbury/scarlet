@@ -15,9 +15,12 @@ import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
  * first row: a leading null is not a pair witness. There is no null key. Spill is on, then
  * restored.
  */
-class TestCrossEnginePlans extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestCrossEnginePlans
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with ConfLifecycleNoClear:
 
-  private val originalConf = ScarletConf.get
   private val rows = 48
   private val partitions = 2
   private val nullAt = 5
@@ -33,10 +36,6 @@ class TestCrossEnginePlans extends AnyFlatSpec with Matchers with BeforeAndAfter
         spillEnabled = true,
       ),
     )
-
-  override def afterEach(): Unit =
-    ScarletConf.set(originalConf)
-    ()
 
   "present pairs" should "lower every query for one filter and for two" in {
     expect("filter-count/1", present("filter-count", 1), "FilterKey(Scan)")

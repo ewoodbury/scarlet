@@ -19,9 +19,9 @@ class TestGroupByKeyColumnar
     with Matchers
     with BeforeAndAfterEach
     with RowPathSupport
-    with NullIntPair:
+    with NullIntPair
+    with ConfLifecycle:
 
-  private val originalConf = ScarletConf.get
   private val keys = Array(1, 2, -1, 4, Int.MinValue, 1, 2, 1, 4)
   private val values = Array(10, 20, 30, 40, 50, 11, 21, 12, 41)
 
@@ -37,11 +37,6 @@ class TestGroupByKeyColumnar
       ),
     )
     ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   "groupByKey" should "match the row path value order and count groups" in {
     val source = DistCollection.ofIntPairs(keys, values, 4)

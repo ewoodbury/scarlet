@@ -12,9 +12,11 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * Ungrouped min and max. A null is skipped. Empty and all-null columns are zero. The batch path
  * and the row path match a fold of the same values.
  */
-class TestUngroupedExtremum extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
+class TestUngroupedExtremum
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with ConfLifecycle:
 
   override def beforeEach(): Unit =
     super.beforeEach()
@@ -29,11 +31,6 @@ class TestUngroupedExtremum extends AnyFlatSpec with Matchers with BeforeAndAfte
       ),
     )
     ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   "an int column" should "skip nulls and keep a negative" in {
     val values = Array(4, -8, 9, 1)

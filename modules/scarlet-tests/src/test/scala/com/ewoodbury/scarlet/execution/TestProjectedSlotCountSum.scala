@@ -27,9 +27,8 @@ class TestProjectedSlotCountSum
     extends AnyFlatSpec
     with Matchers
     with BeforeAndAfterEach
-    with IntPairSources:
-
-  private val originalConf = ScarletConf.get
+    with IntPairSources
+    with ConfLifecycle:
 
   override def beforeEach(): Unit =
     super.beforeEach()
@@ -47,11 +46,6 @@ class TestProjectedSlotCountSum
     IntPairProject.resetPublishedForTest()
     CountSum.resetByKeyForTest()
     MapIntKey.resetPublishedForTest()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   "countSumByKey" should "fold filterKeys above an int pair map without publishing" in {
     val source = pairs()

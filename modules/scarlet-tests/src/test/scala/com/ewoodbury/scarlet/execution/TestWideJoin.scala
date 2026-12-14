@@ -16,9 +16,7 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * The right side is the build. A null key is dropped. A null payload stays. Hash and broadcast
  * name the same multiset. The plan is not a ledger row. Spill stays off.
  */
-class TestWideJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
+class TestWideJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEach with ConfLifecycle:
 
   override def beforeEach(): Unit =
     super.beforeEach()
@@ -33,11 +31,6 @@ class TestWideJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       ),
     )
     ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   "a wide int join" should "match across partitions and keep a null payload" in {
     val left = side(

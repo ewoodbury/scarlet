@@ -25,9 +25,8 @@ class TestProjectedLongReduce
     extends AnyFlatSpec
     with Matchers
     with BeforeAndAfterEach
-    with RowPathSupport:
-
-  private val originalConf = ScarletConf.get
+    with RowPathSupport
+    with ConfLifecycle:
 
   override def beforeEach(): Unit =
     super.beforeEach()
@@ -35,11 +34,6 @@ class TestProjectedLongReduce
     ScarletRuntime.get.shuffle.clear()
     LongPairProject.resetPublishedForTest()
     LongHashReduce.resetByKeyForTest()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   it should "reduce a long pair map without publishing the pair batch" in {
     val source = DistCollection.ofLongPairs(Array(1L, 2L, 1L, 3L), Array(10L, 20L, 30L, 40L), 1)

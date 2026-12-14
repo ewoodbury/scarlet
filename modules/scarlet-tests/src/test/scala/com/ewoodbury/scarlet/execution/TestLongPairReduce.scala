@@ -16,20 +16,15 @@ class TestLongPairReduce
     extends AnyFlatSpec
     with Matchers
     with BeforeAndAfterEach
-    with RowPathSupport:
+    with RowPathSupport
+    with ConfLifecycle:
 
-  private val originalConf = ScarletConf.get
   private val wide = (1L << 32) + 1L
 
   override def beforeEach(): Unit =
     super.beforeEach()
     ScarletConf.set(originalConf.copy(columnarExecution = true, defaultShufflePartitions = 4))
     ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   "reduceByKey" should "match the row path for extreme keys across four partitions" in {
     val keys = Array(-1L, -4L, Long.MinValue, Long.MaxValue, wide, 7L, 7L, 1L)

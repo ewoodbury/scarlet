@@ -12,9 +12,11 @@ import com.ewoodbury.scarlet.core.*
  * The sets are the encode pins. `keys` of `groupByKey` lowers through the count witness and still
  * encodes the key column only. `keys` of `countByKey` encodes both columns.
  */
-class TestColumnUseOp extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
+class TestColumnUseOp
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with ConfLifecycleNoClear:
 
   private val intPairs: Plan[(Int, Int)] = Plan.Source(
     Seq(Partition(Seq((1, 10), (2, 20)))),
@@ -24,10 +26,6 @@ class TestColumnUseOp extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   override def beforeEach(): Unit =
     super.beforeEach()
     ScarletConf.set(originalConf.copy(columnarExecution = true))
-
-  override def afterEach(): Unit =
-    ScarletConf.set(originalConf)
-    ()
 
   private def demand(plan: Plan[_]): (String, Set[Int]) =
     val op = ColumnarPlanner.lower(plan).getOrElse(fail(s"stayed on rows: $plan"))

@@ -13,9 +13,7 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * Group by two int or long columns. A null in either key is dropped. The plan is not `GroupByKey`.
  * Both paths match a fold of the same rows.
  */
-class TestTwoKeyGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
+class TestTwoKeyGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEach with ConfLifecycle:
 
   override def beforeEach(): Unit =
     super.beforeEach()
@@ -30,11 +28,6 @@ class TestTwoKeyGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       ),
     )
     ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   "two int keys" should "drop a null second key and match a row fold" in {
     val count = 3000

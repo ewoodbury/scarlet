@@ -7,7 +7,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, NoOpSink}
+import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink}
 import com.ewoodbury.scarlet.core.ScarletConf
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -16,15 +16,11 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * batch. Encode and the regrouped partition are the other batches in a collect. A copied input
  * slice would add one batch per visit.
  */
-class TestSingleStepProject extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
-
-  override def afterEach(): Unit =
-    ColumnMetrics.restore(NoOpSink)
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
+class TestSingleStepProject
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with ConfLifecycleSink:
 
   "a single-step element map" should "publish one column per morsel and no input slice" in {
     val values = Array(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)

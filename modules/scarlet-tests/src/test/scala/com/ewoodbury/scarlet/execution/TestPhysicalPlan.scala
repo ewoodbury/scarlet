@@ -18,14 +18,8 @@ class TestPhysicalPlan
     extends AnyFlatSpec
     with Matchers
     with BeforeAndAfterEach
-    with IntPairSources:
-
-  private val originalConf = ScarletConf.get
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
+    with IntPairSources
+    with ConfLifecycle:
 
   "an int pipeline" should "fuse four maps into one project loop" in {
     shape(DistCollection(Seq(1, 2, 3), 1).map(_ + 1)) shouldBe "Pipeline1(Scan)"

@@ -12,9 +12,11 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * The sort harness checksum matches `collect().map(key * 31 + value).sum` on the rows that action
  * sees. Columnar and row both use [[SortChecksum]].
  */
-class TestSortChecksum extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
+class TestSortChecksum
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with ConfLifecycle:
 
   override def beforeEach(): Unit =
     super.beforeEach()
@@ -28,11 +30,6 @@ class TestSortChecksum extends AnyFlatSpec with Matchers with BeforeAndAfterEach
       ),
     )
     ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   "the sort checksum" should "match the collected sum on a filtered int sort" in {
     val sorted = filtered(rows = 4000, nullAt = -1)

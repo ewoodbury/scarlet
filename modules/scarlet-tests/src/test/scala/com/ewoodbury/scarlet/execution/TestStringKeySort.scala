@@ -18,9 +18,12 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * An empty `(String, Int)` source has no string-pair descriptor and no witness, so it stays on the
  * row path. The zero-row kernel is called directly.
  */
-class TestStringKeySort extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestStringKeySort
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with ConfLifecycle:
 
-  private val originalConf = ScarletConf.get
   private val accent = "é"
   private val decomposed = "e\u0301"
   private val emoji = "😀"
@@ -29,11 +32,6 @@ class TestStringKeySort extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     super.beforeEach()
     ScarletConf.set(originalConf.copy(columnarExecution = true))
     ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   "sortByStringKey" should "match the row path across two dictionaries" in {
     dictionary(BatchCodec.stringIntPairs(leftRows)) shouldBe List("b", "a", accent, "", emoji)

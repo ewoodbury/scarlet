@@ -25,9 +25,8 @@ class TestProjectedStringReduce
     with Matchers
     with BeforeAndAfterEach
     with StringPairAdapters
-    with RowPathSupport:
-
-  private val originalConf = ScarletConf.get
+    with RowPathSupport
+    with ConfLifecycle:
 
   override def beforeEach(): Unit =
     super.beforeEach()
@@ -43,11 +42,6 @@ class TestProjectedStringReduce
     ScarletRuntime.get.shuffle.clear()
     StringPairProject.resetPublishedForTest()
     StringHashReduce.resetByKeyForTest()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   it should "reduce one key slot above a string pair map without publishing" in {
     val source = sample()

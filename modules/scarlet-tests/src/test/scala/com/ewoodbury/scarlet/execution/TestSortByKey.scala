@@ -13,20 +13,14 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * lowers to `SortByLongKey(Scan)`. A null key orders as zero and the row is retained, matching
  * `sortBy`.
  */
-class TestSortByKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestSortByKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach with ConfLifecycle:
 
-  private val originalConf = ScarletConf.get
   private val partitions = 4
 
   override def beforeEach(): Unit =
     super.beforeEach()
     ScarletConf.set(originalConf.copy(columnarExecution = true))
     ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   "sortByIntKey" should "sort int pairs ascending by column 0, including ties" in {
     val keys = Array(3, -1, 3, 0, Int.MinValue, 2, -1, 8)

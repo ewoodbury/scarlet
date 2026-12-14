@@ -25,9 +25,9 @@ class TestSelectionStringReduce
     extends AnyFlatSpec
     with Matchers
     with BeforeAndAfterEach
-    with RowPathSupport:
+    with RowPathSupport
+    with ConfLifecycleSink:
 
-  private val originalConf = ScarletConf.get
   private val plus: (Int, Int) => Int = (left, right) => left + right
   private val maxOp: (Int, Int) => Int = (left, right) => math.max(left, right)
 
@@ -45,12 +45,6 @@ class TestSelectionStringReduce
       ),
     )
     ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ColumnMetrics.restore(NoOpSink)
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   "a two-filter string reduceByKey" should "match the row path and skip the compact" in {
     val keyCalls = new AtomicInteger

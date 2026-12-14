@@ -11,9 +11,11 @@ import com.ewoodbury.scarlet.core.*
  * Global sort of one or more int, long, double, decimal, or string columns. A null orders after
  * every present value, in both directions, and stays null.
  */
-class TestWideSort extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
+class TestWideSort
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with ConfLifecycleNoClear:
 
   override def beforeEach(): Unit =
     super.beforeEach()
@@ -27,10 +29,6 @@ class TestWideSort extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         spillEnabled = false,
       ),
     )
-
-  override def afterEach(): Unit =
-    ScarletConf.set(originalConf)
-    ()
 
   "a null key" should "order after every present value and stay null" in {
     val planned = numbers.sortColumn(0, descending = false)

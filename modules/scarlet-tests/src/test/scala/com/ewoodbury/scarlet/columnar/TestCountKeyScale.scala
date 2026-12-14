@@ -6,7 +6,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.ScarletConf
-import com.ewoodbury.scarlet.execution.ExecutionModuleSupport
+import com.ewoodbury.scarlet.execution.{ConfLifecycle, ExecutionModuleSupport}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -17,12 +17,15 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * sized for the rows.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
-class TestCountKeyScale extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestCountKeyScale
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with ConfLifecycle:
 
   private val groups = 1024
   private val batchSize = 8192
   private val budget = 64L * 1024L * 1024L
-  private val originalConf = ScarletConf.get
   private val keep: ColumnKernel.Int32Predicate = _ => true
   private val keepKey: ColumnKernel.Int32Predicate = key => key % 3 != 0
   private val keepValue: ColumnKernel.Int32Predicate = value => value >= 0
@@ -46,11 +49,6 @@ class TestCountKeyScale extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     FoldedCount.resetPassesForTest()
     FoldedCount.resetReuseForTest()
     HashCount.resetReuseForTest()
-
-  override def afterEach(): Unit =
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(originalConf)
-    ()
 
   "countByKey" should "match the filtered checksum at 1e6 and 1e7 rows" in {
     assertFiltered(1000000, 11147169L)

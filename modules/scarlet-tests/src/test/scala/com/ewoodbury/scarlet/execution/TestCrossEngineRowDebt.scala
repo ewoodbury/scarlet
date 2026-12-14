@@ -15,9 +15,12 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * the scan classifies. `filter-joinagg` with nulls is refused before a plan exists, so that cell
  * has no arm.
  */
-class TestCrossEngineRowDebt extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestCrossEngineRowDebt
+    extends AnyFlatSpec
+    with Matchers
+    with BeforeAndAfterEach
+    with ConfLifecycleNoClear:
 
-  private val originalConf = ScarletConf.get
   private val rows = 48
 
   override def beforeEach(): Unit =
@@ -32,10 +35,6 @@ class TestCrossEngineRowDebt extends AnyFlatSpec with Matchers with BeforeAndAft
         traceLowering = false,
       ),
     )
-
-  override def afterEach(): Unit =
-    ScarletConf.set(originalConf)
-    ()
 
   "the row-arm allowlist" should "name only shapes that still report row" in {
     val shapes = CrossEngineBench.rowArms.map(_.shape)

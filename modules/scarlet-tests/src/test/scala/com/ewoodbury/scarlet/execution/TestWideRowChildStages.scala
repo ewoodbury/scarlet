@@ -16,9 +16,8 @@ class TestWideRowChildStages
     extends AnyFlatSpec
     with Matchers
     with WideStageSupport
-    with BeforeAndAfterEach:
-
-  private val originalConf = ScarletConf.get
+    with BeforeAndAfterEach
+    with ConfLifecycleNoClear:
 
   override def beforeEach(): Unit =
     super.beforeEach()
@@ -32,10 +31,6 @@ class TestWideRowChildStages
         spillEnabled = false,
       ),
     )
-
-  override def afterEach(): Unit =
-    ScarletConf.set(originalConf)
-    ()
 
   "a filter child" should "run under group, sort, and join when columnar is off" in {
     checkChild(joined.filter(row => keepNonZero(row, 1)))
