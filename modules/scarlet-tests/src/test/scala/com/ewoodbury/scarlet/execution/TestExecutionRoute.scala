@@ -122,7 +122,7 @@ class TestExecutionRoute
     // This node lowers to nothing, so collect never reaches it. interpret still must not use the
     // schema test: that test is true here, and it would enter IntLongReduce before declining.
     IntLongReduce.resetColumnsForTest()
-    try ColumnarInterpreter.interpret(aggregate)
+    try Executor.interpret(aggregate)
     catch case _: RuntimeException => ()
     IntLongReduce.columnsCallsForTest shouldBe 0
   }

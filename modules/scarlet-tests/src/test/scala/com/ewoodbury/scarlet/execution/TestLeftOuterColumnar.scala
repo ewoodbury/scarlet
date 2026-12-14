@@ -193,8 +193,8 @@ class TestLeftOuterColumnar extends OneSidedOuterSuite(OuterSide.Left):
     // Outer rows share one decoder. The limit is what changes between the two calls.
     Seq(1, 3).foreach { limit =>
       ColumnMetrics.withSink(new CountingSink) {
-        val decoded = ColumnarInterpreter.decodePrefixFor(
-          ColumnarInterpreter.Columns.Outer(Vector(batch), AbsentSide.Right),
+        val decoded = RunNarrow.decodePrefixFor(
+          Executor.Columns.Outer(Vector(batch), AbsentSide.Right),
           limit,
           op,
         )

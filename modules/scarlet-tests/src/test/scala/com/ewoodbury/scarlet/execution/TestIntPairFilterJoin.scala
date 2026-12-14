@@ -194,8 +194,8 @@ class TestIntPairFilterJoin extends AnyFlatSpec with Matchers with BeforeAndAfte
       case None => JoinInput.Dense(pairs(op, ordinals))
 
   private def pairs(op: PhysicalOp, ordinals: Set[Int]): Vector[ColumnBatch] =
-    ColumnarInterpreter.pairsOf(
-      ColumnarInterpreter.interpretAt(op, None, true, ordinals),
+    RunNarrow.pairsOf(
+      Executor.interpretAt(op, None, true, ordinals),
     )
 
   private def triples(batches: Vector[ColumnBatch]): Vector[(Int, Int, Int)] =

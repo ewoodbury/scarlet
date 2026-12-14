@@ -3,7 +3,8 @@ package com.ewoodbury.scarlet.execution
 import com.ewoodbury.scarlet.columnar.{ColumnBatch, IntLongMap}
 import com.ewoodbury.scarlet.core.Partition
 
-import ColumnarInterpreter.{Columns, onEachMorsel, pairsOf}
+import Executor.Columns
+import RunNarrow.{onEachMorsel, pairsOf}
 
 /**
  * Runs [[PhysicalOp.IntLongMapValue]] and decodes its `(Int32, Int64)` batches.

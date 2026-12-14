@@ -10,7 +10,7 @@ import com.ewoodbury.scarlet.columnar.{
   TripleToIntLong,
 }
 
-import ColumnarInterpreter.{Columns, interpretAt}
+import Executor.{Columns, interpretAt}
 
 /**
  * `reduceByKey` of a triple project whose schema is `[Int32, Int64]`.
@@ -83,7 +83,7 @@ private[execution] object IntLongReduce:
         // The scan under the map. Interpreting the map node would run the function twice.
         Columns.Pairs(
           IntLongMap.reduce(
-            ColumnarInterpreter.pairsOf(
+            RunNarrow.pairsOf(
               interpretAt(inputOp, selectedPartition, preserveAbsence, ordinals),
             ),
             ColumnarPlanner.shuffleWidth,

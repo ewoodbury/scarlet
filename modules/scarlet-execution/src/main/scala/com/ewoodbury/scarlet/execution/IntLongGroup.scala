@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.{GroupByKey, IntLongMap}
 
-import ColumnarInterpreter.Columns
+import Executor.Columns
 
 /**
  * `groupByKey` of an int-to-long `mapValues`.
@@ -22,8 +22,8 @@ private[execution] object IntLongGroup:
       ordinals: Set[Int],
   ): Columns = child match
     case PhysicalOp.IntLongMapValue(under, mapper) =>
-      val pairs = ColumnarInterpreter.pairsOf(
-        ColumnarInterpreter.interpretAt(under, None, preserveAbsence, ordinals),
+      val pairs = RunNarrow.pairsOf(
+        Executor.interpretAt(under, None, preserveAbsence, ordinals),
       )
       val fn = longValue(mapper)
       val widened = pairs.map(batch => IntLongMap.widen(batch, 0, batch.length, fn))

@@ -4,7 +4,7 @@ import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.columnar.*
 
-import ColumnarInterpreter.Columns
+import Executor.Columns
 import PredicatePlan.{Atom, Compiled}
 
 /**
@@ -55,7 +55,7 @@ private[execution] object FilterChain:
       ordinals: Set[Int],
   ): Columns =
     val child = PredicatePlan.childOf(op)
-    val columns = ColumnarInterpreter.interpretAt(
+    val columns = Executor.interpretAt(
       child,
       selectedPartition,
       preserveAbsence,
@@ -204,7 +204,7 @@ private[execution] object FilterChain:
                   missing,
                 )
             val child = PredicatePlan.childOf(op)
-            val columns = ColumnarInterpreter.interpretAt(
+            val columns = Executor.interpretAt(
               child,
               selectedPartition,
               preserveAbsence,
@@ -232,12 +232,12 @@ private[execution] object FilterChain:
   private def applyCompiled(columns: Columns, compiled: Compiled, ordinals: Set[Int]): Columns =
     columns match
       case Columns.Pairs(_) if compiled.atoms.length > 1 =>
-        Columns.Pairs(compact(ColumnarInterpreter.pairsOf(columns), compiled, ordinals))
+        Columns.Pairs(compact(RunNarrow.pairsOf(columns), compiled, ordinals))
       case Columns.Triples(_) if compiled.atoms.length > 1 =>
         // A whole-row atom is not a slot atom. Two of them chain. Slot atoms still compact once.
         PredicatePlan.selectionSteps(compiled) match
           case Some(_) =>
-            Columns.Triples(compact(ColumnarInterpreter.triplesOf(columns), compiled, ordinals))
+            Columns.Triples(compact(RunNarrow.triplesOf(columns), compiled, ordinals))
           case None =>
             chain(columns, compiled.atoms)
       case Columns.LongPairs(_) if compiled.atoms.length > 1 =>
@@ -245,7 +245,7 @@ private[execution] object FilterChain:
         PredicatePlan.selectionSteps(compiled) match
           case Some(_) =>
             Columns.LongPairs(
-              compact(ColumnarInterpreter.longPairsOf(columns), compiled, ordinals),
+              compact(RunNarrow.longPairsOf(columns), compiled, ordinals),
             )
           case None =>
             chain(columns, compiled.atoms)
@@ -254,7 +254,7 @@ private[execution] object FilterChain:
 
   private def chain(columns: Columns, atoms: Vector[Atom]): Columns =
     atoms.foldLeft(columns) { (current, atom) =>
-      val filtered = ColumnarInterpreter.onEachMorsel(inputs(current)) { morsel =>
+      val filtered = RunNarrow.onEachMorsel(inputs(current)) { morsel =>
         PredicatePlan.applyAtom(morsel.batch, morsel.start, morsel.length, atom)
       }
       copy(current, filtered)
@@ -267,15 +267,15 @@ private[execution] object FilterChain:
   ): Vector[ColumnBatch] =
     val steps =
       PredicatePlan.selectionSteps(PredicatePlan.encoded(compiled, ordinals)).getOrElse(missing)
-    ColumnarInterpreter.onEachMorsel(parts) { morsel =>
+    RunNarrow.onEachMorsel(parts) { morsel =>
       Selection(morsel.batch, morsel.start, morsel.length, steps)
     }
 
   private def kindBatches(kind: PhysicalOp.Kind, columns: Columns): Vector[ColumnBatch] =
     kind match
-      case PhysicalOp.Kind.Pairs => ColumnarInterpreter.pairsOf(columns)
-      case PhysicalOp.Kind.LongPairs => ColumnarInterpreter.longPairsOf(columns)
-      case PhysicalOp.Kind.Triples => ColumnarInterpreter.triplesOf(columns)
+      case PhysicalOp.Kind.Pairs => RunNarrow.pairsOf(columns)
+      case PhysicalOp.Kind.LongPairs => RunNarrow.longPairsOf(columns)
+      case PhysicalOp.Kind.Triples => RunNarrow.triplesOf(columns)
       case PhysicalOp.Kind.StringPairs => StringPairWalk.batches(columns)
       case _ => missing
 
@@ -315,12 +315,12 @@ private[execution] object FilterChain:
     Selected(batch, rows, total)
 
   private def inputs(columns: Columns): Vector[ColumnBatch] = columns match
-    case Columns.Pairs(_) => ColumnarInterpreter.pairsOf(columns)
-    case Columns.LongPairs(_) => ColumnarInterpreter.longPairsOf(columns)
-    case Columns.Triples(_) => ColumnarInterpreter.triplesOf(columns)
+    case Columns.Pairs(_) => RunNarrow.pairsOf(columns)
+    case Columns.LongPairs(_) => RunNarrow.longPairsOf(columns)
+    case Columns.Triples(_) => RunNarrow.triplesOf(columns)
     case Columns.Ints(_) | Columns.Longs(_) | Columns.Floats(_) | Columns.Strings(_) |
         Columns.Bools(_) | Columns.StringPairs(_) =>
-      ColumnarInterpreter.batchesOf(columns)
+      RunNarrow.batchesOf(columns)
     case Columns.LongCounts(_) | Columns.CountSums(_) | Columns.LongCountSums(_) |
         Columns.StringCountSums(_) | Columns.LongTriples(_) | Columns.StringTriples(_) |
         Columns.Outer(_, _) | Columns.GroupedInts(_) | Columns.GroupedStrings(_) |

@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.IntLongSort
 
-import ColumnarInterpreter.Columns
+import Executor.Columns
 
 /**
  * Runs the int-long key sort and the int-long value sort on published batches.
@@ -26,8 +26,8 @@ private[execution] object IntLongSortColumns:
         child
       case _ =>
         throw new IllegalStateException("int-long sort expected its own plan")
-    val batches = ColumnarInterpreter.pairsOf(
-      ColumnarInterpreter.interpretAt(
+    val batches = RunNarrow.pairsOf(
+      Executor.interpretAt(
         child,
         selectedPartition = None,
         preserveAbsence = true,

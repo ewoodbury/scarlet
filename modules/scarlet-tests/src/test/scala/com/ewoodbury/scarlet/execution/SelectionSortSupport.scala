@@ -67,7 +67,7 @@ trait SelectionSortSupport extends AnyFlatSpec with Matchers with BeforeAndAfter
   ): (Long, Long, Long) =
     val encode = published {
       val scan = ColumnarPlanner.lower(source.plan).getOrElse(fail("expected a scan"))
-      ColumnarInterpreter.interpret(scan)
+      Executor.interpret(scan)
     }
     val selectedCount = published {
       ScarletRuntime.get.shuffle.clear()
@@ -75,10 +75,10 @@ trait SelectionSortSupport extends AnyFlatSpec with Matchers with BeforeAndAfter
     }
     val (afterFilter, dense) = ColumnMetrics.withSink(new CountingSink) {
       val op = ColumnarPlanner.lower(filtered.plan).getOrElse(fail("expected a filter"))
-      val columns = ColumnarInterpreter.interpret(op)
+      val columns = Executor.interpret(op)
       val mid = ColumnMetrics.batchCount
       val _ = RankSplitRuns.sortAndSplit(
-        ColumnarInterpreter.pairsOf(columns),
+        RunNarrow.pairsOf(columns),
         ColumnarPlanner.shuffleWidth,
         ColumnarPlanner.parallelism,
         ScarletConf.get,
@@ -89,7 +89,7 @@ trait SelectionSortSupport extends AnyFlatSpec with Matchers with BeforeAndAfter
 
   protected def denseSorted(filtered: DistCollection[(Int, Int)]): Vector[ColumnBatch] =
     val op = ColumnarPlanner.lower(filtered.plan).getOrElse(fail("expected a filter"))
-    val batches = ColumnarInterpreter.pairsOf(ColumnarInterpreter.interpret(op))
+    val batches = RunNarrow.pairsOf(Executor.interpret(op))
     RankSplitRuns.sortAndSplit(
       batches,
       ColumnarPlanner.shuffleWidth,
@@ -99,8 +99,8 @@ trait SelectionSortSupport extends AnyFlatSpec with Matchers with BeforeAndAfter
 
   protected def sortedParts(plan: Plan[(Int, Int)]): Vector[ColumnBatch] =
     val lowered = ColumnarPlanner.lower(plan).getOrElse(fail("expected a lowered sort"))
-    ColumnarInterpreter.interpret(lowered) match
-      case ColumnarInterpreter.Columns.Pairs(parts) => parts
+    Executor.interpret(lowered) match
+      case Executor.Columns.Pairs(parts) => parts
       case other => fail(s"expected int pairs, got $other")
 
   protected def identical(actual: Vector[ColumnBatch], expected: Vector[ColumnBatch]): Unit =

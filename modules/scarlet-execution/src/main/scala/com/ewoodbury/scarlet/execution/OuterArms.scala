@@ -2,7 +2,8 @@ package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.*
 
-import ColumnarInterpreter.{Columns, interpretAt, longPairsOf}
+import Executor.{Columns, interpretAt}
+import RunNarrow.longPairsOf
 
 /**
  * Outer joins of `(Long, Long)` and `(String, Int)` pairs.

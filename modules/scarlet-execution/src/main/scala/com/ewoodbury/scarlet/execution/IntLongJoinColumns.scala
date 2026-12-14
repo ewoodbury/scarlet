@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.Partition
 
-import ColumnarInterpreter.Columns
+import Executor.Columns
 
 /**
  * Runs joins of two `(Int, Long)` sides.
@@ -164,8 +164,8 @@ private[execution] object IntLongJoinColumns:
       preserveAbsence: Boolean,
       ordinals: Set[Int],
   ): Vector[ColumnBatch] =
-    ColumnarInterpreter.pairsOf(
-      ColumnarInterpreter.interpretAt(
+    RunNarrow.pairsOf(
+      Executor.interpretAt(
         op,
         selectedPartition = None,
         preserveAbsence,

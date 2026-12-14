@@ -35,7 +35,7 @@ private[execution] object JoinValueSum:
         case None => None
         case Some(op) =>
           folded(op).orElse(
-            summed(ColumnarInterpreter.interpret(op)),
+            summed(Executor.interpret(op)),
           )
 
   /** In-probe fold for the shuffle-hash inner join. Other shapes keep the written columns. */
@@ -60,9 +60,9 @@ private[execution] object JoinValueSum:
       case _ =>
         None
 
-  private def summed(columns: ColumnarInterpreter.Columns): Option[Long] =
+  private def summed(columns: Executor.Columns): Option[Long] =
     columns match
-      case ColumnarInterpreter.Columns.Triples(parts) => Some(sumParts(parts))
+      case Executor.Columns.Triples(parts) => Some(sumParts(parts))
       case _ => None
 
   private def sumParts(parts: Vector[ColumnBatch]): Long =

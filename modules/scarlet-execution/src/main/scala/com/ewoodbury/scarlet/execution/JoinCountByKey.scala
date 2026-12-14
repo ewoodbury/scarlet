@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.*
 
-import ColumnarInterpreter.Columns
+import Executor.Columns
 
 /**
  * `countByKey` of an int inner hash join, with no user map.

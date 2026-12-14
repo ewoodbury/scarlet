@@ -121,8 +121,8 @@ class TestSelectionPushdown extends AnyFlatSpec with Matchers with BeforeAndAfte
       Vector(2, 2)
 
     arm()
-    val columns = ColumnarInterpreter.interpret(sortOp)
-    ColumnarInterpreter.batchesOf(columns).foreach { batch =>
+    val columns = Executor.interpret(sortOp)
+    RunNarrow.batchesOf(columns).foreach { batch =>
       batch.columns.length shouldBe 2
     }
     decodedPairs(columns) shouldBe row(filtered.sortByIntKey.collect().toList)
@@ -227,8 +227,8 @@ class TestSelectionPushdown extends AnyFlatSpec with Matchers with BeforeAndAfte
   ): Vector[ColumnBatch] =
     collection.plan match
       case source: Plan.Source[_] =>
-        ColumnarInterpreter.batchesOf(
-          ColumnarInterpreter.interpretAt(
+        RunNarrow.batchesOf(
+          Executor.interpretAt(
             PhysicalOp.Scan(PhysicalOp.Kind.Pairs, source.partitions),
             None,
             false,
@@ -266,8 +266,8 @@ class TestSelectionPushdown extends AnyFlatSpec with Matchers with BeforeAndAfte
       (value, ColumnMetrics.batchCount, ColumnMetrics.visitCount)
     }
 
-  private def decodedPairs(columns: ColumnarInterpreter.Columns): List[(Int, Int)] =
-    ColumnarInterpreter
+  private def decodedPairs(columns: Executor.Columns): List[(Int, Int)] =
+    RunNarrow
       .batchesOf(columns)
       .flatMap { batch =>
         BatchCodec.decodeIntPairs(batch).toList

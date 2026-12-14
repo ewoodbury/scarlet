@@ -48,10 +48,10 @@ enum AggForm:
   /**
    * One map directly above [[GroupByKey]]. The child is that group. The user function stays on the
    * logical plan. Execution decodes the child once through
-   * [[com.ewoodbury.scarlet.execution.ColumnarInterpreter.decodeFor]] and runs the function on
-   * each `(K, Iterable[V])`. The function is not a columnar map and is not inspected. Output kind
-   * stays the grouped kind of the child. `values` and `take` do not use this node. Int, long, and
-   * string `keys` stay a distinct-key scan.
+   * [[com.ewoodbury.scarlet.execution.RunNarrow.decodeFor]] and runs the function on each
+   * `(K, Iterable[V])`. The function is not a columnar map and is not inspected. Output kind stays
+   * the grouped kind of the child. `values` and `take` do not use this node. Int, long, and string
+   * `keys` stay a distinct-key scan.
    */
   case GroupedDecode
 

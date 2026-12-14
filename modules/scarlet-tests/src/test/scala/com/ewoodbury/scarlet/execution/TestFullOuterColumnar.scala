@@ -961,8 +961,8 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
   private def published(plan: Plan[_]): (Vector[ColumnBatch], AbsentSide) =
     ScarletConf.set(runningConf)
     val op = ColumnarPlanner.lower(plan).getOrElse(fail("full outer did not lower"))
-    ColumnarInterpreter.interpret(op) match
-      case ColumnarInterpreter.Columns.Outer(parts, absent) => (parts, absent)
+    Executor.interpret(op) match
+      case Executor.Columns.Outer(parts, absent) => (parts, absent)
       case other => fail(s"expected an outer batch, got $other")
 
   @SuppressWarnings(Array("org.wartremover.warts.Any"))

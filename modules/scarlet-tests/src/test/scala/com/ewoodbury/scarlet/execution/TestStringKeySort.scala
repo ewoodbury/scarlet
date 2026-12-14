@@ -197,13 +197,13 @@ class TestStringKeySort extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     val thrown = the[ColumnarFallback] thrownBy {
       FilterChain.refuseNullSortKey(
         sort,
-        ColumnarInterpreter.Columns.StringPairs(Vector(batch)),
+        Executor.Columns.StringPairs(Vector(batch)),
       )
     }
     thrown.getMessage shouldBe "filter over sortByStringKey saw a null key the row path keeps"
     FilterChain.refuseNullSortKey(
       sort,
-      ColumnarInterpreter.Columns.StringPairs(Vector(BatchCodec.stringIntPairs(Seq("" -> 1)))),
+      Executor.Columns.StringPairs(Vector(BatchCodec.stringIntPairs(Seq("" -> 1)))),
     )
   }
 
@@ -241,7 +241,7 @@ class TestStringKeySort extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     val project =
       ColumnarPlanner.lower(projected.plan).getOrElse(fail("expected a string-pair project"))
     val batches =
-      StringPairWalk.batches(ColumnarInterpreter.interpret(project))
+      StringPairWalk.batches(Executor.interpret(project))
     val direct = StringRankSplit.sortAndSplit(
       batches,
       ColumnarPlanner.shuffleWidth,
@@ -396,8 +396,8 @@ class TestStringKeySort extends AnyFlatSpec with Matchers with BeforeAndAfterEac
 
   private def sortedParts(plan: Plan[(String, Int)]): Vector[ColumnBatch] =
     val lowered = ColumnarPlanner.lower(plan).getOrElse(fail("expected a lowered sort"))
-    ColumnarInterpreter.interpret(lowered) match
-      case ColumnarInterpreter.Columns.StringPairs(parts) => parts
+    Executor.interpret(lowered) match
+      case Executor.Columns.StringPairs(parts) => parts
       case other => fail(s"expected string pairs, got $other")
 
   private def decodeAll(parts: Vector[ColumnBatch]): Seq[(String, Int)] =

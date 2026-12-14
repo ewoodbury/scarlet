@@ -84,12 +84,12 @@ class TestSelectionStringReduce
 
     val encode = published {
       val scan = ColumnarPlanner.lower(rows.plan).getOrElse(fail("expected a string-pair scan"))
-      ColumnarInterpreter.interpret(scan)
+      Executor.interpret(scan)
     }
     val selectedCount = published(reduced.collect())
     val (afterFilter, dense) = ColumnMetrics.withSink(new CountingSink) {
       val op = ColumnarPlanner.lower(filtered.plan).getOrElse(fail("expected a string filter"))
-      val columns = ColumnarInterpreter.interpret(op)
+      val columns = Executor.interpret(op)
       val mid = ColumnMetrics.batchCount
       val _ = StringHashReduce.byKey(
         StringPairWalk.batches(columns),

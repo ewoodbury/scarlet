@@ -3,7 +3,8 @@ package com.ewoodbury.scarlet.execution
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.IntPairArrays
 
-import ColumnarInterpreter.{Columns, interpretAt, pairsOf}
+import Executor.{Columns, interpretAt}
+import RunNarrow.pairsOf
 
 /**
  * Int `countSumByKey`.

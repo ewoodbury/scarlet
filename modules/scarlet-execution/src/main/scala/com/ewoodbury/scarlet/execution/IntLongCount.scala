@@ -4,7 +4,7 @@ import com.ewoodbury.scarlet.api.IntJoinTriplePredicate
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
 
-import ColumnarInterpreter.{Columns, interpretAt}
+import Executor.{Columns, interpretAt}
 
 /**
  * `countByKey` of a triple project whose schema is `[Int32, Int64]`.

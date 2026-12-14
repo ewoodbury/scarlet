@@ -159,7 +159,7 @@ class TestNullPairScan
 
   private def nullValueKept(data: DistCollection[(Int, Int)]): Boolean =
     val op = ColumnarPlanner.lower(data.plan).getOrElse(fail("expected a pair plan"))
-    ColumnarInterpreter.pairsOf(ColumnarInterpreter.interpret(op)).exists { batch =>
+    RunNarrow.pairsOf(Executor.interpret(op)).exists { batch =>
       val keys = int32(batch, 0)
       val values = int32(batch, 1)
       (0 until batch.length).exists { row =>
@@ -169,7 +169,7 @@ class TestNullPairScan
 
   private def clearBit(plan: Plan[_]): Boolean =
     val op = ColumnarPlanner.lower(plan).getOrElse(fail("expected a columnar plan"))
-    ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(op)).exists { batch =>
+    RunNarrow.batchesOf(Executor.interpret(op)).exists { batch =>
       batch.columns.exists(column => (0 until column.length).exists(row => !column.isValid(row)))
     }
 

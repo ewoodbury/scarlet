@@ -260,8 +260,8 @@ class TestSortByLongKey
     val projected = source.map(identity)
     val project =
       ColumnarPlanner.lower(projected.plan).getOrElse(fail("expected a long-pair project"))
-    val batches = ColumnarInterpreter.longPairsOf(
-      ColumnarInterpreter.interpret(project),
+    val batches = RunNarrow.longPairsOf(
+      Executor.interpret(project),
     )
     val direct = RankSplitLong.sortAndSplit(
       batches,
@@ -347,7 +347,7 @@ class TestSortByLongKey
     ColumnarPlanner.lower(bad.plan).map(_.shape) shouldBe Some("SortByLongKey(Project(Scan))")
     val lowered = ColumnarPlanner.lower(bad.plan).getOrElse(fail("expected a project sort"))
     val thrown = the[ColumnarFallback] thrownBy {
-      val _ = ColumnarInterpreter.interpret(lowered)
+      val _ = Executor.interpret(lowered)
     }
     thrown.getMessage should startWith("pair map did not stay (Long, Long)")
     TypedActs.tryRun(bad.plan).shouldBeEmpty
@@ -418,12 +418,12 @@ class TestSortByLongKey
       SortForm.SortByLongKey,
     )
     val thrown = the[ColumnarFallback] thrownBy {
-      FilterChain.refuseNullSortKey(sort, ColumnarInterpreter.Columns.LongPairs(Vector(batch)))
+      FilterChain.refuseNullSortKey(sort, Executor.Columns.LongPairs(Vector(batch)))
     }
     thrown.getMessage shouldBe "filter over sortByLongKey saw a null key the row path keeps"
     FilterChain.refuseNullSortKey(
       sort,
-      ColumnarInterpreter.Columns.LongPairs(Vector(BatchCodec.longPairs(Seq(1L -> 2L)))),
+      Executor.Columns.LongPairs(Vector(BatchCodec.longPairs(Seq(1L -> 2L)))),
     )
   }
 
@@ -671,8 +671,8 @@ class TestSortByLongKey
 
   private def sortedParts(plan: Plan[(Long, Long)]): Vector[ColumnBatch] =
     val lowered = ColumnarPlanner.lower(plan).getOrElse(fail("expected a lowered sort"))
-    ColumnarInterpreter.interpret(lowered) match
-      case ColumnarInterpreter.Columns.LongPairs(parts) => parts
+    Executor.interpret(lowered) match
+      case Executor.Columns.LongPairs(parts) => parts
       case other => fail(s"expected long pairs, got $other")
 
   private def validityBits(batch: ColumnBatch): Seq[(Boolean, Boolean)] =

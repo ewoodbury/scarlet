@@ -3,15 +3,14 @@ package com.ewoodbury.scarlet.execution
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.Partition
 
-import ColumnarInterpreter.Columns
+import Executor.Columns
 
 /**
  * Collect and `take` decode for a lowered batch.
  *
- * [[ColumnarInterpreter]] keeps the route. This object only reads the columns the route already
- * chose. A long join decodes to `(Long, (Long, Long))` and a string join to
- * `(String, (Int, Int))`. [[ColumnarPlanner.runLowered]] casts that sequence to the plan's element
- * type.
+ * [[Executor]] keeps the route. This object only reads the columns the route already chose. A long
+ * join decodes to `(Long, (Long, Long))` and a string join to `(String, (Int, Int))`.
+ * [[ColumnarPlanner.runLowered]] casts that sequence to the plan's element type.
  */
 // Outer rows do not share one element type, so that decoder is Seq[Any].
 @SuppressWarnings(Array("org.wartremover.warts.Any"))

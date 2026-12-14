@@ -253,7 +253,7 @@ class TestPhysicalPlan
     TypedActs.tryTake(sortMerge.plan, 1).shouldBeEmpty
     val lowered = ColumnarPlanner.lower(sortMerge.plan).getOrElse(fail("sort-merge was refused"))
     intercept[IllegalArgumentException] {
-      ColumnarInterpreter.interpret(lowered, Some(0))
+      Executor.interpret(lowered, Some(0))
     }.getMessage should include("a partition selector cannot run a join")
     sortMerge.collect() should contain theSameElementsAs probe.shuffleHashJoin(build).collect()
 
@@ -516,10 +516,10 @@ class TestPhysicalPlan
       right: PhysicalOp,
       buildSide: PhysicalOp.BuildSide,
   ): BroadcastRows =
-    ColumnarInterpreter.interpret(
+    Executor.interpret(
       PhysicalOp.TypedJoin(left, right, KernelChoice.BroadcastJoin, Some(buildSide), None),
     ) match
-      case ColumnarInterpreter.Columns.Triples(parts) =>
+      case Executor.Columns.Triples(parts) =>
         BroadcastRows(parts.flatMap(BatchCodec.decodeIntTriples), parts.length)
       case other => fail(s"broadcast did not return triples: $other")
 

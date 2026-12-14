@@ -17,7 +17,7 @@ DistCollection action or Sql.run
 DefaultExecutionService
         |
         +-- ColumnarPlanner.tryRun
-        |     typed plans  -> ColumnarInterpreter (pair / element kernels)
+        |     typed plans  -> Executor.interpret (RunNarrow/RunAggregate/RunSort arms)
         |     wide plans   -> ColumnLower builds PhysicalOp.Wide* nodes;
         |                      Executor / StageExecutor, the only wide
         |                      executor; a tree it does not accept is refused.
@@ -45,7 +45,7 @@ SQL is a frontend. `Sql.run` parses a statement in `scarlet-sql` (JSqlParser) an
 A typed `DistCollection` builds specialized `Plan` nodes (filters, maps, pair joins,
 `reduceByKey`, typed sorts, and the rest). `DefaultExecutionService` asks
 `ColumnarPlanner.tryRun`. On a hit, `ColumnarPlanner.lower` produces a `PhysicalOp` tree
-and `ColumnarInterpreter` runs typed kernels in `scarlet-columnar`. Narrow work is fused
+and `Executor` runs typed kernels in `scarlet-columnar`. Narrow work is fused
 when the contract allows it. Parallelism on this path uses `MorselScheduler`, a
 process-wide lazy `ForkJoinPool` that is not shut down.
 
@@ -256,7 +256,7 @@ names are not unique keeps that schema on the miss fallback.
 
 Those same `lower` / `try*` scopes now also take broadcast build budgets, `JoinCost`'s
 `broadcastJoinThreshold`, `LoweringTrace`'s `traceLowering` flag, and the sort spill /
-rank-split helpers in `SelectedSort` and `ColumnarInterpreter` from the active query conf.
+rank-split helpers in `SelectedSort` and `RunSort` from the active query conf.
 `batchSize`, `parallelism`, and `shuffleWidth` still fall back to `ScarletConf.get` only
 when called outside a `lower` / `try*` scope (tests and benches).
 

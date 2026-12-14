@@ -28,11 +28,11 @@ private[execution] object SortChecksum:
       ColumnarPlanner.lower(sorted.plan) match
         case None => None
         case Some(op) =>
-          sum(ColumnarInterpreter.interpret(op))
+          sum(Executor.interpret(op))
 
-  private def sum(columns: ColumnarInterpreter.Columns): Option[Long] =
+  private def sum(columns: Executor.Columns): Option[Long] =
     columns match
-      case ColumnarInterpreter.Columns.Pairs(parts) => sumParts(parts)
+      case Executor.Columns.Pairs(parts) => sumParts(parts)
       case _ => None
 
   private def sumParts(parts: Vector[ColumnBatch]): Option[Long] =

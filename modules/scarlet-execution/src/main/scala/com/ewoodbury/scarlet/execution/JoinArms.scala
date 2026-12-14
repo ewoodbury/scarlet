@@ -290,8 +290,8 @@ private[execution] object JoinArms:
           case Some(parts) =>
             Armed(JoinInput.Selected(parts), Vector.empty[ColumnBatch], false)
           case None =>
-            val batches = ColumnarInterpreter.pairsOf(
-              ColumnarInterpreter.interpretAt(
+            val batches = RunNarrow.pairsOf(
+              Executor.interpretAt(
                 op,
                 selectedPartition,
                 preserveAbsence,

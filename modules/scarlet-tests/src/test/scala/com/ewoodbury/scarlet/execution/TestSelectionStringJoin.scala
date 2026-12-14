@@ -523,7 +523,7 @@ class TestSelectionStringJoin
 
   private def stringBatches(data: DistCollection[(String, Int)]): Vector[ColumnBatch] =
     val op = ColumnarPlanner.lower(data.plan).getOrElse(fail("expected a string-pair plan"))
-    StringPairWalk.batches(ColumnarInterpreter.interpret(op))
+    StringPairWalk.batches(Executor.interpret(op))
 
   private def triples(batches: Vector[ColumnBatch]): Seq[(String, (Int, Int))] =
     batches.filter(_.length > 0).flatMap(batch => BatchCodec.decodeStringJoin(batch))

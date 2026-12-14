@@ -12,7 +12,7 @@ import com.ewoodbury.scarlet.support.Check
  * Typed engine versus column engine, one query at a time. Not a test, and not part of `make test`.
  *
  * Each row of the output is one [[CrossEngineBench]] query: the typed `DistCollection` plan that
- * bench times (`ColumnarPlanner` / `ColumnarInterpreter`), beside the same work written in SQL
+ * bench times (`ColumnarPlanner` / `Executor`), beside the same work written in SQL
  * over the same values as int or long columns (`Executor`). Both arms read the same arrays,
  * filter `k % 3 != 0` and `v >= 0` (the two-filter cell, no nulls), and fold their output into one
  * checksum. A checksum mismatch fails the run.
