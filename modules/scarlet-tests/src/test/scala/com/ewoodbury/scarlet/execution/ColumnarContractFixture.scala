@@ -107,7 +107,7 @@ trait ColumnarContractFixture extends Matchers:
   protected def aggregateAdmissionCases: Seq[AcceptedCase] =
     val layout = columnarLayout
     val strings = Layout.StringPair(ScarletConf.get.columnarBatchSize)
-    val mapped = Plan.MapIntKeyOp(pairSource, (key: Int) => key + 1)
+    val mapped = TypedKeyValue.mapIntKey(pairSource, (key: Int) => key + 1)
     val intStack = TypedKeyValue.filterSlot(
       TypedKeyValue.filterSlot(mapped, ColumnPick.Key, (key: Int) => key > 0),
       ColumnPick.Value,
@@ -506,7 +506,8 @@ trait ColumnarContractFixture extends Matchers:
     case Plan.Source(_, _) => PlanNode.Source
     case Plan.MapOp(_, _) => PlanNode.Map
     // The typed key map shares the generic map label. The physical shape is MapKey.
-    case Plan.MapIntKeyOp(_, _) => PlanNode.Map
+    case Plan.RelOp(Rel.Project(_, spec, Some(ColumnPick.Key)), _) if spec.nonEmpty =>
+      PlanNode.Map
     case Plan.FilterOp(_, _) => PlanNode.Filter
     case Plan.FlatMapOp(_, _) => PlanNode.FlatMap
     case Plan.RelOp(Rel.Project(_, spec, Some(ColumnPick.Value)), _) if spec.nonEmpty =>

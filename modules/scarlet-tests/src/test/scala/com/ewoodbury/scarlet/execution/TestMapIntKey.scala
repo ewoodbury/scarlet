@@ -7,7 +7,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.{FoldedCount, HashReduce}
-import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -33,6 +33,30 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
     ExecutionModuleSupport.initialize()
     ScarletRuntime.get.shuffle.clear()
     ScarletConf.set(original.copy(columnarExecution = true, threadPoolSize = 1))
+
+  "mapIntKey" should "store the key map as an opaque key project with the closure in the spec" in {
+    val pairs = DistCollection.ofIntPairs(Array(1, 2), Array(10, 20), 1)
+    val remap = (key: Int) => key + 1
+    pairs.mapIntKey(remap).plan match
+      case Plan.RelOp(
+            Rel.Project(
+              Rel.ElemScan(_),
+              Vector((Expr.Opaque(stored, _, _, _), _)),
+              Some(ColumnPick.Key),
+            ),
+            Vector(source),
+          ) =>
+        stored should be theSameInstanceAs remap
+        source shouldBe pairs.plan
+      case other => fail(s"expected an opaque key project, got $other")
+    pairs.keys.plan match
+      case Plan.RelOp(Rel.Project(_, spec, Some(ColumnPick.Key)), _) =>
+        spec shouldBe empty
+      case other => fail(s"expected keys with an empty spec, got $other")
+    DistCollection.ofInts(Array(1, 2, 3), 1).map((value: Int) => value + 1).plan match
+      case Plan.RelOp(Rel.Project(_, _, None), _) => ()
+      case other => fail(s"expected an element map without a pick, got $other")
+  }
 
   "mapIntKey" should "lower a key change, and a generic pair map should lower beside it" in {
     val mapped = present.mapIntKey(key => key % 100)

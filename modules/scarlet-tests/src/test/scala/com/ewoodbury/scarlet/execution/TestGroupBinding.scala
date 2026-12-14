@@ -27,7 +27,7 @@ class TestGroupBinding extends BindingSources:
   )
 
   private val mapIntKey: Plan[(Int, Int)] =
-    Plan.MapIntKeyOp(intPairs, (key: Int) => key + 1)
+    TypedKeyValue.mapIntKey(intPairs, (key: Int) => key + 1)
 
   "groupByKey" should "ask the binder for an accepted int group" in {
     BindingCases.run(

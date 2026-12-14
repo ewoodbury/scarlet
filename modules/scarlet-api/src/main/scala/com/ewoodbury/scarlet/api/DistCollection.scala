@@ -431,7 +431,7 @@ final case class DistCollection[A](plan: Plan[A]):
    * `partitionBy`, then this map, then `countByKey` shuffles on the new key.
    */
   def mapIntKey(f: Int => Int)(using ev: A =:= (Int, Int)): DistCollection[(Int, Int)] =
-    DistCollection(Plan.MapIntKeyOp(kvPlan, f))
+    DistCollection(TypedKeyValue.mapIntKey(kvPlan, f))
 
   /**
    * Transformation: Filters the elements of the collection by the keys. Returns a new

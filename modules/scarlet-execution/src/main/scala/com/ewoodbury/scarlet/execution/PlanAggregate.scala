@@ -428,19 +428,24 @@ private[execution] object PlanAggregate:
 
   /**
    * One map whose child lowered and does not already hold a map. The base plan is not interpreted.
-   * A second [[Plan.MapIntKeyOp]] or a second `mapValues` stays empty.
+   * A second `mapIntKey` or a second `mapValues` stays empty.
    */
-  @SuppressWarnings(Array("org.wartremover.warts.Any"))
+  @SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.AsInstanceOf"))
   private def mapped(
       plan: Plan[_],
       lowerChild: Plan[_] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
     plan match
-      case Plan.MapIntKeyOp(base, fn) =>
+      case Plan.RelOp(
+            Rel.Project(_, Vector((Expr.Opaque(fn, _, _, _), _)), Some(ColumnPick.Key)),
+            Vector(base),
+          ) =>
+        // Named erasure boundary: the builder stores an `Int => Int` in an `Expr.Opaque`, whose
+        // fn field is AnyRef. The rel form only exists for that witness, so the cast cannot fail.
         lowerChild(base)
           .filter(KeyedPeel.intPairs)
           .filterNot(mappedAlready)
-          .map(PhysicalOp.MapKey(_, fn))
+          .map(PhysicalOp.MapKey(_, fn.asInstanceOf[Int => Int]))
       case Plan.RelOp(
             Rel.Project(_, Vector((Expr.Opaque(function, _, _, _), _)), Some(ColumnPick.Value)),
             Vector(base),

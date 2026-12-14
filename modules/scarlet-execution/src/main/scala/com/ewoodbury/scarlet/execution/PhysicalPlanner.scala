@@ -550,6 +550,11 @@ object PhysicalPlanner:
           Vector(source),
         ) =>
       PlanNarrow.mapValuesPlan(source, lowerChild, fn)
+    case Plan.RelOp(
+          Rel.Project(_, Vector((Expr.Opaque(fn, _, _, _), _)), Some(ColumnPick.Key)),
+          Vector(source),
+        ) =>
+      PlanNarrow.mapIntKeyPlan(source, lowerChild, fn)
     case Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Key)), Vector(grouped)) =>
       grouped match
         case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), Vector(source)) =>
@@ -562,7 +567,7 @@ object PhysicalPlanner:
       val (op, rest) = PhysicalPlanner.physical(rel, sources)
       if rest.nonEmpty then None else op
     case _: Plan.RelOp[?] => None
-    case other => PlanNarrow.lower(other, lowerChild)
+    case other => PlanNarrow.lower(other)
 
   /**
    * Runs `body` with `query` visible to [[batchSize]], [[parallelism]], and [[shuffleWidth]], and

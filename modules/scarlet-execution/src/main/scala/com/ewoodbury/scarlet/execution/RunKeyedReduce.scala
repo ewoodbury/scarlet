@@ -96,9 +96,9 @@ private[execution] object RunKeyedReduce:
     Columns.Pairs(reduced)
 
   /**
-   * One [[Plan.MapIntKeyOp]]. The source under the key map is interpreted, then each morsel is
-   * reduced through [[MappedKeyReduce]]. `None` when this child is not that map. A null key is not
-   * passed to the witness. A null value stays a null group. [[HashReduce.byKey]] is not called.
+   * One `mapIntKey`. The source under the key map is interpreted, then each morsel is reduced
+   * through [[MappedKeyReduce]]. `None` when this child is not that map. A null key is not passed
+   * to the witness. A null value stays a null group. [[HashReduce.byKey]] is not called.
    * [[MapIntKey.columns]] is not called.
    */
   private def reduceMapped(in: KeyedIn, binOp: HashReduce.IntBinOp): Option[Vector[ColumnBatch]] =
@@ -119,10 +119,10 @@ private[execution] object RunKeyedReduce:
       case _ => None
 
   /**
-   * One key or value slot directly above one [[Plan.MapIntKeyOp]]. The map's input is interpreted,
-   * then each morsel is reduced through [[MappedAboveReduce]]. `None` when a second map sits under
-   * the key map, or when the step is not one int key or value. A null input key is not passed to
-   * the witness or to a key predicate. A value predicate still sees that row. A null mapped key is
+   * One key or value slot directly above one `mapIntKey`. The map's input is interpreted, then
+   * each morsel is reduced through [[MappedAboveReduce]]. `None` when a second map sits under the
+   * key map, or when the step is not one int key or value. A null input key is not passed to the
+   * witness or to a key predicate. A value predicate still sees that row. A null mapped key is
    * dropped. A null value on a kept key stays a null group. [[HashReduce.byKey]] is not called.
    * [[MapIntKey.columns]] is not called.
    */

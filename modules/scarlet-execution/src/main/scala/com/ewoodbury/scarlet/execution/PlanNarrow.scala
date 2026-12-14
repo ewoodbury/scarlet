@@ -25,21 +25,14 @@ private[execution] object PlanNarrow:
     case Filter(predicate: AnyRef)
     case Project(mapper: AnyRef)
 
-  /** Narrow node cases of [[PhysicalPlanner]]: scans, slot filters, value and key maps. */
-  def lower(plan: Plan[_], lowerChild: Plan[_] => Option[PhysicalOp]): Option[PhysicalOp] =
+  /**
+   * The scan case of [[PhysicalPlanner]]. Slot filters and pair maps are plan-level arms there,
+   * built through this module's entries.
+   */
+  def lower(plan: Plan[_]): Option[PhysicalOp] =
     plan match
       case source: Plan.Source[_] =>
         classify(source).map(kind => PhysicalOp.Scan(kind, source.partitions))
-      case Plan.MapIntKeyOp(source, fn) =>
-        lowerChild(source).flatMap { child =>
-          // A second key map above a slot filter would publish the filtered key. Two maps with
-          // no filter between them still lower. An int-to-long value is not an int pair.
-          if (MapIntKey.filtered(child) || IntLongParents.widened(child)) then None
-          else
-            child.kind match
-              case PhysicalOp.Kind.Pairs => Some(PhysicalOp.MapKey(child, fn))
-              case _ => None
-        }
       case _ => None
 
   def classify(source: Plan.Source[_]): Option[PhysicalOp.Kind] =
@@ -365,6 +358,28 @@ private[execution] object PlanNarrow:
 
   private def returnsIntPair(function: Any): Boolean =
     FunctionWitness.declaredElement(PhysicalOp.Kind.Pairs, function)
+
+  /**
+   * The plan-level entry for a `mapIntKey` key map: the same construction the old plan-node case
+   * built. A second key map above a slot filter would publish the filtered key. Two maps with no
+   * filter between them still lower. An int-to-long value is not an int pair.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
+  private[execution] def mapIntKeyPlan(
+      source: Plan[?],
+      lowerChild: Plan[?] => Option[PhysicalOp],
+      fn: AnyRef,
+  ): Option[PhysicalOp] =
+    // Named erasure boundary: the builder stores an `Int => Int` in an `Expr.Opaque`, whose fn
+    // field is AnyRef. The rel form only exists for that witness, so the cast cannot fail.
+    lowerChild(source).flatMap { child =>
+      if (MapIntKey.filtered(child) || IntLongParents.widened(child)) then None
+      else
+        child.kind match
+          case PhysicalOp.Kind.Pairs =>
+            Some(PhysicalOp.MapKey(child, fn.asInstanceOf[Int => Int]))
+          case _ => None
+    }
 
   /**
    * The plan-level entry for a `mapValues` slot map. The witness guard runs before the lower, as

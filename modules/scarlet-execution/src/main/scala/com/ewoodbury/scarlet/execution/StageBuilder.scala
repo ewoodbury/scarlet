@@ -381,8 +381,6 @@ object StageBuilder:
       case Plan.RelOp(Rel.FilterOpaque(_, _, Some(_)), Vector(sourcePlan)) =>
         narrow(sourcePlan)
 
-      case Plan.MapIntKeyOp(sourcePlan, _) => narrow(sourcePlan)
-
       case Plan.FlatMapValuesOp(sourcePlan, _) => narrow(sourcePlan)
 
       case Plan.MapPartitionsOp(sourcePlan, _) => narrow(sourcePlan)

@@ -121,7 +121,7 @@ class TestAggregateBinding extends AnyFlatSpec with Matchers:
   }
 
   it should "admit a slot stack above mapIntKey and leave the filter plan empty" in {
-    val mapped = Plan.MapIntKeyOp(pairs, (key: Int) => key + 1)
+    val mapped = TypedKeyValue.mapIntKey(pairs, (key: Int) => key + 1)
     val once = TypedKeyValue.filterSlot(mapped, ColumnPick.Key, (key: Int) => key > 0)
     val twice = TypedKeyValue.filterSlot(once, ColumnPick.Key, (key: Int) => key < 10)
     PhysicalPlanner.lower(twice).shouldBeEmpty

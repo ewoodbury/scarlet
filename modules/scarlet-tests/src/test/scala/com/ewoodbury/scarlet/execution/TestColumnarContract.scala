@@ -86,7 +86,7 @@ class TestColumnarContract
     val keys = TypedKeyValue.keys(pairSource)
     val values = TypedKeyValue.values(pairSource)
     val mapValues = TypedKeyValue.mapValues(pairSource, (value: Int) => value + 1)
-    val mapIntKey = Plan.MapIntKeyOp(pairSource, (key: Int) => key % 100)
+    val mapIntKey = TypedKeyValue.mapIntKey(pairSource, (key: Int) => key % 100)
     val pairMap = Plan.MapOp(pairSource, (pair: (Int, Int)) => (pair._1 + 1, pair._2 + pair._1))
     val mappedKeys = Plan.MapOp(keys, (key: Int) => key + 1)
     val mappedValues = Plan.MapOp(values, (value: Int) => value + 1)

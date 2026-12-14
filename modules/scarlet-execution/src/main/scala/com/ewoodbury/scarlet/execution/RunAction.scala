@@ -257,9 +257,9 @@ private[execution] object RunAction:
           ColumnReduce.sumMappedInt32(batch, ordinal = 1, value => fn(value))
         }
       case (
-            Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Key)), Vector(grouped)),
+            Plan.RelOp(Rel.Project(_, spec, Some(ColumnPick.Key)), Vector(grouped)),
             PhysicalOp.Column(agg @ PhysicalOp.Agg(_, AggForm.CountByKey, _), 0),
-          ) =>
+          ) if spec.isEmpty =>
         grouped match
           case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), _) =>
             // The child kind is Pairs, but the kernel publishes distinct keys, not pair batches.
@@ -269,9 +269,9 @@ private[execution] object RunAction:
           case _ =>
             sumPairColumn(agg, ordinal = 0)
       case (
-            Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Key)), Vector(_)),
+            Plan.RelOp(Rel.Project(_, spec, Some(ColumnPick.Key)), Vector(_)),
             PhysicalOp.Column(child, 0),
-          ) =>
+          ) if spec.isEmpty =>
         sumPairColumn(child, ordinal = 0)
       case (
             Plan.RelOp(Rel.Project(_, spec, Some(ColumnPick.Value)), Vector(_)),
