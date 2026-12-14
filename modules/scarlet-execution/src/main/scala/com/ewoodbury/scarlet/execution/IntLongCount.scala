@@ -43,7 +43,7 @@ private[execution] object IntLongCount:
     // not run. A triple project stays on the match below.
     widenedKeys(child) match
       case Some(under) =>
-        CountByKeyArms.columns(under, selectedPartition, preserveAbsence, ordinals)
+        RunCount.columns(under, selectedPartition, preserveAbsence, ordinals)
       case None =>
         countedProject(child, selectedPartition, preserveAbsence, ordinals)
 
@@ -140,7 +140,7 @@ private[execution] object IntLongCount:
       case Some(_) if slot.nonEmpty =>
         throw new ColumnarFallback("int-long countByKey applies one filter")
       case Some(predicate) =>
-        JoinArms.projectCount(
+        RunJoin.projectCount(
           hit.leftOp,
           hit.rightOp,
           absence,
@@ -150,7 +150,7 @@ private[execution] object IntLongCount:
           hit.dropNull,
         )
       case None =>
-        JoinArms.projectCount(
+        RunJoin.projectCount(
           hit.leftOp,
           hit.rightOp,
           absence,

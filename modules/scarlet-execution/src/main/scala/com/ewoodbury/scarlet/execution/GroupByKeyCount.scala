@@ -10,7 +10,7 @@ import Executor.Columns
  *
  * The shape stays `GroupByKey(Exchange(...))`. `collect` still runs
  * [[com.ewoodbury.scarlet.columnar.GroupByKey]] and builds one value array per group. This count
- * is the occupied slots [[CountByKeyArms]] already publishes for that child:
+ * is the occupied slots [[RunCount]] already publishes for that child:
  * [[com.ewoodbury.scarlet.columnar.FoldedCount]] or [[com.ewoodbury.scarlet.columnar.HashCount]]
  * on int pairs, and the long or string count table otherwise. That cardinality is the number of
  * keys [[com.ewoodbury.scarlet.columnar.GroupByKeyKeys]] would emit. A null key is dropped. A null
@@ -33,15 +33,15 @@ private[execution] object GroupByKeyCount:
       case PhysicalOp.IntLongMapValue(under, _) =>
         // The lists are not built. The int key under the map is the group count. The function
         // does not run. A null key is dropped.
-        CountByKeyArms.groupRows(under, ordinals)
+        RunCount.groupRows(under, ordinals)
       case _ =>
         occupiedKind(child)
 
   private def occupiedKind(child: PhysicalOp): Long = child.kind match
     case PhysicalOp.Kind.Pairs =>
-      CountByKeyArms.groupRows(child, ordinals)
+      RunCount.groupRows(child, ordinals)
     case PhysicalOp.Kind.LongPairs | PhysicalOp.Kind.StringPairs =>
-      rows(CountByKeyArms.columns(child, None, false, ordinals))
+      rows(RunCount.columns(child, None, false, ordinals))
     case other =>
       throw new IllegalStateException(
         s"groupByKey count expected int, long, or string pairs, found $other",

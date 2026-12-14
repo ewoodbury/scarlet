@@ -46,7 +46,7 @@ import RunNarrow.{longPairsOf, pairsOf}
  * publishes [[Columns.LongCounts]]. A string count publishes [[Columns.StringPairs]]. The stored
  * count is an `Int`. A null string key is dropped and `""` is kept.
  */
-private[execution] object CountByKeyArms:
+private[execution] object RunCount:
 
   def columns(
       child: PhysicalOp,

@@ -267,7 +267,7 @@ private[execution] object Executor:
           // Boundary guard: take refuses an aggregate, so a selector never reaches this arm.
           // The count node is the typed witness. This arm publishes distinct keys, not counts.
           require(selectedPartition.isEmpty, "a partition selector cannot run an aggregate")
-          GroupByKeyKeysArms.columns(
+          RunAggregate.groupKeyColumns(
             child,
             selectedPartition,
             preserveAbsence,
@@ -318,7 +318,7 @@ private[execution] object Executor:
     case _: PhysicalOp.Agg =>
       RunAggregate.run(op, selectedPartition, preserveAbsence, ordinals)
     case PhysicalOp.TypedJoin(leftChild, rightChild, choice, buildSide, hint) =>
-      JoinDispatch.run(
+      RunJoin.run(
         leftChild,
         rightChild,
         choice,

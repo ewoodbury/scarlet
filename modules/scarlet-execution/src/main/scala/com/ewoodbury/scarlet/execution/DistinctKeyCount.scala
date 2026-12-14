@@ -14,7 +14,7 @@ import com.ewoodbury.scarlet.columnar.{
  * Distinct count of int keys taken from an int-pair filter stack.
  *
  * The physical shape stays `Dedupe(Exchange(Key(...)))`. `collect` of `distinct` still runs
- * [[com.ewoodbury.scarlet.columnar.DistinctKernel]]. This count uses the groups [[CountByKeyArms]]
+ * [[com.ewoodbury.scarlet.columnar.DistinctKernel]]. This count uses the groups [[RunCount]]
  * already publishes for that stack: one occupied slot of
  * [[com.ewoodbury.scarlet.columnar.HashCount]] or [[com.ewoodbury.scarlet.columnar.FoldedCount]]
  * per present key. A null key is one more value when a value filter keeps it, the same rule as
@@ -76,7 +76,7 @@ private[execution] object DistinctKeyCount:
       false
 
   private def counted(child: PhysicalOp): Long =
-    CountByKeyArms.groupRows(child, ordinals) + nullKey(child)
+    RunCount.groupRows(child, ordinals) + nullKey(child)
 
   /** One when a survivor key is null. A key step, a row step, or an owned scan has none. */
   private def nullKey(child: PhysicalOp): Long =

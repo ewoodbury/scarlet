@@ -56,10 +56,10 @@ private[execution] object IntLongReduce:
         PlanJoin.exchangedJoin(inputOp) match
           case Some((leftOp, rightOp)) if addsLongs(reduceFunc) =>
             Columns.Pairs(
-              JoinArms.projectSum(leftOp, rightOp, absence, ordinals, adapted),
+              RunJoin.projectSum(leftOp, rightOp, absence, ordinals, adapted),
             )
           case Some((leftOp, rightOp)) =>
-            JoinArms.projectVisit(leftOp, rightOp, absence, ordinals, adapted)
+            RunJoin.projectVisit(leftOp, rightOp, absence, ordinals, adapted)
             throw new ColumnarFallback("int-long reduceByKey is the sum")
           case None if addsLongs(reduceFunc) =>
             Columns.Pairs(

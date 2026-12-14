@@ -51,7 +51,7 @@ class TestIntPairFilterJoin extends AnyFlatSpec with Matchers with BeforeAndAfte
     IntPairFilterEncode.tryBatches(leftOp, ordinals).isDefined shouldBe true
     IntPairFilterEncode.tryBatches(rightOp, ordinals).isEmpty shouldBe true
 
-    val folded = JoinArms.inner(leftOp, rightOp, None, false, ordinals)
+    val folded = RunJoin.inner(leftOp, rightOp, None, false, ordinals)
     val indexed = legacy(leftOp, rightOp, ordinals)
     val foldedRows = triples(folded)
     val indexedRows = triples(indexed)
@@ -61,7 +61,7 @@ class TestIntPairFilterJoin extends AnyFlatSpec with Matchers with BeforeAndAfte
     foldedRows.exists { case (_, _, probe) => probe == 11 } shouldBe false
     foldedRows.count { case (key, _, _) => key == 1 } shouldBe 6
     foldedRows.count { case (key, _, _) => key == 4 } shouldBe 1
-    JoinArms.count(leftOp, rightOp, None, false, ordinals) shouldBe
+    RunJoin.count(leftOp, rightOp, None, false, ordinals) shouldBe
       indexedRows.length.toLong
     joined.collect().toVector shouldBe foldedRows.map { case (key, build, probe) =>
       (key, (build, probe))
@@ -123,7 +123,7 @@ class TestIntPairFilterJoin extends AnyFlatSpec with Matchers with BeforeAndAfte
 
     IntPairFilterEncode.tryBatches(leftOp, ordinals).isEmpty shouldBe true
     val folded = triples(
-      JoinArms.inner(leftOp, rightOp, None, true, ordinals),
+      RunJoin.inner(leftOp, rightOp, None, true, ordinals),
     )
     folded shouldBe triples(legacy(leftOp, rightOp, ordinals))
   }
@@ -132,7 +132,7 @@ class TestIntPairFilterJoin extends AnyFlatSpec with Matchers with BeforeAndAfte
     val (op, leftOp, rightOp) = lowered(joined.plan)
     val ordinals = ColumnUse.ordinals(op)
     val folded = triples(
-      JoinArms.inner(leftOp, rightOp, None, true, ordinals),
+      RunJoin.inner(leftOp, rightOp, None, true, ordinals),
     )
     folded shouldBe triples(legacy(leftOp, rightOp, ordinals))
     joined.count() shouldBe folded.length.toLong
@@ -156,7 +156,7 @@ class TestIntPairFilterJoin extends AnyFlatSpec with Matchers with BeforeAndAfte
         (op, leftOp, rightOp)
       case _ => fail(s"join lowered to ${op.getClass.getName}")
 
-  /** The index path [[JoinArms]] used before the owned copy. */
+  /** The index path [[RunJoin]] used before the owned copy. */
   private def legacy(
       leftOp: PhysicalOp,
       rightOp: PhysicalOp,

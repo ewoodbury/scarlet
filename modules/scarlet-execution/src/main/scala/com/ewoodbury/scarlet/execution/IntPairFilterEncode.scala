@@ -6,10 +6,10 @@ import com.ewoodbury.scarlet.core.{IntPairArrays, Partition}
 /**
  * Copies an owned int-pair scan and applies its slot filters in that copy.
  *
- * [[JoinArms]] otherwise encodes every row, builds a survivor index, and gathers through the
- * index. An [[IntPairArrays]] partition has no null, so the copy writes only the rows the slots
- * keep, in source order, as an all-valid pair batch. The hash build then reads that key column. A
- * boxed partition, a missing column, or a step that is not an int slot stays on
+ * [[RunJoin]] otherwise encodes every row, builds a survivor index, and gathers through the index.
+ * An [[IntPairArrays]] partition has no null, so the copy writes only the rows the slots keep, in
+ * source order, as an all-valid pair batch. The hash build then reads that key column. A boxed
+ * partition, a missing column, or a step that is not an int slot stays on
  * [[FilterChain.selected]].
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))

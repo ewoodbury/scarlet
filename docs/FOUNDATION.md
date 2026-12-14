@@ -92,14 +92,14 @@ q4.body.md, and they do not add up to the published 110.700 ms from `sjc-gpu-01`
 evidence that the write dominates, not a partition of one run.
 
 Each build chain is now summed once, and a present probe hit adds
-`chainSum * 31 + probe * presentCount`. `JoinArms.inner` and `collect` still write triples when
+`chainSum * 31 + probe * presentCount`. `RunJoin.inner` and `collect` still write triples when
 the rows are wanted. A bucket over the spill budget still spills and sums written columns.
 
 Same session (fnd7.body.md),
 `CROSS_ROWS=10000000 CROSS_THREADS=4 CROSS_WARMUP=80 CROSS_ROUNDS=30 CROSS_QUERY=filter-joinsum`:
 steady 190.370 → 64.154 ms (2.97×), p50 173.871 → 61.562 ms, allocation 593.903 → 190.014 MB.
 Checksum `515818008297280` unchanged. Four batches disappeared from the action: the match
-columns that are no longer built. `JoinArms.count` had done this for the count case for months;
+columns that are no longer built. `RunJoin.count` had done this for the count case for months;
 the general form was one call shape away. #282 does not publish a DuckDB ratio for the new arm.
 
 ### A pair map feeds `countByKey` without a decode (#283, `0451a1b`)
@@ -127,7 +127,7 @@ Same JVM (fnd10.body.md): row path 2086.026 ms / 2331.177 MB, with the project 5
    first, the row-path checksum is taken, and every later comparison is against it.
 4. Lowering is not speed. #279 lowered `twogroup` and it still boxed every grouped value.
 5. Reuse the structure that is already there. `HashAggregate`'s per-thread table,
-   `JoinArms.count`'s probe loop, `ColumnUse.ordinals`, `Morsel` views, `Selection`'s survivor
+   `RunJoin.count`'s probe loop, `ColumnUse.ordinals`, `Morsel` views, `Selection`'s survivor
    index. The wins came from connecting existing pieces.
 6. A plan that lowers but is not faster is a failure. A plan that lowers with a different answer
    is worse than one that falls back.
