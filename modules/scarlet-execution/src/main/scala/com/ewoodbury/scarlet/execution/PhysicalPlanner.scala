@@ -52,7 +52,7 @@ object PhysicalPlanner:
 
     def rebuild(node: Rel, base: Plan[?]): Plan[?] = node match
       case Rel.ElemScan(_) => base
-      case Rel.FilterOpaque(input, fn) =>
+      case Rel.FilterOpaque(input, fn, None) =>
         Plan.FilterOp(
           rebuild(input, base).asInstanceOf[Plan[Any]],
           fn.asInstanceOf[Any => Boolean],
@@ -129,7 +129,8 @@ object PhysicalPlanner:
       (child.flatMap(op => filter(op, column, compare)), rest)
     // An opaque run is one element chain, so it is lowered once, from the scan up: lowering a
     // node at a time would emit a one-section pipeline, which no element kernel runs.
-    case rel @ (Rel.FilterOpaque(_, _) | Rel.Project(_, _, None)) if elementRun(rel).isDefined =>
+    case rel @ (Rel.FilterOpaque(_, _, None) | Rel.Project(_, _, None))
+        if elementRun(rel).isDefined =>
       val (base, steps) = elementRun(rel).getOrElse(
         throw new IllegalArgumentException("an element run has no base"),
       )
@@ -137,7 +138,7 @@ object PhysicalPlanner:
       (child.flatMap(op => PlanNarrow.elementChain(op, steps)), rest)
     // A closure filter over anything but an element scan has no element chain to join; the row
     // path finishes the node.
-    case Rel.FilterOpaque(_, _) => (None, sources)
+    case Rel.FilterOpaque(_, _, _) => (None, sources)
     case Rel.Project(_, _, Some(_)) => (None, sources)
     case Rel.Project(input, spec, None) =>
       val (child, rest) = physical(input, sources)
@@ -395,7 +396,7 @@ object PhysicalPlanner:
       steps: List[PlanNarrow.ElementStep],
   ): Option[(Rel, List[PlanNarrow.ElementStep])] = rel match
     case scan: Rel.ElemScan => Some((scan, steps))
-    case Rel.FilterOpaque(input, fn) =>
+    case Rel.FilterOpaque(input, fn, None) =>
       walk(input, PlanNarrow.ElementStep.Filter(fn) :: steps)
     case Rel.Project(input, spec, None) =>
       elementStep(spec).flatMap(step => walk(input, step :: steps))
@@ -542,6 +543,8 @@ object PhysicalPlanner:
           PlanAggregate.planCountSum(source, kind, lowerChild)
         case AggKind.Extremum(minimum) =>
           PlanAggregate.planExtremum(source, minimum, lowerChild)
+    case Plan.RelOp(Rel.FilterOpaque(_, predicate, Some(pick)), Vector(source)) =>
+      lowerChild(source).flatMap(op => PlanNarrow.slotFilter(op, pick, predicate))
     case Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Key)), Vector(grouped)) =>
       grouped match
         case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), Vector(source)) =>
@@ -715,7 +718,7 @@ object PhysicalPlanner:
     @tailrec
     def collect(current: Plan[_], steps: List[PairStep]): (Plan[_], List[PairStep]) =
       current match
-        case Plan.FilterOp(_, _) | Plan.FilterKeysOp(_, _) | Plan.FilterValuesOp(_, _) =>
+        case Plan.FilterOp(_, _) | Plan.RelOp(Rel.FilterOpaque(_, _, Some(_)), _) =>
           val (child, kept) = PredicatePlan.pairKeeps(current)
           collect(child, kept.toList ++ steps)
         case Plan.MapOp(source, mapper) =>
@@ -824,8 +827,8 @@ object PhysicalPlanner:
       if (!PlanNarrow.classify(source).contains(kind)) then false
       else presentSourceKey(source, kind)
     case Plan.FilterOp(child, _) => presentSortKey(child, kind)
-    case Plan.FilterKeysOp(child, _) => presentSortKey(child, kind)
-    case Plan.FilterValuesOp(child, _) => presentSortKey(child, kind)
+    case Plan.RelOp(Rel.FilterOpaque(_, _, Some(_)), Vector(child)) =>
+      presentSortKey(child, kind)
     case _ => false
 
   private def presentSourceKey(source: Plan.Source[_], kind: PhysicalOp.Kind): Boolean =

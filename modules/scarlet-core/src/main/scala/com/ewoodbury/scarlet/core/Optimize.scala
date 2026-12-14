@@ -25,7 +25,7 @@ object Optimize:
   def simplify(rel: Rel): Rel = rel match
     // An element chain has no columns to prune, and its filter is a closure, not a compare.
     case Rel.ElemScan(_) => rel
-    case Rel.FilterOpaque(input, fn) => Rel.FilterOpaque(simplify(input), fn)
+    case Rel.FilterOpaque(input, fn, pick) => Rel.FilterOpaque(simplify(input), fn, pick)
     // A typed keys or values is an element project. Its pick, not its empty spec, names the
     // output column, so no wide project rewrite applies.
     case project @ Rel.Project(_, _, Some(_)) => project
@@ -398,7 +398,7 @@ object Optimize:
   private def width(rel: Rel): Option[Int] = rel match
     case Rel.Scan(schema, _) => Some(schema.fields.size)
     case Rel.ElemScan(_) => None
-    case Rel.FilterOpaque(input, _) => width(input)
+    case Rel.FilterOpaque(input, _, _) => width(input)
     case Rel.Filter(input, _, _) => width(input)
     case Rel.Project(_, _, Some(_)) => None
     case Rel.Project(_, spec, None) => Some(spec.size)

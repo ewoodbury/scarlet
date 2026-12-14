@@ -28,8 +28,12 @@ enum Rel:
    * `fn` is the `A => Boolean` an element chain carries; it is not addressed by column. Execution
    * lowers it with the element steps, so it is not pushed under a join and is not folded. A chain
    * that cannot name its element kind is not lowered and does not fall back to a row read.
+   *
+   * A typed `filterKeys` or `filterValues` stores [[Rel.ElemScan]] and sets the [[ColumnPick]]:
+   * the child plan is the one source, and execution lowers the closure as a one-slot filter over
+   * the pair. The pick is never an element step.
    */
-  case FilterOpaque(input: Rel, fn: AnyRef)
+  case FilterOpaque(input: Rel, fn: AnyRef, pick: Option[ColumnPick] = None)
 
   /**
    * A projection. A wide SQL project and an element-chain map leave [[ColumnPick]] unset. A typed

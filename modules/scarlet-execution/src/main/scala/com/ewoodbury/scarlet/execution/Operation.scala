@@ -200,9 +200,9 @@ object Operation {
       MapValuesOp[Any, Any, Any](f.asInstanceOf[Any => Any]).asInstanceOf[Operation[Any, Any]]
     case Plan.MapIntKeyOp(_, f) =>
       MapIntKeyOp(f).asInstanceOf[Operation[Any, Any]]
-    case Plan.FilterKeysOp(_, p) =>
+    case Plan.RelOp(Rel.FilterOpaque(_, p, Some(ColumnPick.Key)), _) =>
       FilterKeysOp[Any, Any](p.asInstanceOf[Any => Boolean]).asInstanceOf[Operation[Any, Any]]
-    case Plan.FilterValuesOp(_, p) =>
+    case Plan.RelOp(Rel.FilterOpaque(_, p, Some(ColumnPick.Value)), _) =>
       FilterValuesOp[Any, Any](p.asInstanceOf[Any => Boolean]).asInstanceOf[Operation[Any, Any]]
     case Plan.FlatMapValuesOp(_, f) =>
       FlatMapValuesOp[Any, Any, Any](f.asInstanceOf[Any => IterableOnce[Any]])

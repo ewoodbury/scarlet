@@ -4,7 +4,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Plan, ScarletConf, TypedAggregate}
+import com.ewoodbury.scarlet.core.{ColumnPick, Plan, ScarletConf, TypedAggregate, TypedKeyValue}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -53,8 +53,9 @@ class TestAggregateAdmission
   "mapValues to Long" should "publish the widened pairs and sum long addition" in {
     val pairs = DistCollection.ofIntPairs(Array(1, 2, 1), Array(10, 20, 5), 2)
     val widened = pairs.mapValues[Int, Int, Long]((value: Int) => value.toLong)
-    val stacked = Plan.FilterKeysOp(
-      Plan.FilterValuesOp(widened.plan, (value: Long) => value > 0L),
+    val stacked = TypedKeyValue.filterSlot(
+      TypedKeyValue.filterSlot(widened.plan, ColumnPick.Value, (value: Long) => value > 0L),
+      ColumnPick.Key,
       (key: Int) => key > 0,
     )
     val add = (left: Long, right: Long) => left + right

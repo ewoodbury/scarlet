@@ -52,7 +52,10 @@ class TestColumnarQuery
   it should "count a hand-built int filter and publish a batch" in {
     val filtered = ints.filter(value => value >= 0)
     filtered.plan match
-      case Plan.RelOp(Rel.FilterOpaque(Rel.ElemScan(_), keep), Vector(source: Plan.Source[_])) =>
+      case Plan.RelOp(
+            Rel.FilterOpaque(Rel.ElemScan(_), keep, None),
+            Vector(source: Plan.Source[_]),
+          ) =>
         val hand = PhysicalOp.Filter(
           PhysicalOp.Scan(PhysicalOp.Kind.Ints, source.partitions),
           PhysicalOp.Slot.Element,

@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.api.{DictionaryStringPredicate, IntJoinTriplePredicate}
-import com.ewoodbury.scarlet.core.{Partition, Plan, Schema, WideColumns}
+import com.ewoodbury.scarlet.core.{ColumnPick, Partition, Plan, Schema, WideColumns}
 import com.ewoodbury.scarlet.execution.PlanInfo.Operator
 import com.ewoodbury.scarlet.execution.schema.*
 
@@ -30,10 +30,6 @@ private[execution] object PlanNarrow:
     plan match
       case source: Plan.Source[_] =>
         classify(source).map(kind => PhysicalOp.Scan(kind, source.partitions))
-      case Plan.FilterKeysOp(source, predicate) =>
-        lowerChild(source).flatMap(columnFilter(_, PhysicalOp.Slot.Key, predicate))
-      case Plan.FilterValuesOp(source, predicate) =>
-        lowerChild(source).flatMap(columnFilter(_, PhysicalOp.Slot.Value, predicate))
       case Plan.MapValuesOp(source, mapper) if mapsValue(mapper) =>
         lowerChild(source).flatMap(mapValues(_, mapper))
       case Plan.MapIntKeyOp(source, fn) =>
@@ -373,6 +369,19 @@ private[execution] object PlanNarrow:
     FunctionWitness.declaredElement(PhysicalOp.Kind.Pairs, function)
 
   /** A one-slot filter above a key map or a single project stays; other projects refuse. */
+  private[execution] def slotFilter(
+      child: PhysicalOp,
+      pick: ColumnPick,
+      predicate: AnyRef,
+  ): Option[PhysicalOp] =
+    columnFilter(
+      child,
+      pick match
+        case ColumnPick.Key => PhysicalOp.Slot.Key
+        case ColumnPick.Value => PhysicalOp.Slot.Value,
+      predicate,
+    )
+
   private def columnFilter(
       child: PhysicalOp,
       slot: PhysicalOp.Slot,

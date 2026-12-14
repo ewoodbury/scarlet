@@ -80,8 +80,9 @@ class TestColumnarContract
       .plan
     val dictionaryFilter = DistCollection(stringSource).filterStringIn("red").plan
     val pairRowFilter = Plan.FilterOp(pairSource, (pair: (Int, Int)) => pair._2 > 10)
-    val pairKeyFilter = Plan.FilterKeysOp(pairSource, (key: Int) => key > 1)
-    val pairValueFilter = Plan.FilterValuesOp(pairSource, (value: Int) => value > 10)
+    val pairKeyFilter = TypedKeyValue.filterSlot(pairSource, ColumnPick.Key, (key: Int) => key > 1)
+    val pairValueFilter =
+      TypedKeyValue.filterSlot(pairSource, ColumnPick.Value, (value: Int) => value > 10)
     val keys = TypedKeyValue.keys(pairSource)
     val values = TypedKeyValue.values(pairSource)
     val mapValues = Plan.MapValuesOp(pairSource, (value: Int) => value + 1)
@@ -89,14 +90,17 @@ class TestColumnarContract
     val pairMap = Plan.MapOp(pairSource, (pair: (Int, Int)) => (pair._1 + 1, pair._2 + pair._1))
     val mappedKeys = Plan.MapOp(keys, (key: Int) => key + 1)
     val mappedValues = Plan.MapOp(values, (value: Int) => value + 1)
-    val filteredMapValues = Plan.FilterValuesOp(mapValues, (value: Int) => value > 0)
+    val filteredMapValues =
+      TypedKeyValue.filterSlot(mapValues, ColumnPick.Value, (value: Int) => value > 0)
     val longKeys = TypedKeyValue.keys(longPairSource)
     val longValues = TypedKeyValue.values(longPairSource)
     val longMapValues = Plan.MapValuesOp(longPairSource, (value: Long) => value + 1L)
     val longPairFilter =
       Plan.FilterOp(longPairSource, (pair: (Long, Long)) => pair._1 > 0L)
-    val longKeyFilter = Plan.FilterKeysOp(longPairSource, (key: Long) => key > 0L)
-    val longValueFilter = Plan.FilterValuesOp(longPairSource, (value: Long) => value > 0L)
+    val longKeyFilter =
+      TypedKeyValue.filterSlot(longPairSource, ColumnPick.Key, (key: Long) => key > 0L)
+    val longValueFilter =
+      TypedKeyValue.filterSlot(longPairSource, ColumnPick.Value, (value: Long) => value > 0L)
     val longPairMap =
       Plan.MapOp(longPairSource, (pair: (Long, Long)) => (pair._1 + 1L, pair._2))
     val reduced = TypedAggregate.reduce(pairSource, (left: Int, right: Int) => left + right)
@@ -302,13 +306,13 @@ class TestColumnarContract
       ),
       AcceptedCase(
         "filterKeys above mapIntKey",
-        Plan.FilterKeysOp(mapIntKey, (key: Int) => key > 0),
+        TypedKeyValue.filterSlot(mapIntKey, ColumnPick.Key, (key: Int) => key > 0),
         narrowInfo(2, layout),
         Some("FilterKey(MapKey(Scan))"),
       ),
       AcceptedCase(
         "filterValues above mapIntKey",
-        Plan.FilterValuesOp(mapIntKey, (value: Int) => value > 0),
+        TypedKeyValue.filterSlot(mapIntKey, ColumnPick.Value, (value: Int) => value > 0),
         narrowInfo(2, layout),
         Some("FilterValue(MapKey(Scan))"),
       ),
@@ -332,13 +336,13 @@ class TestColumnarContract
       ),
       AcceptedCase(
         "string filterKeys",
-        Plan.FilterKeysOp(stringKeySource, (key: String) => key.nonEmpty),
+        TypedKeyValue.filterSlot(stringKeySource, ColumnPick.Key, (key: String) => key.nonEmpty),
         narrowInfo(1, stringPairLayout),
         Some("FilterKey(Scan)"),
       ),
       AcceptedCase(
         "string filterValues",
-        Plan.FilterValuesOp(stringKeySource, (value: Int) => value > 0),
+        TypedKeyValue.filterSlot(stringKeySource, ColumnPick.Value, (value: Int) => value > 0),
         narrowInfo(1, stringPairLayout),
         Some("FilterValue(Scan)"),
       ),
@@ -437,14 +441,20 @@ class TestColumnarContract
       AcceptedCase(
         "countByKey of filterKeys above mapIntKey",
         TypedAggregate
-          .plan(Plan.FilterKeysOp(mapIntKey, (key: Int) => key > 0), AggKind.CountByKey),
+          .plan(
+            TypedKeyValue.filterSlot(mapIntKey, ColumnPick.Key, (key: Int) => key > 0),
+            AggKind.CountByKey,
+          ),
         hashedInfo(layout),
         Some("CountByKey(Exchange(FilterKey(MapKey(Scan))))"),
       ),
       AcceptedCase(
         "countByKey of filterValues above mapIntKey",
         TypedAggregate
-          .plan(Plan.FilterValuesOp(mapIntKey, (value: Int) => value > 0), AggKind.CountByKey),
+          .plan(
+            TypedKeyValue.filterSlot(mapIntKey, ColumnPick.Value, (value: Int) => value > 0),
+            AggKind.CountByKey,
+          ),
         hashedInfo(layout),
         Some("CountByKey(Exchange(FilterValue(MapKey(Scan))))"),
       ),
@@ -890,11 +900,11 @@ class TestColumnarContract
       ExcludedCase("mapValues on double-key pairs", doublePairMapValues),
       ExcludedCase(
         "double filterKeys",
-        Plan.FilterKeysOp(doubleKeySource, (key: Double) => key > 0.0),
+        TypedKeyValue.filterSlot(doubleKeySource, ColumnPick.Key, (key: Double) => key > 0.0),
       ),
       ExcludedCase(
         "double filterValues",
-        Plan.FilterValuesOp(doubleKeySource, (value: Int) => value > 0),
+        TypedKeyValue.filterSlot(doubleKeySource, ColumnPick.Value, (value: Int) => value > 0),
       ),
       ExcludedCase("reduceByKey with double keys", reduceDoubleKeys),
       ExcludedCase("groupByKey with double keys", groupDoubleKeys),

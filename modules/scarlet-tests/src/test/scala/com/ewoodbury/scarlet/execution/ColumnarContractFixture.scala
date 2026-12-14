@@ -108,8 +108,9 @@ trait ColumnarContractFixture extends Matchers:
     val layout = columnarLayout
     val strings = Layout.StringPair(ScarletConf.get.columnarBatchSize)
     val mapped = Plan.MapIntKeyOp(pairSource, (key: Int) => key + 1)
-    val intStack = Plan.FilterValuesOp(
-      Plan.FilterKeysOp(mapped, (key: Int) => key > 0),
+    val intStack = TypedKeyValue.filterSlot(
+      TypedKeyValue.filterSlot(mapped, ColumnPick.Key, (key: Int) => key > 0),
+      ColumnPick.Value,
       (value: Int) => value > 0,
     )
     val longProjected = Plan.MapOp(
@@ -117,8 +118,9 @@ trait ColumnarContractFixture extends Matchers:
       (pair: (Long, Long)) => (pair._1 + 1L, pair._2),
     )
     val longMapped = Plan.MapValuesOp(longProjected, (value: Long) => value + 1L)
-    val longStack = Plan.FilterValuesOp(
-      Plan.FilterKeysOp(longMapped, (key: Long) => key > 0L),
+    val longStack = TypedKeyValue.filterSlot(
+      TypedKeyValue.filterSlot(longMapped, ColumnPick.Key, (key: Long) => key > 0L),
+      ColumnPick.Value,
       (value: Long) => value > 0L,
     )
     val stringProjected = Plan.MapOp(
@@ -126,8 +128,9 @@ trait ColumnarContractFixture extends Matchers:
       (pair: (String, Int)) => (pair._1, pair._2 + 1),
     )
     val stringMapped = Plan.MapValuesOp(stringProjected, (value: Int) => value + 1)
-    val stringStack = Plan.FilterValuesOp(
-      Plan.FilterKeysOp(stringMapped, (key: String) => key.nonEmpty),
+    val stringStack = TypedKeyValue.filterSlot(
+      TypedKeyValue.filterSlot(stringMapped, ColumnPick.Key, (key: String) => key.nonEmpty),
+      ColumnPick.Value,
       (value: Int) => value > 0,
     )
     val intChild = "FilterValue(FilterKey(MapKey(Scan)))"
@@ -507,8 +510,8 @@ trait ColumnarContractFixture extends Matchers:
     case Plan.FilterOp(_, _) => PlanNode.Filter
     case Plan.FlatMapOp(_, _) => PlanNode.FlatMap
     case Plan.MapValuesOp(_, _) => PlanNode.MapValues
-    case Plan.FilterKeysOp(_, _) => PlanNode.FilterKeys
-    case Plan.FilterValuesOp(_, _) => PlanNode.FilterValues
+    case Plan.RelOp(Rel.FilterOpaque(_, _, Some(ColumnPick.Key)), _) => PlanNode.FilterKeys
+    case Plan.RelOp(Rel.FilterOpaque(_, _, Some(ColumnPick.Value)), _) => PlanNode.FilterValues
     case Plan.FlatMapValuesOp(_, _) => PlanNode.FlatMapValues
     case Plan.SortByOp(_, _, _) => PlanNode.SortBy
 
@@ -518,7 +521,7 @@ trait ColumnarContractFixture extends Matchers:
   private def relLabel(rel: Rel): PlanNode = rel match
     case Rel.Scan(_, _) => PlanNode.Source
     case Rel.ElemScan(_) => PlanNode.Source
-    case Rel.FilterOpaque(_, _) => PlanNode.Filter
+    case Rel.FilterOpaque(_, _, _) => PlanNode.Filter
     case Rel.Filter(_, _, _) => PlanNode.Filter
     case Rel.Project(_, _, Some(ColumnPick.Key)) => PlanNode.Keys
     case Rel.Project(_, _, Some(ColumnPick.Value)) => PlanNode.Values
@@ -550,8 +553,10 @@ trait ColumnarContractFixture extends Matchers:
   protected def expectedGroupedPeel(plan: Plan[_]): Option[String] =
     def body(current: Plan[_]): Option[String] = current match
       case Plan.FilterOp(source, _) => body(source).map(inner => s"FilterRow($inner)")
-      case Plan.FilterKeysOp(source, _) => body(source).map(inner => s"FilterKey($inner)")
-      case Plan.FilterValuesOp(source, _) => body(source).map(inner => s"FilterValue($inner)")
+      case Plan.RelOp(Rel.FilterOpaque(_, _, Some(ColumnPick.Key)), Vector(source)) =>
+        body(source).map(inner => s"FilterKey($inner)")
+      case Plan.RelOp(Rel.FilterOpaque(_, _, Some(ColumnPick.Value)), Vector(source)) =>
+        body(source).map(inner => s"FilterValue($inner)")
       case Plan.MapOp(source, _) => body(source).map(inner => s"MapPair($inner)")
       case source: Plan.Source[_] if PhysicalPlanner.groupedPairSource(source) => Some("Scan")
       case _ => None

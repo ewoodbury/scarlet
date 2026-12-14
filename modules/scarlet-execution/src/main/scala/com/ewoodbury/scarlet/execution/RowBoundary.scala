@@ -332,6 +332,8 @@ private[execution] object RowBoundary:
         trusted(source)
       case Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Value)), Vector(source)) =>
         trusted(source)
+      case Plan.RelOp(Rel.FilterOpaque(_, _, Some(_)), Vector(source)) =>
+        trusted(source)
       case Plan.RelOp(rel, sources) => narrowRel(rel) && sources.forall(trusted)
       case _: Plan.MapPartitionsOp[?, ?] => false
       case Plan.CoGroupOp(left, right) => trusted(left) && trusted(right)
@@ -343,8 +345,6 @@ private[execution] object RowBoundary:
       case Plan.FlatMapOp(source, _) => trusted(source)
       case Plan.MapValuesOp(source, _) => trusted(source)
       case Plan.MapIntKeyOp(source, _) => trusted(source)
-      case Plan.FilterKeysOp(source, _) => trusted(source)
-      case Plan.FilterValuesOp(source, _) => trusted(source)
       case Plan.FlatMapValuesOp(source, _) => trusted(source)
       case Plan.SortByOp(source, _, _) => trusted(source)
 
