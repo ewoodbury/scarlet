@@ -289,8 +289,8 @@ class TestStringKeyJoin extends KeyedJoinSuite[String, Int]("string"):
   override protected def budgetEstimate: (Int, Long) =
     val rightOp =
       ColumnarPlanner.lower(budgetRight.plan).getOrElse(fail("right scan did not lower"))
-    val batches = ColumnarInterpreter.interpret(rightOp) match
-      case ColumnarInterpreter.Columns.StringPairs(parts) => parts
+    val batches = Executor.interpret(rightOp) match
+      case Executor.Columns.StringPairs(parts) => parts
       case other => fail(s"expected string pairs, got $other")
     val buildBatch = ColumnBatches.concat(batches)
     val rows = buildBatch.length
@@ -325,8 +325,8 @@ class TestStringKeyJoin extends KeyedJoinSuite[String, Int]("string"):
   override protected def tripleBatches(plan: Plan[_]): Vector[ColumnBatch] =
     val lowered =
       ColumnarPlanner.lower(plan).getOrElse(fail(s"expected a lowered plan, got $plan"))
-    ColumnarInterpreter.interpret(lowered) match
-      case ColumnarInterpreter.Columns.StringTriples(parts) => parts
+    Executor.interpret(lowered) match
+      case Executor.Columns.StringTriples(parts) => parts
       case other => fail(s"expected string triples, got $other")
 
   private def assertPresent(batch: ColumnBatch, part: Int, parts: Int): Unit =

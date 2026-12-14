@@ -71,10 +71,10 @@ private[execution] object MapIntKey:
     case _ => false
 
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-  def columns(input: ColumnarInterpreter.Columns, mapper: Any): ColumnarInterpreter.Columns =
+  def columns(input: Executor.Columns, mapper: Any): Executor.Columns =
     val fn = mapper.asInstanceOf[Int => Int]
-    val projected = ColumnarInterpreter.Columns.Pairs(
-      ColumnarInterpreter.onEachMorsel(ColumnarInterpreter.pairsOf(input)) { morsel =>
+    val projected = Executor.Columns.Pairs(
+      RunNarrow.onEachMorsel(RunNarrow.pairsOf(input)) { morsel =>
         // The other column is sized to this window, not to the shared parent batch.
         ColumnKernel.projectInt32(
           morsel.batch,

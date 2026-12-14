@@ -11,9 +11,8 @@ import com.ewoodbury.scarlet.columnar.{
  * Runs a lowered `distinct`.
  *
  * A raw long or double scan keeps a null element as a clear bit. Every other child, including a
- * filter above that scan, is encoded by [[ColumnarInterpreter.interpretAt]]. The kernel then
- * hash-scatters and dedupes. A selected partition is refused: distinct is not
- * partition-preserving.
+ * filter above that scan, is encoded by [[Executor.interpretAt]]. The kernel then hash-scatters
+ * and dedupes. A selected partition is refused: distinct is not partition-preserving.
  */
 private[execution] object DistinctColumns:
 
@@ -22,22 +21,22 @@ private[execution] object DistinctColumns:
       selectedPartition: Option[Int],
       preserveAbsence: Boolean,
       ordinals: Set[Int],
-  ): ColumnarInterpreter.Columns =
+  ): Executor.Columns =
     if (selectedPartition.nonEmpty) then
       throw new ColumnarFallback("a partition selector cannot run a distinct")
     val batches = input(child, preserveAbsence, ordinals)
     val width = ColumnarPlanner.shuffleWidth
     ExecutionRoute.distinctArm(child) match
       case ExecutionRoute.DistinctArm.Ints =>
-        ColumnarInterpreter.Columns.Ints(DistinctKernel.ints(batches, width))
+        Executor.Columns.Ints(DistinctKernel.ints(batches, width))
       case ExecutionRoute.DistinctArm.Longs =>
-        ColumnarInterpreter.Columns.Longs(DistinctKernel.longs(batches, width))
+        Executor.Columns.Longs(DistinctKernel.longs(batches, width))
       case ExecutionRoute.DistinctArm.Doubles =>
-        ColumnarInterpreter.Columns.Floats(DistinctKernel.doubles(batches, width))
+        Executor.Columns.Floats(DistinctKernel.doubles(batches, width))
       case ExecutionRoute.DistinctArm.Float32s =>
-        ColumnarInterpreter.Columns.Floats(Float32Distinct(batches, width))
+        Executor.Columns.Floats(Float32Distinct(batches, width))
       case ExecutionRoute.DistinctArm.Strings =>
-        ColumnarInterpreter.Columns.Strings(DistinctKernel.strings(batches, width))
+        Executor.Columns.Strings(DistinctKernel.strings(batches, width))
 
   private def input(
       child: PhysicalOp,
@@ -52,6 +51,6 @@ private[execution] object DistinctColumns:
       case PhysicalOp.Scan(PhysicalOp.Kind.Float32s, partitions) =>
         SourceEncode.encodeNullableFloat32s(partitions)
       case _ =>
-        ColumnarInterpreter.batchesOf(
-          ColumnarInterpreter.interpretAt(child, None, preserveAbsence, ordinals),
+        RunNarrow.batchesOf(
+          Executor.interpretAt(child, None, preserveAbsence, ordinals),
         )

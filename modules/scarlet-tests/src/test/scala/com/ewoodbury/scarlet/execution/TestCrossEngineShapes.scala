@@ -294,7 +294,7 @@ class TestCrossEngineShapes
     ColumnarPlanner.lower(nestedCount.plan).isDefined shouldBe true
     TypedActs.tryRun(nestedCount.plan).isEmpty shouldBe true
     val countDeclined = intercept[ColumnarFallback] {
-      ColumnarInterpreter.interpret(ColumnarPlanner.lower(nestedCount.plan).get)
+      Executor.interpret(ColumnarPlanner.lower(nestedCount.plan).get)
     }
     countDeclined.getMessage should include("(Int, Long)")
     val columnarOn = ScarletConf.get

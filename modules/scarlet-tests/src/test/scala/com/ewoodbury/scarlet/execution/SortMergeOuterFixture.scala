@@ -57,8 +57,8 @@ object SortMergeOuterFixture extends Assertions with Matchers:
       label: String,
   ): Seq[(Option[Int], Option[Int], Option[Int])] =
     val op = ColumnarPlanner.lower(plan).getOrElse(fail(s"$label did not lower"))
-    val (parts, side) = ColumnarInterpreter.interpret(op) match
-      case ColumnarInterpreter.Columns.Outer(batches, found) => (batches, found)
+    val (parts, side) = Executor.interpret(op) match
+      case Executor.Columns.Outer(batches, found) => (batches, found)
       case other => fail(s"expected an outer batch, got $other")
     side shouldBe absent
     parts.length shouldBe 4

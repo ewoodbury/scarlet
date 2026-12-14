@@ -3,7 +3,8 @@ package com.ewoodbury.scarlet.execution
 import com.ewoodbury.scarlet.columnar.{IntLongCountSum, LongCountSum, StringCountSum}
 import com.ewoodbury.scarlet.core.AggKind
 
-import ColumnarInterpreter.{Columns, interpretAt, longPairsOf, pairsOf}
+import Executor.{Columns, interpretAt}
+import RunNarrow.{longPairsOf, pairsOf}
 
 /**
  * Count-sum after the child is published.

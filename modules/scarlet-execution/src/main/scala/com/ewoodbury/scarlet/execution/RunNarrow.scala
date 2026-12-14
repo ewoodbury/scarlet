@@ -1,11 +1,16 @@
 package com.ewoodbury.scarlet.execution
 
+import scala.annotation.tailrec
+
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.Partition
+import com.ewoodbury.scarlet.core.{ColumnPick, Partition, Plan, Rel}
 
-import ColumnarInterpreter.Columns
+import Executor.Columns
 
-/** Decode and pair projection for [[ColumnarInterpreter]]. */
+/**
+ * Narrow run arms of [[Executor]]: scan encode, pair projection, value maps, element pipelines,
+ * the element-chain count, and decode for collect and take.
+ */
 @SuppressWarnings(
   Array(
     "org.wartremover.warts.Any",
@@ -13,8 +18,106 @@ import ColumnarInterpreter.Columns
     "org.wartremover.warts.Throw",
   ),
 )
-private[execution] trait ColumnarInterpreterParts:
-  protected def pairProjection(
+private[execution] object RunNarrow:
+  /** Encode the source partitions of a scan; `op` is the scan node. */
+  private[execution] def scan(
+      op: PhysicalOp,
+      kind: PhysicalOp.Kind,
+      partitions: Seq[Partition[_]],
+      selectedPartition: Option[Int],
+      preserveAbsence: Boolean,
+      ordinals: Set[Int],
+  ): Columns =
+    val selected = selectPartition(partitions, selectedPartition)
+    kind match
+      case PhysicalOp.Kind.Ints => Columns.Ints(SourceEncode.encodeInts(selected))
+      case PhysicalOp.Kind.Longs => Columns.Longs(SourceEncode.encodeLongs(selected))
+      case PhysicalOp.Kind.Floats => Columns.Floats(SourceEncode.encodeFloats(selected))
+      case PhysicalOp.Kind.Float32s =>
+        Columns.Floats(SourceEncode.encodeFloat32s(selected))
+      case PhysicalOp.Kind.Pairs =>
+        // A boxed pair keeps a null component absent. preserveAbsence still forces both columns.
+        // A singleton demand encodes only the ordinal ColumnUse asked for.
+        val encoded =
+          if (preserveAbsence) then SourceEncode.encodeGroupedPairs(selected)
+          else SourceEncode.encodePairs(selected, ordinals)
+        Columns.Pairs(encoded)
+      case PhysicalOp.Kind.LongPairs =>
+        Columns.LongPairs(SourceEncode.encodeLongPairs(selected, ordinals))
+      case PhysicalOp.Kind.Strings => Columns.Strings(SourceEncode.encodeStrings(selected))
+      case PhysicalOp.Kind.Bools => Columns.Bools(SourceEncode.encodeBools(selected))
+      case PhysicalOp.Kind.StringPairs => StringPairWalk.encoded(selected, ordinals)
+      case PhysicalOp.Kind.Triples | PhysicalOp.Kind.LongCounts | PhysicalOp.Kind.LongTriples |
+          PhysicalOp.Kind.StringTriples | PhysicalOp.Kind.GroupedInts |
+          PhysicalOp.Kind.GroupedStrings | PhysicalOp.Kind.GroupedLongs |
+          PhysicalOp.Kind.LongOuter | PhysicalOp.Kind.StringOuter | PhysicalOp.Kind.CountSums |
+          PhysicalOp.Kind.LongCountSums | PhysicalOp.Kind.StringCountSums |
+          PhysicalOp.Kind.IntLongSums | PhysicalOp.Kind.GroupedIntLongs |
+          PhysicalOp.Kind.IntLongTriples | PhysicalOp.Kind.IntLongOuter |
+          PhysicalOp.Kind.Columns =>
+        throw new IllegalStateException(
+          s"no interpreter arm for ${op.shape}",
+        )
+
+  /**
+   * Count an element chain without writing it. An int or long chain is one `Pipeline` over an int
+   * scan, `keys`, `values`, or `mapValues(...).values` (ints), or a long scan; a map-only chain
+   * keeps null slots.
+   */
+  private[execution] def trailingCount(plan: Plan[_], op: PhysicalOp): Option[Long] = op match
+    case PhysicalOp.Pipeline(child, steps) =>
+      val base = PlanNarrow.below(plan, steps.size)
+      if aligned(base, child) then
+        Some(ColumnarPlanner.foldInterpreted(child)(ColumnarQuery.countLonger(_, steps)))
+      else if longAligned(base, child) then
+        Some(ColumnarPlanner.foldInterpreted(child)(ColumnarQuery.countLongs(_, steps)))
+      else None
+    case _ => countLiteralStrings(plan, op)
+
+  /**
+   * String scan under only dictionary literal filters. The groups are
+   * [[PredicatePlan.literalGroups]] for that same step count; any other filter or a map is `None`.
+   */
+  private def countLiteralStrings(plan: Plan[_], op: PhysicalOp): Option[Long] =
+    literalBase(op, 0).flatMap { (baseOp, depth) =>
+      val (basePlan, steps) = PlanNarrow.elementSteps(plan, Int.MaxValue)
+      val groups = PredicatePlan.compile(op).flatMap { compiled =>
+        if compiled.atoms.length == depth then PredicatePlan.literalGroups(compiled) else None
+      }
+      groups.filter(_ => depth == steps.length && stringAligned(basePlan)).map { found =>
+        ColumnarPlanner.foldWholeBatches(baseOp)(ColumnKernel.countByGroups(_, 0, found))
+      }
+    }
+
+  @tailrec
+  private def literalBase(op: PhysicalOp, seen: Int): Option[(PhysicalOp, Int)] = op match
+    case scan @ PhysicalOp.Scan(PhysicalOp.Kind.Strings, _) => Some((scan, seen))
+    case PhysicalOp.Filter(child, PhysicalOp.Slot.Element, _) => literalBase(child, seen + 1)
+    case _ => None
+
+  private def aligned(plan: Plan[_], op: PhysicalOp): Boolean = (plan, op) match
+    case (_: Plan.Source[_], PhysicalOp.Scan(PhysicalOp.Kind.Ints, _)) => true
+    case (
+          Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Key)), _),
+          PhysicalOp.Column(child, 0),
+        ) =>
+      child.kind eq PhysicalOp.Kind.Pairs
+    case (
+          Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Value)), _),
+          PhysicalOp.Column(child, 1),
+        ) =>
+      child.kind eq PhysicalOp.Kind.Pairs
+    case _ => false
+
+  private def longAligned(plan: Plan[_], op: PhysicalOp): Boolean = (plan, op) match
+    case (_: Plan.Source[_], PhysicalOp.Scan(PhysicalOp.Kind.Longs, _)) => true
+    case _ => false
+
+  private def stringAligned(plan: Plan[_]): Boolean = plan match
+    case _: Plan.Source[_] => true
+    case _ => false
+
+  private[execution] def pairProjection(
       child: PhysicalOp,
       ordinal: Int,
       selectedPartition: Option[Int],
@@ -24,7 +127,7 @@ private[execution] trait ColumnarInterpreterParts:
     if (IntLongParents.widened(child)) then
       IntLongParents.project(child, ordinal, selectedPartition, preserveAbsence, ordinals)
     else
-      val projected = ColumnarInterpreter.interpretAt(
+      val projected = Executor.interpretAt(
         child,
         selectedPartition,
         preserveAbsence,
@@ -34,27 +137,30 @@ private[execution] trait ColumnarInterpreterParts:
       StringPairWalk.wrapColumn(child.kind, columns, ordinal)
 
   /** The pair batches `child` produced. A wrong column type is a planner bug, not a fallback. */
-  protected def pairBatches(child: PhysicalOp, columns: Columns): Vector[ColumnBatch] =
+  private[execution] def pairBatches(child: PhysicalOp, columns: Columns): Vector[ColumnBatch] =
     ExecutionRoute.pairArm(child) match
-      case Some(ExecutionRoute.PairArm.LongPairs) => ColumnarInterpreter.longPairsOf(columns)
-      case Some(ExecutionRoute.PairArm.IntPairs) => ColumnarInterpreter.pairsOf(columns)
+      case Some(ExecutionRoute.PairArm.LongPairs) => longPairsOf(columns)
+      case Some(ExecutionRoute.PairArm.IntPairs) => pairsOf(columns)
       case Some(ExecutionRoute.PairArm.StringPairs) => StringPairWalk.batches(columns)
       case None =>
         throw new IllegalStateException("columnar projection expected a pair")
 
-  protected def projectColumn(parts: Vector[ColumnBatch], ordinal: Int): Vector[ColumnBatch] =
+  private[execution] def projectColumn(
+      parts: Vector[ColumnBatch],
+      ordinal: Int,
+  ): Vector[ColumnBatch] =
     parts.map { batch =>
       // A singleton encode stores the demanded ordinal at index 0.
       ColumnBatches.takeColumn(batch, encodedIndex(batch, ordinal))
     }
 
-  protected def mapIntValues(columns: Columns, mapper: Any): Columns =
+  private[execution] def mapIntValues(columns: Columns, mapper: Any): Columns =
     // Named erasure boundary. Lowering checked the declared `Int => Int` shape, so this cast
     // is safe.
     @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
     val fn = mapper.asInstanceOf[Int => Int]
     Columns.Pairs(
-      ColumnarInterpreter.onEachMorsel(ColumnarInterpreter.pairsOf(columns)) { morsel =>
+      onEachMorsel(pairsOf(columns)) { morsel =>
         ColumnKernel.projectInt32(
           morsel.batch,
           1,
@@ -65,14 +171,14 @@ private[execution] trait ColumnarInterpreterParts:
       },
     )
 
-  protected def mapLongValues(columns: Columns, mapper: Any): Columns =
+  private[execution] def mapLongValues(columns: Columns, mapper: Any): Columns =
     // Named erasure boundary. Lowering checked `Long => Long` via FunctionWitness, so this cast
     // is safe. A null value stays null and is not passed to the mapper. A null key is left as it
     // is.
     @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
     val fn = mapper.asInstanceOf[Long => Long]
     Columns.LongPairs(
-      ColumnarInterpreter.onEachMorsel(ColumnarInterpreter.longPairsOf(columns)) { morsel =>
+      onEachMorsel(longPairsOf(columns)) { morsel =>
         ColumnKernel.projectInt64(
           morsel.batch,
           1,
@@ -84,7 +190,7 @@ private[execution] trait ColumnarInterpreterParts:
     )
 
   /** Index of `ordinal` after a one-column encode. Both columns keep their indexes. */
-  protected def encodedIndex(batch: ColumnBatch, ordinal: Int): Int =
+  private[execution] def encodedIndex(batch: ColumnBatch, ordinal: Int): Int =
     if (batch.columns.length == 1) then 0 else ordinal
 
   private[execution] def batchesOf(columns: Columns): Vector[ColumnBatch] = columns match
@@ -108,7 +214,7 @@ private[execution] trait ColumnarInterpreterParts:
         Columns.GroupedIntLongs(_) =>
       throw new IllegalStateException("grouped batches are not column batches")
 
-  protected def selectPartition[P](
+  private[execution] def selectPartition[P](
       partitions: Seq[P],
       selectedPartition: Option[Int],
   ): Seq[P] = selectedPartition match
@@ -128,9 +234,9 @@ private[execution] trait ColumnarInterpreterParts:
 
   /** Interpret `op` and decode it with the binder's tag. */
   private[execution] def decodeLowered(op: PhysicalOp): Seq[Partition[_]] =
-    decodeFor(ColumnarInterpreter.interpret(op), op)
+    decodeFor(Executor.interpret(op), op)
 
-  protected def decodeRouted(
+  private[execution] def decodeRouted(
       columns: Columns,
       op: PhysicalOp,
   ): Seq[Partition[_]] =
@@ -149,7 +255,7 @@ private[execution] trait ColumnarInterpreterParts:
       )
 
   /** Groups of an int-long reduce. A non-pair batch is a bug in the arm, not a row fallback. */
-  protected def intLongSums(columns: Columns): Seq[Partition[_]] = columns match
+  private[execution] def intLongSums(columns: Columns): Seq[Partition[_]] = columns match
     case Columns.Pairs(parts) =>
       parts.map(batch => Partition(JoinProbeAggregate.decodeSums(batch)))
     case _ =>
@@ -174,7 +280,7 @@ private[execution] trait ColumnarInterpreterParts:
         ColumnDecoders.floats(op),
       )
 
-  protected def decodePrefixWith(
+  private[execution] def decodePrefixWith(
       columns: Columns,
       limit: Int,
       decodeInts: (ColumnBatch, Int) => Seq[Int],
@@ -225,7 +331,7 @@ private[execution] trait ColumnarInterpreterParts:
             Columns.GroupedIntLongs(_) =>
           throw new IllegalStateException("take refuses a grouped batch")
 
-  protected def prefixRows[A](
+  private[execution] def prefixRows[A](
       parts: Vector[ColumnBatch],
       limit: Int,
       decode: (ColumnBatch, Int) => Seq[A],
@@ -237,7 +343,7 @@ private[execution] trait ColumnarInterpreterParts:
       },
     )
 
-  protected def interpretPipeline(
+  private[execution] def interpretPipeline(
       child: PhysicalOp,
       steps: List[PlanNarrow.ElementStep],
       selectedPartition: Option[Int],
@@ -245,7 +351,7 @@ private[execution] trait ColumnarInterpreterParts:
       ordinals: Set[Int],
   ): Columns =
     pipeline(
-      ColumnarInterpreter.interpretAt(child, selectedPartition, preserveAbsence, ordinals),
+      Executor.interpretAt(child, selectedPartition, preserveAbsence, ordinals),
       steps,
     )
 
@@ -272,7 +378,7 @@ private[execution] trait ColumnarInterpreterParts:
           Columns.GroupedStrings(_) | Columns.GroupedLongs(_) | Columns.GroupedIntLongs(_) =>
         rejected
 
-  protected def project(columns: Columns, mapper: Any): Columns = columns match
+  private[execution] def project(columns: Columns, mapper: Any): Columns = columns match
     case Columns.Floats(parts) => floatProject(parts, mapper)(onEachMorsel)
     case Columns.Triples(parts) =>
       // Named erasure boundary. The adapter returns Any. A type-changing triple throws
@@ -435,4 +541,4 @@ private[execution] trait ColumnarInterpreterParts:
     case _ => false
 
   private def float32Batches(columns: Columns): Vector[ColumnBatch] =
-    ColumnarInterpreter.batchesOf(columns)
+    batchesOf(columns)

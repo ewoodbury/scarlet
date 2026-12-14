@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import com.ewoodbury.scarlet.columnar.ColumnReduce
 import com.ewoodbury.scarlet.core.AggKind
 
-import ColumnarInterpreter.Columns
+import Executor.Columns
 
 /**
  * Group count of `groupByKey` without value lists.

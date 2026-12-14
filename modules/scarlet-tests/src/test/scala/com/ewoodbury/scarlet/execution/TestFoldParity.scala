@@ -293,8 +293,8 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       case PhysicalOp.Column(child, 0) => (child, 0)
       case PhysicalOp.Column(child, 1) => (child, 1)
       case _ => fail(s"expected a pair projection, got $projected")
-    val batches = ColumnarInterpreter.pairsOf(
-      ColumnarInterpreter.interpret(child, None, preserveAbsence = true),
+    val batches = RunNarrow.pairsOf(
+      Executor.interpret(child, None, preserveAbsence = true),
     )
     batches.foldLeft(0L)((total, batch) => total + ColumnReduce.sumInt32At(batch, ordinal))
 
@@ -318,7 +318,7 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   private def batches(plan: Plan[_]): Vector[ColumnBatch] =
     val op = ColumnarPlanner.lower(plan).getOrElse(fail("expected a columnar plan"))
-    ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(op))
+    RunNarrow.batchesOf(Executor.interpret(op))
 
   private def decodedTexts(plan: Plan[_]): Seq[Option[String]] =
     batches(plan).flatMap(com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableStrings)

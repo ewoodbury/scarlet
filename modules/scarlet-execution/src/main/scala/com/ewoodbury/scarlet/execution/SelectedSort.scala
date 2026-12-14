@@ -31,7 +31,7 @@ private[execution] object SelectedSort:
   def intKey(
       child: PhysicalOp,
       ordinals: Set[Int],
-  ): ColumnarInterpreter.Columns =
+  ): Executor.Columns =
     val width = ColumnarPlanner.shuffleWidth
     val workers = ColumnarPlanner.parallelism
     var selectedOpt = FilterChain.selected(
@@ -42,8 +42,8 @@ private[execution] object SelectedSort:
     )
     val sorted =
       if selectedOpt.isEmpty then
-        val batches = ColumnarInterpreter.pairsOf(
-          ColumnarInterpreter.interpretAt(
+        val batches = RunNarrow.pairsOf(
+          Executor.interpretAt(
             child,
             selectedPartition = None,
             preserveAbsence = true,
@@ -62,7 +62,7 @@ private[execution] object SelectedSort:
           workers,
           ColumnarPlanner.activeConf,
         )
-    ColumnarInterpreter.Columns.Pairs(sorted)
+    Executor.Columns.Pairs(sorted)
 
   /**
    * Long `sortByLongKey`. Same handoff as [[intKey]]. A null key orders as zero and stays null.
@@ -76,7 +76,7 @@ private[execution] object SelectedSort:
   def longKey(
       child: PhysicalOp,
       ordinals: Set[Int],
-  ): ColumnarInterpreter.Columns =
+  ): Executor.Columns =
     val width = ColumnarPlanner.shuffleWidth
     val workers = ColumnarPlanner.parallelism
     var selectedOpt = FilterChain.selected(
@@ -87,8 +87,8 @@ private[execution] object SelectedSort:
     )
     val sorted =
       if selectedOpt.isEmpty then
-        val batches = ColumnarInterpreter.longPairsOf(
-          ColumnarInterpreter.interpretAt(
+        val batches = RunNarrow.longPairsOf(
+          Executor.interpretAt(
             child,
             selectedPartition = None,
             preserveAbsence = true,
@@ -107,7 +107,7 @@ private[execution] object SelectedSort:
           workers,
           ColumnarPlanner.activeConf,
         )
-    ColumnarInterpreter.Columns.LongPairs(sorted)
+    Executor.Columns.LongPairs(sorted)
 
   private def noSelection: Vector[Selected] =
     throw new IllegalArgumentException("sortAndSplitSelected needs at least one batch")

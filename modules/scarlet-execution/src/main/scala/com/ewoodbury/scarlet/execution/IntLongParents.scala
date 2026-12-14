@@ -4,7 +4,7 @@ import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.columnar.{ColumnBatch, ColumnBatches, ColumnKernel, IntLongRow}
 
-import ColumnarInterpreter.Columns
+import Executor.Columns
 
 /**
  * Keys, values, filters, and `Long => Long` `mapValues` of an int-to-long widening.
@@ -46,8 +46,8 @@ private[execution] object IntLongParents:
       ordinals: Set[Int],
   ): Columns =
     val projected =
-      ColumnarInterpreter.interpretAt(child, selectedPartition, preserveAbsence, ordinals)
-    val parts = ColumnarInterpreter.pairsOf(projected).map { batch =>
+      Executor.interpretAt(child, selectedPartition, preserveAbsence, ordinals)
+    val parts = RunNarrow.pairsOf(projected).map { batch =>
       ColumnBatches.takeColumn(batch, encodedIndex(batch, ordinal))
     }
     if (ordinal == 0) then Columns.Ints(parts) else Columns.Longs(parts)
@@ -59,7 +59,7 @@ private[execution] object IntLongParents:
   def mapLong(input: Columns, mapper: Any): Columns =
     val fn = longValue(mapper)
     Columns.Pairs(
-      ColumnarInterpreter.onEachMorsel(ColumnarInterpreter.pairsOf(input)) { morsel =>
+      RunNarrow.onEachMorsel(RunNarrow.pairsOf(input)) { morsel =>
         ColumnKernel.projectInt64(
           morsel.batch,
           1,
@@ -86,14 +86,14 @@ private[execution] object IntLongParents:
     if (steps.isEmpty) then throw new IllegalStateException("int-long filter has no predicate")
     else
       val input =
-        ColumnarInterpreter.interpretAt(
+        Executor.interpretAt(
           child,
           selectedPartition,
           preserveAbsence,
           ordinals,
         )
       Columns.Pairs(
-        ColumnarInterpreter.onEachMorsel(ColumnarInterpreter.pairsOf(input)) { morsel =>
+        RunNarrow.onEachMorsel(RunNarrow.pairsOf(input)) { morsel =>
           applySteps(morsel.batch, morsel.start, morsel.length, steps)
         },
       )

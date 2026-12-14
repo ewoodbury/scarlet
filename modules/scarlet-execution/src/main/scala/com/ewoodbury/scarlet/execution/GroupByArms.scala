@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.GroupByKey
 
-import ColumnarInterpreter.Columns
+import Executor.Columns
 
 /**
  * Int, long, and string `groupByKey`.
@@ -35,8 +35,8 @@ private[execution] object GroupByArms:
           case Some(parts) =>
             Columns.GroupedInts(GroupByKey.int32Selected(parts, width, workers))
           case None =>
-            val pairs = ColumnarInterpreter.pairsOf(
-              ColumnarInterpreter.interpretAt(
+            val pairs = RunNarrow.pairsOf(
+              Executor.interpretAt(
                 child,
                 selectedPartition,
                 preserveAbsence,
@@ -54,7 +54,7 @@ private[execution] object GroupByArms:
           case Some(parts) =>
             Columns.GroupedStrings(GroupByKey.stringsSelected(parts, width, workers))
           case None =>
-            val input = ColumnarInterpreter.interpretAt(
+            val input = Executor.interpretAt(
               child,
               selectedPartition,
               preserveAbsence,
@@ -63,12 +63,12 @@ private[execution] object GroupByArms:
             val batches = StringPairWalk.batches(input)
             Columns.GroupedStrings(GroupByKey.strings(batches, width, workers))
       case ExecutionRoute.PairArm.LongPairs =>
-        val input = ColumnarInterpreter.interpretAt(
+        val input = Executor.interpretAt(
           child,
           selectedPartition,
           preserveAbsence,
           ordinals,
         )
         Columns.GroupedLongs(
-          GroupByKey.int64(ColumnarInterpreter.longPairsOf(input), width, workers),
+          GroupByKey.int64(RunNarrow.longPairsOf(input), width, workers),
         )

@@ -5,11 +5,11 @@ import com.ewoodbury.scarlet.core.{AggKind, Partition, Plan, Rel}
 /**
  * Decode boundary for one map directly above `groupByKey`.
  *
- * The child is a grouped int, string, or long batch. [[ColumnarInterpreter.decodeFor]] turns that
- * batch into `(K, Iterable[V])` once, and the logical function runs on those rows. The function
- * stays on [[Plan.MapOp]] and is not inspected. This is not a columnar map. `values` and `take` do
- * not use this node. Int, long, and string `keys` stay the distinct-key scan. A second map, or a
- * filter above the map, stays on the row path.
+ * The child is a grouped int, string, or long batch. [[RunNarrow.decodeFor]] turns that batch into
+ * `(K, Iterable[V])` once, and the logical function runs on those rows. The function stays on
+ * [[Plan.MapOp]] and is not inspected. This is not a columnar map. `values` and `take` do not use
+ * this node. Int, long, and string `keys` stay the distinct-key scan. A second map, or a filter
+ * above the map, stays on the row path.
  */
 @SuppressWarnings(
   Array(
@@ -41,8 +41,8 @@ private[execution] object GroupedDecode:
   def partitions(plan: Plan[_], child: PhysicalOp): Seq[Partition[Any]] = plan match
     case Plan.MapOp(source, mapper) =>
       val applyRow = function(mapper)
-      val decoded = ColumnarInterpreter.decodeFor(
-        ColumnarInterpreter.interpret(child),
+      val decoded = RunNarrow.decodeFor(
+        Executor.interpret(child),
         child,
       )
       decoded.map { part =>
@@ -62,7 +62,7 @@ private[execution] object GroupedDecode:
   private def function(mapper: Any): Any => Any =
     mapper.asInstanceOf[Any => Any]
 
-  /** Named erasure boundary. [[ColumnarInterpreter.decodeFor]] returns `Partition[_]`. */
+  /** Named erasure boundary. [[RunNarrow.decodeFor]] returns `Partition[_]`. */
   private def rowsOf(part: Partition[_]): Iterable[Any] =
     part.data.asInstanceOf[Iterable[Any]]
 

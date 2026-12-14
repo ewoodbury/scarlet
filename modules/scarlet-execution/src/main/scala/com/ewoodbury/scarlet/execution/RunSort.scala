@@ -1,10 +1,13 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.{ColumnBatch, IntTopN, Selected, Selection}
+import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.IntPairArrays
 
+import Executor.Columns
+
 /**
- * Int-pair sort by value descending then key ascending.
+ * Sort run arms of [[Executor]]. [[run]] is the collect arm of each sort form. The int-pair sort
+ * by value descending then key ascending:
  *
  * [[sort]] is the full order for collect. [[take]] is a bounded heap of `n` rows. An owned
  * int-pair scan, with or without an int-slot filter stack, heaps directly over those arrays and
@@ -18,13 +21,105 @@ import com.ewoodbury.scarlet.core.IntPairArrays
  * full sort when `n` covers every live row. A null value or key orders as zero and stays null.
  * Ties keep input order.
  */
-private[execution] object SortArms:
+@SuppressWarnings(Array("org.wartremover.warts.Throw"))
+private[execution] object RunSort:
+
+  /** The collect arm of each lowered [[PhysicalOp.Sort]]. */
+  def run(op: PhysicalOp, selectedPartition: Option[Int], ordinals: Set[Int]): Columns = op match
+    case PhysicalOp.Sort(child, SortForm.SortByIntValueDesc) =>
+      // Boundary guard: take uses the heap arm, so a selector never reaches this collect path.
+      require(selectedPartition.isEmpty, "a partition selector cannot run a sort")
+      sort(child, ordinals)
+    case PhysicalOp.Sort(child, SortForm.SortByIntKey) =>
+      // Boundary guard: take runs the whole sort, so a selector never reaches this arm.
+      require(selectedPartition.isEmpty, "a partition selector cannot run a sort")
+      // The handoff copies the survivor index, drops those source batches, then radix-sorts.
+      SelectedSort.intKey(child, ordinals)
+    case PhysicalOp.Sort(child, SortForm.SortByLongKey) =>
+      // Boundary guard: take runs the whole sort, so a selector never reaches this arm.
+      require(selectedPartition.isEmpty, "a partition selector cannot run a sort")
+      // The `None` path is a scan or one long-pair project. Those write both columns. One key or
+      // value filter above that project keeps a survivor index of the projected batches. The slot
+      // is not applied to the scan under the project. RankSplitLong sorts that index and does not
+      // call visitKeys.
+      SelectedSort.longKey(child, ordinals)
+    case PhysicalOp.Sort(child, SortForm.SortByStringKey) =>
+      // Boundary guard: take runs the whole sort, so a selector never reaches this arm.
+      require(selectedPartition.isEmpty, "a partition selector cannot run a sort")
+      // String-pair encode keeps a null key. A null key orders as "" and stays null. A filter
+      // over a scan sorts survivor ids. The `None` path is a scan, one string-pair project, or
+      // one key or value filter above that project. Those write both columns. StringRankSplit
+      // sorts the published batches and does not call visitKeys. StringRankSplitRuns spills the
+      // survivor index when the budget says so. Take decodes.
+      val width = ColumnarPlanner.shuffleWidth
+      val workers = ColumnarPlanner.parallelism
+      val sorted = FilterChain.selected(
+        child,
+        selectedPartition = None,
+        preserveAbsence = true,
+        ordinals,
+      ) match
+        case Some(parts) =>
+          StringRankSplitRuns.sortAndSplitSelected(
+            parts,
+            width,
+            workers,
+            ColumnarPlanner.activeConf,
+          )
+        case None =>
+          val batches = StringPairWalk.batches(
+            Executor.interpretAt(
+              child,
+              selectedPartition = None,
+              preserveAbsence = true,
+              ordinals,
+            ),
+          )
+          StringRankSplitRuns.sortAndSplit(batches, width, workers, ColumnarPlanner.activeConf)
+      Columns.StringPairs(sorted)
+    case PhysicalOp.Sort(child, SortForm.SortByLongValueDesc) =>
+      require(selectedPartition.isEmpty, "a partition selector cannot run a sort")
+      Columns.LongPairs(
+        ValueSort.longPairs(
+          RunNarrow.longPairsOf(
+            Executor.interpretAt(
+              child,
+              selectedPartition = None,
+              preserveAbsence = true,
+              ordinals,
+            ),
+          ),
+          ColumnarPlanner.shuffleWidth,
+        ),
+      )
+    case PhysicalOp.Sort(child, SortForm.SortByStringValueDesc) =>
+      require(selectedPartition.isEmpty, "a partition selector cannot run a sort")
+      Columns.StringPairs(
+        ValueSort.stringPairs(
+          StringPairWalk.batches(
+            Executor.interpretAt(
+              child,
+              selectedPartition = None,
+              preserveAbsence = true,
+              ordinals,
+            ),
+          ),
+          ColumnarPlanner.shuffleWidth,
+        ),
+      )
+    case op if IntLongSortColumns.accepts(op) =>
+      require(selectedPartition.isEmpty, "a partition selector cannot run a sort")
+      IntLongSortColumns.dispatch(op, ordinals)
+    case _ =>
+      throw new IllegalStateException(
+        s"no interpreter arm for ${op.shape}",
+      )
 
   def sort(
       child: PhysicalOp,
       ordinals: Set[Int],
-  ): ColumnarInterpreter.Columns =
-    ColumnarInterpreter.Columns.Pairs(sorted(child, ordinals))
+  ): Columns =
+    Columns.Pairs(sorted(child, ordinals))
 
   def take(
       child: PhysicalOp,
@@ -119,7 +214,7 @@ private[execution] object SortArms:
       case None =>
         Left[Vector[ColumnBatch], Vector[Selected]](
           pairBatches(
-            ColumnarInterpreter.interpretAt(
+            Executor.interpretAt(
               child,
               selectedPartition = None,
               preserveAbsence = true,
@@ -128,8 +223,8 @@ private[execution] object SortArms:
           ),
         )
 
-  private def pairBatches(columns: ColumnarInterpreter.Columns): Vector[ColumnBatch] =
+  private def pairBatches(columns: Columns): Vector[ColumnBatch] =
     columns match
-      case ColumnarInterpreter.Columns.Pairs(parts) => parts
+      case Columns.Pairs(parts) => parts
       case other =>
         throw new IllegalStateException(s"int value-desc sort expected int pairs, got $other")

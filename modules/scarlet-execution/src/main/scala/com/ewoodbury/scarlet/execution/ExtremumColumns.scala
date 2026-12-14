@@ -3,7 +3,8 @@ package com.ewoodbury.scarlet.execution
 import com.ewoodbury.scarlet.columnar.IntExtremum
 import com.ewoodbury.scarlet.core.AggKind
 
-import ColumnarInterpreter.{Columns, interpretAt, pairsOf}
+import Executor.{Columns, interpretAt}
+import RunNarrow.pairsOf
 
 /**
  * Int min or max after the child is published.

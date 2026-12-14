@@ -43,5 +43,5 @@ private[execution] object MatchCount:
 
   private def published(op: PhysicalOp): Long =
     ColumnReduce.count(
-      ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(op)),
+      RunNarrow.batchesOf(Executor.interpret(op)),
     )

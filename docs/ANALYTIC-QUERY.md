@@ -16,7 +16,7 @@ HashJoin(Exchange(FilterValue(FilterKey(Scan))), Exchange(FilterValue(FilterKey(
 Project(HashJoin(Exchange(FilterValue(FilterKey(Scan))), Exchange(FilterValue(FilterKey(Scan)))))
 ```
 
-Each filtered side is that first shape. The join's kind is `Triples`. `Project.kind` copies the child, so the map stays `Triples`. `tryRun` of that project is still empty: `ColumnarInterpreter.project` runs the join, then `PairKernel.mapTriple` throws `ColumnarFallback` because the function returns `(Int, Long)`, not `(Int, (Int, Int))` (`PairKernel.scala` `decline`). `ReduceByKeyLowering` accepts only `Pairs`, `LongPairs`, and `StringPairs`. `Triples` is `None` (`ReduceByKeyLowering.scala`). The aggregate therefore never reaches the project, and the hash join does not run.
+Each filtered side is that first shape. The join's kind is `Triples`. `Project.kind` copies the child, so the map stays `Triples`. `tryRun` of that project is still empty: `Executor.project` runs the join, then `PairKernel.mapTriple` throws `ColumnarFallback` because the function returns `(Int, Long)`, not `(Int, (Int, Int))` (`PairKernel.scala` `decline`). `ReduceByKeyLowering` accepts only `Pairs`, `LongPairs`, and `StringPairs`. `Triples` is `None` (`ReduceByKeyLowering.scala`). The aggregate therefore never reaches the project, and the hash join does not run.
 
 `TestCrossEngineShapes` pins the same three results: aggregate `lower` empty, join shape as above, project shape as above, project `tryRun` empty.
 

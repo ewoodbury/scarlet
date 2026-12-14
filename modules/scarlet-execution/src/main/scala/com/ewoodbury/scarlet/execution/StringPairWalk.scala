@@ -5,7 +5,7 @@ import scala.collection.immutable.ArraySeq
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.Partition
 
-import ColumnarInterpreter.Columns
+import Executor.Columns
 
 /**
  * Encode, project, filter, and `mapValues` for `(String, Int)` batches.
@@ -76,7 +76,7 @@ private[execution] object StringPairWalk:
   def project(parts: Vector[ColumnBatch], mapper: Any): Columns =
     val adapted = StringPairProject.adapt(mapper)
     Columns.StringPairs(
-      ColumnarInterpreter.onEachMorsel(parts) { morsel =>
+      RunNarrow.onEachMorsel(parts) { morsel =>
         StringPairProject.project(morsel.batch, morsel.start, morsel.length, adapted)
       },
     )
@@ -84,7 +84,7 @@ private[execution] object StringPairWalk:
   def mapValues(columns: Columns, mapper: Any): Columns =
     val fn = intMapper(mapper)
     Columns.StringPairs(
-      ColumnarInterpreter.onEachMorsel(batches(columns)) { morsel =>
+      RunNarrow.onEachMorsel(batches(columns)) { morsel =>
         ColumnKernel.projectInt32(
           morsel.batch,
           1,
@@ -107,14 +107,14 @@ private[execution] object StringPairWalk:
           case Some(compiled) if compiled.atoms.exists(isStringRow) =>
             selectRows(op, compiled, selectedPartition, preserveAbsence, ordinals)
           case _ =>
-            val input = ColumnarInterpreter.interpretAt(
+            val input = Executor.interpretAt(
               child,
               selectedPartition,
               preserveAbsence,
               ordinals,
             )
             FilterChain.refuseNullSortKey(child, input)
-            val filtered = ColumnarInterpreter.onEachMorsel(batches(input)) { morsel =>
+            val filtered = RunNarrow.onEachMorsel(batches(input)) { morsel =>
               applyFilter(slot, predicate, morsel.batch, morsel.start, morsel.length)
             }
             Columns.StringPairs(filtered)
@@ -133,7 +133,7 @@ private[execution] object StringPairWalk:
       .selectionSteps(PredicatePlan.encoded(compiled, ordinals))
       .getOrElse(missingRows)
     val child = PredicatePlan.childOf(op)
-    val input = ColumnarInterpreter.interpretAt(
+    val input = Executor.interpretAt(
       child,
       selectedPartition,
       preserveAbsence,
@@ -141,7 +141,7 @@ private[execution] object StringPairWalk:
     )
     // The selected path refuses in [[FilterChain]]. This is the interpret path.
     FilterChain.refuseNullSortKey(child, input)
-    val filtered = ColumnarInterpreter.onEachMorsel(batches(input)) { morsel =>
+    val filtered = RunNarrow.onEachMorsel(batches(input)) { morsel =>
       Selection(morsel.batch, morsel.start, morsel.length, steps)
     }
     Columns.StringPairs(filtered)

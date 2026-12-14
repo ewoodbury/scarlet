@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
+import java.util.concurrent.atomic.AtomicInteger
+
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.*
 
@@ -58,15 +60,280 @@ private[execution] object Executor:
   ): Option[R] =
     val done: Option[Any] = action match
       case TypedAction.Collect() => ColumnarPlanner.runLowered(plan, op, query)
-      case TypedAction.Count => ColumnarQuery.count(plan, op)
-      case TypedAction.SumInt => ColumnarQuery.sumInt(plan, op)
-      case TypedAction.SumLong => ColumnarQuery.sumLong(plan, op)
-      case TypedAction.SumDouble => ColumnarQuery.sumDouble(plan, op)
-      case TypedAction.SumFloat => ColumnarQuery.sumFloat(op)
+      case TypedAction.Count => count(plan, op)
+      case TypedAction.SumInt => when(ColumnarPlanner.isInt(op))(ColumnarPlanner.sumInt(plan, op))
+      case TypedAction.SumLong =>
+        when(ColumnarPlanner.isLong(op))(ColumnarPlanner.sumLong(plan, op))
+      case TypedAction.SumDouble =>
+        when(ColumnarPlanner.isFloat(op))(ColumnarPlanner.sumDouble(plan, op))
+      case TypedAction.SumFloat =>
+        // A float32 total is a `Float`. Null slots are skipped.
+        when(op.kind eq PhysicalOp.Kind.Float32s)(
+          Float32Kernel.sum(RunNarrow.batchesOf(interpret(op))),
+        )
       case TypedAction.Take(n) if op.kind eq PhysicalOp.Kind.Columns => take(op, n, query)
-      case TypedAction.Take(n) => ColumnarQuery.take(plan, op, n)
+      case TypedAction.Take(n) =>
+        // The rows are the prefix [[interpret]] already returns, not a second decoder.
+        enter()
+        try ColumnarPlanner.takeAccepted(plan, op, n)
+        catch case _: ColumnarFallback => None
       case TypedAction.GroupedSum => None
     done.asInstanceOf[Option[R]]
+
+  private val runs = new AtomicInteger
+
+  /** Typed count, sum, and take calls since [[resetForTest]]. */
+  def runsForTest: Int = runs.get()
+
+  def resetForTest(): Unit =
+    runs.set(0)
+
+  /** Count finished rows. One int filter publishes the batches it counts. */
+  def count(plan: Plan[_], op: PhysicalOp): Option[Long] =
+    enter()
+    try
+      RunNarrow
+        .trailingCount(plan, op)
+        .orElse(
+          Option.when(ColumnarPlanner.countsFilteredPairs(op))(
+            ColumnarPlanner.countFilteredPairs(op),
+          ),
+        )
+        .orElse(ColumnarPlanner.finishedCount(plan, op))
+    catch case _: ColumnarFallback => None
+
+  /** `value` when `matches`; a [[ColumnarFallback]] is [[scala.None]]. */
+  private def when[A](matches: Boolean)(value: => A): Option[A] =
+    enter()
+    if (!matches) then None
+    else
+      try Some(value)
+      catch case _: ColumnarFallback => None
+
+  private def enter(): Unit =
+    val _ = runs.incrementAndGet()
+
+  private[execution] enum Columns:
+    case Ints(parts: Vector[ColumnBatch])
+    case Longs(parts: Vector[ColumnBatch])
+    case Floats(parts: Vector[ColumnBatch])
+    case Pairs(parts: Vector[ColumnBatch])
+    case LongPairs(parts: Vector[ColumnBatch])
+
+    /** `(Long, Int)` counts. Schema is `[Int64, Int32]`. A null key was already dropped. */
+    case LongCounts(parts: Vector[ColumnBatch])
+
+    /**
+     * `(Int, Int, Long)` count and sum. Schema is `[Int32, Int64, Int64]`: key, count, sum. A null
+     * key was already dropped. A null value was counted and not added.
+     */
+    case CountSums(parts: Vector[ColumnBatch])
+
+    /**
+     * `(Long, Int, Long)` count and sum. Schema is `[Int64, Int64, Int64]`: key, count, sum. A
+     * null key was already dropped. A null value was counted and not added. The count narrows to
+     * `Int` at decode.
+     */
+    case LongCountSums(parts: Vector[ColumnBatch])
+
+    /**
+     * `(String, Int, Long)` count and sum. Schema is `[Utf8Dict, Int64, Int64]`. An empty string
+     * is a present key. A null key was already dropped. A null value was counted and not added.
+     */
+    case StringCountSums(parts: Vector[ColumnBatch])
+    case Triples(parts: Vector[ColumnBatch])
+    case LongTriples(parts: Vector[ColumnBatch])
+    case Strings(parts: Vector[ColumnBatch])
+    case Bools(parts: Vector[ColumnBatch])
+
+    /** `(String, Int)` batches. Column 0 is the key, 1 the value; narrowed batch may carry one. */
+    case StringPairs(parts: Vector[ColumnBatch])
+
+    /**
+     * `(String, (Int, Int))` batches. Schema is `[Utf8Dict, Int32, Int32]`. The key is the probe
+     * row's dictionary and code.
+     */
+    case StringTriples(parts: Vector[ColumnBatch])
+
+    /**
+     * Outer-join batches stay `(key, left, right)`. `absent` tells the decoder which value column
+     * is the `Option`. A string batch is [[StringOuterDecode]]. A long batch is
+     * [[LongOuterDecode]]. An int batch still reaches [[BatchCodec.decodeOuter]] inside
+     * [[LongOuterDecode]]. [[AbsentSide.Right]] is a left outer join. [[AbsentSide.Left]] is a
+     * right outer join. [[AbsentSide.Both]] is a full outer join.
+     */
+    case Outer(parts: Vector[ColumnBatch], absent: AbsentSide)
+
+    /** Int `groupByKey` batches. Not a [[ColumnBatch]]. */
+    case GroupedInts(parts: Vector[GroupedIntBatch])
+
+    /** String `groupByKey` batches. Not a [[ColumnBatch]]. */
+    case GroupedStrings(parts: Vector[GroupedStringBatch])
+
+    /** Long `groupByKey` batches. Not a [[ColumnBatch]]. Values are `Long`. */
+    case GroupedLongs(parts: Vector[GroupedLongBatch])
+
+    /**
+     * Int-key, long-value `groupByKey`. Not a [[ColumnBatch]]. A clear value bit is a null `Long`.
+     */
+    case GroupedIntLongs(parts: Vector[GroupedIntLongBatch])
+
+  /**
+   * Runs a lowered [[PhysicalOp]] tree and encodes source partitions into columns.
+   *
+   * Named erasure boundary, shared with [[ColumnarPlanner]]. [[ColumnarPlanner.lower]] chooses the
+   * tree and does not call user functions. [[interpret]] walks that tree and applies the operator
+   * recorded on each node. An op with no arm throws `IllegalStateException`, which
+   * [[Executor.act]] does not turn into a row-path fallback. A broadcast build table above
+   * `broadcastBuildBudgetBytes` throws `IllegalStateException` the same way: both inputs are
+   * already evaluated, and the budget covers that table only. A partition selector on an
+   * aggregate, a join, or a sort fails a `require` guard with `IllegalArgumentException`, and that
+   * is not a fallback either. A `ClassCastException` from a filter, or from a string map that
+   * declares `String` and returns another value, is not a fallback and propagates; that function
+   * may already have run. [[ColumnarFallback]] is the named form of a deliberate decline,
+   * including a null value on a long or string outer join: the value columns are already encoded,
+   * and the kernel is not chosen. An int outer join, shuffle-hash, broadcast, or sort-merge, on
+   * the left, right, or full side, keeps the null. A null value on a long inner hash join stays
+   * columnar. A clear validity bit is a null value, not an absence bit. A selected null on an int
+   * inner join, and a null on the dense side of a mixed int hash join, stay a clear validity bit.
+   * That bit is not absence. A null on a dropped row is not a decline. A null value on a string
+   * inner hash or broadcast join stays columnar. String `reduceByKey` and string `groupByKey` with
+   * a live null value are that fallback. A string outer join still declines a null value. A
+   * string-pair filter keeps the null int. A value projection that kept a null int is that
+   * fallback too. With spill off, an over-budget int, long, or string `countByKey` throws
+   * `ClosedKernelRefusal`, which does not extend `ClassCastException`, so the action fails instead
+   * of rerunning on rows. With spill on, an over-budget post-exchange bucket spills. A count table
+   * that still does not fit throws `ClosedKernelRefusal`. The long estimate charges 8-byte keys.
+   * The string estimate charges dictionary bytes. The running partial is `O(distinct keys)`.
+   */
+  private[execution] def interpret(
+      op: PhysicalOp,
+      selectedPartition: Option[Int] = None,
+      preserveAbsence: Boolean = false,
+  ): Columns =
+    // A whole-row filter or a triple map asks the join to keep null values. A bare join does not,
+    // and a slot filter does not: its kernel rejects a clear bit.
+    val absence = preserveAbsence || op.requestsTripleAbsence
+    interpretAt(
+      op,
+      selectedPartition,
+      absence,
+      ColumnUse.ordinals(op),
+    )
+
+  /**
+   * `ordinals` is the scan demand of the root op. Recursive calls pass that same set. Recomputing
+   * it on a child would forget a projection or a filter above the join.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.Throw"))
+  private[execution] def interpretAt(
+      op: PhysicalOp,
+      selectedPartition: Option[Int],
+      preserveAbsence: Boolean,
+      ordinals: Set[Int],
+  ): Columns = op match
+    case PhysicalOp.Union(leftOp, rightOp) =>
+      // A union is not partition-preserving, so take never drives it per partition. If a caller
+      // ever passes a selected partition here, both sides would read their own partition i, which
+      // is not a global union partition.
+      ColumnsConcat(
+        interpretAt(leftOp, selectedPartition, preserveAbsence, ordinals),
+        interpretAt(rightOp, selectedPartition, preserveAbsence, ordinals),
+      )
+    case PhysicalOp.Dedupe(PhysicalOp.Exchange(child)) =>
+      DistinctColumns.run(child, selectedPartition, preserveAbsence, ordinals)
+    case _: PhysicalOp.Dedupe =>
+      throw new ColumnarFallback("distinct needs an exchange")
+    case PhysicalOp.Scan(kind, partitions) =>
+      RunNarrow.scan(op, kind, partitions, selectedPartition, preserveAbsence, ordinals)
+    // A string-pair filter is not [[FilterChain.accepts]]. A key or value stack stays in
+    // [[StringPairWalk]]. A whole-row string stack is one selection pass there. A long-pair stack
+    // of two or more atoms is one selection pass in [[FilterChain.run]]. A lone long-pair filter
+    // still chains. A sort reads [[FilterChain.selected]], which does not compact.
+    case physical @ PhysicalOp.Filter(child, _, _) if ExecutionRoute.stringPairs(child) =>
+      StringPairWalk.filter(physical, selectedPartition, preserveAbsence, ordinals)
+    case physical: PhysicalOp.Filter if FilterChain.accepts(physical) =>
+      FilterChain.run(physical, selectedPartition, preserveAbsence, ordinals)
+    case PhysicalOp.Project(child, mapper) =>
+      RunNarrow.project(interpretAt(child, selectedPartition, preserveAbsence, ordinals), mapper)
+    case PhysicalOp.Pipeline(child, steps) =>
+      RunNarrow.interpretPipeline(child, steps, selectedPartition, preserveAbsence, ordinals)
+    case PhysicalOp.Column(
+          agg @ PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey, _),
+          0,
+        ) =>
+      agg match
+        case PhysicalOp.Agg(_, _, AggKind.GroupByKey) =>
+          // Boundary guard: take refuses an aggregate, so a selector never reaches this arm.
+          // The count node is the typed witness. This arm publishes distinct keys, not counts.
+          require(selectedPartition.isEmpty, "a partition selector cannot run an aggregate")
+          GroupByKeyKeysArms.columns(
+            child,
+            selectedPartition,
+            preserveAbsence,
+            ordinals,
+          )
+        case _ =>
+          RunNarrow.pairProjection(
+            agg,
+            ordinal = 0,
+            selectedPartition = selectedPartition,
+            preserveAbsence = preserveAbsence,
+            ordinals = ordinals,
+          )
+    case PhysicalOp.Column(child, 0) =>
+      RunNarrow.pairProjection(
+        child,
+        ordinal = 0,
+        selectedPartition = selectedPartition,
+        preserveAbsence = preserveAbsence,
+        ordinals = ordinals,
+      )
+    case PhysicalOp.Column(child, 1) =>
+      RunNarrow.pairProjection(
+        child,
+        ordinal = 1,
+        selectedPartition = selectedPartition,
+        preserveAbsence = preserveAbsence,
+        ordinals = ordinals,
+      )
+    case PhysicalOp.MapValue(child, mapper) =>
+      val input = interpretAt(child, selectedPartition, preserveAbsence, ordinals)
+      if (IntLongParents.widened(child)) then IntLongParents.mapLong(input, mapper)
+      else
+        ExecutionRoute.mapValueArm(child) match
+          case ExecutionRoute.MapValueArm.LongValues => RunNarrow.mapLongValues(input, mapper)
+          case ExecutionRoute.MapValueArm.StringValues => StringPairWalk.mapValues(input, mapper)
+          case ExecutionRoute.MapValueArm.IntValues => RunNarrow.mapIntValues(input, mapper)
+    case PhysicalOp.IntLongMapValue(child, mapper) =>
+      IntLongMapRun.columns(
+        interpretAt(child, selectedPartition, preserveAbsence, ordinals),
+        mapper,
+      )
+    case PhysicalOp.MapKey(child, mapper) =>
+      MapIntKey.columns(
+        interpretAt(child, selectedPartition, preserveAbsence, ordinals),
+        mapper,
+      )
+    case _: PhysicalOp.Agg =>
+      RunAggregate.run(op, selectedPartition, preserveAbsence, ordinals)
+    case PhysicalOp.TypedJoin(leftChild, rightChild, choice, buildSide, hint) =>
+      JoinDispatch.run(
+        leftChild,
+        rightChild,
+        choice,
+        buildSide,
+        hint,
+        selectedPartition,
+        preserveAbsence,
+        ordinals,
+      )
+    case _: PhysicalOp.Sort =>
+      RunSort.run(op, selectedPartition, ordinals)
+    case _ =>
+      throw new IllegalStateException(
+        s"no interpreter arm for ${op.shape}",
+      )
 
   /** Runs `op`, or refuses a tree with a node this stage does not accept. */
   def partitions(op: PhysicalOp, query: QueryContext): Seq[Partition[WideRow]] =

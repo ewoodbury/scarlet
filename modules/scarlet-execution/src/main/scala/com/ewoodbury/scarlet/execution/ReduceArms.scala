@@ -2,7 +2,8 @@ package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.*
 
-import ColumnarInterpreter.{Columns, interpretAt, longPairsOf, pairsOf}
+import Executor.{Columns, interpretAt}
+import RunNarrow.{longPairsOf, pairsOf}
 
 /**
  * `reduceByKey` for int pairs, long pairs, and string pairs.

@@ -260,13 +260,13 @@ class TestSortByIntKey
   it should "reject a clear bit on a non-sort int-pair batch" in {
     val batch = com.ewoodbury.scarlet.columnar.NullableCodec
       .nullableIntPairs(Seq((None, Some(1)), (Some(0), Some(2))))
-    val columns = ColumnarInterpreter.Columns.Pairs(Vector(batch))
+    val columns = Executor.Columns.Pairs(Vector(batch))
     val scan = PhysicalOp.Scan(PhysicalOp.Kind.Pairs, Seq.empty)
     val full = the[ColumnarFallback] thrownBy {
-      ColumnarInterpreter.decodeFor(columns, scan)
+      RunNarrow.decodeFor(columns, scan)
     }
     val prefix = the[ColumnarFallback] thrownBy {
-      ColumnarInterpreter.decodePrefixFor(columns, batch.length, scan)
+      RunNarrow.decodePrefixFor(columns, batch.length, scan)
     }
 
     full.getMessage should include("null Int32 pair at row 0")
@@ -579,8 +579,8 @@ class TestSortByIntKey
 
   private def sortedParts(plan: Plan[(Int, Int)]): Vector[ColumnBatch] =
     val lowered = ColumnarPlanner.lower(plan).getOrElse(fail("expected a lowered sort"))
-    ColumnarInterpreter.interpret(lowered) match
-      case ColumnarInterpreter.Columns.Pairs(parts) => parts
+    Executor.interpret(lowered) match
+      case Executor.Columns.Pairs(parts) => parts
       case other => fail(s"expected int pairs, got $other")
 
   private def validityBits(batch: ColumnBatch): Seq[(Boolean, Boolean)] =

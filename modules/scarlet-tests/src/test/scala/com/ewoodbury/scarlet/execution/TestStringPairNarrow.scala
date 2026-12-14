@@ -305,7 +305,7 @@ class TestStringPairNarrow extends AnyFlatSpec with Matchers with BeforeAndAfter
 
   private def batches[A](collection: DistCollection[A]): Vector[ColumnBatch] =
     val op = ColumnarPlanner.lower(collection.plan).getOrElse(fail("expected a columnar plan"))
-    ColumnarInterpreter.batchesOf(ColumnarInterpreter.interpret(op))
+    RunNarrow.batchesOf(Executor.interpret(op))
 
   private def dictionary(batch: ColumnBatch): Array[String] = batch.columns.toList match
     case (column: DictUtf8Column) :: _ => column.dictionary

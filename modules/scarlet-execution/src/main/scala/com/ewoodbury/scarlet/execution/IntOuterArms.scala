@@ -2,7 +2,8 @@ package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.*
 
-import ColumnarInterpreter.{Columns, interpretAt, pairsOf}
+import Executor.{Columns, interpretAt}
+import RunNarrow.pairsOf
 
 /**
  * Outer joins of `(Int, Int)` pairs.

@@ -121,7 +121,7 @@ class TestDecodePrefix
     val op = ColumnarPlanner.lower(collection.plan).getOrElse(fail(s"$label did not lower"))
     val columns = interpreted(op)
     Seq(1, 3).foreach { n =>
-      val decoded = ColumnarInterpreter.decodePrefixFor(columns, n, op)
+      val decoded = RunNarrow.decodePrefixFor(columns, n, op)
       ScarletRuntime.get.shuffle.clear()
       val taken = TypedActs
         .tryTake(collection.plan, n)
@@ -142,15 +142,15 @@ class TestDecodePrefix
     }
     rejected.getMessage should include("null Int32 pair at row 0")
 
-  private def interpreted(op: PhysicalOp): ColumnarInterpreter.Columns =
+  private def interpreted(op: PhysicalOp): Executor.Columns =
     ScarletRuntime.get.shuffle.clear()
-    ColumnarInterpreter.interpret(op)
+    Executor.interpret(op)
 
-  private def firstLive(columns: ColumnarInterpreter.Columns): ColumnBatch =
+  private def firstLive(columns: Executor.Columns): ColumnBatch =
     columns match
-      case ColumnarInterpreter.Columns.Pairs(parts) =>
+      case Executor.Columns.Pairs(parts) =>
         parts.find(_.length > 0).getOrElse(fail("empty pair sort"))
-      case ColumnarInterpreter.Columns.LongPairs(parts) =>
+      case Executor.Columns.LongPairs(parts) =>
         parts.find(_.length > 0).getOrElse(fail("empty long sort"))
       case other => fail(s"expected pair batches, got $other")
 

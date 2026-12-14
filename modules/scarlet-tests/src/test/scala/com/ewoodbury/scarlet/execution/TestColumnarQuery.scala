@@ -23,7 +23,7 @@ class TestColumnarQuery
   override def beforeEach(): Unit =
     super.beforeEach()
     ScarletConf.set(originalConf.copy(columnarExecution = true, spillEnabled = false))
-    ColumnarQuery.resetForTest()
+    Executor.resetForTest()
 
   "columnar actions" should "count and sum a filtered int column through the entry" in {
     val filtered = ints.filter(value => value >= 0)
@@ -31,11 +31,11 @@ class TestColumnarQuery
     val expectedSum = rows.iterator.filter(value => value >= 0).map(_.toLong).sum
 
     filtered.count() shouldBe expectedCount
-    ColumnarQuery.runsForTest should be > 0
+    Executor.runsForTest should be > 0
 
-    ColumnarQuery.resetForTest()
+    Executor.resetForTest()
     filtered.sum shouldBe expectedSum
-    ColumnarQuery.runsForTest should be > 0
+    Executor.runsForTest should be > 0
   }
 
   it should "take the top 100 of an int value sort through the entry" in {
@@ -43,7 +43,7 @@ class TestColumnarQuery
     val sorted = DistCollection(pairs, 4).sortByIntValueDesc
     val taken = sorted.take(100)
 
-    ColumnarQuery.runsForTest should be > 0
+    Executor.runsForTest should be > 0
     taken should have length 100
     ScarletConf.set(originalConf.copy(columnarExecution = false, spillEnabled = false))
     sorted.take(100) shouldBe taken
@@ -62,7 +62,7 @@ class TestColumnarQuery
         val sink = new CountingSink
         val previous = ColumnMetrics.install(sink)
         val counted =
-          try ColumnarQuery.count(filtered.plan, hand)
+          try Executor.count(filtered.plan, hand)
           finally ColumnMetrics.restore(previous)
         counted shouldBe Some(rows.count(value => value >= 0).toLong)
         sink.batchCount should be > 0L
@@ -73,7 +73,7 @@ class TestColumnarQuery
   it should "count a refused map on rows without entering" in {
     val mapped = ints.map(value => value.toString)
     mapped.count() shouldBe rows.length.toLong
-    ColumnarQuery.runsForTest shouldBe 0
+    Executor.runsForTest shouldBe 0
   }
 
   private def ints: DistCollection[Int] =

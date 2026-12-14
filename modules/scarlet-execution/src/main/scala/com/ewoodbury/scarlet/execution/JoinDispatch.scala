@@ -4,7 +4,8 @@ import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.Plan
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
 
-import ColumnarInterpreter.{Columns, interpretAt, longPairsOf, pairsOf}
+import Executor.{Columns, interpretAt}
+import RunNarrow.{longPairsOf, pairsOf}
 
 /**
  * Runs a [[PhysicalOp.TypedJoin]] from the stored [[KernelChoice]].

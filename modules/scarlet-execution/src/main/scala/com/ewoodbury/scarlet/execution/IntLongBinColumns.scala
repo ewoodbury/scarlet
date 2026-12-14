@@ -2,7 +2,8 @@ package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.IntLongBinReduce
 
-import ColumnarInterpreter.{Columns, interpretAt, pairsOf}
+import Executor.{Columns, interpretAt}
+import RunNarrow.pairsOf
 
 /**
  * Non-adding `reduceByKey` of an int key and a long value.

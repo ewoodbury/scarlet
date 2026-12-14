@@ -8,7 +8,7 @@ import com.ewoodbury.scarlet.columnar.{BatchCodec, ColumnBatch}
  * A long key or value keeps a clear bit. `keys` and `values` of one int [[PhysicalOp.MapKey]], or
  * of one key or value filter on it, do too. The stored payload of that null is `0`, and
  * [[BatchCodec.decodeInts]] would publish the zero. Every other int column rejects a clear bit.
- * Int-pair and triple choices are the ones [[ColumnarInterpreter]] used before this file existed.
+ * Int-pair and triple choices are the ones [[Executor]] used before this file existed.
  */
 private[execution] object ColumnDecoders:
 
@@ -88,7 +88,7 @@ private[execution] object ColumnDecoders:
   /**
    * An int inner join or a triple map may keep a null component. A filter or other triple op
    * rejects a clear bit. A whole-row filter drops that row before decode. Outer joins are
-   * [[ColumnarInterpreter.Columns.Outer]] and do not use this decoder.
+   * [[Executor.Columns.Outer]] and do not use this decoder.
    */
   def triples(op: PhysicalOp): (ColumnBatch, Int) => Seq[(Int, (Int, Int))] =
     op match

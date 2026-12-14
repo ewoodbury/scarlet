@@ -262,7 +262,7 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
   protected def lateNullKept(): Boolean =
     val plan = lateNullSource().plan
     val op = ColumnarPlanner.lower(plan).getOrElse(fail("late-null source did not lower"))
-    ColumnarInterpreter.pairsOf(ColumnarInterpreter.interpret(op)).exists { batch =>
+    RunNarrow.pairsOf(Executor.interpret(op)).exists { batch =>
       val values = batch.columns.lift(1) match
         case Some(column: Int32Column) => column
         case other => fail(s"expected an Int32 value column, got $other")

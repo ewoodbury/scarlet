@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.ColumnarFallback
 
-import ColumnarInterpreter.Columns
+import Executor.Columns
 
 /** Concatenates the partitions of two same-kind sides. A mismatched pair is a decline. */
 private[execution] object ColumnsConcat:
