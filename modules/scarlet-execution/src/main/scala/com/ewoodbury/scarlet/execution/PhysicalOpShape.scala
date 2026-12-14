@@ -43,6 +43,7 @@ private[execution] object PhysicalOpShape:
         case PhysicalOp.ProbeMeasure.Left => "Left"
         case PhysicalOp.ProbeMeasure.Right => "Right"
       s"JoinProbeSum$side(${left.shape}, ${right.shape})"
+    case _: JoinAggBridge => "JoinAggBridge"
     case WideFilter(child, columnOrdinal, _) => s"WideFilter$columnOrdinal(${child.shape})"
     case WideProject(child, steps, _) =>
       val computes =

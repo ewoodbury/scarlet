@@ -535,8 +535,9 @@ object PhysicalPlanner:
         case AggKind.CountByKey =>
           PlanAggregate.planCount(source, lowerChild)
         case AggKind.ReduceByKey(fn) =>
-          JoinProbeAggregate
-            .lower(source, fn, lowerChild)
+          JoinAggBridgeLower
+            .lower(plan, fn)
+            .orElse(JoinProbeAggregate.lower(source, fn, lowerChild))
             .orElse(PlanAggregate.planReduce(source, fn, lowerChild))
         case AggKind.CountSumInt | AggKind.CountSumLong | AggKind.CountSumString |
             AggKind.CountSumIntLong =>

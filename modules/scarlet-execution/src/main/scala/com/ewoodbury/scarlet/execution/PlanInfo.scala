@@ -78,6 +78,10 @@ private[execution] object PlanInfo:
       narrow(Distribution.Unknown(1), layoutOf(PhysicalOp.Kind.Columns))
     case _: PhysicalOp.JoinProbeSum =>
       hashed(PhysicalOp.Kind.IntLongSums)
+    // The bridge marker runs as the wide `JoinedGroup` tree: one partition per shuffle bucket of
+    // the join key, which is output column 0.
+    case _: PhysicalOp.JoinAggBridge =>
+      hashColumns(0)
     case PhysicalOp.Exchange(_) =>
       throw new IllegalStateException("exchange is only a child of aggregate or join")
     case PhysicalOp.Scan(kind, partitions) =>
@@ -505,6 +509,7 @@ private[execution] object PlanInfo:
         PhysicalOp.Agg(_, AggForm.IntLongCountSum, _) =>
       KernelChoice.CountSum
     case _: PhysicalOp.JoinProbeSum => KernelChoice.JoinProbeSum
+    case _: PhysicalOp.JoinAggBridge => KernelChoice.JoinAggBridge
     case PhysicalOp.Sort(_, SortForm.SortByIntKey) => KernelChoice.SortByIntKey
     case PhysicalOp.Sort(_, SortForm.SortByIntValueDesc) => KernelChoice.SortByIntValueDesc
     case PhysicalOp.Sort(_, SortForm.SortByLongKey) => KernelChoice.SortByLongKey

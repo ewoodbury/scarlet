@@ -10,8 +10,9 @@ import com.ewoodbury.scarlet.core.*
  * the join key before the join. The typed call writes functions, so it lowers to `JoinProbeSum`
  * and never reaches that rule. This is a pure plan rewrite: it recognises exactly that shape and
  * returns the wide tree `Optimize.simplify` rewrites, with the two side plans as its sources. It
- * builds no plan node, changes no planner, and runs nothing. The lowering bridge that reads a pair
- * source as a two-column leaf is a later change behind `ScarletConf.joinAggBridge`.
+ * builds no plan node, changes no planner, and runs nothing. The lowering bridge in
+ * `scarlet-execution` runs this tree behind `ScarletConf.joinAggBridge`, reading a pair source as
+ * a two-column wide leaf.
  *
  * A side becomes a two-column `(Int32 k, Int32 v)` leaf, an existing [[Rel.Scan]]. A side's own
  * `filterKeys`/`filterValues` stays in its side plan, untranslated: the closures are not turned
@@ -90,13 +91,20 @@ private[scarlet] object JoinAggBridge:
     case _ => false
 
   /**
-   * True when `source` is an all-present int-pair source. The `Pairs` descriptor comes only from
-   * `ofIntPairs`, which copies primitive arrays, so it witnesses no null key or value. An unknown
-   * source is checked row by row. Any other descriptor is not int pairs.
+   * True when `source` is an all-present int-pair source. The `Pairs` descriptor alone is not the
+   * witness: `Plan.Source` is public, so a hand-built source can claim it and hold boxed rows with
+   * a null key or value. A `Pairs` source counts only when every partition holds the owned
+   * `IntPairArrays`, or a row check proves every pair present. An unknown source is checked row by
+   * row. Any other descriptor is not int pairs.
    */
   private def presentIntPairSource(source: Plan.Source[?]): Boolean =
     source.descriptor match
-      case Plan.SourceDescriptor.Pairs => true
+      case Plan.SourceDescriptor.Pairs =>
+        source.partitions.forall { partition =>
+          partition.data match
+            case _: IntPairArrays => true
+            case data => data.forall(isPresentIntPair)
+        }
       case Plan.SourceDescriptor.Unknown =>
         source.partitions.forall(partition => partition.data.forall(isPresentIntPair))
       case _ => false
