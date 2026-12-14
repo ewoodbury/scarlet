@@ -80,7 +80,7 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val expectedCells = row(general.collect().toList).map(present)
     calls.set(0)
     absent.set(0)
-    ColumnarPlanner.tryCount(general.plan) shouldBe Some(expectedCount)
+    TypedActs.tryCount(general.plan) shouldBe Some(expectedCount)
     calls.get() shouldBe rows.length
     absent.get() shouldBe 1
     counted(general.plan) shouldBe expectedCount
@@ -91,7 +91,7 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       source.filterStringIn("US").filterStringIn("CA"),
       "Filter(Filter(Scan))",
     )
-    ColumnarPlanner.tryCount(
+    TypedActs.tryCount(
       source.filterStringIn("US").filterStringIn("CA").plan,
     ) shouldBe
       Some(0L)
@@ -116,7 +116,7 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
     val mapped = source.map { case (key, value) => (key + 1, value + key) }
     ColumnarPlanner.lower(mapped.plan).map(_.shape) shouldBe Some("Project(Scan)")
-    val ran = ColumnarPlanner.tryRun(mapped.plan).getOrElse(fail("pair map did not run"))
+    val ran = TypedActs.tryRun(mapped.plan).getOrElse(fail("pair map did not run"))
     ran.flatMap(_.data).toList shouldBe row(mapped.collect()).toList
     agreeGrouped("pair map", mapped)
 
@@ -201,7 +201,7 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     callsOnce("null value", nullValue, valueCalls, 1)
     // Selection would still call this predicate on the null-value row. Grouped sum drops it.
     callsOnce("null on the other ordinal", otherOrdinal, keyCalls, 1)
-    ColumnarPlanner.tryGroupedSum(otherOrdinal.plan) shouldBe Some(5L)
+    TypedActs.tryGroupedSum(otherOrdinal.plan) shouldBe Some(5L)
   }
 
   private def plus(source: DistCollection[Int], steps: Int): DistCollection[Int] =
@@ -212,8 +212,8 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       ColumnarPlanner.lower(collection.plan).map(_.shape) shouldBe Some(shape)
       val expectedSum = row(collection.sum)
       val expectedCount = row(collection.count())
-      ColumnarPlanner.trySumInt(collection.plan) shouldBe Some(expectedSum)
-      ColumnarPlanner.tryCount(collection.plan) shouldBe Some(expectedCount)
+      TypedActs.trySumInt(collection.plan) shouldBe Some(expectedSum)
+      TypedActs.tryCount(collection.plan) shouldBe Some(expectedCount)
       summedInts(collection.plan) shouldBe expectedSum
       counted(collection.plan) shouldBe expectedCount
     }
@@ -223,8 +223,8 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       ColumnarPlanner.lower(collection.plan).map(_.shape) shouldBe Some(shape)
       val expectedSum = row(collection.sum)
       val expectedCount = row(collection.count())
-      ColumnarPlanner.trySumLong(collection.plan) shouldBe Some(expectedSum)
-      ColumnarPlanner.tryCount(collection.plan) shouldBe Some(expectedCount)
+      TypedActs.trySumLong(collection.plan) shouldBe Some(expectedSum)
+      TypedActs.tryCount(collection.plan) shouldBe Some(expectedCount)
       summedLongs(collection.plan) shouldBe expectedSum
       counted(collection.plan) shouldBe expectedCount
     }
@@ -238,8 +238,8 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       ColumnarPlanner.lower(collection.plan).map(_.shape) shouldBe Some(shape)
       val expectedSum = row(collection.sum)
       val expectedCount = row(collection.count())
-      ColumnarPlanner.trySumDouble(collection.plan) shouldBe Some(expectedSum)
-      ColumnarPlanner.tryCount(collection.plan) shouldBe Some(expectedCount)
+      TypedActs.trySumDouble(collection.plan) shouldBe Some(expectedSum)
+      TypedActs.tryCount(collection.plan) shouldBe Some(expectedCount)
       summedDoubles(collection.plan) shouldBe expectedSum
       counted(collection.plan) shouldBe expectedCount
     }
@@ -248,7 +248,7 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     withClue(s"$label: ") {
       ColumnarPlanner.lower(collection.plan).map(_.shape) shouldBe Some(shape)
       val expected = row(collection.count())
-      ColumnarPlanner.tryCount(collection.plan) shouldBe Some(expected)
+      TypedActs.tryCount(collection.plan) shouldBe Some(expected)
       counted(collection.plan) shouldBe expected
     }
 
@@ -260,7 +260,7 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     withClue(s"$label: ") {
       val expected = row(collection.collect().toList).map(present)
       expected shouldBe cells.map(present)
-      ColumnarPlanner.tryCount(collection.plan) shouldBe Some(expected.length.toLong)
+      TypedActs.tryCount(collection.plan) shouldBe Some(expected.length.toLong)
       counted(collection.plan) shouldBe expected.length.toLong
       decodedTexts(collection.plan) shouldBe expected
     }
@@ -274,13 +274,13 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val expected = row(collection.groupedSum)
     calls.set(0)
     withClue(s"$label: ") {
-      ColumnarPlanner.tryGroupedSum(collection.plan) shouldBe Some(expected)
+      TypedActs.tryGroupedSum(collection.plan) shouldBe Some(expected)
       calls.get() shouldBe expectedCalls
     }
 
   private def agreeColumnarSum(label: String, collection: DistCollection[Int]): Unit =
     withClue(s"$label: ") {
-      ColumnarPlanner.trySumInt(collection.plan) shouldBe Some(gatheredSum(collection.plan))
+      TypedActs.trySumInt(collection.plan) shouldBe Some(gatheredSum(collection.plan))
     }
 
   /**
@@ -301,7 +301,7 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   private def agreeGrouped(label: String, collection: DistCollection[(Int, Int)]): Unit =
     withClue(s"$label: ") {
       val expected = row(collection.groupedSum)
-      ColumnarPlanner.tryGroupedSum(collection.plan) shouldBe Some(expected)
+      TypedActs.tryGroupedSum(collection.plan) shouldBe Some(expected)
     }
 
   private def summedInts(plan: Plan[Int]): Long =

@@ -174,7 +174,7 @@ class TestProjectedStringReduce
     calls.set(0)
     StringPairProject.resetPublishedForTest()
     StringHashReduce.resetByKeyForTest()
-    ColumnarPlanner.tryRun(kept.plan).shouldBeEmpty
+    TypedActs.tryRun(kept.plan).shouldBeEmpty
     StringPairProject.publishedForTest shouldBe 0
     StringHashReduce.byKeyCallsForTest shouldBe 0
     calls.set(0)
@@ -193,7 +193,7 @@ class TestProjectedStringReduce
     val droppedSums = atBatch(dropped, 8192)
     droppedSums shouldBe Map("keep!" -> 1)
     atBatch(dropped, 1) shouldBe droppedSums
-    ColumnarPlanner.tryRun(dropped.plan).isDefined shouldBe true
+    TypedActs.tryRun(dropped.plan).isDefined shouldBe true
     droppedSums shouldBe row(dropped.collect().toMap)
 
     val preds = new AtomicInteger
@@ -210,7 +210,7 @@ class TestProjectedStringReduce
     preds.set(0)
     StringPairProject.resetPublishedForTest()
     StringHashReduce.resetByKeyForTest()
-    ColumnarPlanner.tryRun(byValue.plan).shouldBeEmpty
+    TypedActs.tryRun(byValue.plan).shouldBeEmpty
     // The value slot declines before the predicate. The row path then sees the unboxed 0.
     preds.get shouldBe 0
     StringPairProject.publishedForTest shouldBe 0
@@ -225,7 +225,7 @@ class TestProjectedStringReduce
       .reduceByKey[String, Int](_ + _)
     StringPairProject.resetPublishedForTest()
     StringHashReduce.resetByKeyForTest()
-    ColumnarPlanner.tryRun(keptByValue.plan).shouldBeEmpty
+    TypedActs.tryRun(keptByValue.plan).shouldBeEmpty
     val keptCells = cells(keptByValue.collect())
     keptCells shouldBe Seq(("a!", "null"))
     keptCells shouldBe cells(row(keptByValue.collect()))

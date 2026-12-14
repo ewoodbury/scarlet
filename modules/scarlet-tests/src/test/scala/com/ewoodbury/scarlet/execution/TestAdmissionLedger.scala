@@ -206,7 +206,7 @@ class TestAdmissionLedger extends AnyFlatSpec with BeforeAndAfterEach with Colum
     StringHashCount.resetByKeyForTest()
     StringHashReduce.resetByKeyForTest()
     ScarletRuntime.get.shuffle.clear()
-    assert(ColumnarPlanner.tryRun(plan).isDefined, "columnar path did not publish a batch")
+    assert(TypedActs.tryRun(plan).isDefined, "columnar path did not publish a batch")
     val owned = List(
       Option.when(CountSum.byKeyOwnedCallsForTest > 0)(OwnedEntry),
       Option.when(CountSum.byKeyOwnedMappedCallsForTest > 0)(OwnedMappedEntry),

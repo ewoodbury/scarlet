@@ -100,9 +100,9 @@ class TestTypeCoverage extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     val summed = rowPath(wrapped.sum)
     summed shouldBe Long.MinValue
     wrapped.sum shouldBe Long.MinValue
-    ColumnarPlanner.trySumLong(wrapped.plan) shouldBe Some(Long.MinValue)
-    ColumnarPlanner.trySumInt(wrapped.plan) shouldBe Option.empty[Long]
-    ColumnarPlanner.trySumDouble(wrapped.plan) shouldBe Option.empty[Double]
+    TypedActs.trySumLong(wrapped.plan) shouldBe Some(Long.MinValue)
+    TypedActs.trySumInt(wrapped.plan) shouldBe Option.empty[Long]
+    TypedActs.trySumDouble(wrapped.plan) shouldBe Option.empty[Double]
   }
 
   "int take" should "read past the end and through an empty partition" in {
@@ -111,7 +111,7 @@ class TestTypeCoverage extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     val beyond = source.take(pastEnd)
     beyond shouldBe List(1, 2, 3, 4)
     beyond shouldBe rowPath(source.take(pastEnd))
-    ColumnarPlanner.tryTake(source.plan, pastEnd).map(_.toList) shouldBe Some(beyond)
+    TypedActs.tryTake(source.plan, pastEnd).map(_.toList) shouldBe Some(beyond)
 
     // The empty partition sits between values, so a prefix of 3 has to read past it.
     val gapped = DistCollection(
@@ -131,7 +131,7 @@ class TestTypeCoverage extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     val crossed = gapped.take(3)
     crossed shouldBe List(1, 2, 3)
     crossed shouldBe rowPath(gapped.take(3))
-    ColumnarPlanner.tryTake(gapped.plan, 3).map(_.toList) shouldBe Some(crossed)
+    TypedActs.tryTake(gapped.plan, 3).map(_.toList) shouldBe Some(crossed)
   }
 
   "coverage enums" should "name every logical type, source descriptor, and physical kind" in {
@@ -184,11 +184,11 @@ class TestTypeCoverage extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     val summed = rowPath(pairs.groupedSum)
     summed shouldBe 35L
     pairs.groupedSum shouldBe summed
-    ColumnarPlanner.tryGroupedSum(pairs.plan) shouldBe Some(summed)
+    TypedActs.tryGroupedSum(pairs.plan) shouldBe Some(summed)
     ColumnarPlanner.partitioning(pairs.plan).isDefined shouldBe true
-    ColumnarPlanner.trySumInt(pairs.plan) shouldBe Option.empty[Long]
-    ColumnarPlanner.trySumLong(pairs.plan) shouldBe Option.empty[Long]
-    ColumnarPlanner.trySumDouble(pairs.plan) shouldBe Option.empty[Double]
+    TypedActs.trySumInt(pairs.plan) shouldBe Option.empty[Long]
+    TypedActs.trySumLong(pairs.plan) shouldBe Option.empty[Long]
+    TypedActs.trySumDouble(pairs.plan) shouldBe Option.empty[Double]
 
     // `(Long, Int)` is not a long-pair column. It stays on the row path.
     val mixed = DistCollection(Seq((1L, 10), (1L, 5)), Partitions)
@@ -197,15 +197,15 @@ class TestTypeCoverage extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     val longPairs = DistCollection(Seq((1L, 10L), (1L, 5L)), Partitions)
     ColumnarPlanner.lower(longPairs.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.LongPairs)
     ColumnarPlanner.partitioning(longPairs.plan).isDefined shouldBe true
-    ColumnarPlanner.tryRun(longPairs.plan).isDefined shouldBe true
-    ColumnarPlanner.tryCount(longPairs.plan) shouldBe Some(2L)
-    ColumnarPlanner.trySumInt(longPairs.plan) shouldBe Option.empty[Long]
-    ColumnarPlanner.trySumLong(longPairs.plan) shouldBe Option.empty[Long]
-    ColumnarPlanner.trySumDouble(longPairs.plan) shouldBe Option.empty[Double]
+    TypedActs.tryRun(longPairs.plan).isDefined shouldBe true
+    TypedActs.tryCount(longPairs.plan) shouldBe Some(2L)
+    TypedActs.trySumInt(longPairs.plan) shouldBe Option.empty[Long]
+    TypedActs.trySumLong(longPairs.plan) shouldBe Option.empty[Long]
+    TypedActs.trySumDouble(longPairs.plan) shouldBe Option.empty[Double]
     val taken = rowPath(longPairs.take(Prefix))
     longPairs.take(Prefix) shouldBe taken
-    ColumnarPlanner.tryTake(longPairs.plan, Prefix).map(_.toList) shouldBe Some(taken)
-    ColumnarPlanner.tryGroupedSum(longPairs.plan) shouldBe Option.empty[Long]
+    TypedActs.tryTake(longPairs.plan, Prefix).map(_.toList) shouldBe Some(taken)
+    TypedActs.tryGroupedSum(longPairs.plan) shouldBe Option.empty[Long]
     longPairs.collect().toList should contain theSameElementsAs rowPath(longPairs.collect().toList)
   }
 
@@ -570,29 +570,29 @@ class TestTypeCoverage extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     collection.take(Prefix) shouldBe rowTake
 
     ColumnarPlanner.partitioning(plan).isDefined shouldBe gates.partitioning
-    ColumnarPlanner.tryRun(plan).map(flat) shouldBe Option.when(gates.run)(rowValues)
-    ColumnarPlanner.tryCount(plan) shouldBe Option.when(gates.count)(rowCount)
+    TypedActs.tryRun(plan).map(flat) shouldBe Option.when(gates.run)(rowValues)
+    TypedActs.tryCount(plan) shouldBe Option.when(gates.count)(rowCount)
     sumInt.isDefined shouldBe gates.sumInt
     sumLong.isDefined shouldBe gates.sumLong
     sumDouble.isDefined shouldBe gates.sumDouble
-    ColumnarPlanner.trySumInt(plan) shouldBe sumInt
-    ColumnarPlanner.trySumLong(plan) shouldBe sumLong
-    ColumnarPlanner.trySumDouble(plan) shouldBe sumDouble
-    ColumnarPlanner.tryTake(plan, Prefix).map(_.toList) shouldBe Option.when(gates.take)(rowTake)
-    ColumnarPlanner.tryGroupedSum(plan) shouldBe Option.empty[Long]
+    TypedActs.trySumInt(plan) shouldBe sumInt
+    TypedActs.trySumLong(plan) shouldBe sumLong
+    TypedActs.trySumDouble(plan) shouldBe sumDouble
+    TypedActs.tryTake(plan, Prefix).map(_.toList) shouldBe Option.when(gates.take)(rowTake)
+    TypedActs.tryGroupedSum(plan) shouldBe Option.empty[Long]
 
   private def flat[A](parts: Seq[Partition[A]]): Vector[A] =
     parts.iterator.flatMap(part => part.data.iterator).toVector
 
   private def refuse(plan: Plan[_]): Unit =
     ColumnarPlanner.partitioning(plan).isDefined shouldBe false
-    ColumnarPlanner.tryRun(plan).isDefined shouldBe false
-    ColumnarPlanner.tryCount(plan).isDefined shouldBe false
-    ColumnarPlanner.trySumInt(plan).isDefined shouldBe false
-    ColumnarPlanner.trySumLong(plan).isDefined shouldBe false
-    ColumnarPlanner.trySumDouble(plan).isDefined shouldBe false
-    ColumnarPlanner.tryTake(plan, Prefix).isDefined shouldBe false
-    ColumnarPlanner.tryGroupedSum(plan).isDefined shouldBe false
+    TypedActs.tryRun(plan).isDefined shouldBe false
+    TypedActs.tryCount(plan).isDefined shouldBe false
+    TypedActs.trySumInt(plan).isDefined shouldBe false
+    TypedActs.trySumLong(plan).isDefined shouldBe false
+    TypedActs.trySumDouble(plan).isDefined shouldBe false
+    TypedActs.tryTake(plan, Prefix).isDefined shouldBe false
+    TypedActs.tryGroupedSum(plan).isDefined shouldBe false
 
   private def descriptor[A](collection: DistCollection[A]): Plan.SourceDescriptor =
     collection.plan match

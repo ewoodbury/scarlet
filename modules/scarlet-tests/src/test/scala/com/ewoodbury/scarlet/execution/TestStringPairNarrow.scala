@@ -128,9 +128,9 @@ class TestStringPairNarrow extends AnyFlatSpec with Matchers with BeforeAndAfter
     val valued = source.values
     val positive = source.filterValues((value: Int) => value > 0)
 
-    ColumnarPlanner.trySumInt(valued.plan) shouldBe Some(rowOf(valued).map(_.toLong).sum)
+    TypedActs.trySumInt(valued.plan) shouldBe Some(rowOf(valued).map(_.toLong).sum)
     valued.sum shouldBe rowOf(valued).map(_.toLong).sum
-    ColumnarPlanner.tryCount(positive.plan) shouldBe Some(rowOf(positive).length.toLong)
+    TypedActs.tryCount(positive.plan) shouldBe Some(rowOf(positive).length.toLong)
     positive.count() shouldBe rowOf(positive).length.toLong
   }
 
@@ -179,11 +179,11 @@ class TestStringPairNarrow extends AnyFlatSpec with Matchers with BeforeAndAfter
     ColumnarPlanner.lower(byKey.plan).map(_.shape) shouldBe Some("Value(FilterKey(Scan))")
     ColumnarPlanner.lower(byRow.plan).map(_.shape) shouldBe Some("Value(FilterRow(Scan))")
     ColumnarPlanner.lower(mapped.plan).map(_.shape) shouldBe Some("Value(MapValue(Scan))")
-    ColumnarPlanner.tryRun(direct.plan).shouldBeEmpty
-    ColumnarPlanner.tryRun(byKey.plan).shouldBeEmpty
-    ColumnarPlanner.tryRun(byRow.plan).shouldBeEmpty
-    ColumnarPlanner.tryRun(mapped.plan).shouldBeEmpty
-    ColumnarPlanner.tryTake(byKey.plan, 1).shouldBeEmpty
+    TypedActs.tryRun(direct.plan).shouldBeEmpty
+    TypedActs.tryRun(byKey.plan).shouldBeEmpty
+    TypedActs.tryRun(byRow.plan).shouldBeEmpty
+    TypedActs.tryRun(mapped.plan).shouldBeEmpty
+    TypedActs.tryTake(byKey.plan, 1).shouldBeEmpty
     columnar(kept) shouldBe rowOf(kept)
   }
 
@@ -222,7 +222,7 @@ class TestStringPairNarrow extends AnyFlatSpec with Matchers with BeforeAndAfter
     )
     ColumnarPlanner.lower(rows.mapValues((value: Int) => value.toString).plan).shouldBeEmpty
     ColumnarPlanner.groupedSumPeel(rows.filterKeys(isRed).plan).shouldBeEmpty
-    ColumnarPlanner.tryGroupedSum(rows.filterKeys(isRed).plan).shouldBeEmpty
+    TypedActs.tryGroupedSum(rows.filterKeys(isRed).plan).shouldBeEmpty
   }
 
   it should "resolve the same strings from dictionaries with different first-seen order" in {
@@ -275,7 +275,7 @@ class TestStringPairNarrow extends AnyFlatSpec with Matchers with BeforeAndAfter
 
   private def columnar[A](collection: DistCollection[A]): Seq[A] =
     val lowered =
-      ColumnarPlanner.tryRun(collection.plan).getOrElse(fail("stayed on the row path"))
+      TypedActs.tryRun(collection.plan).getOrElse(fail("stayed on the row path"))
     lowered.flatMap(_.data).toList
 
   private def stayedOnRows[A](collection: DistCollection[A]): Seq[A] =

@@ -114,7 +114,7 @@ class TestRightOuterColumnar extends OneSidedOuterSuite(OuterSide.Right):
     ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(
       "SortMergeRightOuter(Exchange(Scan), Exchange(Scan))",
     )
-    ColumnarPlanner.tryRun(plan).isDefined shouldBe true
+    TypedActs.tryRun(plan).isDefined shouldBe true
     val columnar = collect(plan, columnar = true)
     agree(columnar, collect(plan, columnar = false))
     containsInt(columnar, 40) shouldBe true
@@ -133,7 +133,7 @@ class TestRightOuterColumnar extends OneSidedOuterSuite(OuterSide.Right):
     ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(
       "SortMergeRightOuter(Exchange(Scan), Exchange(Scan))",
     )
-    ColumnarPlanner.tryRun(plan).isDefined shouldBe true
+    TypedActs.tryRun(plan).isDefined shouldBe true
     val columnar = collect(plan, columnar = true)
     agree(columnar, collect(plan, columnar = false))
     containsInt(columnar, 30) shouldBe false
@@ -165,7 +165,7 @@ class TestRightOuterColumnar extends OneSidedOuterSuite(OuterSide.Right):
     (probe, build) =>
       val plan = OuterSide.Right.join(input(probe), input(build), Some(strategy))
       val both = probe.nonEmpty && build.nonEmpty
-      if both then ColumnarPlanner.tryRun(plan).isDefined shouldBe true
+      if both then TypedActs.tryRun(plan).isDefined shouldBe true
       val (parts, absent) = published(plan)
       if both then absent shouldBe AbsentSide.Left
       parts

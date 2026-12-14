@@ -57,7 +57,7 @@ trait IntLongJoinSupport
     shape(collection.plan)
 
   protected def columnar(plan: Plan[_]): Seq[Any] =
-    ColumnarPlanner
+    TypedActs
       .tryRun(plan)
       .getOrElse(fail(s"stayed on the row path: $plan"))
       .flatMap(_.data)

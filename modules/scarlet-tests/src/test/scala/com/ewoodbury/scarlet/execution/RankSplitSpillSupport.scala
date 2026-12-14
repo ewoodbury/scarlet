@@ -37,7 +37,7 @@ trait RankSplitSpillSupport extends Assertions with Matchers:
     try
       ScarletConf.set(saved.copy(spillEnabled = false))
       reset()
-      val taken = ColumnarPlanner.tryTake(plan, count).getOrElse(fail("missing in-memory prefix"))
+      val taken = TypedActs.tryTake(plan, count).getOrElse(fail("missing in-memory prefix"))
       filesWritten() shouldBe 0L
       taken
     finally

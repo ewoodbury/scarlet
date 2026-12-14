@@ -145,10 +145,10 @@ class TestLongColumnar extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     }
 
     ColumnarPlanner.partitioning(mapped.plan).shouldBeEmpty
-    ColumnarPlanner.tryRun(mapped.plan).shouldBeEmpty
-    ColumnarPlanner.tryCount(mapped.plan).shouldBeEmpty
-    ColumnarPlanner.trySumLong(mapped.plan).shouldBeEmpty
-    ColumnarPlanner.tryTake(mapped.plan, 1).shouldBeEmpty
+    TypedActs.tryRun(mapped.plan).shouldBeEmpty
+    TypedActs.tryCount(mapped.plan).shouldBeEmpty
+    TypedActs.trySumLong(mapped.plan).shouldBeEmpty
+    TypedActs.tryTake(mapped.plan, 1).shouldBeEmpty
     hits.get() shouldBe 0
 
     mapped.collect() shouldBe Seq(1, 2, 4)

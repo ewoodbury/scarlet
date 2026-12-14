@@ -277,9 +277,9 @@ class TestTrailingProject extends AnyFlatSpec with Matchers with BeforeAndAfterE
     ColumnMetrics.withSink(new CountingSink) {
       ColumnarPlanner.lower(chained.plan) shouldBe Option.empty[PhysicalOp]
       ColumnarPlanner.partitioning(chained.plan) shouldBe Option.empty[PartitioningInfo]
-      ColumnarPlanner.tryRun(chained.plan) shouldBe Option.empty[Seq[Partition[Long]]]
-      ColumnarPlanner.tryCount(chained.plan) shouldBe Option.empty[Long]
-      ColumnarPlanner.trySumInt(chained.plan) shouldBe Option.empty[Long]
+      TypedActs.tryRun(chained.plan) shouldBe Option.empty[Seq[Partition[Long]]]
+      TypedActs.tryCount(chained.plan) shouldBe Option.empty[Long]
+      TypedActs.trySumInt(chained.plan) shouldBe Option.empty[Long]
       calls.map(_.get()).toSeq shouldBe Seq(0, 0, 0, 0, 0)
       ColumnMetrics.batchCount shouldBe 0L
       ColumnMetrics.visitCount shouldBe 0L

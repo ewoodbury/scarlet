@@ -209,7 +209,7 @@ class TestJoinAdmission
     val described =
       Describe.describe(plan, QueryContext.compatibility).getOrElse(fail("plan did not lower"))
     described.choice shouldBe tag
-    ColumnarPlanner.tryRun(plan).isDefined shouldBe true
+    TypedActs.tryRun(plan).isDefined shouldBe true
     described
 
   @SuppressWarnings(

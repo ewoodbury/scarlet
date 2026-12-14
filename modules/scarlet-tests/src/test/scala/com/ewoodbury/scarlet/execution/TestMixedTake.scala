@@ -13,11 +13,11 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 /**
  * `take` and `count` split a mixed plan before any `MapPartitionsOp` wrapper.
  *
- * A fully bound sort stays on [[ColumnarPlanner.tryTake]]. A fully bound count stays on
- * [[ColumnarPlanner.tryCount]]. A `mapPartitions` tail over `countByKey` publishes that child's
+ * A fully bound sort stays on [[TypedActs.tryTake]]. A fully bound count stays on
+ * [[TypedActs.tryCount]]. A `mapPartitions` tail over `countByKey` publishes that child's
  * batches, counts the tail, and `take` returns a short prefix in row order. `flatMap` and untyped
  * `sortBy` publish nothing. A lowered `filterKeys` or `filterValues` drops a null the row
- * predicate unboxes to `0`. [[ColumnarPlanner.tryRun]] of an int `mapValues` over a null key
+ * predicate unboxes to `0`. [[TypedActs.tryRun]] of an int `mapValues` over a null key
  * throws. Either child under the tail still returns the row prefix. A one-sided join whose lowered
  * side disagrees makes [[RowBoundary.joinOneSide]] return `None`. [[Describe]] is not the route. A
  * checksum is not the prefix.
@@ -43,7 +43,7 @@ class TestMixedTake
 
   "sortByIntKey" should "take the tryTake prefix" in {
     val sorted = mixedPairs.sortByIntKey
-    val full = ColumnarPlanner.tryTake(sorted.plan, 4).getOrElse(fail("sort did not take"))
+    val full = TypedActs.tryTake(sorted.plan, 4).getOrElse(fail("sort did not take"))
     full.length shouldBe 4
     val small = decoded(sorted, 2)
     val wide = decoded(sorted, 4)
@@ -55,7 +55,7 @@ class TestMixedTake
 
   "countByKey" should "count through tryCount" in {
     val counted = mixedPairs.countByKey
-    val expected = ColumnarPlanner.tryCount(counted.plan).getOrElse(fail("count did not bind"))
+    val expected = TypedActs.tryCount(counted.plan).getOrElse(fail("count did not bind"))
     val seen = observeCount(counted)
     seen.count shouldBe expected
     seen.batches should be > 0L
@@ -65,14 +65,14 @@ class TestMixedTake
     val counted = mixedPairs.countByKey
     val doubled = twice(counted)
     ColumnarPlanner.lower(doubled.plan) shouldBe Option.empty[PhysicalOp]
-    ColumnarPlanner.tryCount(doubled.plan) shouldBe Option.empty[Long]
-    ColumnarPlanner.tryCount(counted.plan) shouldBe Some(3L)
+    TypedActs.tryCount(doubled.plan) shouldBe Option.empty[Long]
+    TypedActs.tryCount(counted.plan) shouldBe Some(3L)
     ColumnarPlanner.lower(counted.plan).isDefined shouldBe true
 
     val child = new CountingSink
     val childRan = ColumnMetrics.withSink(child) {
       ScarletRuntime.get.shuffle.clear()
-      ColumnarPlanner.tryRun(counted.plan).isDefined
+      TypedActs.tryRun(counted.plan).isDefined
     }
     childRan shouldBe true
     child.batchCount should be > 0L
@@ -147,7 +147,7 @@ class TestMixedTake
   }
 
   "mapPartitions over a null source" should "keep the stored null without decoding" in {
-    ColumnarPlanner.tryRun(nullKey.plan).shouldBeEmpty
+    TypedActs.tryRun(nullKey.plan).shouldBeEmpty
     val tailed = pass(nullKey)
     val counted = observeCount(tailed)
     counted.count shouldBe 3L
@@ -206,7 +206,7 @@ class TestMixedTake
     val rowCount = row(tailed.count())
     rowCount shouldBe 3L
     val outcome =
-      ColumnarPlanner.tryRun(child.plan) match
+      TypedActs.tryRun(child.plan) match
         case Some(parts) =>
           val decoded = parts.iterator.map(_.data.size.toLong).sum
           if decoded < rowCount then "short" else "same"

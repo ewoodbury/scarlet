@@ -13,18 +13,18 @@ import com.ewoodbury.scarlet.core.*
  * same decode and runs the value function. It does not grow a second decoder. An untyped `sortBy`
  * sorts that decoded child with the row scheduler. A typed sort stays on its kernel. A `cogroup`
  * decodes each child on its own. One disagreement runs the original plan on rows. A `map` or
- * `mapValues` that [[ColumnarPlanner.tryRun]] accepts stays on that kernel. A refused one keeps a
- * decoded child and runs the row function. A same-type map never takes that boundary. A mismatch
- * runs the original plan on rows. A non-source child of `mapPartitions` is kept only when its
- * decoded partitions equal the row executor's, in order. A lowered filter that drops a null, or a
- * decoder that rejects a null pair, runs that child on rows. A child the planner refuses publishes
+ * `mapValues` that [[Executor.act]] accepts stays on that kernel. A refused one keeps a decoded
+ * child and runs the row function. A same-type map never takes that boundary. A mismatch runs the
+ * original plan on rows. A non-source child of `mapPartitions` is kept only when its decoded
+ * partitions equal the row executor's, in order. A lowered filter that drops a null, or a decoder
+ * that rejects a null pair, runs that child on rows. A child the planner refuses publishes
  * nothing. A join with one lowered side decodes that side and runs the join on the row executor
- * when those rows match. `take` asks [[ColumnarPlanner.tryTake]] and `count` asks
- * [[ColumnarPlanner.tryCount]] before either splits the original plan. A miss on `count` of a
- * `repartition`, `coalesce`, or `partitionBy` counts that child and does not shuffle. A wide
- * project keeps every row, so that count is the child's count. A `map` still runs once per row.
- * Neither wraps that plan in `MapPartitionsOp` first. Every other refused plan is compiled into a
- * stage graph and executed through the DAGScheduler.
+ * when those rows match. `take` asks [[Executor.act]] and `count` asks [[Executor.act]] before
+ * either splits the original plan. A miss on `count` of a `repartition`, `coalesce`, or
+ * `partitionBy` counts that child and does not shuffle. A wide project keeps every row, so that
+ * count is the child's count. A `map` still runs once per row. Neither wraps that plan in
+ * `MapPartitionsOp` first. Every other refused plan is compiled into a stage graph and executed
+ * through the DAGScheduler.
  */
 class DefaultExecutionService extends ExecutionService {
 
@@ -64,13 +64,13 @@ class DefaultExecutionService extends ExecutionService {
       RowBoundary.cogroup(left, right, query).getOrElse(runRow(plan, query))
 
     case Plan.MapOp(source, f) =>
-      ColumnarPlanner
-        .tryRun(plan, query)
+      Executor
+        .act(plan, query, Executor.TypedAction.Collect())
         .getOrElse(RowBoundary.map(source, f, query).getOrElse(runRow(plan, query)))
 
     case Plan.MapValuesOp(source, mapFunction) =>
-      ColumnarPlanner
-        .tryRun(plan, query)
+      Executor
+        .act(plan, query, Executor.TypedAction.Collect())
         .getOrElse(
           RowBoundary.mapValues(source, mapFunction, query).getOrElse(runRow(plan, query)),
         )
@@ -81,30 +81,30 @@ class DefaultExecutionService extends ExecutionService {
     // An element chain, a picked project, an aggregate, sort, distinct, or union with a typed
     // kind runs on the typed path. Wide SQL leaves the kind unset and stays on [[RelStage]].
     case Plan.RelOp(rel, _) if RelStage.isElement(rel) || typedColumnar(rel) =>
-      ColumnarPlanner.tryRun(plan, query).getOrElse(runRow(plan, query))
+      Executor.act(plan, query, Executor.TypedAction.Collect()).getOrElse(runRow(plan, query))
 
     case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _) if place != JoinPlace.Wide =>
-      ColumnarPlanner
-        .tryRun(plan, query)
+      Executor
+        .act(plan, query, Executor.TypedAction.Collect())
         .orElse(RowBoundary.joinOneSide(plan, query))
         .getOrElse(runRow(plan, query))
 
     case Plan.RelOp(Rel.Intersect(_, _, all, Some(_)), Vector(left, right)) =>
-      ColumnarPlanner
-        .tryRun(plan, query)
+      Executor
+        .act(plan, query, Executor.TypedAction.Collect())
         .getOrElse(rowSet(left, right, query, present = true, all))
 
     case Plan.RelOp(Rel.Except(_, _, all, Some(_)), Vector(left, right)) =>
-      ColumnarPlanner
-        .tryRun(plan, query)
+      Executor
+        .act(plan, query, Executor.TypedAction.Collect())
         .getOrElse(rowSet(left, right, query, present = false, all))
 
     case Plan.RelOp(rel, sources) =>
       relPartitions(rel, sources, query)
 
     case _ =>
-      ColumnarPlanner
-        .tryRun(plan, query)
+      Executor
+        .act(plan, query, Executor.TypedAction.Collect())
         .orElse(RowBoundary.joinOneSide(plan, query))
         .getOrElse(runRow(plan, query))
   }
@@ -192,13 +192,19 @@ class DefaultExecutionService extends ExecutionService {
       case Plan.RelOp(rel, _)
           if RelStage.isElement(rel) || typedColumnar(rel) ||
             typedSet(rel) =>
-        ColumnarPlanner.tryCount(plan, query).getOrElse(countAfterMiss(plan, query))
+        Executor
+          .act(plan, query, Executor.TypedAction.Count)
+          .getOrElse(countAfterMiss(plan, query))
       case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _) if place != JoinPlace.Wide =>
-        ColumnarPlanner.tryCount(plan, query).getOrElse(countAfterMiss(plan, query))
+        Executor
+          .act(plan, query, Executor.TypedAction.Count)
+          .getOrElse(countAfterMiss(plan, query))
       case Plan.RelOp(rel, sources) =>
         RelStage.rowCount(rel, sources, query)
       case _ =>
-        ColumnarPlanner.tryCount(plan, query).getOrElse(countAfterMiss(plan, query))
+        Executor
+          .act(plan, query, Executor.TypedAction.Count)
+          .getOrElse(countAfterMiss(plan, query))
 
   /**
    * Count when no columnar count exists. `repartition`, `coalesce`, and `partitionBy` keep every
@@ -223,7 +229,7 @@ class DefaultExecutionService extends ExecutionService {
 
   def sumInt(plan: Plan[Int]): Long =
     runPublic { query =>
-      ColumnarPlanner.trySumInt(plan, query).getOrElse {
+      Executor.act(plan, query, Executor.TypedAction.SumInt).getOrElse {
         rowPartitions(plan, query).foldLeft(0L) { (total, partition) =>
           partition.data.foldLeft(total)((acc, value) => acc + value.toLong)
         }
@@ -232,7 +238,7 @@ class DefaultExecutionService extends ExecutionService {
 
   def sumLong(plan: Plan[Long]): Long =
     runPublic { query =>
-      ColumnarPlanner.trySumLong(plan, query).getOrElse {
+      Executor.act(plan, query, Executor.TypedAction.SumLong).getOrElse {
         rowPartitions(plan, query).foldLeft(0L) { (total, partition) =>
           partition.data.foldLeft(total)((acc, value) => acc + value)
         }
@@ -346,7 +352,7 @@ class DefaultExecutionService extends ExecutionService {
 
   def sumDouble(plan: Plan[Double]): Double =
     runPublic { query =>
-      ColumnarPlanner.trySumDouble(plan, query).getOrElse {
+      Executor.act(plan, query, Executor.TypedAction.SumDouble).getOrElse {
         rowPartitions(plan, query).foldLeft(0.0) { (total, partition) =>
           partition.data.foldLeft(total)((acc, value) => acc + value)
         }
@@ -355,7 +361,7 @@ class DefaultExecutionService extends ExecutionService {
 
   def sumFloat(plan: Plan[Float]): Float =
     runPublic { query =>
-      ColumnarPlanner.trySumFloat(plan, query).getOrElse {
+      Executor.act(plan, query, Executor.TypedAction.SumFloat).getOrElse {
         rowPartitions(plan, query).foldLeft(0.0f) { (total, partition) =>
           partition.data.foldLeft(total)((acc, value) => acc + value)
         }
@@ -364,7 +370,9 @@ class DefaultExecutionService extends ExecutionService {
 
   def groupedSum(plan: Plan[(Int, Int)]): Long =
     runPublic { query =>
-      ColumnarPlanner.tryGroupedSum(plan, query).getOrElse(groupedSumOnRows(plan, query))
+      Executor
+        .act(plan, query, Executor.TypedAction.GroupedSum)
+        .getOrElse(groupedSumOnRows(plan, query))
     }
 
   /**
@@ -457,7 +465,7 @@ class DefaultExecutionService extends ExecutionService {
     if (n <= 0) Seq.empty
     else
       runPublic { query =>
-        ColumnarPlanner.tryTake(plan, n, query).getOrElse {
+        Executor.act(plan, query, Executor.TypedAction.Take(n)).getOrElse {
           // First `n` rows of the split plan. Wrapping `it.take(n)` around `plan` first makes the
           // root opaque, and the row scheduler then publishes no child batch.
           RowBoundary.afterMiss(plan, query).iterator.flatMap(_.data.iterator).take(n).toSeq

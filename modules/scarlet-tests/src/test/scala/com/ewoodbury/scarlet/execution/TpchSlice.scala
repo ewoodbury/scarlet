@@ -487,7 +487,7 @@ object TpchSlice:
     else None
 
   private def counted(name: String, plan: Plan[WideRow], expected: Long): Option[String] =
-    ColumnarPlanner.tryCount(plan) match
+    TypedActs.tryCount(plan) match
       case Some(value) if value == expected => None
       case Some(value) => Some(s"$name columnar count $value expected $expected")
       case None => Some(s"$name did not lower")

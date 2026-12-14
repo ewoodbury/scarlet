@@ -221,9 +221,9 @@ class TestColumnarSelection extends AnyFlatSpec with Matchers with BeforeAndAfte
     both.count() shouldBe 1L
     keys.count() shouldBe 2L
     rows.count() shouldBe 1L
-    ColumnarPlanner.tryCount(both.plan) shouldBe Some(rowLong(both.count()))
-    ColumnarPlanner.tryCount(keys.plan) shouldBe Some(rowLong(keys.count()))
-    ColumnarPlanner.tryCount(rows.plan) shouldBe Some(rowLong(rows.count()))
+    TypedActs.tryCount(both.plan) shouldBe Some(rowLong(both.count()))
+    TypedActs.tryCount(keys.plan) shouldBe Some(rowLong(keys.count()))
+    TypedActs.tryCount(rows.plan) shouldBe Some(rowLong(rows.count()))
     ColumnarPlanner.lower(both.plan).map(_.shape) shouldBe Some("FilterValue(FilterKey(Scan))")
     ColumnarPlanner.lower(keys.plan).map(_.shape) shouldBe Some("FilterKey(Scan)")
     ColumnarPlanner.lower(rows.plan).map(_.shape) shouldBe Some("FilterRow(Scan)")
@@ -233,8 +233,8 @@ class TestColumnarSelection extends AnyFlatSpec with Matchers with BeforeAndAfte
     val source = emptyPairSource
     val filtered = Plan.FilterKeysOp(source, (key: Int) => key > 1)
     DistCollection(filtered).count() shouldBe 1L
-    ColumnarPlanner.tryCount(filtered) shouldBe Some(1L)
-    ColumnarPlanner.tryCount(filtered) shouldBe Some(rowLong(DistCollection(filtered).count()))
+    TypedActs.tryCount(filtered) shouldBe Some(1L)
+    TypedActs.tryCount(filtered) shouldBe Some(rowLong(DistCollection(filtered).count()))
   }
 
   it should "rewrite a one-column value ordinal to index 0" in {
@@ -366,8 +366,8 @@ class TestColumnarSelection extends AnyFlatSpec with Matchers with BeforeAndAfte
     values.keys.sum shouldBe rowLong(values.keys.sum)
     rows.values.sum shouldBe rowLong(rows.values.sum)
     rows.keys.sum shouldBe rowLong(rows.keys.sum)
-    ColumnarPlanner.trySumInt(both.values.plan) shouldBe Some(rowLong(both.values.sum))
-    ColumnarPlanner.trySumInt(both.keys.plan) shouldBe Some(rowLong(both.keys.sum))
+    TypedActs.trySumInt(both.values.plan) shouldBe Some(rowLong(both.values.sum))
+    TypedActs.trySumInt(both.keys.plan) shouldBe Some(rowLong(both.keys.sum))
     ColumnarPlanner.lower(both.values.plan).map(_.shape) shouldBe Some(
       "Value(FilterValue(FilterKey(Scan)))",
     )
@@ -381,10 +381,10 @@ class TestColumnarSelection extends AnyFlatSpec with Matchers with BeforeAndAfte
 
     DistCollection(values).sum shouldBe 10L
     DistCollection(keys).sum shouldBe 2L
-    ColumnarPlanner.trySumInt(values) shouldBe Some(10L)
-    ColumnarPlanner.trySumInt(keys) shouldBe Some(2L)
-    ColumnarPlanner.trySumInt(values) shouldBe Some(rowLong(DistCollection(values).sum))
-    ColumnarPlanner.trySumInt(keys) shouldBe Some(rowLong(DistCollection(keys).sum))
+    TypedActs.trySumInt(values) shouldBe Some(10L)
+    TypedActs.trySumInt(keys) shouldBe Some(2L)
+    TypedActs.trySumInt(values) shouldBe Some(rowLong(DistCollection(values).sum))
+    TypedActs.trySumInt(keys) shouldBe Some(rowLong(DistCollection(keys).sum))
   }
 
   it should "skip a null measure and still fail a null filter slot" in {

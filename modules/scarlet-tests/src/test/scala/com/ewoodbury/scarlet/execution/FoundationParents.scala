@@ -52,7 +52,7 @@ object FoundationParents:
         val data = filtered(rows)
         if ColumnarPlanner.lower(data.plan).isEmpty then
           throw new IllegalStateException(s"$name stayed on rows")
-        val lowered = ColumnarPlanner
+        val lowered = TypedActs
           .tryRun(data.plan)
           .getOrElse(throw new IllegalStateException(s"$name did not run columnar"))
         val kept = lowered.iterator.flatMap(_.data.iterator).toSeq
@@ -70,7 +70,7 @@ object FoundationParents:
         val data = reduced(rows)
         if ColumnarPlanner.lower(data.plan).isEmpty then
           throw new IllegalStateException(s"$name stayed on rows")
-        val lowered = ColumnarPlanner
+        val lowered = TypedActs
           .tryRun(data.plan)
           .getOrElse(throw new IllegalStateException(s"$name did not run columnar"))
         val kept = lowered.iterator.flatMap(_.data.iterator).toSeq
@@ -84,7 +84,7 @@ object FoundationParents:
   /** The whole parent does not run columnar. The widening child does lower. */
   private def refuse(name: String, plan: Plan[?]): Unit =
     if ColumnarPlanner.lower(plan).isDefined then throw new IllegalStateException(s"$name lowered")
-    if ColumnarPlanner.tryRun(plan).isDefined then
+    if TypedActs.tryRun(plan).isDefined then
       throw new IllegalStateException(s"$name ran columnar")
 
   private def keptCount(rows: Int): Seq[(Int, Int)] =
@@ -98,7 +98,7 @@ object FoundationParents:
     Plan.Source(parts)
 
   private def decoded[A](plan: Plan[A]): Seq[Vector[A]] =
-    val parts = ColumnarPlanner
+    val parts = TypedActs
       .tryRun(plan)
       .getOrElse(throw new IllegalStateException("widening child did not decode"))
     parts.map(part => part.data.iterator.toVector)

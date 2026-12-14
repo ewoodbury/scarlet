@@ -166,10 +166,10 @@ class TestColumnarActions extends AnyFlatSpec with Matchers with BeforeAndAfterE
     hits.get() shouldBe 3
 
     ColumnarPlanner.partitioning(single.plan).isDefined shouldBe true
-    ColumnarPlanner.tryCount(single.plan) shouldBe Some(3L)
-    ColumnarPlanner.tryCount(several.plan) shouldBe Some(4L)
-    ColumnarPlanner.tryCount(nothing.plan) shouldBe Some(0L)
-    ColumnarPlanner.tryCount(everything.plan) shouldBe Some(5L)
+    TypedActs.tryCount(single.plan) shouldBe Some(3L)
+    TypedActs.tryCount(several.plan) shouldBe Some(4L)
+    TypedActs.tryCount(nothing.plan) shouldBe Some(0L)
+    TypedActs.tryCount(everything.plan) shouldBe Some(5L)
 
     ColumnMetrics.withSink(new CountingSink) {
       single.count() shouldBe 3L
@@ -178,12 +178,12 @@ class TestColumnarActions extends AnyFlatSpec with Matchers with BeforeAndAfterE
 
     val empty = DistCollection.ofStrings(Array.empty[String], 3).filterStringIn("US")
     empty.count() shouldBe 0L
-    ColumnarPlanner.tryCount(empty.plan) shouldBe Some(0L)
+    TypedActs.tryCount(empty.plan) shouldBe Some(0L)
     ColumnarPlanner.partitioning(empty.plan).isDefined shouldBe true
 
     val gapped = DistCollection.ofStrings(Array("a", "b", "a"), 4).filterStringIn("a")
     gapped.count() shouldBe 2L
-    ColumnarPlanner.tryCount(gapped.plan) shouldBe Some(2L)
+    TypedActs.tryCount(gapped.plan) shouldBe Some(2L)
   }
 
   it should "filter dictionary codes without intermediate batches" in {
@@ -217,8 +217,8 @@ class TestColumnarActions extends AnyFlatSpec with Matchers with BeforeAndAfterE
     }
 
     ColumnMetrics.withSink(new CountingSink) {
-      ColumnarPlanner.tryCount(mapped.plan).shouldBeEmpty
-      ColumnarPlanner.trySumInt(mapped.plan).shouldBeEmpty
+      TypedActs.tryCount(mapped.plan).shouldBeEmpty
+      TypedActs.trySumInt(mapped.plan).shouldBeEmpty
       hits.get() shouldBe 0
       assertNoColumnarWork()
     }
@@ -239,8 +239,8 @@ class TestColumnarActions extends AnyFlatSpec with Matchers with BeforeAndAfterE
     }
 
     ColumnMetrics.withSink(new CountingSink) {
-      ColumnarPlanner.tryCount(mapped.plan).shouldBeEmpty
-      ColumnarPlanner.trySumInt(mapped.plan).shouldBeEmpty
+      TypedActs.tryCount(mapped.plan).shouldBeEmpty
+      TypedActs.trySumInt(mapped.plan).shouldBeEmpty
       hits.get() shouldBe 0
       assertNoColumnarWork()
     }
@@ -277,8 +277,8 @@ class TestColumnarActions extends AnyFlatSpec with Matchers with BeforeAndAfterE
     ColumnarPlanner.partitioning(filtered.plan).shouldBeEmpty
     ColumnarPlanner.partitioning(lengths.plan).shouldBeEmpty
     ColumnarPlanner.partitioning(chain.plan).shouldBeEmpty
-    ColumnarPlanner.tryRun(direct.plan).shouldBeEmpty
-    ColumnarPlanner.tryRun(chain.plan).shouldBeEmpty
+    TypedActs.tryRun(direct.plan).shouldBeEmpty
+    TypedActs.tryRun(chain.plan).shouldBeEmpty
     directHits.get() shouldBe 0
     chainHits.get() shouldBe 0
 
@@ -577,7 +577,7 @@ class TestColumnarActions extends AnyFlatSpec with Matchers with BeforeAndAfterE
 
     columnar {
       shapes.foreach { plan =>
-        ColumnarPlanner.tryGroupedSum(plan) shouldBe defined
+        TypedActs.tryGroupedSum(plan) shouldBe defined
       }
     }
   }
@@ -616,7 +616,7 @@ class TestColumnarActions extends AnyFlatSpec with Matchers with BeforeAndAfterE
       hits.set(0)
       row(planned.groupedSum) shouldBe expected
       hits.get() shouldBe 1
-      columnar(ColumnarPlanner.tryGroupedSum(planned.plan) shouldBe Some(expected))
+      columnar(TypedActs.tryGroupedSum(planned.plan) shouldBe Some(expected))
 
     agree(Seq(present, nullKey), 11L)
     agree(Seq(nullKey, present), 11L)
@@ -629,7 +629,7 @@ class TestColumnarActions extends AnyFlatSpec with Matchers with BeforeAndAfterE
       val planned = DistCollection(rows, 1)
       columnar(planned.groupedSum) shouldBe expected
       row(planned.groupedSum) shouldBe expected
-      columnar(ColumnarPlanner.tryGroupedSum(planned.plan) shouldBe Some(expected))
+      columnar(TypedActs.tryGroupedSum(planned.plan) shouldBe Some(expected))
 
     agreePlain(Seq(present, nullKey), 10L)
     agreePlain(Seq(nullKey, present), 10L)
@@ -863,7 +863,7 @@ class TestColumnarActions extends AnyFlatSpec with Matchers with BeforeAndAfterE
         .getOrElse(fail("mapValues to long did not lower"))
     described.choice shouldBe KernelChoice.IntLongMapValue
     described.root.shape shouldBe "IntLongMapValue(Scan)"
-    ColumnarPlanner.tryRun(widened.plan).isDefined shouldBe true
+    TypedActs.tryRun(widened.plan).isDefined shouldBe true
     val collected = ColumnMetrics.withSink(new CountingSink) {
       val rows = strings.collect()
       ColumnMetrics.batchCount should be > 0L
@@ -915,7 +915,7 @@ class TestColumnarActions extends AnyFlatSpec with Matchers with BeforeAndAfterE
     val expected = row(collection.count())
     columnar {
       collection.count() shouldBe expected
-      ColumnarPlanner.tryCount(collection.plan) shouldBe Some(expected)
+      TypedActs.tryCount(collection.plan) shouldBe Some(expected)
     }
 
   private def assertNoColumnarWork(): Unit =

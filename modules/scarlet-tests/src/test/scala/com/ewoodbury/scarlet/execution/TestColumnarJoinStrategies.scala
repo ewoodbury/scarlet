@@ -37,20 +37,20 @@ class TestColumnarJoinStrategies
     ColumnarPlanner.lower(sortMerge).map(_.shape) shouldBe Some(
       "SortMergeJoin(Exchange(Scan), Exchange(Scan))",
     )
-    ColumnarPlanner.tryRun(sortMerge) shouldBe defined
-    ColumnarPlanner.tryTake(sortMerge, 1).shouldBeEmpty
+    TypedActs.tryRun(sortMerge) shouldBe defined
+    TypedActs.tryTake(sortMerge, 1).shouldBeEmpty
     collected(sortMerge) should contain theSameElementsAs rowResult(sortMerge)
     rowResult(sortMerge) should contain theSameElementsAs expected
 
     ColumnarPlanner.partitioning(broadcast).map(_.layout) shouldBe Some(columnarLayout)
     ColumnarPlanner.lower(broadcast).map(_.shape) shouldBe Some("BroadcastJoin(Scan, Scan)")
-    ColumnarPlanner.tryRun(broadcast) shouldBe defined
+    TypedActs.tryRun(broadcast) shouldBe defined
     collected(broadcast) should contain theSameElementsAs rowResult(broadcast)
     rowResult(broadcast) should contain theSameElementsAs expected
 
     ColumnarPlanner.partitioning(plain).map(_.layout) shouldBe Some(columnarLayout)
     ColumnarPlanner.lower(plain).map(_.shape) shouldBe Some("BroadcastJoin(Scan, Scan)")
-    ColumnarPlanner.tryRun(plain) shouldBe defined
+    TypedActs.tryRun(plain) shouldBe defined
     collected(plain) should contain theSameElementsAs rowResult(plain)
     rowResult(plain) should contain theSameElementsAs expected
 
@@ -58,5 +58,5 @@ class TestColumnarJoinStrategies
     ColumnarPlanner.lower(hashed).map(_.shape) shouldBe Some(
       "HashJoin(Exchange(Scan), Exchange(Scan))",
     )
-    ColumnarPlanner.tryRun(hashed) shouldBe defined
+    TypedActs.tryRun(hashed) shouldBe defined
   }

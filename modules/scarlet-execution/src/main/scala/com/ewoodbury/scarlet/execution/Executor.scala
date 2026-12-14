@@ -23,6 +23,51 @@ private[execution] object Executor:
 
   export NarrowPipeline.Step
 
+  /** A typed action. Each keeps its fused finish; [[act]] declines with [[scala.None]]. */
+  enum TypedAction[R]:
+    case Collect[A]() extends TypedAction[Seq[Partition[A]]]
+    case Count extends TypedAction[Long]
+    case SumInt extends TypedAction[Long]
+    case SumLong extends TypedAction[Long]
+    case SumDouble extends TypedAction[Double]
+    case SumFloat extends TypedAction[Float]
+    case GroupedSum extends TypedAction[Long]
+    case Take[A](n: Int) extends TypedAction[Seq[A]]
+
+  /**
+   * The one typed action entry: lower `plan` under `query` and finish `action` on columns.
+   * [[scala.None]] is a decline (not lowered, or a kernel fell back), and the caller reruns the
+   * plan on rows.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
+  def act[R](plan: Plan[_], query: QueryContext, action: TypedAction[R]): Option[R] =
+    ColumnarPlanner.inQuery[Option[R]](query) {
+      action match
+        case TypedAction.GroupedSum => ColumnarPlanner.groupedSum(plan, query)
+        case TypedAction.Take(n) if n <= 0 => Some(Seq.empty[Any]).asInstanceOf[Option[R]]
+        case other =>
+          ColumnarPlanner.accepted(plan, query).flatMap(op => finish[R](plan, op, query, other))
+    }
+
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
+  private def finish[R](
+      plan: Plan[_],
+      op: PhysicalOp,
+      query: QueryContext,
+      action: TypedAction[R],
+  ): Option[R] =
+    val done: Option[Any] = action match
+      case TypedAction.Collect() => ColumnarPlanner.runLowered(plan, op, query)
+      case TypedAction.Count => ColumnarQuery.count(plan, op)
+      case TypedAction.SumInt => ColumnarQuery.sumInt(plan, op)
+      case TypedAction.SumLong => ColumnarQuery.sumLong(plan, op)
+      case TypedAction.SumDouble => ColumnarQuery.sumDouble(plan, op)
+      case TypedAction.SumFloat => ColumnarQuery.sumFloat(op)
+      case TypedAction.Take(n) if op.kind eq PhysicalOp.Kind.Columns => take(op, n, query)
+      case TypedAction.Take(n) => ColumnarQuery.take(plan, op, n)
+      case TypedAction.GroupedSum => None
+    done.asInstanceOf[Option[R]]
+
   /** Runs `op`, or refuses a tree with a node this stage does not accept. */
   def partitions(op: PhysicalOp, query: QueryContext): Seq[Partition[WideRow]] =
     run(op, query).getOrElse(refuse(op))

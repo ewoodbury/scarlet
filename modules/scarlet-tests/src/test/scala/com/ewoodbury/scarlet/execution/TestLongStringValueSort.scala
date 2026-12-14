@@ -153,7 +153,7 @@ class TestLongStringValueSort extends TypedCaseSuite with BeforeAndAfterEach:
   )
 
   "sortByLongValueDesc" should "take a one-row prefix through tryTake" in {
-    ColumnarPlanner.tryTake(longs.sortByLongValueDesc.plan, 1).map(_.size) shouldBe Some(1)
+    TypedActs.tryTake(longs.sortByLongValueDesc.plan, 1).map(_.size) shouldBe Some(1)
   }
 
   @SuppressWarnings(Array("org.wartremover.warts.Null"))

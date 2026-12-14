@@ -228,26 +228,6 @@ object ColumnarPlanner:
     }
 
   /**
-   * Run `plan` on the columnar path. `None` means the caller should use the row path, including
-   * when encode or interpretation threw [[ColumnarFallback]]. A user exception, including a
-   * [[ClassCastException]] or [[IllegalArgumentException]] thrown from a lambda, propagates. The
-   * single result cast is safe when selection succeeded: the decoded partitions have the plan's
-   * element type.
-   */
-  def tryRun[A](plan: Plan[A]): Option[Seq[Partition[A]]] =
-    tryRun(plan, QueryContext.compatibility)
-
-  def tryRun[A](
-      plan: Plan[A],
-      query: QueryContext,
-  ): Option[Seq[Partition[A]]] =
-    inQuery(query) {
-      accepted(plan, query) match
-        case None => None
-        case Some(op) => runLowered(plan, op, query)
-    }
-
-  /**
    * Decode a tree [[lower]] would hand to [[tryRun]]. The catch is the row-path fallback.
    * [[ColumnarFallback]] is its named form. Any other failure, including a boolean column in the
    * element pipeline, propagates.
@@ -288,36 +268,6 @@ object ColumnarPlanner:
         }
       case None =>
         ColumnarInterpreter.decodeLowered(op)
-
-  /**
-   * Run an accepted plan until its first `n` results are available. Partition-preserving plans
-   * interpret one source partition at a time. An int-key, long-key, or string-key sort is not
-   * partition-preserving: the whole sort runs, then only the requested prefix is decoded across
-   * the output partitions in order. An exchange, aggregate, or join is refused. `n <= 0` returns
-   * empty without running. The catch is the row-path fallback. [[ColumnarFallback]] is its named
-   * form. A user exception, including a [[ClassCastException]] or [[IllegalArgumentException]]
-   * thrown from a lambda, propagates.
-   */
-  def tryTake[A](plan: Plan[A], n: Int): Option[Seq[A]] =
-    tryTake(plan, n, QueryContext.compatibility)
-
-  def tryTake[A](
-      plan: Plan[A],
-      n: Int,
-      query: QueryContext,
-  ): Option[Seq[A]] =
-    inQuery(query) {
-      if (n <= 0) then Some(Seq.empty[A])
-      else
-        accepted(plan, query) match
-          case None => None
-          case Some(op) if op.kind eq PhysicalOp.Kind.Columns =>
-            // The prefix has the plan's element type.
-            Executor.take(op, n, query).map(_.asInstanceOf[Seq[A]])
-          case Some(op) =>
-            // The prefix has the plan's element type. ColumnarQuery already caught a decline.
-            ColumnarQuery.take(plan, op, n).map(_.asInstanceOf[Seq[A]])
-    }
 
   private[execution] def takeAccepted(plan: Plan[_], op: PhysicalOp, n: Int): Option[Seq[Any]] =
     op match
@@ -418,30 +368,6 @@ object ColumnarPlanner:
     acc.result()
 
   /**
-   * Row count of a columnar plan. `None` means the row path. This does not decode a column.
-   * [[PhysicalOp.GroupedDecode]] is the exception: the count is the mapped rows after one decode.
-   * The trailing count folds an int, long, or dictionary-literal string chain without writing it.
-   * A filter stack over an int-pair scan counts the source columns in the pair fold and does not
-   * build a survivor index or a gathered batch. An int-key `distinct` over that stack counts
-   * groups in [[DistinctKeyCount]]. Int, long, and string `groupByKey` counts occupied groups in
-   * [[GroupByKeyCount]] and does not build value lists. A null key is dropped. Any other accepted
-   * plan reads finished batch lengths. A string shape that is not the literal chain is that second
-   * strategy. The catch is the row-path fallback. [[ColumnarFallback]] is its named form. A user
-   * exception, including a [[ClassCastException]] or [[IllegalArgumentException]] thrown from a
-   * lambda, propagates.
-   */
-  def tryCount(plan: Plan[_]): Option[Long] =
-    tryCount(plan, QueryContext.compatibility)
-
-  def tryCount(
-      plan: Plan[_],
-      query: QueryContext,
-  ): Option[Long] =
-    inQuery(query) {
-      accepted(plan, query).flatMap(op => ColumnarQuery.count(plan, op))
-    }
-
-  /**
    * True when `plan` is a pair-slot filter stack whose source is an int-pair scan.
    * [[PredicatePlan.selectionSteps]] is defined for key, value, and row atoms, including a stack
    * of one. An empty stack, a long or string pair, a triple, and a stack reached through a map are
@@ -497,103 +423,16 @@ object ColumnarPlanner:
       case _ =>
         Some(MatchCount.of(plan, op))
 
-  /**
-   * Wide sum of a finished int column. `None` means the row path, including a plan whose result is
-   * not an int column. Null slots are skipped. This does not decode. The catch is the row-path
-   * fallback. [[ColumnarFallback]] is its named form.
-   */
-  def trySumInt(plan: Plan[_]): Option[Long] =
-    trySumInt(plan, QueryContext.compatibility)
-
-  def trySumInt(
-      plan: Plan[_],
-      query: QueryContext,
-  ): Option[Long] =
-    inQuery(query) {
-      accepted(plan, query).flatMap(op => ColumnarQuery.sumInt(plan, op))
-    }
-
-  /**
-   * Sum of a double plan. `None` means the row path, including a plan whose result is not a double
-   * column. A filter/project chain adds in the fused loop and does not write that chain's output
-   * column. Null slots are skipped. The catch is the row-path fallback. [[ColumnarFallback]] is
-   * its named form.
-   */
-  def trySumDouble(plan: Plan[_]): Option[Double] =
-    trySumDouble(plan, QueryContext.compatibility)
-
-  def trySumDouble(
-      plan: Plan[_],
-      query: QueryContext,
-  ): Option[Double] =
-    inQuery(query) {
-      accepted(plan, query).flatMap(op => ColumnarQuery.sumDouble(plan, op))
-    }
-
-  /**
-   * Sum of a float32 plan. `None` means the row path. Null slots are skipped. The total is a
-   * `Float`, the same accumulator as the row fold. The catch is the row-path fallback.
-   */
-  def trySumFloat(plan: Plan[_]): Option[Float] =
-    trySumFloat(plan, QueryContext.compatibility)
-
-  def trySumFloat(
-      plan: Plan[_],
-      query: QueryContext,
-  ): Option[Float] =
-    inQuery(query) {
-      accepted(plan, query).flatMap(op => ColumnarQuery.sumFloat(op))
-    }
-
-  /**
-   * Wide sum of a finished long column. `None` means the row path, including a plan whose result
-   * is not a long column. The sum wraps. Null slots are skipped. A filter/project chain adds in
-   * the fused walk and does not write that chain's output column. The catch is the row-path
-   * fallback. [[ColumnarFallback]] is its named form.
-   */
-  def trySumLong(plan: Plan[_]): Option[Long] =
-    trySumLong(plan, QueryContext.compatibility)
-
-  def trySumLong(
-      plan: Plan[_],
-      query: QueryContext,
-  ): Option[Long] =
-    inQuery(query) {
-      accepted(plan, query).flatMap(op => ColumnarQuery.sumLong(plan, op))
-    }
-
-  /**
-   * Folded wide sum of int pairs. `None` means the row path. A typed pair source runs
-   * [[ColumnPipeline.sumByKey]]. A preceding row, key, or value filter is
-   * [[PredicatePlan.pairSteps]] from one [[PredicatePlan.compile]]. A map that stays a pair is
-   * still a [[com.ewoodbury.scarlet.columnar.PairStep.MapPair]]. Both run inside the partial
-   * `sumInt32`. The child source is encoded with no predicate, so those steps run once. A source
-   * descriptor supplies the type for empty partitions. A null component drops the row before those
-   * steps. A 2-tuple of `Int` or null still witnesses a pair, so a leading null does not refuse
-   * the encode. Any other cell type fails. This does not decode. A mistyped function throws a
-   * plain `ClassCastException` and that exception propagates. Any other shape is refused. A pair
-   * map that stays `(Int, Int)` lowers as well, and this sum still fuses it. [[groupedSumPeel]]
-   * labels the walked steps and is not this action. A map to another pair type, such as
-   * `(Long, Int)`, throws [[ColumnarFallback]] from the pair unbox and this catch returns `None`.
-   * Erasure still lets [[lower]] accept that map.
-   */
-  def tryGroupedSum(plan: Plan[_]): Option[Long] =
-    tryGroupedSum(plan, QueryContext.compatibility)
-
-  def tryGroupedSum(
-      plan: Plan[_],
-      query: QueryContext,
-  ): Option[Long] =
-    inQuery(query) {
-      if (!query.conf.columnarExecution) then None
-      else
-        val (base, steps) = peelPairOps(plan)
-        base match
-          case source: Plan.Source[_] =>
-            try runGroupedSum(source, steps)
-            catch case _: ColumnarFallback => None
-          case _ => None
-    }
+  /** Grouped sum of int pairs from a pair source, or [[scala.None]] to run on rows. */
+  private[execution] def groupedSum(plan: Plan[_], query: QueryContext): Option[Long] =
+    if (!query.conf.columnarExecution) then None
+    else
+      val (base, steps) = peelPairOps(plan)
+      base match
+        case source: Plan.Source[_] =>
+          try runGroupedSum(source, steps)
+          catch case _: ColumnarFallback => None
+        case _ => None
 
   private[execution] def sumInt(plan: Plan[_], op: PhysicalOp): Long =
     (plan, op) match
@@ -876,7 +715,7 @@ object ColumnarPlanner:
       val partials = MorselScheduler.map(parts, parallelism)((_, part) => fn(part))
       partials.foldLeft(0.0)(_ + _)
 
-  private def accepted(
+  private[execution] def accepted(
       plan: Plan[_],
       query: QueryContext,
   ): Option[PhysicalOp] =

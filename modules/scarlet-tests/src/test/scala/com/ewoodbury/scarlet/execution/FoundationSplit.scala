@@ -151,7 +151,7 @@ object FoundationSplit:
     scheduled(Plan.CoGroupOp(Plan.Source(leftParts), Plan.Source(rightParts)))
 
   private def decoded[A](plan: Plan[A]): Seq[Vector[A]] =
-    val parts = ColumnarPlanner
+    val parts = TypedActs
       .tryRun(plan)
       .getOrElse(
         throw new IllegalStateException("child did not decode"),

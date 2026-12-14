@@ -44,7 +44,7 @@ class TestNullPairScan
     val (counted, batches, encodes) = measured(kept.count())
 
     counted shouldBe 5L
-    ColumnarPlanner.tryCount(kept.plan) shouldBe Some(5L)
+    TypedActs.tryCount(kept.plan) shouldBe Some(5L)
     batches shouldBe 0L
     encodes shouldBe 0L
     nullValueKept(kept) shouldBe true
@@ -57,7 +57,7 @@ class TestNullPairScan
       value >= 0
     }
 
-    ColumnarPlanner.tryCount(filtered.plan) shouldBe Some(4L)
+    TypedActs.tryCount(filtered.plan) shouldBe Some(4L)
     calls.get() shouldBe 5
     calls.set(0)
     filtered.count() shouldBe 4L
@@ -69,7 +69,7 @@ class TestNullPairScan
     val (summed, batches, encodes) = measured(values.sum)
 
     summed shouldBe 25L
-    ColumnarPlanner.trySumInt(values.plan) shouldBe Some(25L)
+    TypedActs.trySumInt(values.plan) shouldBe Some(25L)
     batches should be > 0L
     encodes shouldBe 0L
     clearBit(values.plan) shouldBe true
@@ -82,7 +82,7 @@ class TestNullPairScan
     val (rows, batches, _) = measured(reduced.collect().toMap)
     val summed = Map(1 -> 10, 2 -> 8, 4 -> -1, 5 -> 0)
 
-    ColumnarPlanner.tryRun(reduced.plan) shouldBe defined
+    TypedActs.tryRun(reduced.plan) shouldBe defined
     batches should be > 0L
     rows shouldBe summed
     row(reduced.collect().toMap) shouldBe summed
@@ -94,7 +94,7 @@ class TestNullPairScan
     val counted = filtered.countByKey
     val (rows, batches, _) = measured(counted.collect().toMap)
 
-    ColumnarPlanner.tryRun(counted.plan) shouldBe defined
+    TypedActs.tryRun(counted.plan) shouldBe defined
     batches should be > 0L
     rows shouldBe Map(1 -> 1, 2 -> 2, 4 -> 1, 5 -> 1)
   }
@@ -103,7 +103,7 @@ class TestNullPairScan
     val sorted = source.filterKeys((key: Int) => key > 0).sortByIntKey
     val (rows, batches, _) = measured(shown(sorted.collect()))
 
-    ColumnarPlanner.tryRun(sorted.plan) shouldBe defined
+    TypedActs.tryRun(sorted.plan) shouldBe defined
     batches should be > 0L
     rows shouldBe Seq("1,10", "2,null", "2,7", "4,-1", "5,0")
   }
@@ -113,7 +113,7 @@ class TestNullPairScan
     val joined = source.join(right)
     val (rows, batches, _) = measured(shownJoin(joined.collect()).sorted)
 
-    ColumnarPlanner.tryRun(joined.plan) shouldBe defined
+    TypedActs.tryRun(joined.plan) shouldBe defined
     batches should be > 0L
     rows shouldBe Seq("2,7,200", "2,null,200", "5,0,50")
   }
@@ -122,7 +122,7 @@ class TestNullPairScan
     val grouped = source.groupByKey
     val (rows, batches, _) = measured(shownGroups(grouped.collect()))
 
-    ColumnarPlanner.tryRun(grouped.plan) shouldBe defined
+    TypedActs.tryRun(grouped.plan) shouldBe defined
     batches should be > 0L
     rows shouldBe shownGroups(row(grouped.collect()))
     rows.map(_._1) should contain("2")

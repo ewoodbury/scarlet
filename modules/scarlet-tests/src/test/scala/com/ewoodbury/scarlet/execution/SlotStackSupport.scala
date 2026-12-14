@@ -14,7 +14,7 @@ trait SlotStackSupport extends Matchers with RowPathSupport:
   protected def published[A](plan: Plan[A]): Seq[A] =
     ScarletRuntime.get.shuffle.clear()
     val parts =
-      ColumnarPlanner.tryRun(plan).getOrElse(fail("columnar path did not publish a batch"))
+      TypedActs.tryRun(plan).getOrElse(fail("columnar path did not publish a batch"))
     parts.flatMap(_.data.toSeq)
 
   protected def allowlistLines: Seq[String] =

@@ -126,7 +126,7 @@ class TestQueryContext extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     ColumnarPlanner.lower(plan).isDefined shouldBe true
     val query = QueryContext.of(original.copy(columnarExecution = false), ScarletRuntime.get)
     ColumnarPlanner.lower(plan, query) shouldBe Option.empty[PhysicalOp]
-    ColumnarPlanner.tryRun(plan, query) shouldBe Option.empty[Seq[Partition[Int]]]
+    TypedActs.tryRun(plan, query) shouldBe Option.empty[Seq[Partition[Int]]]
     // The process-global flag is still on, so the no-context overload is unchanged.
     ColumnarPlanner.lower(plan).isDefined shouldBe true
   }
@@ -346,13 +346,13 @@ class TestQueryContext extends AnyFlatSpec with Matchers with BeforeAndAfterEach
       original.copy(columnarExecution = true, broadcastBuildBudgetBytes = estimate - 1),
     )
     intercept[IllegalStateException] {
-      ColumnarPlanner.tryRun(plan)
+      TypedActs.tryRun(plan)
     }.getMessage should include("above the budget")
     val query = QueryContext.of(
       ScarletConf.get.copy(broadcastBuildBudgetBytes = estimate + 1024L),
       ScarletRuntime.get,
     )
-    ColumnarPlanner.tryRun(plan, query).isDefined shouldBe true
+    TypedActs.tryRun(plan, query).isDefined shouldBe true
   }
 
   "SelectedSort" should "spill from the query conf when the process global is off" in {
@@ -372,12 +372,12 @@ class TestQueryContext extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     RankSplitRuns.resetForTest()
     try
       val quiet = QueryContext.of(ScarletConf.get, ScarletRuntime.get)
-      val _ = ColumnarPlanner.tryRun(plan, quiet)
+      val _ = TypedActs.tryRun(plan, quiet)
       RankSplitRuns.filesWrittenForTest shouldBe 0L
       RankSplitRuns.resetForTest()
       val query = QueryContext.of(ScarletConf.get.copy(spillEnabled = true), ScarletRuntime.get)
       val rows =
-        ColumnarPlanner.tryRun(plan, query).getOrElse(fail("sort should run")).flatMap(_.data)
+        TypedActs.tryRun(plan, query).getOrElse(fail("sort should run")).flatMap(_.data)
       rows.map(_._1) shouldBe Seq(0, 1, 1, 2, 2, 3, 4, 5)
       RankSplitRuns.filesWrittenForTest should be > 0L
     finally
@@ -404,7 +404,7 @@ class TestQueryContext extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     ColumnMetrics.withSink(process) {
       val query = QueryContext.of(original.copy(columnarExecution = true), ScarletRuntime.get)
       val plan = DistCollection(Seq(1, 2, 3, 4), 2).map(_ + 1).plan
-      val rows = ColumnarPlanner
+      val rows = TypedActs
         .tryRun(plan, query)
         .getOrElse(fail("map should lower"))
         .flatMap(_.data)
@@ -425,7 +425,7 @@ class TestQueryContext extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     val failed = new AtomicReference[Option[Throwable]](None)
     def runJob(plan: Plan[Int], query: QueryContext, check: Seq[Int] => Unit): Unit =
       try
-        val rows = ColumnarPlanner.tryRun(plan, query).getOrElse(fail("map should lower"))
+        val rows = TypedActs.tryRun(plan, query).getOrElse(fail("map should lower"))
         check(rows.flatMap(_.data))
       catch
         case thrown: Throwable =>

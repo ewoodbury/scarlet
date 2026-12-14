@@ -233,7 +233,7 @@ class TestLeftOuterColumnar extends OneSidedOuterSuite(OuterSide.Left):
       TypedJoin.hint(Some(Plan.JoinStrategy.SortMerge)),
     )
     ScarletConf.set(shuffledConf)
-    ColumnarPlanner.tryRun(plan).isDefined shouldBe true
+    TypedActs.tryRun(plan).isDefined shouldBe true
     val row = collect(plan, columnar = false)
     val spilled = withSpill(budget) { _ =>
       val rows = collectCurrent(plan)

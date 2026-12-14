@@ -9,8 +9,8 @@ import com.ewoodbury.scarlet.execution.schema.KernelChoice
  *
  * Named erasure boundary, shared with [[ColumnarPlanner]]. [[ColumnarPlanner.lower]] chooses the
  * tree and does not call user functions. [[interpret]] walks that tree and applies the operator
- * recorded on each node. An op with no arm throws `IllegalStateException`, which
- * [[ColumnarPlanner.tryRun]] does not turn into a row-path fallback. A broadcast build table above
+ * recorded on each node. An op with no arm throws `IllegalStateException`, which [[Executor.act]]
+ * does not turn into a row-path fallback. A broadcast build table above
  * `broadcastBuildBudgetBytes` throws `IllegalStateException` the same way: both inputs are already
  * evaluated, and the budget covers that table only. A partition selector on an aggregate, a join,
  * or a sort fails a `require` guard with `IllegalArgumentException`, and that is not a fallback

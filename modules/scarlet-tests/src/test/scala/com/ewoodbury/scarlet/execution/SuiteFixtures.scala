@@ -32,7 +32,7 @@ object SuiteFixtures extends Assertions:
     rows.map(_.cells).toList.sortBy(_.toString)
 
   def columnar[A](collection: DistCollection[A]): Seq[A] =
-    val ran = ColumnarPlanner
+    val ran = TypedActs
       .tryRun(collection.plan)
       .getOrElse(fail(s"stayed on the row path: ${collection.plan}"))
     ran.flatMap(_.data).toList

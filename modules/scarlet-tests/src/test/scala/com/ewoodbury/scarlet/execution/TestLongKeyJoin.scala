@@ -129,8 +129,8 @@ class TestLongKeyJoin extends KeyedJoinSuite[Long, Long]("long"):
       "LongHashJoin(Exchange(Scan), Exchange(Scan))",
     )
     ColumnarPlanner.lower(joined.plan).map(_.kind) shouldBe Some(PhysicalOp.Kind.LongTriples)
-    ColumnarPlanner.tryTake(joined.plan, 1).shouldBeEmpty
-    ColumnarPlanner.tryTake(hinted.plan, 1).shouldBeEmpty
+    TypedActs.tryTake(joined.plan, 1).shouldBeEmpty
+    TypedActs.tryTake(hinted.plan, 1).shouldBeEmpty
     joined.take(1) shouldBe row(joined.take(1))
     tripleBatches(joined.plan).foreach(assertPresent)
   }
@@ -164,7 +164,7 @@ class TestLongKeyJoin extends KeyedJoinSuite[Long, Long]("long"):
     ColumnarPlanner.lower(joined.plan).map(_.shape) shouldBe Some(
       "LongBroadcastJoin(Scan, Scan)",
     )
-    ColumnarPlanner.tryRun(joined.plan).isDefined shouldBe true
+    TypedActs.tryRun(joined.plan).isDefined shouldBe true
     val expected = Seq(
       (1L, pair(longRef(10L), absent)),
       (2L, pair(absent, longRef(20L))),

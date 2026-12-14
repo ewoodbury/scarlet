@@ -55,7 +55,7 @@ class TestJoinProbeSum
     joined.sumJoinLeft.collect().toMap shouldBe rowMap(joined.sumJoinLeft)
     joined.sumJoinRight.collect().toMap shouldBe Map(1 -> 8L, 2 -> 11L)
     joined.sumJoinRight.collect().toMap shouldBe rowMap(joined.sumJoinRight)
-    ColumnarPlanner.tryRun(joined.sumJoinLeft.plan).isDefined shouldBe true
+    TypedActs.tryRun(joined.sumJoinLeft.plan).isDefined shouldBe true
     ColumnarPlanner.lower(joined.sumJoinLeft.plan).map(_.shape) shouldBe Some(
       "JoinProbeSumLeft(Exchange(Scan), Exchange(Scan))",
     )
@@ -98,12 +98,12 @@ class TestJoinProbeSum
     val missed = nullPairs(Seq(cell(2, 5), cell(1, null)), Seq(cell(2, 1)))
     missed.sumJoinLeft.collect().toMap shouldBe Map(2 -> 5L)
     missed.sumJoinLeft.collect().toMap shouldBe rowMap(missed.sumJoinLeft)
-    ColumnarPlanner.tryRun(missed.sumJoinLeft.plan).isDefined shouldBe true
+    TypedActs.tryRun(missed.sumJoinLeft.plan).isDefined shouldBe true
 
     val matched = nullPairs(Seq(cell(2, 5), cell(1, null)), Seq(cell(1, 1), cell(2, 1)))
     matched.sumJoinLeft.collect().toMap shouldBe Map(1 -> 0L, 2 -> 5L)
     matched.sumJoinLeft.collect().toMap shouldBe rowMap(matched.sumJoinLeft)
-    ColumnarPlanner.tryRun(matched.sumJoinLeft.plan).isDefined shouldBe true
+    TypedActs.tryRun(matched.sumJoinLeft.plan).isDefined shouldBe true
 
     val broadcastMatched = nullPairs(
       Seq(cell(2, 5), cell(1, null)),
@@ -112,17 +112,17 @@ class TestJoinProbeSum
     ).sumJoinLeft
     broadcastMatched.collect().toMap shouldBe Map(1 -> 0L, 2 -> 5L)
     broadcastMatched.collect().toMap shouldBe rowMap(broadcastMatched)
-    ColumnarPlanner.tryRun(broadcastMatched.plan).isDefined shouldBe true
+    TypedActs.tryRun(broadcastMatched.plan).isDefined shouldBe true
   }
 
   it should "sum a match when the unmeasured side is null" in {
     val joined = nullPairs(Seq(cell(1, 10), cell(2, 4)), Seq(cell(2, 3), cell(1, null)))
     joined.sumJoinLeft.collect().toMap shouldBe Map(1 -> 10L, 2 -> 4L)
     joined.sumJoinLeft.collect().toMap shouldBe rowMap(joined.sumJoinLeft)
-    ColumnarPlanner.tryRun(joined.sumJoinLeft.plan).isDefined shouldBe true
+    TypedActs.tryRun(joined.sumJoinLeft.plan).isDefined shouldBe true
     joined.sumJoinRight.collect().toMap shouldBe Map(1 -> 0L, 2 -> 3L)
     joined.sumJoinRight.collect().toMap shouldBe rowMap(joined.sumJoinRight)
-    ColumnarPlanner.tryRun(joined.sumJoinRight.plan).isDefined shouldBe true
+    TypedActs.tryRun(joined.sumJoinRight.plan).isDefined shouldBe true
   }
 
   it should "fall back when a build bucket exceeds the spill budget" in {
@@ -133,13 +133,13 @@ class TestJoinProbeSum
       val joined = pairs(Array(1, 2), Array(10, 20)).join(pairs(Array(1, 2), Array(3, 4)))
       val summed = joined.sumJoinLeft
       ColumnarPlanner.lower(summed.plan).isDefined shouldBe true
-      ColumnarPlanner.tryRun(summed.plan).shouldBeEmpty
+      TypedActs.tryRun(summed.plan).shouldBeEmpty
       summed.collect().toMap shouldBe rowMap(summed)
       val sorted = pairs(Array(1, 2), Array(10, 20))
         .sortMergeJoin(pairs(Array(1, 2), Array(3, 4)))
         .sumJoinLeft
       ColumnarPlanner.lower(sorted.plan).isDefined shouldBe true
-      ColumnarPlanner.tryRun(sorted.plan).isEmpty shouldBe true
+      TypedActs.tryRun(sorted.plan).isEmpty shouldBe true
       sorted.collect().toMap shouldBe rowMap(sorted)
     finally
       ScarletConf.set(saved)
@@ -156,15 +156,15 @@ class TestJoinProbeSum
     noLeft.collect().toMap shouldBe rowMap(noLeft)
     noRight.collect().toMap shouldBe rowMap(noRight)
     neither.collect().toMap shouldBe rowMap(neither)
-    ColumnarPlanner.tryRun(noLeft.plan).isDefined shouldBe true
-    ColumnarPlanner.tryRun(noRight.plan).isDefined shouldBe true
-    ColumnarPlanner.tryRun(neither.plan).isDefined shouldBe true
+    TypedActs.tryRun(noLeft.plan).isDefined shouldBe true
+    TypedActs.tryRun(noRight.plan).isDefined shouldBe true
+    TypedActs.tryRun(neither.plan).isDefined shouldBe true
     val sortedEmpty = empty.sortMergeJoin(present).sumJoinLeft
     sortedEmpty.collect().toMap shouldBe rowMap(sortedEmpty)
-    ColumnarPlanner.tryRun(sortedEmpty.plan).isDefined shouldBe true
+    TypedActs.tryRun(sortedEmpty.plan).isDefined shouldBe true
     val broadcastEmpty = empty.broadcastJoin(present).sumJoinLeft
     broadcastEmpty.collect().toMap shouldBe rowMap(broadcastEmpty)
-    ColumnarPlanner.tryRun(broadcastEmpty.plan).isDefined shouldBe true
+    TypedActs.tryRun(broadcastEmpty.plan).isDefined shouldBe true
   }
 
   it should "sum a high-cardinality key set" in {
@@ -175,19 +175,19 @@ class TestJoinProbeSum
     val probeValues = Array.fill(width * 2)(1)
     val summed = pairs(keys, values).join(pairs(probeKeys, probeValues)).sumJoinLeft
     summed.collect().toMap shouldBe rowMap(summed)
-    ColumnarPlanner.tryRun(summed.plan).isDefined shouldBe true
+    TypedActs.tryRun(summed.plan).isDefined shouldBe true
     val broadcast = pairs(keys, values)
       .broadcastJoin(pairs(probeKeys, probeValues))
       .sumJoinLeft
     broadcast.collect().toMap shouldBe rowMap(broadcast)
-    ColumnarPlanner.tryRun(broadcast.plan).isDefined shouldBe true
+    TypedActs.tryRun(broadcast.plan).isDefined shouldBe true
   }
 
   it should "drop a null key, hash an explicit sort-merge sum, and probe a broadcast sum" in {
     val joined = nullPairs(Seq(cell(1, 4), cell(null, 9)), Seq(cell(1, 2), cell(null, 8)))
     joined.sumJoinLeft.collect().toMap shouldBe Map(1 -> 4L)
     joined.sumJoinLeft.collect().toMap shouldBe rowMap(joined.sumJoinLeft)
-    ColumnarPlanner.tryRun(joined.sumJoinLeft.plan).isDefined shouldBe true
+    TypedActs.tryRun(joined.sumJoinLeft.plan).isDefined shouldBe true
 
     val left = pairs(Array(1, 2), Array(10, 20))
     val right = pairs(Array(1), Array(3))
@@ -199,7 +199,7 @@ class TestJoinProbeSum
     arm shouldBe "JoinProbeSumLeft(Exchange(Scan), Exchange(Scan))"
     arm.contains("JoinProbeSum") shouldBe true
     arm.contains("SortMergeJoin") shouldBe false
-    ColumnarPlanner.tryRun(sorted.plan).isDefined shouldBe true
+    TypedActs.tryRun(sorted.plan).isDefined shouldBe true
     sorted.collect().toMap shouldBe Map(1 -> 10L)
     sorted.collect().toMap shouldBe rowMap(sorted)
     val rightArm = ColumnarPlanner.lower(sortedRight.plan).map(_.shape).getOrElse("")
@@ -211,13 +211,13 @@ class TestJoinProbeSum
     broadcastArm shouldBe "JoinProbeSumLeft(Scan, Scan)"
     broadcastArm.contains("JoinProbeSum") shouldBe true
     broadcastArm.contains("Exchange") shouldBe false
-    ColumnarPlanner.tryRun(broadcast.plan).isDefined shouldBe true
+    TypedActs.tryRun(broadcast.plan).isDefined shouldBe true
     broadcast.collect().toMap shouldBe Map(1 -> 10L)
     broadcast.collect().toMap shouldBe rowMap(broadcast)
     val broadcastRightArm = ColumnarPlanner.lower(broadcastRight.plan).map(_.shape).getOrElse("")
     broadcastRightArm shouldBe "JoinProbeSumRight(Scan, Scan)"
     broadcastRightArm.contains("Exchange") shouldBe false
-    ColumnarPlanner.tryRun(broadcastRight.plan).isDefined shouldBe true
+    TypedActs.tryRun(broadcastRight.plan).isDefined shouldBe true
     broadcastRight.collect().toMap shouldBe Map(1 -> 3L)
     broadcastRight.collect().toMap shouldBe rowMap(broadcastRight)
 
@@ -228,7 +228,7 @@ class TestJoinProbeSum
     ).sumJoinLeft
     broadcastNull.collect().toMap shouldBe Map(1 -> 4L)
     broadcastNull.collect().toMap shouldBe rowMap(broadcastNull)
-    ColumnarPlanner.tryRun(broadcastNull.plan).isDefined shouldBe true
+    TypedActs.tryRun(broadcastNull.plan).isDefined shouldBe true
 
     val sortedNull = nullPairs(
       Seq(cell(1, 4), cell(null, 9)),
@@ -237,7 +237,7 @@ class TestJoinProbeSum
     ).sumJoinLeft
     sortedNull.collect().toMap shouldBe Map(1 -> 4L)
     sortedNull.collect().toMap shouldBe rowMap(sortedNull)
-    ColumnarPlanner.tryRun(sortedNull.plan).isDefined shouldBe true
+    TypedActs.tryRun(sortedNull.plan).isDefined shouldBe true
 
     val sortedNullValue = nullPairs(
       Seq(cell(2, 5), cell(1, null)),
@@ -289,10 +289,10 @@ class TestJoinProbeSum
       ColumnarPlanner.lower(summed.plan).map(_.shape) shouldBe Some(
         "JoinProbeSumLeft(Scan, Scan)",
       )
-      ColumnarPlanner.tryRun(summed.plan).shouldBeEmpty
+      TypedActs.tryRun(summed.plan).shouldBeEmpty
       summed.collect().toMap shouldBe rowMap(summed)
       val emptyLeft = pairs(Array.empty[Int], Array.empty[Int]).broadcastJoin(right).sumJoinLeft
-      ColumnarPlanner.tryRun(emptyLeft.plan).isDefined shouldBe true
+      TypedActs.tryRun(emptyLeft.plan).isDefined shouldBe true
       emptyLeft.collect().toMap shouldBe rowMap(emptyLeft)
     finally
       ScarletConf.set(saved)
@@ -306,7 +306,7 @@ class TestJoinProbeSum
     ColumnarPlanner.lower(remapped.plan).map(_.shape) shouldBe Some(
       "JoinProbeSumLeft(Exchange(MapKey(Scan)), Exchange(Scan))",
     )
-    ColumnarPlanner.tryRun(remapped.plan).isDefined shouldBe true
+    TypedActs.tryRun(remapped.plan).isDefined shouldBe true
     remapped.collect().toMap shouldBe Map(1 -> 18L)
     remapped.collect().toMap shouldBe rowMap(remapped)
 
@@ -314,7 +314,7 @@ class TestJoinProbeSum
     ColumnarPlanner.lower(broadcastMapped.plan).map(_.shape) shouldBe Some(
       "JoinProbeSumLeft(MapKey(Scan), Scan)",
     )
-    ColumnarPlanner.tryRun(broadcastMapped.plan).isDefined shouldBe true
+    TypedActs.tryRun(broadcastMapped.plan).isDefined shouldBe true
     broadcastMapped.collect().toMap shouldBe Map(1 -> 18L)
     broadcastMapped.collect().toMap shouldBe rowMap(broadcastMapped)
 
@@ -322,7 +322,7 @@ class TestJoinProbeSum
     ColumnarPlanner.lower(remappedRight.plan).map(_.shape) shouldBe Some(
       "JoinProbeSumRight(Exchange(MapKey(Scan)), Exchange(Scan))",
     )
-    ColumnarPlanner.tryRun(remappedRight.plan).isDefined shouldBe true
+    TypedActs.tryRun(remappedRight.plan).isDefined shouldBe true
     remappedRight.collect().toMap shouldBe Map(1 -> 14L)
     remappedRight.collect().toMap shouldBe rowMap(remappedRight)
 
@@ -389,7 +389,7 @@ class TestJoinProbeSum
     ColumnarPlanner.lower(summed.plan).map(_.shape) shouldBe Some(
       "JoinProbeSumLeft(Exchange(MapKey(Scan)), Exchange(Scan))",
     )
-    ColumnarPlanner.tryRun(summed.plan).isDefined shouldBe true
+    TypedActs.tryRun(summed.plan).isDefined shouldBe true
 
     val broadcast = boxedPairs(Seq(cell(1, 4), cell(null, 9), cell(2, 5)))
       .mapIntKey { key =>
@@ -408,7 +408,7 @@ class TestJoinProbeSum
     val broadcastShape = ColumnarPlanner.lower(broadcast.plan).map(_.shape).getOrElse("")
     broadcastShape shouldBe "JoinProbeSumLeft(MapKey(Scan), Scan)"
     broadcastShape.contains("Exchange") shouldBe false
-    ColumnarPlanner.tryRun(broadcast.plan).isDefined shouldBe true
+    TypedActs.tryRun(broadcast.plan).isDefined shouldBe true
   }
 
   "decodeSums" should "reject a hole and a short column" in {

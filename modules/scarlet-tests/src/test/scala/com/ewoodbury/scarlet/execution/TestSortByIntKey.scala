@@ -235,7 +235,7 @@ class TestSortByIntKey
     val sorted = source.sortByIntKey
     val full = rowCollect(sorted)
     Seq(0, 1, 2, full.length, full.length + 5).foreach { count =>
-      ColumnarPlanner.tryTake(sorted.plan, count) shouldBe Some(full.take(count))
+      TypedActs.tryTake(sorted.plan, count) shouldBe Some(full.take(count))
       sorted.take(count) shouldBe rowTake(sorted, count)
       sorted.take(count) shouldBe full.take(count).toList
     }
@@ -254,11 +254,11 @@ class TestSortByIntKey
     val sorted = source.sortByIntKey
     val full = rowCollect(sorted)
     Seq(0, 2, 4, full.length).foreach { count =>
-      val taken = ColumnarPlanner.tryTake(sorted.plan, count)
+      val taken = TypedActs.tryTake(sorted.plan, count)
       taken shouldBe Some(full.take(count))
       sorted.take(count) shouldBe full.take(count).toList
     }
-    val prefix = ColumnarPlanner.tryTake(sorted.plan, 4).getOrElse(fail("missing prefix"))
+    val prefix = TypedActs.tryTake(sorted.plan, 4).getOrElse(fail("missing prefix"))
     prefix.exists(pair => !present(pair, 0)) shouldBe true
     prefix.exists(pair => !present(pair, 1)) shouldBe true
   }
@@ -306,7 +306,7 @@ class TestSortByIntKey
     ColumnarPlanner.lower(above.plan).map(_.shape) shouldBe Some(
       "FilterRow(SortByIntKey(Scan))",
     )
-    ColumnarPlanner.tryTake(above.plan, 1).shouldBeEmpty
+    TypedActs.tryTake(above.plan, 1).shouldBeEmpty
     collect(above) shouldBe rowCollect(above)
     collect(above) shouldBe Seq(1 -> 10, 2 -> 21, 3 -> 30)
     // One row filter under the sort still sorts the survivor index.

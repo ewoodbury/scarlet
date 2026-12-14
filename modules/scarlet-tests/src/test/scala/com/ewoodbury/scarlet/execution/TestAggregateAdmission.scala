@@ -46,7 +46,7 @@ class TestAggregateAdmission
       .getOrElse(fail("reduce did not lower"))
     described.choice shouldBe KernelChoice.IntHashAggregate
     described.root.shape shouldBe "HashAggregate(Exchange(MapKey(FilterKey(Scan))))"
-    ColumnarPlanner.tryRun(reduced.plan).isDefined shouldBe true
+    TypedActs.tryRun(reduced.plan).isDefined shouldBe true
     val checksum = CrossEngineShapes.pairChecksum(reduced.collect())
     checksum shouldBe CrossEngineShapes.pairChecksum(row(reduced.collect()))
     println(s"witness checksum $checksum tag ${described.choice.tag}")
@@ -138,4 +138,4 @@ class TestAggregateAdmission
       .getOrElse(fail("aggregate did not lower"))
     described.choice shouldBe tag
     described.root.shape shouldBe shape
-    ColumnarPlanner.tryRun(plan).isDefined shouldBe true
+    TypedActs.tryRun(plan).isDefined shouldBe true

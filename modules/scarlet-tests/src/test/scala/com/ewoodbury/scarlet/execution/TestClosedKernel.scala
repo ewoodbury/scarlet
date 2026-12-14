@@ -11,7 +11,7 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
 /**
  * Present-value plans in the closed kernel.
  *
- * Each case lowers to a fixed physical shape, and [[ColumnarPlanner.tryRun]] matches the row
+ * Each case lowers to a fixed physical shape, and [[TypedActs.tryRun]] matches the row
  * executor. Nulls and inputs over the in-memory budget are outside this suite.
  */
 class TestClosedKernel extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
@@ -174,7 +174,7 @@ class TestClosedKernel extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     decoded(plan)
 
   private def decoded[A](plan: Plan[A]): Seq[A] =
-    val ran = ColumnarPlanner.tryRun(plan)
+    val ran = TypedActs.tryRun(plan)
     ran shouldBe defined
     ran.getOrElse(fail("tryRun returned None")).flatMap(_.data).toList
 

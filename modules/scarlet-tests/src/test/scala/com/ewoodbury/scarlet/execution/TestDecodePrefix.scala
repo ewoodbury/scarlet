@@ -114,8 +114,8 @@ class TestDecodePrefix extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     )
     ColumnarPlanner.lower(joined.plan).map(_.shape) shouldBe Some("BroadcastLeftOuter(Scan, Scan)")
     // The join is not partition-preserving. Prefix decode of an outer batch is separate.
-    ColumnarPlanner.tryTake(joined.plan, 1).shouldBeEmpty
-    ColumnarPlanner.tryTake(joined.plan, 3).shouldBeEmpty
+    TypedActs.tryTake(joined.plan, 1).shouldBeEmpty
+    TypedActs.tryTake(joined.plan, 3).shouldBeEmpty
     rowTake(joined, 1).length shouldBe 1
     rowTake(joined, 3).length shouldBe 3
   }
@@ -126,7 +126,7 @@ class TestDecodePrefix extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     Seq(1, 3).foreach { n =>
       val decoded = ColumnarInterpreter.decodePrefixFor(columns, n, op)
       ScarletRuntime.get.shuffle.clear()
-      val taken = ColumnarPlanner
+      val taken = TypedActs
         .tryTake(collection.plan, n)
         .getOrElse(fail(s"$label missing take"))
       withClue(s"$label n=$n: ") {

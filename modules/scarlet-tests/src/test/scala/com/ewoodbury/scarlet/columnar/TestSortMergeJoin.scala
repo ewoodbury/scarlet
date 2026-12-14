@@ -6,7 +6,11 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, TypedJoin}
 import com.ewoodbury.scarlet.execution.BatchColumns.int32
-import com.ewoodbury.scarlet.execution.{ColumnarPlanner, NullIntPair}
+import com.ewoodbury.scarlet.execution.{
+  ColumnarPlanner,
+  NullIntPair,
+  TypedActs
+}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -145,7 +149,7 @@ class TestSortMergeJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     val left = (0 until copies).map(row => 11 -> row)
     val right = (0 until 6).map(row => 11 -> (100 + row))
     val plan = DistCollection(left, 1).sortMergeJoin(DistCollection(right, 1)).plan
-    val parts = ColumnarPlanner.tryRun(plan).getOrElse(fail("sort-merge was refused"))
+    val parts = TypedActs.tryRun(plan).getOrElse(fail("sort-merge was refused"))
 
     parts.length shouldBe 4
     val home = Math.floorMod(11, 4)
@@ -194,7 +198,7 @@ class TestSortMergeJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEac
 
     ScarletConf.set(originalConf.copy(columnarExecution = true, defaultShufflePartitions = 4))
     val plan = DistCollection(left, 2).sortMergeJoin(DistCollection(right, 2)).plan
-    val parts = ColumnarPlanner.tryRun(plan).getOrElse(fail("sort-merge was refused"))
+    val parts = TypedActs.tryRun(plan).getOrElse(fail("sort-merge was refused"))
     parts.length shouldBe 4
     nonDecreasing(parts)
     val flat = parts.flatMap(_.data)
@@ -252,11 +256,11 @@ class TestSortMergeJoin extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     outers.zip(shapes).foreach { (plan, shape) =>
       ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(shape)
     }
-    ColumnarPlanner.tryTake(strings.plan, 1).shouldBeEmpty
+    TypedActs.tryTake(strings.plan, 1).shouldBeEmpty
     val hinted = DistCollection
       .ofIntPairs(Array(1), Array(2), 1)
       .sortMergeJoin(DistCollection.ofIntPairs(Array(1), Array(3), 1))
-    ColumnarPlanner.tryTake(hinted.plan, 1).shouldBeEmpty
+    TypedActs.tryTake(hinted.plan, 1).shouldBeEmpty
     ColumnarPlanner.lower(hinted.plan).map(_.shape) shouldBe Some(
       "SortMergeJoin(Exchange(Scan), Exchange(Scan))",
     )

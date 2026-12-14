@@ -233,7 +233,7 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
     require(lateNullKept(), "late-null source unboxed the null value")
     val counted = lateNullSource().countByKey
     require(ColumnarPlanner.lower(counted.plan).nonEmpty, "late-null source did not lower")
-    require(ColumnarPlanner.tryRun(counted.plan).nonEmpty, "late-null count left the column path")
+    require(TypedActs.tryRun(counted.plan).nonEmpty, "late-null count left the column path")
     counted.collect().map { case (key, value) => (key.asInstanceOf[Int], value) }.toMap
 
   @SuppressWarnings(
@@ -254,7 +254,7 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
       "one-filter late-null source did not lower",
     )
     require(
-      ColumnarPlanner.tryRun(counted.plan).nonEmpty,
+      TypedActs.tryRun(counted.plan).nonEmpty,
       "one-filter late-null count left the column path",
     )
     counted.collect().map { case (key, value) => (key.asInstanceOf[Int], value) }.toMap

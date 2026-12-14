@@ -72,8 +72,8 @@ class TestGroupedDecode
       "Key(CountByKey(Exchange(Scan)))",
     )
     ColumnarPlanner.lower(grouped.values.plan).shouldBeEmpty
-    ColumnarPlanner.tryTake(grouped.plan, 1).shouldBeEmpty
-    ColumnarPlanner.tryTake(mapped.plan, 1).shouldBeEmpty
+    TypedActs.tryTake(grouped.plan, 1).shouldBeEmpty
+    TypedActs.tryTake(mapped.plan, 1).shouldBeEmpty
     val found = mapped.collect().toMap
     found shouldBe row(mapped.collect().toMap)
     found shouldBe Map(1 -> Seq(10, 11, 12), 2 -> Seq(20))
@@ -86,7 +86,7 @@ class TestGroupedDecode
     val source = DistCollection.ofIntPairs(Array(4, 4, 7), Array(1, 2, 3), 2)
     val mapped = source.groupByKey.map { case (key, values) => (key, values.sum) }
 
-    ColumnarPlanner.tryRun(mapped.plan) shouldBe defined
+    TypedActs.tryRun(mapped.plan) shouldBe defined
     mapped.collect().toMap shouldBe row(mapped.collect().toMap)
     mapped.collect().toMap shouldBe Map(4 -> 3, 7 -> 3)
   }

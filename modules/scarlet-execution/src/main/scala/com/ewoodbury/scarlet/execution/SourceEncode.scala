@@ -11,8 +11,8 @@ import com.ewoodbury.scarlet.core.Partition
  * Named erasure boundary, shared with [[ColumnarInterpreter]]. Classification already selected the
  * element type from the first cell (or a declared descriptor). An owned array holder is copied.
  * Any other partition is checked cell by cell: a later value that does not match throws
- * [[ColumnarFallback]] so [[ColumnarPlanner.tryRun]] can use the row path. A classify-time scan of
- * every `Unknown` source would refuse earlier, but it would not cover a declared descriptor, an
+ * [[ColumnarFallback]] so [[Executor.act]] can use the row path. A classify-time scan of every
+ * `Unknown` source would refuse earlier, but it would not cover a declared descriptor, an
  * intermediate boxed partition, or the pair encoders, and it would have to repeat the null and
  * string-pair walking [[ScanLowering]] already does.
  */

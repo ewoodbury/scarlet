@@ -182,7 +182,7 @@ class TestStringKeyJoin extends KeyedJoinSuite[String, Int]("string"):
     ColumnarPlanner.lower(joined.plan).map(_.shape) shouldBe Some(
       "StringBroadcastJoin(Scan, Scan)",
     )
-    ColumnarPlanner.tryRun(joined.plan).isDefined shouldBe true
+    TypedActs.tryRun(joined.plan).isDefined shouldBe true
     val collected = joined.collect().toList
     shown(collected) should contain theSameElementsAs shown(row(joined.collect().toList))
     shown(collected) should contain("red,null,2")

@@ -136,7 +136,7 @@ abstract class KeyedJoinSuite[K, V](joinName: String)
       ColumnarPlanner.lower(broadcast.plan).getOrElse(fail("broadcast was refused"))
     lowered.shape should not include "Exchange"
     PartitionPreserving.of(lowered) shouldBe Option.empty[Int]
-    ColumnarPlanner.tryTake(broadcast.plan, 1).shouldBeEmpty
+    TypedActs.tryTake(broadcast.plan, 1).shouldBeEmpty
   }
 
   it should "fail an over-budget broadcast build without a columnar fallback or a spill file" in {
@@ -148,7 +148,7 @@ abstract class KeyedJoinSuite[K, V](joinName: String)
     ScarletConf.set(ScarletConf.get.copy(broadcastBuildBudgetBytes = estimate - 1L))
     val plan = left.broadcastJoin(right).plan
     val thrown = intercept[IllegalStateException] {
-      val _ = ColumnarPlanner.tryRun(plan)
+      val _ = TypedActs.tryRun(plan)
     }
     thrown should not be a[ColumnarFallback]
     thrown.getMessage shouldBe
@@ -197,9 +197,9 @@ abstract class KeyedJoinSuite[K, V](joinName: String)
     ColumnarPlanner.lower(fullOuter.plan).map(_.shape) shouldBe
       Some(s"${shapePrefix}HashFullOuter(Exchange(Scan), Exchange(Scan))")
     ColumnarPlanner.lower(leftOuter.plan).map(_.kind) shouldBe Some(outerKind)
-    ColumnarPlanner.tryRun(leftOuter.plan).isDefined shouldBe true
-    ColumnarPlanner.tryRun(rightOuter.plan).isDefined shouldBe true
-    ColumnarPlanner.tryRun(fullOuter.plan).isDefined shouldBe true
+    TypedActs.tryRun(leftOuter.plan).isDefined shouldBe true
+    TypedActs.tryRun(rightOuter.plan).isDefined shouldBe true
+    TypedActs.tryRun(fullOuter.plan).isDefined shouldBe true
     leftOuter.collect().toList should contain theSameElementsAs row(leftOuter.collect().toList)
     rightOuter.collect().toList should contain theSameElementsAs row(rightOuter.collect().toList)
     fullOuter.collect().toList should contain theSameElementsAs row(fullOuter.collect().toList)

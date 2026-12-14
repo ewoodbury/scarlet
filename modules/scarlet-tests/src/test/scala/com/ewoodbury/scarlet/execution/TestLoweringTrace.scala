@@ -83,7 +83,7 @@ class TestLoweringTrace extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     finally ScarletConf.set(saved)
 
   private def values[A](plan: Plan[A]): Option[List[A]] =
-    ColumnarPlanner.tryRun(plan).map(_.flatMap(_.data).toList)
+    TypedActs.tryRun(plan).map(_.flatMap(_.data).toList)
 
   private def stderr(body: => Unit): String =
     val buffer = new ByteArrayOutputStream()

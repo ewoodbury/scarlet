@@ -207,7 +207,7 @@ class TestSelectionJoin
     narrowCalls.get() shouldBe 2
     found should contain theSameElementsAs expected
     found should contain theSameElementsAs row(joined.collect().toSeq)
-    ColumnarPlanner.tryRun(joined.plan).isDefined shouldBe true
+    TypedActs.tryRun(joined.plan).isDefined shouldBe true
   }
 
   it should "keep a null value on a selected row" in {
@@ -232,7 +232,7 @@ class TestSelectionJoin
     found should contain theSameElementsAs shown(row(joined.collect()))
     found should contain("2,null,200")
     found should contain("1,10,100")
-    ColumnarPlanner.tryRun(joined.plan).isDefined shouldBe true
+    TypedActs.tryRun(joined.plan).isDefined shouldBe true
   }
 
   it should "keep a null value on the dense side of a mixed join" in {
@@ -258,7 +258,7 @@ class TestSelectionJoin
     found should contain theSameElementsAs shown(row(joined.collect()))
     found should contain("4,40,null")
     found should contain("1,10,100")
-    ColumnarPlanner.tryRun(joined.plan).isDefined shouldBe true
+    TypedActs.tryRun(joined.plan).isDefined shouldBe true
   }
 
   it should "drop a null key on a selected row" in {
@@ -277,7 +277,7 @@ class TestSelectionJoin
     val found = joined.collect().toSeq
     found should contain theSameElementsAs expected
     found should contain theSameElementsAs row(joined.collect().toSeq)
-    ColumnarPlanner.tryRun(joined.plan).isDefined shouldBe true
+    TypedActs.tryRun(joined.plan).isDefined shouldBe true
   }
 
   it should "join nothing from an empty selection" in {

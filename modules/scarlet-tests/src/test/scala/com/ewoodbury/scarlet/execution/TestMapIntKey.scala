@@ -211,8 +211,8 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     ColumnarPlanner.lower(valued.plan).map(_.shape) shouldBe Some(
       "Value(FilterKey(MapKey(Scan)))",
     )
-    ColumnarPlanner.tryCount(keyed.plan) shouldBe Some(2L)
-    ColumnarPlanner.tryCount(valued.plan) shouldBe Some(2L)
+    TypedActs.tryCount(keyed.plan) shouldBe Some(2L)
+    TypedActs.tryCount(valued.plan) shouldBe Some(2L)
     val at = (size: Int, column: DistCollection[Int]) => {
       ScarletConf.set(ScarletConf.get.copy(columnarBatchSize = size, columnarExecution = true))
       ScarletRuntime.get.shuffle.clear()
@@ -282,7 +282,7 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     valueValues shouldBe projected(false, byValue.values)
     mapCalls.get() shouldBe 4
     valueValues shouldBe Seq("4", "9", "5", "6", "8")
-    ColumnarPlanner.tryCount(byValue.keys.plan) shouldBe Some(5L)
+    TypedActs.tryCount(byValue.keys.plan) shouldBe Some(5L)
     run(columnar = false)(byValue.keys.count()) shouldBe 5L
 
     // A present pair witnesses the scan. The null value is the next cell, so it stays a clear bit.
@@ -298,7 +298,7 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       .ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 2)
       .mapIntKey(_ + 1)
       .keys
-    ColumnarPlanner.tryCount(keyed.plan) shouldBe Some(4L)
+    TypedActs.tryCount(keyed.plan) shouldBe Some(4L)
     val at = (size: Int) => {
       ScarletConf.set(ScarletConf.get.copy(columnarBatchSize = size, columnarExecution = true))
       ScarletRuntime.get.shuffle.clear()
@@ -324,7 +324,7 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     calls.get() shouldBe 4
     columnar shouldBe rows
     columnar shouldBe Seq("2", "null", "2", "3", "3", "null")
-    ColumnarPlanner.tryCount(nullKeys.plan) shouldBe Some(6L)
+    TypedActs.tryCount(nullKeys.plan) shouldBe Some(6L)
     run(columnar = false)(nullKeys.count()) shouldBe 6L
   }
 
@@ -333,7 +333,7 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       .ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), 2)
       .mapIntKey(_ + 1)
       .values
-    ColumnarPlanner.tryCount(valued.plan) shouldBe Some(4L)
+    TypedActs.tryCount(valued.plan) shouldBe Some(4L)
     val at = (size: Int) => {
       ScarletConf.set(ScarletConf.get.copy(columnarBatchSize = size, columnarExecution = true))
       ScarletRuntime.get.shuffle.clear()
@@ -359,7 +359,7 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     calls.get() shouldBe 4
     columnar shouldBe rows
     columnar shouldBe Seq("4", "9", "5", "-1", "6", "8")
-    ColumnarPlanner.tryCount(nullKeys.plan) shouldBe Some(6L)
+    TypedActs.tryCount(nullKeys.plan) shouldBe Some(6L)
     run(columnar = false)(nullKeys.count()) shouldBe 6L
 
     // A present pair witnesses the scan. The null value is the next cell, so it stays a clear bit.
@@ -378,7 +378,7 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     valueCalls.get() shouldBe 2
     columnarNulls shouldBe rowNulls
     columnarNulls shouldBe Seq("4", "null")
-    ColumnarPlanner.tryCount(nulls.plan) shouldBe Some(2L)
+    TypedActs.tryCount(nulls.plan) shouldBe Some(2L)
   }
 
   it should "count a key filter above the map without publishing the pair batch" in {

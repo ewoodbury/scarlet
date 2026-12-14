@@ -264,7 +264,7 @@ trait ColumnarContractFixture extends Matchers:
       mapped,
       () => {
         ColumnarPlanner.partitioning(mapped) shouldBe Option.empty[PartitioningInfo]
-        ColumnarPlanner.tryRun(mapped) shouldBe Option.empty[Seq[Partition[Boolean]]]
+        TypedActs.tryRun(mapped) shouldBe Option.empty[Seq[Partition[Boolean]]]
         hits.get() shouldBe 0
         DistCollection(mapped).collect() shouldBe expected
         hits.get() shouldBe expected.length
@@ -280,7 +280,7 @@ trait ColumnarContractFixture extends Matchers:
    * `groupedSum` for an accepted grouped pair source, an accepted `(Int, Int)` pair map, and an
    * accepted row, key, or value filter of one. It is `None` for every other accepted plan. The
    * peel label follows [[expectedGroupedPeel]]. A pair map whose result is not `(Int, Int)` still
-   * lowers, and [[ColumnarPlanner.tryRun]] returns `None`.
+   * lowers, and [[TypedActs.tryRun]] returns `None`.
    */
   protected def assertGatesAgree(
       plan: Plan[_],
@@ -290,20 +290,20 @@ trait ColumnarContractFixture extends Matchers:
     val lowered = ColumnarPlanner.lower(plan)
     lowered.isDefined shouldBe accepted
     ColumnarPlanner.partitioning(plan).isDefined shouldBe accepted
-    ColumnarPlanner.tryRun(plan).isDefined shouldBe accepted
-    ColumnarPlanner.tryCount(plan).isDefined shouldBe accepted
-    ColumnarPlanner.trySumInt(plan).isDefined shouldBe lowered.exists(sumsInts)
-    ColumnarPlanner.trySumLong(plan).isDefined shouldBe lowered.exists(sumsLongs)
-    ColumnarPlanner.trySumDouble(plan).isDefined shouldBe lowered.exists(sumsFloats)
-    ColumnarPlanner.tryTake(plan, 1).isDefined shouldBe lowered.exists(acceptsTake)
+    TypedActs.tryRun(plan).isDefined shouldBe accepted
+    TypedActs.tryCount(plan).isDefined shouldBe accepted
+    TypedActs.trySumInt(plan).isDefined shouldBe lowered.exists(sumsInts)
+    TypedActs.trySumLong(plan).isDefined shouldBe lowered.exists(sumsLongs)
+    TypedActs.trySumDouble(plan).isDefined shouldBe lowered.exists(sumsFloats)
+    TypedActs.tryTake(plan, 1).isDefined shouldBe lowered.exists(acceptsTake)
     if (accepted) then
       val peel = expectedGroupedPeel(plan)
-      ColumnarPlanner.tryGroupedSum(plan) shouldBe groupedSum
+      TypedActs.tryGroupedSum(plan) shouldBe groupedSum
       ColumnarPlanner.groupedSumPeel(plan) shouldBe peel
       groupedSum.isDefined shouldBe peel.isDefined
     else
       groupedSum.shouldBeEmpty
-      ColumnarPlanner.tryGroupedSum(plan).shouldBeEmpty
+      TypedActs.tryGroupedSum(plan).shouldBeEmpty
 
   protected def sumsInts(op: PhysicalOp): Boolean = op.kind match
     case PhysicalOp.Kind.Ints => true
@@ -390,13 +390,13 @@ trait ColumnarContractFixture extends Matchers:
   protected def assertRowPath[A](plan: Plan[A]): Unit =
     ColumnarPlanner.partitioning(plan) shouldBe Option.empty[PartitioningInfo]
     ColumnarPlanner.lower(plan) shouldBe Option.empty[PhysicalOp]
-    ColumnarPlanner.tryRun(plan).shouldBeEmpty
-    ColumnarPlanner.tryCount(plan).shouldBeEmpty
-    ColumnarPlanner.trySumInt(plan).shouldBeEmpty
-    ColumnarPlanner.trySumLong(plan).shouldBeEmpty
-    ColumnarPlanner.trySumDouble(plan).shouldBeEmpty
-    ColumnarPlanner.tryTake(plan, 1).shouldBeEmpty
-    ColumnarPlanner.tryGroupedSum(plan).shouldBeEmpty
+    TypedActs.tryRun(plan).shouldBeEmpty
+    TypedActs.tryCount(plan).shouldBeEmpty
+    TypedActs.trySumInt(plan).shouldBeEmpty
+    TypedActs.trySumLong(plan).shouldBeEmpty
+    TypedActs.trySumDouble(plan).shouldBeEmpty
+    TypedActs.tryTake(plan, 1).shouldBeEmpty
+    TypedActs.tryGroupedSum(plan).shouldBeEmpty
 
   protected def collected[A](plan: Plan[A]): Seq[A] =
     ScarletRuntime.get.shuffle.clear()
