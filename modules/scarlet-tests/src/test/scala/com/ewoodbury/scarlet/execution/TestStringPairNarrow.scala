@@ -1,7 +1,6 @@
 package com.ewoodbury.scarlet.execution
 import java.util.concurrent.atomic.AtomicInteger
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -21,11 +20,10 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * `mapValues` stay on the row path. `reduceByKey`, `groupByKey`, and an inner shuffle-hash join
  * lower.
  */
-class TestStringPairNarrow extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
+class TestStringPairNarrow extends AnyFlatSpec with Matchers with SelectionSinkLifecycle:
 
   private final case class Label(name: String, n: Int)
 
-  private val original = ScarletConf.get
   private val accent = "é"
   private val decomposed = "e\u0301"
   private val emoji = "😀"
@@ -36,12 +34,6 @@ class TestStringPairNarrow extends AnyFlatSpec with Matchers with BeforeAndAfter
       original.copy(columnarExecution = true, columnarBatchSize = 3, threadPoolSize = 1),
     )
     ScarletRuntime.get.shuffle.clear()
-
-  override def afterEach(): Unit =
-    ColumnMetrics.restore(NoOpSink)
-    ScarletRuntime.get.shuffle.clear()
-    ScarletConf.set(original)
-    ()
 
   "string pair narrow ops" should "match the row path across two dictionaries" in {
     val rows = source

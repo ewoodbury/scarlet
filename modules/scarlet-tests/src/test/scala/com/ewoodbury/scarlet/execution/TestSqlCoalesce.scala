@@ -3,7 +3,6 @@ package com.ewoodbury.scarlet.execution
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
 
 /**
@@ -66,8 +65,3 @@ class TestSqlCoalesce extends AnyFlatSpec with Matchers with SqlBatch with SqlQu
   "a lone coalesce" should "name the node" in {
     refused("select coalesce(q) from nums", "Function", nums)
   }
-
-  private def nums: Map[String, DistCollection[WideRow]] =
-    Map(
-      "nums" -> SqlTables.numsKq,
-    )

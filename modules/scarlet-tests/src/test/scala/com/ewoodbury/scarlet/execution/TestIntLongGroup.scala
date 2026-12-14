@@ -1,7 +1,6 @@
 package com.ewoodbury.scarlet.execution
 import java.util.concurrent.atomic.AtomicInteger
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -25,18 +24,7 @@ import com.ewoodbury.scarlet.support.Check
     "org.wartremover.warts.Null",
   ),
 )
-class TestIntLongGroup
-    extends AnyFlatSpec
-    with Matchers
-    with BeforeAndAfterEach
-    with ConfLifecycle:
-
-  private val original = originalConf
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(original.copy(columnarExecution = true, threadPoolSize = 1))
+class TestIntLongGroup extends AnyFlatSpec with Matchers with SingleThreadColumnarLifecycle:
 
   it should "group long values by an int key" in {
     val calls = new AtomicInteger

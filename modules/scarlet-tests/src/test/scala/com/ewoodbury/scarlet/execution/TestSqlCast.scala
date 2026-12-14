@@ -145,11 +145,6 @@ class TestSqlCast extends AnyFlatSpec with SqlBatch with SqlQueryCheck:
     asBigint.getMessage should include("CastExpression")
   }
 
-  private def nums: Map[String, DistCollection[WideRow]] =
-    Map(
-      "nums" -> SqlTables.numsKq,
-    )
-
   private def mixed: Map[String, DistCollection[WideRow]] =
     Map(
       "mixed" -> DistCollection.ofColumns(

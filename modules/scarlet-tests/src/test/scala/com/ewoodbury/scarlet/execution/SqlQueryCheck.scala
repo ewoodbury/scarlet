@@ -8,11 +8,16 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
 
 /**
  * Shared check / path / rows / refused / sameRows helpers for SQL tests. Per-test tables, expected
- * rows, and DuckDB pins stay in each class. [[refusedAtCollect]] is for suites that observe a
- * folded IllegalArgumentException at collect time.
+ * rows, and DuckDB pins stay in each class; [[nums]] is the shared exception. [[refusedAtCollect]]
+ * is for suites that observe a folded IllegalArgumentException at collect time.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.IsInstanceOf"))
 trait SqlQueryCheck extends Matchers:
+
+  protected def nums: Map[String, DistCollection[WideRow]] =
+    Map(
+      "nums" -> SqlTables.numsKq,
+    )
 
   final def check(
       sql: String,

@@ -11,7 +11,8 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * restores it after each test; suites keep their own `beforeEach` unless a lifecycle trait
  * supplies one (e.g. [[IntLongPairSupport]]). `ConfLifecycle` also clears the shuffle;
  * `ConfLifecycleNoClear` does not; `ConfLifecycleSink` additionally restores the column metrics
- * sink.
+ * sink. `SelectionSinkLifecycle` restores the metrics sink and conf without a `beforeEach`;
+ * `SingleThreadColumnarLifecycle` runs the single-thread columnar `beforeEach`.
  */
 trait ConfLifecycle extends BeforeAndAfterEach:
   this: Suite =>
@@ -41,3 +42,22 @@ trait ConfLifecycleSink extends BeforeAndAfterEach:
     ScarletRuntime.get.shuffle.clear()
     ScarletConf.set(originalConf)
     ()
+
+trait SelectionSinkLifecycle extends BeforeAndAfterEach:
+  this: Suite =>
+
+  protected val original = ScarletConf.get
+
+  override def afterEach(): Unit =
+    ColumnMetrics.restore(NoOpSink)
+    ScarletRuntime.get.shuffle.clear()
+    ScarletConf.set(original)
+    ()
+
+trait SingleThreadColumnarLifecycle extends ConfLifecycle:
+  this: Suite =>
+
+  override def beforeEach(): Unit =
+    super.beforeEach()
+    ExecutionModuleSupport.initialize()
+    ScarletConf.set(originalConf.copy(columnarExecution = true, threadPoolSize = 1))
