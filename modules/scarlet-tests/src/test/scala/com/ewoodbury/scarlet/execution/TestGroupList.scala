@@ -1,13 +1,10 @@
 package com.ewoodbury.scarlet.execution
-
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
  * Key lists and measure lists that the one-key and two-key kernels do not run.
@@ -15,21 +12,7 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * Count stays one column. Values match the row fold. Hit-path collect order is not a contract:
  * output is one partition per shuffle bucket, first-seen only within a bucket.
  */
-class TestGroupList extends AnyFlatSpec with Matchers with BeforeAndAfterEach with ConfLifecycle:
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(
-      originalConf.copy(
-        columnarExecution = true,
-        columnarBatchSize = 8192,
-        threadPoolSize = 2,
-        defaultShufflePartitions = 4,
-        spillEnabled = false,
-      ),
-    )
-    ScarletRuntime.get.shuffle.clear()
+class TestGroupList extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
 
   "four arithmetic keys" should "match the row fold" in {
     val grouped = widthKeys()

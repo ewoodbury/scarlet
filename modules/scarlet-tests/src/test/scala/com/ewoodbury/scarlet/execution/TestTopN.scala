@@ -1,6 +1,4 @@
 package com.ewoodbury.scarlet.execution
-
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -15,21 +13,9 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * n past the end, n = 1, n = 0, equal values broken by key ascending, a full tie kept in input
  * order, a null value, a null key, and the signed extremes.
  */
-class TestTopN extends AnyFlatSpec with Matchers with BeforeAndAfterEach with ConfLifecycle:
+class TestTopN extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
 
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(
-      originalConf.copy(
-        columnarExecution = true,
-        columnarBatchSize = 8192,
-        threadPoolSize = 2,
-        defaultShufflePartitions = 4,
-        spillEnabled = true,
-      ),
-    )
-    ScarletRuntime.get.shuffle.clear()
+  override protected def testSpillEnabled: Boolean = true
 
   "sortByIntValueDesc" should "lower a scan or a filter stack and refuse a generic sortBy" in {
     val source = DistCollection.ofIntPairs(Array(4, 1, 2), Array(10, 30, 20), 2)

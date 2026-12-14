@@ -2,7 +2,6 @@ package com.ewoodbury.scarlet.execution
 
 import java.util.concurrent.atomic.AtomicInteger
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -10,7 +9,6 @@ import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{ExecutionService, ScarletConf}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.published
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
  * Int `reduceByKey` over a filter selection.
@@ -23,27 +21,15 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
 class TestSelectionReduce
     extends AnyFlatSpec
     with Matchers
-    with BeforeAndAfterEach
     with RowPathSupport
-    with ConfLifecycle:
+    with ColumnarExecLifecycle:
+
+  override protected def testBatchSize: Int = 2
 
   private val keys = Array(1, 2, -1, 4, Int.MinValue, 1, 2, 1, 4)
   private val values = Array(10, 20, 30, 40, 50, 11, 21, 12, 41)
   private val plus: HashReduce.IntBinOp = (left, right) => left + right
   private val maxOp: HashReduce.IntBinOp = (left, right) => math.max(left, right)
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(
-      originalConf.copy(
-        columnarExecution = true,
-        columnarBatchSize = 2,
-        threadPoolSize = 2,
-        defaultShufflePartitions = 4,
-      ),
-    )
-    ScarletRuntime.get.shuffle.clear()
 
   "a two-filter reduceByKey" should "match the row path and skip the compact" in {
     val keyCalls = new AtomicInteger

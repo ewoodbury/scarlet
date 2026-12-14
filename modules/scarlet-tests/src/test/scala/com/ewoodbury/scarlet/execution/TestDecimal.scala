@@ -1,12 +1,11 @@
 package com.ewoodbury.scarlet.execution
-import org.scalatest.BeforeAndAfterEach
+
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.{WideBatch, WideExpr}
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
 
 /**
@@ -14,23 +13,9 @@ import com.ewoodbury.scarlet.support.Check
  * ungrouped or grouped min and max, a distinct count, and a decimal group key match a row fold. A
  * 19th digit refuses. A null input stays null.
  */
-class TestDecimal extends AnyFlatSpec with Matchers with BeforeAndAfterEach with ConfLifecycle:
+class TestDecimal extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
 
   private val rows = 4096
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(
-      originalConf.copy(
-        columnarExecution = true,
-        columnarBatchSize = 8192,
-        threadPoolSize = 2,
-        defaultShufflePartitions = 4,
-        spillEnabled = false,
-      ),
-    )
-    ScarletRuntime.get.shuffle.clear()
 
   "decimal arithmetic" should "add different scales and keep a null" in {
     val table = WideColumns(
