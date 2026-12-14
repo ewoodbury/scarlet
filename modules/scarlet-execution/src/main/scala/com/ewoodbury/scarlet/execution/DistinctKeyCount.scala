@@ -115,7 +115,7 @@ private[execution] object DistinctKeyCount:
         false
 
   private def survivorNull(child: PhysicalOp): Boolean =
-    Executor.interpretAt(child, None, false, ordinals) match
+    RunColumns.interpretAt(child, None, false, ordinals) match
       case Executor.Columns.Pairs(batches) => batches.exists(nullKeyBatch)
       case _ => false
 

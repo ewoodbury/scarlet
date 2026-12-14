@@ -961,7 +961,7 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
   private def published(plan: Plan[_]): (Vector[ColumnBatch], AbsentSide) =
     ScarletConf.set(runningConf)
     val op = PhysicalPlanner.lower(plan).getOrElse(fail("full outer did not lower"))
-    Executor.interpret(op) match
+    RunColumns.interpret(op) match
       case Executor.Columns.Outer(parts, absent) => (parts, absent)
       case other => fail(s"expected an outer batch, got $other")
 

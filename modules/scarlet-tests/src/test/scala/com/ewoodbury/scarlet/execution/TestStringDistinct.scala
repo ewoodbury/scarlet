@@ -166,7 +166,7 @@ class TestStringDistinct
     PartitionPreserving.of(lowered) shouldBe Option.empty[Int]
     TypedActs.tryTake(plan, 1).shouldBeEmpty
     an[ColumnarFallback] should be thrownBy {
-      Executor.interpret(lowered, Some(0))
+      RunColumns.interpret(lowered, Some(0))
     }
   }
 
@@ -192,7 +192,7 @@ class TestStringDistinct
 
   private def stringBatches(plan: Plan[_]): Vector[ColumnBatch] =
     val lowered = PhysicalPlanner.lower(plan).getOrElse(fail("expected a lowered plan"))
-    Executor.interpret(lowered) match
+    RunColumns.interpret(lowered) match
       case Executor.Columns.Strings(parts) => parts
       case other => fail(s"expected strings, got $other")
 

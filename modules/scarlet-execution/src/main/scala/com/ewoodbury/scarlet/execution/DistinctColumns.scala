@@ -11,7 +11,7 @@ import com.ewoodbury.scarlet.columnar.{
  * Runs a lowered `distinct`.
  *
  * A raw long or double scan keeps a null element as a clear bit. Every other child, including a
- * filter above that scan, is encoded by [[Executor.interpretAt]]. The kernel then hash-scatters
+ * filter above that scan, is encoded by [[RunColumns.interpretAt]]. The kernel then hash-scatters
  * and dedupes. A selected partition is refused: distinct is not partition-preserving.
  */
 private[execution] object DistinctColumns:
@@ -52,5 +52,5 @@ private[execution] object DistinctColumns:
         SourceEncode.encodeNullableFloat32s(partitions)
       case _ =>
         RunNarrow.batchesOf(
-          Executor.interpretAt(child, None, preserveAbsence, ordinals),
+          RunColumns.interpretAt(child, None, preserveAbsence, ordinals),
         )

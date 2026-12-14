@@ -109,7 +109,7 @@ abstract class KeyedOuterJoinSuite[K, V](joinName: String)
 
   protected def outerColumns(plan: Plan[_], label: String): (Vector[ColumnBatch], AbsentSide) =
     val op = PhysicalPlanner.lower(plan).getOrElse(fail(s"expected a $label outer plan"))
-    Executor.interpret(op) match
+    RunColumns.interpret(op) match
       case Executor.Columns.Outer(parts, absent) => (parts, absent)
       case other => fail(s"expected outer columns, got $other")
 
@@ -219,7 +219,7 @@ abstract class KeyedOuterJoinSuite[K, V](joinName: String)
       val op = PhysicalPlanner.lower(plan).getOrElse(fail(s"$side did not lower"))
       op.shape shouldBe expectedShape(side, None)
       val thrown = intercept[ColumnarFallback] {
-        val _ = Executor.interpret(op)
+        val _ = RunColumns.interpret(op)
       }
       thrown.getMessage shouldBe s"a null value on a $side outer join stays on the row path"
       TypedActs.tryRun(plan).shouldBeEmpty

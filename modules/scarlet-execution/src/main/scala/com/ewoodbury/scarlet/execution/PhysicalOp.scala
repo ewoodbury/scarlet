@@ -181,8 +181,8 @@ enum PhysicalOp:
     case _ => false
 
   /**
-   * Root of a whole-row filter or a map. [[Executor.interpret]] asks the join to keep null values
-   * only for this root. A bare join stays on the unboxing encode.
+   * Root of a whole-row filter or a map. [[RunColumns.interpret]] asks the join to keep null
+   * values only for this root. A bare join stays on the unboxing encode.
    */
   def requestsTripleAbsence: Boolean = this match
     case Project(child, _) => child.keepsTripleAbsence

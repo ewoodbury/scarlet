@@ -23,7 +23,7 @@ private[execution] object IntLongGroup:
   ): Columns = child match
     case PhysicalOp.IntLongMapValue(under, mapper) =>
       val pairs = RunNarrow.pairsOf(
-        Executor.interpretAt(under, None, preserveAbsence, ordinals),
+        RunColumns.interpretAt(under, None, preserveAbsence, ordinals),
       )
       val fn = longValue(mapper)
       val widened = pairs.map(batch => IntLongMap.widen(batch, 0, batch.length, fn))

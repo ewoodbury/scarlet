@@ -42,7 +42,7 @@ private[execution] object GroupedDecode:
     case Plan.MapOp(source, mapper) =>
       val applyRow = function(mapper)
       val decoded = RunNarrow.decodeFor(
-        Executor.interpret(child),
+        RunColumns.interpret(child),
         child,
       )
       decoded.map { part =>

@@ -28,7 +28,7 @@ private[execution] object SortChecksum:
       PhysicalPlanner.lower(sorted.plan) match
         case None => None
         case Some(op) =>
-          sum(Executor.interpret(op))
+          sum(RunColumns.interpret(op))
 
   private def sum(columns: Executor.Columns): Option[Long] =
     columns match

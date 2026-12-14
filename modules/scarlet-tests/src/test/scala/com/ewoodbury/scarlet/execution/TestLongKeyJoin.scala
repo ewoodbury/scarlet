@@ -276,7 +276,7 @@ class TestLongKeyJoin extends KeyedJoinSuite[Long, Long]("long"):
   override protected def tripleBatches(plan: Plan[_]): Vector[ColumnBatch] =
     val lowered =
       PhysicalPlanner.lower(plan).getOrElse(fail(s"expected a lowered plan, got $plan"))
-    Executor.interpret(lowered) match
+    RunColumns.interpret(lowered) match
       case Executor.Columns.LongTriples(parts) => parts
       case other => fail(s"expected long triples, got $other")
 

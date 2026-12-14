@@ -55,7 +55,7 @@ private[execution] object FilterChain:
       ordinals: Set[Int],
   ): Columns =
     val child = PredicatePlan.childOf(op)
-    val columns = Executor.interpretAt(
+    val columns = RunColumns.interpretAt(
       child,
       selectedPartition,
       preserveAbsence,
@@ -204,7 +204,7 @@ private[execution] object FilterChain:
                   missing,
                 )
             val child = PredicatePlan.childOf(op)
-            val columns = Executor.interpretAt(
+            val columns = RunColumns.interpretAt(
               child,
               selectedPartition,
               preserveAbsence,

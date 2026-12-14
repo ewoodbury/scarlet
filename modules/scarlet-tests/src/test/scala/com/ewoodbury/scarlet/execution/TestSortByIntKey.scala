@@ -569,7 +569,7 @@ class TestSortByIntKey extends SortByKeyLifecycle:
 
   private def sortedParts(plan: Plan[(Int, Int)]): Vector[ColumnBatch] =
     val lowered = PhysicalPlanner.lower(plan).getOrElse(fail("expected a lowered sort"))
-    Executor.interpret(lowered) match
+    RunColumns.interpret(lowered) match
       case Executor.Columns.Pairs(parts) => parts
       case other => fail(s"expected int pairs, got $other")
 

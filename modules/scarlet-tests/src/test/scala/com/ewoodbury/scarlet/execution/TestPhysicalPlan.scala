@@ -247,7 +247,7 @@ class TestPhysicalPlan
     TypedActs.tryTake(sortMerge.plan, 1).shouldBeEmpty
     val lowered = PhysicalPlanner.lower(sortMerge.plan).getOrElse(fail("sort-merge was refused"))
     intercept[IllegalArgumentException] {
-      Executor.interpret(lowered, Some(0))
+      RunColumns.interpret(lowered, Some(0))
     }.getMessage should include("a partition selector cannot run a join")
     sortMerge.collect() should contain theSameElementsAs probe.shuffleHashJoin(build).collect()
 
@@ -510,7 +510,7 @@ class TestPhysicalPlan
       right: PhysicalOp,
       buildSide: PhysicalOp.BuildSide,
   ): BroadcastRows =
-    Executor.interpret(
+    RunColumns.interpret(
       PhysicalOp.TypedJoin(left, right, KernelChoice.BroadcastJoin, Some(buildSide), None),
     ) match
       case Executor.Columns.Triples(parts) =>

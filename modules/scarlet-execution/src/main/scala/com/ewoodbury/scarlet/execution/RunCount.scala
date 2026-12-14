@@ -2,7 +2,8 @@ package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.*
 
-import Executor.{Columns, interpretAt}
+import Executor.Columns
+import RunColumns.interpretAt
 import RunNarrow.{longPairsOf, pairsOf}
 
 /**

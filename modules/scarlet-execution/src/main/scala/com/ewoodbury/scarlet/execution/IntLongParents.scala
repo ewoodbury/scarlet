@@ -46,7 +46,7 @@ private[execution] object IntLongParents:
       ordinals: Set[Int],
   ): Columns =
     val projected =
-      Executor.interpretAt(child, selectedPartition, preserveAbsence, ordinals)
+      RunColumns.interpretAt(child, selectedPartition, preserveAbsence, ordinals)
     val parts = RunNarrow.pairsOf(projected).map { batch =>
       ColumnBatches.takeColumn(batch, encodedIndex(batch, ordinal))
     }
@@ -86,7 +86,7 @@ private[execution] object IntLongParents:
     if (steps.isEmpty) then throw new IllegalStateException("int-long filter has no predicate")
     else
       val input =
-        Executor.interpretAt(
+        RunColumns.interpretAt(
           child,
           selectedPartition,
           preserveAbsence,

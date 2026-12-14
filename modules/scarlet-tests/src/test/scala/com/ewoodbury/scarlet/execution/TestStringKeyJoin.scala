@@ -290,7 +290,7 @@ class TestStringKeyJoin extends KeyedJoinSuite[String, Int]("string"):
   override protected def budgetEstimate: (Int, Long) =
     val rightOp =
       PhysicalPlanner.lower(budgetRight.plan).getOrElse(fail("right scan did not lower"))
-    val batches = Executor.interpret(rightOp) match
+    val batches = RunColumns.interpret(rightOp) match
       case Executor.Columns.StringPairs(parts) => parts
       case other => fail(s"expected string pairs, got $other")
     val buildBatch = ColumnBatches.concat(batches)
@@ -326,7 +326,7 @@ class TestStringKeyJoin extends KeyedJoinSuite[String, Int]("string"):
   override protected def tripleBatches(plan: Plan[_]): Vector[ColumnBatch] =
     val lowered =
       PhysicalPlanner.lower(plan).getOrElse(fail(s"expected a lowered plan, got $plan"))
-    Executor.interpret(lowered) match
+    RunColumns.interpret(lowered) match
       case Executor.Columns.StringTriples(parts) => parts
       case other => fail(s"expected string triples, got $other")
 

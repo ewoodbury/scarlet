@@ -195,7 +195,7 @@ class TestIntPairFilterJoin extends AnyFlatSpec with Matchers with BeforeAndAfte
 
   private def pairs(op: PhysicalOp, ordinals: Set[Int]): Vector[ColumnBatch] =
     RunNarrow.pairsOf(
-      Executor.interpretAt(op, None, true, ordinals),
+      RunColumns.interpretAt(op, None, true, ordinals),
     )
 
   private def triples(batches: Vector[ColumnBatch]): Vector[(Int, Int, Int)] =

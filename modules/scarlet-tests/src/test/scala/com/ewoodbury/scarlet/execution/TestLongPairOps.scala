@@ -250,7 +250,7 @@ class TestLongPairOps
     val op =
       PhysicalPlanner.lower(collection.plan).getOrElse(fail("projection stayed on the row path"))
     ColumnUse.ordinals(op) shouldBe ordinals
-    val columns = Executor.interpret(op)
+    val columns = RunColumns.interpret(op)
     RunNarrow.batchesOf(columns).foreach { batch =>
       batch.columns.length shouldBe 1
       batch.schema shouldBe Vector(LogicalType.Int64)
