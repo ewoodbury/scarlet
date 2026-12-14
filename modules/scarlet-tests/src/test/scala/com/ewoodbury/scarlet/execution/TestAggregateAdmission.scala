@@ -5,7 +5,6 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.{Plan, ScarletConf, TypedAggregate}
-import com.ewoodbury.scarlet.execution.schema.{Describe, KernelChoice}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -37,15 +36,18 @@ class TestAggregateAdmission
       .filterKeys((key: Int) => key > 1)
       .mapIntKey((key: Int) => key + 1)
       .reduceByKey[Int, Int](_ + _)
-    val described = Describe
-      .describe(reduced.plan, QueryContext.compatibility)
+    val root = ColumnarPlanner
+      .lower(reduced.plan, QueryContext.compatibility)
       .getOrElse(fail("reduce did not lower"))
-    described.choice shouldBe KernelChoice.IntHashAggregate
-    described.root.shape shouldBe "HashAggregate(Exchange(MapKey(FilterKey(Scan))))"
+    root match
+      case PhysicalOp.Agg(_, AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntHash), _) =>
+        succeed
+      case other => fail(s"expected an int hash aggregate, got $other")
+    root.shape shouldBe "HashAggregate(Exchange(MapKey(FilterKey(Scan))))"
     TypedActs.tryRun(reduced.plan).isDefined shouldBe true
     val checksum = CrossEngineShapes.pairChecksum(reduced.collect())
     checksum shouldBe CrossEngineShapes.pairChecksum(row(reduced.collect()))
-    println(s"witness checksum $checksum tag ${described.choice.tag}")
+    println(s"witness checksum $checksum")
   }
 
   "mapValues to Long" should "publish the widened pairs and sum long addition" in {
@@ -57,14 +59,14 @@ class TestAggregateAdmission
     )
     val add = (left: Long, right: Long) => left + right
     val keep = (left: Long, _: Long) => left
-    published(widened.plan, KernelChoice.IntLongMapValue, "IntLongMapValue(Scan)")
+    published(widened.plan, "IntLongMapValue(Scan)")
     widened.collect().toList shouldBe row(widened.collect().toList)
     val reduced = widened.reduceByKey[Int, Long](add)
-    published(
-      reduced.plan,
-      KernelChoice.IntLongProjectSum,
-      "HashAggregate(Exchange(IntLongMapValue(Scan)))",
-    )
+    val reducedRoot = published(reduced.plan, "HashAggregate(Exchange(IntLongMapValue(Scan)))")
+    reducedRoot match
+      case PhysicalOp.Agg(_, AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntLongSum), _) =>
+        succeed
+      case other => fail(s"expected an int-long sum aggregate, got $other")
     reduced.collect().toMap shouldBe row(reduced.collect().toMap)
     ColumnarPlanner.lower(stacked).map(_.shape) shouldBe Some(
       "FilterKey(FilterValue(IntLongMapValue(Scan)))",
@@ -91,14 +93,12 @@ class TestAggregateAdmission
     val counted = stacked.countByKey
     published(
       counted.plan,
-      KernelChoice.CountByKey,
       "CountByKey(Exchange(FilterValue(FilterKey(MapValue(Project(Scan))))))",
     )
     counted.collect().toMap shouldBe row(counted.collect().toMap)
     val reduced = stacked.reduceByKey[Long, Long](_ + _)
     published(
       reduced.plan,
-      KernelChoice.LongHashAggregate,
       "LongHashAggregate(Exchange(FilterValue(FilterKey(MapValue(Project(Scan))))))",
     )
     reduced.collect().toMap shouldBe row(reduced.collect().toMap)
@@ -114,24 +114,25 @@ class TestAggregateAdmission
     val counted = stacked.countByKey
     published(
       counted.plan,
-      KernelChoice.CountByKey,
       "CountByKey(Exchange(FilterValue(FilterKey(MapValue(Project(Scan))))))",
     )
     counted.collect().toMap shouldBe row(counted.collect().toMap)
     val reduced = stacked.reduceByKey[String, Int](_ + _)
     published(
       reduced.plan,
-      KernelChoice.StringHashAggregate,
       "StringHashAggregate(Exchange(FilterValue(FilterKey(MapValue(Project(Scan))))))",
     )
     reduced.collect().toMap shouldBe row(reduced.collect().toMap)
   }
 
-  /** Tag and a published batch. A row checksum still matches after [[ColumnarFallback]]. */
-  private def published(plan: Plan[_], tag: KernelChoice, shape: String): Unit =
-    val described = Describe
-      .describe(plan, QueryContext.compatibility)
+  /**
+   * The lowered root, its shape, and a published batch. A row checksum still matches after
+   * [[ColumnarFallback]].
+   */
+  private def published(plan: Plan[_], shape: String): PhysicalOp =
+    val root = ColumnarPlanner
+      .lower(plan, QueryContext.compatibility)
       .getOrElse(fail("aggregate did not lower"))
-    described.choice shouldBe tag
-    described.root.shape shouldBe shape
+    root.shape shouldBe shape
     TypedActs.tryRun(plan).isDefined shouldBe true
+    root

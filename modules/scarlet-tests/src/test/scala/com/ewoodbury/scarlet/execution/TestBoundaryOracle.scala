@@ -6,7 +6,6 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink}
 import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
-import com.ewoodbury.scarlet.execution.schema.{Describe, KernelChoice}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -84,10 +83,9 @@ class TestBoundaryOracle
 
   "an int mapValues to long" should "stay on its kernel and off the boundary" in {
     val mapped = pairScan.mapValues[Int, Int, Long]((value: Int) => value.toLong)
-    ColumnarPlanner.lower(mapped.plan).isDefined shouldBe true
-    Describe.describe(mapped.plan, QueryContext.compatibility).map(_.choice) shouldBe Some(
-      KernelChoice.IntLongMapValue,
-    )
+    ColumnarPlanner.lower(mapped.plan) match
+      case Some(_: PhysicalOp.IntLongMapValue) => succeed
+      case other => fail(s"expected an IntLongMapValue root, got $other")
     val found = mapped.collect().toSeq
     RowBoundary.childOracleRunsForTest shouldBe 0L
     matchesRow(mapped, found)

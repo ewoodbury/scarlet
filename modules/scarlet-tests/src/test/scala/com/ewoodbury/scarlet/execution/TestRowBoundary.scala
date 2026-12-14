@@ -6,7 +6,6 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink}
 import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
-import com.ewoodbury.scarlet.execution.schema.{Describe, KernelChoice}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -45,8 +44,7 @@ class TestRowBoundary
   "an int scan under flatMap" should "publish the scan and match the row flatMap" in {
     val scanned = scanInts
     val mapped = scanned.flatMap((n: Int) => Seq(n, n + 10))
-    Describe.describe(mapped.plan, QueryContext.compatibility) shouldBe Option
-      .empty[Describe.Described]
+    ColumnarPlanner.lower(mapped.plan, QueryContext.compatibility).isEmpty shouldBe true
     ColumnarPlanner.lower(scanned.plan).isDefined shouldBe true
     mapped.plan match
       case Plan.FlatMapOp(source, f) =>
@@ -83,8 +81,7 @@ class TestRowBoundary
   "an int-pair scan under flatMapValues" should "publish the scan and match the row function" in {
     val scanned = scanPairs
     val mapped = scanned.flatMapValues((value: Int) => Seq(value, value + 1))
-    Describe.describe(mapped.plan, QueryContext.compatibility) shouldBe Option
-      .empty[Describe.Described]
+    ColumnarPlanner.lower(mapped.plan, QueryContext.compatibility).isEmpty shouldBe true
     ColumnarPlanner.lower(scanned.plan).isDefined shouldBe true
     mapped.plan match
       case Plan.FlatMapValuesOp(source, f) =>
@@ -104,8 +101,7 @@ class TestRowBoundary
     val scanned = nullValue
     val mapped =
       scanned.filterValues((value: Int) => value >= 0).flatMapValues((value: Int) => Seq(value))
-    Describe.describe(mapped.plan, QueryContext.compatibility) shouldBe Option
-      .empty[Describe.Described]
+    ColumnarPlanner.lower(mapped.plan, QueryContext.compatibility).isEmpty shouldBe true
     mapped.plan match
       case Plan.FlatMapValuesOp(source, f) =>
         RowBoundary.flatMapValues(source, f, QueryContext.compatibility).shouldBeEmpty
@@ -116,8 +112,7 @@ class TestRowBoundary
   "an int scan under sortBy" should "publish the scan and match the row order" in {
     val scanned = unsortedInts
     val sorted = scanned.sortBy((n: Int) => n)
-    Describe.describe(sorted.plan, QueryContext.compatibility) shouldBe Option
-      .empty[Describe.Described]
+    ColumnarPlanner.lower(sorted.plan, QueryContext.compatibility).isEmpty shouldBe true
     ColumnarPlanner.lower(scanned.plan).isDefined shouldBe true
     sorted.plan match
       case Plan.SortByOp(source, keyFunc, ordering) =>
@@ -140,8 +135,7 @@ class TestRowBoundary
     val scanned = nullKey
     val sorted =
       scanned.filterKeys((key: Int) => key >= 0).sortBy((pair: (Int, Int)) => pair._1)
-    Describe.describe(sorted.plan, QueryContext.compatibility) shouldBe Option
-      .empty[Describe.Described]
+    ColumnarPlanner.lower(sorted.plan, QueryContext.compatibility).isEmpty shouldBe true
     sorted.plan match
       case Plan.SortByOp(source, keyFunc, ordering) =>
         RowBoundary.sortBy(source, keyFunc, ordering, QueryContext.compatibility).shouldBeEmpty
@@ -155,8 +149,7 @@ class TestRowBoundary
     val left = pairScan
     val right = latePairs
     val grouped = left.cogroup(right)
-    Describe.describe(grouped.plan, QueryContext.compatibility) shouldBe Option
-      .empty[Describe.Described]
+    ColumnarPlanner.lower(grouped.plan, QueryContext.compatibility).isEmpty shouldBe true
     ColumnarPlanner.lower(left.plan).isDefined shouldBe true
     ColumnarPlanner.lower(right.plan).isDefined shouldBe true
     grouped.plan match
@@ -184,8 +177,7 @@ class TestRowBoundary
     val left = nullKey.filterKeys((key: Int) => key >= 0)
     val right = DistCollection.ofIntPairs(Array(1), Array(40), 1)
     val grouped = left.cogroup(right)
-    Describe.describe(grouped.plan, QueryContext.compatibility) shouldBe Option
-      .empty[Describe.Described]
+    ColumnarPlanner.lower(grouped.plan, QueryContext.compatibility).isEmpty shouldBe true
     grouped.plan match
       case Plan.CoGroupOp(leftPlan, rightPlan) =>
         RowBoundary.cogroup(leftPlan, rightPlan, QueryContext.compatibility).shouldBeEmpty
@@ -223,8 +215,7 @@ class TestRowBoundary
   "an int-pair scan under mapValues to string" should "publish the scan and match the row map" in {
     val scanned = scanPairs
     val mapped = scanned.mapValues((value: Int) => value.toString)
-    Describe.describe(mapped.plan, QueryContext.compatibility) shouldBe Option
-      .empty[Describe.Described]
+    ColumnarPlanner.lower(mapped.plan, QueryContext.compatibility).isEmpty shouldBe true
     ColumnarPlanner.lower(mapped.plan).isDefined shouldBe false
     ColumnarPlanner.lower(scanned.plan).isDefined shouldBe true
     mapped.plan match
@@ -245,8 +236,7 @@ class TestRowBoundary
   "an int scan under map to string" should "publish the scan and match the row map" in {
     val scanned = scanInts
     val mapped = scanned.map((n: Int) => n.toString)
-    Describe.describe(mapped.plan, QueryContext.compatibility) shouldBe Option
-      .empty[Describe.Described]
+    ColumnarPlanner.lower(mapped.plan, QueryContext.compatibility).isEmpty shouldBe true
     ColumnarPlanner.lower(mapped.plan).isDefined shouldBe false
     ColumnarPlanner.lower(scanned.plan).isDefined shouldBe true
     mapped.plan match
@@ -267,18 +257,16 @@ class TestRowBoundary
   "an int mapValues" should "still lower as MapValue" in {
     val scanned = pairScan
     val mapped = scanned.mapValues((value: Int) => value + 1)
-    ColumnarPlanner.lower(mapped.plan).isDefined shouldBe true
-    Describe.describe(mapped.plan, QueryContext.compatibility).map(_.choice) shouldBe Some(
-      KernelChoice.MapValue,
-    )
+    ColumnarPlanner.lower(mapped.plan) match
+      case Some(_: PhysicalOp.MapValue) => succeed
+      case other => fail(s"expected a MapValue root, got $other")
   }
 
   "a null key on filterKeys under mapValues to string" should "stay on the row plan" in {
     val scanned = nullKey
     val mapped =
       scanned.filterKeys((key: Int) => key >= 0).mapValues((value: Int) => value.toString)
-    Describe.describe(mapped.plan, QueryContext.compatibility) shouldBe Option
-      .empty[Describe.Described]
+    ColumnarPlanner.lower(mapped.plan, QueryContext.compatibility).isEmpty shouldBe true
     mapped.plan match
       case Plan.MapValuesOp(source, f) =>
         RowBoundary.mapValues(source, f, QueryContext.compatibility).shouldBeEmpty
@@ -296,8 +284,7 @@ class TestRowBoundary
     }.toMap
 
   private def refuse(mapped: DistCollection[(Int, Int)]): Unit =
-    Describe.describe(mapped.plan, QueryContext.compatibility) shouldBe Option
-      .empty[Describe.Described]
+    ColumnarPlanner.lower(mapped.plan, QueryContext.compatibility).isEmpty shouldBe true
     mapped.plan match
       case Plan.FlatMapOp(source, f) =>
         RowBoundary.flatMap(source, f, QueryContext.compatibility).shouldBeEmpty

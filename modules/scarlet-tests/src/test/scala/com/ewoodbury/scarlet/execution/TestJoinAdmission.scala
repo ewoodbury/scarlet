@@ -66,13 +66,21 @@ class TestJoinAdmission
       left.sortMergeJoin(right),
     ).foreach { joined =>
       val counted = joined.countByKey
-      val described = published(counted.plan, KernelChoice.CountThroughProbe)
-      described.root.shape should include("CountByKey(HashJoin(")
-      described.root.shape should not include "Project"
+      val root = published(counted.plan)
+      root match
+        case PhysicalOp.Agg(
+              PhysicalOp.TypedJoin(_, _, KernelChoice.HashJoin, _, _),
+              AggForm.CountByKey,
+              _,
+            ) =>
+          succeed
+        case other => fail(s"expected count-through-probe, got ${other.shape}")
+      root.shape should include("CountByKey(HashJoin(")
+      root.shape should not include "Project"
       val columnar = counted.collect().toMap
       columnar shouldBe row(counted.collect().toMap)
       val checksum = CrossEngineShapes.pairChecksum(columnar)
-      println(s"countByKey ${described.root.shape} checksum $checksum tag ${described.choice.tag}")
+      println(s"countByKey ${root.shape} checksum $checksum")
       checksum shouldBe CrossEngineShapes.pairChecksum(row(counted.collect()))
     }
   }
@@ -84,13 +92,17 @@ class TestJoinAdmission
     val projected = joined.map { case (key, pair) => (key, pair._1.toLong) }
     Layout.known(lowered(projected.plan)) shouldBe Layout.AssumedIntLong
     val summed = projected.reduceByKey((leftSum: Long, rightSum: Long) => leftSum + rightSum)
-    val described = published(summed.plan, KernelChoice.IntLongProjectSum)
-    described.root.shape shouldBe
+    val root = published(summed.plan)
+    root match
+      case PhysicalOp.Agg(_, AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntLongSum), _) =>
+        succeed
+      case other => fail(s"expected an int-long sum aggregate, got ${other.shape}")
+    root.shape shouldBe
       "HashAggregate(Exchange(Project(HashJoin(Exchange(Scan), Exchange(Scan)))))"
     val columnar = summed.collect().toMap
     columnar shouldBe row(summed.collect().toMap)
     val checksum = CrossEngineShapes.sumChecksum(columnar)
-    println(s"reduceByKey over join checksum $checksum tag ${described.choice.tag}")
+    println(s"reduceByKey over join checksum $checksum")
     checksum shouldBe CrossEngineShapes.sumChecksum(row(summed.collect()))
     val longest =
       projected.reduceByKey((leftSum: Long, rightSum: Long) => math.max(leftSum, rightSum))
@@ -167,8 +179,8 @@ class TestJoinAdmission
     val left = pairs(Array(1, 2), Array(10, 20))
     val right = pairs(Array(1, 2), Array(100, 200))
     val summed = left.join(right).sumJoinLeft
-    val described = published(summed.plan, KernelChoice.JoinProbeSum)
-    described.root.shape shouldBe "JoinProbeSumLeft(Exchange(Scan), Exchange(Scan))"
+    val root = published(summed.plan)
+    root.shape shouldBe "JoinProbeSumLeft(Exchange(Scan), Exchange(Scan))"
     summed.collect().toMap shouldBe row(summed.collect().toMap)
   }
 
@@ -200,13 +212,14 @@ class TestJoinAdmission
       case other => fail(s"join bound was $other")
     bound.output should not be Layout.AssumedIntLong
 
-  /** Tag and a published batch. A row checksum still matches after [[ColumnarFallback]]. */
-  private def published(plan: Plan[_], tag: KernelChoice): Describe.Described =
-    val described =
-      Describe.describe(plan, QueryContext.compatibility).getOrElse(fail("plan did not lower"))
-    described.choice shouldBe tag
+  /**
+   * The lowered root and a published batch. A row checksum still matches after
+   * [[ColumnarFallback]].
+   */
+  private def published(plan: Plan[_]): PhysicalOp =
+    val root = lowered(plan)
     TypedActs.tryRun(plan).isDefined shouldBe true
-    described
+    root
 
   @SuppressWarnings(
     Array(

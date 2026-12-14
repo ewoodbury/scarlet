@@ -8,7 +8,6 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink}
 import com.ewoodbury.scarlet.core.ScarletConf
-import com.ewoodbury.scarlet.execution.schema.{Describe, KernelChoice}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
@@ -853,12 +852,10 @@ class TestColumnarActions
     armColumnar()
     ColumnarPlanner.partitioning(strings.plan).shouldBeEmpty
     ColumnarPlanner.partitioning(widened.plan).isDefined shouldBe true
-    val described =
-      Describe
-        .describe(widened.plan, QueryContext.compatibility)
-        .getOrElse(fail("mapValues to long did not lower"))
-    described.choice shouldBe KernelChoice.IntLongMapValue
-    described.root.shape shouldBe "IntLongMapValue(Scan)"
+    val root = ColumnarPlanner
+      .lower(widened.plan, QueryContext.compatibility)
+      .getOrElse(fail("mapValues to long did not lower"))
+    root.shape shouldBe "IntLongMapValue(Scan)"
     TypedActs.tryRun(widened.plan).isDefined shouldBe true
     val collected = ColumnMetrics.withSink(new CountingSink) {
       val rows = strings.collect()

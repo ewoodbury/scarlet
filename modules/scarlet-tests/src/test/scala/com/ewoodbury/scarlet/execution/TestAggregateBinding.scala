@@ -5,13 +5,13 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.{AggKind, Partition, Plan, TypedAggregate, TypedJoin}
 import com.ewoodbury.scarlet.execution.schema.ColumnBinding.{Operator, ReducerWitness}
-import com.ewoodbury.scarlet.execution.schema.{Describe, KernelChoice}
+import com.ewoodbury.scarlet.execution.schema.KernelChoice
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
- * The three aggregate parents lower through [[ColumnarPlanner.lower]]: the root shape and
- * [[Describe.tag]] pin the kernel [[AggregateBinding]] chose, and a plan that stays [[scala.None]]
- * is one the binder refused. A slot filter is peeled only when selection steps exist; `countByKey`
+ * The three aggregate parents lower through [[ColumnarPlanner.lower]]: the root shape and the
+ * stored form pin the kernel [[AggregateBinding]] chose, and a plan that stays [[scala.None]] is
+ * one the binder refused. A slot filter is peeled only when selection steps exist; `countByKey`
  * keeps today's root, which still holds the filter. Two binder-only facts stay: the key filter
  * over an int-long project is not asked for the project underneath, and a reduce over the join's
  * three columns has no arm. Neither is a root shape.
@@ -44,7 +44,6 @@ class TestAggregateBinding extends AnyFlatSpec with Matchers:
     val plan = TypedAggregate.count(pairs)
     val root = lowered(plan)
     root.shape shouldBe "CountByKey(Exchange(Scan))"
-    Describe.tag(root) shouldBe KernelChoice.CountByKey
   }
 
   it should "keep a compiled key filter on today's count" in {
@@ -83,14 +82,24 @@ class TestAggregateBinding extends AnyFlatSpec with Matchers:
       .shouldBeEmpty
     val root = lowered(plan)
     root.shape shouldBe "CountByKey(HashJoin(Exchange(Scan), Exchange(Scan)))"
-    Describe.tag(root) shouldBe KernelChoice.CountThroughProbe
+    root match
+      case PhysicalOp.Agg(
+            PhysicalOp.TypedJoin(_, _, KernelChoice.HashJoin, _, _),
+            AggForm.CountByKey,
+            _,
+          ) =>
+        succeed
+      case other => fail(s"expected count-through-probe, got $other")
   }
 
   "reduceByKey" should "tag an int-long project only when the reducer adds longs" in {
     val summed = lowered(TypedAggregate.reduce(projected, addLongs))
     summed.shape shouldBe
       "HashAggregate(Exchange(Project(HashJoin(Exchange(Scan), Exchange(Scan)))))"
-    Describe.tag(summed) shouldBe KernelChoice.IntLongProjectSum
+    summed match
+      case PhysicalOp.Agg(_, AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntLongSum), _) =>
+        succeed
+      case other => fail(s"expected an int-long sum aggregate, got $other")
     val longest = (left: Long, right: Long) => math.max(left, right)
     ColumnarPlanner.lower(TypedAggregate.reduce(projected, longest)).shouldBeEmpty
   }
@@ -108,7 +117,6 @@ class TestAggregateBinding extends AnyFlatSpec with Matchers:
     val probe = DistCollection(joined).sumJoinLeft.plan
     val root = lowered(probe)
     root.shape shouldBe "JoinProbeSumLeft(Exchange(Scan), Exchange(Scan))"
-    Describe.tag(root) shouldBe KernelChoice.JoinProbeSum
   }
 
   it should "admit a slot stack above mapIntKey and leave the filter plan empty" in {
@@ -118,22 +126,22 @@ class TestAggregateBinding extends AnyFlatSpec with Matchers:
     ColumnarPlanner.lower(twice).shouldBeEmpty
     val counted = lowered(TypedAggregate.count(twice))
     counted.shape shouldBe "CountByKey(Exchange(FilterKey(FilterKey(MapKey(Scan)))))"
-    Describe.tag(counted) shouldBe KernelChoice.CountByKey
     val reduced = lowered(
       TypedAggregate.reduce(twice, (left: Int, right: Int) => left + right),
     )
     reduced.shape shouldBe "HashAggregate(Exchange(FilterKey(FilterKey(MapKey(Scan)))))"
-    Describe.tag(reduced) shouldBe KernelChoice.IntHashAggregate
+    reduced match
+      case PhysicalOp.Agg(_, AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntHash), _) =>
+        succeed
+      case other => fail(s"expected an int hash aggregate, got $other")
     val summed = lowered(TypedAggregate.plan[(Int, Int, Long)](twice, AggKind.CountSumInt))
     summed.shape shouldBe "CountSum(Exchange(FilterKey(FilterKey(MapKey(Scan)))))"
-    Describe.tag(summed) shouldBe KernelChoice.CountSum
   }
 
   "countSumByKey" should "keep today's int root" in {
     val plan = TypedAggregate.plan[(Int, Int, Long)](pairs, AggKind.CountSumInt)
     val root = lowered(plan)
     root.shape shouldBe "CountSum(Exchange(Scan))"
-    Describe.tag(root) shouldBe KernelChoice.CountSum
   }
 
   it should "keep long and string counts" in {

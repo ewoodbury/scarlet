@@ -6,7 +6,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
-import com.ewoodbury.scarlet.execution.schema.{ColumnBinding, Describe}
+import com.ewoodbury.scarlet.execution.schema.ColumnBinding
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /** Shared int-pair widening sources and conf switches for the foundation chain and lock suites. */
@@ -37,8 +37,8 @@ trait FoundationPaths
   protected def widened: DistCollection[(Int, Long)] =
     intPairs.mapValues[Int, Int, Long]((value: Int) => value.toLong)
 
-  protected def describe(plan: Plan[_]): Describe.Described =
-    Describe.describe(plan, QueryContext.compatibility).getOrElse(fail("plan did not lower"))
+  protected def lowered(plan: Plan[_]): PhysicalOp =
+    ColumnarPlanner.lower(plan, QueryContext.compatibility).getOrElse(fail("plan did not lower"))
 
   /** Columnar execution on for one collect, then the previous conf. */
   protected def columnar[A](body: => A): A =

@@ -7,14 +7,13 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink}
 import com.ewoodbury.scarlet.core.ScarletConf
-import com.ewoodbury.scarlet.execution.schema.Describe
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
  * `countByKey` under `mapPartitions` keeps the count batch.
  *
- * The tail does not lower. [[Describe.describe]] has no tag for it, and the tag is not the route.
- * A whole-plan row rerun matches the checksum and publishes nothing. The bound child has to
+ * The tail does not lower. [[ColumnarPlanner.lower]] has no root for it, and the tag is not the
+ * route. A whole-plan row rerun matches the checksum and publishes nothing. The bound child has to
  * publish a batch. `countByKey` of an `Int => Long` `mapValues` lowers the same way, and that tail
  * keeps the count batch. `take` is not this shape.
  */
@@ -38,8 +37,7 @@ class TestMixedTail
   "countByKey under mapPartitions" should "publish the count batch and match rows" in {
     val counted = mixedPairs.countByKey
     val tailed = bump(counted)
-    Describe.describe(tailed.plan, QueryContext.compatibility) shouldBe Option
-      .empty[Describe.Described]
+    ColumnarPlanner.lower(tailed.plan, QueryContext.compatibility).isEmpty shouldBe true
     ColumnarPlanner.lower(tailed.plan) shouldBe Option.empty[PhysicalOp]
     ColumnarPlanner.lower(counted.plan).isDefined shouldBe true
 
@@ -67,8 +65,7 @@ class TestMixedTail
   "countByKey of Int => Long under mapPartitions" should "publish the count batch and match rows" in {
     val counted = mixedPairs.mapValues[Int, Int, Long]((value: Int) => value.toLong).countByKey
     val tailed = bump(counted)
-    Describe.describe(tailed.plan, QueryContext.compatibility) shouldBe Option
-      .empty[Describe.Described]
+    ColumnarPlanner.lower(tailed.plan, QueryContext.compatibility).isEmpty shouldBe true
     ColumnarPlanner.lower(counted.plan).map(_.shape) shouldBe Some(
       "CountByKey(Exchange(IntLongMapValue(Scan)))",
     )
