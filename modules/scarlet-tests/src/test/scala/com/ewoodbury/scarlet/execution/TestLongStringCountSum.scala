@@ -1,6 +1,4 @@
 package com.ewoodbury.scarlet.execution
-
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -15,25 +13,9 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * A null key is dropped. A null value is counted and not added. An empty string is a present key.
  * Zero stays a key and a value. Generic `groupByKey.map` does not lower to these nodes.
  */
-class TestLongStringCountSum
-    extends AnyFlatSpec
-    with Matchers
-    with BeforeAndAfterEach
-    with ConfLifecycle:
+class TestLongStringCountSum extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
 
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(
-      originalConf.copy(
-        columnarExecution = true,
-        columnarBatchSize = 8192,
-        threadPoolSize = 2,
-        defaultShufflePartitions = 4,
-        spillEnabled = true,
-      ),
-    )
-    ScarletRuntime.get.shuffle.clear()
+  override protected def testSpillEnabled: Boolean = true
 
   "countSumByLongKey" should "fold an owned scan, including zero and a negative key" in {
     val data = DistCollection.ofLongPairs(

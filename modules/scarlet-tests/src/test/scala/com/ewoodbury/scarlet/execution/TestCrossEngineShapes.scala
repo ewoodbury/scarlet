@@ -1,7 +1,6 @@
 package com.ewoodbury.scarlet.execution
 import java.util.concurrent.atomic.AtomicInteger
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -20,11 +19,9 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * `filter-joinagg`, which also keeps right values below 50 and then sums by the join key. The
  * generic value sort still declines; `sortByIntValueDesc` lowers.
  */
-class TestCrossEngineShapes
-    extends AnyFlatSpec
-    with Matchers
-    with BeforeAndAfterEach
-    with ConfLifecycle:
+class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
+
+  override protected def testSpillEnabled: Boolean = true
 
   private val add: (Int, Int) => Int = _ + _
 
@@ -47,20 +44,6 @@ class TestCrossEngineShapes
   // Each source partition has four rows. The largest values are the last two of partition 1.
   private val topKeys = Array(4, 7, 8, 3, 5, 6, 1, 2)
   private val topValues = Array(10, 1, -1, 8, 9, 7, 100, 99)
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(
-      originalConf.copy(
-        columnarExecution = true,
-        columnarBatchSize = 8192,
-        threadPoolSize = 2,
-        defaultShufflePartitions = 4,
-        spillEnabled = true,
-      ),
-    )
-    ScarletRuntime.get.shuffle.clear()
 
   "filter-distinct" should "count the surviving keys" in {
     val data = filtered(groupKeys, groupValues)

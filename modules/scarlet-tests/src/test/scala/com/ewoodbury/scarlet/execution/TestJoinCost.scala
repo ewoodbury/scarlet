@@ -1,11 +1,10 @@
 package com.ewoodbury.scarlet.execution
-import org.scalatest.BeforeAndAfterEach
+
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.*
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
 
 /**
@@ -16,21 +15,7 @@ import com.ewoodbury.scarlet.support.Check
  * rule. A wide join uses the same threshold. An unhinted inner join with two known counts puts the
  * smaller side on the right and projects back to the original output.
  */
-class TestJoinCost extends AnyFlatSpec with Matchers with BeforeAndAfterEach with ConfLifecycle:
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(
-      originalConf.copy(
-        columnarExecution = true,
-        columnarBatchSize = 8192,
-        threadPoolSize = 2,
-        defaultShufflePartitions = 4,
-        spillEnabled = false,
-      ),
-    )
-    ScarletRuntime.get.shuffle.clear()
+class TestJoinCost extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
 
   "an int join" should "broadcast a small build and hash a build over the threshold" in {
     val left = DistCollection.ofIntPairs(Array(1, 2, 1), Array(10, 20, 11), 2)

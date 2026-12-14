@@ -2,14 +2,12 @@ package com.ewoodbury.scarlet.execution
 
 import java.util.concurrent.atomic.AtomicInteger
 
-import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.columnar.ColumnPipeline.JoinInput
-import com.ewoodbury.scarlet.core.ScarletConf
 import com.ewoodbury.scarlet.execution.BatchColumns.int32
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -25,10 +23,11 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
 class TestSelectionJoin
     extends AnyFlatSpec
     with Matchers
-    with BeforeAndAfterEach
     with RowPathSupport
     with NullIntPair
-    with ConfLifecycle:
+    with ColumnarExecLifecycle:
+
+  override protected def testBatchSize: Int = 2
 
   private val buildKeys = Array(1, 2, -1, 4, Int.MinValue, 1, 2, 1, 4)
   private val buildValues = Array(10, 20, 30, 40, 50, 11, 21, 12, 41)
@@ -60,19 +59,6 @@ class TestSelectionJoin
     "HashJoin(Exchange(Scan), Exchange(FilterValue(FilterKey(Scan))))"
   private val bothShape =
     "HashJoin(Exchange(FilterValue(FilterKey(Scan))), Exchange(FilterValue(FilterKey(Scan))))"
-
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(
-      originalConf.copy(
-        columnarExecution = true,
-        columnarBatchSize = 2,
-        threadPoolSize = 2,
-        defaultShufflePartitions = 4,
-      ),
-    )
-    ScarletRuntime.get.shuffle.clear()
 
   "a two-filter inner join" should "match the row path and skip the compact on the build side" in {
     val keyCalls = new AtomicInteger

@@ -1,10 +1,7 @@
 package com.ewoodbury.scarlet.execution
-import org.scalatest.BeforeAndAfterEach
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.ScarletConf
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
  * Long, string and int value sorts as one [[TypedCase]] table.
@@ -14,21 +11,9 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * are avoided so the sampled row partitioner and the rank split must agree. A `decline` row pins
  * no lowering and still checks its rows on both paths.
  */
-class TestLongStringValueSort extends TypedCaseSuite with BeforeAndAfterEach with ConfLifecycle:
+class TestLongStringValueSort extends TypedCaseSuite with ColumnarExecLifecycle:
 
-  override def beforeEach(): Unit =
-    super.beforeEach()
-    ExecutionModuleSupport.initialize()
-    ScarletConf.set(
-      originalConf.copy(
-        columnarExecution = true,
-        columnarBatchSize = 8192,
-        threadPoolSize = 2,
-        defaultShufflePartitions = 4,
-        spillEnabled = true,
-      ),
-    )
-    ScarletRuntime.get.shuffle.clear()
+  override protected def testSpillEnabled: Boolean = true
 
   private def owned = DistCollection.ofLongPairs(
     Array(5L, 1L, 3L, 8L, 2L, 0L, 7L, 4L, 6L, 9L),
