@@ -95,7 +95,7 @@ private[execution] object JoinProbeAggregate:
           Some(Plan.JoinStrategy.Broadcast) =>
         true
 
-  /** Shuffle-hash and sort-merge. Broadcast is [[JoinArms.broadcastSum]], not an exchange. */
+  /** Shuffle-hash and sort-merge. Broadcast is [[RunJoin.broadcastSum]], not an exchange. */
   private def admitsShuffled(strategy: Option[Plan.JoinStrategy]): Boolean =
     strategy match
       case None | Some(Plan.JoinStrategy.ShuffleHash) | Some(Plan.JoinStrategy.SortMerge) =>
@@ -129,10 +129,10 @@ private[execution] object JoinProbeAggregate:
       (strategy, leftChild, rightChild) match
         case (Some(Plan.JoinStrategy.Broadcast), leftOp, rightOp)
             if bare(leftOp) && bare(rightOp) =>
-          JoinArms.broadcastSum(leftOp, rightOp, kernel, ordinals)
+          RunJoin.broadcastSum(leftOp, rightOp, kernel, ordinals)
         case (shuffled, PhysicalOp.Exchange(leftOp), PhysicalOp.Exchange(rightOp))
             if admitsShuffled(shuffled) =>
-          JoinArms.sum(leftOp, rightOp, kernel, ordinals)
+          RunJoin.sum(leftOp, rightOp, kernel, ordinals)
         case _ =>
           throw new IllegalStateException("join probe sum is a witnessed reduce over an int join")
     case _ =>

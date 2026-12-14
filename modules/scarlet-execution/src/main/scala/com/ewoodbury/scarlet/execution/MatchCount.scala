@@ -30,7 +30,7 @@ private[execution] object MatchCount:
             ),
           ) if PlanJoin.acceptsShuffleHash(hint) =>
         Some(
-          JoinArms.count(
+          RunJoin.count(
             leftOp,
             rightOp,
             None,

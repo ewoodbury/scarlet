@@ -9,7 +9,7 @@ import RunNarrow.{longPairsOf, pairsOf}
 /**
  * Count-sum after the child is published.
  *
- * The int path stays in [[CountSumArms]], including the owned fold. Long, string, and int-long
+ * The int path stays in [[RunAggregate]], including the owned fold. Long, string, and int-long
  * read the batches the child already published, refuse a partition selector, and pass the planner
  * width, parallelism, and batch size. A null key is dropped. A null value is counted and not
  * added.
@@ -38,7 +38,7 @@ private[execution] object CountSumColumns:
       ordinals: Set[Int],
   ): Columns = op match
     case PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountSum, AggKind.CountSumInt) =>
-      CountSumArms.columns(child, selectedPartition, preserveAbsence, ordinals)
+      RunAggregate.countSumColumns(child, selectedPartition, preserveAbsence, ordinals)
     case PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.LongCountSum, AggKind.CountSumLong) =>
       published(child, selectedPartition, preserveAbsence, ordinals)(
         longPairsOf,

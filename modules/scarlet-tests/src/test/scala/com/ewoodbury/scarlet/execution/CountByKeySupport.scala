@@ -32,7 +32,7 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
                 AggForm.CountByKey,
                 AggKind.CountByKey,
               ) =>
-            CountByKeyArms.folds(child, ColumnUse.ordinals(op))
+            RunCount.folds(child, ColumnUse.ordinals(op))
           case _ => false
       case None => false
 

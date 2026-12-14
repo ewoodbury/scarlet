@@ -9,7 +9,7 @@ import Executor.Columns
  *
  * Owned int-pair sides publish `build.stored(k) * probe.stored(k)` from the tables
  * [[IntPairFilterEncode.tryTables]] already fills. Those products are not summed. Any other pair
- * of sides offers the join key through [[JoinArms.projectCount]].
+ * of sides offers the join key through [[RunJoin.projectCount]].
  * [[com.ewoodbury.scarlet.columnar.JoinWrite]] is not called. A filter above the join is a
  * different plan.
  */
@@ -25,7 +25,7 @@ private[execution] object JoinCountByKey:
       case Some((build, probe)) => Columns.Pairs(Vector(pairs(build, probe)))
       case None =>
         Columns.Pairs(
-          JoinArms.projectCount(
+          RunJoin.projectCount(
             leftOp,
             rightOp,
             preserveAbsence,

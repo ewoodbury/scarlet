@@ -49,7 +49,7 @@ private[execution] object JoinValueSum:
             hint,
           ) if PlanJoin.acceptsShuffleHash(hint) =>
         Some(
-          JoinArms.sumValuePair(
+          RunJoin.sumValuePair(
             leftOp,
             rightOp,
             None,
