@@ -5,14 +5,14 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, TypedSet}
+import com.ewoodbury.scarlet.execution.PlanInfo.Operator
 import com.ewoodbury.scarlet.execution.schema.*
-import com.ewoodbury.scarlet.execution.schema.ColumnBinding.Operator
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
  * `union` lowers through [[ColumnarPlanner.lower]]: the shape string and the [[PhysicalOp.Union]]
- * root pin the kernel [[ColumnBinding]] tagged for both children, and a plan that stays
+ * root pin the kernel [[PlanInfo]] tagged for both children, and a plan that stays
  * [[scala.None]] is one the binder refused. The same [[PhysicalOp.Kind]] with two layouts stays
  * unbound. A join-probe sum is [[KindTable.ProbeSum]]; a triple project is [[KindTable.AssumedIntLong]];
  * that union stays unbound and the row path keeps the result. The binder-only facts stay here: the
@@ -32,7 +32,7 @@ class TestUnionBinding
     ExecutionModuleSupport.initialize()
     ScarletConf.set(originalConf.copy(columnarExecution = true, threadPoolSize = 1))
     ScarletRuntime.get.shuffle.clear()
-    ColumnBinding.resetChooseCallsForTest()
+    PlanInfo.resetChooseCallsForTest()
 
   override def afterEach(): Unit =
     ScarletRuntime.get.shuffle.clear()
@@ -58,7 +58,7 @@ class TestUnionBinding
     val longs = DistCollection.ofLongPairs(Array(1L), Array(10L), 1).plan
     ColumnarPlanner.lower(TypedSet.union[(Int, Int)](ints, erase(longs))) shouldBe
       Option.empty[PhysicalOp]
-    ColumnBinding.chooseCallsForTest should be > 0
+    PlanInfo.chooseCallsForTest should be > 0
   }
 
   it should "refuse one kind when the two layouts differ" in {
@@ -70,7 +70,7 @@ class TestUnionBinding
     projected.kind shouldBe scan.kind
     KindTable.known(projected) shouldBe KindTable.AssumedIntLong
     KindTable.known(scan) should not be KindTable.known(projected)
-    ColumnBinding.resetChooseCallsForTest()
+    PlanInfo.resetChooseCallsForTest()
     PlanSort
       .lower(
         leftPlan,
@@ -78,9 +78,9 @@ class TestUnionBinding
         childFor(leftPlan, projected, scan),
       )
       .shouldBeEmpty
-    ColumnBinding.chooseCallsForTest should be > 0
-    ColumnBinding.asked(projected, Operator.Union) shouldBe Some(KernelChoice.Union)
-    ColumnBinding.asked(scan, Operator.Union) shouldBe Some(KernelChoice.Union)
+    PlanInfo.chooseCallsForTest should be > 0
+    PlanInfo.asked(projected, Operator.Union) shouldBe Some(KernelChoice.Union)
+    PlanInfo.asked(scan, Operator.Union) shouldBe Some(KernelChoice.Union)
   }
 
   it should "keep a join-probe sum union a triple project on the row path" in {
@@ -100,11 +100,11 @@ class TestUnionBinding
     val right = DistCollection.ofIntPairs(Array(1), Array(100), 1)
     val inner = left.join(right).plan
     val outer = left.leftOuterJoin(right).plan
-    ColumnBinding.resetChooseCallsForTest()
+    PlanInfo.resetChooseCallsForTest()
     ColumnarPlanner.lower(
       TypedSet.union[(Int, (Int, Int))](inner, erase(outer)),
     ) shouldBe Option.empty[PhysicalOp]
-    ColumnBinding.chooseCallsForTest should be > 0
+    PlanInfo.chooseCallsForTest should be > 0
   }
 
   it should "keep a union of two left outer joins" in {
@@ -145,9 +145,9 @@ class TestUnionBinding
    * `Int32` columns. [[onRows]] asks the binder.
    */
   private def onRows(united: DistCollection[(Int, Long)]): Unit =
-    ColumnBinding.resetChooseCallsForTest()
+    PlanInfo.resetChooseCallsForTest()
     val lowered = ColumnarPlanner.lower(united.plan)
-    ColumnBinding.chooseCallsForTest should be > 0
+    PlanInfo.chooseCallsForTest should be > 0
     val expected = row(united.collect().toList)
     lowered match
       case Some(op) =>

@@ -1,8 +1,8 @@
 package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.core.{AggKind, JoinPlace, Plan, Rel}
+import com.ewoodbury.scarlet.execution.PlanInfo.{Operator, ReducerWitness}
 import com.ewoodbury.scarlet.execution.schema.*
-import com.ewoodbury.scarlet.execution.schema.ColumnBinding.{Operator, ReducerWitness}
 
 /**
  * The join planner: class choice from the key column types and the strategy hint, the join node
@@ -402,21 +402,21 @@ private[execution] object PlanJoin:
    * stays on the child [[PlanAggregate.count]] sees, and this does not drop it.
    */
   def countThroughProbe(child: PhysicalOp): Option[PhysicalOp] =
-    val bound = Bound.of(child, Vector.empty, ReducerWitness.NotApplicable)
+    val bound = PlanInfo.Bound.of(child, Vector.empty, ReducerWitness.NotApplicable)
     probeChoice(bound) match
       case Some(KernelChoice.CountThroughProbe) =>
         probeHashed(child).map(PhysicalOp.Agg(_, AggForm.CountByKey, AggKind.CountByKey))
       case _ => None
 
-  /** Tag [[ColumnBinding]] returns for a join [[Bound]]. [[Output.Opaque]] is no tag. */
-  private def probeChoice(bound: Bound): Option[KernelChoice] = bound.output match
+  /** Tag [[PlanInfo]] returns for a join [[Bound]]. [[Output.Opaque]] is no tag. */
+  private def probeChoice(bound: PlanInfo.Bound): Option[KernelChoice] = bound.output match
     case Output.Columns(columns) =>
-      ColumnBinding.choose(
+      PlanInfo.choose(
         columns,
         Operator.CountByKey,
         bound.reducer,
-        Bound.nulls(bound),
-        Bound.side(bound),
+        PlanInfo.Bound.nulls(bound),
+        PlanInfo.Bound.side(bound),
       )
     case Output.IntLongPairs(_) | Output.Opaque(_) => None
 
@@ -437,3 +437,36 @@ private[execution] object PlanJoin:
         ) =>
       Some(join)
     case other => hashedInner(other)
+
+  // Binder table rows for this family, asked through [[PlanInfo.choose]].
+  /**
+   * `(Int32, Int32, Int32)` under [[NullPolicy.Present]] or [[NullPolicy.Nullable]].
+   *
+   * [[NullPolicy.Absence]] does not match. [[declined]] already refused that column, so an outer
+   * join is not a missing arm of this match.
+   */
+  private[execution] def intJoin(layout: Vector[ColumnLayout]): Boolean = layout match
+    case Vector(key, left, right) =>
+      intColumn(key) && intColumn(left) && intColumn(right)
+    case _ => false
+
+  private[execution] def intColumn(column: ColumnLayout): Boolean =
+    (column.columnType, column.nullPolicy) match
+      case (ColumnType.Int32, NullPolicy.Present) => true
+      case (ColumnType.Int32, NullPolicy.Nullable) => true
+      case (ColumnType.Int32, NullPolicy.Absence) => false
+      case (ColumnType.Int64, _) | (ColumnType.Float64, _) | (ColumnType.Float32, _) |
+          (ColumnType.Bool, _) | (ColumnType.Utf8Dict, _) =>
+        false
+
+  /** `countByKey` of the three int columns. `reduceByKey` of a join is not a project sum. */
+  private[execution] def probeCountTag(operator: Operator): Option[KernelChoice] = operator match
+    case Operator.CountByKey => Some(KernelChoice.CountThroughProbe)
+    case Operator.ReduceByKey | Operator.CountSumByKey | Operator.MapValues |
+        Operator.IntLongMapValue | Operator.TupleMap | Operator.SortByIntKey |
+        Operator.SortByIntValueDesc | Operator.SortByLongKey | Operator.SortByStringKey |
+        Operator.SortByLongValueDesc | Operator.SortByStringValueDesc | Operator.GroupByKey |
+        Operator.Distinct | Operator.Keys | Operator.Values | Operator.Filter |
+        Operator.FilterKeys | Operator.FilterValues | Operator.Project | Operator.Pipeline |
+        Operator.Union | Operator.ExtremumByKey =>
+      None

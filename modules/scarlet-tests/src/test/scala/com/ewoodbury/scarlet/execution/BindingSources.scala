@@ -5,7 +5,6 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.core.ScarletConf
-import com.ewoodbury.scarlet.execution.schema.ColumnBinding
 
 /**
  * Shared pair sources and binder setup for the binding suites that plan-and-shape or binder-ask
@@ -26,7 +25,7 @@ trait BindingSources extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   override def beforeEach(): Unit =
     super.beforeEach()
     ScarletConf.set(originalConf.copy(columnarExecution = true))
-    ColumnBinding.resetChooseCallsForTest()
+    PlanInfo.resetChooseCallsForTest()
 
   override def afterEach(): Unit =
     ScarletConf.set(originalConf)

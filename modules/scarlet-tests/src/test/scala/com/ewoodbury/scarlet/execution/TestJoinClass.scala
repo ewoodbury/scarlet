@@ -15,7 +15,7 @@ import com.ewoodbury.scarlet.execution.schema.{ColumnType, KernelChoice}
  * class. A choice that reads [[PhysicalOp.Kind]] alone returns the int class. A real long-pair
  * join still lowers to [[PhysicalOp.LongHashJoin]]. A real int-pair join still lowers to
  * [[PhysicalOp.HashJoin]]. An outer child and a null source [[ScanLowering]] refuses stay
- * [[scala.None]]. No new outer or null shape is accepted. [[Describe.tag]] is not the check.
+ * [[scala.None]]. No new outer or null shape is accepted. [[PlanInfo.tag]] is not the check.
  */
 class TestJoinClass extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 

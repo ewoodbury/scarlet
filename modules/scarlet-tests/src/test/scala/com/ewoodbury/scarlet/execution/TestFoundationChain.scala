@@ -11,7 +11,7 @@ import com.ewoodbury.scarlet.execution.schema.*
  *
  * An int-pair scan, a value filter that keeps positive values, then `mapValues` to long, lowers to
  * `IntLongMapValue(FilterValue(Scan))`. The stored op class names the kernel, and [[KindTable.known]]
- * is [[Output.IntLongPairs]]. The widening asks [[ColumnBinding.choose]] on the filter child. The
+ * is [[Output.IntLongPairs]]. The widening asks [[PlanInfo.choose]] on the filter child. The
  * collect publishes a batch and matches the row collect. A value filter and a whole-row filter
  * above that chain lower, and so do the same filters above the map with no filter under it. The
  * shape comparison is the whole string.
@@ -20,7 +20,7 @@ class TestFoundationChain extends FoundationPaths:
 
   "a value filter under the widening" should "choose IntLongMapValue and publish a batch" in {
     val mapped = filteredWidened
-    ColumnBinding.resetChooseCallsForTest()
+    PlanInfo.resetChooseCallsForTest()
     val root = ColumnarPlanner
       .lower(mapped.plan)
       .getOrElse(fail("ColumnarPlanner.lower returned None"))
@@ -32,7 +32,7 @@ class TestFoundationChain extends FoundationPaths:
       case _: Output.IntLongPairs => succeed
       case other => fail(s"expected Output.IntLongPairs, got $other")
     KindTable.known(root) should not be KindTable.AssumedIntLong
-    ColumnBinding.chooseCallsForTest should be > 0
+    PlanInfo.chooseCallsForTest should be > 0
     val rows = columnar {
       ColumnMetrics.withSink(new CountingSink) {
         val collected = mapped.collect().toSeq

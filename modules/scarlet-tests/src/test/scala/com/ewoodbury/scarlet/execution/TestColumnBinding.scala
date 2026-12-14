@@ -5,10 +5,10 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.execution.schema.*
 
-import ColumnBinding.{NullAdmission, Operator, ReducerWitness, Side}
+import PlanInfo.{NullAdmission, Operator, ReducerWitness, Side}
 
 /**
- * Truth table for [[ColumnBinding]]. One row is one cell: layout, operator, reducer witness, null
+ * Truth table for [[PlanInfo]]. One row is one cell: layout, operator, reducer witness, null
  * policy, and inner or outer.
  *
  * `Present` and `Nullable` are the policies the pair kernels already accept. A refused scan is
@@ -73,7 +73,7 @@ class TestColumnBinding extends AnyFlatSpec with Matchers:
     byLabel.getOrElse(label, fail(s"missing truth-table row: $label"))
 
   private def decide(row: Cell): Option[KernelChoice] =
-    ColumnBinding.choose(row.layout, row.operator, row.reducer, row.nulls, row.side)
+    PlanInfo.choose(row.layout, row.operator, row.reducer, row.nulls, row.side)
 
   private def columns(
       key: ColumnType,

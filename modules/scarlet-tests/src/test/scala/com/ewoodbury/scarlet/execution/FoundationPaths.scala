@@ -6,7 +6,6 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
-import com.ewoodbury.scarlet.execution.schema.ColumnBinding
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /** Shared int-pair widening sources and conf switches for the foundation chain and lock suites. */
@@ -22,7 +21,7 @@ trait FoundationPaths
     super.beforeEach()
     ScarletConf.set(saved.copy(columnarExecution = true))
     ScarletRuntime.get.shuffle.clear()
-    ColumnBinding.resetChooseCallsForTest()
+    PlanInfo.resetChooseCallsForTest()
 
   override def afterEach(): Unit =
     ScarletRuntime.get.shuffle.clear()

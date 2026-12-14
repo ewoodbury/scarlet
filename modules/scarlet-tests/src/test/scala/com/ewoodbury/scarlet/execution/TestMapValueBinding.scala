@@ -1,12 +1,12 @@
 package com.ewoodbury.scarlet.execution
 import com.ewoodbury.scarlet.core.Plan
+import com.ewoodbury.scarlet.execution.PlanInfo.Operator
 import com.ewoodbury.scarlet.execution.schema.*
-import com.ewoodbury.scarlet.execution.schema.ColumnBinding.Operator
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
  * Same-type `mapValues` lower through [[ColumnarPlanner.lower]]: the shape string and the root
- * class pin the kernel [[ColumnBinding]] tagged. The built class is [[PhysicalOp.MapValue]] for a
+ * class pin the kernel [[PlanInfo]] tagged. The built class is [[PhysicalOp.MapValue]] for a
  * same-type map and [[PhysicalOp.IntLongMapValue]] for `Int => Long`; a plan that stays
  * [[scala.None]] is one the binder refused. The binder-only facts stay here: the
  * [[FunctionWitness]] specialization checks, the ask counters that tell "refused before the ask"
@@ -70,15 +70,15 @@ class TestMapValueBinding extends BindingSources:
 
   it should "leave a string pair widened to long unasked" in {
     lower(Plan.MapValuesOp(stringPairs, (value: Int) => value.toLong)).shouldBeEmpty
-    ColumnBinding.chooseCallsForTest shouldBe 0
+    PlanInfo.chooseCallsForTest shouldBe 0
   }
 
   it should "leave mapValues above an int key map unasked" in {
     val keyed = Plan.MapIntKeyOp(intPairs, (key: Int) => key + 1)
     lower(Plan.MapValuesOp(keyed, (value: Int) => value + 1)).shouldBeEmpty
-    ColumnBinding.chooseCallsForTest shouldBe 0
+    PlanInfo.chooseCallsForTest shouldBe 0
     lower(Plan.MapValuesOp(keyed, (value: Int) => value.toLong)).shouldBeEmpty
-    ColumnBinding.chooseCallsForTest shouldBe 0
+    PlanInfo.chooseCallsForTest shouldBe 0
   }
 
   it should "not build a map value from Kind.Pairs when the binder returns None" in {
@@ -87,14 +87,14 @@ class TestMapValueBinding extends BindingSources:
     child.kind shouldBe PhysicalOp.Kind.Pairs
     KindTable.known(child) shouldBe KindTable.AssumedIntLong
     KindTable.isIntLongProject(child) shouldBe false
-    ColumnBinding.resetChooseCallsForTest()
+    PlanInfo.resetChooseCallsForTest()
     PlanNarrow.mapValue(child, identity[Int]).shouldBeEmpty
-    ColumnBinding.chooseCallsForTest should be > 0
-    ColumnBinding.asked(child, Operator.MapValues).shouldBeEmpty
-    ColumnBinding.resetChooseCallsForTest()
+    PlanInfo.chooseCallsForTest should be > 0
+    PlanInfo.asked(child, Operator.MapValues).shouldBeEmpty
+    PlanInfo.resetChooseCallsForTest()
     PlanNarrow.intLongMapValue(child, (v: Int) => v.toLong).shouldBeEmpty
-    ColumnBinding.chooseCallsForTest should be > 0
-    ColumnBinding.asked(child, Operator.IntLongMapValue).shouldBeEmpty
+    PlanInfo.chooseCallsForTest should be > 0
+    PlanInfo.asked(child, Operator.IntLongMapValue).shouldBeEmpty
   }
 
   private def mapValue(op: PhysicalOp): Unit = op match

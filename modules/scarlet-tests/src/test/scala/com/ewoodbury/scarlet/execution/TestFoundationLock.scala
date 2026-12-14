@@ -12,14 +12,14 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  *
  * The [[PhysicalOp]] class and the stored form name the kernel. A collect that matches the row
  * path is not enough: a kind match can build [[PhysicalOp.IntLongMapValue]] without
- * [[ColumnBinding.choose]], and a widened plan can publish no batch. The row collect is a real run
+ * [[PlanInfo.choose]], and a widened plan can publish no batch. The row collect is a real run
  * with columnar execution off.
  */
 class TestFoundationLock extends FoundationPaths:
 
   "an int-pair mapValues to long" should "choose IntLongMapValue and publish a batch" in {
     val mapped = widened
-    ColumnBinding.resetChooseCallsForTest()
+    PlanInfo.resetChooseCallsForTest()
     val root = lowered(mapped.plan)
     root.shape shouldBe "IntLongMapValue(Scan)"
     root match
@@ -30,7 +30,7 @@ class TestFoundationLock extends FoundationPaths:
       case other => fail(s"expected Output.IntLongPairs, got $other")
     KindTable.known(root) should not be KindTable.AssumedIntLong
     KindTable.known(root) should not be KindTable.ProbeSum
-    ColumnBinding.chooseCallsForTest should be > 0
+    PlanInfo.chooseCallsForTest should be > 0
     val rows = columnar {
       ColumnMetrics.withSink(new CountingSink) {
         val collected = mapped.collect().toSeq
@@ -66,12 +66,12 @@ class TestFoundationLock extends FoundationPaths:
 
   "an int-pair mapValues that stays int" should "choose MapValue and ask the binder" in {
     val mapped = intPairs.mapValues((value: Int) => value + 1)
-    ColumnBinding.resetChooseCallsForTest()
+    PlanInfo.resetChooseCallsForTest()
     val root = lowered(mapped.plan)
     root match
       case _: PhysicalOp.MapValue => succeed
       case other => fail(s"expected MapValue, got $other")
-    ColumnBinding.chooseCallsForTest should be > 0
+    PlanInfo.chooseCallsForTest should be > 0
   }
 
   "a long-pair mapValues" should "choose MapValue and not build IntLongMapValue" in {
@@ -104,9 +104,9 @@ class TestFoundationLock extends FoundationPaths:
 
   "an element map from int to long" should "stay empty and not ask the binder" in {
     val mapped = DistCollection.ofInts(Array(1, 2, 3, 4), 2).map((value: Int) => value.toLong)
-    ColumnBinding.resetChooseCallsForTest()
+    PlanInfo.resetChooseCallsForTest()
     ColumnarPlanner.lower(mapped.plan).shouldBeEmpty
-    ColumnBinding.chooseCallsForTest shouldBe 0
+    PlanInfo.chooseCallsForTest shouldBe 0
   }
 
   "a filter above the widened map" should "lower a value filter and a row filter" in {
@@ -155,7 +155,7 @@ class TestFoundationLock extends FoundationPaths:
     val child = PhysicalOp.MapKey(PhysicalOp.Project(triples, (row: Int) => row), identity[Int])
     child.kind shouldBe PhysicalOp.Kind.Pairs
     KindTable.known(child) shouldBe KindTable.AssumedIntLong
-    ColumnBinding.resetChooseCallsForTest()
+    PlanInfo.resetChooseCallsForTest()
     PlanNarrow.intLongMapValue(child, (v: Int) => v.toLong).shouldBeEmpty
-    ColumnBinding.chooseCallsForTest should be > 0
+    PlanInfo.chooseCallsForTest should be > 0
   }

@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import com.ewoodbury.scarlet.columnar.LogicalType
 import com.ewoodbury.scarlet.core.AggKind
-import com.ewoodbury.scarlet.execution.schema.ColumnBinding.Operator
+import com.ewoodbury.scarlet.execution.PlanInfo.Operator
 import com.ewoodbury.scarlet.execution.schema.{
   ColumnLayout,
   ColumnType,
@@ -137,7 +137,7 @@ private[execution] object KindTable:
   /**
    * True when the child schema is `[Int32, Int64]`.
    *
-   * [[Describe]] does not read this. The stored [[PhysicalOp.HashAggregateTag]] is the ledger
+   * [[PlanInfo]] does not read this. The stored [[PhysicalOp.HashAggregateTag]] is the ledger
    * label. [[KindTable]] does not call this test. [[KindTable.countArm]] still calls [[isIntLong]]
    * on the output schema.
    */
