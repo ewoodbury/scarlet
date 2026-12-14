@@ -190,8 +190,8 @@ class TestFusedPairFold extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     filtered.count() shouldBe 5L
     filtered.values.sum shouldBe 16L
     filtered.keys.sum shouldBe 14L
-    ColumnarPlanner.tryCount(filtered.plan) shouldBe Some(5L)
-    ColumnarPlanner.trySumInt(filtered.values.plan) shouldBe Some(16L)
+    TypedActs.tryCount(filtered.plan) shouldBe Some(5L)
+    TypedActs.trySumInt(filtered.values.plan) shouldBe Some(16L)
     filtered.count() shouldBe twoPassCount(filtered)
     filtered.values.sum shouldBe twoPassSum(filtered, 1)
     filtered.keys.sum shouldBe twoPassSum(filtered, 0)
@@ -398,7 +398,7 @@ class TestFusedPairFold extends AnyFlatSpec with Matchers with BeforeAndAfterEac
       Seq((1, 2), erasedCells(Int.box(3), "nope")),
       1,
     ).filterKeys((_: Int) => true)
-    ColumnarPlanner.tryCount(badValue.plan).shouldBeEmpty
+    TypedActs.tryCount(badValue.plan).shouldBeEmpty
     badValue.count() shouldBe 2L
 
     val badKey = DistCollection(

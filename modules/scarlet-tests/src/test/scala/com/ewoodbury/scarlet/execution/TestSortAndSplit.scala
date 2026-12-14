@@ -102,7 +102,7 @@ class TestSortAndSplit extends SelectionSortSupport:
     a[ColumnarFallback] should be thrownBy {
       val _ = ColumnarInterpreter.interpret(lowered)
     }
-    ColumnarPlanner.tryRun(bad.plan).shouldBeEmpty
+    TypedActs.tryRun(bad.plan).shouldBeEmpty
   }
 
   "sortAndSplitSelected" should "match sortAndSplit of the materialised prefix" in {

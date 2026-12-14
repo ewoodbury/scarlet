@@ -7,8 +7,8 @@ package com.ewoodbury.scarlet.execution
  * `Boolean => Int` by its declared signature. This walker does not look at a project and does not
  * call it. Any project refuses the chain. Filters nest as [[PhysicalOp.Filter]] nodes, one per
  * step, including a single filter. The chain does not enter the element pipeline. A boolean column
- * there throws `IllegalStateException`, and [[ColumnarPlanner.tryRun]] catches only
- * [[ColumnarFallback]]. The predicate cast lives on [[PredicatePlan]].
+ * there throws `IllegalStateException`, and [[Executor.act]] catches only [[ColumnarFallback]].
+ * The predicate cast lives on [[PredicatePlan]].
  */
 private[execution] object BoolPipeline:
 

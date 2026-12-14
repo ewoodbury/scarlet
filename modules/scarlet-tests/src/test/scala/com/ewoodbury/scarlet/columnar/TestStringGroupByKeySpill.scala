@@ -8,7 +8,11 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.row
-import com.ewoodbury.scarlet.execution.{ColumnarPlanner, ExecutionModuleSupport}
+import com.ewoodbury.scarlet.execution.{
+  ColumnarPlanner,
+  ExecutionModuleSupport,
+  TypedActs
+}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check
 
@@ -157,7 +161,7 @@ class TestStringGroupByKeySpill extends AnyFlatSpec with Matchers with BeforeAnd
         "GroupByKey(Exchange(Scan))",
       )
       val refused = the[IllegalArgumentException] thrownBy {
-        val _ = ColumnarPlanner.tryRun(grouped.plan)
+        val _ = TypedActs.tryRun(grouped.plan)
       }
       refused.getMessage should include("clear value bit")
       StringGroupByKeySpill.filesWrittenForTest shouldBe 0L

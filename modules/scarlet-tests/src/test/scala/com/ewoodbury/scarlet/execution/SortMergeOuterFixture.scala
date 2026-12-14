@@ -218,7 +218,7 @@ object SortMergeOuterFixture extends Assertions with Matchers:
     withClue(clue) {
       ScarletConf.set(conf)
       ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(shape)
-      ColumnarPlanner.tryRun(plan).isDefined shouldBe true
+      TypedActs.tryRun(plan).isDefined shouldBe true
       val columnar = collect(plan, columnar = true)
       val row = collect(plan, columnar = false)
       agree(columnar, row)

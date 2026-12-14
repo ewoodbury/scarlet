@@ -61,7 +61,7 @@ class TestIntLongGroup extends AnyFlatSpec with Matchers with BeforeAndAfterEach
       case other => fail(s"expected the int-long group, got $other")
 
     calls.set(0)
-    ColumnarPlanner.tryRun(grouped.plan).isDefined shouldBe true
+    TypedActs.tryRun(grouped.plan).isDefined shouldBe true
     calls.set(0)
     val sink = new CountingSink
     val found = ColumnMetrics.withSink(sink) {

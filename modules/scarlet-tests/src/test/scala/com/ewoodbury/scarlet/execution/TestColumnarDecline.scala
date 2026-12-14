@@ -83,15 +83,15 @@ class TestColumnarDecline extends AnyFlatSpec with Matchers with BeforeAndAfterE
       true
     }
     val fromRun = intercept[ClassCastException] {
-      ColumnarPlanner.tryRun(filtered.plan)
+      TypedActs.tryRun(filtered.plan)
     }
     fromRun.getMessage shouldBe "user"
     fromRun should not be a[ColumnarFallback]
     intercept[ClassCastException] {
-      ColumnarPlanner.tryCount(filtered.plan)
+      TypedActs.tryCount(filtered.plan)
     }.getMessage shouldBe "user"
     intercept[ClassCastException] {
-      ColumnarPlanner.tryTake(filtered.plan, 3)
+      TypedActs.tryTake(filtered.plan, 3)
     }.getMessage shouldBe "user"
   }
 
@@ -136,7 +136,7 @@ class TestColumnarDecline extends AnyFlatSpec with Matchers with BeforeAndAfterE
       hits.incrementAndGet()
       value.toString
     }
-    ColumnarPlanner.tryRun(mapped.plan).shouldBeEmpty
+    TypedActs.tryRun(mapped.plan).shouldBeEmpty
     hits.get() shouldBe 0
     mapped.collect() shouldBe Seq("1", "2", "3")
     hits.get() shouldBe 3
@@ -146,8 +146,8 @@ class TestColumnarDecline extends AnyFlatSpec with Matchers with BeforeAndAfterE
     val source = DistCollection(Seq(1 -> 4, 2 -> 5), 1)
     val widened = source.map { case (key, value) => (key.toLong, value) }
     ColumnarPlanner.lower(widened.plan).map(_.shape) shouldBe Some("Project(Scan)")
-    ColumnarPlanner.tryRun(widened.plan).shouldBeEmpty
-    ColumnarPlanner.tryGroupedSum(widened.plan).shouldBeEmpty
+    TypedActs.tryRun(widened.plan).shouldBeEmpty
+    TypedActs.tryGroupedSum(widened.plan).shouldBeEmpty
     widened.collect() shouldBe Seq((1L, 4), (2L, 5))
   }
 
@@ -158,9 +158,9 @@ class TestColumnarDecline extends AnyFlatSpec with Matchers with BeforeAndAfterE
     val expected = Seq[Any](1, "a", 3)
     val filtered = DistCollection(rows, 1).filter((_: Any) => true)
     ColumnarPlanner.lower(filtered.plan).map(_.shape) shouldBe Some("Filter(Scan)")
-    ColumnarPlanner.tryRun(filtered.plan).shouldBeEmpty
-    ColumnarPlanner.tryCount(filtered.plan).shouldBeEmpty
-    ColumnarPlanner.tryTake(filtered.plan, 3).shouldBeEmpty
+    TypedActs.tryRun(filtered.plan).shouldBeEmpty
+    TypedActs.tryCount(filtered.plan).shouldBeEmpty
+    TypedActs.tryTake(filtered.plan, 3).shouldBeEmpty
     filtered.collect() shouldBe expected
     filtered.count() shouldBe 3L
     filtered.take(3) shouldBe expected.toList
@@ -171,7 +171,7 @@ class TestColumnarDecline extends AnyFlatSpec with Matchers with BeforeAndAfterE
     def check[A](rows: Seq[A], expected: Seq[A]): Unit =
       val filtered = DistCollection(rows, 1).filter((_: A) => true)
       ColumnarPlanner.lower(filtered.plan).isDefined shouldBe true
-      ColumnarPlanner.tryRun(filtered.plan).shouldBeEmpty
+      TypedActs.tryRun(filtered.plan).shouldBeEmpty
       filtered.collect() shouldBe expected
       filtered.count() shouldBe expected.size.toLong
       filtered.take(expected.size) shouldBe expected.toList
@@ -189,7 +189,7 @@ class TestColumnarDecline extends AnyFlatSpec with Matchers with BeforeAndAfterE
     val rows = Seq[Any]((1, 2), (3L, 4L))
     val filtered = DistCollection(rows, 1).filter((_: Any) => true)
     ColumnarPlanner.lower(filtered.plan).isDefined shouldBe true
-    ColumnarPlanner.tryRun(filtered.plan).shouldBeEmpty
+    TypedActs.tryRun(filtered.plan).shouldBeEmpty
     filtered.collect() shouldBe rows
     val stringKey = Seq[Any]((1, 2), ("x", 4))
     DistCollection(stringKey, 1).filter((_: Any) => true).collect() shouldBe stringKey
@@ -199,9 +199,9 @@ class TestColumnarDecline extends AnyFlatSpec with Matchers with BeforeAndAfterE
     def check(rows: Seq[Any]): Unit =
       val filtered = DistCollection(rows, 1).filter((_: Any) => true)
       ColumnarPlanner.lower(filtered.plan).isDefined shouldBe true
-      ColumnarPlanner.tryRun(filtered.plan).shouldBeEmpty
-      ColumnarPlanner.tryCount(filtered.plan).shouldBeEmpty
-      ColumnarPlanner.tryTake(filtered.plan, rows.size).shouldBeEmpty
+      TypedActs.tryRun(filtered.plan).shouldBeEmpty
+      TypedActs.tryCount(filtered.plan).shouldBeEmpty
+      TypedActs.tryTake(filtered.plan, rows.size).shouldBeEmpty
       filtered.collect() shouldBe rows
       filtered.count() shouldBe rows.size.toLong
       filtered.take(rows.size) shouldBe rows.toList
@@ -215,9 +215,9 @@ class TestColumnarDecline extends AnyFlatSpec with Matchers with BeforeAndAfterE
     def check(rows: Seq[Any]): Unit =
       val filtered = DistCollection(rows, 1).filter((_: Any) => true)
       ColumnarPlanner.lower(filtered.plan).isDefined shouldBe true
-      ColumnarPlanner.tryRun(filtered.plan).shouldBeEmpty
-      ColumnarPlanner.tryCount(filtered.plan).shouldBeEmpty
-      ColumnarPlanner.tryTake(filtered.plan, rows.size).shouldBeEmpty
+      TypedActs.tryRun(filtered.plan).shouldBeEmpty
+      TypedActs.tryCount(filtered.plan).shouldBeEmpty
+      TypedActs.tryTake(filtered.plan, rows.size).shouldBeEmpty
       filtered.collect() shouldBe rows
       filtered.count() shouldBe rows.size.toLong
       filtered.take(rows.size) shouldBe rows.toList
@@ -230,13 +230,13 @@ class TestColumnarDecline extends AnyFlatSpec with Matchers with BeforeAndAfterE
     val ints = Seq[Any](1, null, 3)
     val intFiltered = DistCollection(ints, 1).filter((_: Any) => true)
     ColumnarPlanner.lower(intFiltered.plan).isDefined shouldBe true
-    ColumnarPlanner.tryRun(intFiltered.plan).shouldBeEmpty
+    TypedActs.tryRun(intFiltered.plan).shouldBeEmpty
     intFiltered.collect() shouldBe ints
 
     val longs = Seq[Any](1L, null)
     val longFiltered = DistCollection(longs, 1).filter((_: Any) => true)
     ColumnarPlanner.lower(longFiltered.plan).isDefined shouldBe true
-    ColumnarPlanner.tryRun(longFiltered.plan).shouldBeEmpty
+    TypedActs.tryRun(longFiltered.plan).shouldBeEmpty
     longFiltered.collect() shouldBe longs
   }
 

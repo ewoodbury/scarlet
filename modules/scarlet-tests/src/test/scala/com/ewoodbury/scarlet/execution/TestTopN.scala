@@ -57,7 +57,7 @@ class TestTopN extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val sorted = source.sortByIntValueDesc
     val full = rowCollect(sorted)
     Seq(0, 1, 2, 5, full.length, full.length + 4).foreach { count =>
-      ColumnarPlanner.tryTake(sorted.plan, count) shouldBe Some(full.take(count))
+      TypedActs.tryTake(sorted.plan, count) shouldBe Some(full.take(count))
       sorted.take(count) shouldBe full.take(count).toList
       sorted.take(count) shouldBe rowTake(sorted, count)
     }
@@ -90,10 +90,10 @@ class TestTopN extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val full = rowCollect(sorted)
     collect(sorted) shouldBe full
     Seq(0, 1, 3, full.length).foreach { count =>
-      ColumnarPlanner.tryTake(sorted.plan, count) shouldBe Some(full.take(count))
+      TypedActs.tryTake(sorted.plan, count) shouldBe Some(full.take(count))
       sorted.take(count) shouldBe full.take(count).toList
     }
-    val prefix = ColumnarPlanner.tryTake(sorted.plan, 3).getOrElse(fail("missing prefix"))
+    val prefix = TypedActs.tryTake(sorted.plan, 3).getOrElse(fail("missing prefix"))
     prefix.exists(pair => !present(pair, 1)) shouldBe true
   }
 
@@ -123,11 +123,11 @@ class TestTopN extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     columnar shouldBe rowCollect(sorted).map(shown)
     columnar.count(pair => pair._1.isEmpty) shouldBe 2
     Seq(0, 1, 3, expected.length, expected.length + 2).foreach { count =>
-      val taken = ColumnarPlanner.tryTake(sorted.plan, count).getOrElse(fail("missing prefix"))
+      val taken = TypedActs.tryTake(sorted.plan, count).getOrElse(fail("missing prefix"))
       taken.map(shown) shouldBe expected.take(count)
       sorted.take(count).map(shown) shouldBe expected.take(count)
     }
-    val held = ColumnarPlanner
+    val held = TypedActs
       .tryTake(sorted.plan, 3)
       .getOrElse(fail("missing prefix"))
       .lift(2)
@@ -155,8 +155,8 @@ class TestTopN extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     sorted.take(4) shouldBe expected.take(4)
     sorted.take(expected.length) shouldBe expected
     sorted.take(expected.length + 2) shouldBe expected
-    ColumnarPlanner.tryTake(sorted.plan, 4) shouldBe Some(expected.take(4))
-    ColumnarPlanner.tryTake(sorted.plan, expected.length + 2) shouldBe Some(expected)
+    TypedActs.tryTake(sorted.plan, 4) shouldBe Some(expected.take(4))
+    TypedActs.tryTake(sorted.plan, expected.length + 2) shouldBe Some(expected)
   }
 
   it should "order Int.MaxValue before Int.MinValue by value and the reverse by key" in {
@@ -177,8 +177,8 @@ class TestTopN extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     sorted.take(2) shouldBe expected.take(2)
     sorted.take(expected.length) shouldBe expected
     sorted.take(expected.length + 3) shouldBe expected
-    ColumnarPlanner.tryTake(sorted.plan, 2) shouldBe Some(expected.take(2))
-    ColumnarPlanner.tryTake(sorted.plan, expected.length + 3) shouldBe Some(expected)
+    TypedActs.tryTake(sorted.plan, 2) shouldBe Some(expected.take(2))
+    TypedActs.tryTake(sorted.plan, expected.length + 3) shouldBe Some(expected)
   }
 
   it should "agree with a local stable sort of shuffled pairs" in {

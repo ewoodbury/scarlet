@@ -164,7 +164,7 @@ class TestStringDistinct extends AnyFlatSpec with Matchers with BeforeAndAfterEa
     val lowered = ColumnarPlanner.lower(plan).getOrElse(fail("distinct stayed on rows"))
     lowered.shape shouldBe "Dedupe(Exchange(Scan))"
     PartitionPreserving.of(lowered) shouldBe Option.empty[Int]
-    ColumnarPlanner.tryTake(plan, 1).shouldBeEmpty
+    TypedActs.tryTake(plan, 1).shouldBeEmpty
     an[ColumnarFallback] should be thrownBy {
       ColumnarInterpreter.interpret(lowered, Some(0))
     }

@@ -136,7 +136,7 @@ class TestBoolColumnar extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     )
 
     ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some("Filter(Filter(Scan))")
-    ColumnarPlanner.tryRun(plan).isDefined shouldBe true
+    TypedActs.tryRun(plan).isDefined shouldBe true
 
     val thrown = the[IllegalStateException] thrownBy {
       ColumnarPlanner.runLowered(plan, pipeline, QueryContext.compatibility)
@@ -172,21 +172,21 @@ class TestBoolColumnar extends AnyFlatSpec with Matchers with BeforeAndAfterEach
 
   private def assertColumnar(plan: Plan[_]): Unit =
     ColumnarPlanner.partitioning(plan).isDefined shouldBe true
-    ColumnarPlanner.tryRun(plan).isDefined shouldBe true
-    ColumnarPlanner.tryCount(plan).isDefined shouldBe true
-    ColumnarPlanner.tryTake(plan, 1).isDefined shouldBe true
-    ColumnarPlanner.trySumInt(plan) shouldBe Option.empty[Long]
-    ColumnarPlanner.trySumLong(plan) shouldBe Option.empty[Long]
-    ColumnarPlanner.trySumDouble(plan) shouldBe Option.empty[Double]
+    TypedActs.tryRun(plan).isDefined shouldBe true
+    TypedActs.tryCount(plan).isDefined shouldBe true
+    TypedActs.tryTake(plan, 1).isDefined shouldBe true
+    TypedActs.trySumInt(plan) shouldBe Option.empty[Long]
+    TypedActs.trySumLong(plan) shouldBe Option.empty[Long]
+    TypedActs.trySumDouble(plan) shouldBe Option.empty[Double]
 
   private def assertRow(plan: Plan[_]): Unit =
     ColumnarPlanner.partitioning(plan).isDefined shouldBe false
-    ColumnarPlanner.tryRun(plan).isDefined shouldBe false
-    ColumnarPlanner.tryCount(plan).isDefined shouldBe false
-    ColumnarPlanner.tryTake(plan, 1).isDefined shouldBe false
-    ColumnarPlanner.trySumInt(plan) shouldBe Option.empty[Long]
-    ColumnarPlanner.trySumLong(plan) shouldBe Option.empty[Long]
-    ColumnarPlanner.trySumDouble(plan) shouldBe Option.empty[Double]
+    TypedActs.tryRun(plan).isDefined shouldBe false
+    TypedActs.tryCount(plan).isDefined shouldBe false
+    TypedActs.tryTake(plan, 1).isDefined shouldBe false
+    TypedActs.trySumInt(plan) shouldBe Option.empty[Long]
+    TypedActs.trySumLong(plan) shouldBe Option.empty[Long]
+    TypedActs.trySumDouble(plan) shouldBe Option.empty[Double]
 
   private def refuseMap[B](
       values: Array[Boolean],
@@ -200,12 +200,12 @@ class TestBoolColumnar extends AnyFlatSpec with Matchers with BeforeAndAfterEach
     }
 
     ColumnarPlanner.partitioning(mapped.plan) shouldBe Option.empty[PartitioningInfo]
-    ColumnarPlanner.tryRun(mapped.plan) shouldBe Option.empty[Seq[Partition[B]]]
-    ColumnarPlanner.tryCount(mapped.plan) shouldBe Option.empty[Long]
-    ColumnarPlanner.tryTake(mapped.plan, 1) shouldBe Option.empty[Seq[B]]
-    ColumnarPlanner.trySumInt(mapped.plan) shouldBe Option.empty[Long]
-    ColumnarPlanner.trySumLong(mapped.plan) shouldBe Option.empty[Long]
-    ColumnarPlanner.trySumDouble(mapped.plan) shouldBe Option.empty[Double]
+    TypedActs.tryRun(mapped.plan) shouldBe Option.empty[Seq[Partition[B]]]
+    TypedActs.tryCount(mapped.plan) shouldBe Option.empty[Long]
+    TypedActs.tryTake(mapped.plan, 1) shouldBe Option.empty[Seq[B]]
+    TypedActs.trySumInt(mapped.plan) shouldBe Option.empty[Long]
+    TypedActs.trySumLong(mapped.plan) shouldBe Option.empty[Long]
+    TypedActs.trySumDouble(mapped.plan) shouldBe Option.empty[Double]
     hits.get() shouldBe 0
 
     mapped.collect() shouldBe expected

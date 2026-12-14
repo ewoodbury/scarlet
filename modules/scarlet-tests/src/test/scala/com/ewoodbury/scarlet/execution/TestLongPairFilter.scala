@@ -136,7 +136,7 @@ class TestLongPairFilter
     longComponent(first, 1) shouldBe 1L
     longComponent(second, 0) shouldBe 2L
     absentRef(component(second, 1)) shouldBe true
-    val taken = ColumnarPlanner
+    val taken = TypedActs
       .tryTake(filtered.plan, 2)
       .getOrElse(fail("take left the columnar path"))
     taken.length shouldBe 2

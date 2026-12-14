@@ -100,7 +100,7 @@ abstract class KeyedOuterJoinSuite[K, V](joinName: String)
   // --- shared helpers ----------------------------------------------------------------
 
   protected def ran(plan: Plan[_]): Int =
-    ColumnarPlanner.tryRun(plan) match
+    TypedActs.tryRun(plan) match
       case Some(parts) => parts.iterator.map(_.data.size).sum
       case None => fail("columnar path declined")
 
@@ -166,7 +166,7 @@ abstract class KeyedOuterJoinSuite[K, V](joinName: String)
         op.kind shouldBe outerKind
         (Check.same(op.kind, triplesKind)) shouldBe false
         (Check.same(op.kind, PhysicalOp.Kind.Triples)) shouldBe false
-        ColumnarPlanner.tryTake(plan, 1).isDefined shouldBe false
+        TypedActs.tryTake(plan, 1).isDefined shouldBe false
       }
     }
   }
@@ -206,7 +206,7 @@ abstract class KeyedOuterJoinSuite[K, V](joinName: String)
           (emptyPairs, emptyPairs),
         ).foreach { (left, right) =>
           val plan = outerPlan(side, left, right, strategy)
-          ColumnarPlanner.tryRun(plan).isDefined shouldBe true
+          TypedActs.tryRun(plan).isDefined shouldBe true
           same(DistCollection(plan))
         }
       }
@@ -222,7 +222,7 @@ abstract class KeyedOuterJoinSuite[K, V](joinName: String)
         val _ = ColumnarInterpreter.interpret(op)
       }
       thrown.getMessage shouldBe s"a null value on a $side outer join stays on the row path"
-      ColumnarPlanner.tryRun(plan).shouldBeEmpty
+      TypedActs.tryRun(plan).shouldBeEmpty
       same(DistCollection(plan))
     }
   }
@@ -266,11 +266,11 @@ abstract class KeyedOuterJoinSuite[K, V](joinName: String)
     checkRetainedBuild()
     val plan = outerPlan("left", presentPairs, budgetRight, Some(Plan.JoinStrategy.Broadcast))
     val thrown = intercept[IllegalStateException] {
-      val _ = ColumnarPlanner.tryRun(plan)
+      val _ = TypedActs.tryRun(plan)
     }
     val hashed = outerPlan("left", presentPairs, budgetRight, Some(Plan.JoinStrategy.ShuffleHash))
     val hashedThrow = intercept[IllegalStateException] {
-      val _ = ColumnarPlanner.tryRun(hashed)
+      val _ = TypedActs.tryRun(hashed)
     }
     assertBudgetMessages(thrown, hashedThrow)
     hashSpillFiles() shouldBe 0L
@@ -293,7 +293,7 @@ abstract class KeyedOuterJoinSuite[K, V](joinName: String)
     )
     val plan = outerPlan("left", presentPairs, otherPairs, Some(Plan.JoinStrategy.SortMerge))
     val thrown = intercept[IllegalStateException] {
-      val _ = ColumnarPlanner.tryRun(plan)
+      val _ = TypedActs.tryRun(plan)
     }
     thrown.getMessage should include(sortMergeSpillText)
     thrown.getMessage should include("above the budget of 1 bytes")

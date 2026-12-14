@@ -7,10 +7,10 @@ import com.ewoodbury.scarlet.core.*
 /**
  * The one row/column boundary: a row operator over a columnar child.
  *
- * This is not a kernel and it does not build a [[PhysicalOp]]. Decode is
- * [[ColumnarPlanner.tryRun]] of the child. A `null Int32` pair is a [[ColumnarFallback]], so
- * `tryRun` returns `None`. A user [[IllegalArgumentException]] from a lambda propagates. There are
- * three entry families, and they share the decode, the row compare and [[RowCells]]:
+ * This is not a kernel and it does not build a [[PhysicalOp]]. Decode is [[Executor.act]] of the
+ * child. A `null Int32` pair is a [[ColumnarFallback]], so `tryRun` returns `None`. A user
+ * [[IllegalArgumentException]] from a lambda propagates. There are three entry families, and they
+ * share the decode, the row compare and [[RowCells]]:
  *
  *   - Decoded child (`flatMap`, `flatMapValues`, `sortBy`, `map`, `mapValues`, `cogroup`): a
  *     numeric array source has no null cell, so a successful decode is kept without running that
@@ -86,7 +86,7 @@ private[execution] object RowBoundary:
       runRow(Plan.SortByOp(Plan.Source(parts), keyFunc, ordering), query)
     }
 
-  /** `map` over a decoded child, after [[ColumnarPlanner.tryRun]] refused the whole map. */
+  /** `map` over a decoded child, after [[Executor.act]] refused the whole map. */
   def map[A, B](
       source: Plan[A],
       f: A => B,
@@ -185,9 +185,9 @@ private[execution] object RowBoundary:
       noteChildOracle()
       Option.when(RowCells.sameOrder(columns, RowCells.freeze(runRow(plan, query))))(columns)
 
-  /** [[scala.None]] when [[ColumnarPlanner.tryRun]] refuses the plan or rejects a null pair. */
+  /** [[scala.None]] when [[Executor.act]] refuses the plan or rejects a null pair. */
   private def decode[A](plan: Plan[A], query: QueryContext): Option[Seq[Partition[A]]] =
-    ColumnarPlanner.tryRun(plan, query)
+    Executor.act(plan, query, Executor.TypedAction.Collect())
 
   /** One cogroup child. [[Child.Disagree]] refuses the whole cogroup. */
   private enum Child[A]:

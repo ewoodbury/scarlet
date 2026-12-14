@@ -642,7 +642,7 @@ class TestSelectionBoundary
     // compile casts the predicate and does not call it.
     PredicatePlan.compile(lowered)
     calls.get() shouldBe 0
-    val ran = ColumnarPlanner.tryRun(stacked.plan).getOrElse(fail("stack did not run"))
+    val ran = TypedActs.tryRun(stacked.plan).getOrElse(fail("stack did not run"))
     // First filter sees three present rows and keeps (1, 4) and (0, 6). The second sees those two.
     calls.get() shouldBe 5
     ran.flatMap(_.data).toList shouldBe List((1L, 4L), (0L, 6L))
@@ -661,12 +661,12 @@ class TestSelectionBoundary
     val source = DistCollection(Seq(1 -> 4, 2 -> 5), 1)
     val stayed = source.map { case (key, value) => (key + 1, value) }
     ColumnarPlanner.lower(stayed.plan).map(_.shape) shouldBe Some("Project(Scan)")
-    ColumnarPlanner.tryGroupedSum(stayed.plan) shouldBe Some(9L)
+    TypedActs.tryGroupedSum(stayed.plan) shouldBe Some(9L)
 
     val widened = source.map { case (key, value) => (key.toLong, value) }
     ColumnarPlanner.lower(widened.plan).map(_.shape) shouldBe Some("Project(Scan)")
-    ColumnarPlanner.tryRun(widened.plan).shouldBeEmpty
-    ColumnarPlanner.tryGroupedSum(widened.plan).shouldBeEmpty
+    TypedActs.tryRun(widened.plan).shouldBeEmpty
+    TypedActs.tryGroupedSum(widened.plan).shouldBeEmpty
     val batch = BatchCodec.intPairs(Seq((1, 4), (2, 5)))
     val (_, steps) = ColumnarPlanner.peelPairOps(widened.plan)
     val thrown = intercept[ColumnarFallback] {

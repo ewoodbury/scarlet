@@ -456,7 +456,7 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach:
 
     val widened = source.map((pair: (Long, Long)) => (pair._1.toInt, pair._2))
     ColumnarPlanner.lower(widened.plan).map(_.shape) shouldBe Some("Project(Scan)")
-    ColumnarPlanner.tryRun(widened.plan).shouldBeEmpty
+    TypedActs.tryRun(widened.plan).shouldBeEmpty
   }
 
   it should "pin the filter-countbykey checksum" in {

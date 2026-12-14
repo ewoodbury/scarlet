@@ -53,7 +53,7 @@ class TestTpch extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val shape =
       "WideCompute(WideFilter2(WideFilter1(WideFilter1(WideFilter0(WideFilter0(Scan))))))"
     ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some(shape)
-    ColumnarPlanner.tryCount(planned.plan) shouldBe Some(TpchSlice.revenueRows)
+    TypedActs.tryCount(planned.plan) shouldBe Some(TpchSlice.revenueRows)
     WideSum.longColumn(planned.plan, 4, QueryContext.compatibility) shouldBe Some(
       TpchSlice.revenue,
     )
@@ -63,7 +63,7 @@ class TestTpch extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   "query 1" should "group one column after a long date filter" in {
     val planned = TpchSlice.pricingPlan()
-    ColumnarPlanner.tryCount(planned.plan) shouldBe Some(TpchSlice.pricingGroups)
+    TypedActs.tryCount(planned.plan) shouldBe Some(TpchSlice.pricingGroups)
     val columnar = planned.collect().toSeq
     cellsOf(columnar, 0) shouldBe Vector(
       Cell.Int32(0),
@@ -82,7 +82,7 @@ class TestTpch extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some(
       "WideGroup(WideHashJoin(WideHashJoin(WideFilter1(Scan),WideFilter2(Scan)),WideCompute(WideFilter1(Scan))))",
     )
-    ColumnarPlanner.tryCount(planned.plan) shouldBe Some(TpchSlice.shippingGroups)
+    TypedActs.tryCount(planned.plan) shouldBe Some(TpchSlice.shippingGroups)
     val columnar = planned.collect().toSeq
     columnar.length shouldBe 64
     cellsOf(columnar, 0) shouldBe Vector(
@@ -99,7 +99,7 @@ class TestTpch extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   "query 13" should "keep a customer that matches nothing" in {
     val planned = TpchSlice.custOrderPlan()
-    ColumnarPlanner.tryCount(planned.plan) shouldBe Some(TpchSlice.outerRows)
+    TypedActs.tryCount(planned.plan) shouldBe Some(TpchSlice.outerRows)
     val columnar = planned.collect().toSeq
     columnar.length shouldBe 4
     columnar.collectFirst {
@@ -122,7 +122,7 @@ class TestTpch extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val shape =
       "WideGroup(WideHashJoin(WideFilter1(WideFilter1(Scan)),WideProject(WideGroup(WideFilter3(WideCompute(Scan))))))"
     ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some(shape)
-    ColumnarPlanner.tryCount(planned.plan) shouldBe Some(TpchSlice.priorityGroups)
+    TypedActs.tryCount(planned.plan) shouldBe Some(TpchSlice.priorityGroups)
     TpchSlice.priorityChecksum(planned.collect()) shouldBe TpchSlice.priorityMix
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
     TpchSlice.priorityChecksum(planned.collect()) shouldBe TpchSlice.priorityMix
@@ -133,7 +133,7 @@ class TestTpch extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     val shape =
       "WideFilter3(WideCompute(WideHashJoin(Scan,WideProject(WideGroup(WideFilter1(Scan))))))"
     ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some(shape)
-    ColumnarPlanner.tryCount(planned.plan) shouldBe Some(TpchSlice.minCostRows)
+    TypedActs.tryCount(planned.plan) shouldBe Some(TpchSlice.minCostRows)
     TpchSlice.minCostChecksum(planned.collect()) shouldBe TpchSlice.minCostMix
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
     TpchSlice.minCostChecksum(planned.collect()) shouldBe TpchSlice.minCostMix
@@ -142,7 +142,7 @@ class TestTpch extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
   "query 15" should "keep the greatest total" in {
     val planned = TpchSlice.topPlan()
     ColumnarPlanner.lower(planned.plan).map(_.shape) shouldBe Some("WideFilter1(Scan)")
-    ColumnarPlanner.tryCount(planned.plan) shouldBe Some(TpchSlice.topRows)
+    TypedActs.tryCount(planned.plan) shouldBe Some(TpchSlice.topRows)
     planned.collect().toSeq.headOption.map(_.cells) shouldBe Some(
       Vector(Cell.Int32(2), Cell.Int64(40L)),
     )

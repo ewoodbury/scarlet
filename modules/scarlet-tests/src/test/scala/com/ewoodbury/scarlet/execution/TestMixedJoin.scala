@@ -14,7 +14,7 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  *
  * The lowered side publishes a batch and [[HashJoin]] does not run. A whole-plan row rerun matches
  * the rows and publishes nothing. A null key or null value on the lowered side has to collect the
- * same rows as the row join: [[ColumnarPlanner.tryRun]] returns `None` on a null `Int32` pair, and
+ * same rows as the row join: [[TypedActs.tryRun]] returns `None` on a null `Int32` pair, and
  * a lowered `filterKeys` drops a null the row predicate would unbox. [[RowBoundary.joinOneSide]]
  * returns `None` for that side. Outer joins keep unmatched keys that sit on the `flatMap` side,
  * including a `flatMap` that emits nothing and one that emits two rows.
@@ -95,7 +95,7 @@ class TestMixedJoin
   }
 
   "a null key on the columnar side" should "fall back and match the row join" in {
-    ColumnarPlanner.tryRun(nullKey.plan).shouldBeEmpty
+    TypedActs.tryRun(nullKey.plan).shouldBeEmpty
     val partner = others.flatMap(keep)
     val inner = nullKey.join(partner)
     RowBoundary.joinOneSide(inner.plan, QueryContext.compatibility).shouldBeEmpty
@@ -109,7 +109,7 @@ class TestMixedJoin
   }
 
   "a null value on the columnar side" should "fall back and match the row join" in {
-    ColumnarPlanner.tryRun(nullValue.plan).shouldBeEmpty
+    TypedActs.tryRun(nullValue.plan).shouldBeEmpty
     val joined = DistCollection.ofIntPairs(Array(2), Array(200), 1).flatMap(keep).join(nullValue)
     RowBoundary.joinOneSide(joined.plan, QueryContext.compatibility).shouldBeEmpty
     val rows = agree(joined, published = false)

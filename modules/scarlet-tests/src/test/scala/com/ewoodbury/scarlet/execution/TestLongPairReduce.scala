@@ -52,7 +52,7 @@ class TestLongPairReduce
     ColumnarPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
       "LongHashAggregate(Exchange(Scan))",
     )
-    ColumnarPlanner.tryTake(reduced.plan, 1).shouldBeEmpty
+    TypedActs.tryTake(reduced.plan, 1).shouldBeEmpty
     val parts = longPairBatches(reduced.plan)
     parts.length shouldBe 4
     val partitioner = new HashPartitioner
@@ -229,7 +229,7 @@ class TestLongPairReduce
       rows.reduceByKey[Long, Long](combine).collect().toList,
     )
     longPairBatches(reduced.plan).foreach(assertValidity)
-    if c.checkTryTake then ColumnarPlanner.tryTake(reduced.plan, 1).shouldBeEmpty
+    if c.checkTryTake then TypedActs.tryTake(reduced.plan, 1).shouldBeEmpty
 
   /**
    * Missing-value merges on `reduceByKey`. Batch size 1 puts each row in its own morsel. The
@@ -393,7 +393,7 @@ class TestLongPairReduce
     val prefix = rows.take(3)
     prefix shouldBe List((10L, 1L), (1L, 2L), (30L, 3L))
     prefix shouldBe row(rows.take(3))
-    ColumnarPlanner.tryTake(rows.plan, 3).map(_.toList) shouldBe Some(prefix)
+    TypedActs.tryTake(rows.plan, 3).map(_.toList) shouldBe Some(prefix)
   }
 
   "a long-pair source" should "lower keys, values, mapValues, and filter and match the row path" in {

@@ -303,7 +303,7 @@ class TestStringSortSpill extends AnyFlatSpec with Matchers with BeforeAndAfterE
       expected.take(4) shouldBe Seq("a" -> 1, "a" -> 5, "b" -> 2, "b" -> 6)
       StringRankSplitRuns.resetForTest()
       ColumnMetrics.withSink(new CountingSink) {
-        val taken = ColumnarPlanner.tryTake(plan, 4)
+        val taken = TypedActs.tryTake(plan, 4)
         taken shouldBe Some(expected.take(4))
         ColumnMetrics.decodedValueCount shouldBe 4L
       }

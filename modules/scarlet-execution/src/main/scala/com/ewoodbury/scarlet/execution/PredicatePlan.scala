@@ -18,8 +18,8 @@ import com.ewoodbury.scarlet.core.Plan
  * stack. It is not a second compile, and it is not [[selectionSteps]].
  *
  * Named erasure boundary. The physical slot chose the function. A wrong erased type throws
- * [[ColumnarFallback]], and [[ColumnarPlanner.tryRun]] returns `None`. A cast that fails while a
- * predicate runs is a plain `ClassCastException` and propagates.
+ * [[ColumnarFallback]], and [[Executor.act]] returns `None`. A cast that fails while a predicate
+ * runs is a plain `ClassCastException` and propagates.
  */
 @SuppressWarnings(
   Array(

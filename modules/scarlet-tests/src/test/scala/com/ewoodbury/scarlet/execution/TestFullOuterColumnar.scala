@@ -269,7 +269,7 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
     Seq(nullProbe, nullBuild).foreach { plan =>
       ScarletConf.set(runningConf)
       ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some("BroadcastFullOuter(Scan, Scan)")
-      ColumnarPlanner.tryRun(plan).isDefined shouldBe true
+      TypedActs.tryRun(plan).isDefined shouldBe true
       agree(collect(plan, columnar = true), collect(plan, columnar = false))
     }
   }
@@ -493,7 +493,7 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
       ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(
         "HashFullOuter(Exchange(Scan), Exchange(Scan))",
       )
-      ColumnarPlanner.tryRun(plan).isDefined shouldBe true
+      TypedActs.tryRun(plan).isDefined shouldBe true
       agree(collect(plan, columnar = true), collect(plan, columnar = false))
     }
   }
@@ -650,7 +650,7 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
     ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(
       "HashFullOuter(Exchange(Scan), Exchange(Scan))",
     )
-    ColumnarPlanner.tryRun(plan).isDefined shouldBe true
+    TypedActs.tryRun(plan).isDefined shouldBe true
     val columnar = collect(plan, columnar = true)
     agree(columnar, collect(plan, columnar = false))
     containsInt(columnar, 30) shouldBe true
@@ -796,7 +796,7 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
     ColumnarPlanner.lower(plan).map(_.shape) shouldBe Some(
       "SortMergeFullOuter(Exchange(Scan), Exchange(Scan))",
     )
-    ColumnarPlanner.tryRun(plan).isDefined shouldBe true
+    TypedActs.tryRun(plan).isDefined shouldBe true
     agree(collect(plan, columnar = true), collect(plan, columnar = false))
     val probe = com.ewoodbury.scarlet.columnar.NullableCodec.nullableIntPairs(
       Seq((Some(1), None), (Some(2), Some(20)), (Some(3), Some(30))),

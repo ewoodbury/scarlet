@@ -51,7 +51,7 @@ class TestGroupByKeyColumnar
     source.count() shouldBe 9L
     grouped.count() shouldBe 5L
     grouped.count() shouldBe row(grouped.count())
-    ColumnarPlanner.tryCount(grouped.plan) shouldBe Some(5L)
+    TypedActs.tryCount(grouped.plan) shouldBe Some(5L)
     assertCountBuildsNoLists(grouped)
     found shouldBe valuesByKey(row(grouped.collect()))
     found shouldBe Map(
@@ -127,7 +127,7 @@ class TestGroupByKeyColumnar
     ColumnarPlanner
       .lower(grouped.map((row: (Int, Iterable[Int])) => row._1).plan)
       .map(_.shape) shouldBe Some("GroupedDecode(GroupByKey(Exchange(Scan)))")
-    ColumnarPlanner.tryTake(grouped.plan, 1).shouldBeEmpty
+    TypedActs.tryTake(grouped.plan, 1).shouldBeEmpty
     grouped.take(2) shouldBe row(grouped.take(2))
   }
 
@@ -207,7 +207,7 @@ class TestGroupByKeyColumnar
     source.count() shouldBe 12L
     grouped.count() shouldBe 5L
     grouped.count() shouldBe row(grouped.count())
-    ColumnarPlanner.tryCount(grouped.plan) shouldBe Some(5L)
+    TypedActs.tryCount(grouped.plan) shouldBe Some(5L)
     assertCountBuildsNoLists(grouped)
     found shouldBe stringValues(row(grouped.collect()))
     found shouldBe Map(
@@ -238,7 +238,7 @@ class TestGroupByKeyColumnar
 
     GroupByKey.resetValueListsBuilt()
     grouped.count() shouldBe 4L
-    ColumnarPlanner.tryCount(grouped.plan) shouldBe Some(4L)
+    TypedActs.tryCount(grouped.plan) shouldBe Some(4L)
     GroupByKey.valueListsBuilt shouldBe 0L
     grouped.count() shouldBe row(grouped.count())
   }
@@ -250,7 +250,7 @@ class TestGroupByKeyColumnar
     stringValues(grouped.collect()) shouldBe stringValues(row(grouped.collect()))
     stringValues(grouped.collect()) shouldBe Map("red" -> Seq(1, 1, 3), "blue" -> Seq(2))
     grouped.count() shouldBe 2L
-    ColumnarPlanner.tryCount(grouped.plan) shouldBe Some(2L)
+    TypedActs.tryCount(grouped.plan) shouldBe Some(2L)
   }
 
   it should "leave an empty iterable on the row path" in {
@@ -276,7 +276,7 @@ class TestGroupByKeyColumnar
     parts.foreach(_.data shouldBe empty)
     grouped.collect() shouldBe empty
     grouped.count() shouldBe 0L
-    ColumnarPlanner.tryCount(grouped.plan) shouldBe Some(0L)
+    TypedActs.tryCount(grouped.plan) shouldBe Some(0L)
   }
 
   it should "lower a filterValues child and keys, decode a map, and refuse values and take" in {
@@ -302,7 +302,7 @@ class TestGroupByKeyColumnar
     ColumnarPlanner
       .lower(grouped.map((row: (String, Iterable[Int])) => row._1).plan)
       .map(_.shape) shouldBe Some("GroupedDecode(GroupByKey(Exchange(Scan)))")
-    ColumnarPlanner.tryTake(grouped.plan, 1).shouldBeEmpty
+    TypedActs.tryTake(grouped.plan, 1).shouldBeEmpty
     grouped.take(2) shouldBe row(grouped.take(2))
   }
 
@@ -326,7 +326,7 @@ class TestGroupByKeyColumnar
     source.count() shouldBe 9L
     grouped.count() shouldBe 5L
     grouped.count() shouldBe row(grouped.count())
-    ColumnarPlanner.tryCount(grouped.plan) shouldBe Some(5L)
+    TypedActs.tryCount(grouped.plan) shouldBe Some(5L)
     assertCountBuildsNoLists(grouped)
     found shouldBe longByKey(row(grouped.collect()))
     found shouldBe Map(
@@ -352,7 +352,7 @@ class TestGroupByKeyColumnar
 
     GroupByKey.resetValueListsBuilt()
     grouped.count() shouldBe 3L
-    ColumnarPlanner.tryCount(grouped.plan) shouldBe Some(3L)
+    TypedActs.tryCount(grouped.plan) shouldBe Some(3L)
     GroupByKey.valueListsBuilt shouldBe 0L
     grouped.count() shouldBe row(grouped.count())
   }
@@ -374,7 +374,7 @@ class TestGroupByKeyColumnar
 
     GroupByKey.resetValueListsBuilt()
     grouped.count() shouldBe 3L
-    ColumnarPlanner.tryCount(grouped.plan) shouldBe Some(3L)
+    TypedActs.tryCount(grouped.plan) shouldBe Some(3L)
     GroupByKey.valueListsBuilt shouldBe 0L
     grouped.count() shouldBe row(grouped.count())
   }
@@ -464,7 +464,7 @@ class TestGroupByKeyColumnar
     ColumnarPlanner
       .lower(grouped.map((row: (Long, Iterable[Long])) => row._1).plan)
       .map(_.shape) shouldBe Some("GroupedDecode(GroupByKey(Exchange(Scan)))")
-    ColumnarPlanner.tryTake(grouped.plan, 1).shouldBeEmpty
+    TypedActs.tryTake(grouped.plan, 1).shouldBeEmpty
     grouped.take(2) shouldBe row(grouped.take(2))
   }
 
@@ -575,7 +575,7 @@ class TestGroupByKeyColumnar
   private def assertCountBuildsNoLists[K, V](grouped: DistCollection[(K, Iterable[V])]): Unit =
     GroupByKey.resetValueListsBuilt()
     val counted = grouped.count()
-    ColumnarPlanner.tryCount(grouped.plan) shouldBe Some(counted)
+    TypedActs.tryCount(grouped.plan) shouldBe Some(counted)
     GroupByKey.valueListsBuilt shouldBe 0L
     GroupByKey.resetValueListsBuilt()
     val _ = grouped.collect()
@@ -584,17 +584,17 @@ class TestGroupByKeyColumnar
   private def countedAt(size: Int): Long =
     ScarletConf.set(ScarletConf.get.copy(columnarBatchSize = size))
     val grouped = DistCollection.ofIntPairs(keys, values, 4).groupByKey
-    ColumnarPlanner.tryCount(grouped.plan).getOrElse(fail(s"batch $size did not count"))
+    TypedActs.tryCount(grouped.plan).getOrElse(fail(s"batch $size did not count"))
 
   private def longCountedAt(size: Int): Long =
     ScarletConf.set(ScarletConf.get.copy(columnarBatchSize = size))
     val grouped = DistCollection.ofLongPairs(longKeys, longPayloads, 4).groupByKey
-    ColumnarPlanner.tryCount(grouped.plan).getOrElse(fail(s"long batch $size did not count"))
+    TypedActs.tryCount(grouped.plan).getOrElse(fail(s"long batch $size did not count"))
 
   private def stringCountedAt(size: Int): Long =
     ScarletConf.set(ScarletConf.get.copy(columnarBatchSize = size))
     val grouped = stringSource.groupByKey
-    ColumnarPlanner.tryCount(grouped.plan).getOrElse(fail(s"string batch $size did not count"))
+    TypedActs.tryCount(grouped.plan).getOrElse(fail(s"string batch $size did not count"))
 
   private def filteredCount(size: Int): Long =
     ScarletConf.set(ScarletConf.get.copy(columnarBatchSize = size))
@@ -630,7 +630,7 @@ class TestGroupByKeyColumnar
     ColumnarPlanner.lower(grouped.plan).map(_.shape) shouldBe Some("GroupByKey(Exchange(Scan))")
     GroupByKey.resetValueListsBuilt()
     grouped.count() shouldBe 3L
-    ColumnarPlanner.tryCount(grouped.plan) shouldBe Some(3L)
+    TypedActs.tryCount(grouped.plan) shouldBe Some(3L)
     GroupByKey.valueListsBuilt shouldBe 0L
     grouped.count() shouldBe row(grouped.count())
 

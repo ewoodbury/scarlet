@@ -249,7 +249,7 @@ trait MorselFixture extends Matchers with Assertions:
     ColumnarPlanner.lower(collection.plan).map(_.shape) shouldBe Some(
       "Pipeline6(Scan)",
     )
-    val ran = ColumnarPlanner.tryRun(collection.plan).getOrElse(fail("chain was refused"))
+    val ran = TypedActs.tryRun(collection.plan).getOrElse(fail("chain was refused"))
     ran.map(_.data.toSeq) shouldBe expected
     ran.lift(1).getOrElse(fail("missing regrouped partition")).data shouldBe empty
     val collected = measure(collection.collect().toSeq)

@@ -181,7 +181,7 @@ class TestSelectionStringJoin
     found.exists { case (key, _) => BatchCodec.isAbsent(key) } shouldBe false
     found.map(_._1) should contain("")
     found should contain theSameElementsAs row(joined.collect().toSeq)
-    ColumnarPlanner.tryRun(joined.plan).isDefined shouldBe true
+    TypedActs.tryRun(joined.plan).isDefined shouldBe true
   }
 
   it should "emit the cartesian product of duplicate keys" in {
@@ -329,7 +329,7 @@ class TestSelectionStringJoin
       (left.fullOuterJoin(right), s"StringHashFullOuter($filtered, $scan)"),
     ).foreach { (joined, expected) =>
       shape(joined) shouldBe expected
-      ColumnarPlanner.tryRun(joined.plan).isDefined shouldBe true
+      TypedActs.tryRun(joined.plan).isDefined shouldBe true
       joined.collect().toList should contain theSameElementsAs row(joined.collect().toList)
     }
   }
@@ -342,7 +342,7 @@ class TestSelectionStringJoin
     val op = ColumnarPlanner.lower(joined.plan).getOrElse(fail("null value join did not lower"))
 
     op.shape should include("StringBroadcastJoin")
-    ColumnarPlanner.tryRun(joined.plan).isDefined shouldBe true
+    TypedActs.tryRun(joined.plan).isDefined shouldBe true
     val found = joined.collect().toSeq
     shown(found) should contain theSameElementsAs shown(row(joined.collect().toSeq))
     shown(found) should contain("red,null,3")

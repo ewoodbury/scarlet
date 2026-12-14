@@ -46,7 +46,7 @@ class TestMixedTail
     val child = new CountingSink
     val childRan = ColumnMetrics.withSink(child) {
       ScarletRuntime.get.shuffle.clear()
-      ColumnarPlanner.tryRun(counted.plan).isDefined
+      TypedActs.tryRun(counted.plan).isDefined
     }
     childRan shouldBe true
     child.batchCount should be > 0L
@@ -77,7 +77,7 @@ class TestMixedTail
     val child = new CountingSink
     val childRan = ColumnMetrics.withSink(child) {
       ScarletRuntime.get.shuffle.clear()
-      ColumnarPlanner.tryRun(counted.plan).isDefined
+      TypedActs.tryRun(counted.plan).isDefined
     }
     childRan shouldBe true
     child.batchCount should be > 0L

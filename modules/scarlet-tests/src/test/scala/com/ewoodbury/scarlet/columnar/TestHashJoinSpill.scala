@@ -9,7 +9,10 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.ColumnPipeline.JoinInput
 import com.ewoodbury.scarlet.core.ScarletConf
-import com.ewoodbury.scarlet.execution.ColumnarPlanner
+import com.ewoodbury.scarlet.execution.{
+  ColumnarPlanner,
+  TypedActs
+}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -290,7 +293,7 @@ class TestHashJoinSpill extends AnyFlatSpec with Matchers with BeforeAndAfterEac
       ColumnarPlanner.lower(joined.plan).map(_.shape) shouldBe Some(
         "LongHashJoin(Exchange(Scan), Exchange(Scan))",
       )
-      ColumnarPlanner.tryRun(joined.plan).isDefined shouldBe true
+      TypedActs.tryRun(joined.plan).isDefined shouldBe true
       val collected = joined.collect().toList
       collected should contain theSameElementsAs rowPath(joined.collect().toList)
       collected should contain((0L, pair(absent, longRef(7L))))

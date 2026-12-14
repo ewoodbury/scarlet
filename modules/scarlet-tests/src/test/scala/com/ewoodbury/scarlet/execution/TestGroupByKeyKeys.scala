@@ -125,7 +125,7 @@ class TestGroupByKeyKeys
 
     ColumnarPlanner.partitioning(grouped.values.plan).shouldBeEmpty
     ColumnarPlanner.lower(grouped.values.plan).shouldBeEmpty
-    ColumnarPlanner.tryTake(grouped.plan, 1).shouldBeEmpty
+    TypedActs.tryTake(grouped.plan, 1).shouldBeEmpty
     ColumnarPlanner.lower(mapped.plan).map(_.shape) shouldBe Some(
       "GroupedDecode(GroupByKey(Exchange(Scan)))",
     )

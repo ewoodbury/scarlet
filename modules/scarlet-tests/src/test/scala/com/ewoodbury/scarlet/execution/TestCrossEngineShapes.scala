@@ -72,10 +72,10 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
       "Dedupe(Exchange(Key(FilterValue(FilterKey(Scan)))))",
     )
     distinct.count() shouldBe 4L
-    ColumnarPlanner.tryCount(distinct.plan) shouldBe Some(4L)
+    TypedActs.tryCount(distinct.plan) shouldBe Some(4L)
     DistinctKernel.resetIntsForTest()
     distinct.count() shouldBe 4L
-    ColumnarPlanner.tryCount(distinct.plan) shouldBe Some(4L)
+    TypedActs.tryCount(distinct.plan) shouldBe Some(4L)
     DistinctKernel.intsCallsForTest shouldBe 0
     distinct.collect().toSeq.sorted shouldBe Seq(1, 2, 4, 5)
     DistinctKernel.intsCallsForTest should be > 0
@@ -86,7 +86,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
       ScarletRuntime.get.shuffle.clear()
       DistinctKernel.resetIntsForTest()
       distinct.count() shouldBe 4L
-      ColumnarPlanner.tryCount(distinct.plan) shouldBe Some(4L)
+      TypedActs.tryCount(distinct.plan) shouldBe Some(4L)
       DistinctKernel.intsCallsForTest shouldBe 0
     finally ScarletConf.set(saved)
   }
@@ -108,16 +108,16 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
       "Dedupe(Exchange(Key(FilterValue(Scan))))",
     )
     byValue.count() shouldBe 4L
-    ColumnarPlanner.tryCount(byValue.plan) shouldBe Some(4L)
+    TypedActs.tryCount(byValue.plan) shouldBe Some(4L)
     DistinctKernel.resetIntsForTest()
-    ColumnarPlanner.tryCount(byValue.plan) shouldBe Some(4L)
+    TypedActs.tryCount(byValue.plan) shouldBe Some(4L)
     DistinctKernel.intsCallsForTest shouldBe 0
     val saved = ScarletConf.get
     ScarletConf.set(saved.copy(columnarBatchSize = 1))
     try
       ScarletRuntime.get.shuffle.clear()
       byValue.count() shouldBe 4L
-      ColumnarPlanner.tryCount(byValue.plan) shouldBe Some(4L)
+      TypedActs.tryCount(byValue.plan) shouldBe Some(4L)
     finally ScarletConf.set(saved)
     val both = data
       .filterKeys((key: Int) => key % 3 != 0)
@@ -128,7 +128,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
       "Dedupe(Exchange(Key(FilterValue(FilterKey(Scan)))))",
     )
     both.count() shouldBe 2L
-    ColumnarPlanner.tryCount(both.plan) shouldBe Some(2L)
+    TypedActs.tryCount(both.plan) shouldBe Some(2L)
     ScarletConf.set(saved.copy(columnarBatchSize = 1))
     try
       ScarletRuntime.get.shuffle.clear()
@@ -205,7 +205,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
       "JoinProbeSumLeft(Exchange(FilterValue(FilterKey(Scan))), Exchange(FilterValue(FilterKey(Scan))))",
     )
     ColumnarPlanner.partitioning(aggregated.plan).isDefined shouldBe true
-    ColumnarPlanner.tryRun(aggregated.plan).isDefined shouldBe true
+    TypedActs.tryRun(aggregated.plan).isDefined shouldBe true
     ColumnarPlanner.lower(joined.plan).map(_.shape) shouldBe Some(
       "HashJoin(Exchange(FilterValue(FilterKey(Scan))), Exchange(FilterValue(FilterKey(Scan))))",
     )
@@ -221,13 +221,13 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
     )
     projectedOp.kind shouldBe PhysicalOp.Kind.Triples
     projectedOp.schema shouldBe Vector(LogicalType.Int32, LogicalType.Int64)
-    ColumnarPlanner.tryRun(projected.plan).isEmpty shouldBe true
+    TypedActs.tryRun(projected.plan).isEmpty shouldBe true
     val generic = projected.reduceByKey((left: Long, right: Long) => left + right)
     val genericOp = ColumnarPlanner.lower(generic.plan).get
     genericOp.shape should startWith("HashAggregate(Exchange(Project(")
     genericOp.shape should not include "SortMergeJoin"
     genericOp.schema shouldBe Vector(LogicalType.Int32, LogicalType.Int64)
-    ColumnarPlanner.tryRun(generic.plan).isDefined shouldBe true
+    TypedActs.tryRun(generic.plan).isDefined shouldBe true
     JoinWriteRuns.resetRunsForTest()
     val summed = generic.collect().toMap
     JoinWriteRuns.runsForTest shouldBe 0L
@@ -245,7 +245,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
     countedOp.shape should include("CountByKey(Exchange(Project(HashJoin")
     countedOp.shape should not include "SortMergeJoin"
     countedOp.shape should not include "JoinProbeSum"
-    ColumnarPlanner.tryRun(counted.plan).isDefined shouldBe true
+    TypedActs.tryRun(counted.plan).isDefined shouldBe true
     JoinWriteRuns.resetRunsForTest()
     HashCount.resetByKeyForTest()
     val counts = counted.collect().toMap
@@ -292,10 +292,10 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
         (left._1 + right._1, left._2 + right._2),
       )
     ColumnarPlanner.lower(nested.plan).shouldBeEmpty
-    ColumnarPlanner.tryRun(nested.plan).isEmpty shouldBe true
+    TypedActs.tryRun(nested.plan).isEmpty shouldBe true
     val nestedCount = joined.map { case (key, pair) => (key, pair) }.countByKey
     ColumnarPlanner.lower(nestedCount.plan).isDefined shouldBe true
-    ColumnarPlanner.tryRun(nestedCount.plan).isEmpty shouldBe true
+    TypedActs.tryRun(nestedCount.plan).isEmpty shouldBe true
     val countDeclined = intercept[ColumnarFallback] {
       ColumnarInterpreter.interpret(ColumnarPlanner.lower(nestedCount.plan).get)
     }
@@ -327,7 +327,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
     sortOp.shape should startWith("HashAggregate(Exchange(Project(")
     sortOp.shape should include("HashJoin")
     sortOp.shape should not include "SortMergeJoin"
-    ColumnarPlanner.tryRun(sortSum.plan).isDefined shouldBe true
+    TypedActs.tryRun(sortSum.plan).isDefined shouldBe true
     Task.resetSortMergeJoinRunsForTest()
     JoinWriteRuns.resetRunsForTest()
     val summed = sortSum.collect().toMap
@@ -355,7 +355,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
     sortCountOp.shape should include("CountByKey(Exchange(Project(HashJoin")
     sortCountOp.shape should not include "SortMergeJoin"
     sortCountOp.shape should not include "JoinProbeSum"
-    ColumnarPlanner.tryRun(sortCount.plan).isDefined shouldBe true
+    TypedActs.tryRun(sortCount.plan).isDefined shouldBe true
     Task.resetSortMergeJoinRunsForTest()
     JoinWriteRuns.resetRunsForTest()
     HashCount.resetByKeyForTest()
@@ -401,7 +401,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
     broadcastCountShape should include("CountByKey(Exchange(Project(HashJoin")
     broadcastCountShape should not include "BroadcastJoin"
     broadcastCountShape should not include "SortMergeJoin"
-    ColumnarPlanner.tryRun(broadcastCount.plan).isDefined shouldBe true
+    TypedActs.tryRun(broadcastCount.plan).isDefined shouldBe true
     JoinWriteRuns.resetRunsForTest()
     HashCount.resetByKeyForTest()
     val broadcastCounts = broadcastCount.collect().toMap
@@ -421,14 +421,14 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
     val maximized = sortJoined
       .map { case (key, (leftValue, _)) => (key, leftValue.toLong) }
       .reduceByKey((left: Long, right: Long) => math.max(left, right))
-    ColumnarPlanner.tryRun(maximized.plan).isEmpty shouldBe true
+    TypedActs.tryRun(maximized.plan).isEmpty shouldBe true
     val nested = sortJoined
       .map { case (key, pair) => (key, pair) }
       .reduceByKey((left: (Int, Int), right: (Int, Int)) =>
         (left._1 + right._1, left._2 + right._2),
       )
     ColumnarPlanner.lower(nested.plan).shouldBeEmpty
-    ColumnarPlanner.tryRun(nested.plan).isEmpty shouldBe true
+    TypedActs.tryRun(nested.plan).isEmpty shouldBe true
     val savedNested = ScarletConf.get
     ScarletConf.set(savedNested.copy(columnarExecution = false))
     val rowPairs = nested.collect().toMap
@@ -581,7 +581,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
     reduceShape should include("HashAggregate(Exchange(Project(Filter")
     reduceShape should include("HashJoin")
     reduceShape should not include "SortMergeJoin"
-    ColumnarPlanner.tryRun(reduced.plan).isDefined shouldBe true
+    TypedActs.tryRun(reduced.plan).isDefined shouldBe true
     Task.resetSortMergeJoinRunsForTest()
     val sums = reduced.collect().toMap
     Task.sortMergeJoinRunsForTest shouldBe 0
@@ -677,7 +677,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
       case PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey, _) =>
         child.schema shouldBe PhysicalSchema.IntLong
       case _ => fail(keyedOp.shape)
-    ColumnarPlanner.tryRun(keyed.plan).isDefined shouldBe true
+    TypedActs.tryRun(keyed.plan).isDefined shouldBe true
     Task.resetSortMergeJoinRunsForTest()
     JoinWriteRuns.resetRunsForTest()
     HashCount.resetByKeyForTest()
@@ -806,7 +806,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
       .plan
     ColumnarPlanner.lower(plan).isEmpty shouldBe true
     ColumnarPlanner.partitioning(plan).isEmpty shouldBe true
-    ColumnarPlanner.tryRun(plan).isEmpty shouldBe true
+    TypedActs.tryRun(plan).isEmpty shouldBe true
   }
 
   private def assertUnmappedCount(counted: DistCollection[(Int, Int)]): Unit =
@@ -816,7 +816,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
     shape should not include "SortMergeJoin"
     shape should not include "BroadcastJoin"
     shape should not include "Exchange(HashJoin"
-    ColumnarPlanner.tryRun(counted.plan).isDefined shouldBe true
+    TypedActs.tryRun(counted.plan).isDefined shouldBe true
     Task.resetSortMergeJoinRunsForTest()
     JoinWriteRuns.resetRunsForTest()
     HashCount.resetByKeyForTest()
@@ -853,7 +853,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with BeforeAndAfte
     shape should not include "SortMergeJoin"
     shape should not include "BroadcastJoin"
     shape should not include "JoinProbeSum"
-    ColumnarPlanner.tryRun(counted.plan).isDefined shouldBe true
+    TypedActs.tryRun(counted.plan).isDefined shouldBe true
     Task.resetSortMergeJoinRunsForTest()
     JoinWriteRuns.resetRunsForTest()
     HashCount.resetByKeyForTest()

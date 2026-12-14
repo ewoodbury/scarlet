@@ -250,14 +250,14 @@ class TestPhysicalPlan
     shape(broadcast) shouldBe "BroadcastJoin(Scan, Scan)"
     val sortMerge = probe.sortMergeJoin(build)
     shape(sortMerge) shouldBe "SortMergeJoin(Exchange(Scan), Exchange(Scan))"
-    ColumnarPlanner.tryTake(sortMerge.plan, 1).shouldBeEmpty
+    TypedActs.tryTake(sortMerge.plan, 1).shouldBeEmpty
     val lowered = ColumnarPlanner.lower(sortMerge.plan).getOrElse(fail("sort-merge was refused"))
     intercept[IllegalArgumentException] {
       ColumnarInterpreter.interpret(lowered, Some(0))
     }.getMessage should include("a partition selector cannot run a join")
     sortMerge.collect() should contain theSameElementsAs probe.shuffleHashJoin(build).collect()
 
-    val parts = ColumnarPlanner.tryRun(broadcast.plan).getOrElse(fail("broadcast was refused"))
+    val parts = TypedActs.tryRun(broadcast.plan).getOrElse(fail("broadcast was refused"))
     parts.length shouldBe 3
     parts.flatMap(_.data) should contain theSameElementsAs probe
       .shuffleHashJoin(build)
@@ -266,12 +266,12 @@ class TestPhysicalPlan
 
     val emptyProbe = DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 3)
     val emptyBuild = DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 2)
-    val noProbe = ColumnarPlanner.tryRun(emptyProbe.broadcastJoin(build).plan).getOrElse {
+    val noProbe = TypedActs.tryRun(emptyProbe.broadcastJoin(build).plan).getOrElse {
       fail("empty probe was refused")
     }
     noProbe.length shouldBe 3
     noProbe.foreach(_.data shouldBe empty)
-    val noBuild = ColumnarPlanner.tryRun(probe.broadcastJoin(emptyBuild).plan).getOrElse {
+    val noBuild = TypedActs.tryRun(probe.broadcastJoin(emptyBuild).plan).getOrElse {
       fail("empty build was refused")
     }
     noBuild.length shouldBe 3
@@ -337,7 +337,7 @@ class TestPhysicalPlan
     val estimate = HashJoin.retainedBuildBytes(rows)
     ScarletConf.set(ScarletConf.get.copy(broadcastBuildBudgetBytes = estimate - 1))
     val fromPlanner = intercept[IllegalStateException] {
-      ColumnarPlanner.tryRun(plan)
+      TypedActs.tryRun(plan)
     }
     fromPlanner.getMessage shouldBe
       s"broadcast build table retains about $estimate bytes for $rows rows, above the budget of ${estimate - 1} bytes"

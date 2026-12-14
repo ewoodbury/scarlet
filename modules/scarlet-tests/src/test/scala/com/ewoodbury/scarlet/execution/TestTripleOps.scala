@@ -228,7 +228,7 @@ class TestTripleOps extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
     }
     caught.getMessage should include("triple map did not stay (Int, (Int, Int))")
     caught.getMessage should include("java.lang.Long")
-    ColumnarPlanner.tryRun(plan) shouldBe Option.empty[Seq[Partition[_]]]
+    TypedActs.tryRun(plan) shouldBe Option.empty[Seq[Partition[_]]]
     ScarletRuntime.get.shuffle.clear()
     DistCollection(plan).collect().toList shouldBe expected
   }

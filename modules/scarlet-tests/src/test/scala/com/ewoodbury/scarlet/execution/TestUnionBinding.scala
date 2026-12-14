@@ -46,7 +46,7 @@ class TestUnionBinding
     val lowered = ColumnarPlanner.lower(united.plan)
     lowered.map(_.shape) shouldBe Some("Union(Scan, Scan)")
     unionRoot(lowered)
-    val ran = ColumnarPlanner.tryRun(united.plan).getOrElse(fail("int pair union did not run"))
+    val ran = TypedActs.tryRun(united.plan).getOrElse(fail("int pair union did not run"))
     val expected = row(united.collect().toList)
     ran.flatMap(_.data).toList shouldBe expected
     ScarletRuntime.get.shuffle.clear()
@@ -115,7 +115,7 @@ class TestUnionBinding
     val lowered = ColumnarPlanner.lower(united.plan)
     lowered.map(_.shape).getOrElse(fail("outer union did not lower")) should startWith("Union(")
     unionRoot(lowered)
-    ColumnarPlanner.tryRun(united.plan).isDefined shouldBe true
+    TypedActs.tryRun(united.plan).isDefined shouldBe true
     val expected = row(united.collect().toList)
     ScarletRuntime.get.shuffle.clear()
     united.collect().toList should contain theSameElementsAs expected
@@ -152,10 +152,10 @@ class TestUnionBinding
     lowered match
       case Some(op) =>
         PhysicalSchema.of(op) shouldBe PhysicalSchema.IntLong
-        val ran = ColumnarPlanner.tryRun(united.plan).getOrElse(fail("lowered union did not run"))
+        val ran = TypedActs.tryRun(united.plan).getOrElse(fail("lowered union did not run"))
         ran.flatMap(_.data).toList should contain theSameElementsAs expected
       case None =>
-        ColumnarPlanner.tryRun(united.plan) shouldBe
+        TypedActs.tryRun(united.plan) shouldBe
           Option.empty[Seq[Partition[(Int, Long)]]]
     ScarletRuntime.get.shuffle.clear()
     united.collect().toList should contain theSameElementsAs expected

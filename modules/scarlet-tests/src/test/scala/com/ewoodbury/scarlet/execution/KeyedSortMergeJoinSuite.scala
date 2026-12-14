@@ -153,7 +153,7 @@ abstract class KeyedSortMergeJoinSuite[K, V](joinName: String)
     ColumnarPlanner.lower(left.shuffleHashJoin(right).plan).map(_.shape) shouldBe Some(hashShape)
     ColumnarPlanner.lower(left.broadcastJoin(right).plan).map(_.shape) shouldBe
       Some(broadcastShape)
-    ColumnarPlanner.tryTake(left.sortMergeJoin(right).plan, 1).shouldBeEmpty
+    TypedActs.tryTake(left.sortMergeJoin(right).plan, 1).shouldBeEmpty
   }
 
   it should "throw on an over-budget sort-merge and write no spill file" in {
@@ -162,7 +162,7 @@ abstract class KeyedSortMergeJoinSuite[K, V](joinName: String)
     )
     val plan = lowerLeft.sortMergeJoin(lowerRight).plan
     val thrown = intercept[IllegalStateException] {
-      val _ = ColumnarPlanner.tryRun(plan)
+      val _ = TypedActs.tryRun(plan)
     }
     thrown should not be a[ColumnarFallback]
     thrown.getMessage should include(s"$suiteLabel spill retains about")

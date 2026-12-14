@@ -155,7 +155,7 @@ class TestStringKeySort extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     val sorted = mixed.sortByStringKey
     val full = rowOf(sorted)
     Seq(0, 1, 4, 5, full.length, full.length + 2).foreach { count =>
-      ColumnarPlanner.tryTake(sorted.plan, count) shouldBe Some(full.take(count))
+      TypedActs.tryTake(sorted.plan, count) shouldBe Some(full.take(count))
       sorted.take(count) shouldBe full.take(count)
     }
   }
@@ -178,7 +178,7 @@ class TestStringKeySort extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     ColumnarPlanner.lower(above.plan).map(_.shape) shouldBe Some(
       "FilterRow(SortByStringKey(Scan))",
     )
-    ColumnarPlanner.tryTake(above.plan, 1).shouldBeEmpty
+    TypedActs.tryTake(above.plan, 1).shouldBeEmpty
     collect(above) shouldBe rowOf(above)
     collect(above) shouldBe Seq("" -> 4, "a" -> 3, "b" -> 2)
     stayed.foreach { collection =>
@@ -231,7 +231,7 @@ class TestStringKeySort extends AnyFlatSpec with Matchers with BeforeAndAfterEac
     found.exists(pair => isNullKey(pair._1)) shouldBe true
     effectiveKeys(found) shouldBe effectiveKeys(collect(plain))
     collectAt(mapped, 1) shouldBe collectAt(mapped, 8192)
-    ColumnarPlanner.tryTake(mapped.plan, 3) shouldBe Some(rowOf(mapped).take(3))
+    TypedActs.tryTake(mapped.plan, 3) shouldBe Some(rowOf(mapped).take(3))
     StringPairProject.resetPublishedForTest()
     StringRankSplitRuns.resetForTest()
     val again = collect(mapped)

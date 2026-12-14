@@ -116,7 +116,7 @@ class TestRankSplitRuns
 
       RankSplitRuns.resetForTest()
       ColumnMetrics.withSink(new CountingSink) {
-        val taken = ColumnarPlanner.tryTake(plan, 1)
+        val taken = TypedActs.tryTake(plan, 1)
         taken shouldBe Some(Seq(0 -> 0))
         ColumnMetrics.decodedValueCount shouldBe 1L
       }
@@ -325,7 +325,7 @@ class TestRankSplitRuns
       RankSplitRuns.resetForTest()
       val off = withMemoryTake(plan, 4)
       ColumnMetrics.withSink(new CountingSink) {
-        val taken = ColumnarPlanner.tryTake(plan, 4)
+        val taken = TypedActs.tryTake(plan, 4)
         taken shouldBe Some(off)
         val prefix = taken.getOrElse(fail("missing prefix"))
         prefix.exists(pair => !present(pair, 0)) shouldBe true

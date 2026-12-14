@@ -336,7 +336,7 @@ class TestStringPairMap
     a[ColumnarFallback] should be thrownBy {
       val _ = ColumnarInterpreter.interpret(lowered)
     }
-    ColumnarPlanner.tryRun(bad.plan).shouldBeEmpty
+    TypedActs.tryRun(bad.plan).shouldBeEmpty
   }
 
   it should "count a remapped key after one slot without publishing the pair batch" in {
@@ -481,7 +481,7 @@ class TestStringPairMap
     val source = DistCollection(Seq("aa" -> 1, "b" -> 2), 1)
     val widened = source.map((pair: (String, Int)) => (pair._1.length, pair._2))
     ColumnarPlanner.lower(widened.plan).map(_.shape) shouldBe Some("Project(Scan)")
-    ColumnarPlanner.tryRun(widened.plan).shouldBeEmpty
+    TypedActs.tryRun(widened.plan).shouldBeEmpty
     widened.collect().toList shouldBe row(widened.collect().toList)
   }
 

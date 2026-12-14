@@ -167,12 +167,12 @@ class TestStringKeyReduce
     ColumnarPlanner.lower(reduced.plan).map(_.shape) shouldBe Some(
       "StringHashAggregate(Exchange(Scan))",
     )
-    ColumnarPlanner.tryRun(reduced.plan).shouldBeEmpty
+    TypedActs.tryRun(reduced.plan).shouldBeEmpty
     ColumnarPlanner.lower(nullGrouped.plan).map(_.shape) shouldBe Some(
       "GroupByKey(Exchange(Scan))",
     )
     val found = stringGroups(nullGrouped.collect())
-    ColumnarPlanner.tryRun(nullGrouped.plan) shouldBe defined
+    TypedActs.tryRun(nullGrouped.plan) shouldBe defined
     found shouldBe stringGroups(row(nullGrouped.collect()))
     found should contain theSameElementsAs Seq("blue" -> Seq("null"), "red" -> Seq("1"))
   }

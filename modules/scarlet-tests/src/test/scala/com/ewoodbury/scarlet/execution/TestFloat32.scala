@@ -93,28 +93,28 @@ class TestFloat32 extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
 
   "a float32 map to another type" should "stay on the row path" in {
     val source = DistCollection.ofFloats(Array(1.0f, 2.0f), 2)
-    ColumnarPlanner.tryRun(source.map(value => value.toInt).plan).isDefined shouldBe false
-    ColumnarPlanner.tryRun(source.map(value => value.toLong).plan).isDefined shouldBe false
-    ColumnarPlanner.tryRun(source.map(value => value.toDouble).plan).isDefined shouldBe false
-    ColumnarPlanner.tryRun(source.map(value => value.toString).plan).isDefined shouldBe false
+    TypedActs.tryRun(source.map(value => value.toInt).plan).isDefined shouldBe false
+    TypedActs.tryRun(source.map(value => value.toLong).plan).isDefined shouldBe false
+    TypedActs.tryRun(source.map(value => value.toDouble).plan).isDefined shouldBe false
+    TypedActs.tryRun(source.map(value => value.toString).plan).isDefined shouldBe false
   }
 
   "two float32 steps" should "stay on the row path" in {
     val source = DistCollection.ofFloats(Array(1.0f, 2.0f, 3.0f), 2)
     val twice = source.filter(value => value > 0.0f).filter(value => value < 3.0f)
     val stacked = source.filter(value => value > 1.0f).map(value => value + 1.0f)
-    ColumnarPlanner.tryRun(twice.plan).isDefined shouldBe false
-    ColumnarPlanner.tryRun(stacked.plan).isDefined shouldBe false
+    TypedActs.tryRun(twice.plan).isDefined shouldBe false
+    TypedActs.tryRun(stacked.plan).isDefined shouldBe false
   }
 
   "float32 sum" should "add present values and return zero for an empty source" in {
     val source = DistCollection.ofFloats(Array(1.0f, 2.0f, 3.0f, 4.0f), 2)
     source.sum shouldBe 10.0f
     source.sum shouldBe row(source.sum)
-    ColumnarPlanner.trySumFloat(source.plan) shouldBe Some(10.0f)
+    TypedActs.trySumFloat(source.plan) shouldBe Some(10.0f)
     val empty = DistCollection.ofFloats(Array.emptyFloatArray, 2)
     empty.sum shouldBe 0.0f
-    ColumnarPlanner.trySumFloat(empty.plan) shouldBe Some(0.0f)
+    TypedActs.trySumFloat(empty.plan) shouldBe Some(0.0f)
   }
 
   "float32 distinct" should "collapse negative zero and keep every NaN" in {
@@ -182,7 +182,7 @@ class TestFloat32 extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     }
     mapped.sum shouldBe 7.0f
     mapCalls.get() shouldBe 2
-    ColumnarPlanner.trySumFloat(mapped.plan) shouldBe Some(7.0f)
+    TypedActs.trySumFloat(mapped.plan) shouldBe Some(7.0f)
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = false))
     val rowSum = asFloats(DistCollection(boxed, 2).distinct()).map(value => value + 1.0f).sum
     rowSum shouldBe 8.0f
