@@ -1,8 +1,8 @@
 package com.ewoodbury.scarlet.execution
 
+import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{AggKind, IntPairArrays}
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
-import com.ewoodbury.scarlet.columnar.*
 
 import Executor.{Columns, interpretAt}
 import RunNarrow.{longPairsOf, pairsOf}
@@ -135,39 +135,40 @@ private[execution] object RunAggregate:
   /**
    * `reduceByKey` for int pairs, long pairs, and string pairs.
    *
-   * A slot-filter stack on an int or string child partial-reduces survivor ids, including a stack of
-   * one. A long key, value, or row stack folds those predicates into the partial table and does not
-   * build the index. An owned long-pair source is read in place. A boxed source is still encoded,
-   * which is what keeps a null key. An int-pair row filter and a whole-row string filter still use
-   * the index. The exchange sees dense partials. An int-pair [[PhysicalOp.Project]] is reduced from
-   * that project's input morsels. The interpreter's adapter runs on every row, and a present
-   * projected key and value are inserted into the [[HashReduce]] table. The pair batch is not
-   * published, and [[HashReduce.byKey]] is not called. The function is not inspected. A null
-   * projected key is dropped. A null projected value stays a null group until another value arrives,
-   * and a later combine unboxes that null to `0`. One [[Plan.FilterKeysOp]] or
+   * A slot-filter stack on an int or string child partial-reduces survivor ids, including a stack
+   * of one. A long key, value, or row stack folds those predicates into the partial table and does
+   * not build the index. An owned long-pair source is read in place. A boxed source is still
+   * encoded, which is what keeps a null key. An int-pair row filter and a whole-row string filter
+   * still use the index. The exchange sees dense partials. An int-pair [[PhysicalOp.Project]] is
+   * reduced from that project's input morsels. The interpreter's adapter runs on every row, and a
+   * present projected key and value are inserted into the [[HashReduce]] table. The pair batch is
+   * not published, and [[HashReduce.byKey]] is not called. The function is not inspected. A null
+   * projected key is dropped. A null projected value stays a null group until another value
+   * arrives, and a later combine unboxes that null to `0`. One [[Plan.FilterKeysOp]] or
    * [[Plan.FilterValuesOp]] directly above that project applies the slot to the projected pair and
-   * still does not publish. A key predicate is not called on a null projected key. A value predicate
-   * is not called on a null projected value. A key slot that keeps the key keeps a null value as a
-   * null group. A value slot does not create a group from that null. A second slot, a whole-row
-   * filter, and a second map stay on the published selection path. A long slot above a long project
-   * has its own arm. A string slot-above is [[stringByKey]]. An int [[PhysicalOp.MapKey]] is reduced
-   * from that map's source morsels. Each present key is passed to the `Int => Int` witness. A null
-   * key is not passed and is not inserted. A null value stays a null group. That pair batch is not
-   * published, and [[HashReduce.byKey]] is not called. One [[Plan.FilterKeysOp]] or
-   * [[Plan.FilterValuesOp]] directly above that map applies the slot after the witness and still
-   * does not publish. A null input key is not passed to the witness or to a key predicate. A value
-   * predicate still sees that row. A null mapped key is dropped. A null value on a kept key stays a
-   * null group. A value slot does not keep that null. A second slot, a whole-row filter, and a
-   * second map stay off this arm. A long-pair [[PhysicalOp.Project]] is reduced from that project's
-   * input morsels. The interpreter's adapter runs on every row, and a present projected key and
-   * value are inserted into the [[LongHashReduce]] table. A null projected key is dropped. A null
-   * projected value stays a null group until another value arrives, and a later combine unboxes that
-   * null to `0`. The pair batch is not published, and [[LongHashReduce.byKey]] is not called. The
-   * function is not inspected. One [[Plan.FilterKeysOp]] or [[Plan.FilterValuesOp]] directly above
-   * that project applies the slot to the projected pair and still does not publish. A key predicate
-   * is not called on a null projected key. A null projected value stays a null group, and a value
-   * predicate is not called on it. A second slot, a whole-row filter, and a second map stay off this
-   * arm. A string project stays on its own arm. A scan and a non-pair child stay on the dense
+   * still does not publish. A key predicate is not called on a null projected key. A value
+   * predicate is not called on a null projected value. A key slot that keeps the key keeps a null
+   * value as a null group. A value slot does not create a group from that null. A second slot, a
+   * whole-row filter, and a second map stay on the published selection path. A long slot above a
+   * long project has its own arm. A string slot-above is [[stringByKey]]. An int
+   * [[PhysicalOp.MapKey]] is reduced from that map's source morsels. Each present key is passed to
+   * the `Int => Int` witness. A null key is not passed and is not inserted. A null value stays a
+   * null group. That pair batch is not published, and [[HashReduce.byKey]] is not called. One
+   * [[Plan.FilterKeysOp]] or [[Plan.FilterValuesOp]] directly above that map applies the slot
+   * after the witness and still does not publish. A null input key is not passed to the witness or
+   * to a key predicate. A value predicate still sees that row. A null mapped key is dropped. A
+   * null value on a kept key stays a null group. A value slot does not keep that null. A second
+   * slot, a whole-row filter, and a second map stay off this arm. A long-pair
+   * [[PhysicalOp.Project]] is reduced from that project's input morsels. The interpreter's adapter
+   * runs on every row, and a present projected key and value are inserted into the
+   * [[LongHashReduce]] table. A null projected key is dropped. A null projected value stays a null
+   * group until another value arrives, and a later combine unboxes that null to `0`. The pair
+   * batch is not published, and [[LongHashReduce.byKey]] is not called. The function is not
+   * inspected. One [[Plan.FilterKeysOp]] or [[Plan.FilterValuesOp]] directly above that project
+   * applies the slot to the projected pair and still does not publish. A key predicate is not
+   * called on a null projected key. A null projected value stays a null group, and a value
+   * predicate is not called on it. A second slot, a whole-row filter, and a second map stay off
+   * this arm. A string project stays on its own arm. A scan and a non-pair child stay on the dense
    * reduce. The `None` path is the only one that interprets a child the fold did not already scan.
    */
 
@@ -631,11 +632,11 @@ private[execution] object RunAggregate:
   /**
    * Int, long, and string `groupByKey`.
    *
-   * A key, value, or row filter on an int pair, a long pair, or a string pair scatters survivor ids,
-   * including a stack of one. Long-pair `groupByKey` does not read that index, so a whole-row filter
-   * and a key or value filter both still reach the dense exchange. A null value on a present key
-   * stays in the group. Spill still refuses that null before a file is opened. The `None` path is
-   * the only one that interprets a child that did not publish a
+   * A key, value, or row filter on an int pair, a long pair, or a string pair scatters survivor
+   * ids, including a stack of one. Long-pair `groupByKey` does not read that index, so a whole-row
+   * filter and a key or value filter both still reach the dense exchange. A null value on a
+   * present key stays in the group. Spill still refuses that null before a file is opened. The
+   * `None` path is the only one that interprets a child that did not publish a
    * [[com.ewoodbury.scarlet.columnar.Selected]].
    */
 
@@ -776,29 +777,30 @@ private[execution] object RunAggregate:
   /**
    * Int `countSumByKey`.
    *
-   * An owned int-pair scan, including a stack of int key and value slots and a scan with no filter,
-   * is summed from those arrays. The predicates run inside the scan. The arrays are aliased and not
-   * copied, and no survivor index is built. One [[Plan.MapIntKeyOp]] over that source is summed the
-   * same way: the function runs once on each present survivor and is not inspected, and the pair
-   * batch is not published. A null key is not passed in. Encoded morsels under that one map,
-   * including a null value, observe into the same table. One [[Plan.FilterKeysOp]] or
-   * [[Plan.FilterValuesOp]] directly above that map applies the slot after the key function and
-   * still does not publish. A null input key is not passed to the function or to a key predicate. A
-   * value predicate still sees that row. A null mapped key is dropped. A null value that the slot
-   * keeps is counted and not added. A second map under the key map stays on the published path. One
-   * pair [[Plan.MapOp]] whose filters are int slots, or absent, is summed from that project's input
-   * morsels. The interpreter's adapter runs on every row, including a null key and a null value, and
-   * is not inspected. A null projected key is dropped. A null projected value is counted and not
-   * added. The pair batch is not published, and [[CountSum.byKey]] is not called. One
-   * [[Plan.FilterKeysOp]] or [[Plan.FilterValuesOp]] directly above that project applies the slot to
-   * the projected pair and still does not publish. A key predicate is not called on a null projected
-   * key. A value predicate is not called on a null projected value. A key slot that keeps a present
-   * key counts a null value and does not add it. A second slot, a whole-row filter, a second map,
-   * and a long or string slot stay on the published path. A whole-row step, a non-int slot, a boxed
-   * row the encoder throws on, and any other pair child are interpreted, then aggregated. That path
-   * partial-aggregates survivor ids, including a stack of one, and [[CountSum.byKey]] sees the
-   * published pairs. A null key is dropped. A null value is counted and not added. The exchange sees
-   * dense partials of `(key, count, sum)`.
+   * An owned int-pair scan, including a stack of int key and value slots and a scan with no
+   * filter, is summed from those arrays. The predicates run inside the scan. The arrays are
+   * aliased and not copied, and no survivor index is built. One [[Plan.MapIntKeyOp]] over that
+   * source is summed the same way: the function runs once on each present survivor and is not
+   * inspected, and the pair batch is not published. A null key is not passed in. Encoded morsels
+   * under that one map, including a null value, observe into the same table. One
+   * [[Plan.FilterKeysOp]] or [[Plan.FilterValuesOp]] directly above that map applies the slot
+   * after the key function and still does not publish. A null input key is not passed to the
+   * function or to a key predicate. A value predicate still sees that row. A null mapped key is
+   * dropped. A null value that the slot keeps is counted and not added. A second map under the key
+   * map stays on the published path. One pair [[Plan.MapOp]] whose filters are int slots, or
+   * absent, is summed from that project's input morsels. The interpreter's adapter runs on every
+   * row, including a null key and a null value, and is not inspected. A null projected key is
+   * dropped. A null projected value is counted and not added. The pair batch is not published, and
+   * [[CountSum.byKey]] is not called. One [[Plan.FilterKeysOp]] or [[Plan.FilterValuesOp]]
+   * directly above that project applies the slot to the projected pair and still does not publish.
+   * A key predicate is not called on a null projected key. A value predicate is not called on a
+   * null projected value. A key slot that keeps a present key counts a null value and does not add
+   * it. A second slot, a whole-row filter, a second map, and a long or string slot stay on the
+   * published path. A whole-row step, a non-int slot, a boxed row the encoder throws on, and any
+   * other pair child are interpreted, then aggregated. That path partial-aggregates survivor ids,
+   * including a stack of one, and [[CountSum.byKey]] sees the published pairs. A null key is
+   * dropped. A null value is counted and not added. The exchange sees dense partials of
+   * `(key, count, sum)`.
    */
 
   def countSumColumns(

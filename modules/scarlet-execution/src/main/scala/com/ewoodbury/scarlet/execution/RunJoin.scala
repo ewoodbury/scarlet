@@ -19,9 +19,10 @@ private[execution] object RunJoin:
   /**
    * Runs a [[PhysicalOp.TypedJoin]] from the stored [[KernelChoice]].
    *
-   * The plan place has to equal [[JoinNode.place]]. The plan hint has to pass [[JoinNode.accepts]].
-   * Hash and sort-merge children are exchanges. Broadcast children are the lowered sides. The kernel
-   * is the one [[PlanJoin]] stored. This does not call [[JoinCost.preferBroadcast]].
+   * The plan place has to equal [[JoinNode.place]]. The plan hint has to pass
+   * [[JoinNode.accepts]]. Hash and sort-merge children are exchanges. Broadcast children are the
+   * lowered sides. The kernel is the one [[PlanJoin]] stored. This does not call
+   * [[JoinCost.preferBroadcast]].
    */
 
   def run(
@@ -322,20 +323,20 @@ private[execution] object RunJoin:
    *
    * A slot-filter stack on an owned int-pair scan is copied by [[IntPairFilterEncode]]: one pass,
    * survivors only, no survivor index. The build reads that encoded key column. A boxed source, a
-   * null, or any other stack still scatters survivor ids, including a stack of one. An int-pair row
-   * filter does the same. The exchange reads those rows and does not slice them. A child with no
-   * selection steps stays on the sliced dense exchange. [[FilterChain.selected]] interprets a stack
-   * once. The `None` path is the only one that interprets that child.
+   * null, or any other stack still scatters survivor ids, including a stack of one. An int-pair
+   * row filter does the same. The exchange reads those rows and does not slice them. A child with
+   * no selection steps stays on the sliced dense exchange. [[FilterChain.selected]] interprets a
+   * stack once. The `None` path is the only one that interprets that child.
    *
    * A null value is a clear bit in the output, including a selection. It is not an absence bit. A
    * null key is dropped by the exchange. A selected side skips the slice; both dense sides use the
    * caller's flag and slice. An owned filter copy is already dense and is not sliced. [[count]] of
    * two owned int-pair sides multiplies per-key counts and does not copy values. Any other count
    * uses that same exchange and sums chain lengths. [[sumValuePair]] uses that same exchange and
-   * adds `build * 31 + probe` per present match. It does not write the match columns. [[projectSum]]
-   * uses that same exchange, projects each hit, and sums under the projected key. [[projectCount]]
-   * uses that same exchange, offers each projected key, and counts. [[inner]] still writes the match
-   * columns.
+   * adds `build * 31 + probe` per present match. It does not write the match columns.
+   * [[projectSum]] uses that same exchange, projects each hit, and sums under the projected key.
+   * [[projectCount]] uses that same exchange, offers each projected key, and counts. [[inner]]
+   * still writes the match columns.
    */
 
   def inner(
@@ -613,12 +614,12 @@ private[execution] object RunJoin:
   /**
    * Outer joins of `(Long, Long)` and `(String, Int)` pairs.
    *
-   * Each arm forces `preserveAbsence` on and does not read the flag the caller passed. A null value
-   * throws [[ColumnarFallback]] before the kernel. The kind's outer decode throws on a clear
+   * Each arm forces `preserveAbsence` on and does not read the flag the caller passed. A null
+   * value throws [[ColumnarFallback]] before the kernel. The kind's outer decode throws on a clear
    * validity bit that is not an absence mark, so the null cannot be emitted. Hash and broadcast
    * right outer run the left-outer kernel on swapped inputs and swap the value columns back once.
-   * Sort-merge right does not swap again: [[OuterPipeline.sortMergeRightOuterJoin]] already restored
-   * `(key, left, right)`.
+   * Sort-merge right does not swap again: [[OuterPipeline.sortMergeRightOuterJoin]] already
+   * restored `(key, left, right)`.
    */
 
   private enum Side:
@@ -757,12 +758,12 @@ private[execution] object RunJoin:
   /**
    * Outer joins of `(Int, Int)` pairs.
    *
-   * Each arm forces `preserveAbsence` on and does not read the flag the caller passed. A null value
-   * is a clear validity bit. The kernel copies it. Long and string outer joins live in [[RunJoin]]
-   * and throw [[ColumnarFallback]] on a null value, so they are not this match. Hash and broadcast
-   * right outer run the left-outer kernel on swapped inputs and swap the value columns back once.
-   * Sort-merge right does not swap again: [[ColumnPipeline.sortMergeRightOuterJoin]] already
-   * restored `(key, left, right)`.
+   * Each arm forces `preserveAbsence` on and does not read the flag the caller passed. A null
+   * value is a clear validity bit. The kernel copies it. Long and string outer joins live in
+   * [[RunJoin]] and throw [[ColumnarFallback]] on a null value, so they are not this match. Hash
+   * and broadcast right outer run the left-outer kernel on swapped inputs and swap the value
+   * columns back once. Sort-merge right does not swap again:
+   * [[ColumnPipeline.sortMergeRightOuterJoin]] already restored `(key, left, right)`.
    */
 
   def intOuter(
