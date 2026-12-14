@@ -98,14 +98,14 @@ private[execution] object RunNarrow:
   private def aligned(plan: Plan[_], op: PhysicalOp): Boolean = (plan, op) match
     case (_: Plan.Source[_], PhysicalOp.Scan(PhysicalOp.Kind.Ints, _)) => true
     case (
-          Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Key)), _),
+          Plan.RelOp(Rel.Project(_, spec, Some(ColumnPick.Key)), _),
           PhysicalOp.Column(child, 0),
-        ) =>
+        ) if spec.isEmpty =>
       child.kind eq PhysicalOp.Kind.Pairs
     case (
-          Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Value)), _),
+          Plan.RelOp(Rel.Project(_, spec, Some(ColumnPick.Value)), _),
           PhysicalOp.Column(child, 1),
-        ) =>
+        ) if spec.isEmpty =>
       child.kind eq PhysicalOp.Kind.Pairs
     case _ => false
 

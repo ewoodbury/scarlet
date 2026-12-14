@@ -100,7 +100,7 @@ class TestMapValueBinding extends BindingSources:
   }
 
   it should "leave mapValues above an int key map unasked" in {
-    val keyed = Plan.MapIntKeyOp(intPairs, (key: Int) => key + 1)
+    val keyed = TypedKeyValue.mapIntKey(intPairs, (key: Int) => key + 1)
     lower(TypedKeyValue.mapValues(keyed, (value: Int) => value + 1)).shouldBeEmpty
     PlanInfo.chooseCallsForTest shouldBe 0
     lower(TypedKeyValue.mapValues(keyed, (value: Int) => value.toLong)).shouldBeEmpty
