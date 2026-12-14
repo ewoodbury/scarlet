@@ -6,8 +6,8 @@ import org.scalatest.matchers.should.Matchers
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf, TypedJoin}
 import com.ewoodbury.scarlet.execution.BatchColumns.int32
-import com.ewoodbury.scarlet.execution.{ColumnarPlanner, ConfLifecycle, NullIntPair, TypedActs}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.*
+import com.ewoodbury.scarlet.execution.{ColumnarPlanner, ConfLifecycle, NullIntPair, TypedActs}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 

@@ -8,8 +8,8 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
  * Shared conf save/restore lifecycles. Each trait snapshots [[ScarletConf]] at construction and
- * restores it after each test; suites keep their own `beforeEach` unless a lifecycle trait supplies
- * one (e.g. [[IntLongPairSupport]]). `ConfLifecycle` also clears the shuffle;
+ * restores it after each test; suites keep their own `beforeEach` unless a lifecycle trait
+ * supplies one (e.g. [[IntLongPairSupport]]). `ConfLifecycle` also clears the shuffle;
  * `ConfLifecycleNoClear` does not; `ConfLifecycleSink` additionally restores the column metrics
  * sink.
  */

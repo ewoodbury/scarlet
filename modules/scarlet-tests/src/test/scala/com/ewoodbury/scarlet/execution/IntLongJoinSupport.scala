@@ -2,11 +2,7 @@ package com.ewoodbury.scarlet.execution
 
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
-import org.scalatest.{
-  Assertions,
-  BeforeAndAfterEach,
-  Suite
-}
+import org.scalatest.{Assertions, BeforeAndAfterEach, Suite}
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.{Plan, ScarletConf}

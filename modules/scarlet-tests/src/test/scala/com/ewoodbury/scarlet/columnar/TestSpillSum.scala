@@ -143,7 +143,10 @@ class TestSpillSum extends AnyFlatSpec with Matchers with SpillSuiteSupport:
       val spilled = sum(batches)
 
       groups(spilled) shouldBe groups(memory)
-      ColumnReduce.sumInt64(spilled, ordinal = 1) shouldBe ColumnReduce.sumInt64(memory, ordinal = 1)
+      ColumnReduce.sumInt64(spilled, ordinal = 1) shouldBe ColumnReduce.sumInt64(
+        memory,
+        ordinal = 1,
+      )
       ColumnReduce.sumInt64(spilled, ordinal = 1) shouldBe total
     }
   }
@@ -233,7 +236,8 @@ class TestSpillSum extends AnyFlatSpec with Matchers with SpillSuiteSupport:
   "a bucket with more morsels than the file cap" should "spill one file at a time" in {
     val rows = 4000
     val keys = Int32Column.of(Array.tabulate(rows)(row => row % 64), Validity.allValid(rows), rows)
-    val values = Int64Column.of(Array.tabulate(rows)(row => row.toLong), Validity.allValid(rows), rows)
+    val values =
+      Int64Column.of(Array.tabulate(rows)(row => row.toLong), Validity.allValid(rows), rows)
     val bucket = new ColumnBatch(
       Vector(LogicalType.Int32, LogicalType.Int64),
       Vector(keys, values),
