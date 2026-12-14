@@ -100,7 +100,7 @@ class TestSortAndSplit extends SelectionSortSupport:
     shape(bad) shouldBe "SortByIntKey(Project(Scan))"
     val lowered = PhysicalPlanner.lower(bad.plan).getOrElse(fail("expected a project sort"))
     a[ColumnarFallback] should be thrownBy {
-      val _ = Executor.interpret(lowered)
+      val _ = RunColumns.interpret(lowered)
     }
     TypedActs.tryRun(bad.plan).shouldBeEmpty
   }

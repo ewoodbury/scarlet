@@ -59,12 +59,12 @@ class TestSelectionReduce
 
     val encode = published {
       val scan = PhysicalPlanner.lower(source.plan).getOrElse(fail("expected a pair scan"))
-      Executor.interpret(scan)
+      RunColumns.interpret(scan)
     }
     val selectedCount = published(reduced.collect())
     val (afterFilter, dense) = ColumnMetrics.withSink(new CountingSink) {
       val op = PhysicalPlanner.lower(filtered.plan).getOrElse(fail("expected a pair filter plan"))
-      val columns = Executor.interpret(op)
+      val columns = RunColumns.interpret(op)
       val mid = ColumnMetrics.batchCount
       val _ = HashReduce.byKey(
         RunNarrow.pairsOf(columns),

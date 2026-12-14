@@ -112,7 +112,7 @@ class TestSelectionPushdown extends AnyFlatSpec with Matchers with SelectionSink
       Vector(2, 2)
 
     arm()
-    val columns = Executor.interpret(sortOp)
+    val columns = RunColumns.interpret(sortOp)
     RunNarrow.batchesOf(columns).foreach { batch =>
       batch.columns.length shouldBe 2
     }
@@ -219,7 +219,7 @@ class TestSelectionPushdown extends AnyFlatSpec with Matchers with SelectionSink
     collection.plan match
       case source: Plan.Source[_] =>
         RunNarrow.batchesOf(
-          Executor.interpretAt(
+          RunColumns.interpretAt(
             PhysicalOp.Scan(PhysicalOp.Kind.Pairs, source.partitions),
             None,
             false,

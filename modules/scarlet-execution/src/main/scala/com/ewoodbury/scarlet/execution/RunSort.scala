@@ -68,7 +68,7 @@ private[execution] object RunSort:
           )
         case None =>
           val batches = StringPairWalk.batches(
-            Executor.interpretAt(
+            RunColumns.interpretAt(
               child,
               selectedPartition = None,
               preserveAbsence = true,
@@ -82,7 +82,7 @@ private[execution] object RunSort:
       Columns.LongPairs(
         ValueSort.longPairs(
           RunNarrow.longPairsOf(
-            Executor.interpretAt(
+            RunColumns.interpretAt(
               child,
               selectedPartition = None,
               preserveAbsence = true,
@@ -97,7 +97,7 @@ private[execution] object RunSort:
       Columns.StringPairs(
         ValueSort.stringPairs(
           StringPairWalk.batches(
-            Executor.interpretAt(
+            RunColumns.interpretAt(
               child,
               selectedPartition = None,
               preserveAbsence = true,
@@ -214,7 +214,7 @@ private[execution] object RunSort:
       case None =>
         Left[Vector[ColumnBatch], Vector[Selected]](
           pairBatches(
-            Executor.interpretAt(
+            RunColumns.interpretAt(
               child,
               selectedPartition = None,
               preserveAbsence = true,

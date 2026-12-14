@@ -13,13 +13,12 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * The execution route is the binder tag for a hash aggregate and the child layout for a pair.
  *
  * [[KernelChoice.IntLongProjectSum]] is the only tag that runs [[IntLongReduce]]. The route reads
- * the tag stored on the hash aggregate. [[KindTable.isIntLongAggregate]] is the schema fact
- * and is not that label. A projected join sum publishes a batch. [[KernelChoice.JoinProbeSum]]
- * reports [[KindTable.ProbeSum]], not [[KindTable.AssumedIntLong]], and does not enter
- * [[IntLongReduce]]. A count of that project is [[KindTable.CountArm.IntLong]] because
- * [[KindTable.countArm]] still calls [[KindTable.isIntLong]]. Long and string counts
- * publish through their own kernels. A pass that maps every other tag to the old match is not this
- * test.
+ * the tag stored on the hash aggregate. [[KindTable.isIntLongAggregate]] is the schema fact and is
+ * not that label. A projected join sum publishes a batch. [[KernelChoice.JoinProbeSum]] reports
+ * [[KindTable.ProbeSum]], not [[KindTable.AssumedIntLong]], and does not enter [[IntLongReduce]].
+ * A count of that project is [[KindTable.CountArm.IntLong]] because [[KindTable.countArm]] still
+ * calls [[KindTable.isIntLong]]. Long and string counts publish through their own kernels. A pass
+ * that maps every other tag to the old match is not this test.
  */
 class TestExecutionRoute
     extends AnyFlatSpec
@@ -129,7 +128,7 @@ class TestExecutionRoute
     // This node lowers to nothing, so collect never reaches it. interpret still must not use the
     // schema test: that test is true here, and it would enter IntLongReduce before declining.
     IntLongReduce.resetColumnsForTest()
-    try Executor.interpret(aggregate)
+    try RunColumns.interpret(aggregate)
     catch case _: RuntimeException => ()
     IntLongReduce.columnsCallsForTest shouldBe 0
   }

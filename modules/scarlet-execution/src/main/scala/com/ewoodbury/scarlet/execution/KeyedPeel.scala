@@ -26,9 +26,9 @@ private[execution] final case class KeyedIn(
   def select: Option[Vector[Selected]] =
     FilterChain.selected(child, selectedPartition, preserveAbsence, ordinals)
 
-  /** The child's columns, as [[Executor.interpretAt]] writes them. */
+  /** The child's columns, as [[RunColumns.interpretAt]] writes them. */
   def interpret: Executor.Columns =
-    Executor.interpretAt(child, selectedPartition, preserveAbsence, ordinals)
+    RunColumns.interpretAt(child, selectedPartition, preserveAbsence, ordinals)
 
 private[execution] object KeyedIn:
 

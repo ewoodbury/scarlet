@@ -6,7 +6,8 @@ import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.Plan
 import com.ewoodbury.scarlet.execution.schema.KernelChoice
 
-import Executor.{Columns, interpretAt}
+import Executor.Columns
+import RunColumns.interpretAt
 import RunNarrow.{longPairsOf, pairsOf}
 import ColumnPipeline.JoinInput
 
@@ -602,7 +603,7 @@ private[execution] object RunJoin:
             Armed(JoinInput.Selected(parts), Vector.empty[ColumnBatch], false)
           case None =>
             val batches = RunNarrow.pairsOf(
-              Executor.interpretAt(
+              RunColumns.interpretAt(
                 op,
                 selectedPartition,
                 preserveAbsence,

@@ -175,7 +175,7 @@ class TestPairFilterScans
   private def interpreted(collection: DistCollection[_]): Footprint[Unit] =
     measure {
       val op = PhysicalPlanner.lower(collection.plan).getOrElse(fail("expected a columnar plan"))
-      val _ = Executor.interpret(op)
+      val _ = RunColumns.interpret(op)
     }
 
   private def measure[A](body: => A): Footprint[A] =

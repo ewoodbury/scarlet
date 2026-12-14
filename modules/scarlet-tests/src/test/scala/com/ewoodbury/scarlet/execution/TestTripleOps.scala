@@ -224,7 +224,7 @@ class TestTripleOps
     kernel.getMessage should include("java.lang.Long")
 
     val caught = intercept[ColumnarFallback] {
-      Executor.interpret(lowered)
+      RunColumns.interpret(lowered)
     }
     caught.getMessage should include("triple map did not stay (Int, (Int, Int))")
     caught.getMessage should include("java.lang.Long")

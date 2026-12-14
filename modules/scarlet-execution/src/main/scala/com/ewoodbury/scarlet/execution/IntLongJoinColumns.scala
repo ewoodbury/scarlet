@@ -165,7 +165,7 @@ private[execution] object IntLongJoinColumns:
       ordinals: Set[Int],
   ): Vector[ColumnBatch] =
     RunNarrow.pairsOf(
-      Executor.interpretAt(
+      RunColumns.interpretAt(
         op,
         selectedPartition = None,
         preserveAbsence,

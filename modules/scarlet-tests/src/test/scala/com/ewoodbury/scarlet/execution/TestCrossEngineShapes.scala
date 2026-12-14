@@ -277,7 +277,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
     PhysicalPlanner.lower(nestedCount.plan).isDefined shouldBe true
     TypedActs.tryRun(nestedCount.plan).isEmpty shouldBe true
     val countDeclined = intercept[ColumnarFallback] {
-      Executor.interpret(PhysicalPlanner.lower(nestedCount.plan).get)
+      RunColumns.interpret(PhysicalPlanner.lower(nestedCount.plan).get)
     }
     countDeclined.getMessage should include("(Int, Long)")
     val columnarOn = ScarletConf.get

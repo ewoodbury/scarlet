@@ -287,7 +287,7 @@ class TestStringPairMap
       )
       .shouldBeEmpty
     val published =
-      StringPairWalk.batches(Executor.interpret(filterOp))
+      StringPairWalk.batches(RunColumns.interpret(filterOp))
     val ranked = StringRankSplit.sortAndSplit(
       published,
       PhysicalPlanner.shuffleWidth,
@@ -328,7 +328,7 @@ class TestStringPairMap
     PhysicalPlanner.lower(bad.plan).map(_.shape) shouldBe Some("SortByStringKey(Project(Scan))")
     val lowered = PhysicalPlanner.lower(bad.plan).getOrElse(fail("expected a project sort"))
     a[ColumnarFallback] should be thrownBy {
-      val _ = Executor.interpret(lowered)
+      val _ = RunColumns.interpret(lowered)
     }
     TypedActs.tryRun(bad.plan).shouldBeEmpty
   }

@@ -149,7 +149,7 @@ class TestSelectionBoundary
     val op = handStack(logical, scan)
     arm()
     val (decoded, batches, visits, _) = footprint {
-      val columns = Executor.interpret(op)
+      val columns = RunColumns.interpret(op)
       com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableStrings(onlyBatch(columns))
     }
     decoded shouldBe Seq(Some("US"), None, Some("US"))
@@ -158,7 +158,7 @@ class TestSelectionBoundary
     visits shouldBe 2L
 
     val utf8 = footprint {
-      val columns = Executor.interpret(op)
+      val columns = RunColumns.interpret(op)
       onlyBatch(columns).columns.lift(0).getOrElse(fail("expected a column"))
     }._1 match
       case column: DictUtf8Column => column
@@ -244,7 +244,7 @@ class TestSelectionBoundary
     val op = PhysicalPlanner.lower(stacked.plan).getOrElse(fail("expected a pair plan"))
     val (decoded, batches, visits, _) = footprint {
       val columns =
-        Executor.interpret(op, preserveAbsence = true)
+        RunColumns.interpret(op, preserveAbsence = true)
       com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableIntPairs(onlyBatch(columns))
     }
     decoded shouldBe Seq((Some(1), None), (Some(0), Some(3)))
@@ -265,7 +265,7 @@ class TestSelectionBoundary
     val valueOp = PhysicalPlanner.lower(valued.plan).getOrElse(fail("expected a pair plan"))
     val (valueRows, valueBatches, _, _) = footprint {
       val columns =
-        Executor.interpret(valueOp, preserveAbsence = true)
+        RunColumns.interpret(valueOp, preserveAbsence = true)
       com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableIntPairs(onlyBatch(columns))
     }
     valueRows shouldBe Seq((Some(4), Some(8)), (Some(0), Some(3)))
@@ -283,7 +283,7 @@ class TestSelectionBoundary
     shape(rowed.plan) shouldBe "FilterRow(FilterKey(Scan))"
     val rowOp = PhysicalPlanner.lower(rowed.plan).getOrElse(fail("expected a pair plan"))
     footprint {
-      val columns = Executor.interpret(rowOp, preserveAbsence = true)
+      val columns = RunColumns.interpret(rowOp, preserveAbsence = true)
       com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableIntPairs(onlyBatch(columns))
     }._1 shouldBe Seq((Some(4), Some(8)), (Some(0), Some(3)))
     rowCalls.get() shouldBe 2
@@ -354,11 +354,11 @@ class TestSelectionBoundary
 
     val encode = published {
       val scan = PhysicalPlanner.lower(source.plan).getOrElse(fail("expected a pair scan"))
-      val _ = Executor.interpret(scan)
+      val _ = RunColumns.interpret(scan)
     }
     val compacting = published {
       val op = PhysicalPlanner.lower(stacked.plan).getOrElse(fail("expected a pair filter"))
-      val _ = Executor.interpret(op)
+      val _ = RunColumns.interpret(op)
     }
     val compactPublishes = compacting - encode
     compactPublishes should be > 0L
@@ -399,7 +399,7 @@ class TestSelectionBoundary
     droppedTakeBatches shouldBe encode
     val rejectedCompact = published {
       val op = PhysicalPlanner.lower(rejected.plan).getOrElse(fail("expected a pair filter"))
-      val _ = Executor.interpret(op)
+      val _ = RunColumns.interpret(op)
     }
     (rejectedCompact - droppedBatches) shouldBe (rejectedCompact - encode)
 
@@ -407,7 +407,7 @@ class TestSelectionBoundary
     val singleBatches = footprint(single.collect().toList)._2
     val singleInterpret = published {
       val op = PhysicalPlanner.lower(single.plan).getOrElse(fail("expected a pair filter"))
-      val _ = Executor.interpret(op)
+      val _ = RunColumns.interpret(op)
     }
     val singleCompact = singleInterpret - encode
     singleCompact should be > 0L
@@ -424,12 +424,12 @@ class TestSelectionBoundary
     val projectedBatches = footprint(projected.collect().toList)._2
     val projectedInterpret = published {
       val op = PhysicalPlanner.lower(projected.plan).getOrElse(fail("expected keys"))
-      val _ = Executor.interpret(op)
+      val _ = RunColumns.interpret(op)
     }
     projectedBatches shouldBe projectedInterpret
     val projectedOnce = published {
       val op = PhysicalPlanner.lower(projected.plan).getOrElse(fail("expected keys"))
-      val _ = Executor.interpret(op, Some(0))
+      val _ = RunColumns.interpret(op, Some(0))
     }
     val (projectedPrefix, projectedPrefixBatches, _, projectedDecoded) =
       footprint(projected.take(1))
@@ -440,7 +440,7 @@ class TestSelectionBoundary
     val (scanPrefix, scanPrefixBatches, _, scanDecoded) = footprint(source.take(1))
     val scanOnce = published {
       val scan = PhysicalPlanner.lower(source.plan).getOrElse(fail("expected a pair scan"))
-      val _ = Executor.interpret(scan, Some(0))
+      val _ = RunColumns.interpret(scan, Some(0))
     }
     scanPrefix shouldBe List((1, 10))
     scanDecoded shouldBe 1L
@@ -471,7 +471,7 @@ class TestSelectionBoundary
     onePartition()
     val compacting = ColumnMetrics.withSink(new CountingSink) {
       val op = PhysicalPlanner.lower(stacked.plan).getOrElse(fail("expected a triple filter"))
-      val _ = Executor.interpret(op)
+      val _ = RunColumns.interpret(op)
       ColumnMetrics.batchCount
     }
     val compactPublishes = compacting - joinedBatches
@@ -738,7 +738,7 @@ class TestSelectionBoundary
     wide()
     val nullableOp = PhysicalPlanner.lower(nullable.plan).getOrElse(fail("expected a pair plan"))
     val nullableBatch = onlyBatch {
-      Executor.interpret(nullableOp, preserveAbsence = true)
+      RunColumns.interpret(nullableOp, preserveAbsence = true)
     }
     val decoded =
       com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableIntPairs(nullableBatch)
@@ -832,7 +832,7 @@ class TestSelectionBoundary
 
   private def assertSurvivorsValid(plan: Plan[_]): Unit =
     val op = PhysicalPlanner.lower(plan).getOrElse(fail("expected a columnar plan"))
-    RunNarrow.batchesOf(Executor.interpret(op)).foreach { batch =>
+    RunNarrow.batchesOf(RunColumns.interpret(op)).foreach { batch =>
       (0 until batch.length).foreach { row =>
         batch.columns.foreach(column => column.isValid(row) shouldBe true)
       }

@@ -29,7 +29,7 @@ private[execution] object RunAction:
    * A pair, long-pair, triple, or string-pair stack whose selection steps are defined decodes
    * [[FilterChain.selected]], including a stack of one, and does not gather. That call interprets
    * the source under the stack, so this does not interpret the source again. Every other plan
-   * decodes [[Executor.interpret]]. [[PhysicalOp.GroupedDecode]] decodes the grouped child once
+   * decodes [[RunColumns.interpret]]. [[PhysicalOp.GroupedDecode]] decodes the grouped child once
    * and runs the logical function on those rows. The result cast is the same erasure boundary as
    * [[tryRun]]: the decoded partitions have the plan's element type.
    */
@@ -70,7 +70,7 @@ private[execution] object RunAction:
           PhysicalOp.Sort(_, SortForm.SortByLongValueDesc) |
           PhysicalOp.Sort(_, SortForm.SortByStringValueDesc) =>
         Some(
-          RunNarrow.decodePrefixFor(Executor.interpret(op), n, op),
+          RunNarrow.decodePrefixFor(RunColumns.interpret(op), n, op),
         )
       case PhysicalOp.Sort(child, SortForm.SortByIntValueDesc) =>
         plan match
@@ -113,7 +113,7 @@ private[execution] object RunAction:
           case Some(parts) => prefixSelected(parts, op, remaining)
           case None =>
             RunNarrow.decodePrefixFor(
-              Executor.interpret(op, Some(index)),
+              RunColumns.interpret(op, Some(index)),
               remaining,
               op,
             )
@@ -234,12 +234,12 @@ private[execution] object RunAction:
         ColumnReduce.sumInt32(SourceEncode.encodeInts(partitions))
       case (_, PhysicalOp.Filter(child, PhysicalOp.Slot.Element, _)) if isInt(child) =>
         val keep = PredicatePlan.int32Filter(op)
-        foldMorsels(RunNarrow.batchesOf(Executor.interpret(child))) { morsel =>
+        foldMorsels(RunNarrow.batchesOf(RunColumns.interpret(child))) { morsel =>
           val column = Int32Pipeline.singleInt(morsel.batch)
           Int32Pipeline.sumFiltered(column, morsel.start, morsel.length, keep)
         }
       case (_, PhysicalOp.Pipeline(child, steps)) if isInt(child) =>
-        foldMorsels(RunNarrow.batchesOf(Executor.interpret(child))) { morsel =>
+        foldMorsels(RunNarrow.batchesOf(RunColumns.interpret(child))) { morsel =>
           ColumnarQuery.sumInts(morsel, steps)
         }
       case (
@@ -253,7 +253,7 @@ private[execution] object RunAction:
         // before lowering, so this cast is safe.
         @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
         val fn = mapper.asInstanceOf[Int => Int]
-        foldSliced(RunNarrow.pairsOf(Executor.interpret(child))) { batch =>
+        foldSliced(RunNarrow.pairsOf(RunColumns.interpret(child))) { batch =>
           ColumnReduce.sumMappedInt32(batch, ordinal = 1, value => fn(value))
         }
       case (
@@ -264,7 +264,7 @@ private[execution] object RunAction:
           case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), _) =>
             // The child kind is Pairs, but the kernel publishes distinct keys, not pair batches.
             ColumnReduce.sumInt32(
-              RunNarrow.batchesOf(Executor.interpret(op)),
+              RunNarrow.batchesOf(RunColumns.interpret(op)),
             )
           case _ =>
             sumPairColumn(agg, ordinal = 0)
@@ -280,7 +280,7 @@ private[execution] object RunAction:
         sumPairColumn(child, ordinal = 1)
       case _ =>
         ColumnReduce.sumInt32(
-          RunNarrow.batchesOf(Executor.interpret(op)),
+          RunNarrow.batchesOf(RunColumns.interpret(op)),
         )
 
   private[execution] def sumLong(plan: Plan[_], op: PhysicalOp): Long =
@@ -289,7 +289,7 @@ private[execution] object RunAction:
         ColumnReduce.sumInt64(SourceEncode.encodeLongs(partitions), 0)
       case (_, PhysicalOp.Filter(child, PhysicalOp.Slot.Element, _)) if isLong(child) =>
         val keep = PredicatePlan.int64Filter(op)
-        foldMorsels(RunNarrow.batchesOf(Executor.interpret(child))) { morsel =>
+        foldMorsels(RunNarrow.batchesOf(RunColumns.interpret(child))) { morsel =>
           val column = Int64Pipeline.single(morsel.batch)
           Int64Pipeline.sum(
             column,
@@ -299,12 +299,12 @@ private[execution] object RunAction:
           )
         }
       case (_, PhysicalOp.Pipeline(child, steps)) if isLong(child) =>
-        foldMorsels(RunNarrow.batchesOf(Executor.interpret(child))) { morsel =>
+        foldMorsels(RunNarrow.batchesOf(RunColumns.interpret(child))) { morsel =>
           ColumnarQuery.sumLongs(morsel, steps)
         }
       case _ =>
         ColumnReduce.sumInt64(
-          RunNarrow.batchesOf(Executor.interpret(op)),
+          RunNarrow.batchesOf(RunColumns.interpret(op)),
           0,
         )
 
@@ -313,16 +313,16 @@ private[execution] object RunAction:
       ColumnReduce.sumFloat64(SourceEncode.encodeFloats(partitions))
     case (_, PhysicalOp.Filter(child, PhysicalOp.Slot.Element, _)) if isFloat(child) =>
       val keep = PredicatePlan.float64Filter(op)
-      foldDouble(RunNarrow.batchesOf(Executor.interpret(child))) { batch =>
+      foldDouble(RunNarrow.batchesOf(RunColumns.interpret(child))) { batch =>
         Float64Pipeline.sumFiltered(batch, keep)
       }
     case (_, PhysicalOp.Pipeline(child, steps)) if isFloat(child) =>
-      foldDouble(RunNarrow.batchesOf(Executor.interpret(child))) { batch =>
+      foldDouble(RunNarrow.batchesOf(RunColumns.interpret(child))) { batch =>
         ColumnarQuery.sumFloats(batch, steps)
       }
     case _ =>
       ColumnReduce.sumFloat64(
-        RunNarrow.batchesOf(Executor.interpret(op)),
+        RunNarrow.batchesOf(RunColumns.interpret(op)),
       )
 
   private def runGroupedSum(source: Plan.Source[_], steps: List[PairStep]): Option[Long] =
@@ -361,7 +361,7 @@ private[execution] object RunAction:
    */
   private def sumPairColumn(child: PhysicalOp, ordinal: Int): Long =
     sumFilteredPairs(child, ordinal).getOrElse(
-      foldSliced(RunNarrow.pairsOf(Executor.interpret(child))) { batch =>
+      foldSliced(RunNarrow.pairsOf(RunColumns.interpret(child))) { batch =>
         ColumnReduce.sumInt32At(batch, ordinal)
       },
     )
@@ -414,7 +414,7 @@ private[execution] object RunAction:
    * drift.
    */
   private def batchesFor(op: PhysicalOp): Vector[ColumnBatch] =
-    RunNarrow.batchesOf(Executor.interpret(op))
+    RunNarrow.batchesOf(RunColumns.interpret(op))
 
   /** Int and long element folds. Each morsel shares its batch. */
   private def foldMorsels(parts: Vector[ColumnBatch])(fn: Morsel => Long): Long =

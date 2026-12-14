@@ -572,13 +572,13 @@ class TestStringSortSpill extends AnyFlatSpec with Matchers with SpillSuiteSuppo
 
   private def sourcePairs(plan: Plan[(String, Int)]): Vector[ColumnBatch] =
     val lowered = PhysicalPlanner.lower(plan).getOrElse(fail("expected a lowered source"))
-    Executor.interpret(lowered) match
+    RunColumns.interpret(lowered) match
       case Executor.Columns.StringPairs(parts) => parts
       case other => fail(s"expected string pairs, got $other")
 
   private def sortedParts(plan: Plan[(String, Int)]): Vector[ColumnBatch] =
     val lowered = PhysicalPlanner.lower(plan).getOrElse(fail("expected a lowered sort"))
-    Executor.interpret(lowered) match
+    RunColumns.interpret(lowered) match
       case Executor.Columns.StringPairs(parts) => parts
       case other => fail(s"expected string pairs, got $other")
 

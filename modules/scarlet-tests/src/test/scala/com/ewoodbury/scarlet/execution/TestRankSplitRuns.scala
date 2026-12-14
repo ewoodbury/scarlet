@@ -438,13 +438,13 @@ class TestRankSplitRuns extends AnyFlatSpec with RankSplitRunsSupport[Int]:
 
   private def sourcePairs(plan: Plan[(Int, Int)]): Vector[ColumnBatch] =
     val lowered = PhysicalPlanner.lower(plan).getOrElse(fail("expected a lowered source"))
-    Executor.interpret(lowered) match
+    RunColumns.interpret(lowered) match
       case Executor.Columns.Pairs(parts) => parts
       case other => fail(s"expected int pairs, got $other")
 
   protected def sortedParts(plan: Plan[_]): Vector[ColumnBatch] =
     val lowered = PhysicalPlanner.lower(plan).getOrElse(fail("expected a lowered sort"))
-    Executor.interpret(lowered) match
+    RunColumns.interpret(lowered) match
       case Executor.Columns.Pairs(parts) => parts
       case other => fail(s"expected int pairs, got $other")
 

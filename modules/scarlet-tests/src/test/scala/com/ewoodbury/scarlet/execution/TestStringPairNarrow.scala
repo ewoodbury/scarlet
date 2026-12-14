@@ -297,7 +297,7 @@ class TestStringPairNarrow extends AnyFlatSpec with Matchers with SelectionSinkL
 
   private def batches[A](collection: DistCollection[A]): Vector[ColumnBatch] =
     val op = PhysicalPlanner.lower(collection.plan).getOrElse(fail("expected a columnar plan"))
-    RunNarrow.batchesOf(Executor.interpret(op))
+    RunNarrow.batchesOf(RunColumns.interpret(op))
 
   private def dictionary(batch: ColumnBatch): Array[String] = batch.columns.toList match
     case (column: DictUtf8Column) :: _ => column.dictionary

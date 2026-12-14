@@ -10,7 +10,8 @@ import com.ewoodbury.scarlet.columnar.{
   TripleToIntLong,
 }
 
-import Executor.{Columns, interpretAt}
+import Executor.Columns
+import RunColumns.interpretAt
 
 /**
  * `reduceByKey` of a triple project whose schema is `[Int32, Int64]`.

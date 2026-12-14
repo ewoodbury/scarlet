@@ -107,7 +107,7 @@ private[execution] object StringPairWalk:
           case Some(compiled) if compiled.atoms.exists(isStringRow) =>
             selectRows(op, compiled, selectedPartition, preserveAbsence, ordinals)
           case _ =>
-            val input = Executor.interpretAt(
+            val input = RunColumns.interpretAt(
               child,
               selectedPartition,
               preserveAbsence,
@@ -133,7 +133,7 @@ private[execution] object StringPairWalk:
       .selectionSteps(PredicatePlan.encoded(compiled, ordinals))
       .getOrElse(missingRows)
     val child = PredicatePlan.childOf(op)
-    val input = Executor.interpretAt(
+    val input = RunColumns.interpretAt(
       child,
       selectedPartition,
       preserveAbsence,

@@ -257,7 +257,7 @@ class TestSelectionSort extends SelectionSortSupport:
     collect(sorted) shouldBe row(sorted.collect().toSeq)
     val direct = published {
       val scan = PhysicalPlanner.lower(source.plan).getOrElse(fail("expected a scan"))
-      val batches = RunNarrow.pairsOf(Executor.interpret(scan))
+      val batches = RunNarrow.pairsOf(RunColumns.interpret(scan))
       RankSplitRuns.sortAndSplit(
         batches,
         PhysicalPlanner.shuffleWidth,

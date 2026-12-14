@@ -61,10 +61,10 @@ class TestSelectionStrings
     keyCalls.get() shouldBe 8
     valueCalls.get() shouldBe 7
     val encode = published {
-      Executor.interpret(lowered(source.plan))
+      RunColumns.interpret(lowered(source.plan))
     }
     val compacting = published {
-      Executor.interpret(lowered(stacked.plan))
+      RunColumns.interpret(lowered(stacked.plan))
     }
     val compactPublishes = compacting - encode
     compactPublishes should be > 0L
@@ -80,7 +80,7 @@ class TestSelectionStrings
     keyCalls.get() shouldBe 4
     valueCalls.get() shouldBe 3
     val encodeOne = published {
-      Executor.interpret(lowered(source.plan), Some(0))
+      RunColumns.interpret(lowered(source.plan), Some(0))
     }
     prefixBatches shouldBe encodeOne
 
@@ -111,10 +111,10 @@ class TestSelectionStrings
     collected shouldBe expected
     collected shouldBe List("" -> 1, "red" -> 5, "" -> 8)
     val encode = published {
-      Executor.interpret(lowered(source.plan))
+      RunColumns.interpret(lowered(source.plan))
     }
     val compacting = published {
-      Executor.interpret(lowered(stacked.plan))
+      RunColumns.interpret(lowered(stacked.plan))
     }
     val compactPublishes = compacting - encode
     compactPublishes should be > 0L
@@ -140,11 +140,11 @@ class TestSelectionStrings
     valueCalls.get() shouldBe 7
 
     val encode = published {
-      Executor.interpret(lowered(source.plan))
+      RunColumns.interpret(lowered(source.plan))
     }
     val selected = published(grouped.collect())
     val (afterFilter, dense) = ColumnMetrics.withSink(new CountingSink) {
-      val columns = Executor.interpret(lowered(stacked.plan))
+      val columns = RunColumns.interpret(lowered(stacked.plan))
       val mid = ColumnMetrics.batchCount
       val _ = GroupByKey.strings(
         StringPairWalk.batches(columns),
@@ -267,11 +267,11 @@ class TestSelectionStrings
     FilterChain.selected(lowered(once.plan), None, false, Set(0, 1)) shouldBe defined
 
     val encode = published {
-      Executor.interpret(lowered(source.plan))
+      RunColumns.interpret(lowered(source.plan))
     }
     val singleBatches = footprint(single.collect().toList)._2
     val singleDense = published {
-      Executor.interpret(lowered(single.plan))
+      RunColumns.interpret(lowered(single.plan))
     }
     val singleCompact = singleDense - encode
     singleCompact should be > 0L
@@ -280,21 +280,21 @@ class TestSelectionStrings
 
     val mappedBatches = footprint(mapped.collect().toList)._2
     val mappedDense = published {
-      Executor.interpret(lowered(mapped.plan))
+      RunColumns.interpret(lowered(mapped.plan))
     }
     mappedBatches shouldBe mappedDense
     mapped.collect().toList shouldBe row(mapped.collect().toList)
 
     val bareBatches = published(bare.collect())
     val bareDense = published {
-      val columns = Executor.interpret(lowered(source.plan))
+      val columns = RunColumns.interpret(lowered(source.plan))
       GroupByKey.strings(StringPairWalk.batches(columns), width, workers)
     }
     (bareDense - bareBatches) shouldBe 0L
 
     val onceBatches = published(groupedOnce.collect())
     val (afterFilter, onceDense) = ColumnMetrics.withSink(new CountingSink) {
-      val columns = Executor.interpret(lowered(once.plan))
+      val columns = RunColumns.interpret(lowered(once.plan))
       val mid = ColumnMetrics.batchCount
       val _ = GroupByKey.strings(StringPairWalk.batches(columns), width, workers)
       (mid, ColumnMetrics.batchCount)

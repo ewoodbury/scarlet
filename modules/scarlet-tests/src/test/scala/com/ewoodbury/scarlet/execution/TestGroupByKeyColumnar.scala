@@ -130,12 +130,12 @@ class TestGroupByKeyColumnar
     // the columnar scan both groupByKey paths start from.
     val encode = published {
       val scan = PhysicalPlanner.lower(source.plan).getOrElse(fail("expected a pair scan"))
-      Executor.interpret(scan)
+      RunColumns.interpret(scan)
     }
     val selected = published(grouped.collect())
     val (afterFilter, dense) = ColumnMetrics.withSink(new CountingSink) {
       val op = PhysicalPlanner.lower(filtered.plan).getOrElse(fail("expected a pair filter plan"))
-      val columns = Executor.interpret(op)
+      val columns = RunColumns.interpret(op)
       val mid = ColumnMetrics.batchCount
       val _ = GroupByKey.int32(
         RunNarrow.pairsOf(columns),
@@ -463,7 +463,7 @@ class TestGroupByKeyColumnar
     val source = DistCollection.ofLongPairs(Array(1L, 2L), Array(10L, 20L), 2)
     val grouped = source.groupByKey
     val op = PhysicalPlanner.lower(grouped.plan).getOrElse(fail("expected long groupByKey"))
-    val columns = Executor.interpret(op)
+    val columns = RunColumns.interpret(op)
     val refused = the[IllegalStateException] thrownBy RunNarrow.batchesOf(columns)
 
     refused.getMessage shouldBe "grouped batches are not column batches"

@@ -239,7 +239,7 @@ class TestStringKeySort
     val project =
       PhysicalPlanner.lower(projected.plan).getOrElse(fail("expected a string-pair project"))
     val batches =
-      StringPairWalk.batches(Executor.interpret(project))
+      StringPairWalk.batches(RunColumns.interpret(project))
     val direct = StringRankSplit.sortAndSplit(
       batches,
       PhysicalPlanner.shuffleWidth,
@@ -394,7 +394,7 @@ class TestStringKeySort
 
   private def sortedParts(plan: Plan[(String, Int)]): Vector[ColumnBatch] =
     val lowered = PhysicalPlanner.lower(plan).getOrElse(fail("expected a lowered sort"))
-    Executor.interpret(lowered) match
+    RunColumns.interpret(lowered) match
       case Executor.Columns.StringPairs(parts) => parts
       case other => fail(s"expected string pairs, got $other")
 

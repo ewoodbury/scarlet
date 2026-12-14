@@ -145,7 +145,7 @@ class TestDecodePrefix
 
   private def interpreted(op: PhysicalOp): Executor.Columns =
     ScarletRuntime.get.shuffle.clear()
-    Executor.interpret(op)
+    RunColumns.interpret(op)
 
   private def firstLive(columns: Executor.Columns): ColumnBatch =
     columns match

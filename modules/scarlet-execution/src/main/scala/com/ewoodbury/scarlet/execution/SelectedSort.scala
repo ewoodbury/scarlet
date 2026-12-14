@@ -43,7 +43,7 @@ private[execution] object SelectedSort:
     val sorted =
       if selectedOpt.isEmpty then
         val batches = RunNarrow.pairsOf(
-          Executor.interpretAt(
+          RunColumns.interpretAt(
             child,
             selectedPartition = None,
             preserveAbsence = true,
@@ -88,7 +88,7 @@ private[execution] object SelectedSort:
     val sorted =
       if selectedOpt.isEmpty then
         val batches = RunNarrow.longPairsOf(
-          Executor.interpretAt(
+          RunColumns.interpretAt(
             child,
             selectedPartition = None,
             preserveAbsence = true,

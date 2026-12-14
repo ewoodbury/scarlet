@@ -246,7 +246,7 @@ class TestSortByLongKey extends SortByKeyLifecycle:
     val project =
       PhysicalPlanner.lower(projected.plan).getOrElse(fail("expected a long-pair project"))
     val batches = RunNarrow.longPairsOf(
-      Executor.interpret(project),
+      RunColumns.interpret(project),
     )
     val direct = RankSplitLong.sortAndSplit(
       batches,
@@ -332,7 +332,7 @@ class TestSortByLongKey extends SortByKeyLifecycle:
     PhysicalPlanner.lower(bad.plan).map(_.shape) shouldBe Some("SortByLongKey(Project(Scan))")
     val lowered = PhysicalPlanner.lower(bad.plan).getOrElse(fail("expected a project sort"))
     val thrown = the[ColumnarFallback] thrownBy {
-      val _ = Executor.interpret(lowered)
+      val _ = RunColumns.interpret(lowered)
     }
     thrown.getMessage should startWith("pair map did not stay (Long, Long)")
     TypedActs.tryRun(bad.plan).shouldBeEmpty
@@ -656,7 +656,7 @@ class TestSortByLongKey extends SortByKeyLifecycle:
 
   private def sortedParts(plan: Plan[(Long, Long)]): Vector[ColumnBatch] =
     val lowered = PhysicalPlanner.lower(plan).getOrElse(fail("expected a lowered sort"))
-    Executor.interpret(lowered) match
+    RunColumns.interpret(lowered) match
       case Executor.Columns.LongPairs(parts) => parts
       case other => fail(s"expected long pairs, got $other")
 

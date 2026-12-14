@@ -35,7 +35,7 @@ private[execution] object JoinValueSum:
         case None => None
         case Some(op) =>
           folded(op).orElse(
-            summed(Executor.interpret(op)),
+            summed(RunColumns.interpret(op)),
           )
 
   /** In-probe fold for the shuffle-hash inner join. Other shapes keep the written columns. */

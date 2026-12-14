@@ -27,7 +27,7 @@ private[execution] object IntLongSortColumns:
       case _ =>
         throw new IllegalStateException("int-long sort expected its own plan")
     val batches = RunNarrow.pairsOf(
-      Executor.interpretAt(
+      RunColumns.interpretAt(
         child,
         selectedPartition = None,
         preserveAbsence = true,

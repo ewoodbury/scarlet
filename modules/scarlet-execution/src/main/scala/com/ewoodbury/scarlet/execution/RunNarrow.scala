@@ -127,7 +127,7 @@ private[execution] object RunNarrow:
     if (IntLongParents.widened(child)) then
       IntLongParents.project(child, ordinal, selectedPartition, preserveAbsence, ordinals)
     else
-      val projected = Executor.interpretAt(
+      val projected = RunColumns.interpretAt(
         child,
         selectedPartition,
         preserveAbsence,
@@ -234,7 +234,7 @@ private[execution] object RunNarrow:
 
   /** Interpret `op` and decode it with the binder's tag. */
   private[execution] def decodeLowered(op: PhysicalOp): Seq[Partition[_]] =
-    decodeFor(Executor.interpret(op), op)
+    decodeFor(RunColumns.interpret(op), op)
 
   private[execution] def decodeRouted(
       columns: Columns,
@@ -351,7 +351,7 @@ private[execution] object RunNarrow:
       ordinals: Set[Int],
   ): Columns =
     pipeline(
-      Executor.interpretAt(child, selectedPartition, preserveAbsence, ordinals),
+      RunColumns.interpretAt(child, selectedPartition, preserveAbsence, ordinals),
       steps,
     )
 
