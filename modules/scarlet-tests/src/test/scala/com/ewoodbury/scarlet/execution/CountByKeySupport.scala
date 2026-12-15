@@ -19,7 +19,7 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
     FoldedCount.resetPassesForTest()
     val found = counted.collect().toList
     FoldedCount.passesForTest shouldBe 1
-    countsOf(found) shouldBe countsOf(hashCounted(counted))
+    found shouldBe hashCounted(counted)
     countsOf(found) shouldBe expected
     countsOf(found) shouldBe countsOf(row(counted.collect()))
 
@@ -66,7 +66,7 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
     val viaFold = folded(batches, steps, partitions, batchSize)
     val selected = batches.map(batch => assembled(batch, steps, batchSize))
     val viaHash = HashCount.byKeySelected(selected, partitions, parallelism = 2, batchSize)
-    countsOf(decoded(viaFold)) shouldBe countsOf(decoded(viaHash))
+    decoded(viaFold) shouldBe decoded(viaHash)
 
   protected def folded(
       batches: Vector[ColumnBatch],

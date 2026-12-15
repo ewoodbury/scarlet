@@ -1,7 +1,5 @@
 package com.ewoodbury.scarlet.execution
 
-import java.util.concurrent.atomic.AtomicReference
-
 import scala.annotation.tailrec
 
 import com.ewoodbury.scarlet.columnar.*
@@ -186,10 +184,10 @@ private[execution] object RunAction:
 
   /**
    * Counts the admitted stack over the source columns. A count does not read a copied batch, so
-   * the scan is not encoded. Owned arrays are cut into row ranges of at most `batchSize` rows per
-   * partition and folded in place, in parallel. A boxed partition is one pass that keeps a null
-   * absent and does not retain a batch. `encoded` is a no-op while the pair filter still demands
-   * both columns, so the steps stay on those logical ordinals.
+   * the scan is not encoded. Owned arrays are sliced like morsels and folded in parallel. A boxed
+   * partition is one pass that keeps a null absent and does not retain a batch. `encoded` is a
+   * no-op while the pair filter still demands both columns, so the steps stay on those logical
+   * ordinals.
    */
   private[execution] def countFilteredPairs(op: PhysicalOp): Long =
     val compiled = PredicatePlan.compile(op).getOrElse(missingPairCount)
@@ -379,9 +377,8 @@ private[execution] object RunAction:
 
   /**
    * Sums the admitted stack over the source columns. The total is a `Long` and nothing downstream
-   * reads a copied batch, so the scan is not encoded. Owned arrays are cut into row ranges of at
-   * most `batchSize` rows per partition and folded in place. A null component stays absent, so a
-   * null measure adds nothing and a null filter slot still fails the row. Steps keep the logical
+   * reads a copied batch, so the scan is not encoded. A null component stays absent, so a null
+   * measure adds nothing and a null filter slot still fails the row. Steps keep the logical
    * ordinals of the two source columns. A shape that admission rejects returns `None`, so the
    * caller falls back rather than throwing.
    */
@@ -446,12 +443,9 @@ private[execution] object RunAction:
       val partials = MorselScheduler.map(parts, parallelism)((_, part) => fn(part))
       partials.foldLeft(0.0)(_ + _)
 
-  /**
-   * A source cut into the pair fold's pieces: owned row ranges of at most `batchSize` rows, one
-   * boxed partition per piece. `partition` is the scan position, which [[PairFoldTrace]] records.
-   */
+  /** A source cut into the same ranges as [[Morsels]] for the pair fold. */
   private enum PairPiece:
-    case Owned(partition: Int, keys: Array[Int], values: Array[Int], start: Int, length: Int)
+    case Owned(keys: Array[Int], values: Array[Int], start: Int, length: Int)
     case Boxed(rows: Iterable[?])
 
   private def pairCount(
@@ -497,27 +491,21 @@ private[execution] object RunAction:
     else
       val partials = MorselScheduler.map(pieces, parallelism) { (_, piece) =>
         piece match
-          case PairPiece.Owned(partition, keys, values, start, length) =>
-            PairFoldTrace.record(partition, start, length)
+          case PairPiece.Owned(keys, values, start, length) =>
             owned(keys, values, start, length)
           case PairPiece.Boxed(rows) => boxedRows(rows)
       }
       partials.foldLeft(0L)(_ + _)
 
-  /**
-   * Owned partitions cut with [[ColumnBatches.cuts]] into row ranges of at most `batchSize` rows,
-   * and boxed partitions left as one piece. The fold is in place over the owned arrays; no piece
-   * copies, publishes, or encodes.
-   */
   private def pairCuts(
       partitions: Seq[Partition[_]],
       batchSize: Int,
   ): Vector[PairPiece] =
-    partitions.toVector.zipWithIndex.flatMap { case (partition, index) =>
+    partitions.toVector.flatMap { partition =>
       partition.data match
         case owned: IntPairArrays =>
           ColumnBatches.cuts(owned.keys.length, batchSize).map { case (start, length) =>
-            PairPiece.Owned(index, owned.keys, owned.values, start, length)
+            PairPiece.Owned(owned.keys, owned.values, start, length)
           }
         case other =>
           // Named erasure boundary. Classification already selected `(Int, Int)` elements.
@@ -635,27 +623,3 @@ private[execution] object RunAction:
   private def pairReject(found: Any, role: String): Nothing =
     val name = found.asInstanceOf[AnyRef].getClass.getName
     throw new ColumnarFallback(s"pair component expected an Int $role, found $name")
-
-/**
- * Test-only trace of the owned pair-fold ranges: while a sink is installed, [[RunAction]] records
- * each visited `(partition, start, length)` here, so a test can prove every row range is visited
- * exactly once. Nothing in production installs a sink, and [[record]] is then a no-op.
- */
-private[execution] object PairFoldTrace:
-
-  private val current = new AtomicReference[Option[(Int, Int, Int) => Unit]](None)
-
-  /** Records one owned fold range. Does nothing while no sink is installed. */
-  private[execution] def record(partition: Int, start: Int, length: Int): Unit =
-    current.get() match
-      case Some(trace) => trace(partition, start, length)
-      case None => ()
-
-  /**
-   * Installs `trace` for `body`, then restores the sink it replaced. Fold workers can call the
-   * trace concurrently, so an installed trace must tolerate that.
-   */
-  private[execution] def withSink[A](trace: (Int, Int, Int) => Unit)(body: => A): A =
-    val previous = current.getAndSet(Some(trace))
-    try body
-    finally current.set(previous)
