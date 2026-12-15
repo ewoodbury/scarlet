@@ -162,6 +162,25 @@ final class TestIntKeyGroupList extends AnyFlatSpec with Matchers:
     batchRows(batch) shouldBe foldRows(fields, Vector(0), measures, rows)
   }
 
+  it should "sum the key column when a measure names the key" in {
+    val plan = Vector(
+      Plan(Some(1), Vector.empty),
+      Plan(Some(2), Vector.empty),
+      Plan(Some(1), Vector.empty),
+      Plan(None, Vector.empty),
+    )
+    val measures = Vector(Measure.Sum(0), Measure.Present(0))
+    val (fields, rows, batches) = fixture(plan, Vector.empty)
+    IntKeyGroupList.aggregate(batches, fields, Vector(0), measures).isDefined shouldBe true
+    val (_, batch) = WideGroupList.aggregate(batches, fields, Vector(0), measures)
+    // A valid key is never null, so its sum and present see every row of the group.
+    batchRows(batch) shouldBe Vector(
+      Vector(Some(1L), Some(2L), Some(2L), Some(2L)),
+      Vector(Some(2L), Some(1L), Some(2L), Some(1L)),
+    )
+    batchRows(batch) shouldBe foldRows(fields, Vector(0), measures, rows)
+  }
+
   it should "count present as non-null values, zero when every value is null, never null" in {
     val plan = Vector(
       Plan(Some(1), Vector(Some(5L))),
