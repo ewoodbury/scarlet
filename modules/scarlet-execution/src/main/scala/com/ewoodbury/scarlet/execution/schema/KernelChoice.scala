@@ -20,9 +20,6 @@ private[execution] enum KernelChoice:
   case IntLongProjectSum
   case CountByKey, CountThroughProbe, CountSum
   case JoinProbeSum
-
-  /** The joinagg bridge marker: the typed join-then-sum run as the wide `JoinedGroup` form. */
-  case JoinAggBridge
   case SortByIntKey, SortByIntValueDesc, SortByLongKey, SortByStringKey
   case GroupByKey, GroupedDecode
   case Dedupe

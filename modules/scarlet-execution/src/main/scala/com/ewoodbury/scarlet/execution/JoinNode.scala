@@ -197,13 +197,12 @@ private[execution] object JoinNode:
           KernelChoice.StringHashAggregate | KernelChoice.IntLongProjectSum |
           KernelChoice.IntLongHashAggregate | KernelChoice.CountByKey |
           KernelChoice.CountThroughProbe | KernelChoice.CountSum | KernelChoice.IntExtremum |
-          KernelChoice.JoinProbeSum | KernelChoice.JoinAggBridge | KernelChoice.SortByIntKey |
-          KernelChoice.SortByIntValueDesc | KernelChoice.SortByLongKey |
-          KernelChoice.SortByStringKey | KernelChoice.SortByLongValueDesc |
-          KernelChoice.SortByStringValueDesc | KernelChoice.SortByIntLongKey |
-          KernelChoice.SortByIntLongValueDesc | KernelChoice.GroupByKey |
-          KernelChoice.GroupedDecode | KernelChoice.Dedupe | KernelChoice.Scan |
-          KernelChoice.Filter | KernelChoice.Project | KernelChoice.Column |
+          KernelChoice.JoinProbeSum | KernelChoice.SortByIntKey | KernelChoice.SortByIntValueDesc |
+          KernelChoice.SortByLongKey | KernelChoice.SortByStringKey |
+          KernelChoice.SortByLongValueDesc | KernelChoice.SortByStringValueDesc |
+          KernelChoice.SortByIntLongKey | KernelChoice.SortByIntLongValueDesc |
+          KernelChoice.GroupByKey | KernelChoice.GroupedDecode | KernelChoice.Dedupe |
+          KernelChoice.Scan | KernelChoice.Filter | KernelChoice.Project | KernelChoice.Column |
           KernelChoice.MapValue | KernelChoice.IntLongMapValue | KernelChoice.MapKey |
           KernelChoice.Pipeline | KernelChoice.Union | KernelChoice.Exchange =>
         throw new IllegalStateException(s"${choice.tag} is not a typed join")
@@ -238,15 +237,14 @@ private[execution] object JoinNode:
         KernelChoice.StringHashAggregate | KernelChoice.IntLongProjectSum |
         KernelChoice.IntLongHashAggregate | KernelChoice.CountByKey |
         KernelChoice.CountThroughProbe | KernelChoice.CountSum | KernelChoice.IntExtremum |
-        KernelChoice.JoinProbeSum | KernelChoice.JoinAggBridge | KernelChoice.SortByIntKey |
-        KernelChoice.SortByIntValueDesc | KernelChoice.SortByLongKey |
-        KernelChoice.SortByStringKey | KernelChoice.SortByLongValueDesc |
-        KernelChoice.SortByStringValueDesc | KernelChoice.SortByIntLongKey |
-        KernelChoice.SortByIntLongValueDesc | KernelChoice.GroupByKey |
-        KernelChoice.GroupedDecode | KernelChoice.Dedupe | KernelChoice.Scan |
-        KernelChoice.Filter | KernelChoice.Project | KernelChoice.Column | KernelChoice.MapValue |
-        KernelChoice.IntLongMapValue | KernelChoice.MapKey | KernelChoice.Pipeline |
-        KernelChoice.Union | KernelChoice.Exchange =>
+        KernelChoice.JoinProbeSum | KernelChoice.SortByIntKey | KernelChoice.SortByIntValueDesc |
+        KernelChoice.SortByLongKey | KernelChoice.SortByStringKey |
+        KernelChoice.SortByLongValueDesc | KernelChoice.SortByStringValueDesc |
+        KernelChoice.SortByIntLongKey | KernelChoice.SortByIntLongValueDesc |
+        KernelChoice.GroupByKey | KernelChoice.GroupedDecode | KernelChoice.Dedupe |
+        KernelChoice.Scan | KernelChoice.Filter | KernelChoice.Project | KernelChoice.Column |
+        KernelChoice.MapValue | KernelChoice.IntLongMapValue | KernelChoice.MapKey |
+        KernelChoice.Pipeline | KernelChoice.Union | KernelChoice.Exchange =>
       false
 
   private def broadcast(choice: KernelChoice): Boolean = route(choice)._2 == How.Broadcast
