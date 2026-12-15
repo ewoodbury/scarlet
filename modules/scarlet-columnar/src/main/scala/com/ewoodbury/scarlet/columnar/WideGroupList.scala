@@ -8,7 +8,8 @@ import com.ewoodbury.scarlet.core.*
  * Output order is first-seen. A null key is dropped. A null measure increments count and is
  * skipped by sum, min, and max. Present counts non-null values and is zero when none were present.
  * Empty keys are one group. Empty input of that group has a zero count and null measures. This
- * does not replace [[WideGroup]].
+ * does not replace [[WideGroup]]. One int key with sum or present measures over int or long
+ * columns runs on [[IntKeyGroupList]], which writes the output columns without boxing a row.
  */
 object WideGroupList:
 
@@ -23,13 +24,16 @@ object WideGroupList:
         s"columns $keys of ${fields.map(_.kind)} do not group",
       )
     }
-    val folded = GroupList.fold(
-      fields,
-      keys,
-      measures,
-      batches.flatMap(batch => read(batch, fields, keys, measures)),
-    )
-    (out, write(out, folded))
+    IntKeyGroupList.aggregate(batches, fields, keys, measures) match
+      case Some(batch) => (out, batch)
+      case None =>
+        val folded = GroupList.fold(
+          fields,
+          keys,
+          measures,
+          batches.flatMap(batch => read(batch, fields, keys, measures)),
+        )
+        (out, write(out, folded))
 
   /** Cells the fold does not read stay null, so a bool or decimal beside the group is ignored. */
   private def read(
