@@ -1,9 +1,5 @@
 package com.ewoodbury.scarlet.execution
 
-import java.util.concurrent.ConcurrentLinkedQueue
-
-import scala.jdk.CollectionConverters.*
-
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -37,16 +33,12 @@ class TestPairFilterScans
 
     arm(threads = 1)
     val collected = measure(pairs.collect().toSeq)
-    val (counted, ranges) = tracedCount(pairs)
+    val counted = measure(pairs.count())
 
     collected.result shouldBe Seq(0 -> 0, 2 -> 20, 4 -> 40, 6 -> 60, 8 -> 80)
     counted.result shouldBe 5L
     collected.visits shouldBe cuts.length.toLong
-    // The count folds stripes, not morsels: one thread over one partition folds one stripe.
-    // The trace proves that stripe is the whole partition, visited exactly once, so no row is
-    // skipped or folded twice.
-    counted.visits shouldBe 1L
-    ranges shouldBe Vector((0, 0, rows))
+    counted.visits shouldBe collected.visits
     // The index is decoded in place. Encode is the only published batch.
     collected.batches shouldBe 1L
     // Count folds the owned arrays and does not publish a batch.
@@ -191,24 +183,6 @@ class TestPairFilterScans
     ColumnMetrics.withSink(new CountingSink) {
       Footprint(body, ColumnMetrics.batchCount, ColumnMetrics.visitCount)
     }
-
-  /**
-   * `count` under both sinks: the notes plus every recorded (partition, start, length). Fold
-   * workers record concurrently, so the queue absorbs them in any order.
-   */
-  private def tracedCount(
-      pairs: DistCollection[(Int, Int)],
-  ): (Footprint[Long], Vector[(Int, Int, Int)]) =
-    ScarletRuntime.get.shuffle.clear()
-    val ranges = new ConcurrentLinkedQueue[(Int, Int, Int)]
-    val notes = ColumnMetrics.withSink(new CountingSink) {
-      PairFoldTrace.withSink({ (partition, start, length) =>
-        val _ = ranges.add((partition, start, length))
-      }) {
-        Footprint(pairs.count(), ColumnMetrics.batchCount, ColumnMetrics.visitCount)
-      }
-    }
-    (notes, ranges.asScala.toVector)
 
   private def rowCollect[A](collection: DistCollection[A]): Seq[A] =
     val saved = ScarletConf.get

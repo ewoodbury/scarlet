@@ -186,7 +186,7 @@ private[execution] object RunAction:
 
   /**
    * Counts the admitted stack over the source columns. A count does not read a copied batch, so
-   * the scan is not encoded. Owned arrays are cut into at most `parallelism` row-range stripes per
+   * the scan is not encoded. Owned arrays are cut into row ranges of at most `batchSize` rows per
    * partition and folded in place, in parallel. A boxed partition is one pass that keeps a null
    * absent and does not retain a batch. `encoded` is a no-op while the pair filter still demands
    * both columns, so the steps stay on those logical ordinals.
@@ -201,7 +201,7 @@ private[execution] object RunAction:
     val partitions = PredicatePlan.childOf(op) match
       case PhysicalOp.Scan(PhysicalOp.Kind.Pairs, scanned) => scanned
       case _ => missingPairCount
-    pairCount(partitions, steps, parallelism)
+    pairCount(partitions, steps, batchSize, parallelism)
 
   private def missingPairCount: Nothing =
     throw new IllegalStateException("pair filter count lost its scan")
@@ -379,11 +379,11 @@ private[execution] object RunAction:
 
   /**
    * Sums the admitted stack over the source columns. The total is a `Long` and nothing downstream
-   * reads a copied batch, so the scan is not encoded. Owned arrays are cut into at most
-   * `parallelism` row-range stripes per partition and folded in place. A null component stays
-   * absent, so a null measure adds nothing and a null filter slot still fails the row. Steps keep
-   * the logical ordinals of the two source columns. A shape that admission rejects returns `None`,
-   * so the caller falls back rather than throwing.
+   * reads a copied batch, so the scan is not encoded. Owned arrays are cut into row ranges of at
+   * most `batchSize` rows per partition and folded in place. A null component stays absent, so a
+   * null measure adds nothing and a null filter slot still fails the row. Steps keep the logical
+   * ordinals of the two source columns. A shape that admission rejects returns `None`, so the
+   * caller falls back rather than throwing.
    */
   private def sumFilteredPairs(op: PhysicalOp, ordinal: Int): Option[Long] =
     if (!sumsFilteredPairs(op, ordinal)) then None
@@ -394,7 +394,7 @@ private[execution] object RunAction:
         partitions <- PredicatePlan.childOf(op) match
           case PhysicalOp.Scan(PhysicalOp.Kind.Pairs, scanned) => Some(scanned)
           case _ => None
-      yield pairSum(partitions, steps, ordinal, parallelism)
+      yield pairSum(partitions, steps, ordinal, batchSize, parallelism)
 
   /**
    * Fold `fn` over morsels of the batches `op` produces. Each batch is cut with [[Morsels.of]] and
@@ -447,8 +447,8 @@ private[execution] object RunAction:
       partials.foldLeft(0.0)(_ + _)
 
   /**
-   * A source cut into the pair fold's pieces: one owned row-range stripe per stripe, one boxed
-   * partition per piece. `partition` is the scan position, which [[PairFoldTrace]] records.
+   * A source cut into the pair fold's pieces: owned row ranges of at most `batchSize` rows, one
+   * boxed partition per piece. `partition` is the scan position, which [[PairFoldTrace]] records.
    */
   private enum PairPiece:
     case Owned(partition: Int, keys: Array[Int], values: Array[Int], start: Int, length: Int)
@@ -457,9 +457,10 @@ private[execution] object RunAction:
   private def pairCount(
       partitions: Seq[Partition[_]],
       steps: List[Selection.Step],
+      batchSize: Int,
       parallelism: Int,
   ): Long =
-    pairFold(partitions, parallelism) { (keys, values, start, length) =>
+    pairFold(partitions, batchSize, parallelism) { (keys, values, start, length) =>
       PairSourceFold.count(keys, values, start, length, steps)
     } { rows =>
       boxedPair(rows, steps, counting = true, measureOrdinal = 0)
@@ -469,13 +470,14 @@ private[execution] object RunAction:
       partitions: Seq[Partition[_]],
       steps: List[Selection.Step],
       measureOrdinal: Int,
+      batchSize: Int,
       parallelism: Int,
   ): Long =
     require(
       measureOrdinal == 0 || measureOrdinal == 1,
       s"sum ordinal $measureOrdinal is not a pair column",
     )
-    pairFold(partitions, parallelism) { (keys, values, start, length) =>
+    pairFold(partitions, batchSize, parallelism) { (keys, values, start, length) =>
       PairSourceFold.sum(keys, values, start, length, steps, measureOrdinal)
     } { rows =>
       boxedPair(rows, steps, counting = false, measureOrdinal = measureOrdinal)
@@ -483,13 +485,14 @@ private[execution] object RunAction:
 
   private def pairFold(
       partitions: Seq[Partition[_]],
+      batchSize: Int,
       parallelism: Int,
   )(
       owned: (Array[Int], Array[Int], Int, Int) => Long,
   )(
       boxedRows: Iterable[?] => Long,
   ): Long =
-    val pieces = pairCuts(partitions, parallelism)
+    val pieces = pairCuts(partitions, batchSize)
     if (pieces.isEmpty) then 0L
     else
       val partials = MorselScheduler.map(pieces, parallelism) { (_, piece) =>
@@ -502,17 +505,18 @@ private[execution] object RunAction:
       partials.foldLeft(0L)(_ + _)
 
   /**
-   * Owned partitions cut into at most `parallelism` stripes each and boxed partitions left as one
-   * piece. The fold is in place over the owned arrays; no stripe copies, publishes, or encodes.
+   * Owned partitions cut with [[ColumnBatches.cuts]] into row ranges of at most `batchSize` rows,
+   * and boxed partitions left as one piece. The fold is in place over the owned arrays; no piece
+   * copies, publishes, or encodes.
    */
   private def pairCuts(
       partitions: Seq[Partition[_]],
-      parallelism: Int,
+      batchSize: Int,
   ): Vector[PairPiece] =
     partitions.toVector.zipWithIndex.flatMap { case (partition, index) =>
       partition.data match
         case owned: IntPairArrays =>
-          stripeCuts(owned.keys.length, parallelism).map { case (start, length) =>
+          ColumnBatches.cuts(owned.keys.length, batchSize).map { case (start, length) =>
             PairPiece.Owned(index, owned.keys, owned.values, start, length)
           }
         case other =>
@@ -520,21 +524,6 @@ private[execution] object RunAction:
           // `productElement` keeps a null component absent.
           Vector(PairPiece.Boxed(other))
     }
-
-  /**
-   * Row ranges of `length` rows cut into at most `parallelism` stripes, earlier stripes taking the
-   * extra row. `length == 0` is one empty range.
-   */
-  private def stripeCuts(length: Int, parallelism: Int): Vector[(Int, Int)] =
-    if (length <= 0) then Vector((0, 0))
-    else
-      val stripes = math.min(parallelism, length)
-      val base = length / stripes
-      val extra = length % stripes
-      val widths = Vector.tabulate(stripes) { stripe =>
-        base + (if (stripe < extra) then 1 else 0)
-      }
-      widths.scanLeft(0)(_ + _).init.zip(widths)
 
   /**
    * One pass over boxed pairs. `counting` adds one per survivor. Otherwise `measureOrdinal` is
