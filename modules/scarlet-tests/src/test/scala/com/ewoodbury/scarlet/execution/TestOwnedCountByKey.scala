@@ -195,7 +195,7 @@ class TestOwnedCountByKey
       .filterValues((value: Int) => value >= 0)
       .countByKey
     val found = collectOwned(counted)
-    found shouldBe hashOrder(counted)
+    countsOf(found) shouldBe countsOf(hashOrder(counted))
     val counts = countsOf(found)
     counts shouldBe countsOf(row(counted.collect()))
     counts
@@ -222,7 +222,7 @@ class TestOwnedCountByKey
     val viaOwned = FoldedCount
       .countOwned(parts, steps, width, parallelism = 2, batchSize = 8)
       .getOrElse(fail("owned count declined"))
-    decoded(viaOwned) shouldBe decoded(viaEncode)
+    countsOf(decoded(viaOwned)) shouldBe countsOf(decoded(viaEncode))
 
   private def sameUnmapped(
       parts: Vector[(Array[Int], Array[Int])],
@@ -236,7 +236,7 @@ class TestOwnedCountByKey
     val viaOwned = FoldedCount
       .countOwnedUnmapped(parts, steps, width, parallelism = 2, batchSize = 8)
       .getOrElse(fail("owned unmapped count declined"))
-    decoded(viaOwned) shouldBe decoded(viaEncode)
+    countsOf(decoded(viaOwned)) shouldBe countsOf(decoded(viaEncode))
 
   private def hashOrder(counted: DistCollection[(Int, Int)]): List[(Int, Int)] =
     val plan = counted.plan

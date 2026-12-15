@@ -17,14 +17,17 @@ import com.ewoodbury.scarlet.core.ScarletConf
  * dropped even when no step reads the key. A null value still counts when no step reads the value.
  * The stored count is an `Int` and wraps on overflow.
  *
- * Each worker takes one contiguous stripe of the morsels. Every morsel of one source batch in that
- * stripe folds into a single table and compacts once, so a repeated key is updated instead of
- * inserted again. The table starts at the longest morsel, not the stripe's row count, and grows
- * only when a new key passes the load limit. A segment whose first keys fit in a small span uses
- * [[DirectCount]], one dense slot per key in that prefix. A later key outside the prefix uses the
- * hash table. Partials whose combined length is at most [[CallerRows]] merge, partition, and
- * combine on the caller. The pool dispatch of a few hundred keys is larger than the combine, and
- * the result order is the same index order the scheduler returns.
+ * Each worker folds contiguous pieces. The encoded and mapped dispatches cut every batch into
+ * `batchSize` morsels and give one worker one contiguous stripe of those morsels. The owned
+ * dispatch cuts every batch into at most `parallelism` row-granular stripes that never span two
+ * batches. Every piece of one source batch in a stripe folds into a single table and compacts
+ * once, so a repeated key is updated instead of inserted again. The table starts at the longest
+ * morsel or run, not the stripe's row count, and grows only when a new key passes the load limit.
+ * A segment whose first keys fit in a small span uses [[DirectCount]], one dense slot per key in
+ * that prefix. A later key outside the prefix uses the hash table. Partials whose combined length
+ * is at most [[CallerRows]] merge, partition, and combine on the caller. The pool dispatch of a
+ * few hundred keys is larger than the combine, and the result order is the same index order the
+ * scheduler returns.
  *
  * [[count]] returns `None` before any table when `steps` is empty or is not a stack of
  * [[Selection.Step.Int32]] slot atoms. Spill off also returns `None` when the source-row estimate
@@ -126,7 +129,7 @@ private[scarlet] object FoldedCount:
   ): Option[Vector[ColumnBatch]] =
     requirePositive(numPartitions, parallelism, batchSize)
     if (!admits(steps)) then None
-    else counted(presentParts(parts), steps, numPartitions, parallelism, batchSize)
+    else countedOwned(presentParts(parts), steps, numPartitions, parallelism, batchSize)
 
   /**
    * [[countOwned]] after an int key function. The steps still see the source key and value.
@@ -174,7 +177,7 @@ private[scarlet] object FoldedCount:
   ): Option[Vector[ColumnBatch]] =
     requirePositive(numPartitions, parallelism, batchSize)
     if (!admitsUnmapped(steps)) then None
-    else counted(presentParts(parts), steps, numPartitions, parallelism, batchSize)
+    else countedOwned(presentParts(parts), steps, numPartitions, parallelism, batchSize)
 
   private def counted(
       batches: Vector[ColumnBatch],
@@ -192,6 +195,24 @@ private[scarlet] object FoldedCount:
       else
         notePass()
         Some(execute(batches, steps, numPartitions, parallelism, batchSize))
+
+  /** [[counted]] for the owned dispatch, with [[executeOwned]]'s row-granular stripes. */
+  private def countedOwned(
+      batches: Vector[ColumnBatch],
+      steps: List[Selection.Step],
+      numPartitions: Int,
+      parallelism: Int,
+      batchSize: Int,
+  ): Option[Vector[ColumnBatch]] =
+    if (batches.isEmpty) then
+      notePass()
+      Some(Vector.fill(numPartitions)(ColumnBatches.emptyIntPairs))
+    else
+      batches.foreach(requireKey)
+      if (!withinBudget(batches, batchSize)) then None
+      else
+        notePass()
+        Some(executeOwned(batches, steps, numPartitions, parallelism, batchSize))
 
   /** [[counted]] with [[MappedKeyFold]]. The dense source-key counter does not apply. */
   private[columnar] def countedMapped(
@@ -415,6 +436,94 @@ private[scarlet] object FoldedCount:
       index += 1
     }
     table.compact()
+
+  /** One row range of one owned batch. */
+  private final case class OwnedStripe(batch: ColumnBatch, start: Int, length: Int)
+
+  /**
+   * Row-granular stripes: at most `parallelism` per batch, earlier taking the extra row, none
+   * spanning batches, empty batches skipped. `groups` counts the stripes of each non-empty batch.
+   */
+  private def ownedStripes(
+      batches: Vector[ColumnBatch],
+      parallelism: Int,
+  ): (Vector[Int], Vector[OwnedStripe]) =
+    val widths = batches.map { batch =>
+      val length = batch.length
+      if (length == 0) then Vector.empty[Int]
+      else
+        val pieces = math.min(parallelism, length)
+        val base = length / pieces
+        val extra = length % pieces
+        Vector.tabulate(pieces)(piece => base + (if (piece < extra) then 1 else 0))
+    }
+    val stripes = widths.zipWithIndex.flatMap { (batchWidths, batchId) =>
+      val batch = batches(batchId)
+      val starts = batchWidths.scanLeft(0)(_ + _).init
+      batchWidths.zip(starts).map { (width, start) => OwnedStripe(batch, start, width) }
+    }
+    (widths.filter(_.nonEmpty).map(_.length), stripes)
+
+  /** The owned dispatch: one partial per stripe, then [[execute]]'s combine, exchange, spill. */
+  private def executeOwned(
+      batches: Vector[ColumnBatch],
+      steps: List[Selection.Step],
+      numPartitions: Int,
+      parallelism: Int,
+      batchSize: Int,
+  ): Vector[ColumnBatch] =
+    try
+      val (groups, stripes) = ownedStripes(batches, parallelism)
+      if (stripes.isEmpty) then Vector.fill(numPartitions)(ColumnBatches.emptyIntPairs)
+      else
+        val width = math.min(parallelism, stripes.length)
+        val partials = MorselScheduler.map(stripes, width) { (_, stripe) =>
+          foldOwnedStripe(stripe, steps, batchSize)
+        }
+        val combined =
+          if (shortEnough(partials)) then
+            PartialCombine.mergeOnCaller(groups, partials, HashCount.addCounts)
+          else PartialCombine.mergeMorsels(groups, partials, parallelism, HashCount.addCounts)
+        finish(combined, numPartitions, parallelism, batchSize)
+    finally
+      releaseWorkers()
+      HashCount.releaseWorkers()
+
+  /**
+   * One partial per owned stripe: its rows cut into runs of at most `batchSize`, one table sized
+   * from the longest run, then one compact. [[foldSegment]] over stripe runs, so the sizing, the
+   * [[DirectCount]] attempt, and the grow refusal are the same.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Null", "org.wartremover.warts.Var"))
+  private def foldOwnedStripe(
+      stripe: OwnedStripe,
+      steps: List[Selection.Step],
+      batchSize: Int,
+  ): ColumnBatch =
+    val runs = (stripe.length - 1) / batchSize + 1
+    val starts = new Array[Int](runs)
+    val lengths = new Array[Int](runs)
+    var cursor = stripe.start
+    var maxLength = 0
+    var index = 0
+    while (index < runs) {
+      val length = math.min(batchSize, stripe.start + stripe.length - cursor)
+      starts(index) = cursor
+      lengths(index) = length
+      if (length > maxLength) then maxLength = length
+      cursor += length
+      index += 1
+    }
+    DirectCount.aggregateRanges(stripe.batch, starts, lengths, steps) match
+      case null =>
+        val table = borrow(maxLength)
+        var scan = 0
+        while (scan < runs) {
+          table.scan(stripe.batch, starts(scan), lengths(scan), steps)
+          scan += 1
+        }
+        table.compact()
+      case counted => counted
 
   /** Passed when `mapping` is false. [[foldSegment]] does not call it. */
   private val unchangedKey: Int => Int = key => key
