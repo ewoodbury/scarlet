@@ -67,6 +67,66 @@ class TestAllValidEncode extends AnyFlatSpec with Matchers:
     BatchCodec.decodeStrings(decoded) shouldBe Seq("a", absent, "")
   }
 
+  "the dictionary table" should "match a first-seen reference over repeats" in {
+    val values = Array("b", "a", "b", "", "a", "c", "b", "a", "", "d", "c")
+    sameReference(values)
+  }
+
+  it should "give equal-hash strings different codes" in {
+    "Aa".hashCode() shouldBe "BB".hashCode()
+    val values = Array("Aa", "BB", "Aa", "BB", "Aa")
+    sameReference(values)
+    val column = DictUtf8Column.allValid(values)
+    column.dictionary.toSeq shouldBe Seq("Aa", "BB")
+    column.codes.toSeq shouldBe Seq(0, 1, 0, 1, 0)
+  }
+
+  it should "cross many table growths with 100000 distinct keys" in {
+    val values = Array.tabulate(100000)(index => s"key-$index")
+    sameReference(values)
+    val column = DictUtf8Column.allValid(values)
+    column.dictionary.toVector shouldBe values.toVector
+    column.codes.toVector shouldBe Vector.tabulate(100000)(identity)
+  }
+
+  it should "reuse one code per key for 1000 keys repeated 100 times" in {
+    val values = Array.tabulate(100000)(index => s"key-${index % 1000}")
+    sameReference(values)
+    val column = DictUtf8Column.allValid(values)
+    column.dictionary.length shouldBe 1000
+  }
+
+  it should "keep eight distinct values over 1e6 rows in a small dictionary" in {
+    val values = Array.tabulate(1000000)(index => s"v${index % 8}")
+    val column = DictUtf8Column.allValid(values)
+    column.dictionary.toVector shouldBe Vector.tabulate(8)(index => s"v$index")
+    column.codes.length shouldBe 1000000
+    column.codes(0) shouldBe 0
+    column.codes(1) shouldBe 1
+    column.codes(7) shouldBe 7
+    column.codes(8) shouldBe 0
+    column.codes.forall(code => code >= 0 && code < 8) shouldBe true
+    column.length shouldBe 1000000
+  }
+
+  it should "match the reference with absent slots on both nullable paths" in {
+    val cells = Seq(Some("a"), None, Some("b"), None, Some(""), Some("a"), None)
+    val (words, codes) = referenceNullable(cells)
+    words shouldBe Vector("a", "b", "")
+    codes shouldBe Vector(0, 0, 1, 0, 2, 0, 0)
+    val iterable = DictUtf8Column.fromIterable(cells.map(BatchCodec.stringElement))
+    val nullable = DictUtf8Column.fromNullable(cells)
+    Seq(iterable, nullable).foreach { column =>
+      column.dictionary.toVector shouldBe words
+      column.codes.toVector shouldBe codes
+      column.isValid(1) shouldBe false
+      column.isValid(3) shouldBe false
+      column.isValid(6) shouldBe false
+      column.isValid(0) shouldBe true
+      column.isValid(4) shouldBe true
+    }
+  }
+
   "all-valid bools" should "write the same bytes for a true and false mix" in {
     sameBools(Array(true, false, true, false, false))
     sameBools(Array.tabulate(70)(index => (index % 3) != 0))
@@ -109,6 +169,48 @@ class TestAllValidEncode extends AnyFlatSpec with Matchers:
     column.isValid(2) shouldBe true
     column.dictionary.toSeq shouldBe Seq("a", "")
     column.codes.toSeq shouldBe Seq(0, 0, 1)
+
+  /**
+   * The encoder and the iterable path both agree with a plain first-seen map: the dictionary in
+   * first-seen order and one code per value. Immutable fold, so the reference cannot inherit any
+   * order or code the table invents.
+   */
+  private def sameReference(values: Array[String]): Unit =
+    val (words, codes) = reference(values.toIndexedSeq)
+    val owned = DictUtf8Column.allValid(values)
+    owned.dictionary.toVector shouldBe words
+    owned.codes.toVector shouldBe codes
+    val iterable = DictUtf8Column.fromIterable(ArraySeq.unsafeWrapArray(values))
+    iterable.dictionary.toVector shouldBe words
+    iterable.codes.toVector shouldBe codes
+
+  private def reference(values: Iterable[String]): (Vector[String], Vector[Int]) =
+    val (dict, _, codes) = values.foldLeft(
+      (Vector.empty[String], Map.empty[String, Int], Vector.empty[Int]),
+    ) { case ((dict, index, codes), text) =>
+      index.get(text) match
+        case Some(code) => (dict, index, codes :+ code)
+        case None =>
+          val code = dict.length
+          (dict :+ text, index.updated(text, code), codes :+ code)
+    }
+    (dict, codes)
+
+  /** The same reference with absent rows: an absent slot is invalid and its code stays zero. */
+  private def referenceNullable(values: Seq[Option[String]]): (Vector[String], Vector[Int]) =
+    val (dict, _, codes) = values.foldLeft(
+      (Vector.empty[String], Map.empty[String, Int], Vector.empty[Int]),
+    ) { case ((dict, index, codes), cell) =>
+      cell match
+        case None => (dict, index, codes :+ 0)
+        case Some(text) =>
+          index.get(text) match
+            case Some(code) => (dict, index, codes :+ code)
+            case None =>
+              val code = dict.length
+              (dict :+ text, index.updated(text, code), codes :+ code)
+    }
+    (dict, codes)
 
   private def sameBools(values: Array[Boolean]): Unit =
     val expected = values.map(bit => if (bit) 1.toByte else 0.toByte).toSeq
