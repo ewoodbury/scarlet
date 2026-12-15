@@ -1,7 +1,9 @@
 package com.ewoodbury.scarlet.execution
 
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
 
+import scala.jdk.CollectionConverters.*
 import scala.util.Random
 
 import org.scalatest.BeforeAndAfterEach
@@ -17,10 +19,11 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 /**
  * The fused pair-filter fold and the encode-then-walk agree.
  *
- * Owned arrays are cut into the same morsels as the old batch. A count or sum publishes no batch
- * and does not encode. A boxed null stays absent: the predicate is not called, and a null measure
- * adds nothing. The direct range check starts past zero, so a shared off-by-start cannot hide
- * behind both paths using the same cuts.
+ * Owned arrays are cut into at most `parallelism` row-range stripes per partition and folded in
+ * place; the [[PairFoldTrace]] records every visited range, so the visit pins prove each range is
+ * visited exactly once. A count or sum publishes no batch and does not encode. A boxed null stays
+ * absent: the predicate is not called, and a null measure adds nothing. The direct range check
+ * starts past zero, so a shared off-by-start cannot hide behind both paths using the same cuts.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 class TestFusedPairFold
@@ -47,9 +50,10 @@ class TestFusedPairFold
         key >= 0
       }
 
-    val counted = measure(filtered.count())
+    val (counted, ranges) = tracedCount(filtered)
     counted.result shouldBe 0L
     counted.visits shouldBe 1L
+    assertEveryRangeVisitedOnce(ranges, Vector(0))
     counted.batches shouldBe 0L
     counted.encodes shouldBe 0L
     counted.decoded shouldBe 0L
@@ -196,13 +200,12 @@ class TestFusedPairFold
     filtered.keys.sum shouldBe twoPassSum(filtered, 0)
   }
 
-  "owned morsels" should "fold the same total on one thread and on four" in {
+  "owned stripes" should "fold the same total on one thread and on four" in {
     val rows = 20
     val keys = Array.tabulate(rows)(identity)
     val values = Array.tabulate(rows)(row => row - 5)
     val parts = 2
     val batch = 4
-    val expectedVisits = visitTotal(rows, parts, batch)
     val expected = keys.indices.foldLeft(0L) { (total, row) =>
       if (keys(row) % 3 != 0 && values(row) >= 0) then total + 1L else total
     }
@@ -213,13 +216,14 @@ class TestFusedPairFold
         .ofIntPairs(keys, values, parts)
         .filterKeys((key: Int) => key % 3 != 0)
         .filterValues((value: Int) => value >= 0)
-      val counted = measure(filtered.count())
+      val (counted, ranges) = tracedCount(filtered)
       counted.result shouldBe expected
-      counted.visits shouldBe expectedVisits
+      assertEveryRangeVisitedOnce(ranges, partitionLengths(rows, parts))
+      counted.visits shouldBe stripeTotal(rows, parts, threads)
       counted.batches shouldBe 0L
       counted.encodes shouldBe 0L
       counted.decoded shouldBe 0L
-      measure(filtered.values.sum).visits shouldBe expectedVisits
+      measure(filtered.values.sum).visits shouldBe stripeTotal(rows, parts, threads)
       filtered.count() shouldBe twoPassCount(filtered)
       filtered.values.sum shouldBe twoPassSum(filtered, 1)
       filtered.keys.sum shouldBe twoPassSum(filtered, 0)
@@ -318,12 +322,13 @@ class TestFusedPairFold
       }
 
       withClue(s"seed $seed rows $rows batch $batch threads $threads mode $mode: ") {
-        val notes = measure(filtered.count())
+        val (notes, ranges) = tracedCount(filtered)
         notes.result shouldBe counted
         notes.batches shouldBe 0L
         notes.encodes shouldBe 0L
         notes.decoded shouldBe 0L
-        notes.visits shouldBe visitTotal(rows, parts, batch)
+        assertEveryRangeVisitedOnce(ranges, partitionLengths(rows, parts))
+        notes.visits shouldBe stripeTotal(rows, parts, threads)
         filtered.values.sum shouldBe summed
         filtered.keys.sum shouldBe keyed
         filtered.count() shouldBe twoPassCount(filtered)
@@ -376,12 +381,13 @@ class TestFusedPairFold
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)
 
-    val counted = measure(filtered.count())
+    val (counted, ranges) = tracedCount(filtered)
     counted.result shouldBe countChecksum
     counted.batches shouldBe 0L
     counted.encodes shouldBe 0L
     counted.decoded shouldBe 0L
-    counted.visits shouldBe visitTotal(rows, parts, batch)
+    assertEveryRangeVisitedOnce(ranges, partitionLengths(rows, parts))
+    counted.visits shouldBe stripeTotal(rows, parts, 4)
     val summed = measure(filtered.values.sum)
     summed.result shouldBe sumChecksum
     summed.batches shouldBe 0L
@@ -454,17 +460,63 @@ class TestFusedPairFold
   /**
    * Same split as [[DistCollection.ofIntPairs]]: the first `rows % parts` partitions are longer.
    */
-  private def visitTotal(rows: Int, parts: Int, batch: Int): Long =
+  private def partitionLengths(rows: Int, parts: Int): Vector[Int] =
     val base = rows / parts
     val extra = rows % parts
-    var part = 0
-    var visits = 0L
-    while (part < parts) {
-      val length = base + (if (part < extra) then 1 else 0)
-      visits += ColumnBatches.cuts(length, batch).length.toLong
-      part += 1
+    Vector.tabulate(parts)(part => base + (if (part < extra) then 1 else 0))
+
+  /**
+   * Stripes one `ofIntPairs` source cuts: at most `parallelism` per partition, an empty partition
+   * its one empty stripe. The pair fold no longer reads `batchSize`, so this does not take it.
+   */
+  private def stripeTotal(rows: Int, parts: Int, parallelism: Int): Long =
+    partitionLengths(rows, parts)
+      .map(length => if (length == 0) then 1L else math.min(parallelism, length).toLong)
+      .sum
+
+  /**
+   * `count` under a [[PairFoldTrace]] sink: the notes plus every recorded (partition, start,
+   * length). Fold workers record concurrently, so the queue absorbs them in any order.
+   */
+  private def tracedCount(filtered: DistCollection[(Int, Int)]): (Notes, Vector[(Int, Int, Int)]) =
+    ScarletRuntime.get.shuffle.clear()
+    val ranges = new ConcurrentLinkedQueue[(Int, Int, Int)]
+    val notes = ColumnMetrics.withSink(new CountingSink) {
+      PairFoldTrace.withSink({ (partition, start, length) =>
+        val _ = ranges.add((partition, start, length))
+      }) {
+        Notes(
+          filtered.count(),
+          ColumnMetrics.batchCount,
+          ColumnMetrics.visitCount,
+          ColumnMetrics.primitiveEncodeCount,
+          ColumnMetrics.decodedValueCount,
+        )
+      }
     }
-    visits
+    (notes, ranges.asScala.toVector)
+
+  /**
+   * Every row range is visited exactly once: the recorded ranges of one partition are disjoint
+   * and cover `[0, length)`, an empty partition is its one empty range, and every partition is
+   * visited. A skipped or doubled range, or a cut that drops or overlaps a row, fails here.
+   */
+  private def assertEveryRangeVisitedOnce(
+      ranges: Vector[(Int, Int, Int)],
+      lengths: Vector[Int],
+  ): Unit =
+    ranges.map(_._1).distinct.sorted shouldBe lengths.indices.toList
+    lengths.zipWithIndex.foreach { case (length, partition) =>
+      val own = ranges
+        .collect { case (p, start, span) if p == partition => (start, span) }
+        .sortBy(_._1)
+      if (length == 0) then own shouldBe Vector((0, 0))
+      else
+        own.foldLeft(0) { (covered, range) =>
+          range._1 shouldBe covered
+          covered + range._2
+        } shouldBe length
+    }
 
   private def twoPassCount(filtered: DistCollection[(Int, Int)]): Long =
     val op = lowered(filtered.plan)
