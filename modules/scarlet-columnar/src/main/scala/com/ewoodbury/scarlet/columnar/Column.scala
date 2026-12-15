@@ -350,25 +350,52 @@ object DictUtf8Column:
     of(words.toArray, codes, Validity.packed(present), present.length)
 
   /**
-   * First-seen strings. The table is confined to construction. [[toArray]] is the published
-   * dictionary, in first-seen order.
+   * First-seen strings, interned by open addressing: `slots` holds code+1 per occupied slot (0 is
+   * empty), `strings` and the cached `hashes` are append-only per code, probing is linear over a
+   * power-of-two `mask`, and slots double when the load passes 0.5. Confined to construction;
+   * [[toArray]] is the published dictionary, in first-seen order.
    */
-  @SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private[columnar] final class Words:
-    private val entries = scala.collection.mutable.ArrayBuffer.empty[String]
-    private val index = new java.util.HashMap[String, Integer]
+    private var slots = new Array[Int](16)
+    private var mask = slots.length - 1
+    private var size = 0
+    private var strings = new Array[String](16)
+    private var hashes = new Array[Int](16)
 
-    @SuppressWarnings(Array("org.wartremover.warts.Null", "org.wartremover.warts.Equals"))
     def intern(text: String): Int =
-      val existing = index.get(text)
-      if (existing eq null) then
-        val code = entries.length
-        entries += text
-        index.put(text, code)
-        code
-      else existing.intValue
+      val raw = text.hashCode()
+      val mixed = raw * 0x9e3779b1
+      val hash = mixed ^ (mixed >>> 16)
+      var slot = hash & mask
+      var code = slots(slot) - 1
+      while (code >= 0 && (hashes(code) != hash || strings(code) != text))
+        slot = (slot + 1) & mask
+        code = slots(slot) - 1
+      if (code >= 0) then code
+      else
+        if (size == strings.length) then
+          strings = java.util.Arrays.copyOf(strings, strings.length * 2)
+          hashes = java.util.Arrays.copyOf(hashes, hashes.length * 2)
+        strings(size) = text
+        hashes(size) = hash
+        size += 1
+        slots(slot) = size
+        if (size * 2 > slots.length) then growSlots()
+        size - 1
 
-    def toArray: Array[String] = entries.toArray
+    private def growSlots(): Unit =
+      val grown = new Array[Int](slots.length * 2)
+      mask = grown.length - 1
+      slots = grown
+      var code = 0
+      while (code < size)
+        var slot = hashes(code) & mask
+        while (slots(slot) != 0) slot = (slot + 1) & mask
+        slots(slot) = code + 1
+        code += 1
+
+    def toArray: Array[String] = java.util.Arrays.copyOf(strings, size)
 
   private[columnar] object Words:
     def empty: Words = new Words
