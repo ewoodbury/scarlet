@@ -58,6 +58,79 @@ private[scarlet] object Morsels:
     }
 
 /**
+ * One exchange's answers to "are these two dictionaries equal?", keyed by the identity of the two
+ * `Array[String]` references, in the order they were asked about. The exchange's bucket slices
+ * share one dictionary instance across parts, so the same ordered pair meets the element-wise
+ * check once per part; the table answers the repeats.
+ *
+ * Primitive arrays only — an open-addressing slot table, the two dictionary references, and the
+ * answers — with no `HashMap`, no boxing, and no lambda. `HashExchange.concatParts` creates one
+ * per exchange and drops it when the exchange returns, so it never keeps a dictionary alive past
+ * that exchange. One exchange concats sequentially, so no synchronization is needed.
+ */
+@SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.Null"))
+private[columnar] final class DictionaryMemo:
+
+  private var slots: Array[Int] = new Array[Int](64)
+  private var lefts: Array[Array[String]] = new Array[Array[String]](32)
+  private var rights: Array[Array[String]] = new Array[Array[String]](32)
+  private var answers: Array[Boolean] = new Array[Boolean](32)
+  private var size: Int = 0
+
+  /** `1` when the pair was stored as equal, `0` when stored as different, `-1` when unseen. */
+  def lookup(left: Array[String], right: Array[String]): Int =
+    var slot = hashSlot(left, right)
+    var found = -1
+    var probing = true
+    while (probing) do
+      val at = slots(slot)
+      if (at == 0) then probing = false
+      else if ((lefts(at - 1) eq left) && (rights(at - 1) eq right)) then
+        found = if (answers(at - 1)) then 1 else 0
+        probing = false
+      else slot = (slot + 1) & (slots.length - 1)
+    found
+
+  /** Remember the answer for the ordered pair. A stored pair keeps its stored answer. */
+  def store(left: Array[String], right: Array[String], equal: Boolean): Unit =
+    if (size * 2 >= slots.length) then grow()
+    place(left, right, equal)
+
+  private def place(left: Array[String], right: Array[String], equal: Boolean): Unit =
+    var slot = hashSlot(left, right)
+    var placed = false
+    while (!placed) do
+      val at = slots(slot)
+      if (at == 0) then
+        slots(slot) = size + 1
+        lefts(size) = left
+        rights(size) = right
+        answers(size) = equal
+        size += 1
+        placed = true
+      else if ((lefts(at - 1) eq left) && (rights(at - 1) eq right)) then placed = true
+      else slot = (slot + 1) & (slots.length - 1)
+
+  private def hashSlot(left: Array[String], right: Array[String]): Int =
+    val mixed = System.identityHashCode(left) * 31 + System.identityHashCode(right)
+    (mixed ^ (mixed >>> 15)) & (slots.length - 1)
+
+  private def grow(): Unit =
+    val oldLefts = lefts
+    val oldRights = rights
+    val oldAnswers = answers
+    val oldSize = size
+    lefts = new Array[Array[String]](lefts.length * 2)
+    rights = new Array[Array[String]](rights.length * 2)
+    answers = new Array[Boolean](answers.length * 2)
+    slots = new Array[Int](slots.length * 2)
+    size = 0
+    var index = 0
+    while (index < oldSize) do
+      place(oldLefts(index), oldRights(index), oldAnswers(index))
+      index += 1
+
+/**
  * Slice a batch into morsels and concatenate batches that share a schema.
  *
  * A slice shorter than or equal to `batchSize` is the input batch itself. Concatenation of one
@@ -194,7 +267,18 @@ object ColumnBatches:
     val column = ColumnKernel.columnAt(batch, ordinal)
     new ColumnBatch(Vector(column.logicalType), Vector(column), column.length)
 
-  def concat(parts: Vector[ColumnBatch]): ColumnBatch =
+  @SuppressWarnings(Array("org.wartremover.warts.Null"))
+  def concat(parts: Vector[ColumnBatch]): ColumnBatch = concat(parts, null)
+
+  /**
+   * [[concat]] with one exchange's [[DictionaryMemo]], so the per-part concats of one exchange
+   * answer a repeated dictionary pair from the table instead of re-running the element-wise check.
+   * `memo` is null outside an exchange, where every comparison runs element-wise.
+   */
+  private[columnar] def concat(
+      parts: Vector[ColumnBatch],
+      memo: DictionaryMemo,
+  ): ColumnBatch =
     val head = parts.headOption.getOrElse {
       throw new IllegalArgumentException("concat needs at least one batch")
     }
@@ -208,7 +292,7 @@ object ColumnBatches:
       }
       val total = parts.iterator.map(_.length).sum
       val columns = head.columns.indices.map { ordinal =>
-        append(parts.map(part => ColumnKernel.columnAt(part, ordinal)), total)
+        append(parts.map(part => ColumnKernel.columnAt(part, ordinal)), total, memo)
       }.toVector
       new ColumnBatch(head.schema, columns, total)
 
@@ -331,7 +415,7 @@ object ColumnBatches:
       case decimal: DecimalColumn =>
         DecimalColumn.slice(decimal, start, length)
 
-  private def append(columns: Vector[Column], total: Int): Column =
+  private def append(columns: Vector[Column], total: Int, memo: DictionaryMemo): Column =
     columns.headOption match
       case Some(_: Int32Column) =>
         appendInt32(columns.collect { case column: Int32Column => column }, total)
@@ -344,7 +428,7 @@ object ColumnBatches:
       case Some(_: BoolColumn) =>
         appendBool(columns.collect { case column: BoolColumn => column }, total)
       case Some(_: DictUtf8Column) =>
-        appendUtf8(columns.collect { case column: DictUtf8Column => column }, total)
+        appendUtf8(columns.collect { case column: DictUtf8Column => column }, total, memo)
       case Some(first: DecimalColumn) =>
         appendDecimal(columns.collect { case column: DecimalColumn => column }, total, first)
       case None =>
@@ -450,13 +534,17 @@ object ColumnBatches:
     require(written == total, s"copied $written rows into $total")
     BoolColumn.of(values, Validity.fromWords(words, total), total)
 
-  private def appendUtf8(columns: Vector[DictUtf8Column], total: Int): DictUtf8Column =
+  private def appendUtf8(
+      columns: Vector[DictUtf8Column],
+      total: Int,
+      memo: DictionaryMemo,
+  ): DictUtf8Column =
     val head = columns.headOption.getOrElse {
       throw new IllegalArgumentException("concat needs a column")
     }
     val codes = new Array[Int](total)
     val words = Validity.allocate(total)
-    if (columns.forall(column => sameDictionary(column.dictionary, head.dictionary))) then
+    if (columns.forall(column => sameDictionary(column.dictionary, head.dictionary, memo))) then
       val written = columns.foldLeft(0) { (offset, column) =>
         val length = column.length
         System.arraycopy(column.codes, 0, codes, offset, length)
@@ -485,6 +573,28 @@ object ColumnBatches:
         same = java.util.Objects.equals(left(row), right(row))
         row += 1
       same
+
+  /**
+   * [[sameDictionary]] with one exchange's memo. The element-wise answer for an ordered pair of
+   * dictionary instances is stored as soon as it is computed, and the repeats within the exchange
+   * — the bucket slices share one dictionary instance across parts — come from the table instead
+   * of another full scan. A null memo, outside an exchange, skips the table entirely.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Null"))
+  private def sameDictionary(
+      left: Array[String],
+      right: Array[String],
+      memo: DictionaryMemo,
+  ): Boolean =
+    if (left eq right) then true
+    else if (memo eq null) then sameDictionary(left, right)
+    else
+      val cached = memo.lookup(left, right)
+      if (cached >= 0) then cached == 1
+      else
+        val answer = sameDictionary(left, right)
+        memo.store(left, right, answer)
+        answer
 
   /** Intern each used dictionary entry once, then translate rows through that code map. */
   private def remapUtf8(

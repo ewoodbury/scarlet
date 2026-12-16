@@ -446,8 +446,12 @@ object HashExchange:
       scattered: Vector[Vector[ColumnBatch]],
       parts: Int,
   ): Vector[ColumnBatch] =
+    // One memo per exchange: the bucket slices share one dictionary instance across parts, so
+    // the per-part concats meet the same ordered instance pairs once per part, and the table
+    // answers the repeats. It is dropped when the exchange returns, so nothing outlives it.
+    val memo = new DictionaryMemo
     Vector.tabulate(parts) { part =>
-      ColumnBatches.concat(scattered.map(buckets => bucketAt(buckets, part)))
+      ColumnBatches.concat(scattered.map(buckets => bucketAt(buckets, part)), memo)
     }
 
   private def utf8At(batch: ColumnBatch, ordinal: Int): DictUtf8Column =

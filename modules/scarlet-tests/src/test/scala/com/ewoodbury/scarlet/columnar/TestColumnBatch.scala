@@ -556,6 +556,118 @@ class TestColumnBatch extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     BatchCodec.decodeStrings(batch) shouldBe Seq("a", "z")
   }
 
+  it should "answer an exchange's repeated dictionary pairs the same way in every part" in {
+    // Exchange shape: three source batches whose dictionaries are equal-but-distinct. The
+    // concatParts concats meet the same instance pairs once per part, and every part must take
+    // the same path a single element-wise check would: the head dictionary instance survives.
+    val first = BatchCodec.strings(Seq("a", "b", "a"))
+    val second = BatchCodec.strings(Seq("a", "b"))
+    val third = BatchCodec.strings(Seq("a", "b", "b"))
+    val parts =
+      HashExchange.partitionAllUtf8(
+        Vector(first, second, third),
+        keyOrdinal = 0,
+        numPartitions = 4,
+        parallelism = 1,
+      )
+
+    parts.length shouldBe 4
+    parts.map(_.length) shouldBe Seq(0, 4, 4, 0)
+    parts.map(BatchCodec.decodeStrings) shouldBe Seq(
+      Seq.empty[String],
+      Seq("a", "a", "a", "a"),
+      Seq("b", "b", "b", "b"),
+      Seq.empty[String],
+    )
+    parts.foreach { part =>
+      utf8(part).dictionary should be theSameInstanceAs utf8(first).dictionary
+    }
+  }
+
+  it should "remap the differing dictionary in every part of the same exchange" in {
+    // One differing dictionary beside an equal-but-distinct one: every part's concat compares
+    // both pairs, and the parts that hold the differing dictionary's rows remap it exactly once
+    // per part, with the same codes the element-wise answer implies.
+    val head = BatchCodec.strings(Seq("a", "b"))
+    val twin = BatchCodec.strings(Seq("a", "b"))
+    val odd = BatchCodec.strings(Seq("c", "a"))
+    val parts =
+      HashExchange.partitionAllUtf8(
+        Vector(head, twin, odd),
+        keyOrdinal = 0,
+        numPartitions = 4,
+        parallelism = 1,
+      )
+
+    parts.length shouldBe 4
+    parts.map(_.length) shouldBe Seq(0, 3, 2, 1)
+    parts.map(BatchCodec.decodeStrings) shouldBe Seq(
+      Seq.empty[String],
+      Seq("a", "a", "a"),
+      Seq("b", "b"),
+      Seq("c"),
+    )
+    parts.map(part => utf8(part).dictionary.toSeq) shouldBe Seq(
+      Seq("a", "b"),
+      Seq("a"),
+      Seq("b"),
+      Seq("c"),
+    )
+  }
+
+  it should "answer a second exchange afresh when the dictionary instances are new" in {
+    // Two exchanges in a row: the first holds equal-but-distinct dictionaries, the second holds
+    // differing ones, all in fresh instances. A memo kept past one exchange would answer the
+    // second from the first's results; each exchange answers only its own pairs.
+    val firstRound = HashExchange.partitionAllUtf8(
+      Vector(BatchCodec.strings(Seq("a", "b", "a")), BatchCodec.strings(Seq("a", "b"))),
+      keyOrdinal = 0,
+      numPartitions = 4,
+      parallelism = 1,
+    )
+    firstRound.map(BatchCodec.decodeStrings) shouldBe Seq(
+      Seq.empty[String],
+      Seq("a", "a", "a"),
+      Seq("b", "b"),
+      Seq.empty[String],
+    )
+
+    val secondRound = HashExchange.partitionAllUtf8(
+      Vector(BatchCodec.strings(Seq("x", "y", "x")), BatchCodec.strings(Seq("x", "z"))),
+      keyOrdinal = 0,
+      numPartitions = 4,
+      parallelism = 1,
+    )
+    secondRound.map(BatchCodec.decodeStrings) shouldBe Seq(
+      Seq("x", "x", "x"),
+      Seq("y"),
+      Seq("z"),
+      Seq.empty[String],
+    )
+  }
+
+  it should "grow the dictionary memo across many distinct pairs in one exchange" in {
+    // Forty source batches: 39 distinct dictionary pairs per part across four parts, far more
+    // than the memo's initial table, all differing, so every part remaps and the memo must grow
+    // without changing a single decoded row.
+    val pairs = (0 until 40).map(index => (s"k${index % 3}", s"extra$index"))
+    val batches = pairs.map { case (firstKey, secondKey) =>
+      BatchCodec.strings(Seq(firstKey, secondKey))
+    }.toVector
+    val keys = pairs.flatMap { case (firstKey, secondKey) => Seq(firstKey, secondKey) }
+    val parts =
+      HashExchange.partitionAllUtf8(batches, keyOrdinal = 0, numPartitions = 4, parallelism = 1)
+
+    parts.length shouldBe 4
+    val expected = (0 until 4).map { part =>
+      keys.filter(key => Math.floorMod(StringHash.hash(key), 4) == part)
+    }
+    parts.zip(expected).foreach { (part, want) =>
+      BatchCodec.decodeStrings(part) shouldBe want
+    }
+    parts.map(_.length.toLong).sum shouldBe keys.length.toLong
+  }
+
   "zero-row batches" should "return a fresh instance from each schema constructor" in {
     checkFresh(
       () => ColumnBatches.emptyIntLongSum,
