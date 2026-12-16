@@ -384,6 +384,21 @@ object DictUtf8Column:
         if (size * 2 > slots.length) then growSlots()
         size - 1
 
+    /**
+     * The code of an already-interned string, or `-1` when it was never interned. The same probe
+     * as [[intern]], inserting nothing.
+     */
+    def find(text: String): Int =
+      val raw = text.hashCode()
+      val mixed = raw * 0x9e3779b1
+      val hash = mixed ^ (mixed >>> 16)
+      var slot = hash & mask
+      var code = slots(slot) - 1
+      while (code >= 0 && (hashes(code) != hash || strings(code) != text))
+        slot = (slot + 1) & mask
+        code = slots(slot) - 1
+      code
+
     private def growSlots(): Unit =
       val grown = new Array[Int](slots.length * 2)
       mask = grown.length - 1

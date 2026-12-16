@@ -140,6 +140,91 @@ class TestStringOuterJoin extends KeyedOuterJoinSuite[String, Int]("string"):
     same(DistCollection(plan))
   }
 
+  it should "chain repeated build keys newest-first and keep unused, null, and empty keys out" in {
+    // Build side: dictionary ["a", "b", "unused"]. Rows 0, 1 and 3 use "a", row 2 uses "b",
+    // row 4 is a null key whose code happens to be 0, and "unused" is an entry no row uses.
+    val buildKeys = DictUtf8Column.of(
+      Array("a", "b", "unused"),
+      Array(0, 0, 1, 0, 0),
+      Validity.pack(5, row => row != 4),
+      5,
+    )
+    val build = new ColumnBatch(
+      Vector(LogicalType.Utf8Dict, LogicalType.Int32),
+      Vector(buildKeys, Int32Column.of(Array(10, 20, 30, 40, 50), Validity.allValid(5), 5)),
+      5,
+    )
+    // Probe side: "a", "b", "unused", "" and a null probe key.
+    val probeKeys = DictUtf8Column.of(
+      Array("a", "b", "unused", ""),
+      Array(0, 1, 2, 3, 0),
+      Validity.pack(5, row => row != 4),
+      5,
+    )
+    val probe = new ColumnBatch(
+      Vector(LogicalType.Utf8Dict, LogicalType.Int32),
+      Vector(probeKeys, Int32Column.of(Array(1, 2, 3, 4, 5), Validity.allValid(5), 5)),
+      5,
+    )
+    val table = StringHashOuter.open(Vector(build), 1024L * 1024L)
+    val out = table.probe(probe, preserveProbe = true)
+
+    // The three "a" build rows emit newest-first (rows 3, 1, 0); "b" matches; "unused" and ""
+    // match nothing and are kept with the build value absent; the null probe key is kept too,
+    // with its key bit clear and a stored code of 0, which is not dictionary(0).
+    val keys = utf8(out)
+    keys.dictionary.toSeq shouldBe Seq("a", "b", "unused", "")
+    keys.codes.take(7).toSeq shouldBe Seq(0, 0, 0, 1, 2, 3, 0)
+    keys.isValid(6) shouldBe false
+    int32(out, 1).values.take(7).toSeq shouldBe Seq(1, 1, 1, 2, 3, 4, 5)
+    val buildValues = int32(out, 2)
+    buildValues.values.take(7).toSeq shouldBe Seq(40, 20, 10, 30, 0, 0, 0)
+    buildValues.isValid(3) shouldBe true
+    buildValues.isAbsent(4) shouldBe true
+    buildValues.isAbsent(5) shouldBe true
+    buildValues.isAbsent(6) shouldBe true
+  }
+
+  it should "match every key across build-table growth past a thousand distinct strings" in {
+    val keys = Array.tabulate(1500)(row => s"base$row")
+    val build = stringPairBatch(keys, Array.tabulate(1500)(identity), valuePresent = true)
+    val probeKeys = keys ++ Array.tabulate(500)(row => s"new$row")
+    val probe = stringPairBatch(probeKeys, probeKeys.indices.toArray, valuePresent = true)
+    val table = StringHashOuter.open(Vector(build), 1024L * 1024L)
+    val out = table.probe(probe, preserveProbe = true)
+
+    utf8(out).codes.toSeq shouldBe probeKeys.indices
+    val buildValues = int32(out, 2)
+    buildValues.values(0) shouldBe 0
+    buildValues.values(1499) shouldBe 1499
+    buildValues.isValid(1499) shouldBe true
+    buildValues.isAbsent(1500) shouldBe true
+    buildValues.isAbsent(1999) shouldBe true
+  }
+
+  it should "keep colliding build and probe strings distinct through the table" in {
+    "Aa".hashCode() shouldBe "BB".hashCode()
+    val build = stringPairBatch(Array("Aa", "BB"), Array(1, 2), valuePresent = true)
+    val probeKeys = DictUtf8Column.of(
+      Array("BB", "Aa"),
+      Array(0, 1, 0),
+      Validity.allValid(3),
+      3,
+    )
+    val probe = new ColumnBatch(
+      Vector(LogicalType.Utf8Dict, LogicalType.Int32),
+      Vector(probeKeys, Int32Column.of(Array(10, 20, 30), Validity.allValid(3), 3)),
+      3,
+    )
+    val table = StringHashOuter.open(Vector(build), 1024L * 1024L)
+    val out = table.probe(probe, preserveProbe = true)
+
+    utf8(out).dictionary.toSeq shouldBe Seq("BB", "Aa")
+    utf8(out).codes.take(3).toSeq shouldBe Seq(0, 1, 0)
+    int32(out, 2).values.take(3).toSeq shouldBe Seq(2, 1, 2)
+    int32(out, 2).isValid(2) shouldBe true
+  }
+
   private def absentValue(
       side: String,
       leftValue: Int32Column,

@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.columnar
 
-import java.util.{Arrays, HashMap}
+import java.util.Arrays
 
 /**
  * Outer hash join of dictionary string keys and `Int32` values.
@@ -50,7 +50,32 @@ object StringHashOuter:
       if (estimate > buildBudgetBytes) then refuseBuild(total, estimate, buildBudgetBytes)
       else
         val flat = copyBuild(checked, total)
-        val table = StringBuild(flat)
+        // One string → id table per build-side dictionary, not per row: mark the dictionary
+        // entries the present rows use, intern exactly those, and let `insert` read the ids
+        // through the row codes. The id set is the distinct strings of the present build rows,
+        // as a per-row map would build; only the internal numbering order differs, and ids are
+        // chain indices, so no published row, code, or order changes.
+        val words = new DictUtf8Column.Words
+        val dictIds = new Array[Array[Int]](checked.length)
+        var side = 0
+        while (side < checked.length) do
+          val column = checked(side)
+          val dictionary = column.keys.dictionary
+          val used = new Array[Boolean](dictionary.length)
+          val codes = column.keys.codes
+          val keyValidity = column.keys.validity.words
+          var row = 0
+          while (row < column.keys.length) do
+            if (Validity.isSet(keyValidity, row)) then used(codes(row)) = true
+            row += 1
+          val ids = new Array[Int](dictionary.length)
+          var entry = 0
+          while (entry < dictionary.length) do
+            if (used(entry)) then ids(entry) = words.intern(dictionary(entry))
+            entry += 1
+          dictIds(side) = ids
+          side += 1
+        val table = StringBuild(flat, words, dictIds)
         table.insert()
         table
 
@@ -69,27 +94,33 @@ object StringHashOuter:
   private def copyBuild(sides: Vector[CheckedSide], total: Int): FlatBuild =
     val texts = new Array[String](total)
     val values = new Array[Int](total)
+    val rowCodes = new Array[Int](total)
+    val sideStarts = new Array[Int](sides.length + 1)
     val keyWords = Validity.allocate(total)
     val valueWords = Validity.allocate(total)
     var cursor = 0
-    sides.foreach { side =>
-      val count = side.keys.length
-      val codes = side.keys.codes
-      val dictionary = side.keys.dictionary
-      val keyValidity = side.keys.validity.words
-      System.arraycopy(side.values.values, 0, values, cursor, count)
+    var side = 0
+    while (side < sides.length) do
+      val column = sides(side)
+      sideStarts(side) = cursor
+      val count = column.keys.length
+      val codes = column.keys.codes
+      val dictionary = column.keys.dictionary
+      val keyValidity = column.keys.validity.words
+      System.arraycopy(column.values.values, 0, values, cursor, count)
       var row = 0
-      while (row < count) {
+      while (row < count) do
         if (Validity.isSet(keyValidity, row)) then
           texts(cursor + row) = dictionary(codes(row))
           Validity.setBit(keyWords, cursor + row)
-        if (Validity.isSet(side.values.validity.words, row)) then
+        rowCodes(cursor + row) = codes(row)
+        if (Validity.isSet(column.values.validity.words, row)) then
           Validity.setBit(valueWords, cursor + row)
         row += 1
-      }
       cursor += count
-    }
-    FlatBuild(total, texts, keyWords, values, valueWords)
+      side += 1
+    sideStarts(sides.length) = total
+    FlatBuild(total, texts, rowCodes, sideStarts, keyWords, values, valueWords)
 
   private final case class CheckedSide(
       batch: ColumnBatch,
@@ -100,6 +131,8 @@ object StringHashOuter:
   private final case class FlatBuild(
       rows: Int,
       texts: Array[String],
+      codes: Array[Int],
+      sideStarts: Array[Int],
       keyWords: Array[Long],
       values: Array[Int],
       valueWords: Array[Long],
@@ -112,25 +145,33 @@ object StringHashOuter:
   final class StringBuild private (
       head: Array[Int],
       next: Array[Int],
-      ids: HashMap[String, Integer],
+      words: DictUtf8Column.Words,
+      dictIds: Array[Array[Int]],
       buildTexts: Array[String],
       buildKeyWords: Array[Long],
       buildValues: Array[Int],
       buildValueWords: Array[Long],
+      sideStarts: Array[Int],
+      rowCodes: Array[Int],
       rows: Int,
   ):
 
     private[StringHashOuter] def insert(): Unit =
+      var side = 0
       var row = 0
-      while (row < rows) {
-        // A null key stays out of the table. Its code may be 0, and inserting it would match
-        // whatever string lives at dictionary slot 0.
-        if (Validity.isSet(buildKeyWords, row)) then
-          val id = idOf(buildTexts(row))
-          next(row) = head(id)
-          head(id) = row
-        row += 1
-      }
+      while (side < dictIds.length) do
+        val ids = dictIds(side)
+        val end = sideStarts(side + 1)
+        while (row < end) {
+          // A null key stays out of the table. Its code may be 0, and reading it would match
+          // whatever string lives at dictionary slot 0.
+          if (Validity.isSet(buildKeyWords, row)) then
+            val id = ids(rowCodes(row))
+            next(row) = head(id)
+            head(id) = row
+          row += 1
+        }
+        side += 1
 
     /** Copied build rows. A null key the caller did not strip is included and then skipped. */
     def buildRows: Int = rows
@@ -191,19 +232,18 @@ object StringHashOuter:
     private def presentUnmatched(row: Int, matched: Array[Long]): Boolean =
       Validity.isSet(buildKeyWords, row) && !Validity.isSet(matched, row)
 
-    /** One id per distinct build string. A later row with the same string reuses that id. */
-    private def idOf(text: String): Int =
-      val existing = ids.get(text)
-      if (existing eq null) then
-        val assigned = ids.size
-        ids.put(text, Integer.valueOf(assigned))
-        assigned
-      else existing.intValue()
-
-    /** `-1` when the probe string was never built. One map lookup, and no insert. */
-    private def lookup(text: String): Int =
-      val existing = ids.get(text)
-      if (existing eq null) then -1 else existing.intValue()
+    /**
+     * `-1` when the probe string was never built. One find per dictionary entry, and no insert.
+     */
+    private def buildProbeIds(probeDictionary: Array[String]): Array[Int] =
+      val probeIds = new Array[Int](probeDictionary.length)
+      if (rows > 0) then
+        var entry = 0
+        while (entry < probeDictionary.length) {
+          probeIds(entry) = words.find(probeDictionary(entry))
+          entry += 1
+        }
+      probeIds
 
     private def writeRows(
         probeKeys: DictUtf8Column,
@@ -218,6 +258,7 @@ object StringHashOuter:
       val probeCodes = probeKeys.codes
       val probeDictionary = probeKeys.dictionary
       val probeKeyWords = probeKeys.validity.words
+      val probeIds = buildProbeIds(probeDictionary)
       val out = HashOuterGen.probeRows(
         probeKeyWords,
         probeValues.validity.words,
@@ -228,7 +269,7 @@ object StringHashOuter:
         matched,
         next,
         head = probeRow =>
-          val id = lookup(probeDictionary(probeCodes(probeRow)))
+          val id = probeIds(probeCodes(probeRow))
           if (id < 0) then -1 else head(id)
         ,
         alloc = capacity =>
@@ -291,15 +332,22 @@ object StringHashOuter:
       new StringBuild(
         head = Array.emptyIntArray,
         next = Array.emptyIntArray,
-        ids = null,
+        words = null,
+        dictIds = Array.empty[Array[Int]],
         buildTexts = Array.empty[String],
         buildKeyWords = Array.emptyLongArray,
         buildValues = Array.emptyIntArray,
         buildValueWords = Array.emptyLongArray,
+        sideStarts = Array(0),
+        rowCodes = Array.emptyIntArray,
         rows = 0,
       )
 
-    def apply(flat: FlatBuild): StringBuild =
+    def apply(
+        flat: FlatBuild,
+        words: DictUtf8Column.Words,
+        dictIds: Array[Array[Int]],
+    ): StringBuild =
       val head = new Array[Int](flat.rows)
       val next = new Array[Int](flat.rows)
       Arrays.fill(head, -1)
@@ -307,11 +355,14 @@ object StringHashOuter:
       new StringBuild(
         head = head,
         next = next,
-        ids = new HashMap[String, Integer](math.max(1, math.min(flat.rows, 1024))),
+        words = words,
+        dictIds = dictIds,
         buildTexts = flat.texts,
         buildKeyWords = flat.keyWords,
         buildValues = flat.values,
         buildValueWords = flat.valueWords,
+        sideStarts = flat.sideStarts,
+        rowCodes = flat.codes,
         rows = flat.rows,
       )
 
