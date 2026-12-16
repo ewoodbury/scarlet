@@ -750,6 +750,55 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
     }
   }
 
+  it should "complete a ten-million-row count with spill off at the default budget" in {
+    val rows = 10000000
+    val groups = 1000
+    val keys = Array.tabulate(rows)(row => row % groups)
+    val values = Array.fill(rows)(1)
+    val source = DistCollection
+      .ofIntPairs(keys, values, 1)
+      .filterValues((value: Int) => value >= 0)
+    val expected = (0 until groups).map(key => key -> (rows / groups)).toMap
+    List(1, 4).foreach { parts =>
+      ScarletConf.set(
+        ScarletConf.get.copy(
+          columnarBatchSize = 8192,
+          threadPoolSize = 4,
+          defaultShufflePartitions = parts,
+          spillEnabled = false,
+          spillBudgetBytes = 64L * 1024L * 1024L,
+        ),
+      )
+      ScarletRuntime.get.shuffle.clear()
+      countsOf(source.countByKey.collect()) shouldBe expected
+    }
+  }
+
+  it should "count null keys and values on an input the whole-input estimate refused" in {
+    val rows = 200000
+    val keys = Array.tabulate(rows)(row => row % 1000)
+    val values = Array.fill(rows)(7)
+    val batch = intPairs(
+      keys,
+      values,
+      keyPresent = row => row % 10 != 0,
+      valuePresent = row => row % 7 != 0,
+    )
+    // A null key is dropped and a null value still counts, so the tally skips null keys only.
+    val expected = keys.indices
+      .filter(row => row % 10 != 0)
+      .groupBy(_ % 1000)
+      .map((key, rows) => key -> rows.length)
+    // The whole-input estimate is over this budget; every morsel and partial fits it.
+    ScarletConf.set(
+      ScarletConf.get.copy(
+        spillEnabled = false,
+        spillBudgetBytes = FoldedCount.chargedBytes(50000L),
+      ),
+    )
+    kernelCounts(HashCount.byKey(Vector(batch), 4, 1, 8192)) shouldBe expected
+  }
+
   it should "collect an empty countByKey when the budget is zero" in {
     ScarletConf.set(
       ScarletConf.get.copy(columnarExecution = true, spillBudgetBytes = 0L, spillEnabled = false),

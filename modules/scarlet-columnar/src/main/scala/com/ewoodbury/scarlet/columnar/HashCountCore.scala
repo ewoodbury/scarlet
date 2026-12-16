@@ -83,9 +83,10 @@ private[scarlet] abstract class HashCountCore:
    * the partial counts in each bucket. An empty input is `numPartitions` empty count batches.
    *
    * The source value column is dropped before the morsel split, so the split does not copy it and
-   * a null value is not unboxed. Spill off refuses the input-row estimate before that split. Spill
-   * on skips that refusal when a one-row table fits, spills an over-budget bucket after the
-   * exchange, and still refuses a morsel or a fold that does not fit.
+   * a null value is not unboxed. A budget that cannot hold one row refuses the input-row estimate
+   * before that split, spill on or off. Otherwise every morsel, gather, and fold charges the
+   * budget as it allocates, so an input whose distinct keys fit the budget completes whatever its
+   * row count; spill on also spills an over-budget bucket after the exchange.
    */
   final def byKey(
       batches: Vector[ColumnBatch],
@@ -211,21 +212,20 @@ private[scarlet] abstract class HashCountCore:
   /**
    * Whether the whole input is refused before a partial combine.
    *
-   * Spill off always checks. Spill on checks only when a one-row table does not fit in the budget.
-   * Every morsel would refuse in that case, and a parallel morsel failure would report whichever
-   * morsel lost the race. The input count is what the action already publishes for that budget. A
-   * budget that can hold one row skips this check. Morsels still refuse themselves, and an
-   * over-budget bucket spills after the exchange.
+   * Only a budget that cannot hold one row checks: every morsel would refuse in that case, and a
+   * parallel morsel failure would report whichever morsel lost the race. The input count is what
+   * the action already publishes for that budget. A budget that can hold one row skips this check,
+   * spill on or off: morsels, gathers, and folds refuse themselves as they allocate, and an
+   * over-budget bucket spills after the exchange when spill is on.
    */
   private[scarlet] final def refuseBeforeCombine: Boolean =
-    val conf = ScarletConf.get
-    !conf.spillEnabled || inputRowBytes(1L) > conf.spillBudgetBytes
+    inputRowBytes(1L) > ScarletConf.get.spillBudgetBytes
 
   /**
    * Refuse before a table exists. This does not read [[ScarletConf.spillEnabled]]. The throw is
    * not a [[ColumnarFallback]], so the action fails instead of rerunning on rows. Callers skip the
-   * whole-input call when spill is on and a one-row table fits. A morsel, a partial combine, and a
-   * spill fold still call this.
+   * whole-input call when a one-row table fits, spill on or off. A morsel, a partial combine, and
+   * a spill fold still call this.
    */
   private[scarlet] final def refuse(rows: Long): Unit =
     val budget = ScarletConf.get.spillBudgetBytes
