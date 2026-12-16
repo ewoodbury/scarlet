@@ -283,10 +283,19 @@ object StringHashCount:
     val bytes = inputRowBytes(rows, entries, text)
     if (bytes > budget) then throw new ClosedKernelRefusal(rows, bytes, budget)
 
+  /**
+   * The same per-entry UTF-8 payload, summed by a plain loop: no iterator, no boxed `Long` per
+   * entry, no `reduceLeft`. Every string key spill estimate reads this, once per side per join.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def utf8Payload(dictionary: Array[String]): Long =
-    dictionary.iterator
-      .map(entry => entry.getBytes(StandardCharsets.UTF_8).length.toLong)
-      .sum
+    var total = 0L
+    var entry = 0
+    val live = dictionary.length
+    while (entry < live) do
+      total += dictionary(entry).getBytes(StandardCharsets.UTF_8).length.toLong
+      entry += 1
+    total
 
   private def utf8At(batch: ColumnBatch, ordinal: Int): DictUtf8Column =
     ColumnKernel.asUtf8(ColumnKernel.columnAt(batch, ordinal), ordinal)

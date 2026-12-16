@@ -402,6 +402,36 @@ class TestStringHashJoinSpill extends AnyFlatSpec with Matchers with SpillSuiteS
     }
   }
 
+  "the dictionary payload" should "charge every entry's UTF-8 bytes, including one no row uses" in {
+    // Rows use "k", the accent, the emoji and ""; "中" and "unused-entry" are charged too, and a
+    // clear key bit is an empty slot, not a dictionary entry. The expected total is arithmetic
+    // (1 + 2 + 3 + 4 + 0 + 12), not a second `getBytes` sum.
+    val dictionary = Array("k", accent, "中", emoji, "", "unused-entry")
+    val column = DictUtf8Column.of(
+      dictionary,
+      Array(0, 1, 3, 4),
+      Validity.fromWords(Array(0b1011L), 4),
+      4,
+    )
+    val batch = new ColumnBatch(Vector(LogicalType.Utf8Dict), Vector(column), 4)
+
+    StringHashCount.dictionaryEntries(batch) shouldBe 6
+    StringHashCount.dictionaryBytes(batch) shouldBe 22L
+  }
+
+  it should "sum a mixed first-seen dictionary, empty string included, in order" in {
+    // Six encodings cycling through the rows: the dictionary keeps first-seen order, and the
+    // payload is the arithmetic sum 1 + 2 + 3 + 4 + 3 + 0 = 13 bytes.
+    val cycle = Array("a", accent, decomposed, emoji, "中", "")
+    val batch = BatchCodec.stringIntPairs((0 until 18).map(row => cycle(row % 6) -> (row + 1)))
+    val keys = ColumnKernel.asUtf8(ColumnKernel.columnAt(batch, 0), 0)
+
+    StringHashCount.dictionaryEntries(batch) shouldBe 6
+    StringHashCount.dictionaryBytes(batch) shouldBe 13L
+    keys.dictionary.toSeq shouldBe cycle.toSeq
+    keys.codes.toSeq shouldBe Seq(0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5)
+  }
+
   private def pairs(rows: Seq[(String, Int)]): Vector[ColumnBatch] =
     Vector(BatchCodec.stringIntPairs(rows))
 
