@@ -129,8 +129,16 @@ class TestHashCountSpill extends AnyFlatSpec with Matchers with SpillSuiteSuppor
     }
 
     it should "refuse that hot key when spill is off at the tight budget" in {
+      // Spill off no longer charges the whole input up front: the nine one-row partials merge
+      // and exchange into one bucket whose nine rows are over the eight-row budget, and the
+      // fold refuses that bucket before a table is allocated. No file is written.
       withConf(kind, enabled = false, budget = tightBudget) { dir =>
-        refusedOnly(the[ClosedKernelRefusal] thrownBy count(hotInput), hotRows, tightBudget, dir)
+        refusedOnly(
+          the[ClosedKernelRefusal] thrownBy count(hotInput),
+          spillingRows,
+          tightBudget,
+          dir,
+        )
       }
     }
 
@@ -155,8 +163,9 @@ class TestHashCountSpill extends AnyFlatSpec with Matchers with SpillSuiteSuppor
         spilledInto(dir)
       }
       withConf(kind, enabled = false, budget = tightBudget) { dir =>
+        // The same move: the survivor partials merge into one nine-row bucket over the budget.
         val refused = the[ClosedKernelRefusal] thrownBy countSelected(survivorInput)
-        refusedOnly(refused, survivorRows, tightBudget, dir)
+        refusedOnly(refused, spillingRows, tightBudget, dir)
       }
     }
   }

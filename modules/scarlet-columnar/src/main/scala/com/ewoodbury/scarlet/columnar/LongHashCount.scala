@@ -12,19 +12,21 @@ package com.ewoodbury.scarlet.columnar
  * [[HashExchange.partitionAllInt64]]. The exchange does not see the source rows. The partial
  * combine before the exchange stays in memory.
  *
- * Spill is off unless [[ScarletConf.spillEnabled]] is set, and that flag defaults off. While it is
- * off, the input-row estimate is compared with [[ScarletConf.spillBudgetBytes]] before any table,
- * partial combine, or store. [[refuse]] throws [[ClosedKernelRefusal]] when the estimate is over
- * the budget, and the action fails instead of rerunning on rows. While spill is on, that
- * whole-input check is skipped when a one-row table fits in the budget. A budget that cannot hold
- * one row still refuses the input row count: every morsel would refuse, and the reported count is
- * the input rather than whichever morsel failed. [[count]] and [[countSelected]] still refuse a
- * morsel whose estimate is over the budget. After the exchange, a bucket at or under the budget is
- * added in memory. A bucket over the budget is finished by [[LongHashCountSpill]]. A table that
- * still does not fit throws [[ClosedKernelRefusal]] before it is allocated. The running partial is
- * `O(distinct keys)`. [[inputRowBytes]] charges every row about to be inserted as its own key,
- * which overestimates when partials share a key. That overestimate is intentional. It charges
- * 8-byte keys, not the 4-byte keys [[HashCount.inputRowBytes]] uses.
+ * Spill is off unless [[ScarletConf.spillEnabled]] is set, and that flag defaults off. A budget
+ * that cannot hold one row refuses the input row count up front, spill on or off: every morsel
+ * would refuse, and the reported count is the input rather than whichever morsel failed.
+ * [[refuse]] throws [[ClosedKernelRefusal]] when an estimate is over the budget, and the action
+ * fails instead of rerunning on rows. A budget that can hold one row does not charge the whole
+ * input: the partial path charges every morsel, gather, and fold as it allocates, so an input
+ * whose distinct keys fit the budget completes whatever its row count, and one whose distinct keys
+ * do not fit refuses mid-combine before the oversized table is allocated. [[count]] and
+ * [[countSelected]] still refuse a whole batch whose estimate is over the budget. After the
+ * exchange, a bucket at or under the budget is added in memory. A bucket over the budget is
+ * finished by [[LongHashCountSpill]] when spill is on. A table that still does not fit throws
+ * [[ClosedKernelRefusal]] before it is allocated. The running partial is `O(distinct keys)`.
+ * [[inputRowBytes]] charges every row about to be inserted as its own key, which overestimates
+ * when partials share a key. It charges 8-byte keys, not the 4-byte keys
+ * [[HashCount.inputRowBytes]] uses.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 object LongHashCount extends HashCountCore:

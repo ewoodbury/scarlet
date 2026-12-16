@@ -79,6 +79,24 @@ class TestCountKeyScale
     }
   }
 
+  it should "still refuse an unbounded distinct count with spill off before a table exceeds the budget" in {
+    // 500k distinct keys over a 100k-row budget: the per-morsel charges pass, the merged
+    // partial grows past the budget, and the refusal lands before the oversized table is
+    // allocated. No table this run allocates may exceed the budget.
+    val rows = 500000
+    val keys = Array.tabulate(rows)(identity)
+    val values = Array.fill(rows)(1)
+    val budget = FoldedCount.chargedBytes(100000L)
+    ScarletConf.set(ScarletConf.get.copy(spillEnabled = false, spillBudgetBytes = budget))
+    HashCount.resetPeakForTest()
+    val refused = the[ClosedKernelRefusal] thrownBy {
+      HashCount.byKey(Vector(column(keys, values, _ => true, _ => true)), 1, 1, 8192)
+    }
+    refused.budget shouldBe budget
+    refused.bytes should be > budget
+    HashCount.peakSlotsForTest.toLong * 13L should be <= budget
+  }
+
   it should "drop null keys and still count a null value at both scales" in {
     List(1000000, 10000000).foreach { rows =>
       assertNullKey(rows)
