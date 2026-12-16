@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.columnar
 
-import java.util.{Arrays, HashMap}
+import java.util.Arrays
 
 /**
  * Outer hash join of dictionary string keys and `Int32` values.
@@ -15,7 +15,7 @@ import java.util.{Arrays, HashMap}
  * emitted once by [[emitNullBuildKeys]].
  *
  * The chain walk is newest-first. That walk is a kernel detail, not a public contract. A non-empty
- * build is estimated with [[StringHashJoinSpill.retainedBytes]] before the map or the chain is
+ * build is estimated with [[StringHashJoinSpill.retainedBytes]] before the table or the chain is
  * allocated. Several batches sum that estimate and are not concatenated first. An estimate above
  * `buildBudgetBytes` throws `IllegalStateException`. The matched-row bitmap and the null-key copy
  * are not part of that budget. This kernel does not spill.
@@ -112,7 +112,7 @@ object StringHashOuter:
   final class StringBuild private (
       head: Array[Int],
       next: Array[Int],
-      ids: HashMap[String, Integer],
+      ids: DictUtf8Column.Words,
       buildTexts: Array[String],
       buildKeyWords: Array[Long],
       buildValues: Array[Int],
@@ -192,18 +192,10 @@ object StringHashOuter:
       Validity.isSet(buildKeyWords, row) && !Validity.isSet(matched, row)
 
     /** One id per distinct build string. A later row with the same string reuses that id. */
-    private def idOf(text: String): Int =
-      val existing = ids.get(text)
-      if (existing eq null) then
-        val assigned = ids.size
-        ids.put(text, Integer.valueOf(assigned))
-        assigned
-      else existing.intValue()
+    private def idOf(text: String): Int = ids.intern(text)
 
-    /** `-1` when the probe string was never built. One map lookup, and no insert. */
-    private def lookup(text: String): Int =
-      val existing = ids.get(text)
-      if (existing eq null) then -1 else existing.intValue()
+    /** `-1` when the probe string was never built. One table lookup, and no insert. */
+    private def lookup(text: String): Int = ids.find(text)
 
     private def writeRows(
         probeKeys: DictUtf8Column,
@@ -291,7 +283,7 @@ object StringHashOuter:
       new StringBuild(
         head = Array.emptyIntArray,
         next = Array.emptyIntArray,
-        ids = null,
+        ids = DictUtf8Column.Words.empty,
         buildTexts = Array.empty[String],
         buildKeyWords = Array.emptyLongArray,
         buildValues = Array.emptyIntArray,
@@ -307,7 +299,7 @@ object StringHashOuter:
       new StringBuild(
         head = head,
         next = next,
-        ids = new HashMap[String, Integer](math.max(1, math.min(flat.rows, 1024))),
+        ids = DictUtf8Column.Words.empty,
         buildTexts = flat.texts,
         buildKeyWords = flat.keyWords,
         buildValues = flat.values,

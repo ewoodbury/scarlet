@@ -140,6 +140,116 @@ class TestStringOuterJoin extends KeyedOuterJoinSuite[String, Int]("string"):
     same(DistCollection(plan))
   }
 
+  it should "keep colliding build strings on their own chains" in {
+    // Same hashCode, different strings: the build table must keep them apart.
+    "Aa".hashCode() shouldBe "BB".hashCode()
+    val build = DistCollection(
+      Plan.Source(Seq(Partition(Seq("Aa" -> 1, "BB" -> 2, "Aa" -> 3, "" -> 4)))),
+    )
+    val probe = DistCollection(
+      Plan.Source(Seq(Partition(Seq("Aa" -> 10, "BB" -> 20, "" -> 30, "CC" -> 40)))),
+    )
+    Seq("left", "right", "full").foreach { side =>
+      withClue(s"$side: ") {
+        val plan = outerPlan(side, build, probe, None)
+        ran(plan) should be > 0
+        same(DistCollection(plan))
+      }
+    }
+  }
+
+  it should "grow the build table across several sizes" in {
+    // Sizes across the table's growth steps (8/9, 16/17, 32/33, ...) and past the map's initial
+    // capacity and resize threshold, so every grow and resize path sees the same results.
+    Seq(1, 9, 17, 33, 769, 1025, 4097).foreach { size =>
+      withClue(s"size=$size: ") {
+        val keys = (0 until size).map(i => s"k$i")
+        val build = DistCollection(Plan.Source(Seq(Partition(keys.map(k => (k, 1))))))
+        val probeKeys = keys.take(1) ++ keys.slice(size / 2, size / 2 + 1) ++ keys.takeRight(1) ++
+          Seq("never-built")
+        val probe = DistCollection(Plan.Source(Seq(Partition(probeKeys.map(k => (k, 9))))))
+        Seq("left", "right", "full").foreach { side =>
+          val plan = outerPlan(side, build, probe, None)
+          ran(plan) should be > 0
+          same(DistCollection(plan))
+        }
+      }
+    }
+  }
+
+  it should "never match a probe string the build never had, however often it probes" in {
+    // A never-built probe string must not enter the build table: the build has two distinct keys
+    // and two rows, so an insert-on-lookup would assign id 2 and walk off the head array.
+    val build = DistCollection(Plan.Source(Seq(Partition(Seq("a" -> 1, "b" -> 2)))))
+    val probe = DistCollection(
+      Plan.Source(Seq(Partition(Seq("zzz" -> 9, "a" -> 3, "zzz" -> 8, "never" -> 7)))),
+    )
+    val plan = outerPlan("left", probe, build, None)
+    ran(plan) should be > 0
+    same(DistCollection(plan))
+    val (parts, absent) = outerColumns(plan, "never-built")
+    parts.foreach { batch =>
+      val keys = utf8(batch)
+      val rows = typedRows(batch, absent)
+      rows.length shouldBe batch.length
+      rows.zipWithIndex.foreach { (row, at) =>
+        if (keys.isValid(at)) then keys.dictionary(keys.codes(at)) shouldBe row._1
+        row match
+          case ("a", (3, Some(1))) => ()
+          case ("zzz" | "never", (_, None)) => ()
+          case other => fail(s"unexpected row $other")
+      }
+    }
+  }
+
+  it should "keep duplicate build keys' matches" in {
+    // One id per distinct build string: the three "a" rows share a chain and all three match.
+    val build = DistCollection(
+      Plan.Source(Seq(Partition(Seq("a" -> 1, "b" -> 2, "a" -> 3, "a" -> 4)))),
+    )
+    val probe = DistCollection(Plan.Source(Seq(Partition(Seq("a" -> 10, "b" -> 20)))))
+    val plan = outerPlan("left", probe, build, None)
+    ran(plan) should be > 0
+    same(DistCollection(plan))
+    val (parts, absent) = outerColumns(plan, "duplicate build keys")
+    val matches = parts.iterator.flatMap(batch => typedRows(batch, absent)).toSeq
+    matches should have length 4
+    matches.filter(_._1 == "a").map(_._2._2) should contain theSameElementsAs
+      Seq(Some(1), Some(3), Some(4))
+    matches.filter(_._1 == "b").map(_._2._2) should contain theSameElementsAs Seq(Some(2))
+  }
+
+  it should "keep unmatched rows on each outer shape with a null build key and an empty string" in {
+    // Left keeps every left row (z has no partner); right keeps every right row (c has no
+    // partner, the null key is emitted once); full keeps both sides' unmatched rows. The "" key
+    // is a real dictionary entry on both sides and matches.
+    val left = DistCollection(
+      Plan.Source(Seq(Partition(Seq("a" -> 1, "z" -> 5, "" -> 6)))),
+    )
+    val right = DistCollection(
+      Plan.Source(Seq(Partition(Seq("a" -> 10, "c" -> 7, "" -> 8, nullKey(9))))),
+    )
+    Seq("left", "right", "full").foreach { side =>
+      withClue(s"$side: ") {
+        val plan = outerPlan(side, left, right, None)
+        ran(plan) should be > 0
+        same(DistCollection(plan))
+      }
+    }
+  }
+
+  /**
+   * Decoded rows of a left outer batch (`AbsentSide.Right`): the probe value is a present raw
+   * int, the build value is `None` exactly on an unmatched row. These cases have no null probe
+   * value, so the raw slot is never null.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
+  private def typedRows(
+      batch: ColumnBatch,
+      absent: AbsentSide,
+  ): Seq[(String, (Int, Option[Int]))] =
+    decodeRows(batch, absent).asInstanceOf[Seq[(String, (Int, Option[Int]))]]
+
   private def absentValue(
       side: String,
       leftValue: Int32Column,
