@@ -37,6 +37,33 @@ class TestStringHash extends AnyFlatSpec with Matchers:
     hashed.zipWithIndex.exists { (codeHash, code) => codeHash != code } shouldBe true
   }
 
+  it should "hash each dictionary entry in dictionary order by its own String.hashCode" in {
+    // Pins the table against the raw contract, not StringHash.hash: the index is the code, the
+    // hash is that entry's String.hashCode, colliding entries keep their own codes and hash
+    // identically, and "" hashes to 0.
+    val dictionary = Array("red", accent, emoji, "Aa", "BB", "")
+    val hashed = StringHash.hashDictionary(dictionary)
+
+    hashed.length shouldBe dictionary.length
+    hashed shouldBe dictionary.map(text => text.hashCode())
+    val byText = dictionary.zip(hashed).toMap
+    byText("Aa") shouldBe byText("BB")
+    byText("Aa") shouldBe "Aa".hashCode()
+    byText("") shouldBe 0
+  }
+
+  it should "hash a null dictionary entry to Null, which is 0" in {
+    val dictionary = Array(nullKey, "")
+    val hashed = StringHash.hashDictionary(dictionary)
+
+    hashed.toSeq shouldBe Seq(StringHash.Null, 0)
+    StringHash.Null shouldBe 0
+  }
+
+  it should "hash an empty dictionary to an empty hash array" in {
+    StringHash.hashDictionary(Array.empty[String]).toSeq shouldBe Seq.empty[Int]
+  }
+
   @SuppressWarnings(Array("org.wartremover.warts.Null"))
   private def nullKey: String = null
 
