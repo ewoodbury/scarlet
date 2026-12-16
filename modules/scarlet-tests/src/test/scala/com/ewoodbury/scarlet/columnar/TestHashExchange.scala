@@ -50,7 +50,8 @@ class TestHashExchange extends AnyFlatSpec with Matchers:
   it should "keep a batch that already fits" in {
     val batch = BatchCodec.ints(Seq(1, 2, 3))
 
-    val sliced = ColumnBatches.slice(batch, batchSize = 8).headOption.getOrElse(fail("empty slice"))
+    val sliced =
+      ColumnBatches.slice(batch, batchSize = 8).headOption.getOrElse(fail("empty slice"))
     sliced should be theSameInstanceAs batch
     ColumnBatches.concat(Vector(batch)) should be theSameInstanceAs batch
   }
@@ -162,7 +163,8 @@ class TestHashExchange extends AnyFlatSpec with Matchers:
       val textColumn = utf8(part, 1)
       textColumn.dictionary should be theSameInstanceAs texts.dictionary
       (0 until part.length).map { row =>
-        val text = if (textColumn.isValid(row)) Some(textColumn.dictionary(textColumn.codes(row))) else None
+        val text =
+          if (textColumn.isValid(row)) Some(textColumn.dictionary(textColumn.codes(row))) else None
         (keyColumn.values(row), text, bucket)
       }
     }
@@ -171,6 +173,71 @@ class TestHashExchange extends AnyFlatSpec with Matchers:
       (1, Some("a"), Math.floorMod(1, 2)),
       (2, None, Math.floorMod(2, 2)),
     )
+  }
+
+  it should "partition a string key by the dictionary hash, keeping order, codes and the dictionary" in {
+    val texts = DictUtf8Column.fromNullable(
+      Seq(Some("Aa"), None, Some("BB"), Some(""), Some("red"), Some("a"), Some("b"), None),
+    )
+    val values = Int32Column.fromNullable(
+      Seq(Some(1), Some(2), Some(3), Some(4), Some(5), Some(6), Some(7), Some(8)),
+    )
+    val batch = new ColumnBatch(
+      Vector(LogicalType.Utf8Dict, LogicalType.Int32),
+      Vector(texts, values),
+      8,
+    )
+    val parts = HashExchange.partitionUtf8(batch, keyOrdinal = 0, numPartitions = 3)
+
+    parts.length shouldBe 3
+    // The spec, computed per row: every present row goes to floorMod(its text's String.hashCode,
+    // 3), the null keys are dropped, and the row order inside a bucket is preserved.
+    val expected = (0 until 8).filter(texts.isValid).map { row =>
+      val text = texts.dictionary(texts.codes(row))
+      (Math.floorMod(text.hashCode(), 3), text, values.values(row))
+    }
+    parts.zipWithIndex.foreach { (part, bucket) =>
+      val keyColumn = utf8(part, 0)
+      val valueColumn = int32(part, 1)
+      keyColumn.dictionary should be theSameInstanceAs texts.dictionary
+      val got = (0 until part.length).map(row =>
+        (keyColumn.dictionary(keyColumn.codes(row)), valueColumn.values(row)),
+      )
+      val want = expected.filter(_._1 == bucket).map { case (_, text, value) => (text, value) }
+      got shouldBe want
+    }
+    // "Aa" and "BB" collide on String.hashCode, so at any width both rows share one bucket.
+    val wide = HashExchange.partitionUtf8(batch, keyOrdinal = 0, numPartitions = 8)
+    val bucketOf = wide.zipWithIndex.flatMap { (part, bucket) =>
+      val keyColumn = utf8(part, 0)
+      (0 until part.length).map(row => keyColumn.dictionary(keyColumn.codes(row)) -> bucket)
+    }.toMap
+    bucketOf("Aa") shouldBe bucketOf("BB")
+  }
+
+  it should "keep null string keys in partition 0 when carryNullKeys is set" in {
+    val texts = DictUtf8Column.fromNullable(Seq(None, Some("red"), Some("")))
+    val values = Int32Column.fromNullable(Seq(Some(10), Some(20), Some(30)))
+    val batch = new ColumnBatch(
+      Vector(LogicalType.Utf8Dict, LogicalType.Int32),
+      Vector(texts, values),
+      3,
+    )
+    val parts =
+      HashExchange.partitionUtf8(batch, keyOrdinal = 0, numPartitions = 4, carryNullKeys = true)
+
+    parts.length shouldBe 4
+    val found = parts.zipWithIndex.flatMap { (part, bucket) =>
+      val keyColumn = utf8(part, 0)
+      val valueColumn = int32(part, 1)
+      (0 until part.length).map(row => valueColumn.values(row) -> (bucket, keyColumn.isValid(row)))
+    }.toMap
+
+    // A kept null key lands in partition 0 with its key bit clear; "" hashes to 0 and lands in
+    // partition 0 present; "red" lands in floorMod(its String.hashCode, 4) like any other key.
+    found(10) shouldBe (0, false)
+    found(30) shouldBe (0, true)
+    found(20) shouldBe (Math.floorMod("red".hashCode(), 4), true)
   }
 
   it should "scatter a selection the way a materialized batch partitions" in {
@@ -223,7 +290,12 @@ class TestHashExchange extends AnyFlatSpec with Matchers:
     val lights = (0 until 6).toVector.map { row =>
       BatchCodec.intPairs(Seq((row, row)))
     }
-    val parts = HashExchange.partitionAll(heavy +: lights, keyOrdinal = 0, numPartitions = 4, parallelism = 4)
+    val parts = HashExchange.partitionAll(
+      heavy +: lights,
+      keyOrdinal = 0,
+      numPartitions = 4,
+      parallelism = 4,
+    )
 
     parts.length shouldBe 4
     parts.map(_.length).sum shouldBe 1006

@@ -18,7 +18,12 @@ private[scarlet] object StringHash:
 
   /**
    * One hash per dictionary string, in dictionary order. Index `code` is the hash of that string,
-   * not the code.
+   * not the code. A plain loop, so no lambda and no boxing of the int hashes.
    */
   def hashDictionary(dictionary: Array[String]): Array[Int] =
-    Array.tabulate(dictionary.length)(code => hash(dictionary(code)))
+    val hashes = new Array[Int](dictionary.length)
+    var code = 0
+    while code < dictionary.length do
+      hashes(code) = hash(dictionary(code))
+      code += 1
+    hashes
