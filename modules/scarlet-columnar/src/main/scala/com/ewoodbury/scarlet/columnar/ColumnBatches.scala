@@ -493,7 +493,14 @@ object ColumnBatches:
       dstWords: Array[Long],
       total: Int,
   ): DictUtf8Column =
-    val pieces = columns.toArray
+    // Fill the piece array with a loop: `Vector.toArray` materializes a `ClassTag` on every
+    // call, and a concrete reference element type needs no tag at all.
+    val pieces = new Array[DictUtf8Column](columns.length)
+    var at = 0
+    while (at < pieces.length) {
+      pieces(at) = columns(at)
+      at += 1
+    }
     val remaps = new Array[Array[Int]](pieces.length)
     val acc = DictUtf8Column.Words.empty
     var index = 0

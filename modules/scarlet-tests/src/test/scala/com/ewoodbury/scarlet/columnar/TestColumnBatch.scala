@@ -548,6 +548,37 @@ class TestColumnBatch extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     utf8(merged).codes.toSeq shouldBe Seq(0, 1, 0, 0, 1, 0, 0, 1, 2, 0)
   }
 
+  it should "remap many mutually distinct parts, reusing earlier strings" in {
+    // Every part differs from the head, so one remap fills the piece array and the shared
+    // intern accumulator across all five parts. Later parts reuse strings an earlier part
+    // already interned, at different codes, plus one null and one empty-key row.
+    val p1 = BatchCodec.strings(Seq("a", "b"))
+    val p2 = BatchCodec.strings(Seq("b", "c", "b"))
+    val p3 = BatchCodec.nullableStrings(Seq(Some("c"), None, Some("")))
+    val p4 = BatchCodec.strings(Seq("", "a", "d"))
+    val p5 = BatchCodec.strings(Seq("d", "e"))
+    val merged = ColumnBatches.concat(Vector(p1, p2, p3, p4, p5))
+
+    NullableCodec.decodeNullableStrings(merged) shouldBe Seq(
+      Some("a"),
+      Some("b"),
+      Some("b"),
+      Some("c"),
+      Some("b"),
+      Some("c"),
+      None,
+      Some(""),
+      Some(""),
+      Some("a"),
+      Some("d"),
+      Some("d"),
+      Some("e"),
+    )
+    utf8(merged).dictionary.toSeq shouldBe Seq("a", "b", "c", "", "d", "e")
+    utf8(merged).isValid(6) shouldBe false
+    utf8(merged).codes.toSeq shouldBe Seq(0, 1, 1, 2, 1, 2, 0, 3, 3, 0, 4, 4, 5)
+  }
+
   it should "ignore slots past the live row count" in {
     val dictionary = Array("a", "z")
     val column = DictUtf8Column.of(dictionary, Array(0, 1, 0), Validity.allValid(3), length = 2)
