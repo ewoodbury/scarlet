@@ -428,6 +428,43 @@ class TestColumnBatch extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     NullableCodec.decodeNullableStrings(BatchCodec.nullableStrings(rows)) shouldBe rows
   }
 
+  it should "write one presence bit per row when encoding nulls directly" in {
+    val column = DictUtf8Column.fromIterable(ArraySeq.unsafeWrapArray(texts(5, Set(0, 2))))
+
+    column.length shouldBe 5
+    column.isValid(0) shouldBe false
+    column.isValid(1) shouldBe true
+    column.isValid(2) shouldBe false
+    column.isValid(3) shouldBe true
+    column.isValid(4) shouldBe true
+    column.dictionary.toSeq shouldBe Seq("k1", "k3", "k4")
+    column.codes.toSeq shouldBe Seq(0, 0, 0, 1, 2)
+  }
+
+  it should "keep every presence bit exact across four words of nulls" in {
+    val holes = Set(0, 63, 64, 127, 128, 199)
+    val column = DictUtf8Column.fromIterable(ArraySeq.unsafeWrapArray(texts(200, holes)))
+
+    (0 until 200).foreach { row =>
+      column.isValid(row) shouldBe !holes.contains(row)
+    }
+    column.dictionary.length shouldBe 200 - holes.size
+  }
+
+  it should "encode empty and all-null inputs without setting any bit" in {
+    val empty = DictUtf8Column.fromIterable(Seq.empty)
+    empty.length shouldBe 0
+    empty.dictionary.length shouldBe 0
+
+    val allNull = DictUtf8Column.fromNullable(Seq(None, None, None))
+    allNull.length shouldBe 3
+    (0 until 3).foreach { row =>
+      allNull.isValid(row) shouldBe false
+    }
+    allNull.dictionary.length shouldBe 0
+    allNull.codes.toSeq shouldBe Seq(0, 0, 0)
+  }
+
   it should "share the dictionary across a slice and rebuild it when batches differ" in {
     val values = (0 until 5).map(row => if (row % 2 == 0) "a" else "b")
     val batch = BatchCodec.strings(values)
@@ -733,6 +770,14 @@ class TestColumnBatch extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
         // the validity words are per-instance.
         first.validity.words should not be theSameInstanceAs(second.validity.words)
     }
+
+  @SuppressWarnings(Array("org.wartremover.warts.Null"))
+  private def texts(size: Int, holes: Set[Int]): Array[String] =
+    val out = new Array[String](size)
+    (0 until size).foreach { row =>
+      out(row) = if (holes.contains(row)) null else s"k$row"
+    }
+    out
 
   private def int32(batch: ColumnBatch): Int32Column = batch.columns match
     case Seq(column: Int32Column) => column

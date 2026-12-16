@@ -312,12 +312,17 @@ object DictUtf8Column:
       row += 1
     }
 
+  /**
+   * One pass: `fill` sets each present row's validity bit directly in the bitmap words, so there
+   * is no presence array to allocate and no second row-by-row pass to pack it afterwards. Absent
+   * rows keep a clear bit, the same bits [[Validity.packed]] would produce.
+   */
   private def encode(count: Int, cells: Iterator[String]): DictUtf8Column =
     val codes = new Array[Int](count)
-    val present = new Array[Boolean](count)
     val words = Words.empty
-    fill(count, cells, words, codes, present)
-    publish(words, codes, present)
+    val bits = Validity.allocate(count)
+    fill(count, cells, words, codes, bits)
+    publish(words, codes, bits, count)
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def fill(
@@ -325,14 +330,14 @@ object DictUtf8Column:
       cells: Iterator[String],
       words: Words,
       codes: Array[Int],
-      present: Array[Boolean],
+      bits: Array[Long],
   ): Unit =
     var row = 0
     while (row < count) {
       val text = cells.next()
       if (!BatchCodec.isAbsent(text)) then
-        present(row) = true
         codes(row) = words.intern(text)
+        Validity.setBit(bits, row)
       row += 1
     }
 
@@ -346,8 +351,13 @@ object DictUtf8Column:
     Column.check(length, codes.length, validity)
     new DictUtf8Column(dictionary, codes, validity, length)
 
-  private def publish(words: Words, codes: Array[Int], present: Array[Boolean]): DictUtf8Column =
-    of(words.toArray, codes, Validity.packed(present), present.length)
+  private def publish(
+      words: Words,
+      codes: Array[Int],
+      bits: Array[Long],
+      length: Int,
+  ): DictUtf8Column =
+    of(words.toArray, codes, Validity.fromWords(bits, length), length)
 
   /**
    * First-seen strings, interned by open addressing: `slots` holds code+1 per occupied slot (0 is
