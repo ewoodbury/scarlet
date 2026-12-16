@@ -469,11 +469,22 @@ object ColumnBatches:
 
   /**
    * The same array, or the same strings in the same order. Reference equality is the slice,
-   * filter, and exchange case.
+   * filter, and exchange case. The element-wise check is a tight loop over `Objects.equals`, with
+   * no iterator and no boxing, where `sameElements` compares boxed elements one `equals` dispatch
+   * at a time.
    */
-  @SuppressWarnings(Array("org.wartremover.warts.Equals"))
+  @SuppressWarnings(Array("org.wartremover.warts.Equals", "org.wartremover.warts.Var"))
   private def sameDictionary(left: Array[String], right: Array[String]): Boolean =
-    (left eq right) || left.sameElements(right)
+    if (left eq right) then true
+    else if (left.length != right.length) then false
+    else
+      var row = 0
+      var same = true
+      val live = left.length
+      while (row < live && same) do
+        same = java.util.Objects.equals(left(row), right(row))
+        row += 1
+      same
 
   /** Intern each used dictionary entry once, then translate rows through that code map. */
   private def remapUtf8(

@@ -472,6 +472,82 @@ class TestColumnBatch extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
     utf8(merged).codes(0) shouldBe 0
   }
 
+  it should "keep the head dictionary when every part holds an equal but distinct one" in {
+    // Each part encodes its own dictionary, so the parts below hold equal content in distinct
+    // instances: the reference check misses and the element-wise check decides the fast path.
+    val first = BatchCodec.strings(Seq("a", "b", "a"))
+    val second = BatchCodec.strings(Seq("a", "b"))
+    val third = BatchCodec.strings(Seq("a", "b", "b"))
+    val merged = ColumnBatches.concat(Vector(first, second, third))
+
+    BatchCodec.decodeStrings(merged) shouldBe Seq("a", "b", "a", "a", "b", "a", "b", "b")
+    utf8(merged).dictionary.toSeq shouldBe Seq("a", "b")
+    utf8(merged).dictionary should be theSameInstanceAs utf8(first).dictionary
+    utf8(merged).codes.toSeq shouldBe Seq(0, 1, 0, 0, 1, 0, 1, 1)
+  }
+
+  it should "keep null rows and empty strings across a remap" in {
+    val leftColumn = DictUtf8Column.of(
+      Array("a", ""),
+      Array(0, 1, 0),
+      Validity.pack(3, row => row != 2),
+      length = 3,
+    )
+    val left = new ColumnBatch(Vector(LogicalType.Utf8Dict), Vector(leftColumn), 3)
+    val right = BatchCodec.nullableStrings(Seq(Some("c"), None, Some("a"), Some("")))
+    val merged = ColumnBatches.concat(Vector(left, right))
+
+    NullableCodec.decodeNullableStrings(merged) shouldBe
+      Seq(Some("a"), Some(""), None, Some("c"), None, Some("a"), Some(""))
+    utf8(merged).dictionary.toSeq shouldBe Seq("a", "", "c")
+    utf8(merged).isValid(2) shouldBe false
+    utf8(merged).isValid(4) shouldBe false
+  }
+
+  it should "keep colliding strings distinct when a concat remaps" in {
+    "Aa".hashCode() shouldBe "BB".hashCode()
+    val leftColumn = DictUtf8Column.of(Array("Aa"), Array(0), Validity.allValid(1), 1)
+    val left = new ColumnBatch(Vector(LogicalType.Utf8Dict), Vector(leftColumn), 1)
+    val right = BatchCodec.strings(Seq("BB", "Aa", "BB"))
+    val merged = ColumnBatches.concat(Vector(left, right))
+
+    BatchCodec.decodeStrings(merged) shouldBe Seq("Aa", "BB", "Aa", "BB")
+    utf8(merged).dictionary.toSeq shouldBe Seq("Aa", "BB")
+    utf8(merged).codes.toSeq shouldBe Seq(0, 1, 0, 1)
+  }
+
+  it should "grow the remap table across several sizes" in {
+    val firstKeys = (0 until 5).map(row => s"base$row")
+    val rightKeys = (0 until 200).map(row => s"new$row")
+    val left = BatchCodec.strings(firstKeys)
+    val right = BatchCodec.strings(rightKeys)
+    val merged = ColumnBatches.concat(Vector(left, right))
+
+    BatchCodec.decodeStrings(merged) shouldBe firstKeys ++ rightKeys
+    utf8(merged).dictionary.toSeq shouldBe firstKeys ++ rightKeys
+    utf8(merged).codes.toSeq shouldBe (0 until 205)
+  }
+
+  it should "concat exchange-shaped parts with mixed dictionaries and null keys" in {
+    // The shape an outer join exchange produces per partition: parts of two source partitions,
+    // equal-but-distinct dictionaries beside one differing dictionary, and a null key row.
+    val head = BatchCodec.strings(Seq("a", "b", "a"))
+    val twin = BatchCodec.strings(Seq("a", "b"))
+    val twinWithNull = BatchCodec.nullableStrings(Seq(Some("a"), None, Some("b")))
+    val odd = BatchCodec.strings(Seq("c", "a"))
+    val merged = ColumnBatches.concat(Vector(head, twin, twinWithNull, odd))
+
+    NullableCodec.decodeNullableStrings(merged) shouldBe Seq(
+      Some("a"), Some("b"), Some("a"),
+      Some("a"), Some("b"),
+      Some("a"), None, Some("b"),
+      Some("c"), Some("a"),
+    )
+    utf8(merged).dictionary.toSeq shouldBe Seq("a", "b", "c")
+    utf8(merged).isValid(6) shouldBe false
+    utf8(merged).codes.toSeq shouldBe Seq(0, 1, 0, 0, 1, 0, 0, 1, 2, 0)
+  }
+
   it should "ignore slots past the live row count" in {
     val dictionary = Array("a", "z")
     val column = DictUtf8Column.of(dictionary, Array(0, 1, 0), Validity.allValid(3), length = 2)
