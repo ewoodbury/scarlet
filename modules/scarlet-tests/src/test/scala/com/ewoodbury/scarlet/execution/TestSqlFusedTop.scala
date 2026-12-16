@@ -66,6 +66,71 @@ class TestSqlFusedTop extends AnyFlatSpec with Matchers with SqlBatch:
     run(s"select k, v from t where $filter order by v desc, k limit 20 offset 3", dense)
   }
 
+  it should "cut a tie group at the limit boundary like the row path" in {
+    // 30000 rows share the top value; the limit of 250 cuts inside that group, so the order
+    // within it (k ascending) decides the output.
+    val n = 40000
+    val ks = Array.tabulate(n)(row => row - 20000)
+    val vs = Array.tabulate(n)(row => if row < 30000 then 100 else 50 - row % 50)
+    val tied =
+      Map(
+        "t" -> DistCollection.ofColumns(
+          Vector(WideInput.ints("k", ks), WideInput.ints("v", vs)),
+          3,
+        ),
+      )
+    val sql = s"select k, v from t where $filter order by v desc, k limit 250"
+    fused(sql, tied) shouldBe true
+    val expected = (0 until 30000)
+      .filter(row => (row - 20000) - (row - 20000) / 3 * 3 != 0)
+      .take(250)
+      .map(row => Vector(Cell.Int32(row - 20000), Cell.Int32(100)))
+      .toList
+    run(sql, tied) shouldBe expected
+  }
+
+  it should "take every survivor at an equal limit and none from an empty table" in {
+    val survivors = keys.indices.filter(row => keys(row) % 3 != 0 && values(row) >= 0)
+    val equal = s"select k, v from t where $filter order by v desc, k limit ${survivors.size}"
+    run(equal, dense).size shouldBe survivors.size
+    val blank = Map(
+      "t" -> DistCollection.ofColumns(
+        Vector(WideInput.ints("k", Array.empty[Int]), WideInput.ints("v", Array.empty[Int])),
+        1,
+      ),
+    )
+    run(s"select k, v from t where $filter order by v desc, k limit 100", blank) shouldBe empty
+  }
+
+  it should "run over one and four partitions like the row path" in {
+    Vector(1, 4).foreach { parts =>
+      val source = Map(
+        "t" -> DistCollection.ofColumns(
+          Vector(WideInput.ints("k", keys), WideInput.ints("v", values)),
+          parts,
+        ),
+      )
+      val sql = s"select k, v from t where $filter order by v desc, k limit 100"
+      fused(sql, source) shouldBe true
+      run(sql, source).size shouldBe 100
+    }
+  }
+
+  it should "truncate remainders toward zero for negative keys like Java" in {
+    val ks = Array(Int.MinValue, Int.MinValue + 1, -7, -6, -3, -1, 0, 7)
+    val vs = Array(9, 8, 7, 6, 5, 4, 3, 2)
+    val negatives = Map(
+      "t" -> DistCollection.ofColumns(Vector(WideInput.ints("k", ks), WideInput.ints("v", vs)), 1),
+    )
+    val sql = s"select k, v from t where $filter order by v desc, k limit 100"
+    val expected = ks.indices
+      .filter(row => ks(row) - ks(row) / 3 * 3 != 0 && vs(row) >= 0)
+      .sortBy(row => (-vs(row), ks(row)))
+      .map(row => Vector(Cell.Int32(ks(row)), Cell.Int32(vs(row))))
+      .toList
+    run(sql, negatives) shouldBe expected
+  }
+
   /** Whether the columnar run built a fused take heap (a null still falls back after it). */
   private def fused(sql: String, source: Map[String, DistCollection[WideRow]]): Boolean =
     IntTopN.resetBatchesForTest()

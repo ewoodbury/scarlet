@@ -341,6 +341,27 @@ object NarrowPipeline:
         }.headOption
       case _ => None
 
+    /**
+     * A pending `a - a / b * b` over a source or constant `a` as an inline leaf. A compare that
+     * reads it takes this leaf, so the remainder is never written to a column; the recipe stays
+     * pending for a later reader, which materializes it as one remainder kernel.
+     */
+    private def inlineMod(reg: Int): Option[Leafed] =
+      modulo(reg).flatMap { (a, divisor) =>
+        regs(a) match
+          case Reg.Src(_, I, nullable) =>
+            read(a) = true
+            Some(
+              (
+                new ModuloFn(IntsFn(a), divisor),
+                if nullable then Vector(a) else Vector.empty[Int],
+              ),
+            )
+          case Reg.Lit(I, bits) =>
+            Some((new ModuloFn(ConstFn(bits), divisor), Vector.empty[Int]))
+          case _ => None
+      }
+
     private def integral(reg: Int): Boolean = regs(reg).kind == I || regs(reg).kind == L
 
     private def plan(step: Step): Boolean =
@@ -394,7 +415,8 @@ object NarrowPipeline:
       read(reg) = true
       // A pending long writes its per-row function. A pending int runs the plain vector kernel for
       // its one op, inputs written first; a modulo is one remainder kernel, its quotient and
-      // product left pending.
+      // product left pending. A compare over a modulo on a source or constant reads it inline
+      // instead, through [[inlineMod]], and leaves the recipe pending for a later reader.
       val mod = modulo(reg)
       fused.remove(reg).foreach((fn, leaves) => kernels += written(fn, leaves.toArray, reg))
       recipes.remove(reg).foreach { (op, l, r, divisor) =>
@@ -465,6 +487,11 @@ object NarrowPipeline:
             case (l, r)
                 if integral(l) && integral(r) && (fused.contains(l) || fused.contains(r)) =>
               val (x, y) = (fnOf(l), fnOf(r))
+              ((d: Int) => fnCompare(op, x, y, d), x._2.nonEmpty || y._2.nonEmpty)
+            case (l, r) if inlineMod(l).nonEmpty || inlineMod(r).nonEmpty =>
+              // A compare over a pending remainder on a source or constant reads it inline: the
+              // remainder is dead after this compare, so no column is written for it.
+              val (x, y) = (inlineMod(l).getOrElse(fnOf(l)), inlineMod(r).getOrElse(fnOf(r)))
               ((d: Int) => fnCompare(op, x, y, d), x._2.nonEmpty || y._2.nonEmpty)
             case _ =>
               val (a, b, n) = bin(left, right, common(kindAt(left), kindAt(right)).getOrElse(D))
@@ -1031,6 +1058,18 @@ object NarrowPipeline:
       val q = high >>> shift
       val sign = (v ^ divisor) >> 63
       (q ^ sign) - sign
+
+  /**
+   * `x - x / divisor * divisor` for an int `x`, the quotient by [[divide]]'s multiply-shift, read
+   * per row inline. A compare over a pending remainder takes this leaf, so the remainder is dead
+   * after the compare: it is never written to a column.
+   */
+  private final class ModuloFn(x: Fn, divisor: Int) extends Fn:
+    private val (multiplier, shift) = magic(divisor)
+    def bind(s: State): Unit = x.bind(s)
+    def at(r: Int): Long =
+      val v = x.at(r).toInt
+      (v - quotient(v, divisor, multiplier, shift) * divisor).toLong
 
   /** The presence arrays of `leaves` this chunk, or null when none can hold a null. */
   private def presences(s: State, leaves: Array[Int]): Array[Array[Boolean]] =

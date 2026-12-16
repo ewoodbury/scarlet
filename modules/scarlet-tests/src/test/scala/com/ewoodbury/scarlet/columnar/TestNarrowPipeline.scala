@@ -262,6 +262,33 @@ class TestNarrowPipeline extends AnyFlatSpec with Matchers:
         Some(survivors.length.toLong)
   }
 
+  it should "inline one pending remainder into two compares and a later project" in {
+    val random = new scala.util.Random(23)
+    val values = Array.fill(rows)(random.nextInt(1999) - 999)
+    val present = Array.tabulate(rows)(row => row % 19 != 5)
+    val source = WideColumns(Vector(WideInput.nullableInts("x", values, present)))
+    val steps = Vector(
+      Step.Compute(ColumnExpr.Lit(ColumnLiteral.Int32(3)), "d"), // 1
+      Step.Compute(ColumnExpr.Div(0, 1), "q"), // 2
+      Step.Compute(ColumnExpr.Mul(2, 1), "m"), // 3
+      Step.Compute(ColumnExpr.Sub(0, 3), "rem"), // 4
+      Step.Compute(ColumnExpr.Lit(ColumnLiteral.Int32(0)), "z"), // 5
+      Step.Compute(ColumnExpr.Compare(CompareOp.Ne, 4, 5), "nonzero"), // 6
+      Step.Compute(ColumnExpr.Compare(CompareOp.Eq, 4, 5), "zero"), // 7
+    )
+    val (fields, batch) = NarrowPipeline.run(source.fields, WideBatch.encode(source), steps)
+    WideBatch.decode(batch, fields).map(row => (row.cells(4), row.cells(6), row.cells(7))) shouldBe
+      values.indices.toVector.map { r =>
+        if present(r) then
+          (
+            Cell.Int32(values(r) % 3),
+            Cell.Bool(values(r) % 3 != 0),
+            Cell.Bool(values(r) % 3 == 0),
+          )
+        else (Cell.Null, Cell.Null, Cell.Null)
+      }
+  }
+
   it should "divide a long by a literal exactly like Java division, and filter on its remainder" in {
     val random = new scala.util.Random(13)
     val edges = Array(Long.MinValue, Long.MinValue + 1, -1L, 0L, 1L, Long.MaxValue, Int.MinValue)
