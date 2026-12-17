@@ -190,11 +190,11 @@ class TestDenseScan extends AnyFlatSpec with Matchers:
     )
     Selection.count(batch, 2, 0, counted) shouldBe 0L
     calls.get() shouldBe 0
-    PairSourceFold.count(keys, values, 2, 0, counted) shouldBe 0L
+    PairSourceCount.count(keys, values, 2, 0, counted) shouldBe 0L
     calls.get() shouldBe 0
 
     List(one, two, pair).foreach { steps =>
-      Selection.count(batch, 1, 4, steps) shouldBe PairSourceFold.count(keys, values, 1, 4, steps)
+      Selection.count(batch, 1, 4, steps) shouldBe PairSourceCount.count(keys, values, 1, 4, steps)
       Selection.sumInt32(batch, 1, 4, steps, 1) shouldBe
         PairSourceFold.sum(keys, values, 1, 4, steps, 1)
       Selection.sumInt32(batch, 0, keys.length, steps, 0) shouldBe

@@ -24,7 +24,7 @@ import com.ewoodbury.scarlet.core.*
 private[execution] object Executor:
 
   export NarrowPipeline.Step
-  export NarrowPipeline.PairOp
+  export PairFold.PairOp
 
   /** A typed action. Each keeps its fused finish; [[act]] declines with [[scala.None]]. */
   enum TypedAction[R]:

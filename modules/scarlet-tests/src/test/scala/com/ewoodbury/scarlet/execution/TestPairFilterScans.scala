@@ -11,8 +11,10 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
  * Collect of one pair or triple slot filter decodes a survivor index. It visits each morsel and
- * does not publish a filtered batch. Count of a pair scan folds the owned arrays and publishes no
- * batch. Interpreting the filter, and counting a triple filter, still chain one kernel: one output
+ * does not publish a filtered batch. Count of a pair scan cuts span pieces and wraps each visited
+ * owned range as a zero-copy pair batch on the SQL count kernel, publishing no copied batch.
+ * Interpreting the
+ * filter, and counting a triple filter, still chain one kernel: one output
  * per morsel and one regroup when a partition is split. Copying each slice would publish one extra
  * batch per visit, and that batch count rejects it.
  */
@@ -38,11 +40,14 @@ class TestPairFilterScans
     collected.result shouldBe Seq(0 -> 0, 2 -> 20, 4 -> 40, 6 -> 60, 8 -> 80)
     counted.result shouldBe 5L
     collected.visits shouldBe cuts.length.toLong
-    counted.visits shouldBe collected.visits
+    // The count cuts its ranges by the span policy, not by morsels: 10 rows in one partition are
+    // one range.
+    counted.visits shouldBe 1L
     // The index is decoded in place. Encode is the only published batch.
     collected.batches shouldBe 1L
-    // Count folds the owned arrays and does not publish a batch.
-    counted.batches shouldBe 0L
+    // Count wraps each visited range as a zero-copy pair batch on the SQL count kernel: one per
+    // visited range, no copied batch.
+    counted.batches shouldBe 1L
     // interpret still chains one kernel: one output per morsel, then one regroup.
     val dense = interpreted(pairs)
     dense.visits shouldBe cuts.length.toLong
