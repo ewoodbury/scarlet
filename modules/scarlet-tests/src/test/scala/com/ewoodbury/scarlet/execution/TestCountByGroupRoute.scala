@@ -15,9 +15,10 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
  * physical operator and kernel the equivalent SQL grouped count uses. The typed plan stores the
  * call as the kindless group SQL writes for `count(*)` — the key column as the group key and the
  * classic `Sum`/`Min`/`Max` bundle over it as the measure — which lowers to a `WideGroup` over the
- * pair stack, and both arms fold with the SQL group kernel: the typed arm fills the kernel's own
- * [[WideGroup.Keys]] table, the SQL arm enters it through the staged aggregate. The three shapes
- * are the `EngineParityBench` count-by-key shapes.
+ * pair stack. At the sizes below, both arms take the fused group fold: the typed stack compiles
+ * into pair steps over the two columns and [[RunColumns.foldPairGroup]] folds every stripe into the
+ * kernel's own [[WideGroup.Keys]] table, and the SQL arm enters the same fold through the staged
+ * aggregate's fused twin. The three shapes are the `EngineParityBench` count-by-key shapes.
  */
 class TestCountByGroupRoute
     extends AnyFlatSpec
@@ -39,8 +40,10 @@ class TestCountByGroupRoute
     ScarletRuntime.get.shuffle.clear()
     WideGroup.resetAggregateCallsForTest()
     WideGroup.resetEmitsForTest()
+    RunColumns.resetFoldedGroupsForTest()
 
-  private val rows = 400
+  // Above the fused fold's row threshold, so both arms take the fused path.
+  private val rows = 40000
   private val keys = Array.tabulate(rows)(row => row % 200)
   private val values = Array.tabulate(rows)(row => if (row % 7 == 0) then -row else row)
 
@@ -96,7 +99,8 @@ class TestCountByGroupRoute
 
   /**
    * The typed count and the SQL query lower to the same group operator — the classic bundle on the
-   * key column — and running each arm runs the same kernel.
+   * key column — and at this size both arms run the same fused group fold: one shared entry, one
+   * fold per arm.
    */
   private def route(
       counted: DistCollection[(Int, Int)],
@@ -115,15 +119,14 @@ class TestCountByGroupRoute
     countGroupOf(sqlOp) match
       case Some(group) => assertCountBundle(group)
       case None => fail(s"SQL group is not the count bundle: ${sqlOp.shape}")
-    WideGroup.resetEmitsForTest()
+    RunColumns.resetFoldedGroupsForTest()
     counted.collect()
-    // The typed arm folds the kernel's key table itself; one merged group batch emits once.
-    WideGroup.emitCallsForTest should be > 0
-    WideGroup.resetAggregateCallsForTest()
+    RunColumns.foldedGroupsForTest shouldBe 1
+    RunColumns.resetFoldedGroupsForTest()
     QueryContext.run(query) { context =>
       Executor.batches(sqlOp, context).map(_.length.toLong).sum
     }
-    WideGroup.aggregateCallsForTest should be > 0
+    RunColumns.foldedGroupsForTest shouldBe 1
 
   /**
    * The classic count bundle on the group key column: the key is the measure, and nothing else is

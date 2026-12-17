@@ -217,13 +217,14 @@ private[execution] object RunAction:
       case group @ PhysicalOp.Agg(_, AggForm.GroupByKey, _) =>
         Some(GroupByKeyCount.of(group))
       case group if CountByGroup.decodes(group) =>
-        // A typed count over a pair stack counts the group rows the bridge publishes, the same
-        // arm a Pairs-kind count fell through to. The Columns arm below would count wide rows.
-        Some(MatchCount.of(plan, group))
+        // A typed count over a pair stack counts the group rows the count route publishes, the
+        /* same arm a Pairs-kind count fell through to. The Columns arm below would count wide
+         * rows. */
+        Some(MatchCount.of(plan, group, activeQueryContext))
       case _ if op.kind eq PhysicalOp.Kind.Columns =>
         Some(Executor.rowCount(op, activeQueryContext))
       case _ =>
-        Some(MatchCount.of(plan, op))
+        Some(MatchCount.of(plan, op, activeQueryContext))
 
   /** Grouped sum of int pairs from a pair source, or [[scala.None]] to run on rows. */
   private[execution] def groupedSum(plan: Plan[_], query: QueryContext): Option[Long] =

@@ -14,8 +14,11 @@ import com.ewoodbury.scarlet.columnar.{
  * Distinct count of int keys taken from an int-pair filter stack.
  *
  * The physical shape stays `Dedupe(Exchange(Key(...)))`. `collect` of `distinct` still runs
- * [[com.ewoodbury.scarlet.columnar.DistinctKernel]]. This count uses the groups [[RunCount]]
- * already publishes for that stack: one occupied slot of
+ * [[com.ewoodbury.scarlet.columnar.DistinctKernel]]. This count runs the compiled pair stack
+ * through [[RunColumns.foldPairGroup]], the same fused group fold the typed count-by-key uses: one
+ * emitted group of [[WideGroup.Keys]] per distinct key. When the compiled route declines — an
+ * uncovered stack, few rows, a spill estimate, or a partition it does not wrap — the count uses
+ * the groups [[RunCount]] publishes for that stack instead: one occupied slot of
  * [[com.ewoodbury.scarlet.columnar.HashCount]] per present key. A null key is one more value when
  * a value filter keeps it, the same rule as [[com.ewoodbury.scarlet.columnar.DistinctKernel]]. A
  * key or row step drops a null before the distinct. A string key and a bare scan stay on the
@@ -25,11 +28,11 @@ private[execution] object DistinctKeyCount:
 
   private val ordinals: Set[Int] = Set(0, 1)
 
-  def of(op: PhysicalOp): Option[Long] =
+  def of(op: PhysicalOp, query: QueryContext): Option[Long] =
     stack(op) match
       case None => None
       case Some(child) =>
-        try Some(counted(child))
+        try Some(counted(child, query))
         catch case _: ClosedKernelRefusal => None
 
   private def stack(op: PhysicalOp): Option[PhysicalOp] =
@@ -74,8 +77,20 @@ private[execution] object DistinctKeyCount:
         Selection.Step.IntTriple(_, _) =>
       false
 
-  private def counted(child: PhysicalOp): Long =
-    RunCount.groupRows(child, ordinals) + nullKey(child)
+  private def counted(child: PhysicalOp, query: QueryContext): Long =
+    fused(child, query).getOrElse(RunCount.groupRows(child, ordinals)) + nullKey(child)
+
+  /**
+   * The compiled pair stack folded in the group kernel's own pass: one emitted group per distinct
+   * key. [[scala.None]] when the compiled route declines the stack, and the published count groups
+   * run then.
+   */
+  private def fused(child: PhysicalOp, query: QueryContext): Option[Long] =
+    val group = PhysicalOp.WideGroup(child, 0, 0, None, None, None)
+    Executor
+      .compiled(group)
+      .flatMap(tree => RunColumns.foldPairGroup(tree, query))
+      .map(_.length.toLong)
 
   /** One when a survivor key is null. A key step, a row step, or an owned scan has none. */
   private def nullKey(child: PhysicalOp): Long =

@@ -183,7 +183,7 @@ class TestExecutionRoute
     val columnar = published(counted.collect().toMap)
     // The long count runs the SQL grouped-count kernel over the long pair stack; the dedicated
     // long kernel stays idle.
-    WideGroup.emitCallsForTest should be > 0
+    WideGroup.emitCallsForTest shouldBe 1
     LongHashCount.byKeyCallsForTest shouldBe 0
     HashCount.byKeyCallsForTest shouldBe 0
     StringHashCount.byKeyCallsForTest shouldBe 0

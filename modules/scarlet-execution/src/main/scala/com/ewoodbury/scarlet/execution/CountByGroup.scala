@@ -4,22 +4,28 @@ import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
 
 /**
- * The typed `countByKey` bridge onto the SQL grouped-count operator.
+ * The typed `countByKey` route onto the SQL grouped-count operator.
  *
  * A typed count stores the group SQL writes for `count(*)` — the key column as the group key, the
  * classic `Sum`/`Min`/`Max` bundle over that key, and the kind unset — and the planner lowers it
- * to [[PhysicalOp.WideGroup]], the operator the SQL grouped count uses. This bridge runs that
- * operator over an int or long pair stack the way the fused SQL grouped-count pass
- * ([[RunColumns.foldGroup]]) runs it over a scan: every chunk of the interpreted stack folds into
- * the group kernel's own key table ([[WideGroup.Keys]]) on the query's pool, the tables merge, the
- * merged groups emit once, and the emitted groups hash-split by the key column with
- * [[ColumnGroup.splitByKey]], the same bucket rule the SQL group uses — the input is never split,
- * only the groups are. A null key drops the row and a null value still counts, the kernel's rules;
- * the count is the group's row count, and the value column is never read. The kernel's output is
- * `[key, count, sum, min, max]`; the bridge keeps the key and the count and narrows the `Int64`
+ * to [[PhysicalOp.WideGroup]], the operator the SQL grouped count uses. [[Executor.compiled]]
+ * compiles the group over an int or long pair stack into [[Executor.Piece.Pair]] steps over the
+ * two columns, and [[RunColumns.foldPairGroup]] folds every stripe of every partition into the
+ * group kernel's own key table ([[WideGroup.Keys]]) on the query's pool: the input is wrapped,
+ * never copied, the tables merge, the merged groups emit once, and the emitted groups hash-split
+ * by the key column with [[ColumnGroup.splitByKey]], the same bucket rule the SQL group uses. A
+ * null key drops the row and a null value still counts, the kernel's rules; the count is the
+ * group's row count, and the value column is never read. The kernel's output is
+ * `[key, count, sum, min, max]`; the route keeps the key and the count and narrows the `Int64`
  * count to `Int32`, the two's-complement wrap the `countByKey` contract documents, so the
  * published [[Executor.Columns.Pairs]] and [[Executor.Columns.LongCounts]] are the shapes the
  * typed kernels published and every decode path keeps working.
+ *
+ * The staged path — [[RunColumns.interpretAt]] writes the stack, then each chunk of batches fills
+ * a key table through [[WideGroup.Keys.absorb]] — runs when the compiled route declines: an
+ * uncovered stack (a whole-row filter, a project, a pipeline), fewer rows than the fused fold's
+ * threshold, a spill estimate over the budget, or a partition the fold does not wrap. It follows
+ * the same threshold the SQL fused group follows.
  */
 private[execution] object CountByGroup:
 
@@ -99,13 +105,29 @@ private[execution] object CountByGroup:
     }
     val width = PhysicalPlanner.shuffleWidth
     val workers = PhysicalPlanner.parallelism
-    RunColumns.interpretAt(child, selectedPartition, preserveAbsence, ordinals) match
-      case Executor.Columns.Pairs(parts) =>
-        Executor.Columns.Pairs(fold(parts, fields, width, workers, intArm = true))
-      case Executor.Columns.LongPairs(parts) =>
-        Executor.Columns.LongCounts(fold(parts, fields, width, workers, intArm = false))
-      case other =>
-        throw new IllegalStateException(s"count-by-group expected pair columns, found $other")
+    val intArm = fields.head.kind == ColumnKind.Int32
+    fused(group) match
+      case Some(merged) =>
+        val published = publish(merged, fields, width, workers, intArm)
+        if intArm then Executor.Columns.Pairs(published)
+        else Executor.Columns.LongCounts(published)
+      case None =>
+        RunColumns.interpretAt(child, selectedPartition, preserveAbsence, ordinals) match
+          case Executor.Columns.Pairs(parts) =>
+            Executor.Columns.Pairs(fold(parts, fields, width, workers, intArm = true))
+          case Executor.Columns.LongPairs(parts) =>
+            Executor.Columns.LongCounts(fold(parts, fields, width, workers, intArm = false))
+          case other =>
+            throw new IllegalStateException(s"count-by-group expected pair columns, found $other")
+
+  /**
+   * The compiled pair stack folded in the group kernel's own pass, or [[scala.None]] when the
+   * compiled route does not cover the stack or the fold declines it: the staged path runs then.
+   */
+  private def fused(group: PhysicalOp.WideGroup): Option[ColumnBatch] =
+    Executor
+      .compiled(group)
+      .flatMap(tree => RunColumns.foldPairGroup(tree, PhysicalPlanner.activeQueryContext))
 
   /**
    * The keys or values pick over this group: one column of the published pairs. Ordinal 0 is the
@@ -132,11 +154,9 @@ private[execution] object CountByGroup:
         )
 
   /**
-   * Folds the pair stack the way the fused SQL grouped-count pass folds a scan: every chunk of
-   * batches fills the group kernel's own key table with [[WideGroup.Keys.absorb]], run on the
-   * query's pool, the tables merge, and the merged groups emit once. The emitted groups — not the
-   * input — hash-split by the key column with [[ColumnGroup.splitByKey]], the bucket rule the SQL
-   * group uses, so a count reads each input row once and never copies it out.
+   * The staged path: chunks of the interpreted stack fill the group kernel's own key table with
+   * [[WideGroup.Keys.absorb]], run on the query's pool, the tables merge, and the merged groups
+   * emit once through [[publish]].
    */
   private def fold(
       parts: Vector[ColumnBatch],
@@ -153,17 +173,38 @@ private[execution] object CountByGroup:
         table.absorb(chunk, 0, Vector(0))
         table
       }
-      val narrowed = narrowCounts(tables.reduce((acc, table) => acc.merge(table)).emit(), intArm)
-      val out = Vector(
-        ColumnField("key", fields.head.kind),
-        ColumnField("count", ColumnKind.Int32),
+      publish(
+        tables.reduce((acc, table) => acc.merge(table)).emit(),
+        fields,
+        width,
+        workers,
+        intArm,
       )
-      val split =
-        if narrowed.length == 0 then Vector.empty[ColumnBatch]
-        else ColumnGroup.splitByKey(Vector(narrowed), out, 0, width, workers)
-      (0 until width)
-        .map(index => split.lift(index).getOrElse(emptyCounts(intArm)))
-        .toVector
+
+  /**
+   * The kernel's `[key, count, sum, min, max]` output as the published `(key, Int32 count)` per
+   * shuffle bucket: the sum, min, and max of the key column the bundle also computes are dropped,
+   * the count narrows with the two's-complement `Long` to `Int` wrap, and the groups — not the
+   * input — hash-split by the key column.
+   */
+  private def publish(
+      merged: ColumnBatch,
+      fields: Vector[ColumnField],
+      width: Int,
+      workers: Int,
+      intArm: Boolean,
+  ): Vector[ColumnBatch] =
+    val narrowed = narrowCounts(merged, intArm)
+    val out = Vector(
+      ColumnField("key", fields.head.kind),
+      ColumnField("count", ColumnKind.Int32),
+    )
+    val split =
+      if narrowed.length == 0 then Vector.empty[ColumnBatch]
+      else ColumnGroup.splitByKey(Vector(narrowed), out, 0, width, workers)
+    (0 until width)
+      .map(index => split.lift(index).getOrElse(emptyCounts(intArm)))
+      .toVector
 
   private def emptyCounts(intArm: Boolean): ColumnBatch =
     if intArm then ColumnBatches.emptyIntPairs else ColumnBatches.emptyLongCounts

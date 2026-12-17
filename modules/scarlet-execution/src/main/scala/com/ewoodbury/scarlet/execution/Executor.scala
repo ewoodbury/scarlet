@@ -24,6 +24,7 @@ import com.ewoodbury.scarlet.core.*
 private[execution] object Executor:
 
   export NarrowPipeline.Step
+  export NarrowPipeline.PairOp
 
   /** A typed action. Each keeps its fused finish; [[act]] declines with [[scala.None]]. */
   enum TypedAction[R]:
@@ -243,6 +244,13 @@ private[execution] object Executor:
     case GroupList(keys: Vector[Int], measures: Vector[Measure])
     case Sort(keys: Vector[SortKey])
 
+    /**
+     * One opaque step of a typed pair stack over the two pair columns, in stack order. Built only
+     * under a count [[Piece.Group]] by [[compiled]]; [[RunColumns.foldPairGroup]] folds it, the
+     * generic stage loop refuses it.
+     */
+    case Pair(op: PairOp)
+
     /** A sort cut to its first `count` rows. Built only by [[topped]], never compiled. */
     case Top(keys: Vector[SortKey], count: Int)
 
@@ -289,7 +297,7 @@ private[execution] object Executor:
     if JobScope.current.isDefined then body
     else QueryContext.run(query)(_ => body)
 
-  private def compiled(op: PhysicalOp): Option[Tree] = op match
+  private[execution] def compiled(op: PhysicalOp): Option[Tree] = op match
     case scan: PhysicalOp.Scan => Some(Tree.Scan(scan))
     case PhysicalOp.WideLimit(child, count, skip) =>
       compiled(child).map(tree => chain(tree, Piece.Limit(count, skip)))
@@ -313,20 +321,24 @@ private[execution] object Executor:
     case PhysicalOp.WideProject(child, steps, _) =>
       compiled(child).map(tree => steps.foldLeft(tree)(addStep))
     case PhysicalOp.WideGroup(child, key, measure, key2, distinct, textMin) =>
-      compiled(child).map { tree =>
-        val used = Vector(key, measure) ++ key2 ++ distinct ++ textMin
-        narrowed(child, tree, used) match
-          case Some((kept, at)) =>
-            val group = Piece.Group(
-              at(key),
-              at(measure),
-              key2.map(at),
-              distinct.map(at),
-              textMin.map(at),
-            )
-            chain(kept, group)
-          case None => chain(tree, Piece.Group(key, measure, key2, distinct, textMin))
-      }
+      pairTree(child, key, measure, key2, distinct, textMin)
+        .map(tree => chain(tree, Piece.Group(key, measure, key2, distinct, textMin)))
+        .orElse {
+          compiled(child).map { tree =>
+            val used = Vector(key, measure) ++ key2 ++ distinct ++ textMin
+            narrowed(child, tree, used) match
+              case Some((kept, at)) =>
+                val group = Piece.Group(
+                  at(key),
+                  at(measure),
+                  key2.map(at),
+                  distinct.map(at),
+                  textMin.map(at),
+                )
+                chain(kept, group)
+              case None => chain(tree, Piece.Group(key, measure, key2, distinct, textMin))
+          }
+        }
     case PhysicalOp.WideGroupList(child, keys, measures) =>
       compiled(child).map { tree =>
         narrowed(child, tree, keys ++ measures.map(_.source)) match
@@ -350,6 +362,70 @@ private[execution] object Executor:
       )
     case PhysicalOp.WideWindow(child, partitions, keys, calls, frame) =>
       compiled(child).map(tree => Tree.Window(tree, partitions, keys, calls, frame))
+    case _ => None
+
+  /**
+   * A typed count over an int or long pair stack: the classic count bundle (`key == measure`, and
+   * nothing else asked) over a scan, slot filters, and key or value maps. The stack's opaque
+   * functions stay opaque, as [[Piece.Pair]] steps over the two pair columns, in stack order. Any
+   * other group, kind, or node is [[scala.None]], and the wide path or the staged count path runs.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
+  private def pairTree(
+      child: PhysicalOp,
+      key: Int,
+      measure: Int,
+      key2: Option[Int],
+      distinct: Option[Int],
+      textMin: Option[Int],
+  ): Option[Tree] =
+    if key != measure || key2.isDefined || distinct.isDefined || textMin.isDefined then None
+    else
+      KindTable.pairArm(child) match
+        case Some(KindTable.PairArm.IntPairs) => pairOps(child, long = false).map(pairChain)
+        case Some(KindTable.PairArm.LongPairs) => pairOps(child, long = true).map(pairChain)
+        case _ => None
+
+  private def pairChain(found: (PhysicalOp.Scan, Vector[PairOp])): Tree =
+    val (scan, ops) = found
+    Tree.Chain(Tree.Scan(scan), ops.map(Piece.Pair.apply))
+
+  /**
+   * The pair scan under the stack and its steps in dataflow order. A named erasure boundary: the
+   * plan node witnessed the declared shape, as [[PredicatePlan]] and [[MapIntKey.columns]] cast. A
+   * whole-row filter, a project, a pipeline, an int-long map, or a key map over a long stack is
+   * [[scala.None]].
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
+  private def pairOps(op: PhysicalOp, long: Boolean): Option[(PhysicalOp.Scan, Vector[PairOp])] =
+    op match
+      case scan: PhysicalOp.Scan
+          if (if long then scan.sourceKind == PhysicalOp.Kind.LongPairs
+              else scan.sourceKind == PhysicalOp.Kind.Pairs) =>
+        Some((scan, Vector.empty))
+      case PhysicalOp.Filter(child, slot, predicate) =>
+        pairOps(child, long).flatMap { (scan, ops) =>
+          slotColumn(slot).map { column =>
+            val keep =
+              if long then PairOp.KeepLong(column, predicate.asInstanceOf[Long => Boolean])
+              else PairOp.Keep(column, predicate.asInstanceOf[Int => Boolean])
+            (scan, ops :+ keep)
+          }
+        }
+      case PhysicalOp.MapKey(child, fn) if !long =>
+        pairOps(child, long).map((scan, ops) => (scan, ops :+ PairOp.Map(0, fn)))
+      case PhysicalOp.MapValue(child, fn) =>
+        pairOps(child, long).map { (scan, ops) =>
+          val map =
+            if long then PairOp.MapLong(1, fn.asInstanceOf[Long => Long])
+            else PairOp.Map(1, fn.asInstanceOf[Int => Int])
+          (scan, ops :+ map)
+        }
+      case _ => None
+
+  private def slotColumn(slot: PhysicalOp.Slot): Option[Int] = slot match
+    case PhysicalOp.Slot.Key => Some(0)
+    case PhysicalOp.Slot.Value => Some(1)
     case _ => None
 
   private def joinTree(
@@ -551,6 +627,10 @@ private[execution] object Executor:
               ColumnGroup.list(parts, keys, measures, query)
             case Piece.Sort(keys) =>
               ColumnSort.run(parts, keys, query)
+            case Piece.Pair(op) =>
+              throw new IllegalStateException(
+                s"a pair step $op runs only in a fused typed count, not the wide stage loop",
+              )
         }
       case Tree.Join(left, right, leftKey, rightKey, broadcast, outer) =>
         val leftParts = eval(left, query)
@@ -608,7 +688,8 @@ private[execution] object Executor:
   private final case class Rows(part: Partition[_], from: Int, until: Int)
 
   /** A narrow stage splits a scan table into pieces of at least this many rows. */
-  private val PieceRows = 1 << 17
+  /** The span floor of [[inPieces]]' piece policy; the pair fold cuts its stripes by it too. */
+  private[execution] val PieceRows = 1 << 17
 
   /**
    * Runs `steps` as row-range tasks on the one scheduler. Each input partition's pieces come back
