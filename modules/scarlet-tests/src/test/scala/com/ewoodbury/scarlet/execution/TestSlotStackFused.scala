@@ -5,7 +5,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.columnar.{ColumnBatch, CountSum, FoldedCount, HashCount, HashReduce, WideGroup}
+import com.ewoodbury.scarlet.columnar.{ColumnBatch, CountSum, HashCount, HashReduce, WideGroup}
 import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -13,9 +13,9 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * Two slot filters above one `mapIntKey` run `byKeySelected`.
  *
  * [[FilterChain.selected]] still returns `None` for one map and for one slot directly above it.
- * That one-filter count stays on [[FoldedCount]]. A direct [[HashCount.byKey]] does not move
- * [[HashCount.byKeySelectedCallsForTest]]. One filter above two key maps still runs
- * [[HashCount.byKey]]: deleting [[MapIntKey.inTree]] would send it through `byKeySelected`.
+ * That one-filter count runs the SQL grouped count instead. A direct [[HashCount.byKey]] does not
+ * move [[HashCount.byKeySelectedCallsForTest]]. One filter above two key maps runs the grouped
+ * count too: deleting [[MapIntKey.inTree]] would send it through `byKeySelected`.
  */
 class TestSlotStackFused
     extends AnyFlatSpec
@@ -32,7 +32,6 @@ class TestSlotStackFused
     HashCount.resetByKeyForTest()
     HashReduce.resetByKeyForTest()
     CountSum.resetByKeyForTest()
-    FoldedCount.resetPassesForTest()
     WideGroup.resetAggregateCallsForTest()
 
   "countByKey of two slots above mapIntKey" should "run byKeySelected" in {
@@ -40,7 +39,6 @@ class TestSlotStackFused
     val found = published(counted.plan)
     HashCount.byKeySelectedCallsForTest should be > 0
     HashCount.byKeyCallsForTest shouldBe 0
-    FoldedCount.passesForTest shouldBe 0
     found.toMap shouldBe row(counted.collect().toMap)
     CrossEngineShapes.pairChecksum(found) shouldBe 219L
   }

@@ -64,8 +64,8 @@ keys of string groupByKey	Column
 countByKey int	IntHashAggregate
 countSumByKey int	CountSum
 countByKey of mapIntKey	IntHashAggregate
-countByKey of filterKeys above mapIntKey	CountByKey
-countByKey of filterValues above mapIntKey	CountByKey
+countByKey of filterKeys above mapIntKey	IntHashAggregate
+countByKey of filterValues above mapIntKey	IntHashAggregate
 reduceByKey of mapIntKey	IntHashAggregate
 int pair map	Project
 countByKey of int pair map	IntHashAggregate

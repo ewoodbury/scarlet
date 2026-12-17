@@ -444,17 +444,9 @@ object StageBuilder:
               dependencies,
             )
           case AggKind.CountByKey =>
-            // No separate wide-op kind. GroupByKey metadata is the key hash, and the stage runs a
-            // count rather than GroupByKeyWideOp, which returns (K, Iterable[V]).
-            hashKeyed(
-              ctx,
-              source,
-              agg,
-              CountByKeyLocalOp[Any, Any]().asInstanceOf[Operation[Any, Any]],
-              CountByKeyWideOp.apply,
-              builderMap,
-              dependencies,
-            )
+            // A kinded count does not build a stage: the typed count is the kindless group the
+            // row stage counts above, and no plan carries a kinded count any more.
+            throw new IllegalStateException("a kinded count does not build a stage")
           case AggKind.CountSumInt =>
             hashKeyed(
               ctx,

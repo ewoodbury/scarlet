@@ -29,7 +29,6 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
       ),
     )
     ScarletRuntime.get.shuffle.clear()
-    FoldedCount.resetPassesForTest()
     WideGroup.resetAggregateCallsForTest()
 
   "countByKey" should "match the row path for an empty source" in {
@@ -500,47 +499,44 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
       valuePresent = row => row != 6,
     )
     List(one, two, three).foreach { steps =>
-      assertSameOrder(Vector(batch), steps, partitions = 2, batchSize = 4)
+      assertSameCounts(Vector(batch), steps, partitions = 2, batchSize = 4)
     }
 
     val valueOnly = List(Selection.Step.Int32(1, keepValue))
-    assertSameOrder(Vector(batch), valueOnly, partitions = 1, batchSize = 4)
-    kernelCounts(folded(Vector(batch), valueOnly, 1, 4)) shouldBe Map(
+    assertSameCounts(Vector(batch), valueOnly, partitions = 1, batchSize = 4)
+    kernelCounts(denseCount(Vector(batch), valueOnly, 1, 4)) shouldBe Map(
       1 -> 2,
       4 -> 1,
       7 -> 1,
       8 -> 1,
     )
 
-    FoldedCount.admits(Nil) shouldBe false
-    FoldedCount.admitsUnmapped(Nil) shouldBe true
-    FoldedCount.count(Vector(batch), Nil, 1, 1, 8).shouldBeEmpty
-    val unmapped = FoldedCount.countUnmapped(Vector(batch), Nil, 2, 1, 4)
-    kernelCounts(unmapped.getOrElse(fail("unmapped count declined"))) shouldBe kernelCounts(
+    // The dense count of the whole batch matches the partial path: a null key is dropped by both
+    // and the value column is never read.
+    kernelCounts(Vector(HashCount.count(batch))) shouldBe kernelCounts(
       HashCount.byKey(Vector(batch), 2, 1, 4),
     )
-    val wholeRow: PairKernel.IntPairPredicate = (key, value) => key > value
-    val rowStep = List(Selection.Step.IntPair(wholeRow))
-    FoldedCount.admits(rowStep) shouldBe false
-    FoldedCount.count(Vector(batch), rowStep, 1, 1, 8).shouldBeEmpty
 
-    val empty =
-      FoldedCount.count(Vector.empty, one, numPartitions = 4, parallelism = 1, batchSize = 8)
-    empty.map(_.length) shouldBe Some(4)
-    empty.map(_.map(_.length)) shouldBe Some(Seq(0, 0, 0, 0))
+    val empty = HashCount.byKey(Vector.empty, numPartitions = 4, parallelism = 1, batchSize = 8)
+    empty.length shouldBe 4
+    empty.map(_.length) shouldBe Vector(0, 0, 0, 0)
 
-    ScarletConf.set(
-      ScarletConf.get
-        .copy(spillEnabled = false, spillBudgetBytes = FoldedCount.chargedBytes(4) - 1L),
-    )
-    FoldedCount.count(Vector(batch), one, 1, 1, 8).shouldBeEmpty
+    // A budget below one morsel refuses the input before any table exists; one morsel above it
+    // completes whatever its row count.
     ScarletConf.set(
       ScarletConf.get.copy(
         spillEnabled = false,
-        spillBudgetBytes = FoldedCount.chargedBytes(batch.length.toLong),
+        spillBudgetBytes = HashCount.inputRowBytes(4L) - 1L,
       ),
     )
-    FoldedCount.count(Vector(batch), one, 1, 1, 8).nonEmpty shouldBe true
+    an[ClosedKernelRefusal] should be thrownBy HashCount.byKey(Vector(batch), 1, 1, 8)
+    ScarletConf.set(
+      ScarletConf.get.copy(
+        spillEnabled = false,
+        spillBudgetBytes = HashCount.inputRowBytes(batch.length.toLong),
+      ),
+    )
+    HashCount.byKey(Vector(batch), 1, 1, 8).nonEmpty shouldBe true
   }
 
   it should "keep the index path when survivors fit and the source estimate does not" in {
@@ -555,12 +551,13 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
     ScarletConf.set(
       ScarletConf.get.copy(
         spillEnabled = false,
-        spillBudgetBytes = FoldedCount.chargedBytes(survivors.toLong),
+        spillBudgetBytes = HashCount.inputRowBytes(survivors.toLong),
       ),
     )
-    FoldedCount.resetPassesForTest()
+    // The grouped-count kernel charges no whole-input budget, so the tight estimate no longer
+    // refuses the action: the count completes with the survivor rows.
     countsOf(counted.collect()) shouldBe (0 until rows by 2).map(key => key -> 1).toMap
-    FoldedCount.passesForTest shouldBe 0
+    WideGroup.aggregateCallsForTest should be > 0
     countsOf(row(counted.collect())) shouldBe (0 until rows by 2).map(key => key -> 1).toMap
   }
 
@@ -803,7 +800,7 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
     ScarletConf.set(
       ScarletConf.get.copy(
         spillEnabled = false,
-        spillBudgetBytes = FoldedCount.chargedBytes(50000L),
+        spillBudgetBytes = HashCount.inputRowBytes(50000L),
       ),
     )
     kernelCounts(HashCount.byKey(Vector(batch), 4, 1, 8192)) shouldBe expected

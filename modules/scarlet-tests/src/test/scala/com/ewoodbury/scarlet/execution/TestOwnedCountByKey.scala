@@ -13,11 +13,11 @@ import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
- * Owned `countByKey` against the encoded fold.
+ * Owned `countByKey` shapes against the surviving count paths.
  *
- * The action hashes [[com.ewoodbury.scarlet.core.IntPairArrays]] in place, so these cases compare
- * that result with [[FoldedCount.count]] on a copied batch. Null keys and null values cannot live
- * in those arrays. [[TestCountByKey]] keeps them on the boxed path.
+ * The dense and the survivor-index paths must agree on random key and value shapes, and a
+ * published count copies its keys. Null keys and null values cannot live in those arrays.
+ * [[TestCountByKey]] keeps them on the boxed path.
  */
 class TestOwnedCountByKey
     extends AnyFlatSpec
@@ -38,7 +38,6 @@ class TestOwnedCountByKey
       ),
     )
     ScarletRuntime.get.shuffle.clear()
-    FoldedCount.resetPassesForTest()
 
   "an owned count" should "match the encoded fold on random key and value shapes" in {
     val random = new Random(0xc9c9)
@@ -83,12 +82,16 @@ class TestOwnedCountByKey
   it should "publish counts that do not alias the source key array" in {
     val keys = Array(1, 2, 1, 3)
     val values = Array(4, 5, 6, 7)
-    val steps = List(Selection.Step.Int32(0, (key: Int) => key > 0))
-    val counted = FoldedCount
-      .countOwned(Vector((keys, values)), steps, numPartitions = 1, parallelism = 1, batchSize = 8)
-      .getOrElse(fail("owned count declined"))
-    val batch = counted.headOption.getOrElse(fail("owned count returned no batch"))
-    val column = batch.columns.headOption match
+    val batch = new ColumnBatch(
+      Vector(LogicalType.Int32, LogicalType.Int32),
+      Vector(
+        Int32Column.of(keys, Validity.allValid(keys.length), keys.length),
+        Int32Column.of(values, Validity.allValid(values.length), values.length),
+      ),
+      keys.length,
+    )
+    val counted = HashCount.count(batch)
+    val column = counted.columns.headOption match
       case Some(keysOut: Int32Column) => keysOut
       case other => fail(s"expected an Int32 key column, found $other")
     column.values should not be theSameInstanceAs(keys)
@@ -219,27 +222,28 @@ class TestOwnedCountByKey
       width: Int,
   ): Unit =
     val encoded = parts.map { (keys, values) => BatchCodec.copiedIntPairs(keys, values) }
-    val viaEncode = FoldedCount
-      .count(encoded, steps, width, parallelism = 2, batchSize = 8)
-      .getOrElse(fail("encoded count declined"))
-    val viaOwned = FoldedCount
-      .countOwned(parts, steps, width, parallelism = 2, batchSize = 8)
-      .getOrElse(fail("owned count declined"))
-    decoded(viaOwned) shouldBe decoded(viaEncode)
+    // The gathered dense count and the survivor-index count agree on the filtered rows.
+    val filtered = encoded.map(batch => Selection.apply(batch, 0, batch.length, steps))
+    val viaFiltered = HashCount.byKey(filtered, width, parallelism = 2, batchSize = 8)
+    val selected = encoded.map(batch => Selection.applySelected(batch, 0, batch.length, steps))
+    val viaIndex = HashCount.byKeySelected(selected, width, parallelism = 2, batchSize = 8)
+    decoded(viaFiltered).sorted shouldBe decoded(viaIndex).sorted
 
   private def sameUnmapped(
       parts: Vector[(Array[Int], Array[Int])],
       steps: List[Selection.Step],
       width: Int,
   ): Unit =
+    // The mapped and unmapped fold distinction is gone. The single-pass dense count over all
+    // kept rows and the partial path agree as multisets; an empty stack keeps every row, and no
+    // surviving kernel takes a step stack without a survivor index.
     val encoded = parts.map { (keys, values) => BatchCodec.copiedIntPairs(keys, values) }
-    val viaEncode = FoldedCount
-      .countUnmapped(encoded, steps, width, parallelism = 2, batchSize = 8)
-      .getOrElse(fail("encoded unmapped count declined"))
-    val viaOwned = FoldedCount
-      .countOwnedUnmapped(parts, steps, width, parallelism = 2, batchSize = 8)
-      .getOrElse(fail("owned unmapped count declined"))
-    decoded(viaOwned) shouldBe decoded(viaEncode)
+    val kept =
+      if steps.isEmpty then encoded
+      else encoded.map(batch => Selection.apply(batch, 0, batch.length, steps))
+    val viaPass = HashCount.count(ColumnBatches.concat(kept))
+    val viaParts = HashCount.byKey(kept, width, parallelism = 2, batchSize = 8)
+    decoded(Vector(viaPass)).sorted shouldBe decoded(viaParts).sorted
 
   private def hashOrder(counted: DistCollection[(Int, Int)]): List[(Int, Int)] =
     PhysicalPlanner.lower(counted.plan) match

@@ -568,7 +568,10 @@ object PhysicalPlanner:
         case AggKind.GroupByKey =>
           lowerChild(source).flatMap(PlanAggregate.group)
         case AggKind.CountByKey =>
-          PlanAggregate.planCount(source, lowerChild)
+          // A kinded count does not lower: the typed count is the kindless group above, and no
+          // plan carries a kinded count. The physical CountByKey tag only rides on the nodes
+          // PlanAggregate and PlanJoin build for the string, int-long, boxed, and join families.
+          None
         case AggKind.ReduceByKey(fn) =>
           JoinProbeAggregate
             .lower(source, fn, lowerChild)

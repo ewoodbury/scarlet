@@ -31,7 +31,9 @@ class TestColumnarContract
       PhysicalPlanner.lower(expected.plan).exists(sumsLongs)
     }
     mismatches shouldBe empty
-    covered.map(planNode).toSet shouldBe PlanNode.values.toSet
+    // A kinded count has no plan any more: the typed count is the kindless group, so
+    // PlanNode.CountByKey is unreachable and the coverage set drops it.
+    covered.map(planNode).toSet shouldBe PlanNode.values.toSet - PlanNode.CountByKey
     // A refused plan has no layout. Acceptance is lower plus a valid layout.
     covered.count { plan =>
       PhysicalPlanner.lower(plan).isEmpty && PhysicalPlanner.partitioning(plan).isDefined
@@ -440,23 +442,19 @@ class TestColumnarContract
       ),
       AcceptedCase(
         "countByKey of filterKeys above mapIntKey",
-        TypedAggregate
-          .plan(
-            TypedKeyValue.filterSlot(mapIntKey, ColumnPick.Key, (key: Int) => key > 0),
-            AggKind.CountByKey,
-          ),
+        TypedAggregate.count(
+          TypedKeyValue.filterSlot(mapIntKey, ColumnPick.Key, (key: Int) => key > 0),
+        ),
         hashedInfo(layout),
-        Some("CountByKey(Exchange(FilterKey(MapKey(Scan))))"),
+        Some("WideGroup(FilterKey(MapKey(Scan)))"),
       ),
       AcceptedCase(
         "countByKey of filterValues above mapIntKey",
-        TypedAggregate
-          .plan(
-            TypedKeyValue.filterSlot(mapIntKey, ColumnPick.Value, (value: Int) => value > 0),
-            AggKind.CountByKey,
-          ),
+        TypedAggregate.count(
+          TypedKeyValue.filterSlot(mapIntKey, ColumnPick.Value, (value: Int) => value > 0),
+        ),
         hashedInfo(layout),
-        Some("CountByKey(Exchange(FilterValue(MapKey(Scan))))"),
+        Some("WideGroup(FilterValue(MapKey(Scan)))"),
       ),
       AcceptedCase(
         "reduceByKey of mapIntKey",

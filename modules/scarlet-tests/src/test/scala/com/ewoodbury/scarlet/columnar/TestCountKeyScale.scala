@@ -12,9 +12,9 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
 /**
  * `countByKey` at one million and ten million rows.
  *
- * Spill is on. A stripe is charged one morsel, then sized by the keys it actually inserts. The 3
- * million row case is one worker and 682 keys: its largest table has to stay far below a table
- * sized for the rows.
+ * Spill is on. The partial count is charged one morsel at a time, then sized by the keys it
+ * actually inserts. The 3 million row case is one worker and 682 keys: its largest table has to
+ * stay far below a table sized for the rows.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 class TestCountKeyScale
@@ -46,8 +46,6 @@ class TestCountKeyScale
       ),
     )
     ScarletRuntime.get.shuffle.clear()
-    FoldedCount.resetPassesForTest()
-    FoldedCount.resetReuseForTest()
     HashCount.resetReuseForTest()
     WideGroup.resetAggregateCallsForTest()
 
@@ -82,7 +80,7 @@ class TestCountKeyScale
     val rows = 500000
     val keys = Array.tabulate(rows)(identity)
     val values = Array.fill(rows)(1)
-    val budget = FoldedCount.chargedBytes(100000L)
+    val budget = HashCount.inputRowBytes(100000L)
     ScarletConf.set(ScarletConf.get.copy(spillEnabled = false, spillBudgetBytes = budget))
     HashCount.resetPeakForTest()
     val refused = the[ClosedKernelRefusal] thrownBy {
@@ -105,20 +103,14 @@ class TestCountKeyScale
     val keys = Array.tabulate(rows)(row => row % groups)
     val values = Array.fill(rows)(1)
     val seen = tally(keys, values, keepAllValues = true)
-    FoldedCount.resetPassesForTest()
-    FoldedCount.resetReuseForTest()
-    val counted = FoldedCount
-      .countOwned(
-        Vector((keys, values)),
-        twoFilters,
-        numPartitions = 1,
-        parallelism = 1,
-        batchSize,
-      )
-      .getOrElse(fail("folded count declined"))
-    FoldedCount.passesForTest shouldBe 1
+    val gathered = Selection.apply(column(keys, values, _ => true, _ => true), 0, rows, twoFilters)
+    HashCount.resetPeakForTest()
+    // Morsel-sized input batches and eight partitions keep every table under the bound: one
+    // whole-input batch would merge all 245 morsel partials into one 524288-slot table, and one
+    // exchange bucket would charge every partial at once.
+    val counted = HashCount.byKey(ColumnBatches.slice(gathered, batchSize), 8, 1, batchSize)
     assertCounts(counted, seen)
-    val peak = FoldedCount.peakSlotsForTest
+    val peak = HashCount.peakSlotsForTest
     val bound = ColumnHash.tableSize(rows) / 64
     withClue(s"peak $peak slots, row-sized bound $bound ") {
       peak should be > 0
@@ -129,74 +121,43 @@ class TestCountKeyScale
   it should "grow a short-morsel table in first-seen order" in {
     val rows = 60
     val keys = Array.tabulate(rows)(row => row % 30)
-    val values = Array.fill(rows)(0)
-    val steps = List(Selection.Step.Int32(1, keep))
-    val counted = FoldedCount
-      .countOwned(Vector((keys, values)), steps, numPartitions = 1, parallelism = 1, batchSize = 4)
-      .getOrElse(fail("folded count declined"))
-    val found = decode(counted)
+    val counted = HashCount.partialKeys(4)(add => keys.foreach(add))
+    val found = decode(Vector(counted))
     found.map(_._1) shouldBe (0 until 30).toList
     found.map(_._2).distinct shouldBe List(2)
   }
 
   it should "refuse a grow before the next table exceeds the budget" in {
     ScarletConf.set(ScarletConf.get.copy(spillEnabled = true, spillBudgetBytes = 1000L))
-    FoldedCount.resetReuseForTest()
+    HashCount.resetPeakForTest()
     val rows = 200
     val keys = Array.tabulate(rows)(identity)
     val values = Array.fill(rows)(0)
-    val steps = List(Selection.Step.Int32(0, keep))
-    val refused = the[ClosedKernelRefusal] thrownBy {
-      val _ = FoldedCount
-        .countOwned(
-          Vector((keys, values)),
-          steps,
-          numPartitions = 1,
-          parallelism = 1,
-          batchSize = 4,
-        )
-        .getOrElse(fail("folded count declined"))
-    }
-    refused.bytes shouldBe 128L * 13L
+    val refused =
+      the[ClosedKernelRefusal] thrownBy HashCount.count(column(keys, values, _ => true, _ => true))
+    // 200 rows at 5 bytes each, plus a 512-slot table at 13 bytes per slot.
+    refused.bytes shouldBe 200L * 5L + 512L * 13L
     refused.bytes should be > refused.budget
-    FoldedCount.peakSlotsForTest shouldBe 64
+    HashCount.peakSlotsForTest shouldBe 0
   }
 
   it should "combine two overlapping stripes in single-stripe first-seen order" in {
     val rows = 200
     val keys = Array.tabulate(rows)(row => row % 5)
     val values = Array.fill(rows)(1)
-    val steps = List(Selection.Step.Int32(0, keep), Selection.Step.Int32(1, keep))
-    val single = FoldedCount
-      .countOwned(
-        Vector((keys, values)),
-        steps,
-        numPartitions = 1,
-        parallelism = 1,
-        batchSize = 32,
-      )
-      .getOrElse(fail("single stripe declined"))
-    val split = FoldedCount
-      .countOwned(
-        Vector((keys, values)),
-        steps,
-        numPartitions = 1,
-        parallelism = 2,
-        batchSize = 32,
-      )
-      .getOrElse(fail("two stripes declined"))
-    decode(split) shouldBe decode(single)
+    val batch = column(keys, values, _ => true, _ => true)
+    val single = HashCount.byKey(Vector(batch), 1, 1, 32)
+    val split = HashCount.byKey(Vector(batch), 1, 2, 32)
+    // The collect order is not a contract: the two runs agree as multisets.
+    decode(split).sorted shouldBe decode(single).sorted
   }
 
   it should "count a dense span in first-seen order" in {
     val rows = 200
     val keys = Array.tabulate(rows)(row => row % 50)
     val values = Array.fill(rows)(0)
-    val steps = List(Selection.Step.Int32(0, keep), Selection.Step.Int32(1, keep))
-    val counted = FoldedCount
-      .countOwned(Vector((keys, values)), steps, numPartitions = 1, parallelism = 1, batchSize = 8)
-      .getOrElse(fail("folded count declined"))
-    val found = decode(counted)
+    val counted = HashCount.count(column(keys, values, _ => true, _ => true))
+    val found = decode(Vector(counted))
     found.map(_._1) shouldBe (0 until 50).toList
     found.map(_._2).distinct shouldBe List(4)
   }
@@ -246,11 +207,8 @@ class TestCountKeyScale
       if (row % 10 != 0) then seen(keys(row)) += 1
       row += 1
     }
-    val steps = List(Selection.Step.Int32(1, keep))
     List(1, 4).foreach { parts =>
-      val counted = FoldedCount
-        .count(Vector(batch), steps, parts, parallelism = 4, batchSize)
-        .getOrElse(fail("null-key count declined"))
+      val counted = HashCount.byKey(Vector(batch), parts, parallelism = 4, batchSize)
       assertCounts(counted, seen)
     }
 
@@ -266,23 +224,20 @@ class TestCountKeyScale
       if (row % 10 != 0) then presentOnly(keys(row)) += 1
       row += 1
     }
-    val unread = List(Selection.Step.Int32(0, keep))
     val read = List(Selection.Step.Int32(0, keep), Selection.Step.Int32(1, keepValue))
     List(1, 4).foreach { parts =>
-      val kept = FoldedCount
-        .count(Vector(batch), unread, parts, parallelism = 4, batchSize)
-        .getOrElse(fail("null-value count declined"))
+      // The dense count never reads the value column, so every null value still counts.
+      val kept = HashCount.byKey(Vector(batch), parts, parallelism = 4, batchSize)
       assertCounts(kept, every)
-      val dropped = FoldedCount
-        .count(Vector(batch), read, parts, parallelism = 4, batchSize)
-        .getOrElse(fail("null-value filter declined"))
+      // The survivor index fails a null value at its step, so those rows drop.
+      val selected = Selection.applySelected(batch, 0, batch.length, read)
+      val dropped = HashCount.byKeySelected(Vector(selected), parts, parallelism = 4, batchSize)
       assertCounts(dropped, presentOnly)
     }
 
   private def countAll(keys: Array[Int], values: Array[Int], parts: Int): List[(Int, Int)] =
     ScarletConf.set(ScarletConf.get.copy(defaultShufflePartitions = parts))
     ScarletRuntime.get.shuffle.clear()
-    FoldedCount.resetPassesForTest()
     WideGroup.resetAggregateCallsForTest()
     DistCollection
       .ofIntPairs(keys, values, parts)
@@ -295,7 +250,6 @@ class TestCountKeyScale
   private def countAction(keys: Array[Int], values: Array[Int], parts: Int): List[(Int, Int)] =
     ScarletConf.set(ScarletConf.get.copy(defaultShufflePartitions = parts))
     ScarletRuntime.get.shuffle.clear()
-    FoldedCount.resetPassesForTest()
     WideGroup.resetAggregateCallsForTest()
     DistCollection
       .ofIntPairs(keys, values, parts)

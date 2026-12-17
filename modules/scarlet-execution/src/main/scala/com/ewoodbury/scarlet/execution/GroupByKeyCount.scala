@@ -11,7 +11,7 @@ import Executor.Columns
  * The shape stays `GroupByKey(Exchange(...))`. `collect` still runs
  * [[com.ewoodbury.scarlet.columnar.GroupByKey]] and builds one value array per group. This count
  * is the occupied slots [[RunCount]] already publishes for that child:
- * [[com.ewoodbury.scarlet.columnar.FoldedCount]] or [[com.ewoodbury.scarlet.columnar.HashCount]]
+ * [[com.ewoodbury.scarlet.columnar.HashCount]]
  * on int pairs, and the long or string count table otherwise. That cardinality is the number of
  * keys [[com.ewoodbury.scarlet.columnar.GroupByKeyKeys]] would emit. A null key is dropped. A null
  * value still leaves its key. [[DistinctKeyCount]] adds a kept null back for `distinct`; this

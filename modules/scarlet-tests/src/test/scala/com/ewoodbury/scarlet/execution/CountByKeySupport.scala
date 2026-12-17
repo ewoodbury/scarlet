@@ -49,26 +49,34 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
           case other => fail(s"countByKey did not publish pair counts, got $other")
       case other => fail(s"countByKey did not lower to the grouped count, got $other")
 
-  protected def assertSameOrder(
-      batches: Vector[ColumnBatch],
-      steps: List[Selection.Step],
-      partitions: Int,
-      batchSize: Int,
-  ): Unit =
-    val viaFold = folded(batches, steps, partitions, batchSize)
-    val selected = batches.map(batch => assembled(batch, steps, batchSize))
-    val viaHash = HashCount.byKeySelected(selected, partitions, parallelism = 2, batchSize)
-    decoded(viaFold) shouldBe decoded(viaHash)
-
-  protected def folded(
+  /**
+   * The rows `steps` keep, gathered into dense batches per input batch, then exchanged on the key.
+   * This is the dense counterpart of [[HashCount.byKeySelected]]: a survivor index is built once
+   * per morsel, and the count itself reads gathered columns.
+   */
+  protected def denseCount(
       batches: Vector[ColumnBatch],
       steps: List[Selection.Step],
       partitions: Int,
       batchSize: Int,
   ): Vector[ColumnBatch] =
-    FoldedCount
-      .count(batches, steps, partitions, parallelism = 2, batchSize)
-      .getOrElse(fail("folded count declined"))
+    val gathered = batches.map(batch => Selection.apply(batch, 0, batch.length, steps))
+    HashCount.byKey(gathered, partitions, parallelism = 2, batchSize)
+
+  /**
+   * The gathered dense count and the survivor-index count agree as multisets. Collect order is not
+   * a contract: both paths publish one batch per partition in hash-bucket order.
+   */
+  protected def assertSameCounts(
+      batches: Vector[ColumnBatch],
+      steps: List[Selection.Step],
+      partitions: Int,
+      batchSize: Int,
+  ): Unit =
+    val dense = denseCount(batches, steps, partitions, batchSize)
+    val selected = batches.map(batch => assembled(batch, steps, batchSize))
+    val viaHash = HashCount.byKeySelected(selected, partitions, parallelism = 2, batchSize)
+    decoded(dense).sorted shouldBe decoded(viaHash).sorted
 
   protected def assembled(
       batch: ColumnBatch,
