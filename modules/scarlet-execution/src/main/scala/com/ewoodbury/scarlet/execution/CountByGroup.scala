@@ -16,8 +16,8 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
  * is never read. The kernel's output is `[key, count, sum, min, max]`; the bridge keeps the key
  * and the count and narrows the `Int64` count to `Int32`, the two's-complement wrap the
  * `countByKey` contract documents, so the published [[Executor.Columns.Pairs]] and
- * [[Executor.Columns.LongCounts]] are the shapes the typed kernels published and every decode
- * path keeps working.
+ * [[Executor.Columns.LongCounts]] are the shapes the typed kernels published and every decode path
+ * keeps working.
  */
 private[execution] object CountByGroup:
 

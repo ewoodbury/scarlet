@@ -16,11 +16,10 @@ import com.ewoodbury.scarlet.columnar.{
  * The physical shape stays `Dedupe(Exchange(Key(...)))`. `collect` of `distinct` still runs
  * [[com.ewoodbury.scarlet.columnar.DistinctKernel]]. This count uses the groups [[RunCount]]
  * already publishes for that stack: one occupied slot of
- * [[com.ewoodbury.scarlet.columnar.HashCount]]
- * per present key. A null key is one more value when a value filter keeps it, the same rule as
- * [[com.ewoodbury.scarlet.columnar.DistinctKernel]]. A key or row step drops a null before the
- * distinct. A string key and a bare scan stay on the published path. An over-budget table returns
- * `None`, and that published path runs.
+ * [[com.ewoodbury.scarlet.columnar.HashCount]] per present key. A null key is one more value when
+ * a value filter keeps it, the same rule as [[com.ewoodbury.scarlet.columnar.DistinctKernel]]. A
+ * key or row step drops a null before the distinct. A string key and a bare scan stay on the
+ * published path. An over-budget table returns `None`, and that published path runs.
  */
 private[execution] object DistinctKeyCount:
 

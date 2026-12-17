@@ -427,9 +427,9 @@ object PhysicalPlanner:
       case None => None
 
   /**
-   * The keys or values pick over a typed count that lowered to the SQL grouped-count operator.
-   * The binder does not tag a wide group, so [[PlanAggregate.project]] declines it; the pick is
-   * the ordinal of the pair columns the bridge publishes, and only a [[CountByGroup]] group is.
+   * The keys or values pick over a typed count that lowered to the SQL grouped-count operator. The
+   * binder does not tag a wide group, so [[PlanAggregate.project]] declines it; the pick is the
+   * ordinal of the pair columns the bridge publishes, and only a [[CountByGroup]] group is.
    */
   private def countPickProjection(
       source: Plan[_],
@@ -552,7 +552,8 @@ object PhysicalPlanner:
           Vector(source),
         ) =>
       // A typed count is the kindless group SQL writes for count(*). Over an int or long pair
-      // stack it lowers through the same arm SQL uses: the pair fields, then [[ColumnLower.lowerGroup]]
+      /* stack it lowers through the same arm SQL uses: the pair fields, then
+       * [[ColumnLower.lowerGroup]] */
       // with the plan's own keys and measures, so the kernel the SQL grouped count runs. Every
       // other child keeps the typed count path, including a stack only [[PlanAggregate.admit]]
       // lowers, so the fallback stays outside the child's `flatMap`.
