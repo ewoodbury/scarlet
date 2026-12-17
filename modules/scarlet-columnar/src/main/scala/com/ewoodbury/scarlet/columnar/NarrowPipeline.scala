@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.columnar
 
+import java.util.concurrent.atomic.AtomicInteger
+
 import scala.collection.mutable.ArrayBuffer
 
 import com.ewoodbury.scarlet.core.*
@@ -36,18 +38,6 @@ object NarrowPipeline:
     case Filter(column: Int, compare: ColumnCompare)
     case Project(spec: Vector[(Int, String)])
     case Compute(expr: ColumnExpr, name: String)
-
-  /**
-   * One opaque per-column operation of a typed pair stack, in stack order: a keep narrows the
-   * chunk selection, a map rewrites its column. A keep drops a null component without running its
-   * predicate, a map leaves a null component null without running its function. The field is
-   * `column`, not `ordinal`: a Scala 3 enum already defines `ordinal` as the case index.
-   */
-  enum PairOp:
-    case Keep(column: Int, keep: Int => Boolean)
-    case Map(column: Int, map: Int => Int)
-    case KeepLong(column: Int, keep: Long => Boolean)
-    case MapLong(column: Int, map: Long => Long)
 
   /** Rows per chunk. A chunk's scratch columns stay in the core's cache. */
   val ChunkRows: Int = 4096
@@ -105,6 +95,29 @@ object NarrowPipeline:
     val plan = Plan(fields, batch, from, until)
     Option.when(steps.nonEmpty && plan.take(steps, 0) == steps.length)(plan.count())
 
+  private val countKeptCalls = new AtomicInteger
+
+  /** [[countKept]] entries since [[resetCountKeptCallsForTest]]. */
+  def countKeptCallsForTest: Int = countKeptCalls.get()
+
+  def resetCountKeptCallsForTest(): Unit = countKeptCalls.set(0)
+
+  /**
+   * Count of the rows of a null-free int pair batch that survive opaque int keeps, such as a typed
+   * `filterKeys` or `filterValues`: the same chunked kernels [[count]] runs, with the keeps as
+   * narrow kernels and the last one tallying the survivors. Nothing is copied out.
+   */
+  def countKept(
+      batch: ColumnBatch,
+      keeps: List[(Int, Int => Boolean)],
+      from: Int,
+      until: Int,
+  ): Long =
+    val _ = countKeptCalls.incrementAndGet()
+    val plan = Plan(PairFold.PairFields, batch, from, until)
+    keeps.foreach(plan.keepInts)
+    plan.count()
+
   /** True when one chunked pass runs every one of `steps`, so [[count]] and [[sum]] apply. */
   def fusesAll(fields: Vector[ColumnField], batch: ColumnBatch, steps: Vector[Step]): Boolean =
     steps.nonEmpty && Plan(fields, batch, 0, batch.length).take(steps, 0) == steps.length
@@ -161,41 +174,9 @@ object NarrowPipeline:
       until: Int,
       sink: RowSink,
   ): Unit =
-    val plan = Plan(PairFields, batch, from, until)
+    val plan = Plan(PairFold.PairFields, batch, from, until)
     keeps.foreach(plan.keepInts)
     val _ = plan.fold(0, 1, sink)
-
-  /**
-   * Feeds the survivors of a typed pair stack to `sink` in one chunked pass: `ops` run in stack
-   * order, each keep narrowing the chunk selection and each map rewriting its column into chunk
-   * scratch. Key and value read at `key` and `value`, which a count group gives the same column.
-   * An int op on a long column, or the other way round, is a bug in the caller's stack, not a
-   * decline.
-   */
-  def foldPairs(
-      batch: ColumnBatch,
-      ops: List[PairOp],
-      key: Int,
-      value: Int,
-      from: Int,
-      until: Int,
-      sink: RowSink,
-  ): Unit =
-    val long = batch.columns.headOption.exists(_.logicalType == LogicalType.Int64)
-    val plan = Plan(if long then PairFieldsLong else PairFields, batch, from, until)
-    ops.foreach {
-      case PairOp.Keep(column, keep) => plan.keepPairs(column, keep)
-      case PairOp.Map(column, map) => plan.mapPairs(column, map)
-      case PairOp.KeepLong(column, keep) => plan.keepPairsLong(column, keep)
-      case PairOp.MapLong(column, map) => plan.mapPairsLong(column, map)
-    }
-    val _ = plan.fold(key, value, sink)
-
-  private val PairFields =
-    Vector(ColumnField("key", ColumnKind.Int32), ColumnField("value", ColumnKind.Int32))
-
-  private val PairFieldsLong =
-    Vector(ColumnField("key", ColumnKind.Int64), ColumnField("value", ColumnKind.Int64))
 
   /** True when [[run]] evaluates `expr` in a chunked pass rather than through [[WideExpr]]. */
   def fuses(fields: Vector[ColumnField], expr: ColumnExpr): Boolean =
@@ -324,7 +305,12 @@ object NarrowPipeline:
     def run(s: State): Unit
 
   /** Plans the longest run of steps from one start and executes it. */
-  private final class Plan(start: Vector[ColumnField], batch: ColumnBatch, from: Int, until: Int):
+  private[columnar] final class Plan(
+      start: Vector[ColumnField],
+      batch: ColumnBatch,
+      from: Int,
+      until: Int,
+  ):
     private val ranged = from > 0 || until < batch.length
     private val regs = ArrayBuffer.from(batch.columns.zip(start).map { (column, field) =>
       Reg.Src(column, code(field.kind), !Validity.livePresent(column.validity, column.length))

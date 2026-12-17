@@ -17,10 +17,12 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 /**
  * The fused pair-filter fold and the encode-then-walk agree.
  *
- * Owned arrays are cut into the same morsels as the old batch. A count or sum publishes no batch
- * and does not encode. A boxed null stays absent: the predicate is not called, and a null measure
- * adds nothing. The direct range check starts past zero, so a shared off-by-start cannot hide
- * behind both paths using the same cuts.
+ * Owned arrays are cut into ranges: a count cuts span pieces, the piece policy of
+ * [[Executor.inPieces]], and a sum keeps the old morsels. A count wraps each visited owned
+ * range as a zero-copy pair batch on the SQL count kernel and publishes no copied batch; a sum
+ * publishes none. Neither encodes. A boxed null stays absent: the predicate is not called, and a
+ * null measure adds nothing. The direct range check starts past zero, so a shared off-by-start
+ * cannot hide behind both paths.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 class TestFusedPairFold
@@ -215,10 +217,14 @@ class TestFusedPairFold
         .filterValues((value: Int) => value >= 0)
       val counted = measure(filtered.count())
       counted.result shouldBe expected
-      counted.visits shouldBe expectedVisits
-      counted.batches shouldBe 0L
+      // The count cuts its ranges by the span policy: 20 rows are one range per partition.
+      counted.visits shouldBe spanVisits(rows, parts, threads)
+      // Every visited range wraps its partition arrays once as a zero-copy pair batch; an empty
+      // partition here would visit one empty range and wrap nothing, and this input has none.
+      counted.batches shouldBe spanVisits(rows, parts, threads)
       counted.encodes shouldBe 0L
       counted.decoded shouldBe 0L
+      // The sum keeps its morsel cut until its own kernel move.
       measure(filtered.values.sum).visits shouldBe expectedVisits
       filtered.count() shouldBe twoPassCount(filtered)
       filtered.values.sum shouldBe twoPassSum(filtered, 1)
@@ -244,14 +250,14 @@ class TestFusedPairFold
     val start = 3
     val length = 6
 
-    PairSourceFold.count(keys, values, start, length, steps) shouldBe
+    PairSourceCount.count(keys, values, start, length, steps) shouldBe
       Selection.count(batch, start, length, steps)
     PairSourceFold.sum(keys, values, start, length, steps, 1) shouldBe
       Selection.sumInt32(batch, start, length, steps, 1)
     PairSourceFold.sum(keys, values, start, length, steps, 0) shouldBe
       Selection.sumInt32(batch, start, length, steps, 0)
     calls.set(0)
-    PairSourceFold.count(keys, values, start, 0, steps) shouldBe 0L
+    PairSourceCount.count(keys, values, start, 0, steps) shouldBe 0L
     PairSourceFold.sum(keys, values, start, 0, steps, 1) shouldBe 0L
     calls.get() shouldBe 0
   }
@@ -320,10 +326,10 @@ class TestFusedPairFold
       withClue(s"seed $seed rows $rows batch $batch threads $threads mode $mode: ") {
         val notes = measure(filtered.count())
         notes.result shouldBe counted
-        notes.batches shouldBe 0L
+        notes.batches shouldBe nonEmptyPieces(rows, parts, threads)
         notes.encodes shouldBe 0L
         notes.decoded shouldBe 0L
-        notes.visits shouldBe visitTotal(rows, parts, batch)
+        notes.visits shouldBe spanVisits(rows, parts, threads)
         filtered.values.sum shouldBe summed
         filtered.keys.sum shouldBe keyed
         filtered.count() shouldBe twoPassCount(filtered)
@@ -378,15 +384,19 @@ class TestFusedPairFold
 
     val counted = measure(filtered.count())
     counted.result shouldBe countChecksum
-    counted.batches shouldBe 0L
+    // Every visited range wraps its partition arrays once as a zero-copy pair batch.
+    counted.batches shouldBe counted.visits
     counted.encodes shouldBe 0L
     counted.decoded shouldBe 0L
-    counted.visits shouldBe visitTotal(rows, parts, batch)
+    // The count cuts its ranges by the span policy: 1e6 rows over 4 workers are two pieces per
+    // partition.
+    counted.visits shouldBe spanVisits(rows, parts, 4)
     val summed = measure(filtered.values.sum)
     summed.result shouldBe sumChecksum
     summed.batches shouldBe 0L
     summed.encodes shouldBe 0L
-    summed.visits shouldBe counted.visits
+    // The sum keeps its morsel cut until its own kernel move.
+    summed.visits shouldBe visitTotal(rows, parts, batch)
     filtered.count() shouldBe twoPassCount(filtered)
     filtered.values.sum shouldBe twoPassSum(filtered, 1)
     filtered.keys.sum shouldBe twoPassSum(filtered, 0)
@@ -465,6 +475,46 @@ class TestFusedPairFold
       part += 1
     }
     visits
+
+  /**
+   * The span pieces the count route visits: the piece policy of [[Executor.inPieces]] — a
+   * partition is cut when it is longer than the span, into pieces of about `rows / workers` rows,
+   * at least [[Executor.PieceRows]] — over the same partition split. An empty partition is its one
+   * empty range, as in [[visitTotal]].
+   */
+  private def spanVisits(rows: Int, parts: Int, workers: Int): Long =
+    val span = spanOf(rows, workers)
+    val base = rows / parts
+    val extra = rows % parts
+    var part = 0
+    var visits = 0L
+    while (part < parts) {
+      val length = base + (if (part < extra) then 1 else 0)
+      visits += ColumnBatches.cuts(length, span).length.toLong
+      part += 1
+    }
+    visits
+
+  /** The span pieces of the non-empty partitions: the ranges that wrap a batch. */
+  private def nonEmptyPieces(rows: Int, parts: Int, workers: Int): Long =
+    val span = spanOf(rows, workers)
+    val base = rows / parts
+    val extra = rows % parts
+    var part = 0
+    var pieces = 0L
+    while (part < parts) {
+      val length = base + (if (part < extra) then 1 else 0)
+      if (length > 0) then pieces += ColumnBatches.cuts(length, span).length.toLong
+      part += 1
+    }
+    pieces
+
+  /** The span cut size, capped to an `Int` as the route caps it, so the helper cannot overflow. */
+  private def spanOf(rows: Int, workers: Int): Int =
+    math.min(
+      math.max(Executor.PieceRows.toLong, rows.toLong / math.max(workers, 1) + 1),
+      Int.MaxValue.toLong,
+    ).toInt
 
   private def twoPassCount(filtered: DistCollection[(Int, Int)]): Long =
     val op = lowered(filtered.plan)

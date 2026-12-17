@@ -130,7 +130,8 @@ class TestNullPairScan
     val (counted, batches, encodes) = measured(owned.filterKeys((key: Int) => key > 0).count())
 
     counted shouldBe 2L
-    batches shouldBe 0L
+    // The one visited range wraps the owned arrays once as a zero-copy pair batch.
+    batches shouldBe 1L
     encodes shouldBe 0L
   }
 

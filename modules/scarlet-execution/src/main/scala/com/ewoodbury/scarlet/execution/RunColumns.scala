@@ -6,7 +6,8 @@ import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.*
 
 import Executor.{Columns, Piece, Tree, eval, inPieces}
-import NarrowPipeline.{PairOp, Step}
+import NarrowPipeline.Step
+import PairFold.PairOp
 
 /**
  * The interpret arms of [[Executor]] and the fused column folds. [[interpret]] walks a lowered
@@ -288,8 +289,8 @@ private[execution] object RunColumns:
   /**
    * A typed count over a compiled pair stack: every stripe of every partition folds into the group
    * kernel's own key table ([[WideGroup.Keys]]) on the query's pool through
-   * [[NarrowPipeline.foldPairs]], the tables merge, and the merged groups emit once. The stripe
-   * wraps the partition's owned arrays, so nothing of the input is copied out or exchanged. The
+   * [[PairFold.foldPairs]], the tables merge, and the merged groups emit once. The stripe wraps
+   * the partition's owned arrays, so nothing of the input is copied out or exchanged. The
    * [[FoldRows]] threshold and the spill estimate are [[foldGroup]]'s, and below them this is
    * [[scala.None]] and the staged count path runs. A partition that is not an owned primitive pair
    * array is [[scala.None]] too: the staged path encodes those.
@@ -444,7 +445,7 @@ private[execution] object RunColumns:
     val tables = MorselScheduler.map(stripes, workers) { (_, stripe) =>
       val (batch, from, until) = stripe
       val table = open()
-      NarrowPipeline.foldPairs(batch, ops.toList, key, measure, from, until, table)
+      PairFold.foldPairs(batch, ops.toList, key, measure, from, until, table)
       table
     }
     tables
