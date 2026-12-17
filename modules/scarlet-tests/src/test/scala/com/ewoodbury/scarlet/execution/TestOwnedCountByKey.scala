@@ -141,11 +141,11 @@ class TestOwnedCountByKey
         }
       case other => fail(s"boxed source lowered as $other")
     val counted = source.filterKeys((key: Int) => key > 0).countByKey
-    WideGroup.resetAggregateCallsForTest()
+    WideGroup.resetEmitsForTest()
     val found = countsOf(counted.collect())
     found shouldBe Map(1 -> 2, 2 -> 1)
     found shouldBe countsOf(row(counted.collect()))
-    WideGroup.aggregateCallsForTest should be > 0
+    WideGroup.emitCallsForTest should be > 0
   }
 
   it should "refuse an over-budget owned filter and accept an empty source at budget zero" in {
@@ -206,14 +206,14 @@ class TestOwnedCountByKey
     counts
 
   private def collectOwned(counted: DistCollection[(Int, Int)]): List[(Int, Int)] =
-    WideGroup.resetAggregateCallsForTest()
+    WideGroup.resetEmitsForTest()
     val found = ColumnMetrics.withSink(new CountingSink) {
       val rows = counted.collect().toList
       // The grouped count reads columns, so the owned arrays are encoded before the fold.
       ColumnMetrics.primitiveEncodeCount should be > 0L
       rows
     }
-    WideGroup.aggregateCallsForTest should be > 0
+    WideGroup.emitCallsForTest should be > 0
     found
 
   private def same(

@@ -413,9 +413,9 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
       ScarletConf.set(ScarletConf.get.copy(columnarBatchSize = size, columnarExecution = true))
       ScarletRuntime.get.shuffle.clear()
       MapIntKey.resetPublishedForTest()
-      WideGroup.resetAggregateCallsForTest()
+      WideGroup.resetEmitsForTest()
       val found = counts(counted.collect())
-      (found, MapIntKey.publishedForTest, WideGroup.aggregateCallsForTest)
+      (found, MapIntKey.publishedForTest, WideGroup.emitCallsForTest)
     }
     val wide = at(8192)
     wide._1 shouldBe Map(3 -> 1, 4 -> 1)
@@ -479,14 +479,14 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
     mapCalls.set(0)
     keyCalls.set(0)
     MapIntKey.resetPublishedForTest()
-    WideGroup.resetAggregateCallsForTest()
+    WideGroup.resetEmitsForTest()
     val countsByKey = counts(run(columnar = true)(counted.collect()))
     mapCalls.get() shouldBe 4
     keyCalls.get() shouldBe 4
     // The grouped count interprets the stack, so the mapped key batch is published as the
     // group's input; the null key is skipped by the map, then dropped by the group.
     MapIntKey.publishedForTest shouldBe 1
-    WideGroup.aggregateCallsForTest should be > 0
+    WideGroup.emitCallsForTest should be > 0
     countsByKey shouldBe counts(run(columnar = false)(counted.collect()))
     countsByKey shouldBe Map(2 -> 2, 3 -> 2)
 
@@ -528,10 +528,10 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
       }
       .countByKey
     calls.set(0)
-    WideGroup.resetAggregateCallsForTest()
+    WideGroup.resetEmitsForTest()
     val columnar = counts(run(columnar = true)(counted.collect()))
     calls.get() shouldBe 3
-    WideGroup.aggregateCallsForTest should be > 0
+    WideGroup.emitCallsForTest should be > 0
     calls.set(0)
     val rows = counts(run(columnar = false)(counted.collect()))
     calls.get() shouldBe 3

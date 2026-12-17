@@ -22,9 +22,9 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
   ): Unit =
     val counted = filtered.countByKey
     groupsOf(counted.plan) shouldBe true
-    WideGroup.resetAggregateCallsForTest()
+    WideGroup.resetEmitsForTest()
     val found = counted.collect().toList
-    WideGroup.aggregateCallsForTest should be > 0
+    WideGroup.emitCallsForTest should be > 0
     found shouldBe groupedCounted(counted)
     countsOf(found) shouldBe expected
     countsOf(found) shouldBe countsOf(row(counted.collect()))

@@ -9,15 +9,17 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
  * A typed count stores the group SQL writes for `count(*)` — the key column as the group key, the
  * classic `Sum`/`Min`/`Max` bundle over that key, and the kind unset — and the planner lowers it
  * to [[PhysicalOp.WideGroup]], the operator the SQL grouped count uses. This bridge runs that
- * operator over an int or long pair stack: the stack is interpreted into pair columns, hash-split
- * by the key column with [[ColumnGroup.splitByKey]], the same rule the SQL group uses, and every
- * bucket folds with [[WideGroup.aggregate]], the SQL kernel. A null key drops the row and a null
- * value still counts, the kernel's rules; the count is the group's row count, and the value column
- * is never read. The kernel's output is `[key, count, sum, min, max]`; the bridge keeps the key
- * and the count and narrows the `Int64` count to `Int32`, the two's-complement wrap the
- * `countByKey` contract documents, so the published [[Executor.Columns.Pairs]] and
- * [[Executor.Columns.LongCounts]] are the shapes the typed kernels published and every decode path
- * keeps working.
+ * operator over an int or long pair stack the way the fused SQL grouped-count pass
+ * ([[RunColumns.foldGroup]]) runs it over a scan: every chunk of the interpreted stack folds into
+ * the group kernel's own key table ([[WideGroup.Keys]]) on the query's pool, the tables merge, the
+ * merged groups emit once, and the emitted groups hash-split by the key column with
+ * [[ColumnGroup.splitByKey]], the same bucket rule the SQL group uses — the input is never split,
+ * only the groups are. A null key drops the row and a null value still counts, the kernel's rules;
+ * the count is the group's row count, and the value column is never read. The kernel's output is
+ * `[key, count, sum, min, max]`; the bridge keeps the key and the count and narrows the `Int64`
+ * count to `Int32`, the two's-complement wrap the `countByKey` contract documents, so the
+ * published [[Executor.Columns.Pairs]] and [[Executor.Columns.LongCounts]] are the shapes the
+ * typed kernels published and every decode path keeps working.
  */
 private[execution] object CountByGroup:
 
@@ -130,9 +132,11 @@ private[execution] object CountByGroup:
         )
 
   /**
-   * Splits `parts` by the key column and folds each bucket with the SQL kernel. The fold is one
-   * [[WideGroup.aggregate]] call per bucket, run on the query's pool like the SQL group's bucket
-   * folds.
+   * Folds the pair stack the way the fused SQL grouped-count pass folds a scan: every chunk of
+   * batches fills the group kernel's own key table with [[WideGroup.Keys.absorb]], run on the
+   * query's pool, the tables merge, and the merged groups emit once. The emitted groups — not the
+   * input — hash-split by the key column with [[ColumnGroup.splitByKey]], the bucket rule the SQL
+   * group uses, so a count reads each input row once and never copies it out.
    */
   private def fold(
       parts: Vector[ColumnBatch],
@@ -141,16 +145,28 @@ private[execution] object CountByGroup:
       workers: Int,
       intArm: Boolean,
   ): Vector[ColumnBatch] =
-    if parts.isEmpty then
-      Vector.fill(width)(
-        if intArm then ColumnBatches.emptyIntPairs else ColumnBatches.emptyLongCounts,
-      )
+    if parts.isEmpty then Vector.fill(width)(emptyCounts(intArm))
     else
-      val buckets = ColumnGroup.splitByKey(parts, fields, 0, width, workers)
-      MorselScheduler.map(buckets, workers) { (_, bucket) =>
-        val (_, folded) = WideGroup.aggregate(Vector(bucket), fields, 0, 0)
-        narrowCounts(folded, intArm)
+      val perChunk = math.max(1, (parts.length + workers - 1) / workers)
+      val tables = MorselScheduler.map(parts.grouped(perChunk).toVector, workers) { (_, chunk) =>
+        val table = new WideGroup.Keys(intArm, fields.head.kind)
+        table.absorb(chunk, 0, Vector(0))
+        table
       }
+      val narrowed = narrowCounts(tables.reduce((acc, table) => acc.merge(table)).emit(), intArm)
+      val out = Vector(
+        ColumnField("key", fields.head.kind),
+        ColumnField("count", ColumnKind.Int32),
+      )
+      val split =
+        if narrowed.length == 0 then Vector.empty[ColumnBatch]
+        else ColumnGroup.splitByKey(Vector(narrowed), out, 0, width, workers)
+      (0 until width)
+        .map(index => split.lift(index).getOrElse(emptyCounts(intArm)))
+        .toVector
+
+  private def emptyCounts(intArm: Boolean): ColumnBatch =
+    if intArm then ColumnBatches.emptyIntPairs else ColumnBatches.emptyLongCounts
 
   /**
    * The kernel's `[key, count, sum, min, max]` output as the published `(key, Int32 count)`. The

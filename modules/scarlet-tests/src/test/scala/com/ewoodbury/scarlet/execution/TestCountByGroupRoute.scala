@@ -15,8 +15,9 @@ import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
  * physical operator and kernel the equivalent SQL grouped count uses. The typed plan stores the
  * call as the kindless group SQL writes for `count(*)` — the key column as the group key and the
  * classic `Sum`/`Min`/`Max` bundle over it as the measure — which lowers to a `WideGroup` over the
- * pair stack, and both arms fold with [[WideGroup.aggregate]]. The three shapes are the
- * `EngineParityBench` count-by-key shapes.
+ * pair stack, and both arms fold with the SQL group kernel: the typed arm fills the kernel's own
+ * [[WideGroup.Keys]] table, the SQL arm enters it through the staged aggregate. The three shapes
+ * are the `EngineParityBench` count-by-key shapes.
  */
 class TestCountByGroupRoute
     extends AnyFlatSpec
@@ -37,6 +38,7 @@ class TestCountByGroupRoute
     )
     ScarletRuntime.get.shuffle.clear()
     WideGroup.resetAggregateCallsForTest()
+    WideGroup.resetEmitsForTest()
 
   private val rows = 400
   private val keys = Array.tabulate(rows)(row => row % 200)
@@ -113,9 +115,10 @@ class TestCountByGroupRoute
     countGroupOf(sqlOp) match
       case Some(group) => assertCountBundle(group)
       case None => fail(s"SQL group is not the count bundle: ${sqlOp.shape}")
-    WideGroup.resetAggregateCallsForTest()
+    WideGroup.resetEmitsForTest()
     counted.collect()
-    WideGroup.aggregateCallsForTest should be > 0
+    // The typed arm folds the kernel's key table itself; one merged group batch emits once.
+    WideGroup.emitCallsForTest should be > 0
     WideGroup.resetAggregateCallsForTest()
     QueryContext.run(query) { context =>
       Executor.batches(sqlOp, context).map(_.length.toLong).sum

@@ -32,7 +32,7 @@ class TestSlotStackFused
     HashCount.resetByKeyForTest()
     HashReduce.resetByKeyForTest()
     CountSum.resetByKeyForTest()
-    WideGroup.resetAggregateCallsForTest()
+    WideGroup.resetEmitsForTest()
 
   "countByKey of two slots above mapIntKey" should "run byKeySelected" in {
     val counted = stack.countByKey
@@ -85,7 +85,7 @@ class TestSlotStackFused
   "one filter above mapIntKey" should "keep the mapped count off byKeySelected" in {
     val counted = oneFilter.countByKey
     val found = published(counted.plan)
-    WideGroup.aggregateCallsForTest should be > 0
+    WideGroup.emitCallsForTest should be > 0
     HashCount.byKeySelectedCallsForTest shouldBe 0
     HashCount.byKeyCallsForTest shouldBe 0
     found.toMap shouldBe row(counted.collect().toMap)
@@ -114,7 +114,7 @@ class TestSlotStackFused
       .filterKeys((key: Int) => key > 2)
       .countByKey
     val found = published(counted.plan)
-    WideGroup.aggregateCallsForTest should be > 0
+    WideGroup.emitCallsForTest should be > 0
     HashCount.byKeySelectedCallsForTest shouldBe 0
     found.toMap shouldBe row(counted.collect().toMap)
   }

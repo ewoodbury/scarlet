@@ -22,12 +22,25 @@ object WideGroup:
 
   private val aggregateCalls = new AtomicInteger
 
+  private val emits = new AtomicInteger
+
   /** [[aggregate]] entries since the last [[resetAggregateCallsForTest]]. */
   private[scarlet] final def aggregateCallsForTest: Int = aggregateCalls.get
 
   /** Clears [[aggregateCallsForTest]]. */
   private[scarlet] final def resetAggregateCallsForTest(): Unit =
     aggregateCalls.set(0)
+
+  /**
+   * [[WideGroup.Keys.emit]] entries since the last [[resetEmitsForTest]]. Every group fold —
+   * [[aggregate]], the fused scan pass, and the typed count bridge — emits its merged groups
+   * exactly once, so this counts group entries on every route.
+   */
+  private[scarlet] final def emitCallsForTest: Int = emits.get
+
+  /** Clears [[emitCallsForTest]]. */
+  private[scarlet] final def resetEmitsForTest(): Unit =
+    emits.set(0)
 
   def aggregate(
       batches: Seq[ColumnBatch],
@@ -614,6 +627,7 @@ object WideGroup:
 
     /** Key, then the columns [[laid]] writes. */
     def emit(picks: Vector[(Int, Int)] = Vector.empty): ColumnBatch =
+      val _ = emits.incrementAndGet()
       val rows = size
       val slots = liveSlots(used, rows)
       val wide = picked(slots, keys)

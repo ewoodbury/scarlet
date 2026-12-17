@@ -47,7 +47,7 @@ class TestCountKeyScale
     )
     ScarletRuntime.get.shuffle.clear()
     HashCount.resetReuseForTest()
-    WideGroup.resetAggregateCallsForTest()
+    WideGroup.resetEmitsForTest()
 
   "countByKey" should "match the filtered checksum at 1e6 and 1e7 rows" in {
     assertFiltered(1000000, 11147169L)
@@ -61,7 +61,7 @@ class TestCountKeyScale
         val values = Array.fill(rows)(1)
         val found = countAll(keys, values, parts)
         found shouldBe List(7 -> rows)
-        WideGroup.aggregateCallsForTest should be > 0
+        WideGroup.emitCallsForTest should be > 0
       }
     }
   }
@@ -170,7 +170,7 @@ class TestCountKeyScale
     val order = firstSeen(keys, values)
     List(1, 4).foreach { parts =>
       val found = countAction(keys, values, parts)
-      WideGroup.aggregateCallsForTest should be > 0
+      WideGroup.emitCallsForTest should be > 0
       crossRows(found) shouldBe checksum
       found.size shouldBe seen.count(_ > 0)
       found.foreach { case (key, count) =>
@@ -187,7 +187,7 @@ class TestCountKeyScale
     val values = Array.fill(rows)(0)
     List(1, 4).foreach { parts =>
       val found = countAll(keys, values, parts)
-      WideGroup.aggregateCallsForTest should be > 0
+      WideGroup.emitCallsForTest should be > 0
       val hit = new Array[Boolean](rows)
       found.foreach { case (key, count) =>
         count shouldBe 1
@@ -238,7 +238,7 @@ class TestCountKeyScale
   private def countAll(keys: Array[Int], values: Array[Int], parts: Int): List[(Int, Int)] =
     ScarletConf.set(ScarletConf.get.copy(defaultShufflePartitions = parts))
     ScarletRuntime.get.shuffle.clear()
-    WideGroup.resetAggregateCallsForTest()
+    WideGroup.resetEmitsForTest()
     DistCollection
       .ofIntPairs(keys, values, parts)
       .filterKeys((key: Int) => key >= 0)
@@ -250,7 +250,7 @@ class TestCountKeyScale
   private def countAction(keys: Array[Int], values: Array[Int], parts: Int): List[(Int, Int)] =
     ScarletConf.set(ScarletConf.get.copy(defaultShufflePartitions = parts))
     ScarletRuntime.get.shuffle.clear()
-    WideGroup.resetAggregateCallsForTest()
+    WideGroup.resetEmitsForTest()
     DistCollection
       .ofIntPairs(keys, values, parts)
       .filterKeys((key: Int) => key % 3 != 0)

@@ -23,7 +23,7 @@ class TestTypedCase extends TypedCaseSuite with BeforeAndAfterEach:
     ScarletConf.set(original)
 
   override protected def counters: Map[String, () => Long] =
-    Map("WideGroup.aggregateCallsForTest" -> (() => WideGroup.aggregateCallsForTest.toLong))
+    Map("WideGroup.emitCallsForTest" -> (() => WideGroup.emitCallsForTest.toLong))
 
   private def pairs = DistCollection.ofIntPairs(Array(1, 1, 2), Array(10, 20, 30), 2)
 
@@ -32,8 +32,9 @@ class TestTypedCase extends TypedCaseSuite with BeforeAndAfterEach:
     () => pairs.countByKey,
     Seq((1, 2), (2, 1)),
     shape = Some(Some("WideGroup(Scan)")),
-    // The grouped count runs once per shuffle bucket, so one collect folds the whole width.
-    probes = Seq("WideGroup.aggregateCallsForTest" -> ScarletConf.get.defaultShufflePartitions.toLong),
+    // The grouped count merges the whole width into one key table, so one collect emits the
+    // merged groups exactly once.
+    probes = Seq("WideGroup.emitCallsForTest" -> 1L),
   )
 
   table("harness")(
@@ -51,7 +52,7 @@ class TestTypedCase extends TypedCaseSuite with BeforeAndAfterEach:
 
   "a wrong probe delta" should "fail" in {
     intercept[TestFailedException](
-      check(counted.copy(probes = Seq("WideGroup.aggregateCallsForTest" -> 0L))),
+      check(counted.copy(probes = Seq("WideGroup.emitCallsForTest" -> 0L))),
     )
   }
 

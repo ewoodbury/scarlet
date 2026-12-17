@@ -29,7 +29,7 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
       ),
     )
     ScarletRuntime.get.shuffle.clear()
-    WideGroup.resetAggregateCallsForTest()
+    WideGroup.resetEmitsForTest()
 
   "countByKey" should "match the row path for an empty source" in {
     assertInt(DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 1), Map.empty)
@@ -190,11 +190,11 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
     val empty = DistCollection.ofIntPairs(Array.empty[Int], Array.empty[Int], 1)
     assertGrouped(empty.filterKeys((key: Int) => key > 0), Map.empty)
 
-    WideGroup.resetAggregateCallsForTest()
+    WideGroup.resetEmitsForTest()
     // tryRun and collect each run the same int-slot stack, so the grouped count is entered
-    // twice; every entry folds the shuffle buckets.
+    // twice; every entry merges its chunk tables and emits the merged groups once.
     lateNullOneFilterCounts() shouldBe Map(1 -> 2)
-    WideGroup.aggregateCallsForTest shouldBe 2 * ScarletConf.get.defaultShufflePartitions
+    WideGroup.emitCallsForTest shouldBe 2
 
     nullKeyCounts() shouldBe Map(1 -> 2, 2 -> 1)
   }
@@ -206,17 +206,17 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
       .filterValues((value: Int) => value >= 0)
       .countByKey
     groupsOf(two.plan) shouldBe true
-    WideGroup.resetAggregateCallsForTest()
+    WideGroup.resetEmitsForTest()
     countsOf(two.collect()) shouldBe Map(1 -> 2)
-    WideGroup.aggregateCallsForTest should be > 0
+    WideGroup.emitCallsForTest should be > 0
 
     // A bare int pair stack counts through the same grouped operator; the old split between a
     // folded stack and a plain one is gone.
     val plain = ints.countByKey
     groupsOf(plain.plan) shouldBe true
-    WideGroup.resetAggregateCallsForTest()
+    WideGroup.resetEmitsForTest()
     plain.collect()
-    WideGroup.aggregateCallsForTest should be > 0
+    WideGroup.emitCallsForTest should be > 0
 
     val strings = DistCollection(
       Plan.Source(Seq(Partition(Seq("a" -> 1, "b" -> 2)), Partition(Seq("a" -> 3)))),
@@ -248,36 +248,36 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
       val once = source.mapValues(plus).countByKey
       groupsOf(once.plan) shouldBe true
       calls.set(0)
-      WideGroup.resetAggregateCallsForTest()
+      WideGroup.resetEmitsForTest()
       countsOf(once.collect()) shouldBe Map(5 -> 3, 6 -> 1, 7 -> 1)
       // The grouped count interprets the stack like SQL does, so the value map runs once per
       // row; the count still ignores the mapped value.
       calls.get shouldBe 5
-      WideGroup.aggregateCallsForTest should be > 0
+      WideGroup.emitCallsForTest should be > 0
       countsOf(once.collect()) shouldBe countsOf(row(once.collect()))
 
       val twice = source.mapValues(plus).mapValues(plus).countByKey
       groupsOf(twice.plan) shouldBe true
-      WideGroup.resetAggregateCallsForTest()
+      WideGroup.resetEmitsForTest()
       countsOf(twice.collect()) shouldBe Map(5 -> 3, 6 -> 1, 7 -> 1)
-      WideGroup.aggregateCallsForTest should be > 0
+      WideGroup.emitCallsForTest should be > 0
       countsOf(twice.collect()) shouldBe countsOf(row(twice.collect()))
 
       val keyed = source.mapValues(plus).filterKeys((key: Int) => key != 6).countByKey
       groupsOf(keyed.plan) shouldBe true
       calls.set(0)
-      WideGroup.resetAggregateCallsForTest()
+      WideGroup.resetEmitsForTest()
       countsOf(keyed.collect()) shouldBe Map(5 -> 3, 7 -> 1)
       calls.get shouldBe 5
-      WideGroup.aggregateCallsForTest should be > 0
+      WideGroup.emitCallsForTest should be > 0
     }
 
     val duplicates = DistCollection.ofIntPairs(Array(4, 4, 4, 9), Array(1, 2, 3, 4), 1)
     val folded = duplicates.mapValues((value: Int) => value + 1).countByKey
     groupsOf(folded.plan) shouldBe true
-    WideGroup.resetAggregateCallsForTest()
+    WideGroup.resetEmitsForTest()
     countsOf(folded.collect()) shouldBe Map(4 -> 3, 9 -> 1)
-    WideGroup.aggregateCallsForTest should be > 0
+    WideGroup.emitCallsForTest should be > 0
 
     val under = DistCollection
       .ofIntPairs(Array(1, 1, 2), Array(0, 5, -1), 1)
@@ -286,21 +286,21 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
       .countByKey
     groupsOf(under.plan) shouldBe true
     calls.set(0)
-    WideGroup.resetAggregateCallsForTest()
+    WideGroup.resetEmitsForTest()
     countsOf(under.collect()) shouldBe Map(1 -> 1)
     // The value filter runs before the map, so only the one surviving row is mapped.
     calls.get shouldBe 1
-    WideGroup.aggregateCallsForTest should be > 0
+    WideGroup.emitCallsForTest should be > 0
     countsOf(under.collect()) shouldBe countsOf(row(under.collect()))
 
     val nullable = nullIntKeySource().mapValues(plus).countByKey
     groupsOf(nullable.plan) shouldBe true
     calls.set(0)
-    WideGroup.resetAggregateCallsForTest()
+    WideGroup.resetEmitsForTest()
     countsOf(nullable.collect()) shouldBe Map(1 -> 2, 2 -> 2)
     // Every value in the source is present; the null keys do not skip the value map.
     calls.get shouldBe 6
-    WideGroup.aggregateCallsForTest should be > 0
+    WideGroup.emitCallsForTest should be > 0
     countsOf(nullable.collect()) shouldBe countsOf(row(nullable.collect()))
   }
 
@@ -408,17 +408,17 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
       ScarletRuntime.get.shuffle.clear()
       LongPairProject.resetPublishedForTest()
       LongHashCount.resetByKeyForTest()
-      WideGroup.resetAggregateCallsForTest()
+      WideGroup.resetEmitsForTest()
       val sink = new CountingSink
       val previous = ColumnMetrics.install(sink)
       val found =
         try countsOf(changed.collect())
         finally ColumnMetrics.restore(previous)
       // The grouped count interprets the pair map, so the mapped batch is published as the
-      // group's input, and the group kernel — not a fused fold — does the counting.
+      // group's input, and the group kernel's key table does the counting.
       LongPairProject.publishedForTest should be > 0
       LongHashCount.byKeyCallsForTest shouldBe 0
-      WideGroup.aggregateCallsForTest should be > 0
+      WideGroup.emitCallsForTest should be > 0
       found
     }
     val counted = atBatch(8192)
@@ -477,9 +477,9 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
       .filterValues((value: Int) => value >= 0)
       .countByKey
     groupsOf(counted.plan) shouldBe true
-    WideGroup.resetAggregateCallsForTest()
+    WideGroup.resetEmitsForTest()
     FilterCountChecksum.collected(counted.collect(), groups) shouldBe 10821571L
-    WideGroup.aggregateCallsForTest should be > 0
+    WideGroup.emitCallsForTest should be > 0
   }
 
   "FoldedCount" should "match the survivor index, including nulls, and refuse what it cannot walk" in {
@@ -557,7 +557,7 @@ class TestCountByKey extends CountByKeySupport with BeforeAndAfterEach with Conf
     // The grouped-count kernel charges no whole-input budget, so the tight estimate no longer
     // refuses the action: the count completes with the survivor rows.
     countsOf(counted.collect()) shouldBe (0 until rows by 2).map(key => key -> 1).toMap
-    WideGroup.aggregateCallsForTest should be > 0
+    WideGroup.emitCallsForTest should be > 0
     countsOf(row(counted.collect())) shouldBe (0 until rows by 2).map(key => key -> 1).toMap
   }
 
