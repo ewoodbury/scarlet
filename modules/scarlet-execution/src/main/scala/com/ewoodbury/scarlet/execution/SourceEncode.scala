@@ -172,11 +172,11 @@ private[execution] object SourceEncode:
     }.toVector
 
   /**
-   * Encode the ordinals [[ColumnUse]] demanded. `{0}` copies keys and `{1}` copies values, each as
+   * Encode the ordinals [[ColumnUse]] demanded. `{0}` wraps keys and `{1}` wraps values, each as
    * one `Int32` column at index 0. Any other set, including `{0, 1}`, keeps both columns. A boxed
    * partition keeps a null component absent and does not call `primitiveEncode`. An owned array
-   * has no nulls and is copied, one `primitiveEncode` note per partition. A singleton demand does
-   * not read the other component.
+   * has no nulls and is wrapped without copying, one `primitiveEncode` note per partition. A
+   * singleton demand does not read the other component.
    */
   private[execution] def encodePairs(
       partitions: Seq[Partition[_]],
@@ -195,7 +195,7 @@ private[execution] object SourceEncode:
       partition.data match
         case pairs: IntPairArrays =>
           val column = if (key) then pairs.keys else pairs.values
-          BatchCodec.copiedInts(column)
+          BatchCodec.wrappedInts(column)
         case other =>
           // Named erasure boundary. Classification already selected `(Int, Int)` elements.
           // The encoder requires a `Tuple2`. `productElement` keeps a null component absent
@@ -293,7 +293,9 @@ private[execution] object SourceEncode:
   /**
    * Pair encode for grouped sum. Both columns are kept, including when a caller demanded one
    * ordinal. [[BatchCodec.intPairsPreservingAbsence]] keeps a null component absent. An owned pair
-   * array has no nulls and is copied. The normal boxed scan uses that same encoder.
+   * array has no nulls and is wrapped without copying: the kernels read a batch and never write
+   * its arrays, so the batch shares the collection's arrays. The normal boxed scan uses that same
+   * encoder.
    */
   private[execution] def encodeGroupedPairs(partitions: Seq[Partition[_]]): Vector[ColumnBatch] =
     encodePairPartitions(partitions, rows => BatchCodec.intPairsPreservingAbsence(rows))
@@ -307,7 +309,7 @@ private[execution] object SourceEncode:
 
     partitions.map { partition =>
       partition.data match
-        case pairs: IntPairArrays => BatchCodec.copiedIntPairs(pairs.keys, pairs.values)
+        case pairs: IntPairArrays => BatchCodec.wrappedIntPairs(pairs.keys, pairs.values)
         case other =>
           // Named erasure boundary. Classification already selected `(Int, Int)` elements.
           encodeBoxed(other.asInstanceOf[Iterable[(Int, Int)]])

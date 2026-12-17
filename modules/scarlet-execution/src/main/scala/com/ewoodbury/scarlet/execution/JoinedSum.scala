@@ -88,9 +88,12 @@ private[execution] object JoinedSum:
     catch case _: ColumnarFallback => None
 
   /**
-   * One side plan as a `(k, v)` column source, one partition per batch. The pair kernel runs
-   * first, so a pair stack stays primitive; a side the pair kernel declines runs on the execution
-   * service and unboxes once at the source boundary.
+   * One side plan as a `(k, v)` column source, one partition per batch. A slot-filter stack over
+   * an owned int-pair scan encodes in one fused pass ([[IntPairFilterEncode]], the kernel
+   * [[RunJoin]] uses), so the side never takes the generic selection-and-compact path; anything
+   * else — a bare scan, a boxed side, a non-slot step — stays on [[RunColumns]]. The pair kernel
+   * runs first, so a pair stack stays primitive; a side the pair kernel declines runs on the
+   * execution service and unboxes once at the source boundary.
    */
   private def sideSource(
       side: Plan[?],
@@ -101,8 +104,9 @@ private[execution] object JoinedSum:
         lowerChild(side)
           .filter(op => op.kind eq PhysicalOp.Kind.Pairs)
           .map(op =>
-            RunNarrow
-              .batchesOf(RunColumns.interpret(op))
+            IntPairFilterEncode
+              .tryBatches(op, Set(0, 1))
+              .getOrElse(RunNarrow.batchesOf(RunColumns.interpret(op)))
               .map(batch => Partition(pairColumns(batch))),
           )
       catch case _: ColumnarFallback => None
@@ -129,10 +133,15 @@ private[execution] object JoinedSum:
   private def pairColumns(batch: ColumnBatch): WideColumns =
     val keys = intColumn(batch, 0)
     val values = intColumn(batch, 1)
+    val keysFull = ColumnHash.fullyPresent(keys)
+    val valuesFull = ColumnHash.fullyPresent(values)
+    // The batch arrays are the kernel's own fresh output, so the columns share them: the wide
+    // scan's encode keeps them and writes neither a value nor a presence bit. A fully present
+    // column also tells the encode to skip packing its presence flags.
     WideColumns(
       Vector(
-        WideInput.nullableInts("k", rowsOf(keys), presence(keys)),
-        WideInput.nullableInts("v", rowsOf(values), presence(values)),
+        WideInput.ownedInts("k", rowsOf(keys), presence(keys, keysFull), keysFull),
+        WideInput.ownedInts("v", rowsOf(values), presence(values, valuesFull), valuesFull),
       ),
     )
 
@@ -146,8 +155,35 @@ private[execution] object JoinedSum:
       ColumnHash.int32At(batch, ordinal)
     else throw new ColumnarFallback(s"a join sum side is not an int pair at column $ordinal")
 
-  private def presence(column: Int32Column): Array[Boolean] =
-    Array.tabulate(column.length)(row => column.isValid(row))
+  /**
+   * A column's presence bits. A fully present column shares one all-true bitmap per length; a
+   * partial column fills a fresh bitmap in a plain loop, so no row index is boxed.
+   */
+  private def presence(column: Int32Column, fullyPresent: Boolean): Array[Boolean] =
+    if fullyPresent then sharedAllPresent(column.length)
+    else
+      val bits = new Array[Boolean](column.length)
+      var row = 0
+      val length = column.length
+      while (row < length)
+        bits(row) = column.isValid(row)
+        row += 1
+      bits
+
+  /**
+   * One all-true bitmap per length, shared by every fully present column of that length.
+   * [[WideInput.ownedInts]] never clones or writes it, and the wide path only reads presence.
+   */
+  private val allPresentByLength = new java.util.concurrent.ConcurrentHashMap[Int, Array[Boolean]]
+
+  private def sharedAllPresent(length: Int): Array[Boolean] =
+    allPresentByLength.computeIfAbsent(
+      length,
+      size =>
+        val bits = new Array[Boolean](size)
+        java.util.Arrays.fill(bits, true)
+        bits,
+    )
 
   /**
    * One side partition as two owned columns. Owned arrays stay primitive; boxed rows unbox once,
@@ -164,6 +200,8 @@ private[execution] object JoinedSum:
     val values = Array.newBuilder[Int]
     val keyBits = Array.newBuilder[Boolean]
     val valueBits = Array.newBuilder[Boolean]
+    var keysFull = true
+    var valuesFull = true
     rows.iterator.foreach { row =>
       row match
         case pair: Tuple2[?, ?] =>
@@ -178,23 +216,29 @@ private[execution] object JoinedSum:
               values += value
               keyBits += false
               valueBits += true
+              keysFull = false
             case (key: Int, null) =>
               keys += key
               values += 0
               keyBits += true
               valueBits += false
+              valuesFull = false
             case (null, null) =>
               keys += 0
               values += 0
               keyBits += false
               valueBits += false
+              keysFull = false
+              valuesFull = false
             case other => throw brokenPair(other)
         case other => throw brokenPair(other)
     }
+    // The builder arrays are freshly written and nothing else holds them, so the columns own
+    // them without a clone.
     WideColumns(
       Vector(
-        WideInput.nullableInts("k", keys.result(), keyBits.result()),
-        WideInput.nullableInts("v", values.result(), valueBits.result()),
+        WideInput.ownedInts("k", keys.result(), keyBits.result(), keysFull),
+        WideInput.ownedInts("v", values.result(), valueBits.result(), valuesFull),
       ),
     )
 

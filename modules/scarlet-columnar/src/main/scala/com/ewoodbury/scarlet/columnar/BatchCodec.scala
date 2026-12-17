@@ -240,6 +240,25 @@ object BatchCodec extends BatchCodecParts:
     )
 
   /**
+   * Wraps both arrays without copying them. An owned pair array is exactly the partition's rows
+   * and has no null; the kernels treat a batch as read-only, so the batch shares the collection's
+   * arrays. Unequal lengths use the [[intPairs]] sentence.
+   */
+  private[scarlet] def wrappedIntPairs(keys: Array[Int], values: Array[Int]): ColumnBatch =
+    require(keys.length == values.length, LengthMismatch)
+    val rows = keys.length
+    ColumnMetrics.primitiveEncode()
+    pairBatch(
+      Int32Column.of(keys, Validity.allValid(rows), rows),
+      Int32Column.of(values, Validity.allValid(rows), rows),
+    )
+
+  /** Wraps `values` as one `Int32` column without copying it. See [[wrappedIntPairs]]. */
+  private[scarlet] def wrappedInts(values: Array[Int]): ColumnBatch =
+    ColumnMetrics.primitiveEncode()
+    int32Batch(values)
+
+  /**
    * Copies `keys` and `values` into two `Int64` columns. Unequal lengths are rejected with the
    * same sentence as [[intPairs]]. The column does not retain either array.
    */
