@@ -414,6 +414,23 @@ object StageBuilder:
         throw new IllegalStateException("set ops run through DefaultExecutionService")
 
       // Wide transformations (create shuffle boundaries). Keyed aggregates share one attach.
+      case agg @ Plan.RelOp(
+            Rel.Aggregate(Rel.ElemScan(_), Vector(0), _, None),
+            Vector(source),
+          ) =>
+        // A typed count is the kindless group SQL writes for count(*). The row stage runs the
+        // same count operators the kinded arm ran: sort-over-count declines the columnar group,
+        // and a plan the columnar planner refuses lands here too. A SQL kindless group has a
+        // table-scan input, and a JoinedGroup aggregate a join input, so neither matches.
+        hashKeyed(
+          ctx,
+          source,
+          agg,
+          CountByKeyLocalOp[Any, Any]().asInstanceOf[Operation[Any, Any]],
+          CountByKeyWideOp.apply,
+          builderMap,
+          dependencies,
+        )
       case agg @ Plan.RelOp(Rel.Aggregate(_, _, _, Some(kind)), Vector(source)) =>
         kind match
           case AggKind.GroupByKey =>

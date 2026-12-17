@@ -150,6 +150,10 @@ private[execution] object RunColumns:
         interpretAt(child, selectedPartition, preserveAbsence, ordinals),
         mapper,
       )
+    case group: PhysicalOp.WideGroup if CountByGroup.decodes(group) =>
+      // A typed count over a pair stack: the SQL grouped-count operator, bridged to the pair
+      // columns under it. A wide group never reaches this arm; it runs through the compiled tree.
+      CountByGroup.columns(group, selectedPartition, preserveAbsence, ordinals)
     case _: PhysicalOp.Agg =>
       RunAggregate.run(op, selectedPartition, preserveAbsence, ordinals)
     case PhysicalOp.TypedJoin(leftChild, rightChild, choice, buildSide, hint) =>

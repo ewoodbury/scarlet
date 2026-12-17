@@ -71,6 +71,12 @@ private[execution] object Executor:
         when(op.kind eq PhysicalOp.Kind.Float32s)(
           Float32Kernel.sum(RunNarrow.batchesOf(RunColumns.interpret(op))),
         )
+      case TypedAction.Take(n) if CountByGroup.decodes(op) =>
+        // A typed count over a pair stack takes row prefixes like any typed plan: the rows are
+        // the prefix [[interpret]] already returns, not the wide rows the Columns arm publishes.
+        enter()
+        try RunAction.takeAccepted(plan, op, n)
+        catch case _: ColumnarFallback => None
       case TypedAction.Take(n) if op.kind eq PhysicalOp.Kind.Columns => take(op, n, query)
       case TypedAction.Take(n) =>
         // The rows are the prefix [[interpret]] already returns, not a second decoder.

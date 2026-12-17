@@ -321,7 +321,7 @@ object ColumnBatches:
     )
 
   /** Zero-row `(Int64, Int32)` counts. A fresh batch on every call. */
-  private[columnar] def emptyLongCounts: ColumnBatch =
+  private[scarlet] def emptyLongCounts: ColumnBatch =
     new ColumnBatch(
       Vector(LogicalType.Int64, LogicalType.Int32),
       Vector(emptyInt64, emptyInt32),

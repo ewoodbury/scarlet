@@ -1,6 +1,7 @@
 package com.ewoodbury.scarlet.columnar
 
 import java.util.Arrays
+import java.util.concurrent.atomic.AtomicInteger
 
 import scala.reflect.ClassTag
 
@@ -19,6 +20,15 @@ import com.ewoodbury.scarlet.core.*
  */
 object WideGroup:
 
+  private val aggregateCalls = new AtomicInteger
+
+  /** [[aggregate]] entries since the last [[resetAggregateCallsForTest]]. */
+  private[scarlet] final def aggregateCallsForTest: Int = aggregateCalls.get
+
+  /** Clears [[aggregateCallsForTest]]. */
+  private[scarlet] final def resetAggregateCallsForTest(): Unit =
+    aggregateCalls.set(0)
+
   def aggregate(
       batches: Seq[ColumnBatch],
       fields: Vector[ColumnField],
@@ -28,6 +38,7 @@ object WideGroup:
       distinct: Option[Int] = None,
       textMin: Option[Int] = None,
   ): (Vector[ColumnField], ColumnBatch) =
+    val _ = aggregateCalls.incrementAndGet()
     val stringMeasure = textKey(fields, measure)
     refuseSecond(fields, measure, stringMeasure, textMin)
     val out = WideAggregate.output(fields, key, measure, key2, None, textMin).getOrElse {

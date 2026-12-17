@@ -25,9 +25,21 @@ private[scarlet] object TypedAggregate:
   def group[K, V](source: Plan[(K, V)]): Plan[(K, Iterable[V])] =
     plan(source, AggKind.GroupByKey)
 
-  /** A typed count. The result type follows the key of the pair source. */
+  /**
+   * A typed count: the group SQL writes for `count(*)` — the key column as the group key, the
+   * classic count bundle `Sum`, `Min`, `Max` over that key as the measure SQL writes for
+   * `count(*)`, and the kind unset. The result type follows the key of the pair source.
+   */
   def count[K, V](source: Plan[(K, V)]): Plan[(K, Int)] =
-    plan(source, AggKind.CountByKey)
+    Plan.RelOp(
+      Rel.Aggregate(
+        Rel.ElemScan(),
+        Vector(0),
+        Vector(Measure.Sum(0), Measure.Min(0), Measure.Max(0)),
+        None,
+      ),
+      Vector(source),
+    )
 
   /** `fn` is the caller's reducer. The rel stores it erased. */
   def reduce[K, V](source: Plan[(K, V)], fn: (V, V) => V): Plan[(K, V)] =

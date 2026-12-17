@@ -1,0 +1,143 @@
+package com.ewoodbury.scarlet.execution
+
+import com.ewoodbury.scarlet.columnar.*
+import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind}
+
+/**
+ * The typed `countByKey` bridge onto the SQL grouped-count operator.
+ *
+ * A typed count stores the group SQL writes for `count(*)` — the key column as the group key, the
+ * classic `Sum`/`Min`/`Max` bundle over that key, and the kind unset — and the planner lowers it
+ * to [[PhysicalOp.WideGroup]], the operator the SQL grouped count uses. This bridge runs that
+ * operator over an int or long pair stack: the stack is interpreted into pair columns, hash-split
+ * by the key column with [[ColumnGroup.splitByKey]], the same rule the SQL group uses, and every
+ * bucket folds with [[WideGroup.aggregate]], the SQL kernel. A null key drops the row and a null
+ * value still counts, the kernel's rules; the count is the group's row count, and the value column
+ * is never read. The kernel's output is `[key, count, sum, min, max]`; the bridge keeps the key
+ * and the count and narrows the `Int64` count to `Int32`, the two's-complement wrap the
+ * `countByKey` contract documents, so the published [[Executor.Columns.Pairs]] and
+ * [[Executor.Columns.LongCounts]] are the shapes the typed kernels published and every decode
+ * path keeps working.
+ */
+private[execution] object CountByGroup:
+
+  private val intPairFields: Vector[ColumnField] =
+    Vector(ColumnField("key", ColumnKind.Int32), ColumnField("value", ColumnKind.Int32))
+
+  private val longPairFields: Vector[ColumnField] =
+    Vector(ColumnField("key", ColumnKind.Int64), ColumnField("value", ColumnKind.Int64))
+
+  /**
+   * True when `op` is a [[PhysicalOp.WideGroup]] over an int or long pair stack, the shape the
+   * typed count lowers to. A string pair, a triple, an int-long map, and a join count are not. A
+   * SQL group has a wide child, so it is not either.
+   */
+  def decodes(op: PhysicalOp): Boolean = op match
+    case PhysicalOp.WideGroup(child, _, _, _, _, _) => pairFields(child).isDefined
+    case _ => false
+
+  /**
+   * The two fields of a pair stack: the key and the value. The pair family comes from
+   * [[KindTable.pairArm]], which excludes int-long pairs, boxed sources, and grouped columns; a
+   * pair scan carries the fields, and a pair `Filter`, `MapKey`, `MapValue`, or `Project` passes
+   * its child's fields through. Any other tree is [[scala.None]].
+   */
+  def pairFields(op: PhysicalOp): Option[Vector[ColumnField]] =
+    KindTable.pairArm(op) match
+      case Some(KindTable.PairArm.IntPairs) => treeFields(op, intPairFields)
+      case Some(KindTable.PairArm.LongPairs) => treeFields(op, longPairFields)
+      case _ => None
+
+  private def treeFields(
+      op: PhysicalOp,
+      fields: Vector[ColumnField],
+  ): Option[Vector[ColumnField]] = op match
+    case PhysicalOp.Scan(PhysicalOp.Kind.Pairs, _) |
+        PhysicalOp.Scan(PhysicalOp.Kind.LongPairs, _) =>
+      Some(fields)
+    case PhysicalOp.Filter(child, _, _) => treeFields(child, fields)
+    case PhysicalOp.MapKey(child, _) => treeFields(child, fields)
+    case PhysicalOp.MapValue(child, _) => treeFields(child, fields)
+    case PhysicalOp.Project(child, _) => treeFields(child, fields)
+    case _ => None
+
+  /**
+   * Runs the group over the pair stack under it. The result is the published count batches: one
+   * batch per shuffle bucket, `(Int32 key, Int32 count)` for an int pair and
+   * `(Int64 key, Int32 count)` for a long pair. An empty input publishes `width` empty batches,
+   * the shape [[com.ewoodbury.scarlet.columnar.HashCountCore.byKey]] publishes.
+   */
+  def columns(
+      group: PhysicalOp.WideGroup,
+      selectedPartition: Option[Int],
+      preserveAbsence: Boolean,
+      ordinals: Set[Int],
+  ): Executor.Columns =
+    val PhysicalOp.WideGroup(child, key, measure, key2, distinct, textMin) = group
+    // Boundary guard: take refuses an aggregate, so a selector never reaches this arm.
+    require(selectedPartition.isEmpty, "a partition selector cannot run an aggregate")
+    // The typed count is the classic bundle on the key column: nothing else is asked for.
+    require(
+      key == 0 && measure == 0 && key2.isEmpty && distinct.isEmpty && textMin.isEmpty,
+      s"count-by-group expected the count bundle on the key column, got $group",
+    )
+    val fields = pairFields(child).getOrElse {
+      throw new IllegalStateException(
+        s"count-by-group column is ${child.shape}, expected an int or long pair stack",
+      )
+    }
+    val width = PhysicalPlanner.shuffleWidth
+    val workers = PhysicalPlanner.parallelism
+    RunColumns.interpretAt(child, selectedPartition, preserveAbsence, ordinals) match
+      case Executor.Columns.Pairs(parts) =>
+        Executor.Columns.Pairs(fold(parts, fields, width, workers, intArm = true))
+      case Executor.Columns.LongPairs(parts) =>
+        Executor.Columns.LongCounts(fold(parts, fields, width, workers, intArm = false))
+      case other =>
+        throw new IllegalStateException(s"count-by-group expected pair columns, found $other")
+
+  /**
+   * Splits `parts` by the key column and folds each bucket with the SQL kernel. The fold is one
+   * [[WideGroup.aggregate]] call per bucket, run on the query's pool like the SQL group's bucket
+   * folds.
+   */
+  private def fold(
+      parts: Vector[ColumnBatch],
+      fields: Vector[ColumnField],
+      width: Int,
+      workers: Int,
+      intArm: Boolean,
+  ): Vector[ColumnBatch] =
+    if parts.isEmpty then
+      Vector.fill(width)(
+        if intArm then ColumnBatches.emptyIntPairs else ColumnBatches.emptyLongCounts,
+      )
+    else
+      val buckets = ColumnGroup.splitByKey(parts, fields, 0, width, workers)
+      MorselScheduler.map(buckets, workers) { (_, bucket) =>
+        val (_, folded) = WideGroup.aggregate(Vector(bucket), fields, 0, 0)
+        narrowCounts(folded, intArm)
+      }
+
+  /**
+   * The kernel's `[key, count, sum, min, max]` output as the published `(key, Int32 count)`. The
+   * sum, min, and max of the key column the bundle also computes are dropped, and the narrowing is
+   * the two's-complement `Long` to `Int` wrap; the key column is retained as it is.
+   */
+  private def narrowCounts(folded: ColumnBatch, intArm: Boolean): ColumnBatch =
+    val length = folded.length
+    val counts = ColumnHash.int64At(folded, 1)
+    val narrowed = Array.tabulate(length)(row => counts.values(row).toInt)
+    val countColumn = Int32Column.of(narrowed, Validity.allValid(length), length)
+    if intArm then
+      new ColumnBatch(
+        Vector(LogicalType.Int32, LogicalType.Int32),
+        Vector(ColumnHash.int32At(folded, 0), countColumn),
+        length,
+      )
+    else
+      new ColumnBatch(
+        Vector(LogicalType.Int64, LogicalType.Int32),
+        Vector(ColumnHash.int64At(folded, 0), countColumn),
+        length,
+      )

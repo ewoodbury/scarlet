@@ -528,6 +528,20 @@ object PhysicalPlanner:
     case plan if PlanJoin.isJoin(plan) => PlanJoin.lower(plan, lowerChild)
     case Plan.RelOp(Rel.Sort(_, _, Some(kind)), Vector(source)) =>
       PlanSort.lowerKind(kind, source, lowerPlan)
+    case Plan.RelOp(
+          Rel.Aggregate(Rel.ElemScan(_), Vector(0), measures, None),
+          Vector(source),
+        ) =>
+      // A typed count is the kindless group SQL writes for count(*). Over an int or long pair
+      // stack it lowers through the same arm SQL uses: the pair fields, then [[ColumnLower.lowerGroup]]
+      // with the plan's own keys and measures, so the kernel the SQL grouped count runs. Every
+      // other child keeps the typed count path.
+      lowerChild(source).flatMap { child =>
+        CountByGroup
+          .pairFields(child)
+          .flatMap(fields => ColumnLower.lowerGroup(child, fields, Vector(0), measures))
+          .orElse(PlanAggregate.planCount(source, lowerChild))
+      }
     case Plan.RelOp(Rel.Aggregate(_, _, _, Some(kind)), Vector(source)) =>
       kind match
         case AggKind.GroupByKey =>
