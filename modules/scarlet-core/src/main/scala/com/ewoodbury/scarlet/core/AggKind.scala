@@ -9,6 +9,9 @@ package com.ewoodbury.scarlet.core
 enum AggKind:
 
   case GroupByKey
+
+  // A physical tag only: no plan carries a kinded count, the typed count being the kindless
+  // group SQL writes. PlanAggregate and PlanJoin build it for the unmigrated count families.
   case CountByKey
   case ReduceByKey(fn: AnyRef)
   case CountSumInt

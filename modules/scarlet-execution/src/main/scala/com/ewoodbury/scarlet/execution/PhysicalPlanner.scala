@@ -568,11 +568,6 @@ object PhysicalPlanner:
       kind match
         case AggKind.GroupByKey =>
           lowerChild(source).flatMap(PlanAggregate.group)
-        case AggKind.CountByKey =>
-          // A kinded count does not lower: the typed count is the kindless group above, and no
-          // plan carries a kinded count. The physical CountByKey tag only rides on the nodes
-          // PlanAggregate and PlanJoin build for the string, int-long, boxed, and join families.
-          None
         case AggKind.ReduceByKey(fn) =>
           JoinProbeAggregate
             .lower(source, fn, lowerChild)
@@ -582,6 +577,10 @@ object PhysicalPlanner:
           PlanAggregate.planCountSum(source, kind, lowerChild)
         case AggKind.Extremum(minimum) =>
           PlanAggregate.planExtremum(source, minimum, lowerChild)
+        // A kinded count does not lower: no plan carries one any more, the typed count being the
+        // kindless group above. The AggKind.CountByKey case only exists as the physical tag
+        // PlanAggregate and PlanJoin build for the string, int-long, boxed, and join families.
+        case _ => None
     case Plan.RelOp(Rel.FilterOpaque(_, predicate, Some(pick)), Vector(source)) =>
       lowerChild(source).flatMap(op => PlanNarrow.slotFilter(op, pick, predicate))
     case Plan.RelOp(
