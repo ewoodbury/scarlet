@@ -529,20 +529,34 @@ object PhysicalPlanner:
   private def lowerChild(plan: Plan[_]): Option[PhysicalOp] =
     lowerPlan(plan).filter(PlanSort.acceptsAsChild)
 
+  /**
+   * A set op over a join sum stays on the row path. The sum stores a column form whose wide output
+   * `(k, count, sum)` is not the plan's `(Int, Long)` element, so a lowered set op would decode
+   * wide rows as the element.
+   */
+  private def setOpChildren(left: Plan[_], right: Plan[_]): Boolean =
+    !JoinedSum.matches(left) && !JoinedSum.matches(right)
+
   private def lowerPlanNode(plan: Plan[_]): Option[PhysicalOp] = plan match
     case Plan.RelOp(Rel.Union(_, _, Some(_)), Vector(left, right)) =>
       // A key map can still hold a null key. Union would publish it, and the pair decoder
-      // rejects a clear bit. That shape stays on the row path.
-      PlanSort.lower(left, right, lowerChild).filterNot(MapIntKey.inTree)
+      // rejects a clear bit. That shape stays on the row path. A join sum stores a column form
+      // whose wide output is not the plan's element, so a union above it stays on the row path.
+      PlanSort
+        .lower(left, right, lowerChild)
+        .filterNot(MapIntKey.inTree)
+        .filter(_ => setOpChildren(left, right))
     case Plan.RelOp(Rel.Distinct(_, Some(_)), Vector(source)) =>
       lowerChild(source).flatMap(PlanSort.apply)
     case Plan.RelOp(Rel.Intersect(_, _, all, Some(_)), Vector(left, right)) =>
       (lowerChild(left), lowerChild(right)) match
-        case (Some(leftOp), Some(rightOp)) => PlanSort.intersect(leftOp, rightOp, all)
+        case (Some(leftOp), Some(rightOp)) if setOpChildren(left, right) =>
+          PlanSort.intersect(leftOp, rightOp, all)
         case _ => None
     case Plan.RelOp(Rel.Except(_, _, all, Some(_)), Vector(left, right)) =>
       (lowerChild(left), lowerChild(right)) match
-        case (Some(leftOp), Some(rightOp)) => PlanSort.except(leftOp, rightOp, all)
+        case (Some(leftOp), Some(rightOp)) if setOpChildren(left, right) =>
+          PlanSort.except(leftOp, rightOp, all)
         case _ => None
     case plan if PlanJoin.isJoin(plan) => PlanJoin.lower(plan, lowerChild)
     case Plan.RelOp(Rel.Sort(_, _, Some(kind)), Vector(source)) =>
@@ -574,9 +588,7 @@ object PhysicalPlanner:
           // PlanAggregate and PlanJoin build for the string, int-long, boxed, and join families.
           None
         case AggKind.ReduceByKey(fn) =>
-          JoinProbeAggregate
-            .lower(source, fn, lowerChild)
-            .orElse(PlanAggregate.planReduce(source, fn, lowerChild))
+          PlanAggregate.planReduce(source, fn, lowerChild)
         case AggKind.CountSumInt | AggKind.CountSumLong | AggKind.CountSumString |
             AggKind.CountSumIntLong =>
           PlanAggregate.planCountSum(source, kind, lowerChild)
@@ -606,6 +618,7 @@ object PhysicalPlanner:
       PlanAggregate
         .project(source, 1, lowerChild)
         .orElse(countPickProjection(source, 1, lowerChild))
+    case plan if JoinedSum.matches(plan) => JoinedSum.lower(plan, lowerPlan)
     case Plan.RelOp(rel, sources) if sources.nonEmpty =>
       val (op, rest) = PhysicalPlanner.physical(rel, sources)
       if rest.nonEmpty then None else op

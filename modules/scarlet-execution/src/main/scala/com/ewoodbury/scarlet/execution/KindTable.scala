@@ -97,7 +97,6 @@ private[execution] object KindTable:
     case Sort(_, SortForm.SortByIntLongKey | SortForm.SortByIntLongValueDesc) =>
       PhysicalOp.Kind.Pairs
     case TypedJoin(_, _, choice, _, _) => JoinNode.outputKind(choice)
-    case JoinProbeSum(_, _, _) => PhysicalOp.Kind.IntLongSums
     case WideFilter(child, _, _) => child.kind
     case WideProject(child, _, _) => child.kind
     case WideSort(child, _) => child.kind
@@ -187,7 +186,6 @@ private[execution] object KindTable:
       Vector(LogicalType.Utf8Dict, LogicalType.Int64, LogicalType.Int64)
     case PhysicalOp.Kind.IntLongTriples | PhysicalOp.Kind.IntLongOuter =>
       Vector(LogicalType.Int32, LogicalType.Int64, LogicalType.Int64)
-    case PhysicalOp.Kind.IntLongSums => IntLong
     case PhysicalOp.Kind.GroupedInts => Vector(LogicalType.Int32, LogicalType.Int32)
     case PhysicalOp.Kind.GroupedLongs => Vector(LogicalType.Int64, LogicalType.Int64)
     case PhysicalOp.Kind.GroupedStrings => Vector(LogicalType.Utf8Dict, LogicalType.Int32)
@@ -215,24 +213,6 @@ private[execution] object KindTable:
    * invent a column vector.
    */
   val Grouped: Output = Output.Opaque("grouped values")
-
-  /**
-   * `(Int32, Int64)` written by [[PhysicalOp.JoinProbeSum]]. Both columns are
-   * [[NullPolicy.Present]].
-   *
-   * A null key is not a probe hit, and a null measured value adds as zero, so the case class does
-   * not publish a null. [[AssumedIntLong]] is those same types under [[NullPolicy.Nullable]],
-   * assumed for a triple [[PhysicalOp.Project]] whose function is not read. Both nodes have
-   * physical schema `(Int32, Int64)`. Sharing [[AssumedIntLong]] would make a binder treat the
-   * probe sum as that project. Present nulls keep the real columns and are not that alias.
-   */
-  val ProbeSum: Output =
-    Output.Columns(
-      Vector(
-        ColumnLayout(ColumnType.Int32, NullPolicy.Present),
-        ColumnLayout(ColumnType.Int64, NullPolicy.Present),
-      ),
-    )
 
   /** What `op` already determines. Does not call [[PhysicalPlanner.lower]]. */
   def known(op: PhysicalOp): Output = op match
@@ -293,8 +273,6 @@ private[execution] object KindTable:
       columns(node.kind)
     case node @ PhysicalOp.Agg(_, AggForm.StringHashAggregate, _) =>
       columns(node.kind)
-    case _: PhysicalOp.JoinProbeSum =>
-      ProbeSum
     case node @ PhysicalOp.Sort(_, SortForm.SortByIntKey) =>
       columns(node.kind)
     case node @ PhysicalOp.Sort(_, SortForm.SortByIntValueDesc) =>
@@ -448,7 +426,7 @@ private[execution] object KindTable:
    * True when collect should decode this root as an int-long sum.
    *
    * A non-reduce root, and a hash aggregate the binder did not tag
-   * [[KernelChoice.IntLongProjectSum]], are false. [[PhysicalOp.JoinProbeSum]] is false.
+   * [[KernelChoice.IntLongProjectSum]], are false.
    */
   def decodesAsIntLongSum(op: PhysicalOp): Boolean = op match
     case PhysicalOp.Agg(
@@ -464,7 +442,7 @@ private[execution] object KindTable:
    * pair.
    *
    * Grouped values are [[KindTable.Grouped]] and are [[scala.None]]. [[KindTable.AssumedIntLong]]
-   * and [[KindTable.ProbeSum]] are [[scala.None]]. Null policy is not part of the family.
+   * is [[scala.None]]. Null policy is not part of the family.
    */
   def pairArm(child: PhysicalOp): Option[PairArm] =
     known(child) match

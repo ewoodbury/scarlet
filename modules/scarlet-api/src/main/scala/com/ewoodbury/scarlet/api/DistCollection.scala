@@ -818,12 +818,13 @@ final case class DistCollection[A](plan: Plan[A]):
   /**
    * Sums the left value of an int inner join once per match, grouped by the join key.
    *
-   * The row path maps each match to `(key, left.toLong)` and adds with [[LongSum]]. A null key was
-   * already dropped by the join. A null left value unboxes to zero. An unhinted, shuffle-hash, or
-   * explicit sort-merge join updates that sum from the probe. Sort-merge is hash-partitioned on
-   * both sides and is not sorted. An explicit broadcast hint updates the same sum with no
-   * exchange: the left input stays the build. Outer joins and any other reducer stay on the row
-   * path.
+   * The plan stores the sum as a [[Rel.Aggregate]] over the wide [[Rel.Join]] of the two pair
+   * scans, so the column path lowers it onto the wide join and grouped sums SQL runs, and the
+   * per-side aggregates run on the int-key group kernel. An explicit broadcast hint keeps the
+   * broadcast join; every other hint joins by shuffle hash. A null key was already dropped by the
+   * join and never matches. A null left value that matches adds as zero, and a group whose matched
+   * values were all null publishes the zero a hand-written `toLong` unboxes to. A plan that is not
+   * an int inner join, and any kernel that declines, stays on the row path.
    */
   def sumJoinLeft(using ev: A =:= (Int, (Int, Int))): DistCollection[(Int, Long)] =
     sumJoinColumn(JoinSumColumn.Left)
@@ -835,9 +836,40 @@ final case class DistCollection[A](plan: Plan[A]):
   private def sumJoinColumn(column: JoinSumColumn)(using
       ev: A =:= (Int, (Int, Int)),
   ): DistCollection[(Int, Long)] =
-    DistCollection(
-      TypedAggregate.reduce(Plan.MapOp(plan, new JoinSumProjection[A](column, ev)), LongSum),
-    )
+    plan match
+      case Plan.RelOp(Rel.Join(_, _, _, _, _, false, JoinPlace.Inner, hint), sources)
+          if sources.size == 2 =>
+        val pair =
+          Schema(
+            Vector(
+              ColumnField("k", ColumnKind.Int32),
+              ColumnField("v", ColumnKind.Int32),
+            ),
+          )
+        DistCollection(
+          Plan.RelOp(
+            Rel.Aggregate(
+              Rel.Join(
+                Rel.Scan(pair),
+                Rel.Scan(pair),
+                JoinKey(0),
+                JoinKey(0),
+                Option.when(hint.contains(JoinHint.Broadcast))(true),
+                outer = false,
+                JoinPlace.Wide,
+                None,
+              ),
+              Vector(0),
+              Vector(Measure.Sum(if column eq JoinSumColumn.Left then 1 else 2)),
+              None,
+            ),
+            sources,
+          ),
+        )
+      case _ =>
+        DistCollection(
+          TypedAggregate.reduce(Plan.MapOp(plan, new JoinSumProjection[A](column, ev)), LongSum),
+        )
 
   /**
    * Transformation: Co-groups this collection with another collection by key, requiring a shuffle

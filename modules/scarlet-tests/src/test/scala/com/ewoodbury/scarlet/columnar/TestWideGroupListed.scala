@@ -11,7 +11,8 @@ import com.ewoodbury.scarlet.core.{ColumnField, ColumnKind, Measure}
  * key is dropped, a null measure counts but leaves sum, min, and max alone, and a present count is
  * zero for a key whose values are all null. A list with no key is one group on the same
  * accumulators. A list on one string key, or on two keys, uses the string, pair, or mixed key
- * table. Other lists stay on [[WideGroupList]].
+ * table. One int or long key with no measures is a count-only list on the same table. Other lists
+ * stay on [[WideGroupList]].
  */
 final class TestWideGroupListed extends AnyFlatSpec with Matchers:
 
@@ -73,12 +74,24 @@ final class TestWideGroupListed extends AnyFlatSpec with Matchers:
     }
   }
 
-  it should "leave a distinct, a float, three keys with a distinct, and one key with no measure to the list fold" in {
+  it should "leave a distinct, a float, and three keys with a distinct to the list fold" in {
     val f = fields(false) :+ ColumnField("d", ColumnKind.Float64)
     WideGroup.listed(Seq.empty, f, Vector(0), Vector(Measure.Distinct(1))).isEmpty shouldBe true
     WideGroup.listed(Seq.empty, f, Vector(0), Vector(Measure.Sum(4))).isEmpty shouldBe true
     WideGroup.listed(Seq.empty, f, Vector(0, 1, 3), Vector(Measure.Sum(2), Measure.Distinct(1))).isEmpty shouldBe true
-    WideGroup.listed(Seq.empty, f, Vector(0), Vector.empty[Measure]).isEmpty shouldBe true
+  }
+
+  it should "list a count-only group on one int or long key like the list fold" in {
+    Seq(false, true).foreach { longKey =>
+      val input = batches(longKey)
+      val (out, batch) =
+        WideGroup.listed(input, fields(longKey), Vector(0), Vector.empty[Measure]).get
+      val (expectedFields, expected) =
+        WideGroupList.aggregate(input, fields(longKey), Vector(0), Vector.empty[Measure])
+      out shouldBe expectedFields
+      batch.schema shouldBe expected.schema
+      rows(batch) shouldBe rows(expected)
+    }
   }
 
   it should "fold a global list (no key) into one group like the list fold, empty input too" in {

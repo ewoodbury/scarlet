@@ -29,7 +29,6 @@ class TestFoundationLock extends FoundationPaths:
       case _: Output.IntLongPairs => succeed
       case other => fail(s"expected Output.IntLongPairs, got $other")
     KindTable.known(root) should not be KindTable.AssumedIntLong
-    KindTable.known(root) should not be KindTable.ProbeSum
     PlanInfo.chooseCallsForTest should be > 0
     val rows = columnar {
       ColumnMetrics.withSink(new CountingSink) {

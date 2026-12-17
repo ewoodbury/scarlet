@@ -25,9 +25,8 @@ private[execution] object MapIntKey:
   /**
    * True when `op` still carries a key map. A parent that would publish that null key as a pair
    * declines. `keys` projects column 0 and `values` projects column 1, including one slot above
-   * the map. Neither projection is this decline. [[JoinProbeAggregate]] does not decline either:
-   * the exchange drops the key and the sum does not publish it. One key or value filter
-   * immediately above the map is [[slotAbove]], not a decline.
+   * the map. Neither projection is this decline. One key or value filter immediately above the map
+   * is [[slotAbove]], not a decline.
    */
   def inTree(op: PhysicalOp): Boolean = op match
     case _: PhysicalOp.MapKey => true

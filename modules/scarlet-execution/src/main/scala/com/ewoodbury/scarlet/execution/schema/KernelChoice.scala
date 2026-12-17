@@ -19,7 +19,6 @@ private[execution] enum KernelChoice:
   case IntHashAggregate, LongHashAggregate, StringHashAggregate
   case IntLongProjectSum
   case CountByKey, CountThroughProbe, CountSum
-  case JoinProbeSum
   case SortByIntKey, SortByIntValueDesc, SortByLongKey, SortByStringKey
   case GroupByKey, GroupedDecode
   case Dedupe

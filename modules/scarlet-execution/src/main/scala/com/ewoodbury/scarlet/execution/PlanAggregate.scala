@@ -29,7 +29,7 @@ private[execution] object PlanAggregate:
     )
 
   /**
-   * Today's `reduceByKey` after [[JoinProbeAggregate]] has declined.
+   * The `reduceByKey` plan node.
    *
    * `reducer` is the witness input. It is called only to tell long addition from any other
    * function, the same three points the int-long kernel uses. A cast that fails is not addition.
@@ -473,9 +473,9 @@ private[execution] object PlanAggregate:
         PhysicalOp.Kind.GroupedInts | PhysicalOp.Kind.GroupedStrings |
         PhysicalOp.Kind.GroupedLongs | PhysicalOp.Kind.LongOuter | PhysicalOp.Kind.StringOuter |
         PhysicalOp.Kind.CountSums | PhysicalOp.Kind.LongCountSums |
-        PhysicalOp.Kind.StringCountSums | PhysicalOp.Kind.IntLongSums |
-        PhysicalOp.Kind.GroupedIntLongs | PhysicalOp.Kind.IntLongTriples |
-        PhysicalOp.Kind.IntLongOuter | PhysicalOp.Kind.Float32s | PhysicalOp.Kind.Columns =>
+        PhysicalOp.Kind.StringCountSums | PhysicalOp.Kind.GroupedIntLongs |
+        PhysicalOp.Kind.IntLongTriples | PhysicalOp.Kind.IntLongOuter | PhysicalOp.Kind.Float32s |
+        PhysicalOp.Kind.Columns =>
       false
 
   private def mappedAlready(op: PhysicalOp): Boolean =

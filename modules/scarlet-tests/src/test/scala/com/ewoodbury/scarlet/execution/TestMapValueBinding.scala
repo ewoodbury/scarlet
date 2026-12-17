@@ -81,7 +81,6 @@ class TestMapValueBinding extends BindingSources:
       case other => fail(s"expected IntLongMapValue, got $other")
     root.schema shouldBe KindTable.IntLong
     KindTable.known(root) should not be KindTable.AssumedIntLong
-    KindTable.known(root) should not be KindTable.ProbeSum
   }
 
   it should "recognize apply$mcJI$sp without calling the function" in {

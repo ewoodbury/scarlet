@@ -737,6 +737,11 @@ object StageBuilder:
         // The executor refuses an element pipeline. The closures are the row plan.
         buildStagesFromPlan(ctx, PhysicalPlanner.rowPlan(rel, sources), builderMap, dependencies)
 
+      case plan if JoinedSum.matches(plan) =>
+        // The column form is only lowered by the join-sum dispatch. A stage above it runs the
+        // witnessed row plan the move replaced.
+        buildStagesFromPlan(ctx, JoinedSum.rowPlan(plan), builderMap, dependencies)
+
       case Plan.RelOp(rel, sources) if sources.nonEmpty =>
         val parts = PhysicalPlanner.partitions(rel, sources, ctx.query)
         val stageId = ctx.freshId()

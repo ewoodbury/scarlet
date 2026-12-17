@@ -102,7 +102,6 @@ class TestLayout extends AnyFlatSpec with Matchers:
         value.nullPolicy shouldBe NullPolicy.Nullable
       case other => fail(s"expected int-long pairs, got $other")
     KindTable.known(widened) should not be KindTable.AssumedIntLong
-    KindTable.known(widened) should not be KindTable.ProbeSum
     KindTable.known(PhysicalOp.Project(triples, (row: Int) => row)) shouldBe KindTable.AssumedIntLong
   }
 
@@ -179,12 +178,6 @@ class TestLayout extends AnyFlatSpec with Matchers:
       LogicalType.Int32,
       LogicalType.Int32,
     )
-    val probe = PhysicalOp.JoinProbeSum(pairs, pairs, PhysicalOp.ProbeMeasure.Left)
-    KindTable.known(probe) shouldBe KindTable.ProbeSum
-    KindTable.known(PhysicalOp.JoinProbeSum(pairs, pairs, PhysicalOp.ProbeMeasure.Right)) shouldBe
-      KindTable.ProbeSum
-    KindTable.ProbeSum should not be KindTable.AssumedIntLong
-    probe.schema shouldBe KindTable.IntLong
     KindTable.known(PhysicalOp.Sort(pairs, SortForm.SortByIntKey)) shouldBe
       columns(LogicalType.Int32, LogicalType.Int32)
     KindTable.known(PhysicalOp.Sort(pairs, SortForm.SortByIntValueDesc)) shouldBe

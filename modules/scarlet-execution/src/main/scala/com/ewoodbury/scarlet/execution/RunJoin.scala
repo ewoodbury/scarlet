@@ -523,49 +523,6 @@ private[execution] object RunJoin:
     val (build, probe, slice) = sides(leftOp, rightOp, preserveAbsence, ordinals)
     JoinProbeAggregate.projectedVisit(build, probe, slice, mapper)
 
-  /**
-   * Grouped sum of one join column. The exchange matches [[inner]]. Match columns are not written.
-   * An over-budget build bucket declines inside [[ColumnPipeline.sumInner]].
-   */
-  def sum(
-      leftOp: PhysicalOp,
-      rightOp: PhysicalOp,
-      measure: JoinProbeSum.Measure,
-      ordinals: Set[Int],
-  ): Vector[ColumnBatch] =
-    val width = PhysicalPlanner.shuffleWidth
-    val workers = PhysicalPlanner.parallelism
-    val batchSize = PhysicalPlanner.batchSize
-    val build = arm(leftOp, None, false, ordinals)
-    val probe = arm(rightOp, None, false, ordinals)
-    if (build.slice && probe.slice) then
-      ColumnPipeline.sumInner(build.batches, probe.batches, width, workers, batchSize, measure)
-    else ColumnPipeline.sumInner(build.input, probe.input, width, workers, measure)
-
-  /**
-   * Broadcast grouped sum. The left input is the build and the right input is the probe, so
-   * [[JoinProbeSum.Measure.Left]] is the left column. There is no exchange.
-   * [[JoinProbeSum.sumBroadcast]] checks `broadcastBuildBudgetBytes` before it concatenates or
-   * calls [[JoinProbeSum.sum]]. [[ColumnPipeline.broadcastJoin]] is not called, and the match
-   * columns are not written.
-   */
-  def broadcastSum(
-      leftOp: PhysicalOp,
-      rightOp: PhysicalOp,
-      measure: JoinProbeSum.Measure,
-      ordinals: Set[Int],
-  ): Vector[ColumnBatch] =
-    val build = dense(arm(leftOp, None, false, ordinals))
-    val probe = dense(arm(rightOp, None, false, ordinals))
-    Vector(
-      JoinProbeSum.sumBroadcast(
-        build,
-        probe,
-        PhysicalPlanner.activeConf.broadcastBuildBudgetBytes,
-        measure,
-      ),
-    )
-
   private def sides(
       leftOp: PhysicalOp,
       rightOp: PhysicalOp,
@@ -575,10 +532,6 @@ private[execution] object RunJoin:
     val build = arm(leftOp, None, preserveAbsence, ordinals)
     val probe = arm(rightOp, None, preserveAbsence, ordinals)
     (build.input, probe.input, build.slice && probe.slice)
-
-  private def dense(armed: Armed): Vector[ColumnBatch] = armed.input match
-    case JoinInput.Dense(batches) => batches
-    case JoinInput.Selected(parts) => parts.map(Selection.materialize)
 
   private final case class Armed(
       input: JoinInput,

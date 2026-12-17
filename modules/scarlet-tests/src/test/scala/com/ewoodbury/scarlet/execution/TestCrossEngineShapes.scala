@@ -182,7 +182,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
       )
 
     PhysicalPlanner.lower(aggregated.plan).map(_.shape) shouldBe Some(
-      "JoinProbeSumLeft(Exchange(FilterValue(FilterKey(Scan))), Exchange(FilterValue(FilterKey(Scan))))",
+      "WideCompute(WideHashJoin(WideGroupList(Scan),WideGroupList(WideProject(Scan))))",
     )
     PhysicalPlanner.partitioning(aggregated.plan).isDefined shouldBe true
     TypedActs.tryRun(aggregated.plan).isDefined shouldBe true
@@ -224,7 +224,6 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
     val countedOp = PhysicalPlanner.lower(counted.plan).get
     countedOp.shape should include("CountByKey(Exchange(Project(HashJoin")
     countedOp.shape should not include "SortMergeJoin"
-    countedOp.shape should not include "JoinProbeSum"
     TypedActs.tryRun(counted.plan).isDefined shouldBe true
     JoinWriteRuns.resetRunsForTest()
     HashCount.resetByKeyForTest()
@@ -334,7 +333,6 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
     val sortCountOp = PhysicalPlanner.lower(sortCount.plan).get
     sortCountOp.shape should include("CountByKey(Exchange(Project(HashJoin")
     sortCountOp.shape should not include "SortMergeJoin"
-    sortCountOp.shape should not include "JoinProbeSum"
     TypedActs.tryRun(sortCount.plan).isDefined shouldBe true
     Task.resetSortMergeJoinRunsForTest()
     JoinWriteRuns.resetRunsForTest()
@@ -832,7 +830,6 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
     shape should include("HashJoin")
     shape should not include "SortMergeJoin"
     shape should not include "BroadcastJoin"
-    shape should not include "JoinProbeSum"
     TypedActs.tryRun(counted.plan).isDefined shouldBe true
     Task.resetSortMergeJoinRunsForTest()
     JoinWriteRuns.resetRunsForTest()

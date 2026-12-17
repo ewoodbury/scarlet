@@ -166,7 +166,6 @@ class TestTypeCoverage
       PhysicalOp.Kind.LongOuter,
       PhysicalOp.Kind.StringOuter,
       PhysicalOp.Kind.CountSums,
-      PhysicalOp.Kind.IntLongSums,
       PhysicalOp.Kind.GroupedIntLongs,
       PhysicalOp.Kind.LongCountSums,
       PhysicalOp.Kind.StringCountSums,

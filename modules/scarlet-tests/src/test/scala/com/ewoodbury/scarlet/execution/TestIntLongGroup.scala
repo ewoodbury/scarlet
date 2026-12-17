@@ -5,7 +5,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink}
+import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
 import com.ewoodbury.scarlet.execution.SuiteFixtures.nullKeys
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
@@ -89,6 +89,38 @@ class TestIntLongGroup extends AnyFlatSpec with Matchers with SingleThreadColumn
     PhysicalPlanner
       .lower(widened.reduceByKey[Int, Long]((left: Long, _: Long) => left).plan)
       .map(_.shape) shouldBe Some("IntLongHashAggregate(Exchange(IntLongMapValue(Scan)))")
+  }
+
+  "decodeIntLongSums" should "reject a hole in a key or value" in {
+    val present = new ColumnBatch(
+      Vector(LogicalType.Int32, LogicalType.Int64),
+      Vector(
+        Int32Column.of(Array(1, 2), Validity.allValid(2), 2),
+        Int64Column.of(Array(10L, 20L), Validity.allValid(2), 2),
+      ),
+      2,
+    )
+    RunNarrow.decodeIntLongSums(present) shouldBe Vector((1, 10L), (2, 20L))
+
+    val hole = new ColumnBatch(
+      Vector(LogicalType.Int32, LogicalType.Int64),
+      Vector(
+        Int32Column.of(Array(1, 0), Validity.pack(2, row => row == 0), 2),
+        Int64Column.of(Array(10L, 0L), Validity.allValid(2), 2),
+      ),
+      2,
+    )
+    an[IllegalArgumentException] should be thrownBy RunNarrow.decodeIntLongSums(hole)
+
+    val valueHole = new ColumnBatch(
+      Vector(LogicalType.Int32, LogicalType.Int64),
+      Vector(
+        Int32Column.of(Array(1, 2), Validity.allValid(2), 2),
+        Int64Column.of(Array(10L, 0L), Validity.pack(2, row => row == 0), 2),
+      ),
+      2,
+    )
+    an[IllegalArgumentException] should be thrownBy RunNarrow.decodeIntLongSums(valueHole)
   }
 
   /**

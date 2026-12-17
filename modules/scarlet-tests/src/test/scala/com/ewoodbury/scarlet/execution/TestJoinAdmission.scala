@@ -24,7 +24,8 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * that join is [[KernelChoice.CountThroughProbe]] and matches the row checksum. `reduceByKey` that
  * adds longs reads the project above the join and is [[KernelChoice.IntLongProjectSum]]. Any other
  * reducer on that project does not lower. An outer join and a source [[ScanLowering]] would refuse
- * are [[scala.None]] from the null policy. `sumJoinLeft` stays [[KernelChoice.JoinProbeSum]].
+ * are [[scala.None]] from the null policy. `sumJoinLeft` lowers onto the wide join and group
+ * operators the SQL path runs.
  */
 class TestJoinAdmission
     extends AnyFlatSpec
@@ -167,12 +168,13 @@ class TestJoinAdmission
     PhysicalPlanner.lower(refused.join(right).countByKey.plan).shouldBeEmpty
   }
 
-  "sumJoinLeft" should "stay JoinProbeSum" in {
+  "sumJoinLeft" should "lower onto the wide join and group operators" in {
     val left = pairs(Array(1, 2), Array(10, 20))
     val right = pairs(Array(1, 2), Array(100, 200))
     val summed = left.join(right).sumJoinLeft
     val root = published(summed.plan)
-    root.shape shouldBe "JoinProbeSumLeft(Exchange(Scan), Exchange(Scan))"
+    root.shape shouldBe
+      "WideCompute(WideHashJoin(WideGroupList(Scan),WideGroupList(WideProject(Scan))))"
     summed.collect().toMap shouldBe row(summed.collect().toMap)
   }
 
