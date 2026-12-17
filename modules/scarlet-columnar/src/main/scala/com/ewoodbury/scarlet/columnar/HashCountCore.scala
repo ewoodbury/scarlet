@@ -158,7 +158,7 @@ private[scarlet] abstract class HashCountCore:
    * an occupancy byte, and a slot index. The source value column is not included. Zero rows
    * publish an empty batch and allocate nothing, so the estimate is zero.
    */
-  private[columnar] final def inputRowBytes(rows: Long): Long =
+  private[scarlet] final def inputRowBytes(rows: Long): Long =
     if (rows <= 0L) then 0L
     else
       val capped = if (rows > Int.MaxValue.toLong) Int.MaxValue else rows.toInt

@@ -234,6 +234,11 @@ object Operation {
         // Already hash-partitioned at the default shuffle width.
         upstreamPartitioning.exists(_.isHashPartitioned(conf.defaultShufflePartitions))
 
+      case Plan.RelOp(Rel.Aggregate(Rel.ElemScan(_), Vector(0), _, None), _) =>
+        // A kindless typed count is the group SQL writes for count(*): one key column over the
+        // pair stack, so the same hash-partition bypass as the kinded aggregate above.
+        upstreamPartitioning.exists(_.isHashPartitioned(conf.defaultShufflePartitions))
+
       case pby: Plan.PartitionByOp[_, _] =>
         upstreamPartitioning.exists(_.isHashPartitioned(pby.numPartitions))
 

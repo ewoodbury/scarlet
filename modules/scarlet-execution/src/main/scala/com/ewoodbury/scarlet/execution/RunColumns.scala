@@ -1,10 +1,12 @@
 package com.ewoodbury.scarlet.execution
 
+import java.util.concurrent.atomic.AtomicInteger
+
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.*
 
 import Executor.{Columns, Piece, Tree, eval, inPieces}
-import NarrowPipeline.Step
+import NarrowPipeline.{PairOp, Step}
 
 /**
  * The interpret arms of [[Executor]] and the fused column folds. [[interpret]] walks a lowered
@@ -116,6 +118,10 @@ private[execution] object RunColumns:
             preserveAbsence = preserveAbsence,
             ordinals = ordinals,
           )
+    case PhysicalOp.Column(group: PhysicalOp.WideGroup, ordinal) if CountByGroup.decodes(group) =>
+      // The keys or values pick over a typed count: one column of the pair columns the bridge
+      // publishes. The binder does not tag a wide group, so the planner routes this shape here.
+      CountByGroup.project(group, ordinal, selectedPartition, preserveAbsence, ordinals)
     case PhysicalOp.Column(child, 0) =>
       RunNarrow.pairProjection(
         child,
@@ -150,6 +156,10 @@ private[execution] object RunColumns:
         interpretAt(child, selectedPartition, preserveAbsence, ordinals),
         mapper,
       )
+    case group: PhysicalOp.WideGroup if CountByGroup.decodes(group) =>
+      // A typed count over a pair stack: the SQL grouped-count operator, bridged to the pair
+      // columns under it. A wide group never reaches this arm; it runs through the compiled tree.
+      CountByGroup.columns(group, selectedPartition, preserveAbsence, ordinals)
     case _: PhysicalOp.Agg =>
       RunAggregate.run(op, selectedPartition, preserveAbsence, ordinals)
     case PhysicalOp.TypedJoin(leftChild, rightChild, choice, buildSide, hint) =>
@@ -215,6 +225,14 @@ private[execution] object RunColumns:
    */
   private val FoldRows = 1L << 15
 
+  /** Fused group folds since the last [[resetFoldedGroupsForTest]], wide and typed pair alike. */
+  private val foldedGroups = new AtomicInteger(0)
+
+  private[execution] def foldedGroupsForTest: Int = foldedGroups.get()
+
+  private[execution] def resetFoldedGroupsForTest(): Unit =
+    foldedGroups.set(0)
+
   private[execution] def foldGroup(
       scan: PhysicalOp.Scan,
       steps: Vector[Step],
@@ -233,28 +251,210 @@ private[execution] object RunColumns:
       keyField <- narrowed.lift(key).filter(wide)
       measureField <- narrowed.lift(measure).filter(wide)
       out <- WideAggregate.output(narrowed, key, measure)
-    yield query.memory.withReservation(estimate) {
-      val intKey = keyField.kind == ColumnKind.Int32
-      val tables = inPieces(scan.partitions, query) { (slice, from, until) =>
-        val table = new WideGroup.Keys(intKey, measureField.kind)
-        if !NarrowPipeline.fold(slice.fields, slice.batch, steps, key, measure, from, until, table)
-        then throw new IllegalStateException("a fused group's narrow pass did not fold")
-        table
-      }.flatten
-      val batch = tables
-        .reduceOption(_.merge(_))
-        .getOrElse(new WideGroup.Keys(intKey, measureField.kind))
-        .emit()
-      val width = math.max(query.conf.defaultShufflePartitions, 1)
-      val par = math.max(query.conf.threadPoolSize, 1)
-      val split =
-        if batch.length == 0 then Vector.empty
-        else ColumnGroup.splitByKey(Vector(batch), out, 0, width, par)
-      (0 until width).map { index =>
-        val bucket = split.lift(index).getOrElse(ColumnSlices.empty(out))
-        Partition(Seq(WideColumnExchange.ColumnSlice(out, bucket)))
+    yield
+      val _ = foldedGroups.incrementAndGet()
+      query.memory.withReservation(estimate) {
+        val intKey = keyField.kind == ColumnKind.Int32
+        val tables = inPieces(scan.partitions, query) { (slice, from, until) =>
+          val table = new WideGroup.Keys(intKey, measureField.kind)
+          if !NarrowPipeline.fold(
+              slice.fields,
+              slice.batch,
+              steps,
+              key,
+              measure,
+              from,
+              until,
+              table,
+            )
+          then throw new IllegalStateException("a fused group's narrow pass did not fold")
+          table
+        }.flatten
+        val batch = tables
+          .reduceOption(_.merge(_))
+          .getOrElse(new WideGroup.Keys(intKey, measureField.kind))
+          .emit()
+        val width = math.max(query.conf.defaultShufflePartitions, 1)
+        val par = math.max(query.conf.threadPoolSize, 1)
+        val split =
+          if batch.length == 0 then Vector.empty
+          else ColumnGroup.splitByKey(Vector(batch), out, 0, width, par)
+        (0 until width).map { index =>
+          val bucket = split.lift(index).getOrElse(ColumnSlices.empty(out))
+          Partition(Seq(WideColumnExchange.ColumnSlice(out, bucket)))
+        }
       }
+
+  /**
+   * A typed count over a compiled pair stack: every stripe of every partition folds into the group
+   * kernel's own key table ([[WideGroup.Keys]]) on the query's pool through
+   * [[NarrowPipeline.foldPairs]], the tables merge, and the merged groups emit once. The stripe
+   * wraps the partition's owned arrays, so nothing of the input is copied out or exchanged. The
+   * [[FoldRows]] threshold and the spill estimate are [[foldGroup]]'s, and below them this is
+   * [[scala.None]] and the staged count path runs. A partition that is not an owned primitive pair
+   * array is [[scala.None]] too: the staged path encodes those.
+   */
+  private[execution] def foldPairGroup(
+      tree: Tree,
+      query: QueryContext,
+  ): Option[ColumnBatch] = tree match
+    case Tree.Chain(Tree.Scan(scan), pieces) =>
+      val (pairs, rest) = pieces.span { case Piece.Pair(_) => true; case _ => false }
+      rest match
+        case Vector(Piece.Group(key, measure, None, None, None)) =>
+          val rows = scan.partitions.iterator.map(_.data.size.toLong).sum
+          val estimate =
+            WideGroupSpill.retainedBytes(math.min(rows, Int.MaxValue.toLong).toInt, 2)
+          if rows >= FoldRows && !query.memory.shouldSpill(estimate) then
+            val workers = math.max(query.conf.threadPoolSize, 1)
+            // The piece policy of [[Executor.inPieces]]: a partition is cut when it is longer
+            // than the span, into pieces of about `rows / workers` rows, at least `PieceRows`.
+            // The typed pair fold cuts its stripes the way SQL's fused group cuts its pieces.
+            val span = math.max(Executor.PieceRows.toLong, rows / workers + 1)
+            foldPairStripes(
+              scan,
+              pairs.collect { case Piece.Pair(op) => op },
+              key,
+              measure,
+              workers,
+              span,
+            )
+              .map { merged =>
+                val _ = foldedGroups.incrementAndGet()
+                merged
+              }
+          else None
+        case _ => None
+    case _ => None
+
+  private def foldPairStripes(
+      scan: PhysicalOp.Scan,
+      ops: Vector[PairOp],
+      key: Int,
+      measure: Int,
+      workers: Int,
+      span: Long,
+  ): Option[ColumnBatch] =
+    scan.sourceKind match
+      case PhysicalOp.Kind.Pairs =>
+        val arrays = scan.partitions.toVector.map { partition =>
+          partition.data match
+            case arrays: IntPairArrays => Some((arrays.keys, arrays.values))
+            case _ => None
+        }
+        if arrays.forall(_.isDefined) then
+          Some(foldIntStripes(arrays.flatten, ops, key, measure, workers, span))
+        else None
+      case PhysicalOp.Kind.LongPairs =>
+        val arrays = scan.partitions.toVector.map { partition =>
+          partition.data match
+            case arrays: LongPairArrays => Some((arrays.keys, arrays.values))
+            case _ => None
+        }
+        if arrays.forall(_.isDefined) then
+          Some(foldLongStripes(arrays.flatten, ops, key, measure, workers, span))
+        else None
+      case _ => None
+
+  private def foldIntStripes(
+      arrays: Vector[(Array[Int], Array[Int])],
+      ops: Vector[PairOp],
+      key: Int,
+      measure: Int,
+      workers: Int,
+      span: Long,
+  ): ColumnBatch =
+    val stripes: Vector[(ColumnBatch, Int, Int)] = arrays.flatMap { (keys, values) =>
+      val length = keys.length
+      if length == 0 then Vector.empty
+      else
+        // The wrap retains the partition arrays; the fold writes only chunk scratch.
+        val all = Validity.allValid(length)
+        val batch = new ColumnBatch(
+          IntPairSchema,
+          Vector(Int32Column.of(keys, all, length), Int32Column.of(values, all, length)),
+          length,
+        )
+        stripeWindows(batch, length, span)
     }
+    foldStripes(
+      stripes,
+      ops,
+      key,
+      measure,
+      workers,
+      () => new WideGroup.Keys(true, ColumnKind.Int32),
+    )
+
+  private def foldLongStripes(
+      arrays: Vector[(Array[Long], Array[Long])],
+      ops: Vector[PairOp],
+      key: Int,
+      measure: Int,
+      workers: Int,
+      span: Long,
+  ): ColumnBatch =
+    val stripes: Vector[(ColumnBatch, Int, Int)] = arrays.flatMap { (keys, values) =>
+      val length = keys.length
+      if length == 0 then Vector.empty
+      else
+        val all = Validity.allValid(length)
+        val batch = new ColumnBatch(
+          LongPairSchema,
+          Vector(Int64Column.of(keys, all, length), Int64Column.of(values, all, length)),
+          length,
+        )
+        stripeWindows(batch, length, span)
+    }
+    foldStripes(
+      stripes,
+      ops,
+      key,
+      measure,
+      workers,
+      () => new WideGroup.Keys(false, ColumnKind.Int64),
+    )
+
+  /**
+   * The contiguous windows of one batch the [[Executor.inPieces]] span policy cuts: the whole
+   * batch when it is not longer than `span`, else pieces of `span` rows in source order, the last
+   * one shorter.
+   */
+  private def stripeWindows(
+      batch: ColumnBatch,
+      length: Int,
+      span: Long,
+  ): Vector[(ColumnBatch, Int, Int)] =
+    if length.toLong <= span then Vector((batch, 0, length))
+    else
+      val step = span.toInt
+      Vector.tabulate((length + step - 1) / step) { piece =>
+        val from = piece * step
+        (batch, from, math.min(length, from + step))
+      }
+
+  private def foldStripes(
+      stripes: Vector[(ColumnBatch, Int, Int)],
+      ops: Vector[PairOp],
+      key: Int,
+      measure: Int,
+      workers: Int,
+      open: () => WideGroup.Keys,
+  ): ColumnBatch =
+    val tables = MorselScheduler.map(stripes, workers) { (_, stripe) =>
+      val (batch, from, until) = stripe
+      val table = open()
+      NarrowPipeline.foldPairs(batch, ops.toList, key, measure, from, until, table)
+      table
+    }
+    tables
+      .reduceOption((left, right) => left.merge(right))
+      .getOrElse(open())
+      .emit()
+
+  private val IntPairSchema = Vector(LogicalType.Int32, LogicalType.Int32)
+
+  private val LongPairSchema = Vector(LogicalType.Int64, LogicalType.Int64)
 
   /**
    * `order by value desc, key limit count` over two int columns right after the scan's narrow

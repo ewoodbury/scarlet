@@ -7,45 +7,16 @@ import RunColumns.interpretAt
 import RunNarrow.{longPairsOf, pairsOf}
 
 /**
- * Int, long, and string `countByKey`.
+ * Int, long, and string `countByKey` on the stacks the SQL grouped-count bridge does not decode.
  *
- * An int-pair stack of key and value slot atoms is counted by [[FoldedCount]]: the predicates run
- * inside the key scan and no survivor index is built. An owned int-pair scan is hashed from those
- * arrays. The encoded copy remains for a boxed row, a null, a sort, and a budget miss. One
- * `mapValues` above that source is skipped when its child is not a map: the keys are unchanged, so
- * the scan reads the source key column and does not run the value function. A `mapIntKey` changes
- * the key. Int-slot filters under that one map are counted from the source: the function runs once
- * on each present survivor and is not inspected. A null key is dropped and is not passed in. One
- * key or value slot above that map is applied after the function. A key slot sees the mapped key
- * and is not called on a null. A value slot sees the original value. The mapped pair batch is not
- * published. A [[Plan.MapOp]] that is a pair [[PhysicalOp.Project]] is counted from that project's
- * input morsels. The interpreter's adapter runs on every row, including a null key, and only the
- * projected key is stored. The pair batch is not published. The function is not inspected. A
- * filter above an int project, a flatMap, and a mapPartitions stay on the interpreted path. A
- * long-pair [[PhysicalOp.Project]] uses [[LongPairProject]] the same way and does not publish the
- * pair batch. One key or value slot above that long project is counted from the project's input:
- * filters under the project stay a survivor index, and the slot is applied to the projected key. A
- * null projected value still counts. A second slot, a whole-row filter above the project, and a
- * second map stay interpreted. [[LongHashCount.byKey]] counts a long scan or filter and does not
- * see that project or that slot. Two or more key or value slots above one long `mapValues` call
- * [[LongHashCount.byKeySelected]]. [[LongHashCount.byKey]] does not run for that stack. One
- * string-pair [[PhysicalOp.Project]] on a scan or a string-pair filter stack is counted from that
- * project's input. The adapter runs on every row, including a null key, and only a present
- * projected key is stored. Each partial owns its dictionary. The pair batch is not published, and
- * [[StringHashCount.byKey]] is not called. The function is not inspected. A null projected value
- * still counts. One key or value slot above that project is counted from the project's input. The
- * adapter runs on every row, including a null key. The slot is applied to the projected pair. A
- * null projected key is dropped and the key predicate is not called. A null projected value still
- * counts when the slot keeps the key, and a value predicate is not called on it. The pair batch is
- * not published, and [[StringHashCount.byKey]] is not called. A second map stays on the published
- * path. A second slot above the project does not lower. Two or more slots above one string
- * `mapValues` call [[StringHashCount.byKeySelected]]. No filters, a whole-row or string step, a
- * non-int slot, and a null component the encoder throws on stay on the old path. That path
- * partial-counts survivor ids, including one row, key, or value filter. A scan and a non-pair
- * child stay on the dense count. The value column is not read on that path, so a null value still
- * counts. A long count publishes [[Columns.LongCounts]]. A string count publishes
- * [[Columns.StringPairs]]. The stored count is an `Int`. A null string key is dropped and `""` is
- * kept.
+ * A typed int-pair count over a stack [[CountByGroup]] decodes runs the SQL grouped-count kernel;
+ * what reaches this arm is either a pair [[PhysicalOp.Project]] — counted from that project's
+ * input morsels, where [[IntPairProject.adapt]] runs on every row, including a null key, and only
+ * the projected key is stored — or a boxed source and the rest of the families, hashed from the
+ * interpreted pairs by [[HashCount]]. The value column is not read, so a null value still counts,
+ * and a null key is dropped. A long count publishes [[Columns.LongCounts]]; a string count
+ * publishes [[Columns.StringPairs]]. The stored count is an `Int`. A null string key is dropped
+ * and `""` is kept.
  */
 private[execution] object RunCount:
 
@@ -61,13 +32,10 @@ private[execution] object RunCount:
     import in.{batchSize, width, workers}
     KindTable.requirePair(child, "countByKey") match
       case KindTable.PairArm.IntPairs =>
-        val counted = tryFold(in) match
-          case Some(folded) => folded
+        val counted = countProjected(in) match
+          case Some(projected) => projected
           case None =>
-            countProjected(in) match
-              case Some(projected) => projected
-              case None =>
-                countedFromBatches(in)
+            countedFromBatches(in)
         Columns.Pairs(counted)
       case KindTable.PairArm.LongPairs =>
         val counted = countAboveProjectedLong(in) match
@@ -118,119 +86,6 @@ private[execution] object RunCount:
         throw new IllegalStateException(
           s"distinct key count expected int pairs, found $other",
         )
-
-  /**
-   * True when [[tryFold]] has a source scan, or a pair project is counted without its batch. That
-   * is a non-empty int slot stack whose child is not a map, one `mapValues` whose child is not a
-   * map, one `mapIntKey` whose filters are int slots and whose child is not a map, or one pair
-   * [[Plan.MapOp]]. A value or row filter above the value map, a second map under a `mapIntKey`,
-   * and a dense scan with no map are false. Budget, a null sort key, and a null the encoder throws
-   * are decided in [[columns]], which returns to the index path.
-   */
-  private[execution] def folds(child: PhysicalOp, ordinals: Set[Int]): Boolean =
-    foldTarget(child, ordinals).nonEmpty || mappedKey(
-      child,
-      ordinals,
-    ).nonEmpty || mappedAbove(child, ordinals).nonEmpty || pairProject(
-      child,
-    ).nonEmpty
-
-  private def tryFold(in: KeyedIn): Option[Vector[ColumnBatch]] =
-    import in.*
-    val above = mappedAbove(child, ordinals).flatMap { (op, steps, fn, slot) =>
-      ownedPairs(op) match
-        case Some(parts) =>
-          MappedAboveCount.countOwned(parts, steps, slot, fn, width, workers, batchSize)
-        case None =>
-          scanned(op, selectedPartition, preserveAbsence, ordinals).flatMap { (under, batches) =>
-            if (KeyedPeel.sortDropsNullKey(under, batches)) then None
-            else MappedAboveCount.count(batches, steps, slot, fn, width, workers, batchSize)
-          }
-    }
-    above
-      .orElse {
-        val mapped = mappedKey(child, ordinals).flatMap { (op, steps, fn) =>
-          ownedPairs(op) match
-            case Some(parts) =>
-              FoldedCount.countOwnedMapped(parts, steps, fn, width, workers, batchSize)
-            case None =>
-              scanned(op, selectedPartition, preserveAbsence, ordinals).flatMap {
-                (under, batches) =>
-                  if (KeyedPeel.sortDropsNullKey(under, batches)) then None
-                  else FoldedCount.countMapped(batches, steps, fn, width, workers, batchSize)
-              }
-        }
-        mapped
-      }
-      .orElse {
-        foldTarget(child, ordinals).flatMap { (op, steps) =>
-          ownedPairs(op) match
-            case Some(parts) => countOwned(parts, steps, width, workers, batchSize)
-            case None =>
-              scanned(op, selectedPartition, preserveAbsence, ordinals).flatMap {
-                (under, batches) =>
-                  if (KeyedPeel.sortDropsNullKey(under, batches)) then None
-                  else countEncoded(batches, steps, width, workers, batchSize)
-              }
-        }
-      }
-
-  /**
-   * One `mapIntKey` over an int-slot filter stack. The filters stay on the source. The function is
-   * the witness and is not read here. `None` when a second map sits under the filters, or when the
-   * steps are not int slots.
-   */
-  private def mappedKey(
-      child: PhysicalOp,
-      ordinals: Set[Int],
-  ): Option[(PhysicalOp, List[Selection.Step], Int => Int)] =
-    child match
-      case PhysicalOp.MapKey(mapped, fn) =>
-        val underOp = PredicatePlan.childOf(mapped)
-        if (KeyedPeel.pastMap(underOp)) then None
-        else admitted(mapped, ordinals).map(steps => (underOp, steps, fn))
-      case _ => None
-
-  /**
-   * One key or value slot above one `mapIntKey`. Steps under the map stay on the source and may be
-   * empty. The slot above the map is applied after the key function. `None` when a second map sits
-   * under the filters, or when a step is not an int slot. Neither function is read.
-   */
-  private def mappedAbove(
-      child: PhysicalOp,
-      ordinals: Set[Int],
-  ): Option[(PhysicalOp, List[Selection.Step], Int => Int, Selection.Step)] =
-    KeyedPeel.underSlot(child).flatMap {
-      case PhysicalOp.MapKey(mapped, fn) =>
-        val underOp = PredicatePlan.childOf(mapped)
-        if (KeyedPeel.pastMap(underOp)) then None
-        else
-          underSlots(mapped, ordinals).flatMap { steps =>
-            oneSlot(child, ordinals).map(slot => (underOp, steps, fn, slot))
-          }
-      case _ => None
-    }
-
-  /** Steps under the map. `Some(Nil)` when the child is not a filter. */
-  private def underSlots(
-      op: PhysicalOp,
-      ordinals: Set[Int],
-  ): Option[List[Selection.Step]] =
-    PredicatePlan.compile(op) match
-      case None => Some(Nil)
-      case Some(compiled) =>
-        slotList(compiled, ordinals).filter(steps => FoldedCount.admitsUnmapped(steps))
-
-  /** The one slot above the map. */
-  private def oneSlot(
-      child: PhysicalOp,
-      ordinals: Set[Int],
-  ): Option[Selection.Step] =
-    PredicatePlan.compile(child).flatMap { compiled =>
-      slotList(compiled, ordinals) match
-        case Some(step :: Nil) => Some(step)
-        case _ => None
-    }
 
   /**
    * One pair [[Plan.MapOp]]. The input of the project is interpreted, then each morsel is counted
@@ -474,149 +329,3 @@ private[execution] object RunCount:
             pairsOf(in.interpret),
           )
         HashCount.byKey(batches, width, workers, batchSize)
-
-  /** Fully present int pairs. Anything else, including one boxed partition, stays on encode. */
-  private def ownedPairs(
-      op: PhysicalOp,
-  ): Option[Vector[(Array[Int], Array[Int])]] =
-    import com.ewoodbury.scarlet.core.IntPairArrays
-
-    op match
-      case PhysicalOp.Scan(PhysicalOp.Kind.Pairs, partitions) =>
-        val owned = partitions.map { partition =>
-          partition.data match
-            case pairs: IntPairArrays => Some((pairs.keys, pairs.values))
-            case _ => None
-        }
-        if (owned.forall(_.isDefined)) then Some(owned.flatten.toVector) else None
-      case _ => None
-
-  private def countOwned(
-      parts: Vector[(Array[Int], Array[Int])],
-      steps: List[Selection.Step],
-      width: Int,
-      workers: Int,
-      batchSize: Int,
-  ): Option[Vector[ColumnBatch]] =
-    if (steps.isEmpty) then FoldedCount.countOwnedUnmapped(parts, steps, width, workers, batchSize)
-    else FoldedCount.countOwned(parts, steps, width, workers, batchSize)
-
-  private def countEncoded(
-      batches: Vector[ColumnBatch],
-      steps: List[Selection.Step],
-      width: Int,
-      workers: Int,
-      batchSize: Int,
-  ): Option[Vector[ColumnBatch]] =
-    if (steps.isEmpty) then FoldedCount.countUnmapped(batches, steps, width, workers, batchSize)
-    else FoldedCount.count(batches, steps, width, workers, batchSize)
-
-  /**
-   * Plan under the filters, the physical child to scan, and the steps that apply to that scan. One
-   * A `mapValues` is removed when its child is not a map and every filter above it is an int key
-   * slot. The steps under the map stay, in source order, ahead of those key slots.
-   */
-  private def foldTarget(
-      child: PhysicalOp,
-      ordinals: Set[Int],
-  ): Option[(PhysicalOp, List[Selection.Step])] =
-    val underOp = PredicatePlan.childOf(child)
-    preserved(underOp, child, ordinals).orElse(
-      direct(underOp, child, ordinals),
-    )
-
-  private def direct(
-      underOp: PhysicalOp,
-      child: PhysicalOp,
-      ordinals: Set[Int],
-  ): Option[(PhysicalOp, List[Selection.Step])] =
-    if (KeyedPeel.pastMap(underOp)) then None
-    else admitted(child, ordinals).map(steps => (underOp, steps))
-
-  private def preserved(
-      underOp: PhysicalOp,
-      child: PhysicalOp,
-      ordinals: Set[Int],
-  ): Option[(PhysicalOp, List[Selection.Step])] =
-    keyPreserving(underOp).flatMap { baseOp =>
-      keySteps(child, ordinals).flatMap { above =>
-        stacked(baseOp, above, ordinals)
-      }
-    }
-
-  /** One `mapValues` whose child is not itself a map. The function is not read. */
-  private def keyPreserving(op: PhysicalOp): Option[PhysicalOp] =
-    op match
-      case PhysicalOp.MapValue(mapped, _) if !KeyedPeel.pastMap(mapped) => Some(mapped)
-      case _ => None
-
-  /**
-   * Int key slots above the map, nearest the source first. `Some(Nil)` when nothing sits above the
-   * map. `None` when a step would see the mapped value.
-   */
-  private def keySteps(
-      child: PhysicalOp,
-      ordinals: Set[Int],
-  ): Option[List[Selection.Step]] =
-    PredicatePlan.compile(child) match
-      case None => Some(Nil)
-      case Some(compiled) =>
-        slotList(compiled, ordinals).filter(steps =>
-          steps.forall(keySlot) && FoldedCount.admits(steps),
-        )
-
-  private def stacked(
-      baseOp: PhysicalOp,
-      above: List[Selection.Step],
-      ordinals: Set[Int],
-  ): Option[(PhysicalOp, List[Selection.Step])] =
-    val deepOp = PredicatePlan.childOf(baseOp)
-    if (KeyedPeel.pastMap(deepOp)) then None
-    else
-      underSteps(baseOp, ordinals).map { below =>
-        (deepOp, below ++ above)
-      }
-
-  /** Steps under the map. `Some(Nil)` when the child is not a filter. */
-  private def underSteps(
-      op: PhysicalOp,
-      ordinals: Set[Int],
-  ): Option[List[Selection.Step]] =
-    PredicatePlan.compile(op) match
-      case None => Some(Nil)
-      case Some(compiled) =>
-        slotList(compiled, ordinals).filter(steps => FoldedCount.admits(steps))
-
-  private def admitted(
-      child: PhysicalOp,
-      ordinals: Set[Int],
-  ): Option[List[Selection.Step]] =
-    PredicatePlan.compile(child).flatMap { compiled =>
-      slotList(compiled, ordinals).filter(steps => FoldedCount.admits(steps))
-    }
-
-  private def slotList(
-      compiled: PredicatePlan.Compiled,
-      ordinals: Set[Int],
-  ): Option[List[Selection.Step]] =
-    PredicatePlan.selectionSteps(PredicatePlan.encoded(compiled, ordinals)).map(_.toList)
-
-  /** Column 0 only. A value or row step sees the mapped value, so the map has to run. */
-  private def keySlot(step: Selection.Step): Boolean = step match
-    case Selection.Step.Int32(column, _) => column == 0
-    case Selection.Step.Int64(_, _) | Selection.Step.Float64(_, _) | Selection.Step.Bool(_, _) |
-        Selection.Step.Utf8(_, _) | Selection.Step.IntPair(_) | Selection.Step.LongPair(_) |
-        Selection.Step.StringPair(_) | Selection.Step.IntTriple(_, _) =>
-      false
-
-  private def scanned(
-      op: PhysicalOp,
-      selectedPartition: Option[Int],
-      preserveAbsence: Boolean,
-      ordinals: Set[Int],
-  ): Option[(PhysicalOp, Vector[ColumnBatch])] =
-    try
-      interpretAt(op, selectedPartition, preserveAbsence, ordinals) match
-        case Columns.Pairs(batches) => Some((op, batches))
-        case _ => None
-    catch case _: NullPointerException => None

@@ -43,6 +43,10 @@ private[execution] object RunAction:
         case PhysicalOp.Agg(child, AggForm.GroupedDecode, _) =>
           GroupedDecode.partitions(plan, child)
         case sum: PhysicalOp.JoinProbeSum => JoinProbeAggregate.partitions(plan, sum)
+        case group if CountByGroup.decodes(group) =>
+          // A typed count over a pair stack decodes the pair columns the bridge publishes, not
+          // the wide rows the Columns arm below would publish.
+          RunNarrow.decodeLowered(group)
         case _ if op.kind eq PhysicalOp.Kind.Columns => Executor.partitions(op, query)
         case _ => decodeAccepted(op)
       Some(decoded.asInstanceOf[Seq[Partition[A]]])
@@ -212,10 +216,15 @@ private[execution] object RunAction:
         Some(JoinProbeAggregate.count(plan, sum))
       case group @ PhysicalOp.Agg(_, AggForm.GroupByKey, _) =>
         Some(GroupByKeyCount.of(group))
+      case group if CountByGroup.decodes(group) =>
+        // A typed count over a pair stack counts the group rows the count route publishes, the
+        /* same arm a Pairs-kind count fell through to. The Columns arm below would count wide
+         * rows. */
+        Some(MatchCount.of(plan, group, activeQueryContext))
       case _ if op.kind eq PhysicalOp.Kind.Columns =>
         Some(Executor.rowCount(op, activeQueryContext))
       case _ =>
-        Some(MatchCount.of(plan, op))
+        Some(MatchCount.of(plan, op, activeQueryContext))
 
   /** Grouped sum of int pairs from a pair source, or [[scala.None]] to run on rows. */
   private[execution] def groupedSum(plan: Plan[_], query: QueryContext): Option[Long] =

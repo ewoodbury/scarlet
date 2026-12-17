@@ -61,17 +61,17 @@ groupByKey int	GroupByKey
 keys of int groupByKey	Column
 keys of long groupByKey	Column
 keys of string groupByKey	Column
-countByKey int	CountByKey
+countByKey int	IntHashAggregate
 countSumByKey int	CountSum
-countByKey of mapIntKey	CountByKey
-countByKey of filterKeys above mapIntKey	CountByKey
-countByKey of filterValues above mapIntKey	CountByKey
+countByKey of mapIntKey	IntHashAggregate
+countByKey of filterKeys above mapIntKey	IntHashAggregate
+countByKey of filterValues above mapIntKey	IntHashAggregate
 reduceByKey of mapIntKey	IntHashAggregate
 int pair map	Project
-countByKey of int pair map	CountByKey
-countByKey long	CountByKey
+countByKey of int pair map	IntHashAggregate
+countByKey long	IntHashAggregate
 long pair map	Project
-countByKey of long pair map	CountByKey
+countByKey of long pair map	IntHashAggregate
 countByKey string	CountByKey
 string pair map	Project
 countByKey of string pair map	CountByKey

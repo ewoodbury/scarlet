@@ -38,7 +38,7 @@ class TestJoinCost extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
   it should "leave a count and an outer join on the kernels they already use" in {
     val left = DistCollection.ofIntPairs(Array(1, 2), Array(10, 20), 2)
     val right = DistCollection.ofIntPairs(Array(1, 3), Array(100, 30), 2)
-    shape(left.countByKey.plan) shouldBe "CountByKey(Exchange(Scan))"
+    shape(left.countByKey.plan) shouldBe "WideGroup(Scan)"
     shape(left.leftOuterJoin(right).plan) shouldBe "HashLeftOuter(Exchange(Scan), Exchange(Scan))"
     val filtered = right.filter((pair: (Int, Int)) => pair._2 > 0)
     val filteredShape = PhysicalPlanner.lower(left.join(filtered).plan).map(_.shape)

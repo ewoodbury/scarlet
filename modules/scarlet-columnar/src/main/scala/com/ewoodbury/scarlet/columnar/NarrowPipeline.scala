@@ -37,6 +37,18 @@ object NarrowPipeline:
     case Project(spec: Vector[(Int, String)])
     case Compute(expr: ColumnExpr, name: String)
 
+  /**
+   * One opaque per-column operation of a typed pair stack, in stack order: a keep narrows the
+   * chunk selection, a map rewrites its column. A keep drops a null component without running its
+   * predicate, a map leaves a null component null without running its function. The field is
+   * `column`, not `ordinal`: a Scala 3 enum already defines `ordinal` as the case index.
+   */
+  enum PairOp:
+    case Keep(column: Int, keep: Int => Boolean)
+    case Map(column: Int, map: Int => Int)
+    case KeepLong(column: Int, keep: Long => Boolean)
+    case MapLong(column: Int, map: Long => Long)
+
   /** Rows per chunk. A chunk's scratch columns stay in the core's cache. */
   val ChunkRows: Int = 4096
 
@@ -153,8 +165,37 @@ object NarrowPipeline:
     keeps.foreach(plan.keepInts)
     val _ = plan.fold(0, 1, sink)
 
+  /**
+   * Feeds the survivors of a typed pair stack to `sink` in one chunked pass: `ops` run in stack
+   * order, each keep narrowing the chunk selection and each map rewriting its column into chunk
+   * scratch. Key and value read at `key` and `value`, which a count group gives the same column.
+   * An int op on a long column, or the other way round, is a bug in the caller's stack, not a
+   * decline.
+   */
+  def foldPairs(
+      batch: ColumnBatch,
+      ops: List[PairOp],
+      key: Int,
+      value: Int,
+      from: Int,
+      until: Int,
+      sink: RowSink,
+  ): Unit =
+    val long = batch.columns.headOption.exists(_.logicalType == LogicalType.Int64)
+    val plan = Plan(if long then PairFieldsLong else PairFields, batch, from, until)
+    ops.foreach {
+      case PairOp.Keep(column, keep) => plan.keepPairs(column, keep)
+      case PairOp.Map(column, map) => plan.mapPairs(column, map)
+      case PairOp.KeepLong(column, keep) => plan.keepPairsLong(column, keep)
+      case PairOp.MapLong(column, map) => plan.mapPairsLong(column, map)
+    }
+    val _ = plan.fold(key, value, sink)
+
   private val PairFields =
     Vector(ColumnField("key", ColumnKind.Int32), ColumnField("value", ColumnKind.Int32))
+
+  private val PairFieldsLong =
+    Vector(ColumnField("key", ColumnKind.Int64), ColumnField("value", ColumnKind.Int64))
 
   /** True when [[run]] evaluates `expr` in a chunked pass rather than through [[WideExpr]]. */
   def fuses(fields: Vector[ColumnField], expr: ColumnExpr): Boolean =
@@ -417,6 +458,32 @@ object NarrowPipeline:
       filters += 1
       val a = use(slots(ordinal))
       kernels += (if ordinal == 0 then kept(a, f) else kept(a, f))
+
+    /** Narrows to the selected rows of int column `ordinal` that pass `f`. Null rows drop. */
+    def keepPairs(ordinal: Int, f: Int => Boolean): Unit =
+      filters += 1
+      val a = use(slots(ordinal))
+      kernels += keptOn(a, f)
+
+    /** Writes `f` over the selected rows of int column `ordinal` into chunk scratch. */
+    def mapPairs(ordinal: Int, f: Int => Int): Unit =
+      val a = use(slots(ordinal))
+      val out = add(Reg.Tmp(I, regs(a).nullable))
+      slots = slots.updated(ordinal, out)
+      kernels += mapped(a, out, f)
+
+    /** Narrows to the selected rows of long column `ordinal` that pass `f`. Null rows drop. */
+    def keepPairsLong(ordinal: Int, f: Long => Boolean): Unit =
+      filters += 1
+      val a = use(slots(ordinal))
+      kernels += keptOnLong(a, f)
+
+    /** Writes `f` over the selected rows of long column `ordinal` into chunk scratch. */
+    def mapPairsLong(ordinal: Int, f: Long => Long): Unit =
+      val a = use(slots(ordinal))
+      val out = add(Reg.Tmp(L, regs(a).nullable))
+      slots = slots.updated(ordinal, out)
+      kernels += mappedLong(a, out, f)
 
     private def compute(expr: ColumnExpr, kind: Int): Int =
       def bin(left: Int, right: Int, as: Int) =
@@ -964,6 +1031,44 @@ object NarrowPipeline:
   private inline def kept(a: Int, f: Int => Boolean): Kernel = s =>
     val (x, xo) = (s.ints(a), s.off(a))
     narrow(s, r => f(x(xo + r)))
+
+  /** Keeps selected rows of int register `a` that pass `f`. A null row drops, `f` not run. */
+  private inline def keptOn(a: Int, f: Int => Boolean): Kernel = s =>
+    val (x, xo, pa) = (s.ints(a), s.off(a), s.pres(a))
+    if pa == null then narrow(s, r => f(x(xo + r)))
+    else narrow(s, r => pa(r) && f(x(xo + r)))
+
+  /** Writes `f` over the selected present rows of int register `a` into `d`. Nulls stay null. */
+  private inline def mapped(a: Int, d: Int, f: Int => Int): Kernel = s =>
+    val (x, xo, z, pa, pd) = (s.ints(a), s.off(a), s.ints(d), s.pres(a), s.pres(d))
+    if pa == null then rows(s, r => z(r) = f(x(xo + r)))
+    else
+      rows(
+        s,
+        r =>
+          val on = pa(r)
+          pd(r) = on
+          if on then z(r) = f(x(xo + r)),
+      )
+
+  /** Keeps selected rows of long register `a` that pass `f`. A null row drops, `f` not run. */
+  private inline def keptOnLong(a: Int, f: Long => Boolean): Kernel = s =>
+    val (x, xo, pa) = (s.longs(a), s.off(a), s.pres(a))
+    if pa == null then narrow(s, r => f(x(xo + r)))
+    else narrow(s, r => pa(r) && f(x(xo + r)))
+
+  /** Writes `f` over the selected present rows of long register `a` into `d`. Nulls stay null. */
+  private inline def mappedLong(a: Int, d: Int, f: Long => Long): Kernel = s =>
+    val (x, xo, z, pa, pd) = (s.longs(a), s.off(a), s.longs(d), s.pres(a), s.pres(d))
+    if pa == null then rows(s, r => z(r) = f(x(xo + r)))
+    else
+      rows(
+        s,
+        r =>
+          val on = pa(r)
+          pd(r) = on
+          if on then z(r) = f(x(xo + r)),
+      )
 
   /** Keeps selected rows where `a` is present and equal to `want`. */
   private def keep(a: Int, want: Byte): Kernel = s =>

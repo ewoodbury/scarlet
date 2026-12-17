@@ -4,7 +4,7 @@ import org.scalatest.BeforeAndAfterEach
 import org.scalatest.exceptions.TestFailedException
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.columnar.HashCount
+import com.ewoodbury.scarlet.columnar.WideGroup
 import com.ewoodbury.scarlet.core.ScarletConf
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -23,7 +23,7 @@ class TestTypedCase extends TypedCaseSuite with BeforeAndAfterEach:
     ScarletConf.set(original)
 
   override protected def counters: Map[String, () => Long] =
-    Map("HashCount.byKeyCallsForTest" -> (() => HashCount.byKeyCallsForTest.toLong))
+    Map("WideGroup.emitCallsForTest" -> (() => WideGroup.emitCallsForTest.toLong))
 
   private def pairs = DistCollection.ofIntPairs(Array(1, 1, 2), Array(10, 20, 30), 2)
 
@@ -31,8 +31,10 @@ class TestTypedCase extends TypedCaseSuite with BeforeAndAfterEach:
     "count",
     () => pairs.countByKey,
     Seq((1, 2), (2, 1)),
-    shape = Some(Some("CountByKey(Exchange(Scan))")),
-    probes = Seq("HashCount.byKeyCallsForTest" -> 1L),
+    shape = Some(Some("WideGroup(Scan)")),
+    // The grouped count merges the whole width into one key table, so one collect emits the
+    // merged groups exactly once.
+    probes = Seq("WideGroup.emitCallsForTest" -> 1L),
   )
 
   table("harness")(
@@ -50,7 +52,7 @@ class TestTypedCase extends TypedCaseSuite with BeforeAndAfterEach:
 
   "a wrong probe delta" should "fail" in {
     intercept[TestFailedException](
-      check(counted.copy(probes = Seq("HashCount.byKeyCallsForTest" -> 0L))),
+      check(counted.copy(probes = Seq("WideGroup.emitCallsForTest" -> 0L))),
     )
   }
 

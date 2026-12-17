@@ -3,7 +3,7 @@ package com.ewoodbury.scarlet.execution
 import com.ewoodbury.scarlet.columnar.{
   ColumnBatch,
   ColumnarFallback,
-  FoldedCount,
+  HashCount,
   Selected,
   Selection,
 }
@@ -124,9 +124,9 @@ private[execution] object KeyedPeel:
 
   /**
    * A sorted int-key batch with a null key. The pair kernel drops that row and the row path keeps
-   * it, so the folded path refuses.
+   * it, so the arm declines the batches.
    */
   def sortDropsNullKey(op: PhysicalOp, batches: Vector[ColumnBatch]): Boolean =
     op match
-      case PhysicalOp.Sort(_, SortForm.SortByIntKey) => FoldedCount.absentIntKey(batches)
+      case PhysicalOp.Sort(_, SortForm.SortByIntKey) => HashCount.absentIntKey(batches)
       case _ => false

@@ -48,12 +48,12 @@ import com.ewoodbury.scarlet.core.{MorselExecutor, MorselExecutors, MorselPoolCl
  * same thread in another dispatch reads that dispatch's map, so it can carry a different id. A
  * nested inline dispatch does not consult the map.
  *
- * A pool worker drops its [[HashAggregate]] sum holder and its [[HashCount]] and [[FoldedCount]]
- * tables when its task for the dispatch returns. A [[LongHashReduce]] table of at most 65536 slots
- * stays on that thread for the next reduce with the same operator. A larger one is dropped. The
- * thread now outlives the call, and those holders are keyed by the thread. Within the task the
- * holder stays, including across a nested inline dispatch and a morsel the worker steals. The
- * inline path does not drop it: the outer morsel may still read it after the nested call returns.
+ * A pool worker drops its [[HashAggregate]] sum holder and its [[HashCount]] tables when its task
+ * for the dispatch returns. A [[LongHashReduce]] table of at most 65536 slots stays on that thread
+ * for the next reduce with the same operator. A larger one is dropped. The thread now outlives the
+ * call, and those holders are keyed by the thread. Within the task the holder stays, including
+ * across a nested inline dispatch and a morsel the worker steals. The inline path does not drop
+ * it: the outer morsel may still read it after the nested call returns.
  *
  * Each `pool.execute` adds one to a counter on the calling thread. An inline dispatch does not
  * execute a task, so it does not add. The add is one plain store per submitted task, on the
@@ -193,7 +193,6 @@ final class MorselScheduler(
                   LongHashReduce.releaseOversized()
                   HashCount.releaseWorkers()
                   LongHashCount.releaseWorkers()
-                  FoldedCount.releaseWorkers()
               finally done.countDown()
             }
           }
