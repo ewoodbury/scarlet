@@ -37,6 +37,15 @@ private[execution] object CountByGroup:
     case _ => false
 
   /**
+   * True when `op` is a [[PhysicalOp.WideGroup]] over a long pair stack, whose key column
+   * publishes as `Int64`. A `Column` over it reads its keys as [[PhysicalOp.Kind.Longs]].
+   */
+  def longKeyed(op: PhysicalOp): Boolean = op match
+    case PhysicalOp.WideGroup(child, _, _, _, _, _) =>
+      pairFields(child).exists(_.headOption.exists(_.kind == ColumnKind.Int64))
+    case _ => false
+
+  /**
    * The two fields of a pair stack: the key and the value. The pair family comes from
    * [[KindTable.pairArm]], which excludes int-long pairs, boxed sources, and grouped columns; a
    * pair scan carries the fields, and a pair `Filter`, `MapKey`, `MapValue`, or `Project` passes
@@ -95,6 +104,30 @@ private[execution] object CountByGroup:
         Executor.Columns.LongCounts(fold(parts, fields, width, workers, intArm = false))
       case other =>
         throw new IllegalStateException(s"count-by-group expected pair columns, found $other")
+
+  /**
+   * The keys or values pick over this group: one column of the published pairs. Ordinal 0 is the
+   * key — `Int32` on an int stack and `Int64` on a long stack — and ordinal 1 is the `Int32`
+   * count. The result is [[Executor.Columns.Ints]] or [[Executor.Columns.Longs]], the kinds
+   * [[com.ewoodbury.scarlet.execution.KindTable.kindOf]] gives a `Column` over this group.
+   */
+  def project(
+      group: PhysicalOp.WideGroup,
+      ordinal: Int,
+      selectedPartition: Option[Int],
+      preserveAbsence: Boolean,
+      ordinals: Set[Int],
+  ): Executor.Columns =
+    columns(group, selectedPartition, preserveAbsence, ordinals) match
+      case Executor.Columns.Pairs(parts) =>
+        Executor.Columns.Ints(parts.map(batch => ColumnBatches.takeColumn(batch, ordinal)))
+      case Executor.Columns.LongCounts(parts) =>
+        val taken = parts.map(batch => ColumnBatches.takeColumn(batch, ordinal))
+        if ordinal == 0 then Executor.Columns.Longs(taken) else Executor.Columns.Ints(taken)
+      case other =>
+        throw new IllegalStateException(
+          s"count-by-group projection expected pair counts, found $other",
+        )
 
   /**
    * Splits `parts` by the key column and folds each bucket with the SQL kernel. The fold is one

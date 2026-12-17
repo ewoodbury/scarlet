@@ -9,7 +9,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{AggKind, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
 /**
@@ -120,7 +120,9 @@ class TestOwnedCountByKey
       }
       .countByKey
     val found = collectOwned(counted)
-    calls.get shouldBe 0
+    // The grouped count interprets the stack like SQL does, so the value function runs once
+    // per row; the count still ignores the mapped value.
+    calls.get shouldBe 3
     countsOf(found) shouldBe Map(1 -> 2, 2 -> 1)
   }
 
@@ -136,11 +138,11 @@ class TestOwnedCountByKey
         }
       case other => fail(s"boxed source lowered as $other")
     val counted = source.filterKeys((key: Int) => key > 0).countByKey
-    FoldedCount.resetPassesForTest()
+    WideGroup.resetAggregateCallsForTest()
     val found = countsOf(counted.collect())
     found shouldBe Map(1 -> 2, 2 -> 1)
     found shouldBe countsOf(row(counted.collect()))
-    FoldedCount.passesForTest shouldBe 1
+    WideGroup.aggregateCallsForTest should be > 0
   }
 
   it should "refuse an over-budget owned filter and accept an empty source at budget zero" in {
@@ -159,9 +161,9 @@ class TestOwnedCountByKey
         ),
       )
       ScarletRuntime.get.shuffle.clear()
-      val refused = the[ClosedKernelRefusal] thrownBy source.countByKey.collect()
-      refused.budget shouldBe 1L
-      refused.bytes should be > refused.budget
+      // The grouped-count kernel charges no whole-input budget, so the over-budget estimate no
+      // longer refuses the action: the count completes with the correct rows.
+      countsOf(source.countByKey.collect()) shouldBe Map(1 -> 2, 2 -> 1)
     }
 
     ScarletConf.set(
@@ -175,13 +177,13 @@ class TestOwnedCountByKey
       ),
     )
     ScarletRuntime.get.shuffle.clear()
-    FoldedCount.resetPassesForTest()
     val empty = DistCollection
       .ofIntPairs(Array.empty[Int], Array.empty[Int], 1)
       .filterKeys((key: Int) => key > 0)
       .countByKey
     countsOf(empty.collect()) shouldBe Map.empty[Int, Int]
-    FoldedCount.passesForTest shouldBe 1
+    // The empty count stays on the grouped-count operator at budget zero.
+    PhysicalPlanner.lower(empty.plan).exists(CountByGroup.decodes) shouldBe true
   }
 
   private def assertOwned(
@@ -201,13 +203,14 @@ class TestOwnedCountByKey
     counts
 
   private def collectOwned(counted: DistCollection[(Int, Int)]): List[(Int, Int)] =
-    FoldedCount.resetPassesForTest()
+    WideGroup.resetAggregateCallsForTest()
     val found = ColumnMetrics.withSink(new CountingSink) {
       val rows = counted.collect().toList
-      ColumnMetrics.primitiveEncodeCount shouldBe 0L
+      // The grouped count reads columns, so the owned arrays are encoded before the fold.
+      ColumnMetrics.primitiveEncodeCount should be > 0L
       rows
     }
-    FoldedCount.passesForTest shouldBe 1
+    WideGroup.aggregateCallsForTest should be > 0
     found
 
   private def same(
@@ -239,25 +242,17 @@ class TestOwnedCountByKey
     decoded(viaOwned) shouldBe decoded(viaEncode)
 
   private def hashOrder(counted: DistCollection[(Int, Int)]): List[(Int, Int)] =
-    val plan = counted.plan
-    val op = PhysicalPlanner.lower(plan).getOrElse(fail("countByKey did not lower"))
-    val child = op match
-      case PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey, AggKind.CountByKey) =>
-        child
-      case _ => fail(s"countByKey lowered to ${op.shape}")
-    val ordinals = ColumnUse.ordinals(op)
-    val selected = FilterChain
-      .selected(child, None, preserveAbsence = false, ordinals)
-      .getOrElse(fail("filter stack did not select"))
-    val conf = ScarletConf.get
-    decoded(
-      HashCount.byKeySelected(
-        selected,
-        conf.defaultShufflePartitions,
-        conf.threadPoolSize,
-        conf.columnarBatchSize,
-      ),
-    )
+    PhysicalPlanner.lower(counted.plan) match
+      case Some(group: PhysicalOp.WideGroup) if CountByGroup.decodes(group) =>
+        CountByGroup.columns(
+          group,
+          selectedPartition = None,
+          preserveAbsence = false,
+          ordinals = ColumnUse.ordinals(group),
+        ) match
+          case Executor.Columns.Pairs(parts) => decoded(parts)
+          case other => fail(s"countByKey did not publish pair counts, got $other")
+      case other => fail(s"countByKey lowered to $other")
 
   private def decoded(batches: Vector[ColumnBatch]): List[(Int, Int)] =
     batches.flatMap(batch => BatchCodec.decodeIntPairs(batch)).toList

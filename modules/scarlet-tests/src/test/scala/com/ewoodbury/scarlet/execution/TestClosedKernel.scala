@@ -103,14 +103,14 @@ class TestClosedKernel
     val counted = DistCollection
       .ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 5, 7), 2)
       .countByKey
-    assertMap(counted.plan, "CountByKey(Exchange(Scan))")
+    assertMap(counted.plan, "WideGroup(Scan)")
   }
 
   it should "count long pairs by key and collect a map" in {
     val counted = DistCollection
       .ofLongPairs(Array(1L, 2L, 1L, 3L), Array(10L, 20L, 5L, 7L), 2)
       .countByKey
-    assertMap(counted.plan, "CountByKey(Exchange(Scan))")
+    assertMap(counted.plan, "WideGroup(Scan)")
   }
 
   it should "count string pairs by key and collect a map" in {

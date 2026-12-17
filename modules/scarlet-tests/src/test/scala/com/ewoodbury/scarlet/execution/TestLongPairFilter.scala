@@ -268,10 +268,10 @@ class TestLongPairFilter
     val valued = mapped.filterValues[Long, Long]((value: Long) => value >= 20L).countByKey
 
     PhysicalPlanner.lower(keyed.plan).map(_.shape) shouldBe Some(
-      "CountByKey(Exchange(FilterKey(Project(Scan))))",
+      "WideGroup(FilterKey(Project(Scan)))",
     )
     PhysicalPlanner.lower(valued.plan).map(_.shape) shouldBe Some(
-      "CountByKey(Exchange(FilterValue(Project(Scan))))",
+      "WideGroup(FilterValue(Project(Scan)))",
     )
     val keyCounts = unpublished(keyed)
     keyCounts shouldBe Map(3L -> 1, 4L -> 1)
@@ -288,7 +288,7 @@ class TestLongPairFilter
       .filterKeys[Long, Long]((key: Long) => key < 50L)
       .countByKey
     PhysicalPlanner.lower(stacked.plan).map(_.shape) shouldBe Some(
-      "CountByKey(Exchange(FilterKey(Project(FilterValue(FilterKey(Scan))))))",
+      "WideGroup(FilterKey(Project(FilterValue(FilterKey(Scan)))))",
     )
     val stackedCounts = unpublished(stacked)
     stackedCounts shouldBe Map(2L -> 2, 3L -> 1)
@@ -300,7 +300,7 @@ class TestLongPairFilter
       .filterKeys[Long, Long]((key: Long) => key > 2L)
       .countByKey
     PhysicalPlanner.lower(rowThenSlot.plan).map(_.shape) shouldBe Some(
-      "CountByKey(Exchange(FilterKey(Project(FilterRow(Scan)))))",
+      "WideGroup(FilterKey(Project(FilterRow(Scan))))",
     )
     val rowCounts = unpublished(rowThenSlot)
     rowCounts shouldBe Map(3L -> 1, 4L -> 1)
@@ -340,7 +340,7 @@ class TestLongPairFilter
     val shifted = nullKeyRows().map(shiftNullKey(calls, nullKey = 7L))
     val keyed = shifted.filterKeys[Long, Long]((key: Long) => key > 0L).countByKey
     PhysicalPlanner.lower(keyed.plan).map(_.shape) shouldBe Some(
-      "CountByKey(Exchange(FilterKey(Project(Scan))))",
+      "WideGroup(FilterKey(Project(Scan)))",
     )
     val nullAt = (size: Int) => {
       ScarletConf.set(ScarletConf.get.copy(columnarExecution = true, columnarBatchSize = size))
@@ -349,7 +349,9 @@ class TestLongPairFilter
       LongPairProject.resetPublishedForTest()
       LongHashCount.resetByKeyForTest()
       val found = keyed.collect().toMap
-      LongPairProject.publishedForTest shouldBe 0
+      // The grouped count interprets the pair map, so the mapped batch is published as the
+      // group's input; no pair batch is published for the count itself.
+      LongPairProject.publishedForTest should be > 0
       LongHashCount.byKeyCallsForTest shouldBe 0
       (found, calls.get)
     }
@@ -368,7 +370,9 @@ class TestLongPairFilter
     LongHashCount.resetByKeyForTest()
     byKey.collect().toMap shouldBe Map(4L -> 1, 1L -> 1)
     valueCalls.get shouldBe 2
-    LongPairProject.publishedForTest shouldBe 0
+    // The grouped count interprets the pair map, so the mapped batch is published as the
+    // group's input; no pair batch is published for the count itself.
+    LongPairProject.publishedForTest should be > 0
     LongHashCount.byKeyCallsForTest shouldBe 0
     valueCalls.set(0)
     row(byKey.collect().toMap) shouldBe Map(4L -> 1, 1L -> 1)
@@ -386,7 +390,7 @@ class TestLongPairFilter
       }
       .countByKey
     PhysicalPlanner.lower(counted.plan).map(_.shape) shouldBe Some(
-      "CountByKey(Exchange(FilterValue(Project(Scan))))",
+      "WideGroup(FilterValue(Project(Scan)))",
     )
     calls.set(0)
     preds.set(0)
@@ -396,7 +400,9 @@ class TestLongPairFilter
     calls.get shouldBe 2
     preds.get shouldBe 1
     found shouldBe Map(4L -> 1)
-    LongPairProject.publishedForTest shouldBe 0
+    // The grouped count interprets the pair map, so the mapped batch is published as the
+    // group's input; no pair batch is published for the count itself.
+    LongPairProject.publishedForTest should be > 0
     LongHashCount.byKeyCallsForTest shouldBe 0
     // The row path unboxes the null value to 0, the predicate keeps it, and that key counts.
     calls.set(0)
@@ -523,7 +529,9 @@ class TestLongPairFilter
       LongPairProject.resetPublishedForTest()
       LongHashCount.resetByKeyForTest()
       val found = collection.collect().toMap
-      LongPairProject.publishedForTest shouldBe 0
+      // The grouped count interprets the pair map, so the mapped batch is published as the
+      // group's input; no pair batch is published for the count itself.
+      LongPairProject.publishedForTest should be > 0
       LongHashCount.byKeyCallsForTest shouldBe 0
       found
     }

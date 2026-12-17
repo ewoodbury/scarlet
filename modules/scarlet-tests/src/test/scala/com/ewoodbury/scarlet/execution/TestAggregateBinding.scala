@@ -43,13 +43,13 @@ class TestAggregateBinding extends AnyFlatSpec with Matchers:
   "countByKey" should "keep today's root when the binder tag matches" in {
     val plan = TypedAggregate.count(pairs)
     val root = lowered(plan)
-    root.shape shouldBe "CountByKey(Exchange(Scan))"
+    root.shape shouldBe "WideGroup(Scan)"
   }
 
   it should "keep a compiled key filter on today's count" in {
     val filtered = TypedKeyValue.filterSlot(pairs, ColumnPick.Key, (key: Int) => key > 0)
     val plan = TypedAggregate.count(filtered)
-    lowered(plan).shape shouldBe "CountByKey(Exchange(FilterKey(Scan)))"
+    lowered(plan).shape shouldBe "WideGroup(FilterKey(Scan))"
   }
 
   it should "keep a key filter over an int-long project on today's count" in {
@@ -148,7 +148,7 @@ class TestAggregateBinding extends AnyFlatSpec with Matchers:
   it should "keep long and string counts" in {
     lowered(
       TypedAggregate.count(longPairs),
-    ).shape shouldBe "CountByKey(Exchange(Scan))"
+    ).shape shouldBe "WideGroup(Scan)"
     lowered(
       TypedAggregate.count(stringPairs),
     ).shape shouldBe "CountByKey(Exchange(Scan))"

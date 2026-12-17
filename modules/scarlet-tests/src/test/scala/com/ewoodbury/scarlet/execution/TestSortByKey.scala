@@ -165,7 +165,7 @@ class TestSortByKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
     counted.plan match
       case Plan.RelOp(
             Rel.Sort(Rel.ElemScan(_), keys, Some(SortKind.IntKey)),
-            Vector(Plan.RelOp(Rel.Aggregate(_, _, _, Some(_)), Vector(child))),
+            Vector(Plan.RelOp(Rel.Aggregate(_, _, _, None), Vector(child))),
           ) =>
         keys shouldBe empty
         child shouldBe source.plan

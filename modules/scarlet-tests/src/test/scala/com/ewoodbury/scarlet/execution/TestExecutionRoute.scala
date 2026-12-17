@@ -36,6 +36,7 @@ class TestExecutionRoute
     HashCount.resetByKeyForTest()
     LongHashCount.resetByKeyForTest()
     StringHashCount.resetByKeyForTest()
+    WideGroup.resetAggregateCallsForTest()
 
   override def afterEach(): Unit =
     ScarletRuntime.get.shuffle.clear()
@@ -180,7 +181,10 @@ class TestExecutionRoute
       .getOrElse(fail("long count did not lower"))
     KindTable.countArm(countChild(root)) shouldBe KindTable.CountArm.LongPairs
     val columnar = published(counted.collect().toMap)
-    LongHashCount.byKeyCallsForTest should be > 0
+    // The long count runs the SQL grouped-count kernel over the long pair stack; the dedicated
+    // long kernel stays idle.
+    WideGroup.aggregateCallsForTest should be > 0
+    LongHashCount.byKeyCallsForTest shouldBe 0
     HashCount.byKeyCallsForTest shouldBe 0
     StringHashCount.byKeyCallsForTest shouldBe 0
     columnar shouldBe row(counted.collect().toMap)
@@ -237,6 +241,7 @@ class TestExecutionRoute
 
   private def countChild(op: PhysicalOp): PhysicalOp = op match
     case PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey, _) => child
+    case PhysicalOp.WideGroup(child, _, _, _, _, _) if CountByGroup.decodes(op) => child
     case other => fail(s"expected a count exchange, got ${other.shape}")
 
   private def published[A](body: => A): A =

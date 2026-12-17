@@ -136,7 +136,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
     val data = filtered(groupKeys, groupValues)
     val counted = CrossEngineShapes.keyMod(data)
     PhysicalPlanner.lower(counted.plan).map(_.shape) shouldBe Some(
-      "CountByKey(Exchange(MapKey(FilterValue(FilterKey(Scan)))))",
+      "WideGroup(MapKey(FilterValue(FilterKey(Scan))))",
     )
     counted.collect().toMap shouldBe Map(1 -> 1, 2 -> 1, 4 -> 1, 5 -> 1)
     CrossEngineShapes.pairChecksum(counted.collect()) shouldBe 376L

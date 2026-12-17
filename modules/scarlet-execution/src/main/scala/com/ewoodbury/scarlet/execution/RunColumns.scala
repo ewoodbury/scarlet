@@ -116,6 +116,11 @@ private[execution] object RunColumns:
             preserveAbsence = preserveAbsence,
             ordinals = ordinals,
           )
+    case PhysicalOp.Column(group: PhysicalOp.WideGroup, ordinal)
+        if CountByGroup.decodes(group) =>
+      // The keys or values pick over a typed count: one column of the pair columns the bridge
+      // publishes. The binder does not tag a wide group, so the planner routes this shape here.
+      CountByGroup.project(group, ordinal, selectedPartition, preserveAbsence, ordinals)
     case PhysicalOp.Column(child, 0) =>
       RunNarrow.pairProjection(
         child,

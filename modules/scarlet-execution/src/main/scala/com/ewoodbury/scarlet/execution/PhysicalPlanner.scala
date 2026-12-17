@@ -426,6 +426,25 @@ object PhysicalPlanner:
       case None if emptyScan(child) => Some(child)
       case None => None
 
+  /**
+   * The keys or values pick over a typed count that lowered to the SQL grouped-count operator.
+   * The binder does not tag a wide group, so [[PlanAggregate.project]] declines it; the pick is
+   * the ordinal of the pair columns the bridge publishes, and only a [[CountByGroup]] group is.
+   */
+  private def countPickProjection(
+      source: Plan[_],
+      ordinal: Int,
+      lowerChild: Plan[_] => Option[PhysicalOp],
+  ): Option[PhysicalOp] =
+    source match
+      case Plan.RelOp(Rel.Aggregate(Rel.ElemScan(_), Vector(0), _, None), Vector(_)) =>
+        lowerChild(source).flatMap {
+          case group: PhysicalOp.WideGroup if CountByGroup.decodes(group) =>
+            Some(PhysicalOp.Column(group, ordinal))
+          case _ => None
+        }
+      case _ => None
+
   private def sort(child: PhysicalOp, keys: Vector[SortKey]): Option[PhysicalOp] =
     WideLowering.fieldsOf(child) match
       case Some(fields) if keys.nonEmpty && keys.forall(key => sortable(fields, key.ordinal)) =>
@@ -535,13 +554,15 @@ object PhysicalPlanner:
       // A typed count is the kindless group SQL writes for count(*). Over an int or long pair
       // stack it lowers through the same arm SQL uses: the pair fields, then [[ColumnLower.lowerGroup]]
       // with the plan's own keys and measures, so the kernel the SQL grouped count runs. Every
-      // other child keeps the typed count path.
-      lowerChild(source).flatMap { child =>
-        CountByGroup
-          .pairFields(child)
-          .flatMap(fields => ColumnLower.lowerGroup(child, fields, Vector(0), measures))
-          .orElse(PlanAggregate.planCount(source, lowerChild))
-      }
+      // other child keeps the typed count path, including a stack only [[PlanAggregate.admit]]
+      // lowers, so the fallback stays outside the child's `flatMap`.
+      lowerChild(source)
+        .flatMap(child =>
+          CountByGroup
+            .pairFields(child)
+            .flatMap(fields => ColumnLower.lowerGroup(child, fields, Vector(0), measures)),
+        )
+        .orElse(PlanAggregate.planCount(source, lowerChild))
     case Plan.RelOp(Rel.Aggregate(_, _, _, Some(kind)), Vector(source)) =>
       kind match
         case AggKind.GroupByKey =>
@@ -574,9 +595,13 @@ object PhysicalPlanner:
         case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), Vector(source)) =>
           PlanAggregate.groupKeys(source, lowerChild)
         case source =>
-          PlanAggregate.project(source, 0, lowerChild)
+          PlanAggregate
+            .project(source, 0, lowerChild)
+            .orElse(countPickProjection(source, 0, lowerChild))
     case Plan.RelOp(Rel.Project(_, _, Some(ColumnPick.Value)), Vector(source)) =>
-      PlanAggregate.project(source, 1, lowerChild)
+      PlanAggregate
+        .project(source, 1, lowerChild)
+        .orElse(countPickProjection(source, 1, lowerChild))
     case Plan.RelOp(rel, sources) if sources.nonEmpty =>
       val (op, rest) = PhysicalPlanner.physical(rel, sources)
       if rest.nonEmpty then None else op

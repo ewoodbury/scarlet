@@ -6,7 +6,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.columnar.{FoldedCount, HashReduce}
+import com.ewoodbury.scarlet.columnar.{HashReduce, WideGroup}
 import com.ewoodbury.scarlet.core.*
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -62,11 +62,11 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
     val mapped = present.mapIntKey(key => key % 100)
     val counted = mapped.countByKey
     PhysicalPlanner.lower(counted.plan).map(_.shape) shouldBe Some(
-      "CountByKey(Exchange(MapKey(Scan)))",
+      "WideGroup(MapKey(Scan))",
     )
     val opaque = present.map { case (key, value) => (key % 100, value) }.countByKey
     PhysicalPlanner.lower(opaque.plan).map(_.shape) shouldBe Some(
-      "CountByKey(Exchange(Project(Scan)))",
+      "WideGroup(Project(Scan))",
     )
     counts(run(columnar = true)(opaque.collect())) shouldBe counts(
       run(columnar = false)(opaque.collect()),
@@ -407,18 +407,22 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
       .filterKeys((key: Int) => key > 2)
       .countByKey
     PhysicalPlanner.lower(counted.plan).map(_.shape) shouldBe Some(
-      "CountByKey(Exchange(FilterKey(MapKey(Scan))))",
+      "WideGroup(FilterKey(MapKey(Scan)))",
     )
     val at = (size: Int) => {
       ScarletConf.set(ScarletConf.get.copy(columnarBatchSize = size, columnarExecution = true))
       ScarletRuntime.get.shuffle.clear()
       MapIntKey.resetPublishedForTest()
-      FoldedCount.resetPassesForTest()
+      WideGroup.resetAggregateCallsForTest()
       val found = counts(counted.collect())
-      (found, MapIntKey.publishedForTest, FoldedCount.passesForTest)
+      (found, MapIntKey.publishedForTest, WideGroup.aggregateCallsForTest)
     }
     val wide = at(8192)
-    wide shouldBe (Map(3 -> 1, 4 -> 1), 0, 1)
+    wide._1 shouldBe Map(3 -> 1, 4 -> 1)
+    // The grouped count interprets the stack, so the mapped key batch is published as the
+    // group's input and the group kernel does the counting.
+    wide._2 should be > 0
+    wide._3 should be > 0
     at(1) shouldBe wide
     counts(run(columnar = false)(counted.collect())) shouldBe Map(3 -> 1, 4 -> 1)
   }
@@ -475,12 +479,14 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
     mapCalls.set(0)
     keyCalls.set(0)
     MapIntKey.resetPublishedForTest()
-    FoldedCount.resetPassesForTest()
+    WideGroup.resetAggregateCallsForTest()
     val countsByKey = counts(run(columnar = true)(counted.collect()))
     mapCalls.get() shouldBe 4
     keyCalls.get() shouldBe 4
-    MapIntKey.publishedForTest shouldBe 0
-    FoldedCount.passesForTest shouldBe 1
+    // The grouped count interprets the stack, so the mapped key batch is published as the
+    // group's input; the null key is skipped by the map, then dropped by the group.
+    MapIntKey.publishedForTest shouldBe 1
+    WideGroup.aggregateCallsForTest should be > 0
     countsByKey shouldBe counts(run(columnar = false)(counted.collect()))
     countsByKey shouldBe Map(2 -> 2, 3 -> 2)
 
@@ -522,10 +528,10 @@ class TestMapIntKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
       }
       .countByKey
     calls.set(0)
-    FoldedCount.resetPassesForTest()
+    WideGroup.resetAggregateCallsForTest()
     val columnar = counts(run(columnar = true)(counted.collect()))
     calls.get() shouldBe 3
-    FoldedCount.passesForTest shouldBe 1
+    WideGroup.aggregateCallsForTest should be > 0
     calls.set(0)
     val rows = counts(run(columnar = false)(counted.collect()))
     calls.get() shouldBe 3

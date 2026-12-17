@@ -6,56 +6,48 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.{AggKind, Partition, Plan, ScarletConf}
+import com.ewoodbury.scarlet.core.{Partition, Plan, ScarletConf}
 
 /** Checks shared by [[TestCountByKey]]. */
 trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
-  protected def assertFolded(
+  /**
+   * The typed count lowers to the SQL grouped-count operator, the kernel runs, and the result is
+   * the multiset `expected` on both engines. Collect order is not a contract: the grouped count
+   * publishes one batch per shuffle bucket, so these checks compare multisets, and the order pin
+   * below compares the collect against the same kernel run directly.
+   */
+  protected def assertGrouped(
       filtered: DistCollection[(Int, Int)],
       expected: Map[Int, Int],
   ): Unit =
     val counted = filtered.countByKey
-    foldsOf(counted.plan) shouldBe true
-    FoldedCount.resetPassesForTest()
+    groupsOf(counted.plan) shouldBe true
+    WideGroup.resetAggregateCallsForTest()
     val found = counted.collect().toList
-    FoldedCount.passesForTest shouldBe 1
-    found shouldBe hashCounted(counted)
+    WideGroup.aggregateCallsForTest should be > 0
+    found shouldBe groupedCounted(counted)
     countsOf(found) shouldBe expected
     countsOf(found) shouldBe countsOf(row(counted.collect()))
 
-  protected def foldsOf(plan: Plan[_]): Boolean =
+  /** True when the plan lowers to the grouped-count operator the typed count bridges onto. */
+  protected def groupsOf(plan: Plan[_]): Boolean =
     PhysicalPlanner.lower(plan) match
-      case Some(op) =>
-        op match
-          case PhysicalOp.Agg(
-                PhysicalOp.Exchange(child),
-                AggForm.CountByKey,
-                AggKind.CountByKey,
-              ) =>
-            RunCount.folds(child, ColumnUse.ordinals(op))
-          case _ => false
+      case Some(op) => CountByGroup.decodes(op)
       case None => false
 
-  protected def hashCounted(counted: DistCollection[(Int, Int)]): List[(Int, Int)] =
-    val plan = counted.plan
-    val op = PhysicalPlanner.lower(plan).getOrElse(fail("countByKey did not lower"))
-    val child = op match
-      case PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountByKey, AggKind.CountByKey) =>
-        child
-      case _ => fail(s"countByKey lowered to ${op.shape}")
-    val ordinals = ColumnUse.ordinals(op)
-    val selected = FilterChain
-      .selected(child, None, preserveAbsence = false, ordinals)
-      .getOrElse(fail("filter stack did not select"))
-    val conf = ScarletConf.get
-    decoded(
-      HashCount.byKeySelected(
-        selected,
-        conf.defaultShufflePartitions,
-        conf.threadPoolSize,
-        conf.columnarBatchSize,
-      ),
-    )
+  /** The count batches the grouped-count kernel publishes over the plan's own stack. */
+  protected def groupedCounted(counted: DistCollection[(Int, Int)]): List[(Int, Int)] =
+    PhysicalPlanner.lower(counted.plan) match
+      case Some(group: PhysicalOp.WideGroup) if CountByGroup.decodes(group) =>
+        CountByGroup.columns(
+          group,
+          selectedPartition = None,
+          preserveAbsence = false,
+          ordinals = ColumnUse.ordinals(group),
+        ) match
+          case Executor.Columns.Pairs(parts) => decoded(parts)
+          case other => fail(s"countByKey did not publish pair counts, got $other")
+      case other => fail(s"countByKey did not lower to the grouped count, got $other")
 
   protected def assertSameOrder(
       batches: Vector[ColumnBatch],
@@ -156,7 +148,7 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
 
   protected def assertInt(source: DistCollection[(Int, Int)], expected: Map[Int, Int]): Unit =
     val counted = source.countByKey
-    assertColumnar(counted.plan, "CountByKey(Exchange(Scan))")
+    assertColumnar(counted.plan, "WideGroup(Scan)")
     val found = countsOf(counted.collect())
     found shouldBe countsOf(row(counted.collect()))
     found shouldBe expected
@@ -180,8 +172,10 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
   protected def assertLong(source: DistCollection[(Long, Long)], expected: Map[Long, Int]): Unit =
     val counted = source.countByKey
     val lowered = PhysicalPlanner.lower(counted.plan)
-    lowered.map(_.shape) shouldBe Some("CountByKey(Exchange(Scan))")
-    lowered.map(_.kind) shouldBe Some(PhysicalOp.Kind.LongCounts)
+    lowered.map(_.shape) shouldBe Some("WideGroup(Scan)")
+    // The grouped-count node carries the wide kind; the long-specific statement is that the
+    // bridge publishes its keys as Int64, which the collect below decodes as long keys.
+    lowered.map(CountByGroup.longKeyed) shouldBe Some(true)
     PhysicalPlanner.partitioning(counted.plan).map(_.layout) shouldBe Some(
       Layout.Columnar(ScarletConf.get.columnarBatchSize),
     )

@@ -42,6 +42,9 @@ private[execution] object KindTable:
           case PhysicalOp.Kind.LongCounts if ordinal == 0 => PhysicalOp.Kind.Longs
           case PhysicalOp.Kind.StringPairs if ordinal == 0 => PhysicalOp.Kind.Strings
           case PhysicalOp.Kind.StringPairs => PhysicalOp.Kind.Ints
+          // The keys pick over a typed long-pair count reads its `Int64` key column.
+          case PhysicalOp.Kind.Columns if CountByGroup.longKeyed(child) && ordinal == 0 =>
+            PhysicalOp.Kind.Longs
           case _ => PhysicalOp.Kind.Ints
     case MapValue(child, _) =>
       child.kind match

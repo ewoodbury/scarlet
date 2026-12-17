@@ -424,7 +424,7 @@ class TestColumnarContract
         "countByKey int",
         TypedAggregate.count(pairSource),
         hashedInfo(layout),
-        Some("CountByKey(Exchange(Scan))"),
+        Some("WideGroup(Scan)"),
       ),
       AcceptedCase(
         "countSumByKey int",
@@ -436,7 +436,7 @@ class TestColumnarContract
         "countByKey of mapIntKey",
         TypedAggregate.count(mapIntKey),
         hashedInfo(layout),
-        Some("CountByKey(Exchange(MapKey(Scan)))"),
+        Some("WideGroup(MapKey(Scan))"),
       ),
       AcceptedCase(
         "countByKey of filterKeys above mapIntKey",
@@ -475,13 +475,13 @@ class TestColumnarContract
         "countByKey of int pair map",
         TypedAggregate.count(pairMap),
         hashedInfo(layout),
-        Some("CountByKey(Exchange(Project(Scan)))"),
+        Some("WideGroup(Project(Scan))"),
       ),
       AcceptedCase(
         "countByKey long",
         TypedAggregate.count(longPairSource),
         hashedInfo(layout),
-        Some("CountByKey(Exchange(Scan))"),
+        Some("WideGroup(Scan)"),
       ),
       AcceptedCase(
         "long pair map",
@@ -493,7 +493,7 @@ class TestColumnarContract
         "countByKey of long pair map",
         TypedAggregate.count(longPairMap),
         hashedInfo(layout),
-        Some("CountByKey(Exchange(Project(Scan)))"),
+        Some("WideGroup(Project(Scan))"),
       ),
       AcceptedCase(
         "countByKey string",
