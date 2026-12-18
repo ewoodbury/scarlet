@@ -76,14 +76,11 @@ final case class GroupByKeyWideOp(meta: SimpleWideOpMeta) extends WideOp
 final case class CountByKeyWideOp(meta: SimpleWideOpMeta) extends WideOp
 
 /**
- * Keyed count and sum of `(Int, Int)`. The metadata reuses [[WideOpKind.GroupByKey]] so the
- * shuffle writer hashes by key. This is not [[CountByKeyWideOp]]: that operator returns
- * `(K, Int)`.
+ * Keyed count and sum of a pair stack — `(Int, Int)` or `(Long, Long)`; the stage witnesses the
+ * key family from the data. The metadata reuses [[WideOpKind.GroupByKey]] so the shuffle writer
+ * hashes by key. This is not [[CountByKeyWideOp]]: that operator returns `(K, Int)`.
  */
 final case class CountSumByKeyWideOp(meta: SimpleWideOpMeta) extends WideOp
-
-/** Keyed count and sum of `(Long, Long)`. The writer hashes by the long key. */
-final case class CountSumByLongKeyWideOp(meta: SimpleWideOpMeta) extends WideOp
 
 /** Keyed count and sum of `(String, Int)`. The writer hashes by the string key. */
 final case class CountSumByStringKeyWideOp(meta: SimpleWideOpMeta) extends WideOp
@@ -152,13 +149,11 @@ final case class GroupByKeyLocalOp[K, V]() extends Operation[(K, V), (K, Iterabl
 final case class CountByKeyLocalOp[K, V]() extends Operation[(K, V), (K, Int)]
 
 /**
- * Local count and sum of an already key-hashed `(Int, Int)` partition. A null key is dropped. A
- * null value is counted and not added.
+ * Local count and sum of an already key-hashed pair partition — `(Int, Int)` or `(Long, Long)`;
+ * the stage witnesses the key family from the data. A null key is dropped. A null value is counted
+ * and not added.
  */
 final case class CountSumByKeyLocalOp() extends Operation[(Int, Int), (Int, Int, Long)]
-
-/** Local count and sum of an already key-hashed `(Long, Long)` partition. */
-final case class CountSumByLongKeyLocalOp() extends Operation[(Long, Long), (Long, Int, Long)]
 
 /** Local count and sum of an already key-hashed `(String, Int)` partition. */
 final case class CountSumByStringKeyLocalOp() extends Operation[(String, Int), (String, Int, Long)]

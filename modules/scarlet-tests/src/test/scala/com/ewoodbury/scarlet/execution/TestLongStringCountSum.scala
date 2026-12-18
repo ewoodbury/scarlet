@@ -23,8 +23,9 @@ class TestLongStringCountSum extends AnyFlatSpec with Matchers with ColumnarExec
       Array(4L, 1L, 5L, 3L, -1L),
       3,
     )
+    // The typed long count-sum is the kindless group now, so the scan lowers to the wide group.
     PhysicalPlanner.lower(data.countSumByLongKey.plan).map(_.shape) shouldBe Some(
-      "LongCountSum(Exchange(Scan))",
+      "WideGroup(Scan)",
     )
     agrees(data.countSumByLongKey) shouldBe Map(
       1L -> (2, 9L),
@@ -45,8 +46,9 @@ class TestLongStringCountSum extends AnyFlatSpec with Matchers with ColumnarExec
       ),
       3,
     )
+    // The kindless group lowers the boxed stack too.
     PhysicalPlanner.lower(data.countSumByLongKey.plan).map(_.shape) shouldBe Some(
-      "LongCountSum(Exchange(Scan))",
+      "WideGroup(Scan)",
     )
     agrees(data.countSumByLongKey) shouldBe Map(
       1L -> (2, 4L),
@@ -83,8 +85,10 @@ class TestLongStringCountSum extends AnyFlatSpec with Matchers with ColumnarExec
       }
       (row._1, folded._1, folded._2)
     }
+    // The typed long count-sum node is gone with the kernel. The pin keeps its intent against
+    // the count-sum forms that remain: a grouped map lowers to neither, whatever it lowers to.
     PhysicalPlanner.lower(mapped.plan).map(_.shape) match
-      case Some(shape) => shape.contains("LongCountSum") shouldBe false
+      case Some(shape) => shape.contains("CountSum") shouldBe false
       case None => succeed
   }
 

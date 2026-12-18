@@ -42,7 +42,7 @@ private[execution] object ColumnDecode:
     case Columns.CountSums(parts) =>
       parts.map(batch => Partition(BatchCodec.decodeCountSums(batch, batch.length)))
     case Columns.LongCountSums(parts) =>
-      parts.map(batch => Partition(LongCountSum.rows(batch, batch.length)))
+      parts.map(batch => Partition(BatchCodec.decodeLongCountSums(batch, batch.length)))
     case Columns.StringCountSums(parts) =>
       parts.map(batch => Partition(StringCountSum.rows(batch, batch.length)))
     case Columns.LongPairs(parts) =>

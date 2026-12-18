@@ -595,11 +595,12 @@ object PhysicalPlanner:
           lowerChild(source).flatMap(PlanAggregate.group)
         case AggKind.ReduceByKey(fn) =>
           PlanAggregate.planReduce(source, fn, lowerChild)
-        case AggKind.CountSumLong | AggKind.CountSumString | AggKind.CountSumIntLong =>
+        case AggKind.CountSumString | AggKind.CountSumIntLong =>
           PlanAggregate.planCountSum(source, kind, lowerChild)
-        // A kinded count does not lower: no plan carries one any more, the typed count being the
-        // kindless group above. The AggKind.CountByKey case only exists as the physical tag
-        // PlanAggregate and PlanJoin build for the string, int-long, boxed, and join families.
+        // A kinded long count-sum does not lower: no plan carries one any more, the typed long
+        // count-sum being the kindless group above. The same goes for a kinded count. The
+        // AggKind.CountByKey case only exists as the physical tag PlanAggregate and PlanJoin
+        // build for the string, int-long, boxed, and join families.
         case _ => None
     case Plan.RelOp(Rel.FilterOpaque(_, predicate, Some(pick)), Vector(source)) =>
       lowerChild(source).flatMap(op => PlanNarrow.slotFilter(op, pick, predicate))

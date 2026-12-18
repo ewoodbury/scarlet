@@ -424,6 +424,9 @@ object StageBuilder:
         // operators the kinded arms ran: sort-over-count declines the columnar group, and
         // a plan the columnar planner refuses lands here too. A SQL kindless group has a
         // table-scan input, and a JoinedGroup aggregate a join input, so neither matches.
+        // The count-sum operators are dispatch records: the row stage witnesses the pair
+        // family from the first present key, so one pair of operators folds an `(Int, Int)`
+        // and a `(Long, Long)` stack alike.
         measures match
           case Vector(Measure.Min(_)) =>
             attachKeyed(
@@ -483,16 +486,6 @@ object StageBuilder:
               agg,
               GroupByKeyLocalOp[Any, Any]().asInstanceOf[Operation[Any, Any]],
               GroupByKeyWideOp.apply,
-              builderMap,
-              dependencies,
-            )
-          case AggKind.CountSumLong =>
-            hashKeyed(
-              ctx,
-              source,
-              agg,
-              CountSumByLongKeyLocalOp().asInstanceOf[Operation[Any, Any]],
-              CountSumByLongKeyWideOp.apply,
               builderMap,
               dependencies,
             )
