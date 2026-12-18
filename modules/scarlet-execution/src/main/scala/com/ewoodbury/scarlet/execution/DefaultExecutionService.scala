@@ -199,9 +199,10 @@ class DefaultExecutionService extends ExecutionService {
     case Rel.Project(_, _, Some(_)) => true
     case Rel.FilterOpaque(_, _, Some(_)) => true
     case Rel.Aggregate(_, _, _, Some(_)) => true
-    // A typed count is the kindless group SQL writes for count(*), over an element scan: the
-    // typed path runs it, like the kinded aggregates above. A SQL kindless group has a table
-    // scan input and stays on [[PhysicalPlanner]].
+    // A typed count is the kindless group SQL writes for count(*), and a typed min or max is the
+    // kindless group SQL writes for a grouped min or max, over an element scan: the typed path
+    // runs them, like the kinded aggregates above. A SQL kindless group has a table scan input
+    // and stays on [[PhysicalPlanner]].
     case Rel.Aggregate(Rel.ElemScan(_), _, _, None) => true
     case Rel.Sort(_, _, Some(_)) => true
     case Rel.Distinct(_, Some(_)) => true

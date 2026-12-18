@@ -364,7 +364,6 @@ trait ColumnarContractFixture extends Matchers:
         PhysicalOp.Agg(_, AggForm.GroupByKey, _) | PhysicalOp.Agg(_, AggForm.GroupedDecode, _) |
         PhysicalOp.Agg(_, AggForm.CountByKey, _) | PhysicalOp.Agg(_, AggForm.CountSum, _) |
         PhysicalOp.Agg(_, AggForm.LongCountSum, _) | PhysicalOp.Agg(_, AggForm.StringCountSum, _) |
-        PhysicalOp.Agg(_, AggForm.IntExtremum(_), _) |
         PhysicalOp.Agg(_, AggForm.IntLongHashAggregate, _) |
         PhysicalOp.Agg(_, AggForm.IntLongCountSum, _) |
         PhysicalOp.TypedJoin(_, _, _, _, _) | PhysicalOp.Sort(_, SortForm.SortByIntKey) |
@@ -536,7 +535,7 @@ trait ColumnarContractFixture extends Matchers:
         case AggKind.CountByKey => PlanNode.CountByKey
         case AggKind.ReduceByKey(_) => PlanNode.ReduceByKey
         case AggKind.CountSumInt | AggKind.CountSumLong | AggKind.CountSumString |
-            AggKind.CountSumIntLong | AggKind.Extremum(_) =>
+            AggKind.CountSumIntLong =>
           PlanNode.CountSumByKey
     case Rel.Sort(_, _, _) | Rel.Limit(_, _, _) => PlanNode.SortBy
     case Rel.Union(_, _, _) => PlanNode.Union

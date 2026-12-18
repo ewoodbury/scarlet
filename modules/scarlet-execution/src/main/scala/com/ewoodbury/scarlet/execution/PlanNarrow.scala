@@ -563,7 +563,7 @@ private[execution] object PlanNarrow:
         Operator.SortByIntValueDesc | Operator.SortByLongKey | Operator.SortByStringKey |
         Operator.SortByLongValueDesc | Operator.SortByStringValueDesc | Operator.GroupByKey |
         Operator.Distinct | Operator.Keys | Operator.Values | Operator.Project |
-        Operator.Pipeline | Operator.Union | Operator.ExtremumByKey =>
+        Operator.Pipeline | Operator.Union =>
       false
 
   /**

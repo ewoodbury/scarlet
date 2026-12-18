@@ -3,8 +3,8 @@ package com.ewoodbury.scarlet.execution
 /**
  * Kernel of [[PhysicalOp.Agg]].
  *
- * The shape string is this case name and the child. [[IntExtremum]] also prints `min` or `max`. A
- * wide SQL group is [[PhysicalOp.WideGroup]], not a case here.
+ * The shape string is this case name and the child. A wide SQL group is [[PhysicalOp.WideGroup]],
+ * not a case here.
  */
 enum AggForm:
 
@@ -121,11 +121,3 @@ enum AggForm:
    * spill path.
    */
   case IntLongCountSum
-
-  /**
-   * Min or max of `(Int, Int)` pairs. The child is an [[PhysicalOp.Exchange]]. The kernel
-   * shuffles. A null key is dropped. A null value is skipped, and a key whose values are all null
-   * emits no row. `minimum` selects the min. Output kind is [[PhysicalOp.Kind.Pairs]]. The schema
-   * is `[Int32, Int32]`.
-   */
-  case IntExtremum(minimum: Boolean)

@@ -44,4 +44,3 @@ private[execution] enum KernelChoice:
   case IntLongBroadcastLeftOuter, IntLongBroadcastRightOuter, IntLongBroadcastFullOuter
   case IntLongSortMergeJoin
   case IntLongSortMergeLeftOuter, IntLongSortMergeRightOuter, IntLongSortMergeFullOuter
-  case IntExtremum

@@ -533,7 +533,7 @@ final case class DistCollection[A](plan: Plan[A]):
    * [[countSumByKey]] is, and the planner does not inspect a grouped map.
    */
   def minByKey(using ev: A =:= (Int, Int)): DistCollection[(Int, Int)] =
-    DistCollection(TypedAggregate.plan(kvPlan, AggKind.Extremum(minimum = true)))
+    DistCollection(TypedAggregate.extremum(kvPlan, minimum = true))
 
   /**
    * Maximum `(Int, Int)` value by key, requiring a shuffle. A null key is dropped. A null value is
@@ -544,7 +544,7 @@ final case class DistCollection[A](plan: Plan[A]):
    * [[countSumByKey]] is, and the planner does not inspect a grouped map.
    */
   def maxByKey(using ev: A =:= (Int, Int)): DistCollection[(Int, Int)] =
-    DistCollection(TypedAggregate.plan(kvPlan, AggKind.Extremum(minimum = false)))
+    DistCollection(TypedAggregate.extremum(kvPlan, minimum = false))
 
   /**
    * Counts and sums `(Long, Long)` values by key, requiring a shuffle. A null key is dropped. A

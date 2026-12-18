@@ -36,7 +36,7 @@ class TestExtremum extends AnyFlatSpec with Matchers with BeforeAndAfterEach wit
     val data = pairs()
     GroupByKey.resetValueListsBuilt()
     PhysicalPlanner.lower(data.minByKey.plan).map(_.shape) shouldBe Some(
-      "IntExtremum(Exchange(Scan),min)",
+      "WideGroupList(Scan)",
     )
     data.minByKey.collect().toMap shouldBe Map(1 -> 3, 2 -> -4, 3 -> 0)
     GroupByKey.valueListsBuilt shouldBe 0L
@@ -46,7 +46,7 @@ class TestExtremum extends AnyFlatSpec with Matchers with BeforeAndAfterEach wit
   "maxByKey" should "match the row fold across partitions" in {
     val data = pairs()
     PhysicalPlanner.lower(data.maxByKey.plan).map(_.shape) shouldBe Some(
-      "IntExtremum(Exchange(Scan),max)",
+      "WideGroupList(Scan)",
     )
     data.maxByKey.collect().toMap shouldBe Map(1 -> 9, 2 -> 8, 3 -> 0)
     onRows(data.maxByKey.collect().toMap) shouldBe Map(1 -> 9, 2 -> 8, 3 -> 0)
