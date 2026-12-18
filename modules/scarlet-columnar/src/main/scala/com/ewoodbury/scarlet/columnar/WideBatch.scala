@@ -88,7 +88,11 @@ object WideBatch:
 
   private def encodeColumn(column: WideColumn): Column = column match
     case int32: WideInt32 =>
-      Int32Column.of(int32.values, bits(int32), int32.length)
+      // A column the input marked fully present encodes the all-valid bitmap directly; packing
+      // its presence flags row by row is the same bits with a closure call per row.
+      val validity =
+        if int32.fullyPresent then Validity.allValid(int32.length) else bits(int32)
+      Int32Column.of(int32.values, validity, int32.length)
     case int64: WideInt64 =>
       int64.field.kind match
         case ColumnKind.Decimal(precision, scale) =>

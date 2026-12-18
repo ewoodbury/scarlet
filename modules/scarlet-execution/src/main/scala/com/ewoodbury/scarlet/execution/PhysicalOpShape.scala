@@ -38,11 +38,6 @@ private[execution] object PhysicalOpShape:
         case 1 => "Value"
         case other => s"Column$other"
       s"$label(${child.shape})"
-    case JoinProbeSum(left, right, measure) =>
-      val side = measure match
-        case PhysicalOp.ProbeMeasure.Left => "Left"
-        case PhysicalOp.ProbeMeasure.Right => "Right"
-      s"JoinProbeSum$side(${left.shape}, ${right.shape})"
     case WideFilter(child, columnOrdinal, _) => s"WideFilter$columnOrdinal(${child.shape})"
     case WideProject(child, steps, _) =>
       val computes =

@@ -105,6 +105,13 @@ class DefaultExecutionService extends ExecutionService {
         .act(plan, query, Executor.TypedAction.Collect())
         .getOrElse(rowSet(left, right, query, present = false, all))
 
+    case plan if JoinedSum.matches(plan) =>
+      // The join sum stores the wide join and group shape SQL runs. Executor acts on that tree;
+      // a decline runs the witnessed row plan the move replaced.
+      Executor
+        .act(plan, query, Executor.TypedAction.Collect())
+        .getOrElse(joinedSumRows[A](plan, query))
+
     case Plan.RelOp(rel, sources) =>
       relPartitions(rel, sources, query)
 
@@ -228,6 +235,10 @@ class DefaultExecutionService extends ExecutionService {
         Executor
           .act(plan, query, Executor.TypedAction.Count)
           .getOrElse(countAfterMiss(plan, query))
+      case plan if JoinedSum.matches(plan) =>
+        Executor
+          .act(plan, query, Executor.TypedAction.Count)
+          .getOrElse(count(JoinedSum.rowPlan(plan), query))
       case Plan.RelOp(rel, sources) =>
         PhysicalPlanner.rowCount(rel, sources, query)
       case _ =>
@@ -478,6 +489,10 @@ class DefaultExecutionService extends ExecutionService {
   private def rowPartitions[A](plan: Plan[A], query: QueryContext): Seq[Partition[A]] =
     plan match {
       case source: Plan.Source[A] => source.partitions
+      case plan if JoinedSum.matches(plan) =>
+        // The column form is only lowered by the join-sum dispatch. The row actions run the
+        // witnessed row plan the move replaced.
+        joinedSumRows[A](plan, query)
       case Plan.RelOp(rel, _)
           if PhysicalPlanner.isElement(rel) || typedColumnar(rel) || typedSet(rel) =>
         runRow(plan, query)
@@ -498,9 +513,19 @@ class DefaultExecutionService extends ExecutionService {
         Executor.act(plan, query, Executor.TypedAction.Take(n)).getOrElse {
           // First `n` rows of the split plan. Wrapping `it.take(n)` around `plan` first makes the
           // root opaque, and the row scheduler then publishes no child batch.
-          RowBoundary.afterMiss(plan, query).iterator.flatMap(_.data.iterator).take(n).toSeq
+          if JoinedSum.matches(plan) then
+            joinedSumRows[A](plan, query).iterator.flatMap(_.data.iterator).take(n).toSeq
+          else RowBoundary.afterMiss(plan, query).iterator.flatMap(_.data.iterator).take(n).toSeq
         }
       }
+
+  /**
+   * The join sum's row-path partitions, typed as the plan's own element. The column form is only
+   * ever stored as `(Int, Long)`, so the cast carries the element type the plan was stored with.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
+  private def joinedSumRows[A](plan: Plan[?], query: QueryContext): Seq[Partition[A]] =
+    runRow(JoinedSum.rowPlan(plan).asInstanceOf[Plan[A]], query)
 }
 
 /**

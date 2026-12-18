@@ -106,7 +106,7 @@ enum PhysicalOp:
    * Sort-merge outer has no build table. A null key is dropped on an inner join. An outer join
    * keeps a null key on the preserved side and marks the missing partner absent. A null value on
    * an int join is a clear validity bit. A null value on a long or string outer join stays on the
-   * row path. Wide joins and [[JoinProbeSum]] are not this node.
+   * row path. Wide joins are not this node.
    */
   case TypedJoin(
       left: PhysicalOp,
@@ -115,22 +115,6 @@ enum PhysicalOp:
       buildSide: Option[PhysicalOp.BuildSide],
       hint: Option[Plan.JoinStrategy],
   )
-
-  /**
-   * Sum of one int join column, grouped by the join key, updated from the probe.
-   *
-   * Shuffle-hash and sort-merge wrap `left` and `right` in exchanges. The kernel builds the left
-   * bucket and probes the right. Sort-merge is that hash probe: it does not sort. An explicit
-   * broadcast hint leaves both children unexchanged. The left child is still the build, so
-   * [[ProbeMeasure.Left]] is the left column. A null key is not a probe hit. Each match adds the
-   * measured column as a `Long`. The group key is that match's key column, not the hash slot. The
-   * match columns are not written. [[ProbeMeasure]] records which side. Output kind is
-   * [[PhysicalOp.Kind.IntLongSums]], schema `(Int32, Int64)`. A null measured value adds as zero.
-   * A shuffled build bucket over the spill budget declines and does not write the matches. A
-   * broadcast build whose retained estimate is above `broadcastBuildBudgetBytes` declines before
-   * the table is allocated and does not write the matches. Outer joins do not use this node.
-   */
-  case JoinProbeSum(left: PhysicalOp, right: PhysicalOp, measure: PhysicalOp.ProbeMeasure)
 
   /**
    * A typed sort. The kernel is [[SortForm]]. The shape string is that form's name and the child.
@@ -286,7 +270,6 @@ object PhysicalOp:
       StringPairs, StringTriples, GroupedInts, GroupedStrings, GroupedLongs, LongOuter,
       StringOuter,
       CountSums,
-      IntLongSums,
       GroupedIntLongs,
       LongCountSums,
       StringCountSums,
@@ -294,10 +277,6 @@ object PhysicalOp:
       IntLongOuter,
       Float32s,
       Columns
-
-  /** Which value column [[JoinProbeSum]] adds. `Left` is the build side. */
-  enum ProbeMeasure:
-    case Left, Right
 
   /** Which logical child of a broadcast join fills the build table. */
   enum BuildSide:

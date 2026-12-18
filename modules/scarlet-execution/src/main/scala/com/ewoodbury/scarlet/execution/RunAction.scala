@@ -44,11 +44,13 @@ private[execution] object RunAction:
       val decoded = op match
         case PhysicalOp.Agg(child, AggForm.GroupedDecode, _) =>
           GroupedDecode.partitions(plan, child)
-        case sum: PhysicalOp.JoinProbeSum => JoinProbeAggregate.partitions(plan, sum)
         case group if CountByGroup.decodes(group) =>
           // A typed count over a pair stack decodes the pair columns the bridge publishes, not
           // the wide rows the Columns arm below would publish.
           RunNarrow.decodeLowered(group)
+        case _ if JoinedSum.matches(plan) =>
+          // The join sum decodes (key, sum) rows, not the wide (key, count, sum) rows.
+          JoinedSum.partitions(op, query)
         case _ if op.kind eq PhysicalOp.Kind.Columns => Executor.partitions(op, query)
         case _ => decodeAccepted(op)
       Some(decoded.asInstanceOf[Seq[Partition[A]]])
@@ -230,8 +232,6 @@ private[execution] object RunAction:
     op match
       case PhysicalOp.Agg(child, AggForm.GroupedDecode, _) =>
         Some(GroupedDecode.count(plan, child))
-      case sum: PhysicalOp.JoinProbeSum =>
-        Some(JoinProbeAggregate.count(plan, sum))
       case group @ PhysicalOp.Agg(_, AggForm.GroupByKey, _) =>
         Some(GroupByKeyCount.of(group))
       case group if CountByGroup.decodes(group) =>

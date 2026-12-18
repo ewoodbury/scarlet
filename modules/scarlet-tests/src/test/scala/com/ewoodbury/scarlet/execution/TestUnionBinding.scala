@@ -14,8 +14,9 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * `union` lowers through [[PhysicalPlanner.lower]]: the shape string and the [[PhysicalOp.Union]]
  * root pin the kernel [[PlanInfo]] tagged for both children, and a plan that stays
  * [[scala.None]] is one the binder refused. The same [[PhysicalOp.Kind]] with two layouts stays
- * unbound. A join-probe sum is [[KindTable.ProbeSum]]; a triple project is [[KindTable.AssumedIntLong]];
- * that union stays unbound and the row path keeps the result. The binder-only facts stay here: the
+ * unbound. A joined sum publishes [[PhysicalOp.Kind.Columns]]; a triple project is
+ * [[KindTable.AssumedIntLong]]; that union stays unbound and the row path keeps the result. The
+ * binder-only facts stay here: the
  * synthetic two-layout children [[PlanSort.lower]] refuses without a plan, and the ask counters
  * that show a union was consulted before it was refused.
  */
@@ -83,7 +84,7 @@ class TestUnionBinding
     PlanInfo.asked(scan, Operator.Union) shouldBe Some(KernelChoice.Union)
   }
 
-  it should "keep a join-probe sum union a triple project on the row path" in {
+  it should "keep a joined sum union a triple project on the row path" in {
     val left = DistCollection.ofIntPairs(Array(1, 2), Array(10, 20), 2)
     val right = DistCollection.ofIntPairs(Array(1, 2), Array(100, 200), 2)
     val joined = left.join(right)
@@ -122,7 +123,7 @@ class TestUnionBinding
   }
 
   /**
-   * Probe sum and triple project. Different layouts, different kinds. [[onRows]] keeps the result
+   * Joined sum and triple project. Different kinds. [[onRows]] keeps the result
    * on the row path unless the union lowers.
    */
   @SuppressWarnings(Array("org.wartremover.warts.Equals"))
@@ -130,13 +131,12 @@ class TestUnionBinding
     val left = PhysicalPlanner.lower(leftPlan).getOrElse(fail("left child did not lower"))
     val right = PhysicalPlanner.lower(rightPlan).getOrElse(fail("right child did not lower"))
     left match
-      case _: PhysicalOp.JoinProbeSum => ()
-      case other => fail(s"expected JoinProbeSum, got $other")
+      case _: PhysicalOp.WideProject => ()
+      case other => fail(s"expected a wide project, got $other")
     right match
       case _: PhysicalOp.Project => ()
       case other => fail(s"expected Project, got $other")
-    KindTable.known(left) shouldBe KindTable.ProbeSum
-    KindTable.known(right) shouldBe KindTable.AssumedIntLong
+    left.kind shouldBe PhysicalOp.Kind.Columns
     left.kind == right.kind shouldBe false
 
   /**
@@ -144,20 +144,19 @@ class TestUnionBinding
    * row rows. A sum on the left must not throw. A project on the left must not report three
    * `Int32` columns. [[onRows]] asks the binder.
    */
+  /**
+   * The joined sum and the triple project do not bind: the sum's wide output is not the plan's
+   * element, and a wide child does not reach [[PlanInfo.choose]]. The union stays unbound and the
+   * row path keeps the result.
+   */
   private def onRows(united: DistCollection[(Int, Long)]): Unit =
     PlanInfo.resetChooseCallsForTest()
-    val lowered = PhysicalPlanner.lower(united.plan)
-    PlanInfo.chooseCallsForTest should be > 0
-    val expected = row(united.collect().toList)
-    lowered match
-      case Some(op) =>
-        KindTable.schemaOf(op) shouldBe KindTable.IntLong
-        val ran = TypedActs.tryRun(united.plan).getOrElse(fail("lowered union did not run"))
-        ran.flatMap(_.data).toList should contain theSameElementsAs expected
-      case None =>
-        TypedActs.tryRun(united.plan) shouldBe
-          Option.empty[Seq[Partition[(Int, Long)]]]
+    PhysicalPlanner.lower(united.plan) shouldBe Option.empty[PhysicalOp]
+    PlanInfo.chooseCallsForTest shouldBe 0
+    TypedActs.tryRun(united.plan) shouldBe
+      Option.empty[Seq[Partition[(Int, Long)]]]
     ScarletRuntime.get.shuffle.clear()
+    val expected = row(united.collect().toList)
     united.collect().toList should contain theSameElementsAs expected
 
   /** The callback sees the same left plan object [[PlanSort.lower]] was given. */

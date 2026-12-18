@@ -197,7 +197,7 @@ private[execution] object JoinNode:
           KernelChoice.StringHashAggregate | KernelChoice.IntLongProjectSum |
           KernelChoice.IntLongHashAggregate | KernelChoice.CountByKey |
           KernelChoice.CountThroughProbe | KernelChoice.CountSum | KernelChoice.IntExtremum |
-          KernelChoice.JoinProbeSum | KernelChoice.SortByIntKey | KernelChoice.SortByIntValueDesc |
+          KernelChoice.SortByIntKey | KernelChoice.SortByIntValueDesc |
           KernelChoice.SortByLongKey | KernelChoice.SortByStringKey |
           KernelChoice.SortByLongValueDesc | KernelChoice.SortByStringValueDesc |
           KernelChoice.SortByIntLongKey | KernelChoice.SortByIntLongValueDesc |
@@ -237,14 +237,14 @@ private[execution] object JoinNode:
         KernelChoice.StringHashAggregate | KernelChoice.IntLongProjectSum |
         KernelChoice.IntLongHashAggregate | KernelChoice.CountByKey |
         KernelChoice.CountThroughProbe | KernelChoice.CountSum | KernelChoice.IntExtremum |
-        KernelChoice.JoinProbeSum | KernelChoice.SortByIntKey | KernelChoice.SortByIntValueDesc |
-        KernelChoice.SortByLongKey | KernelChoice.SortByStringKey |
-        KernelChoice.SortByLongValueDesc | KernelChoice.SortByStringValueDesc |
-        KernelChoice.SortByIntLongKey | KernelChoice.SortByIntLongValueDesc |
-        KernelChoice.GroupByKey | KernelChoice.GroupedDecode | KernelChoice.Dedupe |
-        KernelChoice.Scan | KernelChoice.Filter | KernelChoice.Project | KernelChoice.Column |
-        KernelChoice.MapValue | KernelChoice.IntLongMapValue | KernelChoice.MapKey |
-        KernelChoice.Pipeline | KernelChoice.Union | KernelChoice.Exchange =>
+        KernelChoice.SortByIntKey | KernelChoice.SortByIntValueDesc | KernelChoice.SortByLongKey |
+        KernelChoice.SortByStringKey | KernelChoice.SortByLongValueDesc |
+        KernelChoice.SortByStringValueDesc | KernelChoice.SortByIntLongKey |
+        KernelChoice.SortByIntLongValueDesc | KernelChoice.GroupByKey |
+        KernelChoice.GroupedDecode | KernelChoice.Dedupe | KernelChoice.Scan |
+        KernelChoice.Filter | KernelChoice.Project | KernelChoice.Column | KernelChoice.MapValue |
+        KernelChoice.IntLongMapValue | KernelChoice.MapKey | KernelChoice.Pipeline |
+        KernelChoice.Union | KernelChoice.Exchange =>
       false
 
   private def broadcast(choice: KernelChoice): Boolean = route(choice)._2 == How.Broadcast

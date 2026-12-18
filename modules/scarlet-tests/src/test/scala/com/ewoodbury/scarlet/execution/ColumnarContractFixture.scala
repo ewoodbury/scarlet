@@ -316,7 +316,7 @@ trait ColumnarContractFixture extends Matchers:
         PhysicalOp.Kind.StringPairs | PhysicalOp.Kind.StringTriples | PhysicalOp.Kind.GroupedInts |
         PhysicalOp.Kind.GroupedStrings | PhysicalOp.Kind.GroupedLongs | PhysicalOp.Kind.LongOuter |
         PhysicalOp.Kind.StringOuter | PhysicalOp.Kind.CountSums | PhysicalOp.Kind.LongCountSums |
-        PhysicalOp.Kind.StringCountSums | PhysicalOp.Kind.IntLongSums |
+        PhysicalOp.Kind.StringCountSums |
         PhysicalOp.Kind.GroupedIntLongs | PhysicalOp.Kind.IntLongTriples |
         PhysicalOp.Kind.IntLongOuter | PhysicalOp.Kind.Float32s | PhysicalOp.Kind.Columns =>
       false
@@ -329,7 +329,7 @@ trait ColumnarContractFixture extends Matchers:
         PhysicalOp.Kind.StringPairs | PhysicalOp.Kind.StringTriples | PhysicalOp.Kind.GroupedInts |
         PhysicalOp.Kind.GroupedStrings | PhysicalOp.Kind.GroupedLongs | PhysicalOp.Kind.LongOuter |
         PhysicalOp.Kind.StringOuter | PhysicalOp.Kind.CountSums | PhysicalOp.Kind.LongCountSums |
-        PhysicalOp.Kind.StringCountSums | PhysicalOp.Kind.IntLongSums |
+        PhysicalOp.Kind.StringCountSums |
         PhysicalOp.Kind.GroupedIntLongs | PhysicalOp.Kind.IntLongTriples |
         PhysicalOp.Kind.IntLongOuter | PhysicalOp.Kind.Float32s | PhysicalOp.Kind.Columns =>
       false
@@ -342,7 +342,7 @@ trait ColumnarContractFixture extends Matchers:
         PhysicalOp.Kind.StringPairs | PhysicalOp.Kind.StringTriples | PhysicalOp.Kind.GroupedInts |
         PhysicalOp.Kind.GroupedStrings | PhysicalOp.Kind.GroupedLongs | PhysicalOp.Kind.LongOuter |
         PhysicalOp.Kind.StringOuter | PhysicalOp.Kind.CountSums | PhysicalOp.Kind.LongCountSums |
-        PhysicalOp.Kind.StringCountSums | PhysicalOp.Kind.IntLongSums |
+        PhysicalOp.Kind.StringCountSums |
         PhysicalOp.Kind.GroupedIntLongs | PhysicalOp.Kind.IntLongTriples |
         PhysicalOp.Kind.IntLongOuter | PhysicalOp.Kind.Float32s | PhysicalOp.Kind.Columns =>
       false
@@ -366,7 +366,7 @@ trait ColumnarContractFixture extends Matchers:
         PhysicalOp.Agg(_, AggForm.LongCountSum, _) | PhysicalOp.Agg(_, AggForm.StringCountSum, _) |
         PhysicalOp.Agg(_, AggForm.IntExtremum(_), _) |
         PhysicalOp.Agg(_, AggForm.IntLongHashAggregate, _) |
-        PhysicalOp.Agg(_, AggForm.IntLongCountSum, _) | PhysicalOp.JoinProbeSum(_, _, _) |
+        PhysicalOp.Agg(_, AggForm.IntLongCountSum, _) |
         PhysicalOp.TypedJoin(_, _, _, _, _) | PhysicalOp.Sort(_, SortForm.SortByIntKey) |
         PhysicalOp.Sort(_, SortForm.SortByIntValueDesc) |
         PhysicalOp.Sort(_, SortForm.SortByLongKey) | PhysicalOp.Sort(_, SortForm.SortByStringKey) |

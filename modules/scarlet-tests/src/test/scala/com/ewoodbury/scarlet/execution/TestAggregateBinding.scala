@@ -109,7 +109,7 @@ class TestAggregateBinding extends AnyFlatSpec with Matchers:
     PhysicalPlanner.lower(TypedAggregate.reduce(keyAboveProject, addLongs)).shouldBeEmpty
   }
 
-  it should "keep a filtered int reduce and a probe sum" in {
+  it should "keep a filtered int reduce and a joined sum" in {
     val filtered = TypedAggregate.reduce(
       TypedKeyValue.filterSlot(pairs, ColumnPick.Value, (value: Int) => value > 0),
       (left: Int, right: Int) => left + right,
@@ -117,7 +117,7 @@ class TestAggregateBinding extends AnyFlatSpec with Matchers:
     lowered(filtered).shape shouldBe "HashAggregate(Exchange(FilterValue(Scan)))"
     val probe = DistCollection(joined).sumJoinLeft.plan
     val root = lowered(probe)
-    root.shape shouldBe "JoinProbeSumLeft(Exchange(Scan), Exchange(Scan))"
+    root.shape shouldBe "WideCompute(WideHashJoin(WideGroupList(Scan),WideGroupList(WideProject(Scan))))"
   }
 
   it should "admit a slot stack above mapIntKey and leave the filter plan empty" in {

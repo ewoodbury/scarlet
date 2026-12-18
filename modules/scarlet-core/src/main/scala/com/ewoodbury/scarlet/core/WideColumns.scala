@@ -148,11 +148,29 @@ object WideInput:
     throw new IllegalArgumentException(s"${field.name} is $cell, expected ${field.kind}")
 
   def ints(name: String, values: Array[Int]): WideInput =
-    nullableInts(name, values, allPresent(values.length))
+    require(name.nonEmpty, "column name must not be empty")
+    new IntInput(name, values.clone(), allPresent(values.length), fullyPresent = true)
 
   def nullableInts(name: String, values: Array[Int], present: Array[Boolean]): WideInput =
     requireLength(name, values.length, present.length)
-    new IntInput(name, values.clone(), present.clone())
+    new IntInput(name, values.clone(), present.clone(), fullyPresent = false)
+
+  /**
+   * Takes `values` and `present` without cloning them, for arrays the caller freshly wrote and no
+   * writer touches afterwards: a pair kernel's own output arrays, a filter's freshly written
+   * survivors, or one shared all-present bitmap. The partition and the batch the wide scan encodes
+   * keep sharing them; nothing in the wide path writes a value or a presence bit. `fullyPresent`
+   * tells the wide scan the column has no null, so it encodes an all-valid bitmap without packing
+   * the flags row by row; the caller must pass `true` only when every flag is `true`.
+   */
+  private[scarlet] def ownedInts(
+      name: String,
+      values: Array[Int],
+      present: Array[Boolean],
+      fullyPresent: Boolean,
+  ): WideInput =
+    requireLength(name, values.length, present.length)
+    new IntInput(name, values, present, fullyPresent)
 
   def longs(name: String, values: Array[Long]): WideInput =
     nullableLongs(name, values, allPresent(values.length))
@@ -223,11 +241,15 @@ object WideInput:
     Arrays.fill(bits, true)
     bits
 
-  private final class IntInput(val name: String, values: Array[Int], present: Array[Boolean])
-      extends WideInput:
+  private final class IntInput(
+      val name: String,
+      values: Array[Int],
+      present: Array[Boolean],
+      val fullyPresent: Boolean,
+  ) extends WideInput:
     def length: Int = values.length
     private[scarlet] def toColumn: WideColumn =
-      new WideInt32(ColumnField(name, ColumnKind.Int32), values, present)
+      new WideInt32(ColumnField(name, ColumnKind.Int32), values, present, fullyPresent)
 
   private final class LongInput(val name: String, values: Array[Long], present: Array[Boolean])
       extends WideInput:
@@ -289,24 +311,28 @@ final class WideInt32 private[scarlet] (
     val field: ColumnField,
     private[scarlet] val values: Array[Int],
     private[scarlet] val present: Array[Boolean],
+    private[scarlet] val fullyPresent: Boolean,
 ) extends WideColumn:
   def length: Int = values.length
   def isPresent(row: Int): Boolean = present(row)
   def cell(row: Int): Cell = if (present(row)) then Cell.Int32(values(row)) else Cell.Null
-  def renamed(name: String): WideColumn = new WideInt32(field.copy(name = name), values, present)
+  def renamed(name: String): WideColumn =
+    new WideInt32(field.copy(name = name), values, present, fullyPresent)
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   def copyRows(rows: Array[Int], count: Int): WideColumn =
     val out = new Array[Int](count)
     val bits = new Array[Boolean](count)
     var index = 0
+    var all = true
     while (index < count) {
       val row = rows(index)
       bits(index) = present(row)
       if (present(row)) then out(index) = values(row)
+      else all = false
       index += 1
     }
-    new WideInt32(field, out, bits)
+    new WideInt32(field, out, bits, all)
 
 final class WideInt64 private[scarlet] (
     val field: ColumnField,

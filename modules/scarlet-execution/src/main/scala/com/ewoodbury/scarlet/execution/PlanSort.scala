@@ -80,12 +80,7 @@ import com.ewoodbury.scarlet.execution.schema.*
  * [[com.ewoodbury.scarlet.execution.schema.PlanInfo.tag]] is not this decision.
  *
  * The kind check stays. [[PhysicalOp.Union.kind]] is the left child, and [[KindTable.schemaOf]]
- * reads that kind. [[PhysicalOp.JoinProbeSum]] is [[KindTable.ProbeSum]], not
- * [[KindTable.AssumedIntLong]], so a probe sum and a triple project do not share a layout. Two
- * probe sums still do. Binding them would publish [[PhysicalOp.Kind.IntLongSums]]. The union
- * interpreter does not run that node, and the failure is not a
- * [[com.ewoodbury.scarlet.columnar.ColumnarFallback]], so the row path would not run. A grouped
- * batch is not a column batch. Those shapes stay on the row path.
+ * reads that kind. A grouped batch is not a column batch. Those shapes stay on the row path.
  * ===Distinct===
  * Lowers `distinct` of an int, long, double, float, or string column.
  *
@@ -586,8 +581,7 @@ private[execution] object PlanSort:
   /**
    * Same kind, and a batch [[ColumnsConcat]] can append.
    *
-   * Grouped kinds are not column batches. [[PhysicalOp.Kind.IntLongSums]] is only
-   * [[PhysicalOp.JoinProbeSum]], which the union interpreter does not run.
+   * Grouped kinds are not column batches.
    */
   @SuppressWarnings(Array("org.wartremover.warts.Equals"))
   private def executable(left: PhysicalOp, right: PhysicalOp): Boolean =
@@ -595,9 +589,8 @@ private[execution] object PlanSort:
 
   private def concatenable(kind: PhysicalOp.Kind): Boolean = kind match
     case PhysicalOp.Kind.GroupedInts | PhysicalOp.Kind.GroupedStrings |
-        PhysicalOp.Kind.GroupedLongs | PhysicalOp.Kind.IntLongSums |
-        PhysicalOp.Kind.GroupedIntLongs | PhysicalOp.Kind.IntLongTriples |
-        PhysicalOp.Kind.IntLongOuter | PhysicalOp.Kind.Columns =>
+        PhysicalOp.Kind.GroupedLongs | PhysicalOp.Kind.GroupedIntLongs |
+        PhysicalOp.Kind.IntLongTriples | PhysicalOp.Kind.IntLongOuter | PhysicalOp.Kind.Columns =>
       false
     case PhysicalOp.Kind.Ints | PhysicalOp.Kind.Longs | PhysicalOp.Kind.Floats |
         PhysicalOp.Kind.Float32s | PhysicalOp.Kind.Bools | PhysicalOp.Kind.Strings |
@@ -648,9 +641,8 @@ private[execution] object PlanSort:
         PhysicalOp.Kind.StringPairs | PhysicalOp.Kind.StringTriples | PhysicalOp.Kind.GroupedInts |
         PhysicalOp.Kind.GroupedStrings | PhysicalOp.Kind.GroupedLongs | PhysicalOp.Kind.LongOuter |
         PhysicalOp.Kind.StringOuter | PhysicalOp.Kind.CountSums | PhysicalOp.Kind.LongCountSums |
-        PhysicalOp.Kind.StringCountSums | PhysicalOp.Kind.IntLongSums |
-        PhysicalOp.Kind.GroupedIntLongs | PhysicalOp.Kind.IntLongTriples |
-        PhysicalOp.Kind.IntLongOuter | PhysicalOp.Kind.Columns =>
+        PhysicalOp.Kind.StringCountSums | PhysicalOp.Kind.GroupedIntLongs |
+        PhysicalOp.Kind.IntLongTriples | PhysicalOp.Kind.IntLongOuter | PhysicalOp.Kind.Columns =>
       false
 
   def intersect(left: PhysicalOp, right: PhysicalOp, all: Boolean): Option[PhysicalOp] =

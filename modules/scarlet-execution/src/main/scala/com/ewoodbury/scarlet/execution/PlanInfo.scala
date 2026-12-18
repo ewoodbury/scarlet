@@ -76,8 +76,6 @@ private[execution] object PlanInfo:
     case _: PhysicalOp.WideSort | _: PhysicalOp.WideLimit | _: PhysicalOp.WideDistinct |
         _: PhysicalOp.WideSetOp | _: PhysicalOp.WideWindow =>
       narrow(Distribution.Unknown(1), layoutOf(PhysicalOp.Kind.Columns))
-    case _: PhysicalOp.JoinProbeSum =>
-      hashed(PhysicalOp.Kind.IntLongSums)
     case PhysicalOp.Exchange(_) =>
       throw new IllegalStateException("exchange is only a child of aggregate or join")
     case PhysicalOp.Scan(kind, partitions) =>
@@ -504,7 +502,6 @@ private[execution] object PlanInfo:
         PhysicalOp.Agg(_, AggForm.StringCountSum, _) |
         PhysicalOp.Agg(_, AggForm.IntLongCountSum, _) =>
       KernelChoice.CountSum
-    case _: PhysicalOp.JoinProbeSum => KernelChoice.JoinProbeSum
     case PhysicalOp.Sort(_, SortForm.SortByIntKey) => KernelChoice.SortByIntKey
     case PhysicalOp.Sort(_, SortForm.SortByIntValueDesc) => KernelChoice.SortByIntValueDesc
     case PhysicalOp.Sort(_, SortForm.SortByLongKey) => KernelChoice.SortByLongKey

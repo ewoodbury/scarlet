@@ -52,9 +52,8 @@ private[execution] object RunNarrow:
           PhysicalOp.Kind.GroupedStrings | PhysicalOp.Kind.GroupedLongs |
           PhysicalOp.Kind.LongOuter | PhysicalOp.Kind.StringOuter | PhysicalOp.Kind.CountSums |
           PhysicalOp.Kind.LongCountSums | PhysicalOp.Kind.StringCountSums |
-          PhysicalOp.Kind.IntLongSums | PhysicalOp.Kind.GroupedIntLongs |
-          PhysicalOp.Kind.IntLongTriples | PhysicalOp.Kind.IntLongOuter |
-          PhysicalOp.Kind.Columns =>
+          PhysicalOp.Kind.GroupedIntLongs | PhysicalOp.Kind.IntLongTriples |
+          PhysicalOp.Kind.IntLongOuter | PhysicalOp.Kind.Columns =>
         throw new IllegalStateException(
           s"no interpreter arm for ${op.shape}",
         )
@@ -225,9 +224,9 @@ private[execution] object RunNarrow:
    * Decode `columns` for collect and take. [[decodeWith]] picks the pair, triple, and long
    * decoders from the physical op. A key map and an int-pair project keep a null. Every other int
    * pair rejects a clear bit. Outer joins are [[Columns.Outer]].
-   * [[KernelChoice.IntLongProjectSum]] is [[JoinProbeAggregate.decodeSums]], not the
-   * `[Int32, Int64]` schema of a triple project. A grouped batch decodes to `(K, Iterable[V])`. An
-   * int-long group keeps a null value.
+   * [[KernelChoice.IntLongProjectSum]] is [[decodeIntLongSums]], not the `[Int32, Int64]` schema
+   * of a triple project. A grouped batch decodes to `(K, Iterable[V])`. An int-long group keeps a
+   * null value.
    */
   private[execution] def decodeFor(columns: Columns, op: PhysicalOp): Seq[Partition[_]] =
     decodeRouted(columns, op)
@@ -257,9 +256,23 @@ private[execution] object RunNarrow:
   /** Groups of an int-long reduce. A non-pair batch is a bug in the arm, not a row fallback. */
   private[execution] def intLongSums(columns: Columns): Seq[Partition[_]] = columns match
     case Columns.Pairs(parts) =>
-      parts.map(batch => Partition(JoinProbeAggregate.decodeSums(batch)))
+      parts.map(batch => Partition(decodeIntLongSums(batch)))
     case _ =>
       throw new IllegalStateException("int-long reduceByKey expected pair batches")
+
+  /**
+   * One int-key, long-value group batch as `(Int, Long)` rows. Every row must be present in both
+   * columns, and the columns must have the same length. A hole is a bad batch, not a zero pair.
+   */
+  private[execution] def decodeIntLongSums(batch: ColumnBatch): Vector[(Int, Long)] =
+    val keys = ColumnHash.int32At(batch, 0)
+    val values = ColumnHash.int64At(batch, 1)
+    require(keys.length == values.length, "key and value columns differ in length")
+    val rows = keys.length
+    Vector.tabulate(rows) { row =>
+      require(keys.isValid(row) && values.isValid(row), s"null sum pair at row $row")
+      (keys.values(row), values.values(row))
+    }
 
   /**
    * Prefix of [[decodeFor]]. The same op chooses the int, int-pair, long, and triple decoders.

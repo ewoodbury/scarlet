@@ -54,7 +54,9 @@ private[scarlet] object TypedSet:
    *
    * SQL calls the same methods as an element set operation. Reading each plan as wide does not run
    * it. A typed join, aggregate, sort, or distinct is not a column rel, so the original plans stay
-   * the sources. One column side and one typed side does the same.
+   * the sources. One column side and one typed side does the same. A plan whose own sources are
+   * not wide sources is not a wide plan either: its rel only runs once the sources are read, so
+   * the original plans stay the sources.
    */
   private def wide(
       left: Plan[?],
@@ -65,6 +67,13 @@ private[scarlet] object TypedSet:
     val asRight = right.asInstanceOf[Plan[WideRow]]
     (RelOf.fromWide(asLeft), RelOf.fromWide(asRight)) match
       case (Some(leftRel), Some(rightRel))
-          if RelOf.columnTree(leftRel) && RelOf.columnTree(rightRel) =>
+          if RelOf.columnTree(leftRel) && RelOf.columnTree(rightRel) &&
+            wideSources(asLeft) && wideSources(asRight) =>
         Some(wrap(leftRel, rightRel, PlanOf.sources(asLeft) ++ PlanOf.sources(asRight)))
       case _ => None
+
+  /** True when every source of the plan reads as wide itself. */
+  private def wideSources(plan: Plan[WideRow]): Boolean =
+    PlanOf
+      .sources(plan)
+      .forall(source => RelOf.fromWide(source.asInstanceOf[Plan[WideRow]]).isDefined)

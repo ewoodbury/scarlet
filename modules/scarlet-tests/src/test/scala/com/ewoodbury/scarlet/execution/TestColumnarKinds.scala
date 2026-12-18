@@ -42,16 +42,15 @@ class TestColumnarKinds extends AnyFlatSpec with Matchers:
     kindOrdinal(PhysicalOp.Kind.LongOuter) shouldBe 15
     kindOrdinal(PhysicalOp.Kind.StringOuter) shouldBe 16
     kindOrdinal(PhysicalOp.Kind.CountSums) shouldBe 17
-    kindOrdinal(PhysicalOp.Kind.IntLongSums) shouldBe 18
-    kindOrdinal(PhysicalOp.Kind.GroupedIntLongs) shouldBe 19
-    kindOrdinal(PhysicalOp.Kind.LongCountSums) shouldBe 20
-    kindOrdinal(PhysicalOp.Kind.StringCountSums) shouldBe 21
-    kindOrdinal(PhysicalOp.Kind.IntLongTriples) shouldBe 22
-    kindOrdinal(PhysicalOp.Kind.IntLongOuter) shouldBe 23
-    kindOrdinal(PhysicalOp.Kind.Float32s) shouldBe 24
-    kindOrdinal(PhysicalOp.Kind.Columns) shouldBe 25
+    kindOrdinal(PhysicalOp.Kind.GroupedIntLongs) shouldBe 18
+    kindOrdinal(PhysicalOp.Kind.LongCountSums) shouldBe 19
+    kindOrdinal(PhysicalOp.Kind.StringCountSums) shouldBe 20
+    kindOrdinal(PhysicalOp.Kind.IntLongTriples) shouldBe 21
+    kindOrdinal(PhysicalOp.Kind.IntLongOuter) shouldBe 22
+    kindOrdinal(PhysicalOp.Kind.Float32s) shouldBe 23
+    kindOrdinal(PhysicalOp.Kind.Columns) shouldBe 24
     Plan.SourceDescriptor.values.length shouldBe 10
-    PhysicalOp.Kind.values.length shouldBe 26
+    PhysicalOp.Kind.values.length shouldBe 25
   }
 
 inline def descriptorOrdinal(inline descriptor: Plan.SourceDescriptor): Int =
@@ -87,11 +86,10 @@ inline def kindOrdinal(inline kind: PhysicalOp.Kind): Int =
     case PhysicalOp.Kind.LongOuter => 15
     case PhysicalOp.Kind.StringOuter => 16
     case PhysicalOp.Kind.CountSums => 17
-    case PhysicalOp.Kind.IntLongSums => 18
-    case PhysicalOp.Kind.GroupedIntLongs => 19
-    case PhysicalOp.Kind.LongCountSums => 20
-    case PhysicalOp.Kind.StringCountSums => 21
-    case PhysicalOp.Kind.IntLongTriples => 22
-    case PhysicalOp.Kind.IntLongOuter => 23
-    case PhysicalOp.Kind.Float32s => 24
-    case PhysicalOp.Kind.Columns => 25
+    case PhysicalOp.Kind.GroupedIntLongs => 18
+    case PhysicalOp.Kind.LongCountSums => 19
+    case PhysicalOp.Kind.StringCountSums => 20
+    case PhysicalOp.Kind.IntLongTriples => 21
+    case PhysicalOp.Kind.IntLongOuter => 22
+    case PhysicalOp.Kind.Float32s => 23
+    case PhysicalOp.Kind.Columns => 24

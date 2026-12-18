@@ -22,8 +22,7 @@ import RunColumns.interpretAt
  * [[HashCount.byKey]] counts ordinal 0. A join on that path still writes its match columns. A key
  * or value slot without that hashed join throws [[ColumnarFallback]] before a count is published.
  * A result that is not `(Int, Long)` throws [[ColumnarFallback]] from the offer or the project,
- * before a count is published. [[com.ewoodbury.scarlet.execution.JoinProbeAggregate]] is a
- * different plan and is not built here.
+ * before a count is published.
  */
 @SuppressWarnings(
   Array(

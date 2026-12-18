@@ -14,8 +14,8 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  *
  * [[KernelChoice.IntLongProjectSum]] is the only tag that runs [[IntLongReduce]]. The route reads
  * the tag stored on the hash aggregate. [[KindTable.isIntLongAggregate]] is the schema fact and is
- * not that label. A projected join sum publishes a batch. [[KernelChoice.JoinProbeSum]] reports
- * [[KindTable.ProbeSum]], not [[KindTable.AssumedIntLong]], and does not enter [[IntLongReduce]].
+ * not that label. A joined sum publishes wide columns: it lowers onto the wide join and the group
+ * operators and does not enter [[IntLongReduce]].
  * A count of that project is [[KindTable.CountArm.IntLong]] because [[KindTable.countArm]] still
  * calls [[KindTable.isIntLong]]. Long and string counts publish through their own kernels. A pass
  * that maps every other tag to the old match is not this test.
@@ -86,18 +86,17 @@ class TestExecutionRoute
     columnar shouldBe row(reduced.collect().toMap)
   }
 
-  "sumJoinLeft" should "keep its own layout off IntLongReduce" in {
+  "sumJoinLeft" should "keep its wide layout off IntLongReduce" in {
     val left = pairs(Array(1, 2), Array(10, 20))
     val right = pairs(Array(1, 2), Array(100, 200))
     val summed = left.join(right).sumJoinLeft
     val root = PhysicalPlanner
       .lower(summed.plan, QueryContext.compatibility)
-      .getOrElse(fail("probe sum did not lower"))
+      .getOrElse(fail("joined sum did not lower"))
     root match
-      case _: PhysicalOp.JoinProbeSum => succeed
-      case other => fail(s"expected a probe sum, got $other")
-    KindTable.known(root) shouldBe KindTable.ProbeSum
-    KindTable.known(root) should not be KindTable.AssumedIntLong
+      case PhysicalOp.WideProject(_: PhysicalOp.WideJoin, _, _) => succeed
+      case other => fail(s"expected a wide project over a wide join, got $other")
+    root.kind shouldBe PhysicalOp.Kind.Columns
     KindTable.isIntLongAggregate(root) shouldBe false
     KindTable.decodesAsIntLongSum(root) shouldBe false
     val columnar = published(summed.collect().toMap)

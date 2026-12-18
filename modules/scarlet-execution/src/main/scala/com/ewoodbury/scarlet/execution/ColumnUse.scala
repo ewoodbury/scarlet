@@ -48,8 +48,6 @@ private[execution] object ColumnUse:
     // that demand with the slot's ordinal. A broadcast build side is not a child.
     case PhysicalOp.TypedJoin(left, right, _, _, _) =>
       demand(left, Set(0, 1)) union demand(right, Set(0, 1))
-    case PhysicalOp.JoinProbeSum(left, right, _) =>
-      demand(left, Set(0, 1)) union demand(right, Set(0, 1))
     case _ => fullWidth(op)
 
   /**
@@ -60,7 +58,7 @@ private[execution] object ColumnUse:
     case PhysicalOp.Kind.Pairs | PhysicalOp.Kind.LongPairs | PhysicalOp.Kind.LongCounts |
         PhysicalOp.Kind.StringPairs | PhysicalOp.Kind.GroupedInts |
         PhysicalOp.Kind.GroupedStrings | PhysicalOp.Kind.GroupedLongs |
-        PhysicalOp.Kind.IntLongSums | PhysicalOp.Kind.GroupedIntLongs =>
+        PhysicalOp.Kind.GroupedIntLongs =>
       Set(0, 1)
     case PhysicalOp.Kind.Triples | PhysicalOp.Kind.LongTriples | PhysicalOp.Kind.StringTriples |
         PhysicalOp.Kind.LongOuter | PhysicalOp.Kind.StringOuter | PhysicalOp.Kind.CountSums |
@@ -91,6 +89,5 @@ private[execution] object ColumnUse:
         PhysicalOp.Kind.Float32s | PhysicalOp.Kind.Pairs | PhysicalOp.Kind.LongPairs |
         PhysicalOp.Kind.LongCounts | PhysicalOp.Kind.StringPairs | PhysicalOp.Kind.Strings |
         PhysicalOp.Kind.Bools | PhysicalOp.Kind.GroupedInts | PhysicalOp.Kind.GroupedStrings |
-        PhysicalOp.Kind.GroupedLongs | PhysicalOp.Kind.IntLongSums |
-        PhysicalOp.Kind.GroupedIntLongs | PhysicalOp.Kind.Columns =>
+        PhysicalOp.Kind.GroupedLongs | PhysicalOp.Kind.GroupedIntLongs | PhysicalOp.Kind.Columns =>
       Set(0, 1)

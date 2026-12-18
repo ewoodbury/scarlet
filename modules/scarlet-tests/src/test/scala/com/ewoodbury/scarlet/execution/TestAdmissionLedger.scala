@@ -123,8 +123,8 @@ class TestAdmissionLedger extends AnyFlatSpec with BeforeAndAfterEach with Colum
       DistCollection(joined).sumJoinLeft.plan,
       QueryContext.compatibility,
     ) match
-      case Some(_: PhysicalOp.JoinProbeSum) => succeed
-      case other => fail(s"expected a probe sum, got $other")
+      case Some(PhysicalOp.WideProject(_: PhysicalOp.WideJoin, _, _)) => succeed
+      case other => fail(s"expected a wide project over a wide join, got $other")
     PhysicalPlanner.lower(
       TypedSort.plan[(Int, Int)](pairSource, SortKind.IntValueDesc),
       QueryContext.compatibility,

@@ -27,8 +27,7 @@ import RunColumns.interpretAt
  *
  * The reducer has to be addition. Any other `(Long, Long) => Long` declines before a sum is
  * published, after the map has run. A map result that is not `(Int, Long)` declines first, with
- * that name. [[com.ewoodbury.scarlet.execution.JoinProbeAggregate]] is a different plan and is not
- * built here.
+ * that name.
  */
 private[execution] object IntLongReduce:
 

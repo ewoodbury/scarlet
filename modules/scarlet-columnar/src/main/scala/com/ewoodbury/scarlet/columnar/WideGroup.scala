@@ -115,8 +115,9 @@ object WideGroup:
   /**
    * A list of sums, mins, maxes, and present counts of int or long columns on one int or long key,
    * on the same table as the one-measure kernel: one accumulator per measure column, filled column
-   * by column. With no key the list is one group on those accumulators, without the table. None
-   * for any other list, which [[WideGroupList]] folds instead.
+   * by column. One int or long key with no measures is a count-only list on the same table. With
+   * no key the list is one group on those accumulators, without the table. None for any other
+   * list, which [[WideGroupList]] folds instead.
    */
   def listed(
       batches: Seq[ColumnBatch],
@@ -145,7 +146,13 @@ object WideGroup:
         Option.when(distinctKeys && (distinct.isEmpty || keys.size <= 2))(keys)
     for
       key <- keyed
-      if (columns.nonEmpty || keys.size >= 2 && body.isEmpty && distinct.isEmpty) &&
+      if (columns.nonEmpty ||
+        keys.size >= 2 && body.isEmpty && distinct.isEmpty ||
+        keys.size == 1 && body.isEmpty && distinct.isEmpty &&
+        kindAt(keys(0)).exists {
+          case ColumnKind.Int32 | ColumnKind.Int64 => true
+          case _ => false
+        }) &&
         picks.forall(_.isDefined) && columns.forall { at =>
           kindAt(at).exists {
             case ColumnKind.Utf8 => !body.contains(Measure.Sum(at))
