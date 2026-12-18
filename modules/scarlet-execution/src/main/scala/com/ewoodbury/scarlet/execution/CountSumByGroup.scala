@@ -36,10 +36,13 @@ import Executor.Columns
  * threshold, a spill estimate over the budget, or a partition the fold does not wrap. The int and
  * long staged path — [[RunColumns.interpretAt]] writes the stack, then each chunk of batches fills
  * a key table through [[WideGroup.Keys.absorb]] on the value column — follows the same threshold
- * the SQL fused group follows. The string staged path — the interpreted stack hash-splits by the
- * key column with [[Column Group.splitByKey]], the same floorMod rule the typed string kernel's
- * exchange used, then each bucket folds through [[WideGroup.aggregate]], the SQL group's own entry
- * — needs no second split: the buckets are already partitioned by the key.
+ * the SQL fused group follows. The string staged path — each input batch partially aggregates
+ * through [[WideGroup.Keys.absorb]] over its own dictionary codes,
+ * [[HashExchange.partitionAllUtf8]] hash-splits the partials by the key column with the same
+ * floorMod rule the typed string kernel's exchange used and its concatenation remaps the unlike
+ * dictionaries, then each bucket merges its partial counts and sums by code with
+ * [[HashAggregate.sumInt64]] — needs no second split: the buckets are already partitioned by the
+ * key, and the exchange carries partials, not rows.
  */
 private[execution] object CountSumByGroup:
 
@@ -125,7 +128,7 @@ private[execution] object CountSumByGroup:
           case Executor.Columns.LongPairs(parts) =>
             Columns.LongCountSums(fold(parts, fields, width, workers))
           case Executor.Columns.StringPairs(parts) =>
-            Columns.StringCountSums(foldStrings(parts, fields, width, workers))
+            Columns.StringCountSums(foldStrings(parts, width, workers))
           case other =>
             throw new IllegalStateException(
               s"count-sum-by-group expected pair columns, found $other",
@@ -173,36 +176,120 @@ private[execution] object CountSumByGroup:
       )
 
   /**
-   * The string staged path: the interpreted stack hash-splits by the key column with
-   * [[ColumnGroup.splitByKey]] — the same floorMod rule the typed string kernel's exchange used —
-   * then each bucket folds through [[WideGroup.aggregate]], the SQL group's own entry. The buckets
-   * are already partitioned by the key, so the groups need no second split: every group of a
-   * bucket hashes into that bucket's slot, and the kernel drops a null key before it can land
-   * anywhere. An empty input publishes `width` empty batches, the shape the typed kernel
-   * published.
+   * The string staged path: each input batch partially aggregates through
+   * [[WideGroup.Keys.absorb]] over its own dictionary codes — the int-keyed table, whose keys the
+   * codes index directly, not the string-keyed table that hashes and compares — and the emitted
+   * codes re-wrap as the batch's own dictionary, so a partial is
+   * `(Utf8Dict key, Int64 count, Int64 sum)` with no rows behind it.
+   * [[HashExchange.partitionAllUtf8]] hash-splits the partials by the key column with the same
+   * floorMod rule the typed string kernel's exchange used, and its concatenation remaps the unlike
+   * dictionaries. Each bucket then merges its partial counts and sums by code with two
+   * [[HashAggregate.sumInt64]] passes — one over the count column, one over the sum column — the
+   * merge [[HashAggregate]]'s own documentation names for a batch of partial counts or partial
+   * sums; both passes read the same key column, so their first-seen orders align row for row. The
+   * exchange carries partials, not rows: a repeated-key input shuffles one partial per batch per
+   * key, not one row per input row. An empty input publishes `width` empty batches, the shape the
+   * typed kernel published.
    */
   private def foldStrings(
       parts: Vector[ColumnBatch],
-      fields: Vector[ColumnField],
       width: Int,
       workers: Int,
   ): Vector[ColumnBatch] =
     if parts.isEmpty then Vector.fill(width)(ColumnBatches.emptyStringCountSums)
     else
-      val split = ColumnGroup.splitByKey(parts, fields, 0, width, workers)
-      val folded = MorselScheduler.map(split, workers) { (_, bucket) =>
+      val partials = MorselScheduler.map(parts, workers) { (_, part) =>
+        partialStrings(part)
+      }
+      val buckets = HashExchange.partitionAllUtf8(partials, 0, width, workers)
+      val merged = MorselScheduler.map(buckets, workers) { (_, bucket) =>
         if bucket.length == 0 then ColumnBatches.emptyStringCountSums
-        else trimStrings(WideGroup.aggregate(Seq(bucket), fields, 0, 1, None, None, None)._2)
+        else trimStrings(mergeStrings(bucket))
       }
       (0 until width)
-        .map(index => folded.lift(index).getOrElse(ColumnBatches.emptyStringCountSums))
+        .map(index => merged.lift(index).getOrElse(ColumnBatches.emptyStringCountSums))
         .toVector
 
   /**
-   * The kernel's `[key, count, sum, min, max]` output as the published `(key, count, sum)` per
-   * shuffle bucket: the key column stays the kernel's own dictionary column, zero-copy, the min
-   * and max of the value column the bundle also computes are dropped, and the sum's nulls — a key
-   * whose values were all null — become the zero the contract documents.
+   * One batch's partial: the key column's dictionary codes as the int-keyed table's keys and the
+   * batch's own value column as the measure, then the emitted codes re-wrapped as the batch's
+   * dictionary. A null key never reaches a slot and a null value counts without adding — the
+   * table's own rules are the contract's rules.
+   */
+  private def partialStrings(part: ColumnBatch): ColumnBatch =
+    val dict = dictAt(part, 0)
+    val codes = Int32Column.of(dict.codes, dict.validity, dict.length)
+    val table = new WideGroup.Keys(true, ColumnKind.Int32)
+    table.absorb(
+      Seq(
+        new ColumnBatch(
+          Vector(LogicalType.Int32, LogicalType.Int32),
+          Vector(codes, part.columns(1)),
+          dict.length,
+        ),
+      ),
+      0,
+      Vector(1),
+    )
+    val emitted = table.emit()
+    val rows = emitted.length
+    val emittedKeys = ColumnHash.int32At(emitted, 0)
+    stringCountSums(
+      DictUtf8Column.of(dict.dictionary, emittedKeys.values, Validity.allValid(rows), rows),
+      emitted.columns(1),
+      emitted.columns(2),
+      rows,
+    )
+
+  /**
+   * One bucket's merge: the bucket dictionary's codes as keys, then one [[HashAggregate.sumInt64]]
+   * pass per partial column. The count column is fully present; the sum column carries a null per
+   * all-null key, and `sumInt64` keeps an unseen sum null for [[trimStrings]] to zero. Both passes
+   * emit in the key column's first-seen order, so the two result columns align row for row.
+   */
+  private def mergeStrings(bucket: ColumnBatch): ColumnBatch =
+    val dict = dictAt(bucket, 0)
+    val codes = Int32Column.of(dict.codes, dict.validity, dict.length)
+    val partials = new ColumnBatch(
+      Vector(LogicalType.Int32, LogicalType.Int64, LogicalType.Int64),
+      Vector(codes, bucket.columns(1), bucket.columns(2)),
+      dict.length,
+    )
+    val counts = HashAggregate.sumInt64(partials, 0, 1)
+    val sums = HashAggregate.sumInt64(partials, 0, 2)
+    val rows = counts.length
+    val mergedKeys = ColumnHash.int32At(counts, 0)
+    stringCountSums(
+      DictUtf8Column.of(dict.dictionary, mergedKeys.values, Validity.allValid(rows), rows),
+      counts.columns(1),
+      sums.columns(1),
+      rows,
+    )
+
+  private def dictAt(batch: ColumnBatch, ordinal: Int): DictUtf8Column =
+    batch.columns(ordinal) match
+      case column: DictUtf8Column => column
+      case other =>
+        throw new IllegalStateException(
+          s"string count-sum key column $ordinal is ${other.logicalType}, expected Utf8Dict",
+        )
+
+  private def stringCountSums(
+      keys: DictUtf8Column,
+      counts: Column,
+      sums: Column,
+      rows: Int,
+  ): ColumnBatch =
+    new ColumnBatch(
+      Vector(LogicalType.Utf8Dict, LogicalType.Int64, LogicalType.Int64),
+      Vector(keys, counts, sums),
+      rows,
+    )
+
+  /**
+   * The merged `(key, count, sum)` as the published triple per shuffle bucket: the key column
+   * stays the bucket's own dictionary column, zero-copy, and the sum's nulls — a key whose values
+   * were all null — become the zero the contract documents.
    */
   private def trimStrings(merged: ColumnBatch): ColumnBatch =
     val length = merged.length
