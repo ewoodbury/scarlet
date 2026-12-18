@@ -674,7 +674,8 @@ object ClickBenchSlice:
       shaped(
         "query 29",
         widthPlus().plan,
-        "WideCompute(WideCompute(WideCompute(Scan)))",
+        // 74: the build now runs Optimize, and the nested computes fold into one.
+        "WideCompute(Scan)",
       ),
       summed("query 29", widthPlus().plan, 5, sumWidthPlus),
       shaped("query 20", likeUrls().plan, "WideFilter3(Scan)"),
@@ -703,9 +704,11 @@ object ClickBenchSlice:
       counted("query 26", timedPhrases().plan, timedPhraseRows),
       shaped("query 28", hostReferers().plan, "WideCompute(WideFilter0(Scan))"),
       counted("query 28", hostReferers().plan, hostRows),
-      shaped("query 27", urlLengths().plan, "WideCompute(WideCompute(Scan))"),
+      // 74: the build now runs Optimize, and the nested computes fold into one; the sums are the
+      // same.
+      shaped("query 27", urlLengths().plan, "WideCompute(Scan)"),
       summed("query 27", urlLengths().plan, 5, urlLengthSum),
-      shaped("query 35", widthMinus().plan, "WideGroup(WideCompute(WideCompute(Scan)))"),
+      shaped("query 35", widthMinus().plan, "WideGroup(WideCompute(Scan))"),
       counted("query 35", widthMinus().plan, exprGroups),
       shaped("query 18", byMinute().plan, "WideGroup(WideCompute(Scan))"),
       counted("query 18", byMinute().plan, minuteGroups),

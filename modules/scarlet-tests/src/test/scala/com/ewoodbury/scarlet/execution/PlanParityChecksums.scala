@@ -26,13 +26,17 @@ private[execution] object PlanParityChecksums:
   val WideFilterShape: String = "WideFilter1(Scan)"
   val WideProjectShape: String = "WideProject(Scan)"
   val TypedComputeShape: String = "Project(Scan)"
-  val WideComputeShape: String = "WideProject(WideCompute(Scan))"
+  // 74: the build now runs Optimize, and the project folds into the compute the way SQL's does.
+  val WideComputeShape: String = "WideCompute(Scan)"
 
   /** SQL fuses the select and the compute into one project. */
   val SqlComputeShape: String = "WideCompute(Scan)"
   val TypedJoinShape: String = "BroadcastJoin(Scan, Scan)"
   val WideJoinShape: String = "WideBroadcastJoin(Scan,Scan)"
-  /** The typed int count-sum is the kindless group now, so the typed group shape is the wide one. */
+
+  /**
+   * The typed int count-sum is the kindless group now, so the typed group shape is the wide one.
+   */
   val TypedGroupShape: String = "WideGroup(Scan)"
   val WideGroupShape: String = "WideGroup(Scan)"
   val SqlGroupShape: String = "WideProject(WideGroup(Scan))"
