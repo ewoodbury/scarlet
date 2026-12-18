@@ -57,6 +57,22 @@ private[scarlet] object TypedAggregate:
       Vector(source),
     )
 
+  /**
+   * A typed count-sum: the group SQL writes for `count(*), sum(v)` — the key column as the group
+   * key, the classic `Sum`, `Min`, `Max` bundle over the value column the sum asks for, and the
+   * kind unset. The result is the key, the `Int` count, and the `Long` sum of the pair source.
+   */
+  def countSum[K, V](source: Plan[(K, V)]): Plan[(K, Int, Long)] =
+    Plan.RelOp(
+      Rel.Aggregate(
+        Rel.ElemScan(),
+        Vector(0),
+        Vector(Measure.Sum(1), Measure.Min(1), Measure.Max(1)),
+        None,
+      ),
+      Vector(source),
+    )
+
   /** `fn` is the caller's reducer. The rel stores it erased. */
   def reduce[K, V](source: Plan[(K, V)], fn: (V, V) => V): Plan[(K, V)] =
     plan(source, AggKind.ReduceByKey(fn.asInstanceOf[AnyRef]))

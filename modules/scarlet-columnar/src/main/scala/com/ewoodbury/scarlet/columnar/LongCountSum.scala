@@ -2,9 +2,8 @@ package com.ewoodbury.scarlet.columnar
 
 /**
  * Count and sum of `Int64` values grouped by an `Int64` key; the rules are [[CountSumCore]]'s.
- * Exchanged with [[HashExchange.partitionAllInt64]]. This is not [[CountSum.byKeyOwned]]: that
- * walk is the int-pair fold, and this kernel reads published long pairs, including an owned scan
- * after encode.
+ * Exchanged with [[HashExchange.partitionAllInt64]]. This kernel reads published long pairs,
+ * including an owned scan after encode.
  */
 object LongCountSum extends CountSumCore:
 

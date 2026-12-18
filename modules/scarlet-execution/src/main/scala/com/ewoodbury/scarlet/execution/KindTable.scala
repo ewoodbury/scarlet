@@ -88,7 +88,6 @@ private[execution] object KindTable:
             throw new IllegalStateException(
               s"countByKey column is $other, expected int, long, or string pairs",
             )
-    case Agg(_, AggForm.CountSum, _) => PhysicalOp.Kind.CountSums
     case Agg(_, AggForm.LongCountSum, _) => PhysicalOp.Kind.LongCountSums
     case Agg(_, AggForm.StringCountSum, _) => PhysicalOp.Kind.StringCountSums
     case Agg(_, AggForm.IntLongHashAggregate, _) => PhysicalOp.Kind.Pairs
@@ -248,8 +247,6 @@ private[execution] object KindTable:
     case PhysicalOp.Agg(_, AggForm.GroupByKey, _) =>
       Grouped
     case node @ PhysicalOp.Agg(_, AggForm.CountByKey, _) =>
-      columns(node.kind)
-    case node @ PhysicalOp.Agg(_, AggForm.CountSum, _) =>
       columns(node.kind)
     case node @ PhysicalOp.Agg(_, AggForm.LongCountSum, _) =>
       columns(node.kind)

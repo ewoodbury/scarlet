@@ -21,17 +21,14 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * root fails. `admission-allowlist.txt` pins the fused entry of a label that is already in the
  * golden file. It does not admit a label by itself. A missing allowlist pins nothing.
  *
- * An allowlist row is a label, a tag, and an optional fused entry: `byKeyOwned`,
- * `byKeyOwnedMapped`, `byKeySelected`, or `plain`. A row with no entry is allowed only when that
- * kernel has no `byKeyOwned` or `byKeyOwnedMapped`, the plain `byKey` did not run, and
- * `byKeySelected` did not run without `byKey`. A wrong entry fails.
+ * An allowlist row is a label, a tag, and an optional fused entry: `byKeySelected` or `plain`. A
+ * row with no entry is allowed only when no `byKey` ran and `byKeySelected` did not run without
+ * `byKey`. A wrong entry fails.
  */
 class TestAdmissionLedger extends AnyFlatSpec with BeforeAndAfterEach with ColumnarContractFixture:
 
   private val Ledger = "admission-ledger.txt"
   private val Allowlist = "admission-allowlist.txt"
-  private val OwnedEntry = "byKeyOwned"
-  private val OwnedMappedEntry = "byKeyOwnedMapped"
   private val SelectedEntry = "byKeySelected"
   private val PlainEntry = "plain"
 
@@ -88,11 +85,6 @@ class TestAdmissionLedger extends AnyFlatSpec with BeforeAndAfterEach with Colum
         Ordering[String].equiv(seen, row.entry),
         s"${row.label} fused entry [$seen], allowlist [${row.entry}]",
       )
-      if (row.entry.isEmpty) then
-        assert(
-          !Ordering[String].equiv(row.tag, KernelChoice.CountSum.tag),
-          s"${row.label} has no fused entry, and CountSum still has byKeyOwned",
-        )
     }
   }
 
@@ -192,20 +184,15 @@ class TestAdmissionLedger extends AnyFlatSpec with BeforeAndAfterEach with Colum
       s"allowlist row needs a label and a tag: [$line]",
     )
     val knownEntry =
-      row.entry.isEmpty || Ordering[String].equiv(row.entry, OwnedEntry) ||
-        Ordering[String].equiv(row.entry, OwnedMappedEntry) ||
-        Ordering[String].equiv(row.entry, SelectedEntry) ||
+      row.entry.isEmpty || Ordering[String].equiv(row.entry, SelectedEntry) ||
         Ordering[String].equiv(row.entry, PlainEntry)
     assert(
       knownEntry,
-      s"fused entry must be $OwnedEntry, $OwnedMappedEntry, $SelectedEntry, " +
-        s"$PlainEntry, or absent: [$line]",
+      s"fused entry must be $SelectedEntry, $PlainEntry, or absent: [$line]",
     )
     row
 
   private def fused(plan: Plan[_]): String =
-    CountSum.resetByKeyForTest()
-    CountSum.resetOwnedForTest()
     HashCount.resetByKeyForTest()
     HashReduce.resetByKeyForTest()
     LongHashCount.resetByKeyForTest()
@@ -214,19 +201,15 @@ class TestAdmissionLedger extends AnyFlatSpec with BeforeAndAfterEach with Colum
     StringHashReduce.resetByKeyForTest()
     ScarletRuntime.get.shuffle.clear()
     assert(TypedActs.tryRun(plan).isDefined, "columnar path did not publish a batch")
-    val owned = List(
-      Option.when(CountSum.byKeyOwnedCallsForTest > 0)(OwnedEntry),
-      Option.when(CountSum.byKeyOwnedMappedCallsForTest > 0)(OwnedMappedEntry),
-    ).flatten
     val plain = plainCalls
     val selected = selectedCalls
     assert(
-      owned.size + plain.size + selected.size <= 1,
-      s"more than one fused entry ran: ${(owned ++ plain ++ selected).mkString(", ")}",
+      plain.size + selected.size <= 1,
+      s"more than one fused entry ran: ${(plain ++ selected).mkString(", ")}",
     )
     if (plain.nonEmpty) then PlainEntry
     else if (selected.nonEmpty) then SelectedEntry
-    else owned.headOption.getOrElse("")
+    else ""
 
   /**
    * `byKeySelected` ran and the matching `byKey` did not. A `byKey` that also moves the selected
@@ -238,8 +221,6 @@ class TestAdmissionLedger extends AnyFlatSpec with BeforeAndAfterEach with Colum
         (HashCount.byKeySelectedCallsForTest > 0 && HashCount.byKeyCallsForTest == 0),
       "HashReduce.byKeySelected" ->
         (HashReduce.byKeySelectedCallsForTest > 0 && HashReduce.byKeyCallsForTest == 0),
-      "CountSum.byKeySelected" ->
-        (CountSum.byKeySelectedCallsForTest > 0 && CountSum.byKeyCallsForTest == 0),
       "StringHashCount.byKeySelected" ->
         (StringHashCount.byKeySelectedCallsForTest > 0 && StringHashCount.byKeyCallsForTest == 0),
       "StringHashReduce.byKeySelected" ->
@@ -253,7 +234,6 @@ class TestAdmissionLedger extends AnyFlatSpec with BeforeAndAfterEach with Colum
 
   private def plainCalls: List[String] =
     List(
-      "CountSum.byKey" -> CountSum.byKeyCallsForTest,
       "HashCount.byKey" -> HashCount.byKeyCallsForTest,
       "HashReduce.byKey" -> HashReduce.byKeyCallsForTest,
       "LongHashCount.byKey" -> LongHashCount.byKeyCallsForTest,

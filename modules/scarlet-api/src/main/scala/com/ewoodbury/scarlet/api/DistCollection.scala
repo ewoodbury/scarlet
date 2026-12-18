@@ -522,7 +522,7 @@ final case class DistCollection[A](plan: Plan[A]):
    * is, and the planner does not inspect a grouped map.
    */
   def countSumByKey(using ev: A =:= (Int, Int)): DistCollection[(Int, Int, Long)] =
-    DistCollection(TypedAggregate.plan(kvPlan, AggKind.CountSumInt))
+    DistCollection(TypedAggregate.countSum(kvPlan))
 
   /**
    * Minimum `(Int, Int)` value by key, requiring a shuffle. A null key is dropped. A null value is

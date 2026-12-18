@@ -135,14 +135,14 @@ class TestAggregateBinding extends AnyFlatSpec with Matchers:
       case PhysicalOp.Agg(_, AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntHash), _) =>
         succeed
       case other => fail(s"expected an int hash aggregate, got $other")
-    val summed = lowered(TypedAggregate.plan[(Int, Int, Long)](twice, AggKind.CountSumInt))
-    summed.shape shouldBe "CountSum(Exchange(FilterKey(FilterKey(MapKey(Scan)))))"
+    val summed = lowered(TypedAggregate.countSum(twice))
+    summed.shape shouldBe "WideGroup(FilterKey(FilterKey(MapKey(Scan))))"
   }
 
   "countSumByKey" should "keep today's int root" in {
-    val plan = TypedAggregate.plan[(Int, Int, Long)](pairs, AggKind.CountSumInt)
+    val plan = TypedAggregate.countSum(pairs)
     val root = lowered(plan)
-    root.shape shouldBe "CountSum(Exchange(Scan))"
+    root.shape shouldBe "WideGroup(Scan)"
   }
 
   it should "keep long and string counts" in {

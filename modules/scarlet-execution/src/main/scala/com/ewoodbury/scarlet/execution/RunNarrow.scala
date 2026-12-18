@@ -316,7 +316,7 @@ private[execution] object RunNarrow:
         case Columns.LongCounts(parts) =>
           prefixRows(parts, limit, (batch, rows) => BatchCodec.decodeLongCounts(batch, rows))
         case Columns.CountSums(parts) =>
-          prefixRows(parts, limit, CountSum.rows)
+          prefixRows(parts, limit, (batch, rows) => BatchCodec.decodeCountSums(batch, rows))
         case Columns.LongCountSums(parts) =>
           prefixRows(parts, limit, LongCountSum.rows)
         case Columns.StringCountSums(parts) =>

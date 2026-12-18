@@ -328,6 +328,14 @@ object ColumnBatches:
       0,
     )
 
+  /** Zero-row `(Int32, Int64, Int64)` count-sums. A fresh batch on every call. */
+  private[scarlet] def emptyCountSums: ColumnBatch =
+    new ColumnBatch(
+      Vector(LogicalType.Int32, LogicalType.Int64, LogicalType.Int64),
+      Vector(emptyInt32, emptyInt64, emptyInt64),
+      0,
+    )
+
   /** Zero-row `(Utf8Dict, Int32)` pairs. A fresh batch on every call. */
   private[columnar] def emptyStringPairs: ColumnBatch =
     new ColumnBatch(

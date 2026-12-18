@@ -62,7 +62,8 @@ keys of int groupByKey	Column
 keys of long groupByKey	Column
 keys of string groupByKey	Column
 countByKey int	IntHashAggregate
-countSumByKey int	CountSum
+countSumByKey int	IntHashAggregate
+countSumByStringKey	CountSum
 countByKey of mapIntKey	IntHashAggregate
 countByKey of filterKeys above mapIntKey	IntHashAggregate
 countByKey of filterValues above mapIntKey	IntHashAggregate
@@ -238,7 +239,7 @@ map above string groupByKey	GroupedDecode
 map above long groupByKey	GroupedDecode
 countByKey of a slot stack above mapIntKey	CountByKey
 reduceByKey of a slot stack above mapIntKey	IntHashAggregate
-countSumByKey of a slot stack above mapIntKey	CountSum
+countSumByKey of a slot stack above mapIntKey	IntHashAggregate
 countByKey of a slot stack above long mapValues	CountByKey
 reduceByKey of a slot stack above long mapValues	LongHashAggregate
 countByKey of a slot stack above string mapValues	CountByKey

@@ -14,7 +14,6 @@ enum AggKind:
   // group SQL writes. PlanAggregate and PlanJoin build it for the unmigrated count families.
   case CountByKey
   case ReduceByKey(fn: AnyRef)
-  case CountSumInt
   case CountSumLong
   case CountSumString
   case CountSumIntLong

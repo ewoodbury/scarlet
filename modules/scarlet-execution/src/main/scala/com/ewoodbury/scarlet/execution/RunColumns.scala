@@ -166,6 +166,11 @@ private[execution] object RunColumns:
       // columns under it. A wide list group never reaches this arm; it runs through the
       // compiled tree.
       ExtremumByGroup.columns(group, selectedPartition, preserveAbsence, ordinals)
+    case group: PhysicalOp.WideGroup if CountSumByGroup.decodes(group) =>
+      // A typed count-sum over a pair stack: the SQL grouped-count-and-sum operator, bridged to
+      // the pair columns under it. A wide group never reaches this arm; it runs through the
+      // compiled tree.
+      CountSumByGroup.columns(group, selectedPartition, preserveAbsence, ordinals)
     case _: PhysicalOp.Agg =>
       RunAggregate.run(op, selectedPartition, preserveAbsence, ordinals)
     case PhysicalOp.TypedJoin(leftChild, rightChild, choice, buildSide, hint) =>

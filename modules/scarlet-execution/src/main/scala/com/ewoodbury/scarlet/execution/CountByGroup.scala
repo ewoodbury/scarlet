@@ -36,12 +36,13 @@ private[execution] object CountByGroup:
     Vector(ColumnField("key", ColumnKind.Int64), ColumnField("value", ColumnKind.Int64))
 
   /**
-   * True when `op` is a [[PhysicalOp.WideGroup]] over an int or long pair stack, the shape the
-   * typed count lowers to. A string pair, a triple, an int-long map, and a join count are not. A
-   * SQL group has a wide child, so it is not either.
+   * True when `op` is a [[PhysicalOp.WideGroup]] over an int or long pair stack carrying the
+   * classic count bundle on the key column — the shape the typed count lowers to. A count-sum
+   * bundle on the value column is [[CountSumByGroup]]'s; a string pair, a triple, an int-long map,
+   * and a join count are not. A SQL group has a wide child, so it is not either.
    */
   def decodes(op: PhysicalOp): Boolean = op match
-    case PhysicalOp.WideGroup(child, _, _, _, _, _) => pairFields(child).isDefined
+    case PhysicalOp.WideGroup(child, 0, 0, None, None, None) => pairFields(child).isDefined
     case _ => false
 
   /**
@@ -90,14 +91,9 @@ private[execution] object CountByGroup:
       preserveAbsence: Boolean,
       ordinals: Set[Int],
   ): Executor.Columns =
-    val PhysicalOp.WideGroup(child, key, measure, key2, distinct, textMin) = group
+    val PhysicalOp.WideGroup(child, _, _, _, _, _) = group
     // Boundary guard: take refuses an aggregate, so a selector never reaches this arm.
     require(selectedPartition.isEmpty, "a partition selector cannot run an aggregate")
-    // The typed count is the classic bundle on the key column: nothing else is asked for.
-    require(
-      key == 0 && measure == 0 && key2.isEmpty && distinct.isEmpty && textMin.isEmpty,
-      s"count-by-group expected the count bundle on the key column, got $group",
-    )
     val fields = pairFields(child).getOrElse {
       throw new IllegalStateException(
         s"count-by-group column is ${child.shape}, expected an int or long pair stack",

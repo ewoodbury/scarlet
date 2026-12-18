@@ -78,15 +78,6 @@ enum AggForm:
   case CountByKey
 
   /**
-   * Count and sum of `(Int, Int)` pairs. The child is an [[PhysicalOp.Exchange]]. The kernel
-   * shuffles. A null key is dropped. A null value is counted and not added. One `(key, count,
-   * sum)` row per distinct key, including an empty bucket. Output kind is
-   * [[PhysicalOp.Kind.CountSums]]. The schema is `[Int32, Int64, Int64]`. The count narrows to
-   * `Int` at decode and wraps. The table grows from a small capacity with the distinct keys.
-   */
-  case CountSum
-
-  /**
    * Count and sum of `(Long, Long)` pairs. The child is an [[PhysicalOp.Exchange]]. The kernel
    * shuffles with the long-key exchange. A null key is dropped. A null value is counted and not
    * added. One `(key, count, sum)` row per distinct key, including an empty bucket. Output kind is

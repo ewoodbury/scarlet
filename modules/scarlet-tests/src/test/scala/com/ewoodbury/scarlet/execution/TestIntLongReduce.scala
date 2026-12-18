@@ -159,7 +159,8 @@ class TestIntLongReduce
 
   "other count sums" should "stay off the int-long kernel" in {
     val ints = DistCollection.ofIntPairs(Array(1, 1, 2), Array(10, 20, 5), 1).countSumByKey
-    shapeOrNone(ints) shouldBe "CountSum(Exchange(Scan))"
+    // The int count-sum is the kindless wide group now; either way it stays off int-long.
+    shapeOrNone(ints) shouldBe "WideGroup(Scan)"
     val projected = PhysicalOp.MapKey(
       PhysicalOp.Project(PhysicalOp.Scan(PhysicalOp.Kind.Triples, Seq.empty), (row: Int) => row),
       identity[Int],
