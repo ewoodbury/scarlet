@@ -51,15 +51,6 @@ private[execution] object PlanAggregate:
       reduce(child, seen, reducer)
     }
 
-  def planCountSum(
-      source: Plan[_],
-      kind: AggKind,
-      lowerChild: Plan[_] => Option[PhysicalOp],
-  ): Option[PhysicalOp] =
-    kept(source, lowerChild, Operator.CountSumByKey, ReducerWitness.NotApplicable, kind)(
-      countSum,
-    )
-
   /**
    * Tag [[PlanInfo]] returns for `source` after the selection peel.
    *
@@ -259,16 +250,6 @@ private[execution] object PlanAggregate:
       LoweringTrace.note("GroupByKeyOp", child.kind, "GroupByKeyLowering")
       None
 
-  /**
-   * `countSumByStringKey`.
-   *
-   * [[KernelChoice.CountSum]] picks the form from the child kind. The typed int, long, and
-   * int-long count-sums are the kindless groups the planner lowers, so no plan asks for those
-   * forms any more.
-   */
-  def countSum(child: PhysicalOp): Option[PhysicalOp] =
-    countSumFromKind(child)
-
   private def countFromTag(child: PhysicalOp): Option[PhysicalOp] =
     if countAssumedIntLong(child) then
       LoweringTrace.note("CountByKeyOp", child.kind, "CountByKeyLowering")
@@ -363,27 +344,6 @@ private[execution] object PlanAggregate:
     PlanInfo.asked(child, Operator.GroupByKey) match
       case Some(KernelChoice.GroupByKey) => true
       case _ => false
-
-  private def countSumNode(child: PhysicalOp, form: AggForm): PhysicalOp =
-    val kind = form match
-      case AggForm.StringCountSum => AggKind.CountSumString
-      // A kinded int, long, and int-long count-sum do not build a node: the typed count-sums are
-      // the kindless groups the planner lowers, so no plan asks for those forms any more.
-      case _ =>
-        throw new IllegalStateException("a count-sum form with no kind does not build a node")
-    PhysicalOp.Agg(PhysicalOp.Exchange(child), form, kind)
-
-  private def countSumFromKind(child: PhysicalOp): Option[PhysicalOp] =
-    PlanInfo.asked(child, Operator.CountSumByKey) match
-      case Some(KernelChoice.CountSum) =>
-        child.kind match
-          case PhysicalOp.Kind.StringPairs => Some(countSumNode(child, AggForm.StringCountSum))
-          case _ =>
-            LoweringTrace.note("CountSumByKeyOp", child.kind, "CountSumLowering")
-            None
-      case _ =>
-        LoweringTrace.note("CountSumByKeyOp", child.kind, "CountSumLowering")
-        None
 
   /** Two slots. One slot above a map already lowers, so it is not a new root. */
   private val MinimumStack = 2

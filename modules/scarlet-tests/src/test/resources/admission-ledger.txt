@@ -65,7 +65,7 @@ countByKey int	IntHashAggregate
 countSumByKey int	IntHashAggregate
 countSumByLongKey	IntHashAggregate
 countSumByIntLongKey	IntHashAggregate
-countSumByStringKey	CountSum
+countSumByStringKey	IntHashAggregate
 countByKey of mapIntKey	IntHashAggregate
 countByKey of filterKeys above mapIntKey	IntHashAggregate
 countByKey of filterValues above mapIntKey	IntHashAggregate

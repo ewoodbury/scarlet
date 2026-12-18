@@ -446,13 +446,13 @@ class TestColumnarContract
         hashedInfo(layout),
         Some("WideGroup(IntLongMapValue(Scan))"),
       ),
-      // The int count-sum is the kindless group above, so a kinded count-sum case keeps
-      // PlanNode.CountSumByKey covered: the string family still builds the typed node.
+      // The string count-sum is the kindless group too, like the int, long, and int-long
+      // families above it.
       AcceptedCase(
         "countSumByStringKey",
-        TypedAggregate.plan[(String, Int, Long)](stringKeySource, AggKind.CountSumString),
+        TypedAggregate.countSum(stringKeySource),
         hashedInfo(layout),
-        Some("StringCountSum(Exchange(Scan))"),
+        Some("WideGroup(Scan)"),
       ),
       AcceptedCase(
         "countByKey of mapIntKey",

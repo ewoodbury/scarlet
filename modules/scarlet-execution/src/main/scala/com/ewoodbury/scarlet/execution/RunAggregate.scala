@@ -110,8 +110,6 @@ private[execution] object RunAggregate:
         case KindTable.CountArm.IntPairs | KindTable.CountArm.LongPairs |
             KindTable.CountArm.StringPairs =>
           RunCount.columns(child, selectedPartition, preserveAbsence, ordinals)
-    case op if CountSumColumns.accepts(op) =>
-      CountSumColumns.dispatch(op, selectedPartition, preserveAbsence, ordinals)
     case PhysicalOp.Agg(
           PhysicalOp.Exchange(child),
           AggForm.IntLongHashAggregate,

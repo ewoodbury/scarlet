@@ -174,15 +174,16 @@ object Stage {
    * Local count and sum on a single partition. A null key is dropped. A null value is counted and
    * not added. The count is an `Int` and wraps. Used for shuffle-bypass and as the per-partition
    * operator of a count-sum shuffle stage. The pair family follows the data: the first present key
-   * witnesses it, a `java.lang.Long` key folds `(Long, Long)`, an `java.lang.Integer` key with a
-   * `java.lang.Long` value folds `(Int, Long)`, any other present pair folds `(Int, Int)`, and a
-   * partition with no present key folds nothing.
+   * witnesses it, a `java.lang.String` key folds `(String, Int)`, a `java.lang.Long` key folds
+   * `(Long, Long)`, an `java.lang.Integer` key with a `java.lang.Long` value folds `(Int, Long)`,
+   * any other present pair folds `(Int, Int)`, and a partition with no present key folds nothing.
    */
   def countSumByKeyLocal: Stage[(Any, Any), Product] = {
     SingleOpStage { p =>
       val rows = p.data
       val folded: Seq[Product] =
-        if CountSumRows.witnessesLongs(rows) then CountSumRows.longs(rows)
+        if CountSumRows.witnessesStrings(rows) then CountSumRows.strings(rows)
+        else if CountSumRows.witnessesLongs(rows) then CountSumRows.longs(rows)
         else if CountSumRows.witnessesLongValues(rows) then CountSumRows.intLongs(rows)
         else CountSumRows.of(rows)
       Partition(folded)
@@ -197,13 +198,6 @@ object Stage {
   def extremumByKeyLocal(minimum: Boolean): Stage[(Any, Any), (Int, Int)] = {
     SingleOpStage { p =>
       Partition(ExtremumRows.of(p.data, minimum))
-    }
-  }
-
-  /** Local count and sum of `(String, Int)`. A null key is dropped. An empty string is a key. */
-  def countSumByStringKeyLocal: Stage[(Any, Any), (String, Int, Long)] = {
-    SingleOpStage { p =>
-      Partition(CountSumRows.strings(p.data))
     }
   }
 

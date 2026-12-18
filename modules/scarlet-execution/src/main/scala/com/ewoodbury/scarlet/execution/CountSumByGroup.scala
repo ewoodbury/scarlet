@@ -7,8 +7,8 @@ import com.ewoodbury.scarlet.execution.schema.Output
 import Executor.Columns
 
 /**
- * The typed `countSumByKey`, `countSumByLongKey`, and `countSumByIntLongKey` route onto the SQL
- * grouped-count-and-sum operator.
+ * The typed `countSumByKey`, `countSumByLongKey`, `countSumByIntLongKey`, and
+ * `countSumByStringKey` route onto the SQL grouped-count-and-sum operator.
  *
  * A typed count-sum stores the group SQL writes for `count(*), sum(v)` — the key column as the
  * group key, the classic `Sum`/`Min`/`Max` bundle over the value column, and the kind unset — and
@@ -19,33 +19,44 @@ import Executor.Columns
  * query's pool: the input is wrapped, never copied, the tables merge, the merged groups emit once,
  * and the emitted groups hash-split by the key column with [[Column Group.splitByKey]], the same
  * bucket rule the SQL group uses. A widened `(Int, Long)` stack has no compiled pair arm — the
- * int-long map is not a pair scan — so it runs the staged path below, the same route SQL's widened
- * group runs. A null key drops the row; a null value is counted and not added, the kernel's rules;
- * a key whose values are all null still emits a row. The kernel's output is
+ * int-long map is not a pair scan — and a `(String, Int)` stack has none either — the fused fold
+ * covers owned int and long pair arrays only — so both run the staged path below, the same route
+ * SQL's group runs. A null key drops the row; a null value is counted and not added, the kernel's
+ * rules; a key whose values are all null still emits a row. The kernel's output is
  * `[key, count, sum, min, max]`; the route keeps the key — `Int32` for an int or int-long pair,
- * `Int64` for a long pair — the `Int64` count, and the `Int64` sum, 64-bit wide end to end for the
- * int-long family — the sum's nulls become the zero the `countSumByKey`, `countSumByLongKey`, and
- * `countSumByIntLongKey` contracts document — and publishes the [[Executor.Columns.CountSums]] or
- * [[Executor.Columns.LongCountSums]] the typed kernels published, so every decode path keeps
- * working.
+ * `Int64` for a long pair, the dictionary string column for a string pair — the `Int64` count, and
+ * the `Int64` sum, 64-bit wide end to end for the int-long and string families — the sum's nulls
+ * become the zero the `countSumByKey`, `countSumByLongKey`, `countSumByIntLongKey`, and
+ * `countSumByStringKey` contracts document — and publishes the [[Executor.Columns.CountSums]],
+ * [[Executor.Columns.LongCountSums]], or [[Executor.Columns.StringCountSums]] the typed kernels
+ * published, so every decode path keeps working.
  *
- * The staged path — [[RunColumns.interpretAt]] writes the stack, then each chunk of batches fills
- * a key table through [[WideGroup.Keys.absorb]] on the value column — runs when the compiled route
- * declines: an uncovered stack (a whole-row filter, a second map, a pipeline, an int-long map),
- * fewer rows than the fused fold's threshold, a spill estimate over the budget, or a partition the
- * fold does not wrap. It follows the same threshold the SQL fused group follows.
+ * The staged path runs when the compiled route declines: an uncovered stack (a whole-row filter, a
+ * second map, a pipeline, an int-long map, a string stack), fewer rows than the fused fold's
+ * threshold, a spill estimate over the budget, or a partition the fold does not wrap. The int and
+ * long staged path — [[RunColumns.interpretAt]] writes the stack, then each chunk of batches fills
+ * a key table through [[WideGroup.Keys.absorb]] on the value column — follows the same threshold
+ * the SQL fused group follows. The string staged path — the interpreted stack hash-splits by the
+ * key column with [[Column Group.splitByKey]], the same floorMod rule the typed string kernel's
+ * exchange used, then each bucket folds through [[WideGroup.aggregate]], the SQL group's own entry
+ * — needs no second split: the buckets are already partitioned by the key.
  */
 private[execution] object CountSumByGroup:
 
   private val intLongPairFields: Vector[ColumnField] =
     Vector(ColumnField("key", ColumnKind.Int32), ColumnField("value", ColumnKind.Int64))
 
+  private val stringPairFields: Vector[ColumnField] =
+    Vector(ColumnField("key", ColumnKind.Utf8), ColumnField("value", ColumnKind.Int32))
+
   /**
    * The two fields of the pair stack this bridge covers: the int and long families through
-   * [[CountByGroup.pairFields]], and the widened `(Int, Long)` family — an int-pair scan under an
+   * [[CountByGroup.pairFields]], the widened `(Int, Long)` family — an int-pair scan under an
    * [[PhysicalOp.IntLongMapValue]], with filters and maps above it — whose fields
-   * [[KindTable.known]] reports as [[Output.IntLongPairs]]. A count bundle on the key column is
-   * [[CountByGroup]]'s and never resolves here.
+   * [[KindTable.known]] reports as [[Output.IntLongPairs]], and the `(String, Int)` family — a
+   * string-pair scan with filters and maps above it — whose pair arm [[KindTable.pairArm]] reports
+   * as [[KindTable.PairArm.StringPairs]]. A count bundle on the key column is [[CountByGroup]]'s
+   * and never resolves here.
    */
   def pairFields(op: PhysicalOp): Option[Vector[ColumnField]] =
     CountByGroup
@@ -55,27 +66,36 @@ private[execution] object CountSumByGroup:
           case _: Output.IntLongPairs => CountByGroup.treeFields(op, intLongPairFields)
           case _ => None,
       )
+      .orElse(
+        KindTable.pairArm(op) match
+          case Some(KindTable.PairArm.StringPairs) => CountByGroup.treeFields(op, stringPairFields)
+          case _ => None,
+      )
 
   /**
-   * True when `op` is a [[PhysicalOp.WideGroup]] over an int, long, or int-long pair stack whose
-   * classic bundle sits on the value column — the shape the typed count-sums lower to. The count
-   * bundle on the key column is [[CountByGroup]]'s, and a SQL group has a wide child, so neither
-   * is this.
+   * True when `op` is a [[PhysicalOp.WideGroup]] over an int, long, int-long, or string pair stack
+   * whose classic bundle sits on the value column — the shape the typed count-sums lower to. The
+   * count bundle on the key column is [[CountByGroup]]'s, and a SQL group has a wide child, so
+   * neither is this.
    */
   def decodes(op: PhysicalOp): Boolean = op match
     case PhysicalOp.WideGroup(child, 0, 1, None, None, None) =>
       pairFields(child)
         .exists(
           _.headOption
-            .exists(field => field.kind == ColumnKind.Int32 || field.kind == ColumnKind.Int64),
+            .exists(field =>
+              field.kind == ColumnKind.Int32 || field.kind == ColumnKind.Int64 ||
+                field.kind == ColumnKind.Utf8,
+            ),
         )
     case _ => false
 
   /**
    * Runs the group over the pair stack under it. The result is the published count-sum batches:
    * one batch per shuffle bucket, `(Int32 key, Int64 count, Int64 sum)` for an int or int-long
-   * pair and `(Int64 key, Int64 count, Int64 sum)` for a long pair. An empty input publishes
-   * `width` empty batches, the shape the typed kernels published.
+   * pair, `(Int64 key, Int64 count, Int64 sum)` for a long pair, and `(Utf8Dict key, Int64 count,
+   * Int64 sum)` for a string pair. An empty input publishes `width` empty batches, the shape the
+   * typed kernels published.
    */
   def columns(
       group: PhysicalOp.WideGroup,
@@ -88,7 +108,7 @@ private[execution] object CountSumByGroup:
     val fields = pairFields(group.child).getOrElse {
       throw new IllegalStateException(
         s"count-sum-by-group column is ${group.child.shape}, " +
-          "expected an int, long, or int-long pair stack",
+          "expected an int, long, int-long, or string pair stack",
       )
     }
     val longKey = fields.head.kind == ColumnKind.Int64
@@ -104,6 +124,8 @@ private[execution] object CountSumByGroup:
             Columns.CountSums(fold(parts, fields, width, workers))
           case Executor.Columns.LongPairs(parts) =>
             Columns.LongCountSums(fold(parts, fields, width, workers))
+          case Executor.Columns.StringPairs(parts) =>
+            Columns.StringCountSums(foldStrings(parts, fields, width, workers))
           case other =>
             throw new IllegalStateException(
               s"count-sum-by-group expected pair columns, found $other",
@@ -149,6 +171,54 @@ private[execution] object CountSumByGroup:
         workers,
         longKey,
       )
+
+  /**
+   * The string staged path: the interpreted stack hash-splits by the key column with
+   * [[ColumnGroup.splitByKey]] — the same floorMod rule the typed string kernel's exchange used —
+   * then each bucket folds through [[WideGroup.aggregate]], the SQL group's own entry. The buckets
+   * are already partitioned by the key, so the groups need no second split: every group of a
+   * bucket hashes into that bucket's slot, and the kernel drops a null key before it can land
+   * anywhere. An empty input publishes `width` empty batches, the shape the typed kernel
+   * published.
+   */
+  private def foldStrings(
+      parts: Vector[ColumnBatch],
+      fields: Vector[ColumnField],
+      width: Int,
+      workers: Int,
+  ): Vector[ColumnBatch] =
+    if parts.isEmpty then Vector.fill(width)(ColumnBatches.emptyStringCountSums)
+    else
+      val split = ColumnGroup.splitByKey(parts, fields, 0, width, workers)
+      val folded = MorselScheduler.map(split, workers) { (_, bucket) =>
+        if bucket.length == 0 then ColumnBatches.emptyStringCountSums
+        else trimStrings(WideGroup.aggregate(Seq(bucket), fields, 0, 1, None, None, None)._2)
+      }
+      (0 until width)
+        .map(index => folded.lift(index).getOrElse(ColumnBatches.emptyStringCountSums))
+        .toVector
+
+  /**
+   * The kernel's `[key, count, sum, min, max]` output as the published `(key, count, sum)` per
+   * shuffle bucket: the key column stays the kernel's own dictionary column, zero-copy, the min
+   * and max of the value column the bundle also computes are dropped, and the sum's nulls — a key
+   * whose values were all null — become the zero the contract documents.
+   */
+  private def trimStrings(merged: ColumnBatch): ColumnBatch =
+    val length = merged.length
+    val sums = ColumnHash.int64At(merged, 2)
+    val sumValues = Array.tabulate(length) { row =>
+      if sums.validity.isValid(row) then sums.values(row) else 0L
+    }
+    new ColumnBatch(
+      Vector(LogicalType.Utf8Dict, LogicalType.Int64, LogicalType.Int64),
+      Vector(
+        merged.columns(0),
+        ColumnHash.int64At(merged, 1),
+        Int64Column.of(sumValues, Validity.allValid(length), length),
+      ),
+      length,
+    )
 
   /**
    * The kernel's `[key, count, sum, min, max]` output as the published `(key, count, sum)` per

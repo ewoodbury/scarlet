@@ -78,16 +78,6 @@ enum AggForm:
   case CountByKey
 
   /**
-   * Count and sum of `(String, Int)` pairs. The child is an [[PhysicalOp.Exchange]]. The kernel
-   * shuffles with the string-key exchange. A null key is dropped. An empty string is a present
-   * key. A null value is counted and not added. One `(key, count, sum)` row per distinct key,
-   * including an empty bucket. Output kind is [[PhysicalOp.Kind.StringCountSums]]. The schema is
-   * `[Utf8Dict, Int64, Int64]`. The count narrows to `Int` at decode and wraps. There is no spill
-   * path.
-   */
-  case StringCountSum
-
-  /**
    * Non-adding `reduceByKey` of an int key and a long value. The child is an
    * [[PhysicalOp.Exchange]]. The kernel shuffles on the int key. Addition stays [[HashAggregate]]
    * with [[PhysicalOp.HashAggregateTag.IntLongSum]]. A null key is dropped. A null value stays
