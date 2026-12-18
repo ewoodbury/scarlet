@@ -193,8 +193,11 @@ object PhysicalPlanner:
     case Rel.Distinct(input) =>
       val (child, rest) = physical(input, sources)
       (child.flatMap(op => PlanSort(op)), rest)
-    case Rel.Intersect(_, _, _, Some(_)) => (None, sources)
-    case Rel.Intersect(left, right, all, None) =>
+    // A typed set op stores the kindless node over two element scans; the wide path refuses it,
+    // like the kinded node it replaces. The typed route runs through the set-op dispatch of
+    // DefaultExecutionService before this point.
+    case Rel.Intersect(Rel.ElemScan(_), Rel.ElemScan(_), _) => (None, sources)
+    case Rel.Intersect(left, right, all) =>
       val (leftOp, afterLeft) = physical(left, sources)
       val (rightOp, afterRight) = physical(right, afterLeft)
       val both = (leftOp, rightOp) match
@@ -202,8 +205,8 @@ object PhysicalPlanner:
           PlanSort.intersect(leftPhysical, rightPhysical, all)
         case _ => None
       (both, afterRight)
-    case Rel.Except(_, _, _, Some(_)) => (None, sources)
-    case Rel.Except(left, right, all, None) =>
+    case Rel.Except(Rel.ElemScan(_), Rel.ElemScan(_), _) => (None, sources)
+    case Rel.Except(left, right, all) =>
       val (leftOp, afterLeft) = physical(left, sources)
       val (rightOp, afterRight) = physical(right, afterLeft)
       val both = (leftOp, rightOp) match
@@ -337,8 +340,8 @@ object PhysicalPlanner:
                 WideGroupFold.refuseIllegal(fields, keys, measures)
                 throw refused(rel)
           case None => throw refused(rel)
-    case Rel.Distinct(Rel.ElemScan(_)) | Rel.Intersect(_, _, _, Some(_)) |
-        Rel.Except(_, _, _, Some(_)) =>
+    case Rel.Distinct(Rel.ElemScan(_)) | Rel.Intersect(Rel.ElemScan(_), Rel.ElemScan(_), _) |
+        Rel.Except(Rel.ElemScan(_), Rel.ElemScan(_), _) =>
       throw refused(rel)
     case Rel.Window(Rel.ElemScan(_), partitions, keys, calls, frame) =>
       val source = sources.headOption.getOrElse(
@@ -554,12 +557,14 @@ object PhysicalPlanner:
     // scan. A wide distinct keeps wide rel inputs and lowers through [[PhysicalPlanner]].
     case Plan.RelOp(Rel.Distinct(Rel.ElemScan(_)), Vector(source)) =>
       lowerChild(source).flatMap(PlanSort.apply)
-    case Plan.RelOp(Rel.Intersect(_, _, all, Some(_)), Vector(left, right)) =>
+    // A typed set op stores the kindless node over two element scans. A wide set op keeps wide
+    // rel inputs and lowers through [[PhysicalPlanner]].
+    case Plan.RelOp(Rel.Intersect(Rel.ElemScan(_), Rel.ElemScan(_), all), Vector(left, right)) =>
       (lowerChild(left), lowerChild(right)) match
         case (Some(leftOp), Some(rightOp)) if setOpChildren(left, right) =>
           PlanSort.intersect(leftOp, rightOp, all)
         case _ => None
-    case Plan.RelOp(Rel.Except(_, _, all, Some(_)), Vector(left, right)) =>
+    case Plan.RelOp(Rel.Except(Rel.ElemScan(_), Rel.ElemScan(_), all), Vector(left, right)) =>
       (lowerChild(left), lowerChild(right)) match
         case (Some(leftOp), Some(rightOp)) if setOpChildren(left, right) =>
           PlanSort.except(leftOp, rightOp, all)
