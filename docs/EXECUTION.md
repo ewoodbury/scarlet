@@ -1,8 +1,9 @@
 # Execution paths
 
 How a query runs today, after #581. The target layout is in `docs/PHYSICAL-V2.md`.
-The next-PR sequence is `sparklet/physical-stage-executor-2026-12-02.md` in
-`ewoodbury/notes`. Typed admission, layouts, and shape strings stay inventoried
+The next-PR sequences recorded in `ewoodbury/notes` (`sparklet/physical-stage-executor-2026-12-02.md`
+and its successor `physical-next-2026-12-03.md`) are historical records of landed work; the
+first names itself historical in its status line. Typed admission, layouts, and shape strings stay inventoried
 in `docs/ARCHITECTURE.md` and `TestColumnarContract`.
 
 The engine is synchronous. Cats Effect is not a dependency and is not on the execution

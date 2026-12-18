@@ -1,5 +1,8 @@
 # Join parallelism
 
+> A measurement record: the counts below are pinned to the commits and JVMs named in this
+> file. Current behavior is in `docs/ARCHITECTURE.md`.
+
 `filter-join` counts an int inner shuffle-hash join. The plan is
 `HashJoin(Exchange, Exchange)`. The count does not exchange. It tallies keys on
 each owned side and multiplies (`IntPairFilterEncode.tryCount`). At 1e7 rows the
