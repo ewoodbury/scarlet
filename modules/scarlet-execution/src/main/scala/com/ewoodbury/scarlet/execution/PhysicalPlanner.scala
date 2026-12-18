@@ -565,19 +565,22 @@ object PhysicalPlanner:
           Rel.Aggregate(Rel.ElemScan(_), Vector(0), measures, None),
           Vector(source),
         ) =>
-      // A typed count is the kindless group SQL writes for count(*). Over an int or long pair
-      /* stack it lowers through the same arm SQL uses: the pair fields, then
-       * [[ColumnLower.lowerGroup]] */
-      // with the plan's own keys and measures, so the kernel the SQL grouped count runs. Every
-      // other child keeps the typed count path, including a stack only [[PlanAggregate.admit]]
-      // lowers, so the fallback stays outside the child's `flatMap`.
-      lowerChild(source)
-        .flatMap(child =>
-          CountByGroup
-            .pairFields(child)
-            .flatMap(fields => ColumnLower.lowerGroup(child, fields, Vector(0), measures)),
-        )
-        .orElse(PlanAggregate.planCount(source, lowerChild))
+      // A typed count is the kindless group SQL writes for count(*), and a typed min or max is
+      // the kindless group SQL writes for a grouped min or max. Over an int or long pair stack
+      /* both lower through the same arm SQL uses: the pair fields, then [[ColumnLower.lowerGroup]] */
+      // with the plan's own keys and measures, so the kernel the SQL grouped count, grouped
+      // min, or grouped max runs. Every other child keeps the typed count path, including a
+      // stack only [[PlanAggregate.admit]] lowers, so the fallback stays outside the child's
+      // `flatMap`; a typed extremum over such a child keeps the row path, like the typed
+      // extremum always did.
+      val lowered = lowerChild(source).flatMap(child =>
+        CountByGroup
+          .pairFields(child)
+          .flatMap(fields => ColumnLower.lowerGroup(child, fields, Vector(0), measures)),
+      )
+      measures match
+        case Vector(Measure.Min(_)) | Vector(Measure.Max(_)) => lowered
+        case _ => lowered.orElse(PlanAggregate.planCount(source, lowerChild))
     case Plan.RelOp(Rel.Aggregate(_, _, _, Some(kind)), Vector(source)) =>
       kind match
         case AggKind.GroupByKey =>
@@ -587,8 +590,6 @@ object PhysicalPlanner:
         case AggKind.CountSumInt | AggKind.CountSumLong | AggKind.CountSumString |
             AggKind.CountSumIntLong =>
           PlanAggregate.planCountSum(source, kind, lowerChild)
-        case AggKind.Extremum(minimum) =>
-          PlanAggregate.planExtremum(source, minimum, lowerChild)
         // A kinded count does not lower: no plan carries one any more, the typed count being the
         // kindless group above. The AggKind.CountByKey case only exists as the physical tag
         // PlanAggregate and PlanJoin build for the string, int-long, boxed, and join families.

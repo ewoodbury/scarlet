@@ -114,8 +114,6 @@ private[execution] object RunAggregate:
           RunCount.columns(child, selectedPartition, preserveAbsence, ordinals)
     case op if CountSumColumns.accepts(op) =>
       CountSumColumns.dispatch(op, selectedPartition, preserveAbsence, ordinals)
-    case op if ExtremumColumns.accepts(op) =>
-      ExtremumColumns.dispatch(op, selectedPartition, preserveAbsence, ordinals)
     case PhysicalOp.Agg(
           PhysicalOp.Exchange(child),
           AggForm.IntLongHashAggregate,

@@ -89,7 +89,6 @@ private[execution] object KindTable:
               s"countByKey column is $other, expected int, long, or string pairs",
             )
     case Agg(_, AggForm.CountSum, _) => PhysicalOp.Kind.CountSums
-    case Agg(_, AggForm.IntExtremum(_), _) => PhysicalOp.Kind.Pairs
     case Agg(_, AggForm.LongCountSum, _) => PhysicalOp.Kind.LongCountSums
     case Agg(_, AggForm.StringCountSum, _) => PhysicalOp.Kind.StringCountSums
     case Agg(_, AggForm.IntLongHashAggregate, _) => PhysicalOp.Kind.Pairs
@@ -293,8 +292,6 @@ private[execution] object KindTable:
         case PlanJoin.Place.Right => MissingSide.Right
         case PlanJoin.Place.Full => MissingSide.Full
       join(node.kind, side)
-    case node @ PhysicalOp.Agg(_, AggForm.IntExtremum(_), _) =>
-      columns(node.kind)
     case _: PhysicalOp.WideFilter | _: PhysicalOp.WideProject | _: PhysicalOp.WideJoin |
         _: PhysicalOp.WideGroup | _: PhysicalOp.WideGroupList | _: PhysicalOp.WideSort |
         _: PhysicalOp.WideLimit | _: PhysicalOp.WideDistinct | _: PhysicalOp.WideSetOp |

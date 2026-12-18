@@ -415,22 +415,53 @@ object StageBuilder:
 
       // Wide transformations (create shuffle boundaries). Keyed aggregates share one attach.
       case agg @ Plan.RelOp(
-            Rel.Aggregate(Rel.ElemScan(_), Vector(0), _, None),
+            Rel.Aggregate(Rel.ElemScan(_), Vector(0), measures, None),
             Vector(source),
           ) =>
-        // A typed count is the kindless group SQL writes for count(*). The row stage runs the
-        // same count operators the kinded arm ran: sort-over-count declines the columnar group,
-        // and a plan the columnar planner refuses lands here too. A SQL kindless group has a
-        // table-scan input, and a JoinedGroup aggregate a join input, so neither matches.
-        hashKeyed(
-          ctx,
-          source,
-          agg,
-          CountByKeyLocalOp[Any, Any]().asInstanceOf[Operation[Any, Any]],
-          CountByKeyWideOp.apply,
-          builderMap,
-          dependencies,
-        )
+        // A typed count is the kindless group SQL writes for count(*), and a typed min or max is
+        // the kindless group SQL writes for a grouped min or max. The row stage runs the same
+        // operators the kinded arms ran: sort-over-count declines the columnar group, and a plan
+        // the columnar planner refuses lands here too. A SQL kindless group has a table-scan
+        // input, and a JoinedGroup aggregate a join input, so neither matches.
+        measures match
+          case Vector(Measure.Min(_)) =>
+            attachKeyed(
+              ctx,
+              source,
+              agg,
+              ExtremumByKeyLocalOp(minimum = true).asInstanceOf[Operation[Any, Any]],
+              partitions =>
+                ExtremumByKeyWideOp(
+                  SimpleWideOpMeta(kind = WideOpKind.GroupByKey, numPartitions = partitions),
+                  minimum = true,
+                ),
+              builderMap,
+              dependencies,
+            )
+          case Vector(Measure.Max(_)) =>
+            attachKeyed(
+              ctx,
+              source,
+              agg,
+              ExtremumByKeyLocalOp(minimum = false).asInstanceOf[Operation[Any, Any]],
+              partitions =>
+                ExtremumByKeyWideOp(
+                  SimpleWideOpMeta(kind = WideOpKind.GroupByKey, numPartitions = partitions),
+                  minimum = false,
+                ),
+              builderMap,
+              dependencies,
+            )
+          case _ =>
+            hashKeyed(
+              ctx,
+              source,
+              agg,
+              CountByKeyLocalOp[Any, Any]().asInstanceOf[Operation[Any, Any]],
+              CountByKeyWideOp.apply,
+              builderMap,
+              dependencies,
+            )
       case agg @ Plan.RelOp(Rel.Aggregate(_, _, _, Some(kind)), Vector(source)) =>
         kind match
           case AggKind.GroupByKey =>
@@ -480,20 +511,6 @@ object StageBuilder:
               agg,
               CountSumByIntLongKeyLocalOp().asInstanceOf[Operation[Any, Any]],
               CountSumByIntLongKeyWideOp.apply,
-              builderMap,
-              dependencies,
-            )
-          case AggKind.Extremum(minimum) =>
-            attachKeyed(
-              ctx,
-              source,
-              agg,
-              ExtremumByKeyLocalOp(minimum).asInstanceOf[Operation[Any, Any]],
-              partitions =>
-                ExtremumByKeyWideOp(
-                  SimpleWideOpMeta(kind = WideOpKind.GroupByKey, numPartitions = partitions),
-                  minimum,
-                ),
               builderMap,
               dependencies,
             )

@@ -60,17 +60,6 @@ private[execution] object PlanAggregate:
       countSum,
     )
 
-  /** Int min or max. `minimum` selects the min. Long and string keys are not this method. */
-  def planExtremum(
-      source: Plan[_],
-      minimum: Boolean,
-      lowerChild: Plan[_] => Option[PhysicalOp],
-  ): Option[PhysicalOp] =
-    val kind = AggKind.Extremum(minimum)
-    kept(source, lowerChild, Operator.ExtremumByKey, ReducerWitness.NotApplicable, kind) { child =>
-      extremum(child, minimum)
-    }
-
   /**
    * Tag [[PlanInfo]] returns for `source` after the selection peel.
    *
@@ -279,16 +268,6 @@ private[execution] object PlanAggregate:
   def countSum(child: PhysicalOp): Option[PhysicalOp] =
     if IntLongParents.widened(child) then Some(countSumNode(child, AggForm.IntLongCountSum))
     else countSumFromKind(child)
-
-  /** `(Int, Int)` `minByKey` and `maxByKey`. `minimum` selects the min. */
-  def extremum(child: PhysicalOp, minimum: Boolean): Option[PhysicalOp] =
-    (PlanInfo.asked(child, Operator.ExtremumByKey), child.kind) match
-      case (Some(KernelChoice.IntExtremum), PhysicalOp.Kind.Pairs) =>
-        val form = AggForm.IntExtremum(minimum)
-        Some(PhysicalOp.Agg(PhysicalOp.Exchange(child), form, AggKind.Extremum(minimum)))
-      case _ =>
-        LoweringTrace.note("ExtremumByKeyOp", child.kind, "ExtremumLowering")
-        None
 
   private def countFromTag(child: PhysicalOp): Option[PhysicalOp] =
     if countAssumedIntLong(child) then
@@ -636,8 +615,6 @@ private[execution] object PlanAggregate:
         Some(KernelChoice.IntHashAggregate)
       case (Vector(ColumnType.Int32, ColumnType.Int32), Operator.CountSumByKey) =>
         Some(KernelChoice.CountSum)
-      case (Vector(ColumnType.Int32, ColumnType.Int32), Operator.ExtremumByKey) =>
-        Some(KernelChoice.IntExtremum)
       case (Vector(ColumnType.Int64, ColumnType.Int64), Operator.CountByKey) =>
         Some(KernelChoice.CountByKey)
       case (Vector(ColumnType.Int64, ColumnType.Int64), Operator.ReduceByKey) =>

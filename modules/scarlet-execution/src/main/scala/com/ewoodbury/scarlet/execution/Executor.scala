@@ -83,6 +83,13 @@ private[execution] object Executor:
         enter()
         try RunAction.takeAccepted(plan, op, n)
         catch case _: ColumnarFallback => None
+      case TypedAction.Take(n) if ExtremumByGroup.decodes(op) =>
+        // A typed min or max over a pair stack takes row prefixes like any typed plan: the rows
+        // are the prefix [[interpret]] already returns, not the wide rows the Columns arm
+        // publishes.
+        enter()
+        try RunAction.takeAccepted(plan, op, n)
+        catch case _: ColumnarFallback => None
       case TypedAction.Take(n) if op.kind eq PhysicalOp.Kind.Columns => take(op, n, query)
       case TypedAction.Take(n) =>
         // The rows are the prefix [[interpret]] already returns, not a second decoder.

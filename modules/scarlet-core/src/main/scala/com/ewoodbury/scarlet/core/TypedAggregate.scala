@@ -41,6 +41,22 @@ private[scarlet] object TypedAggregate:
       Vector(source),
     )
 
+  /**
+   * A typed min or max: the group SQL writes for a grouped min or max — the key column as the
+   * group key, one [[Measure.Min]] or [[Measure.Max]] over the value column, and the kind unset.
+   * The result type follows the pair source.
+   */
+  def extremum(source: Plan[(Int, Int)], minimum: Boolean): Plan[(Int, Int)] =
+    Plan.RelOp(
+      Rel.Aggregate(
+        Rel.ElemScan(),
+        Vector(0),
+        Vector(if minimum then Measure.Min(1) else Measure.Max(1)),
+        None,
+      ),
+      Vector(source),
+    )
+
   /** `fn` is the caller's reducer. The rel stores it erased. */
   def reduce[K, V](source: Plan[(K, V)], fn: (V, V) => V): Plan[(K, V)] =
     plan(source, AggKind.ReduceByKey(fn.asInstanceOf[AnyRef]))

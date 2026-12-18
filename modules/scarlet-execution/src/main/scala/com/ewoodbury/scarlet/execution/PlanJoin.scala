@@ -468,5 +468,5 @@ private[execution] object PlanJoin:
         Operator.SortByLongValueDesc | Operator.SortByStringValueDesc | Operator.GroupByKey |
         Operator.Distinct | Operator.Keys | Operator.Values | Operator.Filter |
         Operator.FilterKeys | Operator.FilterValues | Operator.Project | Operator.Pipeline |
-        Operator.Union | Operator.ExtremumByKey =>
+        Operator.Union =>
       None

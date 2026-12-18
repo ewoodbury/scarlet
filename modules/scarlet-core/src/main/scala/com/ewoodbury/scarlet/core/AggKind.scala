@@ -18,4 +18,3 @@ enum AggKind:
   case CountSumLong
   case CountSumString
   case CountSumIntLong
-  case Extremum(minimum: Boolean)

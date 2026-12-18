@@ -43,8 +43,7 @@ private[execution] object PlanInfo:
       PlanSort.infoValueDesc(shuffleWidth, layoutOf(PhysicalOp.Kind.StringPairs))
     case PhysicalOp.Agg(
           _,
-          AggForm.HashAggregate(_) | AggForm.LongHashAggregate | AggForm.IntLongHashAggregate |
-          AggForm.IntExtremum(_),
+          AggForm.HashAggregate(_) | AggForm.LongHashAggregate | AggForm.IntLongHashAggregate,
           _,
         ) =>
       hashed(PhysicalOp.Kind.Pairs)
@@ -201,7 +200,6 @@ private[execution] object PlanInfo:
     case Project, Pipeline
     case Union
     case SortByLongValueDesc, SortByStringValueDesc
-    case ExtremumByKey
 
   /**
    * Reducer witness the caller already computed.
@@ -302,8 +300,7 @@ private[execution] object PlanInfo:
           Operator.SortByStringKey | Operator.SortByLongValueDesc |
           Operator.SortByStringValueDesc | Operator.GroupByKey | Operator.Distinct |
           Operator.Keys | Operator.Values | Operator.FilterKeys | Operator.FilterValues |
-          Operator.Project | Operator.Pipeline | Operator.MapValues | Operator.IntLongMapValue |
-          Operator.ExtremumByKey =>
+          Operator.Project | Operator.Pipeline | Operator.MapValues | Operator.IntLongMapValue =>
         outer(side) || refused(nulls) || layout.exists(absent)
 
   private def refused(nulls: NullAdmission): Boolean = nulls match
@@ -387,7 +384,7 @@ private[execution] object PlanInfo:
   private def pair(types: Vector[ColumnType], operator: Operator): Option[KernelChoice] =
     operator match
       case Operator.CountByKey | Operator.ReduceByKey | Operator.CountSumByKey |
-          Operator.ExtremumByKey | Operator.GroupByKey | Operator.Keys | Operator.Values =>
+          Operator.GroupByKey | Operator.Keys | Operator.Values =>
         PlanAggregate.pairAggregate(types, operator)
       case Operator.SortByIntKey | Operator.SortByIntValueDesc | Operator.SortByLongKey |
           Operator.SortByStringKey | Operator.SortByLongValueDesc |
@@ -524,7 +521,6 @@ private[execution] object PlanInfo:
     case _: PhysicalOp.Pipeline => KernelChoice.Pipeline
     case _: PhysicalOp.Union => KernelChoice.Union
     case _: PhysicalOp.Exchange => KernelChoice.Exchange
-    case PhysicalOp.Agg(_, AggForm.IntExtremum(_), _) => KernelChoice.IntExtremum
     case _: PhysicalOp.WideFilter => KernelChoice.Filter
     case _: PhysicalOp.WideProject => KernelChoice.Project
     case PhysicalOp.WideJoin(_, _, _, _, strategy) =>

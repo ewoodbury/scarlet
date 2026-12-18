@@ -196,13 +196,13 @@ private[execution] object JoinNode:
       case KernelChoice.IntHashAggregate | KernelChoice.LongHashAggregate |
           KernelChoice.StringHashAggregate | KernelChoice.IntLongProjectSum |
           KernelChoice.IntLongHashAggregate | KernelChoice.CountByKey |
-          KernelChoice.CountThroughProbe | KernelChoice.CountSum | KernelChoice.IntExtremum |
-          KernelChoice.SortByIntKey | KernelChoice.SortByIntValueDesc |
-          KernelChoice.SortByLongKey | KernelChoice.SortByStringKey |
-          KernelChoice.SortByLongValueDesc | KernelChoice.SortByStringValueDesc |
-          KernelChoice.SortByIntLongKey | KernelChoice.SortByIntLongValueDesc |
-          KernelChoice.GroupByKey | KernelChoice.GroupedDecode | KernelChoice.Dedupe |
-          KernelChoice.Scan | KernelChoice.Filter | KernelChoice.Project | KernelChoice.Column |
+          KernelChoice.CountThroughProbe | KernelChoice.CountSum | KernelChoice.SortByIntKey |
+          KernelChoice.SortByIntValueDesc | KernelChoice.SortByLongKey |
+          KernelChoice.SortByStringKey | KernelChoice.SortByLongValueDesc |
+          KernelChoice.SortByStringValueDesc | KernelChoice.SortByIntLongKey |
+          KernelChoice.SortByIntLongValueDesc | KernelChoice.GroupByKey |
+          KernelChoice.GroupedDecode | KernelChoice.Dedupe | KernelChoice.Scan |
+          KernelChoice.Filter | KernelChoice.Project | KernelChoice.Column |
           KernelChoice.MapValue | KernelChoice.IntLongMapValue | KernelChoice.MapKey |
           KernelChoice.Pipeline | KernelChoice.Union | KernelChoice.Exchange =>
         throw new IllegalStateException(s"${choice.tag} is not a typed join")
@@ -236,8 +236,8 @@ private[execution] object JoinNode:
     case KernelChoice.IntHashAggregate | KernelChoice.LongHashAggregate |
         KernelChoice.StringHashAggregate | KernelChoice.IntLongProjectSum |
         KernelChoice.IntLongHashAggregate | KernelChoice.CountByKey |
-        KernelChoice.CountThroughProbe | KernelChoice.CountSum | KernelChoice.IntExtremum |
-        KernelChoice.SortByIntKey | KernelChoice.SortByIntValueDesc | KernelChoice.SortByLongKey |
+        KernelChoice.CountThroughProbe | KernelChoice.CountSum | KernelChoice.SortByIntKey |
+        KernelChoice.SortByIntValueDesc | KernelChoice.SortByLongKey |
         KernelChoice.SortByStringKey | KernelChoice.SortByLongValueDesc |
         KernelChoice.SortByStringValueDesc | KernelChoice.SortByIntLongKey |
         KernelChoice.SortByIntLongValueDesc | KernelChoice.GroupByKey |
