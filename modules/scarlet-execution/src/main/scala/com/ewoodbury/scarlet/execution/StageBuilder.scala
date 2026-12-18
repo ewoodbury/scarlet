@@ -443,10 +443,6 @@ object StageBuilder:
               builderMap,
               dependencies,
             )
-          case AggKind.CountByKey =>
-            // A kinded count does not build a stage: the typed count is the kindless group the
-            // row stage counts above, and no plan carries a kinded count any more.
-            throw new IllegalStateException("a kinded count does not build a stage")
           case AggKind.CountSumInt =>
             hashKeyed(
               ctx,
@@ -518,6 +514,11 @@ object StageBuilder:
               builderMap,
               dependencies,
             )
+          // A kinded count does not build a stage: no plan carries one any more, the typed count
+          // being the kindless group the row stage counts above. The AggKind.CountByKey case only
+          // exists as the physical tag of the count families that have not moved.
+          case _ =>
+            throw new IllegalStateException("an aggregate kind with no stage does not build one")
 
       case sortBy: Plan.SortByOp[_, _] =>
         SortStages.shuffle(
