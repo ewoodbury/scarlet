@@ -34,8 +34,6 @@ object RelOf:
     case Rel.Limit(input, _, _) => columnTree(input)
     case Rel.Distinct(input) => columnTree(input)
     case Rel.Union(left, right) => columnTree(left) && columnTree(right)
-    case Rel.Intersect(left, right, _, None) => columnTree(left) && columnTree(right)
-    case Rel.Intersect(_, _, _, Some(_)) => false
-    case Rel.Except(left, right, _, None) => columnTree(left) && columnTree(right)
-    case Rel.Except(_, _, _, Some(_)) => false
+    case Rel.Intersect(left, right, _) => columnTree(left) && columnTree(right)
+    case Rel.Except(left, right, _) => columnTree(left) && columnTree(right)
     case Rel.Window(input, _, _, _, _) => columnTree(input)

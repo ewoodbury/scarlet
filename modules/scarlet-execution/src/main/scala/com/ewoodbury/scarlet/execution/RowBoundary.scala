@@ -323,7 +323,8 @@ private[execution] object RowBoundary:
       case Plan.RelOp(Rel.Union(Rel.ElemScan(_), Rel.ElemScan(_)), Vector(left, right)) =>
         trusted(left) && trusted(right)
       case Plan.RelOp(
-            Rel.Intersect(_, _, _, Some(_)) | Rel.Except(_, _, _, Some(_)),
+            Rel.Intersect(Rel.ElemScan(_), Rel.ElemScan(_), _) |
+            Rel.Except(Rel.ElemScan(_), Rel.ElemScan(_), _),
             Vector(left, right),
           ) =>
         trusted(left) && trusted(right)

@@ -80,11 +80,11 @@ object Optimize:
           )
         case Rel.Distinct(inner) =>
           simplify(Rel.Distinct(Rel.Filter(inner, column, compare)))
-        case Rel.Except(left, right, all, None) =>
+        case Rel.Except(left, right, all) =>
           simplify(
             Rel.Except(Rel.Filter(left, column, compare), Rel.Filter(right, column, compare), all),
           )
-        case Rel.Intersect(left, right, all, None) =>
+        case Rel.Intersect(left, right, all) =>
           simplify(
             Rel.Intersect(
               Rel.Filter(left, column, compare),
@@ -129,10 +129,10 @@ object Optimize:
       simplify(input) match
         case Rel.Distinct(inner) => Rel.Distinct(inner)
         case other => Rel.Distinct(other)
-    case Rel.Intersect(left, right, all, kind) =>
-      Rel.Intersect(simplify(left), simplify(right), all, kind)
-    case Rel.Except(left, right, all, kind) =>
-      Rel.Except(simplify(left), simplify(right), all, kind)
+    case Rel.Intersect(left, right, all) =>
+      Rel.Intersect(simplify(left), simplify(right), all)
+    case Rel.Except(left, right, all) =>
+      Rel.Except(simplify(left), simplify(right), all)
     case Rel.Window(input, partitions, keys, calls, frame) =>
       Rel.Window(simplify(input), partitions, keys, calls, frame)
     case scan: Rel.Scan => scan
@@ -415,8 +415,6 @@ object Optimize:
     case Rel.Limit(input, _, _) => width(input)
     case Rel.Union(left, _) => width(left)
     case Rel.Distinct(input) => width(input)
-    case Rel.Intersect(left, _, _, None) => width(left)
-    case Rel.Intersect(_, _, _, Some(_)) => None
-    case Rel.Except(left, _, _, None) => width(left)
-    case Rel.Except(_, _, _, Some(_)) => None
+    case Rel.Intersect(left, _, _) => width(left)
+    case Rel.Except(left, _, _) => width(left)
     case Rel.Window(input, _, _, calls, _) => width(input).map(_ + calls.size)

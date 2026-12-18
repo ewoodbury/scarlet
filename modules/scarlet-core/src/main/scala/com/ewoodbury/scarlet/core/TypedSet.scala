@@ -4,10 +4,10 @@ package com.ewoodbury.scarlet.core
  * A typed union, intersect, or except stored as the existing rel node.
  *
  * The child plans are the rel sources. Each rel input is a placeholder, the same way a typed
- * distinct stores [[Rel.ElemScan]]. A union leaves the kind unset in both shapes: wide SQL stores
- * the wide rels themselves, and a typed union stores the same kindless node over two
- * [[Rel.ElemScan]] placeholders. An intersect and an except still carry a typed kind. The row
- * stage and the columnar planner match this rel. There is no second plan node.
+ * distinct stores [[Rel.ElemScan]]. All three leave the kind unset in both shapes: a wide set op
+ * stores the wide rels themselves, and a typed set op stores the same kindless node over
+ * [[Rel.ElemScan]] placeholders. The row stage and the columnar planner match this rel. There is
+ * no second plan node.
  */
 @SuppressWarnings(
   Array(
@@ -31,7 +31,7 @@ private[scarlet] object TypedSet:
       Plan.RelOp(Rel.Intersect(leftRel, rightRel, all), sources)
     }.getOrElse(
       typed(
-        Rel.Intersect(Rel.ElemScan(), Rel.ElemScan(), all, Some(SetKind.Element)),
+        Rel.Intersect(Rel.ElemScan(), Rel.ElemScan(), all),
         left,
         right,
       ),
@@ -42,7 +42,7 @@ private[scarlet] object TypedSet:
       Plan.RelOp(Rel.Except(leftRel, rightRel, all), sources)
     }.getOrElse(
       typed(
-        Rel.Except(Rel.ElemScan(), Rel.ElemScan(), all, Some(SetKind.Element)),
+        Rel.Except(Rel.ElemScan(), Rel.ElemScan(), all),
         left,
         right,
       ),

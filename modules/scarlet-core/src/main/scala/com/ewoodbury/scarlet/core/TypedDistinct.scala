@@ -61,7 +61,10 @@ private[scarlet] object TypedDistinct:
     // A typed union stores the kindless node over two element placeholders, so it is an element
     // rel. A wide union keeps wide rel inputs and stays out of the element distinct.
     case Rel.Union(Rel.ElemScan(_), Rel.ElemScan(_)) => true
-    case Rel.Intersect(_, _, _, Some(_)) | Rel.Except(_, _, _, Some(_)) =>
+    // A typed set op stores the kindless node over two element placeholders, so it is an element
+    // rel. The wide branch keeps wide rel inputs and stays out.
+    case Rel.Intersect(Rel.ElemScan(_), Rel.ElemScan(_), _) |
+        Rel.Except(Rel.ElemScan(_), Rel.ElemScan(_), _) =>
       true
     case _ => false
 
@@ -84,8 +87,8 @@ private[scarlet] object TypedDistinct:
       case Rel.Distinct(input) => lowerableWide(input)
       case Rel.Window(input, _, _, _, _) => lowerableWide(input)
       case Rel.Union(left, right) => lowerableWide(left) && lowerableWide(right)
-      case Rel.Intersect(left, right, _, None) => lowerableWide(left) && lowerableWide(right)
-      case Rel.Except(left, right, _, None) => lowerableWide(left) && lowerableWide(right)
+      case Rel.Intersect(left, right, _) => lowerableWide(left) && lowerableWide(right)
+      case Rel.Except(left, right, _) => lowerableWide(left) && lowerableWide(right)
       case Rel.Join(left, right, _, _, _, _, JoinPlace.Wide, _) =>
         lowerableWide(left) && lowerableWide(right)
       case _ => false)

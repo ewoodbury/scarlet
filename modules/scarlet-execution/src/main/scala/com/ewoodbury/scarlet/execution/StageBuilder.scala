@@ -411,7 +411,8 @@ object StageBuilder:
         (unionStageId, Some(union))
 
       case Plan.RelOp(
-            Rel.Intersect(_, _, _, Some(_)) | Rel.Except(_, _, _, Some(_)),
+            Rel.Intersect(Rel.ElemScan(_), Rel.ElemScan(_), _) |
+            Rel.Except(Rel.ElemScan(_), Rel.ElemScan(_), _),
             _,
           ) =>
         throw new IllegalStateException("set ops run through DefaultExecutionService")

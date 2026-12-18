@@ -28,8 +28,12 @@ private[scarlet] object WideFields:
     // rel inputs and falls through to knownRel.
     case Plan.RelOp(Rel.Union(Rel.ElemScan(_), Rel.ElemScan(_)), Vector(left, right)) =>
       sameFields(left, right)
+    // A typed set op stores the kindless node over two element placeholders; the plan-level walk
+    // reads the child plans, the way the kinded arm it replaces did. The wide branch keeps wide
+    // rel inputs and falls through to knownRel.
     case Plan.RelOp(
-          Rel.Intersect(_, _, _, Some(_)) | Rel.Except(_, _, _, Some(_)),
+          Rel.Intersect(Rel.ElemScan(_), Rel.ElemScan(_), _) |
+          Rel.Except(Rel.ElemScan(_), Rel.ElemScan(_), _),
           Vector(left, right),
         ) =>
       sameFields(left, right)
@@ -58,10 +62,8 @@ private[scarlet] object WideFields:
     case Rel.Limit(input, _, _) => knownRel(input)
     case Rel.Distinct(input) => knownRel(input)
     case Rel.Union(left, right) => sameRel(left, right)
-    case Rel.Intersect(_, _, _, Some(_)) => None
-    case Rel.Intersect(left, right, _, None) => sameRel(left, right)
-    case Rel.Except(_, _, _, Some(_)) => None
-    case Rel.Except(left, right, _, None) => sameRel(left, right)
+    case Rel.Intersect(left, right, _) => sameRel(left, right)
+    case Rel.Except(left, right, _) => sameRel(left, right)
     case Rel.Window(input, _, _, calls, _) =>
       knownRel(input).map(fields => fields ++ calls.map(call => WindowFn.fieldOf(call, fields)))
 

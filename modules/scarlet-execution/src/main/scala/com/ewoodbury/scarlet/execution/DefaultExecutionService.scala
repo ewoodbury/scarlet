@@ -95,12 +95,14 @@ class DefaultExecutionService extends ExecutionService {
         .orElse(RowBoundary.joinOneSide(plan, query))
         .getOrElse(runRow(plan, query))
 
-    case Plan.RelOp(Rel.Intersect(_, _, all, Some(_)), Vector(left, right)) =>
+    // A typed set op stores the kindless node over two element scans; the wide branch keeps wide
+    // rel inputs and stays on [[PhysicalPlanner]].
+    case Plan.RelOp(Rel.Intersect(Rel.ElemScan(_), Rel.ElemScan(_), all), Vector(left, right)) =>
       Executor
         .act(plan, query, Executor.TypedAction.Collect())
         .getOrElse(rowSet(left, right, query, present = true, all))
 
-    case Plan.RelOp(Rel.Except(_, _, all, Some(_)), Vector(left, right)) =>
+    case Plan.RelOp(Rel.Except(Rel.ElemScan(_), Rel.ElemScan(_), all), Vector(left, right)) =>
       Executor
         .act(plan, query, Executor.TypedAction.Collect())
         .getOrElse(rowSet(left, right, query, present = false, all))
@@ -217,7 +219,11 @@ class DefaultExecutionService extends ExecutionService {
 
   /** A typed set operation, which also counts through the same columnar count. */
   private def typedSet(rel: Rel): Boolean = rel match
-    case Rel.Intersect(_, _, _, Some(_)) | Rel.Except(_, _, _, Some(_)) => true
+    // A typed set op stores the kindless node over two element placeholders; the wide branch
+    // keeps wide rel inputs and stays on [[PhysicalPlanner]].
+    case Rel.Intersect(Rel.ElemScan(_), Rel.ElemScan(_), _) |
+        Rel.Except(Rel.ElemScan(_), Rel.ElemScan(_), _) =>
+      true
     case _ => false
 
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))

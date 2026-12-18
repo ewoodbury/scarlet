@@ -3,7 +3,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.core.{Plan, Rel, SetKind, SortKind}
+import com.ewoodbury.scarlet.core.{Plan, Rel, SortKind}
 
 /** Columnar union: concatenation of two same-kind inputs, duplicates kept. */
 class TestUnion extends AnyFlatSpec with Matchers with SingleThreadColumnarLifecycle:
@@ -58,12 +58,7 @@ class TestUnion extends AnyFlatSpec with Matchers with SingleThreadColumnarLifec
     val shared = left.intersect(right)
     shared.plan match
       case Plan.RelOp(
-            Rel.Intersect(
-              Rel.ElemScan(_),
-              Rel.ElemScan(_),
-              false,
-              Some(SetKind.Element),
-            ),
+            Rel.Intersect(Rel.ElemScan(_), Rel.ElemScan(_), false),
             Vector(leftPlan, rightPlan),
           ) =>
         leftPlan shouldBe left.plan
@@ -72,7 +67,7 @@ class TestUnion extends AnyFlatSpec with Matchers with SingleThreadColumnarLifec
     val dropped = left.except(right)
     dropped.plan match
       case Plan.RelOp(
-            Rel.Except(Rel.ElemScan(_), Rel.ElemScan(_), false, Some(SetKind.Element)),
+            Rel.Except(Rel.ElemScan(_), Rel.ElemScan(_), false),
             _,
           ) =>
         ()
