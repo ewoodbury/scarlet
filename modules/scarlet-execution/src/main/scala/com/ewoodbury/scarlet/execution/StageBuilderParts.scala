@@ -251,8 +251,7 @@ private[execution] object StageBuilderParts:
       case _: FilterOp[_] | _: MapValuesOp[_, _, _] | _: FilterKeysOp[_, _] |
           _: FilterValuesOp[_, _] | _: FlatMapValuesOp[_, _, _] | _: DistinctOp[_] |
           _: GroupByKeyLocalOp[_, _] | _: CountByKeyLocalOp[_, _] | _: CountSumByKeyLocalOp |
-          _: CountSumByStringKeyLocalOp | _: CountSumByIntLongKeyLocalOp |
-          _: ReduceByKeyLocalOp[_, _] | _: ExtremumByKeyLocalOp =>
+          _: CountSumByStringKeyLocalOp | _: ReduceByKeyLocalOp[_, _] | _: ExtremumByKeyLocalOp =>
         prev
     }
 

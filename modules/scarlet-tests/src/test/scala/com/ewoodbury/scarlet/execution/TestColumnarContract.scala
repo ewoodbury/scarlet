@@ -16,12 +16,12 @@ class TestColumnarContract
     val excluded = excludedCases
     val covered = accepted.map(_.plan) ++ excluded.map(_.plan)
 
-    accepted.size shouldBe 253
+    accepted.size shouldBe 254
     // A null key refuses the shape rather than excluding it. Outer joins are covered by execution
     // tests, not contract fixtures, because the contract does not track the int refusals either.
     // A type-changing pair map lowers and declines at tryRun, so it is in neither list.
     excluded.size shouldBe 35
-    (accepted.size + excluded.size) shouldBe 288
+    (accepted.size + excluded.size) shouldBe 289
     val mismatches = accepted.flatMap { expected =>
       expected.longProbe match
         case None => Nil
@@ -439,6 +439,12 @@ class TestColumnarContract
         TypedAggregate.countSum(longPairSource),
         hashedInfo(layout),
         Some("WideGroup(Scan)"),
+      ),
+      AcceptedCase(
+        "countSumByIntLongKey",
+        TypedAggregate.countSum(TypedKeyValue.mapValues(pairSource, (value: Int) => value.toLong)),
+        hashedInfo(layout),
+        Some("WideGroup(IntLongMapValue(Scan))"),
       ),
       // The int count-sum is the kindless group above, so a kinded count-sum case keeps
       // PlanNode.CountSumByKey covered: the string family still builds the typed node.

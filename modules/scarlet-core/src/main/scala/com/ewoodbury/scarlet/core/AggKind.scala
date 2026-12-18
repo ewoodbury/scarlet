@@ -15,4 +15,3 @@ enum AggKind:
   case CountByKey
   case ReduceByKey(fn: AnyRef)
   case CountSumString
-  case CountSumIntLong

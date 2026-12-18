@@ -54,8 +54,6 @@ private[execution] object PlanInfo:
     case PhysicalOp.Agg(child, AggForm.GroupedDecode, _) => infoOf(child)
     case count @ PhysicalOp.Agg(_, AggForm.CountByKey, _) =>
       hashed(count.kind)
-    case PhysicalOp.Agg(_, AggForm.IntLongCountSum, _) =>
-      hashed(PhysicalOp.Kind.CountSums)
     case PhysicalOp.Agg(_, AggForm.StringCountSum, _) =>
       hashed(PhysicalOp.Kind.StringCountSums)
     case PhysicalOp.WideFilter(child, _, _) => infoOf(child)
@@ -493,8 +491,7 @@ private[execution] object PlanInfo:
     case PhysicalOp.Agg(_, AggForm.IntLongHashAggregate, _) => KernelChoice.IntLongHashAggregate
     case PhysicalOp.Agg(_, AggForm.StringHashAggregate, _) => KernelChoice.StringHashAggregate
     case PhysicalOp.Agg(_, AggForm.CountByKey, _) => KernelChoice.CountByKey
-    case PhysicalOp.Agg(_, AggForm.StringCountSum, _) |
-        PhysicalOp.Agg(_, AggForm.IntLongCountSum, _) =>
+    case PhysicalOp.Agg(_, AggForm.StringCountSum, _) =>
       KernelChoice.CountSum
     case PhysicalOp.Sort(_, SortForm.SortByIntKey) => KernelChoice.SortByIntKey
     case PhysicalOp.Sort(_, SortForm.SortByIntValueDesc) => KernelChoice.SortByIntValueDesc

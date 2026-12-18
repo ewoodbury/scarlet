@@ -38,6 +38,19 @@ private[execution] object CountSumRows:
       .find(_ != null)
       .exists(_.isInstanceOf[Long])
 
+  /**
+   * True when a present-key row carries a `java.lang.Long` value: the family is `(Int, Long)`, so
+   * the value folds at 64-bit width. Null values are skipped — a null says nothing about the
+   * family — and a partition with no present value folds `(Int, Int)`: every value it has drops
+   * from the sum, so both adapters emit the same rows. The scan stops at the first present value.
+   */
+  def witnessesLongValues(rows: Iterable[(Any, Any)]): Boolean =
+    rows.iterator
+      .filter(row => row.productElement(0) != null)
+      .map(row => row.productElement(1))
+      .find(_ != null)
+      .exists(_.isInstanceOf[Long])
+
   /** `(Long, Long)`. The value is already a `Long`. */
   def longs(rows: Iterable[(Any, Any)]): Seq[(Long, Int, Long)] =
     counted(rows, _.asInstanceOf[Long], (sum, value) => sum + value.asInstanceOf[Long])

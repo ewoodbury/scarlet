@@ -95,11 +95,3 @@ enum AggForm:
    * `[Int32, Int64]`. There is no spill path.
    */
   case IntLongHashAggregate
-
-  /**
-   * Count and sum of `(Int, Long)` pairs. The child is an [[PhysicalOp.Exchange]]. The kernel
-   * shuffles on the int key. A null key is dropped. A null value is counted and not added. Output
-   * kind is [[PhysicalOp.Kind.CountSums]]. The schema is `[Int32, Int64, Int64]`. There is no
-   * spill path.
-   */
-  case IntLongCountSum

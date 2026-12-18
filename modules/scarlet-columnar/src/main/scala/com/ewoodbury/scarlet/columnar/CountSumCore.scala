@@ -1,7 +1,9 @@
 package com.ewoodbury.scarlet.columnar
 
 /**
- * The count-sum driver [[IntLongCountSum]] and [[StringCountSum]] share.
+ * The count-sum driver [[StringCountSum]] uses. The typed int, long, and int-long count-sums are
+ * the kindless group SQL writes for `count(*), sum(v)`;
+ * [[com.ewoodbury.scarlet.execution.CountSumByGroup]] runs them.
  *
  * A null key is dropped. A null value increments the count and is not added. The sum of an
  * all-null group is `0` and valid. The count is stored as a `Long` and narrowed to `Int` at
