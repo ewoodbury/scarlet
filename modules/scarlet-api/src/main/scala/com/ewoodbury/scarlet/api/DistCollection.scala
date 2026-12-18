@@ -589,7 +589,7 @@ final case class DistCollection[A](plan: Plan[A]):
    * partition before the shuffle and again after; applying `op` in a different grouping must not
    * change the result. A null key is dropped and is not reduced.
    */
-  def reduceByKey[K, V](op: (V, V) => V)(using ev: A =:= (K, V)): DistCollection[(K, V)] =
+  def reduceByKey[K, V](using ev: A =:= (K, V))(op: (V, V) => V): DistCollection[(K, V)] =
     DistCollection(TypedAggregate.reduce(kvPlan, op))
 
   /**

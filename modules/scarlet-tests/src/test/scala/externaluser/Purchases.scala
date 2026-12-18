@@ -1,0 +1,57 @@
+package externaluser
+
+import org.scalatest.funsuite.AnyFunSuite
+import org.scalatest.matchers.should.Matchers
+
+import com.ewoodbury.scarlet.api.DistCollection
+import com.ewoodbury.scarlet.core.{Cell, WideInput}
+import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+
+/**
+ * The README Purchases example and one SQL query, written from a package outside
+ * `com.ewoodbury.scarlet`, so the public API must compile and run for an external caller.
+ */
+class TestExternalUser extends AnyFunSuite with Matchers:
+
+  test("the README Purchases example compiles and runs outside the scarlet packages") {
+    val orders = DistCollection(
+      Seq(
+        "ada" -> 40,
+        "ada" -> 15,
+        "grace" -> 20,
+        "grace" -> 80,
+        "linus" -> 5,
+      ),
+      numPartitions = 2,
+    )
+
+    val totals = orders
+      .filter { case (_, amount) => amount >= 10 }
+      .map { case (customer, amount) => customer -> amount.toLong }
+      .reduceByKey(_ + _)
+
+    val loyal = totals.filter { case (_, spent) => spent >= 50 }
+
+    loyal.collect().toSeq.sortBy(_._1) shouldBe Seq("ada" -> 55L, "grace" -> 100L)
+    loyal.map { case (_, spent) => spent }.sum shouldBe 155L
+  }
+
+  test("a SQL query over wide rows compiles and runs outside the scarlet packages") {
+    val sales = DistCollection.ofColumns(
+      Vector(
+        WideInput.strings("customer", Array("ada", "grace", "ada")),
+        WideInput.longs("amount", Array(40L, 20L, 15L)),
+      ),
+      2,
+    )
+    Sql.run(
+      "select customer, sum(amount) as spent from sales group by customer order by customer",
+      Map("sales" -> sales),
+    ) match
+      case SqlResult.Rows(rows) =>
+        rows.collect().toList.map(_.cells) shouldBe List(
+          Vector(Cell.Utf8("ada"), Cell.Int64(55L)),
+          Vector(Cell.Utf8("grace"), Cell.Int64(20L)),
+        )
+      case SqlResult.Value(value, _) => fail(s"expected rows, got $value")
+  }
