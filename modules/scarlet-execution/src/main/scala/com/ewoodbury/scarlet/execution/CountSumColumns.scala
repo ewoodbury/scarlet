@@ -1,25 +1,23 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.{IntLongCountSum, LongCountSum, StringCountSum}
+import com.ewoodbury.scarlet.columnar.{IntLongCountSum, StringCountSum}
 import com.ewoodbury.scarlet.core.AggKind
 
 import Executor.Columns
 import RunColumns.interpretAt
-import RunNarrow.{longPairsOf, pairsOf}
+import RunNarrow.pairsOf
 
 /**
  * Count-sum after the child is published.
  *
- * Long, string, and int-long read the batches the child already published, refuse a partition
- * selector, and pass the planner width, parallelism, and batch size. A null key is dropped. A null
- * value is counted and not added. The typed int count-sum is the kindless group SQL writes for
- * `count(*), sum(v)`; [[CountSumByGroup]] runs it.
+ * String and int-long read the batches the child already published, refuse a partition selector,
+ * and pass the planner width, parallelism, and batch size. A null key is dropped. A null value is
+ * counted and not added. The typed int and long count-sums are the kindless group SQL writes for
+ * `count(*), sum(v)`; [[CountSumByGroup]] runs them.
  */
 private[execution] object CountSumColumns:
 
   def accepts(op: PhysicalOp): Boolean = op match
-    case PhysicalOp.Agg(PhysicalOp.Exchange(_), AggForm.LongCountSum, AggKind.CountSumLong) =>
-      true
     case PhysicalOp.Agg(PhysicalOp.Exchange(_), AggForm.StringCountSum, AggKind.CountSumString) =>
       true
     case PhysicalOp.Agg(
@@ -36,12 +34,6 @@ private[execution] object CountSumColumns:
       preserveAbsence: Boolean,
       ordinals: Set[Int],
   ): Columns = op match
-    case PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.LongCountSum, AggKind.CountSumLong) =>
-      published(child, selectedPartition, preserveAbsence, ordinals)(
-        longPairsOf,
-        LongCountSum.byKey,
-        Columns.LongCountSums.apply,
-      )
     case PhysicalOp.Agg(
           PhysicalOp.Exchange(child),
           AggForm.StringCountSum,
