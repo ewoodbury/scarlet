@@ -26,9 +26,11 @@ object Optimize:
     // An element chain has no columns to prune, and its filter is a closure, not a compare.
     case Rel.ElemScan(_) => rel
     case Rel.FilterOpaque(input, fn, pick) => Rel.FilterOpaque(simplify(input), fn, pick)
-    // A typed keys or values is an element project. Its pick, not its empty spec, names the
-    // output column, so no wide project rewrite applies.
-    case project @ Rel.Project(_, _, Some(_)) => project
+    // A typed keys, values, mapValues, or mapIntKey is an element project. Its pick names the
+    // output column, so no wide project rewrite applies; the rule recurses into the input like
+    // every other node and keeps the spec and the pick.
+    case Rel.Project(input, outer, Some(pick)) =>
+      Rel.Project(simplify(input), outer, Some(pick))
     case Rel.Project(input, outer, None) if barrier(outer) =>
       Rel.Project(simplify(input), outer)
     case Rel.Project(input, outer, None) =>
