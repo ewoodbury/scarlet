@@ -426,7 +426,7 @@ object StageBuilder:
         // table-scan input, and a JoinedGroup aggregate a join input, so neither matches.
         // The count-sum operators are dispatch records: the row stage witnesses the pair
         // family from the first present key and value, so one pair of operators folds an
-        // `(Int, Int)`, a `(Long, Long)`, and an `(Int, Long)` stack alike.
+        // `(Int, Int)`, a `(Long, Long)`, an `(Int, Long)`, and a `(String, Int)` stack alike.
         measures match
           case Vector(Measure.Min(_)) =>
             attachKeyed(
@@ -486,16 +486,6 @@ object StageBuilder:
               agg,
               GroupByKeyLocalOp[Any, Any]().asInstanceOf[Operation[Any, Any]],
               GroupByKeyWideOp.apply,
-              builderMap,
-              dependencies,
-            )
-          case AggKind.CountSumString =>
-            hashKeyed(
-              ctx,
-              source,
-              agg,
-              CountSumByStringKeyLocalOp().asInstanceOf[Operation[Any, Any]],
-              CountSumByStringKeyWideOp.apply,
               builderMap,
               dependencies,
             )

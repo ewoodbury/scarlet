@@ -60,7 +60,7 @@ class TestLongStringCountSum extends AnyFlatSpec with Matchers with ColumnarExec
   "countSumByStringKey" should "keep an empty string and skip a null value" in {
     val data = stringSource()
     PhysicalPlanner.lower(data.countSumByStringKey.plan).map(_.shape) shouldBe Some(
-      "StringCountSum(Exchange(Scan))",
+      "WideGroup(Scan)",
     )
     agrees(data.countSumByStringKey) shouldBe Map(
       "a" -> (2, 7L),

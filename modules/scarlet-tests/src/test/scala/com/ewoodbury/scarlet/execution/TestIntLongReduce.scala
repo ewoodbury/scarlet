@@ -168,7 +168,9 @@ class TestIntLongReduce
       identity[Int],
     )
     KindTable.known(projected) shouldBe KindTable.AssumedIntLong
-    PlanAggregate.countSum(projected).shouldBeEmpty
+    // The kindless count-sum lowers through CountSumByGroup.pairFields, which witnesses no
+    // fields on an assumed int-long tree: the count-sum stays off the int-long group.
+    CountSumByGroup.pairFields(projected).shouldBeEmpty
   }
 
   /**

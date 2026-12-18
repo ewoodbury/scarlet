@@ -27,6 +27,17 @@ private[execution] object CountSumRows:
     counted(rows, _.asInstanceOf[Int], (sum, value) => sum + value.asInstanceOf[Int].toLong)
 
   /**
+   * True when the first present key is a `java.lang.String`: the family is `(String, Int)`, so the
+   * key folds as a string and the value as an `Int` widened to the `Long` sum. An empty string is
+   * a present key. The scan stops at the first present key and reads no values.
+   */
+  def witnessesStrings(rows: Iterable[(Any, Any)]): Boolean =
+    rows.iterator
+      .map(row => row.productElement(0))
+      .find(_ != null)
+      .exists(_.isInstanceOf[String])
+
+  /**
    * The pair family the first present key witnesses. A `java.lang.Long` key folds `(Long, Long)`;
    * any other present key folds `(Int, Int)`. A partition with no present key folds `(Int, Int)`:
    * every row's key drops, so both adapters emit the same empty output. The scan stops at the

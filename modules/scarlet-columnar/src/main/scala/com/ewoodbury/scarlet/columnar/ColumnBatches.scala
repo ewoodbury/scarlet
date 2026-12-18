@@ -344,6 +344,18 @@ object ColumnBatches:
       0,
     )
 
+  /** Zero-row `(Utf8Dict, Int64, Int64)` count-sums. A fresh batch on every call. */
+  private[scarlet] def emptyStringCountSums: ColumnBatch =
+    new ColumnBatch(
+      Vector(LogicalType.Utf8Dict, LogicalType.Int64, LogicalType.Int64),
+      Vector(
+        DictUtf8Column.of(Array.empty[String], Array.emptyIntArray, Validity.allValid(0), 0),
+        emptyInt64,
+        emptyInt64,
+      ),
+      0,
+    )
+
   /** Zero-row `(Utf8Dict, Int32)` pairs. A fresh batch on every call. */
   private[columnar] def emptyStringPairs: ColumnBatch =
     new ColumnBatch(

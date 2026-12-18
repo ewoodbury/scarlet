@@ -40,7 +40,7 @@ trait ColumnarContractFixture extends Matchers:
     case MapPartitions, Repartition, Coalesce, PartitionBy, Source, Map, Filter, FlatMap, Distinct
     case Union, Intersect, Except, Window, Keys, Values, MapValues, FilterKeys, FilterValues,
       FlatMapValues, GroupByKey
-    case CountByKey, CountSumByKey, ReduceByKey, SortBy, Join, CoGroup
+    case CountByKey, ReduceByKey, SortBy, Join, CoGroup
 
   protected val intSource: Plan[Int] = Plan.Source(
     Seq(Partition(Seq(1, 2)), Partition(Seq(3, 4))),
@@ -363,7 +363,6 @@ trait ColumnarContractFixture extends Matchers:
         PhysicalOp.Agg(_, AggForm.StringHashAggregate, _) |
         PhysicalOp.Agg(_, AggForm.GroupByKey, _) | PhysicalOp.Agg(_, AggForm.GroupedDecode, _) |
         PhysicalOp.Agg(_, AggForm.CountByKey, _) |
-        PhysicalOp.Agg(_, AggForm.StringCountSum, _) |
         PhysicalOp.Agg(_, AggForm.IntLongHashAggregate, _) |
         PhysicalOp.TypedJoin(_, _, _, _, _) |
         PhysicalOp.Sort(_, SortForm.SortByIntKey) |
@@ -534,8 +533,6 @@ trait ColumnarContractFixture extends Matchers:
         case AggKind.GroupByKey => PlanNode.GroupByKey
         case AggKind.CountByKey => PlanNode.CountByKey
         case AggKind.ReduceByKey(_) => PlanNode.ReduceByKey
-        case AggKind.CountSumString =>
-          PlanNode.CountSumByKey
     case Rel.Sort(_, _, _) | Rel.Limit(_, _, _) => PlanNode.SortBy
     case Rel.Union(_, _, _) => PlanNode.Union
     case Rel.Distinct(_, _) => PlanNode.Distinct

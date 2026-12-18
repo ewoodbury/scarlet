@@ -72,7 +72,8 @@ private[execution] object CountByGroup:
       fields: Vector[ColumnField],
   ): Option[Vector[ColumnField]] = op match
     case PhysicalOp.Scan(PhysicalOp.Kind.Pairs, _) |
-        PhysicalOp.Scan(PhysicalOp.Kind.LongPairs, _) =>
+        PhysicalOp.Scan(PhysicalOp.Kind.LongPairs, _) |
+        PhysicalOp.Scan(PhysicalOp.Kind.StringPairs, _) =>
       Some(fields)
     case PhysicalOp.Filter(child, _, _) => treeFields(child, fields)
     case PhysicalOp.MapKey(child, _) => treeFields(child, fields)

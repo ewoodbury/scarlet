@@ -136,8 +136,6 @@ final class StageExecutor(
         executeCountSumByKeyOperation(inputPartitions)
       case Some(op: ExtremumByKeyWideOp) =>
         executeExtremumByKeyOperation(op, inputPartitions)
-      case Some(_: CountSumByStringKeyWideOp) =>
-        executeCountSumByStringKeyOperation(inputPartitions)
       case Some(op: ReduceByKeyWideOp[_]) =>
         executeReduceByKeyOperation(op, inputPartitions)
       case Some(_: CoGroupWideOp) =>
@@ -297,14 +295,6 @@ final class StageExecutor(
   ): Seq[Partition[_]] = {
     val typedPartitions = inputPartitions.asInstanceOf[Seq[Partition[(Any, Any)]]]
     executePerPartition(typedPartitions, Stage.extremumByKeyLocal(op.minimum))
-  }
-
-  /** Per-partition count and sum of `(String, Int)`. Input partitions are already key-hashed. */
-  private def executeCountSumByStringKeyOperation(
-      inputPartitions: Seq[Partition[_]],
-  ): Seq[Partition[_]] = {
-    val typedPartitions = inputPartitions.asInstanceOf[Seq[Partition[(Any, Any)]]]
-    executePerPartition(typedPartitions, Stage.countSumByStringKeyLocal)
   }
 
   /**
