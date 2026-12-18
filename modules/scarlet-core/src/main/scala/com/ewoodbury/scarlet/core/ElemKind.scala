@@ -15,7 +15,7 @@ package com.ewoodbury.scarlet.core
  * planner need it. [[FunctionWitness.declaredSignature]] does the reflection; this names the
  * signature.
  */
-private[scarlet] trait ElemKind[A]:
+trait ElemKind[A]:
 
   /** The column kind of one element, or none when the plan cannot name it. */
   def column: Option[ColumnKind]
@@ -27,14 +27,14 @@ private[scarlet] trait ElemKind[A]:
   def declaresPredicate(function: Any): Boolean
 
 /** The fallback: a collection whose element kind a plan cannot name keeps its row path. */
-private[scarlet] trait ElemKindLowPriority:
+trait ElemKindLowPriority:
 
   given unknown[A]: ElemKind[A] with
     def column: Option[ColumnKind] = None
     def declaresMap(function: Any): Boolean = false
     def declaresPredicate(function: Any): Boolean = false
 
-private[scarlet] object ElemKind extends ElemKindLowPriority:
+object ElemKind extends ElemKindLowPriority:
 
   /**
    * A kind whose closures are specialised on a primitive argument.

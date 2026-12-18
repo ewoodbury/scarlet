@@ -1,6 +1,19 @@
 ThisBuild / organization := "com.ewoodbury"
 ThisBuild / scalaVersion := "3.10.1"
 ThisBuild / version := "0.1.0-SNAPSHOT"
+ThisBuild / versionScheme := Some("early-semver")
+ThisBuild / description := "A single-node, typed, columnar data processing engine for Scala 3."
+ThisBuild / homepage := Some(url("https://github.com/ewoodbury/scarlet"))
+ThisBuild / licenses := Seq(License.MIT)
+ThisBuild / scmInfo := Some(
+  ScmInfo(
+    url("https://github.com/ewoodbury/scarlet"),
+    "scm:git:https://github.com/ewoodbury/scarlet.git",
+  ),
+)
+ThisBuild / developers := List(
+  Developer("ewoodbury", "Ethan Woodbury", "", url("https://github.com/ewoodbury")),
+)
 
 // AGENTS.md asks for about 1000 lines. This is the hard cap, with room for a focused file to grow.
 val maxScalaFileLines = 1200
@@ -49,6 +62,11 @@ lazy val checkFileLength = taskKey[Unit](
   "Fail if a hand-written Scala source exceeds maxScalaFileLines",
 )
 
+lazy val licenseMappings = Def.setting {
+  val license = (ThisBuild / baseDirectory).value / "LICENSE"
+  if (license.exists) Seq(license -> "META-INF/LICENSE") else Seq.empty[(File, String)]
+}
+
 lazy val commonSettings = Seq(
   semanticdbEnabled := true,
   scalacOptions ++= List(
@@ -86,6 +104,9 @@ lazy val commonSettings = Seq(
       )
     }
   },
+  // Every published jar carries the repository license.
+  Compile / packageBin / mappings ++= licenseMappings.value,
+  Compile / packageSrc / mappings ++= licenseMappings.value,
   Compile / compile := (Compile / compile).dependsOn(checkFileLength).value,
   Test / compile := (Test / compile).dependsOn(checkFileLength).value,
 )
@@ -153,6 +174,7 @@ lazy val `scarlet-sql` = (project in file("modules/scarlet-sql"))
 lazy val `scarlet-tests` = (project in file("modules/scarlet-tests"))
   .settings(
     name := "scarlet-tests",
+    publish / skip := true,
     commonSettings,
     // Scala 3.10.1 reports this used import as unused (a known CheckUnused false positive for
     // named-argument uses); removing it breaks the compile. Silenced for unused imports in this
