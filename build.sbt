@@ -70,6 +70,8 @@ lazy val licenseMappings = Def.setting {
 lazy val commonSettings = Seq(
   semanticdbEnabled := true,
   scalacOptions ++= List(
+    // Emit JDK 17 bytecode (classfile major 61) even when compiled on CI's JDK 25.
+    "-release:17",
     "-Wunused:all",
     // E029: a new enum case without a match arm is a compile error, not a runtime MatchError.
     "-Wconf:name=PatternMatchExhaustivity:e",
@@ -243,9 +245,19 @@ lazy val `scarlet-bench` = (project in file("modules/scarlet-bench"))
   )
   .dependsOn(`scarlet-tests` % "test->test")
 
+// Umbrella artifact: `"com.ewoodbury" %% "scarlet"` brings in the API, SQL, and execution modules.
+// It has no sources of its own; its POM depends on the three modules.
+lazy val scarlet = (project in file("modules/scarlet"))
+  .settings(
+    name := "scarlet",
+    commonSettings,
+  )
+  .dependsOn(`scarlet-api`, `scarlet-sql`, `scarlet-execution`)
+
 // Root aggregator
 lazy val root = (project in file("."))
   .aggregate(
+    scarlet,
     `scarlet-api`,
     `scarlet-core`,
     `scarlet-runtime`,
@@ -255,7 +267,7 @@ lazy val root = (project in file("."))
     `scarlet-tests`,
   )
   .settings(
-    name := "scarlet",
+    name := "scarlet-root",
     publish / skip := true,
     Compile / sources := Seq.empty,
     Test / sources := Seq.empty,
