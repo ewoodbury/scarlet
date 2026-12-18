@@ -591,6 +591,22 @@ object BatchCodec extends BatchCodecParts:
     Seq.tabulate(rows)(row => (keys.values(row), counts.values(row)))
 
   /**
+   * `(Int, Int, Long)` count-sums. A null key was dropped before publish. The count narrows to
+   * `Int` with the two's-complement wrap the count-sum contract documents; the sum is a `Long`.
+   */
+  def decodeCountSums(batch: ColumnBatch, maxRows: Int): Seq[(Int, Int, Long)] =
+    val live = math.min(math.max(maxRows, 0), batch.length)
+    if (live == 0) then Seq.empty
+    else
+      val keys = ColumnHash.int32At(batch, 0)
+      val counts = ColumnHash.int64At(batch, 1)
+      val sums = ColumnHash.int64At(batch, 2)
+      ColumnMetrics.decoded(live)
+      Seq.tabulate(live) { row =>
+        (keys.values(row), counts.values(row).toInt, sums.values(row))
+      }
+
+  /**
    * A null join int is an error, not stored zero. A prefix checks only returned rows. Spare
    * capacity past `length` is ignored.
    */

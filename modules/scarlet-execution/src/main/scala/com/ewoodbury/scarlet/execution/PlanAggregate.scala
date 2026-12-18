@@ -369,14 +369,16 @@ private[execution] object PlanAggregate:
       case AggForm.LongCountSum => AggKind.CountSumLong
       case AggForm.StringCountSum => AggKind.CountSumString
       case AggForm.IntLongCountSum => AggKind.CountSumIntLong
-      case _ => AggKind.CountSumInt
+      // A kinded int count-sum does not build a node: the typed int count-sum is the kindless
+      // group the planner lowers, so no plan asks for the int form any more.
+      case _ =>
+        throw new IllegalStateException("a count-sum form with no kind does not build a node")
     PhysicalOp.Agg(PhysicalOp.Exchange(child), form, kind)
 
   private def countSumFromKind(child: PhysicalOp): Option[PhysicalOp] =
     PlanInfo.asked(child, Operator.CountSumByKey) match
       case Some(KernelChoice.CountSum) =>
         child.kind match
-          case PhysicalOp.Kind.Pairs => Some(countSumNode(child, AggForm.CountSum))
           case PhysicalOp.Kind.LongPairs => Some(countSumNode(child, AggForm.LongCountSum))
           case PhysicalOp.Kind.StringPairs => Some(countSumNode(child, AggForm.StringCountSum))
           case _ =>
@@ -403,6 +405,24 @@ private[execution] object PlanAggregate:
         val filtered = stack(slots, mappedOp)
         if (!compiles(filtered)) then None
         else choiceOf(mappedOp, operator, reducer).flatMap(root(_, filtered, kind))
+      }
+
+  /**
+   * The pair-stack child the slot peel builds for a kindless group over `source`: two or more slot
+   * filters above one map, compiled. The planner's kindless group arm wraps it in the group
+   * itself; no aggregate node is built and no kernel choice is asked. A stack [[admit]] refuses is
+   * [[scala.None]], and the plan stays on the row path.
+   */
+  def groupChild(
+      source: Plan[_],
+      lowerChild: Plan[_] => Option[PhysicalOp],
+  ): Option[PhysicalOp] =
+    val (slots, under) = peel(source, Nil)
+    if (slots.length < MinimumStack) then None
+    else
+      mapped(under, lowerChild).flatMap { mappedOp =>
+        val filtered = stack(slots, mappedOp)
+        Option.when(compiles(filtered))(filtered)
       }
 
   /**
@@ -497,8 +517,9 @@ private[execution] object PlanAggregate:
 
   /**
    * The exchange is the aggregate's child, as today's roots are. A tag this parent does not build,
-   * including [[KernelChoice.CountThroughProbe]] and [[KernelChoice.IntLongProjectSum]], is empty.
-   * [[PlanInfo.tag]] reports the tag stored on the node. The child schema does not rename it.
+   * including [[KernelChoice.CountSum]], [[KernelChoice.CountThroughProbe]], and
+   * [[KernelChoice.IntLongProjectSum]], is empty. [[PlanInfo.tag]] reports the tag stored on the
+   * node. The child schema does not rename it.
    */
   private def root(tag: KernelChoice, child: PhysicalOp, kind: AggKind): Option[PhysicalOp] =
     val form = tag match
@@ -507,7 +528,6 @@ private[execution] object PlanAggregate:
         Some(AggForm.HashAggregate(PhysicalOp.HashAggregateTag.IntHash))
       case KernelChoice.LongHashAggregate => Some(AggForm.LongHashAggregate)
       case KernelChoice.StringHashAggregate => Some(AggForm.StringHashAggregate)
-      case KernelChoice.CountSum => Some(AggForm.CountSum)
       case _ => None
     form.map(PhysicalOp.Agg(PhysicalOp.Exchange(child), _, kind)).filter(agrees(tag, _))
 

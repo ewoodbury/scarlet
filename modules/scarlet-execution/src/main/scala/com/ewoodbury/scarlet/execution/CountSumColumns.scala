@@ -10,16 +10,14 @@ import RunNarrow.{longPairsOf, pairsOf}
 /**
  * Count-sum after the child is published.
  *
- * The int path stays in [[RunAggregate]], including the owned fold. Long, string, and int-long
- * read the batches the child already published, refuse a partition selector, and pass the planner
- * width, parallelism, and batch size. A null key is dropped. A null value is counted and not
- * added.
+ * Long, string, and int-long read the batches the child already published, refuse a partition
+ * selector, and pass the planner width, parallelism, and batch size. A null key is dropped. A null
+ * value is counted and not added. The typed int count-sum is the kindless group SQL writes for
+ * `count(*), sum(v)`; [[CountSumByGroup]] runs it.
  */
 private[execution] object CountSumColumns:
 
   def accepts(op: PhysicalOp): Boolean = op match
-    case PhysicalOp.Agg(PhysicalOp.Exchange(_), AggForm.CountSum, AggKind.CountSumInt) =>
-      true
     case PhysicalOp.Agg(PhysicalOp.Exchange(_), AggForm.LongCountSum, AggKind.CountSumLong) =>
       true
     case PhysicalOp.Agg(PhysicalOp.Exchange(_), AggForm.StringCountSum, AggKind.CountSumString) =>
@@ -38,8 +36,6 @@ private[execution] object CountSumColumns:
       preserveAbsence: Boolean,
       ordinals: Set[Int],
   ): Columns = op match
-    case PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.CountSum, AggKind.CountSumInt) =>
-      RunAggregate.countSumColumns(child, selectedPartition, preserveAbsence, ordinals)
     case PhysicalOp.Agg(PhysicalOp.Exchange(child), AggForm.LongCountSum, AggKind.CountSumLong) =>
       published(child, selectedPartition, preserveAbsence, ordinals)(
         longPairsOf,

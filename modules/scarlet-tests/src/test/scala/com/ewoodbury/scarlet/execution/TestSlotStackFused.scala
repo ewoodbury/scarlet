@@ -5,7 +5,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.columnar.{ColumnBatch, CountSum, HashCount, HashReduce, WideGroup}
+import com.ewoodbury.scarlet.columnar.{ColumnBatch, HashCount, HashReduce, WideGroup}
 import com.ewoodbury.scarlet.core.{Plan, ScarletConf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -13,9 +13,11 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * Two slot filters above one `mapIntKey` run `byKeySelected`.
  *
  * [[FilterChain.selected]] still returns `None` for one map and for one slot directly above it.
- * That one-filter count runs the SQL grouped count instead. A direct [[HashCount.byKey]] does not
- * move [[HashCount.byKeySelectedCallsForTest]]. One filter above two key maps runs the grouped
- * count too: deleting [[MapIntKey.inTree]] would send it through `byKeySelected`.
+ * That one-filter count runs the SQL grouped count instead. The typed count-sum has no selected
+ * kernel at all: its slot stacks run the same SQL grouped fold, two slots or one. A direct
+ * [[HashCount.byKey]] does not move [[HashCount.byKeySelectedCallsForTest]]. One filter above two
+ * key maps runs the grouped count too: deleting [[MapIntKey.inTree]] would send it through
+ * `byKeySelected`.
  */
 class TestSlotStackFused
     extends AnyFlatSpec
@@ -31,7 +33,6 @@ class TestSlotStackFused
     ScarletRuntime.get.shuffle.clear()
     HashCount.resetByKeyForTest()
     HashReduce.resetByKeyForTest()
-    CountSum.resetByKeyForTest()
     WideGroup.resetEmitsForTest()
 
   "countByKey of two slots above mapIntKey" should "run byKeySelected" in {
@@ -55,8 +56,9 @@ class TestSlotStackFused
   "countSumByKey of two slots above mapIntKey" should "run byKeySelected" in {
     val summed = stack.countSumByKey
     val found = published(summed.plan)
-    CountSum.byKeySelectedCallsForTest should be > 0
-    CountSum.byKeyCallsForTest shouldBe 0
+    // The typed count-sum has no selected kernel any more: the grouped fold runs the two slots
+    // as pair steps over the owned scan and emits once for the merged groups.
+    WideGroup.emitCallsForTest should be > 0
     val grouped = found.map { case (key, count, sum) => key -> (count, sum) }.toMap
     grouped shouldBe row(
       summed
@@ -73,13 +75,10 @@ class TestSlotStackFused
     val _ = HashCount.byKey(Vector.empty[ColumnBatch], 1, 1, 8)
     val add: HashReduce.IntBinOp = (left, right) => left + right
     val _ = HashReduce.byKey(Vector.empty[ColumnBatch], 1, 1, 8, add)
-    val _ = CountSum.byKey(Vector.empty[ColumnBatch], 1, 1, 8)
     HashCount.byKeyCallsForTest should be > 0
     HashReduce.byKeyCallsForTest should be > 0
-    CountSum.byKeyCallsForTest should be > 0
     HashCount.byKeySelectedCallsForTest shouldBe 0
     HashReduce.byKeySelectedCallsForTest shouldBe 0
-    CountSum.byKeySelectedCallsForTest shouldBe 0
   }
 
   "one filter above mapIntKey" should "keep the mapped count off byKeySelected" in {
@@ -97,11 +96,10 @@ class TestSlotStackFused
     HashReduce.byKeyCallsForTest shouldBe 0
     sums.toMap shouldBe row(reduced.collect().toMap)
 
-    CountSum.resetByKeyForTest()
+    WideGroup.resetEmitsForTest()
     val summed = oneFilter.countSumByKey
     val groups = published(summed.plan)
-    CountSum.byKeySelectedCallsForTest shouldBe 0
-    CountSum.byKeyCallsForTest shouldBe 0
+    WideGroup.emitCallsForTest shouldBe 1
     groups.map { case (key, count, sum) => key -> (count, sum) }.toMap shouldBe row(
       summed.collect().map { case (key, count, sum) => key -> (count, sum) }.toMap,
     )

@@ -32,7 +32,8 @@ private[execution] object PlanParityChecksums:
   val SqlComputeShape: String = "WideCompute(Scan)"
   val TypedJoinShape: String = "BroadcastJoin(Scan, Scan)"
   val WideJoinShape: String = "WideBroadcastJoin(Scan,Scan)"
-  val TypedGroupShape: String = "CountSum(Exchange(Scan))"
+  /** The typed int count-sum is the kindless group now, so the typed group shape is the wide one. */
+  val TypedGroupShape: String = "WideGroup(Scan)"
   val WideGroupShape: String = "WideGroup(Scan)"
   val SqlGroupShape: String = "WideProject(WideGroup(Scan))"
   val TypedSortShape: String = "SortByIntKey(Scan)"

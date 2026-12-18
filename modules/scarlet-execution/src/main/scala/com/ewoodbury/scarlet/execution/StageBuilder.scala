@@ -418,11 +418,12 @@ object StageBuilder:
             Rel.Aggregate(Rel.ElemScan(_), Vector(0), measures, None),
             Vector(source),
           ) =>
-        // A typed count is the kindless group SQL writes for count(*), and a typed min or max is
-        // the kindless group SQL writes for a grouped min or max. The row stage runs the same
-        // operators the kinded arms ran: sort-over-count declines the columnar group, and a plan
-        // the columnar planner refuses lands here too. A SQL kindless group has a table-scan
-        // input, and a JoinedGroup aggregate a join input, so neither matches.
+        // A typed count is the kindless group SQL writes for count(*), a typed
+        // count-sum the group SQL writes for count(*), sum(v), and a typed min or
+        // max the group SQL writes for a grouped min or max. The row stage runs the same
+        // operators the kinded arms ran: sort-over-count declines the columnar group, and
+        // a plan the columnar planner refuses lands here too. A SQL kindless group has a
+        // table-scan input, and a JoinedGroup aggregate a join input, so neither matches.
         measures match
           case Vector(Measure.Min(_)) =>
             attachKeyed(
@@ -452,6 +453,17 @@ object StageBuilder:
               builderMap,
               dependencies,
             )
+          case Vector(Measure.Sum(column), Measure.Min(min), Measure.Max(max))
+              if column == min && min == max && column != 0 =>
+            hashKeyed(
+              ctx,
+              source,
+              agg,
+              CountSumByKeyLocalOp().asInstanceOf[Operation[Any, Any]],
+              CountSumByKeyWideOp.apply,
+              builderMap,
+              dependencies,
+            )
           case _ =>
             hashKeyed(
               ctx,
@@ -471,16 +483,6 @@ object StageBuilder:
               agg,
               GroupByKeyLocalOp[Any, Any]().asInstanceOf[Operation[Any, Any]],
               GroupByKeyWideOp.apply,
-              builderMap,
-              dependencies,
-            )
-          case AggKind.CountSumInt =>
-            hashKeyed(
-              ctx,
-              source,
-              agg,
-              CountSumByKeyLocalOp().asInstanceOf[Operation[Any, Any]],
-              CountSumByKeyWideOp.apply,
               builderMap,
               dependencies,
             )

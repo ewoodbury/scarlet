@@ -150,9 +150,9 @@ trait ColumnarContractFixture extends Matchers:
       ),
       AcceptedCase(
         "countSumByKey of a slot stack above mapIntKey",
-        TypedAggregate.plan[(Int, Int, Long)](intStack, AggKind.CountSumInt),
+        TypedAggregate.countSum(intStack),
         hashedInfo(layout),
-        Some(s"CountSum(Exchange($intChild))"),
+        Some(s"WideGroup($intChild)"),
       ),
       AcceptedCase(
         "countByKey of a slot stack above long mapValues",
@@ -316,9 +316,9 @@ trait ColumnarContractFixture extends Matchers:
         PhysicalOp.Kind.StringPairs | PhysicalOp.Kind.StringTriples | PhysicalOp.Kind.GroupedInts |
         PhysicalOp.Kind.GroupedStrings | PhysicalOp.Kind.GroupedLongs | PhysicalOp.Kind.LongOuter |
         PhysicalOp.Kind.StringOuter | PhysicalOp.Kind.CountSums | PhysicalOp.Kind.LongCountSums |
-        PhysicalOp.Kind.StringCountSums |
-        PhysicalOp.Kind.GroupedIntLongs | PhysicalOp.Kind.IntLongTriples |
-        PhysicalOp.Kind.IntLongOuter | PhysicalOp.Kind.Float32s | PhysicalOp.Kind.Columns =>
+        PhysicalOp.Kind.StringCountSums | PhysicalOp.Kind.GroupedIntLongs |
+        PhysicalOp.Kind.IntLongTriples | PhysicalOp.Kind.IntLongOuter | PhysicalOp.Kind.Float32s |
+        PhysicalOp.Kind.Columns =>
       false
 
   protected def sumsLongs(op: PhysicalOp): Boolean = op.kind match
@@ -329,9 +329,9 @@ trait ColumnarContractFixture extends Matchers:
         PhysicalOp.Kind.StringPairs | PhysicalOp.Kind.StringTriples | PhysicalOp.Kind.GroupedInts |
         PhysicalOp.Kind.GroupedStrings | PhysicalOp.Kind.GroupedLongs | PhysicalOp.Kind.LongOuter |
         PhysicalOp.Kind.StringOuter | PhysicalOp.Kind.CountSums | PhysicalOp.Kind.LongCountSums |
-        PhysicalOp.Kind.StringCountSums |
-        PhysicalOp.Kind.GroupedIntLongs | PhysicalOp.Kind.IntLongTriples |
-        PhysicalOp.Kind.IntLongOuter | PhysicalOp.Kind.Float32s | PhysicalOp.Kind.Columns =>
+        PhysicalOp.Kind.StringCountSums | PhysicalOp.Kind.GroupedIntLongs |
+        PhysicalOp.Kind.IntLongTriples | PhysicalOp.Kind.IntLongOuter | PhysicalOp.Kind.Float32s |
+        PhysicalOp.Kind.Columns =>
       false
 
   protected def sumsFloats(op: PhysicalOp): Boolean = op.kind match
@@ -342,9 +342,9 @@ trait ColumnarContractFixture extends Matchers:
         PhysicalOp.Kind.StringPairs | PhysicalOp.Kind.StringTriples | PhysicalOp.Kind.GroupedInts |
         PhysicalOp.Kind.GroupedStrings | PhysicalOp.Kind.GroupedLongs | PhysicalOp.Kind.LongOuter |
         PhysicalOp.Kind.StringOuter | PhysicalOp.Kind.CountSums | PhysicalOp.Kind.LongCountSums |
-        PhysicalOp.Kind.StringCountSums |
-        PhysicalOp.Kind.GroupedIntLongs | PhysicalOp.Kind.IntLongTriples |
-        PhysicalOp.Kind.IntLongOuter | PhysicalOp.Kind.Float32s | PhysicalOp.Kind.Columns =>
+        PhysicalOp.Kind.StringCountSums | PhysicalOp.Kind.GroupedIntLongs |
+        PhysicalOp.Kind.IntLongTriples | PhysicalOp.Kind.IntLongOuter | PhysicalOp.Kind.Float32s |
+        PhysicalOp.Kind.Columns =>
       false
 
   protected def preservesPartitions(op: PhysicalOp): Boolean = op match
@@ -362,11 +362,11 @@ trait ColumnarContractFixture extends Matchers:
         PhysicalOp.Agg(_, AggForm.LongHashAggregate, _) |
         PhysicalOp.Agg(_, AggForm.StringHashAggregate, _) |
         PhysicalOp.Agg(_, AggForm.GroupByKey, _) | PhysicalOp.Agg(_, AggForm.GroupedDecode, _) |
-        PhysicalOp.Agg(_, AggForm.CountByKey, _) | PhysicalOp.Agg(_, AggForm.CountSum, _) |
-        PhysicalOp.Agg(_, AggForm.LongCountSum, _) | PhysicalOp.Agg(_, AggForm.StringCountSum, _) |
+        PhysicalOp.Agg(_, AggForm.CountByKey, _) | PhysicalOp.Agg(_, AggForm.LongCountSum, _) |
+        PhysicalOp.Agg(_, AggForm.StringCountSum, _) |
         PhysicalOp.Agg(_, AggForm.IntLongHashAggregate, _) |
-        PhysicalOp.Agg(_, AggForm.IntLongCountSum, _) |
-        PhysicalOp.TypedJoin(_, _, _, _, _) | PhysicalOp.Sort(_, SortForm.SortByIntKey) |
+        PhysicalOp.Agg(_, AggForm.IntLongCountSum, _) | PhysicalOp.TypedJoin(_, _, _, _, _) |
+        PhysicalOp.Sort(_, SortForm.SortByIntKey) |
         PhysicalOp.Sort(_, SortForm.SortByIntValueDesc) |
         PhysicalOp.Sort(_, SortForm.SortByLongKey) | PhysicalOp.Sort(_, SortForm.SortByStringKey) |
         PhysicalOp.Sort(_, SortForm.SortByLongValueDesc) |
@@ -534,8 +534,7 @@ trait ColumnarContractFixture extends Matchers:
         case AggKind.GroupByKey => PlanNode.GroupByKey
         case AggKind.CountByKey => PlanNode.CountByKey
         case AggKind.ReduceByKey(_) => PlanNode.ReduceByKey
-        case AggKind.CountSumInt | AggKind.CountSumLong | AggKind.CountSumString |
-            AggKind.CountSumIntLong =>
+        case AggKind.CountSumLong | AggKind.CountSumString | AggKind.CountSumIntLong =>
           PlanNode.CountSumByKey
     case Rel.Sort(_, _, _) | Rel.Limit(_, _, _) => PlanNode.SortBy
     case Rel.Union(_, _, _) => PlanNode.Union

@@ -56,7 +56,9 @@ class TestLayout extends AnyFlatSpec with Matchers:
     KindTable.known(PhysicalOp.Union(projected, longs)) shouldBe tripleColumns
     KindTable.known(PhysicalOp.Union(longs, ints)) shouldBe KindTable.known(longs)
     KindTable.known(PhysicalOp.Dedupe(PhysicalOp.Exchange(projected))) shouldBe tripleColumns
-    KindTable.known(PhysicalOp.Dedupe(PhysicalOp.Exchange(strings))) shouldBe KindTable.known(strings)
+    KindTable.known(PhysicalOp.Dedupe(PhysicalOp.Exchange(strings))) shouldBe KindTable.known(
+      strings,
+    )
   }
 
   it should "assume int-long for a triple project and keep schema unchanged" in {
@@ -102,7 +104,9 @@ class TestLayout extends AnyFlatSpec with Matchers:
         value.nullPolicy shouldBe NullPolicy.Nullable
       case other => fail(s"expected int-long pairs, got $other")
     KindTable.known(widened) should not be KindTable.AssumedIntLong
-    KindTable.known(PhysicalOp.Project(triples, (row: Int) => row)) shouldBe KindTable.AssumedIntLong
+    KindTable.known(
+      PhysicalOp.Project(triples, (row: Int) => row),
+    ) shouldBe KindTable.AssumedIntLong
   }
 
   it should "project one column" in {
@@ -143,10 +147,8 @@ class TestLayout extends AnyFlatSpec with Matchers:
       ),
     ) shouldBe
       columns(LogicalType.Utf8Dict, LogicalType.Int32)
-    KindTable.known(
-      PhysicalOp.Agg(PhysicalOp.Exchange(pairs), AggForm.CountSum, AggKind.CountSumInt),
-    ) shouldBe
-      columns(LogicalType.Int32, LogicalType.Int64, LogicalType.Int64)
+    KindTable.known(PhysicalOp.WideGroup(pairs, 0, 1, None, None, None)) shouldBe
+      Output.Opaque("wide row")
     KindTable.known(
       PhysicalOp.Agg(PhysicalOp.Exchange(pairs), AggForm.CountByKey, AggKind.CountByKey),
     ) shouldBe

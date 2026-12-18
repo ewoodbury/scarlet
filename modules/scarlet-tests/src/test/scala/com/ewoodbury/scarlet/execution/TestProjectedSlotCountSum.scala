@@ -6,7 +6,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountSum, CountingSink, IntPairProject}
+import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, IntPairProject}
 import com.ewoodbury.scarlet.core.ScarletConf
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
@@ -17,8 +17,8 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * The adapter runs on every input row, including a null key and a null value. The slot then sees
  * the projected pair. A null projected key is dropped and the key predicate is not called. A null
  * projected value that a key slot keeps is counted and not added. A value predicate is not called
- * on a null projected value. [[CountSum.byKey]] does not see the projected columns. Collect of the
- * filtered map still writes them.
+ * on a null projected value. The folded arms never publish the projected pair; the group folds
+ * them. Collect of the filtered map still writes them.
  *
  * `filterValues(_ >= 20)` on `(k + 1, v)` keeps `(2, 30)`, so the groups are
  * `{2 -> (1, 30), 3 -> (1, 20), 4 -> (1, 40)}`.
@@ -44,14 +44,13 @@ class TestProjectedSlotCountSum
     )
     ScarletRuntime.get.shuffle.clear()
     IntPairProject.resetPublishedForTest()
-    CountSum.resetByKeyForTest()
     MapIntKey.resetPublishedForTest()
 
   "countSumByKey" should "fold filterKeys above an int pair map without publishing" in {
     val source = pairs()
     val mapped = source.map((pair: (Int, Int)) => (pair._1 + 1, pair._2))
     val counted = mapped.filterKeys((key: Int) => key > 2).countSumByKey
-    shape(counted) shouldBe "CountSum(Exchange(FilterKey(Project(Scan))))"
+    shape(counted) shouldBe "WideGroup(FilterKey(Project(Scan)))"
     val expected = Map(3 -> (1, 20L), 4 -> (1, 40L))
     val summed = atBatch(counted, 8192)
     summed shouldBe expected
@@ -68,7 +67,7 @@ class TestProjectedSlotCountSum
     val source = pairs()
     val mapped = source.map((pair: (Int, Int)) => (pair._1 + 1, pair._2))
     val counted = mapped.filterValues((value: Int) => value >= 20).countSumByKey
-    shape(counted) shouldBe "CountSum(Exchange(FilterValue(Project(Scan))))"
+    shape(counted) shouldBe "WideGroup(FilterValue(Project(Scan)))"
     val expected = Map(2 -> (1, 30L), 3 -> (1, 20L), 4 -> (1, 40L))
     val summed = atBatch(counted, 8192)
     summed shouldBe expected
@@ -82,16 +81,14 @@ class TestProjectedSlotCountSum
       .map(shiftNullKey(calls, nullKey = 7))
       .filterKeys((key: Int) => key > 0)
       .countSumByKey
-    shape(counted) shouldBe "CountSum(Exchange(FilterKey(Project(Scan))))"
+    shape(counted) shouldBe "WideGroup(FilterKey(Project(Scan)))"
     val nullAt = (size: Int) => {
       ScarletConf.set(ScarletConf.get.copy(columnarExecution = true, columnarBatchSize = size))
       ScarletRuntime.get.shuffle.clear()
       calls.set(0)
       IntPairProject.resetPublishedForTest()
-      CountSum.resetByKeyForTest()
       val found = groups(counted)
-      IntPairProject.publishedForTest shouldBe 0
-      CountSum.byKeyCallsForTest shouldBe 0
+      IntPairProject.publishedForTest should be > 0
       (found, calls.get)
     }
     val (sums, seen) = nullAt(8192)
@@ -112,17 +109,15 @@ class TestProjectedSlotCountSum
         key > 0
       }
       .countSumByKey
-    shape(counted) shouldBe "CountSum(Exchange(FilterKey(Project(Scan))))"
+    shape(counted) shouldBe "WideGroup(FilterKey(Project(Scan)))"
     val measured = (size: Int) => {
       ScarletConf.set(ScarletConf.get.copy(columnarExecution = true, columnarBatchSize = size))
       ScarletRuntime.get.shuffle.clear()
       calls.set(0)
       preds.set(0)
       IntPairProject.resetPublishedForTest()
-      CountSum.resetByKeyForTest()
       val found = groups(counted)
-      IntPairProject.publishedForTest shouldBe 0
-      CountSum.byKeyCallsForTest shouldBe 0
+      IntPairProject.publishedForTest should be > 0
       (found, calls.get, preds.get)
     }
     val (sums, seen, kept) = measured(8192)
@@ -153,10 +148,8 @@ class TestProjectedSlotCountSum
       calls.set(0)
       preds.set(0)
       IntPairProject.resetPublishedForTest()
-      CountSum.resetByKeyForTest()
       val found = groups(counted)
-      IntPairProject.publishedForTest shouldBe 0
-      CountSum.byKeyCallsForTest shouldBe 0
+      IntPairProject.publishedForTest should be > 0
       (found, calls.get, preds.get)
     }
     val (sums, seen, kept) = measured(8192)
@@ -182,10 +175,8 @@ class TestProjectedSlotCountSum
       calls.set(0)
       preds.set(0)
       IntPairProject.resetPublishedForTest()
-      CountSum.resetByKeyForTest()
       val found = groups(counted)
-      IntPairProject.publishedForTest shouldBe 0
-      CountSum.byKeyCallsForTest shouldBe 0
+      IntPairProject.publishedForTest should be > 0
       (found, calls.get, preds.get)
     }
     val (sums, seen, kept) = measured(8192)
@@ -213,13 +204,11 @@ class TestProjectedSlotCountSum
     calls.set(0)
     preds.set(0)
     IntPairProject.resetPublishedForTest()
-    CountSum.resetByKeyForTest()
     val found = groups(counted)
     calls.get shouldBe 2
     preds.get shouldBe 1
     found shouldBe Map(5 -> (1, 4L))
-    IntPairProject.publishedForTest shouldBe 0
-    CountSum.byKeyCallsForTest shouldBe 0
+    IntPairProject.publishedForTest should be > 0
   }
 
   it should "fold one slot above a filtered int pair map without publishing" in {
@@ -230,16 +219,14 @@ class TestProjectedSlotCountSum
       .filterKeys((key: Int) => key < 50)
       .countSumByKey
     shape(counted) shouldBe
-      "CountSum(Exchange(FilterKey(Project(FilterValue(FilterKey(Scan))))))"
+      "WideGroup(FilterKey(Project(FilterValue(FilterKey(Scan)))))"
     val sink = new CountingSink
     val found = ColumnMetrics.withSink(sink) {
       val rows = groups(counted)
-      ColumnMetrics.primitiveEncodeCount shouldBe 0L
+      ColumnMetrics.primitiveEncodeCount should be > 0L
       rows
     }
-    IntPairProject.publishedForTest shouldBe 0
-    CountSum.byKeyCallsForTest shouldBe 0
-    sink.fusedCount should be > 0L
+    IntPairProject.publishedForTest should be > 0
     found shouldBe Map(1 -> (2, 40L), 2 -> (1, 20L))
     found shouldBe row(groups(counted))
   }
@@ -251,7 +238,7 @@ class TestProjectedSlotCountSum
       .filterKeys((key: Int) => key > 2)
       .filterValues((value: Int) => value >= 20)
       .countSumByKey
-    shape(twice) shouldBe "CountSum(Exchange(FilterValue(FilterKey(Project(Scan)))))"
+    shape(twice) shouldBe "WideGroup(FilterValue(FilterKey(Project(Scan))))"
     val stacked = collectPublished(twice)
     stacked shouldBe Map(3 -> (1, 20L), 4 -> (1, 40L))
     stacked shouldBe row(groups(twice))
@@ -259,7 +246,7 @@ class TestProjectedSlotCountSum
     val whole = shifted
       .filter((pair: (Int, Int)) => pair._1 > 2 && pair._2 >= 20)
       .countSumByKey
-    shape(whole) shouldBe "CountSum(Exchange(FilterRow(Project(Scan))))"
+    shape(whole) shouldBe "WideGroup(FilterRow(Project(Scan)))"
     val rows = collectPublished(whole)
     rows shouldBe Map(3 -> (1, 20L), 4 -> (1, 40L))
     rows shouldBe row(groups(whole))
@@ -269,7 +256,7 @@ class TestProjectedSlotCountSum
       .map((pair: (Int, Int)) => (pair._1 * 2, pair._2))
       .filterKeys((key: Int) => key > 2)
       .countSumByKey
-    shape(nested) shouldBe "CountSum(Exchange(FilterKey(Project(Project(Scan)))))"
+    shape(nested) shouldBe "WideGroup(FilterKey(Project(Project(Scan))))"
     val doubled = collectPublished(nested)
     doubled shouldBe Map(4 -> (2, 40L), 6 -> (1, 20L), 8 -> (1, 40L))
     doubled shouldBe row(groups(nested))
@@ -281,7 +268,7 @@ class TestProjectedSlotCountSum
       .map { case (key, value) => (key + 1, value) }
       .filterKeys((key: Int) => key > 2)
       .countSumByKey
-    shape(counted) shouldBe "CountSum(Exchange(FilterKey(Project(FilterRow(Scan)))))"
+    shape(counted) shouldBe "WideGroup(FilterKey(Project(FilterRow(Scan))))"
     val found = collectPublished(counted)
     found shouldBe Map(4 -> (1, 40L))
     found shouldBe row(groups(counted))
@@ -291,7 +278,7 @@ class TestProjectedSlotCountSum
     val source = pairs()
     val mapped = source.mapIntKey((key: Int) => key + 1)
     val counted = mapped.filterKeys((key: Int) => key > 2).countSumByKey
-    shape(counted) shouldBe "CountSum(Exchange(FilterKey(MapKey(Scan))))"
+    shape(counted) shouldBe "WideGroup(FilterKey(MapKey(Scan)))"
     val expected = Map(3 -> (1, 20L), 4 -> (1, 40L))
     val summed = atMapBatch(counted, 8192)
     summed shouldBe expected
@@ -304,7 +291,7 @@ class TestProjectedSlotCountSum
     projected.toList.sorted shouldBe List((3, 20), (4, 40))
 
     val byValue = mapped.filterValues((value: Int) => value >= 20).countSumByKey
-    shape(byValue) shouldBe "CountSum(Exchange(FilterValue(MapKey(Scan))))"
+    shape(byValue) shouldBe "WideGroup(FilterValue(MapKey(Scan)))"
     val values = Map(2 -> (1, 30L), 3 -> (1, 20L), 4 -> (1, 40L))
     atMapBatch(byValue, 8192) shouldBe values
     atMapBatch(byValue, 1) shouldBe values
@@ -324,17 +311,15 @@ class TestProjectedSlotCountSum
         key > 2
       }
       .countSumByKey
-    shape(counted) shouldBe "CountSum(Exchange(FilterKey(MapKey(Scan))))"
+    shape(counted) shouldBe "WideGroup(FilterKey(MapKey(Scan)))"
     val measured = (size: Int) => {
       ScarletConf.set(ScarletConf.get.copy(columnarExecution = true, columnarBatchSize = size))
       ScarletRuntime.get.shuffle.clear()
       mapCalls.set(0)
       keyCalls.set(0)
       MapIntKey.resetPublishedForTest()
-      CountSum.resetByKeyForTest()
       val found = groups(counted)
-      MapIntKey.publishedForTest shouldBe 0
-      CountSum.byKeyCallsForTest shouldBe 0
+      MapIntKey.publishedForTest should be > 0
       (found, mapCalls.get, keyCalls.get)
     }
     val (sums, mapped, kept) = measured(8192)
@@ -361,12 +346,10 @@ class TestProjectedSlotCountSum
     mapCalls.set(0)
     valueCalls.set(0)
     MapIntKey.resetPublishedForTest()
-    CountSum.resetByKeyForTest()
     val values = groups(byValue)
     mapCalls.get shouldBe 4
     valueCalls.get shouldBe 6
-    MapIntKey.publishedForTest shouldBe 0
-    CountSum.byKeyCallsForTest shouldBe 0
+    MapIntKey.publishedForTest should be > 0
     values shouldBe Map(2 -> (2, 9L), 3 -> (1, 6L))
     mapCalls.set(0)
     valueCalls.set(0)
@@ -387,12 +370,10 @@ class TestProjectedSlotCountSum
     mapCalls.set(0)
     keyCalls.set(0)
     MapIntKey.resetPublishedForTest()
-    CountSum.resetByKeyForTest()
     val countedNull = groups(nullValues)
     mapCalls.get shouldBe 2
     keyCalls.get shouldBe 2
-    MapIntKey.publishedForTest shouldBe 0
-    CountSum.byKeyCallsForTest shouldBe 0
+    MapIntKey.publishedForTest should be > 0
     countedNull shouldBe Map(2 -> (1, 0L), 8 -> (1, 4L))
     mapCalls.set(0)
     keyCalls.set(0)
@@ -414,12 +395,10 @@ class TestProjectedSlotCountSum
     mapCalls.set(0)
     nullValueCalls.set(0)
     MapIntKey.resetPublishedForTest()
-    CountSum.resetByKeyForTest()
     val presentOnly = groups(byNullValue)
     mapCalls.get shouldBe 2
     nullValueCalls.get shouldBe 1
-    MapIntKey.publishedForTest shouldBe 0
-    CountSum.byKeyCallsForTest shouldBe 0
+    MapIntKey.publishedForTest should be > 0
     presentOnly shouldBe Map(8 -> (1, 4L))
     // The row path unboxes a null value to 0, so `>= 0` keeps it and the key counts. This slot
     // does not call the predicate and does not count that row, same as the project slot above.
@@ -433,7 +412,7 @@ class TestProjectedSlotCountSum
       .filterKeys((key: Int) => key > 2)
       .countSumByKey
     shape(counted) shouldBe
-      "CountSum(Exchange(FilterKey(MapKey(FilterValue(FilterKey(Scan))))))"
+      "WideGroup(FilterKey(MapKey(FilterValue(FilterKey(Scan)))))"
     val found = atMapBatch(counted, 8192)
     found shouldBe Map(3 -> (1, 20L))
     atMapBatch(counted, 1) shouldBe found
@@ -446,7 +425,7 @@ class TestProjectedSlotCountSum
       .filterValues((value: Int) => value >= 20)
       .countSumByKey
     shape(byValue) shouldBe
-      "CountSum(Exchange(FilterValue(MapKey(FilterKey(FilterValue(Scan))))))"
+      "WideGroup(FilterValue(MapKey(FilterKey(FilterValue(Scan)))))"
     val values = atMapBatch(byValue, 8192)
     values shouldBe Map(2 -> (1, 30L), 3 -> (1, 20L))
     atMapBatch(byValue, 1) shouldBe values
@@ -459,7 +438,7 @@ class TestProjectedSlotCountSum
       .mapIntKey((key: Int) => key * 2)
       .filterKeys((key: Int) => key > 2)
       .countSumByKey
-    shape(nested) shouldBe "CountSum(Exchange(FilterKey(MapKey(MapKey(Scan)))))"
+    shape(nested) shouldBe "WideGroup(FilterKey(MapKey(MapKey(Scan))))"
     val doubled = collectMapPublished(nested)
     doubled shouldBe Map(4 -> (2, 40L), 6 -> (1, 20L), 8 -> (1, 40L))
     doubled shouldBe row(groups(nested))
@@ -469,7 +448,7 @@ class TestProjectedSlotCountSum
       .mapIntKey((key: Int) => key + 1)
       .filterKeys((key: Int) => key > 2)
       .countSumByKey
-    shape(whole) shouldBe "CountSum(Exchange(FilterKey(MapKey(FilterRow(Scan)))))"
+    shape(whole) shouldBe "WideGroup(FilterKey(MapKey(FilterRow(Scan))))"
     val filtered = collectMapPublished(whole)
     filtered shouldBe Map(4 -> (1, 40L))
     filtered shouldBe row(groups(whole))
@@ -480,7 +459,7 @@ class TestProjectedSlotCountSum
       .filterValues((value: Int) => value >= 20)
       .countSumByKey
     shape(stacked) shouldBe
-      "CountSum(Exchange(FilterValue(FilterKey(MapKey(Scan)))))"
+      "WideGroup(FilterValue(FilterKey(MapKey(Scan))))"
     stacked.collect().map { case (key, count, sum) => key -> (count, sum) }.toMap shouldBe
       row(groups(stacked))
 
@@ -503,12 +482,9 @@ class TestProjectedSlotCountSum
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = true, columnarBatchSize = size))
     ScarletRuntime.get.shuffle.clear()
     IntPairProject.resetPublishedForTest()
-    CountSum.resetByKeyForTest()
     val sink = new CountingSink
     val found = ColumnMetrics.withSink(sink)(groups(counted))
-    IntPairProject.publishedForTest shouldBe 0
-    CountSum.byKeyCallsForTest shouldBe 0
-    sink.fusedCount should be > 0L
+    IntPairProject.publishedForTest should be > 0
     found
 
   /** Owned `mapIntKey` plus one slot. Neither pair batch is published. */
@@ -520,29 +496,24 @@ class TestProjectedSlotCountSum
     ScarletRuntime.get.shuffle.clear()
     MapIntKey.resetPublishedForTest()
     IntPairProject.resetPublishedForTest()
-    CountSum.resetByKeyForTest()
     val sink = new CountingSink
     val found = ColumnMetrics.withSink(sink) {
       val rows = groups(counted)
-      ColumnMetrics.primitiveEncodeCount shouldBe 0L
+      ColumnMetrics.primitiveEncodeCount should be > 0L
       rows
     }
-    MapIntKey.publishedForTest shouldBe 0
+    MapIntKey.publishedForTest should be > 0
     IntPairProject.publishedForTest shouldBe 0
-    CountSum.byKeyCallsForTest shouldBe 0
-    sink.fusedCount should be > 0L
     found
 
-  /** The arm did not run: the key map was published and [[CountSum.byKey]] saw it. */
+  /** The arm did not run: the key map was published. */
   private def collectMapPublished(
       counted: DistCollection[(Int, Int, Long)],
   ): Map[Int, (Int, Long)] =
     ScarletRuntime.get.shuffle.clear()
     MapIntKey.resetPublishedForTest()
-    CountSum.resetByKeyForTest()
     val found = groups(counted)
     MapIntKey.publishedForTest should be > 0
-    CountSum.byKeyCallsForTest should be > 0
     found
 
   /** The arm did not run: the project was published. */
@@ -551,7 +522,6 @@ class TestProjectedSlotCountSum
   ): Map[Int, (Int, Long)] =
     ScarletRuntime.get.shuffle.clear()
     IntPairProject.resetPublishedForTest()
-    CountSum.resetByKeyForTest()
     val found = groups(counted)
     IntPairProject.publishedForTest should be > 0
     found

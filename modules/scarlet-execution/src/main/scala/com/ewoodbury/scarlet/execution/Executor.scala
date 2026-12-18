@@ -90,6 +90,13 @@ private[execution] object Executor:
         enter()
         try RunAction.takeAccepted(plan, op, n)
         catch case _: ColumnarFallback => None
+      case TypedAction.Take(n) if CountSumByGroup.decodes(op) =>
+        // A typed count-sum over a pair stack takes row prefixes like any typed plan: the rows
+        // are the prefix [[interpret]] already returns, not the wide rows the Columns arm
+        // publishes.
+        enter()
+        try RunAction.takeAccepted(plan, op, n)
+        catch case _: ColumnarFallback => None
       case TypedAction.Take(n) if op.kind eq PhysicalOp.Kind.Columns => take(op, n, query)
       case TypedAction.Take(n) =>
         // The rows are the prefix [[interpret]] already returns, not a second decoder.
@@ -377,10 +384,12 @@ private[execution] object Executor:
     case _ => None
 
   /**
-   * A typed count over an int or long pair stack: the classic count bundle (`key == measure`, and
-   * nothing else asked) over a scan, slot filters, and key or value maps. The stack's opaque
-   * functions stay opaque, as [[Piece.Pair]] steps over the two pair columns, in stack order. Any
-   * other group, kind, or node is [[scala.None]], and the wide path or the staged count path runs.
+   * A typed count or count-sum over an int or long pair stack: the classic count bundle (`key ==
+   * measure`) or the count-sum bundle (the key column with the classic bundle over the value
+   * column), and nothing else asked, over a scan, slot filters, and key or value maps. The stack's
+   * opaque functions stay opaque, as [[Piece.Pair]] steps over the two pair columns, in stack
+   * order. Any other group, kind, or node is [[scala.None]], and the wide path or the staged count
+   * path runs.
    */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def pairTree(
@@ -391,7 +400,8 @@ private[execution] object Executor:
       distinct: Option[Int],
       textMin: Option[Int],
   ): Option[Tree] =
-    if key != measure || key2.isDefined || distinct.isDefined || textMin.isDefined then None
+    val bundle = key == measure || (key == 0 && measure == 1)
+    if !bundle || key2.isDefined || distinct.isDefined || textMin.isDefined then None
     else
       KindTable.pairArm(child) match
         case Some(KindTable.PairArm.IntPairs) => pairOps(child, long = false).map(pairChain)

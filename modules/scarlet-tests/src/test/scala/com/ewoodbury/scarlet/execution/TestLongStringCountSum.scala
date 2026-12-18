@@ -69,8 +69,9 @@ class TestLongStringCountSum extends AnyFlatSpec with Matchers with ColumnarExec
 
   "countSumByKey" should "still lower an owned int pair scan" in {
     val data = DistCollection.ofIntPairs(Array(1, 1, 2), Array(4, 5, 3), 2)
+    // The typed int count-sum is the kindless group now, so the scan lowers to the wide group.
     PhysicalPlanner.lower(data.countSumByKey.plan).map(_.shape) shouldBe Some(
-      "CountSum(Exchange(Scan))",
+      "WideGroup(Scan)",
     )
   }
 

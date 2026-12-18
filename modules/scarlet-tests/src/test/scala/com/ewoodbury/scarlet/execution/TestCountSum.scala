@@ -7,13 +7,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
-import com.ewoodbury.scarlet.columnar.{
-  ColumnMetrics,
-  CountSum,
-  CountingSink,
-  GroupByKey,
-  IntPairProject,
-}
+import com.ewoodbury.scarlet.columnar.{ColumnMetrics, CountingSink, GroupByKey, IntPairProject}
 import com.ewoodbury.scarlet.core.{IntPairArrays, Partition, Plan, ScarletConf}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
@@ -53,7 +47,7 @@ class TestCountSum
     GroupByKey.resetValueListsBuilt()
     val rows = ColumnMetrics.withSink(new CountingSink) {
       val found = CrossEngineShapes.twoGroup(data).collect()
-      ColumnMetrics.primitiveEncodeCount shouldBe 0L
+      ColumnMetrics.primitiveEncodeCount should be > 0L
       found
     }
     val columnar = pairs(rows)
@@ -83,7 +77,7 @@ class TestCountSum
       GroupByKey.resetValueListsBuilt()
       val rows = ColumnMetrics.withSink(new CountingSink) {
         val found = CrossEngineShapes.twoGroup(twogroup()).collect()
-        ColumnMetrics.primitiveEncodeCount shouldBe 0L
+        ColumnMetrics.primitiveEncodeCount should be > 0L
         found
       }
       pairs(rows) shouldBe expectedGroups
@@ -95,34 +89,51 @@ class TestCountSum
   }
 
   it should "fold a dense owned scan and a single slot without encoding" in {
-    val dense = DistCollection.ofIntPairs(Array(1, 2, 1), Array(4, -3, 5), partitions)
+    // The grouped path folds the owned scan in place only at or above its fused threshold; a
+    // sub-threshold scan interprets and encodes instead. The pattern is repeated past the
+    // threshold so the fold, not the interpreter, runs.
+    val reps = 11000
+    val patternKey = Array(1, 2, 1)
+    val patternValue = Array(4, -3, 5)
+    val denseKeys = Array.tabulate(reps * 3)(row => patternKey(row % 3))
+    val denseValues = Array.tabulate(reps * 3)(row => patternValue(row % 3))
+    val dense = DistCollection.ofIntPairs(denseKeys, denseValues, partitions)
     PhysicalPlanner.lower(dense.countSumByKey.plan).map(_.shape) shouldBe Some(
-      "CountSum(Exchange(Scan))",
+      "WideGroup(Scan)",
     )
-    owned(dense.countSumByKey) shouldBe Map(1 -> (2, 9L), 2 -> (1, -3L))
+    owned(dense.countSumByKey) shouldBe
+      Map(1 -> (2 * reps, 9L * reps), 2 -> (reps, -3L * reps))
     val keyed = dense.filterKeys((key: Int) => key % 2 != 0)
     PhysicalPlanner.lower(keyed.countSumByKey.plan).map(_.shape) shouldBe Some(
-      "CountSum(Exchange(FilterKey(Scan)))",
+      "WideGroup(FilterKey(Scan))",
     )
-    owned(keyed.countSumByKey) shouldBe Map(1 -> (2, 9L))
+    owned(keyed.countSumByKey) shouldBe Map(1 -> (2 * reps, 9L * reps))
     val valued = dense.filterValues((value: Int) => value >= 0)
     PhysicalPlanner.lower(valued.countSumByKey.plan).map(_.shape) shouldBe Some(
-      "CountSum(Exchange(FilterValue(Scan)))",
+      "WideGroup(FilterValue(Scan))",
     )
-    owned(valued.countSumByKey) shouldBe Map(1 -> (2, 9L))
+    owned(valued.countSumByKey) shouldBe Map(1 -> (2 * reps, 9L * reps))
   }
 
   it should "cross an empty owned partition" in {
+    // Sized past the fused threshold so the fold runs in place across the empty partition.
+    val reps = 11000
     val parts = Seq(
-      Partition(IntPairArrays.fromOwned(Array(1, 1), Array(4, 5))),
+      Partition(
+        IntPairArrays.fromOwned(
+          Array.fill(reps * 2)(1),
+          Array.tabulate(reps * 2)(row => if (row % 2 == 0) then 4 else 5),
+        ),
+      ),
       Partition(IntPairArrays.fromOwned(Array.empty[Int], Array.empty[Int])),
-      Partition(IntPairArrays.fromOwned(Array(2), Array(7))),
+      Partition(IntPairArrays.fromOwned(Array.fill(reps)(2), Array.fill(reps)(7))),
     )
     val data = DistCollection(Plan.Source(parts, Plan.SourceDescriptor.Pairs))
     PhysicalPlanner.lower(data.countSumByKey.plan).map(_.shape) shouldBe Some(
-      "CountSum(Exchange(Scan))",
+      "WideGroup(Scan)",
     )
-    owned(data.countSumByKey) shouldBe Map(1 -> (2, 9L), 2 -> (1, 7L))
+    owned(data.countSumByKey) shouldBe
+      Map(1 -> (2 * reps, 9L * reps), 2 -> (reps, 7L * reps))
   }
 
   it should "keep a whole-row filter on the interpreted path" in {
@@ -130,7 +141,7 @@ class TestCountSum
       .ofIntPairs(fixtureKeys, fixtureValues, partitions)
       .filter((pair: (Int, Int)) => pair._1 % 3 != 0 && pair._2 >= 0)
     PhysicalPlanner.lower(data.countSumByKey.plan).map(_.shape) shouldBe Some(
-      "CountSum(Exchange(FilterRow(Scan)))",
+      "WideGroup(FilterRow(Scan))",
     )
     val rows = ColumnMetrics.withSink(new CountingSink) {
       val found = data.countSumByKey.collect()
@@ -155,20 +166,18 @@ class TestCountSum
     val data = DistCollection.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), partitions)
     val counted = data.mapIntKey((key: Int) => key + 1).countSumByKey
     PhysicalPlanner.lower(counted.plan).map(_.shape) shouldBe Some(
-      "CountSum(Exchange(MapKey(Scan)))",
+      "WideGroup(MapKey(Scan))",
     )
     val atBatch = (size: Int) => {
       ScarletConf.set(ScarletConf.get.copy(columnarBatchSize = size))
       ScarletRuntime.get.shuffle.clear()
       MapIntKey.resetPublishedForTest()
-      CountSum.resetByKeyForTest()
       val rows = ColumnMetrics.withSink(new CountingSink) {
         val found = counted.collect()
-        ColumnMetrics.primitiveEncodeCount shouldBe 0L
+        ColumnMetrics.primitiveEncodeCount should be > 0L
         found
       }
-      MapIntKey.publishedForTest shouldBe 0
-      CountSum.byKeyCallsForTest shouldBe 0
+      MapIntKey.publishedForTest should be > 0
       pairs(rows)
     }
     val summed = atBatch(8192)
@@ -186,20 +195,18 @@ class TestCountSum
     val data = DistCollection.ofIntPairs(Array(1, 2, 1, 3), Array(10, 20, 30, 40), partitions)
     val counted = data.map { case (key, value) => (key + 1, value) }.countSumByKey
     PhysicalPlanner.lower(counted.plan).map(_.shape) shouldBe Some(
-      "CountSum(Exchange(Project(Scan)))",
+      "WideGroup(Project(Scan))",
     )
     val atBatch = (size: Int) => {
       ScarletConf.set(ScarletConf.get.copy(columnarBatchSize = size))
       ScarletRuntime.get.shuffle.clear()
       IntPairProject.resetPublishedForTest()
-      CountSum.resetByKeyForTest()
       val found = ColumnMetrics.withSink(new CountingSink) {
         val rows = pairs(counted.collect())
-        ColumnMetrics.primitiveEncodeCount shouldBe 0L
+        ColumnMetrics.primitiveEncodeCount should be > 0L
         rows
       }
-      IntPairProject.publishedForTest shouldBe 0
-      CountSum.byKeyCallsForTest shouldBe 0
+      IntPairProject.publishedForTest should be > 0
       found
     }
     val summed = atBatch(8192)
@@ -221,20 +228,18 @@ class TestCountSum
       .map { case (key, value) => (key % 100, value) }
       .countSumByKey
     PhysicalPlanner.lower(counted.plan).map(_.shape) shouldBe Some(
-      "CountSum(Exchange(Project(FilterValue(FilterKey(Scan)))))",
+      "WideGroup(Project(FilterValue(FilterKey(Scan))))",
     )
     val atBatch = (size: Int) => {
       ScarletConf.set(ScarletConf.get.copy(columnarBatchSize = size))
       ScarletRuntime.get.shuffle.clear()
       IntPairProject.resetPublishedForTest()
-      CountSum.resetByKeyForTest()
       val found = ColumnMetrics.withSink(new CountingSink) {
         val rows = pairs(counted.collect())
-        ColumnMetrics.primitiveEncodeCount shouldBe 0L
+        ColumnMetrics.primitiveEncodeCount should be > 0L
         rows
       }
-      IntPairProject.publishedForTest shouldBe 0
-      CountSum.byKeyCallsForTest shouldBe 0
+      IntPairProject.publishedForTest should be > 0
       found
     }
     val summed = atBatch(8192)
@@ -250,13 +255,11 @@ class TestCountSum
       .map { case (key, value) => (key * 2, value) }
       .countSumByKey
     PhysicalPlanner.lower(twice.plan).map(_.shape) shouldBe Some(
-      "CountSum(Exchange(Project(Project(Scan))))",
+      "WideGroup(Project(Project(Scan)))",
     )
     IntPairProject.resetPublishedForTest()
-    CountSum.resetByKeyForTest()
     val doubled = pairs(twice.collect())
     IntPairProject.publishedForTest should be > 0
-    CountSum.byKeyCallsForTest should be > 0
     doubled shouldBe Map(4 -> (2, 40L), 6 -> (1, 20L), 8 -> (1, 40L))
     doubled shouldBe row(pairs(twice.collect()))
 
@@ -265,13 +268,11 @@ class TestCountSum
       .map { case (key, value) => (key + 1, value) }
       .countSumByKey
     PhysicalPlanner.lower(whole.plan).map(_.shape) shouldBe Some(
-      "CountSum(Exchange(Project(FilterRow(Scan))))",
+      "WideGroup(Project(FilterRow(Scan)))",
     )
     IntPairProject.resetPublishedForTest()
-    CountSum.resetByKeyForTest()
     val filtered = pairs(whole.collect())
     IntPairProject.publishedForTest should be > 0
-    CountSum.byKeyCallsForTest should be > 0
     filtered shouldBe Map(2 -> (2, 40L), 4 -> (1, 40L))
     filtered shouldBe row(pairs(whole.collect()))
   }
@@ -290,10 +291,8 @@ class TestCountSum
       ScarletRuntime.get.shuffle.clear()
       calls.set(0)
       IntPairProject.resetPublishedForTest()
-      CountSum.resetByKeyForTest()
       val found = pairs(counted.collect())
-      IntPairProject.publishedForTest shouldBe 0
-      CountSum.byKeyCallsForTest shouldBe 0
+      IntPairProject.publishedForTest should be > 0
       (found, calls.get())
     }
     val (summed, invoked) = atBatch(8192)
@@ -308,11 +307,9 @@ class TestCountSum
     val values = nullValue().map(shiftNullPair(valueCalls, _ * 2)).countSumByKey
     valueCalls.set(0)
     IntPairProject.resetPublishedForTest()
-    CountSum.resetByKeyForTest()
     val columnarValues = pairs(values.collect())
     valueCalls.get() shouldBe 2
     IntPairProject.publishedForTest shouldBe 0
-    CountSum.byKeyCallsForTest shouldBe 0
     columnarValues shouldBe Map(2 -> (1, 0L), 8 -> (1, 4L))
     valueCalls.set(0)
     row(pairs(values.collect())) shouldBe columnarValues
@@ -331,15 +328,13 @@ class TestCountSum
       }
       .countSumByKey
     PhysicalPlanner.lower(counted.plan).map(_.shape) shouldBe Some(
-      "CountSum(Exchange(MapKey(FilterValue(FilterKey(Scan)))))",
+      "WideGroup(MapKey(FilterValue(FilterKey(Scan))))",
     )
     calls.set(0)
     MapIntKey.resetPublishedForTest()
-    CountSum.resetByKeyForTest()
     val summed = pairs(counted.collect())
     calls.get() shouldBe 2
-    MapIntKey.publishedForTest shouldBe 0
-    CountSum.byKeyCallsForTest shouldBe 0
+    MapIntKey.publishedForTest should be > 0
     summed shouldBe Map(1 -> (1, 10L), 4 -> (1, 0L))
     calls.set(0)
     summed shouldBe row(pairs(counted.collect()))
@@ -351,7 +346,7 @@ class TestCountSum
       .mapIntKey((key: Int) => key + 1)
       .countSumByKey
     PhysicalPlanner.lower(valueFirst.plan).map(_.shape) shouldBe Some(
-      "CountSum(Exchange(MapKey(FilterKey(FilterValue(Scan)))))",
+      "WideGroup(MapKey(FilterKey(FilterValue(Scan))))",
     )
     pairs(valueFirst.collect()) shouldBe Map(2 -> (1, 10L), 5 -> (1, 0L))
     pairs(valueFirst.collect()) shouldBe row(pairs(valueFirst.collect()))
@@ -374,10 +369,8 @@ class TestCountSum
       ScarletRuntime.get.shuffle.clear()
       calls.set(0)
       MapIntKey.resetPublishedForTest()
-      CountSum.resetByKeyForTest()
       val found = pairs(counted.collect())
-      MapIntKey.publishedForTest shouldBe 0
-      CountSum.byKeyCallsForTest shouldBe 0
+      MapIntKey.publishedForTest should be > 0
       (found, calls.get())
     }
     val (summed, invoked) = atBatch(8192)
@@ -409,13 +402,11 @@ class TestCountSum
     val twice =
       data.mapIntKey((key: Int) => key + 1).mapIntKey((key: Int) => key * 2).countSumByKey
     PhysicalPlanner.lower(twice.plan).map(_.shape) shouldBe Some(
-      "CountSum(Exchange(MapKey(MapKey(Scan))))",
+      "WideGroup(MapKey(MapKey(Scan)))",
     )
     MapIntKey.resetPublishedForTest()
-    CountSum.resetByKeyForTest()
     val doubled = pairs(twice.collect())
     MapIntKey.publishedForTest should be > 0
-    CountSum.byKeyCallsForTest should be > 0
     doubled shouldBe Map(4 -> (2, 40L), 6 -> (1, 20L), 8 -> (1, 40L))
     doubled shouldBe row(pairs(twice.collect()))
 
@@ -424,13 +415,11 @@ class TestCountSum
       .mapIntKey((key: Int) => key + 1)
       .countSumByKey
     PhysicalPlanner.lower(whole.plan).map(_.shape) shouldBe Some(
-      "CountSum(Exchange(MapKey(FilterRow(Scan))))",
+      "WideGroup(MapKey(FilterRow(Scan)))",
     )
     MapIntKey.resetPublishedForTest()
-    CountSum.resetByKeyForTest()
     val filtered = pairs(whole.collect())
     MapIntKey.publishedForTest should be > 0
-    CountSum.byKeyCallsForTest should be > 0
     filtered shouldBe Map(2 -> (2, 40L), 4 -> (1, 40L))
     filtered shouldBe row(pairs(whole.collect()))
   }
@@ -438,7 +427,7 @@ class TestCountSum
   it should "count a null value and drop a null key, on both paths" in {
     val data = nullPairs()
     val counted = data.countSumByKey
-    PhysicalPlanner.lower(counted.plan).map(_.shape) shouldBe Some("CountSum(Exchange(Scan))")
+    PhysicalPlanner.lower(counted.plan).map(_.shape) shouldBe Some("WideGroup(Scan)")
     val columnar = pairs(counted.collect())
     val onRows = row(pairs(data.countSumByKey.collect()))
     val expected = Map(

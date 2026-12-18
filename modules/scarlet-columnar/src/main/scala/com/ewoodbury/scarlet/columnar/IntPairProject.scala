@@ -71,14 +71,6 @@ object IntPairProject extends PairProjectCore[Int]:
     def addMissing(key: Int): Unit
 
   /**
-   * One present projected key for count and sum. A null value is counted and not added. A null key
-   * is not passed. The caller owns the group. [[IntPairSink]] stays reduce-only.
-   */
-  private[scarlet] trait IntPairCountSink:
-    def observe(key: Int, value: Int): Unit
-    def countNull(key: Int): Unit
-
-  /**
    * Adapts a `Tuple2 => Tuple2`. The cast is not a call. A hidden lambda and an anonymous
    * `Function1` both land here after the declared `apply` check. Each absent apply builds the pair
    * the row path would pass, so a null stays null instead of unboxing to `0`.
@@ -243,55 +235,6 @@ object IntPairProject extends PairProjectCore[Int]:
       )
 
   /**
-   * Runs `mapper` on `[start, start + length)` and passes each projected pair to `sink`.
-   *
-   * The calls match [[project]]: a null key and a null value are passed in, and an empty range
-   * does not call `mapper`. A null projected key is not passed to `sink`. A null projected value
-   * is [[IntPairCountSink.countNull]], counted and not added. A result that is not a pair of ints
-   * throws [[ColumnarFallback]] and publishes nothing. This does not allocate an output column.
-   * [[visitPairs]] stays reduce-only: a null projected value there is a null group, not a count.
-   */
-  private[scarlet] def visitCountSums(
-      batch: ColumnBatch,
-      start: Int,
-      length: Int,
-      mapper: IntPairMap,
-      sink: IntPairCountSink,
-  ): Unit =
-    val (keys, values) = pairColumns(batch, start, length)
-    if (length > 0) then
-      eachRow(keys, values, start, length, mapper, bothPresent(keys, values, start, length))(
-        offerCountSum(_, sink),
-      )
-
-  /**
-   * [[visitCountSums]] for one int slot above the project.
-   *
-   * The adapter calls match [[project]], including a null key and a null value. A null projected
-   * key is dropped, and a key predicate is not called. A null projected value is dropped when the
-   * slot reads the value, and that predicate is not called. A key slot that keeps a present key
-   * still counts a null value and does not add it. A value slot that keeps a present value still
-   * drops a null key. A result that is not a pair of ints throws [[ColumnarFallback]] and
-   * publishes nothing. This does not allocate an output column. `column` is `0` for the key and
-   * `1` for the value.
-   */
-  private[scarlet] def visitCountFiltered(
-      batch: ColumnBatch,
-      start: Int,
-      length: Int,
-      mapper: IntPairMap,
-      column: Int,
-      keep: Int => Boolean,
-      sink: IntPairCountSink,
-  ): Unit =
-    require(column == 0 || column == 1, s"pair slot must be a key or a value, got $column")
-    val (keys, values) = pairColumns(batch, start, length)
-    if (length > 0) then
-      eachRow(keys, values, start, length, mapper, bothPresent(keys, values, start, length))(
-        offerCountFiltered(_, column, keep, sink),
-      )
-
-  /**
    * Keeps a present key. A null key is dropped. A null value is [[IntPairSink.addMissing]]. A cell
    * that is not an int declines, and the value is checked first.
    */
@@ -365,102 +308,6 @@ object IntPairProject extends PairProjectCore[Int]:
         keyCell match
           case key: Int => sink.add(key, value)
           case _ => ()
-      case _ => ()
-
-  /**
-   * [[offerCountSum]] for a caller that already ran [[adapt]]. Does not publish a column. A null
-   * projected key is dropped. A null projected value is counted and not added.
-   */
-  private[scarlet] def acceptCountSum(projected: Any, sink: IntPairCountSink): Unit =
-    offerCountSum(projected, sink)
-
-  /**
-   * [[acceptCountSum]] after one int slot on the projected pair. `column` is `0` for the key and
-   * `1` for the value. A null slot cell is dropped and `keep` is not called. A key slot that keeps
-   * a present key counts a null value and does not add it. A value slot that keeps a present value
-   * still drops a null key. Does not publish a column.
-   */
-  private[scarlet] def acceptCountFiltered(
-      projected: Any,
-      column: Int,
-      keep: Int => Boolean,
-      sink: IntPairCountSink,
-  ): Unit =
-    offerCountFiltered(projected, column, keep, sink)
-
-  /**
-   * Keeps a present key. A null key is dropped. A null value is counted and not added. A cell that
-   * is not an int declines, and the value is checked first.
-   */
-  private def offerCountSum(projected: Any, sink: IntPairCountSink): Unit =
-    projected match
-      case null => decline("null")
-      case row: Product if row.productArity == 2 =>
-        val valueCell = row.productElement(1)
-        valueCell match
-          case null | _: Int => ()
-          case other => decline(foundName(other))
-        row.productElement(0) match
-          case null => ()
-          case key: Int =>
-            valueCell match
-              case value: Int => sink.observe(key, value)
-              case _ => sink.countNull(key)
-          case other => decline(foundName(other))
-      case other => decline(foundName(other))
-
-  /**
-   * [[offerCountSum]] plus one int slot. The value cell is checked first, matching
-   * [[offerCountSum]]. A null slot cell is dropped and `keep` is not called. A kept null value is
-   * counted and not added. A kept null key is dropped.
-   */
-  private def offerCountFiltered(
-      projected: Any,
-      column: Int,
-      keep: Int => Boolean,
-      sink: IntPairCountSink,
-  ): Unit =
-    projected match
-      case null => decline("null")
-      case row: Product if row.productArity == 2 =>
-        val valueCell = row.productElement(1)
-        valueCell match
-          case null | _: Int => ()
-          case other => decline(foundName(other))
-        val keyCell = row.productElement(0)
-        keyCell match
-          case null | _: Int => ()
-          case other => decline(foundName(other))
-        if (column == 0) then keepCountKey(keyCell, valueCell, keep, sink)
-        else keepCountValue(keyCell, valueCell, keep, sink)
-      case other => decline(foundName(other))
-
-  private def keepCountKey(
-      keyCell: Any,
-      valueCell: Any,
-      keep: Int => Boolean,
-      sink: IntPairCountSink,
-  ): Unit =
-    keyCell match
-      case key: Int =>
-        if (keep(key)) then
-          valueCell match
-            case value: Int => sink.observe(key, value)
-            case _ => sink.countNull(key)
-      case _ => ()
-
-  private def keepCountValue(
-      keyCell: Any,
-      valueCell: Any,
-      keep: Int => Boolean,
-      sink: IntPairCountSink,
-  ): Unit =
-    valueCell match
-      case value: Int =>
-        if (keep(value)) then
-          keyCell match
-            case key: Int => sink.observe(key, value)
-            case _ => ()
       case _ => ()
 
   /** Keeps a present key. A null key is dropped. The value is only a type check. */

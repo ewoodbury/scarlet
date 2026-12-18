@@ -48,6 +48,10 @@ private[execution] object RunAction:
           // A typed count over a pair stack decodes the pair columns the bridge publishes, not
           // the wide rows the Columns arm below would publish.
           RunNarrow.decodeLowered(group)
+        case group if CountSumByGroup.decodes(group) =>
+          // A typed count-sum over a pair stack decodes the count-sum columns the bridge
+          // publishes, not the wide rows the Columns arm below would publish.
+          RunNarrow.decodeLowered(group)
         case _ if JoinedSum.matches(plan) =>
           // The join sum decodes (key, sum) rows, not the wide (key, count, sum) rows.
           JoinedSum.partitions(op, query)
@@ -247,6 +251,11 @@ private[execution] object RunAction:
         // A typed min or max over a pair stack counts the group rows the extremum route
         // publishes — a key whose values are all null emits no row — the same arm a Pairs-kind
         // count fell through to. The Columns arm below would count wide rows.
+        Some(MatchCount.of(plan, group, activeQueryContext))
+      case group if CountSumByGroup.decodes(group) =>
+        // A typed count-sum over a pair stack counts the group rows the count-sum route
+        // publishes — a key whose values are all null still emits a row — the same arm a
+        // Pairs-kind count fell through to. The Columns arm below would count wide rows.
         Some(MatchCount.of(plan, group, activeQueryContext))
       case _ if op.kind eq PhysicalOp.Kind.Columns =>
         Some(Executor.rowCount(op, activeQueryContext))

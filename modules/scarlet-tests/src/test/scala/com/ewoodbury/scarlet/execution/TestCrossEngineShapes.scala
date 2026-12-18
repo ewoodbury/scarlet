@@ -119,8 +119,9 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
   "filter-twogroup" should "return the count and the sum of each surviving key" in {
     val data = filtered(groupKeys, groupValues)
     val grouped = CrossEngineShapes.twoGroup(data)
+    // The kindless count-sum group replaces the typed CountSum node for int pairs.
     PhysicalPlanner.lower(grouped.plan).map(_.shape) shouldBe Some(
-      "CountSum(Exchange(FilterValue(FilterKey(Scan))))",
+      "WideGroup(FilterValue(FilterKey(Scan)))",
     )
     val rows = grouped.collect()
     rows.map { case (key, count, sum) => key -> (count, sum) }.toMap shouldBe Map(
