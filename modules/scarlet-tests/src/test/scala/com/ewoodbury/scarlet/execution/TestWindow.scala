@@ -38,11 +38,11 @@ class TestWindow extends AnyFlatSpec with Matchers with SingleThreadColumnarLife
   it should "store a window over a wide distinct as Rel.Window" in {
     val distinct = ids(Array(1, 1, 2)).distinct()
     distinct.plan match
-      case Plan.RelOp(Rel.Distinct(Rel.Scan(_, _), None), _) => ()
+      case Plan.RelOp(Rel.Distinct(Rel.Scan(_, _)), _) => ()
       case other => fail(s"expected a wide distinct, got $other")
     val windowed = numbered(distinct)
     windowed.plan match
-      case Plan.RelOp(Rel.Window(Rel.Distinct(_, None), _, _, _, _), _) => ()
+      case Plan.RelOp(Rel.Window(Rel.Distinct(_), _, _, _, _), _) => ()
       case other => fail(s"expected Rel.Window of a wide distinct, got $other")
     numbers(windowed) shouldBe Seq((1, 1L), (2, 2L))
   }
@@ -63,7 +63,7 @@ class TestWindow extends AnyFlatSpec with Matchers with SingleThreadColumnarLife
     val rows = ids(Array(1, 1, 2))
     val typed = DistCollection(
       Plan.RelOp[WideRow](
-        Rel.Distinct(Rel.ElemScan(), Some(DistinctKind.Element)),
+        Rel.Distinct(Rel.ElemScan()),
         Vector(rows.plan),
       ),
     )

@@ -319,7 +319,7 @@ private[execution] object RowBoundary:
       case Plan.Source(_, descriptor) => numeric(descriptor)
       case Plan.RelOp(Rel.Aggregate(_, _, _, Some(_)), Vector(source)) => trusted(source)
       case Plan.RelOp(Rel.Sort(_, _, Some(_)), Vector(source)) => trusted(source)
-      case Plan.RelOp(Rel.Distinct(_, Some(_)), Vector(source)) => trusted(source)
+      case Plan.RelOp(Rel.Distinct(Rel.ElemScan(_)), Vector(source)) => trusted(source)
       case Plan.RelOp(Rel.Union(Rel.ElemScan(_), Rel.ElemScan(_)), Vector(left, right)) =>
         trusted(left) && trusted(right)
       case Plan.RelOp(

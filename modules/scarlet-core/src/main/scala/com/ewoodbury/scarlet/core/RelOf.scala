@@ -32,8 +32,7 @@ object RelOf:
     case Rel.Sort(input, _, None) => columnTree(input)
     case Rel.Sort(_, _, Some(_)) => false
     case Rel.Limit(input, _, _) => columnTree(input)
-    case Rel.Distinct(input, None) => columnTree(input)
-    case Rel.Distinct(_, Some(_)) => false
+    case Rel.Distinct(input) => columnTree(input)
     case Rel.Union(left, right) => columnTree(left) && columnTree(right)
     case Rel.Intersect(left, right, _, None) => columnTree(left) && columnTree(right)
     case Rel.Intersect(_, _, _, Some(_)) => false

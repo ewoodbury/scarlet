@@ -86,7 +86,7 @@ class TestUnion extends AnyFlatSpec with Matchers with SingleThreadColumnarLifec
     val right = DistCollection(Seq(2, 3), 2)
     val distinct = left.union(right).distinct()
     distinct.plan match
-      case Plan.RelOp(Rel.Distinct(Rel.ElemScan(_), Some(_)), Vector(source)) =>
+      case Plan.RelOp(Rel.Distinct(Rel.ElemScan(_)), Vector(source)) =>
         source shouldBe left.union(right).plan
       case other => fail(s"expected an element distinct, got $other")
     distinct.collect().toSeq.sorted shouldBe Seq(1, 2, 3)

@@ -373,7 +373,7 @@ object StageBuilder:
 
       case Plan.FlatMapOp(sourcePlan, _) => narrow(sourcePlan)
 
-      case distinct @ Plan.RelOp(Rel.Distinct(_, Some(_)), Vector(source)) =>
+      case distinct @ Plan.RelOp(Rel.Distinct(Rel.ElemScan(_)), Vector(source)) =>
         DistinctStages.attach(ctx, distinct, source, builderMap, dependencies)
 
       case Plan.RelOp(Rel.Project(_, _, Some(_)), Vector(sourcePlan)) => narrow(sourcePlan)

@@ -186,8 +186,11 @@ object PhysicalPlanner:
           Some(PhysicalOp.Union(leftPhysical, rightPhysical))
         case _ => None
       (union, afterRight)
-    case Rel.Distinct(_, Some(_)) => (None, sources)
-    case Rel.Distinct(input, None) =>
+    // A typed distinct stores the kindless node over an element scan; the wide path refuses it,
+    // like the kinded node it replaces. The typed route runs through [[typedColumnar]] before
+    // this point.
+    case Rel.Distinct(Rel.ElemScan(_)) => (None, sources)
+    case Rel.Distinct(input) =>
       val (child, rest) = physical(input, sources)
       (child.flatMap(op => PlanSort(op)), rest)
     case Rel.Intersect(_, _, _, Some(_)) => (None, sources)
@@ -334,7 +337,7 @@ object PhysicalPlanner:
                 WideGroupFold.refuseIllegal(fields, keys, measures)
                 throw refused(rel)
           case None => throw refused(rel)
-    case Rel.Distinct(_, Some(_)) | Rel.Intersect(_, _, _, Some(_)) |
+    case Rel.Distinct(Rel.ElemScan(_)) | Rel.Intersect(_, _, _, Some(_)) |
         Rel.Except(_, _, _, Some(_)) =>
       throw refused(rel)
     case Rel.Window(Rel.ElemScan(_), partitions, keys, calls, frame) =>
@@ -547,7 +550,9 @@ object PhysicalPlanner:
         .lower(left, right, lowerChild)
         .filterNot(MapIntKey.inTree)
         .filter(_ => setOpChildren(left, right))
-    case Plan.RelOp(Rel.Distinct(_, Some(_)), Vector(source)) =>
+    // A typed distinct stores the kindless node SQL writes for SELECT DISTINCT, over an element
+    // scan. A wide distinct keeps wide rel inputs and lowers through [[PhysicalPlanner]].
+    case Plan.RelOp(Rel.Distinct(Rel.ElemScan(_)), Vector(source)) =>
       lowerChild(source).flatMap(PlanSort.apply)
     case Plan.RelOp(Rel.Intersect(_, _, all, Some(_)), Vector(left, right)) =>
       (lowerChild(left), lowerChild(right)) match

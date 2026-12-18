@@ -205,7 +205,10 @@ class DefaultExecutionService extends ExecutionService {
     // and stays on [[PhysicalPlanner]].
     case Rel.Aggregate(Rel.ElemScan(_), _, _, None) => true
     case Rel.Sort(_, _, Some(_)) => true
-    case Rel.Distinct(_, Some(_)) => true
+    // A typed distinct is the kindless node SQL writes for SELECT DISTINCT, over an element
+    // scan: the typed path runs it, like the kinded nodes above. A SQL kindless distinct has a
+    // wide rel input and stays on [[PhysicalPlanner]].
+    case Rel.Distinct(Rel.ElemScan(_)) => true
     // A typed union is the kindless node SQL writes for UNION ALL, over two element scans: the
     // typed path runs it, like the kinded nodes above. A SQL kindless union has wide rel inputs
     // and stays on [[PhysicalPlanner]].
