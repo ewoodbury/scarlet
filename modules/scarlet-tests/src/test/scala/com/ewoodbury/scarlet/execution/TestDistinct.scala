@@ -4,7 +4,7 @@ import org.scalatest.matchers.should.Matchers
 
 import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.columnar.{BatchCodec, DistinctKernel}
-import com.ewoodbury.scarlet.core.{DistinctKind, Plan, Rel, ScarletConf, SortKind}
+import com.ewoodbury.scarlet.core.{Plan, Rel, ScarletConf, SortKind}
 
 /**
  * Distinct keeps one copy of each value across partitions.
@@ -28,7 +28,7 @@ class TestDistinct extends AnyFlatSpec with Matchers with SingleThreadColumnarLi
     val rows = DistCollection(values, 3)
     rows.distinct().plan match
       case Plan.RelOp(
-            Rel.Distinct(Rel.ElemScan(_), Some(DistinctKind.Element)),
+            Rel.Distinct(Rel.ElemScan(_)),
             Vector(child),
           ) =>
         child shouldBe rows.plan
@@ -44,13 +44,13 @@ class TestDistinct extends AnyFlatSpec with Matchers with SingleThreadColumnarLi
     rows.distinct().distinct().collect().toSeq.sorted shouldBe Seq(1, 2, 3)
     rows.sortBy(identity).distinct().collect().toSeq.sorted shouldBe Seq(1, 2, 3)
     rows.distinct().distinct().plan match
-      case Plan.RelOp(Rel.Distinct(Rel.ElemScan(_), Some(DistinctKind.Element)), _) => ()
+      case Plan.RelOp(Rel.Distinct(Rel.ElemScan(_)), _) => ()
       case other => fail(s"expected an element distinct, got $other")
     val pairs = DistCollection.ofIntPairs(Array(3, 1, 3, 2, 1), Array(10, 20, 30, 40, 50), 2)
     val overSort = pairs.sortByIntKey.distinct()
     overSort.plan match
       case Plan.RelOp(
-            Rel.Distinct(Rel.ElemScan(_), Some(DistinctKind.Element)),
+            Rel.Distinct(Rel.ElemScan(_)),
             Vector(Plan.RelOp(Rel.Sort(Rel.ElemScan(_), _, Some(SortKind.IntKey)), Vector(child))),
           ) =>
         child shouldBe pairs.plan

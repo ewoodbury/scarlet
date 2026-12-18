@@ -176,7 +176,7 @@ class TestSortByKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
     distinct.plan match
       case Plan.RelOp(
             Rel.Sort(Rel.ElemScan(_), _, Some(SortKind.IntKey)),
-            Vector(Plan.RelOp(Rel.Distinct(_, Some(_)), Vector(child))),
+            Vector(Plan.RelOp(Rel.Distinct(_), Vector(child))),
           ) =>
         child shouldBe source.plan
       case other => fail(s"expected a sort over a typed distinct, got $other")
@@ -187,7 +187,7 @@ class TestSortByKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
     united.plan match
       case Plan.RelOp(
             Rel.Sort(Rel.ElemScan(_), _, Some(SortKind.IntKey)),
-            Vector(Plan.RelOp(Rel.Union(_, _, Some(_)), _)),
+            Vector(Plan.RelOp(Rel.Union(_, _), _)),
           ) =>
         ()
       case other => fail(s"expected a sort over a typed union, got $other")

@@ -14,7 +14,7 @@ class TestUnion extends AnyFlatSpec with Matchers with SingleThreadColumnarLifec
     val union = left.union(right)
     union.plan match
       case Plan.RelOp(
-            Rel.Union(Rel.ElemScan(_), Rel.ElemScan(_), Some(SetKind.Element)),
+            Rel.Union(Rel.ElemScan(_), Rel.ElemScan(_)),
             Vector(leftPlan, rightPlan),
           ) =>
         leftPlan shouldBe left.plan
@@ -86,7 +86,7 @@ class TestUnion extends AnyFlatSpec with Matchers with SingleThreadColumnarLifec
     val right = DistCollection(Seq(2, 3), 2)
     val distinct = left.union(right).distinct()
     distinct.plan match
-      case Plan.RelOp(Rel.Distinct(Rel.ElemScan(_), Some(_)), Vector(source)) =>
+      case Plan.RelOp(Rel.Distinct(Rel.ElemScan(_)), Vector(source)) =>
         source shouldBe left.union(right).plan
       case other => fail(s"expected an element distinct, got $other")
     distinct.collect().toSeq.sorted shouldBe Seq(1, 2, 3)
@@ -98,7 +98,7 @@ class TestUnion extends AnyFlatSpec with Matchers with SingleThreadColumnarLifec
     val union = left.union(right)
     union.plan match
       case Plan.RelOp(
-            Rel.Union(Rel.ElemScan(_), Rel.ElemScan(_), Some(SetKind.Element)),
+            Rel.Union(Rel.ElemScan(_), Rel.ElemScan(_)),
             Vector(leftPlan, rightPlan),
           ) =>
         leftPlan shouldBe left.plan
@@ -115,7 +115,7 @@ class TestUnion extends AnyFlatSpec with Matchers with SingleThreadColumnarLifec
     val union = left.sortByIntKey.union(right.sortByIntKey)
     union.plan match
       case Plan.RelOp(
-            Rel.Union(Rel.ElemScan(_), Rel.ElemScan(_), Some(SetKind.Element)),
+            Rel.Union(Rel.ElemScan(_), Rel.ElemScan(_)),
             Vector(
               Plan.RelOp(Rel.Sort(_, _, Some(SortKind.IntKey)), _),
               Plan.RelOp(Rel.Sort(_, _, Some(SortKind.IntKey)), _),

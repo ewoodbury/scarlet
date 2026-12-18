@@ -373,7 +373,7 @@ object StageBuilder:
 
       case Plan.FlatMapOp(sourcePlan, _) => narrow(sourcePlan)
 
-      case distinct @ Plan.RelOp(Rel.Distinct(_, Some(_)), Vector(source)) =>
+      case distinct @ Plan.RelOp(Rel.Distinct(Rel.ElemScan(_)), Vector(source)) =>
         DistinctStages.attach(ctx, distinct, source, builderMap, dependencies)
 
       case Plan.RelOp(Rel.Project(_, _, Some(_)), Vector(sourcePlan)) => narrow(sourcePlan)
@@ -385,7 +385,10 @@ object StageBuilder:
 
       case Plan.MapPartitionsOp(sourcePlan, _) => narrow(sourcePlan)
 
-      case union @ Plan.RelOp(Rel.Union(_, _, Some(_)), Vector(left, right)) =>
+      case union @ Plan.RelOp(
+            Rel.Union(Rel.ElemScan(_), Rel.ElemScan(_)),
+            Vector(left, right),
+          ) =>
         val (leftStageId, _) = buildStagesFromPlan(ctx, left, builderMap, dependencies)
         val (rightStageId, _) = buildStagesFromPlan(ctx, right, builderMap, dependencies)
 

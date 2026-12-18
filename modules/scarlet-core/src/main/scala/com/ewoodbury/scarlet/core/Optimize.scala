@@ -46,7 +46,7 @@ object Optimize:
         case join: Rel.Join => prunedJoin(join, spec)
         // UNION ALL keeps every row, so each arm can drop the same columns. A Distinct, an
         // intersect, or an except compares whole tuples, so a project stays above those.
-        case Rel.Union(left, right, None) =>
+        case Rel.Union(left, right) =>
           simplify(Rel.Union(Rel.Project(left, spec), Rel.Project(right, spec)))
         // A project keeps row order, so it can drop below a sort that keeps every sort key. Only
         // do that when it lets the project prune a union all or a join under the sort.
@@ -74,11 +74,11 @@ object Optimize:
           pushedGroup(inner, keys, measures, column, compare)
         case Rel.Sort(inner, keys, None) =>
           simplify(Rel.Sort(Rel.Filter(inner, column, compare), keys))
-        case Rel.Union(left, right, None) =>
+        case Rel.Union(left, right) =>
           simplify(
             Rel.Union(Rel.Filter(left, column, compare), Rel.Filter(right, column, compare)),
           )
-        case Rel.Distinct(inner, None) =>
+        case Rel.Distinct(inner) =>
           simplify(Rel.Distinct(Rel.Filter(inner, column, compare)))
         case Rel.Except(left, right, all, None) =>
           simplify(
@@ -123,15 +123,12 @@ object Optimize:
         case other => Rel.Limit(other, count, skip)
     case join: Rel.Join =>
       join.copy(left = simplify(join.left), right = simplify(join.right))
-    case Rel.Union(left, right, kind) =>
-      Rel.Union(simplify(left), simplify(right), kind)
-    case Rel.Distinct(input, kind) =>
-      val simplified = simplify(input)
-      if kind.isDefined then Rel.Distinct(simplified, kind)
-      else
-        simplified match
-          case Rel.Distinct(inner, None) => Rel.Distinct(inner)
-          case other => Rel.Distinct(other)
+    case Rel.Union(left, right) =>
+      Rel.Union(simplify(left), simplify(right))
+    case Rel.Distinct(input) =>
+      simplify(input) match
+        case Rel.Distinct(inner) => Rel.Distinct(inner)
+        case other => Rel.Distinct(other)
     case Rel.Intersect(left, right, all, kind) =>
       Rel.Intersect(simplify(left), simplify(right), all, kind)
     case Rel.Except(left, right, all, kind) =>
@@ -388,7 +385,7 @@ object Optimize:
       literals(input).map(cols => spec.map((expr, _) => valueOf(expr, cols)))
     case Rel.Sort(input, _, _) => literals(input)
     case Rel.Limit(input, _, _) => literals(input)
-    case Rel.Distinct(input, _) => literals(input)
+    case Rel.Distinct(input) => literals(input)
     case other => width(other).map(size => Vector.fill(size)(None))
 
   private[core] def rightOrdinal(joinedIndex: Int, droppedKey: Int, rightWidth: Int): Option[Int] =
@@ -416,10 +413,8 @@ object Optimize:
     case Rel.Sort(input, _, None) => width(input)
     case Rel.Sort(_, _, Some(_)) => None
     case Rel.Limit(input, _, _) => width(input)
-    case Rel.Union(left, _, None) => width(left)
-    case Rel.Union(_, _, Some(_)) => None
-    case Rel.Distinct(input, None) => width(input)
-    case Rel.Distinct(_, Some(_)) => None
+    case Rel.Union(left, _) => width(left)
+    case Rel.Distinct(input) => width(input)
     case Rel.Intersect(left, _, _, None) => width(left)
     case Rel.Intersect(_, _, _, Some(_)) => None
     case Rel.Except(left, _, _, None) => width(left)

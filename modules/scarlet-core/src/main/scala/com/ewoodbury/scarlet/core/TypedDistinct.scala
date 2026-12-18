@@ -4,8 +4,10 @@ package com.ewoodbury.scarlet.core
  * A typed distinct stored as [[Rel.Distinct]].
  *
  * The child plan is the rel source. The rel input is a placeholder, the same way a typed sort
- * stores [[Rel.ElemScan]]. Wide SQL distinct leaves the kind unset and stores the wide rel itself.
- * The row stage and the columnar planner match this rel. There is no second plan node.
+ * stores [[Rel.ElemScan]]. A distinct leaves the kind unset in both shapes: wide SQL stores the
+ * wide rel itself, and a typed distinct stores the same kindless node over an [[Rel.ElemScan]]
+ * placeholder. The row stage and the columnar planner match this rel. There is no second plan
+ * node.
  */
 @SuppressWarnings(
   Array(
@@ -20,7 +22,7 @@ private[scarlet] object TypedDistinct:
 
   private def typed(source: Plan[?]): Plan[?] =
     Plan.RelOp(
-      Rel.Distinct(Rel.ElemScan(), Some(DistinctKind.Element)),
+      Rel.Distinct(Rel.ElemScan()),
       Vector(source),
     )
 
@@ -50,12 +52,16 @@ private[scarlet] object TypedDistinct:
     // is a typed child. A wide project keeps the same walk.
     case Rel.Project(input, _, _) => elementRel(input)
     case Rel.Limit(input, _, _) => elementRel(input)
-    case Rel.Distinct(_, Some(_)) => true
+    // A typed distinct stores the kindless node over an element scan, so it is an element rel. A
+    // wide distinct keeps a wide rel input and stays out of the element distinct.
+    case Rel.Distinct(Rel.ElemScan(_)) => true
     case Rel.Sort(_, _, Some(_)) => true
     case Rel.Aggregate(_, _, _, Some(_)) => true
     case Rel.Join(_, _, _, _, _, _, place, _) if place != JoinPlace.Wide => true
-    case Rel.Union(_, _, Some(_)) | Rel.Intersect(_, _, _, Some(_)) |
-        Rel.Except(_, _, _, Some(_)) =>
+    // A typed union stores the kindless node over two element placeholders, so it is an element
+    // rel. A wide union keeps wide rel inputs and stays out of the element distinct.
+    case Rel.Union(Rel.ElemScan(_), Rel.ElemScan(_)) => true
+    case Rel.Intersect(_, _, _, Some(_)) | Rel.Except(_, _, _, Some(_)) =>
       true
     case _ => false
 
@@ -75,9 +81,9 @@ private[scarlet] object TypedDistinct:
         allowed && lowerableWide(input)
       case Rel.Aggregate(input, _, _, None) => lowerableWide(input)
       case Rel.Sort(input, _, None) => lowerableWide(input)
-      case Rel.Distinct(input, None) => lowerableWide(input)
+      case Rel.Distinct(input) => lowerableWide(input)
       case Rel.Window(input, _, _, _, _) => lowerableWide(input)
-      case Rel.Union(left, right, None) => lowerableWide(left) && lowerableWide(right)
+      case Rel.Union(left, right) => lowerableWide(left) && lowerableWide(right)
       case Rel.Intersect(left, right, _, None) => lowerableWide(left) && lowerableWide(right)
       case Rel.Except(left, right, _, None) => lowerableWide(left) && lowerableWide(right)
       case Rel.Join(left, right, _, _, _, _, JoinPlace.Wide, _) =>

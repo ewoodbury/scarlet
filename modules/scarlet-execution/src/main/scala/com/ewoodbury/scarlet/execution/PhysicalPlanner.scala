@@ -177,8 +177,7 @@ object PhysicalPlanner:
           Some(leftPhysical)
         case _ => None
       (joined, afterRight)
-    case Rel.Union(_, _, Some(_)) => (None, sources)
-    case Rel.Union(left, right, None) =>
+    case Rel.Union(left, right) =>
       val (leftOp, afterLeft) = physical(left, sources)
       val (rightOp, afterRight) = physical(right, afterLeft)
       val union = (leftOp, rightOp) match
@@ -187,8 +186,11 @@ object PhysicalPlanner:
           Some(PhysicalOp.Union(leftPhysical, rightPhysical))
         case _ => None
       (union, afterRight)
-    case Rel.Distinct(_, Some(_)) => (None, sources)
-    case Rel.Distinct(input, None) =>
+    // A typed distinct stores the kindless node over an element scan; the wide path refuses it,
+    // like the kinded node it replaces. The typed route runs through [[typedColumnar]] before
+    // this point.
+    case Rel.Distinct(Rel.ElemScan(_)) => (None, sources)
+    case Rel.Distinct(input) =>
       val (child, rest) = physical(input, sources)
       (child.flatMap(op => PlanSort(op)), rest)
     case Rel.Intersect(_, _, _, Some(_)) => (None, sources)
@@ -335,7 +337,7 @@ object PhysicalPlanner:
                 WideGroupFold.refuseIllegal(fields, keys, measures)
                 throw refused(rel)
           case None => throw refused(rel)
-    case Rel.Distinct(_, Some(_)) | Rel.Union(_, _, Some(_)) | Rel.Intersect(_, _, _, Some(_)) |
+    case Rel.Distinct(Rel.ElemScan(_)) | Rel.Intersect(_, _, _, Some(_)) |
         Rel.Except(_, _, _, Some(_)) =>
       throw refused(rel)
     case Rel.Window(Rel.ElemScan(_), partitions, keys, calls, frame) =>
@@ -538,7 +540,9 @@ object PhysicalPlanner:
     !JoinedSum.matches(left) && !JoinedSum.matches(right)
 
   private def lowerPlanNode(plan: Plan[_]): Option[PhysicalOp] = plan match
-    case Plan.RelOp(Rel.Union(_, _, Some(_)), Vector(left, right)) =>
+    // A typed union stores the kindless node over two element scans, the shape SQL writes for
+    // UNION ALL. A wide union keeps wide rel inputs and lowers through [[PhysicalPlanner]].
+    case Plan.RelOp(Rel.Union(Rel.ElemScan(_), Rel.ElemScan(_)), Vector(left, right)) =>
       // A key map can still hold a null key. Union would publish it, and the pair decoder
       // rejects a clear bit. That shape stays on the row path. A join sum stores a column form
       // whose wide output is not the plan's element, so a union above it stays on the row path.
@@ -546,7 +550,9 @@ object PhysicalPlanner:
         .lower(left, right, lowerChild)
         .filterNot(MapIntKey.inTree)
         .filter(_ => setOpChildren(left, right))
-    case Plan.RelOp(Rel.Distinct(_, Some(_)), Vector(source)) =>
+    // A typed distinct stores the kindless node SQL writes for SELECT DISTINCT, over an element
+    // scan. A wide distinct keeps wide rel inputs and lowers through [[PhysicalPlanner]].
+    case Plan.RelOp(Rel.Distinct(Rel.ElemScan(_)), Vector(source)) =>
       lowerChild(source).flatMap(PlanSort.apply)
     case Plan.RelOp(Rel.Intersect(_, _, all, Some(_)), Vector(left, right)) =>
       (lowerChild(left), lowerChild(right)) match
