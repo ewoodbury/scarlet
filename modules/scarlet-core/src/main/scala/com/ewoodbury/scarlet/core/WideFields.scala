@@ -23,6 +23,11 @@ private[scarlet] object WideFields:
     case Plan.RelOp(Rel.Window(Rel.ElemScan(_), _, _, calls, _), Vector(source)) =>
       known(source).map(fields => fields ++ calls.map(call => WindowFn.fieldOf(call, fields)))
     case Plan.RelOp(Rel.Distinct(Rel.ElemScan(_)), Vector(source)) => known(source)
+    // A typed union stores the kindless node over two element placeholders; the plan-level walk
+    // reads the child plans, the way the kinded arm it replaces did. A wide SQL union keeps wide
+    // rel inputs and falls through to knownRel.
+    case Plan.RelOp(Rel.Union(Rel.ElemScan(_), Rel.ElemScan(_)), Vector(left, right)) =>
+      sameFields(left, right)
     case Plan.RelOp(
           Rel.Intersect(_, _, _, Some(_)) | Rel.Except(_, _, _, Some(_)),
           Vector(left, right),
