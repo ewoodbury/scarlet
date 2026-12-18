@@ -14,9 +14,3 @@ private[scarlet] object TypedSort:
       Rel.Sort(Rel.ElemScan(), Vector.empty, Some(kind)),
       Vector(source),
     )
-
-  /** The child plan stored on a typed sort of `kind`. */
-  def child(plan: Plan[?], kind: SortKind): Option[Plan[?]] = plan match
-    case Plan.RelOp(Rel.Sort(_, _, Some(found)), Vector(source)) if found.eq(kind) =>
-      Some(source)
-    case _ => None
