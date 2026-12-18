@@ -59,7 +59,7 @@ enum Rel:
   )
   case Sort(input: Rel, keys: Vector[SortKey], kind: Option[SortKind] = None)
   case Limit(input: Rel, count: Int, skip: Int)
-  case Union(left: Rel, right: Rel, kind: Option[SetKind] = None)
+  case Union(left: Rel, right: Rel)
   case Distinct(input: Rel, kind: Option[DistinctKind] = None)
   case Intersect(
       left: Rel,

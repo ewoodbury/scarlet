@@ -4,8 +4,10 @@ package com.ewoodbury.scarlet.core
  * A typed union, intersect, or except stored as the existing rel node.
  *
  * The child plans are the rel sources. Each rel input is a placeholder, the same way a typed
- * distinct stores [[Rel.ElemScan]]. Wide SQL leaves the kind unset and stores the wide rels
- * themselves. The row stage and the columnar planner match this rel. There is no second plan node.
+ * distinct stores [[Rel.ElemScan]]. A union leaves the kind unset in both shapes: wide SQL stores
+ * the wide rels themselves, and a typed union stores the same kindless node over two
+ * [[Rel.ElemScan]] placeholders. An intersect and an except still carry a typed kind. The row
+ * stage and the columnar planner match this rel. There is no second plan node.
  */
 @SuppressWarnings(
   Array(
@@ -20,7 +22,7 @@ private[scarlet] object TypedSet:
       Plan.RelOp(Rel.Union(leftRel, rightRel), sources),
     )
       .getOrElse(
-        typed(Rel.Union(Rel.ElemScan(), Rel.ElemScan(), Some(SetKind.Element)), left, right),
+        typed(Rel.Union(Rel.ElemScan(), Rel.ElemScan()), left, right),
       )
       .asInstanceOf[Plan[A]]
 

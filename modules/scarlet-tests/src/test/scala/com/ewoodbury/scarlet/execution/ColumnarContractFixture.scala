@@ -534,7 +534,7 @@ trait ColumnarContractFixture extends Matchers:
         case AggKind.CountByKey => PlanNode.CountByKey
         case AggKind.ReduceByKey(_) => PlanNode.ReduceByKey
     case Rel.Sort(_, _, _) | Rel.Limit(_, _, _) => PlanNode.SortBy
-    case Rel.Union(_, _, _) => PlanNode.Union
+    case Rel.Union(_, _) => PlanNode.Union
     case Rel.Distinct(_, _) => PlanNode.Distinct
     case Rel.Intersect(_, _, _, _) => PlanNode.Intersect
     case Rel.Except(_, _, _, _) => PlanNode.Except

@@ -50,11 +50,11 @@ class TestWindow extends AnyFlatSpec with Matchers with SingleThreadColumnarLife
   it should "store a window over a wide union as Rel.Window" in {
     val union = ids(Array(1, 2)).union(ids(Array(2, 3)))
     union.plan match
-      case Plan.RelOp(Rel.Union(Rel.Scan(_, _), Rel.Scan(_, _), None), _) => ()
+      case Plan.RelOp(Rel.Union(Rel.Scan(_, _), Rel.Scan(_, _)), _) => ()
       case other => fail(s"expected a wide union, got $other")
     val windowed = numbered(union)
     windowed.plan match
-      case Plan.RelOp(Rel.Window(Rel.Union(_, _, None), _, _, _, _), _) => ()
+      case Plan.RelOp(Rel.Window(Rel.Union(_, _), _, _, _, _), _) => ()
       case other => fail(s"expected Rel.Window of a wide union, got $other")
     numbers(windowed) shouldBe Seq((1, 1L), (2, 2L), (2, 3L), (3, 4L))
   }

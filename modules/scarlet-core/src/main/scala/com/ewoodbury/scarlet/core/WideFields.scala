@@ -24,8 +24,7 @@ private[scarlet] object WideFields:
       known(source).map(fields => fields ++ calls.map(call => WindowFn.fieldOf(call, fields)))
     case Plan.RelOp(Rel.Distinct(_, Some(_)), Vector(source)) => known(source)
     case Plan.RelOp(
-          Rel.Union(_, _, Some(_)) | Rel.Intersect(_, _, _, Some(_)) |
-          Rel.Except(_, _, _, Some(_)),
+          Rel.Intersect(_, _, _, Some(_)) | Rel.Except(_, _, _, Some(_)),
           Vector(left, right),
         ) =>
       sameFields(left, right)
@@ -54,8 +53,7 @@ private[scarlet] object WideFields:
     case Rel.Limit(input, _, _) => knownRel(input)
     case Rel.Distinct(_, Some(_)) => None
     case Rel.Distinct(input, None) => knownRel(input)
-    case Rel.Union(_, _, Some(_)) => None
-    case Rel.Union(left, right, None) => sameRel(left, right)
+    case Rel.Union(left, right) => sameRel(left, right)
     case Rel.Intersect(_, _, _, Some(_)) => None
     case Rel.Intersect(left, right, _, None) => sameRel(left, right)
     case Rel.Except(_, _, _, Some(_)) => None

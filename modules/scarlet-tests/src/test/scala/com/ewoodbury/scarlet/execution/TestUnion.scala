@@ -14,7 +14,7 @@ class TestUnion extends AnyFlatSpec with Matchers with SingleThreadColumnarLifec
     val union = left.union(right)
     union.plan match
       case Plan.RelOp(
-            Rel.Union(Rel.ElemScan(_), Rel.ElemScan(_), Some(SetKind.Element)),
+            Rel.Union(Rel.ElemScan(_), Rel.ElemScan(_)),
             Vector(leftPlan, rightPlan),
           ) =>
         leftPlan shouldBe left.plan
@@ -98,7 +98,7 @@ class TestUnion extends AnyFlatSpec with Matchers with SingleThreadColumnarLifec
     val union = left.union(right)
     union.plan match
       case Plan.RelOp(
-            Rel.Union(Rel.ElemScan(_), Rel.ElemScan(_), Some(SetKind.Element)),
+            Rel.Union(Rel.ElemScan(_), Rel.ElemScan(_)),
             Vector(leftPlan, rightPlan),
           ) =>
         leftPlan shouldBe left.plan
@@ -115,7 +115,7 @@ class TestUnion extends AnyFlatSpec with Matchers with SingleThreadColumnarLifec
     val union = left.sortByIntKey.union(right.sortByIntKey)
     union.plan match
       case Plan.RelOp(
-            Rel.Union(Rel.ElemScan(_), Rel.ElemScan(_), Some(SetKind.Element)),
+            Rel.Union(Rel.ElemScan(_), Rel.ElemScan(_)),
             Vector(
               Plan.RelOp(Rel.Sort(_, _, Some(SortKind.IntKey)), _),
               Plan.RelOp(Rel.Sort(_, _, Some(SortKind.IntKey)), _),

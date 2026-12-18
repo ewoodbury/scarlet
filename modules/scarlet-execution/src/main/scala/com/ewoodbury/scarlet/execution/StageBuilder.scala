@@ -385,7 +385,10 @@ object StageBuilder:
 
       case Plan.MapPartitionsOp(sourcePlan, _) => narrow(sourcePlan)
 
-      case union @ Plan.RelOp(Rel.Union(_, _, Some(_)), Vector(left, right)) =>
+      case union @ Plan.RelOp(
+            Rel.Union(Rel.ElemScan(_), Rel.ElemScan(_)),
+            Vector(left, right),
+          ) =>
         val (leftStageId, _) = buildStagesFromPlan(ctx, left, builderMap, dependencies)
         val (rightStageId, _) = buildStagesFromPlan(ctx, right, builderMap, dependencies)
 

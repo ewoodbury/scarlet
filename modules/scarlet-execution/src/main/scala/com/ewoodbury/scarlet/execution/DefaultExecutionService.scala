@@ -83,9 +83,9 @@ class DefaultExecutionService extends ExecutionService {
     case Plan.RelOp(_, sources) if sources.isEmpty =>
       throw new IllegalArgumentException("Rel is not executed")
 
-    // An element chain, a picked project, an aggregate, sort, distinct, or union with a typed
-    /* kind runs on the typed path. Wide SQL leaves the kind unset and stays on
-     * [[PhysicalPlanner]]. */
+    // An element chain, a picked project, an aggregate, sort, distinct, or typed union runs on
+    // the typed path. A typed union is the kindless node SQL writes for UNION ALL, over two
+    // element scans; a SQL union keeps wide rel inputs and stays on [[PhysicalPlanner]].
     case Plan.RelOp(rel, _) if PhysicalPlanner.isElement(rel) || typedColumnar(rel) =>
       Executor.act(plan, query, Executor.TypedAction.Collect()).getOrElse(runRow(plan, query))
 
@@ -206,7 +206,10 @@ class DefaultExecutionService extends ExecutionService {
     case Rel.Aggregate(Rel.ElemScan(_), _, _, None) => true
     case Rel.Sort(_, _, Some(_)) => true
     case Rel.Distinct(_, Some(_)) => true
-    case Rel.Union(_, _, Some(_)) => true
+    // A typed union is the kindless node SQL writes for UNION ALL, over two element scans: the
+    // typed path runs it, like the kinded nodes above. A SQL kindless union has wide rel inputs
+    // and stays on [[PhysicalPlanner]].
+    case Rel.Union(Rel.ElemScan(_), Rel.ElemScan(_)) => true
     case _ => false
 
   /** A typed set operation, which also counts through the same columnar count. */

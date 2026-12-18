@@ -54,8 +54,10 @@ private[scarlet] object TypedDistinct:
     case Rel.Sort(_, _, Some(_)) => true
     case Rel.Aggregate(_, _, _, Some(_)) => true
     case Rel.Join(_, _, _, _, _, _, place, _) if place != JoinPlace.Wide => true
-    case Rel.Union(_, _, Some(_)) | Rel.Intersect(_, _, _, Some(_)) |
-        Rel.Except(_, _, _, Some(_)) =>
+    // A typed union stores the kindless node over two element placeholders, so it is an element
+    // rel. A wide union keeps wide rel inputs and stays out of the element distinct.
+    case Rel.Union(Rel.ElemScan(_), Rel.ElemScan(_)) => true
+    case Rel.Intersect(_, _, _, Some(_)) | Rel.Except(_, _, _, Some(_)) =>
       true
     case _ => false
 
@@ -77,7 +79,7 @@ private[scarlet] object TypedDistinct:
       case Rel.Sort(input, _, None) => lowerableWide(input)
       case Rel.Distinct(input, None) => lowerableWide(input)
       case Rel.Window(input, _, _, _, _) => lowerableWide(input)
-      case Rel.Union(left, right, None) => lowerableWide(left) && lowerableWide(right)
+      case Rel.Union(left, right) => lowerableWide(left) && lowerableWide(right)
       case Rel.Intersect(left, right, _, None) => lowerableWide(left) && lowerableWide(right)
       case Rel.Except(left, right, _, None) => lowerableWide(left) && lowerableWide(right)
       case Rel.Join(left, right, _, _, _, _, JoinPlace.Wide, _) =>
