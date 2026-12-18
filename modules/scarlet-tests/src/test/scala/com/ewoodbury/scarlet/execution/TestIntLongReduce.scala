@@ -120,12 +120,14 @@ class TestIntLongReduce
     val filtered = widened.filterValues((value: Long) => value > 0L)
     val mapped = widened.mapValues((value: Long) => value + 1L)
 
+    // The typed int-long count-sum is the kindless group now, so the widened stack lowers to the
+    // wide group the SQL grouped count and sum run; the kernel exchange is gone.
     shapeOrNone(widened.countSumByIntLongKey) shouldBe
-      "IntLongCountSum(Exchange(IntLongMapValue(Scan)))"
+      "WideGroup(IntLongMapValue(Scan))"
     shapeOrNone(filtered.countSumByIntLongKey) shouldBe
-      "IntLongCountSum(Exchange(FilterValue(IntLongMapValue(Scan))))"
+      "WideGroup(FilterValue(IntLongMapValue(Scan)))"
     shapeOrNone(mapped.countSumByIntLongKey) shouldBe
-      "IntLongCountSum(Exchange(MapValue(IntLongMapValue(Scan))))"
+      "WideGroup(MapValue(IntLongMapValue(Scan)))"
   }
 
   it should "drop a null key, count a null value, and match present rows" in {

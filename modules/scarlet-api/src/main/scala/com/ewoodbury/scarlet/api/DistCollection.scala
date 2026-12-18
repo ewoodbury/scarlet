@@ -578,7 +578,7 @@ final case class DistCollection[A](plan: Plan[A]):
    * is, and the planner does not inspect a grouped map.
    */
   def countSumByIntLongKey(using ev: A =:= (Int, Long)): DistCollection[(Int, Int, Long)] =
-    DistCollection(TypedAggregate.plan(kvPlan, AggKind.CountSumIntLong))
+    DistCollection(TypedAggregate.countSum(kvPlan))
 
   /**
    * Transformation: Reduces values by key using the provided function, requiring a shuffle

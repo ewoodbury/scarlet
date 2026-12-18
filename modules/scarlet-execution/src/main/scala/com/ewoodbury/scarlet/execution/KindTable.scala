@@ -90,7 +90,6 @@ private[execution] object KindTable:
             )
     case Agg(_, AggForm.StringCountSum, _) => PhysicalOp.Kind.StringCountSums
     case Agg(_, AggForm.IntLongHashAggregate, _) => PhysicalOp.Kind.Pairs
-    case Agg(_, AggForm.IntLongCountSum, _) => PhysicalOp.Kind.CountSums
     case Sort(_, SortForm.SortByIntLongKey | SortForm.SortByIntLongValueDesc) =>
       PhysicalOp.Kind.Pairs
     case TypedJoin(_, _, choice, _, _) => JoinNode.outputKind(choice)
@@ -248,8 +247,6 @@ private[execution] object KindTable:
     case node @ PhysicalOp.Agg(_, AggForm.CountByKey, _) =>
       columns(node.kind)
     case node @ PhysicalOp.Agg(_, AggForm.StringCountSum, _) =>
-      columns(node.kind)
-    case node @ PhysicalOp.Agg(_, AggForm.IntLongCountSum, _) =>
       columns(node.kind)
     case PhysicalOp.Agg(_, AggForm.IntLongHashAggregate, _) |
         PhysicalOp.Sort(_, SortForm.SortByIntLongKey) |

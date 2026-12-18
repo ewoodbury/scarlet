@@ -569,15 +569,19 @@ object PhysicalPlanner:
       // count(*), sum(v), or a grouped min or max. Over an int or long pair stack all of them
       // lower through the same arm SQL uses: the pair fields, then [[ColumnLower.lowerGroup]]
       // with the plan's own keys and measures, so the kernel the SQL grouped count, grouped
-      // count-sum, grouped min, or grouped max runs. A count-sum over a stack only
-      // [[PlanAggregate.groupChild]] lowers — slot filters above one map — takes the peeled
-      // child into the same group. A count keeps the typed count path, including a stack only
-      // [[PlanAggregate.admit]] lowers, so the fallback stays outside the child's `flatMap`; a
-      // typed extremum over such a child keeps the row path, like the typed extremum always did.
+      // count-sum, grouped min, or grouped max runs. A count-sum bundle also reaches an int-long
+      // stack — [[CountSumByGroup.pairFields]] witnesses the widened pair fields — while a count
+      // or an extremum over one keeps the row path, like they always did. A count-sum over a
+      // stack only [[PlanAggregate.groupChild]] lowers — slot filters above one map — takes the
+      // peeled child into the same group. A count keeps the typed count path, including a stack
+      // only [[PlanAggregate.admit]] lowers, so the fallback stays outside the child's
+      // `flatMap`; a typed extremum over such a child keeps the row path, like the typed
+      // extremum always did.
       val summed = measures == Vector(Measure.Sum(1), Measure.Min(1), Measure.Max(1))
+      val fieldsOf: PhysicalOp => Option[Vector[ColumnField]] =
+        if summed then CountSumByGroup.pairFields else CountByGroup.pairFields
       val group = (child: PhysicalOp) =>
-        CountByGroup
-          .pairFields(child)
+        fieldsOf(child)
           .flatMap(fields => ColumnLower.lowerGroup(child, fields, Vector(0), measures))
       val lowered = lowerChild(source).flatMap(group)
       measures match
@@ -595,12 +599,12 @@ object PhysicalPlanner:
           lowerChild(source).flatMap(PlanAggregate.group)
         case AggKind.ReduceByKey(fn) =>
           PlanAggregate.planReduce(source, fn, lowerChild)
-        case AggKind.CountSumString | AggKind.CountSumIntLong =>
+        case AggKind.CountSumString =>
           PlanAggregate.planCountSum(source, kind, lowerChild)
-        // A kinded long count-sum does not lower: no plan carries one any more, the typed long
-        // count-sum being the kindless group above. The same goes for a kinded count. The
-        // AggKind.CountByKey case only exists as the physical tag PlanAggregate and PlanJoin
-        // build for the string, int-long, boxed, and join families.
+        // A kinded int-long count-sum does not lower: no plan carries one any more, the typed
+        // int-long count-sum being the kindless group above. The same goes for a kinded long
+        // count-sum and a kinded count. The AggKind.CountByKey case only exists as the physical
+        // tag PlanAggregate and PlanJoin build for the string, int-long, boxed, and join families.
         case _ => None
     case Plan.RelOp(Rel.FilterOpaque(_, predicate, Some(pick)), Vector(source)) =>
       lowerChild(source).flatMap(op => PlanNarrow.slotFilter(op, pick, predicate))

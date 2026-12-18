@@ -57,8 +57,8 @@ private[execution] object CountByGroup:
   /**
    * The two fields of a pair stack: the key and the value. The pair family comes from
    * [[KindTable.pairArm]], which excludes int-long pairs, boxed sources, and grouped columns; a
-   * pair scan carries the fields, and a pair `Filter`, `MapKey`, `MapValue`, or `Project` passes
-   * its child's fields through. Any other tree is [[scala.None]].
+   * pair scan carries the fields, and a pair `Filter`, `MapKey`, `MapValue`, `Project`, or
+   * `IntLongMapValue` passes its child's fields through. Any other tree is [[scala.None]].
    */
   def pairFields(op: PhysicalOp): Option[Vector[ColumnField]] =
     KindTable.pairArm(op) match
@@ -66,7 +66,8 @@ private[execution] object CountByGroup:
       case Some(KindTable.PairArm.LongPairs) => treeFields(op, longPairFields)
       case _ => None
 
-  private def treeFields(
+  /** The walk [[CountSumByGroup]] reuses for the widened family's own fields. */
+  private[execution] def treeFields(
       op: PhysicalOp,
       fields: Vector[ColumnField],
   ): Option[Vector[ColumnField]] = op match
@@ -76,6 +77,7 @@ private[execution] object CountByGroup:
     case PhysicalOp.Filter(child, _, _) => treeFields(child, fields)
     case PhysicalOp.MapKey(child, _) => treeFields(child, fields)
     case PhysicalOp.MapValue(child, _) => treeFields(child, fields)
+    case PhysicalOp.IntLongMapValue(child, _) => treeFields(child, fields)
     case PhysicalOp.Project(child, _) => treeFields(child, fields)
     case _ => None
 

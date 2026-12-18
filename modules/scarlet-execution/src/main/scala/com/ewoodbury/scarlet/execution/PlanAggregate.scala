@@ -260,14 +260,14 @@ private[execution] object PlanAggregate:
       None
 
   /**
-   * `countSumByKey`, `countSumByLongKey`, `countSumByStringKey`, and `countSumByIntLongKey`.
+   * `countSumByStringKey`.
    *
-   * [[KernelChoice.CountSum]] picks the form from the child kind. A widened `(Int, Long)` map,
-   * including one filter or one `Long => Long` map above it, is [[AggForm.IntLongCountSum]].
+   * [[KernelChoice.CountSum]] picks the form from the child kind. The typed int, long, and
+   * int-long count-sums are the kindless groups the planner lowers, so no plan asks for those
+   * forms any more.
    */
   def countSum(child: PhysicalOp): Option[PhysicalOp] =
-    if IntLongParents.widened(child) then Some(countSumNode(child, AggForm.IntLongCountSum))
-    else countSumFromKind(child)
+    countSumFromKind(child)
 
   private def countFromTag(child: PhysicalOp): Option[PhysicalOp] =
     if countAssumedIntLong(child) then
@@ -367,9 +367,8 @@ private[execution] object PlanAggregate:
   private def countSumNode(child: PhysicalOp, form: AggForm): PhysicalOp =
     val kind = form match
       case AggForm.StringCountSum => AggKind.CountSumString
-      case AggForm.IntLongCountSum => AggKind.CountSumIntLong
-      // A kinded int and long count-sum do not build a node: the typed count-sums are the
-      // kindless groups the planner lowers, so no plan asks for those forms any more.
+      // A kinded int, long, and int-long count-sum do not build a node: the typed count-sums are
+      // the kindless groups the planner lowers, so no plan asks for those forms any more.
       case _ =>
         throw new IllegalStateException("a count-sum form with no kind does not build a node")
     PhysicalOp.Agg(PhysicalOp.Exchange(child), form, kind)

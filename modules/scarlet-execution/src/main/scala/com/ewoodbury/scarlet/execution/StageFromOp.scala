@@ -56,8 +56,6 @@ private[execution] object StageFromOp:
       Stage.countSumByKeyLocal.asInstanceOf[Stage[Any, Any]]
     case _: CountSumByStringKeyLocalOp =>
       Stage.countSumByStringKeyLocal.asInstanceOf[Stage[Any, Any]]
-    case _: CountSumByIntLongKeyLocalOp =>
-      Stage.countSumByIntLongKeyLocal.asInstanceOf[Stage[Any, Any]]
     case ExtremumByKeyLocalOp(minimum) =>
       Stage.extremumByKeyLocal(minimum).asInstanceOf[Stage[Any, Any]]
     case ReduceByKeyLocalOp(reduceFunc) =>
