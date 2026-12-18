@@ -19,8 +19,9 @@ make lint            # lint and formatting checks
 make test-spill      # the spill suites in a forked JVM with a 128 MB heap
 ```
 
-`make test-one T=<suite>` runs a single suite. There is no published artifact; Scarlet is built
-from source.
+`make test-one T=<suite>` runs a single suite. Scarlet is built from source with sbt; the
+build carries the 0.1.0 publish metadata (MIT license, early-semver versioning, POM fields),
+and the version is `0.1.0-SNAPSHOT`. `scarlet-tests` is excluded from publishing.
 
 ## Architecture
 
@@ -65,7 +66,7 @@ object Purchases:
     val totals = orders
       .filter { case (_, amount) => amount >= 10 }
       .map { case (customer, amount) => customer -> amount.toLong }
-      .reduceByKey((a: Long, b: Long) => a + b)
+      .reduceByKey(_ + _)
 
     val loyal = totals.filter { case (_, spent) => spent >= 50 }
 
@@ -73,8 +74,10 @@ object Purchases:
     println(loyal.map { case (_, spent) => spent }.sum)
 ```
 
-`reduceByKey` needs the explicit `(a: Long, b: Long)` parameter types: the placeholder form
-does not infer the value type.
+The example runs from any package: `ElemKind`, which `map` and `filter` resolve, is public, and
+`reduceByKey` takes its combine function after the collection's key/value evidence, so the
+placeholder form infers. `externaluser.TestExternalUser` in the test suite compiles and runs
+this example from outside `com.ewoodbury.scarlet`.
 
 ## Example: SQL
 
