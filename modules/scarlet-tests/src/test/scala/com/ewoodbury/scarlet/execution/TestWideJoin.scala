@@ -222,8 +222,10 @@ class TestWideJoin extends AnyFlatSpec with Matchers with WideSuiteSupport:
     PhysicalPlanner.lower(sorted.plan).map(_.shape) shouldBe Some(
       "WideSort(WideHashJoin(Scan,Scan))",
     )
+    // 74: the build now runs Optimize, which pushes the filter below the sort and into the join
+    // side; the rows below are the same.
     PhysicalPlanner.lower(planned.plan).map(_.shape) shouldBe Some(
-      "WideFilter0(WideSort(WideHashJoin(Scan,Scan)))",
+      "WideSort(WideHashJoin(WideFilter0(Scan),Scan))",
     )
     val rows = both(planned)
     rows.map(_.fields).distinct shouldBe List(overlapFields)

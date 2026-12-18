@@ -28,7 +28,12 @@ private[scarlet] object WideRel:
 
   def map(plan: Plan[WideRow])(wrap: Rel => Rel): Plan[WideRow] =
     val (rel, sources) = of(plan)
-    Plan.RelOp(wrap(rel), sources)
+    val wrapped = wrap(rel)
+    // Every Scala wide transformation is built here, so the rules run over the stored tree the
+    // way the SQL binder runs them (SqlBind), under the same flag; with the flag off the plan
+    // stays exactly as the wrap produced it.
+    val simplified = if ScarletConf.get.optimize then Optimize.simplify(wrapped) else wrapped
+    Plan.RelOp(simplified, sources)
 
   def join(left: Plan[WideRow], right: Plan[WideRow])(wrap: (Rel, Rel) => Rel): Plan[WideRow] =
     val (leftRel, leftSources) = of(left)

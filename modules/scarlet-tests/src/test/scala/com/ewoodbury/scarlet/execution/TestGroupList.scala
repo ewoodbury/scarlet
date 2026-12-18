@@ -16,8 +16,10 @@ class TestGroupList extends AnyFlatSpec with Matchers with ColumnarExecLifecycle
 
   "four arithmetic keys" should "match the row fold" in {
     val grouped = widthKeys()
+    /* 74: the build now runs Optimize, and the nested computes fold into one; the rows are the
+     * same. */
     PhysicalPlanner.lower(grouped.plan).map(_.shape) shouldBe Some(
-      "WideGroupList(WideCompute(WideCompute(WideCompute(WideCompute(WideCompute(WideCompute(Scan)))))))",
+      "WideGroupList(WideCompute(Scan))",
     )
     val rows = both(grouped)
     rows.size shouldBe 200

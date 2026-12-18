@@ -288,7 +288,8 @@ object TpchSlice:
       shaped(
         "query 3",
         shippingPlan().plan,
-        "WideGroup(WideHashJoin(WideHashJoin(WideFilter1(Scan),WideFilter2(Scan)),WideCompute(WideFilter1(Scan))))",
+        // 74: the build now runs Optimize, which restructures the group under the join.
+        "WideCompute(WideHashJoin(WideGroupList(WideProject(WideHashJoin(WideProject(WideFilter1(Scan)),WideProject(WideFilter2(Scan))))),WideGroup(WideCompute(WideFilter1(Scan)))))",
       ),
       counted("query 3", shippingPlan().plan, shippingGroups),
       shaped(
@@ -302,7 +303,8 @@ object TpchSlice:
       shaped(
         "query 4",
         priorityPlan().plan,
-        "WideGroup(WideHashJoin(WideFilter1(WideFilter1(Scan)),WideProject(WideGroup(WideFilter3(WideCompute(Scan))))))",
+        // 74: the build now runs Optimize, which keeps the projects around the join sides.
+        "WideGroup(WideProject(WideHashJoin(WideProject(WideFilter1(WideFilter1(Scan))),WideProject(WideGroup(WideFilter3(WideCompute(Scan)))))))",
       ),
       counted("query 4", priorityPlan().plan, priorityGroups),
       shaped("query 15", topPlan().plan, "WideFilter1(Scan)"),

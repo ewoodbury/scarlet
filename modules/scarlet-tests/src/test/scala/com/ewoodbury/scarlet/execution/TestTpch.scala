@@ -72,8 +72,10 @@ class TestTpch extends AnyFlatSpec with Matchers with BeforeAndAfterEach with Co
 
   "query 3" should "join and then group on the columnar path" in {
     val planned = TpchSlice.shippingPlan()
+    // 74: the build now runs Optimize, which restructures the group under the join; the counts and
+    // checksums below are the same.
     PhysicalPlanner.lower(planned.plan).map(_.shape) shouldBe Some(
-      "WideGroup(WideHashJoin(WideHashJoin(WideFilter1(Scan),WideFilter2(Scan)),WideCompute(WideFilter1(Scan))))",
+      "WideCompute(WideHashJoin(WideGroupList(WideProject(WideHashJoin(WideProject(WideFilter1(Scan)),WideProject(WideFilter2(Scan))))),WideGroup(WideCompute(WideFilter1(Scan)))))",
     )
     TypedActs.tryCount(planned.plan) shouldBe Some(TpchSlice.shippingGroups)
     val columnar = planned.collect().toSeq
@@ -112,8 +114,10 @@ class TestTpch extends AnyFlatSpec with Matchers with BeforeAndAfterEach with Co
 
   "query 4" should "keep an order that has a late line" in {
     val planned = TpchSlice.priorityPlan()
+    // 74: the build now runs Optimize, which keeps the projects around the join sides; the
+    // checksums below are the same.
     val shape =
-      "WideGroup(WideHashJoin(WideFilter1(WideFilter1(Scan)),WideProject(WideGroup(WideFilter3(WideCompute(Scan))))))"
+      "WideGroup(WideProject(WideHashJoin(WideProject(WideFilter1(WideFilter1(Scan))),WideProject(WideGroup(WideFilter3(WideCompute(Scan)))))))"
     PhysicalPlanner.lower(planned.plan).map(_.shape) shouldBe Some(shape)
     TypedActs.tryCount(planned.plan) shouldBe Some(TpchSlice.priorityGroups)
     TpchSlice.priorityChecksum(planned.collect()) shouldBe TpchSlice.priorityMix
