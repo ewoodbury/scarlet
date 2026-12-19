@@ -6,7 +6,7 @@ column kernels, and SQL over the same plans.
 
 ## Requirements
 
-- JDK 17 or newer. The build is exercised on JDK 17 and JDK 25; CI runs on 25.
+- JDK 17 or newer. The build is exercised on JDK 17 and JDK 25; CI runs on 17 and 25.
 - Scala 3.10.1 (set in `build.sbt`).
 - sbt 1.10.11 (set in `project/build.properties`).
 

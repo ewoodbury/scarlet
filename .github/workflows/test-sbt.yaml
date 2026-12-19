@@ -71,7 +71,8 @@ jobs:
         uses: sbt/setup-sbt@v1
 
       # Dependencies only. These keys are stable across source changes, so the restore always hits
-      # and a run never downloads the world.
+      # and a run never downloads the world. The key carries jdk25 so these caches never collide
+      # with the jdk17 caches of the gates-jdk17 job below.
       - name: Cache coursier and sbt
         uses: actions/cache@v6
         with:
@@ -79,8 +80,8 @@ jobs:
             ~/.cache/coursier
             ~/.sbt
             ~/.ivy2/cache
-          key: sbt-deps-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/build.properties') }}
-          restore-keys: sbt-deps-${{ runner.os }}-
+          key: sbt-deps-jdk25-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/build.properties') }}
+          restore-keys: sbt-deps-jdk25-${{ runner.os }}-
 
       # Compilation output, so a run recompiles only what changed. The key follows the build
       # definition rather than every source edit, so the base layer is reused and zinc does the rest.
@@ -91,8 +92,8 @@ jobs:
             **/target
             project/target
             project/project/target
-          key: sbt-test-classes-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/build.properties') }}
-          restore-keys: sbt-test-classes-${{ runner.os }}-
+          key: sbt-test-classes-jdk25-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/build.properties') }}
+          restore-keys: sbt-test-classes-jdk25-${{ runner.os }}-
 
       # Lint owns scalafix, scalafmt, and the line cap. Running scalafix here compiles with
       # semanticdb and throws away that class cache, so the suite compiled twice (~11 min).
@@ -103,3 +104,113 @@ jobs:
 
       - name: Bounded-heap spill check
         run: make test-spill
+
+  # JDK 17 verification: the README promises JDK 17+ and the build targets -release:17, so the
+  # test suite and the published umbrella artifact must work on the minimum supported JDK.
+  # Parallel to the JDK 25 jobs; every cache key here carries jdk17, so these caches never
+  # collide with the jdk25 caches of the jobs above.
+  gates-jdk17:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up JDK
+        uses: actions/setup-java@v6
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup sbt
+        uses: sbt/setup-sbt@v1
+
+      - name: Cache coursier and sbt
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/coursier
+            ~/.sbt
+            ~/.ivy2/cache
+          key: sbt-deps-jdk17-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/build.properties') }}
+          restore-keys: sbt-deps-jdk17-${{ runner.os }}-
+
+      - name: Cache compiled classes
+        uses: actions/cache@v6
+        with:
+          path: |
+            **/target
+            project/target
+            project/project/target
+          key: sbt-test-classes-jdk17-${{ runner.os }}-${{ hashFiles('**/*.sbt', 'project/build.properties') }}
+          restore-keys: sbt-test-classes-jdk17-${{ runner.os }}-
+
+      - name: Tests on JDK 17
+        run: |
+          sbt -J-Xmx4g -batch test
+
+      # Publish the umbrella locally, then compile and run a throwaway consumer outside
+      # com.ewoodbury.scarlet whose only dependency is the umbrella artifact. It runs the
+      # README Purchases example and one SQL group-by; a non-zero exit fails the job.
+      - name: Umbrella publishLocal consumer smoke
+        run: |
+          sbt -J-Xmx4g -batch publishLocal
+          consumer="$RUNNER_TEMP/umbrella-consumer"
+          rm -rf "$consumer"
+          mkdir -p "$consumer/project" "$consumer/src/main/scala/com/example/app"
+          printf 'sbt.version=1.10.11\n' > "$consumer/project/build.properties"
+          cat > "$consumer/build.sbt" <<'CONSUMER_SBT'
+          ThisBuild / scalaVersion := "3.10.1"
+          ThisBuild / version := "0.1.0-check"
+          libraryDependencies += "com.ewoodbury" %% "scarlet" % "0.1.0-SNAPSHOT"
+          CONSUMER_SBT
+          cat > "$consumer/src/main/scala/com/example/app/UmbrellaSmoke.scala" <<'CONSUMER_SCALA'
+          package com.example.app
+
+          import com.ewoodbury.scarlet.api.DistCollection
+          import com.ewoodbury.scarlet.core.{WideInput, WideRow}
+          import com.ewoodbury.scarlet.sql.{Sql, SqlResult}
+
+          object UmbrellaSmoke:
+
+            def main(args: Array[String]): Unit =
+              val orders = DistCollection(
+                Seq(
+                  "ada" -> 40,
+                  "ada" -> 15,
+                  "grace" -> 20,
+                  "grace" -> 80,
+                  "linus" -> 5,
+                ),
+                numPartitions = 2,
+              )
+
+              val totals = orders
+                .filter { case (_, amount) => amount >= 10 }
+                .map { case (customer, amount) => customer -> amount.toLong }
+                .reduceByKey(_ + _)
+
+              val loyal = totals.filter { case (_, spent) => spent >= 50 }
+
+              println("PURCHASES " + loyal.collect().toList)
+              println("SUM " + loyal.map { case (_, spent) => spent }.sum)
+
+              val sales: DistCollection[WideRow] = DistCollection.ofColumns(
+                Vector(
+                  WideInput.ints("customer", Array(1, 1, 2, 2, 3)),
+                  WideInput.longs("amount", Array(40L, 15L, 20L, 80L, 5L)),
+                ),
+                numPartitions = 2,
+              )
+
+              Sql
+                .run(
+                  "select customer, sum(amount) as total from orders group by customer",
+                  Map("orders" -> sales),
+                ) match
+                case SqlResult.Rows(rows) =>
+                  rows.collect().toList.foreach(row => println("SQL " + row.cells))
+                case SqlResult.Value(total, _) =>
+                  println("SQL-VALUE " + total)
+          CONSUMER_SCALA
+          cd "$consumer"
+          sbt -batch run
