@@ -12,26 +12,9 @@ import com.ewoodbury.scarlet.core.{ColumnKind, Plan, WideRow}
 private[execution] object WideDistinctCount:
 
   def count(plan: Plan[WideRow], ordinal: Int, query: QueryContext): Option[Long] =
-    lowered(plan, ordinal, query).map { (op, kind) =>
-      WideDistinct.count(Executor.batches(op, query), ordinal, kind)
+    WideLowering.loweredColumn(plan, ordinal, query).flatMap { (op, kind) =>
+      kind match
+        case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 =>
+          Some(WideDistinct.count(Executor.batches(op, query), ordinal, kind))
+        case _ => None
     }
-
-  private def lowered(
-      plan: Plan[WideRow],
-      ordinal: Int,
-      query: QueryContext,
-  ): Option[(PhysicalOp, ColumnKind)] =
-    if (!query.conf.columnarExecution) then None
-    else
-      PhysicalPlanner.lower(plan, query).flatMap { op =>
-        if (op.kind eq PhysicalOp.Kind.Columns) then
-          WideLowering.fieldsOf(op).flatMap { fields =>
-            if (ordinal >= 0 && ordinal < fields.size) then
-              fields(ordinal).kind match
-                case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 =>
-                  Some((op, fields(ordinal).kind))
-                case _ => None
-            else None
-          }
-        else None
-      }

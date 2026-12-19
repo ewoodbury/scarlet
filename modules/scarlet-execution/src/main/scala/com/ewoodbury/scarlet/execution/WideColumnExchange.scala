@@ -178,7 +178,7 @@ private[execution] object WideColumnExchange:
     val partitioner = new HashPartitioner
     val grouped = Array.fill(numPartitions)(Vector.newBuilder[WideRow])
     decodeNumbered(batch, fields).foreach { (at, row) =>
-      keyOf(row, keys).foreach { hashed =>
+      WideKeys.keyOf(row, keys).foreach { hashed =>
         val dest = partitioner.partition(hashed, numPartitions)
         val _ = grouped(dest) += WideRow(fields :+ SeenField, row.cells :+ Cell.Int64(at))
       }
@@ -188,27 +188,6 @@ private[execution] object WideColumnExchange:
       if rows.isEmpty then None
       else Some((index, WideBatch.encode(WidePack.columns(rows, fields :+ SeenField))))
     }.toVector
-
-  private def keyOf(row: WideRow, keys: Vector[Int]): Option[Any] =
-    if keys.isEmpty then Some(())
-    else
-      val cells = keys.map { ordinal =>
-        row.cells.lift(ordinal) match
-          case Some(Cell.Null) | None => None
-          case Some(cell) => Some(cellValue(cell))
-      }
-      if cells.exists(_.isEmpty) then None
-      else
-        val values = cells.collect { case Some(value) => value }
-        values match
-          case Vector(single) => Some(single)
-          case many => Some(many)
-
-  private def cellValue(cell: Cell): Any = cell match
-    case Cell.Int32(value) => value
-    case Cell.Int64(value) => value
-    case Cell.Utf8(value) => value
-    case other => other
 
   private def resolveFields(
       inputs: Seq[Partition[_]],
