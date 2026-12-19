@@ -23,7 +23,7 @@ private[execution] object WideGroupFold:
     val firstAt = firstIndices(numbered, op.keys)
     val outKeys = Vector.tabulate(op.keys.size)(identity)
     foldGroups(rows, fields, op.keys, op.measures).map { row =>
-      val key = keyOf(row, outKeys).getOrElse {
+      val key = WideKeys.keyOf(row, outKeys).getOrElse {
         throw new IllegalStateException("grouped row has a null key")
       }
       val at = firstAt.getOrElse(
@@ -91,28 +91,7 @@ private[execution] object WideGroupFold:
 
   private def firstIndices(rows: Array[(Long, WideRow)], keys: Vector[Int]): Map[Any, Long] =
     rows.foldLeft(Map.empty[Any, Long]) { (seen, numbered) =>
-      keyOf(numbered._2, keys) match
+      WideKeys.keyOf(numbered._2, keys) match
         case Some(key) if !seen.contains(key) => seen.updated(key, numbered._1)
         case _ => seen
     }
-
-  private def keyOf(row: WideRow, keys: Vector[Int]): Option[Any] =
-    if keys.isEmpty then Some(())
-    else
-      val cells = keys.map { ordinal =>
-        row.cells.lift(ordinal) match
-          case Some(Cell.Null) | None => None
-          case Some(cell) => Some(cellValue(cell))
-      }
-      if cells.exists(_.isEmpty) then None
-      else
-        val values = cells.collect { case Some(value) => value }
-        values match
-          case Vector(single) => Some(single)
-          case many => Some(many)
-
-  private def cellValue(cell: Cell): Any = cell match
-    case Cell.Int32(value) => value
-    case Cell.Int64(value) => value
-    case Cell.Utf8(value) => value
-    case other => other

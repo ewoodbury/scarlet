@@ -155,8 +155,8 @@ private object SqlPred:
         }
       case None =>
         SqlConvert.plainColumn(right, frame).flatMap { ordinal =>
-          minOn(reflect(op), left, frame, ordinal).orElse {
-            literalFrame(reflect(op), left, frame, ordinal)
+          minOn(SqlFrom.reflect(op), left, frame, ordinal).orElse {
+            literalFrame(SqlFrom.reflect(op), left, frame, ordinal)
           }
         }
 
@@ -187,16 +187,6 @@ private object SqlPred:
     MinMatch(expr, frame, ordinal, op)
 
   /** A constant on the left is the same compare with the column on the left. */
-  private def reflect(op: CompareOp): CompareOp = op match
-    case CompareOp.Gt => CompareOp.Lt
-    case CompareOp.Ge => CompareOp.Le
-    case CompareOp.Lt => CompareOp.Gt
-    case CompareOp.Le => CompareOp.Ge
-    case CompareOp.Eq => CompareOp.Eq
-    case CompareOp.Ne => CompareOp.Ne
-    case CompareOp.Like | CompareOp.Unlike =>
-      throw new IllegalArgumentException("a pattern is not ordered")
-
   /** A boolean column. Comparisons, `BETWEEN`, `LIKE`, `ILIKE`, AND, OR, and NOT. */
   private[sql] def condition(expr: Expression, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     SqlConvert.unwrap(expr) match

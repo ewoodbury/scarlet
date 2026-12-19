@@ -37,14 +37,6 @@ private[execution] object WideExtremum:
       kind: ColumnKind,
       query: QueryContext,
   ): Option[Vector[ColumnBatch]] =
-    if (!query.conf.columnarExecution) then None
-    else
-      PhysicalPlanner.lower(plan, query).flatMap { op =>
-        if (op.kind eq PhysicalOp.Kind.Columns) then
-          WideLowering.fieldsOf(op).flatMap { fields =>
-            if (ordinal >= 0 && ordinal < fields.size && (fields(ordinal).kind == kind)) then
-              Some(Executor.batches(op, query).toVector)
-            else None
-          }
-        else None
-      }
+    WideLowering.loweredColumn(plan, ordinal, query).flatMap { (op, fieldKind) =>
+      if (fieldKind == kind) then Some(Executor.batches(op, query).toVector) else None
+    }

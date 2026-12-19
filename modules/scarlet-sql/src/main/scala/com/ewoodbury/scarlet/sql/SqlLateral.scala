@@ -1,6 +1,5 @@
 package com.ewoodbury.scarlet.sql
 
-import net.sf.jsqlparser.expression.Expression
 import net.sf.jsqlparser.schema.{Column, Table}
 import net.sf.jsqlparser.statement.select.{AllColumns, LateralSubSelect, PlainSelect}
 
@@ -29,7 +28,7 @@ private[sql] object SqlLateral:
   /** The joined rows. The caller has already seen an outer column. */
   def rewrite(outer: SqlConvert.Frame, lateral: LateralSubSelect): Joined =
     val (plain, inner) = body(outer, lateral).getOrElse(refuse())
-    val (outerKey, innerKey, local) = links(plain.getWhere, outer, inner)
+    val (outerKey, innerKey, local) = SqlFrom.correlationLink(plain.getWhere, outer, inner)
     if !SqlCorrelate.sameKind(
         SqlConvert.kindAt(outer, outerKey),
         SqlConvert.kindAt(inner, innerKey),
@@ -59,28 +58,6 @@ private[sql] object SqlLateral:
           val seen = (selected ++ where).exists(expr => SqlFrom.mentionsOuter(expr, outer, inner))
           if seen then Some((plain, inner)) else None
         case _ => None
-
-  private def links(
-      where: Expression,
-      outer: SqlConvert.Frame,
-      inner: SqlConvert.Frame,
-  ): (Int, Int, Vector[Expression]) =
-    val parts = if where == null then Nil else SqlFrom.conjuncts(where)
-    val (link, local) =
-      parts.foldLeft((Option.empty[(Int, Int)], Vector.empty[Expression])) {
-        case ((found, rest), part) =>
-          SqlFrom.equiLink(part, outer, inner) match
-            case Some(pair) =>
-              if found.isDefined then refuse()
-              (Some(pair), rest)
-            case None if SqlFrom.mentionsOuter(part, outer, inner) =>
-              refuse()
-            case None =>
-              (found, rest :+ part)
-      }
-    link match
-      case Some(pair) => (pair._1, pair._2, local)
-      case None => refuse()
 
   private def project(
       frame: SqlConvert.Frame,
@@ -133,4 +110,4 @@ private[sql] object SqlLateral:
     joins != null && !joins.isEmpty
 
   private def refuse(): Nothing =
-    throw new IllegalArgumentException("a correlated subquery is not supported")
+    throw new IllegalArgumentException(SqlFrom.correlationRefused)

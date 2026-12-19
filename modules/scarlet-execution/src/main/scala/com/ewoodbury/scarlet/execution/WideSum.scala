@@ -13,7 +13,7 @@ import com.ewoodbury.scarlet.core.{ColumnKind, Plan, WideRow}
 private[execution] object WideSum:
 
   def longColumn(plan: Plan[WideRow], ordinal: Int, query: QueryContext): Option[Long] =
-    lowered(plan, ordinal, query).flatMap { (op, kind) =>
+    WideLowering.loweredColumn(plan, ordinal, query).flatMap { (op, kind) =>
       kind match
         case ColumnKind.Int64 =>
           Executor
@@ -21,19 +21,3 @@ private[execution] object WideSum:
             .orElse(Some(ColumnReduce.sumInt64(Executor.batches(op, query).toVector, ordinal)))
         case _ => None
     }
-
-  private def lowered(
-      plan: Plan[WideRow],
-      ordinal: Int,
-      query: QueryContext,
-  ): Option[(PhysicalOp, ColumnKind)] =
-    if (!query.conf.columnarExecution) then None
-    else
-      PhysicalPlanner.lower(plan, query).flatMap { op =>
-        if (op.kind eq PhysicalOp.Kind.Columns) then
-          WideLowering.fieldsOf(op).flatMap { fields =>
-            if (ordinal >= 0 && ordinal < fields.size) then Some((op, fields(ordinal).kind))
-            else None
-          }
-        else None
-      }

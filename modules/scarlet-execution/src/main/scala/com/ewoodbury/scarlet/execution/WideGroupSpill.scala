@@ -369,7 +369,7 @@ private[execution] object WideGroupSpill:
       val cells = keys.map { ordinal =>
         row.cells.lift(ordinal) match
           case Some(Cell.Null) | None => None
-          case Some(cell) => Some(cellValue(cell))
+          case Some(cell) => Some(WideKeys.cellValue(cell))
       }
       if cells.exists(_.isEmpty) then 0
       else
@@ -377,12 +377,6 @@ private[execution] object WideGroupSpill:
         values match
           case Vector(single) => single.hashCode()
           case many => many.hashCode()
-
-  private def cellValue(cell: Cell): Any = cell match
-    case Cell.Int32(value) => value
-    case Cell.Int64(value) => value
-    case Cell.Utf8(value) => value
-    case other => other
 
   private def scatterable(batch: ColumnBatch): Boolean =
     batch.columns.forall {

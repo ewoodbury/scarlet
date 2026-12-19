@@ -36,6 +36,27 @@ private[execution] object WideLowering:
     case _ =>
       None
 
+  /**
+   * Lowers `plan` for a single-column aggregate. [[Some]] gives the lowered op and the kind of the
+   * field at `ordinal` when columnar execution is on, the plan lowers to a columns node, and the
+   * ordinal is in range; [[None]] otherwise.
+   */
+  private[execution] def loweredColumn(
+      plan: Plan[WideRow],
+      ordinal: Int,
+      query: QueryContext,
+  ): Option[(PhysicalOp, ColumnKind)] =
+    if (!query.conf.columnarExecution) then None
+    else
+      PhysicalPlanner.lower(plan, query).flatMap { op =>
+        if (op.kind eq PhysicalOp.Kind.Columns) then
+          fieldsOf(op).flatMap { fields =>
+            if (ordinal >= 0 && ordinal < fields.size) then Some((op, fields(ordinal).kind))
+            else None
+          }
+        else None
+      }
+
   private def sameFields(left: PhysicalOp, right: PhysicalOp): Option[Vector[ColumnField]] =
     (fieldsOf(left), fieldsOf(right)) match
       case (Some(leftFields), Some(rightFields))
