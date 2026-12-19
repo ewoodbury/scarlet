@@ -50,19 +50,20 @@ private[scarlet] object GroupShape:
 
   /** None when this list is not one of the kernels that already exist. */
   def classic(keys: Vector[Int], measures: Vector[Measure]): Option[Classic] =
-    if keys.isEmpty || keys.size > 2 || keys.distinct.size != keys.size then None
-    else
-      val (body, distinct) = peel(measures)
-      body match
-        case Vector(Measure.Sum(measure), Measure.Min(min), Measure.Max(max))
-            if measure == min && measure == max =>
-          Some(Classic(keys(0), measure, keys.lift(1), distinct, None))
-        case Vector(Measure.Min(measure), Measure.Max(max)) if measure == max =>
-          Some(Classic(keys(0), measure, keys.lift(1), distinct, None))
-        case Vector(Measure.Min(measure), Measure.Max(max), Measure.Min(extra))
-            if measure == max && extra != measure && keys.size == 1 =>
-          Some(Classic(keys(0), measure, None, distinct, Some(extra)))
-        case _ => None
+    keys.headOption match
+      case Some(k0) if keys.size <= 2 && keys.distinct.size == keys.size =>
+        val (body, distinct) = peel(measures)
+        body match
+          case Vector(Measure.Sum(measure), Measure.Min(min), Measure.Max(max))
+              if measure == min && measure == max =>
+            Some(Classic(k0, measure, keys.lift(1), distinct, None))
+          case Vector(Measure.Min(measure), Measure.Max(max)) if measure == max =>
+            Some(Classic(k0, measure, keys.lift(1), distinct, None))
+          case Vector(Measure.Min(measure), Measure.Max(max), Measure.Min(extra))
+              if measure == max && extra != measure && keys.size == 1 =>
+            Some(Classic(k0, measure, None, distinct, Some(extra)))
+          case _ => None
+      case _ => None
 
   private def aggregate(
       fields: Vector[ColumnField],
@@ -117,19 +118,14 @@ private[scarlet] object GroupShape:
       case (acc, (measure, index)) =>
         acc.flatMap { found =>
           measureKind(fields, measure).map { kind =>
-            found :+ ColumnField(columnName(measures, index), kind)
+            found :+ ColumnField(columnName(measures, measure, index), kind)
           }
         }
     }
     named
 
-  private def columnName(measures: Vector[Measure], index: Int): String =
-    val base = measures(index) match
-      case Measure.Sum(_) => "sum"
-      case Measure.Min(_) => "min"
-      case Measure.Max(_) => "max"
-      case Measure.Distinct(_) => "distinct"
-      case Measure.Present(_) => "present"
+  private def columnName(measures: Vector[Measure], measure: Measure, index: Int): String =
+    val base = stem(measure)
     val earlier = measures.take(index).count(other => stem(other) == base)
     if earlier == 0 then base else s"$base${earlier + 1}"
 
@@ -160,7 +156,7 @@ private[scarlet] object GroupShape:
     case Measure.Present(ordinal) => ordinal
 
   private def fieldAt(fields: Vector[ColumnField], ordinal: Int): Option[ColumnField] =
-    if ordinal >= 0 && ordinal < fields.size then Some(fields(ordinal)) else None
+    fields.lift(ordinal)
 
   private def groupKey(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 | ColumnKind.Decimal(_, _) => true

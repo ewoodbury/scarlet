@@ -53,7 +53,16 @@ object ColumnLower:
             PhysicalOp.WideProject(
               swapped,
               Vector(com.ewoodbury.scarlet.columnar.NarrowPipeline.Step.Project(spec)),
-              spec.map((ordinal, name) => joined(ordinal).copy(name = name)),
+              spec.map((ordinal, name) =>
+                joined
+                  .lift(ordinal)
+                  .getOrElse(
+                    throw new IllegalArgumentException(
+                      s"column $ordinal outside width ${joined.size}",
+                    ),
+                  )
+                  .copy(name = name),
+              ),
             )
           }
       case _ =>

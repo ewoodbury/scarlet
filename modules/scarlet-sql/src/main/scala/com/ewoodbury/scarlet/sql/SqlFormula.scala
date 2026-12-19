@@ -113,9 +113,9 @@ private[sql] object SqlFormula:
     sameQualifier(left.getTable, right.getTable)
 
   private def sameQualifier(left: Table, right: Table): Boolean =
-    val leftName = if left == null then null else left.getName
-    val rightName = if right == null then null else right.getName
-    val leftBare = leftName == null || leftName.isEmpty
-    val rightBare = rightName == null || rightName.isEmpty
-    (leftBare && rightBare) ||
-    (!leftBare && !rightBare && leftName.equalsIgnoreCase(rightName))
+    val leftName = Option(left).flatMap(t => Option(t.getName)).filter(_.nonEmpty)
+    val rightName = Option(right).flatMap(t => Option(t.getName)).filter(_.nonEmpty)
+    (leftName, rightName) match
+      case (None, None) => true
+      case (Some(l), Some(r)) => l.equalsIgnoreCase(r)
+      case _ => false

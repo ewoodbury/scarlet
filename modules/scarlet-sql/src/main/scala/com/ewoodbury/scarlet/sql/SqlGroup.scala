@@ -313,16 +313,16 @@ private[sql] object SqlGroup:
     val tail = fields.drop(keyCount + 1)
     val (pairedRev, _) = measures.zipWithIndex.foldLeft((List.empty[(Measure, Int)], 0)) {
       case ((acc, cursor), (measure, index)) =>
-        val expected = measureName(measures, index)
-        if cursor < tail.size && tail(cursor).name == expected then
+        val expected = measureName(measures, measure, index)
+        if tail.lift(cursor).exists(_.name == expected) then
           ((measure, keyCount + 1 + cursor) :: acc, cursor + 1)
         else if isSum(measure) then (acc, cursor)
         else throw new IllegalArgumentException(s"a group did not emit $expected")
     }
     pairedRev.reverse
 
-  private def measureName(measures: Vector[Measure], index: Int): String =
-    val base = baseOf(measures(index))
+  private def measureName(measures: Vector[Measure], measure: Measure, index: Int): String =
+    val base = baseOf(measure)
     val earlier = measures.take(index).count(other => baseOf(other) == base)
     if earlier == 0 then base else s"$base${earlier + 1}"
 

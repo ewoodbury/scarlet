@@ -41,7 +41,12 @@ object Optimize:
         case Rel.Project(innerInput, inner, None)
             if spec.forall(o => readsWithin(o._1, inner.size)) =>
           simplify(
-            Rel.Project(innerInput, spec.map((e, n) => Expr.substitute(e, inner(_)._1) -> n)),
+            Rel.Project(
+              innerInput,
+              spec.map((e, n) =>
+                Expr.substitute(e, o => inner.lift(o).map(_._1).getOrElse(Expr.Col(o))) -> n,
+              ),
+            ),
           )
         case join: Rel.Join => prunedJoin(join, spec)
         // UNION ALL keeps every row, so each arm can drop the same columns. A Distinct, an
@@ -142,14 +147,16 @@ object Optimize:
    */
   def appended(input: Rel, exprs: Vector[(Expr, String)]): Option[Rel] =
     WideFields.knownRel(input).map { fields =>
-      Rel.Project(input, fields.indices.toVector.map(o => Expr.Col(o) -> fields(o).name) ++ exprs)
+      Rel.Project(input, fields.zipWithIndex.map((f, o) => Expr.Col(o) -> f.name) ++ exprs)
     }
 
   /** True when `spec` reads every column of `input` in order under its own name. */
   private def identity(input: Rel, spec: Vector[(Expr, String)]): Boolean =
     WideFields.knownRel(input).exists { fields =>
       fields.size == spec.size &&
-      spec.indices.forall(o => spec(o)._1 == Expr.Col(o) && spec(o)._2 == fields(o).name)
+      spec.zip(fields).zipWithIndex.forall { case (((e, n), f), o) =>
+        e == Expr.Col(o) && n == f.name
+      }
     }
 
   /** A project holding an [[Expr.Opaque]] closure: no rewrite merges, moves, or prunes it. */
@@ -223,13 +230,15 @@ object Optimize:
           side(expr, true).filter(e =>
             Pushable.safe(e, lf, literals(left)) && free(lf.map(_.name) ++ la.map(_._2), name),
           ) match
-            case Some(moved) => (la :+ (moved -> name), ra, rs :+ Right((true, la.size)))
+            case Some(moved) =>
+              (la :+ (moved -> name), ra, rs :+ Right[Expr, (Boolean, Int)]((true, la.size)))
             case None =>
               side(expr, false).filter(e =>
                 Pushable.safe(e, rf, literals(right)) && free(rf.map(_.name) ++ ra.map(_._2), name),
               ) match
-                case Some(moved) => (la, ra :+ (moved -> name), rs :+ Right((false, ra.size)))
-                case None => (la, ra, rs :+ Left(expr))
+                case Some(moved) =>
+                  (la, ra :+ (moved -> name), rs :+ Right[Expr, (Boolean, Int)]((false, ra.size)))
+                case None => (la, ra, rs :+ Left[Expr, (Boolean, Int)](expr))
         }
         if leftAdd.isEmpty && rightAdd.isEmpty then None
         else
@@ -253,12 +262,13 @@ object Optimize:
   private def prunedGroup(input: Rel, keys: Vector[Int], measures: Vector[Measure]): Option[Rel] =
     val used = (keys ++ measures.map(_.source)).distinct.sorted
     WideFields.knownRel(input) match
-      case Some(fields)
-          if innerJoin(input) && used.forall(fields.isDefinedAt) && used.size < fields.size &&
-            unique(used.map(fields(_).name)) =>
-        val at = used.zipWithIndex.toMap
-        val pruned = simplify(Rel.Project(input, used.map(o => Expr.Col(o) -> fields(o).name)))
-        Some(Rel.Aggregate(pruned, keys.map(at), measures.map(_.moved(at))))
+      case Some(fields) if innerJoin(input) && used.size < fields.size =>
+        val chosen = used.flatMap(o => fields.lift(o).map(o -> _.name))
+        if chosen.size == used.size && unique(chosen.map(_._2)) then
+          val at = used.zipWithIndex.toMap
+          val pruned = simplify(Rel.Project(input, chosen.map((o, n) => Expr.Col(o) -> n)))
+          Some(Rel.Aggregate(pruned, keys.map(at), measures.map(_.moved(at))))
+        else None
       case _ => None
 
   private def innerJoin(rel: Rel): Boolean = rel match
@@ -357,9 +367,10 @@ object Optimize:
     case Rel.Project(_, spec, None) if barrier(spec) => None
     case Rel.Project(inner, spec, None) =>
       val used = needed.filter(ordinal => ordinal >= 0 && ordinal < spec.size)
-      if used.nonEmpty && used.max + 1 < spec.size then
-        Some(simplify(Rel.Project(inner, spec.take(used.max + 1))))
-      else None
+      used
+        .reduceOption(math.max)
+        .filter(_ + 1 < spec.size)
+        .map(top => simplify(Rel.Project(inner, spec.take(top + 1))))
     case _ => None
 
   private def fusedSkip(innerSkip: Int, outerSkip: Int): Int =

@@ -135,9 +135,10 @@ private[sql] object SqlIn:
   private def pairOf(item: AnyRef, width: Int): Vector[Expression] =
     item match
       case list: ParenthesedExpressionList[?] if list.size == width =>
-        list.asScala.toVector.map {
-          case expr: Expression => expr
-          case null => SqlConvert.unsupported(list)
+        list.asScala.toVector.map { item =>
+          Option(item) match
+            case Some(expr: Expression) => expr
+            case _ => SqlConvert.unsupported(list)
         }
       case other => SqlConvert.unsupported(other)
 
@@ -146,12 +147,14 @@ private[sql] object SqlIn:
       keys: Vector[Int],
       exprs: Vector[Expression],
   ): (SqlConvert.Frame, Int) =
-    val zipped = keys.zip(exprs)
-    val (firstFrame, first) = component(frame, zipped.head._1, zipped.head._2)
-    zipped.tail.foldLeft((firstFrame, first)) { case ((current, acc), (key, expr)) =>
-      val (next, bit) = component(current, key, expr)
-      next.bind(ColumnExpr.And(acc, bit))
-    }
+    keys.zip(exprs) match
+      case (firstKey, firstExpr) +: rest =>
+        val (firstFrame, first) = component(frame, firstKey, firstExpr)
+        rest.foldLeft((firstFrame, first)) { case ((current, acc), (key, expr)) =>
+          val (next, bit) = component(current, key, expr)
+          next.bind(ColumnExpr.And(acc, bit))
+        }
+      case _ => throw new IllegalArgumentException("empty pair list")
 
   private def component(
       frame: SqlConvert.Frame,
@@ -199,12 +202,12 @@ private[sql] object SqlIn:
   /** Parentheses around a select. A one-element list stays a list. */
   private def opened(expr: Expression): Expression = expr match
     case wrapped: ParenthesedExpressionList[?] if wrapped.size == 1 =>
-      wrapped.get(0) match
-        case inner: Expression =>
+      Option(wrapped.get(0)) match
+        case Some(inner: Expression) =>
           opened(inner) match
             case select: ParenthesedSelect => select
             case _ => expr
-        case null => expr
+        case _ => expr
     case other => other
 
   private def split(expr: Expression): (Expression, Option[Expression]) = expr match

@@ -57,7 +57,7 @@ private[scarlet] object WideAggregate:
       fields: Vector[ColumnField],
       distinct: Option[Int],
   ): Option[Vector[ColumnField]] = distinct match
-    case None => Some(Vector.empty)
+    case None => Some(Vector.empty[ColumnField])
     case Some(ordinal) =>
       fieldAt(fields, ordinal).flatMap { field =>
         if (distinctKind(field.kind)) then Some(Vector(ColumnField("distinct", ColumnKind.Int64)))
@@ -79,7 +79,7 @@ private[scarlet] object WideAggregate:
     case Some(_) => None
 
   private def fieldAt(fields: Vector[ColumnField], ordinal: Int): Option[ColumnField] =
-    if (ordinal >= 0 && ordinal < fields.size) then Some(fields(ordinal)) else None
+    fields.lift(ordinal)
 
   private def groupKey(kind: ColumnKind): Boolean = kind match
     case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 => true

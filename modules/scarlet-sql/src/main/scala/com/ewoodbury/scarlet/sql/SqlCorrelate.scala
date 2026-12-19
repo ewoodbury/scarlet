@@ -147,7 +147,8 @@ private[sql] object SqlCorrelate:
       filtered.rows.groupColumns(Vector(innerKey), Vector(Measure.Min(valueAt)))
     refuseMany(frame, grouped, outerKey)
     val minAt = named(grouped, "min")
-    val valueKind = SqlConvert.fieldsOf(grouped)(minAt).kind
+    val valueKind =
+      SqlConvert.fieldsOf(grouped).lift(minAt).map(_.kind).getOrElse(SqlConvert.unsupported(expr))
     val spec = outerSpec(frame)
     val width = spec.size
     val flagged = frame.rows.compute(ColumnExpr.IsNull(outerKey), "corrNull")

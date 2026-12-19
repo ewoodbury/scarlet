@@ -60,6 +60,7 @@ private[execution] object SortStages:
    * Range-partitions and locally sorts. The typed sorts share this shuffle. The caller supplies
    * the key function and the ordering.
    */
+  @SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
   def shuffle[A, B](
       ctx: StageBuilder.BuildContext,
       source: Plan[A],

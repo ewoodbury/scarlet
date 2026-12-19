@@ -37,8 +37,8 @@ private[execution] object ExtremumByGroup:
    */
   def decodes(op: PhysicalOp): Boolean = op match
     case PhysicalOp.WideGroupList(child, keys, measures) =>
-      keys == Vector(0) && measures.sizeIs == 1 && extremum(measures.head) &&
-      CountByGroup.pairFields(child).exists(_.head.kind == ColumnKind.Int32)
+      keys == Vector(0) && measures.sizeIs == 1 && measures.headOption.exists(extremum) &&
+      CountByGroup.pairFields(child).exists(_.headOption.exists(_.kind == ColumnKind.Int32))
     case _ => false
 
   private def extremum(measure: Measure): Boolean = measure match
@@ -60,7 +60,7 @@ private[execution] object ExtremumByGroup:
     // Boundary guard: take refuses an aggregate, so a selector never reaches this arm.
     require(selectedPartition.isEmpty, "a partition selector cannot run an aggregate")
     CountByGroup.pairFields(child) match
-      case Some(fields) if fields.head.kind == ColumnKind.Int32 =>
+      case Some(fields) if fields.headOption.exists(_.kind == ColumnKind.Int32) =>
         RunColumns.interpretAt(child, selectedPartition, preserveAbsence, ordinals) match
           case Columns.Pairs(parts) =>
             val folded = WideGroup

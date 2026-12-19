@@ -158,54 +158,52 @@ private[sql] object SqlWindow:
       frame: SqlConvert.Frame,
       named: Option[WindowDefinition],
   ): (SqlConvert.Frame, Vector[Int]) =
-    val list = partitionsOf(analytic, named)
-    if list == null then (frame, Vector.empty)
-    else
-      list.asScala.toVector.foldLeft((frame, Vector.empty[Int])) {
-        case ((current, ordinals), expr) =>
-          val (next, ordinal) = SqlExpr.side(expr, current)
-          (next, ordinals :+ ordinal)
-      }
+    partitionsOf(analytic, named) match
+      case None => (frame, Vector.empty[Int])
+      case Some(list) =>
+        list.asScala.toVector.foldLeft((frame, Vector.empty[Int])) {
+          case ((current, ordinals), expr) =>
+            val (next, ordinal) = SqlExpr.side(expr, current)
+            (next, ordinals :+ ordinal)
+        }
 
   private def orderKeys(
       analytic: AnalyticExpression,
       frame: SqlConvert.Frame,
       named: Option[WindowDefinition],
   ): (SqlConvert.Frame, Vector[SortKey]) =
-    val elements = ordersOf(analytic, named)
-    if elements == null then (frame, Vector.empty)
-    else
-      elements.asScala.toVector.foldLeft((frame, Vector.empty[SortKey])) {
-        case ((current, keys), element) =>
-          if element.getNullOrdering != null || element.isMysqlWithRollup then
-            SqlConvert.unsupported(element)
-          val expr = element.getExpression
-          if expr == null then SqlConvert.unsupported(element)
-          val (next, ordinal) = SqlExpr.side(expr, current)
-          (next, keys :+ SortKey(ordinal, descending = !element.isAsc))
-      }
+    ordersOf(analytic, named) match
+      case None => (frame, Vector.empty[SortKey])
+      case Some(elements) =>
+        elements.asScala.toVector.foldLeft((frame, Vector.empty[SortKey])) {
+          case ((current, keys), element) =>
+            if element.getNullOrdering != null || element.isMysqlWithRollup then
+              SqlConvert.unsupported(element)
+            val expr = element.getExpression
+            if expr == null then SqlConvert.unsupported(element)
+            val (next, ordinal) = SqlExpr.side(expr, current)
+            (next, keys :+ SortKey(ordinal, descending = !element.isAsc))
+        }
 
   private def partitionsOf(
       analytic: AnalyticExpression,
       named: Option[WindowDefinition],
-  ): ExpressionList[?] =
-    val direct = analytic.getPartitionExpressionList
-    if direct != null then direct
-    else
-      val definition = named.orElse(Option(analytic.getWindowDefinition)).orNull
-      if definition == null then null
-      else definition.getPartitionExpressionList
+  ): Option[ExpressionList[?]] =
+    Option(analytic.getPartitionExpressionList).orElse(
+      named
+        .orElse(Option(analytic.getWindowDefinition))
+        .flatMap(d => Option(d.getPartitionExpressionList)),
+    )
 
   private def ordersOf(
       analytic: AnalyticExpression,
       named: Option[WindowDefinition],
-  ): java.util.List[OrderByElement] =
-    val direct = analytic.getOrderByElements
-    if direct != null then direct
-    else
-      val definition = named.orElse(Option(analytic.getWindowDefinition)).orNull
-      if definition == null then null
-      else definition.getOrderByElements
+  ): Option[java.util.List[OrderByElement]] =
+    Option(analytic.getOrderByElements).orElse(
+      named
+        .orElse(Option(analytic.getWindowDefinition))
+        .flatMap(d => Option(d.getOrderByElements)),
+    )
 
   private def frameOf(
       analytic: AnalyticExpression,
@@ -225,10 +223,10 @@ private[sql] object SqlWindow:
           parseFrame(element, analytic)
 
   private def parseFrame(element: WindowElement, analytic: AnalyticExpression): WindowFrame =
-    val units = element.getType match
-      case WindowElement.Type.ROWS => WindowUnits.Rows
-      case WindowElement.Type.RANGE => WindowUnits.Range
-      case null => SqlConvert.unsupported(analytic)
+    val units = Option(element.getType) match
+      case Some(WindowElement.Type.ROWS) => WindowUnits.Rows
+      case Some(WindowElement.Type.RANGE) => WindowUnits.Range
+      case None => SqlConvert.unsupported(analytic)
     val (start, end) =
       if element.getRange != null then
         if element.getOffset != null then SqlConvert.unsupported(analytic)
@@ -247,10 +245,12 @@ private[sql] object SqlWindow:
       fields: Vector[ColumnField],
   ): Unit =
     if frame.units != WindowUnits.Range || !WindowFrame.hasLiteralOffset(frame) then ()
-    else if keys.size != 1 then SqlConvert.unsupported(analytic)
     else
+      val key = keys match
+        case Vector(only) => only
+        case _ => SqlConvert.unsupported(analytic)
       val kind = fields
-        .lift(keys.head.ordinal)
+        .lift(key.ordinal)
         .map(_.kind)
         .getOrElse(SqlConvert.unsupported(analytic))
       kind match

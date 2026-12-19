@@ -245,7 +245,7 @@ private[execution] object PredicatePlan:
     throw new ColumnarFallback(slotMessage(slot))
 
   private def outerAtom(op: PhysicalOp): Atom = compile(op) match
-    case Some(Compiled(atoms)) if atoms.nonEmpty => atoms.last
+    case Some(Compiled(atoms)) => atoms.lastOption.getOrElse(missingFilter)
     case _ => missingFilter
 
   private def pairStack(plan: Plan[?]): PhysicalOp = plan match

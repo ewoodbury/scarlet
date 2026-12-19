@@ -145,7 +145,7 @@ private[scarlet] object GroupList:
     case Cell.Decimal(_, scale, value) =>
       acc.noteDistinct(index, DecimalRules.keyCell(value, scale))
     case _ =>
-      val kind = fields(ordinalOf(measure)).kind
+      val kind = fieldKind(fields, measure)
       throw new IllegalArgumentException(s"distinct of $kind is not supported")
 
   private def addPresent(
@@ -160,11 +160,11 @@ private[scarlet] object GroupList:
         Cell.Decimal(_, _, _) =>
       acc.addPresent(index)
     case _ =>
-      val kind = fields(ordinalOf(measure)).kind
+      val kind = fieldKind(fields, measure)
       throw new IllegalArgumentException(s"count of $kind is not supported")
 
   private def value(acc: Acc, index: Int, measure: Measure, fields: Vector[ColumnField]): Cell =
-    val kind = fields(ordinalOf(measure)).kind
+    val kind = fieldKind(fields, measure)
     measure match
       case Measure.Sum(_) => acc.sum(index, kind)
       case Measure.Min(_) => acc.min(index, kind)
@@ -179,9 +179,19 @@ private[scarlet] object GroupList:
     case Measure.Distinct(ordinal) => ordinal
     case Measure.Present(ordinal) => ordinal
 
+  private def fieldKind(fields: Vector[ColumnField], measure: Measure): ColumnKind =
+    val ordinal = ordinalOf(measure)
+    fields
+      .lift(ordinal)
+      .map(_.kind)
+      .getOrElse(
+        throw new IllegalArgumentException(s"column $ordinal outside width ${fields.size}"),
+      )
+
   private def cellAt(row: Vector[Cell], ordinal: Int): Cell =
-    if ordinal >= 0 && ordinal < row.size then row(ordinal)
-    else throw new IllegalArgumentException(s"column $ordinal outside width ${row.size}")
+    row
+      .lift(ordinal)
+      .getOrElse(throw new IllegalArgumentException(s"column $ordinal outside width ${row.size}"))
 
   @SuppressWarnings(
     Array(

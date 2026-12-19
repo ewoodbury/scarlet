@@ -71,7 +71,12 @@ private[execution] object StringPairWalk:
         batch
 
   private def projectSingle(batch: ColumnBatch, ordinal: Int): ColumnBatch =
-    new ColumnBatch(Vector(batch.schema(ordinal)), Vector(batch.columns(ordinal)), batch.length)
+    (batch.schema.lift(ordinal), batch.columns.lift(ordinal)) match
+      case (Some(tpe), Some(col)) => new ColumnBatch(Vector(tpe), Vector(col), batch.length)
+      case _ =>
+        throw new IllegalStateException(
+          s"column $ordinal outside batch width ${batch.columns.size}",
+        )
 
   /**
    * Weak-identity-keyed, soft-valued cache for immutable `Partition.data` iterables. Entries are
@@ -284,9 +289,9 @@ private[execution] object StringPairWalk:
    * type check turns it into a failure instead of filtering the string column as ints.
    */
   private def valueOrdinal(batch: ColumnBatch): Int =
-    if (batch.columns.length == 1) then
-      batch.columns.head match
-        case _: Int32Column => 0
+    if batch.columns.length == 1 then
+      batch.columns.headOption match
+        case Some(_: Int32Column) => 0
         case _ =>
           throw new IllegalStateException("string pair value filter expected an int column")
     else 1

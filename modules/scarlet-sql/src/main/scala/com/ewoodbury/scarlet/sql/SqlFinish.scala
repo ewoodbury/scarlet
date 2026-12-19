@@ -119,8 +119,12 @@ private[sql] object SqlFinish:
         (rows, ordinal)
       case value: LongValue =>
         val position = value.getValue
-        if position >= 1L && position <= spec.size then (rows, spec(position.toInt - 1)._1)
-        else SqlConvert.unsupported(element)
+        val target =
+          if position >= 1L && position <= spec.size then spec.lift(position.toInt - 1)
+          else None
+        target match
+          case Some((ordinal, _)) => (rows, ordinal)
+          case None => SqlConvert.unsupported(element)
       case _ =>
         val (bound, ordinal) =
           SqlExpr.side(expr, SqlConvert.frameOf(rows, fieldsOf(rows, element)))
@@ -191,8 +195,9 @@ private[sql] object SqlFinish:
     else
       val fields = fieldsOf(rows, spec)
       val identity =
-        spec.size == fields.size && spec.zipWithIndex.forall { case ((ordinal, name), index) =>
-          ordinal == index && fields(index).name == name
+        spec.size == fields.size && spec.zip(fields).zipWithIndex.forall {
+          case (((ordinal, name), field), index) =>
+            ordinal == index && field.name == name
         }
       if identity then rows else rows.projectColumns(spec)
 

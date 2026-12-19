@@ -32,12 +32,12 @@ private[sql] object SqlPosition:
     val namedArgs = function.getNamedParameters
     if namedArgs == null then SqlConvert.unsupported(function)
     val names = namedArgs.getNames
-    val args = expressionsOf(namedArgs)
-    if names == null || names.size != 2 || args.sizeCompare(2) != 0 then
-      SqlConvert.unsupported(function)
+    val (needle, source) = expressionsOf(namedArgs) match
+      case List(first, second) if names != null && names.size == 2 => (first, second)
+      case _ => SqlConvert.unsupported(function)
     val inName = names.get(1)
     if inName == null || !inName.equalsIgnoreCase("in") then SqlConvert.unsupported(function)
-    place(function, args(1), args(0), frame)
+    place(function, source, needle, frame)
 
   private def bindSearch(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     if function.getNamedParameters != null then SqlConvert.unsupported(function)

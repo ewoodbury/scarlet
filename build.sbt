@@ -21,7 +21,7 @@ val maxScalaFileLines = 1200
 // scarlet-tests splits into this many JVMs. The ForkedTestGroup cap below matches it.
 val testShardCount = 2
 
-// Warnings in library projects. scarlet-tests promotes this same set to errors.
+// Errors across all projects except scarlet-columnar (kept as warnings until Wave 2B).
 val warnedWarts = Warts.allBut(
   Wart.Any,
   Wart.AsInstanceOf,
@@ -104,8 +104,7 @@ lazy val commonSettings = Seq(
   Test / parallelExecution := false,
   // Type erasure policy: asInstanceOf and Any-inference are compile errors. The named
   // boundaries, and the rule for a new site, are in docs/ARCHITECTURE.md ("Type erasure policy").
-  wartremoverErrors ++= Seq(Wart.AsInstanceOf, Wart.Any),
-  wartremoverWarnings ++= warnedWarts,
+  wartremoverErrors ++= Seq(Wart.AsInstanceOf, Wart.Any) ++ warnedWarts,
   checkFileLength := {
     val maxLines = maxScalaFileLines
     val sources =
@@ -167,6 +166,8 @@ lazy val `scarlet-columnar` = (project in file("modules/scarlet-columnar"))
   .settings(
     name := "scarlet-columnar",
     commonSettings,
+    wartremoverErrors --= warnedWarts,
+    wartremoverWarnings ++= warnedWarts,
   )
   .dependsOn(`scarlet-core`)
 
@@ -189,8 +190,6 @@ lazy val `scarlet-tests` = (project in file("modules/scarlet-tests"))
     // named-argument uses); removing it breaks the compile. Silenced for unused imports in this
     // file only; the last matching -Wconf wins, so this follows the E198 error rule.
     scalacOptions += "-Wconf:src=.*TestPhysicalPlan\\.scala&msg=unused import:s",
-    wartremoverErrors ++= warnedWarts,
-    wartremoverWarnings --= warnedWarts,
     libraryDependencies ++= Seq(
       scalatest % Test,
       "org.duckdb" % "duckdb_jdbc" % "2.0.1.0" % Test,
@@ -246,8 +245,6 @@ lazy val `scarlet-bench` = (project in file("modules/scarlet-bench"))
   .settings(
     name := "scarlet-bench",
     commonSettings,
-    wartremoverErrors ++= warnedWarts,
-    wartremoverWarnings --= warnedWarts,
     libraryDependencies ++= Seq(scalatest % Test),
     publish / skip := true,
     // No suites live here; runMain stays in the sbt JVM, matching scarlet-tests.

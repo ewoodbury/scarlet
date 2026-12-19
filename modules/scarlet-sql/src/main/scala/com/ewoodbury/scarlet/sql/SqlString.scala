@@ -150,11 +150,11 @@ private[sql] object SqlString:
     val expr = if trim.isUsingFromKeyword then trim.getExpression else trim.getFromExpression
     Option(expr)
 
-  private def endOf(trim: TrimFunction): TextTrim = trim.getTrimSpecification match
-    case null => TextTrim.Both
-    case TrimFunction.TrimSpecification.LEADING => TextTrim.Leading
-    case TrimFunction.TrimSpecification.TRAILING => TextTrim.Trailing
-    case TrimFunction.TrimSpecification.BOTH => TextTrim.Both
+  private def endOf(trim: TrimFunction): TextTrim = Option(trim.getTrimSpecification) match
+    case None => TextTrim.Both
+    case Some(TrimFunction.TrimSpecification.LEADING) => TextTrim.Leading
+    case Some(TrimFunction.TrimSpecification.TRAILING) => TextTrim.Trailing
+    case Some(TrimFunction.TrimSpecification.BOTH) => TextTrim.Both
 
   /** A quoted string in a case, trim, or substring call is a UTF-8 literal, not a date. */
   private[sql] def sideText(expr: Expression, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =

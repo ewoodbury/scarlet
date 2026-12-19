@@ -14,7 +14,7 @@ import scala.reflect.ClassTag
 final class WideColumns private (private val buffers: Vector[WideColumn])
     extends Iterable[WideRow]:
   val fields: Vector[ColumnField] = buffers.map(_.field)
-  val length: Int = buffers(0).length
+  val length: Int = buffers.headOption.map(_.length).getOrElse(0)
 
   override def knownSize: Int = length
 
@@ -53,18 +53,18 @@ final class WideColumns private (private val buffers: Vector[WideColumn])
     new WideColumns(spec.map { (ordinal, name) => at(ordinal).renamed(name) })
 
   private def at(ordinal: Int): WideColumn =
-    require(
-      ordinal >= 0 && ordinal < buffers.size,
-      s"column $ordinal outside width ${buffers.size}",
-    )
-    buffers(ordinal)
+    buffers
+      .lift(ordinal)
+      .getOrElse(
+        throw new IllegalArgumentException(s"column $ordinal outside width ${buffers.size}"),
+      )
 
 object WideColumns:
 
   def apply(inputs: Vector[WideInput]): WideColumns =
     require(inputs.nonEmpty, "a wide row needs at least one column")
     val buffers = inputs.map(_.toColumn)
-    val width = buffers(0).length
+    val width = buffers.headOption.map(_.length).getOrElse(0)
     buffers.foreach { buffer =>
       require(
         buffer.length == width,

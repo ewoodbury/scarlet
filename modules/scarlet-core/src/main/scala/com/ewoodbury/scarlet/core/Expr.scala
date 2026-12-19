@@ -61,29 +61,29 @@ object Expr:
     case Opaque(_, inputs, out, _) => Option.when(inputs.forall(kind(_, fields).isDefined))(out)
 
   /** Output fields of `spec` over `input`; a kept column under its own name is the same field. */
-  @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.While"))
   def fields(
       input: Vector[ColumnField],
       spec: Vector[(Expr, String)],
   ): Option[Vector[ColumnField]] =
-    val out = Vector.newBuilder[ColumnField]
-    val each = spec.iterator
-    var ok = true
-    while ok && each.hasNext do
-      each.next() match
-        case (Col(at), name) if input.isDefinedAt(at) =>
-          val field = input(at)
-          out += (if field.name.equals(name) then field else field.copy(name = name))
-        case (expr, name) =>
-          kind(expr, input).filter(_ => name.nonEmpty) match
-            case Some(found) => out += ColumnField(name, found)
-            case None => ok = false
-    Option.when(ok)(out.result())
+    spec.foldLeft(Option(Vector.empty[ColumnField])) {
+      case (Some(acc), (Col(at), name)) =>
+        input.lift(at).map { field =>
+          acc :+ (if field.name.equals(name) then field else field.copy(name = name))
+        }
+      case (Some(acc), (expr, name)) =>
+        kind(expr, input).filter(_ => name.nonEmpty).map(found => acc :+ ColumnField(name, found))
+      case (None, _) => None
+    }
 
   /** A call whose arguments are all columns, as one compute over input ordinals. */
   def leaf(expr: Expr): Option[ColumnExpr] = expr match
     case Call(op, args) if args.forall(_.isInstanceOf[Col]) =>
-      Some(ColumnExpr.mapOperands(op, i => args(i) match { case Col(at) => at; case _ => i }))
+      Some(
+        ColumnExpr.mapOperands(
+          op,
+          i => args.lift(i) match { case Some(Col(at)) => at; case _ => i },
+        ),
+      )
     case _ => None
 
   /** True when some node of `expr` is an [[Expr.Opaque]] closure. */
@@ -106,9 +106,10 @@ object Expr:
     exprs.foldLeft((Vector.empty[ColumnExpr], Vector.empty[Int], Map.empty[Expr, Int])) {
       case ((computes, ordinals, seen), expr) =>
         val (more, at, known) = place(expr, width, computes, seen)
-        if at >= width && ordinals.contains(at) then
-          (more :+ more(at - width), ordinals :+ (width + more.size), known)
-        else (more, ordinals :+ at, known)
+        more.lift(at - width) match
+          case Some(dup) if at >= width && ordinals.contains(at) =>
+            (more :+ dup, ordinals :+ (width + more.size), known)
+          case _ => (more, ordinals :+ at, known)
     } match
       case (computes, ordinals, _) => (computes, ordinals)
 

@@ -78,7 +78,10 @@ private[execution] object JoinedSum:
     try
       plan match
         case Plan.RelOp(rel, sources) =>
-          (sideSource(sources(0), lowerChild), sideSource(sources(1), lowerChild)) match
+          (
+            sources.lift(0).flatMap(sideSource(_, lowerChild)),
+            sources.lift(1).flatMap(sideSource(_, lowerChild)),
+          ) match
             case (Some(left), Some(right)) =>
               val (op, rest) =
                 PhysicalPlanner.physical(Optimize.simplify(rel), Vector(left, right))
@@ -159,6 +162,7 @@ private[execution] object JoinedSum:
    * A column's presence bits. A fully present column shares one all-true bitmap per length; a
    * partial column fills a fresh bitmap in a plain loop, so no row index is boxed.
    */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def presence(column: Int32Column, fullyPresent: Boolean): Array[Boolean] =
     if fullyPresent then sharedAllPresent(column.length)
     else
@@ -195,6 +199,9 @@ private[execution] object JoinedSum:
         WideColumns(Vector(WideInput.ints("k", owned.keys), WideInput.ints("v", owned.values)))
       case boxed => boxedPairColumns(boxed)
 
+  @SuppressWarnings(
+    Array("org.wartremover.warts.MutableDataStructures", "org.wartremover.warts.Var"),
+  )
   private def boxedPairColumns(rows: Iterable[?]): WideColumns =
     val keys = Array.newBuilder[Int]
     val values = Array.newBuilder[Int]

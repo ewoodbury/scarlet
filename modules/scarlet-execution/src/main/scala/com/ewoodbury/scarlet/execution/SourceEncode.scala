@@ -73,16 +73,13 @@ private[execution] object SourceEncode:
     ),
   )
   private def nullableLongs(values: Iterable[Any]): ColumnBatch =
-    val cells = Vector.newBuilder[Option[Long]]
-    values.iterator.foreach { cell =>
-      cell match
-        case null => cells += None
-        case value: Long => cells += Some(value)
-        case other =>
-          val found = other.asInstanceOf[AnyRef].getClass.getName
-          throw new ColumnarFallback(s"columnar long expected a Long, found $found")
-    }
-    val built = cells.result()
+    val built = values.iterator.map {
+      case null => None
+      case value: Long => Some(value)
+      case other =>
+        val found = other.asInstanceOf[AnyRef].getClass.getName
+        throw new ColumnarFallback(s"columnar long expected a Long, found $found")
+    }.toVector
     if (built.forall(_.isDefined)) then BatchCodec.longs(built.flatten)
     else BatchCodec.nullableLongs(built)
 
@@ -94,16 +91,13 @@ private[execution] object SourceEncode:
     ),
   )
   private def nullableDoubles(values: Iterable[Any]): ColumnBatch =
-    val cells = Vector.newBuilder[Option[Double]]
-    values.iterator.foreach { cell =>
-      cell match
-        case null => cells += None
-        case value: Double => cells += Some(value)
-        case other =>
-          val found = other.asInstanceOf[AnyRef].getClass.getName
-          throw new ColumnarFallback(s"columnar double expected a Double, found $found")
-    }
-    val built = cells.result()
+    val built = values.iterator.map {
+      case null => None
+      case value: Double => Some(value)
+      case other =>
+        val found = other.asInstanceOf[AnyRef].getClass.getName
+        throw new ColumnarFallback(s"columnar double expected a Double, found $found")
+    }.toVector
     if (built.forall(_.isDefined)) then BatchCodec.float64s(built.flatten)
     else BatchCodec.nullableFloat64s(built)
 
@@ -140,16 +134,13 @@ private[execution] object SourceEncode:
     ),
   )
   private def nullableFloat32s(values: Iterable[Any]): ColumnBatch =
-    val cells = Vector.newBuilder[Option[Float]]
-    values.iterator.foreach { cell =>
-      cell match
-        case null => cells += None
-        case value: Float => cells += Some(value)
-        case other =>
-          val found = other.asInstanceOf[AnyRef].getClass.getName
-          throw new ColumnarFallback(s"columnar float expected a Float, found $found")
-    }
-    val built = cells.result()
+    val built = values.iterator.map {
+      case null => None
+      case value: Float => Some(value)
+      case other =>
+        val found = other.asInstanceOf[AnyRef].getClass.getName
+        throw new ColumnarFallback(s"columnar float expected a Float, found $found")
+    }.toVector
     if (built.forall(_.isDefined)) then Float32Codec.fromIterable(built.flatten)
     else Float32Codec.fromNullable(built)
 

@@ -24,7 +24,7 @@ private[execution] object IntPairCells:
         case _ => false
     case _ => false
 
-  private def nullableInt(cell: Any): Boolean = cell match
-    case null => true
-    case _: Int => true
+  private def nullableInt(cell: Any): Boolean = Option(cell) match
+    case None => true
+    case Some(_: Int) => true
     case _ => false
