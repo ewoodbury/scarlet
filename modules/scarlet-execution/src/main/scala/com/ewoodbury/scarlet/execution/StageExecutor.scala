@@ -2,9 +2,8 @@ package com.ewoodbury.scarlet.execution
 
 import scala.annotation.unused
 
-import com.typesafe.scalalogging.StrictLogging
-
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.runtime.ScarletLogger
 
 /**
  * Executor for handling stage execution.
@@ -23,7 +22,9 @@ import com.ewoodbury.scarlet.core.*
 final class StageExecutor(
     query: QueryContext,
     joinExecutor: JoinExecutor,
-) extends StrictLogging:
+):
+
+  private val logger = ScarletLogger.named("com.ewoodbury.scarlet.execution.StageExecutor")
 
   private val shuffle = query.shuffle
   private val scheduler = query.scheduler

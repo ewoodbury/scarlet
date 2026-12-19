@@ -4,7 +4,6 @@ import java.io.{ByteArrayOutputStream, PrintStream}
 
 import scala.collection.mutable.ListBuffer
 
-import com.typesafe.scalalogging.StrictLogging
 import org.scalatest.BeforeAndAfter
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -29,7 +28,7 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
   "org.wartremover.warts.MutableDataStructures",
   "org.wartremover.warts.Null",
 ))
-class TestJoinStrategies extends AnyFlatSpec with Matchers with BeforeAndAfter with StrictLogging {
+class TestJoinStrategies extends AnyFlatSpec with Matchers with BeforeAndAfter {
 
   // Helper to create DistCollection from sequence
   private val toDistCollection: [T] => (seq: Seq[T]) => DistCollection[T] = 

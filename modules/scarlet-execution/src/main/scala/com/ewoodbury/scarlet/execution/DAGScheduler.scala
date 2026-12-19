@@ -1,15 +1,16 @@
 package com.ewoodbury.scarlet.execution
 
-import com.typesafe.scalalogging.StrictLogging
-
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.runtime.ScarletLogger
 import com.ewoodbury.scarlet.runtime.api.{Partitioner, ShuffleService, TaskScheduler}
 
 /**
  * The single execution entry point: compiles a plan into a stage graph and runs its stages in
  * topological order, coordinating shuffles between them.
  */
-final class DAGScheduler(query: QueryContext) extends StrictLogging {
+final class DAGScheduler(query: QueryContext) {
+
+  private val logger = ScarletLogger.named("com.ewoodbury.scarlet.execution.DAGScheduler")
 
   def this(
       shuffle: ShuffleService,

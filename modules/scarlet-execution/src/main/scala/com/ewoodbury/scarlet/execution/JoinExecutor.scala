@@ -1,10 +1,8 @@
 package com.ewoodbury.scarlet.execution
 
-import com.typesafe.scalalogging.StrictLogging
-
 import com.ewoodbury.scarlet.core.{Partition, PartitionId, Plan, ShuffleId}
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.api.{RunnableTask, ShuffleService, TaskScheduler}
+import com.ewoodbury.scarlet.runtime.{ScarletLogger, ScarletRuntime}
 
 /**
  * Executor for handling different join strategies.
@@ -14,7 +12,9 @@ import com.ewoodbury.scarlet.runtime.api.{RunnableTask, ShuffleService, TaskSche
  * graph expects. Safe because every task in a submission produces the same record type as the
  * stage it belongs to.
  */
-final class JoinExecutor(query: QueryContext) extends StrictLogging:
+final class JoinExecutor(query: QueryContext):
+
+  private val logger = ScarletLogger.named("com.ewoodbury.scarlet.execution.JoinExecutor")
 
   def this(shuffle: ShuffleService, scheduler: TaskScheduler) =
     this(QueryContext.fromComponents(shuffle, scheduler, ScarletRuntime.get.partitioner))

@@ -3,8 +3,6 @@ package com.ewoodbury.scarlet.runtime
 import scala.concurrent.duration.FiniteDuration
 import scala.util.control.NonFatal
 
-import com.typesafe.scalalogging.StrictLogging
-
 import com.ewoodbury.scarlet.core.{Partition, RetryPolicy}
 import com.ewoodbury.scarlet.runtime.api.RunnableTask
 
@@ -14,7 +12,9 @@ import com.ewoodbury.scarlet.runtime.api.RunnableTask
  */
 class TaskExecutionWrapper private (
     retryPolicy: RetryPolicy,
-) extends StrictLogging {
+) {
+
+  private val logger = ScarletLogger.named("com.ewoodbury.scarlet.runtime.TaskExecutionWrapper")
 
   /**
    * Execute a task with retry logic.

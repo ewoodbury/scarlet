@@ -10,7 +10,7 @@ Environment
 - sbt 1.10.11 is pinned in `project/build.properties`. The `/usr/bin/sbt` launcher is that same 1.10.11 runner. Quote sbt subcommand flags: `sbt "scalafixAll --check"`, not `sbt scalafixAll --check`.
 - Never run `sbt clean`. Incremental compilation is the fast path. A fresh worktree pays one full compile; later commands in that worktree are incremental. Keep the worktree until the change is merged.
 - Run sbt from the repo or worktree root. The parent directory is not a build.
-- Test logs are silenced to WARN via modules/scarlet-tests/src/test/resources/log4j2-test.xml. Do not raise levels to debug a failure; run the single suite and read the stack trace instead.
+- Logging uses the JDK System.Logger. Test JVMs load modules/scarlet-tests/src/test/resources/logging.properties, which prints WARNING and above. Do not change levels to debug a failure; run the single suite and read the stack trace instead.
 
 Fast loop
 - Compile what you touched before handing it back: `sbt "scarlet-tests/Test/compile"` when the change is in tests, or that module's `compile` when it is in main. A type error found here is a minute. The same error found after a full suite is much longer.
