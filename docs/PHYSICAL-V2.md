@@ -37,7 +37,7 @@ scarlet-api (DistCollection; later optional Dataset / Encoder)
 ```
 
 No new sbt module is required for this layout. `scarlet-columnar` still must not name
-`Plan`. The SQL module still depends only on `scarlet-api`.
+`Plan`. The SQL module still depends on `scarlet-api` and `scarlet-columnar`.
 
 The wrappers exist because `Plan.scala` and `PhysicalOp.scala` are sealed ADTs near the
 1200-line cap. New operators go in `Rel` and `ColumnOp`, not as new `Plan.Wide*` cases.

@@ -21,9 +21,9 @@ There is no `scalar-*` module. The scalar kernels are `Int32Pipeline`, `Int64Pip
 suite. Do not delete them. `TestColumnarContract.excludedCases` is not a skipped test: each
 excluded plan is asserted to have no layout. No `ignore` or `pending` suite was found.
 `TestWideStageSpillHeap` cancels unless `-Dscarlet.spill.heap=true` (`make test-spill`).
-`pending` is a local name: a bit mask in `ColumnHash.scala:58`, an iterator in
-`RankSplitRuns.scala:282`, a boolean in `SpillStore.scala:591`, and a `Vector` in
-`SortScaleBench.scala:698`.
+`pending` is a local name: a bit mask in `ColumnHash.scala` and a `Vector` behind an
+`AtomicReference` in `SpillStore.scala`. The `RankSplitRuns` and `SortScaleBench` sites this
+list once named no longer exist.
 
 ## Closed in this pass
 

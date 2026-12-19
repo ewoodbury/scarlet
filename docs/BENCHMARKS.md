@@ -1,8 +1,12 @@
 # Benchmarks
 
-`QueryBench` is the measurement instrument for the engine. It is a `main` in `scarlet-tests`.
-Other standalone bench and study mains live in the `scarlet-bench` subproject (`scarlet-bench/Test/runMain …`). `QueryBench`, `SpillBench`, and the slice fixtures used by tests stay in `scarlet-tests`. CI compiles `scarlet-bench` only from the bench and perf workflows.
-`make test` does not run it, and it does not assert on timing. A premise a command already
+The measurement sections below are session records: each is pinned to the commit, machine, and
+instrument named in it. `QueryBench`, the instrument many of them name, was a one-time bench
+main and was removed in #699. The current bench and study mains are `OuterJoinBench`,
+`SpillBench`, `CrossEngineBench`, `EngineParityBench`, `ClickBenchSlice`, `TpchSlice`, and
+`PlanParityScale` in `scarlet-tests`, and `PerfCheck` in the `scarlet-bench` subproject
+(`scarlet-bench/Test/runMain …`). CI compiles `scarlet-bench` only from the bench and perf
+workflows. `make test` does not run any bench, and no bench asserts on timing. A premise a command already
 killed is in `docs/NEGATIVE-RESULTS.md`: 1e7 sort `alloc_mb=702.096` at
 `SORT_ROWS=10000000 SORT_WARMUP=80 SORT_ROUNDS=30 SORT_THREADS=4`, and 1e7 `countByKey`
 `steady_ms=12.236` at `CROSS_ROWS=10000000 CROSS_WARMUP=80 CROSS_ROUNDS=30`. The foundation
@@ -11,12 +15,15 @@ arc's record of why composed plans missed the kernels this bench times is
 
 ## Run
 
+The instrument the sections below were run with no longer exists; the current mains run the
+same way:
+
 ```shell
-sbt "scarlet-tests/Test/runMain com.ewoodbury.scarlet.execution.QueryBench"
+sbt "scarlet-tests/Test/runMain com.ewoodbury.scarlet.execution.OuterJoinBench"
 ```
 
-Stderr prints the run notes, a markdown table, and a short note on where the columnar p50
-is slower than the row p50. Stdout is one JSON object per line:
+The removed `QueryBench` printed run notes, a markdown table, and a short note on where the
+columnar p50 is slower than the row p50 on stderr, and one JSON object per line on stdout:
 
 ```text
 {"schema":"query-bench-1","query":"int-narrow","layout":"columnar","threads":1,"rows":1000000,"batch":8192,"rounds":40,"p50_ms":0.000,"p95_ms":0.000,"max_ms":0.000,"alloc_mb":0.000,"checksum":0}

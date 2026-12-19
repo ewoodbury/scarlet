@@ -1,8 +1,9 @@
 # Execution paths
 
 How a query runs today, after #581. The target layout is in `docs/PHYSICAL-V2.md`.
-The next-PR sequence is `sparklet/physical-stage-executor-2026-12-02.md` in
-`ewoodbury/notes`. Typed admission, layouts, and shape strings stay inventoried
+The next-PR sequences recorded in `ewoodbury/notes` (`sparklet/physical-stage-executor-2026-12-02.md`
+and its successor `physical-next-2026-12-03.md`) are historical records of landed work; the
+first names itself historical in its status line. Typed admission, layouts, and shape strings stay inventoried
 in `docs/ARCHITECTURE.md` and `TestColumnarContract`.
 
 The engine is synchronous. Cats Effect is not a dependency and is not on the execution
@@ -36,8 +37,8 @@ DefaultExecutionService
 ```
 
 SQL is a frontend. `Sql.run` parses a statement in `scarlet-sql` (JSqlParser) and
-`SqlConvert` builds wide `DistCollection` methods. The module depends only on
-`scarlet-api`. A statement outside the closed set throws, and the message names the node.
+`SqlConvert` builds wide `DistCollection` methods. The module depends on
+`scarlet-api` and `scarlet-columnar`. A statement outside the closed set throws, and the message names the node.
 `SqlBind` always rebuilds the wide plan from `Rel`. `optimize` is on by default. `Optimize.simplify` pushes a filter under a project when the output column is one input column, under a join to the side that owns the column (a right-side filter stays above a left join), under a group when the predicate is a key, and under a compute when the predicate is not the new column. It drops an inner project column the outer project does not read, and unread join columns except the keys. A compute whose inputs are literals folds to a literal column, and a filter that is always true is dropped. An unhinted inner join whose both sides have a known row count puts the smaller side on the right and projects back to the original output; a left join is not reordered. There is no further cost model. An ungrouped count, sum, min, or max is computed on the simplified plan, and that same plan is attached.
 
 ## Typed path

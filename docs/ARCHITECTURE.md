@@ -11,13 +11,13 @@ row fallback, with type erasure confined to named boundaries. Current routing is
 |---|---|
 | `scarlet-api` | `DistCollection`: the user-facing lazy API. Builds `Plan` trees, triggers actions. |
 | `scarlet-core` | `Plan` ADT, `Rel`, `Plan.RelOp`, `Partition`, `ScarletConf`, `ExecutionService` SPI, IDs, `ColumnExpr`, `WideRow`. |
-| `scarlet-execution` | The compiler and runtime: `StageBuilder`, `Stage`, `Operation`/`WideOp`, `DAGScheduler`, `ExecutionPlanner`, `StageExecutor`, `ShuffleHandler`, `JoinExecutor`, `Task`, `ColumnLower`, `Executor`, `ColumnOp`. |
+| `scarlet-execution` | The compiler and runtime: `StageBuilder`, `Stage`, `Operation`/`WideOp`, `DAGScheduler`, `ExecutionPlanner`, `StageExecutor`, `ShuffleHandler`, `JoinExecutor`, `Task`, `ColumnLower`, `Executor`. |
 | `scarlet-runtime` | Execution SPIs (`TaskScheduler`, `ShuffleService`, `Partitioner`, `BroadcastService`) and local in-memory implementations. |
 | `scarlet-columnar` | Column batches, vector kernels, hash aggregate and join, wide join/group/order kernels, and a local hash exchange. |
-| `scarlet-sql` | SQL frontend: JSqlParser to wide `DistCollection` builders. Depends only on `api`. |
+| `scarlet-sql` | SQL frontend: JSqlParser to wide `DistCollection` builders. Depends on `scarlet-api` and `scarlet-columnar`. |
 | `scarlet-tests` | Aggregated ScalaTest suite (sequential by design; see Testing notes). |
 
-Dependency direction: `api -> core`; `sql -> api`; `execution -> api, core, runtime, columnar`;
+Dependency direction: `api -> core`; `sql -> api, columnar`; `execution -> api, core, runtime, columnar`;
 `runtime -> core`; `columnar` depends on `core` for `ScarletConf` and does not name `Plan`. The
 logical layer cannot name physical types — the split is enforced by the build.
 
