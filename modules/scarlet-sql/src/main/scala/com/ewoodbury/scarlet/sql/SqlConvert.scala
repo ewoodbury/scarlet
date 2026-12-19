@@ -270,9 +270,7 @@ private object SqlConvert:
     val measure = if least then Measure.Min(ordinal) else Measure.Max(ordinal)
     val stem = if least then "min" else "max"
     val grouped = frame.rows.groupColumns(Vector.empty, Vector(measure))
-    val fields = WideFields.known(grouped.plan).getOrElse {
-      throw new IllegalArgumentException("the table has no wide schema")
-    }
+    val fields = fieldsOf(grouped)
     val at = fields.indexWhere(field => field.name == stem)
     if at < 0 then throw new IllegalArgumentException(s"a group did not emit $stem")
     grouped.collect().toList match
@@ -620,12 +618,21 @@ private object SqlConvert:
         throw new IllegalArgumentException(s"column $ordinal is not in the table"),
       )
 
-  private[sql] def schema(frame: Frame): Vector[ColumnField] =
+  private[sql] def fieldsOf(rows: DistCollection[WideRow]): Vector[ColumnField] =
     WideFields
-      .known(frame.rows.plan)
+      .known(rows.plan)
       .getOrElse(
         throw new IllegalArgumentException("the table has no wide schema"),
       )
+
+  private[sql] def frameOf(rows: DistCollection[WideRow], fields: Vector[ColumnField]): Frame =
+    val start = Iterator.from(0).find(i => !fields.exists(_.name == s"e$i")).get
+    Frame(rows, start, Set.empty, Map.empty)
+
+  private[sql] def frameOf(rows: DistCollection[WideRow]): Frame =
+    frameOf(rows, fieldsOf(rows))
+
+  private[sql] def schema(frame: Frame): Vector[ColumnField] = fieldsOf(frame.rows)
 
   /** The qualifier written in the query, and the registered table it reads. */
   private[sql] final case class Relation(name: String, stored: String, aliased: Boolean)
@@ -652,11 +659,7 @@ private object SqlConvert:
   ): Frame =
     val found = relation(from)
     val rows = resolve(tables, found.stored)
-    val ordinals =
-      WideFields
-        .known(rows.plan)
-        .map(_.indices.toVector)
-        .getOrElse(throw new IllegalArgumentException("the table has no wide schema"))
+    val ordinals = fieldsOf(rows).indices.toVector
     val scopes = if found.aliased then Vector((found.name, ordinals)) else Vector.empty
     Frame(rows, 0, Set(found.name), tables, scopes)
 

@@ -64,7 +64,7 @@ private[sql] object SqlWindow:
     if (fn == WindowFn.Rank || fn == WindowFn.DenseRank) && keys.isEmpty then
       SqlConvert.unsupported(analytic)
     val windowFrame = frameOf(analytic, keys, fn, named)
-    refuseRangeOffset(analytic, windowFrame, keys, fieldsOf(ordered))
+    refuseRangeOffset(analytic, windowFrame, keys, SqlConvert.schema(ordered))
     val call = WindowCall(fn, s"${fn.defaultName}_${ordered.next}")
     val rows = ordered.rows.windowColumns(partitions, keys, Vector(call), windowFrame)
     val next = ordered.copy(rows = rows, next = ordered.next + 1)
@@ -122,13 +122,8 @@ private[sql] object SqlWindow:
       SqlConvert.unsupported(analytic)
     val (next, ordinal) = SqlExpr.side(analytic.getExpression, frame)
     val fn = if sum then WindowFn.Sum(ordinal) else WindowFn.Avg(ordinal)
-    val _ = WindowFn.outputKind(fn, fieldsOf(next))
+    val _ = WindowFn.outputKind(fn, SqlConvert.schema(next))
     (next, fn)
-
-  private def fieldsOf(frame: SqlConvert.Frame): Vector[ColumnField] =
-    WideFields
-      .known(frame.rows.plan)
-      .getOrElse(throw new IllegalArgumentException("the table has no wide schema"))
 
   private def refuseArgument(analytic: AnalyticExpression): Unit =
     if analytic.getExpression != null || analytic.isAllColumns then
@@ -331,11 +326,11 @@ private[sql] object SqlWindow:
       SqlConvert.unsupported(analytic)
     val (next, ordinal) = SqlExpr.side(analytic.getExpression, frame)
     val offset = offsetOf(analytic.getOffset, analytic)
-    val default = defaultOf(analytic.getDefaultValue, fieldsOf(next), ordinal, analytic)
+    val default = defaultOf(analytic.getDefaultValue, SqlConvert.schema(next), ordinal, analytic)
     val fn =
       if lag then WindowFn.Lag(ordinal, offset, default)
       else WindowFn.Lead(ordinal, offset, default)
-    val _ = WindowFn.outputKind(fn, fieldsOf(next))
+    val _ = WindowFn.outputKind(fn, SqlConvert.schema(next))
     (next, fn)
 
   private def edgeOf(
@@ -347,7 +342,7 @@ private[sql] object SqlWindow:
       SqlConvert.unsupported(analytic)
     val (next, ordinal) = SqlExpr.side(analytic.getExpression, frame)
     val fn = if first then WindowFn.FirstValue(ordinal) else WindowFn.LastValue(ordinal)
-    val _ = WindowFn.outputKind(fn, fieldsOf(next))
+    val _ = WindowFn.outputKind(fn, SqlConvert.schema(next))
     (next, fn)
 
   private def offsetOf(expr: Expression, analytic: AnalyticExpression): Int =

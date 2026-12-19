@@ -23,7 +23,7 @@ private[sql] object SqlCorrelate:
       frame: SqlConvert.Frame,
   ): Option[(SqlConvert.Frame, Int)] =
     val plain = select.getPlainSelect
-    if plain == null || plain.getFromItem == null || joined(plain) then None
+    if plain == null || plain.getFromItem == null || SqlFrom.hasJoins(plain) then None
     else
       plain.getFromItem match
         case _: Table =>
@@ -147,7 +147,7 @@ private[sql] object SqlCorrelate:
       filtered.rows.groupColumns(Vector(innerKey), Vector(Measure.Min(valueAt)))
     refuseMany(frame, grouped, outerKey)
     val minAt = named(grouped, "min")
-    val valueKind = schemaOf(grouped)(minAt).kind
+    val valueKind = SqlConvert.fieldsOf(grouped)(minAt).kind
     val spec = outerSpec(frame)
     val width = spec.size
     val flagged = frame.rows.compute(ColumnExpr.IsNull(outerKey), "corrNull")
@@ -227,26 +227,17 @@ private[sql] object SqlCorrelate:
       leftPrecision == rightPrecision && leftScale == rightScale
     case _ => false
 
-  private def joined(plain: PlainSelect): Boolean =
-    val joins = plain.getJoins
-    joins != null && !joins.isEmpty
-
   private def outerSpec(frame: SqlConvert.Frame): Vector[(Int, String)] =
     SqlConvert.schema(frame).zipWithIndex.map { (field, ordinal) =>
       (ordinal, field.name)
     }
 
   private def named(rows: DistCollection[WideRow], name: String): Int =
-    val found = schemaOf(rows).indexWhere(field => field.name == name)
+    val found = SqlConvert.fieldsOf(rows).indexWhere(field => field.name == name)
     if found < 0 then throw new IllegalArgumentException(s"a group did not emit $name")
     else found
 
-  private def widthOf(rows: DistCollection[WideRow]): Int = schemaOf(rows).size
-
-  private def schemaOf(rows: DistCollection[WideRow]): Vector[ColumnField] =
-    WideFields
-      .known(rows.plan)
-      .getOrElse(throw new IllegalArgumentException("the table has no wide schema"))
+  private def widthOf(rows: DistCollection[WideRow]): Int = SqlConvert.fieldsOf(rows).size
 
   private def mismatch(): Nothing =
     throw new IllegalArgumentException("correlation needs the same int, long, or decimal")

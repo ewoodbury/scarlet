@@ -58,7 +58,7 @@ private[sql] object SqlSubquery:
     val produced = SqlConvert.convert(plain, frame.tables) match
       case SqlResult.Rows(rows) => rows
       case SqlResult.Value(_, _) => SqlConvert.unsupported(select)
-    if schemaOf(produced).size != 2 then throw new IllegalArgumentException(oneKey)
+    if SqlConvert.fieldsOf(produced).size != 2 then throw new IllegalArgumentException(oneKey)
     if isNot && (hasNull(produced, 0) || hasNull(produced, 1)) then nothing(frame)
     else if isNot then antiPairs(frame, produced, keys)
     else semiPairs(frame, produced, keys)
@@ -332,7 +332,7 @@ private[sql] object SqlSubquery:
       rows: DistCollection[WideRow],
       spec: Having,
   ): DistCollection[WideRow] =
-    val fields = schemaOf(rows)
+    val fields = SqlConvert.fieldsOf(rows)
     val ordinal = fields.indexWhere(field => field.name == spec.name)
     if ordinal < 0 then throw new IllegalArgumentException(s"a group did not emit ${spec.name}")
     val kind = fields
@@ -411,13 +411,6 @@ private[sql] object SqlSubquery:
     SqlConvert.unwrap(expr) match
       case column: Column => SqlFrom.owned(inner, column)
       case other => SqlConvert.unsupported(other)
-
-  private def schemaOf(rows: DistCollection[WideRow]): Vector[ColumnField] =
-    WideFields
-      .known(rows.plan)
-      .getOrElse(
-        throw new IllegalArgumentException("the table has no wide schema"),
-      )
 
   private def walk(expr: Expression): Boolean = expr match
     case _: ParenthesedSelect => true
