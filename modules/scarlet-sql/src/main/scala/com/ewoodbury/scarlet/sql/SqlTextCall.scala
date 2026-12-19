@@ -203,7 +203,9 @@ private[sql] object SqlTextCall:
           }
           refused match
             case Some((at, arg)) =>
-              val label = if call.rawName then function.getName else call.names.head
+              val label =
+                if call.rawName then function.getName
+                else call.names.headOption.getOrElse(function.getName)
               val kind = SqlConvert.kindAt(bound, at)
               throw new IllegalArgumentException(s"$label${arg.noun} of $kind is not supported")
             case None => bound.bind(call.build(ordinals))

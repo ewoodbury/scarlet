@@ -86,11 +86,9 @@ private[sql] object SqlLateral:
     (rows, ordered.indexOf(key), keyName, selectedKey)
 
   private def aliasOf(lateral: LateralSubSelect): String =
-    val alias = lateral.getAlias
-    val name = if alias == null then null else alias.getName
-    if name == null || name.isEmpty then SqlConvert.unsupported(lateral)
-    else if alias.getAliasColumns != null && !alias.getAliasColumns.isEmpty then
-      SqlConvert.unsupported(alias)
+    val alias = Option(lateral.getAlias).getOrElse(SqlConvert.unsupported(lateral))
+    val name = Option(alias.getName).filter(_.nonEmpty).getOrElse(SqlConvert.unsupported(lateral))
+    if Option(alias.getAliasColumns).exists(!_.isEmpty) then SqlConvert.unsupported(alias)
     else name
 
   private def rightOrdinals(width: Int, count: Int, keyAt: Int): Vector[Int] =

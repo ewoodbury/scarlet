@@ -114,8 +114,8 @@ private[execution] object JoinScalar:
             ),
           )
         case Some(Origin.Pair(l, r, minus, cast)) if summable(false, l) && summable(true, r) =>
-          val int = walk.leftFields(l).kind == ColumnKind.Int32 &&
-            walk.rightFields(r).kind == ColumnKind.Int32
+          val int = walk.leftFields.lift(l).exists(_.kind == ColumnKind.Int32) &&
+            walk.rightFields.lift(r).exists(_.kind == ColumnKind.Int32)
           Option.when(cast || !int)(Fold(side(false, Some(l)), side(true, Some(r)), minus, int))
         case _ => None
     }

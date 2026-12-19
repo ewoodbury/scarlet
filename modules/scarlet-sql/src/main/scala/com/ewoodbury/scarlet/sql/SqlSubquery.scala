@@ -68,10 +68,13 @@ private[sql] object SqlSubquery:
       rows: DistCollection[WideRow],
       keys: Vector[Int],
   ): SqlConvert.Frame =
-    val joined = frame.rows.joinColumns(distinctPairs(rows), keys(0), 0)
+    val (k0, k1) = keys match
+      case Vector(first, second) => (first, second)
+      case _ => throw new IllegalArgumentException("semiPairs requires two keys")
+    val joined = frame.rows.joinColumns(distinctPairs(rows), k0, 0)
     val width = SqlConvert.schema(frame).size
     val compared =
-      joined.compute(ColumnExpr.Compare(CompareOp.Eq, keys(1), width), "pairEq")
+      joined.compute(ColumnExpr.Compare(CompareOp.Eq, k1, width), "pairEq")
     val kept =
       compared.filterColumn(width + 1, ColumnCompare(CompareOp.Eq, ColumnLiteral.Bool(true)))
     frame.copy(rows = kept.projectColumns(outerSpec(frame)))
@@ -233,7 +236,7 @@ private[sql] object SqlSubquery:
       outer: SqlConvert.Frame,
       inner: SqlConvert.Frame,
   ): (Vector[(Int, Int)], Vector[Expression]) =
-    if where == null then (Vector.empty, Vector.empty)
+    if where == null then (Vector.empty[(Int, Int)], Vector.empty[Expression])
     else
       SqlFrom.conjuncts(where).foldLeft((Vector.empty[(Int, Int)], Vector.empty[Expression])) {
         case ((found, rest), part) =>

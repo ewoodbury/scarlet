@@ -24,17 +24,17 @@ private[sql] object SqlRecursive:
   ): DistCollection[WideRow] =
     val name = nameOf(item)
     val set = operation(item)
-    val selects = Option(set.getSelects).map(_.asScala.toVector).getOrElse(Vector.empty)
-    val ops = Option(set.getOperations).map(_.asScala.toVector).getOrElse(Vector.empty)
-    if selects.size != 2 || ops.size != 1 then
-      throw new IllegalArgumentException("a recursive with must be union all")
-    ops.head match
+    val selects = Option(set.getSelects).map(_.asScala.toVector).getOrElse(Vector.empty[Select])
+    val ops =
+      Option(set.getOperations).map(_.asScala.toVector).getOrElse(Vector.empty[SetOperation])
+    val (seedSelect, stepSelect, op) = (selects, ops) match
+      case (Vector(seed, step), Vector(onlyOp)) => (seed, step, onlyOp)
+      case _ => throw new IllegalArgumentException("a recursive with must be union all")
+    op match
       case union: UnionOp if union.isAll && !union.isDistinct => ()
       case _: UnionOp =>
         throw new IllegalArgumentException("a recursive with must be union all")
       case _ => SqlConvert.unsupported(set)
-    val seedSelect = selects(0)
-    val stepSelect = selects(1)
     if references(seedSelect, name) != 0 then
       throw new IllegalArgumentException("a recursive seed must not reference its name")
     references(stepSelect, name) match
@@ -132,10 +132,9 @@ private[sql] object SqlRecursive:
     if listed == null then 0
     else listed.asScala.map(join => fromItem(join.getRightItem, name)).sum
 
-  private def fromItem(item: FromItem, name: String): Int = item match
-    case null => 0
-    case table: Table if table.getName != null && table.getName.equalsIgnoreCase(name) => 1
-    case wrapped: ParenthesedSelect => references(wrapped, name)
+  private def fromItem(item: FromItem, name: String): Int = Option(item) match
+    case Some(table: Table) if table.getName != null && table.getName.equalsIgnoreCase(name) => 1
+    case Some(wrapped: ParenthesedSelect) => references(wrapped, name)
     case _ => 0
 
   private def nested(plain: PlainSelect, name: String): Int =

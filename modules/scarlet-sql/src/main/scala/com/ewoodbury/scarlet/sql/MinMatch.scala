@@ -40,7 +40,7 @@ private object MinMatch:
           measureOf(function).flatMap { measure =>
             opened(plain, frame).flatMap { read =>
               val inner = read.frame
-              linked(read.where, frame, inner).flatMap { (pairs, local) =>
+              read.where.flatMap(linked(_, frame, inner)).flatMap { (pairs, local) =>
                 ordinal(measure, inner).flatMap { measureOrdinal =>
                   if ready(frame, inner, pairs, outerValue, measureOrdinal, name, coefficient)
                   then

@@ -142,10 +142,13 @@ private[execution] object IntLongParents:
       length: Int,
       steps: Vector[Step],
   ): ColumnBatch =
-    val first = applyStep(batch, start, length, steps.head)
-    steps.tail.foldLeft(first) { (current, step) =>
-      applyStep(current, 0, current.length, step)
-    }
+    steps match
+      case head +: tail =>
+        val first = applyStep(batch, start, length, head)
+        tail.foldLeft(first) { (current, step) =>
+          applyStep(current, 0, current.length, step)
+        }
+      case _ => batch
 
   private def applyStep(
       batch: ColumnBatch,

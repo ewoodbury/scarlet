@@ -16,6 +16,7 @@ private[execution] object WidePack:
     pack(rows, fields, rename = false)
 
   /** Pack an iterator of rows into columns without holding a second packed copy of the rows. */
+  @SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
   def toColumns(rows: Iterator[WideRow], fields: Vector[ColumnField]): WideColumns =
     val buffers = fields.map(_ => Vector.newBuilder[Cell])
     rows.foreach { row =>
@@ -80,20 +81,17 @@ private[execution] object WidePack:
   /** Concatenate child partitions, keeping the first non-empty schema, else `schema`. */
   @SuppressWarnings(Array("org.wartremover.warts.Any"))
   def gather(inputs: Seq[Partition[?]], schema: Vector[ColumnField]): Gathered =
-    val rows = Vector.newBuilder[WideRow]
-    var fields = Vector.empty[ColumnField]
-    inputs.foreach { part =>
-      val partFields = part.data match
-        case columns: WideColumns =>
-          rows ++= columns.iterator
-          columns.fields
-        case other =>
-          val taken = rowsOf(other).toVector
-          rows ++= taken
-          taken.headOption.map(_.fields).getOrElse(Vector.empty[ColumnField])
-      if fields.isEmpty then fields = partFields
-    }
-    Gathered(rows.result(), if fields.nonEmpty then fields else schema)
+    val (chunks, foundFields) =
+      inputs.foldLeft((Vector.empty[Vector[WideRow]], Vector.empty[ColumnField])) {
+        case ((acc, fields), part) =>
+          val (chunk, partFields) = part.data match
+            case columns: WideColumns => (columns.iterator.toVector, columns.fields)
+            case other =>
+              val taken = rowsOf(other).toVector
+              (taken, taken.headOption.map(_.fields).getOrElse(Vector.empty[ColumnField]))
+          (acc :+ chunk, if fields.nonEmpty then fields else partFields)
+      }
+    Gathered(chunks.flatten, if foundFields.nonEmpty then foundFields else schema)
 
   def columnsOf(rows: Vector[WideRow], fields: Vector[ColumnField]): Seq[Partition[WideRow]] =
     if rows.isEmpty then empty(fields)

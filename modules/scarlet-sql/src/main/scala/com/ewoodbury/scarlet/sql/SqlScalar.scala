@@ -200,18 +200,14 @@ private[sql] object SqlScalar:
   private def label(from: net.sf.jsqlparser.statement.select.FromItem): Option[String] =
     from match
       case table: Table =>
-        val alias = table.getAlias
-        val named = if alias == null then null else alias.getName
-        if named != null && named.nonEmpty then Some(named)
-        else
-          val stored = table.getName
-          if stored == null || stored.isEmpty then None else Some(stored)
+        Option(table.getAlias)
+          .flatMap(a => Option(a.getName))
+          .filter(_.nonEmpty)
+          .orElse(Option(table.getName).filter(_.nonEmpty))
       case _ => None
 
   private def qualifier(column: Column): Option[String] =
-    val table = column.getTable
-    val name = if table == null then null else table.getName
-    if name == null || name.isEmpty then None else Some(name)
+    Option(column.getTable).flatMap(t => Option(t.getName)).filter(_.nonEmpty)
 
   private def has(names: Set[String], name: String): Boolean =
     names.exists(known => known.equalsIgnoreCase(name))

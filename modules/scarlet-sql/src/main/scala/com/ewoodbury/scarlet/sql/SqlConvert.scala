@@ -96,7 +96,7 @@ private object SqlConvert:
     if from == null then unsupported(plain)
     val read = SqlFrom.read(from, joins, bound, plain.getWhere)
     val filtered =
-      if read.where == null then read.frame else SqlPred.predicate(read.where, read.frame)
+      read.where.fold(read.frame)(SqlPred.predicate(_, read.frame))
     val scoped = filtered.copy(windows = SqlWindow.windowsOf(plain))
     val grouped = plain.getGroupBy
     val prepared =
@@ -124,27 +124,34 @@ private object SqlConvert:
       items: List[SelectItem[?]],
       frame: Frame,
   ): Prepared =
-    if items.size == 1 && aggregate(items.head).isDefined then
-      aggregate(items.head).get match
-        case Aggregate.Avg(_) => global(plain, frame)
-        case Aggregate.Of(name, expr)
-            if (name == "sum" || name == "min" || name == "max") && decimalArgument(expr, frame) =>
-          global(plain, frame)
-        case Aggregate.Distinct(expr) if decimalArgument(expr, frame) => global(plain, frame)
-        case kind =>
-          scalar(kind, frame) match
-            case value: SqlResult.Value => Prepared.Value(value)
-            case SqlResult.Rows(_) => unsupported(plain)
-    else if items.forall(item => aggregate(item).isDefined) then global(plain, frame)
-    else if items.exists(item => aggregate(item).isDefined) then
-      throw new IllegalArgumentException("several aggregates need a group")
-    else if items.size == 1 && items.headOption.exists { item =>
-        SqlFormula.matches(expressionOf(item))
-      }
-    then global(plain, frame)
-    else
-      val (built, spec) = project(items, frame)
-      Prepared.Rows(built.rows, spec)
+    val singleAggregate = items match
+      case List(only) => aggregate(only)
+      case _ => None
+    singleAggregate match
+      case Some(found) =>
+        found match
+          case Aggregate.Avg(_) => global(plain, frame)
+          case Aggregate.Of(name, expr)
+              if (name == "sum" || name == "min" || name == "max") && decimalArgument(
+                expr,
+                frame,
+              ) =>
+            global(plain, frame)
+          case Aggregate.Distinct(expr) if decimalArgument(expr, frame) => global(plain, frame)
+          case kind =>
+            scalar(kind, frame) match
+              case value: SqlResult.Value => Prepared.Value(value)
+              case SqlResult.Rows(_) => unsupported(plain)
+      case None if items.forall(item => aggregate(item).isDefined) => global(plain, frame)
+      case None if items.exists(item => aggregate(item).isDefined) =>
+        throw new IllegalArgumentException("several aggregates need a group")
+      case None if items.size == 1 && items.headOption.exists { item =>
+            SqlFormula.matches(expressionOf(item))
+          } =>
+        global(plain, frame)
+      case None =>
+        val (built, spec) = project(items, frame)
+        Prepared.Rows(built.rows, spec)
 
   /** One global group. A decimal `avg` stays a decimal column on that row. */
   private def global(plain: PlainSelect, frame: Frame): Prepared =
@@ -309,26 +316,26 @@ private object SqlConvert:
     if name == null || !name.equalsIgnoreCase("count") then unsupported(function)
     else if countStar(function) then unsupported(function)
     else
-      val args = arguments(function)
-      if args.size != 1 then unsupported(function)
-      else Aggregate.Distinct(args.head)
+      arguments(function) match
+        case List(only) => Aggregate.Distinct(only)
+        case _ => unsupported(function)
 
   private def plainAggregate(function: Function): Aggregate =
     val name = function.getName
     if name == null then unsupported(function)
     else if name.equalsIgnoreCase("count") && countStar(function) then Aggregate.Count
     else if name.equalsIgnoreCase("count") then
-      val args = arguments(function)
-      if args.size != 1 then unsupported(function)
-      else Aggregate.Present(args.head)
+      arguments(function) match
+        case List(only) => Aggregate.Present(only)
+        case _ => unsupported(function)
     else if name.equalsIgnoreCase("avg") then
-      val args = arguments(function)
-      if args.size != 1 then unsupported(function)
-      else Aggregate.Avg(args.head)
+      arguments(function) match
+        case List(only) => Aggregate.Avg(only)
+        case _ => unsupported(function)
     else if Set("sum", "min", "max").contains(name.toLowerCase(Locale.ROOT)) then
-      val args = arguments(function)
-      if args.size != 1 then unsupported(function)
-      else Aggregate.Of(name.toLowerCase(Locale.ROOT), args.head)
+      arguments(function) match
+        case List(only) => Aggregate.Of(name.toLowerCase(Locale.ROOT), only)
+        case _ => unsupported(function)
     else unsupported(function)
 
   private[sql] enum Aggregate:
@@ -360,12 +367,12 @@ private object SqlConvert:
       val (bound, reversedOrdinals, reversedExprs) =
         list.asScala.toList.foldLeft((frame, List.empty[Int], List.empty[Expression])) {
           case ((current, ordinals, exprs), item) =>
-            item match
-              case expression: Expression =>
+            Option(item) match
+              case Some(expression: Expression) =>
                 val resolved = groupKey(expression, plain, current)
                 val (next, ordinal) = keyOrdinal(resolved, current)
                 (next, ordinal :: ordinals, resolved :: exprs)
-              case null =>
+              case _ =>
                 throw new IllegalArgumentException("group key list contains a null entry")
         }
       (bound, reversedOrdinals.reverse, reversedExprs.reverse)
@@ -375,11 +382,16 @@ private object SqlConvert:
     ordinalLiteral(unwrap(expr)) match
       case Some(number) =>
         val items = itemsOf(plain)
-        if number < 1 || number > items.length.toLong then
-          throw new IllegalArgumentException(
-            s"group ordinal $number is outside the select list",
-          )
-        expressionOf(items((number - 1).toInt))
+        val item =
+          if number < 1 || number > items.length.toLong then None
+          else items.lift((number - 1).toInt)
+        expressionOf(
+          item.getOrElse(
+            throw new IllegalArgumentException(
+              s"group ordinal $number is outside the select list",
+            ),
+          ),
+        )
       case None => SqlGroupAlias.resolve(expr, plain, frame)
 
   private def ordinalLiteral(expr: Expression): Option[Long] = expr match
@@ -557,9 +569,9 @@ private object SqlConvert:
 
   private[sql] def unwrap(expr: Expression): Expression = expr match
     case wrapped: ParenthesedExpressionList[?] if wrapped.size == 1 =>
-      wrapped.get(0) match
-        case inner: Expression => unwrap(inner)
-        case null => expr
+      Option(wrapped.get(0)) match
+        case Some(inner: Expression) => unwrap(inner)
+        case _ => expr
     case _ => expr
 
   private[sql] def itemsOf(plain: PlainSelect): List[SelectItem[?]] =
@@ -640,13 +652,16 @@ private object SqlConvert:
       if table.getUnPivot != null then unsupported(table.getUnPivot)
       val stored = table.getName
       if stored == null || stored.isEmpty then unsupported(table)
-      val alias = table.getAlias
-      val listed = if alias == null then null else alias.getAliasColumns
-      if listed != null && !listed.isEmpty then unsupported(alias)
-      val label = if alias == null then null else alias.getName
-      if label != null && label.nonEmpty && !label.equalsIgnoreCase(stored) then
-        Relation(label, stored, true)
-      else Relation(stored, stored, false)
+      val alias = Option(table.getAlias)
+      alias.foreach { a =>
+        val listed = Option(a.getAliasColumns)
+        if listed.exists(!_.isEmpty) then unsupported(a)
+      }
+      alias
+        .flatMap(a => Option(a.getName))
+        .filter(l => l.nonEmpty && !l.equalsIgnoreCase(stored)) match
+        case Some(label) => Relation(label, stored, true)
+        case None => Relation(stored, stored, false)
     case other => unsupported(other)
 
   /** One registered table. An alias becomes the only qualifier for that input. */
@@ -657,7 +672,8 @@ private object SqlConvert:
     val found = relation(from)
     val rows = resolve(tables, found.stored)
     val ordinals = fieldsOf(rows).indices.toVector
-    val scopes = if found.aliased then Vector((found.name, ordinals)) else Vector.empty
+    val scopes =
+      if found.aliased then Vector((found.name, ordinals)) else Vector.empty[(String, Vector[Int])]
     Frame(rows, 0, Set(found.name), tables, scopes)
 
   private[sql] def resolve(

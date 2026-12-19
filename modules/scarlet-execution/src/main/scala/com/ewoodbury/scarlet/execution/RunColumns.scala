@@ -288,7 +288,7 @@ private[execution] object RunColumns:
         val width = math.max(query.conf.defaultShufflePartitions, 1)
         val par = math.max(query.conf.threadPoolSize, 1)
         val split =
-          if batch.length == 0 then Vector.empty
+          if batch.length == 0 then Vector.empty[ColumnBatch]
           else ColumnGroup.splitByKey(Vector(batch), out, 0, width, par)
         (0 until width).map { index =>
           val bucket = split.lift(index).getOrElse(ColumnSlices.empty(out))
@@ -489,7 +489,7 @@ private[execution] object RunColumns:
       fields <- scanFields(scan)
       if count > 0 && rows >= FoldRows && key != value && fusesAll(scan, steps)
       narrowed = NarrowPipeline.run(fields, emptyOf(fields), steps)._1
-      select = project.getOrElse(narrowed.indices.toVector.map(at => (at, narrowed(at).name)))
+      select = project.getOrElse(narrowed.zipWithIndex.map((f, at) => (at, f.name)))
       if select.forall((ordinal, _) => ordinal == key || ordinal == value)
       if Vector(key, value).forall(narrowed.lift(_).exists(_.kind == ColumnKind.Int32))
       sinks = inPieces(scan.partitions, query) { (slice, from, until) =>
@@ -501,8 +501,19 @@ private[execution] object RunColumns:
       if !sinks.exists(_.sawNull)
     yield
       val pairs = IntTopN.packedPairs(sinks.map(_.ranked), count)
-      val out = select.map((ordinal, name) => narrowed(ordinal).copy(name = name))
-      val columns = select.map((ordinal, _) => pairs.columns(if ordinal == key then 0 else 1))
+      val out = select.map { (ordinal, name) =>
+        narrowed
+          .lift(ordinal)
+          .getOrElse(
+            throw new IllegalStateException(s"column $ordinal outside width ${narrowed.size}"),
+          )
+          .copy(name = name)
+      }
+      val columns = select.map { (ordinal, _) =>
+        pairs.columns
+          .lift(if ordinal == key then 0 else 1)
+          .getOrElse(throw new IllegalStateException("missing packed pair column"))
+      }
       ColumnSlices.one(
         out,
         new ColumnBatch(out.map(_ => LogicalType.Int32), columns, pairs.length),
@@ -626,7 +637,7 @@ private[execution] object RunColumns:
       case Tree.Chain(Tree.Scan(scan), Vector(Piece.Narrow(steps))) => scanned(scan, steps)
       case _ if staged =>
         val parts = eval(tree, query)
-        ColumnSlices.fieldsOption(parts).map(fields => (parts, Vector.empty, fields))
+        ColumnSlices.fieldsOption(parts).map(fields => (parts, Vector.empty[Step], fields))
       case _ => None
 
   /** One side's per-key totals: each scan piece fills a tally on the one scheduler, then merge. */

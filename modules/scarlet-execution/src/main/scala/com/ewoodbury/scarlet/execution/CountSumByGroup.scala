@@ -114,7 +114,7 @@ private[execution] object CountSumByGroup:
           "expected an int, long, int-long, or string pair stack",
       )
     }
-    val longKey = fields.head.kind == ColumnKind.Int64
+    val longKey = fields.headOption.exists(_.kind == ColumnKind.Int64)
     val width = PhysicalPlanner.shuffleWidth
     val workers = PhysicalPlanner.parallelism
     fused(group) match
@@ -156,8 +156,8 @@ private[execution] object CountSumByGroup:
       width: Int,
       workers: Int,
   ): Vector[ColumnBatch] =
-    val longKey = fields.head.kind == ColumnKind.Int64
-    val measureKind = fields(1).kind
+    val longKey = fields.headOption.exists(_.kind == ColumnKind.Int64)
+    val measureKind = fields.lift(1).map(_.kind).getOrElse(ColumnKind.Int32)
     val empty =
       if longKey then ColumnBatches.emptyLongCountSums else ColumnBatches.emptyCountSums
     if parts.isEmpty then Vector.fill(width)(empty)
@@ -169,7 +169,10 @@ private[execution] object CountSumByGroup:
         table
       }
       publish(
-        tables.reduce((acc, table) => acc.merge(table)).emit(),
+        tables
+          .reduceOption((acc, table) => acc.merge(table))
+          .getOrElse(new WideGroup.Keys(!longKey, measureKind))
+          .emit(),
         width,
         workers,
         longKey,
@@ -224,7 +227,7 @@ private[execution] object CountSumByGroup:
       Seq(
         new ColumnBatch(
           Vector(LogicalType.Int32, LogicalType.Int32),
-          Vector(codes, part.columns(1)),
+          Vector(codes, columnAt(part, 1)),
           dict.length,
         ),
       ),
@@ -236,8 +239,8 @@ private[execution] object CountSumByGroup:
     val emittedKeys = ColumnHash.int32At(emitted, 0)
     stringCountSums(
       DictUtf8Column.of(dict.dictionary, emittedKeys.values, Validity.allValid(rows), rows),
-      emitted.columns(1),
-      emitted.columns(2),
+      columnAt(emitted, 1),
+      columnAt(emitted, 2),
       rows,
     )
 
@@ -252,7 +255,7 @@ private[execution] object CountSumByGroup:
     val codes = Int32Column.of(dict.codes, dict.validity, dict.length)
     val partials = new ColumnBatch(
       Vector(LogicalType.Int32, LogicalType.Int64, LogicalType.Int64),
-      Vector(codes, bucket.columns(1), bucket.columns(2)),
+      Vector(codes, columnAt(bucket, 1), columnAt(bucket, 2)),
       dict.length,
     )
     val counts = HashAggregate.sumInt64(partials, 0, 1)
@@ -261,13 +264,20 @@ private[execution] object CountSumByGroup:
     val mergedKeys = ColumnHash.int32At(counts, 0)
     stringCountSums(
       DictUtf8Column.of(dict.dictionary, mergedKeys.values, Validity.allValid(rows), rows),
-      counts.columns(1),
-      sums.columns(1),
+      columnAt(counts, 1),
+      columnAt(sums, 1),
       rows,
     )
 
+  private def columnAt(batch: ColumnBatch, ordinal: Int): Column =
+    batch.columns.lift(ordinal).getOrElse {
+      throw new IllegalStateException(
+        s"string count-sum column $ordinal outside width ${batch.columns.size}",
+      )
+    }
+
   private def dictAt(batch: ColumnBatch, ordinal: Int): DictUtf8Column =
-    batch.columns(ordinal) match
+    columnAt(batch, ordinal) match
       case column: DictUtf8Column => column
       case other =>
         throw new IllegalStateException(
@@ -300,7 +310,7 @@ private[execution] object CountSumByGroup:
     new ColumnBatch(
       Vector(LogicalType.Utf8Dict, LogicalType.Int64, LogicalType.Int64),
       Vector(
-        merged.columns(0),
+        columnAt(merged, 0),
         ColumnHash.int64At(merged, 1),
         Int64Column.of(sumValues, Validity.allValid(length), length),
       ),

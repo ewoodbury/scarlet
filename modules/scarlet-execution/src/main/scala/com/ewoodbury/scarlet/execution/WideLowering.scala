@@ -51,8 +51,7 @@ private[execution] object WideLowering:
       PhysicalPlanner.lower(plan, query).flatMap { op =>
         if (op.kind eq PhysicalOp.Kind.Columns) then
           fieldsOf(op).flatMap { fields =>
-            if (ordinal >= 0 && ordinal < fields.size) then Some((op, fields(ordinal).kind))
-            else None
+            fields.lift(ordinal).map(f => (op, f.kind))
           }
         else None
       }
@@ -95,7 +94,7 @@ private[execution] object WideLowering:
   private def columnKind(fields: Vector[ColumnField], ordinal: Int): Option[
     com.ewoodbury.scarlet.core.ColumnKind,
   ] =
-    if (ordinal >= 0 && ordinal < fields.size) then Some(fields(ordinal).kind) else None
+    fields.lift(ordinal).map(_.kind)
 
   private def schema(
       partitions: Seq[com.ewoodbury.scarlet.core.Partition[?]],

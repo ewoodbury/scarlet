@@ -104,7 +104,7 @@ private[execution] object CountByGroup:
     }
     val width = PhysicalPlanner.shuffleWidth
     val workers = PhysicalPlanner.parallelism
-    val intArm = fields.head.kind == ColumnKind.Int32
+    val intArm = fields.headOption.exists(_.kind == ColumnKind.Int32)
     fused(group) match
       case Some(merged) =>
         val published = publish(merged, fields, width, workers, intArm)
@@ -167,13 +167,19 @@ private[execution] object CountByGroup:
     if parts.isEmpty then Vector.fill(width)(emptyCounts(intArm))
     else
       val perChunk = math.max(1, (parts.length + workers - 1) / workers)
+      val keyKind = fields.headOption
+        .map(_.kind)
+        .getOrElse(if intArm then ColumnKind.Int32 else ColumnKind.Int64)
       val tables = MorselScheduler.map(parts.grouped(perChunk).toVector, workers) { (_, chunk) =>
-        val table = new WideGroup.Keys(intArm, fields.head.kind)
+        val table = new WideGroup.Keys(intArm, keyKind)
         table.absorb(chunk, 0, Vector(0))
         table
       }
       publish(
-        tables.reduce((acc, table) => acc.merge(table)).emit(),
+        tables
+          .reduceOption((acc, table) => acc.merge(table))
+          .getOrElse(new WideGroup.Keys(intArm, keyKind))
+          .emit(),
         fields,
         width,
         workers,
@@ -195,7 +201,12 @@ private[execution] object CountByGroup:
   ): Vector[ColumnBatch] =
     val narrowed = narrowCounts(merged, intArm)
     val out = Vector(
-      ColumnField("key", fields.head.kind),
+      ColumnField(
+        "key",
+        fields.headOption
+          .map(_.kind)
+          .getOrElse(if intArm then ColumnKind.Int32 else ColumnKind.Int64),
+      ),
       ColumnField("count", ColumnKind.Int32),
     )
     val split =

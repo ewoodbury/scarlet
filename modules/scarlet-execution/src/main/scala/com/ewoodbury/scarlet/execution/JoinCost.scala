@@ -28,13 +28,10 @@ private[execution] object JoinCost:
     case PhysicalOp.WideFilter(child, _, _) => knownRows(child)
     case PhysicalOp.WideProject(child, _, _) => knownRows(child)
     case PhysicalOp.Scan(_, partitions) =>
-      val sizes = partitions.iterator
-      var total = 0L
-      var known = true
-      while (known && sizes.hasNext) {
-        val size = sizes.next().data.knownSize
-        if (size < 0) then known = false
-        else total += size.toLong
+      partitions.foldLeft(Option(0L)) { (acc, part) =>
+        acc.flatMap { total =>
+          val size = part.data.knownSize
+          if size < 0 then None else Some(total + size.toLong)
+        }
       }
-      if (known) Some(total) else None
     case _ => None

@@ -104,9 +104,7 @@ private[sql] object SqlUnion:
   private def valueName(plain: PlainSelect): String =
     SqlConvert.itemsOf(plain) match
       case List(item) =>
-        val alias = item.getAlias
-        val name = if alias == null then null else alias.getName
-        if name != null && name.nonEmpty then name else "count"
+        Option(item.getAlias).flatMap(a => Option(a.getName)).filter(_.nonEmpty).getOrElse("count")
       case _ => "count"
 
   private def alignRight(

@@ -539,7 +539,7 @@ object ColumnExpr:
       .map(_ => ColumnKind.Int32)
 
   private def field(fields: Vector[ColumnField], ordinal: Int): Option[ColumnField] =
-    if (ordinal >= 0 && ordinal < fields.size) then Some(fields(ordinal)) else None
+    fields.lift(ordinal)
 
   private def numericKind(kind: ColumnKind): Boolean = rank(kind) > 0
 

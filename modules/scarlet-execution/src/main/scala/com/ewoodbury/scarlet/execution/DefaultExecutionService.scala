@@ -307,8 +307,13 @@ class DefaultExecutionService extends ExecutionService {
       }
     }
 
+  private def cellAt(row: WideRow, ordinal: Int): Cell =
+    row.cells.lift(ordinal).getOrElse {
+      throw new IllegalArgumentException(s"column $ordinal outside width ${row.cells.size}")
+    }
+
   private def addLongCell(total: Long, row: WideRow, ordinal: Int): Long =
-    row.cells(ordinal) match
+    cellAt(row, ordinal) match
       case Cell.Int64(value) => total + value
       case Cell.Null => total
       case other =>
@@ -351,13 +356,14 @@ class DefaultExecutionService extends ExecutionService {
     }
     seen.size.toLong
 
+  @SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
   private def noteDistinct(seen: mutable.HashSet[Cell], row: WideRow, ordinal: Int): Unit =
     val kind = row.fields.lift(ordinal).map(_.kind).getOrElse {
       throw new IllegalArgumentException(s"column $ordinal outside width ${row.fields.size}")
     }
     kind match
       case ColumnKind.Int32 | ColumnKind.Int64 | ColumnKind.Utf8 =>
-        row.cells(ordinal) match
+        cellAt(row, ordinal) match
           case Cell.Null => ()
           case cell =>
             val _ = seen.add(cell)
@@ -389,7 +395,7 @@ class DefaultExecutionService extends ExecutionService {
       .foldLeft((zero, false)) { (state, partition) =>
         partition.data.foldLeft(state) { (acc, row) =>
           val (best, seen) = acc
-          row.cells(ordinal) match
+          cellAt(row, ordinal) match
             case Cell.Null => acc
             case cell =>
               read.lift(cell) match
@@ -525,7 +531,7 @@ class DefaultExecutionService extends ExecutionService {
     if (n <= 0) Seq.empty
     else
       runPublic { query =>
-        Executor.act(plan, query, Executor.TypedAction.Take(n)).getOrElse {
+        Executor.act(plan, query, Executor.TypedAction.Take[A](n)).getOrElse {
           // First `n` rows of the split plan. Wrapping `it.take(n)` around `plan` first makes the
           // root opaque, and the row scheduler then publishes no child batch.
           if JoinedSum.matches(plan) then

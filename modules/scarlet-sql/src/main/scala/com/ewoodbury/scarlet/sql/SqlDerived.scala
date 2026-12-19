@@ -42,7 +42,7 @@ private object SqlDerived:
   /** A column list must match the inner width. The same names stay as they are. */
   private def rename(rows: DistCollection[WideRow], alias: Alias): DistCollection[WideRow] =
     val listed = alias.getAliasColumns
-    val columns = if listed == null then Vector.empty else listed.asScala.toVector
+    val columns = Option(listed).map(_.asScala.toVector).getOrElse(Vector.empty[Alias.AliasColumn])
     if columns.isEmpty then rows
     else
       val fields = SqlConvert.fieldsOf(rows)

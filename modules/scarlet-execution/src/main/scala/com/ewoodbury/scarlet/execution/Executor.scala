@@ -424,7 +424,7 @@ private[execution] object Executor:
       case scan: PhysicalOp.Scan
           if (if long then scan.sourceKind == PhysicalOp.Kind.LongPairs
               else scan.sourceKind == PhysicalOp.Kind.Pairs) =>
-        Some((scan, Vector.empty))
+        Some((scan, Vector.empty[PairOp]))
       case PhysicalOp.Filter(child, slot, predicate) =>
         pairOps(child, long).flatMap { (scan, ops) =>
           slotColumn(slot).map { column =>
@@ -476,13 +476,15 @@ private[execution] object Executor:
     tree match
       case Tree.Chain(_, pieces) if pieces.lastOption.exists(_.isInstanceOf[Piece.Narrow]) =>
         WideLowering.fieldsOf(child) match
-          case Some(fields) if used.forall(fields.isDefinedAt) =>
+          case Some(fields) =>
             val kept = used.distinct.sorted
-            val names = kept.map(fields(_).name)
-            if kept.size == fields.size || names.distinct.size != names.size then None
+            val chosen = kept.flatMap(o => fields.lift(o).map(o -> _.name))
+            val names = chosen.map(_._2)
+            if chosen.size != kept.size || kept.size == fields.size || names.distinct.size != names.size
+            then None
             else
               val at = kept.zipWithIndex.toMap
-              Some((addStep(tree, Step.Project(kept.zip(names))), at))
+              Some((addStep(tree, Step.Project(chosen)), at))
           case _ => None
       case _ => None
 
@@ -501,34 +503,31 @@ private[execution] object Executor:
   /**
    * The common API shape: every input column in order, then one-level computes under new names.
    */
-  @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.While"))
   private def appendSteps(
       fields: Vector[ColumnField],
       spec: Vector[(Expr, String)],
   ): Option[(Vector[Step], Vector[ColumnField])] =
     val width = fields.size
-    var ok = spec.size > width
-    var at = 0
-    while ok && at < width do
-      ok = spec(at) match
-        case (Expr.Col(from), name) => from == at && name.equals(fields(at).name)
-        case _ => false
-      at += 1
-    var known = fields
-    val steps = Vector.newBuilder[Step]
-    while ok && at < spec.size do
-      val (expr, name) = spec(at)
-      val step = Expr
-        .leaf(expr)
-        .filter(_ => name.nonEmpty && !known.exists(_.name.equals(name)))
-        .flatMap(compute => ColumnExpr.resultKind(compute, known).map(compute -> _))
-      step match
-        case Some((compute, kind)) =>
-          known = known :+ ColumnField(name, kind)
-          steps += Step.Compute(compute, name)
-        case None => ok = false
-      at += 1
-    Option.when(ok)((steps.result(), known))
+    val prefixMatches =
+      spec.size > width &&
+        spec.take(width).zip(fields).zipWithIndex.forall {
+          case (((Expr.Col(from), name), field), at) => from == at && name.equals(field.name)
+          case _ => false
+        }
+    if !prefixMatches then None
+    else
+      spec.drop(width).foldLeft(Option((Vector.empty[Step], fields))) {
+        case (Some((steps, known)), (expr, name)) =>
+          Expr
+            .leaf(expr)
+            .filter(_ => name.nonEmpty && !known.exists(_.name.equals(name)))
+            .flatMap(compute =>
+              ColumnExpr.resultKind(compute, known).map { kind =>
+                (steps :+ Step.Compute(compute, name), known :+ ColumnField(name, kind))
+              },
+            )
+        case (None, _) => None
+      }
 
   private def flatSteps(
       fields: Vector[ColumnField],
@@ -537,26 +536,31 @@ private[execution] object Executor:
     val width = fields.size
     val (computes, ats) = Expr.flatten(spec.map(_._1), width)
     val names = computes.indices.foldLeft(fields.map(_.name)) { (taken, k) =>
-      val wanted = spec.indices.find(i => ats(i) == width + k).map(spec(_)._2)
+      val wanted = ats.zip(spec).collectFirst { case (at, (_, name)) if at == width + k => name }
       val free = Iterator.from(0).map(n => s"$$t$k" + "$" * n).find(!taken.contains(_))
       taken :+ wanted
         .filter(name => name.nonEmpty && !taken.contains(name))
         .orElse(free)
         .getOrElse("")
     }
-    val all = computes.indices.foldLeft(Option(fields)) { (acc, k) =>
+    val computedNames = names.drop(width)
+    val all = computes.zip(computedNames).foldLeft(Option(fields)) { case (acc, (compute, name)) =>
       acc.flatMap { known =>
         ColumnExpr
-          .resultKind(computes(k), known)
-          .map(kind => known :+ ColumnField(names(width + k), kind))
+          .resultKind(compute, known)
+          .map(kind => known :+ ColumnField(name, kind))
       }
     }
     val select = ats.zip(spec.map(_._2))
     val whole = ats == names.indices.toVector && spec.map(_._2) == names
     all.filter(known => whole || legal(select, known)).map { known =>
-      val steps = computes.indices.toVector.map(k => Step.Compute(computes(k), names(width + k)))
+      val steps = computes.zip(computedNames).map((compute, name) => Step.Compute(compute, name))
       if whole then (steps, known)
-      else (steps :+ Step.Project(select), select.map((o, name) => known(o).copy(name = name)))
+      else
+        (
+          steps :+ Step.Project(select),
+          select.flatMap((o, name) => known.lift(o).map(_.copy(name = name))),
+        )
     }
 
   /** Distinct in-range ordinals; a repeated name is only one the input already repeats. */
@@ -564,7 +568,9 @@ private[execution] object Executor:
     spec.nonEmpty &&
       spec.forall((ordinal, name) => name.nonEmpty && ordinal >= 0 && ordinal < fields.size) &&
       spec.map(_._1).distinct.size == spec.size &&
-      spec.forall((ordinal, name) => spec.count(_._2 == name) == 1 || fields(ordinal).name == name)
+      spec.forall((ordinal, name) =>
+        spec.count(_._2 == name) == 1 || fields.lift(ordinal).exists(_.name == name),
+      )
 
   private def chain(tree: Tree, piece: Piece): Tree = tree match
     case Tree.Chain(input, pieces) => Tree.Chain(input, pieces :+ piece)
@@ -623,7 +629,9 @@ private[execution] object Executor:
           case _ => None
         val (rest, started) = (input, pieces.headOption) match
           case _ if folded.isDefined =>
-            folded.fold((pieces, Seq.empty))((used, parts) => (pieces.drop(used), parts))
+            folded.fold((pieces, Seq.empty[Partition[WideColumnExchange.ColumnSlice]]))(
+              (used, parts) => (pieces.drop(used), parts),
+            )
           case (Tree.Scan(scan), Some(Piece.Narrow(steps))) =>
             (pieces.drop(1), narrowSlices(scan.partitions, steps, query))
           case (Tree.Scan(scan), _) =>
@@ -736,10 +744,11 @@ private[execution] object Executor:
   private[execution] def inPieces[B](inputs: Seq[Partition[?]], query: QueryContext)(
       f: (WideColumnExchange.ColumnSlice, Int, Int) => B,
   ): Seq[Vector[B]] =
-    var rows = 0L
-    inputs.foreach(_.data match
-      case table: WideColumns => rows += table.length
-      case _ => ())
+    val rows = inputs.iterator
+      .map(_.data match
+        case table: WideColumns => table.length.toLong
+        case _ => 0L)
+      .sum
     val span = math.max(PieceRows.toLong, rows / math.max(query.conf.threadPoolSize, 1) + 1)
     def whole(part: Partition[?]) =
       WideColumnExchange.slicesOf(part).map(slice => f(slice, 0, slice.batch.length))

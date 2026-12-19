@@ -37,7 +37,7 @@ private object SqlFrom:
   private final case class Chain(frame: SqlConvert.Frame, sides: Vector[Side])
 
   /** The joined rows, and the where clause after a comma join took its equality. */
-  private[sql] final case class Read(frame: SqlConvert.Frame, where: Expression)
+  private[sql] final case class Read(frame: SqlConvert.Frame, where: Option[Expression])
 
   /**
    * The same joins. A comma join consumes one where-clause equality, and that equality is not
@@ -57,7 +57,7 @@ private object SqlFrom:
     val list = if joins == null then Nil else joins.asScala.toList
     val pending = if where == null then Nil else conjuncts(where)
     val (chain, rest) = foldJoins(start, list, tables, pending)
-    val kept = if sameList(rest, pending) then where else combine(rest)
+    val kept = if sameList(rest, pending) then Option(where) else combine(rest)
     val frame =
       if chain.sides.exists(_.aliased) then
         chain.frame.copy(scopes = chain.sides.map(side => (side.name, side.ordinals)))
@@ -220,8 +220,9 @@ private object SqlFrom:
   ): Chain =
     val (leftKey, rightKey) = equiKeys(equation, chain, rightName, rightFields)
     val leftFields = SqlConvert.fieldsOf(chain.frame.rows)
-    val leftKind = leftFields(leftKey).kind
-    val rightKind = rightFields(rightKey).kind
+    val leftKind = leftFields.lift(leftKey).map(_.kind).getOrElse(SqlConvert.unsupported(equation))
+    val rightField = rightFields.lift(rightKey).getOrElse(SqlConvert.unsupported(equation))
+    val rightKind = rightField.kind
     if !joinKey(leftKind) || !joinKey(rightKind) then
       throw new IllegalArgumentException("a join key must be an int, a long, or a decimal")
     val outer = join.isLeft || join.isOuter
@@ -238,7 +239,7 @@ private object SqlFrom:
       ._2
     val survived =
       if outer then leftFrame.keptKeys
-      else leftFrame.keptKeys :+ (rightName, rightFields(rightKey).name, leftKey)
+      else leftFrame.keptKeys :+ (rightName, rightField.name, leftKey)
     Chain(
       SqlConvert.Frame(
         joined,
@@ -505,17 +506,17 @@ private object SqlFrom:
   private def sameList(left: List[Expression], right: List[Expression]): Boolean =
     left.corresponds(right)((one, other) => one eq other)
 
-  private def combine(parts: List[Expression]): Expression = parts match
-    case Nil => null
-    case one :: Nil => one
+  private def combine(parts: List[Expression]): Option[Expression] = parts match
+    case Nil => None
+    case one :: Nil => Some(one)
     case head :: tail =>
-      tail.foldLeft(head: Expression)((left, right) => new AndExpression(left, right))
+      Some(tail.foldLeft(head: Expression)((left, right) => new AndExpression(left, right)))
 
-  private def combineOr(parts: List[Expression]): Expression = parts match
-    case Nil => null
-    case one :: Nil => one
+  private def combineOr(parts: List[Expression]): Option[Expression] = parts match
+    case Nil => None
+    case one :: Nil => Some(one)
     case head :: tail =>
-      tail.foldLeft(head: Expression)((left, right) => new OrExpression(left, right))
+      Some(tail.foldLeft(head: Expression)((left, right) => new OrExpression(left, right)))
 
   /**
    * One OR, and only one, whose every arm contains the same equality into this table. That
@@ -549,7 +550,7 @@ private object SqlFrom:
   private def agree(pairs: List[(EqualsTo, Expression)]): Option[(EqualsTo, Expression)] =
     pairs match
       case (equation, _) :: tail if tail.forall((other, _) => sameEquation(equation, other)) =>
-        Some((equation, combineOr(pairs.map { case (_, arm) => arm })))
+        combineOr(pairs.map { case (_, arm) => arm }).map(combined => (equation, combined))
       case _ => None
 
   private def peelEquality(
@@ -564,7 +565,7 @@ private object SqlFrom:
       case Some(equation) =>
         parts.patch(found, Nil, 1) match
           case Nil => None
-          case kept => Some((equation, combine(kept)))
+          case kept => combine(kept).map(combined => (equation, combined))
       case None => None
 
   private def orArms(expr: Expression): List[Expression] = SqlConvert.unwrap(expr) match
@@ -723,9 +724,7 @@ private object SqlFrom:
       SqlConvert.schema(frame).exists(field => field.name.equalsIgnoreCase(name))
 
   private def qualifierOf(column: Column): Option[String] =
-    val table = column.getTable
-    val name = if table == null then null else table.getName
-    if name == null || name.isEmpty then None else Some(name)
+    Option(column.getTable).flatMap(t => Option(t.getName)).filter(_.nonEmpty)
 
   private def inFrame(frame: SqlConvert.Frame, name: String): Boolean =
     frame.names.exists(known => known.equalsIgnoreCase(name))
@@ -821,10 +820,8 @@ private object SqlFrom:
     if name == null then None
     else if frame.scopes.nonEmpty then scoped(frame, column, name)
     else
-      val table = column.getTable
-      val qualifier = if table == null then null else table.getName
-      if qualifier != null && !frame.names.exists(known => known.equalsIgnoreCase(qualifier)) then
-        None
+      val qualifier = Option(column.getTable).flatMap(t => Option(t.getName))
+      if qualifier.exists(q => !frame.names.exists(known => known.equalsIgnoreCase(q))) then None
       else
         val found = SqlConvert.schema(frame).indexWhere(field => field.name.equalsIgnoreCase(name))
         if found >= 0 then Some(found) else keptHit(frame, column, name)

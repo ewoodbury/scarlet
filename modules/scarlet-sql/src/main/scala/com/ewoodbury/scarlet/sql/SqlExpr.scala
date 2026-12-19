@@ -205,9 +205,10 @@ private object SqlExpr:
 
   private def lengthOf(function: Function, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     if !length(function) then SqlConvert.unsupported(function)
-    val args = SqlConvert.arguments(function)
-    if args.size != 1 then SqlConvert.unsupported(function)
-    val (placed, ordinal) = side(args.head, frame)
+    val arg = SqlConvert.arguments(function) match
+      case List(only) => only
+      case _ => SqlConvert.unsupported(function)
+    val (placed, ordinal) = side(arg, frame)
     placed.bind(ColumnExpr.Len(ordinal))
 
   private def binary(
