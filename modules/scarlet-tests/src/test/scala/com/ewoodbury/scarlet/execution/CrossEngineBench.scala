@@ -113,10 +113,10 @@ object CrossEngineBench:
       traceLowering: Boolean,
   )
 
-  private final case class Built(action: () => Any, encodeMs: Double, plan: Plan[_])
+  private final case class Built(action: () => Any, encodeMs: Double, plan: Plan[?])
 
   /** `action` is the timed body. `plan` is the plan that body runs, used to name the arm. */
-  private final case class Armed(action: () => Any, plan: Plan[_])
+  private final case class Armed(action: () => Any, plan: Plan[?])
 
   private final case class Sample(
       p50Ms: Double,
@@ -468,7 +468,7 @@ object CrossEngineBench:
       rows: Int,
       filters: Int,
       nulls: Boolean,
-  ): Plan[_] =
+  ): Plan[?] =
     build(name, Settings(rows, filters, nulls, None, 0, 0, false, false)).plan
 
   /** [[armOf]] of [[scoredPlan]]. `None` is `row`. */
@@ -485,7 +485,7 @@ object CrossEngineBench:
    * and the plan stays empty. A plan that lowers prints nothing. The flag is off again before
    * warmup.
    */
-  private def traceRefusal(plan: Plan[_]): Unit =
+  private def traceRefusal(plan: Plan[?]): Unit =
     val saved = ScarletConf.get
     ScarletConf.set(saved.copy(traceLowering = true))
     try
@@ -496,7 +496,7 @@ object CrossEngineBench:
    * Physical shape when [[PhysicalPlanner]] accepts `plan`. `None` is the row path, including a
    * lowered tree whose layout is invalid. This does not run the plan.
    */
-  private[execution] def armOf(plan: Plan[_]): Option[String] =
+  private[execution] def armOf(plan: Plan[?]): Option[String] =
     PhysicalPlanner.partitioning(plan) match
       case None => None
       case Some(_) => PhysicalPlanner.lower(plan).map(_.shape)

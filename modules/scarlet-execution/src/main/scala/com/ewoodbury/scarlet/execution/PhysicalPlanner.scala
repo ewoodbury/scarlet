@@ -439,9 +439,9 @@ object PhysicalPlanner:
    * ordinal of the pair columns the bridge publishes, and only a [[CountByGroup]] group is.
    */
   private def countPickProjection(
-      source: Plan[_],
+      source: Plan[?],
       ordinal: Int,
-      lowerChild: Plan[_] => Option[PhysicalOp],
+      lowerChild: Plan[?] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
     source match
       case Plan.RelOp(Rel.Aggregate(Rel.ElemScan(_), Vector(0), _, None), Vector(_)) =>
@@ -487,7 +487,7 @@ object PhysicalPlanner:
         case _ => false
     }
 
-  private def columnScan(parts: Seq[Partition[_]], fields: Vector[ColumnField]): PhysicalOp =
+  private def columnScan(parts: Seq[Partition[?]], fields: Vector[ColumnField]): PhysicalOp =
     val rows = rowsOf(parts)
     val table =
       if WidePack.unique(fields) then WidePack.toColumns(rows, fields)
@@ -498,10 +498,10 @@ object PhysicalPlanner:
     case PhysicalOp.Scan(_, parts) => emptyParts(parts)
     case _ => false
 
-  private def emptyParts(parts: Seq[Partition[_]]): Boolean =
+  private def emptyParts(parts: Seq[Partition[?]]): Boolean =
     parts.forall(part => !part.data.iterator.hasNext)
 
-  private def rowsOf(parts: Seq[Partition[_]]): Vector[WideRow] =
+  private def rowsOf(parts: Seq[Partition[?]]): Vector[WideRow] =
     parts.iterator.flatMap(part => WidePack.rowsOf(part.data)).toVector
 
   private def refused(rel: Rel): IllegalArgumentException =
@@ -533,7 +533,7 @@ object PhysicalPlanner:
    * string key sort, and only when that key column is fully present. A join, aggregate, or
    * projection above a sort stays on the row path.
    */
-  private def lowerChild(plan: Plan[_]): Option[PhysicalOp] =
+  private def lowerChild(plan: Plan[?]): Option[PhysicalOp] =
     lowerPlan(plan).filter(PlanSort.acceptsAsChild)
 
   /**
@@ -541,10 +541,10 @@ object PhysicalPlanner:
    * `(k, count, sum)` is not the plan's `(Int, Long)` element, so a lowered set op would decode
    * wide rows as the element.
    */
-  private def setOpChildren(left: Plan[_], right: Plan[_]): Boolean =
+  private def setOpChildren(left: Plan[?], right: Plan[?]): Boolean =
     !JoinedSum.matches(left) && !JoinedSum.matches(right)
 
-  private def lowerPlanNode(plan: Plan[_]): Option[PhysicalOp] = plan match
+  private def lowerPlanNode(plan: Plan[?]): Option[PhysicalOp] = plan match
     // A typed union stores the kindless node over two element scans, the shape SQL writes for
     // UNION ALL. A wide union keeps wide rel inputs and lowers through [[PhysicalPlanner]].
     case Plan.RelOp(Rel.Union(Rel.ElemScan(_), Rel.ElemScan(_)), Vector(left, right)) =>
@@ -790,10 +790,10 @@ object PhysicalPlanner:
    * invalid. `ScarletConf.traceLowering` prints one line when this returns `None`. The flag is off
    * by default, and the line is not built then.
    */
-  def lower(plan: Plan[_]): Option[PhysicalOp] =
+  def lower(plan: Plan[?]): Option[PhysicalOp] =
     lower(plan, QueryContext.compatibility)
 
-  def lower(plan: Plan[_], query: QueryContext): Option[PhysicalOp] =
+  def lower(plan: Plan[?], query: QueryContext): Option[PhysicalOp] =
     inQuery(query) {
       val conf = query.conf
       if (!conf.columnarExecution) then None
@@ -808,9 +808,9 @@ object PhysicalPlanner:
    * `(Int, Int)` throws [[ColumnarFallback]] when the scan unboxes it. [[lower]] does not use this
    * peel.
    */
-  private[execution] def peelPairOps(plan: Plan[_]): (Plan[_], List[PairStep]) =
+  private[execution] def peelPairOps(plan: Plan[?]): (Plan[?], List[PairStep]) =
     @tailrec
-    def collect(current: Plan[_], steps: List[PairStep]): (Plan[_], List[PairStep]) =
+    def collect(current: Plan[?], steps: List[PairStep]): (Plan[?], List[PairStep]) =
       current match
         case Plan.FilterOp(_, _) | Plan.RelOp(Rel.FilterOpaque(_, _, Some(_)), _) =>
           val (child, kept) = PredicatePlan.pairKeeps(current)
@@ -831,10 +831,10 @@ object PhysicalPlanner:
    * as `FilterRow`, `FilterKey`, `FilterValue`, or `MapPair`. The peel runs a map that stays
    * `(Int, Int)`. A type-changing pair map keeps this peel label, and its run returns `None`.
    */
-  def groupedSumPeel(plan: Plan[_]): Option[String] =
+  def groupedSumPeel(plan: Plan[?]): Option[String] =
     groupedSumPeel(plan, QueryContext.compatibility)
 
-  def groupedSumPeel(plan: Plan[_], query: QueryContext): Option[String] =
+  def groupedSumPeel(plan: Plan[?], query: QueryContext): Option[String] =
     GroupedSumPeel.of(plan, query)
 
   /**
@@ -843,10 +843,10 @@ object PhysicalPlanner:
    * are `Int` or null is still a pair. The boxed scan keeps that null absent for grouped sum and
    * for the other actions that encode the same source.
    */
-  private[execution] def groupedPairSource(source: Plan.Source[_]): Boolean =
+  private[execution] def groupedPairSource(source: Plan.Source[?]): Boolean =
     PlanNarrow.classify(source).contains(PhysicalOp.Kind.Pairs) || nullablePairWitness(source)
 
-  private def nullablePairWitness(source: Plan.Source[_]): Boolean =
+  private def nullablePairWitness(source: Plan.Source[?]): Boolean =
     val values = source.partitions.iterator.flatMap(_.data.iterator)
     source.descriptor match
       case Plan.SourceDescriptor.Unknown =>
@@ -863,7 +863,7 @@ object PhysicalPlanner:
         false
 
   private[execution] def accepted(
-      plan: Plan[_],
+      plan: Plan[?],
       query: QueryContext,
   ): Option[PhysicalOp] =
     lower(plan, query).filter(op => PlanInfo.infoOf(op).invalidReason.isEmpty)
@@ -875,7 +875,7 @@ object PhysicalPlanner:
    * partitions, and `take` decodes that prefix. `take` must not read one partition of a wide op
    * and present it as the result.
    */
-  private def lowerPlan(plan: Plan[_]): Option[PhysicalOp] =
+  private def lowerPlan(plan: Plan[?]): Option[PhysicalOp] =
     val (peeled, steps) = PlanNarrow.elementSteps(plan, Int.MaxValue)
     // A map or filter peels off a typed aggregate or a typed sort and leaves the rel as the base.
     steps match
@@ -893,7 +893,7 @@ object PhysicalPlanner:
    * [[PlanSort.lowerString]], not [[lowerChild]]. A null key, a stack of two, a slot filter, and
    * every non-sort base return `None` or use [[lowerSteps]].
    */
-  private def filterOverKeySort(base: Plan[_], predicate: AnyRef): Option[PhysicalOp] = base match
+  private def filterOverKeySort(base: Plan[?], predicate: AnyRef): Option[PhysicalOp] = base match
     case Plan.RelOp(Rel.Sort(_, _, Some(kind)), Vector(source)) if keySortPresent(kind, source) =>
       PlanSort
         .lowerKind(kind, source, lowerPlan)
@@ -915,7 +915,7 @@ object PhysicalPlanner:
    * is checked row by row, the same walk as [[nullablePairWitness]] on the strict side. A string
    * pair has no owned descriptor. A null key is false. A map under the sort is false.
    */
-  private def presentSortKey(plan: Plan[_], kind: PhysicalOp.Kind): Boolean = plan match
+  private def presentSortKey(plan: Plan[?], kind: PhysicalOp.Kind): Boolean = plan match
     case source: Plan.Source[_] =>
       if (!PlanNarrow.classify(source).contains(kind)) then false
       else presentSourceKey(source, kind)
@@ -924,7 +924,7 @@ object PhysicalPlanner:
       presentSortKey(child, kind)
     case _ => false
 
-  private def presentSourceKey(source: Plan.Source[_], kind: PhysicalOp.Kind): Boolean =
+  private def presentSourceKey(source: Plan.Source[?], kind: PhysicalOp.Kind): Boolean =
     (kind, source.descriptor) match
       case (PhysicalOp.Kind.Pairs, Plan.SourceDescriptor.Pairs) => true
       case (PhysicalOp.Kind.LongPairs, Plan.SourceDescriptor.LongPairs) => true
@@ -946,5 +946,5 @@ object PhysicalPlanner:
         case _ => false
     case _ => false
 
-  private def lowerSteps(base: Plan[_], steps: List[ElementStep]): Option[PhysicalOp] =
+  private def lowerSteps(base: Plan[?], steps: List[ElementStep]): Option[PhysicalOp] =
     lowerChild(base).flatMap(child => PlanNarrow.lowerElementSteps(child, steps))

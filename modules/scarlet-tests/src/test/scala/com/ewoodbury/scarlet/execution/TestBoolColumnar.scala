@@ -167,7 +167,7 @@ class TestBoolColumnar
     agree(emptied.take(5))
     ()
 
-  private def assertColumnar(plan: Plan[_]): Unit =
+  private def assertColumnar(plan: Plan[?]): Unit =
     PhysicalPlanner.partitioning(plan).isDefined shouldBe true
     TypedActs.tryRun(plan).isDefined shouldBe true
     TypedActs.tryCount(plan).isDefined shouldBe true
@@ -176,7 +176,7 @@ class TestBoolColumnar
     TypedActs.trySumLong(plan) shouldBe Option.empty[Long]
     TypedActs.trySumDouble(plan) shouldBe Option.empty[Double]
 
-  private def assertRow(plan: Plan[_]): Unit =
+  private def assertRow(plan: Plan[?]): Unit =
     PhysicalPlanner.partitioning(plan).isDefined shouldBe false
     TypedActs.tryRun(plan).isDefined shouldBe false
     TypedActs.tryCount(plan).isDefined shouldBe false

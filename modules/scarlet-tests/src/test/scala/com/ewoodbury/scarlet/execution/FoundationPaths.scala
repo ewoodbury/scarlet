@@ -36,7 +36,7 @@ trait FoundationPaths
   protected def widened: DistCollection[(Int, Long)] =
     intPairs.mapValues[Int, Int, Long]((value: Int) => value.toLong)
 
-  protected def lowered(plan: Plan[_]): PhysicalOp =
+  protected def lowered(plan: Plan[?]): PhysicalOp =
     PhysicalPlanner.lower(plan, QueryContext.compatibility).getOrElse(fail("plan did not lower"))
 
   /** Columnar execution on for one collect, then the previous conf. */

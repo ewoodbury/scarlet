@@ -15,8 +15,8 @@ import com.ewoodbury.scarlet.execution.schema.*
 private[execution] object PlanAggregate:
 
   def planCount(
-      source: Plan[_],
-      lowerChild: Plan[_] => Option[PhysicalOp],
+      source: Plan[?],
+      lowerChild: Plan[?] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
     kept(
       source,
@@ -42,9 +42,9 @@ private[execution] object PlanAggregate:
     ),
   )
   def planReduce(
-      source: Plan[_],
+      source: Plan[?],
       reducer: AnyRef,
-      lowerChild: Plan[_] => Option[PhysicalOp],
+      lowerChild: Plan[?] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
     val seen = witness(reducer)
     kept(source, lowerChild, Operator.ReduceByKey, seen, AggKind.ReduceByKey(reducer)) { child =>
@@ -74,8 +74,8 @@ private[execution] object PlanAggregate:
   ): Option[KernelChoice] = ask(op, operator, reducer, Vector.empty)
 
   private def kept(
-      source: Plan[_],
-      lowerChild: Plan[_] => Option[PhysicalOp],
+      source: Plan[?],
+      lowerChild: Plan[?] => Option[PhysicalOp],
       operator: Operator,
       reducer: ReducerWitness,
       kind: AggKind,
@@ -349,8 +349,8 @@ private[execution] object PlanAggregate:
   private val MinimumStack = 2
 
   def admit(
-      source: Plan[_],
-      lowerChild: Plan[_] => Option[PhysicalOp],
+      source: Plan[?],
+      lowerChild: Plan[?] => Option[PhysicalOp],
       operator: Operator,
       reducer: ReducerWitness,
       kind: AggKind,
@@ -371,8 +371,8 @@ private[execution] object PlanAggregate:
    * [[scala.None]], and the plan stays on the row path.
    */
   def groupChild(
-      source: Plan[_],
-      lowerChild: Plan[_] => Option[PhysicalOp],
+      source: Plan[?],
+      lowerChild: Plan[?] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
     val (slots, under) = peel(source, Nil)
     if (slots.length < MinimumStack) then None
@@ -388,8 +388,8 @@ private[execution] object PlanAggregate:
    */
   @SuppressWarnings(Array("org.wartremover.warts.Any", "org.wartremover.warts.AsInstanceOf"))
   private def mapped(
-      plan: Plan[_],
-      lowerChild: Plan[_] => Option[PhysicalOp],
+      plan: Plan[?],
+      lowerChild: Plan[?] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
     plan match
       case Plan.RelOp(
@@ -444,9 +444,9 @@ private[execution] object PlanAggregate:
   /** Outside slot first. A whole-row filter stops the walk, so that predicate is not dropped. */
   @tailrec
   private def peel(
-      plan: Plan[_],
+      plan: Plan[?],
       slots: List[(PhysicalOp.Slot, AnyRef)],
-  ): (List[(PhysicalOp.Slot, AnyRef)], Plan[_]) =
+  ): (List[(PhysicalOp.Slot, AnyRef)], Plan[?]) =
     plan match
       case Plan.RelOp(Rel.FilterOpaque(_, keep, Some(ColumnPick.Key)), Vector(source)) =>
         peel(source, (PhysicalOp.Slot.Key, keep) :: slots)
@@ -494,8 +494,8 @@ private[execution] object PlanAggregate:
    * column is [[PhysicalOp.Kind.Longs]]. A string key column is [[PhysicalOp.Kind.Strings]].
    */
   def groupKeys(
-      source: Plan[_],
-      lowerChild: Plan[_] => Option[PhysicalOp],
+      source: Plan[?],
+      lowerChild: Plan[?] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
     lowerChild(source) match
       case Some(child) if tagged(child, Operator.Keys) && PairKinds.accepts(child.kind) =>
@@ -515,9 +515,9 @@ private[execution] object PlanAggregate:
 
   /** `keys` when `ordinal` is 0, `values` when `ordinal` is 1. Both use [[tagged]]. */
   def project(
-      source: Plan[_],
+      source: Plan[?],
       ordinal: Int,
-      lowerChild: Plan[_] => Option[PhysicalOp],
+      lowerChild: Plan[?] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
     val operator = operatorFor(ordinal)
     lowerChild(source) match

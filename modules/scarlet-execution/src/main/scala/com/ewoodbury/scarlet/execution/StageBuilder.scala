@@ -31,7 +31,7 @@ object StageBuilder:
    */
   case class StageInfo(
       id: StageId,
-      stage: Stage[_, _],
+      stage: Stage[?, ?],
       inputSources: Seq[InputSource], // What this stage reads from
       isShuffleStage: Boolean,
       /** For shuffle stages, the wide operation this stage executes. */
@@ -45,7 +45,7 @@ object StageBuilder:
    * Represents where a stage gets its input data from.
    */
   sealed trait InputSource
-  case class SourceInput(partitions: Seq[Partition[_]]) extends InputSource
+  case class SourceInput(partitions: Seq[Partition[?]]) extends InputSource
 
   /**
    * Side tag to disambiguate multi-input wide operations (e.g., join/cogroup).
@@ -319,14 +319,14 @@ object StageBuilder:
       plan: Plan[A],
       builderMap: mutable.Map[StageId, StageDraft],
       dependencies: mutable.Map[StageId, mutable.Set[StageId]],
-  ): (StageId, Option[Plan[_]]) = {
+  ): (StageId, Option[Plan[?]]) = {
     def stageJoin(
-        left: Plan[_],
-        right: Plan[_],
+        left: Plan[?],
+        right: Plan[?],
         strategy: Option[Plan.JoinStrategy],
         kind: WideOpKind,
         wideOp: SimpleWideOpMeta => WideOp,
-    ): (StageId, Option[Plan[_]]) =
+    ): (StageId, Option[Plan[?]]) =
       StageBuilderParts.buildJoinStage(
         ctx,
         left,
@@ -340,7 +340,7 @@ object StageBuilder:
       )
 
     // A narrow node appends its operation to its source's stage.
-    def narrow(source: Plan[_]): (StageId, Option[Plan[_]]) =
+    def narrow(source: Plan[?]): (StageId, Option[Plan[?]]) =
       val (sourceStageId, _) = buildStagesFromPlan(ctx, source, builderMap, dependencies)
       val resultId =
         appendOperation(ctx, sourceStageId, Operation.fromPlan(plan), builderMap, dependencies)
@@ -545,7 +545,7 @@ object StageBuilder:
               ctx,
               pairs,
               (pair: (Int, Int)) => (pair._2, pair._1),
-              Ordering.Tuple2(Ordering.Int.reverse, Ordering.Int),
+              Ordering.Tuple2(using Ordering.Int.reverse, Ordering.Int),
               sort,
               builderMap,
               dependencies,
@@ -578,7 +578,7 @@ object StageBuilder:
               ctx,
               pairs,
               SortStages.longValueKey,
-              Ordering.Tuple2(Ordering.Long.reverse, Ordering.Long),
+              Ordering.Tuple2(using Ordering.Long.reverse, Ordering.Long),
               sort,
               builderMap,
               dependencies,
@@ -589,7 +589,7 @@ object StageBuilder:
               ctx,
               pairs,
               SortStages.stringValueKey,
-              Ordering.Tuple2(Ordering.Int.reverse, Ordering.String),
+              Ordering.Tuple2(using Ordering.Int.reverse, Ordering.String),
               sort,
               builderMap,
               dependencies,
@@ -611,7 +611,7 @@ object StageBuilder:
               ctx,
               pairs,
               SortStages.intLongValueKey,
-              Ordering.Tuple2(Ordering.Long.reverse, Ordering.Int),
+              Ordering.Tuple2(using Ordering.Long.reverse, Ordering.Int),
               sort,
               builderMap,
               dependencies,
@@ -797,13 +797,13 @@ object StageBuilder:
    */
   private def hashKeyed(
       ctx: BuildContext,
-      source: Plan[_],
-      plan: Plan[_],
+      source: Plan[?],
+      plan: Plan[?],
       local: Operation[Any, Any],
       wide: SimpleWideOpMeta => WideOp,
       builderMap: mutable.Map[StageId, StageDraft],
       dependencies: mutable.Map[StageId, mutable.Set[StageId]],
-  ): (StageId, Option[Plan[_]]) =
+  ): (StageId, Option[Plan[?]]) =
     attachKeyed(
       ctx,
       source,
@@ -823,13 +823,13 @@ object StageBuilder:
    */
   private def attachKeyed(
       ctx: BuildContext,
-      source: Plan[_],
-      plan: Plan[_],
+      source: Plan[?],
+      plan: Plan[?],
       local: Operation[Any, Any],
       wide: Int => WideOp,
       builderMap: mutable.Map[StageId, StageDraft],
       dependencies: mutable.Map[StageId, mutable.Set[StageId]],
-  ): (StageId, Option[Plan[_]]) =
+  ): (StageId, Option[Plan[?]]) =
     val (sourceStageId, _) = buildStagesFromPlan(ctx, source, builderMap, dependencies)
     val src = builderMap(sourceStageId)
     val partitions = ctx.query.conf.defaultShufflePartitions

@@ -529,7 +529,7 @@ class TestProjectedSlotCountSum
   private def groups(counted: DistCollection[(Int, Int, Long)]): Map[Int, (Int, Long)] =
     counted.collect().map { case (key, count, sum) => key -> (count, sum) }.toMap
 
-  private def shape(collection: DistCollection[_]): String =
+  private def shape(collection: DistCollection[?]): String =
     PhysicalPlanner
       .lower(collection.plan)
       .map(_.shape)

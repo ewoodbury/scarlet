@@ -191,7 +191,7 @@ class TestRightOuterColumnar extends OneSidedOuterSuite(OuterSide.Right):
     )
 
   /** Published `(key, left, right)` batches, after the value-column swap. */
-  private def published(plan: Plan[_]): (Vector[ColumnBatch], AbsentSide) =
+  private def published(plan: Plan[?]): (Vector[ColumnBatch], AbsentSide) =
     val op = PhysicalPlanner.lower(plan).getOrElse(fail("right outer did not lower"))
     RunColumns.interpret(op) match
       case Executor.Columns.Outer(parts, absent) => (parts, absent)

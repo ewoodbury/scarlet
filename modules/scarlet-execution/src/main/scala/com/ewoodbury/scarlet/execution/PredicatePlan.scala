@@ -185,7 +185,7 @@ private[execution] object PredicatePlan:
    * The physical child only carries [[PhysicalOp.Kind.Pairs]] so [[compile]] can read the slots.
    * It is not interpreted. The returned plan is [[childOf]]'s source.
    */
-  private[execution] def pairKeeps(plan: Plan[_]): (Plan[_], Vector[PairStep]) =
+  private[execution] def pairKeeps(plan: Plan[?]): (Plan[?], Vector[PairStep]) =
     val compiled = compile(pairStack(plan)).getOrElse(missingStack)
     (filterBase(plan), pairSteps(compiled).getOrElse(missingStack))
 
@@ -248,7 +248,7 @@ private[execution] object PredicatePlan:
     case Some(Compiled(atoms)) if atoms.nonEmpty => atoms.last
     case _ => missingFilter
 
-  private def pairStack(plan: Plan[_]): PhysicalOp = plan match
+  private def pairStack(plan: Plan[?]): PhysicalOp = plan match
     case Plan.FilterOp(source, keep) =>
       PhysicalOp.Filter(pairStack(source), PhysicalOp.Slot.Row, keep)
     case Plan.RelOp(Rel.FilterOpaque(_, keep, Some(ColumnPick.Key)), Vector(source)) =>
@@ -258,7 +258,7 @@ private[execution] object PredicatePlan:
     case _ => PhysicalOp.Scan(PhysicalOp.Kind.Pairs, Seq.empty)
 
   @tailrec
-  private def filterBase(plan: Plan[_]): Plan[_] = plan match
+  private def filterBase(plan: Plan[?]): Plan[?] = plan match
     case Plan.FilterOp(source, _) => filterBase(source)
     case Plan.RelOp(Rel.FilterOpaque(_, _, Some(_)), Vector(source)) => filterBase(source)
     case _ => plan
@@ -548,8 +548,8 @@ private[execution] object PredicatePlan:
   private def requireSpecialized(
       predicate: Any,
       specialized: String,
-      argument: Class[_],
-      result: Class[_],
+      argument: Class[?],
+      result: Class[?],
   ): Unit =
     if (!declaresSpecialized(predicate, specialized, argument, result)) then
       rejectPredicate(predicate)
@@ -557,8 +557,8 @@ private[execution] object PredicatePlan:
   private def declaresSpecialized(
       predicate: Any,
       specialized: String,
-      argument: Class[_],
-      result: Class[_],
+      argument: Class[?],
+      result: Class[?],
   ): Boolean =
     predicate.getClass.getDeclaredMethods.exists { method =>
       !method.isBridge &&

@@ -471,7 +471,7 @@ class TestSelectionStringJoin
   private def keepNull(key: String): Boolean =
     BatchCodec.isAbsent(key) || keepKey(key)
 
-  private def selectionOf(plan: Plan[_]): Option[Vector[Selected]] =
+  private def selectionOf(plan: Plan[?]): Option[Vector[Selected]] =
     PhysicalPlanner.lower(plan) match
       case Some(op) => FilterChain.selected(op, None, false, Set(0, 1))
       case None => fail("expected a columnar plan")

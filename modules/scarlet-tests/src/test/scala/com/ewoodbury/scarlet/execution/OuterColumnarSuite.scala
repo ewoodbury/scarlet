@@ -40,7 +40,7 @@ abstract class OuterColumnarSuite(joinName: String)
     ()
 
   protected def assertOuterBits(
-      plan: Plan[_],
+      plan: Plan[?],
       absent: AbsentSide,
       expected: Seq[(Option[Int], Option[Int], Option[Int])],
   ): Seq[(Option[Int], Option[Int], Option[Int])] =

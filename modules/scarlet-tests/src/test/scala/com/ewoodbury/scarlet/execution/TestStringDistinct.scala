@@ -190,7 +190,7 @@ class TestStringDistinct
     got.size shouldBe values.toSet.size
     distinct.count() shouldBe values.toSet.size.toLong
 
-  private def stringBatches(plan: Plan[_]): Vector[ColumnBatch] =
+  private def stringBatches(plan: Plan[?]): Vector[ColumnBatch] =
     val lowered = PhysicalPlanner.lower(plan).getOrElse(fail("expected a lowered plan"))
     RunColumns.interpret(lowered) match
       case Executor.Columns.Strings(parts) => parts

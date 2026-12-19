@@ -28,7 +28,7 @@ trait RankSplitRunsSupport[V] extends RankSplitSpillSupport with BeforeAndAfterE
   protected def columnImage(batch: ColumnBatch, ordinal: Int): (Seq[V], Seq[Boolean])
 
   /** The lowered sort's output batches. */
-  protected def sortedParts(plan: Plan[_]): Vector[ColumnBatch]
+  protected def sortedParts(plan: Plan[?]): Vector[ColumnBatch]
 
   override def afterEach(): Unit =
     ScarletRuntime.get.shuffle.clear()

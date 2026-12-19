@@ -15,13 +15,13 @@ import com.ewoodbury.scarlet.execution.schema.*
   ),
 )
 private[execution] object PlanJoin:
-  private[execution] def isJoin(plan: Plan[_]): Boolean = plan match
+  private[execution] def isJoin(plan: Plan[?]): Boolean = plan match
     case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, _), _) if place != JoinPlace.Wide => true
     case _ => false
 
   private[execution] def lower(
-      plan: Plan[_],
-      lowerChild: Plan[_] => Option[PhysicalOp],
+      plan: Plan[?],
+      lowerChild: Plan[?] => Option[PhysicalOp],
   ): Option[PhysicalOp] = plan match
     case AsPlaced(place, left, right, strategy) =>
       assemble(plan, left, right, strategy, place, lowerChild)
@@ -32,12 +32,12 @@ private[execution] object PlanJoin:
    * child's note. Two lowered children with no class are a kind mismatch.
    */
   private def assemble(
-      plan: Plan[_],
-      left: Plan[_],
-      right: Plan[_],
+      plan: Plan[?],
+      left: Plan[?],
+      right: Plan[?],
       strategy: Option[Plan.JoinStrategy],
       place: Place,
-      lowerChild: Plan[_] => Option[PhysicalOp],
+      lowerChild: Plan[?] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
     (lowerChild(left), lowerChild(right)) match
       case (Some(leftOp), Some(rightOp)) =>
@@ -98,7 +98,7 @@ private[execution] object PlanJoin:
 
   /** Kind mismatch. Both children lowered. */
   private def refuseKinds(
-      plan: Plan[_],
+      plan: Plan[?],
       left: PhysicalOp.Kind,
       right: PhysicalOp.Kind,
   ): Option[PhysicalOp] =
@@ -106,12 +106,12 @@ private[execution] object PlanJoin:
     None
 
   /** A child did not lower. Keeps that child's note when it recorded one. */
-  private def refuseChild(plan: Plan[_]): Option[PhysicalOp] =
+  private def refuseChild(plan: Plan[?]): Option[PhysicalOp] =
     LoweringTrace.noteIfEmpty(plan, "JoinLowering")
     None
 
   /** This join shape has no columnar kernel. */
-  private def refusePlan(plan: Plan[_]): Option[PhysicalOp] =
+  private def refusePlan(plan: Plan[?]): Option[PhysicalOp] =
     LoweringTrace.note(plan, "JoinLowering")
     None
 

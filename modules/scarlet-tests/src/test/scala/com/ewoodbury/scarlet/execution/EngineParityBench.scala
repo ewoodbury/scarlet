@@ -12,20 +12,20 @@ import com.ewoodbury.scarlet.support.Check
  * Typed engine versus column engine, one query at a time. Not a test, and not part of `make test`.
  *
  * Each row of the output is one [[CrossEngineBench]] query: the typed `DistCollection` plan that
- * bench times (`PhysicalPlanner` / `Executor`), beside the same work written in SQL
- * over the same values as int or long columns (`Executor`). Both arms read the same arrays,
- * filter `k % 3 != 0` and `v >= 0` (the two-filter cell, no nulls), and fold their output into one
- * checksum. A checksum mismatch fails the run.
+ * bench times (`PhysicalPlanner` / `Executor`), beside the same work written in SQL over the same
+ * values as int or long columns (`Executor`). Both arms read the same arrays, filter `k % 3 != 0`
+ * and `v >= 0` (the two-filter cell, no nulls), and fold their output into one checksum. A
+ * checksum mismatch fails the run.
  *
  * The typed arm uses the [[CrossEngineBench]] action recipe (`count`, `collect` of a small grouped
  * result, [[SortChecksum]] or [[JoinValueSum]] in place). The column arm builds its plan once and
- * times execution: a row count for counts, and an in-place fold of the `Executor` result
- * batches otherwise. A scalar `SUM` statement is bound on every round, because `Sql.run` evaluates
- * it eagerly; `bind_ms` prints that bind on a one-row table so it can be read off. `groupbykey`
- * has no column equivalent (no list aggregate) and is not timed.
+ * times execution: a row count for counts, and an in-place fold of the `Executor` result batches
+ * otherwise. A scalar `SUM` statement is bound on every round, because `Sql.run` evaluates it
+ * eagerly; `bind_ms` prints that bind on a one-row table so it can be read off. `groupbykey` has
+ * no column equivalent (no list aggregate) and is not timed.
  *
- * The `value-*` rows keep only `v >= 0`, so they time the arms without the modulo compute. SQL
- * has no `%`; the column arm writes `k % 3` as `k - k / 3 * 3`.
+ * The `value-*` rows keep only `v >= 0`, so they time the arms without the modulo compute. SQL has
+ * no `%`; the column arm writes `k % 3` as `k - k / 3 * 3`.
  *
  * `steady_ms` is the median of the last ten rounds; `p50_ms` is the median of every round.
  * `PARITY_QUERY` runs one query; inputs are built only for the selected queries, so a 1e7 sweep
@@ -46,7 +46,7 @@ object EngineParityBench:
   private val bucket = 100
   private val filterSql = "k - k / 3 * 3 <> 0 and v >= 0"
 
-  private final case class Arm(name: String, run: () => Long, plan: Plan[_])
+  private final case class Arm(name: String, run: () => Long, plan: Plan[?])
 
   /** Built only when selected, so one JVM holds one query's inputs. */
   private final class Query(val name: String, typedArm: => Arm, columnArm: => Arm):
@@ -386,11 +386,14 @@ object EngineParityBench:
     }
     median(samples.takeRight(50))
 
-  private def opName(plan: Plan[_]): String =
-    PhysicalPlanner.lower(plan).map {
-      case PhysicalOp.WideJoin(_, _, _, _, kind) => kind.tag
-      case op => op.getClass.getSimpleName
-    }.getOrElse("row")
+  private def opName(plan: Plan[?]): String =
+    PhysicalPlanner
+      .lower(plan)
+      .map {
+        case PhysicalOp.WideJoin(_, _, _, _, kind) => kind.tag
+        case op => op.getClass.getSimpleName
+      }
+      .getOrElse("row")
 
   private def median(samples: Vector[Double]): Double =
     val sorted = samples.sorted

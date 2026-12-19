@@ -172,7 +172,7 @@ object Operation {
   @SuppressWarnings(
     Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Any"),
   )
-  private[execution] def fromPlan(plan: Plan[_]): Operation[Any, Any] = plan match {
+  private[execution] def fromPlan(plan: Plan[?]): Operation[Any, Any] = plan match {
     case Plan.MapOp(_, f) => MapOp(f.asInstanceOf[Any => Any])
     case Plan.FilterOp(_, p) => FilterOp(p.asInstanceOf[Any => Boolean])
     case Plan.FlatMapOp(_, f) => FlatMapOp(f.asInstanceOf[Any => IterableOnce[Any]])
@@ -209,7 +209,7 @@ object Operation {
    * Determines if a shuffle operation can be bypassed based on upstream partitioning metadata.
    */
   private[execution] def canBypassShuffle(
-      plan: Plan[_],
+      plan: Plan[?],
       upstreamPartitioning: Option[PartitioningInfo],
       conf: com.ewoodbury.scarlet.core.ScarletConf,
   ): Boolean = {

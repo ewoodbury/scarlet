@@ -185,10 +185,10 @@ class TestJoinAdmission
   private def pairs(keys: Array[Int], values: Array[Int]): DistCollection[(Int, Int)] =
     DistCollection.ofIntPairs(keys, values, 2)
 
-  private def boundOf(plan: Plan[_]): Bound =
+  private def boundOf(plan: Plan[?]): Bound =
     PlanInfo.Bound.of(lowered(plan), Vector.empty, ReducerWitness.NotApplicable)
 
-  private def lowered(plan: Plan[_]): PhysicalOp =
+  private def lowered(plan: Plan[?]): PhysicalOp =
     PhysicalPlanner.lower(plan).getOrElse(fail(s"expected a root for $plan"))
 
   private def threeInts(bound: Bound, kernel: KernelChoice): Unit =
@@ -210,7 +210,7 @@ class TestJoinAdmission
    * The lowered root and a published batch. A row checksum still matches after
    * [[ColumnarFallback]].
    */
-  private def published(plan: Plan[_]): PhysicalOp =
+  private def published(plan: Plan[?]): PhysicalOp =
     val root = lowered(plan)
     TypedActs.tryRun(plan).isDefined shouldBe true
     root

@@ -19,7 +19,7 @@ private[execution] object LoweringTrace:
   private val slots: ThreadLocal[Slot] = ThreadLocal.withInitial(() => new Slot)
 
   /** Run `run` and print the refusal line when it returns `None`. The flag is already on. */
-  def traced(plan: Plan[_])(run: Plan[_] => Option[PhysicalOp]): Option[PhysicalOp] =
+  def traced(plan: Plan[?])(run: Plan[?] => Option[PhysicalOp]): Option[PhysicalOp] =
     val slot = slots.get()
     slot.line = ""
     try
@@ -34,7 +34,7 @@ private[execution] object LoweringTrace:
 
   /** Two children lowered and their kinds do not make a kernel. */
   def note(
-      node: Plan[_],
+      node: Plan[?],
       left: PhysicalOp.Kind,
       right: PhysicalOp.Kind,
       lowering: String,
@@ -53,11 +53,11 @@ private[execution] object LoweringTrace:
       record(node, pairKind(left, right), lowering)
 
   /** Refusal with no physical kind in scope. */
-  def note(node: Plan[_], lowering: String): Unit =
+  def note(node: Plan[?], lowering: String): Unit =
     if (PhysicalPlanner.activeConf.traceLowering) then record(nodeName(node), "none", lowering)
 
   /** Propagation. Keeps a child's note. Records `lowering` only when nothing else has. */
-  def noteIfEmpty(node: Plan[_], lowering: String): Unit =
+  def noteIfEmpty(node: Plan[?], lowering: String): Unit =
     if (PhysicalPlanner.activeConf.traceLowering && slots.get().line.isEmpty) then
       record(nodeName(node), "none", lowering)
 
@@ -66,10 +66,10 @@ private[execution] object LoweringTrace:
     if (PhysicalPlanner.activeConf.traceLowering && slots.get().line.isEmpty) then
       record(node, "none", lowering)
 
-  private def shown(noted: String, plan: Plan[_]): String =
+  private def shown(noted: String, plan: Plan[?]): String =
     if (noted.nonEmpty) then noted else fallback(plan)
 
-  private def fallback(plan: Plan[_]): String =
+  private def fallback(plan: Plan[?]): String =
     s"lowering refused node=${nodeName(plan)} kind=none lowering=PhysicalPlanner"
 
   private def record(node: String, kind: String, lowering: String): Unit =
@@ -78,5 +78,5 @@ private[execution] object LoweringTrace:
   private def pairKind(left: PhysicalOp.Kind, right: PhysicalOp.Kind): String =
     s"${left.productPrefix}/${right.productPrefix}"
 
-  private def nodeName(plan: Plan[_]): String = plan match
+  private def nodeName(plan: Plan[?]): String = plan match
     case product: Product => product.productPrefix

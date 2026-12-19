@@ -192,7 +192,7 @@ class TestAdmissionLedger extends AnyFlatSpec with BeforeAndAfterEach with Colum
     )
     row
 
-  private def fused(plan: Plan[_]): String =
+  private def fused(plan: Plan[?]): String =
     HashCount.resetByKeyForTest()
     HashReduce.resetByKeyForTest()
     LongHashCount.resetByKeyForTest()

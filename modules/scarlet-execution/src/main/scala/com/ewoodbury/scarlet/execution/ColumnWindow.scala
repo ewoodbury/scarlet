@@ -11,7 +11,7 @@ import com.ewoodbury.scarlet.core.*
 private[execution] object ColumnWindow:
 
   def rank(
-      parts: Seq[Partition[_]],
+      parts: Seq[Partition[?]],
       partitions: Vector[Int],
       keys: Vector[SortKey],
       calls: Vector[WindowCall],

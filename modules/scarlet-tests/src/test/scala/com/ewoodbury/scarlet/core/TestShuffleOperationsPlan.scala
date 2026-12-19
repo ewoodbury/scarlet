@@ -38,7 +38,7 @@ class TestShuffleOperationsPlan extends AnyFlatSpec with Matchers {
     val sorted = source.sortBy(identity)
 
     // Should create the transformation successfully
-    sorted.plan shouldBe a[Plan.SortByOp[_, _]]
+    sorted.plan shouldBe a[Plan.SortByOp[?, ?]]
 
     // Verify the source plan is preserved
     sorted.plan match {
@@ -69,7 +69,7 @@ class TestShuffleOperationsPlan extends AnyFlatSpec with Matchers {
     val cogrouped = left.cogroup(right)
 
     // Should create the transformation successfully
-    cogrouped.plan shouldBe a[Plan.CoGroupOp[_, _, _]]
+    cogrouped.plan shouldBe a[Plan.CoGroupOp[?, ?, ?]]
 
     // Verify both source plans are preserved
     cogrouped.plan match {
@@ -88,7 +88,7 @@ class TestShuffleOperationsPlan extends AnyFlatSpec with Matchers {
     // Should create the transformation chain correctly
     grouped.plan match {
       case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), Vector(innerPlan)) =>
-        innerPlan shouldBe a[Plan.MapOp[_, _]]
+        innerPlan shouldBe a[Plan.MapOp[?, ?]]
       case _ => fail("Expected a typed group")
     }
   }
@@ -99,7 +99,7 @@ class TestShuffleOperationsPlan extends AnyFlatSpec with Matchers {
     val mapped = grouped.map(_.toString)
 
     // Should create the transformation chain correctly
-    mapped.plan shouldBe a[Plan.MapOp[_, _]]
+    mapped.plan shouldBe a[Plan.MapOp[?, ?]]
 
     // Verify the structure
     mapped.plan match {

@@ -15,7 +15,7 @@ import com.ewoodbury.scarlet.core.*
 private[execution] object ColumnSort:
 
   def run(
-      parts: Seq[Partition[_]],
+      parts: Seq[Partition[?]],
       keys: Vector[SortKey],
       query: QueryContext,
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
@@ -39,7 +39,7 @@ private[execution] object ColumnSort:
    * the full sort keeps its spill.
    */
   def top(
-      parts: Seq[Partition[_]],
+      parts: Seq[Partition[?]],
       keys: Vector[SortKey],
       count: Int,
       query: QueryContext,

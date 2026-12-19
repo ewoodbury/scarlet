@@ -28,7 +28,7 @@ private[execution] object ColumnDecode:
       decodeLongs: (ColumnBatch, Int) => Seq[Long],
       decodeTriples: (ColumnBatch, Int) => Seq[(Int, (Int, Int))],
       decodeFloats: (ColumnBatch, Int) => Seq[Double],
-  ): Seq[Partition[_]] = columns match
+  ): Seq[Partition[?]] = columns match
     case Columns.Ints(parts) =>
       parts.map(batch => Partition(decodeInts(batch, batch.length)))
     case Columns.Longs(parts) =>

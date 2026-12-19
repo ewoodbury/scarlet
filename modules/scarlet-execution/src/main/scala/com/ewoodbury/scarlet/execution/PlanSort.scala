@@ -124,7 +124,7 @@ private[execution] object PlanSort:
   def lowerKind(
       kind: SortKind,
       source: Plan[?],
-      lowerPlan: Plan[_] => Option[PhysicalOp],
+      lowerPlan: Plan[?] => Option[PhysicalOp],
   ): Option[PhysicalOp] = kind match
     case SortKind.IntKey =>
       lowerInt(source.asInstanceOf[Plan[(Int, Int)]], lowerPlan)
@@ -145,7 +145,7 @@ private[execution] object PlanSort:
 
   def lowerInt(
       source: Plan[(Int, Int)],
-      lowerPlan: Plan[_] => Option[PhysicalOp],
+      lowerPlan: Plan[?] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
     lowerKeyed(
       lowerPlan(source),
@@ -157,7 +157,7 @@ private[execution] object PlanSort:
 
   def lowerIntValueDesc(
       source: Plan[(Int, Int)],
-      lowerPlan: Plan[_] => Option[PhysicalOp],
+      lowerPlan: Plan[?] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
     lowerKeyed(
       lowerPlan(source),
@@ -169,7 +169,7 @@ private[execution] object PlanSort:
 
   def lowerLong(
       source: Plan[(Long, Long)],
-      lowerPlan: Plan[_] => Option[PhysicalOp],
+      lowerPlan: Plan[?] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
     lowerKeyed(
       lowerPlan(source),
@@ -181,7 +181,7 @@ private[execution] object PlanSort:
 
   def lowerString(
       source: Plan[(String, Int)],
-      lowerPlan: Plan[_] => Option[PhysicalOp],
+      lowerPlan: Plan[?] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
     lowerKeyed(
       lowerPlan(source),
@@ -193,7 +193,7 @@ private[execution] object PlanSort:
 
   def lowerLongValue(
       source: Plan[(Long, Long)],
-      lowerPlan: Plan[_] => Option[PhysicalOp],
+      lowerPlan: Plan[?] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
     lowerKeyed(
       lowerPlan(source),
@@ -205,7 +205,7 @@ private[execution] object PlanSort:
 
   def lowerStringValue(
       source: Plan[(String, Int)],
-      lowerPlan: Plan[_] => Option[PhysicalOp],
+      lowerPlan: Plan[?] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
     lowerKeyed(
       lowerPlan(source),
@@ -220,7 +220,7 @@ private[execution] object PlanSort:
    */
   def lowerIntLongKey(
       source: Plan[(Int, Long)],
-      lowerPlan: Plan[_] => Option[PhysicalOp],
+      lowerPlan: Plan[?] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
     lowerWidened(
       lowerPlan(source),
@@ -232,7 +232,7 @@ private[execution] object PlanSort:
   /** The key-sort child, or one `Long => Long` map of it. A filter above that map stays empty. */
   def lowerIntLongValue(
       source: Plan[(Int, Long)],
-      lowerPlan: Plan[_] => Option[PhysicalOp],
+      lowerPlan: Plan[?] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
     lowerWidened(
       lowerPlan(source),
@@ -510,9 +510,9 @@ private[execution] object PlanSort:
     )
 
   def lower(
-      left: Plan[_],
-      right: Plan[_],
-      lowerChild: Plan[_] => Option[PhysicalOp],
+      left: Plan[?],
+      right: Plan[?],
+      lowerChild: Plan[?] => Option[PhysicalOp],
   ): Option[PhysicalOp] =
     (lowerChild(left), lowerChild(right)) match
       case (Some(leftOp), Some(rightOp)) if binds(leftOp, rightOp) =>

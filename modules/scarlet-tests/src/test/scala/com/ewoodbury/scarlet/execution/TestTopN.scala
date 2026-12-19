@@ -25,10 +25,10 @@ class TestTopN extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
       .lower(source.filterKeys((key: Int) => key > 0).sortByIntValueDesc.plan)
       .map(_.shape) shouldBe Some("SortByIntValueDesc(FilterKey(Scan))")
     val generic = source.sortBy(pair => (pair._2, pair._1))(using
-      Ordering.Tuple2(Ordering.Int.reverse, Ordering.Int),
+      Ordering.Tuple2(using Ordering.Int.reverse, Ordering.Int),
     )
     PhysicalPlanner.lower(generic.plan).isEmpty shouldBe true
-    generic.plan shouldBe a[Plan.SortByOp[_, _]]
+    generic.plan shouldBe a[Plan.SortByOp[?, ?]]
   }
 
   it should "match sort-then-take on random pairs, including n past the end, one, and zero" in {

@@ -68,7 +68,7 @@ final class JoinExecutor(query: QueryContext):
       leftShuffleId: ShuffleId,
       rightShuffleId: ShuffleId,
       numPartitions: Int,
-  ): Seq[Partition[_]] = {
+  ): Seq[Partition[?]] = {
     val leftSize = estimateShuffleSize(leftShuffleId)
     val rightSize = estimateShuffleSize(rightShuffleId)
     if (leftSize <= rightSize) {
@@ -92,7 +92,7 @@ final class JoinExecutor(query: QueryContext):
       probeShuffleId: ShuffleId,
       numPartitions: Int,
       probeIsRight: Boolean,
-  ): Seq[Partition[_]] = {
+  ): Seq[Partition[?]] = {
     val buildData = (0 until numPartitions).flatMap { partitionId =>
       shuffle.readPartition[Any, Any](buildShuffleId, PartitionId(partitionId)).data
     }
@@ -107,7 +107,7 @@ final class JoinExecutor(query: QueryContext):
         isRightLocal = probeIsRight,
       )
     }
-    scheduler.submitWithRetry(tasks, query.retryPolicy).asInstanceOf[Seq[Partition[_]]]
+    scheduler.submitWithRetry(tasks, query.retryPolicy).asInstanceOf[Seq[Partition[?]]]
   }
 
   /**
@@ -120,7 +120,7 @@ final class JoinExecutor(query: QueryContext):
       leftShuffleId: ShuffleId,
       rightShuffleId: ShuffleId,
       numPartitions: Int,
-  ): Seq[Partition[_]] =
+  ): Seq[Partition[?]] =
     perPartition(
       leftShuffleId,
       rightShuffleId,
@@ -137,7 +137,7 @@ final class JoinExecutor(query: QueryContext):
       leftShuffleId: ShuffleId,
       rightShuffleId: ShuffleId,
       numPartitions: Int,
-  ): Seq[Partition[_]] =
+  ): Seq[Partition[?]] =
     perPartition(
       leftShuffleId,
       rightShuffleId,
@@ -153,7 +153,7 @@ final class JoinExecutor(query: QueryContext):
       leftShuffleId: ShuffleId,
       rightShuffleId: ShuffleId,
       numPartitions: Int,
-  ): Seq[Partition[_]] =
+  ): Seq[Partition[?]] =
     perPartition(
       leftShuffleId,
       rightShuffleId,
@@ -169,7 +169,7 @@ final class JoinExecutor(query: QueryContext):
       leftShuffleId: ShuffleId,
       rightShuffleId: ShuffleId,
       numPartitions: Int,
-  ): Seq[Partition[_]] =
+  ): Seq[Partition[?]] =
     perPartition(
       leftShuffleId,
       rightShuffleId,
@@ -185,7 +185,7 @@ final class JoinExecutor(query: QueryContext):
       leftShuffleId: ShuffleId,
       rightShuffleId: ShuffleId,
       numPartitions: Int,
-  ): Seq[Partition[_]] =
+  ): Seq[Partition[?]] =
     perPartition(
       leftShuffleId,
       rightShuffleId,
@@ -207,7 +207,7 @@ final class JoinExecutor(query: QueryContext):
       rightShuffleId: ShuffleId,
       numPartitions: Int,
       makeTask: (Seq[(Any, Any)], Seq[(Any, Any)]) => RunnableTask[Any, B],
-  ): Seq[Partition[_]] = {
+  ): Seq[Partition[?]] = {
     val tasks = (0 until numPartitions).map { partitionId =>
       val leftRows: Seq[(Any, Any)] =
         shuffle.readPartition[Any, Any](leftShuffleId, PartitionId(partitionId)).data.toSeq
@@ -215,7 +215,7 @@ final class JoinExecutor(query: QueryContext):
         shuffle.readPartition[Any, Any](rightShuffleId, PartitionId(partitionId)).data.toSeq
       makeTask(leftRows, rightRows)
     }
-    scheduler.submitWithRetry(tasks, query.retryPolicy).asInstanceOf[Seq[Partition[_]]]
+    scheduler.submitWithRetry(tasks, query.retryPolicy).asInstanceOf[Seq[Partition[?]]]
   }
 
   /** Groups broadcast rows by key. A null key is dropped and is not a probe match. */

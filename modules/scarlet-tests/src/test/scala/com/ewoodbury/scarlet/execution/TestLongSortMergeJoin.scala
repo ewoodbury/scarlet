@@ -103,7 +103,7 @@ class TestLongSortMergeJoin extends KeyedSortMergeJoinSuite[Long, Long]("long"):
       JoinDigest.agrees(left, right) shouldBe true
     }
 
-  override protected def tripleBatches(plan: Plan[_]): Vector[ColumnBatch] =
+  override protected def tripleBatches(plan: Plan[?]): Vector[ColumnBatch] =
     val lowered =
       PhysicalPlanner.lower(plan).getOrElse(fail(s"expected a lowered plan, got $plan"))
     RunColumns.interpret(lowered) match

@@ -52,7 +52,7 @@ object SuiteFixtures extends Assertions:
   def nullKey(value: Int): (String, Int) = (null: String) -> value
 
   /** The optimize-on shape string of a collection lowered to a columnar plan. */
-  def shape(data: DistCollection[_]): String =
+  def shape(data: DistCollection[?]): String =
     PhysicalPlanner.lower(data.plan).map(_.shape).getOrElse(fail("expected a columnar plan"))
 
   /** Whether the pair's element at `ordinal` is a boxed Integer, i.e., present. */
@@ -146,7 +146,7 @@ object SuiteFixtures extends Assertions:
       case other => fail(s"expected a dictionary, found $other")
 
   /** The shape string of a lowered collection, or "none" when it stays on the row path. */
-  def shapeOrNone(collection: DistCollection[_]): String =
+  def shapeOrNone(collection: DistCollection[?]): String =
     PhysicalPlanner.lower(collection.plan).map(_.shape).getOrElse("none")
 
   def columnar[A](collection: DistCollection[A]): Seq[A] =

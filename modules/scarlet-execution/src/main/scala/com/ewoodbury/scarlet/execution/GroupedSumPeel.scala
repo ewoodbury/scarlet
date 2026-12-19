@@ -16,7 +16,7 @@ import com.ewoodbury.scarlet.core.Plan
  */
 private[execution] object GroupedSumPeel:
 
-  def of(plan: Plan[_], query: QueryContext): Option[String] =
+  def of(plan: Plan[?], query: QueryContext): Option[String] =
     if (!query.conf.columnarExecution) then None
     else
       val (base, steps) = PhysicalPlanner.peelPairOps(plan)

@@ -15,7 +15,7 @@ private[execution] object GroupedDecodeCases:
   enum Family:
     case IntGroup, StringGroup, LongGroup
 
-  final case class Fixture(label: String, plan: Plan[_], family: Family)
+  final case class Fixture(label: String, plan: Plan[?], family: Family)
 
   def fixtures(
       pairs: Plan[(Int, Int)],

@@ -240,7 +240,7 @@ class TestStringKeyReduce
       }
     }.toVector
 
-  private def assertBuckets(plan: Plan[_], expected: Vector[Seq[(String, Int)]]): Unit =
+  private def assertBuckets(plan: Plan[?], expected: Vector[Seq[(String, Int)]]): Unit =
     val parts = stringPairs(plan)
     parts.length shouldBe expected.length
     val partitioner = new HashPartitioner
@@ -272,7 +272,7 @@ class TestStringKeyReduce
     batch.length shouldBe 0
     batch.schema shouldBe Vector(LogicalType.Utf8Dict, LogicalType.Int32)
 
-  private def stringPairs(plan: Plan[_]): Vector[ColumnBatch] =
+  private def stringPairs(plan: Plan[?]): Vector[ColumnBatch] =
     val lowered =
       PhysicalPlanner.lower(plan).getOrElse(fail("expected a lowered plan"))
     RunColumns.interpret(lowered) match

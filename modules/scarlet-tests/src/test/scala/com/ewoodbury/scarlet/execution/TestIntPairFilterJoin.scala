@@ -143,7 +143,7 @@ class TestIntPairFilterJoin extends AnyFlatSpec with Matchers with BeforeAndAfte
       .filterKeys((key: Int) => key % 3 != 0)
       .filterValues((value: Int) => value >= 0)
 
-  private def lowered(plan: Plan[_]): (PhysicalOp, PhysicalOp, PhysicalOp) =
+  private def lowered(plan: Plan[?]): (PhysicalOp, PhysicalOp, PhysicalOp) =
     val op = PhysicalPlanner.lower(plan).getOrElse(fail("join did not lower"))
     op match
       case PhysicalOp.TypedJoin(

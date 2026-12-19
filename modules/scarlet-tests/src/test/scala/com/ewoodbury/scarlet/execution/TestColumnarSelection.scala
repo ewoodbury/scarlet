@@ -823,7 +823,7 @@ class TestColumnarSelection
       ScarletConf.set(saved)
       ScarletRuntime.get.shuffle.clear()
 
-  private def indexOf(plan: Plan[_]): Vector[Selected] =
+  private def indexOf(plan: Plan[?]): Vector[Selected] =
     val op = PhysicalPlanner.lower(plan).getOrElse(fail("filter did not lower"))
     FilterChain.selected(op, None, false, Set(0, 1)).getOrElse(fail("no survivor index"))
 

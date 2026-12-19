@@ -90,7 +90,7 @@ class TestJoinCost extends AnyFlatSpec with Matchers with ColumnarExecLifecycle:
       2,
     )
 
-  private def shape(plan: Plan[_]): String =
+  private def shape(plan: Plan[?]): String =
     PhysicalPlanner.lower(plan).map(_.shape).getOrElse(fail(s"did not lower $plan"))
 
   private def rows(joined: DistCollection[WideRow]): List[String] =

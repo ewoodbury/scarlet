@@ -323,7 +323,7 @@ class TestStringKeyJoin extends KeyedJoinSuite[String, Int]("string"):
       case Some(PhysicalOp.TypedJoin(_, _, KernelChoice.StringBroadcastJoin, _, _)) => ()
       case other => fail(s"expected a string join, got $other")
 
-  override protected def tripleBatches(plan: Plan[_]): Vector[ColumnBatch] =
+  override protected def tripleBatches(plan: Plan[?]): Vector[ColumnBatch] =
     val lowered =
       PhysicalPlanner.lower(plan).getOrElse(fail(s"expected a lowered plan, got $plan"))
     RunColumns.interpret(lowered) match

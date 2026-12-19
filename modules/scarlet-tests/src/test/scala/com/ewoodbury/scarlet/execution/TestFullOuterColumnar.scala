@@ -958,7 +958,7 @@ class TestFullOuterColumnar extends OuterColumnarSuite("full outer"):
       columnar
     }
 
-  private def published(plan: Plan[_]): (Vector[ColumnBatch], AbsentSide) =
+  private def published(plan: Plan[?]): (Vector[ColumnBatch], AbsentSide) =
     ScarletConf.set(runningConf)
     val op = PhysicalPlanner.lower(plan).getOrElse(fail("full outer did not lower"))
     RunColumns.interpret(op) match

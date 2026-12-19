@@ -38,7 +38,7 @@ private[execution] object JoinCases:
       rightRows: Int,
       threshold: Long,
       sortMerge: Boolean,
-      plan: Plan[_],
+      plan: Plan[?],
       expectedPairs: Long,
       outer: Boolean,
   )
@@ -266,7 +266,7 @@ private[execution] object JoinCases:
   private def outerSpec(
       name: String,
       rows: Int,
-      plan: Plan[_],
+      plan: Plan[?],
       expectedPairs: Long,
   ): JoinSpec =
     JoinSpec(
@@ -286,7 +286,7 @@ private[execution] object JoinCases:
       rightRows: Int,
       threshold: Long,
       sortMerge: Boolean,
-      plan: Plan[_],
+      plan: Plan[?],
       expectedPairs: Long,
   ): JoinSpec =
     JoinSpec(name, leftRows, rightRows, threshold, sortMerge, plan, expectedPairs, outer = false)

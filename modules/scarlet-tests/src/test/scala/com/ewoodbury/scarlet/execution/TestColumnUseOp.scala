@@ -27,7 +27,7 @@ class TestColumnUseOp
     super.beforeEach()
     ScarletConf.set(originalConf.copy(columnarExecution = true))
 
-  private def demand(plan: Plan[_]): (String, Set[Int]) =
+  private def demand(plan: Plan[?]): (String, Set[Int]) =
     val op = PhysicalPlanner.lower(plan).getOrElse(fail(s"stayed on rows: $plan"))
     (op.shape, ColumnUse.ordinals(op))
 

@@ -164,7 +164,7 @@ class TestNullPairScan
       }
     }
 
-  private def clearBit(plan: Plan[_]): Boolean =
+  private def clearBit(plan: Plan[?]): Boolean =
     val op = PhysicalPlanner.lower(plan).getOrElse(fail("expected a columnar plan"))
     RunNarrow.batchesOf(RunColumns.interpret(op)).exists { batch =>
       batch.columns.exists(column => (0 until column.length).exists(row => !column.isValid(row)))

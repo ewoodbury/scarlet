@@ -103,9 +103,9 @@ class TestIntLongHashJoin
   private def widened(keys: Array[Int], values: Array[Int]): DistCollection[(Int, Long)] =
     DistCollection.ofIntPairs(keys, values, 2).mapValues((value: Int) => value.toLong)
 
-  private def shape(collection: DistCollection[_]): String = shape(collection.plan)
+  private def shape(collection: DistCollection[?]): String = shape(collection.plan)
 
-  private def shape(plan: Plan[_]): String =
+  private def shape(plan: Plan[?]): String =
     PhysicalPlanner.lower(plan).map(_.shape).getOrElse("none")
 
   private def view(rows: Seq[Any]): Seq[(Option[Int], Option[Long], Option[Long])] =

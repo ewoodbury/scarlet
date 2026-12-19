@@ -51,13 +51,13 @@ trait IntLongJoinSupport
   protected def pairs(rows: Seq[(Int, Int)]): DistCollection[(Int, Int)] =
     DistCollection(rows, 1)
 
-  protected def shape(plan: Plan[_]): String =
+  protected def shape(plan: Plan[?]): String =
     PhysicalPlanner.lower(plan).map(_.shape).getOrElse("none")
 
-  protected def shape(collection: DistCollection[_]): String =
+  protected def shape(collection: DistCollection[?]): String =
     shape(collection.plan)
 
-  protected def columnar(plan: Plan[_]): Seq[Any] =
+  protected def columnar(plan: Plan[?]): Seq[Any] =
     TypedActs
       .tryRun(plan)
       .getOrElse(fail(s"stayed on the row path: $plan"))

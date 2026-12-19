@@ -99,7 +99,7 @@ abstract class KeyedOuterJoinSuite[K, V](joinName: String)
 
   // --- shared helpers ----------------------------------------------------------------
 
-  protected def ran(plan: Plan[_]): Int =
+  protected def ran(plan: Plan[?]): Int =
     TypedActs.tryRun(plan) match
       case Some(parts) => parts.iterator.map(_.data.size).sum
       case None => fail("columnar path declined")
@@ -107,7 +107,7 @@ abstract class KeyedOuterJoinSuite[K, V](joinName: String)
   protected def same[A](joined: DistCollection[A]): Unit =
     joined.collect().toList should contain theSameElementsAs row(joined.collect().toList)
 
-  protected def outerColumns(plan: Plan[_], label: String): (Vector[ColumnBatch], AbsentSide) =
+  protected def outerColumns(plan: Plan[?], label: String): (Vector[ColumnBatch], AbsentSide) =
     val op = PhysicalPlanner.lower(plan).getOrElse(fail(s"expected a $label outer plan"))
     RunColumns.interpret(op) match
       case Executor.Columns.Outer(parts, absent) => (parts, absent)
@@ -118,7 +118,7 @@ abstract class KeyedOuterJoinSuite[K, V](joinName: String)
       left: DistCollection[(K, V)],
       right: DistCollection[(K, V)],
       strategy: Option[Plan.JoinStrategy],
-  ): Plan[_] =
+  ): Plan[?] =
     side match
       case "left" => TypedJoin.leftOuter(left.plan, right.plan, TypedJoin.hint(strategy))
       case "right" => TypedJoin.rightOuter(left.plan, right.plan, TypedJoin.hint(strategy))

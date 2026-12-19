@@ -85,7 +85,7 @@ abstract class KeyedSortMergeJoinSuite[K, V](joinName: String)
   protected def assertDigestsAgree(columnar: List[Row], rowRows: List[Row]): Unit
 
   /** The suite's triples columns of one lowered plan. */
-  protected def tripleBatches(plan: Plan[_]): Vector[ColumnBatch]
+  protected def tripleBatches(plan: Plan[?]): Vector[ColumnBatch]
 
   // --- shared helpers ----------------------------------------------------------------
 

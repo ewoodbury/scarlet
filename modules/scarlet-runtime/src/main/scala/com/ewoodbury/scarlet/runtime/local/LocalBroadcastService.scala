@@ -20,7 +20,7 @@ import com.ewoodbury.scarlet.runtime.api.BroadcastService
 )
 final class LocalBroadcastService extends BroadcastService:
   // Thread-safe storage for broadcast variables
-  private val storage = new ConcurrentHashMap[BroadcastId, Seq[_]]()
+  private val storage = new ConcurrentHashMap[BroadcastId, Seq[?]]()
   private val owners = new ConcurrentHashMap[BroadcastId, java.lang.Long]()
   private val nextBroadcastId = new AtomicInteger(0)
   private val writes = new AtomicInteger(0)

@@ -24,7 +24,7 @@ object ShuffleWriteReason:
     distinctWrite(shuffleDependents)
       .getOrElse {
         val wideOps = shuffleDependents.flatMap(_.wideOp)
-        if (wideOps.exists(_.isInstanceOf[SortByWideOp[_, _]])) DownstreamSortBy
+        if (wideOps.exists(_.isInstanceOf[SortByWideOp[?, ?]])) DownstreamSortBy
         else {
           // Filter by type first: collectFirst across case alternatives would pick whichever
           // dependent comes first in iteration order, not the highest-priority type
@@ -83,7 +83,7 @@ object ShuffleWriteReason:
     // write. That is intentional: combine is only legal when every dependent is a typed reduce.
     val everyDependentIsReduceByKey =
       shuffleDependents.nonEmpty &&
-        shuffleDependents.forall(_.wideOp.exists(_.isInstanceOf[ReduceByKeyWideOp[_]]))
+        shuffleDependents.forall(_.wideOp.exists(_.isInstanceOf[ReduceByKeyWideOp[?]]))
     if !everyDependentIsReduceByKey then None
     else {
       val reduceOps = shuffleDependents.flatMap(_.wideOp).collect {
@@ -155,10 +155,10 @@ final class ExecutionPlanner(
   def runStages(
       stageGraph: StageBuilder.StageGraph,
       executionOrder: List[StageId],
-  ): Map[StageId, Seq[Partition[_]]] = {
+  ): Map[StageId, Seq[Partition[?]]] = {
     val (stageResults, _) =
       executionOrder.foldLeft(
-        (Map.empty[StageId, Seq[Partition[_]]], Map.empty[StageId, ShuffleId]),
+        (Map.empty[StageId, Seq[Partition[?]]], Map.empty[StageId, ShuffleId]),
       ) { case ((stageResults, shuffleMappings), stageId) =>
         val stageInfo = stageGraph.stages(stageId)
         logger.debug(s"ExecutionPlanner: executing stage ${stageId.toInt}")
@@ -183,7 +183,7 @@ final class ExecutionPlanner(
    */
   private def writeShuffleIfNeeded(
       stageInfo: StageBuilder.StageInfo,
-      results: Seq[Partition[_]],
+      results: Seq[Partition[?]],
       stageGraph: StageBuilder.StageGraph,
   ): Option[(ShuffleId, ShuffleWriteReason)] = {
     val dependentStages: Iterable[StageId] =
@@ -202,7 +202,7 @@ final class ExecutionPlanner(
       val shuffleId: ShuffleId = reason match {
         case ShuffleWriteReason.DownstreamSortBy =>
           val dep = shuffleDependents
-            .find(_.wideOp.exists(_.isInstanceOf[SortByWideOp[_, _]]))
+            .find(_.wideOp.exists(_.isInstanceOf[SortByWideOp[?, ?]]))
             .getOrElse(
               throw new IllegalStateException(
                 "sortBy write reason selected without a sortBy dependent; this is unreachable " +

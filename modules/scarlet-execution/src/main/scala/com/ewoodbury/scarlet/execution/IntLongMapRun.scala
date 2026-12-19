@@ -35,7 +35,7 @@ private[execution] object IntLongMapRun:
       },
     )
 
-  def partitions(columns: Columns): Seq[Partition[_]] = columns match
+  def partitions(columns: Columns): Seq[Partition[?]] = columns match
     case Columns.Pairs(parts) =>
       parts.map(batch => Partition(decode(batch, batch.length)))
     case _ =>

@@ -80,7 +80,7 @@ class TestSortBinding extends BindingSources:
     refuse(assumed)
 
     PlanInfo.resetChooseCallsForTest()
-    val rows = Seq[Partition[_]](Partition(Seq(1L -> 2L)))
+    val rows = Seq[Partition[?]](Partition(Seq(1L -> 2L)))
     val longScan = PhysicalOp.Scan(PhysicalOp.Kind.LongPairs, rows)
     PlanSort.lowerInt(intPairs, _ => Some(longScan)).shouldBeEmpty
     PlanInfo.chooseCallsForTest should be > 0

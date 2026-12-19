@@ -65,7 +65,7 @@ private[execution] object RunAction:
     catch case _: ColumnarFallback => None
 
   /** Decode an accepted tree that is not a grouped map. Selection stacks are not gathered. */
-  private def decodeAccepted(op: PhysicalOp): Seq[Partition[_]] =
+  private def decodeAccepted(op: PhysicalOp): Seq[Partition[?]] =
     FilterChain.selected(
       op,
       selectedPartition = None,
@@ -79,7 +79,7 @@ private[execution] object RunAction:
       case None =>
         RunNarrow.decodeLowered(op)
 
-  private[execution] def takeAccepted(plan: Plan[_], op: PhysicalOp, n: Int): Option[Seq[Any]] =
+  private[execution] def takeAccepted(plan: Plan[?], op: PhysicalOp, n: Int): Option[Seq[Any]] =
     op match
       case PhysicalOp.Sort(_, SortForm.SortByIntKey) | PhysicalOp.Sort(_, SortForm.SortByLongKey) |
           PhysicalOp.Sort(_, SortForm.SortByStringKey) |
@@ -236,7 +236,7 @@ private[execution] object RunAction:
   private def missingPairCount: Nothing =
     throw new IllegalStateException("pair filter count lost its scan")
 
-  private[execution] def finishedCount(plan: Plan[_], op: PhysicalOp): Option[Long] =
+  private[execution] def finishedCount(plan: Plan[?], op: PhysicalOp): Option[Long] =
     op match
       case PhysicalOp.Agg(child, AggForm.GroupedDecode, _) =>
         Some(GroupedDecode.count(plan, child))
@@ -263,7 +263,7 @@ private[execution] object RunAction:
         Some(MatchCount.of(plan, op, activeQueryContext))
 
   /** Grouped sum of int pairs from a pair source, or [[scala.None]] to run on rows. */
-  private[execution] def groupedSum(plan: Plan[_], query: QueryContext): Option[Long] =
+  private[execution] def groupedSum(plan: Plan[?], query: QueryContext): Option[Long] =
     if (!query.conf.columnarExecution) then None
     else
       val (base, steps) = peelPairOps(plan)
@@ -273,7 +273,7 @@ private[execution] object RunAction:
           catch case _: ColumnarFallback => None
         case _ => None
 
-  private[execution] def sumInt(plan: Plan[_], op: PhysicalOp): Long =
+  private[execution] def sumInt(plan: Plan[?], op: PhysicalOp): Long =
     (plan, op) match
       case (Plan.Source(_, _), PhysicalOp.Scan(PhysicalOp.Kind.Ints, partitions)) =>
         ColumnReduce.sumInt32(SourceEncode.encodeInts(partitions))
@@ -328,7 +328,7 @@ private[execution] object RunAction:
           RunNarrow.batchesOf(RunColumns.interpret(op)),
         )
 
-  private[execution] def sumLong(plan: Plan[_], op: PhysicalOp): Long =
+  private[execution] def sumLong(plan: Plan[?], op: PhysicalOp): Long =
     (plan, op) match
       case (Plan.Source(_, _), PhysicalOp.Scan(PhysicalOp.Kind.Longs, partitions)) =>
         ColumnReduce.sumInt64(SourceEncode.encodeLongs(partitions), 0)
@@ -353,7 +353,7 @@ private[execution] object RunAction:
           0,
         )
 
-  private[execution] def sumDouble(plan: Plan[_], op: PhysicalOp): Double = (plan, op) match
+  private[execution] def sumDouble(plan: Plan[?], op: PhysicalOp): Double = (plan, op) match
     case (Plan.Source(_, _), PhysicalOp.Scan(PhysicalOp.Kind.Floats, partitions)) =>
       ColumnReduce.sumFloat64(SourceEncode.encodeFloats(partitions))
     case (_, PhysicalOp.Filter(child, PhysicalOp.Slot.Element, _)) if isFloat(child) =>
@@ -370,7 +370,7 @@ private[execution] object RunAction:
         RunNarrow.batchesOf(RunColumns.interpret(op)),
       )
 
-  private def runGroupedSum(source: Plan.Source[_], steps: List[PairStep]): Option[Long] =
+  private def runGroupedSum(source: Plan.Source[?], steps: List[PairStep]): Option[Long] =
     if (!groupedPairSource(source)) then None
     else
       // `steps` already names every filter. This copy runs none of them.
@@ -497,7 +497,7 @@ private[execution] object RunAction:
     case Boxed(rows: Iterable[?])
 
   private def pairSum(
-      partitions: Seq[Partition[_]],
+      partitions: Seq[Partition[?]],
       steps: List[Selection.Step],
       measureOrdinal: Int,
       batchSize: Int,
@@ -514,7 +514,7 @@ private[execution] object RunAction:
     }
 
   private def pairFold(
-      partitions: Seq[Partition[_]],
+      partitions: Seq[Partition[?]],
       cut: Int,
       parallelism: Int,
   )(
@@ -534,7 +534,7 @@ private[execution] object RunAction:
       partials.foldLeft(0L)(_ + _)
 
   private def pairCuts(
-      partitions: Seq[Partition[_]],
+      partitions: Seq[Partition[?]],
       cut: Int,
   ): Vector[PairPiece] =
     partitions.toVector.zipWithIndex.flatMap { (partition, index) =>

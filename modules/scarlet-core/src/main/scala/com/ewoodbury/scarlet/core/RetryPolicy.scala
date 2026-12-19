@@ -50,7 +50,7 @@ object RetryPolicy {
       maxRetries: Int,
       baseDelay: FiniteDuration,
       maxDelay: FiniteDuration,
-      retryableExceptions: Set[Class[_]] = Set.empty,
+      retryableExceptions: Set[Class[?]] = Set.empty,
   ) extends RetryPolicy {
 
     require(maxRetries >= 0, "maxRetries must be non-negative")
@@ -94,7 +94,7 @@ object RetryPolicy {
    * Creates a retry policy that only retries specific exception types.
    */
   def forExceptions(maxRetries: Int, baseDelay: FiniteDuration, maxDelay: FiniteDuration)(
-      exceptions: Class[_]*,
+      exceptions: Class[?]*,
   ): RetryPolicy =
     ExponentialBackoff(maxRetries, baseDelay, maxDelay, exceptions.toSet)
 
