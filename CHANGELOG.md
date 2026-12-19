@@ -82,9 +82,9 @@ tagged or published.
   return correct rows.
 - **String outer joins were slower than numeric ones; the gap is now narrowed.** PR #958
   (merged) reports the gap narrowed to 1.18x–1.54x of the numeric outer joins at 100k rows —
-  3.5x–4.6x faster than before. The README's 4.1x–6.4x sentence predates that merge and is
-  stale; it is left as-is in this PR and needs a follow-up update. This entry does not claim
-  Done-means condition 3 is met.
+  3.5x–4.6x faster than before. The README's former 4.1x–6.4x Known-limitations entry was
+  dropped from this PR after that merge, so the README no longer lists this limitation. This
+  entry does not claim Done-means condition 3 is met.
 - **Single node, no cost-based optimization.** Scarlet runs one JVM; join strategy is chosen
   by hint (shuffle-hash, broadcast, or sort-merge); cost-based join reordering and a full
   ClickBench/TPC-H benchmark push are post-0.1.0.
