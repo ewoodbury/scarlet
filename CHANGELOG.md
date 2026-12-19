@@ -9,17 +9,17 @@ tagged or published.
 
 - Scarlet is a single-node data processing engine for Scala 3, inspired by Spark's execution
   model: lazy immutable datasets, shuffle-based wide transformations, vectorized column
-  kernels, and SQL over the same plans. (PR #955, pending.)
+  kernels, and SQL over the same plans. (PR #955, merged as `03dec9fc`.)
 - One relational tree (`Rel`), one planner, one runner: the typed and wide Scala API and the
   SQL frontend all build `Plan` trees that go through the one rewrite engine, and plans the
   columnar path does not accept run on the row path instead of failing. (PR #953, merged;
-  described in PR #955, pending.)
+  described in PR #955, merged as `03dec9fc`.)
 
 ### Public API
 
 - Typed `DistCollection[(K, V)]`: lazy `filter`, `map`, `reduceByKey`, pair joins, group
   aggregates, and the `collect`/`sum` actions, built from ordinary collections. (Merged;
-  documented by PR #955, pending.)
+  documented by PR #955, merged as `03dec9fc`.)
 - `reduceByKey(_ + _)` infers the key and value types — the collection's `A =:= (K, V)`
   evidence is taken before the combine function — and `ElemKind` is public, so `map`/`filter`
   resolve from any package: the README Purchases example compiles and runs from outside
@@ -31,7 +31,7 @@ tagged or published.
 - SQL: `Sql.run` converts a SELECT into the wide builders (PR #447, merged), covering a string
   compare, one join, and a short group (PR #450), int/long sort with limit (PR #451),
   string-key groups (PR #452), and distinct counts (PR #453), all merged; the group-by and
-  `count(*)` quickstarts are documented by PR #955, pending.
+  `count(*)` quickstarts are documented by PR #955, merged as `03dec9fc`.
 
 ### Performance
 
@@ -56,9 +56,9 @@ tagged or published.
 ### Dependencies
 
 - The logging stack is dropped: scala-logging, log4j (api, core, slf4j2-impl), and disruptor
-  are removed and the engine logs through the JDK `System.Logger`. (PR #957, pending.)
+  are removed and the engine logs through the JDK `System.Logger`. (PR #957, merged as `97344ea9`.)
 - After that cleanup, JSqlParser 5.3 is the only runtime library dependency; ScalaTest and
-  DuckDB JDBC stay test-only. (PR #957, pending.)
+  DuckDB JDBC stay test-only. (PR #957, merged as `97344ea9`.)
 
 ### Build and packaging
 
@@ -83,7 +83,7 @@ tagged or published.
 - **String outer joins were slower than numeric ones; the gap is now narrowed.** PR #958
   (merged) reports the gap narrowed to 1.18x–1.54x of the numeric outer joins at 100k rows —
   3.5x–4.6x faster than before. The README's former 4.1x–6.4x Known-limitations entry was
-  dropped from this PR after that merge, so the README no longer lists this limitation. This
+  dropped in #955 after that merge, so the README no longer lists this limitation. This
   entry does not claim Done-means condition 3 is met.
 - **Single node, no cost-based optimization.** Scarlet runs one JVM; join strategy is chosen
   by hint (shuffle-hash, broadcast, or sort-merge); cost-based join reordering and a full
