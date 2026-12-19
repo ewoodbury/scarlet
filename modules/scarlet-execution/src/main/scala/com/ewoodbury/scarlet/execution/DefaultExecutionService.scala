@@ -73,7 +73,7 @@ class DefaultExecutionService extends ExecutionService {
           Vector(source),
         ) =>
       // A `mapValues` keeps the pair distribution. Executor first, then the decoded-child row
-      // path, then the row plan — the three steps the old plan node took.
+      // path, then the row plan.
       Executor
         .act(plan, query, Executor.TypedAction.Collect())
         .getOrElse(
@@ -125,8 +125,8 @@ class DefaultExecutionService extends ExecutionService {
   }
 
   /**
-   * A `mapValues` over a decoded child, the row fallback of the old plan node. Plan is invariant;
-   * the source produces the pairs of this result's element.
+   * A `mapValues` over a decoded child, the row fallback for it. Plan is invariant; the source
+   * produces the pairs of this result's element.
    */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def mapValuesDecoded[A](

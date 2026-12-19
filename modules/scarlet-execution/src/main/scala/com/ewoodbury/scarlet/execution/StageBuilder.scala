@@ -120,8 +120,7 @@ object StageBuilder:
     StageBuilderParts.addDependency(dependencies, child, parent)
 
   /**
-   * Builds a complete stage graph from a plan using the unified builder approach. This replaces
-   * the old recursive approach with a more structured operation accumulation.
+   * Builds a complete stage graph from a plan using the unified builder approach.
    */
   def buildStageGraph[A](plan: Plan[A]): StageGraph =
     buildStageGraph(plan, QueryContext.compatibility)
