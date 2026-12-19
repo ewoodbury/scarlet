@@ -742,6 +742,49 @@ private object SqlFrom:
       owned(inner, column).isEmpty && owned(outer, column).isDefined
     }
 
+  /** The message a correlated subquery that cannot be linked refuses with. */
+  private[sql] val correlationRefused: String = "a correlated subquery is not supported"
+
+  /**
+   * The opposite comparison: `Gt` reads as `Lt` from the other side, and so on. Equality and
+   * inequality stay. A pattern operator is not ordered and refuses.
+   */
+  private[sql] def reflect(op: CompareOp): CompareOp = op match
+    case CompareOp.Gt => CompareOp.Lt
+    case CompareOp.Ge => CompareOp.Le
+    case CompareOp.Lt => CompareOp.Gt
+    case CompareOp.Le => CompareOp.Ge
+    case CompareOp.Eq => CompareOp.Eq
+    case CompareOp.Ne => CompareOp.Ne
+    case CompareOp.Like | CompareOp.Unlike =>
+      throw new IllegalArgumentException("a pattern is not ordered")
+
+  /**
+   * Splits one correlation where-clause into its single equi-link and the predicates that stay. A
+   * second link or a non-equi outer reference refuses with [[correlationRefused]].
+   */
+  private[sql] def correlationLink(
+      where: Expression,
+      outer: SqlConvert.Frame,
+      inner: SqlConvert.Frame,
+  ): (Int, Int, Vector[Expression]) =
+    val parts = if where == null then Nil else conjuncts(where)
+    val (link, local) =
+      parts.foldLeft((Option.empty[(Int, Int)], Vector.empty[Expression])) {
+        case ((found, rest), part) =>
+          equiLink(part, outer, inner) match
+            case Some(pair) =>
+              if found.isDefined then throw new IllegalArgumentException(correlationRefused)
+              (Some(pair), rest)
+            case None if mentionsOuter(part, outer, inner) =>
+              throw new IllegalArgumentException(correlationRefused)
+            case None =>
+              (found, rest :+ part)
+      }
+    link match
+      case Some((outerKey, innerKey)) => (outerKey, innerKey, local)
+      case None => throw new IllegalArgumentException(correlationRefused)
+
   private[sql] def columnsIn(expr: Expression): List[Column] =
     if expr == null then Nil
     else

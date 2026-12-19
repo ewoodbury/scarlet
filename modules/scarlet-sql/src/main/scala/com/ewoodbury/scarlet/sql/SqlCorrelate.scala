@@ -17,8 +17,6 @@ import com.ewoodbury.scarlet.core.*
  */
 private[sql] object SqlCorrelate:
 
-  private val refused: String = "a correlated subquery is not supported"
-
   /** A correlated scalar column, or [[None]] when the subquery does not see the outer row. */
   def place(
       select: ParenthesedSelect,
@@ -138,7 +136,7 @@ private[sql] object SqlCorrelate:
       frame: SqlConvert.Frame,
       inner: SqlConvert.Frame,
   ): (SqlConvert.Frame, Int) =
-    val (outerKey, innerKey, local) = oneLink(plain.getWhere, frame, inner)
+    val (outerKey, innerKey, local) = SqlFrom.correlationLink(plain.getWhere, frame, inner)
     if !sameKind(SqlConvert.kindAt(frame, outerKey), SqlConvert.kindAt(inner, innerKey)) then
       mismatch()
     val expr = single(plain)
@@ -165,28 +163,6 @@ private[sql] object SqlCorrelate:
     val withValue = joined.projectColumns(spec :+ ((valueOrdinal, "corr")))
     val combined = withValue.union(nullValue(missing, spec, valueKind))
     (frame.copy(rows = combined), width)
-
-  private def oneLink(
-      where: Expression,
-      outer: SqlConvert.Frame,
-      inner: SqlConvert.Frame,
-  ): (Int, Int, Vector[Expression]) =
-    val parts = if where == null then Nil else SqlFrom.conjuncts(where)
-    val (link, local) =
-      parts.foldLeft((Option.empty[(Int, Int)], Vector.empty[Expression])) {
-        case ((found, rest), part) =>
-          SqlFrom.equiLink(part, outer, inner) match
-            case Some(pair) =>
-              if found.isDefined then refuse()
-              (Some(pair), rest)
-            case None if SqlFrom.mentionsOuter(part, outer, inner) =>
-              refuse()
-            case None =>
-              (found, rest :+ part)
-      }
-    link match
-      case Some((outerKey, innerKey)) => (outerKey, innerKey, local)
-      case None => refuse()
 
   private def references(
       plain: PlainSelect,
@@ -276,4 +252,4 @@ private[sql] object SqlCorrelate:
     throw new IllegalArgumentException("correlation needs the same int, long, or decimal")
 
   private def refuse(): Nothing =
-    throw new IllegalArgumentException(refused)
+    throw new IllegalArgumentException(SqlFrom.correlationRefused)

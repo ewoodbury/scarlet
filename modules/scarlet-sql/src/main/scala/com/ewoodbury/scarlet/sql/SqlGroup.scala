@@ -657,7 +657,7 @@ private[sql] object SqlGroup:
       case Some(ordinal) => comparedBool(op, ordinal, right, frame, pre, node)
       case None =>
         resolveAgg(right, pre, frame, at) match
-          case Some(ordinal) => comparedBool(reflect(op), ordinal, left, frame, pre, node)
+          case Some(ordinal) => comparedBool(SqlFrom.reflect(op), ordinal, left, frame, pre, node)
           case None => SqlConvert.unsupported(node)
 
   /** A literal compare. A null scalar stays unsupported here, rather than becoming false. */
@@ -727,7 +727,7 @@ private[sql] object SqlGroup:
       case None =>
         resolveAgg(right, pre, frame, at) match
           case Some(ordinal) =>
-            compared(reflect(op), ordinal, left, frame, pre)
+            compared(SqlFrom.reflect(op), ordinal, left, frame, pre)
           case None => SqlConvert.unsupported(node)
 
   /**
@@ -817,16 +817,6 @@ private[sql] object SqlGroup:
         at.present.values.exists(ordinal => ordinal == found)
       then Some(found)
       else None
-
-  private def reflect(op: CompareOp): CompareOp = op match
-    case CompareOp.Gt => CompareOp.Lt
-    case CompareOp.Ge => CompareOp.Le
-    case CompareOp.Lt => CompareOp.Gt
-    case CompareOp.Le => CompareOp.Ge
-    case CompareOp.Eq => CompareOp.Eq
-    case CompareOp.Ne => CompareOp.Ne
-    case CompareOp.Like | CompareOp.Unlike =>
-      throw new IllegalArgumentException("a pattern is not ordered")
 
   private def kernelName(bound: Bound): String = bound.kind match
     case SqlConvert.Aggregate.Count => "count"

@@ -382,7 +382,7 @@ private[sql] object SqlSubquery:
       case None =>
         aggregateCall(right) match
           case Some(call) =>
-            Having(call.name, measureOrdinal(call, inner, key), reflect(op), left)
+            Having(call.name, measureOrdinal(call, inner, key), SqlFrom.reflect(op), left)
           case None => SqlConvert.unsupported(node)
 
   private def aggregateCall(expr: Expression): Option[Call] = SqlConvert.unwrap(expr) match
@@ -411,16 +411,6 @@ private[sql] object SqlSubquery:
     SqlConvert.unwrap(expr) match
       case column: Column => SqlFrom.owned(inner, column)
       case other => SqlConvert.unsupported(other)
-
-  private def reflect(op: CompareOp): CompareOp = op match
-    case CompareOp.Gt => CompareOp.Lt
-    case CompareOp.Ge => CompareOp.Le
-    case CompareOp.Lt => CompareOp.Gt
-    case CompareOp.Le => CompareOp.Ge
-    case CompareOp.Eq => CompareOp.Eq
-    case CompareOp.Ne => CompareOp.Ne
-    case CompareOp.Like | CompareOp.Unlike =>
-      throw new IllegalArgumentException("a pattern is not ordered")
 
   private def schemaOf(rows: DistCollection[WideRow]): Vector[ColumnField] =
     WideFields
