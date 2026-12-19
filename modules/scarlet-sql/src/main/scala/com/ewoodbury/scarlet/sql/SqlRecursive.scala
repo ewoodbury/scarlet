@@ -115,7 +115,7 @@ private[sql] object SqlRecursive:
     val fields = schemaOf(rows)
     if fields.size != names.size then throw new IllegalArgumentException("CTE columns disagree")
     else if fields.zip(names).forall((field, name) => field.name.equalsIgnoreCase(name)) then rows
-    else rows.projectColumns(names.zipWithIndex.map((name, ordinal) => (ordinal, name)).toVector)
+    else rows.projectColumns(names.zipWithIndex.map((name, ordinal) => (ordinal, name)))
 
   private def references(select: Select, name: String): Int = select match
     case plain: PlainSelect =>

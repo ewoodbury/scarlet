@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.sql
 
+import java.util.Locale
+
 import scala.jdk.CollectionConverters.*
 
 import net.sf.jsqlparser.expression.{Expression, Function, LongValue, SignedExpression}
@@ -212,7 +214,7 @@ private[sql] object SqlFinish:
       if skip == 0 then rows.limitColumns(count) else rows.limitColumns(count, skip)
 
   private[sql] def fetchCount(node: Fetch): Int =
-    val params = node.getFetchParameters.asScala.map(_.toLowerCase).toVector
+    val params = node.getFetchParameters.asScala.map(_.toLowerCase(Locale.ROOT)).toVector
     if params.contains("ties") then SqlConvert.unsupported(node)
     if params.exists(param => param != "row" && param != "rows" && param != "only") then
       SqlConvert.unsupported(node)

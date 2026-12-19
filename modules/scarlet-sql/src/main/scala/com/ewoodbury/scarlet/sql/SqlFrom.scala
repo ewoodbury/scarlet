@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.sql
 
+import java.util.Locale
+
 import scala.jdk.CollectionConverters.*
 
 import net.sf.jsqlparser.expression.*
@@ -284,21 +286,21 @@ private object SqlFrom:
       filters: List[Expression],
       outer: Boolean,
   ): (SqlConvert.Frame, DistCollection[WideRow]) =
-    val (leftFilters, rightFilters) =
+    val (leftRev, rightRev) =
       filters.foldLeft((List.empty[Expression], List.empty[Expression])) { (state, part) =>
         val (lefts, rights) = state
         sideOf(part, chain, rightName, rightFields) match
           case Some(true) if outer =>
             throw new IllegalArgumentException("a left join filter must name the right side")
-          case Some(true) => (lefts :+ part, rights)
-          case Some(false) => (lefts, rights :+ part)
+          case Some(true) => (part :: lefts, rights)
+          case Some(false) => (lefts, part :: rights)
           case None =>
             throw new IllegalArgumentException("Join is not supported")
       }
-    val leftFrame = applyFilters(chain.frame, leftFilters)
+    val leftFrame = applyFilters(chain.frame, leftRev.reverse)
     val rightFrame = applyFilters(
       SqlConvert.Frame(right, 0, Set(rightName), chain.frame.tables),
-      rightFilters,
+      rightRev.reverse,
     )
     (leftFrame, rightFrame.rows)
 
@@ -589,7 +591,7 @@ private object SqlFrom:
       if table == null || table.getName == null || table.getName.isEmpty then ""
       else table.getName
     val columnName = if name == null then "" else name
-    s"${qualifier.toLowerCase}.${columnName.toLowerCase}"
+    s"${qualifier.toLowerCase(Locale.ROOT)}.${columnName.toLowerCase(Locale.ROOT)}"
 
   private def equationOf(part: Expression): Option[EqualsTo] = SqlConvert.unwrap(part) match
     case eq: EqualsTo => Some(eq)

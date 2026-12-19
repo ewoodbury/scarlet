@@ -292,7 +292,9 @@ object PhysicalPlanner:
     case Rel.Limit(input, count, skip) =>
       if count < 0 || skip < 0 then throw new IllegalArgumentException("limit is negative")
       val (parts, rest) = run(input, sources, query)
-      val kept = rowsOf(parts).drop(skip).take(count)
+      val rows = rowsOf(parts)
+      val end = math.min(rows.length.toLong, skip.toLong + count.toLong).toInt
+      val kept = rows.slice(skip, end)
       (Seq(Partition(kept)), rest)
     case Rel.Join(_, _, _, _, _, _, place, _) if place != JoinPlace.Wide =>
       throw new IllegalArgumentException("typed join is not a wide rel")

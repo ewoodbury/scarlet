@@ -392,13 +392,16 @@ class DefaultExecutionService extends ExecutionService {
           val (best, seen) = acc
           row.cells(ordinal) match
             case Cell.Null => acc
-            case cell if read.isDefinedAt(cell) =>
-              val value = read(cell)
-              if (!seen || (if least then less(value, best) else less(best, value))) then
-                (value, true)
-              else acc
-            case other =>
-              throw new IllegalArgumentException(s"column $ordinal is $other, expected $expected")
+            case cell =>
+              read.lift(cell) match
+                case Some(value) =>
+                  if !seen || (if least then less(value, best) else less(best, value)) then
+                    (value, true)
+                  else acc
+                case None =>
+                  throw new IllegalArgumentException(
+                    s"column $ordinal is $cell, expected $expected",
+                  )
         }
       }
       ._1

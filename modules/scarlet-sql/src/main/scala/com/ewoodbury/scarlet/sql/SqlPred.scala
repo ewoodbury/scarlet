@@ -186,7 +186,6 @@ private object SqlPred:
   ): Option[SqlConvert.Frame] =
     MinMatch(expr, frame, ordinal, op)
 
-  /** A constant on the left is the same compare with the column on the left. */
   /** A boolean column. Comparisons, `BETWEEN`, `LIKE`, `ILIKE`, AND, OR, and NOT. */
   private[sql] def condition(expr: Expression, frame: SqlConvert.Frame): (SqlConvert.Frame, Int) =
     SqlConvert.unwrap(expr) match

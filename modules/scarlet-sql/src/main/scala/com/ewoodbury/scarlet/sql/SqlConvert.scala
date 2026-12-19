@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.sql
 
+import java.util.Locale
+
 import scala.jdk.CollectionConverters.*
 
 import net.sf.jsqlparser.expression.*
@@ -325,10 +327,10 @@ private object SqlConvert:
       val args = arguments(function)
       if args.size != 1 then unsupported(function)
       else Aggregate.Avg(args.head)
-    else if Set("sum", "min", "max").contains(name.toLowerCase) then
+    else if Set("sum", "min", "max").contains(name.toLowerCase(Locale.ROOT)) then
       val args = arguments(function)
       if args.size != 1 then unsupported(function)
-      else Aggregate.Of(name.toLowerCase, args.head)
+      else Aggregate.Of(name.toLowerCase(Locale.ROOT), args.head)
     else unsupported(function)
 
   private[sql] enum Aggregate:
