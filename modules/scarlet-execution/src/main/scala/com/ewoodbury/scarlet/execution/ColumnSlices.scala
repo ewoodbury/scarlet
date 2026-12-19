@@ -11,19 +11,19 @@ import com.ewoodbury.scarlet.core.*
  */
 private[execution] object ColumnSlices:
 
-  def fields(parts: Seq[Partition[_]], missing: String): Vector[ColumnField] =
+  def fields(parts: Seq[Partition[?]], missing: String): Vector[ColumnField] =
     fieldsOption(parts).getOrElse(throw new IllegalStateException(missing))
 
-  def fieldsOption(parts: Seq[Partition[_]]): Option[Vector[ColumnField]] =
+  def fieldsOption(parts: Seq[Partition[?]]): Option[Vector[ColumnField]] =
     parts.iterator
       .flatMap(WideColumnExchange.slicesOf)
       .map(_.fields)
       .find(_.nonEmpty)
 
-  def batches(parts: Seq[Partition[_]]): Seq[ColumnBatch] =
+  def batches(parts: Seq[Partition[?]]): Seq[ColumnBatch] =
     parts.iterator.flatMap(WideColumnExchange.slicesOf).map(_.batch).toVector
 
-  def batchesOrEmpty(parts: Seq[Partition[_]], schema: Vector[ColumnField]): Seq[ColumnBatch] =
+  def batchesOrEmpty(parts: Seq[Partition[?]], schema: Vector[ColumnField]): Seq[ColumnBatch] =
     val found = batches(parts)
     if found.isEmpty then Seq(empty(schema)) else found
 

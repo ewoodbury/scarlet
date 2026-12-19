@@ -79,7 +79,7 @@ private[execution] object WidePack:
 
   /** Concatenate child partitions, keeping the first non-empty schema, else `schema`. */
   @SuppressWarnings(Array("org.wartremover.warts.Any"))
-  def gather(inputs: Seq[Partition[_]], schema: Vector[ColumnField]): Gathered =
+  def gather(inputs: Seq[Partition[?]], schema: Vector[ColumnField]): Gathered =
     val rows = Vector.newBuilder[WideRow]
     var fields = Vector.empty[ColumnField]
     inputs.foreach { part =>
@@ -116,7 +116,7 @@ private[execution] object WidePack:
     }
 
   @SuppressWarnings(Array("org.wartremover.warts.Any"))
-  def fieldsFromParts(parts: Seq[Partition[_]]): Option[Vector[ColumnField]] =
+  def fieldsFromParts(parts: Seq[Partition[?]]): Option[Vector[ColumnField]] =
     parts.iterator
       .map(_.data)
       .collectFirst {

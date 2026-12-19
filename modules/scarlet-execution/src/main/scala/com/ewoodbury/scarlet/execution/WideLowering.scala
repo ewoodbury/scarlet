@@ -98,7 +98,7 @@ private[execution] object WideLowering:
     if (ordinal >= 0 && ordinal < fields.size) then Some(fields(ordinal).kind) else None
 
   private def schema(
-      partitions: Seq[com.ewoodbury.scarlet.core.Partition[_]],
+      partitions: Seq[com.ewoodbury.scarlet.core.Partition[?]],
   ): Option[Vector[ColumnField]] =
     val tables = partitions.map(_.data).collect { case columns: WideColumns => columns }
     if tables.size == partitions.size && tables.nonEmpty then

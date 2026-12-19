@@ -228,7 +228,7 @@ class TestTripleOps
     }
     caught.getMessage should include("triple map did not stay (Int, (Int, Int))")
     caught.getMessage should include("java.lang.Long")
-    TypedActs.tryRun(plan) shouldBe Option.empty[Seq[Partition[_]]]
+    TypedActs.tryRun(plan) shouldBe Option.empty[Seq[Partition[?]]]
     ScarletRuntime.get.shuffle.clear()
     DistCollection(plan).collect().toList shouldBe expected
   }

@@ -35,16 +35,16 @@ final class StageExecutor(
    */
   def getInputPartitionsForStage(
       stageInfo: StageBuilder.StageInfo,
-      stageResults: Map[StageId, Seq[Partition[_]]],
+      stageResults: Map[StageId, Seq[Partition[?]]],
       stageToShuffleId: Map[StageId, ShuffleId],
-  ): Seq[Partition[_]] = {
+  ): Seq[Partition[?]] = {
     stageInfo.inputSources.flatMap {
       case StageBuilder.SourceInput(partitions) =>
         partitions // No cast needed
 
       case StageBuilder.StageOutput(depStageId) =>
         // Read the already computed output of the dependent stage
-        stageResults.getOrElse(depStageId, Seq.empty[Partition[_]])
+        stageResults.getOrElse(depStageId, Seq.empty[Partition[?]])
 
       case StageBuilder.ShuffleInput(upstreamStageId, _, numPartitions) =>
         // Handle both single-input and multi-input shuffle operations uniformly
@@ -66,14 +66,14 @@ final class StageExecutor(
    */
   def executeStage(
       stageInfo: StageBuilder.StageInfo,
-      inputPartitions: Seq[Partition[_]],
+      inputPartitions: Seq[Partition[?]],
       stageToShuffleId: Map[StageId, ShuffleId],
-      @unused stageResults: Map[StageId, Seq[Partition[_]]] = Map.empty,
-  ): Seq[Partition[_]] = {
+      @unused stageResults: Map[StageId, Seq[Partition[?]]] = Map.empty,
+  ): Seq[Partition[?]] = {
     stageInfo.wideOp match {
       case _ if inputPartitions.isEmpty =>
         logger.warn(s"Stage ${stageInfo.id.toInt} has no input partitions")
-        Seq.empty[Partition[_]]
+        Seq.empty[Partition[?]]
       case _ if stageInfo.isShuffleStage =>
         executeShuffleStageTyped(stageInfo, inputPartitions, stageToShuffleId)
       case _ =>
@@ -89,8 +89,8 @@ final class StageExecutor(
   @SuppressWarnings(Array("org.wartremover.warts.Any"))
   private def executeNarrowStageTyped(
       stageInfo: StageBuilder.StageInfo,
-      inputPartitions: Seq[Partition[_]],
-  ): Seq[Partition[_]] = {
+      inputPartitions: Seq[Partition[?]],
+  ): Seq[Partition[?]] = {
     val anyPartitions = inputPartitions.asInstanceOf[Seq[Partition[Any]]]
     executeNarrowStage(stageInfo, anyPartitions)
   }
@@ -100,9 +100,9 @@ final class StageExecutor(
    */
   private def executeShuffleStageTyped(
       stageInfo: StageBuilder.StageInfo,
-      inputPartitions: Seq[Partition[_]],
+      inputPartitions: Seq[Partition[?]],
       stageToShuffleId: Map[StageId, ShuffleId],
-  ): Seq[Partition[_]] = {
+  ): Seq[Partition[?]] = {
     stageInfo.wideOp match {
       case Some(op: JoinWideOp) =>
         executeJoinOperation(stageInfo, op, stageToShuffleId)
@@ -163,9 +163,9 @@ final class StageExecutor(
   private def executePerPartition[A, B](
       partitions: Seq[Partition[A]],
       stage: Stage[A, B],
-  ): Seq[Partition[_]] = {
+  ): Seq[Partition[?]] = {
     val tasks = partitions.map(partition => Task.StageTask(partition, stage))
-    scheduler.submitWithRetry(tasks, query.retryPolicy).asInstanceOf[Seq[Partition[_]]]
+    scheduler.submitWithRetry(tasks, query.retryPolicy).asInstanceOf[Seq[Partition[?]]]
   }
 
   /**
@@ -206,7 +206,7 @@ final class StageExecutor(
       stageInfo: StageBuilder.StageInfo,
       joinOp: JoinWideOp,
       stageToShuffleId: Map[StageId, ShuffleId],
-  ): Seq[Partition[_]] = {
+  ): Seq[Partition[?]] = {
     val (leftShuffleId, rightShuffleId, numPartitions) =
       resolveBinaryShuffleInputs(stageInfo, stageToShuffleId, "Join")
 
@@ -236,8 +236,8 @@ final class StageExecutor(
       stageInfo: StageBuilder.StageInfo,
       stageToShuffleId: Map[StageId, ShuffleId],
       operationName: String,
-      run: (ShuffleId, ShuffleId, Int) => Seq[Partition[_]],
-  ): Seq[Partition[_]] = {
+      run: (ShuffleId, ShuffleId, Int) => Seq[Partition[?]],
+  ): Seq[Partition[?]] = {
     val (leftShuffleId, rightShuffleId, numPartitions) =
       resolveBinaryShuffleInputs(stageInfo, stageToShuffleId, operationName)
     logger.debug(s"Using $operationName for stage ${stageInfo.id.toInt}")
@@ -250,8 +250,8 @@ final class StageExecutor(
    */
   private def executeSortByOperation[A, S](
       sortBy: SortByWideOp[A, S],
-      inputPartitions: Seq[Partition[_]],
-  ): Seq[Partition[_]] = {
+      inputPartitions: Seq[Partition[?]],
+  ): Seq[Partition[?]] = {
     val typedPartitions = inputPartitions.asInstanceOf[Seq[Partition[(S, A)]]]
     executePerPartition(typedPartitions, Stage.sortLocal[S, A](sortBy.meta.ordering))
   }
@@ -261,8 +261,8 @@ final class StageExecutor(
    * operator as the shuffle-bypass path.
    */
   private def executeGroupByKeyOperation(
-      inputPartitions: Seq[Partition[_]],
-  ): Seq[Partition[_]] = {
+      inputPartitions: Seq[Partition[?]],
+  ): Seq[Partition[?]] = {
     val typedPartitions = inputPartitions.asInstanceOf[Seq[Partition[(Any, Any)]]]
     executePerPartition(typedPartitions, Stage.groupByKeyLocal[Any, Any])
   }
@@ -272,8 +272,8 @@ final class StageExecutor(
    * operator as the shuffle-bypass path. The value is not read.
    */
   private def executeCountByKeyOperation(
-      inputPartitions: Seq[Partition[_]],
-  ): Seq[Partition[_]] = {
+      inputPartitions: Seq[Partition[?]],
+  ): Seq[Partition[?]] = {
     val typedPartitions = inputPartitions.asInstanceOf[Seq[Partition[(Any, Any)]]]
     executePerPartition(typedPartitions, Stage.countByKeyLocal[Any, Any])
   }
@@ -283,8 +283,8 @@ final class StageExecutor(
    * operator as the shuffle-bypass path.
    */
   private def executeCountSumByKeyOperation(
-      inputPartitions: Seq[Partition[_]],
-  ): Seq[Partition[_]] = {
+      inputPartitions: Seq[Partition[?]],
+  ): Seq[Partition[?]] = {
     val typedPartitions = inputPartitions.asInstanceOf[Seq[Partition[(Any, Any)]]]
     executePerPartition(typedPartitions, Stage.countSumByKeyLocal)
   }
@@ -292,8 +292,8 @@ final class StageExecutor(
   /** Per-partition min or max. Input partitions are already key-hashed. */
   private def executeExtremumByKeyOperation(
       op: ExtremumByKeyWideOp,
-      inputPartitions: Seq[Partition[_]],
-  ): Seq[Partition[_]] = {
+      inputPartitions: Seq[Partition[?]],
+  ): Seq[Partition[?]] = {
     val typedPartitions = inputPartitions.asInstanceOf[Seq[Partition[(Any, Any)]]]
     executePerPartition(typedPartitions, Stage.extremumByKeyLocal(op.minimum))
   }
@@ -304,8 +304,8 @@ final class StageExecutor(
    */
   private def executeReduceByKeyOperation[V](
       reduceByKey: ReduceByKeyWideOp[V],
-      inputPartitions: Seq[Partition[_]],
-  ): Seq[Partition[_]] = {
+      inputPartitions: Seq[Partition[?]],
+  ): Seq[Partition[?]] = {
     val typedPartitions = inputPartitions.asInstanceOf[Seq[Partition[(Any, V)]]]
     executePerPartition(
       typedPartitions,
@@ -319,7 +319,7 @@ final class StageExecutor(
   private def executeCoGroupOperation(
       stageInfo: StageBuilder.StageInfo,
       stageToShuffleId: Map[StageId, ShuffleId],
-  ): Seq[Partition[_]] = {
+  ): Seq[Partition[?]] = {
     val (leftShuffleId, rightShuffleId, numPartitions) =
       resolveBinaryShuffleInputs(stageInfo, stageToShuffleId, "Cogroup")
     val tasks = (0 until numPartitions).map { partitionId =>
@@ -329,15 +329,15 @@ final class StageExecutor(
         shuffle.readPartition[Any, Any](rightShuffleId, PartitionId(partitionId)).data.toSeq
       Task.createCogroupTask[Any, Any, Any](leftData, rightData)
     }
-    scheduler.submitWithRetry(tasks, query.retryPolicy).asInstanceOf[Seq[Partition[_]]]
+    scheduler.submitWithRetry(tasks, query.retryPolicy).asInstanceOf[Seq[Partition[?]]]
   }
 
   /**
    * Type-safe handler for repartition operations.
    */
   private def executeRepartitionOperation(
-      inputPartitions: Seq[Partition[_]],
-  ): Seq[Partition[_]] = {
+      inputPartitions: Seq[Partition[?]],
+  ): Seq[Partition[?]] = {
     val typed = inputPartitions.asInstanceOf[Seq[Partition[(Any, Unit)]]]
     val out = typed.map { p => Partition(p.data.iterator.map(_._1).toList) }
     out
@@ -348,8 +348,8 @@ final class StageExecutor(
    * partition, so a value that arrived from two mappers meets in one partition and is kept once.
    */
   private def executeDistinctOperation(
-      inputPartitions: Seq[Partition[_]],
-  ): Seq[Partition[_]] = {
+      inputPartitions: Seq[Partition[?]],
+  ): Seq[Partition[?]] = {
     val typed = inputPartitions.asInstanceOf[Seq[Partition[(Any, Any)]]]
     val elements = typed.map { partition =>
       Partition(partition.data.iterator.map(_._1).toList)
@@ -363,6 +363,6 @@ final class StageExecutor(
   private def executeNarrowStage[A, B](
       stageInfo: StageBuilder.StageInfo,
       inputPartitions: Seq[Partition[A]],
-  ): Seq[Partition[_]] = {
+  ): Seq[Partition[?]] = {
     executePerPartition(inputPartitions, stageInfo.stage.asInstanceOf[Stage[A, B]])
   }

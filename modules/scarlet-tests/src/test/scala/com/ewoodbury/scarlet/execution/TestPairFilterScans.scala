@@ -13,9 +13,8 @@ import com.ewoodbury.scarlet.runtime.ScarletRuntime
  * Collect of one pair or triple slot filter decodes a survivor index. It visits each morsel and
  * does not publish a filtered batch. Count of a pair scan cuts span pieces and wraps each visited
  * owned range as a zero-copy pair batch on the SQL count kernel, publishing no copied batch.
- * Interpreting the
- * filter, and counting a triple filter, still chain one kernel: one output
- * per morsel and one regroup when a partition is split. Copying each slice would publish one extra
+ * Interpreting the filter, and counting a triple filter, still chain one kernel: one output per
+ * morsel and one regroup when a partition is split. Copying each slice would publish one extra
  * batch per visit, and that batch count rejects it.
  */
 class TestPairFilterScans
@@ -177,7 +176,7 @@ class TestPairFilterScans
 
   private final case class Footprint[A](result: A, batches: Long, visits: Long)
 
-  private def interpreted(collection: DistCollection[_]): Footprint[Unit] =
+  private def interpreted(collection: DistCollection[?]): Footprint[Unit] =
     measure {
       val op = PhysicalPlanner.lower(collection.plan).getOrElse(fail("expected a columnar plan"))
       val _ = RunColumns.interpret(op)

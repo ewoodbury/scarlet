@@ -18,11 +18,11 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * The fused pair-filter fold and the encode-then-walk agree.
  *
  * Owned arrays are cut into ranges: a count cuts span pieces, the piece policy of
- * [[Executor.inPieces]], and a sum keeps the old morsels. A count wraps each visited owned
- * range as a zero-copy pair batch on the SQL count kernel and publishes no copied batch; a sum
- * publishes none. Neither encodes. A boxed null stays absent: the predicate is not called, and a
- * null measure adds nothing. The direct range check starts past zero, so a shared off-by-start
- * cannot hide behind both paths.
+ * [[Executor.inPieces]], and a sum keeps the old morsels. A count wraps each visited owned range
+ * as a zero-copy pair batch on the SQL count kernel and publishes no copied batch; a sum publishes
+ * none. Neither encodes. A boxed null stays absent: the predicate is not called, and a null
+ * measure adds nothing. The direct range check starts past zero, so a shared off-by-start cannot
+ * hide behind both paths.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 class TestFusedPairFold
@@ -511,10 +511,12 @@ class TestFusedPairFold
 
   /** The span cut size, capped to an `Int` as the route caps it, so the helper cannot overflow. */
   private def spanOf(rows: Int, workers: Int): Int =
-    math.min(
-      math.max(Executor.PieceRows.toLong, rows.toLong / math.max(workers, 1) + 1),
-      Int.MaxValue.toLong,
-    ).toInt
+    math
+      .min(
+        math.max(Executor.PieceRows.toLong, rows.toLong / math.max(workers, 1) + 1),
+        Int.MaxValue.toLong,
+      )
+      .toInt
 
   private def twoPassCount(filtered: DistCollection[(Int, Int)]): Long =
     val op = lowered(filtered.plan)
@@ -542,7 +544,7 @@ class TestFusedPairFold
         MorselScheduler.map(morsels, PhysicalPlanner.parallelism)((_, morsel) => fn(morsel))
       partials.foldLeft(0L)(_ + _)
 
-  private def lowered(plan: Plan[_]): PhysicalOp =
+  private def lowered(plan: Plan[?]): PhysicalOp =
     PhysicalPlanner.lower(plan).getOrElse(fail(s"lower refused $plan"))
 
   private def countSteps(op: PhysicalOp): List[Selection.Step] =
@@ -560,7 +562,7 @@ class TestFusedPairFold
       .getOrElse(fail("sum filters did not become steps"))
       .toList
 
-  private def pairScan(op: PhysicalOp): Seq[Partition[_]] =
+  private def pairScan(op: PhysicalOp): Seq[Partition[?]] =
     PredicatePlan.childOf(op) match
       case PhysicalOp.Scan(PhysicalOp.Kind.Pairs, partitions) => partitions
       case other => fail(s"expected a pair scan, found ${other.shape}")

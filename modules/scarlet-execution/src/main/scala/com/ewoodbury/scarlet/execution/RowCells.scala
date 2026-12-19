@@ -24,12 +24,12 @@ private[execution] object RowCells:
     case Leaf(kind: String, text: String)
 
   /** Same partition count and the same cells in each partition, in order. */
-  def sameOrder(decoded: Seq[Partition[_]], rows: Seq[Partition[_]]): Boolean =
+  def sameOrder(decoded: Seq[Partition[?]], rows: Seq[Partition[?]]): Boolean =
     decoded.lengthCompare(rows.length) == 0 && decoded.zip(rows).forall { (left, right) =>
       cells(left.data) == cells(right.data)
     }
 
-  private def cells(rows: Iterable[_]): Vector[Cell] =
+  private def cells(rows: Iterable[?]): Vector[Cell] =
     rows.iterator.map(of).toVector
 
   /** Each partition copied into a vector, so a second read sees the same rows. */

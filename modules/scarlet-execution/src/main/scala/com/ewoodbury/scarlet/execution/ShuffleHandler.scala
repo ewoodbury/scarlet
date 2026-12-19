@@ -26,7 +26,7 @@ final class ShuffleHandler(query: QueryContext):
   )
   def handleShuffleOutput(
       stageInfo: StageBuilder.StageInfo,
-      results: Seq[Partition[_]],
+      results: Seq[Partition[?]],
   ): ShuffleId =
     handleKeyedOutput(stageInfo, results, query.conf.defaultShufflePartitions)
 
@@ -39,7 +39,7 @@ final class ShuffleHandler(query: QueryContext):
   )
   def handleKeyedOutput(
       stageInfo: StageBuilder.StageInfo,
-      results: Seq[Partition[_]],
+      results: Seq[Partition[?]],
       numPartitions: Int,
   ): ShuffleId =
     writeKeyed(stageInfo, results.asInstanceOf[Seq[Partition[(Any, Any)]]], numPartitions)
@@ -57,7 +57,7 @@ final class ShuffleHandler(query: QueryContext):
   )
   def handleCombinedKeyedOutput(
       stageInfo: StageBuilder.StageInfo,
-      results: Seq[Partition[_]],
+      results: Seq[Partition[?]],
       numPartitions: Int,
       reduceFunc: (Any, Any) => Any,
   ): ShuffleId = {
@@ -98,7 +98,7 @@ final class ShuffleHandler(query: QueryContext):
   @SuppressWarnings(Array("org.wartremover.warts.MutableDataStructures"))
   def handleSortByRangePartitionedOutput(
       stageInfo: StageBuilder.StageInfo,
-      results: Seq[Partition[_]],
+      results: Seq[Partition[?]],
       stageGraph: StageBuilder.StageGraph,
       dependentSortByStageId: StageId,
   ): ShuffleId =
@@ -127,7 +127,7 @@ final class ShuffleHandler(query: QueryContext):
   // record type (A) and sort key type (S), so the casts below recover exactly those types.
   private def handleSortByRangePartitionedOutputTyped[A, S](
       stageInfo: StageBuilder.StageInfo,
-      results: Seq[Partition[_]],
+      results: Seq[Partition[?]],
       numPartitions: Int,
       sortBy: SortByWideOp[A, S],
   ): ShuffleId = {
@@ -229,7 +229,7 @@ final class ShuffleHandler(query: QueryContext):
   )
   def handleRepartitionOrCoalesceOutput(
       stageInfo: StageBuilder.StageInfo,
-      results: Seq[Partition[_]],
+      results: Seq[Partition[?]],
       targetNumPartitions: Int,
   ): ShuffleId = {
     val allData: Seq[Any] = results.flatMap(_.data)
@@ -261,7 +261,7 @@ final class ShuffleHandler(query: QueryContext):
   )
   def handleDistinctOutput(
       stageInfo: StageBuilder.StageInfo,
-      results: Seq[Partition[_]],
+      results: Seq[Partition[?]],
       numPartitions: Int,
   ): ShuffleId = {
     val keyed = results.map { partition =>

@@ -12,11 +12,10 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
 
 /**
  * `union` lowers through [[PhysicalPlanner.lower]]: the shape string and the [[PhysicalOp.Union]]
- * root pin the kernel [[PlanInfo]] tagged for both children, and a plan that stays
- * [[scala.None]] is one the binder refused. The same [[PhysicalOp.Kind]] with two layouts stays
- * unbound. A joined sum publishes [[PhysicalOp.Kind.Columns]]; a triple project is
- * [[KindTable.AssumedIntLong]]; that union stays unbound and the row path keeps the result. The
- * binder-only facts stay here: the
+ * root pin the kernel [[PlanInfo]] tagged for both children, and a plan that stays [[scala.None]]
+ * is one the binder refused. The same [[PhysicalOp.Kind]] with two layouts stays unbound. A joined
+ * sum publishes [[PhysicalOp.Kind.Columns]]; a triple project is [[KindTable.AssumedIntLong]];
+ * that union stays unbound and the row path keeps the result. The binder-only facts stay here: the
  * synthetic two-layout children [[PlanSort.lower]] refuses without a plan, and the ask counters
  * that show a union was consulted before it was refused.
  */
@@ -123,11 +122,11 @@ class TestUnionBinding
   }
 
   /**
-   * Joined sum and triple project. Different kinds. [[onRows]] keeps the result
-   * on the row path unless the union lowers.
+   * Joined sum and triple project. Different kinds. [[onRows]] keeps the result on the row path
+   * unless the union lowers.
    */
   @SuppressWarnings(Array("org.wartremover.warts.Equals"))
-  private def differentKinds(leftPlan: Plan[_], rightPlan: Plan[_]): Unit =
+  private def differentKinds(leftPlan: Plan[?], rightPlan: Plan[?]): Unit =
     val left = PhysicalPlanner.lower(leftPlan).getOrElse(fail("left child did not lower"))
     val right = PhysicalPlanner.lower(rightPlan).getOrElse(fail("right child did not lower"))
     left match
@@ -162,10 +161,10 @@ class TestUnionBinding
   /** The callback sees the same left plan object [[PlanSort.lower]] was given. */
   @SuppressWarnings(Array("org.wartremover.warts.Equals"))
   private def childFor(
-      leftPlan: Plan[_],
+      leftPlan: Plan[?],
       projected: PhysicalOp,
       scan: PhysicalOp,
-  )(plan: Plan[_]): Option[PhysicalOp] =
+  )(plan: Plan[?]): Option[PhysicalOp] =
     if plan eq leftPlan then Some(projected) else Some(scan)
 
   private def unionRoot(lowered: Option[PhysicalOp]): Unit = lowered match
@@ -173,5 +172,5 @@ class TestUnionBinding
     case other => fail(s"expected Union, got $other")
 
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-  private def erase[A](plan: Plan[_]): Plan[A] =
+  private def erase[A](plan: Plan[?]): Plan[A] =
     plan.asInstanceOf[Plan[A]]

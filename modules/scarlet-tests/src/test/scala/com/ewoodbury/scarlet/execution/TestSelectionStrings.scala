@@ -461,10 +461,10 @@ class TestSelectionStrings
   private def keeps(key: String): Boolean =
     BatchCodec.isAbsent(key) || !Check.same(key, "no")
 
-  private def shape(plan: Plan[_]): String =
+  private def shape(plan: Plan[?]): String =
     PhysicalPlanner.lower(plan).map(_.shape).getOrElse(fail("expected a columnar plan"))
 
-  private def lowered(plan: Plan[_]): PhysicalOp =
+  private def lowered(plan: Plan[?]): PhysicalOp =
     PhysicalPlanner.lower(plan).getOrElse(fail("expected a columnar plan"))
 
   private def width: Int = ScarletConf.get.defaultShufflePartitions

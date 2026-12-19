@@ -30,7 +30,7 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
     countsOf(found) shouldBe countsOf(row(counted.collect()))
 
   /** True when the plan lowers to the grouped-count operator the typed count bridges onto. */
-  protected def groupsOf(plan: Plan[_]): Boolean =
+  protected def groupsOf(plan: Plan[?]): Boolean =
     PhysicalPlanner.lower(plan) match
       case Some(op) => CountByGroup.decodes(op)
       case None => false
@@ -192,7 +192,7 @@ trait CountByKeySupport extends AnyFlatSpec with Matchers with IntPairSources:
     countsOf(found) shouldBe expected
     countsOf(found) shouldBe countsOf(row(counted.collect()))
 
-  protected def assertColumnar(plan: Plan[_], shape: String): Unit =
+  protected def assertColumnar(plan: Plan[?], shape: String): Unit =
     PhysicalPlanner.lower(plan).map(_.shape) shouldBe Some(shape)
     PhysicalPlanner.partitioning(plan).map(_.layout) shouldBe Some(
       Layout.Columnar(ScarletConf.get.columnarBatchSize),

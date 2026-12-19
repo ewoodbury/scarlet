@@ -18,7 +18,7 @@ import com.ewoodbury.scarlet.core.Partition
  */
 private[execution] object SourceEncode:
 
-  private[execution] def encodeFloats(partitions: Seq[Partition[_]]): Vector[ColumnBatch] =
+  private[execution] def encodeFloats(partitions: Seq[Partition[?]]): Vector[ColumnBatch] =
     import com.ewoodbury.scarlet.core.DoubleArrays
 
     partitions.map { partition =>
@@ -27,7 +27,7 @@ private[execution] object SourceEncode:
         case other => checkedDoubles(other)
     }.toVector
 
-  private[execution] def encodeLongs(partitions: Seq[Partition[_]]): Vector[ColumnBatch] =
+  private[execution] def encodeLongs(partitions: Seq[Partition[?]]): Vector[ColumnBatch] =
     import com.ewoodbury.scarlet.core.LongArrays
 
     partitions.map { partition =>
@@ -40,7 +40,7 @@ private[execution] object SourceEncode:
    * Long scan under `distinct`. An owned array has no null. A boxed cell keeps a null as a clear
    * bit, so `0L` stays a value. Other operators still use [[encodeLongs]], which unboxes.
    */
-  private[execution] def encodeNullableLongs(partitions: Seq[Partition[_]]): Vector[ColumnBatch] =
+  private[execution] def encodeNullableLongs(partitions: Seq[Partition[?]]): Vector[ColumnBatch] =
     import com.ewoodbury.scarlet.core.LongArrays
 
     partitions.map { partition =>
@@ -55,7 +55,7 @@ private[execution] object SourceEncode:
    * [[encodeFloats]], which unboxes.
    */
   private[execution] def encodeNullableDoubles(
-      partitions: Seq[Partition[_]],
+      partitions: Seq[Partition[?]],
   ): Vector[ColumnBatch] =
     import com.ewoodbury.scarlet.core.DoubleArrays
 
@@ -107,7 +107,7 @@ private[execution] object SourceEncode:
     if (built.forall(_.isDefined)) then BatchCodec.float64s(built.flatten)
     else BatchCodec.nullableFloat64s(built)
 
-  private[execution] def encodeFloat32s(partitions: Seq[Partition[_]]): Vector[ColumnBatch] =
+  private[execution] def encodeFloat32s(partitions: Seq[Partition[?]]): Vector[ColumnBatch] =
     import com.ewoodbury.scarlet.core.FloatArrays
 
     partitions.map { partition =>
@@ -122,7 +122,7 @@ private[execution] object SourceEncode:
    * use [[encodeFloat32s]], which unboxes.
    */
   private[execution] def encodeNullableFloat32s(
-      partitions: Seq[Partition[_]],
+      partitions: Seq[Partition[?]],
   ): Vector[ColumnBatch] =
     import com.ewoodbury.scarlet.core.FloatArrays
 
@@ -153,7 +153,7 @@ private[execution] object SourceEncode:
     if (built.forall(_.isDefined)) then Float32Codec.fromIterable(built.flatten)
     else Float32Codec.fromNullable(built)
 
-  private[execution] def encodeBools(partitions: Seq[Partition[_]]): Vector[ColumnBatch] =
+  private[execution] def encodeBools(partitions: Seq[Partition[?]]): Vector[ColumnBatch] =
     import com.ewoodbury.scarlet.core.BoolArrays
 
     partitions.map { partition =>
@@ -162,7 +162,7 @@ private[execution] object SourceEncode:
         case other => checkedBools(other)
     }.toVector
 
-  private[execution] def encodeInts(partitions: Seq[Partition[_]]): Vector[ColumnBatch] =
+  private[execution] def encodeInts(partitions: Seq[Partition[?]]): Vector[ColumnBatch] =
     import com.ewoodbury.scarlet.core.IntArrays
 
     partitions.map { partition =>
@@ -179,7 +179,7 @@ private[execution] object SourceEncode:
    * singleton demand does not read the other component.
    */
   private[execution] def encodePairs(
-      partitions: Seq[Partition[_]],
+      partitions: Seq[Partition[?]],
       ordinals: Set[Int],
   ): Vector[ColumnBatch] =
     if (ordinals.size == 1 && ordinals.contains(0)) then encodeOneSide(partitions, key = true)
@@ -188,7 +188,7 @@ private[execution] object SourceEncode:
     else encodePairPartitions(partitions, rows => BatchCodec.intPairsPreservingAbsence(rows))
 
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-  private def encodeOneSide(partitions: Seq[Partition[_]], key: Boolean): Vector[ColumnBatch] =
+  private def encodeOneSide(partitions: Seq[Partition[?]], key: Boolean): Vector[ColumnBatch] =
     import com.ewoodbury.scarlet.core.IntPairArrays
 
     partitions.map { partition =>
@@ -212,7 +212,7 @@ private[execution] object SourceEncode:
    * [[shareOwnedLongPairs]] and does not call this.
    */
   private[execution] def encodeLongPairs(
-      partitions: Seq[Partition[_]],
+      partitions: Seq[Partition[?]],
       ordinals: Set[Int],
   ): Vector[ColumnBatch] =
     if (ordinals.size == 1 && ordinals.contains(0)) then encodeLongSide(partitions, key = true)
@@ -221,7 +221,7 @@ private[execution] object SourceEncode:
     else encodeLongPairPartitions(partitions)
 
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-  private def encodeLongSide(partitions: Seq[Partition[_]], key: Boolean): Vector[ColumnBatch] =
+  private def encodeLongSide(partitions: Seq[Partition[?]], key: Boolean): Vector[ColumnBatch] =
     import com.ewoodbury.scarlet.core.LongPairArrays
 
     partitions.map { partition =>
@@ -242,14 +242,14 @@ private[execution] object SourceEncode:
    * single partition, and a pool width of one, stay on the caller. The copy itself does not depend
    * on the pool; scheduling it is what keeps the scan off one thread when the action is wide.
    */
-  private def encodeLongPairPartitions(partitions: Seq[Partition[_]]): Vector[ColumnBatch] =
+  private def encodeLongPairPartitions(partitions: Seq[Partition[?]]): Vector[ColumnBatch] =
     val parts = partitions.toVector
     val workers = PhysicalPlanner.parallelism
     if (parts.length <= 1 || workers <= 1) then parts.map(encodeOneLongPartition)
     else MorselScheduler.map(parts, workers)((_, partition) => encodeOneLongPartition(partition))
 
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-  private def encodeOneLongPartition(partition: Partition[_]): ColumnBatch =
+  private def encodeOneLongPartition(partition: Partition[?]): ColumnBatch =
     import com.ewoodbury.scarlet.core.LongPairArrays
 
     partition.data match
@@ -268,7 +268,7 @@ private[execution] object SourceEncode:
    * four-thread scan slower than the copy.
    */
   private[execution] def shareOwnedLongPairs(
-      partitions: Seq[Partition[_]],
+      partitions: Seq[Partition[?]],
   ): Option[Vector[ColumnBatch]] =
     import com.ewoodbury.scarlet.core.LongPairArrays
 
@@ -297,12 +297,12 @@ private[execution] object SourceEncode:
    * its arrays, so the batch shares the collection's arrays. The normal boxed scan uses that same
    * encoder.
    */
-  private[execution] def encodeGroupedPairs(partitions: Seq[Partition[_]]): Vector[ColumnBatch] =
+  private[execution] def encodeGroupedPairs(partitions: Seq[Partition[?]]): Vector[ColumnBatch] =
     encodePairPartitions(partitions, rows => BatchCodec.intPairsPreservingAbsence(rows))
 
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def encodePairPartitions(
-      partitions: Seq[Partition[_]],
+      partitions: Seq[Partition[?]],
       encodeBoxed: Iterable[(Int, Int)] => ColumnBatch,
   ): Vector[ColumnBatch] =
     import com.ewoodbury.scarlet.core.IntPairArrays
@@ -320,7 +320,7 @@ private[execution] object SourceEncode:
    * [[BatchCodec.allValidStrings]]. Any other partition stays on [[BatchCodec.strings]], which
    * still packs a presence bitmap.
    */
-  private[execution] def encodeStrings(partitions: Seq[Partition[_]]): Vector[ColumnBatch] =
+  private[execution] def encodeStrings(partitions: Seq[Partition[?]]): Vector[ColumnBatch] =
     import com.ewoodbury.scarlet.core.StringArrays
 
     partitions.map { partition =>

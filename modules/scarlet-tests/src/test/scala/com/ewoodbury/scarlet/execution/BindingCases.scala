@@ -28,7 +28,7 @@ object BindingCases extends Matchers:
   )
 
   /** One plan, the shape it lowers to, and the root class the binder's tag built. */
-  final case class Case(label: String, plan: Plan[_], shape: String, root: PhysicalOp => Unit)
+  final case class Case(label: String, plan: Plan[?], shape: String, root: PhysicalOp => Unit)
 
   /** Asserts every case's shape and root class, then returns the lowered roots. */
   def run(cases: Seq[Case]): Seq[PhysicalOp] =

@@ -14,8 +14,8 @@ import com.ewoodbury.scarlet.core.*
 private[execution] object ColumnJoin:
 
   def run(
-      left: Seq[Partition[_]],
-      right: Seq[Partition[_]],
+      left: Seq[Partition[?]],
+      right: Seq[Partition[?]],
       leftKey: Int,
       rightKey: Int,
       broadcast: Boolean,
@@ -26,8 +26,8 @@ private[execution] object ColumnJoin:
     else hashJoin(left, right, leftKey, rightKey, outer, query)
 
   private def hashJoin(
-      left: Seq[Partition[_]],
-      right: Seq[Partition[_]],
+      left: Seq[Partition[?]],
+      right: Seq[Partition[?]],
       leftKey: Int,
       rightKey: Int,
       outer: Boolean,
@@ -66,8 +66,8 @@ private[execution] object ColumnJoin:
     out.map(batch => ColumnSlices.slice(outFields, batch))
 
   private def broadcastJoin(
-      left: Seq[Partition[_]],
-      right: Seq[Partition[_]],
+      left: Seq[Partition[?]],
+      right: Seq[Partition[?]],
       leftKey: Int,
       rightKey: Int,
       outer: Boolean,

@@ -108,15 +108,15 @@ private[execution] object StageBuilderParts:
    */
   private[execution] def buildJoinStage(
       ctx: BuildContext,
-      left: Plan[_],
-      right: Plan[_],
+      left: Plan[?],
+      right: Plan[?],
       joinStrategy: Option[Plan.JoinStrategy],
       kind: WideOpKind,
       wideOp: SimpleWideOpMeta => WideOp,
-      plan: Plan[_],
+      plan: Plan[?],
       builderMap: mutable.Map[StageId, StageDraft],
       dependencies: mutable.Map[StageId, mutable.Set[StageId]],
-  ): (StageId, Option[Plan[_]]) = {
+  ): (StageId, Option[Plan[?]]) = {
     val (leftStageId, _) = StageBuilder.buildStagesFromPlan(ctx, left, builderMap, dependencies)
     val (rightStageId, _) = StageBuilder.buildStagesFromPlan(ctx, right, builderMap, dependencies)
     val numPartitions = ctx.query.conf.defaultShufflePartitions

@@ -14,10 +14,10 @@ import com.ewoodbury.scarlet.execution.schema.KernelChoice
  */
 private[execution] object MatchCount:
 
-  def of(plan: Plan[_], op: PhysicalOp, query: QueryContext): Long =
+  def of(plan: Plan[?], op: PhysicalOp, query: QueryContext): Long =
     joinMatches(plan, op).orElse(DistinctKeyCount.of(op, query)).getOrElse(published(op))
 
-  private def joinMatches(plan: Plan[_], op: PhysicalOp): Option[Long] =
+  private def joinMatches(plan: Plan[?], op: PhysicalOp): Option[Long] =
     (plan, op) match
       case (
             AsJoin(_, _, _),

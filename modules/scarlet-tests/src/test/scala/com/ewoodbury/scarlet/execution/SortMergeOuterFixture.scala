@@ -51,7 +51,7 @@ object SortMergeOuterFixture extends Assertions with Matchers:
     present :+ pair(None, Some(nullValue))
 
   def assertOuterBits(
-      plan: Plan[_],
+      plan: Plan[?],
       absent: AbsentSide,
       expected: Seq[(Option[Int], Option[Int], Option[Int])],
       label: String,
@@ -80,7 +80,7 @@ object SortMergeOuterFixture extends Assertions with Matchers:
    * This uses the current [[ScarletConf]]. Every caller establishes the suite baseline first; this
    * does not reinstall a saved base.
    */
-  private[execution] def collect(plan: Plan[_], columnar: Boolean): Seq[Any] =
+  private[execution] def collect(plan: Plan[?], columnar: Boolean): Seq[Any] =
     ScarletConf.set(ScarletConf.get.copy(columnarExecution = columnar))
     ScarletRuntime.get.shuffle.clear()
     DistCollection(plan).collect().toSeq
@@ -210,7 +210,7 @@ object SortMergeOuterFixture extends Assertions with Matchers:
   private[execution] def agreeJoin(
       clue: String,
       conf: ScarletConf,
-      plan: Plan[_],
+      plan: Plan[?],
       shape: String,
       forbid: Option[Int],
       emptyTotal: Boolean,
@@ -290,7 +290,7 @@ object SortMergeOuterFixture extends Assertions with Matchers:
       case None => null
     Tuple2(boxedKey, Tuple2(left.asInstanceOf[AnyRef], right.asInstanceOf[AnyRef]))
 
-  private[execution] def collectCurrent(plan: Plan[_]): Seq[Any] =
+  private[execution] def collectCurrent(plan: Plan[?]): Seq[Any] =
     ScarletRuntime.get.shuffle.clear()
     DistCollection(plan).collect().toSeq
 

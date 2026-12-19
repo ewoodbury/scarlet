@@ -19,23 +19,23 @@ object TypedActs:
   def tryTake[A](plan: Plan[A], n: Int, query: QueryContext): Option[Seq[A]] =
     Executor.act(plan, query, TypedAction.Take[A](n))
 
-  def tryCount(plan: Plan[_]): Option[Long] =
+  def tryCount(plan: Plan[?]): Option[Long] =
     Executor.act(plan, QueryContext.compatibility, TypedAction.Count)
 
-  def tryCount(plan: Plan[_], query: QueryContext): Option[Long] =
+  def tryCount(plan: Plan[?], query: QueryContext): Option[Long] =
     Executor.act(plan, query, TypedAction.Count)
 
-  def trySumInt(plan: Plan[_]): Option[Long] =
+  def trySumInt(plan: Plan[?]): Option[Long] =
     Executor.act(plan, QueryContext.compatibility, TypedAction.SumInt)
 
-  def trySumLong(plan: Plan[_]): Option[Long] =
+  def trySumLong(plan: Plan[?]): Option[Long] =
     Executor.act(plan, QueryContext.compatibility, TypedAction.SumLong)
 
-  def trySumDouble(plan: Plan[_]): Option[Double] =
+  def trySumDouble(plan: Plan[?]): Option[Double] =
     Executor.act(plan, QueryContext.compatibility, TypedAction.SumDouble)
 
-  def trySumFloat(plan: Plan[_]): Option[Float] =
+  def trySumFloat(plan: Plan[?]): Option[Float] =
     Executor.act(plan, QueryContext.compatibility, TypedAction.SumFloat)
 
-  def tryGroupedSum(plan: Plan[_]): Option[Long] =
+  def tryGroupedSum(plan: Plan[?]): Option[Long] =
     Executor.act(plan, QueryContext.compatibility, TypedAction.GroupedSum)

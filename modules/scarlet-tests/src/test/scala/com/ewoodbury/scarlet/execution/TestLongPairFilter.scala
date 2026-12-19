@@ -512,13 +512,13 @@ class TestLongPairFilter
       1,
     )
 
-  private def assertColumnar(collection: DistCollection[_], shape: String): Unit =
+  private def assertColumnar(collection: DistCollection[?], shape: String): Unit =
     PhysicalPlanner.lower(collection.plan).map(_.shape) shouldBe Some(shape)
     PhysicalPlanner.partitioning(collection.plan).map(_.layout) shouldBe Some(
       Layout.Columnar(ScarletConf.get.columnarBatchSize),
     )
 
-  private def assertEmpty(collection: DistCollection[_]): Unit =
+  private def assertEmpty(collection: DistCollection[?]): Unit =
     PhysicalPlanner.lower(collection.plan) shouldBe Option.empty[PhysicalOp]
 
   /** Both batch widths, and neither the project nor [[LongHashCount.byKey]] publishes. */

@@ -89,7 +89,7 @@ private[execution] object IntLongJoinColumns:
     case Place.Right => Some(AbsentSide.Left)
     case Place.Full => Some(AbsentSide.Both)
 
-  def partitions(columns: Columns): Seq[Partition[_]] = columns match
+  def partitions(columns: Columns): Seq[Partition[?]] = columns match
     case Columns.Triples(parts) =>
       parts.map(batch => Partition(IntLongHashJoin.decode(batch, batch.length)))
     case Columns.Outer(parts, AbsentSide.Right) =>

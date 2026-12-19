@@ -180,7 +180,7 @@ private[execution] object IntPairFilterEncode:
         takeOwned(partitions)
       case _ => None
 
-  private def takeOwned(partitions: Seq[Partition[_]]): Option[Vector[IntPairArrays]] =
+  private def takeOwned(partitions: Seq[Partition[?]]): Option[Vector[IntPairArrays]] =
     val count = partitions.size
     val found = new Array[IntPairArrays](count)
     var index = 0

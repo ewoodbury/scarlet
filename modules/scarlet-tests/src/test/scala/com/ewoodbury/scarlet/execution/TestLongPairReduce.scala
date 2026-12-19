@@ -409,7 +409,7 @@ class TestLongPairReduce
   }
 
   /** Output columns are copies. The fold may read the source arrays and must not publish them. */
-  private def outputArrays(source: Plan[_], reduced: Plan[_]): Unit =
+  private def outputArrays(source: Plan[?], reduced: Plan[?]): Unit =
     val owned = source match
       case Plan.Source(partitions, _) =>
         partitions.flatMap { partition =>
@@ -429,7 +429,7 @@ class TestLongPairReduce
       }
     }
 
-  private def longPairBatches(plan: Plan[_]): Vector[ColumnBatch] =
+  private def longPairBatches(plan: Plan[?]): Vector[ColumnBatch] =
     val lowered =
       PhysicalPlanner.lower(plan).getOrElse(fail(s"expected a lowered plan, got $plan"))
     RunColumns.interpret(lowered) match

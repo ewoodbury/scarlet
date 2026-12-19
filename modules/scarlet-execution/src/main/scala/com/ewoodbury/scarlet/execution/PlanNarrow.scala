@@ -29,13 +29,13 @@ private[execution] object PlanNarrow:
    * The scan case of [[PhysicalPlanner]]. Slot filters and pair maps are plan-level arms there,
    * built through this module's entries.
    */
-  def lower(plan: Plan[_]): Option[PhysicalOp] =
+  def lower(plan: Plan[?]): Option[PhysicalOp] =
     plan match
       case source: Plan.Source[_] =>
         classify(source).map(kind => PhysicalOp.Scan(kind, source.partitions))
       case _ => None
 
-  def classify(source: Plan.Source[_]): Option[PhysicalOp.Kind] =
+  def classify(source: Plan.Source[?]): Option[PhysicalOp.Kind] =
     source.descriptor match
       case Plan.SourceDescriptor.Columns => classifyColumns(source)
       case Plan.SourceDescriptor.Unknown => classifyData(source.partitions)
@@ -44,7 +44,7 @@ private[execution] object PlanNarrow:
         classifyDescribed(source, descriptor, inferred)
 
   private def classifyDescribed(
-      source: Plan.Source[_],
+      source: Plan.Source[?],
       descriptor: Plan.SourceDescriptor,
       inferred: Option[PhysicalOp.Kind],
   ): Option[PhysicalOp.Kind] =
@@ -61,7 +61,7 @@ private[execution] object PlanNarrow:
             LoweringTrace.note(source, "ScanLowering")
             None
 
-  private def classifyColumns(source: Plan.Source[_]): Option[PhysicalOp.Kind] =
+  private def classifyColumns(source: Plan.Source[?]): Option[PhysicalOp.Kind] =
     val tables = source.partitions.map(_.data).collect { case columns: WideColumns => columns }
     if (tables.size != source.partitions.size) then
       LoweringTrace.note(source, "ScanLowering")
@@ -89,7 +89,7 @@ private[execution] object PlanNarrow:
     case Plan.SourceDescriptor.Columns => Some(PhysicalOp.Kind.Columns)
 
   private def dataMatchesDescriptor(
-      source: Plan.Source[_],
+      source: Plan.Source[?],
       descriptor: Plan.SourceDescriptor,
   ): Boolean =
     val owned = ownedClass(descriptor)
@@ -146,7 +146,7 @@ private[execution] object PlanNarrow:
     case _: String => true
     case _ => false
 
-  private def classifyData(partitions: Seq[Partition[_]]): Option[PhysicalOp.Kind] =
+  private def classifyData(partitions: Seq[Partition[?]]): Option[PhysicalOp.Kind] =
     if (partitions.isEmpty) then None
     else
       val values = partitions.iterator.flatMap(_.data.iterator)
@@ -186,15 +186,15 @@ private[execution] object PlanNarrow:
           case Some(_) => None
 
   def elementSteps(
-      plan: Plan[_],
+      plan: Plan[?],
       limit: Int,
-  ): (Plan[_], List[ElementStep]) =
+  ): (Plan[?], List[ElementStep]) =
     @tailrec
     def collect(
-        current: Plan[_],
+        current: Plan[?],
         remaining: Int,
         steps: List[ElementStep],
-    ): (Plan[_], List[ElementStep]) =
+    ): (Plan[?], List[ElementStep]) =
       if (remaining == 0) then (current, steps)
       else
         current match
@@ -212,7 +212,7 @@ private[execution] object PlanNarrow:
    * A rel chain is one node, not `count` map and filter nodes. The steps live on the physical
    * pipeline, and the source the chain was built over is the scan those steps read.
    */
-  def below(plan: Plan[_], count: Int): Plan[_] = plan match
+  def below(plan: Plan[?], count: Int): Plan[?] = plan match
     case Plan.RelOp(_, sources) if count > 0 =>
       sources.headOption.getOrElse(elementSteps(plan, count)._1)
     case other => elementSteps(other, count)._1

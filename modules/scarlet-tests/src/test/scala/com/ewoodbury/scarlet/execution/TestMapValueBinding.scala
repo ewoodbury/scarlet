@@ -126,4 +126,4 @@ class TestMapValueBinding extends BindingSources:
     case _: PhysicalOp.MapValue => ()
     case other => fail(s"expected a map value, got $other")
 
-  private def lower(plan: Plan[_]): Option[PhysicalOp] = PhysicalPlanner.lower(plan)
+  private def lower(plan: Plan[?]): Option[PhysicalOp] = PhysicalPlanner.lower(plan)

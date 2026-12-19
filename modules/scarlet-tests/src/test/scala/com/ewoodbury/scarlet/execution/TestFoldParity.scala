@@ -239,7 +239,7 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
       counted(collection.plan) shouldBe expectedCount
     }
 
-  private def agreeCount(label: String, collection: DistCollection[_], shape: String): Unit =
+  private def agreeCount(label: String, collection: DistCollection[?], shape: String): Unit =
     withClue(s"$label: ") {
       PhysicalPlanner.lower(collection.plan).map(_.shape) shouldBe Some(shape)
       val expected = row(collection.count())
@@ -308,14 +308,14 @@ class TestFoldParity extends AnyFlatSpec with Matchers with BeforeAndAfterEach w
   private def summedDoubles(plan: Plan[Double]): Double =
     ColumnReduce.sumFloat64(batches(plan))
 
-  private def counted(plan: Plan[_]): Long =
+  private def counted(plan: Plan[?]): Long =
     ColumnReduce.count(batches(plan))
 
-  private def batches(plan: Plan[_]): Vector[ColumnBatch] =
+  private def batches(plan: Plan[?]): Vector[ColumnBatch] =
     val op = PhysicalPlanner.lower(plan).getOrElse(fail("expected a columnar plan"))
     RunNarrow.batchesOf(RunColumns.interpret(op))
 
-  private def decodedTexts(plan: Plan[_]): Seq[Option[String]] =
+  private def decodedTexts(plan: Plan[?]): Seq[Option[String]] =
     batches(plan).flatMap(com.ewoodbury.scarlet.columnar.NullableCodec.decodeNullableStrings)
 
   private def present(value: String): Option[String] =

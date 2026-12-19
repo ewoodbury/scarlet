@@ -10,7 +10,7 @@ import com.ewoodbury.scarlet.core.*
  */
 private[execution] object ColumnDistinct:
 
-  def run(parts: Seq[Partition[_]]): Seq[Partition[WideColumnExchange.ColumnSlice]] =
+  def run(parts: Seq[Partition[?]]): Seq[Partition[WideColumnExchange.ColumnSlice]] =
     val fields = ColumnSlices.fields(parts, "wide distinct child has no schema")
     val input = ColumnSlices.batchesOrEmpty(parts, fields)
     ColumnSlices.one(fields, WideUnique(input))

@@ -62,7 +62,7 @@ class TestGroupBinding extends BindingSources:
   }
 
   it should "ask before refusing a column the group does not run" in {
-    val rows = Seq[Partition[_]](Partition(Seq(1)))
+    val rows = Seq[Partition[?]](Partition(Seq(1)))
     val column = PhysicalOp.Scan(PhysicalOp.Kind.Ints, rows)
     PlanAggregate.group(column).shouldBeEmpty
     PlanInfo.chooseCallsForTest should be > 0

@@ -28,7 +28,7 @@ private[execution] object WideColumnExchange:
 
   def write(
       shuffle: ShuffleService,
-      inputs: Seq[Partition[_]],
+      inputs: Seq[Partition[?]],
       keys: Vector[Int],
       fields: Vector[ColumnField],
       numPartitions: Int,
@@ -55,7 +55,7 @@ private[execution] object WideColumnExchange:
         }.toMap
         shuffle.writePartitioned(data)
 
-  def slicesOf(part: Partition[_]): Seq[ColumnSlice] =
+  def slicesOf(part: Partition[?]): Seq[ColumnSlice] =
     part.data match
       case columns: WideColumns =>
         Seq(ColumnSlice(columns.fields, WideBatch.encode(columns)))
@@ -93,7 +93,7 @@ private[execution] object WideColumnExchange:
       case other =>
         throw new IllegalStateException(s"wide group key $other cannot be hash-partitioned")
 
-  def fieldsOf(parts: Seq[Partition[_]]): Option[Vector[ColumnField]] =
+  def fieldsOf(parts: Seq[Partition[?]]): Option[Vector[ColumnField]] =
     parts.iterator
       .flatMap(part => part.data.iterator)
       .collectFirst {
@@ -116,7 +116,7 @@ private[execution] object WideColumnExchange:
       }
 
   private def encodePartition(
-      part: Partition[_],
+      part: Partition[?],
       fields: Vector[ColumnField],
       start: Long,
   ): (ColumnBatch, Long) =
@@ -190,7 +190,7 @@ private[execution] object WideColumnExchange:
     }.toVector
 
   private def resolveFields(
-      inputs: Seq[Partition[_]],
+      inputs: Seq[Partition[?]],
       known: Vector[ColumnField],
   ): Option[Vector[ColumnField]] =
     if known.nonEmpty then Some(known)

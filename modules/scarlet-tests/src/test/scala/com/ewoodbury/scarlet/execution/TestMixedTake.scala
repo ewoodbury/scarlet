@@ -14,13 +14,13 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * `take` and `count` split a mixed plan before any `MapPartitionsOp` wrapper.
  *
  * A fully bound sort stays on [[TypedActs.tryTake]]. A fully bound count stays on
- * [[TypedActs.tryCount]]. A `mapPartitions` tail over `countByKey` publishes that child's
- * batches, counts the tail, and `take` returns a short prefix in row order. `flatMap` and untyped
- * `sortBy` publish nothing. A lowered `filterKeys` or `filterValues` drops a null the row
- * predicate unboxes to `0`. [[TypedActs.tryRun]] of an int `mapValues` over a null key
- * throws. Either child under the tail still returns the row prefix. A one-sided join whose lowered
- * side disagrees makes [[RowBoundary.joinOneSide]] return `None`. [[PlanInfo]] is not the route. A
- * checksum is not the prefix.
+ * [[TypedActs.tryCount]]. A `mapPartitions` tail over `countByKey` publishes that child's batches,
+ * counts the tail, and `take` returns a short prefix in row order. `flatMap` and untyped `sortBy`
+ * publish nothing. A lowered `filterKeys` or `filterValues` drops a null the row predicate unboxes
+ * to `0`. [[TypedActs.tryRun]] of an int `mapValues` over a null key throws. Either child under
+ * the tail still returns the row prefix. A one-sided join whose lowered side disagrees makes
+ * [[RowBoundary.joinOneSide]] return `None`. [[PlanInfo]] is not the route. A checksum is not the
+ * prefix.
  */
 class TestMixedTake
     extends AnyFlatSpec
@@ -239,7 +239,7 @@ class TestMixedTake
     }
     Taken(rows, sink.batchCount, sink.decodedValueCount)
 
-  private def observeCount(values: DistCollection[_]): Counted =
+  private def observeCount(values: DistCollection[?]): Counted =
     val sink = new CountingSink
     val count = ColumnMetrics.withSink(sink) {
       ScarletRuntime.get.shuffle.clear()

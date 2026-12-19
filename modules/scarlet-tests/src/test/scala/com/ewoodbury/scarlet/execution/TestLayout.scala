@@ -15,7 +15,7 @@ class TestLayout extends AnyFlatSpec with Matchers:
 
   private val add: (Int, Int) => Int = _ + _
 
-  private val empty: Seq[Partition[_]] = Seq.empty
+  private val empty: Seq[Partition[?]] = Seq.empty
 
   private def scan(kind: PhysicalOp.Kind): PhysicalOp = PhysicalOp.Scan(kind, empty)
 

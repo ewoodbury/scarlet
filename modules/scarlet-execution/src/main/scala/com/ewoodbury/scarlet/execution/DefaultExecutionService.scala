@@ -273,7 +273,7 @@ class DefaultExecutionService extends ExecutionService {
           .afterMiss(plan, query)
           .foldLeft(0L)((total, partition) => total + partition.data.size)
 
-  private def widthChild(plan: Plan[_]): Option[Plan[_]] =
+  private def widthChild(plan: Plan[?]): Option[Plan[?]] =
     plan match
       case Plan.RepartitionOp(source, _) => Some(source)
       case Plan.CoalesceOp(source, _) => Some(source)
@@ -444,7 +444,7 @@ class DefaultExecutionService extends ExecutionService {
       case _ =>
         foldPartitions(rowPartitions(plan, query), Nil)
 
-  private def foldPartitions(partitions: Seq[Partition[_]], steps: List[PairStep]): Long =
+  private def foldPartitions(partitions: Seq[Partition[?]], steps: List[PairStep]): Long =
     partitions.foldLeft(0L)((total, partition) => addRows(partition.data, steps, total))
 
   /**
@@ -462,7 +462,7 @@ class DefaultExecutionService extends ExecutionService {
       "org.wartremover.warts.Null",
     ),
   )
-  private def addRows(rows: Iterable[_], steps: List[PairStep], total: Long): Long =
+  private def addRows(rows: Iterable[?], steps: List[PairStep], total: Long): Long =
     def reject(role: String, cell: Any): Nothing =
       val found = cell match
         case null => "null"

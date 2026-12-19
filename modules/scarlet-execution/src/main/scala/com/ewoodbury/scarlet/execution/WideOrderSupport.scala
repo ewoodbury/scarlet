@@ -72,9 +72,9 @@ private[execution] object WideOrderSupport:
       descending: Boolean,
   ): Vector[WideRow] =
     val values = if descending then Ordering.Long.reverse else Ordering.Long
-    val ordering = Ordering.Tuple3(Ordering.Boolean, values, Ordering.Int)
+    val ordering = Ordering.Tuple3(using Ordering.Boolean, values, Ordering.Int)
     rows.zipWithIndex
-      .sortBy((row, index) => (absent(row, ordinal), keyOf(row, ordinal), index))(ordering)
+      .sortBy((row, index) => (absent(row, ordinal), keyOf(row, ordinal), index))(using ordering)
       .map((row, _) => row)
 
   private val doubleAscending: Ordering[Double] =
@@ -89,9 +89,11 @@ private[execution] object WideOrderSupport:
       descending: Boolean,
   ): Vector[WideRow] =
     val values = if descending then doubleDescending else doubleAscending
-    val ordering = Ordering.Tuple3(Ordering.Boolean, values, Ordering.Int)
+    val ordering = Ordering.Tuple3(using Ordering.Boolean, values, Ordering.Int)
     rows.zipWithIndex
-      .sortBy((row, index) => (absent(row, ordinal), doubleKey(row, ordinal), index))(ordering)
+      .sortBy((row, index) => (absent(row, ordinal), doubleKey(row, ordinal), index))(using
+        ordering,
+      )
       .map((row, _) => row)
 
   private val textAscending: Ordering[String] =
@@ -106,9 +108,9 @@ private[execution] object WideOrderSupport:
       descending: Boolean,
   ): Vector[WideRow] =
     val values = if descending then textDescending else textAscending
-    val ordering = Ordering.Tuple3(Ordering.Boolean, values, Ordering.Int)
+    val ordering = Ordering.Tuple3(using Ordering.Boolean, values, Ordering.Int)
     rows.zipWithIndex
-      .sortBy((row, index) => (absent(row, ordinal), textKey(row, ordinal), index))(ordering)
+      .sortBy((row, index) => (absent(row, ordinal), textKey(row, ordinal), index))(using ordering)
       .map((row, _) => row)
 
   private def orderedPair(
@@ -211,9 +213,11 @@ private[execution] object WideOrderSupport:
       descending: Boolean,
   ): Vector[WideRow] =
     val values = if descending then decimalDescending else decimalAscending
-    val ordering = Ordering.Tuple3(Ordering.Boolean, values, Ordering.Int)
+    val ordering = Ordering.Tuple3(using Ordering.Boolean, values, Ordering.Int)
     rows.zipWithIndex
-      .sortBy((row, index) => (absent(row, ordinal), decimalKey(row, ordinal), index))(ordering)
+      .sortBy((row, index) => (absent(row, ordinal), decimalKey(row, ordinal), index))(using
+        ordering,
+      )
       .map((row, _) => row)
 
   /** True when this cell is null. A missing ordinal is not a null key. */

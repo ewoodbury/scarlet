@@ -93,7 +93,7 @@ object OuterJoinBench:
     val (left, right) = inputs
     val hint = TypedJoin.hint(Some(Plan.JoinStrategy.ShuffleHash))
     sides.foreach { side =>
-      val plan: Plan[_] = side match
+      val plan: Plan[?] = side match
         case "left" => TypedJoin.leftOuter(left.plan, right.plan, hint)
         case "right" => TypedJoin.rightOuter(left.plan, right.plan, hint)
         case _ => TypedJoin.fullOuter(left.plan, right.plan, hint)

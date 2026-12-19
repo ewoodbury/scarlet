@@ -380,14 +380,14 @@ class TestJoins extends AnyFlatSpec with Matchers {
     }
   }
 
-  private def strategyHint(plan: Plan[_]): Option[Plan.JoinStrategy] = plan match {
+  private def strategyHint(plan: Plan[?]): Option[Plan.JoinStrategy] = plan match {
     case Plan.RelOp(Rel.Join(_, _, _, _, _, _, place, hint), _)
         if place == JoinPlace.Left || place == JoinPlace.Right || place == JoinPlace.Full =>
       TypedJoin.strategy(hint)
     case _ => fail(s"Expected an outer join op, got $plan")
   }
 
-  private def outerKinds(plan: Plan[_]): Set[WideOpKind] =
+  private def outerKinds(plan: Plan[?]): Set[WideOpKind] =
     StageBuilder
       .buildStageGraph(plan)
       .stages

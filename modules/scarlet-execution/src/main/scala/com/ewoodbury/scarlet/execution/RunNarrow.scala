@@ -23,7 +23,7 @@ private[execution] object RunNarrow:
   private[execution] def scan(
       op: PhysicalOp,
       kind: PhysicalOp.Kind,
-      partitions: Seq[Partition[_]],
+      partitions: Seq[Partition[?]],
       selectedPartition: Option[Int],
       preserveAbsence: Boolean,
       ordinals: Set[Int],
@@ -63,7 +63,7 @@ private[execution] object RunNarrow:
    * scan, `keys`, `values`, or `mapValues(...).values` (ints), or a long scan; a map-only chain
    * keeps null slots.
    */
-  private[execution] def trailingCount(plan: Plan[_], op: PhysicalOp): Option[Long] = op match
+  private[execution] def trailingCount(plan: Plan[?], op: PhysicalOp): Option[Long] = op match
     case PhysicalOp.Pipeline(child, steps) =>
       val base = PlanNarrow.below(plan, steps.size)
       if aligned(base, child) then
@@ -77,7 +77,7 @@ private[execution] object RunNarrow:
    * String scan under only dictionary literal filters. The groups are
    * [[PredicatePlan.literalGroups]] for that same step count; any other filter or a map is `None`.
    */
-  private def countLiteralStrings(plan: Plan[_], op: PhysicalOp): Option[Long] =
+  private def countLiteralStrings(plan: Plan[?], op: PhysicalOp): Option[Long] =
     literalBase(op, 0).flatMap { (baseOp, depth) =>
       val (basePlan, steps) = PlanNarrow.elementSteps(plan, Int.MaxValue)
       val groups = PredicatePlan.compile(op).flatMap { compiled =>
@@ -94,7 +94,7 @@ private[execution] object RunNarrow:
     case PhysicalOp.Filter(child, PhysicalOp.Slot.Element, _) => literalBase(child, seen + 1)
     case _ => None
 
-  private def aligned(plan: Plan[_], op: PhysicalOp): Boolean = (plan, op) match
+  private def aligned(plan: Plan[?], op: PhysicalOp): Boolean = (plan, op) match
     case (_: Plan.Source[_], PhysicalOp.Scan(PhysicalOp.Kind.Ints, _)) => true
     case (
           Plan.RelOp(Rel.Project(_, spec, Some(ColumnPick.Key)), _),
@@ -108,11 +108,11 @@ private[execution] object RunNarrow:
       child.kind eq PhysicalOp.Kind.Pairs
     case _ => false
 
-  private def longAligned(plan: Plan[_], op: PhysicalOp): Boolean = (plan, op) match
+  private def longAligned(plan: Plan[?], op: PhysicalOp): Boolean = (plan, op) match
     case (_: Plan.Source[_], PhysicalOp.Scan(PhysicalOp.Kind.Longs, _)) => true
     case _ => false
 
-  private def stringAligned(plan: Plan[_]): Boolean = plan match
+  private def stringAligned(plan: Plan[?]): Boolean = plan match
     case _: Plan.Source[_] => true
     case _ => false
 
@@ -228,17 +228,17 @@ private[execution] object RunNarrow:
    * of a triple project. A grouped batch decodes to `(K, Iterable[V])`. An int-long group keeps a
    * null value.
    */
-  private[execution] def decodeFor(columns: Columns, op: PhysicalOp): Seq[Partition[_]] =
+  private[execution] def decodeFor(columns: Columns, op: PhysicalOp): Seq[Partition[?]] =
     decodeRouted(columns, op)
 
   /** Interpret `op` and decode it with the binder's tag. */
-  private[execution] def decodeLowered(op: PhysicalOp): Seq[Partition[_]] =
+  private[execution] def decodeLowered(op: PhysicalOp): Seq[Partition[?]] =
     decodeFor(RunColumns.interpret(op), op)
 
   private[execution] def decodeRouted(
       columns: Columns,
       op: PhysicalOp,
-  ): Seq[Partition[_]] =
+  ): Seq[Partition[?]] =
     if (KindTable.decodesAsIntLongSum(op)) then intLongSums(columns)
     else if (IntLongMapRun.decodes(op)) then IntLongMapRun.partitions(columns)
     else if (IntLongJoinColumns.decodes(op)) then IntLongJoinColumns.partitions(columns)
@@ -254,7 +254,7 @@ private[execution] object RunNarrow:
       )
 
   /** Groups of an int-long reduce. A non-pair batch is a bug in the arm, not a row fallback. */
-  private[execution] def intLongSums(columns: Columns): Seq[Partition[_]] = columns match
+  private[execution] def intLongSums(columns: Columns): Seq[Partition[?]] = columns match
     case Columns.Pairs(parts) =>
       parts.map(batch => Partition(decodeIntLongSums(batch)))
     case _ =>
@@ -531,7 +531,7 @@ private[execution] object RunNarrow:
         )
       })
 
-  private def float32Partitions(columns: Columns, op: PhysicalOp): Seq[Partition[_]] =
+  private def float32Partitions(columns: Columns, op: PhysicalOp): Seq[Partition[?]] =
     val preserve = float32Deduped(op)
     float32Batches(columns).map(batch =>
       Partition(Float32Codec.decode(batch, batch.length, preserve)),

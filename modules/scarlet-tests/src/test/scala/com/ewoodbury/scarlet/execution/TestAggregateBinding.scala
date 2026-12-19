@@ -160,5 +160,5 @@ class TestAggregateBinding extends AnyFlatSpec with Matchers:
     ).shape shouldBe "StringHashAggregate(Exchange(Scan))"
   }
 
-  private def lowered(plan: Plan[_]): PhysicalOp =
+  private def lowered(plan: Plan[?]): PhysicalOp =
     PhysicalPlanner.lower(plan).getOrElse(fail(s"expected a root for $plan"))

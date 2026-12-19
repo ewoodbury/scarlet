@@ -904,7 +904,7 @@ class TestColumnarActions
   private def stringsWithNull(): Seq[String] =
     Seq("US", "CA", null, "US", "GB", "US")
 
-  private def sameCount(collection: DistCollection[_]): Unit =
+  private def sameCount(collection: DistCollection[?]): Unit =
     val expected = row(collection.count())
     columnar {
       collection.count() shouldBe expected

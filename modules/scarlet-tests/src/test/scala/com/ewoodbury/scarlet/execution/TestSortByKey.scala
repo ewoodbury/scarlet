@@ -36,7 +36,7 @@ class TestSortByKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
         keys shouldBe empty
         child shouldBe source.plan
       case other => fail(s"expected a typed int sort, got $other")
-    generic.plan shouldBe a[Plan.SortByOp[_, _]]
+    generic.plan shouldBe a[Plan.SortByOp[?, ?]]
     assertWideSort(sorted.plan, Ordering.Int)
     PhysicalPlanner.lower(sorted.plan).map(_.shape) shouldBe Some("SortByIntKey(Scan)")
     val info = PhysicalPlanner.partitioning(sorted.plan).getOrElse(fail("expected a layout"))
@@ -69,7 +69,7 @@ class TestSortByKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
     val keys = Array(3L, -4L, Long.MinValue, 3L, 0L, -4L, Long.MaxValue, 1L)
     val values = Array(10L, 20L, 30L, 11L, 40L, 21L, 50L, 60L)
     val source = DistCollection.ofLongPairs(keys, values, partitions)
-    val expected = keys.zip(values).sortBy(_._1)(Ordering.Long).toSeq
+    val expected = keys.zip(values).sortBy(_._1)(using Ordering.Long).toSeq
     val sorted = source.sortByLongKey
     val generic = source.sortBy(_._1)
 
@@ -78,7 +78,7 @@ class TestSortByKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
         keys shouldBe empty
         child shouldBe source.plan
       case other => fail(s"expected a typed long sort, got $other")
-    generic.plan shouldBe a[Plan.SortByOp[_, _]]
+    generic.plan shouldBe a[Plan.SortByOp[?, ?]]
     assertWideSort(sorted.plan, Ordering.Long)
     PhysicalPlanner.lower(sorted.plan).map(_.shape) shouldBe Some("SortByLongKey(Scan)")
     val info = PhysicalPlanner.partitioning(sorted.plan).getOrElse(fail("expected a layout"))
@@ -122,7 +122,7 @@ class TestSortByKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
     val intSource = DistCollection(ints, partitions)
     val longSource = DistCollection(longs, partitions)
     val expectedInts = ints.sortBy(_._1)
-    val expectedLongs = longs.sortBy(_._1)(Ordering.Long)
+    val expectedLongs = longs.sortBy(_._1)(using Ordering.Long)
 
     collect(intSource.sortByIntKey) shouldBe expectedInts
     collect(intSource.sortBy(_._1)) shouldBe expectedInts
@@ -151,7 +151,7 @@ class TestSortByKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
     val intSource = DistCollection(ints, partitions)
     val longSource = DistCollection(longs, partitions)
     val expectedInts = ints.sortBy(_._1)
-    val expectedLongs = longs.sortBy(_._1)(Ordering.Long)
+    val expectedLongs = longs.sortBy(_._1)(using Ordering.Long)
 
     collect(intSource.sortByIntKey) shouldBe expectedInts
     collect(intSource.sortBy(_._1)) shouldBe expectedInts
@@ -194,7 +194,7 @@ class TestSortByKey extends AnyFlatSpec with Matchers with BeforeAndAfterEach wi
     collect(united) shouldBe collect(source.union(right).sortBy(_._1))
   }
 
-  private def assertWideSort(plan: Plan[_], ordering: Ordering[_]): Unit =
+  private def assertWideSort(plan: Plan[?], ordering: Ordering[?]): Unit =
     val graph = StageBuilder.buildStageGraph(plan)
     val sortOps = graph.stages.values.flatMap(_.wideOp).toVector.collect {
       case op: SortByWideOp[_, _] => op

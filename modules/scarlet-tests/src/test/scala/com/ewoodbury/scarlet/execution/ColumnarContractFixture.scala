@@ -23,7 +23,7 @@ trait ColumnarContractFixture extends Matchers:
 
   protected final case class AcceptedCase(
       label: String,
-      plan: Plan[_],
+      plan: Plan[?],
       info: PartitioningInfo,
       physicalShape: Option[String],
       groupedSum: Option[Long] = None,
@@ -32,7 +32,7 @@ trait ColumnarContractFixture extends Matchers:
 
   protected final case class ExcludedCase(
       label: String,
-      plan: Plan[_],
+      plan: Plan[?],
       observe: () => Unit = () => (),
   )
 
@@ -286,7 +286,7 @@ trait ColumnarContractFixture extends Matchers:
    * lowers, and [[TypedActs.tryRun]] returns `None`.
    */
   protected def assertGatesAgree(
-      plan: Plan[_],
+      plan: Plan[?],
       accepted: Boolean,
       groupedSum: Option[Long],
   ): Unit =
@@ -363,8 +363,7 @@ trait ColumnarContractFixture extends Matchers:
         PhysicalOp.Agg(_, AggForm.StringHashAggregate, _) |
         PhysicalOp.Agg(_, AggForm.GroupByKey, _) | PhysicalOp.Agg(_, AggForm.GroupedDecode, _) |
         PhysicalOp.Agg(_, AggForm.CountByKey, _) |
-        PhysicalOp.Agg(_, AggForm.IntLongHashAggregate, _) |
-        PhysicalOp.TypedJoin(_, _, _, _, _) |
+        PhysicalOp.Agg(_, AggForm.IntLongHashAggregate, _) | PhysicalOp.TypedJoin(_, _, _, _, _) |
         PhysicalOp.Sort(_, SortForm.SortByIntKey) |
         PhysicalOp.Sort(_, SortForm.SortByIntValueDesc) |
         PhysicalOp.Sort(_, SortForm.SortByLongKey) | PhysicalOp.Sort(_, SortForm.SortByStringKey) |
@@ -496,7 +495,7 @@ trait ColumnarContractFixture extends Matchers:
       ),
     )
 
-  protected def planNode(plan: Plan[_]): PlanNode = plan match
+  protected def planNode(plan: Plan[?]): PlanNode = plan match
     case Plan.MapPartitionsOp(_, _) => PlanNode.MapPartitions
     case Plan.RepartitionOp(_, _) => PlanNode.Repartition
     case Plan.CoalesceOp(_, _) => PlanNode.Coalesce
@@ -547,8 +546,8 @@ trait ColumnarContractFixture extends Matchers:
    * Eligibility is [[PhysicalPlanner.groupedPairSource]], so any grouped int-pair source is
    * included, not one particular source value.
    */
-  protected def expectedGroupedPeel(plan: Plan[_]): Option[String] =
-    def body(current: Plan[_]): Option[String] = current match
+  protected def expectedGroupedPeel(plan: Plan[?]): Option[String] =
+    def body(current: Plan[?]): Option[String] = current match
       case Plan.FilterOp(source, _) => body(source).map(inner => s"FilterRow($inner)")
       case Plan.RelOp(Rel.FilterOpaque(_, _, Some(ColumnPick.Key)), Vector(source)) =>
         body(source).map(inner => s"FilterKey($inner)")

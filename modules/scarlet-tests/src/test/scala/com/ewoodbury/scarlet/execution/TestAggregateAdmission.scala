@@ -130,7 +130,7 @@ class TestAggregateAdmission
    * The lowered root, its shape, and a published batch. A row checksum still matches after
    * [[ColumnarFallback]].
    */
-  private def published(plan: Plan[_], shape: String): PhysicalOp =
+  private def published(plan: Plan[?], shape: String): PhysicalOp =
     val root = PhysicalPlanner
       .lower(plan, QueryContext.compatibility)
       .getOrElse(fail("aggregate did not lower"))

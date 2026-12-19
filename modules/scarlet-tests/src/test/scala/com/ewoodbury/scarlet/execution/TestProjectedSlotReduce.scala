@@ -498,7 +498,7 @@ class TestProjectedSlotReduce
     sink.fusedCount shouldBe 0L
     found
 
-  private def shape(collection: DistCollection[_]): String =
+  private def shape(collection: DistCollection[?]): String =
     PhysicalPlanner
       .lower(collection.plan)
       .map(_.shape)

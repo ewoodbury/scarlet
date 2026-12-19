@@ -5,7 +5,7 @@ import com.ewoodbury.scarlet.core.{JoinPlace, Plan, Rel, TypedJoin}
 /** A typed [[Rel.Join]]. A wide join does not match. */
 private[execution] object AsJoin:
 
-  def unapply(plan: Plan[_]): Option[(Plan[_], Plan[_], Option[Plan.JoinStrategy])] =
+  def unapply(plan: Plan[?]): Option[(Plan[?], Plan[?], Option[Plan.JoinStrategy])] =
     plan match
       case Plan.RelOp(Rel.Join(_, _, _, _, _, _, JoinPlace.Inner, hint), Vector(left, right)) =>
         Some((left, right, TypedJoin.strategy(hint)))
@@ -13,7 +13,7 @@ private[execution] object AsJoin:
 
 private[execution] object AsLeftJoin:
 
-  def unapply(plan: Plan[_]): Option[(Plan[_], Plan[_], Option[Plan.JoinStrategy])] =
+  def unapply(plan: Plan[?]): Option[(Plan[?], Plan[?], Option[Plan.JoinStrategy])] =
     plan match
       case Plan.RelOp(Rel.Join(_, _, _, _, _, _, JoinPlace.Left, hint), Vector(left, right)) =>
         Some((left, right, TypedJoin.strategy(hint)))
@@ -21,7 +21,7 @@ private[execution] object AsLeftJoin:
 
 private[execution] object AsRightJoin:
 
-  def unapply(plan: Plan[_]): Option[(Plan[_], Plan[_], Option[Plan.JoinStrategy])] =
+  def unapply(plan: Plan[?]): Option[(Plan[?], Plan[?], Option[Plan.JoinStrategy])] =
     plan match
       case Plan.RelOp(Rel.Join(_, _, _, _, _, _, JoinPlace.Right, hint), Vector(left, right)) =>
         Some((left, right, TypedJoin.strategy(hint)))
@@ -29,7 +29,7 @@ private[execution] object AsRightJoin:
 
 private[execution] object AsFullJoin:
 
-  def unapply(plan: Plan[_]): Option[(Plan[_], Plan[_], Option[Plan.JoinStrategy])] =
+  def unapply(plan: Plan[?]): Option[(Plan[?], Plan[?], Option[Plan.JoinStrategy])] =
     plan match
       case Plan.RelOp(Rel.Join(_, _, _, _, _, _, JoinPlace.Full, hint), Vector(left, right)) =>
         Some((left, right, TypedJoin.strategy(hint)))
@@ -39,8 +39,8 @@ private[execution] object AsFullJoin:
 private[execution] object AsPlaced:
 
   def unapply(
-      plan: Plan[_],
-  ): Option[(PlanJoin.Place, Plan[_], Plan[_], Option[Plan.JoinStrategy])] = plan match
+      plan: Plan[?],
+  ): Option[(PlanJoin.Place, Plan[?], Plan[?], Option[Plan.JoinStrategy])] = plan match
     case AsJoin(left, right, strategy) =>
       Some((PlanJoin.Place.Inner, left, right, strategy))
     case AsLeftJoin(left, right, strategy) =>

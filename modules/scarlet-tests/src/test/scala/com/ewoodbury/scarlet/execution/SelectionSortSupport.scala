@@ -44,7 +44,7 @@ trait SelectionSortSupport extends AnyFlatSpec with Matchers with BeforeAndAfter
   protected def keepAll(source: DistCollection[(Int, Int)]): DistCollection[(Int, Int)] =
     source.filterKeys((_: Int) => true).filterValues((_: Int) => true)
 
-  protected def shape(data: DistCollection[_]): String =
+  protected def shape(data: DistCollection[?]): String =
     PhysicalPlanner.lower(data.plan).map(_.shape).getOrElse(fail("expected a columnar plan"))
 
   protected def assertFewerBatches(

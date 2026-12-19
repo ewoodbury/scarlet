@@ -38,7 +38,7 @@ private[execution] object WideOrderSpill:
 
   def sort(
       op: WideColumnSortOp,
-      inputs: Seq[Partition[_]],
+      inputs: Seq[Partition[?]],
       schema: Vector[ColumnField],
       conf: ScarletConf,
       metrics: MetricsSink,
@@ -51,7 +51,7 @@ private[execution] object WideOrderSpill:
 
   private def spill(
       op: WideColumnSortOp,
-      inputs: Seq[Partition[_]],
+      inputs: Seq[Partition[?]],
       fields: Vector[ColumnField],
       conf: ScarletConf,
       metrics: MetricsSink,
@@ -143,7 +143,7 @@ private[execution] object WideOrderSpill:
       op: WideColumnSortOp,
       fields: Vector[ColumnField],
   ): Iterator[WideRow] =
-    val heap = new mutable.PriorityQueue[Cursor]()(cursorOrder(op, fields).reverse)
+    val heap = new mutable.PriorityQueue[Cursor]()(using cursorOrder(op, fields).reverse)
     cursors.foreach(cursor => heap.enqueue(cursor))
     new Iterator[WideRow]:
       def hasNext: Boolean = heap.nonEmpty
@@ -167,7 +167,7 @@ private[execution] object WideOrderSpill:
     val cursors = group.flatMap(file => openCursor(file, fields))
     val writer = store.openWriter(schemaOf(fields :+ GatherField))
     try
-      val heap = new mutable.PriorityQueue[Cursor]()(cursorOrder(op, fields).reverse)
+      val heap = new mutable.PriorityQueue[Cursor]()(using cursorOrder(op, fields).reverse)
       cursors.foreach(cursor => heap.enqueue(cursor))
       val buffer = Vector.newBuilder[WideRow]
       var filled = 0
@@ -279,11 +279,11 @@ private[execution] object WideOrderSpill:
       case other =>
         throw new IllegalStateException(s"expected gather index, found $other")
 
-  private def rowCount(part: Partition[_]): Int = part.data match
+  private def rowCount(part: Partition[?]): Int = part.data match
     case columns: WideColumns => columns.length
     case other => other.size
 
-  private def chunksOf(part: Partition[_], chunk: Int): Iterator[Vector[WideRow]] =
+  private def chunksOf(part: Partition[?], chunk: Int): Iterator[Vector[WideRow]] =
     part.data match
       case columns: WideColumns =>
         val n = columns.length

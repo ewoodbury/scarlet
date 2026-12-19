@@ -25,8 +25,8 @@ private[execution] object GroupedDecode:
    * stays on the row path. `lowerNode` runs only for a typed group.
    */
   def lower(
-      base: Plan[_],
-      lowerNode: Plan[_] => Option[PhysicalOp],
+      base: Plan[?],
+      lowerNode: Plan[?] => Option[PhysicalOp],
   ): Option[PhysicalOp] = base match
     case Plan.RelOp(Rel.Aggregate(_, _, _, Some(AggKind.GroupByKey)), _) =>
       lowerNode(base).collect { case group @ PhysicalOp.Agg(_, AggForm.GroupByKey, _) =>
@@ -38,7 +38,7 @@ private[execution] object GroupedDecode:
    * One group execution. `child` is the lowered [[PhysicalOp.GroupByKey]]. The decoded value side
    * is the grouped batch's `Iterable[V]` view.
    */
-  def partitions(plan: Plan[_], child: PhysicalOp): Seq[Partition[Any]] = plan match
+  def partitions(plan: Plan[?], child: PhysicalOp): Seq[Partition[Any]] = plan match
     case Plan.MapOp(source, mapper) =>
       val applyRow = function(mapper)
       val decoded = RunNarrow.decodeFor(
@@ -52,7 +52,7 @@ private[execution] object GroupedDecode:
       throw new IllegalStateException("grouped decode is a map directly above groupByKey")
 
   /** Row count after the same single decode. A map does not change the number of groups. */
-  def count(plan: Plan[_], child: PhysicalOp): Long =
+  def count(plan: Plan[?], child: PhysicalOp): Long =
     partitions(plan, child).foldLeft(0L)((total, part) => total + part.data.size.toLong)
 
   /**
@@ -63,7 +63,7 @@ private[execution] object GroupedDecode:
     mapper.asInstanceOf[Any => Any]
 
   /** Named erasure boundary. [[RunNarrow.decodeFor]] returns `Partition[_]`. */
-  private def rowsOf(part: Partition[_]): Iterable[Any] =
+  private def rowsOf(part: Partition[?]): Iterable[Any] =
     part.data.asInstanceOf[Iterable[Any]]
 
   private def applyRows(rows: Iterable[Any], applyRow: Any => Any): Vector[Any] =

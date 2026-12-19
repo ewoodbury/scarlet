@@ -220,7 +220,7 @@ object Stage {
    */
   def sortLocal[S, A](ordering: Ordering[S]): Stage[(S, A), A] = {
     SingleOpStage { p =>
-      Partition(p.data.toSeq.sortBy(_._1)(ordering).map(_._2))
+      Partition(p.data.toSeq.sortBy(_._1)(using ordering).map(_._2))
     }
   }
 

@@ -201,19 +201,19 @@ class TestSelectionPushdown extends AnyFlatSpec with Matchers with SelectionSink
   private def pairs(): DistCollection[(Int, Int)] =
     DistCollection.ofIntPairs(Array(1, 2, 3, 4), Array(10, 20, 30, 40), parts)
 
-  private def demanded(plan: Plan[_]): Set[Int] =
+  private def demanded(plan: Plan[?]): Set[Int] =
     val op = PhysicalPlanner.lower(plan).getOrElse(fail("expected a columnar plan"))
     ColumnUse.ordinals(op)
 
   /** `keys` or `values` above `Project` of the pair scan. The pair map lowers to that shape. */
-  private def projectedMap(source: DistCollection[_], ordinal: Int): PhysicalOp =
+  private def projectedMap(source: DistCollection[?], ordinal: Int): PhysicalOp =
     PhysicalOp.Column(PhysicalOp.Project(pairScan(source), (row: Int) => row), ordinal)
 
-  private def pairScan(source: DistCollection[_]): PhysicalOp =
+  private def pairScan(source: DistCollection[?]): PhysicalOp =
     PhysicalOp.Scan(PhysicalOp.Kind.Pairs, partitionsOf(source))
 
   private def encodedPairs(
-      collection: DistCollection[_],
+      collection: DistCollection[?],
       ordinals: Set[Int],
   ): Vector[ColumnBatch] =
     collection.plan match
@@ -228,13 +228,13 @@ class TestSelectionPushdown extends AnyFlatSpec with Matchers with SelectionSink
         )
       case _ => fail("expected a source")
 
-  private def partitionsOf(collection: DistCollection[_]): Seq[Partition[_]] =
+  private def partitionsOf(collection: DistCollection[?]): Seq[Partition[?]] =
     collection.plan match
       case source: Plan.Source[_] => source.partitions
       case _ => fail("expected a source")
 
   private def encodeFootprint(
-      collection: DistCollection[_],
+      collection: DistCollection[?],
       ordinals: Set[Int],
   ): EncodeFootprint =
     arm()
@@ -265,7 +265,7 @@ class TestSelectionPushdown extends AnyFlatSpec with Matchers with SelectionSink
       }
       .toList
 
-  private def shape(plan: Plan[_]): String =
+  private def shape(plan: Plan[?]): String =
     arm()
     PhysicalPlanner.lower(plan).map(_.shape).getOrElse(fail("expected a columnar plan"))
 

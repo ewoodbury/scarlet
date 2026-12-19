@@ -830,7 +830,7 @@ class TestSelectionBoundary
       ScarletConf.set(saved)
       ScarletRuntime.get.shuffle.clear()
 
-  private def assertSurvivorsValid(plan: Plan[_]): Unit =
+  private def assertSurvivorsValid(plan: Plan[?]): Unit =
     val op = PhysicalPlanner.lower(plan).getOrElse(fail("expected a columnar plan"))
     RunNarrow.batchesOf(RunColumns.interpret(op)).foreach { batch =>
       (0 until batch.length).foreach { row =>
@@ -856,7 +856,7 @@ class TestSelectionBoundary
       (12, 4),
     )
 
-  private def shape(plan: Plan[_]): String =
+  private def shape(plan: Plan[?]): String =
     arm()
     PhysicalPlanner.lower(plan).map(_.shape).getOrElse(fail("expected a columnar plan"))
 
@@ -892,7 +892,7 @@ class TestSelectionBoundary
     BatchCodec.isAbsent(value) || isUs(value)
 
   /** One element filter node per logical filter, each carrying that filter's predicate. */
-  private def handStack(logical: Plan[_], scan: PhysicalOp): PhysicalOp = logical match
+  private def handStack(logical: Plan[?], scan: PhysicalOp): PhysicalOp = logical match
     case Plan.FilterOp(source, keep) =>
       PhysicalOp.Filter(handStack(source, scan), PhysicalOp.Slot.Element, keep)
     case _ => scan

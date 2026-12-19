@@ -188,7 +188,7 @@ class TestLeftOuterColumnar extends OneSidedOuterSuite(OuterSide.Left):
     )
     val batch = parts.headOption.getOrElse(fail("missing probe batch"))
     batch.length should be > 3
-    val scan = PhysicalOp.Scan(PhysicalOp.Kind.Pairs, Seq.empty[Partition[_]])
+    val scan = PhysicalOp.Scan(PhysicalOp.Kind.Pairs, Seq.empty[Partition[?]])
     val op = PhysicalOp.TypedJoin(scan, scan, KernelChoice.BroadcastLeftOuter, None, None)
     // Outer rows share one decoder. The limit is what changes between the two calls.
     Seq(1, 3).foreach { limit =>

@@ -12,8 +12,8 @@ import com.ewoodbury.scarlet.support.Check.shouldBeEmpty
  * row path, the broadcast-hint lowering, the over-budget broadcast build, the broadcast hint on an
  * outer join, and the inner sort-merge lowering with unhinted outer joins on the hash node. Each
  * case is registered once here in [[OuterColumnarSuite]] setup. Per-kind differences are abstract
- * members: the shape prefix and the outer kind, the spill counters, the case data and builders, the
- * agree tail, and the triples extraction. Cases that differ in what they check stay in their
+ * members: the shape prefix and the outer kind, the spill counters, the case data and builders,
+ * the agree tail, and the triples extraction. Cases that differ in what they check stay in their
  * suite.
  */
 abstract class KeyedJoinSuite[K, V](joinName: String)
@@ -49,7 +49,7 @@ abstract class KeyedJoinSuite[K, V](joinName: String)
   protected def agree(joined: DistCollection[Row], expected: Iterable[Product]): Unit
 
   /** The suite's triples columns of one lowered plan. */
-  protected def tripleBatches(plan: Plan[_]): Vector[ColumnBatch]
+  protected def tripleBatches(plan: Plan[?]): Vector[ColumnBatch]
 
   /** The cartesian case's inputs and expected rows. */
   protected def duplicateLeft: DistCollection[(K, V)]

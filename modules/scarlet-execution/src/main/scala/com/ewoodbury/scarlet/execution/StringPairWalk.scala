@@ -32,7 +32,7 @@ import Executor.Columns
  */
 private[execution] object StringPairWalk:
 
-  def encoded(partitions: Seq[Partition[_]], ordinals: Set[Int]): Columns =
+  def encoded(partitions: Seq[Partition[?]], ordinals: Set[Int]): Columns =
     val parts = partitions.toVector
     val batches = (ordinals.contains(0), ordinals.contains(1)) match
       case (true, false) =>
@@ -52,7 +52,7 @@ private[execution] object StringPairWalk:
     Columns.StringPairs(batches)
 
   private def encodeParts(
-      parts: Vector[Partition[_]],
+      parts: Vector[Partition[?]],
   )(encode: Iterable[?] => ColumnBatch): Vector[ColumnBatch] =
     val parallelism = PhysicalPlanner.parallelism
     if (parts.length > 1 && parallelism > 1) then
@@ -269,7 +269,7 @@ private[execution] object StringPairWalk:
      * `Tuple2`. */
     BatchCodec.stringIntValues(rows.asInstanceOf[Iterable[(String, Int)]])
 
-  private def rowsOf(partition: Partition[_]): Iterable[?] =
+  private def rowsOf(partition: Partition[?]): Iterable[?] =
     // The encoder requires a `Tuple2` and reads the value with productElement, so a null int is
     // not unboxed here.
     partition.data

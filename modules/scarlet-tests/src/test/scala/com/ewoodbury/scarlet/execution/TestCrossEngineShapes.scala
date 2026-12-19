@@ -780,7 +780,7 @@ class TestCrossEngineShapes extends AnyFlatSpec with Matchers with ColumnarExecL
     val data = filtered(topKeys, topValues)
     val plan = data
       .sortBy(pair => (pair._2, pair._1))(using
-        Ordering.Tuple2(Ordering.Int.reverse, Ordering.Int),
+        Ordering.Tuple2(using Ordering.Int.reverse, Ordering.Int),
       )
       .plan
     PhysicalPlanner.lower(plan).isEmpty shouldBe true

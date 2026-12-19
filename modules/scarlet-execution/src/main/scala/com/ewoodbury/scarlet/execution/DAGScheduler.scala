@@ -50,7 +50,7 @@ final class DAGScheduler(query: QueryContext) {
    */
   private def runStages[A](
       plan: Plan[A],
-  ): (StageBuilder.StageGraph, Map[StageId, Seq[Partition[_]]]) = {
+  ): (StageBuilder.StageGraph, Map[StageId, Seq[Partition[?]]]) = {
     logger.debug("DAGScheduler: starting multi-stage execution")
     val stageGraph = StageBuilder.buildStageGraph(plan, query)
     logger.debug(s"DAGScheduler: built stage graph with ${stageGraph.stages.size} stages")

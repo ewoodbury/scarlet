@@ -104,12 +104,12 @@ class TestCrossEnginePlans
     )
   }
 
-  private def expect(label: String, plan: Plan[_], expected: String): Unit =
+  private def expect(label: String, plan: Plan[?], expected: String): Unit =
     withClue(label) {
       PhysicalPlanner.lower(plan).map(_.shape) shouldBe Some(expected)
     }
 
-  private def present(name: String, filters: Int): Plan[_] = name match
+  private def present(name: String, filters: Int): Plan[?] = name match
     case "filter-count" => filterInts(intSource, filters).plan
     case "filter-sum" => filterInts(intSource, filters).values.plan
     case "filter-groupbykey" => filterInts(intSource, filters).groupByKey.plan

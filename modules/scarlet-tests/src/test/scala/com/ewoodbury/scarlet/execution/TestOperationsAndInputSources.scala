@@ -36,16 +36,16 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
     val coalesceOp = CoalesceOp[String](defaultPartitions)
 
     // All operations should be created without errors
-    mapOp shouldBe a[MapOp[_, _]]
-    filterOp shouldBe a[FilterOp[_]]
-    flatMapOp shouldBe a[FlatMapOp[_, _]]
-    distinctOp shouldBe a[DistinctOp[_]]
-    mapPartitionsOp shouldBe a[MapPartitionsOp[_, _]]
-    gbkLocalOp shouldBe a[GroupByKeyLocalOp[_, _]]
-    rbkLocalOp shouldBe a[ReduceByKeyLocalOp[_, _]]
-    partitionLocalOp shouldBe a[PartitionByLocalOp[_, _]]
-    repartitionOp shouldBe a[RepartitionOp[_]]
-    coalesceOp shouldBe a[CoalesceOp[_]]
+    mapOp shouldBe a[MapOp[?, ?]]
+    filterOp shouldBe a[FilterOp[?]]
+    flatMapOp shouldBe a[FlatMapOp[?, ?]]
+    distinctOp shouldBe a[DistinctOp[?]]
+    mapPartitionsOp shouldBe a[MapPartitionsOp[?, ?]]
+    gbkLocalOp shouldBe a[GroupByKeyLocalOp[?, ?]]
+    rbkLocalOp shouldBe a[ReduceByKeyLocalOp[?, ?]]
+    partitionLocalOp shouldBe a[PartitionByLocalOp[?, ?]]
+    repartitionOp shouldBe a[RepartitionOp[?]]
+    coalesceOp shouldBe a[CoalesceOp[?]]
   }
 
   "InputSource normalization" should "unify shuffle inputs with optional sides" in {
@@ -113,7 +113,7 @@ class TestOperationsAndInputSources extends AnyFlatSpec with Matchers:
     // Note: This test validates that the optimization path is accessible,
     // actual bypass behavior depends on internal implementation
     val finalStage = stageGraph.stages(stageGraph.finalStageId)
-    finalStage.stage shouldBe a[Stage[_, _]]
+    finalStage.stage shouldBe a[Stage[?, ?]]
   }
 
   "WideOp types" should "correctly represent different shuffle operations" in {

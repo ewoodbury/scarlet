@@ -581,7 +581,7 @@ class TestTypeCoverage
   private def flat[A](parts: Seq[Partition[A]]): Vector[A] =
     parts.iterator.flatMap(part => part.data.iterator).toVector
 
-  private def refuse(plan: Plan[_]): Unit =
+  private def refuse(plan: Plan[?]): Unit =
     PhysicalPlanner.partitioning(plan).isDefined shouldBe false
     TypedActs.tryRun(plan).isDefined shouldBe false
     TypedActs.tryCount(plan).isDefined shouldBe false

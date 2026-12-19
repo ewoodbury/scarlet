@@ -215,7 +215,7 @@ private[execution] object RowBoundary:
     case Left, Right
 
   /** The one lowered side of a placed join, or [[scala.None]]. */
-  private def oneSide(plan: Plan[_], query: QueryContext): Option[(Side, Plan[_])] = plan match
+  private def oneSide(plan: Plan[?], query: QueryContext): Option[(Side, Plan[?])] = plan match
     case AsPlaced(_, left, right, _) =>
       (
         PhysicalPlanner.lower(left, query).isDefined,
@@ -230,10 +230,10 @@ private[execution] object RowBoundary:
    * True when the decoded multiset is the multiset the row executor produces. A null key is not
    * the same row as key `0`, and a string `"null"` is not a null cell.
    */
-  private def sameRows(decoded: Seq[Partition[_]], plan: Plan[_], query: QueryContext): Boolean =
+  private def sameRows(decoded: Seq[Partition[?]], plan: Plan[?], query: QueryContext): Boolean =
     counts(decoded) == counts(runRow(plan, query))
 
-  private def counts(parts: Seq[Partition[_]]): Map[RowCells.Cell, Int] =
+  private def counts(parts: Seq[Partition[?]]): Map[RowCells.Cell, Int] =
     parts.iterator
       .flatMap(_.data.iterator)
       .map(RowCells.of)
@@ -245,9 +245,9 @@ private[execution] object RowBoundary:
    * Named erasure boundary. The decoded partitions replace one `(K, V)` child. The row executor
    * reads those rows; the static join type is the caller's.
    */
-  private def rewrite[A](plan: Plan[A], side: Side, parts: Seq[Partition[_]]): Plan[A] =
+  private def rewrite[A](plan: Plan[A], side: Side, parts: Seq[Partition[?]]): Plan[A] =
     val source = Plan.Source(parts.asInstanceOf[Seq[Partition[(Any, Any)]]])
-    val rewritten: Plan[_] = plan match
+    val rewritten: Plan[?] = plan match
       case AsJoin(left, right, strategy) =>
         placed(side, source, left, right, JoinPlace.Inner, strategy)
       case AsLeftJoin(left, right, strategy) =>
@@ -262,11 +262,11 @@ private[execution] object RowBoundary:
   private def placed(
       side: Side,
       source: Plan[(Any, Any)],
-      left: Plan[_],
-      right: Plan[_],
+      left: Plan[?],
+      right: Plan[?],
       place: JoinPlace,
       strategy: Option[Plan.JoinStrategy],
-  ): Plan[_] =
+  ): Plan[?] =
     val other = (if side == Side.Left then right else left).asInstanceOf[Plan[(Any, Any)]]
     val (probe, build) = if side == Side.Left then (source, other) else (other, source)
     val hinted = TypedJoin.hint(strategy)

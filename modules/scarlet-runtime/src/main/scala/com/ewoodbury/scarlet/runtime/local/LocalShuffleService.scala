@@ -24,7 +24,7 @@ final class LocalShuffleService extends ShuffleService:
   import ShuffleService.ShuffleData
 
   // Global storage shared across all threads to ensure writers/readers see the same data
-  private val storage = new ConcurrentHashMap[ShuffleId, ShuffleData[_, _]]()
+  private val storage = new ConcurrentHashMap[ShuffleId, ShuffleData[?, ?]]()
   private val owners = new ConcurrentHashMap[ShuffleId, java.lang.Long]()
   private val nextShuffleId = new AtomicInteger(0)
   private val writes = new AtomicInteger(0)

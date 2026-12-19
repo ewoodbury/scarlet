@@ -13,7 +13,7 @@ import com.ewoodbury.scarlet.core.*
 private[execution] object ColumnGroup:
 
   def classic(
-      parts: Seq[Partition[_]],
+      parts: Seq[Partition[?]],
       key: Int,
       measure: Int,
       key2: Option[Int],
@@ -29,7 +29,7 @@ private[execution] object ColumnGroup:
     }
 
   def list(
-      parts: Seq[Partition[_]],
+      parts: Seq[Partition[?]],
       keys: Vector[Int],
       measures: Vector[Measure],
       query: QueryContext,
@@ -43,7 +43,7 @@ private[execution] object ColumnGroup:
     }
 
   private def run(
-      parts: Seq[Partition[_]],
+      parts: Seq[Partition[?]],
       keys: Vector[Int],
       query: QueryContext,
   )(

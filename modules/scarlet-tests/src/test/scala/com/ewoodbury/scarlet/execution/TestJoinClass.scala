@@ -50,7 +50,7 @@ class TestJoinClass extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       PlanJoin.Place.Inner,
     )
     chosen shouldBe Some(KernelChoice.LongHashJoin)
-    val child = PhysicalOp.Scan(PhysicalOp.Kind.Pairs, Seq.empty[Partition[_]])
+    val child = PhysicalOp.Scan(PhysicalOp.Kind.Pairs, Seq.empty[Partition[?]])
     built(chosen, child) shouldBe "LongHashJoin"
   }
 
@@ -169,7 +169,7 @@ class TestJoinClass extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
       Option.empty[PhysicalOp]
   }
 
-  private def shape(plan: Plan[_], expected: String): Unit =
+  private def shape(plan: Plan[?], expected: String): Unit =
     val lowered = PhysicalPlanner.lower(plan).getOrElse(fail(s"$expected did not lower"))
     lowered.shape shouldBe expected
 

@@ -104,7 +104,7 @@ class TestIntLongBroadcastMerge extends IntLongJoinSupport:
       left: DistCollection[(Int, Long)],
       right: DistCollection[(Int, Long)],
       strategy: Plan.JoinStrategy,
-  ): Plan[_] = strategy match
+  ): Plan[?] = strategy match
     case Plan.JoinStrategy.Broadcast => left.broadcastJoin(right).plan
     case Plan.JoinStrategy.SortMerge => left.sortMergeJoin(right).plan
     case Plan.JoinStrategy.ShuffleHash => left.shuffleHashJoin(right).plan
@@ -113,24 +113,24 @@ class TestIntLongBroadcastMerge extends IntLongJoinSupport:
       left: DistCollection[(Int, Long)],
       right: DistCollection[(Int, Long)],
       strategy: Plan.JoinStrategy,
-  ): Plan[_] =
+  ): Plan[?] =
     TypedJoin.leftOuter(left.plan, right.plan, TypedJoin.hint(Some(strategy)))
 
   private def rightOuter(
       left: DistCollection[(Int, Long)],
       right: DistCollection[(Int, Long)],
       strategy: Plan.JoinStrategy,
-  ): Plan[_] =
+  ): Plan[?] =
     TypedJoin.rightOuter(left.plan, right.plan, TypedJoin.hint(Some(strategy)))
 
   private def fullOuter(
       left: DistCollection[(Int, Long)],
       right: DistCollection[(Int, Long)],
       strategy: Plan.JoinStrategy,
-  ): Plan[_] =
+  ): Plan[?] =
     TypedJoin.fullOuter(left.plan, right.plan, TypedJoin.hint(Some(strategy)))
 
-  private def same(plan: Plan[_]): Unit =
+  private def same(plan: Plan[?]): Unit =
     // These plans do not share one result type. Collect only needs the plan tree.
     val columnarRows = seen(columnar(plan))
     val rowRows = seen(row(DistCollection(plan.asInstanceOf[Plan[Any]]).collect().toList))

@@ -24,7 +24,7 @@ import com.ewoodbury.scarlet.execution.schema.KernelChoice
  * spill. Sort-merge runs in memory and throws instead of spilling.
  */
 enum PhysicalOp:
-  case Scan(sourceKind: PhysicalOp.Kind, partitions: Seq[Partition[_]])
+  case Scan(sourceKind: PhysicalOp.Kind, partitions: Seq[Partition[?]])
   case Filter(child: PhysicalOp, slot: PhysicalOp.Slot, predicate: AnyRef)
   case Project(child: PhysicalOp, fn: AnyRef)
 

@@ -65,10 +65,10 @@ private[execution] object SortStages:
       source: Plan[A],
       keyFunc: A => B,
       ordering: Ordering[B],
-      plan: Plan[_],
+      plan: Plan[?],
       builderMap: mutable.Map[StageId, StageBuilder.StageDraft],
       dependencies: mutable.Map[StageId, mutable.Set[StageId]],
-  ): (StageId, Option[Plan[_]]) =
+  ): (StageId, Option[Plan[?]]) =
     val (sourceStageId, _) =
       StageBuilder.buildStagesFromPlan(ctx, source, builderMap, dependencies)
     val numPartitions = ctx.query.conf.defaultShufflePartitions

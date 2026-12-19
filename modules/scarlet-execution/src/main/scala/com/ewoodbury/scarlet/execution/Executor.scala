@@ -43,7 +43,7 @@ private[execution] object Executor:
    * plan on rows.
    */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
-  def act[R](plan: Plan[_], query: QueryContext, action: TypedAction[R]): Option[R] =
+  def act[R](plan: Plan[?], query: QueryContext, action: TypedAction[R]): Option[R] =
     PhysicalPlanner.inQuery[Option[R]](query) {
       action match
         case TypedAction.GroupedSum => RunAction.groupedSum(plan, query)
@@ -54,7 +54,7 @@ private[execution] object Executor:
 
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private def finish[R](
-      plan: Plan[_],
+      plan: Plan[?],
       op: PhysicalOp,
       query: QueryContext,
       action: TypedAction[R],
@@ -115,7 +115,7 @@ private[execution] object Executor:
     runs.set(0)
 
   /** Count finished rows. One int filter publishes the batches it counts. */
-  def count(plan: Plan[_], op: PhysicalOp): Option[Long] =
+  def count(plan: Plan[?], op: PhysicalOp): Option[Long] =
     enter()
     try
       RunNarrow
@@ -697,7 +697,7 @@ private[execution] object Executor:
           ColumnWindow.rank(parts, partitions, keys, calls, frame)
         }
 
-  private def liveBytes(parts: Seq[Partition[_]]): Long =
+  private def liveBytes(parts: Seq[Partition[?]]): Long =
     parts.iterator
       .flatMap(WideColumnExchange.slicesOf)
       .map(slice => WideOrderSpill.retainedBytes(slice.batch.length, slice.fields.size))
@@ -707,7 +707,7 @@ private[execution] object Executor:
    * One task of a narrow stage: rows `[from, until)` of a scan table, or every slice of `part`
    * when `until` is negative. The task encodes its own input, so encoding stays parallel.
    */
-  private final case class Rows(part: Partition[_], from: Int, until: Int)
+  private final case class Rows(part: Partition[?], from: Int, until: Int)
 
   /** A narrow stage splits a scan table into pieces of at least this many rows. */
   /** The span floor of [[inPieces]]' piece policy; the pair fold cuts its stripes by it too. */
@@ -718,7 +718,7 @@ private[execution] object Executor:
    * as that partition's slices, in row order, so the partition count does not change.
    */
   private def narrowSlices(
-      inputs: Seq[Partition[_]],
+      inputs: Seq[Partition[?]],
       steps: Vector[Step],
       query: QueryContext,
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
@@ -733,7 +733,7 @@ private[execution] object Executor:
    * Results come back grouped by input partition, in row order.
    */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Any"))
-  private[execution] def inPieces[B](inputs: Seq[Partition[_]], query: QueryContext)(
+  private[execution] def inPieces[B](inputs: Seq[Partition[?]], query: QueryContext)(
       f: (WideColumnExchange.ColumnSlice, Int, Int) => B,
   ): Seq[Vector[B]] =
     var rows = 0L
@@ -741,7 +741,7 @@ private[execution] object Executor:
       case table: WideColumns => rows += table.length
       case _ => ())
     val span = math.max(PieceRows.toLong, rows / math.max(query.conf.threadPoolSize, 1) + 1)
-    def whole(part: Partition[_]) =
+    def whole(part: Partition[?]) =
       WideColumnExchange.slicesOf(part).map(slice => f(slice, 0, slice.batch.length))
     val split = inputs.exists(_.data match
       case table: WideColumns => table.length > span
@@ -769,8 +769,8 @@ private[execution] object Executor:
 
   /** One stage of `tasks` on the one scheduler; `g` turns a task's input into its output. */
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf", "org.wartremover.warts.Any"))
-  private def onScheduler[B](tasks: Seq[Partition[_]], query: QueryContext)(
-      g: Partition[_] => Seq[B],
+  private def onScheduler[B](tasks: Seq[Partition[?]], query: QueryContext)(
+      g: Partition[?] => Seq[B],
   ): Seq[Partition[B]] =
     val stage = Stage.SingleOpStage[Any, B](task => Partition(g(task)))
     val info = StageBuilder.StageInfo(
@@ -786,7 +786,7 @@ private[execution] object Executor:
     executor.executeStage(info, tasks, Map.empty).map(_.asInstanceOf[Partition[B]])
 
   private def limitSlices(
-      parts: Seq[Partition[_]],
+      parts: Seq[Partition[?]],
       count: Int,
       skip: Int,
   ): Partition[WideColumnExchange.ColumnSlice] =

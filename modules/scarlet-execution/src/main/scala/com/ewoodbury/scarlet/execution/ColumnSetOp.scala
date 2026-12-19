@@ -13,22 +13,22 @@ import com.ewoodbury.scarlet.core.*
 private[execution] object ColumnSetOp:
 
   def intersect(
-      left: Seq[Partition[_]],
-      right: Seq[Partition[_]],
+      left: Seq[Partition[?]],
+      right: Seq[Partition[?]],
       all: Boolean,
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
     run(left, right, present = true, all)
 
   def except(
-      left: Seq[Partition[_]],
-      right: Seq[Partition[_]],
+      left: Seq[Partition[?]],
+      right: Seq[Partition[?]],
       all: Boolean,
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =
     run(left, right, present = false, all)
 
   private def run(
-      left: Seq[Partition[_]],
-      right: Seq[Partition[_]],
+      left: Seq[Partition[?]],
+      right: Seq[Partition[?]],
       present: Boolean,
       all: Boolean,
   ): Seq[Partition[WideColumnExchange.ColumnSlice]] =

@@ -391,7 +391,7 @@ class TestSelectionStringReduce
       case "no" => false
       case _ => true)
 
-  private def selectedOf(plan: Plan[_]): Option[Vector[Selected]] =
+  private def selectedOf(plan: Plan[?]): Option[Vector[Selected]] =
     PhysicalPlanner.lower(plan) match
       case Some(
             PhysicalOp.Agg(
