@@ -13,11 +13,9 @@ object Float32Distinct:
     require(partitions > 0, s"partitions must be positive, got $partitions")
     val buckets = Array.fill(partitions)(Vector.empty[ColumnBatch])
     batches.foreach { batch =>
-      val scattered = scatter(batch, partitions)
-      var part = 0
-      while (part < partitions) do
-        buckets(part) = buckets(part) :+ scattered(part)
-        part += 1
+      scatter(batch, partitions).zipWithIndex.foreach { (chunk, part) =>
+        buckets(part) = buckets(part) :+ chunk
+      }
     }
     Vector.tabulate(partitions) { part =>
       val parts = buckets(part).filter(_.length > 0)

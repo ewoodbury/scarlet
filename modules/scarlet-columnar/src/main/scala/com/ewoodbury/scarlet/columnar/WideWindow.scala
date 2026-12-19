@@ -39,8 +39,9 @@ object WideWindow:
   private def combine(batches: Seq[ColumnBatch]): ColumnBatch =
     val indexed = batches.toIndexedSeq
     val total = indexed.foldLeft(0)((sum, batch) => sum + batch.length)
-    if indexed.size == 1 || total == 0 then indexed.head
-    else WideOrder.gather(indexed, Array.tabulate(total)(index => index))
+    indexed.headOption match
+      case Some(first) if indexed.size == 1 || total == 0 => first
+      case _ => WideOrder.gather(indexed, Array.tabulate(total)(index => index))
 
   private def order(
       batch: ColumnBatch,
@@ -79,7 +80,8 @@ object WideWindow:
       calls: Vector[WindowCall],
   ): Vector[Array[Long]] =
     val length = batch.length
-    val values = calls.map(_ => new Array[Long](length))
+    val callArr = calls.toArray
+    val values = Array.fill(callArr.length)(new Array[Long](length))
     var row = 0
     var rowNumber = 0L
     var rank = 0L
@@ -95,15 +97,15 @@ object WideWindow:
           rank = rowNumber
           dense += 1L
       var fn = 0
-      while fn < calls.size do
-        calls(fn).fn match
+      while fn < callArr.length do
+        callArr(fn).fn match
           case WindowFn.RowNumber => values(fn)(row) = rowNumber
           case WindowFn.Rank => values(fn)(row) = rank
           case WindowFn.DenseRank => values(fn)(row) = dense
           case _ => ()
         fn += 1
       row += 1
-    values
+    values.toVector
 
   private def measures(
       batch: ColumnBatch,
@@ -302,10 +304,11 @@ object WideWindow:
       groupStart: Int,
       groupEnd: Int,
   ): (Int, Int) =
-    if keys.size != 1 then
-      throw new IllegalArgumentException("RANGE of a literal offset needs one ORDER BY key")
-    else
-      val key = keys.head
+    val key = keys match
+      case Vector(single) => single
+      case _ =>
+        throw new IllegalArgumentException("RANGE of a literal offset needs one ORDER BY key")
+    locally {
       numberAt(batch, key.ordinal, groupStart) match
         case None => (groupStart, groupEnd)
         case Some(current) =>
@@ -324,6 +327,7 @@ object WideWindow:
                 case _ => ()
               row += 1
             if lo < hi then (lo, hi) else (partStart, partStart)
+    }
 
   private def invertedRange(
       startAt: Option[java.math.BigDecimal],
@@ -368,7 +372,7 @@ object WideWindow:
     afterStart && beforeEnd
 
   private def numberAt(batch: ColumnBatch, ordinal: Int, row: Int): Option[java.math.BigDecimal] =
-    val column = batch.columns(ordinal)
+    val column = WideGroup.columnAt(batch, ordinal)
     if !column.isValid(row) then None
     else
       column match
@@ -420,7 +424,7 @@ object WideWindow:
       default: Option[ColumnLiteral],
       ignoreNulls: Boolean,
   ): Column =
-    val source = batch.columns(column)
+    val source = WideGroup.columnAt(batch, column)
     val length = batch.length
     val picked = new Array[Int](length)
     java.util.Arrays.fill(picked, -1)
@@ -470,7 +474,7 @@ object WideWindow:
       first: Boolean,
       ignoreNulls: Boolean,
   ): Column =
-    val source = batch.columns(column)
+    val source = WideGroup.columnAt(batch, column)
     val length = batch.length
     val picked = new Array[Int](length)
     java.util.Arrays.fill(picked, -1)
@@ -616,8 +620,6 @@ object WideWindow:
           Validity.pack(length, row => present(row)),
           length,
         )
-      case null =>
-        throw new IllegalArgumentException("window value column is missing")
 
   private def intDefault(default: Option[ColumnLiteral]): Option[Int] = default match
     case Some(ColumnLiteral.Int32(value)) => Some(value)
@@ -672,11 +674,11 @@ object WideWindow:
       case WindowFn.CountStar =>
         CountWriter(batch.length, None)
       case WindowFn.Count(column) =>
-        CountWriter(batch.length, Some(batch.columns(column)))
+        CountWriter(batch.length, Some(WideGroup.columnAt(batch, column)))
       case WindowFn.Sum(column) =>
-        sumWriter(batch.columns(column), batch.length, average = false)
+        sumWriter(WideGroup.columnAt(batch, column), batch.length, average = false)
       case WindowFn.Avg(column) =>
-        sumWriter(batch.columns(column), batch.length, average = true)
+        sumWriter(WideGroup.columnAt(batch, column), batch.length, average = true)
 
   private def sumWriter(column: Column, length: Int, average: Boolean): Writer =
     column match
@@ -723,19 +725,16 @@ object WideWindow:
       aggregates: Vector[Option[Column]],
       shifted: Vector[Option[Column]],
   ): ColumnBatch =
-    var columns = batch.columns
-    var schema = batch.schema
-    var fn = 0
-    while fn < calls.size do
-      val column = shifted(fn)
-        .orElse(aggregates(fn))
-        .getOrElse(
-          Int64Column.of(ranks(fn), Validity.allValid(batch.length), batch.length),
-        )
-      columns = columns :+ column
-      schema = schema :+ column.logicalType
-      fn += 1
-    new ColumnBatch(schema, columns, batch.length)
+    val added = shifted
+      .lazyZip(aggregates)
+      .lazyZip(ranks)
+      .map { (shift, aggregate, rank) =>
+        shift
+          .orElse(aggregate)
+          .getOrElse(Int64Column.of(rank, Validity.allValid(batch.length), batch.length))
+      }
+      .take(calls.size)
+    new ColumnBatch(batch.schema ++ added.map(_.logicalType), batch.columns ++ added, batch.length)
 
   private def compareOrdinals(
       batch: ColumnBatch,
@@ -751,15 +750,13 @@ object WideWindow:
       left: Int,
       right: Int,
   ): Int =
-    var slot = 0
+    val it = keys.iterator
     var compared = 0
-    while slot < keys.size && compared == 0 do
-      compared = compareAt(batch, keys(slot), left, right)
-      slot += 1
+    while it.hasNext && compared == 0 do compared = compareAt(batch, it.next(), left, right)
     compared
 
   private def compareAt(batch: ColumnBatch, key: SortKey, left: Int, right: Int): Int =
-    val column = batch.columns(key.ordinal)
+    val column = WideGroup.columnAt(batch, key.ordinal)
     val leftPresent = column.isValid(left)
     val rightPresent = column.isValid(right)
     if leftPresent != rightPresent then if leftPresent then -1 else 1

@@ -40,14 +40,18 @@ object WideDistinct:
       key2: Option[Int],
       distinct: Int,
   ): ColumnBatch =
-    val kind = fields(distinct).kind
-    val groups = new Groups(fields(key).kind, key2.map(fields(_).kind), kind)
+    val kind = WideGroup.fieldKind(fields, distinct)
+    val groups = new Groups(
+      WideGroup.fieldKind(fields, key),
+      key2.map(WideGroup.fieldKind(fields, _)),
+      kind,
+    )
     inputs.foreach(batch => groups.observe(batch, key, key2, distinct))
     val counts = groups.counts(grouped)
     append(grouped, counts)
 
   private def addLongs(seen: LongSet, batch: ColumnBatch, ordinal: Int, kind: ColumnKind): Unit =
-    val column = batch.columns(ordinal)
+    val column = WideGroup.columnAt(batch, ordinal)
     var row = 0
     while row < batch.length do
       if column.isValid(row) then
@@ -82,13 +86,13 @@ object WideDistinct:
     new ColumnBatch(batch.schema :+ column.logicalType, columns, batch.length)
 
   private def textColumn(batch: ColumnBatch, ordinal: Int): DictUtf8Column =
-    batch.columns(ordinal) match
+    WideGroup.columnAt(batch, ordinal) match
       case column: DictUtf8Column => column
       case other =>
         throw new IllegalStateException(s"column $ordinal is ${other.logicalType}, expected Utf8")
 
   private def longOf(batch: ColumnBatch, ordinal: Int, row: Int): Long =
-    batch.columns(ordinal) match
+    WideGroup.columnAt(batch, ordinal) match
       case column: Int32Column => column.values(row).toLong
       case column: Int64Column => column.values(row)
       case other =>
@@ -159,12 +163,14 @@ object WideDistinct:
         key2: Option[Int],
         distinct: Int,
     ): Unit =
+      val keyCol = WideGroup.columnAt(batch, key)
+      val key2Col = key2.map(WideGroup.columnAt(batch, _))
+      val distinctCol = WideGroup.columnAt(batch, distinct)
       var row = 0
       while row < batch.length do
-        if keysPresent(batch, key, key2, row) then
+        if keyCol.isValid(row) && key2Col.forall(_.isValid(row)) then
           val slot = slotOf(batch, key, key2, row)
-          val column = batch.columns(distinct)
-          if column.isValid(row) then addValue(slot, batch, distinct, row)
+          if distinctCol.isValid(row) then addValue(slot, distinctCol, distinct, row)
         row += 1
 
     def counts(grouped: ColumnBatch): Array[Long] =
@@ -177,23 +183,26 @@ object WideDistinct:
         row += 1
       out
 
-    private def addValue(slot: Int, batch: ColumnBatch, distinct: Int, row: Int): Unit =
+    private def addValue(slot: Int, column: Column, distinct: Int, row: Int): Unit =
       if textual then
-        texts(slot).add(
-          textColumn(batch, distinct).dictionary(textColumn(batch, distinct).codes(row)),
-        )
+        column match
+          case text: DictUtf8Column => texts(slot).add(text.dictionary(text.codes(row)))
+          case other =>
+            throw new IllegalStateException(
+              s"column $distinct is ${other.logicalType}, expected Utf8",
+            )
       else
         val value = distinctKind match
           case ColumnKind.Int32 =>
-            batch.columns(distinct) match
-              case column: Int32Column => column.values(row).toLong
+            column match
+              case ints: Int32Column => ints.values(row).toLong
               case other =>
                 throw new IllegalStateException(
                   s"column $distinct is ${other.logicalType}, expected Int32",
                 )
           case ColumnKind.Int64 =>
-            batch.columns(distinct) match
-              case column: Int64Column => column.values(row)
+            column match
+              case longs: Int64Column => longs.values(row)
               case other =>
                 throw new IllegalStateException(
                   s"column $distinct is ${other.logicalType}, expected Int64",
@@ -204,14 +213,6 @@ object WideDistinct:
 
     private def sizeAt(slot: Int): Long =
       if textual then texts(slot).count else longs(slot).count
-
-    private def keysPresent(
-        batch: ColumnBatch,
-        key: Int,
-        key2: Option[Int],
-        row: Int,
-    ): Boolean =
-      batch.columns(key).isValid(row) && key2.forall(second => batch.columns(second).isValid(row))
 
     private def slotOf(batch: ColumnBatch, key: Int, key2: Option[Int], row: Int): Int =
       if (size + 1) * 10 > cap * 7 then grow()

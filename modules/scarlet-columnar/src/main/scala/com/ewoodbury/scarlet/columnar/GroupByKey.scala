@@ -63,10 +63,7 @@ object GroupByKey:
     if (batches.isEmpty) then Vector.fill(partitions)(GroupedIntBatch.empty)
     else
       require(
-        batches.forall(batch =>
-          batch.schema.length == 2 && batch.schema(0) == LogicalType.Int32 &&
-            batch.schema(1) == LogicalType.Int32,
-        ),
+        batches.forall(isIntPair),
         "groupByKey expects (Int32, Int32) batches",
       )
       val buckets = HashExchange.partitionAll(batches, keyOrdinal = 0, partitions, parallelism)
@@ -103,10 +100,7 @@ object GroupByKey:
     if (batches.isEmpty) then Vector.fill(partitions)(GroupedStringBatch.empty)
     else
       require(
-        batches.forall(batch =>
-          batch.schema.length == 2 && batch.schema(0) == LogicalType.Utf8Dict &&
-            batch.schema(1) == LogicalType.Int32,
-        ),
+        batches.forall(isStringPair),
         "groupByKey expects (Utf8Dict, Int32) batches",
       )
       val buckets =
@@ -134,10 +128,7 @@ object GroupByKey:
     if (batches.isEmpty) then Vector.fill(partitions)(GroupedLongBatch.empty)
     else
       require(
-        batches.forall(batch =>
-          batch.schema.length == 2 && batch.schema(0) == LogicalType.Int64 &&
-            batch.schema(1) == LogicalType.Int64,
-        ),
+        batches.forall(_.schema == Vector(LogicalType.Int64, LogicalType.Int64)),
         "groupByKey expects (Int64, Int64) batches",
       )
       val buckets =
@@ -168,10 +159,7 @@ object GroupByKey:
     if (batches.isEmpty) then Vector.fill(partitions)(GroupedIntLongBatch.empty)
     else
       require(
-        batches.forall(batch =>
-          batch.schema.length == 2 && batch.schema(0) == LogicalType.Int32 &&
-            batch.schema(1) == LogicalType.Int64,
-        ),
+        batches.forall(_.schema == Vector(LogicalType.Int32, LogicalType.Int64)),
         "groupByKey expects (Int32, Int64) batches",
       )
       val buckets = HashExchange.partitionAll(batches, keyOrdinal = 0, partitions, parallelism)
@@ -212,12 +200,10 @@ object GroupByKey:
     require(Validity.livePresent(values.validity, values.length), nullValueMessage)
 
   private def isIntPair(batch: ColumnBatch): Boolean =
-    batch.schema.length == 2 && batch.schema(0) == LogicalType.Int32 &&
-      batch.schema(1) == LogicalType.Int32
+    batch.schema == Vector(LogicalType.Int32, LogicalType.Int32)
 
   private def isStringPair(batch: ColumnBatch): Boolean =
-    batch.schema.length == 2 && batch.schema(0) == LogicalType.Utf8Dict &&
-      batch.schema(1) == LogicalType.Int32
+    batch.schema == Vector(LogicalType.Utf8Dict, LogicalType.Int32)
 
   private val nullValueMessage =
     "groupByKey value column has a null; a clear value bit is a planner bug"

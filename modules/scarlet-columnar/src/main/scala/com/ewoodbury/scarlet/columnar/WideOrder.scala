@@ -84,12 +84,15 @@ object WideOrder:
     if count >= total then sort(indexed, keys)
     else
       val starts = indexed.scanLeft(0)(_ + _.length)
+      val leadKey = keys.headOption.getOrElse(
+        throw new IllegalArgumentException("sort needs at least one key"),
+      )
       val kept = MorselScheduler
-        .map(indexed.indices.toVector, parallelism) { (_, at) =>
-          val batch = indexed(at)
+        .map(indexed.zip(starts).toVector, parallelism) { (_, entry) =>
+          val (batch, startOffset) = entry
           val local = IndexedSeq(batch)
           def keyOf(key: OrderBy) = sortKey(local, key.ordinal, key.descending, batch.length)
-          val lead = keyOf(keys(0))
+          val lead = keyOf(leadKey)
           // Later keys only break a tie on the lead, so they are read on the first tie.
           lazy val extracted = (lead +: keys.drop(1).map(keyOf)).toArray
           def before(left: Int, right: Int): Boolean =
@@ -99,7 +102,7 @@ object WideOrder:
           val rows = lead match
             case number: SortKey.Number => rankedTop(batch.length, count, number, before)
             case _ => heapTop(batch.length, count, lead, before)
-          rows.map(_ + starts(at))
+          rows.map(_ + startOffset)
         }
         .flatten
         .toArray
@@ -248,21 +251,20 @@ object WideOrder:
 
   /** Rows `ascending` of the batches read as one, in that order. Only those rows are copied. */
   private def picked(batches: IndexedSeq[ColumnBatch], ascending: Array[Int]): ColumnBatch =
-    val pieces = Vector.newBuilder[ColumnBatch]
-    var start = 0
-    var next = 0
-    batches.foreach { batch =>
-      val end = start + batch.length
-      var stop = next
-      while stop < ascending.length && ascending(stop) < end do stop += 1
-      if stop > next then
-        val rows = ascending.slice(next, stop).map(_ - start)
-        val columns = batch.columns.map(ColumnBatches.gather(_, rows, rows.length, rows.length))
-        pieces += new ColumnBatch(batch.schema, columns, rows.length)
-      next = stop
-      start = end
+    val (_, _, small) = batches.foldLeft((0, 0, Vector.empty[ColumnBatch])) {
+      case ((start, next, acc), batch) =>
+        val end = start + batch.length
+        var stop = next
+        while stop < ascending.length && ascending(stop) < end do stop += 1
+        val nextAcc =
+          if stop > next then
+            val rows = ascending.slice(next, stop).map(_ - start)
+            val columns =
+              batch.columns.map(ColumnBatches.gather(_, rows, rows.length, rows.length))
+            acc :+ new ColumnBatch(batch.schema, columns, rows.length)
+          else acc
+        (end, stop, nextAcc)
     }
-    val small = pieces.result()
     if small.isEmpty then gather(batches.take(1), Array.empty[Int])
     else ColumnBatches.compactDictionaries(ColumnBatches.concat(small))
 

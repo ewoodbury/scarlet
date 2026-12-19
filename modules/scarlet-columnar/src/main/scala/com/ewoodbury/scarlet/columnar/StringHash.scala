@@ -20,6 +20,7 @@ private[scarlet] object StringHash:
    * One hash per dictionary string, in dictionary order. Index `code` is the hash of that string,
    * not the code. A plain loop, so no lambda and no boxing of the int hashes.
    */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   def hashDictionary(dictionary: Array[String]): Array[Int] =
     val hashes = new Array[Int](dictionary.length)
     var code = 0

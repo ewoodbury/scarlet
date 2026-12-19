@@ -379,7 +379,7 @@ object StringHashOuter:
           else Some(takeRows(side.keys, side.values, keepNull = true, cleared))
         }
         val present =
-          if (presentPieces.isEmpty) then Vector.empty
+          if (presentPieces.isEmpty) then Vector.empty[ColumnBatch]
           else if (presentPieces.length == 1) then presentPieces
           else Vector(ColumnBatches.concat(presentPieces))
         (present, Some(combine(nullPieces)))
@@ -460,8 +460,9 @@ object StringHashOuter:
     )
 
   private def combine(pieces: Vector[ColumnBatch]): ColumnBatch =
-    if (pieces.length == 1) then pieces(0)
-    else ColumnBatches.concat(pieces)
+    pieces match
+      case Vector(single) => single
+      case _ => ColumnBatches.concat(pieces)
 
   private def publishProbe(
       dictionary: Array[String],

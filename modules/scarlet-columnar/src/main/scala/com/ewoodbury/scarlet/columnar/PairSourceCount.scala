@@ -36,23 +36,25 @@ private[scarlet] object PairSourceCount:
         Vector(Int32Column.of(keys, all, keys.length), Int32Column.of(values, all, keys.length)),
         keys.length,
       )
-      val keeps = List.newBuilder[(Int, Int => Boolean)]
-      val rows = List.newBuilder[PairKernel.IntPairPredicate]
-      steps.foreach {
-        case Selection.Step.Int32(ordinal, predicate) =>
+      val (keeps, rows) = steps.foldRight(
+        (List.empty[(Int, Int => Boolean)], List.empty[PairKernel.IntPairPredicate]),
+      ) {
+        case (Selection.Step.Int32(ordinal, predicate), (ks, rs)) =>
           require(ordinal == 0 || ordinal == 1, s"count ordinal $ordinal is not a pair column")
-          keeps += ((ordinal, captured(predicate)))
-        case Selection.Step.IntPair(predicate) =>
-          rows += predicate
-        case other =>
-          require(false, s"count steps are int slots or int pairs, found $other")
+          ((ordinal, captured(predicate)) :: ks, rs)
+        case (Selection.Step.IntPair(predicate), (ks, rs)) =>
+          (ks, predicate :: rs)
+        case (other, _) =>
+          throw new IllegalArgumentException(
+            s"count steps are int slots or int pairs, found $other",
+          )
       }
       val until = start + length
-      rows.result() match
-        case Nil => NarrowPipeline.countKept(batch, keeps.result(), start, until)
+      rows match
+        case Nil => NarrowPipeline.countKept(batch, keeps, start, until)
         case predicates =>
           val sink = new RowCount(predicates)
-          NarrowPipeline.foldKept(batch, keeps.result(), start, until, sink)
+          NarrowPipeline.foldKept(batch, keeps, start, until, sink)
           sink.total
 
   /** One function per step, not one per row. A bare trait is wrapped once here. */

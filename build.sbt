@@ -21,7 +21,7 @@ val maxScalaFileLines = 1200
 // scarlet-tests splits into this many JVMs. The ForkedTestGroup cap below matches it.
 val testShardCount = 2
 
-// Errors across all projects except scarlet-columnar (kept as warnings until Wave 2B).
+// Enforced as compile errors across all projects.
 val warnedWarts = Warts.allBut(
   Wart.Any,
   Wart.AsInstanceOf,
@@ -75,6 +75,7 @@ lazy val commonSettings = Seq(
     "-feature",
     "-unchecked",
     "-Wunused:all",
+    "-Werror",
     // E029: a new enum case without a match arm is a compile error, not a runtime MatchError.
     "-Wconf:name=PatternMatchExhaustivity:e",
     // Real compiler warnings, not wartremover: deprecations, feature/unchecked, unreachable cases,
@@ -166,8 +167,6 @@ lazy val `scarlet-columnar` = (project in file("modules/scarlet-columnar"))
   .settings(
     name := "scarlet-columnar",
     commonSettings,
-    wartremoverErrors --= warnedWarts,
-    wartremoverWarnings ++= warnedWarts,
   )
   .dependsOn(`scarlet-core`)
 

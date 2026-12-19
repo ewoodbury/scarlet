@@ -234,7 +234,8 @@ final class SpillStore private (
     val leftover = pending.getAndSet(Vector.empty[SpillWriter])
     leftover.foreach(_.abort())
     val records = synchronized {
-      if (closed.getAndSet(true)) then Vector.empty else published.getAndSet(Vector.empty)
+      if (closed.getAndSet(true)) then Vector.empty[SpillStore.Stored]
+      else published.getAndSet(Vector.empty[SpillStore.Stored])
     }
     records.foreach { record =>
       try
@@ -321,13 +322,13 @@ object SpillStore:
     val schema = batches.headOption match
       case Some(batch) => batch.schema
       case None => throw new IllegalArgumentException("spill needs at least one batch")
-    schema.indices.map { ordinal =>
+    schema.zipWithIndex.map { (logicalType, ordinal) =>
       val absent = batches.exists { batch =>
-        batch.columns(ordinal) match
-          case column: Int64Column => column.absence.isDefined
+        batch.columns.lift(ordinal) match
+          case Some(column: Int64Column) => column.absence.isDefined
           case _ => false
       }
-      if (absent) then SpillLayout.Int64AbsentTag else SpillLayout.tag(schema(ordinal))
+      if (absent) then SpillLayout.Int64AbsentTag else SpillLayout.tag(logicalType)
     }.toVector
 
   private def preflight(batches: Vector[ColumnBatch]): Vector[LogicalType] =
@@ -603,6 +604,7 @@ private[columnar] object SpillCodec:
         writeChars(channel, crc, entry)
     }
 
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def writeChars(channel: FileChannel, crc: CRC32, text: String): Long =
     val buffer = ByteBuffer.allocate(text.length * 2).order(ByteOrder.LITTLE_ENDIAN)
     var index = 0
@@ -972,14 +974,18 @@ private[columnar] object SpillCodec:
       val length = cursor.getInt
       require(length >= 0, s"dictionary code-unit count must be >= 0, got $length")
       require(cursor.remaining.toLong >= length.toLong * 2L, "truncated spill dictionary")
-      val chars = new Array[Char](length)
-      var index = 0
-      while (index < length) {
-        chars(index) = cursor.getChar
-        index += 1
-      }
-      new String(chars)
+      readChars(cursor, length)
     }
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private def readChars(cursor: Cursor, length: Int): String =
+    val chars = new Array[Char](length)
+    var index = 0
+    while (index < length) {
+      chars(index) = cursor.getChar
+      index += 1
+    }
+    new String(chars)
 
   private def readValidity(cursor: Cursor, rows: Int): Validity =
     val count = cursor.getInt

@@ -41,14 +41,12 @@ object ColumnExtremum:
   )(inline found: ColumnBatch => Option[A]): A =
     var best = zero
     var seen = false
-    var index = 0
-    while (index < batches.length) {
-      found(batches(index)).foreach { value =>
+    batches.foreach { batch =>
+      found(batch).foreach { value =>
         if (!seen || (least && less(value, best)) || (!least && less(best, value))) then
           best = value
         seen = true
       }
-      index += 1
     }
     best
 

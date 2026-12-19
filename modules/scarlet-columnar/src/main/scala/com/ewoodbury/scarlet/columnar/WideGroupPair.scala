@@ -24,7 +24,11 @@ object WideGroupPair:
       sides: Vector[WideGroup.Measures],
       picks: Vector[(Int, Int)],
   ): ColumnBatch =
-    val table = new PairKeys(sides, fields(key).kind, fields(key2).kind)
+    val table = new PairKeys(
+      sides,
+      WideGroup.fieldKind(fields, key),
+      WideGroup.fieldKind(fields, key2),
+    )
     table.absorb(batches, key, key2, ordinals)
     table.emit(picks)
 
@@ -44,8 +48,8 @@ object WideGroupPair:
       batches.foreach { batch =>
         val left = readKeys(batch, key, leftKind)
         val right = readKeys(batch, key2, rightKind)
-        sides.indices.foreach { index =>
-          sides(index).rows(batch, ordinals(index)) { row =>
+        sides.lazyZip(ordinals).foreach { (side, ordinal) =>
+          side.rows(batch, ordinal) { row =>
             if (left.present(row) && right.present(row)) then
               slotOf(left.values(row), right.values(row))
             else -1

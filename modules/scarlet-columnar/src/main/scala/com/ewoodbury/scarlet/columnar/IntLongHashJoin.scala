@@ -33,9 +33,10 @@ object IntLongHashJoin:
         HashExchange.partitionAll(build, keyOrdinal = 0, numPartitions, parallelism)
       val probeBuckets =
         HashExchange.partitionAll(probe, keyOrdinal = 0, numPartitions, parallelism)
-      MorselScheduler.map(probeBuckets, parallelism) { (part, probeBatch) =>
+      MorselScheduler.map(buildBuckets.zip(probeBuckets), parallelism) { (_, pair) =>
+        val (buildBatch, probeBatch) = pair
         inner(
-          HashJoin.JoinSide(buildBuckets(part), key = 0, value = 1),
+          HashJoin.JoinSide(buildBatch, key = 0, value = 1),
           HashJoin.JoinSide(probeBatch, key = 0, value = 1),
         )
       }

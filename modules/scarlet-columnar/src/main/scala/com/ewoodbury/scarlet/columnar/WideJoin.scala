@@ -164,7 +164,7 @@ object WideJoin:
       kind: ColumnKind,
   ): Seq[ColumnBatch] =
     val probe = concat(left, Vector.empty, Vector.empty, -1)
-    if (probe.length == 0) then Seq.empty
+    if (probe.length == 0) then Seq.empty[ColumnBatch]
     else
       val build = concat(right, Vector.empty, Vector.empty, -1)
       val hits = new Array[Boolean](probe.length)
@@ -172,12 +172,7 @@ object WideJoin:
         if (build.length == 0) then None
         else Some(matchRows(probe, build, probeKey, buildKey, kind, Some(hits)))
       val extra = preserve(probe, prototype, probeKey, buildKey, hits)
-      val pieces = Vector.newBuilder[ColumnBatch]
-      matched.foreach { batch =>
-        if (batch.length > 0) then pieces += batch
-      }
-      if (extra.length > 0) then pieces += extra
-      pieces.result()
+      matched.filter(_.length > 0).toVector ++ Option.when(extra.length > 0)(extra)
 
   private def matchRows(
       probe: ColumnBatch,
@@ -228,19 +223,11 @@ object WideJoin:
         mark += 1
       }
     }
-    val columns = Vector.newBuilder[Column]
-    var ordinal = 0
-    while (ordinal < probe.columns.size) {
-      columns += ColumnBatches.gather(probe.columns(ordinal), probeAt, rows, rows)
-      ordinal += 1
-    }
-    ordinal = 0
-    while (ordinal < build.columns.size) {
-      if (ordinal != buildKey) then
-        columns += ColumnBatches.gather(build.columns(ordinal), buildAt, rows, rows)
-      ordinal += 1
-    }
-    val out = columns.result()
+    val out = probe.columns.map(ColumnBatches.gather(_, probeAt, rows, rows)) ++
+      build.columns.zipWithIndex.collect {
+        case (column, ordinal) if ordinal != buildKey =>
+          ColumnBatches.gather(column, buildAt, rows, rows)
+      }
     new ColumnBatch(out.map(_.logicalType), out, rows)
 
   private def indexed(batch: ColumnBatch, keyOrdinal: Int, kind: ColumnKind): ColumnBatch =
@@ -334,7 +321,7 @@ object WideJoin:
     Math.floorMod(hash, width)
 
   private def present(batch: ColumnBatch, ordinal: Int, row: Int): Boolean =
-    batch.columns(ordinal).isValid(row)
+    ColumnKernel.columnAt(batch, ordinal).isValid(row)
 
   /** Present probe keys with no build hit. Right non-key columns are invalid. */
   private def preserve(
@@ -344,28 +331,24 @@ object WideJoin:
       buildKey: Int,
       hit: Array[Boolean],
   ): ColumnBatch =
-    val keep = new scala.collection.mutable.ArrayBuffer[Int]
+    val keyColumn = ColumnKernel.columnAt(probe, probeKey)
+    val keep = new Array[Int](probe.length)
+    var count = 0
     var row = 0
     while (row < probe.length) {
-      if (!hit(row) && present(probe, probeKey, row)) then keep += row
+      if (!hit(row) && keyColumn.isValid(row)) then
+        keep(count) = row
+        count += 1
       row += 1
     }
-    val chosen = keep.toArray
+    val chosen = java.util.Arrays.copyOf(keep, count)
     val length = chosen.length
     if (length == 0) then new ColumnBatch(Vector.empty, Vector.empty, 0)
     else
-      val columns = Vector.newBuilder[Column]
-      var ordinal = 0
-      while (ordinal < probe.columns.size) {
-        columns += ColumnBatches.gather(probe.columns(ordinal), chosen, length, length)
-        ordinal += 1
-      }
-      ordinal = 0
-      while (ordinal < prototype.columns.size) {
-        if (ordinal != buildKey) then columns += absent(prototype.columns(ordinal), length)
-        ordinal += 1
-      }
-      val out = columns.result()
+      val out = probe.columns.map(ColumnBatches.gather(_, chosen, length, length)) ++
+        prototype.columns.zipWithIndex.collect {
+          case (column, ordinal) if ordinal != buildKey => absent(column, length)
+        }
       new ColumnBatch(out.map(_.logicalType), out, length)
 
   private def absent(column: Column, length: Int): Column =
@@ -398,12 +381,13 @@ object WideJoin:
       rightKey: Int,
   ): ColumnBatch =
     val live = batches.filter(_.length > 0)
-    if (live.isEmpty) then empty(leftFields, rightFields, rightKey)
-    else if (live.sizeIs == 1) then live.head
-    else
-      val total = live.map(_.length.toLong).sum
-      require(total <= Int.MaxValue.toLong, s"wide join has $total rows")
-      ColumnBatches.concat(live.toVector)
+    live match
+      case Seq() => empty(leftFields, rightFields, rightKey)
+      case Seq(single) => single
+      case _ =>
+        val total = live.map(_.length.toLong).sum
+        require(total <= Int.MaxValue.toLong, s"wide join has $total rows")
+        ColumnBatches.concat(live.toVector)
 
   private def empty(
       leftFields: Vector[ColumnField],
@@ -436,8 +420,8 @@ object WideJoin:
       rightKey >= 0 && rightKey < rightFields.size,
       s"right key $rightKey is outside the row",
     )
-    val kind = leftFields(leftKey).kind
-    val other = rightFields(rightKey).kind
+    val kind = WideGroup.fieldKind(leftFields, leftKey)
+    val other = WideGroup.fieldKind(rightFields, rightKey)
     (kind, other) match
       case (ColumnKind.Int32, ColumnKind.Int32) => kind
       case (ColumnKind.Int64, ColumnKind.Int64) => kind

@@ -24,7 +24,7 @@ object WideGroupText:
       sides: Vector[WideGroup.Measures],
       picks: Vector[(Int, Int)],
   ): ColumnBatch =
-    val table = new ManyKeys(sides, keys.map(fields(_).kind))
+    val table = new ManyKeys(sides, keys.map(WideGroup.fieldKind(fields, _)))
     table.absorb(batches, keys, ordinals)
     table.emit(picks)
 
@@ -43,7 +43,8 @@ object WideGroupText:
     def absorb(batches: Seq[ColumnBatch], keys: Vector[Int], ordinals: Vector[Int]): Unit =
       batches.foreach { batch =>
         val rows = batch.length
-        val read = kinds.indices.map(k => WideGroupPair.readKeys(batch, keys(k), kinds(k))).toArray
+        val read =
+          keys.lazyZip(kinds).map((key, kind) => WideGroupPair.readKeys(batch, key, kind)).toArray
         val (rowHash, absent) = (new Array[Int](rows), new Array[Boolean](rows))
         var k = 0
         while k < width do
@@ -66,10 +67,10 @@ object WideGroupText:
 
     def emit(picks: Vector[(Int, Int)]): ColumnBatch =
       val slots = WideGroup.liveSlots(used, size)
-      val keys = kinds.indices.toVector.map { k =>
+      val keys = kinds.zipWithIndex.map { (kind, k) =>
         val (keyNums, keyTexts) =
           (WideGroup.picked(slots, nums(k)), WideGroup.picked(slots, texts(k)))
-        WideGroupPair.keyColumn(kinds(k), keyNums, keyTexts, size)
+        WideGroupPair.keyColumn(kind, keyNums, keyTexts, size)
       }
       WideGroup.laid(keys, sides, slots, picks)
 

@@ -42,15 +42,17 @@ object IntLongSort:
       }
 
   private def refs(batches: Vector[ColumnBatch], rows: Int): Array[Ref] =
+    val batchArr = batches.toArray
     val order = new Array[Ref](rows)
     var batch = 0
     var cursor = 0
-    while (batch < batches.length) {
-      val (keys, values) = checked(batches(batch))
+    while (batch < batchArr.length) {
+      val current = batchArr(batch)
+      val (keys, values) = checked(current)
       val keyWords = keys.validity.words
       val valueWords = values.validity.words
       var row = 0
-      while (row < batches(batch).length) {
+      while (row < current.length) {
         val key = if (Validity.isSet(keyWords, row)) keys.values(row) else 0
         val value = if (Validity.isSet(valueWords, row)) values.values(row) else 0L
         order(cursor) = new Ref(batch, row, key, value)
@@ -67,6 +69,7 @@ object IntLongSort:
       start: Int,
       size: Int,
   ): ColumnBatch =
+    val batchArr = batches.toArray
     val keys = new Array[Int](size)
     val values = new Array[Long](size)
     val keyWords = Validity.allocate(size)
@@ -74,7 +77,7 @@ object IntLongSort:
     var out = 0
     while (out < size) {
       val ref = order(start + out)
-      val (srcKeys, srcValues) = checked(batches(ref.batch))
+      val (srcKeys, srcValues) = checked(batchArr(ref.batch))
       if (Validity.isSet(srcKeys.validity.words, ref.row)) then
         keys(out) = srcKeys.values(ref.row)
         Validity.setBit(keyWords, out)

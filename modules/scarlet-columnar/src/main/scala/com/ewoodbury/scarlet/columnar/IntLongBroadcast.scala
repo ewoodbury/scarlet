@@ -67,8 +67,11 @@ object IntLongBroadcast:
 
   /** The right side is the build. Swapping puts the left value back in column 1. */
   private def restore(batch: ColumnBatch): ColumnBatch =
-    val columns = batch.columns
-    new ColumnBatch(batch.schema, Vector(columns(0), columns(2), columns(1)), batch.length)
+    batch.columns match
+      case Seq(c0, c1, c2) =>
+        new ColumnBatch(batch.schema, Vector(c0, c2, c1), batch.length)
+      case other =>
+        throw new IllegalArgumentException(s"expected 3 columns, found ${other.size}")
 
   /** [[ColumnBatches.concat]] throws on an empty vector. An empty side is one empty batch. */
   private def side(batches: Vector[ColumnBatch]): ColumnBatch =

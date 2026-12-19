@@ -155,8 +155,8 @@ object WideText:
       case col +: rest =>
         col match
           case text: DictUtf8Column => utf8Parts(rest, acc :+ text)
-          case other => Left(other)
-      case _ => Right(acc)
+          case other => Left[Column, Vector[DictUtf8Column]](other)
+      case _ => Right[Column, Vector[DictUtf8Column]](acc)
 
   private def end(
       column: Column,
