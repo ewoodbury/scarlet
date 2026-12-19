@@ -23,6 +23,20 @@ make test-spill      # the spill suites in a forked JVM with a 128 MB heap
 build carries the 0.1.0 publish metadata (MIT license, early-semver versioning, POM fields),
 and the version is `0.1.0-SNAPSHOT`. `scarlet-tests` is excluded from publishing.
 
+## Using the dependency
+
+The `scarlet` module is the umbrella artifact: one dependency line brings in `scarlet-api`,
+`scarlet-sql`, and `scarlet-execution`, and through them `scarlet-core`, `scarlet-columnar`,
+and `scarlet-runtime`.
+
+```scala
+libraryDependencies += "com.ewoodbury" %% "scarlet" % "0.1.0-SNAPSHOT"
+```
+
+No remote repository serves the artifact yet. Run `sbt publishLocal` in this repository first;
+it publishes the seven publishable modules to the local Ivy repository, and the line above
+then resolves in a consumer build.
+
 ## Architecture
 
 One relational tree, one planner, one runner:

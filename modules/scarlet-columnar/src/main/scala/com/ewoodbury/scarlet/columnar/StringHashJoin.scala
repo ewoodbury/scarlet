@@ -21,13 +21,13 @@ import com.ewoodbury.scarlet.core.ScarletConf
  * not probed. `""` is a present key. A clear value bit is copied. A clear validity bit is a null
  * value, not an absence bit, and the matched row is kept. Spare capacity past `length` is ignored,
  * which is what a filter publishes. A null value outside a selection is not live. Spill is off
- * unless [[ScarletConf.spillEnabled]] is set. A build bucket whose
- * [[StringHashJoinSpill.retainedBytes]] estimate is above [[ScarletConf.spillBudgetBytes]] is
- * finished by [[StringHashJoinSpill]]. That estimate includes the dictionary. A bucket at or under
- * the budget, and every bucket while spill is off, is joined here and writes nothing. Output
- * columns are `(key, left, right)`. The key is the probe row's dictionary and code. One batch per
- * partition. An empty side, or a partition with no matches, publishes
- * [[ColumnBatches.emptyStringJoin]].
+ * unless [[com.ewoodbury.scarlet.core.ScarletConf.spillEnabled]] is set. A build bucket whose
+ * [[StringHashJoinSpill.retainedBytes]] estimate is above
+ * [[com.ewoodbury.scarlet.core.ScarletConf.spillBudgetBytes]] is finished by
+ * [[StringHashJoinSpill]]. That estimate includes the dictionary. A bucket at or under the budget,
+ * and every bucket while spill is off, is joined here and writes nothing. Output columns are
+ * `(key, left, right)`. The key is the probe row's dictionary and code. One batch per partition.
+ * An empty side, or a partition with no matches, publishes [[ColumnBatches.emptyStringJoin]].
  */
 @SuppressWarnings(
   Array(
@@ -76,11 +76,11 @@ object StringHashJoin:
    * is not sliced. A null key is dropped. `""` is a present key. A clear value bit is copied and
    * the matched row is kept. It is not an absence bit. Output columns are `(key, left, right)`.
    *
-   * Spill is off unless [[ScarletConf.spillEnabled]] is set. A build bucket whose
-   * [[StringHashJoinSpill.retainedBytes]] estimate is above [[ScarletConf.spillBudgetBytes]] is
-   * finished by [[StringHashJoinSpill]]. A run whose buckets all fit stays on [[MorselScheduler]]
-   * and writes nothing. A selected side is scattered before that choice, so a spill sees survivor
-   * rows only.
+   * Spill is off unless [[com.ewoodbury.scarlet.core.ScarletConf.spillEnabled]] is set. A build
+   * bucket whose [[StringHashJoinSpill.retainedBytes]] estimate is above
+   * [[com.ewoodbury.scarlet.core.ScarletConf.spillBudgetBytes]] is finished by
+   * [[StringHashJoinSpill]]. A run whose buckets all fit stays on [[MorselScheduler]] and writes
+   * nothing. A selected side is scattered before that choice, so a spill sees survivor rows only.
    */
   def inner(
       build: StringJoinInput,

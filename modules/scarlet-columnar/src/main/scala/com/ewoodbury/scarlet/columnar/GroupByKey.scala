@@ -27,13 +27,14 @@ import com.ewoodbury.scarlet.core.ScarletConf
  * shares the source dictionary. One grouped batch is published per partition, including an empty
  * bucket. There is no partial combine and no sort.
  *
- * Spill is off unless [[ScarletConf.spillEnabled]] is set. While it is off, an over-budget bucket
- * stays in memory and writes nothing. While it is on, a post-exchange bucket whose table estimate
- * is over [[ScarletConf.spillBudgetBytes]] is sliced in input order and grouped one morsel at a
- * time. A morsel that still does not fit throws [[ClosedKernelRefusal]] before its table is
- * allocated. The appended groups are not bounded by the budget. The morsel width is
- * [[ScarletConf.columnarBatchSize]]. Under-budget buckets, and every bucket while spill is off,
- * keep [[MorselScheduler.map]].
+ * Spill is off unless [[com.ewoodbury.scarlet.core.ScarletConf.spillEnabled]] is set. While it is
+ * off, an over-budget bucket stays in memory and writes nothing. While it is on, a post-exchange
+ * bucket whose table estimate is over [[com.ewoodbury.scarlet.core.ScarletConf.spillBudgetBytes]]
+ * is sliced in input order and grouped one morsel at a time. A morsel that still does not fit
+ * throws [[ClosedKernelRefusal]] before its table is allocated. The appended groups are not
+ * bounded by the budget. The morsel width is
+ * [[com.ewoodbury.scarlet.core.ScarletConf.columnarBatchSize]]. Under-budget buckets, and every
+ * bucket while spill is off, keep [[MorselScheduler.map]].
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 object GroupByKey:

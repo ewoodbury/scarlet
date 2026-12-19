@@ -5,7 +5,7 @@ import com.ewoodbury.scarlet.core.EpochMinute
 /**
  * Minute of the hour, and the epoch truncated to a minute, for an int64 column of seconds.
  *
- * A null cell stays null. Both results use [[EpochMinute]].
+ * A null cell stays null. Both results use [[com.ewoodbury.scarlet.core.EpochMinute]].
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var"))
 object WideEpoch:

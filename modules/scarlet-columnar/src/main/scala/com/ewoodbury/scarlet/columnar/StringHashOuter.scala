@@ -10,7 +10,7 @@ import java.util.Arrays
  * `dictionary(0)`. `probe` with `preserveProbe` writes `(key, probe value, build value)` and keeps
  * a probe row with no partner, including a null probe key. The key column is the probe dictionary
  * and the probe codes. The build value's absence bit is set on an unmatched row and its validity
- * bit stays clear. A null value is not absence. [[probeFull]] records each matched build row in a
+ * bit stays clear. A null value is not absence. `probeFull` records each matched build row in a
  * caller-owned bitmap. Null build keys are removed by [[separateNullBuildKeys]] before insert and
  * emitted once by [[emitNullBuildKeys]].
  *

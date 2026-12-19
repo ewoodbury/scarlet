@@ -12,14 +12,14 @@ object TopologicalSort:
   /**
    * Performs a topological sort over the given stages.
    *
+   * Throws `IllegalStateException` if a cycle is detected in the dependencies.
+   *
    * @param stages
    *   All stage IDs in the graph; stages without dependency edges are included as-is
    * @param dependencies
    *   A map of stage IDs to the stage IDs they depend on
    * @return
    *   A list of all stage IDs in topological order
-   * @throws IllegalStateException
-   *   if a cycle is detected in the dependencies
    */
   def sort(stages: Set[StageId], dependencies: Map[StageId, Set[StageId]]): List[StageId] = {
     val inDegree = mutable.Map[StageId, Int]()

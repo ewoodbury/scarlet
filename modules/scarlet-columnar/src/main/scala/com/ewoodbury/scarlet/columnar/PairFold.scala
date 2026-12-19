@@ -5,8 +5,8 @@ import com.ewoodbury.scarlet.core.*
 /**
  * The typed pair stack's per-column steps and the one chunked pass that runs them, split out of
  * [[NarrowPipeline]] to keep that file under the source-length cap. The steps and the fold are the
- * pair half of the narrow pipeline: [[NarrowPipeline.foldPairs]] used to live there, and the plan
- * it builds is the same [[NarrowPipeline.Plan]].
+ * pair half of the narrow pipeline: `NarrowPipeline.foldPairs` used to live there, and the plan it
+ * builds is the same [[NarrowPipeline.Plan]].
  */
 object PairFold:
 

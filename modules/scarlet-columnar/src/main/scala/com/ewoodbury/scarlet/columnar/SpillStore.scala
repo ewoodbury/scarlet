@@ -38,9 +38,10 @@ import com.ewoodbury.scarlet.core.{DecimalRules, ScarletConf}
  * files left by a dead process.
  *
  * [[SpillStore.withSpill]] and [[close]] delete the files this store published. Both run on
- * success, on failure, and when the body is cancelled. [[releaseJob]] closes leftover stores
- * opened while [[com.ewoodbury.scarlet.core.JobScope]] was bound to that job, so a job that skips
- * `withSpill` still drops its files.
+ * success, on failure, and when the body is cancelled.
+ * [[com.ewoodbury.scarlet.columnar.SpillStore.releaseJob]] closes leftover stores opened while
+ * [[com.ewoodbury.scarlet.core.JobScope]] was bound to that job, so a job that skips `withSpill`
+ * still drops its files.
  *
  * [[SpillFile.read]] returns every batch after the footer CRC and each batch CRC have been
  * checked. [[SpillFile.batches]] checks the footer CRC before the first batch and checks each
@@ -400,7 +401,7 @@ final class SpillFile private[columnar] (val location: Path, release: Path => Un
   /**
    * Batches in file order, one at a time. The footer CRC is checked before this returns the first
    * batch. Each batch CRC is checked before that batch is returned. The channel closes when the
-   * iterator is exhausted, when a checksum fails, and when [[AutoCloseable.close]] runs.
+   * iterator is exhausted, when a checksum fails, and when `AutoCloseable.close` runs.
    */
   def batches(): Iterator[ColumnBatch] & AutoCloseable = SpillCodec.batches(location)
 

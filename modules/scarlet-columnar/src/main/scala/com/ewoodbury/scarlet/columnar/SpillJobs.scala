@@ -7,9 +7,9 @@ import scala.jdk.CollectionConverters.*
 import com.ewoodbury.scarlet.core.JobScope
 
 /**
- * Tracks open [[SpillStore]] instances by the [[JobScope]] id in effect at construction. A job can
- * then close leftover stores (and their published files) even when [[SpillStore.withSpill]] was
- * not used.
+ * Tracks open [[SpillStore]] instances by the [[com.ewoodbury.scarlet.core.JobScope]] id in effect
+ * at construction. A job can then close leftover stores (and their published files) even when
+ * [[SpillStore.withSpill]] was not used.
  */
 @SuppressWarnings(Array("org.wartremover.warts.Equals"))
 object SpillJobs:

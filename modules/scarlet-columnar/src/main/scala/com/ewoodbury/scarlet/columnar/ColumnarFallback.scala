@@ -6,7 +6,7 @@ import com.ewoodbury.scarlet.core.NonRetryable
  * A shape the columnar path declines on purpose, so the caller can use the row path.
  *
  * This is a dedicated control exception, not a [[ClassCastException]].
- * [[com.ewoodbury.scarlet.execution.PhysicalPlanner.tryRun]] and the related try-paths catch only
+ * `com.ewoodbury.scarlet.execution.PhysicalPlanner.tryRun` and the related try-paths catch only
  * this type and return `None`. A user or kernel [[ClassCastException]] is not a decline and
  * propagates. A closed kernel that will not run an input in memory is [[ClosedKernelRefusal]], not
  * this decline, and the action fails.

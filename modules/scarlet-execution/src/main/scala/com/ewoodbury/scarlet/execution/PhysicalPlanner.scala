@@ -9,8 +9,8 @@ import PlanNarrow.ElementStep
 
 /**
  * The one planner: lowers typed plans to [[PhysicalOp]] through the family planners
- * ([[PlanNarrow]], [[PlanAggregate]], [[PlanJoin]], [[PlanSort]]), and lowers one [[Rel]] and its
- * scans straight into [[Executor]].
+ * ([[PlanNarrow]], [[PlanAggregate]], [[PlanJoin]], [[PlanSort]]), and lowers one
+ * [[com.ewoodbury.scarlet.core.Rel]] and its scans straight into [[Executor]].
  *
  * Selection, fusion, which joins lower, and the fallback contract are documented in
  * `docs/ARCHITECTURE.md`.
@@ -723,66 +723,70 @@ object PhysicalPlanner:
    * The physical tree for `plan`, without running it. `None` means the row path, including an
    * element chain whose project does not declare the column's type. An int join lowers when its
    * hint is absent, shuffle-hash, or broadcast. A `(Long, Long)` inner join lowers for an absent
-   * hint or a shuffle-hash hint to [[PhysicalOp.LongHashJoin]], for an explicit broadcast hint to
-   * [[PhysicalOp.LongBroadcastJoin]], and for an explicit sort-merge hint to
-   * [[PhysicalOp.LongSortMergeJoin]]. The broadcast node builds the right side and probes the left
-   * in place. A null key is dropped. A null value stays a clear validity bit and [[tryRun]] keeps
-   * the matched row. It is not an absence bit. An over-budget broadcast build throws. The
-   * sort-merge node runs in memory. With spill on, a partition whose present-key estimate is above
+   * hint or a shuffle-hash hint to a [[com.ewoodbury.scarlet.execution.PhysicalOp.TypedJoin]] with
+   * the `LongHashJoin` choice, for an explicit broadcast hint to the same node with the
+   * `LongBroadcastJoin` choice, and for an explicit sort-merge hint to the same node with the
+   * `LongSortMergeJoin` choice. The broadcast node builds the right side and probes the left in
+   * place. A null key is dropped. A null value stays a clear validity bit and `tryRun` keeps the
+   * matched row. It is not an absence bit. An over-budget broadcast build throws. The sort-merge
+   * node runs in memory. With spill on, a partition whose present-key estimate is above
    * `spillBudgetBytes` throws and writes nothing. A long outer join lowers for an absent hint,
    * shuffle-hash, broadcast, or sort-merge. A `(String, Int)` inner join lowers for an absent or
-   * shuffle-hash hint to [[PhysicalOp.StringHashJoin]], and for broadcast to
-   * [[PhysicalOp.StringBroadcastJoin]]. That node builds the right side and probes the left in
-   * place. A null key is dropped. A null value stays a clear validity bit and [[tryRun]] keeps the
-   * matched row. It is not an absence bit. A shuffle-hash key or value filter scatters the
-   * survivor index and does not compact. An over-budget shuffle bucket spills when `spillEnabled`
-   * is on. The estimate includes the dictionary. An over-budget broadcast build throws and writes
-   * nothing. An explicit sort-merge hint lowers to [[PhysicalOp.StringSortMergeJoin]]. Both sides
-   * are exchanged on `String.hashCode`. A null key is dropped. Comparison is `String.compareTo` on
-   * the dictionary-decoded key. The join runs in memory. With spill on, a partition whose
-   * present-key estimate, including the dictionary, is above `spillBudgetBytes` throws and writes
-   * nothing. String outer joins lower for an absent hint, shuffle-hash, broadcast, or sort-merge.
-   * Hash and broadcast do not spill. Sort-merge throws instead of spilling. Layout is
+   * shuffle-hash hint to [[com.ewoodbury.scarlet.execution.PhysicalOp.TypedJoin]] with the
+   * `StringHashJoin` choice, and for broadcast to the same node with the `StringBroadcastJoin`
+   * choice. That node builds the right side and probes the left in place. A null key is dropped. A
+   * null value stays a clear validity bit and `tryRun` keeps the matched row. It is not an absence
+   * bit. A shuffle-hash key or value filter scatters the survivor index and does not compact. An
+   * over-budget shuffle bucket spills when `spillEnabled` is on. The estimate includes the
+   * dictionary. An over-budget broadcast build throws and writes nothing. An explicit sort-merge
+   * hint lowers to the same node with the `StringSortMergeJoin` choice. Both sides are exchanged
+   * on `String.hashCode`. A null key is dropped. Comparison is `String.compareTo` on the
+   * dictionary-decoded key. The join runs in memory. With spill on, a partition whose present-key
+   * estimate, including the dictionary, is above `spillBudgetBytes` throws and writes nothing.
+   * String outer joins lower for an absent hint, shuffle-hash, broadcast, or sort-merge. Hash and
+   * broadcast do not spill. Sort-merge throws instead of spilling. Layout is
    * [[Layout.StringTriple]]. An explicit sort-merge hint on int pairs lowers to
-   * [[PhysicalOp.SortMergeJoin]]. The same hint on long pairs lowers to
-   * [[PhysicalOp.LongSortMergeJoin]]. A left, right, or full outer sort-merge hint lowers to the
-   * matching node. Any other sort-merge returns `None`. A left, right, or full outer join on int
-   * pairs lowers for a broadcast, shuffle-hash, absent, or sort-merge hint. An absent hint uses
-   * the shuffle-hash op. On a right outer join the left input is the build and the right input is
-   * the probe. A null value on an int shuffle-hash, broadcast, or sort-merge outer join, left,
-   * right, or full, stays a clear validity bit and [[tryRun]] keeps the row. A null value on a
-   * long or string outer join makes [[tryRun]] return `None`. [[PlanSort]] accepts an int, long,
-   * or string key sort of a scan, or of filters over that scan. One int-pair project, or one
-   * [[PhysicalOp.MapKey]], on that scan or filter stack, or one key or value filter immediately
-   * above that map, lowers under [[SortKind.IntKey]]. The function is not read. A null input key
+   * [[com.ewoodbury.scarlet.execution.PhysicalOp.TypedJoin]] with the `SortMergeJoin` choice. The
+   * same hint on long pairs lowers to the same node with the `LongSortMergeJoin` choice. A left,
+   * right, or full outer sort-merge hint lowers to the matching node. Any other sort-merge returns
+   * `None`. A left, right, or full outer join on int pairs lowers for a broadcast, shuffle-hash,
+   * absent, or sort-merge hint. An absent hint uses the shuffle-hash op. On a right outer join the
+   * left input is the build and the right input is the probe. A null value on an int shuffle-hash,
+   * broadcast, or sort-merge outer join, left, right, or full, stays a clear validity bit and
+   * `tryRun` keeps the row. A null value on a long or string outer join makes `tryRun` return
+   * `None`. [[PlanSort]] accepts an int, long, or string key sort of a scan, or of filters over
+   * that scan. One int-pair project, or one [[PhysicalOp.MapKey]], on that scan or filter stack,
+   * or one key or value filter immediately above that map, lowers under
+   * [[com.ewoodbury.scarlet.core.SortKind.IntKey]]. The function is not read. A null input key
    * stays null, is not passed to the key function or a key predicate, and orders as zero.
    * [[com.ewoodbury.scarlet.columnar.RankSplit]] sorts the published pairs. One long-pair project
-   * lowers under [[SortKind.LongKey]]. One string-pair project lowers under
-   * [[SortKind.StringKey]]. One key or value filter immediately above that int, long, or string
-   * project lowers too. Neither function is read. A second slot or a whole-row filter above the
-   * key map, `mapValues`, a second map, a second slot or a whole-row filter above the long
-   * project, a second slot, a whole-row filter above the string project, and every other map,
-   * aggregate, or join under a sort stay on the row path. One [[PhysicalOp.MapKey]] on a scan or
-   * an int-pair filter stack, or one key or value filter immediately above that map, lowers under
-   * [[SortKind.IntValueDesc]]. A second slot and a whole-row filter stay on the row path. One
-   * filter above an int, long, or string key sort lowers to [[PhysicalOp.Filter]] on
-   * [[PhysicalOp.Slot.Row]] around that sort, and only for a fully present key column. The
-   * pair-row filter drops a null key while the row path keeps it. The sort is
-   * [[PlanSort.lowerInt]], [[PlanSort.lowerLong]], or [[PlanSort.lowerString]], not
-   * [[lowerChild]]. [[PlanSort.acceptsAsChild]] stays false, so a null key, a second filter, a key
-   * or value filter above the sort, and every other parent stay on the row path. A slot filter
-   * sorts the survivor index. Over the budget, with spill on, that index is spilled. A long-pair
-   * row filter and a whole-row string filter sort that index too. A long sort spills when
-   * `spillEnabled` is on and the retained estimate exceeds `spillBudgetBytes`. The physical op
-   * stays `SortByLongKey`. A string sort spills on that same budget. The physical op stays
-   * `SortByStringKey`. At or under the budget, and whenever spill is off, the split stays in
-   * memory and writes nothing. One map directly above an int, string, or long `groupByKey` lowers
-   * to [[PhysicalOp.GroupedDecode]]. The group runs once. [[RunNarrow.decodeFor]] yields
-   * `(K, Iterable[V])` and the logical function runs on those rows. The function is not inspected.
-   * `values`, `take`, a second map, and a filter above that map stay on the row path. Int, long,
-   * and string `keys` stay a distinct-key scan. [[partitioning]] and [[tryRun]] follow a refusal.
-   * They also drop a lowered tree whose layout is invalid. `ScarletConf.traceLowering` prints one
-   * line when this returns `None`. The flag is off by default, and the line is not built then.
+   * lowers under [[com.ewoodbury.scarlet.core.SortKind.LongKey]]. One string-pair project lowers
+   * under [[com.ewoodbury.scarlet.core.SortKind.StringKey]]. One key or value filter immediately
+   * above that int, long, or string project lowers too. Neither function is read. A second slot or
+   * a whole-row filter above the key map, `mapValues`, a second map, a second slot or a whole-row
+   * filter above the long project, a second slot, a whole-row filter above the string project, and
+   * every other map, aggregate, or join under a sort stay on the row path. One
+   * [[PhysicalOp.MapKey]] on a scan or an int-pair filter stack, or one key or value filter
+   * immediately above that map, lowers under [[com.ewoodbury.scarlet.core.SortKind.IntValueDesc]].
+   * A second slot and a whole-row filter stay on the row path. One filter above an int, long, or
+   * string key sort lowers to [[PhysicalOp.Filter]] on [[PhysicalOp.Slot.Row]] around that sort,
+   * and only for a fully present key column. The pair-row filter drops a null key while the row
+   * path keeps it. The sort is [[PlanSort.lowerInt]], [[PlanSort.lowerLong]], or
+   * [[PlanSort.lowerString]], not [[lowerChild]]. [[PlanSort.acceptsAsChild]] stays false, so a
+   * null key, a second filter, a key or value filter above the sort, and every other parent stay
+   * on the row path. A slot filter sorts the survivor index. Over the budget, with spill on, that
+   * index is spilled. A long-pair row filter and a whole-row string filter sort that index too. A
+   * long sort spills when `spillEnabled` is on and the retained estimate exceeds
+   * `spillBudgetBytes`. The physical op stays `SortByLongKey`. A string sort spills on that same
+   * budget. The physical op stays `SortByStringKey`. At or under the budget, and whenever spill is
+   * off, the split stays in memory and writes nothing. One map directly above an int, string, or
+   * long `groupByKey` lowers to [[PhysicalOp.Agg]] with the `GroupedDecode` form. The group runs
+   * once. [[RunNarrow.decodeFor]] yields `(K, Iterable[V])` and the logical function runs on those
+   * rows. The function is not inspected. `values`, `take`, a second map, and a filter above that
+   * map stay on the row path. Int, long, and string `keys` stay a distinct-key scan.
+   * [[partitioning]] and `tryRun` follow a refusal. They also drop a lowered tree whose layout is
+   * invalid. `ScarletConf.traceLowering` prints one line when this returns `None`. The flag is off
+   * by default, and the line is not built then.
    */
   def lower(plan: Plan[_]): Option[PhysicalOp] =
     lower(plan, QueryContext.compatibility)
@@ -822,9 +826,8 @@ object PhysicalPlanner:
    * not a [[com.ewoodbury.scarlet.core.Plan]] node, and not a [[PhysicalOp]]. `None` means the
    * plan is not that peel: columnar execution is off, or the base is not a grouped pair source. An
    * int-pair source is `GroupedSum(Scan)`. Pair filters and a pair map wrap it, in source order,
-   * as `FilterRow`, `FilterKey`, `FilterValue`, or `MapPair`. [[tryGroupedSum]] runs a map that
-   * stays `(Int, Int)`. A type-changing pair map keeps this peel label, and its run returns
-   * `None`.
+   * as `FilterRow`, `FilterKey`, `FilterValue`, or `MapPair`. The peel runs a map that stays
+   * `(Int, Int)`. A type-changing pair map keeps this peel label, and its run returns `None`.
    */
   def groupedSumPeel(plan: Plan[_]): Option[String] =
     groupedSumPeel(plan, QueryContext.compatibility)

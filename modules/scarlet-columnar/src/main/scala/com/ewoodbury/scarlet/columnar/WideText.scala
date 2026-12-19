@@ -9,7 +9,7 @@ import com.ewoodbury.scarlet.core.{CompareOp, HostText, TextRule, TextTrim}
  * length 2. `slice` uses those same units. A start past the end is empty. The end is exclusive and
  * clamped to the string length. `upper`, `lower`, `trim`, `concat`, `left`, `right`, `startsWith`,
  * `endsWith`, `position`, `replace`, `translate`, `ascii`, `chr`, `splitPart`, `repeat`,
- * `reverse`, `lpad`, `rpad`, and `concatWs` use [[TextRule]].
+ * `reverse`, `lpad`, `rpad`, and `concatWs` use [[com.ewoodbury.scarlet.core.TextRule]].
  */
 @SuppressWarnings(Array("org.wartremover.warts.Var", "org.wartremover.warts.IsInstanceOf"))
 object WideText:
