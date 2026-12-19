@@ -81,10 +81,6 @@ lazy val commonSettings = Seq(
     "-Wconf:id=E198:e",
     "-Wconf:msg=unset local variable:e",
   ),
-  // Prefer async loggers
-  ThisBuild / javaOptions ++= Seq(
-    "-DLog4jContextSelector=org.apache.logging.log4j.core.async.AsyncLoggerContextSelector",
-  ),
   // Run tests sequentially to avoid cross-suite state interference
   Test / parallelExecution := false,
   // Type erasure policy: asInstanceOf and Any-inference are compile errors. The named
@@ -113,12 +109,6 @@ lazy val commonSettings = Seq(
   Test / compile := (Test / compile).dependsOn(checkFileLength).value,
 )
 
-lazy val scalaLogging = "com.typesafe.scala-logging" %% "scala-logging" % "3.9.5"
-lazy val log4jApi = "org.apache.logging.log4j" % "log4j-api" % "2.23.1"
-lazy val log4jCore = "org.apache.logging.log4j" % "log4j-core" % "2.23.1"
-lazy val log4jSlf4j = "org.apache.logging.log4j" % "log4j-slf4j2-impl" % "2.23.1"
-lazy val disruptor = "com.lmax" % "disruptor" % "3.4.4" // required for Log4j2 async
-
 lazy val scalatest = "org.scalatest" %% "scalatest" % "3.2.17"
 
 // User-facing API (clean interface)
@@ -141,7 +131,6 @@ lazy val `scarlet-runtime` = (project in file("modules/scarlet-runtime"))
   .settings(
     name := "scarlet-runtime",
     commonSettings,
-    libraryDependencies ++= Seq(scalaLogging),
   )
   .dependsOn(`scarlet-core`)
 
@@ -150,7 +139,6 @@ lazy val `scarlet-execution` = (project in file("modules/scarlet-execution"))
   .settings(
     name := "scarlet-execution",
     commonSettings,
-    libraryDependencies ++= Seq(scalaLogging, log4jApi, log4jCore, log4jSlf4j, disruptor),
   )
   .dependsOn(`scarlet-api`, `scarlet-core`, `scarlet-runtime`, `scarlet-columnar`)
 
@@ -197,6 +185,10 @@ lazy val `scarlet-tests` = (project in file("modules/scarlet-tests"))
     Test / testForkedParallel := false,
     Test / parallelExecution := true,
     Test / javaOptions ++= Seq("-Xmx3g", "-XX:+ExitOnOutOfMemoryError"),
+    // The test JVMs are forked (testGrouping shards, and spill forks), so they can load a JUL
+    // config that prints WARNING and above. runMain stays in the sbt JVM and uses the default.
+    Test / javaOptions += "-Djava.util.logging.config.file=" +
+      ((Test / resourceDirectory).value / "logging.properties").getAbsolutePath,
     Test / testGrouping := {
       val suites = (Test / definedTests).value
       val base = (Test / forkOptions).value

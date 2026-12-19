@@ -1,6 +1,5 @@
 package com.ewoodbury.scarlet.execution
 
-import com.typesafe.scalalogging.StrictLogging
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -8,7 +7,7 @@ import com.ewoodbury.scarlet.api.DistCollection
 import com.ewoodbury.scarlet.core.{AggKind, Partition, Plan, ScarletConf, TypedAggregate}
 import com.ewoodbury.scarlet.runtime.ScarletRuntime
 
-class TestDAGScheduler extends AnyFlatSpec with Matchers with StrictLogging {
+class TestDAGScheduler extends AnyFlatSpec with Matchers {
   val toDistCollection: [T] => (seq: Seq[T]) => DistCollection[T] = [T] =>
     (seq: Seq[T]) => DistCollection(Plan.Source(Seq(Partition(seq))))
 

@@ -1,15 +1,15 @@
 package com.ewoodbury.scarlet.execution
 
-import com.typesafe.scalalogging.StrictLogging
-
 import com.ewoodbury.scarlet.core.{Partition, ShuffleId, StageId}
-import com.ewoodbury.scarlet.runtime.ScarletRuntime
 import com.ewoodbury.scarlet.runtime.api.{Partitioner, ShuffleService}
+import com.ewoodbury.scarlet.runtime.{ScarletLogger, ScarletRuntime}
 
 /**
  * Handler for managing shuffle operations.
  */
-final class ShuffleHandler(query: QueryContext) extends StrictLogging:
+final class ShuffleHandler(query: QueryContext):
+
+  private val logger = ScarletLogger.named("com.ewoodbury.scarlet.execution.ShuffleHandler")
 
   def this(shuffle: ShuffleService, partitioner: Partitioner) =
     this(QueryContext.fromComponents(shuffle, ScarletRuntime.get.scheduler, partitioner))

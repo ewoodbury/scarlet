@@ -1,9 +1,8 @@
 package com.ewoodbury.scarlet.execution
 
-import com.typesafe.scalalogging.StrictLogging
-
 import com.ewoodbury.scarlet.columnar.*
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.runtime.ScarletLogger
 
 /**
  * Spills one post-exchange wide-group bucket that does not fit in the query budget.
@@ -25,7 +24,9 @@ import com.ewoodbury.scarlet.core.*
     "org.wartremover.warts.Var",
   ),
 )
-private[execution] object WideGroupSpill extends StrictLogging:
+private[execution] object WideGroupSpill:
+
+  private val logger = ScarletLogger.named("com.ewoodbury.scarlet.execution.WideGroupSpill")
 
   private val MaxSplitDepth: Int = 8
 

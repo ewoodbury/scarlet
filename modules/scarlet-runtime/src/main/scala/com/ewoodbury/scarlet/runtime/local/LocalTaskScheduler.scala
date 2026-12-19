@@ -5,11 +5,9 @@ import java.util.concurrent.atomic.AtomicInteger
 
 import scala.jdk.CollectionConverters.*
 
-import com.typesafe.scalalogging.StrictLogging
-
 import com.ewoodbury.scarlet.core.{Partition, RetryPolicy, ScarletConf, WorkerLocals}
-import com.ewoodbury.scarlet.runtime.TaskExecutionWrapper
 import com.ewoodbury.scarlet.runtime.api.{RunnableTask, TaskScheduler}
+import com.ewoodbury.scarlet.runtime.{ScarletLogger, TaskExecutionWrapper}
 
 /**
  * Local implementation of the task scheduler.
@@ -28,8 +26,10 @@ final class LocalTaskScheduler(
     parallelism: Int,
     daemon: Boolean = true,
     namePrefix: String = "scarlet-task-",
-) extends TaskScheduler
-    with StrictLogging:
+) extends TaskScheduler:
+
+  private val logger =
+    ScarletLogger.named("com.ewoodbury.scarlet.runtime.local.LocalTaskScheduler")
 
   // The process-wide compatibility scheduler uses daemon workers so they do not keep the JVM
   // alive. An owned instance may use non-daemon workers so a missed [[shutdown]] is visible.

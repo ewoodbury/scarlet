@@ -2,9 +2,8 @@ package com.ewoodbury.scarlet.execution
 
 import java.util.concurrent.atomic.AtomicInteger
 
-import com.typesafe.scalalogging.{Logger, StrictLogging}
-
 import com.ewoodbury.scarlet.core.Partition
+import com.ewoodbury.scarlet.runtime.ScarletLogger
 import com.ewoodbury.scarlet.runtime.api.RunnableTask
 
 /**
@@ -15,8 +14,8 @@ sealed trait Task[A, B] extends RunnableTask[A, B]:
   def partition: Partition[A]
   def run(): Partition[B]
 
-object Task extends StrictLogging:
-  private val taskLogger: Logger = logger
+object Task:
+  private val logger = ScarletLogger.named("com.ewoodbury.scarlet.execution.Task")
   private val sortMergeJoinRuns = new AtomicInteger
 
   /** Clears [[sortMergeJoinRunsForTest]]. */
@@ -56,7 +55,7 @@ object Task extends StrictLogging:
       stage: Stage[A, B],
   ) extends Task[A, B]:
     override def run(): Partition[B] = {
-      taskLogger.debug(s"[${Thread.currentThread().getName}] StageTask on partition")
+      logger.debug(s"[${Thread.currentThread().getName}] StageTask on partition")
       stage.execute(partition)
     }
 
@@ -70,7 +69,7 @@ object Task extends StrictLogging:
       rightData: Seq[(K, R)],
   ) extends RunnableTask[Any, (K, (Iterable[L], Iterable[R]))]:
     override def run(): Partition[(K, (Iterable[L], Iterable[R]))] = {
-      taskLogger.debug(s"[${Thread.currentThread().getName}] CogroupTask on partition")
+      logger.debug(s"[${Thread.currentThread().getName}] CogroupTask on partition")
       val leftGrouped = NullKeys.drop(leftData).groupMap(_._1)(_._2)
       val rightGrouped = NullKeys.drop(rightData).groupMap(_._1)(_._2)
       val result = (leftGrouped.keySet union rightGrouped.keySet).iterator.map { key =>
@@ -94,7 +93,7 @@ object Task extends StrictLogging:
       rightData: Seq[(K, R)],
   ) extends RunnableTask[Any, (K, (L, R))]:
     override def run(): Partition[(K, (L, R))] = {
-      taskLogger.debug(s"[${Thread.currentThread().getName}] ShuffleHashJoinTask on partition")
+      logger.debug(s"[${Thread.currentThread().getName}] ShuffleHashJoinTask on partition")
 
       // Build hash maps for both sides to avoid unsafe casting
       val leftGrouped = NullKeys.drop(leftData).groupBy(_._1).view.mapValues(_.map(_._2)).toMap
@@ -122,7 +121,7 @@ object Task extends StrictLogging:
       rightData: Seq[(K, R)],
   ) extends RunnableTask[Any, (K, (L, Option[R]))]:
     override def run(): Partition[(K, (L, Option[R]))] = {
-      taskLogger.debug(
+      logger.debug(
         s"[${Thread.currentThread().getName}] ShuffleHashLeftOuterJoinTask on partition",
       )
       val result = OuterJoinRows.emit[K, L, R, (K, (L, Option[R]))](
@@ -151,7 +150,7 @@ object Task extends StrictLogging:
       rightData: Seq[(K, R)],
   ) extends RunnableTask[Any, (K, (Option[L], R))]:
     override def run(): Partition[(K, (Option[L], R))] = {
-      taskLogger.debug(
+      logger.debug(
         s"[${Thread.currentThread().getName}] ShuffleHashRightOuterJoinTask on partition",
       )
       val result = OuterJoinRows.emit[K, L, R, (K, (Option[L], R))](
@@ -183,7 +182,7 @@ object Task extends StrictLogging:
       rightData: Seq[(K, R)],
   ) extends RunnableTask[Any, (K, (Option[L], Option[R]))]:
     override def run(): Partition[(K, (Option[L], Option[R]))] = {
-      taskLogger.debug(
+      logger.debug(
         s"[${Thread.currentThread().getName}] ShuffleHashFullOuterJoinTask on partition",
       )
       val result = OuterJoinRows.emit[K, L, R, (K, (Option[L], Option[R]))](
@@ -215,7 +214,7 @@ object Task extends StrictLogging:
       extends RunnableTask[Any, (K, (L, R))]:
     override def run(): Partition[(K, (L, R))] = {
       val _ = sortMergeJoinRuns.incrementAndGet()
-      taskLogger.debug(s"[${Thread.currentThread().getName}] SortMergeJoinTask on partition")
+      logger.debug(s"[${Thread.currentThread().getName}] SortMergeJoinTask on partition")
 
       // Sort both sides by key if they're not already sorted. Null keys are dropped first.
       val sortedLeft = NullKeys.drop(leftData).toSeq.sortBy(_._1)
@@ -251,7 +250,7 @@ object Task extends StrictLogging:
   ) extends RunnableTask[Any, (K, (L, R))]:
     @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
     override def run(): Partition[(K, (L, R))] = {
-      taskLogger.debug(s"[${Thread.currentThread().getName}] BroadcastHashJoinTask on partition")
+      logger.debug(s"[${Thread.currentThread().getName}] BroadcastHashJoinTask on partition")
       val result = NullKeys.drop(localData).iterator.flatMap { case (k, localValue) =>
         broadcastMap.getOrElse(k, Seq.empty[R]).iterator.map { broadcastValue =>
           if (isRightLocal) {

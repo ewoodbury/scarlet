@@ -1,8 +1,7 @@
 package com.ewoodbury.scarlet.execution
 
-import com.typesafe.scalalogging.StrictLogging
-
 import com.ewoodbury.scarlet.core.{Partition, ShuffleId, StageId}
+import com.ewoodbury.scarlet.runtime.ScarletLogger
 
 /**
  * Why a stage's output was written to the shuffle service. Kept with the shuffle id so the write
@@ -145,7 +144,9 @@ object ShuffleWriteReason:
 final class ExecutionPlanner(
     stageExecutor: StageExecutor,
     shuffleHandler: ShuffleHandler,
-) extends StrictLogging:
+):
+
+  private val logger = ScarletLogger.named("com.ewoodbury.scarlet.execution.ExecutionPlanner")
 
   /**
    * Iterates through the stages in topological order, executing each and materializing shuffle
@@ -160,7 +161,7 @@ final class ExecutionPlanner(
         (Map.empty[StageId, Seq[Partition[_]]], Map.empty[StageId, ShuffleId]),
       ) { case ((stageResults, shuffleMappings), stageId) =>
         val stageInfo = stageGraph.stages(stageId)
-        logger.info(s"ExecutionPlanner: executing stage ${stageId.toInt}")
+        logger.debug(s"ExecutionPlanner: executing stage ${stageId.toInt}")
         val inputPartitions =
           stageExecutor.getInputPartitionsForStage(stageInfo, stageResults, shuffleMappings)
         val results =

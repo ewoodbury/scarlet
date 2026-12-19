@@ -2,9 +2,8 @@ package com.ewoodbury.scarlet.execution
 
 import scala.annotation.unused
 
-import com.typesafe.scalalogging.StrictLogging
-
 import com.ewoodbury.scarlet.core.*
+import com.ewoodbury.scarlet.runtime.ScarletLogger
 
 /**
  * Executor for handling stage execution.
@@ -23,7 +22,9 @@ import com.ewoodbury.scarlet.core.*
 final class StageExecutor(
     query: QueryContext,
     joinExecutor: JoinExecutor,
-) extends StrictLogging:
+):
+
+  private val logger = ScarletLogger.named("com.ewoodbury.scarlet.execution.StageExecutor")
 
   private val shuffle = query.shuffle
   private val scheduler = query.scheduler
@@ -214,7 +215,7 @@ final class StageExecutor(
         joinExecutor.selectJoinStrategy(leftShuffleId, rightShuffleId),
       )
 
-    logger.info(s"Using join strategy: $strategy for stage ${stageInfo.id.toInt}")
+    logger.debug(s"Using join strategy: $strategy for stage ${stageInfo.id.toInt}")
 
     strategy match {
       case Plan.JoinStrategy.Broadcast =>
@@ -239,7 +240,7 @@ final class StageExecutor(
   ): Seq[Partition[_]] = {
     val (leftShuffleId, rightShuffleId, numPartitions) =
       resolveBinaryShuffleInputs(stageInfo, stageToShuffleId, operationName)
-    logger.info(s"Using $operationName for stage ${stageInfo.id.toInt}")
+    logger.debug(s"Using $operationName for stage ${stageInfo.id.toInt}")
     run(leftShuffleId, rightShuffleId, numPartitions)
   }
 

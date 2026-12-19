@@ -492,7 +492,7 @@ rerun on rows.
   The two JVMs come from `testGrouping`. Other projects keep `Test / parallelExecution := false`.
 - `ScarletConf` is global mutable state: tests that change it restore defaults in `afterEach`.
 - Retry tests set `baseRetryDelayMs = 1L` or they take seconds.
-- Test logs are silenced to WARN via `modules/scarlet-tests/src/test/resources/log4j2-test.xml`.
+- Logging uses the JDK `System.Logger`. Test JVMs load `modules/scarlet-tests/src/test/resources/logging.properties`, which prints WARNING and above.
 
 ## Outer joins
 
