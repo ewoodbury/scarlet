@@ -72,8 +72,9 @@ object IntLongSortMerge:
     else
       val leftBuckets = buckets(left, numPartitions, parallelism, carryLeft)
       val rightBuckets = buckets(right, numPartitions, parallelism, carryRight)
-      MorselScheduler.map(leftBuckets, parallelism) { (part, leftBatch) =>
-        merge(leftBatch, rightBuckets(part), place)
+      MorselScheduler.map(leftBuckets.zip(rightBuckets), parallelism) { (_, pair) =>
+        val (leftBatch, rightBatch) = pair
+        merge(leftBatch, rightBatch, place)
       }
 
   /** Left outer with no left rows, or right outer with no right rows, emits nothing. */

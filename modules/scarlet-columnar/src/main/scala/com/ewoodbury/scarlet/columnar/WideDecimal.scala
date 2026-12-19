@@ -173,11 +173,11 @@ object WideDecimal:
       throw new IllegalArgumentException(s"expected a decimal, found ${other.logicalType}")
 
   private def columnAt(batch: ColumnBatch, ordinal: Int): Column =
-    require(
-      ordinal >= 0 && ordinal < batch.columns.size,
-      s"column $ordinal outside width ${batch.columns.size}",
-    )
-    batch.columns(ordinal)
+    batch.columns
+      .lift(ordinal)
+      .getOrElse(
+        throw new IllegalArgumentException(s"column $ordinal outside width ${batch.columns.size}"),
+      )
 
   private def keep(op: CompareOp, order: Int): Boolean = CompareOp.signed(op, order)
 

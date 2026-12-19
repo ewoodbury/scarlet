@@ -386,11 +386,11 @@ object WideExpr:
     bits
 
   private def at(batch: ColumnBatch, ordinal: Int): Column =
-    require(
-      ordinal >= 0 && ordinal < batch.columns.size,
-      s"column $ordinal outside width ${batch.columns.size}",
-    )
-    batch.columns(ordinal)
+    batch.columns
+      .lift(ordinal)
+      .getOrElse(
+        throw new IllegalArgumentException(s"column $ordinal outside width ${batch.columns.size}"),
+      )
 
   private def kindOf(column: Column): ColumnKind = column.logicalType match
     case LogicalType.Int32 => ColumnKind.Int32

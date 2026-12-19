@@ -128,9 +128,9 @@ object IntLongHashOuter:
     else
       val leftBuckets = buckets(left, numPartitions, parallelism, carryLeft)
       val rightBuckets = buckets(right, numPartitions, parallelism, carryRight)
-      val probe = if (place == Place.Right) then rightBuckets else leftBuckets
-      MorselScheduler.map(probe, parallelism) { (part, _) =>
-        join(leftBuckets(part), rightBuckets(part), place)
+      MorselScheduler.map(leftBuckets.zip(rightBuckets), parallelism) { (_, pair) =>
+        val (leftBatch, rightBatch) = pair
+        join(leftBatch, rightBatch, place)
       }
 
   /** Left outer with no left rows, or right outer with no right rows, emits nothing. */

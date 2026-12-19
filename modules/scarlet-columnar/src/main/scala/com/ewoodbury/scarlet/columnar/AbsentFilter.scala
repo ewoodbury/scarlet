@@ -24,11 +24,11 @@ private[columnar] object AbsentFilter:
     if chosen.length == 0 then ColumnBatches.compactDictionaries(kept) else kept
 
   private def columnAt(batch: ColumnBatch, ordinal: Int): Column =
-    require(
-      ordinal >= 0 && ordinal < batch.columns.size,
-      s"column $ordinal outside width ${batch.columns.size}",
-    )
-    batch.columns(ordinal)
+    batch.columns
+      .lift(ordinal)
+      .getOrElse(
+        throw new IllegalArgumentException(s"column $ordinal outside width ${batch.columns.size}"),
+      )
 
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private def absentRows(column: Column): Array[Int] =

@@ -48,6 +48,9 @@ object WideGroupList:
 
   private def write(fields: Vector[ColumnField], rows: Vector[Vector[Cell]]): ColumnBatch =
     val inputs = fields.zipWithIndex.map { (field, ordinal) =>
-      WideInput.ofCells(ColumnField(s"c$ordinal", field.kind), rows.map(row => row(ordinal)))
+      WideInput.ofCells(
+        ColumnField(s"c$ordinal", field.kind),
+        rows.map(row => row.lift(ordinal).getOrElse(Cell.Null)),
+      )
     }
     WideBatch.encode(WideColumns(inputs))

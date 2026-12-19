@@ -84,8 +84,9 @@ object DistinctKernel:
     require(partitions > 0, s"partitions must be positive, got $partitions")
     val buckets = Array.fill(partitions)(Vector.empty[ColumnBatch])
     batches.foreach { batch =>
-      val scattered = scatter(batch)
-      buckets.indices.foreach(part => buckets(part) = buckets(part) :+ scattered(part))
+      scatter(batch).zipWithIndex.foreach { (chunk, part) =>
+        buckets(part) = buckets(part) :+ chunk
+      }
     }
     buckets.toVector.map { bucket =>
       val parts = bucket.filter(_.length > 0)

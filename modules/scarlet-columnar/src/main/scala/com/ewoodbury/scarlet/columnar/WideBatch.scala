@@ -76,10 +76,10 @@ object WideBatch:
       batch.columns.size == fields.size,
       s"batch width ${batch.columns.size} does not match ${fields.size} fields",
     )
-    fields.zipWithIndex.foreach { (field, ordinal) =>
+    batch.schema.lazyZip(fields).zipWithIndex.foreach { case ((logicalType, field), ordinal) =>
       require(
-        sameType(batch.schema(ordinal), field.kind),
-        s"column $ordinal is ${batch.schema(ordinal)}, field ${field.name} is ${field.kind}",
+        sameType(logicalType, field.kind),
+        s"column $ordinal is $logicalType, field ${field.name} is ${field.kind}",
       )
     }
     Vector.tabulate(batch.length) { row =>
@@ -127,11 +127,11 @@ object WideBatch:
     out
 
   private def columnAt(batch: ColumnBatch, ordinal: Int): Column =
-    require(
-      ordinal >= 0 && ordinal < batch.columns.size,
-      s"column $ordinal outside width ${batch.columns.size}",
-    )
-    batch.columns(ordinal)
+    batch.columns
+      .lift(ordinal)
+      .getOrElse(
+        throw new IllegalArgumentException(s"column $ordinal outside width ${batch.columns.size}"),
+      )
 
   private def kindOf(batch: ColumnBatch, ordinal: Int): ColumnKind =
     kindOfType(columnAt(batch, ordinal).logicalType)
@@ -166,10 +166,16 @@ object WideBatch:
       ordinal: Int,
       row: Int,
   ): Cell =
-    val column = batch.columns(ordinal)
+    val column = columnAt(batch, ordinal)
     if (!column.isValid(row)) then Cell.Null
     else
-      (column, fields(ordinal).kind) match
+      val kind = fields
+        .lift(ordinal)
+        .map(_.kind)
+        .getOrElse(
+          throw new IllegalArgumentException(s"column $ordinal outside ${fields.size} fields"),
+        )
+      (column, kind) match
         case (int32: Int32Column, ColumnKind.Int32) => Cell.Int32(int32.values(row))
         case (int64: Int64Column, ColumnKind.Int64) => Cell.Int64(int64.values(row))
         case (float64: Float64Column, ColumnKind.Float64) => Cell.Float64(float64.values(row))
@@ -182,7 +188,7 @@ object WideBatch:
           Cell.Decimal(precision, scale, decimal.values(row))
         case _ =>
           throw new IllegalArgumentException(
-            s"column $ordinal is ${column.logicalType}, field is ${fields(ordinal).kind}",
+            s"column $ordinal is ${column.logicalType}, field is $kind",
           )
 
   private def boolBit(byte: Byte): Boolean = byte match

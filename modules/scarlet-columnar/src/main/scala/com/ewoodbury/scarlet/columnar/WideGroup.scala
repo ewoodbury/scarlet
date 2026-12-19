@@ -60,7 +60,8 @@ object WideGroup:
       )
     }
     val picks =
-      if stringMeasure then Vector((0, 2), (0, 3)) ++ textMin.map(_ => (1, 2)) else Vector.empty
+      if stringMeasure then Vector((0, 2), (0, 3)) ++ textMin.map(_ => (1, 2))
+      else Vector.empty[(Int, Int)]
     val built =
       (out, table(batches, fields, key +: key2.toVector, Vector(measure) ++ textMin, false, picks))
     distinct.fold(built) { ordinal =>
@@ -74,7 +75,7 @@ object WideGroup:
     }
 
   private def textKey(fields: Vector[ColumnField], ordinal: Int): Boolean =
-    ordinal >= 0 && ordinal < fields.size && fields(ordinal).kind == ColumnKind.Utf8
+    fields.lift(ordinal).exists(_.kind == ColumnKind.Utf8)
 
   private def refuseSecond(
       fields: Vector[ColumnField],
@@ -100,12 +101,12 @@ object WideGroup:
       present: Boolean,
       picks: Vector[(Int, Int)],
   ): ColumnBatch =
-    val kinds = columns.map(fields(_).kind)
+    val kinds = columns.map(fieldKind(fields, _))
     val sides = kinds.map(new Measures(_, present))
     val text = keys.exists(textKey(fields, _))
     keys match
       case Vector(at) if !text =>
-        val table = new Keys(fields(at).kind == ColumnKind.Int32, kinds, present)
+        val table = new Keys(fieldKind(fields, at) == ColumnKind.Int32, kinds, present)
         table.absorb(batches, at, columns)
         table.emit(picks)
       case Vector(at, other) if !text =>
@@ -149,7 +150,7 @@ object WideGroup:
       if (columns.nonEmpty ||
         keys.size >= 2 && body.isEmpty && distinct.isEmpty ||
         keys.size == 1 && body.isEmpty && distinct.isEmpty &&
-        kindAt(keys(0)).exists {
+        keys.headOption.flatMap(kindAt).exists {
           case ColumnKind.Int32 | ColumnKind.Int64 => true
           case _ => false
         }) &&
@@ -164,15 +165,17 @@ object WideGroup:
       // a count-only list counts on its first key column, then keeps the keys and the count
       val counted = if columns.isEmpty then keys.take(1) else columns
       val (kinds, present) =
-        (counted.map(fields(_).kind), body.exists(_.isInstanceOf[Measure.Present]))
+        (counted.map(fieldKind(fields, _)), body.exists(_.isInstanceOf[Measure.Present]))
       val chosen = picks.flatten
-      key match
-        case Vector() =>
+      key.headOption match
+        case None =>
           val sides = kinds.map(new Measures(_, present))
-          batches.foreach(b => sides.indices.foreach(i => sides(i).rows(b, columns(i))(_ => 0)))
+          batches.foreach(b =>
+            sides.lazyZip(columns).foreach((side, col) => side.rows(b, col)(_ => 0)),
+          )
           (out, laid(Vector.empty, sides, Array(0), chosen))
-        case _ =>
-          val (at, second) = (key(0), key.lift(1))
+        case Some(at) =>
+          val second = key.lift(1)
           val full = table(batches, fields, key, counted, present, chosen)
           val grouped =
             if columns.nonEmpty then full
@@ -194,8 +197,8 @@ object WideGroup:
       slots: Array[Int],
       picks: Vector[(Int, Int)],
   ): ColumnBatch =
-    val built = sides.map(_.columns(slots))
-    val out = keys ++ (if picks.isEmpty then built(0)
+    val built = sides.map(_.columns(slots).toArray).toArray
+    val out = keys ++ (if picks.isEmpty then built(0).toVector
                        else built(0)(0) +: picks.map((side, at) => built(side)(at)))
     new ColumnBatch(out.map(_.logicalType), out, slots.length)
 
@@ -533,6 +536,7 @@ object WideGroup:
           )
 
   /** The live slots of a key table whose `used` flags cover its capacity, in slot order. */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private[columnar] def liveSlots(used: Array[Boolean], live: Int): Array[Int] =
     val slots = new Array[Int](live)
     var cursor = 0
@@ -546,6 +550,7 @@ object WideGroup:
     slots
 
   /** `source` at each of `slots`, in order. */
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
   private[columnar] inline def picked[T: ClassTag](slots: Array[Int], source: Array[T]): Array[T] =
     val out = new Array[T](slots.length)
     var row = 0
@@ -567,18 +572,20 @@ object WideGroup:
     private var filled = 0
 
     inline def feed(batch: ColumnBatch, ordinals: Vector[Int])(inline slotAt: Int => Int): Unit =
-      if (sides.size == 1) then sides(0).rows(batch, ordinals(0))(slotAt)
-      else
-        if (slots.length < batch.length) then slots = new Array[Int](batch.length)
-        filled = 0
-        while (filled < batch.length) {
-          val slot = slotAt(filled)
-          slots(filled) = slot
-          filled += 1
-        }
-        filled = 0
-        val found = slots
-        sides.indices.foreach(index => sides(index).rows(batch, ordinals(index))(found(_)))
+      (sides, ordinals) match
+        case (Vector(singleSide), Vector(singleOrdinal)) =>
+          singleSide.rows(batch, singleOrdinal)(slotAt)
+        case _ =>
+          if (slots.length < batch.length) then slots = new Array[Int](batch.length)
+          filled = 0
+          while (filled < batch.length) {
+            val slot = slotAt(filled)
+            slots(filled) = slot
+            filled += 1
+          }
+          filled = 0
+          val found = slots
+          sides.lazyZip(ordinals).foreach((side, ordinal) => side.rows(batch, ordinal)(found(_)))
 
     /** Moves this batch's slots found so far, then every side, into the grown key table. */
     def reindex(mapping: Array[Int], oldCap: Int, next: Int): Unit =
@@ -604,7 +611,9 @@ object WideGroup:
   ) extends NarrowPipeline.RowSink:
     def this(intKey: Boolean, measureKind: ColumnKind) = this(intKey, Vector(measureKind), false)
     private val sides = measureKinds.map(new Measures(_, keepPresent))
-    private val measures = sides(0)
+    private val measures = sides.headOption.getOrElse(
+      throw new IllegalArgumentException("Keys requires at least one measure"),
+    )
     private var cap = 16
     private var keys = new Array[Long](cap)
     private var used = new Array[Boolean](cap)
@@ -617,16 +626,15 @@ object WideGroup:
       window(batches.map(batch => (columnAt(batch, key), 0, batch.length)))
       batches.foreach { batch =>
         val words = columnAt(batch, key).validity.words
-        sides.indices.foreach { index =>
-          val side = sides(index)
+        sides.lazyZip(ordinals).foreach { (side, ordinal) =>
           if (intKey) then
             val ints = intColumn(batch, key).values
-            side.rows(batch, ordinals(index)) { row =>
+            side.rows(batch, ordinal) { row =>
               if (Validity.isSet(words, row)) then slotOf(ints(row).toLong) else -1
             }
           else
             val longs = longColumn(batch, key).values
-            side.rows(batch, ordinals(index)) { row =>
+            side.rows(batch, ordinal) { row =>
               if (Validity.isSet(words, row)) then slotOf(longs(row)) else -1
             }
         }
@@ -772,8 +780,16 @@ object WideGroup:
         )
 
   private[columnar] def columnAt(batch: ColumnBatch, ordinal: Int): Column =
-    require(
-      ordinal >= 0 && ordinal < batch.columns.size,
-      s"column $ordinal outside width ${batch.columns.size}",
-    )
-    batch.columns(ordinal)
+    batch.columns
+      .lift(ordinal)
+      .getOrElse(
+        throw new IllegalArgumentException(s"column $ordinal outside width ${batch.columns.size}"),
+      )
+
+  private[columnar] def fieldKind(fields: Vector[ColumnField], ordinal: Int): ColumnKind =
+    fields
+      .lift(ordinal)
+      .map(_.kind)
+      .getOrElse(
+        throw new IllegalArgumentException(s"column $ordinal outside ${fields.size} fields"),
+      )
