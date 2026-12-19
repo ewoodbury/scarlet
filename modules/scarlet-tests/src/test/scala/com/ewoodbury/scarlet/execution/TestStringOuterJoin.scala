@@ -123,6 +123,75 @@ class TestStringOuterJoin extends KeyedOuterJoinSuite[String, Int]("string"):
       ),
     )
 
+  it should "match row path across multiple partitions with distinct dictionaries, nulls, and empty partitions" in {
+    val left = DistCollection(
+      Plan.Source(
+        Seq(
+          Partition(Seq.empty[(String, Int)]),
+          Partition(Seq("k0" -> 1, "k1" -> 2, nullKey(7), "k0" -> 3, "" -> 4)),
+          Partition(Seq("k2" -> 5, "k3" -> 6, "k1" -> 7, "onlyLeft" -> 8)),
+          Partition(Seq("k4" -> 9, "k2" -> 10, nullKey(11))),
+        ),
+      ),
+    )
+    val right = DistCollection(
+      Plan.Source(
+        Seq(
+          Partition(Seq("k3" -> 30, "onlyRight" -> 40, "" -> 50)),
+          Partition(Seq.empty[(String, Int)]),
+          Partition(Seq("k0" -> 10, nullKey(99), "k1" -> 20, "k0" -> 11)),
+        ),
+      ),
+    )
+    val hint = TypedJoin.hint(Some(Plan.JoinStrategy.ShuffleHash))
+    Seq(
+      TypedJoin.leftOuter(left.plan, right.plan, hint),
+      TypedJoin.rightOuter(left.plan, right.plan, hint),
+      TypedJoin.fullOuter(left.plan, right.plan, hint),
+    ).foreach { plan =>
+      ran(plan) should be > 0
+      same(DistCollection(plan))
+    }
+  }
+
+  it should "stay deterministic across repeated and concurrent queries on the same string collection" in {
+    val left = DistCollection((0 until 500).map(i => s"k${i % 120}" -> i), 4)
+    val right = DistCollection((0 until 300).map(i => s"k${(i * 3) % 180}" -> (i * 10)), 4)
+    val hint = TypedJoin.hint(Some(Plan.JoinStrategy.ShuffleHash))
+    val leftPlan = TypedJoin.leftOuter(left.plan, right.plan, hint)
+    val rightPlan = TypedJoin.rightOuter(left.plan, right.plan, hint)
+    val fullPlan = TypedJoin.fullOuter(left.plan, right.plan, hint)
+    same(DistCollection(leftPlan))
+    same(DistCollection(rightPlan))
+    same(DistCollection(fullPlan))
+    // Narrowed key/value projections after full-batch encoding must also match.
+    left.keys.collect().toList should contain theSameElementsAs row(left.keys.collect().toList)
+    left.values.collect().toList should contain theSameElementsAs row(left.values.collect().toList)
+    // Repeated runs return identical results.
+    val expected = DistCollection(fullPlan).collect().toList
+    (0 until 4).foreach { _ =>
+      DistCollection(fullPlan).collect().toList should contain theSameElementsAs expected
+    }
+  }
+
+  it should "not return stale cached encodings for a mutable source partition" in {
+    val box = new MutablePairIterable(Vector("a" -> 1, "b" -> 2))
+    val left = DistCollection(Plan.Source(Seq(Partition(box))))
+    val right = DistCollection(Seq("a" -> 10, "c" -> 30), 2)
+    val hint = TypedJoin.hint(Some(Plan.JoinStrategy.ShuffleHash))
+    val plan = TypedJoin.leftOuter(left.plan, right.plan, hint)
+    same(DistCollection(plan))
+    box.append("c" -> 3)
+    same(DistCollection(plan))
+  }
+
+  @SuppressWarnings(Array("org.wartremover.warts.Var"))
+  private final class MutablePairIterable(initial: Vector[(String, Int)])
+      extends Iterable[(String, Int)]:
+    private var current = initial
+    def append(pair: (String, Int)): Unit = current = current :+ pair
+    def iterator: Iterator[(String, Int)] = current.iterator
+
   it should "match an empty string and keep each accent on its own side" in {
     accent should not be decomposed
     val left = DistCollection(

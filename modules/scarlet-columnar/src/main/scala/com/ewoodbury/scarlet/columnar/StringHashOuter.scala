@@ -1,6 +1,6 @@
 package com.ewoodbury.scarlet.columnar
 
-import java.util.{Arrays, HashMap}
+import java.util.Arrays
 
 /**
  * Outer hash join of dictionary string keys and `Int32` values.
@@ -112,13 +112,18 @@ object StringHashOuter:
   final class StringBuild private (
       head: Array[Int],
       next: Array[Int],
-      ids: HashMap[String, Integer],
+      slots: Array[Int],
+      slotMask: Int,
+      distinctKeys: Array[String],
+      distinctHashes: Array[Int],
       buildTexts: Array[String],
       buildKeyWords: Array[Long],
       buildValues: Array[Int],
       buildValueWords: Array[Long],
       rows: Int,
   ):
+
+    private var distinctCount: Int = 0
 
     private[StringHashOuter] def insert(): Unit =
       var row = 0
@@ -193,17 +198,34 @@ object StringHashOuter:
 
     /** One id per distinct build string. A later row with the same string reuses that id. */
     private def idOf(text: String): Int =
-      val existing = ids.get(text)
-      if (existing eq null) then
-        val assigned = ids.size
-        ids.put(text, Integer.valueOf(assigned))
+      val mixed = text.hashCode() * 0x9e3779b1
+      val hash = mixed ^ (mixed >>> 16)
+      var slot = hash & slotMask
+      var id = slots(slot) - 1
+      while (id >= 0 && (distinctHashes(id) != hash || distinctKeys(id) != text)) {
+        slot = (slot + 1) & slotMask
+        id = slots(slot) - 1
+      }
+      if (id >= 0) then id
+      else
+        val assigned = distinctCount
+        distinctKeys(assigned) = text
+        distinctHashes(assigned) = hash
+        distinctCount = assigned + 1
+        slots(slot) = distinctCount
         assigned
-      else existing.intValue()
 
-    /** `-1` when the probe string was never built. One map lookup, and no insert. */
+    /** `-1` when the probe string was never built. One open-addressing probe, and no insert. */
     private def lookup(text: String): Int =
-      val existing = ids.get(text)
-      if (existing eq null) then -1 else existing.intValue()
+      val mixed = text.hashCode() * 0x9e3779b1
+      val hash = mixed ^ (mixed >>> 16)
+      var slot = hash & slotMask
+      var id = slots(slot) - 1
+      while (id >= 0 && (distinctHashes(id) != hash || distinctKeys(id) != text)) {
+        slot = (slot + 1) & slotMask
+        id = slots(slot) - 1
+      }
+      id
 
     private def writeRows(
         probeKeys: DictUtf8Column,
@@ -258,7 +280,7 @@ object StringHashOuter:
         )
 
     private def writeUnmatched(matched: Array[Long], clear: Int): ColumnBatch =
-      val words = DictUtf8Column.Words.empty
+      val words = DictUtf8Column.Words.withExpected(clear)
       val outCodes = new Array[Int](clear)
       val outProbe = new Array[Int](clear)
       val outBuild = new Array[Int](clear)
@@ -291,7 +313,10 @@ object StringHashOuter:
       new StringBuild(
         head = Array.emptyIntArray,
         next = Array.emptyIntArray,
-        ids = null,
+        slots = Array.emptyIntArray,
+        slotMask = 0,
+        distinctKeys = Array.empty[String],
+        distinctHashes = Array.emptyIntArray,
         buildTexts = Array.empty[String],
         buildKeyWords = Array.emptyLongArray,
         buildValues = Array.emptyIntArray,
@@ -304,16 +329,24 @@ object StringHashOuter:
       val next = new Array[Int](flat.rows)
       Arrays.fill(head, -1)
       Arrays.fill(next, -1)
+      val slotCount = nextPow2(math.max(16, flat.rows * 2))
       new StringBuild(
         head = head,
         next = next,
-        ids = new HashMap[String, Integer](math.max(1, math.min(flat.rows, 1024))),
+        slots = new Array[Int](slotCount),
+        slotMask = slotCount - 1,
+        distinctKeys = new Array[String](flat.rows),
+        distinctHashes = new Array[Int](flat.rows),
         buildTexts = flat.texts,
         buildKeyWords = flat.keyWords,
         buildValues = flat.values,
         buildValueWords = flat.valueWords,
         rows = flat.rows,
       )
+
+    private def nextPow2(n: Int): Int =
+      val v = Integer.highestOneBit(math.max(1, n - 1)) << 1
+      if (v > 0) then v else 1 << 30
 
   /**
    * Pulls null-key build rows out of `sides`. Insert skips a null key, so it has no chain and no

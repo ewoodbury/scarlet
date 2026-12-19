@@ -154,20 +154,27 @@ object BatchCodec extends BatchCodecParts:
   )
   def stringIntPairs(values: Iterable[(String, Int)]): ColumnBatch =
     val count = values.size
-    val texts = new Array[String](count)
+    val codes = new Array[Int](count)
     val ints = new Array[Int](count)
+    val words = DictUtf8Column.Words.withExpected(count)
     val rows = PairRow.iterator(values)
     var row = 0
-    var absent = Option.empty[Array[Boolean]]
+    var absentKeys = Option.empty[Array[Boolean]]
+    var absentValues = Option.empty[Array[Boolean]]
     while (row < count) {
       val pair = PairRow.read(rows.next())
-      texts(row) = pair._1.asInstanceOf[String]
-      absent = writeStringInt(pair, ints, absent, count, row)
+      val text = pair._1.asInstanceOf[String]
+      if (isAbsent(text)) then
+        val flags = absentKeys.getOrElse(new Array[Boolean](count))
+        flags(row) = true
+        absentKeys = Some(flags)
+      else codes(row) = words.intern(text)
+      absentValues = writeStringInt(pair, ints, absentValues, count, row)
       row += 1
     }
     stringPairBatch(
-      DictUtf8Column.fromIterable(ArraySeq.unsafeWrapArray(texts)),
-      Int32Column.of(ints, componentValidity(absent, count), count),
+      DictUtf8Column.of(words.toArray, codes, componentValidity(absentKeys, count), count),
+      Int32Column.of(ints, componentValidity(absentValues, count), count),
     )
 
   /**

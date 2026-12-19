@@ -624,7 +624,12 @@ object ColumnBatches:
         memo.store(left, right, answer)
         answer
 
-  /** Intern each used dictionary entry once, then translate rows through that code map. */
+  /**
+   * Single-pass dictionary remap: deduplicates shared dictionary instances by reference identity
+   * and interns each referenced entry lazily on first encounter, without scanning unused
+   * dictionary slots.
+   */
+  @SuppressWarnings(Array("org.wartremover.warts.Null"))
   private def remapUtf8(
       columns: Vector[DictUtf8Column],
       codes: Array[Int],
@@ -632,54 +637,62 @@ object ColumnBatches:
       total: Int,
   ): DictUtf8Column =
     val pieces = columns.toArray
-    val remaps = new Array[Array[Int]](pieces.length)
-    val acc = DictUtf8Column.Words.empty
+    val acc = DictUtf8Column.Words.withExpected(total)
+    val seenDicts = new Array[Array[String]](pieces.length)
+    val seenRemaps = new Array[Array[Int]](pieces.length)
+    var seenCount = 0
+    val allValid = columns.forall(column => Validity.livePresent(column.validity, column.length))
+    var offset = 0
     var index = 0
     while (index < pieces.length) {
       val column = pieces(index)
-      val dictionary = column.dictionary
-      val used = usedCodes(column)
-      val remap = new Array[Int](dictionary.length)
-      var code = 0
-      while (code < dictionary.length) {
-        if (used(code)) then remap(code) = acc.intern(dictionary(code))
-        code += 1
-      }
-      remaps(index) = remap
-      index += 1
-    }
-    var offset = 0
-    index = 0
-    while (index < pieces.length) {
-      val column = pieces(index)
-      val remap = remaps(index)
-      val src = column.codes
-      val srcWords = column.validity.words
       val live = column.length
-      var row = 0
-      while (row < live) {
-        if (Validity.isSet(srcWords, row)) then
-          codes(offset + row) = remap(src(row))
-          Validity.setBit(dstWords, offset + row)
-        row += 1
-      }
-      offset += live
+      if (live > 0) then
+        val dictionary = column.dictionary
+        var remap: Array[Int] = null
+        var k = 0
+        while (k < seenCount && (remap eq null)) {
+          if (seenDicts(k) eq dictionary) then remap = seenRemaps(k)
+          k += 1
+        }
+        if (remap eq null) then
+          remap = new Array[Int](dictionary.length)
+          seenDicts(seenCount) = dictionary
+          seenRemaps(seenCount) = remap
+          seenCount += 1
+        val src = column.codes
+        if (allValid) then
+          var row = 0
+          while (row < live) {
+            val oldCode = src(row)
+            var mapped = remap(oldCode)
+            if (mapped == 0) then
+              mapped = acc.intern(dictionary(oldCode)) + 1
+              remap(oldCode) = mapped
+            codes(offset + row) = mapped - 1
+            row += 1
+          }
+        else
+          val srcWords = column.validity.words
+          var row = 0
+          while (row < live) {
+            if (Validity.isSet(srcWords, row)) then
+              val oldCode = src(row)
+              var mapped = remap(oldCode)
+              if (mapped == 0) then
+                mapped = acc.intern(dictionary(oldCode)) + 1
+                remap(oldCode) = mapped
+              codes(offset + row) = mapped - 1
+              Validity.setBit(dstWords, offset + row)
+            row += 1
+          }
+        offset += live
       index += 1
     }
     require(offset == total, s"copied $offset rows into $total")
-    DictUtf8Column.of(acc.toArray, codes, Validity.fromWords(dstWords, total), total)
-
-  private def usedCodes(column: DictUtf8Column): Array[Boolean] =
-    val used = new Array[Boolean](column.dictionary.length)
-    val src = column.codes
-    val srcWords = column.validity.words
-    val live = column.length
-    var row = 0
-    while (row < live) {
-      if (Validity.isSet(srcWords, row)) then used(src(row)) = true
-      row += 1
-    }
-    used
+    val validity =
+      if (allValid) then Validity.allValid(total) else Validity.fromWords(dstWords, total)
+    DictUtf8Column.of(acc.toArray, codes, validity, total)
 
   private def validityRange(from: Validity, start: Int, length: Int): Validity =
     val words = Validity.allocate(length)

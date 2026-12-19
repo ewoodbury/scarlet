@@ -392,6 +392,40 @@ class TestHashExchange extends AnyFlatSpec with Matchers:
     parts.headOption.getOrElse(fail("missing batch")) should be theSameInstanceAs batch
   }
 
+  "partitionAllUtf8" should "match parallelism = 1 across distinct dictionaries, slices, and nulls" in {
+    val first = BatchCodec.stringIntPairs((0 until 60).map(i => s"a${i % 40}" -> i))
+    val second = BatchCodec.stringIntPairs(
+      (0 until 50).map { i =>
+        val key: String = if (i % 7 == 0) null else s"b${i % 35}"
+        (key, i * 2)
+      },
+    )
+    val third = BatchCodec.stringIntPairs((0 until 40).map(i => s"a${i % 15}" -> (i * 3)))
+    // Slice so dictionary.length > batch.length on every piece.
+    val sliced = ColumnBatches.sliceAll(Vector(first, second, third), batchSize = 8)
+    Seq(false, true).foreach { carry =>
+      val serial = HashExchange.partitionAllUtf8(
+        sliced,
+        keyOrdinal = 0,
+        numPartitions = 4,
+        parallelism = 1,
+        carryNullKeys = carry,
+      )
+      val parallel = HashExchange.partitionAllUtf8(
+        sliced,
+        keyOrdinal = 0,
+        numPartitions = 4,
+        parallelism = 4,
+        carryNullKeys = carry,
+      )
+      parallel.length shouldBe serial.length
+      parallel.zip(serial).foreach { (actual, expected) =>
+        actual.length shouldBe expected.length
+        BatchCodec.decodeStringPairs(actual) shouldBe BatchCodec.decodeStringPairs(expected)
+      }
+    }
+  }
+
   private def longPairs(rows: Seq[(Long, Long)]): ColumnBatch = {
     val keys = Int64Column(rows.map(_._1))
     val values = Int64Column(rows.map(_._2))
