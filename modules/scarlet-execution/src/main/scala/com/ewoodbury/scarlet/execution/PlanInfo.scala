@@ -3,7 +3,6 @@ package com.ewoodbury.scarlet.execution
 import java.util.concurrent.atomic.AtomicInteger
 
 import com.ewoodbury.scarlet.columnar.*
-import com.ewoodbury.scarlet.core.Plan
 import com.ewoodbury.scarlet.execution.schema.*
 
 import PhysicalPlanner.{batchSize, shuffleWidth}
@@ -450,19 +449,11 @@ private[execution] object PlanInfo:
       case NullPolicy.Present => true
       case NullPolicy.Nullable | NullPolicy.Absence => false
 
-  /** Lowered root and the tag for that root. */
-  final case class Described(root: PhysicalOp, choice: KernelChoice)
-
-  def describe(plan: Plan[_], query: QueryContext): Option[Described] =
-    PhysicalPlanner.lower(plan, query).map { root =>
-      Described(root, rootChoice(root))
-    }
-
   /**
    * Tag an already lowered root.
    *
-   * Same match as [[describe]]. Does not call [[PhysicalPlanner.lower]], so a parent can compare a
-   * binder tag while it is itself inside that lower.
+   * Does not call [[PhysicalPlanner.lower]], so a parent can compare a binder tag while it is
+   * itself inside that lower.
    */
   private[execution] def tag(root: PhysicalOp): KernelChoice = rootChoice(root)
 
