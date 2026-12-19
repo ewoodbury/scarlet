@@ -10,8 +10,6 @@ private[scarlet] final class ScarletLogger(underlying: System.Logger):
 
   def debug(message: => String): Unit = log(Level.DEBUG, message)
 
-  def info(message: => String): Unit = log(Level.INFO, message)
-
   def warn(message: => String): Unit = log(Level.WARNING, message)
 
   def warn(message: => String, thrown: Throwable): Unit =
