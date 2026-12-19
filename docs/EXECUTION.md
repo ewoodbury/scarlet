@@ -89,9 +89,7 @@ partition. Neither join writes through the shuffle. A sort uses the `WideOrder` 
 kernels on the staged batches and emits one partition.
 The user-visible sort partition count stays one; this does not change that
 parity pin. Because the result is already one partition, the sort does not
-range-shuffle and re-merge the same rows. The action decodes once at the end. `PhysicalOp.Columns` wraps a `ColumnOp` and is not the
-default plan; `Executor` refuses it explicitly rather than
-falling through a catch-all.
+range-shuffle and re-merge the same rows. The action decodes once at the end.
 
 Wide filter, project, and compute can stay partition-parallel. A wide hash join or a
 keyed group is hash-partitioned into `defaultShufflePartitions` buckets and each

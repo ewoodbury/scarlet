@@ -73,7 +73,7 @@ Documentation
 - Current execution routing is in `docs/EXECUTION.md`. The wide-fold target is in `docs/PHYSICAL-V2.md`.
 
 Wide-fold migration
-- A new wide operator goes on `Rel` / `ColumnOp` and its tests. `Plan.Wide*`, `WideRun`, and the row-column evaluator are gone; do not bring back a second wide plan node or a production `Wide*Rows` fold.
+- A new wide operator goes on `Rel` and its tests. `Plan.Wide*`, `WideRun`, and the row-column evaluator are gone; do not bring back a second wide plan node or a production `Wide*Rows` fold.
 
 Reviews
 - Review the diff. Open another file only to confirm a finding.
