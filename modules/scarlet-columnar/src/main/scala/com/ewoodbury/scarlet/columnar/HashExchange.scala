@@ -265,11 +265,17 @@ object HashExchange:
     // and when there is no null key to drop.
     if (shareWhole(keys, numPartitions, carryNullKeys)) then Vector(batch)
     else
-      val hashes = StringHash.hashDictionary(keys.dictionary)
+      val dictionary = keys.dictionary
       val codes = keys.codes
-      assignParts(batch, keys.validity.words, numPartitions, carryNullKeys) { row =>
-        Math.floorMod(hashes(codes(row)), numPartitions)
-      }
+      if (dictionary.length > batch.length) then
+        assignParts(batch, keys.validity.words, numPartitions, carryNullKeys) { row =>
+          Math.floorMod(StringHash.hash(dictionary(codes(row))), numPartitions)
+        }
+      else
+        val hashes = StringHash.hashDictionary(dictionary)
+        assignParts(batch, keys.validity.words, numPartitions, carryNullKeys) { row =>
+          Math.floorMod(hashes(codes(row)), numPartitions)
+        }
 
   /**
    * [[partitionAll]] for a dictionary string key. Bucket assignment is [[partitionUtf8]].
@@ -287,7 +293,7 @@ object HashExchange:
     val scattered = MorselScheduler.map(batches, parallelism) { (_, batch) =>
       partitionUtf8(batch, keyOrdinal, numPartitions, carryNullKeys)
     }
-    concatParts(scattered, numPartitions)
+    concatParts(scattered, numPartitions, parallelism)
 
   /**
    * Split one parent string bucket into `parts` pieces. The formula, null-key rule, and `""`
@@ -307,12 +313,19 @@ object HashExchange:
     // and when there is no null key to drop. The quotient is irrelevant at one piece.
     if (shareWhole(keys, parts, carryNullKeys)) then Vector(batch)
     else
-      val hashes = StringHash.hashDictionary(keys.dictionary)
+      val dictionary = keys.dictionary
       val codes = keys.codes
-      assignParts(batch, keys.validity.words, parts, carryNullKeys) { row =>
-        val hash = hashes(codes(row))
-        Math.floorMod(Math.floorDiv(hash, parentWidth), parts)
-      }
+      if (dictionary.length > batch.length) then
+        assignParts(batch, keys.validity.words, parts, carryNullKeys) { row =>
+          val hash = StringHash.hash(dictionary(codes(row)))
+          Math.floorMod(Math.floorDiv(hash, parentWidth), parts)
+        }
+      else
+        val hashes = StringHash.hashDictionary(dictionary)
+        assignParts(batch, keys.validity.words, parts, carryNullKeys) { row =>
+          val hash = hashes(codes(row))
+          Math.floorMod(Math.floorDiv(hash, parentWidth), parts)
+        }
 
   /**
    * [[partitionAllUtf8]] for a second split inside a parent bucket. Piece assignment is
@@ -331,7 +344,7 @@ object HashExchange:
     val scattered = MorselScheduler.map(batches, parallelism) { (_, batch) =>
       partitionUtf8Within(batch, keyOrdinal, parentWidth, parts, carryNullKeys)
     }
-    concatParts(scattered, parts)
+    concatParts(scattered, parts, parallelism)
 
   private def partitionSelected(
       selected: Selected,
@@ -445,14 +458,25 @@ object HashExchange:
   private def concatParts(
       scattered: Vector[Vector[ColumnBatch]],
       parts: Int,
+      parallelism: Int = 1,
   ): Vector[ColumnBatch] =
-    // One memo per exchange: the bucket slices share one dictionary instance across parts, so
-    // the per-part concats meet the same ordered instance pairs once per part, and the table
-    // answers the repeats. It is dropped when the exchange returns, so nothing outlives it.
-    val memo = new DictionaryMemo
-    Vector.tabulate(parts) { part =>
-      ColumnBatches.concat(scattered.map(buckets => bucketAt(buckets, part)), memo)
-    }
+    if (parts > 1 && parallelism > 1 && hasUtf8(scattered)) then
+      val indices = Vector.tabulate(parts)(identity)
+      MorselScheduler.map(indices, parallelism) { (_, part) =>
+        val memo = new DictionaryMemo
+        ColumnBatches.concat(scattered.map(buckets => bucketAt(buckets, part)), memo)
+      }
+    else
+      // One memo per exchange: the bucket slices share one dictionary instance across parts, so
+      // the per-part concats meet the same ordered instance pairs once per part, and the table
+      // answers the repeats. It is dropped when the exchange returns, so nothing outlives it.
+      val memo = new DictionaryMemo
+      Vector.tabulate(parts) { part =>
+        ColumnBatches.concat(scattered.map(buckets => bucketAt(buckets, part)), memo)
+      }
+
+  private def hasUtf8(scattered: Vector[Vector[ColumnBatch]]): Boolean =
+    scattered.headOption.flatMap(_.headOption).exists(_.schema.contains(LogicalType.Utf8Dict))
 
   private def utf8At(batch: ColumnBatch, ordinal: Int): DictUtf8Column =
     ColumnKernel.asUtf8(ColumnKernel.columnAt(batch, ordinal), ordinal)

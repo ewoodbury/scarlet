@@ -1,5 +1,8 @@
 package com.ewoodbury.scarlet.execution
 
+import java.lang.ref.{ReferenceQueue, SoftReference, WeakReference}
+import java.util.concurrent.ConcurrentHashMap
+
 import scala.collection.immutable.ArraySeq
 
 import com.ewoodbury.scarlet.columnar.*
@@ -30,16 +33,97 @@ import Executor.Columns
 private[execution] object StringPairWalk:
 
   def encoded(partitions: Seq[Partition[_]], ordinals: Set[Int]): Columns =
+    val parts = partitions.toVector
     val batches = (ordinals.contains(0), ordinals.contains(1)) match
       case (true, false) =>
-        partitions.map(partition => keysOnly(rowsOf(partition))).toVector
+        encodeParts(parts) { rows =>
+          EncodedCache.get(rows) match
+            case Some(full) => projectSingle(full, 0)
+            case None => keysOnly(rows)
+        }
       case (false, true) =>
-        partitions.map(partition => valuesOnly(rowsOf(partition))).toVector
+        encodeParts(parts) { rows =>
+          EncodedCache.get(rows) match
+            case Some(full) => projectSingle(full, 1)
+            case None => valuesOnly(rows)
+        }
       case _ =>
-        partitions
-          .map(partition => BatchCodec.stringIntPairs(stringPairs(rowsOf(partition))))
-          .toVector
+        encodeParts(parts)(fullBatch)
     Columns.StringPairs(batches)
+
+  private def encodeParts(
+      parts: Vector[Partition[_]],
+  )(encode: Iterable[?] => ColumnBatch): Vector[ColumnBatch] =
+    val parallelism = PhysicalPlanner.parallelism
+    if (parts.length > 1 && parallelism > 1) then
+      MorselScheduler.map(parts, parallelism)((_, partition) => encode(rowsOf(partition)))
+    else parts.map(partition => encode(rowsOf(partition)))
+
+  private def fullBatch(rows: Iterable[?]): ColumnBatch =
+    EncodedCache.get(rows) match
+      case Some(cached) =>
+        // Wrap the cached column buffers in a fresh ColumnBatch so ColumnMetrics.batch() stays
+        // consistent with wrapped primitive pair sources.
+        new ColumnBatch(cached.schema, cached.columns, cached.length)
+      case None =>
+        val batch = BatchCodec.stringIntPairs(stringPairs(rows))
+        EncodedCache.put(rows, batch)
+        batch
+
+  private def projectSingle(batch: ColumnBatch, ordinal: Int): ColumnBatch =
+    new ColumnBatch(Vector(batch.schema(ordinal)), Vector(batch.columns(ordinal)), batch.length)
+
+  /**
+   * Weak-identity-keyed, soft-valued cache for immutable `Partition.data` iterables. Entries are
+   * reclaimed automatically when the source partition is GC'd or under memory pressure. Mutable
+   * iterables are never cached.
+   */
+  @SuppressWarnings(
+    Array(
+      "org.wartremover.warts.Any",
+      "org.wartremover.warts.AsInstanceOf",
+      "org.wartremover.warts.Equals",
+      "org.wartremover.warts.Null",
+      "org.wartremover.warts.Var",
+    ),
+  )
+  private object EncodedCache:
+    private val queue = new ReferenceQueue[AnyRef]()
+    private val table = new ConcurrentHashMap[Key, SoftReference[ColumnBatch]]()
+
+    private final class Key(ref: AnyRef, q: ReferenceQueue[AnyRef])
+        extends WeakReference[AnyRef](ref, q):
+      val identityHash: Int = System.identityHashCode(ref)
+      override def hashCode(): Int = identityHash
+      override def equals(other: Any): Boolean =
+        if (this eq other.asInstanceOf[AnyRef]) then true
+        else
+          other match
+            case that: Key =>
+              val a = this.get()
+              (a ne null) && (a eq that.get())
+            case _ => false
+
+    private def cacheable(rows: Iterable[?]): Boolean =
+      rows.isInstanceOf[scala.collection.immutable.Iterable[?]] && rows.nonEmpty
+
+    private def expunge(): Unit =
+      var ref = queue.poll()
+      while (ref ne null) do
+        val _ = table.remove(ref)
+        ref = queue.poll()
+
+    def get(rows: Iterable[?]): Option[ColumnBatch] =
+      if (!cacheable(rows)) then None
+      else
+        val ref = table.get(new Key(rows.asInstanceOf[AnyRef], null))
+        if (ref eq null) then None
+        else Option(ref.get())
+
+    def put(rows: Iterable[?], batch: ColumnBatch): Unit =
+      if (cacheable(rows)) then
+        expunge()
+        val _ = table.put(new Key(rows.asInstanceOf[AnyRef], queue), new SoftReference(batch))
 
   /** A live null int cannot be reduced. The row path runs instead. Group keeps that null. */
   def refuseNullValues(batches: Vector[ColumnBatch]): Unit =

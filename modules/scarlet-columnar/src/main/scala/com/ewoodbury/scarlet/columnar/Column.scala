@@ -356,12 +356,12 @@ object DictUtf8Column:
    * [[toArray]] is the published dictionary, in first-seen order.
    */
   @SuppressWarnings(Array("org.wartremover.warts.Var"))
-  private[columnar] final class Words:
-    private var slots = new Array[Int](16)
+  private[columnar] final class Words(initialSlots: Int, initialStrings: Int):
+    private var slots = new Array[Int](initialSlots)
     private var mask = slots.length - 1
     private var size = 0
-    private var strings = new Array[String](16)
-    private var hashes = new Array[Int](16)
+    private var strings = new Array[String](initialStrings)
+    private var hashes = new Array[Int](initialStrings)
 
     def intern(text: String): Int =
       val raw = text.hashCode()
@@ -398,7 +398,17 @@ object DictUtf8Column:
     def toArray: Array[String] = java.util.Arrays.copyOf(strings, size)
 
   private[columnar] object Words:
-    def empty: Words = new Words
+    def empty: Words = new Words(16, 16)
+
+    /** Pre-sized open-addressing table for roughly `expected` distinct strings. */
+    def withExpected(expected: Int): Words =
+      val capped = math.min(math.max(16, expected), 1 << 16)
+      val targetSlots = math.min(1 << 17, math.max(16, nextPow2(capped * 2)))
+      new Words(targetSlots, capped)
+
+    private def nextPow2(n: Int): Int =
+      val v = Integer.highestOneBit(math.max(1, n - 1)) << 1
+      if (v > 0) then v else 1 << 30
 
 /**
  * A decimal column stored as a scaled long.
