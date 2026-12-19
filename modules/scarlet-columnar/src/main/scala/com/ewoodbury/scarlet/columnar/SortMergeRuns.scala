@@ -440,12 +440,13 @@ private[scarlet] object SortMergeRuns:
     (leftFile, rightFile) match
       case (Some(left), Some(right)) =>
         val leftCursor = new RunCursor(0, left)
-        val rightCursor =
+        val rightCursor = (
           try new RunCursor(1, right)
           catch
             case thrown: Throwable =>
               leftCursor.close()
               throw thrown
+        ): @scala.annotation.nowarn("id=E235")
         try joinCursors(leftCursor, rightCursor, budget, preserveLeft, preserveRight)
         finally
           leftCursor.close()
@@ -549,6 +550,7 @@ private[scarlet] object SortMergeRuns:
       cursor.advance()
     }
 
+  @scala.annotation.nowarn("id=E235") // Must close opened cursors even on OOM before rethrowing.
   private def openCursors(files: Vector[SpillFile]): Array[RunCursor] =
     val opened = files.iterator.zipWithIndex.foldLeft(Vector.empty[RunCursor]) {
       (acc, openedFile) =>

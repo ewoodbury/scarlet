@@ -163,6 +163,9 @@ final class MorselScheduler(
       worker(id, index, morsel)
     }.toVector
 
+  @scala.annotation.nowarn(
+    "id=E235",
+  ) // Worker threads must capture Error/Throwable to propagate to caller.
   private def run[M, A](
       width: Int,
       morsels: Vector[M],
@@ -236,6 +239,9 @@ final class MorselScheduler(
         Thread.currentThread.interrupt()
 
   @tailrec
+  @scala.annotation.nowarn(
+    "id=E235",
+  ) // Worker threads must capture Error/Throwable to propagate to caller.
   private def drain[M, A](
       slot: Int,
       id: Int,
@@ -255,7 +261,7 @@ final class MorselScheduler(
           try
             ColumnMetrics.visit()
             slots(index).set(Some(worker(id, index, morsel)))
-          catch case thrown: Throwable => failure.compareAndSet(None, Some(thrown))
+          catch case thrown: Throwable => { val _ = failure.compareAndSet(None, Some(thrown)) }
           drain(slot, id, deques, slots, failure, morsels, worker)
 
   private def take(

@@ -399,6 +399,7 @@ private[scarlet] object RankRunsCore:
       found
 
   /** Opens one cursor per file. A throw closes the cursors already open. */
+  @scala.annotation.nowarn("id=E235") // Must close opened cursors even on OOM before rethrowing.
   def openCursors[C <: Cursor: ClassTag](files: Vector[SpillFile])(
       open: (Int, SpillFile) => C,
   ): Array[C] =

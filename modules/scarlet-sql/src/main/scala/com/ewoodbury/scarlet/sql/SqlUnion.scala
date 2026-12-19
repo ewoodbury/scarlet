@@ -2,7 +2,7 @@ package com.ewoodbury.scarlet.sql
 
 import scala.jdk.CollectionConverters.*
 
-import net.sf.jsqlparser.expression.LongValue
+import net.sf.jsqlparser.expression.{AllValue, LongValue, NullValue}
 import net.sf.jsqlparser.schema.Column
 import net.sf.jsqlparser.statement.select.{UnionOp as SqlUnionOp, *}
 
@@ -208,7 +208,9 @@ private[sql] object SqlUnion:
       case (None, None) => 0
 
   private def uncapped(node: net.sf.jsqlparser.statement.select.Limit): Boolean =
-    node == null || node.isLimitAll || node.isLimitNull
+    node == null || (node.getRowCount match
+      case _: AllValue | _: NullValue => true
+      case _ => false)
 
   private def limitCount(node: net.sf.jsqlparser.statement.select.Limit): Int =
     val by = node.getByExpressions

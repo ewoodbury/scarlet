@@ -27,7 +27,7 @@ object SpillJobs:
   def releaseJob(jobId: Long): Unit =
     val stale = new java.util.ArrayList[SpillStore]()
     open.forEach { (store, job) =>
-      if job.longValue == jobId then stale.add(store)
+      if job.longValue == jobId then { val _ = stale.add(store) }
     }
     stale.forEach(unregister)
     closeEach(stale.asScala)

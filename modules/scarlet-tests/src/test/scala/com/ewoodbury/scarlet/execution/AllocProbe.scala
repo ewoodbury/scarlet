@@ -32,6 +32,9 @@ private[execution] final class AllocProbe(bean: ThreadMXBean, parkNanos: Long = 
     thread.join(1000L)
     ()
 
+  @scala.annotation.nowarn(
+    "id=E235",
+  ) // Must close probe even on AssertionError/Error before rethrowing.
   def account[A](body: => A): (A, Long) =
     open()
     try

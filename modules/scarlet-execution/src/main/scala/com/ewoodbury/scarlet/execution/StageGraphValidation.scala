@@ -111,10 +111,10 @@ object StageGraphValidation:
         return
       }
 
-      visiting.add(stageId)
+      val _ = visiting.add(stageId)
       graph.dependencies.getOrElse(stageId, Set.empty).foreach(dfsVisit)
-      visiting.remove(stageId)
-      visited.add(stageId)
+      val _ = visiting.remove(stageId)
+      val _ = visited.add(stageId)
     }
 
     graph.stages.keys.foreach { stageId =>
@@ -133,13 +133,13 @@ object StageGraphValidation:
 
     // Start from finalStageId and traverse backwards through dependencies
     toVisit.enqueue(graph.finalStageId)
-    reachable.add(graph.finalStageId)
+    val _ = reachable.add(graph.finalStageId)
 
     while (toVisit.nonEmpty) {
       val current = toVisit.dequeue()
       graph.dependencies.getOrElse(current, Set.empty).foreach { depId =>
         if (!reachable.contains(depId)) {
-          reachable.add(depId)
+          val _ = reachable.add(depId)
           toVisit.enqueue(depId)
         }
       }

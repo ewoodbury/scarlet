@@ -179,7 +179,7 @@ class TestPoolOwner extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
                 RetryPolicy.NoRetry,
               ),
             )
-          catch case thrown: Throwable => scala.util.Failure[Seq[Partition[Int]]](thrown),
+          catch case thrown: Exception => scala.util.Failure[Seq[Partition[Int]]](thrown),
         ),
       "scarlet-test-task-hang-caller",
     )
@@ -211,7 +211,7 @@ class TestPoolOwner extends AnyFlatSpec with Matchers with BeforeAndAfterEach:
                 value
               },
             )
-          catch case thrown: Throwable => scala.util.Failure[Vector[Int]](thrown),
+          catch case thrown: Exception => scala.util.Failure[Vector[Int]](thrown),
         ),
       "scarlet-test-morsel-hang-caller",
     )

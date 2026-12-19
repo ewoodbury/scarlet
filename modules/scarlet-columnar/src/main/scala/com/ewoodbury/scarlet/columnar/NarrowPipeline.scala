@@ -548,10 +548,10 @@ object NarrowPipeline:
 
     def sum(ordinal: Int): Option[Long] =
       slots.lift(ordinal).filter(regs(_).kind == L).map { reg =>
-        use(reg)
+        val _ = use(reg)
         val s = state()
         var total = 0L
-        sweep(s) { (_, _) =>
+        val _ = sweep(s) { (_, _) =>
           val (values, o, present) = (s.longs(reg), s.off(reg), s.pres(reg))
           var i = 0
           while i < s.n do
@@ -569,10 +569,10 @@ object NarrowPipeline:
           regs(k) match
             case Reg.Src(column, _, _) => sink.keyColumn(column, from, until)
             case _ => ()
-          use(k)
-          use(v)
+          val _ = use(k)
+          val _ = use(v)
           val s = state()
-          sweep(s) { (_, _) =>
+          val _ = sweep(s) { (_, _) =>
             val (kp, ko, ki, kl) = (s.pres(k), s.off(k), s.ints(k), s.longs(k))
             val (vp, vo, vi, vl) = (s.pres(v), s.off(v), s.ints(v), s.longs(v))
             var i = 0

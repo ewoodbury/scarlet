@@ -556,9 +556,6 @@ private object SqlConvert:
     case _ => None
 
   private[sql] def unwrap(expr: Expression): Expression = expr match
-    case wrapped: Parenthesis =>
-      val inner = wrapped.getExpression
-      if inner == null then expr else unwrap(inner)
     case wrapped: ParenthesedExpressionList[?] if wrapped.size == 1 =>
       wrapped.get(0) match
         case inner: Expression => unwrap(inner)

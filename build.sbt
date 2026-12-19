@@ -71,14 +71,34 @@ lazy val commonSettings = Seq(
   scalacOptions ++= List(
     // Emit JDK 17 bytecode (classfile major 61) even when compiled on CI's JDK 25.
     "-release:17",
+    "-deprecation",
+    "-feature",
+    "-unchecked",
     "-Wunused:all",
     // E029: a new enum case without a match arm is a compile error, not a runtime MatchError.
     "-Wconf:name=PatternMatchExhaustivity:e",
-    // Real compiler warnings, not wartremover: unreachable cases, unused params, unset vars.
+    // Real compiler warnings, not wartremover: deprecations, feature/unchecked, unreachable cases,
+    // unused params/imports, catching Throwable, value discard / non-unit statements, unset vars.
+    "-Wconf:cat=deprecation:e",
+    "-Wconf:cat=feature:e",
+    "-Wconf:cat=unchecked:e",
     "-Wconf:id=E030:e",
     "-Wconf:id=E121:e",
+    "-Wconf:id=E175:e",
+    "-Wconf:id=E176:e",
     "-Wconf:id=E198:e",
+    "-Wconf:id=E235:e",
     "-Wconf:msg=unset local variable:e",
+  ),
+  // Main library code enforces no discarded values or non-unit statements; Test omits these
+  // because ScalaTest assertions return Assertion rather than Unit.
+  Compile / scalacOptions ++= List(
+    "-Wvalue-discard",
+    "-Wnonunit-statement",
+  ),
+  Test / scalacOptions --= List(
+    "-Wvalue-discard",
+    "-Wnonunit-statement",
   ),
   // Run tests sequentially to avoid cross-suite state interference
   Test / parallelExecution := false,

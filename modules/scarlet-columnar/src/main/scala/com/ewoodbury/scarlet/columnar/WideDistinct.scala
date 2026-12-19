@@ -66,7 +66,7 @@ object WideDistinct:
                 throw new IllegalStateException(
                   s"column $ordinal is ${other.logicalType}, expected Int64",
                 )
-        seen.add(value)
+        val _ = seen.add(value)
       row += 1
 
   private def addTexts(seen: StringSet, batch: ColumnBatch, ordinal: Int): Unit =
@@ -200,7 +200,7 @@ object WideDistinct:
                 )
           case other =>
             throw new IllegalArgumentException(s"distinct of $other is not supported")
-        longs(slot).add(value)
+        val _ = longs(slot).add(value)
 
     private def sizeAt(slot: Int): Long =
       if textual then texts(slot).count else longs(slot).count

@@ -161,7 +161,7 @@ private[sql] object SqlWindow:
     val list = partitionsOf(analytic, named)
     if list == null then (frame, Vector.empty)
     else
-      list.getExpressions.asScala.toVector.foldLeft((frame, Vector.empty[Int])) {
+      list.asScala.toVector.foldLeft((frame, Vector.empty[Int])) {
         case ((current, ordinals), expr) =>
           val (next, ordinal) = SqlExpr.side(expr, current)
           (next, ordinals :+ ordinal)

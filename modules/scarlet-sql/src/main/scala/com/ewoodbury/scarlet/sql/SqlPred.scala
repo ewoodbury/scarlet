@@ -110,7 +110,7 @@ private object SqlPred:
       SqlConvert.unsupported(like)
 
   private def insensitive(like: LikeExpression): Boolean =
-    like.isCaseInsensitive || like.getLikeKeyWord == LikeExpression.KeyWord.ILIKE
+    like.getLikeKeyWord == LikeExpression.KeyWord.ILIKE
 
   private def ilikeBool(
       op: CompareOp,
