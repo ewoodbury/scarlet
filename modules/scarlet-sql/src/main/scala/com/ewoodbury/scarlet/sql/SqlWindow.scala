@@ -1,5 +1,7 @@
 package com.ewoodbury.scarlet.sql
 
+import java.util.Locale
+
 import scala.jdk.CollectionConverters.*
 
 import net.sf.jsqlparser.expression.*
@@ -43,7 +45,7 @@ private[sql] object SqlWindow:
       list.asScala.foldLeft(Map.empty[String, WindowDefinition]) { (acc, definition) =>
         val raw = definition.getWindowName
         if raw == null || raw.isEmpty then SqlConvert.unsupported(definition)
-        val name = raw.toLowerCase
+        val name = raw.toLowerCase(Locale.ROOT)
         if acc.contains(name) then SqlConvert.unsupported(definition)
         acc + (name -> definition)
       }
@@ -148,7 +150,7 @@ private[sql] object SqlWindow:
     if raw == null then None
     else
       if inlineWindow(analytic) then SqlConvert.unsupported(analytic)
-      frame.windows.get(raw.toLowerCase) match
+      frame.windows.get(raw.toLowerCase(Locale.ROOT)) match
         case Some(definition) => Some(definition)
         case None => SqlConvert.unsupported(analytic)
 

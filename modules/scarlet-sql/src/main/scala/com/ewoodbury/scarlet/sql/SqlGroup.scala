@@ -72,29 +72,29 @@ private[sql] object SqlGroup:
       frame: SqlConvert.Frame,
   ): List[Slot] =
     val paired = keyOrdinals.zip(keyExprs).zipWithIndex
-    val (slots, taken) = items.foldLeft((List.empty[Slot], Set.empty[Int])) {
+    val (slotsRev, taken) = items.foldLeft((List.empty[Slot], Set.empty[Int])) {
       case ((acc, used), item) =>
         SqlConvert.aggregate(item) match
-          case Some(kind) => (acc :+ Slot.Agg(Asked(kind, aliasOf(item))), used)
+          case Some(kind) => (Slot.Agg(Asked(kind, aliasOf(item))) :: acc, used)
           case None =>
             val expr = SqlConvert.expressionOf(item)
             val found = paired.find { case ((ordinal, keyExpr), index) =>
               !used.contains(index) && SqlConvert.selectsKey(expr, ordinal, keyExpr, frame)
             }
             found match
-              case Some((_, index)) => (acc :+ Slot.Key(index, item), used + index)
+              case Some((_, index)) => (Slot.Key(index, item) :: acc, used + index)
               case None =>
                 quotient(expr) match
                   case Some((left, right)) =>
-                    (acc :+ Slot.Quotient(aliasOf(item), left, right), used)
+                    (Slot.Quotient(aliasOf(item), left, right) :: acc, used)
                   case None =>
                     SqlFormula.read(expr) match
                       case Some(formula) =>
-                        (acc :+ Slot.Formula(formula, aliasOf(item)), used)
+                        (Slot.Formula(formula, aliasOf(item)) :: acc, used)
                       case None => refused()
     }
     if taken.size != keyOrdinals.size then refused()
-    slots
+    slotsRev.reverse
 
   /** `sum(left) / sum(right)`. A fractional scale of a sum is [[SqlFormula]]. */
   private def quotient(expr: Expression): Option[(Asked, Asked)] = SqlConvert.unwrap(expr) match
@@ -131,10 +131,12 @@ private[sql] object SqlGroup:
       asked: List[Asked],
       frame: SqlConvert.Frame,
   ): (SqlConvert.Frame, List[Bound]) =
-    asked.foldLeft((frame, List.empty[Bound])) { case ((current, acc), item) =>
-      val (next, source) = sourceOf(item.kind, current)
-      (next, acc :+ Bound(item.kind, item.alias, source))
-    }
+    val (finalFrame, boundRev) =
+      asked.foldLeft((frame, List.empty[Bound])) { case ((current, acc), item) =>
+        val (next, source) = sourceOf(item.kind, current)
+        (next, Bound(item.kind, item.alias, source) :: acc)
+      }
+    (finalFrame, boundRev.reverse)
 
   private def sourceOf(
       kind: SqlConvert.Aggregate,
@@ -309,15 +311,15 @@ private[sql] object SqlGroup:
       measures: Vector[Measure],
   ): List[(Measure, Int)] =
     val tail = fields.drop(keyCount + 1)
-    val (paired, _) = measures.zipWithIndex.foldLeft((List.empty[(Measure, Int)], 0)) {
+    val (pairedRev, _) = measures.zipWithIndex.foldLeft((List.empty[(Measure, Int)], 0)) {
       case ((acc, cursor), (measure, index)) =>
         val expected = measureName(measures, index)
         if cursor < tail.size && tail(cursor).name == expected then
-          (acc :+ (measure, keyCount + 1 + cursor), cursor + 1)
+          ((measure, keyCount + 1 + cursor) :: acc, cursor + 1)
         else if isSum(measure) then (acc, cursor)
         else throw new IllegalArgumentException(s"a group did not emit $expected")
     }
-    paired
+    pairedRev.reverse
 
   private def measureName(measures: Vector[Measure], index: Int): String =
     val base = baseOf(measures(index))
@@ -356,26 +358,26 @@ private[sql] object SqlGroup:
       at: AggAt,
       fields: Vector[ColumnField],
   ): List[Piece] =
-    val (pieces, left, _, _) = slots.foldLeft((List.empty[Piece], bounds, aligned, 0)) {
+    val (piecesRev, left, _, _) = slots.foldLeft((List.empty[Piece], bounds, aligned, 0)) {
       case ((acc, pending, rest, avgs), Slot.Key(index, item)) =>
-        (acc :+ Piece.Col(index, keyName(item, index, fields)), pending, rest, avgs)
+        (Piece.Col(index, keyName(item, index, fields)) :: acc, pending, rest, avgs)
       case ((acc, bound :: pending, rest, avgs), Slot.Agg(_)) =>
         val (piece, leftMeasures, nextAvgs) = aggregatePiece(bound, rest, avgs, at, fields)
-        (acc :+ piece, pending, leftMeasures, nextAvgs)
+        (piece :: acc, pending, leftMeasures, nextAvgs)
       case ((_, Nil, _, _), Slot.Agg(_)) => refused()
       case (
             (acc, leftBound :: rightBound :: pending, rest, avgs),
             Slot.Quotient(alias, _, _),
           ) =>
         val piece = quotientPiece(leftBound, rightBound, alias)
-        (acc :+ piece, pending, rest, avgs)
+        (piece :: acc, pending, rest, avgs)
       case ((_, _, _, _), Slot.Quotient(_, _, _)) => refused()
       case ((acc, pending, rest, avgs), Slot.Formula(formula, alias)) =>
         val (piece, leftBounds) = formulaPiece(formula, alias, pending)
-        (acc :+ piece, leftBounds, rest, avgs)
+        (piece :: acc, leftBounds, rest, avgs)
     }
     if left.nonEmpty then refused()
-    pieces
+    piecesRev.reverse
 
   private def formulaPiece(
       formula: SqlFormula.Formula,
@@ -466,21 +468,21 @@ private[sql] object SqlGroup:
         (divided, found.updated(source, divOrdinal))
       case ((current, found), _) => (current, found)
     }
-    val (withRatios, ratioAt) =
+    val (withRatios, ratioAtRev) =
       pieces.foldLeft((updated, List.empty[Int])) {
         case ((current, acc), Piece.Quotient(left, right, _)) =>
           val (next, ordinal) = ratioColumn(current, left, right, at)
-          (next, acc :+ ordinal)
+          (next, ordinal :: acc)
         case ((current, acc), Piece.Scaled(source, literal, divide, _)) =>
           val (next, ordinal) = scaleColumn(current, source, literal, divide, at)
-          (next, acc :+ ordinal)
+          (next, ordinal :: acc)
         case ((current, acc), Piece.Share(numer, denom, factor, _)) =>
           val (next, ordinal) = shareColumn(current, numer, denom, factor, at)
-          (next, acc :+ ordinal)
+          (next, ordinal :: acc)
         case ((current, acc), _) => (current, acc)
       }
     val spec = pieces
-      .foldLeft((Vector.empty[(Int, String)], ratioAt)) { (state, piece) =>
+      .foldLeft((Vector.empty[(Int, String)], ratioAtRev.reverse)) { (state, piece) =>
         val (built, pending) = state
         piece match
           case Piece.Col(ordinal, name) => (built :+ (ordinal, name), pending)

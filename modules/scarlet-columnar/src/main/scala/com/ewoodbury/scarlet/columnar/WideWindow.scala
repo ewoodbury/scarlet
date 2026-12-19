@@ -63,7 +63,7 @@ object WideWindow:
       boxed,
       (left: Integer, right: Integer) =>
         val compared = compareKeys(batch, keys, left.intValue, right.intValue)
-        if compared != 0 then compared else Integer.compare(left, right),
+        if compared != 0 then compared else Integer.compare(left.intValue, right.intValue),
     )
     val order = new Array[Int](length)
     var slot = 0
