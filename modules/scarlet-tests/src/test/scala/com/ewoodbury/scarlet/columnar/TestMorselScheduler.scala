@@ -312,7 +312,7 @@ class TestMorselScheduler extends AnyFlatSpec with Matchers with BeforeAndAfterE
       val warmError = new AtomicReference[Option[Throwable]](None)
       val warm = new Thread(
         () =>
-          try
+          (try
             val _ =
               scheduler.map((0 until poolSize).toVector, parallelism = poolSize) { (_, value) =>
                 started.countDown()
@@ -322,7 +322,8 @@ class TestMorselScheduler extends AnyFlatSpec with Matchers with BeforeAndAfterE
               }
           catch
             case thrown: Throwable =>
-              val _ = warmError.compareAndSet(None, Some(thrown)),
+              val _ = warmError.compareAndSet(None, Some(thrown))
+          ): @scala.annotation.nowarn("id=E235"),
         "warmup-reuse",
       )
       warm.start()
@@ -375,7 +376,7 @@ class TestMorselScheduler extends AnyFlatSpec with Matchers with BeforeAndAfterE
       val slowError = new AtomicReference[Option[Throwable]](None)
       val slow = new Thread(
         () =>
-          try
+          (try
             val got = scheduler.map(Vector(1, 2), parallelism = 2) { (_, value) =>
               started.countDown()
               val opened = release.await(5, TimeUnit.SECONDS)
@@ -385,7 +386,8 @@ class TestMorselScheduler extends AnyFlatSpec with Matchers with BeforeAndAfterE
             slowOut.set(Some(got))
           catch
             case thrown: Throwable =>
-              val _ = slowError.compareAndSet(None, Some(thrown)),
+              val _ = slowError.compareAndSet(None, Some(thrown))
+          ): @scala.annotation.nowarn("id=E235"),
         "dispatch-slow",
       )
       slow.start()
@@ -411,6 +413,7 @@ class TestMorselScheduler extends AnyFlatSpec with Matchers with BeforeAndAfterE
    * Ids stay inside this dispatch's width, and one thread keeps one id here even if it also serves
    * the other dispatch.
    */
+  @scala.annotation.nowarn("id=E235") // Captures AssertionError/Throwable from worker thread.
   private def concurrent(
       scheduler: MorselScheduler,
       morsels: Vector[Int],

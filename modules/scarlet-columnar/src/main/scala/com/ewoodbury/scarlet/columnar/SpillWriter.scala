@@ -3,6 +3,9 @@ package com.ewoodbury.scarlet.columnar
 import java.nio.channels.FileChannel
 import java.nio.file.{Files, Path, StandardCopyOption}
 
+import scala.annotation.nowarn
+import scala.util.control.NonFatal
+
 /**
  * Incremental writer for one spill file. [[write]] appends a batch; [[finish]] publishes the file
  * and returns it when at least one batch was written. [[abort]] drops the temp file. [[close]]
@@ -30,6 +33,7 @@ final class SpillWriter private[columnar] (
 
   def rowCount: Int = rows
 
+  @nowarn("id=E235") // Must clean up temp/destination files even on OOM before rethrowing.
   def finish(): Option[SpillFile] =
     require(!finished && !aborted, "spill writer is closed")
     store.pendingRemove(this)
@@ -72,5 +76,5 @@ final class SpillWriter private[columnar] (
   private def abortQuietly(): Unit =
     aborted = true
     try channel.close()
-    catch case _: Throwable => ()
+    catch case NonFatal(_) => ()
     val _ = Files.deleteIfExists(temporary)

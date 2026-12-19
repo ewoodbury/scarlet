@@ -4,7 +4,7 @@ import java.util.Locale
 
 import scala.jdk.CollectionConverters.*
 
-import net.sf.jsqlparser.expression.{Expression, Function, LongValue, SignedExpression}
+import net.sf.jsqlparser.expression.*
 import net.sf.jsqlparser.schema.Column
 import net.sf.jsqlparser.statement.select.{Fetch, Limit, OrderByElement, PlainSelect}
 
@@ -231,7 +231,9 @@ private[sql] object SqlFinish:
 
   /** LIMIT ALL and LIMIT NULL are no cap, matching DuckDB and Postgres. */
   private def uncapped(node: Limit): Boolean =
-    node == null || node.isLimitAll || node.isLimitNull
+    node == null || (node.getRowCount match
+      case _: AllValue | _: NullValue => true
+      case _ => false)
 
   private def limitCount(node: Limit): Int =
     val by = node.getByExpressions

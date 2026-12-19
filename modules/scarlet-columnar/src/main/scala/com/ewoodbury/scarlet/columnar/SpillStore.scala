@@ -8,7 +8,8 @@ import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.CRC32
 import java.util.{Arrays, UUID}
 
-import scala.annotation.tailrec
+import scala.annotation.{nowarn, tailrec}
+import scala.util.control.NonFatal
 
 import com.ewoodbury.scarlet.core.{DecimalRules, ScarletConf}
 
@@ -84,6 +85,8 @@ final class SpillStore private (
     publish(schema.map(SpillLayout.tag))(emit)
 
   /** Publishes one file. Tag 4 is an `Int64` column with an absence bitmap. Tag 2 has none. */
+  // Cleanup must delete temp/destination files even on OOM or other Error before rethrowing.
+  @nowarn("id=E235")
   private def publish(tags: Vector[Int])(emit: SpillBatchWriter => Unit): SpillFile =
     synchronized {
       if (closed.get()) then throw new IllegalStateException("spill store is closed")
@@ -107,7 +110,7 @@ final class SpillStore private (
       catch
         case thrown: Throwable =>
           try channel.close()
-          catch case _: Throwable => ()
+          catch case NonFatal(_) => ()
           val _ = Files.deleteIfExists(temporary)
           throw thrown
       try channel.close()
@@ -158,7 +161,7 @@ final class SpillStore private (
       try
         val _ = Files.deleteIfExists(path)
         true
-      catch case _: Throwable => false
+      catch case NonFatal(_) => false
     }.toSet
     val _ =
       published.updateAndGet(current => current.filterNot(record => gone.contains(record.path)))
@@ -170,6 +173,8 @@ final class SpillStore private (
    * Opens a spill file that can be written one batch at a time and published with
    * [[SpillWriter.finish]]. An unused writer should be aborted so the temp file is removed.
    */
+  // Cleanup must close the channel and delete the temp file even on OOM before rethrowing.
+  @nowarn("id=E235")
   def openWriter(schema: IndexedSeq[LogicalType]): SpillWriter =
     schema.foreach { logicalType =>
       val _ = SpillLayout.tag(logicalType)
@@ -198,7 +203,7 @@ final class SpillStore private (
       catch
         case thrown: Throwable =>
           try channel.close()
-          catch case _: Throwable => ()
+          catch case NonFatal(_) => ()
           val _ = Files.deleteIfExists(temporary)
           throw thrown
     }
@@ -234,7 +239,7 @@ final class SpillStore private (
     records.foreach { record =>
       try
         val _ = Files.deleteIfExists(record.path)
-      catch case _: Throwable => ()
+      catch case NonFatal(_) => ()
     }
 
 object SpillStore:
@@ -508,6 +513,7 @@ private[columnar] object SpillCodec:
     try iterator.toVector
     finally iterator.close()
 
+  @nowarn("id=E235") // Must close the channel even on OOM before rethrowing.
   def batches(location: Path): Iterator[ColumnBatch] & AutoCloseable =
     require(Files.isRegularFile(location), s"spill file is missing: $location")
     val channel = FileChannel.open(location, StandardOpenOption.READ)

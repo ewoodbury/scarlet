@@ -47,7 +47,7 @@ final class LocalBroadcastService extends BroadcastService:
   override def releaseJob(jobId: Long): Unit =
     val stale = new java.util.ArrayList[BroadcastId]()
     owners.forEach { (id, job) =>
-      if job.longValue == jobId then stale.add(id)
+      if job.longValue == jobId then { val _ = stale.add(id) }
     }
     stale.forEach { id =>
       val _ = storage.remove(id)

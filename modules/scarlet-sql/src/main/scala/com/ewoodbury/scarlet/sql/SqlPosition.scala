@@ -70,9 +70,7 @@ private[sql] object SqlPosition:
     zeroFrame.bind(ColumnExpr.Case(flag, None, Some(zero)))
 
   private def expressionsOf(named: NamedExpressionList[?]): List[Expression] =
-    val raw = named.getExpressions
-    if raw == null then Nil
-    else raw.asScala.toList.collect { case expression: Expression => expression }
+    named.asScala.toList.collect { case expression: Expression => expression }
 
   private def search(name: String): Boolean =
     SqlString.named(name, "strpos") || SqlString.named(name, "instr")

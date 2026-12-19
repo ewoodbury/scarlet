@@ -89,7 +89,7 @@ final case class DistCollection[A](plan: Plan[A]):
     val fields = WideFields.known(widePlan).getOrElse {
       throw new IllegalArgumentException("a computed column needs known input columns")
     }
-    ColumnExpr.checked(expr, fields, name)
+    val _ = ColumnExpr.checked(expr, fields, name)
     val kept = fields.indices.toVector.map(o => Expr.Col(o) -> fields(o).name)
     DistCollection(
       WideRel.map(widePlan)(rel => Rel.Project(rel, kept :+ (Expr.of(expr) -> name))),

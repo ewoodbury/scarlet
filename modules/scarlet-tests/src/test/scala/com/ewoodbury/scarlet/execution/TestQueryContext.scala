@@ -422,6 +422,7 @@ class TestQueryContext
     val first = QueryContext.of(ScarletConf.get, ScarletRuntime.get)
     val second = QueryContext.of(ScarletConf.get, ScarletRuntime.get)
     val failed = new AtomicReference[Option[Throwable]](None)
+    @scala.annotation.nowarn("id=E235") // Captures AssertionError/Throwable from worker thread.
     def runJob(plan: Plan[Int], query: QueryContext, check: Seq[Int] => Unit): Unit =
       try
         val rows = TypedActs.tryRun(plan, query).getOrElse(fail("map should lower"))

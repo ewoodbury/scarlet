@@ -264,7 +264,11 @@ private object SqlFrom:
 
   /** One equality is the join key. Every other conjunct has to name one side. */
   private def splitOn(join: Join): (EqualsTo, List[Expression]) =
-    val parts = conjuncts(join.getOnExpression)
+    val onExpressions = join.getOnExpressions
+    val onExpression =
+      if onExpressions == null || onExpressions.isEmpty then SqlConvert.unsupported(join)
+      else onExpressions.iterator.next()
+    val parts = conjuncts(onExpression)
     val equations = parts.collect { case eq: EqualsTo => eq }
     val filters = parts.flatMap {
       case _: EqualsTo => Nil

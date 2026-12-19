@@ -198,9 +198,13 @@ private[sql] object SqlIn:
 
   /** Parentheses around a select. A one-element list stays a list. */
   private def opened(expr: Expression): Expression = expr match
-    case wrapped: Parenthesis =>
-      val inner = wrapped.getExpression
-      if inner == null then expr else opened(inner)
+    case wrapped: ParenthesedExpressionList[?] if wrapped.size == 1 =>
+      wrapped.get(0) match
+        case inner: Expression =>
+          opened(inner) match
+            case select: ParenthesedSelect => select
+            case _ => expr
+        case null => expr
     case other => other
 
   private def split(expr: Expression): (Expression, Option[Expression]) = expr match

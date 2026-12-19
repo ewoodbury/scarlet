@@ -218,6 +218,9 @@ object QueryContext:
    * [[Error]]), and when the body is cancelled. A release error is added as a suppressed throwable
    * when `body` already failed, and is rethrown only when `body` succeeded.
    */
+  @scala.annotation.nowarn(
+    "id=E235",
+  ) // Contract: release runs and suppresses errors even on Error.
   def run[A](query: QueryContext)(body: QueryContext => A): A =
     JobScope.using(query.jobId.toLong) {
       withMetrics(query) {

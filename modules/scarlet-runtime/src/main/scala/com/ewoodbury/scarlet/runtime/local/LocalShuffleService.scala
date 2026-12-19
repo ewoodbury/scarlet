@@ -78,7 +78,7 @@ final class LocalShuffleService extends ShuffleService:
   override def releaseJob(jobId: Long): Unit =
     val stale = new java.util.ArrayList[ShuffleId]()
     owners.forEach { (id, job) =>
-      if job.longValue == jobId then stale.add(id)
+      if job.longValue == jobId then { val _ = stale.add(id) }
     }
     stale.forEach { id =>
       val _ = storage.remove(id)

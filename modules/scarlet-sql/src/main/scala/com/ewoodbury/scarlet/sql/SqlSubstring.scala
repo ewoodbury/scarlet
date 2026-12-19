@@ -85,9 +85,7 @@ private[sql] object SqlSubstring:
       case other => throw new IllegalArgumentException(s"$name of $other is not supported")
 
   private def expressionsOf(named: NamedExpressionList[?]): List[Expression] =
-    val raw = named.getExpressions
-    if raw == null then Nil
-    else raw.asScala.toList.collect { case expression: Expression => expression }
+    named.asScala.toList.collect { case expression: Expression => expression }
 
   private def bound(expr: Expression, lower: Long): Int =
     val node = SqlConvert.unwrap(expr)

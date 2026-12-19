@@ -187,8 +187,7 @@ class DefaultExecutionService extends ExecutionService {
       val first = scala.collection.mutable.LinkedHashSet.empty[A]
       executePartitions(leftPlan, query).foreach { partition =>
         partition.data.foreach { row =>
-          if rightSeen.contains(row) == present then first.add(row)
-          ()
+          if rightSeen.contains(row) == present then { val _ = first.add(row) }
         }
       }
       Seq(Partition(first.toSeq))
