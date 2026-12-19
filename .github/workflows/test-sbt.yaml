@@ -148,6 +148,16 @@ jobs:
         run: |
           sbt -J-Xmx4g -batch test
 
+      - name: Scaladoc check
+        run: |
+          set -o pipefail
+          doc_log="$RUNNER_TEMP/sbt-doc.log"
+          sbt -J-Xmx4g -batch doc 2>&1 | tee "$doc_log"
+          if grep -F "Couldn't resolve a member" "$doc_log"; then
+            echo "Scaladoc emitted unresolved member link warning(s)" >&2
+            exit 1
+          fi
+
       # Publish the umbrella locally, then compile and run a throwaway consumer outside
       # com.ewoodbury.scarlet whose only dependency is the umbrella artifact. It runs the
       # README Purchases example and one SQL group-by; a non-zero exit fails the job.
