@@ -117,11 +117,6 @@ object Totals:
   schema is unknown afterwards, so `compute` and `sortColumn` throw at plan-build time. The
   other wide calls — filter, project, limit, join, group, distinct, set operations, and window
   — still build and run on the row path and return correct rows.
-- **String outer joins are slower than numeric ones.** At 1e5 rows, string outer joins run
-  4.1x–6.4x the wall time of the numeric outer joins. The gap is measured and structural for
-  0.1.0: roughly 41% of the phase time is single-threaded per-query utf8 re-encoding of boxed
-  string keys, and roughly 20% is the serial per-partition dictionary remap in the build-side
-  hash exchange. Closing it needs a storage or exchange redesign, not a kernel fix.
 - **Single node, no cost-based optimization.** Scarlet runs one JVM. Join strategy is chosen
   by hint (shuffle-hash, broadcast, or sort-merge); cost-based join reordering and a full
   ClickBench/TPC-H benchmark push are post-0.1.0.
