@@ -1,12 +1,6 @@
 package com.ewoodbury.scarlet.execution
 
-import com.ewoodbury.scarlet.columnar.{
-  ColumnBatch,
-  ColumnarFallback,
-  HashCount,
-  Selected,
-  Selection,
-}
+import com.ewoodbury.scarlet.columnar.{ColumnarFallback, Selected, Selection}
 
 /**
  * One keyed aggregate arm's input: the plan and operator, the take selector, the scan demand, and
@@ -121,12 +115,3 @@ private[execution] object KeyedPeel:
   def longPairs(op: PhysicalOp): Boolean = op.kind match
     case PhysicalOp.Kind.LongPairs => true
     case _ => false
-
-  /**
-   * A sorted int-key batch with a null key. The pair kernel drops that row and the row path keeps
-   * it, so the arm declines the batches.
-   */
-  def sortDropsNullKey(op: PhysicalOp, batches: Vector[ColumnBatch]): Boolean =
-    op match
-      case PhysicalOp.Sort(_, SortForm.SortByIntKey) => HashCount.absentIntKey(batches)
-      case _ => false

@@ -84,27 +84,6 @@ object HashCount extends HashCountCore:
       table.compact()
 
   /**
-   * True when a batch key is missing, is not an int, or has a null inside its live prefix. Spare
-   * bits past `length` are ignored. A sorted int-key batch with a null key asks here: the pair
-   * kernel drops that row and the row path keeps it, so the callers that must agree ask the same
-   * question.
-   */
-  def absentIntKey(batches: Vector[ColumnBatch]): Boolean =
-    batches.exists { batch =>
-      batch.columns.headOption match
-        case Some(keys: Int32Column) => !liveIntKeys(keys)
-        case _ => true
-    }
-
-  private def liveIntKeys(keys: Int32Column): Boolean =
-    val live = keys.length
-    val words = keys.validity.words
-    val fullWords = live >>> 6
-    val tail = live & 63
-    val covered = fullWords + (if (tail == 0) then 0 else 1)
-    words.length >= covered && Validity.livePresent(keys.validity, live)
-
-  /**
    * One table per thread. A later batch on that thread clears occupied slots instead of zeroing a
    * new array. [[MorselScheduler]] drops the holder when a pool task returns. [[byKey]] and
    * [[byKeySelected]] drop the caller's holder.
